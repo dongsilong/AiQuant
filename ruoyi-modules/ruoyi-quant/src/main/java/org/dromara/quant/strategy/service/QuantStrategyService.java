@@ -268,7 +268,7 @@ public class QuantStrategyService {
             String mode = normalizeMode(binding.getMarginMode() == null ? defaultMode : binding.getMarginMode());
             if (plugin != null) {
                 try {
-                    plugin.validateConfig(mergedParams(strategy, binding));
+                    org.dromara.quant.strategy.StrategyParameterValidator.validate(plugin, mergedParams(strategy, binding));
                 } catch (RuntimeException ex) {
                     errors.add(symbol.getSymbol() + " 插件参数无效: " + (ex.getMessage() == null ? "请检查 params" : ex.getMessage()));
                 }
