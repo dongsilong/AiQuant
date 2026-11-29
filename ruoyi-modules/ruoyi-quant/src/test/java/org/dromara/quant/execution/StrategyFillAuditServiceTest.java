@@ -222,6 +222,77 @@ class StrategyFillAuditServiceTest {
     }
 
     @Test
+    void reconciliationUsesStableCursorAndCountsDuplicateIdentitiesAcrossAllPages() throws Exception {
+        var source = new DriverManagerDataSource("jdbc:h2:mem:fill_reconcile_cursor_" + UUID.randomUUID()
+            + ";MODE=MySQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE", "sa", "");
+        var jdbc = new JdbcTemplate(source);
+        jdbc.execute("""
+            CREATE TABLE quant_strategy_fill_journal (
+              id BIGINT PRIMARY KEY, credential_id BIGINT, symbol VARCHAR(32), exchange_trade_id BIGINT,
+              exchange_order_id BIGINT, attribution_status VARCHAR(20), side VARCHAR(8), position_side VARCHAR(8),
+              quantity DECIMAL(38,16), price DECIMAL(38,16), commission DECIMAL(38,16),
+              commission_asset VARCHAR(20), realized_pnl DECIMAL(38,16), trade_time TIMESTAMP)
+            """);
+        jdbc.execute("""
+            CREATE TABLE quant_strategy_fill_allocation (
+              credential_id BIGINT, symbol VARCHAR(32), exchange_trade_id BIGINT, exchange_order_id BIGINT,
+              strategy_id BIGINT, strategy_instance_id BIGINT, side VARCHAR(8), allocated_qty DECIMAL(38,16),
+              allocated_price DECIMAL(38,16), allocated_fee DECIMAL(38,16), allocated_fee_asset VARCHAR(20),
+              realized_pnl DECIMAL(38,16), trade_time TIMESTAMP)
+            """);
+        jdbc.execute("""
+            CREATE TABLE quant_strategy_order_intent (
+              credential_id BIGINT, symbol VARCHAR(32), exchange_order_id BIGINT, strategy_id BIGINT,
+              strategy_instance_id BIGINT, position_side VARCHAR(8), fill_role VARCHAR(8),
+              exchange_side VARCHAR(8))
+            """);
+        jdbc.execute("""
+            CREATE TABLE quant_trade (
+              credential_id BIGINT, symbol VARCHAR(32), exchange_trade_id BIGINT, exchange_order_id BIGINT,
+              strategy_id BIGINT, strategy_instance_id BIGINT, side VARCHAR(8), position_side VARCHAR(8),
+              quantity DECIMAL(38,16), price DECIMAL(38,16), commission DECIMAL(38,16),
+              realized_pnl DECIMAL(38,16), trade_time TIMESTAMP)
+            """);
+        for (long tradeId = 101; tradeId <= 103; tradeId++) {
+            long orderId = tradeId + 400;
+            jdbc.update("INSERT INTO quant_strategy_fill_journal VALUES (?,?,?,?,?,'ATTRIBUTED','BUY','LONG',1,100,0.1,'USDT',0,TIMESTAMP '2026-11-30 10:00:00')",
+                tradeId, 1, "BTCUSDT", tradeId, orderId);
+            jdbc.update("INSERT INTO quant_strategy_fill_allocation VALUES (?,?,?,?,10,20,'BUY',1,100,0.1,'USDT',0,TIMESTAMP '2026-11-30 10:00:00')",
+                1, "BTCUSDT", tradeId, orderId);
+            jdbc.update("INSERT INTO quant_strategy_order_intent VALUES (1,'BTCUSDT',?,10,20,'LONG','OPEN','BUY')", orderId);
+            jdbc.update("INSERT INTO quant_trade VALUES (1,'BTCUSDT',?,?,10,20,'BUY','LONG',1,100,0,0,TIMESTAMP '2026-11-30 10:00:00')",
+                tradeId, orderId);
+        }
+        jdbc.update("INSERT INTO quant_strategy_fill_journal VALUES (999,1,'BTCUSDT',101,501,'ATTRIBUTED','BUY','LONG',1,100,0.1,'USDT',0,TIMESTAMP '2026-11-30 10:00:00')");
+        var conf = new Configuration();
+        conf.addMapper(StrategyFillAllocationMapper.class);
+        var factory = new SqlSessionFactoryBean();
+        factory.setDataSource(source);
+        factory.setConfiguration(conf);
+        factory.setMapperLocations(new PathMatchingResourcePatternResolver().getResources("classpath*:mapper/quant/StrategyFillAllocationMapper.xml"));
+        var mapper = new SqlSessionTemplate(Objects.requireNonNull(factory.getObject())).getMapper(StrategyFillAllocationMapper.class);
+        var audit = new StrategyFillAuditService(mapper);
+
+        var first = audit.reconcile(1L, "BTCUSDT", 2);
+        assertEquals(2, first.sampledCount());
+        assertTrue(first.hasMore());
+        assertEquals("BTCUSDT", first.nextCursorSymbol());
+        assertEquals("102", first.nextCursorTradeId());
+        assertEquals(1L, first.sampledStatusCounts().get("DUPLICATE_JOURNAL_IDENTITY"));
+        assertEquals("3", first.coverage().get("union_identity_count"));
+        assertEquals("4", first.coverage().get("journal_row_count"));
+        assertEquals("1", first.coverage().get("journal_duplicate_rows"));
+
+        var second = audit.reconcile(1L, "BTCUSDT", 2, first.nextCursorSymbol(), Long.valueOf(first.nextCursorTradeId()));
+        assertEquals(1, second.sampledCount());
+        assertFalse(second.hasMore());
+        assertNull(second.nextCursorSymbol());
+        assertEquals(1L, second.sampledStatusCounts().get("CONSISTENT"));
+        assertThrows(IllegalArgumentException.class, () -> audit.reconcile(1L, "BTCUSDT", 2, "ETHUSDT", 102L));
+        assertThrows(IllegalArgumentException.class, () -> audit.reconcile(1L, "BTCUSDT", 2, "BTCUSDT", null));
+    }
+
+    @Test
     void endpointRequiresAllocationViewPermission() throws Exception {
         var method = StrategyFillAuditController.class.getMethod("summary", String.class, String.class, String.class, String.class);
         assertArrayEquals(new String[]{"/summary"}, method.getAnnotation(GetMapping.class).value());
