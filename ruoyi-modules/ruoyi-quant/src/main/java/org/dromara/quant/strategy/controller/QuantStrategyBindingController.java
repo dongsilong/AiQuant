@@ -215,9 +215,6 @@ public class QuantStrategyBindingController {
             if (item.getMarginMode() == null || item.getMarginMode().isBlank()) {
                 item.setMarginMode(strategy.getDefaultMarginMode());
             }
-            if (item.getParamsJson() == null || item.getParamsJson().isBlank()) {
-                item.setParamsJson(strategy.getParamsJson());
-            }
             if (item.getStatus() == null || item.getStatus().isBlank()) {
                 item.setStatus("0");
             }
