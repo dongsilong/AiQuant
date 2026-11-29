@@ -100,10 +100,26 @@ public interface StrategyPlugin {
     }
 
     /**
-     * 交易所侧保护意图；默认无保护单，由 Runtime 统一同步。
+     * 交易所侧保护意图；Runtime 负责挂单、撤单和恢复。
      */
     default List<ProtectionSignal> evaluateProtection(StrategyContext context, Map<String, Object> params) {
         return List.of();
+    }
+
+    /**
+     * 在策略保护意图基础上合并运行时冻结的硬止损与交易对止损事实。
+     */
+    default List<ProtectionSignal> evaluateProtection(StrategyContext context, Map<String, Object> params,
+        BigDecimal hardStopRatio, BigDecimal frozenHardStopPrice, BigDecimal frozenSymbolStopLossRatio) {
+        return evaluateProtection(context, params);
+    }
+
+    /**
+     * 根据已按交易所规则规范化的保护触发价计算本地退出信号。
+     */
+    default List<ExitSignal> evaluateProtectionExit(StrategyContext context, Map<String, Object> params,
+        List<ProtectionSignal> normalizedSignals) {
+        return evaluateExit(context, params);
     }
 
 }
