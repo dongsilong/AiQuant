@@ -166,4 +166,29 @@ class StrategyPluginVersionAuditServiceTest {
 
         assertEquals(java.util.List.of(), service.findRetirementBlockers("kline_slope_rate", "2.0"));
     }
+
+
+    @Test
+    void retirementGateRejectsPluginVersionStillBoundByStrategyDefinition() {
+        var strategyMapper = org.mockito.Mockito.mock(org.dromara.quant.strategy.mapper.QuantStrategyMapper.class);
+        var instanceMapper = org.mockito.Mockito.mock(org.dromara.quant.strategy.mapper.QuantStrategyInstanceMapper.class);
+        var positionStateService = org.mockito.Mockito.mock(org.dromara.quant.runtime.service.StrategyPositionStateService.class);
+        var registry = new org.dromara.quant.strategy.StrategyPluginRegistry(java.util.List.of());
+        var strategy = new org.dromara.quant.strategy.domain.QuantStrategy();
+        strategy.setId(21L);
+        strategy.setPluginCode("kline_slope_rate");
+        strategy.setPluginVersion("2.0");
+        org.mockito.Mockito.when(strategyMapper.selectList(org.mockito.ArgumentMatchers.any()))
+            .thenReturn(java.util.List.of(strategy));
+        org.mockito.Mockito.when(positionStateService.findUnclosed()).thenReturn(java.util.List.of());
+        org.mockito.Mockito.when(positionStateService.findClosedProtectionCleanupPending())
+            .thenReturn(java.util.List.of());
+
+        var service = new StrategyPluginVersionAuditService(
+            strategyMapper, instanceMapper, positionStateService, registry);
+
+        org.junit.jupiter.api.Assertions.assertThrows(
+            org.dromara.common.core.exception.ServiceException.class,
+            () -> service.assertCanRetire("kline_slope_rate", "2.0"));
+    }
 }
