@@ -543,7 +543,7 @@ public class StrategyRuntimeService {
         // 停止开仓不等于停止已有持仓的保护，重启后仍恢复未平仓实例。
         Set<Long> discovered = new HashSet<>();
         instances.forEach(instance -> discovered.add(instance.getId()));
-        for (QuantStrategyPositionState state : stateService.findUnclosed()) {
+        for (QuantStrategyPositionState state : stateService.findUnclosedSingle()) {
             if (discovered.add(state.getInstanceId())) {
                 QuantStrategyInstance instance = instanceMapper.selectById(state.getInstanceId());
                 if (instance != null && "STOPPED".equals(instance.getStatus())) {
