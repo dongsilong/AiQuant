@@ -115,7 +115,8 @@ SELECT k.credential_id, k.symbol, k.exchange_trade_id,
               AND t.exchange_trade_id IS NOT NULL AND t.strategy_id IS NULL AND t.strategy_instance_id IS NULL THEN 'UNATTRIBUTED_NON_STRATEGY'
          WHEN j.exchange_trade_id IS NULL AND a.exchange_trade_id IS NULL
               AND t.exchange_trade_id IS NOT NULL
-              AND ((t.strategy_id IS NULL) <> (t.strategy_instance_id IS NULL)) THEN 'ACCOUNT_PARTIAL_STRATEGY_ATTRIBUTION'
+              AND ((t.strategy_id IS NULL AND t.strategy_instance_id IS NOT NULL)
+                   OR (t.strategy_id IS NOT NULL AND t.strategy_instance_id IS NULL)) THEN 'ACCOUNT_PARTIAL_STRATEGY_ATTRIBUTION'
          WHEN j.exchange_trade_id IS NULL AND a.exchange_trade_id IS NULL THEN 'ACCOUNT_TRADE_WITHOUT_JOURNAL'
          WHEN j.exchange_trade_id IS NULL THEN 'ALLOCATION_WITHOUT_JOURNAL'
          WHEN a.exchange_trade_id IS NULL THEN 'JOURNAL_WITHOUT_ALLOCATION'
