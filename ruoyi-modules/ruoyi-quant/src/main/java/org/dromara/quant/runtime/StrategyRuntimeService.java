@@ -1390,6 +1390,8 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             return false;
         }
 
+        // 必须先解析策略定义固定的插件版本；缺少历史实现时不关闭已有 Runtime，也不回退到新版本。
+        StrategyPlugin plugin = pluginRegistry.require(strategy.getPluginCode(), strategy.getPluginVersion());
         QuantStrategyPositionState existingState = stateService.findByInstance(instance.getId());
         boolean hasOpenPosition =
                             existingState != null && !"CLOSED".equals(existingState.getStatus()) && ((existingState.getPositionQty() != null && existingState.getPositionQty().signum() > 0) || existingState.getPendingAction() != null || "PROTECTION_CLEANUP".equals(existingState.getStatus()));
@@ -1464,7 +1466,6 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             if (leaseSnapshot == null) return false;
         }
 
-        StrategyPlugin plugin = pluginRegistry.require(strategy.getPluginCode(), strategy.getPluginVersion());
         Map<String, Object> params = mergedParams(strategy, strategySymbol);
         org.dromara.quant.strategy.StrategyParameterValidator.validate(plugin, params);
         validateProtectionRatios(strategy, strategySymbol);
