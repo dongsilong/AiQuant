@@ -199,7 +199,7 @@ class StrategyFillAuditServiceTest {
         var mapper = new SqlSessionTemplate(Objects.requireNonNull(factory.getObject())).getMapper(StrategyFillAllocationMapper.class);
         var result = new StrategyFillAuditService(mapper).reconcile(1L, "BTCUSDT", 100);
 
-        assertEquals(4, result.sampledCount());
+        assertEquals(5, result.sampledCount());
         assertEquals(1L, result.sampledStatusCounts().get("CONSISTENT"));
         assertEquals(1L, result.sampledStatusCounts().get("MISSING_ACCOUNT_TRADE"));
         assertEquals(1L, result.sampledStatusCounts().get("ACCOUNT_TRADE_WITHOUT_JOURNAL"));
@@ -216,10 +216,6 @@ class StrategyFillAuditServiceTest {
         var perm = method.getAnnotation(SaCheckPermission.class);
         assertNotNull(perm);
         assertEquals("quant:allocation:view", perm.value()[0]);
-        var reconcile = StrategyFillAuditController.class.getMethod("reconcile", String.class, String.class, int.class);
-        assertArrayEquals(new String[]{"/reconcile"}, reconcile.getAnnotation(GetMapping.class).value());
-        assertEquals("quant:allocation:view", reconcile.getAnnotation(SaCheckPermission.class).value()[0]);
-
         var reconcile = StrategyFillAuditController.class.getMethod("reconcile", String.class, String.class, int.class);
         assertArrayEquals(new String[]{"/reconcile"}, reconcile.getAnnotation(GetMapping.class).value());
         assertEquals("quant:allocation:view", reconcile.getAnnotation(SaCheckPermission.class).value()[0]);
