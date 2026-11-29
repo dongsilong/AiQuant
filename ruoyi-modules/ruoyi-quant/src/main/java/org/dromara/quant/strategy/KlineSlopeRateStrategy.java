@@ -300,10 +300,14 @@ public final class KlineSlopeRateStrategy implements StrategyPlugin {
      */
     @Override
     public EntryEvaluation evaluateEntry(StrategyContext context, Map<String, Object> params, EntryMarketData marketData) {
-        SlopeEvaluation slope = calculateSlope(context, params);
-        if (slope == null || !slope.entryApproved()) {
+        StrategyMarketTelemetry telemetry = marketData.telemetry() == null
+            ? evaluateMarketTelemetry(context, params) : marketData.telemetry();
+        if (telemetry == null || !telemetry.entryApproved()) {
             return EntryEvaluation.noSignal();
         }
+        SlopeEvaluation slope = new SlopeEvaluation(telemetry.currentPrice(), telemetry.referenceOpenPrice(),
+            telemetry.slopePercent(), telemetry.degrees(), telemetry.rawDegrees(), telemetry.entryThreshold(),
+            telemetry.entryApproved());
         if (!requiresEntryMarketData(params)) {
             return evaluateEntry(context, params, null, null, slope)
                 .map(EntryEvaluation::signalReady).orElseGet(EntryEvaluation::noSignal);
