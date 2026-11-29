@@ -33,4 +33,60 @@ WHERE credential_id=#{credentialId} AND strategy_id=#{strategyId}
   AND strategy_instance_id=#{instanceId} AND symbol=#{symbol}
 GROUP BY COALESCE(NULLIF(UPPER(TRIM(allocated_fee_asset)),''),'UNKNOWN')
 ORDER BY fee_asset]]></select>
+    <select id="reconcileLedgers" resultType="map" timeout="5"><![CDATA[
+WITH fill_keys AS (
+    SELECT credential_id, symbol, exchange_trade_id
+    FROM quant_strategy_fill_journal
+    WHERE credential_id=#{credentialId}
+      AND (#{symbol} IS NULL OR symbol=#{symbol})
+    UNION
+    SELECT credential_id, symbol, exchange_trade_id
+    FROM quant_strategy_fill_allocation
+    WHERE credential_id=#{credentialId}
+      AND (#{symbol} IS NULL OR symbol=#{symbol})
+)
+SELECT k.credential_id, k.symbol, k.exchange_trade_id,
+       j.exchange_order_id AS journal_order_id,
+       a.exchange_order_id AS allocation_order_id,
+       j.attribution_status,
+       j.side AS journal_side, a.side AS allocation_side,
+       j.position_side AS journal_position_side,
+       j.quantity AS journal_quantity, a.allocated_qty AS allocated_quantity,
+       j.price AS journal_price, a.allocated_price AS allocated_price,
+       j.commission AS journal_commission, a.allocated_fee AS allocated_fee,
+       j.commission_asset AS journal_fee_asset, a.allocated_fee_asset AS allocated_fee_asset,
+       j.realized_pnl AS journal_realized_pnl, a.realized_pnl AS allocated_realized_pnl,
+       i.strategy_id AS intent_strategy_id, a.strategy_id AS allocated_strategy_id,
+       i.strategy_instance_id AS intent_instance_id, a.strategy_instance_id AS allocated_instance_id,
+       i.position_side AS intent_position_side, i.fill_role AS intent_fill_role,
+       CASE
+         WHEN j.exchange_trade_id IS NULL THEN 'ALLOCATION_WITHOUT_JOURNAL'
+         WHEN a.exchange_trade_id IS NULL THEN 'JOURNAL_WITHOUT_ALLOCATION'
+         WHEN j.attribution_status='CONFLICT' THEN 'JOURNAL_CONFLICT'
+         WHEN j.attribution_status&lt;&gt;'ATTRIBUTED' THEN 'ATTRIBUTION_STATUS_MISMATCH'
+         WHEN i.exchange_order_id IS NULL THEN 'ORDER_INTENT_MISSING'
+         WHEN NOT (j.exchange_order_id &lt;=&gt; a.exchange_order_id) THEN 'ORDER_ID_MISMATCH'
+         WHEN NOT (UPPER(j.side) &lt;=&gt; UPPER(a.side)) THEN 'SIDE_MISMATCH'
+         WHEN NOT (j.quantity &lt;=&gt; a.allocated_qty) THEN 'QUANTITY_MISMATCH'
+         WHEN NOT (j.price &lt;=&gt; a.allocated_price) THEN 'PRICE_MISMATCH'
+         WHEN NOT (j.commission &lt;=&gt; a.allocated_fee) THEN 'FEE_MISMATCH'
+         WHEN NOT (UPPER(j.commission_asset) &lt;=&gt; UPPER(a.allocated_fee_asset)) THEN 'FEE_ASSET_MISMATCH'
+         WHEN NOT (j.realized_pnl &lt;=&gt; a.realized_pnl) THEN 'REALIZED_PNL_MISMATCH'
+         WHEN NOT (i.strategy_id &lt;=&gt; a.strategy_id) THEN 'STRATEGY_MISMATCH'
+         WHEN NOT (i.strategy_instance_id &lt;=&gt; a.strategy_instance_id) THEN 'INSTANCE_MISMATCH'
+         WHEN NOT (UPPER(i.exchange_side) &lt;=&gt; UPPER(j.side)) THEN 'INTENT_SIDE_MISMATCH'
+         WHEN j.position_side IS NOT NULL AND NOT (UPPER(j.position_side) &lt;=&gt; UPPER(i.position_side)) THEN 'POSITION_SIDE_MISMATCH'
+         WHEN NOT (DATE_FORMAT(j.trade_time,'%Y-%m-%d %H:%i:%s') &lt;=&gt; DATE_FORMAT(a.trade_time,'%Y-%m-%d %H:%i:%s')) THEN 'TRADE_TIME_MISMATCH'
+         ELSE 'CONSISTENT'
+       END AS reconciliation_status
+FROM fill_keys k
+LEFT JOIN quant_strategy_fill_journal j
+  ON j.credential_id=k.credential_id AND j.symbol=k.symbol AND j.exchange_trade_id=k.exchange_trade_id
+LEFT JOIN quant_strategy_fill_allocation a
+  ON a.credential_id=k.credential_id AND a.symbol=k.symbol AND a.exchange_trade_id=k.exchange_trade_id
+LEFT JOIN quant_strategy_order_intent i
+  ON i.credential_id=k.credential_id AND i.symbol=k.symbol AND i.exchange_order_id=COALESCE(j.exchange_order_id,a.exchange_order_id)
+ORDER BY COALESCE(j.trade_time,a.trade_time) DESC, k.exchange_trade_id DESC
+LIMIT #{limit}
+]]></select>
 </mapper>
