@@ -349,6 +349,16 @@ public final class KlineSlopeRateStrategy implements StrategyPlugin {
     }
 
     @Override
+    public boolean requiresEntryProtectionCleanup() {
+        return true;
+    }
+
+    @Override
+    public boolean requiresPostOpenLocalProtectionCheck() {
+        return true;
+    }
+
+    @Override
     public StrategyMarketTelemetry evaluateMarketTelemetry(StrategyContext context, Map<String, Object> params) {
         SlopeEvaluation evaluation = calculateSlope(context, params);
         return evaluation == null ? null : new StrategyMarketTelemetry(
