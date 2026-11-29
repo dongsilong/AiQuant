@@ -111,6 +111,63 @@ class DualHedgeOrderFactRecoveryServiceTest {
     }
 
     @Test
+    void reusesClosedLegStateForANewConfirmedRound() {
+        QuantStrategyHedgeRound round = round();
+        round.setHedgeRoundKey("round-2");
+        round.setLongIdempotencyKey("round-2:LONG:OPEN");
+        round.setShortIdempotencyKey("round-2:SHORT:OPEN");
+        when(positionSnapshotQuery.query(3L, credential)).thenReturn(List.of(
+            position("LONG", "2"), position("SHORT", "2")));
+        when(executionRecordService.find(3L, "round-2:LONG:OPEN")).thenReturn(execution("round-2:LONG:OPEN", "CONFIRMED"));
+        when(executionRecordService.find(3L, "round-2:SHORT:OPEN")).thenReturn(execution("round-2:SHORT:OPEN", "CONFIRMED"));
+        when(orderMapper.selectList(any(Wrapper.class))).thenReturn(List.of());
+        when(tradeMapper.selectList(any(Wrapper.class))).thenReturn(
+            List.of(trade(101L, "LONG", "BUY")), List.of(trade(101L, "LONG", "BUY")),
+            List.of(trade(102L, "SHORT", "SELL")), List.of(trade(102L, "SHORT", "SELL")));
+        when(gateway.queryOrder(credential, "BTCUSDT", 101L, "client-long")).thenReturn(order(101L, "client-long", "BUY", "LONG"));
+        when(gateway.queryOrder(credential, "BTCUSDT", 102L, "client-short")).thenReturn(order(102L, "client-short", "SELL", "SHORT"));
+        when(orderLedgerService.syncSnapshot(eq(3L), eq("BTCUSDT"), any(ExchangeGateway.OrderSnapshot.class)))
+            .thenAnswer(invocation -> ledgerOrder(invocation.getArgument(2)));
+        when(orderMapper.mergeExchangeFactIfMonotonic(any())).thenReturn(1);
+        var closedLong = closedLeg("LONG");
+        var closedShort = closedLeg("SHORT");
+        when(positionStateService.findByInstanceAndLeg(2L, "LONG")).thenReturn(closedLong);
+        when(positionStateService.findByInstanceAndLeg(2L, "SHORT")).thenReturn(closedShort);
+        when(positionMapper.selectOne(any(Wrapper.class))).thenReturn(localPosition(301L, "LONG"), localPosition(302L, "SHORT"));
+
+        var result = service.inspect(round, credential);
+
+        assertEquals(DualHedgeLegStateResolver.OPEN, result.longLegStatus());
+        assertEquals(DualHedgeLegStateResolver.OPEN, result.shortLegStatus());
+        assertEquals(StrategyHedgeRoundService.STATUS_OPEN, result.roundStatus());
+        verify(orderLedgerService).syncSnapshot(eq(3L), eq("BTCUSDT"),
+            argThat(snapshot -> snapshot != null && Long.valueOf(101L).equals(snapshot.orderId())));
+        verify(orderLedgerService).syncSnapshot(eq(3L), eq("BTCUSDT"),
+            argThat(snapshot -> snapshot != null && Long.valueOf(102L).equals(snapshot.orderId())));
+        verify(executionRecordService).markRecovered(any(QuantExecutionRecord.class), eq(101L), eq("FILLED"));
+        verify(executionRecordService).markRecovered(any(QuantExecutionRecord.class), eq(102L), eq("FILLED"));
+        verify(orderMapper, times(2)).mergeExchangeFactIfMonotonic(any());
+        var recoveredStates = org.mockito.ArgumentCaptor.forClass(org.dromara.quant.runtime.domain.QuantStrategyPositionState.class);
+        verify(positionStateService, times(2)).replaceClosedForNewCycle(any(), recoveredStates.capture());
+        verify(positionStateService, never()).save(any());
+        assertEquals(List.of("LONG", "SHORT"), recoveredStates.getAllValues().stream()
+            .map(org.dromara.quant.runtime.domain.QuantStrategyPositionState::getLegKey).toList());
+        assertEquals(List.of("OPEN", "OPEN"), recoveredStates.getAllValues().stream()
+            .map(org.dromara.quant.runtime.domain.QuantStrategyPositionState::getStatus).toList());
+        assertEquals(List.of("round-2", "round-2"), recoveredStates.getAllValues().stream()
+            .map(org.dromara.quant.runtime.domain.QuantStrategyPositionState::getStrategyCycleKey).toList());
+        assertEquals(List.of(
+            org.dromara.quant.runtime.DualHedgePositionCycleKey.of("round-2", "LONG"),
+            org.dromara.quant.runtime.DualHedgePositionCycleKey.of("round-2", "SHORT")),
+            recoveredStates.getAllValues().stream()
+                .map(org.dromara.quant.runtime.domain.QuantStrategyPositionState::getPositionCycleKey).toList());
+        assertEquals(List.of(true, true), recoveredStates.getAllValues().stream()
+            .map(org.dromara.quant.runtime.domain.QuantStrategyPositionState::getUnsafeRecovery).toList());
+        assertEquals(List.of(301L, 302L), recoveredStates.getAllValues().stream()
+            .map(org.dromara.quant.runtime.domain.QuantStrategyPositionState::getPositionId).toList());
+    }
+
+    @Test
     void doesNotRegressExistingClosingLegState() {
         QuantStrategyHedgeRound round = round();
         when(positionSnapshotQuery.query(3L, credential)).thenReturn(List.of(
@@ -170,6 +227,19 @@ class DualHedgeOrderFactRecoveryServiceTest {
         assertThrows(IllegalStateException.class, () -> service.inspect(round, credential));
 
         verifyNoInteractions(positionSnapshotQuery, gateway, executionRecordService, roundService);
+    }
+
+    private static org.dromara.quant.runtime.domain.QuantStrategyPositionState closedLeg(String leg) {
+        var state = new org.dromara.quant.runtime.domain.QuantStrategyPositionState();
+        state.setId("LONG".equals(leg) ? 501L : 502L);
+        state.setVersion(4);
+        state.setInstanceId(2L);
+        state.setLegKey(leg);
+        state.setStatus("CLOSED");
+        state.setPositionQty(BigDecimal.ZERO);
+        state.setRecoveryRequired(false);
+        state.setUnsafeRecovery(false);
+        return state;
     }
 
     private static QuantStrategyHedgeRound round() {
