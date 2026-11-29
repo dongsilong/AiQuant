@@ -352,7 +352,10 @@ public class StrategyRuntimeService {
         }
         Set<String> targets = new HashSet<>();
         if (hardStopRatio != null && hardStopRatio.signum() > 0 && hardStopRatio.compareTo(BigDecimal.ONE) < 0 && position.getEntryPrice() != null && position.getEntryPrice().signum() > 0) {
-            BigDecimal stop = KlineSlopeRateStrategy.priceForReturn(position.getEntryPrice(), position.getPositionSide(), hardStopRatio.negate(), leverage);
+            BigDecimal priceRate = hardStopRatio.negate().divide(BigDecimal.valueOf(Math.max(1, leverage)), 12, RoundingMode.HALF_UP);
+            BigDecimal stop = "SHORT".equalsIgnoreCase(position.getPositionSide())
+                ? position.getEntryPrice().multiply(BigDecimal.ONE.subtract(priceRate))
+                : position.getEntryPrice().multiply(BigDecimal.ONE.add(priceRate));
             addProtectionTarget(targets, "STOP_MARKET", position.getQuantity(), stop, rule);
         }
         List<ProtectionSignal> result = new ArrayList<>();
@@ -2972,7 +2975,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
              runtime.position.getEntryPrice(), leverage, openRatio, openTime, paper ? null : filledOpen.orderId(), signal.get().reason());
             log.info("实时策略开仓 instanceId={} symbol={} direction={} price={} quantity={} reason={}", runtime.instance.getId(), runtime.symbol.getSymbol(), direction,
              context.currentPrice(), quantity, signal.get().reason());
-            // kline_slope_rate 开仓成交后先检查本地镜像保护，避免提交已穿价的 Binance 条件单。
+            // 按插件声明执行开仓成交后的本地保护检查，避免提交已穿价的 Binance 条件单。
             if (runtime.plugin.requiresPostOpenLocalProtectionCheck()) {
                 evaluateExit(runtime, openedContext);
             }
