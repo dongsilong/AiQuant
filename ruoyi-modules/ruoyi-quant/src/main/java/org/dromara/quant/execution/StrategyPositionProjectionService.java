@@ -69,7 +69,7 @@ public class StrategyPositionProjectionService {
      */
     public void project(long credentialId, QuantOrder verifiedOrder, ExchangeGateway.TradeSnapshot trade, StrategyPositionAccounting.PositionSide positionSide,
                         StrategyPositionAccounting.Role verifiedRole) {
-        if (credentialId <= 0 || verifiedOrder == null || trade == null || verifiedOrder.getCredentialId() == null || verifiedOrder.getCredentialId() != credentialId || verifiedOrder.getStrategyId() == null || verifiedOrder.getStrategyId() <= 0 || verifiedOrder.getStrategyInstanceId() == null || verifiedOrder.getStrategyInstanceId() <= 0 || trade.tradeId() == null || trade.tradeId() <= 0 || trade.orderId() == null || trade.orderId() <= 0 || !trade.orderId().equals(verifiedOrder.getExchangeOrderId()) || trade.symbol() == null || verifiedOrder.getSymbol() == null || !trade.symbol().equalsIgnoreCase(verifiedOrder.getSymbol()) || trade.time() == null || trade.side() == null || !(trade.side().equalsIgnoreCase("BUY") || trade.side().equalsIgnoreCase("SELL")) || trade.quantity() == null || trade.price() == null || trade.commission() == null || trade.realizedPnl() == null || positionSide == null || verifiedRole == null || verifiedOrder.getPositionSide() == null || !verifiedOrder.getPositionSide().equalsIgnoreCase(positionSide.name()) || verifiedOrder.getSide() == null || !verifiedOrder.getSide().equalsIgnoreCase(trade.side()) || verifiedRole == StrategyPositionAccounting.Role.OPEN && Boolean.TRUE.equals(verifiedOrder.getReduceOnly()) || verifiedRole == StrategyPositionAccounting.Role.CLOSE && !Boolean.TRUE.equals(verifiedOrder.getReduceOnly())) {
+        if (credentialId <= 0 || verifiedOrder == null || trade == null || verifiedOrder.getCredentialId() == null || verifiedOrder.getCredentialId() != credentialId || verifiedOrder.getStrategyId() == null || verifiedOrder.getStrategyId() <= 0 || verifiedOrder.getStrategyInstanceId() == null || verifiedOrder.getStrategyInstanceId() <= 0 || trade.tradeId() == null || trade.tradeId() <= 0 || trade.orderId() == null || trade.orderId() <= 0 || !trade.orderId().equals(verifiedOrder.getExchangeOrderId()) || trade.symbol() == null || verifiedOrder.getSymbol() == null || !trade.symbol().equalsIgnoreCase(verifiedOrder.getSymbol()) || trade.time() == null || trade.side() == null || !(trade.side().equalsIgnoreCase("BUY") || trade.side().equalsIgnoreCase("SELL")) || trade.quantity() == null || trade.price() == null || trade.commission() == null || trade.realizedPnl() == null || positionSide == null || verifiedRole == null || verifiedOrder.getPositionSide() == null || !(verifiedOrder.getPositionSide().equalsIgnoreCase("BOTH") || verifiedOrder.getPositionSide().equalsIgnoreCase(positionSide.name())) || verifiedOrder.getSide() == null || !verifiedOrder.getSide().equalsIgnoreCase(trade.side()) || verifiedRole == StrategyPositionAccounting.Role.OPEN && Boolean.TRUE.equals(verifiedOrder.getReduceOnly()) || verifiedRole == StrategyPositionAccounting.Role.CLOSE && !Boolean.TRUE.equals(verifiedOrder.getReduceOnly())) {
             throw new IllegalStateException("Unverified strategy order, position side or OPEN/CLOSE origin");
         }
         String symbol = TradingSymbolValidator.normalize(trade.symbol());
@@ -92,10 +92,12 @@ public class StrategyPositionProjectionService {
             // Never trust a requested role or mutable QuantOrder alone. Intent
             // must originate from a separately persisted exact-order record.
             Map<String, Object> intent = mapper.verifiedIntent(credentialId, symbol, trade.orderId());
+            Object intentCycleKeyValue = intent == null ? null : intent.get("position_cycle_key");
             if (intent == null || asLong(intent, "strategy_id") != strategyId || asLong(intent, "strategy_instance_id") != instanceId || !positionSide.name().equals(intent.get(
-                "position_side")) || !verifiedRole.name().equals(intent.get("fill_role")) || !trade.side().equalsIgnoreCase(String.valueOf(intent.get("exchange_side"))) || verifiedOrder.getClientOrderId() == null || !verifiedOrder.getClientOrderId().equals(intent.get("client_order_id"))) {
-                throw new IllegalStateException("No immutable, matching strategy execution intent");
+                "position_side")) || !verifiedRole.name().equals(intent.get("fill_role")) || !trade.side().equalsIgnoreCase(String.valueOf(intent.get("exchange_side"))) || verifiedOrder.getClientOrderId() == null || !verifiedOrder.getClientOrderId().equals(intent.get("client_order_id")) || !(intentCycleKeyValue instanceof String intentCycleKey) || intentCycleKey.isBlank()) {
+                throw new IllegalStateException("No immutable, matching strategy execution intent or position-cycle identity");
             }
+            String positionCycleKey = (String) intentCycleKeyValue;
             mapper.ensure(credentialId, symbol, instanceId, positionSide.name(), strategyId);
             Map<String, Object> row = mapper.lock(credentialId, symbol, instanceId, positionSide.name());
             if (row == null || asLong(row, "strategy_id") != strategyId) {
@@ -103,7 +105,7 @@ public class StrategyPositionProjectionService {
             }
             Map<String, Object> previous = mapper.existing(credentialId, symbol, trade.tradeId());
             if (previous != null) {
-                if (asLong(previous, "strategy_id") != strategyId || asLong(previous, "strategy_instance_id") != instanceId || asLong(previous, "exchange_order_id") != trade.orderId() || !positionSide.name().equals(previous.get("position_side")) || !verifiedRole.name().equals(previous.get("fill_role")) || !trade.side().equalsIgnoreCase(String.valueOf(previous.get("exchange_side"))) || decimal(previous, "quantity").compareTo(trade.quantity()) != 0 || decimal(previous, "fill_price").compareTo(trade.price()) != 0 || decimal(previous, "commission").compareTo(trade.commission()) != 0 || !feeAsset.equals(previous.get("commission_asset")) || decimal(previous, "realized_pnl").compareTo(trade.realizedPnl()) != 0 || !when.equals(time(previous, "trade_time"))) {
+                if (asLong(previous, "strategy_id") != strategyId || asLong(previous, "strategy_instance_id") != instanceId || asLong(previous, "exchange_order_id") != trade.orderId() || !positionSide.name().equals(previous.get("position_side")) || !verifiedRole.name().equals(previous.get("fill_role")) || !trade.side().equalsIgnoreCase(String.valueOf(previous.get("exchange_side"))) || !positionCycleKey.equals(previous.get("position_cycle_key")) || decimal(previous, "quantity").compareTo(trade.quantity()) != 0 || decimal(previous, "fill_price").compareTo(trade.price()) != 0 || decimal(previous, "commission").compareTo(trade.commission()) != 0 || !feeAsset.equals(previous.get("commission_asset")) || decimal(previous, "realized_pnl").compareTo(trade.realizedPnl()) != 0 || !when.equals(time(previous, "trade_time"))) {
                     throw new IllegalStateException("Exchange trade replay conflicts with immutable attribution");
                 }
                 return;
@@ -119,18 +121,25 @@ public class StrategyPositionProjectionService {
             }
             var current = new StrategyPositionAccounting.State(decimal(row, "open_quantity"), decimal(row, "cost_basis"), decimal(row, "realized_pnl"), decimal(row, "commissions"
             ), asLong(row, "cycle_number"));
-            var next = StrategyPositionAccounting.apply(current, fact);
             Long cycleId = row.get("cycle_id") == null ? null : asLong(row, "cycle_id");
+            if (current.openQuantity().signum() > 0) {
+                if (cycleId == null || !positionCycleKey.equals(mapper.cyclePositionKey(cycleId))) {
+                    throw new IllegalStateException("Active inventory does not match immutable position-cycle identity");
+                }
+            } else if (verifiedRole != StrategyPositionAccounting.Role.OPEN) {
+                throw new IllegalStateException("Close fill has no active strategy position cycle");
+            }
+            var next = StrategyPositionAccounting.apply(current, fact);
             if (verifiedRole == StrategyPositionAccounting.Role.OPEN && current.openQuantity().signum() == 0) {
                 cycleId = IdWorker.getId();
-                if (mapper.openCycle(cycleId, credentialId, symbol, instanceId, positionSide.name(), next.cycle(), when) != 1) {
+                if (mapper.openCycle(cycleId, credentialId, symbol, instanceId, positionSide.name(), next.cycle(), positionCycleKey, when) != 1) {
                     throw new IllegalStateException("Cannot create position cycle");
                 }
             }
             if (cycleId == null) {
                 throw new IllegalStateException("Position cycle not provable");
             }
-            if (mapper.insertFill(IdWorker.getId(), credentialId, symbol, strategyId, instanceId, cycleId, trade.tradeId(), trade.orderId(), positionSide.name(),
+            if (mapper.insertFill(IdWorker.getId(), credentialId, symbol, strategyId, instanceId, cycleId, positionCycleKey, trade.tradeId(), trade.orderId(), positionSide.name(),
                 verifiedRole.name(), trade.side().toUpperCase(Locale.ROOT), trade.quantity(), trade.price(), trade.commission(), feeAsset, trade.realizedPnl(), when) != 1) {
                 throw new IllegalStateException("Cannot persist immutable fill event");
             }
