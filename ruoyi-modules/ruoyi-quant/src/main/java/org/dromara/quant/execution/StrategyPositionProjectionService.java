@@ -161,7 +161,8 @@ public class StrategyPositionProjectionService {
             }
             BigDecimal entryPrice = next.openQuantity().signum() == 0 ? null
                 : next.costBasis().divide(next.openQuantity(), MathContext.DECIMAL128);
-            if (stateMapper.updateFillProjection(instanceId, positionCycleKey, next.openQuantity(), entryPrice, next.realizedPnl()) != 1) {
+            String legKey = verifiedOrder.getPositionSide().equalsIgnoreCase("BOTH") ? "SINGLE" : positionSide.name();
+            if (stateMapper.updateFillProjection(instanceId, legKey, positionCycleKey, next.openQuantity(), entryPrice, next.realizedPnl()) != 1) {
                 throw new IllegalStateException("Runtime position state does not match the immutable position-cycle identity");
             }
         });
