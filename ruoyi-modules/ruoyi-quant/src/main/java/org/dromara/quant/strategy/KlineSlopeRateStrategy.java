@@ -528,6 +528,12 @@ public final class KlineSlopeRateStrategy implements StrategyPlugin {
      */
     @Override
     public List<ProtectionSignal> evaluateProtection(StrategyContext context, Map<String, Object> params) {
+        return evaluateProtection(context, params, null, null, null);
+    }
+
+    @Override
+    public List<ProtectionSignal> evaluateProtection(StrategyContext context, Map<String, Object> params,
+        BigDecimal hardStopRatio, BigDecimal frozenHardStopPrice, BigDecimal frozenSymbolStopLossRatio) {
         if (!validPosition(context)) {
             return List.of();
         }
@@ -537,6 +543,16 @@ public final class KlineSlopeRateStrategy implements StrategyPlugin {
         BigDecimal step = rate(params, "stepRatio", "StepRatio", DEFAULT_STEP_RATIO);
         int leverage = leverage(context);
         List<ProtectionSignal> result = new ArrayList<>();
+        if (hardStopRatio != null && hardStopRatio.signum() > 0) {
+            BigDecimal trigger = unifiedProtection(params) && frozenHardStopPrice != null ? frozenHardStopPrice
+                : protectionPrice(context.entryPrice(), context.direction(), hardStopRatio.negate(), leverage, params);
+            result.add(new ProtectionSignal("HARD_STOP", "STOP_MARKET", BigDecimal.ONE, ProtectionSignal.QuantityBase.CURRENT,
+                trigger, "固定硬止损"));
+        }
+        if (frozenSymbolStopLossRatio != null && frozenSymbolStopLossRatio.signum() > 0 && !unifiedProtection(params)) {
+            result.add(new ProtectionSignal("SYMBOL_STOP", "STOP_MARKET", BigDecimal.ONE, ProtectionSignal.QuantityBase.CURRENT,
+                priceForReturn(context.entryPrice(), context.direction(), frozenSymbolStopLossRatio.negate(), leverage), "交易对绑定止损"));
+        }
         if (!unifiedProtection(params)) {
             result.add(new ProtectionSignal(PROTECTION_LOCAL_STOP, "STOP_MARKET", BigDecimal.ONE, ProtectionSignal.QuantityBase.CURRENT, protectionPrice(context.entryPrice(),
                 context.direction(), localStop.negate(), leverage, params), "Binance 本地止损镜像"));
@@ -560,6 +576,37 @@ public final class KlineSlopeRateStrategy implements StrategyPlugin {
             default -> 3;
         }));
         return result;
+    }
+
+    @Override
+    public List<ExitSignal> evaluateProtectionExit(StrategyContext context, Map<String, Object> params,
+        List<ProtectionSignal> normalizedSignals) {
+        if (!validPosition(context)) {
+            return List.of();
+        }
+        BigDecimal triggerPrice = markPriceProtection(params) ? context.markPrice() : context.currentPrice();
+        if (triggerPrice == null) {
+            return List.of();
+        }
+        boolean shortPosition = "SHORT".equalsIgnoreCase(context.direction());
+        for (ProtectionSignal signal : normalizedSignals) {
+            BigDecimal trigger = signal.triggerPrice();
+            boolean profit = "TAKE_PROFIT_MARKET".equals(signal.orderType());
+            boolean triggered = shortPosition == profit ? triggerPrice.compareTo(trigger) <= 0 : triggerPrice.compareTo(trigger) >= 0;
+            if (!triggered) {
+                continue;
+            }
+            String type = switch (signal.type()) {
+                case PROTECTION_LOCAL_STOP -> EXIT_LOCAL_STOP;
+                case PROTECTION_FIRST_TP -> EXIT_FIRST_TP;
+                case PROTECTION_STEP_TP -> EXIT_STEP_TP;
+                default -> signal.type() + "_LOSS";
+            };
+            boolean firstTakeProfit = PROTECTION_FIRST_TP.equals(signal.type());
+            return List.of(new ExitSignal(type, signal.quantityRate(), "本地镜像保护触发，规范化价格=" + trigger,
+                firstTakeProfit, signal.type(), firstTakeProfit ? ExitSignal.QuantityBase.INITIAL : ExitSignal.QuantityBase.CURRENT));
+        }
+        return List.of();
     }
 
     /**
