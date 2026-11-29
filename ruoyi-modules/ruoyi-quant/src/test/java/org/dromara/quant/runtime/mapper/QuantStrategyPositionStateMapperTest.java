@@ -15,6 +15,21 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @Tag("dev")
 class QuantStrategyPositionStateMapperTest {
     @Test
+    void resettingSingleStrategyReturnPeakMustNotTouchDualHedgeLegs() throws Exception {
+        Configuration configuration = new Configuration();
+        try (InputStream input = Resources.getResourceAsStream("mapper/quant/QuantStrategyPositionStateMapper.xml")) {
+            new XMLMapperBuilder(input, configuration, "mapper/quant/QuantStrategyPositionStateMapper.xml",
+                configuration.getSqlFragments()).parse();
+        }
+        BoundSql boundSql = configuration.getMappedStatement(
+            QuantStrategyPositionStateMapper.class.getName() + ".resetClosedMaximumReturnRate")
+            .getBoundSql(Map.of("instanceId", 1L));
+        String sql = boundSql.getSql().replaceAll("\\s+", " ").toLowerCase(java.util.Locale.ROOT);
+
+        assertTrue(sql.contains("instance_id = ? and leg_key = 'single' and status = 'closed'"), sql);
+    }
+
+    @Test
     void closedStateReplacementRequiresVersionAndCompletedCleanup() throws Exception {
         Configuration configuration = new Configuration();
         try (InputStream input = Resources.getResourceAsStream("mapper/quant/QuantStrategyPositionStateMapper.xml")) {
