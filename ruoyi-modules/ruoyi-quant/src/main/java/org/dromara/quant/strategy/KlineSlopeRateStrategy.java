@@ -274,6 +274,15 @@ public final class KlineSlopeRateStrategy implements StrategyPlugin {
     }
 
     /**
+     * MA方向过滤默认启用；显式关闭时不阻断开仓。
+     */
+    @Override
+    public boolean requiresEntryMarketData(Map<String, Object> params) {
+        Object value = params == null ? null : params.get("entryMaDirectionFilterEnabled");
+        return value == null || Boolean.parseBoolean(String.valueOf(value));
+    }
+
+    /**
      * 返回当前策略插件的编码、版本和展示名称。
      * FIXED: 统一对外示例为 localStopLossRate；runtime 仍兼容旧名 stopLossRatio。
      */
