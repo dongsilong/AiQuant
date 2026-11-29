@@ -61,11 +61,11 @@ public class StrategyPositionStateService {
 
     /** Update the cycle's return-rate peak atomically without advancing the strategy-state optimistic-lock version. */
     @Transactional(rollbackFor = Exception.class)
-    public int updateMaximumReturnRate(Long instanceId, Long positionId, String cycleKey, BigDecimal rate) {
-        if (instanceId == null || positionId == null || cycleKey == null || rate == null) {
+    public int updateMaximumReturnRate(Long instanceId, String legKey, Long positionId, String cycleKey, BigDecimal rate) {
+        if (instanceId == null || legKey == null || legKey.isBlank() || positionId == null || cycleKey == null || rate == null) {
             return 0;
         }
-        return mapper.updateMaximumReturnRate(instanceId, positionId, cycleKey, rate);
+        return mapper.updateMaximumReturnRate(instanceId, legKey, positionId, cycleKey, rate);
     }
 
     @Transactional(rollbackFor = Exception.class)
