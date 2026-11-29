@@ -3,6 +3,7 @@ package org.dromara.quant.execution;
 import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
 import org.dromara.quant.exchange.ExchangeGateway;
+import org.dromara.quant.runtime.DualHedgePositionCycleKey;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 
@@ -34,6 +35,11 @@ public class StrategyOrderIntentService {
      * 持久化策略订单意图和幂等键，供崩溃恢复精确对账。
      */
     public void record(long credentialId, long strategyId, long instanceId, String operation, ExchangeGateway.OrderRequest request, ExchangeGateway.OrderResult accepted) {
+        record(credentialId, strategyId, instanceId, operation, request, accepted, null);
+    }
+
+    public void record(long credentialId, long strategyId, long instanceId, String operation, ExchangeGateway.OrderRequest request,
+                       ExchangeGateway.OrderResult accepted, String expectedPositionCycleKey) {
         if (credentialId <= 0 || strategyId <= 0 || instanceId <= 0 || request == null || accepted == null || accepted.orderId() == null || accepted.orderId() <= 0
             || request.symbol() == null || request.symbol().isBlank() || request.clientOrderId() == null || request.clientOrderId().isBlank()
             || accepted.clientOrderId() == null || !request.clientOrderId().equals(accepted.clientOrderId()) || request.positionSide() == null
@@ -51,6 +57,7 @@ public class StrategyOrderIntentService {
             || !symbol.equals(pre.get("symbol")) || !role.equals(pre.get("operation_type"))
             || !side.equals(pre.get("exchange_side")) || !request.clientOrderId().equals(pre.get("client_order_id"))
             || !(pre.get("position_cycle_key") instanceof String cycleKey) || cycleKey.isBlank()
+            || expectedPositionCycleKey != null && !expectedPositionCycleKey.equals(cycleKey)
             || !(pre.get("position_side") instanceof String positionSide)
             || !java.util.Set.of("LONG", "SHORT").contains(positionSide)) {
             throw new IllegalStateException("Missing or conflicting immutable pre-dispatch strategy cycle identity");
@@ -75,6 +82,36 @@ public class StrategyOrderIntentService {
                 throw new IllegalStateException("Conflicting immutable strategy order identity", replay);
             }
         }
+    }
+
+    /**
+     * TESTNET 双开订单接受后，只能把订单身份绑定到发送前已持久化的轮次来源。
+     * 不允许在接受后凭订单方向补造预派发归属。
+     */
+    public void recordAccepted(long credentialId, long strategyId, long instanceId, String operation,
+                               ExchangeGateway.OrderRequest request, ExchangeGateway.OrderResult accepted,
+                               String positionCycleKey, String idempotencyKey) {
+        if (credentialId <= 0 || strategyId <= 0 || instanceId <= 0 || request == null || accepted == null
+            || accepted.orderId() == null || accepted.orderId() <= 0
+            || request.symbol() == null || request.symbol().isBlank() || request.clientOrderId() == null || request.clientOrderId().isBlank()
+            || accepted.clientOrderId() == null || !request.clientOrderId().equals(accepted.clientOrderId())
+            || positionCycleKey == null || positionCycleKey.isBlank() || request.positionSide() == null
+            || !"OPEN".equalsIgnoreCase(operation)
+            || request.side() == null || !java.util.Set.of("BUY", "SELL").contains(request.side().toUpperCase(Locale.ROOT))) {
+            throw new IllegalStateException("缺少 TESTNET 双开订单的确定身份或持仓周期键");
+        }
+        String role = operation.toUpperCase(Locale.ROOT);
+        String side = request.side().toUpperCase(Locale.ROOT);
+        String positionSide = request.positionSide().toUpperCase(Locale.ROOT);
+        if (!java.util.Set.of("LONG", "SHORT").contains(positionSide)
+            || !DualHedgePositionCycleKey.matchesOpenIdempotencyKey(idempotencyKey, positionSide, positionCycleKey)) {
+            throw new IllegalStateException("TESTNET 双开订单的持仓方向与轮次周期键不匹配");
+        }
+        String expected = (positionSide.equals("LONG") == role.equals("OPEN")) ? "BUY" : "SELL";
+        if (!expected.equals(side) || request.reduceOnly()) {
+            throw new IllegalStateException("TESTNET 双开订单开平仓方向与持仓方向冲突");
+        }
+        record(credentialId, strategyId, instanceId, role, request, accepted, positionCycleKey);
     }
 
     /**
