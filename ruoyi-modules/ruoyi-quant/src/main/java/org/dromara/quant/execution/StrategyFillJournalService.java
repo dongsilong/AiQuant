@@ -75,7 +75,7 @@ public class StrategyFillJournalService {
             throw new IllegalArgumentException("Valid exchange fill identity required");
         }
         StrategyFillJournalRecord existing = journal.selectByKey(
-            credentialId, fill.symbol().trim().toUpperCase(Locale.ROOT), fill.tradeId());
+            credentialId, TradingSymbolValidator.normalize(fill.symbol()), fill.tradeId());
         return existing == null ? null : attribute(fill, order, credentialId);
     }
 
