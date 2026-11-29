@@ -36,6 +36,8 @@ class StrategyPositionAccountingTest {
         assertEquals(1, s.cycle());
         s = apply(s, f(PositionSide.LONG, Role.OPEN, "BUY", "0.5", "90", "0.1", "0"));
         assertEquals(2, s.cycle());
+        assertEquals(0, s.realizedPnl().signum(), "new position cycle must not inherit prior-cycle realized PnL");
+        assertEquals(0, s.commissions().compareTo(d("0.1")), "new position cycle must not inherit prior-cycle commissions");
     }
 
     @Test
