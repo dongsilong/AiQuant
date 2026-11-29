@@ -150,6 +150,13 @@ class KlineSlopeRateStrategyTest {
     }
 
     @Test
+    void exposesInitialTakeProfitQuantityRateThroughPluginContract() {
+        assertEquals(0, new BigDecimal("0.50").compareTo(strategy.initialTakeProfitQuantityRate(Map.of())));
+        assertEquals(0, new BigDecimal("0.30").compareTo(
+            strategy.initialTakeProfitQuantityRate(Map.of("firstClosePositionRate", "0.30"))));
+    }
+
+    @Test
     void localStopUsesFivePercentReturnByDefault() {
         StrategyContext c = context("LONG", new BigDecimal("100"), null, new BigDecimal("99.4"), false, new BigDecimal("100"), null);
         var exit = strategy.evaluateExit(c, Map.of()).getFirst();
