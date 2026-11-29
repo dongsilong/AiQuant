@@ -10,6 +10,7 @@ import org.dromara.common.mybatis.core.page.PageQuery;
 import org.dromara.quant.strategy.domain.QuantStrategy;
 import org.dromara.quant.strategy.domain.StrategyPreflightResult;
 import org.dromara.quant.strategy.service.QuantStrategyService;
+import org.dromara.quant.strategy.service.StrategyPluginVersionAuditService;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -25,6 +26,7 @@ public class QuantStrategyController {
      * 当前领域服务。
      */
     private final QuantStrategyService service;
+    private final StrategyPluginVersionAuditService pluginVersionAuditService;
 
     /**
      * 查询列表数据。
@@ -106,6 +108,24 @@ public class QuantStrategyController {
     @PostMapping("/{strategyId}/instances/{instanceId}/stop")
     public R<Boolean> stopInstance(@PathVariable Long strategyId, @PathVariable Long instanceId) {
         return R.ok(service.stopInstance(strategyId, instanceId));
+    }
+
+    /**
+     * 查询当前部署中缺失的插件版本及无法确认版本的未完成持仓。
+     */
+    @SaCheckPermission("quant:strategy:query")
+    @GetMapping("/plugin-version/diagnostics")
+    public R<List<String>> pluginVersionDiagnostics() {
+        return R.ok(pluginVersionAuditService.auditMissingPluginVersions());
+    }
+
+    /**
+     * 检查指定插件版本是否仍被策略定义或未完成持仓引用。
+     */
+    @SaCheckPermission("quant:strategy:query")
+    @GetMapping("/plugin-version/{pluginCode}/{pluginVersion}/retirement-audit")
+    public R<List<String>> pluginVersionRetirementAudit(@PathVariable String pluginCode, @PathVariable String pluginVersion) {
+        return R.ok(pluginVersionAuditService.findRetirementBlockers(pluginCode, pluginVersion));
     }
 
     /**
