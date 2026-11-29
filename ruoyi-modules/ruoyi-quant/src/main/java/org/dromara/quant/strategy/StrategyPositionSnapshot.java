@@ -33,10 +33,13 @@ public final class StrategyPositionSnapshot {
         Object pluginCode = params.remove(PLUGIN_CODE_KEY);
         Object pluginVersion = params.remove(PLUGIN_VERSION_KEY);
         StrategyDescriptor descriptor = plugin.descriptor();
-        if (pluginCode != null && !descriptor.code().equals(String.valueOf(pluginCode))) {
+        if ((pluginCode == null) != (pluginVersion == null)) {
+            throw new IllegalStateException("持仓快照插件身份信息不完整，保留已有保护并等待核实");
+        }
+        if (pluginCode != null && !java.util.Objects.equals(descriptor.code(), String.valueOf(pluginCode))) {
             throw new IllegalStateException("持仓快照所属策略插件已变化，保留已有保护并等待核实");
         }
-        if (pluginVersion != null && !descriptor.version().equals(String.valueOf(pluginVersion))) {
+        if (pluginVersion != null && !java.util.Objects.equals(descriptor.version(), String.valueOf(pluginVersion))) {
             throw new IllegalStateException("持仓快照插件版本与当前运行版本不一致，保留已有保护并等待核实");
         }
         if (!plugin.supportsFrozenPositionParams(params)) {
