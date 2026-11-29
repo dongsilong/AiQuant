@@ -3,6 +3,7 @@ package org.dromara.quant.strategy;
 import org.dromara.quant.strategy.domain.QuantStrategy;
 import org.dromara.quant.strategy.domain.QuantStrategyInstance;
 
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -14,7 +15,7 @@ public interface StrategyRuntimeExtension extends StrategyPlugin {
     /**
      * 初始化或刷新该策略自己的运行时；返回 true 表示该实例由扩展运行时接管。
      */
-    boolean ensureRuntime(QuantStrategyInstance instance, QuantStrategy strategy);
+    boolean ensureRuntime(QuantStrategyInstance instance, QuantStrategy strategy, Map<String, Object> params);
 
     /**
      * 停止指定实例。非本扩展拥有的实例必须安全忽略。

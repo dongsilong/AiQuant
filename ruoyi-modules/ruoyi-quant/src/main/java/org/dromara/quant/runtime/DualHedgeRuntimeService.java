@@ -70,11 +70,13 @@ public class DualHedgeRuntimeService {
     /**
      * 由双开策略插件调用，维护双开策略自己的行情订阅和运行租约。
      */
-    public synchronized boolean ensureRuntime(QuantStrategyInstance instance, QuantStrategy strategy) {
-        return startOrRefreshRuntime(instance, strategy);
+    public synchronized boolean ensureRuntime(QuantStrategyInstance instance, QuantStrategy strategy,
+                                               Map<String, Object> params) {
+        return startOrRefreshRuntime(instance, strategy, params);
     }
 
-    private boolean startOrRefreshRuntime(QuantStrategyInstance instance, QuantStrategy strategy) {
+    private boolean startOrRefreshRuntime(QuantStrategyInstance instance, QuantStrategy strategy,
+                                          Map<String, Object> params) {
         if (instance == null || instance.getId() == null || !"RUNNING".equals(instance.getStatus())) {
             if (instance != null) {
                 stopInstance(instance.getId());
@@ -92,25 +94,11 @@ public class DualHedgeRuntimeService {
             return false;
         }
         QuantSymbol symbol = symbolMapper.selectById(strategySymbol.getSymbolId());
-        Map<String, Object> params;
-        try {
-            params = new HashMap<>(QuantJsonMapper.readMap(strategy.getParamsJson()));
-            params.putAll(QuantJsonMapper.readMap(strategySymbol.getParamsJson()));
-        } catch (Exception ex) {
-            log.error("双开策略参数解析失败，拒绝启动 Runtime instanceId={}", instance.getId(), ex);
-            stopInstance(instance.getId());
-            return false;
-        }
-        try {
-            DualHedgeSlopeSignalEvaluator.entryAngleDegrees(params);
-            DualHedgeSlopeSignalEvaluator.marginRatio(params);
-            Integer leverage = strategySymbol.getLeverage() == null
-                ? strategy.getDefaultLeverage() : strategySymbol.getLeverage();
-            if (leverage == null || leverage <= 0) {
-                throw new IllegalArgumentException("双开策略杠杆必须大于0");
-            }
-        } catch (RuntimeException ex) {
-            log.error("双开策略参数校验失败，拒绝启动 Runtime instanceId={}", instance.getId(), ex);
+        params = new HashMap<>(params == null ? Map.of() : params);
+        Integer leverage = strategySymbol.getLeverage() == null
+            ? strategy.getDefaultLeverage() : strategySymbol.getLeverage();
+        if (leverage == null || leverage <= 0) {
+            log.error("双开策略杠杆配置无效，拒绝启动 Runtime instanceId={}", instance.getId());
             stopInstance(instance.getId());
             return false;
         }

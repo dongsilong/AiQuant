@@ -1401,7 +1401,8 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         StrategyPlugin plugin = pluginRegistry.require(strategy.getPluginCode(), strategy.getPluginVersion());
         if (plugin instanceof org.dromara.quant.strategy.StrategyRuntimeExtension extension) {
             // 扩展 Runtime 不进入普通 ActiveRuntime，但仍统一执行所属插件声明的参数 Schema 校验。
-            org.dromara.quant.strategy.StrategyParameterValidator.validate(plugin, mergedParams(strategy, strategySymbol));
+            Map<String, Object> extensionParams = mergedParams(strategy, strategySymbol);
+            org.dromara.quant.strategy.StrategyParameterValidator.validate(plugin, extensionParams);
             ActiveRuntime previous = activeRuntimes.remove(instance.getId());
             if (previous != null) {
                 closeRuntime(previous);
@@ -1411,7 +1412,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                     candidate.stopInstance(instance.getId());
                 }
             });
-            return extension.ensureRuntime(instance, strategy);
+            return extension.ensureRuntime(instance, strategy, extensionParams);
         }
         forEachRuntimeExtension(extension -> extension.stopInstance(instance.getId()));
         QuantStrategyPositionState existingState = stateService.findByInstance(instance.getId());

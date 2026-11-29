@@ -78,7 +78,8 @@ class StrategyPluginRegistryTest {
 
         @Override
         public boolean ensureRuntime(org.dromara.quant.strategy.domain.QuantStrategyInstance instance,
-                                     org.dromara.quant.strategy.domain.QuantStrategy strategy) {
+                                     org.dromara.quant.strategy.domain.QuantStrategy strategy,
+                                     Map<String, Object> params) {
             return true;
         }
     }

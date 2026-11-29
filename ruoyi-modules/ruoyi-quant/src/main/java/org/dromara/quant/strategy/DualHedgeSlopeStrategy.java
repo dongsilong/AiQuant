@@ -71,8 +71,8 @@ public class DualHedgeSlopeStrategy implements StrategyRuntimeExtension {
     }
 
     @Override
-    public boolean ensureRuntime(QuantStrategyInstance instance, QuantStrategy strategy) {
-        return runtimeService.ensureRuntime(instance, strategy);
+    public boolean ensureRuntime(QuantStrategyInstance instance, QuantStrategy strategy, Map<String, Object> params) {
+        return runtimeService.ensureRuntime(instance, strategy, params);
     }
 
     @Override
