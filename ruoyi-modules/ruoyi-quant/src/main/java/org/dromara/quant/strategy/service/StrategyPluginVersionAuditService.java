@@ -5,6 +5,7 @@ import lombok.RequiredArgsConstructor;
 import org.dromara.common.core.exception.ServiceException;
 import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
 import org.dromara.quant.runtime.service.StrategyPositionStateService;
+import org.dromara.quant.strategy.StrategyPluginRegistry;
 import org.dromara.quant.strategy.domain.QuantStrategy;
 import org.dromara.quant.strategy.domain.QuantStrategyInstance;
 import org.dromara.quant.strategy.mapper.QuantStrategyInstanceMapper;
@@ -29,6 +30,7 @@ public class StrategyPluginVersionAuditService {
     private final QuantStrategyMapper strategyMapper;
     private final QuantStrategyInstanceMapper instanceMapper;
     private final StrategyPositionStateService positionStateService;
+    private final StrategyPluginRegistry pluginRegistry;
 
     /**
      * 返回阻止指定插件版本退役的数据库引用。
@@ -82,6 +84,74 @@ public class StrategyPluginVersionAuditService {
     }
 
     /**
+     * 扫描策略定义和未完成持仓，报告当前部署缺失的精确插件版本。
+     * 旧快照无法确认版本时只报告诊断，不擅自绑定当前最新版本。
+     */
+    public List<String> auditMissingPluginVersions() {
+        List<String> diagnostics = new ArrayList<>();
+        List<QuantStrategy> strategies = strategyMapper.selectList(new LambdaQueryWrapper<>());
+        Map<Long, QuantStrategy> strategiesById = new HashMap<>();
+        for (QuantStrategy strategy : strategies) {
+            strategiesById.put(strategy.getId(), strategy);
+            if (strategy.getPluginCode() == null || strategy.getPluginCode().isBlank()
+                || strategy.getPluginVersion() == null || strategy.getPluginVersion().isBlank()) {
+                diagnostics.add("策略定义插件身份不完整: strategyId=" + strategy.getId()
+                    + ", pluginCode=" + strategy.getPluginCode()
+                    + ", pluginVersion=" + strategy.getPluginVersion());
+            } else if (!pluginRegistry.isRegistered(strategy.getPluginCode(), strategy.getPluginVersion())) {
+                diagnostics.add("策略定义引用的插件版本未部署: strategyId=" + strategy.getId()
+                    + ", pluginCode=" + strategy.getPluginCode()
+                    + ", pluginVersion=" + strategy.getPluginVersion());
+            }
+        }
+
+        List<QuantStrategyPositionState> states = new ArrayList<>(positionStateService.findUnclosed());
+        states.addAll(positionStateService.findClosedProtectionCleanupPending());
+        Set<Long> instanceIds = states.stream().map(QuantStrategyPositionState::getInstanceId)
+            .filter(java.util.Objects::nonNull).collect(java.util.stream.Collectors.toSet());
+        Map<Long, Long> strategyIdByInstanceId = new HashMap<>();
+        if (!instanceIds.isEmpty()) {
+            for (QuantStrategyInstance instance : instanceMapper.selectBatchIds(instanceIds)) {
+                strategyIdByInstanceId.put(instance.getId(), instance.getStrategyId());
+            }
+        }
+        Set<String> reportedCycles = new HashSet<>();
+        for (QuantStrategyPositionState state : states) {
+            String cycle = String.valueOf(state.getInstanceId()) + ":" + String.valueOf(state.getPositionCycleKey());
+            if (!reportedCycles.add(cycle)) {
+                continue;
+            }
+            Long strategyId = strategyIdByInstanceId.get(state.getInstanceId());
+            QuantStrategy strategy = strategyId == null ? null : strategiesById.get(strategyId);
+            String location = "instanceId=" + state.getInstanceId() + ", positionId=" + state.getPositionId()
+                + ", cycleKey=" + state.getPositionCycleKey();
+            String snapshotJson = state.getStrategyParamsSnapshot();
+            if (snapshotJson == null || snapshotJson.isBlank()) {
+                diagnostics.add("未完成持仓快照缺失插件身份，历史版本无法确认: " + location);
+                continue;
+            }
+            try {
+                Map<String, Object> snapshot = QuantJsonMapper.readMap(snapshotJson);
+                Object code = snapshot.get("_quantPluginCode");
+                Object version = snapshot.get("_quantPluginVersion");
+                if (code == null && version == null) {
+                    diagnostics.add("未完成持仓为旧格式快照，历史插件版本无法确认: " + location
+                        + ", strategyId=" + strategyId);
+                } else if (code == null || version == null) {
+                    diagnostics.add("未完成持仓快照插件身份不完整: " + location
+                        + ", pluginCode=" + code + ", pluginVersion=" + version);
+                } else if (!pluginRegistry.isRegistered(String.valueOf(code), String.valueOf(version))) {
+                    diagnostics.add("未完成持仓快照引用的插件版本未部署: " + location
+                        + ", pluginCode=" + code + ", pluginVersion=" + version);
+                }
+            } catch (Exception ex) {
+                diagnostics.add("未完成持仓快照无法解析，插件版本无法确认: " + location);
+            }
+        }
+        return List.copyOf(diagnostics);
+    }
+
+    /**
      * 退役流程必须先调用此方法；存在任何引用或无法确认的历史快照时 fail-closed。
      */
     public void assertCanRetire(String pluginCode, String pluginVersion) {
@@ -95,7 +165,7 @@ public class StrategyPluginVersionAuditService {
     static SnapshotReference snapshotReference(String snapshotJson, String strategyPluginCode,
                                                String pluginCode, String pluginVersion) {
         if (snapshotJson == null || snapshotJson.isBlank()) {
-            return pluginCode.equals(strategyPluginCode)
+            return strategyPluginCode == null || pluginCode.equals(strategyPluginCode)
                 ? SnapshotReference.LEGACY_UNKNOWN : SnapshotReference.NO_REFERENCE;
         }
         try {
@@ -103,7 +173,7 @@ public class StrategyPluginVersionAuditService {
             Object snapshotCode = snapshot.get("_quantPluginCode");
             Object snapshotVersion = snapshot.get("_quantPluginVersion");
             if (snapshotCode == null && snapshotVersion == null) {
-                return pluginCode.equals(strategyPluginCode)
+                return strategyPluginCode == null || pluginCode.equals(strategyPluginCode)
                     ? SnapshotReference.LEGACY_UNKNOWN : SnapshotReference.NO_REFERENCE;
             }
             if (snapshotCode == null) {
