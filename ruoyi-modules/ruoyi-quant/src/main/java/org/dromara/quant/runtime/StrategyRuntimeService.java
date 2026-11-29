@@ -6327,7 +6327,7 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
         }
         state.setMaximumReturnRate(peak);
         try {
-            int updated = stateService.updateMaximumReturnRate(state.getInstanceId(), state.getPositionId(), state.getPositionCycleKey(), peak);
+            int updated = stateService.updateMaximumReturnRate(state.getInstanceId(), state.getLegKey(), state.getPositionId(), state.getPositionCycleKey(), peak);
             if (updated != 1) {
                 runtime.maximumReturnRatePersistencePending = true;
                 log.warn("持仓最大回报率未写入当前持仓周期，等待后续标记价重试 instanceId={} positionId={} symbol={}", runtime.instance.getId(), state.getPositionId(), runtime.symbol.getSymbol());
