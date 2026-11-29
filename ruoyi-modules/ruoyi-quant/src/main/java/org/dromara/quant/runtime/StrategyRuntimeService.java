@@ -2196,7 +2196,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                 log.warn("计算是否产生开仓信号前判断问题4：{}，交易对：{}", "本地存在尚未确认关闭的持仓", runtime.symbol);
                 return;
             }
-            evaluateEntry(runtime, context, decisionMaSnapshot);
+            evaluateEntry(runtime, context, decisionMaSnapshot, decisionSlope);
         } else {
             logEntryDecision(runtime, context, "POSITION_OPEN", "该策略实例已有持仓，不重复开仓");
             log.debug("持仓处理：跳过开仓并检查退出条件和保护单 instanceId={} symbol={}", runtime.instance.getId(), runtime.symbol.getSymbol());
@@ -2620,12 +2620,12 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
     }
 
     /** 在原有准入门禁后核实历史保护清理证明，再使用当前有效行情开仓。 */
-    private void evaluateEntry(ActiveRuntime runtime, StrategyContext context, EntryMaSnapshot decisionMaSnapshot) {
+    private void evaluateEntry(ActiveRuntime runtime, StrategyContext context, EntryMaSnapshot decisionMaSnapshot, StrategyMarketTelemetry decisionTelemetry) {
         Long strategySymbolId = runtime.strategySymbol == null ? null : runtime.strategySymbol.getId();
         if (strategySymbolId == null) {
             // 未持久化的测试/构造上下文不应发起分布式锁请求；生产实例始终有绑定 ID。
             synchronized (runtime.entryDispatchLock) {
-                evaluateEntryLocked(runtime, context, decisionMaSnapshot);
+                evaluateEntryLocked(runtime, context, decisionMaSnapshot, decisionTelemetry);
             }
             return;
         }
@@ -2633,7 +2633,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         distributedLock.lock();
         try {
             synchronized (runtime.entryDispatchLock) {
-                evaluateEntryLocked(runtime, context, decisionMaSnapshot);
+                evaluateEntryLocked(runtime, context, decisionMaSnapshot, decisionTelemetry);
             }
         } finally {
             if (distributedLock.isHeldByCurrentThread()) distributedLock.unlock();
@@ -2641,7 +2641,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
     }
 
     /** 开仓决策与实际派单共用同一临界区，避免暂停请求与开仓请求交错。 */
-    private void evaluateEntryLocked(ActiveRuntime runtime, StrategyContext context, EntryMaSnapshot decisionMaSnapshot) {
+    private void evaluateEntryLocked(ActiveRuntime runtime, StrategyContext context, EntryMaSnapshot decisionMaSnapshot, StrategyMarketTelemetry decisionTelemetry) {
         // FIXED: 策略/凭证/交易对被停用后仅保留保护，不再允许开仓。
         if (!runtime.runtimeEnabled || Boolean.FALSE.equals(runtime.strategySymbol.getRuntimeEnabled())) {
             logEntryDecision(runtime, context, "SYMBOL_RUNTIME_DISABLED", "该策略交易对已单独暂停开仓");
@@ -2671,10 +2671,10 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         String entryMarketDataBlockReason = entryMarketDataRequired
             ? entryMaMarketBlockReason(runtime, decisionMaSnapshot) : null;
         EntryMarketData entryMarketData = !entryMarketDataRequired
-            ? EntryMarketData.ready(Map.of())
+            ? EntryMarketData.ready(Map.of()).withTelemetry(decisionTelemetry)
             : entryMarketDataBlockReason == null
-                ? EntryMarketData.ready(Map.of("ma5", decisionMaSnapshot.ma5(), "ma7", decisionMaSnapshot.ma7()))
-                : EntryMarketData.unavailable(entryMarketDataBlockReason);
+                ? EntryMarketData.ready(Map.of("ma5", decisionMaSnapshot.ma5(), "ma7", decisionMaSnapshot.ma7())).withTelemetry(decisionTelemetry)
+                : EntryMarketData.unavailable(entryMarketDataBlockReason).withTelemetry(decisionTelemetry);
         EntryEvaluation evaluation = runtime.plugin.evaluateEntry(context, runtime.params, entryMarketData);
         if (evaluation.status() == EntryEvaluation.Status.WAITING_MARKET_DATA) {
             runtime.latestMaBlockedEntryEvent = runtime.latestDecisionMarketEvent;
