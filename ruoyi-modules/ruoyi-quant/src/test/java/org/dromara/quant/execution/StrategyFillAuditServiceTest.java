@@ -38,7 +38,8 @@ class StrategyFillAuditServiceTest {
               (1,9007199254740993,10,20,'BTCUSDT','BUY',0.125,60000.12,0.50,'USDT',0.00),
               (2,9007199254740993,10,20,'BTCUSDT','SELL',0.050,61000.50,0.20,'USDT',47.50),
               (3,9007199254740993,10,21,'BTCUSDT','BUY',100,60000.12,50,'USDT',0),
-              (4,9007199254740993,10,20,'ETHUSDT','BUY',5,100,1,'USDT',0)
+              (4,9007199254740993,10,20,'ETHUSDT','BUY',5,100,1,'USDT',0),
+              (5,9007199254740993,10,20,'牛来USDT','BUY',2,100,0.1,'USDT',0)
             """);
         var conf = new Configuration();
         conf.addMapper(StrategyFillAllocationMapper.class);
@@ -72,6 +73,9 @@ class StrategyFillAuditServiceTest {
         var unknownFee = audit.summarize(9007199254740993L, 10L, 20L, "BTCUSDT");
         assertEquals("UNKNOWN", unknownFee.feeBreakdown().getFirst().asset());
         assertNull(unknownFee.totalFees());
+        var unicodeSymbol = audit.summarize(9007199254740993L, 10L, 20L, "牛来USDT");
+        assertEquals("牛来USDT", unicodeSymbol.symbol());
+        assertEquals("1", unicodeSymbol.fillCount());
         assertThrows(IllegalArgumentException.class, () -> audit.summarize(1L, 10L, 20L, "BTCUSDT;DROP TABLE"));
     }
 
