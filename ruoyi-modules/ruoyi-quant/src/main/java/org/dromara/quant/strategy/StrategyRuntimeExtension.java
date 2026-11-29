@@ -10,7 +10,7 @@ import java.util.Set;
  *
  * <p>公共运行时只通过该通用接口分发生命周期事件，不依赖具体策略编码或实现类型。
  */
-public interface StrategyRuntimeExtension {
+public interface StrategyRuntimeExtension extends StrategyPlugin {
     /**
      * 初始化或刷新该策略自己的运行时；返回 true 表示该实例由扩展运行时接管。
      */

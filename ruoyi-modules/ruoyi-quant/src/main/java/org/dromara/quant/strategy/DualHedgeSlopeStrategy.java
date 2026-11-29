@@ -12,22 +12,26 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * 双开对敲斜率策略插件。信号运行与双腿交易生命周期由本策略独立运行时负责。
+ * 双开斜率策略插件入口。
+ *
+ * <p>该插件只声明策略身份、参数和独立运行时生命周期；双腿信号及资源由
+ * DualHedgeRuntimeService 管理，不进入公共单持仓决策链。
  */
 @Component
 @RequiredArgsConstructor
-public final class DualHedgeSlopeStrategy implements StrategyPlugin, StrategyRuntimeExtension {
+public class DualHedgeSlopeStrategy implements StrategyRuntimeExtension {
     public static final String CODE = DualHedgeSlopeSignalEvaluator.CODE;
-    private static final String VERSION = "1.0";
+    public static final String VERSION = "1.0";
 
     private final DualHedgeRuntimeService runtimeService;
 
     @Override
     public StrategyDescriptor descriptor() {
-        Map<String, Object> example = new java.util.LinkedHashMap<>();
-        example.put("entryAngleDegrees", DualHedgeSlopeSignalEvaluator.DEFAULT_ENTRY_ANGLE_DEGREES);
-        example.put("marginRatio", DualHedgeSlopeSignalEvaluator.DEFAULT_MARGIN_RATIO);
-        return new StrategyDescriptor(CODE, VERSION, "双开对敲斜率策略", example, parameterDescriptors());
+        return new StrategyDescriptor(CODE, VERSION, "双开斜率对敲策略",
+            Map.of(
+                "entryAngleDegrees", DualHedgeSlopeSignalEvaluator.DEFAULT_ENTRY_ANGLE_DEGREES,
+                "marginRatio", DualHedgeSlopeSignalEvaluator.DEFAULT_MARGIN_RATIO
+            ));
     }
 
     @Override
@@ -36,11 +40,11 @@ public final class DualHedgeSlopeStrategy implements StrategyPlugin, StrategyRun
             new StrategyParameterDescriptor("entryAngleDegrees", "开仓斜率角度", "number",
                 DualHedgeSlopeSignalEvaluator.DEFAULT_ENTRY_ANGLE_DEGREES, false,
                 BigDecimal.ZERO, BigDecimal.valueOf(90), true, true, List.of(),
-                "只使用最后一根已收盘15分钟K线；绝对角度严格大于该阈值时同时开LONG和SHORT。"),
+                "仅使用最后一根已收盘15分钟K线；绝对角度严格大于该阈值时同时开多、开空。"),
             new StrategyParameterDescriptor("marginRatio", "每条腿保证金比例", "number",
                 DualHedgeSlopeSignalEvaluator.DEFAULT_MARGIN_RATIO, false,
                 BigDecimal.ZERO, BigDecimal.ONE, true, true, List.of(),
-                "每条腿使用开仓前账户总权益的该比例作为保证金。")
+                "每条腿使用开仓前账户总权益的该比例作为保证金基数。")
         );
     }
 
@@ -50,11 +54,17 @@ public final class DualHedgeSlopeStrategy implements StrategyPlugin, StrategyRun
         DualHedgeSlopeSignalEvaluator.marginRatio(params);
     }
 
+    /**
+     * 双开信号由独立 Runtime 按 15m 已收盘 K 线计算，此处不产生单方向信号。
+     */
     @Override
     public Optional<EntrySignal> evaluateEntry(StrategyContext context) {
         return Optional.empty();
     }
 
+    /**
+     * 双开退出与双腿协调不属于公共单持仓退出链。
+     */
     @Override
     public List<ExitSignal> evaluateExit(StrategyContext context) {
         return List.of();
