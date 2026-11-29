@@ -32,6 +32,29 @@ class QuantStrategyPositionStateMapperTest {
     }
 
     @Test
+    void fillProjectionUpdatesOnlyAccountingFieldsForExactCycleAndAdvancesVersion() throws Exception {
+        Configuration configuration = new Configuration();
+        try (InputStream input = Resources.getResourceAsStream("mapper/quant/QuantStrategyPositionStateMapper.xml")) {
+            new XMLMapperBuilder(input, configuration, "mapper/quant/QuantStrategyPositionStateMapper.xml",
+                configuration.getSqlFragments()).parse();
+        }
+        BoundSql boundSql = configuration.getMappedStatement(
+            QuantStrategyPositionStateMapper.class.getName() + ".updateFillProjection")
+            .getBoundSql(Map.of("instanceId", 1L, "cycleKey", "cycle-1",
+                "quantity", java.math.BigDecimal.ONE, "entryPrice", java.math.BigDecimal.TEN,
+                "realizedPnl", java.math.BigDecimal.ZERO));
+        String sql = boundSql.getSql().replaceAll("\\s+", " ").toLowerCase(java.util.Locale.ROOT);
+
+        assertTrue(sql.contains("set position_qty = ?, entry_price = ?, realized_pnl = ?"), sql);
+        assertTrue(sql.contains("version = version + 1"), sql);
+        assertTrue(sql.contains("where instance_id = ? and position_cycle_key = ?"), sql);
+        assertTrue(sql.contains("(status <> 'closed' or ? = 0)"), sql);
+        assertTrue(!sql.contains("stop_loss_price"), sql);
+        assertTrue(!sql.contains("pending_action"), sql);
+        assertTrue(!sql.contains("exchange_protection_ready"), sql);
+    }
+
+    @Test
     void resettingSingleStrategyReturnPeakMustNotTouchDualHedgeLegs() throws Exception {
         Configuration configuration = new Configuration();
         try (InputStream input = Resources.getResourceAsStream("mapper/quant/QuantStrategyPositionStateMapper.xml")) {
