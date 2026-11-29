@@ -177,13 +177,14 @@ public class DualHedgeProtectionLifecycleService {
             live);
     }
 
-    private static boolean isOpenDualLeg(QuantStrategyPositionState state) {
+    private boolean isOpenDualLeg(QuantStrategyPositionState state) {
         return state != null && state.getInstanceId() != null
             && Set.of("LONG", "SHORT").contains(state.getLegKey())
             && "OPEN".equalsIgnoreCase(state.getStatus())
             && state.getPositionId() != null && state.getPositionCycleKey() != null
             && state.getStrategyCycleKey() != null
-            && state.getPositionQty() != null && state.getPositionQty().signum() > 0;
+            && state.getPositionQty() != null && state.getPositionQty().signum() > 0
+            && roundService.findByRoundKey(state.getStrategyCycleKey()) != null;
     }
 
     private static boolean matchesRecoveredPosition(QuantStrategyPositionState state, QuantPosition position) {

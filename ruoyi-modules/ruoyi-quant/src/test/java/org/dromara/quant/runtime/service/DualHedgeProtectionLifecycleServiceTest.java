@@ -35,6 +35,7 @@ class DualHedgeProtectionLifecycleServiceTest {
     @Test
     void installsHardStopFivePercentPartialTakeProfitAndBreakEvenStopPerLeg() {
         QuantStrategyPositionState state = state();
+        when(roundService.findByRoundKey("round-1")).thenReturn(new org.dromara.quant.runtime.domain.QuantStrategyHedgeRound());
         QuantPosition position = position();
         QuantCredential credential = new QuantCredential();
         credential.setId(3L);
@@ -93,6 +94,7 @@ class DualHedgeProtectionLifecycleServiceTest {
     @Test
     void hardStopFailurePreventsOtherProtectionOrdersFromBeingReportedReady() {
         QuantStrategyPositionState state = state();
+        when(roundService.findByRoundKey("round-1")).thenReturn(new org.dromara.quant.runtime.domain.QuantStrategyHedgeRound());
         QuantPosition position = position();
         QuantCredential credential = new QuantCredential();
         credential.setId(3L);

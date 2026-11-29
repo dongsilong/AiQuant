@@ -84,7 +84,7 @@ public class DualHedgeLocalProtectionService {
     @Scheduled(fixedDelay = 2000L, initialDelay = 2000L)
     public void reconcile() {
         List<QuantStrategyPositionState> states = stateService.findUnclosed().stream()
-            .filter(DualHedgeLocalProtectionService::isDualLeg)
+            .filter(this::isDualRoundLeg)
             .toList();
         Map<String, QuantStrategyPositionState> desired = new HashMap<>();
         for (QuantStrategyPositionState state : states) {
@@ -633,6 +633,11 @@ public class DualHedgeLocalProtectionService {
         position.setQuantity(quantity);
         position.setUpdatedAt(LocalDateTime.now(ZoneOffset.UTC));
         positionMapper.updateById(position);
+    }
+
+    private boolean isDualRoundLeg(QuantStrategyPositionState state) {
+        return isDualLeg(state) && state.getStrategyCycleKey() != null
+            && roundService.findByRoundKey(state.getStrategyCycleKey()) != null;
     }
 
     private static boolean isDualLeg(QuantStrategyPositionState state) {

@@ -60,6 +60,7 @@ class DualHedgeLocalProtectionServiceTest {
         AutoCloseable subscription = mock(AutoCloseable.class);
 
         when(stateService.findUnclosed()).thenReturn(List.of(state));
+        when(roundService.findByRoundKey("round-1")).thenReturn(new org.dromara.quant.runtime.domain.QuantStrategyHedgeRound());
         when(positionMapper.selectById(201L)).thenReturn(position);
         when(instanceMapper.selectById(2L)).thenReturn(instance);
         when(credentialMapper.selectById(3L)).thenReturn(credential);
