@@ -6,6 +6,7 @@ import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
 import org.dromara.quant.market.MarketStreamHub;
 import org.dromara.quant.exchange.ExchangeGateway;
+import org.dromara.quant.exchange.TradingSymbolValidator;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -209,7 +210,7 @@ public class QuantMarketStreamController {
         for (int index = 0; index < symbols.size(); index++) {
             String symbol = symbols.get(index);
             String interval = intervals.get(index);
-            if (symbol == null || symbol.isBlank() || symbol.length() > 30 || interval == null || interval.isBlank() || interval.length() > 8) {
+            if (!TradingSymbolValidator.isValid(symbol) || interval == null || interval.isBlank() || interval.length() > 8) {
                 throw new IllegalArgumentException("行情订阅参数无效");
             }
         }
