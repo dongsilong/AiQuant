@@ -39,4 +39,7 @@ public interface StrategyFillAllocationMapper {
     List<Map<String, Object>> summarizeFeesByAsset(@Param("credentialId") Long credentialId, @Param("strategyId") Long strategyId, @Param("instanceId") Long instanceId, @Param(
         "symbol") String symbol);
 
+    /** READ ONLY: compare captured exchange facts, immutable allocation and order intent. */
+    List<Map<String, Object>> reconcileLedgers(@Param("credentialId") Long credentialId, @Param("symbol") String symbol, @Param("limit") int limit);
+
 }
