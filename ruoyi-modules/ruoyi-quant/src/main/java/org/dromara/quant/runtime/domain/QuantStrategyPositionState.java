@@ -26,9 +26,9 @@ public class QuantStrategyPositionState {
      */
     private String legKey;
     /**
-     * 双向持仓策略同一轮双开的关联标识。
+     * 策略级交易周期关联标识，由独立策略运行时定义。
      */
-    private String hedgeRoundKey;
+    private String strategyCycleKey;
     /**
      * 本地持仓主键。
      */

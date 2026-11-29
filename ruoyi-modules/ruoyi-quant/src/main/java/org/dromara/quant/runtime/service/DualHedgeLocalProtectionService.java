@@ -479,7 +479,7 @@ public class DualHedgeLocalProtectionService {
             updatePositionFromSnapshot(position, snapshots, actualRemaining);
             positionMapper.updateById(position);
             if (actualRemaining.signum() == 0) {
-                roundService.markLegClosed(state.getHedgeRoundKey(), state.getLegKey());
+                roundService.markLegClosed(state.getStrategyCycleKey(), state.getLegKey());
                 stateService.markClosed(state);
                 return;
             }
@@ -543,7 +543,7 @@ public class DualHedgeLocalProtectionService {
             position.setQuantity(ZERO);
             position.setUpdatedAt(LocalDateTime.now(ZoneOffset.UTC));
             positionMapper.updateById(position);
-            roundService.markLegClosed(state.getHedgeRoundKey(), state.getLegKey());
+            roundService.markLegClosed(state.getStrategyCycleKey(), state.getLegKey());
             stateService.markClosed(state);
             return;
         }
@@ -637,7 +637,7 @@ public class DualHedgeLocalProtectionService {
 
     private static boolean isDualLeg(QuantStrategyPositionState state) {
         return state != null && state.getInstanceId() != null && state.getPositionId() != null
-            && state.getHedgeRoundKey() != null && state.getPositionCycleKey() != null
+            && state.getStrategyCycleKey() != null && state.getPositionCycleKey() != null
             && Set.of("LONG", "SHORT").contains(state.getLegKey())
             && state.getPositionQty() != null && state.getPositionQty().signum() > 0
             && !"CLOSED".equalsIgnoreCase(state.getStatus());

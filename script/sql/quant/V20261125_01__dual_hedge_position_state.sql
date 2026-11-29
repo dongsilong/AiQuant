@@ -15,9 +15,9 @@ BEGIN
         ALTER TABLE quant_strategy_position_state
             ADD COLUMN leg_key varchar(10) NOT NULL DEFAULT 'SINGLE' COMMENT '持仓腿：SINGLE/LONG/SHORT' AFTER instance_id;
     END IF;
-    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='quant_strategy_position_state' AND column_name='hedge_round_key') THEN
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='quant_strategy_position_state' AND column_name='strategy_cycle_key') THEN
         ALTER TABLE quant_strategy_position_state
-            ADD COLUMN hedge_round_key varchar(36) NULL DEFAULT NULL COMMENT '双向持仓同轮开仓关联标识' AFTER leg_key;
+            ADD COLUMN strategy_cycle_key varchar(36) NULL DEFAULT NULL COMMENT '双向持仓同轮开仓关联标识' AFTER leg_key;
     END IF;
     IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='quant_strategy_position_state' AND column_name='entry_equity_snapshot') THEN
         ALTER TABLE quant_strategy_position_state
@@ -69,7 +69,7 @@ BEGIN
           AND index_name='idx_quant_strategy_position_state_round'
     ) THEN
         ALTER TABLE quant_strategy_position_state
-            ADD INDEX idx_quant_strategy_position_state_round (hedge_round_key);
+            ADD INDEX idx_quant_strategy_position_state_round (strategy_cycle_key);
     END IF;
 END$
 CALL migrate_dual_hedge_position_state()$
