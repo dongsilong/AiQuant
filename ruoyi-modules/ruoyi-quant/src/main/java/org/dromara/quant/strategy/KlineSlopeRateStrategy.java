@@ -266,6 +266,11 @@ public final class KlineSlopeRateStrategy implements StrategyPlugin {
     }
 
     @Override
+    public boolean requiresInitialTakeProfitQuantity() {
+        return true;
+    }
+
+    @Override
     public BigDecimal initialTakeProfitQuantityRate(Map<String, Object> params) {
         return firstClosePositionRate(params);
     }
