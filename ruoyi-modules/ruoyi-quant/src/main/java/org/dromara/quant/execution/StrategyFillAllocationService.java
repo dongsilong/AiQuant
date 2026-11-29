@@ -103,9 +103,11 @@ public class StrategyFillAllocationService {
             throw new IllegalStateException("缺少交易所成交或可证明的策略订单归属，不得分配成交");
         }
         String symbol = fill.symbol().toUpperCase(Locale.ROOT);
-        if (order.getSide() == null || !order.getSide().equalsIgnoreCase(fill.side())
-            || order.getClientOrderId() == null || order.getClientOrderId().isBlank()) {
+        if (order.getSide() == null || order.getClientOrderId() == null || order.getClientOrderId().isBlank()) {
             throw new IllegalStateException("策略订单缺少与成交匹配的买卖方向或客户端订单号");
+        }
+        if (!order.getSide().equalsIgnoreCase(fill.side())) {
+            throw new ConflictException("本地策略订单买卖方向与交易所成交方向冲突");
         }
         Map<String, Object> intent = mapper.verifiedIntent(credentialId, symbol, fill.orderId());
         if (intent == null) {
