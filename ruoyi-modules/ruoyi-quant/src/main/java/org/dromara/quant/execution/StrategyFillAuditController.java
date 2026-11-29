@@ -33,8 +33,11 @@ public class StrategyFillAuditController {
     @SaCheckPermission("quant:allocation:view")
     public R<StrategyFillAuditService.LedgerReconciliation> reconcile(@RequestParam String credentialId,
                                                                        @RequestParam(required = false) String symbol,
-                                                                       @RequestParam(defaultValue = "100") int limit) {
-        return R.ok(audit.reconcile(Long.valueOf(credentialId), symbol, limit));
+                                                                       @RequestParam(defaultValue = "100") int limit,
+                                                                       @RequestParam(required = false) String cursorSymbol,
+                                                                       @RequestParam(required = false) String cursorTradeId) {
+        return R.ok(audit.reconcile(Long.valueOf(credentialId), symbol, limit, cursorSymbol,
+            cursorTradeId == null || cursorTradeId.isBlank() ? null : Long.valueOf(cursorTradeId)));
     }
 
     /** 查询未归属或归属冲突的原始成交事实。 */
