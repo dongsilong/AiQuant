@@ -127,7 +127,7 @@ class DualHedgeOrderFactRecoveryServiceTest {
         var closing = new org.dromara.quant.runtime.domain.QuantStrategyPositionState();
         closing.setInstanceId(2L);
         closing.setLegKey("LONG");
-        closing.setHedgeRoundKey("round-1");
+        closing.setStrategyCycleKey("round-1");
         closing.setStatus("CLOSING");
         when(positionStateService.findByInstanceAndLeg(2L, "LONG")).thenReturn(closing);
 
@@ -174,7 +174,7 @@ class DualHedgeOrderFactRecoveryServiceTest {
         QuantStrategyHedgeRound round = new QuantStrategyHedgeRound();
         round.setId(11L);
         round.setVersion(0);
-        round.setHedgeRoundKey("round-1");
+        round.setStrategyCycleKey("round-1");
         round.setStrategyId(1L);
         round.setInstanceId(2L);
         round.setCredentialId(3L);

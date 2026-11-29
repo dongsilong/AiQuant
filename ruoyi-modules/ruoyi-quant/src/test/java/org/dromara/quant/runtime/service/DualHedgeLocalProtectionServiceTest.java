@@ -92,7 +92,7 @@ class DualHedgeLocalProtectionServiceTest {
         QuantStrategyPositionState state = new QuantStrategyPositionState();
         state.setInstanceId(2L);
         state.setLegKey("LONG");
-        state.setHedgeRoundKey("round-1");
+        state.setStrategyCycleKey("round-1");
         state.setPositionCycleKey("round-1:LONG");
         state.setPositionId(201L);
         state.setStatus("CLOSING");
