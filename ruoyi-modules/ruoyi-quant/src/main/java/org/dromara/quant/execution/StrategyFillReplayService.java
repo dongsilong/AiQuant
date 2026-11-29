@@ -82,6 +82,15 @@ public class StrategyFillReplayService {
             } catch (IllegalArgumentException invalidOrigin) {
                 return quarantined(trade.tradeId());
             }
+            String orderPositionSide = order.getPositionSide() == null ? null : order.getPositionSide().toUpperCase(Locale.ROOT);
+            String fillPositionSide = trade.positionSide() == null ? null : trade.positionSide().toUpperCase(Locale.ROOT);
+            if (order.getSide() == null || !order.getSide().equalsIgnoreCase(trade.side())
+                || !trade.side().equalsIgnoreCase(String.valueOf(origin.get("exchange_side")))
+                || orderPositionSide != null && !Set.of("BOTH", side.name()).contains(orderPositionSide)
+                || fillPositionSide != null && !Set.of("BOTH", side.name()).contains(fillPositionSide)
+                || fillPositionSide != null && orderPositionSide != null && !fillPositionSide.equals(orderPositionSide)) {
+                return quarantined(trade.tradeId());
+            }
             verified.add(new VerifiedFill(order, trade, side, role));
         }
 
