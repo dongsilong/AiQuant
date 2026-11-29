@@ -12,6 +12,7 @@ import java.time.Instant;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
@@ -24,6 +25,28 @@ class StrategyFillJournalServiceTest {
 
     private ExchangeGateway.TradeSnapshot fill() {
         return new ExchangeGateway.TradeSnapshot("BTCUSDT", 101L, 202L, "BUY", BigDecimal.ONE, BigDecimal.TEN, null, null, Instant.parse("2026-10-17T00:00:00.123Z"), null, "LONG");
+    }
+
+    @Test
+    void unresolvedQueryAcceptsUnicodeTradingSymbolsAndRejectsInvalidCharacters() {
+        when(journal.selectUnresolved(1L, "牛来USDT", 200)).thenReturn(java.util.List.of());
+
+        assertEquals(0, service.unresolved(1L, "牛来USDT", 500).size());
+        verify(journal).selectUnresolved(1L, "牛来USDT", 200);
+        assertThrows(IllegalArgumentException.class, () -> service.unresolved(1L, "BTC/USDT", 20));
+    }
+
+    @Test
+    void attributeIfPresentNormalizesUnicodeTradingSymbol() {
+        var completeFill = new ExchangeGateway.TradeSnapshot("牛来USDT", 101L, 202L, "BUY", BigDecimal.ONE,
+            BigDecimal.TEN, new BigDecimal("0.01"), BigDecimal.ZERO,
+            Instant.parse("2026-10-17T00:00:00.123Z"), "USDT", "LONG");
+        when(journal.selectByKey(1L, "牛来USDT", 101L)).thenReturn(null);
+
+        assertNull(service.attributeIfPresent(completeFill, null, 1L));
+
+        verify(journal).selectByKey(1L, "牛来USDT", 101L);
+        verify(journal, never()).insertRaw(any());
     }
 
     @Test
