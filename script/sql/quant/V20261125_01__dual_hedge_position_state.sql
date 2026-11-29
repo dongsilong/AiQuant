@@ -19,6 +19,10 @@ BEGIN
         ALTER TABLE quant_strategy_position_state
             ADD COLUMN strategy_cycle_key varchar(36) NULL DEFAULT NULL COMMENT '策略级交易周期关联标识' AFTER leg_key;
     END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='quant_strategy_position_state' AND column_name='position_cycle_key') THEN
+        ALTER TABLE quant_strategy_position_state
+            ADD COLUMN position_cycle_key varchar(64) NULL DEFAULT NULL COMMENT '不可变持仓周期标识' AFTER strategy_cycle_key;
+    END IF;
     IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='quant_strategy_position_state' AND column_name='entry_equity_snapshot') THEN
         ALTER TABLE quant_strategy_position_state
             ADD COLUMN entry_equity_snapshot decimal(32,16) NULL DEFAULT NULL COMMENT '开仓前账户总权益快照' AFTER initial_margin;
@@ -69,7 +73,7 @@ BEGIN
           AND index_name='idx_quant_strategy_position_state_cycle'
     ) THEN
         ALTER TABLE quant_strategy_position_state
-            ADD INDEX idx_quant_strategy_position_state_round (strategy_cycle_key);
+            ADD INDEX idx_quant_strategy_position_state_cycle (strategy_cycle_key);
     END IF;
 END$
 CALL migrate_dual_hedge_position_state()$
