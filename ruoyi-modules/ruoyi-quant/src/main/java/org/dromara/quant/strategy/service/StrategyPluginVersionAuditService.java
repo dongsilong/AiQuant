@@ -38,10 +38,8 @@ public class StrategyPluginVersionAuditService {
         List<QuantStrategy> strategies = strategyMapper.selectList(
             new LambdaQueryWrapper<QuantStrategy>().eq(QuantStrategy::getPluginCode, pluginCode));
         Map<Long, QuantStrategy> strategiesById = new HashMap<>();
-        Set<Long> strategyIds = new HashSet<>();
         for (QuantStrategy strategy : strategies) {
             strategiesById.put(strategy.getId(), strategy);
-            strategyIds.add(strategy.getId());
             if (pluginVersion.equals(strategy.getPluginVersion())) {
                 blockers.add("策略定义仍绑定该版本: strategyId=" + strategy.getId());
             } else if (strategy.getPluginVersion() == null || strategy.getPluginVersion().isBlank()) {
@@ -49,24 +47,23 @@ public class StrategyPluginVersionAuditService {
             }
         }
 
+        List<QuantStrategyPositionState> states = new ArrayList<>(positionStateService.findUnclosed());
+        states.addAll(positionStateService.findClosedProtectionCleanupPending());
+        Set<Long> instanceIds = states.stream().map(QuantStrategyPositionState::getInstanceId)
+            .filter(java.util.Objects::nonNull).collect(java.util.stream.Collectors.toSet());
         Map<Long, Long> strategyIdByInstanceId = new HashMap<>();
-        if (!strategyIds.isEmpty()) {
-            for (QuantStrategyInstance instance : instanceMapper.selectList(
-                new LambdaQueryWrapper<QuantStrategyInstance>().in(QuantStrategyInstance::getStrategyId, strategyIds))) {
+        if (!instanceIds.isEmpty()) {
+            for (QuantStrategyInstance instance : instanceMapper.selectBatchIds(instanceIds)) {
                 strategyIdByInstanceId.put(instance.getId(), instance.getStrategyId());
             }
         }
-
-        List<QuantStrategyPositionState> states = new ArrayList<>(positionStateService.findUnclosed());
-        states.addAll(positionStateService.findClosedProtectionCleanupPending());
         Set<String> reportedCycles = new HashSet<>();
         for (QuantStrategyPositionState state : states) {
             Long strategyId = strategyIdByInstanceId.get(state.getInstanceId());
             QuantStrategy strategy = strategyId == null ? null : strategiesById.get(strategyId);
-            if (strategy == null) {
-                continue;
-            }
-            SnapshotReference reference = snapshotReference(state.getStrategyParamsSnapshot(), pluginCode, pluginVersion);
+            String strategyPluginCode = strategy == null ? null : strategy.getPluginCode();
+            SnapshotReference reference = snapshotReference(
+                state.getStrategyParamsSnapshot(), strategyPluginCode, pluginCode, pluginVersion);
             if (reference != SnapshotReference.NO_REFERENCE) {
                 String cycle = String.valueOf(state.getInstanceId()) + ":" + String.valueOf(state.getPositionCycleKey());
                 if (reportedCycles.add(cycle)) {
@@ -95,19 +92,23 @@ public class StrategyPluginVersionAuditService {
         }
     }
 
-    static SnapshotReference snapshotReference(String snapshotJson, String pluginCode, String pluginVersion) {
+    static SnapshotReference snapshotReference(String snapshotJson, String strategyPluginCode,
+                                               String pluginCode, String pluginVersion) {
         if (snapshotJson == null || snapshotJson.isBlank()) {
-            return SnapshotReference.LEGACY_UNKNOWN;
+            return pluginCode.equals(strategyPluginCode)
+                ? SnapshotReference.LEGACY_UNKNOWN : SnapshotReference.NO_REFERENCE;
         }
         try {
             Map<String, Object> snapshot = QuantJsonMapper.readMap(snapshotJson);
             Object snapshotCode = snapshot.get("_quantPluginCode");
             Object snapshotVersion = snapshot.get("_quantPluginVersion");
             if (snapshotCode == null && snapshotVersion == null) {
-                return SnapshotReference.LEGACY_UNKNOWN;
+                return pluginCode.equals(strategyPluginCode)
+                    ? SnapshotReference.LEGACY_UNKNOWN : SnapshotReference.NO_REFERENCE;
             }
             if (snapshotCode == null || snapshotVersion == null) {
-                return pluginCode.equals(String.valueOf(snapshotCode))
+                return pluginCode.equals(String.valueOf(snapshotCode)) || snapshotCode == null
+                    && pluginCode.equals(strategyPluginCode)
                     ? SnapshotReference.UNKNOWN_VERSION : SnapshotReference.NO_REFERENCE;
             }
             if (!pluginCode.equals(String.valueOf(snapshotCode))) {
@@ -116,7 +117,8 @@ public class StrategyPluginVersionAuditService {
             return pluginVersion.equals(String.valueOf(snapshotVersion))
                 ? SnapshotReference.EXACT_REFERENCE : SnapshotReference.NO_REFERENCE;
         } catch (Exception ex) {
-            return SnapshotReference.LEGACY_UNKNOWN;
+            return pluginCode.equals(strategyPluginCode)
+                ? SnapshotReference.LEGACY_UNKNOWN : SnapshotReference.NO_REFERENCE;
         }
     }
 
