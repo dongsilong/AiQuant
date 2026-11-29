@@ -56,6 +56,26 @@ public class StrategyFillAuditService {
     }
 
     /**
+     * 对比原始交易所成交、策略成交分配和不可变订单意图。仅返回有限样本，不修改任何账本。
+     */
+    public LedgerReconciliation reconcile(Long credentialId, String symbol, int limit) {
+        if (credentialId == null || credentialId <= 0) {
+            throw new IllegalArgumentException("缺少可验证的成交对账凭证 ID");
+        }
+        String normalized = symbol == null || symbol.isBlank() ? null : TradingSymbolValidator.normalize(symbol);
+        int boundedLimit = Math.max(1, Math.min(500, limit));
+        List<Map<String, Object>> records = mapper.reconcileLedgers(credentialId, normalized, boundedLimit);
+        Map<String, Long> statusCounts = records.stream().collect(java.util.stream.Collectors.groupingBy(
+            row -> String.valueOf(row.get("reconciliation_status")), java.util.LinkedHashMap::new, java.util.stream.Collectors.counting()));
+        return new LedgerReconciliation(credentialId.toString(), normalized, boundedLimit, records.size(), statusCounts, records,
+            "LIMITED_SAMPLE_COUNTS_ONLY");
+    }
+
+    public record LedgerReconciliation(String credentialId, String symbol, int sampleLimit, int sampledCount,
+                                       Map<String, Long> sampledStatusCounts, List<Map<String, Object>> records, String countScope) {
+    }
+
+    /**
      * Return decimal and identifier values as strings for lossless JSON clients.
      */
     public record FeeAmount(String asset, String amount) {
