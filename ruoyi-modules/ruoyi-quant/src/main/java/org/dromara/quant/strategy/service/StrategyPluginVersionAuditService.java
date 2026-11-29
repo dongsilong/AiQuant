@@ -2,6 +2,7 @@ package org.dromara.quant.strategy.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.dromara.common.core.exception.ServiceException;
 import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
 import org.dromara.quant.runtime.service.StrategyPositionStateService;
@@ -12,6 +13,8 @@ import org.dromara.quant.strategy.mapper.QuantStrategyInstanceMapper;
 import org.dromara.quant.strategy.mapper.QuantStrategyMapper;
 import org.dromara.quant.util.QuantJsonMapper;
 import org.springframework.stereotype.Service;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -24,6 +27,7 @@ import java.util.Set;
  * 插件版本退役前的数据库引用审计。
  * 只审计策略定义和仍需监管的持仓周期，不把已完成且保护清理完成的历史记录当作运行依赖。
  */
+@Slf4j
 @RequiredArgsConstructor
 @Service
 public class StrategyPluginVersionAuditService {
@@ -31,6 +35,20 @@ public class StrategyPluginVersionAuditService {
     private final QuantStrategyInstanceMapper instanceMapper;
     private final StrategyPositionStateService positionStateService;
     private final StrategyPluginRegistry pluginRegistry;
+
+    /**
+     * 应用启动完成后执行一次只读诊断；单条插件缺失不会影响其他策略或应用启动。
+     */
+    @EventListener(ApplicationReadyEvent.class)
+    public void diagnosePluginVersionsOnStartup() {
+        try {
+            for (String diagnostic : auditMissingPluginVersions()) {
+                log.warn("策略插件版本启动诊断: {}", diagnostic);
+            }
+        } catch (RuntimeException ex) {
+            log.error("策略插件版本启动诊断执行失败；不影响应用启动", ex);
+        }
+    }
 
     /**
      * 返回阻止指定插件版本退役的数据库引用。
@@ -90,9 +108,7 @@ public class StrategyPluginVersionAuditService {
     public List<String> auditMissingPluginVersions() {
         List<String> diagnostics = new ArrayList<>();
         List<QuantStrategy> strategies = strategyMapper.selectList(new LambdaQueryWrapper<>());
-        Map<Long, QuantStrategy> strategiesById = new HashMap<>();
         for (QuantStrategy strategy : strategies) {
-            strategiesById.put(strategy.getId(), strategy);
             if (strategy.getPluginCode() == null || strategy.getPluginCode().isBlank()
                 || strategy.getPluginVersion() == null || strategy.getPluginVersion().isBlank()) {
                 diagnostics.add("策略定义插件身份不完整: strategyId=" + strategy.getId()
@@ -122,7 +138,6 @@ public class StrategyPluginVersionAuditService {
                 continue;
             }
             Long strategyId = strategyIdByInstanceId.get(state.getInstanceId());
-            QuantStrategy strategy = strategyId == null ? null : strategiesById.get(strategyId);
             String location = "instanceId=" + state.getInstanceId() + ", positionId=" + state.getPositionId()
                 + ", cycleKey=" + state.getPositionCycleKey();
             String snapshotJson = state.getStrategyParamsSnapshot();
