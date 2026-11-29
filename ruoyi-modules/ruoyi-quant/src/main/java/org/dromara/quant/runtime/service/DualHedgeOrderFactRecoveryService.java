@@ -247,7 +247,7 @@ public class DualHedgeOrderFactRecoveryService {
                     ? round.getTargetMarginPerLeg() : position.margin());
             if (state.getEntryEquitySnapshot() == null) state.setEntryEquitySnapshot(round.getEntryEquitySnapshot());
             if (state.getFrozenLeverage() == null) state.setFrozenLeverage(position.leverage() == null ? round.getLeverage() : position.leverage());
-            if (state.getPositionCycleKey() == null) state.setPositionCycleKey(round.getHedgeRoundKey() + ":" + leg);
+            if (state.getPositionCycleKey() == null) state.setPositionCycleKey(DualHedgePositionCycleKey.of(round.getHedgeRoundKey(), leg));
             if (state.getRealizedPnl() == null) state.setRealizedPnl(BigDecimal.ZERO);
             if (state.getStrategyParamsSnapshot() == null) state.setStrategyParamsSnapshot(round.getStrategyParamsSnapshot());
             if (state.getTrailingArmed() == null) state.setTrailingArmed(false);
