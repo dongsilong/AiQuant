@@ -70,6 +70,13 @@ class KlineSlopeRateStrategyTest {
     }
 
     @Test
+    void declaresStrategyProtectionLifecycleCapabilitiesThroughPluginContract() {
+        assertTrue(strategy.supportsMarketTelemetry());
+        assertTrue(strategy.requiresEntryProtectionCleanup());
+        assertTrue(strategy.requiresPostOpenLocalProtectionCheck());
+    }
+
+    @Test
     void declaresPrimaryMarketHistoryRequirementsThroughPluginContract() {
         assertEquals(2, strategy.requiredPrimaryMarketHistoryBars("15m", Map.of()));
         assertEquals(8, strategy.requiredPrimaryMarketHistoryBars("1m", Map.of()));
