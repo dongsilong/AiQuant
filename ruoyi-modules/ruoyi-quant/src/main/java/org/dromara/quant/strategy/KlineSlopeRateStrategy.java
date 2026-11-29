@@ -42,6 +42,47 @@ public final class KlineSlopeRateStrategy implements StrategyPlugin {
     /** 仅由服务端在新持仓周期参数快照中写入；无标识的历史持仓保持原规则。 */
     public static final String PROTECTION_POLICY_VERSION_KEY = "_quantProtectionPolicyVersion";
 
+    @Override
+    public Map<String, Object> freezePositionParams(Map<String, Object> params) {
+        Map<String, Object> frozen = new java.util.LinkedHashMap<>(params == null ? Map.of() : params);
+        frozen.put(PROTECTION_POLICY_VERSION_KEY, 3);
+        return frozen;
+    }
+
+    @Override
+    public Map<String, Object> currentPositionParams(Map<String, Object> params) {
+        Map<String, Object> current = new java.util.LinkedHashMap<>(params == null ? Map.of() : params);
+        current.remove(PROTECTION_POLICY_VERSION_KEY);
+        return current;
+    }
+
+    @Override
+    public boolean supportsFrozenPositionParams(Map<String, Object> params) {
+        Object version = params == null ? null : params.get(PROTECTION_POLICY_VERSION_KEY);
+        return version == null || "2".equals(String.valueOf(version)) || "3".equals(String.valueOf(version));
+    }
+
+    @Override
+    public Integer protectionPolicyVersion(Map<String, Object> params) {
+        if (markPriceProtection(params)) {
+            return 3;
+        }
+        return unifiedProtection(params) ? 2 : null;
+    }
+
+    @Override
+    public BigDecimal frozenStopLossRatio(Map<String, Object> params) {
+        return localStopLossRate(params);
+    }
+
+    @Override
+    public BigDecimal protectionStopPrice(BigDecimal entryPrice, String direction, BigDecimal stopLossRatio,
+        int leverage, Map<String, Object> params) {
+        return markPriceProtection(params)
+            ? priceForMarkReturn(entryPrice, direction, stopLossRatio.negate(), leverage)
+            : priceForReturn(entryPrice, direction, stopLossRatio.negate(), leverage);
+    }
+
     /** 判断冻结快照是否启用统一保护规则；运行时不会直接信任客户端提供的版本标识。 */
     public static boolean unifiedProtection(Map<String, Object> params) {
         return params != null && ("2".equals(String.valueOf(params.get(PROTECTION_POLICY_VERSION_KEY)))
