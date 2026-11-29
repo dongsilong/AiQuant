@@ -26,6 +26,13 @@ public interface StrategyPlugin {
     }
 
     /**
+     * 声明开仓决策是否依赖额外行情指标；具体策略负责定义参数语义。
+     */
+    default boolean requiresEntryMarketData(Map<String, Object> params) {
+        return false;
+    }
+
+    /**
      * 根据当前市场上下文计算是否产生开仓信号。
      */
     Optional<EntrySignal> evaluateEntry(StrategyContext context);
