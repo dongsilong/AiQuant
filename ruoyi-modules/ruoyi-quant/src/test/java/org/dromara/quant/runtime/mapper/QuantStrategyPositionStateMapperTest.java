@@ -40,7 +40,7 @@ class QuantStrategyPositionStateMapperTest {
         }
         BoundSql boundSql = configuration.getMappedStatement(
             QuantStrategyPositionStateMapper.class.getName() + ".updateFillProjection")
-            .getBoundSql(Map.of("instanceId", 1L, "cycleKey", "cycle-1",
+            .getBoundSql(Map.of("instanceId", 1L, "legKey", "LONG", "cycleKey", "cycle-1",
                 "quantity", java.math.BigDecimal.ONE, "entryPrice", java.math.BigDecimal.TEN,
                 "realizedPnl", java.math.BigDecimal.ZERO));
         String sql = boundSql.getSql().replaceAll("\\s+", " ").toLowerCase(java.util.Locale.ROOT);
