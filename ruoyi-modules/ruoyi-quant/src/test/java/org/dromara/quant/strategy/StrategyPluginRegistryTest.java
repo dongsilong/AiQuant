@@ -24,6 +24,18 @@ class StrategyPluginRegistryTest {
     }
 
     @Test
+    void comparesNumericVersionSegmentsAndRejectsEquivalentVersions() {
+        StrategyPluginRegistry registry = new StrategyPluginRegistry(List.of(
+            new TestPlugin("sample", "1.9"),
+            new TestPlugin("sample", "1.10")));
+        assertEquals("1.10", registry.require("sample").descriptor().version());
+
+        assertThrows(IllegalStateException.class, () -> new StrategyPluginRegistry(List.of(
+            new TestPlugin("sample", "1.0"),
+            new TestPlugin("sample", "1.0.0"))));
+    }
+
+    @Test
     void rejectsDuplicateCodeAndVersion() {
         assertThrows(IllegalStateException.class, () -> new StrategyPluginRegistry(List.of(
             new TestPlugin("sample", "1.0"),
