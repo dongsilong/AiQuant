@@ -1438,7 +1438,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         if (current != null && current.matches(strategy.getPluginCode(), symbol.getSymbol(), strategySymbol.getIntervalCode(), credential.getId())) {
             synchronized (current) {
                 Map<String, Object> refreshed = mergedParams(strategy, strategySymbol);
-                current.plugin.validateConfig(refreshed);
+                org.dromara.quant.strategy.StrategyParameterValidator.validate(current.plugin, refreshed);
                 validateProtectionRatios(strategy, strategySymbol);
                 current.instance = instance;
                 current.strategy = strategy;
@@ -1463,7 +1463,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
 
         StrategyPlugin plugin = pluginRegistry.require(strategy.getPluginCode());
         Map<String, Object> params = mergedParams(strategy, strategySymbol);
-        plugin.validateConfig(params);
+        org.dromara.quant.strategy.StrategyParameterValidator.validate(plugin, params);
         validateProtectionRatios(strategy, strategySymbol);
         ActiveRuntime runtime = new ActiveRuntime(instance, strategy, strategySymbol, credential, symbol, plugin, params);
         runtime.protectionOnly = protectionOnly;
