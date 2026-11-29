@@ -320,6 +320,16 @@ public final class KlineSlopeRateStrategy implements StrategyPlugin {
      * 斜率策略需要额外订阅 1 分钟行情，用于 MA 展示和开仓方向过滤。
      */
     @Override
+    @Override
+    public int requiredPrimaryMarketHistoryBars(String interval, Map<String, Object> params) {
+        return "1m".equalsIgnoreCase(interval) ? 8 : SLOPE_LOOKBACK_BARS + 1;
+    }
+
+    @Override
+    public boolean requiresPrimaryMarketReference() {
+        return true;
+    }
+
     public List<String> requiredAdditionalMarketIntervals(Map<String, Object> params) {
         return List.of("1m");
     }
