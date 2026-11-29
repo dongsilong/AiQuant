@@ -24,7 +24,12 @@ class StrategyFillReplayServiceTest {
     private final StrategyFillReplayService replay = new StrategyFillReplayService(orders, mapper, projector);
 
     private ExchangeGateway.TradeSnapshot trade(long id) {
-        return new ExchangeGateway.TradeSnapshot("BTCUSDT", id, 99L, "BUY", BigDecimal.ONE, BigDecimal.TEN, BigDecimal.ZERO, BigDecimal.ZERO, Instant.parse("2026-10-14T02:00:00Z").plusSeconds(id), "USDT");
+        return trade(id, null);
+    }
+
+    private ExchangeGateway.TradeSnapshot trade(long id, String positionSide) {
+        return new ExchangeGateway.TradeSnapshot("BTCUSDT", id, 99L, "BUY", BigDecimal.ONE, BigDecimal.TEN, BigDecimal.ZERO, BigDecimal.ZERO,
+            Instant.parse("2026-10-14T02:00:00Z").plusSeconds(id), "USDT", positionSide);
     }
 
     private QuantOrder verifiedOrder() {
