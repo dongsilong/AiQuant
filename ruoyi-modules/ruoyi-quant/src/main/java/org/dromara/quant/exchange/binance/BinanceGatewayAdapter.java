@@ -17,6 +17,7 @@ import com.google.gson.JsonObject;
 import lombok.extern.slf4j.Slf4j;
 import org.bouncycastle.crypto.CryptoException;
 import org.dromara.quant.config.QuantProperties;
+import org.dromara.quant.market.TradingSymbolValidator;
 import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.exchange.ExchangeMarketPort;
 import org.springframework.stereotype.Component;
@@ -1001,12 +1002,7 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
      * data or conflicting facts fail closed rather than acknowledging settings.
      */
     static boolean isValidTradingSymbol(String symbol) {
-        if (symbol == null || symbol.isBlank()) {
-            return false;
-        }
-        String normalized = symbol.trim();
-        int length = normalized.codePointCount(0, normalized.length());
-        return length >= 2 && length <= 32;
+        return TradingSymbolValidator.isValid(symbol);
     }
 
     @Override
