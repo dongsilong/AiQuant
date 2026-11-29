@@ -79,8 +79,6 @@ intent_rows AS (
            MIN(exchange_side) AS exchange_side
     FROM quant_strategy_order_intent
     WHERE credential_id=#{credentialId} AND (#{symbol} IS NULL OR symbol=#{symbol})
-      AND (#{cursorSymbol} IS NULL OR symbol>#{cursorSymbol}
-         OR (symbol=#{cursorSymbol} AND exchange_trade_id>#{cursorTradeId}))
     GROUP BY credential_id, symbol, exchange_order_id
 ),
 fill_keys AS (
