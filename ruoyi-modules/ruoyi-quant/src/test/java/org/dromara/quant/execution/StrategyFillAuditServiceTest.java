@@ -289,6 +289,7 @@ class StrategyFillAuditServiceTest {
         assertEquals("4", first.coverage().get("union_identity_count"));
         assertEquals("4", first.coverage().get("order_intent_identity_count"));
         assertEquals("CURRENT_PAGE_ONLY", first.statusCountScope());
+        assertEquals("CURSOR_ORDER_STABLE_PER_REQUEST_REPEATABLE_READ_NOT_CROSS_PAGE_SNAPSHOT", first.scanConsistencyScope());
         assertEquals("GAP_AGE_UNCLASSIFIED_WITHOUT_SOURCE_WATERMARK", first.gapClassificationScope());
         assertEquals("5", first.coverage().get("journal_row_count"));
         assertEquals("1", first.coverage().get("journal_duplicate_rows"));
