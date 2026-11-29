@@ -96,9 +96,10 @@ public class StrategyFillAuditService {
         Map<String, String> coverage = new java.util.LinkedHashMap<>();
         if (normalizedCursorSymbol == null) {
             Map<String, Object> rawCoverage = mapper.summarizeLedgerCoverage(credentialId, normalized);
-            if (rawCoverage != null) {
-                rawCoverage.forEach((key, value) -> coverage.put(key, value == null ? null : value.toString()));
+            if (rawCoverage == null) {
+                throw new IllegalStateException("成交账本全量覆盖统计不可用，拒绝返回不完整审计结果");
             }
+            rawCoverage.forEach((key, value) -> coverage.put(key, value == null ? null : value.toString()));
         }
         return new LedgerReconciliation(credentialId.toString(), normalized, boundedLimit, fetched.size(), statusCounts, fetched,
             "FULL_LEDGER_IDENTITY_COUNTS", "CURRENT_PAGE_ONLY", "GAP_AGE_UNCLASSIFIED_WITHOUT_SOURCE_WATERMARK",
