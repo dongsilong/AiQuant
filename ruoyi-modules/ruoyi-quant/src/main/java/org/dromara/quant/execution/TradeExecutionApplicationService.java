@@ -218,7 +218,7 @@ public class TradeExecutionApplicationService {
     }
 
     /**
-     * 双开轮次显式传入每条腿的持仓周期键，避免首次开仓依赖尚未创建的持仓状态。
+     * 策略显式传入持仓周期键，避免首次开仓依赖尚未创建的持仓状态。
      */
     public ExecutionResult openByRuntime(Long credentialId, Long strategyId, Long strategyInstanceId, String symbol, String side, String positionSide, BigDecimal quantity,
                                          BigDecimal price, int leverage, String marginMode, String idempotencyKey, java.time.Instant eventTime,
