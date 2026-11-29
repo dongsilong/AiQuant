@@ -186,15 +186,14 @@ SELECT
   (SELECT COALESCE(SUM(row_total),0) FROM account_rows) AS account_row_total,
   (SELECT COALESCE(SUM(row_total-1),0) FROM account_rows) AS account_duplicate_rows,
   (SELECT COUNT(*) FROM fill_keys) AS union_identity_count,
-  SUM(CASE WHEN j.exchange_trade_id IS NULL THEN 1 ELSE 0 END) AS missing_journal_identity_count,
-  SUM(CASE WHEN a.exchange_trade_id IS NULL THEN 1 ELSE 0 END) AS missing_allocation_identity_count,
-  SUM(CASE WHEN t.exchange_trade_id IS NULL THEN 1 ELSE 0 END) AS missing_account_identity_count
-FROM fill_keys k
-LEFT JOIN journal_rows j
-  ON j.credential_id=k.credential_id AND j.symbol=k.symbol AND j.exchange_trade_id=k.exchange_trade_id
-LEFT JOIN allocation_rows a
-  ON a.credential_id=k.credential_id AND a.symbol=k.symbol AND a.exchange_trade_id=k.exchange_trade_id
-LEFT JOIN account_rows t
-  ON t.credential_id=k.credential_id AND t.symbol=k.symbol AND t.exchange_trade_id=k.exchange_trade_id
+  (SELECT COUNT(*) FROM fill_keys k LEFT JOIN journal_rows j
+     ON j.credential_id=k.credential_id AND j.symbol=k.symbol AND j.exchange_trade_id=k.exchange_trade_id
+     WHERE j.exchange_trade_id IS NULL) AS missing_journal_identity_count,
+  (SELECT COUNT(*) FROM fill_keys k LEFT JOIN allocation_rows a
+     ON a.credential_id=k.credential_id AND a.symbol=k.symbol AND a.exchange_trade_id=k.exchange_trade_id
+     WHERE a.exchange_trade_id IS NULL) AS missing_allocation_identity_count,
+  (SELECT COUNT(*) FROM fill_keys k LEFT JOIN account_rows t
+     ON t.credential_id=k.credential_id AND t.symbol=k.symbol AND t.exchange_trade_id=k.exchange_trade_id
+     WHERE t.exchange_trade_id IS NULL) AS missing_account_identity_count
 ]]></select>
 </mapper>
