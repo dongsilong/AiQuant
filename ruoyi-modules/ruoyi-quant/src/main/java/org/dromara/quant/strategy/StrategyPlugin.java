@@ -21,9 +21,6 @@ public interface StrategyPlugin {
     void validateConfig(Map<String, Object> params);
 
     /**
-     * 声明策略额外需要订阅的行情周期。公共运行时负责订阅和分发，不识别具体策略类型。
-     */
-    /**
      * 声明主行情周期启动时需要加载的历史 K 线数量。
      */
     default int requiredPrimaryMarketHistoryBars(String interval, Map<String, Object> params) {
@@ -37,6 +34,9 @@ public interface StrategyPlugin {
         return false;
     }
 
+    /**
+     * 声明策略额外需要订阅的行情周期。公共运行时负责订阅和分发，不识别具体策略类型。
+     */
     default List<String> requiredAdditionalMarketIntervals(Map<String, Object> params) {
         return List.of();
     }
