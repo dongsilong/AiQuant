@@ -68,7 +68,7 @@ public class StrategyFillAuditService {
         Map<String, Long> statusCounts = records.stream().collect(java.util.stream.Collectors.groupingBy(
             row -> String.valueOf(row.get("reconciliation_status")), java.util.LinkedHashMap::new, java.util.stream.Collectors.counting()));
         return new LedgerReconciliation(credentialId.toString(), normalized, boundedLimit, records.size(), statusCounts, records,
-            "LIMITED_SAMPLE_COUNTS_ONLY", "quant_trade 的 commission 和 realized_pnl 在基础表结构中默认 0，无法区分真实零值与未采集值，因此不参与金额一致性判定");
+            "LIMITED_SAMPLE_COUNTS_ONLY", "quant_trade 基础表未定义 commission_asset，commission 和 realized_pnl 默认 0，无法区分真实零值与未采集值；trade_time 为秒精度，不与毫秒级原始成交时间做跨账本比较");
     }
 
     public record LedgerReconciliation(String credentialId, String symbol, int sampleLimit, int sampledCount,
