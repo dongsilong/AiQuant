@@ -142,12 +142,14 @@ class StrategyFillAuditServiceTest {
 
         var result = audit.reconcile(1L, "btcusdt", 20);
 
-        assertEquals(5, result.sampledCount());
+        assertEquals(4, result.sampledCount());
         assertEquals(1L, result.sampledStatusCounts().get("CONSISTENT"));
         assertEquals(1L, result.sampledStatusCounts().get("JOURNAL_WITHOUT_ALLOCATION"));
         assertEquals(1L, result.sampledStatusCounts().get("ALLOCATION_WITHOUT_JOURNAL"));
         assertEquals(1L, result.sampledStatusCounts().get("FEE_MISMATCH"));
-        assertEquals("LIMITED_SAMPLE_COUNTS_ONLY", result.countScope());
+        assertEquals("FULL_LEDGER_IDENTITY_COUNTS", result.countScope());
+        assertEquals("FIRST_PAGE_ONLY_FULL_LEDGER", result.coverageScope());
+        assertEquals("4", result.coverage().get("union_identity_count"));
         assertEquals(3, jdbc.queryForObject("SELECT COUNT(*) FROM quant_strategy_fill_journal", Integer.class));
         assertEquals(3, jdbc.queryForObject("SELECT COUNT(*) FROM quant_strategy_fill_allocation", Integer.class));
     }
@@ -217,7 +219,7 @@ class StrategyFillAuditServiceTest {
         assertEquals(1L, result.sampledStatusCounts().get("ACCOUNT_TRADE_WITHOUT_JOURNAL"));
         assertEquals(1L, result.sampledStatusCounts().get("ACCOUNT_QUANTITY_MISMATCH"));
         assertEquals(1L, result.sampledStatusCounts().get("ACCOUNT_POSITION_SIDE_MISMATCH"));
-        assertEquals("LIMITED_SAMPLE_COUNTS_ONLY", result.countScope());
+        assertEquals("FULL_LEDGER_IDENTITY_COUNTS", result.countScope());
         assertTrue(result.financialComparisonScope().contains("默认 0"));
     }
 
@@ -280,6 +282,9 @@ class StrategyFillAuditServiceTest {
         assertEquals("102", first.nextCursorTradeId());
         assertEquals(1L, first.sampledStatusCounts().get("DUPLICATE_JOURNAL_IDENTITY"));
         assertEquals("3", first.coverage().get("union_identity_count"));
+        assertEquals("1", first.coverage().get("order_intent_identity_count"));
+        assertEquals("CURRENT_PAGE_ONLY", first.statusCountScope());
+        assertEquals("GAP_AGE_UNCLASSIFIED_WITHOUT_SOURCE_WATERMARK", first.gapClassificationScope());
         assertEquals("4", first.coverage().get("journal_row_count"));
         assertEquals("1", first.coverage().get("journal_duplicate_rows"));
 
@@ -287,6 +292,8 @@ class StrategyFillAuditServiceTest {
         assertEquals(1, second.sampledCount());
         assertFalse(second.hasMore());
         assertNull(second.nextCursorSymbol());
+        assertEquals("NOT_REPEATED_AFTER_FIRST_PAGE", second.coverageScope());
+        assertTrue(second.coverage().isEmpty());
         assertEquals(1L, second.sampledStatusCounts().get("CONSISTENT"));
         assertThrows(IllegalArgumentException.class, () -> audit.reconcile(1L, "BTCUSDT", 2, "ETHUSDT", 102L));
         assertThrows(IllegalArgumentException.class, () -> audit.reconcile(1L, "BTCUSDT", 2, "BTCUSDT", null));
