@@ -150,6 +150,20 @@ class StrategyFillAllocationServiceTest {
         assertEquals(0L, f.jdbc().queryForObject("SELECT COUNT(*) FROM quant_strategy_fill_allocation", Long.class));
     }
 
+    @Test
+    void mismatchedExchangePositionSideCannotBeAllocatedToAnotherHedgeLeg() throws Exception {
+        var f = fixture();
+        var order = order(11L);
+        insertIntent(f, order);
+
+        assertThrows(StrategyFillAllocationService.ConflictException.class,
+            () -> f.service().allocate(fill("1.25", "SHORT"), order, 2L));
+        assertEquals(0L, f.jdbc().queryForObject("SELECT COUNT(*) FROM quant_strategy_fill_allocation", Long.class));
+
+        f.service().allocate(fill("1.25", "LONG"), order, 2L);
+        assertEquals(1L, f.jdbc().queryForObject("SELECT COUNT(*) FROM quant_strategy_fill_allocation", Long.class));
+    }
+
     private void insertIntent(Fixture f, QuantOrder order) {
         f.jdbc().update("""
             INSERT INTO quant_strategy_order_intent
