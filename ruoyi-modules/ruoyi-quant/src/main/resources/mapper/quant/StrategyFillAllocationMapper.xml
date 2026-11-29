@@ -81,9 +81,9 @@ fill_keys AS (
     UNION SELECT credential_id, symbol, exchange_trade_id FROM account_rows
 )
 SELECT k.credential_id, k.symbol, k.exchange_trade_id,
-       COALESCE(j.row_total,0) AS journal_row_total,
-       COALESCE(a.row_total,0) AS allocation_row_total,
-       COALESCE(t.row_total,0) AS account_row_total,
+       COALESCE(j.row_total,0) AS journal_row_count,
+       COALESCE(a.row_total,0) AS allocation_row_count,
+       COALESCE(t.row_total,0) AS account_row_count,
        COALESCE(i.row_total,0) AS intent_row_total,
        t.exchange_order_id AS account_order_id,
        t.strategy_id AS account_strategy_id, t.strategy_instance_id AS account_instance_id,
