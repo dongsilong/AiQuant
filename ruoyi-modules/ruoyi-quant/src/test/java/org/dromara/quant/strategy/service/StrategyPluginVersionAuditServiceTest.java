@@ -136,7 +136,6 @@ class StrategyPluginVersionAuditServiceTest {
     }
 
 
-
     @Test
     void doesNotBlockRetirementForLegacyPositionOwnedByAnotherPlugin() {
         var strategyMapper = org.mockito.Mockito.mock(org.dromara.quant.strategy.mapper.QuantStrategyMapper.class);
@@ -153,7 +152,7 @@ class StrategyPluginVersionAuditServiceTest {
         var state = new org.dromara.quant.runtime.domain.QuantStrategyPositionState();
         state.setInstanceId(31L);
         state.setPositionCycleKey("cycle-legacy");
-        state.setStrategyParamsSnapshot("{\\"legacyParam\\":true}");
+        state.setStrategyParamsSnapshot("{\"legacyParam\":true}");
         org.mockito.Mockito.when(strategyMapper.selectList(org.mockito.ArgumentMatchers.any()))
             .thenReturn(java.util.List.of(strategy));
         org.mockito.Mockito.when(instanceMapper.selectBatchIds(org.mockito.ArgumentMatchers.anyCollection()))
