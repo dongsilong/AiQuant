@@ -1390,7 +1390,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             return false;
         }
 
-        // 必须先解析策略定义固定的插件版本；缺少历史实现时不关闭已有 Runtime，也不回退到新版本。
+        // 必须精确解析策略定义固定的插件版本；缺少历史实现时由监督循环记录该实例错误，不回退到新版本。
         StrategyPlugin plugin = pluginRegistry.require(strategy.getPluginCode(), strategy.getPluginVersion());
         QuantStrategyPositionState existingState = stateService.findByInstance(instance.getId());
         boolean hasOpenPosition =
