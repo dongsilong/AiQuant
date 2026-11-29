@@ -48,6 +48,16 @@ class StrategyPluginVersionAuditServiceTest {
     }
 
     @Test
+    void treatsOrphanedLegacySnapshotAsUnknownForRetirement() {
+        assertEquals(StrategyPluginVersionAuditService.SnapshotReference.LEGACY_UNKNOWN,
+            StrategyPluginVersionAuditService.snapshotReference(
+                "{\"someParam\":true}", null, "kline_slope_rate", "2.0"));
+        assertEquals(StrategyPluginVersionAuditService.SnapshotReference.LEGACY_UNKNOWN,
+            StrategyPluginVersionAuditService.snapshotReference(
+                null, null, "kline_slope_rate", "2.0"));
+    }
+
+    @Test
     void ignoresLegacySnapshotWhenOwningStrategyUsesAnotherPlugin() {
         assertEquals(StrategyPluginVersionAuditService.SnapshotReference.NO_REFERENCE,
             StrategyPluginVersionAuditService.snapshotReference(
