@@ -165,7 +165,7 @@ class StrategyFillAllocationServiceTest {
         insertIntent(f, order);
         var conflictingClientId = order(11L);
         conflictingClientId.setClientOrderId("different-client-id");
-        assertThrows(IllegalStateException.class, () -> f.service().allocate(fill("1.25"), conflictingClientId, 2L));
+        assertThrows(StrategyFillAllocationService.ConflictException.class, () -> f.service().allocate(fill("1.25"), conflictingClientId, 2L));
         assertEquals(0L, f.jdbc().queryForObject("SELECT COUNT(*) FROM quant_strategy_fill_allocation", Long.class));
     }
 
