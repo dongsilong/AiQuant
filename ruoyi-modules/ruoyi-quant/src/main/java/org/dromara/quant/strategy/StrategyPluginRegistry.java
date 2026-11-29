@@ -39,6 +39,13 @@ public class StrategyPluginRegistry {
      * 返回当前已注册策略插件的描述信息。
      */
     public List<StrategyDescriptor> descriptors() {
-        return plugins.values().stream().map(StrategyPlugin::descriptor).sorted(java.util.Comparator.comparing(StrategyDescriptor::code)).toList();
+        return plugins.values().stream()
+            .map(plugin -> {
+                StrategyDescriptor descriptor = plugin.descriptor();
+                return new StrategyDescriptor(descriptor.code(), descriptor.version(), descriptor.name(),
+                    descriptor.paramsExample(), plugin.parameterDescriptors());
+            })
+            .sorted(java.util.Comparator.comparing(StrategyDescriptor::code))
+            .toList();
     }
 }
