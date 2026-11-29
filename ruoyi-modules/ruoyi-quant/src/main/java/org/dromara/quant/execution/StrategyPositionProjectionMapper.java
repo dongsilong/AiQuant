@@ -25,13 +25,15 @@ public interface StrategyPositionProjectionMapper {
 
     Map<String, Object> existing(@Param("credentialId") long credentialId, @Param("symbol") String symbol, @Param("tradeId") long tradeId);
 
+    String cyclePositionKey(@Param("cycleId") long cycleId);
+
     int openCycle(@Param("id") long id, @Param("credentialId") long credentialId, @Param("symbol") String symbol, @Param("instanceId") long instanceId,
-                  @Param("side") String side, @Param("cycle") long cycle, @Param("openedAt") LocalDateTime openedAt);
+                  @Param("side") String side, @Param("cycle") long cycle, @Param("positionCycleKey") String positionCycleKey, @Param("openedAt") LocalDateTime openedAt);
 
     int closeCycle(@Param("cycleId") long cycleId, @Param("closedAt") LocalDateTime closedAt);
 
     int insertFill(@Param("id") long id, @Param("credentialId") long credentialId, @Param("symbol") String symbol, @Param("strategyId") long strategyId,
-                   @Param("instanceId") long instanceId, @Param("cycleId") long cycleId, @Param("tradeId") long tradeId, @Param("orderId") long orderId,
+                   @Param("instanceId") long instanceId, @Param("cycleId") long cycleId, @Param("positionCycleKey") String positionCycleKey, @Param("tradeId") long tradeId, @Param("orderId") long orderId,
                    @Param("side") String side, @Param("role") String role, @Param("exchangeSide") String exchangeSide, @Param("quantity") BigDecimal quantity,
                    @Param("price") BigDecimal price, @Param("fee") BigDecimal fee, @Param("feeAsset") String feeAsset, @Param("pnl") BigDecimal pnl,
                    @Param("tradeTime") LocalDateTime tradeTime);
