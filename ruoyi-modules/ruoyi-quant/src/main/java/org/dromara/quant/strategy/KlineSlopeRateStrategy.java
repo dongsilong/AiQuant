@@ -404,7 +404,7 @@ public final class KlineSlopeRateStrategy implements StrategyPlugin {
         example.put("stepRatio", 0.10d);
         example.put("localStopLossRate", 0.05d);
         example.put("entryMaDirectionFilterEnabled", true);
-        return new StrategyDescriptor(CODE, VERSION, "实时K线斜率阶梯止盈", example, parameterDescriptors());
+        return new StrategyDescriptor(CODE, VERSION, "实时K线斜率阶梯止盈", example);
     }
 
     /**
