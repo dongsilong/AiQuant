@@ -404,7 +404,34 @@ public final class KlineSlopeRateStrategy implements StrategyPlugin {
         example.put("stepRatio", 0.10d);
         example.put("localStopLossRate", 0.05d);
         example.put("entryMaDirectionFilterEnabled", true);
-        return new StrategyDescriptor(CODE, VERSION, "实时K线斜率阶梯止盈", example);
+        return new StrategyDescriptor(CODE, VERSION, "实时K线斜率阶梯止盈", example, parameterDescriptors());
+    }
+
+    /**
+     * 声明斜率策略参数的类型、默认值和与 validateConfig 一致的输入范围。
+     */
+    @Override
+    public List<StrategyParameterDescriptor> parameterDescriptors() {
+        return List.of(
+            new StrategyParameterDescriptor("entryAngleDegrees", "开仓斜率角度", "number",
+                BigDecimal.valueOf(DEFAULT_ENTRY_ANGLE_DEGREES), false, BigDecimal.ZERO, BigDecimal.valueOf(90),
+                true, true, List.of(), "斜率角度阈值，必须大于 0 且小于 90 度。"),
+            new StrategyParameterDescriptor("firstProfitTakingRate", "首次止盈回报率", "number",
+                DEFAULT_FIRST_PROFIT_TAKING_RATE, false, BigDecimal.ZERO, BigDecimal.ONE,
+                true, true, List.of(), "达到该杠杆回报率后触发首次分批止盈，必须大于 0 且小于 1。"),
+            new StrategyParameterDescriptor("firstClosePositionRate", "首次止盈平仓比例", "number",
+                DEFAULT_FIRST_CLOSE_POSITION_RATE, false, BigDecimal.ZERO, BigDecimal.ONE,
+                true, true, List.of(), "首次止盈平掉初始仓位的比例，必须大于 0 且小于 1。"),
+            new StrategyParameterDescriptor("stepRatio", "移动止盈阶梯间隔", "number",
+                DEFAULT_STEP_RATIO, false, BigDecimal.ZERO, BigDecimal.ONE,
+                true, true, List.of(), "移动止盈每级回报率间隔，必须大于 0 且小于 1。"),
+            new StrategyParameterDescriptor("localStopLossRate", "本地兜底止损回报率", "number",
+                DEFAULT_LOCAL_STOP_LOSS_RATE, false, BigDecimal.ZERO, BigDecimal.ONE,
+                true, true, List.of(), "本地兜底止损的杠杆回报率，必须大于 0 且小于 1。"),
+            new StrategyParameterDescriptor("entryMaDirectionFilterEnabled", "启用 MA5/MA7 方向过滤", "boolean",
+                true, false, null, null, false, false, List.of(),
+                "默认启用；LONG 要求 MA5 大于 MA7，SHORT 要求 MA5 小于 MA7。")
+        );
     }
 
     /**
