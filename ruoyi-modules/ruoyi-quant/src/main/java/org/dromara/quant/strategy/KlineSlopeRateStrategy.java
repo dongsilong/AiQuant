@@ -266,6 +266,14 @@ public final class KlineSlopeRateStrategy implements StrategyPlugin {
     }
 
     /**
+     * 斜率策略需要额外订阅 1 分钟行情，用于 MA 展示和开仓方向过滤。
+     */
+    @Override
+    public List<String> requiredAdditionalMarketIntervals(Map<String, Object> params) {
+        return List.of("1m");
+    }
+
+    /**
      * 返回当前策略插件的编码、版本和展示名称。
      * FIXED: 统一对外示例为 localStopLossRate；runtime 仍兼容旧名 stopLossRatio。
      */
