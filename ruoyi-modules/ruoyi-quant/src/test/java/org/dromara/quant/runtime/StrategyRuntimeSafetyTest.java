@@ -3344,6 +3344,74 @@ class StrategyRuntimeSafetyTest {
         }
     }
 
+    @Test
+    void missingPluginVersionForOneInstanceDoesNotStopSupervisionOfFollowingInstances() throws Exception {
+        Fixture f = fixture();
+        try {
+            var instanceMapper = (org.dromara.quant.strategy.mapper.QuantStrategyInstanceMapper)
+                ReflectionTestUtils.getField(f.service, "instanceMapper");
+            var strategyMapper = (org.dromara.quant.strategy.mapper.QuantStrategyMapper)
+                ReflectionTestUtils.getField(f.service, "strategyMapper");
+            var bindingMapper = (org.dromara.quant.strategy.mapper.QuantStrategySymbolMapper)
+                ReflectionTestUtils.getField(f.service, "strategySymbolMapper");
+            var credentialMapper = (org.dromara.quant.credential.mapper.QuantCredentialMapper)
+                ReflectionTestUtils.getField(f.service, "credentialMapper");
+            var symbolMapper = (org.dromara.quant.market.mapper.QuantSymbolMapper)
+                ReflectionTestUtils.getField(f.service, "symbolMapper");
+            var registry = (StrategyPluginRegistry) ReflectionTestUtils.getField(f.service, "pluginRegistry");
+            var stateService = (org.dromara.quant.runtime.service.StrategyPositionStateService)
+                ReflectionTestUtils.getField(f.service, "stateService");
+
+            var broken = new QuantStrategyInstance();
+            broken.setId(101L);
+            broken.setStrategyId(201L);
+            broken.setStrategySymbolId(301L);
+            broken.setCredentialId(401L);
+            broken.setStatus("RUNNING");
+            var following = new QuantStrategyInstance();
+            following.setId(102L);
+            following.setStrategyId(202L);
+            following.setStrategySymbolId(302L);
+            following.setCredentialId(402L);
+            following.setStatus("RUNNING");
+
+            var strategy = new QuantStrategy();
+            strategy.setId(201L);
+            strategy.setPluginCode("kline_slope_rate");
+            strategy.setPluginVersion("1.0");
+            var binding = new QuantStrategySymbol();
+            binding.setId(301L);
+            binding.setSymbolId(501L);
+            var credential = new QuantCredential();
+            credential.setId(401L);
+            credential.setRunMode("TESTNET");
+            var symbol = new QuantSymbol();
+            symbol.setSymbol("BTCUSDT");
+
+            ((Map<?, ?>) ReflectionTestUtils.getField(f.service, "activeRuntimes")).clear();
+            when(instanceMapper.selectList(any())).thenReturn(List.of(broken, following));
+            when(strategyMapper.selectById(201L)).thenReturn(strategy);
+            when(strategyMapper.selectById(202L)).thenReturn(null);
+            when(bindingMapper.selectById(301L)).thenReturn(binding);
+            when(credentialMapper.selectById(401L)).thenReturn(credential);
+            when(symbolMapper.selectById(501L)).thenReturn(symbol);
+            when(registry.require("kline_slope_rate", "1.0"))
+                .thenThrow(new IllegalArgumentException("未注册策略插件版本: kline_slope_rate@1.0"));
+            when(stateService.findUnclosed()).thenReturn(List.of());
+            when(stateService.findClosedProtectionCleanupPending()).thenReturn(List.of());
+
+            f.service.supervise();
+
+            assertEquals("未注册策略插件版本: kline_slope_rate@1.0", broken.getLastError());
+            assertNull(following.getLastError());
+            verify(instanceMapper).updateById(broken);
+            verify(strategyMapper).selectById(202L);
+        } finally {
+            f.service.destroy();
+        }
+    }
+
+
     private void configureFlatLiveCloseRecovery(Fixture f, ExchangeGateway.OrderSnapshot active,
                                                     ExchangeGateway.OrderSnapshot terminal,
                                                     List<ExchangeGateway.TradeSnapshot> trades) throws Exception {
