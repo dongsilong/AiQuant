@@ -44,6 +44,21 @@ class KlineSlopeRateStrategyTest {
     }
 
     @Test
+    void entryEvaluationReusesTelemetryCalculatedForTheSameMarketEvent() {
+        StrategyContext context = context(null, null, new BigDecimal("100"), new BigDecimal("98"), false, null, null);
+        StrategyMarketTelemetry telemetry = new StrategyMarketTelemetry(
+            new BigDecimal("102"), new BigDecimal("100"), new BigDecimal("2.00"),
+            new BigDecimal("63.43"), 63.43d, new BigDecimal("60"), true);
+        EntryMarketData marketData = EntryMarketData.ready(Map.of(
+            "ma5", new BigDecimal("101.5"), "ma7", new BigDecimal("101.2"))).withTelemetry(telemetry);
+
+        EntryEvaluation result = strategy.evaluateEntry(context, Map.of(), marketData);
+
+        assertEquals(EntryEvaluation.Status.SIGNAL_READY, result.status());
+        assertEquals(EntrySignal.Direction.LONG, result.signal().orElseThrow().direction());
+    }
+
+    @Test
     void exposesSlopeThroughGenericMarketTelemetry() {
         StrategyContext context = context(null, null, new BigDecimal("100"), new BigDecimal("102"), false, null, null);
         assertTrue(strategy.supportsMarketTelemetry());
