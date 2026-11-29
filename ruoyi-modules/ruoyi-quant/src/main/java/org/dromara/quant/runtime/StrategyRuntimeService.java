@@ -1647,7 +1647,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
      */
     private void configureEntryMaMarket(ActiveRuntime runtime) {
         synchronized (runtime) {
-            boolean required = runtime.plugin instanceof KlineSlopeRateStrategy;
+            boolean required = runtime.plugin.requiredAdditionalMarketIntervals(runtime.params).contains("1m");
             runtime.entryMaEnabled = required;
             if (!required) {
                 if (runtime.entryMaSubscription != null) {
