@@ -102,6 +102,13 @@ class StrategyFillAuditServiceTest {
               credential_id BIGINT, symbol VARCHAR(32), exchange_order_id BIGINT, strategy_id BIGINT,
               strategy_instance_id BIGINT, position_side VARCHAR(20), fill_role VARCHAR(10), exchange_side VARCHAR(10))
             """);
+        jdbc.execute("""
+            CREATE TABLE quant_trade (
+              credential_id BIGINT, symbol VARCHAR(32), exchange_trade_id BIGINT, exchange_order_id BIGINT,
+              strategy_id BIGINT, strategy_instance_id BIGINT, side VARCHAR(10), position_side VARCHAR(20),
+              quantity DECIMAL(32,16), price DECIMAL(32,16), commission DECIMAL(32,16),
+              realized_pnl DECIMAL(32,16), trade_time TIMESTAMP)
+            """);
         jdbc.update("""
             INSERT INTO quant_strategy_fill_journal VALUES
               (1,'BTCUSDT',101,201,'ATTRIBUTED','BUY','LONG',1,10,0.1,'USDT',0,TIMESTAMP '2026-11-30 00:00:01'),
@@ -118,6 +125,11 @@ class StrategyFillAuditServiceTest {
             INSERT INTO quant_strategy_order_intent VALUES
               (1,'BTCUSDT',201,7,8,'LONG','OPEN','BUY'),
               (1,'BTCUSDT',204,7,8,'LONG','CLOSE','SELL')
+            """);
+        jdbc.update("""
+            INSERT INTO quant_trade VALUES
+              (1,'BTCUSDT',101,201,7,8,'BUY','LONG',1,10,0,0,TIMESTAMP '2026-11-30 00:00:01'),
+              (1,'BTCUSDT',104,204,7,8,'SELL','LONG',1,12,0,0,TIMESTAMP '2026-11-30 00:00:04')
             """);
         var conf = new Configuration();
         conf.addMapper(StrategyFillAllocationMapper.class);
@@ -216,7 +228,7 @@ class StrategyFillAuditServiceTest {
         var perm = method.getAnnotation(SaCheckPermission.class);
         assertNotNull(perm);
         assertEquals("quant:allocation:view", perm.value()[0]);
-        var reconcile = StrategyFillAuditController.class.getMethod("reconcile", String.class, String.class, int.class);
+        var reconcile = StrategyFillAuditController.class.getMethod("reconcile", String.class, String.class, int.class, String.class, String.class);
         assertArrayEquals(new String[]{"/reconcile"}, reconcile.getAnnotation(GetMapping.class).value());
         assertEquals("quant:allocation:view", reconcile.getAnnotation(SaCheckPermission.class).value()[0]);
     }
