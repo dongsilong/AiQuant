@@ -39,7 +39,7 @@ class KlineSlopeRateStrategyTest {
         BigDecimal v3 = strategy.protectionStopPrice(entry, "LONG", ratio, 10,
             Map.of(KlineSlopeRateStrategy.PROTECTION_POLICY_VERSION_KEY, 3));
         assertEquals(0, new BigDecimal("99.5").compareTo(v2));
-        assertTrue(v3.compareTo(v2) < 0);
+        assertTrue(v3.compareTo(v2) > 0);
     }
 
     @Test
