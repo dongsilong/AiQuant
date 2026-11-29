@@ -294,9 +294,7 @@ public class StrategyRuntimeService {
      * 判断是否启用 1 分钟 MA5/MA7 开仓方向过滤；未显式配置时保持插件默认启用。
      */
     private static boolean entryMaDirectionFilterEnabled(StrategyPlugin plugin, Map<String, Object> params) {
-        if (!(plugin instanceof KlineSlopeRateStrategy)) return false;
-        Object value = params == null ? null : params.get("entryMaDirectionFilterEnabled");
-        return value == null || Boolean.parseBoolean(String.valueOf(value));
+        return plugin.requiresEntryMarketData(params);
     }
 
     /**
