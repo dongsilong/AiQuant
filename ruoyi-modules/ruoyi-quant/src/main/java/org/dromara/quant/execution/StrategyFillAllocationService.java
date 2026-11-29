@@ -25,6 +25,13 @@ import java.util.*;
 public class StrategyFillAllocationService {
     private final StrategyFillAllocationMapper mapper;
 
+    /** A durable order/fill identity contradiction must be quarantined, not retried as missing data. */
+    public static class ConflictException extends IllegalStateException {
+        public ConflictException(String message) {
+            super(message);
+        }
+    }
+
     /**
      * 检查已分配成交的关键字段未被后续事实覆盖或改写。
      */
@@ -61,7 +68,7 @@ public class StrategyFillAllocationService {
             conflicts.add("realized_pnl");
         }
         if (!conflicts.isEmpty()) {
-            throw new IllegalStateException("已分配的 Binance 成交归属与新事实冲突，禁止覆盖原始持仓份额" + " [exchangeTradeId=" + fill.tradeId() + ", symbol=" + fill.symbol() + ", exchangeOrderId=" + fill.orderId() + ", storedStrategyInstanceId=" + row.get("strategy_instance_id") + ", incomingStrategyInstanceId=" + order.getStrategyInstanceId() + ", conflictingFields=" + String.join(",", conflicts) + "]");
+            throw new ConflictException("已分配的 Binance 成交归属与新事实冲突，禁止覆盖原始持仓份额" + " [exchangeTradeId=" + fill.tradeId() + ", symbol=" + fill.symbol() + ", exchangeOrderId=" + fill.orderId() + ", storedStrategyInstanceId=" + row.get("strategy_instance_id") + ", incomingStrategyInstanceId=" + order.getStrategyInstanceId() + ", conflictingFields=" + String.join(",", conflicts) + "]");
         }
     }
 
@@ -101,11 +108,14 @@ public class StrategyFillAllocationService {
             throw new IllegalStateException("策略订单缺少与成交匹配的买卖方向或客户端订单号");
         }
         Map<String, Object> intent = mapper.verifiedIntent(credentialId, symbol, fill.orderId());
-        if (intent == null || !sameLong(intent.get("strategy_id"), order.getStrategyId())
+        if (intent == null) {
+            throw new IllegalStateException("成交尚无可用的不可变策略订单意图，等待事实补齐");
+        }
+        if (!sameLong(intent.get("strategy_id"), order.getStrategyId())
             || !sameLong(intent.get("strategy_instance_id"), order.getStrategyInstanceId())
             || !Objects.equals(order.getClientOrderId(), intent.get("client_order_id"))
             || !fill.side().equalsIgnoreCase(String.valueOf(intent.get("exchange_side")))) {
-            throw new IllegalStateException("成交缺少匹配的不可变策略订单意图");
+            throw new ConflictException("成交与不可变策略订单意图的策略、实例、客户端订单号或交易方向冲突");
         }
         String intentPositionSide = String.valueOf(intent.get("position_side"));
         String intentRole = String.valueOf(intent.get("fill_role"));
@@ -113,12 +123,12 @@ public class StrategyFillAllocationService {
         if (!Set.of("LONG", "SHORT").contains(intentPositionSide)
             || !Set.of("OPEN", "CLOSE").contains(intentRole)
             || !Set.of("BUY", "SELL").contains(intentExchangeSide)) {
-            throw new IllegalStateException("不可变策略订单意图缺少有效的持仓方向或开平仓角色");
+            throw new ConflictException("不可变策略订单意图缺少有效的持仓方向或开平仓角色");
         }
         String expectedExchangeSide = ("LONG".equals(intentPositionSide)) == ("OPEN".equals(intentRole)) ? "BUY" : "SELL";
         if (!expectedExchangeSide.equalsIgnoreCase(intentExchangeSide)
             || order.getPositionSide() != null && !Set.of("BOTH", intentPositionSide).contains(order.getPositionSide().toUpperCase(Locale.ROOT))) {
-            throw new IllegalStateException("不可变策略订单意图与本地订单方向冲突");
+            throw new ConflictException("不可变策略订单意图与本地订单方向冲突");
         }
         // A missing commission/PnL is UNKNOWN, not zero: silent coercion
         // corrupts the immutable per-strategy financial allocation.
