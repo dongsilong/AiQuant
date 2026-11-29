@@ -81,7 +81,9 @@ public class DualHedgeRuntimeService {
 
     private boolean startOrRefreshRuntime(QuantStrategyInstance instance, QuantStrategy strategy,
                                           Map<String, Object> params) {
-        if (instance == null || instance.getId() == null || !"RUNNING".equals(instance.getStatus())) {
+        if (instance == null || instance.getId() == null || strategy == null
+            || !Objects.equals(instance.getStrategyId(), strategy.getId())
+            || !"RUNNING".equals(instance.getStatus())) {
             if (instance != null) {
                 stopInstance(instance.getId());
             }
@@ -90,6 +92,7 @@ public class DualHedgeRuntimeService {
         QuantStrategySymbol strategySymbol = strategySymbolMapper.selectById(instance.getStrategySymbolId());
         QuantCredential credential = credentialMapper.selectById(instance.getCredentialId());
         if (strategySymbol == null || credential == null || strategySymbol.getSymbolId() == null
+            || !Objects.equals(strategy.getId(), strategySymbol.getStrategyId())
             || !"1".equals(strategy.getStatus()) || !"0".equals(strategySymbol.getStatus())
             || Boolean.FALSE.equals(strategySymbol.getRuntimeEnabled()) || !"0".equals(credential.getStatus())
             || !"15m".equalsIgnoreCase(strategySymbol.getIntervalCode())
