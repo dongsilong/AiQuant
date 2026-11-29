@@ -589,11 +589,18 @@ public class StrategyRuntimeService {
         if (strategyId == null) {
             return;
         }
-        for (org.dromara.quant.strategy.StrategyRuntimeExtension extension : pluginRegistry.runtimeExtensions()) {
-            if (extension.hasUnresolvedRuntimeState(strategyId)) {
-                throw new org.dromara.common.core.exception.ServiceException(
-                    "策略仍存在插件专属的未完成交易轮次或恢复事实，禁止删除或切换插件版本");
-            }
+        QuantStrategy strategy = strategyMapper.selectById(strategyId);
+        if (strategy == null || strategy.getPluginCode() == null || strategy.getPluginCode().isBlank()
+            || strategy.getPluginVersion() == null || strategy.getPluginVersion().isBlank()
+            || !pluginRegistry.isRegistered(strategy.getPluginCode(), strategy.getPluginVersion())) {
+            throw new org.dromara.common.core.exception.ServiceException(
+                "策略绑定的插件版本未部署或身份不完整，无法核实插件专属交易事实，禁止删除或切换插件版本");
+        }
+        StrategyPlugin plugin = pluginRegistry.require(strategy.getPluginCode(), strategy.getPluginVersion());
+        if (plugin instanceof org.dromara.quant.strategy.StrategyRuntimeExtension extension
+            && extension.hasUnresolvedRuntimeState(strategyId)) {
+            throw new org.dromara.common.core.exception.ServiceException(
+                "策略仍存在插件专属的未完成交易轮次或恢复事实，禁止删除或切换插件版本");
         }
     }
 
