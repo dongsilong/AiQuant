@@ -1422,14 +1422,20 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             if (previous != null) {
                 closeRuntime(previous);
             }
-            forEachRuntimeExtension(candidate -> {
+            if (!forEachRuntimeExtension(candidate -> {
                 if (candidate != extension) {
                     candidate.stopInstance(instance.getId());
                 }
-            });
+            })) {
+                throw new org.dromara.common.core.exception.ServiceException(
+                    "切换策略运行时失败：旧策略扩展未能确认停止，拒绝启动新运行时 instanceId=" + instance.getId());
+            }
             return extension.ensureRuntime(instance, strategy, extensionParams);
         }
-        forEachRuntimeExtension(extension -> extension.stopInstance(instance.getId()));
+        if (!forEachRuntimeExtension(extension -> extension.stopInstance(instance.getId()))) {
+            throw new org.dromara.common.core.exception.ServiceException(
+                "切换策略运行时失败：策略扩展未能确认停止，拒绝启动普通运行时 instanceId=" + instance.getId());
+        }
         QuantStrategyPositionState existingState = stateService.findByInstance(instance.getId());
         boolean hasOpenPosition =
                             existingState != null && !"CLOSED".equals(existingState.getStatus()) && ((existingState.getPositionQty() != null && existingState.getPositionQty().signum() > 0) || existingState.getPendingAction() != null || "PROTECTION_CLEANUP".equals(existingState.getStatus()));
@@ -6530,15 +6536,18 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
     /**
      * 独立策略运行时生命周期隔离：单个扩展故障不能中断其他策略的生命周期处理。
      */
-    private void forEachRuntimeExtension(java.util.function.Consumer<org.dromara.quant.strategy.StrategyRuntimeExtension> action) {
+    private boolean forEachRuntimeExtension(java.util.function.Consumer<org.dromara.quant.strategy.StrategyRuntimeExtension> action) {
+        boolean successful = true;
         for (org.dromara.quant.strategy.StrategyRuntimeExtension extension : pluginRegistry.runtimeExtensions()) {
             try {
                 action.accept(extension);
             } catch (RuntimeException ex) {
+                successful = false;
                 log.error("策略运行时扩展生命周期执行失败 pluginCode={} pluginVersion={}",
                     extension.descriptor().code(), extension.descriptor().version(), ex);
             }
         }
+        return successful;
     }
 
     /**
