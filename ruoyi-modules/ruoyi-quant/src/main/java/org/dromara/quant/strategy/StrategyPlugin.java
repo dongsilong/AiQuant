@@ -86,6 +86,13 @@ public interface StrategyPlugin {
     }
 
     /**
+     * 声明策略是否需要冻结首次止盈数量目标。
+     */
+    default boolean requiresInitialTakeProfitQuantity() {
+        return false;
+    }
+
+    /**
      * 返回首次止盈占初始仓位的数量比例；不支持首次止盈的策略返回 null。
      */
     default BigDecimal initialTakeProfitQuantityRate(Map<String, Object> params) {
