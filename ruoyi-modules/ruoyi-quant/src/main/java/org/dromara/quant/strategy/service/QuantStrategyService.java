@@ -149,6 +149,7 @@ public class QuantStrategyService {
     public Boolean delete(Collection<Long> ids) {
         for (Long id : ids) {
             checkAccess(require(id));
+            instanceService.assertNoUnresolvedPositions(id);
             instanceService.stop(id);
         }
         return mapper.deleteByIds(ids) > 0;
