@@ -265,6 +265,11 @@ public final class KlineSlopeRateStrategy implements StrategyPlugin {
         return rate(params, "firstClosePositionRate", "FirstClosePositionRate", DEFAULT_FIRST_CLOSE_POSITION_RATE);
     }
 
+    @Override
+    public BigDecimal initialTakeProfitQuantityRate(Map<String, Object> params) {
+        return firstClosePositionRate(params);
+    }
+
     /**
      * 斜率策略需要额外订阅 1 分钟行情，用于 MA 展示和开仓方向过滤。
      */
