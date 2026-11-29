@@ -150,6 +150,7 @@ class StrategyFillAuditServiceTest {
         assertEquals("FULL_LEDGER_IDENTITY_COUNTS", result.countScope());
         assertEquals("FIRST_PAGE_ONLY_FULL_LEDGER", result.coverageScope());
         assertEquals("4", result.coverage().get("union_identity_count"));
+        assertEquals("2", result.coverage().get("missing_order_intent_identity_count"));
         assertEquals(3, jdbc.queryForObject("SELECT COUNT(*) FROM quant_strategy_fill_journal", Integer.class));
         assertEquals(3, jdbc.queryForObject("SELECT COUNT(*) FROM quant_strategy_fill_allocation", Integer.class));
     }
@@ -295,6 +296,7 @@ class StrategyFillAuditServiceTest {
         assertEquals("1", first.coverage().get("journal_duplicate_rows"));
         assertEquals("5", first.coverage().get("order_intent_row_count"));
         assertEquals("1", first.coverage().get("order_intent_duplicate_rows"));
+        assertEquals("0", first.coverage().get("missing_order_intent_identity_count"));
 
         var second = audit.reconcile(1L, "BTCUSDT", 2, first.nextCursorSymbol(), Long.valueOf(first.nextCursorTradeId()));
         assertEquals(2, second.sampledCount());
