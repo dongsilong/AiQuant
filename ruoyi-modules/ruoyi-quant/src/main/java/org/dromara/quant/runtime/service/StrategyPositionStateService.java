@@ -91,10 +91,26 @@ public class StrategyPositionStateService {
     }
 
     /**
-     * 返回仍需监管的持仓或待确认执行，支持应用重启恢复。
+     * 返回普通单持仓策略仍需监管的持仓或待确认执行。
      */
-    public java.util.List<QuantStrategyPositionState> findUnclosed() {
-        return mapper.selectList(new LambdaQueryWrapper<QuantStrategyPositionState>().ne(QuantStrategyPositionState::getStatus, "CLOSED").and(query -> query.gt(QuantStrategyPositionState::getPositionQty, BigDecimal.ZERO).or().isNotNull(QuantStrategyPositionState::getPendingAction).or().eq(QuantStrategyPositionState::getStatus, "PROTECTION_CLEANUP")));
+    public java.util.List<QuantStrategyPositionState> findUnclosedSingle() {
+        return findUnclosedByLegKeys(java.util.List.of("SINGLE"));
+    }
+
+    /**
+     * 返回双开策略 LONG/SHORT 两条腿仍需监管的持仓或待确认执行。
+     */
+    public java.util.List<QuantStrategyPositionState> findUnclosedDualLegs() {
+        return findUnclosedByLegKeys(java.util.List.of("LONG", "SHORT"));
+    }
+
+    private java.util.List<QuantStrategyPositionState> findUnclosedByLegKeys(java.util.List<String> legKeys) {
+        return mapper.selectList(new LambdaQueryWrapper<QuantStrategyPositionState>()
+            .in(QuantStrategyPositionState::getLegKey, legKeys)
+            .ne(QuantStrategyPositionState::getStatus, "CLOSED")
+            .and(query -> query.gt(QuantStrategyPositionState::getPositionQty, BigDecimal.ZERO)
+                .or().isNotNull(QuantStrategyPositionState::getPendingAction)
+                .or().eq(QuantStrategyPositionState::getStatus, "PROTECTION_CLEANUP")));
     }
 
     /**
