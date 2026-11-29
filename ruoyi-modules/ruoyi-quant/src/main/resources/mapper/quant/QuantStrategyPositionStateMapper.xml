@@ -16,4 +16,10 @@ WHERE id=#{id} AND instance_id=#{instanceId} AND version=#{version}
   AND position_cycle_key=#{cycleKey} AND position_qty>0]]></update>
     <update id="resetClosedMaximumReturnRate">
         <![CDATA[UPDATE quant_strategy_position_state SET maximum_return_rate = 0 WHERE instance_id = #{instanceId} AND status = 'CLOSED']]></update>
+    <delete id="deleteClosedForNewCycle">
+        <![CDATA[DELETE FROM quant_strategy_position_state
+WHERE id = #{id} AND version = #{version}
+  AND status = 'CLOSED' AND position_qty = 0 AND pending_action IS NULL
+  AND COALESCE(recovery_required, 0) = 0 AND COALESCE(unsafe_recovery, 0) = 0]]>
+    </delete>
 </mapper>

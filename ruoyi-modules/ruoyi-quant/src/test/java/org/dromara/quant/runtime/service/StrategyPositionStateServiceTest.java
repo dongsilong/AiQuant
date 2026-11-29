@@ -41,6 +41,45 @@ class StrategyPositionStateServiceTest {
     }
 
     @Test
+    void replacesOnlyClosedAndFullyCleanedLegStateForNextCycle() {
+        var previous = state("CLOSED", null, false, false);
+        previous.setVersion(3);
+        previous.setPositionQty(BigDecimal.ZERO);
+        previous.setLegKey("LONG");
+        var replacement = state("OPEN", null, false, false);
+        replacement.setId(null);
+        replacement.setVersion(null);
+        replacement.setLegKey("LONG");
+        when(mapper.deleteClosedForNewCycle(1L, 3)).thenReturn(1);
+        when(mapper.selectOne(any())).thenReturn(null);
+        when(mapper.insert(any(QuantStrategyPositionState.class))).thenReturn(1);
+
+        service.replaceClosedForNewCycle(previous, replacement);
+
+        verify(mapper).deleteClosedForNewCycle(1L, 3);
+        verify(mapper).insert(replacement);
+        assertEquals("LONG", replacement.getLegKey());
+        assertEquals(0, replacement.getVersion());
+    }
+
+    @Test
+    void doesNotReplaceClosedStateWhenCleanupOrConcurrentUpdateIsPending() {
+        var previous = state("CLOSED", null, true, false);
+        previous.setVersion(3);
+        previous.setPositionQty(BigDecimal.ZERO);
+        previous.setLegKey("LONG");
+        var replacement = state("OPEN", null, false, false);
+        replacement.setId(null);
+        replacement.setVersion(null);
+        replacement.setLegKey("LONG");
+
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
+            () -> service.replaceClosedForNewCycle(previous, replacement));
+        verify(mapper, never()).deleteClosedForNewCycle(any(), any());
+        verify(mapper, never()).insert(any(QuantStrategyPositionState.class));
+    }
+
+    @Test
     void flatSnapshotClosesOnlyCleanOpenState() {
         var cleanOpen = state("OPEN", null, false, false);
         var opening = state("OPEN_PENDING", "OPEN", false, false);

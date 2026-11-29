@@ -95,6 +95,8 @@ class DualHedgeOrderFactRecoveryServiceTest {
         verify(positionStateService, times(2)).save(recoveredStates.capture());
         assertEquals(List.of("LONG", "SHORT"), recoveredStates.getAllValues().stream()
             .map(org.dromara.quant.runtime.domain.QuantStrategyPositionState::getLegKey).toList());
+        assertEquals(List.of("OPEN", "OPEN"), recoveredStates.getAllValues().stream()
+            .map(org.dromara.quant.runtime.domain.QuantStrategyPositionState::getStatus).toList());
         assertEquals(List.of("round-1", "round-1"), recoveredStates.getAllValues().stream()
             .map(org.dromara.quant.runtime.domain.QuantStrategyPositionState::getStrategyCycleKey).toList());
         assertEquals(List.of(

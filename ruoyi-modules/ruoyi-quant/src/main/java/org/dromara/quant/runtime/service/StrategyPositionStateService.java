@@ -97,6 +97,29 @@ public class StrategyPositionStateService {
     }
 
     /**
+     * 仅在旧持仓已确认关闭且保护清理完成后，原子替换该实例/持仓腿的状态行。
+     * 通过主键和乐观锁版本删除旧行，避免两个恢复节点同时认领新周期。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void replaceClosedForNewCycle(QuantStrategyPositionState previous,
+                                         QuantStrategyPositionState replacement) {
+        if (previous == null || previous.getId() == null || previous.getVersion() == null
+            || replacement == null || !java.util.Objects.equals(previous.getInstanceId(), replacement.getInstanceId())
+            || !java.util.Objects.equals(previous.getLegKey(), replacement.getLegKey())) {
+            throw new IllegalArgumentException("替换持仓周期状态缺少有效的旧状态或新周期身份");
+        }
+        Object lock = locks.computeIfAbsent(previous.getInstanceId(), ignored -> new Object());
+        synchronized (lock) {
+            if (mapper.deleteClosedForNewCycle(previous.getId(), previous.getVersion()) != 1) {
+                throw new StateConflictException(previous.getInstanceId());
+            }
+            replacement.setId(null);
+            replacement.setVersion(null);
+            save(replacement);
+        }
+    }
+
+    /**
      * 保存或更新策略运行状态。
      */
     @Transactional(rollbackFor = Exception.class)

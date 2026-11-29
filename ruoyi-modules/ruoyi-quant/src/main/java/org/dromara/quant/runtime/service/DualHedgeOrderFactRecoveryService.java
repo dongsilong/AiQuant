@@ -190,6 +190,17 @@ public class DualHedgeOrderFactRecoveryService {
             throw new IllegalStateException("双开腿已核实为 OPEN，但开仓价格/数量快照不完整，拒绝生成策略持仓状态");
         }
         QuantStrategyPositionState state = positionStateService.findByInstanceAndLeg(round.getInstanceId(), leg);
+        QuantStrategyPositionState previousClosedState = null;
+        if (state != null && "CLOSED".equalsIgnoreCase(state.getStatus())) {
+            if (state.getId() == null || state.getVersion() == null
+                || state.getPositionQty() == null || state.getPositionQty().signum() != 0
+                || state.getPendingAction() != null || Boolean.TRUE.equals(state.getRecoveryRequired())
+                || Boolean.TRUE.equals(state.getUnsafeRecovery())) {
+                throw new IllegalStateException("上一持仓周期尚未完成平仓或保护清理，拒绝复用持仓腿状态");
+            }
+            previousClosedState = state;
+            state = null;
+        }
         QuantPosition localPosition = positionMapper.selectOne(new LambdaQueryWrapper<QuantPosition>()
             .eq(QuantPosition::getCredentialId, round.getCredentialId())
             .eq(QuantPosition::getSymbol, round.getSymbol())
@@ -211,6 +222,7 @@ public class DualHedgeOrderFactRecoveryService {
             state = new QuantStrategyPositionState();
             state.setInstanceId(round.getInstanceId());
             state.setLegKey(leg);
+            state.setStatus("OPEN");
             state.setPositionCycleKey(DualHedgePositionCycleKey.of(round.getHedgeRoundKey(), leg));
             state.setStrategyCycleKey(round.getHedgeRoundKey());
             state.setPositionId(localPosition.getId());
@@ -261,7 +273,11 @@ public class DualHedgeOrderFactRecoveryService {
         if (state.getUnsafeRecovery() == null) {
             state.setUnsafeRecovery(true);
         }
-        positionStateService.save(state);
+        if (previousClosedState == null) {
+            positionStateService.save(state);
+        } else {
+            positionStateService.replaceClosedForNewCycle(previousClosedState, state);
+        }
     }
 
     private void requireStrategyOwnership(QuantStrategyHedgeRound round, QuantOrder order) {
