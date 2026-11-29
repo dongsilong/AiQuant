@@ -14,6 +14,10 @@ public interface QuantStrategyPositionStateMapper extends BaseMapperPlus<QuantSt
                                 @Param("positionId") Long positionId, @Param("cycleKey") String cycleKey,
                                 @Param("rate") BigDecimal rate);
 
+    int updateFillProjection(@Param("instanceId") Long instanceId, @Param("cycleKey") String cycleKey,
+                             @Param("quantity") BigDecimal quantity, @Param("entryPrice") BigDecimal entryPrice,
+                             @Param("realizedPnl") BigDecimal realizedPnl);
+
     int resetClosedMaximumReturnRate(@Param("instanceId") Long instanceId);
 
     int deleteClosedForNewCycle(@Param("id") Long id, @Param("version") Integer version);
