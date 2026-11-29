@@ -29,7 +29,8 @@ class StrategyOrderIntentServiceTest {
     private Map<String, Object> preDispatch() {
         return Map.of("credential_id", 1L, "symbol", "BTCUSDT", "strategy_id", 2L,
             "strategy_instance_id", 3L, "operation_type", "OPEN", "position_side", "LONG",
-            "exchange_side", "BUY", "client_order_id", "cid-1", "position_cycle_key", "cycle-1");
+            "exchange_side", "BUY", "client_order_id", "cid-1", "position_cycle_key", "cycle-1",
+            "idempotency_key", "idempotency-1");
     }
 
     @Test
@@ -76,30 +77,31 @@ class StrategyOrderIntentServiceTest {
     }
 
     @Test
-    void testnetAcceptedDualOrderUsesTheImmutablePreDispatchCycle() {
+    void testnetAcceptedStrategyOrderUsesTheImmutablePreDispatchCycleAndIdempotencyKey() {
         when(mapper.pendingByClient(1L, "BTCUSDT", "cid-1")).thenReturn(preDispatch());
         when(mapper.insert(anyLong(), anyString(), anyLong(), anyLong(), anyLong(), anyString(), anyString(),
             anyString(), anyString(), anyString())).thenReturn(1);
 
         service.recordAccepted(1L, 2L, 3L, "OPEN", request("BUY", "LONG", false), result(),
-            org.dromara.quant.runtime.DualHedgePositionCycleKey.of("round-1", "LONG"), "round-1:LONG:OPEN");
+            "cycle-1", "idempotency-1");
 
         verify(mapper).pendingByClient(1L, "BTCUSDT", "cid-1");
-        verify(mapper).insert(1L, "BTCUSDT", 77L, 2L, 3L, "LONG", "OPEN", "round-1:LONG", "BUY", "cid-1");
+        verify(mapper).insert(1L, "BTCUSDT", 77L, 2L, 3L, "LONG", "OPEN", "cycle-1", "BUY", "cid-1");
     }
 
     @Test
-    void testnetDualOrderCannotBeAttributedToTheOppositeLegCycle() {
+    void testnetStrategyOrderCannotBeAttributedToAnotherCycle() {
+        when(mapper.pendingByClient(1L, "BTCUSDT", "cid-1")).thenReturn(preDispatch());
         assertThrows(IllegalStateException.class, () -> service.recordAccepted(
-            1L, 2L, 3L, "OPEN", request("BUY", "LONG", false), result(), org.dromara.quant.runtime.DualHedgePositionCycleKey.of("round-1", "SHORT"), "round-1:LONG:OPEN"));
+            1L, 2L, 3L, "OPEN", request("BUY", "LONG", false), result(), "other-cycle", "idempotency-1"));
         verifyNoInteractions(mapper);
     }
 
     @Test
-    void liveAcceptedOrderRequiresExpectedCycleToMatchPreDispatchFact() {
+    void acceptedOrderRequiresExpectedIdempotencyKeyToMatchPreDispatchFact() {
         when(mapper.pendingByClient(1L, "BTCUSDT", "cid-1")).thenReturn(preDispatch());
         assertThrows(IllegalStateException.class, () -> service.record(
-            1L, 2L, 3L, "OPEN", request("BUY", "LONG", false), result(), "round-2:LONG"));
+            1L, 2L, 3L, "OPEN", request("BUY", "LONG", false), result(), "cycle-1", "wrong-key"));
         verify(mapper, never()).insert(anyLong(), anyString(), anyLong(), anyLong(), anyLong(),
             anyString(), anyString(), anyString(), anyString(), anyString());
     }
