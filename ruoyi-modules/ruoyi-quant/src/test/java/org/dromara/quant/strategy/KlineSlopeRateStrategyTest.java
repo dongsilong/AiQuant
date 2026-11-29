@@ -188,7 +188,7 @@ class KlineSlopeRateStrategyTest {
         StrategyContext c = context("LONG", new BigDecimal("100"), null, new BigDecimal("100.5"), false, new BigDecimal("100.5"), null);
         var protections = strategy.evaluateProtection(c, Map.of(), new BigDecimal("0.05"), null, null);
         assertEquals("HARD_STOP", protections.getFirst().type());
-        assertEquals(0, new BigDecimal("100.5").compareTo(protections.getFirst().triggerPrice()));
+        assertEquals(0, new BigDecimal("99.5").compareTo(protections.getFirst().triggerPrice()));
     }
 
     @Test
