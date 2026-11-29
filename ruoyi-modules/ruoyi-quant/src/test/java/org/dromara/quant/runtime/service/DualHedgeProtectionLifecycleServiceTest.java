@@ -65,6 +65,32 @@ class DualHedgeProtectionLifecycleServiceTest {
     }
 
     @Test
+    void postFirstProfitPeakBetweenFiveAndTenPercentInstallsFivePercentTrailingStop() {
+        QuantStrategyPositionState state = state();
+        state.setFirstTakeProfitTriggered(true);
+        state.setMaximumReturnRate(new BigDecimal("0.075"));
+        state.setTrailingArmed(true);
+        QuantPosition position = position();
+        QuantCredential credential = new QuantCredential();
+        credential.setId(3L);
+        credential.setRunMode("TESTNET");
+        when(executionService.requireCredential(3L)).thenReturn(credential);
+        when(protectionService.ensureMarginHardStop(eq(3L), any(QuantPosition.class),
+            eq(new BigDecimal("0.03")), eq(true))).thenReturn(new org.dromara.quant.protection.domain.QuantProtectionOrder());
+
+        service.ensureExchangeProtections(state, position);
+
+        var signalCaptor = org.mockito.ArgumentCaptor.forClass(List.class);
+        verify(protectionService).syncStrategyProtections(eq(3L), any(QuantPosition.class),
+            eq(new BigDecimal("2")), signalCaptor.capture(), isNull(), eq(BigDecimal.ZERO), eq(true));
+        List<ProtectionSignal> signals = signalCaptor.getValue();
+        assertEquals(List.of("STEP_TP"), signals.stream().map(ProtectionSignal::type).toList());
+        assertEquals(1, signals.getFirst().stepIndex());
+        assertEquals(new BigDecimal("0.05"), state.getTrailingStopRoi());
+        assertEquals(1, state.getHighestStep());
+    }
+
+    @Test
     void hardStopFailurePreventsOtherProtectionOrdersFromBeingReportedReady() {
         QuantStrategyPositionState state = state();
         QuantPosition position = position();

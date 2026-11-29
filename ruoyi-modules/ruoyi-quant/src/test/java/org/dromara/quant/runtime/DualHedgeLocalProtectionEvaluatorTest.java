@@ -39,6 +39,18 @@ class DualHedgeLocalProtectionEvaluatorTest {
     }
 
     @Test
+    void locksFivePercentWhenPostFirstProfitPeakIsBetweenFiveAndTenPercent() {
+        var decision = DualHedgeLocalProtectionEvaluator.evaluate(
+            "LONG", bd("104.9"), bd("100"), 1, bd("0.075"), true);
+
+        assertEquals(bd("0.049"), decision.currentRoi());
+        assertEquals(bd("0.075"), decision.maximumRoi());
+        assertEquals(bd("0.05"), decision.lockRoi());
+        assertEquals(1, decision.stepIndex());
+        assertEquals(DualHedgeLocalProtectionEvaluator.Action.TRAILING_STOP, decision.action());
+    }
+
+    @Test
     void doesNotRegressPreviouslyObservedMaximumReturn() {
         var decision = DualHedgeLocalProtectionEvaluator.evaluate(
             "LONG", bd("110"), bd("100"), 1, bd("0.20"), true);

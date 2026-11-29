@@ -144,8 +144,9 @@ public class DualHedgeProtectionLifecycleService {
                 firstTakeProfitPrice, "双开策略 +5% 首次止盈，平初始仓位 50%"));
         }
         BigDecimal maximumRoi = state.getMaximumReturnRate() == null ? ZERO : state.getMaximumReturnRate();
-        int stepIndex = maximumRoi.signum() <= 0 ? 0
-            : maximumRoi.divide(new BigDecimal("0.10"), 0, java.math.RoundingMode.FLOOR).intValue();
+        int stepIndex = !Boolean.TRUE.equals(state.getFirstTakeProfitTriggered())
+            || maximumRoi.compareTo(FIRST_TAKE_PROFIT_ROI) < 0 ? 0
+            : Math.max(1, maximumRoi.divide(new BigDecimal("0.10"), 0, java.math.RoundingMode.FLOOR).intValue());
         BigDecimal lockRoi = stepIndex == 0 ? ZERO
             : stepIndex == 1 ? new BigDecimal("0.05")
             : new BigDecimal("0.10").multiply(BigDecimal.valueOf(stepIndex - 1L));
