@@ -44,6 +44,17 @@ class KlineSlopeRateStrategyTest {
     }
 
     @Test
+    void exposesSlopeThroughGenericMarketTelemetry() {
+        StrategyContext context = context(null, null, new BigDecimal("100"), new BigDecimal("102"), false, null, null);
+        assertTrue(strategy.supportsMarketTelemetry());
+        StrategyMarketTelemetry telemetry = strategy.evaluateMarketTelemetry(context, Map.of("entryAngleDegrees", 60));
+        assertEquals(EntrySignal.Direction.LONG,
+            telemetry.rawDegrees() > 0 ? EntrySignal.Direction.LONG : EntrySignal.Direction.SHORT);
+        assertEquals(0, new BigDecimal("2.00").compareTo(telemetry.slopePercent()));
+        assertTrue(telemetry.entryApproved());
+    }
+
+    @Test
     void slopeDiagnosticLogIsRateLimitedPerSymbol() {
         String symbol = "TEST-" + java.util.UUID.randomUUID();
         assertTrue(KlineSlopeRateStrategy.shouldLogSlope(symbol, 1_000));
