@@ -56,6 +56,20 @@ public interface StrategyPlugin {
     }
 
     /**
+     * 声明开仓前是否必须完成交易所保护单清理证明。
+     */
+    default boolean requiresEntryProtectionCleanup() {
+        return false;
+    }
+
+    /**
+     * 声明新开仓成交后是否立即执行一次本地保护退出检查。
+     */
+    default boolean requiresPostOpenLocalProtectionCheck() {
+        return false;
+    }
+
+    /**
      * 根据当前市场上下文计算通用行情遥测；不支持的策略返回 null。
      */
     default StrategyMarketTelemetry evaluateMarketTelemetry(StrategyContext context, Map<String, Object> params) {
