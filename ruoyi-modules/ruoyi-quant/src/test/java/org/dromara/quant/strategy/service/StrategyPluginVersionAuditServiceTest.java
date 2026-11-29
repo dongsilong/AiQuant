@@ -41,6 +41,13 @@ class StrategyPluginVersionAuditServiceTest {
     }
 
     @Test
+    void treatsMalformedSnapshotAsUnknown() {
+        assertEquals(StrategyPluginVersionAuditService.SnapshotReference.LEGACY_UNKNOWN,
+            StrategyPluginVersionAuditService.snapshotReference(
+                "{not-json", "dual_hedge_slope", "kline_slope_rate", "2.0"));
+    }
+
+    @Test
     void ignoresLegacySnapshotWhenOwningStrategyUsesAnotherPlugin() {
         assertEquals(StrategyPluginVersionAuditService.SnapshotReference.NO_REFERENCE,
             StrategyPluginVersionAuditService.snapshotReference(
