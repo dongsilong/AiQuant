@@ -89,7 +89,7 @@ public class QuantStrategyPositionState {
      */
     private BigDecimal initialMargin;
     /**
-     * 双开策略开仓前冻结的账户总权益快照。
+     * 开仓前冻结的账户总权益快照。
      */
     private BigDecimal entryEquitySnapshot;
     /**
@@ -173,7 +173,7 @@ public class QuantStrategyPositionState {
      * 恢复状态是否不安全；为 true 时禁止继续自动交易。
      */
     private Boolean unsafeRecovery;
-    /** 双开腿的 Binance 硬止损、首次止盈和回本保护均已确认生效。 */
+    /** 当前持仓腿的交易所保护单均已确认生效。 */
     private Boolean exchangeProtectionReady;
     /** 本地 CLOSE 动作预期提交的数量，用于进程重启后的成交核实。 */
     @TableField(updateStrategy = FieldStrategy.ALWAYS)
