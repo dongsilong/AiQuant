@@ -25,6 +25,12 @@ public interface StrategyOrderIntentMapper {
     /**
      * Resolve a close order only from immutable strategy-cycle identity and its accepted local order.
      */
+    List<Map<String, Object>> findOrdersByCycle(@Param("credentialId") long credentialId,
+                                                @Param("symbol") String symbol,
+                                                @Param("instanceId") long instanceId,
+                                                @Param("positionCycleKey") String positionCycleKey,
+                                                @Param("positionSide") String positionSide);
+
     List<Long> findCloseOrderIdsByCycle(@Param("credentialId") long credentialId,
                                         @Param("symbol") String symbol,
                                         @Param("instanceId") long instanceId,
