@@ -583,6 +583,21 @@ public class StrategyRuntimeService {
     }
 
     /**
+     * 删除策略或切换插件版本前，确认各独立策略插件没有未完成的专属持久化事实。
+     */
+    public void assertNoUnresolvedPluginState(Long strategyId) {
+        if (strategyId == null) {
+            return;
+        }
+        for (org.dromara.quant.strategy.StrategyRuntimeExtension extension : pluginRegistry.runtimeExtensions()) {
+            if (extension.hasUnresolvedRuntimeState(strategyId)) {
+                throw new org.dromara.common.core.exception.ServiceException(
+                    "策略仍存在插件专属的未完成交易轮次或恢复事实，禁止删除或切换插件版本");
+            }
+        }
+    }
+
+    /**
      * 凭证被删除或交易身份发生变化后，立即关闭本节点引用旧凭证的 Runtime。
      * 关闭流程会等待已提交的保护/平仓任务，不会取消可能已发送的交易请求。
      */

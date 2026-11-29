@@ -76,6 +76,11 @@ public class DualHedgeSlopeStrategy implements StrategyRuntimeExtension {
     }
 
     @Override
+    public boolean hasUnresolvedRuntimeState(Long strategyId) {
+        return runtimeService.hasUnresolvedRounds(strategyId);
+    }
+
+    @Override
     public void stopInstance(Long instanceId) {
         runtimeService.stopInstance(instanceId);
     }

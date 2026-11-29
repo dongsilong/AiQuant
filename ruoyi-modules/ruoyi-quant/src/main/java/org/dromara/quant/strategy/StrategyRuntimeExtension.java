@@ -54,6 +54,14 @@ public interface StrategyRuntimeExtension extends StrategyPlugin {
     }
 
     /**
+     * 判断该策略是否仍有必须由本插件负责恢复的未完成持久化事实。
+     * 策略删除或插件版本切换前必须确认该结果为 false。
+     */
+    default boolean hasUnresolvedRuntimeState(Long strategyId) {
+        return false;
+    }
+
+    /**
      * 核对运行中凭证的生命周期版本。
      */
     default void refreshCredentialVersions() {

@@ -90,6 +90,16 @@ class StrategyHedgeRoundServiceTest {
     }
 
     @Test
+    void reportsAnyNonTerminalRoundAsUnresolved() {
+        when(mapper.selectCount(any())).thenReturn(1L, 0L);
+
+        assertTrue(service.hasUnresolvedRounds(1L));
+        assertFalse(service.hasUnresolvedRounds(1L));
+        assertFalse(service.hasUnresolvedRounds(null));
+        verify(mapper, times(2)).selectCount(any());
+    }
+
+    @Test
     void rejectedOptimisticUpdateRestoresVersion() {
         QuantStrategyHedgeRound round = round();
         round.setId(9L);

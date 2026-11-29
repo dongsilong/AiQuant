@@ -136,6 +136,7 @@ public class StrategyInstanceService {
      * 删除策略前确认不存在未平仓、待确认执行或保护清理中的持仓周期。
      */
     public void assertNoUnresolvedPositions(Long strategyId) {
+        runtimeService.assertNoUnresolvedPluginState(strategyId);
         java.util.Set<Long> instanceIds = instanceMapper.selectList(
             new LambdaQueryWrapper<QuantStrategyInstance>().eq(QuantStrategyInstance::getStrategyId, strategyId))
             .stream().map(QuantStrategyInstance::getId).collect(java.util.stream.Collectors.toSet());

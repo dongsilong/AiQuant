@@ -192,6 +192,18 @@ public class StrategyHedgeRoundService {
     }
 
     /**
+     * 判断策略是否仍存在未结束的双开轮次；SIGNAL_READY、UNKNOWN、DEGRADED 和 CLOSING 均视为未完成。
+     */
+    public boolean hasUnresolvedRounds(Long strategyId) {
+        if (strategyId == null) {
+            return false;
+        }
+        return mapper.selectCount(new LambdaQueryWrapper<QuantStrategyHedgeRound>()
+            .eq(QuantStrategyHedgeRound::getStrategyId, strategyId)
+            .notIn(QuantStrategyHedgeRound::getStatus, STATUS_CLOSED, STATUS_ABORTED)) > 0;
+    }
+
+    /**
      * 使用乐观锁推进轮次事实；冲突时调用方必须重新读取，不得覆盖并发推进结果。
      */
     @Transactional(rollbackFor = Exception.class)

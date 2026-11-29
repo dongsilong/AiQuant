@@ -75,6 +75,10 @@ public class DualHedgeRuntimeService {
         return startOrRefreshRuntime(instance, strategy, params);
     }
 
+    public boolean hasUnresolvedRounds(Long strategyId) {
+        return hedgeRoundService.hasUnresolvedRounds(strategyId);
+    }
+
     private boolean startOrRefreshRuntime(QuantStrategyInstance instance, QuantStrategy strategy,
                                           Map<String, Object> params) {
         if (instance == null || instance.getId() == null || !"RUNNING".equals(instance.getStatus())) {
