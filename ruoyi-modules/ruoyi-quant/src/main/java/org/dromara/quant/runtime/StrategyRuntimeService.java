@@ -3192,8 +3192,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
     /**
      * 构造决策日志快照，只保存本次判断所需的行情与策略上下文。
      */
-    private DecisionLogEvent.DecisionLogEventBuilder decisionSnapshot(ActiveRuntime runtime, StrategyContext context) {
-        var slope = runtime.plugin.evaluateMarketTelemetry(context, runtime.params);
+    private DecisionLogEvent.DecisionLogEventBuilder decisionSnapshot(ActiveRuntime runtime, StrategyContext context, StrategyMarketTelemetry slope) {
         return DecisionLogEvent.builder().credentialId(runtime.credential.getId()).accountName(runtime.credential.getAccountName()).runMode(runtime.credential.getRunMode()).strategyId(runtime.strategy.getId()).strategyInstanceId(runtime.instance.getId()).strategyName(runtime.strategy.getStrategyName()).symbol(runtime.symbol.getSymbol()).klineTime(context.klineOpenTime()).eventTime(context.eventTime() == null ? Instant.now() : context.eventTime()).price(context.currentPrice()).angle(slope == null ? null : slope.degrees()).threshold(slope == null ? null : slope.entryThreshold());
     }
 
@@ -3213,12 +3212,12 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             return;
         }
         try {
-            var slope = KlineSlopeRateStrategy.calculateSlope(context, runtime.params);
+            var slope = runtime.plugin.evaluateMarketTelemetry(context, runtime.params);
             if (slope == null || !slope.entryApproved()) {
                 runtime.decisionLogCursor.reset();
                 return;
             }
-            decisionLogs.record(decisionSnapshot(runtime, context).eventKey(runtime.decisionLogCursor.key(context.klineOpenTime(), code + ":" + reason.replaceAll("[+-]?\\d+(?:\\" +
+            decisionLogs.record(decisionSnapshot(runtime, context, slope).eventKey(runtime.decisionLogCursor.key(context.klineOpenTime(), code + ":" + reason.replaceAll("[+-]?\\d+(?:\\" +
              ".\\d+)?", "#"))).recordType("EVALUATION").operation("OPEN").direction(slope.rawDegrees() > 0 ? "LONG" : "SHORT").status("BLOCKED").reasonCode(code).reason(reason).build());
         } catch (RuntimeException ignored) { /* 日志不能影响策略。 */ }
     }
@@ -3264,7 +3263,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
     }
 
     private void publishSlopeTelemetry(ActiveRuntime runtime, StrategyContext context, Instant receivedAt, String eventType,
-                                       EntryMaSnapshot maSnapshot, KlineSlopeRateStrategy.SlopeEvaluation evaluation) {
+                                       EntryMaSnapshot maSnapshot, StrategyMarketTelemetry evaluation) {
         if (!runtime.plugin.supportsMarketTelemetry()) {
             return;
         }
@@ -3288,12 +3287,12 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
     }
 
     private void publishSlopeTelemetry(ActiveRuntime runtime, SlopeContextSnapshot slopeContext, EntryMaSnapshot maSnapshot,
-                                       KlineSlopeRateStrategy.SlopeEvaluation evaluation) {
+                                       StrategyMarketTelemetry evaluation) {
         publishSlopeTelemetry(runtime, slopeContext, maSnapshot, slopeContext, evaluation);
     }
 
     private void publishSlopeTelemetry(ActiveRuntime runtime, SlopeContextSnapshot slopeContext, EntryMaSnapshot maSnapshot,
-                                       SlopeContextSnapshot displayContext, KlineSlopeRateStrategy.SlopeEvaluation evaluation) {
+                                       SlopeContextSnapshot displayContext, StrategyMarketTelemetry evaluation) {
         StrategyContext context = slopeContext == null ? null : slopeContext.context();
         Instant receivedAt = slopeContext == null ? null : slopeContext.receivedAt();
         if (runtime.hasPendingAction() && System.nanoTime() >= runtime.nextPendingSlopeLogNanos) {
