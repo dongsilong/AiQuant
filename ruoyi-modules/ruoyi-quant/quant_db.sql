@@ -316,6 +316,9 @@ CREATE TABLE `quant_strategy_instance`
     `status`             varchar(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL DEFAULT 'STOPPED' COMMENT '状态',
     `last_signal_at`     datetime NULL DEFAULT NULL COMMENT '最近信号时间',
     `last_error`         varchar(1000) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NULL DEFAULT NULL COMMENT '最近错误信息',
+    `fill_projection_trade_time` datetime(3) NULL DEFAULT NULL COMMENT '策略成交投影连续水位时间（UTC）',
+    `fill_projection_trade_id` bigint NULL DEFAULT NULL COMMENT '策略成交投影同时间边界最后成交ID',
+    `fill_projection_status` varchar(16) NOT NULL DEFAULT 'PENDING' COMMENT '策略成交投影状态：PENDING/READY/BLOCKED/REBUILDING',
     PRIMARY KEY (`id`) USING BTREE,
     UNIQUE INDEX `uk_quant_strategy_instance`(`strategy_symbol_id` ASC, `credential_id` ASC) USING BTREE
 ) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_general_ci COMMENT = '策略运行实例表' ROW_FORMAT = Dynamic;
