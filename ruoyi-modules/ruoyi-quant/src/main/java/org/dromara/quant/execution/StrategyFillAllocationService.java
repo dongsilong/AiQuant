@@ -128,9 +128,13 @@ public class StrategyFillAllocationService {
             throw new ConflictException("不可变策略订单意图缺少有效的持仓方向或开平仓角色");
         }
         String expectedExchangeSide = ("LONG".equals(intentPositionSide)) == ("OPEN".equals(intentRole)) ? "BUY" : "SELL";
+        String orderPositionSide = order.getPositionSide() == null ? null : order.getPositionSide().toUpperCase(Locale.ROOT);
+        String fillPositionSide = fill.positionSide() == null ? null : fill.positionSide().toUpperCase(Locale.ROOT);
         if (!expectedExchangeSide.equalsIgnoreCase(intentExchangeSide)
-            || order.getPositionSide() != null && !Set.of("BOTH", intentPositionSide).contains(order.getPositionSide().toUpperCase(Locale.ROOT))) {
-            throw new ConflictException("不可变策略订单意图与本地订单方向冲突");
+            || orderPositionSide != null && !Set.of("BOTH", intentPositionSide).contains(orderPositionSide)
+            || fillPositionSide != null && !Set.of("BOTH", intentPositionSide).contains(fillPositionSide)
+            || fillPositionSide != null && orderPositionSide != null && !fillPositionSide.equals(orderPositionSide)) {
+            throw new ConflictException("不可变策略订单意图、本地订单与交易所成交的持仓方向冲突");
         }
         // A missing commission/PnL is UNKNOWN, not zero: silent coercion
         // corrupts the immutable per-strategy financial allocation.
