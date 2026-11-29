@@ -489,7 +489,8 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
                         requireCurrentAccountLease(credentialId, accountLeaseEpoch);
                     }
                 }
-                if ("TESTNET".equalsIgnoreCase(runMode) && strategyId != null && strategyInstanceId != null
+                if ("TESTNET".equalsIgnoreCase(runMode) && "OPEN".equalsIgnoreCase(operationType)
+                    && strategyId != null && strategyInstanceId != null
                     && openCommand != null && openCommand.positionCycleKey() != null) {
                     StrategyPreDispatchIntentService preDispatch = testnetPreDispatchIntentService;
                     if (preDispatch == null) {

@@ -90,6 +90,18 @@ public class StrategyHedgeRoundExecutionService {
     private DispatchResult dispatchLeg(QuantStrategyHedgeRound round, String leg, String side, BigDecimal quantity,
                                        BigDecimal referencePrice, Instant eventTime, Long credentialRuntimeVersion) {
         String key = "LONG".equals(leg) ? round.getLongIdempotencyKey() : round.getShortIdempotencyKey();
+        String positionCycleKey = DualHedgePositionCycleKey.of(round.getHedgeRoundKey(), leg);
+        if (!DualHedgePositionCycleKey.matchesOpenIdempotencyKey(key, leg, positionCycleKey)) {
+            markLeg(round, leg, StrategyHedgeRoundService.LEG_FAILED, null);
+            if ("LONG".equals(leg)) {
+                round.setStatus(StrategyHedgeRoundService.STATUS_ABORTED);
+                round.setShortLegStatus(StrategyHedgeRoundService.LEG_FAILED);
+            } else {
+                round.setStatus(StrategyHedgeRoundService.STATUS_DEGRADED);
+            }
+            roundService.save(round);
+            return new DispatchResult(round.getStatus(), "持仓周期键与幂等标识不一致，已阻止订单派发");
+        }
         try {
             leaseService.requireCurrentOwner(round.getInstanceId(), round.getCredentialId(),
                 round.getSymbol(), credentialRuntimeVersion);
@@ -109,7 +121,7 @@ public class StrategyHedgeRoundExecutionService {
         try {
             result = executionService.openByRuntime(round.getCredentialId(), round.getStrategyId(),
                 round.getInstanceId(), round.getSymbol(), side, leg, quantity, referencePrice, round.getLeverage(),
-                MARGIN_MODE, key, eventTime, credentialRuntimeVersion, DualHedgePositionCycleKey.of(round.getHedgeRoundKey(), leg));
+                MARGIN_MODE, key, eventTime, credentialRuntimeVersion, positionCycleKey);
         } catch (RuntimeException ex) {
             markLeg(round, leg, StrategyHedgeRoundService.LEG_UNKNOWN, null);
             round.setStatus(StrategyHedgeRoundService.STATUS_DEGRADED);
