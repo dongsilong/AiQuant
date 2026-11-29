@@ -147,5 +147,9 @@ class StrategyFillAuditServiceTest {
         var perm = method.getAnnotation(SaCheckPermission.class);
         assertNotNull(perm);
         assertEquals("quant:allocation:view", perm.value()[0]);
+
+        var reconcile = StrategyFillAuditController.class.getMethod("reconcile", String.class, String.class, int.class);
+        assertArrayEquals(new String[]{"/reconcile"}, reconcile.getAnnotation(GetMapping.class).value());
+        assertEquals("quant:allocation:view", reconcile.getAnnotation(SaCheckPermission.class).value()[0]);
     }
 }
