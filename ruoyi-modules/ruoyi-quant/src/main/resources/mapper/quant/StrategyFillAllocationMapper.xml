@@ -138,6 +138,9 @@ SELECT k.credential_id, k.symbol, k.exchange_trade_id,
          WHEN NOT (UPPER(j.side) <=> UPPER(a.side)) THEN 'SIDE_MISMATCH'
          WHEN NOT (j.quantity <=> a.allocated_qty) THEN 'QUANTITY_MISMATCH'
          WHEN NOT (j.price <=> a.allocated_price) THEN 'PRICE_MISMATCH'
+         WHEN j.commission IS NULL OR j.commission_asset IS NULL OR TRIM(j.commission_asset)=''
+              OR j.realized_pnl IS NULL OR a.allocated_fee IS NULL
+              OR a.allocated_fee_asset IS NULL OR a.realized_pnl IS NULL THEN 'UNKNOWN_FINANCIAL_FACT'
          WHEN NOT (j.commission <=> a.allocated_fee) THEN 'FEE_MISMATCH'
          WHEN NOT (UPPER(j.commission_asset) <=> UPPER(a.allocated_fee_asset)) THEN 'FEE_ASSET_MISMATCH'
          WHEN NOT (j.realized_pnl <=> a.realized_pnl) THEN 'REALIZED_PNL_MISMATCH'
