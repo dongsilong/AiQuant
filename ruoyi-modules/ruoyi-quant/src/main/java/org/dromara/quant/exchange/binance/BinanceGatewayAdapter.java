@@ -1073,15 +1073,13 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
         var response = client.positionInformationV3(symbol == null ? null : symbol.trim(), RECV_WINDOW_MILLIS).getData();
         long v3ElapsedMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - v3StartedAt);
         for (var item : response) {
-            if (item == null || item.getPositionAmt() == null || item.getPositionAmt().isBlank()) {
-                throw new IllegalStateException("Binance 持仓快照包含缺少 positionAmt 的记录，拒绝将其解释为空仓");
+            if (item == null || item.getSymbol() == null || item.getSymbol().isBlank()
+                || item.getPositionSide() == null || item.getPositionSide().isBlank()
+                || item.getPositionAmt() == null || item.getPositionAmt().isBlank()) {
+                throw new IllegalStateException("Binance 持仓快照包含缺少交易对、持仓方向或数量的记录，拒绝将其解释为空仓");
             }
             if (symbol != null && !symbol.equalsIgnoreCase(item.getSymbol())) {
                 throw new IllegalStateException("Binance 交易对持仓快照包含请求范围之外的记录: requested=" + symbol + ", actual=" + item.getSymbol());
-            }
-            if (decimal(item.getPositionAmt()).signum() != 0
-                && (item.getSymbol() == null || item.getSymbol().isBlank() || item.getPositionSide() == null || item.getPositionSide().isBlank())) {
-                throw new IllegalStateException("Binance 非零持仓快照缺少交易对或持仓方向，拒绝提交持仓事实");
             }
         }
         var positions =
