@@ -131,6 +131,9 @@ public class QuantStrategyService {
             throw new ServiceException("策略不存在");
         }
         checkAccess(old);
+        if (!java.util.Objects.equals(old.getPluginCode(), entity.getPluginCode())) {
+            throw new ServiceException("策略插件编码创建后不可修改，请新建策略以使用其他插件");
+        }
         if ("1".equals(old.getStatus()) && (changed(old.getDefaultInterval(), entity.getDefaultInterval()) || changed(old.getDefaultOpenRatio(), entity.getDefaultOpenRatio()) || changed(old.getDefaultStopLossRatio(), entity.getDefaultStopLossRatio()) || changed(old.getDefaultLeverage(), entity.getDefaultLeverage()) || changed(old.getDefaultMarginMode(), entity.getDefaultMarginMode()) || changed(old.getParamsJson(), entity.getParamsJson()))) {
             throw new ServiceException("运行中的策略必须先停止，才能修改运行参数");
         }
