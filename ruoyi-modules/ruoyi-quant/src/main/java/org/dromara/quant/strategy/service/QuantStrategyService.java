@@ -202,10 +202,11 @@ public class QuantStrategyService {
         checkAccess(strategy);
         java.util.List<String> errors = new java.util.ArrayList<>();
         java.util.List<String> warnings = new java.util.ArrayList<>();
+        org.dromara.quant.strategy.StrategyPlugin plugin = null;
         try {
-            pluginRegistry.require(strategy.getPluginCode()).validateConfig(parseParams(strategy.getParamsJson()));
+            plugin = pluginRegistry.require(strategy.getPluginCode());
         } catch (RuntimeException ex) {
-            errors.add(ex.getMessage() == null ? "插件参数无效" : ex.getMessage());
+            errors.add(ex.getMessage() == null ? "策略插件不可用" : ex.getMessage());
         }
         if (strategy.getMaxOpenCount() == null || strategy.getMaxOpenCount() < 1) {
             errors.add("最大开仓数量必须大于 0");
@@ -265,10 +266,12 @@ public class QuantStrategyService {
             BigDecimal stopLoss = binding.getStopLossRatio() == null ? strategy.getDefaultStopLossRatio() : binding.getStopLossRatio();
             Integer leverage = binding.getLeverage() == null ? strategy.getDefaultLeverage() : binding.getLeverage();
             String mode = normalizeMode(binding.getMarginMode() == null ? defaultMode : binding.getMarginMode());
-            try {
-                pluginRegistry.require(strategy.getPluginCode()).validateConfig(parseParams(binding.getParamsJson() == null ? strategy.getParamsJson() : binding.getParamsJson()));
-            } catch (RuntimeException ex) {
-                errors.add(symbol.getSymbol() + " 插件参数无效: " + (ex.getMessage() == null ? "请检查 params" : ex.getMessage()));
+            if (plugin != null) {
+                try {
+                    plugin.validateConfig(mergedParams(strategy, binding));
+                } catch (RuntimeException ex) {
+                    errors.add(symbol.getSymbol() + " 插件参数无效: " + (ex.getMessage() == null ? "请检查 params" : ex.getMessage()));
+                }
             }
             if (!validInterval(binding.getIntervalCode() == null ? strategy.getDefaultInterval() : binding.getIntervalCode())) {
                 errors.add(symbol.getSymbol() + " 周期无效");
@@ -409,6 +412,16 @@ public class QuantStrategyService {
     /**
      * 解析对应业务数据。
      */
+    /**
+     * 与运行时保持一致：策略级参数为基础，交易对级参数覆盖同名字段。
+     */
+    private java.util.Map<String, Object> mergedParams(QuantStrategy strategy,
+        org.dromara.quant.strategy.domain.QuantStrategySymbol binding) {
+        java.util.Map<String, Object> result = new java.util.LinkedHashMap<>(parseParams(strategy.getParamsJson()));
+        result.putAll(parseParams(binding.getParamsJson()));
+        return result;
+    }
+
     private java.util.Map<String, Object> parseParams(String json) {
         if (json == null || json.isBlank()) {
             return java.util.Collections.emptyMap();
