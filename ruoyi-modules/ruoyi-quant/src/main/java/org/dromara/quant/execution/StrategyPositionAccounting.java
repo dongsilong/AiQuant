@@ -26,10 +26,14 @@ public final class StrategyPositionAccounting {
         BigDecimal cost = state.costBasis();
         BigDecimal nextQty;
         BigDecimal nextCost;
+        BigDecimal realizedPnl = state.realizedPnl();
+        BigDecimal commissions = state.commissions();
         long cycle = state.cycle();
         if (fill.role() == Role.OPEN) {
             if (qty.signum() == 0) {
                 cycle = Math.addExact(cycle, 1);
+                realizedPnl = BigDecimal.ZERO;
+                commissions = BigDecimal.ZERO;
             }
             nextQty = qty.add(fill.quantity());
             nextCost = cost.add(fill.quantity().multiply(fill.price()));
@@ -47,7 +51,7 @@ public final class StrategyPositionAccounting {
                 }
             }
         }
-        return new State(nextQty, nextCost, state.realizedPnl().add(fill.realizedPnl()), state.commissions().add(fill.commission()), cycle);
+        return new State(nextQty, nextCost, realizedPnl.add(fill.realizedPnl()), commissions.add(fill.commission()), cycle);
     }
 
     /**
