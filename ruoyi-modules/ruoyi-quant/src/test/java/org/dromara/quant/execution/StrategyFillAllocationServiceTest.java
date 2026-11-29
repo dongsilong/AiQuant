@@ -75,8 +75,10 @@ class StrategyFillAllocationServiceTest {
     @Test
     void exactReplayDoesNotDuplicateFillOrRoundLongTradeId() throws Exception {
         var f = fixture();
-        f.service().allocate(fill("1.25"), order(11L), 2L);
-        f.service().allocate(fill("1.25000"), order(11L), 2L);
+        var order = order(11L);
+        insertIntent(f, order);
+        f.service().allocate(fill("1.25"), order, 2L);
+        f.service().allocate(fill("1.25000"), order, 2L);
         assertEquals(1L, f.jdbc().queryForObject("SELECT COUNT(*) FROM quant_strategy_fill_allocation", Long.class));
         assertEquals(9007199254740993L, f.jdbc().queryForObject("SELECT exchange_trade_id FROM quant_strategy_fill_allocation", Long.class));
     }
@@ -88,10 +90,12 @@ class StrategyFillAllocationServiceTest {
         var subSecond = new ExchangeGateway.TradeSnapshot(baseline.symbol(), baseline.tradeId(), baseline.orderId(), baseline.side(), baseline.quantity(), baseline.price(),
             baseline.commission(), baseline.realizedPnl(), Instant.parse("2026-10-14T02:00:00.789Z"), baseline.commissionAsset());
 
-        f.service().allocate(subSecond, order(11L), 2L);
+        var order = order(11L);
+        insertIntent(f, order);
+        f.service().allocate(subSecond, order, 2L);
         f.jdbc().update("UPDATE quant_strategy_fill_allocation SET trade_time=? WHERE exchange_trade_id=?",
             java.sql.Timestamp.valueOf(java.time.LocalDateTime.ofInstant(subSecond.time(), java.time.ZoneOffset.UTC).withNano(0)), subSecond.tradeId());
-        assertDoesNotThrow(() -> f.service().allocate(subSecond, order(11L), 2L));
+        assertDoesNotThrow(() -> f.service().allocate(subSecond, order, 2L));
         assertEquals(1L, f.jdbc().queryForObject("SELECT COUNT(*) FROM quant_strategy_fill_allocation", Long.class));
     }
 
@@ -109,8 +113,10 @@ class StrategyFillAllocationServiceTest {
     @Test
     void mismatchedFillQuantityOrStrategyOwnershipFailsClosed() throws Exception {
         var f = fixture();
-        f.service().allocate(fill("1.25"), order(11L), 2L);
-        var conflict = assertThrows(IllegalStateException.class, () -> f.service().allocate(fill("1.50"), order(11L), 2L));
+        var order = order(11L);
+        insertIntent(f, order);
+        f.service().allocate(fill("1.25"), order, 2L);
+        var conflict = assertThrows(IllegalStateException.class, () -> f.service().allocate(fill("1.50"), order, 2L));
         assertTrue(conflict.getMessage().contains("allocated_qty"));
         assertThrows(IllegalStateException.class, () -> f.service().allocate(fill("1.25"), order(12L), 2L));
     }
@@ -119,12 +125,14 @@ class StrategyFillAllocationServiceTest {
     void missingFinancialFactsAndInvalidDirectionCannotBecomeImmutableZeroes() throws Exception {
         var f = fixture();
         var baseline = fill("1.25");
+        var order = order(11L);
+        insertIntent(f, order);
         assertThrows(IllegalStateException.class, () -> f.service().allocate(new ExchangeGateway.TradeSnapshot(baseline.symbol(), baseline.tradeId(), baseline.orderId(), "BUY",
-            baseline.quantity(), baseline.price(), null, BigDecimal.ZERO, baseline.time()), order(11L), 2L));
+            baseline.quantity(), baseline.price(), null, BigDecimal.ZERO, baseline.time()), order, 2L));
         assertThrows(IllegalStateException.class, () -> f.service().allocate(new ExchangeGateway.TradeSnapshot(baseline.symbol(), baseline.tradeId(), baseline.orderId(), "BUY",
-            baseline.quantity(), baseline.price(), baseline.commission(), null, baseline.time()), order(11L), 2L));
+            baseline.quantity(), baseline.price(), baseline.commission(), null, baseline.time()), order, 2L));
         assertThrows(IllegalStateException.class, () -> f.service().allocate(new ExchangeGateway.TradeSnapshot(baseline.symbol(), baseline.tradeId(), baseline.orderId(),
-            "UNKNOWN_SIDE", baseline.quantity(), baseline.price(), baseline.commission(), baseline.realizedPnl(), baseline.time()), order(11L), 2L));
+            "UNKNOWN_SIDE", baseline.quantity(), baseline.price(), baseline.commission(), baseline.realizedPnl(), baseline.time()), order, 2L));
         assertEquals(0L, f.jdbc().queryForObject("SELECT COUNT(*) FROM quant_strategy_fill_allocation", Long.class));
     }
 
