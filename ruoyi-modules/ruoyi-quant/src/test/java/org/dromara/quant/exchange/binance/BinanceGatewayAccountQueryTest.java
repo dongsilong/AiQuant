@@ -93,9 +93,9 @@ class BinanceGatewayAccountQueryTest {
             String path = exchange.getRequestURI().getPath();
             paths.add(path);
             String response = path.endsWith("/time")
-                ? "{\\"serverTime\\":" + System.currentTimeMillis() + "}"
+                ? "{\"serverTime\":" + System.currentTimeMillis() + "}"
                 : path.endsWith("/fapi/v3/positionRisk")
-                    ? "[{\\"symbol\\":\\"BTCUSDT\\",\\"positionSide\\":\\"LONG\\"}]"
+                    ? "[{\"symbol\":\"BTCUSDT\",\"positionSide\":\"LONG\"}]"
                     : "[]";
             byte[] body = response.getBytes(StandardCharsets.UTF_8);
             exchange.sendResponseHeaders(200, body.length);
@@ -127,9 +127,9 @@ class BinanceGatewayAccountQueryTest {
             String path = exchange.getRequestURI().getPath();
             paths.add(path);
             String response = path.endsWith("/time")
-                ? "{\\"serverTime\\":" + System.currentTimeMillis() + "}"
+                ? "{\"serverTime\":" + System.currentTimeMillis() + "}"
                 : path.endsWith("/fapi/v3/positionRisk")
-                    ? "[{\\"symbol\\":\\"ETHUSDT\\",\\"positionSide\\":\\"LONG\\",\\"positionAmt\\":\\"1\\"}]"
+                    ? "[{\"symbol\":\"ETHUSDT\",\"positionSide\":\"LONG\",\"positionAmt\":\"1\"}]"
                     : "[]";
             byte[] body = response.getBytes(StandardCharsets.UTF_8);
             exchange.sendResponseHeaders(200, body.length);
