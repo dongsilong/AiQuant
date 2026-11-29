@@ -83,6 +83,27 @@ class StrategyFillJournalServiceTest {
     }
 
     @Test
+    void immutableOrderIdentityConflictIsQuarantinedInsteadOfRetriedForever() {
+        when(journal.selectByKey(1L, "BTCUSDT", 101L)).thenReturn(null);
+        when(journal.insertRaw(any())).thenReturn(1);
+        when(journal.updateStatus(anyLong(), anyString(), any())).thenReturn(1);
+        var order = new QuantOrder();
+        order.setCredentialId(1L);
+        order.setSymbol("BTCUSDT");
+        order.setExchangeOrderId(202L);
+        order.setStrategyId(3L);
+        order.setStrategyInstanceId(4L);
+        doThrow(new StrategyFillAllocationService.ConflictException("成交与不可变策略订单意图冲突"))
+            .when(allocations).allocate(any(), eq(order), eq(1L));
+
+        String status = service.attribute(fill(), order, 1L);
+
+        assertEquals("CONFLICT", status);
+        verify(journal).updateStatus(anyLong(), eq("CONFLICT"), contains("不可变策略订单意图"));
+        verify(journal, never()).updateStatus(anyLong(), eq("PENDING_FACTS"), any());
+    }
+
+    @Test
     void keepsRawFactAndMarksMissingAllocationFieldsForRetry() {
         when(journal.selectByKey(1L, "BTCUSDT", 101L)).thenReturn(null);
         when(journal.insertRaw(any())).thenReturn(1);
