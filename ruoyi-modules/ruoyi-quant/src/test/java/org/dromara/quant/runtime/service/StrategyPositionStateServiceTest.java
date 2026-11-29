@@ -3,6 +3,7 @@ package org.dromara.quant.runtime.service;
 import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
 import org.dromara.quant.runtime.mapper.QuantStrategyPositionStateMapper;
 import com.baomidou.mybatisplus.core.conditions.Wrapper;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import org.mockito.ArgumentCaptor;
 import org.junit.jupiter.api.Test;
 
@@ -42,7 +43,10 @@ class StrategyPositionStateServiceTest {
         assertEquals(List.of(pending), service.findClosedProtectionCleanupPending());
         ArgumentCaptor<Wrapper<QuantStrategyPositionState>> query = ArgumentCaptor.forClass(Wrapper.class);
         verify(mapper).selectList(query.capture());
-        assertTrue(query.getValue().getSqlSegment().contains("leg_key"), query.getValue().getSqlSegment());
+        @SuppressWarnings("unchecked")
+        LambdaQueryWrapper<QuantStrategyPositionState> lambdaQuery =
+            (LambdaQueryWrapper<QuantStrategyPositionState>) query.getValue();
+        assertTrue(lambdaQuery.getParamNameValuePairs().containsValue("SINGLE"));
     }
 
     @Test
