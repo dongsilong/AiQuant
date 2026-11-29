@@ -96,14 +96,15 @@ public class StrategyFillAuditService {
             rawCoverage.forEach((key, value) -> coverage.put(key, value == null ? null : value.toString()));
         }
         return new LedgerReconciliation(credentialId.toString(), normalized, boundedLimit, fetched.size(), statusCounts, fetched,
-            "FULL_LEDGER_IDENTITY_COUNTS_WITH_CURSOR_PAGE", coverage, hasMore, nextCursorSymbol, nextCursorTradeId,
+            "FULL_LEDGER_IDENTITY_COUNTS_WITH_CURSOR_PAGE", "CURRENT_PAGE_ONLY", "GAP_AGE_UNCLASSIFIED_WITHOUT_SOURCE_WATERMARK",
+            coverage, hasMore, nextCursorSymbol, nextCursorTradeId,
             "quant_trade 基础表未定义 commission_asset，commission 和 realized_pnl 默认 0，无法区分真实零值与未采集值；trade_time 为秒精度，不与毫秒级原始成交时间做跨账本比较");
     }
 
     public record LedgerReconciliation(String credentialId, String symbol, int sampleLimit, int sampledCount,
                                        Map<String, Long> sampledStatusCounts, List<Map<String, Object>> records, String countScope,
-                                       Map<String, String> coverage, boolean hasMore, String nextCursorSymbol, String nextCursorTradeId,
-                                       String financialComparisonScope) {
+                                       String statusCountScope, String gapClassificationScope, Map<String, String> coverage,
+                                       boolean hasMore, String nextCursorSymbol, String nextCursorTradeId, String financialComparisonScope) {
     }
 
     /**
