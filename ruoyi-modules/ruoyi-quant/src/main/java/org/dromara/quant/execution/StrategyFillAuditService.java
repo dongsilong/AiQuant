@@ -4,6 +4,8 @@ import lombok.RequiredArgsConstructor;
 import org.dromara.quant.execution.mapper.StrategyFillAllocationMapper;
 import org.dromara.quant.market.TradingSymbolValidator;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.util.List;
@@ -62,6 +64,7 @@ public class StrategyFillAuditService {
         return reconcile(credentialId, symbol, limit, null, null);
     }
 
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public LedgerReconciliation reconcile(Long credentialId, String symbol, int limit, String cursorSymbol, Long cursorTradeId) {
         if (credentialId == null || credentialId <= 0) {
             throw new IllegalArgumentException("缺少可验证的成交对账凭证 ID");
@@ -99,6 +102,7 @@ public class StrategyFillAuditService {
         }
         return new LedgerReconciliation(credentialId.toString(), normalized, boundedLimit, fetched.size(), statusCounts, fetched,
             "FULL_LEDGER_IDENTITY_COUNTS", "CURRENT_PAGE_ONLY", "GAP_AGE_UNCLASSIFIED_WITHOUT_SOURCE_WATERMARK",
+            "CURSOR_ORDER_STABLE_PER_REQUEST_REPEATABLE_READ_NOT_CROSS_PAGE_SNAPSHOT",
             normalizedCursorSymbol == null ? "FIRST_PAGE_ONLY_FULL_LEDGER" : "NOT_REPEATED_AFTER_FIRST_PAGE",
             coverage, hasMore, nextCursorSymbol, nextCursorTradeId,
             "quant_trade 基础表未定义 commission_asset，commission 和 realized_pnl 默认 0，无法区分真实零值与未采集值；trade_time 为秒精度，不与毫秒级原始成交时间做跨账本比较");
@@ -106,7 +110,7 @@ public class StrategyFillAuditService {
 
     public record LedgerReconciliation(String credentialId, String symbol, int sampleLimit, int sampledCount,
                                        Map<String, Long> sampledStatusCounts, List<Map<String, Object>> records, String countScope,
-                                       String statusCountScope, String gapClassificationScope, String coverageScope, Map<String, String> coverage,
+                                       String statusCountScope, String gapClassificationScope, String scanConsistencyScope, String coverageScope, Map<String, String> coverage,
                                        boolean hasMore, String nextCursorSymbol, String nextCursorTradeId, String financialComparisonScope) {
     }
 
