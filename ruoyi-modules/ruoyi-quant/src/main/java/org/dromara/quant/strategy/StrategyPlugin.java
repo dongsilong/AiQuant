@@ -33,6 +33,20 @@ public interface StrategyPlugin {
     }
 
     /**
+     * 声明是否提供策略专属行情遥测；遥测内容由插件计算，运行时只负责校验和发布。
+     */
+    default boolean supportsMarketTelemetry() {
+        return false;
+    }
+
+    /**
+     * 根据当前市场上下文计算通用行情遥测；不支持的策略返回 null。
+     */
+    default StrategyMarketTelemetry evaluateMarketTelemetry(StrategyContext context, Map<String, Object> params) {
+        return null;
+    }
+
+    /**
      * 根据当前市场上下文计算是否产生开仓信号。
      */
     Optional<EntrySignal> evaluateEntry(StrategyContext context);
