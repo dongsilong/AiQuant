@@ -134,8 +134,18 @@ public class QuantStrategyService {
         if (!java.util.Objects.equals(old.getPluginCode(), entity.getPluginCode())) {
             throw new ServiceException("策略插件编码创建后不可修改，请新建策略以使用其他插件");
         }
-        if ("1".equals(old.getStatus()) && (changed(old.getDefaultInterval(), entity.getDefaultInterval()) || changed(old.getDefaultOpenRatio(), entity.getDefaultOpenRatio()) || changed(old.getDefaultStopLossRatio(), entity.getDefaultStopLossRatio()) || changed(old.getDefaultLeverage(), entity.getDefaultLeverage()) || changed(old.getDefaultMarginMode(), entity.getDefaultMarginMode()) || changed(old.getParamsJson(), entity.getParamsJson()))) {
-            throw new ServiceException("运行中的策略必须先停止，才能修改运行参数");
+        if (old.getPluginVersion() == null || old.getPluginVersion().isBlank()) {
+            throw new ServiceException("策略尚未固定插件版本，需先核实历史版本后再修改");
+        }
+        if (entity.getPluginVersion() == null || entity.getPluginVersion().isBlank()) {
+            entity.setPluginVersion(old.getPluginVersion());
+        }
+        boolean pluginVersionChanged = changed(old.getPluginVersion(), entity.getPluginVersion());
+        if ("1".equals(old.getStatus()) && (pluginVersionChanged || changed(old.getDefaultInterval(), entity.getDefaultInterval()) || changed(old.getDefaultOpenRatio(), entity.getDefaultOpenRatio()) || changed(old.getDefaultStopLossRatio(), entity.getDefaultStopLossRatio()) || changed(old.getDefaultLeverage(), entity.getDefaultLeverage()) || changed(old.getDefaultMarginMode(), entity.getDefaultMarginMode()) || changed(old.getParamsJson(), entity.getParamsJson()))) {
+            throw new ServiceException("运行中的策略必须先停止，才能修改运行参数或插件版本");
+        }
+        if (pluginVersionChanged) {
+            instanceService.assertNoUnresolvedPositions(old.getId());
         }
         validate(entity);
         mapper.updateById(entity);
@@ -205,7 +215,7 @@ public class QuantStrategyService {
         java.util.List<String> warnings = new java.util.ArrayList<>();
         org.dromara.quant.strategy.StrategyPlugin plugin = null;
         try {
-            plugin = pluginRegistry.require(strategy.getPluginCode());
+            plugin = pluginRegistry.require(strategy.getPluginCode(), strategy.getPluginVersion());
         } catch (RuntimeException ex) {
             errors.add(ex.getMessage() == null ? "策略插件不可用" : ex.getMessage());
         }
@@ -365,7 +375,10 @@ public class QuantStrategyService {
         if (entity.getPluginCode() == null || entity.getPluginCode().isBlank()) {
             throw new ServiceException("策略插件不能为空");
         }
-        pluginRegistry.require(entity.getPluginCode());
+        if (entity.getPluginVersion() == null || entity.getPluginVersion().isBlank()) {
+            entity.setPluginVersion(pluginRegistry.require(entity.getPluginCode()).descriptor().version());
+        }
+        pluginRegistry.require(entity.getPluginCode(), entity.getPluginVersion());
         // 当前管理端以插件作为策略的唯一类型来源；兼容旧表中 strategy_type 的非空约束。
         if (entity.getStrategyType() == null || entity.getStrategyType().isBlank()) {
             entity.setStrategyType(entity.getPluginCode());
@@ -404,9 +417,6 @@ public class QuantStrategyService {
         }
         if (entity.getStatus() == null || entity.getStatus().isBlank()) {
             entity.setStatus("0");
-        }
-        if (entity.getPluginVersion() == null || entity.getPluginVersion().isBlank()) {
-            entity.setPluginVersion(pluginRegistry.require(entity.getPluginCode()).descriptor().version());
         }
     }
 
