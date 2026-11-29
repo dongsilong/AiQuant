@@ -1400,6 +1400,8 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         // 必须精确解析策略定义固定的插件版本；缺少历史实现时由监督循环记录该实例错误，不回退到新版本。
         StrategyPlugin plugin = pluginRegistry.require(strategy.getPluginCode(), strategy.getPluginVersion());
         if (plugin instanceof org.dromara.quant.strategy.StrategyRuntimeExtension extension) {
+            // 扩展 Runtime 不进入普通 ActiveRuntime，但仍统一执行所属插件声明的参数 Schema 校验。
+            org.dromara.quant.strategy.StrategyParameterValidator.validate(plugin, mergedParams(strategy, strategySymbol));
             ActiveRuntime previous = activeRuntimes.remove(instance.getId());
             if (previous != null) {
                 closeRuntime(previous);
