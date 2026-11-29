@@ -3985,12 +3985,10 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
      */
     private Map<String, Object> frozenParams(ActiveRuntime runtime) {
         if (runtime.state == null || runtime.state.getStrategyParamsSnapshot() == null || runtime.state.getStrategyParamsSnapshot().isBlank()) {
-            Map<String, Object> legacy = new java.util.LinkedHashMap<>(runtime.params);
-            legacy.remove(KlineSlopeRateStrategy.PROTECTION_POLICY_VERSION_KEY);
-            return legacy;
+            return runtime.plugin.currentPositionParams(runtime.params);
         }
         Map<String, Object> frozen = parseParams(runtime.state.getStrategyParamsSnapshot());
-        if (runtime.plugin instanceof KlineSlopeRateStrategy && frozen.containsKey(KlineSlopeRateStrategy.PROTECTION_POLICY_VERSION_KEY) && !KlineSlopeRateStrategy.unifiedProtection(frozen)) {
+        if (!runtime.plugin.supportsFrozenPositionParams(frozen)) {
             throw new IllegalStateException("不支持的持仓保护规则版本，保留已有保护并等待核实");
         }
         return frozen;
@@ -4020,14 +4018,10 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
         runtime.maximumReturnRatePersistencePending = false;
         state.setInitialMargin(price.multiply(quantity).divide(BigDecimal.valueOf(Math.max(1, runtime.strategySymbol.getLeverage() == null ?
          runtime.strategy.getDefaultLeverage() : runtime.strategySymbol.getLeverage())), 16, RoundingMode.HALF_UP));
-        Map<String, Object> snapshotParams = new java.util.LinkedHashMap<>(runtime.params);
-        snapshotParams.remove(KlineSlopeRateStrategy.PROTECTION_POLICY_VERSION_KEY);
-        if (runtime.plugin instanceof KlineSlopeRateStrategy) {
-            snapshotParams.put(KlineSlopeRateStrategy.PROTECTION_POLICY_VERSION_KEY, 3);
-        }
+        Map<String, Object> snapshotParams = runtime.plugin.freezePositionParams(runtime.params);
         state.setStrategyParamsSnapshot(writeParams(snapshotParams));
-        state.setFrozenStopLossRatio(runtime.plugin instanceof KlineSlopeRateStrategy
-            ? KlineSlopeRateStrategy.localStopLossRate(snapshotParams) : resolveHardStopRatio(runtime));
+        BigDecimal frozenStopLossRatio = runtime.plugin.frozenStopLossRatio(snapshotParams);
+        state.setFrozenStopLossRatio(frozenStopLossRatio != null ? frozenStopLossRatio : resolveHardStopRatio(runtime));
         state.setPendingAction("OPEN");
         state.setPendingIdempotencyKey(idempotencyKey);
         state.setPendingOrderTime(System.currentTimeMillis());
@@ -5560,9 +5554,7 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
         state.setInitialPositionQty(runtime.position.getQuantity());
         state.setInitialMargin(runtime.position.getMargin());
         state.setFrozenStopLossRatio(resolveHardStopRatio(runtime));
-        Map<String, Object> legacyParams = new java.util.LinkedHashMap<>(runtime.params);
-        legacyParams.remove(KlineSlopeRateStrategy.PROTECTION_POLICY_VERSION_KEY);
-        state.setStrategyParamsSnapshot(writeParams(legacyParams));
+        state.setStrategyParamsSnapshot(writeParams(runtime.plugin.currentPositionParams(runtime.params)));
         state.setRecoveryRequired(true);
         state.setUnsafeRecovery(true);
         state.setOpenedAt(null);
@@ -5617,8 +5609,8 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                             QuantPosition snapshot = new QuantPosition();
                             BeanUtils.copyProperties(runtime.position, snapshot);
                             snapshot.setProtectionCycleKey(runtime.state == null ? null : runtime.state.getPositionCycleKey());
-                            snapshot.setProtectionPolicyVersion(runtime.plugin instanceof KlineSlopeRateStrategy && KlineSlopeRateStrategy.markPriceProtection(frozenParams(runtime)) ? 3
-                                 : runtime.plugin instanceof KlineSlopeRateStrategy && KlineSlopeRateStrategy.unifiedProtection(frozenParams(runtime)) ? 2 : null);
+                            Map<String, Object> positionParams = frozenParams(runtime);
+                            snapshot.setProtectionPolicyVersion(runtime.plugin.protectionPolicyVersion(positionParams));
                             if (runtime.state != null && runtime.state.getFrozenLeverage() != null) {
                                 snapshot.setLeverage(runtime.state.getFrozenLeverage());
                                 snapshot.setEntryPrice(runtime.state.getEntryPrice());
@@ -5628,9 +5620,11 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                             if (snapshot.getProtectionPolicyVersion() != null && snapshot.getProtectionPolicyVersion() >= 2 && hardStopRatio != null
                                 && hardStopRatio.signum() > 0 && hardStopRatio.compareTo(BigDecimal.ONE) < 0) {
                                 if (runtime.state.getStopLossPrice() == null) {
-                                    BigDecimal stop = KlineSlopeRateStrategy.markPriceProtection(frozenParams(runtime))
-                                        ? KlineSlopeRateStrategy.priceForMarkReturn(snapshot.getEntryPrice(), snapshot.getPositionSide(), hardStopRatio.negate(), snapshot.getLeverage())
-                                        : KlineSlopeRateStrategy.priceForReturn(snapshot.getEntryPrice(), snapshot.getPositionSide(), hardStopRatio.negate(), snapshot.getLeverage());
+                                    BigDecimal stop = runtime.plugin.protectionStopPrice(snapshot.getEntryPrice(),
+                                        snapshot.getPositionSide(), hardStopRatio, snapshot.getLeverage(), positionParams);
+                                    if (stop == null) {
+                                        throw new IllegalStateException("策略未提供冻结保护规则对应的硬止损价格");
+                                    }
                                     runtime.state.setStopLossPrice(runtime.protectionRule == null ? stop
                                         : org.dromara.quant.exchange.QuantityNormalizer.protectionPrice(stop, runtime.protectionRule, snapshot.getPositionSide(), "STOP_MARKET"));
                                     try {
