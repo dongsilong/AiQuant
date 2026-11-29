@@ -70,6 +70,13 @@ class KlineSlopeRateStrategyTest {
     }
 
     @Test
+    void declaresPrimaryMarketHistoryRequirementsThroughPluginContract() {
+        assertEquals(2, strategy.requiredPrimaryMarketHistoryBars("15m", Map.of()));
+        assertEquals(8, strategy.requiredPrimaryMarketHistoryBars("1m", Map.of()));
+        assertTrue(strategy.requiresPrimaryMarketReference());
+    }
+
+    @Test
     void entryMarketDataRequirementDefaultsToEnabledAndCanBeDisabled() {
         assertTrue(strategy.requiresEntryMarketData(Map.of()));
         assertTrue(strategy.requiresEntryMarketData(null));
