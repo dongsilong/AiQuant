@@ -418,6 +418,8 @@ public class StrategyRuntimeService {
             if (stateChanged && strategySymbolMapper.updateById(binding) != 1) {
                 throw new org.dromara.common.core.exception.ServiceException("保存策略交易对运行状态失败");
             }
+            pluginRegistry.runtimeExtensions().forEach(
+                extension -> extension.setStrategySymbolRuntimeEnabled(strategySymbolId, enabled));
             activeRuntimes.values().stream()
                 .filter(runtime -> runtime.strategySymbol != null && strategySymbolId.equals(runtime.strategySymbol.getId()))
                 .forEach(runtime -> {
@@ -507,6 +509,8 @@ public class StrategyRuntimeService {
                     .add(runtime.credential.getCredentialRuntimeVersion());
             }
         }
+        pluginRegistry.runtimeExtensions().forEach(
+            org.dromara.quant.strategy.StrategyRuntimeExtension::refreshCredentialVersions);
         if (runtimeVersions.isEmpty()) {
             return;
         }
@@ -576,6 +580,7 @@ public class StrategyRuntimeService {
             }
             return false;
         });
+        pluginRegistry.runtimeExtensions().forEach(extension -> extension.retainOnly(activeIds));
         recoverClosedProtectionCleanup();
     }
 
@@ -587,6 +592,7 @@ public class StrategyRuntimeService {
         if (credentialId == null) {
             return;
         }
+        pluginRegistry.runtimeExtensions().forEach(extension -> extension.invalidateCredential(credentialId));
         for (Map.Entry<Long, ActiveRuntime> entry : activeRuntimes.entrySet()) {
             ActiveRuntime runtime = entry.getValue();
             if (runtime != null && Objects.equals(runtime.credential.getId(), credentialId)
@@ -607,6 +613,7 @@ public class StrategyRuntimeService {
         if (credentialId == null) {
             return;
         }
+        pluginRegistry.runtimeExtensions().forEach(extension -> extension.disableCredential(credentialId));
         QuantCredential latestCredential = credentialMapper.selectById(credentialId);
         for (Map.Entry<Long, ActiveRuntime> entry : activeRuntimes.entrySet()) {
             ActiveRuntime runtime = entry.getValue();
@@ -638,6 +645,7 @@ public class StrategyRuntimeService {
         if (instanceId == null) {
             return;
         }
+        pluginRegistry.runtimeExtensions().forEach(extension -> extension.stopInstance(instanceId));
         QuantStrategyInstance instance = instanceMapper.selectById(instanceId);
         if (instance == null || instance.getStrategySymbolId() == null) {
             invalidateInstanceRuntime(instanceId);
@@ -863,6 +871,8 @@ public class StrategyRuntimeService {
      * 续期失败或结果不明确时不延长有效期，到期后行情决策自动 fail closed。
      */
     public void renewActiveRuntimeLeases() {
+        pluginRegistry.runtimeExtensions().forEach(
+            org.dromara.quant.strategy.StrategyRuntimeExtension::renewActiveRuntimeLeases);
         for (ActiveRuntime runtime : activeRuntimes.values()) {
             if (runtime == null || runtime.closed || "PAPER".equalsIgnoreCase(runtime.credential.getRunMode())
                 || !runtime.leaseRenewing.compareAndSet(false, true)) {
@@ -1392,6 +1402,17 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
 
         // 必须精确解析策略定义固定的插件版本；缺少历史实现时由监督循环记录该实例错误，不回退到新版本。
         StrategyPlugin plugin = pluginRegistry.require(strategy.getPluginCode(), strategy.getPluginVersion());
+        if (plugin instanceof org.dromara.quant.strategy.StrategyRuntimeExtension extension) {
+            ActiveRuntime previous = activeRuntimes.remove(instance.getId());
+            if (previous != null) {
+                closeRuntime(previous);
+            }
+            pluginRegistry.runtimeExtensions().stream()
+                .filter(candidate -> candidate != extension)
+                .forEach(candidate -> candidate.stopInstance(instance.getId()));
+            return extension.ensureRuntime(instance, strategy);
+        }
+        pluginRegistry.runtimeExtensions().forEach(extension -> extension.stopInstance(instance.getId()));
         QuantStrategyPositionState existingState = stateService.findByInstance(instance.getId());
         boolean hasOpenPosition =
                             existingState != null && !"CLOSED".equals(existingState.getStatus()) && ((existingState.getPositionQty() != null && existingState.getPositionQty().signum() > 0) || existingState.getPendingAction() != null || "PROTECTION_CLEANUP".equals(existingState.getStatus()));
@@ -1595,6 +1616,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         if (runtime != null) {
             closeRuntime(runtime);
         }
+        pluginRegistry.runtimeExtensions().forEach(extension -> extension.stopInstance(instanceId));
     }
 
     /**
@@ -6485,6 +6507,8 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
     private void stopAll() {
         activeRuntimes.values().forEach(this::closeRuntime);
         activeRuntimes.clear();
+        pluginRegistry.runtimeExtensions().forEach(
+            org.dromara.quant.strategy.StrategyRuntimeExtension::stopAll);
     }
 
     /**
