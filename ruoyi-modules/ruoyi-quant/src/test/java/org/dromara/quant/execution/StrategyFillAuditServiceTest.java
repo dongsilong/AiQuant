@@ -181,6 +181,10 @@ class StrategyFillAuditServiceTest {
         jdbc.update("INSERT INTO quant_strategy_fill_allocation VALUES (1,'BTCUSDT',102,502,10,20,'SELL',1,101,0.1,'USDT',1,?)", time);
         jdbc.update("INSERT INTO quant_strategy_order_intent VALUES (1,'BTCUSDT',502,10,20,'LONG','CLOSE','SELL','client-502')");
         jdbc.update("INSERT INTO quant_trade VALUES (1,'BTCUSDT',103,503,NULL,NULL,'BUY','BOTH',2,99,0,0,?)", time);
+        jdbc.update("INSERT INTO quant_strategy_fill_journal VALUES (4,1,'BTCUSDT',104,504,'ATTRIBUTED','BUY','LONG',1,100,0.1,'USDT',0,?)", time);
+        jdbc.update("INSERT INTO quant_strategy_fill_allocation VALUES (1,'BTCUSDT',104,504,10,20,'BUY',1,100,0.1,'USDT',0,?)", time);
+        jdbc.update("INSERT INTO quant_strategy_order_intent VALUES (1,'BTCUSDT',504,10,20,'LONG','OPEN','BUY','client-504')");
+        jdbc.update("INSERT INTO quant_trade VALUES (1,'BTCUSDT',104,504,10,20,'BUY','LONG',2,100,0,0,?)", time);
 
         var conf = new Configuration();
         conf.addMapper(StrategyFillAllocationMapper.class);
@@ -191,10 +195,11 @@ class StrategyFillAuditServiceTest {
         var mapper = new SqlSessionTemplate(Objects.requireNonNull(factory.getObject())).getMapper(StrategyFillAllocationMapper.class);
         var result = new StrategyFillAuditService(mapper).reconcile(1L, "BTCUSDT", 100);
 
-        assertEquals(3, result.sampledCount());
+        assertEquals(4, result.sampledCount());
         assertEquals(1L, result.sampledStatusCounts().get("CONSISTENT"));
         assertEquals(1L, result.sampledStatusCounts().get("MISSING_ACCOUNT_TRADE"));
         assertEquals(1L, result.sampledStatusCounts().get("ACCOUNT_TRADE_WITHOUT_JOURNAL"));
+        assertEquals(1L, result.sampledStatusCounts().get("ACCOUNT_QUANTITY_MISMATCH"));
         assertEquals("LIMITED_SAMPLE_COUNTS_ONLY", result.countScope());
     }
 
@@ -205,6 +210,9 @@ class StrategyFillAuditServiceTest {
         var perm = method.getAnnotation(SaCheckPermission.class);
         assertNotNull(perm);
         assertEquals("quant:allocation:view", perm.value()[0]);
+        var reconcile = StrategyFillAuditController.class.getMethod("reconcile", String.class, String.class, int.class);
+        assertArrayEquals(new String[]{"/reconcile"}, reconcile.getAnnotation(GetMapping.class).value());
+        assertEquals("quant:allocation:view", reconcile.getAnnotation(SaCheckPermission.class).value()[0]);
 
         var reconcile = StrategyFillAuditController.class.getMethod("reconcile", String.class, String.class, int.class);
         assertArrayEquals(new String[]{"/reconcile"}, reconcile.getAnnotation(GetMapping.class).value());
