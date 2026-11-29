@@ -10,7 +10,8 @@ import java.math.BigDecimal;
  */
 public interface QuantStrategyPositionStateMapper extends BaseMapperPlus<QuantStrategyPositionState, QuantStrategyPositionState> {
 
-    int updateMaximumReturnRate(@Param("instanceId") Long instanceId, @Param("positionId") Long positionId, @Param("cycleKey") String cycleKey,
+    int updateMaximumReturnRate(@Param("instanceId") Long instanceId, @Param("legKey") String legKey,
+                                @Param("positionId") Long positionId, @Param("cycleKey") String cycleKey,
                                 @Param("rate") BigDecimal rate);
 
     int resetClosedMaximumReturnRate(@Param("instanceId") Long instanceId);
