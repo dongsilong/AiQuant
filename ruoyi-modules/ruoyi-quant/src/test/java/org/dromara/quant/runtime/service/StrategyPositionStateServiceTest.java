@@ -62,6 +62,45 @@ class StrategyPositionStateServiceTest {
         verify(mapper, times(1)).updateById(cleanOpen);
     }
 
+    @Test
+    void savesLongAndShortLegsAsSeparateRowsForOneInstance() {
+        when(mapper.selectOne(any())).thenReturn(null, null);
+        var longLeg = state("OPEN_PENDING", "OPEN", false, false);
+        longLeg.setId(null);
+        longLeg.setLegKey("LONG");
+        var shortLeg = state("OPEN_PENDING", "OPEN", false, false);
+        shortLeg.setId(null);
+        shortLeg.setLegKey("SHORT");
+
+        service.save(longLeg);
+        service.save(shortLeg);
+
+        verify(mapper, times(2)).insert(any(QuantStrategyPositionState.class));
+        assertEquals("LONG", longLeg.getLegKey());
+        assertEquals("SHORT", shortLeg.getLegKey());
+    }
+
+    @Test
+    void legacyInstanceLookupUsesSingleLegKey() {
+        when(mapper.selectOne(any())).thenReturn(null);
+
+        assertEquals(null, service.findByInstance(2L));
+        verify(mapper).selectOne(any());
+    }
+
+    @Test
+    void legacyStateWithoutLegKeyDefaultsToSingle() {
+        when(mapper.selectOne(any())).thenReturn(null);
+        var legacy = state("OPEN", null, false, false);
+        legacy.setId(null);
+        legacy.setLegKey(null);
+
+        service.save(legacy);
+
+        assertEquals("SINGLE", legacy.getLegKey());
+        verify(mapper).insert(legacy);
+    }
+
     private QuantStrategyPositionState state(String status, String pendingAction, boolean recoveryRequired, boolean unsafeRecovery) {
         var state = new QuantStrategyPositionState();
         state.setId(1L);
