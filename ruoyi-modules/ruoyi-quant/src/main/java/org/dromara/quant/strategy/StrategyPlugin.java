@@ -130,6 +130,34 @@ public interface StrategyPlugin {
     }
 
     /**
+     * 声明策略是否维护自己的保护阶梯。
+     */
+    default boolean supportsProtectionSteps() {
+        return false;
+    }
+
+    /**
+     * 计算当前持仓应达到的保护阶梯；默认保持持久化阶梯不变。
+     */
+    default int evaluateProtectionStep(StrategyContext context, Map<String, Object> params) {
+        return Math.max(0, context == null ? 0 : context.highestStep());
+    }
+
+    /**
+     * 返回策略使用的最高有利回报率；不使用策略阶梯的插件返回 null。
+     */
+    default BigDecimal maximumFavorableReturnRate(StrategyContext context, Map<String, Object> params) {
+        return null;
+    }
+
+    /**
+     * 声明阶梯推进后是否需要立即同步交易所保护单。
+     */
+    default boolean syncProtectionsOnStepAdvance() {
+        return false;
+    }
+
+    /**
      * 声明策略是否需要冻结首次止盈数量目标。
      */
     default boolean requiresInitialTakeProfitQuantity() {
