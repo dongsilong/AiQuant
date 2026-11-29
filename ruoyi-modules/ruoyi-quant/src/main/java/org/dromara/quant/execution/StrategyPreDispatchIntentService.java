@@ -20,18 +20,23 @@ public class StrategyPreDispatchIntentService {
     public void recordTestnetOpenIntent(Long credentialId, Long strategyId, Long instanceId, String symbol,
                                         String idempotencyKey, String clientOrderId, String positionSide,
                                         String exchangeSide, String positionCycleKey) {
+        String normalizedPositionSide = positionSide == null ? null : positionSide.toUpperCase(java.util.Locale.ROOT);
+        String normalizedExchangeSide = exchangeSide == null ? null : exchangeSide.toUpperCase(java.util.Locale.ROOT);
         if (credentialId == null || credentialId <= 0 || strategyId == null || strategyId <= 0
             || instanceId == null || instanceId <= 0 || symbol == null || symbol.isBlank()
+            || idempotencyKey == null || idempotencyKey.isBlank()
             || clientOrderId == null || clientOrderId.isBlank()
-            || !java.util.Set.of("LONG", "SHORT").contains(positionSide)
-            || !("LONG".equals(positionSide) && "BUY".equals(exchangeSide)
-                || "SHORT".equals(positionSide) && "SELL".equals(exchangeSide))) {
+            || positionCycleKey == null || positionCycleKey.isBlank()
+            || normalizedPositionSide == null || !java.util.Set.of("LONG", "SHORT").contains(normalizedPositionSide)
+            || normalizedExchangeSide == null
+            || !("LONG".equals(normalizedPositionSide) && "BUY".equals(normalizedExchangeSide)
+                || "SHORT".equals(normalizedPositionSide) && "SELL".equals(normalizedExchangeSide))) {
             throw new IllegalArgumentException("TESTNET 策略预派发订单身份或持仓方向不完整");
         }
         if (mapper.insertPreDispatchIntentWithCycle(credentialId, symbol.toUpperCase(java.util.Locale.ROOT),
-            idempotencyKey, clientOrderId, strategyId, instanceId, "OPEN", positionSide, exchangeSide,
+            idempotencyKey, clientOrderId, strategyId, instanceId, "OPEN", normalizedPositionSide, normalizedExchangeSide,
             NON_LIVE_LEASE_EPOCH, positionCycleKey) != 1) {
-            throw new IllegalStateException("TESTNET 策略预派发来源记录未能持久化，拒绝发送订单，拒绝发送订单");
+            throw new IllegalStateException("TESTNET 策略预派发来源记录未能持久化，拒绝发送订单");
         }
     }
 }

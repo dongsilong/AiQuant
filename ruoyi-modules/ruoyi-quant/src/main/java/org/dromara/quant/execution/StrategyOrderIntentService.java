@@ -34,11 +34,16 @@ public class StrategyOrderIntentService {
      * 持久化策略订单意图和幂等键，供崩溃恢复精确对账。
      */
     public void record(long credentialId, long strategyId, long instanceId, String operation, ExchangeGateway.OrderRequest request, ExchangeGateway.OrderResult accepted) {
-        record(credentialId, strategyId, instanceId, operation, request, accepted, null);
+        record(credentialId, strategyId, instanceId, operation, request, accepted, null, null);
     }
 
     public void record(long credentialId, long strategyId, long instanceId, String operation, ExchangeGateway.OrderRequest request,
                        ExchangeGateway.OrderResult accepted, String expectedPositionCycleKey) {
+        record(credentialId, strategyId, instanceId, operation, request, accepted, expectedPositionCycleKey, null);
+    }
+
+    public void record(long credentialId, long strategyId, long instanceId, String operation, ExchangeGateway.OrderRequest request,
+                       ExchangeGateway.OrderResult accepted, String expectedPositionCycleKey, String expectedIdempotencyKey) {
         if (credentialId <= 0 || strategyId <= 0 || instanceId <= 0 || request == null || accepted == null || accepted.orderId() == null || accepted.orderId() <= 0
             || request.symbol() == null || request.symbol().isBlank() || request.clientOrderId() == null || request.clientOrderId().isBlank()
             || accepted.clientOrderId() == null || !request.clientOrderId().equals(accepted.clientOrderId()) || request.positionSide() == null
@@ -57,6 +62,7 @@ public class StrategyOrderIntentService {
             || !side.equals(pre.get("exchange_side")) || !request.clientOrderId().equals(pre.get("client_order_id"))
             || !(pre.get("position_cycle_key") instanceof String cycleKey) || cycleKey.isBlank()
             || expectedPositionCycleKey != null && !expectedPositionCycleKey.equals(cycleKey)
+            || expectedIdempotencyKey != null && !expectedIdempotencyKey.equals(pre.get("idempotency_key"))
             || !(pre.get("position_side") instanceof String positionSide)
             || !java.util.Set.of("LONG", "SHORT").contains(positionSide)) {
             throw new IllegalStateException("Missing or conflicting immutable pre-dispatch strategy cycle identity");
@@ -110,7 +116,7 @@ public class StrategyOrderIntentService {
         if (!expected.equals(side) || request.reduceOnly()) {
             throw new IllegalStateException("TESTNET 策略订单开平仓方向与持仓方向冲突");
         }
-        record(credentialId, strategyId, instanceId, role, request, accepted, positionCycleKey);
+        record(credentialId, strategyId, instanceId, role, request, accepted, positionCycleKey, idempotencyKey);
     }
 
     /**
