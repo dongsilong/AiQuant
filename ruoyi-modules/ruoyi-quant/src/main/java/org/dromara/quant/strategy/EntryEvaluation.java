@@ -5,7 +5,7 @@ import java.util.Optional;
 /**
  * 策略开仓评估结果，区分无信号、等待行情和可执行信号。
  */
-public record EntryEvaluation(Status status, EntrySignal signal, String reason) {
+public record EntryEvaluation(Status status, EntrySignal entrySignal, String reason) {
     public enum Status {
         NO_SIGNAL,
         WAITING_MARKET_DATA,
@@ -25,6 +25,6 @@ public record EntryEvaluation(Status status, EntrySignal signal, String reason) 
     }
 
     public Optional<EntrySignal> signal() {
-        return Optional.ofNullable(signal);
+        return Optional.ofNullable(entrySignal);
     }
 }
