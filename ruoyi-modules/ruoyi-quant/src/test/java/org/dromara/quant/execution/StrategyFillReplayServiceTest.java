@@ -38,13 +38,15 @@ class StrategyFillReplayServiceTest {
         order.setSymbol("BTCUSDT");
         order.setExchangeOrderId(99L);
         order.setClientOrderId("client-99");
+        order.setSide("BUY");
+        order.setPositionSide("LONG");
         order.setStrategyId(20L);
         order.setStrategyInstanceId(30L);
         return order;
     }
 
     private Map<String, Object> verifiedOrigin() {
-        return Map.of("strategy_id", 20L, "strategy_instance_id", 30L, "position_side", "LONG", "fill_role", "OPEN", "client_order_id", "client-99");
+        return Map.of("strategy_id", 20L, "strategy_instance_id", 30L, "position_side", "LONG", "fill_role", "OPEN", "exchange_side", "BUY", "client_order_id", "client-99");
     }
 
     @Test
@@ -94,6 +96,20 @@ class StrategyFillReplayServiceTest {
         assertEquals(0, result.projected());
         assertEquals(1, result.quarantined());
         assertEquals(List.of(3L), result.quarantineTradeIds());
+        verify(projector, never()).project(anyLong(), any(), any(), any(), any());
+    }
+
+    @Test
+    void mismatchedExchangePositionSideQuarantinesWholeBatchBeforeProjection() {
+        var order = verifiedOrder();
+        when(mapper.verifiedIntent(1L, "BTCUSDT", 99L)).thenReturn(verifiedOrigin());
+        when(orders.selectOne(any())).thenReturn(order);
+
+        var outcome = replay.replay(1L, "BTCUSDT", List.of(trade(2), trade(3, "SHORT")), true);
+
+        assertEquals(0, outcome.projected());
+        assertEquals(1, outcome.quarantined());
+        assertEquals(List.of(3L), outcome.quarantineTradeIds());
         verify(projector, never()).project(anyLong(), any(), any(), any(), any());
     }
 
