@@ -183,6 +183,24 @@ class KlineSlopeRateStrategyTest {
         assertTrue(protections.stream().anyMatch(p -> p.type().equals(KlineSlopeRateStrategy.PROTECTION_LOCAL_STOP) && p.orderType().equals("STOP_MARKET")));
     }
 
+    @Test
+    void frozenHardStopIsFirstProtectionIntent() {
+        StrategyContext c = context("LONG", new BigDecimal("100"), null, new BigDecimal("100.5"), false, new BigDecimal("100.5"), null);
+        var protections = strategy.evaluateProtection(c, Map.of(), new BigDecimal("0.05"), null, null);
+        assertEquals("HARD_STOP", protections.getFirst().type());
+        assertEquals(0, new BigDecimal("100.5").compareTo(protections.getFirst().triggerPrice()));
+    }
+
+    @Test
+    void normalizedHardStopIntentProducesHardStopExit() {
+        StrategyContext c = context("LONG", new BigDecimal("100"), null, new BigDecimal("99.5"), false, new BigDecimal("100"), null);
+        ProtectionSignal hardStop = new ProtectionSignal("HARD_STOP", "STOP_MARKET", BigDecimal.ONE,
+            ProtectionSignal.QuantityBase.CURRENT, new BigDecimal("99.5"), "固定硬止损");
+        var exits = strategy.evaluateProtectionExit(c, Map.of(), java.util.List.of(hardStop));
+        assertEquals("HARD_STOP_LOSS", exits.getFirst().type());
+        assertEquals("HARD_STOP", exits.getFirst().exchangeProtectionType());
+    }
+
 
     @Test
     void shortProtectionPricesUseLeveragedReturnSemantics() {
