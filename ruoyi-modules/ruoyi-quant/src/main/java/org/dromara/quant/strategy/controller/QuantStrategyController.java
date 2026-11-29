@@ -7,6 +7,8 @@ import lombok.RequiredArgsConstructor;
 import org.dromara.common.core.domain.PageResult;
 import org.dromara.common.core.domain.R;
 import org.dromara.common.mybatis.core.page.PageQuery;
+import org.dromara.common.core.exception.ServiceException;
+import org.dromara.common.satoken.utils.LoginHelper;
 import org.dromara.quant.strategy.domain.QuantStrategy;
 import org.dromara.quant.strategy.domain.StrategyPreflightResult;
 import org.dromara.quant.strategy.service.QuantStrategyService;
@@ -116,6 +118,7 @@ public class QuantStrategyController {
     @SaCheckPermission("quant:strategy:query")
     @GetMapping("/plugin-version/diagnostics")
     public R<List<String>> pluginVersionDiagnostics() {
+        assertPluginVersionAuditAdmin();
         return R.ok(pluginVersionAuditService.auditMissingPluginVersions());
     }
 
@@ -125,7 +128,14 @@ public class QuantStrategyController {
     @SaCheckPermission("quant:strategy:query")
     @GetMapping("/plugin-version/{pluginCode}/{pluginVersion}/retirement-audit")
     public R<List<String>> pluginVersionRetirementAudit(@PathVariable String pluginCode, @PathVariable String pluginVersion) {
+        assertPluginVersionAuditAdmin();
         return R.ok(pluginVersionAuditService.findRetirementBlockers(pluginCode, pluginVersion));
+    }
+
+    private void assertPluginVersionAuditAdmin() {
+        if (!LoginHelper.isSuperAdmin(LoginHelper.getUserId())) {
+            throw new ServiceException("仅超级管理员可执行全局插件版本审计");
+        }
     }
 
     /**
