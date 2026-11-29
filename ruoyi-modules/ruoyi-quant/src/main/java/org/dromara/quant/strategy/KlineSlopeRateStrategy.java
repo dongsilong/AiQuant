@@ -564,6 +564,29 @@ public final class KlineSlopeRateStrategy implements StrategyPlugin {
         return List.of();
     }
 
+    @Override
+    public boolean supportsProtectionSteps() {
+        return true;
+    }
+
+    @Override
+    public int evaluateProtectionStep(StrategyContext context, Map<String, Object> params) {
+        return reachedStep(context, params);
+    }
+
+    @Override
+    public BigDecimal maximumFavorableReturnRate(StrategyContext context, Map<String, Object> params) {
+        if (!validPosition(context)) {
+            return null;
+        }
+        return maxFavorableReturn(context);
+    }
+
+    @Override
+    public boolean syncProtectionsOnStepAdvance() {
+        return true;
+    }
+
     /**
      * 根据当前持仓状态计算交易所侧应存在的保护单意图。
      */
