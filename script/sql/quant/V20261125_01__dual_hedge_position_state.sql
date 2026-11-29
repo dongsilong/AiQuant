@@ -17,7 +17,7 @@ BEGIN
     END IF;
     IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='quant_strategy_position_state' AND column_name='strategy_cycle_key') THEN
         ALTER TABLE quant_strategy_position_state
-            ADD COLUMN strategy_cycle_key varchar(36) NULL DEFAULT NULL COMMENT '双向持仓同轮开仓关联标识' AFTER leg_key;
+            ADD COLUMN strategy_cycle_key varchar(36) NULL DEFAULT NULL COMMENT '策略级交易周期关联标识' AFTER leg_key;
     END IF;
     IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='quant_strategy_position_state' AND column_name='entry_equity_snapshot') THEN
         ALTER TABLE quant_strategy_position_state
@@ -66,7 +66,7 @@ BEGIN
     IF NOT EXISTS (
         SELECT 1 FROM information_schema.statistics
         WHERE table_schema=DATABASE() AND table_name='quant_strategy_position_state'
-          AND index_name='idx_quant_strategy_position_state_round'
+          AND index_name='idx_quant_strategy_position_state_cycle'
     ) THEN
         ALTER TABLE quant_strategy_position_state
             ADD INDEX idx_quant_strategy_position_state_round (strategy_cycle_key);
