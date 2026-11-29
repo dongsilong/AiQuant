@@ -16,6 +16,13 @@ public interface StrategyPlugin {
     StrategyDescriptor descriptor();
 
     /**
+     * 声明策略参数的展示元数据和输入约束；默认无动态参数表单。
+     */
+    default List<StrategyParameterDescriptor> parameterDescriptors() {
+        return List.of();
+    }
+
+    /**
      * 校验策略参数是否合法；不合法时抛出参数异常。
      */
     void validateConfig(Map<String, Object> params);
