@@ -216,10 +216,12 @@ class StrategyFillAuditServiceTest {
         assertEquals(5, result.sampledCount());
         assertEquals(1L, result.sampledStatusCounts().get("CONSISTENT"));
         assertEquals(1L, result.sampledStatusCounts().get("MISSING_ACCOUNT_TRADE"));
-        assertEquals(1L, result.sampledStatusCounts().get("ACCOUNT_TRADE_WITHOUT_JOURNAL"));
+        assertEquals(1L, result.sampledStatusCounts().get("UNATTRIBUTED_NON_STRATEGY"));
         assertEquals(1L, result.sampledStatusCounts().get("ACCOUNT_QUANTITY_MISMATCH"));
         assertEquals(1L, result.sampledStatusCounts().get("ACCOUNT_POSITION_SIDE_MISMATCH"));
         assertEquals("FULL_LEDGER_IDENTITY_COUNTS", result.countScope());
+        assertEquals("1", result.coverage().get("unattributed_non_strategy_identity_count"));
+        assertEquals("0", result.coverage().get("potential_strategy_missing_journal_identity_count"));
         assertTrue(result.financialComparisonScope().contains("默认 0"));
     }
 
@@ -266,6 +268,7 @@ class StrategyFillAuditServiceTest {
                 tradeId, orderId);
         }
         jdbc.update("INSERT INTO quant_strategy_fill_journal VALUES (999,1,'BTCUSDT',101,501,'ATTRIBUTED','BUY','LONG',1,100,0.1,'USDT',0,TIMESTAMP '2026-11-30 10:00:00')");
+        jdbc.update("INSERT INTO quant_strategy_order_intent VALUES (1,'BTCUSDT',502,10,20,'LONG','OPEN','BUY')");
         var conf = new Configuration();
         conf.addMapper(StrategyFillAllocationMapper.class);
         var factory = new SqlSessionFactoryBean();
@@ -281,12 +284,15 @@ class StrategyFillAuditServiceTest {
         assertEquals("BTCUSDT", first.nextCursorSymbol());
         assertEquals("102", first.nextCursorTradeId());
         assertEquals(1L, first.sampledStatusCounts().get("DUPLICATE_JOURNAL_IDENTITY"));
+        assertEquals(1L, first.sampledStatusCounts().get("DUPLICATE_ORDER_INTENT_IDENTITY"));
         assertEquals("3", first.coverage().get("union_identity_count"));
-        assertEquals("1", first.coverage().get("order_intent_identity_count"));
+        assertEquals("3", first.coverage().get("order_intent_identity_count"));
         assertEquals("CURRENT_PAGE_ONLY", first.statusCountScope());
         assertEquals("GAP_AGE_UNCLASSIFIED_WITHOUT_SOURCE_WATERMARK", first.gapClassificationScope());
         assertEquals("4", first.coverage().get("journal_row_count"));
         assertEquals("1", first.coverage().get("journal_duplicate_rows"));
+        assertEquals("4", first.coverage().get("order_intent_row_count"));
+        assertEquals("1", first.coverage().get("order_intent_duplicate_rows"));
 
         var second = audit.reconcile(1L, "BTCUSDT", 2, first.nextCursorSymbol(), Long.valueOf(first.nextCursorTradeId()));
         assertEquals(1, second.sampledCount());
