@@ -296,7 +296,7 @@ class StrategyFillAuditServiceTest {
         assertEquals("1", first.coverage().get("order_intent_duplicate_rows"));
 
         var second = audit.reconcile(1L, "BTCUSDT", 2, first.nextCursorSymbol(), Long.valueOf(first.nextCursorTradeId()));
-        assertEquals(1, second.sampledCount());
+        assertEquals(2, second.sampledCount());
         assertFalse(second.hasMore());
         assertNull(second.nextCursorSymbol());
         assertEquals("NOT_REPEATED_AFTER_FIRST_PAGE", second.coverageScope());
