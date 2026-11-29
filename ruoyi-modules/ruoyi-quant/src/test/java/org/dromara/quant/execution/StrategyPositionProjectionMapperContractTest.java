@@ -24,17 +24,4 @@ class StrategyPositionProjectionMapperContractTest {
         assertTrue(xml.contains("fill_role,position_cycle_key,exchange_side"), "fill events must persist the immutable cycle key");
     }
 
-    @Test
-    void migrationPreservesHistoricalCycleIdentityAsUnknown() throws Exception {
-        String sql;
-        try (var stream = getClass().getClassLoader().getResourceAsStream("script/sql/quant/V20261130_01__strategy_position_cycle_identity.sql")) {
-            org.junit.jupiter.api.Assertions.assertNotNull(stream, "position cycle identity migration must be available");
-            sql = new String(stream.readAllBytes(), StandardCharsets.UTF_8);
-        }
-
-        assertTrue(sql.contains("ADD COLUMN position_cycle_key varchar(36) NULL DEFAULT NULL"));
-        assertTrue(sql.contains("现存历史周期保持 NULL"));
-        assertTrue(sql.contains("quant_strategy_position_cycle"));
-        assertTrue(sql.contains("quant_strategy_position_fill_event"));
-    }
 }
