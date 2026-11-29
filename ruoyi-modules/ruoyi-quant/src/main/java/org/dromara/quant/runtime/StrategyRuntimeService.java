@@ -3991,10 +3991,7 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
             return runtime.plugin.currentPositionParams(runtime.params);
         }
         Map<String, Object> frozen = parseParams(runtime.state.getStrategyParamsSnapshot());
-        if (!runtime.plugin.supportsFrozenPositionParams(frozen)) {
-            throw new IllegalStateException("不支持的持仓保护规则版本，保留已有保护并等待核实");
-        }
-        return frozen;
+        return StrategyPositionSnapshot.resolve(runtime.plugin, frozen);
     }
 
     /**
@@ -4022,7 +4019,7 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
         state.setInitialMargin(price.multiply(quantity).divide(BigDecimal.valueOf(Math.max(1, runtime.strategySymbol.getLeverage() == null ?
          runtime.strategy.getDefaultLeverage() : runtime.strategySymbol.getLeverage())), 16, RoundingMode.HALF_UP));
         Map<String, Object> snapshotParams = runtime.plugin.freezePositionParams(runtime.params);
-        state.setStrategyParamsSnapshot(writeParams(snapshotParams));
+        state.setStrategyParamsSnapshot(writeParams(StrategyPositionSnapshot.withPluginVersion(runtime.plugin, snapshotParams)));
         BigDecimal frozenStopLossRatio = runtime.plugin.frozenStopLossRatio(snapshotParams);
         state.setFrozenStopLossRatio(frozenStopLossRatio != null ? frozenStopLossRatio : resolveHardStopRatio(runtime));
         state.setPendingAction("OPEN");
