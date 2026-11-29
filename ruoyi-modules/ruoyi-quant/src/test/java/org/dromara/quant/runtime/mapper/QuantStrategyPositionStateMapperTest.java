@@ -1,0 +1,35 @@
+package org.dromara.quant.runtime.mapper;
+
+import org.apache.ibatis.builder.xml.XMLMapperBuilder;
+import org.apache.ibatis.mapping.BoundSql;
+import org.apache.ibatis.session.Configuration;
+import org.apache.ibatis.io.Resources;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+
+import java.io.InputStream;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+@Tag("dev")
+class QuantStrategyPositionStateMapperTest {
+    @Test
+    void closedStateReplacementRequiresVersionAndCompletedCleanup() throws Exception {
+        Configuration configuration = new Configuration();
+        try (InputStream input = Resources.getResourceAsStream("mapper/quant/QuantStrategyPositionStateMapper.xml")) {
+            new XMLMapperBuilder(input, configuration, "mapper/quant/QuantStrategyPositionStateMapper.xml",
+                configuration.getSqlFragments()).parse();
+        }
+        BoundSql boundSql = configuration.getMappedStatement(
+            QuantStrategyPositionStateMapper.class.getName() + ".deleteClosedForNewCycle")
+            .getBoundSql(Map.of("id", 1L, "version", 2));
+        String sql = boundSql.getSql().replaceAll("\\s+", " ").toLowerCase(java.util.Locale.ROOT);
+
+        assertTrue(sql.contains("id = ? and version = ?"), sql);
+        assertTrue(sql.contains("status = 'closed' and position_qty = 0"), sql);
+        assertTrue(sql.contains("pending_action is null"), sql);
+        assertTrue(sql.contains("coalesce(recovery_required, 0) = 0"), sql);
+        assertTrue(sql.contains("coalesce(unsafe_recovery, 0) = 0"), sql);
+    }
+}
