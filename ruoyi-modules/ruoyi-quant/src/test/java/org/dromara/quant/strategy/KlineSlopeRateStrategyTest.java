@@ -43,6 +43,33 @@ class KlineSlopeRateStrategyTest {
     }
 
     @Test
+    void protectionStepCalculationIsProvidedByPluginContractAndNeverRegresses() {
+        StrategyContext peak = context("LONG", new BigDecimal("100"), null, new BigDecimal("100.5"),
+            false, new BigDecimal("104"), null);
+        int reached = strategy.evaluateProtectionStep(peak, Map.of("stepRatio", "0.10"));
+        assertEquals(4, reached);
+
+        StrategyContext retraced = context("LONG", new BigDecimal("100"), null, new BigDecimal("100.5"),
+            false, new BigDecimal("104"), null);
+        StrategyContext withPersistedStep = new StrategyContext(retraced.symbol(), retraced.direction(), retraced.entryPrice(),
+            retraced.currentPrice(), retraced.referencePrice(), retraced.previousKlineOpenPrice(), retraced.eventTime(),
+            retraced.currentKlineOpen(), retraced.currentKlineClosed(), retraced.quantity(), retraced.initialPositionQty(),
+            retraced.margin(), retraced.leverage(), retraced.highestPriceSinceEntry(), retraced.lowestPriceSinceEntry(),
+            retraced.firstTakeProfitTriggered(), 5, retraced.markPrice());
+        assertEquals(5, strategy.evaluateProtectionStep(withPersistedStep, Map.of("stepRatio", "0.10")));
+        assertTrue(strategy.supportsProtectionSteps());
+        assertTrue(strategy.syncProtectionsOnStepAdvance());
+    }
+
+    @Test
+    void maximumFavorableReturnRateUsesPersistedPriceExtrema() {
+        StrategyContext context = context("LONG", new BigDecimal("100"), null, new BigDecimal("100.5"),
+            false, new BigDecimal("104"), null);
+        assertEquals(0, new BigDecimal("0.4").compareTo(
+            strategy.maximumFavorableReturnRate(context, Map.of("stepRatio", "0.10"))));
+    }
+
+    @Test
     void entryMarketDataRequirementDefaultsToEnabledAndCanBeDisabled() {
         assertTrue(strategy.requiresEntryMarketData(Map.of()));
         assertTrue(strategy.requiresEntryMarketData(null));
