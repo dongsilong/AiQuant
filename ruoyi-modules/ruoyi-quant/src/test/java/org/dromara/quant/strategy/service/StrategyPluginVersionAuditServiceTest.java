@@ -135,4 +135,36 @@ class StrategyPluginVersionAuditServiceTest {
                 && message.contains("pluginVersion=1.0")));
     }
 
+
+
+    @Test
+    void doesNotBlockRetirementForLegacyPositionOwnedByAnotherPlugin() {
+        var strategyMapper = org.mockito.Mockito.mock(org.dromara.quant.strategy.mapper.QuantStrategyMapper.class);
+        var instanceMapper = org.mockito.Mockito.mock(org.dromara.quant.strategy.mapper.QuantStrategyInstanceMapper.class);
+        var positionStateService = org.mockito.Mockito.mock(org.dromara.quant.runtime.service.StrategyPositionStateService.class);
+        var registry = new org.dromara.quant.strategy.StrategyPluginRegistry(java.util.List.of());
+        var strategy = new org.dromara.quant.strategy.domain.QuantStrategy();
+        strategy.setId(21L);
+        strategy.setPluginCode("dual_hedge_slope");
+        strategy.setPluginVersion("1.0");
+        var instance = new org.dromara.quant.strategy.domain.QuantStrategyInstance();
+        instance.setId(31L);
+        instance.setStrategyId(21L);
+        var state = new org.dromara.quant.runtime.domain.QuantStrategyPositionState();
+        state.setInstanceId(31L);
+        state.setPositionCycleKey("cycle-legacy");
+        state.setStrategyParamsSnapshot("{\\"legacyParam\\":true}");
+        org.mockito.Mockito.when(strategyMapper.selectList(org.mockito.ArgumentMatchers.any()))
+            .thenReturn(java.util.List.of(strategy));
+        org.mockito.Mockito.when(instanceMapper.selectBatchIds(org.mockito.ArgumentMatchers.anyCollection()))
+            .thenReturn(java.util.List.of(instance));
+        org.mockito.Mockito.when(positionStateService.findUnclosed()).thenReturn(java.util.List.of(state));
+        org.mockito.Mockito.when(positionStateService.findClosedProtectionCleanupPending())
+            .thenReturn(java.util.List.of());
+
+        var service = new StrategyPluginVersionAuditService(
+            strategyMapper, instanceMapper, positionStateService, registry);
+
+        assertEquals(java.util.List.of(), service.findRetirementBlockers("kline_slope_rate", "2.0"));
+    }
 }
