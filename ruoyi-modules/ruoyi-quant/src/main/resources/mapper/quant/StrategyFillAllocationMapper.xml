@@ -170,6 +170,12 @@ account_rows AS (
     WHERE credential_id=#{credentialId} AND (#{symbol} IS NULL OR symbol=#{symbol})
     GROUP BY credential_id, symbol, exchange_trade_id
 ),
+intent_rows AS (
+    SELECT credential_id, symbol, exchange_order_id, COUNT(*) AS row_total
+    FROM quant_strategy_order_intent
+    WHERE credential_id=#{credentialId} AND (#{symbol} IS NULL OR symbol=#{symbol})
+    GROUP BY credential_id, symbol, exchange_order_id
+),
 fill_keys AS (
     SELECT credential_id, symbol, exchange_trade_id FROM journal_rows
     UNION SELECT credential_id, symbol, exchange_trade_id FROM allocation_rows
@@ -185,6 +191,9 @@ SELECT
   (SELECT COUNT(*) FROM account_rows) AS account_identity_count,
   (SELECT COALESCE(SUM(row_total),0) FROM account_rows) AS account_row_total,
   (SELECT COALESCE(SUM(row_total-1),0) FROM account_rows) AS account_duplicate_rows,
+  (SELECT COUNT(*) FROM intent_rows) AS order_intent_identity_count,
+  (SELECT COALESCE(SUM(row_total),0) FROM intent_rows) AS order_intent_row_count,
+  (SELECT COALESCE(SUM(row_total-1),0) FROM intent_rows) AS order_intent_duplicate_rows,
   (SELECT COUNT(*) FROM fill_keys) AS union_identity_count,
   (SELECT COUNT(*) FROM fill_keys k LEFT JOIN journal_rows j
      ON j.credential_id=k.credential_id AND j.symbol=k.symbol AND j.exchange_trade_id=k.exchange_trade_id
