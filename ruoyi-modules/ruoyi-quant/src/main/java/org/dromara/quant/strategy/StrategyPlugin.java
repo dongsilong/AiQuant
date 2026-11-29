@@ -45,6 +45,20 @@ public interface StrategyPlugin {
     }
 
     /**
+     * 使用公共运行时校验后的附加行情数据评估开仓。插件负责解释指标及其策略语义。
+     */
+    default EntryEvaluation evaluateEntry(StrategyContext context, Map<String, Object> params, EntryMarketData marketData) {
+        Optional<EntrySignal> signal = evaluateEntry(context, params);
+        if (signal.isEmpty()) {
+            return EntryEvaluation.noSignal();
+        }
+        if (requiresEntryMarketData(params) && !marketData.ready()) {
+            return EntryEvaluation.waitingMarketData(marketData.unavailableReason());
+        }
+        return EntryEvaluation.signalReady(signal.get());
+    }
+
+    /**
      * 根据当前持仓和实时价格计算退出信号。
      */
     List<ExitSignal> evaluateExit(StrategyContext context);
