@@ -2671,9 +2671,11 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         boolean entryMarketDataRequired = runtime.plugin.requiresEntryMarketData(runtime.params);
         String entryMarketDataBlockReason = entryMarketDataRequired
             ? entryMaMarketBlockReason(runtime, decisionMaSnapshot) : null;
-        EntryMarketData entryMarketData = entryMarketDataBlockReason == null
-            ? EntryMarketData.ready(Map.of("ma5", decisionMaSnapshot.ma5(), "ma7", decisionMaSnapshot.ma7()))
-            : EntryMarketData.unavailable(entryMarketDataBlockReason);
+        EntryMarketData entryMarketData = !entryMarketDataRequired
+            ? EntryMarketData.ready(Map.of())
+            : entryMarketDataBlockReason == null
+                ? EntryMarketData.ready(Map.of("ma5", decisionMaSnapshot.ma5(), "ma7", decisionMaSnapshot.ma7()))
+                : EntryMarketData.unavailable(entryMarketDataBlockReason);
         EntryEvaluation evaluation = runtime.plugin.evaluateEntry(context, runtime.params, entryMarketData);
         if (evaluation.status() == EntryEvaluation.Status.WAITING_MARKET_DATA) {
             runtime.latestMaBlockedEntryEvent = runtime.latestDecisionMarketEvent;
