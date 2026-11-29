@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import lombok.RequiredArgsConstructor;
 import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.execution.mapper.StrategyFillJournalMapper;
+import org.dromara.quant.market.TradingSymbolValidator;
 import org.dromara.quant.order.domain.QuantOrder;
 import org.dromara.quant.order.mapper.QuantOrderMapper;
 import org.springframework.dao.DuplicateKeyException;
@@ -86,7 +87,7 @@ public class StrategyFillJournalService {
         if (credentialId == null || credentialId <= 0 || symbol == null || symbol.isBlank() || tradeId == null || tradeId <= 0) {
             throw new IllegalArgumentException("Valid raw fill identity required for conflict quarantine");
         }
-        StrategyFillJournalRecord record = journal.selectByKey(credentialId, symbol.trim().toUpperCase(Locale.ROOT), tradeId);
+        StrategyFillJournalRecord record = journal.selectByKey(credentialId, TradingSymbolValidator.normalize(symbol), tradeId);
         if (record == null) {
             throw new IllegalStateException("Cannot quarantine a fill conflict without its persisted raw exchange fact");
         }
@@ -113,10 +114,7 @@ public class StrategyFillJournalService {
         if (credentialId == null || credentialId <= 0) {
             throw new IllegalArgumentException("缺少有效的量化凭证 ID");
         }
-        String normalizedSymbol = symbol == null || symbol.isBlank() ? null : symbol.trim().toUpperCase(Locale.ROOT);
-        if (normalizedSymbol != null && !normalizedSymbol.matches("[A-Z0-9]{2,32}")) {
-            throw new IllegalArgumentException("交易对格式无效");
-        }
+        String normalizedSymbol = symbol == null || symbol.isBlank() ? null : TradingSymbolValidator.normalize(symbol);
         int boundedLimit = Math.max(1, Math.min(200, limit));
         return journal.selectUnresolved(credentialId, normalizedSymbol, boundedLimit).stream().map(StrategyFillJournalService::toUnresolved).toList();
     }
@@ -130,7 +128,7 @@ public class StrategyFillJournalService {
         if (fill == null || credentialId == null || credentialId <= 0 || fill.symbol() == null || fill.symbol().isBlank() || fill.tradeId() == null || fill.tradeId() <= 0) {
             throw new IllegalStateException("缺少账户、交易对或交易所成交 ID，无法持久化原始成交");
         }
-        String symbol = fill.symbol().trim().toUpperCase(Locale.ROOT);
+        String symbol = TradingSymbolValidator.normalize(fill.symbol());
         StrategyFillJournalRecord existing = journal.selectByKey(credentialId, symbol, fill.tradeId());
         if (existing != null) {
             List<String> conflicts = conflictingFields(existing, fill, credentialId, symbol);
