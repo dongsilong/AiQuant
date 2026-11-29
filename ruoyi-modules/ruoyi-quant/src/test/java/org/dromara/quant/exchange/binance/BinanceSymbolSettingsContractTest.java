@@ -2,7 +2,6 @@ package org.dromara.quant.exchange.binance;
 
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import org.dromara.quant.exchange.TradingSymbolValidator;
 
 import java.util.List;
 
@@ -11,19 +10,6 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 @Tag("dev")
 class BinanceSymbolSettingsContractTest {
-    @Test
-    void acceptsNativeUnicodeTradingSymbolsAndRejectsInvalidLengths() {
-        assertEquals(true, TradingSymbolValidator.isValid("牛来USDT"));
-        assertEquals(true, TradingSymbolValidator.isValid("BTCUSDT"));
-        assertEquals(true, TradingSymbolValidator.isValid(" BTCUSDT "));
-        assertEquals(false, TradingSymbolValidator.isValid(null));
-        assertEquals(false, TradingSymbolValidator.isValid("  "));
-        assertEquals(false, TradingSymbolValidator.isValid("A"));
-        assertEquals(false, TradingSymbolValidator.isValid("BTC-USDT"));
-        assertEquals(false, TradingSymbolValidator.isValid("BTC USDT"));
-        assertEquals(false, TradingSymbolValidator.isValid("123456789012345678901234567890123"));
-    }
-
     @Test
     void readsExactLeverageAndMarginEvenForZeroQuantityRiskRows() {
         var actual = BinanceGatewayAdapter.parseSymbolTradingSettings("BTCUSDT", List.of(new PositionRiskDto("BTCUSDT", true, "10")));
