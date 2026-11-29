@@ -56,23 +56,53 @@ public class StrategyFillAuditService {
     }
 
     /**
-     * 对比原始交易所成交、策略成交分配和不可变订单意图。仅返回有限样本，不修改任何账本。
+     * 按稳定成交身份游标分页核对完整账本；覆盖统计始终针对全量身份，不随当前页变化。
      */
     public LedgerReconciliation reconcile(Long credentialId, String symbol, int limit) {
+        return reconcile(credentialId, symbol, limit, null, null);
+    }
+
+    public LedgerReconciliation reconcile(Long credentialId, String symbol, int limit, String cursorSymbol, Long cursorTradeId) {
         if (credentialId == null || credentialId <= 0) {
             throw new IllegalArgumentException("缺少可验证的成交对账凭证 ID");
         }
         String normalized = symbol == null || symbol.isBlank() ? null : TradingSymbolValidator.normalize(symbol);
+        String normalizedCursorSymbol = cursorSymbol == null || cursorSymbol.isBlank() ? null : TradingSymbolValidator.normalize(cursorSymbol);
+        if ((normalizedCursorSymbol == null) != (cursorTradeId == null) || (cursorTradeId != null && cursorTradeId <= 0)) {
+            throw new IllegalArgumentException("成交对账游标必须同时提供有效交易对和成交 ID");
+        }
+        if (normalized != null && normalizedCursorSymbol != null && !normalized.equals(normalizedCursorSymbol)) {
+            throw new IllegalArgumentException("指定交易对时，分页游标必须属于同一交易对");
+        }
         int boundedLimit = Math.max(1, Math.min(500, limit));
-        List<Map<String, Object>> records = mapper.reconcileLedgers(credentialId, normalized, boundedLimit);
-        Map<String, Long> statusCounts = records.stream().collect(java.util.stream.Collectors.groupingBy(
+        List<Map<String, Object>> fetched = new java.util.ArrayList<>(mapper.reconcileLedgersPage(
+            credentialId, normalized, normalizedCursorSymbol, cursorTradeId, boundedLimit + 1));
+        boolean hasMore = fetched.size() > boundedLimit;
+        if (hasMore) {
+            fetched.removeLast();
+        }
+        Map<String, Long> statusCounts = fetched.stream().collect(java.util.stream.Collectors.groupingBy(
             row -> String.valueOf(row.get("reconciliation_status")), java.util.LinkedHashMap::new, java.util.stream.Collectors.counting()));
-        return new LedgerReconciliation(credentialId.toString(), normalized, boundedLimit, records.size(), statusCounts, records,
-            "LIMITED_SAMPLE_COUNTS_ONLY", "quant_trade 基础表未定义 commission_asset，commission 和 realized_pnl 默认 0，无法区分真实零值与未采集值；trade_time 为秒精度，不与毫秒级原始成交时间做跨账本比较");
+        String nextCursorSymbol = null;
+        String nextCursorTradeId = null;
+        if (hasMore && !fetched.isEmpty()) {
+            Map<String, Object> last = fetched.getLast();
+            nextCursorSymbol = String.valueOf(last.get("symbol"));
+            nextCursorTradeId = String.valueOf(last.get("exchange_trade_id"));
+        }
+        Map<String, Object> rawCoverage = mapper.summarizeLedgerCoverage(credentialId, normalized);
+        Map<String, String> coverage = new java.util.LinkedHashMap<>();
+        if (rawCoverage != null) {
+            rawCoverage.forEach((key, value) -> coverage.put(key, value == null ? null : value.toString()));
+        }
+        return new LedgerReconciliation(credentialId.toString(), normalized, boundedLimit, fetched.size(), statusCounts, fetched,
+            "FULL_LEDGER_IDENTITY_COUNTS_WITH_CURSOR_PAGE", coverage, hasMore, nextCursorSymbol, nextCursorTradeId,
+            "quant_trade 基础表未定义 commission_asset，commission 和 realized_pnl 默认 0，无法区分真实零值与未采集值；trade_time 为秒精度，不与毫秒级原始成交时间做跨账本比较");
     }
 
     public record LedgerReconciliation(String credentialId, String symbol, int sampleLimit, int sampledCount,
                                        Map<String, Long> sampledStatusCounts, List<Map<String, Object>> records, String countScope,
+                                       Map<String, String> coverage, boolean hasMore, String nextCursorSymbol, String nextCursorTradeId,
                                        String financialComparisonScope) {
     }
 
