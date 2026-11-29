@@ -61,8 +61,8 @@ public class StrategyOrderAcceptanceJournal {
                 : request.positionSide().toUpperCase(java.util.Locale.ROOT))) {
             // BOTH is resolved from the immutable logical LONG/SHORT pre-dispatch intent.
             // A failure rolls the ledger back and keeps the dispatch guard held.
-            if (positionCycleKey == null) {
-                intents.record(credentialId, strategyId, instanceId, operation, request, result, null, idempotencyKey);
+            if (positionCycleKey == null && idempotencyKey == null) {
+                intents.record(credentialId, strategyId, instanceId, operation, request, result);
             } else {
                 intents.record(credentialId, strategyId, instanceId, operation, request, result, positionCycleKey, idempotencyKey);
             }

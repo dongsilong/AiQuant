@@ -1,7 +1,6 @@
 package org.dromara.quant.execution;
 
 import org.dromara.quant.execution.mapper.LiveOrderDispatchMapper;
-import org.dromara.quant.runtime.DualHedgePositionCycleKey;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -13,36 +12,35 @@ class StrategyPreDispatchIntentServiceTest {
 
     @Test
     void persistsTestnetLegCycleBeforeOrderDispatch() {
-        String cycleKey = DualHedgePositionCycleKey.of("round-1", "LONG");
-        when(mapper.insertPreDispatchIntentWithCycle(1L, "BTCUSDT", "round-1:LONG:OPEN", "client-1",
+        String cycleKey = "cycle-1";
+        when(mapper.insertPreDispatchIntentWithCycle(1L, "BTCUSDT", "idempotency-1", "client-1",
             2L, 3L, "OPEN", "LONG", "BUY", 0L, cycleKey)).thenReturn(1);
 
-        service.recordTestnetOpenIntent(1L, 2L, 3L, "btcusdt", "round-1:LONG:OPEN",
+        service.recordTestnetOpenIntent(1L, 2L, 3L, "btcusdt", "idempotency-1",
             "client-1", "LONG", "BUY", cycleKey);
 
-        verify(mapper).insertPreDispatchIntentWithCycle(1L, "BTCUSDT", "round-1:LONG:OPEN", "client-1",
+        verify(mapper).insertPreDispatchIntentWithCycle(1L, "BTCUSDT", "idempotency-1", "client-1",
             2L, 3L, "OPEN", "LONG", "BUY", 0L, cycleKey);
     }
 
     @Test
-    void invalidLegCycleOrDirectionIsRejectedBeforeDatabaseWrite() {
-        String shortCycle = DualHedgePositionCycleKey.of("round-1", "SHORT");
-
+    void invalidCycleOrDirectionIsRejectedBeforeDatabaseWrite() {
         assertThrows(IllegalArgumentException.class, () -> service.recordTestnetOpenIntent(
-            1L, 2L, 3L, "BTCUSDT", "round-1:LONG:OPEN", "client-1", "LONG", "BUY", shortCycle));
+            1L, 2L, 3L, "BTCUSDT", "idempotency-1", "client-1", "LONG", "BUY", " "));
         assertThrows(IllegalArgumentException.class, () -> service.recordTestnetOpenIntent(
-            1L, 2L, 3L, "BTCUSDT", "round-1:LONG:OPEN", "client-1", "LONG", "SELL",
-            DualHedgePositionCycleKey.of("round-1", "LONG")));
+            1L, 2L, 3L, "BTCUSDT", "idempotency-1", "client-1", "LONG", "SELL", "cycle-1"));
+        assertThrows(IllegalArgumentException.class, () -> service.recordTestnetOpenIntent(
+            1L, 2L, 3L, "BTCUSDT", " ", "client-1", "LONG", "BUY", "cycle-1"));
         verifyNoInteractions(mapper);
     }
 
     @Test
     void failedPreDispatchWritePreventsCallerFromProceeding() {
-        String cycleKey = DualHedgePositionCycleKey.of("round-1", "LONG");
+        String cycleKey = "cycle-1";
         when(mapper.insertPreDispatchIntentWithCycle(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()))
             .thenReturn(0);
 
         assertThrows(IllegalStateException.class, () -> service.recordTestnetOpenIntent(
-            1L, 2L, 3L, "BTCUSDT", "round-1:LONG:OPEN", "client-1", "LONG", "BUY", cycleKey));
+            1L, 2L, 3L, "BTCUSDT", "idempotency-1", "client-1", "LONG", "BUY", cycleKey));
     }
 }
