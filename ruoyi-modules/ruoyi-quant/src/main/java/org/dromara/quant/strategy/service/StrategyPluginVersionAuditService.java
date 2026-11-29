@@ -106,9 +106,11 @@ public class StrategyPluginVersionAuditService {
                 return pluginCode.equals(strategyPluginCode)
                     ? SnapshotReference.LEGACY_UNKNOWN : SnapshotReference.NO_REFERENCE;
             }
-            if (snapshotCode == null || snapshotVersion == null) {
-                return pluginCode.equals(String.valueOf(snapshotCode)) || snapshotCode == null
-                    && pluginCode.equals(strategyPluginCode)
+            if (snapshotCode == null) {
+                return SnapshotReference.UNKNOWN_VERSION;
+            }
+            if (snapshotVersion == null) {
+                return pluginCode.equals(String.valueOf(snapshotCode))
                     ? SnapshotReference.UNKNOWN_VERSION : SnapshotReference.NO_REFERENCE;
             }
             if (!pluginCode.equals(String.valueOf(snapshotCode))) {
@@ -117,8 +119,7 @@ public class StrategyPluginVersionAuditService {
             return pluginVersion.equals(String.valueOf(snapshotVersion))
                 ? SnapshotReference.EXACT_REFERENCE : SnapshotReference.NO_REFERENCE;
         } catch (Exception ex) {
-            return pluginCode.equals(strategyPluginCode)
-                ? SnapshotReference.LEGACY_UNKNOWN : SnapshotReference.NO_REFERENCE;
+            return SnapshotReference.LEGACY_UNKNOWN;
         }
     }
 
