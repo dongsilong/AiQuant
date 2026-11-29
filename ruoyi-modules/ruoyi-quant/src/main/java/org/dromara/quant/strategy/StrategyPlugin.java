@@ -1,5 +1,6 @@
 package org.dromara.quant.strategy;
 
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -82,6 +83,13 @@ public interface StrategyPlugin {
      */
     default List<ExitSignal> evaluateExit(StrategyContext context, Map<String, Object> params) {
         return evaluateExit(context);
+    }
+
+    /**
+     * 返回首次止盈占初始仓位的数量比例；不支持首次止盈的策略返回 null。
+     */
+    default BigDecimal initialTakeProfitQuantityRate(Map<String, Object> params) {
+        return null;
     }
 
     /**
