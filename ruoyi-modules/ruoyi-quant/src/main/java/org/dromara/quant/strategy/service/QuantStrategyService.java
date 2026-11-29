@@ -109,6 +109,10 @@ public class QuantStrategyService {
      */
     @Transactional(rollbackFor = Exception.class)
     public QuantStrategy insert(QuantStrategy entity) {
+        if (entity != null && entity.getPluginCode() != null && !entity.getPluginCode().isBlank()) {
+            // 新策略只能绑定当前最新版本；历史版本仅供已有策略和持仓恢复使用。
+            entity.setPluginVersion(pluginRegistry.require(entity.getPluginCode()).descriptor().version());
+        }
         validate(entity);
         mapper.insert(entity);
         if (!LoginHelper.isSuperAdmin(LoginHelper.getUserId())) {
@@ -141,6 +145,12 @@ public class QuantStrategyService {
             entity.setPluginVersion(old.getPluginVersion());
         }
         boolean pluginVersionChanged = changed(old.getPluginVersion(), entity.getPluginVersion());
+        if (pluginVersionChanged) {
+            String latestVersion = pluginRegistry.require(old.getPluginCode()).descriptor().version();
+            if (!java.util.Objects.equals(latestVersion, entity.getPluginVersion())) {
+                throw new ServiceException("策略插件只能升级到当前最新版本: " + latestVersion);
+            }
+        }
         if ("1".equals(old.getStatus()) && (pluginVersionChanged || changed(old.getDefaultInterval(), entity.getDefaultInterval()) || changed(old.getDefaultOpenRatio(), entity.getDefaultOpenRatio()) || changed(old.getDefaultStopLossRatio(), entity.getDefaultStopLossRatio()) || changed(old.getDefaultLeverage(), entity.getDefaultLeverage()) || changed(old.getDefaultMarginMode(), entity.getDefaultMarginMode()) || changed(old.getParamsJson(), entity.getParamsJson()))) {
             throw new ServiceException("运行中的策略必须先停止，才能修改运行参数或插件版本");
         }
