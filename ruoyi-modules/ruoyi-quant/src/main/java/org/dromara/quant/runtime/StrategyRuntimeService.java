@@ -1408,7 +1408,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                 closeRuntime(previous);
             }
             pluginRegistry.runtimeExtensions().stream()
-                .filter(candidate -> candidate != extension)
+                .filter(candidate -> !candidate.descriptor().code().equals(plugin.descriptor().code()))
                 .forEach(candidate -> candidate.stopInstance(instance.getId()));
             return extension.ensureRuntime(instance, strategy);
         }
