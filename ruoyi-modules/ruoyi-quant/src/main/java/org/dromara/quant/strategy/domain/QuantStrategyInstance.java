@@ -42,4 +42,16 @@ public class QuantStrategyInstance {
      * 最近一次运行错误信息。
      */
     private String lastError;
+    /**
+     * 策略成交投影已连续处理到的最后成交时间（UTC）。
+     */
+    private LocalDateTime fillProjectionTradeTime;
+    /**
+     * 同一成交时间边界下已处理的最后交易所成交 ID。
+     */
+    private Long fillProjectionTradeId;
+    /**
+     * 策略成交投影状态：PENDING/READY/BLOCKED/REBUILDING。
+     */
+    private String fillProjectionStatus;
 }
