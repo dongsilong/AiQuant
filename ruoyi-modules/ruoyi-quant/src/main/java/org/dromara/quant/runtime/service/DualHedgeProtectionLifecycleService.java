@@ -65,7 +65,7 @@ public class DualHedgeProtectionLifecycleService {
                 recoveryService.inspect(round, executionService.toCredential(credential));
             } catch (RuntimeException ex) {
                 log.warn("双开轮次成交事实恢复暂未完成 hedgeRoundKey={} symbol={} errorType={}",
-                    round.getHedgeRoundKey(), round.getSymbol(), ex.getClass().getSimpleName());
+                    round.getStrategyCycleKey(), round.getSymbol(), ex.getClass().getSimpleName());
             }
         }
 
@@ -181,7 +181,7 @@ public class DualHedgeProtectionLifecycleService {
             && Set.of("LONG", "SHORT").contains(state.getLegKey())
             && "OPEN".equalsIgnoreCase(state.getStatus())
             && state.getPositionId() != null && state.getPositionCycleKey() != null
-            && state.getHedgeRoundKey() != null
+            && state.getStrategyCycleKey() != null
             && state.getPositionQty() != null && state.getPositionQty().signum() > 0;
     }
 
