@@ -1408,7 +1408,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                 closeRuntime(previous);
             }
             forEachRuntimeExtension(candidate -> {
-                if (!candidate.descriptor().code().equals(plugin.descriptor().code())) {
+                if (candidate != extension) {
                     candidate.stopInstance(instance.getId());
                 }
             });
