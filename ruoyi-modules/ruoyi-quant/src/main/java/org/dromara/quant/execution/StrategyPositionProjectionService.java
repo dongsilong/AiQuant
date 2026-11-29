@@ -4,11 +4,13 @@ import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.order.domain.QuantOrder;
 import org.dromara.quant.market.TradingSymbolValidator;
+import org.dromara.quant.runtime.mapper.QuantStrategyPositionStateMapper;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
+import java.math.MathContext;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.Locale;
@@ -26,10 +28,13 @@ import java.util.Objects;
 @Service
 public class StrategyPositionProjectionService {
     private final StrategyPositionProjectionMapper mapper;
+    private final QuantStrategyPositionStateMapper stateMapper;
     private final TransactionTemplate tx;
 
-    public StrategyPositionProjectionService(StrategyPositionProjectionMapper mapper, PlatformTransactionManager manager) {
+    public StrategyPositionProjectionService(StrategyPositionProjectionMapper mapper, QuantStrategyPositionStateMapper stateMapper,
+                                              PlatformTransactionManager manager) {
         this.mapper = Objects.requireNonNull(mapper);
+        this.stateMapper = Objects.requireNonNull(stateMapper);
         this.tx = new TransactionTemplate(Objects.requireNonNull(manager));
         this.tx.setTimeout(8);
     }
@@ -115,12 +120,12 @@ public class StrategyPositionProjectionService {
             if (previousTime != null && (when.isBefore(previousTime) || when.equals(previousTime) && previousId != null && trade.tradeId() <= previousId)) {
                 throw new IllegalStateException("Unordered historical fill; reconstruct from verified history first");
             }
-            Object originalAsset = row.get("commission_asset");
-            if (originalAsset != null && !feeAsset.equals(originalAsset)) {
-                throw new IllegalStateException("Mixed commission assets require separate financial ledgers");
-            }
             var current = new StrategyPositionAccounting.State(decimal(row, "open_quantity"), decimal(row, "cost_basis"), decimal(row, "realized_pnl"), decimal(row, "commissions"
             ), asLong(row, "cycle_number"));
+            Object originalAsset = row.get("commission_asset");
+            if (current.openQuantity().signum() > 0 && originalAsset != null && !feeAsset.equals(originalAsset)) {
+                throw new IllegalStateException("Mixed commission assets within one position cycle require separate financial ledgers");
+            }
             Long cycleId = row.get("cycle_id") == null ? null : asLong(row, "cycle_id");
             if (current.openQuantity().signum() > 0) {
                 if (cycleId == null || !positionCycleKey.equals(mapper.cyclePositionKey(cycleId))) {
@@ -152,6 +157,11 @@ public class StrategyPositionProjectionService {
             if (mapper.update(credentialId, symbol, instanceId, positionSide.name(), strategyId, next.openQuantity(), next.costBasis(), next.realizedPnl(), next.commissions(),
                 feeAsset, next.cycle(), cycleId, when, trade.tradeId()) != 1) {
                 throw new IllegalStateException("Inventory CAS failed");
+            }
+            BigDecimal entryPrice = next.openQuantity().signum() == 0 ? null
+                : next.costBasis().divide(next.openQuantity(), MathContext.DECIMAL128);
+            if (stateMapper.updateFillProjection(instanceId, positionCycleKey, next.openQuantity(), entryPrice, next.realizedPnl()) != 1) {
+                throw new IllegalStateException("Runtime position state does not match the immutable position-cycle identity");
             }
         });
     }
