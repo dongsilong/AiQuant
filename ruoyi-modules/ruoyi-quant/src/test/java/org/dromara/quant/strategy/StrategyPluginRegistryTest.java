@@ -9,6 +9,8 @@ import java.util.Optional;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 
 class StrategyPluginRegistryTest {
     @Test
@@ -21,6 +23,16 @@ class StrategyPluginRegistryTest {
         assertSame(currentVersion, registry.require("sample", "2.0"));
         assertSame(currentVersion, registry.require("sample"));
         assertEquals("2.0", registry.descriptors().getFirst().version());
+    }
+
+    @Test
+    void checksExactPluginVersionRegistrationWithoutFallback() {
+        StrategyPluginRegistry registry = new StrategyPluginRegistry(List.of(
+            new TestPlugin("sample", "2.0")));
+        assertTrue(registry.isRegistered("sample", "2.0"));
+        assertFalse(registry.isRegistered("sample", "1.0"));
+        assertFalse(registry.isRegistered("unknown", "2.0"));
+        assertFalse(registry.isRegistered("sample", null));
     }
 
     @Test
