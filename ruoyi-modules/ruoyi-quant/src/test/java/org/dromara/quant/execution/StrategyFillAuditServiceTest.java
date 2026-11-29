@@ -303,6 +303,9 @@ class StrategyFillAuditServiceTest {
         assertEquals(1L, second.sampledStatusCounts().get("CONSISTENT"));
         assertThrows(IllegalArgumentException.class, () -> audit.reconcile(1L, "BTCUSDT", 2, "ETHUSDT", 102L));
         assertThrows(IllegalArgumentException.class, () -> audit.reconcile(1L, "BTCUSDT", 2, "BTCUSDT", null));
+        var empty = audit.reconcile(2L, "BTCUSDT", 2);
+        assertEquals(0, empty.sampledCount());
+        assertEquals("0", empty.coverage().get("union_identity_count"));
     }
 
     @Test
