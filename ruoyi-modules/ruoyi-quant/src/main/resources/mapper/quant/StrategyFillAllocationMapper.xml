@@ -111,6 +111,11 @@ SELECT k.credential_id, k.symbol, k.exchange_trade_id,
          WHEN COALESCE(a.row_total,0)>1 THEN 'DUPLICATE_ALLOCATION_IDENTITY'
          WHEN COALESCE(t.row_total,0)>1 THEN 'DUPLICATE_ACCOUNT_TRADE_IDENTITY'
          WHEN COALESCE(i.row_total,0)>1 THEN 'DUPLICATE_ORDER_INTENT_IDENTITY'
+         WHEN j.exchange_trade_id IS NULL AND a.exchange_trade_id IS NULL
+              AND t.exchange_trade_id IS NOT NULL AND t.strategy_id IS NULL AND t.strategy_instance_id IS NULL THEN 'UNATTRIBUTED_NON_STRATEGY'
+         WHEN j.exchange_trade_id IS NULL AND a.exchange_trade_id IS NULL
+              AND t.exchange_trade_id IS NOT NULL
+              AND ((t.strategy_id IS NULL) <> (t.strategy_instance_id IS NULL)) THEN 'ACCOUNT_PARTIAL_STRATEGY_ATTRIBUTION'
          WHEN j.exchange_trade_id IS NULL AND a.exchange_trade_id IS NULL THEN 'ACCOUNT_TRADE_WITHOUT_JOURNAL'
          WHEN j.exchange_trade_id IS NULL THEN 'ALLOCATION_WITHOUT_JOURNAL'
          WHEN a.exchange_trade_id IS NULL THEN 'JOURNAL_WITHOUT_ALLOCATION'
@@ -207,6 +212,18 @@ SELECT
      WHERE a.exchange_trade_id IS NULL) AS missing_allocation_identity_count,
   (SELECT COUNT(*) FROM fill_keys k LEFT JOIN account_rows t
      ON t.credential_id=k.credential_id AND t.symbol=k.symbol AND t.exchange_trade_id=k.exchange_trade_id
-     WHERE t.exchange_trade_id IS NULL) AS missing_account_identity_count
+     WHERE t.exchange_trade_id IS NULL) AS missing_account_identity_count,
+  (SELECT COUNT(*) FROM fill_keys k
+     LEFT JOIN journal_rows j ON j.credential_id=k.credential_id AND j.symbol=k.symbol AND j.exchange_trade_id=k.exchange_trade_id
+     LEFT JOIN allocation_rows a ON a.credential_id=k.credential_id AND a.symbol=k.symbol AND a.exchange_trade_id=k.exchange_trade_id
+     LEFT JOIN account_rows t ON t.credential_id=k.credential_id AND t.symbol=k.symbol AND t.exchange_trade_id=k.exchange_trade_id
+     WHERE j.exchange_trade_id IS NULL AND a.exchange_trade_id IS NULL
+       AND t.exchange_trade_id IS NOT NULL AND t.strategy_id IS NULL AND t.strategy_instance_id IS NULL) AS unattributed_non_strategy_identity_count,
+  (SELECT COUNT(*) FROM fill_keys k
+     LEFT JOIN journal_rows j ON j.credential_id=k.credential_id AND j.symbol=k.symbol AND j.exchange_trade_id=k.exchange_trade_id
+     LEFT JOIN allocation_rows a ON a.credential_id=k.credential_id AND a.symbol=k.symbol AND a.exchange_trade_id=k.exchange_trade_id
+     LEFT JOIN account_rows t ON t.credential_id=k.credential_id AND t.symbol=k.symbol AND t.exchange_trade_id=k.exchange_trade_id
+     WHERE j.exchange_trade_id IS NULL AND
+       (a.exchange_trade_id IS NOT NULL OR t.strategy_id IS NOT NULL OR t.strategy_instance_id IS NOT NULL)) AS potential_strategy_missing_journal_identity_count
 ]]></select>
 </mapper>
