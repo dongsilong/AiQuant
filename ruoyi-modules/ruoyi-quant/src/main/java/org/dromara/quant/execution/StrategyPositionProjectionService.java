@@ -22,8 +22,9 @@ import java.util.Objects;
  * OPEN/CLOSE role from immutable execution intent; Binance BUY/SELL alone does
  * NOT establish it. No automatic reconciliation wiring is enabled here.
  * <p>
- * An InnoDB row lock spans read / cycle / fill / inventory updates, but never
- * external HTTP. Gaps or out-of-order facts require explicit reconciliation.
+ * An InnoDB row lock spans read / cycle / fill / inventory / runtime-state updates,
+ * but never external HTTP. Runtime updates are scoped by immutable cycle key and
+ * touch accounting fields only. Gaps or out-of-order facts require explicit reconciliation.
  */
 @Service
 public class StrategyPositionProjectionService {
