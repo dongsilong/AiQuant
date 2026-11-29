@@ -65,7 +65,8 @@ public final class StrategyPositionAccounting {
     public enum Role {OPEN, CLOSE}
 
     /**
-     * 单个策略持仓方向的数量、成本和已实现损益状态。
+     * 单个策略持仓方向的数量、成本和当前周期财务状态。
+     * realizedPnl 与 commissions 在新周期首次开仓时归零。
      */
     public record State(BigDecimal openQuantity, BigDecimal costBasis, BigDecimal realizedPnl, BigDecimal commissions, long cycle) {
         public State {
