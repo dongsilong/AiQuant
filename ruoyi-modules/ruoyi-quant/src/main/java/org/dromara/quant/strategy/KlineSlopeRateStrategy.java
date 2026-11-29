@@ -570,10 +570,12 @@ public final class KlineSlopeRateStrategy implements StrategyPlugin {
                 context.direction(), locked, leverage, params), "Binance 阶梯追踪止盈，第" + stepIndex + "阶，最高回报率=" + percent(maxReturn) + "，锁定回报率=" + percent(locked), stepIndex));
         }
         result.sort(java.util.Comparator.comparingInt(signal -> switch (signal.type()) {
-            case PROTECTION_LOCAL_STOP -> 0;
-            case PROTECTION_STEP_TP -> 1;
-            case PROTECTION_FIRST_TP -> 2;
-            default -> 3;
+            case "HARD_STOP" -> 0;
+            case PROTECTION_LOCAL_STOP -> 1;
+            case PROTECTION_STEP_TP -> 2;
+            case PROTECTION_FIRST_TP -> 3;
+            case "SYMBOL_STOP" -> 4;
+            default -> 5;
         }));
         return result;
     }
