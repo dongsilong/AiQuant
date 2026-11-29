@@ -26,7 +26,7 @@ ORDER BY exchange_order_id
 FROM quant_strategy_pre_dispatch_intent
 WHERE credential_id=#{credentialId} AND idempotency_key=#{key}]]></select>
     <select id="pendingByClient" resultType="map" timeout="3"><![CDATA[
-SELECT credential_id,symbol,client_order_id,strategy_id,strategy_instance_id,
+SELECT credential_id,symbol,idempotency_key,client_order_id,strategy_id,strategy_instance_id,
        operation_type,position_side,exchange_side,position_cycle_key
 FROM quant_strategy_pre_dispatch_intent
 WHERE credential_id=#{credentialId} AND symbol=#{symbol}
