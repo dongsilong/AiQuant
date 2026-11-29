@@ -201,6 +201,7 @@ class StrategyFillAuditServiceTest {
         assertEquals(1L, result.sampledStatusCounts().get("ACCOUNT_TRADE_WITHOUT_JOURNAL"));
         assertEquals(1L, result.sampledStatusCounts().get("ACCOUNT_QUANTITY_MISMATCH"));
         assertEquals("LIMITED_SAMPLE_COUNTS_ONLY", result.countScope());
+        assertTrue(result.financialComparisonScope().contains("默认 0"));
     }
 
     @Test
