@@ -35,7 +35,7 @@ GROUP BY COALESCE(NULLIF(UPPER(TRIM(allocated_fee_asset)),''),'UNKNOWN')
 ORDER BY fee_asset]]></select>
     <select id="reconcileLedgersPage" resultType="map" timeout="8"><![CDATA[
 WITH journal_rows AS (
-    SELECT credential_id, symbol, exchange_trade_id, COUNT(*) AS row_count,
+    SELECT credential_id, symbol, exchange_trade_id, COUNT(*) AS row_total,
            MIN(exchange_order_id) AS exchange_order_id, MIN(attribution_status) AS attribution_status,
            MIN(side) AS side, MIN(position_side) AS position_side,
            MIN(quantity) AS quantity, MIN(price) AS price, MIN(commission) AS commission,
@@ -46,7 +46,7 @@ WITH journal_rows AS (
     GROUP BY credential_id, symbol, exchange_trade_id
 ),
 allocation_rows AS (
-    SELECT credential_id, symbol, exchange_trade_id, COUNT(*) AS row_count,
+    SELECT credential_id, symbol, exchange_trade_id, COUNT(*) AS row_total,
            MIN(exchange_order_id) AS exchange_order_id, MIN(strategy_id) AS strategy_id,
            MIN(strategy_instance_id) AS strategy_instance_id, MIN(side) AS side,
            MIN(allocated_qty) AS allocated_qty, MIN(allocated_price) AS allocated_price,
@@ -57,7 +57,7 @@ allocation_rows AS (
     GROUP BY credential_id, symbol, exchange_trade_id
 ),
 account_rows AS (
-    SELECT credential_id, symbol, exchange_trade_id, COUNT(*) AS row_count,
+    SELECT credential_id, symbol, exchange_trade_id, COUNT(*) AS row_total,
            MIN(exchange_order_id) AS exchange_order_id, MIN(strategy_id) AS strategy_id,
            MIN(strategy_instance_id) AS strategy_instance_id, MIN(side) AS side,
            MIN(position_side) AS position_side, MIN(quantity) AS quantity,
@@ -67,7 +67,7 @@ account_rows AS (
     GROUP BY credential_id, symbol, exchange_trade_id
 ),
 intent_rows AS (
-    SELECT credential_id, symbol, exchange_order_id, COUNT(*) AS row_count,
+    SELECT credential_id, symbol, exchange_order_id, COUNT(*) AS row_total,
            MIN(strategy_id) AS strategy_id, MIN(strategy_instance_id) AS strategy_instance_id,
            MIN(position_side) AS position_side, MIN(fill_role) AS fill_role,
            MIN(exchange_side) AS exchange_side
@@ -81,10 +81,10 @@ fill_keys AS (
     UNION SELECT credential_id, symbol, exchange_trade_id FROM account_rows
 )
 SELECT k.credential_id, k.symbol, k.exchange_trade_id,
-       COALESCE(j.row_count,0) AS journal_row_count,
-       COALESCE(a.row_count,0) AS allocation_row_count,
-       COALESCE(t.row_count,0) AS account_row_count,
-       COALESCE(i.row_count,0) AS intent_row_count,
+       COALESCE(j.row_total,0) AS journal_row_total,
+       COALESCE(a.row_total,0) AS allocation_row_total,
+       COALESCE(t.row_total,0) AS account_row_total,
+       COALESCE(i.row_total,0) AS intent_row_total,
        t.exchange_order_id AS account_order_id,
        t.strategy_id AS account_strategy_id, t.strategy_instance_id AS account_instance_id,
        t.side AS account_side, t.position_side AS account_position_side,
@@ -101,10 +101,10 @@ SELECT k.credential_id, k.symbol, k.exchange_trade_id,
        i.strategy_instance_id AS intent_instance_id, a.strategy_instance_id AS allocated_instance_id,
        i.position_side AS intent_position_side, i.fill_role AS intent_fill_role,
        CASE
-         WHEN COALESCE(j.row_count,0)>1 THEN 'DUPLICATE_JOURNAL_IDENTITY'
-         WHEN COALESCE(a.row_count,0)>1 THEN 'DUPLICATE_ALLOCATION_IDENTITY'
-         WHEN COALESCE(t.row_count,0)>1 THEN 'DUPLICATE_ACCOUNT_TRADE_IDENTITY'
-         WHEN COALESCE(i.row_count,0)>1 THEN 'DUPLICATE_ORDER_INTENT_IDENTITY'
+         WHEN COALESCE(j.row_total,0)>1 THEN 'DUPLICATE_JOURNAL_IDENTITY'
+         WHEN COALESCE(a.row_total,0)>1 THEN 'DUPLICATE_ALLOCATION_IDENTITY'
+         WHEN COALESCE(t.row_total,0)>1 THEN 'DUPLICATE_ACCOUNT_TRADE_IDENTITY'
+         WHEN COALESCE(i.row_total,0)>1 THEN 'DUPLICATE_ORDER_INTENT_IDENTITY'
          WHEN j.exchange_trade_id IS NULL AND a.exchange_trade_id IS NULL THEN 'ACCOUNT_TRADE_WITHOUT_JOURNAL'
          WHEN j.exchange_trade_id IS NULL THEN 'ALLOCATION_WITHOUT_JOURNAL'
          WHEN a.exchange_trade_id IS NULL THEN 'JOURNAL_WITHOUT_ALLOCATION'
@@ -153,19 +153,19 @@ LIMIT #{limitPlusOne}
 ]]></select>
     <select id="summarizeLedgerCoverage" resultType="map" timeout="8"><![CDATA[
 WITH journal_rows AS (
-    SELECT credential_id, symbol, exchange_trade_id, COUNT(*) AS row_count
+    SELECT credential_id, symbol, exchange_trade_id, COUNT(*) AS row_total
     FROM quant_strategy_fill_journal
     WHERE credential_id=#{credentialId} AND (#{symbol} IS NULL OR symbol=#{symbol})
     GROUP BY credential_id, symbol, exchange_trade_id
 ),
 allocation_rows AS (
-    SELECT credential_id, symbol, exchange_trade_id, COUNT(*) AS row_count
+    SELECT credential_id, symbol, exchange_trade_id, COUNT(*) AS row_total
     FROM quant_strategy_fill_allocation
     WHERE credential_id=#{credentialId} AND (#{symbol} IS NULL OR symbol=#{symbol})
     GROUP BY credential_id, symbol, exchange_trade_id
 ),
 account_rows AS (
-    SELECT credential_id, symbol, exchange_trade_id, COUNT(*) AS row_count
+    SELECT credential_id, symbol, exchange_trade_id, COUNT(*) AS row_total
     FROM quant_trade
     WHERE credential_id=#{credentialId} AND (#{symbol} IS NULL OR symbol=#{symbol})
     GROUP BY credential_id, symbol, exchange_trade_id
@@ -177,14 +177,14 @@ fill_keys AS (
 )
 SELECT
   (SELECT COUNT(*) FROM journal_rows) AS journal_identity_count,
-  (SELECT COALESCE(SUM(row_count),0) FROM journal_rows) AS journal_row_count,
-  (SELECT COALESCE(SUM(row_count-1),0) FROM journal_rows) AS journal_duplicate_rows,
+  (SELECT COALESCE(SUM(row_total),0) FROM journal_rows) AS journal_row_total,
+  (SELECT COALESCE(SUM(row_total-1),0) FROM journal_rows) AS journal_duplicate_rows,
   (SELECT COUNT(*) FROM allocation_rows) AS allocation_identity_count,
-  (SELECT COALESCE(SUM(row_count),0) FROM allocation_rows) AS allocation_row_count,
-  (SELECT COALESCE(SUM(row_count-1),0) FROM allocation_rows) AS allocation_duplicate_rows,
+  (SELECT COALESCE(SUM(row_total),0) FROM allocation_rows) AS allocation_row_total,
+  (SELECT COALESCE(SUM(row_total-1),0) FROM allocation_rows) AS allocation_duplicate_rows,
   (SELECT COUNT(*) FROM account_rows) AS account_identity_count,
-  (SELECT COALESCE(SUM(row_count),0) FROM account_rows) AS account_row_count,
-  (SELECT COALESCE(SUM(row_count-1),0) FROM account_rows) AS account_duplicate_rows,
+  (SELECT COALESCE(SUM(row_total),0) FROM account_rows) AS account_row_total,
+  (SELECT COALESCE(SUM(row_total-1),0) FROM account_rows) AS account_duplicate_rows,
   (SELECT COUNT(*) FROM fill_keys) AS union_identity_count,
   SUM(CASE WHEN j.exchange_trade_id IS NULL THEN 1 ELSE 0 END) AS missing_journal_identity_count,
   SUM(CASE WHEN a.exchange_trade_id IS NULL THEN 1 ELSE 0 END) AS missing_allocation_identity_count,
