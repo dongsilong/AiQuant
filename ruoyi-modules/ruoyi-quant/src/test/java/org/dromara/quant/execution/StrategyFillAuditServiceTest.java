@@ -80,6 +80,67 @@ class StrategyFillAuditServiceTest {
     }
 
     @Test
+    void reconcileReportsMissingRowsAndCrossLedgerFieldConflictsWithoutMutation() throws Exception {
+        var source = new DriverManagerDataSource("jdbc:h2:mem:fill_reconcile_" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE", "sa", "");
+        var jdbc = new JdbcTemplate(source);
+        jdbc.execute("""
+            CREATE TABLE quant_strategy_fill_journal (
+              credential_id BIGINT, symbol VARCHAR(32), exchange_trade_id BIGINT, exchange_order_id BIGINT,
+              attribution_status VARCHAR(24), side VARCHAR(10), position_side VARCHAR(20),
+              quantity DECIMAL(32,16), price DECIMAL(32,16), commission DECIMAL(32,16),
+              commission_asset VARCHAR(20), realized_pnl DECIMAL(32,16), trade_time TIMESTAMP)
+            """);
+        jdbc.execute("""
+            CREATE TABLE quant_strategy_fill_allocation (
+              credential_id BIGINT, symbol VARCHAR(32), exchange_trade_id BIGINT, exchange_order_id BIGINT,
+              strategy_id BIGINT, strategy_instance_id BIGINT, side VARCHAR(10),
+              allocated_qty DECIMAL(32,16), allocated_price DECIMAL(32,16), allocated_fee DECIMAL(32,16),
+              allocated_fee_asset VARCHAR(20), realized_pnl DECIMAL(32,16), trade_time TIMESTAMP)
+            """);
+        jdbc.execute("""
+            CREATE TABLE quant_strategy_order_intent (
+              credential_id BIGINT, symbol VARCHAR(32), exchange_order_id BIGINT, strategy_id BIGINT,
+              strategy_instance_id BIGINT, position_side VARCHAR(20), fill_role VARCHAR(10), exchange_side VARCHAR(10))
+            """);
+        jdbc.update("""
+            INSERT INTO quant_strategy_fill_journal VALUES
+              (1,'BTCUSDT',101,201,'ATTRIBUTED','BUY','LONG',1,10,0.1,'USDT',0,TIMESTAMP '2026-11-30 00:00:01'),
+              (1,'BTCUSDT',102,202,'WAITING_ORDER','SELL','LONG',1,11,NULL,NULL,NULL,TIMESTAMP '2026-11-30 00:00:02'),
+              (1,'BTCUSDT',104,204,'ATTRIBUTED','SELL','LONG',1,12,0.2,'USDT',1,TIMESTAMP '2026-11-30 00:00:04')
+            """);
+        jdbc.update("""
+            INSERT INTO quant_strategy_fill_allocation VALUES
+              (1,'BTCUSDT',101,201,7,8,'BUY',1,10,0.1,'USDT',0,TIMESTAMP '2026-11-30 00:00:01'),
+              (1,'BTCUSDT',103,203,7,8,'BUY',1,10,0.1,'USDT',0,TIMESTAMP '2026-11-30 00:00:03'),
+              (1,'BTCUSDT',104,204,7,8,'SELL',1,12,0.3,'USDT',1,TIMESTAMP '2026-11-30 00:00:04')
+            """);
+        jdbc.update("""
+            INSERT INTO quant_strategy_order_intent VALUES
+              (1,'BTCUSDT',201,7,8,'LONG','OPEN','BUY'),
+              (1,'BTCUSDT',204,7,8,'LONG','CLOSE','SELL')
+            """);
+        var conf = new Configuration();
+        conf.addMapper(StrategyFillAllocationMapper.class);
+        var factory = new SqlSessionFactoryBean();
+        factory.setDataSource(source);
+        factory.setConfiguration(conf);
+        factory.setMapperLocations(new PathMatchingResourcePatternResolver().getResources("classpath*:mapper/quant/StrategyFillAllocationMapper.xml"));
+        var mapper = new SqlSessionTemplate(Objects.requireNonNull(factory.getObject())).getMapper(StrategyFillAllocationMapper.class);
+        var audit = new StrategyFillAuditService(mapper);
+
+        var result = audit.reconcile(1L, "btcusdt", 20);
+
+        assertEquals(4, result.sampledCount());
+        assertEquals(1L, result.sampledStatusCounts().get("CONSISTENT"));
+        assertEquals(1L, result.sampledStatusCounts().get("JOURNAL_WITHOUT_ALLOCATION"));
+        assertEquals(1L, result.sampledStatusCounts().get("ALLOCATION_WITHOUT_JOURNAL"));
+        assertEquals(1L, result.sampledStatusCounts().get("FEE_MISMATCH"));
+        assertEquals("LIMITED_SAMPLE_COUNTS_ONLY", result.countScope());
+        assertEquals(3, jdbc.queryForObject("SELECT COUNT(*) FROM quant_strategy_fill_journal", Integer.class));
+        assertEquals(3, jdbc.queryForObject("SELECT COUNT(*) FROM quant_strategy_fill_allocation", Integer.class));
+    }
+
+    @Test
     void endpointRequiresAllocationViewPermission() throws Exception {
         var method = StrategyFillAuditController.class.getMethod("summary", String.class, String.class, String.class, String.class);
         assertArrayEquals(new String[]{"/summary"}, method.getAnnotation(GetMapping.class).value());
