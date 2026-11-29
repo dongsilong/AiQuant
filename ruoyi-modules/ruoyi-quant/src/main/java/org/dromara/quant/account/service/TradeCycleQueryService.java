@@ -56,7 +56,7 @@ public class TradeCycleQueryService {
 
         String normalizedSymbol = symbol == null || symbol.isBlank()
             ? null : symbol.trim().toUpperCase(Locale.ROOT);
-        if (normalizedSymbol != null && !normalizedSymbol.matches("[A-Z0-9]{2,32}")) {
+        if (normalizedSymbol != null && !isValidSymbol(normalizedSymbol)) {
             throw new ServiceException("交易对格式无效");
         }
         String normalizedSortField = sortField == null || sortField.isBlank() ? "openedAt" : sortField;
@@ -83,6 +83,14 @@ public class TradeCycleQueryService {
         List<Map<String, Object>> rows = total == 0 ? List.of()
             : cycleMapper.selectCycles(credentialIds, normalizedSymbol, start, end, normalizedSortField, normalizedSortOrder, offset, pageSize);
         return new TradeCyclePageVo(rows == null ? List.of() : rows, total, incompleteCount, inferredCount);
+    }
+
+    static boolean isValidSymbol(String symbol) {
+        if (symbol == null) {
+            return false;
+        }
+        int length = symbol.codePointCount(0, symbol.length());
+        return length >= 2 && length <= 32 && symbol.codePoints().allMatch(codePoint -> Character.isLetterOrDigit(codePoint));
     }
 
     private LocalDateTime boundary(String date, boolean nextDay) {
