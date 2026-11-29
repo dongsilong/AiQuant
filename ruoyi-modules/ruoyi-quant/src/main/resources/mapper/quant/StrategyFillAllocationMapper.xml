@@ -106,10 +106,10 @@ LEFT JOIN quant_strategy_fill_journal j
   ON j.credential_id=k.credential_id AND j.symbol=k.symbol AND j.exchange_trade_id=k.exchange_trade_id
 LEFT JOIN quant_strategy_fill_allocation a
   ON a.credential_id=k.credential_id AND a.symbol=k.symbol AND a.exchange_trade_id=k.exchange_trade_id
-LEFT JOIN quant_strategy_order_intent i
-  ON i.credential_id=k.credential_id AND i.symbol=k.symbol AND i.exchange_order_id=COALESCE(j.exchange_order_id,a.exchange_order_id,t.exchange_order_id)
 LEFT JOIN quant_trade t
   ON t.credential_id=k.credential_id AND t.symbol=k.symbol AND t.exchange_trade_id=k.exchange_trade_id
+LEFT JOIN quant_strategy_order_intent i
+  ON i.credential_id=k.credential_id AND i.symbol=k.symbol AND i.exchange_order_id=COALESCE(j.exchange_order_id,a.exchange_order_id,t.exchange_order_id)
 ORDER BY COALESCE(j.trade_time,a.trade_time,t.trade_time) DESC, k.exchange_trade_id DESC
 LIMIT #{limit}
 ]]></select>
