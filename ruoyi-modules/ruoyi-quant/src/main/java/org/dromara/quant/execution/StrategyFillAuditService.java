@@ -2,11 +2,11 @@ package org.dromara.quant.execution;
 
 import lombok.RequiredArgsConstructor;
 import org.dromara.quant.execution.mapper.StrategyFillAllocationMapper;
+import org.dromara.quant.market.TradingSymbolValidator;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -38,11 +38,10 @@ public class StrategyFillAuditService {
      * 汇总已分配、未分配及冲突隔离的成交事实。
      */
     public Summary summarize(Long credentialId, Long strategyId, Long instanceId, String symbol) {
-        if (credentialId == null || credentialId <= 0 || strategyId == null || strategyId <= 0 || instanceId == null || instanceId <= 0 || symbol == null || !symbol.matches("[a" +
-            "-zA-Z0-9]{2,32}")) {
+        if (credentialId == null || credentialId <= 0 || strategyId == null || strategyId <= 0 || instanceId == null || instanceId <= 0) {
             throw new IllegalArgumentException("缺少可验证的策略成交汇总查询条件");
         }
-        String normalized = symbol.toUpperCase(Locale.ROOT);
+        String normalized = TradingSymbolValidator.normalize(symbol);
         Map<String, Object> r = mapper.summarizeVerifiedFills(credentialId, strategyId, instanceId, normalized);
         if (r == null || r.get("fill_count") == null) {
             throw new IllegalStateException("策略成交归属数据不可用，拒绝返回伪造的持仓汇总");
