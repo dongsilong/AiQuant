@@ -44,8 +44,20 @@ WITH fill_keys AS (
     FROM quant_strategy_fill_allocation
     WHERE credential_id=#{credentialId}
       AND (#{symbol} IS NULL OR symbol=#{symbol})
+    UNION
+    SELECT credential_id, symbol, exchange_trade_id
+    FROM quant_trade
+    WHERE credential_id=#{credentialId}
+      AND (#{symbol} IS NULL OR symbol=#{symbol})
 )
 SELECT k.credential_id, k.symbol, k.exchange_trade_id,
+       t.exchange_order_id AS account_order_id,
+       t.strategy_id AS account_strategy_id,
+       t.strategy_instance_id AS account_instance_id,
+       t.side AS account_side,
+       t.position_side AS account_position_side,
+       t.quantity AS account_quantity,
+       t.price AS account_price,
        j.exchange_order_id AS journal_order_id,
        a.exchange_order_id AS allocation_order_id,
        j.attribution_status,
@@ -60,8 +72,18 @@ SELECT k.credential_id, k.symbol, k.exchange_trade_id,
        i.strategy_instance_id AS intent_instance_id, a.strategy_instance_id AS allocated_instance_id,
        i.position_side AS intent_position_side, i.fill_role AS intent_fill_role,
        CASE
+         WHEN j.exchange_trade_id IS NULL AND a.exchange_trade_id IS NULL THEN 'ACCOUNT_TRADE_WITHOUT_JOURNAL'
          WHEN j.exchange_trade_id IS NULL THEN 'ALLOCATION_WITHOUT_JOURNAL'
          WHEN a.exchange_trade_id IS NULL THEN 'JOURNAL_WITHOUT_ALLOCATION'
+         WHEN t.exchange_trade_id IS NULL THEN 'MISSING_ACCOUNT_TRADE'
+         WHEN NOT (j.exchange_order_id &lt;=&gt; t.exchange_order_id) THEN 'ACCOUNT_ORDER_ID_MISMATCH'
+         WHEN NOT (UPPER(j.side) &lt;=&gt; UPPER(t.side)) THEN 'ACCOUNT_SIDE_MISMATCH'
+         WHEN j.position_side IS NOT NULL AND t.position_side IS NOT NULL
+              AND NOT (UPPER(j.position_side) &lt;=&gt; UPPER(t.position_side)) THEN 'ACCOUNT_POSITION_SIDE_MISMATCH'
+         WHEN NOT (j.quantity &lt;=&gt; t.quantity) THEN 'ACCOUNT_QUANTITY_MISMATCH'
+         WHEN NOT (j.price &lt;=&gt; t.price) THEN 'ACCOUNT_PRICE_MISMATCH'
+         WHEN t.strategy_id IS NOT NULL AND NOT (t.strategy_id &lt;=&gt; i.strategy_id) THEN 'ACCOUNT_STRATEGY_MISMATCH'
+         WHEN t.strategy_instance_id IS NOT NULL AND NOT (t.strategy_instance_id &lt;=&gt; i.strategy_instance_id) THEN 'ACCOUNT_INSTANCE_MISMATCH'
          WHEN j.attribution_status='CONFLICT' THEN 'JOURNAL_CONFLICT'
          WHEN j.attribution_status&lt;&gt;'ATTRIBUTED' THEN 'ATTRIBUTION_STATUS_MISMATCH'
          WHEN i.exchange_order_id IS NULL THEN 'ORDER_INTENT_MISSING'
@@ -85,8 +107,10 @@ LEFT JOIN quant_strategy_fill_journal j
 LEFT JOIN quant_strategy_fill_allocation a
   ON a.credential_id=k.credential_id AND a.symbol=k.symbol AND a.exchange_trade_id=k.exchange_trade_id
 LEFT JOIN quant_strategy_order_intent i
-  ON i.credential_id=k.credential_id AND i.symbol=k.symbol AND i.exchange_order_id=COALESCE(j.exchange_order_id,a.exchange_order_id)
-ORDER BY COALESCE(j.trade_time,a.trade_time) DESC, k.exchange_trade_id DESC
+  ON i.credential_id=k.credential_id AND i.symbol=k.symbol AND i.exchange_order_id=COALESCE(j.exchange_order_id,a.exchange_order_id,t.exchange_order_id)
+LEFT JOIN quant_trade t
+  ON t.credential_id=k.credential_id AND t.symbol=k.symbol AND t.exchange_trade_id=k.exchange_trade_id
+ORDER BY COALESCE(j.trade_time,a.trade_time,t.trade_time) DESC, k.exchange_trade_id DESC
 LIMIT #{limit}
 ]]></select>
 </mapper>
