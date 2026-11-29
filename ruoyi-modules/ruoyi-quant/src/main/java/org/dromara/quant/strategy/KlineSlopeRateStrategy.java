@@ -283,6 +283,27 @@ public final class KlineSlopeRateStrategy implements StrategyPlugin {
     }
 
     /**
+     * 斜率达到开仓阈值后才要求 MA 行情；MA 未就绪时返回等待状态，不放行开仓。
+     */
+    @Override
+    public EntryEvaluation evaluateEntry(StrategyContext context, Map<String, Object> params, EntryMarketData marketData) {
+        SlopeEvaluation slope = calculateSlope(context, params);
+        if (slope == null || !slope.entryApproved()) {
+            return EntryEvaluation.noSignal();
+        }
+        if (!requiresEntryMarketData(params)) {
+            return evaluateEntry(context, params, null, null, slope)
+                .map(EntryEvaluation::signalReady).orElseGet(EntryEvaluation::noSignal);
+        }
+        if (!marketData.ready()) {
+            return EntryEvaluation.waitingMarketData(marketData.unavailableReason());
+        }
+        return evaluateEntry(context, params, marketData.indicators().get("ma5"),
+            marketData.indicators().get("ma7"), slope)
+            .map(EntryEvaluation::signalReady).orElseGet(EntryEvaluation::noSignal);
+    }
+
+    /**
      * 返回当前策略插件的编码、版本和展示名称。
      * FIXED: 统一对外示例为 localStopLossRate；runtime 仍兼容旧名 stopLossRatio。
      */
