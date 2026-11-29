@@ -69,7 +69,7 @@ public class DualHedgeProtectionLifecycleService {
             }
         }
 
-        for (QuantStrategyPositionState state : positionStateService.findUnclosed()) {
+        for (QuantStrategyPositionState state : positionStateService.findUnclosedDualLegs()) {
             if (!isOpenDualLeg(state)) {
                 continue;
             }
