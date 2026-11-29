@@ -257,7 +257,7 @@ class StrategyFillAuditServiceTest {
               quantity DECIMAL(38,16), price DECIMAL(38,16), commission DECIMAL(38,16),
               realized_pnl DECIMAL(38,16), trade_time TIMESTAMP)
             """);
-        for (long tradeId = 101; tradeId <= 103; tradeId++) {
+        for (long tradeId = 101; tradeId <= 104; tradeId++) {
             long orderId = tradeId + 400;
             jdbc.update("INSERT INTO quant_strategy_fill_journal VALUES (?,?,?,?,?,'ATTRIBUTED','BUY','LONG',1,100,0.1,'USDT',0,TIMESTAMP '2026-11-30 10:00:00')",
                 tradeId, 1, "BTCUSDT", tradeId, orderId);
@@ -269,6 +269,7 @@ class StrategyFillAuditServiceTest {
         }
         jdbc.update("INSERT INTO quant_strategy_fill_journal VALUES (999,1,'BTCUSDT',101,501,'ATTRIBUTED','BUY','LONG',1,100,0.1,'USDT',0,TIMESTAMP '2026-11-30 10:00:00')");
         jdbc.update("INSERT INTO quant_strategy_order_intent VALUES (1,'BTCUSDT',502,10,20,'LONG','OPEN','BUY')");
+        jdbc.update("UPDATE quant_strategy_fill_journal SET commission=NULL, commission_asset=NULL, realized_pnl=NULL WHERE exchange_trade_id=104");
         var conf = new Configuration();
         conf.addMapper(StrategyFillAllocationMapper.class);
         var factory = new SqlSessionFactoryBean();
@@ -285,13 +286,13 @@ class StrategyFillAuditServiceTest {
         assertEquals("102", first.nextCursorTradeId());
         assertEquals(1L, first.sampledStatusCounts().get("DUPLICATE_JOURNAL_IDENTITY"));
         assertEquals(1L, first.sampledStatusCounts().get("DUPLICATE_ORDER_INTENT_IDENTITY"));
-        assertEquals("3", first.coverage().get("union_identity_count"));
-        assertEquals("3", first.coverage().get("order_intent_identity_count"));
+        assertEquals("4", first.coverage().get("union_identity_count"));
+        assertEquals("4", first.coverage().get("order_intent_identity_count"));
         assertEquals("CURRENT_PAGE_ONLY", first.statusCountScope());
         assertEquals("GAP_AGE_UNCLASSIFIED_WITHOUT_SOURCE_WATERMARK", first.gapClassificationScope());
-        assertEquals("4", first.coverage().get("journal_row_count"));
+        assertEquals("5", first.coverage().get("journal_row_count"));
         assertEquals("1", first.coverage().get("journal_duplicate_rows"));
-        assertEquals("4", first.coverage().get("order_intent_row_count"));
+        assertEquals("5", first.coverage().get("order_intent_row_count"));
         assertEquals("1", first.coverage().get("order_intent_duplicate_rows"));
 
         var second = audit.reconcile(1L, "BTCUSDT", 2, first.nextCursorSymbol(), Long.valueOf(first.nextCursorTradeId()));
@@ -301,6 +302,7 @@ class StrategyFillAuditServiceTest {
         assertEquals("NOT_REPEATED_AFTER_FIRST_PAGE", second.coverageScope());
         assertTrue(second.coverage().isEmpty());
         assertEquals(1L, second.sampledStatusCounts().get("CONSISTENT"));
+        assertEquals(1L, second.sampledStatusCounts().get("UNKNOWN_FINANCIAL_FACT"));
         assertThrows(IllegalArgumentException.class, () -> audit.reconcile(1L, "BTCUSDT", 2, "ETHUSDT", 102L));
         assertThrows(IllegalArgumentException.class, () -> audit.reconcile(1L, "BTCUSDT", 2, "BTCUSDT", null));
         var empty = audit.reconcile(2L, "BTCUSDT", 2);
