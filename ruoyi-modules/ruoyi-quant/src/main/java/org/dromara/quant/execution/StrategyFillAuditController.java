@@ -28,6 +28,15 @@ public class StrategyFillAuditController {
         return R.ok(audit.summarize(Long.valueOf(credentialId), Long.valueOf(strategyId), Long.valueOf(instanceId), symbol));
     }
 
+    /** 只读对比原始成交、策略分账与不可变订单意图；结果为有限样本。 */
+    @GetMapping("/reconcile")
+    @SaCheckPermission("quant:allocation:view")
+    public R<StrategyFillAuditService.LedgerReconciliation> reconcile(@RequestParam String credentialId,
+                                                                       @RequestParam(required = false) String symbol,
+                                                                       @RequestParam(defaultValue = "100") int limit) {
+        return R.ok(audit.reconcile(Long.valueOf(credentialId), symbol, limit));
+    }
+
     /** 查询未归属或归属冲突的原始成交事实。 */
     @GetMapping("/unresolved")
     @SaCheckPermission("quant:allocation:view")
