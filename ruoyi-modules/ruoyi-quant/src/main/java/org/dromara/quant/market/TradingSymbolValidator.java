@@ -10,6 +10,15 @@ public final class TradingSymbolValidator {
     private TradingSymbolValidator() {
     }
 
+    public static boolean isValid(String symbol) {
+        try {
+            normalize(symbol);
+            return true;
+        } catch (IllegalArgumentException invalid) {
+            return false;
+        }
+    }
+
     public static String normalize(String symbol) {
         if (symbol == null) {
             throw new IllegalArgumentException("交易对不能为空");
