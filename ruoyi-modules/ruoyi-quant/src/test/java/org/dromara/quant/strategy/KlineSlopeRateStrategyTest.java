@@ -14,6 +14,14 @@ class KlineSlopeRateStrategyTest {
     private final KlineSlopeRateStrategy strategy = new KlineSlopeRateStrategy();
 
     @Test
+    void entryMarketDataRequirementDefaultsToEnabledAndCanBeDisabled() {
+        assertTrue(strategy.requiresEntryMarketData(Map.of()));
+        assertTrue(strategy.requiresEntryMarketData(null));
+        org.junit.jupiter.api.Assertions.assertFalse(
+            strategy.requiresEntryMarketData(Map.of("entryMaDirectionFilterEnabled", false)));
+    }
+
+    @Test
     void slopeDiagnosticLogIsRateLimitedPerSymbol() {
         String symbol = "TEST-" + java.util.UUID.randomUUID();
         assertTrue(KlineSlopeRateStrategy.shouldLogSlope(symbol, 1_000));
