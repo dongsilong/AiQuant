@@ -2197,7 +2197,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                 log.warn("计算是否产生开仓信号前判断问题4：{}，交易对：{}", "本地存在尚未确认关闭的持仓", runtime.symbol);
                 return;
             }
-            evaluateEntry(runtime, context, decisionMaSnapshot, decisionSlope);
+            evaluateEntry(runtime, context, decisionMaSnapshot);
         } else {
             logEntryDecision(runtime, context, "POSITION_OPEN", "该策略实例已有持仓，不重复开仓");
             log.debug("持仓处理：跳过开仓并检查退出条件和保护单 instanceId={} symbol={}", runtime.instance.getId(), runtime.symbol.getSymbol());
@@ -2621,13 +2621,12 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
     }
 
     /** 在原有准入门禁后核实历史保护清理证明，再使用当前有效行情开仓。 */
-    private void evaluateEntry(ActiveRuntime runtime, StrategyContext context, EntryMaSnapshot decisionMaSnapshot,
-                               KlineSlopeRateStrategy.SlopeEvaluation decisionSlope) {
+    private void evaluateEntry(ActiveRuntime runtime, StrategyContext context, EntryMaSnapshot decisionMaSnapshot) {
         Long strategySymbolId = runtime.strategySymbol == null ? null : runtime.strategySymbol.getId();
         if (strategySymbolId == null) {
             // 未持久化的测试/构造上下文不应发起分布式锁请求；生产实例始终有绑定 ID。
             synchronized (runtime.entryDispatchLock) {
-                evaluateEntryLocked(runtime, context, decisionMaSnapshot, decisionSlope);
+                evaluateEntryLocked(runtime, context, decisionMaSnapshot);
             }
             return;
         }
@@ -2635,7 +2634,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         distributedLock.lock();
         try {
             synchronized (runtime.entryDispatchLock) {
-                evaluateEntryLocked(runtime, context, decisionMaSnapshot, decisionSlope);
+                evaluateEntryLocked(runtime, context, decisionMaSnapshot);
             }
         } finally {
             if (distributedLock.isHeldByCurrentThread()) distributedLock.unlock();
@@ -2643,8 +2642,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
     }
 
     /** 开仓决策与实际派单共用同一临界区，避免暂停请求与开仓请求交错。 */
-    private void evaluateEntryLocked(ActiveRuntime runtime, StrategyContext context, EntryMaSnapshot decisionMaSnapshot,
-                                     KlineSlopeRateStrategy.SlopeEvaluation decisionSlope) {
+    private void evaluateEntryLocked(ActiveRuntime runtime, StrategyContext context, EntryMaSnapshot decisionMaSnapshot) {
         // FIXED: 策略/凭证/交易对被停用后仅保留保护，不再允许开仓。
         if (!runtime.runtimeEnabled || Boolean.FALSE.equals(runtime.strategySymbol.getRuntimeEnabled())) {
             logEntryDecision(runtime, context, "SYMBOL_RUNTIME_DISABLED", "该策略交易对已单独暂停开仓");
@@ -2670,27 +2668,20 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             return;
         }
         long strategyEvaluationStartedAt = System.nanoTime();
-        Optional<EntrySignal> signal;
-        if (runtime.plugin instanceof KlineSlopeRateStrategy slopeStrategy) {
-            if (!entryMaDirectionFilterEnabled(runtime.plugin, runtime.params)) {
-                signal = slopeStrategy.evaluateEntry(context, runtime.params, null, null, decisionSlope);
-            } else if (decisionSlope == null || !decisionSlope.entryApproved()) {
-                // 斜率无效或角度未达到阈值时，不读取/阻断 MA 行情；复用本轮已计算的斜率结果。
-                signal = slopeStrategy.evaluateEntry(context, runtime.params, null, null, decisionSlope);
-            } else {
-                String entryMaBlockReason = entryMaMarketBlockReason(runtime, decisionMaSnapshot);
-                if (entryMaBlockReason != null) {
-                    runtime.latestMaBlockedEntryEvent = runtime.latestDecisionMarketEvent;
-                    logEntryDecision(runtime, context, "ENTRY_MA_" + entryMaBlockReason,
-                        entryMaMarketDiagnostic(runtime, decisionMaSnapshot, entryMaBlockReason));
-                    return;
-                }
-                signal = slopeStrategy.evaluateEntry(context, runtime.params, decisionMaSnapshot.ma5(),
-                    decisionMaSnapshot.ma7(), decisionSlope);
-            }
-        } else {
-            signal = runtime.plugin.evaluateEntry(context, runtime.params);
+        boolean entryMarketDataRequired = runtime.plugin.requiresEntryMarketData(runtime.params);
+        String entryMarketDataBlockReason = entryMarketDataRequired
+            ? entryMaMarketBlockReason(runtime, decisionMaSnapshot) : null;
+        EntryMarketData entryMarketData = entryMarketDataBlockReason == null
+            ? EntryMarketData.ready(Map.of("ma5", decisionMaSnapshot.ma5(), "ma7", decisionMaSnapshot.ma7()))
+            : EntryMarketData.unavailable(entryMarketDataBlockReason);
+        EntryEvaluation evaluation = runtime.plugin.evaluateEntry(context, runtime.params, entryMarketData);
+        if (evaluation.status() == EntryEvaluation.Status.WAITING_MARKET_DATA) {
+            runtime.latestMaBlockedEntryEvent = runtime.latestDecisionMarketEvent;
+            logEntryDecision(runtime, context, "ENTRY_MA_" + evaluation.reason(),
+                entryMaMarketDiagnostic(runtime, decisionMaSnapshot, evaluation.reason()));
+            return;
         }
+        Optional<EntrySignal> signal = evaluation.signal();
         long strategyEvaluationMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - strategyEvaluationStartedAt);
         long metricNow = System.currentTimeMillis();
         if (strategyEvaluationMs >= 50L) {
