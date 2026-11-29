@@ -6162,12 +6162,12 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
     /**
      * 加载 Runtime 启动所需的初始 K 线和价格快照。
      */
-    private MarketRuntime loadInitialMarket(String runMode, String symbol, String interval, Map<String, Object> params, boolean requireSlopeReference) {
-        int minimumHistoryBars = requireSlopeReference && "1m".equalsIgnoreCase(interval) ? 8 : KlineSlopeRateStrategy.SLOPE_LOOKBACK_BARS + 1;
+    private MarketRuntime loadInitialMarket(String runMode, String symbol, String interval, Map<String, Object> params,
+                                             int minimumHistoryBars, boolean requirePrimaryReference) {
         int limit = Math.max(minimumHistoryBars, positiveInt(params.get("historyLimit"), 50));
         List<ExchangeGateway.Kline> history = "TESTNET".equalsIgnoreCase(runMode) ? gateway.queryKlines(runMode, symbol, interval, limit) : gateway.queryKlines(symbol, interval,
             limit);
-        if (requireSlopeReference && (history == null || history.size() < KlineSlopeRateStrategy.SLOPE_LOOKBACK_BARS + 1)) {
+        if (requirePrimaryReference && (history == null || history.size() < minimumHistoryBars)) {
             throw new IllegalStateException("策略参考K线不足，等待历史预热: symbol=" + symbol + " interval=" + interval);
         }
         history = history.stream().sorted(java.util.Comparator.comparing(ExchangeGateway.Kline::openTime)).toList();
@@ -6180,12 +6180,12 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
             }
         }
         runtime.previousClosedClose = previousClosed == null ? null : previousClosed.close();
-        if (requireSlopeReference) {
+        if (requirePrimaryReference) {
             BigDecimal reference = runtime.previousKlineOpenPrice();
             if (reference == null || reference.signum() <= 0) {
                 throw new IllegalStateException("策略参考K线价格无效，等待历史预热: symbol=" + symbol);
             }
-            for (int i = history.size() - KlineSlopeRateStrategy.SLOPE_LOOKBACK_BARS; i < history.size(); i++) {
+            for (int i = history.size() - (minimumHistoryBars - 1); i < history.size(); i++) {
                 if (!history.get(i - 1).closeTime().plusMillis(1).equals(history.get(i).openTime())) {
                     throw new IllegalStateException("策略参考K线不连续，等待历史补偿: symbol=" + symbol);
                 }
@@ -6995,8 +6995,9 @@ StrategyPlugin plugin, Map<String, Object> params) {
             this.symbol = symbol;
             this.plugin = plugin;
             this.params = params;
+            int minimumHistoryBars = Math.max(2, plugin.requiredPrimaryMarketHistoryBars(strategySymbol.getIntervalCode(), params));
             MarketRuntime initial = loadInitialMarket(credential.getRunMode(), symbol.getSymbol(), strategySymbol.getIntervalCode(), params,
-             plugin instanceof KlineSlopeRateStrategy);
+                minimumHistoryBars, plugin.requiresPrimaryMarketReference());
             this.market.previousClosedClose = initial.previousClosedClose;
             this.market.previousKlineOpen = initial.previousKlineOpen;
             this.market.secondPreviousKlineOpen = initial.secondPreviousKlineOpen;
