@@ -1,5 +1,6 @@
 package org.dromara.quant.strategy;
 
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -9,8 +10,18 @@ import java.util.Map;
  * @param version 乐观锁版本号
  * @param name    策略插件展示名称
  */
-public record StrategyDescriptor(String code, String version, String name, Map<String, Object> paramsExample) {
+public record StrategyDescriptor(String code, String version, String name, Map<String, Object> paramsExample,
+                                 List<StrategyParameterDescriptor> parameters) {
+    public StrategyDescriptor {
+        paramsExample = paramsExample == null ? Map.of() : Map.copyOf(paramsExample);
+        parameters = parameters == null ? List.of() : List.copyOf(parameters);
+    }
+
+    public StrategyDescriptor(String code, String version, String name, Map<String, Object> paramsExample) {
+        this(code, version, name, paramsExample, List.of());
+    }
+
     public StrategyDescriptor(String code, String version, String name) {
-        this(code, version, name, Map.of());
+        this(code, version, name, Map.of(), List.of());
     }
 }
