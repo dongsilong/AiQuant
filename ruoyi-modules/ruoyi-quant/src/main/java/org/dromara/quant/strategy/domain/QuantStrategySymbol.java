@@ -35,7 +35,7 @@ public class QuantStrategySymbol {
      */
     private BigDecimal openRatio;
     /**
-     * 固定硬止损回报率；KlineSlopeRateStrategy 不从 params 读取该值。
+     * 交易对级固定硬止损回报率；由公共运行时统一冻结和执行，不属于策略插件 params。
      */
     private BigDecimal stopLossRatio;
     /**
