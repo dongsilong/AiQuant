@@ -1,6 +1,7 @@
 package org.dromara.quant.strategy;
 
 import java.math.BigDecimal;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -83,6 +84,49 @@ public interface StrategyPlugin {
      */
     default List<ExitSignal> evaluateExit(StrategyContext context, Map<String, Object> params) {
         return evaluateExit(context);
+    }
+
+    /**
+     * 为新持仓生成不可变语义的策略参数快照。
+     */
+    default Map<String, Object> freezePositionParams(Map<String, Object> params) {
+        return new LinkedHashMap<>(params == null ? Map.of() : params);
+    }
+
+    /**
+     * 读取未冻结持仓时的当前参数；插件可移除不可信的内部快照字段。
+     */
+    default Map<String, Object> currentPositionParams(Map<String, Object> params) {
+        return new LinkedHashMap<>(params == null ? Map.of() : params);
+    }
+
+    /**
+     * 判断持仓快照中的策略保护规则版本是否受支持。
+     */
+    default boolean supportsFrozenPositionParams(Map<String, Object> params) {
+        return true;
+    }
+
+    /**
+     * 返回持仓快照对应的保护规则版本；无专属版本时返回 null。
+     */
+    default Integer protectionPolicyVersion(Map<String, Object> params) {
+        return null;
+    }
+
+    /**
+     * 返回新持仓需要冻结的策略止损比例；无专属止损比例时返回 null。
+     */
+    default BigDecimal frozenStopLossRatio(Map<String, Object> params) {
+        return null;
+    }
+
+    /**
+     * 根据冻结保护规则计算硬止损触发价；不支持时返回 null。
+     */
+    default BigDecimal protectionStopPrice(BigDecimal entryPrice, String direction, BigDecimal stopLossRatio,
+        int leverage, Map<String, Object> params) {
+        return null;
     }
 
     /**
