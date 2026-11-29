@@ -6791,11 +6791,7 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
          * 返回斜率计算使用的上一根参考 K 线开盘价。
          */
         private BigDecimal previousKlineOpenPrice() {
-            return switch (KlineSlopeRateStrategy.SLOPE_LOOKBACK_BARS) {
-                case 2 -> secondPreviousKlineOpen;
-                case 3 -> thirdPreviousKlineOpen;
-                default -> previousKlineOpen;
-            };
+            return previousKlineOpen;
         }
 
         /**
