@@ -14,6 +14,35 @@ class KlineSlopeRateStrategyTest {
     private final KlineSlopeRateStrategy strategy = new KlineSlopeRateStrategy();
 
     @Test
+    void freezesAndResolvesProtectionPolicyVersionsThroughPluginContract() {
+        Map<String, Object> frozen = strategy.freezePositionParams(Map.of("localStopLossRate", "0.08"));
+        assertEquals(3, strategy.protectionPolicyVersion(frozen));
+        assertTrue(strategy.supportsFrozenPositionParams(frozen));
+        assertEquals(0, new BigDecimal("0.08").compareTo(strategy.frozenStopLossRatio(frozen)));
+
+        Map<String, Object> legacyV2 = Map.of(KlineSlopeRateStrategy.PROTECTION_POLICY_VERSION_KEY, 2);
+        assertEquals(2, strategy.protectionPolicyVersion(legacyV2));
+        assertTrue(strategy.supportsFrozenPositionParams(legacyV2));
+        assertTrue(strategy.supportsFrozenPositionParams(Map.of()));
+        org.junit.jupiter.api.Assertions.assertFalse(strategy.supportsFrozenPositionParams(
+            Map.of(KlineSlopeRateStrategy.PROTECTION_POLICY_VERSION_KEY, 4)));
+        org.junit.jupiter.api.Assertions.assertFalse(strategy.currentPositionParams(frozen)
+            .containsKey(KlineSlopeRateStrategy.PROTECTION_POLICY_VERSION_KEY));
+    }
+
+    @Test
+    void protectionStopPricePreservesV2ContractAndV3MarkPriceRules() {
+        BigDecimal entry = new BigDecimal("100");
+        BigDecimal ratio = new BigDecimal("0.05");
+        BigDecimal v2 = strategy.protectionStopPrice(entry, "LONG", ratio, 10,
+            Map.of(KlineSlopeRateStrategy.PROTECTION_POLICY_VERSION_KEY, 2));
+        BigDecimal v3 = strategy.protectionStopPrice(entry, "LONG", ratio, 10,
+            Map.of(KlineSlopeRateStrategy.PROTECTION_POLICY_VERSION_KEY, 3));
+        assertEquals(0, new BigDecimal("99.5").compareTo(v2));
+        assertTrue(v3.compareTo(v2) < 0);
+    }
+
+    @Test
     void entryMarketDataRequirementDefaultsToEnabledAndCanBeDisabled() {
         assertTrue(strategy.requiresEntryMarketData(Map.of()));
         assertTrue(strategy.requiresEntryMarketData(null));
