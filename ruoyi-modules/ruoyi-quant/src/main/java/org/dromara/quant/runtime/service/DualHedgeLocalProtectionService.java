@@ -83,7 +83,7 @@ public class DualHedgeLocalProtectionService {
      */
     @Scheduled(fixedDelay = 2000L, initialDelay = 2000L)
     public void reconcile() {
-        List<QuantStrategyPositionState> states = stateService.findUnclosed().stream()
+        List<QuantStrategyPositionState> states = stateService.findUnclosedDualLegs().stream()
             .filter(this::isDualRoundLeg)
             .toList();
         Map<String, QuantStrategyPositionState> desired = new HashMap<>();
