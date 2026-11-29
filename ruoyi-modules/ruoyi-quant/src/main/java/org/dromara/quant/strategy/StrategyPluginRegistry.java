@@ -7,7 +7,6 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /**
@@ -88,6 +87,9 @@ public class StrategyPluginRegistry {
             .toList();
     }
 
+    /**
+     * 插件版本采用点分隔的非负整数，例如 1.0、1.10；按数值段比较。
+     */
     private static int compareVersions(String left, String right) {
         String[] leftParts = left.split("\\.");
         String[] rightParts = right.split("\\.");
