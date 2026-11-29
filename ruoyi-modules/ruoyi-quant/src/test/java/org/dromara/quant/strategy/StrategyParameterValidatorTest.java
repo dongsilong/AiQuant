@@ -9,6 +9,7 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+@org.junit.jupiter.api.Tag("dev")
 class StrategyParameterValidatorTest {
     private final KlineSlopeRateStrategy plugin = new KlineSlopeRateStrategy();
 
