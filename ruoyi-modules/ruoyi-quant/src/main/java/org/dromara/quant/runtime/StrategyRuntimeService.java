@@ -3532,7 +3532,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
      * 判断保护状态是否已有不可逆成交事实，避免再按旧周期覆盖。
      */
     private boolean hasFrozenProtectionFacts(ActiveRuntime runtime) {
-        return runtime.plugin.initialTakeProfitQuantityRate(frozenParams(runtime)) == null
+        return !runtime.plugin.requiresInitialTakeProfitQuantity()
             || runtime.state != null && runtime.state.getPositionCycleKey() != null && runtime.state.getFrozenLeverage() != null
                 && runtime.state.getEntryPrice() != null && runtime.state.getFirstTakeProfitTargetQty() != null;
     }
