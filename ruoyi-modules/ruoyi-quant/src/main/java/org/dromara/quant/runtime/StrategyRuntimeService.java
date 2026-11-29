@@ -1498,7 +1498,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         try {
             synchronized (runtime) {
                 activeRuntimes.put(instance.getId(), runtime);
-                if (runtime.plugin instanceof KlineSlopeRateStrategy) {
+                if (runtime.plugin.supportsMarketTelemetry()) {
                     slopeTelemetryHub.registerRuntime(runtime.strategy.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(),
                         runtime.strategySymbol.getIntervalCode(), runtime.instance.getId());
                 }
@@ -1746,7 +1746,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
     }
 
     private void publishSlopeTelemetryForMaUpdate(ActiveRuntime runtime) {
-        if (runtime.plugin instanceof KlineSlopeRateStrategy) {
+        if (runtime.plugin.supportsMarketTelemetry()) {
             EntryMaSnapshot snapshot = runtime.entryMa.snapshot();
             // 新鲜 MA 只有在主策略下一次评估时才发布，避免终端提前显示策略尚未消费的 MA。
             if (snapshot.ready()) {
@@ -1934,7 +1934,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                 }
                 if (!event.replay() && "MARK".equalsIgnoreCase(event.type()) && event.price() != null && event.price().signum() > 0) {
                     runtime.latestMarkPrice = event.price();
-                    if (runtime.marketHealthy && runtime.marketStreamReady && runtime.plugin instanceof KlineSlopeRateStrategy) {
+                    if (runtime.marketHealthy && runtime.marketStreamReady && runtime.plugin.supportsMarketTelemetry()) {
                         // MARK 仅刷新面板展示快照；决策斜率仍保留最近一次 TRADE/KLINE 输入。
                         SlopeContextSnapshot displaySnapshot = new SlopeContextSnapshot(
                             buildContext(runtime, event.price(), event), event.receivedAt(), "MARK", "MARK");
@@ -2105,9 +2105,8 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         }
         StrategyContext context = buildContext(runtime, price, event);
         EntryMaSnapshot decisionMaSnapshot = runtime.entryMa.snapshot();
-        KlineSlopeRateStrategy.SlopeEvaluation decisionSlope = runtime.plugin instanceof KlineSlopeRateStrategy
-            ? KlineSlopeRateStrategy.calculateSlope(context, runtime.params) : null;
-        if (decisionLogs != null && runtime.plugin instanceof KlineSlopeRateStrategy) {
+        StrategyMarketTelemetry decisionSlope = runtime.plugin.evaluateMarketTelemetry(context, runtime.params);
+        if (decisionLogs != null && runtime.plugin.supportsMarketTelemetry()) {
             if (decisionSlope == null || !decisionSlope.entryApproved()) {
                 runtime.decisionLogCursor.reset();
             }
@@ -3194,12 +3193,12 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
      * 构造决策日志快照，只保存本次判断所需的行情与策略上下文。
      */
     private DecisionLogEvent.DecisionLogEventBuilder decisionSnapshot(ActiveRuntime runtime, StrategyContext context) {
-        var slope = KlineSlopeRateStrategy.calculateSlope(context, runtime.params);
+        var slope = runtime.plugin.evaluateMarketTelemetry(context, runtime.params);
         return DecisionLogEvent.builder().credentialId(runtime.credential.getId()).accountName(runtime.credential.getAccountName()).runMode(runtime.credential.getRunMode()).strategyId(runtime.strategy.getId()).strategyInstanceId(runtime.instance.getId()).strategyName(runtime.strategy.getStrategyName()).symbol(runtime.symbol.getSymbol()).klineTime(context.klineOpenTime()).eventTime(context.eventTime() == null ? Instant.now() : context.eventTime()).price(context.currentPrice()).angle(slope == null ? null : slope.degrees()).threshold(slope == null ? null : slope.entryThreshold());
     }
 
     private void logEntryDecision(ActiveRuntime runtime, StrategyContext context, String code, String reason) {
-        if (decisionLogs == null || !(runtime.plugin instanceof KlineSlopeRateStrategy)) {
+        if (decisionLogs == null || !runtime.plugin.supportsMarketTelemetry()) {
             return;
         }
         // 仅当前交易对已有实际持仓时过滤开仓阻止日志；OPEN_PENDING 的预期数量不代表已成交持仓。
@@ -3257,16 +3256,16 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
      * 推送与本轮策略决策共用的斜率结果和均线快照。
      */
     private void publishSlopeTelemetry(ActiveRuntime runtime, StrategyContext context, Instant receivedAt, String eventType) {
-        if (!(runtime.plugin instanceof KlineSlopeRateStrategy)) {
+        if (!runtime.plugin.supportsMarketTelemetry()) {
             return;
         }
         publishSlopeTelemetry(runtime, context, receivedAt, eventType, runtime.entryMa.snapshot(),
-            context == null ? null : KlineSlopeRateStrategy.calculateSlope(context, runtime.params));
+            context == null ? null : runtime.plugin.evaluateMarketTelemetry(context, runtime.params));
     }
 
     private void publishSlopeTelemetry(ActiveRuntime runtime, StrategyContext context, Instant receivedAt, String eventType,
                                        EntryMaSnapshot maSnapshot, KlineSlopeRateStrategy.SlopeEvaluation evaluation) {
-        if (!(runtime.plugin instanceof KlineSlopeRateStrategy)) {
+        if (!runtime.plugin.supportsMarketTelemetry()) {
             return;
         }
         synchronized (runtime.slopeTelemetryLock) {
@@ -3283,8 +3282,8 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
     private void publishSlopeTelemetry(ActiveRuntime runtime, SlopeContextSnapshot slopeContext, EntryMaSnapshot maSnapshot,
                                        SlopeContextSnapshot displayContext) {
         StrategyContext context = slopeContext == null ? null : slopeContext.context();
-        KlineSlopeRateStrategy.SlopeEvaluation evaluation = context == null ? null
-            : KlineSlopeRateStrategy.calculateSlope(context, runtime.params);
+        StrategyMarketTelemetry evaluation = context == null ? null
+            : runtime.plugin.evaluateMarketTelemetry(context, runtime.params);
         publishSlopeTelemetry(runtime, slopeContext, maSnapshot, displayContext, evaluation);
     }
 
@@ -3352,8 +3351,8 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         SlopeContextSnapshot effectiveDisplayContext = displayContext;
         StrategyContext display = effectiveDisplayContext == null ? null : effectiveDisplayContext.context();
         Instant displayReceivedAt = effectiveDisplayContext == null ? null : effectiveDisplayContext.receivedAt();
-        KlineSlopeRateStrategy.SlopeEvaluation displayEvaluation = display == null ? null
-            : KlineSlopeRateStrategy.calculateSlope(display, runtime.params);
+        StrategyMarketTelemetry displayEvaluation = display == null ? null
+            : runtime.plugin.evaluateMarketTelemetry(display, runtime.params);
         long displayFreshForMillis = remainingEventFreshnessMillis(
             display == null ? null : display.eventTime(), displayReceivedAt, now, exchangeNow, maxEventAgeMillis);
         boolean displayReady = displayEvaluation != null && displayFreshForMillis > 0;
@@ -3438,7 +3437,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
      * 该快照不携带价格/角度，不进入策略计算或交易流程。
      */
     private void publishSlopeUnavailable(ActiveRuntime runtime, String reason, Instant eventTime, Instant receivedAt) {
-        if (runtime == null || runtime.closed || !(runtime.plugin instanceof KlineSlopeRateStrategy)) {
+        if (runtime == null || runtime.closed || !runtime.plugin.supportsMarketTelemetry()) {
             return;
         }
         String unavailableReason = reason == null ? "MARKET_UNREADY" : reason;
