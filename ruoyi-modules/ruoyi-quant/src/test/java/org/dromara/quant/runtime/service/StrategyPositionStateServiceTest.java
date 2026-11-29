@@ -2,12 +2,15 @@ package org.dromara.quant.runtime.service;
 
 import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
 import org.dromara.quant.runtime.mapper.QuantStrategyPositionStateMapper;
+import com.baomidou.mybatisplus.core.conditions.Wrapper;
+import org.mockito.ArgumentCaptor;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
@@ -37,7 +40,9 @@ class StrategyPositionStateServiceTest {
         when(mapper.selectList(any())).thenReturn(List.of(pending));
 
         assertEquals(List.of(pending), service.findClosedProtectionCleanupPending());
-        verify(mapper).selectList(any());
+        ArgumentCaptor<Wrapper<QuantStrategyPositionState>> query = ArgumentCaptor.forClass(Wrapper.class);
+        verify(mapper).selectList(query.capture());
+        assertTrue(query.getValue().getSqlSegment().contains("leg_key"), query.getValue().getSqlSegment());
     }
 
     @Test

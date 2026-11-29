@@ -80,6 +80,7 @@ public class StrategyPositionStateService {
      */
     public java.util.List<QuantStrategyPositionState> findClosedProtectionCleanupPending() {
         return mapper.selectList(new LambdaQueryWrapper<QuantStrategyPositionState>()
+            .eq(QuantStrategyPositionState::getLegKey, "SINGLE")
             .eq(QuantStrategyPositionState::getStatus, "CLOSED")
             .eq(QuantStrategyPositionState::getPositionQty, BigDecimal.ZERO)
             .isNotNull(QuantStrategyPositionState::getPositionId)
