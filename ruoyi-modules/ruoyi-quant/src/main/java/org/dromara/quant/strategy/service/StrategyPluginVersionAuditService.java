@@ -55,11 +55,13 @@ public class StrategyPluginVersionAuditService {
      */
     public List<String> findRetirementBlockers(String pluginCode, String pluginVersion) {
         List<String> blockers = new ArrayList<>();
-        List<QuantStrategy> strategies = strategyMapper.selectList(
-            new LambdaQueryWrapper<QuantStrategy>().eq(QuantStrategy::getPluginCode, pluginCode));
+        List<QuantStrategy> strategies = strategyMapper.selectList(new LambdaQueryWrapper<>());
         Map<Long, QuantStrategy> strategiesById = new HashMap<>();
         for (QuantStrategy strategy : strategies) {
             strategiesById.put(strategy.getId(), strategy);
+            if (!pluginCode.equals(strategy.getPluginCode())) {
+                continue;
+            }
             if (pluginVersion.equals(strategy.getPluginVersion())) {
                 blockers.add("策略定义仍绑定该版本: strategyId=" + strategy.getId());
             } else if (strategy.getPluginVersion() == null || strategy.getPluginVersion().isBlank()) {
