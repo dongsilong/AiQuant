@@ -54,6 +54,12 @@ public class StrategyFillJournalService {
         try {
             allocations.allocate(fill, order, credentialId);
             return updateStatus(record, ATTRIBUTED, null);
+        } catch (StrategyFillAllocationService.ConflictException conflict) {
+            String message = safeReason(conflict.getMessage());
+            if (message == null) {
+                message = "成交与不可变策略订单事实冲突";
+            }
+            return updateStatus(record, CONFLICT, message);
         } catch (IllegalStateException incomplete) {
             String message = safeReason(incomplete.getMessage());
             if (message == null) {
