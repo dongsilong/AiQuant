@@ -68,8 +68,12 @@ class StrategyFillAllocationServiceTest {
     }
 
     private ExchangeGateway.TradeSnapshot fill(String qty) {
+        return fill(qty, null);
+    }
+
+    private ExchangeGateway.TradeSnapshot fill(String qty, String positionSide) {
         return new ExchangeGateway.TradeSnapshot("BTCUSDT", 9007199254740993L, 99L, "BUY", new BigDecimal(qty), new BigDecimal("66000.25"), new BigDecimal("0.01"),
-            BigDecimal.ZERO, Instant.parse("2026-10-14T02:00:00Z"), "USDT");
+            BigDecimal.ZERO, Instant.parse("2026-10-14T02:00:00Z"), "USDT", positionSide);
     }
 
     @Test
