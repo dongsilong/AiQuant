@@ -71,4 +71,68 @@ class StrategyPluginVersionAuditServiceTest {
                 "{\"_quantPluginCode\":\"kline_slope_rate\",\"_quantPluginVersion\":\"2.0\"}",
                 "dual_hedge_slope", "kline_slope_rate", "2.0"));
     }
+    @Test
+    void reportsStrategyDefinitionThatReferencesAnUndeployedPluginVersion() {
+        var strategyMapper = org.mockito.Mockito.mock(org.dromara.quant.strategy.mapper.QuantStrategyMapper.class);
+        var instanceMapper = org.mockito.Mockito.mock(org.dromara.quant.strategy.mapper.QuantStrategyInstanceMapper.class);
+        var positionStateService = org.mockito.Mockito.mock(org.dromara.quant.runtime.service.StrategyPositionStateService.class);
+        var registry = new org.dromara.quant.strategy.StrategyPluginRegistry(java.util.List.of());
+        var strategy = new org.dromara.quant.strategy.domain.QuantStrategy();
+        strategy.setId(21L);
+        strategy.setPluginCode("kline_slope_rate");
+        strategy.setPluginVersion("1.0");
+        org.mockito.Mockito.when(strategyMapper.selectList(org.mockito.ArgumentMatchers.any()))
+            .thenReturn(java.util.List.of(strategy));
+        org.mockito.Mockito.when(positionStateService.findUnclosed()).thenReturn(java.util.List.of());
+        org.mockito.Mockito.when(positionStateService.findClosedProtectionCleanupPending()).thenReturn(java.util.List.of());
+
+        var service = new StrategyPluginVersionAuditService(
+            strategyMapper, instanceMapper, positionStateService, registry);
+
+        assertEquals(java.util.List.of(
+            "策略定义引用的插件版本未部署: strategyId=21, pluginCode=kline_slope_rate, pluginVersion=1.0"),
+            service.auditMissingPluginVersions());
+    }
+
+    @Test
+    void reportsMissingPluginVersionForClosedPositionAwaitingProtectionCleanupWithOwningStrategy() {
+        var strategyMapper = org.mockito.Mockito.mock(org.dromara.quant.strategy.mapper.QuantStrategyMapper.class);
+        var instanceMapper = org.mockito.Mockito.mock(org.dromara.quant.strategy.mapper.QuantStrategyInstanceMapper.class);
+        var positionStateService = org.mockito.Mockito.mock(org.dromara.quant.runtime.service.StrategyPositionStateService.class);
+        var registry = new org.dromara.quant.strategy.StrategyPluginRegistry(java.util.List.of());
+        var strategy = new org.dromara.quant.strategy.domain.QuantStrategy();
+        strategy.setId(21L);
+        strategy.setPluginCode("kline_slope_rate");
+        strategy.setPluginVersion("2.0");
+        var instance = new org.dromara.quant.strategy.domain.QuantStrategyInstance();
+        instance.setId(31L);
+        instance.setStrategyId(21L);
+        var state = new org.dromara.quant.runtime.domain.QuantStrategyPositionState();
+        state.setInstanceId(31L);
+        state.setPositionId(41L);
+        state.setPositionCycleKey("cycle-1");
+        state.setStrategyParamsSnapshot(
+            "{\"_quantPluginCode\":\"kline_slope_rate\",\"_quantPluginVersion\":\"1.0\"}");
+        org.mockito.Mockito.when(strategyMapper.selectList(org.mockito.ArgumentMatchers.any()))
+            .thenReturn(java.util.List.of(strategy));
+        org.mockito.Mockito.when(instanceMapper.selectBatchIds(org.mockito.ArgumentMatchers.anyCollection()))
+            .thenReturn(java.util.List.of(instance));
+        org.mockito.Mockito.when(positionStateService.findUnclosed()).thenReturn(java.util.List.of());
+        org.mockito.Mockito.when(positionStateService.findClosedProtectionCleanupPending())
+            .thenReturn(java.util.List.of(state));
+
+        var service = new StrategyPluginVersionAuditService(
+            strategyMapper, instanceMapper, positionStateService, registry);
+
+        var diagnostics = service.auditMissingPluginVersions();
+
+        org.junit.jupiter.api.Assertions.assertTrue(diagnostics.stream().anyMatch(message ->
+            message.contains("未完成持仓快照引用的插件版本未部署")
+                && message.contains("strategyId=21")
+                && message.contains("instanceId=31")
+                && message.contains("positionId=41")
+                && message.contains("pluginCode=kline_slope_rate")
+                && message.contains("pluginVersion=1.0")));
+    }
+
 }
