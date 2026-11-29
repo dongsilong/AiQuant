@@ -48,7 +48,7 @@ public class DualHedgeOrderFactRecoveryService {
     public RecoveryResult inspect(QuantStrategyHedgeRound round, ExchangeGateway.Credential credential) {
         if (round == null || round.getId() == null || round.getCredentialId() == null
             || round.getStrategyId() == null || round.getInstanceId() == null
-            || round.getStrategyCycleKey() == null || round.getSymbol() == null || round.getSymbol().isBlank()
+            || round.getHedgeRoundKey() == null || round.getSymbol() == null || round.getSymbol().isBlank()
             || credential == null) {
             throw new IllegalArgumentException("双开订单恢复缺少轮次或有效凭证");
         }
@@ -86,7 +86,7 @@ public class DualHedgeOrderFactRecoveryService {
                                  String leg, String idempotencyKey, String roundClientOrderId, Long roundOrderId,
                                  String persistedLegStatus, List<ExchangeGateway.PositionSnapshot> positions) {
         if (idempotencyKey == null || idempotencyKey.isBlank()) {
-            idempotencyKey = round.getStrategyCycleKey() + ":" + leg + ":OPEN";
+            idempotencyKey = round.getHedgeRoundKey() + ":" + leg + ":OPEN";
         }
         QuantExecutionRecord execution = executionRecordService.find(round.getCredentialId(), idempotencyKey);
         boolean identityConflict = execution != null && (!"OPEN".equalsIgnoreCase(execution.getOperationType())
@@ -211,8 +211,8 @@ public class DualHedgeOrderFactRecoveryService {
             state = new QuantStrategyPositionState();
             state.setInstanceId(round.getInstanceId());
             state.setLegKey(leg);
-            state.setPositionCycleKey(DualHedgePositionCycleKey.of(round.getStrategyCycleKey(), leg));
-            state.setStrategyCycleKey(round.getStrategyCycleKey());
+            state.setPositionCycleKey(DualHedgePositionCycleKey.of(round.getHedgeRoundKey(), leg));
+            state.setStrategyCycleKey(round.getHedgeRoundKey());
             state.setPositionId(localPosition.getId());
             state.setDirection(leg);
             state.setEntryPrice(position.entryPrice());
@@ -229,12 +229,12 @@ public class DualHedgeOrderFactRecoveryService {
             state.setExchangeProtectionReady(false);
             state.setOpenedAt(LocalDateTime.ofInstant(order.createTime(), ZoneId.of("Asia/Shanghai")));
         } else {
-            if (!round.getStrategyCycleKey().equals(state.getStrategyCycleKey())
+            if (!round.getHedgeRoundKey().equals(state.getStrategyCycleKey())
                 || !leg.equals(state.getLegKey()) || !"OPEN".equalsIgnoreCase(state.getStatus())
                 || state.getDirection() != null && !leg.equalsIgnoreCase(state.getDirection())
                 || state.getEntryPrice() != null && state.getEntryPrice().compareTo(position.entryPrice()) != 0) {
                 throw new IllegalStateException("双开持仓状态与已核实轮次冲突，拒绝覆盖: hedgeRoundKey="
-                    + round.getStrategyCycleKey() + ", leg=" + leg);
+                    + round.getHedgeRoundKey() + ", leg=" + leg);
             }
             state.setStatus("OPEN");
             state.setPositionId(localPosition.getId());
@@ -247,7 +247,7 @@ public class DualHedgeOrderFactRecoveryService {
                     ? round.getTargetMarginPerLeg() : position.margin());
             if (state.getEntryEquitySnapshot() == null) state.setEntryEquitySnapshot(round.getEntryEquitySnapshot());
             if (state.getFrozenLeverage() == null) state.setFrozenLeverage(position.leverage() == null ? round.getLeverage() : position.leverage());
-            if (state.getPositionCycleKey() == null) state.setPositionCycleKey(round.getStrategyCycleKey() + ":" + leg);
+            if (state.getPositionCycleKey() == null) state.setPositionCycleKey(round.getHedgeRoundKey() + ":" + leg);
             if (state.getRealizedPnl() == null) state.setRealizedPnl(BigDecimal.ZERO);
             if (state.getStrategyParamsSnapshot() == null) state.setStrategyParamsSnapshot(round.getStrategyParamsSnapshot());
             if (state.getTrailingArmed() == null) state.setTrailingArmed(false);
@@ -416,7 +416,7 @@ public class DualHedgeOrderFactRecoveryService {
     }
 
     private static String idempotencyKeyFor(QuantStrategyHedgeRound round, String leg) {
-        return round.getStrategyCycleKey() + ":" + leg + ":OPEN";
+        return round.getHedgeRoundKey() + ":" + leg + ":OPEN";
     }
 
     public record RecoveryResult(String longLegStatus, String shortLegStatus, String roundStatus,
