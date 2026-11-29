@@ -84,6 +84,8 @@ SELECT k.credential_id, k.symbol, k.exchange_trade_id,
          WHEN NOT (j.price <=> t.price) THEN 'ACCOUNT_PRICE_MISMATCH'
          WHEN t.strategy_id IS NOT NULL AND NOT (t.strategy_id <=> i.strategy_id) THEN 'ACCOUNT_STRATEGY_MISMATCH'
          WHEN t.strategy_instance_id IS NOT NULL AND NOT (t.strategy_instance_id <=> i.strategy_instance_id) THEN 'ACCOUNT_INSTANCE_MISMATCH'
+         WHEN t.position_side IS NOT NULL AND i.position_side IS NOT NULL
+              AND UPPER(t.position_side) NOT IN ('BOTH', UPPER(i.position_side)) THEN 'ACCOUNT_POSITION_SIDE_INTENT_MISMATCH'
          WHEN j.attribution_status='CONFLICT' THEN 'JOURNAL_CONFLICT'
          WHEN j.attribution_status<>'ATTRIBUTED' THEN 'ATTRIBUTION_STATUS_MISMATCH'
          WHEN i.exchange_order_id IS NULL THEN 'ORDER_INTENT_MISSING'
@@ -97,7 +99,7 @@ SELECT k.credential_id, k.symbol, k.exchange_trade_id,
          WHEN NOT (i.strategy_id <=> a.strategy_id) THEN 'STRATEGY_MISMATCH'
          WHEN NOT (i.strategy_instance_id <=> a.strategy_instance_id) THEN 'INSTANCE_MISMATCH'
          WHEN NOT (UPPER(i.exchange_side) <=> UPPER(j.side)) THEN 'INTENT_SIDE_MISMATCH'
-         WHEN j.position_side IS NOT NULL AND NOT (UPPER(j.position_side) <=> UPPER(i.position_side)) THEN 'POSITION_SIDE_MISMATCH'
+         WHEN j.position_side IS NOT NULL AND UPPER(j.position_side) NOT IN ('BOTH', UPPER(i.position_side)) THEN 'POSITION_SIDE_MISMATCH'
          WHEN NOT (DATE_FORMAT(j.trade_time,'%Y-%m-%d %H:%i:%s') <=> DATE_FORMAT(a.trade_time,'%Y-%m-%d %H:%i:%s')) THEN 'TRADE_TIME_MISMATCH'
          ELSE 'CONSISTENT'
        END AS reconciliation_status
