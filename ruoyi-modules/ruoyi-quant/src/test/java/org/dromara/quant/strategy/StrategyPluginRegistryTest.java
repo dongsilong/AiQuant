@@ -61,7 +61,29 @@ class StrategyPluginRegistryTest {
         assertThrows(IllegalArgumentException.class, () -> registry.require("sample", "1.0"));
     }
 
-    private static final class TestPlugin implements StrategyPlugin {
+
+    @Test
+    void exposesOnlyPluginsThatOwnAnIndependentRuntimeExtension() {
+        RuntimeTestPlugin runtimePlugin = new RuntimeTestPlugin();
+        StrategyPluginRegistry registry = new StrategyPluginRegistry(List.of(
+            new TestPlugin("sample", "1.0"), runtimePlugin));
+
+        assertEquals(List.of(runtimePlugin), registry.runtimeExtensions());
+    }
+
+    private static final class RuntimeTestPlugin extends TestPlugin implements StrategyRuntimeExtension {
+        private RuntimeTestPlugin() {
+            super("runtime", "1.0");
+        }
+
+        @Override
+        public boolean ensureRuntime(org.dromara.quant.strategy.domain.QuantStrategyInstance instance,
+                                     org.dromara.quant.strategy.domain.QuantStrategy strategy) {
+            return true;
+        }
+    }
+
+    private static class TestPlugin implements StrategyPlugin {
         private final StrategyDescriptor descriptor;
 
         private TestPlugin(String code, String version) {

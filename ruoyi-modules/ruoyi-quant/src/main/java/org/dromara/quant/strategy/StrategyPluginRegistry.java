@@ -73,6 +73,19 @@ public class StrategyPluginRegistry {
     }
 
     /**
+     * 返回实现了独立运行时扩展接口的插件。公共运行时通过该集合广播通用生命周期事件，
+     * 不按插件编码分支，也不把扩展实例并入普通 ActiveRuntime。
+     */
+    public List<StrategyRuntimeExtension> runtimeExtensions() {
+        return plugins.values().stream()
+            .flatMap(versions -> versions.values().stream())
+            .filter(StrategyRuntimeExtension.class::isInstance)
+            .map(StrategyRuntimeExtension.class::cast)
+            .distinct()
+            .toList();
+    }
+
+    /**
      * 判断指定插件版本是否存在精确实现，不进行版本回退。
      */
     public boolean isRegistered(String code, String version) {
