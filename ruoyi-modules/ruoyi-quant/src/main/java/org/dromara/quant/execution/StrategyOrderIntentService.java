@@ -3,7 +3,6 @@ package org.dromara.quant.execution;
 import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
 import org.dromara.quant.exchange.ExchangeGateway;
-import org.dromara.quant.runtime.DualHedgePositionCycleKey;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 
@@ -85,7 +84,7 @@ public class StrategyOrderIntentService {
     }
 
     /**
-     * TESTNET 双开订单接受后，只能把订单身份绑定到发送前已持久化的轮次来源。
+     * TESTNET 策略订单接受后，只能绑定到发送前已持久化的持仓周期来源。
      * 不允许在接受后凭订单方向补造预派发归属。
      */
     public void recordAccepted(long credentialId, long strategyId, long instanceId, String operation,
@@ -98,18 +97,18 @@ public class StrategyOrderIntentService {
             || positionCycleKey == null || positionCycleKey.isBlank() || request.positionSide() == null
             || !"OPEN".equalsIgnoreCase(operation)
             || request.side() == null || !java.util.Set.of("BUY", "SELL").contains(request.side().toUpperCase(Locale.ROOT))) {
-            throw new IllegalStateException("缺少 TESTNET 双开订单的确定身份或持仓周期键");
+            throw new IllegalStateException("缺少 TESTNET 策略订单的确定身份或持仓周期键");
         }
         String role = operation.toUpperCase(Locale.ROOT);
         String side = request.side().toUpperCase(Locale.ROOT);
         String positionSide = request.positionSide().toUpperCase(Locale.ROOT);
         if (!java.util.Set.of("LONG", "SHORT").contains(positionSide)
-            || !DualHedgePositionCycleKey.matchesOpenIdempotencyKey(idempotencyKey, positionSide, positionCycleKey)) {
-            throw new IllegalStateException("TESTNET 双开订单的持仓方向与轮次周期键不匹配");
+            || idempotencyKey == null || idempotencyKey.isBlank()) {
+            throw new IllegalStateException("TESTNET 策略订单的持仓方向或幂等标识无效");
         }
         String expected = (positionSide.equals("LONG") == role.equals("OPEN")) ? "BUY" : "SELL";
         if (!expected.equals(side) || request.reduceOnly()) {
-            throw new IllegalStateException("TESTNET 双开订单开平仓方向与持仓方向冲突");
+            throw new IllegalStateException("TESTNET 策略订单开平仓方向与持仓方向冲突");
         }
         record(credentialId, strategyId, instanceId, role, request, accepted, positionCycleKey);
     }

@@ -493,7 +493,7 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
                     && openCommand != null && openCommand.positionCycleKey() != null) {
                     StrategyPreDispatchIntentService preDispatch = testnetPreDispatchIntentService;
                     if (preDispatch == null) {
-                        throw new IllegalStateException("缺少 TESTNET 双开预派发来源记录服务，拒绝发送订单");
+                        throw new IllegalStateException("缺少 TESTNET 策略预派发来源记录服务，拒绝发送订单");
                     }
                     preDispatch.recordTestnetOpenIntent(credentialId, strategyId, strategyInstanceId, symbol,
                         idempotencyKey, request.clientOrderId(), request.positionSide(), request.side(), openCommand.positionCycleKey());
