@@ -44,7 +44,7 @@ public class StrategyFillReplayService {
         }
         List<ExchangeGateway.TradeSnapshot> sorted = new ArrayList<>(exchangeFills);
         for (var trade : sorted) {
-            if (trade == null || trade.time() == null || trade.tradeId() == null || trade.tradeId() <= 0 || trade.orderId() == null
+            if (trade == null || trade.time() == null || trade.tradeId() == null || trade.tradeId() <= 0 || trade.orderId() == null || trade.side() == null
                 || !normalizedSymbol.equals(TradingSymbolValidator.normalize(trade.symbol()))
                 || trade.commissionAsset() == null || !trade.commissionAsset().matches("[A-Z0-9]{2,20}")) {
                 throw new IllegalStateException("Invalid Binance fill in replay window");
@@ -86,7 +86,7 @@ public class StrategyFillReplayService {
             String fillPositionSide = trade.positionSide() == null ? null : trade.positionSide().toUpperCase(Locale.ROOT);
             if (order.getSide() == null || !order.getSide().equalsIgnoreCase(trade.side())
                 || !trade.side().equalsIgnoreCase(String.valueOf(origin.get("exchange_side")))
-                || orderPositionSide != null && !Set.of("BOTH", side.name()).contains(orderPositionSide)
+                || orderPositionSide == null || !Set.of("BOTH", side.name()).contains(orderPositionSide)
                 || fillPositionSide != null && !Set.of("BOTH", side.name()).contains(fillPositionSide)
                 || fillPositionSide != null && orderPositionSide != null && !fillPositionSide.equals(orderPositionSide)) {
                 return quarantined(trade.tradeId());
