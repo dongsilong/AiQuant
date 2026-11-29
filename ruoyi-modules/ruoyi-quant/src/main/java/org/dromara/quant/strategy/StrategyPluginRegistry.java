@@ -73,6 +73,14 @@ public class StrategyPluginRegistry {
     }
 
     /**
+     * 判断指定插件版本是否存在精确实现，不进行版本回退。
+     */
+    public boolean isRegistered(String code, String version) {
+        Map<String, StrategyPlugin> versions = plugins.get(code);
+        return versions != null && version != null && versions.containsKey(version);
+    }
+
+    /**
      * 管理端只展示每个插件编码的当前最高版本。
      */
     public List<StrategyDescriptor> descriptors() {
