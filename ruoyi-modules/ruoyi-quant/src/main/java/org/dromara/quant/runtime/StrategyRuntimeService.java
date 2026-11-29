@@ -3541,8 +3541,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
      * 三层止损并存；插件仍只负责自身信号，不访问交易所。
      */
     private List<ProtectionSignal> protectionSignals(ActiveRuntime runtime, StrategyContext context, Map<String, Object> params) {
-        return runtime.plugin.evaluateProtection(context, params, resolveHardStopRatio(runtime),
-            runtime.state == null ? null : runtime.state.getStopLossPrice(),
+        return runtime.plugin.evaluateProtection(context, params, null, null,
             runtime.state == null ? null : runtime.state.getFrozenSymbolStopLossRatio());
     }
 
@@ -3554,7 +3553,9 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         if (runtime.plugin.requiresInitialTakeProfitQuantity() && !hasFrozenProtectionFacts(runtime)) {
             return List.of();
         }
-        List<ProtectionSignal> signals = protectionSignals(runtime, context, params);
+        List<ProtectionSignal> signals = runtime.plugin.evaluateProtection(context, params, resolveHardStopRatio(runtime),
+            runtime.state == null ? null : runtime.state.getStopLossPrice(),
+            runtime.state == null ? null : runtime.state.getFrozenSymbolStopLossRatio());
         List<ProtectionSignal> normalized = signals.stream().map(signal -> {
             BigDecimal trigger = runtime.protectionRule == null ? signal.triggerPrice()
                 : org.dromara.quant.exchange.QuantityNormalizer.protectionPrice(signal.triggerPrice(), runtime.protectionRule, context.direction(), signal.orderType());
