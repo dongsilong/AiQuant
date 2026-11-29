@@ -19,6 +19,7 @@ import org.bouncycastle.crypto.CryptoException;
 import org.dromara.quant.config.QuantProperties;
 import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.exchange.ExchangeMarketPort;
+import org.dromara.quant.exchange.TradingSymbolValidator;
 import org.springframework.stereotype.Component;
 
 import java.math.BigDecimal;
@@ -1000,19 +1001,10 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
      * Every returned LONG/SHORT/BOTH row must agree. Missing getters, empty
      * data or conflicting facts fail closed rather than acknowledging settings.
      */
-    static boolean isValidTradingSymbol(String symbol) {
-        if (symbol == null || symbol.isBlank()) {
-            return false;
-        }
-        String normalized = symbol.trim();
-        int length = normalized.codePointCount(0, normalized.length());
-        return length >= 2 && length <= 32;
-    }
-
     @Override
     public org.dromara.quant.exchange.ExchangeAccountPort.SymbolTradingSettings querySymbolTradingSettings(Credential credential, String symbol) {
         requireCredential(credential);
-        if (!isValidTradingSymbol(symbol)) {
+        if (!TradingSymbolValidator.isValid(symbol)) {
             throw new IllegalArgumentException("Binance 交易设置回查缺少有效交易对");
         }
         var rows = signedRead(credential, RestRequestScheduler.Kind.ACCOUNT,
