@@ -86,6 +86,74 @@ class BinanceGatewayAccountQueryTest {
     }
 
     @Test
+    void missingPositionQuantityFailsClosedInsteadOfBecomingAnEmptySnapshot() throws IOException {
+        var paths = new java.util.concurrent.CopyOnWriteArrayList<String>();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", exchange -> {
+            String path = exchange.getRequestURI().getPath();
+            paths.add(path);
+            String response = path.endsWith("/time")
+                ? "{\\"serverTime\\":" + System.currentTimeMillis() + "}"
+                : path.endsWith("/fapi/v3/positionRisk")
+                    ? "[{\\"symbol\\":\\"BTCUSDT\\",\\"positionSide\\":\\"LONG\\"}]"
+                    : "[]";
+            byte[] body = response.getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, body.length);
+            exchange.getResponseBody().write(body);
+            exchange.close();
+        });
+        server.start();
+        try {
+            var properties = new QuantProperties();
+            properties.getBinance().setBaseUrl("http://127.0.0.1:" + server.getAddress().getPort());
+            var adapter = new BinanceGatewayAdapter(properties);
+            var credential = new ExchangeGateway.Credential("key", "secret", "HMAC", "LIVE");
+
+            org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
+                () -> adapter.queryPositions(credential, "BTCUSDT"));
+
+            assertTrue(paths.contains("/fapi/v3/positionRisk"));
+            assertTrue(!paths.contains("/fapi/v2/positionRisk"), "incomplete position facts must stop before leverage lookup");
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void symbolPositionQueryRejectsRowsOutsideRequestedSymbol() throws IOException {
+        var paths = new java.util.concurrent.CopyOnWriteArrayList<String>();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", exchange -> {
+            String path = exchange.getRequestURI().getPath();
+            paths.add(path);
+            String response = path.endsWith("/time")
+                ? "{\\"serverTime\\":" + System.currentTimeMillis() + "}"
+                : path.endsWith("/fapi/v3/positionRisk")
+                    ? "[{\\"symbol\\":\\"ETHUSDT\\",\\"positionSide\\":\\"LONG\\",\\"positionAmt\\":\\"1\\"}]"
+                    : "[]";
+            byte[] body = response.getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, body.length);
+            exchange.getResponseBody().write(body);
+            exchange.close();
+        });
+        server.start();
+        try {
+            var properties = new QuantProperties();
+            properties.getBinance().setBaseUrl("http://127.0.0.1:" + server.getAddress().getPort());
+            var adapter = new BinanceGatewayAdapter(properties);
+            var credential = new ExchangeGateway.Credential("key", "secret", "HMAC", "LIVE");
+
+            org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
+                () -> adapter.queryPositions(credential, "BTCUSDT"));
+
+            assertTrue(paths.contains("/fapi/v3/positionRisk"));
+            assertTrue(!paths.contains("/fapi/v2/positionRisk"), "out-of-scope position facts must stop before leverage lookup");
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
     void emptyPositionsDoNotRequestLeverageEndpoint() throws IOException {
         var paths = new java.util.concurrent.CopyOnWriteArrayList<String>();
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
