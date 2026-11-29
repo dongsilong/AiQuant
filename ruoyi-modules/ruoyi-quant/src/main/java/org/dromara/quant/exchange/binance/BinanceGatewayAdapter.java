@@ -1001,18 +1001,12 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
      * Every returned LONG/SHORT/BOTH row must agree. Missing getters, empty
      * data or conflicting facts fail closed rather than acknowledging settings.
      */
-    static boolean isValidTradingSymbol(String symbol) {
-        return TradingSymbolValidator.isValid(symbol);
-    }
-
     @Override
     public org.dromara.quant.exchange.ExchangeAccountPort.SymbolTradingSettings querySymbolTradingSettings(Credential credential, String symbol) {
         requireCredential(credential);
-        if (!isValidTradingSymbol(symbol)) {
-            throw new IllegalArgumentException("Binance 交易设置回查缺少有效交易对");
-        }
+        String normalizedSymbol = TradingSymbolValidator.normalize(symbol);
         var rows = signedRead(credential, RestRequestScheduler.Kind.ACCOUNT,
-            client -> client.positionInformationV2(symbol.trim().toUpperCase(Locale.ROOT), RECV_WINDOW_MILLIS).getData());
+            client -> client.positionInformationV2(normalizedSymbol, RECV_WINDOW_MILLIS).getData());
         if (rows == null || rows.isEmpty()) {
             throw new IllegalStateException("Binance 未返回可核实的交易对保证金/杠杆配置");
         }
