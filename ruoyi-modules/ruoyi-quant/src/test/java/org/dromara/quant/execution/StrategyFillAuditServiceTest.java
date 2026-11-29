@@ -130,7 +130,7 @@ class StrategyFillAuditServiceTest {
 
         var result = audit.reconcile(1L, "btcusdt", 20);
 
-        assertEquals(4, result.sampledCount());
+        assertEquals(5, result.sampledCount());
         assertEquals(1L, result.sampledStatusCounts().get("CONSISTENT"));
         assertEquals(1L, result.sampledStatusCounts().get("JOURNAL_WITHOUT_ALLOCATION"));
         assertEquals(1L, result.sampledStatusCounts().get("ALLOCATION_WITHOUT_JOURNAL"));
@@ -173,10 +173,10 @@ class StrategyFillAuditServiceTest {
               realized_pnl DECIMAL(38,16), trade_time TIMESTAMP)
             """);
         var time = java.sql.Timestamp.valueOf("2026-11-30 10:00:00");
-        jdbc.update("INSERT INTO quant_strategy_fill_journal VALUES (1,1,'BTCUSDT',101,501,'ATTRIBUTED','BUY','LONG',1,100,0.1,'USDT',0,?)", time);
+        jdbc.update("INSERT INTO quant_strategy_fill_journal VALUES (1,1,'BTCUSDT',101,501,'ATTRIBUTED','BUY','BOTH',1,100,0.1,'USDT',0,?)", time);
         jdbc.update("INSERT INTO quant_strategy_fill_allocation VALUES (1,'BTCUSDT',101,501,10,20,'BUY',1,100,0.1,'USDT',0,?)", time);
         jdbc.update("INSERT INTO quant_strategy_order_intent VALUES (1,'BTCUSDT',501,10,20,'LONG','OPEN','BUY','client-501')");
-        jdbc.update("INSERT INTO quant_trade VALUES (1,'BTCUSDT',101,501,10,20,'BUY','LONG',1,100,0,0,?)", time);
+        jdbc.update("INSERT INTO quant_trade VALUES (1,'BTCUSDT',101,501,10,20,'BUY','BOTH',1,100,0,0,?)", time);
         jdbc.update("INSERT INTO quant_strategy_fill_journal VALUES (2,1,'BTCUSDT',102,502,'ATTRIBUTED','SELL','LONG',1,101,0.1,'USDT',1,?)", time);
         jdbc.update("INSERT INTO quant_strategy_fill_allocation VALUES (1,'BTCUSDT',102,502,10,20,'SELL',1,101,0.1,'USDT',1,?)", time);
         jdbc.update("INSERT INTO quant_strategy_order_intent VALUES (1,'BTCUSDT',502,10,20,'LONG','CLOSE','SELL','client-502')");
@@ -185,6 +185,10 @@ class StrategyFillAuditServiceTest {
         jdbc.update("INSERT INTO quant_strategy_fill_allocation VALUES (1,'BTCUSDT',104,504,10,20,'BUY',1,100,0.1,'USDT',0,?)", time);
         jdbc.update("INSERT INTO quant_strategy_order_intent VALUES (1,'BTCUSDT',504,10,20,'LONG','OPEN','BUY','client-504')");
         jdbc.update("INSERT INTO quant_trade VALUES (1,'BTCUSDT',104,504,10,20,'BUY','LONG',2,100,0,0,?)", time);
+        jdbc.update("INSERT INTO quant_strategy_fill_journal VALUES (5,1,'BTCUSDT',105,505,'ATTRIBUTED','BUY','LONG',1,100,0.1,'USDT',0,?)", time);
+        jdbc.update("INSERT INTO quant_strategy_fill_allocation VALUES (1,'BTCUSDT',105,505,10,20,'BUY',1,100,0.1,'USDT',0,?)", time);
+        jdbc.update("INSERT INTO quant_strategy_order_intent VALUES (1,'BTCUSDT',505,10,20,'LONG','OPEN','BUY','client-505')");
+        jdbc.update("INSERT INTO quant_trade VALUES (1,'BTCUSDT',105,505,10,20,'BUY','SHORT',1,100,0,0,?)", time);
 
         var conf = new Configuration();
         conf.addMapper(StrategyFillAllocationMapper.class);
@@ -200,6 +204,7 @@ class StrategyFillAuditServiceTest {
         assertEquals(1L, result.sampledStatusCounts().get("MISSING_ACCOUNT_TRADE"));
         assertEquals(1L, result.sampledStatusCounts().get("ACCOUNT_TRADE_WITHOUT_JOURNAL"));
         assertEquals(1L, result.sampledStatusCounts().get("ACCOUNT_QUANTITY_MISMATCH"));
+        assertEquals(1L, result.sampledStatusCounts().get("ACCOUNT_POSITION_SIDE_MISMATCH"));
         assertEquals("LIMITED_SAMPLE_COUNTS_ONLY", result.countScope());
         assertTrue(result.financialComparisonScope().contains("默认 0"));
     }
