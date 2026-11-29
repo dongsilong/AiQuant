@@ -23,6 +23,20 @@ public interface StrategyPlugin {
     /**
      * 声明策略额外需要订阅的行情周期。公共运行时负责订阅和分发，不识别具体策略类型。
      */
+    /**
+     * 声明主行情周期启动时需要加载的历史 K 线数量。
+     */
+    default int requiredPrimaryMarketHistoryBars(String interval, Map<String, Object> params) {
+        return 2;
+    }
+
+    /**
+     * 声明策略计算是否依赖主行情周期的上一根参考 K 线。
+     */
+    default boolean requiresPrimaryMarketReference() {
+        return false;
+    }
+
     default List<String> requiredAdditionalMarketIntervals(Map<String, Object> params) {
         return List.of();
     }
