@@ -43,6 +43,8 @@ WITH journal_rows AS (
            MIN(trade_time) AS trade_time
     FROM quant_strategy_fill_journal
     WHERE credential_id=#{credentialId} AND (#{symbol} IS NULL OR symbol=#{symbol})
+      AND (#{cursorSymbol} IS NULL OR symbol>#{cursorSymbol}
+         OR (symbol=#{cursorSymbol} AND exchange_trade_id>#{cursorTradeId}))
     GROUP BY credential_id, symbol, exchange_trade_id
 ),
 allocation_rows AS (
@@ -54,6 +56,8 @@ allocation_rows AS (
            MIN(realized_pnl) AS realized_pnl, MIN(trade_time) AS trade_time
     FROM quant_strategy_fill_allocation
     WHERE credential_id=#{credentialId} AND (#{symbol} IS NULL OR symbol=#{symbol})
+      AND (#{cursorSymbol} IS NULL OR symbol>#{cursorSymbol}
+         OR (symbol=#{cursorSymbol} AND exchange_trade_id>#{cursorTradeId}))
     GROUP BY credential_id, symbol, exchange_trade_id
 ),
 account_rows AS (
@@ -64,6 +68,8 @@ account_rows AS (
            MIN(price) AS price, MIN(trade_time) AS trade_time
     FROM quant_trade
     WHERE credential_id=#{credentialId} AND (#{symbol} IS NULL OR symbol=#{symbol})
+      AND (#{cursorSymbol} IS NULL OR symbol>#{cursorSymbol}
+         OR (symbol=#{cursorSymbol} AND exchange_trade_id>#{cursorTradeId}))
     GROUP BY credential_id, symbol, exchange_trade_id
 ),
 intent_rows AS (
@@ -73,6 +79,8 @@ intent_rows AS (
            MIN(exchange_side) AS exchange_side
     FROM quant_strategy_order_intent
     WHERE credential_id=#{credentialId} AND (#{symbol} IS NULL OR symbol=#{symbol})
+      AND (#{cursorSymbol} IS NULL OR symbol>#{cursorSymbol}
+         OR (symbol=#{cursorSymbol} AND exchange_trade_id>#{cursorTradeId}))
     GROUP BY credential_id, symbol, exchange_order_id
 ),
 fill_keys AS (
@@ -146,8 +154,6 @@ LEFT JOIN account_rows t
 LEFT JOIN intent_rows i
   ON i.credential_id=k.credential_id AND i.symbol=k.symbol
  AND i.exchange_order_id=COALESCE(j.exchange_order_id,a.exchange_order_id,t.exchange_order_id)
-WHERE (#{cursorSymbol} IS NULL OR k.symbol>#{cursorSymbol}
-       OR (k.symbol=#{cursorSymbol} AND k.exchange_trade_id>#{cursorTradeId}))
 ORDER BY k.symbol ASC, k.exchange_trade_id ASC
 LIMIT #{limitPlusOne}
 ]]></select>
@@ -183,13 +189,13 @@ fill_keys AS (
 )
 SELECT
   (SELECT COUNT(*) FROM journal_rows) AS journal_identity_count,
-  (SELECT COALESCE(SUM(row_total),0) FROM journal_rows) AS journal_row_total,
+  (SELECT COALESCE(SUM(row_total),0) FROM journal_rows) AS journal_row_count,
   (SELECT COALESCE(SUM(row_total-1),0) FROM journal_rows) AS journal_duplicate_rows,
   (SELECT COUNT(*) FROM allocation_rows) AS allocation_identity_count,
-  (SELECT COALESCE(SUM(row_total),0) FROM allocation_rows) AS allocation_row_total,
+  (SELECT COALESCE(SUM(row_total),0) FROM allocation_rows) AS allocation_row_count,
   (SELECT COALESCE(SUM(row_total-1),0) FROM allocation_rows) AS allocation_duplicate_rows,
   (SELECT COUNT(*) FROM account_rows) AS account_identity_count,
-  (SELECT COALESCE(SUM(row_total),0) FROM account_rows) AS account_row_total,
+  (SELECT COALESCE(SUM(row_total),0) FROM account_rows) AS account_row_count,
   (SELECT COALESCE(SUM(row_total-1),0) FROM account_rows) AS account_duplicate_rows,
   (SELECT COUNT(*) FROM intent_rows) AS order_intent_identity_count,
   (SELECT COALESCE(SUM(row_total),0) FROM intent_rows) AS order_intent_row_count,
