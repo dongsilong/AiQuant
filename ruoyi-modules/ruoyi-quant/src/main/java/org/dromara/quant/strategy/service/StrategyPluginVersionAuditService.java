@@ -138,8 +138,8 @@ public class StrategyPluginVersionAuditService {
                 continue;
             }
             Long strategyId = strategyIdByInstanceId.get(state.getInstanceId());
-            String location = "instanceId=" + state.getInstanceId() + ", positionId=" + state.getPositionId()
-                + ", cycleKey=" + state.getPositionCycleKey();
+            String location = "strategyId=" + strategyId + ", instanceId=" + state.getInstanceId()
+                + ", positionId=" + state.getPositionId() + ", cycleKey=" + state.getPositionCycleKey();
             String snapshotJson = state.getStrategyParamsSnapshot();
             if (snapshotJson == null || snapshotJson.isBlank()) {
                 diagnostics.add("未完成持仓快照缺失插件身份，历史版本无法确认: " + location);
