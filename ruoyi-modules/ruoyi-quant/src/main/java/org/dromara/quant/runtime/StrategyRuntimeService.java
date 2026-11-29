@@ -1419,7 +1419,9 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         nextLiveStreamOwnershipLogAt.remove(instance.getId());
 
         ActiveRuntime existingRuntime = activeRuntimes.get(instance.getId());
-        boolean runtimeAlreadyActive = existingRuntime != null && existingRuntime.matches(strategy.getPluginCode(), symbol.getSymbol(), strategySymbol.getIntervalCode(), credential.getId());
+        boolean runtimeAlreadyActive = existingRuntime != null
+            && existingRuntime.matches(strategy.getPluginCode(), symbol.getSymbol(), strategySymbol.getIntervalCode(), credential.getId())
+            && Objects.equals(existingRuntime.plugin.descriptor().version(), strategy.getPluginVersion());
         // Check only before creating a runtime. Existing runtimes must remain alive to recover pending exchange actions.
         if (!runtimeAlreadyActive && !"PAPER".equalsIgnoreCase(credential.getRunMode())
             && !protectionOrderService.recoverDispatchBeforeStrategyStart(credential.getId(), symbol.getSymbol())) {
@@ -1435,7 +1437,8 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         }
 
         ActiveRuntime current = activeRuntimes.get(instance.getId());
-        if (current != null && current.matches(strategy.getPluginCode(), symbol.getSymbol(), strategySymbol.getIntervalCode(), credential.getId())) {
+        if (current != null && current.matches(strategy.getPluginCode(), symbol.getSymbol(), strategySymbol.getIntervalCode(), credential.getId())
+            && Objects.equals(current.plugin.descriptor().version(), strategy.getPluginVersion())) {
             synchronized (current) {
                 Map<String, Object> refreshed = mergedParams(strategy, strategySymbol);
                 org.dromara.quant.strategy.StrategyParameterValidator.validate(current.plugin, refreshed);
@@ -1461,7 +1464,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             if (leaseSnapshot == null) return false;
         }
 
-        StrategyPlugin plugin = pluginRegistry.require(strategy.getPluginCode());
+        StrategyPlugin plugin = pluginRegistry.require(strategy.getPluginCode(), strategy.getPluginVersion());
         Map<String, Object> params = mergedParams(strategy, strategySymbol);
         org.dromara.quant.strategy.StrategyParameterValidator.validate(plugin, params);
         validateProtectionRatios(strategy, strategySymbol);
