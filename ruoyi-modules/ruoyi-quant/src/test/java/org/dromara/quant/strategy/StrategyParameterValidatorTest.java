@@ -36,8 +36,6 @@ class StrategyParameterValidatorTest {
 
     @Test
     void validatesGenericSchemaTypesRangesAndRequiredValues() {
-        StrategyPlugin schemaPlugin = new KlineSlopeRateStrategy() {
-        };
         List<StrategyParameterDescriptor> descriptors = List.of(
             new StrategyParameterDescriptor("count", "数量", "number", BigDecimal.ONE,
                 true, BigDecimal.ZERO, BigDecimal.TEN, true, false, List.of(), null),
