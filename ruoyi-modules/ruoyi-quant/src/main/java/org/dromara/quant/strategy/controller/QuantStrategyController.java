@@ -132,6 +132,17 @@ public class QuantStrategyController {
         return R.ok(pluginVersionAuditService.findRetirementBlockers(pluginCode, pluginVersion));
     }
 
+    /**
+     * 插件部署/退役前置门禁；存在未完成引用时返回失败，供发布流程调用。
+     */
+    @SaCheckPermission("quant:strategy:query")
+    @PostMapping("/plugin-version/{pluginCode}/{pluginVersion}/retirement-check")
+    public R<Boolean> assertPluginVersionCanRetire(@PathVariable String pluginCode, @PathVariable String pluginVersion) {
+        assertPluginVersionAuditAdmin();
+        pluginVersionAuditService.assertCanRetire(pluginCode, pluginVersion);
+        return R.ok(true);
+    }
+
     private void assertPluginVersionAuditAdmin() {
         if (!LoginHelper.isSuperAdmin(LoginHelper.getUserId())) {
             throw new ServiceException("仅超级管理员可执行全局插件版本审计");
