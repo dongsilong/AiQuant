@@ -22,6 +22,28 @@ class KlineSlopeRateStrategyTest {
     }
 
     @Test
+    void waitsForFreshMarketDataOnlyAfterSlopeEntryConditionIsMet() {
+        StrategyContext rising = context(null, null, new BigDecimal("100"), new BigDecimal("102"), false, null, null);
+        EntryEvaluation waiting = strategy.evaluateEntry(rising, Map.of(), EntryMarketData.unavailable("STALE_EVENT"));
+        assertEquals(EntryEvaluation.Status.WAITING_MARKET_DATA, waiting.status());
+        assertEquals("STALE_EVENT", waiting.reason());
+
+        StrategyContext flat = context(null, null, new BigDecimal("100"), new BigDecimal("100.1"), false, null, null);
+        assertEquals(EntryEvaluation.Status.NO_SIGNAL,
+            strategy.evaluateEntry(flat, Map.of(), EntryMarketData.unavailable("STALE_EVENT")).status());
+    }
+
+    @Test
+    void entryEvaluationAllowsSignalWhenMaDirectionMatches() {
+        StrategyContext rising = context(null, null, new BigDecimal("100"), new BigDecimal("102"), false, null, null);
+        EntryMarketData marketData = EntryMarketData.ready(Map.of(
+            "ma5", new BigDecimal("101.5"), "ma7", new BigDecimal("101.2")));
+        EntryEvaluation result = strategy.evaluateEntry(rising, Map.of(), marketData);
+        assertEquals(EntryEvaluation.Status.SIGNAL_READY, result.status());
+        assertEquals(EntrySignal.Direction.LONG, result.signal().orElseThrow().direction());
+    }
+
+    @Test
     void slopeDiagnosticLogIsRateLimitedPerSymbol() {
         String symbol = "TEST-" + java.util.UUID.randomUUID();
         assertTrue(KlineSlopeRateStrategy.shouldLogSlope(symbol, 1_000));
