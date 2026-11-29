@@ -282,6 +282,19 @@ public final class KlineSlopeRateStrategy implements StrategyPlugin {
         return value == null || Boolean.parseBoolean(String.valueOf(value));
     }
 
+    @Override
+    public boolean supportsMarketTelemetry() {
+        return true;
+    }
+
+    @Override
+    public StrategyMarketTelemetry evaluateMarketTelemetry(StrategyContext context, Map<String, Object> params) {
+        SlopeEvaluation evaluation = calculateSlope(context, params);
+        return evaluation == null ? null : new StrategyMarketTelemetry(
+            evaluation.currentPrice(), evaluation.referenceOpenPrice(), evaluation.slopePercent(),
+            evaluation.degrees(), evaluation.rawDegrees(), evaluation.entryThreshold(), evaluation.entryApproved());
+    }
+
     /**
      * 斜率达到开仓阈值后才要求 MA 行情；MA 未就绪时返回等待状态，不放行开仓。
      */
