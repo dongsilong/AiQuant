@@ -214,7 +214,7 @@ public class DualHedgeLocalProtectionService {
         BigDecimal previousMaximum = state.getMaximumReturnRate() == null ? ZERO : state.getMaximumReturnRate();
         BigDecimal maximum = previousMaximum.max(currentRoi);
         if (maximum.compareTo(previousMaximum) > 0) {
-            if (stateService.updateMaximumReturnRate(state.getInstanceId(), state.getPositionId(),
+            if (stateService.updateMaximumReturnRate(state.getInstanceId(), state.getLegKey(), state.getPositionId(),
                 state.getPositionCycleKey(), maximum) != 1) {
                 return;
             }
