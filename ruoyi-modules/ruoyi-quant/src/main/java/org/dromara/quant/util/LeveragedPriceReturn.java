@@ -20,4 +20,21 @@ public final class LeveragedPriceReturn {
         return delta.divide(entryPrice, 12, RoundingMode.HALF_UP)
             .multiply(BigDecimal.valueOf(Math.max(1, leverage)));
     }
+
+    /**
+     * 按 MARK_PRICE ROI 口径反算目标回报率对应的价格，保持与交易所条件单一致。
+     */
+    public static BigDecimal priceForMarkReturn(BigDecimal entryPrice, String direction,
+                                                BigDecimal returnRate, int leverage) {
+        if (entryPrice == null || entryPrice.signum() <= 0 || returnRate == null) {
+            throw new IllegalArgumentException("MARK_PRICE 回报率换算缺少有效开仓价或目标回报率");
+        }
+        BigDecimal priceRate = returnRate.divide(BigDecimal.valueOf(Math.max(1, leverage)), 16, RoundingMode.HALF_UP);
+        BigDecimal denominator = "SHORT".equalsIgnoreCase(direction)
+            ? BigDecimal.ONE.add(priceRate) : BigDecimal.ONE.subtract(priceRate);
+        if (denominator.signum() <= 0) {
+            throw new IllegalArgumentException("MARK_PRICE 回报率目标超出可换算价格范围");
+        }
+        return entryPrice.divide(denominator, 16, RoundingMode.HALF_UP);
+    }
 }
