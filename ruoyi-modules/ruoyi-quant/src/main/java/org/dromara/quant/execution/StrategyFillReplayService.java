@@ -6,6 +6,7 @@ import lombok.RequiredArgsConstructor;
 import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.order.domain.QuantOrder;
 import org.dromara.quant.order.mapper.QuantOrderMapper;
+import org.dromara.quant.market.TradingSymbolValidator;
 import org.springframework.stereotype.Service;
 
 import java.util.*;
@@ -34,15 +35,20 @@ public class StrategyFillReplayService {
      * mistake a partial replay for a complete one.
      */
     public ReplayResult replay(long credentialId, String symbol, List<ExchangeGateway.TradeSnapshot> exchangeFills, boolean completeHistoryVerified) {
-        if (credentialId <= 0 || symbol == null || symbol.isBlank() || exchangeFills == null || !completeHistoryVerified) {
+        if (credentialId <= 0 || exchangeFills == null || !completeHistoryVerified) {
             throw new IllegalStateException("Complete, authenticated fill history required");
         }
+        String normalizedSymbol = TradingSymbolValidator.normalize(symbol);
         if (exchangeFills.size() > 1000) {
             throw new IllegalArgumentException("Replay must be bounded and paged");
         }
         List<ExchangeGateway.TradeSnapshot> sorted = new ArrayList<>(exchangeFills);
-        if (sorted.stream().anyMatch(t -> t == null || t.time() == null || t.tradeId() == null || t.tradeId() <= 0 || !symbol.equalsIgnoreCase(t.symbol()) || t.orderId() == null || t.commissionAsset() == null || !t.commissionAsset().matches("[A-Z0-9]{2,20}"))) {
-            throw new IllegalStateException("Invalid Binance fill in replay window");
+        for (var trade : sorted) {
+            if (trade == null || trade.time() == null || trade.tradeId() == null || trade.tradeId() <= 0 || trade.orderId() == null
+                || !normalizedSymbol.equals(TradingSymbolValidator.normalize(trade.symbol()))
+                || trade.commissionAsset() == null || !trade.commissionAsset().matches("[A-Z0-9]{2,20}")) {
+                throw new IllegalStateException("Invalid Binance fill in replay window");
+            }
         }
         Set<Long> tradeIds = new HashSet<>();
         for (var trade : sorted) {
@@ -52,7 +58,6 @@ public class StrategyFillReplayService {
         }
         sorted.sort(Comparator.comparing(ExchangeGateway.TradeSnapshot::time).thenComparing(ExchangeGateway.TradeSnapshot::tradeId));
 
-        String normalizedSymbol = symbol.toUpperCase(Locale.ROOT);
         List<VerifiedFill> verified = new ArrayList<>(sorted.size());
         for (var trade : sorted) {
             Map<String, Object> origin = provenance.verifiedIntent(credentialId, normalizedSymbol, trade.orderId());
