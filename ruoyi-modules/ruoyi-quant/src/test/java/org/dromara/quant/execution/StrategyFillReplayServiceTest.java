@@ -43,6 +43,22 @@ class StrategyFillReplayServiceTest {
     }
 
     @Test
+    void replayNormalizesUnicodeTradingSymbolForIntentAndOrderLookup() {
+        var unicodeTrade = new ExchangeGateway.TradeSnapshot("牛来USDT", 7L, 99L, "BUY", BigDecimal.ONE, BigDecimal.TEN,
+            BigDecimal.ZERO, BigDecimal.ZERO, Instant.parse("2026-10-14T02:00:00Z"), "USDT");
+        var order = verifiedOrder();
+        order.setSymbol("牛来USDT");
+        when(mapper.verifiedIntent(1L, "牛来USDT", 99L)).thenReturn(verifiedOrigin());
+        when(orders.selectOne(any())).thenReturn(order);
+
+        var result = replay.replay(1L, "牛来USDT", List.of(unicodeTrade), true);
+
+        assertEquals(1, result.projected());
+        verify(mapper).verifiedIntent(1L, "牛来USDT", 99L);
+        verify(projector).project(1L, order, unicodeTrade, StrategyPositionAccounting.PositionSide.LONG, StrategyPositionAccounting.Role.OPEN);
+    }
+
+    @Test
     void incompleteHistoryFailsBeforeAnyProjectorCall() {
         assertThrows(IllegalStateException.class, () -> replay.replay(1L, "BTCUSDT", List.of(trade(1)), false));
         verifyNoInteractions(mapper, projector);
