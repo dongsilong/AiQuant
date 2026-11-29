@@ -410,9 +410,6 @@ public class QuantStrategyService {
     }
 
     /**
-     * 解析对应业务数据。
-     */
-    /**
      * 与运行时保持一致：策略级参数为基础，交易对级参数覆盖同名字段。
      */
     private java.util.Map<String, Object> mergedParams(QuantStrategy strategy,
@@ -422,6 +419,9 @@ public class QuantStrategyService {
         return result;
     }
 
+    /**
+     * 解析策略参数 JSON。
+     */
     private java.util.Map<String, Object> parseParams(String json) {
         if (json == null || json.isBlank()) {
             return java.util.Collections.emptyMap();
