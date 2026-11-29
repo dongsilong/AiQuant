@@ -52,7 +52,7 @@ public class QuantStrategy {
      */
     private BigDecimal defaultStopLossRatio;
     /**
-     * 固定硬止损回报率；KlineSlopeRateStrategy 直接读取该字段，不从 params 读取。
+     * 固定硬止损回报率；由公共运行时统一冻结和执行，不属于策略插件 params。
      */
     private BigDecimal stopLossRatio;
     /**
