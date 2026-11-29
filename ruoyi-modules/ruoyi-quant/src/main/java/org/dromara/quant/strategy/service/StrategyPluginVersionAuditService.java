@@ -150,8 +150,7 @@ public class StrategyPluginVersionAuditService {
                 Object code = snapshot.get("_quantPluginCode");
                 Object version = snapshot.get("_quantPluginVersion");
                 if (code == null && version == null) {
-                    diagnostics.add("未完成持仓为旧格式快照，历史插件版本无法确认: " + location
-                        + ", strategyId=" + strategyId);
+                    diagnostics.add("未完成持仓为旧格式快照，历史插件版本无法确认: " + location);
                 } else if (code == null || version == null) {
                     diagnostics.add("未完成持仓快照插件身份不完整: " + location
                         + ", pluginCode=" + code + ", pluginVersion=" + version);
