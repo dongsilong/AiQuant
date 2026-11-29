@@ -35,6 +35,15 @@ class StrategyFillAllocationServiceTest {
               realized_pnl DECIMAL(38,16), trade_time DATETIME, created_at TIMESTAMP,
               UNIQUE(credential_id,symbol,exchange_trade_id))
             """);
+        jdbc.execute("""
+            CREATE TABLE quant_strategy_order_intent (
+              credential_id BIGINT NOT NULL, symbol VARCHAR(32) NOT NULL,
+              exchange_order_id BIGINT NOT NULL, strategy_id BIGINT NOT NULL,
+              strategy_instance_id BIGINT NOT NULL, position_side VARCHAR(8) NOT NULL,
+              fill_role VARCHAR(8) NOT NULL, exchange_side VARCHAR(8) NOT NULL,
+              client_order_id VARCHAR(64) NOT NULL,
+              PRIMARY KEY(credential_id,symbol,exchange_order_id))
+            """);
         var config = new Configuration();
         config.addMapper(StrategyFillAllocationMapper.class);
         var bean = new SqlSessionFactoryBean();
@@ -51,6 +60,10 @@ class StrategyFillAllocationServiceTest {
         order.setExchangeOrderId(99L);
         order.setStrategyId(10L);
         order.setStrategyInstanceId(instance);
+        order.setPositionSide("LONG");
+        order.setSide("BUY");
+        order.setClientOrderId("client-99");
+        order.setReduceOnly(false);
         return order;
     }
 
@@ -86,7 +99,9 @@ class StrategyFillAllocationServiceTest {
     void allocationDatetimeIsReadAsWallClockTextWithoutJdbcTimezoneConversion() throws Exception {
         var f = fixture();
         var fill = fill("1.25");
-        f.service().allocate(fill, order(11L), 2L);
+        var order = order(11L);
+        insertIntent(f, order);
+        f.service().allocate(fill, order, 2L);
 
         assertInstanceOf(String.class, f.mapper().getAllocation(2L, "BTCUSDT", fill.tradeId()).get("trade_time"));
     }
@@ -120,6 +135,29 @@ class StrategyFillAllocationServiceTest {
         foreign.setExchangeOrderId(100L);
         assertThrows(IllegalStateException.class, () -> f.service().allocate(fill("1.25"), foreign, 2L));
         assertThrows(IllegalStateException.class, () -> f.service().allocate(fill("1.25"), order(null), 2L));
+        assertEquals(0L, f.jdbc().queryForObject("SELECT COUNT(*) FROM quant_strategy_fill_allocation", Long.class));
+    }
+
+    private void insertIntent(Fixture f, QuantOrder order) {
+        f.jdbc().update("""
+            INSERT INTO quant_strategy_order_intent
+              (credential_id,symbol,exchange_order_id,strategy_id,strategy_instance_id,
+               position_side,fill_role,exchange_side,client_order_id)
+            VALUES (?,?,?,?,?,?,?,?,?)
+            """,
+            order.getCredentialId(), order.getSymbol(), order.getExchangeOrderId(),
+            order.getStrategyId(), order.getStrategyInstanceId(), "LONG", "OPEN", "BUY", order.getClientOrderId());
+    }
+
+    @Test
+    void missingOrConflictingImmutableIntentCannotAllocateFill() throws Exception {
+        var f = fixture();
+        var order = order(11L);
+        assertThrows(IllegalStateException.class, () -> f.service().allocate(fill("1.25"), order, 2L));
+        insertIntent(f, order);
+        var conflictingClientId = order(11L);
+        conflictingClientId.setClientOrderId("different-client-id");
+        assertThrows(IllegalStateException.class, () -> f.service().allocate(fill("1.25"), conflictingClientId, 2L));
         assertEquals(0L, f.jdbc().queryForObject("SELECT COUNT(*) FROM quant_strategy_fill_allocation", Long.class));
     }
 

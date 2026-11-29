@@ -14,6 +14,14 @@ import java.util.Map;
 public interface StrategyFillAllocationMapper {
 
     Map<String, Object> getAllocation(@Param("credentialId") Long credentialId, @Param("symbol") String symbol, @Param("tradeId") Long tradeId);
+    @Select("""
+        SELECT strategy_id,strategy_instance_id,position_side,fill_role,exchange_side,client_order_id
+        FROM quant_strategy_order_intent
+        WHERE credential_id=#{credentialId} AND symbol=#{symbol}
+          AND exchange_order_id=#{orderId}
+        """)
+    Map<String, Object> verifiedIntent(@Param("credentialId") Long credentialId, @Param("symbol") String symbol, @Param("orderId") Long orderId);
+
 
     int insertAllocation(@Param("credentialId") Long credentialId, @Param("symbol") String symbol, @Param("tradeId") Long tradeId, @Param("orderId") Long orderId, @Param(
         "strategyId") Long strategyId, @Param("instanceId") Long instanceId, @Param("side") String side, @Param("quantity") BigDecimal quantity, @Param("price") BigDecimal price

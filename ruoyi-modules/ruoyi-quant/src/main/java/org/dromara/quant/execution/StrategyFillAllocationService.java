@@ -96,6 +96,30 @@ public class StrategyFillAllocationService {
             throw new IllegalStateException("缺少交易所成交或可证明的策略订单归属，不得分配成交");
         }
         String symbol = fill.symbol().toUpperCase(Locale.ROOT);
+        if (order.getSide() == null || !order.getSide().equalsIgnoreCase(fill.side())
+            || order.getClientOrderId() == null || order.getClientOrderId().isBlank()) {
+            throw new IllegalStateException("策略订单缺少与成交匹配的买卖方向或客户端订单号");
+        }
+        Map<String, Object> intent = mapper.verifiedIntent(credentialId, symbol, fill.orderId());
+        if (intent == null || !sameLong(intent.get("strategy_id"), order.getStrategyId())
+            || !sameLong(intent.get("strategy_instance_id"), order.getStrategyInstanceId())
+            || !Objects.equals(order.getClientOrderId(), intent.get("client_order_id"))
+            || !fill.side().equalsIgnoreCase(String.valueOf(intent.get("exchange_side")))) {
+            throw new IllegalStateException("成交缺少匹配的不可变策略订单意图");
+        }
+        String intentPositionSide = String.valueOf(intent.get("position_side"));
+        String intentRole = String.valueOf(intent.get("fill_role"));
+        String intentExchangeSide = String.valueOf(intent.get("exchange_side"));
+        if (!Set.of("LONG", "SHORT").contains(intentPositionSide)
+            || !Set.of("OPEN", "CLOSE").contains(intentRole)
+            || !Set.of("BUY", "SELL").contains(intentExchangeSide)) {
+            throw new IllegalStateException("不可变策略订单意图缺少有效的持仓方向或开平仓角色");
+        }
+        String expectedExchangeSide = ("LONG".equals(intentPositionSide)) == ("OPEN".equals(intentRole)) ? "BUY" : "SELL";
+        if (!expectedExchangeSide.equalsIgnoreCase(intentExchangeSide)
+            || order.getPositionSide() != null && !Set.of("BOTH", intentPositionSide).contains(order.getPositionSide().toUpperCase(Locale.ROOT))) {
+            throw new IllegalStateException("不可变策略订单意图与本地订单方向冲突");
+        }
         // A missing commission/PnL is UNKNOWN, not zero: silent coercion
         // corrupts the immutable per-strategy financial allocation.
         if (fill.commission() == null || fill.realizedPnl() == null || !java.util.Set.of("BUY", "SELL").contains(fill.side() == null ? "" : fill.side().toUpperCase(Locale.ROOT))) {
