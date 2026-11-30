@@ -376,6 +376,10 @@ cycle_fill_totals AS (
            SUM(CASE WHEN fill_role='OPEN' THEN quantity ELSE -quantity END) AS net_quantity,
            SUM(CASE WHEN fill_role='OPEN' THEN quantity ELSE 0 END) AS opened_quantity,
            SUM(CASE WHEN fill_role='OPEN' THEN quantity*fill_price ELSE 0 END) AS opened_notional,
+           SUM(CASE WHEN fill_role='OPEN' THEN 1 ELSE 0 END) AS open_event_count,
+           SUM(CASE WHEN fill_role='CLOSE' THEN 1 ELSE 0 END) AS close_event_count,
+           MIN(CASE WHEN fill_role='CLOSE' THEN trade_time END) AS first_close_time,
+           MAX(CASE WHEN fill_role='OPEN' THEN trade_time END) AS last_open_time,
            SUM(realized_pnl) AS realized_pnl,
            SUM(commission) AS commissions,
            COUNT(commission) AS commission_value_count,
@@ -422,6 +426,7 @@ inventory_rows AS (
            inv.cycle_number,inv.cycle_id,
            c.id AS latest_cycle_id,c.position_cycle_key AS latest_cycle_key,c.closed_at AS cycle_closed_at,
            ft.event_count,ft.net_quantity,ft.opened_quantity,ft.opened_notional,
+           ft.open_event_count,ft.close_event_count,ft.first_close_time,ft.last_open_time,
            ft.realized_pnl AS event_realized_pnl,ft.commissions AS event_commissions,
            ft.commission_value_count,ft.realized_pnl_value_count,ft.fee_asset_value_count,
            ft.fee_asset_count,ft.fee_asset,ft.event_cycle_key_count,ft.event_cycle_key,
@@ -490,6 +495,8 @@ SELECT k.credential_id,k.symbol,k.exchange_trade_id,
          WHEN (ia.open_quantity>0 AND ia.cycle_closed_at IS NOT NULL)
            OR (ia.open_quantity=0 AND ia.cycle_closed_at IS NULL) THEN 'INVENTORY_CYCLE_TERMINAL_STATE_MISMATCH'
          WHEN NOT (ia.open_quantity <=> ia.net_quantity) THEN 'INVENTORY_QUANTITY_MISMATCH'
+         WHEN ia.open_quantity>0 AND ia.close_event_count>0 AND ia.last_open_time>=ia.first_close_time
+           THEN 'INVENTORY_COST_BASIS_UNVERIFIABLE'
          WHEN NOT (ia.cost_basis <=> ROUND(CASE WHEN ia.opened_quantity=0 THEN 0
               ELSE ia.open_quantity*ia.opened_notional/ia.opened_quantity END,16)) THEN 'INVENTORY_COST_BASIS_MISMATCH'
          WHEN NOT (ia.realized_pnl <=> ia.event_realized_pnl) THEN 'INVENTORY_REALIZED_PNL_MISMATCH'
