@@ -222,12 +222,14 @@ account_rows AS (
     GROUP BY credential_id, symbol, exchange_trade_id
 ),
 fill_keys AS (
-    SELECT credential_id, symbol, exchange_trade_id, exchange_order_id FROM journal_rows
-    UNION SELECT credential_id, symbol, exchange_trade_id, exchange_order_id FROM allocation_rows
-    UNION SELECT credential_id, symbol, exchange_trade_id, exchange_order_id FROM account_rows
+    SELECT credential_id, symbol, exchange_trade_id FROM journal_rows
+    UNION SELECT credential_id, symbol, exchange_trade_id FROM allocation_rows
+    UNION SELECT credential_id, symbol, exchange_trade_id FROM account_rows
 ),
 intent_keys AS (
-    SELECT credential_id, symbol, exchange_order_id FROM fill_keys WHERE exchange_order_id IS NOT NULL
+    SELECT credential_id, symbol, exchange_order_id FROM journal_rows WHERE exchange_order_id IS NOT NULL
+    UNION SELECT credential_id, symbol, exchange_order_id FROM allocation_rows WHERE exchange_order_id IS NOT NULL
+    UNION SELECT credential_id, symbol, exchange_order_id FROM account_rows WHERE exchange_order_id IS NOT NULL
 ),
 intent_rows AS (
     SELECT i.credential_id, i.symbol, i.exchange_order_id, COUNT(*) AS row_total
