@@ -1140,6 +1140,7 @@ public class TradingReconciliationService {
         symbols.addAll(orderMapper.selectHistoricalSymbolsByCredential(credential.getId()));
 
         int fillHistoryBacklogSymbols = 0;
+        Set<String> processedSymbols = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
         for (String symbol : symbols) {
             TradeHistoryCollectionLeaseService.Lease lease = tradeHistoryCollectionLeaseService.acquire(credential.getId(), symbol);
             if (lease == null) {
@@ -1189,12 +1190,22 @@ public class TradingReconciliationService {
                         }
                     }
                 });
+                processedSymbols.add(symbol);
                 if (hasBacklog) {
                     fillHistoryBacklogSymbols++;
                 }
                 log.info("周期交易对订单/成交事实已提交 credentialId={} symbol={} orderCount={} tradeCount={} from={} to={} hasBacklog={} elapsedMs={}",
                     credential.getId(), symbol, symbolHistory.size() + symbolOpenOrders.size(), trades.size(), collectedFrom, collectedTo,
                     hasBacklog, TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - collectionStartedAt));
+            }
+        }
+        if ("LIVE".equalsIgnoreCase(credential.getRunMode()) && !processedSymbols.isEmpty()) {
+            int retried = transaction.execute(status -> fillJournal.retryPending(credential.getId()));
+            if (retried > 0 && tradeCycleProjectionService != null) {
+                for (String symbol : processedSymbols) {
+                    tradeCycleProjectionService.markDirty(credential.getId(), symbol);
+                    tradeCycleProjectionService.projectNow(credential.getId(), symbol);
+                }
             }
         }
         return fillHistoryBacklogSymbols;
