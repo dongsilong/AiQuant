@@ -135,6 +135,12 @@ class StrategyPositionProjectionAuditTest {
         assertEquals("RUNTIME_STATE_CONSISTENT", result.projectionRecords().getFirst().get("runtime_reconciliation_status"));
         assertEquals("1", result.projectionCoverage().get("projection_event_count"));
         assertEquals("0", result.projectionCoverage().get("not_projected_source_identity_count"));
+        assertEquals("1", result.projectionCoverage().get("inventory_record_count"));
+        assertEquals("0", result.projectionCoverage().get("inventory_cycle_missing_count"));
+        assertEquals("0", result.projectionCoverage().get("inventory_cycle_without_fill_events_count"));
+        assertEquals("0", result.projectionCoverage().get("inventory_cycle_link_mismatch_count"));
+        assertEquals("0", result.projectionCoverage().get("inventory_runtime_state_missing_count"));
+        assertEquals("CURRENT_INVENTORY_NOT_TRADE_SNAPSHOT", result.projectionCoverage().get("inventory_coverage_scope"));
         assertEquals(1L, result.sampledStatusCounts().get("CONSISTENT"));
         assertEquals(1L, jdbc.queryForObject("SELECT COUNT(*) FROM quant_strategy_position_fill_event", Long.class));
         assertEquals("wrong-cycle-key", jdbc.queryForObject(
