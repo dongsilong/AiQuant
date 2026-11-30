@@ -39,12 +39,17 @@ public interface StrategyFillAllocationMapper {
     List<Map<String, Object>> summarizeFeesByAsset(@Param("credentialId") Long credentialId, @Param("strategyId") Long strategyId, @Param("instanceId") Long instanceId, @Param(
         "symbol") String symbol);
 
+    /** First-page upper identity for a repeatable bounded audit traversal. */
+    Map<String, Object> selectAuditUpperBound(@Param("credentialId") Long credentialId, @Param("symbol") String symbol);
+
     /** READ ONLY: compare grouped exchange facts and immutable attribution by stable identity cursor. */
     List<Map<String, Object>> reconcileLedgersPage(@Param("credentialId") Long credentialId, @Param("symbol") String symbol,
                                                     @Param("cursorSymbol") String cursorSymbol, @Param("cursorTradeId") Long cursorTradeId,
+                                                    @Param("snapshotSymbol") String snapshotSymbol, @Param("snapshotTradeId") Long snapshotTradeId,
                                                     @Param("limitPlusOne") int limitPlusOne);
 
     /** Full-ledger identity counts and duplicate/missing coverage; independent of the current page. */
-    Map<String, Object> summarizeLedgerCoverage(@Param("credentialId") Long credentialId, @Param("symbol") String symbol);
+    Map<String, Object> summarizeLedgerCoverage(@Param("credentialId") Long credentialId, @Param("symbol") String symbol,
+                                                @Param("snapshotSymbol") String snapshotSymbol, @Param("snapshotTradeId") Long snapshotTradeId);
 
 }
