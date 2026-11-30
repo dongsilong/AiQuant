@@ -351,6 +351,7 @@ class StrategyFillAuditServiceTest {
         var second = audit.reconcile(1L, "BTCUSDT", 2, first.nextCursorSymbol(), Long.valueOf(first.nextCursorTradeId()),
             first.snapshotSymbol(), Long.valueOf(first.snapshotTradeId()));
         assertEquals(2, second.sampledCount());
+        assertTrue(second.records().stream().noneMatch(row -> "105".equals(row.get("exchange_trade_id").toString())));
         assertFalse(second.hasMore());
         assertNull(second.nextCursorSymbol());
         assertEquals("NOT_REPEATED_AFTER_FIRST_PAGE", second.coverageScope());
