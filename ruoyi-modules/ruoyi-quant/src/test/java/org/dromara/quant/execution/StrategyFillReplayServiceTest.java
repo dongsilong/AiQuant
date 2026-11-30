@@ -97,6 +97,7 @@ class StrategyFillReplayServiceTest {
         assertEquals(1, result.quarantined());
         assertEquals(List.of(3L), result.quarantineTradeIds());
         verify(projector, never()).project(anyLong(), any(), any(), any(), any());
+        verify(projector).blockReplay(30L);
     }
 
     @Test
@@ -111,6 +112,23 @@ class StrategyFillReplayServiceTest {
         assertEquals(1, outcome.quarantined());
         assertEquals(List.of(3L), outcome.quarantineTradeIds());
         verify(projector, never()).project(anyLong(), any(), any(), any(), any());
+    }
+
+    @Test
+    void mixedStrategyInstancesInOneReplayBatchAreQuarantined() {
+        var secondOrder = verifiedOrder();
+        secondOrder.setStrategyInstanceId(31L);
+        when(mapper.verifiedIntent(1L, "BTCUSDT", 99L)).thenReturn(verifiedOrigin()).thenReturn(
+            Map.of("strategy_id", 20L, "strategy_instance_id", 31L, "position_side", "LONG", "fill_role", "OPEN",
+                "exchange_side", "BUY", "client_order_id", "client-99"));
+        when(orders.selectOne(any())).thenReturn(verifiedOrder(), secondOrder);
+
+        var result = replay.replay(1L, "BTCUSDT", List.of(trade(2), trade(3)), true);
+
+        assertEquals(0, result.projected());
+        assertEquals(List.of(3L), result.quarantineTradeIds());
+        verify(projector, never()).project(anyLong(), any(), any(), any(), any());
+        verify(projector).blockReplay(30L);
     }
 
     @Test
