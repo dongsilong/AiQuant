@@ -8,11 +8,13 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.mybatis.spring.SqlSessionFactoryBean;
 import org.mybatis.spring.SqlSessionTemplate;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 
@@ -188,6 +190,73 @@ class StrategyFillAllocationServiceTest {
         assertEquals("策略成交分账未能持久化", failure.getMessage());
         org.mockito.Mockito.verify(mapper).insertAllocation(anyLong(), anyString(), anyLong(), anyLong(), anyLong(), anyLong(),
             anyString(), any(), any(), any(), anyString(), any(), any());
+    }
+
+
+    @Test
+    void duplicateKeyRaceAcceptsOnlyAnIdenticalCommittedAllocation() {
+        var mapper = org.mockito.Mockito.mock(StrategyFillAllocationMapper.class);
+        var order = order(11L);
+        var intent = Map.<String, Object>of(
+            "strategy_id", 10L,
+            "strategy_instance_id", 11L,
+            "position_side", "LONG",
+            "fill_role", "OPEN",
+            "exchange_side", "BUY",
+            "client_order_id", "client-99");
+        var existing = Map.<String, Object>of(
+            "strategy_id", 10L,
+            "strategy_instance_id", 11L,
+            "exchange_order_id", 99L,
+            "allocated_qty", new BigDecimal("1.25"),
+            "allocated_price", new BigDecimal("66000.25"),
+            "allocated_fee", new BigDecimal("0.01"),
+            "allocated_fee_asset", "USDT",
+            "realized_pnl", BigDecimal.ZERO,
+            "side", "BUY",
+            "trade_time", "2026-10-14 02:00:00");
+        org.mockito.Mockito.when(mapper.verifiedIntent(2L, "BTCUSDT", 99L)).thenReturn(intent);
+        org.mockito.Mockito.when(mapper.getAllocation(2L, "BTCUSDT", 9007199254740993L)).thenReturn(null, existing);
+        org.mockito.Mockito.when(mapper.insertAllocation(anyLong(), anyString(), anyLong(), anyLong(), anyLong(), anyLong(),
+            anyString(), any(), any(), any(), anyString(), any(), any())).thenThrow(new DuplicateKeyException("concurrent insert"));
+
+        assertDoesNotThrow(() -> new StrategyFillAllocationService(mapper).allocate(fill("1.25"), order, 2L));
+
+        org.mockito.Mockito.verify(mapper, org.mockito.Mockito.times(2)).getAllocation(2L, "BTCUSDT", 9007199254740993L);
+    }
+
+    @Test
+    void duplicateKeyRaceRejectsAConflictingCommittedAllocation() {
+        var mapper = org.mockito.Mockito.mock(StrategyFillAllocationMapper.class);
+        var order = order(11L);
+        var intent = Map.<String, Object>of(
+            "strategy_id", 10L,
+            "strategy_instance_id", 11L,
+            "position_side", "LONG",
+            "fill_role", "OPEN",
+            "exchange_side", "BUY",
+            "client_order_id", "client-99");
+        var conflicting = Map.<String, Object>of(
+            "strategy_id", 10L,
+            "strategy_instance_id", 11L,
+            "exchange_order_id", 99L,
+            "allocated_qty", new BigDecimal("1.50"),
+            "allocated_price", new BigDecimal("66000.25"),
+            "allocated_fee", new BigDecimal("0.01"),
+            "allocated_fee_asset", "USDT",
+            "realized_pnl", BigDecimal.ZERO,
+            "side", "BUY",
+            "trade_time", "2026-10-14 02:00:00");
+        org.mockito.Mockito.when(mapper.verifiedIntent(2L, "BTCUSDT", 99L)).thenReturn(intent);
+        org.mockito.Mockito.when(mapper.getAllocation(2L, "BTCUSDT", 9007199254740993L)).thenReturn(null, conflicting);
+        org.mockito.Mockito.when(mapper.insertAllocation(anyLong(), anyString(), anyLong(), anyLong(), anyLong(), anyLong(),
+            anyString(), any(), any(), any(), anyString(), any(), any())).thenThrow(new DuplicateKeyException("concurrent insert"));
+
+        var failure = assertThrows(StrategyFillAllocationService.ConflictException.class,
+            () -> new StrategyFillAllocationService(mapper).allocate(fill("1.25"), order, 2L));
+
+        assertTrue(failure.getMessage().contains("allocated_qty"));
+        org.mockito.Mockito.verify(mapper, org.mockito.Mockito.times(2)).getAllocation(2L, "BTCUSDT", 9007199254740993L);
     }
 
     private void insertIntent(Fixture f, QuantOrder order) {
