@@ -398,6 +398,9 @@ SELECT k.credential_id,k.symbol,k.exchange_trade_id,
        CASE
          WHEN COALESCE(p.row_total,0)>1 THEN 'DUPLICATE_PROJECTION_IDENTITY'
          WHEN COALESCE(i.row_total,0)>1 THEN 'PROJECTION_DUPLICATE_ORDER_INTENT'
+         WHEN p.exchange_trade_id IS NULL AND a.exchange_trade_id IS NULL
+              AND (j.exchange_trade_id IS NULL OR j.attribution_status<>'ATTRIBUTED')
+              AND t.strategy_id IS NULL AND t.strategy_instance_id IS NULL THEN 'NOT_STRATEGY_ATTRIBUTED'
          WHEN p.exchange_trade_id IS NULL THEN 'NOT_PROJECTED'
          WHEN j.exchange_trade_id IS NULL AND a.exchange_trade_id IS NULL AND t.exchange_trade_id IS NULL THEN 'PROJECTION_WITHOUT_SOURCE_FILL'
          WHEN j.exchange_trade_id IS NULL THEN 'PROJECTION_WITHOUT_JOURNAL'
@@ -454,7 +457,8 @@ SELECT
   (SELECT COUNT(*) FROM (
     SELECT j.credential_id,j.symbol,j.exchange_trade_id
     FROM quant_strategy_fill_journal j
-    WHERE j.credential_id=#{credentialId} AND (#{symbol} IS NULL OR j.symbol=#{symbol})
+    WHERE j.credential_id=#{credentialId} AND j.attribution_status='ATTRIBUTED'
+      AND (#{symbol} IS NULL OR j.symbol=#{symbol})
       AND (#{snapshotSymbol} IS NULL OR j.symbol<#{snapshotSymbol} OR (j.symbol=#{snapshotSymbol} AND j.exchange_trade_id<=#{snapshotTradeId}))
     UNION
     SELECT a.credential_id,a.symbol,a.exchange_trade_id
@@ -464,7 +468,8 @@ SELECT
     UNION
     SELECT t.credential_id,t.symbol,t.exchange_trade_id
     FROM quant_trade t
-    WHERE t.credential_id=#{credentialId} AND (#{symbol} IS NULL OR t.symbol=#{symbol})
+    WHERE t.credential_id=#{credentialId} AND (t.strategy_id IS NOT NULL OR t.strategy_instance_id IS NOT NULL)
+      AND (#{symbol} IS NULL OR t.symbol=#{symbol})
       AND (#{snapshotSymbol} IS NULL OR t.symbol<#{snapshotSymbol} OR (t.symbol=#{snapshotSymbol} AND t.exchange_trade_id<=#{snapshotTradeId}))
   ) source_keys
   LEFT JOIN quant_strategy_position_fill_event p
