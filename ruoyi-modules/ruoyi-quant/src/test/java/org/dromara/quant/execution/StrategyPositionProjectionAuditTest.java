@@ -1,0 +1,125 @@
+package org.dromara.quant.execution;
+
+import org.apache.ibatis.session.Configuration;
+import org.dromara.quant.execution.mapper.StrategyFillAllocationMapper;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.mybatis.spring.SqlSessionFactoryBean;
+import org.mybatis.spring.SqlSessionTemplate;
+import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+
+import java.util.Objects;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+@Tag("dev")
+class StrategyPositionProjectionAuditTest {
+
+    @Test
+    void reconciliationDetectsProjectionCycleLinkMismatchWithoutMutation() throws Exception {
+        var source = new DriverManagerDataSource("jdbc:h2:mem:projection_audit_" + UUID.randomUUID()
+            + ";MODE=MySQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE", "sa", "");
+        var jdbc = new JdbcTemplate(source);
+        jdbc.execute("""
+            CREATE TABLE quant_trade_history_collection_lease (
+              credential_id BIGINT, symbol VARCHAR(32), lease_until TIMESTAMP NOT NULL,
+              last_complete_to TIMESTAMP, cursor_updated_at TIMESTAMP,
+              PRIMARY KEY (credential_id, symbol))
+            """);
+        jdbc.update("INSERT INTO quant_trade_history_collection_lease VALUES (1,'BTCUSDT',TIMESTAMP '2099-01-01 00:00:00',TIMESTAMP '2099-01-01 00:00:00',TIMESTAMP '2026-11-30 00:00:00')");
+        jdbc.execute("""
+            CREATE TABLE quant_strategy_fill_journal (
+              credential_id BIGINT, symbol VARCHAR(32), exchange_trade_id BIGINT, exchange_order_id BIGINT,
+              attribution_status VARCHAR(24), side VARCHAR(10), position_side VARCHAR(20),
+              quantity DECIMAL(32,16), price DECIMAL(32,16), commission DECIMAL(32,16),
+              commission_asset VARCHAR(20), realized_pnl DECIMAL(32,16), trade_time TIMESTAMP)
+            """);
+        jdbc.execute("""
+            CREATE TABLE quant_strategy_fill_allocation (
+              credential_id BIGINT, symbol VARCHAR(32), exchange_trade_id BIGINT, exchange_order_id BIGINT,
+              strategy_id BIGINT, strategy_instance_id BIGINT, side VARCHAR(10),
+              allocated_qty DECIMAL(32,16), allocated_price DECIMAL(32,16), allocated_fee DECIMAL(32,16),
+              allocated_fee_asset VARCHAR(20), realized_pnl DECIMAL(32,16), trade_time TIMESTAMP)
+            """);
+        jdbc.execute("""
+            CREATE TABLE quant_strategy_order_intent (
+              credential_id BIGINT, symbol VARCHAR(32), exchange_order_id BIGINT, strategy_id BIGINT,
+              strategy_instance_id BIGINT, position_side VARCHAR(20), fill_role VARCHAR(10),
+              exchange_side VARCHAR(10), position_cycle_key VARCHAR(64))
+            """);
+        jdbc.execute("""
+            CREATE TABLE quant_trade (
+              credential_id BIGINT, symbol VARCHAR(32), exchange_trade_id BIGINT, exchange_order_id BIGINT,
+              strategy_id BIGINT, strategy_instance_id BIGINT, side VARCHAR(10), position_side VARCHAR(20),
+              quantity DECIMAL(32,16), price DECIMAL(32,16), commission DECIMAL(32,16),
+              realized_pnl DECIMAL(32,16), trade_time TIMESTAMP)
+            """);
+        jdbc.execute("""
+            CREATE TABLE quant_strategy_position_inventory (
+              credential_id BIGINT, symbol VARCHAR(32), strategy_instance_id BIGINT, position_side VARCHAR(10), cycle_id BIGINT)
+            """);
+        jdbc.execute("""
+            CREATE TABLE quant_strategy_position_cycle (
+              id BIGINT PRIMARY KEY, credential_id BIGINT, symbol VARCHAR(32), strategy_instance_id BIGINT,
+              position_side VARCHAR(10), cycle_number BIGINT, position_cycle_key VARCHAR(64),
+              opened_at TIMESTAMP, closed_at TIMESTAMP)
+            """);
+        jdbc.execute("""
+            CREATE TABLE quant_strategy_position_fill_event (
+              id BIGINT PRIMARY KEY, credential_id BIGINT, symbol VARCHAR(32), strategy_id BIGINT,
+              strategy_instance_id BIGINT, cycle_id BIGINT, exchange_trade_id BIGINT, exchange_order_id BIGINT,
+              position_side VARCHAR(10), fill_role VARCHAR(10), position_cycle_key VARCHAR(64),
+              exchange_side VARCHAR(10), quantity DECIMAL(32,16), fill_price DECIMAL(32,16),
+              commission DECIMAL(32,16), commission_asset VARCHAR(20), realized_pnl DECIMAL(32,16),
+              trade_time TIMESTAMP, UNIQUE(credential_id,symbol,exchange_trade_id))
+            """);
+        jdbc.update("""
+            INSERT INTO quant_strategy_fill_journal VALUES
+              (1,'BTCUSDT',101,201,'ATTRIBUTED','BUY','LONG',1,10,0.1,'USDT',0,TIMESTAMP '2026-11-30 00:00:01')
+            """);
+        jdbc.update("""
+            INSERT INTO quant_strategy_fill_allocation VALUES
+              (1,'BTCUSDT',101,201,7,8,'BUY',1,10,0.1,'USDT',0,TIMESTAMP '2026-11-30 00:00:01')
+            """);
+        jdbc.update("""
+            INSERT INTO quant_strategy_order_intent VALUES
+              (1,'BTCUSDT',201,7,8,'LONG','OPEN','BUY','cycle-101')
+            """);
+        jdbc.update("""
+            INSERT INTO quant_trade VALUES
+              (1,'BTCUSDT',101,201,7,8,'BUY','LONG',1,10,0.1,0,TIMESTAMP '2026-11-30 00:00:01')
+            """);
+        jdbc.update("""
+            INSERT INTO quant_strategy_position_cycle VALUES
+              (301,1,'BTCUSDT',8,'LONG',1,'wrong-cycle-key',TIMESTAMP '2026-11-30 00:00:01',NULL)
+            """);
+        jdbc.update("""
+            INSERT INTO quant_strategy_position_fill_event VALUES
+              (401,1,'BTCUSDT',7,8,301,101,201,'LONG','OPEN','cycle-101','BUY',1,10,0.1,'USDT',0,TIMESTAMP '2026-11-30 00:00:01')
+            """);
+
+        var factory = new SqlSessionFactoryBean();
+        factory.setDataSource(source);
+        factory.setConfiguration(new Configuration());
+        factory.setMapperLocations(new PathMatchingResourcePatternResolver()
+            .getResources("classpath*:mapper/quant/StrategyFillAllocationMapper.xml"));
+        var mapper = new SqlSessionTemplate(Objects.requireNonNull(factory.getObject())).getMapper(StrategyFillAllocationMapper.class);
+        var audit = new StrategyFillAuditService(mapper);
+
+        var result = audit.reconcile(1L, "BTCUSDT", 20);
+
+        assertEquals("INSTALLED", result.projectionStatus());
+        assertEquals(1, result.projectionSampledCount());
+        assertEquals(1L, result.projectionStatusCounts().get("PROJECTION_CYCLE_LINK_MISMATCH"));
+        assertEquals("PROJECTION_CYCLE_LINK_MISMATCH", result.projectionRecords().getFirst().get("projection_reconciliation_status"));
+        assertEquals("1", result.projectionCoverage().get("projection_event_count"));
+        assertEquals("0", result.projectionCoverage().get("not_projected_source_identity_count"));
+        assertEquals(1L, result.sampledStatusCounts().get("CONSISTENT"));
+        assertEquals(1L, jdbc.queryForObject("SELECT COUNT(*) FROM quant_strategy_position_fill_event", Long.class));
+        assertEquals("wrong-cycle-key", jdbc.queryForObject(
+            "SELECT position_cycle_key FROM quant_strategy_position_cycle WHERE id=301", String.class));
+    }
+}
