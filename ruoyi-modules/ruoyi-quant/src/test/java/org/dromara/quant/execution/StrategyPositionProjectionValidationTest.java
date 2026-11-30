@@ -2,6 +2,7 @@ package org.dromara.quant.execution;
 
 import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.order.domain.QuantOrder;
+import org.dromara.quant.runtime.mapper.QuantStrategyPositionStateMapper;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -18,8 +19,9 @@ import static org.mockito.Mockito.verifyNoInteractions;
 @Tag("dev")
 class StrategyPositionProjectionValidationTest {
     private final StrategyPositionProjectionMapper mapper = mock(StrategyPositionProjectionMapper.class);
+    private final QuantStrategyPositionStateMapper stateMapper = mock(QuantStrategyPositionStateMapper.class);
     private final PlatformTransactionManager manager = mock(PlatformTransactionManager.class);
-    private final StrategyPositionProjectionService service = new StrategyPositionProjectionService(mapper, manager);
+    private final StrategyPositionProjectionService service = new StrategyPositionProjectionService(mapper, stateMapper, manager);
 
     private QuantOrder order() {
         var o = new QuantOrder();
