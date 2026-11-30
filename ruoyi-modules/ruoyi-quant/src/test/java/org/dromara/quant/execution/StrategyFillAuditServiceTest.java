@@ -171,7 +171,7 @@ class StrategyFillAuditServiceTest {
         assertTrue(result.records().stream().allMatch(row ->
             "WITHIN_COMPLETE_COLLECTION_WATERMARK".equals(row.get("collection_coverage_status"))));
         assertEquals("SNAPSHOT_BOUNDED_LEDGER_IDENTITY_COUNTS", result.countScope());
-        assertEquals("FIRST_PAGE_ONLY_FULL_LEDGER", result.coverageScope());
+        assertEquals("FIRST_PAGE_ONLY_BOUNDED_LEDGER", result.coverageScope());
         assertEquals("4", result.coverage().get("union_identity_count"));
         assertEquals("2", result.coverage().get("missing_order_intent_identity_count"));
         assertEquals(3, jdbc.queryForObject("SELECT COUNT(*) FROM quant_strategy_fill_journal", Integer.class));
