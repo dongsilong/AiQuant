@@ -329,6 +329,11 @@ class StrategyFillAuditServiceTest {
         assertTrue(first.records().stream().allMatch(row ->
             "WITHIN_COMPLETE_COLLECTION_WATERMARK".equals(row.get("collection_coverage_status"))));
         assertEquals("2099-01-01 00:00:00.0", first.records().getFirst().get("collection_watermark").toString());
+        jdbc.update("UPDATE quant_trade_history_collection_lease SET last_complete_to=TIMESTAMP '2026-11-30 09:59:59' WHERE credential_id=1 AND symbol='BTCUSDT'");
+        var afterWatermark = audit.reconcile(1L, "BTCUSDT", 2);
+        assertTrue(afterWatermark.records().stream().allMatch(row ->
+            "AFTER_COLLECTION_WATERMARK".equals(row.get("collection_coverage_status"))));
+        jdbc.update("UPDATE quant_trade_history_collection_lease SET last_complete_to=NULL WHERE credential_id=1 AND symbol='BTCUSDT'");
         assertEquals("4", first.coverage().get("union_identity_count"));
         assertEquals("4", first.coverage().get("order_intent_identity_count"));
         assertEquals("CURRENT_PAGE_ONLY", first.statusCountScope());
@@ -348,6 +353,8 @@ class StrategyFillAuditServiceTest {
         assertTrue(second.coverage().isEmpty());
         assertEquals(1L, second.sampledStatusCounts().get("CONSISTENT"));
         assertEquals(1L, second.sampledStatusCounts().get("UNKNOWN_FINANCIAL_FACT"));
+        assertTrue(second.records().stream().allMatch(row ->
+            "COLLECTION_WATERMARK_UNKNOWN".equals(row.get("collection_coverage_status"))));
         assertThrows(IllegalArgumentException.class, () -> audit.reconcile(1L, "BTCUSDT", 2, "ETHUSDT", 102L));
         assertThrows(IllegalArgumentException.class, () -> audit.reconcile(1L, "BTCUSDT", 2, "BTCUSDT", null));
         var empty = audit.reconcile(2L, "BTCUSDT", 2);
