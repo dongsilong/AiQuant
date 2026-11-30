@@ -1757,7 +1757,13 @@ class ProtectionOrderServiceTest {
         old.setExchangeOrderId(55L);
         position.setQuantity(BigDecimal.ONE);
         when(mapper.selectOne(any())).thenReturn(old);
-        when(mapper.selectList(any())).thenAnswer(call -> "CANCELED".equals(old.getStatus()) ? List.of() : List.of(old));
+        when(mapper.selectList(any())).thenAnswer(call -> {
+            var query = call.<com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<QuantProtectionOrder>>getArgument(0);
+            if (query.getParamNameValuePairs().values().contains("NOT_SENT")) {
+                return List.of();
+            }
+            return "CANCELED".equals(old.getStatus()) ? List.of() : List.of(old);
+        });
         when(gateway.queryPositions(any(), eq("BTCUSDT"))).thenReturn(
             List.of(positionSnapshot(new BigDecimal("0.8"), "LONG")),
             List.of(positionSnapshot(new BigDecimal("0.8"), "LONG")),
@@ -1785,7 +1791,10 @@ class ProtectionOrderServiceTest {
         old.setExchangeOrderId(55L);
         position.setQuantity(BigDecimal.ONE);
         when(mapper.selectOne(any())).thenReturn(old);
-        when(mapper.selectList(any())).thenReturn(List.of(old));
+        when(mapper.selectList(any())).thenAnswer(call -> {
+            var query = call.<com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<QuantProtectionOrder>>getArgument(0);
+            return query.getParamNameValuePairs().values().contains("NOT_SENT") ? List.of() : List.of(old);
+        });
         when(gateway.queryPositions(any(), eq("BTCUSDT"))).thenReturn(
             List.of(positionSnapshot(new BigDecimal("0.8"), "LONG")),
             List.of(positionSnapshot(new BigDecimal("0.6"), "LONG")));
