@@ -283,6 +283,28 @@ class TradingReconciliationTransactionTest {
     }
 
     @Test
+    void quarantinedLiveFillStillAdvancesCollectionWatermarkAndMarksReconciliationDegraded() {
+        stubCommonFacts();
+        var historyOrder = new ExchangeGateway.OrderSnapshot("BTCUSDT", 202L, "client-202", "BUY", "MARKET", "FILLED",
+            BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE, Instant.now(), BigDecimal.TEN);
+        var fill = new ExchangeGateway.TradeSnapshot("BTCUSDT", 101L, 202L, "BUY", BigDecimal.ONE, BigDecimal.TEN,
+            new BigDecimal("0.01"), BigDecimal.ZERO, Instant.now(), "USDT", "LONG");
+        when(gateway.queryOrderHistory(any(), isNull(), any(), anyLong())).thenReturn(List.of(historyOrder));
+        when(gateway.queryTrades(any(), eq("BTCUSDT"), any())).thenReturn(List.of(fill));
+        when(fillJournal.attribute(fill, null, 1L)).thenReturn("CONFLICT");
+        when(fillJournal.countUnresolved(1L)).thenReturn(1L);
+
+        service().reconcileCredential(credential(), 24);
+
+        verify(fillCursorService).advance(eq(1L), eq("BTCUSDT"), any());
+        var record = org.mockito.ArgumentCaptor.forClass(org.dromara.quant.reconcile.domain.QuantReconcileRecord.class);
+        verify(records).insert(record.capture());
+        assertEquals("DEGRADED", record.getValue().getResult());
+        assertTrue(record.getValue().getDetailJson().contains("\"unattributedFills\":1"));
+        verify(trades, never()).insert(any(org.dromara.quant.account.domain.QuantTrade.class));
+    }
+
+    @Test
     void failedBackfillCannotRepairFutureCursor() {
         stubCommonFacts();
         when(fillCursors.selectSymbols(1L)).thenReturn(List.of("BTCUSDT"));
