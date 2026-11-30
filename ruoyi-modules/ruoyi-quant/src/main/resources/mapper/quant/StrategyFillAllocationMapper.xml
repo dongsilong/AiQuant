@@ -398,9 +398,10 @@ SELECT k.credential_id,k.symbol,k.exchange_trade_id,
        CASE
          WHEN COALESCE(p.row_total,0)>1 THEN 'DUPLICATE_PROJECTION_IDENTITY'
          WHEN COALESCE(i.row_total,0)>1 THEN 'PROJECTION_DUPLICATE_ORDER_INTENT'
+         WHEN p.exchange_trade_id IS NULL AND j.attribution_status='CONFLICT' THEN 'NOT_PROJECTED_SOURCE_CONFLICT'
+         WHEN p.exchange_trade_id IS NULL AND j.exchange_trade_id IS NOT NULL AND j.attribution_status<>'ATTRIBUTED' THEN 'NOT_PROJECTED_SOURCE_UNRESOLVED'
          WHEN p.exchange_trade_id IS NULL AND a.exchange_trade_id IS NULL
-              AND (j.exchange_trade_id IS NULL OR j.attribution_status<>'ATTRIBUTED')
-              AND t.strategy_id IS NULL AND t.strategy_instance_id IS NULL THEN 'NOT_STRATEGY_ATTRIBUTED'
+              AND j.exchange_trade_id IS NULL AND t.strategy_id IS NULL AND t.strategy_instance_id IS NULL THEN 'NOT_STRATEGY_ATTRIBUTED'
          WHEN p.exchange_trade_id IS NULL THEN 'NOT_PROJECTED'
          WHEN j.exchange_trade_id IS NULL AND a.exchange_trade_id IS NULL AND t.exchange_trade_id IS NULL THEN 'PROJECTION_WITHOUT_SOURCE_FILL'
          WHEN j.exchange_trade_id IS NULL THEN 'PROJECTION_WITHOUT_JOURNAL'
