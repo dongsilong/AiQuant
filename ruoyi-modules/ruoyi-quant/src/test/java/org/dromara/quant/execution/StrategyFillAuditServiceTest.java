@@ -21,6 +21,24 @@ import static org.junit.jupiter.api.Assertions.*;
 @Tag("dev")
 class StrategyFillAuditServiceTest {
     @Test
+    void optionalProjectionSchemaControlsInstanceEntryReadiness() {
+        var mapper = org.mockito.Mockito.mock(StrategyFillAllocationMapper.class);
+        var audit = new StrategyFillAuditService(mapper);
+        var instance = new org.dromara.quant.strategy.domain.QuantStrategyInstance();
+        instance.setFillProjectionStatus("PENDING");
+
+        org.mockito.Mockito.when(mapper.countPositionProjectionTables()).thenReturn(0, 1, 2, 3, 3, 3);
+        assertTrue(audit.isPositionProjectionReady(instance));
+        assertFalse(audit.isPositionProjectionReady(instance));
+        assertFalse(audit.isPositionProjectionReady(instance));
+        assertFalse(audit.isPositionProjectionReady(instance));
+        instance.setFillProjectionStatus("READY");
+        assertTrue(audit.isPositionProjectionReady(instance));
+        instance.setFillProjectionStatus("BLOCKED");
+        assertFalse(audit.isPositionProjectionReady(instance));
+    }
+
+    @Test
     void auditedTotalsUseExactVerifiedFillsAndNeverClaimLivePositionSize() throws Exception {
         var source = new DriverManagerDataSource("jdbc:h2:mem:fill_audit_" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE", "sa", "");
         var jdbc = new JdbcTemplate(source);
