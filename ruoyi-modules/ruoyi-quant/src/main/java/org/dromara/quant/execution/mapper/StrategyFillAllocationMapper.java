@@ -67,6 +67,19 @@ public interface StrategyFillAllocationMapper {
                                                                @Param("snapshotSymbol") String snapshotSymbol, @Param("snapshotTradeId") Long snapshotTradeId,
                                                                @Param("limitPlusOne") int limitPlusOne);
 
+    /** Ordered immutable events for replaying one current inventory cycle; audit only. */
+    @Select("""
+        SELECT fill_role,position_side,exchange_side,quantity,fill_price,commission,realized_pnl
+        FROM quant_strategy_position_fill_event
+        WHERE credential_id=#{credentialId} AND symbol=#{symbol}
+          AND strategy_instance_id=#{instanceId} AND position_side=#{positionSide}
+          AND cycle_id=#{cycleId}
+        ORDER BY trade_time ASC,exchange_trade_id ASC
+        """)
+    List<Map<String, Object>> selectInventoryCycleFillEvents(@Param("credentialId") Long credentialId, @Param("symbol") String symbol,
+                                                              @Param("instanceId") Long instanceId, @Param("positionSide") String positionSide,
+                                                              @Param("cycleId") Long cycleId);
+
     /** Snapshot-bounded projection coverage; projection is optional and absence is not an error. */
     Map<String, Object> summarizePositionProjectionCoverage(@Param("credentialId") Long credentialId, @Param("symbol") String symbol,
                                                             @Param("snapshotSymbol") String snapshotSymbol, @Param("snapshotTradeId") Long snapshotTradeId);
