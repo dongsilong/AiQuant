@@ -370,6 +370,52 @@ intent_rows AS (
     WHERE credential_id=#{credentialId} AND (#{symbol} IS NULL OR symbol=#{symbol})
     GROUP BY credential_id,symbol,exchange_order_id
 ),
+cycle_fill_totals AS (
+    SELECT credential_id,symbol,strategy_instance_id,position_side,cycle_id,
+           COUNT(*) AS event_count,
+           SUM(CASE WHEN fill_role='OPEN' THEN quantity ELSE -quantity END) AS net_quantity,
+           SUM(CASE WHEN fill_role='OPEN' THEN quantity ELSE 0 END) AS opened_quantity,
+           SUM(CASE WHEN fill_role='OPEN' THEN quantity*fill_price ELSE 0 END) AS opened_notional,
+           SUM(realized_pnl) AS realized_pnl,
+           SUM(commission) AS commissions,
+           COUNT(commission) AS commission_value_count,
+           COUNT(realized_pnl) AS realized_pnl_value_count,
+           COUNT(commission_asset) AS fee_asset_value_count,
+           COUNT(DISTINCT commission_asset) AS fee_asset_count,
+           MIN(commission_asset) AS fee_asset
+    FROM quant_strategy_position_fill_event
+    WHERE credential_id=#{credentialId} AND (#{symbol} IS NULL OR symbol=#{symbol})
+    GROUP BY credential_id,symbol,strategy_instance_id,position_side,cycle_id
+),
+runtime_rows AS (
+    SELECT instance_id,position_cycle_key,COUNT(*) AS row_total,
+           MIN(position_qty) AS position_qty,MIN(entry_price) AS entry_price,
+           MIN(realized_pnl) AS realized_pnl
+    FROM quant_strategy_position_state
+    WHERE position_cycle_key IS NOT NULL
+    GROUP BY instance_id,position_cycle_key
+),
+inventory_rows AS (
+    SELECT inv.credential_id,inv.symbol,inv.strategy_instance_id,inv.position_side,
+           inv.open_quantity,inv.cost_basis,inv.realized_pnl,inv.commissions,inv.commission_asset,
+           inv.cycle_number,inv.cycle_id,
+           c.id AS latest_cycle_id,c.position_cycle_key AS latest_cycle_key,c.closed_at AS cycle_closed_at,
+           ft.event_count,ft.net_quantity,ft.opened_quantity,ft.opened_notional,
+           ft.realized_pnl AS event_realized_pnl,ft.commissions AS event_commissions,
+           ft.commission_value_count,ft.realized_pnl_value_count,ft.fee_asset_value_count,
+           ft.fee_asset_count,ft.fee_asset,
+           rr.row_total AS runtime_state_count,rr.position_qty AS runtime_position_qty,
+           rr.entry_price AS runtime_entry_price,rr.realized_pnl AS runtime_realized_pnl
+    FROM quant_strategy_position_inventory inv
+    LEFT JOIN quant_strategy_position_cycle c
+      ON c.credential_id=inv.credential_id AND c.symbol=inv.symbol
+     AND c.strategy_instance_id=inv.strategy_instance_id
+     AND c.position_side=inv.position_side AND c.cycle_number=inv.cycle_number
+    LEFT JOIN cycle_fill_totals ft ON ft.cycle_id=c.id
+    LEFT JOIN runtime_rows rr ON rr.instance_id=inv.strategy_instance_id
+      AND rr.position_cycle_key=c.position_cycle_key
+    WHERE inv.credential_id=#{credentialId} AND (#{symbol} IS NULL OR inv.symbol=#{symbol})
+),
 fill_keys AS (
     SELECT credential_id,symbol,exchange_trade_id FROM journal_rows
     UNION SELECT credential_id,symbol,exchange_trade_id FROM allocation_rows
@@ -395,6 +441,45 @@ SELECT k.credential_id,k.symbol,k.exchange_trade_id,
        c.position_cycle_key AS cycle_position_key,c.strategy_instance_id AS cycle_instance_id,
        c.position_side AS cycle_position_side,c.credential_id AS cycle_credential_id,
        c.symbol AS cycle_symbol,c.cycle_number AS cycle_number,
+       ia.open_quantity AS inventory_open_quantity,ia.cost_basis AS inventory_cost_basis,
+       ia.realized_pnl AS inventory_realized_pnl,ia.commissions AS inventory_commissions,
+       ia.commission_asset AS inventory_commission_asset,ia.cycle_number AS inventory_cycle_number,
+       ia.cycle_id AS inventory_cycle_id,ia.latest_cycle_id,ia.latest_cycle_key,ia.cycle_closed_at,
+       ia.event_count AS inventory_event_count,ia.net_quantity AS inventory_event_net_quantity,
+       ia.opened_quantity AS inventory_event_opened_quantity,ia.opened_notional AS inventory_event_opened_notional,
+       ia.event_realized_pnl,ia.event_commissions,ia.fee_asset AS inventory_event_fee_asset,
+       ia.fee_asset_count AS inventory_event_fee_asset_count,
+       ia.runtime_state_count,ia.runtime_position_qty,ia.runtime_entry_price,ia.runtime_realized_pnl,
+       CASE
+         WHEN ia.credential_id IS NULL THEN 'INVENTORY_NOT_FOUND'
+         WHEN ia.cycle_number=0 AND ia.open_quantity=0 AND ia.cycle_id IS NULL THEN 'INVENTORY_EMPTY'
+         WHEN ia.latest_cycle_id IS NULL THEN 'INVENTORY_CYCLE_MISSING'
+         WHEN ia.event_count IS NULL THEN 'INVENTORY_CYCLE_WITHOUT_FILL_EVENTS'
+         WHEN ia.commission_value_count<>ia.event_count OR ia.realized_pnl_value_count<>ia.event_count
+              OR ia.fee_asset_value_count<>ia.event_count THEN 'INVENTORY_UNKNOWN_FINANCIAL_FACT'
+         WHEN ia.fee_asset_count<>1 THEN 'INVENTORY_MIXED_FEE_ASSETS'
+         WHEN (ia.open_quantity>0 AND (ia.cycle_id IS NULL OR ia.cycle_id<>ia.latest_cycle_id))
+           OR (ia.open_quantity=0 AND ia.cycle_id IS NOT NULL) THEN 'INVENTORY_CYCLE_LINK_MISMATCH'
+         WHEN (ia.open_quantity>0 AND ia.cycle_closed_at IS NOT NULL)
+           OR (ia.open_quantity=0 AND ia.cycle_closed_at IS NULL) THEN 'INVENTORY_CYCLE_TERMINAL_STATE_MISMATCH'
+         WHEN NOT (ia.open_quantity <=> ia.net_quantity) THEN 'INVENTORY_QUANTITY_MISMATCH'
+         WHEN NOT (ia.cost_basis <=> ROUND(CASE WHEN ia.opened_quantity=0 THEN 0
+              ELSE ia.open_quantity*ia.opened_notional/ia.opened_quantity END,16)) THEN 'INVENTORY_COST_BASIS_MISMATCH'
+         WHEN NOT (ia.realized_pnl <=> ia.event_realized_pnl) THEN 'INVENTORY_REALIZED_PNL_MISMATCH'
+         WHEN NOT (ia.commissions <=> ia.event_commissions) THEN 'INVENTORY_COMMISSION_TOTAL_MISMATCH'
+         WHEN NOT (UPPER(ia.commission_asset) <=> UPPER(ia.fee_asset)) THEN 'INVENTORY_COMMISSION_ASSET_MISMATCH'
+         ELSE 'INVENTORY_CONSISTENT'
+       END AS inventory_reconciliation_status,
+       CASE
+         WHEN ia.open_quantity=0 AND ia.runtime_state_count IS NULL THEN 'RUNTIME_STATE_NOT_PRESENT'
+         WHEN ia.runtime_state_count IS NULL THEN 'RUNTIME_STATE_MISSING'
+         WHEN ia.runtime_state_count>1 THEN 'DUPLICATE_RUNTIME_STATE'
+         WHEN NOT (ia.runtime_position_qty <=> ia.open_quantity) THEN 'RUNTIME_POSITION_QUANTITY_MISMATCH'
+         WHEN ia.open_quantity>0 AND NOT (ROUND(ia.runtime_entry_price,16) <=> ROUND(ia.cost_basis/NULLIF(ia.open_quantity,0),16))
+           THEN 'RUNTIME_ENTRY_PRICE_MISMATCH'
+         WHEN NOT (ia.runtime_realized_pnl <=> ia.realized_pnl) THEN 'RUNTIME_REALIZED_PNL_MISMATCH'
+         ELSE 'RUNTIME_STATE_CONSISTENT'
+       END AS runtime_reconciliation_status,
        CASE
          WHEN COALESCE(p.row_total,0)>1 THEN 'DUPLICATE_PROJECTION_IDENTITY'
          WHEN COALESCE(i.row_total,0)>1 THEN 'PROJECTION_DUPLICATE_ORDER_INTENT'
@@ -447,6 +532,8 @@ LEFT JOIN projection_rows p ON p.credential_id=k.credential_id AND p.symbol=k.sy
 LEFT JOIN intent_rows i ON i.credential_id=k.credential_id AND i.symbol=k.symbol
   AND i.exchange_order_id=COALESCE(p.exchange_order_id,j.exchange_order_id,a.exchange_order_id,t.exchange_order_id)
 LEFT JOIN quant_strategy_position_cycle c ON c.id=p.cycle_id
+LEFT JOIN inventory_rows ia ON ia.credential_id=p.credential_id AND ia.symbol=p.symbol
+  AND ia.strategy_instance_id=p.strategy_instance_id AND ia.position_side=p.position_side
 ORDER BY k.symbol ASC,k.exchange_trade_id ASC
 LIMIT #{limitPlusOne}
 ]]></select>
