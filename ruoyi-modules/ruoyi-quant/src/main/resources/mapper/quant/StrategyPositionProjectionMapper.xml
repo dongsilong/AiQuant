@@ -32,8 +32,10 @@ WHERE id=#{instanceId} AND fill_projection_status IN ('PENDING','READY','BLOCKED
     <update id="completeReplay" timeout="3"><![CDATA[UPDATE quant_strategy_instance
 SET fill_projection_status='READY'
 WHERE id=#{instanceId} AND fill_projection_status='REBUILDING'
-  AND fill_projection_trade_time <=> #{tradeTime}
-  AND fill_projection_trade_id <=> #{tradeId}]]></update>
+  AND (fill_projection_trade_time=#{tradeTime}
+       OR (fill_projection_trade_time IS NULL AND #{tradeTime} IS NULL))
+  AND (fill_projection_trade_id=#{tradeId}
+       OR (fill_projection_trade_id IS NULL AND #{tradeId} IS NULL))]]></update>
     <update id="advanceReplayCursor" timeout="3"><![CDATA[UPDATE quant_strategy_instance
 SET fill_projection_trade_time=#{tradeTime},fill_projection_trade_id=#{tradeId}
 WHERE id=#{instanceId} AND fill_projection_status='REBUILDING'
