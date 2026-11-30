@@ -922,7 +922,7 @@ class TradingReconciliationTransactionTest {
     }
 
     @Test
-    void periodicSyncRetriesLiveFillAttributionAfterOrderAndFillFactsCommit() {
+    void periodicSyncRetriesTestnetFillAttributionAfterOrderAndFillFactsCommit() {
         TradingReconciliationService reconciliation = service();
         try {
             when(fillCursors.selectSymbols(1L)).thenReturn(List.of("BTCUSDT"));
