@@ -61,6 +61,23 @@ public class StrategyFillAuditService {
     }
 
     /**
+     * 新的策略来源成交进入账本后，使旧 READY 水位失效；可选投影表未安装时不影响原成交同步。
+     */
+    public void invalidateProjectionIfInstalled(Long instanceId) {
+        if (instanceId == null || instanceId <= 0) {
+            return;
+        }
+        int schemaCount = mapper.countPositionProjectionTables();
+        if (schemaCount == 0) {
+            return;
+        }
+        if (schemaCount != 3 || mapper.countInstanceProjectionColumns() != 3) {
+            return;
+        }
+        mapper.invalidateInstanceProjection(instanceId);
+    }
+
+    /**
      * 汇总已分配、未分配及冲突隔离的成交事实。
      */
     public Summary summarize(Long credentialId, Long strategyId, Long instanceId, String symbol) {
