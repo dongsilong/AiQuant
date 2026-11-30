@@ -146,10 +146,21 @@ public class StrategyFillAuditService {
                 row -> String.valueOf(row.get("reconciliation_status")), java.util.LinkedHashMap::new, java.util.stream.Collectors.counting()));
             projectionStatusCounts = projectionFetched.stream().collect(java.util.stream.Collectors.groupingBy(
                 row -> String.valueOf(row.get("projection_reconciliation_status")), java.util.LinkedHashMap::new, java.util.stream.Collectors.counting()));
-            inventoryStatusCounts = projectionFetched.stream().collect(java.util.stream.Collectors.groupingBy(
-                row -> String.valueOf(row.get("inventory_reconciliation_status")), java.util.LinkedHashMap::new, java.util.stream.Collectors.counting()));
-            runtimeStatusCounts = projectionFetched.stream().collect(java.util.stream.Collectors.groupingBy(
-                row -> String.valueOf(row.get("runtime_reconciliation_status")), java.util.LinkedHashMap::new, java.util.stream.Collectors.counting()));
+            Map<String, String> inventoryStatuses = new java.util.LinkedHashMap<>();
+            Map<String, String> runtimeStatuses = new java.util.LinkedHashMap<>();
+            for (Map<String, Object> row : projectionFetched) {
+                Object instance = row.get("projection_instance_id");
+                Object side = row.get("projection_position_side");
+                if (instance != null && side != null) {
+                    String inventoryKey = row.get("symbol") + "|" + instance + "|" + side;
+                    inventoryStatuses.put(inventoryKey, String.valueOf(row.get("inventory_reconciliation_status")));
+                    runtimeStatuses.put(inventoryKey, String.valueOf(row.get("runtime_reconciliation_status")));
+                }
+            }
+            inventoryStatusCounts = inventoryStatuses.values().stream().collect(java.util.stream.Collectors.groupingBy(
+                value -> value, java.util.LinkedHashMap::new, java.util.stream.Collectors.counting()));
+            runtimeStatusCounts = runtimeStatuses.values().stream().collect(java.util.stream.Collectors.groupingBy(
+                value -> value, java.util.LinkedHashMap::new, java.util.stream.Collectors.counting()));
             if (normalizedCursorSymbol == null) {
                 Map<String, Object> rawProjectionCoverage = mapper.summarizePositionProjectionCoverage(
                     credentialId, normalized, normalizedSnapshotSymbol, snapshotTradeId);
