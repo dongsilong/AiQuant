@@ -38,7 +38,7 @@ BEGIN
     ) THEN
         INSERT INTO quant_trade_history_collection_lease
             (credential_id, symbol, owner_token, lease_epoch, lease_until, last_complete_to, cursor_updated_at)
-        SELECT credential_id, symbol, '', 0, UTC_TIMESTAMP(6), last_complete_to, updated_at
+        SELECT credential_id, symbol, '', 0, NOW(6), last_complete_to, updated_at
         FROM quant_strategy_fill_sync_cursor
         ON DUPLICATE KEY UPDATE
             last_complete_to = CASE
