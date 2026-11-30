@@ -8,7 +8,6 @@ import java.time.LocalDateTime;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class TradeCycleAssemblerTest {
@@ -22,6 +21,7 @@ class TradeCycleAssemblerTest {
         ));
 
         assertEquals(1, result.incompleteCount());
+        assertEquals(0, result.inferredCount());
         assertEquals(3, result.allocations().size());
         assertEquals("UNKNOWN", result.allocations().get(0).getFillRole());
         assertTrue(result.cycles().stream().anyMatch(cycle ->
