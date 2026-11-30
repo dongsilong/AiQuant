@@ -494,6 +494,7 @@ SELECT k.credential_id,k.symbol,k.exchange_trade_id,
        CASE
          WHEN p.exchange_trade_id IS NULL THEN 'NOT_APPLICABLE_NOT_PROJECTED'
          WHEN ia.credential_id IS NULL THEN 'INVENTORY_NOT_FOUND'
+         WHEN p.cycle_id IS NOT NULL AND ia.latest_cycle_id IS NOT NULL AND p.cycle_id<>ia.latest_cycle_id THEN 'NOT_CURRENT_INVENTORY_CYCLE'
          WHEN ia.cycle_number=0 AND ia.open_quantity=0 AND ia.cycle_id IS NULL THEN 'INVENTORY_EMPTY'
          WHEN ia.latest_cycle_id IS NULL THEN 'INVENTORY_CYCLE_MISSING'
          WHEN ia.cycle_row_count>1 THEN 'INVENTORY_DUPLICATE_CYCLE_NUMBER'
@@ -521,6 +522,7 @@ SELECT k.credential_id,k.symbol,k.exchange_trade_id,
        CASE
          WHEN p.exchange_trade_id IS NULL THEN 'NOT_APPLICABLE_NOT_PROJECTED'
          WHEN ia.credential_id IS NULL THEN 'INVENTORY_NOT_FOUND'
+         WHEN p.cycle_id IS NOT NULL AND ia.latest_cycle_id IS NOT NULL AND p.cycle_id<>ia.latest_cycle_id THEN 'NOT_CURRENT_INVENTORY_CYCLE'
          WHEN ia.open_quantity=0 AND ia.runtime_state_count IS NULL THEN 'RUNTIME_STATE_NOT_PRESENT'
          WHEN ia.runtime_state_count IS NULL THEN 'RUNTIME_STATE_MISSING'
          WHEN ia.runtime_state_count>1 THEN 'DUPLICATE_RUNTIME_STATE'
