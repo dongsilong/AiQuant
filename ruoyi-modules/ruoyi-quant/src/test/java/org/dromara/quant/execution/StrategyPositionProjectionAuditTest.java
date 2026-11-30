@@ -166,6 +166,8 @@ class StrategyPositionProjectionAuditTest {
         jdbc.update("DELETE FROM quant_strategy_position_fill_event WHERE exchange_trade_id=101");
         var missingProjection = audit.reconcile(1L, "BTCUSDT", 20);
         assertEquals("NOT_PROJECTED", missingProjection.projectionRecords().getFirst().get("projection_reconciliation_status"));
+        assertEquals("NOT_APPLICABLE_NOT_PROJECTED", missingProjection.projectionRecords().getFirst().get("inventory_reconciliation_status"));
+        assertEquals("NOT_APPLICABLE_NOT_PROJECTED", missingProjection.projectionRecords().getFirst().get("runtime_reconciliation_status"));
         assertEquals("1", missingProjection.projectionCoverage().get("not_projected_source_identity_count"));
         assertEquals("1", missingProjection.projectionCoverage().get("inventory_cycle_without_fill_events_count"));
         assertEquals(0L, jdbc.queryForObject("SELECT COUNT(*) FROM quant_strategy_position_fill_event", Long.class));
