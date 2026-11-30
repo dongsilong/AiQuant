@@ -296,6 +296,12 @@ SELECT CASE
    AND SUM(CASE WHEN table_name='quant_strategy_position_inventory'
        AND column_name IN ('credential_id','symbol','strategy_instance_id','position_side','strategy_id','open_quantity',
          'cost_basis','realized_pnl','commissions','commission_asset','cycle_number','cycle_id','last_trade_time','last_trade_id') THEN 1 ELSE 0 END)=14
+   AND EXISTS (
+       SELECT 1 FROM information_schema.columns state_columns
+       WHERE state_columns.table_schema=SCHEMA() AND state_columns.table_name='quant_strategy_position_state'
+         AND state_columns.column_name IN ('instance_id','position_cycle_key','position_qty','entry_price','realized_pnl')
+       GROUP BY state_columns.table_name HAVING COUNT(*)=5
+   )
   THEN 3 ELSE LEAST(COUNT(DISTINCT table_name),2) END
 FROM information_schema.columns
 WHERE table_schema=SCHEMA()
