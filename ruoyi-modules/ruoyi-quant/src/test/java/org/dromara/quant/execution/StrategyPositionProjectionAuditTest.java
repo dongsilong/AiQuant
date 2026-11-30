@@ -163,12 +163,49 @@ class StrategyPositionProjectionAuditTest {
         assertEquals(1L, inventoryDrift.runtimeStatusCounts().get("RUNTIME_POSITION_QUANTITY_MISMATCH"));
 
         jdbc.update("UPDATE quant_strategy_position_inventory SET open_quantity=1 WHERE credential_id=1 AND symbol='BTCUSDT'");
-        jdbc.update("DELETE FROM quant_strategy_position_fill_event WHERE exchange_trade_id=101");
+        jdbc.update("""
+            INSERT INTO quant_strategy_fill_journal VALUES
+              (1,'BTCUSDT',102,202,'ATTRIBUTED','SELL','LONG',1,11,0.1,'USDT',1,TIMESTAMP '2026-11-30 00:00:02')
+            """);
+        jdbc.update("""
+            INSERT INTO quant_strategy_fill_allocation VALUES
+              (1,'BTCUSDT',102,202,7,8,'SELL',1,11,0.1,'USDT',1,TIMESTAMP '2026-11-30 00:00:02')
+            """);
+        jdbc.update("""
+            INSERT INTO quant_strategy_order_intent VALUES
+              (1,'BTCUSDT',202,7,8,'LONG','CLOSE','SELL','cycle-101')
+            """);
+        jdbc.update("""
+            INSERT INTO quant_trade VALUES
+              (1,'BTCUSDT',102,202,7,8,'SELL','LONG',1,11,0.1,1,TIMESTAMP '2026-11-30 00:00:02')
+            """);
+        jdbc.update("""
+            INSERT INTO quant_strategy_position_fill_event VALUES
+              (402,1,'BTCUSDT',7,8,301,102,202,'LONG','CLOSE','cycle-101','SELL',1,11,0.1,'USDT',1,TIMESTAMP '2026-11-30 00:00:02')
+            """);
+        jdbc.update("UPDATE quant_strategy_position_cycle SET closed_at=TIMESTAMP '2026-11-30 00:00:02' WHERE id=301");
+        jdbc.update("""
+            UPDATE quant_strategy_position_inventory
+            SET open_quantity=0,cost_basis=0,realized_pnl=1,commissions=0.2,cycle_id=NULL,
+                last_trade_time=TIMESTAMP '2026-11-30 00:00:02',last_trade_id=102
+            WHERE credential_id=1 AND symbol='BTCUSDT'
+            """);
+        jdbc.update("UPDATE quant_strategy_position_state SET position_qty=0,entry_price=NULL,realized_pnl=1 WHERE instance_id=8");
+        var closedInventory = audit.reconcile(1L, "BTCUSDT", 20);
+        assertEquals(2, closedInventory.projectionSampledCount());
+        assertEquals(2L, closedInventory.inventoryStatusCounts().get("INVENTORY_CONSISTENT"));
+        assertEquals(2L, closedInventory.runtimeStatusCounts().get("RUNTIME_STATE_CONSISTENT"));
+        assertEquals(0, BigDecimal.ZERO.compareTo(jdbc.queryForObject(
+            "SELECT open_quantity FROM quant_strategy_position_inventory WHERE credential_id=1", BigDecimal.class)));
+        assertNull(jdbc.queryForObject("SELECT cycle_id FROM quant_strategy_position_inventory WHERE credential_id=1", Long.class));
+        assertNotNull(jdbc.queryForObject("SELECT closed_at FROM quant_strategy_position_cycle WHERE id=301", java.sql.Timestamp.class));
+
+        jdbc.update("DELETE FROM quant_strategy_position_fill_event WHERE exchange_trade_id IN (101,102)");
         var missingProjection = audit.reconcile(1L, "BTCUSDT", 20);
         assertEquals("NOT_PROJECTED", missingProjection.projectionRecords().getFirst().get("projection_reconciliation_status"));
         assertEquals("NOT_APPLICABLE_NOT_PROJECTED", missingProjection.projectionRecords().getFirst().get("inventory_reconciliation_status"));
         assertEquals("NOT_APPLICABLE_NOT_PROJECTED", missingProjection.projectionRecords().getFirst().get("runtime_reconciliation_status"));
-        assertEquals("1", missingProjection.projectionCoverage().get("not_projected_source_identity_count"));
+        assertEquals("2", missingProjection.projectionCoverage().get("not_projected_source_identity_count"));
         assertEquals("1", missingProjection.projectionCoverage().get("inventory_cycle_without_fill_events_count"));
         assertEquals(0L, jdbc.queryForObject("SELECT COUNT(*) FROM quant_strategy_position_fill_event", Long.class));
     }
