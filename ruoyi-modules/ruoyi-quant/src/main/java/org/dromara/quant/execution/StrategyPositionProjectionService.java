@@ -70,6 +70,50 @@ public class StrategyPositionProjectionService {
         throw new IllegalStateException("Invalid " + name);
     }
 
+    /** 将指定实例置为重放中；崩溃后允许从已提交水位继续重放。 */
+    public void beginReplay(long instanceId) {
+        if (instanceId <= 0) {
+            throw new IllegalArgumentException("Invalid strategy instance ID");
+        }
+        tx.executeWithoutResult(status -> {
+            int updated = mapper.beginReplay(instanceId);
+            if (updated == 1) {
+                return;
+            }
+            Map<String, Object> current = mapper.replayCursor(instanceId);
+            if (current == null || !"REBUILDING".equals(current.get("fill_projection_status"))) {
+                throw new IllegalStateException("Strategy fill projection cannot enter REBUILDING: instanceId=" + instanceId);
+            }
+        });
+    }
+
+    /** 成交身份或归属无法证明时持久化阻断状态。 */
+    public void blockReplay(long instanceId) {
+        if (instanceId <= 0) {
+            throw new IllegalArgumentException("Invalid strategy instance ID");
+        }
+        tx.executeWithoutResult(status -> {
+            if (mapper.blockReplay(instanceId) != 1) {
+                Map<String, Object> current = mapper.replayCursor(instanceId);
+                if (current == null || !"BLOCKED".equals(current.get("fill_projection_status"))) {
+                    throw new IllegalStateException("Strategy fill projection cannot be blocked: instanceId=" + instanceId);
+                }
+            }
+        });
+    }
+
+    /** 仅当最终成交水位与本次完整历史上界一致时，才允许实例进入 READY。 */
+    public void completeReplay(long instanceId, LocalDateTime tradeTime, Long tradeId) {
+        if (instanceId <= 0 || (tradeTime == null) != (tradeId == null)) {
+            throw new IllegalArgumentException("Invalid strategy fill projection completion boundary");
+        }
+        tx.executeWithoutResult(status -> {
+            if (mapper.completeReplay(instanceId, tradeTime, tradeId) != 1) {
+                throw new IllegalStateException("Strategy fill projection cursor does not match verified history boundary: instanceId=" + instanceId);
+            }
+        });
+    }
+
     /**
      * 将归属确定的成交投影到账户内对应的策略持仓状态。
      */
@@ -109,12 +153,26 @@ public class StrategyPositionProjectionService {
             if (row == null || asLong(row, "strategy_id") != strategyId) {
                 throw new IllegalStateException("Strategy ownership changed within inventory lock");
             }
+            Map<String, Object> projectionCursor = mapper.replayCursor(instanceId);
+            if (projectionCursor == null || !"REBUILDING".equals(projectionCursor.get("fill_projection_status"))) {
+                throw new IllegalStateException("Strategy fill projection instance is not REBUILDING");
+            }
+            LocalDateTime cursorTime = time(projectionCursor, "fill_projection_trade_time");
+            Long cursorTradeId = projectionCursor.get("fill_projection_trade_id") == null ? null : asLong(projectionCursor, "fill_projection_trade_id");
             Map<String, Object> previous = mapper.existing(credentialId, symbol, trade.tradeId());
             if (previous != null) {
                 if (asLong(previous, "strategy_id") != strategyId || asLong(previous, "strategy_instance_id") != instanceId || asLong(previous, "exchange_order_id") != trade.orderId() || !positionSide.name().equals(previous.get("position_side")) || !verifiedRole.name().equals(previous.get("fill_role")) || !trade.side().equalsIgnoreCase(String.valueOf(previous.get("exchange_side"))) || !positionCycleKey.equals(previous.get("position_cycle_key")) || decimal(previous, "quantity").compareTo(trade.quantity()) != 0 || decimal(previous, "fill_price").compareTo(trade.price()) != 0 || decimal(previous, "commission").compareTo(trade.commission()) != 0 || !feeAsset.equals(previous.get("commission_asset")) || decimal(previous, "realized_pnl").compareTo(trade.realizedPnl()) != 0 || !when.equals(time(previous, "trade_time"))) {
                     throw new IllegalStateException("Exchange trade replay conflicts with immutable attribution");
                 }
+                if (cursorTime == null || cursorTime.isBefore(when)
+                    || cursorTime.equals(when) && (cursorTradeId == null || cursorTradeId < trade.tradeId())) {
+                    throw new IllegalStateException("Committed strategy fill is ahead of its instance projection cursor");
+                }
                 return;
+            }
+            if (cursorTime != null && (when.isBefore(cursorTime)
+                || when.equals(cursorTime) && cursorTradeId != null && trade.tradeId() <= cursorTradeId)) {
+                throw new IllegalStateException("New strategy fill is behind the instance projection cursor");
             }
             LocalDateTime previousTime = time(row, "last_trade_time");
             Long previousId = row.get("last_trade_id") == null ? null : asLong(row, "last_trade_id");
@@ -164,6 +222,9 @@ public class StrategyPositionProjectionService {
             String legKey = verifiedOrder.getPositionSide().equalsIgnoreCase("BOTH") ? "SINGLE" : positionSide.name();
             if (stateMapper.updateFillProjection(instanceId, legKey, positionCycleKey, next.openQuantity(), entryPrice, next.realizedPnl()) != 1) {
                 throw new IllegalStateException("Runtime position state does not match the immutable position-cycle identity");
+            }
+            if (mapper.advanceReplayCursor(instanceId, when, trade.tradeId()) != 1) {
+                throw new IllegalStateException("Strategy instance fill projection cursor did not advance monotonically");
             }
         });
     }
