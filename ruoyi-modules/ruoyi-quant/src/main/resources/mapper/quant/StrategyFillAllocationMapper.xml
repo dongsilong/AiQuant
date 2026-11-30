@@ -676,7 +676,9 @@ FROM (
     FROM (
         SELECT t.exchange_trade_id,t.trade_time
         FROM quant_trade t
-        WHERE t.strategy_instance_id=#{instanceId}
+        LEFT JOIN quant_strategy_order_intent i
+          ON i.credential_id=t.credential_id AND i.symbol=t.symbol AND i.exchange_order_id=t.exchange_order_id
+        WHERE t.strategy_instance_id=#{instanceId} OR i.strategy_instance_id=#{instanceId}
         UNION
         SELECT j.exchange_trade_id,j.trade_time
         FROM quant_strategy_fill_journal j
