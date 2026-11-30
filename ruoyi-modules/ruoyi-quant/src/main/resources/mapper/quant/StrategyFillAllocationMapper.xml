@@ -414,6 +414,24 @@ intent_rows AS (
     WHERE credential_id=#{credentialId} AND (#{symbol} IS NULL OR symbol=#{symbol})
     GROUP BY credential_id,symbol,exchange_order_id
 ),
+cycle_fill_ranked AS (
+    SELECT credential_id,symbol,strategy_instance_id,position_side,cycle_id,fill_role,quantity,fill_price,
+           realized_pnl,commission,commission_asset,position_cycle_key,trade_time,exchange_trade_id,
+           ROW_NUMBER() OVER (
+             PARTITION BY credential_id,symbol,strategy_instance_id,position_side,cycle_id
+             ORDER BY trade_time DESC,exchange_trade_id DESC
+           ) AS event_rank
+    FROM quant_strategy_position_fill_event
+    WHERE credential_id=#{credentialId} AND (#{symbol} IS NULL OR symbol=#{symbol})
+      AND cycle_id IN (
+        SELECT c.id FROM quant_strategy_position_cycle c
+        INNER JOIN quant_strategy_position_inventory inv
+          ON inv.credential_id=c.credential_id AND inv.symbol=c.symbol
+         AND inv.strategy_instance_id=c.strategy_instance_id
+         AND inv.position_side=c.position_side AND inv.cycle_number=c.cycle_number
+        WHERE inv.credential_id=#{credentialId} AND (#{symbol} IS NULL OR inv.symbol=#{symbol})
+      )
+),
 cycle_fill_totals AS (
     SELECT credential_id,symbol,strategy_instance_id,position_side,cycle_id,
            COUNT(*) AS event_count,
@@ -433,42 +451,11 @@ cycle_fill_totals AS (
            MIN(commission_asset) AS fee_asset,
            COUNT(DISTINCT position_cycle_key) AS event_cycle_key_count,
            MIN(position_cycle_key) AS event_cycle_key,
-           COUNT(DISTINCT trade_time) AS event_timestamp_count
-    FROM quant_strategy_position_fill_event
-    WHERE credential_id=#{credentialId} AND (#{symbol} IS NULL OR symbol=#{symbol})
-      AND cycle_id IN (
-        SELECT c.id FROM quant_strategy_position_cycle c
-        INNER JOIN quant_strategy_position_inventory inv
-          ON inv.credential_id=c.credential_id AND inv.symbol=c.symbol
-         AND inv.strategy_instance_id=c.strategy_instance_id
-         AND inv.position_side=c.position_side AND inv.cycle_number=c.cycle_number
-        WHERE inv.credential_id=#{credentialId} AND (#{symbol} IS NULL OR inv.symbol=#{symbol})
-      )
-    GROUP BY credential_id,symbol,strategy_instance_id,position_side,cycle_id
-),
-cycle_fill_ranked AS (
-    SELECT credential_id,symbol,strategy_instance_id,position_side,cycle_id,trade_time,exchange_trade_id,
-           ROW_NUMBER() OVER (
-             PARTITION BY credential_id,symbol,strategy_instance_id,position_side,cycle_id
-             ORDER BY trade_time DESC,exchange_trade_id DESC
-           ) AS event_rank
-    FROM quant_strategy_position_fill_event
-    WHERE credential_id=#{credentialId} AND (#{symbol} IS NULL OR symbol=#{symbol})
-      AND cycle_id IN (
-        SELECT c.id FROM quant_strategy_position_cycle c
-        INNER JOIN quant_strategy_position_inventory inv
-          ON inv.credential_id=c.credential_id AND inv.symbol=c.symbol
-         AND inv.strategy_instance_id=c.strategy_instance_id
-         AND inv.position_side=c.position_side AND inv.cycle_number=c.cycle_number
-        WHERE inv.credential_id=#{credentialId} AND (#{symbol} IS NULL OR inv.symbol=#{symbol})
-      )
-),
-cycle_fill_latest AS (
-    SELECT credential_id,symbol,strategy_instance_id,position_side,cycle_id,
-           trade_time AS latest_trade_time,exchange_trade_id AS latest_trade_id
+           COUNT(DISTINCT trade_time) AS event_timestamp_count,
+           MAX(CASE WHEN event_rank=1 THEN trade_time END) AS latest_trade_time,
+           MAX(CASE WHEN event_rank=1 THEN exchange_trade_id END) AS latest_trade_id
     FROM cycle_fill_ranked
-    WHERE event_rank=1
-    GROUP BY credential_id,symbol,strategy_instance_id,position_side,cycle_id,trade_time,exchange_trade_id
+    GROUP BY credential_id,symbol,strategy_instance_id,position_side,cycle_id
 ),
 runtime_rows AS (
     SELECT instance_id,position_cycle_key,COUNT(*) AS row_total,
@@ -498,7 +485,7 @@ inventory_rows AS (
            ft.realized_pnl AS event_realized_pnl,ft.commissions AS event_commissions,
            ft.commission_value_count,ft.realized_pnl_value_count,ft.fee_asset_value_count,
            ft.fee_asset_count,ft.fee_asset,ft.event_cycle_key_count,ft.event_cycle_key,
-           ft.event_timestamp_count,fl.latest_trade_time,fl.latest_trade_id,c.row_total AS cycle_row_count,
+           ft.event_timestamp_count,ft.latest_trade_time,ft.latest_trade_id,c.row_total AS cycle_row_count,
            rr.row_total AS runtime_state_count,rr.position_qty AS runtime_position_qty,
            rr.entry_price AS runtime_entry_price,rr.realized_pnl AS runtime_realized_pnl
     FROM quant_strategy_position_inventory inv
@@ -507,9 +494,6 @@ inventory_rows AS (
      AND c.strategy_instance_id=inv.strategy_instance_id
      AND c.position_side=inv.position_side AND c.cycle_number=inv.cycle_number
     LEFT JOIN cycle_fill_totals ft ON ft.cycle_id=c.id
-    LEFT JOIN cycle_fill_latest fl ON fl.cycle_id=c.id
-      AND fl.credential_id=inv.credential_id AND fl.symbol=inv.symbol
-      AND fl.strategy_instance_id=inv.strategy_instance_id AND fl.position_side=inv.position_side
     LEFT JOIN runtime_rows rr ON rr.instance_id=inv.strategy_instance_id
       AND rr.position_cycle_key=c.position_cycle_key
     WHERE inv.credential_id=#{credentialId} AND (#{symbol} IS NULL OR inv.symbol=#{symbol})
