@@ -56,6 +56,8 @@ public interface StrategyFillAllocationMapper {
 
     String selectFillProjectionStatus(@Param("instanceId") Long instanceId);
 
+    int blockStaleProjection(@Param("instanceId") Long instanceId);
+
     /** Fixed upper bound including optional position projection identities. */
     Map<String, Object> selectProjectionAuditUpperBound(@Param("credentialId") Long credentialId, @Param("symbol") String symbol);
 
