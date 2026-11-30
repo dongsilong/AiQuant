@@ -78,8 +78,11 @@ public final class ExchangeHistoryCollector {
             throw new IllegalStateException("交易所历史查询超过请求预算，拒绝使用不完整结果更新本地账本");
         }
         List<T> page = queryWithDeferredRetry(query, new ExchangeGateway.TimeRange(Instant.ofEpochMilli(start), Instant.ofEpochMilli(end)));
-        if (page == null || page.size() < PAGE_LIMIT) {
-            if (page != null) result.addAll(page);
+        if (page == null) {
+            throw new IllegalStateException("交易所历史查询响应为空，无法确认查询完整性");
+        }
+        if (page.size() < PAGE_LIMIT) {
+            result.addAll(page);
             return;
         }
         if (end - start <= 1) {
