@@ -23,6 +23,25 @@ WHERE credential_id=#{credentialId} AND symbol=#{symbol}
     <select id="cyclePositionKey" resultType="string" timeout="3"><![CDATA[
 SELECT position_cycle_key FROM quant_strategy_position_cycle WHERE id=#{cycleId}
 ]]></select>
+    <update id="beginReplay" timeout="3"><![CDATA[UPDATE quant_strategy_instance
+SET fill_projection_status='REBUILDING'
+WHERE id=#{instanceId} AND fill_projection_status IN ('PENDING','READY','BLOCKED','REBUILDING')]]></update>
+    <update id="blockReplay" timeout="3"><![CDATA[UPDATE quant_strategy_instance
+SET fill_projection_status='BLOCKED'
+WHERE id=#{instanceId} AND fill_projection_status='REBUILDING']]></update>
+    <update id="completeReplay" timeout="3"><![CDATA[UPDATE quant_strategy_instance
+SET fill_projection_status='READY'
+WHERE id=#{instanceId} AND fill_projection_status='REBUILDING'
+  AND fill_projection_trade_time <=> #{tradeTime}
+  AND fill_projection_trade_id <=> #{tradeId}]]></update>
+    <update id="advanceReplayCursor" timeout="3"><![CDATA[UPDATE quant_strategy_instance
+SET fill_projection_trade_time=#{tradeTime},fill_projection_trade_id=#{tradeId}
+WHERE id=#{instanceId} AND fill_projection_status='REBUILDING'
+  AND (fill_projection_trade_time IS NULL OR fill_projection_trade_time<#{tradeTime}
+       OR (fill_projection_trade_time=#{tradeTime}
+           AND (fill_projection_trade_id IS NULL OR fill_projection_trade_id<#{tradeId})))]]></update>
+    <select id="replayCursor" resultType="map" timeout="3"><![CDATA[SELECT fill_projection_status,fill_projection_trade_time,fill_projection_trade_id
+FROM quant_strategy_instance WHERE id=#{instanceId}]]></select>
     <insert id="openCycle" timeout="3"><![CDATA[INSERT INTO quant_strategy_position_cycle
 (id,credential_id,symbol,strategy_instance_id,position_side,
  cycle_number,position_cycle_key,opened_at)
