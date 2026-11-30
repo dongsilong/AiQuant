@@ -106,6 +106,16 @@ SELECT k.credential_id, k.symbol, k.exchange_trade_id,
        i.strategy_id AS intent_strategy_id, a.strategy_id AS allocated_strategy_id,
        i.strategy_instance_id AS intent_instance_id, a.strategy_instance_id AS allocated_instance_id,
        i.position_side AS intent_position_side, i.fill_role AS intent_fill_role,
+       w.last_complete_to AS collection_watermark,
+       w.cursor_updated_at AS collection_watermark_updated_at,
+       CASE
+         WHEN w.last_complete_to IS NULL OR COALESCE(j.trade_time,a.trade_time,t.trade_time) IS NULL THEN 'COLLECTION_WATERMARK_UNKNOWN'
+         WHEN j.trade_time IS NULL AND a.trade_time IS NULL AND t.trade_time IS NOT NULL
+              AND DATE_FORMAT(t.trade_time,'%Y-%m-%d %H:%i:%s')=DATE_FORMAT(w.last_complete_to,'%Y-%m-%d %H:%i:%s')
+              AND MICROSECOND(w.last_complete_to)>0 THEN 'COLLECTION_WATERMARK_TIME_PRECISION_UNKNOWN'
+         WHEN COALESCE(j.trade_time,a.trade_time,t.trade_time)<=w.last_complete_to THEN 'WITHIN_COMPLETE_COLLECTION_WATERMARK'
+         ELSE 'AFTER_COLLECTION_WATERMARK'
+       END AS collection_coverage_status,
        CASE
          WHEN COALESCE(j.row_total,0)>1 THEN 'DUPLICATE_JOURNAL_IDENTITY'
          WHEN COALESCE(a.row_total,0)>1 THEN 'DUPLICATE_ALLOCATION_IDENTITY'
@@ -161,6 +171,8 @@ LEFT JOIN account_rows t
 LEFT JOIN intent_rows i
   ON i.credential_id=k.credential_id AND i.symbol=k.symbol
  AND i.exchange_order_id=COALESCE(j.exchange_order_id,a.exchange_order_id,t.exchange_order_id)
+LEFT JOIN quant_trade_history_collection_lease w
+  ON w.credential_id=k.credential_id AND w.symbol=k.symbol
 ORDER BY k.symbol ASC, k.exchange_trade_id ASC
 LIMIT #{limitPlusOne}
 ]]></select>
