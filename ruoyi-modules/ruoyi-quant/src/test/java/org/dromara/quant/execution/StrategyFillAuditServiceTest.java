@@ -355,6 +355,14 @@ class StrategyFillAuditServiceTest {
         assertEquals(1L, second.sampledStatusCounts().get("UNKNOWN_FINANCIAL_FACT"));
         assertTrue(second.records().stream().allMatch(row ->
             "COLLECTION_WATERMARK_UNKNOWN".equals(row.get("collection_coverage_status"))));
+        jdbc.update("INSERT INTO quant_trade VALUES (1,'BTCUSDT',105,905,NULL,NULL,'BUY','BOTH',1,100,0,0,TIMESTAMP '2026-11-30 10:00:00')");
+        jdbc.update("INSERT INTO quant_trade VALUES (1,'BTCUSDT',106,906,NULL,NULL,'BUY','BOTH',1,100,0,0,NULL)");
+        jdbc.update("UPDATE quant_trade_history_collection_lease SET last_complete_to=TIMESTAMP '2026-11-30 10:00:00.500' WHERE credential_id=1 AND symbol='BTCUSDT'");
+        var precision = audit.reconcile(1L, "BTCUSDT", 10);
+        var sameSecond = precision.records().stream().filter(row -> "105".equals(row.get("exchange_trade_id").toString())).findFirst().orElseThrow();
+        var missingTime = precision.records().stream().filter(row -> "106".equals(row.get("exchange_trade_id").toString())).findFirst().orElseThrow();
+        assertEquals("COLLECTION_WATERMARK_TIME_PRECISION_UNKNOWN", sameSecond.get("collection_coverage_status"));
+        assertEquals("COLLECTION_WATERMARK_UNKNOWN", missingTime.get("collection_coverage_status"));
         assertThrows(IllegalArgumentException.class, () -> audit.reconcile(1L, "BTCUSDT", 2, "ETHUSDT", 102L));
         assertThrows(IllegalArgumentException.class, () -> audit.reconcile(1L, "BTCUSDT", 2, "BTCUSDT", null));
         var empty = audit.reconcile(2L, "BTCUSDT", 2);
