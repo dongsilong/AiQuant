@@ -666,6 +666,7 @@ class ProtectionOrderServiceTest {
         ProtectionOrderJournalService journal = mock(ProtectionOrderJournalService.class);
         when(journal.priorProtectionExecutedAfter(eq(1L), same(local), any(), eq(algoCreatedAt)))
             .thenReturn(new BigDecimal(priorExecutedQuantity));
+        when(journal.bindChild(any(), same(local), any(), any(), any())).thenReturn(true);
         org.springframework.test.util.ReflectionTestUtils.setField(coordinatedService, "protectionJournal", journal);
         when(dispatcher.recoveredFromExchange(1L, "JCTUSDT", "cancel-key", clientId, 1000000282028535L)).thenReturn(true);
         return new TriggeredRecoveryFixture(coordinatedService, local, lease);
@@ -785,6 +786,20 @@ class ProtectionOrderServiceTest {
         var savedChild = org.mockito.ArgumentCaptor.forClass(org.dromara.quant.order.domain.QuantOrder.class);
         verify(quantOrders).insert(savedChild.capture());
         assertEquals(java.time.LocalDateTime.ofInstant(child.createTime(), java.time.ZoneOffset.UTC), savedChild.getValue().getExchangeCreatedAt());
+    }
+
+    @Test
+    void triggeredProtectionDoesNotReleaseDispatchWhenChildCannotBeBoundToStrategyCycle() {
+        var fixture = triggeredRecoveryFixture("QHARD_triggered", "FILLED", "118565", "118565", "118565", "0");
+        ProtectionOrderJournalService journal = (ProtectionOrderJournalService)
+            org.springframework.test.util.ReflectionTestUtils.getField(fixture.service(), "protectionJournal");
+        when(journal.bindChild(any(), same(fixture.local()), any(), any(), any())).thenReturn(false);
+
+        assertFalse(fixture.service().recoverDispatchBeforeStrategyStart(1L, "JCTUSDT"));
+
+        assertEquals("UNKNOWN", fixture.local().getStatus());
+        verify(dispatcher, never()).recoveredFromExchange(any(), any(), any(), any(), any());
+        verify(mapper, never()).updateById(argThat(order -> "FINISHED".equals(order.getStatus())));
     }
 
     @Test
