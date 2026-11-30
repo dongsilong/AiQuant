@@ -1280,7 +1280,15 @@ public class ProtectionOrderService {
             for (LiveOrderDispatcher.ActiveDispatch active : dispatcher.activeProtectionCancels(credentialId, local.getSymbol())) {
                 if (Objects.equals(unresolved, active.dispatchKey()) && Objects.equals(local.getClientOrderId(), active.clientOrderId())) {
                     boolean recovered = recoverProtectionCancel(active);
-                    return recovered && (!requireUnfilled || !"FINISHED".equalsIgnoreCase(local.getStatus()));
+                    if (!recovered || !requireUnfilled) {
+                        return recovered;
+                    }
+                    QuantProtectionOrder reconciled = mapper.selectOne(new LambdaQueryWrapper<QuantProtectionOrder>()
+                        .eq(QuantProtectionOrder::getCredentialId, credentialId)
+                        .eq(QuantProtectionOrder::getSymbol, local.getSymbol())
+                        .eq(QuantProtectionOrder::getClientOrderId, local.getClientOrderId())
+                        .last("LIMIT 1"));
+                    return reconciled != null && !"FINISHED".equalsIgnoreCase(reconciled.getStatus());
                 }
             }
             try {
