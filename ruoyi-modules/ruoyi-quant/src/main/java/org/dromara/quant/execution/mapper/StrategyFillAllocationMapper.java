@@ -48,7 +48,7 @@ public interface StrategyFillAllocationMapper {
                                                     @Param("snapshotSymbol") String snapshotSymbol, @Param("snapshotTradeId") Long snapshotTradeId,
                                                     @Param("limitPlusOne") int limitPlusOne);
 
-    /** Full-ledger identity counts and duplicate/missing coverage; independent of the current page. */
+    /** Snapshot-bounded identity counts and duplicate/missing coverage; independent of the current page. */
     Map<String, Object> summarizeLedgerCoverage(@Param("credentialId") Long credentialId, @Param("symbol") String symbol,
                                                 @Param("snapshotSymbol") String snapshotSymbol, @Param("snapshotTradeId") Long snapshotTradeId);
 
