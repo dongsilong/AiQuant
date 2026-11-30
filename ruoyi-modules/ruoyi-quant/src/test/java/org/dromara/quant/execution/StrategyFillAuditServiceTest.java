@@ -170,7 +170,7 @@ class StrategyFillAuditServiceTest {
         assertEquals(1L, result.sampledStatusCounts().get("FEE_MISMATCH"));
         assertTrue(result.records().stream().allMatch(row ->
             "WITHIN_COMPLETE_COLLECTION_WATERMARK".equals(row.get("collection_coverage_status"))));
-        assertEquals("FULL_LEDGER_IDENTITY_COUNTS", result.countScope());
+        assertEquals("SNAPSHOT_BOUNDED_LEDGER_IDENTITY_COUNTS", result.countScope());
         assertEquals("FIRST_PAGE_ONLY_FULL_LEDGER", result.coverageScope());
         assertEquals("4", result.coverage().get("union_identity_count"));
         assertEquals("2", result.coverage().get("missing_order_intent_identity_count"));
@@ -252,7 +252,7 @@ class StrategyFillAuditServiceTest {
         assertEquals(1L, result.sampledStatusCounts().get("ACCOUNT_POSITION_SIDE_MISMATCH"));
         assertTrue(result.records().stream().allMatch(row ->
             "WITHIN_COMPLETE_COLLECTION_WATERMARK".equals(row.get("collection_coverage_status"))));
-        assertEquals("FULL_LEDGER_IDENTITY_COUNTS", result.countScope());
+        assertEquals("SNAPSHOT_BOUNDED_LEDGER_IDENTITY_COUNTS", result.countScope());
         assertEquals("1", result.coverage().get("unattributed_non_strategy_identity_count"));
         assertEquals("0", result.coverage().get("potential_strategy_missing_journal_identity_count"));
         assertTrue(result.financialComparisonScope().contains("默认 0"));
