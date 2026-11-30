@@ -45,6 +45,41 @@ class StrategyFillAuditServiceTest {
     }
 
     @Test
+    void readinessDetectsMissingProjectionEventsIncludingLateOutOfOrderFills() throws Exception {
+        var source = new DriverManagerDataSource("jdbc:h2:mem:projection_readiness_" + UUID.randomUUID()
+            + ";MODE=MySQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE", "sa", "");
+        var jdbc = new JdbcTemplate(source);
+        jdbc.execute("CREATE TABLE quant_strategy_instance (id BIGINT PRIMARY KEY, fill_projection_status VARCHAR(16), fill_projection_trade_time TIMESTAMP, fill_projection_trade_id BIGINT)");
+        jdbc.update("INSERT INTO quant_strategy_instance VALUES (8,'READY',NULL,NULL)");
+        jdbc.execute("CREATE TABLE quant_trade (credential_id BIGINT, symbol VARCHAR(32), exchange_order_id BIGINT, exchange_trade_id BIGINT, trade_time TIMESTAMP, strategy_instance_id BIGINT)");
+        jdbc.execute("CREATE TABLE quant_strategy_fill_journal (credential_id BIGINT, symbol VARCHAR(32), exchange_order_id BIGINT, exchange_trade_id BIGINT, trade_time TIMESTAMP)");
+        jdbc.execute("CREATE TABLE quant_order (credential_id BIGINT, symbol VARCHAR(32), exchange_order_id BIGINT, strategy_instance_id BIGINT)");
+        jdbc.execute("CREATE TABLE quant_strategy_order_intent (credential_id BIGINT, symbol VARCHAR(32), exchange_order_id BIGINT, strategy_instance_id BIGINT)");
+        jdbc.execute("CREATE TABLE quant_strategy_position_fill_event (credential_id BIGINT, symbol VARCHAR(32), exchange_trade_id BIGINT, trade_time TIMESTAMP, strategy_instance_id BIGINT)");
+        jdbc.update("INSERT INTO quant_trade VALUES (1,'BTCUSDT',201,100,TIMESTAMP '2026-11-30 00:00:01',8)");
+
+        var conf = new Configuration();
+        conf.addMapper(StrategyFillAllocationMapper.class);
+        var factory = new SqlSessionFactoryBean();
+        factory.setDataSource(source);
+        factory.setConfiguration(conf);
+        factory.setMapperLocations(new PathMatchingResourcePatternResolver().getResources("classpath*:mapper/quant/StrategyFillAllocationMapper.xml"));
+        var mapper = new SqlSessionTemplate(Objects.requireNonNull(factory.getObject())).getMapper(StrategyFillAllocationMapper.class);
+
+        assertEquals(1, mapper.countUnprojectedStrategyFills(8L));
+        jdbc.update("INSERT INTO quant_strategy_position_fill_event VALUES (1,'BTCUSDT',100,TIMESTAMP '2026-11-30 00:00:01',8)");
+        jdbc.update("UPDATE quant_strategy_instance SET fill_projection_trade_time=TIMESTAMP '2026-11-30 00:00:01', fill_projection_trade_id=100 WHERE id=8");
+        assertEquals(0, mapper.countUnprojectedStrategyFills(8L));
+
+        jdbc.update("INSERT INTO quant_trade VALUES (1,'BTCUSDT',202,99,TIMESTAMP '2026-11-29 23:59:59',8)");
+        assertEquals(1, mapper.countUnprojectedStrategyFills(8L));
+
+        jdbc.update("INSERT INTO quant_order VALUES (1,'BTCUSDT',203,8)");
+        jdbc.update("INSERT INTO quant_strategy_fill_journal VALUES (1,'BTCUSDT',203,101,TIMESTAMP '2026-11-30 00:00:02')");
+        assertEquals(2, mapper.countUnprojectedStrategyFills(8L));
+    }
+
+    @Test
     void auditedTotalsUseExactVerifiedFillsAndNeverClaimLivePositionSize() throws Exception {
         var source = new DriverManagerDataSource("jdbc:h2:mem:fill_audit_" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE", "sa", "");
         var jdbc = new JdbcTemplate(source);
