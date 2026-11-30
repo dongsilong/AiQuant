@@ -1772,6 +1772,32 @@ class ProtectionOrderServiceTest {
     }
 
     @Test
+    void unresolvedCancelRecoveryVerifiesTriggeredChildBeforeReleasingDispatch() {
+        var local = scopedStop("HARD_STOP", "99");
+        local.setCredentialId(1L);
+        local.setStatus("UNKNOWN");
+        var active = new LiveOrderDispatcher.ActiveDispatch(1L, "BTCUSDT", "cancel-key", "PROTECT_CANCEL",
+            local.getClientOrderId(), "UNKNOWN", 55L);
+        when(mapper.selectOne(any())).thenReturn(local);
+        when(dispatcher.activeDispatch(1L, "BTCUSDT")).thenReturn(active);
+        when(gateway.queryProtectionOrder(any(), eq(55L), eq(local.getClientOrderId()), eq("BTCUSDT"), any()))
+            .thenReturn(new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 55L, local.getClientOrderId(), "FINISHED",
+                "SELL", "BOTH", "STOP_MARKET", BigDecimal.ONE, new BigDecimal("99"), Instant.now(), BigDecimal.ONE,
+                true, false, 99L, new BigDecimal("98"), Instant.now(), Instant.now()));
+        when(gateway.queryOrder(any(), eq("BTCUSDT"), eq(99L), isNull()))
+            .thenReturn(new ExchangeGateway.OrderSnapshot("BTCUSDT", 99L, local.getClientOrderId(), "SELL", "MARKET", "FILLED",
+                null, BigDecimal.ONE, BigDecimal.ONE, Instant.now(), new BigDecimal("98"), "BOTH", true, Instant.now(), false));
+        when(dispatcher.recoveredFromExchange(1L, "BTCUSDT", "cancel-key", local.getClientOrderId(), 55L)).thenReturn(true);
+
+        assertTrue(service.recoverDispatchBeforeStrategyStart(1L, "BTCUSDT"));
+
+        assertEquals("FINISHED", local.getStatus());
+        assertEquals(0, BigDecimal.ONE.compareTo(local.getExecutedQuantity()));
+        verify(gateway, never()).cancelProtectionOrder(any());
+        verify(dispatcher).recoveredFromExchange(1L, "BTCUSDT", "cancel-key", local.getClientOrderId(), 55L);
+    }
+
+    @Test
     void alreadyFinishedProtectionIsNotSubmittedForCancellationAgain() {
         var local = scopedStop("HARD_STOP", "99");
         local.setCredentialId(1L);
