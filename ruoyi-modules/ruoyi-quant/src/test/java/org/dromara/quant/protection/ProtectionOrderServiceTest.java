@@ -1376,6 +1376,40 @@ class ProtectionOrderServiceTest {
     }
 
     @Test
+    void hardStopReplacementKeepsDispatchBlockedWhenOldAlgoIsPartiallyFilled() {
+        var old = scopedStop("HARD_STOP", "99");
+        old.setId(7L);
+        old.setClientOrderId("QHARD_old");
+        old.setExchangeOrderId(55L);
+        old.setStatus("UNKNOWN");
+        var replacement = scopedStop("HARD_STOP", "99");
+        replacement.setId(8L);
+        replacement.setClientOrderId("QHARD_replacement");
+        replacement.setExchangeOrderId(66L);
+        replacement.setStatus("WORKING");
+        when(mapper.selectList(any())).thenAnswer(call -> selectedStops(call, List.of(old, replacement)));
+        when(gateway.queryProtectionOrder(any(), eq(66L), eq(replacement.getClientOrderId()), eq("BTCUSDT"), any()))
+            .thenReturn(snapshot(66L, replacement.getClientOrderId(), BigDecimal.ONE, "NEW", BigDecimal.ZERO));
+        when(dispatcher.activeProtectionTicket(1L, "BTCUSDT", old.getClientOrderId(), "PROTECT_CANCEL"))
+            .thenReturn("old-cancel-key");
+        when(dispatcher.activeProtectionCancels(1L, "BTCUSDT")).thenReturn(List.of(
+            new LiveOrderDispatcher.ActiveDispatch(1L, "BTCUSDT", "old-cancel-key", "PROTECT_CANCEL",
+                old.getClientOrderId(), "UNKNOWN", 55L)));
+        when(gateway.queryProtectionOrder(any(), eq(55L), eq(old.getClientOrderId()), eq("BTCUSDT"), any()))
+            .thenReturn(snapshot(55L, old.getClientOrderId(), BigDecimal.ONE, "PARTIALLY_FILLED", new BigDecimal("0.2")),
+                snapshot(55L, old.getClientOrderId(), BigDecimal.ONE, "PARTIALLY_FILLED", new BigDecimal("0.2")));
+
+        assertThrows(IllegalStateException.class,
+            () -> service.ensureMarginHardStop(1L, position, new BigDecimal("0.1"), true));
+
+        assertEquals("UNKNOWN", old.getStatus());
+        assertEquals("WORKING", replacement.getStatus());
+        verify(gateway, never()).cancelProtectionOrder(any());
+        verify(gateway, never()).placeProtectionOrder(any());
+        verify(dispatcher, never()).recoveredFromExchange(any(), any(), any(), any(), any());
+    }
+
+    @Test
     void unresolvedCancelRetriesSameExactOrderOnlyAfterExchangeConfirmsItIsStillWorking() {
         QuantProtectionOrder local = order();
         local.setCredentialId(1L);
