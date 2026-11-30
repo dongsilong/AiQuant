@@ -69,7 +69,8 @@ public interface StrategyFillAllocationMapper {
 
     /** Ordered immutable events for replaying one current inventory cycle; audit only. */
     @Select("""
-        SELECT fill_role,position_side,exchange_side,quantity,fill_price,commission,realized_pnl
+        SELECT exchange_trade_id,trade_time,fill_role,position_side,exchange_side,quantity,fill_price,
+               commission,commission_asset,realized_pnl
         FROM quant_strategy_position_fill_event
         WHERE credential_id=#{credentialId} AND symbol=#{symbol}
           AND strategy_instance_id=#{instanceId} AND position_side=#{positionSide}
