@@ -131,7 +131,7 @@ class StrategyPositionProjectionAuditTest {
         assertEquals(1, result.projectionSampledCount());
         assertEquals(1L, result.projectionStatusCounts().get("PROJECTION_CYCLE_LINK_MISMATCH"));
         assertEquals("PROJECTION_CYCLE_LINK_MISMATCH", result.projectionRecords().getFirst().get("projection_reconciliation_status"));
-        assertEquals("INVENTORY_CONSISTENT", result.projectionRecords().getFirst().get("inventory_reconciliation_status"));
+        assertEquals("INVENTORY_CYCLE_KEY_MISMATCH", result.projectionRecords().getFirst().get("inventory_reconciliation_status"));
         assertEquals("RUNTIME_STATE_CONSISTENT", result.projectionRecords().getFirst().get("runtime_reconciliation_status"));
         assertEquals("1", result.projectionCoverage().get("projection_event_count"));
         assertEquals("0", result.projectionCoverage().get("not_projected_source_identity_count"));
@@ -145,6 +145,12 @@ class StrategyPositionProjectionAuditTest {
         assertEquals(1L, jdbc.queryForObject("SELECT COUNT(*) FROM quant_strategy_position_fill_event", Long.class));
         assertEquals("wrong-cycle-key", jdbc.queryForObject(
             "SELECT position_cycle_key FROM quant_strategy_position_cycle WHERE id=301", String.class));
+
+        jdbc.update("UPDATE quant_strategy_position_cycle SET position_cycle_key='cycle-101' WHERE id=301");
+        jdbc.update("UPDATE quant_strategy_position_state SET position_cycle_key='cycle-101' WHERE instance_id=8");
+        var alignedInventory = audit.reconcile(1L, "BTCUSDT", 20);
+        assertEquals("INVENTORY_CONSISTENT", alignedInventory.projectionRecords().getFirst().get("inventory_reconciliation_status"));
+        assertEquals("RUNTIME_STATE_CONSISTENT", alignedInventory.projectionRecords().getFirst().get("runtime_reconciliation_status"));
 
         jdbc.update("UPDATE quant_strategy_position_inventory SET open_quantity=2 WHERE credential_id=1 AND symbol='BTCUSDT'");
         var inventoryDrift = audit.reconcile(1L, "BTCUSDT", 20);
