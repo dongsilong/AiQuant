@@ -12,8 +12,8 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Read-only totals computed exclusively from immutable exchange fill attribution.
- * This is NOT a per-cycle current-position calculation.
+ * Audits immutable exchange-fill attribution and exposes verified lifetime totals.
+ * This is NOT a per-cycle current-position calculation; stale runtime projection is fail-closed.
  */
 @Service
 @RequiredArgsConstructor
