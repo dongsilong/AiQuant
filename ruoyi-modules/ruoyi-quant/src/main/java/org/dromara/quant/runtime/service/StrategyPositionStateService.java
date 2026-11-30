@@ -79,8 +79,19 @@ public class StrategyPositionStateService {
      * 返回已关闭但保护单清理尚未完成的周期，供独立恢复任务处理。
      */
     public java.util.List<QuantStrategyPositionState> findClosedProtectionCleanupPending() {
+        return findClosedProtectionCleanupPendingByLegKeys(java.util.List.of("SINGLE"));
+    }
+
+    /**
+     * 返回所有持仓腿已关闭但保护单清理尚未完成的周期。
+     */
+    public java.util.List<QuantStrategyPositionState> findClosedProtectionCleanupPendingAllLegs() {
+        return findClosedProtectionCleanupPendingByLegKeys(java.util.List.of("SINGLE", "LONG", "SHORT"));
+    }
+
+    private java.util.List<QuantStrategyPositionState> findClosedProtectionCleanupPendingByLegKeys(java.util.List<String> legKeys) {
         return mapper.selectList(new LambdaQueryWrapper<QuantStrategyPositionState>()
-            .eq(QuantStrategyPositionState::getLegKey, "SINGLE")
+            .in(QuantStrategyPositionState::getLegKey, legKeys)
             .eq(QuantStrategyPositionState::getStatus, "CLOSED")
             .eq(QuantStrategyPositionState::getPositionQty, BigDecimal.ZERO)
             .isNotNull(QuantStrategyPositionState::getPositionId)
@@ -102,6 +113,13 @@ public class StrategyPositionStateService {
      */
     public java.util.List<QuantStrategyPositionState> findUnclosedDualLegs() {
         return findUnclosedByLegKeys(java.util.List.of("LONG", "SHORT"));
+    }
+
+    /**
+     * 返回所有策略持仓腿仍需监管的持仓或待确认执行。
+     */
+    public java.util.List<QuantStrategyPositionState> findUnclosedAllLegs() {
+        return findUnclosedByLegKeys(java.util.List.of("SINGLE", "LONG", "SHORT"));
     }
 
     private java.util.List<QuantStrategyPositionState> findUnclosedByLegKeys(java.util.List<String> legKeys) {
