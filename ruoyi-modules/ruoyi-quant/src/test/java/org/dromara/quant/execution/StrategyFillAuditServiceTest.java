@@ -33,6 +33,10 @@ class StrategyFillAuditServiceTest {
         assertFalse(audit.isPositionProjectionReady(instance));
         assertFalse(audit.isPositionProjectionReady(instance));
         instance.setFillProjectionStatus("READY");
+        org.mockito.Mockito.when(mapper.countUnprojectedStrategyFills(0L)).thenReturn(1);
+        assertFalse(audit.isPositionProjectionReady(instance));
+        instance.setId(0L);
+        org.mockito.Mockito.when(mapper.countUnprojectedStrategyFills(0L)).thenReturn(0);
         assertTrue(audit.isPositionProjectionReady(instance));
         instance.setFillProjectionStatus("BLOCKED");
         assertFalse(audit.isPositionProjectionReady(instance));
