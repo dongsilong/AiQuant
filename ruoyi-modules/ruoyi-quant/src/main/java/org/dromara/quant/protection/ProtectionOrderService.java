@@ -1279,7 +1279,8 @@ public class ProtectionOrderService {
             // 必须沿用原票据和 clientAlgoId 重试撤单，不能新建撤单票据或保护单。
             for (LiveOrderDispatcher.ActiveDispatch active : dispatcher.activeProtectionCancels(credentialId, local.getSymbol())) {
                 if (Objects.equals(unresolved, active.dispatchKey()) && Objects.equals(local.getClientOrderId(), active.clientOrderId())) {
-                    return recoverProtectionCancel(active);
+                    boolean recovered = recoverProtectionCancel(active);
+                    return recovered && (!requireUnfilled || !"FINISHED".equalsIgnoreCase(local.getStatus()));
                 }
             }
             try {
