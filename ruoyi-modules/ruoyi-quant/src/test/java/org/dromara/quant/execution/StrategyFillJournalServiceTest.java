@@ -271,6 +271,8 @@ class StrategyFillJournalServiceTest {
             int pendingTo = xml.indexOf("</select>", pendingFrom);
             org.junit.jupiter.api.Assertions.assertTrue(pendingFrom >= 0 && pendingTo > pendingFrom, "selectPending SQL must exist");
             org.junit.jupiter.api.Assertions.assertTrue(xml.substring(pendingFrom, pendingTo).contains("'PENDING_FACTS'"), "recoverable incomplete facts must be retried");
+            org.junit.jupiter.api.Assertions.assertTrue(xml.substring(pendingFrom, pendingTo).contains("COALESCE(last_attempt_at, created_at)"),
+                "never-attempted fills must be ordered by capture time to avoid starving older retries");
         }
     }
 }
