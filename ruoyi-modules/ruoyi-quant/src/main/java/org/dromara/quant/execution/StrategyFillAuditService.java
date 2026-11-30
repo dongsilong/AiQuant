@@ -61,25 +61,52 @@ public class StrategyFillAuditService {
      * 按稳定成交身份游标分页核对完整账本；覆盖统计始终针对全量身份，不随当前页变化。
      */
     public LedgerReconciliation reconcile(Long credentialId, String symbol, int limit) {
-        return reconcile(credentialId, symbol, limit, null, null);
+        return reconcile(credentialId, symbol, limit, null, null, null, null);
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
-    public LedgerReconciliation reconcile(Long credentialId, String symbol, int limit, String cursorSymbol, Long cursorTradeId) {
+    public LedgerReconciliation reconcile(Long credentialId, String symbol, int limit, String cursorSymbol, Long cursorTradeId,
+                                          String snapshotSymbol, Long snapshotTradeId) {
         if (credentialId == null || credentialId <= 0) {
             throw new IllegalArgumentException("缺少可验证的成交对账凭证 ID");
         }
         String normalized = symbol == null || symbol.isBlank() ? null : TradingSymbolValidator.normalize(symbol);
         String normalizedCursorSymbol = cursorSymbol == null || cursorSymbol.isBlank() ? null : TradingSymbolValidator.normalize(cursorSymbol);
+        String normalizedSnapshotSymbol = snapshotSymbol == null || snapshotSymbol.isBlank() ? null : TradingSymbolValidator.normalize(snapshotSymbol);
         if ((normalizedCursorSymbol == null) != (cursorTradeId == null) || (cursorTradeId != null && cursorTradeId <= 0)) {
             throw new IllegalArgumentException("成交对账游标必须同时提供有效交易对和成交 ID");
+        }
+        if ((normalizedSnapshotSymbol == null) != (snapshotTradeId == null) || (snapshotTradeId != null && snapshotTradeId <= 0)) {
+            throw new IllegalArgumentException("成交审计上界必须同时提供有效交易对和成交 ID");
         }
         if (normalized != null && normalizedCursorSymbol != null && !normalized.equals(normalizedCursorSymbol)) {
             throw new IllegalArgumentException("指定交易对时，分页游标必须属于同一交易对");
         }
+        if (normalized != null && normalizedSnapshotSymbol != null && !normalized.equals(normalizedSnapshotSymbol)) {
+            throw new IllegalArgumentException("指定交易对时，审计上界必须属于同一交易对");
+        }
+        if (normalizedCursorSymbol != null && normalizedSnapshotSymbol != null
+            && (normalizedCursorSymbol.compareTo(normalizedSnapshotSymbol) > 0
+                || normalizedCursorSymbol.equals(normalizedSnapshotSymbol) && cursorTradeId > snapshotTradeId)) {
+            throw new IllegalArgumentException("成交分页游标不能超过本次审计固定上界");
+        }
+        if (normalizedCursorSymbol != null && normalizedSnapshotSymbol == null) {
+            throw new IllegalArgumentException("后续成交审计分页必须携带首屏返回的固定上界");
+        }
+        if (normalizedCursorSymbol == null && normalizedSnapshotSymbol == null) {
+            Map<String, Object> upperBound = mapper.selectAuditUpperBound(credentialId, normalized);
+            if (upperBound != null) {
+                normalizedSnapshotSymbol = TradingSymbolValidator.normalize(String.valueOf(upperBound.get("symbol")));
+                Object upperTradeId = upperBound.get("exchange_trade_id");
+                if (!(upperTradeId instanceof Number number) || number.longValue() <= 0) {
+                    throw new IllegalStateException("成交审计上界身份无效");
+                }
+                snapshotTradeId = number.longValue();
+            }
+        }
         int boundedLimit = Math.max(1, Math.min(500, limit));
         List<Map<String, Object>> fetched = new java.util.ArrayList<>(mapper.reconcileLedgersPage(
-            credentialId, normalized, normalizedCursorSymbol, cursorTradeId, boundedLimit + 1));
+            credentialId, normalized, normalizedCursorSymbol, cursorTradeId, normalizedSnapshotSymbol, snapshotTradeId, boundedLimit + 1));
         boolean hasMore = fetched.size() > boundedLimit;
         if (hasMore) {
             fetched.removeLast();
@@ -95,7 +122,7 @@ public class StrategyFillAuditService {
         }
         Map<String, String> coverage = new java.util.LinkedHashMap<>();
         if (normalizedCursorSymbol == null) {
-            Map<String, Object> rawCoverage = mapper.summarizeLedgerCoverage(credentialId, normalized);
+            Map<String, Object> rawCoverage = mapper.summarizeLedgerCoverage(credentialId, normalized, normalizedSnapshotSymbol, snapshotTradeId);
             if (rawCoverage == null) {
                 throw new IllegalStateException("成交账本全量覆盖统计不可用，拒绝返回不完整审计结果");
             }
@@ -103,16 +130,17 @@ public class StrategyFillAuditService {
         }
         return new LedgerReconciliation(credentialId.toString(), normalized, boundedLimit, fetched.size(), statusCounts, fetched,
             "FULL_LEDGER_IDENTITY_COUNTS", "CURRENT_PAGE_ONLY", "PER_RECORD_COLLECTION_WATERMARK_STATUS",
-            "CURSOR_ORDER_STABLE_PER_REQUEST_REPEATABLE_READ_NOT_CROSS_PAGE_SNAPSHOT",
-            normalizedCursorSymbol == null ? "FIRST_PAGE_ONLY_FULL_LEDGER" : "NOT_REPEATED_AFTER_FIRST_PAGE",
-            coverage, hasMore, nextCursorSymbol, nextCursorTradeId,
+            "FIXED_IDENTITY_UPPER_BOUND_PER_REQUEST_REPEATABLE_READ_NOT_CROSS_PAGE_SNAPSHOT",
+            normalizedCursorSymbol == null ? "FIRST_PAGE_ONLY_BOUNDED_LEDGER" : "NOT_REPEATED_AFTER_FIRST_PAGE",
+            coverage, hasMore, nextCursorSymbol, nextCursorTradeId, normalizedSnapshotSymbol,
+            snapshotTradeId == null ? null : snapshotTradeId.toString(),
             "quant_trade 基础表未定义 commission_asset，commission 和 realized_pnl 默认 0，无法区分真实零值与未采集值；原始成交时间与采集水位按 UTC 毫秒比较，账户成交时间仅秒精度，同秒边界无法确定先后时标记精度未知");
     }
 
     public record LedgerReconciliation(String credentialId, String symbol, int sampleLimit, int sampledCount,
                                        Map<String, Long> sampledStatusCounts, List<Map<String, Object>> records, String countScope,
                                        String statusCountScope, String gapClassificationScope, String scanConsistencyScope, String coverageScope, Map<String, String> coverage,
-                                       boolean hasMore, String nextCursorSymbol, String nextCursorTradeId, String financialComparisonScope) {
+                                       boolean hasMore, String nextCursorSymbol, String nextCursorTradeId, String snapshotSymbol, String snapshotTradeId, String financialComparisonScope) {
     }
 
     /**
