@@ -674,13 +674,13 @@ SELECT COUNT(*)
 FROM (
     SELECT DISTINCT f.exchange_trade_id,f.trade_time
     FROM (
-        SELECT t.exchange_trade_id,t.trade_time
+        SELECT t.credential_id,t.symbol,t.exchange_trade_id
         FROM quant_trade t
         LEFT JOIN quant_strategy_order_intent i
           ON i.credential_id=t.credential_id AND i.symbol=t.symbol AND i.exchange_order_id=t.exchange_order_id
         WHERE t.strategy_instance_id=#{instanceId} OR i.strategy_instance_id=#{instanceId}
         UNION
-        SELECT j.exchange_trade_id,j.trade_time
+        SELECT j.credential_id,j.symbol,j.exchange_trade_id
         FROM quant_strategy_fill_journal j
         LEFT JOIN quant_order o
           ON o.credential_id=j.credential_id AND o.symbol=j.symbol AND o.exchange_order_id=j.exchange_order_id
