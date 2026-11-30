@@ -121,5 +121,11 @@ class StrategyPositionProjectionAuditTest {
         assertEquals(1L, jdbc.queryForObject("SELECT COUNT(*) FROM quant_strategy_position_fill_event", Long.class));
         assertEquals("wrong-cycle-key", jdbc.queryForObject(
             "SELECT position_cycle_key FROM quant_strategy_position_cycle WHERE id=301", String.class));
+
+        jdbc.update("DELETE FROM quant_strategy_position_fill_event WHERE exchange_trade_id=101");
+        var missingProjection = audit.reconcile(1L, "BTCUSDT", 20);
+        assertEquals("NOT_PROJECTED", missingProjection.projectionRecords().getFirst().get("projection_reconciliation_status"));
+        assertEquals("1", missingProjection.projectionCoverage().get("not_projected_source_identity_count"));
+        assertEquals(0L, jdbc.queryForObject("SELECT COUNT(*) FROM quant_strategy_position_fill_event", Long.class));
     }
 }
