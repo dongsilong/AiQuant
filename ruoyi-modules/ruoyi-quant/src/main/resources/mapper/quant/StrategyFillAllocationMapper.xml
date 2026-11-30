@@ -475,6 +475,7 @@ SELECT k.credential_id,k.symbol,k.exchange_trade_id,
        ia.last_trade_time AS inventory_last_trade_time,ia.last_trade_id AS inventory_last_trade_id,
        ia.runtime_state_count,ia.runtime_position_qty,ia.runtime_entry_price,ia.runtime_realized_pnl,
        CASE
+         WHEN p.exchange_trade_id IS NULL THEN 'NOT_APPLICABLE_NOT_PROJECTED'
          WHEN ia.credential_id IS NULL THEN 'INVENTORY_NOT_FOUND'
          WHEN ia.cycle_number=0 AND ia.open_quantity=0 AND ia.cycle_id IS NULL THEN 'INVENTORY_EMPTY'
          WHEN ia.latest_cycle_id IS NULL THEN 'INVENTORY_CYCLE_MISSING'
@@ -499,6 +500,8 @@ SELECT k.credential_id,k.symbol,k.exchange_trade_id,
          ELSE 'INVENTORY_CONSISTENT'
        END AS inventory_reconciliation_status,
        CASE
+         WHEN p.exchange_trade_id IS NULL THEN 'NOT_APPLICABLE_NOT_PROJECTED'
+         WHEN ia.credential_id IS NULL THEN 'INVENTORY_NOT_FOUND'
          WHEN ia.open_quantity=0 AND ia.runtime_state_count IS NULL THEN 'RUNTIME_STATE_NOT_PRESENT'
          WHEN ia.runtime_state_count IS NULL THEN 'RUNTIME_STATE_MISSING'
          WHEN ia.runtime_state_count>1 THEN 'DUPLICATE_RUNTIME_STATE'
