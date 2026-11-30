@@ -1,0 +1,142 @@
+package org.dromara.quant.execution;
+
+import org.apache.ibatis.session.Configuration;
+import org.dromara.quant.exchange.ExchangeGateway;
+import org.dromara.quant.order.domain.QuantOrder;
+import org.dromara.quant.runtime.mapper.QuantStrategyPositionStateMapper;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.mybatis.spring.SqlSessionFactoryBean;
+import org.mybatis.spring.SqlSessionTemplate;
+import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+
+@Tag("dev")
+class StrategyPositionProjectionTransactionTest {
+
+    @Test
+    void runtimeProjectionFailureRollsBackCycleInventoryAndFillEvent() throws Exception {
+        var fixture = fixture();
+        var stateMapper = mock(QuantStrategyPositionStateMapper.class);
+        when(stateMapper.updateFillProjection(anyLong(), anyString(), anyString(), any(), any(), any())).thenThrow(
+            new IllegalStateException("runtime state projection failure"));
+        var service = new StrategyPositionProjectionService(fixture.mapper(), stateMapper,
+            new DataSourceTransactionManager(fixture.dataSource()));
+
+        assertThrows(IllegalStateException.class, () -> service.project(1L, order(), fill(),
+            StrategyPositionAccounting.PositionSide.LONG, StrategyPositionAccounting.Role.OPEN));
+
+        assertEquals(0L, fixture.jdbc().queryForObject("SELECT COUNT(*) FROM quant_strategy_position_cycle", Long.class));
+        assertEquals(0L, fixture.jdbc().queryForObject("SELECT COUNT(*) FROM quant_strategy_position_fill_event", Long.class));
+        assertEquals(0L, fixture.jdbc().queryForObject("SELECT COUNT(*) FROM quant_strategy_position_inventory", Long.class));
+    }
+
+    @Test
+    void replayOfCommittedFillDoesNotApplyInventoryOrRuntimeProjectionTwice() throws Exception {
+        var fixture = fixture();
+        var stateMapper = mock(QuantStrategyPositionStateMapper.class);
+        when(stateMapper.updateFillProjection(anyLong(), anyString(), anyString(), any(), any(), any())).thenReturn(1);
+        var service = new StrategyPositionProjectionService(fixture.mapper(), stateMapper,
+            new DataSourceTransactionManager(fixture.dataSource()));
+
+        service.project(1L, order(), fill(), StrategyPositionAccounting.PositionSide.LONG, StrategyPositionAccounting.Role.OPEN);
+        service.project(1L, order(), fill(), StrategyPositionAccounting.PositionSide.LONG, StrategyPositionAccounting.Role.OPEN);
+
+        assertEquals(1L, fixture.jdbc().queryForObject("SELECT COUNT(*) FROM quant_strategy_position_cycle", Long.class));
+        assertEquals(1L, fixture.jdbc().queryForObject("SELECT COUNT(*) FROM quant_strategy_position_fill_event", Long.class));
+        assertEquals(1L, fixture.jdbc().queryForObject("SELECT COUNT(*) FROM quant_strategy_position_inventory", Long.class));
+        assertEquals(0, new BigDecimal("1").compareTo(fixture.jdbc().queryForObject(
+            "SELECT open_quantity FROM quant_strategy_position_inventory", BigDecimal.class)));
+        verify(stateMapper, times(1)).updateFillProjection(anyLong(), anyString(), anyString(), any(), any(), any());
+    }
+
+    private static Fixture fixture() throws Exception {
+        var dataSource = new DriverManagerDataSource(
+            "jdbc:h2:mem:position_projection_tx_" + UUID.randomUUID()
+                + ";MODE=MySQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE", "sa", "");
+        var jdbc = new JdbcTemplate(dataSource);
+        jdbc.execute("""
+            CREATE TABLE quant_strategy_order_intent (
+              credential_id BIGINT NOT NULL, symbol VARCHAR(32) NOT NULL, exchange_order_id BIGINT NOT NULL,
+              strategy_id BIGINT NOT NULL, strategy_instance_id BIGINT NOT NULL, position_side VARCHAR(8) NOT NULL,
+              fill_role VARCHAR(8) NOT NULL, position_cycle_key VARCHAR(64) NOT NULL,
+              exchange_side VARCHAR(8) NOT NULL, client_order_id VARCHAR(64) NOT NULL,
+              PRIMARY KEY(credential_id, symbol, exchange_order_id))
+            """);
+        jdbc.execute("""
+            CREATE TABLE quant_strategy_position_inventory (
+              credential_id BIGINT NOT NULL, symbol VARCHAR(32) NOT NULL, strategy_instance_id BIGINT NOT NULL,
+              position_side VARCHAR(8) NOT NULL, strategy_id BIGINT NOT NULL,
+              open_quantity DECIMAL(38,16) NOT NULL DEFAULT 0, cost_basis DECIMAL(38,16) NOT NULL DEFAULT 0,
+              realized_pnl DECIMAL(38,16) NOT NULL DEFAULT 0, commissions DECIMAL(38,16) NOT NULL DEFAULT 0,
+              commission_asset VARCHAR(20), cycle_number BIGINT NOT NULL DEFAULT 0, cycle_id BIGINT,
+              last_trade_time TIMESTAMP, last_trade_id BIGINT, updated_at TIMESTAMP,
+              PRIMARY KEY(credential_id, symbol, strategy_instance_id, position_side))
+            """);
+        jdbc.execute("""
+            CREATE TABLE quant_strategy_position_cycle (
+              id BIGINT PRIMARY KEY, credential_id BIGINT NOT NULL, symbol VARCHAR(32) NOT NULL,
+              strategy_instance_id BIGINT NOT NULL, position_side VARCHAR(8) NOT NULL,
+              cycle_number BIGINT NOT NULL, position_cycle_key VARCHAR(64) NOT NULL,
+              opened_at TIMESTAMP NOT NULL, closed_at TIMESTAMP)
+            """);
+        jdbc.execute("""
+            CREATE TABLE quant_strategy_position_fill_event (
+              id BIGINT PRIMARY KEY, credential_id BIGINT NOT NULL, symbol VARCHAR(32) NOT NULL,
+              strategy_id BIGINT NOT NULL, strategy_instance_id BIGINT NOT NULL, cycle_id BIGINT NOT NULL,
+              exchange_trade_id BIGINT NOT NULL, exchange_order_id BIGINT NOT NULL, position_side VARCHAR(8) NOT NULL,
+              fill_role VARCHAR(8) NOT NULL, position_cycle_key VARCHAR(64) NOT NULL, exchange_side VARCHAR(8) NOT NULL,
+              quantity DECIMAL(38,16) NOT NULL, fill_price DECIMAL(38,16) NOT NULL,
+              commission DECIMAL(38,16) NOT NULL, commission_asset VARCHAR(20) NOT NULL,
+              realized_pnl DECIMAL(38,16) NOT NULL, trade_time TIMESTAMP NOT NULL,
+              UNIQUE(credential_id, symbol, exchange_trade_id))
+            """);
+        jdbc.update("""
+            INSERT INTO quant_strategy_order_intent
+              (credential_id,symbol,exchange_order_id,strategy_id,strategy_instance_id,position_side,
+               fill_role,position_cycle_key,exchange_side,client_order_id)
+            VALUES (1,'BTCUSDT',202,3,4,'LONG','OPEN','cycle-202','BUY','client-202')
+            """);
+
+        var factory = new SqlSessionFactoryBean();
+        factory.setDataSource(dataSource);
+        factory.setConfiguration(new Configuration());
+        factory.setMapperLocations(new PathMatchingResourcePatternResolver()
+            .getResource("classpath:mapper/quant/StrategyPositionProjectionMapper.xml"));
+        var session = new SqlSessionTemplate(factory.getObject());
+        return new Fixture(dataSource, jdbc, session.getMapper(StrategyPositionProjectionMapper.class));
+    }
+
+    private static QuantOrder order() {
+        var order = new QuantOrder();
+        order.setCredentialId(1L);
+        order.setSymbol("BTCUSDT");
+        order.setExchangeOrderId(202L);
+        order.setStrategyId(3L);
+        order.setStrategyInstanceId(4L);
+        order.setClientOrderId("client-202");
+        order.setSide("BUY");
+        order.setPositionSide("LONG");
+        order.setReduceOnly(false);
+        return order;
+    }
+
+    private static ExchangeGateway.TradeSnapshot fill() {
+        return new ExchangeGateway.TradeSnapshot("BTCUSDT", 101L, 202L, "BUY", BigDecimal.ONE, BigDecimal.TEN,
+            new BigDecimal("0.01"), BigDecimal.ZERO, Instant.parse("2026-10-17T00:00:00.123Z"), "USDT", "LONG");
+    }
+
+    private record Fixture(DriverManagerDataSource dataSource, JdbcTemplate jdbc, StrategyPositionProjectionMapper mapper) {
+    }
+}
