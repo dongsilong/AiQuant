@@ -191,6 +191,8 @@ public class StrategyRuntimeService {
     @Autowired
     private org.dromara.quant.decision.TradeDecisionLogService decisionLogs;
     @Autowired
+    private org.dromara.quant.execution.StrategyFillAuditService fillAudit;
+    @Autowired
     private StrategyPositionPerformanceHub positionPerformanceHub;
 
     /**
@@ -1406,6 +1408,15 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
     }
 
     private boolean ensureRuntimeLocked(QuantStrategyInstance instance) {
+        boolean fillProjectionReady = true;
+        if (fillAudit != null) {
+            try {
+                fillProjectionReady = fillAudit.isPositionProjectionReady(instance);
+            } catch (RuntimeException ex) {
+                fillProjectionReady = false;
+                log.error("策略持仓投影结构或状态不可核实，暂停新开仓 instanceId={}", instance.getId(), ex);
+            }
+        }
         QuantStrategy strategy = strategyMapper.selectById(instance.getStrategyId());
         QuantStrategySymbol strategySymbol = strategySymbolMapper.selectById(instance.getStrategySymbolId());
         QuantCredential credential = credentialMapper.selectById(instance.getCredentialId());
@@ -1497,6 +1508,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                 org.dromara.quant.strategy.StrategyParameterValidator.validate(current.plugin, refreshed);
                 validateProtectionRatios(strategy, strategySymbol);
                 current.instance = instance;
+                current.fillProjectionReady = fillProjectionReady;
                 current.strategy = strategy;
                 current.strategySymbol = strategySymbol;
                 current.runtimeEnabled = !Boolean.FALSE.equals(strategySymbol.getRuntimeEnabled());
@@ -1521,6 +1533,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         org.dromara.quant.strategy.StrategyParameterValidator.validate(plugin, params);
         validateProtectionRatios(strategy, strategySymbol);
         ActiveRuntime runtime = new ActiveRuntime(instance, strategy, strategySymbol, credential, symbol, plugin, params);
+        runtime.fillProjectionReady = fillProjectionReady;
         runtime.protectionOnly = protectionOnly;
         updateLeaseSnapshot(runtime, leaseSnapshot);
         runtime.protectionRule = "PAPER".equalsIgnoreCase(credential.getRunMode()) ? null :
@@ -2232,6 +2245,16 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             if (!"RUNNING".equals(runtime.instance.getStatus())) {
                 logEntryDecision(runtime, context, "INSTANCE_NOT_RUNNING", "策略实例未处于 RUNNING 状态，是：" + runtime.instance.getStatus());
                 log.warn("开仓暂停：策略实例状态不是 RUNNING instanceId={} symbol={} status={}", runtime.instance.getId(), runtime.symbol.getSymbol(), runtime.instance.getStatus());
+                return;
+            }
+            if (!runtime.fillProjectionReady) {
+                logEntryDecision(runtime, context, "STRATEGY_FILL_PROJECTION_NOT_READY", "策略成交历史尚未完成实例级归属与持仓投影核验");
+                long now = System.currentTimeMillis();
+                if (now >= runtime.nextFillProjectionLogAt) {
+                    runtime.nextFillProjectionLogAt = now + 30_000L;
+                    log.warn("开仓暂停：策略成交投影未 READY instanceId={} credentialId={} symbol={} projectionStatus={}",
+                        runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), runtime.instance.getFillProjectionStatus());
+                }
                 return;
             }
             if (runtime.state != null && (Boolean.TRUE.equals(runtime.state.getRecoveryRequired()) || Boolean.TRUE.equals(runtime.state.getUnsafeRecovery()))) {
@@ -6928,6 +6951,9 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
         private final Object entryDispatchLock = new Object();
         /** 单个交易对运行开关；关闭时只禁止新开仓，不停止已有持仓管理。 */
         private volatile boolean runtimeEnabled = true;
+        /** Instance-level fill history must be complete before new entries are allowed. */
+        private volatile boolean fillProjectionReady = true;
+        private volatile long nextFillProjectionLogAt;
         /** 仅保存经数据库核验的租约 epoch 和保守有效期；行情路径只读该快照。 */
         private volatile StrategyRuntimeLeaseService.LeaseSnapshot leaseSnapshot;
         /**
