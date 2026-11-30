@@ -1350,6 +1350,7 @@ class ProtectionOrderServiceTest {
         replacement.setClientOrderId("QHARD_replacement");
         replacement.setExchangeOrderId(66L);
         replacement.setStatus("WORKING");
+        when(mapper.selectOne(any())).thenReturn(old);
         when(mapper.selectList(any())).thenAnswer(call -> selectedStops(call, List.of(old, replacement)));
         when(gateway.queryProtectionOrder(any(), eq(66L), eq(replacement.getClientOrderId()), eq("BTCUSDT"), any()))
             .thenReturn(snapshot(66L, replacement.getClientOrderId(), BigDecimal.ONE, "NEW", BigDecimal.ZERO));
@@ -1387,6 +1388,7 @@ class ProtectionOrderServiceTest {
         replacement.setClientOrderId("QHARD_replacement");
         replacement.setExchangeOrderId(66L);
         replacement.setStatus("WORKING");
+        when(mapper.selectOne(any())).thenReturn(old);
         when(mapper.selectList(any())).thenAnswer(call -> selectedStops(call, List.of(old, replacement)));
         when(gateway.queryProtectionOrder(any(), eq(66L), eq(replacement.getClientOrderId()), eq("BTCUSDT"), any()))
             .thenReturn(snapshot(66L, replacement.getClientOrderId(), BigDecimal.ONE, "NEW", BigDecimal.ZERO));
