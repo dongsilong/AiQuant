@@ -43,6 +43,5 @@ SET open_quantity=#{quantity},cost_basis=#{cost},
     last_trade_time=#{tradeTime},last_trade_id=#{tradeId},updated_at=UTC_TIMESTAMP(6)
 WHERE credential_id=#{credentialId} AND symbol=#{symbol}
   AND strategy_instance_id=#{instanceId} AND position_side=#{side}
-  AND strategy_id=#{strategyId}
-  AND (commission_asset IS NULL OR commission_asset=#{feeAsset})]]></update>
+  AND strategy_id=#{strategyId}]]></update>
 </mapper>
