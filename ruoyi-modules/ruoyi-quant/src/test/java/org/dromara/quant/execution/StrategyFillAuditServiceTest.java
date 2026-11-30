@@ -163,6 +163,9 @@ class StrategyFillAuditServiceTest {
 
         var result = audit.reconcile(1L, "btcusdt", 20);
 
+        assertEquals("NOT_INSTALLED", result.projectionStatus());
+        assertTrue(result.projectionRecords().isEmpty());
+        assertTrue(result.projectionCoverage().isEmpty());
         assertEquals(4, result.sampledCount());
         assertEquals(1L, result.sampledStatusCounts().get("CONSISTENT"));
         assertEquals(1L, result.sampledStatusCounts().get("JOURNAL_WITHOUT_ALLOCATION"));
