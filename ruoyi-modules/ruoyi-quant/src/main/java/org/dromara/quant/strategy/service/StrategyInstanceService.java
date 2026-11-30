@@ -144,8 +144,8 @@ public class StrategyInstanceService {
             return;
         }
         boolean unresolved = java.util.stream.Stream.concat(
-                positionStateService.findUnclosed().stream(),
-                positionStateService.findClosedProtectionCleanupPending().stream())
+                positionStateService.findUnclosedAllLegs().stream(),
+                positionStateService.findClosedProtectionCleanupPendingAllLegs().stream())
             .anyMatch(state -> instanceIds.contains(state.getInstanceId()));
         if (unresolved) {
             throw new org.dromara.common.core.exception.ServiceException(
