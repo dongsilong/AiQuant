@@ -1215,6 +1215,13 @@ public class ProtectionOrderService {
         // dispatch ticket. First query and reconcile the exchange terminal fact.
         String unresolved = dispatcher.activeProtectionTicket(credentialId, local.getSymbol(), local.getClientOrderId(), "PROTECT_CANCEL");
         if (unresolved != null) {
+            // 已有撤单票据不能只查询终态：若交易所仍明确返回原 Algo 为活动且未成交，
+            // 必须沿用原票据和 clientAlgoId 重试撤单，不能新建撤单票据或保护单。
+            for (LiveOrderDispatcher.ActiveDispatch active : dispatcher.activeProtectionCancels(credentialId, local.getSymbol())) {
+                if (Objects.equals(unresolved, active.dispatchKey()) && Objects.equals(local.getClientOrderId(), active.clientOrderId())) {
+                    return recoverProtectionCancel(active);
+                }
+            }
             try {
                 Long terminalAlgoId = persistVerifiedCancelledProtection(credentialId, local, credential, allowedTerminalStatuses, requireUnfilled);
                 if (terminalAlgoId == null) {
