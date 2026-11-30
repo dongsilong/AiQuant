@@ -183,7 +183,7 @@ class StrategyFillAllocationServiceTest {
 
         var service = new StrategyFillAllocationService(mapper);
 
-        var failure = assertThrows(IllegalStateException.class, () -> service.allocate(fill("1.25"), order, 2L));
+        var failure = assertThrows(StrategyFillAllocationService.PersistenceException.class, () -> service.allocate(fill("1.25"), order, 2L));
 
         assertEquals("策略成交分账未能持久化", failure.getMessage());
         org.mockito.Mockito.verify(mapper).insertAllocation(anyLong(), anyString(), anyLong(), anyLong(), anyLong(), anyLong(),
