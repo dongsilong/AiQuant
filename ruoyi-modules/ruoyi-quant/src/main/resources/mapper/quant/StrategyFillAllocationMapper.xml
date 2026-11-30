@@ -738,6 +738,20 @@ SELECT
     WHERE c.credential_id=#{credentialId} AND (#{symbol} IS NULL OR c.symbol=#{symbol})
       AND NOT EXISTS (SELECT 1 FROM quant_strategy_position_fill_event e WHERE e.cycle_id=c.id)
   ) AS all_cycles_without_fill_events_count,
+  (SELECT COUNT(*) FROM (
+    SELECT credential_id,symbol,exchange_trade_id
+    FROM quant_strategy_position_fill_event
+    WHERE credential_id=#{credentialId} AND (#{symbol} IS NULL OR symbol=#{symbol})
+    GROUP BY credential_id,symbol,exchange_trade_id
+    HAVING COUNT(*)>1
+  ) duplicate_fill_identities) AS duplicate_fill_event_identity_group_count,
+  (SELECT COUNT(*) FROM (
+    SELECT credential_id,symbol,strategy_instance_id,position_side,cycle_id
+    FROM quant_strategy_position_fill_event
+    WHERE credential_id=#{credentialId} AND (#{symbol} IS NULL OR symbol=#{symbol})
+    GROUP BY credential_id,symbol,strategy_instance_id,position_side,cycle_id
+    HAVING COUNT(*)<>COUNT(DISTINCT trade_time)
+  ) ambiguous_event_order_cycles) AS event_order_ambiguous_cycle_count,
   (SELECT COUNT(*) FROM quant_strategy_position_fill_event e
     LEFT JOIN quant_strategy_position_cycle c ON c.id=e.cycle_id
       AND c.credential_id=e.credential_id AND c.symbol=e.symbol
