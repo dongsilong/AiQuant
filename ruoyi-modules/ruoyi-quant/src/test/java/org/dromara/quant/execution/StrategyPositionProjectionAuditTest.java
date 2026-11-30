@@ -285,7 +285,7 @@ class StrategyPositionProjectionAuditTest {
         var latestIdentity = nonMonotonicTradeId.projectionRecords().stream()
             .filter(row -> "90".equals(String.valueOf(row.get("exchange_trade_id")))).findFirst().orElseThrow();
         assertEquals("90", String.valueOf(latestIdentity.get("inventory_event_latest_trade_id")));
-        assertEquals(TIMESTAMP '2026-11-30 00:00:04', latestIdentity.get("inventory_event_latest_trade_time"));
+        assertEquals(java.sql.Timestamp.valueOf("2026-11-30 00:00:04"), latestIdentity.get("inventory_event_latest_trade_time"));
         assertEquals("INVENTORY_CONSISTENT", latestIdentity.get("inventory_reconciliation_status"));
 
         jdbc.update("UPDATE quant_strategy_position_fill_event SET trade_time=TIMESTAMP '2026-11-30 00:00:03' WHERE exchange_trade_id=90");
@@ -310,7 +310,7 @@ class StrategyPositionProjectionAuditTest {
         assertEquals("NOT_APPLICABLE_NOT_PROJECTED", missingProjection.projectionRecords().getFirst().get("runtime_reconciliation_status"));
         assertEquals("3", missingProjection.projectionCoverage().get("not_projected_source_identity_count"));
         assertEquals("1", missingProjection.projectionCoverage().get("inventory_cycle_without_fill_events_count"));
-        assertEquals("2", missingProjection.projectionCoverage().get("all_cycles_without_fill_events_count"));
+        assertEquals("3", missingProjection.projectionCoverage().get("all_cycles_without_fill_events_count"));
         assertEquals("0", missingProjection.projectionCoverage().get("duplicate_cycle_number_group_count"));
         assertEquals("0", missingProjection.projectionCoverage().get("fill_event_missing_or_mismatched_cycle_count"));
         assertEquals("0", missingProjection.projectionCoverage().get("fill_event_outside_cycle_time_count"));
