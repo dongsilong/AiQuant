@@ -32,6 +32,13 @@ public class StrategyFillAllocationService {
         }
     }
 
+    /** A failed ledger write is not a recoverable missing exchange fact. */
+    public static class PersistenceException extends RuntimeException {
+        public PersistenceException(String message) {
+            super(message);
+        }
+    }
+
     /**
      * 检查已分配成交的关键字段未被后续事实覆盖或改写。
      */
@@ -159,7 +166,7 @@ public class StrategyFillAllocationService {
         try {
             if (mapper.insertAllocation(credentialId, symbol, fill.tradeId(), fill.orderId(), order.getStrategyId(), order.getStrategyInstanceId(),
                 fill.side().toUpperCase(Locale.ROOT), fill.quantity(), fill.price(), fee, feeAsset, pnl, when) != 1) {
-                throw new IllegalStateException("策略成交分账未能持久化");
+                throw new PersistenceException("策略成交分账未能持久化");
             }
         } catch (DuplicateKeyException race) {
             // A second reconciler may have committed the same exchange fill.
