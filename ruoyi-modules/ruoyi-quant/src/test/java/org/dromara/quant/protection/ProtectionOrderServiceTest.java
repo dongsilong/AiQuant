@@ -1841,9 +1841,15 @@ class ProtectionOrderServiceTest {
         var local = scopedStop("HARD_STOP", "99");
         local.setCredentialId(1L);
         local.setStatus("UNKNOWN");
+        var recoveredLocal = scopedStop("HARD_STOP", "99");
+        recoveredLocal.setCredentialId(1L);
+        recoveredLocal.setStatus("UNKNOWN");
+        var persistedLocal = scopedStop("HARD_STOP", "99");
+        persistedLocal.setCredentialId(1L);
+        persistedLocal.setStatus("FINISHED");
         var active = new LiveOrderDispatcher.ActiveDispatch(1L, "BTCUSDT", "cancel-key", "PROTECT_CANCEL",
             local.getClientOrderId(), "UNKNOWN", 55L);
-        when(mapper.selectOne(any())).thenReturn(local);
+        when(mapper.selectOne(any())).thenReturn(local, recoveredLocal, persistedLocal);
         when(dispatcher.activeProtectionTicket(1L, "BTCUSDT", local.getClientOrderId(), "PROTECT_CANCEL"))
             .thenReturn("cancel-key");
         when(dispatcher.activeProtectionCancels(1L, "BTCUSDT")).thenReturn(List.of(active));
@@ -1858,7 +1864,8 @@ class ProtectionOrderServiceTest {
 
         assertFalse(service.cancelStrategyProtection(1L, position, "HARD_STOP"));
 
-        assertEquals("FINISHED", local.getStatus());
+        assertEquals("UNKNOWN", local.getStatus());
+        assertEquals("FINISHED", recoveredLocal.getStatus());
         verify(gateway, never()).cancelProtectionOrder(any());
         verify(dispatcher).recoveredFromExchange(1L, "BTCUSDT", "cancel-key", local.getClientOrderId(), 55L);
     }
