@@ -246,11 +246,13 @@ class StrategyFillJournalServiceTest {
         order.setExchangeOrderId(202L);
         order.setStrategyId(3L);
         order.setStrategyInstanceId(4L);
-        when(orders.selectOne(any())).thenReturn(order);
+        when(orders.selectList(any())).thenReturn(java.util.List.of(order));
 
         assertEquals(1, service.retryPending(1L));
 
         verify(allocations).allocate(fill, order, 1L);
+        verify(orders).selectList(any());
+        verify(orders, never()).selectOne(any());
         verify(journal).updateStatus(77L, "ATTRIBUTED", null);
     }
 
