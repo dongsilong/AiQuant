@@ -312,17 +312,17 @@ SELECT COUNT(*)
 FROM (
     SELECT DISTINCT f.exchange_trade_id,f.trade_time
     FROM (
-        SELECT t.credential_id,t.symbol,t.exchange_order_id,t.exchange_trade_id,t.trade_time
+        SELECT t.exchange_trade_id,t.trade_time
         FROM quant_trade t
         WHERE t.strategy_instance_id=#{instanceId}
         UNION
-        SELECT j.credential_id,j.symbol,j.exchange_order_id,j.exchange_trade_id,j.trade_time
+        SELECT j.exchange_trade_id,j.trade_time
         FROM quant_strategy_fill_journal j
+        INNER JOIN quant_strategy_order_intent i
+          ON i.credential_id=j.credential_id AND i.symbol=j.symbol AND i.exchange_order_id=j.exchange_order_id
+         AND i.strategy_instance_id=#{instanceId}
         WHERE j.attribution_status='ATTRIBUTED'
     ) f
-    INNER JOIN quant_strategy_order_intent i
-      ON i.credential_id=f.credential_id AND i.symbol=f.symbol AND i.exchange_order_id=f.exchange_order_id
-     AND i.strategy_instance_id=#{instanceId}
     INNER JOIN quant_strategy_instance si ON si.id=#{instanceId}
     WHERE si.fill_projection_trade_time IS NULL
        OR f.trade_time>si.fill_projection_trade_time
