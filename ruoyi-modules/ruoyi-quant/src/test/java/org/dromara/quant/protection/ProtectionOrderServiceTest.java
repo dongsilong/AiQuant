@@ -57,6 +57,13 @@ class ProtectionOrderServiceTest {
         when(gateway.queryTradingRuleForProtection(any(), any())).thenReturn(new ExchangeGateway.SymbolRule("BTCUSDT", "USDT", 2, 3, new BigDecimal("0.01"), new BigDecimal("0.001"),
             new BigDecimal("0.001"), BigDecimal.ONE, "TRADING"));
         when(gateway.queryPositionMode(any())).thenReturn(new ExchangeGateway.PositionMode(false));
+        when(gateway.queryPositions(any(), eq("BTCUSDT"))).thenAnswer(call -> {
+            BigDecimal quantity = position.getQuantity().abs();
+            if ("SHORT".equalsIgnoreCase(position.getPositionSide())) {
+                quantity = quantity.negate();
+            }
+            return List.of(positionSnapshot(quantity, position.getPositionSide()));
+        });
         doAnswer(invocation -> {
             invocation.<QuantProtectionOrder>getArgument(0).setId(8L);
             return 1;
@@ -1743,6 +1750,77 @@ class ProtectionOrderServiceTest {
     }
 
     @Test
+    void hardStopReplacementUsesFreshExchangePositionQuantityInsteadOfStaleLocalProjection() {
+        var old = scopedStop("HARD_STOP", "99");
+        old.setClientOrderId("QHARD_old");
+        old.setQuantity(BigDecimal.ONE);
+        old.setExchangeOrderId(55L);
+        position.setQuantity(BigDecimal.ONE);
+        when(mapper.selectOne(any())).thenReturn(old);
+        when(mapper.selectList(any())).thenReturn(List.of(old));
+        when(gateway.queryPositions(any(), eq("BTCUSDT"))).thenReturn(
+            List.of(positionSnapshot(new BigDecimal("0.8"), "LONG")),
+            List.of(positionSnapshot(new BigDecimal("0.8"), "LONG")),
+            List.of(positionSnapshot(new BigDecimal("0.8"), "LONG")));
+        when(gateway.queryProtectionOrder(any(), eq(55L), eq(old.getClientOrderId()), eq("BTCUSDT"), any()))
+            .thenReturn(snapshot(55L, old.getClientOrderId(), BigDecimal.ONE, "NEW", BigDecimal.ZERO),
+                snapshot(55L, old.getClientOrderId(), BigDecimal.ONE, "CANCELED", BigDecimal.ZERO));
+        when(gateway.placeProtectionOrder(any())).thenAnswer(call -> new ExchangeGateway.ProtectionOrderResult(66L,
+            call.<ExchangeGateway.ProtectionOrderRequest>getArgument(0).clientOrderId(), "NEW"));
+        when(gateway.queryProtectionOrder(any(), eq(66L), any(), eq("BTCUSDT"), any()))
+            .thenAnswer(call -> snapshot(66L, call.getArgument(2), new BigDecimal("0.8"), "NEW", BigDecimal.ZERO));
+
+        QuantProtectionOrder replacement = service.ensureMarginHardStop(1L, position, new BigDecimal("0.1"), true);
+
+        assertEquals(0, new BigDecimal("0.8").compareTo(replacement.getQuantity()));
+        verify(gateway).placeProtectionOrder(argThat(request -> new BigDecimal("0.8").compareTo(request.quantity()) == 0));
+        assertEquals("CANCELED", old.getStatus());
+    }
+
+    @Test
+    void hardStopReplacementKeepsOldProtectionWhenPositionChangesAfterReplacementAcceptance() {
+        var old = scopedStop("HARD_STOP", "99");
+        old.setClientOrderId("QHARD_old");
+        old.setQuantity(BigDecimal.ONE);
+        old.setExchangeOrderId(55L);
+        position.setQuantity(BigDecimal.ONE);
+        when(mapper.selectOne(any())).thenReturn(old);
+        when(mapper.selectList(any())).thenReturn(List.of(old));
+        when(gateway.queryPositions(any(), eq("BTCUSDT"))).thenReturn(
+            List.of(positionSnapshot(new BigDecimal("0.8"), "LONG")),
+            List.of(positionSnapshot(new BigDecimal("0.6"), "LONG")));
+        when(gateway.queryProtectionOrder(any(), eq(55L), eq(old.getClientOrderId()), eq("BTCUSDT"), any()))
+            .thenReturn(snapshot(55L, old.getClientOrderId(), BigDecimal.ONE, "NEW", BigDecimal.ZERO));
+        when(gateway.placeProtectionOrder(any())).thenAnswer(call -> new ExchangeGateway.ProtectionOrderResult(66L,
+            call.<ExchangeGateway.ProtectionOrderRequest>getArgument(0).clientOrderId(), "NEW"));
+        when(gateway.queryProtectionOrder(any(), eq(66L), any(), eq("BTCUSDT"), any()))
+            .thenAnswer(call -> snapshot(66L, call.getArgument(2), new BigDecimal("0.8"), "NEW", BigDecimal.ZERO));
+
+        assertThrows(IllegalStateException.class,
+            () -> service.ensureMarginHardStop(1L, position, new BigDecimal("0.1"), true));
+
+        assertEquals("WORKING", old.getStatus());
+        verify(gateway).placeProtectionOrder(argThat(request -> new BigDecimal("0.8").compareTo(request.quantity()) == 0));
+        verify(gateway, never()).cancelProtectionOrder(any());
+    }
+
+    @Test
+    void hardStopReplacementDoesNotCreateOrderWhenExchangePositionSnapshotIsFlat() {
+        var old = scopedStop("HARD_STOP", "99");
+        old.setClientOrderId("QHARD_old");
+        old.setExchangeOrderId(55L);
+        when(mapper.selectOne(any())).thenReturn(old);
+        when(mapper.selectList(any())).thenReturn(List.of(old));
+        when(gateway.queryPositions(any(), eq("BTCUSDT"))).thenReturn(List.of());
+
+        assertThrows(IllegalStateException.class,
+            () -> service.ensureMarginHardStop(1L, position, new BigDecimal("0.1"), true));
+
+        verify(gateway, never()).placeProtectionOrder(any());
+        verify(gateway, never()).cancelProtectionOrder(any());
+    }
+
+    @Test
     void replacesHardStopWithRemainingPositionQuantityAfterPartialExit() {
         position.setQuantity(new BigDecimal("0.8"));
         var old = scopedStop("HARD_STOP", "99");
@@ -2293,6 +2371,11 @@ class ProtectionOrderServiceTest {
     private org.dromara.quant.strategy.ProtectionSignal stopSignal(String type, String price) {
         return new org.dromara.quant.strategy.ProtectionSignal(type, "STOP_MARKET", BigDecimal.ONE,
             org.dromara.quant.strategy.ProtectionSignal.QuantityBase.CURRENT, new BigDecimal(price), "test", "STEP_TP".equals(type) ? 1 : 0);
+    }
+
+    private ExchangeGateway.PositionSnapshot positionSnapshot(BigDecimal quantity, String side) {
+        return new ExchangeGateway.PositionSnapshot("BTCUSDT", side, quantity, new BigDecimal("100"), null, null, null,
+            null, 10, null, null, Instant.now());
     }
 
     private ExchangeGateway.ProtectionOrderSnapshot snapshot(Long id, String clientId, BigDecimal qty, String status, BigDecimal filled) {
