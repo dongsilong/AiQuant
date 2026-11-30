@@ -162,6 +162,19 @@ class StrategyFillReplayServiceTest {
     }
 
     @Test
+    void malformedFillBlocksExplicitlyScopedInstanceBeforeFailing() {
+        var malformed = new ExchangeGateway.TradeSnapshot("BTCUSDT", 9L, 99L, "BUY", BigDecimal.ONE, BigDecimal.TEN,
+            BigDecimal.ZERO, BigDecimal.ZERO, null, "USDT");
+
+        assertThrows(IllegalStateException.class,
+            () -> replay.replayInstance(1L, "BTCUSDT", 30L, List.of(malformed), true));
+
+        verify(projector).blockReplay(30L);
+        verify(projector, never()).beginReplay(anyLong());
+        verify(projector, never()).project(anyLong(), any(), any(), any(), any());
+    }
+
+    @Test
     void sortedCompleteHistoryProjectsOnlyVerifiedOrderFacts() {
         var order = verifiedOrder();
         when(mapper.verifiedIntent(1L, "BTCUSDT", 99L)).thenReturn(verifiedOrigin());
