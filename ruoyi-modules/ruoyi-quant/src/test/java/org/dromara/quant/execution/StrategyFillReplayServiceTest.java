@@ -66,6 +66,17 @@ class StrategyFillReplayServiceTest {
     }
 
     @Test
+    void explicitlyScopedVerifiedEmptyHistoryCanBecomeReady() {
+        var result = replay.replayInstance(1L, "BTCUSDT", 30L, List.of(), true);
+
+        assertEquals(0, result.projected());
+        assertEquals(0, result.quarantined());
+        verify(projector).beginReplay(30L);
+        verify(projector).completeReplay(30L, null, null);
+        verify(projector, never()).project(anyLong(), any(), any(), any(), any());
+    }
+
+    @Test
     void incompleteHistoryFailsBeforeAnyProjectorCall() {
         assertThrows(IllegalStateException.class, () -> replay.replay(1L, "BTCUSDT", List.of(trade(1)), false));
         verifyNoInteractions(mapper, projector);
