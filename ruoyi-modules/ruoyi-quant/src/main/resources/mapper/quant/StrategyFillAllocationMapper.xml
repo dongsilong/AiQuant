@@ -225,8 +225,6 @@ intent_rows AS (
     SELECT credential_id, symbol, exchange_order_id, COUNT(*) AS row_total
     FROM quant_strategy_order_intent
     WHERE credential_id=#{credentialId} AND (#{symbol} IS NULL OR symbol=#{symbol})
-      AND (#{snapshotSymbol} IS NULL OR symbol<#{snapshotSymbol}
-         OR (symbol=#{snapshotSymbol} AND exchange_trade_id<=#{snapshotTradeId}))
     GROUP BY credential_id, symbol, exchange_order_id
 ),
 fill_keys AS (
