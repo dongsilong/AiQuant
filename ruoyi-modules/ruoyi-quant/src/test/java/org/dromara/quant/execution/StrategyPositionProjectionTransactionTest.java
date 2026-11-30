@@ -61,6 +61,49 @@ class StrategyPositionProjectionTransactionTest {
         verify(stateMapper, times(1)).updateFillProjection(anyLong(), anyString(), anyString(), any(), any(), any());
     }
 
+    @Test
+    void newCycleCanUseDifferentCommissionAssetAfterPreviousCycleCloses() throws Exception {
+        var fixture = fixture();
+        var stateMapper = mock(QuantStrategyPositionStateMapper.class);
+        when(stateMapper.updateFillProjection(anyLong(), anyString(), anyString(), any(), any(), any())).thenReturn(1);
+        var service = new StrategyPositionProjectionService(fixture.mapper(), stateMapper,
+            new DataSourceTransactionManager(fixture.dataSource()));
+
+        service.project(1L, order(), fill(), StrategyPositionAccounting.PositionSide.LONG, StrategyPositionAccounting.Role.OPEN);
+
+        fixture.jdbc().update("""
+            INSERT INTO quant_strategy_order_intent
+              (credential_id,symbol,exchange_order_id,strategy_id,strategy_instance_id,position_side,
+               fill_role,position_cycle_key,exchange_side,client_order_id)
+            VALUES (1,'BTCUSDT',203,3,4,'LONG','CLOSE','cycle-202','SELL','client-203')
+            """);
+        service.project(1L, order(203L, "client-203", "SELL", true),
+            fill(102L, 203L, "SELL", BigDecimal.ONE, "USDT", "2026-10-17T00:00:01.123Z"),
+            StrategyPositionAccounting.PositionSide.LONG, StrategyPositionAccounting.Role.CLOSE);
+
+        fixture.jdbc().update("""
+            INSERT INTO quant_strategy_order_intent
+              (credential_id,symbol,exchange_order_id,strategy_id,strategy_instance_id,position_side,
+               fill_role,position_cycle_key,exchange_side,client_order_id)
+            VALUES (1,'BTCUSDT',204,3,4,'LONG','OPEN','cycle-204','BUY','client-204')
+            """);
+        service.project(1L, order(204L, "client-204", "BUY", false),
+            fill(103L, 204L, "BUY", new BigDecimal("2"), "BNB", "2026-10-17T00:00:02.123Z"),
+            StrategyPositionAccounting.PositionSide.LONG, StrategyPositionAccounting.Role.OPEN);
+
+        assertEquals(2L, fixture.jdbc().queryForObject("SELECT COUNT(*) FROM quant_strategy_position_cycle", Long.class));
+        assertEquals(3L, fixture.jdbc().queryForObject("SELECT COUNT(*) FROM quant_strategy_position_fill_event", Long.class));
+        assertEquals(0, new BigDecimal("2").compareTo(fixture.jdbc().queryForObject(
+            "SELECT open_quantity FROM quant_strategy_position_inventory", BigDecimal.class)));
+        assertEquals("BNB", fixture.jdbc().queryForObject(
+            "SELECT commission_asset FROM quant_strategy_position_inventory", String.class));
+        assertEquals(2L, fixture.jdbc().queryForObject(
+            "SELECT cycle_number FROM quant_strategy_position_inventory", Long.class));
+        assertEquals("cycle-204", fixture.jdbc().queryForObject(
+            "SELECT position_cycle_key FROM quant_strategy_position_cycle WHERE closed_at IS NULL", String.class));
+        verify(stateMapper, times(3)).updateFillProjection(anyLong(), anyString(), anyString(), any(), any(), any());
+    }
+
     private static Fixture fixture() throws Exception {
         var dataSource = new DriverManagerDataSource(
             "jdbc:h2:mem:position_projection_tx_" + UUID.randomUUID()
@@ -119,22 +162,31 @@ class StrategyPositionProjectionTransactionTest {
     }
 
     private static QuantOrder order() {
+        return order(202L, "client-202", "BUY", false);
+    }
+
+    private static QuantOrder order(Long exchangeOrderId, String clientOrderId, String side, boolean reduceOnly) {
         var order = new QuantOrder();
         order.setCredentialId(1L);
         order.setSymbol("BTCUSDT");
-        order.setExchangeOrderId(202L);
+        order.setExchangeOrderId(exchangeOrderId);
         order.setStrategyId(3L);
         order.setStrategyInstanceId(4L);
-        order.setClientOrderId("client-202");
-        order.setSide("BUY");
+        order.setClientOrderId(clientOrderId);
+        order.setSide(side);
         order.setPositionSide("LONG");
-        order.setReduceOnly(false);
+        order.setReduceOnly(reduceOnly);
         return order;
     }
 
     private static ExchangeGateway.TradeSnapshot fill() {
-        return new ExchangeGateway.TradeSnapshot("BTCUSDT", 101L, 202L, "BUY", BigDecimal.ONE, BigDecimal.TEN,
-            new BigDecimal("0.01"), BigDecimal.ZERO, Instant.parse("2026-10-17T00:00:00.123Z"), "USDT", "LONG");
+        return fill(101L, 202L, "BUY", BigDecimal.ONE, "USDT", "2026-10-17T00:00:00.123Z");
+    }
+
+    private static ExchangeGateway.TradeSnapshot fill(Long tradeId, Long orderId, String side, BigDecimal quantity,
+                                                       String feeAsset, String time) {
+        return new ExchangeGateway.TradeSnapshot("BTCUSDT", tradeId, orderId, side, quantity, BigDecimal.TEN,
+            new BigDecimal("0.01"), BigDecimal.ZERO, Instant.parse(time), feeAsset, "LONG");
     }
 
     private record Fixture(DriverManagerDataSource dataSource, JdbcTemplate jdbc, StrategyPositionProjectionMapper mapper) {
