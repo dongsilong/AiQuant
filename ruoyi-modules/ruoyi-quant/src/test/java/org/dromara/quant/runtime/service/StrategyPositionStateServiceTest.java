@@ -161,6 +161,38 @@ class StrategyPositionStateServiceTest {
     }
 
     @Test
+    void allLegRecoveryQueryIncludesSingleLongAndShort() {
+        when(mapper.selectList(any())).thenReturn(List.of());
+
+        service.findUnclosedAllLegs();
+
+        ArgumentCaptor<Wrapper<QuantStrategyPositionState>> query = ArgumentCaptor.forClass(Wrapper.class);
+        verify(mapper).selectList(query.capture());
+        @SuppressWarnings("unchecked")
+        LambdaQueryWrapper<QuantStrategyPositionState> lambdaQuery =
+            (LambdaQueryWrapper<QuantStrategyPositionState>) query.getValue();
+        assertTrue(lambdaQuery.getParamNameValuePairs().containsValue("SINGLE"));
+        assertTrue(lambdaQuery.getParamNameValuePairs().containsValue("LONG"));
+        assertTrue(lambdaQuery.getParamNameValuePairs().containsValue("SHORT"));
+    }
+
+    @Test
+    void allLegCleanupQueryIncludesSingleLongAndShort() {
+        when(mapper.selectList(any())).thenReturn(List.of());
+
+        service.findClosedProtectionCleanupPendingAllLegs();
+
+        ArgumentCaptor<Wrapper<QuantStrategyPositionState>> query = ArgumentCaptor.forClass(Wrapper.class);
+        verify(mapper).selectList(query.capture());
+        @SuppressWarnings("unchecked")
+        LambdaQueryWrapper<QuantStrategyPositionState> lambdaQuery =
+            (LambdaQueryWrapper<QuantStrategyPositionState>) query.getValue();
+        assertTrue(lambdaQuery.getParamNameValuePairs().containsValue("SINGLE"));
+        assertTrue(lambdaQuery.getParamNameValuePairs().containsValue("LONG"));
+        assertTrue(lambdaQuery.getParamNameValuePairs().containsValue("SHORT"));
+    }
+
+    @Test
     void legacyInstanceLookupUsesSingleLegKey() {
         when(mapper.selectOne(any())).thenReturn(null);
 
