@@ -90,11 +90,15 @@ class StrategyFillReplayServiceTest {
 
     @Test
     void firstMissingOriginQuarantinesWithoutProjection() {
+        when(orders.selectOne(any())).thenReturn(verifiedOrder());
+
         var result = replay.replay(1L, "BTCUSDT", List.of(trade(3), trade(2)), true);
+
         assertEquals(0, result.projected());
         assertEquals(List.of(2L), result.quarantineTradeIds());
         verify(mapper).verifiedIntent(1L, "BTCUSDT", 99L);
-        verifyNoInteractions(projector, orders);
+        verify(projector, never()).project(anyLong(), any(), any(), any(), any());
+        verify(projector).blockReplay(30L);
     }
 
     @Test
