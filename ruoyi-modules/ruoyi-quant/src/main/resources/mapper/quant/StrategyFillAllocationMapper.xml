@@ -388,6 +388,14 @@ cycle_fill_totals AS (
            MAX(trade_time) AS latest_trade_time,MAX(exchange_trade_id) AS latest_trade_id
     FROM quant_strategy_position_fill_event
     WHERE credential_id=#{credentialId} AND (#{symbol} IS NULL OR symbol=#{symbol})
+      AND cycle_id IN (
+        SELECT c.id FROM quant_strategy_position_cycle c
+        INNER JOIN quant_strategy_position_inventory inv
+          ON inv.credential_id=c.credential_id AND inv.symbol=c.symbol
+         AND inv.strategy_instance_id=c.strategy_instance_id
+         AND inv.position_side=c.position_side AND inv.cycle_number=c.cycle_number
+        WHERE inv.credential_id=#{credentialId} AND (#{symbol} IS NULL OR inv.symbol=#{symbol})
+      )
     GROUP BY credential_id,symbol,strategy_instance_id,position_side,cycle_id
 ),
 runtime_rows AS (
