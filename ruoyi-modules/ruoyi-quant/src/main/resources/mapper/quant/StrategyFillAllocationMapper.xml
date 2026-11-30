@@ -310,6 +310,9 @@ WHERE table_schema=SCHEMA()
     <select id="selectFillProjectionStatus" resultType="string" timeout="3"><![CDATA[
 SELECT fill_projection_status FROM quant_strategy_instance WHERE id=#{instanceId}
 ]]></select>
+    <update id="blockStaleProjection" timeout="3"><![CDATA[UPDATE quant_strategy_instance
+SET fill_projection_status='BLOCKED'
+WHERE id=#{instanceId} AND fill_projection_status='READY']]></update>
     <select id="countUnprojectedStrategyFills" resultType="int" timeout="8"><![CDATA[
 WITH raw_fills AS (
     SELECT credential_id,symbol,exchange_trade_id
