@@ -173,7 +173,9 @@ class StrategyPositionProjectionAuditTest {
         assertEquals("INVENTORY_COMMISSION_ASSET_MISMATCH", audit.reconcile(1L, "BTCUSDT", 20).projectionRecords().getFirst().get("inventory_reconciliation_status"));
         jdbc.update("UPDATE quant_strategy_position_inventory SET commission_asset='USDT',last_trade_id=102 WHERE credential_id=1 AND symbol='BTCUSDT'");
         assertEquals("INVENTORY_LAST_FILL_IDENTITY_MISMATCH", audit.reconcile(1L, "BTCUSDT", 20).projectionRecords().getFirst().get("inventory_reconciliation_status"));
-        jdbc.update("UPDATE quant_strategy_position_inventory SET last_trade_id=101 WHERE credential_id=1 AND symbol='BTCUSDT'");
+        jdbc.update("UPDATE quant_strategy_position_inventory SET last_trade_id=101,strategy_id=9 WHERE credential_id=1 AND symbol='BTCUSDT'");
+        assertEquals("INVENTORY_STRATEGY_MISMATCH", audit.reconcile(1L, "BTCUSDT", 20).projectionRecords().getFirst().get("inventory_reconciliation_status"));
+        jdbc.update("UPDATE quant_strategy_position_inventory SET strategy_id=7 WHERE credential_id=1 AND symbol='BTCUSDT'");
         jdbc.update("""
             INSERT INTO quant_strategy_fill_journal VALUES
               (1,'BTCUSDT',102,202,'ATTRIBUTED','SELL','LONG',1,11,0.1,'USDT',1,TIMESTAMP '2026-11-30 00:00:02')
