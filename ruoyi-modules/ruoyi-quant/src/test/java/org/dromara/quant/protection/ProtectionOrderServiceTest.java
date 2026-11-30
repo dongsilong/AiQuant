@@ -791,6 +791,7 @@ class ProtectionOrderServiceTest {
     @Test
     void triggeredProtectionDoesNotReleaseDispatchWhenChildCannotBeBoundToStrategyCycle() {
         var fixture = triggeredRecoveryFixture("QHARD_triggered", "FILLED", "118565", "118565", "118565", "0");
+        fixture.local().setStatus("UNKNOWN");
         ProtectionOrderJournalService journal = (ProtectionOrderJournalService)
             org.springframework.test.util.ReflectionTestUtils.getField(fixture.service(), "protectionJournal");
         when(journal.bindChild(any(), same(fixture.local()), any(), any(), any())).thenReturn(false);
