@@ -13,14 +13,12 @@ import java.security.NoSuchAlgorithmException;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
 
 /**
  * Deterministically reconstructs account position lifecycles from ordered exchange fills.
@@ -42,14 +40,8 @@ public final class TradeCycleAssembler {
         List<TradeCycleFillRecord> allocations = new ArrayList<>();
         Map<String, Cycle> explicitCycles = new LinkedHashMap<>();
         int incompleteCount = 0;
-        boolean globallyBlocked = false;
-        Set<String> blockedHedgeFlows = new HashSet<>();
-
         for (TradeCycleSourceFill fill : fills) {
             String hedgeFlow = hedgeFlowKey(fill);
-            if (globallyBlocked || (hedgeFlow != null && blockedHedgeFlows.contains(hedgeFlow))) {
-                continue;
-            }
             try {
                 validate(fill);
                 String side = upper(fill.getSide());
@@ -64,11 +56,6 @@ public final class TradeCycleAssembler {
             } catch (IllegalStateException conflict) {
                 incompleteCount = 1;
                 String reason = safeReason(conflict.getMessage());
-                if (hedgeFlow == null) {
-                    globallyBlocked = true;
-                } else {
-                    blockedHedgeFlows.add(hedgeFlow);
-                }
                 for (Cycle cycle : cycles) {
                     if (cycle.remainingQuantity.signum() > 0
                         && (hedgeFlow == null || hedgeFlow.equals(cycle.oneWay ? null : "HEDGE:" + cycle.positionSide))) {
@@ -330,7 +317,7 @@ public final class TradeCycleAssembler {
 
     private static List<Cycle> activeCyclesForMode(List<Cycle> cycles, String direction, boolean hedgeMode) {
         return cycles.stream()
-            .filter(cycle -> cycle.remainingQuantity.signum() > 0 && cycle.oneWay == !hedgeMode
+            .filter(cycle -> cycle.active() && cycle.oneWay == !hedgeMode
                 && cycle.positionSide.equals(direction))
             .sorted(Comparator.comparing(cycle -> cycle.openedAt))
             .toList();
@@ -338,7 +325,7 @@ public final class TradeCycleAssembler {
 
     private static String activeOneWayDirection(List<Cycle> cycles) {
         List<String> directions = cycles.stream()
-            .filter(cycle -> cycle.oneWay && cycle.remainingQuantity.signum() > 0)
+            .filter(cycle -> cycle.oneWay && cycle.active())
             .map(cycle -> cycle.positionSide).distinct().toList();
         if (directions.size() > 1) {
             throw new IllegalStateException("单向持仓模式同时存在多空两侧活动周期，账本状态不一致");
@@ -611,7 +598,7 @@ public final class TradeCycleAssembler {
         }
 
         private boolean active() {
-            return remainingQuantity.signum() > 0;
+            return remainingQuantity.signum() > 0 && !"RECONCILE_REQUIRED".equals(reconciliationStatus);
         }
 
         private static String decimal(BigDecimal value) {
