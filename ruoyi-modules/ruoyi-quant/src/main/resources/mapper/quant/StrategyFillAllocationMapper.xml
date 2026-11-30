@@ -343,7 +343,6 @@ SELECT
      LEFT JOIN projection_fills p
        ON p.credential_id=k.credential_id AND p.symbol=k.symbol AND p.exchange_trade_id=k.exchange_trade_id
      WHERE r.exchange_trade_id IS NULL OR p.exchange_trade_id IS NULL
-        OR r.trade_time<>p.trade_time
         OR si.fill_projection_trade_time IS NULL
         OR p.trade_time>si.fill_projection_trade_time
         OR (p.trade_time=si.fill_projection_trade_time
