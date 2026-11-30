@@ -129,7 +129,7 @@ public class StrategyFillAuditService {
             rawCoverage.forEach((key, value) -> coverage.put(key, value == null ? null : value.toString()));
         }
         return new LedgerReconciliation(credentialId.toString(), normalized, boundedLimit, fetched.size(), statusCounts, fetched,
-            "FULL_LEDGER_IDENTITY_COUNTS", "CURRENT_PAGE_ONLY", "PER_RECORD_COLLECTION_WATERMARK_STATUS",
+            "SNAPSHOT_BOUNDED_LEDGER_IDENTITY_COUNTS", "CURRENT_PAGE_ONLY", "PER_RECORD_COLLECTION_WATERMARK_STATUS",
             "FIXED_IDENTITY_UPPER_BOUND_PER_REQUEST_REPEATABLE_READ_NOT_CROSS_PAGE_SNAPSHOT",
             normalizedCursorSymbol == null ? "FIRST_PAGE_ONLY_BOUNDED_LEDGER" : "NOT_REPEATED_AFTER_FIRST_PAGE",
             coverage, hasMore, nextCursorSymbol, nextCursorTradeId, normalizedSnapshotSymbol,
