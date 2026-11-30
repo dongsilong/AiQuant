@@ -615,7 +615,8 @@ SELECT
      AND c.strategy_instance_id=i.strategy_instance_id AND c.position_side=i.position_side
      AND c.cycle_number=i.cycle_number
     WHERE i.credential_id=#{credentialId} AND (#{symbol} IS NULL OR i.symbol=#{symbol})
-      AND i.cycle_number>0 AND c.id IS NULL) AS inventory_cycle_missing_count,
+      AND (i.cycle_number>0 OR i.open_quantity>0 OR i.cycle_id IS NOT NULL)
+      AND c.id IS NULL) AS inventory_cycle_missing_count,
   (SELECT COUNT(*) FROM quant_strategy_position_inventory i
     INNER JOIN quant_strategy_position_cycle c
       ON c.credential_id=i.credential_id AND c.symbol=i.symbol
