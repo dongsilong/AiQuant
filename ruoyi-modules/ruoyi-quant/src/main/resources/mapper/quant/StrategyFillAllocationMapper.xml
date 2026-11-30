@@ -283,4 +283,189 @@ SELECT
             OR t.strategy_id IS NOT NULL OR t.strategy_instance_id IS NOT NULL)
        AND i.exchange_order_id IS NULL) AS missing_order_intent_identity_count
 ]]></select>
+
+    <select id="countPositionProjectionTables" resultType="int" timeout="3"><![CDATA[
+SELECT CASE
+  WHEN COUNT(DISTINCT table_name)=3
+   AND SUM(CASE WHEN table_name='quant_strategy_position_cycle' AND column_name='position_cycle_key' THEN 1 ELSE 0 END)=1
+   AND SUM(CASE WHEN table_name='quant_strategy_position_fill_event' AND column_name='position_cycle_key' THEN 1 ELSE 0 END)=1
+   AND SUM(CASE WHEN table_name='quant_strategy_position_inventory' AND column_name='cycle_id' THEN 1 ELSE 0 END)=1
+  THEN 3 ELSE LEAST(COUNT(DISTINCT table_name),2) END
+FROM information_schema.columns
+WHERE table_schema=DATABASE()
+  AND table_name IN ('quant_strategy_position_cycle','quant_strategy_position_fill_event','quant_strategy_position_inventory')
+]]></select>
+    <select id="selectProjectionAuditUpperBound" resultType="map" timeout="3"><![CDATA[
+SELECT symbol, exchange_trade_id
+FROM (
+    SELECT symbol, exchange_trade_id FROM quant_strategy_fill_journal WHERE credential_id=#{credentialId} AND (#{symbol} IS NULL OR symbol=#{symbol})
+    UNION ALL
+    SELECT symbol, exchange_trade_id FROM quant_strategy_fill_allocation WHERE credential_id=#{credentialId} AND (#{symbol} IS NULL OR symbol=#{symbol})
+    UNION ALL
+    SELECT symbol, exchange_trade_id FROM quant_trade WHERE credential_id=#{credentialId} AND (#{symbol} IS NULL OR symbol=#{symbol})
+    UNION ALL
+    SELECT symbol, exchange_trade_id FROM quant_strategy_position_fill_event WHERE credential_id=#{credentialId} AND (#{symbol} IS NULL OR symbol=#{symbol})
+) identities
+ORDER BY symbol DESC, exchange_trade_id DESC
+LIMIT 1
+]]></select>
+    <select id="reconcilePositionProjectionPage" resultType="map" timeout="8"><![CDATA[
+WITH journal_rows AS (
+    SELECT credential_id,symbol,exchange_trade_id,COUNT(*) AS row_total,
+           MIN(exchange_order_id) AS exchange_order_id,MIN(attribution_status) AS attribution_status,
+           MIN(side) AS side,MIN(position_side) AS position_side,MIN(quantity) AS quantity,
+           MIN(price) AS price,MIN(commission) AS commission,MIN(commission_asset) AS commission_asset,
+           MIN(realized_pnl) AS realized_pnl,MIN(trade_time) AS trade_time
+    FROM quant_strategy_fill_journal
+    WHERE credential_id=#{credentialId} AND (#{symbol} IS NULL OR symbol=#{symbol})
+      AND (#{cursorSymbol} IS NULL OR symbol>#{cursorSymbol} OR (symbol=#{cursorSymbol} AND exchange_trade_id>#{cursorTradeId}))
+      AND (#{snapshotSymbol} IS NULL OR symbol<#{snapshotSymbol} OR (symbol=#{snapshotSymbol} AND exchange_trade_id<=#{snapshotTradeId}))
+    GROUP BY credential_id,symbol,exchange_trade_id
+),
+allocation_rows AS (
+    SELECT credential_id,symbol,exchange_trade_id,COUNT(*) AS row_total,
+           MIN(exchange_order_id) AS exchange_order_id,MIN(strategy_id) AS strategy_id,
+           MIN(strategy_instance_id) AS strategy_instance_id,MIN(side) AS side,
+           MIN(allocated_qty) AS quantity,MIN(allocated_price) AS price,
+           MIN(allocated_fee) AS fee,MIN(allocated_fee_asset) AS fee_asset,
+           MIN(realized_pnl) AS realized_pnl,MIN(trade_time) AS trade_time
+    FROM quant_strategy_fill_allocation
+    WHERE credential_id=#{credentialId} AND (#{symbol} IS NULL OR symbol=#{symbol})
+      AND (#{cursorSymbol} IS NULL OR symbol>#{cursorSymbol} OR (symbol=#{cursorSymbol} AND exchange_trade_id>#{cursorTradeId}))
+      AND (#{snapshotSymbol} IS NULL OR symbol<#{snapshotSymbol} OR (symbol=#{snapshotSymbol} AND exchange_trade_id<=#{snapshotTradeId}))
+    GROUP BY credential_id,symbol,exchange_trade_id
+),
+account_rows AS (
+    SELECT credential_id,symbol,exchange_trade_id,COUNT(*) AS row_total,
+           MIN(exchange_order_id) AS exchange_order_id,MIN(strategy_id) AS strategy_id,
+           MIN(strategy_instance_id) AS strategy_instance_id,MIN(side) AS side,
+           MIN(position_side) AS position_side,MIN(quantity) AS quantity,MIN(price) AS price,
+           MIN(trade_time) AS trade_time
+    FROM quant_trade
+    WHERE credential_id=#{credentialId} AND (#{symbol} IS NULL OR symbol=#{symbol})
+      AND (#{cursorSymbol} IS NULL OR symbol>#{cursorSymbol} OR (symbol=#{cursorSymbol} AND exchange_trade_id>#{cursorTradeId}))
+      AND (#{snapshotSymbol} IS NULL OR symbol<#{snapshotSymbol} OR (symbol=#{snapshotSymbol} AND exchange_trade_id<=#{snapshotTradeId}))
+    GROUP BY credential_id,symbol,exchange_trade_id
+),
+projection_rows AS (
+    SELECT credential_id,symbol,exchange_trade_id,COUNT(*) AS row_total,
+           MIN(exchange_order_id) AS exchange_order_id,MIN(strategy_id) AS strategy_id,
+           MIN(strategy_instance_id) AS strategy_instance_id,MIN(position_side) AS position_side,
+           MIN(fill_role) AS fill_role,MIN(position_cycle_key) AS position_cycle_key,
+           MIN(exchange_side) AS exchange_side,MIN(quantity) AS quantity,MIN(fill_price) AS price,
+           MIN(commission) AS fee,MIN(commission_asset) AS fee_asset,
+           MIN(realized_pnl) AS realized_pnl,MIN(trade_time) AS trade_time,MIN(cycle_id) AS cycle_id
+    FROM quant_strategy_position_fill_event
+    WHERE credential_id=#{credentialId} AND (#{symbol} IS NULL OR symbol=#{symbol})
+      AND (#{cursorSymbol} IS NULL OR symbol>#{cursorSymbol} OR (symbol=#{cursorSymbol} AND exchange_trade_id>#{cursorTradeId}))
+      AND (#{snapshotSymbol} IS NULL OR symbol<#{snapshotSymbol} OR (symbol=#{snapshotSymbol} AND exchange_trade_id<=#{snapshotTradeId}))
+    GROUP BY credential_id,symbol,exchange_trade_id
+),
+intent_rows AS (
+    SELECT credential_id,symbol,exchange_order_id,COUNT(*) AS row_total,
+           MIN(strategy_id) AS strategy_id,MIN(strategy_instance_id) AS strategy_instance_id,
+           MIN(position_side) AS position_side,MIN(fill_role) AS fill_role,MIN(exchange_side) AS exchange_side,
+           MIN(position_cycle_key) AS position_cycle_key
+    FROM quant_strategy_order_intent
+    WHERE credential_id=#{credentialId} AND (#{symbol} IS NULL OR symbol=#{symbol})
+    GROUP BY credential_id,symbol,exchange_order_id
+),
+fill_keys AS (
+    SELECT credential_id,symbol,exchange_trade_id FROM journal_rows
+    UNION SELECT credential_id,symbol,exchange_trade_id FROM allocation_rows
+    UNION SELECT credential_id,symbol,exchange_trade_id FROM account_rows
+    UNION SELECT credential_id,symbol,exchange_trade_id FROM projection_rows
+)
+SELECT k.credential_id,k.symbol,k.exchange_trade_id,
+       COALESCE(j.row_total,0) AS journal_row_count,
+       COALESCE(a.row_total,0) AS allocation_row_count,
+       COALESCE(t.row_total,0) AS account_row_count,
+       COALESCE(p.row_total,0) AS projection_row_count,
+       p.exchange_order_id AS projection_order_id,p.strategy_id AS projection_strategy_id,
+       p.strategy_instance_id AS projection_instance_id,p.position_side AS projection_position_side,
+       p.fill_role AS projection_fill_role,p.position_cycle_key AS projection_cycle_key,
+       p.exchange_side AS projection_exchange_side,p.quantity AS projection_quantity,
+       p.price AS projection_price,p.fee AS projection_fee,p.fee_asset AS projection_fee_asset,
+       p.realized_pnl AS projection_realized_pnl,p.trade_time AS projection_trade_time,
+       p.cycle_id AS projection_cycle_id,
+       i.strategy_id AS intent_strategy_id,i.strategy_instance_id AS intent_instance_id,
+       i.position_side AS intent_position_side,i.fill_role AS intent_fill_role,
+       i.exchange_side AS intent_exchange_side,i.position_cycle_key AS intent_cycle_key,
+       c.position_cycle_key AS cycle_position_key,c.strategy_instance_id AS cycle_instance_id,
+       c.position_side AS cycle_position_side,c.cycle_number AS cycle_number,
+       CASE
+         WHEN COALESCE(p.row_total,0)>1 THEN 'DUPLICATE_PROJECTION_IDENTITY'
+         WHEN p.exchange_trade_id IS NULL THEN 'NOT_PROJECTED_OPT_IN'
+         WHEN j.exchange_trade_id IS NULL AND a.exchange_trade_id IS NULL AND t.exchange_trade_id IS NULL THEN 'PROJECTION_WITHOUT_SOURCE_FILL'
+         WHEN j.attribution_status='CONFLICT' THEN 'PROJECTION_SOURCE_JOURNAL_CONFLICT'
+         WHEN j.exchange_trade_id IS NOT NULL AND j.attribution_status<>'ATTRIBUTED' THEN 'PROJECTION_SOURCE_NOT_ATTRIBUTED'
+         WHEN a.exchange_trade_id IS NULL THEN 'PROJECTION_WITHOUT_ALLOCATION'
+         WHEN i.exchange_order_id IS NULL THEN 'PROJECTION_ORDER_INTENT_MISSING'
+         WHEN NOT (p.exchange_order_id <=> i.exchange_order_id) THEN 'PROJECTION_ORDER_ID_MISMATCH'
+         WHEN NOT (p.strategy_id <=> i.strategy_id) THEN 'PROJECTION_STRATEGY_MISMATCH'
+         WHEN NOT (p.strategy_instance_id <=> i.strategy_instance_id) THEN 'PROJECTION_INSTANCE_MISMATCH'
+         WHEN NOT (UPPER(p.position_side) <=> UPPER(i.position_side)) THEN 'PROJECTION_POSITION_SIDE_MISMATCH'
+         WHEN NOT (UPPER(p.fill_role) <=> UPPER(i.fill_role)) THEN 'PROJECTION_FILL_ROLE_MISMATCH'
+         WHEN NOT (UPPER(p.exchange_side) <=> UPPER(i.exchange_side)) THEN 'PROJECTION_EXCHANGE_SIDE_MISMATCH'
+         WHEN NOT (p.position_cycle_key <=> i.position_cycle_key) THEN 'PROJECTION_CYCLE_KEY_MISMATCH'
+         WHEN c.id IS NULL THEN 'PROJECTION_CYCLE_MISSING'
+         WHEN NOT (c.position_cycle_key <=> p.position_cycle_key) THEN 'PROJECTION_CYCLE_LINK_MISMATCH'
+         WHEN NOT (c.strategy_instance_id <=> p.strategy_instance_id) THEN 'PROJECTION_CYCLE_INSTANCE_MISMATCH'
+         WHEN NOT (UPPER(c.position_side) <=> UPPER(p.position_side)) THEN 'PROJECTION_CYCLE_SIDE_MISMATCH'
+         WHEN NOT (p.exchange_order_id <=> j.exchange_order_id) THEN 'PROJECTION_JOURNAL_ORDER_MISMATCH'
+         WHEN NOT (p.exchange_order_id <=> a.exchange_order_id) THEN 'PROJECTION_ALLOCATION_ORDER_MISMATCH'
+         WHEN NOT (UPPER(p.exchange_side) <=> UPPER(j.side)) THEN 'PROJECTION_JOURNAL_SIDE_MISMATCH'
+         WHEN NOT (UPPER(p.exchange_side) <=> UPPER(a.side)) THEN 'PROJECTION_ALLOCATION_SIDE_MISMATCH'
+         WHEN NOT (p.quantity <=> j.quantity) OR NOT (p.quantity <=> a.quantity) THEN 'PROJECTION_QUANTITY_MISMATCH'
+         WHEN NOT (p.price <=> j.price) OR NOT (p.price <=> a.price) THEN 'PROJECTION_PRICE_MISMATCH'
+         WHEN NOT (p.fee <=> j.commission) OR NOT (p.fee <=> a.fee) THEN 'PROJECTION_FEE_MISMATCH'
+         WHEN NOT (UPPER(p.fee_asset) <=> UPPER(j.commission_asset)) OR NOT (UPPER(p.fee_asset) <=> UPPER(a.fee_asset)) THEN 'PROJECTION_FEE_ASSET_MISMATCH'
+         WHEN NOT (p.realized_pnl <=> j.realized_pnl) OR NOT (p.realized_pnl <=> a.realized_pnl) THEN 'PROJECTION_REALIZED_PNL_MISMATCH'
+         WHEN NOT (DATE_FORMAT(p.trade_time,'%Y-%m-%d %H:%i:%s') <=> DATE_FORMAT(j.trade_time,'%Y-%m-%d %H:%i:%s'))
+           OR NOT (DATE_FORMAT(p.trade_time,'%Y-%m-%d %H:%i:%s') <=> DATE_FORMAT(a.trade_time,'%Y-%m-%d %H:%i:%s')) THEN 'PROJECTION_TRADE_TIME_MISMATCH'
+         ELSE 'PROJECTION_CONSISTENT'
+       END AS projection_reconciliation_status
+FROM fill_keys k
+LEFT JOIN journal_rows j ON j.credential_id=k.credential_id AND j.symbol=k.symbol AND j.exchange_trade_id=k.exchange_trade_id
+LEFT JOIN allocation_rows a ON a.credential_id=k.credential_id AND a.symbol=k.symbol AND a.exchange_trade_id=k.exchange_trade_id
+LEFT JOIN account_rows t ON t.credential_id=k.credential_id AND t.symbol=k.symbol AND t.exchange_trade_id=k.exchange_trade_id
+LEFT JOIN projection_rows p ON p.credential_id=k.credential_id AND p.symbol=k.symbol AND p.exchange_trade_id=k.exchange_trade_id
+LEFT JOIN intent_rows i ON i.credential_id=k.credential_id AND i.symbol=k.symbol
+  AND i.exchange_order_id=COALESCE(p.exchange_order_id,j.exchange_order_id,a.exchange_order_id,t.exchange_order_id)
+LEFT JOIN quant_strategy_position_cycle c ON c.id=p.cycle_id
+ORDER BY k.symbol ASC,k.exchange_trade_id ASC
+LIMIT #{limitPlusOne}
+]]></select>
+    <select id="summarizePositionProjectionCoverage" resultType="map" timeout="8"><![CDATA[
+SELECT
+  (SELECT COUNT(*) FROM quant_strategy_position_fill_event p
+    WHERE p.credential_id=#{credentialId} AND (#{symbol} IS NULL OR p.symbol=#{symbol})
+      AND (#{snapshotSymbol} IS NULL OR p.symbol<#{snapshotSymbol} OR (p.symbol=#{snapshotSymbol} AND p.exchange_trade_id<=#{snapshotTradeId}))) AS projection_event_count,
+  (SELECT COUNT(*) FROM (
+    SELECT j.credential_id,j.symbol,j.exchange_trade_id
+    FROM quant_strategy_fill_journal j
+    WHERE j.credential_id=#{credentialId} AND (#{symbol} IS NULL OR j.symbol=#{symbol})
+      AND (#{snapshotSymbol} IS NULL OR j.symbol<#{snapshotSymbol} OR (j.symbol=#{snapshotSymbol} AND j.exchange_trade_id<=#{snapshotTradeId}))
+    UNION
+    SELECT a.credential_id,a.symbol,a.exchange_trade_id
+    FROM quant_strategy_fill_allocation a
+    WHERE a.credential_id=#{credentialId} AND (#{symbol} IS NULL OR a.symbol=#{symbol})
+      AND (#{snapshotSymbol} IS NULL OR a.symbol<#{snapshotSymbol} OR (a.symbol=#{snapshotSymbol} AND a.exchange_trade_id<=#{snapshotTradeId}))
+    UNION
+    SELECT t.credential_id,t.symbol,t.exchange_trade_id
+    FROM quant_trade t
+    WHERE t.credential_id=#{credentialId} AND (#{symbol} IS NULL OR t.symbol=#{symbol})
+      AND (#{snapshotSymbol} IS NULL OR t.symbol<#{snapshotSymbol} OR (t.symbol=#{snapshotSymbol} AND t.exchange_trade_id<=#{snapshotTradeId}))
+  ) source_keys
+  LEFT JOIN quant_strategy_position_fill_event p
+    ON p.credential_id=source_keys.credential_id AND p.symbol=source_keys.symbol AND p.exchange_trade_id=source_keys.exchange_trade_id
+  WHERE p.exchange_trade_id IS NULL) AS not_projected_source_identity_count,
+  (SELECT COUNT(*) FROM quant_strategy_position_fill_event p
+    LEFT JOIN quant_strategy_fill_journal j ON j.credential_id=p.credential_id AND j.symbol=p.symbol AND j.exchange_trade_id=p.exchange_trade_id
+    LEFT JOIN quant_strategy_fill_allocation a ON a.credential_id=p.credential_id AND a.symbol=p.symbol AND a.exchange_trade_id=p.exchange_trade_id
+    WHERE p.credential_id=#{credentialId} AND (#{symbol} IS NULL OR p.symbol=#{symbol})
+      AND (#{snapshotSymbol} IS NULL OR p.symbol<#{snapshotSymbol} OR (p.symbol=#{snapshotSymbol} AND p.exchange_trade_id<=#{snapshotTradeId}))
+      AND j.exchange_trade_id IS NULL AND a.exchange_trade_id IS NULL) AS projection_without_allocation_or_journal_count
+]]></select>
+
 </mapper>
