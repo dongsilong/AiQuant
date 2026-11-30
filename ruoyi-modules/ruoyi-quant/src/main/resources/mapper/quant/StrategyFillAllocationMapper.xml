@@ -292,7 +292,7 @@ SELECT CASE
    AND SUM(CASE WHEN table_name='quant_strategy_position_inventory' AND column_name='cycle_id' THEN 1 ELSE 0 END)=1
   THEN 3 ELSE LEAST(COUNT(DISTINCT table_name),2) END
 FROM information_schema.columns
-WHERE table_schema=DATABASE()
+WHERE table_schema=SCHEMA()
   AND table_name IN ('quant_strategy_position_cycle','quant_strategy_position_fill_event','quant_strategy_position_inventory')
 ]]></select>
     <select id="selectProjectionAuditUpperBound" resultType="map" timeout="3"><![CDATA[
@@ -392,11 +392,15 @@ SELECT k.credential_id,k.symbol,k.exchange_trade_id,
        i.position_side AS intent_position_side,i.fill_role AS intent_fill_role,
        i.exchange_side AS intent_exchange_side,i.position_cycle_key AS intent_cycle_key,
        c.position_cycle_key AS cycle_position_key,c.strategy_instance_id AS cycle_instance_id,
-       c.position_side AS cycle_position_side,c.cycle_number AS cycle_number,
+       c.position_side AS cycle_position_side,c.credential_id AS cycle_credential_id,
+       c.symbol AS cycle_symbol,c.cycle_number AS cycle_number,
        CASE
          WHEN COALESCE(p.row_total,0)>1 THEN 'DUPLICATE_PROJECTION_IDENTITY'
+         WHEN COALESCE(i.row_total,0)>1 THEN 'PROJECTION_DUPLICATE_ORDER_INTENT'
          WHEN p.exchange_trade_id IS NULL THEN 'NOT_PROJECTED_OPT_IN'
          WHEN j.exchange_trade_id IS NULL AND a.exchange_trade_id IS NULL AND t.exchange_trade_id IS NULL THEN 'PROJECTION_WITHOUT_SOURCE_FILL'
+         WHEN j.exchange_trade_id IS NULL THEN 'PROJECTION_WITHOUT_JOURNAL'
+         WHEN t.exchange_trade_id IS NULL THEN 'PROJECTION_WITHOUT_ACCOUNT_TRADE'
          WHEN j.attribution_status='CONFLICT' THEN 'PROJECTION_SOURCE_JOURNAL_CONFLICT'
          WHEN j.exchange_trade_id IS NOT NULL AND j.attribution_status<>'ATTRIBUTED' THEN 'PROJECTION_SOURCE_NOT_ATTRIBUTED'
          WHEN a.exchange_trade_id IS NULL THEN 'PROJECTION_WITHOUT_ALLOCATION'
@@ -409,6 +413,7 @@ SELECT k.credential_id,k.symbol,k.exchange_trade_id,
          WHEN NOT (UPPER(p.exchange_side) <=> UPPER(i.exchange_side)) THEN 'PROJECTION_EXCHANGE_SIDE_MISMATCH'
          WHEN NOT (p.position_cycle_key <=> i.position_cycle_key) THEN 'PROJECTION_CYCLE_KEY_MISMATCH'
          WHEN c.id IS NULL THEN 'PROJECTION_CYCLE_MISSING'
+         WHEN NOT (c.credential_id <=> p.credential_id) OR NOT (c.symbol <=> p.symbol) THEN 'PROJECTION_CYCLE_SCOPE_MISMATCH'
          WHEN NOT (c.position_cycle_key <=> p.position_cycle_key) THEN 'PROJECTION_CYCLE_LINK_MISMATCH'
          WHEN NOT (c.strategy_instance_id <=> p.strategy_instance_id) THEN 'PROJECTION_CYCLE_INSTANCE_MISMATCH'
          WHEN NOT (UPPER(c.position_side) <=> UPPER(p.position_side)) THEN 'PROJECTION_CYCLE_SIDE_MISMATCH'
