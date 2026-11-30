@@ -26,6 +26,7 @@ class LiveSchemaStartupGuardTest {
         var error = assertThrows(IllegalStateException.class, guard::verify);
         assertTrue(error.getMessage().contains("quant_strategy_runtime_lease"));
         assertTrue(error.getMessage().contains("quant_strategy_position_state|instance_id,leg_key"));
+        assertTrue(error.getMessage().contains("V20261125_01__dual_hedge_position_state.sql"));
         assertTrue(error.getMessage().contains("quant_execution_record|credential_id,idempotency_key"));
         assertTrue(error.getMessage().contains("quant_strategy_fill_journal"));
         assertTrue(error.getMessage().contains("quant_strategy_fill_sync_cursor"));
