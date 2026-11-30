@@ -8,6 +8,8 @@ import org.dromara.quant.order.domain.QuantOrder;
 import org.dromara.quant.order.mapper.QuantOrderMapper;
 import org.dromara.quant.market.TradingSymbolValidator;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
@@ -29,11 +31,13 @@ public class StrategyFillReplayService {
      * Compatibility entry point. The replay batch must resolve to exactly one strategy instance.
      * Empty batches require replayInstance so the target instance is explicit.
      */
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public ReplayResult replay(long credentialId, String symbol, List<ExchangeGateway.TradeSnapshot> exchangeFills, boolean completeHistoryVerified) {
         return replayInternal(credentialId, symbol, null, exchangeFills, completeHistoryVerified);
     }
 
     /** Replay one instance, including a verified empty history for an instance with no fills. */
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public ReplayResult replayInstance(long credentialId, String symbol, long instanceId,
                                        List<ExchangeGateway.TradeSnapshot> exchangeFills, boolean completeHistoryVerified) {
         if (instanceId <= 0) {
