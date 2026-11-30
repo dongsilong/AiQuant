@@ -244,9 +244,12 @@ class StrategyPositionProjectionAuditTest {
         jdbc.update("UPDATE quant_strategy_position_state SET position_cycle_key='cycle-103',position_qty=1,entry_price=20,realized_pnl=0 WHERE instance_id=8");
         var nextCycle = audit.reconcile(1L, "BTCUSDT", 20);
         assertEquals(3, nextCycle.projectionSampledCount());
+        assertEquals("NOT_CURRENT_INVENTORY_CYCLE", nextCycle.projectionRecords().getFirst().get("inventory_reconciliation_status"));
+        assertEquals("INVENTORY_CONSISTENT", nextCycle.projectionRecords().getLast().get("inventory_reconciliation_status"));
+        assertEquals("RUNTIME_STATE_CONSISTENT", nextCycle.projectionRecords().getLast().get("runtime_reconciliation_status"));
         assertEquals(1L, nextCycle.inventoryStatusCounts().get("INVENTORY_CONSISTENT"));
-        assertEquals("302", String.valueOf(nextCycle.projectionRecords().getFirst().get("latest_cycle_id")));
-        assertEquals("BNB", nextCycle.projectionRecords().getFirst().get("inventory_event_fee_asset"));
+        assertEquals("302", String.valueOf(nextCycle.projectionRecords().getLast().get("latest_cycle_id")));
+        assertEquals("BNB", nextCycle.projectionRecords().getLast().get("inventory_event_fee_asset"));
 
         jdbc.update("DELETE FROM quant_strategy_position_fill_event WHERE exchange_trade_id IN (101,102,103)");
         var missingProjection = audit.reconcile(1L, "BTCUSDT", 20);
