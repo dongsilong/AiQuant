@@ -254,7 +254,56 @@ class StrategyPositionProjectionAuditTest {
         assertEquals("302", String.valueOf(nextCycle.projectionRecords().getLast().get("latest_cycle_id")));
         assertEquals("BNB", nextCycle.projectionRecords().getLast().get("inventory_event_fee_asset"));
 
-        jdbc.update("DELETE FROM quant_strategy_position_fill_event WHERE exchange_trade_id IN (101,102,103)");
+        jdbc.update("""
+            INSERT INTO quant_strategy_order_intent VALUES
+              (1,'BTCUSDT',204,7,8,'LONG','OPEN','BUY','cycle-103')
+            """);
+        jdbc.update("""
+            INSERT INTO quant_strategy_fill_journal VALUES
+              (1,'BTCUSDT',90,204,'ATTRIBUTED','BUY','LONG',0.1,20,0.01,'BNB',0,TIMESTAMP '2026-11-30 00:00:04')
+            """);
+        jdbc.update("""
+            INSERT INTO quant_strategy_fill_allocation VALUES
+              (1,'BTCUSDT',90,204,7,8,'BUY',0.1,20,0.01,'BNB',0,TIMESTAMP '2026-11-30 00:00:04')
+            """);
+        jdbc.update("""
+            INSERT INTO quant_trade VALUES
+              (1,'BTCUSDT',90,204,7,8,'BUY','LONG',0.1,20,0.01,0,TIMESTAMP '2026-11-30 00:00:04')
+            """);
+        jdbc.update("""
+            INSERT INTO quant_strategy_position_fill_event VALUES
+              (404,1,'BTCUSDT',7,8,302,90,204,'LONG','OPEN','cycle-103','BUY',0.1,20,0.01,'BNB',0,TIMESTAMP '2026-11-30 00:00:04')
+            """);
+        jdbc.update("""
+            UPDATE quant_strategy_position_inventory
+            SET open_quantity=1.1,cost_basis=22,commissions=0.02,
+                last_trade_time=TIMESTAMP '2026-11-30 00:00:04',last_trade_id=90
+            WHERE credential_id=1 AND symbol='BTCUSDT'
+            """);
+        jdbc.update("UPDATE quant_strategy_position_state SET position_qty=1.1,entry_price=20 WHERE instance_id=8");
+        var nonMonotonicTradeId = audit.reconcile(1L, "BTCUSDT", 20);
+        var latestIdentity = nonMonotonicTradeId.projectionRecords().stream()
+            .filter(row -> "90".equals(String.valueOf(row.get("exchange_trade_id")))).findFirst().orElseThrow();
+        assertEquals("90", String.valueOf(latestIdentity.get("inventory_event_latest_trade_id")));
+        assertEquals(TIMESTAMP '2026-11-30 00:00:04', latestIdentity.get("inventory_event_latest_trade_time"));
+        assertEquals("INVENTORY_CONSISTENT", latestIdentity.get("inventory_reconciliation_status"));
+
+        jdbc.update("UPDATE quant_strategy_position_fill_event SET trade_time=TIMESTAMP '2026-11-30 00:00:03' WHERE exchange_trade_id=90");
+        jdbc.update("UPDATE quant_strategy_position_inventory SET last_trade_time=TIMESTAMP '2026-11-30 00:00:03',last_trade_id=103 WHERE credential_id=1");
+        var sameTimestamp = audit.reconcile(1L, "BTCUSDT", 20);
+        assertEquals("INVENTORY_EVENT_ORDER_UNVERIFIABLE",
+            sameTimestamp.projectionRecords().stream()
+                .filter(row -> "90".equals(String.valueOf(row.get("exchange_trade_id")))).findFirst().orElseThrow()
+                .get("inventory_reconciliation_status"));
+
+        jdbc.update("""
+            INSERT INTO quant_strategy_position_cycle VALUES
+              (304,1,'BTCUSDT',8,'LONG',4,'cycle-104',TIMESTAMP '2026-11-30 00:00:05',NULL)
+            """);
+        var cycleNumberGap = audit.reconcile(1L, "BTCUSDT", 20);
+        assertEquals("1", cycleNumberGap.projectionCoverage().get("cycle_number_gap_group_count"));
+
+        jdbc.update("DELETE FROM quant_strategy_position_fill_event WHERE exchange_trade_id IN (101,102,103,90)");
         var missingProjection = audit.reconcile(1L, "BTCUSDT", 20);
         assertEquals("NOT_PROJECTED", missingProjection.projectionRecords().getFirst().get("projection_reconciliation_status"));
         assertEquals("NOT_APPLICABLE_NOT_PROJECTED", missingProjection.projectionRecords().getFirst().get("inventory_reconciliation_status"));
