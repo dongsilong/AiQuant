@@ -159,6 +159,9 @@ public class StrategyPositionProjectionService {
             }
             LocalDateTime cursorTime = time(projectionCursor, "fill_projection_trade_time");
             Long cursorTradeId = projectionCursor.get("fill_projection_trade_id") == null ? null : asLong(projectionCursor, "fill_projection_trade_id");
+            if ((cursorTime == null) != (cursorTradeId == null)) {
+                throw new IllegalStateException("Strategy instance fill projection cursor identity is incomplete");
+            }
             Map<String, Object> previous = mapper.existing(credentialId, symbol, trade.tradeId());
             if (previous != null) {
                 if (asLong(previous, "strategy_id") != strategyId || asLong(previous, "strategy_instance_id") != instanceId || asLong(previous, "exchange_order_id") != trade.orderId() || !positionSide.name().equals(previous.get("position_side")) || !verifiedRole.name().equals(previous.get("fill_role")) || !trade.side().equalsIgnoreCase(String.valueOf(previous.get("exchange_side"))) || !positionCycleKey.equals(previous.get("position_cycle_key")) || decimal(previous, "quantity").compareTo(trade.quantity()) != 0 || decimal(previous, "fill_price").compareTo(trade.price()) != 0 || decimal(previous, "commission").compareTo(trade.commission()) != 0 || !feeAsset.equals(previous.get("commission_asset")) || decimal(previous, "realized_pnl").compareTo(trade.realizedPnl()) != 0 || !when.equals(time(previous, "trade_time"))) {
