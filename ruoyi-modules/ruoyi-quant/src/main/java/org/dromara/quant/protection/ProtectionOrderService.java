@@ -1410,8 +1410,8 @@ public class ProtectionOrderService {
             || !Boolean.TRUE.equals(child.reduceOnly()) || !Boolean.FALSE.equals(child.closePosition())) {
             throw new IllegalStateException("Algo 实际子订单未能证明身份一致且完整成交");
         }
-        if (protectionJournal != null) {
-            protectionJournal.bindChild(credential, local, actual, child, priorExecuted);
+        if (protectionJournal != null && !protectionJournal.bindChild(credential, local, actual, child, priorExecuted)) {
+            throw new IllegalStateException("保护子订单已核实，但无法可靠绑定到唯一策略持仓周期，保持派发阻断");
         }
         if (decisionLogs != null) {
             decisionLogs.protection(credentialId, local, actual);
