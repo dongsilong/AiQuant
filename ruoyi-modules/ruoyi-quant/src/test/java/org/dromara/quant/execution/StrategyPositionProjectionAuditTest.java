@@ -133,6 +133,8 @@ class StrategyPositionProjectionAuditTest {
         assertEquals("PROJECTION_CYCLE_LINK_MISMATCH", result.projectionRecords().getFirst().get("projection_reconciliation_status"));
         assertEquals("INVENTORY_CYCLE_KEY_MISMATCH", result.projectionRecords().getFirst().get("inventory_reconciliation_status"));
         assertEquals("RUNTIME_STATE_CONSISTENT", result.projectionRecords().getFirst().get("runtime_reconciliation_status"));
+        assertEquals(1L, result.inventoryStatusCounts().get("INVENTORY_CYCLE_KEY_MISMATCH"));
+        assertEquals(1L, result.runtimeStatusCounts().get("RUNTIME_STATE_CONSISTENT"));
         assertEquals("1", result.projectionCoverage().get("projection_event_count"));
         assertEquals("0", result.projectionCoverage().get("not_projected_source_identity_count"));
         assertEquals("1", result.projectionCoverage().get("inventory_record_count"));
@@ -151,11 +153,14 @@ class StrategyPositionProjectionAuditTest {
         var alignedInventory = audit.reconcile(1L, "BTCUSDT", 20);
         assertEquals("INVENTORY_CONSISTENT", alignedInventory.projectionRecords().getFirst().get("inventory_reconciliation_status"));
         assertEquals("RUNTIME_STATE_CONSISTENT", alignedInventory.projectionRecords().getFirst().get("runtime_reconciliation_status"));
+        assertEquals(1L, alignedInventory.inventoryStatusCounts().get("INVENTORY_CONSISTENT"));
 
         jdbc.update("UPDATE quant_strategy_position_inventory SET open_quantity=2 WHERE credential_id=1 AND symbol='BTCUSDT'");
         var inventoryDrift = audit.reconcile(1L, "BTCUSDT", 20);
         assertEquals("INVENTORY_QUANTITY_MISMATCH", inventoryDrift.projectionRecords().getFirst().get("inventory_reconciliation_status"));
         assertEquals("RUNTIME_POSITION_QUANTITY_MISMATCH", inventoryDrift.projectionRecords().getFirst().get("runtime_reconciliation_status"));
+        assertEquals(1L, inventoryDrift.inventoryStatusCounts().get("INVENTORY_QUANTITY_MISMATCH"));
+        assertEquals(1L, inventoryDrift.runtimeStatusCounts().get("RUNTIME_POSITION_QUANTITY_MISMATCH"));
 
         jdbc.update("UPDATE quant_strategy_position_inventory SET open_quantity=1 WHERE credential_id=1 AND symbol='BTCUSDT'");
         jdbc.update("DELETE FROM quant_strategy_position_fill_event WHERE exchange_trade_id=101");
