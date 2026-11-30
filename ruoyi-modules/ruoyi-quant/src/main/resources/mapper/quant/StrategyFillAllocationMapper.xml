@@ -681,6 +681,38 @@ SELECT
         SELECT 1 FROM quant_strategy_position_state s
         WHERE s.instance_id=i.strategy_instance_id AND s.position_cycle_key=c.position_cycle_key
       )) AS inventory_runtime_state_missing_count,
+  (SELECT COUNT(*) FROM (
+    SELECT credential_id,symbol,strategy_instance_id,position_side,cycle_number
+    FROM quant_strategy_position_cycle
+    WHERE credential_id=#{credentialId} AND (#{symbol} IS NULL OR symbol=#{symbol})
+    GROUP BY credential_id,symbol,strategy_instance_id,position_side,cycle_number
+    HAVING COUNT(*)>1
+  ) duplicate_cycles) AS duplicate_cycle_number_group_count,
+  (SELECT COUNT(*) FROM quant_strategy_position_cycle c
+    WHERE c.credential_id=#{credentialId} AND (#{symbol} IS NULL OR c.symbol=#{symbol})
+      AND NOT EXISTS (SELECT 1 FROM quant_strategy_position_fill_event e WHERE e.cycle_id=c.id)
+  ) AS all_cycles_without_fill_events_count,
+  (SELECT COUNT(*) FROM quant_strategy_position_fill_event e
+    LEFT JOIN quant_strategy_position_cycle c ON c.id=e.cycle_id
+      AND c.credential_id=e.credential_id AND c.symbol=e.symbol
+      AND c.strategy_instance_id=e.strategy_instance_id AND c.position_side=e.position_side
+    WHERE e.credential_id=#{credentialId} AND (#{symbol} IS NULL OR e.symbol=#{symbol})
+      AND c.id IS NULL
+  ) AS fill_event_missing_or_mismatched_cycle_count,
+  (SELECT COUNT(*) FROM quant_strategy_position_fill_event e
+    INNER JOIN quant_strategy_position_cycle c ON c.id=e.cycle_id
+    WHERE e.credential_id=#{credentialId} AND (#{symbol} IS NULL OR e.symbol=#{symbol})
+      AND (e.trade_time<c.opened_at OR (c.closed_at IS NOT NULL AND e.trade_time>c.closed_at))
+  ) AS fill_event_outside_cycle_time_count,
+  (SELECT COUNT(*) FROM (
+    SELECT s.instance_id,s.position_cycle_key
+    FROM quant_strategy_position_state s
+    WHERE s.position_cycle_key IS NOT NULL
+      AND s.instance_id IN (SELECT strategy_instance_id FROM quant_strategy_position_inventory
+        WHERE credential_id=#{credentialId} AND (#{symbol} IS NULL OR symbol=#{symbol}))
+    GROUP BY s.instance_id,s.position_cycle_key
+    HAVING COUNT(*)>1
+  ) duplicate_runtime_states) AS duplicate_runtime_state_group_count,
   'CURRENT_INVENTORY_NOT_TRADE_SNAPSHOT' AS inventory_coverage_scope
 ]]></select>
 
