@@ -106,7 +106,7 @@ public class StrategyFillAuditService {
             "CURSOR_ORDER_STABLE_PER_REQUEST_REPEATABLE_READ_NOT_CROSS_PAGE_SNAPSHOT",
             normalizedCursorSymbol == null ? "FIRST_PAGE_ONLY_FULL_LEDGER" : "NOT_REPEATED_AFTER_FIRST_PAGE",
             coverage, hasMore, nextCursorSymbol, nextCursorTradeId,
-            "quant_trade 基础表未定义 commission_asset，commission 和 realized_pnl 默认 0，无法区分真实零值与未采集值；原始成交时间与采集水位按 UTC 毫秒比较，账户成交时间仅秒精度，同秒且水位含毫秒时标记精度未知");
+            "quant_trade 基础表未定义 commission_asset，commission 和 realized_pnl 默认 0，无法区分真实零值与未采集值；原始成交时间与采集水位按 UTC 毫秒比较，账户成交时间仅秒精度，同秒边界无法确定先后时标记精度未知");
     }
 
     public record LedgerReconciliation(String credentialId, String symbol, int sampleLimit, int sampledCount,
