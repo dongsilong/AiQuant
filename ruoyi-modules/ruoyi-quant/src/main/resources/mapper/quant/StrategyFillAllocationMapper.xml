@@ -307,6 +307,9 @@ FROM information_schema.columns
 WHERE table_schema=SCHEMA()
   AND table_name IN ('quant_strategy_position_cycle','quant_strategy_position_fill_event','quant_strategy_position_inventory')
 ]]></select>
+    <select id="selectFillProjectionStatus" resultType="string" timeout="3"><![CDATA[
+SELECT fill_projection_status FROM quant_strategy_instance WHERE id=#{instanceId}
+]]></select>
     <select id="countUnprojectedStrategyFills" resultType="int" timeout="8"><![CDATA[
 WITH raw_fills AS (
     SELECT credential_id,symbol,exchange_trade_id
