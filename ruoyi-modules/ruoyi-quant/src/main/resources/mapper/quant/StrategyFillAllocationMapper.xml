@@ -330,6 +330,14 @@ FROM (
            AND f.exchange_trade_id>COALESCE(si.fill_projection_trade_id,0))
 ) pending_fills
 ]]></select>
+    <select id="countInstanceProjectionColumns" resultType="int" timeout="3"><![CDATA[
+SELECT COUNT(*) FROM information_schema.columns
+WHERE table_schema=SCHEMA() AND table_name='quant_strategy_instance'
+  AND column_name IN ('fill_projection_status','fill_projection_trade_time','fill_projection_trade_id')
+]]></select>
+    <update id="invalidateInstanceProjection" timeout="3"><![CDATA[UPDATE quant_strategy_instance
+SET fill_projection_status=CASE WHEN fill_projection_status='REBUILDING' THEN 'BLOCKED' ELSE 'PENDING' END
+WHERE id=#{instanceId} AND fill_projection_status IN ('READY','REBUILDING')]]></update>
     <select id="selectProjectionAuditUpperBound" resultType="map" timeout="3"><![CDATA[
 SELECT symbol, exchange_trade_id
 FROM (
