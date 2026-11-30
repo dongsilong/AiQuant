@@ -123,6 +123,28 @@ class StrategyFillJournalServiceTest {
     }
 
     @Test
+    void allocationPersistenceFailurePropagatesInsteadOfBecomingPendingFacts() {
+        when(journal.selectByKey(1L, "BTCUSDT", 101L)).thenReturn(null);
+        when(journal.insertRaw(any())).thenReturn(1);
+        var order = new QuantOrder();
+        order.setCredentialId(1L);
+        order.setSymbol("BTCUSDT");
+        order.setExchangeOrderId(202L);
+        order.setStrategyId(3L);
+        order.setStrategyInstanceId(4L);
+        doThrow(new StrategyFillAllocationService.PersistenceException("策略成交分账未能持久化"))
+            .when(allocations).allocate(any(), eq(order), eq(1L));
+
+        var failure = assertThrows(StrategyFillAllocationService.PersistenceException.class,
+            () -> service.attribute(fill(), order, 1L));
+
+        assertEquals("策略成交分账未能持久化", failure.getMessage());
+        verify(journal).insertRaw(any());
+        verify(journal, never()).updateStatus(anyLong(), eq("PENDING_FACTS"), any());
+        verify(journal, never()).updateStatus(anyLong(), eq("ATTRIBUTED"), any());
+    }
+
+    @Test
     void laterCompleteReplayEnrichesPreviouslyUnknownMoneyFactsWithoutConflict() {
         var incoming = new ExchangeGateway.TradeSnapshot("BTCUSDT", 101L, 202L, "BUY", BigDecimal.ONE, BigDecimal.TEN,
             new BigDecimal("0.01"), BigDecimal.ZERO, Instant.parse("2026-10-17T00:00:00.123Z"), "USDT", "SHORT");
