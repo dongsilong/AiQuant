@@ -60,6 +60,8 @@ public class StrategyFillJournalService {
                 message = "成交与不可变策略订单事实冲突";
             }
             return updateStatus(record, CONFLICT, message);
+        } catch (StrategyFillAllocationService.PersistenceException persistenceFailure) {
+            throw persistenceFailure;
         } catch (IllegalStateException incomplete) {
             String message = safeReason(incomplete.getMessage());
             if (message == null) {
