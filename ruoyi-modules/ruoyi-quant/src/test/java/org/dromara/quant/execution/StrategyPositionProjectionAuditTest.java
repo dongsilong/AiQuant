@@ -143,6 +143,8 @@ class StrategyPositionProjectionAuditTest {
         assertEquals("0", result.projectionCoverage().get("inventory_cycle_without_fill_events_count"));
         assertEquals("0", result.projectionCoverage().get("inventory_cycle_link_mismatch_count"));
         assertEquals("0", result.projectionCoverage().get("inventory_runtime_state_missing_count"));
+        assertEquals("0", result.projectionCoverage().get("duplicate_fill_event_identity_group_count"));
+        assertEquals("0", result.projectionCoverage().get("event_order_ambiguous_cycle_count"));
         assertEquals("CURRENT_INVENTORY_NOT_TRADE_SNAPSHOT", result.projectionCoverage().get("inventory_coverage_scope"));
         assertEquals(1L, result.sampledStatusCounts().get("CONSISTENT"));
         assertEquals(1L, jdbc.queryForObject("SELECT COUNT(*) FROM quant_strategy_position_fill_event", Long.class));
@@ -295,6 +297,7 @@ class StrategyPositionProjectionAuditTest {
             sameTimestamp.projectionRecords().stream()
                 .filter(row -> "90".equals(String.valueOf(row.get("exchange_trade_id")))).findFirst().orElseThrow()
                 .get("inventory_reconciliation_status"));
+        assertEquals("1", sameTimestamp.projectionCoverage().get("event_order_ambiguous_cycle_count"));
 
         jdbc.update("""
             INSERT INTO quant_strategy_position_cycle VALUES
