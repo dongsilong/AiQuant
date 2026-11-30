@@ -287,8 +287,9 @@ class TradingReconciliationTransactionTest {
         stubCommonFacts();
         var historyOrder = new ExchangeGateway.OrderSnapshot("BTCUSDT", 202L, "client-202", "BUY", "MARKET", "FILLED",
             BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE, Instant.now(), BigDecimal.TEN);
+        Instant fillTime = Instant.now().minusSeconds(5);
         var fill = new ExchangeGateway.TradeSnapshot("BTCUSDT", 101L, 202L, "BUY", BigDecimal.ONE, BigDecimal.TEN,
-            new BigDecimal("0.01"), BigDecimal.ZERO, Instant.now(), "USDT", "LONG");
+            new BigDecimal("0.01"), BigDecimal.ZERO, fillTime, "USDT", "LONG");
         when(gateway.queryOrderHistory(any(), isNull(), any(), anyLong())).thenReturn(List.of(historyOrder));
         when(gateway.queryTrades(any(), eq("BTCUSDT"), any())).thenReturn(List.of(fill));
         when(fillJournal.attribute(fill, null, 1L)).thenReturn("CONFLICT");
