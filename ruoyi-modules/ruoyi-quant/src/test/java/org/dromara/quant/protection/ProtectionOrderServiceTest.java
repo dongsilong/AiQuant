@@ -317,6 +317,32 @@ class ProtectionOrderServiceTest {
     }
 
     @Test
+    void unresolvedLiveCancelRetriesSameAlgoWhenExchangeStillReportsWorking() {
+        QuantProtectionOrder local = order();
+        local.setCredentialId(1L);
+        local.setPositionSide("LONG");
+        local.setProtectionType("FIRST_TP");
+        var active = new LiveOrderDispatcher.ActiveDispatch(1L, "BTCUSDT", "pending-protection-cancel",
+            "PROTECT_CANCEL", local.getClientOrderId(), "UNKNOWN", 55L);
+        when(mapper.selectOne(any())).thenReturn(local);
+        when(dispatcher.activeProtectionTicket(1L, "BTCUSDT", local.getClientOrderId(), "PROTECT_CANCEL"))
+            .thenReturn("pending-protection-cancel");
+        when(dispatcher.activeProtectionCancels(1L, "BTCUSDT")).thenReturn(List.of(active));
+        when(gateway.queryProtectionOrder(any(), any(), eq(local.getClientOrderId()), eq("BTCUSDT"), any()))
+            .thenReturn(snapshot(55L, local.getClientOrderId(), BigDecimal.ONE, "NEW", BigDecimal.ZERO),
+                snapshot(55L, local.getClientOrderId(), BigDecimal.ONE, "CANCELED", BigDecimal.ZERO));
+        when(dispatcher.recoveredFromExchange(1L, "BTCUSDT", "pending-protection-cancel", local.getClientOrderId(), 55L))
+            .thenReturn(true);
+
+        assertTrue(service.cancelStrategyProtection(1L, position, "FIRST_TP"));
+
+        verify(gateway).cancelProtectionOrder(argThat(request -> local.getClientOrderId().equals(request.clientOrderId())
+            && Long.valueOf(55L).equals(request.algoId())));
+        verify(dispatcher).recoveredFromExchange(1L, "BTCUSDT", "pending-protection-cancel", local.getClientOrderId(), 55L);
+        assertEquals("CANCELED", local.getStatus());
+    }
+
+    @Test
     void exactRecoveredLiveAlgoPlacementUnblocksOnlyMatchingProtectionTicket() {
         QuantProtectionOrder local = order();
         local.setStatus("UNKNOWN");
