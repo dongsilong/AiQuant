@@ -44,6 +44,33 @@ class StrategyPositionProjectionTransactionTest {
     }
 
     @Test
+    void instanceBecomesReadyOnlyAtTheExactCommittedReplayBoundary() throws Exception {
+        var fixture = fixture();
+        var stateMapper = mock(QuantStrategyPositionStateMapper.class);
+        when(stateMapper.updateFillProjection(anyLong(), anyString(), anyString(), any(), any(), any())).thenReturn(1);
+        var service = new StrategyPositionProjectionService(fixture.mapper(), stateMapper,
+            new DataSourceTransactionManager(fixture.dataSource()));
+
+        service.beginReplay(4L);
+        assertEquals("REBUILDING", fixture.jdbc().queryForObject(
+            "SELECT fill_projection_status FROM quant_strategy_instance WHERE id=4", String.class));
+        assertThrows(IllegalStateException.class, () -> service.completeReplay(4L,
+            java.time.LocalDateTime.parse("2026-10-17T00:00:00.123"), 101L));
+        assertEquals("REBUILDING", fixture.jdbc().queryForObject(
+            "SELECT fill_projection_status FROM quant_strategy_instance WHERE id=4", String.class));
+
+        service.project(1L, order(), fill(), StrategyPositionAccounting.PositionSide.LONG, StrategyPositionAccounting.Role.OPEN);
+        service.completeReplay(4L, java.time.LocalDateTime.parse("2026-10-17T00:00:00.123"), 101L);
+        assertEquals("READY", fixture.jdbc().queryForObject(
+            "SELECT fill_projection_status FROM quant_strategy_instance WHERE id=4", String.class));
+
+        service.beginReplay(4L);
+        service.blockReplay(4L);
+        assertEquals("BLOCKED", fixture.jdbc().queryForObject(
+            "SELECT fill_projection_status FROM quant_strategy_instance WHERE id=4", String.class));
+    }
+
+    @Test
     void replayOfCommittedFillDoesNotApplyInventoryOrRuntimeProjectionTwice() throws Exception {
         var fixture = fixture();
         var stateMapper = mock(QuantStrategyPositionStateMapper.class);
