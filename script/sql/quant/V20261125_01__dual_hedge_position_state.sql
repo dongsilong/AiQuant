@@ -21,7 +21,7 @@ BEGIN
     END IF;
     IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='quant_strategy_position_state' AND column_name='position_cycle_key') THEN
         ALTER TABLE quant_strategy_position_state
-            ADD COLUMN position_cycle_key varchar(64) NULL DEFAULT NULL COMMENT '不可变持仓周期标识' AFTER strategy_cycle_key;
+            ADD COLUMN position_cycle_key varchar(36) NULL DEFAULT NULL COMMENT '不可变持仓周期标识' AFTER strategy_cycle_key;
     END IF;
     IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='quant_strategy_position_state' AND column_name='entry_equity_snapshot') THEN
         ALTER TABLE quant_strategy_position_state
