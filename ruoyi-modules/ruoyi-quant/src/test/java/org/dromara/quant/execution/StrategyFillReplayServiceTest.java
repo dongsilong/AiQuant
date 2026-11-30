@@ -127,6 +127,7 @@ class StrategyFillReplayServiceTest {
         assertEquals(1, outcome.quarantined());
         assertEquals(List.of(3L), outcome.quarantineTradeIds());
         verify(projector, never()).project(anyLong(), any(), any(), any(), any());
+        verify(projector).blockReplay(30L);
     }
 
     @Test
