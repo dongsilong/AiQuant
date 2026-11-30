@@ -153,8 +153,12 @@ public class StrategyFillAuditService {
                 Object side = row.get("projection_position_side");
                 if (instance != null && side != null) {
                     String inventoryKey = row.get("symbol") + "|" + instance + "|" + side;
-                    inventoryStatuses.put(inventoryKey, String.valueOf(row.get("inventory_reconciliation_status")));
-                    runtimeStatuses.put(inventoryKey, String.valueOf(row.get("runtime_reconciliation_status")));
+                    String inventoryStatus = String.valueOf(row.get("inventory_reconciliation_status"));
+                    String runtimeStatus = String.valueOf(row.get("runtime_reconciliation_status"));
+                    if (!"NOT_CURRENT_INVENTORY_CYCLE".equals(inventoryStatus)) {
+                        inventoryStatuses.put(inventoryKey, inventoryStatus);
+                        runtimeStatuses.put(inventoryKey, runtimeStatus);
+                    }
                 }
             }
             inventoryStatusCounts = inventoryStatuses.values().stream().collect(java.util.stream.Collectors.groupingBy(
