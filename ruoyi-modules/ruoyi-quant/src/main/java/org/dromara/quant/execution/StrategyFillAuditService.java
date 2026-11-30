@@ -28,6 +28,66 @@ public class StrategyFillAuditService {
         return d.toPlainString();
     }
 
+    private static BigDecimal nullableDecimal(Map<String, Object> values, String field) {
+        Object value = values.get(field);
+        return value instanceof BigDecimal decimal ? decimal : null;
+    }
+
+    private void replayCurrentCycleCostBasis(Long credentialId, Map<String, Object> row) {
+        if (!"INVENTORY_COST_BASIS_UNVERIFIABLE".equals(row.get("inventory_reconciliation_status"))) {
+            return;
+        }
+        Object symbolValue = row.get("symbol");
+        Object instanceValue = row.get("projection_instance_id");
+        Object sideValue = row.get("projection_position_side");
+        Object cycleValue = row.get("latest_cycle_id");
+        BigDecimal expectedQuantity = nullableDecimal(row, "inventory_open_quantity");
+        BigDecimal expectedCost = nullableDecimal(row, "inventory_cost_basis");
+        if (!(symbolValue instanceof String symbol) || !(instanceValue instanceof Number instance)
+            || !(sideValue instanceof String side) || !(cycleValue instanceof Number cycle)
+            || expectedQuantity == null || expectedCost == null) {
+            row.put("inventory_reconciliation_status", "INVENTORY_EVENT_REPLAY_UNVERIFIABLE");
+            return;
+        }
+        List<Map<String, Object>> events = mapper.selectInventoryCycleFillEvents(
+            credentialId, symbol, instance.longValue(), side, cycle.longValue());
+        if (events.isEmpty()) {
+            row.put("inventory_reconciliation_status", "INVENTORY_EVENT_REPLAY_UNVERIFIABLE");
+            return;
+        }
+        StrategyPositionAccounting.State replayed = StrategyPositionAccounting.State.empty();
+        try {
+            for (Map<String, Object> event : events) {
+                Object roleValue = event.get("fill_role");
+                Object positionSideValue = event.get("position_side");
+                Object exchangeSideValue = event.get("exchange_side");
+                BigDecimal quantity = nullableDecimal(event, "quantity");
+                BigDecimal price = nullableDecimal(event, "fill_price");
+                BigDecimal commission = nullableDecimal(event, "commission");
+                BigDecimal realizedPnl = nullableDecimal(event, "realized_pnl");
+                if (!(roleValue instanceof String role) || !(positionSideValue instanceof String positionSide)
+                    || !(exchangeSideValue instanceof String exchangeSide) || quantity == null || price == null
+                    || commission == null || realizedPnl == null) {
+                    row.put("inventory_reconciliation_status", "INVENTORY_EVENT_REPLAY_UNVERIFIABLE");
+                    return;
+                }
+                replayed = StrategyPositionAccounting.apply(replayed, new StrategyPositionAccounting.Fill(
+                    StrategyPositionAccounting.PositionSide.valueOf(positionSide),
+                    StrategyPositionAccounting.Role.valueOf(role), exchangeSide, quantity, price, commission, realizedPnl));
+            }
+        } catch (IllegalArgumentException | IllegalStateException exception) {
+            row.put("inventory_reconciliation_status", "INVENTORY_EVENT_REPLAY_INVALID");
+            return;
+        }
+        row.put("inventory_replayed_quantity", replayed.openQuantity().toPlainString());
+        row.put("inventory_replayed_cost_basis", replayed.costBasis().toPlainString());
+        row.put("inventory_cost_basis_replay_status",
+            replayed.openQuantity().compareTo(expectedQuantity) != 0 ? "INVENTORY_QUANTITY_MISMATCH"
+                : replayed.costBasis().compareTo(expectedCost) != 0 ? "INVENTORY_COST_BASIS_MISMATCH"
+                : "INVENTORY_COST_BASIS_REPLAY_CONSISTENT");
+        row.put("inventory_reconciliation_status", row.get("inventory_cost_basis_replay_status"));
+    }
+
     private static String number(Map<String, Object> values, String field) {
         Object n = values.get(field);
         if (!(n instanceof Number)) {
@@ -177,6 +237,7 @@ public class StrategyFillAuditService {
             Map<String, String> inventoryStatuses = new java.util.LinkedHashMap<>();
             Map<String, String> runtimeStatuses = new java.util.LinkedHashMap<>();
             for (Map<String, Object> row : projectionFetched) {
+                replayCurrentCycleCostBasis(credentialId, row);
                 Object instance = row.get("projection_instance_id");
                 Object side = row.get("projection_position_side");
                 if (instance != null && side != null) {
