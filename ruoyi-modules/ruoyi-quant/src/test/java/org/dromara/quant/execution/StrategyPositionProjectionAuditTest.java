@@ -245,6 +245,7 @@ class StrategyPositionProjectionAuditTest {
         var nextCycle = audit.reconcile(1L, "BTCUSDT", 20);
         assertEquals(3, nextCycle.projectionSampledCount());
         assertEquals("NOT_CURRENT_INVENTORY_CYCLE", nextCycle.projectionRecords().getFirst().get("inventory_reconciliation_status"));
+        assertEquals("NOT_CURRENT_INVENTORY_CYCLE", nextCycle.projectionRecords().getFirst().get("runtime_reconciliation_status"));
         assertEquals("INVENTORY_CONSISTENT", nextCycle.projectionRecords().getLast().get("inventory_reconciliation_status"));
         assertEquals("RUNTIME_STATE_CONSISTENT", nextCycle.projectionRecords().getLast().get("runtime_reconciliation_status"));
         assertEquals(1L, nextCycle.inventoryStatusCounts().get("INVENTORY_CONSISTENT"));
