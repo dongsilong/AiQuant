@@ -749,6 +749,38 @@ SELECT
       AND (e.trade_time<c.opened_at OR (c.closed_at IS NOT NULL AND e.trade_time>c.closed_at))
   ) AS fill_event_outside_cycle_time_count,
   (SELECT COUNT(*) FROM (
+    SELECT c.id,c.closed_at,
+           SUM(CASE WHEN e.fill_role='OPEN' THEN e.quantity ELSE -e.quantity END) AS net_quantity
+    FROM quant_strategy_position_cycle c
+    INNER JOIN quant_strategy_position_fill_event e ON e.cycle_id=c.id
+    WHERE c.credential_id=#{credentialId} AND (#{symbol} IS NULL OR c.symbol=#{symbol})
+    GROUP BY c.id,c.closed_at
+    HAVING (c.closed_at IS NOT NULL AND net_quantity<>0)
+        OR (c.closed_at IS NULL AND net_quantity<=0)
+  ) invalid_cycle_quantity) AS cycle_event_terminal_quantity_mismatch_count,
+  (SELECT COUNT(*) FROM quant_strategy_position_fill_event e
+    INNER JOIN quant_strategy_position_cycle c ON c.id=e.cycle_id
+    WHERE e.credential_id=#{credentialId} AND (#{symbol} IS NULL OR e.symbol=#{symbol})
+      AND NOT (e.position_cycle_key <=> c.position_cycle_key)
+  ) AS cycle_event_identity_key_mismatch_count,
+  (SELECT COUNT(*) FROM (
+    SELECT c.id,c.opened_at,MIN(e.trade_time) AS first_event_time
+    FROM quant_strategy_position_cycle c
+    INNER JOIN quant_strategy_position_fill_event e ON e.cycle_id=c.id
+    WHERE c.credential_id=#{credentialId} AND (#{symbol} IS NULL OR c.symbol=#{symbol})
+    GROUP BY c.id,c.opened_at
+    HAVING NOT (c.opened_at <=> first_event_time)
+  ) invalid_cycle_open_time) AS cycle_event_open_time_mismatch_count,
+  (SELECT COUNT(*) FROM (
+    SELECT c.id,c.closed_at,MAX(e.trade_time) AS last_event_time
+    FROM quant_strategy_position_cycle c
+    INNER JOIN quant_strategy_position_fill_event e ON e.cycle_id=c.id
+    WHERE c.credential_id=#{credentialId} AND (#{symbol} IS NULL OR c.symbol=#{symbol})
+      AND c.closed_at IS NOT NULL
+    GROUP BY c.id,c.closed_at
+    HAVING NOT (c.closed_at <=> last_event_time)
+  ) invalid_cycle_close_time) AS cycle_event_close_time_mismatch_count,
+  (SELECT COUNT(*) FROM (
     SELECT s.instance_id,s.position_cycle_key
     FROM quant_strategy_position_state s
     WHERE s.position_cycle_key IS NOT NULL
