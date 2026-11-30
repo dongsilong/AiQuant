@@ -47,7 +47,17 @@ public class StrategyFillAuditService {
         if (schemaCount < 0 || schemaCount > 3) {
             throw new IllegalStateException("持仓投影表结构检测返回无效结果");
         }
-        return schemaCount == 0 || schemaCount == 3 && "READY".equals(instance.getFillProjectionStatus());
+        if (schemaCount == 0) {
+            return true;
+        }
+        if (schemaCount != 3 || !"READY".equals(instance.getFillProjectionStatus())) {
+            return false;
+        }
+        int unprojectedFills = mapper.countUnprojectedStrategyFills(instance.getId());
+        if (unprojectedFills < 0) {
+            throw new IllegalStateException("策略实例未投影成交数量无效");
+        }
+        return unprojectedFills == 0;
     }
 
     /**
