@@ -112,7 +112,7 @@ SELECT k.credential_id, k.symbol, k.exchange_trade_id,
          WHEN w.last_complete_to IS NULL OR COALESCE(j.trade_time,a.trade_time,t.trade_time) IS NULL THEN 'COLLECTION_WATERMARK_UNKNOWN'
          WHEN j.trade_time IS NULL AND a.trade_time IS NULL AND t.trade_time IS NOT NULL
               AND DATE_FORMAT(t.trade_time,'%Y-%m-%d %H:%i:%s')=DATE_FORMAT(w.last_complete_to,'%Y-%m-%d %H:%i:%s')
-              AND MICROSECOND(w.last_complete_to)>0 THEN 'COLLECTION_WATERMARK_TIME_PRECISION_UNKNOWN'
+              THEN 'COLLECTION_WATERMARK_TIME_PRECISION_UNKNOWN'
          WHEN COALESCE(j.trade_time,a.trade_time,t.trade_time)<=w.last_complete_to THEN 'WITHIN_COMPLETE_COLLECTION_WATERMARK'
          ELSE 'AFTER_COLLECTION_WATERMARK'
        END AS collection_coverage_status,
