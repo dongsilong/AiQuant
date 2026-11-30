@@ -29,7 +29,11 @@ class LiveSchemaStartupGuardTest {
         assertTrue(error.getMessage().contains("V20261125_01__dual_hedge_position_state.sql"));
         assertTrue(error.getMessage().contains("quant_execution_record|credential_id,idempotency_key"));
         assertTrue(error.getMessage().contains("quant_strategy_fill_journal"));
-        assertTrue(error.getMessage().contains("quant_strategy_fill_sync_cursor"));
+        assertTrue(error.getMessage().contains("quant_trade_history_collection_lease"));
+        assertTrue(error.getMessage().contains("V20261118_01__quant_trade_history_collection_lease.sql"));
+        assertTrue(error.getMessage().contains("missingFillCollectionWatermarkColumns"));
+        assertTrue(error.getMessage().contains("V20261130_02__trade_history_collection_watermark.sql"));
+        assertTrue(!error.getMessage().contains("quant_strategy_fill_sync_cursor"));
         assertTrue(error.getMessage().contains("quant_financial_event|credential_id,event_identity_key"));
         assertTrue(error.getMessage().contains("V20261026_01__financial_event_identity_key.sql"));
         assertTrue(error.getMessage().contains("quant_financial_event_sync_cursor"));
@@ -51,6 +55,26 @@ class LiveSchemaStartupGuardTest {
         assertTrue(error.getMessage().contains("position_cycle_key"));
         assertTrue(error.getMessage().contains("V20261103_01__trade_history_position_cycle_key.sql"));
         assertTrue(!error.getMessage().contains("V20261016_01__close_candle_entry_guard.sql"));
+    }
+
+    @Test
+    void legacyFillSyncCursorTableIsNotARequiredLiveDependency() {
+        var mapper = mock(LiveSchemaContractMapper.class);
+        when(mapper.innodbTables()).thenReturn(List.of("quant_strategy_fill_sync_cursor"));
+        when(mapper.uniqueContracts()).thenReturn(List.of());
+        when(mapper.leaseEpochColumns()).thenReturn(List.of());
+        when(mapper.entryGuardColumns()).thenReturn(List.of());
+        when(mapper.protectionOwnerColumns()).thenReturn(List.of());
+        when(mapper.positionReturnRateColumns()).thenReturn(List.of());
+        when(mapper.orderBalanceSnapshotColumns()).thenReturn(List.of());
+        when(mapper.positionCycleKeyColumns()).thenReturn(List.of());
+        when(mapper.fillCollectionWatermarkColumns()).thenReturn(List.of());
+
+        var error = assertThrows(IllegalStateException.class, new LiveSchemaStartupGuard(mapper)::verify);
+
+        assertTrue(!error.getMessage().contains("quant_strategy_fill_sync_cursor"));
+        assertTrue(error.getMessage().contains("quant_trade_history_collection_lease"));
+        assertTrue(error.getMessage().contains("V20261130_02__trade_history_collection_watermark.sql"));
     }
 
     @Test
