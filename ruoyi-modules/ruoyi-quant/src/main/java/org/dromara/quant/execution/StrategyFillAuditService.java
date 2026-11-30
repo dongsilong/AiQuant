@@ -97,7 +97,21 @@ public class StrategyFillAuditService {
     }
 
     /**
-     * 投影账本为可选能力：完全未安装时保持旧策略行为；部分安装或实例未 READY 时禁止新开仓。
+     * 轻量状态检查用于运行时刷新：完整未安装时保持旧行为，部分安装或实例未 READY 时禁止新开仓。
+     */
+    public boolean isPositionProjectionStatusReady(org.dromara.quant.strategy.domain.QuantStrategyInstance instance) {
+        if (instance == null || instance.getId() == null || instance.getId() <= 0) {
+            return false;
+        }
+        int schemaCount = mapper.countPositionProjectionTables();
+        if (schemaCount < 0 || schemaCount > 3) {
+            throw new IllegalStateException("持仓投影表结构检测返回无效结果");
+        }
+        return schemaCount == 0 || schemaCount == 3 && "READY".equals(mapper.selectFillProjectionStatus(instance.getId()));
+    }
+
+    /**
+     * 开仓派单前执行完整成交身份覆盖核对；仅在实际产生开仓信号时运行较重的跨账本查询。
      */
     public boolean isPositionProjectionReady(org.dromara.quant.strategy.domain.QuantStrategyInstance instance) {
         if (instance == null || instance.getId() == null || instance.getId() <= 0) {
