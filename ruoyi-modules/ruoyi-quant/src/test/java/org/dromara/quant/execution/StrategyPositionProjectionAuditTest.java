@@ -59,7 +59,15 @@ class StrategyPositionProjectionAuditTest {
             """);
         jdbc.execute("""
             CREATE TABLE quant_strategy_position_inventory (
-              credential_id BIGINT, symbol VARCHAR(32), strategy_instance_id BIGINT, position_side VARCHAR(10), cycle_id BIGINT)
+              credential_id BIGINT, symbol VARCHAR(32), strategy_instance_id BIGINT, position_side VARCHAR(10),
+              strategy_id BIGINT, open_quantity DECIMAL(32,16), cost_basis DECIMAL(32,16),
+              realized_pnl DECIMAL(32,16), commissions DECIMAL(32,16), commission_asset VARCHAR(20),
+              cycle_number BIGINT, cycle_id BIGINT, last_trade_time TIMESTAMP, last_trade_id BIGINT)
+            """);
+        jdbc.execute("""
+            CREATE TABLE quant_strategy_position_state (
+              instance_id BIGINT, position_cycle_key VARCHAR(64), position_qty DECIMAL(32,16),
+              entry_price DECIMAL(32,16), realized_pnl DECIMAL(32,16))
             """);
         jdbc.execute("""
             CREATE TABLE quant_strategy_position_cycle (
@@ -100,6 +108,14 @@ class StrategyPositionProjectionAuditTest {
             INSERT INTO quant_strategy_position_fill_event VALUES
               (401,1,'BTCUSDT',7,8,301,101,201,'LONG','OPEN','cycle-101','BUY',1,10,0.1,'USDT',0,TIMESTAMP '2026-11-30 00:00:01')
             """);
+        jdbc.update("""
+            INSERT INTO quant_strategy_position_inventory VALUES
+              (1,'BTCUSDT',8,'LONG',7,1,10,0,0.1,'USDT',1,301,TIMESTAMP '2026-11-30 00:00:01',101)
+            """);
+        jdbc.update("""
+            INSERT INTO quant_strategy_position_state VALUES
+              (8,'wrong-cycle-key',1,10,0)
+            """);
 
         var factory = new SqlSessionFactoryBean();
         factory.setDataSource(source);
@@ -115,6 +131,8 @@ class StrategyPositionProjectionAuditTest {
         assertEquals(1, result.projectionSampledCount());
         assertEquals(1L, result.projectionStatusCounts().get("PROJECTION_CYCLE_LINK_MISMATCH"));
         assertEquals("PROJECTION_CYCLE_LINK_MISMATCH", result.projectionRecords().getFirst().get("projection_reconciliation_status"));
+        assertEquals("INVENTORY_CONSISTENT", result.projectionRecords().getFirst().get("inventory_reconciliation_status"));
+        assertEquals("RUNTIME_STATE_CONSISTENT", result.projectionRecords().getFirst().get("runtime_reconciliation_status"));
         assertEquals("1", result.projectionCoverage().get("projection_event_count"));
         assertEquals("0", result.projectionCoverage().get("not_projected_source_identity_count"));
         assertEquals(1L, result.sampledStatusCounts().get("CONSISTENT"));
@@ -122,6 +140,12 @@ class StrategyPositionProjectionAuditTest {
         assertEquals("wrong-cycle-key", jdbc.queryForObject(
             "SELECT position_cycle_key FROM quant_strategy_position_cycle WHERE id=301", String.class));
 
+        jdbc.update("UPDATE quant_strategy_position_inventory SET open_quantity=2 WHERE credential_id=1 AND symbol='BTCUSDT'");
+        var inventoryDrift = audit.reconcile(1L, "BTCUSDT", 20);
+        assertEquals("INVENTORY_QUANTITY_MISMATCH", inventoryDrift.projectionRecords().getFirst().get("inventory_reconciliation_status"));
+        assertEquals("RUNTIME_POSITION_QUANTITY_MISMATCH", inventoryDrift.projectionRecords().getFirst().get("runtime_reconciliation_status"));
+
+        jdbc.update("UPDATE quant_strategy_position_inventory SET open_quantity=1 WHERE credential_id=1 AND symbol='BTCUSDT'");
         jdbc.update("DELETE FROM quant_strategy_position_fill_event WHERE exchange_trade_id=101");
         var missingProjection = audit.reconcile(1L, "BTCUSDT", 20);
         assertEquals("NOT_PROJECTED", missingProjection.projectionRecords().getFirst().get("projection_reconciliation_status"));
