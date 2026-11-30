@@ -1750,6 +1750,45 @@ class ProtectionOrderServiceTest {
     }
 
     @Test
+    void hardStopReplacementDoesNotRecordTriggeredOldAlgoAsCanceled() {
+        var old = scopedStop("HARD_STOP", "99");
+        old.setClientOrderId("QHARD_old");
+        old.setQuantity(BigDecimal.ONE);
+        old.setExchangeOrderId(55L);
+        when(mapper.selectOne(any())).thenReturn(old);
+        when(mapper.selectList(any())).thenAnswer(call -> {
+            var query = call.<com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<QuantProtectionOrder>>getArgument(0);
+            if (query.getParamNameValuePairs().values().contains("NOT_SENT")) {
+                return List.of();
+            }
+            return "CANCELED".equals(old.getStatus()) ? List.of() : List.of(old);
+        });
+        when(gateway.queryPositions(any(), eq("BTCUSDT"))).thenReturn(
+            List.of(positionSnapshot(new BigDecimal("0.8"), "LONG")),
+            List.of(positionSnapshot(new BigDecimal("0.8"), "LONG")));
+        when(gateway.queryProtectionOrder(any(), eq(55L), eq(old.getClientOrderId()), eq("BTCUSDT"), any()))
+            .thenReturn(snapshot(55L, old.getClientOrderId(), BigDecimal.ONE, "NEW", BigDecimal.ZERO),
+                new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 55L, old.getClientOrderId(), "FINISHED",
+                    "SELL", "BOTH", "STOP_MARKET", BigDecimal.ONE, new BigDecimal("99"), Instant.now(), BigDecimal.ONE,
+                    true, false, 99L, new BigDecimal("98"), Instant.now(), Instant.now()));
+        when(gateway.queryOrder(any(), eq("BTCUSDT"), eq(99L), isNull()))
+            .thenReturn(new ExchangeGateway.OrderSnapshot("BTCUSDT", 99L, old.getClientOrderId(), "SELL", "MARKET", "FILLED",
+                null, BigDecimal.ONE, BigDecimal.ONE, Instant.now(), new BigDecimal("98"), "BOTH", true, Instant.now(), false));
+        when(gateway.placeProtectionOrder(any())).thenAnswer(call -> new ExchangeGateway.ProtectionOrderResult(66L,
+            call.<ExchangeGateway.ProtectionOrderRequest>getArgument(0).clientOrderId(), "NEW"));
+        when(gateway.queryProtectionOrder(any(), eq(66L), any(), eq("BTCUSDT"), any()))
+            .thenAnswer(call -> snapshot(66L, call.getArgument(2), new BigDecimal("0.8"), "NEW", BigDecimal.ZERO));
+
+        assertThrows(IllegalStateException.class,
+            () -> service.ensureMarginHardStop(1L, position, new BigDecimal("0.1"), true));
+
+        assertEquals("WORKING", old.getStatus());
+        verify(gateway).cancelProtectionOrder(any());
+        verify(dispatcher).unknown(any(LiveOrderDispatcher.Ticket.class));
+        verify(dispatcher, never()).acknowledged(any(LiveOrderDispatcher.Ticket.class), any());
+    }
+
+    @Test
     void cancelRaceWithFinishedAlgoKeepsDispatchUnknownInsteadOfRecordingCancellation() {
         var local = scopedStop("HARD_STOP", "99");
         local.setCredentialId(1L);
