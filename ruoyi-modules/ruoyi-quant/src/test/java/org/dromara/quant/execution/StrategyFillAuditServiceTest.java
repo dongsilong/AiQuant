@@ -25,9 +25,10 @@ class StrategyFillAuditServiceTest {
         var mapper = org.mockito.Mockito.mock(StrategyFillAllocationMapper.class);
         var audit = new StrategyFillAuditService(mapper);
         var instance = new org.dromara.quant.strategy.domain.QuantStrategyInstance();
+        instance.setId(8L);
         instance.setFillProjectionStatus("PENDING");
 
-        org.mockito.Mockito.when(mapper.countPositionProjectionTables()).thenReturn(0, 1, 2, 3, 3, 3);
+        org.mockito.Mockito.when(mapper.countPositionProjectionTables()).thenReturn(0, 1, 2, 3, 3, 3, 3);
         assertTrue(audit.isPositionProjectionReady(instance));
         assertFalse(audit.isPositionProjectionReady(instance));
         assertFalse(audit.isPositionProjectionReady(instance));
@@ -35,7 +36,6 @@ class StrategyFillAuditServiceTest {
         instance.setFillProjectionStatus("READY");
         org.mockito.Mockito.when(mapper.countUnprojectedStrategyFills(8L)).thenReturn(1);
         assertFalse(audit.isPositionProjectionReady(instance));
-        instance.setId(8L);
         org.mockito.Mockito.when(mapper.countUnprojectedStrategyFills(8L)).thenReturn(0);
         assertTrue(audit.isPositionProjectionReady(instance));
         instance.setFillProjectionStatus("BLOCKED");
