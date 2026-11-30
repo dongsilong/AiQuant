@@ -1487,7 +1487,6 @@ public class TradingReconciliationService {
                         credential.getId(), s.symbol(), s.tradeId(), s.orderId());
                     continue;
                 }
-                invalidateStrategyProjectionIfNeeded(sourceOrder);
             }
 
             // First persist/check the raw exchange fact WITHOUT allocating it. Only after the local
@@ -1591,7 +1590,6 @@ public class TradingReconciliationService {
                     log.error("本地事实核验后，LIVE 成交归属出现冲突 credentialId={} symbol={} exchangeTradeId={}",
                         credential.getId(), s.symbol(), s.tradeId());
                 }
-                invalidateStrategyProjectionIfNeeded(sourceOrder);
             }
             acceptedTradeCount++;
             // Only fills observed in the recent window can have a meaningful post-fill
