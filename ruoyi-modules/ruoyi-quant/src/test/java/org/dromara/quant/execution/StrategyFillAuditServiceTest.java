@@ -337,6 +337,11 @@ class StrategyFillAuditServiceTest {
             "AFTER_COLLECTION_WATERMARK".equals(row.get("collection_coverage_status"))));
         jdbc.update("UPDATE quant_trade_history_collection_lease SET last_complete_to=NULL WHERE credential_id=1 AND symbol='BTCUSDT'");
         jdbc.update("INSERT INTO quant_trade VALUES (1,'BTCUSDT',105,905,NULL,NULL,'BUY','BOTH',1,100,0,0,TIMESTAMP '2026-11-30 10:00:00')");
+        var boundedRestart = audit.reconcile(1L, "BTCUSDT", 10, null, null,
+            first.snapshotSymbol(), Long.valueOf(first.snapshotTradeId()));
+        assertEquals(4, boundedRestart.sampledCount());
+        assertEquals("4", boundedRestart.coverage().get("union_identity_count"));
+        assertTrue(boundedRestart.records().stream().noneMatch(row -> "105".equals(row.get("exchange_trade_id").toString())));
         assertEquals("4", first.coverage().get("union_identity_count"));
         assertEquals("4", first.coverage().get("order_intent_identity_count"));
         assertEquals("CURRENT_PAGE_ONLY", first.statusCountScope());
