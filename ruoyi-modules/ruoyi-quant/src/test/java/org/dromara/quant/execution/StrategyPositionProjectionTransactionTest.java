@@ -104,6 +104,34 @@ class StrategyPositionProjectionTransactionTest {
         verify(stateMapper, times(3)).updateFillProjection(anyLong(), anyString(), anyString(), any(), any(), any());
     }
 
+    @Test
+    void sameOpenCycleStillRejectsMixedCommissionAssets() throws Exception {
+        var fixture = fixture();
+        var stateMapper = mock(QuantStrategyPositionStateMapper.class);
+        when(stateMapper.updateFillProjection(anyLong(), anyString(), anyString(), any(), any(), any())).thenReturn(1);
+        var service = new StrategyPositionProjectionService(fixture.mapper(), stateMapper,
+            new DataSourceTransactionManager(fixture.dataSource()));
+
+        service.project(1L, order(), fill(), StrategyPositionAccounting.PositionSide.LONG, StrategyPositionAccounting.Role.OPEN);
+        fixture.jdbc().update("""
+            INSERT INTO quant_strategy_order_intent
+              (credential_id,symbol,exchange_order_id,strategy_id,strategy_instance_id,position_side,
+               fill_role,position_cycle_key,exchange_side,client_order_id)
+            VALUES (1,'BTCUSDT',205,3,4,'LONG','OPEN','cycle-202','BUY','client-205')
+            """);
+
+        assertThrows(IllegalStateException.class, () -> service.project(1L, order(205L, "client-205", "BUY", false),
+            fill(104L, 205L, "BUY", new BigDecimal("0.5"), "BNB", "2026-10-17T00:00:01.123Z"),
+            StrategyPositionAccounting.PositionSide.LONG, StrategyPositionAccounting.Role.OPEN));
+
+        assertEquals(1L, fixture.jdbc().queryForObject("SELECT COUNT(*) FROM quant_strategy_position_fill_event", Long.class));
+        assertEquals(0, BigDecimal.ONE.compareTo(fixture.jdbc().queryForObject(
+            "SELECT open_quantity FROM quant_strategy_position_inventory", BigDecimal.class)));
+        assertEquals("USDT", fixture.jdbc().queryForObject(
+            "SELECT commission_asset FROM quant_strategy_position_inventory", String.class));
+        verify(stateMapper, times(1)).updateFillProjection(anyLong(), anyString(), anyString(), any(), any(), any());
+    }
+
     private static Fixture fixture() throws Exception {
         var dataSource = new DriverManagerDataSource(
             "jdbc:h2:mem:position_projection_tx_" + UUID.randomUUID()
