@@ -25,6 +25,13 @@ class StrategyFillAuditServiceTest {
         var source = new DriverManagerDataSource("jdbc:h2:mem:fill_audit_" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE", "sa", "");
         var jdbc = new JdbcTemplate(source);
         jdbc.execute("""
+            CREATE TABLE quant_trade_history_collection_lease (
+              credential_id BIGINT, symbol VARCHAR(32), lease_until TIMESTAMP NOT NULL,
+              last_complete_to TIMESTAMP, cursor_updated_at TIMESTAMP,
+              PRIMARY KEY (credential_id, symbol))
+            """);
+        jdbc.update("INSERT INTO quant_trade_history_collection_lease VALUES (1,'BTCUSDT',TIMESTAMP '2099-01-01 00:00:00',TIMESTAMP '2099-01-01 00:00:00',TIMESTAMP '2026-11-30 00:00:00')");
+        jdbc.execute("""
             CREATE TABLE quant_strategy_fill_allocation(
               id BIGINT PRIMARY KEY, credential_id BIGINT NOT NULL,
               strategy_id BIGINT NOT NULL, strategy_instance_id BIGINT NOT NULL,
@@ -147,6 +154,8 @@ class StrategyFillAuditServiceTest {
         assertEquals(1L, result.sampledStatusCounts().get("JOURNAL_WITHOUT_ALLOCATION"));
         assertEquals(1L, result.sampledStatusCounts().get("ALLOCATION_WITHOUT_JOURNAL"));
         assertEquals(1L, result.sampledStatusCounts().get("FEE_MISMATCH"));
+        assertTrue(result.records().stream().allMatch(row ->
+            "WITHIN_COMPLETE_COLLECTION_WATERMARK".equals(row.get("collection_coverage_status"))));
         assertEquals("FULL_LEDGER_IDENTITY_COUNTS", result.countScope());
         assertEquals("FIRST_PAGE_ONLY_FULL_LEDGER", result.coverageScope());
         assertEquals("4", result.coverage().get("union_identity_count"));
@@ -220,6 +229,8 @@ class StrategyFillAuditServiceTest {
         assertEquals(1L, result.sampledStatusCounts().get("UNATTRIBUTED_NON_STRATEGY"));
         assertEquals(1L, result.sampledStatusCounts().get("ACCOUNT_QUANTITY_MISMATCH"));
         assertEquals(1L, result.sampledStatusCounts().get("ACCOUNT_POSITION_SIDE_MISMATCH"));
+        assertTrue(result.records().stream().allMatch(row ->
+            "WITHIN_COMPLETE_COLLECTION_WATERMARK".equals(row.get("collection_coverage_status"))));
         assertEquals("FULL_LEDGER_IDENTITY_COUNTS", result.countScope());
         assertEquals("1", result.coverage().get("unattributed_non_strategy_identity_count"));
         assertEquals("0", result.coverage().get("potential_strategy_missing_journal_identity_count"));
@@ -287,6 +298,9 @@ class StrategyFillAuditServiceTest {
         assertEquals("102", first.nextCursorTradeId());
         assertEquals(1L, first.sampledStatusCounts().get("DUPLICATE_JOURNAL_IDENTITY"));
         assertEquals(1L, first.sampledStatusCounts().get("DUPLICATE_ORDER_INTENT_IDENTITY"));
+        assertTrue(first.records().stream().allMatch(row ->
+            "WITHIN_COMPLETE_COLLECTION_WATERMARK".equals(row.get("collection_coverage_status"))));
+        assertEquals("2099-01-01 00:00:00.0", first.records().getFirst().get("collection_watermark").toString());
         assertEquals("4", first.coverage().get("union_identity_count"));
         assertEquals("4", first.coverage().get("order_intent_identity_count"));
         assertEquals("CURRENT_PAGE_ONLY", first.statusCountScope());
