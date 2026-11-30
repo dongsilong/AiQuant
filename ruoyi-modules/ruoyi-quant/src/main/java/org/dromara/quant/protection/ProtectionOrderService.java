@@ -1,7 +1,6 @@
 package org.dromara.quant.protection;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import lombok.RequiredArgsConstructor;
 import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.exchange.ExchangeTradingRuleCache;
 import org.dromara.quant.exchange.QuantityNormalizer;
@@ -33,7 +32,6 @@ import java.util.UUID;
  * 策略只给出 ProtectionSignal，不直接访问交易所。
  */
 @Service
-@RequiredArgsConstructor(onConstructor_ = @Autowired)
 public class ProtectionOrderService {
     private static final Logger log = LoggerFactory.getLogger(ProtectionOrderService.class);
     private final java.util.concurrent.ConcurrentHashMap<FirstProfitQueryKey, java.util.concurrent.CompletableFuture<FirstProfitFacts>> firstProfitQueries =
@@ -67,6 +65,15 @@ public class ProtectionOrderService {
     /**
      * 兼容仅提供保护目标协调器以外依赖的测试与调用方。
      */
+    @Autowired
+    public ProtectionOrderService(ExchangeGateway gateway, QuantProtectionOrderMapper mapper,
+                                  TradeExecutionApplicationService executionApplicationService, ProtectionTargetCoordinator targets) {
+        this.gateway = gateway;
+        this.mapper = mapper;
+        this.executionApplicationService = executionApplicationService;
+        this.targets = targets;
+    }
+
     public ProtectionOrderService(ExchangeGateway gateway, QuantProtectionOrderMapper mapper, TradeExecutionApplicationService executionApplicationService) {
         this(gateway, mapper, executionApplicationService, null);
     }
