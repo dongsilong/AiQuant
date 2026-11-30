@@ -666,10 +666,11 @@ public class ProtectionOrderService {
             return null;
         }
         reconcileTerminalPreviousTarget(credentialId, position, live);
-        BigDecimal quantity = normalizeQuantity(credentialId, position.getSymbol(), position.getQuantity(), live);
-        BigDecimal stopPrice = normalizeProtectionPrice(credentialId, position, hardStopPrice(position, marginLossRatio), "STOP_MARKET", live);
         QuantProtectionOrder existing = findActive(credentialId, position, "HARD_STOP");
-        boolean working = existing != null && (!live || confirmOnExchange(credentialId, existing, true, position.getQuantity()));
+        BigDecimal positionQuantity = live && existing != null ? queryVerifiedPositionQuantity(credentialId, position) : position.getQuantity();
+        BigDecimal quantity = normalizeQuantity(credentialId, position.getSymbol(), positionQuantity, live);
+        BigDecimal stopPrice = normalizeProtectionPrice(credentialId, position, hardStopPrice(position, marginLossRatio), "STOP_MARKET", live);
+        boolean working = existing != null && (!live || confirmOnExchange(credentialId, existing, true, positionQuantity));
         // 固定保护价在该持仓生命周期内冻结，保证金波动不能驱动撤单重挂。
         if (working && existing.getStopPrice() != null) {
             stopPrice = existing.getStopPrice();
@@ -677,19 +678,78 @@ public class ProtectionOrderService {
         if (working && targetLease.get() != null) {
             targetLease.get().confirmed(existing, 0);
             cancelSuperseded(credentialId, position.getId(), position.getProtectionCycleKey(), "HARD_STOP", existing.getId(), live);
+            if (live) {
+                assertProtectionQuantityMatchesLivePosition(credentialId, position, existing);
+            }
         }
         if (working && sameTarget(existing, "STOP_MARKET", quantity, stopPrice)) {
             cancelSuperseded(credentialId, position.getId(), position.getProtectionCycleKey(), "HARD_STOP", existing.getId(), live);
+            if (live) {
+                assertProtectionQuantityMatchesLivePosition(credentialId, position, existing);
+            }
             return existing;
         }
         // 新保护确认后才撤旧，下单或确认失败时保留旧保护。
         logReplacement(position, "HARD_STOP", existing, quantity, stopPrice, working);
         QuantProtectionOrder replacement = placeProtection(credentialId, position, "HARD_STOP", "STOP_MARKET", quantity, stopPrice, live);
+        if (live) {
+            // 旧单可能在新单受理期间成交；先重新核实实际剩余持仓，数量变化时保留两张保护单等待下一轮收敛。
+            assertProtectionQuantityMatchesLivePosition(credentialId, position, replacement);
+        }
         if (existing != null && !cancelOne(credentialId, existing, live)) {
             throw new IllegalStateException("新硬止损已生效，旧硬止损撤销失败，等待对账");
         }
         cancelSuperseded(credentialId, position.getId(), position.getProtectionCycleKey(), "HARD_STOP", replacement.getId(), live);
+        if (live) {
+            // 撤单期间仍可能发生最后一笔成交；不能把旧数量的替换单当作最新数量已覆盖。
+            assertProtectionQuantityMatchesLivePosition(credentialId, position, replacement);
+        }
         return replacement;
+    }
+
+    /**
+     * 仅在替换已有 LIVE 硬止损时读取交易所持仓事实；本地持仓投影可能落后于旧保护单成交。
+     */
+    private BigDecimal queryVerifiedPositionQuantity(Long credentialId, QuantPosition position) {
+        ExchangeGateway.Credential credential = executionApplicationService.toCredential(executionApplicationService.requireCredential(credentialId));
+        List<ExchangeGateway.PositionSnapshot> snapshots = gateway.queryPositions(credential, position.getSymbol());
+        if (snapshots == null) {
+            throw new IllegalStateException("硬止损替换缺少完整交易所持仓快照，保留现有保护");
+        }
+        String expectedSide = Objects.toString(position.getPositionSide(), "").toUpperCase(java.util.Locale.ROOT);
+        if (!Set.of("LONG", "SHORT").contains(expectedSide)) {
+            throw new IllegalStateException("硬止损替换持仓方向无法核实，保留现有保护");
+        }
+        ExchangeGateway.PositionSnapshot matched = null;
+        for (ExchangeGateway.PositionSnapshot snapshot : snapshots) {
+            if (snapshot == null || snapshot.symbol() == null || !position.getSymbol().equalsIgnoreCase(snapshot.symbol())
+                || snapshot.side() == null || snapshot.quantity() == null) {
+                throw new IllegalStateException("硬止损替换交易所持仓快照包含不完整记录，保留现有保护");
+            }
+            String actualSide = snapshot.side().toUpperCase(java.util.Locale.ROOT);
+            boolean directionMatches = expectedSide.equals(actualSide)
+                || "BOTH".equals(actualSide) && (expectedSide.equals("LONG") ? snapshot.quantity().signum() > 0 : snapshot.quantity().signum() < 0);
+            if (!directionMatches) {
+                continue;
+            }
+            if (matched != null || snapshot.quantity().signum() == 0
+                || expectedSide.equals("LONG") && snapshot.quantity().signum() < 0
+                || expectedSide.equals("SHORT") && snapshot.quantity().signum() > 0) {
+                throw new IllegalStateException("硬止损替换交易所持仓方向或数量存在冲突，保留现有保护");
+            }
+            matched = snapshot;
+        }
+        if (matched == null) {
+            throw new IllegalStateException("交易所已确认当前方向无持仓，停止创建替换硬止损并等待持仓对账");
+        }
+        return matched.quantity().abs();
+    }
+
+    private void assertProtectionQuantityMatchesLivePosition(Long credentialId, QuantPosition position, QuantProtectionOrder protection) {
+        BigDecimal actualQuantity = normalizeQuantity(credentialId, position.getSymbol(), queryVerifiedPositionQuantity(credentialId, position), true);
+        if (protection.getQuantity() == null || protection.getQuantity().compareTo(actualQuantity) != 0) {
+            throw new IllegalStateException("硬止损数量与交易所最新剩余持仓不一致，保留现有保护并等待下一轮对账");
+        }
     }
 
     /**
