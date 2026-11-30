@@ -136,6 +136,8 @@ public class TradingReconciliationService {
     private final FinancialEventSyncCursorService incomeSyncCursorService;
     @Autowired(required = false)
     private LivePositionFreshness positionFreshness;
+    @Autowired(required = false)
+    private org.dromara.quant.execution.StrategyFillAuditService strategyFillAuditService;
     @Autowired
     private LivePositionSnapshotFenceMapper snapshotFence;
     /**
@@ -1439,6 +1441,21 @@ public class TradingReconciliationService {
         }
     }
 
+    private void invalidateStrategyProjectionIfNeeded(QuantOrder sourceOrder) {
+        if (strategyFillAuditService == null || sourceOrder == null || sourceOrder.getStrategyId() == null
+            || sourceOrder.getStrategyInstanceId() == null) {
+            return;
+        }
+        try {
+            strategyFillAuditService.invalidateProjectionIfInstalled(sourceOrder.getStrategyInstanceId());
+        } catch (RuntimeException ex) {
+            // Raw exchange facts must still commit. Runtime readiness independently checks the latest
+            // attributed fill against the instance cursor and fails closed if metadata is unavailable.
+            log.error("新策略成交无法使旧投影水位失效；运行时将通过成交水位核对保持阻断 instanceId={} symbol={}",
+                sourceOrder.getStrategyInstanceId(), sourceOrder.getSymbol(), ex);
+        }
+    }
+
     /**
      * 同步交易所成交事实。已落库的交易所事实不可被重放覆盖；仅允许补齐此前缺失且可证明的策略归属。
      */
@@ -1470,6 +1487,7 @@ public class TradingReconciliationService {
             boolean completeFacts = incompleteFields.isEmpty();
             if (!completeFacts) {
                 String status = fillJournal.attribute(s, sourceOrder, credential.getId());
+                invalidateStrategyProjectionIfNeeded(sourceOrder);
                 if ("CONFLICT".equals(status)) {
                     log.error("Binance 成交的不完整不可变事实与已持久化的原始事实冲突 credentialId={} runMode={} symbol={} exchangeTradeId={} orderId={} missingFields={}",
                         credential.getId(), credential.getRunMode(), s.symbol(), s.tradeId(), s.orderId(), incompleteFields);
@@ -1487,6 +1505,7 @@ public class TradingReconciliationService {
                         credential.getId(), s.symbol(), s.tradeId(), s.orderId());
                     continue;
                 }
+                invalidateStrategyProjectionIfNeeded(sourceOrder);
             }
 
             // First persist/check the raw exchange fact WITHOUT allocating it. Only after the local
@@ -1590,6 +1609,7 @@ public class TradingReconciliationService {
                     log.error("本地事实核验后，LIVE 成交归属出现冲突 credentialId={} symbol={} exchangeTradeId={}",
                         credential.getId(), s.symbol(), s.tradeId());
                 }
+                invalidateStrategyProjectionIfNeeded(sourceOrder);
             }
             acceptedTradeCount++;
             // Only fills observed in the recent window can have a meaningful post-fill
