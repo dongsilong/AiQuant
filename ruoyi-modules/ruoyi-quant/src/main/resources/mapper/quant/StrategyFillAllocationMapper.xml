@@ -568,7 +568,42 @@ SELECT
     LEFT JOIN quant_strategy_fill_allocation a ON a.credential_id=p.credential_id AND a.symbol=p.symbol AND a.exchange_trade_id=p.exchange_trade_id
     WHERE p.credential_id=#{credentialId} AND (#{symbol} IS NULL OR p.symbol=#{symbol})
       AND (#{snapshotSymbol} IS NULL OR p.symbol<#{snapshotSymbol} OR (p.symbol=#{snapshotSymbol} AND p.exchange_trade_id<=#{snapshotTradeId}))
-      AND j.exchange_trade_id IS NULL AND a.exchange_trade_id IS NULL) AS projection_without_allocation_or_journal_count
+      AND j.exchange_trade_id IS NULL AND a.exchange_trade_id IS NULL) AS projection_without_allocation_or_journal_count,
+  (SELECT COUNT(*) FROM quant_strategy_position_inventory i
+    WHERE i.credential_id=#{credentialId} AND (#{symbol} IS NULL OR i.symbol=#{symbol})) AS inventory_record_count,
+  (SELECT COUNT(*) FROM quant_strategy_position_inventory i
+    LEFT JOIN quant_strategy_position_cycle c
+      ON c.credential_id=i.credential_id AND c.symbol=i.symbol
+     AND c.strategy_instance_id=i.strategy_instance_id AND c.position_side=i.position_side
+     AND c.cycle_number=i.cycle_number
+    WHERE i.credential_id=#{credentialId} AND (#{symbol} IS NULL OR i.symbol=#{symbol})
+      AND i.cycle_number>0 AND c.id IS NULL) AS inventory_cycle_missing_count,
+  (SELECT COUNT(*) FROM quant_strategy_position_inventory i
+    INNER JOIN quant_strategy_position_cycle c
+      ON c.credential_id=i.credential_id AND c.symbol=i.symbol
+     AND c.strategy_instance_id=i.strategy_instance_id AND c.position_side=i.position_side
+     AND c.cycle_number=i.cycle_number
+    WHERE i.credential_id=#{credentialId} AND (#{symbol} IS NULL OR i.symbol=#{symbol})
+      AND NOT EXISTS (SELECT 1 FROM quant_strategy_position_fill_event e WHERE e.cycle_id=c.id)) AS inventory_cycle_without_fill_events_count,
+  (SELECT COUNT(*) FROM quant_strategy_position_inventory i
+    INNER JOIN quant_strategy_position_cycle c
+      ON c.credential_id=i.credential_id AND c.symbol=i.symbol
+     AND c.strategy_instance_id=i.strategy_instance_id AND c.position_side=i.position_side
+     AND c.cycle_number=i.cycle_number
+    WHERE i.credential_id=#{credentialId} AND (#{symbol} IS NULL OR i.symbol=#{symbol})
+      AND ((i.open_quantity>0 AND (i.cycle_id IS NULL OR i.cycle_id<>c.id))
+        OR (i.open_quantity=0 AND i.cycle_id IS NOT NULL))) AS inventory_cycle_link_mismatch_count,
+  (SELECT COUNT(*) FROM quant_strategy_position_inventory i
+    INNER JOIN quant_strategy_position_cycle c
+      ON c.credential_id=i.credential_id AND c.symbol=i.symbol
+     AND c.strategy_instance_id=i.strategy_instance_id AND c.position_side=i.position_side
+     AND c.cycle_number=i.cycle_number
+    WHERE i.credential_id=#{credentialId} AND (#{symbol} IS NULL OR i.symbol=#{symbol})
+      AND i.open_quantity>0 AND NOT EXISTS (
+        SELECT 1 FROM quant_strategy_position_state s
+        WHERE s.instance_id=i.strategy_instance_id AND s.position_cycle_key=c.position_cycle_key
+      )) AS inventory_runtime_state_missing_count,
+  'CURRENT_INVENTORY_NOT_TRADE_SNAPSHOT' AS inventory_coverage_scope
 ]]></select>
 
 </mapper>
