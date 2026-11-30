@@ -1750,6 +1750,41 @@ class ProtectionOrderServiceTest {
     }
 
     @Test
+    void cancelRaceWithFinishedAlgoKeepsDispatchUnknownInsteadOfRecordingCancellation() {
+        var local = scopedStop("HARD_STOP", "99");
+        local.setCredentialId(1L);
+        local.setStatus("WORKING");
+        when(mapper.selectOne(any())).thenReturn(local);
+        when(gateway.queryProtectionOrder(any(), eq(55L), eq(local.getClientOrderId()), eq("BTCUSDT"), any()))
+            .thenReturn(new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 55L, local.getClientOrderId(), "FINISHED",
+                "SELL", "BOTH", "STOP_MARKET", BigDecimal.ONE, new BigDecimal("99"), Instant.now(), BigDecimal.ONE,
+                true, false, 99L, new BigDecimal("98"), Instant.now(), Instant.now()));
+        when(gateway.queryOrder(any(), eq("BTCUSDT"), eq(99L), isNull()))
+            .thenReturn(new ExchangeGateway.OrderSnapshot("BTCUSDT", 99L, local.getClientOrderId(), "SELL", "MARKET", "FILLED",
+                null, BigDecimal.ONE, BigDecimal.ONE, Instant.now(), new BigDecimal("98"), "BOTH", true, Instant.now(), false));
+
+        assertFalse(service.cancelStrategyProtection(1L, position, "HARD_STOP"));
+
+        assertEquals("WORKING", local.getStatus());
+        verify(gateway).cancelProtectionOrder(any());
+        verify(dispatcher).unknown(any(LiveOrderDispatcher.Ticket.class));
+        verify(dispatcher, never()).acknowledged(any(LiveOrderDispatcher.Ticket.class), any());
+    }
+
+    @Test
+    void alreadyFinishedProtectionIsNotSubmittedForCancellationAgain() {
+        var local = scopedStop("HARD_STOP", "99");
+        local.setCredentialId(1L);
+        local.setStatus("FINISHED");
+        when(mapper.selectOne(any())).thenReturn(local);
+
+        assertFalse(service.cancelStrategyProtection(1L, position, "HARD_STOP"));
+
+        verify(gateway, never()).cancelProtectionOrder(any());
+        verify(dispatcher, never()).begin(any(), any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
     void hardStopReplacementUsesFreshExchangePositionQuantityInsteadOfStaleLocalProjection() {
         var old = scopedStop("HARD_STOP", "99");
         old.setClientOrderId("QHARD_old");
