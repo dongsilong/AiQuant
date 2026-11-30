@@ -934,8 +934,10 @@ class TradingReconciliationTransactionTest {
                 return 1;
             });
 
+            var testnetCredential = credential();
+            testnetCredential.setRunMode("TESTNET");
             Integer backlog = org.springframework.test.util.ReflectionTestUtils.invokeMethod(reconciliation,
-                "syncHistoricalSymbolFacts", credential(), null, List.of(), List.of(), List.of(),
+                "syncHistoricalSymbolFacts", testnetCredential, null, List.of(), List.of(), List.of(),
                 new ExchangeGateway.TimeRange(Instant.now().minusSeconds(3600), Instant.now()));
 
             assertEquals(0, backlog);
