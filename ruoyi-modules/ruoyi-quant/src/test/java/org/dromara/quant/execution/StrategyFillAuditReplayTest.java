@@ -104,4 +104,19 @@ class StrategyFillAuditReplayTest {
             result.projectionRecords().getFirst().get("inventory_reconciliation_status"));
         assertEquals(1L, result.inventoryStatusCounts().get("INVENTORY_EVENT_ORDER_UNVERIFIABLE"));
     }
+
+    @Test
+    void unknownFinancialFactsAreNotOverwrittenByCostBasisReplay() {
+        var mapper = mock(StrategyFillAllocationMapper.class);
+        var row = projectionRow(10);
+        row.put("inventory_reconciliation_status", "INVENTORY_UNKNOWN_FINANCIAL_FACT");
+        row.put("inventory_realized_pnl", null);
+        row.put("inventory_commissions", null);
+        var result = audit(mapper, new ArrayList<>(List.of(row))).reconcile(1L, null, 500);
+
+        assertEquals("INVENTORY_UNKNOWN_FINANCIAL_FACT",
+            result.projectionRecords().getFirst().get("inventory_reconciliation_status"));
+        assertEquals(1L, result.inventoryStatusCounts().get("INVENTORY_UNKNOWN_FINANCIAL_FACT"));
+        verify(mapper, never()).selectInventoryCycleFillEvents(anyLong(), anyString(), anyLong(), anyString(), anyLong());
+    }
 }
