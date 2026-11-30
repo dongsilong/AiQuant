@@ -1412,7 +1412,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         boolean fillProjectionReady = true;
         if (fillAudit != null) {
             try {
-                fillProjectionReady = fillAudit.isPositionProjectionReady(instance);
+                fillProjectionReady = fillAudit.isPositionProjectionStatusReady(instance);
             } catch (RuntimeException ex) {
                 fillProjectionReady = false;
                 long now = System.currentTimeMillis();
