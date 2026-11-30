@@ -78,6 +78,9 @@ public class LiveSchemaStartupGuard implements ApplicationRunner {
         if (!missingTables.isEmpty() || !missingUnique.isEmpty() || missingEpoch || missingEntryGuardType || missingProtectionOwner
             || missingPositionReturnRate || !missingOrderBalanceSnapshotColumns.isEmpty() || !missingPositionCycleKeyColumns.isEmpty()) {
             List<String> requiredMigrations = new java.util.ArrayList<>();
+            if (missingUnique.contains("quant_strategy_position_state|instance_id,leg_key")) {
+                requiredMigrations.add("script/sql/quant/V20261125_01__dual_hedge_position_state.sql");
+            }
             if (missingTables.contains("quant_strategy_fill_journal") || missingTables.contains("quant_strategy_fill_sync_cursor")
                 || missingUnique.contains("quant_strategy_fill_journal|credential_id,symbol,exchange_trade_id")
                 || missingUnique.contains("quant_strategy_fill_sync_cursor|credential_id,symbol")) {
