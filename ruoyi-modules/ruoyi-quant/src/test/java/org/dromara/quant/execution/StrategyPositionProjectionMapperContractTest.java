@@ -22,6 +22,10 @@ class StrategyPositionProjectionMapperContractTest {
         assertTrue(xml.contains("id=\"cyclePositionKey\""), "active inventory cycle identity must be readable");
         assertTrue(xml.contains("cycle_number,position_cycle_key,opened_at"), "new cycles must persist the immutable cycle key");
         assertTrue(xml.contains("fill_role,position_cycle_key,exchange_side"), "fill events must persist the immutable cycle key");
+        assertTrue(xml.contains("id=\"beginReplay\"") && xml.contains("fill_projection_status='REBUILDING'"));
+        assertTrue(xml.contains("id=\"advanceReplayCursor\"") && xml.contains("fill_projection_status='REBUILDING'"));
+        assertTrue(xml.contains("id=\"completeReplay\"") && xml.contains("fill_projection_status='READY'"));
+        assertTrue(xml.contains("id=\"blockReplay\"") && xml.contains("fill_projection_status='BLOCKED'"));
     }
 
 }
