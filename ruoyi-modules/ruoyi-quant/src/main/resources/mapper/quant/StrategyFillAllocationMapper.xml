@@ -382,7 +382,9 @@ cycle_fill_totals AS (
            COUNT(realized_pnl) AS realized_pnl_value_count,
            COUNT(commission_asset) AS fee_asset_value_count,
            COUNT(DISTINCT commission_asset) AS fee_asset_count,
-           MIN(commission_asset) AS fee_asset
+           MIN(commission_asset) AS fee_asset,
+           COUNT(DISTINCT position_cycle_key) AS event_cycle_key_count,
+           MIN(position_cycle_key) AS event_cycle_key
     FROM quant_strategy_position_fill_event
     WHERE credential_id=#{credentialId} AND (#{symbol} IS NULL OR symbol=#{symbol})
     GROUP BY credential_id,symbol,strategy_instance_id,position_side,cycle_id
@@ -395,6 +397,13 @@ runtime_rows AS (
     WHERE position_cycle_key IS NOT NULL
     GROUP BY instance_id,position_cycle_key
 ),
+cycle_rows AS (
+    SELECT credential_id,symbol,strategy_instance_id,position_side,cycle_number,
+           COUNT(*) AS row_total,MIN(id) AS id,MIN(position_cycle_key) AS position_cycle_key,
+           MIN(closed_at) AS closed_at
+    FROM quant_strategy_position_cycle
+    GROUP BY credential_id,symbol,strategy_instance_id,position_side,cycle_number
+),
 inventory_rows AS (
     SELECT inv.credential_id,inv.symbol,inv.strategy_instance_id,inv.position_side,
            inv.open_quantity,inv.cost_basis,inv.realized_pnl,inv.commissions,inv.commission_asset,
@@ -403,11 +412,12 @@ inventory_rows AS (
            ft.event_count,ft.net_quantity,ft.opened_quantity,ft.opened_notional,
            ft.realized_pnl AS event_realized_pnl,ft.commissions AS event_commissions,
            ft.commission_value_count,ft.realized_pnl_value_count,ft.fee_asset_value_count,
-           ft.fee_asset_count,ft.fee_asset,
+           ft.fee_asset_count,ft.fee_asset,ft.event_cycle_key_count,ft.event_cycle_key,
+           c.row_total AS cycle_row_count,
            rr.row_total AS runtime_state_count,rr.position_qty AS runtime_position_qty,
            rr.entry_price AS runtime_entry_price,rr.realized_pnl AS runtime_realized_pnl
     FROM quant_strategy_position_inventory inv
-    LEFT JOIN quant_strategy_position_cycle c
+    LEFT JOIN cycle_rows c
       ON c.credential_id=inv.credential_id AND c.symbol=inv.symbol
      AND c.strategy_instance_id=inv.strategy_instance_id
      AND c.position_side=inv.position_side AND c.cycle_number=inv.cycle_number
@@ -454,7 +464,9 @@ SELECT k.credential_id,k.symbol,k.exchange_trade_id,
          WHEN ia.credential_id IS NULL THEN 'INVENTORY_NOT_FOUND'
          WHEN ia.cycle_number=0 AND ia.open_quantity=0 AND ia.cycle_id IS NULL THEN 'INVENTORY_EMPTY'
          WHEN ia.latest_cycle_id IS NULL THEN 'INVENTORY_CYCLE_MISSING'
+         WHEN ia.cycle_row_count>1 THEN 'INVENTORY_DUPLICATE_CYCLE_NUMBER'
          WHEN ia.event_count IS NULL THEN 'INVENTORY_CYCLE_WITHOUT_FILL_EVENTS'
+         WHEN ia.event_cycle_key_count<>1 OR NOT (ia.event_cycle_key <=> ia.latest_cycle_key) THEN 'INVENTORY_CYCLE_KEY_MISMATCH'
          WHEN ia.commission_value_count<>ia.event_count OR ia.realized_pnl_value_count<>ia.event_count
               OR ia.fee_asset_value_count<>ia.event_count THEN 'INVENTORY_UNKNOWN_FINANCIAL_FACT'
          WHEN ia.fee_asset_count<>1 THEN 'INVENTORY_MIXED_FEE_ASSETS'
