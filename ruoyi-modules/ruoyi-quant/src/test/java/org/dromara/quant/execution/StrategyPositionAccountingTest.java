@@ -41,6 +41,21 @@ class StrategyPositionAccountingTest {
     }
 
     @Test
+    void orderedReplayHandlesPartialCloseThenAddAndAnotherPartialClose() {
+        State s = State.empty();
+        s = apply(s, f(PositionSide.LONG, Role.OPEN, "BUY", "1", "10", "0.01", "0"));
+        s = apply(s, f(PositionSide.LONG, Role.CLOSE, "SELL", "0.5", "12", "0.01", "1"));
+        s = apply(s, f(PositionSide.LONG, Role.OPEN, "BUY", "0.5", "20", "0.01", "0"));
+        s = apply(s, f(PositionSide.LONG, Role.CLOSE, "SELL", "0.25", "22", "0.01", "1.5"));
+
+        assertEquals(0, s.openQuantity().compareTo(d("0.75")));
+        assertEquals(0, s.costBasis().compareTo(d("11.25")));
+        assertEquals(0, s.realizedPnl().compareTo(d("2.5")));
+        assertEquals(0, s.commissions().compareTo(d("0.04")));
+        assertEquals(1, s.cycle());
+    }
+
+    @Test
     void shortInventoryUsesExplicitRoleNotSignedBuySellAssumption() {
         State s = apply(State.empty(), f(PositionSide.SHORT, Role.OPEN, "SELL", "3", "110", "0.3", "0"));
         s = apply(s, f(PositionSide.SHORT, Role.CLOSE, "BUY", "1", "100", "0.1", "10"));
