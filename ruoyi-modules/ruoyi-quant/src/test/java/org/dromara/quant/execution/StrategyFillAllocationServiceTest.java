@@ -164,6 +164,31 @@ class StrategyFillAllocationServiceTest {
         assertEquals(1L, f.jdbc().queryForObject("SELECT COUNT(*) FROM quant_strategy_fill_allocation", Long.class));
     }
 
+    @Test
+    void zeroAffectedRowsCannotBeReportedAsSuccessfulAllocation() {
+        var mapper = org.mockito.Mockito.mock(StrategyFillAllocationMapper.class);
+        var order = order(11L);
+        var intent = java.util.Map.<String, Object>of(
+            "strategy_id", 10L,
+            "strategy_instance_id", 11L,
+            "position_side", "LONG",
+            "fill_role", "OPEN",
+            "exchange_side", "BUY",
+            "client_order_id", "client-99");
+        org.mockito.Mockito.when(mapper.verifiedIntent(2L, "BTCUSDT", 99L)).thenReturn(intent);
+        org.mockito.Mockito.when(mapper.getAllocation(2L, "BTCUSDT", 9007199254740993L)).thenReturn(null);
+        org.mockito.Mockito.when(mapper.insertAllocation(anyLong(), anyString(), anyLong(), anyLong(), anyLong(), anyLong(),
+            anyString(), any(), any(), any(), anyString(), any(), any())).thenReturn(0);
+
+        var service = new StrategyFillAllocationService(mapper);
+
+        var failure = assertThrows(IllegalStateException.class, () -> service.allocate(fill("1.25"), order, 2L));
+
+        assertEquals("策略成交分账未能持久化", failure.getMessage());
+        org.mockito.Mockito.verify(mapper).insertAllocation(anyLong(), anyString(), anyLong(), anyLong(), anyLong(), anyLong(),
+            anyString(), any(), any(), any(), anyString(), any(), any());
+    }
+
     private void insertIntent(Fixture f, QuantOrder order) {
         f.jdbc().update("""
             INSERT INTO quant_strategy_order_intent
