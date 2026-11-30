@@ -33,6 +33,18 @@ WHERE credential_id=#{credentialId} AND strategy_id=#{strategyId}
   AND strategy_instance_id=#{instanceId} AND symbol=#{symbol}
 GROUP BY COALESCE(NULLIF(UPPER(TRIM(allocated_fee_asset)),''),'UNKNOWN')
 ORDER BY fee_asset]]></select>
+    <select id="selectAuditUpperBound" resultType="map" timeout="3"><![CDATA[
+SELECT symbol, exchange_trade_id
+FROM (
+    SELECT symbol, exchange_trade_id FROM quant_strategy_fill_journal WHERE credential_id=#{credentialId} AND (#{symbol} IS NULL OR symbol=#{symbol})
+    UNION ALL
+    SELECT symbol, exchange_trade_id FROM quant_strategy_fill_allocation WHERE credential_id=#{credentialId} AND (#{symbol} IS NULL OR symbol=#{symbol})
+    UNION ALL
+    SELECT symbol, exchange_trade_id FROM quant_trade WHERE credential_id=#{credentialId} AND (#{symbol} IS NULL OR symbol=#{symbol})
+) identities
+ORDER BY symbol DESC, exchange_trade_id DESC
+LIMIT 1
+]]></select>
     <select id="reconcileLedgersPage" resultType="map" timeout="8"><![CDATA[
 WITH journal_rows AS (
     SELECT credential_id, symbol, exchange_trade_id, COUNT(*) AS row_total,
@@ -45,6 +57,8 @@ WITH journal_rows AS (
     WHERE credential_id=#{credentialId} AND (#{symbol} IS NULL OR symbol=#{symbol})
       AND (#{cursorSymbol} IS NULL OR symbol>#{cursorSymbol}
          OR (symbol=#{cursorSymbol} AND exchange_trade_id>#{cursorTradeId}))
+      AND (#{snapshotSymbol} IS NULL OR symbol<#{snapshotSymbol}
+         OR (symbol=#{snapshotSymbol} AND exchange_trade_id<=#{snapshotTradeId}))
     GROUP BY credential_id, symbol, exchange_trade_id
 ),
 allocation_rows AS (
@@ -58,6 +72,8 @@ allocation_rows AS (
     WHERE credential_id=#{credentialId} AND (#{symbol} IS NULL OR symbol=#{symbol})
       AND (#{cursorSymbol} IS NULL OR symbol>#{cursorSymbol}
          OR (symbol=#{cursorSymbol} AND exchange_trade_id>#{cursorTradeId}))
+      AND (#{snapshotSymbol} IS NULL OR symbol<#{snapshotSymbol}
+         OR (symbol=#{snapshotSymbol} AND exchange_trade_id<=#{snapshotTradeId}))
     GROUP BY credential_id, symbol, exchange_trade_id
 ),
 account_rows AS (
@@ -70,6 +86,8 @@ account_rows AS (
     WHERE credential_id=#{credentialId} AND (#{symbol} IS NULL OR symbol=#{symbol})
       AND (#{cursorSymbol} IS NULL OR symbol>#{cursorSymbol}
          OR (symbol=#{cursorSymbol} AND exchange_trade_id>#{cursorTradeId}))
+      AND (#{snapshotSymbol} IS NULL OR symbol<#{snapshotSymbol}
+         OR (symbol=#{snapshotSymbol} AND exchange_trade_id<=#{snapshotTradeId}))
     GROUP BY credential_id, symbol, exchange_trade_id
 ),
 intent_rows AS (
@@ -181,12 +199,16 @@ WITH journal_rows AS (
     SELECT credential_id, symbol, exchange_trade_id, COUNT(*) AS row_total, MIN(exchange_order_id) AS exchange_order_id
     FROM quant_strategy_fill_journal
     WHERE credential_id=#{credentialId} AND (#{symbol} IS NULL OR symbol=#{symbol})
+      AND (#{snapshotSymbol} IS NULL OR symbol<#{snapshotSymbol}
+         OR (symbol=#{snapshotSymbol} AND exchange_trade_id<=#{snapshotTradeId}))
     GROUP BY credential_id, symbol, exchange_trade_id
 ),
 allocation_rows AS (
     SELECT credential_id, symbol, exchange_trade_id, COUNT(*) AS row_total, MIN(exchange_order_id) AS exchange_order_id
     FROM quant_strategy_fill_allocation
     WHERE credential_id=#{credentialId} AND (#{symbol} IS NULL OR symbol=#{symbol})
+      AND (#{snapshotSymbol} IS NULL OR symbol<#{snapshotSymbol}
+         OR (symbol=#{snapshotSymbol} AND exchange_trade_id<=#{snapshotTradeId}))
     GROUP BY credential_id, symbol, exchange_trade_id
 ),
 account_rows AS (
@@ -195,12 +217,16 @@ account_rows AS (
            MIN(strategy_instance_id) AS strategy_instance_id
     FROM quant_trade
     WHERE credential_id=#{credentialId} AND (#{symbol} IS NULL OR symbol=#{symbol})
+      AND (#{snapshotSymbol} IS NULL OR symbol<#{snapshotSymbol}
+         OR (symbol=#{snapshotSymbol} AND exchange_trade_id<=#{snapshotTradeId}))
     GROUP BY credential_id, symbol, exchange_trade_id
 ),
 intent_rows AS (
     SELECT credential_id, symbol, exchange_order_id, COUNT(*) AS row_total
     FROM quant_strategy_order_intent
     WHERE credential_id=#{credentialId} AND (#{symbol} IS NULL OR symbol=#{symbol})
+      AND (#{snapshotSymbol} IS NULL OR symbol<#{snapshotSymbol}
+         OR (symbol=#{snapshotSymbol} AND exchange_trade_id<=#{snapshotTradeId}))
     GROUP BY credential_id, symbol, exchange_order_id
 ),
 fill_keys AS (
