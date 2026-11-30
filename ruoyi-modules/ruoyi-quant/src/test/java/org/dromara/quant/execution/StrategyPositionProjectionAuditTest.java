@@ -317,6 +317,10 @@ class StrategyPositionProjectionAuditTest {
         assertEquals("0", missingProjection.projectionCoverage().get("duplicate_cycle_number_group_count"));
         assertEquals("0", missingProjection.projectionCoverage().get("fill_event_missing_or_mismatched_cycle_count"));
         assertEquals("0", missingProjection.projectionCoverage().get("fill_event_outside_cycle_time_count"));
+        assertEquals("0", missingProjection.projectionCoverage().get("cycle_event_terminal_quantity_mismatch_count"));
+        assertEquals("0", missingProjection.projectionCoverage().get("cycle_event_identity_key_mismatch_count"));
+        assertEquals("0", missingProjection.projectionCoverage().get("cycle_event_open_time_mismatch_count"));
+        assertEquals("0", missingProjection.projectionCoverage().get("cycle_event_close_time_mismatch_count"));
         assertEquals("0", missingProjection.projectionCoverage().get("duplicate_runtime_state_group_count"));
         assertEquals(0L, jdbc.queryForObject("SELECT COUNT(*) FROM quant_strategy_position_fill_event", Long.class));
 
@@ -329,6 +333,14 @@ class StrategyPositionProjectionAuditTest {
               (499,1,'BTCUSDT',7,8,998,104,204,'LONG','OPEN','missing-cycle','BUY',1,21,0.01,'BNB',0,TIMESTAMP '2026-11-30 00:00:05')
             """);
         jdbc.update("""
+            INSERT INTO quant_strategy_position_cycle VALUES
+              (997,1,'BTCUSDT',8,'LONG',5,'cycle-997',TIMESTAMP '2026-11-30 00:00:04',TIMESTAMP '2026-11-30 00:00:06')
+            """);
+        jdbc.update("""
+            INSERT INTO quant_strategy_position_fill_event VALUES
+              (497,1,'BTCUSDT',7,8,997,105,205,'LONG','OPEN','wrong-cycle-key','BUY',1,21,0.01,'BNB',0,TIMESTAMP '2026-11-30 00:00:05')
+            """);
+        jdbc.update("""
             INSERT INTO quant_strategy_position_state VALUES
               (8,'cycle-103',1,20,0)
             """);
@@ -336,6 +348,10 @@ class StrategyPositionProjectionAuditTest {
         assertEquals("1", structuralDrift.projectionCoverage().get("duplicate_cycle_number_group_count"));
         assertEquals("3", structuralDrift.projectionCoverage().get("all_cycles_without_fill_events_count"));
         assertEquals("1", structuralDrift.projectionCoverage().get("fill_event_missing_or_mismatched_cycle_count"));
+        assertEquals("1", structuralDrift.projectionCoverage().get("cycle_event_terminal_quantity_mismatch_count"));
+        assertEquals("1", structuralDrift.projectionCoverage().get("cycle_event_identity_key_mismatch_count"));
+        assertEquals("1", structuralDrift.projectionCoverage().get("cycle_event_open_time_mismatch_count"));
+        assertEquals("1", structuralDrift.projectionCoverage().get("cycle_event_close_time_mismatch_count"));
         assertEquals("1", structuralDrift.projectionCoverage().get("duplicate_runtime_state_group_count"));
     }
 }
