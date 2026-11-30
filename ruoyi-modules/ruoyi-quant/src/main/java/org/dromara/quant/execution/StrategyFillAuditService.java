@@ -85,9 +85,8 @@ public class StrategyFillAuditService {
         if (normalized != null && normalizedSnapshotSymbol != null && !normalized.equals(normalizedSnapshotSymbol)) {
             throw new IllegalArgumentException("指定交易对时，审计上界必须属于同一交易对");
         }
-        if (normalizedCursorSymbol != null && normalizedSnapshotSymbol != null
-            && (normalizedCursorSymbol.compareTo(normalizedSnapshotSymbol) > 0
-                || normalizedCursorSymbol.equals(normalizedSnapshotSymbol) && cursorTradeId > snapshotTradeId)) {
+        if (normalizedCursorSymbol != null && normalizedCursorSymbol.equals(normalizedSnapshotSymbol)
+            && cursorTradeId > snapshotTradeId) {
             throw new IllegalArgumentException("成交分页游标不能超过本次审计固定上界");
         }
         if (normalizedCursorSymbol != null && normalizedSnapshotSymbol == null) {
