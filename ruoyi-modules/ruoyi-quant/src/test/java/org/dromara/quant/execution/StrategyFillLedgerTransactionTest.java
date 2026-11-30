@@ -53,7 +53,7 @@ class StrategyFillLedgerTransactionTest {
             CREATE TABLE quant_strategy_fill_allocation (
               credential_id BIGINT NOT NULL, symbol VARCHAR(32) NOT NULL, exchange_trade_id BIGINT NOT NULL,
               exchange_order_id BIGINT NOT NULL, strategy_id BIGINT NOT NULL, strategy_instance_id BIGINT NOT NULL,
-              side VARCHAR(8) NOT NULL, allocated_qty DECIMAL(38,16) NOT NULL CHECK (allocated_qty < 0),
+              side VARCHAR(8) NOT NULL, allocated_qty DECIMAL(38,16) NOT NULL CONSTRAINT allocation_reject_positive_qty CHECK (allocated_qty < 0),
               allocated_price DECIMAL(38,16) NOT NULL, allocated_fee DECIMAL(38,16) NOT NULL,
               allocated_fee_asset VARCHAR(20) NOT NULL, realized_pnl DECIMAL(38,16) NOT NULL,
               trade_time TIMESTAMP NOT NULL, created_at TIMESTAMP,
@@ -89,7 +89,13 @@ class StrategyFillLedgerTransactionTest {
             new BigDecimal("0.01"), BigDecimal.ZERO, Instant.parse("2026-10-17T00:00:00.123Z"), "USDT", "LONG");
         var transaction = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
 
-        assertThrows(RuntimeException.class, () -> transaction.executeWithoutResult(status -> service.attribute(fill, order, 1L)));
+        var failure = assertThrows(RuntimeException.class,
+            () -> transaction.executeWithoutResult(status -> service.attribute(fill, order, 1L)));
+        String failureMessages = failure.getMessage();
+        for (Throwable cause = failure.getCause(); cause != null; cause = cause.getCause()) {
+            failureMessages += " " + cause.getMessage();
+        }
+        assertTrue(failureMessages.toLowerCase().contains("allocation_reject_positive_qty"), failureMessages);
 
         assertEquals(0L, jdbc.queryForObject("SELECT COUNT(*) FROM quant_strategy_fill_journal", Long.class));
         assertEquals(0L, jdbc.queryForObject("SELECT COUNT(*) FROM quant_strategy_fill_allocation", Long.class));
