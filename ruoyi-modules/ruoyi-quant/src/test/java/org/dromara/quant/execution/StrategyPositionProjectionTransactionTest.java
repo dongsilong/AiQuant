@@ -93,6 +93,33 @@ class StrategyPositionProjectionTransactionTest {
     }
 
     @Test
+    void instanceCursorOrdersLongAndShortFillsTogether() throws Exception {
+        var fixture = fixture();
+        var stateMapper = mock(QuantStrategyPositionStateMapper.class);
+        when(stateMapper.updateFillProjection(anyLong(), anyString(), anyString(), any(), any(), any())).thenReturn(1);
+        var service = new StrategyPositionProjectionService(fixture.mapper(), stateMapper,
+            new DataSourceTransactionManager(fixture.dataSource()));
+
+        service.project(1L, order(), fill(), StrategyPositionAccounting.PositionSide.LONG, StrategyPositionAccounting.Role.OPEN);
+        fixture.jdbc().update("""
+            INSERT INTO quant_strategy_order_intent
+              (credential_id,symbol,exchange_order_id,strategy_id,strategy_instance_id,position_side,
+               fill_role,position_cycle_key,exchange_side,client_order_id)
+            VALUES (1,'BTCUSDT',206,3,4,'SHORT','OPEN','short-cycle-206','SELL','client-206')
+            """);
+        var shortOrder = order(206L, "client-206", "SELL", false);
+        shortOrder.setPositionSide("SHORT");
+        var shortFill = new ExchangeGateway.TradeSnapshot("BTCUSDT", 102L, 206L, "SELL", BigDecimal.ONE, BigDecimal.TEN,
+            new BigDecimal("0.01"), BigDecimal.ZERO, Instant.parse("2026-10-17T00:00:01.123Z"), "USDT", "SHORT");
+
+        service.project(1L, shortOrder, shortFill, StrategyPositionAccounting.PositionSide.SHORT, StrategyPositionAccounting.Role.OPEN);
+
+        assertEquals(2L, fixture.jdbc().queryForObject("SELECT COUNT(*) FROM quant_strategy_position_inventory", Long.class));
+        assertEquals(102L, fixture.jdbc().queryForObject("SELECT fill_projection_trade_id FROM quant_strategy_instance WHERE id=4", Long.class));
+        verify(stateMapper, times(2)).updateFillProjection(anyLong(), anyString(), anyString(), any(), any(), any());
+    }
+
+    @Test
     void newCycleCanUseDifferentCommissionAssetAfterPreviousCycleCloses() throws Exception {
         var fixture = fixture();
         var stateMapper = mock(QuantStrategyPositionStateMapper.class);
