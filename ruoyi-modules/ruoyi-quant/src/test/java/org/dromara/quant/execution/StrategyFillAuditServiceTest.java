@@ -54,7 +54,7 @@ class StrategyFillAuditServiceTest {
         org.mockito.Mockito.when(mapper.selectFillProjectionStatus(8L)).thenReturn("READY");
 
         assertTrue(audit.isPositionProjectionStatusReady(instance));
-        org.mockito.Mockito.verify(mapper, never()).countUnprojectedStrategyFills(8L);
+        org.mockito.Mockito.verify(mapper, org.mockito.Mockito.never()).countUnprojectedStrategyFills(8L);
     }
 
     @Test
