@@ -29,7 +29,8 @@ public class StrategyFillReplayService {
 
     /**
      * Compatibility entry point. The replay batch must resolve to exactly one strategy instance.
-     * Empty batches require replayInstance so the target instance is explicit.
+     * Empty batches require replayInstance so the target instance is explicit. The completeness flag
+     * is a caller attestation: incremental collection windows must never be marked complete history.
      */
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public ReplayResult replay(long credentialId, String symbol, List<ExchangeGateway.TradeSnapshot> exchangeFills, boolean completeHistoryVerified) {
