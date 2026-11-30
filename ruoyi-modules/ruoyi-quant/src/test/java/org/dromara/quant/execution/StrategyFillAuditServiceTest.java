@@ -45,6 +45,19 @@ class StrategyFillAuditServiceTest {
     }
 
     @Test
+    void runtimeStatusGateDoesNotRunFullLedgerCoverageScan() {
+        var mapper = org.mockito.Mockito.mock(StrategyFillAllocationMapper.class);
+        var audit = new StrategyFillAuditService(mapper);
+        var instance = new org.dromara.quant.strategy.domain.QuantStrategyInstance();
+        instance.setId(8L);
+        org.mockito.Mockito.when(mapper.countPositionProjectionTables()).thenReturn(3);
+        org.mockito.Mockito.when(mapper.selectFillProjectionStatus(8L)).thenReturn("READY");
+
+        assertTrue(audit.isPositionProjectionStatusReady(instance));
+        org.mockito.Mockito.verify(mapper, never()).countUnprojectedStrategyFills(8L);
+    }
+
+    @Test
     void readinessDetectsMissingProjectionEventsIncludingLateOutOfOrderFills() throws Exception {
         var source = new DriverManagerDataSource("jdbc:h2:mem:projection_readiness_" + UUID.randomUUID()
             + ";MODE=MySQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE", "sa", "");
