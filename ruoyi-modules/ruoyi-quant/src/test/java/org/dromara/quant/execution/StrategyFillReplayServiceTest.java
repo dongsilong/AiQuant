@@ -143,6 +143,20 @@ class StrategyFillReplayServiceTest {
     }
 
     @Test
+    void projectionInvariantFailureBlocksTheInstanceAndDoesNotMarkReady() {
+        when(mapper.verifiedIntent(1L, "BTCUSDT", 99L)).thenReturn(verifiedOrigin());
+        when(orders.selectOne(any())).thenReturn(verifiedOrder());
+        doThrow(new IllegalStateException("inventory cycle mismatch")).when(projector)
+            .project(anyLong(), any(), any(), any(), any());
+
+        assertThrows(IllegalStateException.class, () -> replay.replay(1L, "BTCUSDT", List.of(trade(2)), true));
+
+        verify(projector).beginReplay(30L);
+        verify(projector).blockReplay(30L);
+        verify(projector, never()).completeReplay(anyLong(), any(), any());
+    }
+
+    @Test
     void sortedCompleteHistoryProjectsOnlyVerifiedOrderFacts() {
         var order = verifiedOrder();
         when(mapper.verifiedIntent(1L, "BTCUSDT", 99L)).thenReturn(verifiedOrigin());
