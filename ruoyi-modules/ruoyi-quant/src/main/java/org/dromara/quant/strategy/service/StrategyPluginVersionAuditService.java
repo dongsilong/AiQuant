@@ -69,8 +69,8 @@ public class StrategyPluginVersionAuditService {
             }
         }
 
-        List<QuantStrategyPositionState> states = new ArrayList<>(positionStateService.findUnclosed());
-        states.addAll(positionStateService.findClosedProtectionCleanupPending());
+        List<QuantStrategyPositionState> states = new ArrayList<>(positionStateService.findUnclosedAllLegs());
+        states.addAll(positionStateService.findClosedProtectionCleanupPendingAllLegs());
         Set<Long> instanceIds = states.stream().map(QuantStrategyPositionState::getInstanceId)
             .filter(java.util.Objects::nonNull).collect(java.util.stream.Collectors.toSet());
         Map<Long, Long> strategyIdByInstanceId = new HashMap<>();
@@ -123,8 +123,8 @@ public class StrategyPluginVersionAuditService {
             }
         }
 
-        List<QuantStrategyPositionState> states = new ArrayList<>(positionStateService.findUnclosed());
-        states.addAll(positionStateService.findClosedProtectionCleanupPending());
+        List<QuantStrategyPositionState> states = new ArrayList<>(positionStateService.findUnclosedAllLegs());
+        states.addAll(positionStateService.findClosedProtectionCleanupPendingAllLegs());
         Set<Long> instanceIds = states.stream().map(QuantStrategyPositionState::getInstanceId)
             .filter(java.util.Objects::nonNull).collect(java.util.stream.Collectors.toSet());
         Map<Long, Long> strategyIdByInstanceId = new HashMap<>();
