@@ -1242,11 +1242,6 @@ public class ProtectionOrderService {
     private boolean cancelProtected(Long credentialId, QuantProtectionOrder local, boolean live, Set<String> allowedTerminalStatuses, boolean requireUnfilled) {
         var credential = executionApplicationService.toCredential(executionApplicationService.requireCredential(credentialId));
         String runMode = validateProtectionMode(credential, live);
-        if ("FINISHED".equalsIgnoreCase(local.getStatus())) {
-            log.warn("保护 Algo 已进入触发终态，不能再次按撤单处理，等待成交事实与持仓对账 accountId={} symbol={} clientAlgoId={}",
-                credentialId, local.getSymbol(), local.getClientOrderId());
-            return false;
-        }
         // This local intent is known never to have reached the exchange. Treat it
         // as already quiesced; querying or canceling by client ID could create a
         // false UNKNOWN dispatch guard for an algo order that never existed.
@@ -1300,6 +1295,11 @@ public class ProtectionOrderService {
                     local.getClientOrderId(), credential.runMode(), ex.getClass().getSimpleName());
                 return false;
             }
+        }
+        if ("FINISHED".equalsIgnoreCase(local.getStatus())) {
+            log.warn("保护 Algo 已进入触发终态，不能再次按撤单处理，等待成交事实与持仓对账 accountId={} symbol={} clientAlgoId={}",
+                credentialId, local.getSymbol(), local.getClientOrderId());
+            return false;
         }
         final LiveOrderDispatcher.Ticket ticket;
         try {
