@@ -287,9 +287,15 @@ SELECT
     <select id="countPositionProjectionTables" resultType="int" timeout="3"><![CDATA[
 SELECT CASE
   WHEN COUNT(DISTINCT table_name)=3
-   AND SUM(CASE WHEN table_name='quant_strategy_position_cycle' AND column_name='position_cycle_key' THEN 1 ELSE 0 END)=1
-   AND SUM(CASE WHEN table_name='quant_strategy_position_fill_event' AND column_name='position_cycle_key' THEN 1 ELSE 0 END)=1
-   AND SUM(CASE WHEN table_name='quant_strategy_position_inventory' AND column_name='cycle_id' THEN 1 ELSE 0 END)=1
+   AND SUM(CASE WHEN table_name='quant_strategy_position_cycle'
+       AND column_name IN ('id','credential_id','symbol','strategy_instance_id','position_side','cycle_number','position_cycle_key','opened_at','closed_at') THEN 1 ELSE 0 END)=9
+   AND SUM(CASE WHEN table_name='quant_strategy_position_fill_event'
+       AND column_name IN ('credential_id','symbol','strategy_instance_id','cycle_id','exchange_trade_id','exchange_order_id',
+         'position_side','fill_role','position_cycle_key','exchange_side','quantity','fill_price','commission',
+         'commission_asset','realized_pnl','trade_time') THEN 1 ELSE 0 END)=16
+   AND SUM(CASE WHEN table_name='quant_strategy_position_inventory'
+       AND column_name IN ('credential_id','symbol','strategy_instance_id','position_side','strategy_id','open_quantity',
+         'cost_basis','realized_pnl','commissions','commission_asset','cycle_number','cycle_id','last_trade_time','last_trade_id') THEN 1 ELSE 0 END)=14
   THEN 3 ELSE LEAST(COUNT(DISTINCT table_name),2) END
 FROM information_schema.columns
 WHERE table_schema=SCHEMA()
