@@ -51,6 +51,24 @@ class TradeCycleAssemblerTest {
     }
 
     @Test
+    void hedgeConflictQuarantinesExistingCycleAndAllowsNextCycle() {
+        TradeCycleAssembler.Result result = TradeCycleAssembler.assemble(List.of(
+            fill(51L, 151L, "BUY", "LONG", "LONG", false, "1"),
+            fill(52L, 152L, "SELL", "LONG", "LONG", true, "2"),
+            fill(53L, 153L, "BUY", "LONG", "LONG", false, "2"),
+            fill(54L, 154L, "SELL", "LONG", "LONG", true, "2")
+        ));
+
+        assertEquals(4, result.allocations().size());
+        assertTrue(result.cycles().stream().anyMatch(cycle ->
+            "LONG".equals(cycle.getPositionSide()) && "RECONCILE_REQUIRED".equals(cycle.getStatus())
+                && cycle.getFillCount() == 1));
+        assertTrue(result.cycles().stream().anyMatch(cycle ->
+            "LONG".equals(cycle.getPositionSide()) && "CLOSED".equals(cycle.getStatus())
+                && cycle.getFillCount() == 2));
+    }
+
+    @Test
     void hedgeShortConflictDoesNotBlockLongCycle() {
         TradeCycleAssembler.Result result = TradeCycleAssembler.assemble(List.of(
             fill(31L, 131L, "BUY", "SHORT", "SHORT", true, "1"),
