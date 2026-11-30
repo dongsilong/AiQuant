@@ -71,7 +71,8 @@ public final class TradeCycleAssembler {
 
         cycles.sort(Comparator.comparing((Cycle cycle) -> cycle.openedAt,
             Comparator.nullsLast(Comparator.reverseOrder())).thenComparing(cycle -> cycle.id, Comparator.reverseOrder()));
-        int inferredCount = (int) cycles.stream().filter(cycle -> "INFERRED".equals(cycle.reconstructionSource)).count();
+        int inferredCount = (int) cycles.stream().filter(cycle -> "INFERRED".equals(cycle.reconstructionSource)
+            && "INFERRED".equals(cycle.reconciliationStatus)).count();
         return new Result(cycles.stream().map(Cycle::toRecord).toList(), List.copyOf(allocations), incompleteCount, inferredCount);
     }
 
