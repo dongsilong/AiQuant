@@ -257,6 +257,59 @@ class StrategyFillJournalServiceTest {
     }
 
     @Test
+    void retriesMultipleFillsWithOneExactBatchOrderLookup() {
+        var firstFill = new ExchangeGateway.TradeSnapshot("BTCUSDT", 101L, 202L, "BUY", BigDecimal.ONE, BigDecimal.TEN,
+            new BigDecimal("0.01"), BigDecimal.ZERO, Instant.parse("2026-10-17T00:00:00.123Z"), "USDT");
+        var secondFill = new ExchangeGateway.TradeSnapshot("ETHUSDT", 102L, 203L, "SELL", BigDecimal.ONE, BigDecimal.TEN,
+            new BigDecimal("0.01"), BigDecimal.ZERO, Instant.parse("2026-10-17T00:01:00.123Z"), "USDT");
+        var firstRecord = pendingRecord(firstFill, 77L);
+        var secondRecord = pendingRecord(secondFill, 78L);
+        when(journal.selectPending(1L, 100)).thenReturn(java.util.List.of(firstRecord, secondRecord));
+        when(journal.selectByKey(1L, "BTCUSDT", 101L)).thenReturn(firstRecord);
+        when(journal.selectByKey(1L, "ETHUSDT", 102L)).thenReturn(secondRecord);
+        when(journal.updateStatus(anyLong(), eq("ATTRIBUTED"), isNull())).thenReturn(1);
+
+        var firstOrder = strategyOrder("BTCUSDT", 202L);
+        var secondOrder = strategyOrder("ETHUSDT", 203L);
+        when(orders.selectList(any())).thenReturn(java.util.List.of(firstOrder, secondOrder));
+
+        assertEquals(2, service.retryPending(1L));
+
+        verify(orders, times(1)).selectList(any());
+        verify(orders, never()).selectOne(any());
+        verify(allocations).allocate(firstFill, firstOrder, 1L);
+        verify(allocations).allocate(secondFill, secondOrder, 1L);
+    }
+
+    private static StrategyFillJournalRecord pendingRecord(ExchangeGateway.TradeSnapshot fill, Long id) {
+        var record = new StrategyFillJournalRecord();
+        record.setId(id);
+        record.setCredentialId(1L);
+        record.setSymbol(fill.symbol());
+        record.setExchangeTradeId(fill.tradeId());
+        record.setExchangeOrderId(fill.orderId());
+        record.setSide(fill.side());
+        record.setQuantity(fill.quantity());
+        record.setPrice(fill.price());
+        record.setCommission(fill.commission());
+        record.setCommissionAsset(fill.commissionAsset());
+        record.setRealizedPnl(fill.realizedPnl());
+        record.setTradeTime(java.time.LocalDateTime.ofInstant(fill.time(), java.time.ZoneOffset.UTC));
+        record.setAttributionStatus("WAITING_ORDER");
+        return record;
+    }
+
+    private static QuantOrder strategyOrder(String symbol, Long exchangeOrderId) {
+        var order = new QuantOrder();
+        order.setCredentialId(1L);
+        order.setSymbol(symbol);
+        order.setExchangeOrderId(exchangeOrderId);
+        order.setStrategyId(3L);
+        order.setStrategyInstanceId(4L);
+        return order;
+    }
+
+    @Test
     void fillJournalSqlPreventsStaleWorkersFromRegressingAttributedOrConflictStates() throws Exception {
         try (var stream = getClass().getClassLoader().getResourceAsStream("mapper/quant/StrategyFillJournalMapper.xml")) {
             org.junit.jupiter.api.Assertions.assertNotNull(stream, "fill journal mapper XML must be available");
