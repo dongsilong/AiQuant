@@ -27,6 +27,16 @@ public interface StrategyPositionProjectionMapper {
 
     String cyclePositionKey(@Param("cycleId") long cycleId);
 
+    int beginReplay(@Param("instanceId") long instanceId);
+
+    int blockReplay(@Param("instanceId") long instanceId);
+
+    int completeReplay(@Param("instanceId") long instanceId, @Param("tradeTime") LocalDateTime tradeTime, @Param("tradeId") Long tradeId);
+
+    int advanceReplayCursor(@Param("instanceId") long instanceId, @Param("tradeTime") LocalDateTime tradeTime, @Param("tradeId") long tradeId);
+
+    Map<String, Object> replayCursor(@Param("instanceId") long instanceId);
+
     int openCycle(@Param("id") long id, @Param("credentialId") long credentialId, @Param("symbol") String symbol, @Param("instanceId") long instanceId,
                   @Param("side") String side, @Param("cycle") long cycle, @Param("positionCycleKey") String positionCycleKey, @Param("openedAt") LocalDateTime openedAt);
 
