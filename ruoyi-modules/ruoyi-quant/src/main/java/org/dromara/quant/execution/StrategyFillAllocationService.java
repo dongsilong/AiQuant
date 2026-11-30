@@ -157,8 +157,10 @@ public class StrategyFillAllocationService {
             return;
         }
         try {
-            mapper.insertAllocation(credentialId, symbol, fill.tradeId(), fill.orderId(), order.getStrategyId(), order.getStrategyInstanceId(),
-                fill.side().toUpperCase(Locale.ROOT), fill.quantity(), fill.price(), fee, feeAsset, pnl, when);
+            if (mapper.insertAllocation(credentialId, symbol, fill.tradeId(), fill.orderId(), order.getStrategyId(), order.getStrategyInstanceId(),
+                fill.side().toUpperCase(Locale.ROOT), fill.quantity(), fill.price(), fee, feeAsset, pnl, when) != 1) {
+                throw new IllegalStateException("策略成交分账未能持久化");
+            }
         } catch (DuplicateKeyException race) {
             // A second reconciler may have committed the same exchange fill.
             existing = mapper.getAllocation(credentialId, symbol, fill.tradeId());
