@@ -35,9 +35,12 @@ public class StrategyFillAuditController {
                                                                        @RequestParam(required = false) String symbol,
                                                                        @RequestParam(defaultValue = "100") int limit,
                                                                        @RequestParam(required = false) String cursorSymbol,
-                                                                       @RequestParam(required = false) String cursorTradeId) {
+                                                                       @RequestParam(required = false) String cursorTradeId,
+                                                                       @RequestParam(required = false) String snapshotSymbol,
+                                                                       @RequestParam(required = false) String snapshotTradeId) {
         return R.ok(audit.reconcile(Long.valueOf(credentialId), symbol, limit, cursorSymbol,
-            cursorTradeId == null || cursorTradeId.isBlank() ? null : Long.valueOf(cursorTradeId)));
+            cursorTradeId == null || cursorTradeId.isBlank() ? null : Long.valueOf(cursorTradeId),
+            snapshotSymbol, snapshotTradeId == null || snapshotTradeId.isBlank() ? null : Long.valueOf(snapshotTradeId)));
     }
 
     /** 查询未归属或归属冲突的原始成交事实。 */
