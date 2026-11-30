@@ -37,6 +37,20 @@ public class StrategyFillAuditService {
     }
 
     /**
+     * 投影账本为可选能力：完全未安装时保持旧策略行为；部分安装或实例未 READY 时禁止新开仓。
+     */
+    public boolean isPositionProjectionReady(org.dromara.quant.strategy.domain.QuantStrategyInstance instance) {
+        if (instance == null) {
+            return false;
+        }
+        int schemaCount = mapper.countPositionProjectionTables();
+        if (schemaCount < 0 || schemaCount > 3) {
+            throw new IllegalStateException("持仓投影表结构检测返回无效结果");
+        }
+        return schemaCount == 0 || schemaCount == 3 && "READY".equals(instance.getFillProjectionStatus());
+    }
+
+    /**
      * 汇总已分配、未分配及冲突隔离的成交事实。
      */
     public Summary summarize(Long credentialId, Long strategyId, Long instanceId, String symbol) {
