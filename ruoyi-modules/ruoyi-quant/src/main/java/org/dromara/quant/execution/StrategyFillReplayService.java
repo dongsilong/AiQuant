@@ -73,10 +73,15 @@ public class StrategyFillReplayService {
         Long instanceId = expectedInstanceId;
         Long strategyId = null;
         for (var trade : sorted) {
+            QuantOrder order = orders.selectOne(new LambdaQueryWrapper<QuantOrder>()
+                .eq(QuantOrder::getCredentialId, credentialId)
+                .eq(QuantOrder::getSymbol, normalizedSymbol)
+                .eq(QuantOrder::getExchangeOrderId, trade.orderId()));
             Map<String, Object> origin = provenance.verifiedIntent(credentialId, normalizedSymbol, trade.orderId());
             if (origin == null || !(origin.get("position_side") instanceof String) || !(origin.get("fill_role") instanceof String)
                 || !(origin.get("strategy_instance_id") instanceof Number) || !(origin.get("strategy_id") instanceof Number)) {
-                return quarantined(instanceId, trade.tradeId());
+                Long unresolvedInstanceId = instanceId != null ? instanceId : order == null ? null : order.getStrategyInstanceId();
+                return quarantined(unresolvedInstanceId, trade.tradeId());
             }
             long originInstanceId = ((Number) origin.get("strategy_instance_id")).longValue();
             long originStrategyId = ((Number) origin.get("strategy_id")).longValue();
@@ -86,10 +91,6 @@ public class StrategyFillReplayService {
             }
             instanceId = originInstanceId;
             strategyId = originStrategyId;
-            QuantOrder order = orders.selectOne(new LambdaQueryWrapper<QuantOrder>()
-                .eq(QuantOrder::getCredentialId, credentialId)
-                .eq(QuantOrder::getSymbol, normalizedSymbol)
-                .eq(QuantOrder::getExchangeOrderId, trade.orderId()));
             if (order == null || order.getClientOrderId() == null
                 || !order.getClientOrderId().equals(origin.get("client_order_id"))
                 || !Objects.equals(order.getStrategyId(), originStrategyId)
