@@ -384,7 +384,7 @@ public class TradingReconciliationService {
             }
         }
 
-        if ("LIVE".equalsIgnoreCase(credential.getRunMode())) {
+        {
             int retried = transaction.execute(status -> fillJournal.retryPending(credential.getId()));
             if (retried > 0 && tradeCycleProjectionService != null) {
                 for (String symbol : ordersBySymbol.keySet()) {
@@ -1065,9 +1065,7 @@ public class TradingReconciliationService {
 
             boolean[] financialLedgerConflict = {false};
             transaction.executeWithoutResult(status -> {
-                if ("LIVE".equalsIgnoreCase(credential.getRunMode())) {
-                    fillJournal.retryPending(credential.getId());
-                }
+                fillJournal.retryPending(credential.getId());
                 try {
                     syncFinancialEvents(credential, income);
                     incomeSyncCursorService.advance(credential.getId(), incomeCursorEnd);
@@ -1199,7 +1197,7 @@ public class TradingReconciliationService {
                     hasBacklog, TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - collectionStartedAt));
             }
         }
-        if ("LIVE".equalsIgnoreCase(credential.getRunMode()) && !processedSymbols.isEmpty()) {
+        if (!processedSymbols.isEmpty()) {
             int retried = transaction.execute(status -> fillJournal.retryPending(credential.getId()));
             if (retried > 0 && tradeCycleProjectionService != null) {
                 for (String symbol : processedSymbols) {
