@@ -433,7 +433,7 @@ cycle_rows AS (
     GROUP BY credential_id,symbol,strategy_instance_id,position_side,cycle_number
 ),
 inventory_rows AS (
-    SELECT inv.credential_id,inv.symbol,inv.strategy_instance_id,inv.position_side,
+    SELECT inv.credential_id,inv.symbol,inv.strategy_id,inv.strategy_instance_id,inv.position_side,
            inv.open_quantity,inv.cost_basis,inv.realized_pnl,inv.commissions,inv.commission_asset,
            inv.cycle_number,inv.cycle_id,
            c.id AS latest_cycle_id,c.position_cycle_key AS latest_cycle_key,c.closed_at AS cycle_closed_at,
@@ -480,6 +480,7 @@ SELECT k.credential_id,k.symbol,k.exchange_trade_id,
        c.position_cycle_key AS cycle_position_key,c.strategy_instance_id AS cycle_instance_id,
        c.position_side AS cycle_position_side,c.credential_id AS cycle_credential_id,
        c.symbol AS cycle_symbol,c.cycle_number AS cycle_number,
+       ia.strategy_id AS inventory_strategy_id,
        ia.open_quantity AS inventory_open_quantity,ia.cost_basis AS inventory_cost_basis,
        ia.realized_pnl AS inventory_realized_pnl,ia.commissions AS inventory_commissions,
        ia.commission_asset AS inventory_commission_asset,ia.cycle_number AS inventory_cycle_number,
@@ -495,6 +496,7 @@ SELECT k.credential_id,k.symbol,k.exchange_trade_id,
          WHEN p.exchange_trade_id IS NULL THEN 'NOT_APPLICABLE_NOT_PROJECTED'
          WHEN ia.credential_id IS NULL THEN 'INVENTORY_NOT_FOUND'
          WHEN p.cycle_id IS NOT NULL AND ia.latest_cycle_id IS NOT NULL AND p.cycle_id<>ia.latest_cycle_id THEN 'NOT_CURRENT_INVENTORY_CYCLE'
+         WHEN NOT (ia.strategy_id <=> p.strategy_id) THEN 'INVENTORY_STRATEGY_MISMATCH'
          WHEN ia.cycle_number=0 AND ia.open_quantity=0 AND ia.cycle_id IS NULL THEN 'INVENTORY_EMPTY'
          WHEN ia.latest_cycle_id IS NULL THEN 'INVENTORY_CYCLE_MISSING'
          WHEN ia.cycle_row_count>1 THEN 'INVENTORY_DUPLICATE_CYCLE_NUMBER'
