@@ -315,15 +315,19 @@ SET fill_projection_status='BLOCKED'
 WHERE id=#{instanceId} AND fill_projection_status='READY']]></update>
     <select id="countUnprojectedStrategyFills" resultType="int" timeout="8"><![CDATA[
 WITH raw_fills AS (
-    SELECT credential_id,symbol,exchange_trade_id
-    FROM quant_trade
-    WHERE strategy_instance_id=#{instanceId}
+    SELECT t.credential_id,t.symbol,t.exchange_trade_id
+    FROM quant_trade t
+    LEFT JOIN quant_strategy_order_intent i
+      ON i.credential_id=t.credential_id AND i.symbol=t.symbol AND i.exchange_order_id=t.exchange_order_id
+    WHERE t.strategy_instance_id=#{instanceId} OR i.strategy_instance_id=#{instanceId}
     UNION
     SELECT j.credential_id,j.symbol,j.exchange_trade_id
     FROM quant_strategy_fill_journal j
-    INNER JOIN quant_order o
+    LEFT JOIN quant_order o
       ON o.credential_id=j.credential_id AND o.symbol=j.symbol AND o.exchange_order_id=j.exchange_order_id
-     AND o.strategy_instance_id=#{instanceId}
+    LEFT JOIN quant_strategy_order_intent i
+      ON i.credential_id=j.credential_id AND i.symbol=j.symbol AND i.exchange_order_id=j.exchange_order_id
+    WHERE o.strategy_instance_id=#{instanceId} OR i.strategy_instance_id=#{instanceId}
 ),
 projection_fills AS (
     SELECT credential_id,symbol,exchange_trade_id,trade_time
