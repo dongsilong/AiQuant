@@ -51,6 +51,9 @@ public interface StrategyFillAllocationMapper {
     /** Number of optional projection tables currently installed (0..3). */
     int countPositionProjectionTables();
 
+    /** Count attributed strategy fills newer than the instance's committed projection cursor. */
+    int countUnprojectedStrategyFills(@Param("instanceId") Long instanceId);
+
     /** Fixed upper bound including optional position projection identities. */
     Map<String, Object> selectProjectionAuditUpperBound(@Param("credentialId") Long credentialId, @Param("symbol") String symbol);
 
