@@ -388,6 +388,7 @@ SELECT k.credential_id,k.symbol,k.exchange_trade_id,
        p.price AS projection_price,p.fee AS projection_fee,p.fee_asset AS projection_fee_asset,
        p.realized_pnl AS projection_realized_pnl,p.trade_time AS projection_trade_time,
        p.cycle_id AS projection_cycle_id,
+       a.strategy_id AS allocation_strategy_id,a.strategy_instance_id AS allocation_instance_id,
        i.strategy_id AS intent_strategy_id,i.strategy_instance_id AS intent_instance_id,
        i.position_side AS intent_position_side,i.fill_role AS intent_fill_role,
        i.exchange_side AS intent_exchange_side,i.position_cycle_key AS intent_cycle_key,
@@ -397,7 +398,7 @@ SELECT k.credential_id,k.symbol,k.exchange_trade_id,
        CASE
          WHEN COALESCE(p.row_total,0)>1 THEN 'DUPLICATE_PROJECTION_IDENTITY'
          WHEN COALESCE(i.row_total,0)>1 THEN 'PROJECTION_DUPLICATE_ORDER_INTENT'
-         WHEN p.exchange_trade_id IS NULL THEN 'NOT_PROJECTED_OPT_IN'
+         WHEN p.exchange_trade_id IS NULL THEN 'NOT_PROJECTED'
          WHEN j.exchange_trade_id IS NULL AND a.exchange_trade_id IS NULL AND t.exchange_trade_id IS NULL THEN 'PROJECTION_WITHOUT_SOURCE_FILL'
          WHEN j.exchange_trade_id IS NULL THEN 'PROJECTION_WITHOUT_JOURNAL'
          WHEN t.exchange_trade_id IS NULL THEN 'PROJECTION_WITHOUT_ACCOUNT_TRADE'
@@ -407,8 +408,11 @@ SELECT k.credential_id,k.symbol,k.exchange_trade_id,
          WHEN i.exchange_order_id IS NULL THEN 'PROJECTION_ORDER_INTENT_MISSING'
          WHEN NOT (p.exchange_order_id <=> i.exchange_order_id) THEN 'PROJECTION_ORDER_ID_MISMATCH'
          WHEN NOT (p.strategy_id <=> i.strategy_id) THEN 'PROJECTION_STRATEGY_MISMATCH'
+         WHEN NOT (p.strategy_id <=> a.strategy_id) THEN 'PROJECTION_ALLOCATION_STRATEGY_MISMATCH'
          WHEN NOT (p.strategy_instance_id <=> i.strategy_instance_id) THEN 'PROJECTION_INSTANCE_MISMATCH'
+         WHEN NOT (p.strategy_instance_id <=> a.strategy_instance_id) THEN 'PROJECTION_ALLOCATION_INSTANCE_MISMATCH'
          WHEN NOT (UPPER(p.position_side) <=> UPPER(i.position_side)) THEN 'PROJECTION_POSITION_SIDE_MISMATCH'
+         WHEN j.position_side IS NOT NULL AND UPPER(j.position_side) NOT IN ('BOTH',UPPER(p.position_side)) THEN 'PROJECTION_JOURNAL_POSITION_SIDE_MISMATCH'
          WHEN NOT (UPPER(p.fill_role) <=> UPPER(i.fill_role)) THEN 'PROJECTION_FILL_ROLE_MISMATCH'
          WHEN NOT (UPPER(p.exchange_side) <=> UPPER(i.exchange_side)) THEN 'PROJECTION_EXCHANGE_SIDE_MISMATCH'
          WHEN NOT (p.position_cycle_key <=> i.position_cycle_key) THEN 'PROJECTION_CYCLE_KEY_MISMATCH'
@@ -417,6 +421,7 @@ SELECT k.credential_id,k.symbol,k.exchange_trade_id,
          WHEN NOT (c.position_cycle_key <=> p.position_cycle_key) THEN 'PROJECTION_CYCLE_LINK_MISMATCH'
          WHEN NOT (c.strategy_instance_id <=> p.strategy_instance_id) THEN 'PROJECTION_CYCLE_INSTANCE_MISMATCH'
          WHEN NOT (UPPER(c.position_side) <=> UPPER(p.position_side)) THEN 'PROJECTION_CYCLE_SIDE_MISMATCH'
+         WHEN c.opened_at>p.trade_time OR (c.closed_at IS NOT NULL AND c.closed_at<p.trade_time) THEN 'PROJECTION_CYCLE_TIME_RANGE_MISMATCH'
          WHEN NOT (p.exchange_order_id <=> j.exchange_order_id) THEN 'PROJECTION_JOURNAL_ORDER_MISMATCH'
          WHEN NOT (p.exchange_order_id <=> a.exchange_order_id) THEN 'PROJECTION_ALLOCATION_ORDER_MISMATCH'
          WHEN NOT (UPPER(p.exchange_side) <=> UPPER(j.side)) THEN 'PROJECTION_JOURNAL_SIDE_MISMATCH'
