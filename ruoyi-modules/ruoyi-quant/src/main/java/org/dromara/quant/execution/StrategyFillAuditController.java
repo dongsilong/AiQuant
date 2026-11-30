@@ -28,7 +28,7 @@ public class StrategyFillAuditController {
         return R.ok(audit.summarize(Long.valueOf(credentialId), Long.valueOf(strategyId), Long.valueOf(instanceId), symbol));
     }
 
-    /** 只读分页对比原始成交、策略分账与不可变订单意图；首屏附带全量身份覆盖统计。 */
+    /** 只读分页对比原始成交、策略分账、不可变订单意图及已部署的持仓投影；首屏附带覆盖统计。 */
     @GetMapping("/reconcile")
     @SaCheckPermission("quant:allocation:view")
     public R<StrategyFillAuditService.LedgerReconciliation> reconcile(@RequestParam String credentialId,
