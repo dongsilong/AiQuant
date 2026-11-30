@@ -337,7 +337,7 @@ class ProtectionOrderServiceTest {
         assertTrue(service.cancelStrategyProtection(1L, position, "FIRST_TP"));
 
         verify(gateway).cancelProtectionOrder(argThat(request -> local.getClientOrderId().equals(request.clientOrderId())
-            && Long.valueOf(55L).equals(request.algoId())));
+            && Long.valueOf(55L).equals(request.orderId())));
         verify(dispatcher).recoveredFromExchange(1L, "BTCUSDT", "pending-protection-cancel", local.getClientOrderId(), 55L);
         assertEquals("CANCELED", local.getStatus());
     }
