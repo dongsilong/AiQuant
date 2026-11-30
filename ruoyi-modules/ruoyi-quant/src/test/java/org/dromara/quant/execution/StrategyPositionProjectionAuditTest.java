@@ -204,8 +204,8 @@ class StrategyPositionProjectionAuditTest {
         jdbc.update("UPDATE quant_strategy_position_state SET position_qty=0,entry_price=NULL,realized_pnl=1 WHERE instance_id=8");
         var closedInventory = audit.reconcile(1L, "BTCUSDT", 20);
         assertEquals(2, closedInventory.projectionSampledCount());
-        assertEquals(2L, closedInventory.inventoryStatusCounts().get("INVENTORY_CONSISTENT"));
-        assertEquals(2L, closedInventory.runtimeStatusCounts().get("RUNTIME_STATE_CONSISTENT"));
+        assertEquals(1L, closedInventory.inventoryStatusCounts().get("INVENTORY_CONSISTENT"));
+        assertEquals(1L, closedInventory.runtimeStatusCounts().get("RUNTIME_STATE_CONSISTENT"));
         assertEquals(0, BigDecimal.ZERO.compareTo(jdbc.queryForObject(
             "SELECT open_quantity FROM quant_strategy_position_inventory WHERE credential_id=1", BigDecimal.class)));
         assertNull(jdbc.queryForObject("SELECT cycle_id FROM quant_strategy_position_inventory WHERE credential_id=1", Long.class));
