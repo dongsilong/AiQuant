@@ -2778,6 +2778,19 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         if (signal.isEmpty()) {
             return;
         }
+        if (fillAudit != null) {
+            try {
+                runtime.fillProjectionReady = fillAudit.isPositionProjectionReady(runtime.instance);
+            } catch (RuntimeException ex) {
+                runtime.fillProjectionReady = false;
+                log.error("开仓前无法实时核实策略成交投影，拒绝派单 instanceId={} symbol={}",
+                    runtime.instance.getId(), runtime.symbol.getSymbol(), ex);
+            }
+            if (!runtime.fillProjectionReady) {
+                logEntryDecision(runtime, context, "STRATEGY_FILL_PROJECTION_NOT_READY", "策略成交投影水位落后或账本身份不一致，拒绝开仓派单");
+                return;
+            }
+        }
 
         if (!runtime.entryRetryGate.due(System.currentTimeMillis())) {
             return;
