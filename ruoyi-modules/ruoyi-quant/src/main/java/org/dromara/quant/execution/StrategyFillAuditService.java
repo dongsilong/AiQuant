@@ -120,6 +120,8 @@ public class StrategyFillAuditService {
             row -> String.valueOf(row.get("reconciliation_status")), java.util.LinkedHashMap::new, java.util.stream.Collectors.counting()));
         List<Map<String, Object>> projectionFetched = List.of();
         Map<String, Long> projectionStatusCounts = Map.of();
+        Map<String, Long> inventoryStatusCounts = Map.of();
+        Map<String, Long> runtimeStatusCounts = Map.of();
         Map<String, String> projectionCoverage = new java.util.LinkedHashMap<>();
         String projectionStatus = projectionSchemaCount == 3 ? "INSTALLED" : projectionSchemaCount == 0 ? "NOT_INSTALLED" : "PARTIAL_SCHEMA";
         boolean projectionHasMore = false;
@@ -144,6 +146,10 @@ public class StrategyFillAuditService {
                 row -> String.valueOf(row.get("reconciliation_status")), java.util.LinkedHashMap::new, java.util.stream.Collectors.counting()));
             projectionStatusCounts = projectionFetched.stream().collect(java.util.stream.Collectors.groupingBy(
                 row -> String.valueOf(row.get("projection_reconciliation_status")), java.util.LinkedHashMap::new, java.util.stream.Collectors.counting()));
+            inventoryStatusCounts = projectionFetched.stream().collect(java.util.stream.Collectors.groupingBy(
+                row -> String.valueOf(row.get("inventory_reconciliation_status")), java.util.LinkedHashMap::new, java.util.stream.Collectors.counting()));
+            runtimeStatusCounts = projectionFetched.stream().collect(java.util.stream.Collectors.groupingBy(
+                row -> String.valueOf(row.get("runtime_reconciliation_status")), java.util.LinkedHashMap::new, java.util.stream.Collectors.counting()));
             if (normalizedCursorSymbol == null) {
                 Map<String, Object> rawProjectionCoverage = mapper.summarizePositionProjectionCoverage(
                     credentialId, normalized, normalizedSnapshotSymbol, snapshotTradeId);
@@ -177,7 +183,7 @@ public class StrategyFillAuditService {
             coverage, hasMore, nextCursorSymbol, nextCursorTradeId, normalizedSnapshotSymbol,
             snapshotTradeId == null ? null : snapshotTradeId.toString(),
             "quant_trade 基础表未定义 commission_asset，commission 和 realized_pnl 默认 0，无法区分真实零值与未采集值；原始成交时间与采集水位按 UTC 毫秒比较，账户成交时间仅秒精度，同秒边界无法确定先后时标记精度未知",
-            projectionStatus, projectionFetched.size(), projectionStatusCounts, projectionFetched, projectionCoverage);
+            projectionStatus, projectionFetched.size(), projectionStatusCounts, inventoryStatusCounts, runtimeStatusCounts, projectionFetched, projectionCoverage);
     }
 
     public record LedgerReconciliation(String credentialId, String symbol, int sampleLimit, int sampledCount,
@@ -185,6 +191,7 @@ public class StrategyFillAuditService {
                                        String statusCountScope, String gapClassificationScope, String scanConsistencyScope, String coverageScope, Map<String, String> coverage,
                                        boolean hasMore, String nextCursorSymbol, String nextCursorTradeId, String snapshotSymbol, String snapshotTradeId, String financialComparisonScope,
                                        String projectionStatus, int projectionSampledCount, Map<String, Long> projectionStatusCounts,
+                                       Map<String, Long> inventoryStatusCounts, Map<String, Long> runtimeStatusCounts,
                                        List<Map<String, Object>> projectionRecords, Map<String, String> projectionCoverage) {
     }
 
