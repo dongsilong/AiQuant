@@ -30,10 +30,11 @@ public class StrategyFillAuditService {
 
     private static BigDecimal nullableDecimal(Map<String, Object> values, String field) {
         Object value = values.get(field);
-        return value instanceof BigDecimal decimal ? decimal : null;
+        return value instanceof Number number ? new BigDecimal(number.toString()) : null;
     }
 
-    private void replayCurrentCycleCostBasis(Long credentialId, Map<String, Object> row) {
+    private void replayCurrentCycleCostBasis(Long credentialId, Map<String, Object> row,
+                                             Map<String, List<Map<String, Object>>> eventCache) {
         if (!"INVENTORY_COST_BASIS_UNVERIFIABLE".equals(row.get("inventory_reconciliation_status"))) {
             return;
         }
@@ -49,28 +50,47 @@ public class StrategyFillAuditService {
             row.put("inventory_reconciliation_status", "INVENTORY_EVENT_REPLAY_UNVERIFIABLE");
             return;
         }
-        List<Map<String, Object>> events = mapper.selectInventoryCycleFillEvents(
-            credentialId, symbol, instance.longValue(), side, cycle.longValue());
+        String inventoryKey = symbol + "|" + instance.longValue() + "|" + side + "|" + cycle.longValue();
+        List<Map<String, Object>> events = eventCache.computeIfAbsent(inventoryKey, key ->
+            mapper.selectInventoryCycleFillEvents(credentialId, symbol, instance.longValue(), side, cycle.longValue()));
         if (events.isEmpty()) {
             row.put("inventory_reconciliation_status", "INVENTORY_EVENT_REPLAY_UNVERIFIABLE");
             return;
         }
         StrategyPositionAccounting.State replayed = StrategyPositionAccounting.State.empty();
+        String expectedFeeAsset = String.valueOf(row.get("inventory_commission_asset"));
+        String replayFeeAsset = null;
+        Object previousTradeTime = null;
         try {
             for (Map<String, Object> event : events) {
                 Object roleValue = event.get("fill_role");
                 Object positionSideValue = event.get("position_side");
                 Object exchangeSideValue = event.get("exchange_side");
+                Object tradeId = event.get("exchange_trade_id");
+                Object tradeTime = event.get("trade_time");
+                Object feeAssetValue = event.get("commission_asset");
                 BigDecimal quantity = nullableDecimal(event, "quantity");
                 BigDecimal price = nullableDecimal(event, "fill_price");
                 BigDecimal commission = nullableDecimal(event, "commission");
                 BigDecimal realizedPnl = nullableDecimal(event, "realized_pnl");
-                if (!(roleValue instanceof String role) || !(positionSideValue instanceof String positionSide)
-                    || !(exchangeSideValue instanceof String exchangeSide) || quantity == null || price == null
-                    || commission == null || realizedPnl == null) {
+                if (!(tradeId instanceof Number) || tradeTime == null
+                    || !(roleValue instanceof String role) || !(positionSideValue instanceof String positionSide)
+                    || !(exchangeSideValue instanceof String exchangeSide) || !(feeAssetValue instanceof String feeAsset)
+                    || quantity == null || price == null || commission == null || realizedPnl == null) {
                     row.put("inventory_reconciliation_status", "INVENTORY_EVENT_REPLAY_UNVERIFIABLE");
                     return;
                 }
+                if (previousTradeTime != null && previousTradeTime.equals(tradeTime)) {
+                    row.put("inventory_reconciliation_status", "INVENTORY_EVENT_ORDER_UNVERIFIABLE");
+                    return;
+                }
+                if (replayFeeAsset == null) {
+                    replayFeeAsset = feeAsset;
+                } else if (!replayFeeAsset.equalsIgnoreCase(feeAsset)) {
+                    row.put("inventory_reconciliation_status", "INVENTORY_MIXED_FEE_ASSETS");
+                    return;
+                }
+                previousTradeTime = tradeTime;
                 replayed = StrategyPositionAccounting.apply(replayed, new StrategyPositionAccounting.Fill(
                     StrategyPositionAccounting.PositionSide.valueOf(positionSide),
                     StrategyPositionAccounting.Role.valueOf(role), exchangeSide, quantity, price, commission, realizedPnl));
@@ -79,11 +99,23 @@ public class StrategyFillAuditService {
             row.put("inventory_reconciliation_status", "INVENTORY_EVENT_REPLAY_INVALID");
             return;
         }
+        if (!replayFeeAsset.equalsIgnoreCase(expectedFeeAsset)) {
+            row.put("inventory_reconciliation_status", "INVENTORY_COMMISSION_ASSET_MISMATCH");
+            return;
+        }
         row.put("inventory_replayed_quantity", replayed.openQuantity().toPlainString());
         row.put("inventory_replayed_cost_basis", replayed.costBasis().toPlainString());
+        row.put("inventory_replayed_realized_pnl", replayed.realizedPnl().toPlainString());
+        row.put("inventory_replayed_commissions", replayed.commissions().toPlainString());
         row.put("inventory_cost_basis_replay_status",
             replayed.openQuantity().compareTo(expectedQuantity) != 0 ? "INVENTORY_QUANTITY_MISMATCH"
                 : replayed.costBasis().compareTo(expectedCost) != 0 ? "INVENTORY_COST_BASIS_MISMATCH"
+                : nullableDecimal(row, "inventory_realized_pnl") == null
+                    || replayed.realizedPnl().compareTo(nullableDecimal(row, "inventory_realized_pnl")) != 0
+                    ? "INVENTORY_REALIZED_PNL_MISMATCH"
+                : nullableDecimal(row, "inventory_commissions") == null
+                    || replayed.commissions().compareTo(nullableDecimal(row, "inventory_commissions")) != 0
+                    ? "INVENTORY_COMMISSION_TOTAL_MISMATCH"
                 : "INVENTORY_COST_BASIS_REPLAY_CONSISTENT");
         row.put("inventory_reconciliation_status", row.get("inventory_cost_basis_replay_status"));
     }
@@ -246,12 +278,11 @@ public class StrategyFillAuditService {
             }
             statusCounts = fetched.stream().collect(java.util.stream.Collectors.groupingBy(
                 row -> String.valueOf(row.get("reconciliation_status")), java.util.LinkedHashMap::new, java.util.stream.Collectors.counting()));
-            projectionStatusCounts = projectionFetched.stream().collect(java.util.stream.Collectors.groupingBy(
-                row -> String.valueOf(row.get("projection_reconciliation_status")), java.util.LinkedHashMap::new, java.util.stream.Collectors.counting()));
+            Map<String, List<Map<String, Object>>> inventoryEventCache = new java.util.HashMap<>();
             Map<String, String> inventoryStatuses = new java.util.LinkedHashMap<>();
             Map<String, String> runtimeStatuses = new java.util.LinkedHashMap<>();
             for (Map<String, Object> row : projectionFetched) {
-                replayCurrentCycleCostBasis(credentialId, row);
+                replayCurrentCycleCostBasis(credentialId, row, inventoryEventCache);
                 Object instance = row.get("projection_instance_id");
                 Object side = row.get("projection_position_side");
                 if (instance != null && side != null) {
@@ -264,6 +295,8 @@ public class StrategyFillAuditService {
                     }
                 }
             }
+            projectionStatusCounts = projectionFetched.stream().collect(java.util.stream.Collectors.groupingBy(
+                row -> String.valueOf(row.get("projection_reconciliation_status")), java.util.LinkedHashMap::new, java.util.stream.Collectors.counting()));
             inventoryStatusCounts = inventoryStatuses.values().stream().collect(java.util.stream.Collectors.groupingBy(
                 value -> value, java.util.LinkedHashMap::new, java.util.stream.Collectors.counting()));
             runtimeStatusCounts = runtimeStatuses.values().stream().collect(java.util.stream.Collectors.groupingBy(
