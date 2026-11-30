@@ -922,6 +922,32 @@ class TradingReconciliationTransactionTest {
     }
 
     @Test
+    void periodicSyncRetriesLiveFillAttributionAfterOrderAndFillFactsCommit() {
+        TradingReconciliationService reconciliation = service();
+        try {
+            when(fillCursors.selectSymbols(1L)).thenReturn(List.of("BTCUSDT"));
+            when(orders.selectHistoricalSymbolsByCredential(1L)).thenReturn(List.of());
+            when(gateway.queryTrades(any(), eq("BTCUSDT"), any())).thenReturn(List.of());
+            when(fillJournal.retryPending(1L)).thenAnswer(invocation -> {
+                assertTrue(TransactionSynchronizationManager.isActualTransactionActive(),
+                    "pending fill attribution must run in a short persistence transaction");
+                return 1;
+            });
+
+            Integer backlog = org.springframework.test.util.ReflectionTestUtils.invokeMethod(reconciliation,
+                "syncHistoricalSymbolFacts", credential(), null, List.of(), List.of(), List.of(),
+                new ExchangeGateway.TimeRange(Instant.now().minusSeconds(3600), Instant.now()));
+
+            assertEquals(0, backlog);
+            verify(fillJournal).retryPending(1L);
+            verify(tradeCycleProjection).markDirty(1L, "BTCUSDT");
+            verify(tradeCycleProjection).projectNow(1L, "BTCUSDT");
+        } finally {
+            reconciliation.shutdownPositionSnapshotRetries();
+        }
+    }
+
+    @Test
     void manualSyncDoesNotAdvanceFillCursorWhenStoredCursorPredatesCollectedWindow() {
         initializeManualSyncMapperMetadata();
         Instant now = Instant.now();
