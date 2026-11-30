@@ -188,6 +188,7 @@ public class StrategyRuntimeService {
      * Limit detailed stale-exposure diagnostics while the strategy is blocked.
      */
     private final Map<Long, Long> nextExposureDiagnosticLogAt = new ConcurrentHashMap<>();
+    private final Map<Long, Long> nextFillProjectionDiagnosticLogAt = new ConcurrentHashMap<>();
     @Autowired
     private org.dromara.quant.decision.TradeDecisionLogService decisionLogs;
     @Autowired
@@ -1414,7 +1415,12 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                 fillProjectionReady = fillAudit.isPositionProjectionReady(instance);
             } catch (RuntimeException ex) {
                 fillProjectionReady = false;
-                log.error("策略持仓投影结构或状态不可核实，暂停新开仓 instanceId={}", instance.getId(), ex);
+                long now = System.currentTimeMillis();
+                Long nextLogAt = nextFillProjectionDiagnosticLogAt.get(instance.getId());
+                if (nextLogAt == null || now >= nextLogAt) {
+                    nextFillProjectionDiagnosticLogAt.put(instance.getId(), now + 60_000L);
+                    log.error("策略持仓投影结构或状态不可核实，暂停新开仓 instanceId={}", instance.getId(), ex);
+                }
             }
         }
         QuantStrategy strategy = strategyMapper.selectById(instance.getStrategyId());
