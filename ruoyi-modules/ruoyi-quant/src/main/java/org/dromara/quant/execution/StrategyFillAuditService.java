@@ -130,6 +130,18 @@ public class StrategyFillAuditService {
             if (projectionHasMore) {
                 projectionFetched.removeLast();
             }
+            if (!projectionFetched.isEmpty()) {
+                Map<String, Object> lastProjection = projectionFetched.getLast();
+                String lastSymbol = String.valueOf(lastProjection.get("symbol"));
+                long lastTradeId = ((Number) lastProjection.get("exchange_trade_id")).longValue();
+                fetched.removeIf(row -> {
+                    int symbolOrder = String.valueOf(row.get("symbol")).compareTo(lastSymbol);
+                    return symbolOrder > 0 || symbolOrder == 0
+                        && ((Number) row.get("exchange_trade_id")).longValue() > lastTradeId;
+                });
+            }
+            statusCounts = fetched.stream().collect(java.util.stream.Collectors.groupingBy(
+                row -> String.valueOf(row.get("reconciliation_status")), java.util.LinkedHashMap::new, java.util.stream.Collectors.counting()));
             projectionStatusCounts = projectionFetched.stream().collect(java.util.stream.Collectors.groupingBy(
                 row -> String.valueOf(row.get("projection_reconciliation_status")), java.util.LinkedHashMap::new, java.util.stream.Collectors.counting()));
             if (normalizedCursorSymbol == null) {
