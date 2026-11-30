@@ -92,8 +92,14 @@ public class StrategyFillAuditService {
         if (normalizedCursorSymbol != null && normalizedSnapshotSymbol == null) {
             throw new IllegalArgumentException("后续成交审计分页必须携带首屏返回的固定上界");
         }
+        int projectionSchemaCount = mapper.countPositionProjectionTables();
+        if (projectionSchemaCount < 0 || projectionSchemaCount > 3) {
+            throw new IllegalStateException("持仓投影表结构检测返回无效结果");
+        }
         if (normalizedCursorSymbol == null && normalizedSnapshotSymbol == null) {
-            Map<String, Object> upperBound = mapper.selectAuditUpperBound(credentialId, normalized);
+            Map<String, Object> upperBound = projectionSchemaCount == 3
+                ? mapper.selectProjectionAuditUpperBound(credentialId, normalized)
+                : mapper.selectAuditUpperBound(credentialId, normalized);
             if (upperBound != null) {
                 normalizedSnapshotSymbol = TradingSymbolValidator.normalize(String.valueOf(upperBound.get("symbol")));
                 Object upperTradeId = upperBound.get("exchange_trade_id");
@@ -112,10 +118,35 @@ public class StrategyFillAuditService {
         }
         Map<String, Long> statusCounts = fetched.stream().collect(java.util.stream.Collectors.groupingBy(
             row -> String.valueOf(row.get("reconciliation_status")), java.util.LinkedHashMap::new, java.util.stream.Collectors.counting()));
+        List<Map<String, Object>> projectionFetched = List.of();
+        Map<String, Long> projectionStatusCounts = Map.of();
+        Map<String, String> projectionCoverage = new java.util.LinkedHashMap<>();
+        String projectionStatus = projectionSchemaCount == 3 ? "INSTALLED" : projectionSchemaCount == 0 ? "NOT_INSTALLED" : "PARTIAL_SCHEMA";
+        boolean projectionHasMore = false;
+        if (projectionSchemaCount == 3) {
+            projectionFetched = new java.util.ArrayList<>(mapper.reconcilePositionProjectionPage(
+                credentialId, normalized, normalizedCursorSymbol, cursorTradeId, normalizedSnapshotSymbol, snapshotTradeId, boundedLimit + 1));
+            projectionHasMore = projectionFetched.size() > boundedLimit;
+            if (projectionHasMore) {
+                projectionFetched.removeLast();
+            }
+            projectionStatusCounts = projectionFetched.stream().collect(java.util.stream.Collectors.groupingBy(
+                row -> String.valueOf(row.get("projection_reconciliation_status")), java.util.LinkedHashMap::new, java.util.stream.Collectors.counting()));
+            if (normalizedCursorSymbol == null) {
+                Map<String, Object> rawProjectionCoverage = mapper.summarizePositionProjectionCoverage(
+                    credentialId, normalized, normalizedSnapshotSymbol, snapshotTradeId);
+                if (rawProjectionCoverage == null) {
+                    throw new IllegalStateException("持仓投影全量覆盖统计不可用，拒绝返回不完整审计结果");
+                }
+                rawProjectionCoverage.forEach((key, value) -> projectionCoverage.put(key, value == null ? null : value.toString()));
+            }
+        }
         String nextCursorSymbol = null;
         String nextCursorTradeId = null;
-        if (hasMore && !fetched.isEmpty()) {
-            Map<String, Object> last = fetched.getLast();
+        List<Map<String, Object>> cursorRows = projectionSchemaCount == 3 ? projectionFetched : fetched;
+        hasMore = projectionSchemaCount == 3 ? projectionHasMore : hasMore;
+        if (hasMore && !cursorRows.isEmpty()) {
+            Map<String, Object> last = cursorRows.getLast();
             nextCursorSymbol = String.valueOf(last.get("symbol"));
             nextCursorTradeId = String.valueOf(last.get("exchange_trade_id"));
         }
@@ -133,13 +164,16 @@ public class StrategyFillAuditService {
             normalizedCursorSymbol == null ? "FIRST_PAGE_ONLY_BOUNDED_LEDGER" : "NOT_REPEATED_AFTER_FIRST_PAGE",
             coverage, hasMore, nextCursorSymbol, nextCursorTradeId, normalizedSnapshotSymbol,
             snapshotTradeId == null ? null : snapshotTradeId.toString(),
-            "quant_trade 基础表未定义 commission_asset，commission 和 realized_pnl 默认 0，无法区分真实零值与未采集值；原始成交时间与采集水位按 UTC 毫秒比较，账户成交时间仅秒精度，同秒边界无法确定先后时标记精度未知");
+            "quant_trade 基础表未定义 commission_asset，commission 和 realized_pnl 默认 0，无法区分真实零值与未采集值；原始成交时间与采集水位按 UTC 毫秒比较，账户成交时间仅秒精度，同秒边界无法确定先后时标记精度未知",
+            projectionStatus, projectionFetched.size(), projectionStatusCounts, projectionFetched, projectionCoverage);
     }
 
     public record LedgerReconciliation(String credentialId, String symbol, int sampleLimit, int sampledCount,
                                        Map<String, Long> sampledStatusCounts, List<Map<String, Object>> records, String countScope,
                                        String statusCountScope, String gapClassificationScope, String scanConsistencyScope, String coverageScope, Map<String, String> coverage,
-                                       boolean hasMore, String nextCursorSymbol, String nextCursorTradeId, String snapshotSymbol, String snapshotTradeId, String financialComparisonScope) {
+                                       boolean hasMore, String nextCursorSymbol, String nextCursorTradeId, String snapshotSymbol, String snapshotTradeId, String financialComparisonScope,
+                                       String projectionStatus, int projectionSampledCount, Map<String, Long> projectionStatusCounts,
+                                       List<Map<String, Object>> projectionRecords, Map<String, String> projectionCoverage) {
     }
 
     /**
