@@ -48,6 +48,22 @@ public interface StrategyFillAllocationMapper {
                                                     @Param("snapshotSymbol") String snapshotSymbol, @Param("snapshotTradeId") Long snapshotTradeId,
                                                     @Param("limitPlusOne") int limitPlusOne);
 
+    /** Number of optional projection tables currently installed (0..3). */
+    int countPositionProjectionTables();
+
+    /** Fixed upper bound including optional position projection identities. */
+    Map<String, Object> selectProjectionAuditUpperBound(@Param("credentialId") Long credentialId, @Param("symbol") String symbol);
+
+    /** Read-only identity and immutable-cycle cross-check across all four ledgers. */
+    List<Map<String, Object>> reconcilePositionProjectionPage(@Param("credentialId") Long credentialId, @Param("symbol") String symbol,
+                                                               @Param("cursorSymbol") String cursorSymbol, @Param("cursorTradeId") Long cursorTradeId,
+                                                               @Param("snapshotSymbol") String snapshotSymbol, @Param("snapshotTradeId") Long snapshotTradeId,
+                                                               @Param("limitPlusOne") int limitPlusOne);
+
+    /** Snapshot-bounded projection coverage; projection is optional and absence is not an error. */
+    Map<String, Object> summarizePositionProjectionCoverage(@Param("credentialId") Long credentialId, @Param("symbol") String symbol,
+                                                            @Param("snapshotSymbol") String snapshotSymbol, @Param("snapshotTradeId") Long snapshotTradeId);
+
     /** Snapshot-bounded identity counts and duplicate/missing coverage; independent of the current page. */
     Map<String, Object> summarizeLedgerCoverage(@Param("credentialId") Long credentialId, @Param("symbol") String symbol,
                                                 @Param("snapshotSymbol") String snapshotSymbol, @Param("snapshotTradeId") Long snapshotTradeId);
