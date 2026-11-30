@@ -40,6 +40,7 @@ class StrategyPositionProjectionTransactionTest {
         assertEquals(0L, fixture.jdbc().queryForObject("SELECT COUNT(*) FROM quant_strategy_position_cycle", Long.class));
         assertEquals(0L, fixture.jdbc().queryForObject("SELECT COUNT(*) FROM quant_strategy_position_fill_event", Long.class));
         assertEquals(0L, fixture.jdbc().queryForObject("SELECT COUNT(*) FROM quant_strategy_position_inventory", Long.class));
+        assertEquals(0L, fixture.jdbc().queryForObject("SELECT COUNT(*) FROM quant_strategy_instance WHERE fill_projection_trade_time IS NOT NULL", Long.class));
     }
 
     @Test
@@ -59,6 +60,9 @@ class StrategyPositionProjectionTransactionTest {
         assertEquals(0, new BigDecimal("1").compareTo(fixture.jdbc().queryForObject(
             "SELECT open_quantity FROM quant_strategy_position_inventory", BigDecimal.class)));
         verify(stateMapper, times(1)).updateFillProjection(anyLong(), anyString(), anyString(), any(), any(), any());
+        assertEquals(1L, fixture.jdbc().queryForObject("SELECT fill_projection_trade_id FROM quant_strategy_instance WHERE id=4", Long.class));
+        assertEquals("2026-10-17 00:00:00.123", fixture.jdbc().queryForObject(
+            "SELECT CAST(fill_projection_trade_time AS VARCHAR) FROM quant_strategy_instance WHERE id=4", String.class));
     }
 
     @Test
@@ -137,6 +141,12 @@ class StrategyPositionProjectionTransactionTest {
             "jdbc:h2:mem:position_projection_tx_" + UUID.randomUUID()
                 + ";MODE=MySQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE", "sa", "");
         var jdbc = new JdbcTemplate(dataSource);
+        jdbc.execute("""
+            CREATE TABLE quant_strategy_instance (
+              id BIGINT PRIMARY KEY, fill_projection_status VARCHAR(16) NOT NULL,
+              fill_projection_trade_time TIMESTAMP, fill_projection_trade_id BIGINT)
+            """);
+        jdbc.update("INSERT INTO quant_strategy_instance (id,fill_projection_status) VALUES (4,'REBUILDING')");
         jdbc.execute("""
             CREATE TABLE quant_strategy_order_intent (
               credential_id BIGINT NOT NULL, symbol VARCHAR(32) NOT NULL, exchange_order_id BIGINT NOT NULL,
