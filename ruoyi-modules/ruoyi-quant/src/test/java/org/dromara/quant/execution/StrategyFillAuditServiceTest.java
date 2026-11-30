@@ -29,6 +29,7 @@ class StrategyFillAuditServiceTest {
         instance.setFillProjectionStatus("PENDING");
 
         org.mockito.Mockito.when(mapper.countPositionProjectionTables()).thenReturn(0, 1, 2, 3, 3, 3, 3);
+        org.mockito.Mockito.when(mapper.selectFillProjectionStatus(8L)).thenReturn("PENDING", "READY", "READY", "BLOCKED");
         assertTrue(audit.isPositionProjectionReady(instance));
         assertFalse(audit.isPositionProjectionReady(instance));
         assertFalse(audit.isPositionProjectionReady(instance));
