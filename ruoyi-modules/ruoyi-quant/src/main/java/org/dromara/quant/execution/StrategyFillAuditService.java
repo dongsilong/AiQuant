@@ -40,7 +40,7 @@ public class StrategyFillAuditService {
      * 投影账本为可选能力：完全未安装时保持旧策略行为；部分安装或实例未 READY 时禁止新开仓。
      */
     public boolean isPositionProjectionReady(org.dromara.quant.strategy.domain.QuantStrategyInstance instance) {
-        if (instance == null) {
+        if (instance == null || instance.getId() == null || instance.getId() <= 0) {
             return false;
         }
         int schemaCount = mapper.countPositionProjectionTables();
@@ -50,7 +50,7 @@ public class StrategyFillAuditService {
         if (schemaCount == 0) {
             return true;
         }
-        if (schemaCount != 3 || !"READY".equals(instance.getFillProjectionStatus())) {
+        if (schemaCount != 3 || !"READY".equals(mapper.selectFillProjectionStatus(instance.getId()))) {
             return false;
         }
         int unprojectedFills = mapper.countUnprojectedStrategyFills(instance.getId());
