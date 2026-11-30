@@ -384,13 +384,11 @@ public class TradingReconciliationService {
             }
         }
 
-        {
-            int retried = transaction.execute(status -> fillJournal.retryPending(credential.getId()));
-            if (retried > 0 && tradeCycleProjectionService != null) {
-                for (String symbol : ordersBySymbol.keySet()) {
-                    tradeCycleProjectionService.markDirty(credential.getId(), symbol);
-                    tradeCycleProjectionService.projectNow(credential.getId(), symbol);
-                }
+        int retried = transaction.execute(status -> fillJournal.retryPending(credential.getId()));
+        if (retried > 0 && tradeCycleProjectionService != null) {
+            for (String symbol : ordersBySymbol.keySet()) {
+                tradeCycleProjectionService.markDirty(credential.getId(), symbol);
+                tradeCycleProjectionService.projectNow(credential.getId(), symbol);
             }
         }
 
