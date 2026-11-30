@@ -17,9 +17,14 @@ import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 /**
  * Stores original exchange fills independently from strategy attribution and retries only exact-order matches.
@@ -104,10 +109,41 @@ public class StrategyFillJournalService {
     /** Retry durable unresolved fills after their exact local order may have become available. */
     public int retryPending(Long credentialId) {
         List<StrategyFillJournalRecord> pending = journal.selectPending(credentialId, RETRY_BATCH_SIZE);
+        Set<ExchangeOrderIdentity> identities = new HashSet<>();
+        for (StrategyFillJournalRecord record : pending) {
+            if (record.getExchangeOrderId() != null && record.getSymbol() != null) {
+                identities.add(new ExchangeOrderIdentity(record.getSymbol(), record.getExchangeOrderId()));
+            }
+        }
+        Map<ExchangeOrderIdentity, QuantOrder> ordersByIdentity = new HashMap<>();
+        if (!identities.isEmpty()) {
+            Iterator<ExchangeOrderIdentity> iterator = identities.iterator();
+            LambdaQueryWrapper<QuantOrder> query = new LambdaQueryWrapper<QuantOrder>()
+                .eq(QuantOrder::getCredentialId, credentialId)
+                .and(matches -> {
+                    ExchangeOrderIdentity first = iterator.next();
+                    matches.nested(pair -> pair.eq(QuantOrder::getSymbol, first.symbol())
+                        .eq(QuantOrder::getExchangeOrderId, first.exchangeOrderId()));
+                    while (iterator.hasNext()) {
+                        ExchangeOrderIdentity identity = iterator.next();
+                        matches.or(pair -> pair.eq(QuantOrder::getSymbol, identity.symbol())
+                            .eq(QuantOrder::getExchangeOrderId, identity.exchangeOrderId()));
+                    }
+                });
+            for (QuantOrder order : orders.selectList(query)) {
+                if (order.getSymbol() == null || order.getExchangeOrderId() == null) {
+                    continue;
+                }
+                ExchangeOrderIdentity identity = new ExchangeOrderIdentity(order.getSymbol(), order.getExchangeOrderId());
+                if (ordersByIdentity.putIfAbsent(identity, order) != null) {
+                    throw new IllegalStateException("本地订单存在重复的账户、交易对和交易所订单身份，拒绝自动归属成交");
+                }
+            }
+        }
         int attributed = 0;
         for (StrategyFillJournalRecord record : pending) {
-            QuantOrder order = record.getExchangeOrderId() == null ? null : orders.selectOne(new LambdaQueryWrapper<QuantOrder>().eq(QuantOrder::getCredentialId, credentialId)
-                .eq(QuantOrder::getSymbol, record.getSymbol()).eq(QuantOrder::getExchangeOrderId, record.getExchangeOrderId()));
+            QuantOrder order = record.getExchangeOrderId() == null ? null
+                : ordersByIdentity.get(new ExchangeOrderIdentity(record.getSymbol(), record.getExchangeOrderId()));
             String status = attribute(toSnapshot(record), order, credentialId);
             if (ATTRIBUTED.equals(status)) {
                 attributed++;
@@ -265,6 +301,9 @@ public class StrategyFillJournalService {
         }
         String sanitized = reason.replaceAll("[\\r\\n\\t]", " ").trim();
         return sanitized.length() <= MAX_REASON_LENGTH ? sanitized : sanitized.substring(0, MAX_REASON_LENGTH);
+    }
+
+    private record ExchangeOrderIdentity(String symbol, Long exchangeOrderId) {
     }
 
     /** Lossless review view for raw fills that are not yet attributed. */
