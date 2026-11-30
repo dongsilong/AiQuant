@@ -51,7 +51,7 @@ public interface StrategyFillAllocationMapper {
     /** Number of optional projection tables currently installed (0..3). */
     int countPositionProjectionTables();
 
-    /** Count attributed strategy fills newer than the instance's committed projection cursor. */
+    /** Count missing raw/projection identities and inconsistent instance projection cursors. */
     int countUnprojectedStrategyFills(@Param("instanceId") Long instanceId);
 
     String selectFillProjectionStatus(@Param("instanceId") Long instanceId);
