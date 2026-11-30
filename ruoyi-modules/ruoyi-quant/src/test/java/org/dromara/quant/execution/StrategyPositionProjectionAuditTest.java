@@ -163,7 +163,17 @@ class StrategyPositionProjectionAuditTest {
         assertEquals(1L, inventoryDrift.inventoryStatusCounts().get("INVENTORY_QUANTITY_MISMATCH"));
         assertEquals(1L, inventoryDrift.runtimeStatusCounts().get("RUNTIME_POSITION_QUANTITY_MISMATCH"));
 
-        jdbc.update("UPDATE quant_strategy_position_inventory SET open_quantity=1 WHERE credential_id=1 AND symbol='BTCUSDT'");
+        jdbc.update("UPDATE quant_strategy_position_inventory SET open_quantity=1,cost_basis=9 WHERE credential_id=1 AND symbol='BTCUSDT'");
+        assertEquals("INVENTORY_COST_BASIS_MISMATCH", audit.reconcile(1L, "BTCUSDT", 20).projectionRecords().getFirst().get("inventory_reconciliation_status"));
+        jdbc.update("UPDATE quant_strategy_position_inventory SET cost_basis=10,realized_pnl=1 WHERE credential_id=1 AND symbol='BTCUSDT'");
+        assertEquals("INVENTORY_REALIZED_PNL_MISMATCH", audit.reconcile(1L, "BTCUSDT", 20).projectionRecords().getFirst().get("inventory_reconciliation_status"));
+        jdbc.update("UPDATE quant_strategy_position_inventory SET realized_pnl=0,commissions=0.2 WHERE credential_id=1 AND symbol='BTCUSDT'");
+        assertEquals("INVENTORY_COMMISSION_TOTAL_MISMATCH", audit.reconcile(1L, "BTCUSDT", 20).projectionRecords().getFirst().get("inventory_reconciliation_status"));
+        jdbc.update("UPDATE quant_strategy_position_inventory SET commissions=0.1,commission_asset='BNB' WHERE credential_id=1 AND symbol='BTCUSDT'");
+        assertEquals("INVENTORY_COMMISSION_ASSET_MISMATCH", audit.reconcile(1L, "BTCUSDT", 20).projectionRecords().getFirst().get("inventory_reconciliation_status"));
+        jdbc.update("UPDATE quant_strategy_position_inventory SET commission_asset='USDT',last_trade_id=102 WHERE credential_id=1 AND symbol='BTCUSDT'");
+        assertEquals("INVENTORY_LAST_FILL_IDENTITY_MISMATCH", audit.reconcile(1L, "BTCUSDT", 20).projectionRecords().getFirst().get("inventory_reconciliation_status"));
+        jdbc.update("UPDATE quant_strategy_position_inventory SET last_trade_id=101 WHERE credential_id=1 AND symbol='BTCUSDT'");
         jdbc.update("""
             INSERT INTO quant_strategy_fill_journal VALUES
               (1,'BTCUSDT',102,202,'ATTRIBUTED','SELL','LONG',1,11,0.1,'USDT',1,TIMESTAMP '2026-11-30 00:00:02')
