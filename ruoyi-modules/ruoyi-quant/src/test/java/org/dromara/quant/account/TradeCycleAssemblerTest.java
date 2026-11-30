@@ -32,7 +32,7 @@ class TradeCycleAssemblerTest {
     }
 
     @Test
-    void hedgeConflictBlocksOnlyTheSameDirection() {
+    void hedgeConflictDoesNotBlockLaterCycleInSameDirection() {
         TradeCycleAssembler.Result result = TradeCycleAssembler.assemble(List.of(
             fill(11L, 111L, "SELL", "LONG", "LONG", true, "1"),
             fill(12L, 112L, "BUY", "LONG", "LONG", false, "1"),
@@ -40,9 +40,12 @@ class TradeCycleAssemblerTest {
             fill(14L, 114L, "BUY", "SHORT", "SHORT", true, "2")
         ));
 
-        assertEquals(3, result.allocations().size());
-        assertFalse(result.allocations().stream().anyMatch(allocation ->
-            allocation.getExchangeTradeId().equals(12L)));
+        assertEquals(4, result.allocations().size());
+        assertTrue(result.allocations().stream().anyMatch(allocation ->
+            allocation.getExchangeTradeId().equals(12L) && "OPEN".equals(allocation.getFillRole())));
+        assertTrue(result.cycles().stream().anyMatch(cycle ->
+            "LONG".equals(cycle.getPositionSide()) && "OPEN".equals(cycle.getStatus())
+                && cycle.getFillCount() == 1));
         assertTrue(result.cycles().stream().anyMatch(cycle ->
             "SHORT".equals(cycle.getPositionSide()) && "CLOSED".equals(cycle.getStatus())));
     }
@@ -62,26 +65,31 @@ class TradeCycleAssemblerTest {
     }
 
     @Test
-    void oneWayConflictStillBlocksTheWholePositionStream() {
+    void oneWayConflictQuarantinesOldCycleButAllowsLaterOpening() {
         TradeCycleAssembler.Result result = TradeCycleAssembler.assemble(List.of(
             fill(21L, 121L, "SELL", "LONG", "BOTH", true, "1"),
             fill(22L, 122L, "BUY", "LONG", "BOTH", false, "1")
         ));
 
-        assertEquals(1, result.allocations().size());
+        assertEquals(2, result.allocations().size());
         assertEquals("UNKNOWN", result.allocations().get(0).getFillRole());
+        assertTrue(result.allocations().stream().anyMatch(allocation ->
+            allocation.getExchangeTradeId().equals(22L) && "OPEN".equals(allocation.getFillRole())));
     }
 
     @Test
-    void unknownPositionModeConflictBlocksBothDirections() {
+    void unknownPositionModeConflictDoesNotBlockLaterExplicitHedgeCycle() {
         TradeCycleAssembler.Result result = TradeCycleAssembler.assemble(List.of(
             fill(41L, 141L, "SELL", "LONG", null, true, "1"),
             fill(42L, 142L, "SELL", "SHORT", "SHORT", false, "2"),
             fill(43L, 143L, "BUY", "SHORT", "SHORT", true, "2")
         ));
 
-        assertEquals(1, result.allocations().size());
+        assertEquals(3, result.allocations().size());
         assertEquals("UNKNOWN", result.allocations().get(0).getFillRole());
+        assertTrue(result.cycles().stream().anyMatch(cycle ->
+            "SHORT".equals(cycle.getPositionSide()) && "CLOSED".equals(cycle.getStatus())
+                && cycle.getFillCount() == 2));
     }
 
     private static TradeCycleSourceFill fill(long tradeId, long orderId, String side,
