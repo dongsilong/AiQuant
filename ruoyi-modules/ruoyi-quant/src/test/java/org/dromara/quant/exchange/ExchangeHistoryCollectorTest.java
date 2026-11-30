@@ -60,6 +60,15 @@ class ExchangeHistoryCollectorTest {
     }
 
     @Test
+    void rejectsUnavailableHistoryPageInsteadOfTreatingItAsEmpty() {
+        java.time.Instant from = java.time.Instant.parse("2026-11-01T00:00:00Z");
+        java.time.Instant to = from.plusSeconds(60);
+
+        assertThrows(IllegalStateException.class,
+            () -> ExchangeHistoryCollector.collect(from, to, range -> null));
+    }
+
+    @Test
     void rejectsHistoryWhenRequestBudgetCannotProveCompleteness() {
         assertThrows(IllegalStateException.class, () -> ExchangeHistoryCollector.collectLast90Days(range -> java.util.Collections.nCopies(1000, 1)));
     }
