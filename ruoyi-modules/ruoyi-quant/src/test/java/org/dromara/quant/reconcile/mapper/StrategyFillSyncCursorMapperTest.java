@@ -20,10 +20,11 @@ class StrategyFillSyncCursorMapperTest {
     void cursorAdvancesMonotonicallyAndListsKnownSymbols() throws Exception {
         var source = new DriverManagerDataSource("jdbc:h2:mem:fill_cursor_" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE", "sa", "");
         new JdbcTemplate(source).execute("""
-            CREATE TABLE quant_strategy_fill_sync_cursor (
+            CREATE TABLE quant_trade_history_collection_lease (
               credential_id BIGINT NOT NULL, symbol VARCHAR(32) NOT NULL,
-              last_complete_to DATETIME(3) NOT NULL, updated_at DATETIME(3) NOT NULL,
-              PRIMARY KEY(credential_id,symbol))
+              owner_token VARCHAR(36) NOT NULL DEFAULT '', lease_epoch BIGINT NOT NULL DEFAULT 0,
+              lease_until DATETIME(6) NOT NULL, last_complete_to DATETIME(3),
+              cursor_updated_at DATETIME(3), PRIMARY KEY(credential_id,symbol))
             """);
         var configuration = new Configuration();
         configuration.addMapper(StrategyFillSyncCursorMapper.class);
@@ -33,6 +34,11 @@ class StrategyFillSyncCursorMapperTest {
         var mapper = new SqlSessionTemplate(Objects.requireNonNull(factory.getObject())).getMapper(StrategyFillSyncCursorMapper.class);
         var first = LocalDateTime.of(2026, 10, 17, 0, 0);
         var later = first.plusHours(1);
+        new JdbcTemplate(source).update("""
+            INSERT INTO quant_trade_history_collection_lease
+              (credential_id,symbol,lease_until)
+            VALUES (9,'BTCUSDT',TIMESTAMP '2026-10-18 00:00:00')
+            """);
 
         assertEquals(1, mapper.insertCursor(9L, "BTCUSDT", first));
         assertEquals(1, mapper.advanceIfBehind(9L, "BTCUSDT", later));
