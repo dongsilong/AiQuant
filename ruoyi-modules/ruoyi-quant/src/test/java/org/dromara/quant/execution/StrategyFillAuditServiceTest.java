@@ -324,6 +324,8 @@ class StrategyFillAuditServiceTest {
         assertTrue(first.hasMore());
         assertEquals("BTCUSDT", first.nextCursorSymbol());
         assertEquals("102", first.nextCursorTradeId());
+        assertEquals("BTCUSDT", first.snapshotSymbol());
+        assertEquals("104", first.snapshotTradeId());
         assertEquals(1L, first.sampledStatusCounts().get("DUPLICATE_JOURNAL_IDENTITY"));
         assertEquals(1L, first.sampledStatusCounts().get("DUPLICATE_ORDER_INTENT_IDENTITY"));
         assertTrue(first.records().stream().allMatch(row ->
@@ -334,18 +336,20 @@ class StrategyFillAuditServiceTest {
         assertTrue(afterWatermark.records().stream().allMatch(row ->
             "AFTER_COLLECTION_WATERMARK".equals(row.get("collection_coverage_status"))));
         jdbc.update("UPDATE quant_trade_history_collection_lease SET last_complete_to=NULL WHERE credential_id=1 AND symbol='BTCUSDT'");
+        jdbc.update("INSERT INTO quant_trade VALUES (1,'BTCUSDT',105,905,NULL,NULL,'BUY','BOTH',1,100,0,0,TIMESTAMP '2026-11-30 10:00:00')");
         assertEquals("4", first.coverage().get("union_identity_count"));
         assertEquals("4", first.coverage().get("order_intent_identity_count"));
         assertEquals("CURRENT_PAGE_ONLY", first.statusCountScope());
-        assertEquals("CURSOR_ORDER_STABLE_PER_REQUEST_REPEATABLE_READ_NOT_CROSS_PAGE_SNAPSHOT", first.scanConsistencyScope());
-        assertEquals("GAP_AGE_UNCLASSIFIED_WITHOUT_SOURCE_WATERMARK", first.gapClassificationScope());
+        assertEquals("FIXED_IDENTITY_UPPER_BOUND_PER_REQUEST_REPEATABLE_READ_NOT_CROSS_PAGE_SNAPSHOT", first.scanConsistencyScope());
+        assertEquals("PER_RECORD_COLLECTION_WATERMARK_STATUS", first.gapClassificationScope());
         assertEquals("5", first.coverage().get("journal_row_count"));
         assertEquals("1", first.coverage().get("journal_duplicate_rows"));
         assertEquals("5", first.coverage().get("order_intent_row_count"));
         assertEquals("1", first.coverage().get("order_intent_duplicate_rows"));
         assertEquals("0", first.coverage().get("missing_order_intent_identity_count"));
 
-        var second = audit.reconcile(1L, "BTCUSDT", 2, first.nextCursorSymbol(), Long.valueOf(first.nextCursorTradeId()));
+        var second = audit.reconcile(1L, "BTCUSDT", 2, first.nextCursorSymbol(), Long.valueOf(first.nextCursorTradeId()),
+            first.snapshotSymbol(), Long.valueOf(first.snapshotTradeId()));
         assertEquals(2, second.sampledCount());
         assertFalse(second.hasMore());
         assertNull(second.nextCursorSymbol());
@@ -355,7 +359,6 @@ class StrategyFillAuditServiceTest {
         assertEquals(1L, second.sampledStatusCounts().get("UNKNOWN_FINANCIAL_FACT"));
         assertTrue(second.records().stream().allMatch(row ->
             "COLLECTION_WATERMARK_UNKNOWN".equals(row.get("collection_coverage_status"))));
-        jdbc.update("INSERT INTO quant_trade VALUES (1,'BTCUSDT',105,905,NULL,NULL,'BUY','BOTH',1,100,0,0,TIMESTAMP '2026-11-30 10:00:00')");
         jdbc.update("INSERT INTO quant_trade VALUES (1,'BTCUSDT',106,906,NULL,NULL,'BUY','BOTH',1,100,0,0,NULL)");
         jdbc.update("UPDATE quant_trade_history_collection_lease SET last_complete_to=TIMESTAMP '2026-11-30 10:00:00.500' WHERE credential_id=1 AND symbol='BTCUSDT'");
         var precision = audit.reconcile(1L, "BTCUSDT", 10);
@@ -363,8 +366,8 @@ class StrategyFillAuditServiceTest {
         var missingTime = precision.records().stream().filter(row -> "106".equals(row.get("exchange_trade_id").toString())).findFirst().orElseThrow();
         assertEquals("COLLECTION_WATERMARK_TIME_PRECISION_UNKNOWN", sameSecond.get("collection_coverage_status"));
         assertEquals("COLLECTION_WATERMARK_UNKNOWN", missingTime.get("collection_coverage_status"));
-        assertThrows(IllegalArgumentException.class, () -> audit.reconcile(1L, "BTCUSDT", 2, "ETHUSDT", 102L));
-        assertThrows(IllegalArgumentException.class, () -> audit.reconcile(1L, "BTCUSDT", 2, "BTCUSDT", null));
+        assertThrows(IllegalArgumentException.class, () -> audit.reconcile(1L, "BTCUSDT", 2, "ETHUSDT", 102L, "BTCUSDT", 104L));
+        assertThrows(IllegalArgumentException.class, () -> audit.reconcile(1L, "BTCUSDT", 2, "BTCUSDT", null, "BTCUSDT", 104L));
         var empty = audit.reconcile(2L, "BTCUSDT", 2);
         assertEquals(0, empty.sampledCount());
         assertEquals("0", empty.coverage().get("union_identity_count"));
@@ -377,7 +380,8 @@ class StrategyFillAuditServiceTest {
         var perm = method.getAnnotation(SaCheckPermission.class);
         assertNotNull(perm);
         assertEquals("quant:allocation:view", perm.value()[0]);
-        var reconcile = StrategyFillAuditController.class.getMethod("reconcile", String.class, String.class, int.class, String.class, String.class);
+        var reconcile = StrategyFillAuditController.class.getMethod("reconcile", String.class, String.class, int.class, String.class, String.class,
+            String.class, String.class);
         assertArrayEquals(new String[]{"/reconcile"}, reconcile.getAnnotation(GetMapping.class).value());
         assertEquals("quant:allocation:view", reconcile.getAnnotation(SaCheckPermission.class).value()[0]);
     }
