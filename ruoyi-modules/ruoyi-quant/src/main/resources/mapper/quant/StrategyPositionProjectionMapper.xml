@@ -82,4 +82,18 @@ SET open_quantity=#{quantity},cost_basis=#{cost},
 WHERE credential_id=#{credentialId} AND symbol=#{symbol}
   AND strategy_instance_id=#{instanceId} AND position_side=#{side}
   AND strategy_id=#{strategyId}]]></update>
+    <update id="blockSiblingInstancesForStrategyFill" timeout="3"><![CDATA[
+UPDATE quant_strategy_instance
+SET fill_projection_status='BLOCKED'
+WHERE credential_id=#{credentialId}
+  AND id<>#{sourceInstanceId}
+  AND (#{tradeTime} IS NULL OR created_at IS NULL OR created_at<=#{tradeTime})
+  AND fill_projection_status IN ('PENDING','READY','BLOCKED','REBUILDING')
+  AND EXISTS (
+      SELECT 1 FROM quant_strategy_symbol ss
+      JOIN quant_symbol s ON s.id=ss.symbol_id
+      WHERE ss.id=quant_strategy_instance.strategy_symbol_id
+        AND UPPER(s.symbol)=UPPER(#{symbol})
+  )
+]]></update>
 </mapper>
