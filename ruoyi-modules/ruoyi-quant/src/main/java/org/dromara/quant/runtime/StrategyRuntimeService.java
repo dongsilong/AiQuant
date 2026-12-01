@@ -2996,9 +2996,10 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         // 准备期间的私有事件或租约转移会使清理证明失效，不能沿用旧证明开仓。
         if (!entryProtectionReadyForEvent(runtime, context)) {
             String blockReason = entryProtectionBlockReason(runtime, context);
-            if (entryProtectionGateDecisionLogged.add(runtime.instance.getId())) {
-                // 门禁属于持续恢复状态，不是每根 K 线或每次重试一条新的策略决策；阻断期间只落一条交易日志。
-                logEntryDecision(runtime, context, "ENTRY_PROTECTION_" + blockReason, "开仓前保护清理门禁未放行：" + blockReason);
+            if (!entryProtectionGateDecisionLogged.contains(runtime.instance.getId())
+                && logEntryDecision(runtime, context, "ENTRY_PROTECTION_" + blockReason, "开仓前保护清理门禁未放行：" + blockReason)) {
+                // 只有策略信号本身达到记录条件时才标记，阻断期间只落一条交易日志。
+                entryProtectionGateDecisionLogged.add(runtime.instance.getId());
             }
             long now = System.currentTimeMillis();
             Long nextLogAt = nextEntryProtectionGateLogAt.get(runtime.instance.getId());
@@ -3366,9 +3367,9 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         return DecisionLogEvent.builder().credentialId(runtime.credential.getId()).accountName(runtime.credential.getAccountName()).runMode(runtime.credential.getRunMode()).strategyId(runtime.strategy.getId()).strategyInstanceId(runtime.instance.getId()).strategyName(runtime.strategy.getStrategyName()).symbol(runtime.symbol.getSymbol()).klineTime(context.klineOpenTime()).eventTime(context.eventTime() == null ? Instant.now() : context.eventTime()).price(context.currentPrice()).angle(slope == null ? null : slope.degrees()).threshold(slope == null ? null : slope.entryThreshold());
     }
 
-    private void logEntryDecision(ActiveRuntime runtime, StrategyContext context, String code, String reason) {
+    private boolean logEntryDecision(ActiveRuntime runtime, StrategyContext context, String code, String reason) {
         if (decisionLogs == null || !runtime.plugin.supportsMarketTelemetry()) {
-            return;
+            return false;
         }
         // 仅当前交易对已有实际持仓时过滤开仓阻止日志；OPEN_PENDING 的预期数量不代表已成交持仓。
         boolean hasPosition = runtime.position != null && runtime.position.getQuantity() != null
@@ -3379,17 +3380,18 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             hasPosition = true;
         }
         if (hasPosition) {
-            return;
+            return false;
         }
         try {
             var slope = runtime.plugin.evaluateMarketTelemetry(context, runtime.params);
             if (slope == null || !slope.entryApproved()) {
                 runtime.decisionLogCursor.reset();
-                return;
+                return false;
             }
             decisionLogs.record(decisionSnapshot(runtime, context, slope).eventKey(runtime.decisionLogCursor.key(context.klineOpenTime(), code + ":" + reason.replaceAll("[+-]?\\d+(?:\\" +
              ".\\d+)?", "#"))).recordType("EVALUATION").operation("OPEN").direction(slope.rawDegrees() > 0 ? "LONG" : "SHORT").status("BLOCKED").reasonCode(code).reason(reason).build());
-        } catch (RuntimeException ignored) { /* 日志不能影响策略。 */ }
+            return true;
+        } catch (RuntimeException ignored) { /* 日志不能影响策略。 */ return false; }
     }
 
     /**
