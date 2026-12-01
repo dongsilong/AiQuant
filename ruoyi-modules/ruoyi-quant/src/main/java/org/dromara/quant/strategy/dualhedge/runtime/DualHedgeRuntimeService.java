@@ -398,9 +398,9 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
             long now = System.currentTimeMillis();
             if (now >= runtime.nextSignalPersistLogAt) {
                 runtime.nextSignalPersistLogAt = now + 10_000L;
-                log.warn("双开入场信号暂未持久化，保留待处理信号等待账户权益或数据库恢复 instanceId={} symbol={} klineOpenTime={} errorType={}",
-                    runtime.instance.getId(), runtime.symbol.getSymbol(), signal.klineOpenTime(),
-                    ex.getClass().getSimpleName());
+                log.warn("双开入场信号暂未持久化，保留待处理信号等待账户权益或数据库恢复 instanceId={} credentialId={} symbol={} klineOpenTime={} errorType={} errorMessage={}",
+                    runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(),
+                    signal.klineOpenTime(), ex.getClass().getSimpleName(), ex.getMessage(), ex);
             }
         } catch (Exception ex) {
             log.error("双开入场信号参数快照序列化失败 instanceId={} symbol={} klineOpenTime={}",
