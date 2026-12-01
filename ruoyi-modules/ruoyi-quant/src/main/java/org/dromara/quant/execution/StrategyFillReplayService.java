@@ -31,6 +31,7 @@ import java.util.*;
 @RequiredArgsConstructor
 public class StrategyFillReplayService {
     @NonNull private final QuantOrderMapper orders;
+    @NonNull private final ExchangeGateway gateway;
     @NonNull private final QuantStrategyInstanceMapper instances;
     @NonNull private final QuantStrategySymbolMapper strategySymbols;
     @NonNull private final QuantSymbolMapper symbols;
@@ -48,13 +49,12 @@ public class StrategyFillReplayService {
             throw new IllegalArgumentException("Invalid strategy instance bootstrap identity");
         }
         InstanceScope scope = loadInstanceScope(credentialId, instanceId);
-        Instant fixedUpperBound = Instant.now();
-        if (!scope.createdAt().isBefore(fixedUpperBound)) {
-            projector.blockReplay(instanceId);
-            throw new IllegalStateException("Strategy instance creation time is not before the fixed history upper bound");
-        }
         projector.beginReplay(instanceId);
         try {
+            Instant fixedUpperBound = Instant.now().plusMillis(gateway.exchangeTimeOffsetMillis(credential.runMode()));
+            if (!scope.createdAt().isBefore(fixedUpperBound)) {
+                throw new IllegalStateException("Strategy instance creation time is not before the fixed history upper bound");
+            }
             StrictBinanceTradeCollector.VerifiedHistory history =
                 collector.collectVerified(credential, scope.symbol(), scope.createdAt(), fixedUpperBound);
             return replayVerified(credentialId, scope.symbol(), instanceId, history);
