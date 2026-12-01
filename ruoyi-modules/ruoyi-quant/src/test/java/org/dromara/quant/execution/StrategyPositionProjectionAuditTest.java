@@ -174,6 +174,8 @@ class StrategyPositionProjectionAuditTest {
         assertEquals("0", result.coverage().get("strategy_order_quantity_fact_unknown_count"));
         assertEquals("0", result.coverage().get("strategy_order_status_unknown_count"));
         assertEquals("0", result.coverage().get("strategy_order_average_price_unknown_count"));
+        assertEquals("0", result.coverage().get("order_account_average_price_unknown_count"));
+        assertEquals("0", result.coverage().get("order_allocation_average_price_unknown_count"));
         assertEquals("0", result.coverage().get("order_account_average_price_mismatch_count"));
         assertEquals("0", result.coverage().get("order_allocation_average_price_mismatch_count"));
         assertEquals("0", result.coverage().get("order_account_quote_notional_mismatch_count"));
@@ -245,6 +247,18 @@ class StrategyPositionProjectionAuditTest {
         assertEquals("1", accountPriceDrift.coverage().get("order_account_quote_notional_mismatch_count"));
         assertEquals("1", accountPriceDrift.coverage().get("order_account_allocation_quote_notional_mismatch_count"));
         jdbc.update("UPDATE quant_trade SET price=10 WHERE exchange_trade_id=101");
+
+        jdbc.update("UPDATE quant_trade SET price=NULL WHERE exchange_trade_id=101");
+        var missingAccountFillPrice = audit.reconcile(1L, "BTCUSDT", 20);
+        assertEquals("1", missingAccountFillPrice.coverage().get("order_account_average_price_unknown_count"));
+        assertEquals("0", missingAccountFillPrice.coverage().get("order_account_average_price_mismatch_count"));
+        jdbc.update("UPDATE quant_trade SET price=10 WHERE exchange_trade_id=101");
+
+        jdbc.update("UPDATE quant_strategy_fill_allocation SET allocated_price=NULL WHERE exchange_trade_id=101");
+        var missingAllocationFillPrice = audit.reconcile(1L, "BTCUSDT", 20);
+        assertEquals("1", missingAllocationFillPrice.coverage().get("order_allocation_average_price_unknown_count"));
+        assertEquals("0", missingAllocationFillPrice.coverage().get("order_allocation_average_price_mismatch_count"));
+        jdbc.update("UPDATE quant_strategy_fill_allocation SET allocated_price=10 WHERE exchange_trade_id=101");
 
         jdbc.update("UPDATE quant_strategy_fill_allocation SET allocated_price=12 WHERE exchange_trade_id=101");
         var allocationPriceDrift = audit.reconcile(1L, "BTCUSDT", 20);
