@@ -336,7 +336,13 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
             return;
         }
         try {
-            if (hedgeRoundService.findBlockingRound(runtime.instance.getId(), runtime.symbol.getSymbol()) != null) {
+            QuantStrategyHedgeRound blockingRound = hedgeRoundService.findBlockingRound(
+                runtime.instance.getId(), runtime.symbol.getSymbol());
+            if (blockingRound != null) {
+                log.info("双开信号因未结束轮次被阻止 instanceId={} credentialId={} symbol={} signalKlineOpenTime={} blockingRoundKey={} blockingRoundId={} blockingStatus={} longLegStatus={} shortLegStatus={}",
+                    runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(),
+                    signal.klineOpenTime(), blockingRound.getHedgeRoundKey(), blockingRound.getId(),
+                    blockingRound.getStatus(), blockingRound.getLongLegStatus(), blockingRound.getShortLegStatus());
                 runtime.clearPendingSignal();
                 return;
             }
@@ -371,8 +377,21 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
                     signal.klineOpenTime(), signal.angleDegrees(), equity, marginPerLeg,
                     round.getTargetNotionalPerLeg());
             } else {
-                log.debug("双开入场信号已被数据库唯一约束拦截 instanceId={} symbol={} klineOpenTime={}",
-                    runtime.instance.getId(), runtime.symbol.getSymbol(), signal.klineOpenTime());
+                QuantStrategyHedgeRound existingRound = hedgeRoundService.findByEntryKline(
+                    runtime.instance.getId(), runtime.symbol.getSymbol(),
+                    LocalDateTime.ofInstant(signal.klineOpenTime(), ZoneId.of("Asia/Shanghai")));
+                QuantStrategyHedgeRound activeRound = existingRound == null
+                    ? hedgeRoundService.findBlockingRound(runtime.instance.getId(), runtime.symbol.getSymbol())
+                    : null;
+                log.warn("双开入场信号创建未成功 instanceId={} credentialId={} symbol={} klineOpenTime={} reason={} existingRoundKey={} existingRoundStatus={} activeRoundKey={} activeRoundStatus={}",
+                    runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(),
+                    signal.klineOpenTime(),
+                    existingRound != null ? "同一根K线已存在轮次"
+                        : activeRound != null ? "存在其他未结束轮次" : "数据库唯一约束冲突但未查到对应轮次",
+                    existingRound == null ? null : existingRound.getHedgeRoundKey(),
+                    existingRound == null ? null : existingRound.getStatus(),
+                    activeRound == null ? null : activeRound.getHedgeRoundKey(),
+                    activeRound == null ? null : activeRound.getStatus());
             }
             runtime.clearPendingSignal();
         } catch (RuntimeException ex) {
