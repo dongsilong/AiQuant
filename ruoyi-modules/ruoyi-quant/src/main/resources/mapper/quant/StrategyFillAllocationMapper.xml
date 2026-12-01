@@ -300,7 +300,7 @@ order_rows AS (
 order_audit_rows AS (
     SELECT k.credential_id,k.symbol,k.exchange_order_id,o.row_total,o.original_quantity,o.executed_quantity,
            o.status,o.updated_at,o.average_price,o.price_tick_size_snapshot,
-           a.allocated_fill_quantity,a.allocated_quote_notional,
+           a.allocated_fill_quantity,
            t.account_fill_quantity,t.account_quote_notional,t.account_weighted_average_price,
            p.allocated_weighted_average_price,p.allocated_quote_notional,w.last_complete_to,
            CASE WHEN o.row_total=1 AND o.updated_at IS NOT NULL AND w.last_complete_to>=o.updated_at
