@@ -1425,9 +1425,13 @@ public class ProtectionOrderService {
         if (protectionJournal != null && !protectionJournal.bindChild(credential, local, actual, child, priorExecuted)) {
             throw new IllegalStateException("保护子订单已核实，但无法可靠绑定到唯一策略持仓周期，保持派发阻断");
         }
-        if (!"FILLED".equalsIgnoreCase(child.status())
-            || child.executedQuantity().compareTo(child.originalQuantity()) != 0) {
-            throw new IllegalStateException("Algo 子订单尚未完整成交，已保留当前子订单成交事实并继续阻断派发；childStatus="
+        boolean fullyFilled = "FILLED".equalsIgnoreCase(child.status())
+            && child.executedQuantity().compareTo(child.originalQuantity()) == 0;
+        boolean terminalPartialFill = Set.of("CANCELED", "EXPIRED", "REJECTED").contains(child.status())
+            && child.executedQuantity().signum() > 0
+            && child.executedQuantity().compareTo(child.originalQuantity()) < 0;
+        if (!fullyFilled && !terminalPartialFill) {
+            throw new IllegalStateException("Algo 子订单尚未达到可恢复的终态，已保留当前子订单成交事实并继续阻断派发；childStatus="
                 + child.status() + "; childOriginalQuantity=" + child.originalQuantity()
                 + "; childExecutedQuantity=" + child.executedQuantity()
                 + "; algoExecutedQuantity=" + actual.executedQuantity());
@@ -1477,7 +1481,7 @@ public class ProtectionOrderService {
             }
         }
         local.setExchangeOrderId(actual.algoId());
-        local.setStatus("FINISHED");
+        local.setStatus(fullyFilled ? "FINISHED" : "PARTIALLY_FILLED");
         local.setExecutedQuantity(child.executedQuantity().max(local.getExecutedQuantity() == null ? BigDecimal.ZERO : local.getExecutedQuantity()));
         if (mapper.updateById(local) != 1) {
             throw new IllegalStateException("Algo 触发成交终态未可靠写入本地账本");
@@ -1487,8 +1491,8 @@ public class ProtectionOrderService {
             ? null : java.time.Duration.between(triggerPrices.markPriceTime(), triggerTime).toMillis();
         Long contractSampleAgeMs = triggerPrices == null || triggerPrices.contractTradeTime() == null || triggerTime == null
             ? null : java.time.Duration.between(triggerPrices.contractTradeTime(), triggerTime).toMillis();
-        log.info("保护单触发诊断 accountId={} runMode={} symbol={} clientAlgoId={} algoId={} workingType={} stopPrice={} triggerTime={} triggerMarkPrice={} triggerMarkPriceAt={} triggerMarkSampleAgeMs={} triggerLastContractTradePrice={} triggerLastContractTradeAt={} triggerContractSampleAgeMs={} childCreatedAt={} triggerToChildDelayMs={} actualFillPrice={} adverseSlippagePct={} executedQuantity={}",
-            credentialId, credential.runMode(), local.getSymbol(), local.getClientOrderId(), actual.algoId(), local.getWorkingType(), local.getStopPrice(),
+        log.info("保护单触发诊断 accountId={} runMode={} symbol={} clientAlgoId={} algoId={} childStatus={} workingType={} stopPrice={} triggerTime={} triggerMarkPrice={} triggerMarkPriceAt={} triggerMarkSampleAgeMs={} triggerLastContractTradePrice={} triggerLastContractTradeAt={} triggerContractSampleAgeMs={} childCreatedAt={} triggerToChildDelayMs={} actualFillPrice={} adverseSlippagePct={} executedQuantity={}",
+            credentialId, credential.runMode(), local.getSymbol(), local.getClientOrderId(), actual.algoId(), child.status(), local.getWorkingType(), local.getStopPrice(),
             triggerTime, local.getTriggerMarkPrice(), local.getTriggerMarkPriceAtEpochMillis(), markSampleAgeMs,
             local.getTriggerContractTradePrice(), local.getTriggerContractTradeAtEpochMillis(), contractSampleAgeMs,
             childCreatedAt, triggerToChildDelayMillis, local.getActualFillPrice(), adverseSlippagePct, child.executedQuantity());
@@ -1506,7 +1510,7 @@ public class ProtectionOrderService {
                 .eq(QuantProtectionOrder::getPositionCycleKey, local.getPositionCycleKey()))
             .stream()
             .filter(order -> !Objects.equals(order.getId(), local.getId()))
-            .filter(order -> "FINISHED".equalsIgnoreCase(order.getStatus()))
+            .filter(order -> Set.of("FINISHED", "PARTIALLY_FILLED").contains(Objects.toString(order.getStatus(), "").toUpperCase(java.util.Locale.ROOT)))
             .filter(order -> order.getExecutedQuantity() != null && order.getExecutedQuantity().signum() > 0)
             .toList();
         if (priorProtections.isEmpty()) {
