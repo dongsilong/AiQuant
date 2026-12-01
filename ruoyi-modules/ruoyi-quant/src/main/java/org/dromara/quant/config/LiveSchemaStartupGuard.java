@@ -31,6 +31,7 @@ public class LiveSchemaStartupGuard implements ApplicationRunner {
     private static final Set<String> POSITION_CYCLE_KEY_COLUMNS = Set.of(
         "quant_strategy_pre_dispatch_intent|position_cycle_key", "quant_strategy_order_intent|position_cycle_key");
     private static final Set<String> FILL_COLLECTION_WATERMARK_COLUMNS = Set.of("last_complete_to", "cursor_updated_at");
+    private static final Set<String> STRATEGY_INSTANCE_CREATION_COLUMNS = Set.of("created_at");
 
     private static final Set<String> UNIQUE = Set.of("quant_strategy_runtime_lease|credential_id,symbol", "quant_strategy_entry_guard|credential_id,symbol,kline_open_time",
         "quant_execution_record|credential_id,idempotency_key", "quant_open_capacity|credential_id,idempotency_key", "quant_strategy_position_state|instance_id,leg_key",
@@ -61,9 +62,10 @@ public class LiveSchemaStartupGuard implements ApplicationRunner {
         List<String> orderBalanceSnapshotColumns = mapper.orderBalanceSnapshotColumns();
         List<String> positionCycleKeyColumns = mapper.positionCycleKeyColumns();
         List<String> fillCollectionWatermarkColumns = mapper.fillCollectionWatermarkColumns();
+        List<String> strategyInstanceCreationColumns = mapper.strategyInstanceCreationColumns();
         if (actualTables == null || actualUnique == null || leaseEpoch == null || entryGuardColumns == null
             || positionReturnRateColumns == null || orderBalanceSnapshotColumns == null || positionCycleKeyColumns == null
-            || fillCollectionWatermarkColumns == null) {
+            || fillCollectionWatermarkColumns == null || strategyInstanceCreationColumns == null) {
             throw new IllegalStateException("无法获取 LIVE 数据库元数据，拒绝启用实盘交易");
         }
         var missingTables = new java.util.TreeSet<>(TABLES);
@@ -80,9 +82,11 @@ public class LiveSchemaStartupGuard implements ApplicationRunner {
         missingPositionCycleKeyColumns.removeAll(positionCycleKeyColumns);
         var missingFillCollectionWatermarkColumns = new java.util.TreeSet<>(FILL_COLLECTION_WATERMARK_COLUMNS);
         missingFillCollectionWatermarkColumns.removeAll(fillCollectionWatermarkColumns);
+        var missingStrategyInstanceCreationColumns = new java.util.TreeSet<>(STRATEGY_INSTANCE_CREATION_COLUMNS);
+        missingStrategyInstanceCreationColumns.removeAll(strategyInstanceCreationColumns);
         if (!missingTables.isEmpty() || !missingUnique.isEmpty() || missingEpoch || missingEntryGuardType || missingProtectionOwner
             || missingPositionReturnRate || !missingOrderBalanceSnapshotColumns.isEmpty() || !missingPositionCycleKeyColumns.isEmpty()
-            || !missingFillCollectionWatermarkColumns.isEmpty()) {
+            || !missingFillCollectionWatermarkColumns.isEmpty() || !missingStrategyInstanceCreationColumns.isEmpty()) {
             List<String> requiredMigrations = new java.util.ArrayList<>();
             if (missingUnique.contains("quant_strategy_position_state|instance_id,leg_key")) {
                 requiredMigrations.add("script/sql/quant/V20261125_01__dual_hedge_position_state.sql");
@@ -97,6 +101,9 @@ public class LiveSchemaStartupGuard implements ApplicationRunner {
             }
             if (!missingFillCollectionWatermarkColumns.isEmpty()) {
                 requiredMigrations.add("script/sql/quant/V20261130_02__trade_history_collection_watermark.sql");
+            }
+            if (!missingStrategyInstanceCreationColumns.isEmpty()) {
+                requiredMigrations.add("script/sql/quant/V20261201_01__strategy_instance_created_at.sql");
             }
             if (missingTables.contains("quant_strategy_order_intent") || missingUnique.contains("quant_strategy_order_intent|credential_id,symbol,client_order_id")) {
                 requiredMigrations.add("script/sql/quant/V20261014_09__strategy_order_intent.sql");
@@ -140,6 +147,7 @@ public class LiveSchemaStartupGuard implements ApplicationRunner {
                 + ", missingOrderBalanceSnapshotColumns=" + missingOrderBalanceSnapshotColumns
                 + ", missingPositionCycleKeyColumns=" + missingPositionCycleKeyColumns
                 + ", missingFillCollectionWatermarkColumns=" + missingFillCollectionWatermarkColumns
+                + ", missingStrategyInstanceCreationColumns=" + missingStrategyInstanceCreationColumns
                 + ". On the application's configured MySQL database, " + migrationHint + ", then restart; LIVE schema preflight does not auto-create trading tables.");
         }
     }
