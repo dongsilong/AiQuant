@@ -46,7 +46,7 @@ class StrategyDependencyBoundaryTest {
 
     @Test
     void sharedAdminControllerMustNotDependOnConcreteStrategyImplementation() throws IOException {
-        String controller = Files.readString(QUANT_SOURCE.resolve("../controller/QuantAdminController.java").normalize());
+        String controller = Files.readString(QUANT_SOURCE.resolve("controller/QuantAdminController.java"));
         assertTrue(!controller.contains("KlineSlopeRateStrategy")
                 && !controller.contains(KLINE_SLOPE)
                 && !controller.contains(DUAL_HEDGE),
