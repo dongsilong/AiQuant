@@ -133,16 +133,16 @@ public class ProtectionOrderJournalService {
             BigDecimal priorExecuted = priorCycleExecuted;
             boolean quantityMatches = local.getQuantity() != null && actual.quantity() != null
                 && local.getQuantity().compareTo(actual.quantity()) == 0;
-            boolean reducedQuantityProvenByFilledChild = priorExecuted != null && priorExecuted.signum() > 0
+            boolean reducedQuantityProvenByPriorProtectionFills = priorExecuted != null && priorExecuted.signum() > 0
                 && actual.actualOrderId() != null && actual.actualOrderId().equals(child.orderId())
                 && local.getQuantity() != null && actual.quantity() != null && actual.quantity().signum() > 0
+                && priorExecuted.compareTo(local.getQuantity()) < 0
                 && local.getQuantity().subtract(priorExecuted).compareTo(actual.quantity()) == 0
                 && child.originalQuantity() != null && child.originalQuantity().compareTo(actual.quantity()) == 0
-                && child.executedQuantity() != null && child.executedQuantity().compareTo(child.originalQuantity()) == 0
-                && "FILLED".equalsIgnoreCase(child.status())
-                && Set.of("TRIGGERED", "FINISHED").contains(actual.status())
-                && priorExecuted.add(child.executedQuantity()).compareTo(local.getQuantity()) == 0;
-            if (!quantityMatches && !reducedQuantityProvenByFilledChild) conflicts.add("quantity");
+                && child.executedQuantity() != null && child.executedQuantity().signum() >= 0
+                && child.executedQuantity().compareTo(child.originalQuantity()) <= 0
+                && Set.of("TRIGGERED", "FINISHED").contains(actual.status());
+            if (!quantityMatches && !reducedQuantityProvenByPriorProtectionFills) conflicts.add("quantity");
             if (local.getStopPrice() == null || actual.triggerPrice() == null || local.getStopPrice().compareTo(actual.triggerPrice()) != 0) conflicts.add("triggerPrice");
             if (local.getOrderType() == null || !local.getOrderType().equalsIgnoreCase(actual.type())) conflicts.add("orderType");
             if (!("SHORT".equalsIgnoreCase(local.getPositionSide()) ? "BUY" : "SELL").equalsIgnoreCase(child.side())) conflicts.add("childReduceSide");
