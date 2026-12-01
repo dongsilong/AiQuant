@@ -101,9 +101,6 @@ public class StrategyFillReplayService {
             throw new IllegalStateException("Complete, authenticated fill history required");
         }
         List<ExchangeGateway.TradeSnapshot> exchangeFills = history.trades();
-        if (exchangeFills.size() > 1000) {
-            throw new IllegalArgumentException("Replay must be bounded and paged");
-        }
         List<ExchangeGateway.TradeSnapshot> sorted = new ArrayList<>(exchangeFills);
         for (var trade : sorted) {
             if (trade == null || trade.time() == null || trade.tradeId() == null || trade.tradeId() <= 0
