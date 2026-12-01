@@ -101,15 +101,16 @@ public class StrictBinanceTradeCollector {
      */
     public List<ExchangeGateway.TradeSnapshot> collectByOrders(ExchangeGateway.Credential credential, String symbol,
                                                                  List<ExchangeGateway.OrderSnapshot> orders, Instant historyStart, Instant historyEnd) {
-        if (credential == null || symbol == null || symbol.isBlank() || orders == null || historyStart == null
+        if (credential == null || orders == null || historyStart == null
             || historyEnd == null || historyStart.isAfter(historyEnd)) {
             throw new IllegalArgumentException("按历史订单收集成交的参数无效");
         }
+        String normalizedSymbol = TradingSymbolValidator.normalize(symbol);
         Map<Long, ExchangeGateway.TradeSnapshot> unique = new HashMap<>();
         int[] queryCount = {0};
         for (ExchangeGateway.OrderSnapshot order : orders) {
             if (order == null || order.orderId() == null || order.orderId() <= 0
-                || order.symbol() == null || !symbol.equalsIgnoreCase(order.symbol())) {
+                || order.symbol() == null || !normalizedSymbol.equalsIgnoreCase(order.symbol())) {
                 throw new IllegalStateException("历史订单缺少有效身份，无法按订单收集成交");
             }
             boolean mayHaveFills = order.executedQuantity() != null && order.executedQuantity().signum() > 0
@@ -135,7 +136,7 @@ public class StrictBinanceTradeCollector {
                     throw new IllegalStateException("Binance per-order trade query budget exceeded; history completeness unproven");
                 }
                 List<ExchangeGateway.TradeSnapshot> page =
-                    gateway.queryTradesByOrder(credential, symbol, order.orderId(), range, (long) LIMIT);
+                    gateway.queryTradesByOrder(credential, normalizedSymbol, order.orderId(), range, (long) LIMIT);
                 if (page == null) {
                     throw new IllegalStateException("Binance per-order trade response unavailable; history completeness unproven");
                 }
@@ -144,7 +145,7 @@ public class StrictBinanceTradeCollector {
             for (ExchangeGateway.TradeSnapshot trade : orderTrades) {
                 if (trade == null || trade.tradeId() == null || trade.tradeId() <= 0
                     || trade.orderId() == null || !order.orderId().equals(trade.orderId())
-                    || trade.symbol() == null || !symbol.equalsIgnoreCase(trade.symbol()) || trade.time() == null
+                    || trade.symbol() == null || !normalizedSymbol.equalsIgnoreCase(trade.symbol()) || trade.time() == null
                     || trade.time().isBefore(queryStart) || trade.time().isAfter(queryEnd)) {
                     throw new IllegalStateException("Binance per-order trade page contains invalid or mismatched identity");
                 }
