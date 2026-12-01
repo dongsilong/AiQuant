@@ -43,6 +43,16 @@ public class StrategyFillJournalService {
     private final StrategyFillAllocationService allocations;
     private final QuantOrderMapper orders;
 
+    /** Capture the immutable exchange fact without treating the intentional capture-only pass as an external fill. */
+    public String captureOnly(ExchangeGateway.TradeSnapshot fill, Long credentialId) {
+        StrategyFillJournalRecord record = capture(fill, credentialId);
+        if (CONFLICT.equals(record.getAttributionStatus())) {
+            allocations.blockForUnattributedFill(credentialId, fill.symbol(), fill.time());
+            return CONFLICT;
+        }
+        return record.getAttributionStatus();
+    }
+
     /** Persist the immutable exchange fact, then attempt exact strategy attribution. */
     public String attribute(ExchangeGateway.TradeSnapshot fill, QuantOrder order, Long credentialId) {
         StrategyFillJournalRecord record = capture(fill, credentialId);
