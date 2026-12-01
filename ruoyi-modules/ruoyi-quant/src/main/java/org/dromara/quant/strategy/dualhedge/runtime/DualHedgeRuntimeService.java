@@ -207,7 +207,8 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
             && "15m".equalsIgnoreCase(event.interval())
             && MarketEventFreshness.isFresh(event.eventTime(), event.receivedAt(), localNow, exchangeNow,
                 properties.getMarket().getMaxEventAgeMillis());
-        if (event.kline() != null && (event.replay() || fresh)) {
+        if (event.kline() != null && (event.replay() || fresh
+            || isClosed15mKlineEvent(event, runtime.symbol.getSymbol()))) {
             runtime.rememberKline(event.kline());
         }
         if (event.replay()) {
@@ -224,8 +225,8 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
             ExchangeGateway.Kline kline = event.kline();
             BigDecimal referenceOpenPrice = runtime.referenceOpenPrice(kline);
             if (referenceOpenPrice == null) {
-                log.warn("双开策略参考K线未就绪或不连续，暂不推进收盘游标 instanceId={} symbol={} klineOpenTime={} historySize={}",
-                    runtime.instance.getId(), runtime.symbol.getSymbol(), kline.openTime(), runtime.klineHistory.size());
+                log.warn("双开策略参考K线未就绪或不连续，暂不推进收盘游标 instanceId={} symbol={} klineOpenTime={}",
+                    runtime.instance.getId(), runtime.symbol.getSymbol(), kline.openTime());
             } else {
                 DualHedgeSlopeSignalEvaluator.evaluateTelemetry("15m", kline, referenceOpenPrice, runtime.params)
                     .ifPresent(evaluation -> {
