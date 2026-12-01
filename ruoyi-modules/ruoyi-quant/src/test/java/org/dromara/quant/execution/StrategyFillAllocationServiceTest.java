@@ -256,7 +256,7 @@ class StrategyFillAllocationServiceTest {
             anyString(), any(), any(), any(), anyString(), any(), any())).thenThrow(new DuplicateKeyException("concurrent insert"));
 
         var failure = assertThrows(StrategyFillAllocationService.ConflictException.class,
-            () -> new StrategyFillAllocationService(mapper).allocate(fill("1.25"), order, 2L));
+            () -> new StrategyFillAllocationService(mapper, org.mockito.Mockito.mock(StrategyPositionProjectionService.class)).allocate(fill("1.25"), order, 2L));
 
         assertTrue(failure.getMessage().contains("allocated_qty"));
         org.mockito.Mockito.verify(mapper, org.mockito.Mockito.times(2)).getAllocation(2L, "BTCUSDT", 9007199254740993L);
