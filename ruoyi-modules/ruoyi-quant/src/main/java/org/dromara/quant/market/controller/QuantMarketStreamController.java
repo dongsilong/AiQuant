@@ -6,6 +6,7 @@ import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
 import org.dromara.quant.market.MarketStreamHub;
 import org.dromara.quant.exchange.ExchangeGateway;
+import org.dromara.quant.exchange.TradingSymbolValidator;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -83,6 +84,7 @@ public class QuantMarketStreamController {
     @GetMapping(value = "/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public SseEmitter stream(HttpServletRequest request, HttpServletResponse response, @RequestParam String symbol, @RequestParam(defaultValue = "15m") String interval,
                              @RequestParam(defaultValue = "LIVE") String runMode) {
+        String normalizedSymbol = TradingSymbolValidator.normalize(symbol);
         response.setContentType(MediaType.TEXT_EVENT_STREAM_VALUE);
         response.setCharacterEncoding("UTF-8");
         response.setHeader("Cache-Control", "no-cache");
@@ -111,7 +113,7 @@ public class QuantMarketStreamController {
         emitter.onTimeout(cleanup);
         emitter.onError(error -> cleanup.run());
         try {
-            emitter.send(SseEmitter.event().name("quant.market").data(java.util.Map.of("type", "CONNECTING", "symbol", symbol, "interval", interval)));
+            emitter.send(SseEmitter.event().name("quant.market").data(java.util.Map.of("type", "CONNECTING", "symbol", normalizedSymbol, "interval", interval)));
         } catch (IOException ex) {
             cleanup.run();
             return emitter;
@@ -125,7 +127,7 @@ public class QuantMarketStreamController {
         // 避免上游订阅初始化阻塞 Servlet 异步响应启动。
         Thread.ofVirtual().name("quant-market-subscribe").start(() -> {
             try {
-                AutoCloseable subscription = hub.subscribe(runMode, symbol, interval, event -> {
+                AutoCloseable subscription = hub.subscribe(runMode, normalizedSymbol, interval, event -> {
                     if (!closed.get()) replayBuffer.publish(event, item -> dispatchMarketEvent(delivery, item), false);
                 }, ignored -> { });
                 addSubscription(subscriptions, closed, subscription);
@@ -144,7 +146,7 @@ public class QuantMarketStreamController {
     @GetMapping(value = "/streams", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public SseEmitter streams(HttpServletRequest request, HttpServletResponse response, @RequestParam("symbol") List<String> symbols, @RequestParam("interval") List<String> intervals,
                               @RequestParam(defaultValue = "LIVE") String runMode) {
-        validateSubscriptions(symbols, intervals);
+        List<String> normalizedSymbols = validateSubscriptions(symbols, intervals);
         response.setContentType(MediaType.TEXT_EVENT_STREAM_VALUE);
         response.setCharacterEncoding("UTF-8");
         response.setHeader("Cache-Control", "no-cache");
@@ -185,8 +187,8 @@ public class QuantMarketStreamController {
         delivery.start();
         // 避免批量上游订阅初始化阻塞 Servlet 异步响应启动。
         Thread.ofVirtual().name("quant-market-batch-subscribe").start(() -> {
-            for (int index = 0; index < symbols.size() && !closed.get(); index++) {
-                String symbol = symbols.get(index).trim();
+            for (int index = 0; index < normalizedSymbols.size() && !closed.get(); index++) {
+                String symbol = normalizedSymbols.get(index);
                 String interval = intervals.get(index).trim();
                 try {
                     SseReplayKlineBuffer replayBuffer = new SseReplayKlineBuffer();
@@ -202,16 +204,18 @@ public class QuantMarketStreamController {
         return emitter;
     }
 
-    private void validateSubscriptions(List<String> symbols, List<String> intervals) {
+    private List<String> validateSubscriptions(List<String> symbols, List<String> intervals) {
         if (symbols == null || intervals == null || symbols.isEmpty() || symbols.size() != intervals.size() || symbols.size() > MAX_BATCH_SUBSCRIPTIONS) {
             throw new IllegalArgumentException("行情订阅参数无效或订阅数量超限");
         }
+        List<String> normalizedSymbols = new ArrayList<>(symbols.size());
         for (int index = 0; index < symbols.size(); index++) {
-            String symbol = symbols.get(index);
             String interval = intervals.get(index);
-            if (symbol == null || symbol.isBlank() || symbol.length() > 30 || interval == null || interval.isBlank() || interval.length() > 8) {
+            if (interval == null || interval.isBlank() || interval.length() > 8) {
                 throw new IllegalArgumentException("行情订阅参数无效");
             }
+            normalizedSymbols.add(TradingSymbolValidator.normalize(symbols.get(index)));
         }
+        return List.copyOf(normalizedSymbols);
     }
 }
