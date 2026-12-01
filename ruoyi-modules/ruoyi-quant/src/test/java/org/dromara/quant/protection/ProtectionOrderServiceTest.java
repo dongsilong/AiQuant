@@ -614,6 +614,13 @@ class ProtectionOrderServiceTest {
 
     private TriggeredRecoveryFixture triggeredRecoveryFixture(String childClientOrderId, String childStatus, String childExecutedQuantity,
                                                               String localQuantity, String algoQuantity, String priorExecutedQuantity) {
+        return triggeredRecoveryFixture(childClientOrderId, childStatus, childExecutedQuantity, localQuantity, algoQuantity,
+            priorExecutedQuantity, "BOTH", true, true);
+    }
+
+    private TriggeredRecoveryFixture triggeredRecoveryFixture(String childClientOrderId, String childStatus, String childExecutedQuantity,
+                                                              String localQuantity, String algoQuantity, String priorExecutedQuantity,
+                                                              String exchangePositionSide, boolean algoReduceOnly, boolean childReduceOnly) {
         String clientId = "QHARD_triggered";
         QuantProtectionOrder local = order();
         local.setId(7L);
@@ -648,12 +655,12 @@ class ProtectionOrderServiceTest {
         Instant algoCreatedAt = Instant.parse("2026-11-20T10:31:13.115Z");
         BigDecimal algoQty = new BigDecimal(algoQuantity);
         var algo = new ExchangeGateway.ProtectionOrderSnapshot("JCTUSDT", 1000000282028535L, clientId, "FINISHED",
-            "BUY", "SHORT", "STOP_MARKET", algoQty, new BigDecimal("0.0051900"), Instant.now(),
-            algoQty, true, false, 271997586L, new BigDecimal("0.0052680"), algoCreatedAt);
+            "BUY", exchangePositionSide, "STOP_MARKET", algoQty, new BigDecimal("0.0051900"), Instant.now(),
+            algoQty, algoReduceOnly, false, 271997586L, new BigDecimal("0.0052680"), algoCreatedAt);
         when(gateway.queryProtectionOrder(any(), org.mockito.ArgumentMatchers.nullable(Long.class), eq(clientId), eq("JCTUSDT"), org.mockito.ArgumentMatchers.nullable(Long.class))).thenReturn(algo, algo);
         var child = new ExchangeGateway.OrderSnapshot("JCTUSDT", 271997586L, childClientOrderId, "BUY", "MARKET", childStatus,
             BigDecimal.ZERO, algoQty, new BigDecimal(childExecutedQuantity), Instant.now(), new BigDecimal("0.0052680"),
-            "SHORT", true, Instant.now(), false);
+            exchangePositionSide, childReduceOnly, Instant.now(), false);
         when(gateway.queryOrder(any(), eq("JCTUSDT"), eq(271997586L), isNull())).thenReturn(child);
 
         ProtectionTargetCoordinator coordinator = mock(ProtectionTargetCoordinator.class);
@@ -826,6 +833,31 @@ class ProtectionOrderServiceTest {
         verify(mapper).updateById(fixture.local());
         verify(fixture.lease()).markOrderTerminal(fixture.local());
         verify(dispatcher).recoveredFromExchange(1L, "JCTUSDT", "cancel-key", "QHARD_triggered", 1000000282028535L);
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({
+        "BOTH,true,true,true",
+        "SHORT,false,false,true",
+        "SHORT,true,false,false",
+        "SHORT,false,true,false",
+        "LONG,false,false,false"
+    })
+    void triggeredProtectionRequiresReduceOnlySemanticsConsistentWithPositionMode(String exchangePositionSide,
+                                                                                   boolean algoReduceOnly,
+                                                                                   boolean childReduceOnly,
+                                                                                   boolean expectedRecovered) {
+        var fixture = triggeredRecoveryFixture("QHARD_triggered", "FILLED", "300685",
+            "601369", "300685", "300684", exchangePositionSide, algoReduceOnly, childReduceOnly);
+
+        assertEquals(expectedRecovered, fixture.service().recoverDispatchBeforeStrategyStart(1L, "JCTUSDT"));
+
+        if (expectedRecovered) {
+            assertEquals("FINISHED", fixture.local().getStatus());
+            verify(dispatcher).recoveredFromExchange(1L, "JCTUSDT", "cancel-key", "QHARD_triggered", 1000000282028535L);
+        } else {
+            verify(dispatcher, never()).recoveredFromExchange(any(), any(), any(), any(), any());
+        }
     }
 
     @Test
