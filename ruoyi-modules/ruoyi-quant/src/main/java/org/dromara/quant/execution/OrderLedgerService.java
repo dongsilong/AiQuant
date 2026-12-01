@@ -64,7 +64,10 @@ public class OrderLedgerService {
             && !entity.getPositionSide().equalsIgnoreCase(snapshot.positionSide())) {
             throw new IllegalStateException("订单持仓方向事实冲突，拒绝覆盖");
         }
-        if (entity != null && snapshot.reduceOnly() != null && entity.getReduceOnly() != null && !entity.getReduceOnly().equals(snapshot.reduceOnly())) {
+        boolean legacyProtectionChildReduceOnly = entity != null && entity.getReduceOnlySource() == null
+            && entity.getIdempotencyKey() != null && entity.getIdempotencyKey().startsWith("PROTECTION_CHILD:");
+        if (entity != null && snapshot.reduceOnly() != null && entity.getReduceOnly() != null
+            && !entity.getReduceOnly().equals(snapshot.reduceOnly()) && !legacyProtectionChildReduceOnly) {
             throw new IllegalStateException("订单 reduceOnly 事实冲突，拒绝覆盖");
         }
         if (entity == null) {
