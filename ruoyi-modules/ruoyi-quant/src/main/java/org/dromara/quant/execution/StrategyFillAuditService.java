@@ -193,7 +193,7 @@ public class StrategyFillAuditService {
             throw new IllegalStateException("策略实例未投影成交数量无效");
         }
         if (unprojectedFills > 0) {
-            mapper.blockStaleProjection(instance.getId());
+            mapper.markProjectionReplayPending(instance.getId());
             return false;
         }
         return true;
