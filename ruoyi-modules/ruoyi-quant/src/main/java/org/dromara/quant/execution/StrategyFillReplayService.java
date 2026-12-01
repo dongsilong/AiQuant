@@ -60,10 +60,21 @@ public class StrategyFillReplayService {
         }
         List<ExchangeGateway.TradeSnapshot> sorted = new ArrayList<>(exchangeFills);
         for (var trade : sorted) {
-            if (trade == null || trade.time() == null || trade.tradeId() == null || trade.tradeId() <= 0 || trade.orderId() == null || trade.side() == null
-                || !normalizedSymbol.equals(TradingSymbolValidator.normalize(trade.symbol()))
-                || trade.commissionAsset() == null || !trade.commissionAsset().matches("[A-Z0-9]{2,20}")) {
+            if (trade == null || trade.time() == null || trade.tradeId() == null || trade.tradeId() <= 0
+                || trade.orderId() == null || trade.side() == null) {
                 quarantined(instanceId, trade == null ? null : trade.tradeId());
+                throw new IllegalStateException("Invalid Binance fill in replay window");
+            }
+            String tradeSymbol;
+            try {
+                tradeSymbol = TradingSymbolValidator.normalize(trade.symbol());
+            } catch (IllegalArgumentException invalidSymbol) {
+                quarantined(instanceId, trade.tradeId());
+                throw new IllegalStateException("Invalid Binance fill symbol in replay window", invalidSymbol);
+            }
+            if (!normalizedSymbol.equals(tradeSymbol) || trade.commissionAsset() == null
+                || !trade.commissionAsset().matches("[A-Z0-9]{2,20}")) {
+                quarantined(instanceId, trade.tradeId());
                 throw new IllegalStateException("Invalid Binance fill in replay window");
             }
         }
