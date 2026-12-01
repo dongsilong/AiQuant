@@ -2741,6 +2741,16 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                 return System.currentTimeMillis() < runtime.nextEntryProtectionCleanupAt
                     ? "CLEANUP_RETRY_BACKOFF" : "CLEANUP_REQUIRED";
             }
+            if (runtime.entryProtectionCleanupProofGeneration != runtime.entryProtectionCleanupGeneration.get()) {
+                return "CLEANUP_GENERATION_CHANGED";
+            }
+            StrategyRuntimeLeaseService.LeaseSnapshot leaseSnapshot = runtime.leaseSnapshot;
+            if (!isLeaseSnapshotValid(leaseSnapshot)) {
+                return "CLEANUP_LEASE_EXPIRED";
+            }
+            if (runtime.entryProtectionCleanupEpoch != leaseSnapshot.epoch()) {
+                return "CLEANUP_LEASE_EPOCH_CHANGED";
+            }
             if (runtime.entryProtectionCleanupConfirmedAt == null) {
                 return "CLEANUP_CONFIRMATION_MISSING";
             }
@@ -2996,9 +3006,11 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             Long nextLogAt = nextEntryProtectionGateLogAt.get(runtime.instance.getId());
             if (nextLogAt == null || now >= nextLogAt) {
                 nextEntryProtectionGateLogAt.put(runtime.instance.getId(), now + 10_000L);
-                log.info("策略开仓被保护清理门禁拦截 instanceId={} symbol={} reason={} cleanupReady={} cleanupRunning={} cleanupGeneration={} proofGeneration={} cleanupConfirmedAt={} eventTime={} positionFactsReady={} hasPendingAction={}",
+                StrategyRuntimeLeaseService.LeaseSnapshot leaseSnapshot = runtime.leaseSnapshot;
+                log.info("策略开仓被保护清理门禁拦截 instanceId={} symbol={} reason={} cleanupReady={} cleanupRunning={} cleanupGeneration={} proofGeneration={} cleanupEpoch={} leaseEpoch={} leaseValid={} cleanupConfirmedAt={} eventTime={} positionFactsReady={} hasPendingAction={}",
                     runtime.instance.getId(), runtime.symbol.getSymbol(), blockReason, runtime.entryProtectionCleanupReady, runtime.entryProtectionCleanupRunning,
-                    runtime.entryProtectionCleanupGeneration.get(), runtime.entryProtectionCleanupProofGeneration, runtime.entryProtectionCleanupConfirmedAt,
+                    runtime.entryProtectionCleanupGeneration.get(), runtime.entryProtectionCleanupProofGeneration, runtime.entryProtectionCleanupEpoch,
+                    leaseSnapshot == null ? null : leaseSnapshot.epoch(), isLeaseSnapshotValid(leaseSnapshot), runtime.entryProtectionCleanupConfirmedAt,
                     context.eventTime(), runtime.positionFactsReady, runtime.hasPendingAction());
             }
             return;
