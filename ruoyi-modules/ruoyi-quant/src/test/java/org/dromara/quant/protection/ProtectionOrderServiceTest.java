@@ -102,6 +102,20 @@ class ProtectionOrderServiceTest {
     }
 
     @Test
+    void hedgeProtectionWithMatchingPositionSideIsReportedAsWorkingWithoutReduceOnly() {
+        QuantProtectionOrder local = order();
+        local.setProtectionType("HARD_STOP");
+        local.setPositionSide("LONG");
+        when(mapper.selectOne(any())).thenReturn(local);
+        when(gateway.queryProtectionOrder(any(), any(), any(), any(), any())).thenReturn(
+            new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 55L, local.getClientOrderId(), "NEW", "SELL", "LONG",
+                "STOP_MARKET", BigDecimal.ONE, new BigDecimal("99"), Instant.now(), BigDecimal.ZERO,
+                false, false));
+
+        assertTrue(service.isStrategyProtectionWorking(1L, position, "HARD_STOP", true));
+    }
+
+    @Test
     void acceptedProtectionWithInconclusiveLookupRemainsPendingInsteadOfBeingReportedAsCreateFailure() {
         when(gateway.placeProtectionOrder(any())).thenAnswer(call -> new ExchangeGateway.ProtectionOrderResult(55L,
             call.<ExchangeGateway.ProtectionOrderRequest>getArgument(0).clientOrderId(), "NEW"));
@@ -594,7 +608,8 @@ class ProtectionOrderServiceTest {
                 BigDecimal.ONE, new BigDecimal("99"), Instant.now(), null, true, false, 91L, new BigDecimal("98")));
         when(gateway.queryOrder(any(), eq("BTCUSDT"), eq(91L), isNull())).thenReturn(
             new ExchangeGateway.OrderSnapshot("BTCUSDT", 91L, "QHARD_test", "SELL", "MARKET", "FILLED",
-                BigDecimal.ZERO, BigDecimal.ONE, BigDecimal.ONE, Instant.now(), new BigDecimal("98")));
+                BigDecimal.ZERO, BigDecimal.ONE, BigDecimal.ONE, Instant.now(), new BigDecimal("98"),
+                "BOTH", true, Instant.now(), false));
 
         assertThrows(ProtectionOrderService.ProtectionExecutionPendingException.class,
             () -> coordinatedService.isStrategyProtectionWorking(1L, position, "HARD_STOP", true));
