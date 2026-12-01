@@ -49,18 +49,21 @@ public class StrategyFillReplayService {
             throw new IllegalArgumentException("Invalid strategy instance bootstrap identity");
         }
         InstanceScope scope = loadInstanceScope(credentialId, instanceId);
-        Instant fixedUpperBound = Instant.now().plusMillis(gateway.exchangeTimeOffsetMillis(credential.runMode()));
-        if (!scope.createdAt().isBefore(fixedUpperBound)) {
+        try {
+            Instant fixedUpperBound = Instant.now().plusMillis(gateway.exchangeTimeOffsetMillis(credential.runMode()));
+            if (!scope.createdAt().isBefore(fixedUpperBound)) {
+                throw new IllegalStateException("Strategy instance creation time is not before the fixed history upper bound");
+            }
+            if (java.time.Duration.between(scope.createdAt(), fixedUpperBound).compareTo(java.time.Duration.ofDays(180)) > 0) {
+                throw new IllegalStateException("Strategy instance predates Binance's supported trade-history lookback; complete lifetime coverage cannot be proven");
+            }
+            StrictBinanceTradeCollector.VerifiedHistory history =
+                collector.collectVerified(credential, scope.symbol(), scope.createdAt(), fixedUpperBound);
+            return replayVerified(credentialId, instanceId, scope, fixedUpperBound, history);
+        } catch (RuntimeException failure) {
             projector.blockReplay(instanceId);
-            throw new IllegalStateException("Strategy instance creation time is not before the fixed history upper bound");
+            throw failure;
         }
-        if (java.time.Duration.between(scope.createdAt(), fixedUpperBound).compareTo(java.time.Duration.ofDays(180)) > 0) {
-            projector.blockReplay(instanceId);
-            throw new IllegalStateException("Strategy instance predates Binance's supported trade-history lookback; complete lifetime coverage cannot be proven");
-        }
-        StrictBinanceTradeCollector.VerifiedHistory history =
-            collector.collectVerified(credential, scope.symbol(), scope.createdAt(), fixedUpperBound);
-        return replayVerified(credentialId, instanceId, scope, fixedUpperBound, history);
     }
 
     private InstanceScope loadInstanceScope(long credentialId, long instanceId) {
