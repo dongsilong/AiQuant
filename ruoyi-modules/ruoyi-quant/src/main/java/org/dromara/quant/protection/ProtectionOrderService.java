@@ -2017,7 +2017,8 @@ public class ProtectionOrderService {
             || !Objects.equals(local.getSymbol(), actual.symbol())
             || !sameTarget(local, actual.type(), actual.quantity(), actual.triggerPrice())
             || !("SHORT".equalsIgnoreCase(local.getPositionSide()) ? "BUY" : "SELL").equalsIgnoreCase(actual.side())
-            || !("BOTH".equalsIgnoreCase(actual.positionSide()) || local.getPositionSide().equalsIgnoreCase(actual.positionSide()))) {
+            || !matchesProtectionExecutionMode(actual.positionSide(), local.getPositionSide(), actual.reduceOnly())
+            || !Boolean.FALSE.equals(actual.closePosition())) {
             throw new IllegalStateException("复用的首止盈交易所快照与本地保护单身份或参数不一致");
         }
         if (decisionLogs != null) {
@@ -2240,7 +2241,8 @@ public class ProtectionOrderService {
                 || actual.algoId() == null || actual.algoId() <= 0 || order.getExchangeOrderId() != null && !order.getExchangeOrderId().equals(actual.algoId())
                 || !sameTarget(order, actual.type(), actual.quantity(), actual.triggerPrice())
                 || !("SHORT".equalsIgnoreCase(order.getPositionSide()) ? "BUY" : "SELL").equalsIgnoreCase(actual.side())
-                || !("BOTH".equalsIgnoreCase(actual.positionSide()) || Objects.equals(order.getPositionSide(), actual.positionSide()))) {
+                || !matchesProtectionExecutionMode(actual.positionSide(), order.getPositionSide(), actual.reduceOnly())
+                || !Boolean.FALSE.equals(actual.closePosition())) {
                 throw new IllegalStateException("首平精确查询与持久化身份或参数冲突");
             }
             boolean active = Set.of("NEW", "WORKING", "ACCEPTED").contains(actual.status());
@@ -2569,7 +2571,8 @@ public class ProtectionOrderService {
                     || order.getExchangeOrderId() != null && !order.getExchangeOrderId().equals(actual.algoId())
                     || !sameTarget(order, actual.type(), actual.quantity(), actual.triggerPrice())
                     || !("SHORT".equalsIgnoreCase(order.getPositionSide()) ? "BUY" : "SELL").equalsIgnoreCase(actual.side())
-                    || !("BOTH".equalsIgnoreCase(actual.positionSide()) || Objects.equals(order.getPositionSide(), actual.positionSide()))) {
+                    || !matchesProtectionExecutionMode(actual.positionSide(), order.getPositionSide(), actual.reduceOnly())
+                    || !Boolean.FALSE.equals(actual.closePosition())) {
                     return false;
                 }
                 if (Set.of("NEW", "WORKING", "ACCEPTED").contains(actual.status())) {
