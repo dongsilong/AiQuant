@@ -20,6 +20,7 @@ import org.dromara.quant.execution.StrategyFillReplayService;
 import org.dromara.quant.execution.TradeExecutionApplicationService;
 import org.dromara.quant.execution.domain.QuantExecutionRecord;
 import org.dromara.quant.market.MarketEventFreshness;
+import org.dromara.quant.market.StrategyMarketEventGate;
 import org.dromara.quant.market.MarketStreamHub;
 import org.dromara.quant.market.UserDataStreamHub;
 import org.dromara.quant.market.domain.QuantSymbol;
@@ -2408,22 +2409,12 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
     }
 
     static boolean isStaleLiveMarketEvent(ExchangeGateway.MarketEvent event) {
-        return event != null && !event.replay() && event.stale();
+        return StrategyMarketEventGate.isStaleLiveEvent(event);
     }
 
     private String marketEventFreshnessFailure(ActiveRuntime runtime, ExchangeGateway.MarketEvent event) {
-        String type = event.type();
-        if (event.replay() || !("TRADE".equalsIgnoreCase(type) || "MARK".equalsIgnoreCase(type) || "KLINE".equalsIgnoreCase(type))) {
-            return null;
-        }
-        if (isStaleLiveMarketEvent(event)) {
-            return "UPSTREAM_EVENT_STALE";
-        }
-        long offsetMillis = gateway.exchangeTimeOffsetMillis(runtime.credential.getRunMode());
-        Instant localNow = Instant.now();
-        Instant exchangeNow = localNow.plusMillis(offsetMillis);
-        return org.dromara.quant.market.MarketEventFreshness.rejectionReason(event.eventTime(), event.receivedAt(), localNow, exchangeNow,
-            properties.getMarket().getMaxEventAgeMillis());
+        return StrategyMarketEventGate.rejectionReason(event, Instant.now(),
+            gateway.exchangeTimeOffsetMillis(runtime.credential.getRunMode()), properties.getMarket().getMaxEventAgeMillis());
     }
 
     private void reportExpiredMarketEvent(ActiveRuntime runtime, ExchangeGateway.MarketEvent event, String reason, String stage, long callbackStartedNanos,
