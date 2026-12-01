@@ -44,6 +44,16 @@ class StrategyDependencyBoundaryTest {
         }
     }
 
+    @Test
+    void executionProjectionMustNotDependOnRuntimePersistence() throws IOException {
+        Path projectionService = QUANT_SOURCE.resolve("execution/StrategyPositionProjectionService.java");
+        String source = Files.readString(projectionService);
+        assertTrue(!source.contains("org.dromara.quant.runtime"),
+            "执行成交投影不得直接依赖运行态持久化实现");
+        assertTrue(source.contains("StrategyPositionRuntimeProjection"),
+            "执行成交投影必须通过运行态投影端口写入持仓视图");
+    }
+
     private static void assertNoConcreteStrategyReference(Path sourcePackage, String forbiddenPackage)
         throws IOException {
         assertTrue(Files.isDirectory(sourcePackage), "源码目录不存在: " + sourcePackage);
