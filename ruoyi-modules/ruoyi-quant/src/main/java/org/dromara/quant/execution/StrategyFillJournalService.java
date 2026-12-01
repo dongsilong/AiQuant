@@ -77,6 +77,36 @@ public class StrategyFillJournalService {
     }
 
     /**
+     * Attribute a complete fill without creating a raw-journal row when TESTNET has
+     * no earlier incomplete observation. The immutable allocation and live projection
+     * remain the source of truth for complete strategy fills.
+     */
+    public String attributeCompleteFill(ExchangeGateway.TradeSnapshot fill, QuantOrder order, Long credentialId) {
+        if (fill == null || fill.symbol() == null || fill.symbol().isBlank() || fill.tradeId() == null || fill.tradeId() <= 0
+            || credentialId == null || credentialId <= 0) {
+            throw new IllegalArgumentException("Valid exchange fill identity required");
+        }
+        StrategyFillJournalRecord existing = journal.selectByKey(
+            credentialId, TradingSymbolValidator.normalize(fill.symbol()), fill.tradeId());
+        if (existing != null) {
+            return attribute(fill, order, credentialId);
+        }
+        if (order == null || order.getStrategyId() == null || order.getStrategyInstanceId() == null) {
+            return null;
+        }
+        try {
+            allocations.allocate(fill, order, credentialId);
+            return ATTRIBUTED;
+        } catch (StrategyFillAllocationService.ConflictException conflict) {
+            return CONFLICT;
+        } catch (StrategyFillAllocationService.PersistenceException persistenceFailure) {
+            throw persistenceFailure;
+        } catch (IllegalStateException incomplete) {
+            return PENDING_FACTS;
+        }
+    }
+
+    /**
      * Enrich and retry only a previously captured fill. This avoids creating raw-journal
      * rows for every complete TESTNET fill while allowing a later complete replay to
      * resolve an earlier incomplete observation.
