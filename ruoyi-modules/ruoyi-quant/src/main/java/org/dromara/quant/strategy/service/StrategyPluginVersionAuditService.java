@@ -75,7 +75,7 @@ public class StrategyPluginVersionAuditService {
             .filter(java.util.Objects::nonNull).collect(java.util.stream.Collectors.toSet());
         Map<Long, Long> strategyIdByInstanceId = new HashMap<>();
         if (!instanceIds.isEmpty()) {
-            for (QuantStrategyInstance instance : instanceMapper.selectBatchIds(instanceIds)) {
+            for (QuantStrategyInstance instance : instanceMapper.selectList(new LambdaQueryWrapper<QuantStrategyInstance>().in(QuantStrategyInstance::getId, instanceIds))) {
                 strategyIdByInstanceId.put(instance.getId(), instance.getStrategyId());
             }
         }
@@ -129,7 +129,7 @@ public class StrategyPluginVersionAuditService {
             .filter(java.util.Objects::nonNull).collect(java.util.stream.Collectors.toSet());
         Map<Long, Long> strategyIdByInstanceId = new HashMap<>();
         if (!instanceIds.isEmpty()) {
-            for (QuantStrategyInstance instance : instanceMapper.selectBatchIds(instanceIds)) {
+            for (QuantStrategyInstance instance : instanceMapper.selectList(new LambdaQueryWrapper<QuantStrategyInstance>().in(QuantStrategyInstance::getId, instanceIds))) {
                 strategyIdByInstanceId.put(instance.getId(), instance.getStrategyId());
             }
         }
