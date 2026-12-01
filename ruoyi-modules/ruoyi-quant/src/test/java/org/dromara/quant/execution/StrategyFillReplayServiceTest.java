@@ -121,7 +121,7 @@ class StrategyFillReplayServiceTest {
     }
 
     @Test
-    void saturatedHistoryWindowBlocksBeforeProjectionStarts() {
+    void saturatedHistoryWindowRemainsPendingForRetry() {
         prepareInstance("BTCUSDT");
         when(gateway.queryTrades(eq(credential), eq("BTCUSDT"), any())).thenAnswer(call -> {
             var range = call.<ExchangeGateway.TimeRange>getArgument(2);
@@ -130,7 +130,7 @@ class StrategyFillReplayServiceTest {
         });
         assertThrows(IllegalStateException.class, () -> replay.bootstrapInstance(1L, 30L, credential));
         verifyNoInteractions(mapper, orders);
-        verify(projector).blockReplay(30L);
+        verify(projector, never()).blockReplay(anyLong());
         verify(projector, never()).beginReplay(anyLong());
     }
 
@@ -143,7 +143,7 @@ class StrategyFillReplayServiceTest {
             () -> replayWithHistory("BTCUSDT", List.of(trade(1), conflictingDuplicate)));
         verifyNoInteractions(mapper, orders);
         verify(projector, never()).beginReplay(anyLong());
-        verify(projector).blockReplay(30L);
+        verify(projector, never()).blockReplay(anyLong());
     }
 
     @Test
@@ -210,7 +210,7 @@ class StrategyFillReplayServiceTest {
     }
 
     @Test
-    void projectionInvariantFailureBlocksTheInstanceAndDoesNotMarkReady() {
+    void projectionInvariantFailureLeavesReplayResumableAndDoesNotMarkReady() {
         prepareInstance("BTCUSDT");
         when(mapper.verifiedIntent(1L, "BTCUSDT", 99L)).thenReturn(verifiedOrigin());
         when(orders.selectOne(any())).thenReturn(verifiedOrder());
@@ -220,7 +220,7 @@ class StrategyFillReplayServiceTest {
         assertThrows(IllegalStateException.class, () -> replayWithHistory("BTCUSDT", List.of(trade(2))));
 
         verify(projector).beginReplay(30L);
-        verify(projector).blockReplay(30L);
+        verify(projector, never()).blockReplay(anyLong());
         verify(projector, never()).completeReplay(anyLong(), any(), any(), any());
     }
 
@@ -266,7 +266,7 @@ class StrategyFillReplayServiceTest {
     }
 
     @Test
-    void failedHistoricalCollectionBlocksInstanceInsteadOfLeavingItReady() {
+    void failedHistoricalCollectionRemainsPendingForAutomaticRetry() {
         prepareInstance("BTCUSDT");
         when(gateway.queryTrades(eq(credential), eq("BTCUSDT"), any()))
             .thenThrow(new IllegalArgumentException("history exceeds exchange lookback"));
@@ -274,7 +274,7 @@ class StrategyFillReplayServiceTest {
         assertThrows(IllegalArgumentException.class, () -> replay.bootstrapInstance(1L, 30L, credential));
 
         verify(projector, never()).beginReplay(anyLong());
-        verify(projector).blockReplay(30L);
+        verify(projector, never()).blockReplay(anyLong());
         verify(projector, never()).completeReplay(anyLong(), any(), any(), any());
     }
 
