@@ -60,6 +60,26 @@ public final class DualHedgeSlopeSignalEvaluator {
             degrees, threshold, entryApproved));
     }
 
+    /**
+     * 仅供终端展示：用实时价格计算当前角度，不代表已收盘K线，也不生成交易信号。
+     */
+    public static Optional<DisplayEvaluation> evaluateDisplay(BigDecimal currentPrice,
+                                                               BigDecimal referenceOpenPrice,
+                                                               Map<String, Object> params) {
+        if (currentPrice == null || currentPrice.signum() <= 0
+            || referenceOpenPrice == null || referenceOpenPrice.signum() <= 0) {
+            return Optional.empty();
+        }
+        BigDecimal slopePercent = currentPrice.subtract(referenceOpenPrice)
+            .multiply(HUNDRED).divide(referenceOpenPrice, 2, RoundingMode.HALF_EVEN);
+        double rawDegrees = Math.toDegrees(Math.atan(slopePercent.doubleValue()));
+        BigDecimal degrees = BigDecimal.valueOf(rawDegrees).setScale(2, RoundingMode.HALF_UP);
+        BigDecimal threshold = entryAngleDegrees(params);
+        boolean entryApproved = BigDecimal.valueOf(Math.abs(rawDegrees)).compareTo(threshold) > 0;
+        return Optional.of(new DisplayEvaluation(currentPrice, referenceOpenPrice, slopePercent,
+            degrees, threshold, entryApproved));
+    }
+
     public static BigDecimal entryAngleDegrees(Map<String, Object> params) {
         BigDecimal value = decimal(params, "entryAngleDegrees", DEFAULT_ENTRY_ANGLE_DEGREES);
         if (value.signum() <= 0 || value.compareTo(BigDecimal.valueOf(90)) >= 0) {
@@ -95,6 +115,11 @@ public final class DualHedgeSlopeSignalEvaluator {
             return new Signal(klineOpenTime, referenceOpenPrice, closePrice, slopePercent,
                 angleDegrees, entryThresholdDegrees, true, true);
         }
+    }
+
+    public record DisplayEvaluation(BigDecimal currentPrice, BigDecimal referenceOpenPrice,
+                                    BigDecimal slopePercent, BigDecimal angleDegrees,
+                                    BigDecimal entryThresholdDegrees, boolean entryApproved) {
     }
 
     public record Signal(Instant klineOpenTime, BigDecimal referenceOpenPrice, BigDecimal closePrice,
