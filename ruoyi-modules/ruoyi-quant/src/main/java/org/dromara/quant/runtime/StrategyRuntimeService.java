@@ -1428,9 +1428,14 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                 credential.getApiKey(), credential.getSecretKey(), credential.getSignatureType(), credential.getRunMode());
             recoveryExecutor.submit(() -> {
                 try {
-                    fillReplay.bootstrapInstance(credential.getId(), instance.getId(), exchangeCredential);
-                    log.info("策略实例成交历史 Bootstrap 完成 instanceId={} credentialId={} symbol={}",
-                        instance.getId(), credential.getId(), symbol.getSymbol());
+                    var result = fillReplay.bootstrapInstance(credential.getId(), instance.getId(), exchangeCredential);
+                    if (result.quarantined() > 0) {
+                        log.warn("策略实例成交历史存在未归属成交，投影保持阻断 instanceId={} credentialId={} symbol={} quarantined={}",
+                            instance.getId(), credential.getId(), symbol.getSymbol(), result.quarantined());
+                    } else {
+                        log.info("策略实例成交历史 Bootstrap 完成 instanceId={} credentialId={} symbol={} projected={}",
+                            instance.getId(), credential.getId(), symbol.getSymbol(), result.projected());
+                    }
                 } catch (RuntimeException ex) {
                     log.error("策略实例成交历史 Bootstrap 未完成，暂停新开仓 instanceId={} credentialId={} symbol={}",
                         instance.getId(), credential.getId(), symbol.getSymbol(), ex);
