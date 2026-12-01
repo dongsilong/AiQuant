@@ -795,9 +795,9 @@ public class ProtectionOrderService {
             return position.getProtectionStopLossPrice();
         }
         BigDecimal price = Integer.valueOf(3).equals(position.getProtectionPolicyVersion())
-            ? org.dromara.quant.strategy.KlineSlopeRateStrategy.priceForMarkReturn(position.getEntryPrice(), position.getPositionSide(), marginLossRatio.negate(),
+            ? org.dromara.quant.util.LeveragedPriceReturn.priceForMarkReturn(position.getEntryPrice(), position.getPositionSide(), marginLossRatio.negate(),
                 position.getLeverage() == null ? 1 : position.getLeverage())
-            : org.dromara.quant.strategy.KlineSlopeRateStrategy.priceForReturn(position.getEntryPrice(), position.getPositionSide(), marginLossRatio.negate(),
+            : org.dromara.quant.util.LeveragedPriceReturn.priceForReturn(position.getEntryPrice(), position.getPositionSide(), marginLossRatio.negate(),
                 position.getLeverage() == null ? 1 : position.getLeverage());
         if (price.signum() <= 0) {
             throw new IllegalArgumentException("计算出的硬止损价格无效");
