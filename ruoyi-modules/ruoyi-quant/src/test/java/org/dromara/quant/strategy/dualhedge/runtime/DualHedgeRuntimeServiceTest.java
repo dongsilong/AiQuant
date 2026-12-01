@@ -81,6 +81,35 @@ class DualHedgeRuntimeServiceTest {
     }
 
     @Test
+    void usesLatestClosedKlineOpenAsLiveDisplayReferenceUntilNextKlineArrives() {
+        ExchangeGateway.Kline latestClosed = new ExchangeGateway.Kline(
+            NOW.minusSeconds(900), NOW.minusMillis(1), new BigDecimal("102"),
+            new BigDecimal("104"), new BigDecimal("101"), new BigDecimal("103"),
+            BigDecimal.ONE, true);
+        NavigableMap<Instant, ExchangeGateway.Kline> history = new TreeMap<>();
+        history.put(latestClosed.openTime(), latestClosed);
+
+        assertEquals(new BigDecimal("102"), DualHedgeRuntimeService.displayReferenceOpenPrice(history));
+    }
+
+    @Test
+    void usesPreviousClosedKlineOpenForTheCurrentUnclosedDisplayCandle() {
+        ExchangeGateway.Kline previous = new ExchangeGateway.Kline(
+            NOW.minusSeconds(1_800), NOW.minusSeconds(900).minusMillis(1), new BigDecimal("100"),
+            new BigDecimal("103"), new BigDecimal("99"), new BigDecimal("102"),
+            BigDecimal.ONE, true);
+        ExchangeGateway.Kline current = new ExchangeGateway.Kline(
+            NOW.minusSeconds(900), NOW.minusSeconds(1), new BigDecimal("102"),
+            new BigDecimal("104"), new BigDecimal("101"), new BigDecimal("103"),
+            BigDecimal.ONE, false);
+        NavigableMap<Instant, ExchangeGateway.Kline> history = new TreeMap<>();
+        history.put(previous.openTime(), previous);
+        history.put(current.openTime(), current);
+
+        assertEquals(new BigDecimal("100"), DualHedgeRuntimeService.displayReferenceOpenPrice(history));
+    }
+
+    @Test
     void rejectsMissingUnclosedOrDiscontinuousReferenceKline() {
         ExchangeGateway.Kline current = event("BTCUSDT", "15m", true, false, NOW).kline();
         NavigableMap<Instant, ExchangeGateway.Kline> history = new TreeMap<>();
