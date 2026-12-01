@@ -312,6 +312,7 @@ public class QuantStrategyBindingController {
     /**
      * 绑定策略交易对。
      */
+    @Transactional(rollbackFor = Exception.class)
     @SaCheckPermission("quant:strategy:edit")
     @PostMapping("/{strategyId}/symbols")
     public R<Void> bindSymbol(@PathVariable Long strategyId, @RequestBody QuantStrategySymbol entity) {
@@ -335,11 +336,32 @@ public class QuantStrategyBindingController {
         }
         entity.setId(null);
         entity.setStrategyId(strategyId);
-        if (entity.getStatus() == null) {
+        if (entity.getIntervalCode() == null || entity.getIntervalCode().isBlank()) {
+            entity.setIntervalCode(strategy.getDefaultInterval());
+        }
+        if (entity.getOpenRatio() == null) {
+            entity.setOpenRatio(strategy.getDefaultOpenRatio());
+        }
+        if (entity.getStopLossRatio() == null) {
+            entity.setStopLossRatio(strategy.getDefaultStopLossRatio());
+        }
+        if (entity.getHardStopMarginLossRatio() == null) {
+            entity.setHardStopMarginLossRatio(strategy.getHardStopMarginLossRatio());
+        }
+        if (entity.getLeverage() == null) {
+            entity.setLeverage(strategy.getDefaultLeverage());
+        }
+        if (entity.getMarginMode() == null || entity.getMarginMode().isBlank()) {
+            entity.setMarginMode(strategy.getDefaultMarginMode());
+        }
+        if (entity.getStatus() == null || entity.getStatus().isBlank()) {
             entity.setStatus("0");
         }
         if (entity.getRuntimeEnabled() == null) entity.setRuntimeEnabled(Boolean.TRUE);
         symbolMapper.insert(entity);
+        if ("0".equals(entity.getStatus()) && !Boolean.FALSE.equals(entity.getRuntimeEnabled())) {
+            prepareTradingSettingsAfterCommit(strategyId, java.util.Set.of(entity.getSymbolId()));
+        }
         return R.ok();
     }
 
