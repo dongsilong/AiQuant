@@ -90,6 +90,19 @@ class StrategyHedgeRoundServiceTest {
     }
 
     @Test
+    void findsExistingRoundForTheSameEntryKline() {
+        QuantStrategyHedgeRound existing = round();
+        existing.setHedgeRoundKey("existing-round");
+        when(mapper.selectOne(any())).thenReturn(existing);
+
+        assertSame(existing, service.findByEntryKline(2L, "BTCUSDT",
+            LocalDateTime.of(2026, 11, 25, 15, 0)));
+        assertNull(service.findByEntryKline(null, "BTCUSDT",
+            LocalDateTime.of(2026, 11, 25, 15, 0)));
+        verify(mapper, times(1)).selectOne(any());
+    }
+
+    @Test
     void reportsAnyNonTerminalRoundAsUnresolved() {
         when(mapper.selectCount(any())).thenReturn(1L, 0L);
 
