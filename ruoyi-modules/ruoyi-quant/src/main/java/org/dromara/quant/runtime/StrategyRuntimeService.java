@@ -2055,14 +2055,6 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                 }
                 if (!event.replay() && "MARK".equalsIgnoreCase(event.type()) && event.price() != null && event.price().signum() > 0) {
                     runtime.latestMarkPrice = event.price();
-                    if (runtime.marketHealthy && runtime.marketStreamReady && runtime.plugin.supportsMarketTelemetry()) {
-                        // MARK 仅刷新面板展示快照；决策斜率仍保留最近一次 TRADE/KLINE 输入。
-                        SlopeContextSnapshot displaySnapshot = new SlopeContextSnapshot(
-                            buildContext(runtime, event.price(), event), event.receivedAt(), "MARK", "MARK");
-                        synchronized (runtime.slopeTelemetryLock) {
-                            publishSlopeTelemetry(runtime, runtime.latestSlopeContext, runtime.entryMa.snapshot(), displaySnapshot);
-                        }
-                    }
                     if (runtime.position != null && !runtime.exitCoordinating.get()) {
                         updateRuntimeMaximumReturnRate(runtime, event.price());
                     }

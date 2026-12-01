@@ -148,6 +148,21 @@ class KlineSlopeRateStrategyTest {
     }
 
     @Test
+    void slopeExactlyAtThresholdDoesNotApproveEntry() {
+        StrategyContext context = context(null, null, new BigDecimal("100"), new BigDecimal("273.21"), false, null, null);
+        KlineSlopeRateStrategy.SlopeEvaluation initial = KlineSlopeRateStrategy.calculateSlope(context, Map.of("entryAngleDegrees", 60));
+        BigDecimal exactThreshold = BigDecimal.valueOf(initial.rawDegrees());
+
+        KlineSlopeRateStrategy.SlopeEvaluation exact = KlineSlopeRateStrategy.calculateSlope(
+            context, Map.of("entryAngleDegrees", exactThreshold));
+        KlineSlopeRateStrategy.SlopeEvaluation below = KlineSlopeRateStrategy.calculateSlope(
+            context, Map.of("entryAngleDegrees", exactThreshold.subtract(new BigDecimal("0.000001"))));
+
+        org.junit.jupiter.api.Assertions.assertFalse(exact.entryApproved());
+        assertTrue(below.entryApproved());
+    }
+
+    @Test
     void opensLongWhenRealtimeSlopeExceedsThreshold() {
         StrategyContext c = context(null, null, new BigDecimal("100"), new BigDecimal("102"), false, null, null);
         assertEquals(EntrySignal.Direction.LONG, strategy.evaluateEntry(c, Map.of("entryAngleDegrees", 60)).orElseThrow().direction());

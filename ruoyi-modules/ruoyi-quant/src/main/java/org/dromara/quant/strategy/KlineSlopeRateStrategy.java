@@ -284,7 +284,7 @@ public final class KlineSlopeRateStrategy implements StrategyPlugin {
 
     /**
      * 计算策略实际使用的斜率数据；无足够行情数据时返回 null。
-     * FIXED: 阈值判断使用 &gt;=，与“达到即开仓”语义一致。
+     * 开仓阈值使用严格大于，角度恰好等于阈值时不产生信号。
      */
     public static SlopeEvaluation calculateSlope(StrategyContext context, Map<String, Object> params) {
         if (context == null || context.currentPrice() == null || context.previousKlineOpenPrice() == null || context.currentPrice().signum() <= 0 || context.previousKlineOpenPrice().signum() <= 0) {
@@ -296,7 +296,7 @@ public final class KlineSlopeRateStrategy implements StrategyPlugin {
         double rawDegrees = Math.toDegrees(Math.atan(slopePercent.doubleValue()));
         BigDecimal displayDegrees = BigDecimal.valueOf(rawDegrees).setScale(2, RoundingMode.HALF_UP);
         return new SlopeEvaluation(context.currentPrice(), context.previousKlineOpenPrice(), slopePercent, displayDegrees, rawDegrees, threshold,
-            Math.abs(rawDegrees) >= threshold.doubleValue());
+            Math.abs(rawDegrees) > threshold.doubleValue());
     }
 
     /**
