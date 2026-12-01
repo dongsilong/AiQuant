@@ -38,8 +38,8 @@ public class StrictBinanceTradeCollector {
 
     /**
      * Return a collector-issued proof that every requested time window was queried
-     * without a saturated or unavailable page. The caller must still bind its
-     * start/end to the persisted strategy-instance lifetime before replay.
+     * without a saturated or unavailable page. StrategyFillReplayService binds
+     * the returned interval to the persisted strategy-instance lifetime.
      */
     public VerifiedHistory collectVerified(ExchangeGateway.Credential credential, String symbol, Instant from, Instant to) {
         if (credential == null || from == null || to == null || !from.isBefore(to)
