@@ -4,6 +4,7 @@ import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
 import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.exchange.ExchangeHistoryCollector;
+import org.dromara.quant.exchange.TradingSymbolValidator;
 import org.springframework.stereotype.Service;
 
 import java.time.Duration;
@@ -32,16 +33,27 @@ public class StrictBinanceTradeCollector {
      * 分页收集交易所成交并验证游标连续性和请求边界。
      */
     public List<ExchangeGateway.TradeSnapshot> collect(ExchangeGateway.Credential credential, String symbol, Instant from, Instant to) {
-        if (credential == null || symbol == null || symbol.isBlank() || from == null || to == null || !from.isBefore(to) || Duration.between(from, to).compareTo(Duration.ofDays(180)) > 0) {
+        return collectVerified(credential, symbol, from, to).trades();
+    }
+
+    /**
+     * Return a collector-issued proof that every requested time window was queried
+     * without a saturated or unavailable page. The caller must still bind its
+     * start/end to the persisted strategy-instance lifetime before replay.
+     */
+    public VerifiedHistory collectVerified(ExchangeGateway.Credential credential, String symbol, Instant from, Instant to) {
+        if (credential == null || from == null || to == null || !from.isBefore(to)
+            || Duration.between(from, to).compareTo(Duration.ofDays(180)) > 0) {
             throw new IllegalArgumentException("Unbounded or unverified historical fill interval");
         }
+        String normalizedSymbol = TradingSymbolValidator.normalize(symbol);
         Map<Long, ExchangeGateway.TradeSnapshot> unique = new HashMap<>();
         long left = from.toEpochMilli();
         long end = to.toEpochMilli();
         int[] queryCount = {0};
         while (left <= end) {
             long right = Math.min(end, left + WINDOW.toMillis());
-            collectWindow(credential, symbol, left, right, unique, queryCount);
+            collectWindow(credential, normalizedSymbol, left, right, unique, queryCount);
             if (right == Long.MAX_VALUE) {
                 break;
             }
@@ -49,7 +61,38 @@ public class StrictBinanceTradeCollector {
         }
         List<ExchangeGateway.TradeSnapshot> sorted = new ArrayList<>(unique.values());
         sorted.sort(Comparator.comparing(ExchangeGateway.TradeSnapshot::time).thenComparing(ExchangeGateway.TradeSnapshot::tradeId));
-        return List.copyOf(sorted);
+        return new VerifiedHistory(normalizedSymbol, Instant.ofEpochMilli(from.toEpochMilli()),
+            Instant.ofEpochMilli(to.toEpochMilli()), sorted);
+    }
+
+    public static final class VerifiedHistory {
+        private final String symbol;
+        private final Instant from;
+        private final Instant to;
+        private final List<ExchangeGateway.TradeSnapshot> trades;
+
+        VerifiedHistory(String symbol, Instant from, Instant to, List<ExchangeGateway.TradeSnapshot> trades) {
+            this.symbol = symbol;
+            this.from = from;
+            this.to = to;
+            this.trades = List.copyOf(trades);
+        }
+
+        public String symbol() {
+            return symbol;
+        }
+
+        public Instant from() {
+            return from;
+        }
+
+        public Instant to() {
+            return to;
+        }
+
+        public List<ExchangeGateway.TradeSnapshot> trades() {
+            return trades;
+        }
     }
 
     /**
