@@ -189,11 +189,15 @@ class BinanceGatewayProtectionOrderTest {
         server.createContext("/", exchange -> {
             boolean time = exchange.getRequestURI().getPath().contains("/time");
             String response = time
-                ? "{\\"serverTime\\":" + System.currentTimeMillis() + "}"
-                : "{\\"algoId\\":123456,\\"clientAlgoId\\":\\"QHARD_missing_qty\\",\\"algoStatus\\":\\"FINISHED\\","
-                    + "\\"symbol\\":\\"ONDOUSDT\\",\\"side\\":\\"SELL\\",\\"positionSide\\":\\"BOTH\\","
-                    + "\\"orderType\\":\\"STOP_MARKET\\",\\"quantity\\":\\"1\\",\\"triggerPrice\\":\\"99\\","
-                    + "\\"actualOrderId\\":\\"77\\",\\"updateTime\\":" + System.currentTimeMillis() + "}";
+                ? """
+                    {"serverTime":%d}
+                    """.formatted(System.currentTimeMillis())
+                : """
+                    {"algoId":123456,"clientAlgoId":"QHARD_missing_qty","algoStatus":"FINISHED",
+                     "symbol":"ONDOUSDT","side":"SELL","positionSide":"BOTH",
+                     "orderType":"STOP_MARKET","quantity":"1","triggerPrice":"99",
+                     "actualOrderId":"77","updateTime":%d}
+                    """.formatted(System.currentTimeMillis());
             byte[] data = response.getBytes(StandardCharsets.UTF_8);
             exchange.sendResponseHeaders(200, data.length);
             exchange.getResponseBody().write(data);
