@@ -245,7 +245,7 @@ class KlineSlopeRateStrategyTest {
     @Test
     void localFallbackStopLossUsesItsOwnParameterAndIsNotFrozenAsHardStop() {
         Map<String, Object> params = Map.of("localStopLossRate", "0.08");
-        assertNull(strategy.frozenStopLossRatio(params));
+        org.junit.jupiter.api.Assertions.assertNull(strategy.frozenStopLossRatio(params));
 
         StrategyContext beforeThreshold = context("LONG", new BigDecimal("100"), null,
             new BigDecimal("99.4"), false, new BigDecimal("100"), null);
