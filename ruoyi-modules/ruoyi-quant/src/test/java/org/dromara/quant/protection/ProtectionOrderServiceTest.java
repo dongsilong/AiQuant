@@ -1286,6 +1286,7 @@ class ProtectionOrderServiceTest {
     void firstTakeProfitFallbackCancelsStaleStepButPreservesHardStop() {
         position.setProtectionCycleKey("cycle");
         QuantProtectionOrder first = order();
+        first.setCredentialId(1L);
         first.setProtectionType("FIRST_TP");
         first.setOrderType("TAKE_PROFIT_MARKET");
         first.setPositionCycleKey("cycle");
@@ -1294,6 +1295,7 @@ class ProtectionOrderServiceTest {
         QuantProtectionOrder step = order();
         step.setId(8L);
         step.setClientOrderId("QSTEP_test");
+        step.setCredentialId(1L);
         step.setProtectionType("STEP_TP");
         step.setPositionCycleKey("cycle");
         step.setPositionSide("LONG");
@@ -1301,6 +1303,7 @@ class ProtectionOrderServiceTest {
         QuantProtectionOrder hard = order();
         hard.setId(9L);
         hard.setClientOrderId("QHARD_test");
+        hard.setCredentialId(1L);
         hard.setProtectionType("HARD_STOP");
         hard.setPositionCycleKey("cycle");
         hard.setPositionSide("LONG");
