@@ -120,7 +120,7 @@ class StrategyFillReplayServiceTest {
     }
 
     @Test
-    void incompleteHistoryFailsBeforeAnyProjectorCall() {
+    void incompleteHistoryCoverageBlocksBeforeProjectionStarts() {
         prepareInstance("BTCUSDT");
         when(collector.collectVerified(eq(credential), eq("BTCUSDT"), any(), any()))
             .thenAnswer(call -> new StrictBinanceTradeCollector.VerifiedHistory(
@@ -128,7 +128,7 @@ class StrategyFillReplayServiceTest {
         assertThrows(IllegalStateException.class, () -> replay.bootstrapInstance(1L, 30L, credential));
         verifyNoInteractions(mapper, orders);
         verify(projector).blockReplay(30L);
-        verify(projector).beginReplay(30L);
+        verify(projector, never()).beginReplay(anyLong());
     }
 
     @Test
@@ -136,7 +136,7 @@ class StrategyFillReplayServiceTest {
         prepareInstance("BTCUSDT");
         assertThrows(IllegalStateException.class, () -> replayWithHistory("BTCUSDT", List.of(trade(1), trade(1))));
         verifyNoInteractions(mapper, orders);
-        verify(projector).beginReplay(30L);
+        verify(projector, never()).beginReplay(anyLong());
         verify(projector).blockReplay(30L);
     }
 
@@ -255,7 +255,7 @@ class StrategyFillReplayServiceTest {
 
         assertThrows(IllegalArgumentException.class, () -> replay.bootstrapInstance(1L, 30L, credential));
 
-        verify(projector).beginReplay(30L);
+        verify(projector, never()).beginReplay(anyLong());
         verify(projector).blockReplay(30L);
         verify(projector, never()).completeReplay(anyLong(), any(), any());
     }
