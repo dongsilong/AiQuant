@@ -214,6 +214,33 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
         if (event.replay()) {
             return;
         }
+        if (fresh && isLiveDisplayEvent(event)) {
+            BigDecimal displayPrice = "KLINE".equalsIgnoreCase(event.type()) && event.kline() != null
+                ? event.kline().close() : event.price();
+            BigDecimal referenceOpenPrice = runtime.displayReferenceOpenPrice();
+            DualHedgeSlopeSignalEvaluator.evaluateDisplay(displayPrice, referenceOpenPrice, runtime.params)
+                .ifPresent(evaluation -> {
+                    long displayFreshnessMillis = remainingFreshnessMillis(event.eventTime(), event.receivedAt(),
+                        localNow, exchangeNow, properties.getMarket().getMaxEventAgeMillis());
+                    if (displayFreshnessMillis <= 0) {
+                        return;
+                    }
+                    Instant publishedAt = Instant.now();
+                    slopeTelemetryHub.publish(new StrategyMarketTelemetrySnapshot(
+                        runtime.strategy.getId(), runtime.instance.getId(), runtime.credential.getId(),
+                        runtime.symbol.getSymbol(), "15m",
+                        null, null, null, null, evaluation.entryThresholdDegrees(), false,
+                        event.eventTime(), event.receivedAt(), runtime.telemetrySequence.incrementAndGet(), false,
+                        null, null, null, false, "NOT_REQUIRED", null, null, null,
+                        0L, 0L, publishedAt,
+                        evaluation.currentPrice(), evaluation.referenceOpenPrice(), evaluation.slopePercent(),
+                        evaluation.angleDegrees(), event.eventTime(), event.receivedAt(), displayFreshnessMillis,
+                        "MARK".equalsIgnoreCase(event.type()) ? "MARK" : "TRADE_KLINE",
+                        "RUNTIME", "WAITING_FOR_CLOSED_KLINE"
+                    ));
+                });
+        }
+
         if (runtime.pendingSignal != null && !isPendingSignalFresh(runtime.pendingSignalEventTime,
             runtime.pendingSignalReceivedAt, localNow, exchangeNow, properties.getMarket().getMaxEventAgeMillis())) {
             runtime.clearPendingSignal();
@@ -378,6 +405,28 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
         return reference.open();
     }
 
+    private static boolean isLiveDisplayEvent(ExchangeGateway.MarketEvent event) {
+        if (event == null) {
+            return false;
+        }
+        return "TRADE".equalsIgnoreCase(event.type()) || "MARK".equalsIgnoreCase(event.type())
+            || "KLINE".equalsIgnoreCase(event.type()) && event.kline() != null && !event.kline().closed();
+    }
+
+    static BigDecimal displayReferenceOpenPrice(NavigableMap<Instant, ExchangeGateway.Kline> history) {
+        if (history == null || history.isEmpty()) {
+            return null;
+        }
+        ExchangeGateway.Kline latest = history.lastEntry().getValue();
+        if (latest == null) {
+            return null;
+        }
+        if (latest.closed()) {
+            return latest.open() != null && latest.open().signum() > 0 ? latest.open() : null;
+        }
+        return referenceOpenPrice(history, latest);
+    }
+
     static boolean isClosed15mKlineEvent(ExchangeGateway.MarketEvent event, String expectedSymbol) {
         return event != null && "KLINE".equals(event.type()) && !event.replay()
             && event.kline() != null && event.kline().closed() && event.kline().openTime() != null
@@ -400,6 +449,9 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
             if (activeInstanceIds == null || !activeInstanceIds.contains(entry.getKey())) {
                 DualHedgeRuntime runtime = entry.getValue();
                 if (runtimes.remove(entry.getKey(), runtime)) {
+                    log.warn("双开策略Runtime被监督器释放订阅 instanceId={} credentialId={} symbol={} activeInstanceCount={} reason=NOT_IN_ACTIVE_SET",
+                        runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(),
+                        activeInstanceIds == null ? 0 : activeInstanceIds.size());
                     closeRuntime(runtime);
                 }
             }
@@ -412,6 +464,10 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
             return;
         }
         DualHedgeRuntime runtime = runtimes.remove(instanceId);
+        if (runtime != null) {
+            log.info("双开策略Runtime收到停止指令 instanceId={} credentialId={} symbol={}",
+                runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol());
+        }
         closeRuntime(runtime);
     }
 
@@ -635,6 +691,10 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
 
         private synchronized BigDecimal referenceOpenPrice(ExchangeGateway.Kline kline) {
             return DualHedgeRuntimeService.referenceOpenPrice(klineHistory, kline);
+        }
+
+        private synchronized BigDecimal displayReferenceOpenPrice() {
+            return DualHedgeRuntimeService.displayReferenceOpenPrice(klineHistory);
         }
 
         private boolean matches(QuantCredential credential, String symbol, String interval) {
