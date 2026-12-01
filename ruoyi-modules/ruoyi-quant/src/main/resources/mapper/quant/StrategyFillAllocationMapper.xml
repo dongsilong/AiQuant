@@ -430,6 +430,14 @@ cycle_fill_ranked AS (
     FROM quant_strategy_position_fill_event
     WHERE credential_id=#{credentialId} AND (#{symbol} IS NULL OR symbol=#{symbol})
 ),
+cycle_fill_sequence AS (
+    SELECT cycle_fill_ranked.*,
+           LAG(running_quantity) OVER (
+             PARTITION BY credential_id,symbol,strategy_instance_id,position_side,cycle_id
+             ORDER BY trade_time ASC,exchange_trade_id ASC
+           ) AS previous_running_quantity
+    FROM cycle_fill_ranked
+),
 cycle_fill_totals AS (
     SELECT credential_id,symbol,strategy_instance_id,position_side,cycle_id,
            COUNT(*) AS event_count,
@@ -445,6 +453,7 @@ cycle_fill_totals AS (
                     THEN 1 ELSE 0 END) AS fill_side_role_mismatch_count,
            SUM(CASE WHEN quantity IS NULL OR quantity<=0 OR fill_price IS NULL OR fill_price<=0
                     THEN 1 ELSE 0 END) AS invalid_fill_value_count,
+           SUM(CASE WHEN fill_role='OPEN' AND previous_running_quantity=0 THEN 1 ELSE 0 END) AS reopened_after_flat_count,
            SUM(CASE WHEN fill_role='OPEN' THEN quantity ELSE 0 END) AS opened_quantity,
            SUM(CASE WHEN fill_role='OPEN' THEN quantity*fill_price ELSE 0 END) AS opened_notional,
            SUM(CASE WHEN fill_role='OPEN' THEN 1 ELSE 0 END) AS open_event_count,
@@ -463,7 +472,7 @@ cycle_fill_totals AS (
            COUNT(DISTINCT trade_time) AS event_timestamp_count,
            MAX(CASE WHEN event_rank=1 THEN trade_time END) AS latest_trade_time,
            MAX(CASE WHEN event_rank=1 THEN exchange_trade_id END) AS latest_trade_id
-    FROM cycle_fill_ranked
+    FROM cycle_fill_sequence
     GROUP BY credential_id,symbol,strategy_instance_id,position_side,cycle_id
 ),
 runtime_rows AS (
@@ -539,6 +548,7 @@ SELECT k.credential_id,k.symbol,k.exchange_trade_id,
        ia.cycle_id AS inventory_cycle_id,ia.latest_cycle_id,ia.latest_cycle_key,ia.cycle_closed_at,
        ia.event_count AS inventory_event_count,ia.net_quantity AS inventory_event_net_quantity,
        ia.minimum_running_quantity AS inventory_event_minimum_running_quantity,
+       ia.reopened_after_flat_count AS inventory_reopened_after_flat_count,
        ia.invalid_fill_role_count AS inventory_invalid_fill_role_count,
        ia.fill_side_role_mismatch_count AS inventory_fill_side_role_mismatch_count,
        ia.invalid_fill_value_count AS inventory_invalid_fill_value_count,
@@ -566,6 +576,7 @@ SELECT k.credential_id,k.symbol,k.exchange_trade_id,
          WHEN ia.fill_side_role_mismatch_count>0 THEN 'INVENTORY_FILL_SIDE_ROLE_MISMATCH'
          WHEN ia.invalid_fill_value_count>0 THEN 'INVENTORY_INVALID_FILL_VALUE'
          WHEN ia.minimum_running_quantity<0 THEN 'INVENTORY_CLOSE_EXCEEDS_OPEN_QUANTITY'
+         WHEN ia.reopened_after_flat_count>0 AND ia.cycle_closed_at IS NOT NULL THEN 'INVENTORY_CYCLE_REOPENED_AFTER_FLAT'
          WHEN (ia.open_quantity>0 AND (ia.cycle_id IS NULL OR ia.cycle_id<>ia.latest_cycle_id))
            OR (ia.open_quantity=0 AND ia.cycle_id IS NOT NULL) THEN 'INVENTORY_CYCLE_LINK_MISMATCH'
          WHEN (ia.open_quantity>0 AND ia.cycle_closed_at IS NOT NULL)
@@ -766,6 +777,31 @@ SELECT
       AND (e.trade_time<c.opened_at OR (c.closed_at IS NOT NULL AND e.trade_time>c.closed_at))
   ) AS fill_event_outside_cycle_time_count,
   (SELECT COUNT(*) FROM (
+    SELECT cycle_id
+    FROM (
+      SELECT cycle_id,fill_role,
+             LAG(running_quantity) OVER (
+               PARTITION BY credential_id,symbol,strategy_instance_id,position_side,cycle_id
+               ORDER BY trade_time ASC,exchange_trade_id ASC
+             ) AS previous_running_quantity
+      FROM (
+        SELECT credential_id,symbol,strategy_instance_id,position_side,cycle_id,fill_role,trade_time,exchange_trade_id,
+               SUM(CASE WHEN fill_role='OPEN' THEN quantity
+                        WHEN fill_role='CLOSE' THEN -quantity ELSE 0 END) OVER (
+                 PARTITION BY credential_id,symbol,strategy_instance_id,position_side,cycle_id
+                 ORDER BY trade_time ASC,exchange_trade_id ASC
+                 ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
+               ) AS running_quantity
+        FROM quant_strategy_position_fill_event
+        WHERE credential_id=#{credentialId} AND (#{symbol} IS NULL OR symbol=#{symbol})
+      ) running_cycle_events
+    ) ordered_cycle_events
+    INNER JOIN quant_strategy_position_cycle c ON c.id=ordered_cycle_events.cycle_id
+    WHERE c.closed_at IS NOT NULL
+    GROUP BY cycle_id
+    HAVING SUM(CASE WHEN fill_role='OPEN' AND previous_running_quantity=0 THEN 1 ELSE 0 END)>0
+  ) reopened_cycles) AS cycle_event_reopened_after_flat_count,
+  (SELECT COUNT(*) FROM (
     SELECT cycle_id,MIN(running_quantity) AS minimum_running_quantity
     FROM (
       SELECT cycle_id,
@@ -798,7 +834,7 @@ SELECT
                                ((fill_role='OPEN' AND exchange_side<>'BUY') OR (fill_role='CLOSE' AND exchange_side<>'SELL')))
                            OR (position_side='SHORT' AND
                                ((fill_role='OPEN' AND exchange_side<>'SELL') OR (fill_role='CLOSE' AND exchange_side<>'BUY')))
-                           OR position_side NOT IN ('LONG','SHORT') OR exchange_side IS NULL
+                           OR position_side NOT IN ('LONG','SHORT') OR position_side IS NULL OR exchange_side IS NULL
                      THEN 1 ELSE 0 END)>0
   ) invalid_side_roles) AS cycle_event_fill_side_role_mismatch_count,
   (SELECT COUNT(*) FROM (
