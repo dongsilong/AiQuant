@@ -228,7 +228,7 @@ class StrategyFillReplayServiceTest {
     void malformedFillBlocksExplicitlyScopedInstanceBeforeFailing() {
         prepareInstance("BTCUSDT");
         var malformed = new ExchangeGateway.TradeSnapshot("BTCUSDT", 9L, 99L, "BUY", BigDecimal.ONE, BigDecimal.TEN,
-            BigDecimal.ZERO, BigDecimal.ZERO, null, "USDT");
+            null, BigDecimal.ZERO, Instant.parse("2026-10-14T02:00:09Z"), null);
 
         assertThrows(IllegalStateException.class,
             () -> replayWithHistory("BTCUSDT", List.of(malformed)));
