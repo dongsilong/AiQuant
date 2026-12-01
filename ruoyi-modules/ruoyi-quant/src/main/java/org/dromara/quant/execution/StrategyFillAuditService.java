@@ -146,6 +146,18 @@ public class StrategyFillAuditService {
             && "READY".equals(mapper.selectFillProjectionStatus(instance.getId()));
     }
 
+    public boolean isPositionProjectionBootstrapPending(org.dromara.quant.strategy.domain.QuantStrategyInstance instance) {
+        if (instance == null || instance.getId() == null || instance.getId() <= 0
+            || instance.getCreatedAt() == null) {
+            return false;
+        }
+        int schemaCount = mapper.countPositionProjectionTables();
+        if (schemaCount < 0 || schemaCount > 3) {
+            throw new IllegalStateException("持仓投影表结构检测返回无效结果");
+        }
+        return schemaCount == 3 && "PENDING".equals(mapper.selectFillProjectionStatus(instance.getId()));
+    }
+
     /**
      * 开仓派单前执行完整成交身份覆盖核对；仅在实际产生开仓信号时运行较重的跨账本查询。
      */
