@@ -116,7 +116,6 @@ public class StrategyFillReplayService {
             if (trade == null || trade.time() == null || trade.tradeId() == null || trade.tradeId() <= 0
                 || trade.orderId() == null || trade.side() == null) {
                 projector.blockReplay(instanceId);
-                projector.blockReplay(instanceId);
                 throw new IllegalStateException("Invalid Binance fill in replay window");
             }
             String tradeSymbol;
