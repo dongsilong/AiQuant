@@ -45,7 +45,8 @@ WHERE id=#{instanceId} AND fill_projection_status=#{projectionStatus}
   AND (fill_projection_trade_time IS NULL OR fill_projection_trade_time<#{tradeTime}
        OR (fill_projection_trade_time=#{tradeTime}
            AND (fill_projection_trade_id IS NULL OR fill_projection_trade_id<#{tradeId})))]]></update>
-    <select id="replayCursor" resultType="map" timeout="3"><![CDATA[SELECT fill_projection_status,fill_projection_trade_time,fill_projection_trade_id
+    <select id="replayCursor" resultType="map" timeout="3"><![CDATA[SELECT fill_projection_status,fill_projection_trade_time,fill_projection_trade_id,
+       fill_projection_verified_through
 FROM quant_strategy_instance WHERE id=#{instanceId}]]></select>
     <insert id="openCycle" timeout="3"><![CDATA[INSERT INTO quant_strategy_position_cycle
 (id,credential_id,symbol,strategy_instance_id,position_side,
