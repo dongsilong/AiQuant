@@ -206,7 +206,8 @@ WITH journal_rows AS (
 allocation_rows AS (
     SELECT credential_id, symbol, exchange_trade_id, COUNT(*) AS row_total,
            MIN(exchange_order_id) AS exchange_order_id, MIN(strategy_id) AS strategy_id,
-           MIN(strategy_instance_id) AS strategy_instance_id, MIN(side) AS side
+           MIN(strategy_instance_id) AS strategy_instance_id, MIN(side) AS side,
+           SUM(allocated_qty) AS total_quantity
     FROM quant_strategy_fill_allocation
     WHERE credential_id=#{credentialId} AND (#{symbol} IS NULL OR symbol=#{symbol})
       AND (#{snapshotSymbol} IS NULL OR symbol<#{snapshotSymbol}
@@ -217,7 +218,7 @@ account_rows AS (
     SELECT credential_id, symbol, exchange_trade_id, COUNT(*) AS row_total,
            MIN(exchange_order_id) AS exchange_order_id, MIN(strategy_id) AS strategy_id,
            MIN(strategy_instance_id) AS strategy_instance_id, MIN(side) AS side,
-           MIN(position_side) AS position_side
+           MIN(position_side) AS position_side, SUM(quantity) AS total_quantity
     FROM quant_trade
     WHERE credential_id=#{credentialId} AND (#{symbol} IS NULL OR symbol=#{symbol})
       AND (#{snapshotSymbol} IS NULL OR symbol<#{snapshotSymbol}
@@ -247,7 +248,8 @@ allocation_order_scope AS (
     SELECT credential_id,symbol,exchange_order_id,COUNT(*) AS row_count,
            COUNT(DISTINCT strategy_id) AS strategy_count,COUNT(strategy_id) AS strategy_present,MIN(strategy_id) AS strategy_id,
            COUNT(DISTINCT strategy_instance_id) AS instance_count,COUNT(strategy_instance_id) AS instance_present,MIN(strategy_instance_id) AS strategy_instance_id,
-           COUNT(DISTINCT side) AS side_count,COUNT(side) AS side_present,MIN(side) AS side
+           COUNT(DISTINCT side) AS side_count,COUNT(side) AS side_present,MIN(side) AS side,
+           SUM(total_quantity) AS allocated_fill_quantity
     FROM allocation_rows
     WHERE exchange_order_id IS NOT NULL
     GROUP BY credential_id,symbol,exchange_order_id
@@ -257,7 +259,8 @@ account_order_scope AS (
            COUNT(DISTINCT strategy_id) AS strategy_count,COUNT(strategy_id) AS strategy_present,MIN(strategy_id) AS strategy_id,
            COUNT(DISTINCT strategy_instance_id) AS instance_count,COUNT(strategy_instance_id) AS instance_present,MIN(strategy_instance_id) AS strategy_instance_id,
            COUNT(DISTINCT side) AS side_count,COUNT(side) AS side_present,MIN(side) AS side,
-           COUNT(DISTINCT position_side) AS position_side_count,COUNT(position_side) AS position_side_present,MIN(position_side) AS position_side
+           COUNT(DISTINCT position_side) AS position_side_count,COUNT(position_side) AS position_side_present,MIN(position_side) AS position_side,
+           SUM(total_quantity) AS account_fill_quantity
     FROM account_rows
     WHERE exchange_order_id IS NOT NULL AND (strategy_id IS NOT NULL OR strategy_instance_id IS NOT NULL)
     GROUP BY credential_id,symbol,exchange_order_id
@@ -265,6 +268,27 @@ account_order_scope AS (
 order_keys AS (
     SELECT credential_id,symbol,exchange_order_id FROM allocation_order_scope
     UNION SELECT credential_id,symbol,exchange_order_id FROM account_order_scope
+),
+order_rows AS (
+    SELECT q.credential_id,q.symbol,q.exchange_order_id,COUNT(*) AS row_total,
+           MIN(q.original_quantity) AS original_quantity,MIN(q.executed_quantity) AS executed_quantity,
+           MIN(q.status) AS status,MIN(q.updated_at) AS updated_at
+    FROM quant_order q
+    INNER JOIN order_keys k
+      ON k.credential_id=q.credential_id AND k.symbol=q.symbol AND k.exchange_order_id=q.exchange_order_id
+    GROUP BY q.credential_id,q.symbol,q.exchange_order_id
+),
+order_audit_rows AS (
+    SELECT k.credential_id,k.symbol,k.exchange_order_id,o.row_total,o.original_quantity,o.executed_quantity,
+           o.status,o.updated_at,a.allocated_fill_quantity,t.account_fill_quantity,w.last_complete_to,
+           CASE WHEN o.row_total=1 AND o.updated_at IS NOT NULL AND w.last_complete_to>=o.updated_at
+                THEN 1 ELSE 0 END AS fill_collection_complete
+    FROM order_keys k
+    LEFT JOIN order_rows o ON o.credential_id=k.credential_id AND o.symbol=k.symbol AND o.exchange_order_id=k.exchange_order_id
+    LEFT JOIN allocation_order_scope a ON a.credential_id=k.credential_id AND a.symbol=k.symbol AND a.exchange_order_id=k.exchange_order_id
+    LEFT JOIN account_order_scope t ON t.credential_id=k.credential_id AND t.symbol=k.symbol AND t.exchange_order_id=k.exchange_order_id
+    LEFT JOIN quant_trade_history_collection_lease w
+      ON w.credential_id=k.credential_id AND w.symbol=k.symbol
 )
 SELECT
   (SELECT COUNT(*) FROM journal_rows) AS journal_identity_count,
@@ -340,7 +364,30 @@ SELECT
               OR NOT (t.strategy_id <=> i.strategy_id) OR NOT (t.strategy_instance_id <=> i.strategy_instance_id)
               OR NOT (UPPER(t.side) <=> UPPER(i.exchange_side))
               OR (NOT (UPPER(t.position_side) <=> UPPER(i.position_side)) AND NOT (UPPER(t.position_side) <=> 'BOTH'))))
-   ) AS order_intent_scope_mismatch_group_count
+   ) AS order_intent_scope_mismatch_group_count,
+   (SELECT COUNT(*) FROM order_audit_rows WHERE row_total IS NULL) AS strategy_order_missing_local_order_count,
+   (SELECT COUNT(*) FROM order_audit_rows WHERE row_total>1) AS strategy_order_duplicate_local_order_count,
+   (SELECT COUNT(*) FROM order_audit_rows WHERE row_total=1
+      AND (original_quantity IS NULL OR executed_quantity IS NULL OR original_quantity<=0 OR executed_quantity<0)) AS strategy_order_quantity_fact_unknown_count,
+   (SELECT COUNT(*) FROM order_audit_rows WHERE row_total=1
+      AND original_quantity>0 AND executed_quantity>=0 AND executed_quantity>original_quantity) AS order_executed_quantity_exceeds_original_count,
+   (SELECT COUNT(*) FROM order_audit_rows WHERE row_total=1 AND original_quantity>0 AND executed_quantity>=0
+      AND UPPER(status)='FILLED' AND executed_quantity<>original_quantity) AS order_filled_quantity_status_mismatch_count,
+   (SELECT COUNT(*) FROM order_audit_rows WHERE row_total=1 AND original_quantity>0 AND executed_quantity>=0
+      AND UPPER(status) IN ('NEW','PENDING_NEW') AND executed_quantity<>0) AS order_new_quantity_status_mismatch_count,
+   (SELECT COUNT(*) FROM order_audit_rows WHERE row_total=1 AND original_quantity>0 AND executed_quantity>=0
+      AND UPPER(status) IN ('PARTIALLY_FILLED','PENDING_CANCEL')
+      AND (executed_quantity<=0 OR executed_quantity>=original_quantity)) AS order_partial_quantity_status_mismatch_count,
+   (SELECT COUNT(*) FROM order_audit_rows WHERE row_total=1 AND UPPER(status) IN
+      ('FILLED','CANCELED','EXPIRED','EXPIRED_IN_MATCH','REJECTED') AND fill_collection_complete=1
+      AND account_fill_quantity IS NOT NULL AND executed_quantity IS NOT NULL
+      AND account_fill_quantity<>executed_quantity) AS order_account_fill_vs_executed_quantity_mismatch_count,
+   (SELECT COUNT(*) FROM order_audit_rows WHERE row_total=1 AND UPPER(status) IN
+      ('FILLED','CANCELED','EXPIRED','EXPIRED_IN_MATCH','REJECTED') AND fill_collection_complete=1
+      AND account_fill_quantity IS NOT NULL AND allocated_fill_quantity IS NOT NULL
+      AND account_fill_quantity<>allocated_fill_quantity) AS order_allocation_vs_account_fill_quantity_mismatch_count,
+   (SELECT COUNT(*) FROM order_audit_rows WHERE row_total=1 AND UPPER(status) IN
+      ('FILLED','CANCELED','EXPIRED','EXPIRED_IN_MATCH','REJECTED') AND fill_collection_complete=0) AS order_fill_quantity_coverage_unknown_count
 ]]></select>
 
     <select id="countPositionProjectionTables" resultType="int" timeout="3"><![CDATA[
