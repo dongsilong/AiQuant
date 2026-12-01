@@ -39,6 +39,25 @@ class StrictBinanceTradeCollectorTest {
     }
 
     @Test
+    void coversTheFullSupportedLookbackWithAdjacentNonOverlappingWindows() {
+        Instant oldStart = end.minus(java.time.Duration.ofDays(180));
+        when(gateway.queryTrades(any(), eq("BTCUSDT"), any())).thenReturn(List.of());
+
+        var history = collector.collectVerified(credential, "BTCUSDT", oldStart, end);
+
+        assertEquals(oldStart, history.from());
+        assertEquals(end, history.to());
+        var captor = org.mockito.ArgumentCaptor.forClass(ExchangeGateway.TimeRange.class);
+        verify(gateway, org.mockito.Mockito.times(30)).queryTrades(eq(credential), eq("BTCUSDT"), captor.capture());
+        var ranges = captor.getAllValues();
+        assertEquals(oldStart, ranges.getFirst().from());
+        assertEquals(end, ranges.getLast().to());
+        for (int index = 1; index < ranges.size(); index++) {
+            assertEquals(ranges.get(index - 1).to().plusMillis(1), ranges.get(index).from());
+        }
+    }
+
+    @Test
     void rejectsVerifiedHistoryOutsideBinanceSupportedLookback() {
         Instant oldStart = end.minus(java.time.Duration.ofDays(181));
 
