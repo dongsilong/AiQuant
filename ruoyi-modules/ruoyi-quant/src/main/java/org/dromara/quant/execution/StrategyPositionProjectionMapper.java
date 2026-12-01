@@ -34,7 +34,8 @@ public interface StrategyPositionProjectionMapper {
     int completeReplay(@Param("instanceId") long instanceId, @Param("tradeTime") LocalDateTime tradeTime, @Param("tradeId") Long tradeId,
                        @Param("verifiedThrough") LocalDateTime verifiedThrough);
 
-    int advanceReplayCursor(@Param("instanceId") long instanceId, @Param("tradeTime") LocalDateTime tradeTime, @Param("tradeId") long tradeId);
+    int advanceReplayCursor(@Param("instanceId") long instanceId, @Param("tradeTime") LocalDateTime tradeTime,
+                            @Param("tradeId") long tradeId, @Param("projectionStatus") String projectionStatus);
 
     Map<String, Object> replayCursor(@Param("instanceId") long instanceId);
 
