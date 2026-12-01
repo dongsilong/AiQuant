@@ -27,6 +27,26 @@ class StrictBinanceTradeCollectorTest {
     }
 
     @Test
+    void verifiedHistoryCarriesTheExactRequestedBoundsAndNormalizedSymbol() {
+        when(gateway.queryTrades(any(), eq("BTCUSDT"), any())).thenReturn(List.of(trade(2L), trade(1L)));
+
+        var history = collector.collectVerified(credential, " btcusdt ", start, end);
+
+        assertEquals("BTCUSDT", history.symbol());
+        assertEquals(start, history.from());
+        assertEquals(end, history.to());
+        assertEquals(List.of(1L, 2L), history.trades().stream().map(ExchangeGateway.TradeSnapshot::tradeId).toList());
+    }
+
+    @Test
+    void rejectsVerifiedHistoryOutsideBinanceSupportedLookback() {
+        Instant oldStart = end.minus(java.time.Duration.ofDays(181));
+
+        assertThrows(IllegalArgumentException.class,
+            () -> collector.collectVerified(credential, "BTCUSDT", oldStart, end));
+    }
+
+    @Test
     void splitsSaturatedPerOrderFillWindowAndCollectsEveryFill() {
         var order = new ExchangeGateway.OrderSnapshot("BTCUSDT", 11L, "client-11", "BUY", "MARKET", "FILLED",
             BigDecimal.ZERO, BigDecimal.ONE, BigDecimal.ONE, end, BigDecimal.TEN, "BOTH", false, start);
