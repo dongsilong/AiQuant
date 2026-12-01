@@ -675,17 +675,21 @@ public class ProtectionOrderService {
         if (working && existing.getStopPrice() != null) {
             stopPrice = existing.getStopPrice();
         }
+        boolean existingTargetVerified = false;
         if (working && targetLease.get() != null) {
             targetLease.get().confirmed(existing, 0);
             cancelSuperseded(credentialId, position.getId(), position.getProtectionCycleKey(), "HARD_STOP", existing.getId(), live);
             if (live) {
                 assertProtectionQuantityMatchesLivePosition(credentialId, position, existing);
             }
+            existingTargetVerified = true;
         }
         if (working && sameTarget(existing, "STOP_MARKET", quantity, stopPrice)) {
-            cancelSuperseded(credentialId, position.getId(), position.getProtectionCycleKey(), "HARD_STOP", existing.getId(), live);
-            if (live) {
-                assertProtectionQuantityMatchesLivePosition(credentialId, position, existing);
+            if (!existingTargetVerified) {
+                cancelSuperseded(credentialId, position.getId(), position.getProtectionCycleKey(), "HARD_STOP", existing.getId(), live);
+                if (live) {
+                    assertProtectionQuantityMatchesLivePosition(credentialId, position, existing);
+                }
             }
             return existing;
         }
