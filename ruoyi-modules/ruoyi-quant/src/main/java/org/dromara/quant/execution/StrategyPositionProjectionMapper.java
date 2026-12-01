@@ -42,6 +42,9 @@ public interface StrategyPositionProjectionMapper {
     int blockInstancesForUnattributedFill(@Param("credentialId") long credentialId, @Param("symbol") String symbol,
                                           @Param("tradeTime") LocalDateTime tradeTime);
 
+    int blockSiblingInstancesForStrategyFill(@Param("credentialId") long credentialId, @Param("symbol") String symbol,
+                                             @Param("tradeTime") LocalDateTime tradeTime, @Param("sourceInstanceId") long sourceInstanceId);
+
     int openCycle(@Param("id") long id, @Param("credentialId") long credentialId, @Param("symbol") String symbol, @Param("instanceId") long instanceId,
                   @Param("side") String side, @Param("cycle") long cycle, @Param("positionCycleKey") String positionCycleKey, @Param("openedAt") LocalDateTime openedAt);
 
