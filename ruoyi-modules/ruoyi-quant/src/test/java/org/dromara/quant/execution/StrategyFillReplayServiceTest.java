@@ -40,7 +40,10 @@ class StrategyFillReplayServiceTest {
 
     private static final Instant HISTORY_FROM = Instant.parse("2026-10-14T00:00:00Z");
     private ReplayResult replayWithHistory(String symbol, List<ExchangeGateway.TradeSnapshot> trades) {
-        when(gateway.queryTrades(eq(credential), eq(symbol), any())).thenReturn(trades);
+        when(gateway.queryTrades(eq(credential), eq(symbol), any())).thenAnswer(call -> {
+            var range = call.<ExchangeGateway.TimeRange>getArgument(2);
+            return trades.stream().filter(trade -> !trade.time().isBefore(range.from()) && !trade.time().isAfter(range.to())).toList();
+        });
         return replay.bootstrapInstance(1L, 30L, credential);
     }
 
@@ -120,8 +123,11 @@ class StrategyFillReplayServiceTest {
     @Test
     void saturatedHistoryWindowBlocksBeforeProjectionStarts() {
         prepareInstance("BTCUSDT");
-        when(gateway.queryTrades(eq(credential), eq("BTCUSDT"), any()))
-            .thenReturn(java.util.Collections.nCopies(1000, trade(1)));
+        when(gateway.queryTrades(eq(credential), eq("BTCUSDT"), any())).thenAnswer(call -> {
+            var range = call.<ExchangeGateway.TimeRange>getArgument(2);
+            return java.util.Collections.nCopies(1000, trade(1)).stream()
+                .filter(trade -> !trade.time().isBefore(range.from()) && !trade.time().isAfter(range.to())).toList();
+        });
         assertThrows(IllegalStateException.class, () -> replay.bootstrapInstance(1L, 30L, credential));
         verifyNoInteractions(mapper, orders);
         verify(projector).blockReplay(30L);
@@ -131,7 +137,10 @@ class StrategyFillReplayServiceTest {
     @Test
     void duplicateTradeIdsFailBeforeAnyAttributionOrProjection() {
         prepareInstance("BTCUSDT");
-        assertThrows(IllegalStateException.class, () -> replayWithHistory("BTCUSDT", List.of(trade(1), trade(1))));
+        var conflictingDuplicate = new ExchangeGateway.TradeSnapshot("BTCUSDT", 1L, 99L, "BUY", BigDecimal.ONE,
+            new BigDecimal("11"), BigDecimal.ZERO, BigDecimal.ZERO, trade(1).time(), "USDT");
+        assertThrows(IllegalStateException.class,
+            () -> replayWithHistory("BTCUSDT", List.of(trade(1), conflictingDuplicate)));
         verifyNoInteractions(mapper, orders);
         verify(projector, never()).beginReplay(anyLong());
         verify(projector).blockReplay(30L);
@@ -242,7 +251,18 @@ class StrategyFillReplayServiceTest {
         assertEquals(HISTORY_FROM, rangeCaptor.getValue().from());
         org.junit.jupiter.api.Assertions.assertTrue(rangeCaptor.getValue().to().isAfter(HISTORY_FROM));
         verify(projector).beginReplay(30L);
-        verify(projector).completeReplay(30L, null, null);
+        verify(projector).completeReplay(eq(30L), isNull(), isNull(), any());
+    }
+
+    @Test
+    void instanceOlderThanExchangeLookbackIsBlockedWithoutClaimingCompleteHistory() {
+        prepareInstance("BTCUSDT", Instant.parse("2026-04-01T00:00:00Z"));
+
+        assertThrows(IllegalArgumentException.class, () -> replay.bootstrapInstance(1L, 30L, credential));
+
+        verifyNoInteractions(gateway, mapper, orders);
+        verify(projector).blockReplay(30L);
+        verify(projector, never()).beginReplay(anyLong());
     }
 
     @Test
@@ -255,7 +275,7 @@ class StrategyFillReplayServiceTest {
 
         verify(projector, never()).beginReplay(anyLong());
         verify(projector).blockReplay(30L);
-        verify(projector, never()).completeReplay(anyLong(), any(), any());
+        verify(projector, never()).completeReplay(anyLong(), any(), any(), any());
     }
 
     @Test
