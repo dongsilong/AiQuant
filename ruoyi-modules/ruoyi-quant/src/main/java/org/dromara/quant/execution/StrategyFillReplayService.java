@@ -49,7 +49,6 @@ public class StrategyFillReplayService {
             throw new IllegalArgumentException("Invalid strategy instance bootstrap identity");
         }
         InstanceScope scope = loadInstanceScope(credentialId, instanceId);
-        projector.beginReplay(instanceId);
         try {
             Instant fixedUpperBound = Instant.now().plusMillis(gateway.exchangeTimeOffsetMillis(credential.runMode()));
             if (!scope.createdAt().isBefore(fixedUpperBound)) {
@@ -81,7 +80,13 @@ public class StrategyFillReplayService {
             projector.blockReplay(instanceId);
             throw new IllegalStateException("Strategy instance trading symbol cannot be resolved");
         }
-        String normalizedSymbol = TradingSymbolValidator.normalize(symbol.getSymbol());
+        String normalizedSymbol;
+        try {
+            normalizedSymbol = TradingSymbolValidator.normalize(symbol.getSymbol());
+        } catch (IllegalArgumentException invalidSymbol) {
+            projector.blockReplay(instanceId);
+            throw new IllegalStateException("Strategy instance trading symbol is invalid", invalidSymbol);
+        }
         return new InstanceScope(normalizedSymbol, instance.getCreatedAt().toInstant(ZoneOffset.UTC));
     }
 
@@ -175,6 +180,7 @@ public class StrategyFillReplayService {
             verified.add(new VerifiedFill(order, trade, side, role));
         }
 
+        projector.beginReplay(instanceId);
         for (VerifiedFill fill : verified) {
             try {
                 projector.project(credentialId, fill.order(), fill.trade(), fill.side(), fill.role());
