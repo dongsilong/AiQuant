@@ -108,7 +108,9 @@ public class StrategyFillJournalService {
         } catch (StrategyFillAllocationService.ProjectionInvariantException invariantFailure) {
             throw invariantFailure;
         } catch (StrategyFillAllocationService.ProjectionPendingException pending) {
-            return PENDING_FACTS;
+            // The immutable allocation may already be committed. Persist the raw fill
+            // only for this deferred case so retryPending can project it after READY.
+            return attribute(fill, order, credentialId);
         } catch (IllegalStateException incomplete) {
             return PENDING_FACTS;
         }
