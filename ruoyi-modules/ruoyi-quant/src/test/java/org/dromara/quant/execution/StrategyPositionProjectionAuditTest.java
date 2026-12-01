@@ -145,6 +145,9 @@ class StrategyPositionProjectionAuditTest {
         assertEquals("0", result.projectionCoverage().get("inventory_runtime_state_missing_count"));
         assertEquals("0", result.projectionCoverage().get("duplicate_fill_event_identity_group_count"));
         assertEquals("0", result.projectionCoverage().get("event_order_ambiguous_cycle_count"));
+        assertEquals("0", result.projectionCoverage().get("duplicate_journal_identity_group_count"));
+        assertEquals("0", result.projectionCoverage().get("duplicate_allocation_identity_group_count"));
+        assertEquals("0", result.projectionCoverage().get("duplicate_account_trade_identity_group_count"));
         assertEquals("0", result.projectionCoverage().get("order_intent_duplicate_identity_group_count"));
         assertEquals("0", result.projectionCoverage().get("projection_order_scope_drift_group_count"));
         assertEquals("0", result.projectionCoverage().get("projection_order_missing_intent_group_count"));
@@ -421,5 +424,34 @@ class StrategyPositionProjectionAuditTest {
         assertEquals("1", orderScopeDrift.projectionCoverage().get("projection_order_missing_intent_group_count"));
         assertEquals("1", orderScopeDrift.projectionCoverage().get("order_intent_projection_scope_mismatch_group_count"));
         assertEquals("1", orderScopeDrift.projectionCoverage().get("allocation_order_scope_drift_group_count"));
+
+        jdbc.update("""
+            INSERT INTO quant_strategy_fill_journal VALUES
+              (1,'BTCUSDT',113,201,'ATTRIBUTED','SELL','SHORT',1,11,0.01,'USDT',0,TIMESTAMP '2026-11-30 00:00:15')
+            """);
+        jdbc.update("""
+            INSERT INTO quant_strategy_fill_journal VALUES
+              (1,'BTCUSDT',113,201,'ATTRIBUTED','SELL','SHORT',1,11,0.01,'USDT',0,TIMESTAMP '2026-11-30 00:00:15')
+            """);
+        jdbc.update("""
+            INSERT INTO quant_strategy_fill_allocation VALUES
+              (1,'BTCUSDT',113,201,9,9,'SELL',1,11,0.01,'USDT',0,TIMESTAMP '2026-11-30 00:00:15')
+            """);
+        jdbc.update("""
+            INSERT INTO quant_trade VALUES
+              (1,'BTCUSDT',113,201,9,9,'SELL','SHORT',1,11,0.01,0,TIMESTAMP '2026-11-30 00:00:15')
+            """);
+        jdbc.update("""
+            INSERT INTO quant_trade VALUES
+              (1,'BTCUSDT',113,201,9,9,'SELL','SHORT',1,11,0.01,0,TIMESTAMP '2026-11-30 00:00:15')
+            """);
+        var duplicateLedgerRows = audit.reconcile(1L, "BTCUSDT", 20);
+        var duplicateProjection = duplicateLedgerRows.projectionRecords().stream()
+            .filter(row -> "113".equals(String.valueOf(row.get("exchange_trade_id"))))
+            .findFirst().orElseThrow();
+        assertEquals("PROJECTION_DUPLICATE_JOURNAL_IDENTITY", duplicateProjection.get("projection_reconciliation_status"));
+        assertEquals("1", duplicateLedgerRows.projectionCoverage().get("duplicate_journal_identity_group_count"));
+        assertEquals("1", duplicateLedgerRows.projectionCoverage().get("duplicate_allocation_identity_group_count"));
+        assertEquals("1", duplicateLedgerRows.projectionCoverage().get("duplicate_account_trade_identity_group_count"));
     }
 }
