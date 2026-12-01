@@ -155,8 +155,11 @@ public class StrategyFillAuditService {
         if (schemaCount < 0 || schemaCount > 3) {
             throw new IllegalStateException("持仓投影表结构检测返回无效结果");
         }
+        if (schemaCount != 3) {
+            return false;
+        }
         String status = mapper.selectFillProjectionStatus(instance.getId());
-        return schemaCount == 3 && ("PENDING".equals(status) || "REBUILDING".equals(status));
+        return "PENDING".equals(status) || "REBUILDING".equals(status);
     }
 
     /**
