@@ -31,6 +31,21 @@ class DualHedgeRuntimeServiceTest {
     }
 
     @Test
+    void acceptsLiveTradeMarkAndUnclosedKlineEventsForDisplayOnly() {
+        ExchangeGateway.MarketEvent trade = new ExchangeGateway.MarketEvent(
+            "TRADE", "BTCUSDT", "15m", new BigDecimal("101"), null, NOW, 1L, NOW, false);
+        ExchangeGateway.MarketEvent mark = new ExchangeGateway.MarketEvent(
+            "MARK", "BTCUSDT", "15m", new BigDecimal("102"), null, NOW, null, NOW, false);
+        ExchangeGateway.MarketEvent unclosedKline = event("BTCUSDT", "15m", false, false, NOW);
+        ExchangeGateway.MarketEvent closedKline = event("BTCUSDT", "15m", true, false, NOW);
+
+        assertTrue(DualHedgeRuntimeService.isLiveDisplayEvent(trade));
+        assertTrue(DualHedgeRuntimeService.isLiveDisplayEvent(mark));
+        assertTrue(DualHedgeRuntimeService.isLiveDisplayEvent(unclosedKline));
+        assertFalse(DualHedgeRuntimeService.isLiveDisplayEvent(closedKline));
+    }
+
+    @Test
     void staleClosedKlineRemainsEligibleForDisplayButNotForEntryDecision() {
         ExchangeGateway.MarketEvent stale = event("BTCUSDT", "15m", true, false, NOW.minusSeconds(5));
 
