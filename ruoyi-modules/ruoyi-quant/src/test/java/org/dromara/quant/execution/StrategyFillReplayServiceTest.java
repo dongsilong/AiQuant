@@ -120,14 +120,18 @@ class StrategyFillReplayServiceTest {
     void incompleteHistoryFailsBeforeAnyProjectorCall() {
         prepareInstance("BTCUSDT");
         assertThrows(IllegalStateException.class, () -> replay.replayInstance(1L, 30L, HISTORY_TO, new StrictBinanceTradeCollector.VerifiedHistory("BTCUSDT", HISTORY_FROM.plusMillis(1), HISTORY_TO, List.of(trade(1)))));
-        verifyNoInteractions(mapper, projector);
+        verifyNoInteractions(mapper, orders);
+        verify(projector).blockReplay(30L);
+        verify(projector, never()).beginReplay(anyLong());
     }
 
     @Test
     void duplicateTradeIdsFailBeforeAnyAttributionOrProjection() {
         prepareInstance("BTCUSDT");
         assertThrows(IllegalStateException.class, () -> replay.replayInstance(1L, 30L, HISTORY_TO, history("BTCUSDT", List.of(trade(1), trade(1)))));
-        verifyNoInteractions(mapper, orders, projector);
+        verifyNoInteractions(mapper, orders);
+        verify(projector).beginReplay(30L);
+        verify(projector).blockReplay(30L);
     }
 
     @Test
