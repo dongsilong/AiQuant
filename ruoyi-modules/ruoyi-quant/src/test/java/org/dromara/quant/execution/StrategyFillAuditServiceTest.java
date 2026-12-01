@@ -13,6 +13,8 @@ import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 import org.springframework.web.bind.annotation.GetMapping;
 
 import java.math.BigDecimal;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.Objects;
 import java.util.UUID;
 
@@ -26,6 +28,7 @@ class StrategyFillAuditServiceTest {
         var audit = new StrategyFillAuditService(mapper);
         var instance = new org.dromara.quant.strategy.domain.QuantStrategyInstance();
         instance.setId(8L);
+        instance.setCreatedAt(LocalDateTime.now(ZoneOffset.UTC));
         instance.setFillProjectionStatus("PENDING");
 
         org.mockito.Mockito.when(mapper.countPositionProjectionTables()).thenReturn(0, 1, 2, 3, 3, 3, 3);
@@ -50,6 +53,7 @@ class StrategyFillAuditServiceTest {
         var audit = new StrategyFillAuditService(mapper);
         var instance = new org.dromara.quant.strategy.domain.QuantStrategyInstance();
         instance.setId(8L);
+        instance.setCreatedAt(LocalDateTime.now(ZoneOffset.UTC));
         org.mockito.Mockito.when(mapper.countPositionProjectionTables()).thenReturn(3);
         org.mockito.Mockito.when(mapper.selectFillProjectionStatus(8L)).thenReturn("READY");
 
