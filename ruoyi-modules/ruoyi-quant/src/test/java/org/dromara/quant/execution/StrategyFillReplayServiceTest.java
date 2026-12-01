@@ -27,6 +27,7 @@ import static org.mockito.Mockito.*;
 @Tag("dev")
 class StrategyFillReplayServiceTest {
     private final QuantOrderMapper orders = mock(QuantOrderMapper.class);
+    private final ExchangeGateway gateway = mock(ExchangeGateway.class);
     private final QuantStrategyInstanceMapper instances = mock(QuantStrategyInstanceMapper.class);
     private final QuantStrategySymbolMapper strategySymbols = mock(QuantStrategySymbolMapper.class);
     private final QuantSymbolMapper symbols = mock(QuantSymbolMapper.class);
@@ -34,7 +35,7 @@ class StrategyFillReplayServiceTest {
     private final StrategyPositionProjectionMapper mapper = mock(StrategyPositionProjectionMapper.class);
     private final StrategyPositionProjectionService projector = mock(StrategyPositionProjectionService.class);
     private final StrategyFillReplayService replay = new StrategyFillReplayService(
-        orders, instances, strategySymbols, symbols, collector, mapper, projector);
+        orders, gateway, instances, strategySymbols, symbols, collector, mapper, projector);
 
     private static final Instant HISTORY_FROM = Instant.parse("2026-10-14T00:00:00Z");
     private static final Instant HISTORY_TO = Instant.parse("2026-10-15T00:00:00Z");
