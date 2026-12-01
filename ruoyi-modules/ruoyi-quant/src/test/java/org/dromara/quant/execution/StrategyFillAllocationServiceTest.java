@@ -53,7 +53,8 @@ class StrategyFillAllocationServiceTest {
         bean.setDataSource(ds);
         bean.setConfiguration(config);
         var mapper = new SqlSessionTemplate(Objects.requireNonNull(bean.getObject())).getMapper(StrategyFillAllocationMapper.class);
-        return new Fixture(new StrategyFillAllocationService(mapper), jdbc, mapper);
+        var projector = org.mockito.Mockito.mock(StrategyPositionProjectionService.class);
+        return new Fixture(new StrategyFillAllocationService(mapper, projector), jdbc, mapper, projector);
     }
 
     private QuantOrder order(Long instance) {
@@ -88,6 +89,8 @@ class StrategyFillAllocationServiceTest {
         f.service().allocate(fill("1.25000"), order, 2L);
         assertEquals(1L, f.jdbc().queryForObject("SELECT COUNT(*) FROM quant_strategy_fill_allocation", Long.class));
         assertEquals(9007199254740993L, f.jdbc().queryForObject("SELECT exchange_trade_id FROM quant_strategy_fill_allocation", Long.class));
+        org.mockito.Mockito.verify(f.projector(), org.mockito.Mockito.times(2)).projectLive(eq(2L), eq(order), any(),
+            eq(StrategyPositionAccounting.PositionSide.LONG), eq(StrategyPositionAccounting.Role.OPEN));
     }
 
     @Test
@@ -183,7 +186,7 @@ class StrategyFillAllocationServiceTest {
         org.mockito.Mockito.when(mapper.insertAllocation(anyLong(), anyString(), anyLong(), anyLong(), anyLong(), anyLong(),
             anyString(), any(), any(), any(), anyString(), any(), any())).thenReturn(0);
 
-        var service = new StrategyFillAllocationService(mapper);
+        var service = new StrategyFillAllocationService(mapper, org.mockito.Mockito.mock(StrategyPositionProjectionService.class));
 
         var failure = assertThrows(StrategyFillAllocationService.PersistenceException.class, () -> service.allocate(fill("1.25"), order, 2L));
 
@@ -220,7 +223,7 @@ class StrategyFillAllocationServiceTest {
         org.mockito.Mockito.when(mapper.insertAllocation(anyLong(), anyString(), anyLong(), anyLong(), anyLong(), anyLong(),
             anyString(), any(), any(), any(), anyString(), any(), any())).thenThrow(new DuplicateKeyException("concurrent insert"));
 
-        assertDoesNotThrow(() -> new StrategyFillAllocationService(mapper).allocate(fill("1.25"), order, 2L));
+        assertDoesNotThrow(() -> new StrategyFillAllocationService(mapper, org.mockito.Mockito.mock(StrategyPositionProjectionService.class)).allocate(fill("1.25"), order, 2L));
 
         org.mockito.Mockito.verify(mapper, org.mockito.Mockito.times(2)).getAllocation(2L, "BTCUSDT", 9007199254740993L);
     }
@@ -282,6 +285,7 @@ class StrategyFillAllocationServiceTest {
         assertEquals(0L, f.jdbc().queryForObject("SELECT COUNT(*) FROM quant_strategy_fill_allocation", Long.class));
     }
 
-    private record Fixture(StrategyFillAllocationService service, JdbcTemplate jdbc, StrategyFillAllocationMapper mapper) {
+    private record Fixture(StrategyFillAllocationService service, JdbcTemplate jdbc, StrategyFillAllocationMapper mapper,
+                           StrategyPositionProjectionService projector) {
     }
 }
