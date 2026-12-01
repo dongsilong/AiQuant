@@ -24,6 +24,7 @@ import java.util.*;
 @RequiredArgsConstructor
 public class StrategyFillAllocationService {
     private final StrategyFillAllocationMapper mapper;
+    private final StrategyPositionProjectionService projector;
 
     /** A durable order/fill identity contradiction must be quarantined, not retried as missing data. */
     public static class ConflictException extends IllegalStateException {
@@ -161,20 +162,23 @@ public class StrategyFillAllocationService {
         Map<String, Object> existing = mapper.getAllocation(credentialId, symbol, fill.tradeId());
         if (existing != null) {
             verifyImmutable(existing, fill, order, fee, feeAsset, pnl);
-            return;
-        }
-        try {
-            if (mapper.insertAllocation(credentialId, symbol, fill.tradeId(), fill.orderId(), order.getStrategyId(), order.getStrategyInstanceId(),
-                fill.side().toUpperCase(Locale.ROOT), fill.quantity(), fill.price(), fee, feeAsset, pnl, when) != 1) {
-                throw new PersistenceException("策略成交分账未能持久化");
+        } else {
+            try {
+                if (mapper.insertAllocation(credentialId, symbol, fill.tradeId(), fill.orderId(), order.getStrategyId(), order.getStrategyInstanceId(),
+                    fill.side().toUpperCase(Locale.ROOT), fill.quantity(), fill.price(), fee, feeAsset, pnl, when) != 1) {
+                    throw new PersistenceException("策略成交分账未能持久化");
+                }
+            } catch (DuplicateKeyException race) {
+                // A second reconciler may have committed the same exchange fill.
+                existing = mapper.getAllocation(credentialId, symbol, fill.tradeId());
+                if (existing == null) {
+                    throw race;
+                }
+                verifyImmutable(existing, fill, order, fee, feeAsset, pnl);
             }
-        } catch (DuplicateKeyException race) {
-            // A second reconciler may have committed the same exchange fill.
-            existing = mapper.getAllocation(credentialId, symbol, fill.tradeId());
-            if (existing == null) {
-                throw race;
-            }
-            verifyImmutable(existing, fill, order, fee, feeAsset, pnl);
         }
+        projector.projectLive(credentialId, order, fill,
+            StrategyPositionAccounting.PositionSide.valueOf(intentPositionSide),
+            StrategyPositionAccounting.Role.valueOf(intentRole));
     }
 }
