@@ -16,6 +16,7 @@ import org.dromara.quant.exchange.ExchangeTradingPort;
 import org.dromara.quant.exchange.ExchangeMarketPort;
 import org.dromara.quant.execution.ExecutionRecordService;
 import org.dromara.quant.execution.ExecutionResult;
+import org.dromara.quant.execution.StrategyFillReplayService;
 import org.dromara.quant.execution.TradeExecutionApplicationService;
 import org.dromara.quant.execution.domain.QuantExecutionRecord;
 import org.dromara.quant.market.MarketEventFreshness;
@@ -193,6 +194,8 @@ public class StrategyRuntimeService {
     private org.dromara.quant.decision.TradeDecisionLogService decisionLogs;
     @Autowired
     private org.dromara.quant.execution.StrategyFillAuditService fillAudit;
+    @Autowired(required = false)
+    private StrategyFillReplayService fillReplay;
     @Autowired
     private StrategyPositionPerformanceHub positionPerformanceHub;
 
@@ -1455,6 +1458,22 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                     "切换策略运行时失败：旧策略扩展未能确认停止，拒绝启动新运行时 instanceId=" + instance.getId());
             }
             return extension.ensureRuntime(instance, strategy, extensionParams);
+        }
+        if (fillAudit != null && fillReplay != null && !fillProjectionReady
+            && !"PAPER".equalsIgnoreCase(credential.getRunMode())) {
+            try {
+                if (fillAudit.isPositionProjectionBootstrapPending(instance)) {
+                    ExchangeGateway.Credential exchangeCredential = new ExchangeGateway.Credential(
+                        credential.getApiKey(), credential.getSecretKey(), credential.getSignatureType(), credential.getRunMode());
+                    fillReplay.bootstrapInstance(credential.getId(), instance.getId(), exchangeCredential);
+                    fillProjectionReady = fillAudit.isPositionProjectionStatusReady(instance);
+                }
+            } catch (RuntimeException ex) {
+                fillProjectionReady = false;
+                instance.setFillProjectionStatus("BLOCKED");
+                log.error("策略实例成交历史 Bootstrap 未完成，暂停新开仓 instanceId={} credentialId={} symbol={}",
+                    instance.getId(), credential.getId(), symbol.getSymbol(), ex);
+            }
         }
         if (!forEachRuntimeExtension(extension -> extension.stopInstance(instance.getId()))) {
             throw new org.dromara.common.core.exception.ServiceException(
