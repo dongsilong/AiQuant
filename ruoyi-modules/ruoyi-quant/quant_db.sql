@@ -320,6 +320,7 @@ CREATE TABLE `quant_strategy_instance`
     `fill_projection_trade_id` bigint NULL DEFAULT NULL COMMENT '策略成交投影同时间边界最后成交ID',
     `fill_projection_status` varchar(16) NOT NULL DEFAULT 'PENDING' COMMENT '策略成交投影状态：PENDING/READY/BLOCKED/REBUILDING',
     `created_at` datetime(3) NULL DEFAULT NULL COMMENT '策略实例创建时间（UTC）',
+    `fill_projection_verified_through` datetime(3) NULL DEFAULT NULL COMMENT '策略成交完整历史已核验覆盖到的固定 UTC 上界',
     PRIMARY KEY (`id`) USING BTREE,
     UNIQUE INDEX `uk_quant_strategy_instance`(`strategy_symbol_id` ASC, `credential_id` ASC) USING BTREE
 ) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_general_ci COMMENT = '策略运行实例表' ROW_FORMAT = Dynamic;
