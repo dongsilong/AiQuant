@@ -13,12 +13,14 @@ import java.security.NoSuchAlgorithmException;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 /**
  * Deterministically reconstructs account position lifecycles from ordered exchange fills.
@@ -39,28 +41,41 @@ public final class TradeCycleAssembler {
         List<Cycle> cycles = new ArrayList<>();
         List<TradeCycleFillRecord> allocations = new ArrayList<>();
         Map<String, Cycle> explicitCycles = new LinkedHashMap<>();
+        Set<FlowScope> blockedFlows = new HashSet<>();
         int incompleteCount = 0;
         for (TradeCycleSourceFill fill : fills) {
-            String hedgeFlow = hedgeFlowKey(fill);
+            FlowScope flowScope = flowScope(fill);
+            if (flowScope != null && blockedFlows.stream().anyMatch(flowScope::overlaps)) {
+                incompleteCount = 1;
+                Cycle issue = Cycle.issue(fill, "该账户交易对持仓周期已存在未解决成交冲突");
+                cycles.add(issue);
+                allocations.add(issue.allocation(fill, 0, "UNKNOWN", fill.getQuantity(), null, null));
+                continue;
+            }
             try {
                 validate(fill);
                 String side = upper(fill.getSide());
                 String positionSide = logicalSide(fill.getPositionSide());
                 String exchangePositionSide = upper(fill.getExchangePositionSide());
                 boolean hedgeMode = "LONG".equals(exchangePositionSide) || "SHORT".equals(exchangePositionSide);
+                if (hedgeMode && positionSide != null && !positionSide.equals(exchangePositionSide)) {
+                    throw new IllegalStateException("成交持仓方向与交易所持仓方向不一致");
+                }
                 if (hedgeMode) {
-                    processHedge(fill, side, positionSide == null ? exchangePositionSide : positionSide, cycles, allocations, explicitCycles);
+                    processHedge(fill, side, exchangePositionSide, cycles, allocations, explicitCycles);
                 } else {
                     processOneWay(fill, side, positionSide, cycles, allocations, explicitCycles);
                 }
             } catch (IllegalStateException conflict) {
                 incompleteCount = 1;
                 String reason = safeReason(conflict.getMessage());
-                for (Cycle cycle : cycles) {
-                    if (cycle.remainingQuantity.signum() > 0
-                        && (hedgeFlow == null || hedgeFlow.equals(cycle.oneWay ? null : "HEDGE:" + cycle.positionSide))) {
-                        cycle.reconciliationStatus = "RECONCILE_REQUIRED";
-                        cycle.reconciliationReason = reason;
+                if (flowScope != null) {
+                    blockedFlows.add(flowScope);
+                    for (Cycle cycle : cycles) {
+                        if (cycle.remainingQuantity.signum() > 0 && flowScope.matches(cycle)) {
+                            cycle.reconciliationStatus = "RECONCILE_REQUIRED";
+                            cycle.reconciliationReason = reason;
+                        }
                     }
                 }
                 Cycle issue = Cycle.issue(fill, reason);
@@ -125,7 +140,7 @@ public final class TradeCycleAssembler {
             }
             closeFromTargets(fill, List.of(keyedTarget), allocations, cycleKey);
         } else {
-            closeFromTargets(fill, activeCycles(cycles, direction, true), allocations, null);
+            closeFromTargets(fill, activeCycles(cycles, direction, true, fill), allocations, null);
         }
     }
 
@@ -141,7 +156,7 @@ public final class TradeCycleAssembler {
         if (reduceOnly && "OPEN".equals(role)) {
             throw new IllegalStateException("reduceOnly 订单不能归类为开仓");
         }
-        String activeDirection = activeOneWayDirection(cycles);
+        String activeDirection = activeOneWayDirection(cycles, fill);
         String cycleKey = normalizedCycleKey(fill.getPositionCycleKey(), fill);
         if ("CLOSE".equals(role) || reduceOnly) {
             String closeDirection = directionHint != null ? directionHint
@@ -156,7 +171,7 @@ public final class TradeCycleAssembler {
                 }
                 closeFromTargets(fill, List.of(keyedTarget), allocations, cycleKey);
             } else {
-                closeFromTargets(fill, activeCycles(cycles, closeDirection, false), allocations, null);
+                closeFromTargets(fill, activeCycles(cycles, closeDirection, false, fill), allocations, null);
             }
             return;
         }
@@ -171,10 +186,10 @@ public final class TradeCycleAssembler {
             if (reduceOnly) {
                 throw new IllegalStateException("只减仓成交不能反向建立新持仓");
             }
-            BigDecimal activeQuantity = activeCycles(cycles, activeDirection, false).stream()
+            BigDecimal activeQuantity = activeCycles(cycles, activeDirection, false, fill).stream()
                 .map(cycle -> cycle.remainingQuantity).reduce(ZERO, BigDecimal::add);
             BigDecimal closeQuantity = fill.getQuantity().min(activeQuantity);
-            List<Segment> segments = closingSegments(closeQuantity, activeCyclesForMode(cycles, activeDirection, false), null);
+            List<Segment> segments = closingSegments(closeQuantity, activeCyclesForMode(cycles, activeDirection, false, fill), null);
             BigDecimal openingRemainder = fill.getQuantity().subtract(closeQuantity);
             if (openingRemainder.signum() > 0) {
                 Cycle target = openCycle(fill, openingDirection, cycleKey, cycles, explicitCycles, false, reconstructionSource);
@@ -196,7 +211,7 @@ public final class TradeCycleAssembler {
             throw new IllegalStateException("已结束的持仓周期标识被再次用于开仓");
         }
         if (target == null) {
-            target = activeCyclesForMode(cycles, direction, hedgeMode).stream().findFirst().orElse(null);
+            target = activeCyclesForMode(cycles, direction, hedgeMode, fill).stream().findFirst().orElse(null);
         }
         if (target == null) {
             target = new Cycle(fill, direction, hedgeMode, cycleKey, reconstructionSource);
@@ -312,21 +327,23 @@ public final class TradeCycleAssembler {
         }
     }
 
-    private static List<Cycle> activeCycles(List<Cycle> cycles, String direction, boolean hedgeMode) {
-        return activeCyclesForMode(cycles, direction, hedgeMode);
+    private static List<Cycle> activeCycles(List<Cycle> cycles, String direction, boolean hedgeMode,
+                                             TradeCycleSourceFill fill) {
+        return activeCyclesForMode(cycles, direction, hedgeMode, fill);
     }
 
-    private static List<Cycle> activeCyclesForMode(List<Cycle> cycles, String direction, boolean hedgeMode) {
+    private static List<Cycle> activeCyclesForMode(List<Cycle> cycles, String direction, boolean hedgeMode,
+                                                   TradeCycleSourceFill fill) {
         return cycles.stream()
             .filter(cycle -> cycle.active() && cycle.oneWay == !hedgeMode
-                && cycle.positionSide.equals(direction))
+                && cycle.positionSide.equals(direction) && sameInstrument(cycle, fill))
             .sorted(Comparator.comparing(cycle -> cycle.openedAt))
             .toList();
     }
 
-    private static String activeOneWayDirection(List<Cycle> cycles) {
+    private static String activeOneWayDirection(List<Cycle> cycles, TradeCycleSourceFill fill) {
         List<String> directions = cycles.stream()
-            .filter(cycle -> cycle.oneWay && cycle.active())
+            .filter(cycle -> cycle.oneWay && cycle.active() && sameInstrument(cycle, fill))
             .map(cycle -> cycle.positionSide).distinct().toList();
         if (directions.size() > 1) {
             throw new IllegalStateException("单向持仓模式同时存在多空两侧活动周期，账本状态不一致");
@@ -351,19 +368,23 @@ public final class TradeCycleAssembler {
         return "LONG".equals(normalized) || "SHORT".equals(normalized) ? normalized : null;
     }
 
-    private static String hedgeFlowKey(TradeCycleSourceFill fill) {
-        if (fill == null || Boolean.TRUE.equals(fill.getSourceConflict())
-            || fill.getCredentialId() == null || fill.getExchangeTradeId() == null
-            || fill.getSymbol() == null || fill.getSymbol().isBlank()) {
+    private static FlowScope flowScope(TradeCycleSourceFill fill) {
+        if (fill == null || fill.getCredentialId() == null || fill.getSymbol() == null || fill.getSymbol().isBlank()) {
             return null;
         }
         String exchangePositionSide = upper(fill.getExchangePositionSide());
-        String positionSide = logicalSide(fill.getPositionSide());
-        if (!("LONG".equals(exchangePositionSide) || "SHORT".equals(exchangePositionSide))
-            || (positionSide != null && !positionSide.equals(exchangePositionSide))) {
-            return null;
+        if ("LONG".equals(exchangePositionSide) || "SHORT".equals(exchangePositionSide)) {
+            return new FlowScope(fill.getCredentialId(), fill.getSymbol(), true, exchangePositionSide);
         }
-        return "HEDGE:" + exchangePositionSide;
+        if ("BOTH".equals(exchangePositionSide)) {
+            return new FlowScope(fill.getCredentialId(), fill.getSymbol(), false, null);
+        }
+        return new FlowScope(fill.getCredentialId(), fill.getSymbol(), null, null);
+    }
+
+    private static boolean sameInstrument(Cycle cycle, TradeCycleSourceFill fill) {
+        return fill != null && Objects.equals(cycle.credentialId, fill.getCredentialId())
+            && fill.getSymbol() != null && cycle.symbol.equalsIgnoreCase(fill.getSymbol().trim());
     }
 
     private static String upper(String value) {
@@ -418,6 +439,36 @@ public final class TradeCycleAssembler {
     }
 
     private record Segment(Cycle cycle, String role, BigDecimal quantity) {
+    }
+
+    private record FlowScope(Long credentialId, String symbol, Boolean hedgeMode, String positionSide) {
+        private FlowScope {
+            symbol = symbol.trim().toUpperCase(Locale.ROOT);
+        }
+
+        private boolean matches(Cycle cycle) {
+            if (!Objects.equals(credentialId, cycle.credentialId) || !symbol.equals(cycle.symbol)) {
+                return false;
+            }
+            if (hedgeMode != null && cycle.oneWay == hedgeMode) {
+                return false;
+            }
+            return !Boolean.TRUE.equals(hedgeMode) || positionSide == null || positionSide.equals(cycle.positionSide);
+        }
+
+        private boolean overlaps(FlowScope other) {
+            if (!Objects.equals(credentialId, other.credentialId) || !symbol.equals(other.symbol)) {
+                return false;
+            }
+            if (hedgeMode == null || other.hedgeMode == null) {
+                return true;
+            }
+            if (!hedgeMode.equals(other.hedgeMode)) {
+                return false;
+            }
+            return !hedgeMode || positionSide == null || other.positionSide == null
+                || positionSide.equals(other.positionSide);
+        }
     }
 
     public record Result(List<TradeCycleRecord> cycles, List<TradeCycleFillRecord> allocations,
