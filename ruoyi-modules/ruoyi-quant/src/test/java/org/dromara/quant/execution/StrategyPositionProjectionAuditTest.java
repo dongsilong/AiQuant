@@ -153,6 +153,10 @@ class StrategyPositionProjectionAuditTest {
         assertEquals("0", result.projectionCoverage().get("projection_order_missing_intent_group_count"));
         assertEquals("0", result.projectionCoverage().get("order_intent_projection_scope_mismatch_group_count"));
         assertEquals("0", result.projectionCoverage().get("allocation_order_scope_drift_group_count"));
+        assertEquals("0", result.coverage().get("cross_ledger_order_id_mismatch_identity_count"));
+        assertEquals("0", result.coverage().get("allocation_order_scope_drift_group_count"));
+        assertEquals("0", result.coverage().get("account_order_scope_drift_group_count"));
+        assertEquals("0", result.coverage().get("order_intent_scope_mismatch_group_count"));
         assertEquals("CURRENT_INVENTORY_NOT_TRADE_SNAPSHOT", result.projectionCoverage().get("inventory_coverage_scope"));
         assertEquals(1L, result.sampledStatusCounts().get("CONSISTENT"));
         assertEquals(1L, jdbc.queryForObject("SELECT COUNT(*) FROM quant_strategy_position_fill_event", Long.class));
@@ -418,12 +422,19 @@ class StrategyPositionProjectionAuditTest {
             INSERT INTO quant_strategy_fill_allocation VALUES
               (1,'BTCUSDT',113,201,9,9,'SELL',1,11,0.01,'USDT',0,TIMESTAMP '2026-11-30 00:00:15')
             """);
+        jdbc.update("""
+            INSERT INTO quant_trade VALUES
+              (1,'BTCUSDT',113,201,9,9,'SELL','SHORT',1,11,0.01,0,TIMESTAMP '2026-11-30 00:00:15')
+            """);
         var orderScopeDrift = audit.reconcile(1L, "BTCUSDT", 20);
         assertEquals("0", orderScopeDrift.projectionCoverage().get("order_intent_duplicate_identity_group_count"));
         assertEquals("1", orderScopeDrift.projectionCoverage().get("projection_order_scope_drift_group_count"));
         assertEquals("1", orderScopeDrift.projectionCoverage().get("projection_order_missing_intent_group_count"));
         assertEquals("1", orderScopeDrift.projectionCoverage().get("order_intent_projection_scope_mismatch_group_count"));
         assertEquals("1", orderScopeDrift.projectionCoverage().get("allocation_order_scope_drift_group_count"));
+        assertEquals("1", orderScopeDrift.coverage().get("allocation_order_scope_drift_group_count"));
+        assertEquals("1", orderScopeDrift.coverage().get("account_order_scope_drift_group_count"));
+        assertEquals("1", orderScopeDrift.coverage().get("order_intent_scope_mismatch_group_count"));
 
         jdbc.update("""
             INSERT INTO quant_strategy_order_intent VALUES
