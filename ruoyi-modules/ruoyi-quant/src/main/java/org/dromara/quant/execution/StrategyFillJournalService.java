@@ -116,7 +116,9 @@ public class StrategyFillJournalService {
             // only for this deferred case so retryPending can project it after READY.
             return attribute(fill, order, credentialId);
         } catch (IllegalStateException incomplete) {
-            return PENDING_FACTS;
+            // Keep complete exchange facts retryable when the local immutable order intent
+            // has not arrived yet; do not silently drop a TESTNET attribution gap.
+            return attribute(fill, order, credentialId);
         }
     }
 
