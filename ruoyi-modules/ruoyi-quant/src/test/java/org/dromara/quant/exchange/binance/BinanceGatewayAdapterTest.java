@@ -220,10 +220,11 @@ class BinanceGatewayAdapterTest {
 
     @Test
     void treatsUntriggeredTerminalAlgoOrderWithoutActualQuantityAsZeroFill() {
-        assertEquals(java.math.BigDecimal.ZERO, BinanceGatewayAdapter.protectionExecutedQuantity("CANCELED", null));
-        assertEquals(java.math.BigDecimal.ZERO, BinanceGatewayAdapter.protectionExecutedQuantity("EXPIRED", null));
-        assertNull(BinanceGatewayAdapter.protectionExecutedQuantity("FINISHED", null));
-        assertEquals(new java.math.BigDecimal("0.25"), BinanceGatewayAdapter.protectionExecutedQuantity("FINISHED", new java.math.BigDecimal("0.25")));
+        assertEquals(java.math.BigDecimal.ZERO, BinanceGatewayAdapter.protectionExecutedQuantity("CANCELED", null, null));
+        assertEquals(java.math.BigDecimal.ZERO, BinanceGatewayAdapter.protectionExecutedQuantity("EXPIRED", null, null));
+        assertNull(BinanceGatewayAdapter.protectionExecutedQuantity("FINISHED", null, null));
+        assertEquals(new java.math.BigDecimal("0.25"), BinanceGatewayAdapter.protectionExecutedQuantity("FINISHED", new java.math.BigDecimal("0.25"), 77L));
+        assertNull(BinanceGatewayAdapter.protectionExecutedQuantity("CANCELED", null, 77L));
     }
 
     @Test
