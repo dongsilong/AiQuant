@@ -115,6 +115,7 @@ public class DualHedgeRuntimeService {
         }
         if ("LIVE".equalsIgnoreCase(credential.getRunMode())
             && !userDataStreamHub.hasLiveStreamOwnership(credential.getId())) {
+            stopInstance(instance.getId());
             return false;
         }
 
@@ -176,6 +177,12 @@ public class DualHedgeRuntimeService {
         if (runtime.closed || event == null) {
             return;
         }
+        if (!isLeaseSnapshotValid(runtime.leaseSnapshot)) {
+            log.warn("双开策略运行租约已失效，停止处理行情信号 instanceId={} credentialId={} symbol={}",
+                runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol());
+            stopInstance(runtime.instance.getId());
+            return;
+        }
         if ("CONNECTING".equals(event.type()) || "DISCONNECTED".equals(event.type()) || "ERROR".equals(event.type())) {
             runtime.marketStreamStatus = event.type();
             return;
@@ -235,6 +242,11 @@ public class DualHedgeRuntimeService {
         Instant signalEventTime = runtime.pendingSignalEventTime;
         Instant receivedAt = runtime.pendingSignalReceivedAt;
         if (signal == null || runtime.closed) {
+            return;
+        }
+        if (!isLeaseSnapshotValid(runtime.leaseSnapshot)) {
+            runtime.clearPendingSignal();
+            stopInstance(runtime.instance.getId());
             return;
         }
         if (!isPendingSignalFresh(signalEventTime, receivedAt, localNow, exchangeNow,
@@ -499,7 +511,7 @@ public class DualHedgeRuntimeService {
         }
     }
 
-    private static boolean isLeaseSnapshotValid(StrategyRuntimeLeaseService.LeaseSnapshot snapshot) {
+    static boolean isLeaseSnapshotValid(StrategyRuntimeLeaseService.LeaseSnapshot snapshot) {
         return snapshot != null && snapshot.epoch() > 0 && System.nanoTime() - snapshot.validUntilNanos() < 0;
     }
 
