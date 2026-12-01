@@ -316,6 +316,26 @@ public class QuantStrategyBindingController {
     @PostMapping("/{strategyId}/symbols")
     public R<Void> bindSymbol(@PathVariable Long strategyId, @RequestBody QuantStrategySymbol entity) {
         checkStrategy(strategyId);
+        QuantStrategy strategy = strategyMapper.selectById(strategyId);
+        if (strategy == null) {
+            throw new ServiceException("策略不存在");
+        }
+        if ("1".equals(strategy.getStatus())) {
+            throw new ServiceException("运行中的策略必须先停止，才能修改交易对配置");
+        }
+        if (entity == null || entity.getSymbolId() == null) {
+            throw new IllegalArgumentException("交易对不能为空");
+        }
+        QuantSymbol symbol = quantSymbolMapper.selectById(entity.getSymbolId());
+        if (symbol == null || !"0".equals(symbol.getStatus())) {
+            throw new IllegalArgumentException("交易对不存在或不可交易: " + entity.getSymbolId());
+        }
+        Long existingCount = symbolMapper.selectCount(new LambdaQueryWrapper<QuantStrategySymbol>()
+            .eq(QuantStrategySymbol::getStrategyId, strategyId)
+            .eq(QuantStrategySymbol::getSymbolId, entity.getSymbolId()));
+        if (existingCount != null && existingCount > 0) {
+            throw new ServiceException("该交易对已绑定当前策略");
+        }
         entity.setId(null);
         entity.setStrategyId(strategyId);
         if (entity.getStatus() == null) {
