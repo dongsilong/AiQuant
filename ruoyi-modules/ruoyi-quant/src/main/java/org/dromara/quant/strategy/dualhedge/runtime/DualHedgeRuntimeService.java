@@ -405,7 +405,7 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
         return reference.open();
     }
 
-    private static boolean isLiveDisplayEvent(ExchangeGateway.MarketEvent event) {
+    static boolean isLiveDisplayEvent(ExchangeGateway.MarketEvent event) {
         if (event == null) {
             return false;
         }
