@@ -2615,9 +2615,6 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                     leaseAcquired = true;
                     long epoch = cleanupLeaseSnapshot.epoch();
                     cleanupEpoch = epoch;
-                    synchronized (runtime) {
-                        if (!runtime.closed) updateLeaseSnapshot(runtime, cleanupLeaseSnapshot);
-                    }
                     cleanupStartedAt = System.nanoTime();
                     cleaned = protectionOrderService.prepareEntryProtectionCleanup(runtime.credential.getId(), runtime.symbol.getSymbol(),
                         !"PAPER".equalsIgnoreCase(runtime.credential.getRunMode()));
