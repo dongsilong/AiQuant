@@ -57,33 +57,11 @@ public class StrategyFillReplayService {
             }
             StrictBinanceTradeCollector.VerifiedHistory history =
                 collector.collectVerified(credential, scope.symbol(), scope.createdAt(), fixedUpperBound);
-            return replayVerified(credentialId, scope.symbol(), instanceId, history);
+            return replayVerified(credentialId, instanceId, scope, fixedUpperBound, history);
         } catch (RuntimeException failure) {
             projector.blockReplay(instanceId);
             throw failure;
         }
-    }
-
-    /**
-     * Replay a collector-issued history batch only when it exactly covers the
-     * persisted instance creation time through the fixed upper bound.
-     */
-    @Transactional(propagation = Propagation.NOT_SUPPORTED)
-    public ReplayResult replayInstance(long credentialId, long instanceId, Instant fixedUpperBound,
-                                       StrictBinanceTradeCollector.VerifiedHistory history) {
-        if (credentialId <= 0 || instanceId <= 0 || fixedUpperBound == null || history == null) {
-            throw new IllegalArgumentException("Invalid strategy instance replay boundary");
-        }
-        InstanceScope scope = loadInstanceScope(credentialId, instanceId);
-        if (!scope.createdAt().isBefore(fixedUpperBound)
-            || !scope.symbol().equals(history.symbol())
-            || history.from().toEpochMilli() != scope.createdAt().toEpochMilli()
-            || history.to().toEpochMilli() != fixedUpperBound.toEpochMilli()) {
-            projector.blockReplay(instanceId);
-            throw new IllegalStateException("Collector-verified history does not cover the persisted instance lifetime");
-        }
-        projector.beginReplay(instanceId);
-        return replayVerified(credentialId, scope.symbol(), instanceId, history);
     }
 
     private InstanceScope loadInstanceScope(long credentialId, long instanceId) {
@@ -107,9 +85,14 @@ public class StrategyFillReplayService {
         return new InstanceScope(normalizedSymbol, instance.getCreatedAt().toInstant(ZoneOffset.UTC));
     }
 
-    private ReplayResult replayVerified(long credentialId, String normalizedSymbol, long instanceId,
-                                        StrictBinanceTradeCollector.VerifiedHistory history) {
-        return replayInternal(credentialId, normalizedSymbol, instanceId, history);
+    private ReplayResult replayVerified(long credentialId, long instanceId, InstanceScope scope,
+                                        Instant fixedUpperBound, StrictBinanceTradeCollector.VerifiedHistory history) {
+        if (history == null || !scope.symbol().equals(history.symbol())
+            || history.from().toEpochMilli() != scope.createdAt().toEpochMilli()
+            || history.to().toEpochMilli() != fixedUpperBound.toEpochMilli()) {
+            throw new IllegalStateException("Collector-verified history does not cover the persisted instance lifetime");
+        }
+        return replayInternal(credentialId, scope.symbol(), instanceId, history);
     }
 
     private ReplayResult replayInternal(long credentialId, String normalizedSymbol, long instanceId,
