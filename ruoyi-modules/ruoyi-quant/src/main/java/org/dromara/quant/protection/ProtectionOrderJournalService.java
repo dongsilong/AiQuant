@@ -27,7 +27,7 @@ public class ProtectionOrderJournalService {
     private final StrategyOrderIntentService intents;
 
     /**
-     * 只累计当前 Algo 创建后、由其他已完成保护单的精确成交子订单证明的减仓量。
+     * 只累计当前 Algo 创建后、由其他已终止保护子订单精确证明的减仓量；包括完整成交和终态部分成交。
      * 使用 Binance 子订单创建时间，而非本地账本更新时间，避免延迟恢复或历史成交误归属。
      */
     public BigDecimal priorProtectionExecutedAfter(Long credentialId, QuantProtectionOrder current,
