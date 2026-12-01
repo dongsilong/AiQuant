@@ -97,7 +97,11 @@ public class StrategyFillReplayService {
             || history.to().toEpochMilli() != fixedUpperBound.toEpochMilli()) {
             throw new IllegalStateException("Collector-verified history does not cover the persisted instance lifetime");
         }
-        return replayInternal(credentialId, scope.symbol(), instanceId, history);
+        ReplayResult result = replayInternal(credentialId, scope.symbol(), instanceId, history);
+        if (result.quarantined() > 0) {
+            projector.blockReplay(instanceId);
+        }
+        return result;
     }
 
     private ReplayResult replayInternal(long credentialId, String normalizedSymbol, long instanceId,
@@ -182,29 +186,16 @@ public class StrategyFillReplayService {
 
         projector.beginReplay(instanceId);
         for (VerifiedFill fill : verified) {
-            try {
-                projector.project(credentialId, fill.order(), fill.trade(), fill.side(), fill.role());
-            } catch (IllegalStateException invariantFailure) {
-                projector.blockReplay(instanceId);
-                throw invariantFailure;
-            }
+            projector.project(credentialId, fill.order(), fill.trade(), fill.side(), fill.role());
         }
         LocalDateTime lastTime = verified.isEmpty() ? null
             : LocalDateTime.ofInstant(verified.getLast().trade().time(), ZoneOffset.UTC);
         Long lastTradeId = verified.isEmpty() ? null : verified.getLast().trade().tradeId();
-        try {
-            projector.completeReplay(instanceId, lastTime, lastTradeId);
-        } catch (IllegalStateException incompleteProjection) {
-            projector.blockReplay(instanceId);
-            throw incompleteProjection;
-        }
+        projector.completeReplay(instanceId, lastTime, lastTradeId);
         return new ReplayResult(verified.size(), 0, List.of());
     }
 
     private ReplayResult quarantined(Long instanceId, Long tradeId) {
-        if (instanceId != null && instanceId > 0) {
-            projector.blockReplay(instanceId);
-        }
         return new ReplayResult(0, 1, tradeId == null ? List.of() : List.of(tradeId));
     }
 
