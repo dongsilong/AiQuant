@@ -748,7 +748,12 @@ public class ProtectionOrderService {
     private void assertProtectionQuantityMatchesLivePosition(Long credentialId, QuantPosition position, QuantProtectionOrder protection) {
         BigDecimal actualQuantity = normalizeQuantity(credentialId, position.getSymbol(), queryVerifiedPositionQuantity(credentialId, position), true);
         if (protection.getQuantity() == null || protection.getQuantity().compareTo(actualQuantity) != 0) {
-            throw new IllegalStateException("硬止损数量与交易所最新剩余持仓不一致，保留现有保护并等待下一轮对账");
+            throw new IllegalStateException("硬止损数量与交易所最新剩余持仓不一致，保留现有保护并等待下一轮对账"
+                + " positionId=" + position.getId()
+                + " protectionId=" + protection.getId()
+                + " clientAlgoId=" + protection.getClientOrderId()
+                + " protectionQuantity=" + protection.getQuantity()
+                + " exchangePositionQuantity=" + actualQuantity);
         }
     }
 
