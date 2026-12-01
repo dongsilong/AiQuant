@@ -47,7 +47,7 @@ public class ProtectionOrderJournalService {
                 || !Objects.equals(candidate.getPositionCycleKey(), current.getPositionCycleKey())
                 || candidate.getSymbol() == null || !candidate.getSymbol().equalsIgnoreCase(current.getSymbol())
                 || candidate.getPositionSide() == null || !candidate.getPositionSide().equalsIgnoreCase(current.getPositionSide())
-                || !"FINISHED".equalsIgnoreCase(candidate.getStatus())
+                || !Set.of("FINISHED", "PARTIALLY_FILLED").contains(Objects.toString(candidate.getStatus(), "").toUpperCase(java.util.Locale.ROOT))
                 || candidate.getExecutedQuantity() == null || candidate.getExecutedQuantity().signum() <= 0) {
                 continue;
             }
@@ -59,12 +59,20 @@ public class ProtectionOrderJournalService {
                 continue;
             }
             QuantOrder child = childOrders.getFirst();
+            boolean fullyFilled = "FINISHED".equalsIgnoreCase(candidate.getStatus())
+                && "FILLED".equalsIgnoreCase(child.getStatus())
+                && child.getOriginalQuantity() != null && child.getExecutedQuantity() != null
+                && child.getOriginalQuantity().compareTo(child.getExecutedQuantity()) == 0;
+            boolean terminalPartialFill = "PARTIALLY_FILLED".equalsIgnoreCase(candidate.getStatus())
+                && Set.of("CANCELED", "EXPIRED", "REJECTED").contains(Objects.toString(child.getStatus(), ""))
+                && child.getOriginalQuantity() != null && child.getExecutedQuantity() != null
+                && child.getExecutedQuantity().signum() > 0
+                && child.getExecutedQuantity().compareTo(child.getOriginalQuantity()) < 0;
             if (child.getExchangeOrderId() == null || child.getExchangeOrderId() <= 0
                 || child.getExchangeCreatedAt() == null || !child.getExchangeCreatedAt().isAfter(algoCreatedAt)
-                || !"FILLED".equalsIgnoreCase(child.getStatus())
+                || !fullyFilled && !terminalPartialFill
                 || child.getOriginalQuantity() == null || child.getExecutedQuantity() == null
                 || child.getExecutedQuantity().signum() <= 0
-                || child.getOriginalQuantity().compareTo(child.getExecutedQuantity()) != 0
                 || child.getExecutedQuantity().compareTo(candidate.getExecutedQuantity()) != 0
                 || candidate.getClientOrderId() == null || !candidate.getClientOrderId().equals(child.getClientOrderId())
                 || !Boolean.TRUE.equals(child.getReduceOnly()) || !Boolean.FALSE.equals(child.getClosePosition())
