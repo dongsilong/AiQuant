@@ -31,8 +31,11 @@ import org.dromara.quant.strategy.domain.QuantStrategySymbol;
 import org.dromara.quant.strategy.mapper.QuantStrategyInstanceMapper;
 import org.dromara.quant.strategy.mapper.QuantStrategyMapper;
 import org.dromara.quant.strategy.mapper.QuantStrategySymbolMapper;
+import org.dromara.quant.strategy.StrategyContext;
+import org.dromara.quant.strategy.StrategyPlugin;
+import org.dromara.quant.strategy.StrategyPluginRegistry;
 import org.dromara.quant.strategy.service.QuantStrategyService;
-import org.dromara.quant.strategy.klineslope.KlineSlopeRateStrategy;
+
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -63,6 +66,7 @@ public class QuantAdminController {
     private final QuantExecutionRecordMapper executionMapper;
     private final QuantNotificationMapper notificationMapper;
     private final QuantStrategyService strategyService;
+    private final StrategyPluginRegistry strategyPluginRegistry;
     private final StrategyRuntimeLeaseMapper runtimeLeaseMapper;
 
     private static Map<String, Object> map() {
@@ -233,12 +237,22 @@ public class QuantAdminController {
             java.math.BigDecimal favorablePrice = "SHORT".equalsIgnoreCase(item.getDirection())
                 ? item.getLowestPriceSinceEntry() : item.getHighestPriceSinceEntry();
             java.math.BigDecimal ladderMaximumReturnRate = null;
-            if (strategy != null && KlineSlopeRateStrategy.CODE.equalsIgnoreCase(strategy.getPluginCode())
-                && item.getEntryPrice() != null && item.getEntryPrice().signum() > 0 && favorablePrice != null
-                && item.getFrozenLeverage() != null && item.getFrozenLeverage() > 0) {
-                ladderMaximumReturnRate = KlineSlopeRateStrategy.leveragedReturn(
-                    item.getDirection(), favorablePrice, item.getEntryPrice(), item.getFrozenLeverage())
-                    .max(java.math.BigDecimal.ZERO).multiply(java.math.BigDecimal.valueOf(100));
+            if (strategy != null && item.getEntryPrice() != null && item.getEntryPrice().signum() > 0
+                && favorablePrice != null && item.getFrozenLeverage() != null && item.getFrozenLeverage() > 0
+                && strategyPluginRegistry.isRegistered(strategy.getPluginCode(), strategy.getPluginVersion())) {
+                StrategyPlugin plugin = strategyPluginRegistry.require(strategy.getPluginCode(), strategy.getPluginVersion());
+                StrategyContext positionContext = new StrategyContext(
+                    symbol == null ? null : symbol.getSymbol(), item.getDirection(), item.getEntryPrice(), favorablePrice,
+                    null, null, null, false, null, item.getPositionQty(), item.getInitialPositionQty(),
+                    item.getInitialMargin(), item.getFrozenLeverage(), item.getHighestPriceSinceEntry(),
+                    item.getLowestPriceSinceEntry(), Boolean.TRUE.equals(item.getFirstTakeProfitTriggered()),
+                    item.getHighestStep() == null ? 0 : item.getHighestStep());
+                java.math.BigDecimal maximumFavorableReturnRate =
+                    plugin.maximumFavorableReturnRate(positionContext, Map.of());
+                if (maximumFavorableReturnRate != null) {
+                    ladderMaximumReturnRate = maximumFavorableReturnRate.max(java.math.BigDecimal.ZERO)
+                        .multiply(java.math.BigDecimal.valueOf(100));
+                }
             }
             row.put("ladderMaximumReturnRate", ladderMaximumReturnRate);
             row.put("highestStep", item.getHighestStep());
