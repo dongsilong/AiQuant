@@ -52,6 +52,16 @@ class DualHedgeOrderFactRecoveryServiceTest {
     }
 
     @Test
+    void abortsRoundWhenBothLegsAreTerminalWithoutExposure() {
+        QuantStrategyHedgeRound round = round();
+
+        DualHedgeOrderFactRecoveryService.updateRoundStatus(round,
+            DualHedgeLegStateResolver.REJECTED, DualHedgeLegStateResolver.CANCELED);
+
+        assertEquals(StrategyHedgeRoundService.STATUS_ABORTED, round.getStatus());
+    }
+
+    @Test
     void unknownLegsRemainUnknownAndNeverTriggerOrderMutation() {
         QuantStrategyHedgeRound round = round();
         when(positionSnapshotQuery.query(3L, credential)).thenReturn(List.of());
