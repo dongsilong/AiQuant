@@ -2310,6 +2310,33 @@ class ProtectionOrderServiceTest {
     }
 
     @Test
+    void manualRecheckKeepsDispatchBlockedWhileTriggeredChildRemainsPartiallyFilled() {
+        QuantProtectionOrder local = order();
+        local.setCredentialId(1L);
+        local.setPositionSide("LONG");
+        local.setPositionCycleKey("cycle-1");
+        local.setStatus("UNKNOWN");
+        var active = new LiveOrderDispatcher.ActiveDispatch(1L, "BTCUSDT", "create-key", "PROTECT_CREATE", local.getClientOrderId(), "UNKNOWN", 55L);
+        when(dispatcher.activeDispatch(1L, "BTCUSDT")).thenReturn(active);
+        when(mapper.selectOne(any())).thenReturn(local);
+        var algo = new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 55L, local.getClientOrderId(), "FINISHED", "SELL", "BOTH",
+            "STOP_MARKET", BigDecimal.ONE, new BigDecimal("99"), Instant.now(), new BigDecimal("0.2"), true, false, 77L, new BigDecimal("99"));
+        var child = new ExchangeGateway.OrderSnapshot("BTCUSDT", 77L, local.getClientOrderId(), "SELL", "MARKET", "PARTIALLY_FILLED",
+            BigDecimal.ZERO, BigDecimal.ONE, new BigDecimal("0.2"), Instant.now(), new BigDecimal("99"), "BOTH", true, Instant.now(), false);
+        var journal = mock(ProtectionOrderJournalService.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "protectionJournal", journal);
+        when(journal.bindChild(any(), same(local), same(algo), same(child), any())).thenReturn(true);
+        when(gateway.queryProtectionOrder(any(), any(), any(), any(), any())).thenReturn(algo, algo);
+        when(gateway.queryOrder(any(), eq("BTCUSDT"), eq(77L), isNull())).thenReturn(child, child);
+
+        assertFalse(service.recheckProtectionDispatch(1L, "BTCUSDT", "create-key", local.getClientOrderId()));
+
+        verify(journal).bindChild(any(), same(local), same(algo), same(child), any());
+        verify(dispatcher, never()).recoveredFromExchange(any(), any(), any(), any(), any());
+        assertEquals("UNKNOWN", local.getStatus());
+    }
+
+    @Test
     void manualRecheckRecoversUnknownConfigurationWhenExchangeAlreadyMatchesDurableIntent() {
         var active = new LiveOrderDispatcher.ActiveDispatch(1L, "BTCUSDT", "config-key", "CONFIG_SETTINGS",
             "SETTINGS:ISOLATED:5", "UNKNOWN", null);
