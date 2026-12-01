@@ -214,7 +214,9 @@ public class ProtectionOrderJournalService {
         if ((order.getId() == null ? orders.insert(order) : orders.updateById(order)) != 1) {
             throw new IllegalStateException("保护单子订单未可靠入账");
         }
-        if ("LIVE".equalsIgnoreCase(credential.runMode())) {
+        if (!"PAPER".equalsIgnoreCase(credential.runMode())) {
+            // Both LIVE and TESTNET Algo orders are real exchange orders. Their exact
+            // verified child identity must be available to the same immutable fill allocator.
             intents.recordVerifiedProtectionChild(local.getCredentialId(), local.getStrategyId(), local.getStrategyInstanceId(),
                 local.getSymbol(), local.getPositionCycleKey(), local.getPositionSide(), child.side(),
                 child.orderId(), child.clientOrderId());
