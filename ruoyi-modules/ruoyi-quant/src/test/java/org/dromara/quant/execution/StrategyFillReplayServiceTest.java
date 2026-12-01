@@ -227,6 +227,36 @@ class StrategyFillReplayServiceTest {
     }
 
     @Test
+    void bootstrapCollectsFromPersistedCreationTimeToOneFixedUpperBound() {
+        prepareInstance("BTCUSDT");
+        ExchangeGateway.Credential credential = new ExchangeGateway.Credential("key", "secret", "HMAC", "TESTNET");
+        when(collector.collectVerified(eq(credential), eq("BTCUSDT"), eq(HISTORY_FROM), any()))
+            .thenAnswer(call -> new StrictBinanceTradeCollector.VerifiedHistory(
+                "BTCUSDT", call.getArgument(2), call.getArgument(3), List.of()));
+
+        var result = replay.bootstrapInstance(1L, 30L, credential);
+
+        assertEquals(0, result.projected());
+        verify(collector).collectVerified(eq(credential), eq("BTCUSDT"), eq(HISTORY_FROM), any());
+        verify(projector).beginReplay(30L);
+        verify(projector).completeReplay(30L, null, null);
+    }
+
+    @Test
+    void failedHistoricalCollectionBlocksInstanceInsteadOfLeavingItReady() {
+        prepareInstance("BTCUSDT");
+        ExchangeGateway.Credential credential = new ExchangeGateway.Credential("key", "secret", "HMAC", "TESTNET");
+        when(collector.collectVerified(eq(credential), eq("BTCUSDT"), eq(HISTORY_FROM), any()))
+            .thenThrow(new IllegalArgumentException("history exceeds exchange lookback"));
+
+        assertThrows(IllegalArgumentException.class, () -> replay.bootstrapInstance(1L, 30L, credential));
+
+        verify(projector).beginReplay(30L);
+        verify(projector).blockReplay(30L);
+        verify(projector, never()).completeReplay(anyLong(), any(), any());
+    }
+
+    @Test
     void legacyInstanceWithoutCreationTimeIsBlockedBeforeCollectionOrProjection() {
         prepareInstance("BTCUSDT", null);
 
