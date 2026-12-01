@@ -182,8 +182,10 @@ public class StrategyFillAllocationService {
                 verifyImmutable(existing, fill, order, fee, feeAsset, pnl);
             }
         }
-        projector.projectLive(credentialId, order, fill,
+        if (!projector.projectLive(credentialId, order, fill,
             StrategyPositionAccounting.PositionSide.valueOf(intentPositionSide),
-            StrategyPositionAccounting.Role.valueOf(intentRole));
+            StrategyPositionAccounting.Role.valueOf(intentRole))) {
+            throw new IllegalStateException("策略实例历史投影尚未就绪，成交归属已保存并等待后续投影");
+        }
     }
 }
