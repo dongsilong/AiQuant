@@ -162,9 +162,14 @@ public class StrategyFillReplayService {
                 return quarantined(trade.tradeId());
             }
             strategyId = originStrategyId;
+            String orderSymbol;
+            try {
+                orderSymbol = TradingSymbolValidator.normalize(order == null ? null : order.getSymbol());
+            } catch (IllegalArgumentException invalidOrderSymbol) {
+                return quarantined(trade.tradeId());
+            }
             if (order == null || !Objects.equals(order.getCredentialId(), credentialId)
-                || !normalizedSymbol.equals(TradingSymbolValidator.normalize(order.getSymbol()))
-                || !Objects.equals(order.getExchangeOrderId(), trade.orderId())
+                || !normalizedSymbol.equals(orderSymbol) || !Objects.equals(order.getExchangeOrderId(), trade.orderId())
                 || order.getClientOrderId() == null || !order.getClientOrderId().equals(origin.get("client_order_id"))
                 || !Objects.equals(order.getStrategyId(), originStrategyId)
                 || !Objects.equals(order.getStrategyInstanceId(), originInstanceId)) {
