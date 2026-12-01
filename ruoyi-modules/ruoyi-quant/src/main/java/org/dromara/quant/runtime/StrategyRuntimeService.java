@@ -177,6 +177,7 @@ public class StrategyRuntimeService {
     private final Map<Long, ActiveRuntime> activeRuntimes = new ConcurrentHashMap<>();
     /** Prevents overlapping durable protection-cleanup recovery attempts for one strategy instance. */
     private final Set<Long> protectionCleanupRecoveries = ConcurrentHashMap.newKeySet();
+    private final Set<Long> fillProjectionBootstraps = ConcurrentHashMap.newKeySet();
     /** 同一凭证/交易对的 REST 本地保护价格查询单飞门禁。 */
     private final Set<String> restProtectionPriceQueries = ConcurrentHashMap.newKeySet();
     /** 同一策略交易对的实例初始化与运行开关更新使用同一把锁。 */
@@ -1411,6 +1412,39 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         }
     }
 
+    private void scheduleFillProjectionBootstrap(QuantStrategyInstance instance, QuantCredential credential,
+                                                 QuantSymbol symbol, boolean projectionReady) {
+        if (projectionReady || fillAudit == null || fillReplay == null
+            || "PAPER".equalsIgnoreCase(credential.getRunMode())
+            || !fillProjectionBootstraps.add(instance.getId())) {
+            return;
+        }
+        try {
+            if (!fillAudit.isPositionProjectionBootstrapPending(instance)) {
+                fillProjectionBootstraps.remove(instance.getId());
+                return;
+            }
+            ExchangeGateway.Credential exchangeCredential = new ExchangeGateway.Credential(
+                credential.getApiKey(), credential.getSecretKey(), credential.getSignatureType(), credential.getRunMode());
+            recoveryExecutor.submit(() -> {
+                try {
+                    fillReplay.bootstrapInstance(credential.getId(), instance.getId(), exchangeCredential);
+                    log.info("策略实例成交历史 Bootstrap 完成 instanceId={} credentialId={} symbol={}",
+                        instance.getId(), credential.getId(), symbol.getSymbol());
+                } catch (RuntimeException ex) {
+                    log.error("策略实例成交历史 Bootstrap 未完成，暂停新开仓 instanceId={} credentialId={} symbol={}",
+                        instance.getId(), credential.getId(), symbol.getSymbol(), ex);
+                } finally {
+                    fillProjectionBootstraps.remove(instance.getId());
+                }
+            });
+        } catch (RuntimeException ex) {
+            fillProjectionBootstraps.remove(instance.getId());
+            log.error("无法调度策略实例成交历史 Bootstrap instanceId={} credentialId={} symbol={}",
+                instance.getId(), credential.getId(), symbol.getSymbol(), ex);
+        }
+    }
+
     private boolean ensureRuntimeLocked(QuantStrategyInstance instance) {
         boolean fillProjectionReady = true;
         if (fillAudit != null) {
@@ -1458,22 +1492,6 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                     "切换策略运行时失败：旧策略扩展未能确认停止，拒绝启动新运行时 instanceId=" + instance.getId());
             }
             return extension.ensureRuntime(instance, strategy, extensionParams);
-        }
-        if (fillAudit != null && fillReplay != null && !fillProjectionReady
-            && !"PAPER".equalsIgnoreCase(credential.getRunMode())) {
-            try {
-                if (fillAudit.isPositionProjectionBootstrapPending(instance)) {
-                    ExchangeGateway.Credential exchangeCredential = new ExchangeGateway.Credential(
-                        credential.getApiKey(), credential.getSecretKey(), credential.getSignatureType(), credential.getRunMode());
-                    fillReplay.bootstrapInstance(credential.getId(), instance.getId(), exchangeCredential);
-                    fillProjectionReady = fillAudit.isPositionProjectionStatusReady(instance);
-                }
-            } catch (RuntimeException ex) {
-                fillProjectionReady = false;
-                instance.setFillProjectionStatus("BLOCKED");
-                log.error("策略实例成交历史 Bootstrap 未完成，暂停新开仓 instanceId={} credentialId={} symbol={}",
-                    instance.getId(), credential.getId(), symbol.getSymbol(), ex);
-            }
         }
         if (!forEachRuntimeExtension(extension -> extension.stopInstance(instance.getId()))) {
             throw new org.dromara.common.core.exception.ServiceException(
@@ -1524,6 +1542,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             stopInactiveRuntime(instance.getId());
             return false;
         }
+        scheduleFillProjectionBootstrap(instance, credential, symbol, fillProjectionReady);
 
         ActiveRuntime current = activeRuntimes.get(instance.getId());
         if (current != null && current.matches(strategy.getPluginCode(), symbol.getSymbol(), strategySymbol.getIntervalCode(), credential.getId())
