@@ -1371,7 +1371,8 @@ public class ProtectionOrderService {
 
     /**
      * Algo FINISHED is a triggered execution, not a cancellation. Release only after the exact
-     * child order is fully filled and the remaining quantity is explained by prior protection fills.
+     * child order is terminal and its full or partial executed quantity is verified. A terminal
+     * partial fill remains PARTIALLY_FILLED locally so later protection sizing can account for it.
      */
     private Long persistVerifiedTriggeredProtection(Long credentialId, QuantProtectionOrder local, ExchangeGateway.Credential credential) {
         ExchangeGateway.ProtectionOrderSnapshot actual = gateway.queryProtectionOrder(credential, local.getExchangeOrderId(),
