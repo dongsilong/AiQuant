@@ -178,6 +178,20 @@ public class StrategyHedgeRoundService {
     }
 
     /**
+     * 查询同一根入场 K 线已经创建的轮次，用于区分重复信号与活动轮次唯一键冲突。
+     */
+    public QuantStrategyHedgeRound findByEntryKline(Long instanceId, String symbol, LocalDateTime entryKlineOpenTime) {
+        if (instanceId == null || symbol == null || symbol.isBlank() || entryKlineOpenTime == null) {
+            return null;
+        }
+        return mapper.selectOne(new LambdaQueryWrapper<QuantStrategyHedgeRound>()
+            .eq(QuantStrategyHedgeRound::getInstanceId, instanceId)
+            .eq(QuantStrategyHedgeRound::getSymbol, symbol.trim().toUpperCase(Locale.ROOT))
+            .eq(QuantStrategyHedgeRound::getEntryKlineOpenTime, entryKlineOpenTime)
+            .last("LIMIT 1"));
+    }
+
+    /**
      * 查找实例/交易对尚未结束的轮次。SIGNAL_READY、OPENING、UNKNOWN、DEGRADED 等状态都会阻止新一轮入场。
      */
     public QuantStrategyHedgeRound findBlockingRound(Long instanceId, String symbol) {
