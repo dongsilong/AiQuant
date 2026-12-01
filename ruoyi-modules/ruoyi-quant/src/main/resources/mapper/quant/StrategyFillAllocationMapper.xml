@@ -377,6 +377,9 @@ SELECT
    (SELECT COUNT(*) FROM order_audit_rows WHERE row_total=1
       AND (original_quantity IS NULL OR executed_quantity IS NULL OR original_quantity<=0 OR executed_quantity<0)) AS strategy_order_quantity_fact_unknown_count,
    (SELECT COUNT(*) FROM order_audit_rows WHERE row_total=1
+      AND (status IS NULL OR TRIM(status)='' OR UPPER(status) NOT IN
+        ('NEW','PARTIALLY_FILLED','FILLED','CANCELED','EXPIRED','EXPIRED_IN_MATCH','REJECTED'))) AS strategy_order_status_unknown_count,
+   (SELECT COUNT(*) FROM order_audit_rows WHERE row_total=1
       AND original_quantity>0 AND executed_quantity>=0 AND executed_quantity>original_quantity) AS order_executed_quantity_exceeds_original_count,
    (SELECT COUNT(*) FROM order_audit_rows WHERE row_total=1 AND original_quantity>0 AND executed_quantity>=0
       AND UPPER(status)='FILLED' AND executed_quantity<>original_quantity) AS order_filled_quantity_status_mismatch_count,
