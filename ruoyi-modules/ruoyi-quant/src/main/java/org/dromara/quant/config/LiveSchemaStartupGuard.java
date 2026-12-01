@@ -31,7 +31,7 @@ public class LiveSchemaStartupGuard implements ApplicationRunner {
     private static final Set<String> POSITION_CYCLE_KEY_COLUMNS = Set.of(
         "quant_strategy_pre_dispatch_intent|position_cycle_key", "quant_strategy_order_intent|position_cycle_key");
     private static final Set<String> FILL_COLLECTION_WATERMARK_COLUMNS = Set.of("last_complete_to", "cursor_updated_at");
-    private static final Set<String> STRATEGY_INSTANCE_CREATION_COLUMNS = Set.of("created_at");
+    private static final Set<String> STRATEGY_INSTANCE_CREATION_COLUMNS = Set.of("created_at", "fill_projection_verified_through");
 
     private static final Set<String> UNIQUE = Set.of("quant_strategy_runtime_lease|credential_id,symbol", "quant_strategy_entry_guard|credential_id,symbol,kline_open_time",
         "quant_execution_record|credential_id,idempotency_key", "quant_open_capacity|credential_id,idempotency_key", "quant_strategy_position_state|instance_id,leg_key",
@@ -104,6 +104,7 @@ public class LiveSchemaStartupGuard implements ApplicationRunner {
             }
             if (!missingStrategyInstanceCreationColumns.isEmpty()) {
                 requiredMigrations.add("script/sql/quant/V20261201_01__strategy_instance_created_at.sql");
+                requiredMigrations.add("script/sql/quant/V20261201_02__strategy_instance_fill_projection_verified_through.sql");
             }
             if (missingTables.contains("quant_strategy_order_intent") || missingUnique.contains("quant_strategy_order_intent|credential_id,symbol,client_order_id")) {
                 requiredMigrations.add("script/sql/quant/V20261014_09__strategy_order_intent.sql");
