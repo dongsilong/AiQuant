@@ -92,6 +92,24 @@ class StrategyRuntimeLeaseServiceTest {
     }
 
     @Test
+    void repeatedAcquireOrRenewSnapshotRefreshesLocalValidityWithoutChangingEpoch() {
+        StrategyRuntimeLeaseMapper mapper = mock(StrategyRuntimeLeaseMapper.class);
+        var service = new StrategyRuntimeLeaseService(mapper, new QuantProperties());
+        when(mapper.acquireOrRenew(eq(1L), eq(2L), eq("BTCUSDT"), anyString(), anyInt(), eq(CREDENTIAL_RUNTIME_VERSION))).thenReturn(1);
+        when(mapper.currentEpoch(eq(1L), eq(2L), eq("BTCUSDT"), anyString(), eq(CREDENTIAL_RUNTIME_VERSION))).thenReturn(9L);
+
+        var beforeCleanup = service.acquireOrRenewSnapshot(1L, 2L, "BTCUSDT", CREDENTIAL_RUNTIME_VERSION);
+        var afterCleanup = service.acquireOrRenewSnapshot(1L, 2L, "BTCUSDT", CREDENTIAL_RUNTIME_VERSION);
+
+        assertNotNull(beforeCleanup);
+        assertNotNull(afterCleanup);
+        assertEquals(beforeCleanup.epoch(), afterCleanup.epoch());
+        assertTrue(afterCleanup.validUntilNanos() > beforeCleanup.validUntilNanos());
+        verify(mapper, times(2)).acquireOrRenew(eq(1L), eq(2L), eq("BTCUSDT"), anyString(), anyInt(), eq(CREDENTIAL_RUNTIME_VERSION));
+        verify(mapper, times(2)).currentEpoch(eq(1L), eq(2L), eq("BTCUSDT"), anyString(), eq(CREDENTIAL_RUNTIME_VERSION));
+    }
+
+    @Test
     void acquireOrRenewSnapshotFailsClosedWhenEpochCannotBeVerified() {
         StrategyRuntimeLeaseMapper mapper = mock(StrategyRuntimeLeaseMapper.class);
         var service = new StrategyRuntimeLeaseService(mapper, new QuantProperties());
