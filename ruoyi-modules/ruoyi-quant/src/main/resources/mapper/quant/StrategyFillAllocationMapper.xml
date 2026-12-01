@@ -871,6 +871,83 @@ SELECT
     HAVING NOT (c.closed_at <=> last_event_time)
   ) invalid_cycle_close_time) AS cycle_event_close_time_mismatch_count,
   (SELECT COUNT(*) FROM (
+    SELECT credential_id,symbol,exchange_order_id
+    FROM quant_strategy_order_intent
+    WHERE credential_id=#{credentialId} AND (#{symbol} IS NULL OR symbol=#{symbol})
+    GROUP BY credential_id,symbol,exchange_order_id
+    HAVING COUNT(*)>1
+  ) duplicate_intents) AS order_intent_duplicate_identity_group_count,
+  (SELECT COUNT(*) FROM (
+    SELECT p.credential_id,p.symbol,p.exchange_order_id
+    FROM quant_strategy_position_fill_event p
+    WHERE p.credential_id=#{credentialId} AND (#{symbol} IS NULL OR p.symbol=#{symbol})
+    GROUP BY p.credential_id,p.symbol,p.exchange_order_id
+    HAVING COUNT(DISTINCT p.strategy_id)>1 OR (COUNT(p.strategy_id)>0 AND COUNT(p.strategy_id)<COUNT(*))
+        OR COUNT(DISTINCT p.strategy_instance_id)>1 OR (COUNT(p.strategy_instance_id)>0 AND COUNT(p.strategy_instance_id)<COUNT(*))
+        OR COUNT(DISTINCT p.position_side)>1 OR (COUNT(p.position_side)>0 AND COUNT(p.position_side)<COUNT(*))
+        OR COUNT(DISTINCT p.fill_role)>1 OR (COUNT(p.fill_role)>1)
+        OR COUNT(DISTINCT p.exchange_side)>1 OR (COUNT(p.exchange_side)>0 AND COUNT(p.exchange_side)<COUNT(*))
+        OR COUNT(DISTINCT p.position_cycle_key)>1 OR (COUNT(p.position_cycle_key)>0 AND COUNT(p.position_cycle_key)<COUNT(*))
+  ) projection_order_scope_drift) AS projection_order_scope_drift_group_count,
+  (SELECT COUNT(*) FROM (
+    SELECT p.credential_id,p.symbol,p.exchange_order_id
+    FROM quant_strategy_position_fill_event p
+    LEFT JOIN quant_strategy_order_intent i
+      ON i.credential_id=p.credential_id AND i.symbol=p.symbol AND i.exchange_order_id=p.exchange_order_id
+    WHERE p.credential_id=#{credentialId} AND (#{symbol} IS NULL OR p.symbol=#{symbol})
+    GROUP BY p.credential_id,p.symbol,p.exchange_order_id
+    HAVING COUNT(i.exchange_order_id)=0
+  ) missing_intents) AS projection_order_missing_intent_group_count,
+  (SELECT COUNT(*) FROM (
+    SELECT p.credential_id,p.symbol,p.exchange_order_id,
+           MIN(p.strategy_id) AS strategy_id,MIN(p.strategy_instance_id) AS strategy_instance_id,
+           MIN(p.position_side) AS position_side,MIN(p.fill_role) AS fill_role,
+           MIN(p.exchange_side) AS exchange_side,MIN(p.position_cycle_key) AS position_cycle_key,
+           COUNT(*) AS fill_count,
+           COUNT(DISTINCT p.strategy_id) AS strategy_id_count,
+           COUNT(DISTINCT p.strategy_instance_id) AS instance_id_count,
+           COUNT(DISTINCT p.position_side) AS position_side_count,
+           COUNT(DISTINCT p.fill_role) AS fill_role_count,
+           COUNT(DISTINCT p.exchange_side) AS exchange_side_count,
+           COUNT(DISTINCT p.position_cycle_key) AS cycle_key_count,
+           COUNT(p.strategy_id) AS strategy_id_present,
+           COUNT(p.strategy_instance_id) AS instance_id_present,
+           COUNT(p.position_side) AS position_side_present,
+           COUNT(p.fill_role) AS fill_role_present,
+           COUNT(p.exchange_side) AS exchange_side_present,
+           COUNT(p.position_cycle_key) AS cycle_key_present
+    FROM quant_strategy_position_fill_event p
+    WHERE p.credential_id=#{credentialId} AND (#{symbol} IS NULL OR p.symbol=#{symbol})
+    GROUP BY p.credential_id,p.symbol,p.exchange_order_id
+  ) order_projection
+  INNER JOIN quant_strategy_order_intent i
+    ON i.credential_id=order_projection.credential_id
+   AND i.symbol=order_projection.symbol AND i.exchange_order_id=order_projection.exchange_order_id
+  WHERE order_projection.strategy_id_count>1 OR order_projection.instance_id_count>1
+     OR order_projection.position_side_count>1 OR order_projection.fill_role_count>1
+     OR order_projection.exchange_side_count>1 OR order_projection.cycle_key_count>1
+     OR order_projection.strategy_id_present<>order_projection.fill_count
+     OR order_projection.instance_id_present<>order_projection.fill_count
+     OR order_projection.position_side_present<>order_projection.fill_count
+     OR order_projection.fill_role_present<>order_projection.fill_count
+     OR order_projection.exchange_side_present<>order_projection.fill_count
+     OR order_projection.cycle_key_present<>order_projection.fill_count
+     OR NOT (order_projection.strategy_id <=> i.strategy_id)
+     OR NOT (order_projection.strategy_instance_id <=> i.strategy_instance_id)
+     OR NOT (UPPER(order_projection.position_side) <=> UPPER(i.position_side))
+     OR NOT (UPPER(order_projection.fill_role) <=> UPPER(i.fill_role))
+     OR NOT (UPPER(order_projection.exchange_side) <=> UPPER(i.exchange_side))
+     OR NOT (order_projection.position_cycle_key <=> i.position_cycle_key)
+  ) AS order_intent_projection_scope_mismatch_group_count,
+  (SELECT COUNT(*) FROM (
+    SELECT credential_id,symbol,exchange_order_id
+    FROM quant_strategy_fill_allocation
+    WHERE credential_id=#{credentialId} AND (#{symbol} IS NULL OR symbol=#{symbol})
+    GROUP BY credential_id,symbol,exchange_order_id
+    HAVING COUNT(DISTINCT strategy_id)>1 OR COUNT(DISTINCT strategy_instance_id)>1
+        OR COUNT(DISTINCT side)>1
+  ) allocation_order_scope_drift) AS allocation_order_scope_drift_group_count,
+  (SELECT COUNT(*) FROM (
     SELECT s.instance_id,s.position_cycle_key
     FROM quant_strategy_position_state s
     WHERE s.position_cycle_key IS NOT NULL
