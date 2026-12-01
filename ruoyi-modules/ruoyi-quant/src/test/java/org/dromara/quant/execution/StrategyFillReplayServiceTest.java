@@ -27,6 +27,7 @@ import static org.mockito.Mockito.*;
 @Tag("dev")
 class StrategyFillReplayServiceTest {
     private final QuantOrderMapper orders = mock(QuantOrderMapper.class);
+    private final ExchangeGateway.Credential credential = new ExchangeGateway.Credential("key", "secret", "HMAC", "TESTNET");
     private final ExchangeGateway gateway = mock(ExchangeGateway.class);
     private final QuantStrategyInstanceMapper instances = mock(QuantStrategyInstanceMapper.class);
     private final QuantStrategySymbolMapper strategySymbols = mock(QuantStrategySymbolMapper.class);
@@ -38,10 +39,11 @@ class StrategyFillReplayServiceTest {
         orders, gateway, instances, strategySymbols, symbols, collector, mapper, projector);
 
     private static final Instant HISTORY_FROM = Instant.parse("2026-10-14T00:00:00Z");
-    private static final Instant HISTORY_TO = Instant.parse("2026-10-15T00:00:00Z");
-
-    private StrictBinanceTradeCollector.VerifiedHistory history(String symbol, List<ExchangeGateway.TradeSnapshot> trades) {
-        return new StrictBinanceTradeCollector.VerifiedHistory(symbol, HISTORY_FROM, HISTORY_TO, trades);
+    private ReplayResult replayWithHistory(String symbol, List<ExchangeGateway.TradeSnapshot> trades) {
+        when(collector.collectVerified(eq(credential), eq(symbol), any(), any()))
+            .thenAnswer(call -> new StrictBinanceTradeCollector.VerifiedHistory(
+                symbol, call.getArgument(2), call.getArgument(3), trades));
+        return replay.bootstrapInstance(1L, 30L, credential);
     }
 
     private void prepareInstance(String symbol) {
@@ -98,7 +100,7 @@ class StrategyFillReplayServiceTest {
         when(mapper.verifiedIntent(1L, "牛来USDT", 99L)).thenReturn(verifiedOrigin());
         when(orders.selectOne(any())).thenReturn(order);
 
-        var result = replay.replayInstance(1L, 30L, HISTORY_TO, history("牛来USDT", List.of(unicodeTrade)));
+        var result = replayWithHistory("牛来USDT", List.of(unicodeTrade));
 
         assertEquals(1, result.projected());
         verify(mapper).verifiedIntent(1L, "牛来USDT", 99L);
@@ -108,7 +110,7 @@ class StrategyFillReplayServiceTest {
     @Test
     void explicitlyScopedVerifiedEmptyHistoryCanBecomeReady() {
         prepareInstance("BTCUSDT");
-        var result = replay.replayInstance(1L, 30L, HISTORY_TO, history("BTCUSDT", List.of()));
+        var result = replayWithHistory("BTCUSDT", List.of());
 
         assertEquals(0, result.projected());
         assertEquals(0, result.quarantined());
@@ -120,7 +122,10 @@ class StrategyFillReplayServiceTest {
     @Test
     void incompleteHistoryFailsBeforeAnyProjectorCall() {
         prepareInstance("BTCUSDT");
-        assertThrows(IllegalStateException.class, () -> replay.replayInstance(1L, 30L, HISTORY_TO, new StrictBinanceTradeCollector.VerifiedHistory("BTCUSDT", HISTORY_FROM.plusMillis(1), HISTORY_TO, List.of(trade(1)))));
+        when(collector.collectVerified(eq(credential), eq("BTCUSDT"), any(), any()))
+            .thenAnswer(call -> new StrictBinanceTradeCollector.VerifiedHistory(
+                "BTCUSDT", ((Instant) call.getArgument(2)).plusMillis(1), call.getArgument(3), List.of(trade(1))));
+        assertThrows(IllegalStateException.class, () -> replay.bootstrapInstance(1L, 30L, credential));
         verifyNoInteractions(mapper, orders);
         verify(projector).blockReplay(30L);
         verify(projector, never()).beginReplay(anyLong());
@@ -129,7 +134,7 @@ class StrategyFillReplayServiceTest {
     @Test
     void duplicateTradeIdsFailBeforeAnyAttributionOrProjection() {
         prepareInstance("BTCUSDT");
-        assertThrows(IllegalStateException.class, () -> replay.replayInstance(1L, 30L, HISTORY_TO, history("BTCUSDT", List.of(trade(1), trade(1)))));
+        assertThrows(IllegalStateException.class, () -> replayWithHistory("BTCUSDT", List.of(trade(1), trade(1))));
         verifyNoInteractions(mapper, orders);
         verify(projector).beginReplay(30L);
         verify(projector).blockReplay(30L);
@@ -140,7 +145,7 @@ class StrategyFillReplayServiceTest {
         prepareInstance("BTCUSDT");
         when(orders.selectOne(any())).thenReturn(verifiedOrder());
 
-        var result = replay.replayInstance(1L, 30L, HISTORY_TO, history("BTCUSDT", List.of(trade(3), trade(2))));
+        var result = replayWithHistory("BTCUSDT", List.of(trade(3), trade(2));
 
         assertEquals(0, result.projected());
         assertEquals(List.of(2L), result.quarantineTradeIds());
@@ -155,7 +160,7 @@ class StrategyFillReplayServiceTest {
         when(mapper.verifiedIntent(1L, "BTCUSDT", 99L)).thenReturn(verifiedOrigin()).thenReturn(null);
         when(orders.selectOne(any())).thenReturn(verifiedOrder());
 
-        var result = replay.replayInstance(1L, 30L, HISTORY_TO, history("BTCUSDT", List.of(trade(2), trade(3))));
+        var result = replayWithHistory("BTCUSDT", List.of(trade(2), trade(3));
 
         assertEquals(0, result.projected());
         assertEquals(1, result.quarantined());
@@ -171,7 +176,7 @@ class StrategyFillReplayServiceTest {
         when(mapper.verifiedIntent(1L, "BTCUSDT", 99L)).thenReturn(verifiedOrigin());
         when(orders.selectOne(any())).thenReturn(order);
 
-        var outcome = replay.replayInstance(1L, 30L, HISTORY_TO, history("BTCUSDT", List.of(trade(2), trade(3, "SHORT"))));
+        var outcome = replayWithHistory("BTCUSDT", List.of(trade(2), trade(3, "SHORT"));
 
         assertEquals(0, outcome.projected());
         assertEquals(1, outcome.quarantined());
@@ -190,7 +195,7 @@ class StrategyFillReplayServiceTest {
                 "exchange_side", "BUY", "client_order_id", "client-99"));
         when(orders.selectOne(any())).thenReturn(verifiedOrder(), secondOrder);
 
-        var result = replay.replayInstance(1L, 30L, HISTORY_TO, history("BTCUSDT", List.of(trade(2), trade(3))));
+        var result = replayWithHistory("BTCUSDT", List.of(trade(2), trade(3));
 
         assertEquals(0, result.projected());
         assertEquals(List.of(3L), result.quarantineTradeIds());
@@ -206,7 +211,7 @@ class StrategyFillReplayServiceTest {
         doThrow(new IllegalStateException("inventory cycle mismatch")).when(projector)
             .project(anyLong(), any(), any(), any(), any());
 
-        assertThrows(IllegalStateException.class, () -> replay.replayInstance(1L, 30L, HISTORY_TO, history("BTCUSDT", List.of(trade(2)))));
+        assertThrows(IllegalStateException.class, () -> replayWithHistory("BTCUSDT", List.of(trade(2)));
 
         verify(projector).beginReplay(30L);
         verify(projector).blockReplay(30L);
@@ -220,7 +225,7 @@ class StrategyFillReplayServiceTest {
             BigDecimal.ZERO, BigDecimal.ZERO, null, "USDT");
 
         assertThrows(IllegalStateException.class,
-            () -> replay.replayInstance(1L, 30L, HISTORY_TO, history("BTCUSDT", List.of(malformed))));
+            () -> replayWithHistory("BTCUSDT", List.of(malformed)));
 
         verify(projector).blockReplay(30L);
         verify(projector, never()).beginReplay(anyLong());
@@ -230,7 +235,6 @@ class StrategyFillReplayServiceTest {
     @Test
     void bootstrapCollectsFromPersistedCreationTimeToOneFixedUpperBound() {
         prepareInstance("BTCUSDT");
-        ExchangeGateway.Credential credential = new ExchangeGateway.Credential("key", "secret", "HMAC", "TESTNET");
         when(collector.collectVerified(eq(credential), eq("BTCUSDT"), eq(HISTORY_FROM), any()))
             .thenAnswer(call -> new StrictBinanceTradeCollector.VerifiedHistory(
                 "BTCUSDT", call.getArgument(2), call.getArgument(3), List.of()));
@@ -262,7 +266,7 @@ class StrategyFillReplayServiceTest {
         prepareInstance("BTCUSDT", null);
 
         assertThrows(IllegalStateException.class,
-            () -> replay.replayInstance(1L, 30L, HISTORY_TO, history("BTCUSDT", List.of())));
+            () -> replayWithHistory("BTCUSDT", List.of()));
 
         verify(projector).blockReplay(30L);
         verify(projector, never()).beginReplay(anyLong());
@@ -276,7 +280,7 @@ class StrategyFillReplayServiceTest {
         when(mapper.verifiedIntent(1L, "BTCUSDT", 99L)).thenReturn(verifiedOrigin());
         when(orders.selectOne(any())).thenReturn(order);
 
-        var outcome = replay.replayInstance(1L, 30L, HISTORY_TO, history("BTCUSDT", List.of(trade(3), trade(2))));
+        var outcome = replayWithHistory("BTCUSDT", List.of(trade(3), trade(2));
 
         assertEquals(2, outcome.projected());
         assertEquals(0, outcome.quarantined());
