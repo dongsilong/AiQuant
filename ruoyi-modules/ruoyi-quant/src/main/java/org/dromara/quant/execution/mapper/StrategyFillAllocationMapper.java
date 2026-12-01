@@ -58,6 +58,9 @@ public interface StrategyFillAllocationMapper {
 
     int blockStaleProjection(@Param("instanceId") Long instanceId);
 
+    /** Mark a repairable missing-fill projection for automatic full-history replay. */
+    int markProjectionReplayPending(@Param("instanceId") Long instanceId);
+
     /** Fixed upper bound including optional position projection identities. */
     Map<String, Object> selectProjectionAuditUpperBound(@Param("credentialId") Long credentialId, @Param("symbol") String symbol);
 
