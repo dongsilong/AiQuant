@@ -77,46 +77,46 @@ public class DualHedgeSlopeStrategy implements StrategyRuntimeExtension {
 
     @Override
     public boolean hasUnresolvedRuntimeState(Long strategyId) {
-        return runtimeService.hasUnresolvedRounds(strategyId);
+        return runtimePort.hasUnresolvedRounds(strategyId);
     }
 
     @Override
     public void stopInstance(Long instanceId) {
-        runtimeService.stopInstance(instanceId);
+        runtimePort.stopInstance(instanceId);
     }
 
     @Override
     public void stopAll() {
-        runtimeService.stopAll();
+        runtimePort.stopAll();
     }
 
     @Override
     public void invalidateCredential(Long credentialId) {
-        runtimeService.invalidateCredential(credentialId);
+        runtimePort.invalidateCredential(credentialId);
     }
 
     @Override
     public void disableCredential(Long credentialId) {
-        runtimeService.disableCredential(credentialId);
+        runtimePort.disableCredential(credentialId);
     }
 
     @Override
     public void setStrategySymbolRuntimeEnabled(Long strategySymbolId, boolean enabled) {
-        runtimeService.setStrategySymbolRuntimeEnabled(strategySymbolId, enabled);
+        runtimePort.setStrategySymbolRuntimeEnabled(strategySymbolId, enabled);
     }
 
     @Override
     public void retainOnly(java.util.Set<Long> activeInstanceIds) {
-        runtimeService.retainOnly(activeInstanceIds);
+        runtimePort.retainOnly(activeInstanceIds);
     }
 
     @Override
     public void refreshCredentialVersions() {
-        runtimeService.refreshCredentialVersions();
+        runtimePort.refreshCredentialVersions();
     }
 
     @Override
     public void renewActiveRuntimeLeases() {
-        runtimeService.renewActiveRuntimeLeases();
+        runtimePort.renewActiveRuntimeLeases();
     }
 }
