@@ -315,11 +315,8 @@ public class QuantStrategyBindingController {
     @SaCheckPermission("quant:strategy:edit")
     @PostMapping("/{strategyId}/symbols")
     public R<Void> bindSymbol(@PathVariable Long strategyId, @RequestBody QuantStrategySymbol entity) {
-        checkStrategy(strategyId);
         QuantStrategy strategy = strategyMapper.selectById(strategyId);
-        if (strategy == null) {
-            throw new ServiceException("策略不存在");
-        }
+        strategyService.checkAccess(strategy);
         if ("1".equals(strategy.getStatus())) {
             throw new ServiceException("运行中的策略必须先停止，才能修改交易对配置");
         }
