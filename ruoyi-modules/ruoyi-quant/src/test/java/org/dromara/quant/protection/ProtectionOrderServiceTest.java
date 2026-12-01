@@ -1294,6 +1294,7 @@ class ProtectionOrderServiceTest {
         first.setStopPrice(new BigDecimal("101"));
         QuantProtectionOrder step = order();
         step.setId(8L);
+        step.setExchangeOrderId(56L);
         step.setClientOrderId("QSTEP_test");
         step.setCredentialId(1L);
         step.setProtectionType("STEP_TP");
@@ -1302,6 +1303,7 @@ class ProtectionOrderServiceTest {
         step.setStopPrice(new BigDecimal("100"));
         QuantProtectionOrder hard = order();
         hard.setId(9L);
+        hard.setExchangeOrderId(57L);
         hard.setClientOrderId("QHARD_test");
         hard.setCredentialId(1L);
         hard.setProtectionType("HARD_STOP");
