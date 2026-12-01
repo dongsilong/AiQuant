@@ -38,6 +38,7 @@ class LiveSchemaStartupGuardTest {
         assertTrue(error.getMessage().contains("missingStrategyInstanceCreationColumns"));
         assertTrue(error.getMessage().contains("V20261201_01__strategy_instance_created_at.sql"));
         assertTrue(error.getMessage().contains("V20261201_02__strategy_instance_fill_projection_verified_through.sql"));
+        assertTrue(error.getMessage().contains("V20261201_02__strategy_instance_fill_projection_verified_through.sql"));
         assertTrue(!error.getMessage().contains("quant_strategy_fill_sync_cursor"));
         assertTrue(error.getMessage().contains("quant_financial_event|credential_id,event_identity_key"));
         assertTrue(error.getMessage().contains("V20261026_01__financial_event_identity_key.sql"));
