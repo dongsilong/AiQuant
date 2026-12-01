@@ -487,16 +487,14 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
     }
 
     private SymbolRule queryTradingRule(Credential credential, String symbol, RestRequestScheduler.Kind requestKind) {
-        requireCredential(credential);
-        String normalizedSymbol = TradingSymbolValidator.normalize(symbol);
-        String environment = "TESTNET".equalsIgnoreCase(credential.runMode()) ? "TESTNET" : "LIVE";
+        String environment = credential != null && "TESTNET".equalsIgnoreCase(credential.runMode()) ? "TESTNET" : "LIVE";
         TradingRules cached = tradingRules.get(environment);
         if (cached == null || cached.expiresAt() <= System.currentTimeMillis()) {
             cached = new TradingRules(System.currentTimeMillis() + 60_000L, queryExchangeInfo(credential, requestKind));
             tradingRules.put(environment, cached);
         }
-        return cached.info().symbols().stream().filter(rule -> rule.symbol().equalsIgnoreCase(normalizedSymbol)).findFirst().orElseThrow(() -> new IllegalArgumentException(
-            "实际交易环境中没有有效交易规则: " + normalizedSymbol));
+        return cached.info().symbols().stream().filter(rule -> rule.symbol().equalsIgnoreCase(symbol)).findFirst().orElseThrow(() -> new IllegalArgumentException(
+            "实际交易环境中没有有效交易规则: " + symbol));
     }
 
     private ExchangeInfo queryExchangeInfo(Credential credential) {
