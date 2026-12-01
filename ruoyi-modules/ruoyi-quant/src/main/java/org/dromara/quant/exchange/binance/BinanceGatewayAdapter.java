@@ -147,7 +147,7 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
         if (actualQuantity != null) {
             return actualQuantity;
         }
-        return actualOrderId == null && status != null
+        return (actualOrderId == null || actualOrderId <= 0) && status != null
             && Set.of("CANCELED", "EXPIRED", "REJECTED").contains(normalizeAlgoStatus(status)) ? BigDecimal.ZERO : null;
     }
 
