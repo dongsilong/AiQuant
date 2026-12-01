@@ -117,7 +117,12 @@ public class StrategyFillReplayService {
         List<ExchangeGateway.TradeSnapshot> sorted = new ArrayList<>(exchangeFills);
         for (var trade : sorted) {
             if (trade == null || trade.time() == null || trade.tradeId() == null || trade.tradeId() <= 0
-                || trade.orderId() == null || trade.side() == null) {
+                || trade.orderId() == null || trade.orderId() <= 0
+                || trade.side() == null || !Set.of("BUY", "SELL").contains(trade.side().toUpperCase(Locale.ROOT))
+                || trade.quantity() == null || trade.quantity().signum() <= 0
+                || trade.price() == null || trade.price().signum() <= 0
+                || trade.commission() == null || trade.commission().signum() < 0
+                || trade.realizedPnl() == null) {
                 projector.blockReplay(instanceId);
                 throw new IllegalStateException("Invalid Binance fill in replay window");
             }
@@ -129,7 +134,9 @@ public class StrategyFillReplayService {
                 throw new IllegalStateException("Invalid Binance fill symbol in replay window", invalidSymbol);
             }
             if (!normalizedSymbol.equals(tradeSymbol) || trade.commissionAsset() == null
-                || !trade.commissionAsset().matches("[A-Z0-9]{2,20}")) {
+                || !trade.commissionAsset().matches("[A-Z0-9]{2,20}")
+                || trade.positionSide() != null
+                    && !Set.of("BOTH", "LONG", "SHORT").contains(trade.positionSide().toUpperCase(Locale.ROOT))) {
                 projector.blockReplay(instanceId);
                 throw new IllegalStateException("Invalid Binance fill in replay window");
             }
@@ -185,7 +192,10 @@ public class StrategyFillReplayService {
             }
             String orderPositionSide = order.getPositionSide() == null ? null : order.getPositionSide().toUpperCase(Locale.ROOT);
             String fillPositionSide = trade.positionSide() == null ? null : trade.positionSide().toUpperCase(Locale.ROOT);
+            String expectedExchangeSide = (side == StrategyPositionAccounting.PositionSide.LONG) == (role == StrategyPositionAccounting.Role.OPEN)
+                ? "BUY" : "SELL";
             if (order.getSide() == null || !order.getSide().equalsIgnoreCase(trade.side())
+                || !expectedExchangeSide.equalsIgnoreCase(trade.side())
                 || !trade.side().equalsIgnoreCase(String.valueOf(origin.get("exchange_side")))
                 || orderPositionSide == null || !Set.of("BOTH", side.name()).contains(orderPositionSide)
                 || fillPositionSide != null && !Set.of("BOTH", side.name()).contains(fillPositionSide)
