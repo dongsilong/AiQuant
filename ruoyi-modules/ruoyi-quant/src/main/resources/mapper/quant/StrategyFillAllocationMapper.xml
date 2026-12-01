@@ -248,10 +248,8 @@ allocation_order_scope AS (
            COUNT(DISTINCT strategy_id) AS strategy_count,COUNT(strategy_id) AS strategy_present,MIN(strategy_id) AS strategy_id,
            COUNT(DISTINCT strategy_instance_id) AS instance_count,COUNT(strategy_instance_id) AS instance_present,MIN(strategy_instance_id) AS strategy_instance_id,
            COUNT(DISTINCT side) AS side_count,COUNT(side) AS side_present,MIN(side) AS side
-    FROM quant_strategy_fill_allocation
-    WHERE credential_id=#{credentialId} AND exchange_order_id IS NOT NULL
-      AND (#{symbol} IS NULL OR symbol=#{symbol})
-      AND (#{snapshotSymbol} IS NULL OR symbol<#{snapshotSymbol} OR (symbol=#{snapshotSymbol} AND exchange_trade_id<=#{snapshotTradeId}))
+    FROM allocation_rows
+    WHERE exchange_order_id IS NOT NULL
     GROUP BY credential_id,symbol,exchange_order_id
 ),
 account_order_scope AS (
@@ -260,11 +258,8 @@ account_order_scope AS (
            COUNT(DISTINCT strategy_instance_id) AS instance_count,COUNT(strategy_instance_id) AS instance_present,MIN(strategy_instance_id) AS strategy_instance_id,
            COUNT(DISTINCT side) AS side_count,COUNT(side) AS side_present,MIN(side) AS side,
            COUNT(DISTINCT position_side) AS position_side_count,COUNT(position_side) AS position_side_present,MIN(position_side) AS position_side
-    FROM quant_trade
-    WHERE credential_id=#{credentialId} AND exchange_order_id IS NOT NULL
-      AND (strategy_id IS NOT NULL OR strategy_instance_id IS NOT NULL)
-      AND (#{symbol} IS NULL OR symbol=#{symbol})
-      AND (#{snapshotSymbol} IS NULL OR symbol<#{snapshotSymbol} OR (symbol=#{snapshotSymbol} AND exchange_trade_id<=#{snapshotTradeId}))
+    FROM account_rows
+    WHERE exchange_order_id IS NOT NULL AND (strategy_id IS NOT NULL OR strategy_instance_id IS NOT NULL)
     GROUP BY credential_id,symbol,exchange_order_id
 ),
 order_keys AS (
