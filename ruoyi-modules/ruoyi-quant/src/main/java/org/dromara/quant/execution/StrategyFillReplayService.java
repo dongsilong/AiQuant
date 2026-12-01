@@ -11,6 +11,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.*;
@@ -28,31 +29,32 @@ public class StrategyFillReplayService {
     @NonNull private final StrategyPositionProjectionService projector;
 
     /**
-     * Compatibility entry point. The replay batch must resolve to exactly one strategy instance.
-     * Empty batches require replayInstance so the target instance is explicit. The completeness flag
-     * is a caller attestation: incremental collection windows must never be marked complete history.
+     * Replay one instance only when collector-issued coverage exactly spans
+     * the instance creation time through one fixed historical upper bound.
      */
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
-    public ReplayResult replay(long credentialId, String symbol, List<ExchangeGateway.TradeSnapshot> exchangeFills, boolean completeHistoryVerified) {
-        return replayInternal(credentialId, symbol, null, exchangeFills, completeHistoryVerified);
-    }
-
-    /** Replay one instance, including a verified empty history for an instance with no fills. */
-    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public ReplayResult replayInstance(long credentialId, String symbol, long instanceId,
-                                       List<ExchangeGateway.TradeSnapshot> exchangeFills, boolean completeHistoryVerified) {
-        if (instanceId <= 0) {
-            throw new IllegalArgumentException("Invalid strategy instance ID");
-        }
-        return replayInternal(credentialId, symbol, instanceId, exchangeFills, completeHistoryVerified);
-    }
-
-    private ReplayResult replayInternal(long credentialId, String symbol, Long expectedInstanceId,
-                                        List<ExchangeGateway.TradeSnapshot> exchangeFills, boolean completeHistoryVerified) {
-        if (credentialId <= 0 || exchangeFills == null || !completeHistoryVerified) {
-            throw new IllegalStateException("Complete, authenticated fill history required");
+                                       Instant instanceCreatedAt, Instant fixedUpperBound,
+                                       StrictBinanceTradeCollector.VerifiedHistory history) {
+        if (instanceId <= 0 || instanceCreatedAt == null || fixedUpperBound == null
+            || !instanceCreatedAt.isBefore(fixedUpperBound)) {
+            throw new IllegalArgumentException("Invalid strategy instance history boundary");
         }
         String normalizedSymbol = TradingSymbolValidator.normalize(symbol);
+        if (history == null || !normalizedSymbol.equals(history.symbol())
+            || history.from().toEpochMilli() != instanceCreatedAt.toEpochMilli()
+            || history.to().toEpochMilli() != fixedUpperBound.toEpochMilli()) {
+            throw new IllegalStateException("Collector-verified history must exactly cover the instance lifetime boundary");
+        }
+        return replayInternal(credentialId, normalizedSymbol, instanceId, history);
+    }
+
+    private ReplayResult replayInternal(long credentialId, String normalizedSymbol, long instanceId,
+                                        StrictBinanceTradeCollector.VerifiedHistory history) {
+        if (credentialId <= 0 || history == null) {
+            throw new IllegalStateException("Complete, authenticated fill history required");
+        }
+        List<ExchangeGateway.TradeSnapshot> exchangeFills = history.trades();
         if (exchangeFills.size() > 1000) {
             throw new IllegalArgumentException("Replay must be bounded and paged");
         }
@@ -61,21 +63,20 @@ public class StrategyFillReplayService {
             if (trade == null || trade.time() == null || trade.tradeId() == null || trade.tradeId() <= 0 || trade.orderId() == null || trade.side() == null
                 || !normalizedSymbol.equals(TradingSymbolValidator.normalize(trade.symbol()))
                 || trade.commissionAsset() == null || !trade.commissionAsset().matches("[A-Z0-9]{2,20}")) {
-                quarantined(expectedInstanceId, trade == null ? null : trade.tradeId());
+                quarantined(instanceId, trade == null ? null : trade.tradeId());
                 throw new IllegalStateException("Invalid Binance fill in replay window");
             }
         }
         Set<Long> tradeIds = new HashSet<>();
         for (var trade : sorted) {
             if (!tradeIds.add(trade.tradeId())) {
-                quarantined(expectedInstanceId, trade.tradeId());
+                quarantined(instanceId, trade.tradeId());
                 throw new IllegalStateException("Duplicate Binance trade ID in replay window: " + trade.tradeId());
             }
         }
         sorted.sort(Comparator.comparing(ExchangeGateway.TradeSnapshot::time).thenComparing(ExchangeGateway.TradeSnapshot::tradeId));
 
         List<VerifiedFill> verified = new ArrayList<>(sorted.size());
-        Long instanceId = expectedInstanceId;
         Long strategyId = null;
         for (var trade : sorted) {
             QuantOrder order = orders.selectOne(new LambdaQueryWrapper<QuantOrder>()
@@ -85,16 +86,14 @@ public class StrategyFillReplayService {
             Map<String, Object> origin = provenance.verifiedIntent(credentialId, normalizedSymbol, trade.orderId());
             if (origin == null || !(origin.get("position_side") instanceof String) || !(origin.get("fill_role") instanceof String)
                 || !(origin.get("strategy_instance_id") instanceof Number) || !(origin.get("strategy_id") instanceof Number)) {
-                Long unresolvedInstanceId = instanceId != null ? instanceId : order == null ? null : order.getStrategyInstanceId();
-                return quarantined(unresolvedInstanceId, trade.tradeId());
+                return quarantined(instanceId, trade.tradeId());
             }
             long originInstanceId = ((Number) origin.get("strategy_instance_id")).longValue();
             long originStrategyId = ((Number) origin.get("strategy_id")).longValue();
-            if (originInstanceId <= 0 || originStrategyId <= 0 || instanceId != null && instanceId != originInstanceId
+            if (originInstanceId <= 0 || originStrategyId <= 0 || instanceId != originInstanceId
                 || strategyId != null && strategyId != originStrategyId) {
-                return quarantined(instanceId == null ? originInstanceId : instanceId, trade.tradeId());
+                return quarantined(instanceId, trade.tradeId());
             }
-            instanceId = originInstanceId;
             strategyId = originStrategyId;
             if (order == null || order.getClientOrderId() == null
                 || !order.getClientOrderId().equals(origin.get("client_order_id"))
@@ -122,10 +121,6 @@ public class StrategyFillReplayService {
             verified.add(new VerifiedFill(order, trade, side, role));
         }
 
-        if (instanceId == null) {
-            // The legacy entry point cannot assign an empty batch to an instance.
-            return new ReplayResult(0, 0, List.of());
-        }
         projector.beginReplay(instanceId);
         for (VerifiedFill fill : verified) {
             try {
