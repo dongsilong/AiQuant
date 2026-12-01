@@ -75,15 +75,27 @@ public class ProtectionOrderJournalService {
                 || child.getExecutedQuantity().signum() <= 0
                 || child.getExecutedQuantity().compareTo(candidate.getExecutedQuantity()) != 0
                 || candidate.getClientOrderId() == null || !candidate.getClientOrderId().equals(child.getClientOrderId())
-                || !Boolean.TRUE.equals(child.getReduceOnly()) || !Boolean.FALSE.equals(child.getClosePosition())
-                || child.getSide() == null || !expectedChildSide.equalsIgnoreCase(child.getSide())
-                || child.getPositionSide() == null
-                || !("BOTH".equalsIgnoreCase(child.getPositionSide()) || current.getPositionSide().equalsIgnoreCase(child.getPositionSide()))) {
+                || !matchesProtectionExecutionMode(child.getPositionSide(), current.getPositionSide(), child.getReduceOnly())
+                || !Boolean.FALSE.equals(child.getClosePosition())
+                || child.getSide() == null || !expectedChildSide.equalsIgnoreCase(child.getSide())) {
                 continue;
             }
             total = total.add(candidate.getExecutedQuantity());
         }
         return total;
+    }
+
+    /**
+     * Preserve the exchange's execution-mode facts: BOTH uses reduceOnly=true,
+     * while Hedge Mode uses the matching LONG/SHORT positionSide with reduceOnly=false.
+     */
+    private static boolean matchesProtectionExecutionMode(String exchangePositionSide, String localPositionSide, Boolean reduceOnly) {
+        if ("BOTH".equalsIgnoreCase(exchangePositionSide)) {
+            return Boolean.TRUE.equals(reduceOnly);
+        }
+        return ("LONG".equalsIgnoreCase(exchangePositionSide) || "SHORT".equalsIgnoreCase(exchangePositionSide))
+            && exchangePositionSide.equalsIgnoreCase(localPositionSide)
+            && Boolean.FALSE.equals(reduceOnly);
     }
 
     /** 发送之前随保护意图保存来源；不能证明历史周期的记录保持未归属。 */
@@ -147,7 +159,12 @@ public class ProtectionOrderJournalService {
             if (local.getOrderType() == null || !local.getOrderType().equalsIgnoreCase(actual.type())) conflicts.add("orderType");
             if (!("SHORT".equalsIgnoreCase(local.getPositionSide()) ? "BUY" : "SELL").equalsIgnoreCase(child.side())) conflicts.add("childReduceSide");
             if (child.side() == null || actual.side() == null || !child.side().equalsIgnoreCase(actual.side())) conflicts.add("algoChildSide");
-            if (!("BOTH".equalsIgnoreCase(actual.positionSide()) || local.getPositionSide().equalsIgnoreCase(actual.positionSide()))) conflicts.add("positionSide");
+            if (!matchesProtectionExecutionMode(actual.positionSide(), local.getPositionSide(), actual.reduceOnly())) conflicts.add("algoReduceOnlyMode");
+            if (child.positionSide() == null || actual.positionSide() == null
+                || !child.positionSide().equalsIgnoreCase(actual.positionSide())) conflicts.add("childPositionSide");
+            if (!matchesProtectionExecutionMode(child.positionSide(), local.getPositionSide(), child.reduceOnly())) conflicts.add("childReduceOnlyMode");
+            if (!Boolean.FALSE.equals(actual.closePosition())) conflicts.add("algoClosePosition");
+            if (!Boolean.FALSE.equals(child.closePosition())) conflicts.add("childClosePosition");
         }
         if (conflicts.length() > 0) {
             throw new IllegalStateException("保护单实际子订单身份或减仓方向冲突，禁止分配成交；conflicts=" + conflicts
@@ -194,8 +211,9 @@ public class ProtectionOrderJournalService {
         }
         order.setStrategyId(local.getStrategyId());
         order.setStrategyInstanceId(local.getStrategyInstanceId());
-        order.setPositionSide(actual.positionSide());
-        order.setReduceOnly(true);
+        order.setPositionSide(child.positionSide());
+        order.setReduceOnly(child.reduceOnly());
+        order.setClosePosition(child.closePosition());
         order.setSide(child.side());
         order.setOrderType(child.type());
         // 延迟的子订单查询不能把已落库的成交终态退回 NEW/PARTIALLY_FILLED。
