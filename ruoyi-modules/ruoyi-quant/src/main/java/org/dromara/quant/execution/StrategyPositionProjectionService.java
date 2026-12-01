@@ -100,6 +100,16 @@ public class StrategyPositionProjectionService {
             mapper.blockInstancesForUnattributedFill(credentialId, normalizedSymbol, tradeTime));
     }
 
+    /** 已归属成交也会改变账户级同交易对仓位，因此阻断其他策略实例，防止共享净持仓污染。 */
+    public void blockSiblingInstancesForStrategyFill(long credentialId, String symbol, LocalDateTime tradeTime, long sourceInstanceId) {
+        if (credentialId <= 0 || symbol == null || symbol.isBlank() || sourceInstanceId <= 0) {
+            throw new IllegalArgumentException("Invalid strategy fill identity");
+        }
+        String normalizedSymbol = TradingSymbolValidator.normalize(symbol);
+        tx.executeWithoutResult(status ->
+            mapper.blockSiblingInstancesForStrategyFill(credentialId, normalizedSymbol, tradeTime, sourceInstanceId));
+    }
+
     /** 成交身份或归属无法证明时持久化阻断状态。 */
     public void blockReplay(long instanceId) {
         if (instanceId <= 0) {
