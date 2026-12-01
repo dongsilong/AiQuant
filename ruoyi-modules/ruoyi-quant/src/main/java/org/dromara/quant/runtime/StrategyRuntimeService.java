@@ -113,6 +113,7 @@ public class StrategyRuntimeService {
      * 策略插件注册表。
      */
     private final StrategyPluginRegistry pluginRegistry;
+    private final StrategyRuntimeExtensionCoordinator runtimeExtensionCoordinator;
     /**
      * 交易所统一网关。
      */
@@ -425,7 +426,7 @@ public class StrategyRuntimeService {
             if (stateChanged && strategySymbolMapper.updateById(binding) != 1) {
                 throw new org.dromara.common.core.exception.ServiceException("保存策略交易对运行状态失败");
             }
-            forEachRuntimeExtension(extension -> extension.setStrategySymbolRuntimeEnabled(strategySymbolId, enabled));
+            runtimeExtensionCoordinator.setStrategySymbolRuntimeEnabled(strategySymbolId, enabled);
             activeRuntimes.values().stream()
                 .filter(runtime -> runtime.strategySymbol != null && strategySymbolId.equals(runtime.strategySymbol.getId()))
                 .forEach(runtime -> {
@@ -515,7 +516,7 @@ public class StrategyRuntimeService {
                     .add(runtime.credential.getCredentialRuntimeVersion());
             }
         }
-        forEachRuntimeExtension(org.dromara.quant.strategy.StrategyRuntimeExtension::refreshCredentialVersions);
+        runtimeExtensionCoordinator.refreshCredentialVersions();
         if (runtimeVersions.isEmpty()) {
             return;
         }
@@ -585,7 +586,7 @@ public class StrategyRuntimeService {
             }
             return false;
         });
-        forEachRuntimeExtension(extension -> extension.retainOnly(activeIds));
+        runtimeExtensionCoordinator.retainOnly(activeIds);
         recoverClosedProtectionCleanup();
     }
 
@@ -604,8 +605,7 @@ public class StrategyRuntimeService {
                 "策略绑定的插件版本未部署或身份不完整，无法核实插件专属交易事实，禁止删除或切换插件版本");
         }
         StrategyPlugin plugin = pluginRegistry.require(strategy.getPluginCode(), strategy.getPluginVersion());
-        if (plugin instanceof org.dromara.quant.strategy.StrategyRuntimeExtension extension
-            && extension.hasUnresolvedRuntimeState(strategyId)) {
+        if (runtimeExtensionCoordinator.hasUnresolvedRuntimeState(plugin, strategyId)) {
             throw new org.dromara.common.core.exception.ServiceException(
                 "策略仍存在插件专属的未完成交易轮次或恢复事实，禁止删除或切换插件版本");
         }
@@ -619,7 +619,7 @@ public class StrategyRuntimeService {
         if (credentialId == null) {
             return;
         }
-        forEachRuntimeExtension(extension -> extension.invalidateCredential(credentialId));
+        runtimeExtensionCoordinator.invalidateCredential(credentialId);
         for (Map.Entry<Long, ActiveRuntime> entry : activeRuntimes.entrySet()) {
             ActiveRuntime runtime = entry.getValue();
             if (runtime != null && Objects.equals(runtime.credential.getId(), credentialId)
@@ -640,7 +640,7 @@ public class StrategyRuntimeService {
         if (credentialId == null) {
             return;
         }
-        forEachRuntimeExtension(extension -> extension.disableCredential(credentialId));
+        runtimeExtensionCoordinator.disableCredential(credentialId);
         QuantCredential latestCredential = credentialMapper.selectById(credentialId);
         for (Map.Entry<Long, ActiveRuntime> entry : activeRuntimes.entrySet()) {
             ActiveRuntime runtime = entry.getValue();
@@ -672,7 +672,7 @@ public class StrategyRuntimeService {
         if (instanceId == null) {
             return;
         }
-        forEachRuntimeExtension(extension -> extension.stopInstance(instanceId));
+        runtimeExtensionCoordinator.stopInstance(instanceId);
         QuantStrategyInstance instance = instanceMapper.selectById(instanceId);
         if (instance == null || instance.getStrategySymbolId() == null) {
             invalidateInstanceRuntime(instanceId);
@@ -898,7 +898,7 @@ public class StrategyRuntimeService {
      * 续期失败或结果不明确时不延长有效期，到期后行情决策自动 fail closed。
      */
     public void renewActiveRuntimeLeases() {
-        forEachRuntimeExtension(org.dromara.quant.strategy.StrategyRuntimeExtension::renewActiveRuntimeLeases);
+        runtimeExtensionCoordinator.renewActiveRuntimeLeases();
         for (ActiveRuntime runtime : activeRuntimes.values()) {
             if (runtime == null || runtime.closed || "PAPER".equalsIgnoreCase(runtime.credential.getRunMode())
                 || !runtime.leaseRenewing.compareAndSet(false, true)) {
@@ -1480,25 +1480,21 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
 
         // 必须精确解析策略定义固定的插件版本；缺少历史实现时由监督循环记录该实例错误，不回退到新版本。
         StrategyPlugin plugin = pluginRegistry.require(strategy.getPluginCode(), strategy.getPluginVersion());
-        if (plugin instanceof org.dromara.quant.strategy.StrategyRuntimeExtension extension) {
+        if (runtimeExtensionCoordinator.isRuntimeExtension(plugin)) {
             // 扩展 Runtime 不进入普通 ActiveRuntime，但仍统一执行所属插件声明的参数 Schema 校验。
             Map<String, Object> extensionParams = mergedParams(strategy, strategySymbol);
-            org.dromara.quant.strategy.StrategyParameterValidator.validate(plugin, extensionParams);
+            runtimeExtensionCoordinator.validateRuntimeExtension(plugin, extensionParams);
             ActiveRuntime previous = activeRuntimes.remove(instance.getId());
             if (previous != null) {
                 closeRuntime(previous);
             }
-            if (!forEachRuntimeExtension(candidate -> {
-                if (candidate != extension) {
-                    candidate.stopInstance(instance.getId());
-                }
-            })) {
+            if (!runtimeExtensionCoordinator.stopOtherExtensions(instance.getId(), plugin)) {
                 throw new org.dromara.common.core.exception.ServiceException(
                     "切换策略运行时失败：旧策略扩展未能确认停止，拒绝启动新运行时 instanceId=" + instance.getId());
             }
-            return extension.ensureRuntime(instance, strategy, extensionParams);
+            return runtimeExtensionCoordinator.ensureRuntime(plugin, instance, strategy, extensionParams);
         }
-        if (!forEachRuntimeExtension(extension -> extension.stopInstance(instance.getId()))) {
+        if (!runtimeExtensionCoordinator.stopInstance(instance.getId())) {
             throw new org.dromara.common.core.exception.ServiceException(
                 "切换策略运行时失败：策略扩展未能确认停止，拒绝启动普通运行时 instanceId=" + instance.getId());
         }
@@ -1708,7 +1704,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         if (runtime != null) {
             closeRuntime(runtime);
         }
-        forEachRuntimeExtension(extension -> extension.stopInstance(instanceId));
+        runtimeExtensionCoordinator.stopInstance(instanceId);
     }
 
     /**
@@ -6622,24 +6618,7 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
     private void stopAll() {
         activeRuntimes.values().forEach(this::closeRuntime);
         activeRuntimes.clear();
-        forEachRuntimeExtension(org.dromara.quant.strategy.StrategyRuntimeExtension::stopAll);
-    }
-
-    /**
-     * 独立策略运行时生命周期隔离：单个扩展故障不能中断其他策略的生命周期处理。
-     */
-    private boolean forEachRuntimeExtension(java.util.function.Consumer<org.dromara.quant.strategy.StrategyRuntimeExtension> action) {
-        boolean successful = true;
-        for (org.dromara.quant.strategy.StrategyRuntimeExtension extension : pluginRegistry.runtimeExtensions()) {
-            try {
-                action.accept(extension);
-            } catch (RuntimeException ex) {
-                successful = false;
-                log.error("策略运行时扩展生命周期执行失败 pluginCode={} pluginVersion={}",
-                    extension.descriptor().code(), extension.descriptor().version(), ex);
-            }
-        }
-        return successful;
+        runtimeExtensionCoordinator.stopAll();
     }
 
     /**

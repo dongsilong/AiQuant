@@ -54,6 +54,7 @@ quant/
     engine/ coordination/ state/ scheduler/
   strategy/
     api/ registry/
+    StrategyRuntimeExtensionCoordinator.java
     klineslope/
       KlineSlopeRateStrategy.java
       StrategyMarketTelemetrySnapshot.java
@@ -89,7 +90,7 @@ quant/
 1. 已建立策略运行端口，双开插件不再直接依赖双开运行服务实现。
 2. 已将双开专属信号计算、保护规则计算、持仓周期键，以及双开运行服务、轮次服务、轮次实体和 Mapper 迁入 `strategy/dualhedge`；公共行情、执行、保护单和通用持仓状态仍由基础设施提供。
 3. 已将斜率策略插件、只读监控服务及遥测 Hub 迁入 `strategy/klineslope`；公共运行时通过策略公共框架的 `StrategyMarketTelemetryPublisher` 发布 `StrategyMarketTelemetrySnapshot`，不再依赖具体遥测 Hub 实现。
-4. 拆分公共运行时的职责，但保持其对交易执行、保护单、行情、风控等基础设施的调用语义不变。
+4. 已将独立策略扩展的生命周期广播、实例接管、参数校验和未完成状态核查迁入 `StrategyRuntimeExtensionCoordinator`；公共交易 Runtime 只调用协调器，不再直接编排扩展插件。后续继续拆分行情、决策和保护单职责，保持交易语义不变。
 5. 梳理 execution、trade cycle、ledger 的领域边界。
 6. 增加架构约束测试，阻止策略间依赖和公共层反向依赖具体策略。
 

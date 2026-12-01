@@ -1,61 +1,41 @@
-package org.dromara.quant.runtime;
+package org.dromara.quant.strategy;
 
-import org.dromara.quant.strategy.EntrySignal;
-import org.dromara.quant.strategy.ExitSignal;
-import org.dromara.quant.strategy.StrategyContext;
-import org.dromara.quant.strategy.StrategyDescriptor;
-import org.dromara.quant.strategy.StrategyParameterDescriptor;
-import org.dromara.quant.strategy.StrategyPluginRegistry;
-import org.dromara.quant.strategy.StrategyRuntimeExtension;
 import org.dromara.quant.strategy.domain.QuantStrategy;
 import org.dromara.quant.strategy.domain.QuantStrategyInstance;
-import org.springframework.test.util.ReflectionTestUtils;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.Mockito.CALLS_REAL_METHODS;
-import static org.mockito.Mockito.mock;
 
-class StrategyRuntimeExtensionLifecycleTest {
+class StrategyRuntimeExtensionCoordinatorTest {
 
     @Test
     void reportsFailureWhenAnyExtensionCannotStopAndStillVisitsRemainingExtensions() {
         AtomicInteger laterExtensionCalls = new AtomicInteger();
-        StrategyRuntimeService service = serviceWithExtensions(
+        StrategyRuntimeExtensionCoordinator coordinator = coordinator(
             new TestExtension("broken", true, new AtomicInteger()),
             new TestExtension("later", false, laterExtensionCalls));
 
-        Boolean successful = ReflectionTestUtils.invokeMethod(service, "forEachRuntimeExtension",
-            (Consumer<StrategyRuntimeExtension>) extension -> extension.stopInstance(1L));
-
-        assertFalse(successful);
+        assertFalse(coordinator.stopInstance(1L));
         assertTrue(laterExtensionCalls.get() == 1);
     }
 
     @Test
     void reportsSuccessWhenAllExtensionsStop() {
-        StrategyRuntimeService service = serviceWithExtensions(
+        StrategyRuntimeExtensionCoordinator coordinator = coordinator(
             new TestExtension("first", false, new AtomicInteger()),
             new TestExtension("second", false, new AtomicInteger()));
 
-        Boolean successful = ReflectionTestUtils.invokeMethod(service, "forEachRuntimeExtension",
-            (Consumer<StrategyRuntimeExtension>) extension -> extension.stopInstance(1L));
-
-        assertTrue(successful);
+        assertTrue(coordinator.stopInstance(1L));
     }
 
-    private static StrategyRuntimeService serviceWithExtensions(StrategyRuntimeExtension... extensions) {
-        StrategyRuntimeService service = mock(StrategyRuntimeService.class, CALLS_REAL_METHODS);
-        ReflectionTestUtils.setField(service, "pluginRegistry",
-            new StrategyPluginRegistry(List.of(extensions)));
-        return service;
+    private static StrategyRuntimeExtensionCoordinator coordinator(StrategyRuntimeExtension... extensions) {
+        return new StrategyRuntimeExtensionCoordinator(new StrategyPluginRegistry(List.of(extensions)));
     }
 
     private record TestExtension(String code, boolean failOnStop, AtomicInteger stopCalls)
@@ -77,11 +57,6 @@ class StrategyRuntimeExtensionLifecycleTest {
 
         @Override
         public List<ExitSignal> evaluateExit(StrategyContext context) {
-            return List.of();
-        }
-
-        @Override
-        public List<StrategyParameterDescriptor> parameterDescriptors() {
             return List.of();
         }
 
