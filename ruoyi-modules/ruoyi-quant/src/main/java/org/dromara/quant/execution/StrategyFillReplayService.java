@@ -222,7 +222,10 @@ public class StrategyFillReplayService {
         return new ReplayResult(0, 1, tradeId == null ? List.of() : List.of(tradeId));
     }
 
-    private record InstanceScope(String symbol, Instant createdAt) {\n    }\n\n    private record VerifiedFill(QuantOrder order, ExchangeGateway.TradeSnapshot trade,
+    private record InstanceScope(String symbol, Instant createdAt) {
+    }
+
+    private record VerifiedFill(QuantOrder order, ExchangeGateway.TradeSnapshot trade,
                                 StrategyPositionAccounting.PositionSide side,
                                 StrategyPositionAccounting.Role role) {
     }
