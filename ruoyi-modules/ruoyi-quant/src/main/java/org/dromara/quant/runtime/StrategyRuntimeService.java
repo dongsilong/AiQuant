@@ -2567,7 +2567,8 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             String cycle = runtime.state == null ? null : runtime.state.getPositionCycleKey();
             long submittedAt = System.nanoTime();
             runtime.entryProtectionPostCleanupEventWaitLogged = false;
-            runtime.entryProtectionCleanupTask = recoveryExecutor.submit(() -> {
+            try {
+                runtime.entryProtectionCleanupTask = recoveryExecutor.submit(() -> {
                 long startedAt = System.nanoTime();
                 long cleanupStartedAt = 0L;
                 long cleanupElapsedMs = -1L;
@@ -2599,6 +2600,11 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                         !"PAPER".equalsIgnoreCase(runtime.credential.getRunMode()));
                     cleanupElapsedMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - cleanupStartedAt);
                     if (!cleaned) {
+                        synchronized (runtime) {
+                            currentGeneration = runtime.entryProtectionCleanupGeneration.get();
+                            currentCycle = runtime.state == null ? null : runtime.state.getPositionCycleKey();
+                        }
+                        proofFailureReason = "CLEANUP_NOT_CONFIRMED";
                         result = "CLEANUP_NOT_CONFIRMED";
                         return;
                     }
@@ -2633,6 +2639,10 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                     errorType = ex.getClass().getSimpleName();
                 } finally {
                     synchronized (runtime) {
+                        if (currentGeneration < 0L) {
+                            currentGeneration = runtime.entryProtectionCleanupGeneration.get();
+                            currentCycle = runtime.state == null ? null : runtime.state.getPositionCycleKey();
+                        }
                         runtime.nextEntryProtectionCleanupAt = System.currentTimeMillis() + 2000L;
                         runtime.entryProtectionCleanupRunning = false;
                     }
@@ -2652,7 +2662,13 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                             queueWaitMs, leaseWaitMs, cleanupElapsedMs, elapsedMs);
                     }
                 }
-            });
+                });
+            } catch (java.util.concurrent.RejectedExecutionException ex) {
+                runtime.entryProtectionCleanupRunning = false;
+                runtime.nextEntryProtectionCleanupAt = System.currentTimeMillis() + 2000L;
+                log.warn("开仓前保护清理任务未能提交，保留开仓门禁并等待重试 instanceId={} credentialId={} symbol={} generation={} errorType={}",
+                    runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), generation, ex.getClass().getSimpleName());
+            }
             return false;
         }
     }
