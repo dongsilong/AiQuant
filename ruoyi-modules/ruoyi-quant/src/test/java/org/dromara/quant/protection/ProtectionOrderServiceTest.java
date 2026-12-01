@@ -2293,11 +2293,15 @@ class ProtectionOrderServiceTest {
             "STOP_MARKET", BigDecimal.ONE, new BigDecimal("99"), Instant.now(), new BigDecimal("0.2"), true, false, 77L, new BigDecimal("99"));
         var child = new ExchangeGateway.OrderSnapshot("BTCUSDT", 77L, local.getClientOrderId(), "SELL", "MARKET", "CANCELED",
             BigDecimal.ZERO, BigDecimal.ONE, new BigDecimal("0.2"), Instant.now(), new BigDecimal("99"), "BOTH", true, Instant.now(), false);
+        var journal = mock(ProtectionOrderJournalService.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "protectionJournal", journal);
+        when(journal.bindChild(any(), same(local), same(algo), same(child), any())).thenReturn(true);
         when(gateway.queryProtectionOrder(any(), any(), any(), any(), any())).thenReturn(algo, algo);
         when(gateway.queryOrder(any(), eq("BTCUSDT"), eq(77L), isNull())).thenReturn(child, child);
 
         assertFalse(service.recheckProtectionDispatch(1L, "BTCUSDT", "create-key", local.getClientOrderId()));
 
+        verify(journal).bindChild(any(), same(local), same(algo), same(child), any());
         verify(dispatcher, never()).recoveredFromExchange(any(), any(), any(), any(), any());
     }
 
