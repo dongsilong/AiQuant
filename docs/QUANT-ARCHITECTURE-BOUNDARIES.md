@@ -56,6 +56,10 @@ quant/
     api/ registry/
     klineslope/
       plugin/ signal/ runtime/
+    klineslope/
+      KlineSlopeRateStrategy.java
+      runtime/
+        StrategySlopeMonitorService.java
     dualhedge/
       DualHedgeSlopeStrategy.java
       DualHedgeRuntimePort.java

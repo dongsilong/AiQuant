@@ -1,4 +1,15 @@
-package org.dromara.quant.strategy;
+package org.dromara.quant.strategy.klineslope;
+
+import org.dromara.quant.strategy.EntryEvaluation;
+import org.dromara.quant.strategy.EntryMarketData;
+import org.dromara.quant.strategy.EntrySignal;
+import org.dromara.quant.strategy.ExitSignal;
+import org.dromara.quant.strategy.ProtectionSignal;
+import org.dromara.quant.strategy.StrategyContext;
+import org.dromara.quant.strategy.StrategyDescriptor;
+import org.dromara.quant.strategy.StrategyMarketTelemetry;
+import org.dromara.quant.strategy.StrategyParameterDescriptor;
+import org.dromara.quant.strategy.StrategyPlugin;
 
 import lombok.extern.slf4j.Slf4j;
 import org.dromara.quant.market.OneMinuteMovingAverage;

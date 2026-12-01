@@ -1,4 +1,12 @@
-package org.dromara.quant.strategy;
+package org.dromara.quant.strategy.klineslope;
+
+import org.dromara.quant.strategy.EntryEvaluation;
+import org.dromara.quant.strategy.EntryMarketData;
+import org.dromara.quant.strategy.EntrySignal;
+import org.dromara.quant.strategy.ExitSignal;
+import org.dromara.quant.strategy.ProtectionSignal;
+import org.dromara.quant.strategy.StrategyContext;
+import org.dromara.quant.strategy.StrategyMarketTelemetry;
 
 import org.junit.jupiter.api.Test;
 

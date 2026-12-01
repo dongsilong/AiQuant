@@ -7,7 +7,7 @@ import org.dromara.common.satoken.utils.LoginHelper;
 import org.dromara.quant.credential.domain.QuantCredential;
 import org.dromara.quant.credential.mapper.QuantCredentialMapper;
 import org.dromara.quant.runtime.StrategySlopeTelemetryHub;
-import org.dromara.quant.runtime.StrategySlopeMonitorService;
+import org.dromara.quant.strategy.klineslope.runtime.StrategySlopeMonitorService;
 import org.dromara.quant.strategy.domain.QuantStrategy;
 import org.dromara.quant.strategy.mapper.QuantStrategyMapper;
 import org.dromara.quant.strategy.service.QuantStrategyService;
