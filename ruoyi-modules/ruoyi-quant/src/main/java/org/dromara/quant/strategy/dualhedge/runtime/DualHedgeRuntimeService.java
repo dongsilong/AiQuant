@@ -638,6 +638,7 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
         if (runtime == null) {
             return;
         }
+        nextLeaseAcquireDiagnosticLogAt.remove(runtime.instance.getId());
         runtime.closed = true;
         slopeTelemetryHub.unregisterRuntime(runtime.strategy.getId(), runtime.credential.getId(),
             runtime.symbol.getSymbol(), runtime.strategySymbol.getIntervalCode(), runtime.instance.getId());
