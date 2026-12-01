@@ -18,6 +18,7 @@ import java.time.Instant;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
@@ -81,7 +82,7 @@ class StrategyPositionProjectionTransactionTest {
         var service = new StrategyPositionProjectionService(fixture.mapper(), stateMapper,
             new DataSourceTransactionManager(fixture.dataSource()));
 
-        assertThrows(IllegalStateException.class, () -> service.projectLive(1L, order(), fill(),
+        assertFalse(service.projectLive(1L, order(), fill(),
             StrategyPositionAccounting.PositionSide.LONG, StrategyPositionAccounting.Role.OPEN));
 
         assertEquals(0L, fixture.jdbc().queryForObject("SELECT COUNT(*) FROM quant_strategy_position_fill_event", Long.class));
