@@ -171,6 +171,7 @@ class StrategyPositionProjectionAuditTest {
         assertEquals("0", result.coverage().get("strategy_order_missing_local_order_count"));
         assertEquals("0", result.coverage().get("strategy_order_duplicate_local_order_count"));
         assertEquals("0", result.coverage().get("strategy_order_quantity_fact_unknown_count"));
+        assertEquals("0", result.coverage().get("strategy_order_status_unknown_count"));
         assertEquals("0", result.coverage().get("order_executed_quantity_exceeds_original_count"));
         assertEquals("0", result.coverage().get("order_filled_quantity_status_mismatch_count"));
         assertEquals("0", result.coverage().get("order_new_quantity_status_mismatch_count"));
