@@ -1625,6 +1625,12 @@ public class ProtectionOrderService {
         return String.join(",", mismatches);
     }
 
+    private static boolean isTerminalUnfilledModeMetadataMismatch(String mismatchReason, ExchangeGateway.ProtectionOrderSnapshot actual,
+                                                                       boolean statusAllowed, boolean executionKnown, boolean requireUnfilled) {
+        return "POSITION_MODE".equals(mismatchReason) && actual != null && requireUnfilled && statusAllowed && executionKnown
+            && actual.executedQuantity().signum() == 0 && Set.of("CANCELED", "EXPIRED", "REJECTED").contains(actual.status());
+    }
+
     private Long persistVerifiedCancelledProtection(Long credentialId, QuantProtectionOrder local, ExchangeGateway.Credential credential, Set<String> allowedStatuses,
                                                     boolean requireUnfilled) {
         var actual = readProtectionSnapshot(credential, local);
@@ -1643,9 +1649,7 @@ public class ProtectionOrderService {
         // A terminal, explicitly unfilled Algo order cannot execute again. Binance may omit or
         // normalize positionSide/reduceOnly differently in terminal history; only this metadata
         // mismatch may be ignored, and only when every other identity field matches exactly.
-        boolean terminalModeMetadataOnly = "POSITION_MODE".equals(identityMismatchReason)
-            && requireUnfilled && statusAllowed && executionKnown && actual.executedQuantity().signum() == 0
-            && Set.of("CANCELED", "EXPIRED", "REJECTED").contains(actual.status());
+        boolean terminalModeMetadataOnly = isTerminalUnfilledModeMetadataMismatch(identityMismatchReason, actual, statusAllowed, executionKnown, requireUnfilled);
         if (!statusAllowed || !executionKnown || !unfilledWhenRequired || !identityMatches && !terminalModeMetadataOnly) {
             log.warn("保护单终态记录不满足释放条件，保持派发阻断: accountId={}, symbol={}, clientAlgoId={}, runMode={}, exchangeStatus={}, executedQuantity={}, " +
                 "statusAllowed={}, executionKnown={}, unfilledWhenRequired={}, identityMatches={}, identityMismatchReason={}, localAlgoId={}, exchangeAlgoId={}, " +
