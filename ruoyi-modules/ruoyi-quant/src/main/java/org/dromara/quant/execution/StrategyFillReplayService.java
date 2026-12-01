@@ -6,6 +6,12 @@ import lombok.RequiredArgsConstructor;
 import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.order.domain.QuantOrder;
 import org.dromara.quant.order.mapper.QuantOrderMapper;
+import org.dromara.quant.market.domain.QuantSymbol;
+import org.dromara.quant.market.mapper.QuantSymbolMapper;
+import org.dromara.quant.strategy.domain.QuantStrategyInstance;
+import org.dromara.quant.strategy.domain.QuantStrategySymbol;
+import org.dromara.quant.strategy.mapper.QuantStrategyInstanceMapper;
+import org.dromara.quant.strategy.mapper.QuantStrategySymbolMapper;
 import org.dromara.quant.exchange.TradingSymbolValidator;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -25,27 +31,84 @@ import java.util.*;
 @RequiredArgsConstructor
 public class StrategyFillReplayService {
     @NonNull private final QuantOrderMapper orders;
+    @NonNull private final QuantStrategyInstanceMapper instances;
+    @NonNull private final QuantStrategySymbolMapper strategySymbols;
+    @NonNull private final QuantSymbolMapper symbols;
+    @NonNull private final StrictBinanceTradeCollector collector;
     @NonNull private final StrategyPositionProjectionMapper provenance;
     @NonNull private final StrategyPositionProjectionService projector;
 
     /**
-     * Replay one instance only when collector-issued coverage exactly spans
-     * the instance creation time through one fixed historical upper bound.
+     * Collect and replay the full supported Binance history for one persisted instance.
+     * The upper bound is captured once before collection and never moves between pages.
      */
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
-    public ReplayResult replayInstance(long credentialId, String symbol, long instanceId,
-                                       Instant instanceCreatedAt, Instant fixedUpperBound,
+    public ReplayResult bootstrapInstance(long credentialId, long instanceId, ExchangeGateway.Credential credential) {
+        if (credentialId <= 0 || instanceId <= 0 || credential == null) {
+            throw new IllegalArgumentException("Invalid strategy instance bootstrap identity");
+        }
+        InstanceScope scope = loadInstanceScope(credentialId, instanceId);
+        Instant fixedUpperBound = Instant.now();
+        if (!scope.createdAt().isBefore(fixedUpperBound)) {
+            projector.blockReplay(instanceId);
+            throw new IllegalStateException("Strategy instance creation time is not before the fixed history upper bound");
+        }
+        projector.beginReplay(instanceId);
+        try {
+            StrictBinanceTradeCollector.VerifiedHistory history =
+                collector.collectVerified(credential, scope.symbol(), scope.createdAt(), fixedUpperBound);
+            return replayVerified(credentialId, scope.symbol(), instanceId, history);
+        } catch (RuntimeException failure) {
+            projector.blockReplay(instanceId);
+            throw failure;
+        }
+    }
+
+    /**
+     * Replay a collector-issued history batch only when it exactly covers the
+     * persisted instance creation time through the fixed upper bound.
+     */
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public ReplayResult replayInstance(long credentialId, long instanceId, Instant fixedUpperBound,
                                        StrictBinanceTradeCollector.VerifiedHistory history) {
-        if (instanceId <= 0 || instanceCreatedAt == null || fixedUpperBound == null
-            || !instanceCreatedAt.isBefore(fixedUpperBound)) {
-            throw new IllegalArgumentException("Invalid strategy instance history boundary");
+        if (credentialId <= 0 || instanceId <= 0 || fixedUpperBound == null || history == null) {
+            throw new IllegalArgumentException("Invalid strategy instance replay boundary");
         }
-        String normalizedSymbol = TradingSymbolValidator.normalize(symbol);
-        if (history == null || !normalizedSymbol.equals(history.symbol())
-            || history.from().toEpochMilli() != instanceCreatedAt.toEpochMilli()
+        InstanceScope scope = loadInstanceScope(credentialId, instanceId);
+        if (!scope.createdAt().isBefore(fixedUpperBound)
+            || !scope.symbol().equals(history.symbol())
+            || history.from().toEpochMilli() != scope.createdAt().toEpochMilli()
             || history.to().toEpochMilli() != fixedUpperBound.toEpochMilli()) {
-            throw new IllegalStateException("Collector-verified history must exactly cover the instance lifetime boundary");
+            projector.blockReplay(instanceId);
+            throw new IllegalStateException("Collector-verified history does not cover the persisted instance lifetime");
         }
+        projector.beginReplay(instanceId);
+        return replayVerified(credentialId, scope.symbol(), instanceId, history);
+    }
+
+    private InstanceScope loadInstanceScope(long credentialId, long instanceId) {
+        QuantStrategyInstance instance = instances.selectById(instanceId);
+        if (instance == null || !Objects.equals(instance.getCredentialId(), credentialId)
+            || instance.getStrategySymbolId() == null) {
+            throw new IllegalArgumentException("Strategy instance does not belong to the requested credential");
+        }
+        if (instance.getCreatedAt() == null) {
+            projector.blockReplay(instanceId);
+            throw new IllegalStateException("Legacy strategy instance has no trusted creation time; history coverage cannot be proven");
+        }
+        QuantStrategySymbol strategySymbol = strategySymbols.selectById(instance.getStrategySymbolId());
+        QuantSymbol symbol = strategySymbol == null || strategySymbol.getSymbolId() == null
+            ? null : symbols.selectById(strategySymbol.getSymbolId());
+        if (symbol == null || symbol.getSymbol() == null || symbol.getSymbol().isBlank()) {
+            projector.blockReplay(instanceId);
+            throw new IllegalStateException("Strategy instance trading symbol cannot be resolved");
+        }
+        String normalizedSymbol = TradingSymbolValidator.normalize(symbol.getSymbol());
+        return new InstanceScope(normalizedSymbol, instance.getCreatedAt().toInstant(ZoneOffset.UTC));
+    }
+
+    private ReplayResult replayVerified(long credentialId, String normalizedSymbol, long instanceId,
+                                        StrictBinanceTradeCollector.VerifiedHistory history) {
         return replayInternal(credentialId, normalizedSymbol, instanceId, history);
     }
 
@@ -132,7 +195,6 @@ public class StrategyFillReplayService {
             verified.add(new VerifiedFill(order, trade, side, role));
         }
 
-        projector.beginReplay(instanceId);
         for (VerifiedFill fill : verified) {
             try {
                 projector.project(credentialId, fill.order(), fill.trade(), fill.side(), fill.role());
@@ -160,7 +222,7 @@ public class StrategyFillReplayService {
         return new ReplayResult(0, 1, tradeId == null ? List.of() : List.of(tradeId));
     }
 
-    private record VerifiedFill(QuantOrder order, ExchangeGateway.TradeSnapshot trade,
+    private record InstanceScope(String symbol, Instant createdAt) {\n    }\n\n    private record VerifiedFill(QuantOrder order, ExchangeGateway.TradeSnapshot trade,
                                 StrategyPositionAccounting.PositionSide side,
                                 StrategyPositionAccounting.Role role) {
     }
