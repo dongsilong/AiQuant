@@ -19,6 +19,7 @@ import org.bouncycastle.crypto.CryptoException;
 import org.dromara.quant.config.QuantProperties;
 import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.exchange.ExchangeMarketPort;
+import org.dromara.quant.exchange.TradingSymbolValidator;
 import org.springframework.stereotype.Component;
 
 import java.math.BigDecimal;
