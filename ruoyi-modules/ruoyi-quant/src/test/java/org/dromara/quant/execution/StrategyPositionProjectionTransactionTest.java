@@ -95,6 +95,29 @@ class StrategyPositionProjectionTransactionTest {
     }
 
     @Test
+    void attributedFillBlocksSiblingInstancesSharingTheSameAccountSymbol() throws Exception {
+        var fixture = fixture();
+        fixture.jdbc().update("""
+            INSERT INTO quant_strategy_instance
+              (id,credential_id,strategy_symbol_id,created_at,fill_projection_status)
+            VALUES (5,1,5,TIMESTAMP '2026-10-16 00:00:00','READY'),
+                   (6,1,5,TIMESTAMP '2026-10-18 00:00:00','READY')
+            """);
+        var service = new StrategyPositionProjectionService(fixture.mapper(), mock(QuantStrategyPositionStateMapper.class),
+            new DataSourceTransactionManager(fixture.dataSource()));
+
+        service.blockSiblingInstancesForStrategyFill(1L, "BTCUSDT",
+            java.time.LocalDateTime.parse("2026-10-17T12:00:00"), 4L);
+
+        assertEquals("REBUILDING", fixture.jdbc().queryForObject(
+            "SELECT fill_projection_status FROM quant_strategy_instance WHERE id=4", String.class));
+        assertEquals("BLOCKED", fixture.jdbc().queryForObject(
+            "SELECT fill_projection_status FROM quant_strategy_instance WHERE id=5", String.class));
+        assertEquals("READY", fixture.jdbc().queryForObject(
+            "SELECT fill_projection_status FROM quant_strategy_instance WHERE id=6", String.class));
+    }
+
+    @Test
     void liveFillCannotRaceAnInstanceHistoricalRebuild() throws Exception {
         var fixture = fixture();
         var stateMapper = mock(QuantStrategyPositionStateMapper.class);
