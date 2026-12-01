@@ -447,7 +447,7 @@ public final class TradeCycleAssembler {
         }
 
         private boolean matches(Cycle cycle) {
-            if (!Objects.equals(credentialId, cycle.credentialId) || !symbol.equals(cycle.symbol)) {
+            if (!Objects.equals(credentialId, cycle.credentialId) || !symbol.equalsIgnoreCase(cycle.symbol)) {
                 return false;
             }
             if (hedgeMode != null && cycle.oneWay == hedgeMode) {
@@ -457,7 +457,7 @@ public final class TradeCycleAssembler {
         }
 
         private boolean overlaps(FlowScope other) {
-            if (!Objects.equals(credentialId, other.credentialId) || !symbol.equals(other.symbol)) {
+            if (!Objects.equals(credentialId, other.credentialId) || !symbol.equalsIgnoreCase(other.symbol)) {
                 return false;
             }
             if (hedgeMode == null || other.hedgeMode == null) {
