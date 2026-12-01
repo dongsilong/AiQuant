@@ -16,6 +16,7 @@ import java.util.Objects;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 
 @Tag("dev")
 class OrderLedgerMonotonicTest {
@@ -94,6 +95,25 @@ class OrderLedgerMonotonicTest {
         assertEquals("EXCHANGE_ORDER:BTCUSDT:100", persisted.getIdempotencyKey());
         assertEquals(false, persisted.getReduceOnly());
         assertEquals(java.time.LocalDateTime.ofInstant(liquidation.createTime(), java.time.ZoneOffset.UTC), persisted.getExchangeCreatedAt());
+    }
+
+    @Test
+    void exchangeSnapshotCorrectsLegacyProtectionChildReduceOnlyFlag() throws Exception {
+        var f = fixture();
+        f.jdbc().update("UPDATE quant_order SET idempotency_key=?, position_side=?, reduce_only=?, reduce_only_source=NULL, side=?, order_type=? WHERE id=1",
+            "PROTECTION_CHILD:7:99", "LONG", true, "SELL", "MARKET");
+        var snapshot = new org.dromara.quant.exchange.ExchangeGateway.OrderSnapshot(
+            "BTCUSDT", 99L, "cid-99", "SELL", "MARKET", "FILLED",
+            BigDecimal.ZERO, BigDecimal.ONE, BigDecimal.ONE, java.time.Instant.now(),
+            BigDecimal.ONE, "LONG", false, java.time.Instant.now(), false);
+
+        var persisted = new OrderLedgerService(f.mapper()).syncHistoricalSnapshot(1L, "BTCUSDT", snapshot);
+
+        assertFalse(persisted.getReduceOnly());
+        assertEquals("BINANCE_REST", persisted.getReduceOnlySource());
+        assertFalse(persisted.getClosePosition());
+        assertFalse(f.jdbc().queryForObject("SELECT reduce_only FROM quant_order WHERE id=1", Boolean.class));
+        assertEquals("BINANCE_REST", f.jdbc().queryForObject("SELECT reduce_only_source FROM quant_order WHERE id=1", String.class));
     }
 
     @Test
