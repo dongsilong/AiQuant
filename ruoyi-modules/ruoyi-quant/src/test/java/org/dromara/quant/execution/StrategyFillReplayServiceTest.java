@@ -273,6 +273,23 @@ class StrategyFillReplayServiceTest {
     }
 
     @Test
+    void completeHistoryReplaySupportsMoreThanOneThousandFills() {
+        prepareInstance("BTCUSDT");
+        when(mapper.verifiedIntent(1L, "BTCUSDT", 99L)).thenReturn(verifiedOrigin());
+        when(orders.selectOne(any())).thenReturn(verifiedOrder());
+        List<ExchangeGateway.TradeSnapshot> fills = java.util.stream.LongStream.rangeClosed(1, 1001)
+            .mapToObj(this::trade).toList();
+
+        var result = replayWithHistory("BTCUSDT", fills);
+
+        assertEquals(1001, result.projected());
+        assertEquals(0, result.quarantined());
+        verify(projector, times(1001)).project(anyLong(), any(), any(), any(), any());
+        verify(projector).completeReplay(30L,
+            LocalDateTime.ofInstant(fills.getLast().time(), ZoneOffset.UTC), 1001L);
+    }
+
+    @Test
     void sortedCompleteHistoryProjectsOnlyVerifiedOrderFacts() {
         prepareInstance("BTCUSDT");
         var order = verifiedOrder();
