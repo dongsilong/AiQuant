@@ -24,8 +24,8 @@ public class QueryBinanceAlgoOrder {
     public static void main(String[] args) {
 
         // 从环境变量读取 API 凭证，不要将密钥写入源码。
-        String apiKey = "9hKRLOiXLEHCiRHKN8qswRAvpYUPpFjM5i1WdOuOd9e3SUAZRLZOCugDgbKbg2cb";
-        String secretKey = "JtfL6iQ9RjH6WSsvsNVSdhR25OkitaD96ln3p0v6pUjBWELUes0y3OyaBjny2C1U";
+        String apiKey = System.getenv("BINANCE_API_KEY");
+        String secretKey = System.getenv("BINANCE_API_SECRET");
 
         if (apiKey == null || apiKey.isBlank()
             || secretKey == null || secretKey.isBlank()) {
