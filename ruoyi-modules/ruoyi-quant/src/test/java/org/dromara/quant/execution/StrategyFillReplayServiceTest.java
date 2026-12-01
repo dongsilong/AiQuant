@@ -54,6 +54,7 @@ class StrategyFillReplayServiceTest {
     private void prepareInstance(String symbol, Instant createdAt) {
         QuantStrategyInstance instance = new QuantStrategyInstance();
         instance.setCredentialId(1L);
+        instance.setStrategyId(20L);
         instance.setStrategySymbolId(40L);
         instance.setCreatedAt(createdAt == null ? null : LocalDateTime.ofInstant(createdAt, ZoneOffset.UTC));
         QuantStrategySymbol strategySymbol = new QuantStrategySymbol();
@@ -205,6 +206,24 @@ class StrategyFillReplayServiceTest {
 
         assertEquals(0, result.projected());
         assertEquals(List.of(3L), result.quarantineTradeIds());
+        verify(projector, never()).project(anyLong(), any(), any(), any(), any());
+        verify(projector).blockReplay(30L);
+    }
+
+    @Test
+    void fillIntentCannotAttributeAnOrderToAnotherStrategyThanItsInstance() {
+        prepareInstance("BTCUSDT");
+        var otherStrategyOrder = verifiedOrder();
+        otherStrategyOrder.setStrategyId(21L);
+        when(mapper.verifiedIntent(1L, "BTCUSDT", 99L)).thenReturn(
+            Map.of("strategy_id", 21L, "strategy_instance_id", 30L, "position_side", "LONG",
+                "fill_role", "OPEN", "exchange_side", "BUY", "client_order_id", "client-99"));
+        when(orders.selectOne(any())).thenReturn(otherStrategyOrder);
+
+        var result = replayWithHistory("BTCUSDT", List.of(trade(2)));
+
+        assertEquals(0, result.projected());
+        assertEquals(List.of(2L), result.quarantineTradeIds());
         verify(projector, never()).project(anyLong(), any(), any(), any(), any());
         verify(projector).blockReplay(30L);
     }
