@@ -71,7 +71,7 @@ public class StrictBinanceTradeCollector {
         private final Instant to;
         private final List<ExchangeGateway.TradeSnapshot> trades;
 
-        VerifiedHistory(String symbol, Instant from, Instant to, List<ExchangeGateway.TradeSnapshot> trades) {
+        private VerifiedHistory(String symbol, Instant from, Instant to, List<ExchangeGateway.TradeSnapshot> trades) {
             this.symbol = symbol;
             this.from = from;
             this.to = to;
