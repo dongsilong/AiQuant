@@ -6,6 +6,8 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.nio.charset.StandardCharsets;
+import java.time.LocalDateTime;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
@@ -24,6 +26,8 @@ class StrategyRuntimeLeaseServiceTest {
             assertTrue(mapperXml.contains("lease_until=DATE_ADD(NOW(), INTERVAL #{leaseSeconds} SECOND)"));
             assertTrue(mapperXml.contains("lease_epoch=CASE WHEN owner_token<>#{ownerToken} OR lease_until<=NOW()"));
             assertTrue(mapperXml.contains("lease_epoch+1"));
+            assertTrue(mapperXml.contains("lease_until<=NOW()"));
+            assertTrue(mapperXml.contains("ownerTokenMatches"));
             assertTrue(mapperXml.contains("lease_until=DATE_SUB"));
             assertTrue(mapperXml.contains("c.credential_runtime_version = #{credentialRuntimeVersion}"));
             assertTrue(mapperXml.contains("timeout=\"3\""));
@@ -33,6 +37,20 @@ class StrategyRuntimeLeaseServiceTest {
             .getParameterTypes()[5]);
         assertEquals(Long.class, type.getMethod("currentEpoch", Long.class, Long.class, String.class, String.class, Long.class)
             .getParameterTypes()[4]);
+    }
+
+    @Test
+    void inspectsActiveLeaseOwnerWithoutReturningOwnerToken() {
+        StrategyRuntimeLeaseMapper mapper = mock(StrategyRuntimeLeaseMapper.class);
+        var service = new StrategyRuntimeLeaseService(mapper, new QuantProperties());
+        Map<String, Object> owner = Map.of(
+            "ownerInstanceId", 99L,
+            "leaseUntil", LocalDateTime.of(2026, 12, 1, 23, 10),
+            "ownerTokenMatches", false);
+        when(mapper.findActiveLeaseOwner(eq(2L), eq("BTCUSDT"), anyString())).thenReturn(owner);
+
+        assertSame(owner, service.inspectActiveLeaseOwner(2L, "btcusdt", 1L));
+        verify(mapper).findActiveLeaseOwner(eq(2L), eq("BTCUSDT"), anyString());
     }
 
     @Test
