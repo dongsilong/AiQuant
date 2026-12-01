@@ -2,6 +2,7 @@ package org.dromara.quant.execution;
 
 import lombok.RequiredArgsConstructor;
 import org.dromara.quant.exchange.ExchangeGateway;
+import org.dromara.quant.exchange.TradingSymbolValidator;
 import org.dromara.quant.execution.mapper.StrategyFillAllocationMapper;
 import org.dromara.quant.order.domain.QuantOrder;
 import org.springframework.dao.DuplicateKeyException;
@@ -107,10 +108,14 @@ public class StrategyFillAllocationService {
      * 将已确认成交归属到产生它的策略订单和持仓周期。
      */
     public void allocate(ExchangeGateway.TradeSnapshot fill, QuantOrder order, Long credentialId) {
-        if (fill == null || order == null || credentialId == null || fill.tradeId() == null || fill.tradeId() <= 0 || fill.orderId() == null || fill.orderId() <= 0 || fill.quantity() == null || fill.quantity().signum() <= 0 || fill.price() == null || fill.price().signum() <= 0 || order.getStrategyId() == null || order.getStrategyInstanceId() == null || !credentialId.equals(order.getCredentialId()) || !fill.orderId().equals(order.getExchangeOrderId()) || fill.symbol() == null || !fill.symbol().equalsIgnoreCase(order.getSymbol())) {
+        if (fill == null || order == null || credentialId == null || fill.tradeId() == null || fill.tradeId() <= 0 || fill.orderId() == null || fill.orderId() <= 0 || fill.quantity() == null || fill.quantity().signum() <= 0 || fill.price() == null || fill.price().signum() <= 0 || order.getStrategyId() == null || order.getStrategyInstanceId() == null || !credentialId.equals(order.getCredentialId()) || !fill.orderId().equals(order.getExchangeOrderId())
+            || fill.symbol() == null || order.getSymbol() == null) {
             throw new IllegalStateException("缺少交易所成交或可证明的策略订单归属，不得分配成交");
         }
-        String symbol = fill.symbol().toUpperCase(Locale.ROOT);
+        String symbol = TradingSymbolValidator.normalize(fill.symbol());
+        if (!symbol.equals(TradingSymbolValidator.normalize(order.getSymbol()))) {
+            throw new IllegalStateException("成交与策略订单交易对不一致");
+        }
         if (order.getSide() == null || order.getClientOrderId() == null || order.getClientOrderId().isBlank()) {
             throw new IllegalStateException("策略订单缺少与成交匹配的买卖方向或客户端订单号");
         }
