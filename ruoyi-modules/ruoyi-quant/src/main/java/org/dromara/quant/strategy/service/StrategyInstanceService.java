@@ -15,6 +15,8 @@ import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.stereotype.Service;
 
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.List;
 
 /**
@@ -62,6 +64,7 @@ public class StrategyInstanceService {
                 instance.setStatus("RUNNING");
                 instance.setLastError(null);
                 if (instance.getId() == null) {
+                    instance.setCreatedAt(LocalDateTime.now(ZoneOffset.UTC));
                     instanceMapper.insert(instance);
                 } else {
                     instanceMapper.updateById(instance);
