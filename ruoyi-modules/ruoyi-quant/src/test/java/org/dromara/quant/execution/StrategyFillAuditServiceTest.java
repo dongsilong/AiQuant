@@ -29,6 +29,7 @@ class StrategyFillAuditServiceTest {
         var instance = new org.dromara.quant.strategy.domain.QuantStrategyInstance();
         instance.setId(8L);
         instance.setCreatedAt(LocalDateTime.now(ZoneOffset.UTC));
+        instance.setFillProjectionVerifiedThrough(LocalDateTime.now(ZoneOffset.UTC));
         instance.setFillProjectionStatus("PENDING");
 
         org.mockito.Mockito.when(mapper.countPositionProjectionTables()).thenReturn(0, 1, 2, 3, 3, 3, 3);
@@ -54,10 +55,26 @@ class StrategyFillAuditServiceTest {
         var instance = new org.dromara.quant.strategy.domain.QuantStrategyInstance();
         instance.setId(8L);
         instance.setCreatedAt(LocalDateTime.now(ZoneOffset.UTC));
+        instance.setFillProjectionVerifiedThrough(LocalDateTime.now(ZoneOffset.UTC));
         org.mockito.Mockito.when(mapper.countPositionProjectionTables()).thenReturn(3);
         org.mockito.Mockito.when(mapper.selectFillProjectionStatus(8L)).thenReturn("READY");
 
         assertTrue(audit.isPositionProjectionStatusReady(instance));
+        org.mockito.Mockito.verify(mapper, org.mockito.Mockito.never()).countUnprojectedStrategyFills(8L);
+    }
+
+    @Test
+    void readyStatusWithoutPersistedHistoryBoundaryCannotEnableEntries() {
+        var mapper = org.mockito.Mockito.mock(StrategyFillAllocationMapper.class);
+        var audit = new StrategyFillAuditService(mapper);
+        var instance = new org.dromara.quant.strategy.domain.QuantStrategyInstance();
+        instance.setId(8L);
+        instance.setCreatedAt(LocalDateTime.now(ZoneOffset.UTC));
+        org.mockito.Mockito.when(mapper.countPositionProjectionTables()).thenReturn(3);
+        org.mockito.Mockito.when(mapper.selectFillProjectionStatus(8L)).thenReturn("READY");
+
+        assertFalse(audit.isPositionProjectionStatusReady(instance));
+        assertFalse(audit.isPositionProjectionReady(instance));
         org.mockito.Mockito.verify(mapper, org.mockito.Mockito.never()).countUnprojectedStrategyFills(8L);
     }
 
