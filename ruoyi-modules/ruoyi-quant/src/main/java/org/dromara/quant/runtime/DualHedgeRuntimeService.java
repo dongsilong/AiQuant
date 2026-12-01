@@ -19,6 +19,7 @@ import org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService;
 import org.dromara.quant.runtime.domain.QuantStrategyHedgeRound;
 import org.dromara.quant.runtime.service.StrategyHedgeRoundService;
 import org.dromara.quant.strategy.DualHedgeSlopeSignalEvaluator;
+import org.dromara.quant.strategy.dualhedge.DualHedgeRuntimePort;
 import org.dromara.quant.strategy.domain.QuantStrategy;
 import org.dromara.quant.strategy.domain.QuantStrategyInstance;
 import org.dromara.quant.strategy.domain.QuantStrategySymbol;
@@ -52,7 +53,7 @@ import java.util.concurrent.locks.ReentrantLock;
 @Slf4j
 @RequiredArgsConstructor
 @Service
-public class DualHedgeRuntimeService {
+public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
     private final QuantStrategySymbolMapper strategySymbolMapper;
     private final QuantCredentialMapper credentialMapper;
     private final QuantSymbolMapper symbolMapper;
@@ -70,12 +71,14 @@ public class DualHedgeRuntimeService {
     /**
      * 由双开策略插件调用，维护双开策略自己的行情订阅和运行租约。
      */
+    @Override
     public synchronized boolean ensureRuntime(QuantStrategyInstance instance, QuantStrategy strategy,
                                                Map<String, Object> params) {
         return startOrRefreshRuntime(instance, strategy, params);
     }
 
-    public boolean hasUnresolvedRounds(Long strategyId) {
+    @Override
+    public boolean hasUnresolvedRuntimeState(Long strategyId) {
         return hedgeRoundService.hasUnresolvedRounds(strategyId);
     }
 
@@ -344,6 +347,7 @@ public class DualHedgeRuntimeService {
     /**
      * 双开实例不在本轮监督结果中时，关闭其订阅并释放租约。
      */
+    @Override
     public synchronized void retainOnly(Set<Long> activeInstanceIds) {
         for (Map.Entry<Long, DualHedgeRuntime> entry : runtimes.entrySet()) {
             if (activeInstanceIds == null || !activeInstanceIds.contains(entry.getKey())) {
@@ -355,6 +359,7 @@ public class DualHedgeRuntimeService {
         }
     }
 
+    @Override
     public synchronized void stopInstance(Long instanceId) {
         if (instanceId == null) {
             return;
@@ -363,10 +368,12 @@ public class DualHedgeRuntimeService {
         closeRuntime(runtime);
     }
 
+    @Override
     public synchronized void invalidateCredential(Long credentialId) {
         closeCredentialRuntimes(credentialId);
     }
 
+    @Override
     public synchronized void setStrategySymbolRuntimeEnabled(Long strategySymbolId, boolean enabled) {
         if (strategySymbolId == null || enabled) {
             return;
@@ -380,6 +387,7 @@ public class DualHedgeRuntimeService {
         }
     }
 
+    @Override
     public synchronized void disableCredential(Long credentialId) {
         closeCredentialRuntimes(credentialId);
     }
@@ -399,6 +407,7 @@ public class DualHedgeRuntimeService {
     /**
      * 周期核对凭证生命周期版本；只读取凭证 ID、版本和状态，不读取 API Key/Secret。
      */
+    @Override
     public synchronized void refreshCredentialVersions() {
         if (runtimes.isEmpty()) {
             return;
@@ -425,6 +434,7 @@ public class DualHedgeRuntimeService {
     /**
      * 双开 Runtime 使用与普通 Runtime 相同的数据库租约，但独立续期、独立失效。
      */
+    @Override
     public void renewActiveRuntimeLeases() {
         for (DualHedgeRuntime runtime : runtimes.values()) {
             if (runtime.closed || "PAPER".equalsIgnoreCase(runtime.credential.getRunMode())
@@ -463,6 +473,7 @@ public class DualHedgeRuntimeService {
         }
     }
 
+    @Override
     public synchronized void stopAll() {
         for (DualHedgeRuntime runtime : runtimes.values()) {
             closeRuntime(runtime);

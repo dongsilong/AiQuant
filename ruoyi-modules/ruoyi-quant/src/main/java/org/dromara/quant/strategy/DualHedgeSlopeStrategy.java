@@ -1,7 +1,7 @@
 package org.dromara.quant.strategy;
 
 import lombok.RequiredArgsConstructor;
-import org.dromara.quant.runtime.DualHedgeRuntimeService;
+import org.dromara.quant.strategy.dualhedge.DualHedgeRuntimePort;
 import org.dromara.quant.strategy.domain.QuantStrategy;
 import org.dromara.quant.strategy.domain.QuantStrategyInstance;
 import org.springframework.stereotype.Component;
@@ -15,7 +15,7 @@ import java.util.Optional;
  * 双开斜率策略插件入口。
  *
  * <p>该插件只声明策略身份、参数和独立运行时生命周期；双腿信号及资源由
- * DualHedgeRuntimeService 管理，不进入公共单持仓决策链。
+ * 双开策略运行端口管理，不进入公共单持仓决策链。
  */
 @Component
 @RequiredArgsConstructor
@@ -23,7 +23,7 @@ public class DualHedgeSlopeStrategy implements StrategyRuntimeExtension {
     public static final String CODE = DualHedgeSlopeSignalEvaluator.CODE;
     public static final String VERSION = "1.0";
 
-    private final DualHedgeRuntimeService runtimeService;
+    private final DualHedgeRuntimePort runtimePort;
 
     @Override
     public StrategyDescriptor descriptor() {
@@ -72,7 +72,7 @@ public class DualHedgeSlopeStrategy implements StrategyRuntimeExtension {
 
     @Override
     public boolean ensureRuntime(QuantStrategyInstance instance, QuantStrategy strategy, Map<String, Object> params) {
-        return runtimeService.ensureRuntime(instance, strategy, params);
+        return runtimePort.ensureRuntime(instance, strategy, params);
     }
 
     @Override
