@@ -39,6 +39,9 @@ public interface StrategyPositionProjectionMapper {
 
     Map<String, Object> replayCursor(@Param("instanceId") long instanceId);
 
+    int blockInstancesForUnattributedFill(@Param("credentialId") long credentialId, @Param("symbol") String symbol,
+                                          @Param("tradeTime") LocalDateTime tradeTime);
+
     int openCycle(@Param("id") long id, @Param("credentialId") long credentialId, @Param("symbol") String symbol, @Param("instanceId") long instanceId,
                   @Param("side") String side, @Param("cycle") long cycle, @Param("positionCycleKey") String positionCycleKey, @Param("openedAt") LocalDateTime openedAt);
 
