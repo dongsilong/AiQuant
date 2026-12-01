@@ -228,7 +228,7 @@ class StrategyFillReplayServiceTest {
             () -> replayWithHistory("BTCUSDT", List.of(malformed)));
 
         verify(projector).blockReplay(30L);
-        verify(projector).beginReplay(30L);
+        verify(projector, never()).beginReplay(anyLong());
         verify(projector, never()).project(anyLong(), any(), any(), any(), any());
     }
 
