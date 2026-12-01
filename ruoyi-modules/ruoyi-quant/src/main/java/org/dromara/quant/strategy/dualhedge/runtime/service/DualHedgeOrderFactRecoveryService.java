@@ -414,8 +414,12 @@ public class DualHedgeOrderFactRecoveryService {
         if (StrategyHedgeRoundService.STATUS_CLOSING.equals(round.getStatus())) {
             return;
         }
-        if (DualHedgeLegStateResolver.NOT_DISPATCHED.equals(longStatus)
-            && DualHedgeLegStateResolver.NOT_DISPATCHED.equals(shortStatus)) {
+        Set<String> noExposureTerminalStatuses = Set.of(
+            DualHedgeLegStateResolver.NOT_DISPATCHED,
+            DualHedgeLegStateResolver.REJECTED,
+            DualHedgeLegStateResolver.CANCELED);
+        if (noExposureTerminalStatuses.contains(longStatus)
+            && noExposureTerminalStatuses.contains(shortStatus)) {
             round.setStatus(StrategyHedgeRoundService.STATUS_ABORTED);
             return;
         }
