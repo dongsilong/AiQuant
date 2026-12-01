@@ -54,4 +54,8 @@ public class QuantStrategyInstance {
      * 策略成交投影状态：PENDING/READY/BLOCKED/REBUILDING。
      */
     private String fillProjectionStatus;
+    /**
+     * 实例创建时间（UTC）；旧实例为空时不得推测历史采集起点。
+     */
+    private LocalDateTime createdAt;
 }
