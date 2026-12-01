@@ -2030,7 +2030,9 @@ class ProtectionOrderServiceTest {
         QuantProtectionOrder replacement = service.ensureMarginHardStop(1L, position, new BigDecimal("0.1"), true);
 
         assertEquals(0, new BigDecimal("0.8").compareTo(replacement.getQuantity()));
-        verify(gateway).placeProtectionOrder(argThat(request -> new BigDecimal("0.8").compareTo(request.quantity()) == 0));
+        var order = org.mockito.Mockito.inOrder(gateway);
+        order.verify(gateway).cancelProtectionOrder(argThat(request -> old.getClientOrderId().equals(request.clientOrderId())));
+        order.verify(gateway).placeProtectionOrder(argThat(request -> new BigDecimal("0.8").compareTo(request.quantity()) == 0));
         assertEquals("CANCELED", old.getStatus());
     }
 

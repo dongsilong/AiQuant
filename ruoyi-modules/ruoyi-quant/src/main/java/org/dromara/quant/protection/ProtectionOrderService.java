@@ -1015,10 +1015,10 @@ public class ProtectionOrderService {
             return;
         }
         logReplacement(position, signal.type(), existing, targetQty, triggerPrice, working);
-        if ("FIRST_TP".equals(signal.type()) && existing != null) {
-            // 分批止盈先停旧单。全量止损的“先新后旧”不能用于固定首平目标，否则撤单竞争会重复减仓。
+        if (("FIRST_TP".equals(signal.type()) || "STEP_TP".equals(signal.type())) && existing != null) {
+            // 部分止盈和按当前仓位计量的阶梯止盈均先停旧单；避免替换期间两张减仓单同时有效。
             if (!cancelOne(credentialId, existing, live)) {
-                throw new IllegalStateException("首次止盈旧单撤销结果未知，等待恢复");
+                throw new IllegalStateException("止盈旧单撤销结果未知，等待恢复: " + signal.type());
             }
             if (existing.getExecutedQuantity() != null && existing.getExecutedQuantity().signum() > 0) {
                 throw new ProtectionExecutionPendingException();
