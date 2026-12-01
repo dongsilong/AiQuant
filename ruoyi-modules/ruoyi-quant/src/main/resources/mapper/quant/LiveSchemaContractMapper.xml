@@ -35,5 +35,5 @@ WHERE table_schema=DATABASE() AND table_name='quant_trade_history_collection_lea
   AND data_type IN ('datetime','timestamp')]]></select>
     <select id="strategyInstanceCreationColumns" resultType="java.lang.String" timeout="3"><![CDATA[SELECT column_name FROM information_schema.columns
 WHERE table_schema=DATABASE() AND table_name='quant_strategy_instance'
-  AND column_name='created_at' AND data_type='datetime' AND is_nullable='YES']]></select>
+  AND column_name IN ('created_at','fill_projection_verified_through') AND data_type='datetime' AND is_nullable='YES']]></select>
 </mapper>
