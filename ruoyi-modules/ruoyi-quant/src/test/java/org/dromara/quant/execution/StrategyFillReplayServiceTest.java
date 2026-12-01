@@ -229,7 +229,7 @@ class StrategyFillReplayServiceTest {
     }
 
     @Test
-    void projectionInvariantFailureLeavesReplayResumableAndDoesNotMarkReady() {
+    void projectionInvariantFailureBlocksInstanceAndDoesNotMarkReady() {
         prepareInstance("BTCUSDT");
         when(mapper.verifiedIntent(1L, "BTCUSDT", 99L)).thenReturn(verifiedOrigin());
         when(orders.selectOne(any())).thenReturn(verifiedOrder());
@@ -239,7 +239,7 @@ class StrategyFillReplayServiceTest {
         assertThrows(IllegalStateException.class, () -> replayWithHistory("BTCUSDT", List.of(trade(2))));
 
         verify(projector).beginReplay(30L);
-        verify(projector, never()).blockReplay(anyLong());
+        verify(projector).blockReplay(30L);
         verify(projector, never()).completeReplay(anyLong(), any(), any(), any());
     }
 
