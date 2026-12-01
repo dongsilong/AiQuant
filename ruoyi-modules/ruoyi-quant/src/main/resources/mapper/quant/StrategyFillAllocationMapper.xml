@@ -337,10 +337,12 @@ SELECT
       LEFT JOIN intent_rows i ON i.credential_id=k.credential_id AND i.symbol=k.symbol AND i.exchange_order_id=k.exchange_order_id
       WHERE i.exchange_order_id IS NULL OR i.row_total<>1
          OR (a.exchange_order_id IS NOT NULL AND (
-              NOT (a.strategy_id <=> i.strategy_id) OR NOT (a.strategy_instance_id <=> i.strategy_instance_id)
+              a.strategy_count>1 OR a.instance_count>1 OR a.side_count>1
+              OR NOT (a.strategy_id <=> i.strategy_id) OR NOT (a.strategy_instance_id <=> i.strategy_instance_id)
               OR NOT (UPPER(a.side) <=> UPPER(i.exchange_side))))
          OR (t.exchange_order_id IS NOT NULL AND (
-              NOT (t.strategy_id <=> i.strategy_id) OR NOT (t.strategy_instance_id <=> i.strategy_instance_id)
+              t.strategy_count>1 OR t.instance_count>1 OR t.side_count>1 OR t.position_side_count>1
+              OR NOT (t.strategy_id <=> i.strategy_id) OR NOT (t.strategy_instance_id <=> i.strategy_instance_id)
               OR NOT (UPPER(t.side) <=> UPPER(i.exchange_side))
               OR NOT (UPPER(t.position_side) <=> UPPER(i.position_side))))
    ) AS order_intent_scope_mismatch_group_count
