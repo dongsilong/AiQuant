@@ -1283,6 +1283,55 @@ class ProtectionOrderServiceTest {
     }
 
     @Test
+    void firstTakeProfitFallbackCancelsStaleStepButPreservesHardStop() {
+        position.setProtectionCycleKey("cycle");
+        QuantProtectionOrder first = order();
+        first.setProtectionType("FIRST_TP");
+        first.setOrderType("TAKE_PROFIT_MARKET");
+        first.setPositionCycleKey("cycle");
+        first.setPositionSide("LONG");
+        first.setStopPrice(new BigDecimal("101"));
+        QuantProtectionOrder step = order();
+        step.setId(8L);
+        step.setClientOrderId("QSTEP_test");
+        step.setProtectionType("STEP_TP");
+        step.setPositionCycleKey("cycle");
+        step.setPositionSide("LONG");
+        step.setStopPrice(new BigDecimal("100"));
+        QuantProtectionOrder hard = order();
+        hard.setId(9L);
+        hard.setClientOrderId("QHARD_test");
+        hard.setProtectionType("HARD_STOP");
+        hard.setPositionCycleKey("cycle");
+        hard.setPositionSide("LONG");
+        hard.setStopPrice(new BigDecimal("99"));
+        List<QuantProtectionOrder> orders = List.of(first, step, hard);
+        java.util.Map<String, String> exchangeStatuses = new java.util.HashMap<>();
+        orders.forEach(order -> exchangeStatuses.put(order.getClientOrderId(), "NEW"));
+        when(mapper.selectList(any())).thenReturn(orders);
+        when(gateway.queryProtectionOrder(any(), any(), any(), any(), any())).thenAnswer(call -> {
+            QuantProtectionOrder local = orders.stream()
+                .filter(order -> order.getClientOrderId().equals(call.getArgument(2))).findFirst().orElseThrow();
+            String status = exchangeStatuses.get(local.getClientOrderId());
+            return new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", local.getExchangeOrderId(), local.getClientOrderId(),
+                status, "SELL", "BOTH", local.getOrderType(), BigDecimal.ONE, local.getStopPrice(), Instant.now(),
+                BigDecimal.ZERO, true, false, null, null);
+        });
+        doAnswer(call -> {
+            ExchangeGateway.CancelProtectionOrderRequest request = call.getArgument(0);
+            exchangeStatuses.put(request.clientOrderId(), "CANCELED");
+            return null;
+        }).when(gateway).cancelProtectionOrder(any());
+
+        assertTrue(service.prepareLocalExit(1L, position, "FIRST_TP"));
+
+        verify(gateway).cancelProtectionOrder(argThat(request -> first.getClientOrderId().equals(request.clientOrderId())));
+        verify(gateway).cancelProtectionOrder(argThat(request -> step.getClientOrderId().equals(request.clientOrderId())));
+        verify(gateway, never()).cancelProtectionOrder(argThat(request -> hard.getClientOrderId().equals(request.clientOrderId())));
+        assertEquals("WORKING", hard.getStatus());
+    }
+
+    @Test
     void cancellationTimeoutCannotAuthorizeLocalClose() {
         position.setProtectionCycleKey("cycle");
         when(mapper.selectList(any())).thenReturn(List.of(order()));

@@ -2591,10 +2591,12 @@ public class ProtectionOrderService {
                     return false;
                 }
             }
-            // 本地接管哪个保护目标，就先撤销并精确确认同类型交易所条件单；
-            // 其它类型保护继续保留，尤其不能因止盈回退而撤掉整仓硬止损。
+            // 首次止盈是部分减仓：同时撤销按旧持仓数量挂载的阶梯止盈，避免缩仓后旧数量继续有效。
+            // 硬止损继续保留；其它保护目标不因首次止盈接管而被撤销。
             for (var order : orders) {
-                if (Objects.equals(protectionType, order.getProtectionType()) && ACTIVE_STATUSES.contains(order.getStatus())
+                boolean targetExit = Objects.equals(protectionType, order.getProtectionType());
+                boolean staleStepAfterFirstProfit = "FIRST_TP".equals(protectionType) && "STEP_TP".equals(order.getProtectionType());
+                if ((targetExit || staleStepAfterFirstProfit) && ACTIVE_STATUSES.contains(order.getStatus())
                     && !cancelOne(credentialId, order, true, true)) {
                     return false;
                 }

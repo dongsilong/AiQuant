@@ -4094,6 +4094,8 @@ before.getEntryPrice());
         runtime.position.setProtectionCycleKey(runtime.state.getPositionCycleKey());
         runtime.state.setPositionQty(refreshed.getQuantity());
         if (exit.markFirstTakeProfitTriggered() && Boolean.TRUE.equals(runtime.state.getFirstTakeProfitTriggered())) {
+            // 首次止盈已由交易所部分成交；立即按刷新后的剩余持仓重建阶梯止盈数量。
+            syncPluginProtections(runtime, context);
             return true;
         }
         return false;
