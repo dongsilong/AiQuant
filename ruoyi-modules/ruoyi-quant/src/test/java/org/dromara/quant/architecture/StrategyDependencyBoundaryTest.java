@@ -54,6 +54,28 @@ class StrategyDependencyBoundaryTest {
             "执行成交投影必须通过运行态投影端口写入持仓视图");
     }
 
+    @Test
+    void runtimeLifecycleMustUseGenericExtensionCoordinator() throws IOException {
+        String runtime = Files.readString(QUANT_SOURCE.resolve("runtime/StrategyRuntimeService.java"));
+        assertTrue(runtime.contains("runtimeExtensionCoordinator.ensureRuntime(plugin"),
+            "策略扩展启动必须通过通用生命周期协调器");
+        assertTrue(runtime.contains("runtimeExtensionCoordinator.stopInstance(instanceId)"),
+            "策略扩展停止必须通过通用生命周期协调器");
+        assertTrue(runtime.contains("runtimeExtensionCoordinator.retainOnly(activeIds)"),
+            "策略扩展清理必须使用统一活动实例集合");
+        assertTrue(runtime.contains("runtimeExtensionCoordinator.renewActiveRuntimeLeases()"),
+            "策略扩展租约续期必须通过通用生命周期协调器");
+        assertTrue(!runtime.contains("klineslope") && !runtime.contains("dualhedge"),
+            "公共运行时不得按具体策略编码分支");
+
+        String coordinator = Files.readString(
+            QUANT_SOURCE.resolve("strategy/StrategyRuntimeExtensionCoordinator.java"));
+        assertTrue(coordinator.contains("pluginRegistry.runtimeExtensions()"),
+            "生命周期协调器必须动态发现扩展，不能维护具体策略清单");
+        assertTrue(coordinator.contains("catch (RuntimeException ex)"),
+            "单个扩展异常不得中断其他扩展的生命周期处理");
+    }
+
     private static void assertNoConcreteStrategyReference(Path sourcePackage, String forbiddenPackage)
         throws IOException {
         assertTrue(Files.isDirectory(sourcePackage), "源码目录不存在: " + sourcePackage);
