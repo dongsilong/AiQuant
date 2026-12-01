@@ -68,6 +68,16 @@ class StrategyDependencyBoundaryTest {
         assertTrue(!runtime.contains("klineslope") && !runtime.contains("dualhedge"),
             "公共运行时不得按具体策略编码分支");
 
+        String supervision = runtime.substring(
+            runtime.indexOf("public void supervise()"),
+            runtime.indexOf("public void assertNoUnresolvedPluginState"));
+        assertTrue(supervision.contains("catch (TradingReconciliationService.SnapshotSupersededException ex) {")
+                && supervision.contains("// 保留实例，避免 retainOnly 将本轮暂时无法核验的持仓/保护运行时误判为失效。\\n                activeIds.add(instance.getId());"),
+            "持仓快照暂时失效时必须保留实例，等待下一轮监督核验");
+        assertTrue(supervision.contains("catch (RuntimeException ex) {")
+                && supervision.contains("// 初始化/刷新异常不等于实例已失效；保留本轮实例，由下一次监督重试。\\n                // 这也覆盖不在普通 activeRuntimes 中的独立策略扩展运行时。\\n                activeIds.add(instance.getId());"),
+            "策略运行时初始化异常不得触发扩展运行时清理");
+
         String coordinator = Files.readString(
             QUANT_SOURCE.resolve("strategy/StrategyRuntimeExtensionCoordinator.java"));
         assertTrue(coordinator.contains("pluginRegistry.runtimeExtensions()"),
