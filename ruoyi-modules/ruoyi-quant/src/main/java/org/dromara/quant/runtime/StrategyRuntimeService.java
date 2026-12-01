@@ -2614,12 +2614,17 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                         proofFailureReason = entryProtectionProofStateFailureReason(runtime.closed, runtime.position != null,
                             runtime.hasPendingAction(), runtime.positionFactsReady, generation, currentGeneration, cycle, currentCycle);
                         if (proofFailureReason == null) {
-                            try {
-                                currentEpoch = leaseService.requireCurrentEpoch(runtime.instance.getId(), runtime.credential.getId(),
-                                    runtime.symbol.getSymbol(), runtime.credential.getCredentialRuntimeVersion());
+                            // 清理可能包含多次 REST 查询/撤单，开始时的本地租约快照可能在清理期间过期。
+                            // 结束时重新续期并读取 fencing epoch，不能只查 epoch 而继续复用旧快照。
+                            StrategyRuntimeLeaseService.LeaseSnapshot verifiedLeaseSnapshot = leaseService.acquireOrRenewSnapshot(
+                                runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(),
+                                runtime.credential.getCredentialRuntimeVersion());
+                            if (verifiedLeaseSnapshot == null) {
+                                proofFailureReason = "LEASE_RENEWAL_FAILED_AFTER_CLEANUP";
+                            } else {
+                                currentEpoch = verifiedLeaseSnapshot.epoch();
+                                updateLeaseSnapshot(runtime, verifiedLeaseSnapshot);
                                 proofFailureReason = entryProtectionProofLeaseFailureReason(epoch, currentEpoch);
-                            } catch (RuntimeException ex) {
-                                proofFailureReason = "LEASE_EPOCH_UNAVAILABLE";
                             }
                         }
                         if (proofFailureReason == null) {
