@@ -81,16 +81,75 @@ class StrategyFillJournalServiceTest {
     }
 
     @Test
-    void completeTestnetFillWithoutStrategyOrderBlocksAffectedInstances() {
-        var completeFill = new ExchangeGateway.TradeSnapshot("BTCUSDT", 101L, 202L, "BUY", BigDecimal.ONE,
+    void completeTestnetFillWithoutStrategyOrderWaitsForProtectionChildBinding() {
+        var completeFill = new ExchangeGateway.TradeSnapshot("BTCUSDT", 101L, 202L, "SELL", BigDecimal.ONE,
             BigDecimal.TEN, new BigDecimal("0.01"), BigDecimal.ZERO,
-            Instant.parse("2026-10-17T00:00:00.123Z"), "USDT", "LONG");
+            Instant.parse("2026-10-17T00:00:00.123Z"), "USDT", "BOTH");
         when(journal.selectByKey(1L, "BTCUSDT", 101L)).thenReturn(null);
+        when(journal.insertRaw(any())).thenReturn(1);
 
-        assertNull(service.attributeCompleteFill(completeFill, null, 1L));
+        assertEquals("CAPTURED", service.attributeCompleteFill(completeFill, null, 1L));
 
-        verify(allocations).blockForUnattributedFill(1L, "BTCUSDT", completeFill.time());
-        verify(journal, never()).insertRaw(any());
+        verify(journal).insertRaw(any());
+        verify(allocations, never()).blockForUnattributedFill(anyLong(), anyString(), any());
+        verify(allocations, never()).allocate(any(), any(), any());
+    }
+
+    @Test
+    void pendingRetryDefersMissingProtectionChildUntilFinalAttributionPass() {
+        var pending = new StrategyFillJournalRecord();
+        pending.setId(77L);
+        pending.setCredentialId(1L);
+        pending.setSymbol("BTCUSDT");
+        pending.setExchangeTradeId(101L);
+        pending.setExchangeOrderId(202L);
+        pending.setSide("SELL");
+        pending.setPositionSide("BOTH");
+        pending.setQuantity(BigDecimal.ONE);
+        pending.setPrice(BigDecimal.TEN);
+        pending.setCommission(new BigDecimal("0.01"));
+        pending.setCommissionAsset("USDT");
+        pending.setRealizedPnl(BigDecimal.ZERO);
+        pending.setTradeTime(java.time.LocalDateTime.ofInstant(
+            Instant.parse("2026-10-17T00:00:00.123Z"), java.time.ZoneOffset.UTC));
+        pending.setAttributionStatus("CAPTURED");
+        when(journal.selectPending(1L, 100)).thenReturn(java.util.List.of(pending));
+        when(orders.selectList(any())).thenReturn(java.util.List.of());
+        when(journal.selectByKey(1L, "BTCUSDT", 101L)).thenReturn(pending);
+
+        assertEquals(0, service.retryPending(1L));
+
+        verify(allocations, never()).blockForUnattributedFill(anyLong(), anyString(), any());
+        verify(journal, never()).updateStatus(anyLong(), eq("WAITING_ORDER"), anyString());
+    }
+
+    @Test
+    void finalPendingRetryBlocksFillStillMissingAnExactOrder() {
+        var pending = new StrategyFillJournalRecord();
+        pending.setId(77L);
+        pending.setCredentialId(1L);
+        pending.setSymbol("BTCUSDT");
+        pending.setExchangeTradeId(101L);
+        pending.setExchangeOrderId(202L);
+        pending.setSide("SELL");
+        pending.setPositionSide("BOTH");
+        pending.setQuantity(BigDecimal.ONE);
+        pending.setPrice(BigDecimal.TEN);
+        pending.setCommission(new BigDecimal("0.01"));
+        pending.setCommissionAsset("USDT");
+        pending.setRealizedPnl(BigDecimal.ZERO);
+        pending.setTradeTime(java.time.LocalDateTime.ofInstant(
+            Instant.parse("2026-10-17T00:00:00.123Z"), java.time.ZoneOffset.UTC));
+        pending.setAttributionStatus("CAPTURED");
+        when(journal.selectPending(1L, 100)).thenReturn(java.util.List.of(pending));
+        when(orders.selectList(any())).thenReturn(java.util.List.of());
+        when(journal.selectByKey(1L, "BTCUSDT", 101L)).thenReturn(pending);
+        when(journal.updateStatus(77L, "WAITING_ORDER", "未找到具有明确策略实例归属的本地订单")).thenReturn(1);
+
+        assertEquals(0, service.retryPending(1L, true));
+
+        verify(allocations).blockForUnattributedFill(1L, "BTCUSDT", pending.getTradeTime().toInstant(java.time.ZoneOffset.UTC));
+        verify(journal).updateStatus(77L, "WAITING_ORDER", "未找到具有明确策略实例归属的本地订单");
     }
 
     @Test
