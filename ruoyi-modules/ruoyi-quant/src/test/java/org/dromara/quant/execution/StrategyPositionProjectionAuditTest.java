@@ -177,6 +177,8 @@ class StrategyPositionProjectionAuditTest {
         assertEquals("0", result.coverage().get("order_partial_quantity_status_mismatch_count"));
         assertEquals("0", result.coverage().get("order_account_fill_vs_executed_quantity_mismatch_count"));
         assertEquals("0", result.coverage().get("order_allocation_vs_account_fill_quantity_mismatch_count"));
+        assertEquals("0", result.coverage().get("order_account_fill_exceeds_original_quantity_count"));
+        assertEquals("0", result.coverage().get("order_rejected_quantity_status_mismatch_count"));
         assertEquals("0", result.coverage().get("order_fill_quantity_coverage_unknown_count"));
         assertEquals("CURRENT_INVENTORY_NOT_TRADE_SNAPSHOT", result.projectionCoverage().get("inventory_coverage_scope"));
         assertEquals(1L, result.sampledStatusCounts().get("CONSISTENT"));
@@ -188,6 +190,7 @@ class StrategyPositionProjectionAuditTest {
         var oversizedExecution = audit.reconcile(1L, "BTCUSDT", 20);
         assertEquals("1", oversizedExecution.coverage().get("order_executed_quantity_exceeds_original_count"));
         assertEquals("1", oversizedExecution.coverage().get("order_filled_quantity_status_mismatch_count"));
+        assertEquals("1", oversizedExecution.coverage().get("order_account_fill_exceeds_original_quantity_count"));
 
         jdbc.update("UPDATE quant_order SET original_quantity=1,executed_quantity=0.5,status='CANCELED' WHERE exchange_order_id=201");
         var canceledPartial = audit.reconcile(1L, "BTCUSDT", 20);
@@ -196,7 +199,15 @@ class StrategyPositionProjectionAuditTest {
         assertEquals("0", canceledPartial.coverage().get("order_partial_quantity_status_mismatch_count"));
         assertEquals("1", canceledPartial.coverage().get("order_account_fill_vs_executed_quantity_mismatch_count"));
 
+        jdbc.update("UPDATE quant_order SET executed_quantity=0.1,status='REJECTED' WHERE exchange_order_id=201");
+        var rejectedWithExecution = audit.reconcile(1L, "BTCUSDT", 20);
+        assertEquals("1", rejectedWithExecution.coverage().get("order_rejected_quantity_status_mismatch_count"));
+
         jdbc.update("UPDATE quant_order SET executed_quantity=1,status='FILLED' WHERE exchange_order_id=201");
+        jdbc.update("UPDATE quant_trade SET quantity=0.75 WHERE exchange_trade_id=101");
+        var ledgerQuantityDrift = audit.reconcile(1L, "BTCUSDT", 20);
+        assertEquals("1", ledgerQuantityDrift.coverage().get("order_allocation_vs_account_fill_quantity_mismatch_count"));
+        jdbc.update("UPDATE quant_trade SET quantity=1 WHERE exchange_trade_id=101");
 
         jdbc.update("UPDATE quant_strategy_position_cycle SET position_cycle_key='cycle-101' WHERE id=301");
         jdbc.update("UPDATE quant_strategy_position_state SET position_cycle_key='cycle-101' WHERE instance_id=8");
