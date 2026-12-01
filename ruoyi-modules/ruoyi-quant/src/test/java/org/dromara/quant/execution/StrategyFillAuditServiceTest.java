@@ -30,7 +30,6 @@ class StrategyFillAuditServiceTest {
         instance.setId(8L);
         instance.setCreatedAt(LocalDateTime.now(ZoneOffset.UTC));
         instance.setFillProjectionVerifiedThrough(LocalDateTime.now(ZoneOffset.UTC));
-        instance.setFillProjectionVerifiedThrough(LocalDateTime.now(ZoneOffset.UTC));
         instance.setFillProjectionStatus("PENDING");
 
         org.mockito.Mockito.when(mapper.countPositionProjectionTables()).thenReturn(0, 1, 2, 3, 3, 3, 3);
@@ -76,6 +75,7 @@ class StrategyFillAuditServiceTest {
 
         assertFalse(audit.isPositionProjectionStatusReady(instance));
         assertFalse(audit.isPositionProjectionReady(instance));
+        org.mockito.Mockito.verify(mapper, org.mockito.Mockito.times(2)).blockStaleProjection(8L);
         org.mockito.Mockito.verify(mapper, org.mockito.Mockito.never()).countUnprojectedStrategyFills(8L);
     }
 
