@@ -45,6 +45,18 @@ class StrategyDependencyBoundaryTest {
     }
 
     @Test
+    void sharedAdminControllerMustNotDependOnConcreteStrategyImplementation() throws IOException {
+        String controller = Files.readString(QUANT_SOURCE.resolve("../controller/QuantAdminController.java").normalize());
+        assertTrue(!controller.contains("KlineSlopeRateStrategy")
+                && !controller.contains(KLINE_SLOPE)
+                && !controller.contains(DUAL_HEDGE),
+            "公共管理控制器不得依赖具体策略实现包");
+        assertTrue(controller.contains("StrategyPluginRegistry")
+                && controller.contains("maximumFavorableReturnRate"),
+            "策略专属展示指标必须通过插件能力计算");
+    }
+
+    @Test
     void executionProjectionMustNotDependOnRuntimePersistence() throws IOException {
         Path projectionService = QUANT_SOURCE.resolve("execution/StrategyPositionProjectionService.java");
         String source = Files.readString(projectionService);
