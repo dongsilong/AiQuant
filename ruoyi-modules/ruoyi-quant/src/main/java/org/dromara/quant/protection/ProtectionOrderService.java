@@ -1602,27 +1602,27 @@ public class ProtectionOrderService {
      * Persist exact exchange cancellation/trigger result before freeing any dispatch guard.
      */
     private static boolean matchesProtectionIdentity(QuantProtectionOrder local, ExchangeGateway.ProtectionOrderSnapshot actual) {
-        if (local == null || actual == null || local.getPositionSide() == null) {
-            return false;
+        return protectionIdentityMismatchReason(local, actual).isEmpty();
+    }
+
+    private static String protectionIdentityMismatchReason(QuantProtectionOrder local, ExchangeGateway.ProtectionOrderSnapshot actual) {
+        if (local == null || actual == null) {
+            return "SNAPSHOT_MISSING";
         }
-        String expectedSide;
-        if ("SHORT".equalsIgnoreCase(local.getPositionSide())) {
-            expectedSide = "BUY";
-        } else if ("LONG".equalsIgnoreCase(local.getPositionSide())) {
-            expectedSide = "SELL";
-        } else {
-            return false;
-        }
-        return local.getClientOrderId() != null && local.getClientOrderId().equals(actual.clientAlgoId())
-            && local.getSymbol() != null && local.getSymbol().equalsIgnoreCase(actual.symbol())
-            && actual.algoId() != null && actual.algoId() > 0
-            && (local.getExchangeOrderId() == null || local.getExchangeOrderId().equals(actual.algoId()))
-            && local.getOrderType() != null && local.getOrderType().equalsIgnoreCase(actual.type())
-            && local.getQuantity() != null && actual.quantity() != null && local.getQuantity().compareTo(actual.quantity()) == 0
-            && local.getStopPrice() != null && actual.triggerPrice() != null && local.getStopPrice().compareTo(actual.triggerPrice()) == 0
-            && expectedSide.equalsIgnoreCase(actual.side())
-            && matchesProtectionExecutionMode(actual.positionSide(), local.getPositionSide(), actual.reduceOnly())
-            && Boolean.FALSE.equals(actual.closePosition());
+        List<String> mismatches = new ArrayList<>();
+        String expectedSide = "SHORT".equalsIgnoreCase(local.getPositionSide()) ? "BUY"
+            : "LONG".equalsIgnoreCase(local.getPositionSide()) ? "SELL" : null;
+        if (local.getClientOrderId() == null || !local.getClientOrderId().equals(actual.clientAlgoId())) mismatches.add("CLIENT_ALGO_ID");
+        if (local.getSymbol() == null || !local.getSymbol().equalsIgnoreCase(actual.symbol())) mismatches.add("SYMBOL");
+        if (actual.algoId() == null || actual.algoId() <= 0) mismatches.add("ALGO_ID_MISSING");
+        if (local.getExchangeOrderId() != null && !local.getExchangeOrderId().equals(actual.algoId())) mismatches.add("ALGO_ID");
+        if (local.getOrderType() == null || !local.getOrderType().equalsIgnoreCase(actual.type())) mismatches.add("ORDER_TYPE");
+        if (local.getQuantity() == null || actual.quantity() == null || local.getQuantity().compareTo(actual.quantity()) != 0) mismatches.add("QUANTITY");
+        if (local.getStopPrice() == null || actual.triggerPrice() == null || local.getStopPrice().compareTo(actual.triggerPrice()) != 0) mismatches.add("TRIGGER_PRICE");
+        if (expectedSide == null || !expectedSide.equalsIgnoreCase(actual.side())) mismatches.add("SIDE");
+        if (!matchesProtectionExecutionMode(actual.positionSide(), local.getPositionSide(), actual.reduceOnly())) mismatches.add("POSITION_MODE");
+        if (!Boolean.FALSE.equals(actual.closePosition())) mismatches.add("CLOSE_POSITION");
+        return String.join(",", mismatches);
     }
 
     private Long persistVerifiedCancelledProtection(Long credentialId, QuantProtectionOrder local, ExchangeGateway.Credential credential, Set<String> allowedStatuses,
@@ -1638,11 +1638,13 @@ public class ProtectionOrderService {
         boolean statusAllowed = allowedStatuses.contains(actual.status()) && !"FINISHED".equalsIgnoreCase(actual.status());
         boolean executionKnown = actual.executedQuantity() != null;
         boolean unfilledWhenRequired = !requireUnfilled || executionKnown && actual.executedQuantity().signum() == 0;
-        boolean identityMatches = matchesProtectionIdentity(local, actual);
+        String identityMismatchReason = protectionIdentityMismatchReason(local, actual);
+        boolean identityMatches = identityMismatchReason.isEmpty();
         if (!statusAllowed || !executionKnown || !unfilledWhenRequired || !identityMatches) {
             log.warn("保护单终态记录不满足释放条件，保持派发阻断: accountId={}, symbol={}, clientAlgoId={}, runMode={}, exchangeStatus={}, executedQuantity={}, " +
-                "statusAllowed={}, executionKnown={}, unfilledWhenRequired={}, identityMatches={}", credentialId, local.getSymbol(),
-                local.getClientOrderId(), credential.runMode(), actual.status(), actual.executedQuantity(), statusAllowed, executionKnown, unfilledWhenRequired, identityMatches);
+                "statusAllowed={}, executionKnown={}, unfilledWhenRequired={}, identityMatches={}, identityMismatchReason={}", credentialId, local.getSymbol(),
+                local.getClientOrderId(), credential.runMode(), actual.status(), actual.executedQuantity(), statusAllowed, executionKnown, unfilledWhenRequired,
+                identityMatches, identityMismatchReason);
             return null;
         }
         if (decisionLogs != null) {
