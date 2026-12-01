@@ -11,7 +11,7 @@ import org.dromara.quant.market.domain.QuantSymbol;
 import org.dromara.quant.market.mapper.QuantSymbolMapper;
 import org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService;
 import org.dromara.quant.runtime.domain.QuantStrategyHedgeRound;
-import org.dromara.quant.strategy.DualHedgeSlopeSignalEvaluator;
+import org.dromara.quant.strategy.dualhedge.DualHedgeSlopeSignalEvaluator;
 import org.dromara.quant.strategy.domain.QuantStrategy;
 import org.dromara.quant.strategy.domain.QuantStrategyInstance;
 import org.dromara.quant.strategy.domain.QuantStrategySymbol;

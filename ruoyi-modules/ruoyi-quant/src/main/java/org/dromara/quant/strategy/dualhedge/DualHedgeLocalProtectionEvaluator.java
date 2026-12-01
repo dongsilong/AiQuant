@@ -1,4 +1,4 @@
-package org.dromara.quant.runtime;
+package org.dromara.quant.strategy.dualhedge;
 
 import org.dromara.quant.util.LeveragedPriceReturn;
 

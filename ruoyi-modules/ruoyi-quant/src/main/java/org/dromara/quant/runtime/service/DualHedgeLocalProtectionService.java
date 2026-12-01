@@ -19,7 +19,7 @@ import org.dromara.quant.market.MarketStreamHub;
 import org.dromara.quant.position.domain.QuantPosition;
 import org.dromara.quant.position.mapper.QuantPositionMapper;
 import org.dromara.quant.protection.ProtectionOrderService;
-import org.dromara.quant.runtime.DualHedgeLocalProtectionEvaluator;
+import org.dromara.quant.strategy.dualhedge.DualHedgeLocalProtectionEvaluator;
 import org.dromara.quant.util.LeveragedPriceReturn;
 import org.dromara.quant.runtime.PositionProtectionState;
 import org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService;

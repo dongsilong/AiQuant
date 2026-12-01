@@ -1,4 +1,4 @@
-package org.dromara.quant.strategy;
+package org.dromara.quant.strategy.dualhedge;
 
 import org.dromara.quant.exchange.ExchangeGateway;
 import org.junit.jupiter.api.Test;

@@ -1,4 +1,6 @@
-package org.dromara.quant.strategy;
+package org.dromara.quant.strategy.dualhedge;
+
+import org.dromara.quant.strategy.*;
 
 import lombok.RequiredArgsConstructor;
 import org.dromara.quant.strategy.dualhedge.DualHedgeRuntimePort;
@@ -77,7 +79,7 @@ public class DualHedgeSlopeStrategy implements StrategyRuntimeExtension {
 
     @Override
     public boolean hasUnresolvedRuntimeState(Long strategyId) {
-        return runtimePort.hasUnresolvedRounds(strategyId);
+        return runtimePort.hasUnresolvedRuntimeState(strategyId);
     }
 
     @Override

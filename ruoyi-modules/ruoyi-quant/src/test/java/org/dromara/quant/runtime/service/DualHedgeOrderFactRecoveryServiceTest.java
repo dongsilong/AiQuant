@@ -100,8 +100,8 @@ class DualHedgeOrderFactRecoveryServiceTest {
         assertEquals(List.of("round-1", "round-1"), recoveredStates.getAllValues().stream()
             .map(org.dromara.quant.runtime.domain.QuantStrategyPositionState::getStrategyCycleKey).toList());
         assertEquals(List.of(
-            org.dromara.quant.runtime.DualHedgePositionCycleKey.of("round-1", "LONG"),
-            org.dromara.quant.runtime.DualHedgePositionCycleKey.of("round-1", "SHORT")),
+            org.dromara.quant.strategy.dualhedge.DualHedgePositionCycleKey.of("round-1", "LONG"),
+            org.dromara.quant.strategy.dualhedge.DualHedgePositionCycleKey.of("round-1", "SHORT")),
             recoveredStates.getAllValues().stream()
                 .map(org.dromara.quant.runtime.domain.QuantStrategyPositionState::getPositionCycleKey).toList());
         assertEquals(List.of(true, true), recoveredStates.getAllValues().stream()
@@ -157,8 +157,8 @@ class DualHedgeOrderFactRecoveryServiceTest {
         assertEquals(List.of("round-2", "round-2"), recoveredStates.getAllValues().stream()
             .map(org.dromara.quant.runtime.domain.QuantStrategyPositionState::getStrategyCycleKey).toList());
         assertEquals(List.of(
-            org.dromara.quant.runtime.DualHedgePositionCycleKey.of("round-2", "LONG"),
-            org.dromara.quant.runtime.DualHedgePositionCycleKey.of("round-2", "SHORT")),
+            org.dromara.quant.strategy.dualhedge.DualHedgePositionCycleKey.of("round-2", "LONG"),
+            org.dromara.quant.strategy.dualhedge.DualHedgePositionCycleKey.of("round-2", "SHORT")),
             recoveredStates.getAllValues().stream()
                 .map(org.dromara.quant.runtime.domain.QuantStrategyPositionState::getPositionCycleKey).toList());
         assertEquals(List.of(true, true), recoveredStates.getAllValues().stream()

@@ -13,7 +13,7 @@ import org.dromara.quant.order.domain.QuantOrder;
 import org.dromara.quant.order.mapper.QuantOrderMapper;
 import org.dromara.quant.position.domain.QuantPosition;
 import org.dromara.quant.position.mapper.QuantPositionMapper;
-import org.dromara.quant.runtime.DualHedgePositionCycleKey;
+import org.dromara.quant.strategy.dualhedge.DualHedgePositionCycleKey;
 import org.dromara.quant.runtime.domain.QuantStrategyHedgeRound;
 import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
 import org.springframework.stereotype.Service;
