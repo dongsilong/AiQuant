@@ -55,14 +55,18 @@ class StrategyPositionProjectionTransactionTest {
         assertEquals("REBUILDING", fixture.jdbc().queryForObject(
             "SELECT fill_projection_status FROM quant_strategy_instance WHERE id=4", String.class));
         assertThrows(IllegalStateException.class, () -> service.completeReplay(4L,
-            java.time.LocalDateTime.parse("2026-10-17T00:00:00.123"), 101L));
+            java.time.LocalDateTime.parse("2026-10-17T00:00:00.123"), 101L,
+            java.time.LocalDateTime.parse("2026-10-17T00:00:01.123")));
         assertEquals("REBUILDING", fixture.jdbc().queryForObject(
             "SELECT fill_projection_status FROM quant_strategy_instance WHERE id=4", String.class));
 
         service.project(1L, order(), fill(), StrategyPositionAccounting.PositionSide.LONG, StrategyPositionAccounting.Role.OPEN);
-        service.completeReplay(4L, java.time.LocalDateTime.parse("2026-10-17T00:00:00.123"), 101L);
+        service.completeReplay(4L, java.time.LocalDateTime.parse("2026-10-17T00:00:00.123"), 101L,
+            java.time.LocalDateTime.parse("2026-10-18T00:00:00.000"));
         assertEquals("READY", fixture.jdbc().queryForObject(
             "SELECT fill_projection_status FROM quant_strategy_instance WHERE id=4", String.class));
+        assertEquals("2026-10-18 00:00:00.0", fixture.jdbc().queryForObject(
+            "SELECT CAST(fill_projection_verified_through AS VARCHAR) FROM quant_strategy_instance WHERE id=4", String.class));
 
         service.beginReplay(4L);
         service.blockReplay(4L);
@@ -198,7 +202,8 @@ class StrategyPositionProjectionTransactionTest {
         jdbc.execute("""
             CREATE TABLE quant_strategy_instance (
               id BIGINT PRIMARY KEY, fill_projection_status VARCHAR(16) NOT NULL,
-              fill_projection_trade_time TIMESTAMP, fill_projection_trade_id BIGINT)
+              fill_projection_trade_time TIMESTAMP, fill_projection_trade_id BIGINT,
+              fill_projection_verified_through TIMESTAMP)
             """);
         jdbc.update("INSERT INTO quant_strategy_instance (id,fill_projection_status) VALUES (4,'REBUILDING')");
         jdbc.execute("""
