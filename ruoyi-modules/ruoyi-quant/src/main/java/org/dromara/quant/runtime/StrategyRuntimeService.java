@@ -569,13 +569,14 @@ public class StrategyRuntimeService {
                 }
             } catch (TradingReconciliationService.SnapshotSupersededException ex) {
                 // 快照被更新的私有流事实作废时，协调服务已安排只读重试；这不是策略执行故障。
-                // 已存在的 Runtime 保持运行，尚未创建的 Runtime 留待下一轮监督重新初始化。
-                if (activeRuntimes.containsKey(instance.getId())) {
-                    activeIds.add(instance.getId());
-                }
+                // 保留实例，避免 retainOnly 将本轮暂时无法核验的持仓/保护运行时误判为失效。
+                activeIds.add(instance.getId());
                 log.warn("账户持仓快照已被更新事件覆盖，等待只读重试 instanceId={} credentialId={} message={}",
                     instance.getId(), instance.getCredentialId(), ex.getMessage());
             } catch (RuntimeException ex) {
+                // 初始化/刷新异常不等于实例已失效；保留本轮实例，由下一次监督重试。
+                // 这也覆盖不在普通 activeRuntimes 中的独立策略扩展运行时。
+                activeIds.add(instance.getId());
                 recordError(instance, ex);
             }
         }
