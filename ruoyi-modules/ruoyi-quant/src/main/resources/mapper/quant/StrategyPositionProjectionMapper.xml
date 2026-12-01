@@ -49,14 +49,17 @@ WHERE id=#{instanceId} AND fill_projection_status=#{projectionStatus}
        fill_projection_verified_through
 FROM quant_strategy_instance WHERE id=#{instanceId} FOR UPDATE]]></select>
     <update id="blockInstancesForUnattributedFill" timeout="3"><![CDATA[
-UPDATE quant_strategy_instance i
-JOIN quant_strategy_symbol ss ON ss.id=i.strategy_symbol_id
-JOIN quant_symbol s ON s.id=ss.symbol_id
-SET i.fill_projection_status='BLOCKED'
-WHERE i.credential_id=#{credentialId}
-  AND UPPER(s.symbol)=UPPER(#{symbol})
-  AND (#{tradeTime} IS NULL OR i.created_at IS NULL OR i.created_at<=#{tradeTime})
-  AND i.fill_projection_status IN ('PENDING','READY','BLOCKED','REBUILDING')
+UPDATE quant_strategy_instance
+SET fill_projection_status='BLOCKED'
+WHERE credential_id=#{credentialId}
+  AND (#{tradeTime} IS NULL OR created_at IS NULL OR created_at<=#{tradeTime})
+  AND fill_projection_status IN ('PENDING','READY','BLOCKED','REBUILDING')
+  AND EXISTS (
+      SELECT 1 FROM quant_strategy_symbol ss
+      JOIN quant_symbol s ON s.id=ss.symbol_id
+      WHERE ss.id=quant_strategy_instance.strategy_symbol_id
+        AND UPPER(s.symbol)=UPPER(#{symbol})
+  )
 ]]></update>
     <insert id="openCycle" timeout="3"><![CDATA[INSERT INTO quant_strategy_position_cycle
 (id,credential_id,symbol,strategy_instance_id,position_side,
