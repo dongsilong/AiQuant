@@ -67,6 +67,10 @@ public class StrategyFillJournalService {
             return updateStatus(record, CONFLICT, message);
         } catch (StrategyFillAllocationService.PersistenceException persistenceFailure) {
             throw persistenceFailure;
+        } catch (StrategyFillAllocationService.ProjectionInvariantException invariantFailure) {
+            throw invariantFailure;
+        } catch (StrategyFillAllocationService.ProjectionPendingException pending) {
+            return updateStatus(record, PENDING_FACTS, safeReason(pending.getMessage()));
         } catch (IllegalStateException incomplete) {
             String message = safeReason(incomplete.getMessage());
             if (message == null) {
@@ -101,6 +105,10 @@ public class StrategyFillJournalService {
             return CONFLICT;
         } catch (StrategyFillAllocationService.PersistenceException persistenceFailure) {
             throw persistenceFailure;
+        } catch (StrategyFillAllocationService.ProjectionInvariantException invariantFailure) {
+            throw invariantFailure;
+        } catch (StrategyFillAllocationService.ProjectionPendingException pending) {
+            return PENDING_FACTS;
         } catch (IllegalStateException incomplete) {
             return PENDING_FACTS;
         }
