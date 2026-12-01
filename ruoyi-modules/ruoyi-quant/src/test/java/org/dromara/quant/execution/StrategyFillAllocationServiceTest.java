@@ -192,7 +192,7 @@ class StrategyFillAllocationServiceTest {
         org.mockito.Mockito.when(mapper.insertAllocation(anyLong(), anyString(), anyLong(), anyLong(), anyLong(), anyLong(),
             anyString(), any(), any(), any(), anyString(), any(), any())).thenReturn(0);
 
-        var service = new StrategyFillAllocationService(mapper, org.mockito.Mockito.mock(StrategyPositionProjectionService.class));
+        var service = new StrategyFillAllocationService(mapper, readyProjector());
 
         var failure = assertThrows(StrategyFillAllocationService.PersistenceException.class, () -> service.allocate(fill("1.25"), order, 2L));
 
@@ -229,7 +229,7 @@ class StrategyFillAllocationServiceTest {
         org.mockito.Mockito.when(mapper.insertAllocation(anyLong(), anyString(), anyLong(), anyLong(), anyLong(), anyLong(),
             anyString(), any(), any(), any(), anyString(), any(), any())).thenThrow(new DuplicateKeyException("concurrent insert"));
 
-        assertDoesNotThrow(() -> new StrategyFillAllocationService(mapper, org.mockito.Mockito.mock(StrategyPositionProjectionService.class)).allocate(fill("1.25"), order, 2L));
+        assertDoesNotThrow(() -> new StrategyFillAllocationService(mapper, readyProjector()).allocate(fill("1.25"), order, 2L));
 
         org.mockito.Mockito.verify(mapper, org.mockito.Mockito.times(2)).getAllocation(2L, "BTCUSDT", 9007199254740993L);
     }
@@ -262,7 +262,7 @@ class StrategyFillAllocationServiceTest {
             anyString(), any(), any(), any(), anyString(), any(), any())).thenThrow(new DuplicateKeyException("concurrent insert"));
 
         var failure = assertThrows(StrategyFillAllocationService.ConflictException.class,
-            () -> new StrategyFillAllocationService(mapper, org.mockito.Mockito.mock(StrategyPositionProjectionService.class)).allocate(fill("1.25"), order, 2L));
+            () -> new StrategyFillAllocationService(mapper, readyProjector()).allocate(fill("1.25"), order, 2L));
 
         assertTrue(failure.getMessage().contains("allocated_qty"));
         org.mockito.Mockito.verify(mapper, org.mockito.Mockito.times(2)).getAllocation(2L, "BTCUSDT", 9007199254740993L);
