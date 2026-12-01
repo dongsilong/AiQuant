@@ -65,9 +65,12 @@ public class StrategyFillReplayService {
 
     private InstanceScope loadInstanceScope(long credentialId, long instanceId) {
         QuantStrategyInstance instance = instances.selectById(instanceId);
-        if (instance == null || !Objects.equals(instance.getCredentialId(), credentialId)
-            || instance.getStrategySymbolId() == null) {
+        if (instance == null || !Objects.equals(instance.getCredentialId(), credentialId)) {
             throw new IllegalArgumentException("Strategy instance does not belong to the requested credential");
+        }
+        if (instance.getStrategySymbolId() == null || instance.getStrategyId() == null || instance.getStrategyId() <= 0) {
+            projector.blockReplay(instanceId);
+            throw new IllegalStateException("Strategy instance has no valid strategy or symbol binding");
         }
         if (instance.getCreatedAt() == null) {
             projector.blockReplay(instanceId);
@@ -87,7 +90,7 @@ public class StrategyFillReplayService {
             projector.blockReplay(instanceId);
             throw new IllegalStateException("Strategy instance trading symbol is invalid", invalidSymbol);
         }
-        return new InstanceScope(normalizedSymbol, instance.getCreatedAt().toInstant(ZoneOffset.UTC));
+        return new InstanceScope(normalizedSymbol, instance.getCreatedAt().toInstant(ZoneOffset.UTC), instance.getStrategyId());
     }
 
     private ReplayResult replayVerified(long credentialId, long instanceId, InstanceScope scope,
@@ -98,14 +101,14 @@ public class StrategyFillReplayService {
             projector.blockReplay(instanceId);
             throw new IllegalStateException("Collector-verified history does not cover the persisted instance lifetime");
         }
-        ReplayResult result = replayInternal(credentialId, scope.symbol(), instanceId, history, fixedUpperBound);
+        ReplayResult result = replayInternal(credentialId, scope.symbol(), instanceId, scope.strategyId(), history, fixedUpperBound);
         if (result.quarantined() > 0) {
             projector.blockReplay(instanceId);
         }
         return result;
     }
 
-    private ReplayResult replayInternal(long credentialId, String normalizedSymbol, long instanceId,
+    private ReplayResult replayInternal(long credentialId, String normalizedSymbol, long instanceId, long expectedStrategyId,
                                         StrictBinanceTradeCollector.VerifiedHistory history, Instant fixedUpperBound) {
         if (credentialId <= 0 || history == null) {
             throw new IllegalStateException("Complete, authenticated fill history required");
@@ -141,7 +144,7 @@ public class StrategyFillReplayService {
         sorted.sort(Comparator.comparing(ExchangeGateway.TradeSnapshot::time).thenComparing(ExchangeGateway.TradeSnapshot::tradeId));
 
         List<VerifiedFill> verified = new ArrayList<>(sorted.size());
-        Long strategyId = null;
+        Long strategyId = expectedStrategyId;
         for (var trade : sorted) {
             QuantOrder order = orders.selectOne(new LambdaQueryWrapper<QuantOrder>()
                 .eq(QuantOrder::getCredentialId, credentialId)
@@ -159,8 +162,10 @@ public class StrategyFillReplayService {
                 return quarantined(trade.tradeId());
             }
             strategyId = originStrategyId;
-            if (order == null || order.getClientOrderId() == null
-                || !order.getClientOrderId().equals(origin.get("client_order_id"))
+            if (order == null || !Objects.equals(order.getCredentialId(), credentialId)
+                || !normalizedSymbol.equals(TradingSymbolValidator.normalize(order.getSymbol()))
+                || !Objects.equals(order.getExchangeOrderId(), trade.orderId())
+                || order.getClientOrderId() == null || !order.getClientOrderId().equals(origin.get("client_order_id"))
                 || !Objects.equals(order.getStrategyId(), originStrategyId)
                 || !Objects.equals(order.getStrategyInstanceId(), originInstanceId)) {
                 return quarantined(trade.tradeId());
@@ -200,7 +205,7 @@ public class StrategyFillReplayService {
         return new ReplayResult(0, 1, tradeId == null ? List.of() : List.of(tradeId));
     }
 
-    private record InstanceScope(String symbol, Instant createdAt) {
+    private record InstanceScope(String symbol, Instant createdAt, long strategyId) {
     }
 
     private record VerifiedFill(QuantOrder order, ExchangeGateway.TradeSnapshot trade,
