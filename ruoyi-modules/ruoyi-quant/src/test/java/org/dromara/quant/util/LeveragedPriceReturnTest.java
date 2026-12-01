@@ -26,6 +26,16 @@ class LeveragedPriceReturnTest {
     }
 
     @Test
+    void convertsContractPriceReturnToLongAndShortTriggerPrices() {
+        assertEquals(new BigDecimal("100.5"),
+            LeveragedPriceReturn.priceForReturn(new BigDecimal("100"), "LONG",
+                new BigDecimal("0.05"), 10));
+        assertEquals(new BigDecimal("99.5"),
+            LeveragedPriceReturn.priceForReturn(new BigDecimal("100"), "SHORT",
+                new BigDecimal("0.05"), 10));
+    }
+
+    @Test
     void calculatesLongAndShortLeveragedReturn() {
         assertEquals(new BigDecimal("0.100000000000"),
             LeveragedPriceReturn.leveragedReturn("LONG", new BigDecimal("101"), new BigDecimal("100"), 10));
