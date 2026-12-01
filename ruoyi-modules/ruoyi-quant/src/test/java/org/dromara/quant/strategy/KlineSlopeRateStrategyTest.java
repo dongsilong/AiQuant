@@ -18,7 +18,8 @@ class KlineSlopeRateStrategyTest {
         Map<String, Object> frozen = strategy.freezePositionParams(Map.of("localStopLossRate", "0.08"));
         assertEquals(3, strategy.protectionPolicyVersion(frozen));
         assertTrue(strategy.supportsFrozenPositionParams(frozen));
-        assertEquals(0, new BigDecimal("0.08").compareTo(strategy.frozenStopLossRatio(frozen)));
+        org.junit.jupiter.api.Assertions.assertNull(strategy.frozenStopLossRatio(frozen));
+        assertEquals(0, new BigDecimal("0.08").compareTo(KlineSlopeRateStrategy.localStopLossRate(frozen)));
 
         Map<String, Object> legacyV2 = Map.of(KlineSlopeRateStrategy.PROTECTION_POLICY_VERSION_KEY, 2);
         assertEquals(2, strategy.protectionPolicyVersion(legacyV2));

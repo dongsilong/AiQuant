@@ -72,7 +72,8 @@ public final class KlineSlopeRateStrategy implements StrategyPlugin {
 
     @Override
     public BigDecimal frozenStopLossRatio(Map<String, Object> params) {
-        return localStopLossRate(params);
+        // 本地兜底止损由冻结的策略参数快照负责；固定硬止损比例由 Runtime 的策略止损配置独立冻结。
+        return null;
     }
 
     @Override
