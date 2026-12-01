@@ -114,14 +114,14 @@ public class StrategyFillReplayService {
         for (var trade : sorted) {
             if (trade == null || trade.time() == null || trade.tradeId() == null || trade.tradeId() <= 0
                 || trade.orderId() == null || trade.side() == null) {
-                quarantined(instanceId, trade == null ? null : trade.tradeId());
+                quarantined(trade == null ? null : trade.tradeId());
                 throw new IllegalStateException("Invalid Binance fill in replay window");
             }
             String tradeSymbol;
             try {
                 tradeSymbol = TradingSymbolValidator.normalize(trade.symbol());
             } catch (IllegalArgumentException invalidSymbol) {
-                quarantined(instanceId, trade.tradeId());
+                quarantined(trade.tradeId());
                 throw new IllegalStateException("Invalid Binance fill symbol in replay window", invalidSymbol);
             }
             if (!normalizedSymbol.equals(tradeSymbol) || trade.commissionAsset() == null
@@ -195,7 +195,7 @@ public class StrategyFillReplayService {
         return new ReplayResult(verified.size(), 0, List.of());
     }
 
-    private ReplayResult quarantined(Long instanceId, Long tradeId) {
+    private ReplayResult quarantined(Long tradeId) {
         return new ReplayResult(0, 1, tradeId == null ? List.of() : List.of(tradeId));
     }
 
