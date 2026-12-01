@@ -167,8 +167,9 @@ public class StrategyPositionProjectionService {
                 throw new IllegalStateException("Strategy ownership changed within inventory lock");
             }
             Map<String, Object> projectionCursor = mapper.replayCursor(instanceId);
-            if (projectionCursor == null || !expectedProjectionStatus.equals(projectionCursor.get("fill_projection_status"))) {
-                throw new IllegalStateException("Strategy fill projection instance is not REBUILDING");
+            if (projectionCursor == null || !expectedProjectionStatus.equals(projectionCursor.get("fill_projection_status"))
+                || "READY".equals(expectedProjectionStatus) && time(projectionCursor, "fill_projection_verified_through") == null) {
+                throw new IllegalStateException("Strategy fill projection instance is not verified for the requested projection phase");
             }
             LocalDateTime cursorTime = time(projectionCursor, "fill_projection_trade_time");
             Long cursorTradeId = projectionCursor.get("fill_projection_trade_id") == null ? null : asLong(projectionCursor, "fill_projection_trade_id");
