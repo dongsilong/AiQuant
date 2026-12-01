@@ -322,6 +322,7 @@ class StrategyPositionProjectionAuditTest {
         assertEquals("0", missingProjection.projectionCoverage().get("cycle_event_open_time_mismatch_count"));
         assertEquals("0", missingProjection.projectionCoverage().get("cycle_event_close_time_mismatch_count"));
         assertEquals("0", missingProjection.projectionCoverage().get("cycle_event_close_exceeds_open_count"));
+        assertEquals("0", missingProjection.projectionCoverage().get("cycle_event_reopened_after_flat_count"));
         assertEquals("0", missingProjection.projectionCoverage().get("cycle_event_invalid_fill_role_count"));
         assertEquals("0", missingProjection.projectionCoverage().get("cycle_event_fill_side_role_mismatch_count"));
         assertEquals("0", missingProjection.projectionCoverage().get("duplicate_runtime_state_group_count"));
@@ -360,6 +361,26 @@ class StrategyPositionProjectionAuditTest {
               (494,1,'BTCUSDT',7,8,996,108,208,'LONG','OPEN','cycle-996','BUY',0.5,23,0.01,'BNB',0,TIMESTAMP '2026-11-30 00:00:10')
             """);
         jdbc.update("""
+            INSERT INTO quant_strategy_position_cycle VALUES
+              (994,1,'BTCUSDT',8,'LONG',7,'cycle-994',TIMESTAMP '2026-11-30 00:00:11',TIMESTAMP '2026-11-30 00:00:14')
+            """);
+        jdbc.update("""
+            INSERT INTO quant_strategy_position_fill_event VALUES
+              (493,1,'BTCUSDT',7,8,994,109,209,'LONG','OPEN','cycle-994','BUY',1,24,0.01,'BNB',0,TIMESTAMP '2026-11-30 00:00:11')
+            """);
+        jdbc.update("""
+            INSERT INTO quant_strategy_position_fill_event VALUES
+              (492,1,'BTCUSDT',7,8,994,110,210,'LONG','CLOSE','cycle-994','SELL',1,24,0.01,'BNB',0,TIMESTAMP '2026-11-30 00:00:12')
+            """);
+        jdbc.update("""
+            INSERT INTO quant_strategy_position_fill_event VALUES
+              (491,1,'BTCUSDT',7,8,994,111,211,'LONG','OPEN','cycle-994','BUY',1,25,0.01,'BNB',0,TIMESTAMP '2026-11-30 00:00:13')
+            """);
+        jdbc.update("""
+            INSERT INTO quant_strategy_position_fill_event VALUES
+              (490,1,'BTCUSDT',7,8,994,112,212,'LONG','CLOSE','cycle-994','SELL',1,25,0.01,'BNB',0,TIMESTAMP '2026-11-30 00:00:14')
+            """);
+        jdbc.update("""
             INSERT INTO quant_strategy_position_state VALUES
               (8,'cycle-103',1,20,0)
             """);
@@ -372,6 +393,7 @@ class StrategyPositionProjectionAuditTest {
         assertEquals("1", structuralDrift.projectionCoverage().get("cycle_event_open_time_mismatch_count"));
         assertEquals("1", structuralDrift.projectionCoverage().get("cycle_event_close_time_mismatch_count"));
         assertEquals("1", structuralDrift.projectionCoverage().get("cycle_event_close_exceeds_open_count"));
+        assertEquals("1", structuralDrift.projectionCoverage().get("cycle_event_reopened_after_flat_count"));
         assertEquals("0", structuralDrift.projectionCoverage().get("cycle_event_invalid_fill_role_count"));
         assertEquals("1", structuralDrift.projectionCoverage().get("cycle_event_fill_side_role_mismatch_count"));
         assertEquals("1", structuralDrift.projectionCoverage().get("duplicate_runtime_state_group_count"));
