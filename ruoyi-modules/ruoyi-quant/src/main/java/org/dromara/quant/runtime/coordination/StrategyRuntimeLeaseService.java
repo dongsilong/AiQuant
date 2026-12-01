@@ -9,6 +9,7 @@ import org.springframework.stereotype.Service;
 
 import java.util.Locale;
 import java.util.UUID;
+import java.util.Map;
 
 /**
  * 基于 MySQL 的分布式策略运行租约。
@@ -65,6 +66,22 @@ public class StrategyRuntimeLeaseService {
                 Math.max(1, Math.max(15, properties.getRuntime().getLeaseSeconds()) - 2));
             return new LeaseSnapshot(epoch, startedAtNanos + leaseNanos);
         } catch (RuntimeException ex) {
+            return null;
+        }
+    }
+
+    /**
+     * 读取当前有效租约的归属信息，仅返回实例 ID、截止时间和 Token 是否匹配，不暴露 Token。
+     */
+    public Map<String, Object> inspectActiveLeaseOwner(Long credentialId, String symbol, Long instanceId) {
+        if (credentialId == null || symbol == null || symbol.isBlank() || instanceId == null) {
+            return null;
+        }
+        try {
+            return mapper.findActiveLeaseOwner(credentialId, symbol.toUpperCase(Locale.ROOT), ownerToken(instanceId));
+        } catch (RuntimeException ex) {
+            log.warn("策略运行租约归属诊断查询失败 instanceId={} credentialId={} symbol={}",
+                instanceId, credentialId, symbol, ex);
             return null;
         }
     }
