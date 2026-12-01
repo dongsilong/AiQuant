@@ -45,13 +45,18 @@ class ProtectionOrderJournalServiceTest {
     }
 
     private ExchangeGateway.ProtectionOrderSnapshot actual(String positionSide) {
+        boolean reduceOnly = "BOTH".equalsIgnoreCase(positionSide);
         return new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 81L, "QFTP_test", "FINISHED", "SELL", positionSide,
-            "TAKE_PROFIT_MARKET", BigDecimal.ONE, BigDecimal.TEN, Instant.now(), BigDecimal.ONE, true, false, 91L, BigDecimal.TEN);
+            "TAKE_PROFIT_MARKET", BigDecimal.ONE, BigDecimal.TEN, Instant.now(), BigDecimal.ONE, reduceOnly, false, 91L, BigDecimal.TEN);
     }
 
     private ExchangeGateway.OrderSnapshot child(Long id) {
+        return child(id, "BOTH", true);
+    }
+
+    private ExchangeGateway.OrderSnapshot child(Long id, String positionSide, boolean reduceOnly) {
         return new ExchangeGateway.OrderSnapshot("BTCUSDT", id, "child-client", "SELL", "MARKET", "FILLED", BigDecimal.ZERO,
-            BigDecimal.ONE, BigDecimal.ONE, Instant.now(), BigDecimal.TEN);
+            BigDecimal.ONE, BigDecimal.ONE, Instant.now(), BigDecimal.TEN, positionSide, reduceOnly, Instant.now(), false);
     }
 
     @Test
@@ -81,8 +86,49 @@ class ProtectionOrderJournalServiceTest {
     @Test
     void hedgeChildAlsoRecordsImmutableCloseRole() {
         when(orders.insert(any(QuantOrder.class))).thenReturn(1);
-        assertTrue(journal.bindChild(credential, local(), actual("LONG"), child(91L), BigDecimal.ZERO));
+        assertTrue(journal.bindChild(credential, local(), actual("LONG"), child(91L, "LONG", false), BigDecimal.ZERO));
+        var saved = org.mockito.ArgumentCaptor.forClass(QuantOrder.class);
+        verify(orders).insert(saved.capture());
+        assertEquals("LONG", saved.getValue().getPositionSide());
+        assertFalse(saved.getValue().getReduceOnly());
+        assertFalse(saved.getValue().getClosePosition());
         verify(intents).recordVerifiedProtectionChild(1L, 2L, 3L, "BTCUSDT", "cycle-a", "LONG", "SELL", 91L, "child-client");
+    }
+
+    @Test
+    void hedgeChildRejectsReduceOnlyWhenExchangeReportsItAsEnabled() {
+        when(orders.insert(any(QuantOrder.class))).thenReturn(1);
+        assertThrows(IllegalStateException.class,
+            () -> journal.bindChild(credential, local(), actual("LONG"), child(91L, "LONG", true), BigDecimal.ZERO));
+        verifyNoInteractions(orders);
+    }
+
+    @Test
+    void priorHedgeTerminalProtectionFillContributesToReducedAlgoQuantity() {
+        var current = local();
+        current.setId(80L);
+        var prior = local();
+        prior.setId(71L);
+        prior.setClientOrderId("QFTP_previous");
+        prior.setStatus("PARTIALLY_FILLED");
+        prior.setExecutedQuantity(new BigDecimal("0.5"));
+        var child = new QuantOrder();
+        child.setExchangeOrderId(91L);
+        child.setExchangeCreatedAt(java.time.LocalDateTime.ofInstant(Instant.parse("2026-12-01T00:00:02Z"), java.time.ZoneOffset.UTC));
+        child.setStatus("CANCELED");
+        child.setOriginalQuantity(BigDecimal.ONE);
+        child.setExecutedQuantity(new BigDecimal("0.5"));
+        child.setClientOrderId("QFTP_previous");
+        child.setReduceOnly(false);
+        child.setClosePosition(false);
+        child.setSide("SELL");
+        child.setPositionSide("LONG");
+        when(orders.selectList(any())).thenReturn(List.of(child));
+
+        BigDecimal executed = journal.priorProtectionExecutedAfter(1L, current, List.of(prior),
+            Instant.parse("2026-12-01T00:00:01Z"));
+
+        assertEquals(0, new BigDecimal("0.5").compareTo(executed));
     }
 
     @Test
