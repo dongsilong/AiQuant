@@ -97,7 +97,7 @@ public class StrategyFillReplayService {
             || history.to().toEpochMilli() != fixedUpperBound.toEpochMilli()) {
             throw new IllegalStateException("Collector-verified history does not cover the persisted instance lifetime");
         }
-        ReplayResult result = replayInternal(credentialId, scope.symbol(), instanceId, history);
+        ReplayResult result = replayInternal(credentialId, scope.symbol(), instanceId, history, fixedUpperBound);
         if (result.quarantined() > 0) {
             projector.blockReplay(instanceId);
         }
@@ -105,7 +105,7 @@ public class StrategyFillReplayService {
     }
 
     private ReplayResult replayInternal(long credentialId, String normalizedSymbol, long instanceId,
-                                        StrictBinanceTradeCollector.VerifiedHistory history) {
+                                        StrictBinanceTradeCollector.VerifiedHistory history, Instant fixedUpperBound) {
         if (credentialId <= 0 || history == null) {
             throw new IllegalStateException("Complete, authenticated fill history required");
         }
@@ -189,7 +189,7 @@ public class StrategyFillReplayService {
         LocalDateTime lastTime = verified.isEmpty() ? null
             : LocalDateTime.ofInstant(verified.getLast().trade().time(), ZoneOffset.UTC);
         Long lastTradeId = verified.isEmpty() ? null : verified.getLast().trade().tradeId();
-        projector.completeReplay(instanceId, lastTime, lastTradeId);
+        projector.completeReplay(instanceId, lastTime, lastTradeId, LocalDateTime.ofInstant(fixedUpperBound, ZoneOffset.UTC));
         return new ReplayResult(verified.size(), 0, List.of());
     }
 
