@@ -69,6 +69,29 @@ class StrategyFillJournalServiceTest {
     }
 
     @Test
+    void completeTestnetFillProjectsWithoutCreatingRawJournalRow() {
+        var completeFill = new ExchangeGateway.TradeSnapshot("BTCUSDT", 101L, 202L, "BUY", BigDecimal.ONE,
+            BigDecimal.TEN, new BigDecimal("0.01"), BigDecimal.ZERO,
+            Instant.parse("2026-10-17T00:00:00.123Z"), "USDT", "LONG");
+        var order = new QuantOrder();
+        order.setCredentialId(1L);
+        order.setSymbol("BTCUSDT");
+        order.setExchangeOrderId(202L);
+        order.setStrategyId(3L);
+        order.setStrategyInstanceId(4L);
+        order.setClientOrderId("client-202");
+        order.setSide("BUY");
+        order.setPositionSide("LONG");
+        when(journal.selectByKey(1L, "BTCUSDT", 101L)).thenReturn(null);
+
+        assertEquals("ATTRIBUTED", service.attributeCompleteFill(completeFill, order, 1L));
+
+        verify(allocations).allocate(completeFill, order, 1L);
+        verify(journal, never()).insertRaw(any());
+        verify(journal, never()).updateStatus(anyLong(), anyString(), any());
+    }
+
+    @Test
     void attributeIfPresentDoesNotCreateJournalRowsForUnseenCompleteTestnetFills() {
         var completeFill = new ExchangeGateway.TradeSnapshot("BTCUSDT", 101L, 202L, "BUY", BigDecimal.ONE,
             BigDecimal.TEN, new BigDecimal("0.01"), BigDecimal.ZERO,
