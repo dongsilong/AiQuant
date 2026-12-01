@@ -193,6 +193,7 @@ public class StrategyRuntimeService {
      */
     private final Map<Long, Long> nextExposureDiagnosticLogAt = new ConcurrentHashMap<>();
     private final Map<Long, Long> nextFillProjectionDiagnosticLogAt = new ConcurrentHashMap<>();
+    private final Map<Long, Long> nextEntryProtectionGateLogAt = new ConcurrentHashMap<>();
     @Autowired
     private org.dromara.quant.decision.TradeDecisionLogService decisionLogs;
     @Autowired
@@ -2963,10 +2964,15 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         if (!entryProtectionReadyForEvent(runtime, context)) {
             String blockReason = entryProtectionBlockReason(runtime, context);
             logEntryDecision(runtime, context, "ENTRY_PROTECTION_" + blockReason, "开仓前保护清理门禁未放行：" + blockReason);
-            log.info("策略开仓被保护清理门禁拦截 instanceId={} symbol={} reason={} cleanupReady={} cleanupRunning={} cleanupGeneration={} proofGeneration={} cleanupConfirmedAt={} eventTime={} positionFactsReady={} hasPendingAction={}",
-                runtime.instance.getId(), runtime.symbol.getSymbol(), blockReason, runtime.entryProtectionCleanupReady, runtime.entryProtectionCleanupRunning,
-                runtime.entryProtectionCleanupGeneration.get(), runtime.entryProtectionCleanupProofGeneration, runtime.entryProtectionCleanupConfirmedAt,
-                context.eventTime(), runtime.positionFactsReady, runtime.hasPendingAction());
+            long now = System.currentTimeMillis();
+            Long nextLogAt = nextEntryProtectionGateLogAt.get(runtime.instance.getId());
+            if (nextLogAt == null || now >= nextLogAt) {
+                nextEntryProtectionGateLogAt.put(runtime.instance.getId(), now + 10_000L);
+                log.info("策略开仓被保护清理门禁拦截 instanceId={} symbol={} reason={} cleanupReady={} cleanupRunning={} cleanupGeneration={} proofGeneration={} cleanupConfirmedAt={} eventTime={} positionFactsReady={} hasPendingAction={}",
+                    runtime.instance.getId(), runtime.symbol.getSymbol(), blockReason, runtime.entryProtectionCleanupReady, runtime.entryProtectionCleanupRunning,
+                    runtime.entryProtectionCleanupGeneration.get(), runtime.entryProtectionCleanupProofGeneration, runtime.entryProtectionCleanupConfirmedAt,
+                    context.eventTime(), runtime.positionFactsReady, runtime.hasPendingAction());
+            }
             return;
         }
         // 开仓前重新读取持久化开关，避免其他节点/监督周期尚未刷新缓存时沿用旧状态。
