@@ -56,11 +56,11 @@ quant/
     api/ registry/
     klineslope/
       KlineSlopeRateStrategy.java
+      StrategyMarketTelemetrySnapshot.java
+      StrategyMarketTelemetryPublisher.java
       runtime/
         StrategySlopeMonitorService.java
         StrategySlopeTelemetryHub.java
-      StrategyMarketTelemetrySnapshot.java
-      StrategyMarketTelemetryPublisher.java
     dualhedge/
       DualHedgeSlopeStrategy.java
       DualHedgeRuntimePort.java

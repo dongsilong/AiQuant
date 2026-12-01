@@ -13,7 +13,6 @@ import org.dromara.quant.market.OneMinuteMovingAverage;
 import org.dromara.quant.market.domain.QuantSymbol;
 import org.dromara.quant.market.mapper.QuantSymbolMapper;
 import org.dromara.quant.strategy.StrategyMarketTelemetrySnapshot;
-import org.dromara.quant.strategy.klineslope.runtime.StrategySlopeTelemetryHub;
 import org.dromara.quant.strategy.klineslope.KlineSlopeRateStrategy;
 import org.dromara.quant.strategy.StrategyContext;
 import org.dromara.quant.strategy.domain.QuantStrategy;
