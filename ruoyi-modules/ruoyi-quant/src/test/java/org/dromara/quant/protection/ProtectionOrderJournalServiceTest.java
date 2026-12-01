@@ -118,6 +118,23 @@ class ProtectionOrderJournalServiceTest {
     }
 
     @Test
+    void terminalPartialChildPersistsItsExecutedQuantityWithoutPromotingItToFullFill() {
+        var algo = new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 81L, "QFTP_test", "FINISHED", "SELL", "BOTH",
+            "TAKE_PROFIT_MARKET", BigDecimal.ONE, BigDecimal.TEN, Instant.now(), new BigDecimal("0.5"), true, false, 91L, BigDecimal.TEN);
+        var partialChild = new ExchangeGateway.OrderSnapshot("BTCUSDT", 91L, "child-client", "SELL", "MARKET", "CANCELED",
+            BigDecimal.ZERO, BigDecimal.ONE, new BigDecimal("0.5"), Instant.now(), BigDecimal.TEN);
+        when(orders.insert(any(QuantOrder.class))).thenReturn(1);
+
+        assertTrue(journal.bindChild(credential, local(), algo, partialChild, BigDecimal.ZERO));
+
+        var saved = org.mockito.ArgumentCaptor.forClass(QuantOrder.class);
+        verify(orders).insert(saved.capture());
+        assertEquals("CANCELED", saved.getValue().getStatus());
+        assertEquals(0, new BigDecimal("1").compareTo(saved.getValue().getOriginalQuantity()));
+        assertEquals(0, new BigDecimal("0.5").compareTo(saved.getValue().getExecutedQuantity()));
+    }
+
+    @Test
     void reducedAlgoQuantityIsRejectedWhenPriorCycleFillsDoNotExplainTheRemainder() {
         var parent = local();
         parent.setQuantity(new BigDecimal("2"));
