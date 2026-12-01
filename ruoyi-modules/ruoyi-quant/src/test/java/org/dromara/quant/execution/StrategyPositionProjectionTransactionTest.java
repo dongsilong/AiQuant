@@ -285,11 +285,20 @@ class StrategyPositionProjectionTransactionTest {
         var jdbc = new JdbcTemplate(dataSource);
         jdbc.execute("""
             CREATE TABLE quant_strategy_instance (
-              id BIGINT PRIMARY KEY, fill_projection_status VARCHAR(16) NOT NULL,
+              id BIGINT PRIMARY KEY, credential_id BIGINT, strategy_symbol_id BIGINT, created_at TIMESTAMP,
+              fill_projection_status VARCHAR(16) NOT NULL,
               fill_projection_trade_time TIMESTAMP, fill_projection_trade_id BIGINT,
               fill_projection_verified_through TIMESTAMP)
             """);
-        jdbc.update("INSERT INTO quant_strategy_instance (id,fill_projection_status) VALUES (4,'REBUILDING')");
+        jdbc.update("""
+            INSERT INTO quant_strategy_instance
+              (id,credential_id,strategy_symbol_id,created_at,fill_projection_status)
+            VALUES (4,1,5,TIMESTAMP '2026-10-16 00:00:00','REBUILDING')
+            """);
+        jdbc.execute("CREATE TABLE quant_strategy_symbol (id BIGINT PRIMARY KEY, symbol_id BIGINT NOT NULL)");
+        jdbc.execute("CREATE TABLE quant_symbol (id BIGINT PRIMARY KEY, symbol VARCHAR(32) NOT NULL)");
+        jdbc.update("INSERT INTO quant_strategy_symbol (id,symbol_id) VALUES (5,6)");
+        jdbc.update("INSERT INTO quant_symbol (id,symbol) VALUES (6,'BTCUSDT')");
         jdbc.execute("""
             CREATE TABLE quant_strategy_order_intent (
               credential_id BIGINT NOT NULL, symbol VARCHAR(32) NOT NULL, exchange_order_id BIGINT NOT NULL,
