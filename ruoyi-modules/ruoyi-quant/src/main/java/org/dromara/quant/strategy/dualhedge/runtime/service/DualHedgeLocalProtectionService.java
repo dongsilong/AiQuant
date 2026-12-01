@@ -76,6 +76,7 @@ public class DualHedgeLocalProtectionService {
     private final Map<String, ReentrantLock> cycleLocks = new ConcurrentHashMap<>();
     private final Map<String, SnapshotCacheEntry> positionSnapshots = new ConcurrentHashMap<>();
     private final Map<String, Long> firstProfitCheckAt = new ConcurrentHashMap<>();
+    private final Map<String, Long> leaseContentionLogAt = new ConcurrentHashMap<>();
     private final ExecutorService exitExecutor = Executors.newVirtualThreadPerTaskExecutor();
 
     /**
@@ -113,6 +114,7 @@ public class DualHedgeLocalProtectionService {
             if (!desired.containsKey(key) && runtimes.remove(key, runtime)) {
                 closeSubscription(runtime);
                 firstProfitCheckAt.remove(key);
+                leaseContentionLogAt.remove(key);
                 cycleLocks.remove(key);
             }
         });
@@ -148,8 +150,17 @@ public class DualHedgeLocalProtectionService {
             if (current != null && runtimes.remove(key, current)) {
                 closeSubscription(current);
             }
+            long now = System.currentTimeMillis();
+            Long lastLoggedAt = leaseContentionLogAt.get(key);
+            if (lastLoggedAt == null || now - lastLoggedAt >= 30_000L) {
+                leaseContentionLogAt.put(key, now);
+                log.error("双开本地保护未取得账户交易对租约，本地兜底当前不可执行 instanceId={} credentialId={} symbol={} cycle={} exchangeProtectionReady={} recoveryRequired={}",
+                    instance.getId(), credential.getId(), position.getSymbol(), key,
+                    Boolean.TRUE.equals(state.getExchangeProtectionReady()), Boolean.TRUE.equals(state.getRecoveryRequired()));
+            }
             return null;
         }
+        leaseContentionLogAt.remove(key);
         if (current != null && current.matches(credential, position.getSymbol())) {
             current.leaseSnapshot = lease;
             current.credential = credential;
