@@ -139,7 +139,11 @@ public class StrategyFillAuditService {
         if (schemaCount < 0 || schemaCount > 3) {
             throw new IllegalStateException("持仓投影表结构检测返回无效结果");
         }
-        return schemaCount == 0 || schemaCount == 3 && "READY".equals(mapper.selectFillProjectionStatus(instance.getId()));
+        if (schemaCount == 0) {
+            return true;
+        }
+        return schemaCount == 3 && hasVerifiedInstanceCreationTime(instance)
+            && "READY".equals(mapper.selectFillProjectionStatus(instance.getId()));
     }
 
     /**
@@ -156,7 +160,8 @@ public class StrategyFillAuditService {
         if (schemaCount == 0) {
             return true;
         }
-        if (schemaCount != 3 || !"READY".equals(mapper.selectFillProjectionStatus(instance.getId()))) {
+        if (schemaCount != 3 || !hasVerifiedInstanceCreationTime(instance)
+            || !"READY".equals(mapper.selectFillProjectionStatus(instance.getId()))) {
             return false;
         }
         int unprojectedFills = mapper.countUnprojectedStrategyFills(instance.getId());
@@ -168,6 +173,14 @@ public class StrategyFillAuditService {
             return false;
         }
         return true;
+    }
+
+    private boolean hasVerifiedInstanceCreationTime(org.dromara.quant.strategy.domain.QuantStrategyInstance instance) {
+        if (instance.getCreatedAt() != null) {
+            return true;
+        }
+        mapper.blockStaleProjection(instance.getId());
+        return false;
     }
 
     /**
