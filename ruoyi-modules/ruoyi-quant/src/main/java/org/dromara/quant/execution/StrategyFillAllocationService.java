@@ -118,6 +118,15 @@ public class StrategyFillAllocationService {
         return actual instanceof LocalDateTime time && time.truncatedTo(ChronoUnit.SECONDS).equals(expected.truncatedTo(ChronoUnit.SECONDS));
     }
 
+    /** 未能证明策略归属的交易所成交不得进入任何策略持仓账本。 */
+    public void blockForUnattributedFill(Long credentialId, String symbol, java.time.Instant tradeTime) {
+        if (credentialId == null || credentialId <= 0 || symbol == null || symbol.isBlank()) {
+            throw new IllegalArgumentException("Invalid unattributed exchange fill identity");
+        }
+        projector.blockForUnattributedFill(credentialId, symbol,
+            tradeTime == null ? null : LocalDateTime.ofInstant(tradeTime, ZoneOffset.UTC));
+    }
+
     /**
      * 将已确认成交归属到产生它的策略订单和持仓周期。
      */
