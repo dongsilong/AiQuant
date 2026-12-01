@@ -115,23 +115,26 @@ public class StrategyFillReplayService {
         for (var trade : sorted) {
             if (trade == null || trade.time() == null || trade.tradeId() == null || trade.tradeId() <= 0
                 || trade.orderId() == null || trade.side() == null) {
+                projector.blockReplay(instanceId);
                 throw new IllegalStateException("Invalid Binance fill in replay window");
             }
             String tradeSymbol;
             try {
                 tradeSymbol = TradingSymbolValidator.normalize(trade.symbol());
             } catch (IllegalArgumentException invalidSymbol) {
+                projector.blockReplay(instanceId);
                 throw new IllegalStateException("Invalid Binance fill symbol in replay window", invalidSymbol);
             }
             if (!normalizedSymbol.equals(tradeSymbol) || trade.commissionAsset() == null
                 || !trade.commissionAsset().matches("[A-Z0-9]{2,20}")) {
+                projector.blockReplay(instanceId);
                 throw new IllegalStateException("Invalid Binance fill in replay window");
             }
         }
         Set<Long> tradeIds = new HashSet<>();
         for (var trade : sorted) {
             if (!tradeIds.add(trade.tradeId())) {
-                quarantined(trade.tradeId());
+                projector.blockReplay(instanceId);
                 throw new IllegalStateException("Duplicate Binance trade ID in replay window: " + trade.tradeId());
             }
         }
