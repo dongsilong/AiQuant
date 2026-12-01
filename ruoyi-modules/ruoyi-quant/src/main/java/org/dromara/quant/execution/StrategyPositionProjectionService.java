@@ -118,8 +118,20 @@ public class StrategyPositionProjectionService {
     /**
      * 将归属确定的成交投影到账户内对应的策略持仓状态。
      */
-    public void project(long credentialId, QuantOrder verifiedOrder, ExchangeGateway.TradeSnapshot trade, StrategyPositionAccounting.PositionSide positionSide,
-                        StrategyPositionAccounting.Role verifiedRole) {
+    public void project(long credentialId, QuantOrder verifiedOrder, ExchangeGateway.TradeSnapshot trade,
+                        StrategyPositionAccounting.PositionSide positionSide, StrategyPositionAccounting.Role verifiedRole) {
+        project(credentialId, verifiedOrder, trade, positionSide, verifiedRole, "REBUILDING");
+    }
+
+    /** 运行期成交只能在完整历史已核验的 READY 实例上增量投影。 */
+    public void projectLive(long credentialId, QuantOrder verifiedOrder, ExchangeGateway.TradeSnapshot trade,
+                            StrategyPositionAccounting.PositionSide positionSide, StrategyPositionAccounting.Role verifiedRole) {
+        project(credentialId, verifiedOrder, trade, positionSide, verifiedRole, "READY");
+    }
+
+    private void project(long credentialId, QuantOrder verifiedOrder, ExchangeGateway.TradeSnapshot trade,
+                         StrategyPositionAccounting.PositionSide positionSide, StrategyPositionAccounting.Role verifiedRole,
+                         String expectedProjectionStatus) {
         if (credentialId <= 0 || verifiedOrder == null || trade == null || verifiedOrder.getCredentialId() == null || verifiedOrder.getCredentialId() != credentialId || verifiedOrder.getStrategyId() == null || verifiedOrder.getStrategyId() <= 0 || verifiedOrder.getStrategyInstanceId() == null || verifiedOrder.getStrategyInstanceId() <= 0 || trade.tradeId() == null || trade.tradeId() <= 0 || trade.orderId() == null || trade.orderId() <= 0 || !trade.orderId().equals(verifiedOrder.getExchangeOrderId()) || trade.symbol() == null || verifiedOrder.getSymbol() == null || !trade.symbol().equalsIgnoreCase(verifiedOrder.getSymbol()) || trade.time() == null || trade.side() == null || !(trade.side().equalsIgnoreCase("BUY") || trade.side().equalsIgnoreCase("SELL")) || trade.quantity() == null || trade.price() == null || trade.commission() == null || trade.realizedPnl() == null || positionSide == null || verifiedRole == null || verifiedOrder.getPositionSide() == null || !(verifiedOrder.getPositionSide().equalsIgnoreCase("BOTH") || verifiedOrder.getPositionSide().equalsIgnoreCase(positionSide.name())) || trade.positionSide() != null && !trade.positionSide().equalsIgnoreCase(verifiedOrder.getPositionSide()) || verifiedOrder.getSide() == null || !verifiedOrder.getSide().equalsIgnoreCase(trade.side()) || verifiedRole == StrategyPositionAccounting.Role.OPEN && Boolean.TRUE.equals(verifiedOrder.getReduceOnly()) || verifiedRole == StrategyPositionAccounting.Role.CLOSE && !Boolean.TRUE.equals(verifiedOrder.getReduceOnly()) && !Boolean.TRUE.equals(verifiedOrder.getClosePosition())) {
             throw new IllegalStateException("Unverified strategy order, position side or OPEN/CLOSE origin");
         }
@@ -155,7 +167,7 @@ public class StrategyPositionProjectionService {
                 throw new IllegalStateException("Strategy ownership changed within inventory lock");
             }
             Map<String, Object> projectionCursor = mapper.replayCursor(instanceId);
-            if (projectionCursor == null || !"REBUILDING".equals(projectionCursor.get("fill_projection_status"))) {
+            if (projectionCursor == null || !expectedProjectionStatus.equals(projectionCursor.get("fill_projection_status"))) {
                 throw new IllegalStateException("Strategy fill projection instance is not REBUILDING");
             }
             LocalDateTime cursorTime = time(projectionCursor, "fill_projection_trade_time");
@@ -227,7 +239,7 @@ public class StrategyPositionProjectionService {
             if (stateMapper.updateFillProjection(instanceId, legKey, positionCycleKey, next.openQuantity(), entryPrice, next.realizedPnl()) != 1) {
                 throw new IllegalStateException("Runtime position state does not match the immutable position-cycle identity");
             }
-            if (mapper.advanceReplayCursor(instanceId, when, trade.tradeId()) != 1) {
+            if (mapper.advanceReplayCursor(instanceId, when, trade.tradeId(), expectedProjectionStatus) != 1) {
                 throw new IllegalStateException("Strategy instance fill projection cursor did not advance monotonically");
             }
         });
