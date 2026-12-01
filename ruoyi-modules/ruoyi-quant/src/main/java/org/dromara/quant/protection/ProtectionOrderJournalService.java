@@ -222,6 +222,19 @@ public class ProtectionOrderJournalService {
             || order.getPositionSide() != null && !order.getPositionSide().equalsIgnoreCase(actual.positionSide())) {
             throw new IllegalStateException("保护子订单已有冲突的策略归属，禁止覆盖");
         }
+        String protectionChildKey = "PROTECTION_CHILD:" + local.getId() + ":" + child.orderId();
+        if (!protectionChildKey.equals(order.getIdempotencyKey())) {
+            if (order.getIdempotencyKey() != null && !order.getIdempotencyKey().startsWith("EXCHANGE_ORDER:")) {
+                throw new IllegalStateException("保护子订单已有非保护关联幂等键，禁止覆盖");
+            }
+            QuantOrder linkedChild = orders.selectOne(new LambdaQueryWrapper<QuantOrder>()
+                .eq(QuantOrder::getCredentialId, local.getCredentialId())
+                .eq(QuantOrder::getIdempotencyKey, protectionChildKey));
+            if (linkedChild != null && !Objects.equals(linkedChild.getId(), order.getId())) {
+                throw new IllegalStateException("保护子订单关联键已被其他订单占用，禁止重复归属");
+            }
+            order.setIdempotencyKey(protectionChildKey);
+        }
         order.setStrategyId(local.getStrategyId());
         order.setStrategyInstanceId(local.getStrategyInstanceId());
         order.setPositionSide(child.positionSide());

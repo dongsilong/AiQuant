@@ -84,6 +84,27 @@ class ProtectionOrderJournalServiceTest {
     }
 
     @Test
+    void preexistingExchangeOrderIsLinkedToExactProtectionParent() {
+        var existing = new QuantOrder();
+        existing.setId(12L);
+        existing.setCredentialId(1L);
+        existing.setSymbol("BTCUSDT");
+        existing.setExchangeOrderId(91L);
+        existing.setClientOrderId("child-client");
+        existing.setIdempotencyKey("EXCHANGE_ORDER:BTCUSDT:91");
+        existing.setPositionSide("BOTH");
+        when(orders.selectOne(any())).thenReturn(existing);
+        when(orders.updateById(any(QuantOrder.class))).thenReturn(1);
+
+        assertTrue(journal.bindChild(credential, local(), actual("BOTH"), child(91L), BigDecimal.ZERO));
+
+        var saved = org.mockito.ArgumentCaptor.forClass(QuantOrder.class);
+        verify(orders).updateById(saved.capture());
+        assertEquals("PROTECTION_CHILD:71:91", saved.getValue().getIdempotencyKey());
+        assertEquals("BINANCE_REST", saved.getValue().getReduceOnlySource());
+    }
+
+    @Test
     void hedgeChildAlsoRecordsImmutableCloseRole() {
         when(orders.insert(any(QuantOrder.class))).thenReturn(1);
         assertTrue(journal.bindChild(credential, local(), actual("LONG"), child(91L, "LONG", false), BigDecimal.ZERO));
