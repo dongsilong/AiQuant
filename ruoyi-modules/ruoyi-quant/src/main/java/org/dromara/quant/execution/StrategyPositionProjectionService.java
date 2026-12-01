@@ -87,6 +87,19 @@ public class StrategyPositionProjectionService {
         });
     }
 
+    /**
+     * 账户级成交无法证明属于哪个策略实例时，阻断其发生时已存在的同账户同交易对实例。
+     * 不将人工单或外部单分配给任何策略。
+     */
+    public void blockForUnattributedFill(long credentialId, String symbol, LocalDateTime tradeTime) {
+        if (credentialId <= 0 || symbol == null || symbol.isBlank()) {
+            throw new IllegalArgumentException("Invalid unattributed fill identity");
+        }
+        String normalizedSymbol = TradingSymbolValidator.normalize(symbol);
+        tx.executeWithoutResult(status ->
+            mapper.blockInstancesForUnattributedFill(credentialId, normalizedSymbol, tradeTime));
+    }
+
     /** 成交身份或归属无法证明时持久化阻断状态。 */
     public void blockReplay(long instanceId) {
         if (instanceId <= 0) {
