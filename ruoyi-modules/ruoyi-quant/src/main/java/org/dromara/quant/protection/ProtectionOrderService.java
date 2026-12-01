@@ -1414,7 +1414,7 @@ public class ProtectionOrderService {
             || !(child.positionSide().equalsIgnoreCase(actual.positionSide())
                 || "BOTH".equalsIgnoreCase(child.positionSide()) && "BOTH".equalsIgnoreCase(actual.positionSide()))
             || !"MARKET".equalsIgnoreCase(child.type())
-            || !Set.of("NEW", "PARTIALLY_FILLED", "FILLED", "CANCELED", "EXPIRED", "REJECTED").contains(child.status())
+            || child.status() == null || !Set.of("NEW", "PARTIALLY_FILLED", "FILLED", "CANCELED", "EXPIRED", "REJECTED").contains(child.status())
             || child.originalQuantity() == null || child.executedQuantity() == null
             || child.originalQuantity().compareTo(actual.quantity()) != 0
             || child.executedQuantity().signum() < 0 || child.executedQuantity().compareTo(child.originalQuantity()) > 0
