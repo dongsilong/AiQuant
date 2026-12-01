@@ -13,6 +13,22 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class BinanceGatewayAdapterTest {
     @Test
+    void preservesMissingAlgoBooleanMetadataInsteadOfInventingFalse() {
+        var adapter = new BinanceGatewayAdapter(new org.dromara.quant.config.QuantProperties());
+        var missing = new QueryAllAlgoOrdersResponseInner();
+        var explicitFalse = new QueryAllAlgoOrdersResponseInner().reduceOnly(false).closePosition(false);
+        var explicitTrue = new QueryAllAlgoOrdersResponseInner().reduceOnly(true).closePosition(true);
+
+        Boolean missingReduceOnly = org.springframework.test.util.ReflectionTestUtils.invokeMethod(adapter, "nullableBoolean", missing, "getReduceOnly");
+        Boolean falseReduceOnly = org.springframework.test.util.ReflectionTestUtils.invokeMethod(adapter, "nullableBoolean", explicitFalse, "getReduceOnly");
+        Boolean trueClosePosition = org.springframework.test.util.ReflectionTestUtils.invokeMethod(adapter, "nullableBoolean", explicitTrue, "getClosePosition");
+
+        assertNull(missingReduceOnly);
+        assertEquals(Boolean.FALSE, falseReduceOnly);
+        assertEquals(Boolean.TRUE, trueClosePosition);
+    }
+
+    @Test
     void mapsKnownUsdMarginedFuturesEndpointWeights() {
         assertEquals(1, BinanceGatewayAdapter.restRequestWeight(new okhttp3.Request.Builder()
             .url("https://fapi.binance.com/fapi/v1/openAlgoOrders?symbol=BTCUSDT").build()));
