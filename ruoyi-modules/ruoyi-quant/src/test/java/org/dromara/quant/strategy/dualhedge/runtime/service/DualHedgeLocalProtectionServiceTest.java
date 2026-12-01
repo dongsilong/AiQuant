@@ -90,6 +90,39 @@ class DualHedgeLocalProtectionServiceTest {
         }
     }
 
+    @Test
+    void doesNotStartLocalProtectionWithoutRuntimeLease() throws Exception {
+        QuantStrategyPositionState state = state();
+        QuantPosition position = position();
+        QuantStrategyInstance instance = new QuantStrategyInstance();
+        instance.setId(2L);
+        instance.setCredentialId(3L);
+        QuantCredential credential = new QuantCredential();
+        credential.setId(3L);
+        credential.setStatus("0");
+        credential.setRunMode("TESTNET");
+        credential.setCredentialRuntimeVersion(9L);
+
+        when(stateService.findUnclosedDualLegs()).thenReturn(List.of(state));
+        when(roundService.findByRoundKey("round-1")).thenReturn(new org.dromara.quant.strategy.dualhedge.runtime.domain.QuantStrategyHedgeRound());
+        when(positionMapper.selectById(201L)).thenReturn(position);
+        when(instanceMapper.selectById(2L)).thenReturn(instance);
+        when(credentialMapper.selectById(3L)).thenReturn(credential);
+        when(leaseService.acquireOrRenewSnapshot(2L, 3L, "BTCUSDT", 9L)).thenReturn(null);
+
+        DualHedgeLocalProtectionService service = new DualHedgeLocalProtectionService(
+            stateService, positionMapper, credentialMapper, instanceMapper, leaseService, marketStreamHub,
+            gateway, properties, tradingRuleCache, executionService, executionRecordService,
+            positionSnapshotQuery, protectionOrderService, roundService);
+        try {
+            service.reconcile();
+
+            org.mockito.Mockito.verifyNoInteractions(marketStreamHub);
+        } finally {
+            service.destroy();
+        }
+    }
+
     private static QuantStrategyPositionState state() {
         QuantStrategyPositionState state = new QuantStrategyPositionState();
         state.setInstanceId(2L);
