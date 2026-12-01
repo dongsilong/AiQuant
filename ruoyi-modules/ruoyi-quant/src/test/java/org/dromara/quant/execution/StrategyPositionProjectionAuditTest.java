@@ -426,6 +426,18 @@ class StrategyPositionProjectionAuditTest {
         assertEquals("1", orderScopeDrift.projectionCoverage().get("allocation_order_scope_drift_group_count"));
 
         jdbc.update("""
+            INSERT INTO quant_strategy_order_intent VALUES
+              (1,'BTCUSDT',201,9,99,'SHORT','CLOSE','SELL','cycle-other')
+            """);
+        var duplicateIntent = audit.reconcile(1L, "BTCUSDT", 20);
+        var duplicateIntentProjection = duplicateIntent.projectionRecords().stream()
+            .filter(row -> "113".equals(String.valueOf(row.get("exchange_trade_id"))))
+            .findFirst().orElseThrow();
+        assertEquals("PROJECTION_DUPLICATE_ORDER_INTENT", duplicateIntentProjection.get("projection_reconciliation_status"));
+        assertEquals("1", duplicateIntent.projectionCoverage().get("order_intent_duplicate_identity_group_count"));
+        jdbc.update("DELETE FROM quant_strategy_order_intent WHERE exchange_order_id=201 AND strategy_instance_id=99");
+
+        jdbc.update("""
             INSERT INTO quant_strategy_fill_journal VALUES
               (1,'BTCUSDT',113,201,'ATTRIBUTED','SELL','SHORT',1,11,0.01,'USDT',0,TIMESTAMP '2026-11-30 00:00:15')
             """);
