@@ -58,4 +58,8 @@ public class QuantStrategyInstance {
      * 实例创建时间（UTC）；旧实例为空时不得推测历史采集起点。
      */
     private LocalDateTime createdAt;
+    /**
+     * 最近一次完整成交历史已核验覆盖到的固定上界（UTC）。
+     */
+    private LocalDateTime fillProjectionVerifiedThrough;
 }
