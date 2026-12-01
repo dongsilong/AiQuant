@@ -23,6 +23,9 @@ class LiveSchemaStartupGuardTest {
         when(mapper.positionReturnRateColumns()).thenReturn(List.of());
         when(mapper.orderBalanceSnapshotColumns()).thenReturn(List.of());
         when(mapper.positionCycleKeyColumns()).thenReturn(List.of());
+        when(mapper.fillCollectionWatermarkColumns()).thenReturn(List.of());
+        when(mapper.strategyInstanceCreationColumns()).thenReturn(List.of());
+        when(mapper.strategyInstanceCreationColumns()).thenReturn(List.of());
         var error = assertThrows(IllegalStateException.class, guard::verify);
         assertTrue(error.getMessage().contains("quant_strategy_runtime_lease"));
         assertTrue(error.getMessage().contains("quant_strategy_position_state|instance_id,leg_key"));
@@ -35,6 +38,7 @@ class LiveSchemaStartupGuardTest {
         assertTrue(error.getMessage().contains("V20261130_02__trade_history_collection_watermark.sql"));
         assertTrue(error.getMessage().contains("missingStrategyInstanceCreationColumns"));
         assertTrue(error.getMessage().contains("V20261201_01__strategy_instance_created_at.sql"));
+        assertTrue(error.getMessage().contains("V20261201_02__strategy_instance_fill_projection_verified_through.sql"));
         assertTrue(!error.getMessage().contains("quant_strategy_fill_sync_cursor"));
         assertTrue(error.getMessage().contains("quant_financial_event|credential_id,event_identity_key"));
         assertTrue(error.getMessage().contains("V20261026_01__financial_event_identity_key.sql"));
@@ -92,6 +96,8 @@ class LiveSchemaStartupGuardTest {
             "post_fill_balance_at", "post_fill_balance_requested_at"));
         when(mapper.positionCycleKeyColumns()).thenReturn(List.of(
             "quant_strategy_pre_dispatch_intent|position_cycle_key", "quant_strategy_order_intent|position_cycle_key"));
+        when(mapper.fillCollectionWatermarkColumns()).thenReturn(List.of("last_complete_to", "cursor_updated_at"));
+        when(mapper.strategyInstanceCreationColumns()).thenReturn(List.of("created_at", "fill_projection_verified_through"));
         var ex = assertThrows(IllegalStateException.class, new LiveSchemaStartupGuard(mapper)::verify);
         assertTrue(ex.getMessage().contains("leaseEpochMissing=true"));
     }
