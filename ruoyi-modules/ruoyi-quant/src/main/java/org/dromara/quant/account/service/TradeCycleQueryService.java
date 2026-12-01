@@ -10,6 +10,7 @@ import org.dromara.quant.account.mapper.TradeCycleMapper;
 import org.dromara.quant.config.QuantProperties;
 import org.dromara.quant.credential.domain.QuantCredential;
 import org.dromara.quant.credential.mapper.QuantCredentialMapper;
+import org.dromara.quant.exchange.TradingSymbolValidator;
 import org.springframework.stereotype.Service;
 import org.springframework.beans.factory.annotation.Autowired;
 
@@ -54,10 +55,13 @@ public class TradeCycleQueryService {
             return new TradeCyclePageVo(List.of(), 0, 0, 0);
         }
 
-        String normalizedSymbol = symbol == null || symbol.isBlank()
-            ? null : symbol.trim().toUpperCase(Locale.ROOT);
-        if (normalizedSymbol != null && !normalizedSymbol.matches("[A-Z0-9]{2,32}")) {
-            throw new ServiceException("交易对格式无效");
+        String normalizedSymbol = null;
+        if (symbol != null && !symbol.isBlank()) {
+            try {
+                normalizedSymbol = TradingSymbolValidator.normalize(symbol);
+            } catch (IllegalArgumentException ex) {
+                throw new ServiceException("交易对格式无效");
+            }
         }
         String normalizedSortField = sortField == null || sortField.isBlank() ? "openedAt" : sortField;
         if (!"openedAt".equals(normalizedSortField) && !"closedAt".equals(normalizedSortField)) {
