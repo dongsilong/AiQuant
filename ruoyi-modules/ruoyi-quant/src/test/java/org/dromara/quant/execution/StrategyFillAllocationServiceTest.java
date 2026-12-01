@@ -23,6 +23,12 @@ import static org.mockito.ArgumentMatchers.*;
 
 @Tag("dev")
 class StrategyFillAllocationServiceTest {
+    private StrategyPositionProjectionService readyProjector() {
+        var projector = readyProjector();
+        org.mockito.Mockito.when(projector.projectLive(anyLong(), any(), any(), any(), any())).thenReturn(true);
+        return projector;
+    }
+
     private Fixture fixture() throws Exception {
         var ds = new DriverManagerDataSource("jdbc:h2:mem:strategy_fill_" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE", "sa", "");
         var jdbc = new JdbcTemplate(ds);
@@ -53,7 +59,7 @@ class StrategyFillAllocationServiceTest {
         bean.setDataSource(ds);
         bean.setConfiguration(config);
         var mapper = new SqlSessionTemplate(Objects.requireNonNull(bean.getObject())).getMapper(StrategyFillAllocationMapper.class);
-        var projector = org.mockito.Mockito.mock(StrategyPositionProjectionService.class);
+        var projector = readyProjector();
         return new Fixture(new StrategyFillAllocationService(mapper, projector), jdbc, mapper, projector);
     }
 
