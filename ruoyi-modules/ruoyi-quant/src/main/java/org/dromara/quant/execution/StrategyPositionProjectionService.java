@@ -20,7 +20,7 @@ import java.util.Objects;
 /**
  * Opt-in strict strategy position projection. The caller must prove the fill's
  * OPEN/CLOSE role from immutable execution intent; Binance BUY/SELL alone does
- * NOT establish it. No automatic reconciliation wiring is enabled here.
+ * NOT establish it. Runtime incremental projection is enabled only after the instance reaches READY.
  * <p>
  * An InnoDB row lock spans read / cycle / fill / inventory / runtime-state updates,
  * but never external HTTP. Runtime updates are scoped by immutable cycle key and
