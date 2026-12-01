@@ -148,11 +148,7 @@ public class StrategyFillAuditService {
         if (!"READY".equals(mapper.selectFillProjectionStatus(instance.getId()))) {
             return false;
         }
-        if (instance.getFillProjectionVerifiedThrough() == null) {
-            mapper.blockStaleProjection(instance.getId());
-            return false;
-        }
-        return true;
+        return hasValidVerifiedThrough(instance);
     }
 
     public boolean isPositionProjectionBootstrapPending(org.dromara.quant.strategy.domain.QuantStrategyInstance instance) {
@@ -189,8 +185,7 @@ public class StrategyFillAuditService {
             || !"READY".equals(mapper.selectFillProjectionStatus(instance.getId()))) {
             return false;
         }
-        if (instance.getFillProjectionVerifiedThrough() == null) {
-            mapper.blockStaleProjection(instance.getId());
+        if (!hasValidVerifiedThrough(instance)) {
             return false;
         }
         int unprojectedFills = mapper.countUnprojectedStrategyFills(instance.getId());
@@ -202,6 +197,15 @@ public class StrategyFillAuditService {
             return false;
         }
         return true;
+    }
+
+    private boolean hasValidVerifiedThrough(org.dromara.quant.strategy.domain.QuantStrategyInstance instance) {
+        if (instance.getFillProjectionVerifiedThrough() != null
+            && !instance.getFillProjectionVerifiedThrough().isBefore(instance.getCreatedAt())) {
+            return true;
+        }
+        mapper.blockStaleProjection(instance.getId());
+        return false;
     }
 
     private boolean hasVerifiedInstanceCreationTime(org.dromara.quant.strategy.domain.QuantStrategyInstance instance) {
