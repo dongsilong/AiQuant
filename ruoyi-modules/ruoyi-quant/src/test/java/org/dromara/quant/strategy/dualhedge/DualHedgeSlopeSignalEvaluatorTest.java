@@ -58,6 +58,27 @@ class DualHedgeSlopeSignalEvaluatorTest {
     }
 
     @Test
+    void liveDisplayPriceUpdatesAngleWithoutCreatingAnEntrySignal() {
+        var display = DualHedgeSlopeSignalEvaluator.evaluateDisplay(
+            new BigDecimal("110"), new BigDecimal("100"), Map.of()).orElseThrow();
+
+        assertEquals(new BigDecimal("110"), display.currentPrice());
+        assertEquals(new BigDecimal("100"), display.referenceOpenPrice());
+        assertEquals(new BigDecimal("10.00"), display.slopePercent());
+        assertTrue(display.angleDegrees().signum() > 0);
+        assertTrue(display.entryApproved());
+    }
+
+    @Test
+    void liveDisplayRemainsAvailableBelowTheEntryThreshold() {
+        var display = DualHedgeSlopeSignalEvaluator.evaluateDisplay(
+            new BigDecimal("100.5"), new BigDecimal("100"), Map.of()).orElseThrow();
+
+        assertFalse(display.entryApproved());
+        assertTrue(display.angleDegrees().signum() > 0);
+    }
+
+    @Test
     void angleEqualToThresholdDoesNotTrigger() {
         assertTrue(DualHedgeSlopeSignalEvaluator.evaluate("15m", kline("101", true),
             new BigDecimal("100"), Map.of()).isEmpty());
