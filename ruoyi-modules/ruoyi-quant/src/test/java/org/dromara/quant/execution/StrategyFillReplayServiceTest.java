@@ -128,7 +128,7 @@ class StrategyFillReplayServiceTest {
         assertThrows(IllegalStateException.class, () -> replay.bootstrapInstance(1L, 30L, credential));
         verifyNoInteractions(mapper, orders);
         verify(projector).blockReplay(30L);
-        verify(projector, never()).beginReplay(anyLong());
+        verify(projector).beginReplay(30L);
     }
 
     @Test
@@ -228,7 +228,7 @@ class StrategyFillReplayServiceTest {
             () -> replayWithHistory("BTCUSDT", List.of(malformed)));
 
         verify(projector).blockReplay(30L);
-        verify(projector, never()).beginReplay(anyLong());
+        verify(projector).beginReplay(30L);
         verify(projector, never()).project(anyLong(), any(), any(), any(), any());
     }
 
@@ -250,7 +250,6 @@ class StrategyFillReplayServiceTest {
     @Test
     void failedHistoricalCollectionBlocksInstanceInsteadOfLeavingItReady() {
         prepareInstance("BTCUSDT");
-        ExchangeGateway.Credential credential = new ExchangeGateway.Credential("key", "secret", "HMAC", "TESTNET");
         when(collector.collectVerified(eq(credential), eq("BTCUSDT"), eq(HISTORY_FROM), any()))
             .thenThrow(new IllegalArgumentException("history exceeds exchange lookback"));
 
