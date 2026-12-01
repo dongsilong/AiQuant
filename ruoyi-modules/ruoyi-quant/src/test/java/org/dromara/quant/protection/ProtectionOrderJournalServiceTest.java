@@ -69,6 +69,16 @@ class ProtectionOrderJournalServiceTest {
     }
 
     @Test
+    void testnetProtectionChildAlsoRecordsImmutableCloseRole() {
+        when(orders.insert(any(QuantOrder.class))).thenReturn(1);
+        var testnet = new ExchangeGateway.Credential("test", "test", "HMAC", "TESTNET");
+
+        assertTrue(journal.bindChild(testnet, local(), actual("BOTH"), child(91L), BigDecimal.ZERO));
+
+        verify(intents).recordVerifiedProtectionChild(1L, 2L, 3L, "BTCUSDT", "cycle-a", "LONG", "SELL", 91L, "child-client");
+    }
+
+    @Test
     void hedgeChildAlsoRecordsImmutableCloseRole() {
         when(orders.insert(any(QuantOrder.class))).thenReturn(1);
         assertTrue(journal.bindChild(credential, local(), actual("LONG"), child(91L), BigDecimal.ZERO));
