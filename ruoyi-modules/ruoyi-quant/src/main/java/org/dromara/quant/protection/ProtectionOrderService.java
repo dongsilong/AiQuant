@@ -1824,12 +1824,23 @@ public class ProtectionOrderService {
             if (targetLease.get() != null) {
                 targetLease.get().terminal(local);
             }
-            if (Set.of("CANCELED", "EXPIRED", "REJECTED").contains(actual.status()) && matchesProtectionIdentity(local, actual)) {
+            boolean terminalUnfilledStatus = Set.of("CANCELED", "EXPIRED", "REJECTED").contains(actual.status());
+            String terminalIdentityMismatch = protectionIdentityMismatchReason(local, actual);
+            boolean terminalExecutionKnown = actual.executedQuantity() != null;
+            boolean terminalUnfilled = terminalExecutionKnown && actual.executedQuantity().signum() == 0;
+            boolean terminalModeMetadataOnly = isTerminalUnfilledModeMetadataMismatch(terminalIdentityMismatch, actual,
+                terminalUnfilledStatus, terminalExecutionKnown, true);
+            boolean terminalIdentityVerified = terminalIdentityMismatch.isEmpty() || terminalModeMetadataOnly;
+            if (terminalUnfilledStatus && terminalIdentityVerified && terminalUnfilled) {
                 markTerminalTargetReference(credentialId, local);
             }
-            if (!"PAPER".equalsIgnoreCase(credential.runMode()) && Set.of("CANCELED", "EXPIRED", "REJECTED").contains(actual.status())
-                && actual.executedQuantity() != null && actual.executedQuantity().signum() == 0) {
+            if (!"PAPER".equalsIgnoreCase(credential.runMode()) && terminalUnfilledStatus && terminalIdentityVerified && terminalUnfilled) {
+                // The same narrow terminal-only POSITION_MODE metadata exception is used by
+                // cancellation recovery. Active orders and every other identity mismatch remain strict.
                 requireLiveDispatcher().recoverVerifiedProtection(credentialId, local.getSymbol(), local.getClientOrderId(), "PROTECT_CREATE", actual.algoId());
+            } else if (!"PAPER".equalsIgnoreCase(credential.runMode()) && terminalUnfilledStatus && terminalUnfilled && !terminalIdentityVerified) {
+                log.warn("保护创建终态已确认但身份不匹配，保留派发阻断 accountId={} symbol={} clientAlgoId={} exchangeStatus={} executedQuantity={} identityMismatchReason={}",
+                    credentialId, local.getSymbol(), local.getClientOrderId(), actual.status(), actual.executedQuantity(), terminalIdentityMismatch);
             }
             return false;
         }
