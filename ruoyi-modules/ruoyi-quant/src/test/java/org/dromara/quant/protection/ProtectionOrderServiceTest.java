@@ -1990,9 +1990,12 @@ class ProtectionOrderServiceTest {
         when(gateway.queryProtectionOrder(any(), eq(66L), any(), eq("BTCUSDT"), any()))
             .thenAnswer(call -> snapshot(66L, call.getArgument(2), new BigDecimal("0.8"), "NEW", BigDecimal.ZERO));
 
-        assertThrows(IllegalStateException.class,
+        IllegalStateException mismatch = assertThrows(IllegalStateException.class,
             () -> service.ensureMarginHardStop(1L, position, new BigDecimal("0.1"), true));
 
+        assertTrue(mismatch.getMessage().contains("protectionQuantity=0.8"));
+        assertTrue(mismatch.getMessage().contains("exchangePositionQuantity=0.6"));
+        assertTrue(mismatch.getMessage().contains("clientAlgoId=QHARD_"));
         assertEquals("WORKING", old.getStatus());
         verify(gateway).placeProtectionOrder(argThat(request -> new BigDecimal("0.8").compareTo(request.quantity()) == 0));
         verify(gateway, never()).cancelProtectionOrder(any());
