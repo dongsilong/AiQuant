@@ -204,6 +204,29 @@ class StrategyPositionProjectionAuditTest {
         assertEquals("1", rejectedWithExecution.coverage().get("order_rejected_quantity_status_mismatch_count"));
 
         jdbc.update("UPDATE quant_order SET executed_quantity=1,status='FILLED' WHERE exchange_order_id=201");
+
+        jdbc.update("UPDATE quant_order SET original_quantity=2,executed_quantity=1.25,status='PARTIALLY_FILLED' WHERE exchange_order_id=201");
+        jdbc.update("""
+            INSERT INTO quant_strategy_fill_journal VALUES
+              (1,'BTCUSDT',117,201,'ATTRIBUTED','BUY','LONG',0.25,10,0.01,'USDT',0,TIMESTAMP '2026-11-30 00:00:06')
+            """);
+        jdbc.update("""
+            INSERT INTO quant_strategy_fill_allocation VALUES
+              (1,'BTCUSDT',117,201,7,8,'BUY',0.25,10,0.01,'USDT',0,TIMESTAMP '2026-11-30 00:00:06')
+            """);
+        jdbc.update("""
+            INSERT INTO quant_trade VALUES
+              (1,'BTCUSDT',117,201,7,8,'BUY','LONG',0.25,10,0.01,0,TIMESTAMP '2026-11-30 00:00:06')
+            """);
+        var multiplePartialFills = audit.reconcile(1L, "BTCUSDT", 20);
+        assertEquals("0", multiplePartialFills.coverage().get("order_partial_quantity_status_mismatch_count"));
+        assertEquals("0", multiplePartialFills.coverage().get("order_account_fill_vs_executed_quantity_mismatch_count"));
+        assertEquals("0", multiplePartialFills.coverage().get("order_allocation_vs_account_fill_quantity_mismatch_count"));
+        assertEquals("0", multiplePartialFills.coverage().get("order_account_fill_exceeds_original_quantity_count"));
+        jdbc.update("DELETE FROM quant_strategy_fill_journal WHERE exchange_trade_id=117");
+        jdbc.update("DELETE FROM quant_strategy_fill_allocation WHERE exchange_trade_id=117");
+        jdbc.update("DELETE FROM quant_trade WHERE exchange_trade_id=117");
+        jdbc.update("UPDATE quant_order SET original_quantity=1,executed_quantity=1,status='FILLED' WHERE exchange_order_id=201");
         jdbc.update("UPDATE quant_trade SET quantity=0.75 WHERE exchange_trade_id=101");
         var ledgerQuantityDrift = audit.reconcile(1L, "BTCUSDT", 20);
         assertEquals("1", ledgerQuantityDrift.coverage().get("order_allocation_vs_account_fill_quantity_mismatch_count"));
