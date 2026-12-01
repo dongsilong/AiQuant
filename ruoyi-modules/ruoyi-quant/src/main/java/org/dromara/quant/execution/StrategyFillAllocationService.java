@@ -41,6 +41,20 @@ public class StrategyFillAllocationService {
         }
     }
 
+    /** Projection is not ready yet; the allocation may commit and be replayed later. */
+    public static class ProjectionPendingException extends IllegalStateException {
+        public ProjectionPendingException(String message) {
+            super(message);
+        }
+    }
+
+    /** A projection invariant failed inside the shared transaction; the whole fill transaction must roll back. */
+    public static class ProjectionInvariantException extends IllegalStateException {
+        public ProjectionInvariantException(String message, Throwable cause) {
+            super(message, cause);
+        }
+    }
+
     /**
      * 检查已分配成交的关键字段未被后续事实覆盖或改写。
      */
@@ -182,10 +196,16 @@ public class StrategyFillAllocationService {
                 verifyImmutable(existing, fill, order, fee, feeAsset, pnl);
             }
         }
-        if (!projector.projectLive(credentialId, order, fill,
-            StrategyPositionAccounting.PositionSide.valueOf(intentPositionSide),
-            StrategyPositionAccounting.Role.valueOf(intentRole))) {
-            throw new IllegalStateException("策略实例历史投影尚未就绪，成交归属已保存并等待后续投影");
+        try {
+            if (!projector.projectLive(credentialId, order, fill,
+                StrategyPositionAccounting.PositionSide.valueOf(intentPositionSide),
+                StrategyPositionAccounting.Role.valueOf(intentRole))) {
+                throw new ProjectionPendingException("策略实例历史投影尚未就绪，成交归属已保存并等待后续投影");
+            }
+        } catch (ProjectionPendingException pending) {
+            throw pending;
+        } catch (IllegalStateException invariantFailure) {
+            throw new ProjectionInvariantException("策略成交持仓投影不变量失败", invariantFailure);
         }
     }
 }
