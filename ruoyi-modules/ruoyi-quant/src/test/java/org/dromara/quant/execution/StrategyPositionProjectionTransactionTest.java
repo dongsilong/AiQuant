@@ -75,6 +75,30 @@ class StrategyPositionProjectionTransactionTest {
     }
 
     @Test
+    void readyInstanceProjectsNewLiveFillWithoutChangingHistoricalCoverageBoundary() throws Exception {
+        var fixture = fixture();
+        fixture.jdbc().update("""
+            UPDATE quant_strategy_instance
+            SET fill_projection_status='READY',
+                fill_projection_verified_through=TIMESTAMP '2026-10-16 00:00:00'
+            WHERE id=4
+            """);
+        var stateMapper = mock(QuantStrategyPositionStateMapper.class);
+        when(stateMapper.updateFillProjection(anyLong(), anyString(), anyString(), any(), any(), any())).thenReturn(1);
+        var service = new StrategyPositionProjectionService(fixture.mapper(), stateMapper,
+            new DataSourceTransactionManager(fixture.dataSource()));
+
+        service.projectLive(1L, order(), fill(), StrategyPositionAccounting.PositionSide.LONG, StrategyPositionAccounting.Role.OPEN);
+
+        assertEquals("READY", fixture.jdbc().queryForObject(
+            "SELECT fill_projection_status FROM quant_strategy_instance WHERE id=4", String.class));
+        assertEquals(101L, fixture.jdbc().queryForObject(
+            "SELECT fill_projection_trade_id FROM quant_strategy_instance WHERE id=4", Long.class));
+        assertEquals("2026-10-16 00:00:00.0", fixture.jdbc().queryForObject(
+            "SELECT CAST(fill_projection_verified_through AS VARCHAR) FROM quant_strategy_instance WHERE id=4", String.class));
+    }
+
+    @Test
     void olderReplayCannotMoveVerifiedHistoryBoundaryBackwards() throws Exception {
         var fixture = fixture();
         var stateMapper = mock(QuantStrategyPositionStateMapper.class);
