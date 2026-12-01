@@ -437,6 +437,21 @@ class StrategyPositionProjectionAuditTest {
         assertEquals("1", orderScopeDrift.coverage().get("order_intent_scope_mismatch_group_count"));
 
         jdbc.update("""
+            INSERT INTO quant_strategy_fill_journal VALUES
+              (1,'BTCUSDT',115,205,'ATTRIBUTED','BUY','LONG',1,10,0.01,'USDT',0,TIMESTAMP '2026-11-30 00:00:17')
+            """);
+        jdbc.update("""
+            INSERT INTO quant_strategy_fill_allocation VALUES
+              (1,'BTCUSDT',115,206,7,8,'BUY',1,10,0.01,'USDT',0,TIMESTAMP '2026-11-30 00:00:17')
+            """);
+        jdbc.update("""
+            INSERT INTO quant_trade VALUES
+              (1,'BTCUSDT',115,207,7,8,'BUY','LONG',1,10,0.01,0,TIMESTAMP '2026-11-30 00:00:17')
+            """);
+        var crossLedgerOrderMismatch = audit.reconcile(1L, "BTCUSDT", 20);
+        assertEquals("1", crossLedgerOrderMismatch.coverage().get("cross_ledger_order_id_mismatch_identity_count"));
+
+        jdbc.update("""
             INSERT INTO quant_strategy_order_intent VALUES
               (1,'BTCUSDT',201,9,99,'SHORT','CLOSE','SELL','cycle-other')
             """);
