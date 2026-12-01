@@ -91,7 +91,7 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
             || !Objects.equals(instance.getStrategyId(), strategy.getId())
             || !"RUNNING".equals(instance.getStatus())) {
             if (instance != null) {
-                stopInstance(instance.getId());
+                stopInstance(instance.getId(), "INSTANCE_NOT_RUNNING_OR_STRATEGY_MISMATCH");
             }
             return false;
         }
@@ -103,7 +103,7 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
             || Boolean.FALSE.equals(strategySymbol.getRuntimeEnabled()) || !"0".equals(credential.getStatus())
             || !"15m".equalsIgnoreCase(strategySymbol.getIntervalCode())
             || "PAPER".equalsIgnoreCase(credential.getRunMode())) {
-            stopInstance(instance.getId());
+            stopInstance(instance.getId(), "UNSUPPORTED_BINDING_OR_RUN_MODE");
             return false;
         }
         QuantSymbol symbol = symbolMapper.selectById(strategySymbol.getSymbolId());
@@ -112,16 +112,16 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
             ? strategy.getDefaultLeverage() : strategySymbol.getLeverage();
         if (leverage == null || leverage <= 0) {
             log.error("双开策略杠杆配置无效，拒绝启动 Runtime instanceId={}", instance.getId());
-            stopInstance(instance.getId());
+            stopInstance(instance.getId(), "INVALID_LEVERAGE");
             return false;
         }
         if (symbol == null || symbol.getSymbol() == null || symbol.getSymbol().isBlank() || !"0".equals(symbol.getStatus())) {
-            stopInstance(instance.getId());
+            stopInstance(instance.getId(), "SYMBOL_UNAVAILABLE");
             return false;
         }
         if ("LIVE".equalsIgnoreCase(credential.getRunMode())
             && !userDataStreamHub.hasLiveStreamOwnership(credential.getId())) {
-            stopInstance(instance.getId());
+            stopInstance(instance.getId(), "LIVE_PRIVATE_STREAM_OWNERSHIP_MISSING");
             return false;
         }
 
@@ -460,13 +460,17 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
 
     @Override
     public synchronized void stopInstance(Long instanceId) {
+        stopInstance(instanceId, "EXPLICIT_STOP");
+    }
+
+    private synchronized void stopInstance(Long instanceId, String reason) {
         if (instanceId == null) {
             return;
         }
         DualHedgeRuntime runtime = runtimes.remove(instanceId);
         if (runtime != null) {
-            log.info("双开策略Runtime收到停止指令 instanceId={} credentialId={} symbol={}",
-                runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol());
+            log.warn("双开策略Runtime停止并释放订阅 instanceId={} credentialId={} symbol={} reason={}",
+                runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), reason);
         }
         closeRuntime(runtime);
     }
