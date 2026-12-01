@@ -800,6 +800,7 @@ SELECT
     WHERE c.closed_at IS NOT NULL
     GROUP BY cycle_id
     HAVING SUM(CASE WHEN fill_role='OPEN' AND previous_running_quantity=0 THEN 1 ELSE 0 END)>0
+       AND COUNT(*)=COUNT(DISTINCT trade_time)
   ) reopened_cycles) AS cycle_event_reopened_after_flat_count,
   (SELECT COUNT(*) FROM (
     SELECT cycle_id,MIN(running_quantity) AS minimum_running_quantity
