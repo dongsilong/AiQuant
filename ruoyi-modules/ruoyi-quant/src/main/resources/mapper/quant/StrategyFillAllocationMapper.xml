@@ -885,7 +885,7 @@ SELECT
     HAVING COUNT(DISTINCT p.strategy_id)>1 OR (COUNT(p.strategy_id)>0 AND COUNT(p.strategy_id)<COUNT(*))
         OR COUNT(DISTINCT p.strategy_instance_id)>1 OR (COUNT(p.strategy_instance_id)>0 AND COUNT(p.strategy_instance_id)<COUNT(*))
         OR COUNT(DISTINCT p.position_side)>1 OR (COUNT(p.position_side)>0 AND COUNT(p.position_side)<COUNT(*))
-        OR COUNT(DISTINCT p.fill_role)>1 OR (COUNT(p.fill_role)>1)
+        OR COUNT(DISTINCT p.fill_role)>1 OR (COUNT(p.fill_role)>0 AND COUNT(p.fill_role)<COUNT(*))
         OR COUNT(DISTINCT p.exchange_side)>1 OR (COUNT(p.exchange_side)>0 AND COUNT(p.exchange_side)<COUNT(*))
         OR COUNT(DISTINCT p.position_cycle_key)>1 OR (COUNT(p.position_cycle_key)>0 AND COUNT(p.position_cycle_key)<COUNT(*))
   ) projection_order_scope_drift) AS projection_order_scope_drift_group_count,
