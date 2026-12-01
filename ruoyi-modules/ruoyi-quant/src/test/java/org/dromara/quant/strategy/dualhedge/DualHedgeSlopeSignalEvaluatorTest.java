@@ -46,6 +46,18 @@ class DualHedgeSlopeSignalEvaluatorTest {
     }
 
     @Test
+    void telemetryRemainsAvailableWhenAngleDoesNotReachEntryThreshold() {
+        var evaluation = DualHedgeSlopeSignalEvaluator.evaluateTelemetry("15m", kline("100.5", true),
+            new BigDecimal("100"), Map.of()).orElseThrow();
+
+        assertEquals(new BigDecimal("100.5"), evaluation.closePrice());
+        assertFalse(evaluation.entryApproved());
+        assertTrue(evaluation.angleDegrees().signum() > 0);
+        assertTrue(DualHedgeSlopeSignalEvaluator.evaluate("15m", kline("100.5", true),
+            new BigDecimal("100"), Map.of()).isEmpty());
+    }
+
+    @Test
     void angleEqualToThresholdDoesNotTrigger() {
         assertTrue(DualHedgeSlopeSignalEvaluator.evaluate("15m", kline("101", true),
             new BigDecimal("100"), Map.of()).isEmpty());

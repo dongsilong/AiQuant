@@ -34,6 +34,16 @@ public final class DualHedgeSlopeSignalEvaluator {
      */
     public static Optional<Signal> evaluate(String interval, ExchangeGateway.Kline kline,
                                             BigDecimal referenceOpenPrice, Map<String, Object> params) {
+        return evaluateTelemetry(interval, kline, referenceOpenPrice, params)
+            .filter(Evaluation::entryApproved)
+            .map(Evaluation::toSignal);
+    }
+
+    /**
+     * 计算终端展示与开仓判断共用的斜率快照；未达到开仓阈值时仍返回展示数据。
+     */
+    public static Optional<Evaluation> evaluateTelemetry(String interval, ExchangeGateway.Kline kline,
+                                                          BigDecimal referenceOpenPrice, Map<String, Object> params) {
         if (!"15m".equalsIgnoreCase(interval) || kline == null || !kline.closed()
             || kline.openTime() == null || kline.close() == null || kline.close().signum() <= 0
             || referenceOpenPrice == null || referenceOpenPrice.signum() <= 0) {
@@ -45,12 +55,9 @@ public final class DualHedgeSlopeSignalEvaluator {
             .multiply(HUNDRED).divide(referenceOpenPrice, 2, RoundingMode.HALF_EVEN);
         double rawDegrees = Math.toDegrees(Math.atan(slopePercent.doubleValue()));
         BigDecimal degrees = BigDecimal.valueOf(rawDegrees).setScale(2, RoundingMode.HALF_UP);
-        if (BigDecimal.valueOf(Math.abs(rawDegrees)).compareTo(threshold) <= 0) {
-            return Optional.empty();
-        }
-
-        return Optional.of(new Signal(kline.openTime(), referenceOpenPrice, kline.close(), slopePercent,
-            degrees, threshold, true, true));
+        boolean entryApproved = BigDecimal.valueOf(Math.abs(rawDegrees)).compareTo(threshold) > 0;
+        return Optional.of(new Evaluation(kline.openTime(), referenceOpenPrice, kline.close(), slopePercent,
+            degrees, threshold, entryApproved));
     }
 
     public static BigDecimal entryAngleDegrees(Map<String, Object> params) {
@@ -78,6 +85,15 @@ public final class DualHedgeSlopeSignalEvaluator {
             return new BigDecimal(String.valueOf(raw));
         } catch (NumberFormatException ex) {
             throw new IllegalArgumentException("策略参数无效: " + key, ex);
+        }
+    }
+
+    public record Evaluation(Instant klineOpenTime, BigDecimal referenceOpenPrice, BigDecimal closePrice,
+                             BigDecimal slopePercent, BigDecimal angleDegrees, BigDecimal entryThresholdDegrees,
+                             boolean entryApproved) {
+        public Signal toSignal() {
+            return new Signal(klineOpenTime, referenceOpenPrice, closePrice, slopePercent,
+                angleDegrees, entryThresholdDegrees, true, true);
         }
     }
 

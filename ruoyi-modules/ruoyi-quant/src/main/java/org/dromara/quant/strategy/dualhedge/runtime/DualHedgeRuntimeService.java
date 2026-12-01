@@ -23,6 +23,8 @@ import org.dromara.quant.strategy.dualhedge.DualHedgeRuntimePort;
 import org.dromara.quant.strategy.domain.QuantStrategy;
 import org.dromara.quant.strategy.domain.QuantStrategyInstance;
 import org.dromara.quant.strategy.domain.QuantStrategySymbol;
+import org.dromara.quant.strategy.StrategyMarketTelemetryPublisher;
+import org.dromara.quant.strategy.StrategyMarketTelemetrySnapshot;
 import org.dromara.quant.strategy.mapper.QuantStrategySymbolMapper;
 import org.dromara.quant.util.QuantJsonMapper;
 import org.springframework.stereotype.Service;
@@ -64,6 +66,7 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
     private final QuantProperties properties;
     private final AccountBalanceCache balanceCache;
     private final StrategyHedgeRoundService hedgeRoundService;
+    private final StrategyMarketTelemetryPublisher slopeTelemetryHub;
 
     private final Map<Long, DualHedgeRuntime> runtimes = new ConcurrentHashMap<>();
     private final ExecutorService leaseRenewalExecutor = Executors.newVirtualThreadPerTaskExecutor();
@@ -158,6 +161,8 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
 
         DualHedgeRuntime runtime = new DualHedgeRuntime(instance, strategy, strategySymbol, credential, symbol, snapshot, params);
         try {
+            slopeTelemetryHub.registerRuntime(strategy.getId(), credential.getId(), symbol.getSymbol(),
+                strategySymbol.getIntervalCode(), instance.getId());
             if (!"PAPER".equalsIgnoreCase(credential.getRunMode())) {
                 runtime.userSubscription = userDataStreamHub.subscribe(credential, event -> {
                     // UserDataStreamHub centrally updates AccountBalanceCache before notifying subscribers.
@@ -224,10 +229,25 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
                 log.warn("双开策略参考K线未就绪或不连续，跳过本根信号 instanceId={} symbol={} klineOpenTime={}",
                     runtime.instance.getId(), runtime.symbol.getSymbol(), kline.openTime());
             } else {
-                DualHedgeSlopeSignalEvaluator.evaluate("15m", kline, referenceOpenPrice, runtime.params)
-                    .ifPresent(signal -> {
-                        if (runtime.pendingSignal == null) {
-                            runtime.pendingSignal = signal;
+                DualHedgeSlopeSignalEvaluator.evaluateTelemetry("15m", kline, referenceOpenPrice, runtime.params)
+                    .ifPresent(evaluation -> {
+                        Instant publishedAt = Instant.now();
+                        long freshnessMillis = remainingFreshnessMillis(event.eventTime(), event.receivedAt(),
+                            localNow, exchangeNow, properties.getMarket().getMaxEventAgeMillis());
+                        slopeTelemetryHub.publish(new StrategyMarketTelemetrySnapshot(
+                            runtime.strategy.getId(), runtime.instance.getId(), runtime.credential.getId(),
+                            runtime.symbol.getSymbol(), "15m",
+                            evaluation.closePrice(), evaluation.referenceOpenPrice(), evaluation.slopePercent(),
+                            evaluation.angleDegrees(), evaluation.entryThresholdDegrees(), evaluation.entryApproved(),
+                            event.eventTime(), event.receivedAt(), runtime.telemetrySequence.incrementAndGet(), true,
+                            null, null, null, false, "NOT_REQUIRED", null, null, null,
+                            freshnessMillis, 0L, publishedAt,
+                            evaluation.closePrice(), evaluation.referenceOpenPrice(), evaluation.slopePercent(),
+                            evaluation.angleDegrees(), event.eventTime(), event.receivedAt(), freshnessMillis,
+                            "TRADE_KLINE", "RUNTIME", null
+                        ));
+                        if (evaluation.entryApproved() && runtime.pendingSignal == null) {
+                            runtime.pendingSignal = evaluation.toSignal();
                             runtime.pendingSignalEventTime = event.eventTime();
                             runtime.pendingSignalReceivedAt = event.receivedAt();
                         }
@@ -238,6 +258,13 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
         if (fresh && runtime.pendingSignal != null) {
             persistPendingSignal(runtime, localNow, exchangeNow);
         }
+    }
+
+    private static long remainingFreshnessMillis(Instant eventTime, Instant receivedAt, Instant localNow,
+                                                  Instant exchangeNow, long maxAgeMillis) {
+        long eventAgeMillis = Math.max(0L, java.time.Duration.between(eventTime, exchangeNow).toMillis());
+        long receivedAgeMillis = Math.max(0L, java.time.Duration.between(receivedAt, localNow).toMillis());
+        return Math.max(0L, maxAgeMillis - Math.max(eventAgeMillis, receivedAgeMillis));
     }
 
     private void persistPendingSignal(DualHedgeRuntime runtime, Instant localNow, Instant exchangeNow) {
@@ -486,6 +513,8 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
             return;
         }
         runtime.closed = true;
+        slopeTelemetryHub.unregisterRuntime(runtime.strategy.getId(), runtime.credential.getId(),
+            runtime.symbol.getSymbol(), runtime.strategySymbol.getIntervalCode(), runtime.instance.getId());
         if (runtime.subscription != null) {
             try {
                 runtime.subscription.close();
@@ -543,6 +572,7 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
         private volatile AutoCloseable userSubscription;
         private final AtomicBoolean leaseRenewing = new AtomicBoolean();
         private final ReentrantLock leaseOperationLock = new ReentrantLock();
+        private final java.util.concurrent.atomic.AtomicLong telemetrySequence = new java.util.concurrent.atomic.AtomicLong();
         private volatile boolean marketStreamReady;
         private volatile String marketStreamStatus = "CONNECTING";
         private volatile Instant lastClosedKlineOpenTime;
