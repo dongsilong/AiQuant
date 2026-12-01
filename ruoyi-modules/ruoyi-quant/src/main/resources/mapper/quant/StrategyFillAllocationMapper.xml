@@ -608,6 +608,9 @@ SELECT k.credential_id,k.symbol,k.exchange_trade_id,
        END AS runtime_reconciliation_status,
        CASE
          WHEN COALESCE(p.row_total,0)>1 THEN 'DUPLICATE_PROJECTION_IDENTITY'
+         WHEN COALESCE(j.row_total,0)>1 THEN 'PROJECTION_DUPLICATE_JOURNAL_IDENTITY'
+         WHEN COALESCE(a.row_total,0)>1 THEN 'PROJECTION_DUPLICATE_ALLOCATION_IDENTITY'
+         WHEN COALESCE(t.row_total,0)>1 THEN 'PROJECTION_DUPLICATE_ACCOUNT_TRADE_IDENTITY'
          WHEN COALESCE(i.row_total,0)>1 THEN 'PROJECTION_DUPLICATE_ORDER_INTENT'
          WHEN p.exchange_trade_id IS NULL AND j.attribution_status='CONFLICT' THEN 'NOT_PROJECTED_SOURCE_CONFLICT'
          WHEN p.exchange_trade_id IS NULL AND j.exchange_trade_id IS NOT NULL AND j.attribution_status<>'ATTRIBUTED' THEN 'NOT_PROJECTED_SOURCE_UNRESOLVED'
@@ -947,6 +950,27 @@ SELECT
     HAVING COUNT(DISTINCT strategy_id)>1 OR COUNT(DISTINCT strategy_instance_id)>1
         OR COUNT(DISTINCT side)>1
   ) allocation_order_scope_drift) AS allocation_order_scope_drift_group_count,
+  (SELECT COUNT(*) FROM (
+    SELECT credential_id,symbol,exchange_trade_id
+    FROM quant_strategy_fill_journal
+    WHERE credential_id=#{credentialId} AND (#{symbol} IS NULL OR symbol=#{symbol})
+    GROUP BY credential_id,symbol,exchange_trade_id
+    HAVING COUNT(*)>1
+  ) duplicate_journal) AS duplicate_journal_identity_group_count,
+  (SELECT COUNT(*) FROM (
+    SELECT credential_id,symbol,exchange_trade_id
+    FROM quant_strategy_fill_allocation
+    WHERE credential_id=#{credentialId} AND (#{symbol} IS NULL OR symbol=#{symbol})
+    GROUP BY credential_id,symbol,exchange_trade_id
+    HAVING COUNT(*)>1
+  ) duplicate_allocation) AS duplicate_allocation_identity_group_count,
+  (SELECT COUNT(*) FROM (
+    SELECT credential_id,symbol,exchange_trade_id
+    FROM quant_trade
+    WHERE credential_id=#{credentialId} AND (#{symbol} IS NULL OR symbol=#{symbol})
+    GROUP BY credential_id,symbol,exchange_trade_id
+    HAVING COUNT(*)>1
+  ) duplicate_account_trades) AS duplicate_account_trade_identity_group_count,
   (SELECT COUNT(*) FROM (
     SELECT s.instance_id,s.position_cycle_key
     FROM quant_strategy_position_state s
