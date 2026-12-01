@@ -63,7 +63,7 @@ class StrategyPositionProjectionAuditTest {
               id BIGINT PRIMARY KEY, credential_id BIGINT, strategy_id BIGINT, strategy_instance_id BIGINT,
               symbol VARCHAR(32), exchange_order_id BIGINT, side VARCHAR(10), status VARCHAR(24),
               position_side VARCHAR(20), original_quantity DECIMAL(32,16), executed_quantity DECIMAL(32,16),
-              updated_at TIMESTAMP)
+              average_price DECIMAL(32,16), price_tick_size_snapshot DECIMAL(32,16), updated_at TIMESTAMP)
             """);
         jdbc.execute("""
             CREATE TABLE quant_strategy_position_inventory (
@@ -112,6 +112,7 @@ class StrategyPositionProjectionAuditTest {
             INSERT INTO quant_order VALUES
               (501,1,7,8,'BTCUSDT',201,'BUY','FILLED','LONG',1,1,TIMESTAMP '2026-11-30 00:00:05')
             """);
+        jdbc.update("UPDATE quant_order SET average_price=10,price_tick_size_snapshot=0.01 WHERE exchange_order_id=201");
         jdbc.update("""
             INSERT INTO quant_strategy_position_cycle VALUES
               (301,1,'BTCUSDT',8,'LONG',1,'wrong-cycle-key',TIMESTAMP '2026-11-30 00:00:01',NULL)
@@ -172,6 +173,11 @@ class StrategyPositionProjectionAuditTest {
         assertEquals("0", result.coverage().get("strategy_order_duplicate_local_order_count"));
         assertEquals("0", result.coverage().get("strategy_order_quantity_fact_unknown_count"));
         assertEquals("0", result.coverage().get("strategy_order_status_unknown_count"));
+        assertEquals("0", result.coverage().get("strategy_order_average_price_unknown_count"));
+        assertEquals("0", result.coverage().get("order_account_average_price_mismatch_count"));
+        assertEquals("0", result.coverage().get("order_allocation_average_price_mismatch_count"));
+        assertEquals("0", result.coverage().get("order_account_quote_notional_mismatch_count"));
+        assertEquals("0", result.coverage().get("order_account_allocation_quote_notional_mismatch_count"));
         assertEquals("0", result.coverage().get("order_executed_quantity_exceeds_original_count"));
         assertEquals("0", result.coverage().get("order_filled_quantity_status_mismatch_count"));
         assertEquals("0", result.coverage().get("order_new_quantity_status_mismatch_count"));
@@ -232,6 +238,25 @@ class StrategyPositionProjectionAuditTest {
         var ledgerQuantityDrift = audit.reconcile(1L, "BTCUSDT", 20);
         assertEquals("1", ledgerQuantityDrift.coverage().get("order_allocation_vs_account_fill_quantity_mismatch_count"));
         jdbc.update("UPDATE quant_trade SET quantity=1 WHERE exchange_trade_id=101");
+
+        jdbc.update("UPDATE quant_trade SET price=11 WHERE exchange_trade_id=101");
+        var accountPriceDrift = audit.reconcile(1L, "BTCUSDT", 20);
+        assertEquals("1", accountPriceDrift.coverage().get("order_account_average_price_mismatch_count"));
+        assertEquals("1", accountPriceDrift.coverage().get("order_account_quote_notional_mismatch_count"));
+        assertEquals("1", accountPriceDrift.coverage().get("order_account_allocation_quote_notional_mismatch_count"));
+        jdbc.update("UPDATE quant_trade SET price=10 WHERE exchange_trade_id=101");
+
+        jdbc.update("UPDATE quant_strategy_fill_allocation SET allocated_price=12 WHERE exchange_trade_id=101");
+        var allocationPriceDrift = audit.reconcile(1L, "BTCUSDT", 20);
+        assertEquals("1", allocationPriceDrift.coverage().get("order_allocation_average_price_mismatch_count"));
+        assertEquals("1", allocationPriceDrift.coverage().get("order_account_allocation_quote_notional_mismatch_count"));
+        jdbc.update("UPDATE quant_strategy_fill_allocation SET allocated_price=10 WHERE exchange_trade_id=101");
+
+        jdbc.update("UPDATE quant_order SET average_price=NULL,price_tick_size_snapshot=NULL WHERE exchange_order_id=201");
+        var missingPriceFacts = audit.reconcile(1L, "BTCUSDT", 20);
+        assertEquals("1", missingPriceFacts.coverage().get("strategy_order_average_price_unknown_count"));
+        assertEquals("0", missingPriceFacts.coverage().get("order_account_average_price_mismatch_count"));
+        jdbc.update("UPDATE quant_order SET average_price=10,price_tick_size_snapshot=0.01 WHERE exchange_order_id=201");
 
         jdbc.update("UPDATE quant_strategy_position_cycle SET position_cycle_key='cycle-101' WHERE id=301");
         jdbc.update("UPDATE quant_strategy_position_state SET position_cycle_key='cycle-101' WHERE instance_id=8");
