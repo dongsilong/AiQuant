@@ -415,27 +415,36 @@ intent_rows AS (
     GROUP BY credential_id,symbol,exchange_order_id
 ),
 cycle_fill_ranked AS (
-    SELECT credential_id,symbol,strategy_instance_id,position_side,cycle_id,fill_role,quantity,fill_price,
+    SELECT credential_id,symbol,strategy_instance_id,position_side,cycle_id,fill_role,exchange_side,quantity,fill_price,
            realized_pnl,commission,commission_asset,position_cycle_key,trade_time,exchange_trade_id,
            ROW_NUMBER() OVER (
              PARTITION BY credential_id,symbol,strategy_instance_id,position_side,cycle_id
              ORDER BY trade_time DESC,exchange_trade_id DESC
-           ) AS event_rank
+           ) AS event_rank,
+           SUM(CASE WHEN fill_role='OPEN' THEN quantity
+                    WHEN fill_role='CLOSE' THEN -quantity ELSE 0 END) OVER (
+             PARTITION BY credential_id,symbol,strategy_instance_id,position_side,cycle_id
+             ORDER BY trade_time ASC,exchange_trade_id ASC
+             ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
+           ) AS running_quantity
     FROM quant_strategy_position_fill_event
     WHERE credential_id=#{credentialId} AND (#{symbol} IS NULL OR symbol=#{symbol})
-      AND cycle_id IN (
-        SELECT c.id FROM quant_strategy_position_cycle c
-        INNER JOIN quant_strategy_position_inventory inv
-          ON inv.credential_id=c.credential_id AND inv.symbol=c.symbol
-         AND inv.strategy_instance_id=c.strategy_instance_id
-         AND inv.position_side=c.position_side AND inv.cycle_number=c.cycle_number
-        WHERE inv.credential_id=#{credentialId} AND (#{symbol} IS NULL OR inv.symbol=#{symbol})
-      )
 ),
 cycle_fill_totals AS (
     SELECT credential_id,symbol,strategy_instance_id,position_side,cycle_id,
            COUNT(*) AS event_count,
-           SUM(CASE WHEN fill_role='OPEN' THEN quantity ELSE -quantity END) AS net_quantity,
+           SUM(CASE WHEN fill_role='OPEN' THEN quantity
+                    WHEN fill_role='CLOSE' THEN -quantity ELSE NULL END) AS net_quantity,
+           MIN(running_quantity) AS minimum_running_quantity,
+           SUM(CASE WHEN fill_role NOT IN ('OPEN','CLOSE') OR fill_role IS NULL THEN 1 ELSE 0 END) AS invalid_fill_role_count,
+           SUM(CASE WHEN (position_side='LONG' AND
+                              ((fill_role='OPEN' AND exchange_side<>'BUY') OR (fill_role='CLOSE' AND exchange_side<>'SELL')))
+                          OR (position_side='SHORT' AND
+                              ((fill_role='OPEN' AND exchange_side<>'SELL') OR (fill_role='CLOSE' AND exchange_side<>'BUY')))
+                          OR position_side NOT IN ('LONG','SHORT') OR exchange_side IS NULL
+                    THEN 1 ELSE 0 END) AS fill_side_role_mismatch_count,
+           SUM(CASE WHEN quantity IS NULL OR quantity<=0 OR fill_price IS NULL OR fill_price<=0
+                    THEN 1 ELSE 0 END) AS invalid_fill_value_count,
            SUM(CASE WHEN fill_role='OPEN' THEN quantity ELSE 0 END) AS opened_quantity,
            SUM(CASE WHEN fill_role='OPEN' THEN quantity*fill_price ELSE 0 END) AS opened_notional,
            SUM(CASE WHEN fill_role='OPEN' THEN 1 ELSE 0 END) AS open_event_count,
@@ -529,6 +538,10 @@ SELECT k.credential_id,k.symbol,k.exchange_trade_id,
        ia.commission_asset AS inventory_commission_asset,ia.cycle_number AS inventory_cycle_number,
        ia.cycle_id AS inventory_cycle_id,ia.latest_cycle_id,ia.latest_cycle_key,ia.cycle_closed_at,
        ia.event_count AS inventory_event_count,ia.net_quantity AS inventory_event_net_quantity,
+       ia.minimum_running_quantity AS inventory_event_minimum_running_quantity,
+       ia.invalid_fill_role_count AS inventory_invalid_fill_role_count,
+       ia.fill_side_role_mismatch_count AS inventory_fill_side_role_mismatch_count,
+       ia.invalid_fill_value_count AS inventory_invalid_fill_value_count,
        ia.opened_quantity AS inventory_event_opened_quantity,ia.opened_notional AS inventory_event_opened_notional,
        ia.event_realized_pnl,ia.event_commissions,ia.fee_asset AS inventory_event_fee_asset,
        ia.fee_asset_count AS inventory_event_fee_asset_count,
@@ -549,6 +562,10 @@ SELECT k.credential_id,k.symbol,k.exchange_trade_id,
               OR ia.fee_asset_value_count<>ia.event_count THEN 'INVENTORY_UNKNOWN_FINANCIAL_FACT'
          WHEN ia.fee_asset_count<>1 THEN 'INVENTORY_MIXED_FEE_ASSETS'
          WHEN ia.event_timestamp_count<>ia.event_count THEN 'INVENTORY_EVENT_ORDER_UNVERIFIABLE'
+         WHEN ia.invalid_fill_role_count>0 THEN 'INVENTORY_INVALID_FILL_ROLE'
+         WHEN ia.fill_side_role_mismatch_count>0 THEN 'INVENTORY_FILL_SIDE_ROLE_MISMATCH'
+         WHEN ia.invalid_fill_value_count>0 THEN 'INVENTORY_INVALID_FILL_VALUE'
+         WHEN ia.minimum_running_quantity<0 THEN 'INVENTORY_CLOSE_EXCEEDS_OPEN_QUANTITY'
          WHEN (ia.open_quantity>0 AND (ia.cycle_id IS NULL OR ia.cycle_id<>ia.latest_cycle_id))
            OR (ia.open_quantity=0 AND ia.cycle_id IS NOT NULL) THEN 'INVENTORY_CYCLE_LINK_MISMATCH'
          WHEN (ia.open_quantity>0 AND ia.cycle_closed_at IS NOT NULL)
@@ -748,6 +765,41 @@ SELECT
     WHERE e.credential_id=#{credentialId} AND (#{symbol} IS NULL OR e.symbol=#{symbol})
       AND (e.trade_time<c.opened_at OR (c.closed_at IS NOT NULL AND e.trade_time>c.closed_at))
   ) AS fill_event_outside_cycle_time_count,
+  (SELECT COUNT(*) FROM (
+    SELECT cycle_id,MIN(running_quantity) AS minimum_running_quantity
+    FROM (
+      SELECT cycle_id,
+             SUM(CASE WHEN fill_role='OPEN' THEN quantity
+                      WHEN fill_role='CLOSE' THEN -quantity ELSE 0 END) OVER (
+               PARTITION BY credential_id,symbol,strategy_instance_id,position_side,cycle_id
+               ORDER BY trade_time ASC,exchange_trade_id ASC
+               ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
+             ) AS running_quantity
+      FROM quant_strategy_position_fill_event
+      WHERE credential_id=#{credentialId} AND (#{symbol} IS NULL OR symbol=#{symbol})
+    ) ordered_cycle_events
+    GROUP BY cycle_id
+    HAVING minimum_running_quantity<0
+  ) invalid_close_sequence) AS cycle_event_close_exceeds_open_count,
+  (SELECT COUNT(*) FROM (
+    SELECT cycle_id
+    FROM quant_strategy_position_fill_event
+    WHERE credential_id=#{credentialId} AND (#{symbol} IS NULL OR symbol=#{symbol})
+    GROUP BY cycle_id
+    HAVING SUM(CASE WHEN fill_role NOT IN ('OPEN','CLOSE') OR fill_role IS NULL THEN 1 ELSE 0 END)>0
+  ) invalid_roles) AS cycle_event_invalid_fill_role_count,
+  (SELECT COUNT(*) FROM (
+    SELECT cycle_id
+    FROM quant_strategy_position_fill_event
+    WHERE credential_id=#{credentialId} AND (#{symbol} IS NULL OR symbol=#{symbol})
+    GROUP BY cycle_id
+    HAVING SUM(CASE WHEN (position_side='LONG' AND
+                               ((fill_role='OPEN' AND exchange_side<>'BUY') OR (fill_role='CLOSE' AND exchange_side<>'SELL')))
+                           OR (position_side='SHORT' AND
+                               ((fill_role='OPEN' AND exchange_side<>'SELL') OR (fill_role='CLOSE' AND exchange_side<>'BUY')))
+                           OR position_side NOT IN ('LONG','SHORT') OR exchange_side IS NULL
+                     THEN 1 ELSE 0 END)>0
+  ) invalid_side_roles) AS cycle_event_fill_side_role_mismatch_count,
   (SELECT COUNT(*) FROM (
     SELECT c.id,c.closed_at,
            SUM(CASE WHEN e.fill_role='OPEN' THEN e.quantity ELSE -e.quantity END) AS net_quantity
