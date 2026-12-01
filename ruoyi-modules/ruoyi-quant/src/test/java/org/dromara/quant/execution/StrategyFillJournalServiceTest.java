@@ -96,6 +96,27 @@ class StrategyFillJournalServiceTest {
     }
 
     @Test
+    void existingCapturedTestnetFillAlsoWaitsForProtectionChildBinding() {
+        var completeFill = new ExchangeGateway.TradeSnapshot("BTCUSDT", 101L, 202L, "SELL", BigDecimal.ONE,
+            BigDecimal.TEN, new BigDecimal("0.01"), BigDecimal.ZERO,
+            Instant.parse("2026-10-17T00:00:00.123Z"), "USDT", "BOTH");
+        var existing = new StrategyFillJournalRecord();
+        existing.setId(77L);
+        existing.setCredentialId(1L);
+        existing.setSymbol("BTCUSDT");
+        existing.setExchangeTradeId(101L);
+        existing.setExchangeOrderId(202L);
+        existing.setAttributionStatus("CAPTURED");
+        when(journal.selectByKey(1L, "BTCUSDT", 101L)).thenReturn(existing);
+        when(journal.enrichMissingFacts(any())).thenReturn(1);
+
+        assertEquals("CAPTURED", service.attributeCompleteFill(completeFill, null, 1L));
+
+        verify(journal).enrichMissingFacts(any());
+        verify(allocations, never()).blockForUnattributedFill(anyLong(), anyString(), any());
+    }
+
+    @Test
     void pendingRetryDefersMissingProtectionChildUntilFinalAttributionPass() {
         var pending = new StrategyFillJournalRecord();
         pending.setId(77L);
