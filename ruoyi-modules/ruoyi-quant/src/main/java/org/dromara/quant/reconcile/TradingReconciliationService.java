@@ -1584,7 +1584,7 @@ public class TradingReconciliationService {
                 projectionDirty |= attributionChanged || commissionAssetChanged || positionSideChanged;
             }
 
-            if (live && sourceOrder != null && sourceOrder.getStrategyId() != null && sourceOrder.getStrategyInstanceId() != null) {
+            if (live) {
                 String status = fillJournal.attribute(s, sourceOrder, credential.getId());
                 if ("CONFLICT".equals(status)) {
                     log.error("本地事实核验后，LIVE 成交归属出现冲突 credentialId={} symbol={} exchangeTradeId={}",
