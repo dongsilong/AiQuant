@@ -22,6 +22,17 @@ public final class LeveragedPriceReturn {
     }
 
     /**
+     * 按 CONTRACT_PRICE 口径反算目标杠杆回报率对应的价格。
+     */
+    public static BigDecimal priceForReturn(BigDecimal entryPrice, String direction,
+                                            BigDecimal returnRate, int leverage) {
+        BigDecimal priceRate = returnRate.divide(BigDecimal.valueOf(Math.max(1, leverage)), 12, RoundingMode.HALF_UP);
+        return "SHORT".equalsIgnoreCase(direction)
+            ? entryPrice.multiply(BigDecimal.ONE.subtract(priceRate))
+            : entryPrice.multiply(BigDecimal.ONE.add(priceRate));
+    }
+
+    /**
      * 按 MARK_PRICE ROI 口径反算目标回报率对应的价格，保持与交易所条件单一致。
      */
     public static BigDecimal priceForMarkReturn(BigDecimal entryPrice, String direction,
