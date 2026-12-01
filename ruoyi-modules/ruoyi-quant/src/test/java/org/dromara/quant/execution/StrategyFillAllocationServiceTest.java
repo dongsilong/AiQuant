@@ -97,6 +97,8 @@ class StrategyFillAllocationServiceTest {
         assertEquals(9007199254740993L, f.jdbc().queryForObject("SELECT exchange_trade_id FROM quant_strategy_fill_allocation", Long.class));
         org.mockito.Mockito.verify(f.projector(), org.mockito.Mockito.times(2)).projectLive(eq(2L), eq(order), any(),
             eq(StrategyPositionAccounting.PositionSide.LONG), eq(StrategyPositionAccounting.Role.OPEN));
+        org.mockito.Mockito.verify(f.projector(), org.mockito.Mockito.times(2))
+            .blockSiblingInstancesForStrategyFill(eq(2L), eq("BTCUSDT"), any(), eq(11L));
     }
 
     @Test
