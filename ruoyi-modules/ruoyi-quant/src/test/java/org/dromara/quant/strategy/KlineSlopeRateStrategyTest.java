@@ -243,6 +243,21 @@ class KlineSlopeRateStrategyTest {
     }
 
     @Test
+    void localFallbackStopLossUsesItsOwnParameterAndIsNotFrozenAsHardStop() {
+        Map<String, Object> params = Map.of("localStopLossRate", "0.08");
+        assertNull(strategy.frozenStopLossRatio(params));
+
+        StrategyContext beforeThreshold = context("LONG", new BigDecimal("100"), null,
+            new BigDecimal("99.4"), false, new BigDecimal("100"), null);
+        assertTrue(strategy.evaluateExit(beforeThreshold, params).isEmpty());
+
+        StrategyContext atThreshold = context("LONG", new BigDecimal("100"), null,
+            new BigDecimal("99.2"), false, new BigDecimal("100"), null);
+        assertEquals(KlineSlopeRateStrategy.EXIT_LOCAL_STOP,
+            strategy.evaluateExit(atThreshold, params).getFirst().type());
+    }
+
+    @Test
     void localStopUsesFivePercentReturnByDefault() {
         StrategyContext c = context("LONG", new BigDecimal("100"), null, new BigDecimal("99.4"), false, new BigDecimal("100"), null);
         var exit = strategy.evaluateExit(c, Map.of()).getFirst();
