@@ -75,6 +75,22 @@ class StrategyPositionProjectionTransactionTest {
     }
 
     @Test
+    void liveFillCannotRaceAnInstanceHistoricalRebuild() throws Exception {
+        var fixture = fixture();
+        var stateMapper = mock(QuantStrategyPositionStateMapper.class);
+        var service = new StrategyPositionProjectionService(fixture.mapper(), stateMapper,
+            new DataSourceTransactionManager(fixture.dataSource()));
+
+        assertThrows(IllegalStateException.class, () -> service.projectLive(1L, order(), fill(),
+            StrategyPositionAccounting.PositionSide.LONG, StrategyPositionAccounting.Role.OPEN));
+
+        assertEquals(0L, fixture.jdbc().queryForObject("SELECT COUNT(*) FROM quant_strategy_position_fill_event", Long.class));
+        assertEquals(0L, fixture.jdbc().queryForObject("SELECT COUNT(*) FROM quant_strategy_position_inventory", Long.class));
+        assertEquals("REBUILDING", fixture.jdbc().queryForObject(
+            "SELECT fill_projection_status FROM quant_strategy_instance WHERE id=4", String.class));
+    }
+
+    @Test
     void readyInstanceProjectsNewLiveFillWithoutChangingHistoricalCoverageBoundary() throws Exception {
         var fixture = fixture();
         fixture.jdbc().update("""
