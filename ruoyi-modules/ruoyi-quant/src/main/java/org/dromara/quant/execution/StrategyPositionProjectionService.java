@@ -4,7 +4,6 @@ import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.order.domain.QuantOrder;
 import org.dromara.quant.exchange.TradingSymbolValidator;
-import org.dromara.quant.runtime.mapper.QuantStrategyPositionStateMapper;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -29,13 +28,13 @@ import java.util.Objects;
 @Service
 public class StrategyPositionProjectionService {
     private final StrategyPositionProjectionMapper mapper;
-    private final QuantStrategyPositionStateMapper stateMapper;
+    private final StrategyPositionRuntimeProjection runtimeProjection;
     private final TransactionTemplate tx;
 
-    public StrategyPositionProjectionService(StrategyPositionProjectionMapper mapper, QuantStrategyPositionStateMapper stateMapper,
+    public StrategyPositionProjectionService(StrategyPositionProjectionMapper mapper, StrategyPositionRuntimeProjection runtimeProjection,
                                               PlatformTransactionManager manager) {
         this.mapper = Objects.requireNonNull(mapper);
-        this.stateMapper = Objects.requireNonNull(stateMapper);
+        this.runtimeProjection = Objects.requireNonNull(runtimeProjection);
         this.tx = new TransactionTemplate(Objects.requireNonNull(manager));
         this.tx.setTimeout(8);
     }
@@ -265,7 +264,7 @@ public class StrategyPositionProjectionService {
             BigDecimal entryPrice = next.openQuantity().signum() == 0 ? null
                 : next.costBasis().divide(next.openQuantity(), MathContext.DECIMAL128);
             String legKey = verifiedOrder.getPositionSide().equalsIgnoreCase("BOTH") ? "SINGLE" : positionSide.name();
-            if (stateMapper.updateFillProjection(instanceId, legKey, positionCycleKey, next.openQuantity(), entryPrice, next.realizedPnl()) != 1) {
+            if (!runtimeProjection.updateFillProjection(instanceId, legKey, positionCycleKey, next.openQuantity(), entryPrice, next.realizedPnl())) {
                 throw new IllegalStateException("Runtime position state does not match the immutable position-cycle identity");
             }
             if (mapper.advanceReplayCursor(instanceId, when, trade.tradeId(), expectedProjectionStatus) != 1) {
