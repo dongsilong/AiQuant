@@ -103,16 +103,16 @@ public class StrategyFillJournalService {
             || credentialId == null || credentialId <= 0) {
             throw new IllegalArgumentException("Valid exchange fill identity required");
         }
-        StrategyFillJournalRecord existing = journal.selectByKey(
-            credentialId, TradingSymbolValidator.normalize(fill.symbol()), fill.tradeId());
-        if (existing != null) {
-            return attribute(fill, order, credentialId);
-        }
         if (order == null || order.getStrategyId() == null || order.getStrategyInstanceId() == null) {
             // Protection Algo child orders are bound after the account protection snapshot.
             // Keep this first pass retryable; the post-protection reconciliation pass decides
             // whether the fill is genuinely external.
             return captureOnly(fill, credentialId);
+        }
+        StrategyFillJournalRecord existing = journal.selectByKey(
+            credentialId, TradingSymbolValidator.normalize(fill.symbol()), fill.tradeId());
+        if (existing != null) {
+            return attribute(fill, order, credentialId);
         }
         try {
             allocations.allocate(fill, order, credentialId);
@@ -209,7 +209,8 @@ public class StrategyFillJournalService {
         for (StrategyFillJournalRecord record : pending) {
             QuantOrder order = record.getExchangeOrderId() == null ? null
                 : ordersByIdentity.get(new ExchangeOrderIdentity(record.getSymbol(), record.getExchangeOrderId()));
-            if (order == null && !blockMissingOrders) {
+            if ((order == null || order.getStrategyId() == null || order.getStrategyInstanceId() == null)
+                && !blockMissingOrders) {
                 continue;
             }
             String status = attribute(toSnapshot(record), order, credentialId);
