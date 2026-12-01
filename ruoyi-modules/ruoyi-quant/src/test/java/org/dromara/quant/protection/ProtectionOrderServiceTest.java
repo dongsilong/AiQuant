@@ -2251,6 +2251,36 @@ class ProtectionOrderServiceTest {
     }
 
     @Test
+    void createRecoveryReleasesOnlyTerminalUnfilledPositionModeMetadataMismatch() {
+        QuantProtectionOrder local = order();
+        local.setPositionSide("LONG");
+        local.setStatus("UNKNOWN");
+        var rejected = new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 55L, local.getClientOrderId(), "REJECTED", "SELL", "BOTH",
+            "STOP_MARKET", BigDecimal.ONE, new BigDecimal("99"), Instant.now(), BigDecimal.ZERO, null, false);
+        when(gateway.queryProtectionOrder(any(), eq(55L), eq(local.getClientOrderId()), eq("BTCUSDT"), any())).thenReturn(rejected);
+
+        assertFalse((Boolean) org.springframework.test.util.ReflectionTestUtils.invokeMethod(service,
+            "confirmOnExchange", 1L, local, false));
+
+        verify(dispatcher).recoverVerifiedProtection(1L, "BTCUSDT", local.getClientOrderId(), "PROTECT_CREATE", 55L);
+    }
+
+    @Test
+    void createRecoveryDoesNotReleaseTerminalWithNonModeIdentityMismatch() {
+        QuantProtectionOrder local = order();
+        local.setPositionSide("LONG");
+        local.setStatus("UNKNOWN");
+        var rejected = new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 55L, local.getClientOrderId(), "REJECTED", "SELL", "BOTH",
+            "STOP_MARKET", BigDecimal.ONE, new BigDecimal("98"), Instant.now(), BigDecimal.ZERO, null, false);
+        when(gateway.queryProtectionOrder(any(), eq(55L), eq(local.getClientOrderId()), eq("BTCUSDT"), any())).thenReturn(rejected);
+
+        assertFalse((Boolean) org.springframework.test.util.ReflectionTestUtils.invokeMethod(service,
+            "confirmOnExchange", 1L, local, false));
+
+        verify(dispatcher, never()).recoverVerifiedProtection(any(), any(), any(), any(), any());
+    }
+
+    @Test
     void activeOrPartiallyFilledProtectionMustNotIgnorePositionModeMismatch() {
         var active = new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 55L, "QFTP_test", "NEW", "SELL", "BOTH",
             "STOP_MARKET", BigDecimal.ONE, new BigDecimal("99"), Instant.now(), BigDecimal.ZERO, null, false);
