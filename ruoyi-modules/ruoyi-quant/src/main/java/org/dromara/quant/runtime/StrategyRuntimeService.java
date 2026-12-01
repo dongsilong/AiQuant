@@ -2734,22 +2734,24 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             if (!runtime.positionFactsReady) {
                 return "POSITION_FACTS_NOT_READY";
             }
+            if (runtime.entryProtectionCleanupConfirmedAt != null) {
+                if (runtime.entryProtectionCleanupProofGeneration != runtime.entryProtectionCleanupGeneration.get()) {
+                    return "CLEANUP_GENERATION_CHANGED";
+                }
+                StrategyRuntimeLeaseService.LeaseSnapshot leaseSnapshot = runtime.leaseSnapshot;
+                if (!isLeaseSnapshotValid(leaseSnapshot)) {
+                    return "CLEANUP_LEASE_EXPIRED";
+                }
+                if (runtime.entryProtectionCleanupEpoch != leaseSnapshot.epoch()) {
+                    return "CLEANUP_LEASE_EPOCH_CHANGED";
+                }
+            }
             if (runtime.entryProtectionCleanupRunning) {
                 return "CLEANUP_PENDING";
             }
             if (!runtime.entryProtectionCleanupReady) {
                 return System.currentTimeMillis() < runtime.nextEntryProtectionCleanupAt
                     ? "CLEANUP_RETRY_BACKOFF" : "CLEANUP_REQUIRED";
-            }
-            if (runtime.entryProtectionCleanupProofGeneration != runtime.entryProtectionCleanupGeneration.get()) {
-                return "CLEANUP_GENERATION_CHANGED";
-            }
-            StrategyRuntimeLeaseService.LeaseSnapshot leaseSnapshot = runtime.leaseSnapshot;
-            if (!isLeaseSnapshotValid(leaseSnapshot)) {
-                return "CLEANUP_LEASE_EXPIRED";
-            }
-            if (runtime.entryProtectionCleanupEpoch != leaseSnapshot.epoch()) {
-                return "CLEANUP_LEASE_EPOCH_CHANGED";
             }
             if (runtime.entryProtectionCleanupConfirmedAt == null) {
                 return "CLEANUP_CONFIRMATION_MISSING";
