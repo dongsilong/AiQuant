@@ -1414,16 +1414,23 @@ public class ProtectionOrderService {
             || !(child.positionSide().equalsIgnoreCase(actual.positionSide())
                 || "BOTH".equalsIgnoreCase(child.positionSide()) && "BOTH".equalsIgnoreCase(actual.positionSide()))
             || !"MARKET".equalsIgnoreCase(child.type())
-            || !"FILLED".equalsIgnoreCase(child.status())
+            || !Set.of("NEW", "PARTIALLY_FILLED", "FILLED", "CANCELED", "EXPIRED", "REJECTED").contains(child.status())
             || child.originalQuantity() == null || child.executedQuantity() == null
             || child.originalQuantity().compareTo(actual.quantity()) != 0
-            || child.executedQuantity().compareTo(child.originalQuantity()) != 0
-            || actual.executedQuantity() == null || actual.executedQuantity().compareTo(child.executedQuantity()) != 0
+            || child.executedQuantity().signum() < 0 || child.executedQuantity().compareTo(child.originalQuantity()) > 0
+            || actual.executedQuantity() != null && actual.executedQuantity().compareTo(child.executedQuantity()) != 0
             || !Boolean.TRUE.equals(child.reduceOnly()) || !Boolean.FALSE.equals(child.closePosition())) {
-            throw new IllegalStateException("Algo 实际子订单未能证明身份一致且完整成交");
+            throw new IllegalStateException("Algo 实际子订单身份或成交数量与交易所返回事实不一致");
         }
         if (protectionJournal != null && !protectionJournal.bindChild(credential, local, actual, child, priorExecuted)) {
             throw new IllegalStateException("保护子订单已核实，但无法可靠绑定到唯一策略持仓周期，保持派发阻断");
+        }
+        if (!"FILLED".equalsIgnoreCase(child.status())
+            || child.executedQuantity().compareTo(child.originalQuantity()) != 0) {
+            throw new IllegalStateException("Algo 子订单尚未完整成交，已保留当前子订单成交事实并继续阻断派发；childStatus="
+                + child.status() + "; childOriginalQuantity=" + child.originalQuantity()
+                + "; childExecutedQuantity=" + child.executedQuantity()
+                + "; algoExecutedQuantity=" + actual.executedQuantity());
         }
         if (decisionLogs != null) {
             decisionLogs.protection(credentialId, local, actual);
