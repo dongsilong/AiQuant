@@ -24,8 +24,11 @@ class TradeCycleAssemblerTest {
         assertEquals(0, result.inferredCount());
         assertEquals(3, result.allocations().size());
         assertEquals("UNKNOWN", result.allocations().get(0).getFillRole());
-        assertEquals("UNKNOWN", result.allocations().get(1).getFillRole());
-        assertEquals("UNKNOWN", result.allocations().get(2).getFillRole());
+        assertEquals("OPEN", result.allocations().get(1).getFillRole());
+        assertEquals("CLOSE", result.allocations().get(2).getFillRole());
+        assertTrue(result.cycles().stream().anyMatch(cycle ->
+            "SHORT".equals(cycle.getPositionSide()) && "CLOSED".equals(cycle.getStatus())
+                && cycle.getFillCount() == 2));
         assertTrue(result.cycles().stream().anyMatch(cycle ->
             "LONG".equals(cycle.getPositionSide()) && "RECONCILE_REQUIRED".equals(cycle.getStatus())));
     }
@@ -103,9 +106,8 @@ class TradeCycleAssemblerTest {
 
         assertEquals(3, result.allocations().size());
         assertEquals("UNKNOWN", result.allocations().get(0).getFillRole());
-        assertTrue(result.cycles().stream().anyMatch(cycle ->
-            "SHORT".equals(cycle.getPositionSide()) && "CLOSED".equals(cycle.getStatus())
-                && cycle.getFillCount() == 2));
+        assertEquals("UNKNOWN", result.allocations().get(1).getFillRole());
+        assertEquals("UNKNOWN", result.allocations().get(2).getFillRole());
     }
 
     @Test
