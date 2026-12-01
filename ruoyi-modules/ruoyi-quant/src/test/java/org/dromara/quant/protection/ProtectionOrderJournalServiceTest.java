@@ -172,13 +172,19 @@ class ProtectionOrderJournalServiceTest {
     }
 
     @Test
-    void reducedAlgoQuantityWithoutFilledChildProofIsRejected() {
+    void reducedAlgoQuantityIsProvenByPriorProtectionFillsEvenWhenCurrentChildPartiallyFilled() {
         var parent = local();
         parent.setQuantity(new BigDecimal("2"));
         var partialChild = new ExchangeGateway.OrderSnapshot("BTCUSDT", 91L, "child-client", "SELL", "MARKET", "CANCELED",
             BigDecimal.ZERO, BigDecimal.ONE, new BigDecimal("0.5"), Instant.now(), BigDecimal.TEN);
-        assertThrows(IllegalStateException.class, () -> journal.bindChild(credential, parent, actual("BOTH"), partialChild, BigDecimal.ONE));
-        verifyNoInteractions(orders);
+        when(orders.insert(any(QuantOrder.class))).thenReturn(1);
+
+        assertTrue(journal.bindChild(credential, parent, actual("BOTH"), partialChild, BigDecimal.ONE));
+
+        var saved = org.mockito.ArgumentCaptor.forClass(QuantOrder.class);
+        verify(orders).insert(saved.capture());
+        assertEquals("CANCELED", saved.getValue().getStatus());
+        assertEquals(0, new BigDecimal("0.5").compareTo(saved.getValue().getExecutedQuantity()));
     }
 
     @Test
