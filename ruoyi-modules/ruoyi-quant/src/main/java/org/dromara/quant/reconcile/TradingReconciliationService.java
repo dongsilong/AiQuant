@@ -1492,7 +1492,7 @@ public class TradingReconciliationService {
             // First persist/check the raw exchange fact WITHOUT allocating it. Only after the local
             // trade identity is verified may strategy attribution mutate the allocation ledger.
             if (live) {
-                String rawStatus = fillJournal.attribute(s, null, credential.getId());
+                String rawStatus = fillJournal.captureOnly(s, credential.getId());
                 if ("CONFLICT".equals(rawStatus)) {
                     log.error("LIVE 成交日志已隔离冲突的原始事实；未修改本地成交账本 credentialId={} symbol={} exchangeTradeId={}",
                         credential.getId(), s.symbol(), s.tradeId());
