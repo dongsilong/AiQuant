@@ -59,6 +59,13 @@ class StrategyPositionProjectionAuditTest {
               realized_pnl DECIMAL(32,16), trade_time TIMESTAMP)
             """);
         jdbc.execute("""
+            CREATE TABLE quant_order (
+              id BIGINT PRIMARY KEY, credential_id BIGINT, strategy_id BIGINT, strategy_instance_id BIGINT,
+              symbol VARCHAR(32), exchange_order_id BIGINT, side VARCHAR(10), status VARCHAR(24),
+              position_side VARCHAR(20), original_quantity DECIMAL(32,16), executed_quantity DECIMAL(32,16),
+              updated_at TIMESTAMP)
+            """);
+        jdbc.execute("""
             CREATE TABLE quant_strategy_position_inventory (
               credential_id BIGINT, symbol VARCHAR(32), strategy_instance_id BIGINT, position_side VARCHAR(10),
               strategy_id BIGINT, open_quantity DECIMAL(32,16), cost_basis DECIMAL(32,16),
@@ -100,6 +107,10 @@ class StrategyPositionProjectionAuditTest {
         jdbc.update("""
             INSERT INTO quant_trade VALUES
               (1,'BTCUSDT',101,201,7,8,'BUY','LONG',1,10,0.1,0,TIMESTAMP '2026-11-30 00:00:01')
+            """);
+        jdbc.update("""
+            INSERT INTO quant_order VALUES
+              (501,1,7,8,'BTCUSDT',201,'BUY','FILLED','LONG',1,1,TIMESTAMP '2026-11-30 00:00:05')
             """);
         jdbc.update("""
             INSERT INTO quant_strategy_position_cycle VALUES
@@ -157,11 +168,35 @@ class StrategyPositionProjectionAuditTest {
         assertEquals("0", result.coverage().get("allocation_order_scope_drift_group_count"));
         assertEquals("0", result.coverage().get("account_order_scope_drift_group_count"));
         assertEquals("0", result.coverage().get("order_intent_scope_mismatch_group_count"));
+        assertEquals("0", result.coverage().get("strategy_order_missing_local_order_count"));
+        assertEquals("0", result.coverage().get("strategy_order_duplicate_local_order_count"));
+        assertEquals("0", result.coverage().get("strategy_order_quantity_fact_unknown_count"));
+        assertEquals("0", result.coverage().get("order_executed_quantity_exceeds_original_count"));
+        assertEquals("0", result.coverage().get("order_filled_quantity_status_mismatch_count"));
+        assertEquals("0", result.coverage().get("order_new_quantity_status_mismatch_count"));
+        assertEquals("0", result.coverage().get("order_partial_quantity_status_mismatch_count"));
+        assertEquals("0", result.coverage().get("order_account_fill_vs_executed_quantity_mismatch_count"));
+        assertEquals("0", result.coverage().get("order_allocation_vs_account_fill_quantity_mismatch_count"));
+        assertEquals("0", result.coverage().get("order_fill_quantity_coverage_unknown_count"));
         assertEquals("CURRENT_INVENTORY_NOT_TRADE_SNAPSHOT", result.projectionCoverage().get("inventory_coverage_scope"));
         assertEquals(1L, result.sampledStatusCounts().get("CONSISTENT"));
         assertEquals(1L, jdbc.queryForObject("SELECT COUNT(*) FROM quant_strategy_position_fill_event", Long.class));
         assertEquals("wrong-cycle-key", jdbc.queryForObject(
             "SELECT position_cycle_key FROM quant_strategy_position_cycle WHERE id=301", String.class));
+
+        jdbc.update("UPDATE quant_order SET original_quantity=0.5 WHERE exchange_order_id=201");
+        var oversizedExecution = audit.reconcile(1L, "BTCUSDT", 20);
+        assertEquals("1", oversizedExecution.coverage().get("order_executed_quantity_exceeds_original_count"));
+        assertEquals("1", oversizedExecution.coverage().get("order_filled_quantity_status_mismatch_count"));
+
+        jdbc.update("UPDATE quant_order SET original_quantity=1,executed_quantity=0.5,status='CANCELED' WHERE exchange_order_id=201");
+        var canceledPartial = audit.reconcile(1L, "BTCUSDT", 20);
+        assertEquals("0", canceledPartial.coverage().get("order_executed_quantity_exceeds_original_count"));
+        assertEquals("0", canceledPartial.coverage().get("order_filled_quantity_status_mismatch_count"));
+        assertEquals("0", canceledPartial.coverage().get("order_partial_quantity_status_mismatch_count"));
+        assertEquals("1", canceledPartial.coverage().get("order_account_fill_vs_executed_quantity_mismatch_count"));
+
+        jdbc.update("UPDATE quant_order SET executed_quantity=1,status='FILLED' WHERE exchange_order_id=201");
 
         jdbc.update("UPDATE quant_strategy_position_cycle SET position_cycle_key='cycle-101' WHERE id=301");
         jdbc.update("UPDATE quant_strategy_position_state SET position_cycle_key='cycle-101' WHERE instance_id=8");
