@@ -1063,7 +1063,9 @@ public class TradingReconciliationService {
 
             boolean[] financialLedgerConflict = {false};
             transaction.executeWithoutResult(status -> {
-                fillJournal.retryPending(credential.getId(), true);
+                // Only classify a still-missing order as external after the account protection
+                // snapshot completed; a deferred REST read must leave the fill retryable.
+                fillJournal.retryPending(credential.getId(), !accountProtectionsDeferred);
                 try {
                     syncFinancialEvents(credential, income);
                     incomeSyncCursorService.advance(credential.getId(), incomeCursorEnd);
