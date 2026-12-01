@@ -148,6 +148,9 @@ class StrategyFillAuditServiceTest {
         var mapper = new SqlSessionTemplate(Objects.requireNonNull(factory.getObject())).getMapper(StrategyFillAllocationMapper.class);
 
         assertEquals(1, mapper.countUnprojectedStrategyFills(8L));
+        assertEquals(1, mapper.markProjectionReplayPending(8L));
+        assertEquals("PENDING", jdbc.queryForObject(
+            "SELECT fill_projection_status FROM quant_strategy_instance WHERE id=8", String.class));
         jdbc.update("INSERT INTO quant_strategy_position_fill_event VALUES (1,'BTCUSDT',100,TIMESTAMP '2026-11-30 00:00:01',8)");
         jdbc.update("UPDATE quant_strategy_instance SET fill_projection_trade_time=TIMESTAMP '2026-11-30 00:00:01', fill_projection_trade_id=100 WHERE id=8");
         assertEquals(0, mapper.countUnprojectedStrategyFills(8L));
