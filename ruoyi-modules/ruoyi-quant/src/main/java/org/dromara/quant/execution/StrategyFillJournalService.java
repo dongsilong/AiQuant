@@ -109,8 +109,10 @@ public class StrategyFillJournalService {
             return attribute(fill, order, credentialId);
         }
         if (order == null || order.getStrategyId() == null || order.getStrategyInstanceId() == null) {
-            allocations.blockForUnattributedFill(credentialId, fill.symbol(), fill.time());
-            return null;
+            // Protection Algo child orders are bound after the account protection snapshot.
+            // Keep this first pass retryable; the post-protection reconciliation pass decides
+            // whether the fill is genuinely external.
+            return captureOnly(fill, credentialId);
         }
         try {
             allocations.allocate(fill, order, credentialId);
@@ -166,6 +168,11 @@ public class StrategyFillJournalService {
 
     /** Retry durable unresolved fills after their exact local order may have become available. */
     public int retryPending(Long credentialId) {
+        return retryPending(credentialId, false);
+    }
+
+    /** Final attribution pass after exchange protection children have been reconciled. */
+    public int retryPending(Long credentialId, boolean blockMissingOrders) {
         List<StrategyFillJournalRecord> pending = journal.selectPending(credentialId, RETRY_BATCH_SIZE);
         Set<ExchangeOrderIdentity> identities = new HashSet<>();
         for (StrategyFillJournalRecord record : pending) {
@@ -202,6 +209,9 @@ public class StrategyFillJournalService {
         for (StrategyFillJournalRecord record : pending) {
             QuantOrder order = record.getExchangeOrderId() == null ? null
                 : ordersByIdentity.get(new ExchangeOrderIdentity(record.getSymbol(), record.getExchangeOrderId()));
+            if (order == null && !blockMissingOrders) {
+                continue;
+            }
             String status = attribute(toSnapshot(record), order, credentialId);
             if (ATTRIBUTED.equals(status)) {
                 attributed++;
