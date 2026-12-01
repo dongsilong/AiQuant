@@ -197,12 +197,22 @@ public class StrategyFillReplayService {
 
         projector.beginReplay(instanceId);
         for (VerifiedFill fill : verified) {
-            projector.project(credentialId, fill.order(), fill.trade(), fill.side(), fill.role());
+            try {
+                projector.project(credentialId, fill.order(), fill.trade(), fill.side(), fill.role());
+            } catch (IllegalStateException invariantFailure) {
+                projector.blockReplay(instanceId);
+                throw invariantFailure;
+            }
         }
         LocalDateTime lastTime = verified.isEmpty() ? null
             : LocalDateTime.ofInstant(verified.getLast().trade().time(), ZoneOffset.UTC);
         Long lastTradeId = verified.isEmpty() ? null : verified.getLast().trade().tradeId();
-        projector.completeReplay(instanceId, lastTime, lastTradeId, LocalDateTime.ofInstant(fixedUpperBound, ZoneOffset.UTC));
+        try {
+            projector.completeReplay(instanceId, lastTime, lastTradeId, LocalDateTime.ofInstant(fixedUpperBound, ZoneOffset.UTC));
+        } catch (IllegalStateException boundaryFailure) {
+            projector.blockReplay(instanceId);
+            throw boundaryFailure;
+        }
         return new ReplayResult(verified.size(), 0, List.of());
     }
 
