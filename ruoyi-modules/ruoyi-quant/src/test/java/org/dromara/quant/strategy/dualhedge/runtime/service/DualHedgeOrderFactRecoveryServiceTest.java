@@ -42,6 +42,16 @@ class DualHedgeOrderFactRecoveryServiceTest {
         new ExchangeGateway.Credential("api", "secret", "HMAC", "TESTNET");
 
     @Test
+    void abortsRoundWhenRecoveryConfirmsNeitherLegWasDispatched() {
+        QuantStrategyHedgeRound round = round();
+
+        DualHedgeOrderFactRecoveryService.updateRoundStatus(round,
+            DualHedgeLegStateResolver.NOT_DISPATCHED, DualHedgeLegStateResolver.NOT_DISPATCHED);
+
+        assertEquals(StrategyHedgeRoundService.STATUS_ABORTED, round.getStatus());
+    }
+
+    @Test
     void unknownLegsRemainUnknownAndNeverTriggerOrderMutation() {
         QuantStrategyHedgeRound round = round();
         when(positionSnapshotQuery.query(3L, credential)).thenReturn(List.of());
