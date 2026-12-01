@@ -194,8 +194,8 @@ public class StrategyRuntimeService {
     private final Map<Long, Long> nextExposureDiagnosticLogAt = new ConcurrentHashMap<>();
     private final Map<Long, Long> nextFillProjectionDiagnosticLogAt = new ConcurrentHashMap<>();
     private final Map<Long, Long> nextEntryProtectionGateLogAt = new ConcurrentHashMap<>();
-    /** Persist one trade-decision record per protection-cleanup invalidation episode, not once per market candle. */
-    private final Map<Long, Long> lastEntryProtectionGateDecisionGeneration = new ConcurrentHashMap<>();
+    /** Persist one trade-decision record per continuous protection-cleanup blocked period. */
+    private final Set<Long> entryProtectionGateDecisionLogged = ConcurrentHashMap.newKeySet();
     @Autowired
     private org.dromara.quant.decision.TradeDecisionLogService decisionLogs;
     @Autowired
@@ -2996,10 +2996,8 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         // 准备期间的私有事件或租约转移会使清理证明失效，不能沿用旧证明开仓。
         if (!entryProtectionReadyForEvent(runtime, context)) {
             String blockReason = entryProtectionBlockReason(runtime, context);
-            long cleanupGeneration = runtime.entryProtectionCleanupGeneration.get();
-            Long previousDecisionGeneration = lastEntryProtectionGateDecisionGeneration.put(runtime.instance.getId(), cleanupGeneration);
-            if (!Objects.equals(previousDecisionGeneration, cleanupGeneration)) {
-                // 门禁属于运行时恢复状态，不是每根 K 线一条新的策略决策；每次证明失效周期只落一条交易日志。
+            if (entryProtectionGateDecisionLogged.add(runtime.instance.getId())) {
+                // 门禁属于持续恢复状态，不是每根 K 线或每次重试一条新的策略决策；阻断期间只落一条交易日志。
                 logEntryDecision(runtime, context, "ENTRY_PROTECTION_" + blockReason, "开仓前保护清理门禁未放行：" + blockReason);
             }
             long now = System.currentTimeMillis();
@@ -3015,7 +3013,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             }
             return;
         }
-        lastEntryProtectionGateDecisionGeneration.remove(runtime.instance.getId());
+        entryProtectionGateDecisionLogged.remove(runtime.instance.getId());
         // 开仓前重新读取持久化开关，避免其他节点/监督周期尚未刷新缓存时沿用旧状态。
         // 查询失败时必须 fail closed；不能因数据库暂时不可读而放行新开仓。
         // 生产 Runtime 必须有持久化绑定 ID；无 ID 仅用于单元测试/内部构造上下文，不能查询 null 主键并误判为绑定不存在。
