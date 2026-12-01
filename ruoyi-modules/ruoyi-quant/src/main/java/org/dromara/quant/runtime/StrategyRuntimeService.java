@@ -6727,8 +6727,8 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                 runtime.userSubscription = null;
             }
         }
-        // Drain in-flight protection/exit work without the market lock. Keep renewing the
-        // lease while waiting so another node cannot take over a still-running task.
+        // Drain in-flight protection/exit/entry-cleanup work without the market lock. Keep renewing
+        // the lease while waiting so another node cannot take over a still-running exchange operation.
         boolean interrupted = false;
         if (protectionTask != null) {
             try {
