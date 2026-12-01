@@ -229,6 +229,25 @@ class StrategyFillReplayServiceTest {
     }
 
     @Test
+    void openLongFillWithSellSideIsQuarantinedBeforeProjection() {
+        prepareInstance("BTCUSDT");
+        var invalidOrder = verifiedOrder();
+        invalidOrder.setSide("SELL");
+        when(mapper.verifiedIntent(1L, "BTCUSDT", 99L)).thenReturn(
+            Map.of("strategy_id", 20L, "strategy_instance_id", 30L, "position_side", "LONG",
+                "fill_role", "OPEN", "exchange_side", "SELL", "client_order_id", "client-99"));
+        when(orders.selectOne(any())).thenReturn(invalidOrder);
+
+        var result = replayWithHistory("BTCUSDT", List.of(trade(2)));
+
+        assertEquals(0, result.projected());
+        assertEquals(List.of(2L), result.quarantineTradeIds());
+        verify(projector, never()).beginReplay(anyLong());
+        verify(projector, never()).project(anyLong(), any(), any(), any(), any());
+        verify(projector).blockReplay(30L);
+    }
+
+    @Test
     void projectionInvariantFailureBlocksInstanceAndDoesNotMarkReady() {
         prepareInstance("BTCUSDT");
         when(mapper.verifiedIntent(1L, "BTCUSDT", 99L)).thenReturn(verifiedOrigin());
