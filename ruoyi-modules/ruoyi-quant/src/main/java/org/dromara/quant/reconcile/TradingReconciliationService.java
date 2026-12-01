@@ -1481,7 +1481,7 @@ public class TradingReconciliationService {
             }
 
             if (!live) {
-                String journalStatus = fillJournal.attributeIfPresent(s, sourceOrder, credential.getId());
+                String journalStatus = fillJournal.attributeCompleteFill(s, sourceOrder, credential.getId());
                 if ("CONFLICT".equals(journalStatus)) {
                     log.error("完整的 TESTNET 成交与较早的交易所原始事实冲突；未写入本地成交记录 credentialId={} symbol={} exchangeTradeId={} orderId={}",
                         credential.getId(), s.symbol(), s.tradeId(), s.orderId());
