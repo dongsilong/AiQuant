@@ -24,15 +24,14 @@ class TradeCycleAssemblerTest {
         assertEquals(0, result.inferredCount());
         assertEquals(3, result.allocations().size());
         assertEquals("UNKNOWN", result.allocations().get(0).getFillRole());
-        assertTrue(result.cycles().stream().anyMatch(cycle ->
-            "SHORT".equals(cycle.getPositionSide()) && "CLOSED".equals(cycle.getStatus())
-                && cycle.getFillCount() == 2));
+        assertEquals("UNKNOWN", result.allocations().get(1).getFillRole());
+        assertEquals("UNKNOWN", result.allocations().get(2).getFillRole());
         assertTrue(result.cycles().stream().anyMatch(cycle ->
             "LONG".equals(cycle.getPositionSide()) && "RECONCILE_REQUIRED".equals(cycle.getStatus())));
     }
 
     @Test
-    void hedgeConflictDoesNotBlockLaterCycleInSameDirection() {
+    void hedgeConflictBlocksSameDirectionUntilReconciled() {
         TradeCycleAssembler.Result result = TradeCycleAssembler.assemble(List.of(
             fill(11L, 111L, "SELL", "LONG", "LONG", true, "1"),
             fill(12L, 112L, "BUY", "LONG", "LONG", false, "1"),
@@ -41,17 +40,15 @@ class TradeCycleAssemblerTest {
         ));
 
         assertEquals(4, result.allocations().size());
-        assertTrue(result.allocations().stream().anyMatch(allocation ->
-            allocation.getExchangeTradeId().equals(12L) && "OPEN".equals(allocation.getFillRole())));
-        assertTrue(result.cycles().stream().anyMatch(cycle ->
-            "LONG".equals(cycle.getPositionSide()) && "OPEN".equals(cycle.getStatus())
-                && cycle.getFillCount() == 1));
+        assertEquals("UNKNOWN", result.allocations().get(1).getFillRole());
+        assertEquals(0, result.cycles().stream().filter(cycle ->
+            "LONG".equals(cycle.getPositionSide()) && "OPEN".equals(cycle.getStatus())).count());
         assertTrue(result.cycles().stream().anyMatch(cycle ->
             "SHORT".equals(cycle.getPositionSide()) && "CLOSED".equals(cycle.getStatus())));
     }
 
     @Test
-    void hedgeConflictQuarantinesExistingCycleAndAllowsNextCycle() {
+    void hedgeConflictBlocksLaterSameDirectionFillsUntilReconciled() {
         TradeCycleAssembler.Result result = TradeCycleAssembler.assemble(List.of(
             fill(51L, 151L, "BUY", "LONG", "LONG", false, "1"),
             fill(52L, 152L, "SELL", "LONG", "LONG", true, "2"),
@@ -63,9 +60,11 @@ class TradeCycleAssemblerTest {
         assertTrue(result.cycles().stream().anyMatch(cycle ->
             "LONG".equals(cycle.getPositionSide()) && "RECONCILE_REQUIRED".equals(cycle.getStatus())
                 && cycle.getFillCount() == 1));
-        assertTrue(result.cycles().stream().anyMatch(cycle ->
-            "LONG".equals(cycle.getPositionSide()) && "CLOSED".equals(cycle.getStatus())
-                && cycle.getFillCount() == 2));
+        assertEquals("UNKNOWN", result.allocations().get(1).getFillRole());
+        assertEquals("UNKNOWN", result.allocations().get(2).getFillRole());
+        assertEquals("UNKNOWN", result.allocations().get(3).getFillRole());
+        assertEquals(0, result.cycles().stream().filter(cycle ->
+            "LONG".equals(cycle.getPositionSide()) && "CLOSED".equals(cycle.getStatus())).count());
     }
 
     @Test
@@ -83,7 +82,7 @@ class TradeCycleAssemblerTest {
     }
 
     @Test
-    void oneWayConflictQuarantinesOldCycleButAllowsLaterOpening() {
+    void oneWayConflictBlocksLaterOpeningUntilReconciled() {
         TradeCycleAssembler.Result result = TradeCycleAssembler.assemble(List.of(
             fill(21L, 121L, "SELL", "LONG", "BOTH", true, "1"),
             fill(22L, 122L, "BUY", "LONG", "BOTH", false, "1")
@@ -91,12 +90,11 @@ class TradeCycleAssemblerTest {
 
         assertEquals(2, result.allocations().size());
         assertEquals("UNKNOWN", result.allocations().get(0).getFillRole());
-        assertTrue(result.allocations().stream().anyMatch(allocation ->
-            allocation.getExchangeTradeId().equals(22L) && "OPEN".equals(allocation.getFillRole())));
+        assertEquals("UNKNOWN", result.allocations().get(1).getFillRole());
     }
 
     @Test
-    void unknownPositionModeConflictDoesNotBlockLaterExplicitHedgeCycle() {
+    void unknownPositionModeConflictBlocksLaterCycleInSameSymbol() {
         TradeCycleAssembler.Result result = TradeCycleAssembler.assemble(List.of(
             fill(41L, 141L, "SELL", "LONG", null, true, "1"),
             fill(42L, 142L, "SELL", "SHORT", "SHORT", false, "2"),
@@ -108,6 +106,51 @@ class TradeCycleAssemblerTest {
         assertTrue(result.cycles().stream().anyMatch(cycle ->
             "SHORT".equals(cycle.getPositionSide()) && "CLOSED".equals(cycle.getStatus())
                 && cycle.getFillCount() == 2));
+    }
+
+    @Test
+    void conflictInOneHedgeSymbolDoesNotQuarantineOtherSymbolsOrCredentials() {
+        TradeCycleSourceFill btcOpen = fill(61L, 161L, "BUY", "LONG", "LONG", false, "1");
+        TradeCycleSourceFill btcConflict = fill(62L, 162L, "SELL", "LONG", "LONG", true, "2");
+        TradeCycleSourceFill ethOpen = fill(63L, 163L, "BUY", "LONG", "LONG", false, "1");
+        TradeCycleSourceFill ethClose = fill(64L, 164L, "SELL", "LONG", "LONG", true, "1");
+        TradeCycleSourceFill otherAccountOpen = fill(65L, 165L, "BUY", "LONG", "LONG", false, "1");
+        TradeCycleSourceFill otherAccountClose = fill(66L, 166L, "SELL", "LONG", "LONG", true, "1");
+        btcOpen.setSymbol("BTCUSDT");
+        btcConflict.setSymbol("BTCUSDT");
+        ethOpen.setSymbol("ETHUSDT");
+        ethClose.setSymbol("ETHUSDT");
+        otherAccountOpen.setCredentialId(2L);
+        otherAccountClose.setCredentialId(2L);
+
+        TradeCycleAssembler.Result result = TradeCycleAssembler.assemble(List.of(
+            btcOpen, btcConflict, ethOpen, ethClose, otherAccountOpen, otherAccountClose));
+
+        assertEquals("UNKNOWN", result.allocations().get(1).getFillRole());
+        assertTrue(result.cycles().stream().anyMatch(cycle ->
+            "ETHUSDT".equals(cycle.getSymbol()) && "CLOSED".equals(cycle.getStatus())));
+        assertTrue(result.cycles().stream().anyMatch(cycle ->
+            cycle.getCredentialId().equals(2L) && "BTCUSDT".equals(cycle.getSymbol())
+                && "CLOSED".equals(cycle.getStatus())));
+        assertTrue(result.cycles().stream().anyMatch(cycle ->
+            cycle.getCredentialId().equals(1L) && "BTCUSDT".equals(cycle.getSymbol())
+                && "RECONCILE_REQUIRED".equals(cycle.getStatus())));
+    }
+
+    @Test
+    void oneWayPositionsAreReconstructedIndependentlyPerSymbolAndCredential() {
+        TradeCycleSourceFill btcLong = fill(71L, 171L, "BUY", "LONG", "BOTH", false, "1");
+        TradeCycleSourceFill ethShort = fill(72L, 172L, "SELL", "SHORT", "BOTH", false, "1");
+        TradeCycleSourceFill otherAccountBtcShort = fill(73L, 173L, "SELL", "SHORT", "BOTH", false, "1");
+        btcLong.setSymbol("BTCUSDT");
+        ethShort.setSymbol("ETHUSDT");
+        otherAccountBtcShort.setCredentialId(2L);
+
+        TradeCycleAssembler.Result result = TradeCycleAssembler.assemble(List.of(
+            btcLong, ethShort, otherAccountBtcShort));
+
+        assertEquals(3, result.cycles().stream().filter(cycle -> "OPEN".equals(cycle.getStatus())).count());
+        assertEquals(0, result.incompleteCount());
     }
 
     private static TradeCycleSourceFill fill(long tradeId, long orderId, String side,
