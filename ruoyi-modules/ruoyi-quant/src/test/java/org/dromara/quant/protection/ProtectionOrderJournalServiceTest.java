@@ -135,6 +135,34 @@ class ProtectionOrderJournalServiceTest {
     }
 
     @Test
+    void priorTerminalPartialProtectionFillExplainsReducedAlgoQuantity() {
+        var current = local();
+        current.setId(80L);
+        var prior = local();
+        prior.setId(71L);
+        prior.setClientOrderId("QFTP_previous");
+        prior.setStatus("PARTIALLY_FILLED");
+        prior.setExecutedQuantity(new BigDecimal("0.5"));
+        var child = new QuantOrder();
+        child.setExchangeOrderId(91L);
+        child.setExchangeCreatedAt(java.time.LocalDateTime.ofInstant(Instant.parse("2026-12-01T00:00:02Z"), java.time.ZoneOffset.UTC));
+        child.setStatus("CANCELED");
+        child.setOriginalQuantity(BigDecimal.ONE);
+        child.setExecutedQuantity(new BigDecimal("0.5"));
+        child.setClientOrderId("QFTP_previous");
+        child.setReduceOnly(true);
+        child.setClosePosition(false);
+        child.setSide("SELL");
+        child.setPositionSide("BOTH");
+        when(orders.selectList(any())).thenReturn(List.of(child));
+
+        BigDecimal executed = journal.priorProtectionExecutedAfter(1L, current, List.of(prior),
+            Instant.parse("2026-12-01T00:00:01Z"));
+
+        assertEquals(0, new BigDecimal("0.5").compareTo(executed));
+    }
+
+    @Test
     void reducedAlgoQuantityIsRejectedWhenPriorCycleFillsDoNotExplainTheRemainder() {
         var parent = local();
         parent.setQuantity(new BigDecimal("2"));
