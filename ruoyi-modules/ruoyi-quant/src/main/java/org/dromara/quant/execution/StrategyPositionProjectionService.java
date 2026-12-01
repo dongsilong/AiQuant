@@ -103,12 +103,13 @@ public class StrategyPositionProjectionService {
     }
 
     /** 仅当最终成交水位与本次完整历史上界一致时，才允许实例进入 READY。 */
-    public void completeReplay(long instanceId, LocalDateTime tradeTime, Long tradeId) {
-        if (instanceId <= 0 || (tradeTime == null) != (tradeId == null)) {
+    public void completeReplay(long instanceId, LocalDateTime tradeTime, Long tradeId, LocalDateTime verifiedThrough) {
+        if (instanceId <= 0 || (tradeTime == null) != (tradeId == null) || verifiedThrough == null
+            || tradeTime != null && tradeTime.isAfter(verifiedThrough)) {
             throw new IllegalArgumentException("Invalid strategy fill projection completion boundary");
         }
         tx.executeWithoutResult(status -> {
-            if (mapper.completeReplay(instanceId, tradeTime, tradeId) != 1) {
+            if (mapper.completeReplay(instanceId, tradeTime, tradeId, verifiedThrough) != 1) {
                 throw new IllegalStateException("Strategy fill projection cursor does not match verified history boundary: instanceId=" + instanceId);
             }
         });
