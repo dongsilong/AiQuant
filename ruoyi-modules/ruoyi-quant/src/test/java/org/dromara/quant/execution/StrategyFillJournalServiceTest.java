@@ -50,6 +50,17 @@ class StrategyFillJournalServiceTest {
     }
 
     @Test
+    void liveCaptureOnlyDoesNotTreatTheExpectedAttributionPassAsAnExternalFill() {
+        when(journal.selectByKey(1L, "BTCUSDT", 101L)).thenReturn(null);
+        when(journal.insertRaw(any())).thenReturn(1);
+
+        assertEquals("CAPTURED", service.captureOnly(fill(), 1L));
+
+        verify(journal).insertRaw(any());
+        verifyNoInteractions(allocations);
+    }
+
+    @Test
     void persistsUnattributedRawFillWithoutReplacingUnknownMoneyFieldsWithZero() {
         when(journal.selectByKey(1L, "BTCUSDT", 101L)).thenReturn(null);
         when(journal.insertRaw(any())).thenReturn(1);
