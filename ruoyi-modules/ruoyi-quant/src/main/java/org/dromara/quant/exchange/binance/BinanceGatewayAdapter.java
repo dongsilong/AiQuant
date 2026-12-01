@@ -1548,7 +1548,7 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
         }
         return data.stream().map(item -> new ProtectionOrderSnapshot(string(item, "getSymbol"), number(item, "getAlgoId"), string(item, "getClientAlgoId"), normalizeAlgoStatus(string(item,
             "getAlgoStatus")), string(item, "getSide"), string(item, "getPositionSide"), string(item, "getOrderType"), decimal(string(item, "getQuantity")), decimal(string(item,
-            "getTriggerPrice")), instant(number(item, "getUpdateTime")), null, Boolean.valueOf(string(item, "getReduceOnly")), Boolean.valueOf(string(item, "getClosePosition")),
+            "getTriggerPrice")), instant(number(item, "getUpdateTime")), null, nullableBoolean(item, "getReduceOnly"), nullableBoolean(item, "getClosePosition"),
             null, null, instantNullable(number(item, "getCreateTime")))).filter(item -> symbol == null || symbol.equalsIgnoreCase(item.symbol())).toList();
     }
 
