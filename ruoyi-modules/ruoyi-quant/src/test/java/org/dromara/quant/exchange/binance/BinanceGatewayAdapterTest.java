@@ -265,6 +265,20 @@ class BinanceGatewayAdapterTest {
     }
 
     @Test
+    void historicalAlgoSnapshotPreservesUnknownPositionModeMetadata() {
+        QueryAllAlgoOrdersResponseInner terminal = new QueryAllAlgoOrdersResponseInner().symbol("BTCUSDT").algoId(14L)
+            .clientAlgoId("QHARD_unknown_mode").orderType("STOP_MARKET").side("SELL").positionSide("BOTH")
+            .quantity("1").triggerPrice("99").algoStatus("CANCELED").createTime(1_760_759_990_000L)
+            .updateTime(1_760_760_001_000L);
+
+        var snapshot = BinanceGatewayAdapter.findExactAlgoHistory(List.of(terminal), "BTCUSDT", 14L, "QHARD_unknown_mode");
+
+        assertNotNull(snapshot);
+        assertNull(snapshot.reduceOnly());
+        assertNull(snapshot.closePosition());
+    }
+
+    @Test
     void mapsActualAlgoQuantityFromHistoricalTriggeredOrderWithoutInventingZero() {
         QueryAllAlgoOrdersResponseInner triggered = new QueryAllAlgoOrdersResponseInner().symbol("BTCUSDT").algoId(13L)
             .clientAlgoId("QHARD_triggered").orderType("STOP_MARKET").side("SELL").positionSide("BOTH")
