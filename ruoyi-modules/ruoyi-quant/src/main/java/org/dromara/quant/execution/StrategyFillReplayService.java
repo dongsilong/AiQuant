@@ -49,21 +49,18 @@ public class StrategyFillReplayService {
             throw new IllegalArgumentException("Invalid strategy instance bootstrap identity");
         }
         InstanceScope scope = loadInstanceScope(credentialId, instanceId);
-        try {
-            Instant fixedUpperBound = Instant.now().plusMillis(gateway.exchangeTimeOffsetMillis(credential.runMode()));
-            if (!scope.createdAt().isBefore(fixedUpperBound)) {
-                throw new IllegalStateException("Strategy instance creation time is not before the fixed history upper bound");
-            }
-            if (java.time.Duration.between(scope.createdAt(), fixedUpperBound).compareTo(java.time.Duration.ofDays(180)) > 0) {
-                throw new IllegalStateException("Strategy instance predates Binance's supported trade-history lookback; complete lifetime coverage cannot be proven");
-            }
-            StrictBinanceTradeCollector.VerifiedHistory history =
-                collector.collectVerified(credential, scope.symbol(), scope.createdAt(), fixedUpperBound);
-            return replayVerified(credentialId, instanceId, scope, fixedUpperBound, history);
-        } catch (RuntimeException failure) {
+        Instant fixedUpperBound = Instant.now().plusMillis(gateway.exchangeTimeOffsetMillis(credential.runMode()));
+        if (!scope.createdAt().isBefore(fixedUpperBound)) {
             projector.blockReplay(instanceId);
-            throw failure;
+            throw new IllegalStateException("Strategy instance creation time is not before the fixed history upper bound");
         }
+        if (java.time.Duration.between(scope.createdAt(), fixedUpperBound).compareTo(java.time.Duration.ofDays(180)) > 0) {
+            projector.blockReplay(instanceId);
+            throw new IllegalArgumentException("Strategy instance predates Binance's supported trade-history lookback; complete lifetime coverage cannot be proven");
+        }
+        StrictBinanceTradeCollector.VerifiedHistory history =
+            collector.collectVerified(credential, scope.symbol(), scope.createdAt(), fixedUpperBound);
+        return replayVerified(credentialId, instanceId, scope, fixedUpperBound, history);
     }
 
     private InstanceScope loadInstanceScope(long credentialId, long instanceId) {
@@ -118,6 +115,7 @@ public class StrategyFillReplayService {
         for (var trade : sorted) {
             if (trade == null || trade.time() == null || trade.tradeId() == null || trade.tradeId() <= 0
                 || trade.orderId() == null || trade.side() == null) {
+                projector.blockReplay(instanceId);
                 projector.blockReplay(instanceId);
                 throw new IllegalStateException("Invalid Binance fill in replay window");
             }
