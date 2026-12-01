@@ -1821,9 +1821,6 @@ public class ProtectionOrderService {
             if (mapper.updateById(local) != 1) {
                 throw new IllegalStateException("保护单终态已确认但本地账本更新失败，保持派发占用");
             }
-            if (targetLease.get() != null) {
-                targetLease.get().terminal(local);
-            }
             boolean terminalUnfilledStatus = Set.of("CANCELED", "EXPIRED", "REJECTED").contains(actual.status());
             String terminalIdentityMismatch = protectionIdentityMismatchReason(local, actual);
             boolean terminalExecutionKnown = actual.executedQuantity() != null;
@@ -1832,6 +1829,9 @@ public class ProtectionOrderService {
                 terminalUnfilledStatus, terminalExecutionKnown, true);
             boolean terminalIdentityVerified = terminalIdentityMismatch.isEmpty() || terminalModeMetadataOnly;
             if (terminalUnfilledStatus && terminalIdentityVerified && terminalUnfilled) {
+                if (targetLease.get() != null) {
+                    targetLease.get().terminal(local);
+                }
                 markTerminalTargetReference(credentialId, local);
             }
             if (!"PAPER".equalsIgnoreCase(credential.runMode()) && terminalUnfilledStatus && terminalIdentityVerified && terminalUnfilled) {
