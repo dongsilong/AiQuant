@@ -2280,7 +2280,7 @@ class ProtectionOrderServiceTest {
     }
 
     @Test
-    void manualRecheckKeepsDispatchBlockedWhenTriggeredChildWasOnlyPartiallyFilled() {
+    void manualRecheckReleasesDispatchAfterTerminalPartialChildAndPersistsPartialProtectionState() {
         QuantProtectionOrder local = order();
         local.setCredentialId(1L);
         local.setPositionSide("LONG");
@@ -2299,10 +2299,14 @@ class ProtectionOrderServiceTest {
         when(gateway.queryProtectionOrder(any(), any(), any(), any(), any())).thenReturn(algo, algo);
         when(gateway.queryOrder(any(), eq("BTCUSDT"), eq(77L), isNull())).thenReturn(child, child);
 
-        assertFalse(service.recheckProtectionDispatch(1L, "BTCUSDT", "create-key", local.getClientOrderId()));
+        when(dispatcher.recoveredFromExchange(1L, "BTCUSDT", "create-key", local.getClientOrderId(), 55L)).thenReturn(true);
+
+        assertTrue(service.recheckProtectionDispatch(1L, "BTCUSDT", "create-key", local.getClientOrderId()));
 
         verify(journal).bindChild(any(), same(local), same(algo), same(child), any());
-        verify(dispatcher, never()).recoveredFromExchange(any(), any(), any(), any(), any());
+        verify(dispatcher).recoveredFromExchange(1L, "BTCUSDT", "create-key", local.getClientOrderId(), 55L);
+        assertEquals("PARTIALLY_FILLED", local.getStatus());
+        assertEquals(0, new BigDecimal("0.2").compareTo(local.getExecutedQuantity()));
     }
 
     @Test
