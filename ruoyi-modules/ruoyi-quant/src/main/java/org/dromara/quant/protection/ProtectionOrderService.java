@@ -1384,10 +1384,10 @@ public class ProtectionOrderService {
             || local.getSymbol() == null || !local.getSymbol().equalsIgnoreCase(actual.symbol())
             || local.getPositionSide() == null
             || !("SHORT".equalsIgnoreCase(local.getPositionSide()) ? "BUY" : "SELL").equalsIgnoreCase(actual.side())
-            || !("BOTH".equalsIgnoreCase(actual.positionSide()) || local.getPositionSide().equalsIgnoreCase(actual.positionSide()))
+            || !matchesProtectionExecutionMode(actual.positionSide(), local.getPositionSide(), actual.reduceOnly())
             || local.getOrderType() == null || !local.getOrderType().equalsIgnoreCase(actual.type())
             || local.getStopPrice() == null || actual.triggerPrice() == null || local.getStopPrice().compareTo(actual.triggerPrice()) != 0
-            || !Boolean.TRUE.equals(actual.reduceOnly()) || !Boolean.FALSE.equals(actual.closePosition())
+            || !Boolean.FALSE.equals(actual.closePosition())
             || actual.quantity() == null || actual.quantity().signum() <= 0) {
             throw new IllegalStateException("Algo 触发终态与本地保护单身份或参数不一致");
         }
@@ -1411,16 +1411,15 @@ public class ProtectionOrderService {
             || !local.getSymbol().equalsIgnoreCase(child.symbol())
             || !("SHORT".equalsIgnoreCase(local.getPositionSide()) ? "BUY" : "SELL").equalsIgnoreCase(child.side())
             || child.side() == null || !child.side().equalsIgnoreCase(actual.side())
-            || child.positionSide() == null
-            || !(child.positionSide().equalsIgnoreCase(actual.positionSide())
-                || "BOTH".equalsIgnoreCase(child.positionSide()) && "BOTH".equalsIgnoreCase(actual.positionSide()))
+            || child.positionSide() == null || !child.positionSide().equalsIgnoreCase(actual.positionSide())
+            || !matchesProtectionExecutionMode(child.positionSide(), local.getPositionSide(), child.reduceOnly())
             || !"MARKET".equalsIgnoreCase(child.type())
             || child.status() == null || !Set.of("NEW", "PARTIALLY_FILLED", "FILLED", "CANCELED", "EXPIRED", "REJECTED").contains(child.status())
             || child.originalQuantity() == null || child.executedQuantity() == null
             || child.originalQuantity().compareTo(actual.quantity()) != 0
             || child.executedQuantity().signum() < 0 || child.executedQuantity().compareTo(child.originalQuantity()) > 0
             || actual.executedQuantity() != null && actual.executedQuantity().compareTo(child.executedQuantity()) != 0
-            || !Boolean.TRUE.equals(child.reduceOnly()) || !Boolean.FALSE.equals(child.closePosition())) {
+            || !Boolean.FALSE.equals(child.closePosition())) {
             throw new IllegalStateException("Algo 实际子订单身份或成交数量与交易所返回事实不一致");
         }
         if (protectionJournal != null && !protectionJournal.bindChild(credential, local, actual, child, priorExecuted)) {
@@ -1584,6 +1583,19 @@ public class ProtectionOrderService {
             return;
         }
         confirmOnExchange(credentialId, previous, false, position.getQuantity());
+    }
+
+    /**
+     * One-way orders must be reduce-only; Hedge Mode forbids reduceOnly and identifies the
+     * closing leg through positionSide. Algo and child orders must agree with that mode.
+     */
+    private static boolean matchesProtectionExecutionMode(String exchangePositionSide, String localPositionSide, Boolean reduceOnly) {
+        if ("BOTH".equalsIgnoreCase(exchangePositionSide)) {
+            return Boolean.TRUE.equals(reduceOnly);
+        }
+        return ("LONG".equalsIgnoreCase(exchangePositionSide) || "SHORT".equalsIgnoreCase(exchangePositionSide))
+            && exchangePositionSide.equalsIgnoreCase(localPositionSide)
+            && Boolean.FALSE.equals(reduceOnly);
     }
 
     /**
