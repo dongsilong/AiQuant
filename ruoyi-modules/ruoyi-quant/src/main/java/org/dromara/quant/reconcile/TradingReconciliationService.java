@@ -1063,7 +1063,7 @@ public class TradingReconciliationService {
 
             boolean[] financialLedgerConflict = {false};
             transaction.executeWithoutResult(status -> {
-                fillJournal.retryPending(credential.getId());
+                fillJournal.retryPending(credential.getId(), true);
                 try {
                     syncFinancialEvents(credential, income);
                     incomeSyncCursorService.advance(credential.getId(), incomeCursorEnd);
@@ -1469,7 +1469,9 @@ public class TradingReconciliationService {
             if (s.commissionAsset() == null || !s.commissionAsset().matches("[A-Za-z0-9]{2,20}")) incompleteFields.add("commissionAsset");
             boolean completeFacts = incompleteFields.isEmpty();
             if (!completeFacts) {
-                String status = fillJournal.attribute(s, sourceOrder, credential.getId());
+                String status = sourceOrder == null || sourceOrder.getStrategyId() == null || sourceOrder.getStrategyInstanceId() == null
+                    ? fillJournal.captureOnly(s, credential.getId())
+                    : fillJournal.attribute(s, sourceOrder, credential.getId());
                 if ("CONFLICT".equals(status)) {
                     log.error("Binance 成交的不完整不可变事实与已持久化的原始事实冲突 credentialId={} runMode={} symbol={} exchangeTradeId={} orderId={} missingFields={}",
                         credential.getId(), credential.getRunMode(), s.symbol(), s.tradeId(), s.orderId(), incompleteFields);
@@ -1584,7 +1586,7 @@ public class TradingReconciliationService {
                 projectionDirty |= attributionChanged || commissionAssetChanged || positionSideChanged;
             }
 
-            if (live) {
+            if (live && sourceOrder != null && sourceOrder.getStrategyId() != null && sourceOrder.getStrategyInstanceId() != null) {
                 String status = fillJournal.attribute(s, sourceOrder, credential.getId());
                 if ("CONFLICT".equals(status)) {
                     log.error("本地事实核验后，LIVE 成交归属出现冲突 credentialId={} symbol={} exchangeTradeId={}",
