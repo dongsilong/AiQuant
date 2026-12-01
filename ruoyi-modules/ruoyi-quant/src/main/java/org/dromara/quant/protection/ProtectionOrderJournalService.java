@@ -75,7 +75,7 @@ public class ProtectionOrderJournalService {
                 || child.getExecutedQuantity().signum() <= 0
                 || child.getExecutedQuantity().compareTo(candidate.getExecutedQuantity()) != 0
                 || candidate.getClientOrderId() == null || !candidate.getClientOrderId().equals(child.getClientOrderId())
-                || !matchesProtectionExecutionMode(child.getPositionSide(), current.getPositionSide(), child.getReduceOnly())
+                || !matchesProtectionExecutionMode(child, current.getPositionSide())
                 || !Boolean.FALSE.equals(child.getClosePosition())
                 || child.getSide() == null || !expectedChildSide.equalsIgnoreCase(child.getSide())) {
                 continue;
@@ -89,6 +89,19 @@ public class ProtectionOrderJournalService {
      * Preserve the exchange's execution-mode facts: BOTH uses reduceOnly=true,
      * while Hedge Mode uses the matching LONG/SHORT positionSide with reduceOnly=false.
      */
+    private static boolean matchesProtectionExecutionMode(QuantOrder child, String localPositionSide) {
+        String exchangePositionSide = child.getPositionSide();
+        boolean legacyJournalFact = child.getReduceOnlySource() == null
+            && child.getIdempotencyKey() != null && child.getIdempotencyKey().startsWith("PROTECTION_CHILD:");
+        if (legacyJournalFact && ("LONG".equalsIgnoreCase(exchangePositionSide) || "SHORT".equalsIgnoreCase(exchangePositionSide))) {
+            // Older journal writes hard-coded reduceOnly=true for every verified child.
+            // The persisted positionSide is exchange-sourced and proves Hedge Mode; do not
+            // mistake that synthetic boolean for a Binance fact during rollout recovery.
+            return exchangePositionSide.equalsIgnoreCase(localPositionSide) && Boolean.TRUE.equals(child.getReduceOnly());
+        }
+        return matchesProtectionExecutionMode(exchangePositionSide, localPositionSide, child.getReduceOnly());
+    }
+
     private static boolean matchesProtectionExecutionMode(String exchangePositionSide, String localPositionSide, Boolean reduceOnly) {
         if ("BOTH".equalsIgnoreCase(exchangePositionSide)) {
             return Boolean.TRUE.equals(reduceOnly);
@@ -213,6 +226,7 @@ public class ProtectionOrderJournalService {
         order.setStrategyInstanceId(local.getStrategyInstanceId());
         order.setPositionSide(child.positionSide());
         order.setReduceOnly(child.reduceOnly());
+        order.setReduceOnlySource("BINANCE_REST");
         order.setClosePosition(child.closePosition());
         order.setSide(child.side());
         order.setOrderType(child.type());
