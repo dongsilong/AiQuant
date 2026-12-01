@@ -114,14 +114,12 @@ public class StrategyFillReplayService {
         for (var trade : sorted) {
             if (trade == null || trade.time() == null || trade.tradeId() == null || trade.tradeId() <= 0
                 || trade.orderId() == null || trade.side() == null) {
-                quarantined(trade == null ? null : trade.tradeId());
                 throw new IllegalStateException("Invalid Binance fill in replay window");
             }
             String tradeSymbol;
             try {
                 tradeSymbol = TradingSymbolValidator.normalize(trade.symbol());
             } catch (IllegalArgumentException invalidSymbol) {
-                quarantined(trade.tradeId());
                 throw new IllegalStateException("Invalid Binance fill symbol in replay window", invalidSymbol);
             }
             if (!normalizedSymbol.equals(tradeSymbol) || trade.commissionAsset() == null
