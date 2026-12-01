@@ -55,11 +55,10 @@ quant/
   strategy/
     api/ registry/
     klineslope/
-      plugin/ signal/ runtime/
-    klineslope/
       KlineSlopeRateStrategy.java
       runtime/
         StrategySlopeMonitorService.java
+      telemetry/ (当前遥测DTO/Hub仍由runtime承载，待端口解耦后迁移)
     dualhedge/
       DualHedgeSlopeStrategy.java
       DualHedgeRuntimePort.java
@@ -87,7 +86,7 @@ quant/
 
 1. 已建立策略运行端口，双开插件不再直接依赖双开运行服务实现。
 2. 已将双开专属信号计算、保护规则计算、持仓周期键，以及双开运行服务、轮次服务、轮次实体和 Mapper 迁入 `strategy/dualhedge`；公共行情、执行、保护单和通用持仓状态仍由基础设施提供。
-3. 将斜率策略专属能力迁入斜率策略命名空间。
+3. 已将斜率策略插件及只读监控服务迁入 `strategy/klineslope`；斜率遥测 DTO/Hub 暂留在 `runtime`，待解除公共运行时对具体遥测类型的直接依赖后再迁移。
 4. 拆分公共运行时的职责，但保持其对交易执行、保护单、行情、风控等基础设施的调用语义不变。
 5. 梳理 execution、trade cycle、ledger 的领域边界。
 6. 增加架构约束测试，阻止策略间依赖和公共层反向依赖具体策略。
