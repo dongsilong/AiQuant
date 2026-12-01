@@ -75,6 +75,30 @@ class StrategyPositionProjectionTransactionTest {
     }
 
     @Test
+    void olderReplayCannotMoveVerifiedHistoryBoundaryBackwards() throws Exception {
+        var fixture = fixture();
+        var stateMapper = mock(QuantStrategyPositionStateMapper.class);
+        when(stateMapper.updateFillProjection(anyLong(), anyString(), anyString(), any(), any(), any())).thenReturn(1);
+        var service = new StrategyPositionProjectionService(fixture.mapper(), stateMapper,
+            new DataSourceTransactionManager(fixture.dataSource()));
+        var tradeTime = java.time.LocalDateTime.parse("2026-10-17T00:00:00.123");
+        var verifiedThrough = java.time.LocalDateTime.parse("2026-10-18T00:00:00.000");
+
+        service.beginReplay(4L);
+        service.project(1L, order(), fill(), StrategyPositionAccounting.PositionSide.LONG, StrategyPositionAccounting.Role.OPEN);
+        service.completeReplay(4L, tradeTime, 101L, verifiedThrough);
+        service.beginReplay(4L);
+
+        assertThrows(IllegalStateException.class,
+            () -> service.completeReplay(4L, tradeTime, 101L, tradeTime));
+
+        assertEquals("REBUILDING", fixture.jdbc().queryForObject(
+            "SELECT fill_projection_status FROM quant_strategy_instance WHERE id=4", String.class));
+        assertEquals("2026-10-18 00:00:00.0", fixture.jdbc().queryForObject(
+            "SELECT CAST(fill_projection_verified_through AS VARCHAR) FROM quant_strategy_instance WHERE id=4", String.class));
+    }
+
+    @Test
     void replayOfCommittedFillDoesNotApplyInventoryOrRuntimeProjectionTwice() throws Exception {
         var fixture = fixture();
         var stateMapper = mock(QuantStrategyPositionStateMapper.class);
