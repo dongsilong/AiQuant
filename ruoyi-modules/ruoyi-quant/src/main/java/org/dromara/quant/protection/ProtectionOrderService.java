@@ -1621,8 +1621,7 @@ public class ProtectionOrderService {
             && local.getQuantity() != null && actual.quantity() != null && local.getQuantity().compareTo(actual.quantity()) == 0
             && local.getStopPrice() != null && actual.triggerPrice() != null && local.getStopPrice().compareTo(actual.triggerPrice()) == 0
             && expectedSide.equalsIgnoreCase(actual.side())
-            && ("BOTH".equalsIgnoreCase(actual.positionSide()) || local.getPositionSide().equalsIgnoreCase(actual.positionSide()))
-            && Boolean.TRUE.equals(actual.reduceOnly())
+            && matchesProtectionExecutionMode(actual.positionSide(), local.getPositionSide(), actual.reduceOnly())
             && Boolean.FALSE.equals(actual.closePosition());
     }
 
