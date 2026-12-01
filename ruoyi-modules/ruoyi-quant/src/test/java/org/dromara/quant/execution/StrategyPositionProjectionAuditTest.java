@@ -145,6 +145,11 @@ class StrategyPositionProjectionAuditTest {
         assertEquals("0", result.projectionCoverage().get("inventory_runtime_state_missing_count"));
         assertEquals("0", result.projectionCoverage().get("duplicate_fill_event_identity_group_count"));
         assertEquals("0", result.projectionCoverage().get("event_order_ambiguous_cycle_count"));
+        assertEquals("0", result.projectionCoverage().get("order_intent_duplicate_identity_group_count"));
+        assertEquals("0", result.projectionCoverage().get("projection_order_scope_drift_group_count"));
+        assertEquals("0", result.projectionCoverage().get("projection_order_missing_intent_group_count"));
+        assertEquals("0", result.projectionCoverage().get("order_intent_projection_scope_mismatch_group_count"));
+        assertEquals("0", result.projectionCoverage().get("allocation_order_scope_drift_group_count"));
         assertEquals("CURRENT_INVENTORY_NOT_TRADE_SNAPSHOT", result.projectionCoverage().get("inventory_coverage_scope"));
         assertEquals(1L, result.sampledStatusCounts().get("CONSISTENT"));
         assertEquals(1L, jdbc.queryForObject("SELECT COUNT(*) FROM quant_strategy_position_fill_event", Long.class));
@@ -397,5 +402,24 @@ class StrategyPositionProjectionAuditTest {
         assertEquals("0", structuralDrift.projectionCoverage().get("cycle_event_invalid_fill_role_count"));
         assertEquals("1", structuralDrift.projectionCoverage().get("cycle_event_fill_side_role_mismatch_count"));
         assertEquals("1", structuralDrift.projectionCoverage().get("duplicate_runtime_state_group_count"));
+
+        jdbc.update("""
+            INSERT INTO quant_strategy_position_fill_event VALUES
+              (489,1,'BTCUSDT',9,9,301,113,201,'SHORT','OPEN','cycle-other','SELL',1,11,0.01,'USDT',0,TIMESTAMP '2026-11-30 00:00:15')
+            """);
+        jdbc.update("""
+            INSERT INTO quant_strategy_position_fill_event VALUES
+              (488,1,'BTCUSDT',7,8,301,114,999,'LONG','OPEN','cycle-101','BUY',1,12,0.01,'USDT',0,TIMESTAMP '2026-11-30 00:00:16')
+            """);
+        jdbc.update("""
+            INSERT INTO quant_strategy_fill_allocation VALUES
+              (1,'BTCUSDT',113,201,9,9,'SELL',1,11,0.01,'USDT',0,TIMESTAMP '2026-11-30 00:00:15')
+            """);
+        var orderScopeDrift = audit.reconcile(1L, "BTCUSDT", 20);
+        assertEquals("0", orderScopeDrift.projectionCoverage().get("order_intent_duplicate_identity_group_count"));
+        assertEquals("1", orderScopeDrift.projectionCoverage().get("projection_order_scope_drift_group_count"));
+        assertEquals("1", orderScopeDrift.projectionCoverage().get("projection_order_missing_intent_group_count"));
+        assertEquals("1", orderScopeDrift.projectionCoverage().get("order_intent_projection_scope_mismatch_group_count"));
+        assertEquals("1", orderScopeDrift.projectionCoverage().get("allocation_order_scope_drift_group_count"));
     }
 }
