@@ -1,4 +1,4 @@
-package org.dromara.quant.runtime.service;
+package org.dromara.quant.strategy.dualhedge.runtime.service;
 
 import java.math.BigDecimal;
 import java.util.Locale;

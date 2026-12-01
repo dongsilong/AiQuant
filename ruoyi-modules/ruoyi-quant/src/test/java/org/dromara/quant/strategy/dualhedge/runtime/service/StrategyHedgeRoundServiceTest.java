@@ -1,7 +1,7 @@
-package org.dromara.quant.runtime.service;
+package org.dromara.quant.strategy.dualhedge.runtime.service;
 
-import org.dromara.quant.runtime.domain.QuantStrategyHedgeRound;
-import org.dromara.quant.runtime.mapper.QuantStrategyHedgeRoundMapper;
+import org.dromara.quant.strategy.dualhedge.runtime.domain.QuantStrategyHedgeRound;
+import org.dromara.quant.strategy.dualhedge.runtime.mapper.QuantStrategyHedgeRoundMapper;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.dao.DuplicateKeyException;

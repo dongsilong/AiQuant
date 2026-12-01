@@ -1,4 +1,4 @@
-package org.dromara.quant.runtime.service;
+package org.dromara.quant.strategy.dualhedge.runtime.service;
 
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;

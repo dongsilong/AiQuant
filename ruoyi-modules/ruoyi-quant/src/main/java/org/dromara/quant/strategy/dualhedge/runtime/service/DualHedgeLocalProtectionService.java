@@ -1,4 +1,4 @@
-package org.dromara.quant.runtime.service;
+package org.dromara.quant.strategy.dualhedge.runtime.service;
 
 import jakarta.annotation.PreDestroy;
 import lombok.RequiredArgsConstructor;
@@ -24,6 +24,7 @@ import org.dromara.quant.util.LeveragedPriceReturn;
 import org.dromara.quant.runtime.PositionProtectionState;
 import org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService;
 import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
+import org.dromara.quant.runtime.service.StrategyPositionStateService;
 import org.dromara.quant.strategy.domain.QuantStrategyInstance;
 import org.dromara.quant.strategy.mapper.QuantStrategyInstanceMapper;
 import org.springframework.scheduling.annotation.Scheduled;

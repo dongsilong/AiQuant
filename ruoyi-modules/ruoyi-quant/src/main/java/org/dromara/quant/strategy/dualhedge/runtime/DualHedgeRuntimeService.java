@@ -1,4 +1,4 @@
-package org.dromara.quant.runtime;
+package org.dromara.quant.strategy.dualhedge.runtime;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import jakarta.annotation.PreDestroy;
@@ -16,8 +16,8 @@ import org.dromara.quant.market.UserDataStreamHub;
 import org.dromara.quant.market.domain.QuantSymbol;
 import org.dromara.quant.market.mapper.QuantSymbolMapper;
 import org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService;
-import org.dromara.quant.runtime.domain.QuantStrategyHedgeRound;
-import org.dromara.quant.runtime.service.StrategyHedgeRoundService;
+import org.dromara.quant.strategy.dualhedge.runtime.domain.QuantStrategyHedgeRound;
+import org.dromara.quant.strategy.dualhedge.runtime.service.StrategyHedgeRoundService;
 import org.dromara.quant.strategy.dualhedge.DualHedgeSlopeSignalEvaluator;
 import org.dromara.quant.strategy.dualhedge.DualHedgeRuntimePort;
 import org.dromara.quant.strategy.domain.QuantStrategy;

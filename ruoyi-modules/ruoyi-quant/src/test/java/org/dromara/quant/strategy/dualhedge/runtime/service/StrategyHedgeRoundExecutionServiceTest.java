@@ -1,4 +1,4 @@
-package org.dromara.quant.runtime.service;
+package org.dromara.quant.strategy.dualhedge.runtime.service;
 
 import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.execution.ExecutionResult;
@@ -6,7 +6,7 @@ import org.dromara.quant.execution.TradeExecutionApplicationService;
 import org.dromara.quant.execution.TradingPreparationService;
 import org.dromara.quant.credential.domain.QuantCredential;
 import org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService;
-import org.dromara.quant.runtime.domain.QuantStrategyHedgeRound;
+import org.dromara.quant.strategy.dualhedge.runtime.domain.QuantStrategyHedgeRound;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -42,10 +42,10 @@ class StrategyHedgeRoundExecutionServiceTest {
         when(preparationService.requireReady(3L, "BTCUSDT", 10, "ISOLATED"))
             .thenReturn(new TradingPreparationService.Prepared(new ExchangeGateway.PositionMode(true), null, Long.MAX_VALUE));
         when(executionService.openByRuntime(eq(3L), eq(1L), eq(2L), eq("BTCUSDT"), eq("BUY"), eq("LONG"),
-            any(), eq(new BigDecimal("100")), eq(10), eq("ISOLATED"), eq("round-1:LONG:OPEN"), any(), eq(1L), eq(org.dromara.quant.runtime.DualHedgePositionCycleKey.of("round-1", "LONG"))))
+            any(), eq(new BigDecimal("100")), eq(10), eq("ISOLATED"), eq("round-1:LONG:OPEN"), any(), eq(1L), eq(org.dromara.quant.strategy.dualhedge.DualHedgePositionCycleKey.of("round-1", "LONG"))))
             .thenReturn(new ExecutionResult(true, "NEW", 101L, "client-long"));
         when(executionService.openByRuntime(eq(3L), eq(1L), eq(2L), eq("BTCUSDT"), eq("SELL"), eq("SHORT"),
-            any(), eq(new BigDecimal("100")), eq(10), eq("ISOLATED"), eq("round-1:SHORT:OPEN"), any(), eq(1L), eq(org.dromara.quant.runtime.DualHedgePositionCycleKey.of("round-1", "SHORT"))))
+            any(), eq(new BigDecimal("100")), eq(10), eq("ISOLATED"), eq("round-1:SHORT:OPEN"), any(), eq(1L), eq(org.dromara.quant.strategy.dualhedge.DualHedgePositionCycleKey.of("round-1", "SHORT"))))
             .thenReturn(new ExecutionResult(true, "NEW", 102L, "client-short"));
 
         var result = service.dispatchOpening(round, new BigDecimal("100"), Instant.parse("2026-11-25T07:00:00Z"), 1L);
@@ -58,9 +58,9 @@ class StrategyHedgeRoundExecutionServiceTest {
         verify(roundService, times(4)).save(round);
         var inOrder = inOrder(executionService);
         inOrder.verify(executionService).openByRuntime(eq(3L), eq(1L), eq(2L), eq("BTCUSDT"), eq("BUY"), eq("LONG"),
-            any(), eq(new BigDecimal("100")), eq(10), eq("ISOLATED"), eq("round-1:LONG:OPEN"), any(), eq(1L), eq(org.dromara.quant.runtime.DualHedgePositionCycleKey.of("round-1", "LONG")));
+            any(), eq(new BigDecimal("100")), eq(10), eq("ISOLATED"), eq("round-1:LONG:OPEN"), any(), eq(1L), eq(org.dromara.quant.strategy.dualhedge.DualHedgePositionCycleKey.of("round-1", "LONG")));
         inOrder.verify(executionService).openByRuntime(eq(3L), eq(1L), eq(2L), eq("BTCUSDT"), eq("SELL"), eq("SHORT"),
-            any(), eq(new BigDecimal("100")), eq(10), eq("ISOLATED"), eq("round-1:SHORT:OPEN"), any(), eq(1L), eq(org.dromara.quant.runtime.DualHedgePositionCycleKey.of("round-1", "SHORT")));
+            any(), eq(new BigDecimal("100")), eq(10), eq("ISOLATED"), eq("round-1:SHORT:OPEN"), any(), eq(1L), eq(org.dromara.quant.strategy.dualhedge.DualHedgePositionCycleKey.of("round-1", "SHORT")));
     }
 
     @Test
@@ -68,7 +68,7 @@ class StrategyHedgeRoundExecutionServiceTest {
         QuantStrategyHedgeRound round = round();
         when(preparationService.requireReady(3L, "BTCUSDT", 10, "ISOLATED"))
             .thenReturn(new TradingPreparationService.Prepared(new ExchangeGateway.PositionMode(true), null, Long.MAX_VALUE));
-        when(executionService.openByRuntime(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), eq(1L), eq(org.dromara.quant.runtime.DualHedgePositionCycleKey.of("round-1", "LONG"))))
+        when(executionService.openByRuntime(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), eq(1L), eq(org.dromara.quant.strategy.dualhedge.DualHedgePositionCycleKey.of("round-1", "LONG"))))
             .thenThrow(new IllegalStateException("timeout"));
 
         var result = service.dispatchOpening(round, new BigDecimal("100"), Instant.parse("2026-11-25T07:00:00Z"), 1L);
@@ -76,7 +76,7 @@ class StrategyHedgeRoundExecutionServiceTest {
         assertEquals(StrategyHedgeRoundService.STATUS_DEGRADED, result.status());
         assertEquals(StrategyHedgeRoundService.LEG_UNKNOWN, round.getLongLegStatus());
         assertEquals(StrategyHedgeRoundService.LEG_NOT_STARTED, round.getShortLegStatus());
-        verify(executionService, times(1)).openByRuntime(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), eq(1L), eq(org.dromara.quant.runtime.DualHedgePositionCycleKey.of("round-1", "LONG")));
+        verify(executionService, times(1)).openByRuntime(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), eq(1L), eq(org.dromara.quant.strategy.dualhedge.DualHedgePositionCycleKey.of("round-1", "LONG")));
     }
 
     @Test

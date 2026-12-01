@@ -1,7 +1,7 @@
-package org.dromara.quant.runtime.mapper;
+package org.dromara.quant.strategy.dualhedge.runtime.mapper;
 
 import org.dromara.common.mybatis.core.mapper.BaseMapperPlus;
-import org.dromara.quant.runtime.domain.QuantStrategyHedgeRound;
+import org.dromara.quant.strategy.dualhedge.runtime.domain.QuantStrategyHedgeRound;
 import org.apache.ibatis.annotations.Mapper;
 
 /**

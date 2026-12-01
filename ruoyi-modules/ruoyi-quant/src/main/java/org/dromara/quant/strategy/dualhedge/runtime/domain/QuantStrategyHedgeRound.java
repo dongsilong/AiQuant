@@ -1,4 +1,4 @@
-package org.dromara.quant.runtime.domain;
+package org.dromara.quant.strategy.dualhedge.runtime.domain;
 
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;

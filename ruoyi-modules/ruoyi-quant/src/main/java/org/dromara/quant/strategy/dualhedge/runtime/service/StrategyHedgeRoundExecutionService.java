@@ -1,4 +1,4 @@
-package org.dromara.quant.runtime.service;
+package org.dromara.quant.strategy.dualhedge.runtime.service;
 
 import lombok.RequiredArgsConstructor;
 import org.dromara.quant.execution.ExecutionResult;
@@ -6,8 +6,8 @@ import org.dromara.quant.execution.TradeExecutionApplicationService;
 import org.dromara.quant.execution.TradingPreparationService;
 import org.dromara.quant.credential.domain.QuantCredential;
 import org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService;
-import org.dromara.quant.runtime.DualHedgePositionCycleKey;
-import org.dromara.quant.runtime.domain.QuantStrategyHedgeRound;
+import org.dromara.quant.strategy.dualhedge.DualHedgePositionCycleKey;
+import org.dromara.quant.strategy.dualhedge.runtime.domain.QuantStrategyHedgeRound;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;

@@ -1,4 +1,4 @@
-package org.dromara.quant.runtime.service;
+package org.dromara.quant.strategy.dualhedge.runtime.service;
 
 import org.dromara.quant.config.QuantProperties;
 import org.dromara.quant.credential.domain.QuantCredential;
@@ -14,6 +14,7 @@ import org.dromara.quant.protection.ProtectionOrderService;
 import org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService;
 import org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService.LeaseSnapshot;
 import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
+import org.dromara.quant.runtime.service.StrategyPositionStateService;
 import org.dromara.quant.strategy.domain.QuantStrategyInstance;
 import org.dromara.quant.strategy.mapper.QuantStrategyInstanceMapper;
 import org.junit.jupiter.api.Test;
@@ -60,7 +61,7 @@ class DualHedgeLocalProtectionServiceTest {
         AutoCloseable subscription = mock(AutoCloseable.class);
 
         when(stateService.findUnclosed()).thenReturn(List.of(state));
-        when(roundService.findByRoundKey("round-1")).thenReturn(new org.dromara.quant.runtime.domain.QuantStrategyHedgeRound());
+        when(roundService.findByRoundKey("round-1")).thenReturn(new org.dromara.quant.strategy.dualhedge.runtime.domain.QuantStrategyHedgeRound());
         when(positionMapper.selectById(201L)).thenReturn(position);
         when(instanceMapper.selectById(2L)).thenReturn(instance);
         when(credentialMapper.selectById(3L)).thenReturn(credential);

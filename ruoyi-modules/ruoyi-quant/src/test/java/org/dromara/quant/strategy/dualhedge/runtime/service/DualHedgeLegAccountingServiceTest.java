@@ -1,4 +1,4 @@
-package org.dromara.quant.runtime.service;
+package org.dromara.quant.strategy.dualhedge.runtime.service;
 
 import com.baomidou.mybatisplus.core.conditions.Wrapper;
 import org.dromara.quant.account.domain.QuantTrade;

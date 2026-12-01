@@ -1,4 +1,6 @@
-package org.dromara.quant.runtime.service;
+package org.dromara.quant.strategy.dualhedge.runtime.service;
+
+import org.dromara.quant.runtime.service.StrategyPositionStateService;
 
 import com.baomidou.mybatisplus.core.conditions.Wrapper;
 import org.dromara.quant.account.mapper.QuantTradeMapper;
@@ -10,7 +12,7 @@ import org.dromara.quant.execution.domain.QuantExecutionRecord;
 import org.dromara.quant.order.mapper.QuantOrderMapper;
 import org.dromara.quant.position.domain.QuantPosition;
 import org.dromara.quant.position.mapper.QuantPositionMapper;
-import org.dromara.quant.runtime.domain.QuantStrategyHedgeRound;
+import org.dromara.quant.strategy.dualhedge.runtime.domain.QuantStrategyHedgeRound;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 

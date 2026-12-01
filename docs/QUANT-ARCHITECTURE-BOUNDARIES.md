@@ -57,7 +57,14 @@ quant/
     klineslope/
       plugin/ signal/ runtime/
     dualhedge/
-      plugin/ signal/ runtime/
+      DualHedgeSlopeStrategy.java
+      DualHedgeRuntimePort.java
+      signal/
+      runtime/
+        DualHedgeRuntimeService.java
+        service/
+        domain/
+        mapper/
 ```
 
 该结构按职责表达边界，不要求为追求目录一致性而一次性搬迁所有现有类。数据库实体、Mapper和接口的归属应按实际数据所有权确定，不能只按调用方位置移动。
@@ -74,8 +81,8 @@ quant/
 
 ## 四、渐进式迁移顺序
 
-1. 建立依赖方向和架构测试，先消除策略插件对公共运行时具体实现的直接依赖。
-2. 将双开专属信号、运行服务、状态和持久化协调迁入双开策略命名空间。
+1. 已建立策略运行端口，双开插件不再直接依赖双开运行服务实现。
+2. 已将双开专属信号计算、保护规则计算、持仓周期键，以及双开运行服务、轮次服务、轮次实体和 Mapper 迁入 `strategy/dualhedge`；公共行情、执行、保护单和通用持仓状态仍由基础设施提供。
 3. 将斜率策略专属能力迁入斜率策略命名空间。
 4. 拆分公共运行时的职责，但保持其对交易执行、保护单、行情、风控等基础设施的调用语义不变。
 5. 梳理 execution、trade cycle、ledger 的领域边界。
