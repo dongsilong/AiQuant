@@ -2636,29 +2636,38 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                         currentCycle = runtime.state == null ? null : runtime.state.getPositionCycleKey();
                         proofFailureReason = entryProtectionProofStateFailureReason(runtime.closed, runtime.position != null,
                             runtime.hasPendingAction(), runtime.positionFactsReady, generation, currentGeneration, cycle, currentCycle);
-                        if (proofFailureReason == null) {
-                            // 清理可能包含多次 REST 查询/撤单，开始时的本地租约快照可能在清理期间过期。
-                            // 结束时重新续期并读取 fencing epoch，不能只查 epoch 而继续复用旧快照。
-                            StrategyRuntimeLeaseService.LeaseSnapshot verifiedLeaseSnapshot = acquireEntryProtectionCleanupLeaseSnapshot(runtime);
-                            if (verifiedLeaseSnapshot == null) {
-                                proofFailureReason = "LEASE_RENEWAL_FAILED_AFTER_CLEANUP";
-                            } else {
-                                currentEpoch = verifiedLeaseSnapshot.epoch();
-                                updateLeaseSnapshot(runtime, verifiedLeaseSnapshot);
-                                proofFailureReason = entryProtectionProofLeaseFailureReason(epoch, currentEpoch);
+                    }
+                    if (proofFailureReason == null) {
+                        // 结束续租必须在 runtime 锁外执行，避免与定时续租的 leaseOperationLock -> runtime 锁顺序形成死锁。
+                        StrategyRuntimeLeaseService.LeaseSnapshot verifiedLeaseSnapshot = acquireEntryProtectionCleanupLeaseSnapshot(runtime);
+                        if (verifiedLeaseSnapshot == null) {
+                            proofFailureReason = "LEASE_RENEWAL_FAILED_AFTER_CLEANUP";
+                        } else {
+                            currentEpoch = verifiedLeaseSnapshot.epoch();
+                            synchronized (runtime) {
+                                currentGeneration = runtime.entryProtectionCleanupGeneration.get();
+                                currentCycle = runtime.state == null ? null : runtime.state.getPositionCycleKey();
+                                proofFailureReason = entryProtectionProofStateFailureReason(runtime.closed, runtime.position != null,
+                                    runtime.hasPendingAction(), runtime.positionFactsReady, generation, currentGeneration, cycle, currentCycle);
+                                if (proofFailureReason == null) {
+                                    proofFailureReason = entryProtectionProofLeaseFailureReason(epoch, currentEpoch);
+                                }
+                                if (proofFailureReason == null) {
+                                    runtime.entryProtectionCleanupEpoch = epoch;
+                                    runtime.entryProtectionCleanupProofGeneration = generation;
+                                    runtime.entryProtectionCleanupConfirmedAt = Instant.now().plusMillis(gateway.exchangeTimeOffsetMillis(runtime.credential.getRunMode()));
+                                    runtime.entryProtectionCleanupConfirmedAtNanos = System.nanoTime();
+                                    runtime.entryProtectionCleanupReady = true;
+                                    proofEstablished = true;
+                                    result = "PROOF_ESTABLISHED";
+                                } else {
+                                    result = "PROOF_NOT_ESTABLISHED";
+                                }
                             }
                         }
-                        if (proofFailureReason == null) {
-                            runtime.entryProtectionCleanupEpoch = epoch;
-                            runtime.entryProtectionCleanupProofGeneration = generation;
-                            runtime.entryProtectionCleanupConfirmedAt = Instant.now().plusMillis(gateway.exchangeTimeOffsetMillis(runtime.credential.getRunMode()));
-                            runtime.entryProtectionCleanupConfirmedAtNanos = System.nanoTime();
-                            runtime.entryProtectionCleanupReady = true;
-                            proofEstablished = true;
-                            result = "PROOF_ESTABLISHED";
-                        } else {
-                            result = "PROOF_NOT_ESTABLISHED";
-                        }
+                    }
+                    if (!proofEstablished) {
+                        result = "PROOF_NOT_ESTABLISHED";
                     }
                 } catch (RuntimeException ex) {
                     result = "EXCEPTION";
