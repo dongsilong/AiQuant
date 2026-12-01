@@ -36,6 +36,17 @@ class DualHedgeRuntimeServiceTest {
     }
 
     @Test
+    void expiredOrMissingRuntimeLeaseCannotAuthorizeMarketProcessing() {
+        assertFalse(DualHedgeRuntimeService.isLeaseSnapshotValid(null));
+        assertTrue(DualHedgeRuntimeService.isLeaseSnapshotValid(
+            new org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService.LeaseSnapshot(
+                1L, System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5))));
+        assertFalse(DualHedgeRuntimeService.isLeaseSnapshotValid(
+            new org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService.LeaseSnapshot(
+                1L, System.nanoTime() - 1L)));
+    }
+
+    @Test
     void pendingSignalMustStillBeFreshWhenAccountSnapshotBecomesAvailable() {
         assertTrue(DualHedgeRuntimeService.isPendingSignalFresh(
             NOW.minusMillis(1_000), NOW.minusMillis(900), NOW, NOW, 3_000));
