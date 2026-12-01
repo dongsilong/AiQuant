@@ -441,7 +441,7 @@ cycle_fill_totals AS (
                               ((fill_role='OPEN' AND exchange_side<>'BUY') OR (fill_role='CLOSE' AND exchange_side<>'SELL')))
                           OR (position_side='SHORT' AND
                               ((fill_role='OPEN' AND exchange_side<>'SELL') OR (fill_role='CLOSE' AND exchange_side<>'BUY')))
-                          OR position_side NOT IN ('LONG','SHORT') OR exchange_side IS NULL
+                          OR position_side NOT IN ('LONG','SHORT') OR position_side IS NULL OR exchange_side IS NULL
                     THEN 1 ELSE 0 END) AS fill_side_role_mismatch_count,
            SUM(CASE WHEN quantity IS NULL OR quantity<=0 OR fill_price IS NULL OR fill_price<=0
                     THEN 1 ELSE 0 END) AS invalid_fill_value_count,
@@ -780,6 +780,7 @@ SELECT
     ) ordered_cycle_events
     GROUP BY cycle_id
     HAVING minimum_running_quantity<0
+       AND COUNT(*)=COUNT(DISTINCT trade_time)
   ) invalid_close_sequence) AS cycle_event_close_exceeds_open_count,
   (SELECT COUNT(*) FROM (
     SELECT cycle_id
