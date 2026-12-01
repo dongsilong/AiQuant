@@ -30,6 +30,7 @@ class StrategyFillAuditServiceTest {
         instance.setId(8L);
         instance.setCreatedAt(LocalDateTime.now(ZoneOffset.UTC));
         instance.setFillProjectionVerifiedThrough(LocalDateTime.now(ZoneOffset.UTC));
+        instance.setFillProjectionVerifiedThrough(LocalDateTime.now(ZoneOffset.UTC));
         instance.setFillProjectionStatus("PENDING");
 
         org.mockito.Mockito.when(mapper.countPositionProjectionTables()).thenReturn(0, 1, 2, 3, 3, 3, 3);
