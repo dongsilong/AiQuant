@@ -47,6 +47,7 @@ public class StrategyFillJournalService {
     public String attribute(ExchangeGateway.TradeSnapshot fill, QuantOrder order, Long credentialId) {
         StrategyFillJournalRecord record = capture(fill, credentialId);
         if (record.getAttributionStatus() != null && CONFLICT.equals(record.getAttributionStatus())) {
+            allocations.blockForUnattributedFill(credentialId, fill.symbol(), fill.time());
             return CONFLICT;
         }
         if (order == null || order.getStrategyId() == null || order.getStrategyInstanceId() == null) {
@@ -61,6 +62,7 @@ public class StrategyFillJournalService {
             allocations.allocate(fill, order, credentialId);
             return updateStatus(record, ATTRIBUTED, null);
         } catch (StrategyFillAllocationService.ConflictException conflict) {
+            allocations.blockForUnattributedFill(credentialId, fill.symbol(), fill.time());
             String message = safeReason(conflict.getMessage());
             if (message == null) {
                 message = "成交与不可变策略订单事实冲突";
@@ -104,7 +106,7 @@ public class StrategyFillJournalService {
             allocations.allocate(fill, order, credentialId);
             return ATTRIBUTED;
         } catch (StrategyFillAllocationService.ConflictException conflict) {
-            return CONFLICT;
+            return attribute(fill, order, credentialId);
         } catch (StrategyFillAllocationService.PersistenceException persistenceFailure) {
             throw persistenceFailure;
         } catch (StrategyFillAllocationService.ProjectionInvariantException invariantFailure) {
@@ -145,6 +147,8 @@ public class StrategyFillJournalService {
         if (record == null) {
             throw new IllegalStateException("Cannot quarantine a fill conflict without its persisted raw exchange fact");
         }
+        allocations.blockForUnattributedFill(credentialId, symbol, record.getTradeTime() == null
+            ? null : record.getTradeTime().toInstant(ZoneOffset.UTC));
         updateStatus(record, CONFLICT, reason == null || reason.isBlank() ? "跨账本成交事实冲突，需要人工核验" : reason);
     }
 
