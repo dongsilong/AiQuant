@@ -218,35 +218,49 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
             runtime.clearPendingSignal();
         }
 
-        if (isFreshClosed15mKlineEvent(event, runtime.symbol.getSymbol(), localNow, exchangeNow,
-            properties.getMarket().getMaxEventAgeMillis())
+        if (isClosed15mKlineEvent(event, runtime.symbol.getSymbol())
             && (runtime.lastClosedKlineOpenTime == null
                 || event.kline().openTime().isAfter(runtime.lastClosedKlineOpenTime))) {
             ExchangeGateway.Kline kline = event.kline();
             BigDecimal referenceOpenPrice = runtime.referenceOpenPrice(kline);
-            runtime.lastClosedKlineOpenTime = kline.openTime();
             if (referenceOpenPrice == null) {
-                log.warn("双开策略参考K线未就绪或不连续，跳过本根信号 instanceId={} symbol={} klineOpenTime={}",
-                    runtime.instance.getId(), runtime.symbol.getSymbol(), kline.openTime());
+                log.warn("双开策略参考K线未就绪或不连续，暂不推进收盘游标 instanceId={} symbol={} klineOpenTime={} historySize={}",
+                    runtime.instance.getId(), runtime.symbol.getSymbol(), kline.openTime(), runtime.klineHistory.size());
             } else {
                 DualHedgeSlopeSignalEvaluator.evaluateTelemetry("15m", kline, referenceOpenPrice, runtime.params)
                     .ifPresent(evaluation -> {
-                        Instant publishedAt = Instant.now();
-                        long freshnessMillis = remainingFreshnessMillis(event.eventTime(), event.receivedAt(),
-                            localNow, exchangeNow, properties.getMarket().getMaxEventAgeMillis());
+                        String freshnessFailure = MarketEventFreshness.rejectionReason(
+                            event.eventTime(), event.receivedAt(), localNow, exchangeNow,
+                            properties.getMarket().getMaxEventAgeMillis());
+                        boolean decisionFresh = freshnessFailure == null;
+                        long freshnessMillis = decisionFresh
+                            ? remainingFreshnessMillis(event.eventTime(), event.receivedAt(), localNow, exchangeNow,
+                                properties.getMarket().getMaxEventAgeMillis())
+                            : 0L;
+                        runtime.lastClosedKlineOpenTime = kline.openTime();
+                        if (!decisionFresh) {
+                            long now = System.currentTimeMillis();
+                            if (now >= runtime.nextTelemetryDiagnosticLogAt) {
+                                runtime.nextTelemetryDiagnosticLogAt = now + 10_000L;
+                                log.warn("双开策略收盘K线仅更新展示，不参与开仓决策 instanceId={} symbol={} klineOpenTime={} reason={} eventTime={} receivedAt={} maxEventAgeMillis={}",
+                                    runtime.instance.getId(), runtime.symbol.getSymbol(), kline.openTime(), freshnessFailure,
+                                    event.eventTime(), event.receivedAt(), properties.getMarket().getMaxEventAgeMillis());
+                            }
+                        }
                         slopeTelemetryHub.publish(new StrategyMarketTelemetrySnapshot(
                             runtime.strategy.getId(), runtime.instance.getId(), runtime.credential.getId(),
                             runtime.symbol.getSymbol(), "15m",
                             evaluation.closePrice(), evaluation.referenceOpenPrice(), evaluation.slopePercent(),
-                            evaluation.angleDegrees(), evaluation.entryThresholdDegrees(), evaluation.entryApproved(),
-                            event.eventTime(), event.receivedAt(), runtime.telemetrySequence.incrementAndGet(), true,
+                            evaluation.angleDegrees(), evaluation.entryThresholdDegrees(),
+                            decisionFresh && evaluation.entryApproved(),
+                            event.eventTime(), event.receivedAt(), runtime.telemetrySequence.incrementAndGet(), decisionFresh,
                             null, null, null, false, "NOT_REQUIRED", null, null, null,
-                            freshnessMillis, 0L, publishedAt,
+                            freshnessMillis, 0L, Instant.now(),
                             evaluation.closePrice(), evaluation.referenceOpenPrice(), evaluation.slopePercent(),
                             evaluation.angleDegrees(), event.eventTime(), event.receivedAt(), freshnessMillis,
-                            "TRADE_KLINE", "RUNTIME", null
+                            "TRADE_KLINE", "RUNTIME", decisionFresh ? null : freshnessFailure
                         ));
-                        if (evaluation.entryApproved() && runtime.pendingSignal == null) {
+                        if (decisionFresh && evaluation.entryApproved() && runtime.pendingSignal == null) {
                             runtime.pendingSignal = evaluation.toSignal();
                             runtime.pendingSignalEventTime = event.eventTime();
                             runtime.pendingSignalReceivedAt = event.receivedAt();
@@ -363,11 +377,16 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
         return reference.open();
     }
 
+    static boolean isClosed15mKlineEvent(ExchangeGateway.MarketEvent event, String expectedSymbol) {
+        return event != null && "KLINE".equals(event.type()) && !event.replay()
+            && event.kline() != null && event.kline().closed() && event.kline().openTime() != null
+            && "15m".equalsIgnoreCase(event.interval()) && expectedSymbol != null
+            && expectedSymbol.equalsIgnoreCase(event.symbol());
+    }
+
     static boolean isFreshClosed15mKlineEvent(ExchangeGateway.MarketEvent event, String expectedSymbol,
                                                Instant localNow, Instant exchangeNow, long maxAgeMillis) {
-        return event != null && !event.replay() && event.kline() != null && event.kline().closed()
-            && event.kline().openTime() != null && "15m".equalsIgnoreCase(event.interval()) && expectedSymbol != null
-            && expectedSymbol.equalsIgnoreCase(event.symbol())
+        return isClosed15mKlineEvent(event, expectedSymbol)
             && MarketEventFreshness.isFresh(event.eventTime(), event.receivedAt(), localNow, exchangeNow, maxAgeMillis);
     }
 
@@ -576,6 +595,7 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
         private volatile boolean marketStreamReady;
         private volatile String marketStreamStatus = "CONNECTING";
         private volatile Instant lastClosedKlineOpenTime;
+        private volatile long nextTelemetryDiagnosticLogAt;
         private volatile Map<String, Object> params;
         private final NavigableMap<Instant, ExchangeGateway.Kline> klineHistory = new TreeMap<>();
         private volatile DualHedgeSlopeSignalEvaluator.Signal pendingSignal;
