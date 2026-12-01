@@ -27,4 +27,6 @@ public interface LiveSchemaContractMapper {
 
     List<String> fillCollectionWatermarkColumns();
 
+    List<String> strategyInstanceCreationColumns();
+
 }
