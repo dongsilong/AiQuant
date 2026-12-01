@@ -381,9 +381,9 @@ SELECT
    (SELECT COUNT(*) FROM order_audit_rows WHERE row_total=1 AND original_quantity>0 AND executed_quantity>=0
       AND UPPER(status)='FILLED' AND executed_quantity<>original_quantity) AS order_filled_quantity_status_mismatch_count,
    (SELECT COUNT(*) FROM order_audit_rows WHERE row_total=1 AND original_quantity>0 AND executed_quantity>=0
-      AND UPPER(status) IN ('NEW','PENDING_NEW') AND executed_quantity<>0) AS order_new_quantity_status_mismatch_count,
+      AND UPPER(status)='NEW' AND executed_quantity<>0) AS order_new_quantity_status_mismatch_count,
    (SELECT COUNT(*) FROM order_audit_rows WHERE row_total=1 AND original_quantity>0 AND executed_quantity>=0
-      AND UPPER(status) IN ('PARTIALLY_FILLED','PENDING_CANCEL')
+      AND UPPER(status)='PARTIALLY_FILLED'
       AND (executed_quantity<=0 OR executed_quantity>=original_quantity)) AS order_partial_quantity_status_mismatch_count,
    (SELECT COUNT(*) FROM order_audit_rows WHERE row_total=1 AND UPPER(status) IN
       ('FILLED','CANCELED','EXPIRED','EXPIRED_IN_MATCH','REJECTED') AND fill_collection_complete=1
