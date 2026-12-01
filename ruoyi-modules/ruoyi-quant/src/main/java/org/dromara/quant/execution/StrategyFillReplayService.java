@@ -124,14 +124,13 @@ public class StrategyFillReplayService {
             }
             if (!normalizedSymbol.equals(tradeSymbol) || trade.commissionAsset() == null
                 || !trade.commissionAsset().matches("[A-Z0-9]{2,20}")) {
-                quarantined(trade.tradeId());
                 throw new IllegalStateException("Invalid Binance fill in replay window");
             }
         }
         Set<Long> tradeIds = new HashSet<>();
         for (var trade : sorted) {
             if (!tradeIds.add(trade.tradeId())) {
-                quarantined(instanceId, trade.tradeId());
+                quarantined(trade.tradeId());
                 throw new IllegalStateException("Duplicate Binance trade ID in replay window: " + trade.tradeId());
             }
         }
@@ -147,20 +146,20 @@ public class StrategyFillReplayService {
             Map<String, Object> origin = provenance.verifiedIntent(credentialId, normalizedSymbol, trade.orderId());
             if (origin == null || !(origin.get("position_side") instanceof String) || !(origin.get("fill_role") instanceof String)
                 || !(origin.get("strategy_instance_id") instanceof Number) || !(origin.get("strategy_id") instanceof Number)) {
-                return quarantined(instanceId, trade.tradeId());
+                return quarantined(trade.tradeId());
             }
             long originInstanceId = ((Number) origin.get("strategy_instance_id")).longValue();
             long originStrategyId = ((Number) origin.get("strategy_id")).longValue();
             if (originInstanceId <= 0 || originStrategyId <= 0 || instanceId != originInstanceId
                 || strategyId != null && strategyId != originStrategyId) {
-                return quarantined(instanceId, trade.tradeId());
+                return quarantined(trade.tradeId());
             }
             strategyId = originStrategyId;
             if (order == null || order.getClientOrderId() == null
                 || !order.getClientOrderId().equals(origin.get("client_order_id"))
                 || !Objects.equals(order.getStrategyId(), originStrategyId)
                 || !Objects.equals(order.getStrategyInstanceId(), originInstanceId)) {
-                return quarantined(instanceId, trade.tradeId());
+                return quarantined(trade.tradeId());
             }
             final StrategyPositionAccounting.PositionSide side;
             final StrategyPositionAccounting.Role role;
@@ -168,7 +167,7 @@ public class StrategyFillReplayService {
                 side = StrategyPositionAccounting.PositionSide.valueOf((String) origin.get("position_side"));
                 role = StrategyPositionAccounting.Role.valueOf((String) origin.get("fill_role"));
             } catch (IllegalArgumentException invalidOrigin) {
-                return quarantined(instanceId, trade.tradeId());
+                return quarantined(trade.tradeId());
             }
             String orderPositionSide = order.getPositionSide() == null ? null : order.getPositionSide().toUpperCase(Locale.ROOT);
             String fillPositionSide = trade.positionSide() == null ? null : trade.positionSide().toUpperCase(Locale.ROOT);
@@ -177,7 +176,7 @@ public class StrategyFillReplayService {
                 || orderPositionSide == null || !Set.of("BOTH", side.name()).contains(orderPositionSide)
                 || fillPositionSide != null && !Set.of("BOTH", side.name()).contains(fillPositionSide)
                 || fillPositionSide != null && orderPositionSide != null && !fillPositionSide.equals(orderPositionSide)) {
-                return quarantined(instanceId, trade.tradeId());
+                return quarantined(trade.tradeId());
             }
             verified.add(new VerifiedFill(order, trade, side, role));
         }
