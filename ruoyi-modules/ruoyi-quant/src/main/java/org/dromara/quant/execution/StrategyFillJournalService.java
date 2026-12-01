@@ -54,6 +54,7 @@ public class StrategyFillJournalService {
             if (ATTRIBUTED.equals(record.getAttributionStatus())) {
                 return ATTRIBUTED;
             }
+            allocations.blockForUnattributedFill(credentialId, fill.symbol(), fill.time());
             return updateStatus(record, WAITING_ORDER, "未找到具有明确策略实例归属的本地订单");
         }
         try {
@@ -96,6 +97,7 @@ public class StrategyFillJournalService {
             return attribute(fill, order, credentialId);
         }
         if (order == null || order.getStrategyId() == null || order.getStrategyInstanceId() == null) {
+            allocations.blockForUnattributedFill(credentialId, fill.symbol(), fill.time());
             return null;
         }
         try {
