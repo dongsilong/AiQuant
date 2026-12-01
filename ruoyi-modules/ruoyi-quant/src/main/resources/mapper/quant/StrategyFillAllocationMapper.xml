@@ -923,10 +923,17 @@ SELECT
     WHERE p.credential_id=#{credentialId} AND (#{symbol} IS NULL OR p.symbol=#{symbol})
     GROUP BY p.credential_id,p.symbol,p.exchange_order_id
   ) order_projection
-  INNER JOIN quant_strategy_order_intent i
-    ON i.credential_id=order_projection.credential_id
-   AND i.symbol=order_projection.symbol AND i.exchange_order_id=order_projection.exchange_order_id
-  WHERE order_projection.strategy_id_count>1 OR order_projection.instance_id_count>1
+  INNER JOIN (
+    SELECT credential_id,symbol,exchange_order_id,COUNT(*) AS row_total,
+           MIN(strategy_id) AS strategy_id,MIN(strategy_instance_id) AS strategy_instance_id,
+           MIN(position_side) AS position_side,MIN(fill_role) AS fill_role,
+           MIN(exchange_side) AS exchange_side,MIN(position_cycle_key) AS position_cycle_key
+    FROM quant_strategy_order_intent
+    WHERE credential_id=#{credentialId} AND (#{symbol} IS NULL OR symbol=#{symbol})
+    GROUP BY credential_id,symbol,exchange_order_id
+  ) i ON i.credential_id=order_projection.credential_id
+     AND i.symbol=order_projection.symbol AND i.exchange_order_id=order_projection.exchange_order_id
+  WHERE i.row_total>1 OR order_projection.strategy_id_count>1 OR order_projection.instance_id_count>1
      OR order_projection.position_side_count>1 OR order_projection.fill_role_count>1
      OR order_projection.exchange_side_count>1 OR order_projection.cycle_key_count>1
      OR order_projection.strategy_id_present<>order_projection.fill_count
