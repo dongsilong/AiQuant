@@ -62,6 +62,22 @@ class StrategyFillAuditServiceTest {
     }
 
     @Test
+    void bootstrapCanResumePendingOrInterruptedProjectionButNotBlockedInstances() {
+        var mapper = org.mockito.Mockito.mock(StrategyFillAllocationMapper.class);
+        var audit = new StrategyFillAuditService(mapper);
+        var instance = new org.dromara.quant.strategy.domain.QuantStrategyInstance();
+        instance.setId(8L);
+        instance.setCreatedAt(LocalDateTime.now(ZoneOffset.UTC));
+        org.mockito.Mockito.when(mapper.countPositionProjectionTables()).thenReturn(3);
+        org.mockito.Mockito.when(mapper.selectFillProjectionStatus(8L))
+            .thenReturn("PENDING", "REBUILDING", "BLOCKED");
+
+        assertTrue(audit.isPositionProjectionBootstrapPending(instance));
+        assertTrue(audit.isPositionProjectionBootstrapPending(instance));
+        assertFalse(audit.isPositionProjectionBootstrapPending(instance));
+    }
+
+    @Test
     void readinessDetectsMissingProjectionEventsIncludingLateOutOfOrderFills() throws Exception {
         var source = new DriverManagerDataSource("jdbc:h2:mem:projection_readiness_" + UUID.randomUUID()
             + ";MODE=MySQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE", "sa", "");
