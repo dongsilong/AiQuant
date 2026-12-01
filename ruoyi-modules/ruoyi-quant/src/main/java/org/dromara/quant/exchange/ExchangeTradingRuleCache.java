@@ -71,10 +71,13 @@ public class ExchangeTradingRuleCache {
 
     /** 在交易规则同步或显式刷新后，可按环境和交易对主动失效。 */
     public void invalidate(String runMode, String symbol) {
-        if (!TradingSymbolValidator.isValid(symbol)) {
+        String normalizedSymbol;
+        try {
+            normalizedSymbol = TradingSymbolValidator.normalize(symbol);
+        } catch (IllegalArgumentException ex) {
             return;
         }
-        entries.remove(new Key(normalizeMode(runMode), TradingSymbolValidator.normalize(symbol)));
+        entries.remove(new Key(normalizeMode(runMode), normalizedSymbol));
     }
 
     /** 清除当前进程内的全部规则快照。 */
