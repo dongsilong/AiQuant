@@ -124,7 +124,7 @@ public class StrategyFillReplayService {
             }
             if (!normalizedSymbol.equals(tradeSymbol) || trade.commissionAsset() == null
                 || !trade.commissionAsset().matches("[A-Z0-9]{2,20}")) {
-                quarantined(instanceId, trade.tradeId());
+                quarantined(trade.tradeId());
                 throw new IllegalStateException("Invalid Binance fill in replay window");
             }
         }
