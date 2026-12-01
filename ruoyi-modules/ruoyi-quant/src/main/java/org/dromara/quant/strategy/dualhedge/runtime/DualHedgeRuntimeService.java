@@ -69,6 +69,7 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
     private final StrategyMarketTelemetryPublisher slopeTelemetryHub;
 
     private final Map<Long, DualHedgeRuntime> runtimes = new ConcurrentHashMap<>();
+    private final Map<Long, Long> nextLeaseAcquireDiagnosticLogAt = new ConcurrentHashMap<>();
     private final ExecutorService leaseRenewalExecutor = Executors.newVirtualThreadPerTaskExecutor();
 
     /**
@@ -154,10 +155,29 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
         StrategyRuntimeLeaseService.LeaseSnapshot snapshot = leaseService.acquireOrRenewSnapshot(
             instance.getId(), credential.getId(), symbol.getSymbol(), credential.getCredentialRuntimeVersion());
         if (snapshot == null) {
-            log.warn("双开策略运行租约获取失败 instanceId={} credentialId={} symbol={}",
-                instance.getId(), credential.getId(), symbol.getSymbol());
+            long now = System.currentTimeMillis();
+            Long nextLogAt = nextLeaseAcquireDiagnosticLogAt.get(instance.getId());
+            if (nextLogAt == null || now >= nextLogAt) {
+                nextLeaseAcquireDiagnosticLogAt.put(instance.getId(), now + 60_000L);
+                Map<String, Object> owner = leaseService.inspectActiveLeaseOwner(
+                    credential.getId(), symbol.getSymbol(), instance.getId());
+                Object ownerInstanceId = owner == null ? null : owner.get("ownerInstanceId");
+                Object ownerTokenMatches = owner == null ? null : owner.get("ownerTokenMatches");
+                boolean sameOwnerToken = Boolean.TRUE.equals(ownerTokenMatches)
+                    || "1".equals(String.valueOf(ownerTokenMatches))
+                    || "true".equalsIgnoreCase(String.valueOf(ownerTokenMatches));
+                String reason = owner == null ? "NO_ACTIVE_LEASE_ROW_OR_INSTANCE_CREDENTIAL_VERSION_MISMATCH"
+                    : !String.valueOf(instance.getId()).equals(String.valueOf(ownerInstanceId))
+                        ? "SAME_CREDENTIAL_SYMBOL_OWNED_BY_ANOTHER_INSTANCE"
+                        : sameOwnerToken ? "LEASE_OWNER_MATCHES_BUT_CONDITIONAL_UPDATE_REJECTED"
+                            : "SAME_INSTANCE_LEASE_OWNED_BY_ANOTHER_NODE";
+                log.warn("双开策略运行租约未取得，保留监督重试 instanceId={} credentialId={} symbol={} reason={} leaseOwnerInstanceId={} leaseUntil={} ownerTokenMatches={} retryAfterMillis=60000",
+                    instance.getId(), credential.getId(), symbol.getSymbol(), reason, ownerInstanceId,
+                    owner == null ? null : owner.get("leaseUntil"), ownerTokenMatches);
+            }
             return false;
         }
+        nextLeaseAcquireDiagnosticLogAt.remove(instance.getId());
 
         DualHedgeRuntime runtime = new DualHedgeRuntime(instance, strategy, strategySymbol, credential, symbol, snapshot, params);
         try {
