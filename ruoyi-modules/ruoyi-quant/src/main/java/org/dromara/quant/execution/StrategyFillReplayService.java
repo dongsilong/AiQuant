@@ -23,7 +23,7 @@ import java.time.ZoneOffset;
 import java.util.*;
 
 /**
- * Strict verified-fill replay boundary. All exchange queries happen upstream.
+ * Strict verified-fill bootstrap and replay boundary.
  * This never guesses an external/manual fill's strategy, fills a gap, or
  * reassigns trade ownership from aggregate positions.
  */
