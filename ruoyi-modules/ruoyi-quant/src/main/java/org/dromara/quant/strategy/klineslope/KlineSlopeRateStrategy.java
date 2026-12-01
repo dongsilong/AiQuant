@@ -10,6 +10,7 @@ import org.dromara.quant.strategy.StrategyDescriptor;
 import org.dromara.quant.strategy.StrategyMarketTelemetry;
 import org.dromara.quant.strategy.StrategyParameterDescriptor;
 import org.dromara.quant.strategy.StrategyPlugin;
+import org.dromara.quant.util.LeveragedPriceReturn;
 
 import lombok.extern.slf4j.Slf4j;
 import org.dromara.quant.market.OneMinuteMovingAverage;
@@ -187,16 +188,14 @@ public final class KlineSlopeRateStrategy implements StrategyPlugin {
      * 按 LONG/SHORT 方向计算价格收益率，并乘以杠杆得到策略使用的回报率。
      */
     public static BigDecimal leveragedReturn(String direction, BigDecimal currentPrice, BigDecimal entryPrice, int leverage) {
-        BigDecimal delta = "SHORT".equalsIgnoreCase(direction) ? entryPrice.subtract(currentPrice) : currentPrice.subtract(entryPrice);
-        return delta.divide(entryPrice, 12, RoundingMode.HALF_UP).multiply(BigDecimal.valueOf(Math.max(1, leverage)));
+        return LeveragedPriceReturn.leveragedReturn(direction, currentPrice, entryPrice, leverage);
     }
 
     /**
      * 将目标 CONTRACT_PRICE 杠杆回报率换算为价格触发点。
      */
     public static BigDecimal priceForReturn(BigDecimal entryPrice, String direction, BigDecimal returnRate, int leverage) {
-        BigDecimal priceRate = returnRate.divide(BigDecimal.valueOf(Math.max(1, leverage)), 12, RoundingMode.HALF_UP);
-        return "SHORT".equalsIgnoreCase(direction) ? entryPrice.multiply(BigDecimal.ONE.subtract(priceRate)) : entryPrice.multiply(BigDecimal.ONE.add(priceRate));
+        return LeveragedPriceReturn.priceForReturn(entryPrice, direction, returnRate, leverage);
     }
 
     /**
@@ -204,15 +203,7 @@ public final class KlineSlopeRateStrategy implements StrategyPlugin {
      * ROI = L * (P-E) / P（空头方向相反），returnRate 使用小数比例。
      */
     public static BigDecimal priceForMarkReturn(BigDecimal entryPrice, String direction, BigDecimal returnRate, int leverage) {
-        if (entryPrice == null || entryPrice.signum() <= 0 || returnRate == null) {
-            throw new IllegalArgumentException("MARK_PRICE 回报率换算缺少有效开仓价或目标回报率");
-        }
-        BigDecimal priceRate = returnRate.divide(BigDecimal.valueOf(Math.max(1, leverage)), 16, RoundingMode.HALF_UP);
-        BigDecimal denominator = "SHORT".equalsIgnoreCase(direction) ? BigDecimal.ONE.add(priceRate) : BigDecimal.ONE.subtract(priceRate);
-        if (denominator.signum() <= 0) {
-            throw new IllegalArgumentException("MARK_PRICE 回报率目标超出可换算价格范围");
-        }
-        return entryPrice.divide(denominator, 16, RoundingMode.HALF_UP);
+        return LeveragedPriceReturn.priceForMarkReturn(entryPrice, direction, returnRate, leverage);
     }
 
     private static BigDecimal protectionPrice(BigDecimal entryPrice, String direction, BigDecimal returnRate, int leverage, Map<String, Object> params) {
