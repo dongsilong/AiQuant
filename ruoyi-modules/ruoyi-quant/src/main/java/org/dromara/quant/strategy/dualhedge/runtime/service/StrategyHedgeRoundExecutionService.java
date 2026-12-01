@@ -1,6 +1,7 @@
 package org.dromara.quant.strategy.dualhedge.runtime.service;
 
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.dromara.quant.execution.ExecutionResult;
 import org.dromara.quant.execution.TradeExecutionApplicationService;
 import org.dromara.quant.execution.TradingPreparationService;
@@ -20,6 +21,7 @@ import java.time.Instant;
  * <p>这里只负责两笔入场订单的持久化派发事实，不接管持仓成交、退出和保护单。
  * 任一派发结果不确定时立即停止后续派发，交由恢复流程核实。
  */
+@Slf4j
 @RequiredArgsConstructor
 @Service
 public class StrategyHedgeRoundExecutionService {
@@ -126,6 +128,9 @@ public class StrategyHedgeRoundExecutionService {
             markLeg(round, leg, StrategyHedgeRoundService.LEG_UNKNOWN, null);
             round.setStatus(StrategyHedgeRoundService.STATUS_DEGRADED);
             roundService.save(round);
+            log.error("双开腿订单执行结果未知，停止另一腿派发并等待恢复核实 hedgeRoundKey={} instanceId={} credentialId={} symbol={} leg={} side={} quantity={} referencePrice={} errorType={} message={}",
+                round.getHedgeRoundKey(), round.getInstanceId(), round.getCredentialId(), round.getSymbol(),
+                leg, side, quantity, referencePrice, ex.getClass().getSimpleName(), ex.getMessage(), ex);
             return new DispatchResult(StrategyHedgeRoundService.STATUS_DEGRADED,
                 "开仓结果未知，已停止另一腿派发并等待订单恢复核实");
         }
@@ -139,12 +144,20 @@ public class StrategyHedgeRoundExecutionService {
                 round.setShortLegStatus(StrategyHedgeRoundService.LEG_FAILED);
             }
             roundService.save(round);
+            log.warn("双开腿订单未取得可信接受结果 hedgeRoundKey={} instanceId={} credentialId={} symbol={} leg={} side={} status={} accepted={} orderId={} clientOrderId={}",
+                round.getHedgeRoundKey(), round.getInstanceId(), round.getCredentialId(), round.getSymbol(),
+                leg, side, round.getStatus(), result != null && result.accepted(),
+                result == null ? null : result.orderId(), result == null ? null : result.clientOrderId());
             return new DispatchResult(round.getStatus(), result == null ? "开仓执行结果缺失，保持待核查"
                 : result.accepted() ? "执行层未返回可信订单号，保持待核查" : "开仓订单未被执行层接受，停止本轮后续派发");
         }
 
         markLeg(round, leg, StrategyHedgeRoundService.LEG_ACCEPTED, result);
         roundService.save(round);
+        log.info("双开腿订单已被执行层接受 hedgeRoundKey={} instanceId={} credentialId={} symbol={} leg={} side={} orderId={} clientOrderId={} quantity={} referencePrice={} status={}",
+            round.getHedgeRoundKey(), round.getInstanceId(), round.getCredentialId(), round.getSymbol(),
+            leg, side, result.orderId(), result.clientOrderId(), quantity, referencePrice,
+            StrategyHedgeRoundService.LEG_ACCEPTED);
         return new DispatchResult("ACCEPTED", "订单已接受，等待成交事实核实");
     }
 
