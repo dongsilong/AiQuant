@@ -344,7 +344,7 @@ SELECT
               t.strategy_count>1 OR t.instance_count>1 OR t.side_count>1 OR t.position_side_count>1
               OR NOT (t.strategy_id <=> i.strategy_id) OR NOT (t.strategy_instance_id <=> i.strategy_instance_id)
               OR NOT (UPPER(t.side) <=> UPPER(i.exchange_side))
-              OR NOT (UPPER(t.position_side) <=> UPPER(i.position_side))))
+              OR (NOT (UPPER(t.position_side) <=> UPPER(i.position_side)) AND NOT (UPPER(t.position_side) <=> 'BOTH'))))
    ) AS order_intent_scope_mismatch_group_count
 ]]></select>
 
