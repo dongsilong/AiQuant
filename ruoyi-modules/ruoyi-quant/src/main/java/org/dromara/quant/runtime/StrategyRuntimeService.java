@@ -2548,6 +2548,28 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         runtime.entryProtectionCleanupReady = false;
     }
 
+    /** 清理线程获取租约时与 Runtime 关闭释放使用同一把锁，禁止关闭后重新获取并遗留租约。 */
+    private StrategyRuntimeLeaseService.LeaseSnapshot acquireEntryProtectionCleanupLeaseSnapshot(ActiveRuntime runtime) {
+        runtime.leaseOperationLock.lock();
+        try {
+            if (runtime.closed) {
+                return null;
+            }
+            StrategyRuntimeLeaseService.LeaseSnapshot snapshot = leaseService.acquireOrRenewSnapshot(
+                runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(),
+                runtime.credential.getCredentialRuntimeVersion());
+            synchronized (runtime) {
+                if (runtime.closed || snapshot == null) {
+                    return null;
+                }
+                updateLeaseSnapshot(runtime, snapshot);
+            }
+            return snapshot;
+        } finally {
+            runtime.leaseOperationLock.unlock();
+        }
+    }
+
     /** 清理只在恢复线程执行；证明绑定旧周期、私有事件代次和租约代次，不把清理前的信号重放成开仓。 */
     private boolean entryProtectionReady(ActiveRuntime runtime) {
         if (!runtime.plugin.requiresEntryProtectionCleanup()) {
@@ -2585,8 +2607,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                 Long cleanupEpoch = null;
                 String errorType = null;
                 try {
-                    StrategyRuntimeLeaseService.LeaseSnapshot cleanupLeaseSnapshot = leaseService.acquireOrRenewSnapshot(
-                        runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), runtime.credential.getCredentialRuntimeVersion());
+                    StrategyRuntimeLeaseService.LeaseSnapshot cleanupLeaseSnapshot = acquireEntryProtectionCleanupLeaseSnapshot(runtime);
                     if (cleanupLeaseSnapshot == null) {
                         result = "LEASE_NOT_ACQUIRED";
                         return;
@@ -2618,9 +2639,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                         if (proofFailureReason == null) {
                             // 清理可能包含多次 REST 查询/撤单，开始时的本地租约快照可能在清理期间过期。
                             // 结束时重新续期并读取 fencing epoch，不能只查 epoch 而继续复用旧快照。
-                            StrategyRuntimeLeaseService.LeaseSnapshot verifiedLeaseSnapshot = leaseService.acquireOrRenewSnapshot(
-                                runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(),
-                                runtime.credential.getCredentialRuntimeVersion());
+                            StrategyRuntimeLeaseService.LeaseSnapshot verifiedLeaseSnapshot = acquireEntryProtectionCleanupLeaseSnapshot(runtime);
                             if (verifiedLeaseSnapshot == null) {
                                 proofFailureReason = "LEASE_RENEWAL_FAILED_AFTER_CLEANUP";
                             } else {
@@ -6673,6 +6692,7 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
         entryProtectionGateDecisionLogged.remove(runtime.instance.getId());
         java.util.concurrent.Future<?> protectionTask;
         java.util.concurrent.Future<?> exitTask;
+        java.util.concurrent.Future<?> entryProtectionCleanupTask;
         synchronized (runtime) {
             runtime.closed = true;
             if (runtime.plugin.supportsMarketTelemetry()) {
@@ -6681,6 +6701,7 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
             }
             protectionTask = runtime.protectionTask;
             exitTask = runtime.exitTask;
+            entryProtectionCleanupTask = runtime.entryProtectionCleanupTask;
             if (runtime.subscription != null) {
                 try {
                     runtime.subscription.close();
@@ -6719,6 +6740,17 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                 interrupted |= awaitTaskWithLeaseRenewal(runtime, exitTask);
             } catch (java.util.concurrent.CancellationException ex) {
                 log.error("平仓任务被提前取消，暂不释放租约 instanceId={}", runtime.instance.getId());
+                if (interrupted) {
+                    Thread.currentThread().interrupt();
+                }
+                return;
+            }
+        }
+        if (entryProtectionCleanupTask != null) {
+            try {
+                interrupted |= awaitTaskWithLeaseRenewal(runtime, entryProtectionCleanupTask);
+            } catch (java.util.concurrent.CancellationException ex) {
+                log.error("开仓前保护清理任务被提前取消，暂不释放租约 instanceId={}", runtime.instance.getId());
                 if (interrupted) {
                     Thread.currentThread().interrupt();
                 }
