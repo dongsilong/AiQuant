@@ -3,7 +3,7 @@ package org.dromara.quant.execution;
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.order.domain.QuantOrder;
-import org.dromara.quant.market.TradingSymbolValidator;
+import org.dromara.quant.exchange.TradingSymbolValidator;
 import org.dromara.quant.runtime.mapper.QuantStrategyPositionStateMapper;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
