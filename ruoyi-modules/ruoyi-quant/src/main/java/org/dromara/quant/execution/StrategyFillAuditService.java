@@ -143,6 +143,7 @@ public class StrategyFillAuditService {
             return true;
         }
         return schemaCount == 3 && hasVerifiedInstanceCreationTime(instance)
+            && instance.getFillProjectionVerifiedThrough() != null
             && "READY".equals(mapper.selectFillProjectionStatus(instance.getId()));
     }
 
@@ -177,6 +178,7 @@ public class StrategyFillAuditService {
             return true;
         }
         if (schemaCount != 3 || !hasVerifiedInstanceCreationTime(instance)
+            || instance.getFillProjectionVerifiedThrough() == null
             || !"READY".equals(mapper.selectFillProjectionStatus(instance.getId()))) {
             return false;
         }
