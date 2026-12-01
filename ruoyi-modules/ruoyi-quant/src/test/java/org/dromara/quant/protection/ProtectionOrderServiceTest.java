@@ -2240,6 +2240,33 @@ class ProtectionOrderServiceTest {
     }
 
     @Test
+    void terminalUnfilledProtectionMayIgnoreOnlyPositionModeMetadataMismatch() {
+        var rejected = new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 55L, "QFTP_test", "REJECTED", "SELL", "BOTH",
+            "STOP_MARKET", BigDecimal.ONE, new BigDecimal("99"), Instant.now(), BigDecimal.ZERO, null, false);
+
+        boolean safe = org.springframework.test.util.ReflectionTestUtils.invokeMethod(service,
+            "isTerminalUnfilledModeMetadataMismatch", "POSITION_MODE", rejected, true, true, true);
+
+        assertTrue(safe);
+    }
+
+    @Test
+    void activeOrPartiallyFilledProtectionMustNotIgnorePositionModeMismatch() {
+        var active = new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 55L, "QFTP_test", "NEW", "SELL", "BOTH",
+            "STOP_MARKET", BigDecimal.ONE, new BigDecimal("99"), Instant.now(), BigDecimal.ZERO, null, false);
+        var partiallyFilled = new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 55L, "QFTP_test", "CANCELED", "SELL", "BOTH",
+            "STOP_MARKET", BigDecimal.ONE, new BigDecimal("99"), Instant.now(), new BigDecimal("0.1"), null, false);
+
+        boolean activeSafe = org.springframework.test.util.ReflectionTestUtils.invokeMethod(service,
+            "isTerminalUnfilledModeMetadataMismatch", "POSITION_MODE", active, true, true, true);
+        boolean partialSafe = org.springframework.test.util.ReflectionTestUtils.invokeMethod(service,
+            "isTerminalUnfilledModeMetadataMismatch", "POSITION_MODE", partiallyFilled, true, true, true);
+
+        assertFalse(activeSafe);
+        assertFalse(partialSafe);
+    }
+
+    @Test
     void manualRecheckKeepsCancelGuardWhenBinanceTriggerPriceDoesNotMatchLocalIntent() {
         QuantProtectionOrder local = order();
         local.setCredentialId(1L);
