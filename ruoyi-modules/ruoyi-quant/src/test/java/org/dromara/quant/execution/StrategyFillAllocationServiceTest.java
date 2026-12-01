@@ -24,7 +24,7 @@ import static org.mockito.ArgumentMatchers.*;
 @Tag("dev")
 class StrategyFillAllocationServiceTest {
     private StrategyPositionProjectionService readyProjector() {
-        var projector = readyProjector();
+        var projector = org.mockito.Mockito.mock(StrategyPositionProjectionService.class);
         org.mockito.Mockito.when(projector.projectLive(anyLong(), any(), any(), any(), any())).thenReturn(true);
         return projector;
     }
