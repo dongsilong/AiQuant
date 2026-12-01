@@ -62,6 +62,20 @@ class StrategyFillAuditServiceTest {
     }
 
     @Test
+    void legacyInstanceWithoutCreationTimeCannotRemainProjectionReady() {
+        var mapper = org.mockito.Mockito.mock(StrategyFillAllocationMapper.class);
+        var audit = new StrategyFillAuditService(mapper);
+        var instance = new org.dromara.quant.strategy.domain.QuantStrategyInstance();
+        instance.setId(8L);
+        org.mockito.Mockito.when(mapper.countPositionProjectionTables()).thenReturn(3);
+
+        assertFalse(audit.isPositionProjectionStatusReady(instance));
+        assertFalse(audit.isPositionProjectionReady(instance));
+        org.mockito.Mockito.verify(mapper, org.mockito.Mockito.times(2)).blockStaleProjection(8L);
+        org.mockito.Mockito.verify(mapper, org.mockito.Mockito.never()).selectFillProjectionStatus(8L);
+    }
+
+    @Test
     void bootstrapCanResumePendingOrInterruptedProjectionButNotBlockedInstances() {
         var mapper = org.mockito.Mockito.mock(StrategyFillAllocationMapper.class);
         var audit = new StrategyFillAuditService(mapper);
