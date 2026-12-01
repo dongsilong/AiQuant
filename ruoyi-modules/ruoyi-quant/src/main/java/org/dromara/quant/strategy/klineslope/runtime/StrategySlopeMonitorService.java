@@ -12,8 +12,8 @@ import org.dromara.quant.market.MarketStreamHub;
 import org.dromara.quant.market.OneMinuteMovingAverage;
 import org.dromara.quant.market.domain.QuantSymbol;
 import org.dromara.quant.market.mapper.QuantSymbolMapper;
-import org.dromara.quant.runtime.StrategySlopeTelemetry;
-import org.dromara.quant.runtime.StrategySlopeTelemetryHub;
+import org.dromara.quant.strategy.StrategyMarketTelemetrySnapshot;
+import org.dromara.quant.strategy.klineslope.runtime.StrategySlopeTelemetryHub;
 import org.dromara.quant.strategy.klineslope.KlineSlopeRateStrategy;
 import org.dromara.quant.strategy.StrategyContext;
 import org.dromara.quant.strategy.domain.QuantStrategy;
@@ -271,7 +271,7 @@ public class StrategySlopeMonitorService {
                 monitor.ma.eventTime, monitor.ma.receivedAt, maFreshForMillis);
         }
         MonitorKey monitorKey = new MonitorKey(monitor.strategyId, monitor.credentialId, monitor.symbol, monitor.interval);
-        telemetryHub.publish(new StrategySlopeTelemetry(
+        telemetryHub.publish(new StrategyMarketTelemetrySnapshot(
             monitor.strategyId, null, monitor.credentialId, monitor.symbol, monitor.interval,
             slopeReady ? evaluation.currentPrice() : null,
             slopeReady ? evaluation.referenceOpenPrice() : null,

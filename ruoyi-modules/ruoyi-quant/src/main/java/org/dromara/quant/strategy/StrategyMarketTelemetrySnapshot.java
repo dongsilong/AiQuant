@@ -1,12 +1,12 @@
-package org.dromara.quant.runtime;
+package org.dromara.quant.strategy;
 
 import java.math.BigDecimal;
 import java.time.Instant;
 
 /**
- * 策略 Runtime 的交易决策斜率、展示斜率和 1 分钟均线快照。
+ * 策略运行期行情遥测快照；字段作为现有斜率遥测 SSE 协议，保持向后兼容。
  */
-public record StrategySlopeTelemetry(
+public record StrategyMarketTelemetrySnapshot(
     Long strategyId,
     Long instanceId,
     Long credentialId,
@@ -44,7 +44,7 @@ public record StrategySlopeTelemetry(
     String dataSource,
     String slopeBlockReason
 ) {
-    public StrategySlopeTelemetry(
+    public StrategyMarketTelemetrySnapshot(
         Long strategyId, Long instanceId, Long credentialId, String symbol, String interval,
         BigDecimal currentPrice, BigDecimal referenceOpenPrice, BigDecimal slopePercent, BigDecimal degrees,
         BigDecimal entryThreshold, boolean entryApproved, Instant eventTime, Instant receivedAt, long sequence,
@@ -63,7 +63,7 @@ public record StrategySlopeTelemetry(
             slopeReady ? null : "SLOPE_NOT_READY");
     }
 
-    public StrategySlopeTelemetry(
+    public StrategyMarketTelemetrySnapshot(
         Long strategyId, Long instanceId, Long credentialId, String symbol, String interval,
         BigDecimal currentPrice, BigDecimal referenceOpenPrice, BigDecimal slopePercent, BigDecimal degrees,
         BigDecimal entryThreshold, boolean entryApproved, Instant eventTime, Instant receivedAt, long sequence,

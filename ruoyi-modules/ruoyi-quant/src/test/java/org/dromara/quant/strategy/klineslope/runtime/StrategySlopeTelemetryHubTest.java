@@ -1,4 +1,6 @@
-package org.dromara.quant.runtime;
+package org.dromara.quant.strategy.klineslope.runtime;
+
+import org.dromara.quant.strategy.StrategyMarketTelemetrySnapshot;
 
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -17,7 +19,7 @@ class StrategySlopeTelemetryHubTest {
     @Test
     void testnetSlopeAndMaSnapshotsUpdateAcrossTicksAndReplayLatestToNewTerminal() throws Exception {
         var hub = new StrategySlopeTelemetryHub();
-        var events = new ArrayList<StrategySlopeTelemetry>();
+        var events = new ArrayList<StrategyMarketTelemetrySnapshot>();
         Instant now = Instant.now();
         var first = telemetry(1L, new BigDecimal("100"), now.minusSeconds(1), now, true, "UP");
         var second = telemetry(2L, new BigDecimal("102"), now.minusMillis(200), now, true, "DOWN");
@@ -30,7 +32,7 @@ class StrategySlopeTelemetryHubTest {
             assertTrue(events.get(1).maReady());
             assertEquals("DOWN", events.get(1).maTrend());
         }
-        var replayed = new ArrayList<StrategySlopeTelemetry>();
+        var replayed = new ArrayList<StrategyMarketTelemetrySnapshot>();
         try (var subscription = hub.subscribe(2L, 3L, replayed::add)) {
             assertEquals(1, replayed.size());
             assertEquals(second.sequence(), replayed.getFirst().sequence());
@@ -42,7 +44,7 @@ class StrategySlopeTelemetryHubTest {
     @Test
     void ignoresOutOfOrderSnapshotsForTheSameRuntime() throws Exception {
         var hub = new StrategySlopeTelemetryHub();
-        var events = new ArrayList<StrategySlopeTelemetry>();
+        var events = new ArrayList<StrategyMarketTelemetrySnapshot>();
         try (var subscription = hub.subscribe(2L, 3L, events::add)) {
             hub.publish(telemetry(2L, new BigDecimal("102"), Instant.now(), Instant.now(), true, "UP"));
             hub.publish(telemetry(1L, new BigDecimal("100"), Instant.now(), Instant.now(), true, "DOWN"));
@@ -54,7 +56,7 @@ class StrategySlopeTelemetryHubTest {
     @Test
     void registeredRuntimeBlocksReadOnlyMonitorBeforeFirstDecisionEvent() throws Exception {
         var hub = new StrategySlopeTelemetryHub();
-        var events = new ArrayList<StrategySlopeTelemetry>();
+        var events = new ArrayList<StrategyMarketTelemetrySnapshot>();
         hub.registerRuntime(2L, 3L, "BTCUSDT", "15m", 42L);
         try (var subscription = hub.subscribe(2L, 3L, events::add)) {
             assertEquals(1, events.size());
@@ -62,7 +64,7 @@ class StrategySlopeTelemetryHubTest {
             assertEquals("RUNTIME", events.getFirst().dataSource());
             assertEquals("WAITING_FOR_RUNTIME_EVENT", events.getFirst().slopeBlockReason());
 
-            var monitor = new StrategySlopeTelemetry(
+            var monitor = new StrategyMarketTelemetrySnapshot(
                 2L, null, 3L, "BTCUSDT", "15m", new BigDecimal("103"), new BigDecimal("99"),
                 BigDecimal.ONE, new BigDecimal("71"), new BigDecimal("60"), true,
                 Instant.now(), Instant.now(), 1L, true, null, null, null, false, "WAITING_FOR_MARKET",
@@ -84,7 +86,7 @@ class StrategySlopeTelemetryHubTest {
     @Test
     void replayExpiresOldSlopeAndMaValuesInsteadOfRefreshingTheirAge() throws Exception {
         var hub = new StrategySlopeTelemetryHub();
-        var replayed = new ArrayList<StrategySlopeTelemetry>();
+        var replayed = new ArrayList<StrategyMarketTelemetrySnapshot>();
         var old = telemetry(7L, new BigDecimal("102"), Instant.now().minusSeconds(10), Instant.now().minusSeconds(10), true, "UP");
         hub.publish(old);
         try (var subscription = hub.subscribe(2L, 3L, replayed::add)) {
@@ -100,7 +102,7 @@ class StrategySlopeTelemetryHubTest {
     @Test
     void freshRuntimeTelemetryTakesPriorityOverReadOnlyMonitorTelemetry() throws Exception {
         var freshHub = new StrategySlopeTelemetryHub();
-        var freshEvents = new ArrayList<StrategySlopeTelemetry>();
+        var freshEvents = new ArrayList<StrategyMarketTelemetrySnapshot>();
         Instant now = Instant.now();
         var runtime = telemetry(10L, new BigDecimal("100"), now.minusMillis(100), now.minusMillis(100), true, "UP");
         var monitor = copyWithSource(runtime, null, 1L, now);
@@ -113,7 +115,7 @@ class StrategySlopeTelemetryHubTest {
         }
 
         var staleHub = new StrategySlopeTelemetryHub();
-        var staleEvents = new ArrayList<StrategySlopeTelemetry>();
+        var staleEvents = new ArrayList<StrategyMarketTelemetrySnapshot>();
         staleHub.publish(copyWithSource(runtime, runtime.instanceId(), runtime.sequence(), now.minusSeconds(10)));
         try (var subscription = staleHub.subscribe(2L, 3L, staleEvents::add)) {
             assertEquals(1, staleEvents.size());
@@ -135,7 +137,7 @@ class StrategySlopeTelemetryHubTest {
     @Test
     void replayExpiresDisplaySlopeIndependentlyFromDecisionSlope() throws Exception {
         var hub = new StrategySlopeTelemetryHub();
-        var replayed = new ArrayList<StrategySlopeTelemetry>();
+        var replayed = new ArrayList<StrategyMarketTelemetrySnapshot>();
         Instant old = Instant.now().minusSeconds(10);
         var snapshot = copyWithDisplay(telemetry(9L, new BigDecimal("100"), old, old, true, "UP"),
             new BigDecimal("103"), new BigDecimal("72"), old, 3_000L, "MARK");
@@ -152,7 +154,7 @@ class StrategySlopeTelemetryHubTest {
     @Test
     void markDisplaySlopeRemainsSeparateFromDecisionSlopeAndRuntimeSnapshotKeepsPriority() throws Exception {
         var hub = new StrategySlopeTelemetryHub();
-        var events = new ArrayList<StrategySlopeTelemetry>();
+        var events = new ArrayList<StrategyMarketTelemetrySnapshot>();
         Instant now = Instant.now();
         var runtime = copyWithDisplay(telemetry(10L, new BigDecimal("100"), now, now, true, "UP"),
             new BigDecimal("103"), new BigDecimal("2.5"), now, 3_000L, "MARK");
@@ -175,7 +177,7 @@ class StrategySlopeTelemetryHubTest {
         var hub = new StrategySlopeTelemetryHub();
         var first = telemetry(1L, new BigDecimal("100"), Instant.now(), Instant.now(), true, "UP");
         var second = copyWithInterval(first, "1m");
-        var replayed = new ArrayList<StrategySlopeTelemetry>();
+        var replayed = new ArrayList<StrategyMarketTelemetrySnapshot>();
         hub.publish(first);
         hub.publish(second);
         try (var subscription = hub.subscribe(2L, 3L, replayed::add)) {
@@ -185,10 +187,10 @@ class StrategySlopeTelemetryHubTest {
         }
     }
 
-    private static StrategySlopeTelemetry copyWithDisplay(StrategySlopeTelemetry source, BigDecimal displayPrice,
+    private static StrategyMarketTelemetrySnapshot copyWithDisplay(StrategyMarketTelemetrySnapshot source, BigDecimal displayPrice,
                                                                 BigDecimal displayDegrees, Instant receivedAt,
                                                                 long freshForMillis, String displaySource) {
-        return new StrategySlopeTelemetry(
+        return new StrategyMarketTelemetrySnapshot(
             source.strategyId(), source.instanceId(), source.credentialId(), source.symbol(), source.interval(),
             source.currentPrice(), source.referenceOpenPrice(), source.slopePercent(), source.degrees(),
             source.entryThreshold(), source.entryApproved(), source.eventTime(), source.receivedAt(), source.sequence(),
@@ -199,8 +201,8 @@ class StrategySlopeTelemetryHubTest {
         );
     }
 
-    private static StrategySlopeTelemetry copyWithInterval(StrategySlopeTelemetry source, String interval) {
-        return new StrategySlopeTelemetry(
+    private static StrategyMarketTelemetrySnapshot copyWithInterval(StrategyMarketTelemetrySnapshot source, String interval) {
+        return new StrategyMarketTelemetrySnapshot(
             source.strategyId(), source.instanceId(), source.credentialId(), source.symbol(), interval,
             source.currentPrice(), source.referenceOpenPrice(), source.slopePercent(), source.degrees(),
             source.entryThreshold(), source.entryApproved(), source.eventTime(), source.receivedAt(),
@@ -213,9 +215,9 @@ class StrategySlopeTelemetryHubTest {
         );
     }
 
-    private static StrategySlopeTelemetry copyWithSource(StrategySlopeTelemetry source, Long instanceId,
+    private static StrategyMarketTelemetrySnapshot copyWithSource(StrategyMarketTelemetrySnapshot source, Long instanceId,
                                                            long sequence, Instant publishedAt) {
-        return new StrategySlopeTelemetry(
+        return new StrategyMarketTelemetrySnapshot(
             source.strategyId(), instanceId, source.credentialId(), source.symbol(), source.interval(),
             source.currentPrice(), source.referenceOpenPrice(), source.slopePercent(), source.degrees(),
             source.entryThreshold(), source.entryApproved(), source.eventTime(), source.receivedAt(),
@@ -228,9 +230,9 @@ class StrategySlopeTelemetryHubTest {
         );
     }
 
-    private static StrategySlopeTelemetry telemetry(long sequence, BigDecimal price, Instant eventTime, Instant receivedAt,
+    private static StrategyMarketTelemetrySnapshot telemetry(long sequence, BigDecimal price, Instant eventTime, Instant receivedAt,
                                                       boolean ready, String trend) {
-        return new StrategySlopeTelemetry(
+        return new StrategyMarketTelemetrySnapshot(
             2L, 1L, 3L, "BTCUSDT", "15m", price, new BigDecimal("99"),
             BigDecimal.ONE, new BigDecimal("71"), new BigDecimal("60"), true,
             eventTime, receivedAt, sequence, true,

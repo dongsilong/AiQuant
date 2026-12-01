@@ -134,7 +134,7 @@ public class StrategyRuntimeService {
     /**
      * 策略斜率结果 SSE 事件中心。
      */
-    private final StrategySlopeTelemetryHub slopeTelemetryHub;
+    private final StrategyMarketTelemetryPublisher slopeTelemetryHub;
     /**
      * 策略运行租约服务。
      */
@@ -3530,7 +3530,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         String maTrend = maReady ? org.dromara.quant.market.OneMinuteMovingAverage.trend(ma5, ma7) : null;
         synchronized (runtime.slopeTelemetryLock) {
             runtime.lastSlopeUnavailableReason = null;
-            slopeTelemetryHub.publish(new StrategySlopeTelemetry(
+            slopeTelemetryHub.publish(new StrategyMarketTelemetrySnapshot(
             runtime.strategy.getId(), runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(),
             runtime.strategySymbol.getIntervalCode(),
             slopeReady ? evaluation.currentPrice() : null,
@@ -3607,7 +3607,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                 return;
             }
             runtime.lastSlopeUnavailableReason = unavailableReason;
-            slopeTelemetryHub.publish(new StrategySlopeTelemetry(
+            slopeTelemetryHub.publish(new StrategyMarketTelemetrySnapshot(
                 runtime.strategy.getId(), runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(),
                 runtime.strategySymbol.getIntervalCode(),
                 null, null, null, null, null, false, eventTime, receivedAt,

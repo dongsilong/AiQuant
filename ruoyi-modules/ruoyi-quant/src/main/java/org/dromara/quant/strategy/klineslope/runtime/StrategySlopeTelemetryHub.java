@@ -1,4 +1,7 @@
-package org.dromara.quant.runtime;
+package org.dromara.quant.strategy.klineslope.runtime;
+
+import org.dromara.quant.strategy.StrategyMarketTelemetryPublisher;
+import org.dromara.quant.strategy.StrategyMarketTelemetrySnapshot;
 
 import org.springframework.stereotype.Component;
 
@@ -12,10 +15,10 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
 @Component
-public class StrategySlopeTelemetryHub {
-    private final Map<Key, Map<String, StrategySlopeTelemetry>> latest = new ConcurrentHashMap<>();
+public class StrategySlopeTelemetryHub implements StrategyMarketTelemetryPublisher {
+    private final Map<Key, Map<String, StrategyMarketTelemetrySnapshot>> latest = new ConcurrentHashMap<>();
     private final Map<Key, Map<String, Long>> activeRuntimeInstances = new ConcurrentHashMap<>();
-    private final Map<Key, CopyOnWriteArrayList<Consumer<StrategySlopeTelemetry>>> listeners = new ConcurrentHashMap<>();
+    private final Map<Key, CopyOnWriteArrayList<Consumer<StrategyMarketTelemetrySnapshot>>> listeners = new ConcurrentHashMap<>();
 
     /**
      * 标记 Runtime 对该策略/账户/交易对/周期的遥测所有权，并清除此前的只读监控值。
@@ -31,9 +34,9 @@ public class StrategySlopeTelemetryHub {
         if (Objects.equals(previousInstanceId, instanceId)) {
             return;
         }
-        Map<String, StrategySlopeTelemetry> bySymbol = latest.computeIfAbsent(key, ignored -> new ConcurrentHashMap<>());
-        StrategySlopeTelemetry previous = bySymbol.get(snapshotKey);
-        StrategySlopeTelemetry waiting = placeholder(strategyId, credentialId, symbol, interval, instanceId,
+        Map<String, StrategyMarketTelemetrySnapshot> bySymbol = latest.computeIfAbsent(key, ignored -> new ConcurrentHashMap<>());
+        StrategyMarketTelemetrySnapshot previous = bySymbol.get(snapshotKey);
+        StrategyMarketTelemetrySnapshot waiting = placeholder(strategyId, credentialId, symbol, interval, instanceId,
             previous == null ? null : previous.entryThreshold(),
             previous == null ? 1L : previous.sequence() + 1L, "RUNTIME", "WAITING_FOR_RUNTIME_EVENT", Instant.now());
         bySymbol.put(snapshotKey, waiting);
@@ -56,23 +59,23 @@ public class StrategySlopeTelemetryHub {
         if (runtimes.isEmpty()) {
             activeRuntimeInstances.remove(key, runtimes);
         }
-        Map<String, StrategySlopeTelemetry> bySymbol = latest.computeIfAbsent(key, ignored -> new ConcurrentHashMap<>());
-        StrategySlopeTelemetry previous = bySymbol.get(snapshotKey);
+        Map<String, StrategyMarketTelemetrySnapshot> bySymbol = latest.computeIfAbsent(key, ignored -> new ConcurrentHashMap<>());
+        StrategyMarketTelemetrySnapshot previous = bySymbol.get(snapshotKey);
         if (previous != null && "RUNTIME".equals(source(previous)) && Objects.equals(previous.instanceId(), instanceId)) {
-            StrategySlopeTelemetry waiting = placeholder(strategyId, credentialId, symbol, interval, null,
+            StrategyMarketTelemetrySnapshot waiting = placeholder(strategyId, credentialId, symbol, interval, null,
                 previous.entryThreshold(), previous.sequence() + 1L, "MONITOR", "MONITOR_WAITING_FOR_EVENT", Instant.now());
             bySymbol.put(snapshotKey, waiting);
             notifyListeners(key, waiting);
         }
     }
 
-    public AutoCloseable subscribe(Long strategyId, Long credentialId, Consumer<StrategySlopeTelemetry> listener) {
+    public AutoCloseable subscribe(Long strategyId, Long credentialId, Consumer<StrategyMarketTelemetrySnapshot> listener) {
         Key key = new Key(strategyId, credentialId);
         listeners.computeIfAbsent(key, ignored -> new CopyOnWriteArrayList<>()).add(listener);
         Instant now = Instant.now();
         latest.getOrDefault(key, Map.of()).values().forEach(snapshot -> listener.accept(forReplay(snapshot, now)));
         return () -> {
-            CopyOnWriteArrayList<Consumer<StrategySlopeTelemetry>> current = listeners.get(key);
+            CopyOnWriteArrayList<Consumer<StrategyMarketTelemetrySnapshot>> current = listeners.get(key);
             if (current != null) {
                 current.remove(listener);
                 if (current.isEmpty()) {
@@ -85,7 +88,7 @@ public class StrategySlopeTelemetryHub {
     /**
      * Runtime 遥测优先于只读 Monitor；仅在 Runtime 生命周期结束后允许 Monitor 接管。
      */
-    public void publish(StrategySlopeTelemetry telemetry) {
+    public void publish(StrategyMarketTelemetrySnapshot telemetry) {
         Key key = new Key(telemetry.strategyId(), telemetry.credentialId());
         String snapshotKey = snapshotKey(telemetry.symbol(), telemetry.interval());
         String dataSource = source(telemetry);
@@ -105,7 +108,7 @@ public class StrategySlopeTelemetryHub {
             return;
         }
 
-        Map<String, StrategySlopeTelemetry> bySymbol = latest.computeIfAbsent(key, ignored -> new ConcurrentHashMap<>());
+        Map<String, StrategyMarketTelemetrySnapshot> bySymbol = latest.computeIfAbsent(key, ignored -> new ConcurrentHashMap<>());
         AtomicBoolean accepted = new AtomicBoolean();
         bySymbol.compute(snapshotKey, (ignored, previous) -> {
             Map<String, Long> currentRuntimes = activeRuntimeInstances.get(key);
@@ -131,8 +134,8 @@ public class StrategySlopeTelemetryHub {
         }
     }
 
-    private void notifyListeners(Key key, StrategySlopeTelemetry telemetry) {
-        for (Consumer<StrategySlopeTelemetry> listener : listeners.getOrDefault(key, new CopyOnWriteArrayList<>())) {
+    private void notifyListeners(Key key, StrategyMarketTelemetrySnapshot telemetry) {
+        for (Consumer<StrategyMarketTelemetrySnapshot> listener : listeners.getOrDefault(key, new CopyOnWriteArrayList<>())) {
             try {
                 listener.accept(telemetry);
             } catch (RuntimeException ignored) {
@@ -141,7 +144,7 @@ public class StrategySlopeTelemetryHub {
         }
     }
 
-    private static String source(StrategySlopeTelemetry telemetry) {
+    private static String source(StrategyMarketTelemetrySnapshot telemetry) {
         if ("RUNTIME".equalsIgnoreCase(telemetry.dataSource()) || "MONITOR".equalsIgnoreCase(telemetry.dataSource())) {
             return telemetry.dataSource().toUpperCase(java.util.Locale.ROOT);
         }
@@ -152,10 +155,10 @@ public class StrategySlopeTelemetryHub {
         return symbol.toUpperCase(java.util.Locale.ROOT) + "|" + interval;
     }
 
-    private static StrategySlopeTelemetry placeholder(Long strategyId, Long credentialId, String symbol, String interval,
+    private static StrategyMarketTelemetrySnapshot placeholder(Long strategyId, Long credentialId, String symbol, String interval,
                                                        Long instanceId, java.math.BigDecimal threshold, long sequence,
                                                        String source, String reason, Instant now) {
-        return new StrategySlopeTelemetry(
+        return new StrategyMarketTelemetrySnapshot(
             strategyId, instanceId, credentialId, symbol, interval,
             null, null, null, null, threshold, false, null, null, sequence, false,
             null, null, null, false, "WAITING_FOR_MARKET", null, null, null,
@@ -163,7 +166,7 @@ public class StrategySlopeTelemetryHub {
         );
     }
 
-    private static StrategySlopeTelemetry forReplay(StrategySlopeTelemetry snapshot, Instant now) {
+    private static StrategyMarketTelemetrySnapshot forReplay(StrategyMarketTelemetrySnapshot snapshot, Instant now) {
         long elapsedMillis = snapshot.publishedAt() == null
             ? Long.MAX_VALUE : Math.max(0L, Duration.between(snapshot.publishedAt(), now).toMillis());
         long slopeFreshForMillis = Math.max(0L, snapshot.slopeFreshForMillis() - elapsedMillis);
@@ -173,7 +176,7 @@ public class StrategySlopeTelemetryHub {
         boolean maReady = snapshot.maReady() && maFreshForMillis > 0;
         String slopeBlockReason = slopeReady ? snapshot.slopeBlockReason()
             : snapshot.slopeBlockReason() == null ? "STALE_EVENT" : snapshot.slopeBlockReason();
-        return new StrategySlopeTelemetry(
+        return new StrategyMarketTelemetrySnapshot(
             snapshot.strategyId(), snapshot.instanceId(), snapshot.credentialId(), snapshot.symbol(), snapshot.interval(),
             slopeReady ? snapshot.currentPrice() : null,
             slopeReady ? snapshot.referenceOpenPrice() : null,
