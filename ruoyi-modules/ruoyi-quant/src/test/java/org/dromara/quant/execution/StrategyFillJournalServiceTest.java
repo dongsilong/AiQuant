@@ -124,6 +124,24 @@ class StrategyFillJournalServiceTest {
     }
 
     @Test
+    void completeTestnetFillWithMissingOrderIntentIsPersistedForRetry() {
+        var completeFill = new ExchangeGateway.TradeSnapshot("BTCUSDT", 101L, 202L, "BUY", BigDecimal.ONE,
+            BigDecimal.TEN, new BigDecimal("0.01"), BigDecimal.ZERO,
+            Instant.parse("2026-10-17T00:00:00.123Z"), "USDT", "LONG");
+        var order = strategyOrder("BTCUSDT", 202L);
+        when(journal.selectByKey(1L, "BTCUSDT", 101L)).thenReturn(null, null);
+        when(journal.insertRaw(any())).thenReturn(1);
+        when(journal.updateStatus(anyLong(), eq("PENDING_FACTS"), anyString())).thenReturn(1);
+        doThrow(new IllegalStateException("成交尚无可用的不可变策略订单意图"))
+            .when(allocations).allocate(completeFill, order, 1L);
+
+        assertEquals("PENDING_FACTS", service.attributeCompleteFill(completeFill, order, 1L));
+
+        verify(journal).insertRaw(any());
+        verify(journal).updateStatus(anyLong(), eq("PENDING_FACTS"), contains("不可变策略订单意图"));
+    }
+
+    @Test
     void attributeIfPresentDoesNotCreateJournalRowsForUnseenCompleteTestnetFills() {
         var completeFill = new ExchangeGateway.TradeSnapshot("BTCUSDT", 101L, 202L, "BUY", BigDecimal.ONE,
             BigDecimal.TEN, new BigDecimal("0.01"), BigDecimal.ZERO,
