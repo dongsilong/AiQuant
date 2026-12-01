@@ -2227,6 +2227,19 @@ class ProtectionOrderServiceTest {
     }
 
     @Test
+    void protectionIdentityMismatchDiagnosticIdentifiesTheExactParameter() {
+        QuantProtectionOrder local = order();
+        local.setPositionSide("LONG");
+        var actual = new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 55L, local.getClientOrderId(), "CANCELED", "SELL", "BOTH",
+            "STOP_MARKET", BigDecimal.ONE, new BigDecimal("98"), Instant.now(), BigDecimal.ZERO, true, false);
+
+        String mismatchReason = org.springframework.test.util.ReflectionTestUtils.invokeMethod(
+            service, "protectionIdentityMismatchReason", local, actual);
+
+        assertEquals("TRIGGER_PRICE", mismatchReason);
+    }
+
+    @Test
     void manualRecheckKeepsCancelGuardWhenBinanceTriggerPriceDoesNotMatchLocalIntent() {
         QuantProtectionOrder local = order();
         local.setCredentialId(1L);
