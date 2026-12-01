@@ -48,6 +48,16 @@ WHERE id=#{instanceId} AND fill_projection_status=#{projectionStatus}
     <select id="replayCursor" resultType="map" timeout="3"><![CDATA[SELECT fill_projection_status,fill_projection_trade_time,fill_projection_trade_id,
        fill_projection_verified_through
 FROM quant_strategy_instance WHERE id=#{instanceId} FOR UPDATE]]></select>
+    <update id="blockInstancesForUnattributedFill" timeout="3"><![CDATA[
+UPDATE quant_strategy_instance i
+JOIN quant_strategy_symbol ss ON ss.id=i.strategy_symbol_id
+JOIN quant_symbol s ON s.id=ss.symbol_id
+SET i.fill_projection_status='BLOCKED'
+WHERE i.credential_id=#{credentialId}
+  AND UPPER(s.symbol)=UPPER(#{symbol})
+  AND (#{tradeTime} IS NULL OR i.created_at IS NULL OR i.created_at<=#{tradeTime})
+  AND i.fill_projection_status IN ('PENDING','READY','BLOCKED','REBUILDING')
+]]></update>
     <insert id="openCycle" timeout="3"><![CDATA[INSERT INTO quant_strategy_position_cycle
 (id,credential_id,symbol,strategy_instance_id,position_side,
  cycle_number,position_cycle_key,opened_at)
