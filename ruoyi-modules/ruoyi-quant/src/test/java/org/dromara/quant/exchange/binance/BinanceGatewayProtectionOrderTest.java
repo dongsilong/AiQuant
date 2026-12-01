@@ -183,4 +183,39 @@ class BinanceGatewayProtectionOrderTest {
             server.stop(0);
         }
     }
+    @org.junit.jupiter.api.Test
+    void missingActualQuantityOnTriggeredAlgoRemainsUnknown() throws Exception {
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", exchange -> {
+            boolean time = exchange.getRequestURI().getPath().contains("/time");
+            String response = time
+                ? "{\\"serverTime\\":" + System.currentTimeMillis() + "}"
+                : "{\\"algoId\\":123456,\\"clientAlgoId\\":\\"QHARD_missing_qty\\",\\"algoStatus\\":\\"FINISHED\\","
+                    + "\\"symbol\\":\\"ONDOUSDT\\",\\"side\\":\\"SELL\\",\\"positionSide\\":\\"BOTH\\","
+                    + "\\"orderType\\":\\"STOP_MARKET\\",\\"quantity\\":\\"1\\",\\"triggerPrice\\":\\"99\\","
+                    + "\\"actualOrderId\\":\\"77\\",\\"updateTime\\":" + System.currentTimeMillis() + "}";
+            byte[] data = response.getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, data.length);
+            exchange.getResponseBody().write(data);
+            exchange.close();
+        });
+        server.start();
+        try {
+            var properties = new QuantProperties();
+            properties.getBinance().setTestnetUrl("http://127.0.0.1:" + server.getAddress().getPort());
+            var gateway = new BinanceGatewayAdapter(properties);
+
+            var snapshot = gateway.queryProtectionOrder(
+                new ExchangeGateway.Credential("test", "test", "HMAC", "TESTNET"),
+                123456L, "QHARD_missing_qty", "ONDOUSDT");
+
+            assertNotNull(snapshot);
+            assertEquals("FINISHED", snapshot.status());
+            assertEquals(77L, snapshot.actualOrderId());
+            assertNull(snapshot.executedQuantity());
+        } finally {
+            server.stop(0);
+        }
+    }
+
 }
