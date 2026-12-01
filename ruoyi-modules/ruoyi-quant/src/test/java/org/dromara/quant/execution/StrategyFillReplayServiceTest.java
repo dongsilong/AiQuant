@@ -21,7 +21,7 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 @Tag("dev")
@@ -39,7 +39,7 @@ class StrategyFillReplayServiceTest {
         orders, gateway, instances, strategySymbols, symbols, collector, mapper, projector);
 
     private static final Instant HISTORY_FROM = Instant.parse("2026-10-14T00:00:00Z");
-    private ReplayResult replayWithHistory(String symbol, List<ExchangeGateway.TradeSnapshot> trades) {
+    private StrategyFillReplayService.ReplayResult replayWithHistory(String symbol, List<ExchangeGateway.TradeSnapshot> trades) {
         when(gateway.queryTrades(eq(credential), eq(symbol), any())).thenAnswer(call -> {
             var range = call.<ExchangeGateway.TimeRange>getArgument(2);
             return trades.stream().filter(trade -> !trade.time().isBefore(range.from()) && !trade.time().isAfter(range.to())).toList();
