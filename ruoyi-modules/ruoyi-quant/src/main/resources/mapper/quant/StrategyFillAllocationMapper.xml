@@ -954,8 +954,9 @@ SELECT
     FROM quant_strategy_fill_allocation
     WHERE credential_id=#{credentialId} AND (#{symbol} IS NULL OR symbol=#{symbol})
     GROUP BY credential_id,symbol,exchange_order_id
-    HAVING COUNT(DISTINCT strategy_id)>1 OR COUNT(DISTINCT strategy_instance_id)>1
-        OR COUNT(DISTINCT side)>1
+    HAVING COUNT(DISTINCT strategy_id)>1 OR (COUNT(strategy_id)>0 AND COUNT(strategy_id)<COUNT(*))
+        OR COUNT(DISTINCT strategy_instance_id)>1 OR (COUNT(strategy_instance_id)>0 AND COUNT(strategy_instance_id)<COUNT(*))
+        OR COUNT(DISTINCT side)>1 OR (COUNT(side)>0 AND COUNT(side)<COUNT(*))
   ) allocation_order_scope_drift) AS allocation_order_scope_drift_group_count,
   (SELECT COUNT(*) FROM (
     SELECT credential_id,symbol,exchange_trade_id
