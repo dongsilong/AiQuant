@@ -2,6 +2,8 @@ package org.dromara.quant.runtime.coordination.mapper;
 
 import org.apache.ibatis.annotations.*;
 
+import java.util.Map;
+
 
 /**
  * MySQL 原子策略租约。唯一键 (credential_id, symbol) 是跨实例排他保证。
@@ -28,6 +30,10 @@ public interface StrategyRuntimeLeaseMapper {
      * Missing/expired/foreign ownership returns null; callers must fail closed.
      */
     Long currentEpoch(@Param("instanceId") Long instanceId, @Param("credentialId") Long credentialId, @Param("symbol") String symbol, @Param("ownerToken") String ownerToken, @Param("credentialRuntimeVersion") Long credentialRuntimeVersion);
+
+    Map<String, Object> findActiveLeaseOwner(@Param("credentialId") Long credentialId,
+                                             @Param("symbol") String symbol,
+                                             @Param("ownerToken") String ownerToken);
 
     Long countActiveInstance(@Param("instanceId") Long instanceId);
 
