@@ -33,6 +33,8 @@ WHERE id=#{instanceId} AND fill_projection_status IN ('PENDING','READY','BLOCKED
 SET fill_projection_status='READY',fill_projection_verified_through=#{verifiedThrough}
 WHERE id=#{instanceId} AND fill_projection_status='REBUILDING'
   AND #{verifiedThrough} IS NOT NULL
+  AND (fill_projection_verified_through IS NULL
+       OR fill_projection_verified_through<=#{verifiedThrough})
   AND (fill_projection_trade_time=#{tradeTime}
        OR (fill_projection_trade_time IS NULL AND #{tradeTime} IS NULL))
   AND (fill_projection_trade_id=#{tradeId}
