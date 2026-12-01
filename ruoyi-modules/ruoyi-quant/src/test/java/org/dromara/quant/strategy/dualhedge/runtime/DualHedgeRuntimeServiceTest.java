@@ -31,7 +31,15 @@ class DualHedgeRuntimeServiceTest {
     }
 
     @Test
-    void rejectsStaleEventsBeforeUpdatingTheClosedKlineCursor() {
+    void staleClosedKlineRemainsEligibleForDisplayButNotForEntryDecision() {
+        ExchangeGateway.MarketEvent stale = event("BTCUSDT", "15m", true, false, NOW.minusSeconds(5));
+
+        assertTrue(DualHedgeRuntimeService.isClosed15mKlineEvent(stale, "BTCUSDT"));
+        assertFalse(DualHedgeRuntimeService.isFreshClosed15mKlineEvent(stale, "BTCUSDT", NOW, NOW, 3_000));
+    }
+
+    @Test
+    void rejectsStaleEventsForEntryDecision() {
         assertFalse(isAccepted(event("BTCUSDT", "15m", true, false, NOW.minusSeconds(5))));
     }
 
