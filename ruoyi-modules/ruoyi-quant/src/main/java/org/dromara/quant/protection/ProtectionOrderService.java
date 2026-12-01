@@ -1642,9 +1642,13 @@ public class ProtectionOrderService {
         boolean identityMatches = identityMismatchReason.isEmpty();
         if (!statusAllowed || !executionKnown || !unfilledWhenRequired || !identityMatches) {
             log.warn("保护单终态记录不满足释放条件，保持派发阻断: accountId={}, symbol={}, clientAlgoId={}, runMode={}, exchangeStatus={}, executedQuantity={}, " +
-                "statusAllowed={}, executionKnown={}, unfilledWhenRequired={}, identityMatches={}, identityMismatchReason={}", credentialId, local.getSymbol(),
+                "statusAllowed={}, executionKnown={}, unfilledWhenRequired={}, identityMatches={}, identityMismatchReason={}, localAlgoId={}, exchangeAlgoId={}, " +
+                "localType={}, exchangeType={}, localQuantity={}, exchangeQuantity={}, localTriggerPrice={}, exchangeTriggerPrice={}, localPositionSide={}, " +
+                "exchangePositionSide={}, exchangeSide={}, reduceOnly={}, closePosition={}", credentialId, local.getSymbol(),
                 local.getClientOrderId(), credential.runMode(), actual.status(), actual.executedQuantity(), statusAllowed, executionKnown, unfilledWhenRequired,
-                identityMatches, identityMismatchReason);
+                identityMatches, identityMismatchReason, local.getExchangeOrderId(), actual.algoId(), local.getOrderType(), actual.type(), local.getQuantity(),
+                actual.quantity(), local.getStopPrice(), actual.triggerPrice(), local.getPositionSide(), actual.positionSide(), actual.side(),
+                actual.reduceOnly(), actual.closePosition());
             return null;
         }
         if (decisionLogs != null) {
