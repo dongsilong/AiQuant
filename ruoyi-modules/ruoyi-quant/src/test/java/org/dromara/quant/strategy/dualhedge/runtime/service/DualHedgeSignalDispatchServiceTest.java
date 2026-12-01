@@ -62,6 +62,20 @@ class DualHedgeSignalDispatchServiceTest {
     }
 
     @Test
+    void waitsWhenTradingPreparationHasNotProducedPositionModeSnapshot() {
+        QuantStrategyHedgeRound round = round();
+        configureAccount(round);
+        when(preparationService.requireReady(3L, "BTCUSDT", 10, "ISOLATED"))
+            .thenReturn(null);
+
+        service.dispatchSignal(round);
+
+        verify(roundService, never()).tryBeginOpening(any());
+        verify(executionService, never()).dispatchOpening(any(), any(), any(), any());
+        assertEquals(StrategyHedgeRoundService.STATUS_SIGNAL_READY, round.getStatus());
+    }
+
+    @Test
     void claimsFreshSignalOnlyAfterHedgeModeIsVerifiedThenDispatches() {
         QuantStrategyHedgeRound round = round();
         configureAccount(round);
