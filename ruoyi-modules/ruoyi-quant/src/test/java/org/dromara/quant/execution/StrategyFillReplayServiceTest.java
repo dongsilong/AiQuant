@@ -113,7 +113,7 @@ class StrategyFillReplayServiceTest {
         assertEquals(0, result.projected());
         assertEquals(0, result.quarantined());
         verify(projector).beginReplay(30L);
-        verify(projector).completeReplay(30L, null, null);
+        verify(projector).completeReplay(eq(30L), isNull(), isNull(), any());
         verify(projector, never()).project(anyLong(), any(), any(), any(), any());
     }
 
@@ -212,7 +212,7 @@ class StrategyFillReplayServiceTest {
 
         verify(projector).beginReplay(30L);
         verify(projector).blockReplay(30L);
-        verify(projector, never()).completeReplay(anyLong(), any(), any());
+        verify(projector, never()).completeReplay(anyLong(), any(), any(), any());
     }
 
     @Test
@@ -283,8 +283,8 @@ class StrategyFillReplayServiceTest {
         assertEquals(1001, result.projected());
         assertEquals(0, result.quarantined());
         verify(projector, times(1001)).project(anyLong(), any(), any(), any(), any());
-        verify(projector).completeReplay(30L,
-            LocalDateTime.ofInstant(fills.getLast().time(), ZoneOffset.UTC), 1001L);
+        verify(projector).completeReplay(eq(30L),
+            eq(LocalDateTime.ofInstant(fills.getLast().time(), ZoneOffset.UTC)), eq(1001L), any());
     }
 
     @Test
