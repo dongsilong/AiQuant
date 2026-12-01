@@ -6666,7 +6666,7 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
             return;
         }
         preparationService.release(runtime.credential.getId(), runtime.symbol.getSymbol());
-        lastEntryProtectionGateDecisionGeneration.remove(runtime.instance.getId());
+        entryProtectionGateDecisionLogged.remove(runtime.instance.getId());
         java.util.concurrent.Future<?> protectionTask;
         java.util.concurrent.Future<?> exitTask;
         synchronized (runtime) {
