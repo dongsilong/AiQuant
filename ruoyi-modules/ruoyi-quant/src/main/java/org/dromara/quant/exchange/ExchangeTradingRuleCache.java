@@ -40,11 +40,11 @@ public class ExchangeTradingRuleCache {
     }
 
     private ExchangeGateway.SymbolRule get(String runMode, ExchangeGateway.Credential credential, String symbol, boolean protection) {
-        if (credential == null || symbol == null || symbol.isBlank()) {
+        if (credential == null) {
             throw new IllegalArgumentException("查询交易规则需要有效凭证和交易对");
         }
         String environment = normalizeMode(runMode == null ? credential.runMode() : runMode);
-        String normalizedSymbol = symbol.trim().toUpperCase(Locale.ROOT);
+        String normalizedSymbol = TradingSymbolValidator.normalize(symbol);
         Key key = new Key(environment, normalizedSymbol);
         Entry entry = entries.compute(key, (ignored, current) -> {
             long checkedAt = System.nanoTime();
@@ -71,10 +71,10 @@ public class ExchangeTradingRuleCache {
 
     /** 在交易规则同步或显式刷新后，可按环境和交易对主动失效。 */
     public void invalidate(String runMode, String symbol) {
-        if (symbol == null || symbol.isBlank()) {
+        if (!TradingSymbolValidator.isValid(symbol)) {
             return;
         }
-        entries.remove(new Key(normalizeMode(runMode), symbol.trim().toUpperCase(Locale.ROOT)));
+        entries.remove(new Key(normalizeMode(runMode), TradingSymbolValidator.normalize(symbol)));
     }
 
     /** 清除当前进程内的全部规则快照。 */
