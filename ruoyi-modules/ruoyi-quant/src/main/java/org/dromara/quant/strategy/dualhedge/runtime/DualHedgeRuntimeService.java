@@ -261,6 +261,13 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
                             event.eventTime(), event.receivedAt(), localNow, exchangeNow,
                             properties.getMarket().getMaxEventAgeMillis());
                         boolean decisionFresh = freshnessFailure == null;
+                        log.info("双开策略开仓角度判定 instanceId={} credentialId={} symbol={} interval=15m klineOpenTime={} closePrice={} referenceOpenPrice={} slopePercent={} decisionAngleDegrees={} absoluteAngleDegrees={} entryThresholdDegrees={} angleApproved={} decisionFresh={} decisionStatus={}",
+                            runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(),
+                            kline.openTime(), evaluation.closePrice(), evaluation.referenceOpenPrice(),
+                            evaluation.slopePercent(), evaluation.angleDegrees(), evaluation.angleDegrees().abs(),
+                            evaluation.entryThresholdDegrees(), evaluation.entryApproved(), decisionFresh,
+                            !decisionFresh ? "行情过期，不参与决策"
+                                : evaluation.entryApproved() ? "达到开仓角度阈值" : "未达到开仓角度阈值");
                         long freshnessMillis = decisionFresh
                             ? remainingFreshnessMillis(event.eventTime(), event.receivedAt(), localNow, exchangeNow,
                                 properties.getMarket().getMaxEventAgeMillis())
