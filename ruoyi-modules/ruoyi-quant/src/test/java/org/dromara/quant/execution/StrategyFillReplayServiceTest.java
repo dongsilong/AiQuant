@@ -32,7 +32,7 @@ class StrategyFillReplayServiceTest {
     private final QuantStrategyInstanceMapper instances = mock(QuantStrategyInstanceMapper.class);
     private final QuantStrategySymbolMapper strategySymbols = mock(QuantStrategySymbolMapper.class);
     private final QuantSymbolMapper symbols = mock(QuantSymbolMapper.class);
-    private final StrictBinanceTradeCollector collector = mock(StrictBinanceTradeCollector.class);
+    private final StrictBinanceTradeCollector collector = new StrictBinanceTradeCollector(gateway);
     private final StrategyPositionProjectionMapper mapper = mock(StrategyPositionProjectionMapper.class);
     private final StrategyPositionProjectionService projector = mock(StrategyPositionProjectionService.class);
     private final StrategyFillReplayService replay = new StrategyFillReplayService(
@@ -40,9 +40,7 @@ class StrategyFillReplayServiceTest {
 
     private static final Instant HISTORY_FROM = Instant.parse("2026-10-14T00:00:00Z");
     private ReplayResult replayWithHistory(String symbol, List<ExchangeGateway.TradeSnapshot> trades) {
-        when(collector.collectVerified(eq(credential), eq(symbol), any(), any()))
-            .thenAnswer(call -> new StrictBinanceTradeCollector.VerifiedHistory(
-                symbol, call.getArgument(2), call.getArgument(3), trades));
+        when(gateway.queryTrades(eq(credential), eq(symbol), any())).thenReturn(trades);
         return replay.bootstrapInstance(1L, 30L, credential);
     }
 
@@ -120,11 +118,10 @@ class StrategyFillReplayServiceTest {
     }
 
     @Test
-    void incompleteHistoryCoverageBlocksBeforeProjectionStarts() {
+    void saturatedHistoryWindowBlocksBeforeProjectionStarts() {
         prepareInstance("BTCUSDT");
-        when(collector.collectVerified(eq(credential), eq("BTCUSDT"), any(), any()))
-            .thenAnswer(call -> new StrictBinanceTradeCollector.VerifiedHistory(
-                "BTCUSDT", ((Instant) call.getArgument(2)).plusMillis(1), call.getArgument(3), List.of(trade(1))));
+        when(gateway.queryTrades(eq(credential), eq("BTCUSDT"), any()))
+            .thenReturn(java.util.Collections.nCopies(1000, trade(1)));
         assertThrows(IllegalStateException.class, () -> replay.bootstrapInstance(1L, 30L, credential));
         verifyNoInteractions(mapper, orders);
         verify(projector).blockReplay(30L);
@@ -235,14 +232,15 @@ class StrategyFillReplayServiceTest {
     @Test
     void bootstrapCollectsFromPersistedCreationTimeToOneFixedUpperBound() {
         prepareInstance("BTCUSDT");
-        when(collector.collectVerified(eq(credential), eq("BTCUSDT"), eq(HISTORY_FROM), any()))
-            .thenAnswer(call -> new StrictBinanceTradeCollector.VerifiedHistory(
-                "BTCUSDT", call.getArgument(2), call.getArgument(3), List.of()));
+        when(gateway.queryTrades(eq(credential), eq("BTCUSDT"), any())).thenReturn(List.of());
 
         var result = replay.bootstrapInstance(1L, 30L, credential);
 
         assertEquals(0, result.projected());
-        verify(collector).collectVerified(eq(credential), eq("BTCUSDT"), eq(HISTORY_FROM), any());
+        var rangeCaptor = org.mockito.ArgumentCaptor.forClass(ExchangeGateway.TimeRange.class);
+        verify(gateway).queryTrades(eq(credential), eq("BTCUSDT"), rangeCaptor.capture());
+        assertEquals(HISTORY_FROM, rangeCaptor.getValue().from());
+        org.junit.jupiter.api.Assertions.assertTrue(rangeCaptor.getValue().to().isAfter(HISTORY_FROM));
         verify(projector).beginReplay(30L);
         verify(projector).completeReplay(30L, null, null);
     }
@@ -250,7 +248,7 @@ class StrategyFillReplayServiceTest {
     @Test
     void failedHistoricalCollectionBlocksInstanceInsteadOfLeavingItReady() {
         prepareInstance("BTCUSDT");
-        when(collector.collectVerified(eq(credential), eq("BTCUSDT"), eq(HISTORY_FROM), any()))
+        when(gateway.queryTrades(eq(credential), eq("BTCUSDT"), any()))
             .thenThrow(new IllegalArgumentException("history exceeds exchange lookback"));
 
         assertThrows(IllegalArgumentException.class, () -> replay.bootstrapInstance(1L, 30L, credential));
