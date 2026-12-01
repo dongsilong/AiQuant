@@ -205,6 +205,7 @@ public class StrategyFillAllocationService {
                 verifyImmutable(existing, fill, order, fee, feeAsset, pnl);
             }
         }
+        projector.blockSiblingInstancesForStrategyFill(credentialId, symbol, when, order.getStrategyInstanceId());
         try {
             if (!projector.projectLive(credentialId, order, fill,
                 StrategyPositionAccounting.PositionSide.valueOf(intentPositionSide),
