@@ -597,7 +597,7 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
     }
 
     /**
-     * 双开 Runtime 使用与普通 Runtime 相同的数据库租约，但独立续期、独立失效。
+     * 双开 Runtime 使用策略级计算租约，与账户交易租约分离并独立续期。
      */
     @Override
     public void renewActiveRuntimeLeases() {
