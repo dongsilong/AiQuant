@@ -110,6 +110,13 @@ WHERE credential_id=#{credentialId} AND symbol=#{symbol}
                           AND j.symbol=o.symbol
                           AND j.exchange_order_id=o.exchange_order_id
                     )
+                    OR o.fill_history_verified_quantity<>COALESCE((
+                        SELECT SUM(j.quantity)
+                        FROM quant_strategy_fill_journal j
+                        WHERE j.credential_id=o.credential_id
+                          AND j.symbol=o.symbol
+                          AND j.exchange_order_id=o.exchange_order_id
+                    ), 0)
                 )
           )
           AND NOT EXISTS (
