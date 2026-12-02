@@ -5,6 +5,7 @@ import org.dromara.quant.credential.domain.QuantCredential;
 import org.dromara.quant.credential.mapper.QuantCredentialMapper;
 import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.market.domain.QuantSymbol;
+import org.dromara.quant.market.MarketStreamHub;
 import org.dromara.quant.market.mapper.QuantSymbolMapper;
 import org.dromara.quant.execution.TradeExecutionApplicationService;
 import org.dromara.quant.execution.TradingPreparationService;
@@ -42,9 +43,12 @@ class DualHedgeSignalDispatchServiceTest {
     private final QuantCredentialMapper credentialMapper = mock(QuantCredentialMapper.class);
     private final QuantSymbolMapper symbolMapper = mock(QuantSymbolMapper.class);
     private final QuantProperties properties = new QuantProperties();
+    private final MarketStreamHub marketStreamHub = mock(MarketStreamHub.class);
+    private final ExchangeGateway gateway = mock(ExchangeGateway.class);
     private final DualHedgeSignalDispatchService service = new DualHedgeSignalDispatchService(
         roundService, executionService, tradeExecutionService, preparationService, leaseService,
-        instanceMapper, strategyMapper, strategySymbolMapper, credentialMapper, symbolMapper, properties);
+        instanceMapper, strategyMapper, strategySymbolMapper, credentialMapper, symbolMapper, properties,
+        marketStreamHub, gateway);
 
     @Test
     void pendingRecoveryLeaseFailureKeepsRoundBlockedAndRecordsBlockerReason() {
@@ -158,6 +162,54 @@ class DualHedgeSignalDispatchServiceTest {
 
         verify(roundService).abortSignalReady(round);
         verifyNoInteractions(tradeExecutionService, preparationService, executionService);
+    }
+
+    @Test
+    void expiredSignalIsRevalidatedAgainstFreshMarkAndCanStillDispatch() {
+        QuantStrategyHedgeRound round = round();
+        configureAccount(round);
+        round.setSignalEventTime(LocalDateTime.now(ZoneId.of("Asia/Shanghai")).minusSeconds(10));
+        round.setEntryKlineOpenTime(LocalDateTime.now(ZoneId.of("Asia/Shanghai"))
+            .withSecond(0).withNano(0).withMinute((LocalDateTime.now(ZoneId.of("Asia/Shanghai")).getMinute() / 15) * 15));
+        round.setReferenceOpenPrice(new BigDecimal("100"));
+        round.setStrategyParamsSnapshot("{}");
+        Instant markTime = Instant.now();
+        when(gateway.exchangeTimeOffsetMillis("TESTNET")).thenReturn(0L);
+        when(marketStreamHub.protectionPriceAt(eq("TESTNET"), eq("BTCUSDT"), any(Instant.class)))
+            .thenReturn(new MarketStreamHub.ProtectionPriceSnapshot(new BigDecimal("300"), markTime, null, null));
+        when(preparationService.requireReady(3L, "BTCUSDT", 10, "ISOLATED"))
+            .thenReturn(new TradingPreparationService.Prepared(new ExchangeGateway.PositionMode(true), null, Long.MAX_VALUE));
+        when(roundService.tryBeginOpening(round)).thenReturn(true);
+        when(executionService.dispatchOpening(eq(round), eq(new BigDecimal("300")), eq(markTime), eq(7L)))
+            .thenReturn(new StrategyHedgeRoundExecutionService.DispatchResult("BOTH_ACCEPTED_PENDING_FILL", "accepted"));
+
+        service.dispatchSignal(round);
+
+        verify(roundService).save(round);
+        verify(roundService).tryBeginOpening(round);
+        verify(executionService).dispatchOpening(eq(round), eq(new BigDecimal("300")), eq(markTime), eq(7L));
+        assertEquals(new BigDecimal("300"), round.getReferencePrice());
+    }
+
+    @Test
+    void expiredSignalIsAbortedWhenFreshMarkNoLongerPassesEntryThreshold() {
+        QuantStrategyHedgeRound round = round();
+        configureAccount(round);
+        round.setSignalEventTime(LocalDateTime.now(ZoneId.of("Asia/Shanghai")).minusSeconds(10));
+        round.setEntryKlineOpenTime(LocalDateTime.now(ZoneId.of("Asia/Shanghai"))
+            .withSecond(0).withNano(0).withMinute((LocalDateTime.now(ZoneId.of("Asia/Shanghai")).getMinute() / 15) * 15));
+        round.setReferenceOpenPrice(new BigDecimal("100"));
+        round.setStrategyParamsSnapshot("{}");
+        Instant markTime = Instant.now();
+        when(gateway.exchangeTimeOffsetMillis("TESTNET")).thenReturn(0L);
+        when(marketStreamHub.protectionPriceAt(eq("TESTNET"), eq("BTCUSDT"), any(Instant.class)))
+            .thenReturn(new MarketStreamHub.ProtectionPriceSnapshot(new BigDecimal("101"), markTime, null, null));
+
+        service.dispatchSignal(round);
+
+        verify(roundService).abortSignalReady(round);
+        verify(roundService, never()).tryBeginOpening(any());
+        verifyNoInteractions(executionService);
     }
 
     @Test
