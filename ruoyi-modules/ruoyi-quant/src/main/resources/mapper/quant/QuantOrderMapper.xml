@@ -1,6 +1,21 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="org.dromara.quant.order.mapper.QuantOrderMapper">
+    <select id="selectPendingFillHistoryVerificationOrders" resultType="org.dromara.quant.order.domain.QuantOrder" timeout="3"><![CDATA[
+SELECT *
+FROM quant_order
+WHERE credential_id=#{credentialId}
+  AND UPPER(symbol)=UPPER(#{symbol})
+  AND exchange_order_id IS NOT NULL
+  AND executed_quantity>0
+  AND status IN ('FILLED','PARTIALLY_FILLED')
+  AND exchange_created_at>=DATE_SUB(UTC_TIMESTAMP(), INTERVAL 3 MONTH)
+  AND (fill_history_verified_at IS NULL
+       OR fill_history_verified_quantity IS NULL
+       OR fill_history_verified_quantity<>executed_quantity)
+ORDER BY exchange_created_at ASC, exchange_order_id ASC
+LIMIT #{limit}
+]]></select>
     <select id="selectHistoricalSymbolsByCredential" resultType="java.lang.String" timeout="3"><![CDATA[
 SELECT DISTINCT UPPER(TRIM(symbol))
 FROM quant_order
