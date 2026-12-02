@@ -110,8 +110,24 @@ public class DualHedgeOrderFactRecoveryService {
         }
         roundService.save(round);
 
-        persistOpenLegState(round, "LONG", longResult);
-        persistOpenLegState(round, "SHORT", shortResult);
+        RuntimeException persistenceFailure = null;
+        try {
+            persistOpenLegState(round, "LONG", longResult);
+        } catch (RuntimeException ex) {
+            persistenceFailure = ex;
+        }
+        try {
+            persistOpenLegState(round, "SHORT", shortResult);
+        } catch (RuntimeException ex) {
+            if (persistenceFailure == null) {
+                persistenceFailure = ex;
+            } else {
+                persistenceFailure.addSuppressed(ex);
+            }
+        }
+        if (persistenceFailure != null) {
+            throw persistenceFailure;
+        }
 
         if (bothLegsVerifiedOpen) {
             round.setStatus(StrategyHedgeRoundService.STATUS_OPEN);
