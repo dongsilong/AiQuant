@@ -305,7 +305,8 @@ public class StrategyFillReplayService {
                     LegacyCycleCursor currentCycle = activeCycles.get(assignment.side());
                     BigDecimal expectedQuantity = currentCycle == null ? BigDecimal.ZERO : currentCycle.openQuantity();
                     BigDecimal expectedEntryPrice = currentCycle == null ? null : currentCycle.entryPrice();
-                    runtimeCycleKey = projector.currentRuntimeCycleKey(instanceId, legKey, expectedQuantity, expectedEntryPrice);
+                    runtimeCycleKey = expectedQuantity.signum() == 0 ? null
+                        : projector.currentRuntimeCycleKey(instanceId, legKey, expectedQuantity, expectedEntryPrice);
                     runtimeCycleKeys.put(assignment.side(), runtimeCycleKey);
                 }
                 if (runtimeCycleKey != null && !runtimeCycleKey.isBlank()) {
