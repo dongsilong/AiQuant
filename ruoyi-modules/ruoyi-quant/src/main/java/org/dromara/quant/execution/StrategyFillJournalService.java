@@ -3,6 +3,7 @@ package org.dromara.quant.execution;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.execution.mapper.StrategyFillJournalMapper;
 import org.dromara.quant.exchange.TradingSymbolValidator;
@@ -29,6 +30,7 @@ import java.util.Set;
 /**
  * Stores original exchange fills independently from strategy attribution and retries only exact-order matches.
  */
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class StrategyFillJournalService {
@@ -246,6 +248,8 @@ public class StrategyFillJournalService {
             List<String> conflicts = conflictingFields(existing, fill, credentialId, symbol);
             if (!conflicts.isEmpty()) {
                 updateStatus(existing, CONFLICT, "同一成交 ID 对应的 Binance 原始成交字段发生冲突，保留首次事实; conflictingFields=" + String.join(",", conflicts));
+                log.error("Binance 原始成交事实冲突；保留首次事实 credentialId={} symbol={} exchangeTradeId={} exchangeOrderId={} conflictingFields={}",
+                    credentialId, symbol, fill.tradeId(), fill.orderId(), conflicts);
                 existing.setAttributionStatus(CONFLICT);
                 return existing;
             }
@@ -275,6 +279,8 @@ public class StrategyFillJournalService {
             List<String> conflicts = conflictingFields(existing, fill, credentialId, symbol);
             if (!conflicts.isEmpty()) {
                 updateStatus(existing, CONFLICT, "同一成交 ID 对应的 Binance 原始成交字段发生冲突，保留首次事实; conflictingFields=" + String.join(",", conflicts));
+                log.error("并发写入后发现 Binance 原始成交事实冲突；保留首次事实 credentialId={} symbol={} exchangeTradeId={} exchangeOrderId={} conflictingFields={}",
+                    credentialId, symbol, fill.tradeId(), fill.orderId(), conflicts);
                 existing.setAttributionStatus(CONFLICT);
             }
             return existing;
