@@ -21,7 +21,7 @@ class StrategyRuntimeLeaseProjectionGuardSqlTest {
         int tradeGuard = xml.indexOf("lease_type}<>'TRADE'");
         int acceptedFillGuard = xml.indexOf("FROM quant_execution_record e");
         int acceptedOrderLookup = xml.indexOf("FROM quant_order o\n                    WHERE o.credential_id=e.credential_id", acceptedFillGuard);
-        int unresolvedJournalGuard = xml.indexOf("FROM quant_strategy_fill_journal j");
+        int unresolvedJournalGuard = xml.indexOf("j.attribution_status IS NULL OR j.attribution_status<>'ATTRIBUTED'");
         int journalAllocationGuard = xml.indexOf("FROM quant_strategy_fill_journal j", unresolvedJournalGuard + 1);
         int orderFillGuard = xml.indexOf("FROM quant_order o\n              WHERE o.strategy_instance_id", acceptedFillGuard);
         int allocationGuard = xml.indexOf("FROM quant_strategy_fill_allocation a", orderFillGuard);
