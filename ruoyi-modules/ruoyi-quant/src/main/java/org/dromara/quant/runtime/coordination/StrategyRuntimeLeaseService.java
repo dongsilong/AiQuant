@@ -97,6 +97,27 @@ public class StrategyRuntimeLeaseService {
         }
     }
 
+    /**
+     * 仅在 TRADE 租约申请失败后诊断 SQL 安全门禁；不改变租约授予结果。
+     */
+    public String inspectTradeLeaseAcquireBlockers(Long instanceId, Long credentialId, String symbol,
+                                                    Long credentialRuntimeVersion) {
+        if (instanceId == null || credentialId == null || symbol == null || symbol.isBlank()
+            || credentialRuntimeVersion == null) {
+            return "INVALID_LEASE_CONTEXT";
+        }
+        try {
+            String blockers = mapper.findTradeLeaseAcquireBlockers(instanceId, credentialId,
+                symbol.toUpperCase(Locale.ROOT), ownerToken(instanceId), credentialRuntimeVersion);
+            return blockers == null || blockers.isBlank()
+                ? "NO_SQL_BLOCKER_MATCHED_OR_LEASE_CHANGED_DURING_DIAGNOSTIC" : blockers;
+        } catch (RuntimeException ex) {
+            log.warn("交易租约阻断原因诊断查询失败 instanceId={} credentialId={} symbol={}",
+                instanceId, credentialId, symbol, ex);
+            return "DIAGNOSTIC_QUERY_FAILED";
+        }
+    }
+
     public Map<String, Object> inspectActiveLeaseOwner(Long credentialId, String symbol, Long instanceId) {
         return inspectActiveLeaseOwner(credentialId, symbol, instanceId, LeaseType.TRADE, null);
     }
