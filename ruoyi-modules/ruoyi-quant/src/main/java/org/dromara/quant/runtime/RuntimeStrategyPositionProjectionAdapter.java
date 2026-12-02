@@ -39,7 +39,7 @@ public class RuntimeStrategyPositionProjectionAdapter implements StrategyPositio
         if (!"OPEN".equalsIgnoreCase(state.getStatus())
             || state.getPositionQty().compareTo(expectedQuantity) != 0
             || state.getEntryPrice() == null || expectedEntryPrice == null
-            || state.getEntryPrice().compareTo(expectedEntryPrice) != 0) {
+            || state.getEntryPrice().compareTo(expectedEntryPrice.setScale(16, java.math.RoundingMode.HALF_UP)) != 0) {
             return null;
         }
         return state.getPositionCycleKey();
