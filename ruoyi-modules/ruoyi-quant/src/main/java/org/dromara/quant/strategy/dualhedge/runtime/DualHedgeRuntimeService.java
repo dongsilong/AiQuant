@@ -252,17 +252,22 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
             long freshnessMillis = evaluation == null ? 0L : remainingFreshnessMillis(
                 event.eventTime(), event.receivedAt(), localNow, exchangeNow, properties.getMarket().getMaxEventAgeMillis());
             boolean decisionFresh = evaluation != null && freshnessMillis > 0;
+            long diagnosticNow = System.currentTimeMillis();
             boolean pendingSignalPresent = runtime.pendingSignal != null;
+            boolean blockedRoundRecheckDue = evaluation != null
+                && evaluation.klineOpenTime().equals(runtime.blockedSignalKlineOpenTime)
+                && diagnosticNow >= runtime.nextBlockingRoundRecheckAt;
             boolean sameKlineAlreadyPersisted = evaluation != null
-                && evaluation.klineOpenTime().equals(runtime.lastSignalPersistedKlineOpenTime);
+                && evaluation.klineOpenTime().equals(runtime.lastSignalPersistedKlineOpenTime)
+                && !blockedRoundRecheckDue;
             boolean signalGenerationEligible = decisionFresh && evaluation.entryApproved()
                 && !pendingSignalPresent && !sameKlineAlreadyPersisted;
             String signalGateReason = evaluation == null ? "EVALUATION_NOT_READY"
                 : !evaluation.entryApproved() ? "ANGLE_BELOW_THRESHOLD"
                 : !decisionFresh ? "SIGNAL_STALE"
                 : pendingSignalPresent ? "PENDING_SIGNAL_EXISTS"
-                : sameKlineAlreadyPersisted ? "KLINE_ALREADY_PERSISTED" : "ELIGIBLE";
-            long diagnosticNow = System.currentTimeMillis();
+                : sameKlineAlreadyPersisted ? "KLINE_ALREADY_PERSISTED"
+                : blockedRoundRecheckDue ? "BLOCKING_ROUND_RECHECK" : "ELIGIBLE";
             if (diagnosticNow >= runtime.nextDisplayDiagnosticLogAt) {
                 runtime.nextDisplayDiagnosticLogAt = diagnosticNow + 10_000L;
                 log.info("双开实时斜率决策诊断 instanceId={} credentialId={} symbol={} interval=15m currentKlineOpenTime={} eventType={} decisionSource={} eventPrice={} decisionPrice={} referenceOpenPrice={} slopePercent={} decisionAngleDegrees={} absoluteAngleDegrees={} entryThresholdDegrees={} angleApproved={} fresh={} decisionFresh={} signalGenerationEligible={} signalGateReason={} pendingSignalPresent={} lastSignalPersistedKlineOpenTime={} replay={} marketStreamReady={} marketStreamStatus={} klineHistorySize={} evaluationReady={} eventTime={} receivedAt={}",
@@ -347,7 +352,10 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
             QuantStrategyHedgeRound blockingRound = hedgeRoundService.findBlockingRound(
                 runtime.instance.getId(), runtime.symbol.getSymbol());
             if (blockingRound != null) {
-                log.info("双开信号因未结束轮次被阻止，轮次结束后仍可重新评估当前K线 instanceId={} credentialId={} symbol={} signalKlineOpenTime={} blockingRoundKey={} blockingRoundId={} blockingStatus={} longLegStatus={} shortLegStatus={}",
+                runtime.lastSignalPersistedKlineOpenTime = signal.klineOpenTime();
+                runtime.blockedSignalKlineOpenTime = signal.klineOpenTime();
+                runtime.nextBlockingRoundRecheckAt = System.currentTimeMillis() + 5_000L;
+                log.info("双开信号因未结束轮次被阻止，5秒后重新检查轮次状态 instanceId={} credentialId={} symbol={} signalKlineOpenTime={} blockingRoundKey={} blockingRoundId={} blockingStatus={} longLegStatus={} shortLegStatus={}",
                     runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(),
                     signal.klineOpenTime(), blockingRound.getHedgeRoundKey(), blockingRound.getId(),
                     blockingRound.getStatus(), blockingRound.getLongLegStatus(), blockingRound.getShortLegStatus());
@@ -401,11 +409,16 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
                     existingRound == null ? null : existingRound.getStatus(),
                     activeRound == null ? null : activeRound.getHedgeRoundKey(),
                     activeRound == null ? null : activeRound.getStatus());
+                runtime.lastSignalPersistedKlineOpenTime = signal.klineOpenTime();
                 if (existingRound != null) {
-                    runtime.lastSignalPersistedKlineOpenTime = signal.klineOpenTime();
+                    runtime.blockedSignalKlineOpenTime = null;
+                } else {
+                    runtime.blockedSignalKlineOpenTime = signal.klineOpenTime();
+                    runtime.nextBlockingRoundRecheckAt = System.currentTimeMillis() + 5_000L;
                 }
             } else {
                 runtime.lastSignalPersistedKlineOpenTime = signal.klineOpenTime();
+                runtime.blockedSignalKlineOpenTime = null;
             }
             runtime.clearPendingSignal();
         } catch (RuntimeException ex) {
@@ -738,6 +751,8 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
         private volatile Instant pendingSignalEventTime;
         private volatile Instant pendingSignalReceivedAt;
         private volatile Instant lastSignalPersistedKlineOpenTime;
+        private volatile Instant blockedSignalKlineOpenTime;
+        private volatile long nextBlockingRoundRecheckAt;
         private volatile long nextSignalPersistLogAt;
         private volatile boolean closed;
 
