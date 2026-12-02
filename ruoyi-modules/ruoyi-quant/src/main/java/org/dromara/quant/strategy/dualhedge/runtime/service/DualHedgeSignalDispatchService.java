@@ -141,6 +141,13 @@ public class DualHedgeSignalDispatchService {
             return;
         }
 
+        try {
+            leaseService.requireCurrentComputeOwner(round.getInstanceId(), round.getStrategyId(), round.getCredentialId(),
+                round.getSymbol(), credential.getCredentialRuntimeVersion());
+        } catch (RuntimeException ex) {
+            log.debug("当前节点不持有双开计算租约，跳过信号派发 hedgeRoundKey={}", round.getHedgeRoundKey());
+            return;
+        }
         if (!leaseService.acquireOrRenew(round.getInstanceId(), round.getCredentialId(),
             round.getSymbol(), credential.getCredentialRuntimeVersion())) {
             log.debug("双开信号等待账户交易租约，当前交易对可能由其他策略持有 hedgeRoundKey={} credentialId={} symbol={}",
@@ -148,12 +155,10 @@ public class DualHedgeSignalDispatchService {
             return;
         }
         try {
-            leaseService.requireCurrentComputeOwner(round.getInstanceId(), round.getStrategyId(), round.getCredentialId(),
-                round.getSymbol(), credential.getCredentialRuntimeVersion());
             leaseService.requireCurrentOwner(round.getInstanceId(), round.getCredentialId(),
                 round.getSymbol(), credential.getCredentialRuntimeVersion());
         } catch (RuntimeException ex) {
-            log.debug("当前节点未同时持有双开计算租约和账户交易租约，跳过信号派发 hedgeRoundKey={}", round.getHedgeRoundKey());
+            log.debug("当前节点不持有双开账户交易租约，跳过信号派发 hedgeRoundKey={}", round.getHedgeRoundKey());
             return;
         }
 
