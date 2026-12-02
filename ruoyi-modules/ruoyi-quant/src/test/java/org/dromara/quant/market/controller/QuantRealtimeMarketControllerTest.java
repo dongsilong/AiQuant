@@ -9,9 +9,18 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
+import org.springframework.web.bind.annotation.RequestParam;
 
 @Tag("dev")
 class QuantRealtimeMarketControllerTest {
+    @Test
+    void requiresAnExplicitEnvironmentForPriceAndKlineQueries() throws Exception {
+        var price = QuantRealtimeMarketController.class.getMethod("price", String.class, String.class);
+        var klines = QuantRealtimeMarketController.class.getMethod("klines", String.class, String.class, int.class, String.class);
+        assertTrue(price.getParameters()[1].getAnnotation(RequestParam.class).required());
+        assertTrue(klines.getParameters()[3].getAnnotation(RequestParam.class).required());
+    }
+
     @Test
     void routesKlinesToTheSelectedMarketEnvironment() {
         ExchangeGateway gateway = mock(ExchangeGateway.class);
