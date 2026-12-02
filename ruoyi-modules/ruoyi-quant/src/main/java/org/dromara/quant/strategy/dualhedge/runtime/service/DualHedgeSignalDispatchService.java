@@ -107,10 +107,13 @@ public class DualHedgeSignalDispatchService {
             } finally {
                 long processingMillis = Duration.between(dispatchStartedAt, Instant.now()).toMillis();
                 if (queueDelayMillis >= 1_000L || processingMillis >= 1_000L) {
-                    log.warn("双开信号派发调度延迟 hedgeRoundKey={} symbol={} createdAt={} scanStartedAt={} queueDelayMillis={} processingMillis={} scanElapsedMillis={} status={}",
-                        round.getHedgeRoundKey(), round.getSymbol(), round.getCreatedAt(), scanStartedAt,
-                        queueDelayMillis, processingMillis, Duration.between(scanStartedAt, Instant.now()).toMillis(),
-                        round.getStatus());
+                    long signalAgeMillis = round.getSignalEventTime() == null ? -1L
+                        : Math.max(0L, Duration.between(round.getSignalEventTime().atZone(BUSINESS_ZONE).toInstant(),
+                            Instant.now()).toMillis());
+                    log.warn("双开信号派发调度延迟 hedgeRoundKey={} symbol={} signalEventTime={} createdAt={} scanStartedAt={} queueDelayMillis={} signalAgeMillis={} processingMillis={} scanElapsedMillis={} status={}",
+                        round.getHedgeRoundKey(), round.getSymbol(), round.getSignalEventTime(), round.getCreatedAt(),
+                        scanStartedAt, queueDelayMillis, signalAgeMillis, processingMillis,
+                        Duration.between(scanStartedAt, Instant.now()).toMillis(), round.getStatus());
                 }
             }
         }
@@ -125,8 +128,6 @@ public class DualHedgeSignalDispatchService {
             return;
         }
         Instant signalTime = round.getSignalEventTime().atZone(BUSINESS_ZONE).toInstant();
-        long signalAgeMillis = Duration.between(signalTime, Instant.now()).toMillis();
-        boolean signalExpired = signalAgeMillis > properties.getMarket().getMaxEventAgeMillis();
         Instant dispatchEventTime = signalTime;
 
         QuantStrategyInstance instance = instanceMapper.selectById(round.getInstanceId());
@@ -154,6 +155,8 @@ public class DualHedgeSignalDispatchService {
             return;
         }
 
+        long signalAgeMillis = Duration.between(signalTime, Instant.now()).toMillis();
+        boolean signalExpired = signalAgeMillis > properties.getMarket().getMaxEventAgeMillis();
         if (signalExpired) {
             Instant localNow = Instant.now();
             Instant exchangeNow = localNow.plusMillis(gateway.exchangeTimeOffsetMillis(credential.getRunMode()));
