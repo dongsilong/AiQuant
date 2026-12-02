@@ -5,6 +5,8 @@ import org.dromara.quant.execution.ExecutionResult;
 import org.dromara.quant.execution.TradeExecutionApplicationService;
 import org.dromara.quant.execution.TradingPreparationService;
 import org.dromara.quant.credential.domain.QuantCredential;
+import org.dromara.quant.notification.QuantTradeNotificationService;
+import org.dromara.quant.strategy.mapper.QuantStrategyMapper;
 import org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService;
 import org.dromara.quant.strategy.dualhedge.runtime.domain.QuantStrategyHedgeRound;
 import org.junit.jupiter.api.BeforeEach;
@@ -24,8 +26,11 @@ class StrategyHedgeRoundExecutionServiceTest {
     private final TradeExecutionApplicationService executionService = mock(TradeExecutionApplicationService.class);
     private final TradingPreparationService preparationService = mock(TradingPreparationService.class);
     private final StrategyRuntimeLeaseService leaseService = mock(StrategyRuntimeLeaseService.class);
+    private final QuantStrategyMapper strategyMapper = mock(QuantStrategyMapper.class);
+    private final QuantTradeNotificationService notificationService = mock(QuantTradeNotificationService.class);
     private final StrategyHedgeRoundExecutionService service =
-        new StrategyHedgeRoundExecutionService(roundService, executionService, preparationService, leaseService);
+        new StrategyHedgeRoundExecutionService(roundService, executionService, preparationService, leaseService,
+            strategyMapper, notificationService);
 
     @BeforeEach
     void prepareCredentialAndLease() {
@@ -55,6 +60,8 @@ class StrategyHedgeRoundExecutionServiceTest {
         assertEquals(StrategyHedgeRoundService.LEG_ACCEPTED, round.getShortLegStatus());
         assertEquals(101L, round.getLongOrderId());
         assertEquals(102L, round.getShortOrderId());
+        verify(notificationService, times(2)).notifyOpen(any(), any(), eq("BTCUSDT"), anyString(),
+            any(), any(), eq(10), isNull(), any(), anyLong(), anyString());
         verify(roundService, times(4)).save(round);
         var inOrder = inOrder(executionService);
         inOrder.verify(executionService).openByRuntimeForHedgeRound(eq(3L), eq(1L), eq(2L), eq("BTCUSDT"), eq("BUY"), eq("LONG"),
