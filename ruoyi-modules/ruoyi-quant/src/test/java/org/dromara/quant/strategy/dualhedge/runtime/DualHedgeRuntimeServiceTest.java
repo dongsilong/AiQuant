@@ -78,6 +78,66 @@ class DualHedgeRuntimeServiceTest {
     }
 
     @Test
+    void derivesCurrentFifteenMinuteOpenTimeFromLiveTradeAndMarkEvents() {
+        ExchangeGateway.MarketEvent trade = new ExchangeGateway.MarketEvent(
+            "TRADE", "BTCUSDT", "15m", new BigDecimal("101"), null,
+            NOW.plusSeconds(17), 1L, NOW.plusSeconds(17), false);
+        ExchangeGateway.MarketEvent mark = new ExchangeGateway.MarketEvent(
+            "MARK", "BTCUSDT", "15m", new BigDecimal("102"), null,
+            NOW.plusSeconds(31), null, NOW.plusSeconds(31), false);
+        ExchangeGateway.MarketEvent unclosedKline = event("BTCUSDT", "15m", false, false, NOW);
+
+        assertEquals(NOW, DualHedgeRuntimeService.current15mKlineOpenTime(trade));
+        assertEquals(NOW, DualHedgeRuntimeService.current15mKlineOpenTime(mark));
+        assertEquals(NOW.minusSeconds(900),
+            DualHedgeRuntimeService.current15mKlineOpenTime(unclosedKline));
+    }
+
+    @Test
+    void rejectsWrongIntervalAndReplayForLiveDecisionPeriod() {
+        ExchangeGateway.MarketEvent wrongInterval = new ExchangeGateway.MarketEvent(
+            "TRADE", "BTCUSDT", "1m", new BigDecimal("101"), null, NOW, 1L, NOW, false);
+        ExchangeGateway.MarketEvent replay = new ExchangeGateway.MarketEvent(
+            "TRADE", "BTCUSDT", "15m", new BigDecimal("101"), null, NOW, 1L, NOW, true);
+
+        assertNull(DualHedgeRuntimeService.current15mKlineOpenTime(wrongInterval));
+        assertNull(DualHedgeRuntimeService.current15mKlineOpenTime(replay));
+    }
+
+    @Test
+    void liveSlopeReferenceUsesImmediatelyPreviousClosedKlineOpen() {
+        ExchangeGateway.Kline previous = new ExchangeGateway.Kline(
+            NOW.minusSeconds(900), NOW.minusMillis(1), new BigDecimal("100"),
+            new BigDecimal("103"), new BigDecimal("99"), new BigDecimal("102"),
+            BigDecimal.ONE, true);
+        ExchangeGateway.Kline current = new ExchangeGateway.Kline(
+            NOW, NOW.plusSeconds(899), new BigDecimal("102"),
+            new BigDecimal("104"), new BigDecimal("101"), new BigDecimal("103"),
+            BigDecimal.ONE, false);
+        NavigableMap<Instant, ExchangeGateway.Kline> history = new TreeMap<>();
+        history.put(previous.openTime(), previous);
+
+        assertEquals(new BigDecimal("100"),
+            DualHedgeRuntimeService.liveReferenceOpenPrice(history, NOW));
+        history.put(current.openTime(), current);
+        assertEquals(new BigDecimal("100"),
+            DualHedgeRuntimeService.liveReferenceOpenPrice(history, NOW));
+    }
+
+    @Test
+    void liveSlopeReferenceRejectsMissingOrDiscontinuousPreviousKline() {
+        NavigableMap<Instant, ExchangeGateway.Kline> history = new TreeMap<>();
+        assertNull(DualHedgeRuntimeService.liveReferenceOpenPrice(history, NOW));
+
+        ExchangeGateway.Kline gap = new ExchangeGateway.Kline(
+            NOW.minusSeconds(901), NOW.minusSeconds(2), new BigDecimal("100"),
+            new BigDecimal("102"), new BigDecimal("99"), new BigDecimal("101"),
+            BigDecimal.ONE, true);
+        history.put(gap.openTime(), gap);
+        assertNull(DualHedgeRuntimeService.liveReferenceOpenPrice(history, NOW));
+    }
+
+    @Test
     void usesImmediatelyPreviousClosedKlineOpenAsSlopeReference() {
         ExchangeGateway.Kline previous = new ExchangeGateway.Kline(
             NOW.minusSeconds(1_800), NOW.minusSeconds(900).minusMillis(1), new BigDecimal("100"),
