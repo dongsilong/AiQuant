@@ -150,7 +150,7 @@ public class StrategyPositionProjectionService {
      */
     public void project(long credentialId, QuantOrder verifiedOrder, ExchangeGateway.TradeSnapshot trade,
                         StrategyPositionAccounting.PositionSide positionSide, StrategyPositionAccounting.Role verifiedRole) {
-        if (!project(credentialId, verifiedOrder, trade, positionSide, verifiedRole, "REBUILDING", true, true)) {
+        if (!project(credentialId, verifiedOrder, trade, positionSide, verifiedRole, "REBUILDING", true, true, false)) {
             throw new IllegalStateException("Strategy fill projection is not rebuilding");
         }
     }
@@ -161,7 +161,7 @@ public class StrategyPositionProjectionService {
     public void projectHistorical(long credentialId, QuantOrder verifiedOrder, ExchangeGateway.TradeSnapshot trade,
                                   StrategyPositionAccounting.PositionSide positionSide, StrategyPositionAccounting.Role verifiedRole,
                                   boolean synchronizeRuntime) {
-        if (!project(credentialId, verifiedOrder, trade, positionSide, verifiedRole, "REBUILDING", true, synchronizeRuntime)) {
+        if (!project(credentialId, verifiedOrder, trade, positionSide, verifiedRole, "REBUILDING", true, synchronizeRuntime, synchronizeRuntime)) {
             throw new IllegalStateException("Strategy fill projection is not rebuilding");
         }
     }
@@ -169,12 +169,13 @@ public class StrategyPositionProjectionService {
     /** 运行期成交只能在完整历史已核验的 READY 实例上增量投影。 */
     public boolean projectLive(long credentialId, QuantOrder verifiedOrder, ExchangeGateway.TradeSnapshot trade,
                                StrategyPositionAccounting.PositionSide positionSide, StrategyPositionAccounting.Role verifiedRole) {
-        return project(credentialId, verifiedOrder, trade, positionSide, verifiedRole, "READY", false, true);
+        return project(credentialId, verifiedOrder, trade, positionSide, verifiedRole, "READY", false, true, false);
     }
 
     private boolean project(long credentialId, QuantOrder verifiedOrder, ExchangeGateway.TradeSnapshot trade,
                             StrategyPositionAccounting.PositionSide positionSide, StrategyPositionAccounting.Role verifiedRole,
-                            String expectedProjectionStatus, boolean requireProjectionStatus, boolean synchronizeRuntime) {
+                            String expectedProjectionStatus, boolean requireProjectionStatus, boolean synchronizeRuntime,
+                            boolean synchronizeRuntimeOnDuplicate) {
         if (credentialId <= 0 || verifiedOrder == null || trade == null || verifiedOrder.getCredentialId() == null || verifiedOrder.getCredentialId() != credentialId || verifiedOrder.getStrategyId() == null || verifiedOrder.getStrategyId() <= 0 || verifiedOrder.getStrategyInstanceId() == null || verifiedOrder.getStrategyInstanceId() <= 0 || trade.tradeId() == null || trade.tradeId() <= 0 || trade.orderId() == null || trade.orderId() <= 0 || !trade.orderId().equals(verifiedOrder.getExchangeOrderId()) || trade.symbol() == null || verifiedOrder.getSymbol() == null || !trade.symbol().equalsIgnoreCase(verifiedOrder.getSymbol()) || trade.time() == null || trade.side() == null || !(trade.side().equalsIgnoreCase("BUY") || trade.side().equalsIgnoreCase("SELL")) || trade.quantity() == null || trade.price() == null || trade.commission() == null || trade.realizedPnl() == null || positionSide == null || verifiedRole == null || verifiedOrder.getPositionSide() == null || !(verifiedOrder.getPositionSide().equalsIgnoreCase("BOTH") || verifiedOrder.getPositionSide().equalsIgnoreCase(positionSide.name())) || trade.positionSide() != null && !trade.positionSide().equalsIgnoreCase(verifiedOrder.getPositionSide()) || verifiedOrder.getSide() == null || !verifiedOrder.getSide().equalsIgnoreCase(trade.side()) || verifiedRole == StrategyPositionAccounting.Role.OPEN && Boolean.TRUE.equals(verifiedOrder.getReduceOnly()) || verifiedRole == StrategyPositionAccounting.Role.CLOSE && !Boolean.TRUE.equals(verifiedOrder.getReduceOnly()) && !Boolean.TRUE.equals(verifiedOrder.getClosePosition())) {
             throw new IllegalStateException("Unverified strategy order, position side or OPEN/CLOSE origin");
         }
@@ -233,7 +234,7 @@ public class StrategyPositionProjectionService {
                     || cursorTime.equals(when) && (cursorTradeId == null || cursorTradeId < trade.tradeId())) {
                     throw new IllegalStateException("Committed strategy fill is ahead of its instance projection cursor");
                 }
-                if (synchronizeRuntime) {
+                if (synchronizeRuntimeOnDuplicate) {
                     BigDecimal currentEntryPrice = current.openQuantity().signum() == 0 ? null
                         : current.costBasis().divide(current.openQuantity(), MathContext.DECIMAL128);
                     String legKey = verifiedOrder.getPositionSide().equalsIgnoreCase("BOTH") ? "SINGLE" : positionSide.name();
