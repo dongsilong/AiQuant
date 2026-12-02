@@ -35,6 +35,18 @@ SET exchange_order_id=COALESCE(exchange_order_id, #{fact.exchangeOrderId}),
     average_price=CASE WHEN #{fact.averagePrice} IS NOT NULL AND #{fact.averagePrice}>0
         THEN #{fact.averagePrice} ELSE average_price END,
     original_quantity=COALESCE(#{fact.originalQuantity},original_quantity),
+    fill_history_verified_quantity=CASE
+        WHEN #{fact.executedQuantity} IS NOT NULL
+         AND (executed_quantity IS NULL OR executed_quantity<>#{fact.executedQuantity})
+        THEN NULL ELSE fill_history_verified_quantity END,
+    fill_history_verified_trade_count=CASE
+        WHEN #{fact.executedQuantity} IS NOT NULL
+         AND (executed_quantity IS NULL OR executed_quantity<>#{fact.executedQuantity})
+        THEN NULL ELSE fill_history_verified_trade_count END,
+    fill_history_verified_at=CASE
+        WHEN #{fact.executedQuantity} IS NOT NULL
+         AND (executed_quantity IS NULL OR executed_quantity<>#{fact.executedQuantity})
+        THEN NULL ELSE fill_history_verified_at END,
     executed_quantity=COALESCE(#{fact.executedQuantity},executed_quantity),
     leverage_snapshot=COALESCE(leverage_snapshot, #{fact.leverageSnapshot}),
     price_tick_size_snapshot=COALESCE(price_tick_size_snapshot, #{fact.priceTickSizeSnapshot}),
