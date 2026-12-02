@@ -1,0 +1,35 @@
+package org.dromara.quant.runtime;
+
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+
+import java.nio.charset.StandardCharsets;
+
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+@Tag("dev")
+class StrategyRuntimeLeaseProjectionGuardSqlTest {
+
+    @Test
+    void tradeLeaseCannotBeTakenOverWhileSiblingFillProjectionIsBlocked() throws Exception {
+        String xml;
+        try (var stream = getClass().getClassLoader().getResourceAsStream("mapper/quant/StrategyRuntimeLeaseMapper.xml")) {
+            org.junit.jupiter.api.Assertions.assertNotNull(stream, "strategy runtime lease mapper XML must be available");
+            xml = new String(stream.readAllBytes(), StandardCharsets.UTF_8);
+        }
+
+        int tradeGuard = xml.indexOf("lease_type}<>'TRADE'");
+        int projectionGuard = xml.indexOf("i.fill_projection_status IN ('BLOCKED', 'REBUILDING')");
+        int hedgeRoundGuard = xml.indexOf("FROM quant_strategy_hedge_round r");
+
+        assertTrue(tradeGuard >= 0, "projection recovery barrier must remain inside TRADE-only takeover checks");
+        assertTrue(projectionGuard > tradeGuard && projectionGuard < hedgeRoundGuard,
+            "a sibling instance with incomplete fill projection must block TRADE lease takeover");
+        assertTrue(xml.substring(projectionGuard, hedgeRoundGuard).contains("i.credential_id=#{credentialId}"),
+            "projection barrier must be scoped to the same credential");
+        assertTrue(xml.substring(projectionGuard, hedgeRoundGuard).contains("UPPER(s.symbol)=UPPER(#{symbol})"),
+            "projection barrier must be scoped to the same symbol");
+        assertTrue(xml.substring(projectionGuard, hedgeRoundGuard).contains("i.id<>#{instanceId}"),
+            "the recovering owner must not block its own lease");
+    }
+}
