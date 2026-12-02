@@ -546,10 +546,13 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
                     }
                     String logicalPositionSide = (("OPEN".equalsIgnoreCase(operationType)) == "BUY".equalsIgnoreCase(request.side()))
                         ? "LONG" : "SHORT";
+                    long currentLeaseEpoch = runtimeLease.requireCurrentEpoch(strategyInstanceId, credentialId, symbol, credentialRuntimeVersion);
+                    if (preparationEpoch == null || currentLeaseEpoch != preparationEpoch.longValue()) {
+                        throw new IllegalStateException("TESTNET 策略租约代次在订单派发前变化，拒绝旧节点下单");
+                    }
                     preDispatch.recordTestnetStrategyOrderIntent(credentialId, strategyId, strategyInstanceId, symbol,
                         idempotencyKey, request.clientOrderId(), operationType, logicalPositionSide, request.side(),
-                        request.reduceOnly(), positionCycleKey,
-                        runtimeLease.requireCurrentEpoch(strategyInstanceId, credentialId, symbol, credentialRuntimeVersion));
+                        request.reduceOnly(), positionCycleKey, preparationEpoch);
                 }
                 exchangeAttempted = true;
                 long orderStarted = System.nanoTime();
