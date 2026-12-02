@@ -29,7 +29,7 @@ class TradeExecutionApplicationServiceTest {
         when(executionRecords.find(1L, "round:LONG:OPEN")).thenReturn(null);
         var service = service(credentials, executionPort, executionRecords);
 
-        var failure = assertThrows(ExecutionOutcomeException.class, () -> service.openByRuntime(
+        var failure = assertThrows(ExecutionOutcomeException.class, () -> service.openByRuntimeForHedgeRound(
             1L, 2L, 3L, "BTCUSDT", "BUY", "LONG", BigDecimal.ONE, BigDecimal.TEN,
             10, "ISOLATED", "round:LONG:OPEN", Instant.parse("2026-11-25T07:00:00Z"), 1L, "round:LONG"));
 
@@ -48,7 +48,7 @@ class TradeExecutionApplicationServiceTest {
         when(executionRecords.find(1L, "round:LONG:OPEN")).thenReturn(existing);
         var service = service(credentials, executionPort, executionRecords);
 
-        var failure = assertThrows(ExecutionOutcomeException.class, () -> service.openByRuntime(
+        var failure = assertThrows(ExecutionOutcomeException.class, () -> service.openByRuntimeForHedgeRound(
             1L, 2L, 3L, "BTCUSDT", "BUY", "LONG", BigDecimal.ONE, BigDecimal.TEN,
             10, "ISOLATED", "round:LONG:OPEN", Instant.parse("2026-11-25T07:00:00Z"), 1L, "round:LONG"));
 
@@ -65,12 +65,26 @@ class TradeExecutionApplicationServiceTest {
         when(executionRecords.find(1L, "round:LONG:OPEN")).thenThrow(new IllegalStateException("database unavailable"));
         var service = service(credentials, executionPort, executionRecords);
 
-        var failure = assertThrows(ExecutionOutcomeException.class, () -> service.openByRuntime(
+        var failure = assertThrows(ExecutionOutcomeException.class, () -> service.openByRuntimeForHedgeRound(
             1L, 2L, 3L, "BTCUSDT", "BUY", "LONG", BigDecimal.ONE, BigDecimal.TEN,
             10, "ISOLATED", "round:LONG:OPEN", Instant.parse("2026-11-25T07:00:00Z"), 1L, "round:LONG"));
 
         assertEquals(ExecutionOutcomeException.Outcome.UNKNOWN, failure.outcome());
         assertEquals(ExecutionOutcomeException.Stage.IDEMPOTENCY_RESERVATION, failure.stage());
+        verify(executionPort, never()).open(any());
+    }
+
+    @Test
+    void regularStrategyOpenByRuntimeKeepsOriginalPreflightExceptionType() {
+        var credentials = mock(QuantCredentialMapper.class);
+        var executionPort = mock(TradeExecutionPort.class);
+        var executionRecords = mock(ExecutionRecordService.class);
+        var service = service(credentials, executionPort, executionRecords);
+
+        assertThrows(org.dromara.common.core.exception.ServiceException.class, () -> service.openByRuntime(
+            1L, 2L, 3L, "BTCUSDT", "BUY", "LONG", BigDecimal.ONE, BigDecimal.TEN,
+            10, "ISOLATED", "regular:OPEN", Instant.parse("2026-11-25T07:00:00Z"), 1L, "regular:LONG"));
+        verify(executionRecords, never()).find(any(), anyString());
         verify(executionPort, never()).open(any());
     }
 
