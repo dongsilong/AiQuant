@@ -21,6 +21,7 @@ class StrategyRuntimeLeaseProjectionGuardSqlTest {
         int tradeGuard = xml.indexOf("lease_type}<>'TRADE'");
         int acceptedFillGuard = xml.indexOf("FROM quant_execution_record e");
         int acceptedOrderLookup = xml.indexOf("FROM quant_order o\n                    WHERE o.credential_id=e.credential_id", acceptedFillGuard);
+        int orderHistoryVerificationGuard = xml.indexOf("o.fill_history_verified_at IS NULL");
         int unresolvedJournalGuard = xml.indexOf("j.attribution_status IS NULL OR j.attribution_status<>'ATTRIBUTED'");
         int journalAllocationGuard = xml.indexOf("FROM quant_strategy_fill_journal j", unresolvedJournalGuard + 1);
         int orderFillGuard = xml.indexOf("FROM quant_order o\n              WHERE o.strategy_instance_id", acceptedFillGuard);
@@ -38,7 +39,16 @@ class StrategyRuntimeLeaseProjectionGuardSqlTest {
                 && acceptedGuard.contains("o.exchange_order_id=e.exchange_order_id"),
             "the pre-order-ledger barrier must target confirmed FILLED facts and match the exact exchange order");
 
-        assertTrue(unresolvedJournalGuard > acceptedOrderLookup && unresolvedJournalGuard < journalAllocationGuard
+        assertTrue(orderHistoryVerificationGuard > acceptedOrderLookup && orderHistoryVerificationGuard < unresolvedJournalGuard,
+            "sibling FILLED orders must have persisted order-level collection completeness before lease takeover");
+        String orderHistoryVerification = xml.substring(orderHistoryVerificationGuard, unresolvedJournalGuard);
+        assertTrue(orderHistoryVerification.contains("fill_history_verified_quantity<>o.executed_quantity")
+                && orderHistoryVerification.contains("fill_history_verified_trade_count")
+                && orderHistoryVerification.contains("SELECT COUNT(*)")
+                && orderHistoryVerification.contains("j.exchange_order_id=o.exchange_order_id"),
+            "order-level completeness must match verified quantity and raw journal cardinality");
+
+        assertTrue(unresolvedJournalGuard > orderHistoryVerificationGuard && unresolvedJournalGuard < journalAllocationGuard
                 && journalAllocationGuard < orderFillGuard,
             "each captured raw fill must be resolved and matched before order-level aggregate checks");
         String unresolvedJournal = xml.substring(unresolvedJournalGuard, journalAllocationGuard);
