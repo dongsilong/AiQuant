@@ -175,6 +175,15 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
      */
     @Override
     public ExecutionResult open(OpenPositionCommand command) {
+        return open(command, false);
+    }
+
+    @Override
+    public ExecutionResult openForHedgeRound(OpenPositionCommand command) {
+        return open(command, true);
+    }
+
+    private ExecutionResult open(OpenPositionCommand command, boolean classifyOutcome) {
         var prepared = new java.util.concurrent.atomic.AtomicReference<TradingPreparationService.Prepared>();
         int leverage = command.leverage() == null ? 1 : command.leverage();
         return execute("OPEN", command.credentialId(), command.strategyId(), command.strategyInstanceId(), command.credentialRuntimeVersion(), command.credential(), command.symbol(), command.idempotencyKey(),
@@ -190,7 +199,7 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
                     throw new org.dromara.quant.risk.OpenCapacityService.CapacityBlockedException("交易设置未准备好");
                 }
                 if ("LIVE".equalsIgnoreCase(command.runMode()) && prepared.get() != token) {
-                    throw new org.dromara.quant.risk.OpenCapacityService.CapacityBlockedException("交易设置在容量校验后发生变化，等待新的行情");
+                    throw new org.dromara.quant.risk.OpenCapacityService.CapacityBlockedException("交易设置在容量校验后变化，等待新的行情");
                 }
                 prepared.set(token);
                 if (token.rule() != null) {
@@ -218,7 +227,7 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
             }
             prepared.set(token);
             return token;
-        });
+        }, command.positionCycleKey(), classifyOutcome);
     }
 
     /**
@@ -347,8 +356,16 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
                                     String idempotencyKey, String runMode, ExecutionSafetyContext safety, ExchangeGateway.SymbolRule rule, Runnable beforeExchangeAction,
                                     Supplier<ExchangeGateway.OrderRequest> requestSupplier, OpenPositionCommand openCommand,
                                     Supplier<TradingPreparationService.Prepared> capacityPreparation, String positionCycleKey) {
+        return execute(operationType, credentialId, strategyId, strategyInstanceId, credentialRuntimeVersion, credential, symbol, idempotencyKey,
+            runMode, safety, rule, beforeExchangeAction, requestSupplier, openCommand, capacityPreparation, positionCycleKey, false);
+    }
+
+    private ExecutionResult execute(String operationType, Long credentialId, Long strategyId, Long strategyInstanceId, Long credentialRuntimeVersion, ExchangeGateway.Credential credential, String symbol,
+                                    String idempotencyKey, String runMode, ExecutionSafetyContext safety, ExchangeGateway.SymbolRule rule, Runnable beforeExchangeAction,
+                                    Supplier<ExchangeGateway.OrderRequest> requestSupplier, OpenPositionCommand openCommand,
+                                    Supplier<TradingPreparationService.Prepared> capacityPreparation, String positionCycleKey, boolean classifyStrategyOutcome) {
         requireIdempotency(idempotencyKey);
-        boolean strategyOpen = openCommand != null && strategyId != null && strategyInstanceId != null;
+        boolean strategyOpen = classifyStrategyOutcome && openCommand != null && strategyId != null && strategyInstanceId != null;
         QuantExecutionRecordReservation reservation;
         try {
             reservation = reserve(operationType, credentialId, strategyId, strategyInstanceId, symbol, idempotencyKey,
