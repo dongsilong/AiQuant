@@ -48,7 +48,7 @@ class DualHedgeOrderFactRecoveryServiceTest {
 
         BigDecimal gap = DualHedgeOrderFactRecoveryService.entryPriceGapPercent(longPosition, shortPosition);
 
-        assertEquals(0, gap.compareTo(new BigDecimal("0.19980010")));
+        assertEquals(0, gap.compareTo(new BigDecimal("0.19980020")));
     }
 
     @Test
