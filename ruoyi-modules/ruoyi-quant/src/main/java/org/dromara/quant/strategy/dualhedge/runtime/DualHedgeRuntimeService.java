@@ -132,7 +132,7 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
             current.leaseOperationLock.lock();
             try {
                 if (!current.closed) {
-                    snapshot = leaseService.acquireOrRenewSnapshot(instance.getId(), credential.getId(),
+                    snapshot = leaseService.acquireOrRenewComputeSnapshot(instance.getId(), strategy.getId(), credential.getId(),
                         symbol.getSymbol(), credential.getCredentialRuntimeVersion());
                 }
                 if (snapshot != null && !current.closed) {
@@ -152,15 +152,15 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
             closeRuntime(current);
             runtimes.remove(instance.getId(), current);
         }
-        StrategyRuntimeLeaseService.LeaseSnapshot snapshot = leaseService.acquireOrRenewSnapshot(
-            instance.getId(), credential.getId(), symbol.getSymbol(), credential.getCredentialRuntimeVersion());
+        StrategyRuntimeLeaseService.LeaseSnapshot snapshot = leaseService.acquireOrRenewComputeSnapshot(
+            instance.getId(), strategy.getId(), credential.getId(), symbol.getSymbol(), credential.getCredentialRuntimeVersion());
         if (snapshot == null) {
             long now = System.currentTimeMillis();
             Long nextLogAt = nextLeaseAcquireDiagnosticLogAt.get(instance.getId());
             if (nextLogAt == null || now >= nextLogAt) {
                 nextLeaseAcquireDiagnosticLogAt.put(instance.getId(), now + 60_000L);
-                Map<String, Object> owner = leaseService.inspectActiveLeaseOwner(
-                    credential.getId(), symbol.getSymbol(), instance.getId());
+                Map<String, Object> owner = leaseService.inspectActiveComputeLeaseOwner(
+                    credential.getId(), symbol.getSymbol(), instance.getId(), strategy.getId());
                 Object ownerInstanceId = owner == null ? null : owner.get("ownerInstanceId");
                 Object ownerTokenMatches = owner == null ? null : owner.get("ownerTokenMatches");
                 boolean sameOwnerToken = Boolean.TRUE.equals(ownerTokenMatches)
@@ -613,7 +613,7 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
                         runtime.leaseOperationLock.lock();
                         try {
                             if (!runtime.closed) {
-                                snapshot = leaseService.acquireOrRenewSnapshot(runtime.instance.getId(),
+                                snapshot = leaseService.acquireOrRenewComputeSnapshot(runtime.instance.getId(), runtime.instance.getStrategyId(),
                                     runtime.credential.getId(), runtime.symbol.getSymbol(),
                                     runtime.credential.getCredentialRuntimeVersion());
                             }
@@ -683,7 +683,7 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
             return;
         }
         try {
-            leaseService.release(runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol());
+            leaseService.releaseCompute(runtime.instance.getId(), runtime.instance.getStrategyId(), runtime.credential.getId(), runtime.symbol.getSymbol());
             runtime.leaseSnapshot = null;
         } finally {
             runtime.leaseOperationLock.unlock();
