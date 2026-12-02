@@ -77,6 +77,21 @@ class DualHedgeSignalDispatchServiceTest {
     }
 
     @Test
+    void releasesTradingLeaseWhenOwnershipCannotBeConfirmed() {
+        QuantStrategyHedgeRound round = round();
+        configureAccount(round);
+        doThrow(new IllegalStateException("lease ownership changed"))
+            .when(leaseService).requireCurrentOwner(2L, 3L, "BTCUSDT", 7L);
+
+        service.dispatchSignal(round);
+
+        verify(leaseService).release(2L, 3L, "BTCUSDT");
+        verify(tradeExecutionService, never()).prepareOpenForRuntime(any(), any(), anyInt(), any());
+        verify(roundService, never()).tryBeginOpening(any());
+        verify(executionService, never()).dispatchOpening(any(), any(), any(), any());
+    }
+
+    @Test
     void claimsFreshSignalOnlyAfterHedgeModeIsVerifiedThenDispatches() {
         QuantStrategyHedgeRound round = round();
         configureAccount(round);
