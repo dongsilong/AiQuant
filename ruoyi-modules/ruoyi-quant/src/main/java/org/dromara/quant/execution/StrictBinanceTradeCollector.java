@@ -142,17 +142,26 @@ public class StrictBinanceTradeCollector {
                 }
                 return page;
             });
+            if (order.executedQuantity() == null || order.executedQuantity().signum() <= 0) {
+                throw new IllegalStateException("Binance order has fills but no positive executed quantity; per-order completeness unproven");
+            }
+            java.math.BigDecimal collectedQuantity = java.math.BigDecimal.ZERO;
             for (ExchangeGateway.TradeSnapshot trade : orderTrades) {
                 if (trade == null || trade.tradeId() == null || trade.tradeId() <= 0
                     || trade.orderId() == null || !order.orderId().equals(trade.orderId())
                     || trade.symbol() == null || !normalizedSymbol.equalsIgnoreCase(trade.symbol()) || trade.time() == null
-                    || trade.time().isBefore(queryStart) || trade.time().isAfter(queryEnd)) {
-                    throw new IllegalStateException("Binance per-order trade page contains invalid or mismatched identity");
+                    || trade.time().isBefore(queryStart) || trade.time().isAfter(queryEnd)
+                    || trade.quantity() == null || trade.quantity().signum() <= 0) {
+                    throw new IllegalStateException("Binance per-order trade page contains invalid identity or quantity");
                 }
+                collectedQuantity = collectedQuantity.add(trade.quantity());
                 ExchangeGateway.TradeSnapshot prior = unique.putIfAbsent(trade.tradeId(), trade);
                 if (prior != null && !prior.equals(trade)) {
                     throw new IllegalStateException("Conflicting Binance TradeId across per-order queries");
                 }
+            }
+            if (collectedQuantity.compareTo(order.executedQuantity()) != 0) {
+                throw new IllegalStateException("Binance per-order fill quantity does not match order executed quantity; completeness unproven");
             }
         }
         List<ExchangeGateway.TradeSnapshot> sorted = new ArrayList<>(unique.values());
