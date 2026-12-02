@@ -1178,14 +1178,14 @@ public class TradingReconciliationService {
                 .max(Instant::compareTo).orElseThrow();
             List<ExchangeGateway.TradeSnapshot> verifiedTrades = tradeCollector.collectByOrders(
                 exchangeCredential, symbol, verifiedOrders, historyStart, historyEnd);
-            return transaction.execute(status -> {
+            int marked = transaction.execute(status -> {
                 lease.assertOwnedForCommit();
                 syncOrders(credential, verifiedOrders);
-                int accepted = syncTrades(credential, verifiedTrades);
+                syncTrades(credential, verifiedTrades);
                 Map<Long, List<ExchangeGateway.TradeSnapshot>> tradesByOrder = verifiedTrades.stream()
                     .collect(java.util.stream.Collectors.groupingBy(ExchangeGateway.TradeSnapshot::orderId));
                 LocalDateTime verifiedAt = LocalDateTime.now(ZoneOffset.UTC);
-                int marked = 0;
+                int verifiedCount = 0;
                 for (ExchangeGateway.OrderSnapshot order : verifiedOrders) {
                     List<ExchangeGateway.TradeSnapshot> orderTrades = tradesByOrder.getOrDefault(order.orderId(), List.of());
                     BigDecimal collectedQuantity = orderTrades.stream()
@@ -1198,13 +1198,22 @@ public class TradingReconciliationService {
                         collectedQuantity, orderTrades.size(), verifiedAt) != 1) {
                         throw new IllegalStateException("订单级成交核验标记未能持久化 orderId=" + order.orderId());
                     }
-                    marked++;
+                    verifiedCount++;
                 }
-                if (tradeCycleProjectionService != null && accepted > 0) {
+                if (tradeCycleProjectionService != null) {
                     tradeCycleProjectionService.markDirty(credential.getId(), symbol);
                 }
-                return marked;
+                return verifiedCount;
             });
+            if (marked > 0 && tradeCycleProjectionService != null) {
+                try {
+                    tradeCycleProjectionService.projectNow(credential.getId(), symbol);
+                } catch (RuntimeException projectionFailure) {
+                    log.warn("订单级成交核验已提交，但交易周期投影仍待恢复 credentialId={} symbol={} reason={}",
+                        credential.getId(), symbol, projectionFailure.getMessage());
+                }
+            }
+            return marked;
         } catch (RuntimeException failure) {
             log.warn("周期订单级成交完整性核验暂未完成，保留待核验状态 credentialId={} symbol={} candidateCount={} reason={}",
                 credential.getId(), symbol, pending.size(), failure.getMessage());
