@@ -119,7 +119,7 @@ class DualHedgeLocalProtectionServiceTest {
         DualHedgeLocalProtectionService service = new DualHedgeLocalProtectionService(
             stateService, positionMapper, credentialMapper, instanceMapper, leaseService, marketStreamHub,
             gateway, properties, tradingRuleCache, executionService, executionRecordService,
-            positionSnapshotQuery, protectionOrderService, roundService);
+            positionSnapshotQuery, protectionOrderService, roundService, strategyMapper, symbolMapper, notificationService);
         try {
             service.reconcile();
 
