@@ -5,7 +5,7 @@
 SELECT *
 FROM quant_order
 WHERE credential_id=#{credentialId}
-  AND UPPER(symbol)=UPPER(#{symbol})
+  AND symbol=#{symbol}
   AND exchange_order_id IS NOT NULL
   AND executed_quantity>0
   AND status IN ('FILLED','PARTIALLY_FILLED')
