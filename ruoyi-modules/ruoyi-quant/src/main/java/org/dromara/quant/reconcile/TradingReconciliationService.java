@@ -118,6 +118,7 @@ public class TradingReconciliationService {
     private final ConcurrentHashMap<Long, java.util.concurrent.atomic.AtomicLong> runtimeSnapshotGenerations = new ConcurrentHashMap<>();
     private static final Duration RUNTIME_POSITION_CACHE_AGE = Duration.ofSeconds(20);
     private static final Duration FILL_HISTORY_RECONCILE_WINDOW = Duration.ofDays(6);
+    private static final int MAX_PENDING_FILL_HISTORY_VERIFICATIONS_PER_SYMBOL = 5;
     private static final Duration INCOME_HISTORY_RECONCILE_WINDOW = Duration.ofDays(6);
     /** Current wallet snapshots cannot reconstruct balances for historical fills. */
     private static final Duration POST_FILL_BALANCE_CAPTURE_WINDOW = Duration.ofMinutes(2);
@@ -1138,6 +1139,80 @@ public class TradingReconciliationService {
     }
 
     /**
+     * Periodically prove recent LIVE order fill completeness using Binance's exact symbol + orderId endpoint.
+     * This is deliberately independent of the account-wide time-window cursor.
+     */
+    private int verifyPendingOrderFillHistory(QuantCredential credential, ExchangeGateway.Credential exchangeCredential,
+                                              String symbol, TradeHistoryCollectionLeaseService.Lease lease) {
+        if (!"LIVE".equalsIgnoreCase(credential.getRunMode())) {
+            return 0;
+        }
+        List<QuantOrder> pending = orderMapper.selectPendingFillHistoryVerificationOrders(
+            credential.getId(), symbol, MAX_PENDING_FILL_HISTORY_VERIFICATIONS_PER_SYMBOL);
+        if (pending == null || pending.isEmpty()) {
+            return 0;
+        }
+        try {
+            List<ExchangeGateway.OrderSnapshot> verifiedOrders = new ArrayList<>(pending.size());
+            for (QuantOrder localOrder : pending) {
+                if (localOrder.getExchangeOrderId() == null || localOrder.getExchangeOrderId() <= 0) {
+                    continue;
+                }
+                ExchangeGateway.OrderSnapshot snapshot = gateway.queryOrder(
+                    exchangeCredential, symbol, localOrder.getExchangeOrderId(), null);
+                validateSyncOrderSnapshot(snapshot, symbol);
+                if (!localOrder.getExchangeOrderId().equals(snapshot.orderId())
+                    || snapshot.executedQuantity() == null || snapshot.executedQuantity().signum() <= 0
+                    || snapshot.createTime() == null || snapshot.updateTime() == null) {
+                    throw new IllegalStateException("Binance 精确订单事实不足，暂不能证明成交历史完整 orderId="
+                        + localOrder.getExchangeOrderId());
+                }
+                verifiedOrders.add(snapshot);
+            }
+            if (verifiedOrders.isEmpty()) {
+                return 0;
+            }
+            Instant historyStart = verifiedOrders.stream().map(ExchangeGateway.OrderSnapshot::createTime)
+                .min(Instant::compareTo).orElseThrow();
+            Instant historyEnd = verifiedOrders.stream().map(ExchangeGateway.OrderSnapshot::updateTime)
+                .max(Instant::compareTo).orElseThrow();
+            List<ExchangeGateway.TradeSnapshot> verifiedTrades = tradeCollector.collectByOrders(
+                exchangeCredential, symbol, verifiedOrders, historyStart, historyEnd);
+            return transaction.execute(status -> {
+                lease.assertOwnedForCommit();
+                syncOrders(credential, verifiedOrders);
+                int accepted = syncTrades(credential, verifiedTrades);
+                Map<Long, List<ExchangeGateway.TradeSnapshot>> tradesByOrder = verifiedTrades.stream()
+                    .collect(java.util.stream.Collectors.groupingBy(ExchangeGateway.TradeSnapshot::orderId));
+                LocalDateTime verifiedAt = LocalDateTime.now(ZoneOffset.UTC);
+                int marked = 0;
+                for (ExchangeGateway.OrderSnapshot order : verifiedOrders) {
+                    List<ExchangeGateway.TradeSnapshot> orderTrades = tradesByOrder.getOrDefault(order.orderId(), List.of());
+                    BigDecimal collectedQuantity = orderTrades.stream()
+                        .map(ExchangeGateway.TradeSnapshot::quantity)
+                        .reduce(BigDecimal.ZERO, BigDecimal::add);
+                    if (collectedQuantity.compareTo(order.executedQuantity()) != 0) {
+                        throw new IllegalStateException("订单级成交核验数量与交易所订单不一致 orderId=" + order.orderId());
+                    }
+                    if (orderMapper.markFillHistoryVerified(credential.getId(), symbol, order.orderId(),
+                        collectedQuantity, orderTrades.size(), verifiedAt) != 1) {
+                        throw new IllegalStateException("订单级成交核验标记未能持久化 orderId=" + order.orderId());
+                    }
+                    marked++;
+                }
+                if (tradeCycleProjectionService != null && accepted > 0) {
+                    tradeCycleProjectionService.markDirty(credential.getId(), symbol);
+                }
+                return marked;
+            });
+        } catch (RuntimeException failure) {
+            log.warn("周期订单级成交完整性核验暂未完成，保留待核验状态 credentialId={} symbol={} candidateCount={} reason={}",
+                credential.getId(), symbol, pending.size(), failure.getMessage());
+            return 0;
+        }
+    }
+
+    /**
      * Binance income history is retained for up to six months. A missing cursor is
      * a bootstrap, not proof that the recent scheduler window is the full history.
      */
@@ -1216,6 +1291,11 @@ public class TradingReconciliationService {
                         }
                     }
                 });
+                int verifiedOrders = verifyPendingOrderFillHistory(credential, exchangeCredential, symbol, lease);
+                if (verifiedOrders > 0) {
+                    log.info("周期订单级成交完整性核验完成 credentialId={} symbol={} verifiedOrderCount={}",
+                        credential.getId(), symbol, verifiedOrders);
+                }
                 processedSymbols.add(symbol);
                 if (hasBacklog) {
                     fillHistoryBacklogSymbols++;
