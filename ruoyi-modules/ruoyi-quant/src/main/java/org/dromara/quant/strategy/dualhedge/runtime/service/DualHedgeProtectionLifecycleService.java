@@ -186,10 +186,17 @@ public class DualHedgeProtectionLifecycleService {
 
         QuantCredential credential = executionService.requireCredential(position.getCredentialId());
         boolean live = !"PAPER".equalsIgnoreCase(credential.getRunMode());
-        var hardStop = protectionOrderService.ensureMarginHardStop(
-            position.getCredentialId(), position, HARD_STOP_ROI, live);
-        if (hardStop == null) {
-            throw new IllegalStateException("双开腿 -3% 整仓硬止损尚未创建或确认");
+        RuntimeException hardStopFailure = null;
+        try {
+            var hardStop = protectionOrderService.ensureMarginHardStop(
+                position.getCredentialId(), position, HARD_STOP_ROI, live);
+            if (hardStop == null) {
+                throw new IllegalStateException("双开腿 -3% 整仓硬止损尚未创建或确认");
+            }
+        } catch (RuntimeException ex) {
+            // 硬止损与策略止盈是独立保护目标；硬止损未确认不能阻止止盈目标尝试，
+            // 但异常仍会向上抛出，使本腿保持 exchangeProtectionReady=false。
+            hardStopFailure = ex;
         }
 
         List<ProtectionSignal> desired = new java.util.ArrayList<>();
@@ -226,10 +233,20 @@ public class DualHedgeProtectionLifecycleService {
             state.setTrailingStopRoi(lockRoi);
         }
 
-        protectionOrderService.syncStrategyProtections(position.getCredentialId(), position,
-            state.getInitialPositionQty(), desired, null,
-            state.getFirstTakeProfitLocalExecutedQty() == null ? ZERO : state.getFirstTakeProfitLocalExecutedQty(),
-            live);
+        try {
+            protectionOrderService.syncStrategyProtections(position.getCredentialId(), position,
+                state.getInitialPositionQty(), desired, null,
+                state.getFirstTakeProfitLocalExecutedQty() == null ? ZERO : state.getFirstTakeProfitLocalExecutedQty(),
+                live);
+        } catch (RuntimeException ex) {
+            if (hardStopFailure == null) {
+                throw ex;
+            }
+            hardStopFailure.addSuppressed(ex);
+        }
+        if (hardStopFailure != null) {
+            throw hardStopFailure;
+        }
     }
 
     private boolean isOpenDualLeg(QuantStrategyPositionState state) {
