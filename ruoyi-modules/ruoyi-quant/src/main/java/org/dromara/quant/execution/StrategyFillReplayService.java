@@ -5,6 +5,7 @@ import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
 import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.order.domain.QuantOrder;
+import org.dromara.quant.execution.domain.QuantExecutionRecord;
 import org.dromara.quant.order.mapper.QuantOrderMapper;
 import org.dromara.quant.market.domain.QuantSymbol;
 import org.dromara.quant.market.mapper.QuantSymbolMapper;
@@ -38,6 +39,8 @@ public class StrategyFillReplayService {
     @NonNull private final StrictBinanceTradeCollector collector;
     @NonNull private final StrategyPositionProjectionMapper provenance;
     @NonNull private final StrategyPositionProjectionService projector;
+    @NonNull private final ExecutionRecordService executions;
+    @NonNull private final StrategyOrderIntentService orderIntents;
 
     /**
      * Collect and replay the full supported Binance history for one persisted instance.
@@ -151,56 +154,119 @@ public class StrategyFillReplayService {
         sorted.sort(Comparator.comparing(ExchangeGateway.TradeSnapshot::time).thenComparing(ExchangeGateway.TradeSnapshot::tradeId));
 
         List<VerifiedFill> verified = new ArrayList<>(sorted.size());
-        Long strategyId = expectedStrategyId;
+        Map<StrategyPositionAccounting.PositionSide, LegacyCycleCursor> activeCycles =
+            new EnumMap<>(StrategyPositionAccounting.PositionSide.class);
+        Set<Long> migratedIntentOrderIds = new HashSet<>();
         for (var trade : sorted) {
             QuantOrder order = orders.selectOne(new LambdaQueryWrapper<QuantOrder>()
                 .eq(QuantOrder::getCredentialId, credentialId)
                 .eq(QuantOrder::getSymbol, normalizedSymbol)
                 .eq(QuantOrder::getExchangeOrderId, trade.orderId()));
-            Map<String, Object> origin = provenance.verifiedIntent(credentialId, normalizedSymbol, trade.orderId());
-            if (origin == null || !(origin.get("position_side") instanceof String) || !(origin.get("fill_role") instanceof String)
-                || !(origin.get("strategy_instance_id") instanceof Number) || !(origin.get("strategy_id") instanceof Number)) {
+            if (order == null || !Objects.equals(order.getCredentialId(), credentialId)
+                || !Objects.equals(order.getExchangeOrderId(), trade.orderId())
+                || !Objects.equals(order.getStrategyId(), expectedStrategyId)
+                || !Objects.equals(order.getStrategyInstanceId(), instanceId)
+                || order.getClientOrderId() == null || order.getClientOrderId().isBlank()) {
                 return quarantined(trade.tradeId());
             }
-            long originInstanceId = ((Number) origin.get("strategy_instance_id")).longValue();
-            long originStrategyId = ((Number) origin.get("strategy_id")).longValue();
-            if (originInstanceId <= 0 || originStrategyId <= 0 || instanceId != originInstanceId
-                || strategyId != null && strategyId != originStrategyId) {
-                return quarantined(trade.tradeId());
-            }
-            strategyId = originStrategyId;
             String orderSymbol;
             try {
-                orderSymbol = TradingSymbolValidator.normalize(order == null ? null : order.getSymbol());
+                orderSymbol = TradingSymbolValidator.normalize(order.getSymbol());
             } catch (IllegalArgumentException invalidOrderSymbol) {
                 return quarantined(trade.tradeId());
             }
-            if (order == null || !Objects.equals(order.getCredentialId(), credentialId)
-                || !normalizedSymbol.equals(orderSymbol) || !Objects.equals(order.getExchangeOrderId(), trade.orderId())
-                || order.getClientOrderId() == null || !order.getClientOrderId().equals(origin.get("client_order_id"))
-                || !Objects.equals(order.getStrategyId(), originStrategyId)
-                || !Objects.equals(order.getStrategyInstanceId(), originInstanceId)) {
+            if (!normalizedSymbol.equals(orderSymbol)) {
                 return quarantined(trade.tradeId());
             }
+
+            Map<String, Object> origin = provenance.verifiedIntent(credentialId, normalizedSymbol, trade.orderId());
+            QuantExecutionRecord legacyExecution = null;
             final StrategyPositionAccounting.PositionSide side;
             final StrategyPositionAccounting.Role role;
-            try {
-                side = StrategyPositionAccounting.PositionSide.valueOf((String) origin.get("position_side"));
-                role = StrategyPositionAccounting.Role.valueOf((String) origin.get("fill_role"));
-            } catch (IllegalArgumentException invalidOrigin) {
-                return quarantined(trade.tradeId());
+            String existingCycleKey = null;
+            String expectedClientOrderId;
+            if (origin != null) {
+                if (!(origin.get("position_side") instanceof String originSide)
+                    || !(origin.get("fill_role") instanceof String originRole)
+                    || !(origin.get("strategy_instance_id") instanceof Number originInstance)
+                    || !(origin.get("strategy_id") instanceof Number originStrategy)
+                    || originInstance.longValue() != instanceId || originStrategy.longValue() != expectedStrategyId) {
+                    return quarantined(trade.tradeId());
+                }
+                try {
+                    side = StrategyPositionAccounting.PositionSide.valueOf(originSide);
+                    role = StrategyPositionAccounting.Role.valueOf(originRole);
+                } catch (IllegalArgumentException invalidOrigin) {
+                    return quarantined(trade.tradeId());
+                }
+                if (!(origin.get("position_cycle_key") instanceof String cycleKey) || cycleKey.isBlank()) {
+                    return quarantined(trade.tradeId());
+                }
+                existingCycleKey = cycleKey;
+                expectedClientOrderId = String.valueOf(origin.get("client_order_id"));
+                if (!trade.side().equalsIgnoreCase(String.valueOf(origin.get("exchange_side")))) {
+                    return quarantined(trade.tradeId());
+                }
+            } else {
+                legacyExecution = executions.findStrategyExecutionByExchangeOrderId(credentialId, normalizedSymbol, trade.orderId());
+                if (!isVerifiedLegacyExecution(legacyExecution, order, credentialId, instanceId, expectedStrategyId, normalizedSymbol)) {
+                    return quarantined(trade.tradeId());
+                }
+                try {
+                    role = StrategyPositionAccounting.Role.valueOf(legacyExecution.getOperationType().toUpperCase(Locale.ROOT));
+                } catch (IllegalArgumentException invalidRole) {
+                    return quarantined(trade.tradeId());
+                }
+                boolean longSide = ("OPEN".equals(role.name())) == "BUY".equalsIgnoreCase(order.getSide());
+                side = longSide ? StrategyPositionAccounting.PositionSide.LONG : StrategyPositionAccounting.PositionSide.SHORT;
+                expectedClientOrderId = legacyExecution.getClientOrderId();
+                if (!Objects.equals(order.getReduceOnly(), role == StrategyPositionAccounting.Role.CLOSE)) {
+                    return quarantined(trade.tradeId());
+                }
             }
+
             String orderPositionSide = order.getPositionSide() == null ? null : order.getPositionSide().toUpperCase(Locale.ROOT);
             String fillPositionSide = trade.positionSide() == null ? null : trade.positionSide().toUpperCase(Locale.ROOT);
             String expectedExchangeSide = (side == StrategyPositionAccounting.PositionSide.LONG) == (role == StrategyPositionAccounting.Role.OPEN)
                 ? "BUY" : "SELL";
             if (order.getSide() == null || !order.getSide().equalsIgnoreCase(trade.side())
                 || !expectedExchangeSide.equalsIgnoreCase(trade.side())
-                || !trade.side().equalsIgnoreCase(String.valueOf(origin.get("exchange_side")))
+                || !order.getClientOrderId().equals(expectedClientOrderId)
                 || orderPositionSide == null || !Set.of("BOTH", side.name()).contains(orderPositionSide)
                 || fillPositionSide != null && !Set.of("BOTH", side.name()).contains(fillPositionSide)
                 || fillPositionSide != null && orderPositionSide != null && !fillPositionSide.equals(orderPositionSide)) {
                 return quarantined(trade.tradeId());
+            }
+
+            LegacyCycleCursor activeCycle = activeCycles.get(side);
+            String positionCycleKey;
+            if (role == StrategyPositionAccounting.Role.OPEN) {
+                if (activeCycle == null) {
+                    positionCycleKey = existingCycleKey == null ? "LEGACY-" + trade.orderId() : existingCycleKey;
+                    activeCycle = new LegacyCycleCursor(positionCycleKey, BigDecimal.ZERO);
+                } else {
+                    if (existingCycleKey != null && !existingCycleKey.equals(activeCycle.positionCycleKey())) {
+                        return quarantined(trade.tradeId());
+                    }
+                    positionCycleKey = activeCycle.positionCycleKey();
+                }
+                activeCycles.put(side, new LegacyCycleCursor(positionCycleKey,
+                    activeCycle.openQuantity().add(trade.quantity())));
+            } else {
+                if (activeCycle == null || activeCycle.openQuantity().compareTo(trade.quantity()) < 0
+                    || existingCycleKey != null && !existingCycleKey.equals(activeCycle.positionCycleKey())) {
+                    return quarantined(trade.tradeId());
+                }
+                positionCycleKey = activeCycle.positionCycleKey();
+                BigDecimal remaining = activeCycle.openQuantity().subtract(trade.quantity());
+                if (remaining.signum() == 0) {
+                    activeCycles.remove(side);
+                } else {
+                    activeCycles.put(side, new LegacyCycleCursor(positionCycleKey, remaining));
+                }
+            }
+            if (origin == null && migratedIntentOrderIds.add(trade.orderId())) {
+                orderIntents.recordLegacyVerified(order, legacyExecution, side, role, positionCycleKey);
             }
             verified.add(new VerifiedFill(order, trade, side, role));
         }
@@ -230,11 +296,35 @@ public class StrategyFillReplayService {
         return new ReplayResult(verified.size(), 0, List.of());
     }
 
+    private static boolean isVerifiedLegacyExecution(QuantExecutionRecord execution, QuantOrder order,
+                                                     long credentialId, long instanceId, long strategyId,
+                                                     String normalizedSymbol) {
+        if (execution == null || !Set.of("CONFIRMED", "RECOVERED").contains(execution.getExecutionStatus())
+            || !Objects.equals(execution.getCredentialId(), credentialId)
+            || !Objects.equals(execution.getStrategyId(), strategyId)
+            || !Objects.equals(execution.getStrategyInstanceId(), instanceId)
+            || !Objects.equals(execution.getExchangeOrderId(), order.getExchangeOrderId())
+            || !Objects.equals(execution.getClientOrderId(), order.getClientOrderId())
+            || execution.getOperationType() == null
+            || !Set.of("OPEN", "CLOSE").contains(execution.getOperationType().toUpperCase(Locale.ROOT))
+            || order.getSide() == null || !Set.of("BUY", "SELL").contains(order.getSide().toUpperCase(Locale.ROOT))) {
+            return false;
+        }
+        try {
+            return normalizedSymbol.equals(TradingSymbolValidator.normalize(execution.getSymbol()));
+        } catch (IllegalArgumentException invalidSymbol) {
+            return false;
+        }
+    }
+
     private ReplayResult quarantined(Long tradeId) {
         return new ReplayResult(0, 1, tradeId == null ? List.of() : List.of(tradeId));
     }
 
     private record InstanceScope(String symbol, Instant createdAt, long strategyId) {
+    }
+
+    private record LegacyCycleCursor(String positionCycleKey, java.math.BigDecimal openQuantity) {
     }
 
     private record VerifiedFill(QuantOrder order, ExchangeGateway.TradeSnapshot trade,
