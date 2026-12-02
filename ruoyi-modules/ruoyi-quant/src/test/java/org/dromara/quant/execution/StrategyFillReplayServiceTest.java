@@ -190,7 +190,7 @@ class StrategyFillReplayServiceTest {
         assertEquals(0, result.projected());
         assertEquals(List.of(2L), result.quarantineTradeIds());
         verify(mapper).verifiedIntent(1L, "BTCUSDT", 99L);
-        verify(projector, never()).project(anyLong(), any(), any(), any(), any());
+        verify(projector, never()).projectHistorical(anyLong(), any(), any(), any(), any(), anyBoolean());
         verify(projector).blockReplay(30L);
     }
 
@@ -205,7 +205,7 @@ class StrategyFillReplayServiceTest {
         assertEquals(0, result.projected());
         assertEquals(1, result.quarantined());
         assertEquals(List.of(3L), result.quarantineTradeIds());
-        verify(projector, never()).project(anyLong(), any(), any(), any(), any());
+        verify(projector, never()).projectHistorical(anyLong(), any(), any(), any(), any(), anyBoolean());
         verify(projector).blockReplay(30L);
     }
 
@@ -221,7 +221,7 @@ class StrategyFillReplayServiceTest {
         assertEquals(0, outcome.projected());
         assertEquals(1, outcome.quarantined());
         assertEquals(List.of(3L), outcome.quarantineTradeIds());
-        verify(projector, never()).project(anyLong(), any(), any(), any(), any());
+        verify(projector, never()).projectHistorical(anyLong(), any(), any(), any(), any(), anyBoolean());
         verify(projector).blockReplay(30L);
     }
 
@@ -239,7 +239,7 @@ class StrategyFillReplayServiceTest {
 
         assertEquals(0, result.projected());
         assertEquals(List.of(3L), result.quarantineTradeIds());
-        verify(projector, never()).project(anyLong(), any(), any(), any(), any());
+        verify(projector, never()).projectHistorical(anyLong(), any(), any(), any(), any(), anyBoolean());
         verify(projector).blockReplay(30L);
     }
 
@@ -257,7 +257,7 @@ class StrategyFillReplayServiceTest {
 
         assertEquals(0, result.projected());
         assertEquals(List.of(2L), result.quarantineTradeIds());
-        verify(projector, never()).project(anyLong(), any(), any(), any(), any());
+        verify(projector, never()).projectHistorical(anyLong(), any(), any(), any(), any(), anyBoolean());
         verify(projector).blockReplay(30L);
     }
 
@@ -276,7 +276,7 @@ class StrategyFillReplayServiceTest {
         assertEquals(0, result.projected());
         assertEquals(List.of(2L), result.quarantineTradeIds());
         verify(projector, never()).beginReplay(anyLong());
-        verify(projector, never()).project(anyLong(), any(), any(), any(), any());
+        verify(projector, never()).projectHistorical(anyLong(), any(), any(), any(), any(), anyBoolean());
         verify(projector).blockReplay(30L);
     }
 
@@ -306,7 +306,7 @@ class StrategyFillReplayServiceTest {
 
         verify(projector).blockReplay(30L);
         verify(projector, never()).beginReplay(anyLong());
-        verify(projector, never()).project(anyLong(), any(), any(), any(), any());
+        verify(projector, never()).projectHistorical(anyLong(), any(), any(), any(), any(), anyBoolean());
     }
 
     @Test
