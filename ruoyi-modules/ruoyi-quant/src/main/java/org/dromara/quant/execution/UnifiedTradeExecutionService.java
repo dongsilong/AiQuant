@@ -428,6 +428,14 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
                 }
                 preparationEpoch = verifier.requireCurrentEpoch(strategyInstanceId, credentialId, symbol, credentialRuntimeVersion);
             }
+            if ("TESTNET".equalsIgnoreCase(runMode) && strategyId != null && strategyInstanceId != null
+                && positionCycleKey != null) {
+                var verifier = runtimeLease;
+                if (verifier == null) {
+                    throw new IllegalStateException("TESTNET 策略执行缺少租约验证器");
+                }
+                preparationEpoch = verifier.requireCurrentEpoch(strategyInstanceId, credentialId, symbol, credentialRuntimeVersion);
+            }
             if ("LIVE".equalsIgnoreCase(runMode) && strategyInstanceId != null && openCommand != null) {
                 var verifier = liveUserStreamLease;
                 if (verifier == null) {
@@ -540,7 +548,8 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
                         ? "LONG" : "SHORT";
                     preDispatch.recordTestnetStrategyOrderIntent(credentialId, strategyId, strategyInstanceId, symbol,
                         idempotencyKey, request.clientOrderId(), operationType, logicalPositionSide, request.side(),
-                        request.reduceOnly(), positionCycleKey);
+                        request.reduceOnly(), positionCycleKey,
+                        runtimeLease.requireCurrentEpoch(strategyInstanceId, credentialId, symbol, credentialRuntimeVersion));
                 }
                 exchangeAttempted = true;
                 long orderStarted = System.nanoTime();
