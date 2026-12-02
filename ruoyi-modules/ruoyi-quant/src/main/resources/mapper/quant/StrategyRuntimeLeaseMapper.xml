@@ -98,6 +98,9 @@ WHERE credential_id=#{credentialId} AND symbol=#{symbol}
                 AND o.symbol=#{symbol}
                 AND o.exchange_order_id IS NOT NULL
                 AND UPPER(o.status) IN ('FILLED', 'PARTIALLY_FILLED')
+                -- Binance userTrades only supports a rolling three-month history window.
+                -- Older legacy orders retain the existing journal/allocation barriers rather than becoming permanently unclaimable.
+                AND o.exchange_created_at>=DATE_SUB(UTC_TIMESTAMP(), INTERVAL 3 MONTH)
                 AND (
                     o.fill_history_verified_at IS NULL
                     OR o.fill_history_verified_quantity IS NULL
