@@ -39,11 +39,11 @@ public class StrategyPositionProjectionService {
         this.tx.setTimeout(8);
     }
 
-    public String currentRuntimeCycleKey(long instanceId, String legKey) {
-        if (instanceId <= 0 || legKey == null || legKey.isBlank()) {
+    public String currentRuntimeCycleKey(long instanceId, String legKey, BigDecimal expectedQuantity, BigDecimal expectedEntryPrice) {
+        if (instanceId <= 0 || legKey == null || legKey.isBlank() || expectedQuantity == null) {
             throw new IllegalArgumentException("Invalid runtime position-cycle lookup identity");
         }
-        return runtimeProjection.currentCycleKey(instanceId, legKey);
+        return runtimeProjection.currentCycleKey(instanceId, legKey, expectedQuantity, expectedEntryPrice);
     }
 
     private static long asLong(Map<String, Object> map, String name) {
