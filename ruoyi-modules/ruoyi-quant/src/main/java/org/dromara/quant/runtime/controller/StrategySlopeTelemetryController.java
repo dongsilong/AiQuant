@@ -1,11 +1,14 @@
 package org.dromara.quant.runtime.controller;
 
 import cn.dev33.satoken.annotation.SaCheckPermission;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
 import org.dromara.common.satoken.utils.LoginHelper;
 import org.dromara.quant.credential.domain.QuantCredential;
 import org.dromara.quant.credential.mapper.QuantCredentialMapper;
+import org.dromara.quant.market.controller.SseEventDispatcher;
+import org.dromara.quant.market.controller.SseResponseReadyGate;
 import org.dromara.quant.strategy.klineslope.runtime.StrategySlopeTelemetryHub;
 import org.dromara.quant.strategy.klineslope.runtime.StrategySlopeMonitorService;
 import org.dromara.quant.strategy.domain.QuantStrategy;
@@ -41,7 +44,8 @@ public class StrategySlopeTelemetryController {
      */
     @SaCheckPermission("quant:terminal:list")
     @GetMapping(value = "/slope/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
-    public SseEmitter stream(HttpServletResponse response, @RequestParam Long strategyId, @RequestParam Long credentialId,
+    public SseEmitter stream(HttpServletRequest request, HttpServletResponse response,
+                             @RequestParam Long strategyId, @RequestParam Long credentialId,
                              @RequestParam(required = false) String interval) {
         QuantStrategy strategy = strategyMapper.selectById(strategyId);
         strategyService.checkAccess(strategy);
@@ -55,11 +59,14 @@ public class StrategySlopeTelemetryController {
         response.setHeader("Cache-Control", "no-cache");
         response.setHeader("X-Accel-Buffering", "no");
         SseEmitter emitter = new SseEmitter(0L);
+        SseResponseReadyGate responseReady = new SseResponseReadyGate(request);
         AtomicReference<AutoCloseable> telemetrySubscription = new AtomicReference<>();
         AtomicReference<AutoCloseable> monitorSubscription = new AtomicReference<>();
         AtomicBoolean cleaned = new AtomicBoolean();
         Runnable cleanup = () -> {
             cleaned.set(true);
+            dispatcher.close();
+            responseReady.close();
             AutoCloseable monitor = monitorSubscription.getAndSet(null);
             if (monitor != null) {
                 try {
@@ -75,18 +82,20 @@ public class StrategySlopeTelemetryController {
                 }
             }
         };
+        SseEventDispatcher dispatcher = new SseEventDispatcher(emitter, responseReady, () -> {
+            cleanup.run();
+            emitter.complete();
+        });
         emitter.onCompletion(cleanup);
         emitter.onTimeout(cleanup);
         emitter.onError(error -> cleanup.run());
         try {
-            emitter.send(SseEmitter.event().name("quant.strategy.slope").data(Map.of("type", "CONNECTED", "strategyId", strategyId, "credentialId", credentialId)));
-            telemetrySubscription.set(hub.subscribe(strategyId, credentialId, event -> {
-                try {
-                    emitter.send(SseEmitter.event().name("quant.strategy.slope").data(event));
-                } catch (IOException | RuntimeException ex) {
-                    cleanup.run();
-                }
-            }));
+            emitter.send(SseEmitter.event().name("quant.strategy.slope").data(
+                Map.of("type", "CONNECTED", "strategyId", strategyId, "credentialId", credentialId)));
+            dispatcher.start();
+            telemetrySubscription.set(hub.subscribe(strategyId, credentialId, event ->
+                dispatcher.offerLatest(event.symbol().toUpperCase(java.util.Locale.ROOT) + "|" + event.interval(),
+                    "quant.strategy.slope", event)));
             if (cleaned.get()) {
                 cleanup.run();
             }

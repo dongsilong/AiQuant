@@ -9,11 +9,11 @@ import java.util.concurrent.atomic.AtomicBoolean;
 /**
  * Holds stream deliveries until Spring MVC has initialized the asynchronous SSE response.
  */
-final class SseResponseReadyGate implements AutoCloseable {
+public final class SseResponseReadyGate implements AutoCloseable {
     private final CountDownLatch ready = new CountDownLatch(1);
     private final AtomicBoolean closed = new AtomicBoolean();
 
-    SseResponseReadyGate(HttpServletRequest request) {
+    public SseResponseReadyGate(HttpServletRequest request) {
         Thread.ofVirtual().name("quant-sse-response-ready").start(() -> {
             while (!closed.get()) {
                 try {

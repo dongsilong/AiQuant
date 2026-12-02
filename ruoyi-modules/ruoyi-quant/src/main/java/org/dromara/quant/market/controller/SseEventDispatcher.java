@@ -17,7 +17,7 @@ import java.util.concurrent.atomic.AtomicLong;
 
 /** 将异步响应写入移出事件生产线程；可靠事件保序，状态事件按键合并，慢客户端满队列后断开。 */
 @Slf4j
-final class SseEventDispatcher implements AutoCloseable {
+public final class SseEventDispatcher implements AutoCloseable {
     private static final int RELIABLE_QUEUE_CAPACITY = 256;
     private static final int LATEST_STATE_CAPACITY = 256;
 
@@ -38,13 +38,13 @@ final class SseEventDispatcher implements AutoCloseable {
     private Thread worker;
     private int consecutiveReliableWrites;
 
-    SseEventDispatcher(SseEmitter emitter, SseResponseReadyGate responseReady, Runnable failure) {
+    public SseEventDispatcher(SseEmitter emitter, SseResponseReadyGate responseReady, Runnable failure) {
         this.emitter = emitter;
         this.responseReady = responseReady;
         this.failure = failure;
     }
 
-    synchronized void start() {
+    public synchronized void start() {
         if (worker != null || closed.get()) return;
         worker = Thread.ofVirtual().name("quant-sse-writer").start(this::writeLoop);
     }
@@ -64,7 +64,7 @@ final class SseEventDispatcher implements AutoCloseable {
     }
 
     /** 保留同一业务键尚未发送的最新状态；不同业务键相互独立。 */
-    boolean offerLatest(String coalesceKey, String eventName, Object data) {
+    public boolean offerLatest(String coalesceKey, String eventName, Object data) {
         long startedAt = System.nanoTime();
         boolean accepted;
         int queueSize;
