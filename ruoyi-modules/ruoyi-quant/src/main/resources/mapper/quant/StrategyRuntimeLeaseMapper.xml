@@ -231,6 +231,174 @@ WHERE credential_id=#{credentialId} AND symbol=#{symbol}
         AND c.credential_runtime_version=#{credentialRuntimeVersion}
   )
 ]]></update>
+    <select id="findTradeLeaseAcquireBlockers" resultType="java.lang.String" timeout="3"><![CDATA[
+SELECT NULLIF(CONCAT_WS(',',
+    IF(EXISTS (
+        SELECT 1 FROM quant_strategy_runtime_lease l
+        WHERE l.credential_id=#{credentialId} AND l.symbol=#{symbol}
+          AND l.lease_type='TRADE' AND l.scope_strategy_id=0
+          AND l.lease_until>NOW() AND l.owner_token<>#{ownerToken}
+    ), 'ACTIVE_TRADE_LEASE_OTHER_OWNER', NULL),
+    IF(NOT EXISTS (
+        SELECT 1 FROM quant_strategy_instance i
+        WHERE i.id=#{instanceId} AND i.credential_id=#{credentialId}
+    ), 'INSTANCE_MISSING_OR_CREDENTIAL_MISMATCH', NULL),
+    IF(NOT EXISTS (
+        SELECT 1 FROM quant_credential c
+        WHERE c.id=#{credentialId} AND c.del_flag=0
+          AND c.credential_runtime_version=#{credentialRuntimeVersion}
+    ), 'CREDENTIAL_DISABLED_OR_VERSION_MISMATCH', NULL),
+    IF(EXISTS (
+        SELECT 1
+        FROM quant_strategy_position_state s
+        WHERE s.instance_id<>#{instanceId}
+          AND s.leg_key IN ('SINGLE', 'LONG', 'SHORT')
+          AND s.status<>'CLOSED'
+          AND (s.position_qty>0 OR s.pending_action IS NOT NULL OR s.status='PROTECTION_CLEANUP')
+          AND EXISTS (
+              SELECT 1 FROM quant_position p
+              WHERE p.id=s.position_id AND p.credential_id=#{credentialId} AND p.symbol=#{symbol}
+          )
+    ), 'ACTIVE_POSITION_OR_PENDING_ACTION', NULL),
+    IF(EXISTS (
+        SELECT 1
+        FROM quant_strategy_position_state s
+        WHERE s.instance_id<>#{instanceId}
+          AND s.leg_key IN ('SINGLE', 'LONG', 'SHORT')
+          AND s.status='CLOSED' AND COALESCE(s.position_qty, 0)=0
+          AND s.pending_action IS NULL AND (s.recovery_required=1 OR s.unsafe_recovery=1)
+          AND EXISTS (
+              SELECT 1 FROM quant_position p
+              WHERE p.id=s.position_id AND p.credential_id=#{credentialId} AND p.symbol=#{symbol}
+          )
+    ), 'CLOSED_POSITION_RECOVERY_FLAG', NULL),
+    IF(EXISTS (
+        SELECT 1
+        FROM quant_execution_record e
+        WHERE e.strategy_instance_id<>#{instanceId}
+          AND e.credential_id=#{credentialId} AND e.symbol=#{symbol}
+          AND (
+              e.execution_status IN ('RESERVED', 'PENDING', 'UNKNOWN')
+              OR (e.execution_status IN ('CONFIRMED', 'RECOVERED')
+                  AND (e.exchange_order_status IS NULL
+                       OR e.exchange_order_status IN ('ACCEPTED', 'NEW', 'PARTIALLY_FILLED')))
+          )
+    ), 'UNRESOLVED_EXECUTION_RECORD', NULL),
+    IF(EXISTS (
+        SELECT 1
+        FROM quant_execution_record e
+        WHERE e.strategy_instance_id<>#{instanceId}
+          AND e.credential_id=#{credentialId} AND e.symbol=#{symbol}
+          AND e.execution_status IN ('CONFIRMED', 'RECOVERED')
+          AND e.exchange_order_status='FILLED'
+          AND NOT EXISTS (
+              SELECT 1 FROM quant_order o
+              WHERE o.credential_id=e.credential_id AND o.symbol=e.symbol
+                AND o.exchange_order_id=e.exchange_order_id
+          )
+    ), 'FILLED_EXECUTION_ORDER_NOT_PROJECTED', NULL),
+    IF(EXISTS (
+        SELECT 1
+        FROM quant_order o
+        WHERE o.strategy_instance_id<>#{instanceId}
+          AND o.credential_id=#{credentialId} AND o.symbol=#{symbol}
+          AND o.exchange_order_id IS NOT NULL
+          AND UPPER(o.status) IN ('FILLED', 'PARTIALLY_FILLED')
+          AND o.exchange_created_at>=DATE_SUB(UTC_TIMESTAMP(), INTERVAL 3 MONTH)
+          AND EXISTS (
+              SELECT 1 FROM quant_credential c
+              WHERE c.id=o.credential_id AND UPPER(c.run_mode)='LIVE'
+          )
+          AND (
+              o.fill_history_verified_at IS NULL
+              OR o.fill_history_verified_quantity IS NULL
+              OR o.fill_history_verified_quantity<>o.executed_quantity
+              OR o.fill_history_verified_trade_count IS NULL
+              OR o.fill_history_verified_trade_count<>(
+                  SELECT COUNT(*) FROM quant_strategy_fill_journal j
+                  WHERE j.credential_id=o.credential_id AND j.symbol=o.symbol
+                    AND j.exchange_order_id=o.exchange_order_id
+              )
+              OR o.fill_history_verified_quantity<>COALESCE((
+                  SELECT SUM(j.quantity) FROM quant_strategy_fill_journal j
+                  WHERE j.credential_id=o.credential_id AND j.symbol=o.symbol
+                    AND j.exchange_order_id=o.exchange_order_id
+              ), 0)
+          )
+    ), 'UNVERIFIED_LIVE_FILL_HISTORY', NULL),
+    IF(EXISTS (
+        SELECT 1
+        FROM quant_strategy_fill_journal j
+        WHERE j.credential_id=#{credentialId} AND j.symbol=#{symbol}
+          AND j.exchange_order_id IS NOT NULL
+          AND (j.attribution_status IS NULL OR j.attribution_status<>'ATTRIBUTED')
+          AND EXISTS (
+              SELECT 1 FROM quant_order source_order
+              WHERE source_order.credential_id=j.credential_id AND source_order.symbol=j.symbol
+                AND source_order.exchange_order_id=j.exchange_order_id
+                AND source_order.strategy_instance_id<>#{instanceId}
+          )
+    ), 'UNATTRIBUTED_FILL_JOURNAL', NULL),
+    IF(EXISTS (
+        SELECT 1
+        FROM quant_strategy_fill_journal j
+        WHERE j.credential_id=#{credentialId} AND j.symbol=#{symbol}
+          AND j.exchange_order_id IS NOT NULL
+          AND EXISTS (
+              SELECT 1 FROM quant_order source_order
+              WHERE source_order.credential_id=j.credential_id AND source_order.symbol=j.symbol
+                AND source_order.exchange_order_id=j.exchange_order_id
+                AND source_order.strategy_instance_id<>#{instanceId}
+          )
+          AND NOT EXISTS (
+              SELECT 1 FROM quant_strategy_fill_allocation a
+              WHERE a.credential_id=j.credential_id AND a.symbol=j.symbol
+                AND a.exchange_trade_id=j.exchange_trade_id
+                AND a.exchange_order_id=j.exchange_order_id
+                AND a.allocated_qty=j.quantity
+          )
+    ), 'UNALLOCATED_FILL_JOURNAL', NULL),
+    IF(EXISTS (
+        SELECT 1
+        FROM quant_order o
+        WHERE o.strategy_instance_id<>#{instanceId}
+          AND o.credential_id=#{credentialId} AND o.symbol=#{symbol}
+          AND o.exchange_order_id IS NOT NULL
+          AND EXISTS (
+              SELECT 1 FROM quant_strategy_instance source
+              WHERE source.id=o.strategy_instance_id
+                AND source.fill_projection_status IN ('PENDING', 'BLOCKED', 'REBUILDING')
+          )
+          AND (
+              (UPPER(o.status) IN ('FILLED', 'PARTIALLY_FILLED')
+               AND (o.executed_quantity IS NULL OR o.executed_quantity<=0))
+              OR (o.executed_quantity IS NOT NULL AND COALESCE((
+                  SELECT SUM(a.allocated_qty) FROM quant_strategy_fill_allocation a
+                  WHERE a.credential_id=o.credential_id AND a.symbol=o.symbol
+                    AND a.exchange_order_id=o.exchange_order_id
+              ), 0)<>o.executed_quantity)
+          )
+    ), 'INCOMPLETE_FILL_PROJECTION', NULL),
+    IF(EXISTS (
+        SELECT 1
+        FROM quant_strategy_instance i
+        WHERE i.id<>#{instanceId} AND i.credential_id=#{credentialId}
+          AND i.fill_projection_status IN ('BLOCKED', 'REBUILDING')
+          AND EXISTS (
+              SELECT 1 FROM quant_strategy_symbol ss
+              JOIN quant_symbol s ON s.id=ss.symbol_id
+              WHERE ss.id=i.strategy_symbol_id AND UPPER(s.symbol)=UPPER(#{symbol})
+          )
+    ), 'BLOCKED_INSTANCE_FILL_PROJECTION', NULL),
+    IF(EXISTS (
+        SELECT 1
+        FROM quant_strategy_hedge_round r
+        WHERE r.instance_id<>#{instanceId}
+          AND r.credential_id=#{credentialId} AND r.symbol=#{symbol}
+          AND r.status NOT IN ('CLOSED', 'ABORTED', 'SIGNAL_READY')
+    ), 'UNRESOLVED_HEDGE_ROUND', NULL)
+), '') AS blockerReasons
+]]></select>
     <select id="findActiveLeaseOwner" resultType="java.util.HashMap" timeout="3"><![CDATA[
 SELECT instance_id AS ownerInstanceId, lease_until AS leaseUntil,
        (owner_token=#{ownerToken}) AS ownerTokenMatches
