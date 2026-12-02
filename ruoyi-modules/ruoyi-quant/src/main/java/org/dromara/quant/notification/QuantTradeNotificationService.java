@@ -628,6 +628,23 @@ public class QuantTradeNotificationService {
         BigDecimal executedQuantity = decimal(order.get("z"));
         Instant closeEventTime = instantMillis(order.get("T"));
         Instant orderTransactionTime = instantMillis(payload.get("T"));
+        String positionSide = Objects.toString(order.get("ps"), "").trim().toUpperCase(java.util.Locale.ROOT);
+        String side = Objects.toString(order.get("S"), "").trim().toUpperCase(java.util.Locale.ROOT);
+        boolean reduceOnly = Boolean.TRUE.equals(order.get("R"))
+            || "true".equalsIgnoreCase(Objects.toString(order.get("R"), ""));
+        boolean closePosition = Boolean.TRUE.equals(order.get("cp"))
+            || "true".equalsIgnoreCase(Objects.toString(order.get("cp"), ""));
+        if (!positionSide.isBlank() && !side.isBlank()) {
+            boolean closeOrder = switch (positionSide) {
+                case "LONG" -> "SELL".equals(side);
+                case "SHORT" -> "BUY".equals(side);
+                case "BOTH" -> ("BUY".equals(side) || "SELL".equals(side)) && (reduceOnly || closePosition);
+                default -> false;
+            };
+            if (!closeOrder) {
+                return;
+            }
+        }
         if (symbol.isBlank() || orderId == null
             || !java.util.Set.of("FILLED", "CANCELED", "EXPIRED", "EXPIRED_IN_MATCH").contains(orderStatus.toUpperCase(java.util.Locale.ROOT))
             || executedQuantity == null || executedQuantity.signum() <= 0
