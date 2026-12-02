@@ -8,6 +8,8 @@ import org.dromara.quant.exchange.ExchangeTradingRuleCache;
 import org.dromara.quant.execution.ExecutionRecordService;
 import org.dromara.quant.execution.TradeExecutionApplicationService;
 import org.dromara.quant.market.MarketStreamHub;
+import org.dromara.quant.market.mapper.QuantSymbolMapper;
+import org.dromara.quant.notification.QuantTradeNotificationService;
 import org.dromara.quant.position.domain.QuantPosition;
 import org.dromara.quant.position.mapper.QuantPositionMapper;
 import org.dromara.quant.protection.ProtectionOrderService;
@@ -17,6 +19,7 @@ import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
 import org.dromara.quant.runtime.service.StrategyPositionStateService;
 import org.dromara.quant.strategy.domain.QuantStrategyInstance;
 import org.dromara.quant.strategy.mapper.QuantStrategyInstanceMapper;
+import org.dromara.quant.strategy.mapper.QuantStrategyMapper;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
@@ -34,6 +37,9 @@ class DualHedgeLocalProtectionServiceTest {
     private final QuantPositionMapper positionMapper = mock(QuantPositionMapper.class);
     private final QuantCredentialMapper credentialMapper = mock(QuantCredentialMapper.class);
     private final QuantStrategyInstanceMapper instanceMapper = mock(QuantStrategyInstanceMapper.class);
+    private final QuantStrategyMapper strategyMapper = mock(QuantStrategyMapper.class);
+    private final QuantSymbolMapper symbolMapper = mock(QuantSymbolMapper.class);
+    private final QuantTradeNotificationService notificationService = mock(QuantTradeNotificationService.class);
     private final StrategyRuntimeLeaseService leaseService = mock(StrategyRuntimeLeaseService.class);
     private final MarketStreamHub marketStreamHub = mock(MarketStreamHub.class);
     private final ExchangeGateway gateway = mock(ExchangeGateway.class);
@@ -73,7 +79,7 @@ class DualHedgeLocalProtectionServiceTest {
         DualHedgeLocalProtectionService service = new DualHedgeLocalProtectionService(
             stateService, positionMapper, credentialMapper, instanceMapper, leaseService, marketStreamHub,
             gateway, properties, tradingRuleCache, executionService, executionRecordService,
-            positionSnapshotQuery, protectionOrderService, roundService);
+            positionSnapshotQuery, protectionOrderService, roundService, strategyMapper, symbolMapper, notificationService);
         try {
             service.reconcile();
             verify(marketStreamHub, times(1))
