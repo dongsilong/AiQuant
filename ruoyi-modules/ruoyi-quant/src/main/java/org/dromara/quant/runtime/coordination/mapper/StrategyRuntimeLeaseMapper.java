@@ -30,6 +30,11 @@ public interface StrategyRuntimeLeaseMapper {
                                              @Param("leaseType") String leaseType, @Param("scopeStrategyId") Long scopeStrategyId,
                                              @Param("ownerToken") String ownerToken);
 
+    /** 兼容旧调用：只统计当前账户交易租约，不把计算租约当作交易授权。 */
+    Long countCurrentOwner(@Param("instanceId") Long instanceId, @Param("credentialId") Long credentialId,
+                           @Param("symbol") String symbol, @Param("ownerToken") String ownerToken,
+                           @Param("credentialRuntimeVersion") Long credentialRuntimeVersion);
+
     Long countActiveInstance(@Param("instanceId") Long instanceId);
 
     int release(@Param("credentialId") Long credentialId, @Param("symbol") String symbol,
