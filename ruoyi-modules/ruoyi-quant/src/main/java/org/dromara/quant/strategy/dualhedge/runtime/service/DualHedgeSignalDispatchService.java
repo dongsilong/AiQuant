@@ -154,16 +154,16 @@ public class DualHedgeSignalDispatchService {
                 round.getHedgeRoundKey(), round.getCredentialId(), round.getSymbol());
             return;
         }
-        try {
-            leaseService.requireCurrentOwner(round.getInstanceId(), round.getCredentialId(),
-                round.getSymbol(), credential.getCredentialRuntimeVersion());
-        } catch (RuntimeException ex) {
-            log.debug("当前节点不持有双开账户交易租约，跳过信号派发 hedgeRoundKey={}", round.getHedgeRoundKey());
-            return;
-        }
-
         boolean openingClaimed = false;
         try {
+            try {
+                leaseService.requireCurrentOwner(round.getInstanceId(), round.getCredentialId(),
+                    round.getSymbol(), credential.getCredentialRuntimeVersion());
+            } catch (RuntimeException ex) {
+                log.debug("当前节点不持有双开账户交易租约，跳过信号派发 hedgeRoundKey={}", round.getHedgeRoundKey());
+                return;
+            }
+
             if (!"PAPER".equalsIgnoreCase(credential.getRunMode())) {
                 tradeExecutionService.prepareOpenForRuntime(round.getCredentialId(), round.getSymbol(),
                     round.getLeverage(), MARGIN_MODE);
