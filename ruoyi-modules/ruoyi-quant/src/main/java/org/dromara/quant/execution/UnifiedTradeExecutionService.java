@@ -199,7 +199,7 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
                     throw new org.dromara.quant.risk.OpenCapacityService.CapacityBlockedException("交易设置未准备好");
                 }
                 if ("LIVE".equalsIgnoreCase(command.runMode()) && prepared.get() != token) {
-                    throw new org.dromara.quant.risk.OpenCapacityService.CapacityBlockedException("交易设置在容量校验后变化，等待新的行情");
+                    throw new org.dromara.quant.risk.OpenCapacityService.CapacityBlockedException("交易设置在容量校验后发生变化，等待新的行情");
                 }
                 prepared.set(token);
                 if (token.rule() != null) {
@@ -365,15 +365,15 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
                                     Supplier<ExchangeGateway.OrderRequest> requestSupplier, OpenPositionCommand openCommand,
                                     Supplier<TradingPreparationService.Prepared> capacityPreparation, String positionCycleKey, boolean classifyStrategyOutcome) {
         requireIdempotency(idempotencyKey);
-        boolean strategyOpen = classifyStrategyOutcome && openCommand != null && strategyId != null && strategyInstanceId != null;
+        boolean hedgeRoundOpen = classifyStrategyOutcome && openCommand != null && strategyId != null && strategyInstanceId != null;
         QuantExecutionRecordReservation reservation;
         try {
             reservation = reserve(operationType, credentialId, strategyId, strategyInstanceId, symbol, idempotencyKey,
-                exchangeClientOrderId(idempotencyKey), strategyOpen);
+                exchangeClientOrderId(idempotencyKey), hedgeRoundOpen);
         } catch (ExecutionOutcomeException ex) {
             throw ex;
         } catch (RuntimeException ex) {
-            if (strategyOpen) {
+            if (hedgeRoundOpen) {
                 throw ExecutionOutcomeException.unknown(ExecutionOutcomeException.Stage.IDEMPOTENCY_RESERVATION, ex);
             }
             throw ex;
@@ -381,7 +381,7 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
         if (!reservation.owner()) {
             if (reservation.result() == null || !reservation.result().accepted()) {
                 IllegalStateException ex = new IllegalStateException("幂等交易请求仍处于未确认状态：" + idempotencyKey);
-                if (strategyOpen) {
+                if (hedgeRoundOpen) {
                     throw ExecutionOutcomeException.unknown(ExecutionOutcomeException.Stage.IDEMPOTENCY_RESERVATION, ex);
                 }
                 throw ex;
@@ -625,7 +625,7 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
                 }
             }
 
-            if (strategyOpen) {
+            if (hedgeRoundOpen) {
                 if (definitelyNotSent && failedPersisted) {
                     throw ExecutionOutcomeException.notSent(ExecutionOutcomeException.Stage.EXECUTION_PRE_DISPATCH, ex);
                 }
@@ -701,13 +701,13 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
      * 抢占执行幂等记录并判断当前调用是否拥有执行权。
      */
     private QuantExecutionRecordReservation reserve(String operationType, Long credentialId, Long strategyId, Long strategyInstanceId, String symbol, String idempotencyKey,
-                                                    String clientOrderId, boolean strategyOpen) {
+                                                    String clientOrderId, boolean hedgeRoundOpen) {
         if (credentialId == null) {
             throw new IllegalArgumentException("缺少凭证ID");
         }
         var existing = executionRecordService.find(credentialId, idempotencyKey);
         if (existing != null) {
-            return existingReservation(existing, strategyOpen);
+            return existingReservation(existing, hedgeRoundOpen);
         }
         var record = executionRecordService.tryCreatePending(credentialId, strategyId, strategyInstanceId, operationType, symbol, idempotencyKey, clientOrderId);
         if (record != null) {
@@ -717,23 +717,23 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
         if (existing == null) {
             throw new IllegalStateException("无法创建执行幂等记录");
         }
-        return existingReservation(existing, strategyOpen);
+        return existingReservation(existing, hedgeRoundOpen);
     }
 
     /**
      * 根据既有执行记录构造可复用的执行结果。
      */
-    private QuantExecutionRecordReservation existingReservation(org.dromara.quant.execution.domain.QuantExecutionRecord existing, boolean strategyOpen) {
+    private QuantExecutionRecordReservation existingReservation(org.dromara.quant.execution.domain.QuantExecutionRecord existing, boolean hedgeRoundOpen) {
         if ("PENDING".equals(existing.getExecutionStatus()) || "UNKNOWN".equals(existing.getExecutionStatus())) {
             IllegalStateException ex = new IllegalStateException("幂等请求正在等待交易所/恢复流程确认：" + existing.getIdempotencyKey());
-            if (strategyOpen) {
+            if (hedgeRoundOpen) {
                 throw ExecutionOutcomeException.unknown(ExecutionOutcomeException.Stage.IDEMPOTENCY_RESERVATION, ex);
             }
             throw ex;
         }
         if ("FAILED".equals(existing.getExecutionStatus())) {
             IllegalStateException ex = new IllegalStateException("幂等请求已失败，请使用新的幂等键重试：" + existing.getIdempotencyKey());
-            if (strategyOpen) {
+            if (hedgeRoundOpen) {
                 throw ExecutionOutcomeException.notSent(ExecutionOutcomeException.Stage.IDEMPOTENCY_RESERVATION, ex);
             }
             throw ex;
