@@ -42,7 +42,7 @@ class StrategyRuntimeLeaseProjectionGuardSqlTest {
                 && journalAllocationGuard < orderFillGuard,
             "each captured raw fill must be resolved and matched before order-level aggregate checks");
         String unresolvedJournal = xml.substring(unresolvedJournalGuard, journalAllocationGuard);
-        assertTrue(unresolvedJournal.contains("j.attribution_status<>'ATTRIBUTED'")
+        assertTrue(unresolvedJournal.contains("j.attribution_status IS NULL OR j.attribution_status<>'ATTRIBUTED'")
                 && unresolvedJournal.contains("source_order.strategy_instance_id<>#{instanceId}"),
             "unresolved raw fills belonging to a sibling order must block takeover");
         String journalIdentity = xml.substring(journalAllocationGuard, orderFillGuard);
