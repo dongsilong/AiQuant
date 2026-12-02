@@ -97,6 +97,20 @@ class TradingPreparationServiceTest {
     }
 
     @Test
+    void testnetConfigurationFailureDetailIsVisibleInEntryBlockReason() throws Exception {
+        ready();
+        when(gateway.querySymbolTradingSettings(testnet, "BTCUSDT"))
+            .thenThrow(new IllegalStateException("Binance 未返回可核实的交易对保证金/杠杆配置"));
+
+        service.request(1L, testnet, "BTCUSDT", 10, "ISOLATED", null).get(2, TimeUnit.SECONDS);
+
+        var blocked = assertThrows(OpenCapacityService.CapacityBlockedException.class,
+            () -> service.requireReady(1L, "BTCUSDT", 10, "ISOLATED"));
+        assertTrue(blocked.getMessage().contains("lastFailureStage=QUERY_TESTNET_CONFIGURATION"));
+        assertTrue(blocked.getMessage().contains("lastFailureDetail=Binance 未返回可核实的交易对保证金/杠杆配置"));
+    }
+
+    @Test
     void liveConfigurationDispatchFailureReasonIsVisibleInEntryBlockReason() throws Exception {
         ready();
         var dispatcher = liveDispatcher();
