@@ -206,9 +206,13 @@ public class StrategyFillReplayService {
         }
 
         projector.beginReplay(instanceId);
-        for (VerifiedFill fill : verified) {
+        for (int index = 0; index < verified.size(); index++) {
+            VerifiedFill fill = verified.get(index);
             try {
-                projector.project(credentialId, fill.order(), fill.trade(), fill.side(), fill.role());
+                // 历史成交按时间重建库存，但只允许最后一笔成交同步当前 Runtime 持仓；
+                // 否则旧周期会尝试覆盖已属于新周期的 position_cycle_key。
+                projector.projectHistorical(credentialId, fill.order(), fill.trade(), fill.side(), fill.role(),
+                    index == verified.size() - 1);
             } catch (IllegalStateException invariantFailure) {
                 projector.blockReplay(instanceId);
                 throw invariantFailure;
