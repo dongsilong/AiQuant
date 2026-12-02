@@ -2264,13 +2264,33 @@ public class ProtectionOrderService {
             if (actual.executedQuantity() == null && !Set.of("NEW", "WORKING", "ACCEPTED").contains(actual.status())) {
                 throw new ProtectionExecutionPendingException();
             }
-            if (!Objects.equals(order.getSymbol(), actual.symbol()) || !Objects.equals(order.getClientOrderId(), actual.clientAlgoId())
-                || actual.algoId() == null || actual.algoId() <= 0 || order.getExchangeOrderId() != null && !order.getExchangeOrderId().equals(actual.algoId())
-                || !sameTarget(order, actual.type(), actual.quantity(), actual.triggerPrice())
-                || !("SHORT".equalsIgnoreCase(order.getPositionSide()) ? "BUY" : "SELL").equalsIgnoreCase(actual.side())
-                || !matchesProtectionExecutionMode(actual.positionSide(), order.getPositionSide(), actual.reduceOnly())
-                || !Boolean.FALSE.equals(actual.closePosition())) {
-                throw new IllegalStateException("首平精确查询与持久化身份或参数冲突");
+            boolean identityMatches = Objects.equals(order.getSymbol(), actual.symbol())
+                && Objects.equals(order.getClientOrderId(), actual.clientAlgoId())
+                && actual.algoId() != null && actual.algoId() > 0
+                && (order.getExchangeOrderId() == null || order.getExchangeOrderId().equals(actual.algoId()));
+            boolean parametersMatch = sameTarget(order, actual.type(), actual.quantity(), actual.triggerPrice())
+                && ("SHORT".equalsIgnoreCase(order.getPositionSide()) ? "BUY" : "SELL").equalsIgnoreCase(actual.side())
+                && matchesProtectionExecutionMode(actual.positionSide(), order.getPositionSide(), actual.reduceOnly())
+                && Boolean.FALSE.equals(actual.closePosition());
+            if (!identityMatches || !parametersMatch) {
+                throw new IllegalStateException("首平精确查询与持久化身份或参数冲突"
+                    + " localOrderId=" + order.getId()
+                    + " localClientAlgoId=" + order.getClientOrderId()
+                    + " localExchangeAlgoId=" + order.getExchangeOrderId()
+                    + " exchangeAlgoId=" + actual.algoId()
+                    + " localSymbol=" + order.getSymbol()
+                    + " exchangeSymbol=" + actual.symbol()
+                    + " localType=" + order.getOrderType()
+                    + " exchangeType=" + actual.type()
+                    + " localQuantity=" + order.getQuantity()
+                    + " exchangeQuantity=" + actual.quantity()
+                    + " localTriggerPrice=" + order.getStopPrice()
+                    + " exchangeTriggerPrice=" + actual.triggerPrice()
+                    + " localPositionSide=" + order.getPositionSide()
+                    + " exchangePositionSide=" + actual.positionSide()
+                    + " exchangeSide=" + actual.side()
+                    + " exchangeReduceOnly=" + actual.reduceOnly()
+                    + " exchangeClosePosition=" + actual.closePosition());
             }
             boolean active = Set.of("NEW", "WORKING", "ACCEPTED").contains(actual.status());
             if (!active && (!Set.of("FINISHED", "CANCELED", "EXPIRED", "REJECTED").contains(actual.status())
