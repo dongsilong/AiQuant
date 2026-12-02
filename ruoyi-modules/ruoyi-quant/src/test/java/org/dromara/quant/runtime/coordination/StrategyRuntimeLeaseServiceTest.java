@@ -29,6 +29,22 @@ class StrategyRuntimeLeaseServiceTest {
             assertTrue(xml.contains("ownerTokenMatches"));
             assertTrue(xml.contains("lease_until=DATE_SUB"));
             assertTrue(xml.contains("timeout=\"3\""));
+            for (String reason : java.util.List.of(
+                "ACTIVE_TRADE_LEASE_OTHER_OWNER",
+                "INSTANCE_MISSING_OR_CREDENTIAL_MISMATCH",
+                "CREDENTIAL_DISABLED_OR_VERSION_MISMATCH",
+                "ACTIVE_POSITION_OR_PENDING_ACTION",
+                "CLOSED_POSITION_RECOVERY_FLAG",
+                "UNRESOLVED_EXECUTION_RECORD",
+                "FILLED_EXECUTION_ORDER_NOT_PROJECTED",
+                "UNVERIFIED_LIVE_FILL_HISTORY",
+                "UNATTRIBUTED_FILL_JOURNAL",
+                "UNALLOCATED_FILL_JOURNAL",
+                "INCOMPLETE_FILL_PROJECTION",
+                "BLOCKED_INSTANCE_FILL_PROJECTION",
+                "UNRESOLVED_HEDGE_ROUND")) {
+                assertTrue(xml.contains(reason), "missing lease blocker diagnostic: " + reason);
+            }
         }
     }
 
@@ -118,6 +134,19 @@ class StrategyRuntimeLeaseServiceTest {
         assertSame(owner, service.inspectActiveComputeLeaseOwner(2L, "btcusdt", 1L, 99L));
         verify(mapper).findActiveLeaseOwner(eq(2L), eq("BTCUSDT"), eq("COMPUTE"), eq(99L), anyString());
     }
+    @Test
+    void tradeLeaseFailureDiagnosticsReturnSqlBlockerReasons() {
+        StrategyRuntimeLeaseMapper mapper = mock(StrategyRuntimeLeaseMapper.class);
+        var service = new StrategyRuntimeLeaseService(mapper, new QuantProperties());
+        when(mapper.findTradeLeaseAcquireBlockers(eq(1L), eq(2L), eq("BTCUSDT"), anyString(),
+            eq(CREDENTIAL_RUNTIME_VERSION))).thenReturn("ACTIVE_POSITION_OR_PENDING_ACTION,UNRESOLVED_HEDGE_ROUND");
+
+        assertEquals("ACTIVE_POSITION_OR_PENDING_ACTION,UNRESOLVED_HEDGE_ROUND",
+            service.inspectTradeLeaseAcquireBlockers(1L, 2L, "btcusdt", CREDENTIAL_RUNTIME_VERSION));
+        verify(mapper).findTradeLeaseAcquireBlockers(eq(1L), eq(2L), eq("BTCUSDT"), anyString(),
+            eq(CREDENTIAL_RUNTIME_VERSION));
+    }
+
 
     @Test
     void releaseUsesExactLeaseTypeAndScope() {
