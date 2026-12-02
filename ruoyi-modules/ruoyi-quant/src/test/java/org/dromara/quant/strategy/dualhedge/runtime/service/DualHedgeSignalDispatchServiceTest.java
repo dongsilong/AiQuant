@@ -168,12 +168,13 @@ class DualHedgeSignalDispatchServiceTest {
     void expiredSignalIsRevalidatedAgainstFreshMarkAndCanStillDispatch() {
         QuantStrategyHedgeRound round = round();
         configureAccount(round);
-        round.setSignalEventTime(LocalDateTime.now(ZoneId.of("Asia/Shanghai")).minusSeconds(10));
-        round.setEntryKlineOpenTime(LocalDateTime.now(ZoneId.of("Asia/Shanghai"))
-            .withSecond(0).withNano(0).withMinute((LocalDateTime.now(ZoneId.of("Asia/Shanghai")).getMinute() / 15) * 15));
+        Instant now = Instant.now();
+        Instant periodOpen = Instant.ofEpochSecond(Math.floorDiv(now.getEpochSecond(), 900L) * 900L);
+        round.setSignalEventTime(LocalDateTime.ofInstant(now.minusSeconds(10), ZoneId.of("Asia/Shanghai")));
+        round.setEntryKlineOpenTime(LocalDateTime.ofInstant(periodOpen, ZoneId.of("Asia/Shanghai")));
         round.setReferenceOpenPrice(new BigDecimal("100"));
         round.setStrategyParamsSnapshot("{}");
-        Instant markTime = Instant.now();
+        Instant markTime = now;
         when(gateway.exchangeTimeOffsetMillis("TESTNET")).thenReturn(0L);
         when(marketStreamHub.protectionPriceAt(eq("TESTNET"), eq("BTCUSDT"), any(Instant.class)))
             .thenReturn(new MarketStreamHub.ProtectionPriceSnapshot(new BigDecimal("300"), markTime, null, null));
@@ -195,12 +196,13 @@ class DualHedgeSignalDispatchServiceTest {
     void expiredSignalIsAbortedWhenFreshMarkNoLongerPassesEntryThreshold() {
         QuantStrategyHedgeRound round = round();
         configureAccount(round);
-        round.setSignalEventTime(LocalDateTime.now(ZoneId.of("Asia/Shanghai")).minusSeconds(10));
-        round.setEntryKlineOpenTime(LocalDateTime.now(ZoneId.of("Asia/Shanghai"))
-            .withSecond(0).withNano(0).withMinute((LocalDateTime.now(ZoneId.of("Asia/Shanghai")).getMinute() / 15) * 15));
+        Instant now = Instant.now();
+        Instant periodOpen = Instant.ofEpochSecond(Math.floorDiv(now.getEpochSecond(), 900L) * 900L);
+        round.setSignalEventTime(LocalDateTime.ofInstant(now.minusSeconds(10), ZoneId.of("Asia/Shanghai")));
+        round.setEntryKlineOpenTime(LocalDateTime.ofInstant(periodOpen, ZoneId.of("Asia/Shanghai")));
         round.setReferenceOpenPrice(new BigDecimal("100"));
         round.setStrategyParamsSnapshot("{}");
-        Instant markTime = Instant.now();
+        Instant markTime = now;
         when(gateway.exchangeTimeOffsetMillis("TESTNET")).thenReturn(0L);
         when(marketStreamHub.protectionPriceAt(eq("TESTNET"), eq("BTCUSDT"), any(Instant.class)))
             .thenReturn(new MarketStreamHub.ProtectionPriceSnapshot(new BigDecimal("101"), markTime, null, null));
