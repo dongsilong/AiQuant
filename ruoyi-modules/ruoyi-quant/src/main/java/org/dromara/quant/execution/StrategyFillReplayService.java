@@ -252,7 +252,7 @@ public class StrategyFillReplayService {
             if (role == StrategyPositionAccounting.Role.OPEN) {
                 if (activeCycle == null) {
                     positionCycleKey = existingCycleKey == null ? "LEGACY-" + trade.orderId() : existingCycleKey;
-                    activeCycle = new LegacyCycleCursor(positionCycleKey, BigDecimal.ZERO);
+                    activeCycle = new LegacyCycleCursor(positionCycleKey, BigDecimal.ZERO, null);
                     latestCycleKeys.put(side, positionCycleKey);
                 } else {
                     if (existingCycleKey != null && !existingCycleKey.equals(activeCycle.positionCycleKey())) {
@@ -260,8 +260,15 @@ public class StrategyFillReplayService {
                     }
                     positionCycleKey = activeCycle.positionCycleKey();
                 }
-                activeCycles.put(side, new LegacyCycleCursor(positionCycleKey,
-                    activeCycle.openQuantity().add(trade.quantity())));
+                if (trade.price() == null || trade.price().signum() <= 0) {
+                    return quarantined(trade.tradeId());
+                }
+                BigDecimal nextQuantity = activeCycle.openQuantity().add(trade.quantity());
+                BigDecimal nextEntryPrice = activeCycle.openQuantity().signum() == 0 ? trade.price()
+                    : activeCycle.entryPrice().multiply(activeCycle.openQuantity())
+                        .add(trade.price().multiply(trade.quantity()))
+                        .divide(nextQuantity, java.math.MathContext.DECIMAL128);
+                activeCycles.put(side, new LegacyCycleCursor(positionCycleKey, nextQuantity, nextEntryPrice));
             } else {
                 if (activeCycle == null || activeCycle.openQuantity().compareTo(trade.quantity()) < 0
                     || existingCycleKey != null && !existingCycleKey.equals(activeCycle.positionCycleKey())) {
@@ -272,7 +279,7 @@ public class StrategyFillReplayService {
                 if (remaining.signum() == 0) {
                     activeCycles.remove(side);
                 } else {
-                    activeCycles.put(side, new LegacyCycleCursor(positionCycleKey, remaining));
+                    activeCycles.put(side, new LegacyCycleCursor(positionCycleKey, remaining, activeCycle.entryPrice()));
                 }
             }
             if (legacyExecution != null) {
@@ -295,7 +302,10 @@ public class StrategyFillReplayService {
                     runtimeCycleKey = runtimeCycleKeys.get(assignment.side());
                 } else {
                     String legKey = "BOTH".equalsIgnoreCase(assignment.order().getPositionSide()) ? "SINGLE" : assignment.side().name();
-                    runtimeCycleKey = projector.currentRuntimeCycleKey(instanceId, legKey);
+                    LegacyCycleCursor currentCycle = activeCycles.get(assignment.side());
+                    BigDecimal expectedQuantity = currentCycle == null ? BigDecimal.ZERO : currentCycle.openQuantity();
+                    BigDecimal expectedEntryPrice = currentCycle == null ? null : currentCycle.entryPrice();
+                    runtimeCycleKey = projector.currentRuntimeCycleKey(instanceId, legKey, expectedQuantity, expectedEntryPrice);
                     runtimeCycleKeys.put(assignment.side(), runtimeCycleKey);
                 }
                 if (runtimeCycleKey != null && !runtimeCycleKey.isBlank()) {
@@ -360,7 +370,7 @@ public class StrategyFillReplayService {
     private record InstanceScope(String symbol, Instant createdAt, long strategyId) {
     }
 
-    private record LegacyCycleCursor(String positionCycleKey, java.math.BigDecimal openQuantity) {
+    private record LegacyCycleCursor(String positionCycleKey, BigDecimal openQuantity, BigDecimal entryPrice) {
     }
 
     private record LegacyIntentAssignment(QuantOrder order, QuantExecutionRecord execution,
