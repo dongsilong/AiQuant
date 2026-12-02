@@ -226,8 +226,13 @@ class DualHedgeProtectionLifecycleServiceTest {
         QuantStrategyPositionState state = state();
         when(roundService.findByRoundKey("round-1")).thenReturn(verifiedRound());
         QuantPosition position = position();
-        position.setSymbol("ETHUSDT");
+        position.setCredentialId(4L);
 
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
+            () -> service.ensureExchangeProtections(state, position));
+
+        position.setCredentialId(3L);
+        position.setSymbol("ETHUSDT");
         org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
             () -> service.ensureExchangeProtections(state, position));
 
