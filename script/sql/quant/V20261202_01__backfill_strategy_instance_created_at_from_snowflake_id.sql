@@ -14,17 +14,40 @@ BEGIN
         SELECT 1 FROM information_schema.columns
         WHERE table_schema = DATABASE() AND table_name = 'quant_strategy_instance'
           AND column_name = 'created_at'
+    ) OR NOT EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = DATABASE() AND table_name = 'quant_strategy_instance'
+          AND column_name = 'fill_projection_status'
+    ) OR NOT EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = DATABASE() AND table_name = 'quant_strategy_instance'
+          AND column_name = 'fill_projection_trade_time'
+    ) OR NOT EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = DATABASE() AND table_name = 'quant_strategy_instance'
+          AND column_name = 'fill_projection_trade_id'
+    ) OR NOT EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = DATABASE() AND table_name = 'quant_strategy_instance'
+          AND column_name = 'fill_projection_verified_through'
     ) THEN
         SIGNAL SQLSTATE '45000'
-            SET MESSAGE_TEXT = 'Strategy instance creation-time backfill blocked: created_at column is missing';
+            SET MESSAGE_TEXT = 'Strategy instance compatibility backfill blocked: required projection columns are missing';
     END IF;
 
     UPDATE quant_strategy_instance
     SET created_at = TIMESTAMPADD(
-        MICROSECOND,
-        (((id >> 22) + 1288834974657) * 1000),
-        '1970-01-01 00:00:00.000'
-    )
+            MICROSECOND,
+            (((id >> 22) + 1288834974657) * 1000),
+            '1970-01-01 00:00:00.000'
+        ),
+        fill_projection_status = CASE
+            WHEN fill_projection_status = 'BLOCKED'
+             AND fill_projection_trade_time IS NULL
+             AND fill_projection_trade_id IS NULL
+             AND fill_projection_verified_through IS NULL THEN 'PENDING'
+            ELSE fill_projection_status
+        END
     WHERE created_at IS NULL
       AND id > 0
       AND ((id >> 22) + 1288834974657) BETWEEN 1288834974657
