@@ -285,11 +285,19 @@ public class StrategyFillReplayService {
             verified.add(new VerifiedFill(order, trade, side, role));
         }
 
+        Map<StrategyPositionAccounting.PositionSide, String> runtimeCycleKeys =
+            new EnumMap<>(StrategyPositionAccounting.PositionSide.class);
         for (LegacyIntentAssignment assignment : legacyAssignments.values()) {
             String positionCycleKey = assignment.positionCycleKey();
             if (positionCycleKey.equals(latestCycleKeys.get(assignment.side())) && positionCycleKey.startsWith("LEGACY-")) {
-                String legKey = "BOTH".equalsIgnoreCase(assignment.order().getPositionSide()) ? "SINGLE" : assignment.side().name();
-                String runtimeCycleKey = projector.currentRuntimeCycleKey(instanceId, legKey);
+                String runtimeCycleKey;
+                if (runtimeCycleKeys.containsKey(assignment.side())) {
+                    runtimeCycleKey = runtimeCycleKeys.get(assignment.side());
+                } else {
+                    String legKey = "BOTH".equalsIgnoreCase(assignment.order().getPositionSide()) ? "SINGLE" : assignment.side().name();
+                    runtimeCycleKey = projector.currentRuntimeCycleKey(instanceId, legKey);
+                    runtimeCycleKeys.put(assignment.side(), runtimeCycleKey);
+                }
                 if (runtimeCycleKey != null && !runtimeCycleKey.isBlank()) {
                     positionCycleKey = runtimeCycleKey;
                 }
