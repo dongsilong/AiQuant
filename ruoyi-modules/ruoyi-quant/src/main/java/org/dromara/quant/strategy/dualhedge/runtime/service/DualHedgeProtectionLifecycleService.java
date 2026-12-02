@@ -11,6 +11,8 @@ import org.dromara.quant.position.mapper.QuantPositionMapper;
 import org.dromara.quant.protection.ProtectionOrderService;
 import org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService;
 import org.dromara.quant.strategy.dualhedge.runtime.domain.QuantStrategyHedgeRound;
+import org.dromara.quant.strategy.domain.QuantStrategyInstance;
+import org.dromara.quant.strategy.mapper.QuantStrategyInstanceMapper;
 import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
 import org.dromara.quant.runtime.service.StrategyPositionStateService;
 import org.dromara.quant.util.LeveragedPriceReturn;
@@ -44,6 +46,7 @@ public class DualHedgeProtectionLifecycleService {
     private final DualHedgeOrderFactRecoveryService recoveryService;
     private final StrategyPositionStateService positionStateService;
     private final QuantPositionMapper positionMapper;
+    private final QuantStrategyInstanceMapper instanceMapper;
     private final QuantCredentialMapper credentialMapper;
     private final TradeExecutionApplicationService executionService;
     private final ProtectionOrderService protectionOrderService;
@@ -88,8 +91,11 @@ public class DualHedgeProtectionLifecycleService {
             if (!matchesRecoveredPosition(state, position)) {
                 continue;
             }
+            QuantStrategyInstance instance = instanceMapper.selectById(state.getInstanceId());
             QuantCredential credential = credentialMapper.selectById(position.getCredentialId());
-            if (credential == null || !"0".equals(credential.getStatus())
+            if (instance == null || !state.getInstanceId().equals(instance.getId())
+                || !position.getCredentialId().equals(instance.getCredentialId())
+                || credential == null || !"0".equals(credential.getStatus())
                 || credential.getCredentialRuntimeVersion() == null
                 || "PAPER".equalsIgnoreCase(credential.getRunMode())
                 || !leaseService.acquireOrRenew(state.getInstanceId(), credential.getId(),
