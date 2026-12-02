@@ -46,6 +46,7 @@ class StrategyRuntimeLeaseProjectionGuardSqlTest {
                 && orderHistoryVerification.contains("fill_history_verified_trade_count")
                 && orderHistoryVerification.contains("SELECT COUNT(*)")
                 && orderHistoryVerification.contains("o.exchange_created_at>=DATE_SUB(UTC_TIMESTAMP(), INTERVAL 3 MONTH)")
+                && orderHistoryVerification.contains("UPPER(c.run_mode)='LIVE'")
                 && orderHistoryVerification.contains("SELECT SUM(j.quantity)")
                 && orderHistoryVerification.contains("j.exchange_order_id=o.exchange_order_id"),
             "order-level completeness must match verified quantity and raw journal cardinality");
