@@ -19,12 +19,26 @@ class StrategyRuntimeLeaseProjectionGuardSqlTest {
         }
 
         int tradeGuard = xml.indexOf("lease_type}<>'TRADE'");
+        int orderFillGuard = xml.indexOf("FROM quant_order o");
         int projectionGuard = xml.indexOf("i.fill_projection_status IN ('BLOCKED', 'REBUILDING')");
         int hedgeRoundGuard = xml.indexOf("FROM quant_strategy_hedge_round r");
 
-        assertTrue(tradeGuard >= 0, "projection recovery barrier must remain inside TRADE-only takeover checks");
-        assertTrue(projectionGuard > tradeGuard && projectionGuard < hedgeRoundGuard,
-            "a sibling instance with incomplete fill projection must block TRADE lease takeover");
+        assertTrue(tradeGuard >= 0, "fill completeness barriers must remain inside TRADE-only takeover checks");
+        assertTrue(orderFillGuard > tradeGuard && orderFillGuard < projectionGuard,
+            "a sibling order with executed quantity not yet fully allocated must block TRADE takeover");
+        String orderGuard = xml.substring(orderFillGuard, projectionGuard);
+        assertTrue(orderGuard.contains("o.strategy_instance_id<>#{instanceId}"),
+            "only another strategy instance's order may block takeover");
+        assertTrue(orderGuard.contains("o.credential_id=#{credentialId}") && orderGuard.contains("o.symbol=#{symbol}"),
+            "order completeness must be scoped to the same credential and symbol");
+        assertTrue(orderGuard.contains("SUM(a.allocated_qty)") && orderGuard.contains("a.exchange_order_id=o.exchange_order_id"),
+            "allocation coverage must be compared by exact exchange order identity");
+        assertTrue(orderGuard.contains("COALESCE(o.executed_quantity, 0)>0")
+                && orderGuard.contains("), 0)<o.executed_quantity"),
+            "unknown/zero execution quantity must not block, while any unallocated executed quantity must block");
+
+        assertTrue(projectionGuard > orderFillGuard && projectionGuard < hedgeRoundGuard,
+            "a sibling instance with incomplete fill projection must continue to block TRADE takeover");
         assertTrue(xml.substring(projectionGuard, hedgeRoundGuard).contains("i.credential_id=#{credentialId}"),
             "projection barrier must be scoped to the same credential");
         assertTrue(xml.substring(projectionGuard, hedgeRoundGuard).contains("UPPER(s.symbol)=UPPER(#{symbol})"),
