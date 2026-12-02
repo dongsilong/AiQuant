@@ -61,11 +61,15 @@ public class StrategySlopeTelemetryController {
         SseEmitter emitter = new SseEmitter(0L);
         SseResponseReadyGate responseReady = new SseResponseReadyGate(request);
         AtomicReference<AutoCloseable> telemetrySubscription = new AtomicReference<>();
+        AtomicReference<SseEventDispatcher> dispatcherReference = new AtomicReference<>();
         AtomicReference<AutoCloseable> monitorSubscription = new AtomicReference<>();
         AtomicBoolean cleaned = new AtomicBoolean();
         Runnable cleanup = () -> {
             cleaned.set(true);
-            dispatcher.close();
+            SseEventDispatcher currentDispatcher = dispatcherReference.get();
+            if (currentDispatcher != null) {
+                currentDispatcher.close();
+            }
             responseReady.close();
             AutoCloseable monitor = monitorSubscription.getAndSet(null);
             if (monitor != null) {
@@ -86,6 +90,7 @@ public class StrategySlopeTelemetryController {
             cleanup.run();
             emitter.complete();
         });
+        dispatcherReference.set(dispatcher);
         emitter.onCompletion(cleanup);
         emitter.onTimeout(cleanup);
         emitter.onError(error -> cleanup.run());
