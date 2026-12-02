@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import lombok.RequiredArgsConstructor;
 import org.dromara.quant.execution.domain.QuantExecutionRecord;
 import org.dromara.quant.execution.mapper.QuantExecutionRecordMapper;
+import org.dromara.quant.exchange.TradingSymbolValidator;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 
@@ -40,9 +41,10 @@ public class ExecutionRecordService {
             || exchangeOrderId == null || exchangeOrderId <= 0) {
             throw new IllegalArgumentException("Invalid strategy execution lookup identity");
         }
+        String normalizedSymbol = TradingSymbolValidator.normalize(symbol);
         return mapper.selectOne(new LambdaQueryWrapper<QuantExecutionRecord>()
             .eq(QuantExecutionRecord::getCredentialId, credentialId)
-            .eq(QuantExecutionRecord::getSymbol, symbol)
+            .eq(QuantExecutionRecord::getSymbol, normalizedSymbol)
             .eq(QuantExecutionRecord::getExchangeOrderId, exchangeOrderId)
             .isNotNull(QuantExecutionRecord::getStrategyId)
             .isNotNull(QuantExecutionRecord::getStrategyInstanceId)
