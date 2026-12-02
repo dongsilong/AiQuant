@@ -99,6 +99,62 @@ class UnifiedTradeExecutionServiceTest {
         verify(gateway, never()).placeOrder(any());
     }
 
+    @Test
+    void hedgeRoundTimeoutAfterExchangeAttemptRemainsUnknown() {
+        var gateway = mock(ExchangeGateway.class);
+        var records = mock(ExecutionRecordService.class);
+        var record = new QuantExecutionRecord();
+        when(records.tryCreatePending(any(), any(), any(), any(), any(), any(), any())).thenReturn(record);
+        when(gateway.placeOrder(any())).thenThrow(new IllegalStateException("timeout", new java.net.SocketTimeoutException()));
+        var service = new UnifiedTradeExecutionService(gateway, mock(LiveTradingGate.class), records, mock(OrderLedgerService.class),
+            mock(org.dromara.quant.risk.OpenCapacityService.class), mock(org.dromara.quant.market.AccountPositionCache.class),
+            balanceCache(), preparation(gateway));
+        service.setTestnetPreDispatchIntentService(mock(StrategyPreDispatchIntentService.class));
+        var credential = new ExchangeGateway.Credential("test", "test", "HMAC", "TESTNET");
+        var safety = new ExecutionSafetyContext(false, true, true, true, true, true, false, false);
+        var rule = new ExchangeGateway.SymbolRule("BTCUSDT", "USDT", 2, 0, new BigDecimal("0.01"),
+            BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE, "TRADING");
+
+        var failure = assertThrows(ExecutionOutcomeException.class, () -> service.openForHedgeRound(new OpenPositionCommand(
+            1L, 2L, 3L, credential, "BTCUSDT", "BUY", "MARKET", BigDecimal.ONE, BigDecimal.TEN,
+            null, "timeout-round-open", "TESTNET", rule, 10, "ISOLATED", safety,
+            BigDecimal.TEN, null, null, null, "timeout-round:LONG")));
+
+        assertEquals(ExecutionOutcomeException.Outcome.UNKNOWN, failure.outcome());
+        assertEquals(ExecutionOutcomeException.Stage.EXCHANGE_REQUEST, failure.stage());
+        verify(gateway).placeOrder(any());
+        verify(records).markUnknown(eq(record), anyString());
+        verify(records, never()).failedAndConfirm(any(), anyString());
+    }
+
+    @Test
+    void hedgeRoundPreDispatchFailureRemainsUnknownWhenFailedStateCannotBePersisted() {
+        var gateway = mock(ExchangeGateway.class);
+        var records = mock(ExecutionRecordService.class);
+        var record = new QuantExecutionRecord();
+        when(records.tryCreatePending(any(), any(), any(), any(), any(), any(), any())).thenReturn(record);
+        var positions = mock(org.dromara.quant.market.AccountPositionCache.class);
+        when(positions.requirePositions(1L)).thenReturn(java.util.List.of())
+            .thenThrow(new org.dromara.quant.risk.OpenCapacityService.CapacityBlockedException("账户持仓流断线"));
+        var service = new UnifiedTradeExecutionService(gateway, mock(LiveTradingGate.class), records,
+            mock(OrderLedgerService.class), mock(org.dromara.quant.risk.OpenCapacityService.class),
+            positions, balanceCache(), preparation(gateway));
+        var credential = new ExchangeGateway.Credential("test", "test", "HMAC", "TESTNET");
+        var safety = new ExecutionSafetyContext(false, true, true, true, true, true, false, false);
+        var rule = new ExchangeGateway.SymbolRule("BTCUSDT", "USDT", 2, 0, new BigDecimal("0.01"),
+            BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE, "TRADING");
+
+        var failure = assertThrows(ExecutionOutcomeException.class, () -> service.openForHedgeRound(new OpenPositionCommand(
+            1L, 2L, 3L, credential, "BTCUSDT", "BUY", "MARKET", BigDecimal.ONE, BigDecimal.TEN,
+            null, "failed-persist-round-open", "TESTNET", rule, 10, "ISOLATED", safety,
+            BigDecimal.TEN, null, null, null, "failed-persist-round:LONG")));
+
+        assertEquals(ExecutionOutcomeException.Outcome.UNKNOWN, failure.outcome());
+        assertEquals(ExecutionOutcomeException.Stage.EXECUTION_PRE_DISPATCH, failure.stage());
+        verify(records).failedAndConfirm(eq(record), anyString());
+        verify(gateway, never()).placeOrder(any());
+    }
+
     private static LiveOrderDispatcher validDispatcher() {
         var dispatcher = mock(LiveOrderDispatcher.class);
         when(dispatcher.begin(anyLong(), anyString(), anyString(), anyString(), anyString(), org.mockito.ArgumentMatchers.<Long>nullable(Long.class),
