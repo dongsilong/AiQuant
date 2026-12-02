@@ -363,10 +363,12 @@ public class DualHedgeOrderFactRecoveryService {
         if (state.getUnsafeRecovery() == null) {
             state.setUnsafeRecovery(true);
         }
-        if (previousClosedState == null) {
-            positionStateService.save(state);
-        } else {
+        if (previousClosedState == null && state.getId() == null) {
+            positionStateService.insertNew(state);
+        } else if (previousClosedState != null) {
             positionStateService.replaceClosedForNewCycle(previousClosedState, state);
+        } else {
+            positionStateService.save(state);
         }
     }
 
