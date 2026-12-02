@@ -63,14 +63,48 @@ public class AccountBalanceCache {
      * 返回仍可信的余额快照；缺失、过期或流不健康时拒绝使用。
      */
     public AccountBalanceSnapshot requireSnapshot(Long id) {
+        return requireSnapshot(id, false);
+    }
+
+    /**
+     * 双开轮次的第二腿可能紧随第一腿的账户事件到达；等待该事件触发的余额校准，
+     * 但仍只接受用户流健康且在有效期内的真实交易所快照。
+     */
+    public AccountBalanceSnapshot requireSnapshotForHedgeRound(Long id) {
+        return requireSnapshot(id, true);
+    }
+
+    private AccountBalanceSnapshot requireSnapshot(Long id, boolean waitForRefresh) {
         Account account = accounts.get(id);
-        if (account != null) {
+        if (account == null) {
+            throw new OpenCapacityService.CapacityBlockedException("账户余额缓存尚未建立，暂停新开仓");
+        }
+        for (int attempt = 0; attempt < (waitForRefresh ? 2 : 1); attempt++) {
             synchronized (account) {
-                if (account.connected && account.healthy.getAsBoolean() && account.snapshot != null && account.snapshot.fresh()) {
+                if (account.connected && account.healthy.getAsBoolean()
+                    && account.snapshot != null && account.snapshot.fresh()) {
                     return account.snapshot;
                 }
             }
-            refresh(id);
+            CompletableFuture<Void> refresh = refresh(id, waitForRefresh);
+            if (waitForRefresh) {
+                try {
+                    refresh.get(2500, TimeUnit.MILLISECONDS);
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                    throw new OpenCapacityService.CapacityBlockedException("等待双开账户余额校准时线程被中断，暂停开仓");
+                } catch (java.util.concurrent.TimeoutException ex) {
+                    throw new OpenCapacityService.CapacityBlockedException("双开账户余额校准超时，暂停后续腿派发");
+                } catch (java.util.concurrent.ExecutionException ex) {
+                    throw new OpenCapacityService.CapacityBlockedException("双开账户余额校准失败，暂停后续腿派发");
+                }
+            }
+        }
+        synchronized (account) {
+            if (account.connected && account.healthy.getAsBoolean()
+                && account.snapshot != null && account.snapshot.fresh()) {
+                return account.snapshot;
+            }
         }
         throw new OpenCapacityService.CapacityBlockedException("账户可用余额未就绪、过期或断线，等待后台校准及新的行情");
     }
@@ -120,12 +154,17 @@ public class AccountBalanceCache {
      * 查询交易所最新余额并与并发到达的流事件协调合并。
      */
     public CompletableFuture<Void> refresh(Long id) {
+        return refresh(id, false);
+    }
+
+    private CompletableFuture<Void> refresh(Long id, boolean force) {
         Account account = accounts.get(id);
         if (account == null) {
             return CompletableFuture.completedFuture(null);
         }
         synchronized (account) {
-            if (!account.connected || !account.healthy.getAsBoolean() || System.nanoTime() < account.retryAt) {
+            if (!account.connected || !account.healthy.getAsBoolean()
+                || !force && System.nanoTime() < account.retryAt) {
                 return CompletableFuture.completedFuture(null);
             }
             if (account.loading != null) {
