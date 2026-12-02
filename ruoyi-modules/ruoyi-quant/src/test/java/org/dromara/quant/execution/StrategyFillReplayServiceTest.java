@@ -1,6 +1,7 @@
 package org.dromara.quant.execution;
 
 import org.dromara.quant.exchange.ExchangeGateway;
+import org.dromara.quant.execution.domain.QuantExecutionRecord;
 import org.dromara.quant.market.domain.QuantSymbol;
 import org.dromara.quant.market.mapper.QuantSymbolMapper;
 import org.dromara.quant.order.domain.QuantOrder;
@@ -35,8 +36,10 @@ class StrategyFillReplayServiceTest {
     private final StrictBinanceTradeCollector collector = new StrictBinanceTradeCollector(gateway);
     private final StrategyPositionProjectionMapper mapper = mock(StrategyPositionProjectionMapper.class);
     private final StrategyPositionProjectionService projector = mock(StrategyPositionProjectionService.class);
+    private final ExecutionRecordService executions = mock(ExecutionRecordService.class);
+    private final StrategyOrderIntentService orderIntents = mock(StrategyOrderIntentService.class);
     private final StrategyFillReplayService replay = new StrategyFillReplayService(
-        orders, gateway, instances, strategySymbols, symbols, collector, mapper, projector);
+        orders, gateway, instances, strategySymbols, symbols, collector, mapper, projector, executions, orderIntents);
 
     private static final Instant HISTORY_FROM = Instant.parse("2026-10-14T00:00:00Z");
     private StrategyFillReplayService.ReplayResult replayWithHistory(String symbol, List<ExchangeGateway.TradeSnapshot> trades) {
@@ -106,7 +109,8 @@ class StrategyFillReplayServiceTest {
 
         assertEquals(1, result.projected());
         verify(mapper).verifiedIntent(1L, "牛来USDT", 99L);
-        verify(projector).project(1L, order, unicodeTrade, StrategyPositionAccounting.PositionSide.LONG, StrategyPositionAccounting.Role.OPEN);
+        verify(projector).projectHistorical(1L, order, unicodeTrade, StrategyPositionAccounting.PositionSide.LONG,
+            StrategyPositionAccounting.Role.OPEN, true);
     }
 
     @Test
@@ -118,7 +122,7 @@ class StrategyFillReplayServiceTest {
         assertEquals(0, result.quarantined());
         verify(projector).beginReplay(30L);
         verify(projector).completeReplay(eq(30L), isNull(), isNull(), any());
-        verify(projector, never()).project(anyLong(), any(), any(), any(), any());
+        verify(projector, never()).projectHistorical(anyLong(), any(), any(), any(), any(), anyBoolean());
     }
 
     @Test
@@ -253,7 +257,7 @@ class StrategyFillReplayServiceTest {
         when(mapper.verifiedIntent(1L, "BTCUSDT", 99L)).thenReturn(verifiedOrigin());
         when(orders.selectOne(any())).thenReturn(verifiedOrder());
         doThrow(new IllegalStateException("inventory cycle mismatch")).when(projector)
-            .project(anyLong(), any(), any(), any(), any());
+            .projectHistorical(anyLong(), any(), any(), any(), any(), anyBoolean());
 
         assertThrows(IllegalStateException.class, () -> replayWithHistory("BTCUSDT", List.of(trade(2))));
 
@@ -340,7 +344,7 @@ class StrategyFillReplayServiceTest {
 
         assertEquals(1001, result.projected());
         assertEquals(0, result.quarantined());
-        verify(projector, times(1001)).project(anyLong(), any(), any(), any(), any());
+        verify(projector, times(1001)).projectHistorical(anyLong(), any(), any(), any(), any(), anyBoolean());
         verify(projector).completeReplay(eq(30L),
             eq(LocalDateTime.ofInstant(fills.getLast().time(), ZoneOffset.UTC)), eq(1001L), any());
     }
@@ -357,7 +361,9 @@ class StrategyFillReplayServiceTest {
         assertEquals(2, outcome.projected());
         assertEquals(0, outcome.quarantined());
         var sequence = inOrder(projector);
-        sequence.verify(projector).project(1L, order, trade(2), StrategyPositionAccounting.PositionSide.LONG, StrategyPositionAccounting.Role.OPEN);
-        sequence.verify(projector).project(1L, order, trade(3), StrategyPositionAccounting.PositionSide.LONG, StrategyPositionAccounting.Role.OPEN);
+        sequence.verify(projector).projectHistorical(1L, order, trade(2), StrategyPositionAccounting.PositionSide.LONG,
+            StrategyPositionAccounting.Role.OPEN, false);
+        sequence.verify(projector).projectHistorical(1L, order, trade(3), StrategyPositionAccounting.PositionSide.LONG,
+            StrategyPositionAccounting.Role.OPEN, true);
     }
 }
