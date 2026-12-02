@@ -44,6 +44,10 @@ class StrategyRuntimeLeaseProjectionGuardSqlTest {
                 && orderGuard.contains("o.symbol=#{symbol}"),
             "order completeness must be scoped to another instance on the same credential and symbol");
 
+        assertTrue(orderGuard.contains("source.fill_projection_status IN ('PENDING', 'BLOCKED', 'REBUILDING')")
+                && orderGuard.contains("source.id=o.strategy_instance_id"),
+            "an order's source strategy projection must be ready before another instance can take over");
+
         assertTrue(allocationGuard > orderFillGuard && allocationGuard < projectionGuard,
             "allocation coverage must be checked before the projection-state barrier");
         String allocationCoverage = xml.substring(allocationGuard, projectionGuard);
