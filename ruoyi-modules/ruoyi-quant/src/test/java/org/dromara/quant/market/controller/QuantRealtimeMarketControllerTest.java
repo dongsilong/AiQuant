@@ -1,6 +1,7 @@
 package org.dromara.quant.market.controller;
 
 import org.dromara.quant.exchange.ExchangeGateway;
+import org.dromara.common.core.exception.ServiceException;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -30,6 +31,14 @@ class QuantRealtimeMarketControllerTest {
         assertSame(snapshot, controller.price("BTCUSDT", "TESTNET").getData());
         verify(gateway).queryPrice("TESTNET", "BTCUSDT");
         verify(gateway, never()).queryPrice("BTCUSDT");
+    }
+
+    @Test
+    void rejectsUnknownMarketEnvironmentInsteadOfFallingBackToLive() {
+        ExchangeGateway gateway = mock(ExchangeGateway.class);
+        var controller = new QuantRealtimeMarketController(gateway);
+        assertThrows(ServiceException.class, () -> controller.price("BTCUSDT", "TESTNET-UNKNOWN"));
+        verifyNoInteractions(gateway);
     }
 
     @Test
