@@ -1,40 +1,63 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="org.dromara.quant.runtime.coordination.mapper.StrategyRuntimeLeaseMapper">
-    <insert id="ensureRow" timeout="3"><![CDATA[INSERT IGNORE INTO quant_strategy_runtime_lease
-    (instance_id, credential_id, symbol, owner_token, lease_epoch, lease_until, create_time, update_time)
-VALUES (#{instanceId}, #{credentialId}, #{symbol}, #{ownerToken}, 1,
-        DATE_ADD(NOW(), INTERVAL #{leaseSeconds} SECOND), UTC_TIMESTAMP(), UTC_TIMESTAMP())]]></insert>
-    <update id="acquireOrRenew" timeout="3"><![CDATA[UPDATE quant_strategy_runtime_lease
+    <insert id="ensureRow" timeout="3"><![CDATA[
+INSERT IGNORE INTO quant_strategy_runtime_lease
+(instance_id, credential_id, symbol, lease_type, scope_strategy_id, owner_token, lease_epoch, lease_until, create_time, update_time)
+VALUES (#{instanceId}, #{credentialId}, #{symbol}, #{leaseType}, #{scopeStrategyId}, #{ownerToken}, 1,
+        DATE_ADD(NOW(), INTERVAL #{leaseSeconds} SECOND), UTC_TIMESTAMP(), UTC_TIMESTAMP())
+]]></insert>
+    <update id="acquireOrRenew" timeout="3"><![CDATA[
+UPDATE quant_strategy_runtime_lease
 SET lease_epoch=CASE WHEN owner_token<>#{ownerToken} OR lease_until<=NOW()
         THEN lease_epoch+1 ELSE lease_epoch END,
     instance_id=#{instanceId}, owner_token=#{ownerToken},
     lease_until=DATE_ADD(NOW(), INTERVAL #{leaseSeconds} SECOND),
     update_time=UTC_TIMESTAMP()
 WHERE credential_id=#{credentialId} AND symbol=#{symbol}
+  AND lease_type=#{leaseType} AND scope_strategy_id=#{scopeStrategyId}
   AND (owner_token=#{ownerToken} OR lease_until<=NOW())
-  AND EXISTS (SELECT 1 FROM quant_strategy_instance i WHERE i.id=#{instanceId} AND i.credential_id=#{credentialId})
-  AND EXISTS (SELECT 1 FROM quant_credential c WHERE c.id=#{credentialId} AND c.del_flag=0 AND c.credential_runtime_version = #{credentialRuntimeVersion})]]></update>
-    <select id="findActiveLeaseOwner" resultType="java.util.HashMap" timeout="3"><![CDATA[SELECT instance_id AS ownerInstanceId, lease_until AS leaseUntil,
+  AND EXISTS (
+      SELECT 1 FROM quant_strategy_instance i
+      WHERE i.id=#{instanceId} AND i.credential_id=#{credentialId}
+        AND (#{leaseType}<>'COMPUTE' OR i.strategy_id=#{scopeStrategyId})
+  )
+  AND EXISTS (
+      SELECT 1 FROM quant_credential c
+      WHERE c.id=#{credentialId} AND c.del_flag=0
+        AND c.credential_runtime_version=#{credentialRuntimeVersion}
+  )
+]]></update>
+    <select id="findActiveLeaseOwner" resultType="java.util.HashMap" timeout="3"><![CDATA[
+SELECT instance_id AS ownerInstanceId, lease_until AS leaseUntil,
        (owner_token=#{ownerToken}) AS ownerTokenMatches
 FROM quant_strategy_runtime_lease
-WHERE credential_id=#{credentialId} AND symbol=#{symbol} AND lease_until>NOW()
-LIMIT 1]]></select>
-    <select id="countActiveInstance" resultType="java.lang.Long" timeout="3"><![CDATA[SELECT COUNT(*) FROM quant_strategy_runtime_lease
-WHERE instance_id=#{instanceId} AND lease_until>DATE_ADD(NOW(), INTERVAL 2 SECOND)]]></select>
-    <update id="release" timeout="3"><![CDATA[UPDATE quant_strategy_runtime_lease
+WHERE credential_id=#{credentialId} AND symbol=#{symbol}
+  AND lease_type=#{leaseType} AND scope_strategy_id=#{scopeStrategyId}
+  AND lease_until>NOW()
+LIMIT 1
+]]></select>
+    <select id="countActiveInstance" resultType="java.lang.Long" timeout="3"><![CDATA[
+SELECT COUNT(*) FROM quant_strategy_runtime_lease
+WHERE instance_id=#{instanceId} AND lease_until>DATE_ADD(NOW(), INTERVAL 2 SECOND)
+]]></select>
+    <update id="release" timeout="3"><![CDATA[
+UPDATE quant_strategy_runtime_lease
 SET lease_until=DATE_SUB(NOW(), INTERVAL 1 SECOND), update_time=UTC_TIMESTAMP()
-WHERE credential_id=#{credentialId} AND symbol=#{symbol} AND owner_token=#{ownerToken}
-  AND lease_until>NOW()]]></update>
-    <select id="countCurrentOwner" resultType="java.lang.Long" timeout="3"><![CDATA[SELECT COUNT(*) FROM quant_strategy_runtime_lease
+WHERE credential_id=#{credentialId} AND symbol=#{symbol}
+  AND lease_type=#{leaseType} AND scope_strategy_id=#{scopeStrategyId}
+  AND owner_token=#{ownerToken} AND lease_until>NOW()
+]]></update>
+    <select id="currentEpoch" resultType="java.lang.Long" timeout="3"><![CDATA[
+SELECT lease_epoch FROM quant_strategy_runtime_lease
 WHERE instance_id=#{instanceId} AND credential_id=#{credentialId}
-  AND symbol=#{symbol} AND owner_token=#{ownerToken} AND lease_until>NOW()
-  AND EXISTS (SELECT 1 FROM quant_strategy_instance i WHERE i.id=#{instanceId} AND i.credential_id=#{credentialId})
-  AND EXISTS (SELECT 1 FROM quant_credential c WHERE c.id=#{credentialId} AND c.del_flag=0 AND c.credential_runtime_version = #{credentialRuntimeVersion})]]></select>
-    <select id="currentEpoch" resultType="java.lang.Long" timeout="3"><![CDATA[SELECT lease_epoch FROM quant_strategy_runtime_lease
-WHERE instance_id=#{instanceId} AND credential_id=#{credentialId}
-  AND symbol=#{symbol} AND owner_token=#{ownerToken}
-  AND lease_until>NOW() AND lease_epoch>0
-  AND EXISTS (SELECT 1 FROM quant_strategy_instance i WHERE i.id=#{instanceId} AND i.credential_id=#{credentialId})
-  AND EXISTS (SELECT 1 FROM quant_credential c WHERE c.id=#{credentialId} AND c.del_flag=0 AND c.credential_runtime_version = #{credentialRuntimeVersion})]]></select>
+  AND symbol=#{symbol} AND lease_type=#{leaseType} AND scope_strategy_id=#{scopeStrategyId}
+  AND owner_token=#{ownerToken} AND lease_until>NOW() AND lease_epoch>0
+  AND EXISTS (SELECT 1 FROM quant_strategy_instance i
+      WHERE i.id=#{instanceId} AND i.credential_id=#{credentialId}
+        AND (#{leaseType}<>'COMPUTE' OR i.strategy_id=#{scopeStrategyId}))
+  AND EXISTS (SELECT 1 FROM quant_credential c
+      WHERE c.id=#{credentialId} AND c.del_flag=0
+        AND c.credential_runtime_version=#{credentialRuntimeVersion})
+]]></select>
 </mapper>
