@@ -149,10 +149,12 @@ class UnifiedTradeExecutionServiceTest {
         service.close(new ClosePositionCommand(1L, 2L, 3L, credential, "BTCUSDT", "SELL", "MARKET",
             BigDecimal.ONE, null, "BOTH", "close-cycle", "TESTNET", rule, safety, null, "cycle-1"));
 
-        var order = inOrder(preDispatch, gateway);
+        var order = inOrder(gateway, preDispatch);
+        order.verify(gateway).queryTradingRule(any(), any());
         order.verify(preDispatch).recordTestnetStrategyOrderIntent(1L, 2L, 3L, "BTCUSDT", "open-cycle",
             "open-cycle", "OPEN", "LONG", "BUY", false, "cycle-1");
         order.verify(gateway).placeOrder(argThat(request -> !request.reduceOnly() && "BOTH".equals(request.positionSide())));
+        order.verify(gateway).queryTradingRule(any(), any());
         order.verify(preDispatch).recordTestnetStrategyOrderIntent(1L, 2L, 3L, "BTCUSDT", "close-cycle",
             "close-cycle", "CLOSE", "LONG", "SELL", true, "cycle-1");
         order.verify(gateway).placeOrder(argThat(ExchangeGateway.OrderRequest::reduceOnly));
