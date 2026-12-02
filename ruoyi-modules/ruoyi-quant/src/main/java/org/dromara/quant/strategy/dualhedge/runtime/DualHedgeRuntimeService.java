@@ -259,7 +259,7 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
                 && diagnosticNow >= runtime.nextBlockingRoundRecheckAt;
             boolean sameKlineAlreadyPersisted = evaluation != null
                 && isSameKlineSignalSuppressed(evaluation.klineOpenTime(),
-                    runtime.lastSignalPersistedKlineOpenTime, runtime.blockedSignalKlineOpenTime,
+                    runtime.lastSignalHandledKlineOpenTime, runtime.blockedSignalKlineOpenTime,
                     runtime.nextBlockingRoundRecheckAt, diagnosticNow);
             boolean signalGenerationEligible = decisionFresh && evaluation.entryApproved()
                 && !pendingSignalPresent && !sameKlineAlreadyPersisted;
@@ -271,7 +271,7 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
                 : blockedRoundRecheckDue ? "BLOCKING_ROUND_RECHECK" : "ELIGIBLE";
             if (diagnosticNow >= runtime.nextDisplayDiagnosticLogAt) {
                 runtime.nextDisplayDiagnosticLogAt = diagnosticNow + 10_000L;
-                log.info("双开实时斜率决策诊断 instanceId={} credentialId={} symbol={} interval=15m currentKlineOpenTime={} eventType={} decisionSource={} eventPrice={} decisionPrice={} referenceOpenPrice={} slopePercent={} decisionAngleDegrees={} absoluteAngleDegrees={} entryThresholdDegrees={} angleApproved={} fresh={} decisionFresh={} signalGenerationEligible={} signalGateReason={} pendingSignalPresent={} lastSignalPersistedKlineOpenTime={} replay={} marketStreamReady={} marketStreamStatus={} klineHistorySize={} evaluationReady={} eventTime={} receivedAt={}",
+                log.info("双开实时斜率决策诊断 instanceId={} credentialId={} symbol={} interval=15m currentKlineOpenTime={} eventType={} decisionSource={} eventPrice={} decisionPrice={} referenceOpenPrice={} slopePercent={} decisionAngleDegrees={} absoluteAngleDegrees={} entryThresholdDegrees={} angleApproved={} fresh={} decisionFresh={} signalGenerationEligible={} signalGateReason={} pendingSignalPresent={} lastSignalHandledKlineOpenTime={} replay={} marketStreamReady={} marketStreamStatus={} klineHistorySize={} evaluationReady={} eventTime={} receivedAt={}",
                     runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(),
                     currentKlineOpenTime, event.type(),
                     "MARK".equalsIgnoreCase(event.type()) ? "MARK" : "TRADE_KLINE",
@@ -283,7 +283,7 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
                     evaluation == null ? DualHedgeSlopeSignalEvaluator.entryAngleDegrees(runtime.params)
                         : evaluation.entryThresholdDegrees(),
                     evaluation != null && evaluation.entryApproved(), fresh, decisionFresh, signalGenerationEligible,
-                    signalGateReason, pendingSignalPresent, runtime.lastSignalPersistedKlineOpenTime, event.replay(),
+                    signalGateReason, pendingSignalPresent, runtime.lastSignalHandledKlineOpenTime, event.replay(),
                     runtime.marketStreamReady, runtime.marketStreamStatus, runtime.klineHistorySize(),
                     evaluation != null, event.eventTime(), event.receivedAt());
             }
@@ -353,7 +353,7 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
             QuantStrategyHedgeRound blockingRound = hedgeRoundService.findBlockingRound(
                 runtime.instance.getId(), runtime.symbol.getSymbol());
             if (blockingRound != null) {
-                runtime.lastSignalPersistedKlineOpenTime = signal.klineOpenTime();
+                runtime.lastSignalHandledKlineOpenTime = signal.klineOpenTime();
                 runtime.blockedSignalKlineOpenTime = signal.klineOpenTime();
                 runtime.nextBlockingRoundRecheckAt = System.currentTimeMillis() + 5_000L;
                 log.info("双开信号因未结束轮次被阻止，5秒后重新检查轮次状态 instanceId={} credentialId={} symbol={} signalKlineOpenTime={} blockingRoundKey={} blockingRoundId={} blockingStatus={} longLegStatus={} shortLegStatus={}",
@@ -410,7 +410,7 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
                     existingRound == null ? null : existingRound.getStatus(),
                     activeRound == null ? null : activeRound.getHedgeRoundKey(),
                     activeRound == null ? null : activeRound.getStatus());
-                runtime.lastSignalPersistedKlineOpenTime = signal.klineOpenTime();
+                runtime.lastSignalHandledKlineOpenTime = signal.klineOpenTime();
                 if (existingRound != null) {
                     runtime.blockedSignalKlineOpenTime = null;
                 } else {
@@ -418,7 +418,7 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
                     runtime.nextBlockingRoundRecheckAt = System.currentTimeMillis() + 5_000L;
                 }
             } else {
-                runtime.lastSignalPersistedKlineOpenTime = signal.klineOpenTime();
+                runtime.lastSignalHandledKlineOpenTime = signal.klineOpenTime();
                 runtime.blockedSignalKlineOpenTime = null;
             }
             runtime.clearPendingSignal();
@@ -437,11 +437,11 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
     }
 
     static boolean isSameKlineSignalSuppressed(Instant currentKlineOpenTime,
-                                                 Instant lastSignalPersistedKlineOpenTime,
+                                                 Instant lastSignalHandledKlineOpenTime,
                                                  Instant blockedSignalKlineOpenTime,
                                                  long nextBlockingRoundRecheckAt,
                                                  long nowMillis) {
-        return currentKlineOpenTime != null && currentKlineOpenTime.equals(lastSignalPersistedKlineOpenTime)
+        return currentKlineOpenTime != null && currentKlineOpenTime.equals(lastSignalHandledKlineOpenTime)
             && !(currentKlineOpenTime.equals(blockedSignalKlineOpenTime)
                 && nowMillis >= nextBlockingRoundRecheckAt);
     }
@@ -761,7 +761,7 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
         private volatile DualHedgeSlopeSignalEvaluator.Signal pendingSignal;
         private volatile Instant pendingSignalEventTime;
         private volatile Instant pendingSignalReceivedAt;
-        private volatile Instant lastSignalPersistedKlineOpenTime;
+        private volatile Instant lastSignalHandledKlineOpenTime;
         private volatile Instant blockedSignalKlineOpenTime;
         private volatile long nextBlockingRoundRecheckAt;
         private volatile long nextSignalPersistLogAt;
