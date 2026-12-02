@@ -8,8 +8,8 @@ import org.dromara.quant.runtime.coordination.mapper.StrategyRuntimeLeaseMapper;
 import org.springframework.stereotype.Service;
 
 import java.util.Locale;
-import java.util.UUID;
 import java.util.Map;
+import java.util.UUID;
 
 /**
  * 基于 MySQL 的分布式策略运行租约。
@@ -18,50 +18,77 @@ import java.util.Map;
 @RequiredArgsConstructor
 @Service
 public class StrategyRuntimeLeaseService {
-    /**
-     * MyBatis 原子 SQL Mapper。
-     */
     @NonNull private final StrategyRuntimeLeaseMapper mapper;
-    /**
-     * 量化模块配置。
-     */
     private final QuantProperties properties;
-    /**
-     * 当前节点运行租约 Owner Token 的随机前缀。
-     */
     private final String ownerTokenPrefix = UUID.randomUUID().toString();
 
-    /**
-     * 获取或续期策略运行租约。
-     */
+    public enum LeaseType {
+        TRADE(0L), COMPUTE(null);
+
+        private final Long defaultScope;
+
+        LeaseType(Long defaultScope) {
+            this.defaultScope = defaultScope;
+        }
+
+        private Long scope(Long strategyId) {
+            if (this == TRADE) {
+                return defaultScope;
+            }
+            if (strategyId == null || strategyId <= 0) {
+                throw new IllegalArgumentException("计算租约必须提供有效策略 ID");
+            }
+            return strategyId;
+        }
+    }
+
+    /** 普通策略默认使用账户交易租约，保持既有调用语义。 */
     public boolean acquireOrRenew(Long instanceId, Long credentialId, String symbol, Long credentialRuntimeVersion) {
+        return acquireOrRenew(instanceId, credentialId, symbol, credentialRuntimeVersion, LeaseType.TRADE, null);
+    }
+
+    /** 双开策略行情计算使用策略隔离租约，不授予交易权限。 */
+    public boolean acquireOrRenewCompute(Long instanceId, Long strategyId, Long credentialId, String symbol, Long credentialRuntimeVersion) {
+        return acquireOrRenew(instanceId, credentialId, symbol, credentialRuntimeVersion, LeaseType.COMPUTE, strategyId);
+    }
+
+    private boolean acquireOrRenew(Long instanceId, Long credentialId, String symbol, Long credentialRuntimeVersion,
+                                   LeaseType type, Long strategyId) {
         if (instanceId == null || credentialId == null || symbol == null || symbol.isBlank() || credentialRuntimeVersion == null) {
             return false;
         }
+        Long scope = type.scope(strategyId);
         String normalized = symbol.toUpperCase(Locale.ROOT);
         int leaseSeconds = Math.max(15, properties.getRuntime().getLeaseSeconds());
         String ownerToken = ownerToken(instanceId);
         try {
-            mapper.ensureRow(instanceId, credentialId, normalized, ownerToken, leaseSeconds);
-            int updated = mapper.acquireOrRenew(instanceId, credentialId, normalized, ownerToken, leaseSeconds, credentialRuntimeVersion);
-            return updated == 1;
+            mapper.ensureRow(instanceId, credentialId, normalized, type.name(), scope, ownerToken, leaseSeconds);
+            return mapper.acquireOrRenew(instanceId, credentialId, normalized, type.name(), scope, ownerToken,
+                leaseSeconds, credentialRuntimeVersion) == 1;
         } catch (Exception ex) {
-            log.error("策略运行租约 SQL 执行失败 instanceId={} credentialId={} symbol={}", instanceId, credentialId, normalized, ex);
+            log.error("策略运行租约 SQL 执行失败 instanceId={} credentialId={} symbol={} leaseType={} scopeStrategyId={}",
+                instanceId, credentialId, normalized, type, scope, ex);
             return false;
         }
     }
 
-    /**
-     * 获取或续期租约并读取数据库 fencing epoch。有效期从 SQL 操作开始计时，
-     * 扣除安全余量，避免数据库响应耗时被错误计入本地缓存有效期。
-     */
     public LeaseSnapshot acquireOrRenewSnapshot(Long instanceId, Long credentialId, String symbol, Long credentialRuntimeVersion) {
+        return acquireOrRenewSnapshot(instanceId, null, credentialId, symbol, credentialRuntimeVersion, LeaseType.TRADE);
+    }
+
+    public LeaseSnapshot acquireOrRenewComputeSnapshot(Long instanceId, Long strategyId, Long credentialId, String symbol,
+                                                        Long credentialRuntimeVersion) {
+        return acquireOrRenewSnapshot(instanceId, strategyId, credentialId, symbol, credentialRuntimeVersion, LeaseType.COMPUTE);
+    }
+
+    private LeaseSnapshot acquireOrRenewSnapshot(Long instanceId, Long strategyId, Long credentialId, String symbol,
+                                                  Long credentialRuntimeVersion, LeaseType type) {
         long startedAtNanos = System.nanoTime();
-        if (!acquireOrRenew(instanceId, credentialId, symbol, credentialRuntimeVersion)) {
+        if (!acquireOrRenew(instanceId, credentialId, symbol, credentialRuntimeVersion, type, strategyId)) {
             return null;
         }
         try {
-            long epoch = requireCurrentEpoch(instanceId, credentialId, symbol, credentialRuntimeVersion);
+            long epoch = requireCurrentEpoch(instanceId, credentialId, symbol, credentialRuntimeVersion, type, strategyId);
             long leaseNanos = java.util.concurrent.TimeUnit.SECONDS.toNanos(
                 Math.max(1, Math.max(15, properties.getRuntime().getLeaseSeconds()) - 2));
             return new LeaseSnapshot(epoch, startedAtNanos + leaseNanos);
@@ -70,18 +97,24 @@ public class StrategyRuntimeLeaseService {
         }
     }
 
-    /**
-     * 读取当前有效租约的归属信息，仅返回实例 ID、截止时间和 Token 是否匹配，不暴露 Token。
-     */
     public Map<String, Object> inspectActiveLeaseOwner(Long credentialId, String symbol, Long instanceId) {
+        return inspectActiveLeaseOwner(credentialId, symbol, instanceId, LeaseType.TRADE, null);
+    }
+
+    public Map<String, Object> inspectActiveComputeLeaseOwner(Long credentialId, String symbol, Long instanceId, Long strategyId) {
+        return inspectActiveLeaseOwner(credentialId, symbol, instanceId, LeaseType.COMPUTE, strategyId);
+    }
+
+    private Map<String, Object> inspectActiveLeaseOwner(Long credentialId, String symbol, Long instanceId, LeaseType type, Long strategyId) {
         if (credentialId == null || symbol == null || symbol.isBlank() || instanceId == null) {
             return null;
         }
+        Long scope = type.scope(strategyId);
         try {
-            return mapper.findActiveLeaseOwner(credentialId, symbol.toUpperCase(Locale.ROOT), ownerToken(instanceId));
+            return mapper.findActiveLeaseOwner(credentialId, symbol.toUpperCase(Locale.ROOT), type.name(), scope, ownerToken(instanceId));
         } catch (RuntimeException ex) {
-            log.warn("策略运行租约归属诊断查询失败 instanceId={} credentialId={} symbol={}",
-                instanceId, credentialId, symbol, ex);
+            log.warn("策略运行租约归属诊断查询失败 instanceId={} credentialId={} symbol={} leaseType={} scopeStrategyId={}",
+                instanceId, credentialId, symbol, type, scope, ex);
             return null;
         }
     }
@@ -89,48 +122,53 @@ public class StrategyRuntimeLeaseService {
     public record LeaseSnapshot(long epoch, long validUntilNanos) {
     }
 
-    /**
-     * Required at the final outbound strategy order boundary.
-     * A missing/expired/mismatched owner always blocks the order; database errors fail closed.
-     * This does NOT provide an atomic fence between the SQL read and a remote Binance request.
-     */
+    /** 最终交易边界只检查 TRADE 租约。 */
     public void requireCurrentOwner(Long instanceId, Long credentialId, String symbol, Long credentialRuntimeVersion) {
         requireCurrentEpoch(instanceId, credentialId, symbol, credentialRuntimeVersion);
     }
 
-    /**
-     * Returns the nonzero database fencing epoch for this node's current unexpired lease.
-     * Calling the method twice around trade preparation detects a takeover/reacquisition.
-     * It cannot fence a remote HTTP already in flight; that requires serialized dispatch.
-     */
+    public void requireCurrentComputeOwner(Long instanceId, Long strategyId, Long credentialId, String symbol,
+                                           Long credentialRuntimeVersion) {
+        requireCurrentEpoch(instanceId, credentialId, symbol, credentialRuntimeVersion, LeaseType.COMPUTE, strategyId);
+    }
+
     public long requireCurrentEpoch(Long instanceId, Long credentialId, String symbol, Long credentialRuntimeVersion) {
+        return requireCurrentEpoch(instanceId, credentialId, symbol, credentialRuntimeVersion, LeaseType.TRADE, null);
+    }
+
+    private long requireCurrentEpoch(Long instanceId, Long credentialId, String symbol, Long credentialRuntimeVersion,
+                                     LeaseType type, Long strategyId) {
         if (instanceId == null || credentialId == null || symbol == null || symbol.isBlank() || credentialRuntimeVersion == null) {
-            throw new IllegalStateException("策略最终下单缺少租约所有权上下文");
+            throw new IllegalStateException("策略运行缺少租约所有权上下文");
         }
+        Long scope = type.scope(strategyId);
         try {
-            Long epoch = mapper.currentEpoch(instanceId, credentialId, symbol.toUpperCase(Locale.ROOT), ownerToken(instanceId), credentialRuntimeVersion);
+            Long epoch = mapper.currentEpoch(instanceId, credentialId, symbol.toUpperCase(Locale.ROOT), type.name(), scope,
+                ownerToken(instanceId), credentialRuntimeVersion);
             if (epoch == null || epoch <= 0) {
-                throw new IllegalStateException("策略运行租约已失效或转移，拒绝最终交易所下单");
+                throw new IllegalStateException("策略运行租约已失效或转移，拒绝继续执行");
             }
             return epoch;
         } catch (RuntimeException ex) {
-            throw new IllegalStateException("无法证明策略租约所有权代次，拒绝最终交易所下单", ex);
+            throw new IllegalStateException("无法证明策略租约所有权代次，拒绝继续执行", ex);
         }
     }
 
-    /**
-     * 释放当前节点持有的运行租约。
-     */
     public void release(Long instanceId, Long credentialId, String symbol) {
-        if (instanceId == null || credentialId == null || symbol == null) {
+        release(instanceId, credentialId, symbol, LeaseType.TRADE, null);
+    }
+
+    public void releaseCompute(Long instanceId, Long strategyId, Long credentialId, String symbol) {
+        release(instanceId, credentialId, symbol, LeaseType.COMPUTE, strategyId);
+    }
+
+    private void release(Long instanceId, Long credentialId, String symbol, LeaseType type, Long strategyId) {
+        if (instanceId == null || credentialId == null || symbol == null || symbol.isBlank()) {
             return;
         }
-        mapper.release(credentialId, symbol.toUpperCase(Locale.ROOT), ownerToken(instanceId));
+        mapper.release(credentialId, symbol.toUpperCase(Locale.ROOT), type.name(), type.scope(strategyId), ownerToken(instanceId));
     }
 
-    /**
-     * 生成当前应用节点的租约 Owner Token。
-     */
     private String ownerToken(Long instanceId) {
         return ownerTokenPrefix + ":" + instanceId;
     }
