@@ -125,12 +125,30 @@ public class StrategyHedgeRoundExecutionService {
                 round.getInstanceId(), round.getSymbol(), side, leg, quantity, referencePrice, round.getLeverage(),
                 MARGIN_MODE, key, eventTime, credentialRuntimeVersion, positionCycleKey);
         } catch (RuntimeException ex) {
+            if (ex instanceof org.dromara.quant.execution.ExecutionOutcomeException outcome
+                && outcome.outcome() == org.dromara.quant.execution.ExecutionOutcomeException.Outcome.NOT_SENT) {
+                markLeg(round, leg, StrategyHedgeRoundService.LEG_FAILED, null);
+                if ("LONG".equals(leg)) {
+                    round.setStatus(StrategyHedgeRoundService.STATUS_ABORTED);
+                    round.setShortLegStatus(StrategyHedgeRoundService.LEG_FAILED);
+                } else {
+                    // LONG 已经接受时不能把整轮标记为已终止，必须保留单腿风险供恢复处理。
+                    round.setStatus(StrategyHedgeRoundService.STATUS_DEGRADED);
+                }
+                roundService.save(round);
+                log.warn("双开腿订单在派发前确定失败，未向交易所发送订单 hedgeRoundKey={} instanceId={} credentialId={} symbol={} leg={} side={} stage={} errorType={}",
+                    round.getHedgeRoundKey(), round.getInstanceId(), round.getCredentialId(), round.getSymbol(),
+                    leg, side, outcome.stage(), ex.getClass().getSimpleName(), ex);
+                return new DispatchResult(round.getStatus(), "开仓请求确定未发送，已停止本轮后续派发");
+            }
             markLeg(round, leg, StrategyHedgeRoundService.LEG_UNKNOWN, null);
             round.setStatus(StrategyHedgeRoundService.STATUS_DEGRADED);
             roundService.save(round);
-            log.error("双开腿订单执行结果未知，停止另一腿派发并等待恢复核实 hedgeRoundKey={} instanceId={} credentialId={} symbol={} leg={} side={} quantity={} referencePrice={} errorType={} message={}",
+            String stage = ex instanceof org.dromara.quant.execution.ExecutionOutcomeException outcome
+                ? outcome.stage().name() : "UNCLASSIFIED";
+            log.error("双开腿订单执行结果未知，停止另一腿派发并等待恢复核实 hedgeRoundKey={} instanceId={} credentialId={} symbol={} leg={} side={} quantity={} referencePrice={} stage={} errorType={} message={}",
                 round.getHedgeRoundKey(), round.getInstanceId(), round.getCredentialId(), round.getSymbol(),
-                leg, side, quantity, referencePrice, ex.getClass().getSimpleName(), ex.getMessage(), ex);
+                leg, side, quantity, referencePrice, stage, ex.getClass().getSimpleName(), ex.getMessage(), ex);
             return new DispatchResult(StrategyHedgeRoundService.STATUS_DEGRADED,
                 "开仓结果未知，已停止另一腿派发并等待订单恢复核实");
         }
