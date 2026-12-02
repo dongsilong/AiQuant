@@ -9,6 +9,7 @@ import org.springframework.dao.DuplicateKeyException;
 
 import java.math.BigDecimal;
 import java.util.Map;
+import java.util.HashMap;
 
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -109,6 +110,48 @@ class StrategyOrderIntentServiceTest {
         execution.setExecutionStatus("UNKNOWN");
         assertThrows(IllegalStateException.class, () -> service.recordLegacyVerified(order, execution,
             StrategyPositionAccounting.PositionSide.LONG, StrategyPositionAccounting.Role.OPEN, "LEGACY-77"));
+    }
+
+    @Test
+    void legacyIntentWithNullCycleKeyIsBackfilledOnlyWhenAllOtherIdentityFieldsMatch() {
+        var order = new QuantOrder();
+        order.setCredentialId(1L);
+        order.setStrategyId(2L);
+        order.setStrategyInstanceId(3L);
+        order.setSymbol("BTCUSDT");
+        order.setExchangeOrderId(77L);
+        order.setClientOrderId("cid-1");
+        order.setSide("BUY");
+        order.setPositionSide("BOTH");
+        order.setReduceOnly(false);
+        var execution = new QuantExecutionRecord();
+        execution.setCredentialId(1L);
+        execution.setStrategyId(2L);
+        execution.setStrategyInstanceId(3L);
+        execution.setSymbol("BTCUSDT");
+        execution.setExchangeOrderId(77L);
+        execution.setClientOrderId("cid-1");
+        execution.setOperationType("OPEN");
+        execution.setExecutionStatus("CONFIRMED");
+        var prior = new HashMap<String, Object>();
+        prior.put("strategy_id", 2L);
+        prior.put("strategy_instance_id", 3L);
+        prior.put("fill_role", "OPEN");
+        prior.put("position_side", "LONG");
+        prior.put("exchange_side", "BUY");
+        prior.put("client_order_id", "cid-1");
+        prior.put("position_cycle_key", null);
+        when(mapper.insert(anyLong(), anyString(), anyLong(), anyLong(), anyLong(), anyString(), anyString(),
+            anyString(), anyString(), anyString())).thenThrow(new DuplicateKeyException("legacy row"));
+        when(mapper.find(1L, "BTCUSDT", 77L)).thenReturn(prior);
+        when(mapper.backfillLegacyPositionCycleKey(1L, "BTCUSDT", 77L, 2L, 3L, "LONG", "OPEN",
+            "BUY", "cid-1", "LEGACY-77")).thenReturn(1);
+
+        service.recordLegacyVerified(order, execution, StrategyPositionAccounting.PositionSide.LONG,
+            StrategyPositionAccounting.Role.OPEN, "LEGACY-77");
+
+        verify(mapper).backfillLegacyPositionCycleKey(1L, "BTCUSDT", 77L, 2L, 3L, "LONG", "OPEN",
+            "BUY", "cid-1", "LEGACY-77");
     }
 
     @Test
