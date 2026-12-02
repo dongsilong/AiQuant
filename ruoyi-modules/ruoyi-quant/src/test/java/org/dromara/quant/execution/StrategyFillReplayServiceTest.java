@@ -5,7 +5,6 @@ import org.dromara.quant.execution.domain.QuantExecutionRecord;
 import org.dromara.quant.market.domain.QuantSymbol;
 import org.dromara.quant.market.mapper.QuantSymbolMapper;
 import org.dromara.quant.order.domain.QuantOrder;
-import org.dromara.quant.execution.domain.QuantExecutionRecord;
 import org.dromara.quant.order.mapper.QuantOrderMapper;
 import org.dromara.quant.strategy.domain.QuantStrategyInstance;
 import org.dromara.quant.strategy.domain.QuantStrategySymbol;
