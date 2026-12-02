@@ -24,10 +24,24 @@ public class RuntimeStrategyPositionProjectionAdapter implements StrategyPositio
     }
 
     @Override
-    public String currentCycleKey(long instanceId, String legKey) {
+    public String currentCycleKey(long instanceId, String legKey, BigDecimal expectedQuantity, BigDecimal expectedEntryPrice) {
         QuantStrategyPositionState state = mapper.selectOne(new LambdaQueryWrapper<QuantStrategyPositionState>()
             .eq(QuantStrategyPositionState::getInstanceId, instanceId)
             .eq(QuantStrategyPositionState::getLegKey, legKey));
-        return state == null ? null : state.getPositionCycleKey();
+        if (state == null || state.getPositionCycleKey() == null || state.getPositionCycleKey().isBlank()
+            || state.getPositionQty() == null || state.getStatus() == null || expectedQuantity == null) {
+            return null;
+        }
+        if (expectedQuantity.signum() == 0) {
+            return "CLOSED".equalsIgnoreCase(state.getStatus()) && state.getPositionQty().signum() == 0
+                ? state.getPositionCycleKey() : null;
+        }
+        if (!"OPEN".equalsIgnoreCase(state.getStatus())
+            || state.getPositionQty().compareTo(expectedQuantity) != 0
+            || state.getEntryPrice() == null || expectedEntryPrice == null
+            || state.getEntryPrice().compareTo(expectedEntryPrice) != 0) {
+            return null;
+        }
+        return state.getPositionCycleKey();
     }
 }
