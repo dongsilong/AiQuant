@@ -156,7 +156,7 @@ class DualHedgeOrderFactRecoveryServiceTest {
         verify(executionRecordService).markRecovered(any(QuantExecutionRecord.class), eq(102L), eq("FILLED"));
         verify(orderMapper, times(2)).mergeExchangeFactIfMonotonic(any());
         var recoveredStates = org.mockito.ArgumentCaptor.forClass(org.dromara.quant.runtime.domain.QuantStrategyPositionState.class);
-        verify(positionStateService, times(2)).save(recoveredStates.capture());
+        verify(positionStateService, times(2)).insertNew(recoveredStates.capture());
         assertEquals(List.of("LONG", "SHORT"), recoveredStates.getAllValues().stream()
             .map(org.dromara.quant.runtime.domain.QuantStrategyPositionState::getLegKey).toList());
         assertEquals(List.of("OPEN", "OPEN"), recoveredStates.getAllValues().stream()
@@ -329,7 +329,7 @@ class DualHedgeOrderFactRecoveryServiceTest {
         assertTrue(failure.getMessage().contains("持仓周期冲突"));
         var recoveredLong = org.mockito.ArgumentCaptor.forClass(
             org.dromara.quant.runtime.domain.QuantStrategyPositionState.class);
-        verify(positionStateService).save(recoveredLong.capture());
+        verify(positionStateService).insertNew(recoveredLong.capture());
         assertEquals("LONG", recoveredLong.getValue().getLegKey());
         verify(positionStateService, never()).replaceClosedForNewCycle(any(), any());
         verify(roundService).save(round);
@@ -377,7 +377,7 @@ class DualHedgeOrderFactRecoveryServiceTest {
         assertTrue(failure.getMessage().contains("持仓周期冲突"));
         var recoveredShort = org.mockito.ArgumentCaptor.forClass(
             org.dromara.quant.runtime.domain.QuantStrategyPositionState.class);
-        verify(positionStateService).save(recoveredShort.capture());
+        verify(positionStateService).insertNew(recoveredShort.capture());
         assertEquals("SHORT", recoveredShort.getValue().getLegKey());
         verify(positionStateService, never()).replaceClosedForNewCycle(any(), any());
         verify(roundService).save(round);
