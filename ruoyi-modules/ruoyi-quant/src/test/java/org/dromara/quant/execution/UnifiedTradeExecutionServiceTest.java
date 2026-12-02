@@ -100,6 +100,54 @@ class UnifiedTradeExecutionServiceTest {
     }
 
     @Test
+    void hedgeRoundExistingPendingRecordRemainsUnknown() {
+        var gateway = mock(ExchangeGateway.class);
+        var records = mock(ExecutionRecordService.class);
+        var existing = new QuantExecutionRecord();
+        existing.setExecutionStatus("PENDING");
+        when(records.find(1L, "existing-pending")).thenReturn(existing);
+        var service = new UnifiedTradeExecutionService(gateway, mock(LiveTradingGate.class), records,
+            mock(OrderLedgerService.class), mock(org.dromara.quant.risk.OpenCapacityService.class),
+            mock(org.dromara.quant.market.AccountPositionCache.class), balanceCache(), mock(TradingPreparationService.class));
+        var credential = new ExchangeGateway.Credential("test", "test", "HMAC", "TESTNET");
+        var safety = new ExecutionSafetyContext(false, true, true, true, true, true, false, false);
+
+        var failure = assertThrows(ExecutionOutcomeException.class, () -> service.openForHedgeRound(new OpenPositionCommand(
+            1L, 2L, 3L, credential, "BTCUSDT", "BUY", "MARKET", BigDecimal.ONE, BigDecimal.TEN,
+            null, "existing-pending", "TESTNET", null, 10, "ISOLATED", safety,
+            BigDecimal.TEN, null, null, null, "existing-pending:LONG")));
+
+        assertEquals(ExecutionOutcomeException.Outcome.UNKNOWN, failure.outcome());
+        assertEquals(ExecutionOutcomeException.Stage.IDEMPOTENCY_RESERVATION, failure.stage());
+        verify(records, never()).tryCreatePending(any(), any(), any(), any(), any(), any(), any());
+        verify(gateway, never()).placeOrder(any());
+    }
+
+    @Test
+    void hedgeRoundExistingFailedRecordIsDefinitelyNotSent() {
+        var gateway = mock(ExchangeGateway.class);
+        var records = mock(ExecutionRecordService.class);
+        var existing = new QuantExecutionRecord();
+        existing.setExecutionStatus("FAILED");
+        when(records.find(1L, "existing-failed")).thenReturn(existing);
+        var service = new UnifiedTradeExecutionService(gateway, mock(LiveTradingGate.class), records,
+            mock(OrderLedgerService.class), mock(org.dromara.quant.risk.OpenCapacityService.class),
+            mock(org.dromara.quant.market.AccountPositionCache.class), balanceCache(), mock(TradingPreparationService.class));
+        var credential = new ExchangeGateway.Credential("test", "test", "HMAC", "TESTNET");
+        var safety = new ExecutionSafetyContext(false, true, true, true, true, true, false, false);
+
+        var failure = assertThrows(ExecutionOutcomeException.class, () -> service.openForHedgeRound(new OpenPositionCommand(
+            1L, 2L, 3L, credential, "BTCUSDT", "BUY", "MARKET", BigDecimal.ONE, BigDecimal.TEN,
+            null, "existing-failed", "TESTNET", null, 10, "ISOLATED", safety,
+            BigDecimal.TEN, null, null, null, "existing-failed:LONG")));
+
+        assertEquals(ExecutionOutcomeException.Outcome.NOT_SENT, failure.outcome());
+        assertEquals(ExecutionOutcomeException.Stage.IDEMPOTENCY_RESERVATION, failure.stage());
+        verify(records, never()).tryCreatePending(any(), any(), any(), any(), any(), any(), any());
+        verify(gateway, never()).placeOrder(any());
+    }
+
+    @Test
     void hedgeRoundTimeoutAfterExchangeAttemptRemainsUnknown() {
         var gateway = mock(ExchangeGateway.class);
         var records = mock(ExecutionRecordService.class);
