@@ -17,7 +17,7 @@ class RestRequestSchedulerTest {
         assertEquals("MANUAL_BLOCK", failure.reason());
         assertEquals("POSITION_VERIFY", failure.kind());
         assertEquals(0L, failure.retryAfterMillis());
-        assertEquals(5, failure.queueSizes().length);
+        assertEquals(6, failure.queueSizes().length);
     }
 
     @Test
@@ -32,6 +32,18 @@ class RestRequestSchedulerTest {
         assertEquals("ACCOUNT", failure.kind());
         assertTrue(failure.retryAfterMillis() > 0L);
         assertEquals(0, failure.queueSize());
+    }
+
+    @Test
+    void tradeHistoryHasItsOwnBackgroundPriorityQueue() {
+        var scheduler = new RestRequestScheduler(1);
+        scheduler.deferFor(2_000L);
+
+        var failure = assertThrows(ExchangeMarketPort.RequestDeferredException.class,
+            () -> scheduler.acquire(RestRequestScheduler.Kind.TRADE_HISTORY));
+
+        assertEquals("TRADE_HISTORY", failure.kind());
+        assertEquals(6, failure.queueSizes().length);
     }
 
     @Test
