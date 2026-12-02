@@ -12,6 +12,15 @@ BEGIN
             ADD COLUMN fill_history_verification_attempted_at DATETIME NULL
                 COMMENT '最近一次订单级成交历史核验尝试时间（UTC）';
     END IF;
+    IF NOT EXISTS (
+        SELECT 1 FROM information_schema.statistics
+        WHERE table_schema=DATABASE() AND table_name='quant_order'
+          AND index_name='idx_quant_order_fill_verification'
+    ) THEN
+        ALTER TABLE quant_order
+            ADD INDEX idx_quant_order_fill_verification
+                (credential_id, symbol, status, exchange_created_at, exchange_order_id);
+    END IF;
 END$
 CALL add_order_fill_verification_attempted_at()$
 DROP PROCEDURE add_order_fill_verification_attempted_at$
