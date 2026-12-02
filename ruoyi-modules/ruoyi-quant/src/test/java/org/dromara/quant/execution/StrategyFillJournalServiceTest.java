@@ -360,6 +360,7 @@ class StrategyFillJournalServiceTest {
         String status = service.attribute(conflict, null, 1L);
 
         assertEquals("CONFLICT", status);
+        assertEquals(BigDecimal.ONE, stored.getQuantity());
         verify(journal, never()).insertRaw(any());
         verify(journal).updateStatus(eq(77L), eq("CONFLICT"), contains("quantity"));
         verifyNoInteractions(allocations);
