@@ -20,28 +20,29 @@ class StrategyRuntimeLeaseProjectionGuardSqlTest {
 
         int tradeGuard = xml.indexOf("lease_type}<>'TRADE'");
         int acceptedFillGuard = xml.indexOf("FROM quant_execution_record e");
-        int orderFillGuard = xml.indexOf("FROM quant_order o");
-        int allocationGuard = xml.indexOf("FROM quant_strategy_fill_allocation a");
+        int acceptedOrderLookup = xml.indexOf("FROM quant_order o\n                    WHERE o.credential_id=e.credential_id", acceptedFillGuard);
+        int orderFillGuard = xml.indexOf("FROM quant_order o\n              WHERE o.strategy_instance_id", acceptedFillGuard);
+        int allocationGuard = xml.indexOf("FROM quant_strategy_fill_allocation a", orderFillGuard);
         int projectionGuard = xml.indexOf("i.fill_projection_status IN ('BLOCKED', 'REBUILDING')");
         int hedgeRoundGuard = xml.indexOf("FROM quant_strategy_hedge_round r");
 
         assertTrue(tradeGuard >= 0, "fill completeness barriers must remain inside TRADE-only takeover checks");
-        assertTrue(acceptedFillGuard > tradeGuard && acceptedFillGuard < orderFillGuard,
+        assertTrue(acceptedFillGuard > tradeGuard && acceptedOrderLookup > acceptedFillGuard
+                && acceptedOrderLookup < orderFillGuard,
             "a confirmed FILLED execution must block takeover until its local order ledger row exists");
         String acceptedGuard = xml.substring(acceptedFillGuard, orderFillGuard);
         assertTrue(acceptedGuard.contains("e.execution_status IN ('CONFIRMED', 'RECOVERED')")
-                && acceptedGuard.contains("e.exchange_order_status='FILLED'"),
-            "the pre-order-ledger barrier must target confirmed exchange FILLED facts");
-        assertTrue(acceptedGuard.contains("o.exchange_order_id=e.exchange_order_id"),
-            "the execution record must be matched to its exact local exchange order identity");
+                && acceptedGuard.contains("e.exchange_order_status='FILLED'")
+                && acceptedGuard.contains("o.exchange_order_id=e.exchange_order_id"),
+            "the pre-order-ledger barrier must target confirmed FILLED facts and match the exact exchange order");
 
-        assertTrue(orderFillGuard > acceptedFillGuard && orderFillGuard < allocationGuard,
+        assertTrue(orderFillGuard > acceptedOrderLookup && orderFillGuard < allocationGuard,
             "a sibling order with executed quantity not yet fully allocated must block TRADE takeover");
         String orderGuard = xml.substring(orderFillGuard, allocationGuard);
-        assertTrue(orderGuard.contains("o.strategy_instance_id<>#{instanceId}"),
-            "only another strategy instance's order may block takeover");
-        assertTrue(orderGuard.contains("o.credential_id=#{credentialId}") && orderGuard.contains("o.symbol=#{symbol}"),
-            "order completeness must be scoped to the same credential and symbol");
+        assertTrue(orderGuard.contains("o.strategy_instance_id<>#{instanceId}")
+                && orderGuard.contains("o.credential_id=#{credentialId}")
+                && orderGuard.contains("o.symbol=#{symbol}"),
+            "order completeness must be scoped to another instance on the same credential and symbol");
 
         assertTrue(allocationGuard > orderFillGuard && allocationGuard < projectionGuard,
             "allocation coverage must be checked before the projection-state barrier");
@@ -55,11 +56,9 @@ class StrategyRuntimeLeaseProjectionGuardSqlTest {
 
         assertTrue(projectionGuard > allocationGuard && projectionGuard < hedgeRoundGuard,
             "a sibling instance with incomplete fill projection must continue to block TRADE takeover");
-        assertTrue(xml.substring(projectionGuard, hedgeRoundGuard).contains("i.credential_id=#{credentialId}"),
-            "projection barrier must be scoped to the same credential");
-        assertTrue(xml.substring(projectionGuard, hedgeRoundGuard).contains("UPPER(s.symbol)=UPPER(#{symbol})"),
-            "projection barrier must be scoped to the same symbol");
-        assertTrue(xml.substring(projectionGuard, hedgeRoundGuard).contains("i.id<>#{instanceId}"),
-            "the recovering owner must not block its own lease");
+        assertTrue(xml.substring(projectionGuard, hedgeRoundGuard).contains("i.credential_id=#{credentialId}")
+                && xml.substring(projectionGuard, hedgeRoundGuard).contains("UPPER(s.symbol)=UPPER(#{symbol})")
+                && xml.substring(projectionGuard, hedgeRoundGuard).contains("i.id<>#{instanceId}"),
+            "projection barrier must be scoped to the same credential and symbol while excluding the recovering owner");
     }
 }
