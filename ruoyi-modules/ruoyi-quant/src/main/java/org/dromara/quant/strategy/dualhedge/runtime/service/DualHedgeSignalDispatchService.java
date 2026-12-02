@@ -222,11 +222,11 @@ public class DualHedgeSignalDispatchService {
                 }
             }
 
-            long signalAgeMillis = Duration.between(signalTime, Instant.now()).toMillis();
+            Instant localNow = Instant.now();
+            Instant exchangeNow = localNow.plusMillis(gateway.exchangeTimeOffsetMillis(credential.getRunMode()));
+            long signalAgeMillis = Duration.between(signalTime, exchangeNow).toMillis();
             boolean signalExpired = signalAgeMillis > properties.getMarket().getMaxEventAgeMillis();
             if (signalExpired) {
-                Instant localNow = Instant.now();
-                Instant exchangeNow = localNow.plusMillis(gateway.exchangeTimeOffsetMillis(credential.getRunMode()));
                 Instant entryKlineOpenTime = round.getEntryKlineOpenTime() == null ? null
                     : round.getEntryKlineOpenTime().atZone(BUSINESS_ZONE).toInstant();
                 MarketStreamHub.ProtectionPriceSnapshot latestPrice = marketStreamHub.protectionPriceAt(
