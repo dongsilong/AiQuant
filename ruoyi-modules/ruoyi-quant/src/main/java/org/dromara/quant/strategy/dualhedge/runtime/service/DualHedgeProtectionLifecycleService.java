@@ -61,8 +61,12 @@ public class DualHedgeProtectionLifecycleService {
     @Scheduled(fixedDelay = 5000L, initialDelay = 5000L)
     public void reconcile() {
         for (QuantStrategyHedgeRound round : roundService.findPendingRecoveryRounds()) {
+            QuantStrategyInstance instance = instanceMapper.selectById(round.getInstanceId());
             QuantCredential credential = credentialMapper.selectById(round.getCredentialId());
-            if (credential == null || !"0".equals(credential.getStatus())
+            if (instance == null || !round.getInstanceId().equals(instance.getId())
+                || !round.getStrategyId().equals(instance.getStrategyId())
+                || !round.getCredentialId().equals(instance.getCredentialId())
+                || credential == null || !"0".equals(credential.getStatus())
                 || credential.getCredentialRuntimeVersion() == null
                 || "PAPER".equalsIgnoreCase(credential.getRunMode())) {
                 continue;
