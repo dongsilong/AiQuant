@@ -33,7 +33,7 @@ public class LiveSchemaStartupGuard implements ApplicationRunner {
     private static final Set<String> FILL_COLLECTION_WATERMARK_COLUMNS = Set.of("last_complete_to", "cursor_updated_at");
     private static final Set<String> STRATEGY_INSTANCE_CREATION_COLUMNS = Set.of("created_at", "fill_projection_verified_through");
 
-    private static final Set<String> UNIQUE = Set.of("quant_strategy_runtime_lease|credential_id,symbol", "quant_strategy_entry_guard|credential_id,symbol,kline_open_time",
+    private static final Set<String> UNIQUE = Set.of("quant_strategy_runtime_lease|credential_id,symbol,lease_type,scope_strategy_id", "quant_strategy_entry_guard|credential_id,symbol,kline_open_time",
         "quant_execution_record|credential_id,idempotency_key", "quant_open_capacity|credential_id,idempotency_key", "quant_strategy_position_state|instance_id,leg_key",
         "quant_protection_target|target_key", "quant_live_dispatch_guard|credential_id,symbol", "quant_order_dispatch_ticket|credential_id,idempotency_key",
         "quant_strategy_fill_allocation|credential_id,symbol,exchange_trade_id", "quant_strategy_fill_journal|credential_id,symbol,exchange_trade_id",
@@ -88,6 +88,9 @@ public class LiveSchemaStartupGuard implements ApplicationRunner {
             || missingPositionReturnRate || !missingOrderBalanceSnapshotColumns.isEmpty() || !missingPositionCycleKeyColumns.isEmpty()
             || !missingFillCollectionWatermarkColumns.isEmpty() || !missingStrategyInstanceCreationColumns.isEmpty()) {
             List<String> requiredMigrations = new java.util.ArrayList<>();
+            if (missingUnique.contains("quant_strategy_runtime_lease|credential_id,symbol,lease_type,scope_strategy_id")) {
+                requiredMigrations.add("script/sql/quant/V20261202_03__strategy_runtime_lease_scope.sql");
+            }
             if (missingUnique.contains("quant_strategy_position_state|instance_id,leg_key")) {
                 requiredMigrations.add("script/sql/quant/V20261125_01__dual_hedge_position_state.sql");
             }
