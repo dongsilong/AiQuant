@@ -42,7 +42,7 @@ public class DualHedgeSlopeStrategy implements StrategyRuntimeExtension {
             new StrategyParameterDescriptor("entryAngleDegrees", "开仓斜率角度", "number",
                 DualHedgeSlopeSignalEvaluator.DEFAULT_ENTRY_ANGLE_DEGREES, false,
                 BigDecimal.ZERO, BigDecimal.valueOf(90), true, true, List.of(),
-                "仅使用最后一根已收盘15分钟K线；绝对角度严格大于该阈值时同时开多、开空。"),
+                "使用当前15分钟K线实时价格与上一根已收盘15分钟K线开盘价计算斜率；绝对角度严格大于该阈值时同时开多、开空。"),
             new StrategyParameterDescriptor("marginRatio", "每条腿保证金比例", "number",
                 DualHedgeSlopeSignalEvaluator.DEFAULT_MARGIN_RATIO, false,
                 BigDecimal.ZERO, BigDecimal.ONE, true, true, List.of(),
