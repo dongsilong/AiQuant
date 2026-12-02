@@ -246,11 +246,11 @@ class UnifiedTradeExecutionServiceTest {
                     "ONDOUSDT", "BUY", "MARKET", BigDecimal.TEN, BigDecimal.TEN, null, "test", "TESTNET", rule, null, null, null)));
             }
             if (rejected) {
-                verify(records).failed(eq(record), any());
+                verify(records).failedAndConfirm(eq(record), any());
                 verify(records, never()).markUnknown(any(), any());
             } else {
                 verify(records).markUnknown(eq(record), any());
-                verify(records, never()).failed(any(), any());
+                verify(records, never()).failedAndConfirm(any(), any());
             }
         }
     }
@@ -269,7 +269,7 @@ class UnifiedTradeExecutionServiceTest {
             mock(org.dromara.quant.market.AccountPositionCache.class), balanceCache(), preparation(gateway));
         assertThrows(org.dromara.quant.exchange.ExchangeTradingPort.OrderNotSentException.class, () -> service.open(new OpenPositionCommand(1L, 2L, 3L, null, "BTCUSDT", "BUY",
             "MARKET", BigDecimal.ONE, BigDecimal.TEN, null, "unsent", "TESTNET", rule, 1, "ISOLATED", null)));
-        verify(records).failed(eq(record), any());
+        verify(records).failedAndConfirm(eq(record), any());
         verify(records, never()).markUnknown(any(), any());
         verify(capacity).releaseFailed(1L, "unsent");
     }
@@ -309,7 +309,7 @@ class UnifiedTradeExecutionServiceTest {
         assertThrows(org.dromara.quant.risk.OpenCapacityService.CapacityBlockedException.class, () -> service.open(command));
         verify(gateway, never()).placeOrder(any());
         verify(gateway, never()).setLeverage(any(), any(), anyInt());
-        verify(records).failed(eq(record), contains("策略最大持仓数"));
+        verify(records).failedAndConfirm(eq(record), contains("策略最大持仓数"));
     }
 
     @Test
@@ -379,7 +379,7 @@ class UnifiedTradeExecutionServiceTest {
             "MARKET", BigDecimal.ONE, BigDecimal.TEN, null, "lost", "TESTNET", rule, null, null, null)));
         verify(capacity).reserve(any(), any(), any(), any(), anyBoolean());
         verify(capacity).releaseFailed(1L, "lost");
-        verify(records).failed(eq(record), contains("断线"));
+        verify(records).failedAndConfirm(eq(record), contains("断线"));
         verify(gateway, never()).placeOrder(any());
     }
 
