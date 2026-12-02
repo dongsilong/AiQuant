@@ -9,6 +9,7 @@ import org.dromara.quant.market.MarketStreamHub;
 import org.dromara.quant.position.domain.QuantPosition;
 import org.dromara.quant.position.mapper.QuantPositionMapper;
 import org.dromara.quant.protection.ProtectionOrderService;
+import org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService;
 import org.dromara.quant.strategy.dualhedge.runtime.domain.QuantStrategyHedgeRound;
 import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
 import org.dromara.quant.runtime.service.StrategyPositionStateService;
@@ -47,6 +48,7 @@ public class DualHedgeProtectionLifecycleService {
     private final TradeExecutionApplicationService executionService;
     private final ProtectionOrderService protectionOrderService;
     private final MarketStreamHub marketStreamHub;
+    private final StrategyRuntimeLeaseService leaseService;
 
     private final ConcurrentHashMap<String, Long> protectionCheckAt = new ConcurrentHashMap<>();
 
@@ -62,7 +64,15 @@ public class DualHedgeProtectionLifecycleService {
                 || "PAPER".equalsIgnoreCase(credential.getRunMode())) {
                 continue;
             }
+            if (!leaseService.acquireOrRenew(round.getInstanceId(), round.getCredentialId(),
+                round.getSymbol(), credential.getCredentialRuntimeVersion())) {
+                log.debug("双开订单恢复等待账户交易租约 hedgeRoundKey={} instanceId={} credentialId={} symbol={}",
+                    round.getHedgeRoundKey(), round.getInstanceId(), round.getCredentialId(), round.getSymbol());
+                continue;
+            }
             try {
+                leaseService.requireCurrentOwner(round.getInstanceId(), round.getCredentialId(),
+                    round.getSymbol(), credential.getCredentialRuntimeVersion());
                 recoveryService.inspect(round, executionService.toCredential(credential));
             } catch (RuntimeException ex) {
                 log.warn("双开轮次成交事实恢复暂未完成 hedgeRoundKey={} symbol={} errorType={}",
@@ -76,6 +86,22 @@ public class DualHedgeProtectionLifecycleService {
             }
             QuantPosition position = positionMapper.selectById(state.getPositionId());
             if (!matchesRecoveredPosition(state, position)) {
+                continue;
+            }
+            QuantCredential credential = credentialMapper.selectById(position.getCredentialId());
+            if (credential == null || !"0".equals(credential.getStatus())
+                || credential.getCredentialRuntimeVersion() == null
+                || "PAPER".equalsIgnoreCase(credential.getRunMode())
+                || !leaseService.acquireOrRenew(state.getInstanceId(), credential.getId(),
+                    position.getSymbol(), credential.getCredentialRuntimeVersion())) {
+                continue;
+            }
+            try {
+                leaseService.requireCurrentOwner(state.getInstanceId(), credential.getId(),
+                    position.getSymbol(), credential.getCredentialRuntimeVersion());
+            } catch (RuntimeException ex) {
+                log.debug("双开腿保护同步等待账户交易租约 instanceId={} leg={} positionId={} symbol={}",
+                    state.getInstanceId(), state.getLegKey(), state.getPositionId(), position.getSymbol());
                 continue;
             }
             String checkKey = state.getPositionCycleKey() + ":" + position.getQuantity().stripTrailingZeros().toPlainString()
