@@ -243,7 +243,7 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
             BigDecimal price = normalizePrice(command.price(), rule, command.runMode());
             return new ExchangeGateway.OrderRequest(command.credential(), command.symbol(), command.side(), command.type(), quantity, price, true, command.positionSide(),
                 exchangeClientOrderId(command.idempotencyKey()), sendsToExchange(command.runMode()));
-        }, null);
+        }, null, null, command.positionCycleKey());
     }
 
     /**
@@ -331,13 +331,22 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
                                     String idempotencyKey, String runMode, ExecutionSafetyContext safety, ExchangeGateway.SymbolRule rule, Runnable beforeExchangeAction,
                                     Supplier<ExchangeGateway.OrderRequest> requestSupplier, OpenPositionCommand openCommand) {
         return execute(operationType, credentialId, strategyId, strategyInstanceId, credentialRuntimeVersion, credential, symbol, idempotencyKey, runMode, safety, rule, beforeExchangeAction, requestSupplier,
-            openCommand, null);
+            openCommand, null, openCommand == null ? null : openCommand.positionCycleKey());
     }
 
     private ExecutionResult execute(String operationType, Long credentialId, Long strategyId, Long strategyInstanceId, Long credentialRuntimeVersion, ExchangeGateway.Credential credential, String symbol,
                                     String idempotencyKey, String runMode, ExecutionSafetyContext safety, ExchangeGateway.SymbolRule rule, Runnable beforeExchangeAction,
                                     Supplier<ExchangeGateway.OrderRequest> requestSupplier, OpenPositionCommand openCommand,
                                     Supplier<TradingPreparationService.Prepared> capacityPreparation) {
+        return execute(operationType, credentialId, strategyId, strategyInstanceId, credentialRuntimeVersion, credential, symbol, idempotencyKey, runMode, safety, rule,
+            beforeExchangeAction, requestSupplier, openCommand, capacityPreparation,
+            openCommand == null ? null : openCommand.positionCycleKey());
+    }
+
+    private ExecutionResult execute(String operationType, Long credentialId, Long strategyId, Long strategyInstanceId, Long credentialRuntimeVersion, ExchangeGateway.Credential credential, String symbol,
+                                    String idempotencyKey, String runMode, ExecutionSafetyContext safety, ExchangeGateway.SymbolRule rule, Runnable beforeExchangeAction,
+                                    Supplier<ExchangeGateway.OrderRequest> requestSupplier, OpenPositionCommand openCommand,
+                                    Supplier<TradingPreparationService.Prepared> capacityPreparation, String positionCycleKey) {
         requireIdempotency(idempotencyKey);
         QuantExecutionRecordReservation reservation = reserve(operationType, credentialId, strategyId, strategyInstanceId, symbol, idempotencyKey,
             exchangeClientOrderId(idempotencyKey));
@@ -489,15 +498,17 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
                         requireCurrentAccountLease(credentialId, accountLeaseEpoch);
                     }
                 }
-                if ("TESTNET".equalsIgnoreCase(runMode) && "OPEN".equalsIgnoreCase(operationType)
-                    && strategyId != null && strategyInstanceId != null
-                    && openCommand != null && openCommand.positionCycleKey() != null) {
+                if ("TESTNET".equalsIgnoreCase(runMode) && strategyId != null && strategyInstanceId != null
+                    && positionCycleKey != null && java.util.Set.of("OPEN", "CLOSE").contains(operationType.toUpperCase(java.util.Locale.ROOT))) {
                     StrategyPreDispatchIntentService preDispatch = testnetPreDispatchIntentService;
                     if (preDispatch == null) {
                         throw new IllegalStateException("缺少 TESTNET 策略预派发来源记录服务，拒绝发送订单");
                     }
-                    preDispatch.recordTestnetOpenIntent(credentialId, strategyId, strategyInstanceId, symbol,
-                        idempotencyKey, request.clientOrderId(), request.positionSide(), request.side(), openCommand.positionCycleKey());
+                    String logicalPositionSide = (("OPEN".equalsIgnoreCase(operationType)) == "BUY".equalsIgnoreCase(request.side()))
+                        ? "LONG" : "SHORT";
+                    preDispatch.recordTestnetStrategyOrderIntent(credentialId, strategyId, strategyInstanceId, symbol,
+                        idempotencyKey, request.clientOrderId(), operationType, logicalPositionSide, request.side(),
+                        request.reduceOnly(), positionCycleKey);
                 }
                 exchangeAttempted = true;
                 long orderStarted = System.nanoTime();
@@ -510,16 +521,16 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
                 "PARTIALLY_FILLED" : "ACCEPTED", "交易所已受理，等待成交事实", request, exchangeResult, null, null);
             try {
                 boolean liveStrategyOrder = "LIVE".equalsIgnoreCase(runMode) && strategyId != null && strategyInstanceId != null;
-                boolean testnetDualOrder = "TESTNET".equalsIgnoreCase(runMode) && strategyId != null && strategyInstanceId != null
-                    && openCommand != null && openCommand.positionCycleKey() != null;
-                if (liveStrategyOrder || testnetDualOrder) {
+                boolean testnetStrategyOrder = "TESTNET".equalsIgnoreCase(runMode) && strategyId != null && strategyInstanceId != null
+                    && positionCycleKey != null;
+                if (liveStrategyOrder || testnetStrategyOrder) {
                     if (acceptanceJournal == null) {
                         throw new IllegalStateException("缺少事务性策略订单来源记录");
                     }
                     acceptanceJournal.persist(credentialId, strategyId, strategyInstanceId, runMode, operationType, request, exchangeResult,
                         openCommand == null ? null : openCommand.leverage() == null ? 1 : openCommand.leverage(),
                         openCommand == null || openCommand.symbolRule() == null ? null : openCommand.symbolRule().priceTickSize(),
-                        openCommand == null ? null : openCommand.positionCycleKey(), idempotencyKey);
+                        positionCycleKey, idempotencyKey);
                 } else {
                     orderLedgerService.upsert(credentialId, strategyId, strategyInstanceId, request, exchangeResult,
                         openCommand == null ? null : openCommand.leverage() == null ? 1 : openCommand.leverage(),
