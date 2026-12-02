@@ -3,6 +3,7 @@
 -- DefaultIdentifierGenerator 的 Snowflake epoch 为 1288834974657 (2010-11-04 UTC)；
 -- 由主键时间位恢复的是实例行实际生成时间，不使用首次信号/首次成交/当前时间推测历史起点。
 -- 只填充 NULL，不覆盖已有可信 created_at。
+-- 对尚未推进任何成交游标/验证水位的 BLOCKED 旧实例恢复为 PENDING；后续仍须完整回放成功才会进入 READY。
 DELIMITER $
 DROP PROCEDURE IF EXISTS backfill_strategy_instance_created_at$
 CREATE PROCEDURE backfill_strategy_instance_created_at()
