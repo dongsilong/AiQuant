@@ -92,6 +92,46 @@ WHERE credential_id=#{credentialId} AND symbol=#{symbol}
           )
           AND NOT EXISTS (
               SELECT 1
+              FROM quant_strategy_fill_journal j
+              WHERE j.credential_id=#{credentialId}
+                AND j.symbol=#{symbol}
+                AND j.exchange_order_id IS NOT NULL
+                AND j.attribution_status<>'ATTRIBUTED'
+                AND EXISTS (
+                    SELECT 1
+                    FROM quant_order source_order
+                    WHERE source_order.credential_id=j.credential_id
+                      AND source_order.symbol=j.symbol
+                      AND source_order.exchange_order_id=j.exchange_order_id
+                      AND source_order.strategy_instance_id<>#{instanceId}
+                )
+          )
+          AND NOT EXISTS (
+              SELECT 1
+              FROM quant_strategy_fill_journal j
+              WHERE j.credential_id=#{credentialId}
+                AND j.symbol=#{symbol}
+                AND j.exchange_order_id IS NOT NULL
+                AND EXISTS (
+                    SELECT 1
+                    FROM quant_order source_order
+                    WHERE source_order.credential_id=j.credential_id
+                      AND source_order.symbol=j.symbol
+                      AND source_order.exchange_order_id=j.exchange_order_id
+                      AND source_order.strategy_instance_id<>#{instanceId}
+                )
+                AND NOT EXISTS (
+                    SELECT 1
+                    FROM quant_strategy_fill_allocation a
+                    WHERE a.credential_id=j.credential_id
+                      AND a.symbol=j.symbol
+                      AND a.exchange_trade_id=j.exchange_trade_id
+                      AND a.exchange_order_id=j.exchange_order_id
+                      AND a.allocated_qty=j.quantity
+                )
+          )
+          AND NOT EXISTS (
+              SELECT 1
               FROM quant_order o
               WHERE o.strategy_instance_id<>#{instanceId}
                 AND o.credential_id=#{credentialId}
