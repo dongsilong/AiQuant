@@ -57,7 +57,7 @@ public class DualHedgeSlopeStrategy implements StrategyRuntimeExtension {
     }
 
     /**
-     * 双开信号由独立 Runtime 按 15m 已收盘 K 线计算，此处不产生单方向信号。
+     * 双开信号由独立 Runtime 按当前 15m 实时价格计算，此处不产生单方向信号。
      */
     @Override
     public Optional<EntrySignal> evaluateEntry(StrategyContext context) {
