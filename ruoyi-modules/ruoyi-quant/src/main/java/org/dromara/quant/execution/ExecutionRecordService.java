@@ -152,14 +152,26 @@ public class ExecutionRecordService {
     /**
      * 把未触达交易所的执行记录标记为失败。
      */
-    public void failed(QuantExecutionRecord entity, String message) {
+    public boolean failed(QuantExecutionRecord entity, String message) {
+        if (entity == null || entity.getId() == null) {
+            return false;
+        }
         String reason = message == null ? "未知执行异常" : message;
         LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
         if (mapper.markFailedBeforeSend(entity.getId(), reason, now) == 1) {
             entity.setExecutionStatus("FAILED");
             entity.setErrorMessage(reason);
             entity.setUpdatedAt(now);
+            return true;
         }
+        QuantExecutionRecord latest = mapper.selectById(entity.getId());
+        if (latest == null) {
+            return false;
+        }
+        entity.setExecutionStatus(latest.getExecutionStatus());
+        entity.setErrorMessage(latest.getErrorMessage());
+        entity.setUpdatedAt(latest.getUpdatedAt());
+        return "FAILED".equalsIgnoreCase(latest.getExecutionStatus());
     }
 
     /**
