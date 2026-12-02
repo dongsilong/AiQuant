@@ -388,6 +388,28 @@ class StrategyFillReplayServiceTest {
     }
 
     @Test
+    void legacyIntentWithoutCycleKeyIsBackfilledOnlyFromConfirmedExecution() {
+        prepareInstance("BTCUSDT");
+        var order = verifiedOrder();
+        order.setReduceOnly(false);
+        var legacyOrigin = Map.of("strategy_id", 20L, "strategy_instance_id", 30L,
+            "position_side", "LONG", "fill_role", "OPEN", "exchange_side", "BUY", "client_order_id", "client-99");
+        when(mapper.verifiedIntent(1L, "BTCUSDT", 99L)).thenReturn(legacyOrigin);
+        when(orders.selectOne(any())).thenReturn(order);
+        var execution = legacyExecution(99L, "client-99", "OPEN");
+        when(executions.findStrategyExecutionByExchangeOrderId(1L, "BTCUSDT", 99L)).thenReturn(execution);
+
+        var result = replayWithHistory("BTCUSDT", List.of(trade(2)));
+
+        assertEquals(1, result.projected());
+        assertEquals(0, result.quarantined());
+        verify(orderIntents).recordLegacyVerified(order, execution, StrategyPositionAccounting.PositionSide.LONG,
+            StrategyPositionAccounting.Role.OPEN, "LEGACY-99");
+        verify(projector).projectHistorical(1L, order, trade(2), StrategyPositionAccounting.PositionSide.LONG,
+            StrategyPositionAccounting.Role.OPEN, true);
+    }
+
+    @Test
     void legacyInstanceWithoutCreationTimeIsBlockedBeforeCollectionOrProjection() {
         prepareInstance("BTCUSDT", null);
 
