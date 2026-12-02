@@ -314,7 +314,7 @@ class DualHedgeOrderFactRecoveryServiceTest {
         staleLong.setLegKey("LONG");
         staleLong.setStatus("OPEN");
         staleLong.setStrategyCycleKey("round-1");
-        staleLong.setPositionCycleKey(DualHedgePositionCycleKey.of("previous-round", "LONG"));
+        staleLong.setPositionCycleKey(org.dromara.quant.strategy.dualhedge.DualHedgePositionCycleKey.of("previous-round", "LONG"));
         staleLong.setDirection("LONG");
         staleLong.setEntryPrice(new BigDecimal("100"));
         when(positionStateService.findByInstanceAndLeg(2L, "LONG")).thenReturn(staleLong);
