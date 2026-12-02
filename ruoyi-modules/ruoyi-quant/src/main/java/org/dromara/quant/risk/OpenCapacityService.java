@@ -307,6 +307,35 @@ public class OpenCapacityService {
     }
 
     /**
+     * 账户事件可能使双开后续腿的余额快照换代；用新鲜快照重新核对全部未覆盖的保证金预留。
+     * 已被快照覆盖的成交不重复扣减，UNKNOWN/PENDING 预留继续计入。
+     */
+    public void requireReservedCapacityAffordable(Long credentialId, AccountBalanceSnapshot snapshot) {
+        if (credentialId == null || snapshot == null || !credentialId.equals(snapshot.credentialId()) || !snapshot.fresh()) {
+            throw new CapacityBlockedException("双开账户余额快照缺失、过期或账户不匹配，暂停后续腿派发");
+        }
+        transaction.executeWithoutResult(status -> {
+            if (mapper.lockCredential(credentialId).isEmpty()) {
+                throw new CapacityBlockedException("开仓账户不存在");
+            }
+            BigDecimal reserved = BigDecimal.ZERO;
+            for (var row : mapper.marginReservations(credentialId)) {
+                String key = Objects.toString(row.get("idempotency_key"));
+                if (snapshot.coveredExecutions().contains(key) || "FAILED".equals(row.get("execution_status"))) {
+                    continue;
+                }
+                if (!(row.get("reserved_margin") instanceof BigDecimal amount) || amount.signum() <= 0) {
+                    throw new CapacityBlockedException("待确认开仓缺少保证金预留金额，必须恢复核实后才能继续双开");
+                }
+                reserved = reserved.add(amount);
+            }
+            if (snapshot.availableBalance().compareTo(reserved) < 0) {
+                throw new CapacityBlockedException("账户最新可用保证金不足以覆盖全部待确认开仓预留，暂停双开后续腿派发", true);
+            }
+        });
+    }
+
+    /**
      * 明确未成交/未发送且执行记录已经标为 FAILED，才允许释放此次占位。
      */
     public void releaseFailed(Long credentialId, String idempotencyKey) {
