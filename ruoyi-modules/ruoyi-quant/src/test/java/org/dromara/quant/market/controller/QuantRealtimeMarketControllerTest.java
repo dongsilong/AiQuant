@@ -22,6 +22,17 @@ class QuantRealtimeMarketControllerTest {
     }
 
     @Test
+    void routesPriceToTheSelectedMarketEnvironment() {
+        ExchangeGateway gateway = mock(ExchangeGateway.class);
+        var controller = new QuantRealtimeMarketController(gateway);
+        var snapshot = new ExchangeGateway.PriceSnapshot("BTCUSDT", null, null, java.time.Instant.now());
+        when(gateway.queryPrice("TESTNET", "BTCUSDT")).thenReturn(snapshot);
+        assertSame(snapshot, controller.price("BTCUSDT", "TESTNET").getData());
+        verify(gateway).queryPrice("TESTNET", "BTCUSDT");
+        verify(gateway, never()).queryPrice("BTCUSDT");
+    }
+
+    @Test
     void preservesLiveRoutingAndTheLowerLimit() {
         ExchangeGateway gateway = mock(ExchangeGateway.class);
         var controller = new QuantRealtimeMarketController(gateway);
