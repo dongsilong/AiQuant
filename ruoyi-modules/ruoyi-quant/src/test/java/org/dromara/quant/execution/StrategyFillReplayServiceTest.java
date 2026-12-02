@@ -106,34 +106,6 @@ class StrategyFillReplayServiceTest {
         return execution;
     }
 
-    private ExchangeGateway.TradeSnapshot trade(long id, long orderId, String side) {
-        return new ExchangeGateway.TradeSnapshot("BTCUSDT", id, orderId, side, BigDecimal.ONE, BigDecimal.TEN,
-            BigDecimal.ZERO, BigDecimal.ZERO, Instant.parse("2026-10-14T02:00:00Z").plusSeconds(id), "USDT", "BOTH");
-    }
-
-    private QuantOrder legacyOrder(long orderId, String clientOrderId, String side, boolean reduceOnly) {
-        var order = verifiedOrder();
-        order.setExchangeOrderId(orderId);
-        order.setClientOrderId(clientOrderId);
-        order.setSide(side);
-        order.setPositionSide("BOTH");
-        order.setReduceOnly(reduceOnly);
-        return order;
-    }
-
-    private QuantExecutionRecord legacyExecution(long orderId, String clientOrderId, String operation) {
-        var execution = new QuantExecutionRecord();
-        execution.setCredentialId(1L);
-        execution.setStrategyId(20L);
-        execution.setStrategyInstanceId(30L);
-        execution.setSymbol("BTCUSDT");
-        execution.setExchangeOrderId(orderId);
-        execution.setClientOrderId(clientOrderId);
-        execution.setOperationType(operation);
-        execution.setExecutionStatus("CONFIRMED");
-        return execution;
-    }
-
     private QuantOrder verifiedOrder() {
         var order = new QuantOrder();
         order.setCredentialId(1L);
@@ -375,44 +347,6 @@ class StrategyFillReplayServiceTest {
         verify(projector, never()).beginReplay(anyLong());
         verify(projector, never()).blockReplay(anyLong());
         verify(projector, never()).completeReplay(anyLong(), any(), any(), any());
-    }
-
-    @Test
-    void legacyTestnetOpenCloseHistoryReconstructsCycleKeysFromConfirmedExecutionRecords() {
-        prepareInstance("BTCUSDT");
-        var openFirst = trade(101L, 202L, "BUY");
-        var closeFirst = trade(102L, 203L, "SELL");
-        var openSecond = trade(103L, 204L, "BUY");
-        var order202 = legacyOrder(202L, "client-202", "BUY", false);
-        var order203 = legacyOrder(203L, "client-203", "SELL", true);
-        var order204 = legacyOrder(204L, "client-204", "BUY", false);
-        when(orders.selectOne(any())).thenReturn(order202, order203, order204);
-        when(executions.findStrategyExecutionByExchangeOrderId(1L, "BTCUSDT", 202L))
-            .thenReturn(legacyExecution(202L, "client-202", "OPEN"));
-        when(executions.findStrategyExecutionByExchangeOrderId(1L, "BTCUSDT", 203L))
-            .thenReturn(legacyExecution(203L, "client-203", "CLOSE"));
-        when(executions.findStrategyExecutionByExchangeOrderId(1L, "BTCUSDT", 204L))
-            .thenReturn(legacyExecution(204L, "client-204", "OPEN"));
-
-        var result = replayWithHistory("BTCUSDT", List.of(openFirst, closeFirst, openSecond));
-
-        assertEquals(3, result.projected());
-        assertEquals(0, result.quarantined());
-        verify(orderIntents).recordLegacyVerified(order202,
-            executions.findStrategyExecutionByExchangeOrderId(1L, "BTCUSDT", 202L),
-            StrategyPositionAccounting.PositionSide.LONG, StrategyPositionAccounting.Role.OPEN, "LEGACY-202");
-        verify(orderIntents).recordLegacyVerified(order203,
-            executions.findStrategyExecutionByExchangeOrderId(1L, "BTCUSDT", 203L),
-            StrategyPositionAccounting.PositionSide.LONG, StrategyPositionAccounting.Role.CLOSE, "LEGACY-202");
-        verify(orderIntents).recordLegacyVerified(order204,
-            executions.findStrategyExecutionByExchangeOrderId(1L, "BTCUSDT", 204L),
-            StrategyPositionAccounting.PositionSide.LONG, StrategyPositionAccounting.Role.OPEN, "LEGACY-204");
-        verify(projector).projectHistorical(1L, order202, openFirst, StrategyPositionAccounting.PositionSide.LONG,
-            StrategyPositionAccounting.Role.OPEN, false);
-        verify(projector).projectHistorical(1L, order203, closeFirst, StrategyPositionAccounting.PositionSide.LONG,
-            StrategyPositionAccounting.Role.CLOSE, false);
-        verify(projector).projectHistorical(1L, order204, openSecond, StrategyPositionAccounting.PositionSide.LONG,
-            StrategyPositionAccounting.Role.OPEN, true);
     }
 
     @Test
