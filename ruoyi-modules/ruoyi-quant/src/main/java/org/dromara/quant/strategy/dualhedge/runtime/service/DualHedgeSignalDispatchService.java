@@ -162,42 +162,50 @@ public class DualHedgeSignalDispatchService {
             return;
         }
 
-        if (!"PAPER".equalsIgnoreCase(credential.getRunMode())) {
-            tradeExecutionService.prepareOpenForRuntime(round.getCredentialId(), round.getSymbol(),
-                round.getLeverage(), MARGIN_MODE);
-            TradingPreparationService.Prepared prepared;
-            try {
-                prepared = preparationService.requireReady(round.getCredentialId(), round.getSymbol(),
+        boolean openingClaimed = false;
+        try {
+            if (!"PAPER".equalsIgnoreCase(credential.getRunMode())) {
+                tradeExecutionService.prepareOpenForRuntime(round.getCredentialId(), round.getSymbol(),
                     round.getLeverage(), MARGIN_MODE);
-            } catch (RuntimeException ex) {
-                log.debug("双开信号等待逐仓、杠杆或交易规则准备完成 hedgeRoundKey={} instanceId={} credentialId={} symbol={} reason={} message={}",
-                    round.getHedgeRoundKey(), round.getInstanceId(), round.getCredentialId(), round.getSymbol(),
-                    ex.getClass().getSimpleName(), ex.getMessage());
-                return;
+                TradingPreparationService.Prepared prepared;
+                try {
+                    prepared = preparationService.requireReady(round.getCredentialId(), round.getSymbol(),
+                        round.getLeverage(), MARGIN_MODE);
+                } catch (RuntimeException ex) {
+                    log.debug("双开信号等待逐仓、杠杆或交易规则准备完成 hedgeRoundKey={} instanceId={} credentialId={} symbol={} reason={} message={}",
+                        round.getHedgeRoundKey(), round.getInstanceId(), round.getCredentialId(), round.getSymbol(),
+                        ex.getClass().getSimpleName(), ex.getMessage());
+                    return;
+                }
+                if (prepared == null || prepared.positionMode() == null) {
+                    log.debug("双开信号等待账户持仓模式确认 hedgeRoundKey={} instanceId={} credentialId={} symbol={}",
+                        round.getHedgeRoundKey(), round.getInstanceId(), round.getCredentialId(), round.getSymbol());
+                    return;
+                }
+                if (!prepared.positionMode().hedgeMode()) {
+                    roundService.abortSignalReady(round);
+                    log.error("双开策略要求 Binance HEDGE 双向持仓模式，账户当前不是双向模式，信号已取消 hedgeRoundKey={} credentialId={} symbol={}",
+                        round.getHedgeRoundKey(), round.getCredentialId(), round.getSymbol());
+                    return;
+                }
             }
-            if (prepared == null || prepared.positionMode() == null) {
-                log.debug("双开信号等待账户持仓模式确认 hedgeRoundKey={} instanceId={} credentialId={} symbol={}",
-                    round.getHedgeRoundKey(), round.getInstanceId(), round.getCredentialId(), round.getSymbol());
-                return;
-            }
-            if (!prepared.positionMode().hedgeMode()) {
-                roundService.abortSignalReady(round);
-                log.error("双开策略要求 Binance HEDGE 双向持仓模式，账户当前不是双向模式，信号已取消 hedgeRoundKey={} credentialId={} symbol={}",
-                    round.getHedgeRoundKey(), round.getCredentialId(), round.getSymbol());
-                return;
-            }
-        }
 
-        if (!roundService.tryBeginOpening(round)) {
-            log.warn("双开信号未能取得轮次执行权，等待后续恢复或其他节点接管 hedgeRoundKey={} instanceId={} credentialId={} symbol={} roundStatus={} version={} longLegStatus={} shortLegStatus={}",
-                round.getHedgeRoundKey(), round.getInstanceId(), round.getCredentialId(), round.getSymbol(),
-                round.getStatus(), round.getVersion(), round.getLongLegStatus(), round.getShortLegStatus());
-            return;
+            if (!roundService.tryBeginOpening(round)) {
+                log.warn("双开信号未能取得轮次执行权，等待后续恢复或其他节点接管 hedgeRoundKey={} instanceId={} credentialId={} symbol={} roundStatus={} version={} longLegStatus={} shortLegStatus={}",
+                    round.getHedgeRoundKey(), round.getInstanceId(), round.getCredentialId(), round.getSymbol(),
+                    round.getStatus(), round.getVersion(), round.getLongLegStatus(), round.getShortLegStatus());
+                return;
+            }
+            openingClaimed = true;
+            Instant eventTime = round.getSignalEventTime().atZone(BUSINESS_ZONE).toInstant();
+            StrategyHedgeRoundExecutionService.DispatchResult result = executionService.dispatchOpening(
+                round, round.getReferencePrice(), eventTime, credential.getCredentialRuntimeVersion());
+            log.info("双开信号自动派发完成 hedgeRoundKey={} symbol={} status={} message={}",
+                round.getHedgeRoundKey(), round.getSymbol(), result.status(), result.message());
+        } finally {
+            if (!openingClaimed) {
+                leaseService.release(round.getInstanceId(), round.getCredentialId(), round.getSymbol());
+            }
         }
-        Instant eventTime = round.getSignalEventTime().atZone(BUSINESS_ZONE).toInstant();
-        StrategyHedgeRoundExecutionService.DispatchResult result = executionService.dispatchOpening(
-            round, round.getReferencePrice(), eventTime, credential.getCredentialRuntimeVersion());
-        log.info("双开信号自动派发完成 hedgeRoundKey={} symbol={} status={} message={}",
-            round.getHedgeRoundKey(), round.getSymbol(), result.status(), result.message());
     }
 }
