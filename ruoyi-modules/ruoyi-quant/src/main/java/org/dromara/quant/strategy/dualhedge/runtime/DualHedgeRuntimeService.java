@@ -234,23 +234,34 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
         if (event.replay()) {
             return;
         }
-        if (fresh && isLiveDisplayEvent(event)) {
+        boolean displayEvent = isLiveDisplayEvent(event);
+        if (displayEvent) {
             BigDecimal displayPrice = "KLINE".equalsIgnoreCase(event.type()) && event.kline() != null
                 ? event.kline().close() : event.price();
             BigDecimal referenceOpenPrice = runtime.displayReferenceOpenPrice();
-            DualHedgeSlopeSignalEvaluator.evaluateDisplay(displayPrice, referenceOpenPrice, runtime.params)
-                .ifPresent(evaluation -> {
-                    long displayFreshnessMillis = remainingFreshnessMillis(event.eventTime(), event.receivedAt(),
-                        localNow, exchangeNow, properties.getMarket().getMaxEventAgeMillis());
-                    if (displayFreshnessMillis <= 0) {
-                        return;
-                    }
+            DualHedgeSlopeSignalEvaluator.DisplayEvaluation evaluation = fresh
+                ? DualHedgeSlopeSignalEvaluator.evaluateDisplay(displayPrice, referenceOpenPrice, runtime.params).orElse(null)
+                : null;
+            long diagnosticNow = System.currentTimeMillis();
+            if (diagnosticNow >= runtime.nextDisplayDiagnosticLogAt) {
+                runtime.nextDisplayDiagnosticLogAt = diagnosticNow + 10_000L;
+                log.info("双开实时斜率展示诊断 instanceId={} credentialId={} symbol={} eventType={} eventInterval={} eventPrice={} displayPrice={} referenceOpenPrice={} fresh={} replay={} marketStreamReady={} marketStreamStatus={} klineHistorySize={} evaluationReady={} eventTime={} receivedAt={}",
+                    runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(),
+                    event.type(), event.interval(), event.price(), displayPrice, referenceOpenPrice, fresh,
+                    event.replay(), runtime.marketStreamReady, runtime.marketStreamStatus,
+                    runtime.klineHistorySize(), evaluation != null, event.eventTime(), event.receivedAt());
+            }
+            if (evaluation != null) {
+                long displayFreshnessMillis = remainingFreshnessMillis(event.eventTime(), event.receivedAt(),
+                    localNow, exchangeNow, properties.getMarket().getMaxEventAgeMillis());
+                if (displayFreshnessMillis > 0) {
                     Instant publishedAt = Instant.now();
+                    long sequence = runtime.telemetrySequence.incrementAndGet();
                     slopeTelemetryHub.publish(new StrategyMarketTelemetrySnapshot(
                         runtime.strategy.getId(), runtime.instance.getId(), runtime.credential.getId(),
                         runtime.symbol.getSymbol(), "15m",
                         null, null, null, null, evaluation.entryThresholdDegrees(), false,
-                        event.eventTime(), event.receivedAt(), runtime.telemetrySequence.incrementAndGet(), false,
+                        event.eventTime(), event.receivedAt(), sequence, false,
                         null, null, null, false, "NOT_REQUIRED", null, null, null,
                         0L, 0L, publishedAt,
                         evaluation.currentPrice(), evaluation.referenceOpenPrice(), evaluation.slopePercent(),
@@ -258,7 +269,8 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
                         "MARK".equalsIgnoreCase(event.type()) ? "MARK" : "TRADE_KLINE",
                         "RUNTIME", "WAITING_FOR_CLOSED_KLINE"
                     ));
-                });
+                }
+            }
         }
 
         if (runtime.pendingSignal != null && !isPendingSignalFresh(runtime.pendingSignalEventTime,
@@ -704,6 +716,7 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
         private volatile String marketStreamStatus = "CONNECTING";
         private volatile Instant lastClosedKlineOpenTime;
         private volatile long nextTelemetryDiagnosticLogAt;
+        private volatile long nextDisplayDiagnosticLogAt;
         private volatile Map<String, Object> params;
         private final NavigableMap<Instant, ExchangeGateway.Kline> klineHistory = new TreeMap<>();
         private volatile DualHedgeSlopeSignalEvaluator.Signal pendingSignal;
@@ -746,6 +759,10 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
 
         private synchronized BigDecimal displayReferenceOpenPrice() {
             return DualHedgeRuntimeService.displayReferenceOpenPrice(klineHistory);
+        }
+
+        private synchronized int klineHistorySize() {
+            return klineHistory.size();
         }
 
         private boolean matches(QuantCredential credential, String symbol, String interval) {
