@@ -3,8 +3,12 @@ package org.dromara.quant.execution;
 import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
 import org.dromara.quant.exchange.ExchangeGateway;
+import org.dromara.quant.exchange.TradingSymbolValidator;
+import org.dromara.quant.execution.domain.QuantExecutionRecord;
+import org.dromara.quant.order.domain.QuantOrder;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.Locale;
 import java.util.Map;
@@ -85,6 +89,62 @@ public class StrategyOrderIntentService {
                 || !positionSide.equals(prior.get("position_side")) || !cycleKey.equals(prior.get("position_cycle_key"))
                 || !side.equals(prior.get("exchange_side")) || !request.clientOrderId().equals(prior.get("client_order_id"))) {
                 throw new IllegalStateException("Conflicting immutable strategy order identity", replay);
+            }
+        }
+    }
+
+    /**
+     * 从迁移前 TESTNET 的订单账本与执行幂等记录重建可证明的策略订单来源。
+     * 持仓周期键由完整成交时间序列确定，不从当前持仓或订单方向单独推测。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void recordLegacyVerified(QuantOrder order, QuantExecutionRecord execution,
+                                     StrategyPositionAccounting.PositionSide positionSide,
+                                     StrategyPositionAccounting.Role role, String positionCycleKey) {
+        if (order == null || execution == null || positionSide == null || role == null
+            || order.getCredentialId() == null || order.getCredentialId() <= 0
+            || order.getStrategyId() == null || order.getStrategyId() <= 0
+            || order.getStrategyInstanceId() == null || order.getStrategyInstanceId() <= 0
+            || order.getExchangeOrderId() == null || order.getExchangeOrderId() <= 0
+            || order.getClientOrderId() == null || order.getClientOrderId().isBlank()
+            || positionCycleKey == null || positionCycleKey.isBlank()
+            || !java.util.Set.of("CONFIRMED", "RECOVERED").contains(execution.getExecutionStatus())
+            || !java.util.Objects.equals(order.getCredentialId(), execution.getCredentialId())
+            || !java.util.Objects.equals(order.getStrategyId(), execution.getStrategyId())
+            || !java.util.Objects.equals(order.getStrategyInstanceId(), execution.getStrategyInstanceId())
+            || !java.util.Objects.equals(order.getExchangeOrderId(), execution.getExchangeOrderId())
+            || !java.util.Objects.equals(order.getClientOrderId(), execution.getClientOrderId())
+            || !role.name().equalsIgnoreCase(execution.getOperationType())
+            || !TradingSymbolValidator.normalize(order.getSymbol()).equals(TradingSymbolValidator.normalize(execution.getSymbol()))
+            || !java.util.Objects.equals(order.getReduceOnly(), role == StrategyPositionAccounting.Role.CLOSE)) {
+            throw new IllegalStateException("历史 TESTNET 订单缺少可核验的执行来源或持仓周期事实");
+        }
+        String symbol = TradingSymbolValidator.normalize(order.getSymbol());
+        String side = order.getSide() == null ? null : order.getSide().toUpperCase(Locale.ROOT);
+        String logicalPositionSide = positionSide.name();
+        String expectedSide = (positionSide == StrategyPositionAccounting.PositionSide.LONG)
+            == (role == StrategyPositionAccounting.Role.OPEN) ? "BUY" : "SELL";
+        String exchangePositionSide = order.getPositionSide() == null ? null : order.getPositionSide().toUpperCase(Locale.ROOT);
+        if (!expectedSide.equals(side) || exchangePositionSide == null
+            || !java.util.Set.of("BOTH", logicalPositionSide).contains(exchangePositionSide)) {
+            throw new IllegalStateException("历史 TESTNET 订单方向与持仓方向冲突，拒绝重建来源");
+        }
+        try {
+            if (mapper.insert(order.getCredentialId(), symbol, order.getExchangeOrderId(), order.getStrategyId(),
+                order.getStrategyInstanceId(), logicalPositionSide, role.name(), positionCycleKey, side,
+                order.getClientOrderId()) != 1) {
+                throw new IllegalStateException("历史 TESTNET 策略订单来源未能持久化");
+            }
+        } catch (DuplicateKeyException replay) {
+            Map<String, Object> prior = mapper.find(order.getCredentialId(), symbol, order.getExchangeOrderId());
+            if (prior == null || !equalsId(prior.get("strategy_id"), order.getStrategyId())
+                || !equalsId(prior.get("strategy_instance_id"), order.getStrategyInstanceId())
+                || !role.name().equals(prior.get("fill_role"))
+                || !logicalPositionSide.equals(prior.get("position_side"))
+                || !positionCycleKey.equals(prior.get("position_cycle_key"))
+                || !side.equals(prior.get("exchange_side"))
+                || !order.getClientOrderId().equals(prior.get("client_order_id"))) {
+                throw new IllegalStateException("历史 TESTNET 策略订单来源与既有不可变记录冲突", replay);
             }
         }
     }
