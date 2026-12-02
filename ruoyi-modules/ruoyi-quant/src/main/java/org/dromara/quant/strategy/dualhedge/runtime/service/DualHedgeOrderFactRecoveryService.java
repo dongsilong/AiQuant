@@ -298,12 +298,16 @@ public class DualHedgeOrderFactRecoveryService {
             state.setExchangeProtectionReady(false);
             state.setOpenedAt(LocalDateTime.ofInstant(order.createTime(), ZoneId.of("Asia/Shanghai")));
         } else {
+            String expectedPositionCycleKey = DualHedgePositionCycleKey.of(round.getHedgeRoundKey(), leg);
             if (!round.getHedgeRoundKey().equals(state.getStrategyCycleKey())
                 || !leg.equals(state.getLegKey()) || !"OPEN".equalsIgnoreCase(state.getStatus())
+                || state.getPositionCycleKey() != null && !expectedPositionCycleKey.equals(state.getPositionCycleKey())
                 || state.getDirection() != null && !leg.equalsIgnoreCase(state.getDirection())
                 || state.getEntryPrice() != null && state.getEntryPrice().compareTo(position.entryPrice()) != 0) {
-                throw new IllegalStateException("双开持仓状态与已核实轮次冲突，拒绝覆盖: hedgeRoundKey="
-                    + round.getHedgeRoundKey() + ", leg=" + leg);
+                throw new IllegalStateException("双开持仓状态与已核实轮次/持仓周期冲突，拒绝覆盖: hedgeRoundKey="
+                    + round.getHedgeRoundKey() + ", leg=" + leg
+                    + ", expectedPositionCycleKey=" + expectedPositionCycleKey
+                    + ", actualPositionCycleKey=" + state.getPositionCycleKey());
             }
             state.setStatus("OPEN");
             state.setPositionId(localPosition.getId());
@@ -316,7 +320,7 @@ public class DualHedgeOrderFactRecoveryService {
                     ? round.getTargetMarginPerLeg() : position.margin());
             if (state.getEntryEquitySnapshot() == null) state.setEntryEquitySnapshot(round.getEntryEquitySnapshot());
             if (state.getFrozenLeverage() == null) state.setFrozenLeverage(position.leverage() == null ? round.getLeverage() : position.leverage());
-            if (state.getPositionCycleKey() == null) state.setPositionCycleKey(DualHedgePositionCycleKey.of(round.getHedgeRoundKey(), leg));
+            if (state.getPositionCycleKey() == null) state.setPositionCycleKey(expectedPositionCycleKey);
             if (state.getRealizedPnl() == null) state.setRealizedPnl(BigDecimal.ZERO);
             if (state.getStrategyParamsSnapshot() == null) state.setStrategyParamsSnapshot(round.getStrategyParamsSnapshot());
             if (state.getTrailingArmed() == null) state.setTrailingArmed(false);
