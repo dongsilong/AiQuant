@@ -277,7 +277,7 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
             }
             targetClientId = identity.clientOrderId();
         }
-        QuantExecutionRecordReservation reservation = reserve("CANCEL", command.credentialId(), null, null, command.symbol(), command.idempotencyKey(), targetClientId);
+        QuantExecutionRecordReservation reservation = reserve("CANCEL", command.credentialId(), null, null, command.symbol(), command.idempotencyKey(), targetClientId, false);
         if (!reservation.owner()) {
             if (reservation.result() == null || !reservation.result().accepted()) {
                 throw new IllegalStateException("幂等取消请求仍处于未确认状态：" + command.idempotencyKey());
