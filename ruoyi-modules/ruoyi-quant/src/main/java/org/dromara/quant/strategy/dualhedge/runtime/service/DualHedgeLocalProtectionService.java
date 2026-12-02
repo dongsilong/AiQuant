@@ -3,6 +3,7 @@ package org.dromara.quant.strategy.dualhedge.runtime.service;
 import jakarta.annotation.PreDestroy;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import org.dromara.quant.config.QuantProperties;
 import org.dromara.quant.credential.domain.QuantCredential;
 import org.dromara.quant.credential.mapper.QuantCredentialMapper;
@@ -16,6 +17,9 @@ import org.dromara.quant.execution.TradeExecutionApplicationService;
 import org.dromara.quant.execution.domain.QuantExecutionRecord;
 import org.dromara.quant.market.MarketEventFreshness;
 import org.dromara.quant.market.MarketStreamHub;
+import org.dromara.quant.market.domain.QuantSymbol;
+import org.dromara.quant.market.mapper.QuantSymbolMapper;
+import org.dromara.quant.notification.QuantTradeNotificationService;
 import org.dromara.quant.position.domain.QuantPosition;
 import org.dromara.quant.position.mapper.QuantPositionMapper;
 import org.dromara.quant.protection.ProtectionOrderService;
@@ -25,7 +29,10 @@ import org.dromara.quant.runtime.PositionProtectionState;
 import org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService;
 import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
 import org.dromara.quant.runtime.service.StrategyPositionStateService;
+import org.dromara.quant.strategy.domain.QuantStrategy;
 import org.dromara.quant.strategy.domain.QuantStrategyInstance;
+import org.dromara.quant.strategy.mapper.QuantStrategyMapper;
+import org.dromara.quant.strategy.mapper.QuantStrategyInstanceMapper;
 import org.dromara.quant.strategy.mapper.QuantStrategyInstanceMapper;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
@@ -71,6 +78,9 @@ public class DualHedgeLocalProtectionService {
     private final AccountPositionSnapshotQuery positionSnapshotQuery;
     private final ProtectionOrderService protectionOrderService;
     private final StrategyHedgeRoundService roundService;
+    private final QuantStrategyMapper strategyMapper;
+    private final QuantSymbolMapper symbolMapper;
+    private final QuantTradeNotificationService notificationService;
 
     private final Map<String, LocalRuntime> runtimes = new ConcurrentHashMap<>();
     private final Map<String, ReentrantLock> cycleLocks = new ConcurrentHashMap<>();
@@ -490,6 +500,7 @@ public class DualHedgeLocalProtectionService {
             }
             updatePositionFromSnapshot(position, snapshots, actualRemaining);
             positionMapper.updateById(position);
+            notifyConfirmedExit(state, runtime, order);
             if (actualRemaining.signum() == 0) {
                 roundService.markLegClosed(state.getStrategyCycleKey(), state.getLegKey());
                 stateService.markClosed(state);
@@ -498,6 +509,28 @@ public class DualHedgeLocalProtectionService {
             confirmPartialExit(state, actualRemaining, order.executedQuantity());
         } finally {
             lock.unlock();
+        }
+    }
+
+    private void notifyConfirmedExit(QuantStrategyPositionState state, LocalRuntime runtime,
+                                    ExchangeGateway.OrderSnapshot order) {
+        if (order.orderId() == null || order.executedQuantity() == null || order.executedQuantity().signum() <= 0
+            || state.getEntryPrice() == null || state.getEntryPrice().signum() <= 0) {
+            return;
+        }
+        try {
+            QuantStrategy strategy = strategyMapper.selectById(runtime.instance.getStrategyId());
+            QuantSymbol symbol = symbolMapper.selectOne(new LambdaQueryWrapper<QuantSymbol>()
+                .eq(QuantSymbol::getSymbol, runtime.symbol));
+            Instant openTime = state.getOpenedAt() == null ? null : state.getOpenedAt().toInstant(ZoneOffset.UTC);
+            notificationService.notifyCloseByOrder(strategy, runtime.credential, runtime.symbol, state.getDirection(),
+                order.executedQuantity(), state.getEntryPrice(), order.orderId(),
+                symbol == null ? null : symbol.getQuoteAsset(), state.getMaximumReturnRate(), openTime,
+                state.getTrailingStopRoi(), state.getPendingAction(),
+                "双开对敲策略保护退出：" + state.getPendingAction());
+        } catch (RuntimeException ex) {
+            log.error("双开腿平仓已核实，但平仓通知未能入队 instanceId={} leg={} cycle={} orderId={}",
+                state.getInstanceId(), state.getLegKey(), state.getPositionCycleKey(), order.orderId(), ex);
         }
     }
 
