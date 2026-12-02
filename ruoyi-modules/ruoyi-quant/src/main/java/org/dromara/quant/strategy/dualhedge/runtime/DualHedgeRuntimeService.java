@@ -347,8 +347,7 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
             QuantStrategyHedgeRound blockingRound = hedgeRoundService.findBlockingRound(
                 runtime.instance.getId(), runtime.symbol.getSymbol());
             if (blockingRound != null) {
-                runtime.lastSignalPersistedKlineOpenTime = signal.klineOpenTime();
-                log.info("双开信号因未结束轮次被阻止 instanceId={} credentialId={} symbol={} signalKlineOpenTime={} blockingRoundKey={} blockingRoundId={} blockingStatus={} longLegStatus={} shortLegStatus={}",
+                log.info("双开信号因未结束轮次被阻止，轮次结束后仍可重新评估当前K线 instanceId={} credentialId={} symbol={} signalKlineOpenTime={} blockingRoundKey={} blockingRoundId={} blockingStatus={} longLegStatus={} shortLegStatus={}",
                     runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(),
                     signal.klineOpenTime(), blockingRound.getHedgeRoundKey(), blockingRound.getId(),
                     blockingRound.getStatus(), blockingRound.getLongLegStatus(), blockingRound.getShortLegStatus());
@@ -402,8 +401,12 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
                     existingRound == null ? null : existingRound.getStatus(),
                     activeRound == null ? null : activeRound.getHedgeRoundKey(),
                     activeRound == null ? null : activeRound.getStatus());
+                if (existingRound != null) {
+                    runtime.lastSignalPersistedKlineOpenTime = signal.klineOpenTime();
+                }
+            } else {
+                runtime.lastSignalPersistedKlineOpenTime = signal.klineOpenTime();
             }
-            runtime.lastSignalPersistedKlineOpenTime = signal.klineOpenTime();
             runtime.clearPendingSignal();
         } catch (RuntimeException ex) {
             long now = System.currentTimeMillis();
