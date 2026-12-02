@@ -466,7 +466,8 @@ CREATE TABLE `quant_execution_record`
     UNIQUE KEY `uk_quant_execution_idempotency` (`credential_id`,`idempotency_key`),
     KEY                     `idx_quant_execution_status` (`execution_status`,`updated_at`),
     KEY                     `idx_quant_execution_pending` (`execution_status`,`created_at`),
-    KEY                     `idx_quant_execution_strategy_instance` (`strategy_instance_id`,`created_at`)
+    KEY                     `idx_quant_execution_strategy_instance` (`strategy_instance_id`,`created_at`),
+    KEY                     `idx_quant_execution_exchange_order` (`credential_id`,`symbol`,`exchange_order_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='统一交易执行幂等账本';
 
 DROP TABLE IF EXISTS `quant_strategy_runtime_lease`;
