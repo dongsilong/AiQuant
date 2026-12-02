@@ -185,4 +185,45 @@ class SseEventDispatcherTest {
         }
     }
 
+
+    @Test
+    void slowSseWriteDoesNotBlockLatestStateProducer() throws Exception {
+        CountDownLatch writeStarted = new CountDownLatch(1);
+        CountDownLatch releaseWrite = new CountDownLatch(1);
+        SseEmitter emitter = new SseEmitter(0L) {
+            @Override
+            public void send(SseEventBuilder builder) throws IOException {
+                writeStarted.countDown();
+                try {
+                    releaseWrite.await(2, TimeUnit.SECONDS);
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                    throw new IOException(ex);
+                }
+            }
+        };
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.setAsyncStarted(true);
+        SseResponseReadyGate responseReady = new SseResponseReadyGate(request);
+        SseEventDispatcher dispatcher = new SseEventDispatcher(emitter, responseReady, () -> { });
+        dispatcher.start();
+        try {
+            assertTrue(dispatcher.offerLatest("BTCUSDT|15m", "quant.strategy.slope", "first"));
+            assertTrue(writeStarted.await(1, TimeUnit.SECONDS));
+            long startedAt = System.nanoTime();
+            assertTrue(dispatcher.offerLatest("BTCUSDT|15m", "quant.strategy.slope", "second"));
+            assertTrue(dispatcher.offerLatest("BTCUSDT|15m", "quant.strategy.slope", "latest"));
+            long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt);
+            assertTrue(elapsedMs < 100, "slow SSE write must not block latest-state producers");
+            Map<?, ?> latestStateQueue = (Map<?, ?>) ReflectionTestUtils.getField(dispatcher, "latestStateQueue");
+            assertTrue(latestStateQueue != null && latestStateQueue.size() == 1);
+            Object pending = latestStateQueue.values().iterator().next();
+            assertTrue("latest".equals(ReflectionTestUtils.getField(pending, "data")));
+        } finally {
+            releaseWrite.countDown();
+            dispatcher.close();
+            responseReady.close();
+        }
+    }
+
 }
