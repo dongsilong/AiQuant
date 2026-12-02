@@ -12,6 +12,7 @@ import org.dromara.quant.execution.domain.QuantExecutionRecord;
 import org.dromara.quant.order.mapper.QuantOrderMapper;
 import org.dromara.quant.position.domain.QuantPosition;
 import org.dromara.quant.position.mapper.QuantPositionMapper;
+import org.dromara.quant.reconcile.TradingReconciliationService;
 import org.dromara.quant.strategy.dualhedge.runtime.domain.QuantStrategyHedgeRound;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -35,9 +36,10 @@ class DualHedgeOrderFactRecoveryServiceTest {
     private final AccountPositionSnapshotQuery positionSnapshotQuery = mock(AccountPositionSnapshotQuery.class);
     private final QuantPositionMapper positionMapper = mock(QuantPositionMapper.class);
     private final StrategyPositionStateService positionStateService = mock(StrategyPositionStateService.class);
+    private final TradingReconciliationService tradingReconciliationService = mock(TradingReconciliationService.class);
     private final DualHedgeOrderFactRecoveryService service = new DualHedgeOrderFactRecoveryService(
         roundService, executionRecordService, orderMapper, tradeMapper, orderLedgerService, gateway,
-        positionSnapshotQuery, positionMapper, positionStateService);
+        positionSnapshotQuery, positionMapper, positionStateService, tradingReconciliationService);
     private final ExchangeGateway.Credential credential =
         new ExchangeGateway.Credential("api", "secret", "HMAC", "TESTNET");
 
@@ -144,6 +146,7 @@ class DualHedgeOrderFactRecoveryServiceTest {
         assertEquals(DualHedgeLegStateResolver.OPEN, result.longLegStatus());
         assertEquals(DualHedgeLegStateResolver.OPEN, result.shortLegStatus());
         assertEquals(StrategyHedgeRoundService.STATUS_OPEN, result.roundStatus());
+        verifyNoInteractions(tradingReconciliationService);
         verify(orderLedgerService).syncSnapshot(eq(3L), eq("BTCUSDT"),
             argThat(snapshot -> snapshot != null && Long.valueOf(101L).equals(snapshot.orderId())));
         verify(orderLedgerService).syncSnapshot(eq(3L), eq("BTCUSDT"),
@@ -276,6 +279,10 @@ class DualHedgeOrderFactRecoveryServiceTest {
 
         assertEquals(DualHedgeLegStateResolver.FILLED_POSITION_UNVERIFIED, result.longLegStatus());
         assertEquals(DualHedgeLegStateResolver.FILLED_POSITION_UNVERIFIED, result.shortLegStatus());
+        verify(tradingReconciliationService).recoverOrderTrades(eq(3L), eq(credential),
+            argThat(order -> order != null && Long.valueOf(101L).equals(order.orderId())));
+        verify(tradingReconciliationService).recoverOrderTrades(eq(3L), eq(credential),
+            argThat(order -> order != null && Long.valueOf(102L).equals(order.orderId())));
         verify(positionStateService, never()).save(any());
     }
 
