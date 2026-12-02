@@ -276,9 +276,12 @@ class DualHedgeOrderFactRecoveryServiceTest {
         when(orderMapper.mergeExchangeFactIfMonotonic(any())).thenReturn(1);
 
         var result = service.inspect(round, credential);
+        var secondResult = service.inspect(round, credential);
 
         assertEquals(DualHedgeLegStateResolver.FILLED_POSITION_UNVERIFIED, result.longLegStatus());
         assertEquals(DualHedgeLegStateResolver.FILLED_POSITION_UNVERIFIED, result.shortLegStatus());
+        assertEquals(DualHedgeLegStateResolver.FILLED_POSITION_UNVERIFIED, secondResult.longLegStatus());
+        assertEquals(DualHedgeLegStateResolver.FILLED_POSITION_UNVERIFIED, secondResult.shortLegStatus());
         verify(tradingReconciliationService).recoverOrderTrades(eq(3L), eq(credential),
             argThat(order -> order != null && Long.valueOf(101L).equals(order.orderId())));
         verify(tradingReconciliationService).recoverOrderTrades(eq(3L), eq(credential),
