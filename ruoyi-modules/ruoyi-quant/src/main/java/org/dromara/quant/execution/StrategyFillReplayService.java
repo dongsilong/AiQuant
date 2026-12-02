@@ -199,10 +199,17 @@ public class StrategyFillReplayService {
                 } catch (IllegalArgumentException invalidOrigin) {
                     return quarantined(trade.tradeId());
                 }
-                if (!(origin.get("position_cycle_key") instanceof String cycleKey) || cycleKey.isBlank()) {
-                    return quarantined(trade.tradeId());
+                if (origin.get("position_cycle_key") instanceof String cycleKey && !cycleKey.isBlank()) {
+                    existingCycleKey = cycleKey;
+                } else {
+                    // 旧版本可能已有订单意图，但尚未保存持仓周期键；只有精确执行记录能证明时才回填。
+                    legacyExecution = executions.findStrategyExecutionByExchangeOrderId(credentialId, normalizedSymbol, trade.orderId());
+                    if (!isVerifiedLegacyExecution(legacyExecution, order, credentialId, instanceId, expectedStrategyId, normalizedSymbol)
+                        || !role.name().equalsIgnoreCase(legacyExecution.getOperationType())
+                        || !Objects.equals(order.getReduceOnly(), role == StrategyPositionAccounting.Role.CLOSE)) {
+                        return quarantined(trade.tradeId());
+                    }
                 }
-                existingCycleKey = cycleKey;
                 expectedClientOrderId = String.valueOf(origin.get("client_order_id"));
                 if (!trade.side().equalsIgnoreCase(String.valueOf(origin.get("exchange_side")))) {
                     return quarantined(trade.tradeId());
@@ -265,7 +272,7 @@ public class StrategyFillReplayService {
                     activeCycles.put(side, new LegacyCycleCursor(positionCycleKey, remaining));
                 }
             }
-            if (origin == null && migratedIntentOrderIds.add(trade.orderId())) {
+            if (legacyExecution != null && migratedIntentOrderIds.add(trade.orderId())) {
                 orderIntents.recordLegacyVerified(order, legacyExecution, side, role, positionCycleKey);
             }
             verified.add(new VerifiedFill(order, trade, side, role));
