@@ -40,7 +40,7 @@ class DualHedgeProtectionLifecycleServiceTest {
 
     @Test
     void doesNotRecoverPendingRoundWithoutTradeLease() {
-        var round = new org.dromara.quant.strategy.dualhedge.runtime.domain.QuantStrategyHedgeRound();
+        var round = verifiedRound();
         round.setId(11L);
         round.setInstanceId(2L);
         round.setStrategyId(1L);
@@ -71,7 +71,7 @@ class DualHedgeProtectionLifecycleServiceTest {
     void doesNotInstallExchangeProtectionWithoutTradeLease() {
         QuantStrategyPositionState state = state();
         when(roundService.findByRoundKey("round-1"))
-            .thenReturn(new org.dromara.quant.strategy.dualhedge.runtime.domain.QuantStrategyHedgeRound());
+            .thenReturn(verifiedRound());
         when(stateService.findUnclosedDualLegs()).thenReturn(List.of(state));
         QuantPosition position = position();
         when(positionMapper.selectById(201L)).thenReturn(position);
@@ -96,7 +96,7 @@ class DualHedgeProtectionLifecycleServiceTest {
     @Test
     void installsHardStopFivePercentPartialTakeProfitAndBreakEvenStopPerLeg() {
         QuantStrategyPositionState state = state();
-        when(roundService.findByRoundKey("round-1")).thenReturn(new org.dromara.quant.strategy.dualhedge.runtime.domain.QuantStrategyHedgeRound());
+        when(roundService.findByRoundKey("round-1")).thenReturn(verifiedRound());
         QuantPosition position = position();
         QuantCredential credential = new QuantCredential();
         credential.setId(3L);
@@ -129,6 +129,7 @@ class DualHedgeProtectionLifecycleServiceTest {
     @Test
     void postFirstProfitPeakBetweenFiveAndTenPercentInstallsFivePercentTrailingStop() {
         QuantStrategyPositionState state = state();
+        when(roundService.findByRoundKey("round-1")).thenReturn(verifiedRound());
         state.setFirstTakeProfitTriggered(true);
         state.setMaximumReturnRate(new BigDecimal("0.075"));
         state.setTrailingArmed(true);
@@ -155,7 +156,7 @@ class DualHedgeProtectionLifecycleServiceTest {
     @Test
     void hardStopFailureStillAttemptsIndependentTakeProfitButDoesNotReportReady() {
         QuantStrategyPositionState state = state();
-        when(roundService.findByRoundKey("round-1")).thenReturn(new org.dromara.quant.strategy.dualhedge.runtime.domain.QuantStrategyHedgeRound());
+        when(roundService.findByRoundKey("round-1")).thenReturn(verifiedRound());
         QuantPosition position = position();
         QuantCredential credential = new QuantCredential();
         credential.setId(3L);
@@ -170,6 +171,58 @@ class DualHedgeProtectionLifecycleServiceTest {
         verify(protectionService).syncStrategyProtections(eq(3L), eq(position), eq(new BigDecimal("2")),
             argThat(signals -> signals.size() == 1 && "FIRST_TP".equals(signals.getFirst().type())),
             isNull(), eq(BigDecimal.ZERO), eq(true));
+    }
+
+    @Test
+    void refusesProtectionWhenRoundLegHasNotBeenVerifiedOpen() {
+        QuantStrategyPositionState state = state();
+        var round = verifiedRound();
+        round.setLongLegStatus(StrategyHedgeRoundService.LEG_ACCEPTED);
+        when(roundService.findByRoundKey("round-1")).thenReturn(round);
+
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
+            () -> service.ensureExchangeProtections(state, position()));
+
+        verify(protectionService, never()).ensureMarginHardStop(any(), any(), any(), anyBoolean());
+        verify(protectionService, never()).syncStrategyProtections(any(), any(), any(), any(), any(), any(), anyBoolean());
+    }
+
+    @Test
+    void refusesProtectionWhenPositionCycleDoesNotBelongToRoundLeg() {
+        QuantStrategyPositionState state = state();
+        state.setPositionCycleKey("old-round:LONG");
+        when(roundService.findByRoundKey("round-1")).thenReturn(verifiedRound());
+
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
+            () -> service.ensureExchangeProtections(state, position()));
+
+        verify(protectionService, never()).ensureMarginHardStop(any(), any(), any(), anyBoolean());
+        verify(protectionService, never()).syncStrategyProtections(any(), any(), any(), any(), any(), any(), anyBoolean());
+    }
+
+    @Test
+    void refusesProtectionWhenLocalPositionBelongsToAnotherCredentialOrSymbol() {
+        QuantStrategyPositionState state = state();
+        when(roundService.findByRoundKey("round-1")).thenReturn(verifiedRound());
+        QuantPosition position = position();
+        position.setSymbol("ETHUSDT");
+
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
+            () -> service.ensureExchangeProtections(state, position));
+
+        verify(protectionService, never()).ensureMarginHardStop(any(), any(), any(), anyBoolean());
+    }
+
+    private static org.dromara.quant.strategy.dualhedge.runtime.domain.QuantStrategyHedgeRound verifiedRound() {
+        var round = new org.dromara.quant.strategy.dualhedge.runtime.domain.QuantStrategyHedgeRound();
+        round.setHedgeRoundKey("round-1");
+        round.setInstanceId(2L);
+        round.setCredentialId(3L);
+        round.setSymbol("BTCUSDT");
+        round.setStatus(StrategyHedgeRoundService.STATUS_OPEN);
+        round.setLongLegStatus(StrategyHedgeRoundService.LEG_OPEN);
+        round.setShortLegStatus(StrategyHedgeRoundService.LEG_OPEN);
+        return round;
     }
 
     private static QuantStrategyPositionState state() {
