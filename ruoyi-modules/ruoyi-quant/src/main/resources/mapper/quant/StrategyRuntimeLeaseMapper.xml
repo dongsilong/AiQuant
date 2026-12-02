@@ -36,7 +36,6 @@ WHERE credential_id=#{credentialId} AND symbol=#{symbol}
                     WHERE p.id=s.position_id
                       AND p.credential_id=#{credentialId}
                       AND p.symbol=#{symbol}
-                      AND p.quantity>0
                 )
           )
           AND NOT EXISTS (
