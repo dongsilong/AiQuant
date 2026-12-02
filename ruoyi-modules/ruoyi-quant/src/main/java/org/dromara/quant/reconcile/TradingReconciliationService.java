@@ -277,6 +277,39 @@ public class TradingReconciliationService {
      * Order facts come from allOrders history windows, not the current open-order snapshot.
      * Exchange reads are completed before the short per-symbol write transaction.
      */
+    /**
+     * Recover one exact order's fills through the same immutable trade-ledger transaction
+     * used by normal account reconciliation. The exchange read is completed before writes.
+     */
+    public int recoverOrderTrades(Long credentialId, ExchangeGateway.Credential exchangeCredential,
+                                  ExchangeGateway.OrderSnapshot order) {
+        if (credentialId == null || credentialId <= 0 || exchangeCredential == null
+            || order == null || order.orderId() == null || order.orderId() <= 0
+            || order.symbol() == null || order.symbol().isBlank()
+            || order.executedQuantity() == null || order.executedQuantity().signum() <= 0
+            || order.createTime() == null || order.updateTime() == null
+            || order.updateTime().isBefore(order.createTime())) {
+            throw new IllegalArgumentException("双开订单成交补采缺少完整订单身份、成交数量或生命周期时间");
+        }
+
+        List<ExchangeGateway.TradeSnapshot> fills = tradeCollector.collectByOrders(
+            exchangeCredential, order.symbol(), List.of(order), order.createTime(), order.updateTime());
+        QuantCredential ledgerCredential = new QuantCredential();
+        ledgerCredential.setId(credentialId);
+        ledgerCredential.setApiKey(exchangeCredential.apiKey());
+        ledgerCredential.setSecretKey(exchangeCredential.secretKey());
+        ledgerCredential.setSignatureType(exchangeCredential.signatureType());
+        ledgerCredential.setRunMode(exchangeCredential.runMode());
+
+        Integer accepted = transaction.execute(status -> syncTrades(ledgerCredential, fills));
+        if (accepted == null || accepted != fills.size()) {
+            throw new IllegalStateException("双开订单成交补采未能完整写入本地成交账本 credentialId="
+                + credentialId + " symbol=" + order.symbol() + " exchangeOrderId=" + order.orderId()
+                + " exchangeFillCount=" + fills.size() + " acceptedFillCount=" + accepted);
+        }
+        return accepted;
+    }
+
     public TradingDataSyncResult syncTradingData(QuantCredential credential, String requestedSymbol) {
         return syncTradingData(credential, requestedSymbol, null);
     }
