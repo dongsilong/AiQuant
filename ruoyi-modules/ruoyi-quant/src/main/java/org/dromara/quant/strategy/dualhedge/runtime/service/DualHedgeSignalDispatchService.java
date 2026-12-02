@@ -60,8 +60,11 @@ public class DualHedgeSignalDispatchService {
             }
             if (!leaseService.acquireOrRenew(round.getInstanceId(), round.getCredentialId(),
                 round.getSymbol(), credential.getCredentialRuntimeVersion())) {
-                log.error("双开未决轮次未能续期账户交易租约，继续保持订单恢复阻断 hedgeRoundKey={} instanceId={} credentialId={} symbol={} status={}",
-                    round.getHedgeRoundKey(), round.getInstanceId(), round.getCredentialId(), round.getSymbol(), round.getStatus());
+                var activeLeaseOwner = leaseService.inspectActiveLeaseOwner(
+                    round.getCredentialId(), round.getSymbol(), round.getInstanceId());
+                log.error("双开未决轮次未能续期账户交易租约，继续保持订单恢复阻断 hedgeRoundKey={} instanceId={} credentialId={} symbol={} status={} credentialRuntimeVersion={} activeTradeLeaseOwner={}",
+                    round.getHedgeRoundKey(), round.getInstanceId(), round.getCredentialId(), round.getSymbol(),
+                    round.getStatus(), credential.getCredentialRuntimeVersion(), activeLeaseOwner);
             }
         }
     }
