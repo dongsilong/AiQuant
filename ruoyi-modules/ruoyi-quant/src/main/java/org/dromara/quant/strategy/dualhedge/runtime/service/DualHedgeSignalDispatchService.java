@@ -269,7 +269,6 @@ public class DualHedgeSignalDispatchService {
                     return;
                 }
                 round.setReferencePrice(latestPrice.markPrice());
-                round.setEntryAngleDegrees(evaluation.angleDegrees());
                 roundService.save(round);
                 dispatchEventTime = markTime;
                 log.info("双开超龄信号通过最新MARK斜率复核，继续交易准备与派发 hedgeRoundKey={} signalAgeMillis={} markTime={} markPrice={} referenceOpenPrice={} refreshedAngleDegrees={} thresholdDegrees={}",
