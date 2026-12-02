@@ -351,7 +351,7 @@ public class StrategyFillReplayService {
             || !Objects.equals(execution.getStrategyInstanceId(), instanceId)
             || !Objects.equals(execution.getExchangeOrderId(), order.getExchangeOrderId())
             || !Objects.equals(execution.getClientOrderId(), order.getClientOrderId())
-            || execution.getOperationType() == null
+            || execution.getOperationType() == null || execution.getSymbol() == null
             || !Set.of("OPEN", "CLOSE").contains(execution.getOperationType().toUpperCase(Locale.ROOT))
             || order.getSide() == null || !Set.of("BUY", "SELL").contains(order.getSide().toUpperCase(Locale.ROOT))) {
             return false;
