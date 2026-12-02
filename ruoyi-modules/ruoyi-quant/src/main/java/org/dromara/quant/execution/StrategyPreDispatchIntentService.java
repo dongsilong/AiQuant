@@ -57,7 +57,7 @@ public class StrategyPreDispatchIntentService {
     }
 
     public void markTestnetAccepted(Long credentialId, String idempotencyKey, Long orderId) {
-        if (mapper.acknowledge(credentialId, idempotencyKey, orderId) != 1) {
+        if (orderId == null || orderId <= 0 || mapper.acknowledge(credentialId, idempotencyKey, orderId) != 1) {
             throw new IllegalStateException("TESTNET 策略派发票据未能确认交易所受理结果");
         }
     }
