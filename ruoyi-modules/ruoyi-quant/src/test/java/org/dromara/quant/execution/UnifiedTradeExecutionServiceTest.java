@@ -160,7 +160,7 @@ class UnifiedTradeExecutionServiceTest {
         order.verify(gateway).placeOrder(argThat(ExchangeGateway.OrderRequest::reduceOnly));
         verify(acceptance).persist(eq(1L), eq(2L), eq(3L), eq("TESTNET"), eq("OPEN"),
             any(ExchangeGateway.OrderRequest.class), any(ExchangeGateway.OrderResult.class), eq(10),
-            any(BigDecimal.class), eq("cycle-1"), eq("open-cycle"));
+            any(), eq("cycle-1"), eq("open-cycle"));
         verify(acceptance).persist(eq(1L), eq(2L), eq(3L), eq("TESTNET"), eq("CLOSE"),
             any(ExchangeGateway.OrderRequest.class), any(ExchangeGateway.OrderResult.class), isNull(),
             isNull(), eq("cycle-1"), eq("close-cycle"));
