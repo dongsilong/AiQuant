@@ -56,6 +56,23 @@ WHERE credential_id=#{credentialId} AND symbol=#{symbol}
           )
           AND NOT EXISTS (
               SELECT 1
+              FROM quant_execution_record e
+              WHERE e.strategy_instance_id<>#{instanceId}
+                AND e.credential_id=#{credentialId}
+                AND e.symbol=#{symbol}
+                AND (
+                    e.execution_status IN ('RESERVED', 'PENDING', 'UNKNOWN')
+                    OR (
+                        e.execution_status IN ('CONFIRMED', 'RECOVERED')
+                        AND (
+                            e.exchange_order_status IS NULL
+                            OR e.exchange_order_status IN ('ACCEPTED', 'NEW', 'PARTIALLY_FILLED')
+                        )
+                    )
+                )
+          )
+          AND NOT EXISTS (
+              SELECT 1
               FROM quant_strategy_hedge_round r
               WHERE r.instance_id<>#{instanceId}
                 AND r.credential_id=#{credentialId}
