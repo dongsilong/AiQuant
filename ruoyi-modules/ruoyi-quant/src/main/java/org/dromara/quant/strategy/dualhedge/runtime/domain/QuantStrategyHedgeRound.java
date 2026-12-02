@@ -29,6 +29,7 @@ public class QuantStrategyHedgeRound {
     private String status;
     private BigDecimal entryAngleDegrees;
     private BigDecimal referencePrice;
+    private BigDecimal referenceOpenPrice;
     private LocalDateTime signalEventTime;
     private BigDecimal entryEquitySnapshot;
     private BigDecimal marginRatio;
