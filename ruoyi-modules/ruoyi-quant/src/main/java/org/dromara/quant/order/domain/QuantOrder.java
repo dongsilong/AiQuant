@@ -73,6 +73,12 @@ public class QuantOrder {
      * 订单已成交数量。
      */
     private BigDecimal executedQuantity;
+    /** 最近一次已完整采集并持久化的订单成交数量。 */
+    private BigDecimal fillHistoryVerifiedQuantity;
+    /** 最近一次已完整采集并持久化的订单成交笔数。 */
+    private Integer fillHistoryVerifiedTradeCount;
+    /** 订单成交历史完整性核验时间（UTC）。 */
+    private LocalDateTime fillHistoryVerifiedAt;
     /**
      * 是否为只减仓订单。
      */
