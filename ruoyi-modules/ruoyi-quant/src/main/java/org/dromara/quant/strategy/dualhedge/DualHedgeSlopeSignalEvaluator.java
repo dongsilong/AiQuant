@@ -9,7 +9,7 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * 双开对敲策略的 15 分钟已收盘 K 线入场信号计算。
+ * 双开对敲策略的 15 分钟实时斜率入场信号计算。
  *
  * <p>该计算器只负责判断是否触发双向开仓，不生成单方向 EntrySignal，
  * 也不参与既有单持仓策略的插件执行路径。
@@ -80,6 +80,34 @@ public final class DualHedgeSlopeSignalEvaluator {
             degrees, threshold, entryApproved));
     }
 
+    /**
+     * 使用当前 15m 周期实时价格计算开仓斜率；正负角度均触发 LONG + SHORT。
+     *
+     * @param interval 行情周期
+     * @param klineOpenTime 当前 15m K 线的开盘时间
+     * @param currentPrice 当前实时价格（KLINE 未收盘 close、TRADE 或 MARK）
+     * @param referenceOpenPrice 与既有斜率算法一致的上一根已收盘 K 线开盘价
+     * @param params 合并后的策略参数
+     */
+    public static Optional<LiveEvaluation> evaluateLive(String interval, Instant klineOpenTime,
+                                                        BigDecimal currentPrice, BigDecimal referenceOpenPrice,
+                                                        Map<String, Object> params) {
+        if (!"15m".equalsIgnoreCase(interval) || klineOpenTime == null
+            || currentPrice == null || currentPrice.signum() <= 0
+            || referenceOpenPrice == null || referenceOpenPrice.signum() <= 0) {
+            return Optional.empty();
+        }
+
+        BigDecimal slopePercent = currentPrice.subtract(referenceOpenPrice)
+            .multiply(HUNDRED).divide(referenceOpenPrice, 2, RoundingMode.HALF_EVEN);
+        double rawDegrees = Math.toDegrees(Math.atan(slopePercent.doubleValue()));
+        BigDecimal degrees = BigDecimal.valueOf(rawDegrees).setScale(2, RoundingMode.HALF_UP);
+        BigDecimal threshold = entryAngleDegrees(params);
+        boolean entryApproved = BigDecimal.valueOf(Math.abs(rawDegrees)).compareTo(threshold) > 0;
+        return Optional.of(new LiveEvaluation(klineOpenTime, currentPrice, referenceOpenPrice,
+            slopePercent, degrees, threshold, entryApproved));
+    }
+
     public static BigDecimal entryAngleDegrees(Map<String, Object> params) {
         BigDecimal value = decimal(params, "entryAngleDegrees", DEFAULT_ENTRY_ANGLE_DEGREES);
         if (value.signum() <= 0 || value.compareTo(BigDecimal.valueOf(90)) >= 0) {
@@ -117,12 +145,21 @@ public final class DualHedgeSlopeSignalEvaluator {
         }
     }
 
+    public record LiveEvaluation(Instant klineOpenTime, BigDecimal currentPrice, BigDecimal referenceOpenPrice,
+                                 BigDecimal slopePercent, BigDecimal angleDegrees, BigDecimal entryThresholdDegrees,
+                                 boolean entryApproved) {
+        public Signal toSignal() {
+            return new Signal(klineOpenTime, referenceOpenPrice, currentPrice, slopePercent,
+                angleDegrees, entryThresholdDegrees, true, true);
+        }
+    }
+
     public record DisplayEvaluation(BigDecimal currentPrice, BigDecimal referenceOpenPrice,
                                     BigDecimal slopePercent, BigDecimal angleDegrees,
                                     BigDecimal entryThresholdDegrees, boolean entryApproved) {
     }
 
-    public record Signal(Instant klineOpenTime, BigDecimal referenceOpenPrice, BigDecimal closePrice,
+    public record Signal(Instant klineOpenTime, BigDecimal referenceOpenPrice, BigDecimal decisionPrice,
                          BigDecimal slopePercent, BigDecimal angleDegrees, BigDecimal entryThresholdDegrees,
                          boolean openLong, boolean openShort) {
     }
