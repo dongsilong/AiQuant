@@ -9,6 +9,7 @@ import java.math.BigDecimal;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -42,7 +43,7 @@ class RuntimeStrategyPositionProjectionAdapterTest {
         var adapter = new RuntimeStrategyPositionProjectionAdapter(mapper);
 
         assertNull(adapter.currentCycleKey(3L, "SINGLE", BigDecimal.ZERO, null));
-        assertEquals(true, adapter.isFlat(3L, "SINGLE"));
+        assertTrue(adapter.isFlat(3L, "SINGLE"));
         assertNull(adapter.currentCycleKey(3L, "SINGLE", BigDecimal.ONE, BigDecimal.TEN));
     }
 }
