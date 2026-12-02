@@ -13,7 +13,10 @@ WHERE credential_id=#{credentialId}
   AND (fill_history_verified_at IS NULL
        OR fill_history_verified_quantity IS NULL
        OR fill_history_verified_quantity<>executed_quantity)
-ORDER BY exchange_created_at ASC, exchange_order_id ASC
+  AND (fill_history_verification_attempted_at IS NULL
+       OR fill_history_verification_attempted_at<=DATE_SUB(UTC_TIMESTAMP(), INTERVAL 5 MINUTE))
+ORDER BY COALESCE(fill_history_verification_attempted_at, exchange_created_at) ASC,
+         exchange_created_at ASC, exchange_order_id ASC
 LIMIT #{limit}
 ]]></select>
     <select id="selectHistoricalSymbolsByCredential" resultType="java.lang.String" timeout="3"><![CDATA[
@@ -29,6 +32,20 @@ ORDER BY UPPER(TRIM(symbol))
           AND (post_fill_balance_requested_at IS NULL
                OR post_fill_balance_requested_at < TIMESTAMPADD(SECOND, -30, UTC_TIMESTAMP()))]]></update>
     <update id="savePostFillBalanceSnapshot"><![CDATA[UPDATE quant_order SET post_fill_wallet_balance=#{balance}, post_fill_balance_at=#{observedAt} WHERE id=#{id}]]></update>
+    <update id="markFillHistoryVerificationAttempted" timeout="3"><![CDATA[
+UPDATE quant_order
+SET fill_history_verification_attempted_at=UTC_TIMESTAMP()
+WHERE credential_id=#{credentialId}
+  AND symbol=#{symbol}
+  AND exchange_order_id=#{exchangeOrderId}
+  AND executed_quantity>0
+  AND status IN ('FILLED','PARTIALLY_FILLED')
+  AND (fill_history_verified_at IS NULL
+       OR fill_history_verified_quantity IS NULL
+       OR fill_history_verified_quantity<>executed_quantity)
+  AND (fill_history_verification_attempted_at IS NULL
+       OR fill_history_verification_attempted_at<=DATE_SUB(UTC_TIMESTAMP(), INTERVAL 5 MINUTE))
+]]></update>
     <update id="markFillHistoryVerified" timeout="3"><![CDATA[
 UPDATE quant_order
 SET fill_history_verified_quantity=#{verifiedQuantity},
@@ -62,6 +79,10 @@ SET exchange_order_id=COALESCE(exchange_order_id, #{fact.exchangeOrderId}),
         WHEN #{fact.executedQuantity} IS NOT NULL
          AND (executed_quantity IS NULL OR executed_quantity<>#{fact.executedQuantity})
         THEN NULL ELSE fill_history_verified_at END,
+    fill_history_verification_attempted_at=CASE
+        WHEN #{fact.executedQuantity} IS NOT NULL
+         AND (executed_quantity IS NULL OR executed_quantity<>#{fact.executedQuantity})
+        THEN NULL ELSE fill_history_verification_attempted_at END,
     executed_quantity=COALESCE(#{fact.executedQuantity},executed_quantity),
     leverage_snapshot=COALESCE(leverage_snapshot, #{fact.leverageSnapshot}),
     price_tick_size_snapshot=COALESCE(price_tick_size_snapshot, #{fact.priceTickSizeSnapshot}),
