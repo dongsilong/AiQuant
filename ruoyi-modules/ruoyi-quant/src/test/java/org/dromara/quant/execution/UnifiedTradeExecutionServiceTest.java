@@ -106,14 +106,17 @@ class UnifiedTradeExecutionServiceTest {
         var record = new QuantExecutionRecord();
         when(records.tryCreatePending(any(), any(), any(), any(), any(), any(), any())).thenReturn(record);
         when(gateway.placeOrder(any())).thenThrow(new IllegalStateException("timeout", new java.net.SocketTimeoutException()));
+        var rule = new ExchangeGateway.SymbolRule("BTCUSDT", "USDT", 2, 0, new BigDecimal("0.01"),
+            BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE, "TRADING");
+        var preparation = mock(TradingPreparationService.class);
+        var prepared = new TradingPreparationService.Prepared(new ExchangeGateway.PositionMode(true), rule, Long.MAX_VALUE);
+        when(preparation.requireReady(1L, "BTCUSDT", 10, "ISOLATED")).thenReturn(prepared);
         var service = new UnifiedTradeExecutionService(gateway, mock(LiveTradingGate.class), records, mock(OrderLedgerService.class),
             mock(org.dromara.quant.risk.OpenCapacityService.class), mock(org.dromara.quant.market.AccountPositionCache.class),
-            balanceCache(), preparation(gateway));
+            balanceCache(), preparation);
         service.setTestnetPreDispatchIntentService(mock(StrategyPreDispatchIntentService.class));
         var credential = new ExchangeGateway.Credential("test", "test", "HMAC", "TESTNET");
         var safety = new ExecutionSafetyContext(false, true, true, true, true, true, false, false);
-        var rule = new ExchangeGateway.SymbolRule("BTCUSDT", "USDT", 2, 0, new BigDecimal("0.01"),
-            BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE, "TRADING");
 
         var failure = assertThrows(ExecutionOutcomeException.class, () -> service.openForHedgeRound(new OpenPositionCommand(
             1L, 2L, 3L, credential, "BTCUSDT", "BUY", "MARKET", BigDecimal.ONE, BigDecimal.TEN,
