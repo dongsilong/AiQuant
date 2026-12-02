@@ -39,6 +39,13 @@ public class StrategyPositionProjectionService {
         this.tx.setTimeout(8);
     }
 
+    public String currentRuntimeCycleKey(long instanceId, String legKey) {
+        if (instanceId <= 0 || legKey == null || legKey.isBlank()) {
+            throw new IllegalArgumentException("Invalid runtime position-cycle lookup identity");
+        }
+        return runtimeProjection.currentCycleKey(instanceId, legKey);
+    }
+
     private static long asLong(Map<String, Object> map, String name) {
         Object v = map.get(name);
         if (!(v instanceof Number n)) {
