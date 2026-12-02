@@ -89,7 +89,7 @@ class LiveSchemaStartupGuardTest {
         var mapper = mock(LiveSchemaContractMapper.class);
         // Other metadata is non-null but may be incomplete; epoch is a mandatory release gate.
         when(mapper.innodbTables()).thenReturn(List.of("quant_strategy_runtime_lease"));
-        when(mapper.uniqueContracts()).thenReturn(List.of("quant_strategy_runtime_lease|credential_id,symbol"));
+        when(mapper.uniqueContracts()).thenReturn(List.of("quant_strategy_runtime_lease|credential_id,symbol,lease_type,scope_strategy_id"));
         when(mapper.leaseEpochColumns()).thenReturn(List.of());
         when(mapper.entryGuardColumns()).thenReturn(List.of());
         when(mapper.positionReturnRateColumns()).thenReturn(List.of("maximum_return_rate"));
