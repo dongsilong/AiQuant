@@ -242,15 +242,24 @@ public class DualHedgeLocalProtectionService {
             state.setMaximumReturnRate(maximum);
         }
 
-        if (!Boolean.TRUE.equals(state.getFirstTakeProfitTriggered())
-            && (maximum.compareTo(new BigDecimal("0.05")) >= 0 || currentRoi.signum() <= 0)) {
-            refreshFirstTakeProfitFacts(state, runtime, position);
-        }
-
+        // 硬止损必须先于首次止盈事实查询执行：首平历史核验异常不能阻断 -3% 本地兜底平仓。
         DualHedgeLocalProtectionEvaluator.Decision decision = DualHedgeLocalProtectionEvaluator.evaluate(
             state.getDirection(), markPrice, state.getEntryPrice(), state.getFrozenLeverage(),
             state.getMaximumReturnRate() == null ? ZERO : state.getMaximumReturnRate(),
             Boolean.TRUE.equals(state.getFirstTakeProfitTriggered()));
+        if (decision.action() == DualHedgeLocalProtectionEvaluator.Action.HARD_STOP) {
+            executeLocalExit(runtime, state, decision, markPrice, eventTime);
+            return;
+        }
+
+        if (!Boolean.TRUE.equals(state.getFirstTakeProfitTriggered())
+            && (maximum.compareTo(new BigDecimal("0.05")) >= 0 || currentRoi.signum() <= 0)) {
+            refreshFirstTakeProfitFacts(state, runtime, position);
+            decision = DualHedgeLocalProtectionEvaluator.evaluate(
+                state.getDirection(), markPrice, state.getEntryPrice(), state.getFrozenLeverage(),
+                state.getMaximumReturnRate() == null ? ZERO : state.getMaximumReturnRate(),
+                Boolean.TRUE.equals(state.getFirstTakeProfitTriggered()));
+        }
 
         boolean stateChanged = false;
         if (state.getHighestStep() == null || decision.stepIndex() > state.getHighestStep()) {
