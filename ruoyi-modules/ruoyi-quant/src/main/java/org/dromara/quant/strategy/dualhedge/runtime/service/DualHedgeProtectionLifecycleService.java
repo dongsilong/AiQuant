@@ -82,17 +82,30 @@ public class DualHedgeProtectionLifecycleService {
                     round.getSymbol(), credential.getCredentialRuntimeVersion());
                 recoveryService.inspect(round, executionService.toCredential(credential));
             } catch (RuntimeException ex) {
-                log.warn("双开轮次成交事实恢复暂未完成 hedgeRoundKey={} symbol={} errorType={}",
-                    round.getHedgeRoundKey(), round.getSymbol(), ex.getClass().getSimpleName());
+                String errorMessage = java.util.Objects.toString(ex.getMessage(), "");
+                if (errorMessage.length() > 1000) {
+                    errorMessage = errorMessage.substring(0, 1000);
+                }
+                log.error("双开轮次成交事实恢复暂未完成 hedgeRoundKey={} instanceId={} credentialId={} symbol={} longLegStatus={} shortLegStatus={} errorType={} errorMessage={}",
+                    round.getHedgeRoundKey(), round.getInstanceId(), round.getCredentialId(), round.getSymbol(),
+                    round.getLongLegStatus(), round.getShortLegStatus(), ex.getClass().getSimpleName(), errorMessage, ex);
             }
         }
 
         for (QuantStrategyPositionState state : positionStateService.findUnclosedDualLegs()) {
             if (!isOpenDualLeg(state)) {
+                log.warn("双开腿保护安装跳过：策略持仓状态未达到 OPEN 门槛 instanceId={} leg={} status={} positionId={} positionQty={} positionCycleKey={} strategyCycleKey={} recoveryRequired={} unsafeRecovery={}",
+                    state.getInstanceId(), state.getLegKey(), state.getStatus(), state.getPositionId(), state.getPositionQty(),
+                    state.getPositionCycleKey(), state.getStrategyCycleKey(), state.getRecoveryRequired(), state.getUnsafeRecovery());
                 continue;
             }
             QuantPosition position = positionMapper.selectById(state.getPositionId());
             if (!matchesRecoveredPosition(state, position)) {
+                log.error("双开腿保护安装跳过：本地持仓与策略状态/交易所事实不匹配 instanceId={} leg={} positionId={} symbol={} stateQty={} localQty={} stateEntryPrice={} localEntryPrice={} cycle={}",
+                    state.getInstanceId(), state.getLegKey(), state.getPositionId(),
+                    position == null ? null : position.getSymbol(), state.getPositionQty(),
+                    position == null ? null : position.getQuantity(), state.getEntryPrice(),
+                    position == null ? null : position.getEntryPrice(), state.getPositionCycleKey());
                 continue;
             }
             QuantStrategyInstance instance = instanceMapper.selectById(state.getInstanceId());
@@ -138,9 +151,14 @@ public class DualHedgeProtectionLifecycleService {
                 state.setRecoveryRequired(true);
                 state.setUnsafeRecovery(true);
                 positionStateService.save(state);
-                log.error("双开腿交易所保护尚未全部确认，保留本地恢复阻断 instanceId={} leg={} positionId={} symbol={} errorType={}",
+                String errorMessage = java.util.Objects.toString(ex.getMessage(), "");
+                if (errorMessage.length() > 1000) {
+                    errorMessage = errorMessage.substring(0, 1000);
+                }
+                log.error("双开腿交易所保护尚未全部确认，保留本地恢复阻断 instanceId={} leg={} positionId={} symbol={} quantity={} entryPrice={} leverage={} cycle={} errorType={} errorMessage={}",
                     state.getInstanceId(), state.getLegKey(), state.getPositionId(), position.getSymbol(),
-                    ex.getClass().getSimpleName());
+                    position.getQuantity(), position.getEntryPrice(), state.getFrozenLeverage(), state.getPositionCycleKey(),
+                    ex.getClass().getSimpleName(), errorMessage, ex);
             }
         }
     }
