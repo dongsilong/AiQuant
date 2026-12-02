@@ -26,6 +26,7 @@ import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 双开轮次订单事实恢复入口。
@@ -47,10 +48,12 @@ public class DualHedgeOrderFactRecoveryService {
     private final StrategyPositionStateService positionStateService;
     private final TradingReconciliationService tradingReconciliationService;
     private static final BigDecimal MAX_ENTRY_PRICE_GAP_PERCENT = new BigDecimal("0.10");
-    private final Set<String> reportedEntryPriceGapRounds = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private final Set<String> reportedEntryPriceGapRounds = ConcurrentHashMap.newKeySet();
+    private static final long TRADE_FACT_RECOVERY_RETRY_NANOS = java.time.Duration.ofSeconds(15).toNanos();
+    private final ConcurrentHashMap<String, Long> tradeFactRecoveryAttemptAt = new ConcurrentHashMap<>();
 
     /**
-     * 对一轮 LONG/SHORT 做一次只读交易所核对。调用方必须提供当前有效凭证；
+     * 对一轮 LONG/SHORT 做交易所事实核对，并按需补齐本地成交账本。调用方必须提供当前有效凭证；
      * 本方法不从旧 Runtime 或旧凭证版本恢复交易执行权。
      */
     public RecoveryResult inspect(QuantStrategyHedgeRound round, ExchangeGateway.Credential credential) {
@@ -159,9 +162,12 @@ public class DualHedgeOrderFactRecoveryService {
                 QuantOrder syncedOrder = orderLedgerService.syncSnapshot(round.getCredentialId(), round.getSymbol(), exchangeOrder);
                 requireStrategyOwnership(round, syncedOrder);
                 identityConflict = hasConflictingTradeFacts(round, leg, exchangeOrder);
+                String tradeRecoveryKey = round.getCredentialId() + ":" + round.getSymbol() + ":" + exchangeOrder.orderId();
                 tradeFactsComplete = !identityConflict && hasCompleteTradeFacts(round, leg, exchangeOrder);
-                if (!identityConflict && !tradeFactsComplete
-                    && exchangeOrder.executedQuantity() != null && exchangeOrder.executedQuantity().signum() > 0) {
+                if (tradeFactsComplete) {
+                    tradeFactRecoveryAttemptAt.remove(tradeRecoveryKey);
+                } else if (!identityConflict && exchangeOrder.executedQuantity() != null
+                    && exchangeOrder.executedQuantity().signum() > 0 && claimTradeFactRecovery(tradeRecoveryKey)) {
                     try {
                         int recoveredFills = tradingReconciliationService.recoverOrderTrades(
                             round.getCredentialId(), credential, exchangeOrder);
@@ -169,6 +175,9 @@ public class DualHedgeOrderFactRecoveryService {
                             round.getHedgeRoundKey(), round.getSymbol(), leg, exchangeOrder.orderId(), recoveredFills);
                         identityConflict = hasConflictingTradeFacts(round, leg, exchangeOrder);
                         tradeFactsComplete = !identityConflict && hasCompleteTradeFacts(round, leg, exchangeOrder);
+                        if (tradeFactsComplete) {
+                            tradeFactRecoveryAttemptAt.remove(tradeRecoveryKey);
+                        }
                     } catch (RuntimeException recoveryFailure) {
                         log.warn("双开订单成交事实补采未完成，保持保护安装阻断 hedgeRoundKey={} symbol={} leg={} exchangeOrderId={} errorType={} errorMessage={}",
                             round.getHedgeRoundKey(), round.getSymbol(), leg, exchangeOrder.orderId(),
@@ -343,6 +352,16 @@ public class DualHedgeOrderFactRecoveryService {
             || !round.getInstanceId().equals(order.getStrategyInstanceId())) {
             throw new IllegalStateException("交易所订单已核实，但本地订单策略归属与双开轮次不一致");
         }
+    }
+
+    private boolean claimTradeFactRecovery(String key) {
+        long now = System.nanoTime();
+        Long previous = tradeFactRecoveryAttemptAt.putIfAbsent(key, now);
+        if (previous == null) {
+            return true;
+        }
+        return now - previous >= TRADE_FACT_RECOVERY_RETRY_NANOS
+            && tradeFactRecoveryAttemptAt.replace(key, previous, now);
     }
 
     private boolean hasConflictingTradeFacts(QuantStrategyHedgeRound round, String leg,
