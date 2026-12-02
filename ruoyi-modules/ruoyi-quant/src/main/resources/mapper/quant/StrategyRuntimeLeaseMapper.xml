@@ -37,6 +37,15 @@ WHERE credential_id=#{credentialId} AND symbol=#{symbol}
   AND lease_until>NOW()
 LIMIT 1
 ]]></select>
+    <select id="countCurrentOwner" resultType="java.lang.Long" timeout="3"><![CDATA[
+SELECT COUNT(*) FROM quant_strategy_runtime_lease
+WHERE instance_id=#{instanceId} AND credential_id=#{credentialId}
+  AND symbol=#{symbol} AND lease_type='TRADE' AND scope_strategy_id=0
+  AND owner_token=#{ownerToken} AND lease_until>NOW()
+  AND EXISTS (SELECT 1 FROM quant_strategy_instance i WHERE i.id=#{instanceId} AND i.credential_id=#{credentialId})
+  AND EXISTS (SELECT 1 FROM quant_credential c WHERE c.id=#{credentialId} AND c.del_flag=0
+      AND c.credential_runtime_version=#{credentialRuntimeVersion})
+]]></select>
     <select id="countActiveInstance" resultType="java.lang.Long" timeout="3"><![CDATA[
 SELECT COUNT(*) FROM quant_strategy_runtime_lease
 WHERE instance_id=#{instanceId} AND lease_until>DATE_ADD(NOW(), INTERVAL 2 SECOND)
