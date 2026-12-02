@@ -46,12 +46,6 @@ public class StrategyPositionProjectionService {
         return runtimeProjection.currentCycleKey(instanceId, legKey, expectedQuantity, expectedEntryPrice);
     }
 
-    public boolean isRuntimeFlat(long instanceId, String legKey) {
-        if (instanceId <= 0 || legKey == null || legKey.isBlank()) {
-            throw new IllegalArgumentException("Invalid runtime flat-state lookup identity");
-        }
-        return runtimeProjection.isFlat(instanceId, legKey);
-    }
 
     private static long asLong(Map<String, Object> map, String name) {
         Object v = map.get(name);
