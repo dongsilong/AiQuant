@@ -244,7 +244,8 @@ public class StrategyPositionProjectionService {
                         : current.costBasis().divide(current.openQuantity(), MathContext.DECIMAL128);
                     String legKey = verifiedOrder.getPositionSide().equalsIgnoreCase("BOTH") ? "SINGLE" : positionSide.name();
                     if (!runtimeProjection.updateFillProjection(instanceId, legKey, positionCycleKey,
-                        current.openQuantity(), currentEntryPrice, current.realizedPnl())) {
+                        current.openQuantity(), currentEntryPrice, current.realizedPnl())
+                        && (current.openQuantity().signum() != 0 || !runtimeProjection.isFlat(instanceId, legKey))) {
                         throw new IllegalStateException("Runtime position state does not match the latest immutable position-cycle identity");
                     }
                 }
@@ -299,7 +300,8 @@ public class StrategyPositionProjectionService {
                 BigDecimal entryPrice = next.openQuantity().signum() == 0 ? null
                     : next.costBasis().divide(next.openQuantity(), MathContext.DECIMAL128);
                 String legKey = verifiedOrder.getPositionSide().equalsIgnoreCase("BOTH") ? "SINGLE" : positionSide.name();
-                if (!runtimeProjection.updateFillProjection(instanceId, legKey, positionCycleKey, next.openQuantity(), entryPrice, next.realizedPnl())) {
+                if (!runtimeProjection.updateFillProjection(instanceId, legKey, positionCycleKey, next.openQuantity(), entryPrice, next.realizedPnl())
+                    && (next.openQuantity().signum() != 0 || !runtimeProjection.isFlat(instanceId, legKey))) {
                     throw new IllegalStateException("Runtime position state does not match the latest immutable position-cycle identity");
                 }
             }
