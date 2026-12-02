@@ -365,6 +365,7 @@ class StrategyFillReplayServiceTest {
             .thenReturn(legacyExecution(203L, "client-203", "CLOSE"));
         when(executions.findStrategyExecutionByExchangeOrderId(1L, "BTCUSDT", 204L))
             .thenReturn(legacyExecution(204L, "client-204", "OPEN"));
+        when(projector.currentRuntimeCycleKey(30L, "SINGLE")).thenReturn("current-cycle-key");
 
         var result = replayWithHistory("BTCUSDT", List.of(openFirst, closeFirst, openSecond));
 
@@ -378,7 +379,8 @@ class StrategyFillReplayServiceTest {
             StrategyPositionAccounting.PositionSide.LONG, StrategyPositionAccounting.Role.CLOSE, "LEGACY-202");
         verify(orderIntents).recordLegacyVerified(order204,
             executions.findStrategyExecutionByExchangeOrderId(1L, "BTCUSDT", 204L),
-            StrategyPositionAccounting.PositionSide.LONG, StrategyPositionAccounting.Role.OPEN, "LEGACY-204");
+            StrategyPositionAccounting.PositionSide.LONG, StrategyPositionAccounting.Role.OPEN, "current-cycle-key");
+        verify(projector).currentRuntimeCycleKey(30L, "SINGLE");
         verify(projector).projectHistorical(1L, order202, openFirst, StrategyPositionAccounting.PositionSide.LONG,
             StrategyPositionAccounting.Role.OPEN, false);
         verify(projector).projectHistorical(1L, order203, closeFirst, StrategyPositionAccounting.PositionSide.LONG,
