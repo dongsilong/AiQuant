@@ -27,7 +27,7 @@ class RuntimeStrategyPositionProjectionAdapterTest {
         var adapter = new RuntimeStrategyPositionProjectionAdapter(mapper);
 
         assertEquals("current-cycle", adapter.currentCycleKey(3L, "SINGLE", BigDecimal.ONE, BigDecimal.TEN));
-        assertNull(adapter.currentCycleKey(3L, "SINGLE", BigDecimal.TWO, BigDecimal.TEN));
+        assertNull(adapter.currentCycleKey(3L, "SINGLE", BigDecimal.valueOf(2), BigDecimal.TEN));
         assertNull(adapter.currentCycleKey(3L, "SINGLE", BigDecimal.ONE, new BigDecimal("10.01")));
     }
 
