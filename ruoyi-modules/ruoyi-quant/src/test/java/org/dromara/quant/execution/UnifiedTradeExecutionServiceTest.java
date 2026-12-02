@@ -132,7 +132,8 @@ class UnifiedTradeExecutionServiceTest {
         var rule = new ExchangeGateway.SymbolRule("BTCUSDT", "USDT", 2, 0, new BigDecimal("0.01"),
             BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE, "TRADING");
         when(gateway.queryTradingRule(any(), any())).thenReturn(rule);
-        when(gateway.placeOrder(any())).thenReturn(new ExchangeGateway.OrderResult(77L, "accepted", "FILLED"));
+        when(gateway.placeOrder(any())).thenReturn(new ExchangeGateway.OrderResult(77L, "open-cycle", "FILLED"),
+            new ExchangeGateway.OrderResult(78L, "close-cycle", "FILLED"));
         var preDispatch = mock(StrategyPreDispatchIntentService.class);
         var acceptance = mock(StrategyOrderAcceptanceJournal.class);
         var service = new UnifiedTradeExecutionService(gateway, new LiveTradingGate(), records,
