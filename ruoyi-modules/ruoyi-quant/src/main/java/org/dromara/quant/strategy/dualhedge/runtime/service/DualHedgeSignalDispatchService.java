@@ -222,60 +222,60 @@ public class DualHedgeSignalDispatchService {
                 }
             }
 
-        long signalAgeMillis = Duration.between(signalTime, Instant.now()).toMillis();
-        boolean signalExpired = signalAgeMillis > properties.getMarket().getMaxEventAgeMillis();
-        if (signalExpired) {
-            Instant localNow = Instant.now();
-            Instant exchangeNow = localNow.plusMillis(gateway.exchangeTimeOffsetMillis(credential.getRunMode()));
-            Instant entryKlineOpenTime = round.getEntryKlineOpenTime() == null ? null
-                : round.getEntryKlineOpenTime().atZone(BUSINESS_ZONE).toInstant();
-            MarketStreamHub.ProtectionPriceSnapshot latestPrice = marketStreamHub.protectionPriceAt(
-                credential.getRunMode(), round.getSymbol(), exchangeNow);
-            Instant markTime = latestPrice == null ? null : latestPrice.markPriceTime();
-            Instant currentPeriodOpen = Instant.ofEpochSecond(Math.floorDiv(exchangeNow.getEpochSecond(), 900L) * 900L);
-            if (entryKlineOpenTime == null || round.getReferenceOpenPrice() == null
-                || round.getReferenceOpenPrice().signum() <= 0
-                || !entryKlineOpenTime.equals(currentPeriodOpen)
-                || latestPrice == null || latestPrice.markPrice() == null
-                || !MarketEventFreshness.isExchangeTimeFresh(markTime, exchangeNow,
-                    properties.getMarket().getMaxEventAgeMillis())
-                || markTime == null
-                || !Instant.ofEpochSecond(Math.floorDiv(markTime.getEpochSecond(), 900L) * 900L)
-                    .equals(entryKlineOpenTime)) {
-                roundService.abortSignalReady(round);
-                log.warn("双开超龄信号无法通过最新MARK行情复核，取消派发 hedgeRoundKey={} signalAgeMillis={} entryKlineOpenTime={} currentPeriodOpen={} markTime={} markPrice={}",
-                    round.getHedgeRoundKey(), signalAgeMillis, entryKlineOpenTime, currentPeriodOpen,
-                    markTime, latestPrice == null ? null : latestPrice.markPrice());
-                return;
+            long signalAgeMillis = Duration.between(signalTime, Instant.now()).toMillis();
+            boolean signalExpired = signalAgeMillis > properties.getMarket().getMaxEventAgeMillis();
+            if (signalExpired) {
+                Instant localNow = Instant.now();
+                Instant exchangeNow = localNow.plusMillis(gateway.exchangeTimeOffsetMillis(credential.getRunMode()));
+                Instant entryKlineOpenTime = round.getEntryKlineOpenTime() == null ? null
+                    : round.getEntryKlineOpenTime().atZone(BUSINESS_ZONE).toInstant();
+                MarketStreamHub.ProtectionPriceSnapshot latestPrice = marketStreamHub.protectionPriceAt(
+                    credential.getRunMode(), round.getSymbol(), exchangeNow);
+                Instant markTime = latestPrice == null ? null : latestPrice.markPriceTime();
+                Instant currentPeriodOpen = Instant.ofEpochSecond(Math.floorDiv(exchangeNow.getEpochSecond(), 900L) * 900L);
+                if (entryKlineOpenTime == null || round.getReferenceOpenPrice() == null
+                    || round.getReferenceOpenPrice().signum() <= 0
+                    || !entryKlineOpenTime.equals(currentPeriodOpen)
+                    || latestPrice == null || latestPrice.markPrice() == null
+                    || !MarketEventFreshness.isExchangeTimeFresh(markTime, exchangeNow,
+                        properties.getMarket().getMaxEventAgeMillis())
+                    || markTime == null
+                    || !Instant.ofEpochSecond(Math.floorDiv(markTime.getEpochSecond(), 900L) * 900L)
+                        .equals(entryKlineOpenTime)) {
+                    roundService.abortSignalReady(round);
+                    log.warn("双开超龄信号无法通过最新MARK行情复核，取消派发 hedgeRoundKey={} signalAgeMillis={} entryKlineOpenTime={} currentPeriodOpen={} markTime={} markPrice={}",
+                        round.getHedgeRoundKey(), signalAgeMillis, entryKlineOpenTime, currentPeriodOpen,
+                        markTime, latestPrice == null ? null : latestPrice.markPrice());
+                    return;
+                }
+                Map<String, Object> signalParams;
+                try {
+                    signalParams = QuantJsonMapper.readMap(round.getStrategyParamsSnapshot());
+                } catch (Exception ex) {
+                    roundService.abortSignalReady(round);
+                    log.error("双开超龄信号参数快照无法解析，取消派发 hedgeRoundKey={}",
+                        round.getHedgeRoundKey(), ex);
+                    return;
+                }
+                DualHedgeSlopeSignalEvaluator.LiveEvaluation evaluation =
+                    DualHedgeSlopeSignalEvaluator.evaluateLive("15m", entryKlineOpenTime,
+                        latestPrice.markPrice(), round.getReferenceOpenPrice(), signalParams).orElse(null);
+                if (evaluation == null || !evaluation.entryApproved()) {
+                    roundService.abortSignalReady(round);
+                    log.warn("双开超龄信号最新MARK斜率未达到开仓阈值，取消派发 hedgeRoundKey={} latestMarkPrice={} referenceOpenPrice={} latestAngleDegrees={} thresholdDegrees={}",
+                        round.getHedgeRoundKey(), latestPrice.markPrice(), round.getReferenceOpenPrice(),
+                        evaluation == null ? null : evaluation.angleDegrees(),
+                        evaluation == null ? null : evaluation.entryThresholdDegrees());
+                    return;
+                }
+                round.setReferencePrice(latestPrice.markPrice());
+                round.setEntryAngleDegrees(evaluation.angleDegrees());
+                roundService.save(round);
+                dispatchEventTime = markTime;
+                log.info("双开超龄信号通过最新MARK斜率复核，继续交易准备与派发 hedgeRoundKey={} signalAgeMillis={} markTime={} markPrice={} referenceOpenPrice={} refreshedAngleDegrees={} thresholdDegrees={}",
+                    round.getHedgeRoundKey(), signalAgeMillis, markTime, latestPrice.markPrice(),
+                    round.getReferenceOpenPrice(), evaluation.angleDegrees(), evaluation.entryThresholdDegrees());
             }
-            Map<String, Object> signalParams;
-            try {
-                signalParams = QuantJsonMapper.readMap(round.getStrategyParamsSnapshot());
-            } catch (Exception ex) {
-                roundService.abortSignalReady(round);
-                log.error("双开超龄信号参数快照无法解析，取消派发 hedgeRoundKey={}",
-                    round.getHedgeRoundKey(), ex);
-                return;
-            }
-            DualHedgeSlopeSignalEvaluator.LiveEvaluation evaluation =
-                DualHedgeSlopeSignalEvaluator.evaluateLive("15m", entryKlineOpenTime,
-                    latestPrice.markPrice(), round.getReferenceOpenPrice(), signalParams).orElse(null);
-            if (evaluation == null || !evaluation.entryApproved()) {
-                roundService.abortSignalReady(round);
-                log.warn("双开超龄信号最新MARK斜率未达到开仓阈值，取消派发 hedgeRoundKey={} latestMarkPrice={} referenceOpenPrice={} latestAngleDegrees={} thresholdDegrees={}",
-                    round.getHedgeRoundKey(), latestPrice.markPrice(), round.getReferenceOpenPrice(),
-                    evaluation == null ? null : evaluation.angleDegrees(),
-                    evaluation == null ? null : evaluation.entryThresholdDegrees());
-                return;
-            }
-            round.setReferencePrice(latestPrice.markPrice());
-            round.setEntryAngleDegrees(evaluation.angleDegrees());
-            roundService.save(round);
-            dispatchEventTime = markTime;
-            log.info("双开超龄信号通过最新MARK斜率复核，继续交易准备与派发 hedgeRoundKey={} signalAgeMillis={} markTime={} markPrice={} referenceOpenPrice={} refreshedAngleDegrees={} thresholdDegrees={}",
-                round.getHedgeRoundKey(), signalAgeMillis, markTime, latestPrice.markPrice(),
-                round.getReferenceOpenPrice(), evaluation.angleDegrees(), evaluation.entryThresholdDegrees());
-        }
 
             if (!roundService.tryBeginOpening(round)) {
                 log.warn("双开信号未能取得轮次执行权，等待后续恢复或其他节点接管 hedgeRoundKey={} instanceId={} credentialId={} symbol={} roundStatus={} version={} longLegStatus={} shortLegStatus={}",
