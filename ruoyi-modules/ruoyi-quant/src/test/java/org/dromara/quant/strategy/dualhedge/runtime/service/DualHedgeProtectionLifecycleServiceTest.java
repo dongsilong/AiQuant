@@ -153,7 +153,7 @@ class DualHedgeProtectionLifecycleServiceTest {
     }
 
     @Test
-    void hardStopFailurePreventsOtherProtectionOrdersFromBeingReportedReady() {
+    void hardStopFailureStillAttemptsIndependentTakeProfitButDoesNotReportReady() {
         QuantStrategyPositionState state = state();
         when(roundService.findByRoundKey("round-1")).thenReturn(new org.dromara.quant.strategy.dualhedge.runtime.domain.QuantStrategyHedgeRound());
         QuantPosition position = position();
@@ -167,7 +167,9 @@ class DualHedgeProtectionLifecycleServiceTest {
         org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
             () -> service.ensureExchangeProtections(state, position));
 
-        verify(protectionService, never()).syncStrategyProtections(any(), any(), any(), anyList(), any(), any(), anyBoolean());
+        verify(protectionService).syncStrategyProtections(eq(3L), eq(position), eq(new BigDecimal("2")),
+            argThat(signals -> signals.size() == 1 && "FIRST_TP".equals(signals.getFirst().type())),
+            isNull(), eq(BigDecimal.ZERO), eq(true));
     }
 
     private static QuantStrategyPositionState state() {
