@@ -316,6 +316,20 @@ class OpenCapacityServiceTest {
     }
 
     @Test
+    void refreshedHedgeBalanceMustStillCoverUncoveredReservations() {
+        Fixture f = fixture(10, 10);
+        reserve(f.first, command(1L, 10L, 100L, "BTCUSDT", "hedge-long"), BigDecimal.TEN, List.of());
+
+        assertThrows(OpenCapacityService.CapacityBlockedException.class,
+            () -> f.second.requireReservedCapacityAffordable(1L, balance(1L, "9", Set.of())));
+        assertDoesNotThrow(() -> f.second.requireReservedCapacityAffordable(1L, balance(1L, "10", Set.of())));
+
+        f.jdbc.update("INSERT INTO quant_execution_record VALUES (1,'hedge-long','CONFIRMED','FILLED')");
+        var covered = f.first.balanceCoverage(1L);
+        assertDoesNotThrow(() -> f.second.requireReservedCapacityAffordable(1L, balance(1L, "0", covered)));
+    }
+
+    @Test
     void legacyUnknownMarginAndExpiredOrOtherAccountSnapshotsFailClosed() {
         Fixture f = fixture(10, 10);
         reserve(f.first, command(1L, 10L, 100L, "BTCUSDT", "legacy"), BigDecimal.TEN, List.of());
