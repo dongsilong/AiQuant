@@ -45,6 +45,7 @@ class StrategyRuntimeLeaseProjectionGuardSqlTest {
         assertTrue(orderHistoryVerification.contains("fill_history_verified_quantity<>o.executed_quantity")
                 && orderHistoryVerification.contains("fill_history_verified_trade_count")
                 && orderHistoryVerification.contains("SELECT COUNT(*)")
+                && orderHistoryVerification.contains("SELECT SUM(j.quantity)")
                 && orderHistoryVerification.contains("j.exchange_order_id=o.exchange_order_id"),
             "order-level completeness must match verified quantity and raw journal cardinality");
 
