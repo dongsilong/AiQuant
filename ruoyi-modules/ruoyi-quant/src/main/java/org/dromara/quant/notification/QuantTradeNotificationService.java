@@ -1596,6 +1596,13 @@ public class QuantTradeNotificationService {
                 log.error("量化交易通知邮箱配置查询失败，尝试使用默认邮箱 credentialId={}", credentialId, ex);
             }
         }
+        if ((raw == null || raw.isBlank()) && credentialId != null) {
+            try {
+                raw = tradeNotificationQueryMapper.selectCredentialOwnerEmail(credentialId);
+            } catch (RuntimeException ex) {
+                log.error("量化交易通知所属用户邮箱查询失败，尝试使用默认邮箱 credentialId={}", credentialId, ex);
+            }
+        }
         if ((raw == null || raw.isBlank()) && properties.getNotification() != null) {
             raw = properties.getNotification().getDefaultEmails();
         }
