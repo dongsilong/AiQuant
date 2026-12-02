@@ -13,7 +13,7 @@ public interface StrategyPositionRuntimeProjection {
                                  BigDecimal quantity, BigDecimal entryPrice, BigDecimal realizedPnl);
 
     /** 当前 Runtime 持仓周期键；用于把旧 TESTNET 成交序列绑定到其已持久化的当前周期。 */
-    default String currentCycleKey(long instanceId, String legKey) {
+    default String currentCycleKey(long instanceId, String legKey, BigDecimal expectedQuantity, BigDecimal expectedEntryPrice) {
         return null;
     }
 }
