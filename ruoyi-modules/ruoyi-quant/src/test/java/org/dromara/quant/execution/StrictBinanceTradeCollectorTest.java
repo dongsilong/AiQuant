@@ -68,7 +68,7 @@ class StrictBinanceTradeCollectorTest {
     @Test
     void splitsSaturatedPerOrderFillWindowAndCollectsEveryFill() {
         var order = new ExchangeGateway.OrderSnapshot("BTCUSDT", 11L, "client-11", "BUY", "MARKET", "FILLED",
-            BigDecimal.ZERO, BigDecimal.ONE, BigDecimal.ONE, end, BigDecimal.TEN, "BOTH", false, start);
+            BigDecimal.ZERO, BigDecimal.ONE, new BigDecimal("1000"), end, BigDecimal.TEN, "BOTH", false, start);
         var fullPage = java.util.stream.LongStream.rangeClosed(1, 1000).mapToObj(this::trade).toList();
         when(gateway.queryTradesByOrder(eq(credential), eq("BTCUSDT"), eq(11L), any(), eq(1000L))).thenAnswer(call -> {
             var range = call.<ExchangeGateway.TimeRange>getArgument(3);
@@ -80,6 +80,31 @@ class StrictBinanceTradeCollectorTest {
         assertEquals(1000, result.size());
         assertEquals(1L, result.getFirst().tradeId());
         assertEquals(1000L, result.getLast().tradeId());
+    }
+
+
+    @Test
+    void rejectsPerOrderHistoryWhenFillQuantityDoesNotMatchExecutedQuantity() {
+        var order = new ExchangeGateway.OrderSnapshot("BTCUSDT", 11L, "client-11", "BUY", "MARKET", "FILLED",
+            BigDecimal.ZERO, BigDecimal.ONE, new BigDecimal("2"), end, BigDecimal.TEN, "BOTH", false, start);
+        when(gateway.queryTradesByOrder(eq(credential), eq("BTCUSDT"), eq(11L), any(), eq(1000L)))
+            .thenReturn(List.of(trade(1L)));
+
+        assertThrows(IllegalStateException.class,
+            () -> collector.collectByOrders(credential, "BTCUSDT", List.of(order), start, end));
+    }
+
+    @Test
+    void rejectsPerOrderHistoryWhenFillQuantityIsMissing() {
+        var order = new ExchangeGateway.OrderSnapshot("BTCUSDT", 11L, "client-11", "BUY", "MARKET", "FILLED",
+            BigDecimal.ZERO, BigDecimal.ONE, BigDecimal.ONE, end, BigDecimal.TEN, "BOTH", false, start);
+        var incomplete = new ExchangeGateway.TradeSnapshot("BTCUSDT", 1L, 11L, "BUY", null, BigDecimal.TEN,
+            BigDecimal.ZERO, BigDecimal.ZERO, start, "USDT");
+        when(gateway.queryTradesByOrder(eq(credential), eq("BTCUSDT"), eq(11L), any(), eq(1000L)))
+            .thenReturn(List.of(incomplete));
+
+        assertThrows(IllegalStateException.class,
+            () -> collector.collectByOrders(credential, "BTCUSDT", List.of(order), start, end));
     }
 
     @Test
