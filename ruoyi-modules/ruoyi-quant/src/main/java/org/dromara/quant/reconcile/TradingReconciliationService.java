@@ -343,6 +343,31 @@ public class TradingReconciliationService {
                     lease.assertOwnedForCommit();
                     syncOrders(credential, orders);
                     int accepted = syncTrades(credential, trades);
+                    Map<Long, List<ExchangeGateway.TradeSnapshot>> tradesByOrder = trades.stream()
+                        .filter(trade -> trade.orderId() != null)
+                        .collect(java.util.stream.Collectors.groupingBy(ExchangeGateway.TradeSnapshot::orderId));
+                    LocalDateTime verifiedAt = LocalDateTime.now(ZoneOffset.UTC);
+                    for (ExchangeGateway.OrderSnapshot order : orders) {
+                        if (order.executedQuantity() == null || order.executedQuantity().signum() <= 0
+                            || order.createTime() == null || order.updateTime() == null
+                            || order.createTime().isBefore(historyStart) || order.updateTime().isAfter(historyEnd)) {
+                            continue;
+                        }
+                        List<ExchangeGateway.TradeSnapshot> orderTrades = tradesByOrder.getOrDefault(order.orderId(), List.of());
+                        java.math.BigDecimal collectedQuantity = orderTrades.stream()
+                            .map(ExchangeGateway.TradeSnapshot::quantity)
+                            .filter(java.util.Objects::nonNull)
+                            .reduce(java.math.BigDecimal.ZERO, java.math.BigDecimal::add);
+                        if (orderTrades.stream().anyMatch(trade -> trade.quantity() == null || trade.quantity().signum() <= 0)
+                            || collectedQuantity.compareTo(order.executedQuantity()) != 0) {
+                            continue;
+                        }
+                        int verified = orderMapper.markFillHistoryVerified(credential.getId(), symbol, order.orderId(),
+                            collectedQuantity, orderTrades.size(), verifiedAt);
+                        if (verified != 1) {
+                            throw new IllegalStateException("订单成交历史完整性核验结果未能持久化 orderId=" + order.orderId());
+                        }
+                    }
                     if (useAccountWideTradeHistory) {
                         LocalDateTime currentCursor = fillSyncCursors.selectLastCompleteTo(credential.getId(), symbol);
                         LocalDateTime historyStartCursor = LocalDateTime.ofInstant(historyStart, ZoneOffset.UTC);
