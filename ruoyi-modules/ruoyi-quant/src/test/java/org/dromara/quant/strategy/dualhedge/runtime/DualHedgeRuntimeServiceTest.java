@@ -94,6 +94,12 @@ class DualHedgeRuntimeServiceTest {
     }
 
     @Test
+    void doesNotDeriveLiveDecisionPeriodFromClosedKlineEvent() {
+        ExchangeGateway.MarketEvent closedKline = event("BTCUSDT", "15m", true, false, NOW);
+        assertNull(DualHedgeRuntimeService.current15mKlineOpenTime(closedKline));
+    }
+
+    @Test
     void rejectsWrongIntervalAndReplayForLiveDecisionPeriod() {
         ExchangeGateway.MarketEvent wrongInterval = new ExchangeGateway.MarketEvent(
             "TRADE", "BTCUSDT", "1m", new BigDecimal("101"), null, NOW, 1L, NOW, false);
