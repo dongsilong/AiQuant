@@ -41,6 +41,20 @@ class AccountBalanceCacheTest {
     }
 
     @Test
+    void hedgeRoundWaitsForFreshBalanceAfterOrderTradeUpdateDuringRetryCooldown() throws Exception {
+        when(capacity.balanceCoverage(1L)).thenReturn(Set.of());
+        when(gateway.queryAccountFresh(credential)).thenReturn(account(), account());
+        var cache = new AccountBalanceCache(gateway, capacity);
+        cache.begin(1L, credential, () -> true);
+        cache.refresh(1L).get(2, TimeUnit.SECONDS);
+
+        cache.onEvent(1L, new ExchangeGateway.UserDataEvent("ORDER_TRADE_UPDATE", Instant.now(), "{}"));
+
+        assertEquals(new BigDecimal("100"), cache.requireSnapshotForHedgeRound(1L).availableBalance());
+        verify(gateway, times(2)).queryAccountFresh(credential);
+    }
+
+    @Test
     void reconnectRequiresNewCalibrationAndThenRestoresEntryGate() throws Exception {
         when(capacity.balanceCoverage(1L)).thenReturn(Set.of());
         when(gateway.queryAccountFresh(credential)).thenReturn(account());
