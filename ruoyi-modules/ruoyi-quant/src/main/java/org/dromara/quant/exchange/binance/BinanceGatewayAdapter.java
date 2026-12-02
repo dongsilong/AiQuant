@@ -1405,7 +1405,7 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
             || range == null || range.from() == null || range.to() == null || range.from().isAfter(range.to())) {
             throw new IllegalArgumentException("按订单查询成交必须指定交易对、订单 ID 和有效时间范围");
         }
-        return signedRead(credential, RestRequestScheduler.Kind.TRADE, client -> {
+        return signedRead(credential, RestRequestScheduler.Kind.TRADE_HISTORY, client -> {
             ApiResponse<AccountTradeListResponse> response = client.accountTradeList(
                 symbol.trim(), orderId, range.from().toEpochMilli(), range.to().toEpochMilli(), null,
                 limit == null ? 1000L : limit, RECV_WINDOW_MILLIS);
