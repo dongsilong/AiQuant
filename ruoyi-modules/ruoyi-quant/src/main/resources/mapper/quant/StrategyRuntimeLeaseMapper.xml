@@ -76,6 +76,22 @@ WHERE credential_id=#{credentialId} AND symbol=#{symbol}
           )
           AND NOT EXISTS (
               SELECT 1
+              FROM quant_execution_record e
+              WHERE e.strategy_instance_id<>#{instanceId}
+                AND e.credential_id=#{credentialId}
+                AND e.symbol=#{symbol}
+                AND e.execution_status IN ('CONFIRMED', 'RECOVERED')
+                AND e.exchange_order_status='FILLED'
+                AND NOT EXISTS (
+                    SELECT 1
+                    FROM quant_order o
+                    WHERE o.credential_id=e.credential_id
+                      AND o.symbol=e.symbol
+                      AND o.exchange_order_id=e.exchange_order_id
+                )
+          )
+          AND NOT EXISTS (
+              SELECT 1
               FROM quant_order o
               WHERE o.strategy_instance_id<>#{instanceId}
                 AND o.credential_id=#{credentialId}
