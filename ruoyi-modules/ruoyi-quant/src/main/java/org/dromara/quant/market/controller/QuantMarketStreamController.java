@@ -17,6 +17,8 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -33,6 +35,14 @@ public class QuantMarketStreamController {
      * 事件流中心。
      */
     private final MarketStreamHub hub;
+
+    private static String requireMarketRunMode(String runMode) {
+        String normalized = runMode == null ? "" : runMode.trim().toUpperCase(Locale.ROOT);
+        if (!Set.of("LIVE", "TESTNET", "PAPER").contains(normalized)) {
+            throw new IllegalArgumentException("行情运行环境无效，必须为 LIVE、TESTNET 或 PAPER");
+        }
+        return normalized;
+    }
 
     private static void dispatchMarketEvent(SseEventDispatcher delivery, Object item) {
         if (item instanceof ExchangeGateway.MarketEvent event) {
@@ -83,7 +93,8 @@ public class QuantMarketStreamController {
     @SaCheckPermission("quant:terminal:list")
     @GetMapping(value = "/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public SseEmitter stream(HttpServletRequest request, HttpServletResponse response, @RequestParam String symbol, @RequestParam(defaultValue = "15m") String interval,
-                             @RequestParam(defaultValue = "LIVE") String runMode) {
+                             @RequestParam String runMode) {
+        String normalizedRunMode = requireMarketRunMode(runMode);
         String normalizedSymbol = TradingSymbolValidator.normalize(symbol);
         response.setContentType(MediaType.TEXT_EVENT_STREAM_VALUE);
         response.setCharacterEncoding("UTF-8");
@@ -127,7 +138,7 @@ public class QuantMarketStreamController {
         // 避免上游订阅初始化阻塞 Servlet 异步响应启动。
         Thread.ofVirtual().name("quant-market-subscribe").start(() -> {
             try {
-                AutoCloseable subscription = hub.subscribe(runMode, normalizedSymbol, interval, event -> {
+                AutoCloseable subscription = hub.subscribe(normalizedRunMode, normalizedSymbol, interval, event -> {
                     if (!closed.get()) replayBuffer.publish(event, item -> dispatchMarketEvent(delivery, item), false);
                 }, ignored -> { });
                 addSubscription(subscriptions, closed, subscription);
@@ -145,7 +156,8 @@ public class QuantMarketStreamController {
     @SaCheckPermission("quant:terminal:list")
     @GetMapping(value = "/streams", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public SseEmitter streams(HttpServletRequest request, HttpServletResponse response, @RequestParam("symbol") List<String> symbols, @RequestParam("interval") List<String> intervals,
-                              @RequestParam(defaultValue = "LIVE") String runMode) {
+                              @RequestParam String runMode) {
+        String normalizedRunMode = requireMarketRunMode(runMode);
         List<String> normalizedSymbols = validateSubscriptions(symbols, intervals);
         response.setContentType(MediaType.TEXT_EVENT_STREAM_VALUE);
         response.setCharacterEncoding("UTF-8");
@@ -192,7 +204,7 @@ public class QuantMarketStreamController {
                 String interval = intervals.get(index).trim();
                 try {
                     SseReplayKlineBuffer replayBuffer = new SseReplayKlineBuffer();
-                    AutoCloseable subscription = hub.subscribe(runMode, symbol, interval, event -> {
+                    AutoCloseable subscription = hub.subscribe(normalizedRunMode, symbol, interval, event -> {
                         if (!closed.get()) replayBuffer.publish(event, item -> dispatchMarketEvent(delivery, item), true);
                     }, ignored -> { });
                     addSubscription(subscriptions, closed, subscription);
