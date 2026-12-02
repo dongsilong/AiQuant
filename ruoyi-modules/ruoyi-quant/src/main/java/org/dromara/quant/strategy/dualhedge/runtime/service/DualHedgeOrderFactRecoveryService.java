@@ -85,8 +85,6 @@ public class DualHedgeOrderFactRecoveryService {
 
         applyLeg(round, "LONG", longResult);
         applyLeg(round, "SHORT", shortResult);
-        persistOpenLegState(round, "LONG", longResult);
-        persistOpenLegState(round, "SHORT", shortResult);
         updateRoundStatus(round, longResult.status(), shortResult.status());
         BigDecimal entryPriceGapPercent = entryPriceGapPercent(longResult.position(), shortResult.position());
         if (DualHedgeLegStateResolver.OPEN.equals(longResult.status())
@@ -103,7 +101,22 @@ public class DualHedgeOrderFactRecoveryService {
         } else if (entryPriceGapPercent != null) {
             reportedEntryPriceGapRounds.remove(round.getHedgeRoundKey());
         }
+
+        // 先持久化已核实的两腿事实。若某条腿的本地持仓投影失败，轮次保持 DEGRADED，
+        // 下一轮恢复仍会重查并补齐；已成功的另一条腿可以独立进入保护安装。
+        boolean bothLegsVerifiedOpen = StrategyHedgeRoundService.STATUS_OPEN.equals(round.getStatus());
+        if (bothLegsVerifiedOpen) {
+            round.setStatus(StrategyHedgeRoundService.STATUS_DEGRADED);
+        }
         roundService.save(round);
+
+        persistOpenLegState(round, "LONG", longResult);
+        persistOpenLegState(round, "SHORT", shortResult);
+
+        if (bothLegsVerifiedOpen) {
+            round.setStatus(StrategyHedgeRoundService.STATUS_OPEN);
+            roundService.save(round);
+        }
         return new RecoveryResult(longResult.status(), shortResult.status(), round.getStatus(),
             longResult.exchangeOrderFound(), shortResult.exchangeOrderFound());
     }
