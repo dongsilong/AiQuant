@@ -50,9 +50,9 @@ class StrategyRuntimeLeaseProjectionGuardSqlTest {
         assertTrue(allocationCoverage.contains("SUM(a.allocated_qty)")
                 && allocationCoverage.contains("a.exchange_order_id=o.exchange_order_id"),
             "allocation coverage must be compared by exact exchange order identity");
-        assertTrue(allocationCoverage.contains("COALESCE(o.executed_quantity, 0)>0")
-                && allocationCoverage.contains("), 0)<o.executed_quantity"),
-            "unknown/zero execution quantity must not block, while any unallocated executed quantity must block");
+        assertTrue(allocationCoverage.contains("o.executed_quantity IS NULL OR o.executed_quantity<=0")
+                && allocationCoverage.contains("), 0)<>o.executed_quantity"),
+            "unknown FILLED/PARTIALLY_FILLED quantity and any allocation mismatch must block");
 
         assertTrue(projectionGuard > allocationGuard && projectionGuard < hedgeRoundGuard,
             "a sibling instance with incomplete fill projection must continue to block TRADE takeover");
