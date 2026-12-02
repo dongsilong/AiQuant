@@ -23,15 +23,20 @@ class DualHedgeProtectionLifecycleServiceTest {
     private final StrategyPositionStateService stateService = mock(StrategyPositionStateService.class);
     private final org.dromara.quant.position.mapper.QuantPositionMapper positionMapper =
         mock(org.dromara.quant.position.mapper.QuantPositionMapper.class);
+    private final org.dromara.quant.strategy.mapper.QuantStrategyInstanceMapper instanceMapper =
+        mock(org.dromara.quant.strategy.mapper.QuantStrategyInstanceMapper.class);
     private final org.dromara.quant.credential.mapper.QuantCredentialMapper credentialMapper =
         mock(org.dromara.quant.credential.mapper.QuantCredentialMapper.class);
     private final org.dromara.quant.execution.TradeExecutionApplicationService executionService =
         mock(org.dromara.quant.execution.TradeExecutionApplicationService.class);
     private final ProtectionOrderService protectionService = mock(ProtectionOrderService.class);
     private final org.dromara.quant.market.MarketStreamHub marketStreamHub = mock(org.dromara.quant.market.MarketStreamHub.class);
+    private final org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService leaseService =
+        mock(org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService.class);
 
     private final DualHedgeProtectionLifecycleService service = new DualHedgeProtectionLifecycleService(
-        roundService, recoveryService, stateService, positionMapper, credentialMapper, executionService, protectionService, marketStreamHub);
+        roundService, recoveryService, stateService, positionMapper, instanceMapper, credentialMapper,
+        executionService, protectionService, marketStreamHub, leaseService);
 
     @Test
     void installsHardStopFivePercentPartialTakeProfitAndBreakEvenStopPerLeg() {
