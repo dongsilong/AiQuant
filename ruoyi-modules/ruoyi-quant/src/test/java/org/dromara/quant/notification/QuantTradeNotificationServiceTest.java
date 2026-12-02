@@ -573,7 +573,7 @@ class QuantTradeNotificationServiceTest {
         long closeMillis = System.currentTimeMillis();
         String payload = "{\"e\":\"ORDER_TRADE_UPDATE\",\"E\":" + (closeMillis + 2)
             + ",\"T\":" + (closeMillis + 1)
-            + ",\"o\":{\"s\":\"BTCUSDT\",\"i\":99,\"c\":\"open-99\","
+            + ",\"o\":{\"s\":\"BTCUSDT\",\"i\":99,\"c\":\"open-99\",\"S\":\"BUY\",\"ps\":\"LONG\",\"R\":false,"
             + "\"x\":\"TRADE\",\"X\":\"FILLED\",\"z\":\"2\",\"T\":" + closeMillis + "}}";
         when(mapper.insert(any(QuantNotification.class))).thenAnswer(invocation -> {
             ((QuantNotification) invocation.getArgument(0)).setId(932L);
@@ -589,12 +589,12 @@ class QuantTradeNotificationServiceTest {
         service.captureCloseSnapshotFromUserDataEvent(10L, exchangeCredential,
             new ExchangeGateway.UserDataEvent("ORDER_TRADE_UPDATE", Instant.ofEpochMilli(closeMillis + 2), payload));
 
-        verify(gateway, timeout(3000)).queryOrder(exchangeCredential, "BTCUSDT", 99L, null);
+        verify(gateway, never()).queryOrder(any(), any(), any(), any());
         verify(gateway, never()).queryAccountFresh(any());
+        verify(jdbc, never()).existsVerifiedCloseOrder(any(), any(), any(), any());
         verify(jdbc, never()).updateIncompleteCloseEquity(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any());
-        var taskUpdate = ArgumentCaptor.forClass(QuantNotification.class);
-        verify(mapper, timeout(3000)).updateById(taskUpdate.capture());
-        assertEquals("RETRY", taskUpdate.getValue().getStatus());
+        verify(mapper, never()).insert(any(QuantNotification.class));
+        verify(mapper, never()).updateById(any(QuantNotification.class));
     }
 
     @Test
