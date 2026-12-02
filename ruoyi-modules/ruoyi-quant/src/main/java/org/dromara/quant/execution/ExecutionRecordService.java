@@ -46,7 +46,8 @@ public class ExecutionRecordService {
             .eq(QuantExecutionRecord::getExchangeOrderId, exchangeOrderId)
             .isNotNull(QuantExecutionRecord::getStrategyId)
             .isNotNull(QuantExecutionRecord::getStrategyInstanceId)
-            .in(QuantExecutionRecord::getOperationType, "OPEN", "CLOSE"));
+            .in(QuantExecutionRecord::getOperationType, "OPEN", "CLOSE")
+            .in(QuantExecutionRecord::getExecutionStatus, "CONFIRMED", "RECOVERED"));
     }
 
     /**
