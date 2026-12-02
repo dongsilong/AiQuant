@@ -362,6 +362,7 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
             round.setEntryKlineOpenTime(LocalDateTime.ofInstant(signal.klineOpenTime(), ZoneId.of("Asia/Shanghai")));
             round.setStatus(StrategyHedgeRoundService.STATUS_SIGNAL_READY);
             round.setEntryAngleDegrees(signal.angleDegrees());
+            round.setReferenceOpenPrice(signal.referenceOpenPrice());
             round.setReferencePrice(signal.decisionPrice());
             round.setSignalEventTime(LocalDateTime.ofInstant(signalEventTime, ZoneId.of("Asia/Shanghai")));
             round.setEntryEquitySnapshot(equity);
