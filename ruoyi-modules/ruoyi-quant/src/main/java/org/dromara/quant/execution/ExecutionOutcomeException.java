@@ -4,7 +4,7 @@ package org.dromara.quant.execution;
  * 策略开仓执行阶段结果。NOT_SENT 仅表示已能证明本次订单请求未发送；
  * UNKNOWN 表示幂等预留或交易所事实尚不能确认，必须阻断重派。
  */
-public final class ExecutionOutcomeException extends RuntimeException {
+public final class ExecutionOutcomeException extends IllegalStateException {
     public enum Outcome {
         NOT_SENT,
         UNKNOWN
