@@ -22,6 +22,13 @@ public interface StrategyOrderIntentMapper {
     Map<String, Object> find(@Param("credentialId") long credentialId,
                              @Param("symbol") String symbol, @Param("orderId") long orderId);
 
+    int backfillLegacyPositionCycleKey(@Param("credentialId") long credentialId,
+                                       @Param("symbol") String symbol, @Param("orderId") long orderId,
+                                       @Param("strategyId") long strategyId, @Param("instanceId") long instanceId,
+                                       @Param("positionSide") String positionSide, @Param("role") String role,
+                                       @Param("exchangeSide") String exchangeSide, @Param("clientOrderId") String clientOrderId,
+                                       @Param("positionCycleKey") String positionCycleKey);
+
     /**
      * Resolve a close order only from immutable strategy-cycle identity and its accepted local order.
      */
