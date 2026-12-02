@@ -328,13 +328,26 @@ class StrategyPositionProjectionTransactionTest {
         service.completeReplay(4L, java.time.LocalDateTime.parse("2026-10-17T00:00:02.123"), 103L,
             java.time.LocalDateTime.parse("2026-10-18T00:00:00.000"));
 
+        // A restarted bootstrap replays immutable fills idempotently and still synchronizes only the latest cycle.
+        service.beginReplay(4L);
+        service.projectHistorical(1L, order(), fill(), StrategyPositionAccounting.PositionSide.LONG,
+            StrategyPositionAccounting.Role.OPEN, false);
+        service.projectHistorical(1L, order(203L, "client-203", "SELL", true),
+            fill(102L, 203L, "SELL", BigDecimal.ONE, "USDT", "2026-10-17T00:00:01.123Z"),
+            StrategyPositionAccounting.PositionSide.LONG, StrategyPositionAccounting.Role.CLOSE, false);
+        service.projectHistorical(1L, order(204L, "client-204", "BUY", false),
+            fill(103L, 204L, "BUY", BigDecimal.ONE, "USDT", "2026-10-17T00:00:02.123Z"),
+            StrategyPositionAccounting.PositionSide.LONG, StrategyPositionAccounting.Role.OPEN, true);
+        service.completeReplay(4L, java.time.LocalDateTime.parse("2026-10-17T00:00:02.123"), 103L,
+            java.time.LocalDateTime.parse("2026-10-18T00:00:00.000"));
+
         assertEquals(2L, fixture.jdbc().queryForObject("SELECT COUNT(*) FROM quant_strategy_position_cycle", Long.class));
         assertEquals(3L, fixture.jdbc().queryForObject("SELECT COUNT(*) FROM quant_strategy_position_fill_event", Long.class));
         assertEquals(0, BigDecimal.ONE.compareTo(fixture.jdbc().queryForObject(
             "SELECT open_quantity FROM quant_strategy_position_inventory", BigDecimal.class)));
         assertEquals(2L, fixture.jdbc().queryForObject(
             "SELECT cycle_number FROM quant_strategy_position_inventory", Long.class));
-        verify(stateMapper, times(1)).updateFillProjection(eq(4L), eq("LONG"), eq("cycle-204"),
+        verify(stateMapper, times(2)).updateFillProjection(eq(4L), eq("LONG"), eq("cycle-204"),
             eq(BigDecimal.ONE), eq(BigDecimal.TEN), eq(BigDecimal.ZERO));
     }
 
