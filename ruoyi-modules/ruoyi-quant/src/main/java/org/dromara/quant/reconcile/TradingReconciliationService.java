@@ -107,6 +107,7 @@ public class TradingReconciliationService {
     private record SymbolPositionQueryKey(Long credentialId, String symbol, ExchangeGateway.Credential exchangeCredential) {
     }
     private final ConcurrentHashMap<Long, CompletableFuture<ExchangeGateway.AccountSnapshot>> accountRefreshes = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<Long, Integer> verificationSymbolRotation = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<Long, CachedPositionSnapshot> runtimePositionSnapshots = new ConcurrentHashMap<>();
     private final Set<Long> balanceSnapshotTasks = ConcurrentHashMap.newKeySet();
     /** Retry read-only snapshot refreshes after REST deferral/rate limits; never retry order mutations. */
@@ -118,7 +119,7 @@ public class TradingReconciliationService {
     private final ConcurrentHashMap<Long, java.util.concurrent.atomic.AtomicLong> runtimeSnapshotGenerations = new ConcurrentHashMap<>();
     private static final Duration RUNTIME_POSITION_CACHE_AGE = Duration.ofSeconds(20);
     private static final Duration FILL_HISTORY_RECONCILE_WINDOW = Duration.ofDays(6);
-    private static final int MAX_PENDING_FILL_HISTORY_VERIFICATIONS_PER_SYMBOL = 5;
+    private static final int MAX_PENDING_FILL_HISTORY_VERIFICATIONS_PER_SYMBOL = 1;
     private static final int MAX_PENDING_FILL_HISTORY_VERIFICATIONS_PER_CREDENTIAL = 5;
     private static final Duration INCOME_HISTORY_RECONCILE_WINDOW = Duration.ofDays(6);
     /** Current wallet snapshots cannot reconstruct balances for historical fills. */
@@ -1159,9 +1160,15 @@ public class TradingReconciliationService {
         List<ExchangeGateway.TradeSnapshot> verifiedTrades = new ArrayList<>();
         for (QuantOrder localOrder : pending) {
             try {
-                if (localOrder.getExchangeOrderId() == null || localOrder.getExchangeOrderId() <= 0
-                    || orderMapper.markFillHistoryVerificationAttempted(
-                        credential.getId(), symbol, localOrder.getExchangeOrderId()) != 1) {
+                if (localOrder.getExchangeOrderId() == null || localOrder.getExchangeOrderId() <= 0) {
+                    continue;
+                }
+                int claimed = transaction.execute(status -> {
+                    lease.assertOwnedForCommit();
+                    return orderMapper.markFillHistoryVerificationAttempted(
+                        credential.getId(), symbol, localOrder.getExchangeOrderId());
+                });
+                if (claimed != 1) {
                     continue;
                 }
                 remainingVerificationBudget[0]--;
@@ -1259,8 +1266,14 @@ public class TradingReconciliationService {
 
         int fillHistoryBacklogSymbols = 0;
         int[] remainingVerificationBudget = {MAX_PENDING_FILL_HISTORY_VERIFICATIONS_PER_CREDENTIAL};
+        List<String> orderedSymbols = new ArrayList<>(symbols);
+        if (!orderedSymbols.isEmpty()) {
+            int rotation = verificationSymbolRotation.compute(credential.getId(),
+                (id, previous) -> previous == null ? 0 : (previous + 1) % orderedSymbols.size());
+            Collections.rotate(orderedSymbols, -rotation);
+        }
         Set<String> processedSymbols = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
-        for (String symbol : symbols) {
+        for (String symbol : orderedSymbols) {
             TradeHistoryCollectionLeaseService.Lease lease = tradeHistoryCollectionLeaseService.acquire(credential.getId(), symbol);
             if (lease == null) {
                 fillHistoryBacklogSymbols++;
