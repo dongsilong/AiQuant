@@ -20,6 +20,17 @@ class DualHedgeLocalProtectionEvaluatorTest {
     }
 
     @Test
+    void hardStopUsesThreePercentMarginRoiAtTenTimesLeverage() {
+        var longDecision = DualHedgeLocalProtectionEvaluator.evaluate(
+            "LONG", bd("99.7"), bd("100"), 10, bd("0"), false);
+        var shortDecision = DualHedgeLocalProtectionEvaluator.evaluate(
+            "SHORT", bd("100.3"), bd("100"), 10, bd("0"), false);
+
+        assertEquals(DualHedgeLocalProtectionEvaluator.Action.HARD_STOP, longDecision.action());
+        assertEquals(DualHedgeLocalProtectionEvaluator.Action.HARD_STOP, shortDecision.action());
+    }
+
+    @Test
     void firstProfitClosesHalfAndNoFirstProfitReturningToEntryClosesAll() {
         var takeProfit = DualHedgeLocalProtectionEvaluator.evaluate(
             "LONG", bd("105"), bd("100"), 1, bd("0.04"), false);
