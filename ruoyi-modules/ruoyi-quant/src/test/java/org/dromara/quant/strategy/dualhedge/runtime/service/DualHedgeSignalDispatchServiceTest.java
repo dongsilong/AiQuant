@@ -58,6 +58,7 @@ class DualHedgeSignalDispatchServiceTest {
         verify(tradeExecutionService).prepareOpenForRuntime(3L, "BTCUSDT", 10, "ISOLATED");
         verify(roundService, never()).tryBeginOpening(any());
         verify(executionService, never()).dispatchOpening(any(), any(), any(), any());
+        verify(leaseService).release(2L, 3L, "BTCUSDT");
         assertEquals(StrategyHedgeRoundService.STATUS_SIGNAL_READY, round.getStatus());
     }
 
