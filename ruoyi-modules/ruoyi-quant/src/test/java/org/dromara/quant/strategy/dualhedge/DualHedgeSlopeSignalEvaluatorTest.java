@@ -79,6 +79,53 @@ class DualHedgeSlopeSignalEvaluatorTest {
     }
 
     @Test
+    void liveFifteenMinutePriceTriggersBothLegsWithoutWaitingForCandleClose() {
+        var evaluation = DualHedgeSlopeSignalEvaluator.evaluateLive("15m", OPEN_TIME,
+            new BigDecimal("102"), new BigDecimal("100"), Map.of()).orElseThrow();
+
+        assertTrue(evaluation.entryApproved());
+        assertEquals(OPEN_TIME, evaluation.klineOpenTime());
+        assertEquals(new BigDecimal("102"), evaluation.currentPrice());
+        assertEquals(new BigDecimal("2.00"), evaluation.slopePercent());
+        var signal = evaluation.toSignal();
+        assertTrue(signal.openLong());
+        assertTrue(signal.openShort());
+        assertEquals(new BigDecimal("102"), signal.decisionPrice());
+    }
+
+    @Test
+    void liveNegativeAngleAlsoApprovesBothLegs() {
+        var evaluation = DualHedgeSlopeSignalEvaluator.evaluateLive("15m", OPEN_TIME,
+            new BigDecimal("98"), new BigDecimal("100"), Map.of()).orElseThrow();
+
+        assertTrue(evaluation.entryApproved());
+        assertTrue(evaluation.angleDegrees().signum() < 0);
+        assertTrue(evaluation.toSignal().openLong());
+        assertTrue(evaluation.toSignal().openShort());
+    }
+
+    @Test
+    void liveAngleEqualToThresholdDoesNotTrigger() {
+        var evaluation = DualHedgeSlopeSignalEvaluator.evaluateLive("15m", OPEN_TIME,
+            new BigDecimal("101"), new BigDecimal("100"), Map.of()).orElseThrow();
+
+        assertEquals(new BigDecimal("45.00"), evaluation.angleDegrees());
+        assertFalse(evaluation.entryApproved());
+    }
+
+    @Test
+    void liveEvaluationRequiresCurrentFifteenMinutePriceAndReference() {
+        assertTrue(DualHedgeSlopeSignalEvaluator.evaluateLive("1m", OPEN_TIME,
+            new BigDecimal("102"), new BigDecimal("100"), Map.of()).isEmpty());
+        assertTrue(DualHedgeSlopeSignalEvaluator.evaluateLive("15m", null,
+            new BigDecimal("102"), new BigDecimal("100"), Map.of()).isEmpty());
+        assertTrue(DualHedgeSlopeSignalEvaluator.evaluateLive("15m", OPEN_TIME,
+            null, new BigDecimal("100"), Map.of()).isEmpty());
+        assertTrue(DualHedgeSlopeSignalEvaluator.evaluateLive("15m", OPEN_TIME,
+            new BigDecimal("102"), BigDecimal.ZERO, Map.of()).isEmpty());
+    }
+
+    @Test
     void angleEqualToThresholdDoesNotTrigger() {
         assertTrue(DualHedgeSlopeSignalEvaluator.evaluate("15m", kline("101", true),
             new BigDecimal("100"), Map.of()).isEmpty());
