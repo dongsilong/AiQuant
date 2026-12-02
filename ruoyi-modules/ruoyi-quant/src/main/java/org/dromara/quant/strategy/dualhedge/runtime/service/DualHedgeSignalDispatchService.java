@@ -49,6 +49,24 @@ public class DualHedgeSignalDispatchService {
     private final QuantProperties properties;
 
     /**
+     * 未决双开订单必须持续占有账户交易租约，避免 UNKNOWN/部分成交期间其他策略接管同一交易对。
+     */
+    @Scheduled(fixedDelay = 5000, initialDelay = 5000)
+    public void renewPendingExecutionLeases() {
+        for (QuantStrategyHedgeRound round : roundService.findPendingRecoveryRounds()) {
+            QuantCredential credential = credentialMapper.selectById(round.getCredentialId());
+            if (credential == null || credential.getCredentialRuntimeVersion() == null) {
+                continue;
+            }
+            if (!leaseService.acquireOrRenew(round.getInstanceId(), round.getCredentialId(),
+                round.getSymbol(), credential.getCredentialRuntimeVersion())) {
+                log.error("双开未决轮次未能续期账户交易租约，继续保持订单恢复阻断 hedgeRoundKey={} instanceId={} credentialId={} symbol={} status={}",
+                    round.getHedgeRoundKey(), round.getInstanceId(), round.getCredentialId(), round.getSymbol(), round.getStatus());
+            }
+        }
+    }
+
+    /**
      * 扫描持久化的待执行信号；节点故障后可由仍持有运行租约的节点继续接管。
      */
     @Scheduled(fixedDelay = 1000, initialDelay = 1000)
@@ -123,6 +141,12 @@ public class DualHedgeSignalDispatchService {
             return;
         }
 
+        if (!leaseService.acquireOrRenew(round.getInstanceId(), round.getCredentialId(),
+            round.getSymbol(), credential.getCredentialRuntimeVersion())) {
+            log.debug("双开信号等待账户交易租约，当前交易对可能由其他策略持有 hedgeRoundKey={} credentialId={} symbol={}",
+                round.getHedgeRoundKey(), round.getCredentialId(), round.getSymbol());
+            return;
+        }
         try {
             leaseService.requireCurrentComputeOwner(round.getInstanceId(), round.getStrategyId(), round.getCredentialId(),
                 round.getSymbol(), credential.getCredentialRuntimeVersion());
