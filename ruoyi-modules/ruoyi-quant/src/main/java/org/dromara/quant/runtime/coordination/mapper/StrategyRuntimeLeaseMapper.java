@@ -26,6 +26,10 @@ public interface StrategyRuntimeLeaseMapper {
                       @Param("scopeStrategyId") Long scopeStrategyId, @Param("ownerToken") String ownerToken,
                       @Param("credentialRuntimeVersion") Long credentialRuntimeVersion);
 
+    String findTradeLeaseAcquireBlockers(@Param("instanceId") Long instanceId, @Param("credentialId") Long credentialId,
+                                             @Param("symbol") String symbol, @Param("ownerToken") String ownerToken,
+                                             @Param("credentialRuntimeVersion") Long credentialRuntimeVersion);
+
     Map<String, Object> findActiveLeaseOwner(@Param("credentialId") Long credentialId, @Param("symbol") String symbol,
                                              @Param("leaseType") String leaseType, @Param("scopeStrategyId") Long scopeStrategyId,
                                              @Param("ownerToken") String ownerToken);
