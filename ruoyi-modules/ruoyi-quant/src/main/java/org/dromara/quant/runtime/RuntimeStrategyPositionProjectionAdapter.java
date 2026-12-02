@@ -33,8 +33,7 @@ public class RuntimeStrategyPositionProjectionAdapter implements StrategyPositio
             return null;
         }
         if (expectedQuantity.signum() == 0) {
-            return "CLOSED".equalsIgnoreCase(state.getStatus()) && state.getPositionQty().signum() == 0
-                ? state.getPositionCycleKey() : null;
+            return null;
         }
         if (!java.util.Set.of("OPEN", "OPEN_PENDING", "EXIT_PENDING").contains(state.getStatus().toUpperCase(java.util.Locale.ROOT))
             || state.getPositionQty().compareTo(expectedQuantity.setScale(16, java.math.RoundingMode.HALF_UP)) != 0
@@ -43,5 +42,14 @@ public class RuntimeStrategyPositionProjectionAdapter implements StrategyPositio
             return null;
         }
         return state.getPositionCycleKey();
+    }
+
+    @Override
+    public boolean isFlat(long instanceId, String legKey) {
+        QuantStrategyPositionState state = mapper.selectOne(new LambdaQueryWrapper<QuantStrategyPositionState>()
+            .eq(QuantStrategyPositionState::getInstanceId, instanceId)
+            .eq(QuantStrategyPositionState::getLegKey, legKey));
+        return state != null && "CLOSED".equalsIgnoreCase(state.getStatus())
+            && state.getPositionQty() != null && state.getPositionQty().signum() == 0;
     }
 }
