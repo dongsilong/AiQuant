@@ -39,6 +39,61 @@ class DualHedgeProtectionLifecycleServiceTest {
         executionService, protectionService, marketStreamHub, leaseService);
 
     @Test
+    void doesNotRecoverPendingRoundWithoutTradeLease() {
+        var round = new org.dromara.quant.strategy.dualhedge.runtime.domain.QuantStrategyHedgeRound();
+        round.setId(11L);
+        round.setInstanceId(2L);
+        round.setStrategyId(1L);
+        round.setCredentialId(3L);
+        round.setSymbol("BTCUSDT");
+        round.setStatus(StrategyHedgeRoundService.STATUS_DEGRADED);
+        when(roundService.findPendingRecoveryRounds()).thenReturn(List.of(round));
+        var instance = new org.dromara.quant.strategy.domain.QuantStrategyInstance();
+        instance.setId(2L);
+        instance.setStrategyId(1L);
+        instance.setCredentialId(3L);
+        when(instanceMapper.selectById(2L)).thenReturn(instance);
+        QuantCredential credential = new QuantCredential();
+        credential.setId(3L);
+        credential.setStatus("0");
+        credential.setRunMode("TESTNET");
+        credential.setCredentialRuntimeVersion(7L);
+        when(credentialMapper.selectById(3L)).thenReturn(credential);
+        when(leaseService.acquireOrRenew(2L, 3L, "BTCUSDT", 7L)).thenReturn(false);
+
+        service.reconcile();
+
+        verify(recoveryService, never()).inspect(any(), any());
+        verify(leaseService, never()).requireCurrentOwner(any(), any(), any(), any());
+    }
+
+    @Test
+    void doesNotInstallExchangeProtectionWithoutTradeLease() {
+        QuantStrategyPositionState state = state();
+        when(roundService.findByRoundKey("round-1"))
+            .thenReturn(new org.dromara.quant.strategy.dualhedge.runtime.domain.QuantStrategyHedgeRound());
+        when(stateService.findUnclosedDualLegs()).thenReturn(List.of(state));
+        QuantPosition position = position();
+        when(positionMapper.selectById(201L)).thenReturn(position);
+        var instance = new org.dromara.quant.strategy.domain.QuantStrategyInstance();
+        instance.setId(2L);
+        instance.setCredentialId(3L);
+        when(instanceMapper.selectById(2L)).thenReturn(instance);
+        QuantCredential credential = new QuantCredential();
+        credential.setId(3L);
+        credential.setStatus("0");
+        credential.setRunMode("TESTNET");
+        credential.setCredentialRuntimeVersion(7L);
+        when(credentialMapper.selectById(3L)).thenReturn(credential);
+        when(leaseService.acquireOrRenew(2L, 3L, "BTCUSDT", 7L)).thenReturn(false);
+
+        service.reconcile();
+
+        verify(protectionService, never()).ensureMarginHardStop(any(), any(), any(), anyBoolean());
+        verify(stateService, never()).save(any());
+    }
+
+    @Test
     void installsHardStopFivePercentPartialTakeProfitAndBreakEvenStopPerLeg() {
         QuantStrategyPositionState state = state();
         when(roundService.findByRoundKey("round-1")).thenReturn(new org.dromara.quant.strategy.dualhedge.runtime.domain.QuantStrategyHedgeRound());
