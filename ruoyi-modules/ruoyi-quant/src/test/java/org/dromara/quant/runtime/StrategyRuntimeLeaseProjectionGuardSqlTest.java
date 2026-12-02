@@ -24,7 +24,7 @@ class StrategyRuntimeLeaseProjectionGuardSqlTest {
         int orderHistoryVerificationGuard = xml.indexOf("o.fill_history_verified_at IS NULL");
         int unresolvedJournalGuard = xml.indexOf("j.attribution_status IS NULL OR j.attribution_status<>'ATTRIBUTED'");
         int journalAllocationGuard = xml.indexOf("FROM quant_strategy_fill_journal j", unresolvedJournalGuard + 1);
-        int orderFillGuard = xml.indexOf("FROM quant_order o\n              WHERE o.strategy_instance_id", acceptedFillGuard);
+        int orderFillGuard = xml.indexOf("FROM quant_order o\n              WHERE o.strategy_instance_id", journalAllocationGuard + 1);
         int allocationGuard = xml.indexOf("FROM quant_strategy_fill_allocation a", orderFillGuard);
         int projectionGuard = xml.indexOf("i.fill_projection_status IN ('BLOCKED', 'REBUILDING')");
         int hedgeRoundGuard = xml.indexOf("FROM quant_strategy_hedge_round r");
