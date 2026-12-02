@@ -52,6 +52,26 @@ class DualHedgeOrderFactRecoveryServiceTest {
     }
 
     @Test
+    void failedExecutionWithoutExchangeOrderOrPositionIsNotDispatchedNotConflict() {
+        QuantStrategyHedgeRound round = round();
+        when(positionSnapshotQuery.query(3L, credential)).thenReturn(List.of());
+        when(executionRecordService.find(3L, "round-1:LONG:OPEN"))
+            .thenReturn(execution("round-1:LONG:OPEN", "FAILED"));
+        when(executionRecordService.find(3L, "round-1:SHORT:OPEN"))
+            .thenReturn(execution("round-1:SHORT:OPEN", "UNKNOWN"));
+        when(orderMapper.selectList(any(Wrapper.class))).thenReturn(List.of());
+        when(gateway.queryOrder(eq(credential), eq("BTCUSDT"), anyLong(), anyString())).thenReturn(null);
+
+        var result = service.inspect(round, credential);
+
+        assertEquals(DualHedgeLegStateResolver.NOT_DISPATCHED, result.longLegStatus());
+        assertEquals(DualHedgeLegStateResolver.UNKNOWN, result.shortLegStatus());
+        assertEquals(StrategyHedgeRoundService.STATUS_DEGRADED, result.roundStatus());
+        verify(gateway, never()).placeOrder(any());
+        verify(gateway, never()).cancelOrder(any());
+    }
+
+    @Test
     void abortsRoundWhenBothLegsAreTerminalWithoutExposure() {
         QuantStrategyHedgeRound round = round();
 
