@@ -14,6 +14,7 @@ import org.dromara.quant.order.domain.QuantOrder;
 import org.dromara.quant.order.mapper.QuantOrderMapper;
 import org.dromara.quant.position.domain.QuantPosition;
 import org.dromara.quant.position.mapper.QuantPositionMapper;
+import org.dromara.quant.reconcile.TradingReconciliationService;
 import org.dromara.quant.strategy.dualhedge.DualHedgePositionCycleKey;
 import org.dromara.quant.strategy.dualhedge.runtime.domain.QuantStrategyHedgeRound;
 import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
@@ -44,6 +45,7 @@ public class DualHedgeOrderFactRecoveryService {
     private final AccountPositionSnapshotQuery positionSnapshotQuery;
     private final QuantPositionMapper positionMapper;
     private final StrategyPositionStateService positionStateService;
+    private final TradingReconciliationService tradingReconciliationService;
     private static final BigDecimal MAX_ENTRY_PRICE_GAP_PERCENT = new BigDecimal("0.10");
     private final Set<String> reportedEntryPriceGapRounds = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
@@ -158,6 +160,21 @@ public class DualHedgeOrderFactRecoveryService {
                 requireStrategyOwnership(round, syncedOrder);
                 identityConflict = hasConflictingTradeFacts(round, leg, exchangeOrder);
                 tradeFactsComplete = !identityConflict && hasCompleteTradeFacts(round, leg, exchangeOrder);
+                if (!identityConflict && !tradeFactsComplete
+                    && exchangeOrder.executedQuantity() != null && exchangeOrder.executedQuantity().signum() > 0) {
+                    try {
+                        int recoveredFills = tradingReconciliationService.recoverOrderTrades(
+                            round.getCredentialId(), credential, exchangeOrder);
+                        log.info("双开订单成交事实已通过统一账本补采 hedgeRoundKey={} symbol={} leg={} exchangeOrderId={} recoveredFillCount={}",
+                            round.getHedgeRoundKey(), round.getSymbol(), leg, exchangeOrder.orderId(), recoveredFills);
+                        identityConflict = hasConflictingTradeFacts(round, leg, exchangeOrder);
+                        tradeFactsComplete = !identityConflict && hasCompleteTradeFacts(round, leg, exchangeOrder);
+                    } catch (RuntimeException recoveryFailure) {
+                        log.warn("双开订单成交事实补采未完成，保持保护安装阻断 hedgeRoundKey={} symbol={} leg={} exchangeOrderId={} errorType={} errorMessage={}",
+                            round.getHedgeRoundKey(), round.getSymbol(), leg, exchangeOrder.orderId(),
+                            recoveryFailure.getClass().getSimpleName(), recoveryFailure.getMessage(), recoveryFailure);
+                    }
+                }
                 if (execution != null && !identityConflict) {
                     executionRecordService.markRecovered(execution, exchangeOrder.orderId(), exchangeOrder.status());
                 }
