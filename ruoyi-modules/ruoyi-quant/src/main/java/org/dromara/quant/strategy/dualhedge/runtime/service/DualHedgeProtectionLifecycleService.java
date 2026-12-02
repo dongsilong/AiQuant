@@ -11,6 +11,7 @@ import org.dromara.quant.position.mapper.QuantPositionMapper;
 import org.dromara.quant.protection.ProtectionOrderService;
 import org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService;
 import org.dromara.quant.strategy.dualhedge.runtime.domain.QuantStrategyHedgeRound;
+import org.dromara.quant.strategy.dualhedge.DualHedgePositionCycleKey;
 import org.dromara.quant.strategy.domain.QuantStrategyInstance;
 import org.dromara.quant.strategy.mapper.QuantStrategyInstanceMapper;
 import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
@@ -93,14 +94,15 @@ public class DualHedgeProtectionLifecycleService {
         }
 
         for (QuantStrategyPositionState state : positionStateService.findUnclosedDualLegs()) {
-            if (!isOpenDualLeg(state)) {
-                log.warn("双开腿保护安装跳过：策略持仓状态未达到 OPEN 门槛 instanceId={} leg={} status={} positionId={} positionQty={} positionCycleKey={} strategyCycleKey={} recoveryRequired={} unsafeRecovery={}",
-                    state.getInstanceId(), state.getLegKey(), state.getStatus(), state.getPositionId(), state.getPositionQty(),
-                    state.getPositionCycleKey(), state.getStrategyCycleKey(), state.getRecoveryRequired(), state.getUnsafeRecovery());
+            QuantStrategyHedgeRound verifiedRound = findVerifiedOpenRound(state);
+            if (verifiedRound == null) {
+                log.warn("双开腿保护安装跳过：轮次与持仓腿状态不一致 instanceId={} leg={} status={} positionCycleKey={} strategyCycleKey={}",
+                    state.getInstanceId(), state.getLegKey(), state.getStatus(),
+                    state.getPositionCycleKey(), state.getStrategyCycleKey());
                 continue;
             }
             QuantPosition position = positionMapper.selectById(state.getPositionId());
-            if (!matchesRecoveredPosition(state, position)) {
+            if (!matchesRecoveredPosition(state, position, verifiedRound)) {
                 log.error("双开腿保护安装跳过：本地持仓与策略状态/交易所事实不匹配 instanceId={} leg={} positionId={} symbol={} stateQty={} localQty={} stateEntryPrice={} localEntryPrice={} cycle={}",
                     state.getInstanceId(), state.getLegKey(), state.getPositionId(),
                     position == null ? null : position.getSymbol(), state.getPositionQty(),
@@ -164,7 +166,8 @@ public class DualHedgeProtectionLifecycleService {
     }
 
     void ensureExchangeProtections(QuantStrategyPositionState state, QuantPosition position) {
-        if (!isOpenDualLeg(state) || !matchesRecoveredPosition(state, position)
+        QuantStrategyHedgeRound verifiedRound = findVerifiedOpenRound(state);
+        if (verifiedRound == null || !matchesRecoveredPosition(state, position, verifiedRound)
             || state.getEntryPrice() == null || state.getEntryPrice().signum() <= 0
             || state.getInitialPositionQty() == null || state.getInitialPositionQty().signum() <= 0
             || state.getInitialMargin() == null || state.getInitialMargin().signum() <= 0
@@ -249,19 +252,37 @@ public class DualHedgeProtectionLifecycleService {
         }
     }
 
-    private boolean isOpenDualLeg(QuantStrategyPositionState state) {
-        return state != null && state.getInstanceId() != null
-            && Set.of("LONG", "SHORT").contains(state.getLegKey())
-            && "OPEN".equalsIgnoreCase(state.getStatus())
-            && state.getPositionId() != null && state.getPositionCycleKey() != null
-            && state.getStrategyCycleKey() != null
-            && state.getPositionQty() != null && state.getPositionQty().signum() > 0
-            && roundService.findByRoundKey(state.getStrategyCycleKey()) != null;
+    private QuantStrategyHedgeRound findVerifiedOpenRound(QuantStrategyPositionState state) {
+        if (state == null || state.getInstanceId() == null
+            || !Set.of("LONG", "SHORT").contains(state.getLegKey())
+            || !"OPEN".equalsIgnoreCase(state.getStatus())
+            || state.getPositionId() == null || state.getPositionCycleKey() == null
+            || state.getStrategyCycleKey() == null
+            || state.getPositionQty() == null || state.getPositionQty().signum() <= 0
+            || !state.getLegKey().equalsIgnoreCase(state.getDirection())
+            || !DualHedgePositionCycleKey.of(state.getStrategyCycleKey(), state.getLegKey())
+                .equals(state.getPositionCycleKey())) {
+            return null;
+        }
+        QuantStrategyHedgeRound round = roundService.findByRoundKey(state.getStrategyCycleKey());
+        if (round == null || !state.getStrategyCycleKey().equals(round.getHedgeRoundKey())
+            || !state.getInstanceId().equals(round.getInstanceId())
+            || round.getCredentialId() == null || round.getSymbol() == null || round.getSymbol().isBlank()
+            || !(StrategyHedgeRoundService.STATUS_OPEN.equals(round.getStatus())
+                || StrategyHedgeRoundService.STATUS_DEGRADED.equals(round.getStatus()))) {
+            return null;
+        }
+        String roundLegStatus = "LONG".equals(state.getLegKey())
+            ? round.getLongLegStatus() : round.getShortLegStatus();
+        return StrategyHedgeRoundService.LEG_OPEN.equals(roundLegStatus) ? round : null;
     }
 
-    private static boolean matchesRecoveredPosition(QuantStrategyPositionState state, QuantPosition position) {
-        return position != null && state.getPositionId() != null
-            && state.getPositionId().equals(position.getId())
+    private static boolean matchesRecoveredPosition(QuantStrategyPositionState state, QuantPosition position,
+                                                       QuantStrategyHedgeRound round) {
+        return position != null && round != null
+            && state.getPositionId() != null && state.getPositionId().equals(position.getId())
+            && round.getCredentialId().equals(position.getCredentialId())
+            && round.getSymbol().equalsIgnoreCase(position.getSymbol())
             && state.getPositionCycleKey() != null
             && position.getId() != null
             && position.getCredentialId() != null
