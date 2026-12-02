@@ -173,6 +173,12 @@ public class DualHedgeOrderFactRecoveryService {
             && (!tradeFactsComplete || executed == null || positionQuantity.compareTo(executed) != 0)) {
             status = DualHedgeLegStateResolver.FILLED_POSITION_UNVERIFIED;
         }
+        if (!DualHedgeLegStateResolver.OPEN.equals(status)) {
+            log.warn("双开腿成交事实尚未达到保护安装条件 hedgeRoundKey={} instanceId={} credentialId={} symbol={} leg={} legStatus={} persistedLegStatus={} executionStatus={} exchangeOrderStatus={} exchangeOrderFound={} executedQuantity={} originalQuantity={} positionQuantity={} tradeFactsComplete={} identityConflict={}",
+                round.getHedgeRoundKey(), round.getInstanceId(), round.getCredentialId(), round.getSymbol(), leg,
+                status, persistedLegStatus, executionStatus, orderStatus, exchangeOrder != null,
+                executed, original, positionQuantity, tradeFactsComplete, identityConflict);
+        }
         return new LegResult(status, exchangeOrder == null ? exchangeOrderId : exchangeOrder.orderId(),
             exchangeOrder == null ? clientOrderId : exchangeOrder.clientOrderId(), exchangeOrder != null,
             exchangeOrder, matchedPosition);
