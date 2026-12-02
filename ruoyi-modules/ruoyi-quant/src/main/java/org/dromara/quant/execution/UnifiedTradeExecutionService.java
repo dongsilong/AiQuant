@@ -560,10 +560,6 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
                 exchangeAttempted = true;
                 long orderStarted = System.nanoTime();
                 exchangeResult = gateway.placeOrder(request);
-                if (testnetDispatchTicketCreated) {
-                    preDispatch.markTestnetAccepted(credentialId, idempotencyKey, exchangeResult.orderId());
-                    testnetDispatchTicketFinalized = true;
-                }
                 log.debug("交易所下单耗时 credentialId={} symbol={} elapsedMillis={}", credentialId, symbol,
                     java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - orderStarted));
             }
@@ -590,6 +586,10 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
             } catch (RuntimeException ledgerEx) {
                 // 交易所已经返回订单结果；本地账本失败不能把执行事实改写为 FAILED。由恢复/对账补齐账本。
                 throw ledgerEx;
+            }
+            if (testnetDispatchTicketCreated) {
+                testnetPreDispatchIntentService.markTestnetAccepted(credentialId, idempotencyKey, exchangeResult.orderId());
+                testnetDispatchTicketFinalized = true;
             }
             if (dispatchTicket != null) {
                 requireLiveDispatcher().acknowledged(dispatchTicket, exchangeResult.orderId());
