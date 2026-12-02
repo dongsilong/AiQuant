@@ -16,7 +16,7 @@ final class RestRequestScheduler {
     private static final long RESERVATION_WAIT_NANOS = TimeUnit.MILLISECONDS.toNanos(250L);
     private static final long AGING_INTERVAL_NANOS = TimeUnit.SECONDS.toNanos(2L);
     private final ArrayDeque<Ticket>[][] queues;
-    private final int[] rotation = {0, 1, 0, 2, 0, 0, 1, 3, 0, 4};
+    private final int[] rotation = {0, 1, 0, 2, 0, 0, 1, 3, 0, 5, 4};
     /** 每个权重单位补充所需时间；生产环境 50ms 即每秒最多补充 20 个权重单位。 */
     private final long refillInterval;
     private double availableTokens = TOKEN_CAPACITY;
@@ -196,7 +196,8 @@ final class RestRequestScheduler {
             case PROTECTION_VERIFY -> 0;
             case TRADE, POSITION_VERIFY -> 1;
             case ACCOUNT -> 2;
-            case BACKGROUND -> 3;
+            case TRADE_HISTORY -> 3;
+            case BACKGROUND -> 4;
         };
     }
 
@@ -281,5 +282,5 @@ final class RestRequestScheduler {
     }
 
     /** 单一全局令牌桶按每秒20个IP权重单位补充、最多积累40个单位。 */
-    enum Kind {TRADE, PROTECTION_VERIFY, POSITION_VERIFY, ACCOUNT, BACKGROUND}
+    enum Kind {TRADE, PROTECTION_VERIFY, POSITION_VERIFY, ACCOUNT, BACKGROUND, TRADE_HISTORY}
 }
