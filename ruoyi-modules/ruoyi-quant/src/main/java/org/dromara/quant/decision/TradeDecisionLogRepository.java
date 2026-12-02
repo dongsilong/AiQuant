@@ -435,6 +435,10 @@ public class TradeDecisionLogRepository {
     private void aggregateFills(DecisionLogEvent e) {
         String parent = key(e.eventKey());
         var rows = mapper.selectFillTotals(parent);
+        if ((rows == null || rows.isEmpty()) && !"FILL".equals(e.recordType())) {
+            // 订单累计成交事件可能先于独立 TRADE 明细到达；没有成交明细时等待后续 FILL 事件。
+            return;
+        }
         BigDecimal quantity = null;
         BigDecimal amount = null;
         Object lastFill = null;
