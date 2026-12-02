@@ -87,6 +87,8 @@ class DualHedgeSignalDispatchServiceTest {
 
         service.dispatchSignal(round);
 
+        verify(leaseService).requireCurrentComputeOwner(2L, 1L, 3L, "BTCUSDT", 7L);
+        verify(leaseService).acquireOrRenew(2L, 3L, "BTCUSDT", 7L);
         verify(leaseService).requireCurrentOwner(2L, 3L, "BTCUSDT", 7L);
         verify(tradeExecutionService).prepareOpenForRuntime(3L, "BTCUSDT", 10, "ISOLATED");
         verify(roundService).tryBeginOpening(round);
@@ -172,6 +174,8 @@ class DualHedgeSignalDispatchServiceTest {
         credential.setRunMode("TESTNET");
         credential.setCredentialRuntimeVersion(7L);
         when(credentialMapper.selectById(3L)).thenReturn(credential);
+        when(leaseService.acquireOrRenew(2L, 3L, "BTCUSDT", 7L)).thenReturn(true);
+        doNothing().when(leaseService).requireCurrentComputeOwner(2L, 1L, 3L, "BTCUSDT", 7L);
         doNothing().when(leaseService).requireCurrentOwner(2L, 3L, "BTCUSDT", 7L);
         return credential;
     }
