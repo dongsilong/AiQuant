@@ -15,10 +15,9 @@ import java.util.Map;
 
 /**
  * Durable attribution of a proven exchange-accepted strategy order.
- * Never infers position ownership from BUY/SELL or mutable order state.
- * Exchange BOTH is accepted only when the exact immutable pre-dispatch record
- * supplies its logical LONG/SHORT side and persisted position-cycle key.
- * Missing identifiers, missing cycle identity, and conflicting replays fail closed.
+ * Normal dispatch requires the immutable pre-dispatch record to supply logical side and cycle identity.
+ * Legacy reconstruction additionally requires an exact confirmed execution record, a matching order-ledger row,
+ * and a complete ordered fill sequence; ambiguous or conflicting facts fail closed.
  * <p>
  * This operation must run after Binance acceptance plus local order-ledger
  * persistence. Schema V09 and the position-cycle migration are prerequisites.
