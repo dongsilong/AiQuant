@@ -92,7 +92,8 @@ class StrategyFillReplayServiceTest {
     }
 
     private Map<String, Object> verifiedOrigin() {
-        return Map.of("strategy_id", 20L, "strategy_instance_id", 30L, "position_side", "LONG", "fill_role", "OPEN", "exchange_side", "BUY", "client_order_id", "client-99");
+        return Map.of("strategy_id", 20L, "strategy_instance_id", 30L, "position_side", "LONG", "fill_role", "OPEN",
+            "position_cycle_key", "cycle-1", "exchange_side", "BUY", "client_order_id", "client-99");
     }
 
     @Test
