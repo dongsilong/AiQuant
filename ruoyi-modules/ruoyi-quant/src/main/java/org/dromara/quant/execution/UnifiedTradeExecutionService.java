@@ -413,7 +413,9 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
                 openNotional = notional;
                 var positions = "PAPER".equalsIgnoreCase(runMode) ? null : positionCache.requirePositions(credentialId);
                 requireFresh(openCommand);
-                balance = "PAPER".equalsIgnoreCase(runMode) ? null : balanceCache.requireSnapshot(credentialId);
+                balance = "PAPER".equalsIgnoreCase(runMode) ? null
+                    : hedgeRoundOpen ? balanceCache.requireSnapshotForHedgeRound(credentialId)
+                    : balanceCache.requireSnapshot(credentialId);
                 if ("LIVE".equalsIgnoreCase(runMode)) {
                     livePositionGeneration = openCapacityService.captureLivePositionGeneration(credentialId);
                 }
