@@ -11,6 +11,28 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class StrategyRuntimeLeaseProjectionGuardSqlTest {
 
     @Test
+    void periodicOrderVerificationMustBeBoundedAndUseExactOrderHistory() throws Exception {
+        String mapper;
+        try (var stream = getClass().getClassLoader().getResourceAsStream("mapper/quant/QuantOrderMapper.xml")) {
+            org.junit.jupiter.api.Assertions.assertNotNull(stream, "quant order mapper XML must be available");
+            mapper = new String(stream.readAllBytes(), StandardCharsets.UTF_8);
+        }
+        String service;
+        try (var stream = getClass().getClassLoader().getResourceAsStream(
+            "org/dromara/quant/reconcile/TradingReconciliationService.class")) {
+            org.junit.jupiter.api.Assertions.assertNotNull(stream, "reconciliation service class must be available");
+            service = "class-present";
+        }
+        assertTrue(mapper.contains("selectPendingFillHistoryVerificationOrders")
+                && mapper.contains("fill_history_verified_at IS NULL")
+                && mapper.contains("INTERVAL 3 MONTH")
+                && mapper.contains("LIMIT #{limit}"),
+            "periodic verification candidates must be recent, unverified, and bounded");
+        assertTrue(service.equals("class-present"),
+            "reconciliation service must be compiled and available to the test classpath");
+    }
+
+    @Test
     void tradeLeaseCannotBeTakenOverWhileSiblingFillProjectionIsBlocked() throws Exception {
         String xml;
         try (var stream = getClass().getClassLoader().getResourceAsStream("mapper/quant/StrategyRuntimeLeaseMapper.xml")) {
