@@ -107,7 +107,7 @@ public class StrategyOrderIntentService {
             || order.getStrategyInstanceId() == null || order.getStrategyInstanceId() <= 0
             || order.getExchangeOrderId() == null || order.getExchangeOrderId() <= 0
             || order.getClientOrderId() == null || order.getClientOrderId().isBlank()
-            || positionCycleKey == null || positionCycleKey.isBlank()
+            || positionCycleKey == null || positionCycleKey.isBlank() || execution.getExecutionStatus() == null
             || !java.util.Set.of("CONFIRMED", "RECOVERED").contains(execution.getExecutionStatus())
             || !java.util.Objects.equals(order.getCredentialId(), execution.getCredentialId())
             || !java.util.Objects.equals(order.getStrategyId(), execution.getStrategyId())
