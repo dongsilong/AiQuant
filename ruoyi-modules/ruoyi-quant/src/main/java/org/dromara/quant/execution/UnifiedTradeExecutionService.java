@@ -318,7 +318,7 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
             if (attempted) {
                 executionRecordService.markUnknown(reservation.record(), ex.getMessage());
             } else {
-                executionRecordService.failed(reservation.record(), ex.getMessage());
+                executionRecordService.failedAndConfirm(reservation.record(), ex.getMessage());
             }
             throw ex;
         }
