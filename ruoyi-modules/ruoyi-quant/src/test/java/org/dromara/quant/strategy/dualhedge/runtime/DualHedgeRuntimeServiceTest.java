@@ -70,6 +70,19 @@ class DualHedgeRuntimeServiceTest {
     }
 
     @Test
+    void rechecksSameKlineAfterBlockingRoundInsteadOfSuppressingItPermanently() {
+        Instant klineOpenTime = NOW;
+        assertTrue(DualHedgeRuntimeService.isSameKlineSignalSuppressed(
+            klineOpenTime, klineOpenTime, null, 0L, 1_000L));
+        assertTrue(DualHedgeRuntimeService.isSameKlineSignalSuppressed(
+            klineOpenTime, klineOpenTime, klineOpenTime, 6_000L, 5_000L));
+        assertFalse(DualHedgeRuntimeService.isSameKlineSignalSuppressed(
+            klineOpenTime, klineOpenTime, klineOpenTime, 6_000L, 6_000L));
+        assertFalse(DualHedgeRuntimeService.isSameKlineSignalSuppressed(
+            NOW.plusSeconds(900), klineOpenTime, klineOpenTime, 6_000L, 5_000L));
+    }
+
+    @Test
     void pendingSignalMustStillBeFreshWhenAccountSnapshotBecomesAvailable() {
         assertTrue(DualHedgeRuntimeService.isPendingSignalFresh(
             NOW.minusMillis(1_000), NOW.minusMillis(900), NOW, NOW, 3_000));
