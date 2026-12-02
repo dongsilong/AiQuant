@@ -76,6 +76,19 @@ WHERE credential_id=#{credentialId} AND symbol=#{symbol}
           )
           AND NOT EXISTS (
               SELECT 1
+              FROM quant_strategy_instance i
+              WHERE i.id<>#{instanceId}
+                AND i.credential_id=#{credentialId}
+                AND i.fill_projection_status IN ('BLOCKED', 'REBUILDING')
+                AND EXISTS (
+                    SELECT 1 FROM quant_strategy_symbol ss
+                    JOIN quant_symbol s ON s.id=ss.symbol_id
+                    WHERE ss.id=i.strategy_symbol_id
+                      AND UPPER(s.symbol)=UPPER(#{symbol})
+                )
+          )
+          AND NOT EXISTS (
+              SELECT 1
               FROM quant_strategy_hedge_round r
               WHERE r.instance_id<>#{instanceId}
                 AND r.credential_id=#{credentialId}
