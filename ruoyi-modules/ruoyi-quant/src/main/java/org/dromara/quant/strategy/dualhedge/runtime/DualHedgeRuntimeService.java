@@ -394,6 +394,8 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
                     runtime.instance.getId(), runtime.symbol.getSymbol(), round.getHedgeRoundKey(),
                     signal.klineOpenTime(), signal.angleDegrees(), equity, marginPerLeg,
                     round.getTargetNotionalPerLeg());
+                runtime.lastSignalHandledKlineOpenTime = signal.klineOpenTime();
+                runtime.blockedSignalKlineOpenTime = null;
             } else {
                 QuantStrategyHedgeRound existingRound = hedgeRoundService.findByEntryKline(
                     runtime.instance.getId(), runtime.symbol.getSymbol(),
@@ -417,9 +419,6 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
                     runtime.blockedSignalKlineOpenTime = signal.klineOpenTime();
                     runtime.nextBlockingRoundRecheckAt = System.currentTimeMillis() + 5_000L;
                 }
-            } else {
-                runtime.lastSignalHandledKlineOpenTime = signal.klineOpenTime();
-                runtime.blockedSignalKlineOpenTime = null;
             }
             runtime.clearPendingSignal();
         } catch (RuntimeException ex) {
