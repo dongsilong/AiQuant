@@ -585,6 +585,8 @@ public class DualHedgeLocalProtectionService {
                 stateService.save(state);
                 return;
             }
+            notifyExternalExit(state, runtime, state.getPositionQty(),
+                "EXCHANGE_PROTECTION", "双开策略交易所保护单触发整仓平仓");
             position.setQuantity(ZERO);
             position.setUpdatedAt(LocalDateTime.now(ZoneOffset.UTC));
             positionMapper.updateById(position);
@@ -601,6 +603,8 @@ public class DualHedgeLocalProtectionService {
             BigDecimal expected = state.getPositionQty().subtract(nowExchangeExecuted
                 .subtract(previousExchangeExecuted).max(ZERO)).max(ZERO);
             if (actual.compareTo(expected) == 0) {
+                notifyExternalExit(state, runtime, state.getPositionQty().subtract(actual).max(ZERO),
+                    "EXCHANGE_PROTECTION", "双开策略交易所保护单触发部分平仓");
                 state.setPositionQty(actual);
                 state.setRecoveryRequired(true);
                 state.setUnsafeRecovery(false);
@@ -614,6 +618,27 @@ public class DualHedgeLocalProtectionService {
         state.setRecoveryRequired(true);
         state.setUnsafeRecovery(true);
         stateService.save(state);
+    }
+
+    private void notifyExternalExit(QuantStrategyPositionState state, LocalRuntime runtime,
+                                    BigDecimal closedQuantity, String closeType, String reason) {
+        if (closedQuantity == null || closedQuantity.signum() <= 0
+            || state.getEntryPrice() == null || state.getEntryPrice().signum() <= 0) {
+            return;
+        }
+        try {
+            QuantStrategy strategy = strategyMapper.selectById(runtime.instance.getStrategyId());
+            QuantSymbol symbol = symbolMapper.selectOne(new LambdaQueryWrapper<QuantSymbol>()
+                .eq(QuantSymbol::getSymbol, runtime.symbol));
+            Instant openTime = state.getOpenedAt() == null ? null : state.getOpenedAt().toInstant(ZoneOffset.UTC);
+            notificationService.notifyCloseByStrategyOrder(strategy, runtime.credential, runtime.instance.getId(),
+                state.getPositionCycleKey(), runtime.symbol, state.getDirection(), closedQuantity,
+                state.getEntryPrice(), symbol == null ? null : symbol.getQuoteAsset(),
+                state.getMaximumReturnRate(), openTime, state.getTrailingStopRoi(), closeType, reason);
+        } catch (RuntimeException ex) {
+            log.error("双开腿交易所保护退出已核实，但平仓通知未能入队 instanceId={} leg={} cycle={} closedQuantity={}",
+                state.getInstanceId(), state.getLegKey(), state.getPositionCycleKey(), closedQuantity, ex);
+        }
     }
 
     private BigDecimal currentPositionQuantity(LocalRuntime runtime, QuantPosition position) {
