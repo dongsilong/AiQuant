@@ -249,10 +249,23 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
                 ? DualHedgeSlopeSignalEvaluator.evaluateLive("15m", currentKlineOpenTime, currentPrice,
                     referenceOpenPrice, runtime.params).orElse(null)
                 : null;
+            long freshnessMillis = evaluation == null ? 0L : remainingFreshnessMillis(
+                event.eventTime(), event.receivedAt(), localNow, exchangeNow, properties.getMarket().getMaxEventAgeMillis());
+            boolean decisionFresh = evaluation != null && freshnessMillis > 0;
+            boolean pendingSignalPresent = runtime.pendingSignal != null;
+            boolean sameKlineAlreadyPersisted = evaluation != null
+                && evaluation.klineOpenTime().equals(runtime.lastSignalPersistedKlineOpenTime);
+            boolean signalGenerationEligible = decisionFresh && evaluation.entryApproved()
+                && !pendingSignalPresent && !sameKlineAlreadyPersisted;
+            String signalGateReason = evaluation == null ? "EVALUATION_NOT_READY"
+                : !evaluation.entryApproved() ? "ANGLE_BELOW_THRESHOLD"
+                : !decisionFresh ? "SIGNAL_STALE"
+                : pendingSignalPresent ? "PENDING_SIGNAL_EXISTS"
+                : sameKlineAlreadyPersisted ? "KLINE_ALREADY_PERSISTED" : "ELIGIBLE";
             long diagnosticNow = System.currentTimeMillis();
             if (diagnosticNow >= runtime.nextDisplayDiagnosticLogAt) {
                 runtime.nextDisplayDiagnosticLogAt = diagnosticNow + 10_000L;
-                log.info("双开实时斜率决策诊断 instanceId={} credentialId={} symbol={} interval=15m currentKlineOpenTime={} eventType={} decisionSource={} eventPrice={} decisionPrice={} referenceOpenPrice={} slopePercent={} decisionAngleDegrees={} absoluteAngleDegrees={} entryThresholdDegrees={} angleApproved={} fresh={} replay={} marketStreamReady={} marketStreamStatus={} klineHistorySize={} evaluationReady={} eventTime={} receivedAt={}",
+                log.info("双开实时斜率决策诊断 instanceId={} credentialId={} symbol={} interval=15m currentKlineOpenTime={} eventType={} decisionSource={} eventPrice={} decisionPrice={} referenceOpenPrice={} slopePercent={} decisionAngleDegrees={} absoluteAngleDegrees={} entryThresholdDegrees={} angleApproved={} fresh={} decisionFresh={} signalGenerationEligible={} signalGateReason={} pendingSignalPresent={} lastSignalPersistedKlineOpenTime={} replay={} marketStreamReady={} marketStreamStatus={} klineHistorySize={} evaluationReady={} eventTime={} receivedAt={}",
                     runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(),
                     currentKlineOpenTime, event.type(),
                     "MARK".equalsIgnoreCase(event.type()) ? "MARK" : "TRADE_KLINE",
@@ -263,14 +276,12 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
                     evaluation == null ? null : evaluation.angleDegrees().abs(),
                     evaluation == null ? DualHedgeSlopeSignalEvaluator.entryAngleDegrees(runtime.params)
                         : evaluation.entryThresholdDegrees(),
-                    evaluation != null && evaluation.entryApproved(), fresh, event.replay(),
+                    evaluation != null && evaluation.entryApproved(), fresh, decisionFresh, signalGenerationEligible,
+                    signalGateReason, pendingSignalPresent, runtime.lastSignalPersistedKlineOpenTime, event.replay(),
                     runtime.marketStreamReady, runtime.marketStreamStatus, runtime.klineHistorySize(),
                     evaluation != null, event.eventTime(), event.receivedAt());
             }
             if (evaluation != null) {
-                long freshnessMillis = remainingFreshnessMillis(event.eventTime(), event.receivedAt(),
-                    localNow, exchangeNow, properties.getMarket().getMaxEventAgeMillis());
-                boolean decisionFresh = freshnessMillis > 0;
                 if (decisionFresh) {
                     Instant publishedAt = Instant.now();
                     long sequence = runtime.telemetrySequence.incrementAndGet();
@@ -288,8 +299,7 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
                         displaySource, "RUNTIME", null
                     ));
                 }
-                if (decisionFresh && evaluation.entryApproved() && runtime.pendingSignal == null
-                    && !evaluation.klineOpenTime().equals(runtime.lastSignalPersistedKlineOpenTime)) {
+                if (signalGenerationEligible) {
                     runtime.pendingSignal = evaluation.toSignal();
                     runtime.pendingSignalEventTime = event.eventTime();
                     runtime.pendingSignalReceivedAt = event.receivedAt();
