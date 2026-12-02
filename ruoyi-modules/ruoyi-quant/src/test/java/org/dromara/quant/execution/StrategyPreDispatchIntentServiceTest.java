@@ -14,10 +14,10 @@ class StrategyPreDispatchIntentServiceTest {
     void persistsTestnetLegCycleBeforeOrderDispatch() {
         String cycleKey = "cycle-1";
         when(mapper.insertPreDispatchIntentWithCycle(1L, "BTCUSDT", "idempotency-1", "client-1",
-            2L, 3L, "OPEN", "LONG", "BUY", 0L, cycleKey)).thenReturn(1);
+            2L, 3L, "OPEN", "LONG", "BUY", 1L, cycleKey)).thenReturn(1);
 
         service.recordTestnetOpenIntent(1L, 2L, 3L, "btcusdt", "idempotency-1",
-            "client-1", "LONG", "BUY", cycleKey);
+            "client-1", "LONG", "BUY", cycleKey, 1L);
 
         verify(mapper).insertPreDispatchIntentWithCycle(1L, "BTCUSDT", "idempotency-1", "client-1",
             2L, 3L, "OPEN", "LONG", "BUY", 0L, cycleKey);
@@ -26,10 +26,10 @@ class StrategyPreDispatchIntentServiceTest {
     @Test
     void persistsTestnetCloseIntentAgainstExistingPositionCycle() {
         when(mapper.insertPreDispatchIntentWithCycle(1L, "BTCUSDT", "close-key", "close-client",
-            2L, 3L, "CLOSE", "LONG", "SELL", 0L, "cycle-1")).thenReturn(1);
+            2L, 3L, "CLOSE", "LONG", "SELL", 1L, "cycle-1")).thenReturn(1);
 
         service.recordTestnetStrategyOrderIntent(1L, 2L, 3L, "BTCUSDT", "close-key", "close-client",
-            "CLOSE", "LONG", "SELL", true, "cycle-1");
+            "CLOSE", "LONG", "SELL", true, "cycle-1", 1L);
 
         verify(mapper).insertPreDispatchIntentWithCycle(1L, "BTCUSDT", "close-key", "close-client",
             2L, 3L, "CLOSE", "LONG", "SELL", 0L, "cycle-1");
@@ -49,9 +49,9 @@ class StrategyPreDispatchIntentServiceTest {
         assertThrows(IllegalArgumentException.class, () -> service.recordTestnetOpenIntent(
             1L, 2L, 3L, "BTCUSDT", "idempotency-1", "client-1", "LONG", "BUY", " "));
         assertThrows(IllegalArgumentException.class, () -> service.recordTestnetOpenIntent(
-            1L, 2L, 3L, "BTCUSDT", "idempotency-1", "client-1", "LONG", "SELL", "cycle-1"));
+            1L, 2L, 3L, "BTCUSDT", "idempotency-1", "client-1", "LONG", "SELL", "cycle-1", 1L));
         assertThrows(IllegalArgumentException.class, () -> service.recordTestnetOpenIntent(
-            1L, 2L, 3L, "BTCUSDT", " ", "client-1", "LONG", "BUY", "cycle-1"));
+            1L, 2L, 3L, "BTCUSDT", " ", "client-1", "LONG", "BUY", "cycle-1", 1L));
         verifyNoInteractions(mapper);
     }
 
@@ -62,6 +62,6 @@ class StrategyPreDispatchIntentServiceTest {
             .thenReturn(0);
 
         assertThrows(IllegalStateException.class, () -> service.recordTestnetOpenIntent(
-            1L, 2L, 3L, "BTCUSDT", "idempotency-1", "client-1", "LONG", "BUY", cycleKey));
+            1L, 2L, 3L, "BTCUSDT", "idempotency-1", "client-1", "LONG", "BUY", cycleKey, 1L));
     }
 }
