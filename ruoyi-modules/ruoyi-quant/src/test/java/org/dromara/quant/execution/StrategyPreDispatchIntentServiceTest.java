@@ -13,24 +13,29 @@ class StrategyPreDispatchIntentServiceTest {
     @Test
     void persistsTestnetLegCycleBeforeOrderDispatch() {
         String cycleKey = "cycle-1";
+        when(mapper.insertTicket(1L, "BTCUSDT", "idempotency-1", "OPEN", "client-1", 3L, 1L)).thenReturn(1);
         when(mapper.insertPreDispatchIntentWithCycle(1L, "BTCUSDT", "idempotency-1", "client-1",
             2L, 3L, "OPEN", "LONG", "BUY", 1L, cycleKey)).thenReturn(1);
 
         service.recordTestnetOpenIntent(1L, 2L, 3L, "btcusdt", "idempotency-1",
             "client-1", "LONG", "BUY", cycleKey, 1L);
 
-        verify(mapper).insertPreDispatchIntentWithCycle(1L, "BTCUSDT", "idempotency-1", "client-1",
+        org.mockito.InOrder order = inOrder(mapper);
+        order.verify(mapper).insertTicket(1L, "BTCUSDT", "idempotency-1", "OPEN", "client-1", 3L, 1L);
+        order.verify(mapper).insertPreDispatchIntentWithCycle(1L, "BTCUSDT", "idempotency-1", "client-1",
             2L, 3L, "OPEN", "LONG", "BUY", 1L, cycleKey);
     }
 
     @Test
     void persistsTestnetCloseIntentAgainstExistingPositionCycle() {
+        when(mapper.insertTicket(1L, "BTCUSDT", "close-key", "CLOSE", "close-client", 3L, 1L)).thenReturn(1);
         when(mapper.insertPreDispatchIntentWithCycle(1L, "BTCUSDT", "close-key", "close-client",
             2L, 3L, "CLOSE", "LONG", "SELL", 1L, "cycle-1")).thenReturn(1);
 
         service.recordTestnetStrategyOrderIntent(1L, 2L, 3L, "BTCUSDT", "close-key", "close-client",
             "CLOSE", "LONG", "SELL", true, "cycle-1", 1L);
 
+        verify(mapper).insertTicket(1L, "BTCUSDT", "close-key", "CLOSE", "close-client", 3L, 1L);
         verify(mapper).insertPreDispatchIntentWithCycle(1L, "BTCUSDT", "close-key", "close-client",
             2L, 3L, "CLOSE", "LONG", "SELL", 1L, "cycle-1");
     }
@@ -65,10 +70,26 @@ class StrategyPreDispatchIntentServiceTest {
     @Test
     void failedPreDispatchWritePreventsCallerFromProceeding() {
         String cycleKey = "cycle-1";
+        when(mapper.insertTicket(any(), any(), any(), any(), any(), any(), any())).thenReturn(1);
         when(mapper.insertPreDispatchIntentWithCycle(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()))
             .thenReturn(0);
 
         assertThrows(IllegalStateException.class, () -> service.recordTestnetOpenIntent(
             1L, 2L, 3L, "BTCUSDT", "idempotency-1", "client-1", "LONG", "BUY", cycleKey, 1L));
+    }
+
+    @Test
+    void tracksTestnetTicketOutcome() {
+        when(mapper.acknowledge(1L, "key", 99L)).thenReturn(1);
+        when(mapper.notSent(1L, "key")).thenReturn(1);
+        when(mapper.unknown(1L, "key")).thenReturn(1);
+
+        service.markTestnetAccepted(1L, "key", 99L);
+        service.markTestnetNotSent(1L, "key");
+        service.markTestnetUnknown(1L, "key");
+
+        verify(mapper).acknowledge(1L, "key", 99L);
+        verify(mapper).notSent(1L, "key");
+        verify(mapper).unknown(1L, "key");
     }
 }
