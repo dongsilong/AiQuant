@@ -96,7 +96,7 @@ WHERE credential_id=#{credentialId} AND symbol=#{symbol}
               WHERE j.credential_id=#{credentialId}
                 AND j.symbol=#{symbol}
                 AND j.exchange_order_id IS NOT NULL
-                AND j.attribution_status<>'ATTRIBUTED'
+                AND (j.attribution_status IS NULL OR j.attribution_status<>'ATTRIBUTED')
                 AND EXISTS (
                     SELECT 1
                     FROM quant_order source_order
