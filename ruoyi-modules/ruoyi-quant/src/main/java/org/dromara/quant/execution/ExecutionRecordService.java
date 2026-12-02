@@ -152,7 +152,14 @@ public class ExecutionRecordService {
     /**
      * 把未触达交易所的执行记录标记为失败。
      */
-    public boolean failed(QuantExecutionRecord entity, String message) {
+    public void failed(QuantExecutionRecord entity, String message) {
+        failedAndConfirm(entity, message);
+    }
+
+    /**
+     * 标记未触达交易所的执行失败，并确认失败状态已持久化。
+     */
+    public boolean failedAndConfirm(QuantExecutionRecord entity, String message) {
         if (entity == null || entity.getId() == null) {
             return false;
         }
