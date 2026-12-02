@@ -118,8 +118,11 @@ public class StrictBinanceTradeCollector {
             if (!mayHaveFills) {
                 continue;
             }
-            Instant orderStart = order.createTime() == null ? historyStart : order.createTime();
-            Instant orderEnd = order.updateTime() == null ? historyEnd : order.updateTime();
+            if (order.createTime() == null || order.updateTime() == null) {
+                throw new IllegalStateException("Binance order lifecycle timestamps are incomplete; per-order completeness unproven");
+            }
+            Instant orderStart = order.createTime();
+            Instant orderEnd = order.updateTime();
             if (orderStart.isBefore(historyStart)) {
                 orderStart = historyStart;
             }
