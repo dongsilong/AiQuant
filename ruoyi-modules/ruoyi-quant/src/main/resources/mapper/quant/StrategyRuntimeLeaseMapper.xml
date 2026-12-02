@@ -16,7 +16,55 @@ SET lease_epoch=CASE WHEN owner_token<>#{ownerToken} OR lease_until<=NOW()
     update_time=UTC_TIMESTAMP()
 WHERE credential_id=#{credentialId} AND symbol=#{symbol}
   AND lease_type=#{leaseType} AND scope_strategy_id=#{scopeStrategyId}
-  AND (owner_token=#{ownerToken} OR lease_until<=NOW())
+  AND (
+      owner_token=#{ownerToken}
+      OR (
+          lease_until<=NOW()
+          AND NOT EXISTS (
+              SELECT 1
+              FROM quant_strategy_position_state s
+              WHERE s.instance_id<>#{instanceId}
+                AND s.leg_key IN ('SINGLE', 'LONG', 'SHORT')
+                AND s.status<>'CLOSED'
+                AND (
+                    s.position_qty>0
+                    OR s.pending_action IS NOT NULL
+                    OR s.status='PROTECTION_CLEANUP'
+                )
+                AND EXISTS (
+                    SELECT 1 FROM quant_position p
+                    WHERE p.id=s.position_id
+                      AND p.credential_id=#{credentialId}
+                      AND p.symbol=#{symbol}
+                      AND p.quantity>0
+                )
+          )
+          AND NOT EXISTS (
+              SELECT 1
+              FROM quant_strategy_position_state s
+              WHERE s.instance_id<>#{instanceId}
+                AND s.leg_key IN ('SINGLE', 'LONG', 'SHORT')
+                AND s.status='CLOSED'
+                AND COALESCE(s.position_qty, 0)=0
+                AND s.pending_action IS NULL
+                AND (s.recovery_required=1 OR s.unsafe_recovery=1)
+                AND EXISTS (
+                    SELECT 1 FROM quant_position p
+                    WHERE p.id=s.position_id
+                      AND p.credential_id=#{credentialId}
+                      AND p.symbol=#{symbol}
+                )
+          )
+          AND NOT EXISTS (
+              SELECT 1
+              FROM quant_strategy_hedge_round r
+              WHERE r.instance_id<>#{instanceId}
+                AND r.credential_id=#{credentialId}
+                AND r.symbol=#{symbol}
+                AND r.status NOT IN ('CLOSED', 'ABORTED', 'SIGNAL_READY')
+          )
+      )
+  )
   AND EXISTS (
       SELECT 1 FROM quant_strategy_instance i
       WHERE i.id=#{instanceId} AND i.credential_id=#{credentialId}
