@@ -22,6 +22,9 @@ class StrategyRuntimeLeaseProjectionGuardSqlTest {
         assertTrue(queryStart >= 0 && queryEnd > queryStart,
             "periodic order verification query must exist");
         String query = mapper.substring(queryStart, queryEnd);
+        assertTrue(query.contains("fill_history_verification_attempted_at<=DATE_SUB(UTC_TIMESTAMP(), INTERVAL 5 MINUTE)")
+                && query.contains("COALESCE(fill_history_verification_attempted_at, exchange_created_at)"),
+            "failed candidates must cool down and allow later orders to rotate forward");
         assertTrue(query.contains("exchange_order_id IS NOT NULL")
                 && query.contains("executed_quantity>0")
                 && query.contains("status IN ('FILLED','PARTIALLY_FILLED')")
