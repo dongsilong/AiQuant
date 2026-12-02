@@ -229,20 +229,26 @@ public class TradeExecutionApplicationService {
     public ExecutionResult openByRuntime(Long credentialId, Long strategyId, Long strategyInstanceId, String symbol, String side, String positionSide, BigDecimal quantity,
                                          BigDecimal price, int leverage, String marginMode, String idempotencyKey, java.time.Instant eventTime,
                                          Long credentialRuntimeVersion, String positionCycleKey) {
-        QuantCredential credential = requireCredential(credentialId);
-        QuantSymbol symbolEntity = requireSymbol(symbol);
-        ExchangeGateway.Credential exchangeCredential = toCredential(credential);
-        if (leverage <= 0) {
-            throw new ServiceException("杠杆必须大于 0");
+        OpenPositionCommand command;
+        try {
+            QuantCredential credential = requireCredential(credentialId);
+            QuantSymbol symbolEntity = requireSymbol(symbol);
+            ExchangeGateway.Credential exchangeCredential = toCredential(credential);
+            if (leverage <= 0) {
+                throw new ServiceException("杠杆必须大于 0");
+            }
+            BigDecimal notional = quantity.multiply(price == null ? ("TESTNET".equalsIgnoreCase(credential.getRunMode()) ? gateway.queryPrice(credential.getRunMode(), symbol) :
+                gateway.queryPrice(symbol)).markPrice() : price);
+            // 最终风险审批在统一执行入口与容量占位的同一短事务中完成，避免重复查询和过期审批。
+            QuantRiskConfig risk = riskMapper.selectOne(new LambdaQueryWrapper<QuantRiskConfig>().eq(QuantRiskConfig::getCredentialId, credentialId));
+            String resolvedPositionSide = "PAPER".equalsIgnoreCase(credential.getRunMode()) ? normalizePositionSide(exchangeCredential, side, positionSide) : positionSide;
+            command = new OpenPositionCommand(credentialId, strategyId, strategyInstanceId, exchangeCredential, symbol, side, "MARKET", quantity, null,
+                resolvedPositionSide, idempotencyKey, credential.getRunMode(), symbolRule(symbolEntity), leverage, marginMode, safety(credential, risk, true), notional,
+                eventTime == null ? null : eventTime.plusMillis(Math.max(1, properties.getMarket().getMaxEventAgeMillis())), eventTime, credentialRuntimeVersion, positionCycleKey);
+        } catch (RuntimeException ex) {
+            throw ExecutionOutcomeException.notSent(ExecutionOutcomeException.Stage.APPLICATION_PREFLIGHT, ex);
         }
-        BigDecimal notional = quantity.multiply(price == null ? ("TESTNET".equalsIgnoreCase(credential.getRunMode()) ? gateway.queryPrice(credential.getRunMode(), symbol) :
-            gateway.queryPrice(symbol)).markPrice() : price);
-        // 最终风险审批在统一执行入口与容量占位的同一短事务中完成，避免重复查询和过期审批。
-        QuantRiskConfig risk = riskMapper.selectOne(new LambdaQueryWrapper<QuantRiskConfig>().eq(QuantRiskConfig::getCredentialId, credentialId));
-        String resolvedPositionSide = "PAPER".equalsIgnoreCase(credential.getRunMode()) ? normalizePositionSide(exchangeCredential, side, positionSide) : positionSide;
-        return executionPort.open(new OpenPositionCommand(credentialId, strategyId, strategyInstanceId, exchangeCredential, symbol, side, "MARKET", quantity, null,
-            resolvedPositionSide, idempotencyKey, credential.getRunMode(), symbolRule(symbolEntity), leverage, marginMode, safety(credential, risk, true), notional,
-            eventTime == null ? null : eventTime.plusMillis(Math.max(1, properties.getMarket().getMaxEventAgeMillis())), eventTime, credentialRuntimeVersion, positionCycleKey));
+        return executionPort.open(command);
     }
 
     /**
