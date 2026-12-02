@@ -8,8 +8,9 @@ import org.junit.jupiter.api.Test;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.Mockito.*;
 import org.springframework.web.bind.annotation.RequestParam;
+
+import static org.mockito.Mockito.*;
 
 @Tag("dev")
 class QuantRealtimeMarketControllerTest {
