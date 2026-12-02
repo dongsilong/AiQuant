@@ -156,7 +156,9 @@ public class StrategyFillReplayService {
         List<VerifiedFill> verified = new ArrayList<>(sorted.size());
         Map<StrategyPositionAccounting.PositionSide, LegacyCycleCursor> activeCycles =
             new EnumMap<>(StrategyPositionAccounting.PositionSide.class);
-        Set<Long> migratedIntentOrderIds = new HashSet<>();
+        Map<StrategyPositionAccounting.PositionSide, String> latestCycleKeys =
+            new EnumMap<>(StrategyPositionAccounting.PositionSide.class);
+        Map<Long, LegacyIntentAssignment> legacyAssignments = new LinkedHashMap<>();
         for (var trade : sorted) {
             QuantOrder order = orders.selectOne(new LambdaQueryWrapper<QuantOrder>()
                 .eq(QuantOrder::getCredentialId, credentialId)
@@ -251,6 +253,7 @@ public class StrategyFillReplayService {
                 if (activeCycle == null) {
                     positionCycleKey = existingCycleKey == null ? "LEGACY-" + trade.orderId() : existingCycleKey;
                     activeCycle = new LegacyCycleCursor(positionCycleKey, BigDecimal.ZERO);
+                    latestCycleKeys.put(side, positionCycleKey);
                 } else {
                     if (existingCycleKey != null && !existingCycleKey.equals(activeCycle.positionCycleKey())) {
                         return quarantined(trade.tradeId());
@@ -272,10 +275,27 @@ public class StrategyFillReplayService {
                     activeCycles.put(side, new LegacyCycleCursor(positionCycleKey, remaining));
                 }
             }
-            if (legacyExecution != null && migratedIntentOrderIds.add(trade.orderId())) {
-                orderIntents.recordLegacyVerified(order, legacyExecution, side, role, positionCycleKey);
+            if (legacyExecution != null) {
+                LegacyIntentAssignment assignment = new LegacyIntentAssignment(order, legacyExecution, side, role, positionCycleKey);
+                LegacyIntentAssignment previous = legacyAssignments.putIfAbsent(trade.orderId(), assignment);
+                if (previous != null && !previous.positionCycleKey().equals(positionCycleKey)) {
+                    return quarantined(trade.tradeId());
+                }
             }
             verified.add(new VerifiedFill(order, trade, side, role));
+        }
+
+        for (LegacyIntentAssignment assignment : legacyAssignments.values()) {
+            String positionCycleKey = assignment.positionCycleKey();
+            if (positionCycleKey.equals(latestCycleKeys.get(assignment.side())) && positionCycleKey.startsWith("LEGACY-")) {
+                String legKey = "BOTH".equalsIgnoreCase(assignment.order().getPositionSide()) ? "SINGLE" : assignment.side().name();
+                String runtimeCycleKey = projector.currentRuntimeCycleKey(instanceId, legKey);
+                if (runtimeCycleKey != null && !runtimeCycleKey.isBlank()) {
+                    positionCycleKey = runtimeCycleKey;
+                }
+            }
+            orderIntents.recordLegacyVerified(assignment.order(), assignment.execution(), assignment.side(),
+                assignment.role(), positionCycleKey);
         }
 
         projector.beginReplay(instanceId);
@@ -333,6 +353,11 @@ public class StrategyFillReplayService {
     }
 
     private record LegacyCycleCursor(String positionCycleKey, java.math.BigDecimal openQuantity) {
+    }
+
+    private record LegacyIntentAssignment(QuantOrder order, QuantExecutionRecord execution,
+                                          StrategyPositionAccounting.PositionSide side,
+                                          StrategyPositionAccounting.Role role, String positionCycleKey) {
     }
 
     private record VerifiedFill(QuantOrder order, ExchangeGateway.TradeSnapshot trade,
