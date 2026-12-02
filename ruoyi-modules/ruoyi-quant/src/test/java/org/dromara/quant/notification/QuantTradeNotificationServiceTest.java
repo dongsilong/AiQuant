@@ -919,4 +919,34 @@ class QuantTradeNotificationServiceTest {
         verify(gateway, timeout(3000)).queryAccountFresh(any());
         verify(mapper, never()).insert(any(QuantNotification.class));
     }
+    @Test
+    void usesCredentialOwnerEmailWhenRiskAndDefaultEmailsAreNotConfigured() {
+        com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
+            new org.apache.ibatis.builder.MapperBuilderAssistant(new com.baomidou.mybatisplus.core.MybatisConfiguration(), "notification-owner-email-fallback-test"), QuantNotification.class);
+        var mapper = mock(QuantNotificationMapper.class);
+        var queryMapper = mock(QuantTradeNotificationQueryMapper.class);
+        var riskMapper = mock(QuantRiskConfigMapper.class);
+        var properties = new QuantProperties();
+        when(queryMapper.selectCredentialOwnerEmail(10L)).thenReturn("owner@example.invalid");
+        when(mapper.insert(any(QuantNotification.class))).thenAnswer(invocation -> {
+            ((QuantNotification) invocation.getArgument(0)).setId(1L);
+            return 1;
+        });
+        var service = new QuantTradeNotificationService(riskMapper, mapper, properties,
+            mock(MessageService.class), queryMapper, mock(ExchangeGateway.class), mock(TaskExecutor.class));
+        var credential = new QuantCredential();
+        credential.setId(10L);
+        credential.setAccountName("TESTNET");
+
+        service.notifyOpen(null, credential, "BTCUSDT", "LONG", BigDecimal.ONE, BigDecimal.TEN,
+            10, BigDecimal.TEN, "测试开仓通知");
+
+        var rows = ArgumentCaptor.forClass(QuantNotification.class);
+        verify(mapper, times(2)).insert(rows.capture());
+        assertTrue(rows.getAllValues().stream().anyMatch(row ->
+            "SYSTEM".equals(row.getChannel()) && "TERMINAL".equals(row.getRecipient())));
+        assertTrue(rows.getAllValues().stream().anyMatch(row ->
+            "EMAIL".equals(row.getChannel()) && "owner@example.invalid".equals(row.getRecipient())));
+    }
+
 }
