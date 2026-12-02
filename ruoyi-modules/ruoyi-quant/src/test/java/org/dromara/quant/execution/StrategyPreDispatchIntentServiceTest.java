@@ -24,6 +24,27 @@ class StrategyPreDispatchIntentServiceTest {
     }
 
     @Test
+    void persistsTestnetCloseIntentAgainstExistingPositionCycle() {
+        when(mapper.insertPreDispatchIntentWithCycle(1L, "BTCUSDT", "close-key", "close-client",
+            2L, 3L, "CLOSE", "LONG", "SELL", 0L, "cycle-1")).thenReturn(1);
+
+        service.recordTestnetStrategyOrderIntent(1L, 2L, 3L, "BTCUSDT", "close-key", "close-client",
+            "CLOSE", "LONG", "SELL", true, "cycle-1");
+
+        verify(mapper).insertPreDispatchIntentWithCycle(1L, "BTCUSDT", "close-key", "close-client",
+            2L, 3L, "CLOSE", "LONG", "SELL", 0L, "cycle-1");
+    }
+
+    @Test
+    void invalidCloseDirectionOrReduceOnlyFlagIsRejectedBeforeDatabaseWrite() {
+        assertThrows(IllegalArgumentException.class, () -> service.recordTestnetStrategyOrderIntent(
+            1L, 2L, 3L, "BTCUSDT", "close-key", "close-client", "CLOSE", "LONG", "BUY", true, "cycle-1"));
+        assertThrows(IllegalArgumentException.class, () -> service.recordTestnetStrategyOrderIntent(
+            1L, 2L, 3L, "BTCUSDT", "close-key", "close-client", "CLOSE", "LONG", "SELL", false, "cycle-1"));
+        verifyNoInteractions(mapper);
+    }
+
+    @Test
     void invalidCycleOrDirectionIsRejectedBeforeDatabaseWrite() {
         assertThrows(IllegalArgumentException.class, () -> service.recordTestnetOpenIntent(
             1L, 2L, 3L, "BTCUSDT", "idempotency-1", "client-1", "LONG", "BUY", " "));
