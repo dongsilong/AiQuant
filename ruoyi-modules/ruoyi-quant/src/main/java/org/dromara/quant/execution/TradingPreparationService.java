@@ -419,7 +419,9 @@ public class TradingPreparationService {
                     String failureReasonCode = ex instanceof LiveOrderDispatcher.DispatchFailureException dispatchFailure
                         ? dispatchFailure.reason().name() : null;
                     String failureDetail = ex instanceof LiveOrderDispatcher.DispatchFailureException dispatchFailure
-                        ? dispatchFailure.diagnosticDetail() : null;
+                        ? dispatchFailure.diagnosticDetail()
+                        : ex instanceof IllegalStateException && ex.getMessage() != null
+                            ? ex.getMessage().substring(0, Math.min(ex.getMessage().length(), 240)) : null;
                     boolean shouldLogFailure;
                     synchronized (state) {
                         state.prepared = null;
