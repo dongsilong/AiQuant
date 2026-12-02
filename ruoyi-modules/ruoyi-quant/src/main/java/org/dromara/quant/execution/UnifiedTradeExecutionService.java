@@ -391,6 +391,8 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
         ExchangeGateway.OrderRequest logRequest = null;
         ExchangeGateway.OrderResult exchangeResult = null;
         boolean exchangeAttempted = false;
+        boolean testnetDispatchTicketCreated = false;
+        boolean testnetDispatchTicketFinalized = false;
         LiveOrderDispatcher.Ticket dispatchTicket = null;
         long startedNanos = System.nanoTime();
         org.dromara.quant.market.AccountBalanceSnapshot balance = null;
@@ -553,10 +555,15 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
                     preDispatch.recordTestnetStrategyOrderIntent(credentialId, strategyId, strategyInstanceId, symbol,
                         idempotencyKey, request.clientOrderId(), operationType, logicalPositionSide, request.side(),
                         request.reduceOnly(), positionCycleKey, preparationEpoch);
+                    testnetDispatchTicketCreated = true;
                 }
                 exchangeAttempted = true;
                 long orderStarted = System.nanoTime();
                 exchangeResult = gateway.placeOrder(request);
+                if (testnetDispatchTicketCreated) {
+                    preDispatch.markTestnetAccepted(credentialId, idempotencyKey, exchangeResult.orderId());
+                    testnetDispatchTicketFinalized = true;
+                }
                 log.debug("交易所下单耗时 credentialId={} symbol={} elapsedMillis={}", credentialId, symbol,
                     java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - orderStarted));
             }
@@ -590,6 +597,19 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
             }
             return new ExecutionResult(true, exchangeResult.status(), exchangeResult.orderId(), exchangeResult.clientOrderId());
         } catch (RuntimeException ex) {
+            if (testnetDispatchTicketCreated && !testnetDispatchTicketFinalized) {
+                try {
+                    StrategyPreDispatchIntentService preDispatch = testnetPreDispatchIntentService;
+                    if (exchangeResult == null && (!exchangeAttempted || isDefinitelyNotSent(ex))) {
+                        preDispatch.markTestnetNotSent(credentialId, idempotencyKey);
+                    } else {
+                        preDispatch.markTestnetUnknown(credentialId, idempotencyKey);
+                    }
+                    testnetDispatchTicketFinalized = true;
+                } catch (RuntimeException ticketEx) {
+                    ex.addSuppressed(ticketEx);
+                }
+            }
             if (dispatchTicket != null) {
                 try {
                     if (exchangeResult == null && (!exchangeAttempted || isDefinitelyNotSent(ex))) {
