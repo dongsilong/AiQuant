@@ -49,7 +49,7 @@ public class QuantRealtimeMarketController {
     @SaCheckPermission("quant:terminal:list")
     @GetMapping("/klines")
     public R<List<ExchangeGateway.Kline>> klines(@RequestParam String symbol, @RequestParam(defaultValue = "15m") String interval, @RequestParam(defaultValue = "100") int limit,
-                                               @RequestParam(defaultValue = "LIVE") String runMode) {
+                                               @RequestParam String runMode) {
         return R.ok(gateway.queryKlines(requireMarketRunMode(runMode), symbol, interval, Math.min(Math.max(limit, 1), 1000)));
     }
 }
