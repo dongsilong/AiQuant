@@ -444,7 +444,6 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
                 if ("LIVE".equalsIgnoreCase(runMode)) {
                     if (strategyId != null && strategyInstanceId != null && java.util.Set.of("LONG", "SHORT", "BOTH").contains(request.positionSide() == null ? "" :
                         request.positionSide().toUpperCase(java.util.Locale.ROOT))) {
-                        String positionCycleKey = openCommand == null ? null : openCommand.positionCycleKey();
                         dispatchTicket = positionCycleKey == null
                             ? requireLiveDispatcher().beginStrategy(credentialId, symbol, idempotencyKey, operationType, request.clientOrderId(), strategyId,
                                 strategyInstanceId, preparationEpoch, request.positionSide().toUpperCase(java.util.Locale.ROOT), request.side().toUpperCase(java.util.Locale.ROOT))
