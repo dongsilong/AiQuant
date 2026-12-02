@@ -56,6 +56,7 @@ public class DualHedgeSignalDispatchService {
     private final MarketStreamHub marketStreamHub;
     private final ExchangeGateway gateway;
     private final ConcurrentHashMap<String, Long> nextLeaseFailureDiagnosticAt = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, Long> nextDispatchWaitDiagnosticAt = new ConcurrentHashMap<>();
 
     /**
      * 未决双开订单必须持续占有账户交易租约，避免 UNKNOWN/部分成交期间其他策略接管同一交易对。
@@ -119,6 +120,17 @@ public class DualHedgeSignalDispatchService {
         }
     }
 
+    private void logDispatchWait(QuantStrategyHedgeRound round, String reason, String detail) {
+        long now = System.currentTimeMillis();
+        Long nextLogAt = nextDispatchWaitDiagnosticAt.get(round.getHedgeRoundKey());
+        if (nextLogAt == null || now >= nextLogAt) {
+            nextDispatchWaitDiagnosticAt.put(round.getHedgeRoundKey(), now + 60_000L);
+            log.warn("双开信号等待派发前置条件 hedgeRoundKey={} instanceId={} credentialId={} symbol={} waitReason={} detail={} roundStatus={} signalEventTime={}",
+                round.getHedgeRoundKey(), round.getInstanceId(), round.getCredentialId(), round.getSymbol(),
+                reason, detail, round.getStatus(), round.getSignalEventTime());
+        }
+    }
+
     void dispatchSignal(QuantStrategyHedgeRound round) {
         if (round == null || !StrategyHedgeRoundService.STATUS_SIGNAL_READY.equals(round.getStatus())) {
             return;
@@ -177,13 +189,12 @@ public class DualHedgeSignalDispatchService {
             leaseService.requireCurrentComputeOwner(round.getInstanceId(), round.getStrategyId(), round.getCredentialId(),
                 round.getSymbol(), credential.getCredentialRuntimeVersion());
         } catch (RuntimeException ex) {
-            log.debug("当前节点不持有双开计算租约，跳过信号派发 hedgeRoundKey={}", round.getHedgeRoundKey());
+            logDispatchWait(round, "COMPUTE_LEASE_NOT_OWNED", ex.getMessage());
             return;
         }
         if (!leaseService.acquireOrRenew(round.getInstanceId(), round.getCredentialId(),
             round.getSymbol(), credential.getCredentialRuntimeVersion())) {
-            log.debug("双开信号等待账户交易租约，当前交易对可能由其他策略持有 hedgeRoundKey={} credentialId={} symbol={}",
-                round.getHedgeRoundKey(), round.getCredentialId(), round.getSymbol());
+            logDispatchWait(round, "TRADE_LEASE_NOT_ACQUIRED", "交易对当前由其他持仓或策略占用");
             return;
         }
         boolean openingClaimed = false;
@@ -192,7 +203,7 @@ public class DualHedgeSignalDispatchService {
                 leaseService.requireCurrentOwner(round.getInstanceId(), round.getCredentialId(),
                     round.getSymbol(), credential.getCredentialRuntimeVersion());
             } catch (RuntimeException ex) {
-                log.debug("当前节点不持有双开账户交易租约，跳过信号派发 hedgeRoundKey={}", round.getHedgeRoundKey());
+                logDispatchWait(round, "TRADE_LEASE_OWNERSHIP_NOT_CONFIRMED", ex.getMessage());
                 return;
             }
 
@@ -204,14 +215,12 @@ public class DualHedgeSignalDispatchService {
                     prepared = preparationService.requireReady(round.getCredentialId(), round.getSymbol(),
                         round.getLeverage(), MARGIN_MODE);
                 } catch (RuntimeException ex) {
-                    log.debug("双开信号等待逐仓、杠杆或交易规则准备完成 hedgeRoundKey={} instanceId={} credentialId={} symbol={} reason={} message={}",
-                        round.getHedgeRoundKey(), round.getInstanceId(), round.getCredentialId(), round.getSymbol(),
-                        ex.getClass().getSimpleName(), ex.getMessage());
+                    logDispatchWait(round, "TRADING_PREPARATION_NOT_READY",
+                        ex.getClass().getSimpleName() + ": " + ex.getMessage());
                     return;
                 }
                 if (prepared == null || prepared.positionMode() == null) {
-                    log.debug("双开信号等待账户持仓模式确认 hedgeRoundKey={} instanceId={} credentialId={} symbol={}",
-                        round.getHedgeRoundKey(), round.getInstanceId(), round.getCredentialId(), round.getSymbol());
+                    logDispatchWait(round, "POSITION_MODE_SNAPSHOT_MISSING", "交易准备尚未返回持仓模式快照");
                     return;
                 }
                 if (!prepared.positionMode().hedgeMode()) {
@@ -283,6 +292,7 @@ public class DualHedgeSignalDispatchService {
                 return;
             }
             openingClaimed = true;
+            nextDispatchWaitDiagnosticAt.remove(round.getHedgeRoundKey());
             StrategyHedgeRoundExecutionService.DispatchResult result = executionService.dispatchOpening(
                 round, round.getReferencePrice(), dispatchEventTime, credential.getCredentialRuntimeVersion());
             log.info("双开信号自动派发完成 hedgeRoundKey={} symbol={} status={} message={}",
