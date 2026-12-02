@@ -90,6 +90,22 @@ class StrategyOrderIntentServiceTest {
     }
 
     @Test
+    void testnetAcceptedCloseOrderUsesItsImmutablePositionCycle() {
+        Map<String, Object> closeIntent = Map.of("credential_id", 1L, "symbol", "BTCUSDT", "strategy_id", 2L,
+            "strategy_instance_id", 3L, "operation_type", "CLOSE", "position_side", "LONG",
+            "exchange_side", "SELL", "client_order_id", "cid-1", "position_cycle_key", "cycle-1",
+            "idempotency_key", "idempotency-1");
+        when(mapper.pendingByClient(1L, "BTCUSDT", "cid-1")).thenReturn(closeIntent);
+        when(mapper.insert(anyLong(), anyString(), anyLong(), anyLong(), anyLong(), anyString(), anyString(),
+            anyString(), anyString(), anyString())).thenReturn(1);
+
+        service.recordAccepted(1L, 2L, 3L, "CLOSE", request("SELL", "BOTH", true), result(),
+            "cycle-1", "idempotency-1");
+
+        verify(mapper).insert(1L, "BTCUSDT", 77L, 2L, 3L, "LONG", "CLOSE", "cycle-1", "SELL", "cid-1");
+    }
+
+    @Test
     void testnetStrategyOrderCannotBeAttributedToAnotherCycle() {
         when(mapper.pendingByClient(1L, "BTCUSDT", "cid-1")).thenReturn(preDispatch());
         assertThrows(IllegalStateException.class, () -> service.recordAccepted(
