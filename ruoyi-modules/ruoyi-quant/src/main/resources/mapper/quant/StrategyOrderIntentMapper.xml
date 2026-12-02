@@ -11,6 +11,16 @@ VALUES (#{credentialId},#{symbol},#{orderId},#{strategyId},#{instanceId},
 FROM quant_strategy_order_intent
 WHERE credential_id=#{credentialId} AND symbol=#{symbol}
   AND exchange_order_id=#{orderId}]]></select>
+    <update id="backfillLegacyPositionCycleKey" timeout="3"><![CDATA[
+UPDATE quant_strategy_order_intent
+SET position_cycle_key=#{positionCycleKey}
+WHERE credential_id=#{credentialId} AND symbol=#{symbol}
+  AND exchange_order_id=#{orderId}
+  AND strategy_id=#{strategyId} AND strategy_instance_id=#{instanceId}
+  AND position_side=#{positionSide} AND fill_role=#{role}
+  AND exchange_side=#{exchangeSide} AND client_order_id=#{clientOrderId}
+  AND position_cycle_key IS NULL
+]]></update>
     <select id="findOrdersByCycle" resultType="map" timeout="3"><![CDATA[
 SELECT exchange_order_id AS orderId,fill_role AS fillRole,
        position_side AS positionSide,exchange_side AS exchangeSide
