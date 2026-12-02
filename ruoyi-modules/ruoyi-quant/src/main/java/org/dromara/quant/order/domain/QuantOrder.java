@@ -79,6 +79,8 @@ public class QuantOrder {
     private Integer fillHistoryVerifiedTradeCount;
     /** 订单成交历史完整性核验时间（UTC）。 */
     private LocalDateTime fillHistoryVerifiedAt;
+    /** 最近一次订单级成交历史核验尝试时间，用于冷却与公平轮转。 */
+    private LocalDateTime fillHistoryVerificationAttemptedAt;
     /**
      * 是否为只减仓订单。
      */
