@@ -339,6 +339,54 @@ class DualHedgeOrderFactRecoveryServiceTest {
     }
 
     @Test
+    void persistsVerifiedShortLegWhenLongLegCycleConflictsAndKeepsRoundRecoverable() {
+        QuantStrategyHedgeRound round = round();
+        when(positionSnapshotQuery.query(3L, credential)).thenReturn(List.of(
+            position("LONG", "2"), position("SHORT", "2")));
+        when(executionRecordService.find(3L, "round-1:LONG:OPEN")).thenReturn(execution("round-1:LONG:OPEN", "CONFIRMED"));
+        when(executionRecordService.find(3L, "round-1:SHORT:OPEN")).thenReturn(execution("round-1:SHORT:OPEN", "CONFIRMED"));
+        when(orderMapper.selectList(any(Wrapper.class))).thenReturn(List.of());
+        when(tradeMapper.selectList(any(Wrapper.class))).thenReturn(
+            List.of(trade(101L, "LONG", "BUY")), List.of(trade(101L, "LONG", "BUY")),
+            List.of(trade(102L, "SHORT", "SELL")), List.of(trade(102L, "SHORT", "SELL")));
+        when(gateway.queryOrder(credential, "BTCUSDT", 101L, "client-long"))
+            .thenReturn(order(101L, "client-long", "BUY", "LONG"));
+        when(gateway.queryOrder(credential, "BTCUSDT", 102L, "client-short"))
+            .thenReturn(order(102L, "client-short", "SELL", "SHORT"));
+        when(orderLedgerService.syncSnapshot(eq(3L), eq("BTCUSDT"), any(ExchangeGateway.OrderSnapshot.class)))
+            .thenAnswer(invocation -> ledgerOrder(invocation.getArgument(2)));
+        when(orderMapper.mergeExchangeFactIfMonotonic(any())).thenReturn(1);
+        var staleLong = new org.dromara.quant.runtime.domain.QuantStrategyPositionState();
+        staleLong.setId(501L);
+        staleLong.setVersion(4);
+        staleLong.setInstanceId(2L);
+        staleLong.setLegKey("LONG");
+        staleLong.setStatus("OPEN");
+        staleLong.setStrategyCycleKey("round-1");
+        staleLong.setPositionCycleKey(org.dromara.quant.strategy.dualhedge.DualHedgePositionCycleKey.of("previous-round", "LONG"));
+        staleLong.setDirection("LONG");
+        staleLong.setEntryPrice(new BigDecimal("100"));
+        when(positionStateService.findByInstanceAndLeg(2L, "LONG")).thenReturn(staleLong);
+        when(positionStateService.findByInstanceAndLeg(2L, "SHORT")).thenReturn(null);
+        when(positionMapper.selectOne(any(Wrapper.class)))
+            .thenReturn(localPosition(201L, "LONG"), localPosition(202L, "SHORT"));
+
+        IllegalStateException failure = assertThrows(IllegalStateException.class,
+            () -> service.inspect(round, credential));
+
+        assertTrue(failure.getMessage().contains("持仓周期冲突"));
+        var recoveredShort = org.mockito.ArgumentCaptor.forClass(
+            org.dromara.quant.runtime.domain.QuantStrategyPositionState.class);
+        verify(positionStateService).save(recoveredShort.capture());
+        assertEquals("SHORT", recoveredShort.getValue().getLegKey());
+        verify(positionStateService, never()).replaceClosedForNewCycle(any(), any());
+        verify(roundService).save(round);
+        assertEquals(StrategyHedgeRoundService.STATUS_DEGRADED, round.getStatus());
+        assertEquals(StrategyHedgeRoundService.LEG_OPEN, round.getLongLegStatus());
+        assertEquals(StrategyHedgeRoundService.LEG_OPEN, round.getShortLegStatus());
+    }
+
+    @Test
     void refusesSignalReadyRoundWithoutQueryingExchange() {
         QuantStrategyHedgeRound round = round();
         round.setStatus(StrategyHedgeRoundService.STATUS_SIGNAL_READY);
