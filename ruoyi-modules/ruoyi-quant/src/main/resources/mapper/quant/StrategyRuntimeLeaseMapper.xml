@@ -4,8 +4,8 @@
     <insert id="ensureRow" timeout="3"><![CDATA[
 INSERT IGNORE INTO quant_strategy_runtime_lease
 (instance_id, credential_id, symbol, lease_type, scope_strategy_id, owner_token, lease_epoch, lease_until, create_time, update_time)
-VALUES (#{instanceId}, #{credentialId}, #{symbol}, #{leaseType}, #{scopeStrategyId}, #{ownerToken}, 1,
-        DATE_ADD(NOW(), INTERVAL #{leaseSeconds} SECOND), UTC_TIMESTAMP(), UTC_TIMESTAMP())
+VALUES (#{instanceId}, #{credentialId}, #{symbol}, #{leaseType}, #{scopeStrategyId}, '', 0,
+        DATE_SUB(NOW(), INTERVAL 1 SECOND), UTC_TIMESTAMP(), UTC_TIMESTAMP())
 ]]></insert>
     <update id="acquireOrRenew" timeout="3"><![CDATA[
 UPDATE quant_strategy_runtime_lease
