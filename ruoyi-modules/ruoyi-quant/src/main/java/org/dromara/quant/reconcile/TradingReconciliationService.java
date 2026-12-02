@@ -119,6 +119,7 @@ public class TradingReconciliationService {
     private static final Duration RUNTIME_POSITION_CACHE_AGE = Duration.ofSeconds(20);
     private static final Duration FILL_HISTORY_RECONCILE_WINDOW = Duration.ofDays(6);
     private static final int MAX_PENDING_FILL_HISTORY_VERIFICATIONS_PER_SYMBOL = 5;
+    private static final int MAX_PENDING_FILL_HISTORY_VERIFICATIONS_PER_CREDENTIAL = 5;
     private static final Duration INCOME_HISTORY_RECONCILE_WINDOW = Duration.ofDays(6);
     /** Current wallet snapshots cannot reconstruct balances for historical fills. */
     private static final Duration POST_FILL_BALANCE_CAPTURE_WINDOW = Duration.ofMinutes(2);
@@ -1143,12 +1144,14 @@ public class TradingReconciliationService {
      * This is deliberately independent of the account-wide time-window cursor.
      */
     private int verifyPendingOrderFillHistory(QuantCredential credential, ExchangeGateway.Credential exchangeCredential,
-                                              String symbol, TradeHistoryCollectionLeaseService.Lease lease) {
-        if (!"LIVE".equalsIgnoreCase(credential.getRunMode())) {
+                                              String symbol, TradeHistoryCollectionLeaseService.Lease lease,
+                                              int[] remainingVerificationBudget) {
+        if (!"LIVE".equalsIgnoreCase(credential.getRunMode()) || remainingVerificationBudget[0] <= 0) {
             return 0;
         }
+        int candidateLimit = Math.min(MAX_PENDING_FILL_HISTORY_VERIFICATIONS_PER_SYMBOL, remainingVerificationBudget[0]);
         List<QuantOrder> pending = orderMapper.selectPendingFillHistoryVerificationOrders(
-            credential.getId(), symbol, MAX_PENDING_FILL_HISTORY_VERIFICATIONS_PER_SYMBOL);
+            credential.getId(), symbol, candidateLimit);
         if (pending == null || pending.isEmpty()) {
             return 0;
         }
@@ -1156,9 +1159,12 @@ public class TradingReconciliationService {
         List<ExchangeGateway.TradeSnapshot> verifiedTrades = new ArrayList<>();
         for (QuantOrder localOrder : pending) {
             try {
-                if (localOrder.getExchangeOrderId() == null || localOrder.getExchangeOrderId() <= 0) {
+                if (localOrder.getExchangeOrderId() == null || localOrder.getExchangeOrderId() <= 0
+                    || orderMapper.markFillHistoryVerificationAttempted(
+                        credential.getId(), symbol, localOrder.getExchangeOrderId()) != 1) {
                     continue;
                 }
+                remainingVerificationBudget[0]--;
                 ExchangeGateway.OrderSnapshot snapshot = gateway.queryOrder(
                     exchangeCredential, symbol, localOrder.getExchangeOrderId(), null);
                 validateSyncOrderSnapshot(snapshot, symbol);
@@ -1252,6 +1258,7 @@ public class TradingReconciliationService {
         symbols.addAll(orderMapper.selectHistoricalSymbolsByCredential(credential.getId()));
 
         int fillHistoryBacklogSymbols = 0;
+        int[] remainingVerificationBudget = {MAX_PENDING_FILL_HISTORY_VERIFICATIONS_PER_CREDENTIAL};
         Set<String> processedSymbols = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
         for (String symbol : symbols) {
             TradeHistoryCollectionLeaseService.Lease lease = tradeHistoryCollectionLeaseService.acquire(credential.getId(), symbol);
@@ -1302,7 +1309,7 @@ public class TradingReconciliationService {
                         }
                     }
                 });
-                int verifiedOrders = verifyPendingOrderFillHistory(credential, exchangeCredential, symbol, lease);
+                int verifiedOrders = verifyPendingOrderFillHistory(credential, exchangeCredential, symbol, lease, remainingVerificationBudget);
                 if (verifiedOrders > 0) {
                     log.info("周期订单级成交完整性核验完成 credentialId={} symbol={} verifiedOrderCount={}",
                         credential.getId(), symbol, verifiedOrders);
