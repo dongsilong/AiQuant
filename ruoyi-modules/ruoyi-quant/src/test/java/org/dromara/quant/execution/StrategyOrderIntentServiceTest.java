@@ -90,6 +90,18 @@ class StrategyOrderIntentServiceTest {
     }
 
     @Test
+    void testnetOneWayOpenUsesLogicalSideDespiteExchangeBothPositionSide() {
+        when(mapper.pendingByClient(1L, "BTCUSDT", "cid-1")).thenReturn(preDispatch());
+        when(mapper.insert(anyLong(), anyString(), anyLong(), anyLong(), anyLong(), anyString(), anyString(),
+            anyString(), anyString(), anyString())).thenReturn(1);
+
+        service.recordAccepted(1L, 2L, 3L, "OPEN", request("BUY", "BOTH", false), result(),
+            "cycle-1", "idempotency-1");
+
+        verify(mapper).insert(1L, "BTCUSDT", 77L, 2L, 3L, "LONG", "OPEN", "cycle-1", "BUY", "cid-1");
+    }
+
+    @Test
     void testnetAcceptedCloseOrderUsesItsImmutablePositionCycle() {
         Map<String, Object> closeIntent = Map.of("credential_id", 1L, "symbol", "BTCUSDT", "strategy_id", 2L,
             "strategy_instance_id", 3L, "operation_type", "CLOSE", "position_side", "LONG",
