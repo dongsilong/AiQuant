@@ -348,15 +348,29 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
                                     Supplier<ExchangeGateway.OrderRequest> requestSupplier, OpenPositionCommand openCommand,
                                     Supplier<TradingPreparationService.Prepared> capacityPreparation, String positionCycleKey) {
         requireIdempotency(idempotencyKey);
-        QuantExecutionRecordReservation reservation = reserve(operationType, credentialId, strategyId, strategyInstanceId, symbol, idempotencyKey,
-            exchangeClientOrderId(idempotencyKey));
+        boolean strategyOpen = openCommand != null && strategyId != null && strategyInstanceId != null;
+        QuantExecutionRecordReservation reservation;
+        try {
+            reservation = reserve(operationType, credentialId, strategyId, strategyInstanceId, symbol, idempotencyKey,
+                exchangeClientOrderId(idempotencyKey), strategyOpen);
+        } catch (ExecutionOutcomeException ex) {
+            throw ex;
+        } catch (RuntimeException ex) {
+            if (strategyOpen) {
+                throw ExecutionOutcomeException.unknown(ExecutionOutcomeException.Stage.IDEMPOTENCY_RESERVATION, ex);
+            }
+            throw ex;
+        }
         if (!reservation.owner()) {
             if (reservation.result() == null || !reservation.result().accepted()) {
-                throw new IllegalStateException("幂等交易请求仍处于未确认状态：" + idempotencyKey);
+                IllegalStateException ex = new IllegalStateException("幂等交易请求仍处于未确认状态：" + idempotencyKey);
+                if (strategyOpen) {
+                    throw ExecutionOutcomeException.unknown(ExecutionOutcomeException.Stage.IDEMPOTENCY_RESERVATION, ex);
+                }
+                throw ex;
             }
             return reservation.result();
         }
-        recordDecision(operationType, credentialId, strategyId, strategyInstanceId, symbol, idempotencyKey, runMode, "REQUESTED", "执行请求", null, null, null, null);
         ExchangeGateway.OrderRequest logRequest = null;
         ExchangeGateway.OrderResult exchangeResult = null;
         boolean exchangeAttempted = false;
@@ -368,6 +382,8 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
         Long preparationEpoch = null;
         Long accountLeaseEpoch = null;
         try {
+            recordDecision(operationType, credentialId, strategyId, strategyInstanceId, symbol, idempotencyKey, runMode,
+                "REQUESTED", "执行请求", null, null, null, null);
             if (openCommand != null) {
                 requireFresh(openCommand);
                 BigDecimal notional = openCommand.notional();
@@ -558,21 +574,49 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
             }
             String logStatus = exchangeResult != null ? "ACCEPTED" :
                 exchangeAttempted && !isDefinitelyNotSent(ex) ? "UNKNOWN" : "FAILED";
-            recordDecision(operationType, credentialId, strategyId, strategyInstanceId, symbol, idempotencyKey, runMode, logStatus,
-                org.dromara.quant.decision.TradeDecisionLogService.safeReason(ex), logRequest, exchangeResult, ex == null ? null : "EXECUTION_FAILURE", null);
-            if (exchangeResult == null && isDefinitelyNotSent(ex)) {
-                executionRecordService.failed(reservation.record(), ex.getMessage());
+            try {
+                recordDecision(operationType, credentialId, strategyId, strategyInstanceId, symbol, idempotencyKey, runMode, logStatus,
+                    org.dromara.quant.decision.TradeDecisionLogService.safeReason(ex), logRequest, exchangeResult,
+                    "EXECUTION_FAILURE", null);
+            } catch (RuntimeException decisionLogEx) {
+                ex.addSuppressed(decisionLogEx);
+                log.error("交易执行诊断日志写入失败 credentialId={} symbol={} operation={} idempotencyKey={}",
+                    credentialId, symbol, operationType, idempotencyKey, decisionLogEx);
+            }
+
+            boolean definitelyNotSent = exchangeResult == null && (!exchangeAttempted || isDefinitelyNotSent(ex));
+            boolean failedPersisted = false;
+            if (definitelyNotSent) {
+                try {
+                    failedPersisted = executionRecordService.failed(reservation.record(), ex.getMessage());
+                } catch (RuntimeException recordEx) {
+                    ex.addSuppressed(recordEx);
+                }
                 if (openCommand != null) {
-                    openCapacityService.releaseFailed(credentialId, idempotencyKey);
+                    try {
+                        openCapacityService.releaseFailed(credentialId, idempotencyKey);
+                    } catch (RuntimeException releaseEx) {
+                        ex.addSuppressed(releaseEx);
+                    }
                 }
             } else if (exchangeResult == null && exchangeAttempted) {
                 // 下单请求已经发往交易所但没有拿到确定响应，禁止标记 FAILED，避免后续重复下单。
-                executionRecordService.markUnknown(reservation.record(), ex.getMessage());
-            } else if (exchangeResult == null) {
-                executionRecordService.failed(reservation.record(), ex.getMessage());
-                if (openCommand != null) {
-                    openCapacityService.releaseFailed(credentialId, idempotencyKey);
+                try {
+                    executionRecordService.markUnknown(reservation.record(), ex.getMessage());
+                } catch (RuntimeException recordEx) {
+                    ex.addSuppressed(recordEx);
                 }
+            }
+
+            if (strategyOpen) {
+                if (definitelyNotSent && failedPersisted) {
+                    throw ExecutionOutcomeException.notSent(ExecutionOutcomeException.Stage.EXECUTION_PRE_DISPATCH, ex);
+                }
+                ExecutionOutcomeException.Stage stage = exchangeResult != null
+                    ? ExecutionOutcomeException.Stage.POST_ACCEPTANCE
+                    : exchangeAttempted ? ExecutionOutcomeException.Stage.EXCHANGE_REQUEST
+                    : ExecutionOutcomeException.Stage.EXECUTION_PRE_DISPATCH;
+                throw ExecutionOutcomeException.unknown(stage, ex);
             }
             throw ex;
         }
@@ -640,13 +684,13 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
      * 抢占执行幂等记录并判断当前调用是否拥有执行权。
      */
     private QuantExecutionRecordReservation reserve(String operationType, Long credentialId, Long strategyId, Long strategyInstanceId, String symbol, String idempotencyKey,
-                                                    String clientOrderId) {
+                                                    String clientOrderId, boolean strategyOpen) {
         if (credentialId == null) {
             throw new IllegalArgumentException("缺少凭证ID");
         }
         var existing = executionRecordService.find(credentialId, idempotencyKey);
         if (existing != null) {
-            return existingReservation(existing);
+            return existingReservation(existing, strategyOpen);
         }
         var record = executionRecordService.tryCreatePending(credentialId, strategyId, strategyInstanceId, operationType, symbol, idempotencyKey, clientOrderId);
         if (record != null) {
@@ -656,18 +700,26 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
         if (existing == null) {
             throw new IllegalStateException("无法创建执行幂等记录");
         }
-        return existingReservation(existing);
+        return existingReservation(existing, strategyOpen);
     }
 
     /**
      * 根据既有执行记录构造可复用的执行结果。
      */
-    private QuantExecutionRecordReservation existingReservation(org.dromara.quant.execution.domain.QuantExecutionRecord existing) {
+    private QuantExecutionRecordReservation existingReservation(org.dromara.quant.execution.domain.QuantExecutionRecord existing, boolean strategyOpen) {
         if ("PENDING".equals(existing.getExecutionStatus()) || "UNKNOWN".equals(existing.getExecutionStatus())) {
-            throw new IllegalStateException("幂等请求正在等待交易所/恢复流程确认：" + existing.getIdempotencyKey());
+            IllegalStateException ex = new IllegalStateException("幂等请求正在等待交易所/恢复流程确认：" + existing.getIdempotencyKey());
+            if (strategyOpen) {
+                throw ExecutionOutcomeException.unknown(ExecutionOutcomeException.Stage.IDEMPOTENCY_RESERVATION, ex);
+            }
+            throw ex;
         }
         if ("FAILED".equals(existing.getExecutionStatus())) {
-            throw new IllegalStateException("幂等请求已失败，请使用新的幂等键重试：" + existing.getIdempotencyKey());
+            IllegalStateException ex = new IllegalStateException("幂等请求已失败，请使用新的幂等键重试：" + existing.getIdempotencyKey());
+            if (strategyOpen) {
+                throw ExecutionOutcomeException.notSent(ExecutionOutcomeException.Stage.IDEMPOTENCY_RESERVATION, ex);
+            }
+            throw ex;
         }
         boolean accepted = "CONFIRMED".equals(existing.getExecutionStatus()) || "RECOVERED".equals(existing.getExecutionStatus());
         String status = existing.getExchangeOrderStatus() == null ? existing.getExecutionStatus() : existing.getExchangeOrderStatus();
