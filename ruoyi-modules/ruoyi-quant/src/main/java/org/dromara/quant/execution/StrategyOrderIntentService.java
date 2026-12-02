@@ -96,24 +96,26 @@ public class StrategyOrderIntentService {
     public void recordAccepted(long credentialId, long strategyId, long instanceId, String operation,
                                ExchangeGateway.OrderRequest request, ExchangeGateway.OrderResult accepted,
                                String positionCycleKey, String idempotencyKey) {
+        String role = operation == null ? null : operation.toUpperCase(Locale.ROOT);
         if (credentialId <= 0 || strategyId <= 0 || instanceId <= 0 || request == null || accepted == null
             || accepted.orderId() == null || accepted.orderId() <= 0
             || request.symbol() == null || request.symbol().isBlank() || request.clientOrderId() == null || request.clientOrderId().isBlank()
             || accepted.clientOrderId() == null || !request.clientOrderId().equals(accepted.clientOrderId())
             || positionCycleKey == null || positionCycleKey.isBlank() || request.positionSide() == null
-            || !"OPEN".equalsIgnoreCase(operation)
+            || !java.util.Set.of("OPEN", "CLOSE").contains(role)
             || request.side() == null || !java.util.Set.of("BUY", "SELL").contains(request.side().toUpperCase(Locale.ROOT))) {
             throw new IllegalStateException("缺少 TESTNET 策略订单的确定身份或持仓周期键");
         }
-        String role = operation.toUpperCase(Locale.ROOT);
         String side = request.side().toUpperCase(Locale.ROOT);
-        String positionSide = request.positionSide().toUpperCase(Locale.ROOT);
-        if (!java.util.Set.of("LONG", "SHORT").contains(positionSide)
-            || idempotencyKey == null || idempotencyKey.isBlank()) {
-            throw new IllegalStateException("TESTNET 策略订单的持仓方向或幂等标识无效");
+        if (idempotencyKey == null || idempotencyKey.isBlank()) {
+            throw new IllegalStateException("TESTNET 策略订单的幂等标识无效");
         }
+        String positionSide = role.equals("OPEN")
+            ? ("BUY".equals(side) ? "LONG" : "SHORT")
+            : ("SELL".equals(side) ? "LONG" : "SHORT");
         String expected = (positionSide.equals("LONG") == role.equals("OPEN")) ? "BUY" : "SELL";
-        if (!expected.equals(side) || request.reduceOnly()) {
+        if (!expected.equals(side) || role.equals("OPEN") && request.reduceOnly()
+            || role.equals("CLOSE") && !request.reduceOnly()) {
             throw new IllegalStateException("TESTNET 策略订单开平仓方向与持仓方向冲突");
         }
         record(credentialId, strategyId, instanceId, role, request, accepted, positionCycleKey, idempotencyKey);
