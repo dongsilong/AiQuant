@@ -605,7 +605,7 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
             boolean failedPersisted = false;
             if (definitelyNotSent) {
                 try {
-                    failedPersisted = executionRecordService.failed(reservation.record(), ex.getMessage());
+                    failedPersisted = executionRecordService.failedAndConfirm(reservation.record(), ex.getMessage());
                 } catch (RuntimeException recordEx) {
                     ex.addSuppressed(recordEx);
                 }
