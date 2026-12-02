@@ -184,13 +184,19 @@ public class TradeExecutionApplicationService {
 
     public ExecutionResult closeByRuntime(Long credentialId, Long strategyId, Long strategyInstanceId, String symbol, String side, String positionSide, BigDecimal quantity,
                                           String idempotencyKey, Long credentialRuntimeVersion) {
+        return closeByRuntime(credentialId, strategyId, strategyInstanceId, symbol, side, positionSide, quantity,
+            idempotencyKey, credentialRuntimeVersion, null);
+    }
+
+    public ExecutionResult closeByRuntime(Long credentialId, Long strategyId, Long strategyInstanceId, String symbol, String side, String positionSide, BigDecimal quantity,
+                                          String idempotencyKey, Long credentialRuntimeVersion, String positionCycleKey) {
         QuantCredential credential = requireCredential(credentialId);
         QuantSymbol symbolEntity = requireSymbol(symbol);
         ExchangeGateway.Credential exchangeCredential = toCredential(credential);
         String resolvedPositionSide = normalizePositionSide(exchangeCredential, side, positionSide);
         QuantRiskConfig risk = riskMapper.selectOne(new LambdaQueryWrapper<QuantRiskConfig>().eq(QuantRiskConfig::getCredentialId, credentialId));
         return executionPort.close(new ClosePositionCommand(credentialId, strategyId, strategyInstanceId, exchangeCredential, symbol, side, "MARKET", quantity, null,
-            resolvedPositionSide, idempotencyKey, credential.getRunMode(), symbolRule(symbolEntity), safety(credential, risk, true), credentialRuntimeVersion));
+            resolvedPositionSide, idempotencyKey, credential.getRunMode(), symbolRule(symbolEntity), safety(credential, risk, true), credentialRuntimeVersion, positionCycleKey));
     }
 
     /**
