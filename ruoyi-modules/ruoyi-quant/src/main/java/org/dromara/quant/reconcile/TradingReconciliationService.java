@@ -1152,9 +1152,10 @@ public class TradingReconciliationService {
         if (pending == null || pending.isEmpty()) {
             return 0;
         }
-        try {
-            List<ExchangeGateway.OrderSnapshot> verifiedOrders = new ArrayList<>(pending.size());
-            for (QuantOrder localOrder : pending) {
+        List<ExchangeGateway.OrderSnapshot> verifiedOrders = new ArrayList<>(pending.size());
+        List<ExchangeGateway.TradeSnapshot> verifiedTrades = new ArrayList<>();
+        for (QuantOrder localOrder : pending) {
+            try {
                 if (localOrder.getExchangeOrderId() == null || localOrder.getExchangeOrderId() <= 0) {
                     continue;
                 }
@@ -1164,20 +1165,21 @@ public class TradingReconciliationService {
                 if (!localOrder.getExchangeOrderId().equals(snapshot.orderId())
                     || snapshot.executedQuantity() == null || snapshot.executedQuantity().signum() <= 0
                     || snapshot.createTime() == null || snapshot.updateTime() == null) {
-                    throw new IllegalStateException("Binance 精确订单事实不足，暂不能证明成交历史完整 orderId="
-                        + localOrder.getExchangeOrderId());
+                    throw new IllegalStateException("Binance 精确订单事实不足，暂不能证明成交历史完整");
                 }
+                List<ExchangeGateway.TradeSnapshot> orderTrades = tradeCollector.collectByOrders(
+                    exchangeCredential, symbol, List.of(snapshot), snapshot.createTime(), snapshot.updateTime());
                 verifiedOrders.add(snapshot);
+                verifiedTrades.addAll(orderTrades);
+            } catch (RuntimeException orderFailure) {
+                log.warn("单笔订单成交完整性核验暂未完成，保留待核验状态 credentialId={} symbol={} exchangeOrderId={} reason={}",
+                    credential.getId(), symbol, localOrder.getExchangeOrderId(), orderFailure.getMessage());
             }
-            if (verifiedOrders.isEmpty()) {
-                return 0;
-            }
-            Instant historyStart = verifiedOrders.stream().map(ExchangeGateway.OrderSnapshot::createTime)
-                .min(Instant::compareTo).orElseThrow();
-            Instant historyEnd = verifiedOrders.stream().map(ExchangeGateway.OrderSnapshot::updateTime)
-                .max(Instant::compareTo).orElseThrow();
-            List<ExchangeGateway.TradeSnapshot> verifiedTrades = tradeCollector.collectByOrders(
-                exchangeCredential, symbol, verifiedOrders, historyStart, historyEnd);
+        }
+        if (verifiedOrders.isEmpty()) {
+            return 0;
+        }
+        try {
             int marked = transaction.execute(status -> {
                 lease.assertOwnedForCommit();
                 syncOrders(credential, verifiedOrders);
@@ -1215,8 +1217,8 @@ public class TradingReconciliationService {
             }
             return marked;
         } catch (RuntimeException failure) {
-            log.warn("周期订单级成交完整性核验暂未完成，保留待核验状态 credentialId={} symbol={} candidateCount={} reason={}",
-                credential.getId(), symbol, pending.size(), failure.getMessage());
+            log.warn("周期订单级成交完整性核验事务未完成，保留待核验状态 credentialId={} symbol={} candidateCount={} reason={}",
+                credential.getId(), symbol, verifiedOrders.size(), failure.getMessage());
             return 0;
         }
     }
