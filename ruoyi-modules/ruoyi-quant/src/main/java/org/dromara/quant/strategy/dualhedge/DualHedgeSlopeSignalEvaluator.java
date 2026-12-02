@@ -25,7 +25,7 @@ public final class DualHedgeSlopeSignalEvaluator {
     }
 
     /**
-     * 只有 15m 已收盘 K 线参与决策；角度正负均触发 LONG + SHORT。
+     * 兼容的已收盘 15m K 线斜率计算入口；策略运行时的实时开仓使用 evaluateLive。
      *
      * @param interval 行情周期
      * @param kline 已收盘 K 线
@@ -40,7 +40,7 @@ public final class DualHedgeSlopeSignalEvaluator {
     }
 
     /**
-     * 计算终端展示与开仓判断共用的斜率快照；未达到开仓阈值时仍返回展示数据。
+     * 计算已收盘 15m K 线的斜率快照；未达到开仓阈值时仍返回计算数据。
      */
     public static Optional<Evaluation> evaluateTelemetry(String interval, ExchangeGateway.Kline kline,
                                                           BigDecimal referenceOpenPrice, Map<String, Object> params) {
