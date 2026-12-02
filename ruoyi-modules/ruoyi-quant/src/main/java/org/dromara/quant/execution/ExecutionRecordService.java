@@ -33,6 +33,23 @@ public class ExecutionRecordService {
     }
 
     /**
+     * 通过精确交易所订单身份查找原始策略执行记录，用于迁移前 TESTNET 成交来源重建。
+     */
+    public QuantExecutionRecord findStrategyExecutionByExchangeOrderId(Long credentialId, String symbol, Long exchangeOrderId) {
+        if (credentialId == null || credentialId <= 0 || symbol == null || symbol.isBlank()
+            || exchangeOrderId == null || exchangeOrderId <= 0) {
+            throw new IllegalArgumentException("Invalid strategy execution lookup identity");
+        }
+        return mapper.selectOne(new LambdaQueryWrapper<QuantExecutionRecord>()
+            .eq(QuantExecutionRecord::getCredentialId, credentialId)
+            .eq(QuantExecutionRecord::getSymbol, symbol)
+            .eq(QuantExecutionRecord::getExchangeOrderId, exchangeOrderId)
+            .isNotNull(QuantExecutionRecord::getStrategyId)
+            .isNotNull(QuantExecutionRecord::getStrategyInstanceId)
+            .in(QuantExecutionRecord::getOperationType, "OPEN", "CLOSE"));
+    }
+
+    /**
      * 尝试创建待执行幂等记录；唯一键冲突时返回空。
      */
     public QuantExecutionRecord tryCreatePending(Long credentialId, Long strategyId, Long strategyInstanceId, String operationType, String symbol, String idempotencyKey,
