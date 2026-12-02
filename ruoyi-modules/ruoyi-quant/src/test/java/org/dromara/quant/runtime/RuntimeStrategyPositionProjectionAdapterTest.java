@@ -41,7 +41,8 @@ class RuntimeStrategyPositionProjectionAdapterTest {
         when(mapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(state);
         var adapter = new RuntimeStrategyPositionProjectionAdapter(mapper);
 
-        assertEquals("closed-cycle", adapter.currentCycleKey(3L, "SINGLE", BigDecimal.ZERO, null));
+        assertNull(adapter.currentCycleKey(3L, "SINGLE", BigDecimal.ZERO, null));
+        assertEquals(true, adapter.isFlat(3L, "SINGLE"));
         assertNull(adapter.currentCycleKey(3L, "SINGLE", BigDecimal.ONE, BigDecimal.TEN));
     }
 }
