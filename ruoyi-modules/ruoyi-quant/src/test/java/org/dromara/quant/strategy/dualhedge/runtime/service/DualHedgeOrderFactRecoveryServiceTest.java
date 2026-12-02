@@ -115,7 +115,7 @@ class DualHedgeOrderFactRecoveryServiceTest {
         assertEquals(DualHedgeLegStateResolver.UNKNOWN, result.longLegStatus());
         assertEquals(DualHedgeLegStateResolver.UNKNOWN, result.shortLegStatus());
         assertEquals(StrategyHedgeRoundService.STATUS_DEGRADED, result.roundStatus());
-        verify(roundService).save(round);
+        verify(roundService, times(2)).save(round);
         verifyNoInteractions(orderLedgerService);
         verify(gateway, never()).placeOrder(any());
         verify(gateway, never()).cancelOrder(any());
