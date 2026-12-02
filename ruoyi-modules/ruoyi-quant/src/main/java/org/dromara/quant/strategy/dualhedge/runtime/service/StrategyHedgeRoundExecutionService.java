@@ -64,7 +64,12 @@ public class StrategyHedgeRoundExecutionService {
             }
         }
 
-        QuantStrategy strategy = strategyMapper.selectById(round.getStrategyId());
+        QuantStrategy strategy = null;
+        try {
+            strategy = strategyMapper.selectById(round.getStrategyId());
+        } catch (RuntimeException ex) {
+            log.warn("双开策略已进入派发流程，但策略通知名称读取失败 strategyId={}", round.getStrategyId(), ex);
+        }
         BigDecimal quantity = round.getTargetNotionalPerLeg().divide(referencePrice, QUANTITY_SCALE, RoundingMode.DOWN);
         if (quantity.signum() <= 0) {
             abortBeforeDispatch(round);
