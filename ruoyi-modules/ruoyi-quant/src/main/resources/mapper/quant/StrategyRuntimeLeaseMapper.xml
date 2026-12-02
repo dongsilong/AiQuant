@@ -23,7 +23,7 @@ WHERE credential_id=#{credentialId} AND symbol=#{symbol}
           AND (
               #{leaseType}<>'TRADE'
               OR (
-          AND NOT EXISTS (
+          NOT EXISTS (
               SELECT 1
               FROM quant_strategy_position_state s
               WHERE s.instance_id<>#{instanceId}
