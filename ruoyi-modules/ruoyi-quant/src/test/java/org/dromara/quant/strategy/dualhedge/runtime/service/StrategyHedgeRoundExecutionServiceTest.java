@@ -57,9 +57,9 @@ class StrategyHedgeRoundExecutionServiceTest {
         assertEquals(102L, round.getShortOrderId());
         verify(roundService, times(4)).save(round);
         var inOrder = inOrder(executionService);
-        inOrder.verify(executionService).openByRuntime(eq(3L), eq(1L), eq(2L), eq("BTCUSDT"), eq("BUY"), eq("LONG"),
+        inOrder.verify(executionService).openByRuntimeForHedgeRound(eq(3L), eq(1L), eq(2L), eq("BTCUSDT"), eq("BUY"), eq("LONG"),
             any(), eq(new BigDecimal("100")), eq(10), eq("ISOLATED"), eq("round-1:LONG:OPEN"), any(), eq(1L), eq(org.dromara.quant.strategy.dualhedge.DualHedgePositionCycleKey.of("round-1", "LONG")));
-        inOrder.verify(executionService).openByRuntime(eq(3L), eq(1L), eq(2L), eq("BTCUSDT"), eq("SELL"), eq("SHORT"),
+        inOrder.verify(executionService).openByRuntimeForHedgeRound(eq(3L), eq(1L), eq(2L), eq("BTCUSDT"), eq("SELL"), eq("SHORT"),
             any(), eq(new BigDecimal("100")), eq(10), eq("ISOLATED"), eq("round-1:SHORT:OPEN"), any(), eq(1L), eq(org.dromara.quant.strategy.dualhedge.DualHedgePositionCycleKey.of("round-1", "SHORT")));
     }
 
@@ -76,7 +76,7 @@ class StrategyHedgeRoundExecutionServiceTest {
         assertEquals(StrategyHedgeRoundService.STATUS_DEGRADED, result.status());
         assertEquals(StrategyHedgeRoundService.LEG_UNKNOWN, round.getLongLegStatus());
         assertEquals(StrategyHedgeRoundService.LEG_NOT_STARTED, round.getShortLegStatus());
-        verify(executionService, times(1)).openByRuntime(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), eq(1L), eq(org.dromara.quant.strategy.dualhedge.DualHedgePositionCycleKey.of("round-1", "LONG")));
+        verify(executionService, times(1)).openByRuntimeForHedgeRound(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), eq(1L), eq(org.dromara.quant.strategy.dualhedge.DualHedgePositionCycleKey.of("round-1", "LONG")));
     }
 
     @Test
@@ -111,7 +111,7 @@ class StrategyHedgeRoundExecutionServiceTest {
         assertEquals(StrategyHedgeRoundService.LEG_FAILED, round.getLongLegStatus());
         assertEquals(StrategyHedgeRoundService.LEG_FAILED, round.getShortLegStatus());
         verify(executionService).requireCredential(3L);
-        verify(executionService, never()).openByRuntime(any(), any(), any(), any(), any(), any(), any(), any(), anyInt(), any(), any(), any(), any(), any());
+        verify(executionService, never()).openByRuntimeForHedgeRound(any(), any(), any(), any(), any(), any(), any(), any(), anyInt(), any(), any(), any(), any(), any());
     }
 
     @Test
@@ -129,7 +129,7 @@ class StrategyHedgeRoundExecutionServiceTest {
         assertEquals(StrategyHedgeRoundService.STATUS_ABORTED, result.status());
         assertEquals(StrategyHedgeRoundService.LEG_FAILED, round.getLongLegStatus());
         assertEquals(StrategyHedgeRoundService.LEG_FAILED, round.getShortLegStatus());
-        verify(executionService, times(1)).openByRuntime(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), eq(1L), eq(org.dromara.quant.strategy.dualhedge.DualHedgePositionCycleKey.of("round-1", "LONG")));
+        verify(executionService, times(1)).openByRuntimeForHedgeRound(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), eq(1L), eq(org.dromara.quant.strategy.dualhedge.DualHedgePositionCycleKey.of("round-1", "LONG")));
     }
 
     @Test
