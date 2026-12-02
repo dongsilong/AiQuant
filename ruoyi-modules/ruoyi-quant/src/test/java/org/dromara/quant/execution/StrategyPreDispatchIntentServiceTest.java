@@ -79,6 +79,16 @@ class StrategyPreDispatchIntentServiceTest {
     }
 
     @Test
+    void failedTicketInsertPreventsPreDispatchIntent() {
+        when(mapper.insertTicket(1L, "BTCUSDT", "idempotency-1", "OPEN", "client-1", 3L, 1L)).thenReturn(0);
+
+        assertThrows(IllegalStateException.class, () -> service.recordTestnetOpenIntent(
+            1L, 2L, 3L, "BTCUSDT", "idempotency-1", "client-1", "LONG", "BUY", "cycle-1", 1L));
+
+        verify(mapper, never()).insertPreDispatchIntentWithCycle(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
     void tracksTestnetTicketOutcome() {
         when(mapper.acknowledge(1L, "key", 99L)).thenReturn(1);
         when(mapper.notSent(1L, "key")).thenReturn(1);
