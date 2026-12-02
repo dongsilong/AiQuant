@@ -14,6 +14,11 @@ public interface QuantOrderMapper extends BaseMapperPlus<QuantOrder, QuantOrder>
                                                                            @Param("symbol") String symbol,
                                                                            @Param("limit") int limit);
 
+    /** Atomically cool down one pending order after an order-level verification attempt. */
+    int markFillHistoryVerificationAttempted(@Param("credentialId") Long credentialId,
+                                             @Param("symbol") String symbol,
+                                             @Param("exchangeOrderId") Long exchangeOrderId);
+
     /** Distinct symbols already known to this credential, including symbols whose positions are now closed. */
     java.util.List<String> selectHistoricalSymbolsByCredential(@Param("credentialId") Long credentialId);
 
