@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 
 import java.util.Collections;
 import java.util.List;
@@ -30,6 +31,18 @@ class QuantMarketStreamControllerTest {
             String.class);
         assertArrayEquals(new String[]{"quant:terminal:list"}, method.getAnnotation(SaCheckPermission.class).value());
         assertArrayEquals(new String[]{"/streams"}, method.getAnnotation(GetMapping.class).value());
+    }
+
+    @Test
+    void requiresAnExplicitSupportedEnvironmentForMarketStreams() throws Exception {
+        var streams = QuantMarketStreamController.class.getMethod("streams", jakarta.servlet.http.HttpServletRequest.class,
+            jakarta.servlet.http.HttpServletResponse.class, List.class, List.class, String.class);
+        var stream = QuantMarketStreamController.class.getMethod("stream", jakarta.servlet.http.HttpServletRequest.class,
+            jakarta.servlet.http.HttpServletResponse.class, String.class, String.class, String.class);
+        assertTrue(streams.getParameters()[4].getAnnotation(RequestParam.class).required());
+        assertTrue(stream.getParameters()[4].getAnnotation(RequestParam.class).required());
+        assertThrows(IllegalArgumentException.class,
+            () -> ReflectionTestUtils.invokeMethod(controller, "requireMarketRunMode", "TESTNET-UNKNOWN"));
     }
 
     @Test
