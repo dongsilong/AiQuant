@@ -125,6 +125,42 @@ class UnifiedTradeExecutionServiceTest {
     }
 
     @Test
+    void testnetStrategyOpenAndClosePersistImmutableCycleIntentBeforeSending() {
+        var gateway = mock(ExchangeGateway.class);
+        var records = mock(ExecutionRecordService.class);
+        when(records.tryCreatePending(any(), any(), any(), any(), any(), any(), any())).thenAnswer(invocation -> new QuantExecutionRecord());
+        var rule = new ExchangeGateway.SymbolRule("BTCUSDT", "USDT", 2, 0, new BigDecimal("0.01"),
+            BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE, "TRADING");
+        when(gateway.queryTradingRule(any(), any())).thenReturn(rule);
+        when(gateway.placeOrder(any())).thenReturn(new ExchangeGateway.OrderResult(77L, "accepted", "FILLED"));
+        var preDispatch = mock(StrategyPreDispatchIntentService.class);
+        var acceptance = mock(StrategyOrderAcceptanceJournal.class);
+        var service = new UnifiedTradeExecutionService(gateway, new LiveTradingGate(), records,
+            mock(OrderLedgerService.class), mock(org.dromara.quant.risk.OpenCapacityService.class),
+            mock(org.dromara.quant.market.AccountPositionCache.class), balanceCache(), preparation(gateway));
+        service.setTestnetPreDispatchIntentService(preDispatch);
+        service.setAcceptanceJournal(acceptance);
+        var credential = new ExchangeGateway.Credential("test", "test", "HMAC", "TESTNET");
+        var safety = new ExecutionSafetyContext(false, true, true, true, true, true, false, false);
+
+        service.open(new OpenPositionCommand(1L, 2L, 3L, credential, "BTCUSDT", "BUY", "MARKET",
+            BigDecimal.ONE, null, null, "open-cycle", "TESTNET", rule, 10, "ISOLATED", safety,
+            BigDecimal.TEN, null, null, null, "cycle-1"));
+        service.close(new ClosePositionCommand(1L, 2L, 3L, credential, "BTCUSDT", "SELL", "MARKET",
+            BigDecimal.ONE, null, "BOTH", "close-cycle", "TESTNET", rule, safety, null, "cycle-1"));
+
+        var order = inOrder(preDispatch, gateway);
+        order.verify(preDispatch).recordTestnetStrategyOrderIntent(1L, 2L, 3L, "BTCUSDT", "open-cycle",
+            "open-cycle", "OPEN", "LONG", "BUY", false, "cycle-1");
+        order.verify(gateway).placeOrder(argThat(request -> !request.reduceOnly() && "BOTH".equals(request.positionSide())));
+        order.verify(preDispatch).recordTestnetStrategyOrderIntent(1L, 2L, 3L, "BTCUSDT", "close-cycle",
+            "close-cycle", "CLOSE", "LONG", "SELL", true, "cycle-1");
+        order.verify(gateway).placeOrder(argThat(ExchangeGateway.OrderRequest::reduceOnly));
+        verify(acceptance).persist(1L, 2L, 3L, "TESTNET", "OPEN", any(), any(), eq(10), any(), eq("cycle-1"), eq("open-cycle"));
+        verify(acceptance).persist(1L, 2L, 3L, "TESTNET", "CLOSE", any(), any(), isNull(), any(), eq("cycle-1"), eq("close-cycle"));
+    }
+
+    @Test
     void unpreparedEntryNeverChangesAccountSettingsOrPlacesOrder() {
         var gateway = mock(ExchangeGateway.class);
         var records = mock(ExecutionRecordService.class);
