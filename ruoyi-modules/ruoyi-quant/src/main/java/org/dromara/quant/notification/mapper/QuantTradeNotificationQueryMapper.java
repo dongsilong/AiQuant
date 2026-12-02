@@ -200,6 +200,16 @@ public interface QuantTradeNotificationQueryMapper {
     @Select("SELECT user_id FROM quant_credential WHERE id = #{credentialId} AND del_flag = '0'")
     Long selectCredentialOwnerId(@Param("credentialId") Long credentialId);
 
+    @Select("""
+        SELECT u.email
+        FROM quant_credential c
+        JOIN sys_user u ON u.user_id = c.user_id
+        WHERE c.id = #{credentialId} AND c.del_flag = '0'
+          AND u.status = '0' AND u.del_flag = '0'
+          AND u.email IS NOT NULL AND TRIM(u.email) <> ''
+        """)
+    String selectCredentialOwnerEmail(@Param("credentialId") Long credentialId);
+
     @Update("UPDATE quant_notification SET last_error = NULL WHERE id = #{notificationId}")
     int clearNotificationLastError(@Param("notificationId") Long notificationId);
 }
