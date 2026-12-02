@@ -299,7 +299,8 @@ public class StrategyFillReplayService {
     private static boolean isVerifiedLegacyExecution(QuantExecutionRecord execution, QuantOrder order,
                                                      long credentialId, long instanceId, long strategyId,
                                                      String normalizedSymbol) {
-        if (execution == null || !Set.of("CONFIRMED", "RECOVERED").contains(execution.getExecutionStatus())
+        if (execution == null || execution.getExecutionStatus() == null
+            || !Set.of("CONFIRMED", "RECOVERED").contains(execution.getExecutionStatus())
             || !Objects.equals(execution.getCredentialId(), credentialId)
             || !Objects.equals(execution.getStrategyId(), strategyId)
             || !Objects.equals(execution.getStrategyInstanceId(), instanceId)
