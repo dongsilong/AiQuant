@@ -16,6 +16,12 @@ public interface QuantOrderMapper extends BaseMapperPlus<QuantOrder, QuantOrder>
 
     int savePostFillBalanceSnapshot(@Param("id") Long id, @Param("balance") java.math.BigDecimal balance, @Param("observedAt") java.time.LocalDateTime observedAt);
 
+    int markFillHistoryVerified(@Param("credentialId") Long credentialId, @Param("symbol") String symbol,
+                                @Param("exchangeOrderId") Long exchangeOrderId,
+                                @Param("verifiedQuantity") java.math.BigDecimal verifiedQuantity,
+                                @Param("verifiedTradeCount") Integer verifiedTradeCount,
+                                @Param("verifiedAt") java.time.LocalDateTime verifiedAt);
+
     /**
      * A late WS/REST snapshot may not decrease cumulative fills, roll back a terminal
      * state, overwrite another strategy's ownership, or change the exchange order ID.
