@@ -9,6 +9,11 @@ import org.dromara.quant.order.domain.QuantOrder;
  */
 public interface QuantOrderMapper extends BaseMapperPlus<QuantOrder, QuantOrder> {
 
+    /** Oldest recent LIVE orders whose cumulative fill history still lacks a complete per-order proof. */
+    java.util.List<QuantOrder> selectPendingFillHistoryVerificationOrders(@Param("credentialId") Long credentialId,
+                                                                           @Param("symbol") String symbol,
+                                                                           @Param("limit") int limit);
+
     /** Distinct symbols already known to this credential, including symbols whose positions are now closed. */
     java.util.List<String> selectHistoricalSymbolsByCredential(@Param("credentialId") Long credentialId);
 
