@@ -6,6 +6,9 @@ import org.dromara.quant.execution.ExecutionResult;
 import org.dromara.quant.execution.TradeExecutionApplicationService;
 import org.dromara.quant.execution.TradingPreparationService;
 import org.dromara.quant.credential.domain.QuantCredential;
+import org.dromara.quant.notification.QuantTradeNotificationService;
+import org.dromara.quant.strategy.domain.QuantStrategy;
+import org.dromara.quant.strategy.mapper.QuantStrategyMapper;
 import org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService;
 import org.dromara.quant.strategy.dualhedge.DualHedgePositionCycleKey;
 import org.dromara.quant.strategy.dualhedge.runtime.domain.QuantStrategyHedgeRound;
@@ -32,6 +35,8 @@ public class StrategyHedgeRoundExecutionService {
     private final TradeExecutionApplicationService executionService;
     private final TradingPreparationService preparationService;
     private final StrategyRuntimeLeaseService leaseService;
+    private final QuantStrategyMapper strategyMapper;
+    private final QuantTradeNotificationService notificationService;
 
     public DispatchResult dispatchOpening(QuantStrategyHedgeRound round, BigDecimal referencePrice,
                                           Instant eventTime, Long credentialRuntimeVersion) {
@@ -59,6 +64,7 @@ public class StrategyHedgeRoundExecutionService {
             }
         }
 
+        QuantStrategy strategy = strategyMapper.selectById(round.getStrategyId());
         BigDecimal quantity = round.getTargetNotionalPerLeg().divide(referencePrice, QUANTITY_SCALE, RoundingMode.DOWN);
         if (quantity.signum() <= 0) {
             abortBeforeDispatch(round);
@@ -74,14 +80,14 @@ public class StrategyHedgeRoundExecutionService {
 
         round.setLongLegStatus(StrategyHedgeRoundService.LEG_DISPATCHING);
         roundService.save(round);
-        DispatchResult longResult = dispatchLeg(round, "LONG", "BUY", quantity, referencePrice, eventTime, credentialRuntimeVersion);
+        DispatchResult longResult = dispatchLeg(round, credential, strategy, "LONG", "BUY", quantity, referencePrice, eventTime, credentialRuntimeVersion);
         if (!"ACCEPTED".equals(longResult.status())) {
             return longResult;
         }
 
         round.setShortLegStatus(StrategyHedgeRoundService.LEG_DISPATCHING);
         roundService.save(round);
-        DispatchResult shortResult = dispatchLeg(round, "SHORT", "SELL", quantity, referencePrice, eventTime, credentialRuntimeVersion);
+        DispatchResult shortResult = dispatchLeg(round, credential, strategy, "SHORT", "SELL", quantity, referencePrice, eventTime, credentialRuntimeVersion);
         if (!"ACCEPTED".equals(shortResult.status())) {
             return shortResult;
         }
@@ -89,7 +95,8 @@ public class StrategyHedgeRoundExecutionService {
         return new DispatchResult("BOTH_ACCEPTED_PENDING_FILL", "LONG/SHORT 开仓订单均已被执行层接受，等待成交事实核实");
     }
 
-    private DispatchResult dispatchLeg(QuantStrategyHedgeRound round, String leg, String side, BigDecimal quantity,
+    private DispatchResult dispatchLeg(QuantStrategyHedgeRound round, QuantCredential credential, QuantStrategy strategy,
+                                       String leg, String side, BigDecimal quantity,
                                        BigDecimal referencePrice, Instant eventTime, Long credentialRuntimeVersion) {
         String key = "LONG".equals(leg) ? round.getLongIdempotencyKey() : round.getShortIdempotencyKey();
         String positionCycleKey = DualHedgePositionCycleKey.of(round.getHedgeRoundKey(), leg);
@@ -172,6 +179,13 @@ public class StrategyHedgeRoundExecutionService {
 
         markLeg(round, leg, StrategyHedgeRoundService.LEG_ACCEPTED, result);
         roundService.save(round);
+        try {
+            notificationService.notifyOpen(strategy, credential, round.getSymbol(), leg, quantity, referencePrice,
+                round.getLeverage(), null, eventTime, result.orderId(), "双开对敲策略双腿开仓");
+        } catch (RuntimeException notificationError) {
+            log.error("双开腿订单已接受，但开仓通知未能入队 hedgeRoundKey={} credentialId={} symbol={} leg={} orderId={}",
+                round.getHedgeRoundKey(), round.getCredentialId(), round.getSymbol(), leg, result.orderId(), notificationError);
+        }
         log.info("双开腿订单已被执行层接受 hedgeRoundKey={} instanceId={} credentialId={} symbol={} leg={} side={} orderId={} clientOrderId={} quantity={} referencePrice={} status={}",
             round.getHedgeRoundKey(), round.getInstanceId(), round.getCredentialId(), round.getSymbol(),
             leg, side, result.orderId(), result.clientOrderId(), quantity, referencePrice,
