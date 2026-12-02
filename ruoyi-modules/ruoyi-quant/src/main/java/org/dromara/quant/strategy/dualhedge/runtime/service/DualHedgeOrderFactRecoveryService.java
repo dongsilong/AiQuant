@@ -2,6 +2,7 @@ package org.dromara.quant.strategy.dualhedge.runtime.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.dromara.quant.exchange.AccountPositionSnapshotQuery;
 import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.execution.ExecutionRecordService;
@@ -30,6 +31,7 @@ import java.util.Set;
  *
  * <p>核对交易所订单、成交和持仓，并恢复双开腿策略状态；不发送订单、不撤单、不重试 UNKNOWN。</p>
  */
+@Slf4j
 @RequiredArgsConstructor
 @Service
 public class DualHedgeOrderFactRecoveryService {
@@ -219,6 +221,11 @@ public class DualHedgeOrderFactRecoveryService {
             || localPosition.getQuantity().compareTo(position.quantity().abs()) != 0
             || localPosition.getEntryPrice() == null
             || localPosition.getEntryPrice().compareTo(position.entryPrice()) != 0) {
+            log.warn("双开腿本地持仓账本与交易所快照不一致，暂不创建新周期 hedgeRoundKey={} instanceId={} credentialId={} symbol={} leg={} exchangePositionQty={} localPositionId={} localPositionQty={} exchangeEntryPrice={} localEntryPrice={}",
+                round.getHedgeRoundKey(), round.getInstanceId(), round.getCredentialId(), round.getSymbol(), leg,
+                position.quantity().abs(), localPosition == null ? null : localPosition.getId(),
+                localPosition == null ? null : localPosition.getQuantity(), position.entryPrice(),
+                localPosition == null ? null : localPosition.getEntryPrice());
             throw new IllegalStateException("双开腿缺少与交易所快照匹配的本地持仓账本，等待持仓同步后再创建保护");
         }
         if (state != null && state.getPositionId() != null
@@ -329,25 +336,38 @@ public class DualHedgeOrderFactRecoveryService {
             .eq(QuantTrade::getCredentialId, round.getCredentialId())
             .eq(QuantTrade::getExchangeOrderId, order.orderId()));
         if (trades.isEmpty()) {
+            log.warn("双开订单缺少本地成交明细，暂不确认保护安装 hedgeRoundKey={} symbol={} leg={} exchangeOrderId={} executedQuantity={}",
+                round.getHedgeRoundKey(), round.getSymbol(), leg, order.orderId(), order.executedQuantity());
             return false;
         }
         BigDecimal recordedQuantity = BigDecimal.ZERO;
         for (QuantTrade trade : trades) {
-            if (!round.getSymbol().equalsIgnoreCase(trade.getSymbol())
-                || !leg.equalsIgnoreCase(trade.getPositionSide())
-                || !("LONG".equals(leg) ? "BUY" : "SELL").equalsIgnoreCase(trade.getSide())
-                || trade.getExchangeTradeId() == null
-                || trade.getQuantity() == null || trade.getQuantity().signum() <= 0
-                || trade.getPrice() == null || trade.getPrice().signum() <= 0
-                || trade.getTradeTime() == null
-                || trade.getCommission() == null
-                || trade.getCommissionAsset() == null || trade.getCommissionAsset().isBlank()
-                || trade.getRealizedPnl() == null) {
+            String invalidField = null;
+            if (!round.getSymbol().equalsIgnoreCase(trade.getSymbol())) invalidField = "symbol";
+            else if (!leg.equalsIgnoreCase(trade.getPositionSide())) invalidField = "positionSide";
+            else if (!("LONG".equals(leg) ? "BUY" : "SELL").equalsIgnoreCase(trade.getSide())) invalidField = "side";
+            else if (trade.getExchangeTradeId() == null) invalidField = "exchangeTradeId";
+            else if (trade.getQuantity() == null || trade.getQuantity().signum() <= 0) invalidField = "quantity";
+            else if (trade.getPrice() == null || trade.getPrice().signum() <= 0) invalidField = "price";
+            else if (trade.getTradeTime() == null) invalidField = "tradeTime";
+            else if (trade.getCommission() == null) invalidField = "commission";
+            else if (trade.getCommissionAsset() == null || trade.getCommissionAsset().isBlank()) invalidField = "commissionAsset";
+            else if (trade.getRealizedPnl() == null) invalidField = "realizedPnl";
+            if (invalidField != null) {
+                log.warn("双开订单成交明细字段不完整 hedgeRoundKey={} symbol={} leg={} exchangeOrderId={} tradeId={} invalidField={}",
+                    round.getHedgeRoundKey(), round.getSymbol(), leg, order.orderId(),
+                    trade.getExchangeTradeId(), invalidField);
                 return false;
             }
             recordedQuantity = recordedQuantity.add(trade.getQuantity());
         }
-        return order.executedQuantity() != null && recordedQuantity.compareTo(order.executedQuantity()) == 0;
+        if (order.executedQuantity() == null || recordedQuantity.compareTo(order.executedQuantity()) != 0) {
+            log.warn("双开订单成交数量汇总不一致 hedgeRoundKey={} symbol={} leg={} exchangeOrderId={} executedQuantity={} recordedTradeQuantity={} tradeCount={}",
+                round.getHedgeRoundKey(), round.getSymbol(), leg, order.orderId(), order.executedQuantity(),
+                recordedQuantity, trades.size());
+            return false;
+        }
+        return true;
     }
 
     private QuantOrder findLocalOrder(QuantStrategyHedgeRound round, String clientOrderId, Long exchangeOrderId) {
