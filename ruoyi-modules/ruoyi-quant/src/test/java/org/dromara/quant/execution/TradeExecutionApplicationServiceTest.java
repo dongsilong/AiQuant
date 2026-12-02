@@ -36,6 +36,7 @@ class TradeExecutionApplicationServiceTest {
         assertEquals(ExecutionOutcomeException.Outcome.NOT_SENT, failure.outcome());
         assertEquals(ExecutionOutcomeException.Stage.APPLICATION_PREFLIGHT, failure.stage());
         verify(executionPort, never()).open(any());
+        verify(executionPort, never()).openForHedgeRound(any());
     }
 
     @Test
@@ -55,6 +56,7 @@ class TradeExecutionApplicationServiceTest {
         assertEquals(ExecutionOutcomeException.Outcome.UNKNOWN, failure.outcome());
         assertEquals(ExecutionOutcomeException.Stage.IDEMPOTENCY_RESERVATION, failure.stage());
         verify(executionPort, never()).open(any());
+        verify(executionPort, never()).openForHedgeRound(any());
     }
 
     @Test
@@ -72,6 +74,7 @@ class TradeExecutionApplicationServiceTest {
         assertEquals(ExecutionOutcomeException.Outcome.UNKNOWN, failure.outcome());
         assertEquals(ExecutionOutcomeException.Stage.IDEMPOTENCY_RESERVATION, failure.stage());
         verify(executionPort, never()).open(any());
+        verify(executionPort, never()).openForHedgeRound(any());
     }
 
     @Test
@@ -86,6 +89,7 @@ class TradeExecutionApplicationServiceTest {
             10, "ISOLATED", "regular:OPEN", Instant.parse("2026-11-25T07:00:00Z"), 1L, "regular:LONG"));
         verify(executionRecords, never()).find(any(), anyString());
         verify(executionPort, never()).open(any());
+        verify(executionPort, never()).openForHedgeRound(any());
     }
 
     private static TradeExecutionApplicationService service(QuantCredentialMapper credentials,
