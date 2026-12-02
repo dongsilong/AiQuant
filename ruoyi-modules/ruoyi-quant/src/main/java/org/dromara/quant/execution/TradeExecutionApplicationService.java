@@ -51,6 +51,10 @@ public class TradeExecutionApplicationService {
      */
     private final TradeExecutionPort executionPort;
     /**
+     * 执行幂等记录，用于前置失败时排除同一幂等键已有的旧订单事实。
+     */
+    private final ExecutionRecordService executionRecordService;
+    /**
      * 量化模块配置。
      */
     private final QuantProperties properties;
@@ -246,6 +250,19 @@ public class TradeExecutionApplicationService {
                 resolvedPositionSide, idempotencyKey, credential.getRunMode(), symbolRule(symbolEntity), leverage, marginMode, safety(credential, risk, true), notional,
                 eventTime == null ? null : eventTime.plusMillis(Math.max(1, properties.getMarket().getMaxEventAgeMillis())), eventTime, credentialRuntimeVersion, positionCycleKey);
         } catch (RuntimeException ex) {
+            if (credentialId != null && idempotencyKey != null && !idempotencyKey.isBlank()) {
+                try {
+                    var existing = executionRecordService.find(credentialId, idempotencyKey);
+                    if (existing != null && !"FAILED".equalsIgnoreCase(existing.getExecutionStatus())) {
+                        throw ExecutionOutcomeException.unknown(ExecutionOutcomeException.Stage.IDEMPOTENCY_RESERVATION, ex);
+                    }
+                } catch (ExecutionOutcomeException outcome) {
+                    throw outcome;
+                } catch (RuntimeException lookupEx) {
+                    ex.addSuppressed(lookupEx);
+                    throw ExecutionOutcomeException.unknown(ExecutionOutcomeException.Stage.IDEMPOTENCY_RESERVATION, ex);
+                }
+            }
             throw ExecutionOutcomeException.notSent(ExecutionOutcomeException.Stage.APPLICATION_PREFLIGHT, ex);
         }
         return executionPort.open(command);
