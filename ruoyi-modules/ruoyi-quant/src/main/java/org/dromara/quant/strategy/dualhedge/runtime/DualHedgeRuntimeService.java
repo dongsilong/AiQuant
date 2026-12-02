@@ -258,8 +258,9 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
                 && evaluation.klineOpenTime().equals(runtime.blockedSignalKlineOpenTime)
                 && diagnosticNow >= runtime.nextBlockingRoundRecheckAt;
             boolean sameKlineAlreadyPersisted = evaluation != null
-                && evaluation.klineOpenTime().equals(runtime.lastSignalPersistedKlineOpenTime)
-                && !blockedRoundRecheckDue;
+                && isSameKlineSignalSuppressed(evaluation.klineOpenTime(),
+                    runtime.lastSignalPersistedKlineOpenTime, runtime.blockedSignalKlineOpenTime,
+                    runtime.nextBlockingRoundRecheckAt, diagnosticNow);
             boolean signalGenerationEligible = decisionFresh && evaluation.entryApproved()
                 && !pendingSignalPresent && !sameKlineAlreadyPersisted;
             String signalGateReason = evaluation == null ? "EVALUATION_NOT_READY"
@@ -433,6 +434,16 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
             log.error("双开入场信号参数快照序列化失败 instanceId={} symbol={} klineOpenTime={}",
                 runtime.instance.getId(), runtime.symbol.getSymbol(), signal.klineOpenTime(), ex);
         }
+    }
+
+    static boolean isSameKlineSignalSuppressed(Instant currentKlineOpenTime,
+                                                 Instant lastSignalPersistedKlineOpenTime,
+                                                 Instant blockedSignalKlineOpenTime,
+                                                 long nextBlockingRoundRecheckAt,
+                                                 long nowMillis) {
+        return currentKlineOpenTime != null && currentKlineOpenTime.equals(lastSignalPersistedKlineOpenTime)
+            && !(currentKlineOpenTime.equals(blockedSignalKlineOpenTime)
+                && nowMillis >= nextBlockingRoundRecheckAt);
     }
 
     static boolean isPendingSignalFresh(Instant signalEventTime, Instant receivedAt,
