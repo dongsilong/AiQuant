@@ -47,6 +47,28 @@ class DualHedgeSignalDispatchServiceTest {
         instanceMapper, strategyMapper, strategySymbolMapper, credentialMapper, symbolMapper, properties);
 
     @Test
+    @Test
+    void pendingRecoveryLeaseFailureKeepsRoundBlockedAndRecordsBlockerReason() {
+        QuantStrategyHedgeRound round = round();
+        round.setStatus(StrategyHedgeRoundService.STATUS_DEGRADED);
+        QuantCredential credential = new QuantCredential();
+        credential.setId(3L);
+        credential.setStatus("0");
+        credential.setRunMode("TESTNET");
+        credential.setCredentialRuntimeVersion(7L);
+        when(roundService.findPendingRecoveryRounds()).thenReturn(java.util.List.of(round));
+        when(credentialMapper.selectById(3L)).thenReturn(credential);
+        when(leaseService.acquireOrRenew(2L, 3L, "BTCUSDT", 7L)).thenReturn(false);
+        when(leaseService.inspectTradeLeaseAcquireBlockers(2L, 3L, "BTCUSDT", 7L))
+            .thenReturn("ACTIVE_POSITION_OR_PENDING_ACTION");
+
+        service.renewPendingExecutionLeases();
+
+        verify(leaseService).inspectTradeLeaseAcquireBlockers(2L, 3L, "BTCUSDT", 7L);
+        verifyNoInteractions(executionService);
+        assertEquals(StrategyHedgeRoundService.STATUS_DEGRADED, round.getStatus());
+    }
+
     void waitsForTradingPreparationBeforeClaimingTheSignal() {
         QuantStrategyHedgeRound round = round();
         configureAccount(round);
