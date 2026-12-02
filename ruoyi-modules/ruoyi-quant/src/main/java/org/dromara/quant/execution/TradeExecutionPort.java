@@ -10,6 +10,13 @@ public interface TradeExecutionPort {
     ExecutionResult open(OpenPositionCommand command);
 
     /**
+     * 双开轮次专用开仓入口。默认保持其他执行端口的原有行为。
+     */
+    default ExecutionResult openForHedgeRound(OpenPositionCommand command) {
+        return open(command);
+    }
+
+    /**
      * 执行减仓或全平流程。
      */
     ExecutionResult close(ClosePositionCommand command);
