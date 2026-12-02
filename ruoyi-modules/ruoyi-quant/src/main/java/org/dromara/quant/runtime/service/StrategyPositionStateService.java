@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import lombok.RequiredArgsConstructor;
 import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
 import org.dromara.quant.runtime.mapper.QuantStrategyPositionStateMapper;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -151,6 +152,38 @@ public class StrategyPositionStateService {
             replacement.setId(null);
             replacement.setVersion(null);
             save(replacement);
+        }
+    }
+
+    /**
+     * 仅插入全新策略持仓状态；若其他节点已创建该实例/持仓腿状态，拒绝转为更新。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void insertNew(QuantStrategyPositionState state) {
+        if (state == null || state.getInstanceId() == null || state.getId() != null) {
+            throw new IllegalArgumentException("新增策略持仓状态缺少有效实例身份或已包含主键");
+        }
+        if (state.getLegKey() == null || state.getLegKey().isBlank()) {
+            state.setLegKey("SINGLE");
+        }
+        Object lock = locks.computeIfAbsent(state.getInstanceId(), ignored -> new Object());
+        synchronized (lock) {
+            state.setUpdatedAt(LocalDateTime.now(ZoneId.of("Asia/Shanghai")));
+            state.setVersion(0);
+            if (state.getHighestStep() == null) state.setHighestStep(0);
+            if (state.getConfirmedProtectionStep() == null) state.setConfirmedProtectionStep(0);
+            if (state.getFirstTakeProfitTriggered() == null) state.setFirstTakeProfitTriggered(false);
+            if (state.getExchangeProtectionReady() == null) state.setExchangeProtectionReady(false);
+            if (state.getPendingNotFoundConfirmations() == null) state.setPendingNotFoundConfirmations(0);
+            if (state.getRecoveryRequired() == null) state.setRecoveryRequired(false);
+            if (state.getUnsafeRecovery() == null) state.setUnsafeRecovery(false);
+            try {
+                if (mapper.insert(state) != 1) {
+                    throw new StateConflictException(state.getInstanceId());
+                }
+            } catch (DuplicateKeyException ex) {
+                throw new StateConflictException(state.getInstanceId());
+            }
         }
     }
 
