@@ -140,10 +140,22 @@ public class StrategyOrderIntentService {
                 || !equalsId(prior.get("strategy_instance_id"), order.getStrategyInstanceId())
                 || !role.name().equals(prior.get("fill_role"))
                 || !logicalPositionSide.equals(prior.get("position_side"))
-                || !positionCycleKey.equals(prior.get("position_cycle_key"))
                 || !side.equals(prior.get("exchange_side"))
                 || !order.getClientOrderId().equals(prior.get("client_order_id"))) {
                 throw new IllegalStateException("历史 TESTNET 策略订单来源与既有不可变记录冲突", replay);
+            }
+            if (prior.get("position_cycle_key") == null) {
+                int updated = mapper.backfillLegacyPositionCycleKey(order.getCredentialId(), symbol, order.getExchangeOrderId(),
+                    order.getStrategyId(), order.getStrategyInstanceId(), logicalPositionSide, role.name(), side,
+                    order.getClientOrderId(), positionCycleKey);
+                if (updated != 1) {
+                    Map<String, Object> latest = mapper.find(order.getCredentialId(), symbol, order.getExchangeOrderId());
+                    if (latest == null || !positionCycleKey.equals(latest.get("position_cycle_key"))) {
+                        throw new IllegalStateException("旧策略订单周期键回填失败或发生并发冲突", replay);
+                    }
+                }
+            } else if (!positionCycleKey.equals(prior.get("position_cycle_key"))) {
+                throw new IllegalStateException("历史 TESTNET 策略订单周期键与既有记录冲突", replay);
             }
         }
     }
