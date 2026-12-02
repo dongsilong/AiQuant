@@ -37,6 +37,7 @@ class UnifiedTradeExecutionServiceTest {
         var gateway = mock(ExchangeGateway.class);
         var records = mock(ExecutionRecordService.class);
         when(records.tryCreatePending(any(), any(), any(), any(), any(), any(), any())).thenReturn(new QuantExecutionRecord());
+        when(records.failed(any(), anyString())).thenReturn(true);
         var rule = new ExchangeGateway.SymbolRule("BTCUSDT", "USDT", 2, 0, new BigDecimal("0.01"), BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE, "TRADING");
         when(gateway.queryTradingRule(any(), any())).thenReturn(rule);
         var capacity = mock(org.dromara.quant.risk.OpenCapacityService.class);
@@ -70,8 +71,9 @@ class UnifiedTradeExecutionServiceTest {
         ReflectionTestUtils.setField(service, "quantProperties", quantProperties);
 
         var safety = new ExecutionSafetyContext(true, true, true, true, true, true, true, true);
-        assertThrows(IllegalStateException.class, () -> service.open(new OpenPositionCommand(1L, 2L, 3L, new ExchangeGateway.Credential("key", "secret", "HMAC", "LIVE"),
+        var failure = assertThrows(ExecutionOutcomeException.class, () -> service.open(new OpenPositionCommand(1L, 2L, 3L, new ExchangeGateway.Credential("key", "secret", "HMAC", "LIVE"),
             "BTCUSDT", "BUY", "MARKET", BigDecimal.ONE, BigDecimal.TEN, null, "account-epoch-change", "LIVE", rule, 1, "ISOLATED", safety)));
+        assertEquals(ExecutionOutcomeException.Outcome.NOT_SENT, failure.outcome());
 
         verify(lease).requireCurrentEpoch(1L, 17L);
         verify(dispatcher).notSent(any(LiveOrderDispatcher.Ticket.class));
@@ -193,13 +195,15 @@ class UnifiedTradeExecutionServiceTest {
         var gateway = mock(ExchangeGateway.class);
         var records = mock(ExecutionRecordService.class);
         when(records.tryCreatePending(any(), any(), any(), any(), any(), any(), any())).thenReturn(new QuantExecutionRecord());
+        when(records.failed(any(), anyString())).thenReturn(true);
         when(gateway.placeOrder(any())).thenReturn(new ExchangeGateway.OrderResult(1L, "test", "FILLED"));
         var rule = new ExchangeGateway.SymbolRule("BTCUSDT", "USDT", 2, 0, new BigDecimal("0.01"), BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE, "TRADING");
         var service = new UnifiedTradeExecutionService(gateway, mock(LiveTradingGate.class), records, mock(OrderLedgerService.class),
             mock(org.dromara.quant.risk.OpenCapacityService.class), mock(org.dromara.quant.market.AccountPositionCache.class), balanceCache(),
             mock(TradingPreparationService.class));
-        assertThrows(org.dromara.quant.risk.OpenCapacityService.CapacityBlockedException.class, () -> service.open(new OpenPositionCommand(1L, 2L, 3L, null, "BTCUSDT", "BUY",
+        var failure = assertThrows(ExecutionOutcomeException.class, () -> service.open(new OpenPositionCommand(1L, 2L, 3L, null, "BTCUSDT", "BUY",
             "MARKET", BigDecimal.ONE, BigDecimal.TEN, null, "not-prepared", "TESTNET", rule, 1, "ISOLATED", null)));
+        assertEquals(ExecutionOutcomeException.Outcome.NOT_SENT, failure.outcome());
         verify(gateway, never()).setMarginType(any(), any(), any());
         verify(gateway, never()).setLeverage(any(), any(), anyInt());
         verify(gateway, never()).placeOrder(any());
@@ -229,14 +233,17 @@ class UnifiedTradeExecutionServiceTest {
             ExecutionRecordService records = mock(ExecutionRecordService.class);
             QuantExecutionRecord record = new QuantExecutionRecord();
             when(records.tryCreatePending(any(), any(), any(), any(), any(), any(), any())).thenReturn(record);
+            when(records.failed(eq(record), anyString())).thenReturn(rejected);
             RuntimeException failure = rejected ? new org.dromara.quant.exchange.ExchangeTradingPort.OrderRejectedException(-4023, "step size") : new IllegalStateException(
                 "timeout", new java.net.SocketTimeoutException());
             when(gateway.placeOrder(any())).thenThrow(failure);
             var rule = new ExchangeGateway.SymbolRule("ONDOUSDT", "USDT", 2, 1, new BigDecimal("0.01"), BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE, "TRADING");
             var service = new UnifiedTradeExecutionService(gateway, mock(LiveTradingGate.class), records, mock(OrderLedgerService.class),
                 mock(org.dromara.quant.risk.OpenCapacityService.class), mock(org.dromara.quant.market.AccountPositionCache.class), balanceCache(), preparation(gateway));
-            assertThrows(RuntimeException.class, () -> service.open(new OpenPositionCommand(1L, 2L, 3L, new ExchangeGateway.Credential("test", "test", "HMAC", "TESTNET"),
+            RuntimeException executionFailure = assertThrows(RuntimeException.class, () -> service.open(new OpenPositionCommand(1L, 2L, 3L, new ExchangeGateway.Credential("test", "test", "HMAC", "TESTNET"),
                 "ONDOUSDT", "BUY", "MARKET", BigDecimal.TEN, BigDecimal.TEN, null, "test", "TESTNET", rule, null, null, null)));
+            assertEquals(rejected ? ExecutionOutcomeException.Outcome.NOT_SENT : ExecutionOutcomeException.Outcome.UNKNOWN,
+                ((ExecutionOutcomeException) executionFailure).outcome());
             if (rejected) {
                 verify(records).failed(eq(record), any());
                 verify(records, never()).markUnknown(any(), any());
@@ -254,12 +261,14 @@ class UnifiedTradeExecutionServiceTest {
         var capacity = mock(org.dromara.quant.risk.OpenCapacityService.class);
         var record = new QuantExecutionRecord();
         when(records.tryCreatePending(any(), any(), any(), any(), any(), any(), any())).thenReturn(record);
+        when(records.failed(eq(record), anyString())).thenReturn(true);
         when(gateway.placeOrder(any())).thenThrow(new org.dromara.quant.exchange.ExchangeTradingPort.OrderNotSentException("expired before HTTP"));
         var rule = new ExchangeGateway.SymbolRule("BTCUSDT", "USDT", 2, 0, new BigDecimal("0.01"), BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE, "TRADING");
         var service = new UnifiedTradeExecutionService(gateway, mock(LiveTradingGate.class), records, mock(OrderLedgerService.class), capacity,
             mock(org.dromara.quant.market.AccountPositionCache.class), balanceCache(), preparation(gateway));
-        assertThrows(org.dromara.quant.exchange.ExchangeTradingPort.OrderNotSentException.class, () -> service.open(new OpenPositionCommand(1L, 2L, 3L, null, "BTCUSDT", "BUY",
+        var failure = assertThrows(ExecutionOutcomeException.class, () -> service.open(new OpenPositionCommand(1L, 2L, 3L, null, "BTCUSDT", "BUY",
             "MARKET", BigDecimal.ONE, BigDecimal.TEN, null, "unsent", "TESTNET", rule, 1, "ISOLATED", null)));
+        assertEquals(ExecutionOutcomeException.Outcome.NOT_SENT, failure.outcome());
         verify(records).failed(eq(record), any());
         verify(records, never()).markUnknown(any(), any());
         verify(capacity).releaseFailed(1L, "unsent");
@@ -289,6 +298,7 @@ class UnifiedTradeExecutionServiceTest {
         var capacity = mock(org.dromara.quant.risk.OpenCapacityService.class);
         var record = new QuantExecutionRecord();
         when(records.tryCreatePending(any(), any(), any(), any(), any(), any(), any())).thenReturn(record);
+        when(records.failed(eq(record), anyString())).thenReturn(true);
         doThrow(new org.dromara.quant.risk.OpenCapacityService.CapacityBlockedException("策略最大持仓数已达到")).when(capacity).reserve(any(), any(), any(), any(), anyBoolean());
         var positions = mock(org.dromara.quant.market.AccountPositionCache.class);
         when(positions.requirePositions(1L)).thenReturn(java.util.List.of());
@@ -296,7 +306,8 @@ class UnifiedTradeExecutionServiceTest {
             positions, balanceCache(), preparation(gateway));
         var rule = new ExchangeGateway.SymbolRule("BTCUSDT", "USDT", 2, 0, new BigDecimal("0.01"), BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE, "TRADING");
         var command = new OpenPositionCommand(1L, 2L, 3L, null, "BTCUSDT", "BUY", "MARKET", BigDecimal.ONE, BigDecimal.TEN, null, "blocked", "TESTNET", rule, 1, "ISOLATED", null);
-        assertThrows(org.dromara.quant.risk.OpenCapacityService.CapacityBlockedException.class, () -> service.open(command));
+        var failure = assertThrows(ExecutionOutcomeException.class, () -> service.open(command));
+        assertEquals(ExecutionOutcomeException.Outcome.NOT_SENT, failure.outcome());
         verify(gateway, never()).placeOrder(any());
         verify(gateway, never()).setLeverage(any(), any(), anyInt());
         verify(records).failed(eq(record), contains("策略最大持仓数"));
@@ -307,11 +318,13 @@ class UnifiedTradeExecutionServiceTest {
         var gateway = mock(ExchangeGateway.class);
         var records = mock(ExecutionRecordService.class);
         when(records.tryCreatePending(any(), any(), any(), any(), any(), any(), any())).thenReturn(new QuantExecutionRecord());
+        when(records.failed(any(), anyString())).thenReturn(true);
         var service = new UnifiedTradeExecutionService(gateway, mock(LiveTradingGate.class), records, mock(OrderLedgerService.class),
             mock(org.dromara.quant.risk.OpenCapacityService.class), mock(org.dromara.quant.market.AccountPositionCache.class), balanceCache(), preparation(gateway));
         var command = new OpenPositionCommand(1L, 2L, 3L, null, "BTCUSDT", "BUY", "MARKET", BigDecimal.ONE, null, null, "expired", "TESTNET", null, 1, "ISOLATED", null,
             BigDecimal.TEN, java.time.Instant.now().minusSeconds(1));
-        assertThrows(org.dromara.quant.risk.OpenCapacityService.CapacityBlockedException.class, () -> service.open(command));
+        var failure = assertThrows(ExecutionOutcomeException.class, () -> service.open(command));
+        assertEquals(ExecutionOutcomeException.Outcome.NOT_SENT, failure.outcome());
         verify(gateway, never()).queryPrice(any());
         verify(gateway, never()).placeOrder(any());
     }
@@ -340,11 +353,13 @@ class UnifiedTradeExecutionServiceTest {
         var capacity = mock(org.dromara.quant.risk.OpenCapacityService.class);
         var cache = mock(org.dromara.quant.market.AccountPositionCache.class);
         when(records.tryCreatePending(any(), any(), any(), any(), any(), any(), any())).thenReturn(new QuantExecutionRecord());
+        when(records.failed(any(), anyString())).thenReturn(true);
         when(cache.requirePositions(1L)).thenThrow(new org.dromara.quant.risk.OpenCapacityService.CapacityBlockedException("账户持仓流未就绪"));
         var service = new UnifiedTradeExecutionService(gateway, mock(LiveTradingGate.class), records, mock(OrderLedgerService.class), capacity, cache, balanceCache(),
             preparation(gateway));
-        assertThrows(org.dromara.quant.risk.OpenCapacityService.CapacityBlockedException.class, () -> service.open(new OpenPositionCommand(1L, 2L, 3L, null, "BTCUSDT", "BUY",
+        var failure = assertThrows(ExecutionOutcomeException.class, () -> service.open(new OpenPositionCommand(1L, 2L, 3L, null, "BTCUSDT", "BUY",
             "MARKET", BigDecimal.ONE, BigDecimal.TEN, null, "offline", "TESTNET", null, null, null, null)));
+        assertEquals(ExecutionOutcomeException.Outcome.NOT_SENT, failure.outcome());
         verify(capacity, never()).reserve(any(), any(), any(), any());
         verify(gateway, never()).placeOrder(any());
         verify(gateway, never()).queryPositions(any(), any());
@@ -560,12 +575,14 @@ class UnifiedTradeExecutionServiceTest {
         var gateway = mock(ExchangeGateway.class);
         var records = mock(ExecutionRecordService.class);
         when(records.tryCreatePending(any(), any(), any(), any(), any(), any(), any())).thenReturn(new QuantExecutionRecord());
+        when(records.failed(any(), anyString())).thenReturn(true);
         var rule = new ExchangeGateway.SymbolRule("BTCUSDT", "USDT", 2, 0, new BigDecimal("0.01"), BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE, "TRADING");
         var service = new UnifiedTradeExecutionService(gateway, new LiveTradingGate(), records, mock(OrderLedgerService.class),
             mock(org.dromara.quant.risk.OpenCapacityService.class), mock(org.dromara.quant.market.AccountPositionCache.class), balanceCache(), preparation(gateway));
-        assertThrows(LiveTradingGate.LiveTradingBlockedException.class, () -> service.open(new OpenPositionCommand(1L, 2L, 3L, new ExchangeGateway.Credential("test", "test",
+        var failure = assertThrows(ExecutionOutcomeException.class, () -> service.open(new OpenPositionCommand(1L, 2L, 3L, new ExchangeGateway.Credential("test", "test",
             "HMAC", "LIVE"), "BTCUSDT", "BUY", "MARKET", BigDecimal.ONE, BigDecimal.TEN, null, "blocked-live", "LIVE", rule, 10, "ISOLATED", new ExecutionSafetyContext(false,
             true, true, true, true, true, true, true))));
+        assertEquals(ExecutionOutcomeException.Outcome.NOT_SENT, failure.outcome());
         verify(gateway, never()).placeOrder(any());
     }
 
