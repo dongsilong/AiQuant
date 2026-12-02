@@ -25,6 +25,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.util.List;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 从持久化信号接管双开订单派发；各节点通过策略运行租约和轮次乐观锁竞争唯一执行权。
@@ -47,6 +48,7 @@ public class DualHedgeSignalDispatchService {
     private final QuantCredentialMapper credentialMapper;
     private final QuantSymbolMapper symbolMapper;
     private final QuantProperties properties;
+    private final ConcurrentHashMap<String, Long> nextLeaseFailureDiagnosticAt = new ConcurrentHashMap<>();
 
     /**
      * 未决双开订单必须持续占有账户交易租约，避免 UNKNOWN/部分成交期间其他策略接管同一交易对。
@@ -60,11 +62,20 @@ public class DualHedgeSignalDispatchService {
             }
             if (!leaseService.acquireOrRenew(round.getInstanceId(), round.getCredentialId(),
                 round.getSymbol(), credential.getCredentialRuntimeVersion())) {
-                var activeLeaseOwner = leaseService.inspectActiveLeaseOwner(
-                    round.getCredentialId(), round.getSymbol(), round.getInstanceId());
-                log.error("双开未决轮次未能续期账户交易租约，继续保持订单恢复阻断 hedgeRoundKey={} instanceId={} credentialId={} symbol={} status={} credentialRuntimeVersion={} activeTradeLeaseOwner={}",
-                    round.getHedgeRoundKey(), round.getInstanceId(), round.getCredentialId(), round.getSymbol(),
-                    round.getStatus(), credential.getCredentialRuntimeVersion(), activeLeaseOwner);
+                long now = System.currentTimeMillis();
+                Long nextLogAt = nextLeaseFailureDiagnosticAt.get(round.getHedgeRoundKey());
+                if (nextLogAt == null || now >= nextLogAt) {
+                    nextLeaseFailureDiagnosticAt.put(round.getHedgeRoundKey(), now + 60_000L);
+                    var activeLeaseOwner = leaseService.inspectActiveLeaseOwner(
+                        round.getCredentialId(), round.getSymbol(), round.getInstanceId());
+                    String blockerReasons = leaseService.inspectTradeLeaseAcquireBlockers(round.getInstanceId(),
+                        round.getCredentialId(), round.getSymbol(), credential.getCredentialRuntimeVersion());
+                    log.error("双开未决轮次未取得账户交易租约，继续保持订单恢复阻断 hedgeRoundKey={} instanceId={} credentialId={} symbol={} status={} credentialRuntimeVersion={} activeTradeLeaseOwner={} blockerReasons={} nextDiagnosticAfterSeconds=60",
+                        round.getHedgeRoundKey(), round.getInstanceId(), round.getCredentialId(), round.getSymbol(),
+                        round.getStatus(), credential.getCredentialRuntimeVersion(), activeLeaseOwner, blockerReasons);
+                }
+            } else {
+                nextLeaseFailureDiagnosticAt.remove(round.getHedgeRoundKey());
             }
         }
     }
