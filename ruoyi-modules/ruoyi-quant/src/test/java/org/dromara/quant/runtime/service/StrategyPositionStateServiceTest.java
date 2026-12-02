@@ -33,6 +33,21 @@ class StrategyPositionStateServiceTest {
     }
 
     @Test
+    void insertNewNeverFallsBackToUpdatingAConcurrentExistingState() {
+        var state = state("OPEN", null, true, true);
+        state.setId(null);
+        state.setLegKey("LONG");
+        when(mapper.insert(state)).thenThrow(new org.springframework.dao.DuplicateKeyException("duplicate"));
+
+        org.junit.jupiter.api.Assertions.assertThrows(StrategyPositionStateService.StateConflictException.class,
+            () -> service.insertNew(state));
+
+        verify(mapper).insert(state);
+        verify(mapper, never()).selectOne(any());
+        verify(mapper, never()).updateById(any());
+    }
+
+    @Test
     void closedProtectionCleanupQueryReturnsMapperResults() {
         var pending = state("CLOSED", null, true, true);
         pending.setPositionQty(BigDecimal.ZERO);
