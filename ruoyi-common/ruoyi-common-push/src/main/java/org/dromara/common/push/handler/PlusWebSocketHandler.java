@@ -17,6 +17,7 @@ import org.springframework.web.socket.handler.AbstractWebSocketHandler;
 import org.springframework.web.socket.handler.ConcurrentWebSocketSessionDecorator;
 
 import java.io.IOException;
+import java.nio.channels.ClosedChannelException;
 import java.util.List;
 
 /**
@@ -118,14 +119,27 @@ public class PlusWebSocketHandler extends AbstractWebSocketHandler {
      */
     @Override
     public void handleTransportError(WebSocketSession session, Throwable exception) {
-        log.error("[transport error] sessionId: {}, exception:{}", session.getId(), exception.getMessage(), exception);
+        boolean peerClosed = false;
+        for (Throwable current = exception; current != null; current = current.getCause()) {
+            if (current instanceof ClosedChannelException) {
+                peerClosed = true;
+                break;
+            }
+        }
+        if (peerClosed) {
+            log.debug("[transport closed] sessionId: {}, cause=ClosedChannelException", session.getId());
+        } else {
+            log.error("[transport error] sessionId: {}, exception:{}", session.getId(),
+                exception == null ? null : exception.getMessage(), exception);
+        }
         LoginUser loginUser = (LoginUser) session.getAttributes().get(MessageConstants.LOGIN_USER_KEY);
         String token = (String) session.getAttributes().get(MessageConstants.LOGIN_TOKEN_KEY);
+        CloseStatus closeStatus = peerClosed ? CloseStatus.NORMAL : CloseStatus.SERVER_ERROR;
         if (ObjectUtil.hasNull(loginUser, token)) {
-            webSocketSessionManager.closeSession(session, CloseStatus.SERVER_ERROR);
+            webSocketSessionManager.closeSession(session, closeStatus);
             return;
         }
-        webSocketSessionManager.disconnect(loginUser.getUserId(), token, CloseStatus.SERVER_ERROR);
+        webSocketSessionManager.disconnect(loginUser.getUserId(), token, closeStatus);
     }
 
     /**
