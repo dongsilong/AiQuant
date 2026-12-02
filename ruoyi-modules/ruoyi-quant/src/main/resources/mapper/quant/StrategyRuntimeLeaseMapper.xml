@@ -76,6 +76,22 @@ WHERE credential_id=#{credentialId} AND symbol=#{symbol}
           )
           AND NOT EXISTS (
               SELECT 1
+              FROM quant_order o
+              WHERE o.strategy_instance_id<>#{instanceId}
+                AND o.credential_id=#{credentialId}
+                AND o.symbol=#{symbol}
+                AND o.exchange_order_id IS NOT NULL
+                AND COALESCE(o.executed_quantity, 0)>0
+                AND COALESCE((
+                    SELECT SUM(a.allocated_qty)
+                    FROM quant_strategy_fill_allocation a
+                    WHERE a.credential_id=o.credential_id
+                      AND a.symbol=o.symbol
+                      AND a.exchange_order_id=o.exchange_order_id
+                ), 0)<o.executed_quantity
+          )
+          AND NOT EXISTS (
+              SELECT 1
               FROM quant_strategy_instance i
               WHERE i.id<>#{instanceId}
                 AND i.credential_id=#{credentialId}
