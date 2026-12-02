@@ -8,6 +8,9 @@ import org.dromara.quant.credential.mapper.QuantCredentialMapper;
 import org.dromara.quant.execution.TradeExecutionApplicationService;
 import org.dromara.quant.execution.TradingPreparationService;
 import org.dromara.quant.market.domain.QuantSymbol;
+import org.dromara.quant.market.MarketEventFreshness;
+import org.dromara.quant.market.MarketStreamHub;
+import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.market.mapper.QuantSymbolMapper;
 import org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService;
 import org.dromara.quant.strategy.dualhedge.runtime.domain.QuantStrategyHedgeRound;
@@ -18,6 +21,7 @@ import org.dromara.quant.strategy.domain.QuantStrategySymbol;
 import org.dromara.quant.strategy.mapper.QuantStrategyInstanceMapper;
 import org.dromara.quant.strategy.mapper.QuantStrategyMapper;
 import org.dromara.quant.strategy.mapper.QuantStrategySymbolMapper;
+import org.dromara.quant.util.QuantJsonMapper;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
@@ -48,6 +52,8 @@ public class DualHedgeSignalDispatchService {
     private final QuantCredentialMapper credentialMapper;
     private final QuantSymbolMapper symbolMapper;
     private final QuantProperties properties;
+    private final MarketStreamHub marketStreamHub;
+    private final ExchangeGateway gateway;
     private final ConcurrentHashMap<String, Long> nextLeaseFailureDiagnosticAt = new ConcurrentHashMap<>();
 
     /**
@@ -85,12 +91,26 @@ public class DualHedgeSignalDispatchService {
      */
     @Scheduled(fixedDelay = 1000, initialDelay = 1000)
     public void dispatchReadySignals() {
-        for (QuantStrategyHedgeRound round : roundService.findSignalReady()) {
+        Instant scanStartedAt = Instant.now();
+        List<QuantStrategyHedgeRound> readyRounds = roundService.findSignalReady();
+        for (QuantStrategyHedgeRound round : readyRounds) {
+            Instant dispatchStartedAt = Instant.now();
+            long queueDelayMillis = round.getCreatedAt() == null ? -1L
+                : Math.max(0L, Duration.between(round.getCreatedAt().atZone(BUSINESS_ZONE).toInstant(),
+                    dispatchStartedAt).toMillis());
             try {
                 dispatchSignal(round);
             } catch (RuntimeException ex) {
                 log.warn("双开信号自动派发暂未完成 hedgeRoundKey={} instanceId={} symbol={}",
                     round.getHedgeRoundKey(), round.getInstanceId(), round.getSymbol(), ex);
+            } finally {
+                long processingMillis = Duration.between(dispatchStartedAt, Instant.now()).toMillis();
+                if (queueDelayMillis >= 1_000L || processingMillis >= 1_000L) {
+                    log.warn("双开信号派发调度延迟 hedgeRoundKey={} symbol={} createdAt={} scanStartedAt={} queueDelayMillis={} processingMillis={} scanElapsedMillis={} status={}",
+                        round.getHedgeRoundKey(), round.getSymbol(), round.getCreatedAt(), scanStartedAt,
+                        queueDelayMillis, processingMillis, Duration.between(scanStartedAt, Instant.now()).toMillis(),
+                        round.getStatus());
+                }
             }
         }
     }
@@ -105,12 +125,8 @@ public class DualHedgeSignalDispatchService {
         }
         Instant signalTime = round.getSignalEventTime().atZone(BUSINESS_ZONE).toInstant();
         long signalAgeMillis = Duration.between(signalTime, Instant.now()).toMillis();
-        if (signalAgeMillis > properties.getMarket().getMaxEventAgeMillis()) {
-            roundService.abortSignalReady(round);
-            log.warn("双开信号已超过允许的行情新鲜度，放弃追价派发 hedgeRoundKey={} signalAgeMillis={}",
-                round.getHedgeRoundKey(), signalAgeMillis);
-            return;
-        }
+        boolean signalExpired = signalAgeMillis > properties.getMarket().getMaxEventAgeMillis();
+        Instant dispatchEventTime = signalTime;
 
         QuantStrategyInstance instance = instanceMapper.selectById(round.getInstanceId());
         QuantStrategy strategy = strategyMapper.selectById(round.getStrategyId());
@@ -135,6 +151,59 @@ public class DualHedgeSignalDispatchService {
             log.warn("双开信号对应的实例、账户或交易对配置已失效，取消未派发信号 hedgeRoundKey={} instanceId={} credentialId={}",
                 round.getHedgeRoundKey(), round.getInstanceId(), round.getCredentialId());
             return;
+        }
+
+        if (signalExpired) {
+            Instant localNow = Instant.now();
+            Instant exchangeNow = localNow.plusMillis(gateway.exchangeTimeOffsetMillis(credential.getRunMode()));
+            Instant entryKlineOpenTime = round.getEntryKlineOpenTime() == null ? null
+                : round.getEntryKlineOpenTime().atZone(BUSINESS_ZONE).toInstant();
+            MarketStreamHub.ProtectionPriceSnapshot latestPrice = marketStreamHub.protectionPriceAt(
+                credential.getRunMode(), round.getSymbol(), exchangeNow);
+            Instant markTime = latestPrice == null ? null : latestPrice.markPriceTime();
+            Instant currentPeriodOpen = Instant.ofEpochSecond(Math.floorDiv(exchangeNow.getEpochSecond(), 900L) * 900L);
+            if (entryKlineOpenTime == null || round.getReferenceOpenPrice() == null
+                || round.getReferenceOpenPrice().signum() <= 0
+                || !entryKlineOpenTime.equals(currentPeriodOpen)
+                || latestPrice == null || latestPrice.markPrice() == null
+                || !MarketEventFreshness.isExchangeTimeFresh(markTime, exchangeNow,
+                    properties.getMarket().getMaxEventAgeMillis())
+                || markTime == null
+                || !Instant.ofEpochSecond(Math.floorDiv(markTime.getEpochSecond(), 900L) * 900L)
+                    .equals(entryKlineOpenTime)) {
+                roundService.abortSignalReady(round);
+                log.warn("双开超龄信号无法通过最新MARK行情复核，取消派发 hedgeRoundKey={} signalAgeMillis={} entryKlineOpenTime={} currentPeriodOpen={} markTime={} markPrice={}",
+                    round.getHedgeRoundKey(), signalAgeMillis, entryKlineOpenTime, currentPeriodOpen,
+                    markTime, latestPrice == null ? null : latestPrice.markPrice());
+                return;
+            }
+            Map<String, Object> signalParams;
+            try {
+                signalParams = QuantJsonMapper.readMap(round.getStrategyParamsSnapshot());
+            } catch (Exception ex) {
+                roundService.abortSignalReady(round);
+                log.error("双开超龄信号参数快照无法解析，取消派发 hedgeRoundKey={}",
+                    round.getHedgeRoundKey(), ex);
+                return;
+            }
+            DualHedgeSlopeSignalEvaluator.LiveEvaluation evaluation =
+                DualHedgeSlopeSignalEvaluator.evaluateLive("15m", entryKlineOpenTime,
+                    latestPrice.markPrice(), round.getReferenceOpenPrice(), signalParams).orElse(null);
+            if (evaluation == null || !evaluation.entryApproved()) {
+                roundService.abortSignalReady(round);
+                log.warn("双开超龄信号最新MARK斜率未达到开仓阈值，取消派发 hedgeRoundKey={} latestMarkPrice={} referenceOpenPrice={} latestAngleDegrees={} thresholdDegrees={}",
+                    round.getHedgeRoundKey(), latestPrice.markPrice(), round.getReferenceOpenPrice(),
+                    evaluation == null ? null : evaluation.angleDegrees(),
+                    evaluation == null ? null : evaluation.entryThresholdDegrees());
+                return;
+            }
+            round.setReferencePrice(latestPrice.markPrice());
+            round.setEntryAngleDegrees(evaluation.angleDegrees());
+            roundService.save(round);
+            dispatchEventTime = markTime;
+            log.info("双开超龄信号通过最新MARK斜率复核，继续交易准备与派发 hedgeRoundKey={} signalAgeMillis={} markTime={} markPrice={} referenceOpenPrice={} refreshedAngleDegrees={} thresholdDegrees={}",
+                round.getHedgeRoundKey(), signalAgeMillis, markTime, latestPrice.markPrice(),
+                round.getReferenceOpenPrice(), evaluation.angleDegrees(), evaluation.entryThresholdDegrees());
         }
 
         String configuredMarginMode = binding.getMarginMode() == null
@@ -211,9 +280,8 @@ public class DualHedgeSignalDispatchService {
                 return;
             }
             openingClaimed = true;
-            Instant eventTime = round.getSignalEventTime().atZone(BUSINESS_ZONE).toInstant();
             StrategyHedgeRoundExecutionService.DispatchResult result = executionService.dispatchOpening(
-                round, round.getReferencePrice(), eventTime, credential.getCredentialRuntimeVersion());
+                round, round.getReferencePrice(), dispatchEventTime, credential.getCredentialRuntimeVersion());
             log.info("双开信号自动派发完成 hedgeRoundKey={} symbol={} status={} message={}",
                 round.getHedgeRoundKey(), round.getSymbol(), result.status(), result.message());
         } finally {
