@@ -28,8 +28,8 @@ public class QuantRealtimeMarketController {
      */
     @SaCheckPermission("quant:terminal:list")
     @GetMapping("/price")
-    public R<ExchangeGateway.PriceSnapshot> price(@RequestParam String symbol) {
-        return R.ok(gateway.queryPrice(symbol));
+    public R<ExchangeGateway.PriceSnapshot> price(@RequestParam String symbol, @RequestParam String runMode) {
+        return R.ok(gateway.queryPrice(runMode, symbol));
     }
 
     /**
