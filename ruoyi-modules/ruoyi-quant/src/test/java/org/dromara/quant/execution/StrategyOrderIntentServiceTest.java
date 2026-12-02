@@ -1,6 +1,8 @@
 package org.dromara.quant.execution;
 
 import org.dromara.quant.exchange.ExchangeGateway;
+import org.dromara.quant.execution.domain.QuantExecutionRecord;
+import org.dromara.quant.order.domain.QuantOrder;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.dao.DuplicateKeyException;
@@ -74,6 +76,39 @@ class StrategyOrderIntentServiceTest {
             "fill_role", "OPEN", "position_side", "LONG", "position_cycle_key", "other-cycle",
             "exchange_side", "BUY", "client_order_id", "cid-1"));
         assertThrows(IllegalStateException.class, () -> service.record(1L, 2L, 3L, "OPEN", request("BUY", "LONG", false), result()));
+    }
+
+    @Test
+    void legacyTestnetOrderIntentRequiresMatchingConfirmedExecutionRecord() {
+        var order = new QuantOrder();
+        order.setCredentialId(1L);
+        order.setStrategyId(2L);
+        order.setStrategyInstanceId(3L);
+        order.setSymbol("BTCUSDT");
+        order.setExchangeOrderId(77L);
+        order.setClientOrderId("cid-1");
+        order.setSide("BUY");
+        order.setPositionSide("BOTH");
+        order.setReduceOnly(false);
+        var execution = new QuantExecutionRecord();
+        execution.setCredentialId(1L);
+        execution.setStrategyId(2L);
+        execution.setStrategyInstanceId(3L);
+        execution.setSymbol("BTCUSDT");
+        execution.setExchangeOrderId(77L);
+        execution.setClientOrderId("cid-1");
+        execution.setOperationType("OPEN");
+        execution.setExecutionStatus("CONFIRMED");
+        when(mapper.insert(anyLong(), anyString(), anyLong(), anyLong(), anyLong(), anyString(), anyString(),
+            anyString(), anyString(), anyString())).thenReturn(1);
+
+        service.recordLegacyVerified(order, execution, StrategyPositionAccounting.PositionSide.LONG,
+            StrategyPositionAccounting.Role.OPEN, "LEGACY-77");
+
+        verify(mapper).insert(1L, "BTCUSDT", 77L, 2L, 3L, "LONG", "OPEN", "LEGACY-77", "BUY", "cid-1");
+        execution.setExecutionStatus("UNKNOWN");
+        assertThrows(IllegalStateException.class, () -> service.recordLegacyVerified(order, execution,
+            StrategyPositionAccounting.PositionSide.LONG, StrategyPositionAccounting.Role.OPEN, "LEGACY-77"));
     }
 
     @Test
