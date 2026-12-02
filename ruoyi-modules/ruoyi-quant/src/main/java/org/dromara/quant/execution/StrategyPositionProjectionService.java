@@ -142,7 +142,18 @@ public class StrategyPositionProjectionService {
      */
     public void project(long credentialId, QuantOrder verifiedOrder, ExchangeGateway.TradeSnapshot trade,
                         StrategyPositionAccounting.PositionSide positionSide, StrategyPositionAccounting.Role verifiedRole) {
-        if (!project(credentialId, verifiedOrder, trade, positionSide, verifiedRole, "REBUILDING", true)) {
+        if (!project(credentialId, verifiedOrder, trade, positionSide, verifiedRole, "REBUILDING", true, true)) {
+            throw new IllegalStateException("Strategy fill projection is not rebuilding");
+        }
+    }
+
+    /**
+     * 历史回放只在最后一笔成交完成库存重建后同步 Runtime，避免旧周期覆盖当前持仓状态。
+     */
+    public void projectHistorical(long credentialId, QuantOrder verifiedOrder, ExchangeGateway.TradeSnapshot trade,
+                                  StrategyPositionAccounting.PositionSide positionSide, StrategyPositionAccounting.Role verifiedRole,
+                                  boolean synchronizeRuntime) {
+        if (!project(credentialId, verifiedOrder, trade, positionSide, verifiedRole, "REBUILDING", true, synchronizeRuntime)) {
             throw new IllegalStateException("Strategy fill projection is not rebuilding");
         }
     }
@@ -150,12 +161,12 @@ public class StrategyPositionProjectionService {
     /** 运行期成交只能在完整历史已核验的 READY 实例上增量投影。 */
     public boolean projectLive(long credentialId, QuantOrder verifiedOrder, ExchangeGateway.TradeSnapshot trade,
                                StrategyPositionAccounting.PositionSide positionSide, StrategyPositionAccounting.Role verifiedRole) {
-        return project(credentialId, verifiedOrder, trade, positionSide, verifiedRole, "READY", false);
+        return project(credentialId, verifiedOrder, trade, positionSide, verifiedRole, "READY", false, true);
     }
 
     private boolean project(long credentialId, QuantOrder verifiedOrder, ExchangeGateway.TradeSnapshot trade,
                             StrategyPositionAccounting.PositionSide positionSide, StrategyPositionAccounting.Role verifiedRole,
-                            String expectedProjectionStatus, boolean requireProjectionStatus) {
+                            String expectedProjectionStatus, boolean requireProjectionStatus, boolean synchronizeRuntime) {
         if (credentialId <= 0 || verifiedOrder == null || trade == null || verifiedOrder.getCredentialId() == null || verifiedOrder.getCredentialId() != credentialId || verifiedOrder.getStrategyId() == null || verifiedOrder.getStrategyId() <= 0 || verifiedOrder.getStrategyInstanceId() == null || verifiedOrder.getStrategyInstanceId() <= 0 || trade.tradeId() == null || trade.tradeId() <= 0 || trade.orderId() == null || trade.orderId() <= 0 || !trade.orderId().equals(verifiedOrder.getExchangeOrderId()) || trade.symbol() == null || verifiedOrder.getSymbol() == null || !trade.symbol().equalsIgnoreCase(verifiedOrder.getSymbol()) || trade.time() == null || trade.side() == null || !(trade.side().equalsIgnoreCase("BUY") || trade.side().equalsIgnoreCase("SELL")) || trade.quantity() == null || trade.price() == null || trade.commission() == null || trade.realizedPnl() == null || positionSide == null || verifiedRole == null || verifiedOrder.getPositionSide() == null || !(verifiedOrder.getPositionSide().equalsIgnoreCase("BOTH") || verifiedOrder.getPositionSide().equalsIgnoreCase(positionSide.name())) || trade.positionSide() != null && !trade.positionSide().equalsIgnoreCase(verifiedOrder.getPositionSide()) || verifiedOrder.getSide() == null || !verifiedOrder.getSide().equalsIgnoreCase(trade.side()) || verifiedRole == StrategyPositionAccounting.Role.OPEN && Boolean.TRUE.equals(verifiedOrder.getReduceOnly()) || verifiedRole == StrategyPositionAccounting.Role.CLOSE && !Boolean.TRUE.equals(verifiedOrder.getReduceOnly()) && !Boolean.TRUE.equals(verifiedOrder.getClosePosition())) {
             throw new IllegalStateException("Unverified strategy order, position side or OPEN/CLOSE origin");
         }
@@ -203,6 +214,8 @@ public class StrategyPositionProjectionService {
             if (row == null || asLong(row, "strategy_id") != strategyId) {
                 throw new IllegalStateException("Strategy ownership changed within inventory lock");
             }
+            var current = new StrategyPositionAccounting.State(decimal(row, "open_quantity"), decimal(row, "cost_basis"), decimal(row, "realized_pnl"), decimal(row, "commissions"
+            ), asLong(row, "cycle_number"));
             Map<String, Object> previous = mapper.existing(credentialId, symbol, trade.tradeId());
             if (previous != null) {
                 if (asLong(previous, "strategy_id") != strategyId || asLong(previous, "strategy_instance_id") != instanceId || asLong(previous, "exchange_order_id") != trade.orderId() || !positionSide.name().equals(previous.get("position_side")) || !verifiedRole.name().equals(previous.get("fill_role")) || !trade.side().equalsIgnoreCase(String.valueOf(previous.get("exchange_side"))) || !positionCycleKey.equals(previous.get("position_cycle_key")) || decimal(previous, "quantity").compareTo(trade.quantity()) != 0 || decimal(previous, "fill_price").compareTo(trade.price()) != 0 || decimal(previous, "commission").compareTo(trade.commission()) != 0 || !feeAsset.equals(previous.get("commission_asset")) || decimal(previous, "realized_pnl").compareTo(trade.realizedPnl()) != 0 || !when.equals(time(previous, "trade_time"))) {
@@ -211,6 +224,15 @@ public class StrategyPositionProjectionService {
                 if (cursorTime == null || cursorTime.isBefore(when)
                     || cursorTime.equals(when) && (cursorTradeId == null || cursorTradeId < trade.tradeId())) {
                     throw new IllegalStateException("Committed strategy fill is ahead of its instance projection cursor");
+                }
+                if (synchronizeRuntime) {
+                    BigDecimal currentEntryPrice = current.openQuantity().signum() == 0 ? null
+                        : current.costBasis().divide(current.openQuantity(), MathContext.DECIMAL128);
+                    String legKey = verifiedOrder.getPositionSide().equalsIgnoreCase("BOTH") ? "SINGLE" : positionSide.name();
+                    if (!runtimeProjection.updateFillProjection(instanceId, legKey, positionCycleKey,
+                        current.openQuantity(), currentEntryPrice, current.realizedPnl())) {
+                        throw new IllegalStateException("Runtime position state does not match the latest immutable position-cycle identity");
+                    }
                 }
                 return true;
             }
@@ -223,8 +245,6 @@ public class StrategyPositionProjectionService {
             if (previousTime != null && (when.isBefore(previousTime) || when.equals(previousTime) && previousId != null && trade.tradeId() <= previousId)) {
                 throw new IllegalStateException("Unordered historical fill; reconstruct from verified history first");
             }
-            var current = new StrategyPositionAccounting.State(decimal(row, "open_quantity"), decimal(row, "cost_basis"), decimal(row, "realized_pnl"), decimal(row, "commissions"
-            ), asLong(row, "cycle_number"));
             Object originalAsset = row.get("commission_asset");
             if (current.openQuantity().signum() > 0 && originalAsset != null && !feeAsset.equals(originalAsset)) {
                 throw new IllegalStateException("Mixed commission assets within one position cycle require separate financial ledgers");
@@ -261,11 +281,13 @@ public class StrategyPositionProjectionService {
                 feeAsset, next.cycle(), cycleId, when, trade.tradeId()) != 1) {
                 throw new IllegalStateException("Inventory CAS failed");
             }
-            BigDecimal entryPrice = next.openQuantity().signum() == 0 ? null
-                : next.costBasis().divide(next.openQuantity(), MathContext.DECIMAL128);
-            String legKey = verifiedOrder.getPositionSide().equalsIgnoreCase("BOTH") ? "SINGLE" : positionSide.name();
-            if (!runtimeProjection.updateFillProjection(instanceId, legKey, positionCycleKey, next.openQuantity(), entryPrice, next.realizedPnl())) {
-                throw new IllegalStateException("Runtime position state does not match the immutable position-cycle identity");
+            if (synchronizeRuntime) {
+                BigDecimal entryPrice = next.openQuantity().signum() == 0 ? null
+                    : next.costBasis().divide(next.openQuantity(), MathContext.DECIMAL128);
+                String legKey = verifiedOrder.getPositionSide().equalsIgnoreCase("BOTH") ? "SINGLE" : positionSide.name();
+                if (!runtimeProjection.updateFillProjection(instanceId, legKey, positionCycleKey, next.openQuantity(), entryPrice, next.realizedPnl())) {
+                    throw new IllegalStateException("Runtime position state does not match the latest immutable position-cycle identity");
+                }
             }
             if (mapper.advanceReplayCursor(instanceId, when, trade.tradeId(), expectedProjectionStatus) != 1) {
                 throw new IllegalStateException("Strategy instance fill projection cursor did not advance monotonically");
