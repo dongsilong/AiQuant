@@ -12,23 +12,21 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @RequiredArgsConstructor
 public class StrategyPreDispatchIntentService {
-    private static final long NON_LIVE_LEASE_EPOCH = 0L;
-
     private final LiveOrderDispatchMapper mapper;
 
     @Transactional(rollbackFor = Exception.class)
     public void recordTestnetOpenIntent(Long credentialId, Long strategyId, Long instanceId, String symbol,
                                         String idempotencyKey, String clientOrderId, String positionSide,
-                                        String exchangeSide, String positionCycleKey) {
+                                        String exchangeSide, String positionCycleKey, long leaseEpoch) {
         recordTestnetStrategyOrderIntent(credentialId, strategyId, instanceId, symbol, idempotencyKey,
-            clientOrderId, "OPEN", positionSide, exchangeSide, false, positionCycleKey);
+            clientOrderId, "OPEN", positionSide, exchangeSide, false, positionCycleKey, leaseEpoch);
     }
 
     @Transactional(rollbackFor = Exception.class)
     public void recordTestnetStrategyOrderIntent(Long credentialId, Long strategyId, Long instanceId, String symbol,
                                                  String idempotencyKey, String clientOrderId, String operation,
                                                  String positionSide, String exchangeSide, boolean reduceOnly,
-                                                 String positionCycleKey) {
+                                                 String positionCycleKey, long leaseEpoch) {
         String normalizedOperation = operation == null ? null : operation.toUpperCase(java.util.Locale.ROOT);
         String normalizedPositionSide = positionSide == null ? null : positionSide.toUpperCase(java.util.Locale.ROOT);
         String normalizedExchangeSide = exchangeSide == null ? null : exchangeSide.toUpperCase(java.util.Locale.ROOT);
@@ -40,7 +38,7 @@ public class StrategyPreDispatchIntentService {
             || instanceId == null || instanceId <= 0 || symbol == null || symbol.isBlank()
             || idempotencyKey == null || idempotencyKey.isBlank()
             || clientOrderId == null || clientOrderId.isBlank()
-            || positionCycleKey == null || positionCycleKey.isBlank()
+            || positionCycleKey == null || positionCycleKey.isBlank() || leaseEpoch <= 0
             || !(opening || closing)
             || normalizedPositionSide == null || !java.util.Set.of("LONG", "SHORT").contains(normalizedPositionSide)
             || !java.util.Objects.equals(expectedExchangeSide, normalizedExchangeSide)
@@ -49,7 +47,7 @@ public class StrategyPreDispatchIntentService {
         }
         if (mapper.insertPreDispatchIntentWithCycle(credentialId, symbol.toUpperCase(java.util.Locale.ROOT),
             idempotencyKey, clientOrderId, strategyId, instanceId, normalizedOperation, normalizedPositionSide, normalizedExchangeSide,
-            NON_LIVE_LEASE_EPOCH, positionCycleKey) != 1) {
+            leaseEpoch, positionCycleKey) != 1) {
             throw new IllegalStateException("TESTNET 策略预派发来源记录未能持久化，拒绝发送订单");
         }
     }
