@@ -1,10 +1,12 @@
 package org.dromara.quant.runtime.controller;
 
 import cn.dev33.satoken.annotation.SaCheckPermission;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
 import org.dromara.common.satoken.utils.LoginHelper;
+import org.dromara.common.core.exception.ServiceException;
 import org.dromara.quant.credential.domain.QuantCredential;
 import org.dromara.quant.credential.mapper.QuantCredentialMapper;
 import org.dromara.quant.market.controller.SseEventDispatcher;
@@ -12,6 +14,8 @@ import org.dromara.quant.market.controller.SseResponseReadyGate;
 import org.dromara.quant.strategy.klineslope.runtime.StrategySlopeTelemetryHub;
 import org.dromara.quant.strategy.klineslope.runtime.StrategySlopeMonitorService;
 import org.dromara.quant.strategy.domain.QuantStrategy;
+import org.dromara.quant.strategy.domain.QuantStrategyAccount;
+import org.dromara.quant.strategy.mapper.QuantStrategyAccountMapper;
 import org.dromara.quant.strategy.mapper.QuantStrategyMapper;
 import org.dromara.quant.strategy.service.QuantStrategyService;
 import org.springframework.http.MediaType;
@@ -37,6 +41,7 @@ public class StrategySlopeTelemetryController {
     private final StrategySlopeMonitorService monitorService;
     private final QuantStrategyMapper strategyMapper;
     private final QuantCredentialMapper credentialMapper;
+    private final QuantStrategyAccountMapper accountMapper;
     private final QuantStrategyService strategyService;
 
     /**
@@ -52,7 +57,14 @@ public class StrategySlopeTelemetryController {
         QuantCredential credential = credentialMapper.selectById(credentialId);
         Long userId = LoginHelper.getUserId();
         if (credential == null || (!LoginHelper.isSuperAdmin(userId) && !userId.equals(credential.getUserId()))) {
-            throw new IllegalArgumentException("无权访问该交易账户");
+            throw new ServiceException("无权访问该交易账户");
+        }
+        Long bindingCount = accountMapper.selectCount(new LambdaQueryWrapper<QuantStrategyAccount>()
+            .eq(QuantStrategyAccount::getStrategyId, strategyId)
+            .eq(QuantStrategyAccount::getCredentialId, credentialId)
+            .eq(QuantStrategyAccount::getStatus, "0"));
+        if (bindingCount == null || bindingCount == 0L) {
+            throw new ServiceException("所选交易账户未绑定到当前策略，拒绝建立实时斜率订阅");
         }
         response.setContentType(MediaType.TEXT_EVENT_STREAM_VALUE);
         response.setCharacterEncoding("UTF-8");
