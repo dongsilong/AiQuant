@@ -188,6 +188,7 @@ public class StrategyRuntimeService {
      * Limit repeated blocked LIVE startup diagnostics to one per strategy per minute.
      */
     private final Map<Long, Long> nextLiveStreamOwnershipLogAt = new ConcurrentHashMap<>();
+    private final Map<Long, Long> nextTradeLeaseDiagnosticLogAt = new ConcurrentHashMap<>();
     /**
      * Limit detailed stale-exposure diagnostics while the strategy is blocked.
      */
@@ -1544,12 +1545,20 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         StrategyRuntimeLeaseService.LeaseSnapshot leaseSnapshot = leaseService.acquireOrRenewSnapshot(
             instance.getId(), credential.getId(), symbol.getSymbol(), credential.getCredentialRuntimeVersion());
         if (leaseSnapshot == null) {
-            var activeLeaseOwner = leaseService.inspectActiveLeaseOwner(credential.getId(), symbol.getSymbol(), instance.getId());
-            log.warn("策略运行时获取租约失败 instanceId={} credentialId={} symbol={} activeTradeLeaseOwner={}",
-                instance.getId(), credential.getId(), symbol.getSymbol(), activeLeaseOwner);
+            long now = System.currentTimeMillis();
+            Long nextLogAt = nextTradeLeaseDiagnosticLogAt.get(instance.getId());
+            if (nextLogAt == null || now >= nextLogAt) {
+                nextTradeLeaseDiagnosticLogAt.put(instance.getId(), now + 60_000L);
+                var activeLeaseOwner = leaseService.inspectActiveLeaseOwner(credential.getId(), symbol.getSymbol(), instance.getId());
+                String blockerReasons = leaseService.inspectTradeLeaseAcquireBlockers(instance.getId(), credential.getId(),
+                    symbol.getSymbol(), credential.getCredentialRuntimeVersion());
+                log.warn("策略运行时未取得账户交易租约，按安全门禁保持阻断 instanceId={} credentialId={} symbol={} activeTradeLeaseOwner={} blockerReasons={} nextDiagnosticAfterSeconds=60",
+                    instance.getId(), credential.getId(), symbol.getSymbol(), activeLeaseOwner, blockerReasons);
+            }
             stopInactiveRuntime(instance.getId());
             return false;
         }
+        nextTradeLeaseDiagnosticLogAt.remove(instance.getId());
         scheduleFillProjectionBootstrap(instance, credential, symbol, fillProjectionReady);
 
         ActiveRuntime current = activeRuntimes.get(instance.getId());
