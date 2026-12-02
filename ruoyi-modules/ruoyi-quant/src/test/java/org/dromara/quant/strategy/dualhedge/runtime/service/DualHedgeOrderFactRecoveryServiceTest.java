@@ -115,7 +115,7 @@ class DualHedgeOrderFactRecoveryServiceTest {
         assertEquals(DualHedgeLegStateResolver.UNKNOWN, result.longLegStatus());
         assertEquals(DualHedgeLegStateResolver.UNKNOWN, result.shortLegStatus());
         assertEquals(StrategyHedgeRoundService.STATUS_DEGRADED, result.roundStatus());
-        verify(roundService, times(2)).save(round);
+        verify(roundService).save(round);
         verifyNoInteractions(orderLedgerService);
         verify(gateway, never()).placeOrder(any());
         verify(gateway, never()).cancelOrder(any());
@@ -146,6 +146,7 @@ class DualHedgeOrderFactRecoveryServiceTest {
         assertEquals(DualHedgeLegStateResolver.OPEN, result.longLegStatus());
         assertEquals(DualHedgeLegStateResolver.OPEN, result.shortLegStatus());
         assertEquals(StrategyHedgeRoundService.STATUS_OPEN, result.roundStatus());
+        verify(roundService, times(2)).save(round);
         verifyNoInteractions(tradingReconciliationService);
         verify(orderLedgerService).syncSnapshot(eq(3L), eq("BTCUSDT"),
             argThat(snapshot -> snapshot != null && Long.valueOf(101L).equals(snapshot.orderId())));
