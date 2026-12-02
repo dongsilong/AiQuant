@@ -205,8 +205,12 @@ public class DualHedgeLocalProtectionService {
             try {
                 evaluateLeg(runtime, event.price(), event.eventTime());
             } catch (RuntimeException ex) {
-                log.warn("双开本地保护检查暂未完成 instanceId={} symbol={} cycle={} errorType={}",
-                    runtime.instance.getId(), runtime.symbol, runtime.cycleKey, ex.getClass().getSimpleName());
+                String errorMessage = java.util.Objects.toString(ex.getMessage(), "");
+                if (errorMessage.length() > 600) {
+                    errorMessage = errorMessage.substring(0, 600);
+                }
+                log.warn("双开本地保护检查暂未完成 instanceId={} symbol={} cycle={} errorType={} errorMessage={}",
+                    runtime.instance.getId(), runtime.symbol, runtime.cycleKey, ex.getClass().getSimpleName(), errorMessage);
             } finally {
                 runtime.evaluating.set(false);
             }
