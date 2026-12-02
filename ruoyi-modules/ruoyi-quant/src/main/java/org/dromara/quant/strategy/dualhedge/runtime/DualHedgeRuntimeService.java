@@ -454,8 +454,8 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
     }
 
     static Instant current15mKlineOpenTime(ExchangeGateway.MarketEvent event) {
-        if (event == null || event.eventTime() == null || !"15m".equalsIgnoreCase(event.interval())
-            || !isLiveDisplayEvent(event)) {
+        if (event == null || event.replay() || event.eventTime() == null
+            || !"15m".equalsIgnoreCase(event.interval()) || !isLiveDisplayEvent(event)) {
             return null;
         }
         if ("KLINE".equalsIgnoreCase(event.type()) && event.kline() != null
