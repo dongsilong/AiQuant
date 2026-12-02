@@ -47,7 +47,6 @@ class DualHedgeSignalDispatchServiceTest {
         instanceMapper, strategyMapper, strategySymbolMapper, credentialMapper, symbolMapper, properties);
 
     @Test
-    @Test
     void pendingRecoveryLeaseFailureKeepsRoundBlockedAndRecordsBlockerReason() {
         QuantStrategyHedgeRound round = round();
         round.setStatus(StrategyHedgeRoundService.STATUS_DEGRADED);
@@ -69,6 +68,7 @@ class DualHedgeSignalDispatchServiceTest {
         assertEquals(StrategyHedgeRoundService.STATUS_DEGRADED, round.getStatus());
     }
 
+    @Test
     void waitsForTradingPreparationBeforeClaimingTheSignal() {
         QuantStrategyHedgeRound round = round();
         configureAccount(round);
