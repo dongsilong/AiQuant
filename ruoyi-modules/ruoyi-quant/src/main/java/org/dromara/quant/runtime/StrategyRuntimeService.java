@@ -1544,7 +1544,9 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         StrategyRuntimeLeaseService.LeaseSnapshot leaseSnapshot = leaseService.acquireOrRenewSnapshot(
             instance.getId(), credential.getId(), symbol.getSymbol(), credential.getCredentialRuntimeVersion());
         if (leaseSnapshot == null) {
-            log.warn("策略运行时获取租约失败 instanceId={} credentialId={} symbol={}", instance.getId(), credential.getId(), symbol.getSymbol());
+            var activeLeaseOwner = leaseService.inspectActiveLeaseOwner(credential.getId(), symbol.getSymbol(), instance.getId());
+            log.warn("策略运行时获取租约失败 instanceId={} credentialId={} symbol={} activeTradeLeaseOwner={}",
+                instance.getId(), credential.getId(), symbol.getSymbol(), activeLeaseOwner);
             stopInactiveRuntime(instance.getId());
             return false;
         }
