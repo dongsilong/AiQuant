@@ -42,6 +42,24 @@ class DualHedgeOrderFactRecoveryServiceTest {
         new ExchangeGateway.Credential("api", "secret", "HMAC", "TESTNET");
 
     @Test
+    void calculatesSymmetricEntryPriceGapPercentage() {
+        var longPosition = positionWithEntryPrice("LONG", "100");
+        var shortPosition = positionWithEntryPrice("SHORT", "100.2");
+
+        BigDecimal gap = DualHedgeOrderFactRecoveryService.entryPriceGapPercent(longPosition, shortPosition);
+
+        assertEquals(0, gap.compareTo(new BigDecimal("0.19980010")));
+    }
+
+    @Test
+    void returnsNoGapWhenEitherEntryPriceIsUnavailable() {
+        assertNull(DualHedgeOrderFactRecoveryService.entryPriceGapPercent(
+            positionWithEntryPrice("LONG", "100"), null));
+        assertNull(DualHedgeOrderFactRecoveryService.entryPriceGapPercent(
+            positionWithEntryPrice("LONG", "100"), positionWithEntryPrice("SHORT", "0")));
+    }
+
+    @Test
     void abortsRoundWhenRecoveryConfirmsNeitherLegWasDispatched() {
         QuantStrategyHedgeRound round = round();
 
@@ -366,6 +384,12 @@ class DualHedgeOrderFactRecoveryServiceTest {
         position.setQuantity(new BigDecimal("2"));
         position.setEntryPrice(new BigDecimal("100"));
         return position;
+    }
+
+    private static ExchangeGateway.PositionSnapshot positionWithEntryPrice(String side, String entryPrice) {
+        return new ExchangeGateway.PositionSnapshot("BTCUSDT", side, BigDecimal.ONE,
+            new BigDecimal(entryPrice), new BigDecimal(entryPrice), BigDecimal.ZERO, null, BigDecimal.ZERO,
+            10, null, null, Instant.now());
     }
 
     private static ExchangeGateway.PositionSnapshot position(String side, String quantity) {
