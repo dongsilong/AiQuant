@@ -21,6 +21,8 @@ class StrategyRuntimeLeaseProjectionGuardSqlTest {
         int tradeGuard = xml.indexOf("lease_type}<>'TRADE'");
         int acceptedFillGuard = xml.indexOf("FROM quant_execution_record e");
         int acceptedOrderLookup = xml.indexOf("FROM quant_order o\n                    WHERE o.credential_id=e.credential_id", acceptedFillGuard);
+        int unresolvedJournalGuard = xml.indexOf("FROM quant_strategy_fill_journal j");
+        int journalAllocationGuard = xml.indexOf("FROM quant_strategy_fill_journal j", unresolvedJournalGuard + 1);
         int orderFillGuard = xml.indexOf("FROM quant_order o\n              WHERE o.strategy_instance_id", acceptedFillGuard);
         int allocationGuard = xml.indexOf("FROM quant_strategy_fill_allocation a", orderFillGuard);
         int projectionGuard = xml.indexOf("i.fill_projection_status IN ('BLOCKED', 'REBUILDING')");
@@ -36,6 +38,19 @@ class StrategyRuntimeLeaseProjectionGuardSqlTest {
                 && acceptedGuard.contains("o.exchange_order_id=e.exchange_order_id"),
             "the pre-order-ledger barrier must target confirmed FILLED facts and match the exact exchange order");
 
+        assertTrue(unresolvedJournalGuard > acceptedOrderLookup && unresolvedJournalGuard < journalAllocationGuard
+                && journalAllocationGuard < orderFillGuard,
+            "each captured raw fill must be resolved and matched before order-level aggregate checks");
+        String unresolvedJournal = xml.substring(unresolvedJournalGuard, journalAllocationGuard);
+        assertTrue(unresolvedJournal.contains("j.attribution_status<>'ATTRIBUTED'")
+                && unresolvedJournal.contains("source_order.strategy_instance_id<>#{instanceId}"),
+            "unresolved raw fills belonging to a sibling order must block takeover");
+        String journalIdentity = xml.substring(journalAllocationGuard, orderFillGuard);
+        assertTrue(journalIdentity.contains("a.exchange_trade_id=j.exchange_trade_id")
+                && journalIdentity.contains("a.exchange_order_id=j.exchange_order_id")
+                && journalIdentity.contains("a.allocated_qty=j.quantity"),
+            "every raw exchange trade identity and quantity must have an exact immutable allocation");
+        
         assertTrue(orderFillGuard > acceptedOrderLookup && orderFillGuard < allocationGuard,
             "a sibling order with executed quantity not yet fully allocated must block TRADE takeover");
         String orderGuard = xml.substring(orderFillGuard, allocationGuard);
