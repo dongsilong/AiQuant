@@ -31,7 +31,7 @@ class DualHedgeRuntimeServiceTest {
     }
 
     @Test
-    void acceptsLiveTradeMarkAndUnclosedKlineEventsForDisplayOnly() {
+    void acceptsLiveTradeMarkAndUnclosedKlineEventsForLiveSlope() {
         ExchangeGateway.MarketEvent trade = new ExchangeGateway.MarketEvent(
             "TRADE", "BTCUSDT", "15m", new BigDecimal("101"), null, NOW, 1L, NOW, false);
         ExchangeGateway.MarketEvent mark = new ExchangeGateway.MarketEvent(
