@@ -16,4 +16,9 @@ public interface StrategyPositionRuntimeProjection {
     default String currentCycleKey(long instanceId, String legKey, BigDecimal expectedQuantity, BigDecimal expectedEntryPrice) {
         return null;
     }
+
+    /** 只确认 Runtime 当前已平仓且数量为零，不允许把旧历史周期键绑定到一个未知活动仓位。 */
+    default boolean isFlat(long instanceId, String legKey) {
+        return false;
+    }
 }
