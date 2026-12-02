@@ -44,6 +44,8 @@ public class DualHedgeOrderFactRecoveryService {
     private final AccountPositionSnapshotQuery positionSnapshotQuery;
     private final QuantPositionMapper positionMapper;
     private final StrategyPositionStateService positionStateService;
+    private static final BigDecimal MAX_ENTRY_PRICE_GAP_PERCENT = new BigDecimal("0.10");
+    private final Set<String> reportedEntryPriceGapRounds = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     /**
      * 对一轮 LONG/SHORT 做一次只读交易所核对。调用方必须提供当前有效凭证；
@@ -81,6 +83,21 @@ public class DualHedgeOrderFactRecoveryService {
         persistOpenLegState(round, "LONG", longResult);
         persistOpenLegState(round, "SHORT", shortResult);
         updateRoundStatus(round, longResult.status(), shortResult.status());
+        BigDecimal entryPriceGapPercent = entryPriceGapPercent(longResult.position(), shortResult.position());
+        if (DualHedgeLegStateResolver.OPEN.equals(longResult.status())
+            && DualHedgeLegStateResolver.OPEN.equals(shortResult.status())
+            && entryPriceGapPercent != null
+            && entryPriceGapPercent.compareTo(MAX_ENTRY_PRICE_GAP_PERCENT) > 0) {
+            round.setStatus(StrategyHedgeRoundService.STATUS_DEGRADED);
+            if (reportedEntryPriceGapRounds.add(round.getHedgeRoundKey())) {
+                log.error("双开两腿实际成交均价差超过容忍阈值，阻止该交易对开启新轮次并保留现有持仓保护 hedgeRoundKey={} instanceId={} credentialId={} symbol={} longEntryPrice={} shortEntryPrice={} priceGapPercent={} maxAllowedPercent={} action=KEEP_POSITIONS_AND_PROTECTIONS",
+                    round.getHedgeRoundKey(), round.getInstanceId(), round.getCredentialId(), round.getSymbol(),
+                    longResult.position().entryPrice(), shortResult.position().entryPrice(),
+                    entryPriceGapPercent, MAX_ENTRY_PRICE_GAP_PERCENT);
+            }
+        } else if (entryPriceGapPercent != null) {
+            reportedEntryPriceGapRounds.remove(round.getHedgeRoundKey());
+        }
         roundService.save(round);
         return new RecoveryResult(longResult.status(), shortResult.status(), round.getStatus(),
             longResult.exchangeOrderFound(), shortResult.exchangeOrderFound());
@@ -389,6 +406,20 @@ public class DualHedgeOrderFactRecoveryService {
             throw new IllegalStateException("双开腿关联到多条本地订单，标记冲突并停止恢复");
         }
         return matches.isEmpty() ? null : matches.getFirst();
+    }
+
+    static BigDecimal entryPriceGapPercent(ExchangeGateway.PositionSnapshot longPosition,
+                                            ExchangeGateway.PositionSnapshot shortPosition) {
+        if (longPosition == null || shortPosition == null
+            || longPosition.entryPrice() == null || longPosition.entryPrice().signum() <= 0
+            || shortPosition.entryPrice() == null || shortPosition.entryPrice().signum() <= 0) {
+            return null;
+        }
+        BigDecimal averagePrice = longPosition.entryPrice().add(shortPosition.entryPrice())
+            .divide(new BigDecimal("2"), 16, java.math.RoundingMode.HALF_UP);
+        return longPosition.entryPrice().subtract(shortPosition.entryPrice()).abs()
+            .multiply(new BigDecimal("100"))
+            .divide(averagePrice, 8, java.math.RoundingMode.HALF_UP);
     }
 
     private static void validatePositions(List<ExchangeGateway.PositionSnapshot> positions, String symbol) {
