@@ -94,6 +94,7 @@ class DualHedgeSignalDispatchServiceTest {
         verify(tradeExecutionService).prepareOpenForRuntime(3L, "BTCUSDT", 10, "ISOLATED");
         verify(roundService).tryBeginOpening(round);
         verify(executionService).dispatchOpening(eq(round), eq(new BigDecimal("100")), any(Instant.class), eq(7L));
+        verify(leaseService, never()).release(2L, 3L, "BTCUSDT");
     }
 
     @Test
