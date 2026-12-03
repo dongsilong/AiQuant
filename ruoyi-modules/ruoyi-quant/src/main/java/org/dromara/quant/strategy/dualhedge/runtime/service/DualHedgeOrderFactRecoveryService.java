@@ -420,6 +420,11 @@ public class DualHedgeOrderFactRecoveryService {
                 return new ProtectionExecutionSummary(false, totalExecuted, firstTakeProfitExecuted);
             }
             QuantOrder child = children.getFirst();
+            if (child.getExecutedQuantity() != null && child.getExecutedQuantity().signum() == 0
+                && Set.of("NEW", "CANCELED", "EXPIRED", "REJECTED").contains(
+                    java.util.Objects.toString(child.getStatus(), "").toUpperCase(java.util.Locale.ROOT))) {
+                continue;
+            }
             if (child.getExchangeOrderId() == null || child.getExchangeOrderId() <= 0
                 || !childOrderIds.add(child.getExchangeOrderId())
                 || child.getPositionSide() == null || !leg.equalsIgnoreCase(child.getPositionSide())
@@ -747,6 +752,17 @@ public class DualHedgeOrderFactRecoveryService {
             if (state.getExchangeProtectionReady() == null) state.setExchangeProtectionReady(false);
             if (state.getOpenedAt() == null) state.setOpenedAt(
                 LocalDateTime.ofInstant(order.createTime(), ZoneId.of("Asia/Shanghai")));
+        }
+        ProtectionExecutionSummary protectionSummary = summarizeProtectionExecutions(round, leg);
+        if (!protectionSummary.complete()) {
+            throw new IllegalStateException("双开腿保护单成交事实不完整，拒绝覆盖首次止盈状态");
+        }
+        if (protectionSummary.firstTakeProfitExecutedQuantity().signum() > 0) {
+            BigDecimal localFirstTakeProfitExecuted = state.getFirstTakeProfitLocalExecutedQty() == null
+                ? BigDecimal.ZERO : state.getFirstTakeProfitLocalExecutedQty();
+            state.setFirstTakeProfitTriggered(true);
+            state.setFirstTakeProfitExecutedQty(
+                localFirstTakeProfitExecuted.add(protectionSummary.firstTakeProfitExecutedQuantity()));
         }
         if (state.getRecoveryRequired() == null) {
             state.setRecoveryRequired(true);
