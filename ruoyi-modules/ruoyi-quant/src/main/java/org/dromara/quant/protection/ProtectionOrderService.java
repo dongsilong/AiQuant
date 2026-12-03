@@ -141,6 +141,22 @@ public class ProtectionOrderService {
                     }
                     continue;
                 }
+                if (ACTIVE_STATUSES.contains(status)) {
+                    ExchangeGateway.ProtectionOrderSnapshot active = gateway.queryProtectionOrder(
+                        credential, protection.getExchangeOrderId(), protection.getClientOrderId(),
+                        protection.getSymbol(), protection.getCreatedAtEpochMillis());
+                    if (!Set.of("NEW", "WORKING", "ACCEPTED").contains(
+                            Objects.toString(active == null ? null : active.status(), "").toUpperCase(java.util.Locale.ROOT))
+                        || protection.getExchangeOrderId() == null || protection.getExchangeOrderId() <= 0
+                        || protection.getClientOrderId() == null || protection.getClientOrderId().isBlank()
+                        || recordedExecuted.signum() != 0
+                        || active.executedQuantity() == null || active.executedQuantity().signum() != 0
+                        || active.actualOrderId() != null
+                        || !protectionIdentityMismatchReason(protection, active).isEmpty()) {
+                        return false;
+                    }
+                    continue;
+                }
                 if ("FINISHED".equals(status) || "PARTIALLY_FILLED".equals(status)) {
                     if (!Objects.equals(protection.getStrategyId(), strategyId)
                         || !Objects.equals(protection.getStrategyInstanceId(), instanceId)
