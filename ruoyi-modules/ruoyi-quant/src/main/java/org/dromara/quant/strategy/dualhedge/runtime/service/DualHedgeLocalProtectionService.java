@@ -628,16 +628,17 @@ public class DualHedgeLocalProtectionService {
             return;
         }
         if (actual.compareTo(state.getPositionQty()) < 0) {
-            BigDecimal previousExchangeExecuted = zero(state.getFirstTakeProfitExecutedQty())
-                .subtract(zero(state.getFirstTakeProfitLocalExecutedQty())).max(ZERO);
-            refreshFirstTakeProfitFacts(state, runtime, position);
-            BigDecimal nowExchangeExecuted = zero(state.getFirstTakeProfitExecutedQty())
-                .subtract(zero(state.getFirstTakeProfitLocalExecutedQty())).max(ZERO);
-            BigDecimal expected = state.getPositionQty().subtract(nowExchangeExecuted
-                .subtract(previousExchangeExecuted).max(ZERO)).max(ZERO);
-            if (actual.compareTo(expected) == 0) {
+            BigDecimal initialQuantity = state.getInitialPositionQty();
+            BigDecimal cycleCloseQuantity = initialQuantity == null ? ZERO : initialQuantity.subtract(actual);
+            if (cycleCloseQuantity.signum() > 0
+                && protectionOrderService.cancelActiveProtectionOrders(runtime.credential.getId(),
+                    state.getPositionId(), state.getPositionCycleKey(), true)
+                && protectionOrderService.verifyDualHedgeProtectionCycleClose(
+                    runtime.credential.getId(), executionService.toCredential(runtime.credential),
+                    runtime.instance.getStrategyId(), state.getInstanceId(), state.getPositionId(),
+                    state.getPositionCycleKey(), runtime.symbol, state.getDirection(), cycleCloseQuantity)) {
                 notifyExternalExit(state, runtime, state.getPositionQty().subtract(actual).max(ZERO),
-                    "EXCHANGE_PROTECTION", "双开策略交易所保护单触发部分平仓");
+                    "EXCHANGE_PARTIAL_EXIT", "双开策略本周期部分退出成交已完成订单及成交账本核验");
                 state.setPositionQty(actual);
                 state.setRecoveryRequired(true);
                 state.setUnsafeRecovery(false);
