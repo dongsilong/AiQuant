@@ -28,32 +28,16 @@ class StrategyDependencyBoundaryTest {
 
     @Test
     void runtimeAndSharedInfrastructureMustNotDependOnConcreteStrategies() throws IOException {
-        List<Path> packages = List.of(
-            QUANT_SOURCE.resolve("config"),
-            QUANT_SOURCE.resolve("controller"),
-            QUANT_SOURCE.resolve("finance"),
-            QUANT_SOURCE.resolve("security"),
-            QUANT_SOURCE.resolve("util"),
-            QUANT_SOURCE.resolve("runtime"),
-            QUANT_SOURCE.resolve("account"),
-            QUANT_SOURCE.resolve("credential"),
-            QUANT_SOURCE.resolve("decision"),
-            QUANT_SOURCE.resolve("execution"),
-            QUANT_SOURCE.resolve("exchange"),
-            QUANT_SOURCE.resolve("market"),
-            QUANT_SOURCE.resolve("notification"),
-            QUANT_SOURCE.resolve("order"),
-            QUANT_SOURCE.resolve("paper"),
-            QUANT_SOURCE.resolve("position"),
-            QUANT_SOURCE.resolve("protection"),
-            QUANT_SOURCE.resolve("risk"),
-            QUANT_SOURCE.resolve("reconcile")
-        );
-        for (Path sourcePackage : packages) {
-            assertNoConcreteStrategyReference(sourcePackage, KLINE_SLOPE);
-            assertNoConcreteStrategyReference(sourcePackage, DUAL_HEDGE);
-            assertNoStrategyCodeReference(sourcePackage, "kline_slope_rate");
-            assertNoStrategyCodeReference(sourcePackage, "dual_hedge_slope");
+        try (Stream<Path> packages = Files.list(QUANT_SOURCE)) {
+            for (Path sourcePackage : packages
+                .filter(Files::isDirectory)
+                .filter(path -> !path.getFileName().toString().equals("strategy"))
+                .toList()) {
+                assertNoConcreteStrategyReference(sourcePackage, KLINE_SLOPE);
+                assertNoConcreteStrategyReference(sourcePackage, DUAL_HEDGE);
+                assertNoStrategyCodeReference(sourcePackage, "kline_slope_rate");
+                assertNoStrategyCodeReference(sourcePackage, "dual_hedge_slope");
+            }
         }
     }
 
@@ -146,7 +130,8 @@ class StrategyDependencyBoundaryTest {
         try {
             String source = Files.readString(sourceFile);
             return source.contains(forbiddenPackage)
-                || (KLINE_SLOPE.equals(forbiddenPackage) && source.contains("KlineSlopeRateStrategy"));
+                || (KLINE_SLOPE.equals(forbiddenPackage) && source.contains("KlineSlopeRateStrategy"))
+                || (DUAL_HEDGE.equals(forbiddenPackage) && source.contains("DualHedge"));
         } catch (IOException exception) {
             throw new IllegalStateException("无法读取源码文件: " + sourceFile, exception);
         }
