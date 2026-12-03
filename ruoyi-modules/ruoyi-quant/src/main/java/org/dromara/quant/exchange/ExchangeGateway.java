@@ -401,19 +401,26 @@ public interface ExchangeGateway extends ExchangeMarketPort, ExchangeAccountPort
                                    String clientAlgoId, String status, String side, String positionSide, String type, BigDecimal quantity, BigDecimal triggerPrice,
                                    Instant updateTime, BigDecimal executedQuantity, Boolean reduceOnly, Boolean closePosition,
                                    @com.fasterxml.jackson.databind.annotation.JsonSerialize(using = com.fasterxml.jackson.databind.ser.std.ToStringSerializer.class) Long actualOrderId,
-                                   BigDecimal actualPrice, Instant createTime, Instant triggerTime) {
+                                   BigDecimal actualPrice, Instant createTime, Instant triggerTime, String workingType) {
+        public ProtectionOrderSnapshot(String symbol, Long algoId, String clientAlgoId, String status, String side, String positionSide, String type, BigDecimal quantity,
+                                       BigDecimal triggerPrice, Instant updateTime, BigDecimal executedQuantity, Boolean reduceOnly, Boolean closePosition,
+                                       Long actualOrderId, BigDecimal actualPrice, Instant createTime, Instant triggerTime) {
+            this(symbol, algoId, clientAlgoId, status, side, positionSide, type, quantity, triggerPrice, updateTime, executedQuantity, reduceOnly, closePosition,
+                actualOrderId, actualPrice, createTime, triggerTime, null);
+        }
+
         public ProtectionOrderSnapshot(String symbol, Long algoId, String clientAlgoId, String status, String side, String positionSide, String type, BigDecimal quantity,
                                        BigDecimal triggerPrice, Instant updateTime, BigDecimal executedQuantity, Boolean reduceOnly, Boolean closePosition,
                                        Long actualOrderId, BigDecimal actualPrice, Instant createTime) {
             this(symbol, algoId, clientAlgoId, status, side, positionSide, type, quantity, triggerPrice, updateTime, executedQuantity, reduceOnly, closePosition,
-                actualOrderId, actualPrice, createTime, null);
+                actualOrderId, actualPrice, createTime, null, null);
         }
 
         public ProtectionOrderSnapshot(String symbol, Long algoId, String clientAlgoId, String status, String side, String positionSide, String type, BigDecimal quantity,
                                        BigDecimal triggerPrice, Instant updateTime, BigDecimal executedQuantity, Boolean reduceOnly, Boolean closePosition,
                                        Long actualOrderId, BigDecimal actualPrice) {
             this(symbol, algoId, clientAlgoId, status, side, positionSide, type, quantity, triggerPrice, updateTime, executedQuantity, reduceOnly, closePosition,
-                actualOrderId, actualPrice, null, null);
+                actualOrderId, actualPrice, null, null, null);
         }
 
         public ProtectionOrderSnapshot(String symbol, Long algoId, String clientAlgoId, String status, String side, String positionSide, String type, BigDecimal quantity,
@@ -423,7 +430,7 @@ public interface ExchangeGateway extends ExchangeMarketPort, ExchangeAccountPort
 
         public ProtectionOrderSnapshot(String symbol, Long algoId, String clientAlgoId, String status, String side, String positionSide, String type, BigDecimal quantity,
                                        BigDecimal triggerPrice, Instant updateTime, BigDecimal executedQuantity) {
-            this(symbol, algoId, clientAlgoId, status, side, positionSide, type, quantity, triggerPrice, updateTime, executedQuantity, null, null, null, null, null, null);
+            this(symbol, algoId, clientAlgoId, status, side, positionSide, type, quantity, triggerPrice, updateTime, executedQuantity, null, null, null, null, null, null, null);
         }
 
         public ProtectionOrderSnapshot(String symbol, Long algoId, String clientAlgoId, String status, String side, String positionSide, String type, BigDecimal quantity,
