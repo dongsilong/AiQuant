@@ -3445,7 +3445,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             marketIndicators.put("maStreamReady", maSnapshot.streamReady());
             marketIndicators.put("ma5", maSnapshot.ma5());
             marketIndicators.put("ma7", maSnapshot.ma7());
-            marketIndicators.put("lastClosedKlineOpenTime", maSnapshot.lastClosedKlineOpenTime());
+            marketIndicators.put("lastClosedKlineOpenTime", maSnapshot.lastClosedKlineOpenTime() == null ? null : maSnapshot.lastClosedKlineOpenTime().toString());
             marketIndicators.put("closedKlines", maSnapshot.closedKlines());
             Map<String, Object> strategyContext = runtime.plugin.decisionContext(context, runtime.params, marketIndicators);
             decisionLogs.record(decisionSnapshot(runtime, context, context == null ? null : runtime.plugin.evaluateMarketTelemetry(context, runtime.params))
