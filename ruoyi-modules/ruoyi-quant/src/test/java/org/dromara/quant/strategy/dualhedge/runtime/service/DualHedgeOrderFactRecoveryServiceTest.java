@@ -473,7 +473,6 @@ class DualHedgeOrderFactRecoveryServiceTest {
         state.setDirection(leg);
         state.setStatus("CLOSED");
         state.setPositionQty(BigDecimal.ZERO);
-        state.setPositionId("LONG".equals(leg) ? 201L : 202L);
         state.setStrategyCycleKey("round-1");
         state.setPositionCycleKey(org.dromara.quant.strategy.dualhedge.DualHedgePositionCycleKey.of("round-1", leg));
         state.setRecoveryRequired(false);
