@@ -160,6 +160,9 @@ public class DualHedgeOrderFactRecoveryService {
                 .eq(QuantProtectionOrder::getStrategyId, round.getStrategyId())
                 .eq(QuantProtectionOrder::getStrategyInstanceId, round.getInstanceId())
                 .eq(QuantProtectionOrder::getSymbol, round.getSymbol()));
+        if (protections == null || protections.isEmpty()) {
+            return;
+        }
         for (QuantProtectionOrder protection : protections) {
             String leg = protection.getPositionSide();
             if (protection.getId() == null || protection.getClientOrderId() == null
