@@ -53,11 +53,27 @@ class AccountPositionSnapshotQueryTest {
     @Test
     void failedRequestIsSharedAndNextCallCanRetry() {
         var expected = new IllegalStateException("deferred");
-        when(gateway.queryPositions(credential, null)).thenThrow(expected).thenReturn(List.of());
+        var snapshot = new ExchangeGateway.PositionSnapshot(
+            "BTCUSDT", "LONG", java.math.BigDecimal.ONE, null, null, null, null, null, null, null, null);
+        when(gateway.queryPositions(credential, null)).thenThrow(expected).thenReturn(List.of(snapshot));
         var query = new AccountPositionSnapshotQuery(gateway);
 
         assertSame(expected, assertThrows(IllegalStateException.class, () -> query.query(10L, credential)));
-        assertTrue(query.query(10L, credential).isEmpty());
+        assertEquals(List.of(snapshot), query.query(10L, credential));
+        verify(gateway, times(2)).queryPositions(credential, null);
+    }
+
+    @Test
+    void emptySnapshotIsRejectedAndDoesNotBecomeAnAuthoritativeFlatAccount() {
+        var snapshot = new ExchangeGateway.PositionSnapshot(
+            "BTCUSDT", "LONG", java.math.BigDecimal.ONE, null, null, null, null, null, null, null, null);
+        when(gateway.queryPositions(credential, null)).thenReturn(List.of()).thenReturn(List.of(snapshot));
+        var query = new AccountPositionSnapshotQuery(gateway);
+
+        IllegalStateException failure = assertThrows(IllegalStateException.class,
+            () -> query.query(10L, credential));
+        assertTrue(failure.getMessage().contains("快照为空"));
+        assertEquals(List.of(snapshot), query.query(10L, credential));
         verify(gateway, times(2)).queryPositions(credential, null);
     }
 
