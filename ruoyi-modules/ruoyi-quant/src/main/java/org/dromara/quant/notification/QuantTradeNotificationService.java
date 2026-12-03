@@ -29,6 +29,10 @@ import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
@@ -964,6 +968,7 @@ public class QuantTradeNotificationService {
             pending.setCredentialId(credentialId);
             pending.setChannel("FACT_PENDING");
             pending.setRecipient(taskKey);
+            pending.setDedupKey(factDedupKey(credentialId, "SNAPSHOT:" + symbol + ":" + orderId));
             pending.setSubject("平仓账户资金快照待采集");
             pending.setContent(QuantJsonMapper.writeMap(task));
             pending.setStatus("PENDING");
@@ -1079,7 +1084,10 @@ public class QuantTradeNotificationService {
             return null;
         }
         String taskKey = orderId == null
-            ? "STRATEGY:" + strategyInstanceId + ":" + (positionCycleKey == null ? "UNKNOWN" : positionCycleKey) + ":" + UUID.randomUUID()
+            ? "STRATEGY:" + strategyInstanceId + ":" + (positionCycleKey == null ? "UNKNOWN" : positionCycleKey)
+                + ":" + Objects.toString(closeType, "UNKNOWN")
+                + ":" + (requestedQuantity == null ? "UNKNOWN" : requestedQuantity.stripTrailingZeros().toPlainString())
+                + ":" + (triggerReturnRate == null ? "UNKNOWN" : triggerReturnRate.stripTrailingZeros().toPlainString())
             : String.valueOf(orderId);
         try {
             QuantNotification existing = notificationMapper.selectOne(new LambdaQueryWrapper<QuantNotification>()
@@ -1108,6 +1116,7 @@ public class QuantTradeNotificationService {
             pending.setCredentialId(credential.getId());
             pending.setChannel("FACT_PENDING");
             pending.setRecipient(taskKey);
+            pending.setDedupKey(factDedupKey(credential.getId(), "CLOSE:" + symbol + ":" + taskKey));
             pending.setSubject("平仓成交事实待核验");
             pending.setContent(QuantJsonMapper.writeMap(task));
             pending.setStatus("PENDING");
@@ -1121,6 +1130,14 @@ public class QuantTradeNotificationService {
                 credential.getId(), symbol, orderId, strategyInstanceId);
             return pending;
         } catch (Exception ex) {
+            QuantNotification existing = notificationMapper.selectOne(new LambdaQueryWrapper<QuantNotification>()
+                .eq(QuantNotification::getCredentialId, credential.getId())
+                .eq(QuantNotification::getChannel, "FACT_PENDING")
+                .eq(QuantNotification::getRecipient, taskKey)
+                .last("LIMIT 1"));
+            if (existing != null) {
+                return existing;
+            }
             log.error("平仓通知待核验任务持久化失败 credentialId={} symbol={} orderId={} strategyInstanceId={}",
                 credential.getId(), symbol, orderId, strategyInstanceId, ex);
             return null;
@@ -1166,6 +1183,7 @@ public class QuantTradeNotificationService {
             pending.setCredentialId(credential.getId());
             pending.setChannel("FACT_PENDING");
             pending.setRecipient(taskKey);
+            pending.setDedupKey(factDedupKey(credential.getId(), "OPEN:" + symbol + ":" + orderId));
             pending.setSubject("开仓成交事实待核验");
             pending.setContent(QuantJsonMapper.writeMap(task));
             pending.setStatus("PENDING");
@@ -1177,7 +1195,24 @@ public class QuantTradeNotificationService {
             }
             log.info("开仓通知已进入即时成交时间核验队列 credentialId={} symbol={} orderId={}", credential.getId(), symbol, orderId);
         } catch (Exception ex) {
-            log.error("开仓通知待核验任务持久化失败 credentialId={} symbol={} orderId={}", credential.getId(), symbol, orderId, ex);
+            QuantNotification existing = notificationMapper.selectOne(new LambdaQueryWrapper<QuantNotification>()
+                .eq(QuantNotification::getCredentialId, credential.getId())
+                .eq(QuantNotification::getChannel, "FACT_PENDING")
+                .eq(QuantNotification::getRecipient, taskKey)
+                .last("LIMIT 1"));
+            if (existing == null) {
+                log.error("开仓通知待核验任务持久化失败 credentialId={} symbol={} orderId={}", credential.getId(), symbol, orderId, ex);
+            }
+        }
+    }
+
+    private static String factDedupKey(Long credentialId, String taskIdentity) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256")
+                .digest((credentialId + ":FACT_PENDING:" + taskIdentity).getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(digest);
+        } catch (NoSuchAlgorithmException ex) {
+            throw new IllegalStateException("当前JDK不支持SHA-256", ex);
         }
     }
 
