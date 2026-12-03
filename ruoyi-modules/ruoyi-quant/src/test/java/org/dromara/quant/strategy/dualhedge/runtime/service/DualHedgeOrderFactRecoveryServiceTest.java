@@ -388,6 +388,39 @@ class DualHedgeOrderFactRecoveryServiceTest {
     }
 
     @Test
+    void restoresRoundClosedWhenBothLegStatesAndLocalAndExchangePositionsProveFlat() {
+        QuantStrategyHedgeRound round = round();
+        stubPositions(List.of());
+        var closedLong = closedLeg("LONG");
+        var closedShort = closedLeg("SHORT");
+        closedLong.setStrategyCycleKey("round-1");
+        closedLong.setPositionCycleKey(org.dromara.quant.strategy.dualhedge.DualHedgePositionCycleKey.of("round-1", "LONG"));
+        closedLong.setPositionId(201L);
+        closedShort.setStrategyCycleKey("round-1");
+        closedShort.setPositionCycleKey(org.dromara.quant.strategy.dualhedge.DualHedgePositionCycleKey.of("round-1", "SHORT"));
+        closedShort.setPositionId(202L);
+        when(positionStateService.findByInstanceAndLeg(2L, "LONG")).thenReturn(closedLong);
+        when(positionStateService.findByInstanceAndLeg(2L, "SHORT")).thenReturn(closedShort);
+        QuantPosition flatLong = localPosition(201L, "LONG");
+        flatLong.setQuantity(BigDecimal.ZERO);
+        QuantPosition flatShort = localPosition(202L, "SHORT");
+        flatShort.setQuantity(BigDecimal.ZERO);
+        when(positionMapper.selectById(201L)).thenReturn(flatLong);
+        when(positionMapper.selectById(202L)).thenReturn(flatShort);
+
+        var result = service.inspect(round, credential);
+
+        assertEquals(DualHedgeLegStateResolver.CLOSED, result.longLegStatus());
+        assertEquals(DualHedgeLegStateResolver.CLOSED, result.shortLegStatus());
+        assertEquals(StrategyHedgeRoundService.STATUS_CLOSED, result.roundStatus());
+        assertEquals(StrategyHedgeRoundService.LEG_CLOSED, round.getLongLegStatus());
+        assertEquals(StrategyHedgeRoundService.LEG_CLOSED, round.getShortLegStatus());
+        verify(gateway, never()).queryOrder(any(), anyString(), any(), anyString());
+        verify(positionStateService, never()).markClosed(any());
+        verify(roundService).save(round);
+    }
+
+    @Test
     void refusesSignalReadyRoundWithoutQueryingExchange() {
         QuantStrategyHedgeRound round = round();
         round.setStatus(StrategyHedgeRoundService.STATUS_SIGNAL_READY);
@@ -405,6 +438,9 @@ class DualHedgeOrderFactRecoveryServiceTest {
         state.setLegKey(leg);
         state.setStatus("CLOSED");
         state.setPositionQty(BigDecimal.ZERO);
+        state.setPositionId("LONG".equals(leg) ? 201L : 202L);
+        state.setStrategyCycleKey("round-1");
+        state.setPositionCycleKey(org.dromara.quant.strategy.dualhedge.DualHedgePositionCycleKey.of("round-1", leg));
         state.setRecoveryRequired(false);
         state.setUnsafeRecovery(false);
         return state;
