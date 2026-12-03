@@ -11,6 +11,10 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyMap;
+import static org.mockito.Mockito.*;
 
 class StrategyRuntimeExtensionCoordinatorTest {
 
@@ -32,6 +36,37 @@ class StrategyRuntimeExtensionCoordinatorTest {
             new TestExtension("second", false, new AtomicInteger()));
 
         assertTrue(coordinator.stopInstance(1L));
+    }
+
+    @Test
+    void delegatesExtensionStartAndStopsOnlyOtherExtension() {
+        StrategyRuntimeExtension owner = mock(StrategyRuntimeExtension.class);
+        StrategyRuntimeExtension other = mock(StrategyRuntimeExtension.class);
+        when(owner.descriptor()).thenReturn(new StrategyDescriptor("owner", "1.0", "owner", Map.of()));
+        when(other.descriptor()).thenReturn(new StrategyDescriptor("other", "1.0", "other", Map.of()));
+        when(owner.ensureRuntime(any(), any(), anyMap())).thenReturn(true);
+        StrategyRuntimeExtensionCoordinator coordinator = coordinator(owner, other);
+
+        assertTrue(coordinator.ensureRuntime(owner, new QuantStrategyInstance(), new QuantStrategy(), Map.of()));
+        assertTrue(coordinator.stopOtherExtensions(1L, owner));
+
+        verify(owner).ensureRuntime(any(), any(), anyMap());
+        verify(owner, never()).stopInstance(any());
+        verify(other).stopInstance(1L);
+    }
+
+    @Test
+    void unresolvedExtensionStateBlocksRemovalAndOrdinaryPluginsHaveNoExtensionState() {
+        StrategyRuntimeExtension extension = mock(StrategyRuntimeExtension.class);
+        when(extension.descriptor()).thenReturn(new StrategyDescriptor("pending", "1.0", "pending", Map.of()));
+        when(extension.hasUnresolvedRuntimeState(10L)).thenReturn(true);
+        StrategyRuntimeExtensionCoordinator coordinator = coordinator(extension);
+        StrategyPlugin ordinary = new TestPlugin("ordinary", "1.0");
+
+        assertTrue(coordinator.hasUnresolvedRuntimeState(extension, 10L));
+        assertFalse(coordinator.hasUnresolvedRuntimeState(ordinary, 10L));
+        assertThrows(IllegalArgumentException.class,
+            () -> coordinator.ensureRuntime(ordinary, new QuantStrategyInstance(), new QuantStrategy(), Map.of()));
     }
 
     private static StrategyRuntimeExtensionCoordinator coordinator(StrategyRuntimeExtension... extensions) {
