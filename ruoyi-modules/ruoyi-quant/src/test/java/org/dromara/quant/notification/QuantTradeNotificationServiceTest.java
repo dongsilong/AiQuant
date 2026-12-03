@@ -46,7 +46,7 @@ class QuantTradeNotificationServiceTest {
 
         var inserted = ArgumentCaptor.forClass(QuantNotification.class);
         verify(mapper).insert(inserted.capture());
-        assertEquals("99", inserted.getValue().getRecipient());
+        assertEquals("CLOSE:BTCUSDT:99", inserted.getValue().getRecipient());
         assertNotNull(inserted.getValue().getDedupKey());
         assertEquals(64, inserted.getValue().getDedupKey().length());
         verify(mapper, times(2)).selectOne(any());
@@ -108,7 +108,7 @@ class QuantTradeNotificationServiceTest {
         var rows = ArgumentCaptor.forClass(QuantNotification.class);
         verify(mapper).insert(rows.capture());
         assertEquals("FACT_PENDING", rows.getValue().getChannel());
-        assertEquals("OPEN:102", rows.getValue().getRecipient());
+        assertEquals("OPEN:BTCUSDT:102", rows.getValue().getRecipient());
         assertTrue(rows.getValue().getContent().contains("\"taskType\":\"OPEN\""));
         verifyNoInteractions(gateway);
     }
@@ -247,7 +247,7 @@ class QuantTradeNotificationServiceTest {
         var notifications = rows.getAllValues();
         var content = notifications.stream().filter(row -> "SYSTEM".equals(row.getChannel())).findFirst().orElseThrow().getContent();
         var factTask = notifications.stream().filter(row -> "FACT_PENDING".equals(row.getChannel())
-            && "99".equals(row.getRecipient())).findFirst().orElseThrow();
+            && "CLOSE:BTCUSDT:99".equals(row.getRecipient())).findFirst().orElseThrow();
         var snapshotTask = notifications.stream().filter(row -> "FACT_PENDING".equals(row.getChannel())
             && "SNAPSHOT:BTCUSDT:99".equals(row.getRecipient())).findFirst().orElseThrow();
         assertEquals("SENT", factTask.getStatus());
@@ -349,7 +349,7 @@ class QuantTradeNotificationServiceTest {
         var notifications = rows.getAllValues();
         var systemNotice = notifications.stream().filter(row -> "SYSTEM".equals(row.getChannel())).findFirst().orElseThrow();
         var factTask = notifications.stream().filter(row -> "FACT_PENDING".equals(row.getChannel())
-            && "100".equals(row.getRecipient())).findFirst().orElseThrow();
+            && "CLOSE:BTCUSDT:100".equals(row.getRecipient())).findFirst().orElseThrow();
         var snapshotTask = notifications.stream().filter(row -> "FACT_PENDING".equals(row.getChannel())
             && "SNAPSHOT:BTCUSDT:100".equals(row.getRecipient())).findFirst().orElseThrow();
         assertEquals("SENT", factTask.getStatus());
@@ -752,7 +752,7 @@ class QuantTradeNotificationServiceTest {
 
         var rows = ArgumentCaptor.forClass(QuantNotification.class);
         verify(mapper).insert(rows.capture());
-        assertEquals("99", rows.getValue().getRecipient());
+        assertEquals("CLOSE:BTCUSDT:99", rows.getValue().getRecipient());
         assertTrue(rows.getValue().getContent().contains("\"orderId\":\"99\""));
         verify(intentMapper).findCloseOrderIdsByCycle(10L, "BTCUSDT", 21L, "cycle-abc", "LONG", "SELL", BigDecimal.ONE);
     }
