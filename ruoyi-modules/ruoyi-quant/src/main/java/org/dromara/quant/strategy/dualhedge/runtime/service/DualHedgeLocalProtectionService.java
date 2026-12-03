@@ -547,7 +547,8 @@ public class DualHedgeLocalProtectionService {
             stateService.save(state);
             return;
         }
-        clearPending(state);
+        stateService.clearPendingOrderFacts(state);
+        state.setPendingTargetQuantity(null);
         state.setStatus("OPEN");
         state.setRecoveryRequired(true);
         state.setUnsafeRecovery(false);
@@ -564,7 +565,8 @@ public class DualHedgeLocalProtectionService {
         state.setRecoveryRequired(true);
         state.setUnsafeRecovery(false);
         state.setExchangeProtectionReady(false);
-        clearPending(state);
+        stateService.clearPendingOrderFacts(state);
+        state.setPendingTargetQuantity(null);
         stateService.save(state);
     }
 
@@ -694,7 +696,8 @@ public class DualHedgeLocalProtectionService {
         state.setRecoveryRequired(true);
         state.setUnsafeRecovery(false);
         state.setExchangeProtectionReady(false);
-        clearPending(state);
+        stateService.clearPendingOrderFacts(state);
+        state.setPendingTargetQuantity(null);
         stateService.save(state);
         position.setQuantity(quantity);
         position.setUpdatedAt(LocalDateTime.now(ZoneOffset.UTC));
@@ -739,16 +742,6 @@ public class DualHedgeLocalProtectionService {
         position.setProtectionCycleKey(state.getPositionCycleKey());
         position.setProtectionPolicyVersion(3);
         return position;
-    }
-
-    private static void clearPending(QuantStrategyPositionState state) {
-        state.setPendingAction(null);
-        state.setPendingIdempotencyKey(null);
-        state.setPendingOrderId(null);
-        state.setPendingClientOrderId(null);
-        state.setPendingOrderTime(null);
-        state.setPendingTargetQuantity(null);
-        state.setPendingNotFoundConfirmations(0);
     }
 
     private static BigDecimal zero(BigDecimal value) {
