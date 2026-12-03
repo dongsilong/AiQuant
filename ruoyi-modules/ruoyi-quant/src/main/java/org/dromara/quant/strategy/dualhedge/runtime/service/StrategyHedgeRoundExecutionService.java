@@ -112,7 +112,7 @@ public class StrategyHedgeRoundExecutionService {
                 "策略运行租约失效，未预留双开容量或发送订单");
         }
 
-        tradeExecutionService.reserveHedgeRoundCapacityForRuntime(round.getCredentialId(), round.getStrategyId(),
+        executionService.reserveHedgeRoundCapacityForRuntime(round.getCredentialId(), round.getStrategyId(),
             round.getInstanceId(), round.getSymbol(), quantity, referencePrice, round.getLeverage(), MARGIN_MODE,
             round.getLongIdempotencyKey(), round.getShortIdempotencyKey(), eventTime, credentialRuntimeVersion,
             DualHedgePositionCycleKey.of(round.getHedgeRoundKey(), "LONG"),
@@ -135,7 +135,7 @@ public class StrategyHedgeRoundExecutionService {
 
     private void releaseUnsubmittedReservations(QuantStrategyHedgeRound round) {
         try {
-            tradeExecutionService.releaseHedgeRoundReservationsIfNotDispatched(round.getCredentialId(),
+            executionService.releaseHedgeRoundReservationsIfNotDispatched(round.getCredentialId(),
                 round.getLongIdempotencyKey(), round.getShortIdempotencyKey());
         } catch (RuntimeException ex) {
             log.error("双开轮次未派发腿的容量预留释放失败 hedgeRoundKey={} credentialId={} symbol={}",
