@@ -1134,17 +1134,6 @@ public class QuantTradeNotificationService {
         }
     }
 
-    private void markCloseFactSent(QuantNotification task) {
-        if (task == null) {
-            return;
-        }
-        task.setStatus("SENT");
-        task.setSentAt(LocalDateTime.now());
-        task.setNextRetryAt(null);
-        task.setLastError(null);
-        updateFactPendingTask(task);
-    }
-
     private void enqueuePendingOpenFact(QuantStrategy strategy, QuantCredential credential, String symbol, String direction, BigDecimal quantity,
                                         BigDecimal price, int leverage, BigDecimal openRatio, Long orderId, String reason) {
         if (credential == null || credential.getId() == null || orderId == null || symbol == null || direction == null
