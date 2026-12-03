@@ -7,6 +7,7 @@ import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.credential.domain.QuantCredential;
 import org.dromara.quant.credential.mapper.QuantCredentialMapper;
 import org.dromara.quant.execution.ExecutionRecordService;
+import org.dromara.quant.decision.TradeDecisionLogService;
 import org.dromara.quant.execution.OrderLedgerService;
 import org.dromara.quant.execution.TradeExecutionApplicationService;
 import org.dromara.quant.execution.domain.QuantExecutionRecord;
@@ -53,6 +54,7 @@ public class DualHedgeOrderFactRecoveryService {
     private final QuantProtectionOrderMapper protectionOrderMapper;
     private final StrategyPositionStateService positionStateService;
     private final TradingReconciliationService tradingReconciliationService;
+    private final TradeDecisionLogService decisionLogs;
     private final DualHedgeLegClosePersistenceService closePersistenceService;
     private static final BigDecimal MAX_ENTRY_PRICE_GAP_PERCENT = new BigDecimal("0.10");
     private final Set<String> reportedEntryPriceGapRounds = ConcurrentHashMap.newKeySet();
@@ -157,6 +159,12 @@ public class DualHedgeOrderFactRecoveryService {
         }
         return new RecoveryResult(longResult.status(), shortResult.status(), round.getStatus(),
             longResult.exchangeOrderFound(), shortResult.exchangeOrderFound());
+    }
+
+    private void recordOrderFact(Long credentialId, ExchangeGateway.OrderSnapshot order) {
+        if (order != null) {
+            decisionLogs.order(credentialId, order);
+        }
     }
 
     private void releaseUnsubmittedCapacity(QuantStrategyHedgeRound round, String leg, String resolvedStatus) {
@@ -341,6 +349,7 @@ public class DualHedgeOrderFactRecoveryService {
         boolean tradeFactsComplete = false;
         if (exchangeOrderId != null || clientOrderId != null && !clientOrderId.isBlank()) {
             exchangeOrder = gateway.queryOrder(credential, round.getSymbol(), exchangeOrderId, clientOrderId);
+            recordOrderFact(round.getCredentialId(), exchangeOrder);
         }
         if (exchangeOrder != null) {
             identityConflict |= !round.getSymbol().equalsIgnoreCase(exchangeOrder.symbol())
@@ -621,6 +630,7 @@ public class DualHedgeOrderFactRecoveryService {
             return new LegResult(DualHedgeLegStateResolver.CONFLICT, null, null, false, null, null);
         }
         ExchangeGateway.OrderSnapshot order = gateway.queryOrder(credential, round.getSymbol(), orderId, clientOrderId);
+        recordOrderFact(round.getCredentialId(), order);
         String expectedSide = "LONG".equals(leg) ? "SELL" : "BUY";
         BigDecimal targetQuantity = state.getPendingTargetQuantity();
         if (order == null || order.orderId() == null || orderId != null && !orderId.equals(order.orderId())
