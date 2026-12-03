@@ -41,7 +41,9 @@ public class StrategyCloseLifecycleService {
 
     public void notifyCloseByOrder(QuantStrategyPositionState state, QuantCredential credential,
                                    Long strategyId, String symbolName, ExchangeGateway.OrderSnapshot order, String reason) {
-        recordOrderFact(credential.getId(), order);
+        if (credential != null) {
+            recordOrderFact(credential.getId(), order);
+        }
         if (order == null || order.orderId() == null || order.executedQuantity() == null
             || order.executedQuantity().signum() <= 0 || state.getEntryPrice() == null
             || state.getEntryPrice().signum() <= 0) {
