@@ -206,7 +206,7 @@ public class DualHedgeOrderFactRecoveryService {
             List<QuantTrade> trades = tradeMapper.selectList(new LambdaQueryWrapper<QuantTrade>()
                 .eq(QuantTrade::getCredentialId, round.getCredentialId())
                 .eq(QuantTrade::getExchangeOrderId, child.getExchangeOrderId()));
-            if (trades.isEmpty()) {
+            if (trades == null || trades.isEmpty()) {
                 continue;
             }
             BigDecimal tradeQuantity = BigDecimal.ZERO;
@@ -462,6 +462,7 @@ public class DualHedgeOrderFactRecoveryService {
             Set<Long> tradeIds = new java.util.HashSet<>();
             for (QuantTrade trade : trades) {
                 if (trade.getExchangeTradeId() == null || !tradeIds.add(trade.getExchangeTradeId())
+                    || !child.getExchangeOrderId().equals(trade.getExchangeOrderId())
                     || !round.getSymbol().equalsIgnoreCase(trade.getSymbol())
                     || !leg.equalsIgnoreCase(trade.getPositionSide())
                     || !expectedSide.equalsIgnoreCase(trade.getSide())
