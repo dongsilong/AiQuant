@@ -24,10 +24,9 @@ public class StrategyOpenLifecycleService {
     private final TradeDecisionLogService decisionLogs;
     private final QuantTradeNotificationService notificationService;
 
-    public void afterOpen(QuantStrategy strategy, QuantCredential credential, String symbol, String direction,
+    public void notifyOpen(QuantStrategy strategy, QuantCredential credential, String symbol, String direction,
                           BigDecimal quantity, BigDecimal price, Integer leverage, BigDecimal openRatio,
-                          Instant openTime, Long orderId, String reason, ExchangeGateway.OrderSnapshot order) {
-        recordOrderFact(credential.getId(), order);
+                          Instant openTime, Long orderId, String reason) {
         try {
             notificationService.notifyOpen(strategy, credential, symbol, direction, quantity, price, leverage,
                 openRatio, openTime, orderId, reason);
