@@ -29,6 +29,18 @@ class BinanceGatewayAdapterTest {
     }
 
     @Test
+    void protectionSnapshotPreservesWorkingTypeAndLegacyConstructorDefaultsItToNull() {
+        var current = new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 1L, "QHARD_current", "NEW", "SELL", "LONG",
+            "STOP_MARKET", new java.math.BigDecimal("1"), new java.math.BigDecimal("100"), Instant.EPOCH,
+            java.math.BigDecimal.ZERO, Boolean.FALSE, Boolean.FALSE, null, null, Instant.EPOCH, null, "MARK_PRICE");
+        var legacy = new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 1L, "QHARD_legacy", "NEW", "SELL", "LONG",
+            "STOP_MARKET", new java.math.BigDecimal("1"), new java.math.BigDecimal("100"), Instant.EPOCH);
+
+        assertEquals("MARK_PRICE", current.workingType());
+        assertNull(legacy.workingType());
+    }
+
+    @Test
     void mapsKnownUsdMarginedFuturesEndpointWeights() {
         assertEquals(1, BinanceGatewayAdapter.restRequestWeight(new okhttp3.Request.Builder()
             .url("https://fapi.binance.com/fapi/v1/openAlgoOrders?symbol=BTCUSDT").build()));
