@@ -609,6 +609,19 @@ public class DualHedgeLocalProtectionService {
                 stateService.save(state);
                 return;
             }
+            if (!protectionOrderService.verifyDualHedgeProtectionCycleClose(
+                runtime.credential.getId(), executionService.toCredential(runtime.credential),
+                runtime.instance.getStrategyId(), state.getInstanceId(), state.getPositionId(),
+                state.getPositionCycleKey(), runtime.symbol, state.getDirection(),
+                state.getPositionQty(), state.getUpdatedAt())) {
+                state.setRecoveryRequired(true);
+                state.setUnsafeRecovery(true);
+                stateService.save(state);
+                log.error("双开交易所持仓已归零，但当前持仓周期的保护子订单成交证据不足，禁止推进CLOSED instanceId={} symbol={} leg={} positionCycleKey={} expectedRemainingQuantity={} stateUpdatedAt={}",
+                    state.getInstanceId(), runtime.symbol, state.getLegKey(), state.getPositionCycleKey(),
+                    state.getPositionQty(), state.getUpdatedAt());
+                return;
+            }
             notifyExternalExit(state, runtime, state.getPositionQty(),
                 "EXCHANGE_PROTECTION", "双开策略交易所保护单触发整仓平仓");
             closePersistenceService.persistClosed(state, position);
