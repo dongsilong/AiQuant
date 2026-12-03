@@ -373,6 +373,30 @@ public class DualHedgeOrderFactRecoveryService {
                 || executed.subtract(protectionSummary.totalExecutedQuantity()).compareTo(positionQuantity) != 0)) {
             status = DualHedgeLegStateResolver.FILLED_POSITION_UNVERIFIED;
         }
+        if (DualHedgeLegStateResolver.CONFLICT.equals(status)
+            && positionQuantity.signum() == 0 && matchedPosition != null
+            && protectionSummary.complete() && executed != null && executed.signum() > 0
+            && protectionSummary.totalExecutedQuantity().compareTo(executed) == 0
+            && protectionSummary.hardStopExecutedQuantity().signum() > 0
+            && positions.stream().anyMatch(position -> round.getSymbol().equalsIgnoreCase(position.symbol())
+                && leg.equalsIgnoreCase(position.side()) && position.quantity().signum() == 0)
+            && positions.stream().noneMatch(position -> round.getSymbol().equalsIgnoreCase(position.symbol())
+                && (leg.equalsIgnoreCase(position.side()) || "BOTH".equalsIgnoreCase(position.side()))
+                && position.quantity().signum() != 0)) {
+            QuantStrategyPositionState closedState = positionStateService.findByInstanceAndLeg(round.getInstanceId(), leg);
+            if (closedState != null && round.getHedgeRoundKey().equals(closedState.getStrategyCycleKey())
+                && DualHedgePositionCycleKey.of(round.getHedgeRoundKey(), leg).equals(closedState.getPositionCycleKey())
+                && closedState.getPositionId() != null) {
+                QuantPosition localClosedPosition = positionMapper.selectById(closedState.getPositionId());
+                if (localClosedPosition != null) {
+                    closePersistenceService.persistRecoveredClosed(closedState, localClosedPosition, round, leg);
+                    status = DualHedgeLegStateResolver.CLOSED;
+                    log.info("双开腿通过硬止损保护单成交事实恢复关闭 hedgeRoundKey={} instanceId={} symbol={} leg={} hardStopExecutedQuantity={} totalProtectionExecutedQuantity={} entryExecutedQuantity={}",
+                        round.getHedgeRoundKey(), round.getInstanceId(), round.getSymbol(), leg,
+                        protectionSummary.hardStopExecutedQuantity(), protectionSummary.totalExecutedQuantity(), executed);
+                }
+            }
+        }
         if (!DualHedgeLegStateResolver.OPEN.equals(status)) {
             log.warn("双开腿成交事实尚未达到保护安装条件 hedgeRoundKey={} instanceId={} credentialId={} symbol={} leg={} legStatus={} persistedLegStatus={} executionStatus={} exchangeOrderStatus={} exchangeOrderFound={} executedQuantity={} originalQuantity={} positionQuantity={} tradeFactsComplete={} identityConflict={}",
                 round.getHedgeRoundKey(), round.getInstanceId(), round.getCredentialId(), round.getSymbol(), leg,
@@ -401,10 +425,11 @@ public class DualHedgeOrderFactRecoveryService {
                 .eq(QuantProtectionOrder::getSymbol, round.getSymbol())
                 .eq(QuantProtectionOrder::getPositionSide, leg));
         if (protections == null || protections.isEmpty()) {
-            return new ProtectionExecutionSummary(true, BigDecimal.ZERO, BigDecimal.ZERO);
+            return new ProtectionExecutionSummary(true, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO);
         }
         BigDecimal totalExecuted = BigDecimal.ZERO;
         BigDecimal firstTakeProfitExecuted = BigDecimal.ZERO;
+        BigDecimal hardStopExecuted = BigDecimal.ZERO;
         Set<Long> childOrderIds = new java.util.HashSet<>();
         String expectedSide = "LONG".equalsIgnoreCase(leg) ? "SELL" : "BUY";
         String expectedCycleKey = DualHedgePositionCycleKey.of(round.getHedgeRoundKey(), leg);
@@ -428,7 +453,7 @@ public class DualHedgeOrderFactRecoveryService {
                 continue;
             }
             if (children.size() != 1) {
-                return new ProtectionExecutionSummary(false, totalExecuted, firstTakeProfitExecuted);
+                return new ProtectionExecutionSummary(false, totalExecuted, firstTakeProfitExecuted, hardStopExecuted);
             }
             QuantOrder child = children.getFirst();
             if (child.getExecutedQuantity() != null && child.getExecutedQuantity().signum() == 0
@@ -483,9 +508,11 @@ public class DualHedgeOrderFactRecoveryService {
             totalExecuted = totalExecuted.add(child.getExecutedQuantity());
             if ("FIRST_TP".equals(protectionType)) {
                 firstTakeProfitExecuted = firstTakeProfitExecuted.add(child.getExecutedQuantity());
+            } else if ("HARD_STOP".equals(protectionType)) {
+                hardStopExecuted = hardStopExecuted.add(child.getExecutedQuantity());
             }
         }
-        return new ProtectionExecutionSummary(true, totalExecuted, firstTakeProfitExecuted);
+        return new ProtectionExecutionSummary(true, totalExecuted, firstTakeProfitExecuted, hardStopExecuted);
     }
 
     private LegResult inspectPendingCloseLeg(QuantStrategyHedgeRound round, ExchangeGateway.Credential credential,
@@ -550,7 +577,8 @@ public class DualHedgeOrderFactRecoveryService {
             || !round.getSymbol().equalsIgnoreCase(localPosition.getSymbol())
             || !leg.equalsIgnoreCase(localPosition.getPositionSide())
             || localPosition.getQuantity() == null
-            || localPosition.getQuantity().compareTo(state.getPositionQty()) != 0) {
+            || localPosition.getQuantity().signum() != 0
+                && localPosition.getQuantity().compareTo(state.getPositionQty()) != 0) {
             return new LegResult(DualHedgeLegStateResolver.CONFLICT, order.orderId(), order.clientOrderId(),
                 true, order, null);
         }
@@ -588,7 +616,7 @@ public class DualHedgeOrderFactRecoveryService {
             || "UNKNOWN".equalsIgnoreCase(execution.getExecutionStatus())) {
             executionRecordService.markRecovered(execution, order.orderId(), order.status());
         }
-        closePersistenceService.persistClosed(state, localPosition);
+        closePersistenceService.persistRecoveredClosed(state, localPosition, round, leg);
         log.info("双开腿通过精确平仓订单及完整成交事实恢复关闭 hedgeRoundKey={} instanceId={} credentialId={} symbol={} leg={} exchangeOrderId={} executedQuantity={} tradeFactsComplete=true exchangePositionFlat=true",
             round.getHedgeRoundKey(), round.getInstanceId(), round.getCredentialId(), round.getSymbol(), leg,
             order.orderId(), order.executedQuantity());
@@ -1017,7 +1045,8 @@ public class DualHedgeOrderFactRecoveryService {
     }
 
     private record ProtectionExecutionSummary(boolean complete, BigDecimal totalExecutedQuantity,
-                                               BigDecimal firstTakeProfitExecutedQuantity) {
+                                               BigDecimal firstTakeProfitExecutedQuantity,
+                                               BigDecimal hardStopExecutedQuantity) {
     }
 
     private record LegResult(String status, Long orderId, String clientOrderId,
