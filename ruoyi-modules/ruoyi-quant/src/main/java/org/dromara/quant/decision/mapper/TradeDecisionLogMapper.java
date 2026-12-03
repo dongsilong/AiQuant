@@ -70,6 +70,7 @@ public interface TradeDecisionLogMapper {
                           @Param("tradeTime") Timestamp tradeTime,
                           @Param("direction") String direction,
                           @Param("margin") BigDecimal margin,
+                          @Param("strategyContext") String strategyContext,
                           @Param("eventTime") Timestamp eventTime,
                           @Param("eventKey") String eventKey);
 
