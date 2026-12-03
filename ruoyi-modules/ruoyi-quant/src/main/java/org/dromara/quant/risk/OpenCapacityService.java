@@ -50,6 +50,10 @@ public class OpenCapacityService {
         return id != null && value instanceof Number n && n.longValue() == id;
     }
 
+    private static boolean sameNullableId(Object value, Long id) {
+        return id == null ? value == null : value instanceof Number n && n.longValue() == id;
+    }
+
     private static boolean isTrue(Object value) {
         return Boolean.TRUE.equals(value) || value instanceof Number number && number.intValue() != 0
             || "true".equalsIgnoreCase(Objects.toString(value, ""));
@@ -206,6 +210,8 @@ public class OpenCapacityService {
                     strategyKeys.add(positionKey);
                 }
             }
+            String direction = "SELL".equalsIgnoreCase(command.side()) ? "SHORT" : "LONG";
+            BigDecimal margin = notional.divide(BigDecimal.valueOf(command.leverage() == null ? 1 : Math.max(1, command.leverage())), 16, java.math.RoundingMode.UP);
             List<Map<String, Object>> slots = mapper.reservedSlots(command.credentialId());
             boolean alreadyReserved = false;
             Set<String> releasable = new HashSet<>();
@@ -233,6 +239,15 @@ public class OpenCapacityService {
                     strategyKeys.add(positionKey);
                 }
                 if (command.idempotencyKey().equals(slot.get("idempotency_key"))) {
+                    boolean sameReservation = sameNullableId(slot.get("strategy_id"), command.strategyId())
+                        && sameNullableId(slot.get("instance_id"), command.strategyInstanceId())
+                        && command.symbol().equalsIgnoreCase(Objects.toString(slot.get("symbol"), ""))
+                        && direction.equalsIgnoreCase(Objects.toString(slot.get("position_side"), ""))
+                        && slot.get("reserved_margin") instanceof BigDecimal reservedMargin
+                        && reservedMargin.compareTo(margin) == 0;
+                    if (!sameReservation) {
+                        throw new CapacityBlockedException("开仓幂等键已绑定不同的策略、交易对、方向或保证金参数");
+                    }
                     alreadyReserved = true;
                 }
             }
@@ -254,11 +269,9 @@ public class OpenCapacityService {
             if (accountKeys.size() >= accountLimit) {
                 throw new CapacityBlockedException("账户最大持仓数已达到: 已持仓及待确认=" + accountKeys.size() + ", 上限=" + accountLimit, true);
             }
-            String direction = "SELL".equalsIgnoreCase(command.side()) ? "SHORT" : "LONG";
             if (accountKeys.contains(key(command.symbol(), direction))) {
                 throw new CapacityBlockedException("同账户同交易对方向已有持仓或待确认开仓，禁止重复扩仓: " + command.symbol(), true);
             }
-            BigDecimal margin = notional.divide(BigDecimal.valueOf(command.leverage() == null ? 1 : Math.max(1, command.leverage())), 16, java.math.RoundingMode.UP);
             if (!"PAPER".equalsIgnoreCase(command.runMode()) && margin.compareTo(availableBalance(command.credentialId(), balance, releasable)) > 0) {
                 throw new CapacityBlockedException("账户剩余可用保证金不足，已计入并发及待确认开仓预留", true);
             }
