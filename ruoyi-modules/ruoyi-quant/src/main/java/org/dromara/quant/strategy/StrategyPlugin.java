@@ -84,6 +84,14 @@ public interface StrategyPlugin {
     }
 
     /**
+     * 为公共决策日志提供策略专属上下文；公共层只持久化，不解释字段语义。
+     */
+    default Map<String, Object> decisionContext(StrategyContext context, Map<String, Object> params,
+                                                Map<String, Object> marketIndicators) {
+        return Map.of();
+    }
+
+    /**
      * 根据当前市场上下文计算是否产生开仓信号。
      */
     Optional<EntrySignal> evaluateEntry(StrategyContext context);
