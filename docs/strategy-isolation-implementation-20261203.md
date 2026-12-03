@@ -122,6 +122,19 @@
   - 更新规范版 `script/sql/quant/quantdb.sql` 的表结构及样例数据列数；旧版聚合脚本 `script/sql/quantdb.sql` 已确认包含历史快照生成列和 56 条通知样例，但当前 GitHub 大文件更新接口两次发生 HTTP/2 传输错误，未能同步新增列。部署旧版聚合脚本后必须执行 `V20261203_03__notification_outbox_dedup.sql`，不能只依赖聚合脚本。
   - 4.4 仍保持未完成：新增测试未运行，尚不能宣称并发、恢复和开/平仓通知端到端验证通过。
 
+### 2026-12-04 生命周期独立性与策略回归覆盖审查
+
+- 对 5.4/6.1/6.2 进行代码和测试覆盖审查，暂不勾选完成，原因是当前没有可用的本地 Maven/JDK 执行环境，GitHub 分支也没有对应的 Actions 检查结果。
+- 已确认现有覆盖：
+  - `StrategyRuntimeExtensionCoordinatorTest`：扩展启动委派、只停止非 owner 扩展、停止异常隔离、后续扩展仍继续执行。
+  - `StrategyPluginRegistryTest`：插件注册、精确历史版本解析、重复 code/version 拒绝、动态发现 Runtime Extension。
+  - `StrategyRuntimePluginStateGuardTest`：插件专属未完成状态阻止删除、历史版本缺失 fail-closed、无未完成状态允许删除、无关插件不检查其他策略状态。
+  - `QuantStrategyService.delete` / `StrategyInstanceService.assertNoUnresolvedPositions`：删除前统一检查插件专属未完成状态、未完成执行记录、未关闭持仓及保护清理状态；插件版本切换同样执行未完成状态门禁。
+- 已审查 Kline 回归用例：`KlineSlopeRateStrategyTest` 覆盖斜率阈值、MA5/MA7过滤、七根闭合K线就绪、同一行情事件遥测复用、首次止盈、硬止损、本地保护、阶梯回撤、Mark/Contract价格语义。
+- 已审查 Dual 回归用例：`DualHedgeRuntimeServiceTest` 覆盖15m闭合K线/实时价格决策与显示分离、事件新鲜度和租约；`StrategyHedgeRoundExecutionServiceTest` 覆盖双腿批量容量预留、独立幂等键、UNKNOWN阻断另一腿派发；`DualHedgeOrderFactRecoveryServiceTest` 覆盖UNKNOWN不重发、部分成交、双腿平仓闭环、未派发腿单独释放容量。
+- 上述均为源码/测试断言审查，不代表测试已经通过。6.3、6.4、5.4仍待实际执行回归。
+
+
 
 ### 2026-12-03 Runtime职责审查与第一项拆分
 
