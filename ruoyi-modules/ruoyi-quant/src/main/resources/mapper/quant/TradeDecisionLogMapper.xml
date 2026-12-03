@@ -88,7 +88,8 @@
         </foreach>
         ON DUPLICATE KEY UPDATE repeat_count=repeat_count+VALUES(repeat_count),
             last_time=GREATEST(last_time,VALUES(last_time)),price=VALUES(price),
-            angle=VALUES(angle),reason=VALUES(reason)
+            angle=VALUES(angle),reason=VALUES(reason),
+            strategy_context=COALESCE(VALUES(strategy_context),strategy_context)
     </insert>
 
     <insert id="insertLog" parameterType="map" timeout="3">
