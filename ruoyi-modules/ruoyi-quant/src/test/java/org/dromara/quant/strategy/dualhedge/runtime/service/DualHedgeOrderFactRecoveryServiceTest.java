@@ -798,6 +798,19 @@ class DualHedgeOrderFactRecoveryServiceTest {
     }
 
     @Test
+    void releasesOnlyLegReservationsWhoseRecoveryProvesTheyWereNotDispatched() {
+        QuantStrategyHedgeRound round = round();
+        round.setLongLegStatus(StrategyHedgeRoundService.LEG_NOT_STARTED);
+        round.setShortLegStatus(StrategyHedgeRoundService.LEG_NOT_STARTED);
+        stubPositions(List.of());
+
+        service.inspect(round, credential);
+
+        verify(tradeExecutionService).releaseHedgeLegReservationIfNotDispatched(3L, "round-1:LONG:OPEN");
+        verify(tradeExecutionService).releaseHedgeLegReservationIfNotDispatched(3L, "round-1:SHORT:OPEN");
+    }
+
+    @Test
     void refusesSignalReadyRoundWithoutQueryingExchange() {
         QuantStrategyHedgeRound round = round();
         round.setStatus(StrategyHedgeRoundService.STATUS_SIGNAL_READY);
