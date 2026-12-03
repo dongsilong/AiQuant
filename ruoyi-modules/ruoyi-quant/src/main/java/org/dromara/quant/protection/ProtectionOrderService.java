@@ -915,6 +915,20 @@ public class ProtectionOrderService {
         if (working && existing.getStopPrice() != null) {
             stopPrice = existing.getStopPrice();
         }
+        if (live && working && (existing.getQuantity() == null || existing.getQuantity().compareTo(quantity) != 0)) {
+            // 数量变化通常意味着旧保护已部分退出；必须先证明旧 Algo 终态，再按最新仓位重建，
+            // 不能让旧数量与新数量的硬止损同时活动。
+            if (!cancelOne(credentialId, existing, true)) {
+                throw new IllegalStateException("旧硬止损尚未确认终态，禁止按剩余仓位创建新硬止损");
+            }
+            existing = null;
+            working = false;
+            BigDecimal quantityAfterCancel = normalizeQuantity(credentialId, position.getSymbol(),
+                queryVerifiedPositionQuantity(credentialId, position), true);
+            if (quantityAfterCancel.compareTo(quantity) != 0) {
+                throw new IllegalStateException("旧硬止损撤销后交易所持仓再次变化，等待新一轮持仓对账");
+            }
+        }
         boolean existingTargetVerified = false;
         if (working && targetLease.get() != null) {
             targetLease.get().confirmed(existing, 0);
