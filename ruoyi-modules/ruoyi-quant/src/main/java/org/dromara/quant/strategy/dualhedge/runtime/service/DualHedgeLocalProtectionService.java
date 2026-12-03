@@ -602,13 +602,6 @@ public class DualHedgeLocalProtectionService {
             return;
         }
         if (actual.signum() == 0) {
-            if (!protectionOrderService.cancelActiveProtectionOrders(runtime.credential.getId(),
-                state.getPositionId(), state.getPositionCycleKey(), true)) {
-                state.setRecoveryRequired(true);
-                state.setUnsafeRecovery(true);
-                stateService.save(state);
-                return;
-            }
             if (!protectionOrderService.verifyDualHedgeProtectionCycleClose(
                 runtime.credential.getId(), executionService.toCredential(runtime.credential),
                 runtime.instance.getStrategyId(), state.getInstanceId(), state.getPositionId(),
@@ -620,6 +613,13 @@ public class DualHedgeLocalProtectionService {
                 log.error("双开交易所持仓已归零，但当前持仓周期的主动平仓与保护单成交证据不足，禁止推进CLOSED instanceId={} symbol={} leg={} positionCycleKey={} expectedCycleCloseQuantity={} stateUpdatedAt={}",
                     state.getInstanceId(), runtime.symbol, state.getLegKey(), state.getPositionCycleKey(),
                     state.getPositionQty(), state.getUpdatedAt());
+                return;
+            }
+            if (!protectionOrderService.cancelActiveProtectionOrders(runtime.credential.getId(),
+                state.getPositionId(), state.getPositionCycleKey(), true)) {
+                state.setRecoveryRequired(true);
+                state.setUnsafeRecovery(true);
+                stateService.save(state);
                 return;
             }
             notifyExternalExit(state, runtime, state.getPositionQty(),
