@@ -7,6 +7,7 @@ import org.dromara.quant.credential.mapper.QuantCredentialMapper;
 import com.baomidou.mybatisplus.core.conditions.Wrapper;
 import org.dromara.quant.account.mapper.QuantTradeMapper;
 import org.dromara.quant.exchange.ExchangeGateway;
+import org.dromara.quant.decision.TradeDecisionLogService;
 import org.dromara.quant.execution.ExecutionRecordService;
 import org.dromara.quant.execution.OrderLedgerService;
 import org.dromara.quant.execution.TradeExecutionApplicationService;
@@ -42,10 +43,11 @@ class DualHedgeOrderFactRecoveryServiceTest {
     private final QuantProtectionOrderMapper protectionOrderMapper = mock(QuantProtectionOrderMapper.class);
     private final StrategyPositionStateService positionStateService = mock(StrategyPositionStateService.class);
     private final TradingReconciliationService tradingReconciliationService = mock(TradingReconciliationService.class);
+    private final TradeDecisionLogService decisionLogs = mock(TradeDecisionLogService.class);
     private final DualHedgeLegClosePersistenceService closePersistenceService = mock(DualHedgeLegClosePersistenceService.class);
     private final DualHedgeOrderFactRecoveryService service = new DualHedgeOrderFactRecoveryService(
         roundService, executionRecordService, tradeExecutionService, orderMapper, tradeMapper, orderLedgerService, gateway,
-        credentialMapper, positionMapper, protectionOrderMapper, positionStateService, tradingReconciliationService, closePersistenceService);
+        credentialMapper, positionMapper, protectionOrderMapper, positionStateService, tradingReconciliationService, decisionLogs, closePersistenceService);
     private final ExchangeGateway.Credential credential =
         new ExchangeGateway.Credential("api", "secret", "HMAC", "TESTNET");
 
