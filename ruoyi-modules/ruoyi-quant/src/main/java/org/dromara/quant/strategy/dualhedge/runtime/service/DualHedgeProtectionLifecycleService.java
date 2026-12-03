@@ -269,7 +269,8 @@ public class DualHedgeProtectionLifecycleService {
             || !state.getInstanceId().equals(round.getInstanceId())
             || round.getCredentialId() == null || round.getSymbol() == null || round.getSymbol().isBlank()
             || !(StrategyHedgeRoundService.STATUS_OPEN.equals(round.getStatus())
-                || StrategyHedgeRoundService.STATUS_DEGRADED.equals(round.getStatus()))) {
+                || StrategyHedgeRoundService.STATUS_DEGRADED.equals(round.getStatus())
+                || StrategyHedgeRoundService.STATUS_CLOSING.equals(round.getStatus()))) {
             return null;
         }
         String roundLegStatus = "LONG".equals(state.getLegKey())
