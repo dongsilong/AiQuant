@@ -2884,9 +2884,14 @@ public class ProtectionOrderService {
         List<QuantProtectionOrder> orders =
             mapper.selectList(new LambdaQueryWrapper<QuantProtectionOrder>().eq(QuantProtectionOrder::getCredentialId, credentialId).eq(QuantProtectionOrder::getPositionId,
                 positionId).eq(cycleKey != null, QuantProtectionOrder::getPositionCycleKey, cycleKey).in(QuantProtectionOrder::getProtectionType, "HARD_STOP", "LOCAL_STOP",
-                "SYMBOL_STOP", "FIRST_TP", "STEP_TP").and(query -> query.in(QuantProtectionOrder::getStatus, ACTIVE_STATUSES).or().eq(QuantProtectionOrder::getStatus, "MISSING")));
+                "SYMBOL_STOP", "FIRST_TP", "STEP_TP", "EXCHANGE_CONDITIONAL").and(query -> query.in(QuantProtectionOrder::getStatus, ACTIVE_STATUSES).or().eq(QuantProtectionOrder::getStatus, "MISSING")));
         for (QuantProtectionOrder order : orders) {
-            if (!cancelOne(credentialId, order, live)) {
+            boolean canceled = "EXCHANGE_CONDITIONAL".equalsIgnoreCase(order.getProtectionType())
+                ? cancelProtected(credentialId, order, live, Set.of("CANCELED", "EXPIRED", "REJECTED"), true)
+                : cancelOne(credentialId, order, live);
+            if (!canceled) {
+                log.warn("已平仓周期保护委托尚未确认撤销，保持恢复阻断 credentialId={} positionId={} cycleKey={} protectionId={} clientAlgoId={} status={}",
+                    credentialId, positionId, cycleKey, order.getId(), order.getClientOrderId(), order.getStatus());
                 return false;
             }
         }
@@ -3213,12 +3218,27 @@ public class ProtectionOrderService {
      * 撤销无法关联有效持仓的孤儿保护单。
      */
     public boolean cancelOrphanProtectionOrders(Long credentialId, boolean live) {
-        if (credentialId == null || orderMapper == null) {
+        return cancelOrphanProtectionOrders(credentialId, null, null, live);
+    }
+
+    /**
+     * 仅清理指定交易对和持仓方向的孤儿首止盈单，避免一个策略的平仓恢复影响其他策略或对冲腿。
+     */
+    public boolean cancelOrphanProtectionOrders(Long credentialId, String symbol, String positionSide, boolean live) {
+        if (credentialId == null || orderMapper == null
+            || (positionSide != null && !Set.of("LONG", "SHORT").contains(positionSide.toUpperCase(java.util.Locale.ROOT)))) {
             return false;
         }
-        List<QuantProtectionOrder> orders =
-            mapper.selectList(new LambdaQueryWrapper<QuantProtectionOrder>().eq(QuantProtectionOrder::getCredentialId, credentialId)
-                .isNull(QuantProtectionOrder::getPositionId).in(QuantProtectionOrder::getStatus, "NEW", "WORKING", "ACCEPTED"));
+        var query = new LambdaQueryWrapper<QuantProtectionOrder>().eq(QuantProtectionOrder::getCredentialId, credentialId)
+            .isNull(QuantProtectionOrder::getPositionId)
+            .in(QuantProtectionOrder::getStatus, ACTIVE_STATUSES);
+        if (symbol != null && !symbol.isBlank()) {
+            query.eq(QuantProtectionOrder::getSymbol, symbol);
+        }
+        if (positionSide != null) {
+            query.eq(QuantProtectionOrder::getPositionSide, positionSide.toUpperCase(java.util.Locale.ROOT));
+        }
+        List<QuantProtectionOrder> orders = mapper.selectList(query);
         for (QuantProtectionOrder order : orders) {
             String positionSide = Objects.toString(order.getPositionSide(), "").toUpperCase(java.util.Locale.ROOT);
             String expectedOrderSide = "LONG".equals(positionSide) ? "SELL" : "SHORT".equals(positionSide) ? "BUY" : null;
