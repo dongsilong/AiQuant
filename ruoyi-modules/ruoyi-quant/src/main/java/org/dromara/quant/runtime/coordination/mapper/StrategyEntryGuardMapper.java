@@ -16,6 +16,9 @@ public interface StrategyEntryGuardMapper {
 
     int blockClosedCandle(@Param("credentialId") Long credentialId, @Param("symbol") String symbol, @Param("instanceId") Long instanceId, @Param("openTime") LocalDateTime openTime);
 
+    int countOwnedEntryClaim(@Param("credentialId") Long credentialId, @Param("symbol") String symbol,
+                             @Param("instanceId") Long instanceId, @Param("openTime") LocalDateTime openTime);
+
     int bindOrder(@Param("instanceId") Long instanceId, @Param("credentialId") Long credentialId, @Param("symbol") String symbol, @Param("openTime") LocalDateTime openTime,
                   @Param("orderId") Long orderId);
 
