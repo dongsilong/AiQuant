@@ -22,6 +22,7 @@ import org.dromara.quant.market.mapper.QuantSymbolMapper;
 import org.dromara.quant.notification.QuantTradeNotificationService;
 import org.dromara.quant.position.domain.QuantPosition;
 import org.dromara.quant.position.mapper.QuantPositionMapper;
+import org.dromara.quant.reconcile.ExchangeOrderTradeLedgerVerifier;
 import org.dromara.quant.protection.ProtectionOrderService;
 import org.dromara.quant.strategy.dualhedge.DualHedgeLocalProtectionEvaluator;
 import org.dromara.quant.util.LeveragedPriceReturn;
@@ -81,6 +82,12 @@ public class DualHedgeLocalProtectionService {
     private final QuantStrategyMapper strategyMapper;
     private final QuantSymbolMapper symbolMapper;
     private final QuantTradeNotificationService notificationService;
+    private volatile ExchangeOrderTradeLedgerVerifier tradeLedgerVerifier;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public void setTradeLedgerVerifier(ExchangeOrderTradeLedgerVerifier verifier) {
+        this.tradeLedgerVerifier = verifier;
+    }
 
     private final Map<String, LocalRuntime> runtimes = new ConcurrentHashMap<>();
     private final Map<String, ReentrantLock> cycleLocks = new ConcurrentHashMap<>();
@@ -493,6 +500,11 @@ public class DualHedgeLocalProtectionService {
                 || "UNKNOWN".equalsIgnoreCase(execution.getExecutionStatus())) {
                 executionRecordService.markRecovered(execution, order.orderId(), order.status());
             }
+            if (tradeLedgerVerifier == null) {
+                throw new IllegalStateException("双开主动平仓成交账本核验服务不可用，保持恢复阻断");
+            }
+            tradeLedgerVerifier.verify(runtime.credential.getId(), executionService.toCredential(runtime.credential),
+                order, expectedSide, state.getDirection(), state.getPendingTargetQuantity());
             positionSnapshots.remove(runtime.credential.getId() + ":" + runtime.credential.getRunMode());
             List<ExchangeGateway.PositionSnapshot> snapshots =
                 positionSnapshotQuery.query(runtime.credential.getId(), executionService.toCredential(runtime.credential));
