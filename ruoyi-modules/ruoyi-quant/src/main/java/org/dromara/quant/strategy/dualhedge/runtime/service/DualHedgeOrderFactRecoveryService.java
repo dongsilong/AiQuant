@@ -822,9 +822,14 @@ public class DualHedgeOrderFactRecoveryService {
         if (protectionSummary.firstTakeProfitExecutedQuantity().signum() > 0) {
             BigDecimal localFirstTakeProfitExecuted = state.getFirstTakeProfitLocalExecutedQty() == null
                 ? BigDecimal.ZERO : state.getFirstTakeProfitLocalExecutedQty();
+            BigDecimal recoveredFirstTakeProfitExecuted = localFirstTakeProfitExecuted
+                .add(protectionSummary.firstTakeProfitExecutedQuantity());
+            if (state.getFirstTakeProfitExecutedQty() != null
+                && state.getFirstTakeProfitExecutedQty().compareTo(recoveredFirstTakeProfitExecuted) > 0) {
+                throw new IllegalStateException("双开首次止盈累计数量超过可核验成交事实，拒绝覆盖");
+            }
             state.setFirstTakeProfitTriggered(true);
-            state.setFirstTakeProfitExecutedQty(
-                localFirstTakeProfitExecuted.add(protectionSummary.firstTakeProfitExecutedQuantity()));
+            state.setFirstTakeProfitExecutedQty(recoveredFirstTakeProfitExecuted);
         }
         if (state.getRecoveryRequired() == null) {
             state.setRecoveryRequired(true);
