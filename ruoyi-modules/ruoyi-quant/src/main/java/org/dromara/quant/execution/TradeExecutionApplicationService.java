@@ -301,6 +301,10 @@ public class TradeExecutionApplicationService {
         openCapacityService.releaseNotDispatched(credentialId, shortIdempotencyKey);
     }
 
+    public void releaseHedgeLegReservationIfNotDispatched(Long credentialId, String idempotencyKey) {
+        openCapacityService.releaseNotDispatched(credentialId, idempotencyKey);
+    }
+
     private OpenPositionCommand createRuntimeOpenCommand(Long credentialId, Long strategyId, Long strategyInstanceId, String symbol,
                                                            String side, String positionSide, BigDecimal quantity, BigDecimal price,
                                                            int leverage, String marginMode, String idempotencyKey, java.time.Instant eventTime,
