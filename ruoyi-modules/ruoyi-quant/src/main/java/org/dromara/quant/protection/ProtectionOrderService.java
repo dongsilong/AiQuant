@@ -1939,8 +1939,8 @@ public class ProtectionOrderService {
         if (expectedSide == null || !expectedSide.equalsIgnoreCase(actual.side())) mismatches.add("SIDE");
         if (!matchesProtectionExecutionMode(actual.positionSide(), local.getPositionSide(), actual.reduceOnly())) mismatches.add("POSITION_MODE");
         if (!Boolean.FALSE.equals(actual.closePosition())) mismatches.add("CLOSE_POSITION");
-        if (local.getWorkingType() != null && (actual.workingType() == null
-            || !local.getWorkingType().equalsIgnoreCase(actual.workingType()))) mismatches.add("WORKING_TYPE");
+        if (local.getWorkingType() != null && actual.workingType() != null
+            && !local.getWorkingType().equalsIgnoreCase(actual.workingType())) mismatches.add("WORKING_TYPE");
         return String.join(",", mismatches);
     }
 
