@@ -29,14 +29,14 @@ class TradeExecutionApplicationServiceTest {
         when(executionRecords.find(1L, "round:LONG:OPEN")).thenReturn(null);
         var service = service(credentials, executionPort, executionRecords);
 
-        var failure = assertThrows(ExecutionOutcomeException.class, () -> service.openByRuntimeForHedgeRound(
+        var failure = assertThrows(ExecutionOutcomeException.class, () -> service.openByRuntimeWithOutcomeClassification(
             1L, 2L, 3L, "BTCUSDT", "BUY", "LONG", BigDecimal.ONE, BigDecimal.TEN,
             10, "ISOLATED", "round:LONG:OPEN", Instant.parse("2026-11-25T07:00:00Z"), 1L, "round:LONG"));
 
         assertEquals(ExecutionOutcomeException.Outcome.NOT_SENT, failure.outcome());
         assertEquals(ExecutionOutcomeException.Stage.APPLICATION_PREFLIGHT, failure.stage());
         verify(executionPort, never()).open(any());
-        verify(executionPort, never()).openForHedgeRound(any());
+        verify(executionPort, never()).openWithOutcomeClassification(any());
     }
 
     @Test
@@ -49,14 +49,14 @@ class TradeExecutionApplicationServiceTest {
         when(executionRecords.find(1L, "round:LONG:OPEN")).thenReturn(existing);
         var service = service(credentials, executionPort, executionRecords);
 
-        var failure = assertThrows(ExecutionOutcomeException.class, () -> service.openByRuntimeForHedgeRound(
+        var failure = assertThrows(ExecutionOutcomeException.class, () -> service.openByRuntimeWithOutcomeClassification(
             1L, 2L, 3L, "BTCUSDT", "BUY", "LONG", BigDecimal.ONE, BigDecimal.TEN,
             10, "ISOLATED", "round:LONG:OPEN", Instant.parse("2026-11-25T07:00:00Z"), 1L, "round:LONG"));
 
         assertEquals(ExecutionOutcomeException.Outcome.UNKNOWN, failure.outcome());
         assertEquals(ExecutionOutcomeException.Stage.IDEMPOTENCY_RESERVATION, failure.stage());
         verify(executionPort, never()).open(any());
-        verify(executionPort, never()).openForHedgeRound(any());
+        verify(executionPort, never()).openWithOutcomeClassification(any());
     }
 
     @Test
@@ -67,14 +67,14 @@ class TradeExecutionApplicationServiceTest {
         when(executionRecords.find(1L, "round:LONG:OPEN")).thenThrow(new IllegalStateException("database unavailable"));
         var service = service(credentials, executionPort, executionRecords);
 
-        var failure = assertThrows(ExecutionOutcomeException.class, () -> service.openByRuntimeForHedgeRound(
+        var failure = assertThrows(ExecutionOutcomeException.class, () -> service.openByRuntimeWithOutcomeClassification(
             1L, 2L, 3L, "BTCUSDT", "BUY", "LONG", BigDecimal.ONE, BigDecimal.TEN,
             10, "ISOLATED", "round:LONG:OPEN", Instant.parse("2026-11-25T07:00:00Z"), 1L, "round:LONG"));
 
         assertEquals(ExecutionOutcomeException.Outcome.UNKNOWN, failure.outcome());
         assertEquals(ExecutionOutcomeException.Stage.IDEMPOTENCY_RESERVATION, failure.stage());
         verify(executionPort, never()).open(any());
-        verify(executionPort, never()).openForHedgeRound(any());
+        verify(executionPort, never()).openWithOutcomeClassification(any());
     }
 
     @Test
@@ -89,7 +89,7 @@ class TradeExecutionApplicationServiceTest {
             10, "ISOLATED", "regular:OPEN", Instant.parse("2026-11-25T07:00:00Z"), 1L, "regular:LONG"));
         verify(executionRecords, never()).find(any(), anyString());
         verify(executionPort, never()).open(any());
-        verify(executionPort, never()).openForHedgeRound(any());
+        verify(executionPort, never()).openWithOutcomeClassification(any());
     }
 
     private static TradeExecutionApplicationService service(QuantCredentialMapper credentials,
