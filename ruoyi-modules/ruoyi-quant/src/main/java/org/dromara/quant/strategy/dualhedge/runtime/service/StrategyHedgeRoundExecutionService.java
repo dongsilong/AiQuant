@@ -10,6 +10,8 @@ import org.dromara.quant.notification.QuantTradeNotificationService;
 import org.dromara.quant.strategy.domain.QuantStrategy;
 import org.dromara.quant.strategy.mapper.QuantStrategyMapper;
 import org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService;
+import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
+import org.dromara.quant.runtime.service.StrategyPositionStateService;
 import org.dromara.quant.strategy.dualhedge.DualHedgePositionCycleKey;
 import org.dromara.quant.strategy.dualhedge.runtime.domain.QuantStrategyHedgeRound;
 import org.springframework.stereotype.Service;
@@ -32,6 +34,7 @@ public class StrategyHedgeRoundExecutionService {
     private static final int QUANTITY_SCALE = 16;
 
     private final StrategyHedgeRoundService roundService;
+    private final StrategyPositionStateService positionStateService;
     private final TradeExecutionApplicationService executionService;
     private final TradingPreparationService preparationService;
     private final StrategyRuntimeLeaseService leaseService;
@@ -41,6 +44,12 @@ public class StrategyHedgeRoundExecutionService {
     public DispatchResult dispatchOpening(QuantStrategyHedgeRound round, BigDecimal referencePrice,
                                           Instant eventTime, Long credentialRuntimeVersion) {
         requireDispatchable(round, referencePrice, eventTime);
+        QuantStrategyPositionState longState = positionStateService.findByInstanceAndLeg(round.getInstanceId(), "LONG");
+        QuantStrategyPositionState shortState = positionStateService.findByInstanceAndLeg(round.getInstanceId(), "SHORT");
+        if (hasUnresolvedPositionState(longState) || hasUnresolvedPositionState(shortState)) {
+            abortBeforeDispatch(round);
+            return new DispatchResult("ABORTED", "旧持仓周期尚未完成恢复，未发送双开订单");
+        }
 
         QuantCredential credential;
         try {
@@ -212,6 +221,14 @@ public class StrategyHedgeRoundExecutionService {
                 round.setShortClientOrderId(result.clientOrderId());
             }
         }
+    }
+
+    private static boolean hasUnresolvedPositionState(QuantStrategyPositionState state) {
+        return state != null && (!"CLOSED".equals(state.getStatus())
+            || state.getPositionQty() == null || state.getPositionQty().signum() > 0
+            || state.getPendingAction() != null
+            || Boolean.TRUE.equals(state.getRecoveryRequired())
+            || Boolean.TRUE.equals(state.getUnsafeRecovery()));
     }
 
     private void abortBeforeDispatch(QuantStrategyHedgeRound round) {
