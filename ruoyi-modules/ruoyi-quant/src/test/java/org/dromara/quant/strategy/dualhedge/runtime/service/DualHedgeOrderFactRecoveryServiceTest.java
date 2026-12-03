@@ -433,6 +433,28 @@ class DualHedgeOrderFactRecoveryServiceTest {
     }
 
     @Test
+    void flatSnapshotCannotRecoverClosedLegWhenSafetyRecoveryFlagsRemainSet() {
+        QuantStrategyHedgeRound round = round();
+        stubPositions(List.of(position("LONG", "0"), position("SHORT", "0")));
+        var uncertainClosed = closedLeg("LONG");
+        uncertainClosed.setRecoveryRequired(true);
+        uncertainClosed.setUnsafeRecovery(true);
+        when(positionStateService.findByInstanceAndLeg(2L, "LONG")).thenReturn(uncertainClosed);
+        QuantPosition flatLong = localPosition(201L, "LONG");
+        flatLong.setQuantity(BigDecimal.ZERO);
+        when(positionMapper.selectById(201L)).thenReturn(flatLong);
+        when(orderMapper.selectList(any(Wrapper.class))).thenReturn(List.of());
+        when(gateway.queryOrder(eq(credential), eq("BTCUSDT"), any(), anyString())).thenReturn(null);
+
+        var result = service.inspect(round, credential);
+
+        assertNotEquals(DualHedgeLegStateResolver.CLOSED, result.longLegStatus());
+        assertEquals(DualHedgeLegStateResolver.UNKNOWN, result.longLegStatus());
+        assertEquals(StrategyHedgeRoundService.STATUS_DEGRADED, result.roundStatus());
+        verify(positionStateService, never()).markClosed(any());
+    }
+
+    @Test
     void refusesSignalReadyRoundWithoutQueryingExchange() {
         QuantStrategyHedgeRound round = round();
         round.setStatus(StrategyHedgeRoundService.STATUS_SIGNAL_READY);
