@@ -57,6 +57,15 @@ class ExchangeOrderTradeLedgerVerifierTest {
     }
 
     @Test
+    void rejectsDuplicateTradeIdsEvenWhenQuantitiesSumToOrderFill() {
+        when(tradeMapper.selectList(any())).thenReturn(List.of(
+            trade("SELL", "LONG", "0.5"), trade("SELL", "LONG", "0.5")));
+
+        assertThrows(IllegalStateException.class,
+            () -> verifier.verify(9L, credential, order(), "SELL", "LONG", decimal("1")));
+    }
+
+    @Test
     void rejectsWrongPositionSide() {
         when(tradeMapper.selectList(any())).thenReturn(List.of(trade("SELL", "BOTH", "1")));
 
