@@ -169,6 +169,8 @@ public class StrategyRuntimeService {
      * 交易通知服务。
      */
     private final QuantTradeNotificationService notificationService;
+    @Autowired
+    private org.dromara.quant.runtime.service.StrategyCloseLifecycleService closeLifecycleService;
     /**
      * 用于执行需要数据库原子语义的 SQL 操作。
      */
@@ -269,20 +271,15 @@ public class StrategyRuntimeService {
                     openTime, Instant.now(), profitRate, closeType, reason);
             } else {
                 Long orderId = runtime.state == null ? null : runtime.state.getPendingOrderId();
-                if (orderId != null) {
-                    notificationService.notifyCloseByOrder(runtime.strategy, runtime.credential, runtime.symbol.getSymbol(), direction, quantity,
-                        entryPrice, orderId, runtime.symbol.getQuoteAsset(), maximumReturnRate, openTime, profitRate, closeType, reason);
-                } else {
-                    notificationService.notifyCloseByStrategyOrder(runtime.strategy, runtime.credential, runtime.instance.getId(),
-                        runtime.state == null ? null : runtime.state.getPositionCycleKey(), runtime.symbol.getSymbol(), direction, quantity,
-                        entryPrice, runtime.symbol.getQuoteAsset(), maximumReturnRate, openTime, profitRate, closeType, reason);
-                }
+                closeLifecycleService.notifyLiveClose(runtime.strategy, runtime.credential, runtime.instance.getId(),
+                    runtime.state == null ? null : runtime.state.getPositionCycleKey(), runtime.symbol.getSymbol(),
+                    direction, quantity, entryPrice, orderId, runtime.symbol.getQuoteAsset(), maximumReturnRate,
+                    openTime, profitRate, closeType, reason);
             }
         } catch (RuntimeException ex) {
             log.error("已确认平仓通知处理失败 instanceId={} symbol={} closeType={}", runtime.instance.getId(), runtime.symbol.getSymbol(), closeType, ex);
         }
     }
-
 
     /**
      * 清理已确认完成的待执行动作。
