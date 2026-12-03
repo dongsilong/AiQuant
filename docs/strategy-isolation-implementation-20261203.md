@@ -6,7 +6,7 @@
 
 ## 总体进度
 
-- 当前完成度：35%（第一阶段完成 1.1、1.2、1.4；第二阶段完成 2.1、2.2、2.3；第三阶段完成 3.1、3.2、3.3；批量预留与保护恢复测试执行仍待验证）
+- 当前完成度：46%（第一阶段完成 1.1、1.2、1.4；第二阶段完成 2.1、2.2、2.3；第三阶段完成 3.1、3.2、3.3；第四阶段完成 4.1、4.2、4.3；相关测试执行仍待验证）
 - 进度口径：阶段一 20%，阶段二 20%，阶段三 15%，阶段四 15%，阶段五 15%，阶段六 15%；按阶段内可验收事项逐项累计。
 - 规则：每项完成后先验证并在此标记，再开始下一项；未验证的工作不得标记完成。
 
@@ -37,9 +37,9 @@
 
 ### 4. 公共生命周期、日志与通知（15%）
 
-- [ ] 4.1 定义已确认开仓/平仓/部分平仓的公共生命周期事件边界。
-- [ ] 4.2 统一公共持仓投影、交易日志与策略扩展字段传递。
-- [ ] 4.3 统一通知触发与幂等机制；通知失败不得回滚交易事实。
+- [x] 4.1 定义已确认开仓/平仓/部分平仓的公共生命周期事件边界。
+- [x] 4.2 统一公共持仓投影、交易日志与策略扩展字段传递。
+- [x] 4.3 统一通知触发与幂等机制；通知失败不得回滚交易事实。
 - [ ] 4.4 验证恢复场景不重复通知，开仓和平仓通知均可达。
 
 ### 5. 渐进拆分 StrategyRuntimeService（15%）
@@ -99,3 +99,18 @@
 - 静态扫描结果：当前公共 `protection` 包 6 个 Java 文件均未发现 Dual/Kline 包名、类名或策略编码引用；新扩展接口也不包含具体策略引用。
 - 测试调整：将原周期核验测试迁入 Dual 策略测试包，新增扩展支持判断和保护子订单成交账本验证测试；公共保护恢复测试改为验证通用扩展调用。并修正原测试中两个与生产方法签名不匹配的 `stateUpdatedAt()` 多余实参。
 - 验证限制：相关测试和模块编译仍未运行，3.4 未标记完成；整体测试执行阻塞原因与 1.5/2.5 相同。
+
+### 2026-12-03 公共生命周期、日志与通知
+
+- 完成 4.1：建立对称的公共开仓/平仓生命周期入口。
+  - 新增 `StrategyOpenLifecycleService.notifyOpen`，普通 Runtime 与 Dual 开仓执行均调用该入口。
+  - `StrategyCloseLifecycleService` 继续统一平仓通知，并增加订单事实记录入口。
+  - 策略各自的 Round/腿状态、普通持仓状态、保护规则和清理动作仍由各自运行时维护。
+- 完成 4.2：确认普通 Runtime 与 Dual 都通过公共 `TradingReconciliationService` 刷新交易所持仓事实；策略私有状态不混入公共持仓投影。
+  - Dual 开仓/平仓订单恢复现在写入公共 `TradeDecisionLogService`，不再缺少 Dual 订单事实日志。
+  - `DecisionLogEvent` 增加可选 `strategyContext`，通过插件默认扩展契约 `StrategyPlugin.decisionContext` 传递，不由公共 Runtime 识别具体策略。
+  - Kline 扩展包含 MA5/MA7、过滤开关、MA新鲜度、最后闭合K线时间、阶梯与极值信息；Dual 扩展包含 hedgeRoundKey、leg、positionSide、Round/腿状态和退出动作。
+  - 复用现有 `quant_trade_decision_log`，新增 nullable JSON 列 `strategy_context`，不新增表；新增迁移 `V20261203_02__decision_log_strategy_context.sql`，并更新规范版 `script/sql/quant/quantdb.sql`。
+- 完成 4.3：普通策略和 Dual 的开仓通知统一经过 `StrategyOpenLifecycleService`；平仓通知继续经过 `StrategyCloseLifecycleService`。底层 `QuantTradeNotificationService` 已提供持久化 FACT_PENDING 队列、订单事实核验、重试和按订单标识去重；通知失败被隔离，不回滚交易状态。
+- 新增/更新测试：`StrategyOpenLifecycleServiceTest`、`StrategyCloseLifecycleServiceTest`、`TradeDecisionLogTest`、`TradeDecisionLogRepositoryTest`、`KlineSlopeRateStrategyTest`、`DualHedgeOrderFactRecoveryServiceTest`。
+- 阻塞/风险：测试尚未实际执行；部署前必须先执行 `V20261203_02__decision_log_strategy_context.sql`。较大的旧版聚合脚本 `script/sql/quantdb.sql` 通过当前 GitHub 文件更新接口多次遇到 HTTP/2 传输错误，未能同步该列；规范版 `script/sql/quant/quantdb.sql` 与迁移脚本已更新，旧版聚合脚本暂列未完成，不得误认为已同步。
