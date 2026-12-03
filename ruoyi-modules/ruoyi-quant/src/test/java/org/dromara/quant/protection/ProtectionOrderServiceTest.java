@@ -1469,6 +1469,70 @@ class ProtectionOrderServiceTest {
     }
 
     @Test
+    void provenMissingProtectionDoesNotBlockLocalExitWhenNoTicketOrChildExists() {
+        position.setProtectionCycleKey("cycle");
+        QuantProtectionOrder local = order();
+        local.setCredentialId(1L);
+        local.setPositionCycleKey("cycle");
+        when(mapper.selectList(any())).thenReturn(List.of(local));
+        var orderMapper = mock(org.dromara.quant.order.mapper.QuantOrderMapper.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "orderMapper", orderMapper);
+        when(orderMapper.selectList(any())).thenReturn(List.of());
+        when(gateway.queryProtectionOrder(any(), any(), any(), any(), any()))
+            .thenThrow(new org.dromara.quant.exchange.ExchangeTradingPort.ProtectionOrderAbsentException());
+
+        assertTrue(service.prepareLocalExit(1L, position, "HARD_STOP"));
+
+        assertEquals("MISSING", local.getStatus());
+        assertEquals(BigDecimal.ZERO, local.getExecutedQuantity());
+        verify(mapper).update(any(QuantProtectionOrder.class), any());
+        verify(gateway, never()).cancelProtectionOrder(any());
+        verify(dispatcher, never()).unknown(any());
+    }
+
+    @Test
+    void provenMissingProtectionKeepsLocalExitBlockedWhileCreateTicketIsUnknown() {
+        position.setProtectionCycleKey("cycle");
+        QuantProtectionOrder local = order();
+        local.setCredentialId(1L);
+        local.setPositionCycleKey("cycle");
+        when(mapper.selectList(any())).thenReturn(List.of(local));
+        var orderMapper = mock(org.dromara.quant.order.mapper.QuantOrderMapper.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "orderMapper", orderMapper);
+        when(orderMapper.selectList(any())).thenReturn(List.of());
+        when(dispatcher.activeProtectionTicket(1L, "BTCUSDT", local.getClientOrderId(), "PROTECT_CREATE"))
+            .thenReturn("unresolved-create");
+        when(gateway.queryProtectionOrder(any(), any(), any(), any(), any()))
+            .thenThrow(new org.dromara.quant.exchange.ExchangeTradingPort.ProtectionOrderAbsentException());
+
+        assertFalse(service.prepareLocalExit(1L, position, "HARD_STOP"));
+
+        assertEquals("WORKING", local.getStatus());
+        verify(mapper, never()).update(any(QuantProtectionOrder.class), any());
+        verify(gateway, never()).cancelProtectionOrder(any());
+    }
+
+    @Test
+    void provenMissingProtectionKeepsLocalExitBlockedWhenChildJournalExists() {
+        position.setProtectionCycleKey("cycle");
+        QuantProtectionOrder local = order();
+        local.setCredentialId(1L);
+        local.setPositionCycleKey("cycle");
+        when(mapper.selectList(any())).thenReturn(List.of(local));
+        var orderMapper = mock(org.dromara.quant.order.mapper.QuantOrderMapper.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "orderMapper", orderMapper);
+        when(orderMapper.selectList(any())).thenReturn(List.of(new org.dromara.quant.order.domain.QuantOrder()));
+        when(gateway.queryProtectionOrder(any(), any(), any(), any(), any()))
+            .thenThrow(new org.dromara.quant.exchange.ExchangeTradingPort.ProtectionOrderAbsentException());
+
+        assertFalse(service.prepareLocalExit(1L, position, "HARD_STOP"));
+
+        assertEquals("WORKING", local.getStatus());
+        verify(mapper, never()).update(any(QuantProtectionOrder.class), any());
+        verify(gateway, never()).cancelProtectionOrder(any());
+    }
+
+    @Test
     void cancellationTimeoutCannotAuthorizeLocalClose() {
         position.setProtectionCycleKey("cycle");
         when(mapper.selectList(any())).thenReturn(List.of(order()));
