@@ -117,6 +117,44 @@ class StrategyDependencyBoundaryTest {
             "单个扩展异常不得中断其他扩展的生命周期处理");
     }
 
+    @Test
+    void sharedLifecycleAndProtectionExecutionMustRemainStrategyAgnostic() throws IOException {
+        String openLifecycle = Files.readString(
+            QUANT_SOURCE.resolve("runtime/service/StrategyOpenLifecycleService.java"));
+        String closeLifecycle = Files.readString(
+            QUANT_SOURCE.resolve("runtime/service/StrategyCloseLifecycleService.java"));
+        String protectionExecution = Files.readString(
+            QUANT_SOURCE.resolve("protection/ProtectionOrderService.java"));
+
+        for (String sharedSource : List.of(openLifecycle, closeLifecycle, protectionExecution)) {
+            assertTrue(!sharedSource.contains(KLINE_SLOPE)
+                    && !sharedSource.contains(DUAL_HEDGE)
+                    && !sharedSource.contains("KlineSlopeRateStrategy")
+                    && !sharedSource.contains("DualHedgeSlopeStrategy")
+                    && !sharedSource.contains("kline_slope_rate")
+                    && !sharedSource.contains("dual_hedge_slope"),
+                "公共开仓/平仓生命周期与保护执行不得依赖具体策略实现");
+        }
+
+        String klinePlugin = Files.readString(
+            QUANT_SOURCE.resolve("strategy/klineslope/KlineSlopeRateStrategy.java"));
+        String dualHedgePlugin = Files.readString(
+            QUANT_SOURCE.resolve("strategy/dualhedge/DualHedgeSlopeStrategy.java"));
+        assertTrue(klinePlugin.contains("implements StrategyPlugin")
+                && !klinePlugin.contains("implements StrategyRuntimeExtension"),
+            "Kline 必须继续使用公共单持仓 Runtime，不得意外切换到独立扩展运行时");
+        assertTrue(dualHedgePlugin.contains("implements StrategyRuntimeExtension"),
+            "DualHedge 必须继续由独立运行时扩展接管");
+
+        String dualOpen = Files.readString(
+            QUANT_SOURCE.resolve("strategy/dualhedge/runtime/service/StrategyHedgeRoundExecutionService.java"));
+        String dualClose = Files.readString(
+            QUANT_SOURCE.resolve("strategy/dualhedge/runtime/service/DualHedgeLocalProtectionService.java"));
+        assertTrue(dualOpen.contains("StrategyOpenLifecycleService")
+                && dualClose.contains("StrategyCloseLifecycleService"),
+            "DualHedge 开仓与平仓必须复用公共通知生命周期入口");
+    }
+
     private static void assertNoStrategyCodeReference(Path sourcePackage, String forbiddenCode)
         throws IOException {
         assertTrue(Files.isDirectory(sourcePackage), "源码目录不存在: " + sourcePackage);
