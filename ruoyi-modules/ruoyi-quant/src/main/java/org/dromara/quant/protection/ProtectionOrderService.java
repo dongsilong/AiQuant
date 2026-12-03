@@ -1532,15 +1532,16 @@ public class ProtectionOrderService {
             for (LiveOrderDispatcher.ActiveDispatch active : dispatcher.activeProtectionCancels(credentialId, local.getSymbol())) {
                 if (Objects.equals(unresolved, active.dispatchKey()) && Objects.equals(local.getClientOrderId(), active.clientOrderId())) {
                     boolean recovered = recoverProtectionCancel(active);
-                    if (!recovered || !requireUnfilled) {
-                        return recovered;
+                    if (!recovered) {
+                        return false;
                     }
                     QuantProtectionOrder reconciled = mapper.selectOne(new LambdaQueryWrapper<QuantProtectionOrder>()
                         .eq(QuantProtectionOrder::getCredentialId, credentialId)
                         .eq(QuantProtectionOrder::getSymbol, local.getSymbol())
                         .eq(QuantProtectionOrder::getClientOrderId, local.getClientOrderId())
                         .last("LIMIT 1"));
-                    return reconciled != null && !"FINISHED".equalsIgnoreCase(reconciled.getStatus());
+                    return reconciled != null
+                        && !Set.of("FINISHED", "PARTIALLY_FILLED").contains(reconciled.getStatus());
                 }
             }
             try {
@@ -1593,9 +1594,9 @@ public class ProtectionOrderService {
                     local.getExchangeOrderId(), local.getClientOrderId(), local.getSymbol(), local.getCreatedAtEpochMillis());
                 if (triggered != null && "FINISHED".equalsIgnoreCase(triggered.status())) {
                     terminalAlgoId = persistVerifiedTriggeredProtection(credentialId, local, credential, triggered);
-                    if (terminalAlgoId != null && requireUnfilled) {
-                        // 当前调用方要求的是“确认未成交撤单”。触发成交虽已核实并可释放票据，
-                        // 但不能让上层沿用撤单前的持仓快照继续推进，必须等待下一轮持仓对账。
+                    if (terminalAlgoId != null) {
+                        // 触发成交虽已核实并可释放票据，但不能让上层沿用撤单前的持仓快照继续推进。
+                        // 所有调用方都必须等待下一轮持仓对账后再决定是否重建保护。
                         dispatcher.acknowledged(ticket, terminalAlgoId);
                         finished = true;
                         return false;
