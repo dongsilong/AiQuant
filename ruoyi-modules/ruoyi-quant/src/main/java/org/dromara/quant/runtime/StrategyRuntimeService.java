@@ -3438,8 +3438,23 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         try {
             String logReason = org.dromara.quant.decision.TradeDecisionLogService.withPlannedQuantityAndNotional(reason, operation, quantity,
                 context == null ? null : context.currentPrice());
-            decisionLogs.record(decisionSnapshot(runtime, context, context == null ? null : runtime.plugin.evaluateMarketTelemetry(context, runtime.params)).eventKey(org.dromara.quant.decision.TradeDecisionLogRepository.executionKey(runtime.credential.getId(),
- executionKey)).recordType("EXECUTION").operation(operation).direction(direction).quantity(quantity).margin(margin).status(paperFill ? "FILLED" : status).reasonCode(reasonCode).reason(logReason).idempotencyKey(executionKey).orderId(result == null ? null : result.orderId()).clientOrderId(result == null ? null : result.clientOrderId()).tradeTime(paperFill ? Instant.now() : null).build());
+            EntryMaSnapshot maSnapshot = runtime.entryMa.snapshot();
+            Map<String, Object> marketIndicators = new java.util.LinkedHashMap<>();
+            marketIndicators.put("maReady", maSnapshot.ready());
+            marketIndicators.put("maHistoryReady", maSnapshot.historyReady());
+            marketIndicators.put("maStreamReady", maSnapshot.streamReady());
+            marketIndicators.put("ma5", maSnapshot.ma5());
+            marketIndicators.put("ma7", maSnapshot.ma7());
+            marketIndicators.put("lastClosedKlineOpenTime", maSnapshot.lastClosedKlineOpenTime());
+            marketIndicators.put("closedKlines", maSnapshot.closedKlines());
+            Map<String, Object> strategyContext = runtime.plugin.decisionContext(context, runtime.params, marketIndicators);
+            decisionLogs.record(decisionSnapshot(runtime, context, context == null ? null : runtime.plugin.evaluateMarketTelemetry(context, runtime.params))
+                .strategyContext(strategyContext)
+                .eventKey(org.dromara.quant.decision.TradeDecisionLogRepository.executionKey(runtime.credential.getId(), executionKey))
+                .recordType("EXECUTION").operation(operation).direction(direction).quantity(quantity).margin(margin)
+                .status(paperFill ? "FILLED" : status).reasonCode(reasonCode).reason(logReason).idempotencyKey(executionKey)
+                .orderId(result == null ? null : result.orderId()).clientOrderId(result == null ? null : result.clientOrderId())
+                .tradeTime(paperFill ? Instant.now() : null).build());
             runtime.decisionLogCursor.reset();
         } catch (RuntimeException ignored) { /* 日志不能影响交易。 */ }
     }
