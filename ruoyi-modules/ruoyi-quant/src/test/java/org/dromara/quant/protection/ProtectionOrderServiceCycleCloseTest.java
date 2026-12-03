@@ -1,0 +1,134 @@
+package org.dromara.quant.protection;
+
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
+import org.apache.ibatis.session.Configuration;
+import org.dromara.quant.exchange.ExchangeGateway;
+import org.dromara.quant.execution.TradeExecutionApplicationService;
+import org.dromara.quant.order.domain.QuantOrder;
+import org.dromara.quant.order.mapper.QuantOrderMapper;
+import org.dromara.quant.protection.domain.QuantProtectionOrder;
+import org.dromara.quant.protection.mapper.QuantProtectionOrderMapper;
+import org.dromara.quant.reconcile.ExchangeOrderTradeLedgerVerifier;
+import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.test.util.ReflectionTestUtils;
+
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+class ProtectionOrderServiceCycleCloseTest {
+    private final ExchangeGateway gateway = mock(ExchangeGateway.class);
+    private final QuantProtectionOrderMapper protectionMapper = mock(QuantProtectionOrderMapper.class);
+    private final QuantOrderMapper orderMapper = mock(QuantOrderMapper.class);
+    private final ExchangeOrderTradeLedgerVerifier ledgerVerifier = mock(ExchangeOrderTradeLedgerVerifier.class);
+    private final ProtectionOrderJournalService journal = mock(ProtectionOrderJournalService.class);
+    private final ProtectionOrderService service = new ProtectionOrderService(
+        gateway, protectionMapper, mock(TradeExecutionApplicationService.class));
+
+    @BeforeEach
+    void initialize() {
+        TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new Configuration(), "test"), QuantProtectionOrder.class);
+        TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new Configuration(), "test"), QuantOrder.class);
+        ReflectionTestUtils.setField(service, "orderMapper", orderMapper);
+        ReflectionTestUtils.setField(service, "tradeLedgerVerifier", ledgerVerifier);
+        ReflectionTestUtils.setField(service, "protectionJournal", journal);
+    }
+
+    @Test
+    void acceptsOnlyCompleteCycleChildOrderAndTradeLedgerEvidence() {
+        QuantProtectionOrder protection = protection();
+        QuantOrder child = child();
+        ExchangeGateway.OrderSnapshot exchangeOrder = exchangeOrder();
+        when(protectionMapper.selectList(any())).thenReturn(List.of(protection));
+        when(orderMapper.selectList(any())).thenReturn(List.of(child));
+        when(gateway.queryOrder(any(), any(), any(), any())).thenReturn(exchangeOrder);
+
+        assertTrue(service.verifyDualHedgeProtectionCycleClose(7L, credential(), 11L, 12L, 13L,
+            "round-long", "BTCUSDT", "LONG", decimal("1"), stateUpdatedAt()));
+
+        verify(ledgerVerifier).verify(7L, credential(), exchangeOrder, "SELL", "LONG", decimal("1"));
+    }
+
+    @Test
+    void rejectsMissingProtectionChildOrder() {
+        when(protectionMapper.selectList(any())).thenReturn(List.of(protection()));
+        when(orderMapper.selectList(any())).thenReturn(List.of());
+
+        assertFalse(service.verifyDualHedgeProtectionCycleClose(7L, credential(), 11L, 12L, 13L,
+            "round-long", "BTCUSDT", "LONG", decimal("1"), stateUpdatedAt()));
+    }
+
+    @Test
+    void rejectsCycleQuantityThatDoesNotCoverRemainingPosition() {
+        when(protectionMapper.selectList(any())).thenReturn(List.of(protection()));
+        when(orderMapper.selectList(any())).thenReturn(List.of(child()));
+        when(gateway.queryOrder(any(), any(), any(), any())).thenReturn(exchangeOrder());
+
+        assertFalse(service.verifyDualHedgeProtectionCycleClose(7L, credential(), 11L, 12L, 13L,
+            "round-long", "BTCUSDT", "LONG", decimal("1.1"), stateUpdatedAt()));
+    }
+
+    private static QuantProtectionOrder protection() {
+        QuantProtectionOrder value = new QuantProtectionOrder();
+        value.setId(101L);
+        value.setCredentialId(7L);
+        value.setStrategyId(11L);
+        value.setStrategyInstanceId(12L);
+        value.setPositionId(13L);
+        value.setPositionCycleKey("round-long");
+        value.setSymbol("BTCUSDT");
+        value.setPositionSide("LONG");
+        value.setClientOrderId("algo-101");
+        value.setStatus("FINISHED");
+        value.setExecutedQuantity(decimal("1"));
+        return value;
+    }
+
+    private static QuantOrder child() {
+        QuantOrder value = new QuantOrder();
+        value.setCredentialId(7L);
+        value.setStrategyId(11L);
+        value.setStrategyInstanceId(12L);
+        value.setSymbol("BTCUSDT");
+        value.setExchangeOrderId(201L);
+        value.setClientOrderId("child-201");
+        value.setIdempotencyKey("PROTECTION_CHILD:101:201");
+        value.setStatus("FILLED");
+        value.setExecutedQuantity(decimal("1"));
+        value.setExchangeCreatedAt(LocalDateTime.ofInstant(
+            Instant.parse("2026-12-03T12:00:01Z"), ZoneOffset.UTC));
+        return value;
+    }
+
+    private static ExchangeGateway.OrderSnapshot exchangeOrder() {
+        Instant created = Instant.parse("2026-12-03T12:00:01Z");
+        Instant updated = Instant.parse("2026-12-03T12:00:02Z");
+        return new ExchangeGateway.OrderSnapshot("BTCUSDT", 201L, "child-201", "SELL", "MARKET",
+            "FILLED", decimal("100"), decimal("1"), decimal("1"), updated, decimal("100"),
+            "LONG", false, created, false);
+    }
+
+    private static ExchangeGateway.Credential credential() {
+        return new ExchangeGateway.Credential("key", "secret", "HMAC", "TESTNET");
+    }
+
+    private static LocalDateTime stateUpdatedAt() {
+        return LocalDateTime.ofInstant(Instant.parse("2026-12-03T11:59:00Z"), ZoneOffset.UTC);
+    }
+
+    private static BigDecimal decimal(String value) {
+        return new BigDecimal(value);
+    }
+}
