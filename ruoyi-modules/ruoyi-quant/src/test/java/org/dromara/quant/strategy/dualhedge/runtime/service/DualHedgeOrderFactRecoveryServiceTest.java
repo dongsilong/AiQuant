@@ -537,10 +537,18 @@ class DualHedgeOrderFactRecoveryServiceTest {
         closed.setPositionId(201L);
         closed.setRecoveryRequired(true);
         closed.setUnsafeRecovery(true);
+        var closedShort = closedLeg("SHORT");
+        closedShort.setPositionId(202L);
+        closedShort.setRecoveryRequired(true);
+        closedShort.setUnsafeRecovery(true);
         when(positionStateService.findByInstanceAndLeg(2L, "LONG")).thenReturn(closed);
+        when(positionStateService.findByInstanceAndLeg(2L, "SHORT")).thenReturn(closedShort);
         QuantPosition flat = localPosition(201L, "LONG");
         flat.setQuantity(BigDecimal.ZERO);
+        QuantPosition flatShort = localPosition(202L, "SHORT");
+        flatShort.setQuantity(BigDecimal.ZERO);
         when(positionMapper.selectById(201L)).thenReturn(flat);
+        when(positionMapper.selectById(202L)).thenReturn(flatShort);
 
         var result = service.inspect(round, credential);
 
