@@ -491,6 +491,7 @@ class ProtectionOrderServiceTest {
     void oldHardStopIsConfirmedCanceledBeforeReplacementWhenQuantityChanges() {
         QuantProtectionOrder old = order();
         old.setQuantity(new BigDecimal("2"));
+        position.setProtectionPolicyVersion(3);
         when(mapper.selectOne(any())).thenReturn(old);
         when(gateway.queryProtectionOrder(any(), eq(55L), any(), any(), any())).thenReturn(snapshot(55L, old.getClientOrderId(), new BigDecimal("2"), "NEW", null), snapshot(55L,
             old.getClientOrderId(), new BigDecimal("2"), "CANCELED", BigDecimal.ZERO));
