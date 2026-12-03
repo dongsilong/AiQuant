@@ -6338,14 +6338,7 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
             // 只有保护单清理已确认成功才清除恢复标志；失败时继续 fail-closed。
             state.setStatus("CLOSED");
             state.setPositionQty(BigDecimal.ZERO);
-            state.setPendingAction(null);
-            state.setPendingClientOrderId(null);
-            state.setPendingOrderId(null);
-            state.setPendingOrderTime(null);
-            state.setPendingIdempotencyKey(null);
-            state.setRecoveryRequired(!success);
-            state.setUnsafeRecovery(!success);
-            stateService.save(state);
+            stateService.updateClosedProtectionCleanup(state, success);
         }
         if (!success) {
             log.warn("持仓保护单清理未确认，已保留恢复阻断 instanceId={} positionId={} symbol={}",
