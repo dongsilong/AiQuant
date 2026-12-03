@@ -280,7 +280,9 @@ public class DualHedgeOrderFactRecoveryService {
                                           List<ExchangeGateway.PositionSnapshot> positions) {
         QuantStrategyPositionState state = positionStateService.findByInstanceAndLeg(round.getInstanceId(), leg);
         if (state == null || !round.getHedgeRoundKey().equals(state.getStrategyCycleKey())
-            || !leg.equals(state.getLegKey()) || !DualHedgePositionCycleKey.of(round.getHedgeRoundKey(), leg)
+            || !leg.equals(state.getLegKey()) || state.getDirection() == null
+            || !leg.equalsIgnoreCase(state.getDirection())
+            || !DualHedgePositionCycleKey.of(round.getHedgeRoundKey(), leg)
                 .equals(state.getPositionCycleKey())
             || !round.getInstanceId().equals(state.getInstanceId())
             || state.getPositionId() == null || !"CLOSED".equalsIgnoreCase(state.getStatus())
@@ -289,7 +291,7 @@ public class DualHedgeOrderFactRecoveryService {
             || !Boolean.FALSE.equals(state.getUnsafeRecovery())
             || state.getPendingAction() != null || state.getPendingIdempotencyKey() != null
             || state.getPendingOrderId() != null || state.getPendingClientOrderId() != null
-            || state.getPendingTargetQuantity() != null) {
+            || state.getPendingOrderTime() != null || state.getPendingTargetQuantity() != null) {
             return false;
         }
         QuantPosition localPosition = positionMapper.selectById(state.getPositionId());
