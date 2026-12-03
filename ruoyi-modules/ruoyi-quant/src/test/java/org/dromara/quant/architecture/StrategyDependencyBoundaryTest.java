@@ -42,6 +42,25 @@ class StrategyDependencyBoundaryTest {
     }
 
     @Test
+    void sharedStrategyApiMustNotDependOnConcreteStrategyImplementations() throws IOException {
+        Path strategySource = QUANT_SOURCE.resolve("strategy");
+        try (Stream<Path> files = Files.walk(strategySource)) {
+            List<String> violations = files
+                .filter(path -> path.toString().endsWith(".java"))
+                .filter(path -> !path.startsWith(strategySource.resolve("klineslope")))
+                .filter(path -> !path.startsWith(strategySource.resolve("dualhedge")))
+                .filter(path -> containsReference(path, KLINE_SLOPE)
+                    || containsReference(path, DUAL_HEDGE)
+                    || containsReference(path, "kline_slope_rate")
+                    || containsReference(path, "dual_hedge_slope"))
+                .map(Path::toString)
+                .toList();
+            assertTrue(violations.isEmpty(),
+                () -> "通用策略 API/其他策略实现不得依赖 Kline 或 Dual 具体实现: " + violations);
+        }
+    }
+
+    @Test
     void sharedAdminControllerMustNotDependOnConcreteStrategyImplementation() throws IOException {
         String controller = Files.readString(QUANT_SOURCE.resolve("controller/QuantAdminController.java"));
         assertTrue(!controller.contains("KlineSlopeRateStrategy")
