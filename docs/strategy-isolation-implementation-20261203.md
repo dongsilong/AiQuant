@@ -154,3 +154,13 @@
 - 继续完成 5.2：新增 `StrategyRuntimeMarketBootstrapService`，将启动历史K线读取、排序、参考价校验和连续性校验从 `StrategyRuntimeService` 移出；启动行情状态由独立 `StrategyRuntimeMarketState` 承载。
 - 新增 `StrategyRuntimeMarketBootstrapServiceTest`，覆盖 TESTNET/LIVE 查询分流、历史不足和K线不连续。
 - 当前 `StrategyRuntimeService` 为 7077 行。剩余部分保留为普通插件 Runtime 的生命周期编排器：Entry/Exit规则通过插件契约执行，订单执行、保护单、交易所持仓对账、日志和通知均委派给既有公共服务。本阶段不继续拆分共享可变上下文强耦合的代码块，避免为了行数引入大量参数包装或重复状态。
+
+### 2026-12-04 继续实施记录
+
+- 复核阶段二公共开仓/平仓生命周期：`StrategyOpenLifecycleService`、`StrategyCloseLifecycleService` 已分别承载公共开仓/平仓通知入口；普通 Runtime 与 DualHedge 共用入口，策略自己的持仓/Round/腿状态、保护和清理仍由各自运行时负责。`TradeExecutionApplicationService` 与 `UnifiedTradeExecutionService` 继续承担公共执行边界，不新增重复转发门面。
+- 复核阶段三保护边界：Kline 通过 `StrategyPlugin.evaluateProtection` 生成通用 `ProtectionSignal`；DualHedge 的本地规则留在 `DualHedgeLocalProtectionEvaluator` 与 Dual 专属服务；实际条件单执行继续由公共 `ProtectionOrderService` 处理。未修改任何策略保护阈值、价格口径或数量规则。
+- 复核阶段四通知事实门禁：Dual 开仓派发后调用 `StrategyOpenLifecycleService` 创建 `FACT_PENDING` 任务；`QuantTradeNotificationService` 后台要求订单为 FILLED 且成交明细完整，并核实最早成交时间后才发送用户通知。因此 ACCEPTED 阶段创建任务不等于提前发送，不应将其误改为直接发送或移除幂等任务。
+- 增强阶段一架构回归测试：`StrategyDependencyBoundaryTest` 新增 `sharedLifecycleAndProtectionExecutionMustRemainStrategyAgnostic`，约束公共生命周期/保护执行不依赖具体策略，并固定 Kline 普通插件、DualHedge 独立扩展及公共生命周期调用契约。提交：`fa77810f7effd437d21e4ad39f6fe82ff099139f`。
+- 阶段五复核：`StrategyRuntimeService` 当前 7077 行；已有 `StrategyRuntimeMarketState`、`StrategyRuntimeMarketBootstrapService` 和 `StrategyRuntimeScheduler` 等职责拆分。行情事件、Entry-MA 状态、执行恢复及保护协调仍共享可变 `ActiveRuntime` 状态；本轮不为减少行数而增加包装对象或转发层，后续拆分必须先明确状态所有权并保留 Kline MA 新鲜度/代次门禁。
+- 未完成项保持不变：1.3 全量扫描结果执行确认、1.5 构建与测试、2.4/2.5 双腿容量及回归、3.4 保护 UNKNOWN/部分成交/撤单竞态验证、4.4 通知恢复与可达性验证、5.4 生命周期隔离执行验证、6.1–6.5 完整策略回归与最终构建。
+- 验证限制：当前仅能通过 GitHub 远程读取/写入源码；本轮没有执行 Maven/JUnit，也没有可用的 Actions 检查结果。所有待执行验证继续保持未完成，不以源码审查代替测试通过。
