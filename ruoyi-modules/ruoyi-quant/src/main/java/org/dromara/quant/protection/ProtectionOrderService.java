@@ -11,6 +11,7 @@ import org.dromara.quant.position.domain.QuantPosition;
 import org.dromara.quant.position.mapper.QuantPositionMapper;
 import org.dromara.quant.protection.domain.QuantProtectionOrder;
 import org.dromara.quant.protection.mapper.QuantProtectionOrderMapper;
+import org.dromara.quant.reconcile.ExchangeOrderTradeLedgerVerifier;
 import org.dromara.quant.strategy.ProtectionSignal;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -62,6 +63,8 @@ public class ProtectionOrderService {
     private ProtectionOrderJournalService protectionJournal;
     @Autowired(required = false)
     private MarketStreamHub marketStreamHub;
+    @Autowired(required = false)
+    private ExchangeOrderTradeLedgerVerifier tradeLedgerVerifier;
     /**
      * 兼容仅提供保护目标协调器以外依赖的测试与调用方。
      */
@@ -1443,6 +1446,13 @@ public class ProtectionOrderService {
             || actual.executedQuantity() != null && actual.executedQuantity().compareTo(child.executedQuantity()) != 0
             || !Boolean.FALSE.equals(child.closePosition())) {
             throw new IllegalStateException("Algo 实际子订单身份或成交数量与交易所返回事实不一致");
+        }
+        if (local.getStrategyInstanceId() != null) {
+            if (tradeLedgerVerifier == null) {
+                throw new IllegalStateException("策略保护子订单成交账本核验服务不可用，保持恢复阻断");
+            }
+            tradeLedgerVerifier.verify(credentialId, credential, child,
+                child.side(), child.positionSide(), child.executedQuantity());
         }
         if (protectionJournal != null && !protectionJournal.bindChild(credential, local, actual, child, priorExecuted)) {
             throw new IllegalStateException("保护子订单已核实，但无法可靠绑定到唯一策略持仓周期，保持派发阻断");
