@@ -89,7 +89,7 @@ class UnifiedTradeExecutionServiceTest {
         var credential = new ExchangeGateway.Credential("test", "test", "HMAC", "TESTNET");
         var safety = new ExecutionSafetyContext(false, true, true, true, true, true, false, false);
 
-        var failure = assertThrows(ExecutionOutcomeException.class, () -> service.openForHedgeRound(new OpenPositionCommand(
+        var failure = assertThrows(ExecutionOutcomeException.class, () -> service.openWithOutcomeClassification(new OpenPositionCommand(
             1L, 2L, 3L, credential, "BTCUSDT", "BUY", "MARKET", BigDecimal.ONE, BigDecimal.TEN,
             null, "reserve-gap", "TESTNET", null, 10, "ISOLATED", safety,
             BigDecimal.TEN, null, null, null, "cycle-reserve-gap")));
@@ -112,7 +112,7 @@ class UnifiedTradeExecutionServiceTest {
         var credential = new ExchangeGateway.Credential("test", "test", "HMAC", "TESTNET");
         var safety = new ExecutionSafetyContext(false, true, true, true, true, true, false, false);
 
-        var failure = assertThrows(ExecutionOutcomeException.class, () -> service.openForHedgeRound(new OpenPositionCommand(
+        var failure = assertThrows(ExecutionOutcomeException.class, () -> service.openWithOutcomeClassification(new OpenPositionCommand(
             1L, 2L, 3L, credential, "BTCUSDT", "BUY", "MARKET", BigDecimal.ONE, BigDecimal.TEN,
             null, "existing-pending", "TESTNET", null, 10, "ISOLATED", safety,
             BigDecimal.TEN, null, null, null, "existing-pending:LONG")));
@@ -136,7 +136,7 @@ class UnifiedTradeExecutionServiceTest {
         var credential = new ExchangeGateway.Credential("test", "test", "HMAC", "TESTNET");
         var safety = new ExecutionSafetyContext(false, true, true, true, true, true, false, false);
 
-        var failure = assertThrows(ExecutionOutcomeException.class, () -> service.openForHedgeRound(new OpenPositionCommand(
+        var failure = assertThrows(ExecutionOutcomeException.class, () -> service.openWithOutcomeClassification(new OpenPositionCommand(
             1L, 2L, 3L, credential, "BTCUSDT", "BUY", "MARKET", BigDecimal.ONE, BigDecimal.TEN,
             null, "existing-failed", "TESTNET", null, 10, "ISOLATED", safety,
             BigDecimal.TEN, null, null, null, "existing-failed:LONG")));
@@ -166,7 +166,7 @@ class UnifiedTradeExecutionServiceTest {
         var credential = new ExchangeGateway.Credential("test", "test", "HMAC", "TESTNET");
         var safety = new ExecutionSafetyContext(false, true, true, true, true, true, false, false);
 
-        var failure = assertThrows(ExecutionOutcomeException.class, () -> service.openForHedgeRound(new OpenPositionCommand(
+        var failure = assertThrows(ExecutionOutcomeException.class, () -> service.openWithOutcomeClassification(new OpenPositionCommand(
             1L, 2L, 3L, credential, "BTCUSDT", "BUY", "MARKET", BigDecimal.ONE, BigDecimal.TEN,
             null, "timeout-round-open", "TESTNET", rule, 10, "ISOLATED", safety,
             BigDecimal.TEN, null, null, null, "timeout-round:LONG")));
@@ -195,7 +195,7 @@ class UnifiedTradeExecutionServiceTest {
         var rule = new ExchangeGateway.SymbolRule("BTCUSDT", "USDT", 2, 0, new BigDecimal("0.01"),
             BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE, "TRADING");
 
-        var failure = assertThrows(ExecutionOutcomeException.class, () -> service.openForHedgeRound(new OpenPositionCommand(
+        var failure = assertThrows(ExecutionOutcomeException.class, () -> service.openWithOutcomeClassification(new OpenPositionCommand(
             1L, 2L, 3L, credential, "BTCUSDT", "BUY", "MARKET", BigDecimal.ONE, BigDecimal.TEN,
             null, "failed-persist-round-open", "TESTNET", rule, 10, "ISOLATED", safety,
             BigDecimal.TEN, null, null, null, "failed-persist-round:LONG")));
