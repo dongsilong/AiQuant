@@ -15,6 +15,8 @@ import org.dromara.quant.order.domain.QuantOrder;
 import org.dromara.quant.order.mapper.QuantOrderMapper;
 import org.dromara.quant.position.domain.QuantPosition;
 import org.dromara.quant.position.mapper.QuantPositionMapper;
+import org.dromara.quant.protection.domain.QuantProtectionOrder;
+import org.dromara.quant.protection.mapper.QuantProtectionOrderMapper;
 import org.dromara.quant.reconcile.TradingReconciliationService;
 import org.dromara.quant.strategy.dualhedge.DualHedgePositionCycleKey;
 import org.dromara.quant.strategy.dualhedge.runtime.domain.QuantStrategyHedgeRound;
@@ -46,6 +48,7 @@ public class DualHedgeOrderFactRecoveryService {
     private final ExchangeGateway gateway;
     private final QuantCredentialMapper credentialMapper;
     private final QuantPositionMapper positionMapper;
+    private final QuantProtectionOrderMapper protectionOrderMapper;
     private final StrategyPositionStateService positionStateService;
     private final TradingReconciliationService tradingReconciliationService;
     private final DualHedgeLegClosePersistenceService closePersistenceService;
@@ -85,6 +88,7 @@ public class DualHedgeOrderFactRecoveryService {
             throw new IllegalStateException("交易所未返回完整持仓快照，暂停双开订单恢复");
         }
         validatePositions(positions, round.getSymbol());
+        recoverProtectionChildOwnership(round);
 
         LegResult longResult = inspectLeg(round, credential, "LONG", round.getLongIdempotencyKey(),
             round.getLongClientOrderId(), round.getLongOrderId(), round.getLongLegStatus(), positions);
@@ -143,6 +147,95 @@ public class DualHedgeOrderFactRecoveryService {
         }
         return new RecoveryResult(longResult.status(), shortResult.status(), round.getStatus(),
             longResult.exchangeOrderFound(), shortResult.exchangeOrderFound());
+    }
+
+    /**
+     * 将已有保护单的精确子订单补齐策略归属。仅使用保护意图冻结的实例/持仓周期、
+     * 客户端订单号及完整成交明细；不按 symbol、方向或数量推断归属。
+     */
+    private void recoverProtectionChildOwnership(QuantStrategyHedgeRound round) {
+        List<QuantProtectionOrder> protections = protectionOrderMapper.selectList(
+            new LambdaQueryWrapper<QuantProtectionOrder>()
+                .eq(QuantProtectionOrder::getCredentialId, round.getCredentialId())
+                .eq(QuantProtectionOrder::getStrategyId, round.getStrategyId())
+                .eq(QuantProtectionOrder::getStrategyInstanceId, round.getInstanceId())
+                .eq(QuantProtectionOrder::getSymbol, round.getSymbol()));
+        for (QuantProtectionOrder protection : protections) {
+            String leg = protection.getPositionSide();
+            if (protection.getId() == null || protection.getClientOrderId() == null
+                || protection.getClientOrderId().isBlank()
+                || !("LONG".equalsIgnoreCase(leg) || "SHORT".equalsIgnoreCase(leg))
+                || !DualHedgePositionCycleKey.of(round.getHedgeRoundKey(), leg)
+                    .equals(protection.getPositionCycleKey())
+                || !Set.of("HARD_STOP", "FIRST_TP", "STEP_TP").contains(
+                    java.util.Objects.toString(protection.getProtectionType(), "").toUpperCase(java.util.Locale.ROOT))) {
+                continue;
+            }
+            List<QuantOrder> matches = orderMapper.selectList(new LambdaQueryWrapper<QuantOrder>()
+                .eq(QuantOrder::getCredentialId, round.getCredentialId())
+                .eq(QuantOrder::getSymbol, round.getSymbol())
+                .eq(QuantOrder::getClientOrderId, protection.getClientOrderId()));
+            if (matches.size() != 1) {
+                continue;
+            }
+            QuantOrder child = matches.getFirst();
+            String expectedSide = "LONG".equalsIgnoreCase(leg) ? "SELL" : "BUY";
+            if (child.getExchangeOrderId() == null || child.getExchangeOrderId() <= 0
+                || child.getPositionSide() == null || !leg.equalsIgnoreCase(child.getPositionSide())
+                || child.getSide() == null || !expectedSide.equalsIgnoreCase(child.getSide())
+                || !Boolean.TRUE.equals(child.getReduceOnly())
+                || Boolean.TRUE.equals(child.getClosePosition())
+                || child.getOriginalQuantity() == null || child.getOriginalQuantity().signum() <= 0
+                || child.getExecutedQuantity() == null || child.getExecutedQuantity().signum() <= 0
+                || child.getExecutedQuantity().compareTo(child.getOriginalQuantity()) > 0
+                || !Set.of("FILLED", "CANCELED", "EXPIRED").contains(
+                    java.util.Objects.toString(child.getStatus(), "").toUpperCase(java.util.Locale.ROOT))
+                || child.getStrategyId() != null && !round.getStrategyId().equals(child.getStrategyId())
+                || child.getStrategyInstanceId() != null && !round.getInstanceId().equals(child.getStrategyInstanceId())) {
+                continue;
+            }
+            List<QuantTrade> trades = tradeMapper.selectList(new LambdaQueryWrapper<QuantTrade>()
+                .eq(QuantTrade::getCredentialId, round.getCredentialId())
+                .eq(QuantTrade::getExchangeOrderId, child.getExchangeOrderId()));
+            if (trades.isEmpty()) {
+                continue;
+            }
+            BigDecimal tradeQuantity = BigDecimal.ZERO;
+            Set<Long> tradeIds = new java.util.HashSet<>();
+            boolean complete = true;
+            for (QuantTrade trade : trades) {
+                if (trade.getExchangeTradeId() == null || !tradeIds.add(trade.getExchangeTradeId())
+                    || !round.getSymbol().equalsIgnoreCase(trade.getSymbol())
+                    || !leg.equalsIgnoreCase(trade.getPositionSide())
+                    || !expectedSide.equalsIgnoreCase(trade.getSide())
+                    || trade.getQuantity() == null || trade.getQuantity().signum() <= 0
+                    || trade.getPrice() == null || trade.getPrice().signum() <= 0
+                    || trade.getTradeTime() == null || trade.getCommission() == null
+                    || trade.getCommissionAsset() == null || trade.getCommissionAsset().isBlank()
+                    || trade.getRealizedPnl() == null
+                    || trade.getStrategyId() != null && !round.getStrategyId().equals(trade.getStrategyId())
+                    || trade.getStrategyInstanceId() != null && !round.getInstanceId().equals(trade.getStrategyInstanceId())) {
+                    complete = false;
+                    break;
+                }
+                tradeQuantity = tradeQuantity.add(trade.getQuantity());
+            }
+            if (!complete || tradeQuantity.compareTo(child.getExecutedQuantity()) != 0) {
+                continue;
+            }
+            if (child.getStrategyId() == null || child.getStrategyInstanceId() == null) {
+                child.setStrategyId(round.getStrategyId());
+                child.setStrategyInstanceId(round.getInstanceId());
+                if (orderMapper.mergeExchangeFactIfMonotonic(child) != 1) {
+                    log.warn("双开保护子订单策略归属补齐失败，保留恢复阻断 hedgeRoundKey={} symbol={} leg={} protectionId={} childOrderId={}",
+                        round.getHedgeRoundKey(), round.getSymbol(), leg, protection.getId(), child.getExchangeOrderId());
+                    continue;
+                }
+            }
+            log.info("双开保护子订单已通过保护意图及完整成交明细确认策略归属 hedgeRoundKey={} instanceId={} symbol={} leg={} protectionId={} protectionType={} childOrderId={} executedQuantity={}",
+                round.getHedgeRoundKey(), round.getInstanceId(), round.getSymbol(), leg, protection.getId(),
+                protection.getProtectionType(), child.getExchangeOrderId(), child.getExecutedQuantity());
+        }
     }
 
     private LegResult inspectLeg(QuantStrategyHedgeRound round, ExchangeGateway.Credential credential,
