@@ -354,6 +354,31 @@ class OpenCapacityServiceTest {
     }
 
     @Test
+    void hedgeRoundReservationReleaseUsesMatchingLegState() {
+        Fixture f = fixture(3, 3);
+        f.jdbc.update("INSERT INTO quant_strategy_instance VALUES (100,10,1,1000)");
+        f.jdbc.update("INSERT INTO quant_strategy_symbol VALUES (1000,1)");
+        f.jdbc.update("INSERT INTO quant_symbol VALUES (1,'BTCUSDT')");
+        f.jdbc.update("INSERT INTO quant_strategy_position_state (instance_id,status,position_qty,direction,updated_at,pending_action,recovery_required,unsafe_recovery) " +
+            "VALUES (100,'OPEN',1,'LONG',CURRENT_TIMESTAMP,NULL,FALSE,FALSE)");
+        f.jdbc.update("INSERT INTO quant_strategy_position_state (instance_id,status,position_qty,direction,updated_at,pending_action,recovery_required,unsafe_recovery) " +
+            "VALUES (100,'CLOSED',0,'SHORT',CURRENT_TIMESTAMP,NULL,FALSE,FALSE)");
+        f.jdbc.update("INSERT INTO quant_open_capacity VALUES (1,'round:LONG:OPEN',10,100,'BTCUSDT','LONG',10,'RESERVED',DATEADD('SECOND',-1,CURRENT_TIMESTAMP),CURRENT_TIMESTAMP)");
+        f.jdbc.update("INSERT INTO quant_open_capacity VALUES (1,'round:SHORT:OPEN',10,100,'BTCUSDT','SHORT',10,'RESERVED',DATEADD('SECOND',-1,CURRENT_TIMESTAMP),CURRENT_TIMESTAMP)");
+        f.jdbc.update("INSERT INTO quant_execution_record VALUES (1,'round:LONG:OPEN','RECOVERED','FILLED')");
+        f.jdbc.update("INSERT INTO quant_execution_record VALUES (1,'round:SHORT:OPEN','RECOVERED','FILLED')");
+
+        reserve(f.first, command(1L, 10L, 101L, "ETHUSDT", "next-entry"), BigDecimal.TEN, List.of());
+
+        assertEquals("RESERVED", f.jdbc.queryForObject(
+            "SELECT status FROM quant_open_capacity WHERE idempotency_key='round:LONG:OPEN'", String.class));
+        assertEquals("RELEASED", f.jdbc.queryForObject(
+            "SELECT status FROM quant_open_capacity WHERE idempotency_key='round:SHORT:OPEN'", String.class));
+        assertEquals("RESERVED", f.jdbc.queryForObject(
+            "SELECT status FROM quant_open_capacity WHERE idempotency_key='next-entry'", String.class));
+    }
+
+    @Test
     void hedgeRoundReservesBothLegsAtomically() {
         Fixture f = fixture(2, 2);
         var longCommand = hedgeCommand("BUY", "LONG", "round:LONG:OPEN");
