@@ -69,6 +69,7 @@ class DualHedgeProtectionLifecycleServiceTest {
         when(roundService.findByRoundKey("round-1")).thenReturn(round);
         when(stateService.findClosedProtectionCleanupPendingAllLegs()).thenReturn(List.of(state));
         when(stateService.findByInstanceAndLeg(2L, "LONG")).thenReturn(state);
+        when(positionMapper.selectById(201L)).thenReturn(closedPosition("LONG", 201L));
         var instance = new org.dromara.quant.strategy.domain.QuantStrategyInstance();
         instance.setId(2L);
         instance.setStrategyId(1L);
@@ -110,6 +111,8 @@ class DualHedgeProtectionLifecycleServiceTest {
         when(stateService.findClosedProtectionCleanupPendingAllLegs()).thenReturn(List.of(longState, shortState));
         when(stateService.findByInstanceAndLeg(2L, "LONG")).thenReturn(longState);
         when(stateService.findByInstanceAndLeg(2L, "SHORT")).thenReturn(shortState);
+        when(positionMapper.selectById(201L)).thenReturn(closedPosition("LONG", 201L));
+        when(positionMapper.selectById(202L)).thenReturn(closedPosition("SHORT", 202L));
         var instance = new org.dromara.quant.strategy.domain.QuantStrategyInstance();
         instance.setId(2L);
         instance.setStrategyId(1L);
@@ -171,6 +174,7 @@ class DualHedgeProtectionLifecycleServiceTest {
         round.setShortLegStatus(StrategyHedgeRoundService.LEG_CLOSED);
         when(roundService.findByRoundKey("round-1")).thenReturn(round);
         when(stateService.findClosedProtectionCleanupPendingAllLegs()).thenReturn(List.of(state));
+        when(positionMapper.selectById(201L)).thenReturn(closedPosition("LONG", 201L));
         var instance = new org.dromara.quant.strategy.domain.QuantStrategyInstance();
         instance.setId(2L);
         instance.setStrategyId(1L);
@@ -442,6 +446,16 @@ class DualHedgeProtectionLifecycleServiceTest {
         credential.setId(3L);
         credential.setRunMode("TESTNET");
         return credential;
+    }
+
+    private static QuantPosition closedPosition(String leg, Long positionId) {
+        QuantPosition position = new QuantPosition();
+        position.setId(positionId);
+        position.setCredentialId(3L);
+        position.setSymbol("BTCUSDT");
+        position.setPositionSide(leg);
+        position.setQuantity(BigDecimal.ZERO);
+        return position;
     }
 
     private static org.dromara.quant.strategy.dualhedge.runtime.domain.QuantStrategyHedgeRound verifiedRound() {
