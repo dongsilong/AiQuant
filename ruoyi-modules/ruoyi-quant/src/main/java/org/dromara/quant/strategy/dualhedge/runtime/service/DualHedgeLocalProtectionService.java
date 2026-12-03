@@ -72,6 +72,7 @@ public class DualHedgeLocalProtectionService {
     private final ExecutionRecordService executionRecordService;
     private final AccountPositionSnapshotQuery positionSnapshotQuery;
     private final ProtectionOrderService protectionOrderService;
+    private final DualHedgeProtectionCycleCloseVerifier protectionCycleCloseVerifier;
     private final StrategyHedgeRoundService roundService;
     private final DualHedgeLegClosePersistenceService closePersistenceService;
     private final StrategyCloseLifecycleService closeLifecycleService;
@@ -582,7 +583,7 @@ public class DualHedgeLocalProtectionService {
             return;
         }
         if (actual.signum() == 0) {
-            if (!protectionOrderService.verifyDualHedgeProtectionCycleClose(
+            if (!protectionCycleCloseVerifier.verifyProtectionCycleClose(
                 runtime.credential.getId(), executionService.toCredential(runtime.credential),
                 runtime.instance.getStrategyId(), state.getInstanceId(), state.getPositionId(),
                 state.getPositionCycleKey(), runtime.symbol, state.getDirection(),
@@ -612,7 +613,7 @@ public class DualHedgeLocalProtectionService {
             BigDecimal initialQuantity = state.getInitialPositionQty();
             BigDecimal cycleCloseQuantity = initialQuantity == null ? ZERO : initialQuantity.subtract(actual);
             if (cycleCloseQuantity.signum() > 0
-                && protectionOrderService.verifyDualHedgeProtectionCycleClose(
+                && protectionCycleCloseVerifier.verifyProtectionCycleClose(
                     runtime.credential.getId(), executionService.toCredential(runtime.credential),
                     runtime.instance.getStrategyId(), state.getInstanceId(), state.getPositionId(),
                     state.getPositionCycleKey(), runtime.symbol, state.getDirection(), cycleCloseQuantity)) {
