@@ -2058,6 +2058,7 @@ public class TradingReconciliationService {
                 entity.setPositionSide(position == null ? normalizeProtectionSide(s.positionSide()) : position.getPositionSide());
                 entity.setExchangeOrderId(s.algoId());
                 entity.setOrderType(s.type());
+                entity.setWorkingType(s.workingType());
                 entity.setQuantity(s.quantity());
                 entity.setStatus(s.status());
                 entity.setStopPrice(s.triggerPrice());
