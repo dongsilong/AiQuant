@@ -2881,19 +2881,18 @@ public class ProtectionOrderService {
         if (credentialId == null || positionId == null) {
             return true;
         }
-        List<QuantProtectionOrder> orders =
-            mapper.selectList(new LambdaQueryWrapper<QuantProtectionOrder>().eq(QuantProtectionOrder::getCredentialId, credentialId)
-                .eq(QuantProtectionOrder::getPositionId, positionId)
-                .and(query -> cycleKey == null
-                    ? query.isNull(QuantProtectionOrder::getPositionCycleKey)
-                        .or().eq(QuantProtectionOrder::getPositionCycleKey, (String) null)
-                        .or().eq(QuantProtectionOrder::getProtectionType, "EXCHANGE_CONDITIONAL")
-                    : query.eq(QuantProtectionOrder::getPositionCycleKey, cycleKey)
-                        .or().and(imported -> imported.eq(QuantProtectionOrder::getProtectionType, "EXCHANGE_CONDITIONAL")
-                            .isNull(QuantProtectionOrder::getPositionCycleKey)))
-                .in(QuantProtectionOrder::getProtectionType, "HARD_STOP", "LOCAL_STOP",
-                    "SYMBOL_STOP", "FIRST_TP", "STEP_TP", "EXCHANGE_CONDITIONAL")
-                .and(query -> query.in(QuantProtectionOrder::getStatus, ACTIVE_STATUSES).or().eq(QuantProtectionOrder::getStatus, "MISSING")));
+        var query = new LambdaQueryWrapper<QuantProtectionOrder>()
+            .eq(QuantProtectionOrder::getCredentialId, credentialId)
+            .eq(QuantProtectionOrder::getPositionId, positionId);
+        if (cycleKey != null) {
+            query.and(scope -> scope.eq(QuantProtectionOrder::getPositionCycleKey, cycleKey)
+                .or().eq(QuantProtectionOrder::getProtectionType, "EXCHANGE_CONDITIONAL")
+                    .isNull(QuantProtectionOrder::getPositionCycleKey));
+        }
+        List<QuantProtectionOrder> orders = mapper.selectList(query
+            .in(QuantProtectionOrder::getProtectionType, "HARD_STOP", "LOCAL_STOP",
+                "SYMBOL_STOP", "FIRST_TP", "STEP_TP", "EXCHANGE_CONDITIONAL")
+            .and(status -> status.in(QuantProtectionOrder::getStatus, ACTIVE_STATUSES).or().eq(QuantProtectionOrder::getStatus, "MISSING")));
         for (QuantProtectionOrder order : orders) {
             boolean canceled = "EXCHANGE_CONDITIONAL".equalsIgnoreCase(order.getProtectionType())
                 ? cancelProtected(credentialId, order, live, Set.of("CANCELED", "EXPIRED", "REJECTED"), true)
