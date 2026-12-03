@@ -2912,10 +2912,6 @@ public class ProtectionOrderService {
     }
 
     /**
-     * 本地兜底接管时只撤销本次触发的同类型交易所保护单，其它保护继续保留。
-     * 精确核实整个周期的在途条件单与子订单；触发中或结果未知时不允许补平，返回后仍须刷新持仓并由持久化派发门禁提交只减仓订单。
-     */
-    /**
      * 仅在交易所精确查询及完整历史查询已证明 Algo 不存在时，清理本地陈旧保护意图。
      * 未决创建/撤单票据、已记录子订单或成交量均使该结论失效。
      */
@@ -2963,6 +2959,10 @@ public class ProtectionOrderService {
         return true;
     }
 
+    /**
+     * 本地兜底接管时只撤销本次触发的同类型交易所保护单，其它保护继续保留。
+     * 精确核实整个周期的在途条件单与子订单；触发中或结果未知时不允许补平，返回后仍须刷新持仓并由持久化派发门禁提交只减仓订单。
+     */
     public boolean prepareLocalExit(Long credentialId, QuantPosition position, String protectionType) {
         if (position == null || position.getId() == null || position.getProtectionCycleKey() == null) {
             return false;
