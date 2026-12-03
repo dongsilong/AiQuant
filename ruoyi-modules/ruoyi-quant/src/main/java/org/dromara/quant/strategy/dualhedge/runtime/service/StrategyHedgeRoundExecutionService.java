@@ -199,7 +199,7 @@ public class StrategyHedgeRoundExecutionService {
 
         ExecutionResult result;
         try {
-            result = executionService.openByRuntimeForHedgeRound(round.getCredentialId(), round.getStrategyId(),
+            result = executionService.openByRuntimeWithOutcomeClassification(round.getCredentialId(), round.getStrategyId(),
                 round.getInstanceId(), round.getSymbol(), side, leg, quantity, referencePrice, round.getLeverage(),
                 MARGIN_MODE, key, eventTime, credentialRuntimeVersion, positionCycleKey);
         } catch (RuntimeException ex) {
