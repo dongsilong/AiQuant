@@ -17,6 +17,7 @@ import org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService;
 import org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService.LeaseSnapshot;
 import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
 import org.dromara.quant.runtime.service.StrategyPositionStateService;
+import org.dromara.quant.runtime.service.StrategyCloseLifecycleService;
 import org.dromara.quant.strategy.domain.QuantStrategyInstance;
 import org.dromara.quant.strategy.mapper.QuantStrategyInstanceMapper;
 import org.dromara.quant.strategy.mapper.QuantStrategyMapper;
@@ -82,7 +83,7 @@ class DualHedgeLocalProtectionServiceTest {
             stateService, positionMapper, credentialMapper, instanceMapper, leaseService, marketStreamHub,
             gateway, properties, tradingRuleCache, executionService, executionRecordService,
             positionSnapshotQuery, protectionOrderService, roundService, closePersistenceService,
-            strategyMapper, symbolMapper, notificationService);
+            new StrategyCloseLifecycleService(strategyMapper, symbolMapper, notificationService));
         try {
             service.reconcile();
             verify(marketStreamHub, times(1))
@@ -123,7 +124,7 @@ class DualHedgeLocalProtectionServiceTest {
             stateService, positionMapper, credentialMapper, instanceMapper, leaseService, marketStreamHub,
             gateway, properties, tradingRuleCache, executionService, executionRecordService,
             positionSnapshotQuery, protectionOrderService, roundService, closePersistenceService,
-            strategyMapper, symbolMapper, notificationService);
+            new StrategyCloseLifecycleService(strategyMapper, symbolMapper, notificationService));
         try {
             service.reconcile();
 
