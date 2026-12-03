@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Test;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
@@ -61,6 +62,23 @@ class TradeDecisionLogTest {
         assertEquals(java.math.BigDecimal.TWO, event.getValue().quantity());
         assertEquals(now, event.getValue().tradeTime());
         assertNull(event.getValue().price(), "market order price zero is not its fill price");
+    }
+
+    @Test
+    void orderSnapshotRetainsStrategyExtensionContext() {
+        var service = org.mockito.Mockito.spy(new TradeDecisionLogService(org.mockito.Mockito.mock(TradeDecisionLogRepository.class),
+            org.mockito.Mockito.mock(org.dromara.quant.notification.QuantTradeNotificationService.class)));
+        org.mockito.Mockito.doNothing().when(service).record(org.mockito.ArgumentMatchers.any());
+        var order = new org.dromara.quant.exchange.ExchangeGateway.OrderSnapshot("BTCUSDT", 89L, "client", "BUY",
+            "MARKET", "FILLED", java.math.BigDecimal.ZERO, java.math.BigDecimal.ONE,
+            java.math.BigDecimal.ONE, Instant.now());
+        Map<String, Object> context = Map.of("hedgeRoundKey", "round-1", "leg", "LONG", "positionSide", "LONG");
+
+        service.order(1L, order, context);
+
+        var event = org.mockito.ArgumentCaptor.forClass(DecisionLogEvent.class);
+        org.mockito.Mockito.verify(service).record(event.capture());
+        assertEquals(context, event.getValue().strategyContext());
     }
 
     @Test
