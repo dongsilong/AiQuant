@@ -9,6 +9,7 @@ import org.dromara.quant.account.mapper.QuantTradeMapper;
 import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.execution.ExecutionRecordService;
 import org.dromara.quant.execution.OrderLedgerService;
+import org.dromara.quant.execution.TradeExecutionApplicationService;
 import org.dromara.quant.execution.domain.QuantExecutionRecord;
 import org.dromara.quant.order.mapper.QuantOrderMapper;
 import org.dromara.quant.position.domain.QuantPosition;
@@ -31,6 +32,7 @@ import static org.mockito.Mockito.*;
 class DualHedgeOrderFactRecoveryServiceTest {
     private final StrategyHedgeRoundService roundService = mock(StrategyHedgeRoundService.class);
     private final ExecutionRecordService executionRecordService = mock(ExecutionRecordService.class);
+    private final TradeExecutionApplicationService tradeExecutionService = mock(TradeExecutionApplicationService.class);
     private final QuantOrderMapper orderMapper = mock(QuantOrderMapper.class);
     private final QuantTradeMapper tradeMapper = mock(QuantTradeMapper.class);
     private final OrderLedgerService orderLedgerService = mock(OrderLedgerService.class);
@@ -42,7 +44,7 @@ class DualHedgeOrderFactRecoveryServiceTest {
     private final TradingReconciliationService tradingReconciliationService = mock(TradingReconciliationService.class);
     private final DualHedgeLegClosePersistenceService closePersistenceService = mock(DualHedgeLegClosePersistenceService.class);
     private final DualHedgeOrderFactRecoveryService service = new DualHedgeOrderFactRecoveryService(
-        roundService, executionRecordService, orderMapper, tradeMapper, orderLedgerService, gateway,
+        roundService, executionRecordService, tradeExecutionService, orderMapper, tradeMapper, orderLedgerService, gateway,
         credentialMapper, positionMapper, protectionOrderMapper, positionStateService, tradingReconciliationService, closePersistenceService);
     private final ExchangeGateway.Credential credential =
         new ExchangeGateway.Credential("api", "secret", "HMAC", "TESTNET");
