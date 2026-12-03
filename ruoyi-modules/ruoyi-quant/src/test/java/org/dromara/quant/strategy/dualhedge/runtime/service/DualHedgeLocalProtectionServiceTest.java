@@ -51,6 +51,7 @@ class DualHedgeLocalProtectionServiceTest {
     private final org.dromara.quant.exchange.AccountPositionSnapshotQuery positionSnapshotQuery =
         mock(org.dromara.quant.exchange.AccountPositionSnapshotQuery.class);
     private final ProtectionOrderService protectionOrderService = mock(ProtectionOrderService.class);
+    private final DualHedgeProtectionCycleCloseVerifier protectionCycleCloseVerifier = mock(DualHedgeProtectionCycleCloseVerifier.class);
     private final StrategyHedgeRoundService roundService = mock(StrategyHedgeRoundService.class);
     private final DualHedgeLegClosePersistenceService closePersistenceService =
         mock(DualHedgeLegClosePersistenceService.class);
@@ -82,7 +83,7 @@ class DualHedgeLocalProtectionServiceTest {
         DualHedgeLocalProtectionService service = new DualHedgeLocalProtectionService(
             stateService, positionMapper, credentialMapper, instanceMapper, leaseService, marketStreamHub,
             gateway, properties, tradingRuleCache, executionService, executionRecordService,
-            positionSnapshotQuery, protectionOrderService, roundService, closePersistenceService,
+            positionSnapshotQuery, protectionOrderService, protectionCycleCloseVerifier, roundService, closePersistenceService,
             new StrategyCloseLifecycleService(strategyMapper, symbolMapper, notificationService));
         try {
             service.reconcile();
