@@ -806,8 +806,8 @@ class DualHedgeOrderFactRecoveryServiceTest {
 
         service.inspect(round, credential);
 
-        verify(tradeExecutionService).releaseHedgeLegReservationIfNotDispatched(3L, "round-1:LONG:OPEN");
-        verify(tradeExecutionService).releaseHedgeLegReservationIfNotDispatched(3L, "round-1:SHORT:OPEN");
+        verify(tradeExecutionService).releaseUnsubmittedOpenReservation(3L, "round-1:LONG:OPEN");
+        verify(tradeExecutionService).releaseUnsubmittedOpenReservation(3L, "round-1:SHORT:OPEN");
     }
 
     @Test
@@ -828,9 +828,9 @@ class DualHedgeOrderFactRecoveryServiceTest {
         service.inspect(round, credential);
 
         verify(tradeExecutionService, never())
-            .releaseHedgeLegReservationIfNotDispatched(3L, "round-1:LONG:OPEN");
+            .releaseUnsubmittedOpenReservation(3L, "round-1:LONG:OPEN");
         verify(tradeExecutionService)
-            .releaseHedgeLegReservationIfNotDispatched(3L, "round-1:SHORT:OPEN");
+            .releaseUnsubmittedOpenReservation(3L, "round-1:SHORT:OPEN");
     }
 
     @Test
