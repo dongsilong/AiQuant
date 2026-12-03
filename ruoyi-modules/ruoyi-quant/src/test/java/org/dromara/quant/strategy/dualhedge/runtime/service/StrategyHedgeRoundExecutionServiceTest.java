@@ -8,6 +8,7 @@ import org.dromara.quant.credential.domain.QuantCredential;
 import org.dromara.quant.notification.QuantTradeNotificationService;
 import org.dromara.quant.strategy.mapper.QuantStrategyMapper;
 import org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService;
+import org.dromara.quant.runtime.coordination.StrategyEntryGuardService;
 import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
 import org.dromara.quant.runtime.service.StrategyPositionStateService;
 import org.dromara.quant.strategy.dualhedge.runtime.domain.QuantStrategyHedgeRound;
@@ -17,6 +18,7 @@ import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.LocalDateTime;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
@@ -29,11 +31,12 @@ class StrategyHedgeRoundExecutionServiceTest {
     private final TradeExecutionApplicationService executionService = mock(TradeExecutionApplicationService.class);
     private final TradingPreparationService preparationService = mock(TradingPreparationService.class);
     private final StrategyRuntimeLeaseService leaseService = mock(StrategyRuntimeLeaseService.class);
+    private final StrategyEntryGuardService entryGuardService = mock(StrategyEntryGuardService.class);
     private final QuantStrategyMapper strategyMapper = mock(QuantStrategyMapper.class);
     private final QuantTradeNotificationService notificationService = mock(QuantTradeNotificationService.class);
     private final StrategyHedgeRoundExecutionService service =
         new StrategyHedgeRoundExecutionService(roundService, positionStateService, executionService, preparationService, leaseService,
-            strategyMapper, notificationService);
+            strategyMapper, notificationService, entryGuardService);
 
     @BeforeEach
     void prepareCredentialAndLease() {
@@ -42,6 +45,7 @@ class StrategyHedgeRoundExecutionServiceTest {
         credential.setRunMode("TESTNET");
         when(executionService.requireCredential(3L)).thenReturn(credential);
         doNothing().when(leaseService).requireCurrentOwner(2L, 3L, "BTCUSDT", 1L);
+        when(entryGuardService.isEntryClaimOwnedBy(eq(2L), eq(3L), eq("BTCUSDT"), any(LocalDateTime.class))).thenReturn(true);
     }
 
     @Test
@@ -67,6 +71,21 @@ class StrategyHedgeRoundExecutionServiceTest {
         verify(preparationService).requireReady(3L, "BTCUSDT", 10, "ISOLATED");
         verify(roundService).save(round);
         verify(leaseService).release(2L, 3L, "BTCUSDT");
+    }
+
+    @Test
+    void closeCandleOverridePreventsPreviouslyQueuedRoundFromDispatching() {
+        QuantStrategyHedgeRound round = round();
+        when(entryGuardService.isEntryClaimOwnedBy(2L, 3L, "BTCUSDT", round.getEntryKlineOpenTime())).thenReturn(false);
+
+        var result = service.dispatchOpening(round, new BigDecimal("100"), Instant.parse("2026-11-25T07:00:00Z"), 1L);
+
+        assertEquals(StrategyHedgeRoundService.STATUS_ABORTED, result.status());
+        assertEquals(StrategyHedgeRoundService.LEG_FAILED, round.getLongLegStatus());
+        assertEquals(StrategyHedgeRoundService.LEG_FAILED, round.getShortLegStatus());
+        verify(executionService, never()).openByRuntimeForHedgeRound(any(), any(), any(), any(), any(), any(),
+            any(), any(), anyInt(), any(), any(), any(), any(), any());
+        verify(roundService).save(round);
     }
 
     @Test
@@ -215,6 +234,7 @@ class StrategyHedgeRoundExecutionServiceTest {
         round.setInstanceId(2L);
         round.setCredentialId(3L);
         round.setSymbol("BTCUSDT");
+        round.setEntryKlineOpenTime(LocalDateTime.of(2026, 11, 25, 15, 0));
         round.setStatus(StrategyHedgeRoundService.STATUS_OPENING);
         round.setLongLegStatus(StrategyHedgeRoundService.LEG_NOT_STARTED);
         round.setShortLegStatus(StrategyHedgeRoundService.LEG_NOT_STARTED);
