@@ -262,7 +262,9 @@ public class DualHedgeProtectionLifecycleService {
                     continue;
                 }
                 if (!protectionOrderService.cancelActiveProtectionOrders(credential.getId(),
-                    state.getPositionId(), state.getPositionCycleKey(), true)) {
+                    state.getPositionId(), state.getPositionCycleKey(), true)
+                    || !protectionOrderService.cancelOrphanProtectionOrders(credential.getId(),
+                        round.getSymbol(), state.getLegKey(), true)) {
                     continue;
                 }
 
