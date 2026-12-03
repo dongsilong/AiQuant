@@ -1005,6 +1005,9 @@ public class TradingReconciliationService {
             try {
                 snapshots = List.copyOf(java.util.Objects.requireNonNull(gateway.queryPositions(exchangeCredential, normalizedSymbol),
                     "Binance symbol position snapshot missing"));
+                if (snapshots.isEmpty()) {
+                    throw new IllegalStateException("Binance 交易对持仓快照为空，无法证明该交易对已空仓，拒绝覆盖本地持仓账本: " + normalizedSymbol);
+                }
             } catch (SnapshotSupersededException ex) {
                 // A newer private-stream fact won the race. Schedule a fresh read-only snapshot
                 // rather than leaving the strategy blocked until another market event arrives.
