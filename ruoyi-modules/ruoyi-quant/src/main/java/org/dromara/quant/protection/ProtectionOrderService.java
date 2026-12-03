@@ -91,17 +91,16 @@ public class ProtectionOrderService {
 
     /**
      * 核验当前双开持仓周期最近一次保护退出的完整成交事实。
-     * 仅统计 positionStateLastUpdatedAt 之后创建的保护子订单，避免重复累计此前已反映到本地剩余仓位的部分止盈。
+     * 按当前持仓周期累计所有已确认保护子订单成交量，并与扣除本地止盈后的预期交易所减仓量比较。
      */
     public boolean verifyDualHedgeProtectionCycleClose(Long credentialId, ExchangeGateway.Credential credential,
             Long strategyId, Long instanceId, Long positionId, String positionCycleKey, String symbol,
-            String positionSide, BigDecimal expectedRemainingQuantity, java.time.LocalDateTime positionStateLastUpdatedAt) {
+            String positionSide, BigDecimal expectedCycleExchangeQuantity) {
         if (credentialId == null || credential == null || strategyId == null || instanceId == null
             || positionId == null || positionCycleKey == null || positionCycleKey.isBlank()
             || symbol == null || symbol.isBlank() || positionSide == null
-            || expectedRemainingQuantity == null || expectedRemainingQuantity.signum() <= 0
-            || positionStateLastUpdatedAt == null || orderMapper == null || protectionJournal == null
-            || tradeLedgerVerifier == null) {
+            || expectedCycleExchangeQuantity == null || expectedCycleExchangeQuantity.signum() <= 0
+            || orderMapper == null || tradeLedgerVerifier == null) {
             return false;
         }
         try {
@@ -146,8 +145,6 @@ public class ProtectionOrderService {
                     }
                     QuantOrder child = children.getFirst();
                     if (child.getExchangeOrderId() == null || child.getExchangeOrderId() <= 0
-                        || child.getExchangeCreatedAt() == null
-                        || !child.getExchangeCreatedAt().isAfter(positionStateLastUpdatedAt)
                         || child.getExecutedQuantity() == null || child.getExecutedQuantity().signum() <= 0
                         || child.getExecutedQuantity().compareTo(recordedExecuted) != 0
                         || !Objects.equals(child.getStrategyId(), strategyId)
@@ -179,7 +176,7 @@ public class ProtectionOrderService {
                 }
                 return false;
             }
-            return hasVerifiedFill && verifiedQuantity.compareTo(expectedRemainingQuantity) == 0;
+            return hasVerifiedFill && verifiedQuantity.compareTo(expectedCycleExchangeQuantity) == 0;
         } catch (RuntimeException ex) {
             log.warn("双开保护退出周期成交证据核验未完成，保持恢复阻断 accountId={} symbol={} positionId={} cycleKey={} errorType={}",
                 credentialId, symbol, positionId, positionCycleKey, ex.getClass().getSimpleName());
