@@ -400,8 +400,10 @@ public class DualHedgeProtectionLifecycleService {
         String expectedSide = state.getDirection().toUpperCase(java.util.Locale.ROOT);
         ExchangeGateway.PositionSnapshot matched = null;
         for (ExchangeGateway.PositionSnapshot snapshot : snapshots) {
-            if (snapshot == null || snapshot.symbol() == null
-                || !position.getSymbol().equalsIgnoreCase(snapshot.symbol())) {
+            if (snapshot == null || snapshot.symbol() == null) {
+                throw new IllegalStateException("双开保护重建交易所持仓快照包含空记录或缺少交易对");
+            }
+            if (!position.getSymbol().equalsIgnoreCase(snapshot.symbol())) {
                 continue;
             }
             if (snapshot.side() == null || snapshot.quantity() == null) {
