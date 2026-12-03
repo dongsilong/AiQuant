@@ -381,6 +381,26 @@ class OpenCapacityServiceTest {
     }
 
     @Test
+    void existingReservationRejectsChangedIdempotencyPayload() {
+        Fixture f = fixture(4, 4);
+        reserve(f.first, command(1L, 10L, 100L, "BTCUSDT", "same-key"), BigDecimal.TEN, List.of());
+
+        assertThrows(OpenCapacityService.CapacityBlockedException.class,
+            () -> f.second.reserve(command(1L, 10L, 100L, "BTCUSDT", "same-key"),
+                new BigDecimal("20"), List.of(), balance(1L, "1000", Set.of())));
+        assertThrows(OpenCapacityService.CapacityBlockedException.class,
+            () -> reserve(f.second, command(1L, 10L, 100L, "ETHUSDT", "same-key"), BigDecimal.TEN, List.of()));
+        assertThrows(OpenCapacityService.CapacityBlockedException.class,
+            () -> reserve(f.second, command(1L, 20L, 100L, "BTCUSDT", "same-key"), BigDecimal.TEN, List.of()));
+        assertThrows(OpenCapacityService.CapacityBlockedException.class,
+            () -> reserve(f.second, command(1L, 10L, 101L, "BTCUSDT", "same-key"), BigDecimal.TEN, List.of()));
+
+        assertEquals(1, f.jdbc.queryForObject("SELECT COUNT(*) FROM quant_open_capacity WHERE status='RESERVED'", Integer.class));
+        assertEquals(0, new BigDecimal("10").compareTo(f.jdbc.queryForObject(
+            "SELECT reserved_margin FROM quant_open_capacity WHERE idempotency_key='same-key'", BigDecimal.class)));
+    }
+
+    @Test
     void hedgeRoundReservesBothLegsAtomically() {
         Fixture f = fixture(2, 2);
         var longCommand = hedgeCommand("BUY", "LONG", "round:LONG:OPEN");
