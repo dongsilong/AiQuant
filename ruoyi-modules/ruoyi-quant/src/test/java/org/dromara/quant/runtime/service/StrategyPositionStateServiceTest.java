@@ -21,6 +21,27 @@ class StrategyPositionStateServiceTest {
     private final StrategyPositionStateService service = new StrategyPositionStateService(mapper);
 
     @Test
+    void clearsCommonPendingOrderFactsWithoutChangingStrategySpecificTargetQuantity() {
+        var state = state("EXIT_PENDING", "CLOSE", false, false);
+        state.setPendingClientOrderId("client-1");
+        state.setPendingOrderId(9L);
+        state.setPendingOrderTime(123L);
+        state.setPendingIdempotencyKey("idem-1");
+        state.setPendingNotFoundConfirmations(3);
+        state.setPendingTargetQuantity(new BigDecimal("0.5"));
+
+        service.clearPendingOrderFacts(state);
+
+        assertEquals(null, state.getPendingAction());
+        assertEquals(null, state.getPendingClientOrderId());
+        assertEquals(null, state.getPendingOrderId());
+        assertEquals(null, state.getPendingOrderTime());
+        assertEquals(null, state.getPendingIdempotencyKey());
+        assertEquals(0, state.getPendingNotFoundConfirmations());
+        assertEquals(new BigDecimal("0.5"), state.getPendingTargetQuantity());
+    }
+
+    @Test
     void rejectedUpdateRestoresVersionMutatedByOptimisticLockInterceptor() {
         var state = state("OPEN", null, false, false);
         state.setVersion(7);
