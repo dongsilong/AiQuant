@@ -935,12 +935,13 @@ public class DualHedgeOrderFactRecoveryService {
             return false;
         }
         BigDecimal recordedQuantity = BigDecimal.ZERO;
+        Set<Long> tradeIds = new java.util.HashSet<>();
         for (QuantTrade trade : trades) {
             String invalidField = null;
             if (!round.getSymbol().equalsIgnoreCase(trade.getSymbol())) invalidField = "symbol";
             else if (!leg.equalsIgnoreCase(trade.getPositionSide())) invalidField = "positionSide";
             else if (!("LONG".equals(leg) ? "BUY" : "SELL").equalsIgnoreCase(trade.getSide())) invalidField = "side";
-            else if (trade.getExchangeTradeId() == null) invalidField = "exchangeTradeId";
+            else if (trade.getExchangeTradeId() == null || !tradeIds.add(trade.getExchangeTradeId())) invalidField = "exchangeTradeId";
             else if (trade.getQuantity() == null || trade.getQuantity().signum() <= 0) invalidField = "quantity";
             else if (trade.getPrice() == null || trade.getPrice().signum() <= 0) invalidField = "price";
             else if (trade.getTradeTime() == null) invalidField = "tradeTime";
