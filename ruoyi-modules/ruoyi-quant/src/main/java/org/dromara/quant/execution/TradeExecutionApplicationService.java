@@ -242,14 +242,14 @@ public class TradeExecutionApplicationService {
     }
 
     /**
-     * 双开轮次专用入口：只对双开执行链路分类前置失败，不改变普通策略异常语义。
+     * 带结果分类的策略开仓入口：只对显式选择该入口的调用分类前置失败，不改变普通策略异常语义。
      */
-    public ExecutionResult openByRuntimeForHedgeRound(Long credentialId, Long strategyId, Long strategyInstanceId, String symbol,
+    public ExecutionResult openByRuntimeWithOutcomeClassification(Long credentialId, Long strategyId, Long strategyInstanceId, String symbol,
                                                        String side, String positionSide, BigDecimal quantity, BigDecimal price,
                                                        int leverage, String marginMode, String idempotencyKey, java.time.Instant eventTime,
                                                        Long credentialRuntimeVersion, String positionCycleKey) {
         try {
-            return executionPort.openForHedgeRound(createRuntimeOpenCommand(credentialId, strategyId, strategyInstanceId, symbol,
+            return executionPort.openWithOutcomeClassification(createRuntimeOpenCommand(credentialId, strategyId, strategyInstanceId, symbol,
                 side, positionSide, quantity, price, leverage, marginMode, idempotencyKey, eventTime, credentialRuntimeVersion, positionCycleKey));
         } catch (ExecutionOutcomeException outcome) {
             throw outcome;
