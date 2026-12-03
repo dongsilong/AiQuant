@@ -38,9 +38,10 @@ class DualHedgeOrderFactRecoveryServiceTest {
     private final QuantPositionMapper positionMapper = mock(QuantPositionMapper.class);
     private final StrategyPositionStateService positionStateService = mock(StrategyPositionStateService.class);
     private final TradingReconciliationService tradingReconciliationService = mock(TradingReconciliationService.class);
+    private final DualHedgeLegClosePersistenceService closePersistenceService = mock(DualHedgeLegClosePersistenceService.class);
     private final DualHedgeOrderFactRecoveryService service = new DualHedgeOrderFactRecoveryService(
         roundService, executionRecordService, orderMapper, tradeMapper, orderLedgerService, gateway,
-        credentialMapper, positionMapper, positionStateService, tradingReconciliationService);
+        credentialMapper, positionMapper, positionStateService, tradingReconciliationService, closePersistenceService);
     private final ExchangeGateway.Credential credential =
         new ExchangeGateway.Credential("api", "secret", "HMAC", "TESTNET");
 
@@ -81,6 +82,94 @@ class DualHedgeOrderFactRecoveryServiceTest {
             DualHedgeLegStateResolver.CLOSED, DualHedgeLegStateResolver.CLOSED);
 
         assertEquals(StrategyHedgeRoundService.STATUS_CLOSED, round.getStatus());
+    }
+
+    @Test
+    void restoresExitPendingLegOnlyWhenExactCloseOrderAndAllCloseFillsProveFlat() {
+        QuantStrategyHedgeRound round = round();
+        round.setStatus(StrategyHedgeRoundService.STATUS_CLOSING);
+        stubPositions(List.of(position("LONG", "0"), position("SHORT", "0")));
+
+        String closeKey = "DUAL_HEDGE:round-1:LONG:EXIT:HARD_STOP";
+        var state = new org.dromara.quant.runtime.domain.QuantStrategyPositionState();
+        state.setInstanceId(2L);
+        state.setLegKey("LONG");
+        state.setStrategyCycleKey("round-1");
+        state.setPositionCycleKey(org.dromara.quant.strategy.dualhedge.DualHedgePositionCycleKey.of("round-1", "LONG"));
+        state.setPositionId(201L);
+        state.setDirection("LONG");
+        state.setPositionQty(new BigDecimal("2"));
+        state.setStatus("EXIT_PENDING");
+        state.setPendingAction("HARD_STOP");
+        state.setPendingIdempotencyKey(closeKey);
+        state.setPendingClientOrderId("client-close-long");
+        state.setPendingOrderId(301L);
+        state.setPendingOrderTime(System.currentTimeMillis());
+        state.setPendingTargetQuantity(new BigDecimal("2"));
+        when(positionStateService.findByInstanceAndLeg(2L, "LONG")).thenReturn(state);
+        when(positionMapper.selectById(201L)).thenReturn(localPosition(201L, "LONG"));
+
+        QuantExecutionRecord closeExecution = new QuantExecutionRecord();
+        closeExecution.setCredentialId(3L);
+        closeExecution.setStrategyId(1L);
+        closeExecution.setStrategyInstanceId(2L);
+        closeExecution.setOperationType("CLOSE");
+        closeExecution.setSymbol("BTCUSDT");
+        closeExecution.setIdempotencyKey(closeKey);
+        closeExecution.setClientOrderId("client-close-long");
+        closeExecution.setExchangeOrderId(301L);
+        closeExecution.setExecutionStatus("CONFIRMED");
+        when(executionRecordService.find(3L, closeKey)).thenReturn(closeExecution);
+        when(executionRecordService.find(3L, "round-1:SHORT:OPEN"))
+            .thenReturn(execution("round-1:SHORT:OPEN", "FAILED"));
+        when(gateway.queryOrder(credential, "BTCUSDT", 301L, "client-close-long"))
+            .thenReturn(order(301L, "client-close-long", "SELL", "LONG"));
+        when(orderLedgerService.syncSnapshot(eq(3L), eq("BTCUSDT"), any(ExchangeGateway.OrderSnapshot.class)))
+            .thenAnswer(invocation -> {
+                var synced = ledgerOrder(invocation.getArgument(2));
+                synced.setStrategyId(1L);
+                synced.setStrategyInstanceId(2L);
+                return synced;
+            });
+        when(tradeMapper.selectList(any(Wrapper.class))).thenReturn(List.of(trade(301L, "LONG", "SELL")));
+
+        var result = service.inspect(round, credential);
+
+        assertEquals(DualHedgeLegStateResolver.CLOSED, result.longLegStatus());
+        assertEquals(DualHedgeLegStateResolver.NOT_DISPATCHED, result.shortLegStatus());
+        verify(closePersistenceService).persistClosed(state, positionMapper.selectById(201L));
+        verify(gateway, never()).placeOrder(any());
+        verify(gateway, never()).cancelOrder(any());
+    }
+
+    @Test
+    void pendingCloseWithPartialTargetCannotRecoverWholeLegAsClosed() {
+        QuantStrategyHedgeRound round = round();
+        round.setStatus(StrategyHedgeRoundService.STATUS_CLOSING);
+        stubPositions(List.of(position("LONG", "0"), position("SHORT", "0")));
+        var state = new org.dromara.quant.runtime.domain.QuantStrategyPositionState();
+        state.setInstanceId(2L);
+        state.setLegKey("LONG");
+        state.setStrategyCycleKey("round-1");
+        state.setPositionCycleKey(org.dromara.quant.strategy.dualhedge.DualHedgePositionCycleKey.of("round-1", "LONG"));
+        state.setPositionId(201L);
+        state.setDirection("LONG");
+        state.setPositionQty(new BigDecimal("2"));
+        state.setStatus("EXIT_PENDING");
+        state.setPendingAction("FIRST_TAKE_PROFIT");
+        state.setPendingIdempotencyKey("partial-close");
+        state.setPendingOrderTime(System.currentTimeMillis());
+        state.setPendingTargetQuantity(BigDecimal.ONE);
+        when(positionStateService.findByInstanceAndLeg(2L, "LONG")).thenReturn(state);
+        when(executionRecordService.find(3L, "round-1:SHORT:OPEN"))
+            .thenReturn(execution("round-1:SHORT:OPEN", "FAILED"));
+        when(orderMapper.selectList(any(Wrapper.class))).thenReturn(List.of());
+
+        var result = service.inspect(round, credential);
+
+        assertEquals(DualHedgeLegStateResolver.CONFLICT, result.longLegStatus());
+        verify(gateway, never()).queryOrder(any(), anyString(), any(), anyString());
+        verify(closePersistenceService, never()).persistClosed(any(), any());
     }
 
     @Test
