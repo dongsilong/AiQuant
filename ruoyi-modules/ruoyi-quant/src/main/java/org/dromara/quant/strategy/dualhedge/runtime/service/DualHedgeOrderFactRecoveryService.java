@@ -366,10 +366,14 @@ public class DualHedgeOrderFactRecoveryService {
                     recoveryFailure.getClass().getSimpleName(), recoveryFailure.getMessage(), recoveryFailure);
             }
         }
-        if (!completeTradeFacts || positions == null || positions.isEmpty()
-            || positions.stream().anyMatch(position -> round.getSymbol().equalsIgnoreCase(position.symbol())
+        boolean explicitFlatLeg = positions != null && positions.stream().anyMatch(position ->
+            round.getSymbol().equalsIgnoreCase(position.symbol()) && leg.equalsIgnoreCase(position.side())
+                && position.quantity().signum() == 0);
+        boolean exchangeExposureRemains = positions != null && positions.stream().anyMatch(position ->
+            round.getSymbol().equalsIgnoreCase(position.symbol())
                 && (leg.equalsIgnoreCase(position.side()) || "BOTH".equalsIgnoreCase(position.side()))
-                && position.quantity().signum() != 0)) {
+                && position.quantity().signum() != 0);
+        if (!completeTradeFacts || !explicitFlatLeg || exchangeExposureRemains) {
             return new LegResult(DualHedgeLegStateResolver.CONFLICT, order.orderId(), order.clientOrderId(),
                 true, order, null);
         }
