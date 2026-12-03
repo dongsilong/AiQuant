@@ -260,13 +260,8 @@ public class StrategyHedgeRoundExecutionService {
 
         markLeg(round, leg, StrategyHedgeRoundService.LEG_ACCEPTED, result);
         roundService.save(round);
-        try {
-            openLifecycleService.notifyOpen(strategy, credential, round.getSymbol(), leg, quantity, referencePrice,
-                round.getLeverage(), null, eventTime, result.orderId(), "双开对敲策略双腿开仓");
-        } catch (RuntimeException notificationError) {
-            log.error("双开腿订单已接受，但开仓通知未能入队 hedgeRoundKey={} credentialId={} symbol={} leg={} orderId={}",
-                round.getHedgeRoundKey(), round.getCredentialId(), round.getSymbol(), leg, result.orderId(), notificationError);
-        }
+        openLifecycleService.notifyOpen(strategy, credential, round.getSymbol(), leg, quantity, referencePrice,
+            round.getLeverage(), null, eventTime, result.orderId(), "双开对敲策略双腿开仓");
         log.info("双开腿订单已被执行层接受 hedgeRoundKey={} instanceId={} credentialId={} symbol={} leg={} side={} orderId={} clientOrderId={} quantity={} referencePrice={} status={}",
             round.getHedgeRoundKey(), round.getInstanceId(), round.getCredentialId(), round.getSymbol(),
             leg, side, result.orderId(), result.clientOrderId(), quantity, referencePrice,
