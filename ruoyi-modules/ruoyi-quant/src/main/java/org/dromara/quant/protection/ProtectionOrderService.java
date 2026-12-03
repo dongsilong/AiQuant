@@ -11,6 +11,8 @@ import org.dromara.quant.position.domain.QuantPosition;
 import org.dromara.quant.position.mapper.QuantPositionMapper;
 import org.dromara.quant.protection.domain.QuantProtectionOrder;
 import org.dromara.quant.protection.mapper.QuantProtectionOrderMapper;
+import org.dromara.quant.strategy.domain.QuantStrategy;
+import org.dromara.quant.strategy.mapper.QuantStrategyMapper;
 import org.dromara.quant.reconcile.ExchangeOrderTradeLedgerVerifier;
 import org.dromara.quant.strategy.ProtectionSignal;
 import org.slf4j.Logger;
@@ -65,6 +67,8 @@ public class ProtectionOrderService {
     private MarketStreamHub marketStreamHub;
     @Autowired(required = false)
     private ExchangeOrderTradeLedgerVerifier tradeLedgerVerifier;
+    @Autowired(required = false)
+    private QuantStrategyMapper strategyMapper;
     /**
      * 兼容仅提供保护目标协调器以外依赖的测试与调用方。
      */
@@ -1461,13 +1465,19 @@ public class ProtectionOrderService {
                 + "; childExecutedQuantity=" + child.executedQuantity()
                 + "; algoExecutedQuantity=" + actual.executedQuantity());
         }
-        if (local.getStrategyInstanceId() != null) {
-            if (tradeLedgerVerifier == null) {
-                throw new IllegalStateException("策略保护子订单成交账本核验服务不可用，保持恢复阻断");
+        if (local.getStrategyInstanceId() != null && local.getStrategyId() != null) {
+            if (strategyMapper == null || tradeLedgerVerifier == null) {
+                throw new IllegalStateException("双开策略保护子订单成交账本核验依赖不可用，保持恢复阻断");
             }
-            String expectedSide = "SHORT".equalsIgnoreCase(local.getPositionSide()) ? "BUY" : "SELL";
-            tradeLedgerVerifier.verify(credentialId, credential, child,
-                expectedSide, local.getPositionSide(), child.executedQuantity());
+            QuantStrategy strategy = strategyMapper.selectById(local.getStrategyId());
+            if (strategy == null) {
+                throw new IllegalStateException("策略保护单来源无法核实，保持恢复阻断");
+            }
+            if ("dual_hedge_slope".equalsIgnoreCase(strategy.getPluginCode())) {
+                String expectedSide = "SHORT".equalsIgnoreCase(local.getPositionSide()) ? "BUY" : "SELL";
+                tradeLedgerVerifier.verify(credentialId, credential, child,
+                    expectedSide, local.getPositionSide(), child.executedQuantity());
+            }
         }
         if (decisionLogs != null) {
             decisionLogs.protection(credentialId, local, actual);
