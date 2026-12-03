@@ -591,6 +591,11 @@ public class DualHedgeOrderFactRecoveryService {
     }
 
     static void updateRoundStatus(QuantStrategyHedgeRound round, String longStatus, String shortStatus) {
+        if (DualHedgeLegStateResolver.CLOSED.equals(longStatus)
+            && DualHedgeLegStateResolver.CLOSED.equals(shortStatus)) {
+            round.setStatus(StrategyHedgeRoundService.STATUS_CLOSED);
+            return;
+        }
         if (StrategyHedgeRoundService.STATUS_CLOSING.equals(round.getStatus())) {
             return;
         }
@@ -605,11 +610,6 @@ public class DualHedgeOrderFactRecoveryService {
         }
         if (DualHedgeLegStateResolver.OPEN.equals(longStatus) && DualHedgeLegStateResolver.OPEN.equals(shortStatus)) {
             round.setStatus(StrategyHedgeRoundService.STATUS_OPEN);
-            return;
-        }
-        if (DualHedgeLegStateResolver.CLOSED.equals(longStatus)
-            && DualHedgeLegStateResolver.CLOSED.equals(shortStatus)) {
-            round.setStatus(StrategyHedgeRoundService.STATUS_CLOSED);
             return;
         }
         if (DualHedgeLegStateResolver.CLOSED.equals(longStatus)
