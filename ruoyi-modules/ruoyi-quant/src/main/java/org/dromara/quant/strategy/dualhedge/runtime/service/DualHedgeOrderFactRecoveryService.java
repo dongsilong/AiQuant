@@ -124,12 +124,18 @@ public class DualHedgeOrderFactRecoveryService {
 
         RuntimeException persistenceFailure = null;
         try {
-            persistOpenLegState(round, "LONG", longResult);
+            if (DualHedgeLegStateResolver.OPEN.equals(longResult.status())
+                || DualHedgeLegStateResolver.PARTIALLY_FILLED.equals(longResult.status())) {
+                persistOpenLegState(round, "LONG", longResult);
+            }
         } catch (RuntimeException ex) {
             persistenceFailure = ex;
         }
         try {
-            persistOpenLegState(round, "SHORT", shortResult);
+            if (DualHedgeLegStateResolver.OPEN.equals(shortResult.status())
+                || DualHedgeLegStateResolver.PARTIALLY_FILLED.equals(shortResult.status())) {
+                persistOpenLegState(round, "SHORT", shortResult);
+            }
         } catch (RuntimeException ex) {
             if (persistenceFailure == null) {
                 persistenceFailure = ex;
@@ -384,10 +390,14 @@ public class DualHedgeOrderFactRecoveryService {
         String status = DualHedgeLegStateResolver.resolve(dispatchStarted, executionStatus, orderStatus,
             executed, original, positionQuantity, true, identityConflict);
         ProtectionExecutionSummary protectionSummary = summarizeProtectionExecutions(round, leg);
-        if (DualHedgeLegStateResolver.OPEN.equals(status)
-            && (!tradeFactsComplete || executed == null || !protectionSummary.complete()
+        boolean positionBackedEntry = DualHedgeLegStateResolver.OPEN.equals(status)
+            || DualHedgeLegStateResolver.PARTIALLY_FILLED.equals(status);
+        if (positionBackedEntry
+            && (!tradeFactsComplete || executed == null || executed.signum() <= 0
+                || original == null || original.signum() <= 0 || !protectionSummary.complete()
                 || executed.compareTo(protectionSummary.totalExecutedQuantity()) < 0
-                || executed.subtract(protectionSummary.totalExecutedQuantity()).compareTo(positionQuantity) != 0)) {
+                || executed.subtract(protectionSummary.totalExecutedQuantity()).compareTo(positionQuantity) != 0
+                || positionQuantity.signum() <= 0)) {
             status = DualHedgeLegStateResolver.FILLED_POSITION_UNVERIFIED;
         }
         if (DualHedgeLegStateResolver.CONFLICT.equals(status)
