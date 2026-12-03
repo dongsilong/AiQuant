@@ -150,7 +150,8 @@ class StrategyDependencyBoundaryTest {
             String source = Files.readString(sourceFile);
             return source.contains(forbiddenPackage)
                 || (KLINE_SLOPE.equals(forbiddenPackage) && source.contains("KlineSlopeRateStrategy"))
-                || (DUAL_HEDGE.equals(forbiddenPackage) && source.contains("DualHedge"));
+                || (DUAL_HEDGE.equals(forbiddenPackage)
+                    && (source.contains("DualHedge") || source.contains("HedgeRound")));
         } catch (IOException exception) {
             throw new IllegalStateException("无法读取源码文件: " + sourceFile, exception);
         }
