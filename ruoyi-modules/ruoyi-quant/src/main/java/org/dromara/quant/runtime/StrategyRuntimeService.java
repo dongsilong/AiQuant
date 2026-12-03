@@ -1248,20 +1248,16 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                             "EXCHANGE_PROTECTION_OR_EXTERNAL", "策略恢复时经账户快照确认持仓已关闭");
                     }
                     boolean protectionCleaned = cancelStaleProtection(runtime);
-                    // 无条件将 state 归零：status=CLOSED + position_qty=0，从"最大持仓数"统计中排除。
+                    // 账户快照已确认空仓；公共状态迁移按保护单清理结果保留或解除恢复阻断。
                     QuantStrategyPositionState closedState = runtime.state;
-                    stateService.markClosed(closedState);
-                    // 正常情况下可从持久层重载关闭状态；若并发删除/测试替身返回 null，保留已标记关闭的对象，
-                    // 避免随后设置保护清理阻断时发生 NPE，并确保本地运行时仍有明确的恢复状态。
+                    closedState.setStatus("CLOSED");
+                    closedState.setPositionQty(BigDecimal.ZERO);
+                    stateService.updateClosedProtectionCleanup(closedState, protectionCleaned);
+                    // 正常情况下可从持久层重载关闭状态；若并发删除/测试替身返回 null，保留已标记关闭的对象。
                     QuantStrategyPositionState reloadedClosedState = stateService.findByInstance(runtime.instance.getId());
                     runtime.state = reloadedClosedState != null ? reloadedClosedState : closedState;
-                    // 清理成功必须同时解除运行时阻断；失败则保留重试标志，避免遗留保护单误触发。
                     runtime.protectionCleanupPending = !protectionCleaned;
                     if (!protectionCleaned) {
-                        // markClosed 会清除恢复位；保护单未清理时必须重新持久化阻断，确保重启后能继续恢复。
-                        runtime.state.setRecoveryRequired(true);
-                        runtime.state.setUnsafeRecovery(true);
-                        stateService.save(runtime.state);
                         log.warn("交易所持仓快照已确认空仓，但保护单终态尚未确认；已将策略持仓归零并继续阻断开仓 instanceId={} positionId={} symbol={}",
                             runtime.instance.getId(), runtime.state.getPositionId(), runtime.symbol.getSymbol());
                     } else {
