@@ -13,6 +13,7 @@ import org.dromara.quant.execution.domain.QuantExecutionRecord;
 import org.dromara.quant.order.mapper.QuantOrderMapper;
 import org.dromara.quant.position.domain.QuantPosition;
 import org.dromara.quant.position.mapper.QuantPositionMapper;
+import org.dromara.quant.protection.mapper.QuantProtectionOrderMapper;
 import org.dromara.quant.reconcile.TradingReconciliationService;
 import org.dromara.quant.strategy.dualhedge.runtime.domain.QuantStrategyHedgeRound;
 import org.junit.jupiter.api.Tag;
@@ -36,12 +37,13 @@ class DualHedgeOrderFactRecoveryServiceTest {
     private final ExchangeGateway gateway = mock(ExchangeGateway.class);
     private final QuantCredentialMapper credentialMapper = mock(QuantCredentialMapper.class);
     private final QuantPositionMapper positionMapper = mock(QuantPositionMapper.class);
+    private final QuantProtectionOrderMapper protectionOrderMapper = mock(QuantProtectionOrderMapper.class);
     private final StrategyPositionStateService positionStateService = mock(StrategyPositionStateService.class);
     private final TradingReconciliationService tradingReconciliationService = mock(TradingReconciliationService.class);
     private final DualHedgeLegClosePersistenceService closePersistenceService = mock(DualHedgeLegClosePersistenceService.class);
     private final DualHedgeOrderFactRecoveryService service = new DualHedgeOrderFactRecoveryService(
         roundService, executionRecordService, orderMapper, tradeMapper, orderLedgerService, gateway,
-        credentialMapper, positionMapper, positionStateService, tradingReconciliationService, closePersistenceService);
+        credentialMapper, positionMapper, protectionOrderMapper, positionStateService, tradingReconciliationService, closePersistenceService);
     private final ExchangeGateway.Credential credential =
         new ExchangeGateway.Credential("api", "secret", "HMAC", "TESTNET");
 
