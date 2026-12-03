@@ -100,10 +100,14 @@ public class ProtectionOrderService {
             || positionId == null || positionCycleKey == null || positionCycleKey.isBlank()
             || symbol == null || symbol.isBlank() || positionSide == null
             || expectedCycleExchangeQuantity == null || expectedCycleExchangeQuantity.signum() <= 0
-            || orderMapper == null || tradeLedgerVerifier == null) {
+            || orderMapper == null || tradeLedgerVerifier == null || strategyMapper == null) {
             return false;
         }
         try {
+            QuantStrategy strategy = strategyMapper.selectById(strategyId);
+            if (strategy == null || !"dual_hedge_slope".equalsIgnoreCase(strategy.getPluginCode())) {
+                return false;
+            }
             List<QuantProtectionOrder> cycleOrders = mapper.selectList(new LambdaQueryWrapper<QuantProtectionOrder>()
                 .eq(QuantProtectionOrder::getCredentialId, credentialId)
                 .eq(QuantProtectionOrder::getPositionId, positionId)
@@ -119,7 +123,9 @@ public class ProtectionOrderService {
                     || !Objects.equals(protection.getPositionId(), positionId)
                     || !Objects.equals(protection.getPositionCycleKey(), positionCycleKey)
                     || protection.getSymbol() == null || !symbol.equalsIgnoreCase(protection.getSymbol())
-                    || protection.getPositionSide() == null || !positionSide.equalsIgnoreCase(protection.getPositionSide())) {
+                    || protection.getPositionSide() == null || !positionSide.equalsIgnoreCase(protection.getPositionSide())
+                    || !Objects.equals(protection.getStrategyId(), strategyId)
+                    || !Objects.equals(protection.getStrategyInstanceId(), instanceId)) {
                     return false;
                 }
                 String status = Objects.toString(protection.getStatus(), "").toUpperCase(java.util.Locale.ROOT);
