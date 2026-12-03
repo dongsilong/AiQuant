@@ -621,6 +621,9 @@ public class DualHedgeLocalProtectionService {
                     state.getPositionQty(), state.getUpdatedAt());
                 return;
             }
+            // 平仓成交事实已经核实；通知不能依赖后续保护单撤销是否成功。
+            notifyExternalExit(state, runtime, state.getPositionQty(),
+                "EXCHANGE_PROTECTION", "双开策略交易所保护单触发整仓平仓");
             if (!protectionOrderService.cancelActiveProtectionOrders(runtime.credential.getId(),
                 state.getPositionId(), state.getPositionCycleKey(), true)) {
                 state.setRecoveryRequired(true);
@@ -628,8 +631,6 @@ public class DualHedgeLocalProtectionService {
                 stateService.save(state);
                 return;
             }
-            notifyExternalExit(state, runtime, state.getPositionQty(),
-                "EXCHANGE_PROTECTION", "双开策略交易所保护单触发整仓平仓");
             closePersistenceService.persistClosed(state, position);
             return;
         }
@@ -644,10 +645,10 @@ public class DualHedgeLocalProtectionService {
                 // 先刷新本周期首次止盈成交事实，再撤销旧保护并按剩余仓位重建。
                 // 强制绕过 2 秒缓存，避免恢复窗口内的旧快照把已完成的首次止盈状态留空。
                 refreshFirstTakeProfitFacts(state, runtime, position, true);
+                notifyExternalExit(state, runtime, state.getPositionQty().subtract(actual).max(ZERO),
+                    "EXCHANGE_PARTIAL_EXIT", "双开策略本周期部分退出成交已完成订单及成交账本核验");
                 if (protectionOrderService.cancelActiveProtectionOrders(runtime.credential.getId(),
                     state.getPositionId(), state.getPositionCycleKey(), true)) {
-                    notifyExternalExit(state, runtime, state.getPositionQty().subtract(actual).max(ZERO),
-                        "EXCHANGE_PARTIAL_EXIT", "双开策略本周期部分退出成交已完成订单及成交账本核验");
                     state.setPositionQty(actual);
                     state.setRecoveryRequired(true);
                     state.setUnsafeRecovery(false);
