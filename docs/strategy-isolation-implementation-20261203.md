@@ -173,3 +173,12 @@
 - 修改文件：`src/main/resources/mapper/quant/OpenCapacityMapper.xml`、`src/test/java/org/dromara/quant/risk/OpenCapacityServiceTest.java`。
 - 验证状态：已远程复核 XML 和测试源码写入成功；尚未执行 JUnit/Maven，不能将回归测试标记为通过。该项代码修复完成，测试验收待执行。
 - 补充执行环境核实：当前可用容器仅有 OpenJDK 21.0.12，未安装 Maven；项目根 `pom.xml` 明确要求 `java.version=25`，且默认 `maven.test.skip=true`。因此不能在该容器中诚实执行本项目编译/测试；具备 JDK 25 和 Maven Wrapper 后，必须显式传入 `-Dmaven.test.skip=false` 才会执行测试。
+
+### 2026-12-04 双腿容量释放与公共开平仓回归边界补强
+
+- 继续审查发现 `closedKeys` 仍按 `instance_id` 单字段关联持仓状态；即使 `reservedSlots` 已按方向关联，`releaseClosedForInstance` 仍可能跨 LONG/SHORT 释放容量。现已将 `closedKeys` JOIN 同样修正为 `s.instance_id=r.instance_id AND s.direction=r.position_side`。
+- 扩展 `OpenCapacityServiceTest.hedgeRoundReservationReleaseUsesMatchingLegState`：在 LONG OPEN、SHORT CLOSED 的同一实例场景中，先执行 `releaseClosedForInstance`，再执行下一笔开仓预留；断言只释放 SHORT 历史预留，LONG 仍保留。
+- 阶段 2.5 公共开平仓边界复核：DualHedge 开仓通过 `StrategyHedgeRoundExecutionService` 调用 `StrategyOpenLifecycleService.notifyOpen`；主动平仓通过 `DualHedgeLocalProtectionService` 在成交账本核验后调用 `StrategyCloseLifecycleService.notifyCloseByOrder`；交易所保护整仓/部分退出在 `protectionCycleCloseVerifier` 核验后调用 `notifyStrategyOrderClose`。公共生命周期服务不承载策略专属轮次或保护规则。
+- 扩展 `StrategyDependencyBoundaryTest.sharedLifecycleAndProtectionExecutionMustRemainStrategyAgnostic`，增加上述开仓/平仓公共入口和“先核验、后通知”的源码边界断言。现有 `StrategyHedgeRoundExecutionServiceTest` 已包含双腿开仓通知调用断言，`StrategyCloseLifecycleServiceTest` 覆盖公共平仓通知分发。
+- 修改文件：`src/main/resources/mapper/quant/OpenCapacityMapper.xml`、`src/test/java/org/dromara/quant/risk/OpenCapacityServiceTest.java`、`src/test/java/org/dromara/quant/architecture/StrategyDependencyBoundaryTest.java`。
+- 验证状态：已远程回读确认两个 SQL JOIN 均按持仓方向关联，且测试与架构断言已写入；尚未执行 JUnit/Maven，阶段 2.4/2.5 的测试验收仍未完成。当前环境 JDK 21、无 Maven，而项目要求 JDK 25。
