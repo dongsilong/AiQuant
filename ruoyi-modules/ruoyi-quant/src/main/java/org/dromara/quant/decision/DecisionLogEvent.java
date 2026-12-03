@@ -4,6 +4,7 @@ import lombok.Builder;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.Map;
 
 /**
  * 不包含凭证密钥的不可变日志快照。
@@ -13,5 +14,5 @@ public record DecisionLogEvent(String eventKey, String recordType, Long credenti
                                String strategyName, String symbol, String operation, String direction, String status, String reasonCode, String reason, BigDecimal angle,
                                BigDecimal threshold, Instant klineTime, BigDecimal quantity, BigDecimal price, BigDecimal margin, String idempotencyKey, Long orderId,
                                String clientOrderId, Instant eventTime, Instant tradeTime, Long tradeId, String orderStatus, Boolean reduceOnly, String rawEvent,
-                               BigDecimal cumulativeQuantity, BigDecimal averagePrice) {
+                               BigDecimal cumulativeQuantity, BigDecimal averagePrice, Map<String, Object> strategyContext) {
 }
