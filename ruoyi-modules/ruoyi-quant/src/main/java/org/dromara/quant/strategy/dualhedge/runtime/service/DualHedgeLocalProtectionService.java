@@ -460,6 +460,7 @@ public class DualHedgeLocalProtectionService {
             if (order == null) {
                 return;
             }
+            closeLifecycleService.recordOrderFact(runtime.credential.getId(), order);
             String expectedSide = "SHORT".equalsIgnoreCase(state.getDirection()) ? "BUY" : "SELL";
             if (!runtime.symbol.equalsIgnoreCase(order.symbol())
                 || !state.getDirection().equalsIgnoreCase(order.positionSide())
