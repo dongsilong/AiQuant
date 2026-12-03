@@ -123,7 +123,7 @@ public class DualHedgeSignalDispatchService {
 
     private static boolean hasUnresolvedPositionState(QuantStrategyPositionState state) {
         return state != null && (!"CLOSED".equals(state.getStatus())
-            || state.getPositionQty() != null && state.getPositionQty().signum() > 0
+            || state.getPositionQty() == null || state.getPositionQty().signum() > 0
             || state.getPendingAction() != null
             || Boolean.TRUE.equals(state.getRecoveryRequired())
             || Boolean.TRUE.equals(state.getUnsafeRecovery()));
