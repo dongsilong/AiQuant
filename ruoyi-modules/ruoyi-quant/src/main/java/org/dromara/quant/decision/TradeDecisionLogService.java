@@ -7,6 +7,7 @@ import org.dromara.quant.exchange.ExchangeGateway;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
+import java.util.Map;
 
 /**
  * 将交易事件异步写入决策日志，隔离日志故障与交易执行线程。
@@ -121,8 +122,22 @@ public class TradeDecisionLogService {
      * 记录交易所返回的普通订单状态快照。
      */
     public void order(Long credentialId, ExchangeGateway.OrderSnapshot order) {
+        order(credentialId, order, null);
+    }
+
+    /**
+     * 记录订单事实并附带策略扩展上下文；公共日志结构不解析策略字段。
+     */
+    public void order(Long credentialId, ExchangeGateway.OrderSnapshot order, Map<String, Object> strategyContext) {
         if (order != null) {
-            record(DecisionLogEvent.builder().recordType("ORDER").credentialId(credentialId).symbol(order.symbol()).orderId(order.orderId()).clientOrderId(order.clientOrderId()).direction(order.side()).status(order.status()).orderStatus(order.status()).eventTime(order.updateTime()).quantity(order.executedQuantity() != null && order.executedQuantity().signum() > 0 ? order.executedQuantity() : null).price(order.executedQuantity() != null && order.executedQuantity().signum() > 0 && order.averagePrice() != null && order.averagePrice().signum() > 0 ? order.averagePrice() : null).tradeTime(order.executedQuantity() != null && order.executedQuantity().signum() > 0 ? order.updateTime() : null).build());
+            record(DecisionLogEvent.builder().recordType("ORDER").credentialId(credentialId).symbol(order.symbol())
+                .orderId(order.orderId()).clientOrderId(order.clientOrderId()).direction(order.side())
+                .status(order.status()).orderStatus(order.status()).eventTime(order.updateTime())
+                .quantity(order.executedQuantity() != null && order.executedQuantity().signum() > 0 ? order.executedQuantity() : null)
+                .price(order.executedQuantity() != null && order.executedQuantity().signum() > 0
+                    && order.averagePrice() != null && order.averagePrice().signum() > 0 ? order.averagePrice() : null)
+                .tradeTime(order.executedQuantity() != null && order.executedQuantity().signum() > 0 ? order.updateTime() : null)
+                .strategyContext(strategyContext).build());
         }
     }
 
