@@ -27,7 +27,6 @@ import org.springframework.stereotype.Service;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.ZoneId;
-import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -205,7 +204,7 @@ public class DualHedgeProtectionLifecycleService {
 
     private void reconcileClosedLegProtectionCleanup() {
         for (QuantStrategyPositionState state : positionStateService.findClosedProtectionCleanupPendingAllLegs()) {
-            if (!Set.of("LONG", "SHORT").contains(state.getLegKey())
+            if (!"LONG".equals(state.getLegKey()) && !"SHORT".equals(state.getLegKey())
                 || state.getInstanceId() == null || state.getPositionId() == null
                 || state.getPositionCycleKey() == null || state.getStrategyCycleKey() == null
                 || state.getUpdatedAt() == null || state.getPositionQty() == null
@@ -217,7 +216,7 @@ public class DualHedgeProtectionLifecycleService {
             QuantStrategyHedgeRound round = roundService.findByRoundKey(state.getStrategyCycleKey());
             if (round == null || !state.getStrategyCycleKey().equals(round.getHedgeRoundKey())
                 || !state.getInstanceId().equals(round.getInstanceId())
-                || round.getCredentialId() == null || round.getSymbol() == null
+                || round.getStrategyId() == null || round.getCredentialId() == null || round.getSymbol() == null
                 || !DualHedgePositionCycleKey.of(round.getHedgeRoundKey(), state.getLegKey())
                     .equals(state.getPositionCycleKey())
                 || !StrategyHedgeRoundService.LEG_CLOSED.equals("LONG".equals(state.getLegKey())
