@@ -302,8 +302,28 @@ public class StrategyPositionStateService {
         }
         state.setStatus("CLOSED");
         state.setPositionQty(BigDecimal.ZERO);
+        clearPendingOrderFacts(state);
         state.setRecoveryRequired(true);
         state.setUnsafeRecovery(true);
+        save(state);
+    }
+
+    /**
+     * 持仓已确认关闭且保护单清理流程已结束后，统一落库最终恢复门禁状态。
+     * pendingTargetQuantity 属于策略专属字段，由调用方在进入本方法前处理。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void updateClosedProtectionCleanup(QuantStrategyPositionState state, boolean cleaned) {
+        if (state == null) {
+            return;
+        }
+        if (!"CLOSED".equals(state.getStatus()) || state.getPositionQty() == null
+            || state.getPositionQty().signum() != 0) {
+            throw new IllegalStateException("保护清理结果只能应用于已归零的关闭持仓状态");
+        }
+        clearPendingOrderFacts(state);
+        state.setRecoveryRequired(!cleaned);
+        state.setUnsafeRecovery(!cleaned);
         save(state);
     }
 
