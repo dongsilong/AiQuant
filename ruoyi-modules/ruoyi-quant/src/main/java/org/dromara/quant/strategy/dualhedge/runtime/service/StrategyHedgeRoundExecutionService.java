@@ -44,13 +44,6 @@ public class StrategyHedgeRoundExecutionService {
     public DispatchResult dispatchOpening(QuantStrategyHedgeRound round, BigDecimal referencePrice,
                                           Instant eventTime, Long credentialRuntimeVersion) {
         requireDispatchable(round, referencePrice, eventTime);
-        QuantStrategyPositionState longState = positionStateService.findByInstanceAndLeg(round.getInstanceId(), "LONG");
-        QuantStrategyPositionState shortState = positionStateService.findByInstanceAndLeg(round.getInstanceId(), "SHORT");
-        if (hasUnresolvedPositionState(longState) || hasUnresolvedPositionState(shortState)) {
-            abortBeforeDispatch(round);
-            return new DispatchResult("ABORTED", "旧持仓周期尚未完成恢复，未发送双开订单");
-        }
-
         QuantCredential credential;
         try {
             credential = executionService.requireCredential(round.getCredentialId());
@@ -124,6 +117,14 @@ public class StrategyHedgeRoundExecutionService {
             }
             roundService.save(round);
             return new DispatchResult(round.getStatus(), "持仓周期键与幂等标识不一致，已阻止订单派发");
+        }
+        if ("LONG".equals(leg)) {
+            QuantStrategyPositionState longState = positionStateService.findByInstanceAndLeg(round.getInstanceId(), "LONG");
+            QuantStrategyPositionState shortState = positionStateService.findByInstanceAndLeg(round.getInstanceId(), "SHORT");
+            if (hasUnresolvedPositionState(longState) || hasUnresolvedPositionState(shortState)) {
+                abortBeforeDispatch(round);
+                return new DispatchResult("ABORTED", "旧持仓周期尚未完成恢复，未发送双开订单");
+            }
         }
         try {
             leaseService.requireCurrentOwner(round.getInstanceId(), round.getCredentialId(),
