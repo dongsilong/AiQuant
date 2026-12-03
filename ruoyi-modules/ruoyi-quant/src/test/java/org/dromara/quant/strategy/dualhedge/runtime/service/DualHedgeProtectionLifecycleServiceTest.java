@@ -99,6 +99,65 @@ class DualHedgeProtectionLifecycleServiceTest {
     }
 
     @Test
+    void clearsBothClosedLegsOnlyAfterBothExchangePositionsAreFlat() {
+        QuantStrategyPositionState longState = closedState("LONG", 201L);
+        QuantStrategyPositionState shortState = closedState("SHORT", 202L);
+        var round = verifiedRound();
+        round.setStatus(StrategyHedgeRoundService.STATUS_CLOSED);
+        round.setLongLegStatus(StrategyHedgeRoundService.LEG_CLOSED);
+        round.setShortLegStatus(StrategyHedgeRoundService.LEG_CLOSED);
+        when(roundService.findByRoundKey("round-1")).thenReturn(round);
+        when(stateService.findClosedProtectionCleanupPendingAllLegs()).thenReturn(List.of(longState, shortState));
+        when(stateService.findByInstanceAndLeg(2L, "LONG")).thenReturn(longState);
+        when(stateService.findByInstanceAndLeg(2L, "SHORT")).thenReturn(shortState);
+        var instance = new org.dromara.quant.strategy.domain.QuantStrategyInstance();
+        instance.setId(2L);
+        instance.setStrategyId(1L);
+        instance.setCredentialId(3L);
+        when(instanceMapper.selectById(2L)).thenReturn(instance);
+        QuantCredential credential = new QuantCredential();
+        credential.setId(3L);
+        credential.setStatus("0");
+        credential.setRunMode("TESTNET");
+        credential.setCredentialRuntimeVersion(7L);
+        when(credentialMapper.selectById(3L)).thenReturn(credential);
+        when(leaseService.acquireOrRenew(2L, 3L, "BTCUSDT", 7L)).thenReturn(true);
+        when(positionSnapshotQuery.query(eq(3L), any())).thenReturn(List.of(
+            new ExchangeGateway.PositionSnapshot("BTCUSDT", "LONG", BigDecimal.ZERO,
+                null, null, null, null, null, null, null, null, null),
+            new ExchangeGateway.PositionSnapshot("BTCUSDT", "SHORT", BigDecimal.ZERO,
+                null, null, null, null, null, null, null, null, null)));
+        when(protectionService.cancelActiveProtectionOrders(eq(3L), anyLong(), anyString(), eq(true)))
+            .thenReturn(true);
+
+        service.reconcile();
+
+        verify(protectionService).cancelActiveProtectionOrders(3L, 201L, "round-1:LONG", true);
+        verify(protectionService).cancelActiveProtectionOrders(3L, 202L, "round-1:SHORT", true);
+        verify(entryGuardService, times(2)).blockClosedCandle(2L, 3L, "BTCUSDT",
+            java.time.Instant.parse("2026-12-03T06:00:00Z"));
+        assertEquals(false, longState.getRecoveryRequired());
+        assertEquals(false, longState.getUnsafeRecovery());
+        assertEquals(false, shortState.getRecoveryRequired());
+        assertEquals(false, shortState.getUnsafeRecovery());
+        verify(stateService, times(2)).save(any());
+    }
+
+    private static QuantStrategyPositionState closedState(String leg, Long positionId) {
+        QuantStrategyPositionState state = state();
+        state.setLegKey(leg);
+        state.setDirection(leg);
+        state.setPositionCycleKey("round-1:" + leg);
+        state.setPositionId(positionId);
+        state.setStatus("CLOSED");
+        state.setPositionQty(BigDecimal.ZERO);
+        state.setRecoveryRequired(true);
+        state.setUnsafeRecovery(true);
+        state.setUpdatedAt(LocalDateTime.of(2026, 12, 3, 14, 5));
+        return state;
+    }
+
+    @Test
     void keepsClosedLegBlockedWhenItsExchangePositionIsNotFlat() {
         QuantStrategyPositionState state = state();
         state.setStatus("CLOSED");
