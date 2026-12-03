@@ -649,10 +649,10 @@ public class DualHedgeLocalProtectionService {
                     notifyExternalExit(state, runtime, state.getPositionQty().subtract(actual).max(ZERO),
                         "EXCHANGE_PARTIAL_EXIT", "双开策略本周期部分退出成交已完成订单及成交账本核验");
                     state.setPositionQty(actual);
-                state.setRecoveryRequired(true);
-                state.setUnsafeRecovery(false);
-                state.setExchangeProtectionReady(false);
-                updatePositionFromSnapshot(position, snapshots, actual);
+                    state.setRecoveryRequired(true);
+                    state.setUnsafeRecovery(false);
+                    state.setExchangeProtectionReady(false);
+                    updatePositionFromSnapshot(position, snapshots, actual);
                     positionMapper.updateById(position);
                     stateService.save(state);
                     return;
