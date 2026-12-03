@@ -292,7 +292,7 @@ public class TradeExecutionApplicationService {
         OpenPositionCommand first = commands.getFirst();
         boolean paper = "PAPER".equalsIgnoreCase(first.runMode());
         var positions = paper ? null : positionCache.requirePositions(first.credentialId());
-        var balance = paper ? null : balanceCache.requireSnapshotForHedgeRound(first.credentialId());
+        var balance = paper ? null : balanceCache.requireSnapshot(first.credentialId());
         openCapacityService.reserveBatch(commands, commands.stream().map(OpenPositionCommand::notional).toList(),
             positions, balance, hedgeModeConfirmed);
     }
