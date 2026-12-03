@@ -402,7 +402,7 @@ class DualHedgeOrderFactRecoveryServiceTest {
     void restoresRoundClosedWhenBothLegStatesAndLocalAndExchangePositionsProveFlat() {
         QuantStrategyHedgeRound round = round();
         round.setStatus(StrategyHedgeRoundService.STATUS_CLOSING);
-        stubPositions(List.of());
+        stubPositions(List.of(position("LONG", "0"), position("SHORT", "0")));
         var closedLong = closedLeg("LONG");
         var closedShort = closedLeg("SHORT");
         closedLong.setStrategyCycleKey("round-1");
