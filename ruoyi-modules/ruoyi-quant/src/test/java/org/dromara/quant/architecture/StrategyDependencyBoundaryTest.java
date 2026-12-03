@@ -29,6 +29,11 @@ class StrategyDependencyBoundaryTest {
     @Test
     void runtimeAndSharedInfrastructureMustNotDependOnConcreteStrategies() throws IOException {
         List<Path> packages = List.of(
+            QUANT_SOURCE.resolve("config"),
+            QUANT_SOURCE.resolve("controller"),
+            QUANT_SOURCE.resolve("finance"),
+            QUANT_SOURCE.resolve("security"),
+            QUANT_SOURCE.resolve("util"),
             QUANT_SOURCE.resolve("runtime"),
             QUANT_SOURCE.resolve("account"),
             QUANT_SOURCE.resolve("credential"),
