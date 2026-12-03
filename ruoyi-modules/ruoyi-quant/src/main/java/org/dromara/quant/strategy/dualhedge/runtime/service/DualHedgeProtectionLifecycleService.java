@@ -5,6 +5,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.dromara.quant.credential.domain.QuantCredential;
 import org.dromara.quant.credential.mapper.QuantCredentialMapper;
 import org.dromara.quant.execution.TradeExecutionApplicationService;
+import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.exchange.AccountPositionSnapshotQuery;
 import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.market.MarketStreamHub;
@@ -12,6 +13,7 @@ import org.dromara.quant.position.domain.QuantPosition;
 import org.dromara.quant.position.mapper.QuantPositionMapper;
 import org.dromara.quant.protection.ProtectionOrderService;
 import org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService;
+import org.dromara.quant.runtime.coordination.StrategyEntryGuardService;
 import org.dromara.quant.strategy.dualhedge.runtime.domain.QuantStrategyHedgeRound;
 import org.dromara.quant.strategy.dualhedge.DualHedgePositionCycleKey;
 import org.dromara.quant.strategy.domain.QuantStrategyInstance;
@@ -25,6 +27,8 @@ import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -56,6 +60,8 @@ public class DualHedgeProtectionLifecycleService {
     private final ProtectionOrderService protectionOrderService;
     private final MarketStreamHub marketStreamHub;
     private final StrategyRuntimeLeaseService leaseService;
+    private final ExchangeGateway gateway;
+    private final StrategyEntryGuardService entryGuardService;
 
     private final ConcurrentHashMap<String, Long> protectionCheckAt = new ConcurrentHashMap<>();
 
@@ -95,6 +101,8 @@ public class DualHedgeProtectionLifecycleService {
                     round.getLongLegStatus(), round.getShortLegStatus(), ex.getClass().getSimpleName(), errorMessage, ex);
             }
         }
+
+        reconcileClosedLegProtectionCleanup();
 
         for (QuantStrategyPositionState state : positionStateService.findUnclosedDualLegs()) {
             QuantStrategyHedgeRound verifiedRound = findVerifiedOpenRound(state);
@@ -164,6 +172,85 @@ public class DualHedgeProtectionLifecycleService {
                     state.getInstanceId(), state.getLegKey(), state.getPositionId(), position.getSymbol(),
                     position.getQuantity(), position.getEntryPrice(), state.getFrozenLeverage(), state.getPositionCycleKey(),
                     ex.getClass().getSimpleName(), errorMessage, ex);
+            }
+        }
+    }
+
+    private void reconcileClosedLegProtectionCleanup() {
+        for (QuantStrategyPositionState state : positionStateService.findClosedProtectionCleanupPendingAllLegs()) {
+            if (!Set.of("LONG", "SHORT").contains(state.getLegKey())
+                || state.getInstanceId() == null || state.getPositionId() == null
+                || state.getPositionCycleKey() == null || state.getStrategyCycleKey() == null
+                || state.getUpdatedAt() == null || state.getPositionQty() == null
+                || state.getPositionQty().signum() != 0 || state.getPendingAction() != null
+                || !Boolean.TRUE.equals(state.getRecoveryRequired())
+                    && !Boolean.TRUE.equals(state.getUnsafeRecovery())) {
+                continue;
+            }
+            QuantStrategyHedgeRound round = roundService.findByRoundKey(state.getStrategyCycleKey());
+            if (round == null || !state.getStrategyCycleKey().equals(round.getHedgeRoundKey())
+                || !state.getInstanceId().equals(round.getInstanceId())
+                || round.getCredentialId() == null || round.getSymbol() == null
+                || !DualHedgePositionCycleKey.of(round.getHedgeRoundKey(), state.getLegKey())
+                    .equals(state.getPositionCycleKey())
+                || !StrategyHedgeRoundService.LEG_CLOSED.equals("LONG".equals(state.getLegKey())
+                    ? round.getLongLegStatus() : round.getShortLegStatus())) {
+                continue;
+            }
+            QuantStrategyInstance instance = instanceMapper.selectById(state.getInstanceId());
+            QuantCredential credential = credentialMapper.selectById(round.getCredentialId());
+            if (instance == null || !state.getInstanceId().equals(instance.getId())
+                || !round.getStrategyId().equals(instance.getStrategyId())
+                || !round.getCredentialId().equals(instance.getCredentialId())
+                || credential == null || !"0".equals(credential.getStatus())
+                || credential.getCredentialRuntimeVersion() == null
+                || "PAPER".equalsIgnoreCase(credential.getRunMode())
+                || !leaseService.acquireOrRenew(state.getInstanceId(), credential.getId(),
+                    round.getSymbol(), credential.getCredentialRuntimeVersion())) {
+                continue;
+            }
+            try {
+                leaseService.requireCurrentOwner(state.getInstanceId(), credential.getId(),
+                    round.getSymbol(), credential.getCredentialRuntimeVersion());
+                List<ExchangeGateway.PositionSnapshot> snapshots =
+                    gateway.queryPositions(executionService.toCredential(credential), round.getSymbol());
+                if (snapshots == null || snapshots.stream().anyMatch(snapshot -> snapshot == null
+                    || round.getSymbol().equalsIgnoreCase(snapshot.symbol())
+                        && (state.getLegKey().equalsIgnoreCase(snapshot.side()) || "BOTH".equalsIgnoreCase(snapshot.side()))
+                        && (snapshot.quantity() == null || snapshot.quantity().signum() != 0))) {
+                    continue;
+                }
+                if (!protectionOrderService.cancelActiveProtectionOrders(credential.getId(),
+                    state.getPositionId(), state.getPositionCycleKey(), true)) {
+                    continue;
+                }
+
+                Instant closedCandle = state.getUpdatedAt().atZone(ZoneId.of("Asia/Shanghai")).toInstant();
+                long candleSeconds = Math.floorDiv(closedCandle.getEpochSecond(), 900L) * 900L;
+                entryGuardService.blockClosedCandle(state.getInstanceId(), credential.getId(),
+                    round.getSymbol(), Instant.ofEpochSecond(candleSeconds));
+
+                QuantStrategyPositionState latest = positionStateService.findByInstanceAndLeg(
+                    state.getInstanceId(), state.getLegKey());
+                if (latest == null || !java.util.Objects.equals(latest.getId(), state.getId())
+                    || !java.util.Objects.equals(latest.getVersion(), state.getVersion())
+                    || !java.util.Objects.equals(latest.getPositionId(), state.getPositionId())
+                    || !java.util.Objects.equals(latest.getPositionCycleKey(), state.getPositionCycleKey())
+                    || !"CLOSED".equals(latest.getStatus()) || latest.getPositionQty() == null
+                    || latest.getPositionQty().signum() != 0 || latest.getPendingAction() != null
+                    || !Boolean.TRUE.equals(latest.getRecoveryRequired())
+                        && !Boolean.TRUE.equals(latest.getUnsafeRecovery())) {
+                    continue;
+                }
+                latest.setRecoveryRequired(false);
+                latest.setUnsafeRecovery(false);
+                positionStateService.save(latest);
+                log.info("双开已关闭腿保护清理及平仓K线封锁完成 instanceId={} leg={} positionId={} cycle={}",
+                    latest.getInstanceId(), latest.getLegKey(), latest.getPositionId(), latest.getPositionCycleKey());
+            } catch (RuntimeException ex) {
+                log.warn("双开已关闭腿保护清理未完成，保留恢复阻断 instanceId={} leg={} positionId={} cycle={} errorType={}",
+                    state.getInstanceId(), state.getLegKey(), state.getPositionId(), state.getPositionCycleKey(),
+                    ex.getClass().getSimpleName(), ex);
             }
         }
     }
