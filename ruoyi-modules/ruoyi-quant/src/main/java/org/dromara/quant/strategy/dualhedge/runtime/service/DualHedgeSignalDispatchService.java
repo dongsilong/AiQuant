@@ -97,9 +97,7 @@ public class DualHedgeSignalDispatchService {
         List<QuantStrategyHedgeRound> readyRounds = roundService.findSignalReady();
         for (QuantStrategyHedgeRound round : readyRounds) {
             Instant dispatchStartedAt = Instant.now();
-            long queueDelayMillis = round.getCreatedAt() == null ? -1L
-                : Math.max(0L, Duration.between(round.getCreatedAt().atZone(BUSINESS_ZONE).toInstant(),
-                    dispatchStartedAt).toMillis());
+            long scanQueueDelayMillis = Math.max(0L, Duration.between(scanStartedAt, dispatchStartedAt).toMillis());
             try {
                 dispatchSignal(round);
             } catch (RuntimeException ex) {
@@ -107,13 +105,13 @@ public class DualHedgeSignalDispatchService {
                     round.getHedgeRoundKey(), round.getInstanceId(), round.getSymbol(), ex);
             } finally {
                 long processingMillis = Duration.between(dispatchStartedAt, Instant.now()).toMillis();
-                if (queueDelayMillis >= 1_000L || processingMillis >= 1_000L) {
+                if (scanQueueDelayMillis >= 1_000L || processingMillis >= 1_000L) {
                     long signalAgeMillis = round.getSignalEventTime() == null ? -1L
                         : Math.max(0L, Duration.between(round.getSignalEventTime().atZone(BUSINESS_ZONE).toInstant(),
                             Instant.now()).toMillis());
-                    log.warn("双开信号派发调度延迟 hedgeRoundKey={} symbol={} signalEventTime={} createdAt={} scanStartedAt={} queueDelayMillis={} signalAgeMillis={} processingMillis={} scanElapsedMillis={} status={}",
+                    log.warn("双开信号扫描处理耗时偏高 hedgeRoundKey={} symbol={} signalEventTime={} createdAt={} scanStartedAt={} scanQueueDelayMillis={} signalAgeMillis={} processingMillis={} scanElapsedMillis={} status={}",
                         round.getHedgeRoundKey(), round.getSymbol(), round.getSignalEventTime(), round.getCreatedAt(),
-                        scanStartedAt, queueDelayMillis, signalAgeMillis, processingMillis,
+                        scanStartedAt, scanQueueDelayMillis, signalAgeMillis, processingMillis,
                         Duration.between(scanStartedAt, Instant.now()).toMillis(), round.getStatus());
                 }
             }
