@@ -122,6 +122,11 @@ class StrategyHedgeRoundExecutionServiceTest {
             eq(org.dromara.quant.strategy.dualhedge.DualHedgePositionCycleKey.of("round-1", "SHORT")), eq(true));
         verify(roundService, times(4)).save(round);
         var inOrder = inOrder(executionService);
+        inOrder.verify(executionService).reserveHedgeRoundCapacityForRuntime(eq(3L), eq(1L), eq(2L), eq("BTCUSDT"),
+            any(), eq(new BigDecimal("100")), eq(10), eq("ISOLATED"), eq("round-1:LONG:OPEN"),
+            eq("round-1:SHORT:OPEN"), any(), eq(1L),
+            eq(org.dromara.quant.strategy.dualhedge.DualHedgePositionCycleKey.of("round-1", "LONG")),
+            eq(org.dromara.quant.strategy.dualhedge.DualHedgePositionCycleKey.of("round-1", "SHORT")), eq(true));
         inOrder.verify(executionService).openByRuntimeForHedgeRound(eq(3L), eq(1L), eq(2L), eq("BTCUSDT"), eq("BUY"), eq("LONG"),
             any(), eq(new BigDecimal("100")), eq(10), eq("ISOLATED"), eq("round-1:LONG:OPEN"), any(), eq(1L), eq(org.dromara.quant.strategy.dualhedge.DualHedgePositionCycleKey.of("round-1", "LONG")));
         inOrder.verify(executionService).openByRuntimeForHedgeRound(eq(3L), eq(1L), eq(2L), eq("BTCUSDT"), eq("SELL"), eq("SHORT"),
