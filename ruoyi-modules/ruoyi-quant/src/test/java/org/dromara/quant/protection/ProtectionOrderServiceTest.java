@@ -888,6 +888,27 @@ class ProtectionOrderServiceTest {
     }
 
     @Test
+    void dualHedgeTriggeredChildMustVerifyItsExactTradeLedgerBeforeRecovery() {
+        var fixture = triggeredRecoveryFixture("QHARD_triggered", "FILLED", "300685",
+            "601369", "300685", "300684", "SHORT", false, false);
+        fixture.local().setStrategyId(11L);
+        fixture.local().setStrategyInstanceId(12L);
+        var strategy = new org.dromara.quant.strategy.domain.QuantStrategy();
+        strategy.setId(11L);
+        strategy.setPluginCode("dual_hedge_slope");
+        var strategyMapper = mock(org.dromara.quant.strategy.mapper.QuantStrategyMapper.class);
+        when(strategyMapper.selectById(11L)).thenReturn(strategy);
+        var verifier = mock(org.dromara.quant.reconcile.ExchangeOrderTradeLedgerVerifier.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(fixture.service(), "strategyMapper", strategyMapper);
+        org.springframework.test.util.ReflectionTestUtils.setField(fixture.service(), "tradeLedgerVerifier", verifier);
+
+        assertTrue(fixture.service().recoverDispatchBeforeStrategyStart(1L, "JCTUSDT"));
+
+        verify(verifier).verify(eq(1L), any(ExchangeGateway.Credential.class), any(ExchangeGateway.OrderSnapshot.class),
+            eq("BUY"), eq("SHORT"), eq(new BigDecimal("300685")));
+    }
+
+    @Test
     void triggeredAlgoWithWrongChildIdentityRemainsBlocked() {
         var fixture = triggeredRecoveryFixture("another-client-id", "FILLED", "300685");
 
