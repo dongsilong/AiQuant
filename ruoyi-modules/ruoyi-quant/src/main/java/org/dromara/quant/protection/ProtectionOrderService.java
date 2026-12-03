@@ -1454,17 +1454,6 @@ public class ProtectionOrderService {
         if (protectionJournal != null && !protectionJournal.bindChild(credential, local, actual, child, priorExecuted)) {
             throw new IllegalStateException("保护子订单已核实，但无法可靠绑定到唯一策略持仓周期，保持派发阻断");
         }
-        boolean fullyFilled = "FILLED".equalsIgnoreCase(child.status())
-            && child.executedQuantity().compareTo(child.originalQuantity()) == 0;
-        boolean terminalPartialFill = Set.of("CANCELED", "EXPIRED", "REJECTED").contains(child.status())
-            && child.executedQuantity().signum() > 0
-            && child.executedQuantity().compareTo(child.originalQuantity()) < 0;
-        if (!fullyFilled && !terminalPartialFill) {
-            throw new IllegalStateException("Algo 子订单尚未达到可恢复的终态，已保留当前子订单成交事实并继续阻断派发；childStatus="
-                + child.status() + "; childOriginalQuantity=" + child.originalQuantity()
-                + "; childExecutedQuantity=" + child.executedQuantity()
-                + "; algoExecutedQuantity=" + actual.executedQuantity());
-        }
         if (local.getStrategyId() != null || local.getStrategyInstanceId() != null) {
             if (strategyMapper == null || local.getStrategyId() == null) {
                 throw new IllegalStateException("策略保护单来源无法核实，保持恢复阻断");
@@ -1481,6 +1470,17 @@ public class ProtectionOrderService {
                 tradeLedgerVerifier.verify(credentialId, credential, child,
                     expectedSide, local.getPositionSide(), child.executedQuantity());
             }
+        }
+        boolean fullyFilled = "FILLED".equalsIgnoreCase(child.status())
+            && child.executedQuantity().compareTo(child.originalQuantity()) == 0;
+        boolean terminalPartialFill = Set.of("CANCELED", "EXPIRED", "REJECTED").contains(child.status())
+            && child.executedQuantity().signum() > 0
+            && child.executedQuantity().compareTo(child.originalQuantity()) < 0;
+        if (!fullyFilled && !terminalPartialFill) {
+            throw new IllegalStateException("Algo 子订单尚未达到可恢复的终态，已保留当前子订单成交事实并继续阻断派发；childStatus="
+                + child.status() + "; childOriginalQuantity=" + child.originalQuantity()
+                + "; childExecutedQuantity=" + child.executedQuantity()
+                + "; algoExecutedQuantity=" + actual.executedQuantity());
         }
         if (decisionLogs != null) {
             decisionLogs.protection(credentialId, local, actual);
