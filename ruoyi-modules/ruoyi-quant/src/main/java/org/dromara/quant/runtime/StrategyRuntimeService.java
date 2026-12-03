@@ -6380,7 +6380,7 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
     /**
      * 加载 Runtime 启动所需的初始 K 线和价格快照。
      */
-    private MarketRuntime loadInitialMarket(String runMode, String symbol, String interval, Map<String, Object> params,
+    private StrategyRuntimeMarketState loadInitialMarket(String runMode, String symbol, String interval, Map<String, Object> params,
                                              int minimumHistoryBars, boolean requirePrimaryReference) {
         int limit = Math.max(minimumHistoryBars, positiveInt(params.get("historyLimit"), 50));
         List<ExchangeGateway.Kline> history = "TESTNET".equalsIgnoreCase(runMode) ? gateway.queryKlines(runMode, symbol, interval, limit) : gateway.queryKlines(symbol, interval,
@@ -6389,7 +6389,7 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
             throw new IllegalStateException("策略参考K线不足，等待历史预热: symbol=" + symbol + " interval=" + interval);
         }
         history = history.stream().sorted(java.util.Comparator.comparing(ExchangeGateway.Kline::openTime)).toList();
-        MarketRuntime runtime = new MarketRuntime();
+        StrategyRuntimeMarketState runtime = new StrategyRuntimeMarketState();
         ExchangeGateway.Kline previousClosed = null;
         for (ExchangeGateway.Kline kline : history) {
             runtime.updateKline(kline);
@@ -6867,181 +6867,6 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
     private record SlopeContextSnapshot(StrategyContext context, Instant receivedAt, String source, String eventType) {
     }
 
-    private record EntryMaSnapshot(boolean ready, boolean historyReady, boolean streamReady, BigDecimal ma5, BigDecimal ma7, Instant eventTime, Instant receivedAt, int closedKlines, Instant lastClosedKlineOpenTime) {
-    }
-
-    /**
-     * MA行情状态独立于ActiveRuntime主锁，更新和读取通过同一监视器形成一致快照。
-     */
-    private static final class EntryMaState {
-        private final MarketRuntime market = new MarketRuntime();
-        private boolean historyReady;
-        private boolean streamReady;
-        private BigDecimal ma5;
-        private BigDecimal ma7;
-        private Instant eventTime;
-        private Instant receivedAt;
-
-        private synchronized void setHistoryReady(boolean value) {
-            historyReady = value;
-        }
-
-        private synchronized void markUnready() {
-            // 断线或周期切换只撤销实时可用性；历史就绪由KLINE_READY/历史恢复维护，
-            // 边界等待期间若新K线及时到达，Hub可能直接恢复连接而不再发布KLINE_READY。
-            // streamReady=false及事件时间清空仍会阻断决策，且开仓前继续校验最新闭合K线时间。
-            streamReady = false;
-            eventTime = null;
-            receivedAt = null;
-        }
-
-        private synchronized void clear() {
-            historyReady = false;
-            streamReady = false;
-            ma5 = null;
-            ma7 = null;
-            eventTime = null;
-            receivedAt = null;
-            market.clear();
-        }
-
-        private synchronized EntryMaSnapshot update(ExchangeGateway.MarketEvent event) {
-            if (event.kline() != null) {
-                market.updateKline(event.kline());
-            }
-            if (event.kline() != null || "MARK".equalsIgnoreCase(event.type())) {
-                ma5 = event.maReady() ? event.ma5() : null;
-                ma7 = event.maReady() ? event.ma7() : null;
-            }
-            boolean freshLiveMarketEvent = !event.replay() && event.eventTime() != null && event.receivedAt() != null
-                && ("KLINE".equalsIgnoreCase(event.type()) || "MARK".equalsIgnoreCase(event.type()));
-            if (freshLiveMarketEvent || (!event.replay() && "CONNECTED".equals(event.type())
-                && event.eventTime() != null && event.receivedAt() != null)) {
-                // CONNECTED 可能在订阅建立时缺少MARK时间戳；首条新鲜实时KLINE/MARK同样可以确认数据流已恢复。
-                streamReady = true;
-            }
-            if (!event.replay() && ("KLINE".equalsIgnoreCase(event.type()) || "MARK".equalsIgnoreCase(event.type())
-                || "CONNECTED".equals(event.type())) && event.eventTime() != null && event.receivedAt() != null) {
-                eventTime = event.eventTime();
-                receivedAt = event.receivedAt();
-            }
-            return snapshot();
-        }
-
-        private synchronized EntryMaSnapshot snapshot() {
-            boolean ready = historyReady && streamReady && eventTime != null && receivedAt != null;
-            return new EntryMaSnapshot(ready, historyReady, streamReady, ma5, ma7, eventTime, receivedAt, market.closedKlineCloses.size(), market.lastClosedKlineOpenTime);
-        }
-    }
-
-    /**
-     * 单个策略 Runtime 维护的实时市场状态缓存。
-     */
-    private static final class MarketRuntime {
-        /**
-         * 当前实时 K 线快照。
-         */
-        private ExchangeGateway.Kline currentKline;
-        /**
-         * 上一根已收盘 K 线收盘价。
-         */
-        private BigDecimal previousClosedClose;
-        /**
-         * 斜率策略使用的上一根参考 K 线开盘价。
-         */
-        private BigDecimal previousKlineOpen;
-        /**
-         * 往前第二根参考 K 线开盘价。
-         */
-        private BigDecimal secondPreviousKlineOpen;
-        /**
-         * 往前第三根参考 K 线开盘价。
-         */
-        private BigDecimal thirdPreviousKlineOpen;
-        /**
-         * 最近一次收到 K 线事件的时间。
-         */
-        private Instant lastKlineEventAt;
-        private Instant lastKlineReceivedAt;
-        /** 最近 7 根已收盘 K 线的收盘价，用于确认均线窗口完整性。 */
-        private final Deque<BigDecimal> closedKlineCloses = new ArrayDeque<>();
-        private Instant lastClosedKlineOpenTime;
-
-        /** 清空行情状态，等待订阅恢复后的历史回放重新预热。 */
-        private void clear() {
-            currentKline = null;
-            previousClosedClose = null;
-            previousKlineOpen = null;
-            secondPreviousKlineOpen = null;
-            thirdPreviousKlineOpen = null;
-            lastKlineEventAt = null;
-            lastKlineReceivedAt = null;
-            closedKlineCloses.clear();
-            lastClosedKlineOpenTime = null;
-        }
-
-        /**
-         * 更新对应业务状态。
-         */
-        private void updateKline(ExchangeGateway.Kline kline) {
-            if (kline == null) {
-                return;
-            }
-            if (currentKline != null && kline.openTime().isBefore(currentKline.openTime())) {
-                return;
-            }
-            if (kline.closed() && kline.close() != null && kline.close().signum() > 0
-                && (lastClosedKlineOpenTime == null || kline.openTime().isAfter(lastClosedKlineOpenTime))) {
-                closedKlineCloses.addLast(kline.close());
-                while (closedKlineCloses.size() > 7) {
-                    closedKlineCloses.removeFirst();
-                }
-                lastClosedKlineOpenTime = kline.openTime();
-            }
-            if (currentKline != null && !currentKline.openTime().equals(kline.openTime())) {
-                thirdPreviousKlineOpen = secondPreviousKlineOpen;
-                secondPreviousKlineOpen = previousKlineOpen;
-                previousKlineOpen = currentKline.open();
-                if (currentKline.closed()) {
-                    previousClosedClose = currentKline.close();
-                }
-            }
-            currentKline = kline;
-
-            if (kline.closed()) {
-                previousClosedClose = kline.close();
-            }
-        }
-
-        /**
-         * 返回当前策略参考价格。
-         */
-        private BigDecimal referencePrice() {
-            return previousClosedClose;
-        }
-
-        /**
-         * 返回斜率计算使用的上一根参考 K 线开盘价。
-         */
-        private BigDecimal previousKlineOpenPrice() {
-            return previousKlineOpen;
-        }
-
-        /**
-         * 返回当前 K 线开始时间。
-         */
-        private Instant currentKlineOpen() {
-            return currentKline == null ? null : currentKline.openTime();
-        }
-
-        /**
-         * 判断当前 K 线是否已收盘。
-         */
-        private boolean currentKlineClosed() {
-            return currentKline != null && currentKline.closed();
-        }
-    }
-
     /**
      * 单个策略实例在当前 JVM 节点上的活动运行上下文。
      */
@@ -7058,9 +6883,9 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
         /**
          * 当前策略 Runtime 的实时市场状态。
          */
-        private final MarketRuntime market = new MarketRuntime();
+        private final StrategyRuntimeMarketState market = new StrategyRuntimeMarketState();
         /** 独立维护 1 分钟 MA 状态，不参与 ActiveRuntime 主锁。 */
-        private final EntryMaState entryMa = new EntryMaState();
+        private final StrategyEntryMaState entryMa = new StrategyEntryMaState();
         private volatile boolean entryMaEnabled;
         private volatile ExchangeGateway.MarketEvent latestDecisionMarketEvent;
         private volatile ExchangeGateway.MarketEvent latestMaBlockedEntryEvent;
@@ -7228,7 +7053,7 @@ StrategyPlugin plugin, Map<String, Object> params) {
             this.plugin = plugin;
             this.params = params;
             int minimumHistoryBars = Math.max(2, plugin.requiredPrimaryMarketHistoryBars(strategySymbol.getIntervalCode(), params));
-            MarketRuntime initial = loadInitialMarket(credential.getRunMode(), symbol.getSymbol(), strategySymbol.getIntervalCode(), params,
+            StrategyRuntimeMarketState initial = loadInitialMarket(credential.getRunMode(), symbol.getSymbol(), strategySymbol.getIntervalCode(), params,
                 minimumHistoryBars, plugin.requiresPrimaryMarketReference());
             this.market.previousClosedClose = initial.previousClosedClose;
             this.market.previousKlineOpen = initial.previousKlineOpen;
