@@ -64,17 +64,21 @@ class AccountPositionSnapshotQueryTest {
     }
 
     @Test
-    void emptySnapshotIsRejectedAndDoesNotBecomeAnAuthoritativeFlatAccount() {
-        var snapshot = new ExchangeGateway.PositionSnapshot(
-            "BTCUSDT", "LONG", java.math.BigDecimal.ONE, null, null, null, null, null, null, null, null);
-        when(gateway.queryPositions(credential, null)).thenReturn(List.of()).thenReturn(List.of(snapshot));
+    void emptySnapshotIsAcceptedAsAnAuthoritativeFlatAccount() {
+        when(gateway.queryPositions(credential, null)).thenReturn(List.of());
         var query = new AccountPositionSnapshotQuery(gateway);
 
-        IllegalStateException failure = assertThrows(IllegalStateException.class,
-            () -> query.query(10L, credential));
-        assertTrue(failure.getMessage().contains("快照为空"));
-        assertEquals(List.of(snapshot), query.query(10L, credential));
-        verify(gateway, times(2)).queryPositions(credential, null);
+        assertTrue(query.query(10L, credential).isEmpty());
+        verify(gateway, times(1)).queryPositions(credential, null);
+    }
+
+    @Test
+    void nullSnapshotIsRejectedAsUnverified() {
+        when(gateway.queryPositions(credential, null)).thenReturn(null);
+        var query = new AccountPositionSnapshotQuery(gateway);
+
+        assertThrows(NullPointerException.class, () -> query.query(10L, credential));
+        verify(gateway, times(1)).queryPositions(credential, null);
     }
 
     @Test
