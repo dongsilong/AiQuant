@@ -53,6 +53,21 @@ class StrategyInstanceServiceTest {
     }
 
     @Test
+    void closedPositionWithPendingProtectionCleanupBlocksStrategyRemoval() {
+        when(executionRecordService.hasUnresolvedForStrategy(5L)).thenReturn(false);
+        QuantStrategyInstance instance = new QuantStrategyInstance();
+        instance.setId(9L);
+        when(instanceMapper.selectList(any(LambdaQueryWrapper.class))).thenReturn(List.of(instance));
+        QuantStrategyPositionState cleanupPending = new QuantStrategyPositionState();
+        cleanupPending.setInstanceId(9L);
+        when(positionStateService.findUnclosedAllLegs()).thenReturn(List.of());
+        when(positionStateService.findClosedProtectionCleanupPendingAllLegs()).thenReturn(List.of(cleanupPending));
+
+        assertThrows(org.dromara.common.core.exception.ServiceException.class,
+            () -> service.assertNoUnresolvedPositions(5L));
+    }
+
+    @Test
     void unresolvedPositionStateBlocksStrategyRemoval() {
         when(executionRecordService.hasUnresolvedForStrategy(5L)).thenReturn(false);
         QuantStrategyInstance instance = new QuantStrategyInstance();
