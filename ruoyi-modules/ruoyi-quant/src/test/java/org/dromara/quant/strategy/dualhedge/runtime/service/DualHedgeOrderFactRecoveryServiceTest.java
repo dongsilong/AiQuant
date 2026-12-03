@@ -1,10 +1,11 @@
 package org.dromara.quant.strategy.dualhedge.runtime.service;
 
 import org.dromara.quant.runtime.service.StrategyPositionStateService;
+import org.dromara.quant.credential.domain.QuantCredential;
+import org.dromara.quant.credential.mapper.QuantCredentialMapper;
 
 import com.baomidou.mybatisplus.core.conditions.Wrapper;
 import org.dromara.quant.account.mapper.QuantTradeMapper;
-import org.dromara.quant.exchange.AccountPositionSnapshotQuery;
 import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.execution.ExecutionRecordService;
 import org.dromara.quant.execution.OrderLedgerService;
@@ -33,13 +34,13 @@ class DualHedgeOrderFactRecoveryServiceTest {
     private final QuantTradeMapper tradeMapper = mock(QuantTradeMapper.class);
     private final OrderLedgerService orderLedgerService = mock(OrderLedgerService.class);
     private final ExchangeGateway gateway = mock(ExchangeGateway.class);
-    private final AccountPositionSnapshotQuery positionSnapshotQuery = mock(AccountPositionSnapshotQuery.class);
+    private final QuantCredentialMapper credentialMapper = mock(QuantCredentialMapper.class);
     private final QuantPositionMapper positionMapper = mock(QuantPositionMapper.class);
     private final StrategyPositionStateService positionStateService = mock(StrategyPositionStateService.class);
     private final TradingReconciliationService tradingReconciliationService = mock(TradingReconciliationService.class);
     private final DualHedgeOrderFactRecoveryService service = new DualHedgeOrderFactRecoveryService(
         roundService, executionRecordService, orderMapper, tradeMapper, orderLedgerService, gateway,
-        positionSnapshotQuery, positionMapper, positionStateService, tradingReconciliationService);
+        credentialMapper, positionMapper, positionStateService, tradingReconciliationService);
     private final ExchangeGateway.Credential credential =
         new ExchangeGateway.Credential("api", "secret", "HMAC", "TESTNET");
 
@@ -74,7 +75,7 @@ class DualHedgeOrderFactRecoveryServiceTest {
     @Test
     void failedExecutionWithoutExchangeOrderOrPositionIsNotDispatchedNotConflict() {
         QuantStrategyHedgeRound round = round();
-        when(positionSnapshotQuery.query(3L, credential)).thenReturn(List.of());
+        stubPositions(List.of());
         when(executionRecordService.find(3L, "round-1:LONG:OPEN"))
             .thenReturn(execution("round-1:LONG:OPEN", "FAILED"));
         when(executionRecordService.find(3L, "round-1:SHORT:OPEN"))
@@ -104,7 +105,7 @@ class DualHedgeOrderFactRecoveryServiceTest {
     @Test
     void unknownLegsRemainUnknownAndNeverTriggerOrderMutation() {
         QuantStrategyHedgeRound round = round();
-        when(positionSnapshotQuery.query(3L, credential)).thenReturn(List.of());
+        stubPositions(List.of());
         when(executionRecordService.find(3L, "round-1:LONG:OPEN")).thenReturn(execution("round-1:LONG:OPEN", "UNKNOWN"));
         when(executionRecordService.find(3L, "round-1:SHORT:OPEN")).thenReturn(execution("round-1:SHORT:OPEN", "UNKNOWN"));
         when(orderMapper.selectList(any(Wrapper.class))).thenReturn(List.of());
@@ -124,7 +125,7 @@ class DualHedgeOrderFactRecoveryServiceTest {
     @Test
     void marksLegsOpenOnlyWhenFilledOrdersMatchBothCurrentPositions() {
         QuantStrategyHedgeRound round = round();
-        when(positionSnapshotQuery.query(3L, credential)).thenReturn(List.of(
+        stubPositions(List.of(
             position("LONG", "2"), position("SHORT", "2")));
         when(executionRecordService.find(3L, "round-1:LONG:OPEN")).thenReturn(execution("round-1:LONG:OPEN", "CONFIRMED"));
         when(executionRecordService.find(3L, "round-1:SHORT:OPEN")).thenReturn(execution("round-1:SHORT:OPEN", "CONFIRMED"));
@@ -147,7 +148,7 @@ class DualHedgeOrderFactRecoveryServiceTest {
         assertEquals(DualHedgeLegStateResolver.OPEN, result.shortLegStatus());
         assertEquals(StrategyHedgeRoundService.STATUS_OPEN, result.roundStatus());
         verify(roundService, times(2)).save(round);
-        verifyNoInteractions(tradingReconciliationService);
+        verify(tradingReconciliationService).refreshSymbolPosition(any(QuantCredential.class), eq("BTCUSDT"), eq(credential));
         verify(orderLedgerService).syncSnapshot(eq(3L), eq("BTCUSDT"),
             argThat(snapshot -> snapshot != null && Long.valueOf(101L).equals(snapshot.orderId())));
         verify(orderLedgerService).syncSnapshot(eq(3L), eq("BTCUSDT"),
@@ -180,7 +181,7 @@ class DualHedgeOrderFactRecoveryServiceTest {
         round.setHedgeRoundKey("round-2");
         round.setLongIdempotencyKey("round-2:LONG:OPEN");
         round.setShortIdempotencyKey("round-2:SHORT:OPEN");
-        when(positionSnapshotQuery.query(3L, credential)).thenReturn(List.of(
+        stubPositions(List.of(
             position("LONG", "2"), position("SHORT", "2")));
         when(executionRecordService.find(3L, "round-2:LONG:OPEN")).thenReturn(execution("round-2:LONG:OPEN", "CONFIRMED"));
         when(executionRecordService.find(3L, "round-2:SHORT:OPEN")).thenReturn(execution("round-2:SHORT:OPEN", "CONFIRMED"));
@@ -234,7 +235,7 @@ class DualHedgeOrderFactRecoveryServiceTest {
     @Test
     void doesNotRegressExistingClosingLegState() {
         QuantStrategyHedgeRound round = round();
-        when(positionSnapshotQuery.query(3L, credential)).thenReturn(List.of(
+        stubPositions(List.of(
             position("LONG", "2"), position("SHORT", "2")));
         when(executionRecordService.find(3L, "round-1:LONG:OPEN")).thenReturn(execution("round-1:LONG:OPEN", "CONFIRMED"));
         when(executionRecordService.find(3L, "round-1:SHORT:OPEN")).thenReturn(execution("round-1:SHORT:OPEN", "CONFIRMED"));
@@ -264,7 +265,7 @@ class DualHedgeOrderFactRecoveryServiceTest {
     @Test
     void filledOrdersWithoutCompleteTradeFactsDoNotCreateStrategyPositionState() {
         QuantStrategyHedgeRound round = round();
-        when(positionSnapshotQuery.query(3L, credential)).thenReturn(List.of(
+        stubPositions(List.of(
             position("LONG", "2"), position("SHORT", "2")));
         when(executionRecordService.find(3L, "round-1:LONG:OPEN")).thenReturn(execution("round-1:LONG:OPEN", "CONFIRMED"));
         when(executionRecordService.find(3L, "round-1:SHORT:OPEN")).thenReturn(execution("round-1:SHORT:OPEN", "CONFIRMED"));
@@ -293,7 +294,7 @@ class DualHedgeOrderFactRecoveryServiceTest {
     @Test
     void persistsVerifiedLongLegBeforeShortLegCycleConflictAndKeepsRoundRecoverable() {
         QuantStrategyHedgeRound round = round();
-        when(positionSnapshotQuery.query(3L, credential)).thenReturn(List.of(
+        stubPositions(List.of(
             position("LONG", "2"), position("SHORT", "2")));
         when(executionRecordService.find(3L, "round-1:LONG:OPEN")).thenReturn(execution("round-1:LONG:OPEN", "CONFIRMED"));
         when(executionRecordService.find(3L, "round-1:SHORT:OPEN")).thenReturn(execution("round-1:SHORT:OPEN", "CONFIRMED"));
@@ -341,7 +342,7 @@ class DualHedgeOrderFactRecoveryServiceTest {
     @Test
     void persistsVerifiedShortLegWhenLongLegCycleConflictsAndKeepsRoundRecoverable() {
         QuantStrategyHedgeRound round = round();
-        when(positionSnapshotQuery.query(3L, credential)).thenReturn(List.of(
+        stubPositions(List.of(
             position("LONG", "2"), position("SHORT", "2")));
         when(executionRecordService.find(3L, "round-1:LONG:OPEN")).thenReturn(execution("round-1:LONG:OPEN", "CONFIRMED"));
         when(executionRecordService.find(3L, "round-1:SHORT:OPEN")).thenReturn(execution("round-1:SHORT:OPEN", "CONFIRMED"));
@@ -393,7 +394,7 @@ class DualHedgeOrderFactRecoveryServiceTest {
 
         assertThrows(IllegalStateException.class, () -> service.inspect(round, credential));
 
-        verifyNoInteractions(positionSnapshotQuery, gateway, executionRecordService, roundService);
+        verifyNoInteractions(gateway, executionRecordService, roundService);
     }
 
     private static org.dromara.quant.runtime.domain.QuantStrategyPositionState closedLeg(String leg) {
@@ -407,6 +408,15 @@ class DualHedgeOrderFactRecoveryServiceTest {
         state.setRecoveryRequired(false);
         state.setUnsafeRecovery(false);
         return state;
+    }
+
+    private void stubPositions(List<ExchangeGateway.PositionSnapshot> snapshots) {
+        QuantCredential localCredential = new QuantCredential();
+        localCredential.setId(3L);
+        localCredential.setRunMode("TESTNET");
+        when(credentialMapper.selectById(3L)).thenReturn(localCredential);
+        when(tradingReconciliationService.refreshSymbolPosition(eq(localCredential), eq("BTCUSDT"), eq(credential)))
+            .thenReturn(snapshots);
     }
 
     private static QuantStrategyHedgeRound round() {
