@@ -77,8 +77,11 @@ class StrategyDependencyBoundaryTest {
             "策略扩展清理必须使用统一活动实例集合");
         assertTrue(runtime.contains("runtimeExtensionCoordinator.renewActiveRuntimeLeases()"),
             "策略扩展租约续期必须通过通用生命周期协调器");
-        assertTrue(!runtime.contains("klineslope") && !runtime.contains("dualhedge"),
-            "公共运行时不得按具体策略编码分支");
+        assertTrue(!runtime.contains("klineslope") && !runtime.contains("dualhedge")
+                && !runtime.contains("KlineSlopeRateStrategy"),
+            "公共运行时不得引用具体策略包、实现类或按具体策略编码分支");
+        assertTrue(runtime.contains("runtime.plugin.supportsMarketTelemetry()"),
+            "公共运行时的 MARK 遥测必须通过插件能力契约判断");
 
         String supervision = runtime.substring(
             runtime.indexOf("public void supervise()"),
