@@ -39,6 +39,38 @@ class DualHedgeLegClosePersistenceServiceTest {
     }
 
     @Test
+    void acceptsExitPendingOnlyForAnExactWholeLegCloseIntent() {
+        QuantStrategyPositionState state = state();
+        state.setStatus("EXIT_PENDING");
+        state.setPendingAction("HARD_STOP");
+        state.setPendingIdempotencyKey("close-long");
+        state.setPendingOrderTime(System.currentTimeMillis());
+        state.setPendingTargetQuantity(new BigDecimal("2"));
+        QuantPosition position = position();
+        when(positionMapper.updateById(position)).thenReturn(1);
+        when(roundService.findByRoundKey("round-1")).thenReturn(round());
+
+        service.persistClosed(state, position);
+
+        verify(roundService).markLegClosed("round-1", "LONG");
+        verify(stateService).markClosed(state);
+    }
+
+    @Test
+    void refusesExitPendingWhenTargetDoesNotCoverWholeLeg() {
+        QuantStrategyPositionState state = state();
+        state.setStatus("EXIT_PENDING");
+        state.setPendingAction("FIRST_TAKE_PROFIT");
+        state.setPendingIdempotencyKey("partial-close");
+        state.setPendingOrderTime(System.currentTimeMillis());
+        state.setPendingTargetQuantity(BigDecimal.ONE);
+
+        assertThrows(IllegalStateException.class, () -> service.persistClosed(state, position()));
+
+        verifyNoInteractions(positionMapper, roundService, stateService);
+    }
+
+    @Test
     void refusesMismatchedPositionCycleBeforeWritingAnyCloseState() {
         QuantStrategyPositionState state = state();
         state.setPositionCycleKey(DualHedgePositionCycleKey.of("previous-round", "LONG"));
