@@ -1593,6 +1593,13 @@ public class ProtectionOrderService {
                     local.getExchangeOrderId(), local.getClientOrderId(), local.getSymbol(), local.getCreatedAtEpochMillis());
                 if (triggered != null && "FINISHED".equalsIgnoreCase(triggered.status())) {
                     terminalAlgoId = persistVerifiedTriggeredProtection(credentialId, local, credential, triggered);
+                    if (terminalAlgoId != null && requireUnfilled) {
+                        // 当前调用方要求的是“确认未成交撤单”。触发成交虽已核实并可释放票据，
+                        // 但不能让上层沿用撤单前的持仓快照继续推进，必须等待下一轮持仓对账。
+                        dispatcher.acknowledged(ticket, terminalAlgoId);
+                        finished = true;
+                        return false;
+                    }
                 }
             }
             if (terminalAlgoId == null) {
