@@ -19,6 +19,7 @@ import org.junit.jupiter.api.Test;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
@@ -45,7 +46,7 @@ class StrategyHedgeRoundExecutionServiceTest {
         credential.setRunMode("TESTNET");
         when(executionService.requireCredential(3L)).thenReturn(credential);
         doNothing().when(leaseService).requireCurrentOwner(2L, 3L, "BTCUSDT", 1L);
-        when(entryGuardService.isEntryClaimOwnedBy(eq(2L), eq(3L), eq("BTCUSDT"), any(LocalDateTime.class))).thenReturn(true);
+        when(entryGuardService.isEntryClaimOwnedBy(eq(2L), eq(3L), eq("BTCUSDT"), any(Instant.class))).thenReturn(true);
     }
 
     @Test
