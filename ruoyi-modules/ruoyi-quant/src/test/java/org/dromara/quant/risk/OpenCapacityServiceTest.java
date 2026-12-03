@@ -364,8 +364,9 @@ class OpenCapacityServiceTest {
 
         assertEquals(2, f.jdbc.queryForObject(
             "SELECT COUNT(*) FROM quant_open_capacity WHERE status='RESERVED'", Integer.class));
-        assertEquals(new BigDecimal("20.0000000000000000"), f.jdbc.queryForObject(
-            "SELECT SUM(reserved_margin) FROM quant_open_capacity WHERE status='RESERVED'", BigDecimal.class));
+        BigDecimal reservedMargin = f.jdbc.queryForObject(
+            "SELECT SUM(reserved_margin) FROM quant_open_capacity WHERE status='RESERVED'", BigDecimal.class);
+        assertEquals(0, reservedMargin.compareTo(new BigDecimal("20")));
     }
 
     @Test
