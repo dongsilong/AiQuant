@@ -457,21 +457,34 @@ public class DualHedgeOrderFactRecoveryService {
         for (QuantProtectionOrder protection : protections) {
             String protectionType = java.util.Objects.toString(protection.getProtectionType(), "")
                 .toUpperCase(java.util.Locale.ROOT);
+            if (!Set.of("HARD_STOP", "FIRST_TP", "STEP_TP").contains(protectionType)) {
+                continue;
+            }
+            if (!expectedCycleKey.equals(protection.getPositionCycleKey())) {
+                if (protection.getPositionCycleKey() == null) {
+                    return new ProtectionExecutionSummary(false, totalExecuted, firstTakeProfitExecuted, hardStopExecuted);
+                }
+                continue;
+            }
             String expectedAlgoType = "FIRST_TP".equals(protectionType) ? "TAKE_PROFIT_MARKET" : "STOP_MARKET";
             if (protection.getId() == null || protection.getExchangeOrderId() == null
                 || protection.getExchangeOrderId() <= 0 || protection.getOrderType() == null
                 || !expectedAlgoType.equalsIgnoreCase(protection.getOrderType())
-                || !expectedCycleKey.equals(protection.getPositionCycleKey())
                 || !matchesProtectionPosition(round, leg, protection)
-                || !Set.of("HARD_STOP", "FIRST_TP", "STEP_TP").contains(protectionType)
                 || protection.getClientOrderId() == null || protection.getClientOrderId().isBlank()) {
-                continue;
+                return new ProtectionExecutionSummary(false, totalExecuted, firstTakeProfitExecuted, hardStopExecuted);
             }
             List<QuantOrder> children = orderMapper.selectList(new LambdaQueryWrapper<QuantOrder>()
                 .eq(QuantOrder::getCredentialId, round.getCredentialId())
                 .eq(QuantOrder::getSymbol, round.getSymbol())
                 .eq(QuantOrder::getClientOrderId, protection.getClientOrderId()));
             if (children == null || children.isEmpty()) {
+                String protectionStatus = java.util.Objects.toString(protection.getStatus(), "")
+                    .toUpperCase(java.util.Locale.ROOT);
+                if (protection.getExecutedQuantity() != null && protection.getExecutedQuantity().signum() > 0
+                    || !Set.of("NEW", "ACTIVE", "CANCELED", "CANCELLED", "EXPIRED", "REJECTED").contains(protectionStatus)) {
+                    return new ProtectionExecutionSummary(false, totalExecuted, firstTakeProfitExecuted, hardStopExecuted);
+                }
                 continue;
             }
             if (children.size() != 1) {
