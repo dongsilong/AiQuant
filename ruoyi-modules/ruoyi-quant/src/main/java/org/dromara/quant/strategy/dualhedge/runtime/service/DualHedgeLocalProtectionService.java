@@ -77,6 +77,7 @@ public class DualHedgeLocalProtectionService {
     private final AccountPositionSnapshotQuery positionSnapshotQuery;
     private final ProtectionOrderService protectionOrderService;
     private final StrategyHedgeRoundService roundService;
+    private final DualHedgeLegClosePersistenceService closePersistenceService;
     private final QuantStrategyMapper strategyMapper;
     private final QuantSymbolMapper symbolMapper;
     private final QuantTradeNotificationService notificationService;
@@ -510,14 +511,13 @@ public class DualHedgeLocalProtectionService {
                 stateService.save(state);
                 return;
             }
-            updatePositionFromSnapshot(position, snapshots, actualRemaining);
-            positionMapper.updateById(position);
             notifyConfirmedExit(state, runtime, order);
             if (actualRemaining.signum() == 0) {
-                roundService.markLegClosed(state.getStrategyCycleKey(), state.getLegKey());
-                stateService.markClosed(state);
+                closePersistenceService.persistClosed(state, position);
                 return;
             }
+            updatePositionFromSnapshot(position, snapshots, actualRemaining);
+            positionMapper.updateById(position);
             confirmPartialExit(state, actualRemaining, order.executedQuantity());
         } finally {
             lock.unlock();
@@ -599,11 +599,7 @@ public class DualHedgeLocalProtectionService {
             }
             notifyExternalExit(state, runtime, state.getPositionQty(),
                 "EXCHANGE_PROTECTION", "双开策略交易所保护单触发整仓平仓");
-            position.setQuantity(ZERO);
-            position.setUpdatedAt(LocalDateTime.now(ZoneOffset.UTC));
-            positionMapper.updateById(position);
-            roundService.markLegClosed(state.getStrategyCycleKey(), state.getLegKey());
-            stateService.markClosed(state);
+            closePersistenceService.persistClosed(state, position);
             return;
         }
         if (actual.compareTo(state.getPositionQty()) < 0) {
