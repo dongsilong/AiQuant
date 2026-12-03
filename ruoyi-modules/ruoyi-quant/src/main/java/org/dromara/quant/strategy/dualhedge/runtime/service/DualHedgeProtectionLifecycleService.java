@@ -5,6 +5,8 @@ import lombok.extern.slf4j.Slf4j;
 import org.dromara.quant.credential.domain.QuantCredential;
 import org.dromara.quant.credential.mapper.QuantCredentialMapper;
 import org.dromara.quant.execution.TradeExecutionApplicationService;
+import org.dromara.quant.exchange.AccountPositionSnapshotQuery;
+import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.market.MarketStreamHub;
 import org.dromara.quant.position.domain.QuantPosition;
 import org.dromara.quant.position.mapper.QuantPositionMapper;
@@ -50,6 +52,7 @@ public class DualHedgeProtectionLifecycleService {
     private final QuantStrategyInstanceMapper instanceMapper;
     private final QuantCredentialMapper credentialMapper;
     private final TradeExecutionApplicationService executionService;
+    private final AccountPositionSnapshotQuery positionSnapshotQuery;
     private final ProtectionOrderService protectionOrderService;
     private final MarketStreamHub marketStreamHub;
     private final StrategyRuntimeLeaseService leaseService;
@@ -175,6 +178,11 @@ public class DualHedgeProtectionLifecycleService {
             throw new IllegalStateException("双开腿缺少创建保护所需的冻结成交和保证金事实");
         }
 
+        QuantCredential credential = executionService.requireCredential(position.getCredentialId());
+        if (!"PAPER".equalsIgnoreCase(credential.getRunMode())) {
+            verifyExchangePositionQuantity(state, position, credential);
+        }
+
         int leverage = state.getFrozenLeverage();
         BigDecimal hardStopPrice = LeveragedPriceReturn.priceForMarkReturn(
             state.getEntryPrice(), state.getDirection(), HARD_STOP_ROI.negate(), leverage);
@@ -187,7 +195,6 @@ public class DualHedgeProtectionLifecycleService {
         position.setProtectionPolicyVersion(3);
         position.setProtectionStopLossPrice(hardStopPrice);
 
-        QuantCredential credential = executionService.requireCredential(position.getCredentialId());
         boolean live = !"PAPER".equalsIgnoreCase(credential.getRunMode());
         RuntimeException hardStopFailure = null;
         try {
@@ -249,6 +256,51 @@ public class DualHedgeProtectionLifecycleService {
         }
         if (hardStopFailure != null) {
             throw hardStopFailure;
+        }
+    }
+
+    /**
+     * 保护重建前强制核对交易所当前方向仓位，禁止使用过期本地数量创建或替换保护单。
+     */
+    private void verifyExchangePositionQuantity(QuantStrategyPositionState state, QuantPosition position,
+                                                QuantCredential credential) {
+        List<ExchangeGateway.PositionSnapshot> snapshots = positionSnapshotQuery.query(
+            credential.getId(), executionService.toCredential(credential));
+        if (snapshots == null) {
+            throw new IllegalStateException("双开保护重建缺少交易所最新持仓快照");
+        }
+        String expectedSide = state.getDirection().toUpperCase(java.util.Locale.ROOT);
+        ExchangeGateway.PositionSnapshot matched = null;
+        for (ExchangeGateway.PositionSnapshot snapshot : snapshots) {
+            if (snapshot == null || snapshot.symbol() == null
+                || !position.getSymbol().equalsIgnoreCase(snapshot.symbol())) {
+                continue;
+            }
+            if (snapshot.side() == null || snapshot.quantity() == null) {
+                throw new IllegalStateException("双开保护重建交易所持仓快照记录不完整");
+            }
+            String actualSide = snapshot.side().toUpperCase(java.util.Locale.ROOT);
+            boolean sideMatches = expectedSide.equals(actualSide)
+                || "BOTH".equals(actualSide)
+                    && (expectedSide.equals("LONG") ? snapshot.quantity().signum() > 0 : snapshot.quantity().signum() < 0);
+            if (!sideMatches || snapshot.quantity().signum() == 0) {
+                continue;
+            }
+            if (matched != null) {
+                throw new IllegalStateException("双开保护重建交易所持仓方向存在重复记录");
+            }
+            matched = snapshot;
+        }
+        if (matched == null) {
+            throw new IllegalStateException("交易所当前方向已无持仓，禁止重建保护单");
+        }
+        BigDecimal exchangeQuantity = matched.quantity().abs();
+        if (state.getPositionQty().compareTo(exchangeQuantity) != 0
+            || position.getQuantity().compareTo(exchangeQuantity) != 0) {
+            throw new IllegalStateException("双开保护重建数量与交易所最新剩余持仓不一致，等待持仓及成交事实恢复"
+                + " stateQuantity=" + state.getPositionQty()
+                + " localQuantity=" + position.getQuantity()
+                + " exchangeQuantity=" + exchangeQuantity);
         }
     }
 
