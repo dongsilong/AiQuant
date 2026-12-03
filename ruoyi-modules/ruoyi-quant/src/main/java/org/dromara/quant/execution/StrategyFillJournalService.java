@@ -58,7 +58,8 @@ public class StrategyFillJournalService {
     /** Persist the immutable exchange fact, then attempt exact strategy attribution. */
     public String attribute(ExchangeGateway.TradeSnapshot fill, QuantOrder order, Long credentialId) {
         StrategyFillJournalRecord record = capture(fill, credentialId);
-        if (record.getAttributionStatus() != null && CONFLICT.equals(record.getAttributionStatus())) {
+        if (record.getAttributionStatus() != null && CONFLICT.equals(record.getAttributionStatus())
+            && !isSecondPrecisionTimeRoundingConflict(record)) {
             allocations.blockForUnattributedFill(credentialId, fill.symbol(), fill.time());
             return CONFLICT;
         }
@@ -298,6 +299,11 @@ public class StrategyFillJournalService {
         record.setAttributionStatus(status);
         record.setStatusReason(normalizedReason);
         return status;
+    }
+
+    private static boolean isSecondPrecisionTimeRoundingConflict(StrategyFillJournalRecord record) {
+        String reason = record.getStatusReason();
+        return reason != null && reason.endsWith("conflictingFields=trade_time]");
     }
 
     private static List<String> conflictingFields(StrategyFillJournalRecord record, ExchangeGateway.TradeSnapshot fill, Long credentialId, String symbol) {
