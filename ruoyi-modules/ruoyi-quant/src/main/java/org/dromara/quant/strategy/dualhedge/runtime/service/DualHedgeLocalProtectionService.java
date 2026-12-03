@@ -297,9 +297,15 @@ public class DualHedgeLocalProtectionService {
 
     private void refreshFirstTakeProfitFacts(QuantStrategyPositionState state, LocalRuntime runtime,
                                              QuantPosition position) {
+        refreshFirstTakeProfitFacts(state, runtime, position, false);
+    }
+
+    private void refreshFirstTakeProfitFacts(QuantStrategyPositionState state, LocalRuntime runtime,
+                                             QuantPosition position, boolean force) {
         Long lastChecked = firstProfitCheckAt.get(state.getPositionCycleKey());
         long now = System.currentTimeMillis();
-        if (state.getFirstTakeProfitTargetQty() != null && lastChecked != null && now - lastChecked < 2000L) {
+        if (!force && state.getFirstTakeProfitTargetQty() != null
+            && lastChecked != null && now - lastChecked < 2000L) {
             return;
         }
         ExchangeGateway.Credential credential = executionService.toCredential(runtime.credential);
@@ -634,19 +640,23 @@ public class DualHedgeLocalProtectionService {
                 && protectionOrderService.verifyDualHedgeProtectionCycleClose(
                     runtime.credential.getId(), executionService.toCredential(runtime.credential),
                     runtime.instance.getStrategyId(), state.getInstanceId(), state.getPositionId(),
-                    state.getPositionCycleKey(), runtime.symbol, state.getDirection(), cycleCloseQuantity)
-                && protectionOrderService.cancelActiveProtectionOrders(runtime.credential.getId(),
+                    state.getPositionCycleKey(), runtime.symbol, state.getDirection(), cycleCloseQuantity)) {
+                // 先刷新本周期首次止盈成交事实，再撤销旧保护并按剩余仓位重建。
+                // 强制绕过 2 秒缓存，避免恢复窗口内的旧快照把已完成的首次止盈状态留空。
+                refreshFirstTakeProfitFacts(state, runtime, position, true);
+                if (protectionOrderService.cancelActiveProtectionOrders(runtime.credential.getId(),
                     state.getPositionId(), state.getPositionCycleKey(), true)) {
-                notifyExternalExit(state, runtime, state.getPositionQty().subtract(actual).max(ZERO),
-                    "EXCHANGE_PARTIAL_EXIT", "双开策略本周期部分退出成交已完成订单及成交账本核验");
-                state.setPositionQty(actual);
+                    notifyExternalExit(state, runtime, state.getPositionQty().subtract(actual).max(ZERO),
+                        "EXCHANGE_PARTIAL_EXIT", "双开策略本周期部分退出成交已完成订单及成交账本核验");
+                    state.setPositionQty(actual);
                 state.setRecoveryRequired(true);
                 state.setUnsafeRecovery(false);
                 state.setExchangeProtectionReady(false);
                 updatePositionFromSnapshot(position, snapshots, actual);
-                positionMapper.updateById(position);
-                stateService.save(state);
-                return;
+                    positionMapper.updateById(position);
+                    stateService.save(state);
+                    return;
+                }
             }
         }
         state.setRecoveryRequired(true);
