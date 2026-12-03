@@ -62,11 +62,6 @@ public class DualHedgeLegClosePersistenceService {
                 throw new IllegalStateException("双开腿恢复关闭时本地持仓归零失败");
             }
         }
-        state.setPendingAction(null);
-        state.setPendingIdempotencyKey(null);
-        state.setPendingClientOrderId(null);
-        state.setPendingOrderId(null);
-        state.setPendingOrderTime(null);
         state.setPendingTargetQuantity(null);
         roundService.markLegClosed(round.getHedgeRoundKey(), leg);
         var updatedRound = roundService.findByRoundKey(round.getHedgeRoundKey());
@@ -115,6 +110,7 @@ public class DualHedgeLegClosePersistenceService {
         if (positionMapper.updateById(position) != 1) {
             throw new IllegalStateException("双开腿本地持仓归零失败，拒绝推进轮次关闭状态");
         }
+        state.setPendingTargetQuantity(null);
         roundService.markLegClosed(state.getStrategyCycleKey(), state.getLegKey());
         stateService.markClosedAwaitingCandleFence(state);
     }
