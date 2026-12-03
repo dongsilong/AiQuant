@@ -34,6 +34,25 @@ public class ExecutionRecordService {
     }
 
     /**
+     * 策略删除/升级前检查是否仍有未完成的交易所执行事实。
+     */
+    public boolean hasUnresolvedForStrategy(Long strategyId) {
+        if (strategyId == null) {
+            return false;
+        }
+        Long count = mapper.selectCount(new LambdaQueryWrapper<QuantExecutionRecord>()
+            .eq(QuantExecutionRecord::getStrategyId, strategyId)
+            .and(status -> status.in(QuantExecutionRecord::getExecutionStatus, "PENDING", "UNKNOWN", "CONFIRMED")
+                .or(recovered -> recovered.eq(QuantExecutionRecord::getExecutionStatus, "RECOVERED")
+                    .and(order -> order.isNull(QuantExecutionRecord::getExchangeOrderStatus)
+                        .or().notIn(QuantExecutionRecord::getExchangeOrderStatus,
+                            "FILLED", "CANCELED", "REJECTED", "EXPIRED", "EXPIRED_IN_MATCH")
+                        .or().gt(QuantExecutionRecord::getExecutedQuantity, 0)
+                            .ne(QuantExecutionRecord::getExchangeOrderStatus, "FILLED")))));
+        return count != null && count > 0;
+    }
+
+    /**
      * 通过精确交易所订单身份查找原始策略执行记录，用于迁移前 TESTNET 成交来源重建。
      */
     public QuantExecutionRecord findStrategyExecutionByExchangeOrderId(Long credentialId, String symbol, Long exchangeOrderId) {
