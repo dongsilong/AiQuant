@@ -30,6 +30,8 @@ import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.List;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -161,10 +163,18 @@ public class DualHedgeOrderFactRecoveryService {
             longResult.exchangeOrderFound(), shortResult.exchangeOrderFound());
     }
 
-    private void recordOrderFact(Long credentialId, ExchangeGateway.OrderSnapshot order) {
-        if (order != null) {
-            decisionLogs.order(credentialId, order);
+    private void recordOrderFact(QuantStrategyHedgeRound round, String leg, ExchangeGateway.OrderSnapshot order) {
+        if (order == null) {
+            return;
         }
+        Map<String, Object> strategyContext = new LinkedHashMap<>();
+        strategyContext.put("hedgeRoundKey", round.getHedgeRoundKey());
+        strategyContext.put("leg", leg);
+        strategyContext.put("positionSide", leg);
+        strategyContext.put("roundStatus", round.getStatus());
+        strategyContext.put("longLegStatus", round.getLongLegStatus());
+        strategyContext.put("shortLegStatus", round.getShortLegStatus());
+        decisionLogs.order(round.getCredentialId(), order, strategyContext);
     }
 
     private void releaseUnsubmittedCapacity(QuantStrategyHedgeRound round, String leg, String resolvedStatus) {
@@ -349,7 +359,7 @@ public class DualHedgeOrderFactRecoveryService {
         boolean tradeFactsComplete = false;
         if (exchangeOrderId != null || clientOrderId != null && !clientOrderId.isBlank()) {
             exchangeOrder = gateway.queryOrder(credential, round.getSymbol(), exchangeOrderId, clientOrderId);
-            recordOrderFact(round.getCredentialId(), exchangeOrder);
+            recordOrderFact(round, leg, exchangeOrder);
         }
         if (exchangeOrder != null) {
             identityConflict |= !round.getSymbol().equalsIgnoreCase(exchangeOrder.symbol())
@@ -630,7 +640,7 @@ public class DualHedgeOrderFactRecoveryService {
             return new LegResult(DualHedgeLegStateResolver.CONFLICT, null, null, false, null, null);
         }
         ExchangeGateway.OrderSnapshot order = gateway.queryOrder(credential, round.getSymbol(), orderId, clientOrderId);
-        recordOrderFact(round.getCredentialId(), order);
+        recordOrderFact(round, leg, order);
         String expectedSide = "LONG".equals(leg) ? "SELL" : "BUY";
         BigDecimal targetQuantity = state.getPendingTargetQuantity();
         if (order == null || order.orderId() == null || orderId != null && !orderId.equals(order.orderId())
