@@ -10,7 +10,6 @@ import org.dromara.quant.order.mapper.QuantOrderMapper;
 import org.dromara.quant.protection.domain.QuantProtectionOrder;
 import org.dromara.quant.protection.mapper.QuantProtectionOrderMapper;
 import org.dromara.quant.reconcile.ExchangeOrderTradeLedgerVerifier;
-import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -56,7 +55,7 @@ class ProtectionOrderServiceCycleCloseTest {
         when(gateway.queryOrder(any(), any(), any(), any())).thenReturn(exchangeOrder);
 
         assertTrue(service.verifyDualHedgeProtectionCycleClose(7L, credential(), 11L, 12L, 13L,
-            "round-long", "BTCUSDT", "LONG", decimal("1"), stateUpdatedAt()));
+            "round-long", "BTCUSDT", "LONG", decimal("1")));
 
         verify(ledgerVerifier).verify(7L, credential(), exchangeOrder, "SELL", "LONG", decimal("1"));
     }
@@ -122,10 +121,6 @@ class ProtectionOrderServiceCycleCloseTest {
 
     private static ExchangeGateway.Credential credential() {
         return new ExchangeGateway.Credential("key", "secret", "HMAC", "TESTNET");
-    }
-
-    private static LocalDateTime stateUpdatedAt() {
-        return LocalDateTime.ofInstant(Instant.parse("2026-12-03T11:59:00Z"), ZoneOffset.UTC);
     }
 
     private static BigDecimal decimal(String value) {
