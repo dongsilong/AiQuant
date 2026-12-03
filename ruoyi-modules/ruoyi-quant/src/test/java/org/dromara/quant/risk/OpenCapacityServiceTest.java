@@ -421,7 +421,7 @@ class OpenCapacityServiceTest {
         reserve(f.first, command(1L, 10L, 100L, "BTCUSDT", "old"), BigDecimal.TEN, List.of());
         f.jdbc.update("INSERT INTO quant_execution_record VALUES (1,'old','RECOVERED','FILLED')");
         f.jdbc.update("INSERT INTO quant_strategy_instance VALUES (100,10,1,1000)");
-        f.jdbc.update("INSERT INTO quant_strategy_position_state VALUES (100,'CLOSED',0,'LONG',DATEADD('SECOND',1,CURRENT_TIMESTAMP),NULL)");
+        f.jdbc.update("INSERT INTO quant_strategy_position_state (instance_id,status,position_qty,direction,updated_at,pending_action) VALUES (100,'CLOSED',0,'LONG',DATEADD('SECOND',1,CURRENT_TIMESTAMP),NULL)");
         var candidate = command(1L, 10L, 101L, "ETHUSDT", "retry");
         assertDoesNotThrow(() -> f.second.requireCanReserve(candidate, BigDecimal.TEN, List.of(), balance(1L, "10", Set.of())));
         assertEquals("RESERVED", f.jdbc.queryForObject("SELECT status FROM quant_open_capacity WHERE idempotency_key='old'", String.class));
