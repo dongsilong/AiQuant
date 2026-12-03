@@ -1,6 +1,11 @@
 package org.dromara.quant.runtime.service;
 
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import org.dromara.quant.credential.domain.QuantCredential;
+import org.dromara.quant.decision.TradeDecisionLogService;
+import org.dromara.quant.exchange.ExchangeGateway;
+import org.dromara.quant.market.domain.QuantSymbol;
+import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
 import org.dromara.quant.market.mapper.QuantSymbolMapper;
 import org.dromara.quant.notification.QuantTradeNotificationService;
 import org.dromara.quant.strategy.domain.QuantStrategy;
@@ -8,7 +13,10 @@ import org.dromara.quant.strategy.mapper.QuantStrategyMapper;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
+import java.time.Instant;
+import java.time.LocalDateTime;
 
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
@@ -17,8 +25,9 @@ class StrategyCloseLifecycleServiceTest {
     private final QuantStrategyMapper strategyMapper = mock(QuantStrategyMapper.class);
     private final QuantSymbolMapper symbolMapper = mock(QuantSymbolMapper.class);
     private final QuantTradeNotificationService notificationService = mock(QuantTradeNotificationService.class);
+    private final TradeDecisionLogService decisionLogs = mock(TradeDecisionLogService.class);
     private final StrategyCloseLifecycleService service =
-        new StrategyCloseLifecycleService(strategyMapper, symbolMapper, notificationService);
+        new StrategyCloseLifecycleService(strategyMapper, symbolMapper, notificationService, decisionLogs);
 
     @Test
     void dispatchesLiveCloseByExchangeOrderWhenOrderIdExists() {
@@ -51,6 +60,36 @@ class StrategyCloseLifecycleServiceTest {
             "ETHUSDT", "SHORT", quantity, entryPrice, "USDT", null, null, profitRate,
             "TAKE_PROFIT", "止盈平仓");
         verifyNoMoreInteractions(notificationService);
+    }
+
+    @Test
+    void recordsConfirmedCloseOrderAndQueuesNotification() {
+        QuantCredential credential = new QuantCredential();
+        credential.setId(3L);
+        QuantStrategy strategy = new QuantStrategy();
+        QuantSymbol symbol = new QuantSymbol();
+        symbol.setQuoteAsset("USDT");
+        QuantStrategyPositionState state = new QuantStrategyPositionState();
+        state.setInstanceId(2L);
+        state.setDirection("LONG");
+        state.setEntryPrice(new BigDecimal("100"));
+        state.setOpenedAt(LocalDateTime.of(2026, 12, 3, 10, 0));
+        state.setMaximumReturnRate(new BigDecimal("0.2"));
+        state.setTrailingStopRoi(new BigDecimal("0.1"));
+        state.setPendingAction("HARD_STOP");
+        ExchangeGateway.OrderSnapshot order = new ExchangeGateway.OrderSnapshot(
+            "BTCUSDT", 123L, "close-client", "SELL", "MARKET", "FILLED", new BigDecimal("110"),
+            BigDecimal.ONE, BigDecimal.ONE, Instant.parse("2026-12-03T10:01:00Z"),
+            new BigDecimal("110"), "LONG", true, Instant.parse("2026-12-03T10:00:59Z"), false);
+        org.mockito.Mockito.when(strategyMapper.selectById(11L)).thenReturn(strategy);
+        org.mockito.Mockito.when(symbolMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(symbol);
+
+        service.notifyCloseByOrder(state, credential, 11L, "BTCUSDT", order, "止损触发");
+
+        verify(decisionLogs).order(3L, order);
+        verify(notificationService).notifyCloseByOrder(strategy, credential, "BTCUSDT", "LONG",
+            BigDecimal.ONE, new BigDecimal("100"), 123L, "USDT", new BigDecimal("0.2"),
+            Instant.parse("2026-12-03T10:00:00Z"), new BigDecimal("0.1"), "HARD_STOP", "止损触发");
     }
 
     @Test
