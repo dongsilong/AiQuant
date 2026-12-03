@@ -112,7 +112,9 @@ class DualHedgeOrderFactRecoveryServiceTest {
         state.setPendingOrderTime(System.currentTimeMillis());
         state.setPendingTargetQuantity(new BigDecimal("2"));
         when(positionStateService.findByInstanceAndLeg(2L, "LONG")).thenReturn(state);
-        when(positionMapper.selectById(201L)).thenReturn(localPosition(201L, "LONG"));
+        QuantPosition alreadyFlatLocalPosition = localPosition(201L, "LONG");
+        alreadyFlatLocalPosition.setQuantity(BigDecimal.ZERO);
+        when(positionMapper.selectById(201L)).thenReturn(alreadyFlatLocalPosition);
 
         QuantExecutionRecord closeExecution = new QuantExecutionRecord();
         closeExecution.setCredentialId(3L);
