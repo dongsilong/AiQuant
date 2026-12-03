@@ -251,7 +251,7 @@ public class DualHedgeOrderFactRecoveryService {
     private LegResult inspectLeg(QuantStrategyHedgeRound round, ExchangeGateway.Credential credential,
                                  String leg, String idempotencyKey, String roundClientOrderId, Long roundOrderId,
                                  String persistedLegStatus, List<ExchangeGateway.PositionSnapshot> positions) {
-        if (hasPersistedClosedLeg(round, leg, positions)) {
+        if (hasPersistedClosedLeg(round, leg, persistedLegStatus, positions)) {
             log.info("双开腿已存在完整的本地关闭事实，恢复轮次腿终态 hedgeRoundKey={} instanceId={} symbol={} leg={} positionCycleKey={}",
                 round.getHedgeRoundKey(), round.getInstanceId(), round.getSymbol(), leg,
                 DualHedgePositionCycleKey.of(round.getHedgeRoundKey(), leg));
@@ -659,7 +659,7 @@ public class DualHedgeOrderFactRecoveryService {
      * 仅在策略持仓状态已经由既有平仓流程完整关闭，且本地/交易所持仓均为空时，
      * 恢复轮次中断的腿终态。快照空仓本身不足以满足此条件。
      */
-    private boolean hasPersistedClosedLeg(QuantStrategyHedgeRound round, String leg,
+    private boolean hasPersistedClosedLeg(QuantStrategyHedgeRound round, String leg, String persistedLegStatus,
                                           List<ExchangeGateway.PositionSnapshot> positions) {
         QuantStrategyPositionState state = positionStateService.findByInstanceAndLeg(round.getInstanceId(), leg);
         if (state == null || !round.getHedgeRoundKey().equals(state.getStrategyCycleKey())
@@ -670,6 +670,8 @@ public class DualHedgeOrderFactRecoveryService {
             || !round.getInstanceId().equals(state.getInstanceId())
             || state.getPositionId() == null || !"CLOSED".equalsIgnoreCase(state.getStatus())
             || state.getPositionQty() == null || state.getPositionQty().signum() != 0
+            || (!Boolean.FALSE.equals(state.getRecoveryRequired()) || !Boolean.FALSE.equals(state.getUnsafeRecovery()))
+                && !StrategyHedgeRoundService.LEG_CLOSED.equals(persistedLegStatus)
             || state.getPendingAction() != null || state.getPendingIdempotencyKey() != null
             || state.getPendingOrderId() != null || state.getPendingClientOrderId() != null
             || state.getPendingOrderTime() != null || state.getPendingTargetQuantity() != null) {
