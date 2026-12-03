@@ -148,6 +148,8 @@ class DualHedgeProtectionLifecycleServiceTest {
 
     private static QuantStrategyPositionState closedState(String leg, Long positionId) {
         QuantStrategyPositionState state = state();
+        state.setId("LONG".equals(leg) ? 101L : 102L);
+        state.setVersion(0);
         state.setLegKey(leg);
         state.setDirection(leg);
         state.setPositionCycleKey("round-1:" + leg);
@@ -461,6 +463,7 @@ class DualHedgeProtectionLifecycleServiceTest {
     private static org.dromara.quant.strategy.dualhedge.runtime.domain.QuantStrategyHedgeRound verifiedRound() {
         var round = new org.dromara.quant.strategy.dualhedge.runtime.domain.QuantStrategyHedgeRound();
         round.setHedgeRoundKey("round-1");
+        round.setStrategyId(1L);
         round.setInstanceId(2L);
         round.setCredentialId(3L);
         round.setSymbol("BTCUSDT");
@@ -472,6 +475,8 @@ class DualHedgeProtectionLifecycleServiceTest {
 
     private static QuantStrategyPositionState state() {
         QuantStrategyPositionState state = new QuantStrategyPositionState();
+        state.setId(101L);
+        state.setVersion(0);
         state.setInstanceId(2L);
         state.setLegKey("LONG");
         state.setStrategyCycleKey("round-1");
