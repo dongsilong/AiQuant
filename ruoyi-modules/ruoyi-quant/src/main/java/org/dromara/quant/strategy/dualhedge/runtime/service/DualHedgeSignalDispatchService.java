@@ -13,6 +13,8 @@ import org.dromara.quant.market.MarketStreamHub;
 import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.market.mapper.QuantSymbolMapper;
 import org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService;
+import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
+import org.dromara.quant.runtime.service.StrategyPositionStateService;
 import org.dromara.quant.strategy.dualhedge.runtime.domain.QuantStrategyHedgeRound;
 import org.dromara.quant.strategy.dualhedge.DualHedgeSlopeSignalEvaluator;
 import org.dromara.quant.strategy.domain.QuantStrategy;
@@ -43,6 +45,7 @@ public class DualHedgeSignalDispatchService {
     private static final ZoneId BUSINESS_ZONE = ZoneId.of("Asia/Shanghai");
 
     private final StrategyHedgeRoundService roundService;
+    private final StrategyPositionStateService positionStateService;
     private final StrategyHedgeRoundExecutionService executionService;
     private final TradeExecutionApplicationService tradeExecutionService;
     private final TradingPreparationService preparationService;
@@ -116,6 +119,14 @@ public class DualHedgeSignalDispatchService {
                 }
             }
         }
+    }
+
+    private static boolean hasUnresolvedPositionState(QuantStrategyPositionState state) {
+        return state != null && (!"CLOSED".equals(state.getStatus())
+            || state.getPositionQty() != null && state.getPositionQty().signum() > 0
+            || state.getPendingAction() != null
+            || Boolean.TRUE.equals(state.getRecoveryRequired())
+            || Boolean.TRUE.equals(state.getUnsafeRecovery()));
     }
 
     private void logDispatchWait(QuantStrategyHedgeRound round, String reason, String detail) {
@@ -281,6 +292,14 @@ public class DualHedgeSignalDispatchService {
                 log.info("双开超龄信号通过最新MARK斜率复核，继续交易准备与派发 hedgeRoundKey={} signalAgeMillis={} markTime={} markPrice={} referenceOpenPrice={} refreshedAngleDegrees={} thresholdDegrees={}",
                     round.getHedgeRoundKey(), signalAgeMillis, markTime, latestPrice.markPrice(),
                     round.getReferenceOpenPrice(), evaluation.angleDegrees(), evaluation.entryThresholdDegrees());
+            }
+
+            QuantStrategyPositionState longState = positionStateService.findByInstanceAndLeg(round.getInstanceId(), "LONG");
+            QuantStrategyPositionState shortState = positionStateService.findByInstanceAndLeg(round.getInstanceId(), "SHORT");
+            if (hasUnresolvedPositionState(longState) || hasUnresolvedPositionState(shortState)) {
+                logDispatchWait(round, "POSITION_STATE_RECOVERY_PENDING",
+                    "旧持仓周期尚未完成平仓、保护清理或恢复封锁");
+                return;
             }
 
             if (!roundService.tryBeginOpening(round)) {
