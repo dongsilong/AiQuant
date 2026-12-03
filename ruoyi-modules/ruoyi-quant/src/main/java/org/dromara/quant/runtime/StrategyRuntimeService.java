@@ -1250,6 +1250,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                     boolean protectionCleaned = cancelStaleProtection(runtime);
                     // 账户快照已确认空仓；公共状态迁移按保护单清理结果保留或解除恢复阻断。
                     QuantStrategyPositionState closedState = runtime.state;
+                    closedState.setPendingTargetQuantity(null);
                     closedState.setStatus("CLOSED");
                     closedState.setPositionQty(BigDecimal.ZERO);
                     stateService.updateClosedProtectionCleanup(closedState, protectionCleaned);
@@ -6331,7 +6332,8 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
 
         runtime.protectionCleanupPending = !success;
         if (state != null) {
-            // 只有保护单清理已确认成功才清除恢复标志；失败时继续 fail-closed。
+            // 普通策略由本层负责清理单持仓执行目标；公共服务只处理跨策略通用事实。
+            state.setPendingTargetQuantity(null);
             state.setStatus("CLOSED");
             state.setPositionQty(BigDecimal.ZERO);
             stateService.updateClosedProtectionCleanup(state, success);
