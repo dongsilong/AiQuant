@@ -69,6 +69,14 @@ public class DualHedgeLegClosePersistenceService {
         state.setPendingOrderTime(null);
         state.setPendingTargetQuantity(null);
         roundService.markLegClosed(round.getHedgeRoundKey(), leg);
+        var updatedRound = roundService.findByRoundKey(round.getHedgeRoundKey());
+        if (updatedRound == null || updatedRound.getVersion() == null) {
+            throw new IllegalStateException("双开腿恢复关闭后无法读取最新轮次版本");
+        }
+        round.setVersion(updatedRound.getVersion());
+        round.setStatus(updatedRound.getStatus());
+        round.setLongLegStatus(updatedRound.getLongLegStatus());
+        round.setShortLegStatus(updatedRound.getShortLegStatus());
         stateService.markClosedAwaitingCandleFence(state);
     }
 
