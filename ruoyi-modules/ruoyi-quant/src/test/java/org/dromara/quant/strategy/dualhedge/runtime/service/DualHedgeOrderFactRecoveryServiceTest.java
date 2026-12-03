@@ -532,6 +532,7 @@ class DualHedgeOrderFactRecoveryServiceTest {
     void preservesRoundClosedLegWhileCandleFenceRecoveryFlagsRemainSet() {
         QuantStrategyHedgeRound round = round();
         round.setLongLegStatus(StrategyHedgeRoundService.LEG_CLOSED);
+        round.setShortLegStatus(StrategyHedgeRoundService.LEG_CLOSED);
         stubPositions(List.of(position("LONG", "0"), position("SHORT", "0")));
         var closed = closedLeg("LONG");
         closed.setPositionId(201L);
