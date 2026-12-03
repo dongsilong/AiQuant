@@ -6,8 +6,6 @@ import org.dromara.quant.exchange.ExchangeTradingRuleCache;
 import org.dromara.quant.exchange.QuantityNormalizer;
 import org.dromara.quant.market.MarketStreamHub;
 import org.dromara.quant.execution.LiveOrderDispatcher;
-import org.dromara.quant.execution.domain.QuantExecutionRecord;
-import org.dromara.quant.execution.mapper.QuantExecutionRecordMapper;
 import org.dromara.quant.execution.TradeExecutionApplicationService;
 import org.dromara.quant.position.domain.QuantPosition;
 import org.dromara.quant.position.mapper.QuantPositionMapper;
@@ -80,9 +78,9 @@ public class ProtectionOrderService {
     @Autowired(required = false)
     private QuantStrategyMapper strategyMapper;
     @Autowired(required = false)
-    private QuantOrderMapper orderMapper;
+    private List<StrategyProtectionExecutionVerifier> strategyProtectionExecutionVerifiers = List.of();
     @Autowired(required = false)
-    private QuantExecutionRecordMapper executionRecordMapper;
+    private QuantOrderMapper orderMapper;
     /**
      * 兼容仅提供保护目标协调器以外依赖的测试与调用方。
      */
@@ -1526,13 +1524,10 @@ public class ProtectionOrderService {
             if (strategy == null) {
                 throw new IllegalStateException("策略保护单来源无法核实，保持恢复阻断");
             }
-            if ("dual_hedge_slope".equalsIgnoreCase(strategy.getPluginCode())) {
-                if (local.getStrategyInstanceId() == null || protectionJournal == null || tradeLedgerVerifier == null) {
-                    throw new IllegalStateException("双开策略保护子订单来源绑定或成交账本核验依赖不可用，保持恢复阻断");
+            for (StrategyProtectionExecutionVerifier verifier : strategyProtectionExecutionVerifiers) {
+                if (verifier.supports(strategy)) {
+                    verifier.verifyProtectionChildExecution(credentialId, credential, strategy, local, child);
                 }
-                String expectedSide = "SHORT".equalsIgnoreCase(local.getPositionSide()) ? "BUY" : "SELL";
-                tradeLedgerVerifier.verify(credentialId, credential, child,
-                    expectedSide, local.getPositionSide(), child.executedQuantity());
             }
         }
         boolean fullyFilled = "FILLED".equalsIgnoreCase(child.status())
