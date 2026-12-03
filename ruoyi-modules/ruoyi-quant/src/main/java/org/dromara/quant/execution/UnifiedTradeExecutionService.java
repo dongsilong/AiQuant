@@ -415,7 +415,7 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
                 requireFresh(openCommand);
                 balance = "PAPER".equalsIgnoreCase(runMode) ? null
                     : hedgeRoundOpen ? balanceCache.requireSnapshot(credentialId, true)
-                    : balanceCache.requireSnapshot(credentialId, true);
+                    : balanceCache.requireSnapshot(credentialId);
                 if ("LIVE".equalsIgnoreCase(runMode)) {
                     livePositionGeneration = openCapacityService.captureLivePositionGeneration(credentialId);
                 }
@@ -459,7 +459,7 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
                     if (hedgeRoundOpen) {
                         balance = balanceCache.requireSnapshot(credentialId, true);
                         openCapacityService.requireReservedCapacityAffordable(credentialId, balance);
-                    } else if (balanceCache.requireSnapshot(credentialId, true) != balance) {
+                    } else if (balanceCache.requireSnapshot(credentialId) != balance) {
                         throw new org.dromara.quant.risk.OpenCapacityService.CapacityBlockedException("账户余额在开仓准备期间变化，等待新的行情重新评估");
                     }
                 }
@@ -531,7 +531,7 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
                     if (hedgeRoundOpen) {
                         balance = balanceCache.requireSnapshot(credentialId, true);
                         openCapacityService.requireReservedCapacityAffordable(credentialId, balance);
-                    } else if (balanceCache.requireSnapshot(credentialId, true) != balance) {
+                    } else if (balanceCache.requireSnapshot(credentialId) != balance) {
                         throw new org.dromara.quant.risk.OpenCapacityService.CapacityBlockedException("账户余额在最终发单检查期间变化，等待新的行情重新评估");
                     }
                     if (livePositionGeneration == null) {
