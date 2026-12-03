@@ -141,6 +141,8 @@ class DualHedgeProtectionLifecycleServiceTest {
 
         verify(protectionService).cancelActiveProtectionOrders(3L, 201L, "round-1:LONG", true);
         verify(protectionService).cancelActiveProtectionOrders(3L, 202L, "round-1:SHORT", true);
+        verify(protectionService).cancelOrphanProtectionOrders(3L, "BTCUSDT", "LONG", true);
+        verify(protectionService).cancelOrphanProtectionOrders(3L, "BTCUSDT", "SHORT", true);
         verify(entryGuardService, times(2)).blockClosedCandle(2L, 3L, "BTCUSDT",
             java.time.Instant.parse("2026-12-03T06:00:00Z"));
         assertEquals(false, longState.getRecoveryRequired());
