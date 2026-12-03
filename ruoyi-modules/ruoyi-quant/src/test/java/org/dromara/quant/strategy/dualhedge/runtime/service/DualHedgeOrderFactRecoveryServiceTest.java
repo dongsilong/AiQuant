@@ -173,6 +173,50 @@ class DualHedgeOrderFactRecoveryServiceTest {
     }
 
     @Test
+    void increasesInitialPositionQuantityWhenPartialEntryReceivesMoreFills() {
+        QuantStrategyHedgeRound round = round();
+        stubPositions(List.of(position("LONG", "3"), position("SHORT", "0")));
+        when(executionRecordService.find(3L, "round-1:LONG:OPEN"))
+            .thenReturn(execution("round-1:LONG:OPEN", "CONFIRMED"));
+        when(executionRecordService.find(3L, "round-1:SHORT:OPEN"))
+            .thenReturn(execution("round-1:SHORT:OPEN", "FAILED"));
+        when(orderMapper.selectList(any(Wrapper.class))).thenReturn(List.of());
+        var entryTrade = trade(101L, "LONG", "BUY");
+        entryTrade.setQuantity(new BigDecimal("3"));
+        when(tradeMapper.selectList(any(Wrapper.class))).thenReturn(List.of(entryTrade), List.of(entryTrade));
+        when(gateway.queryOrder(credential, "BTCUSDT", 101L, "client-long"))
+            .thenReturn(new ExchangeGateway.OrderSnapshot("BTCUSDT", 101L, "client-long", "BUY", "MARKET",
+                "PARTIALLY_FILLED", BigDecimal.ZERO, new BigDecimal("4"), new BigDecimal("3"),
+                Instant.now(), new BigDecimal("100"), "LONG", false, Instant.now(), false));
+        when(orderLedgerService.syncSnapshot(eq(3L), eq("BTCUSDT"), any(ExchangeGateway.OrderSnapshot.class)))
+            .thenAnswer(invocation -> ledgerOrder(invocation.getArgument(2)));
+        when(orderMapper.mergeExchangeFactIfMonotonic(any())).thenReturn(1);
+        var existingState = new org.dromara.quant.runtime.domain.QuantStrategyPositionState();
+        existingState.setId(501L);
+        existingState.setVersion(4);
+        existingState.setInstanceId(2L);
+        existingState.setLegKey("LONG");
+        existingState.setDirection("LONG");
+        existingState.setStatus("OPEN");
+        existingState.setStrategyCycleKey("round-1");
+        existingState.setPositionCycleKey(org.dromara.quant.strategy.dualhedge.DualHedgePositionCycleKey.of("round-1", "LONG"));
+        existingState.setPositionId(201L);
+        existingState.setEntryPrice(new BigDecimal("100"));
+        existingState.setPositionQty(new BigDecimal("2"));
+        existingState.setInitialPositionQty(new BigDecimal("2"));
+        when(positionStateService.findByInstanceAndLeg(2L, "LONG")).thenReturn(existingState);
+        QuantPosition updatedLocalPosition = localPosition(201L, "LONG");
+        updatedLocalPosition.setQuantity(new BigDecimal("3"));
+        when(positionMapper.selectOne(any(Wrapper.class))).thenReturn(updatedLocalPosition);
+
+        service.inspect(round, credential);
+
+        assertEquals(0, new BigDecimal("3").compareTo(existingState.getPositionQty()));
+        assertEquals(0, new BigDecimal("3").compareTo(existingState.getInitialPositionQty()));
+        verify(positionStateService).save(existingState);
+    }
+
+    @Test
     void duplicateEntryTradeIdsCannotVerifyPartialExposure() {
         QuantStrategyHedgeRound round = round();
         stubPositions(List.of(position("LONG", "2"), position("SHORT", "0")));
