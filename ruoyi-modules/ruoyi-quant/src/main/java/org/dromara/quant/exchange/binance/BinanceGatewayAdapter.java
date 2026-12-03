@@ -1593,7 +1593,7 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
         return data.stream().map(item -> new ProtectionOrderSnapshot(string(item, "getSymbol"), number(item, "getAlgoId"), string(item, "getClientAlgoId"), normalizeAlgoStatus(string(item,
             "getAlgoStatus")), string(item, "getSide"), string(item, "getPositionSide"), string(item, "getOrderType"), decimal(string(item, "getQuantity")), decimal(string(item,
             "getTriggerPrice")), instant(number(item, "getUpdateTime")), null, nullableBoolean(item, "getReduceOnly"), nullableBoolean(item, "getClosePosition"),
-            null, null, instantNullable(number(item, "getCreateTime")))).filter(item -> symbol == null || symbol.equalsIgnoreCase(item.symbol())).toList();
+            null, null, instantNullable(number(item, "getCreateTime")), null, string(item, "getWorkingType"))).filter(item -> symbol == null || symbol.equalsIgnoreCase(item.symbol())).toList();
     }
 
     /**
@@ -1687,7 +1687,7 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
             return new ProtectionOrderSnapshot(string(data, "getSymbol"), number(data, "getAlgoId"), string(data, "getClientAlgoId"), status, string(data, "getSide"), string(data,
                 "getPositionSide"), string(data, "getOrderType"), decimal(string(data, "getQuantity")), decimal(string(data, "getTriggerPrice")),
                 instant(number(data, "getUpdateTime")), protectionExecutedQuantity(status, decimalNullable(string(data, "getActualQty")), actualOrderId), nullableBoolean(data, "getReduceOnly"), nullableBoolean(data, "getClosePosition"), actualOrderId,
-                decimal(string(data, "getActualPrice")), instantNullable(number(data, "getCreateTime")), instantPositiveNullable(number(data, "getTriggerTime")));
+                decimal(string(data, "getActualPrice")), instantNullable(number(data, "getCreateTime")), instantPositiveNullable(number(data, "getTriggerTime")), string(data, "getWorkingType"));
         } finally {
             long totalNanos = System.nanoTime() - totalStartedAt;
             long totalMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(totalNanos);
@@ -1851,7 +1851,7 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
         Long updateTime = item.getUpdateTime() == null ? item.getCreateTime() : item.getUpdateTime();
         return new ProtectionOrderSnapshot(item.getSymbol(), item.getAlgoId(), item.getClientAlgoId(), status, item.getSide(), item.getPositionSide(), item.getOrderType(),
             decimal(item.getQuantity()), decimal(item.getTriggerPrice()), instant(updateTime), executedQuantity, item.getReduceOnly(), item.getClosePosition(),
-            actualOrderId, decimal(item.getActualPrice()), instantNullable(item.getCreateTime()), instantPositiveNullable(number(item, "getTriggerTime")));
+            actualOrderId, decimal(item.getActualPrice()), instantNullable(item.getCreateTime()), instantPositiveNullable(number(item, "getTriggerTime")), string(item, "getWorkingType"));
     }
 
     private static boolean isProtectionOrderAbsent(com.binance.connector.client.common.ApiException exception) {
