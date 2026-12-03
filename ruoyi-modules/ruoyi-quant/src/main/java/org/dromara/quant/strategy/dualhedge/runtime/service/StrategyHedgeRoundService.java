@@ -141,7 +141,7 @@ public class StrategyHedgeRoundService {
      */
     public java.util.List<QuantStrategyHedgeRound> findPendingRecoveryRounds() {
         return mapper.selectList(new LambdaQueryWrapper<QuantStrategyHedgeRound>()
-            .in(QuantStrategyHedgeRound::getStatus, STATUS_OPENING, STATUS_DEGRADED)
+            .in(QuantStrategyHedgeRound::getStatus, STATUS_OPENING, STATUS_DEGRADED, STATUS_CLOSING)
             .orderByAsc(QuantStrategyHedgeRound::getUpdatedAt)
             .last("LIMIT 100"));
     }
