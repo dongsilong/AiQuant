@@ -8,6 +8,7 @@ import org.dromara.quant.credential.domain.QuantCredential;
 import org.dromara.quant.credential.mapper.QuantCredentialMapper;
 import org.dromara.quant.execution.ExecutionRecordService;
 import org.dromara.quant.execution.OrderLedgerService;
+import org.dromara.quant.execution.TradeExecutionApplicationService;
 import org.dromara.quant.execution.domain.QuantExecutionRecord;
 import org.dromara.quant.account.domain.QuantTrade;
 import org.dromara.quant.account.mapper.QuantTradeMapper;
@@ -42,6 +43,7 @@ import java.util.concurrent.ConcurrentHashMap;
 public class DualHedgeOrderFactRecoveryService {
     private final StrategyHedgeRoundService roundService;
     private final ExecutionRecordService executionRecordService;
+    private final TradeExecutionApplicationService tradeExecutionService;
     private final QuantOrderMapper orderMapper;
     private final QuantTradeMapper tradeMapper;
     private final OrderLedgerService orderLedgerService;
@@ -94,6 +96,8 @@ public class DualHedgeOrderFactRecoveryService {
             round.getLongClientOrderId(), round.getLongOrderId(), round.getLongLegStatus(), positions);
         LegResult shortResult = inspectLeg(round, credential, "SHORT", round.getShortIdempotencyKey(),
             round.getShortClientOrderId(), round.getShortOrderId(), round.getShortLegStatus(), positions);
+        releaseUnsubmittedCapacity(round, "LONG", longResult.status());
+        releaseUnsubmittedCapacity(round, "SHORT", shortResult.status());
 
         applyLeg(round, "LONG", longResult);
         applyLeg(round, "SHORT", shortResult);
@@ -153,6 +157,19 @@ public class DualHedgeOrderFactRecoveryService {
         }
         return new RecoveryResult(longResult.status(), shortResult.status(), round.getStatus(),
             longResult.exchangeOrderFound(), shortResult.exchangeOrderFound());
+    }
+
+    private void releaseUnsubmittedCapacity(QuantStrategyHedgeRound round, String leg, String resolvedStatus) {
+        if (!DualHedgeLegStateResolver.NOT_DISPATCHED.equals(resolvedStatus)) {
+            return;
+        }
+        try {
+            tradeExecutionService.releaseHedgeLegReservationIfNotDispatched(round.getCredentialId(),
+                idempotencyKeyFor(round, leg));
+        } catch (RuntimeException ex) {
+            log.error("双开恢复确认订单未派发，但容量预留释放失败 hedgeRoundKey={} credentialId={} symbol={} leg={}",
+                round.getHedgeRoundKey(), round.getCredentialId(), round.getSymbol(), leg, ex);
+        }
     }
 
     private boolean matchesProtectionPosition(QuantStrategyHedgeRound round, String leg,
