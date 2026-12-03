@@ -10,6 +10,7 @@ import org.dromara.quant.notification.QuantTradeNotificationService;
 import org.dromara.quant.strategy.domain.QuantStrategy;
 import org.dromara.quant.strategy.mapper.QuantStrategyMapper;
 import org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService;
+import org.dromara.quant.runtime.coordination.StrategyEntryGuardService;
 import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
 import org.dromara.quant.runtime.service.StrategyPositionStateService;
 import org.dromara.quant.strategy.dualhedge.DualHedgePositionCycleKey;
@@ -38,6 +39,7 @@ public class StrategyHedgeRoundExecutionService {
     private final TradeExecutionApplicationService executionService;
     private final TradingPreparationService preparationService;
     private final StrategyRuntimeLeaseService leaseService;
+    private final StrategyEntryGuardService entryGuardService;
     private final QuantStrategyMapper strategyMapper;
     private final QuantTradeNotificationService notificationService;
 
@@ -76,6 +78,12 @@ public class StrategyHedgeRoundExecutionService {
         if (quantity.signum() <= 0) {
             abortBeforeDispatch(round);
             return new DispatchResult("ABORTED", "按参考价格计算的开仓数量无效");
+        }
+
+        if (round.getEntryKlineOpenTime() == null || !entryGuardService.isEntryClaimOwnedBy(
+            round.getInstanceId(), round.getCredentialId(), round.getSymbol(), round.getEntryKlineOpenTime())) {
+            abortBeforeDispatch(round);
+            return new DispatchResult("ABORTED", "本轮开仓 K 线保护已被关闭封锁或不再归当前实例持有，未发送订单");
         }
 
         if (round.getLongIdempotencyKey() == null || round.getLongIdempotencyKey().isBlank()) {
