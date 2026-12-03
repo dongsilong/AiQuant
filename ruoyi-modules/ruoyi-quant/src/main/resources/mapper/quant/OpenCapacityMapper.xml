@@ -21,7 +21,8 @@ WHERE i.credential_id=#{credentialId}
 FROM quant_open_capacity r
 LEFT JOIN quant_execution_record e
   ON e.credential_id=r.credential_id AND e.idempotency_key=r.idempotency_key
-LEFT JOIN quant_strategy_position_state s ON s.instance_id=r.instance_id
+LEFT JOIN quant_strategy_position_state s
+  ON s.instance_id=r.instance_id AND s.direction=r.position_side
 WHERE r.credential_id=#{credentialId} AND r.status='RESERVED']]></select>
     <update id="release" timeout="3"><![CDATA[UPDATE quant_open_capacity SET status='RELEASED', updated_at=CURRENT_TIMESTAMP
 WHERE credential_id=#{credentialId} AND idempotency_key=#{key} AND status='RESERVED']]></update>
