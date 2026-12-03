@@ -40,6 +40,7 @@ public class ExchangeOrderTradeLedgerVerifier {
         reconciliationService.recoverOrderTrades(credentialId, credential, order);
         List<QuantTrade> trades = tradeMapper.selectList(new LambdaQueryWrapper<QuantTrade>()
             .eq(QuantTrade::getCredentialId, credentialId)
+            .eq(QuantTrade::getSymbol, order.symbol())
             .eq(QuantTrade::getExchangeOrderId, order.orderId()));
         if (trades == null || trades.isEmpty()) {
             throw new IllegalStateException("精确订单尚无可核验的本地逐笔成交记录");
