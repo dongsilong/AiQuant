@@ -23,6 +23,55 @@ public class DualHedgeLegClosePersistenceService {
     private final StrategyHedgeRoundService roundService;
     private final StrategyPositionStateService stateService;
 
+    /**
+     * 恢复已由完整交易事实证明的整腿关闭。允许交易所对账已先将本地持仓数量归零，
+     * 但仍要求状态周期、持仓 ID 和轮次归属完全一致。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void persistRecoveredClosed(QuantStrategyPositionState state, QuantPosition position,
+                                       org.dromara.quant.strategy.dualhedge.runtime.domain.QuantStrategyHedgeRound round,
+                                       String leg) {
+        if (state == null || position == null || round == null || state.getPositionId() == null
+            || !state.getPositionId().equals(position.getId())
+            || state.getInstanceId() == null || !state.getInstanceId().equals(round.getInstanceId())
+            || state.getStrategyCycleKey() == null || !state.getStrategyCycleKey().equals(round.getHedgeRoundKey())
+            || state.getPositionCycleKey() == null
+            || !DualHedgePositionCycleKey.of(round.getHedgeRoundKey(), leg).equals(state.getPositionCycleKey())
+            || !leg.equals(state.getLegKey()) || !leg.equalsIgnoreCase(state.getDirection())
+            || !("OPEN".equalsIgnoreCase(state.getStatus()) || "CLOSING".equalsIgnoreCase(state.getStatus())
+                || "EXIT_PENDING".equalsIgnoreCase(state.getStatus()))
+            || state.getPositionQty() == null || state.getPositionQty().signum() <= 0
+            || position.getQuantity() == null
+            || position.getQuantity().signum() != 0
+                && position.getQuantity().compareTo(state.getPositionQty()) != 0
+            || position.getCredentialId() == null || !position.getCredentialId().equals(round.getCredentialId())
+            || position.getSymbol() == null || !position.getSymbol().equalsIgnoreCase(round.getSymbol())
+            || position.getPositionSide() == null || !leg.equalsIgnoreCase(position.getPositionSide())) {
+            throw new IllegalStateException("双开腿恢复关闭的持仓身份、数量或周期不一致，拒绝提交关闭状态");
+        }
+        var persistedRound = roundService.findByRoundKey(round.getHedgeRoundKey());
+        if (persistedRound == null || !round.getInstanceId().equals(persistedRound.getInstanceId())
+            || !round.getCredentialId().equals(persistedRound.getCredentialId())
+            || !round.getSymbol().equalsIgnoreCase(persistedRound.getSymbol())) {
+            throw new IllegalStateException("双开腿恢复关闭轮次归属不一致，拒绝提交关闭状态");
+        }
+        if (position.getQuantity().signum() > 0) {
+            position.setQuantity(BigDecimal.ZERO);
+            position.setUpdatedAt(LocalDateTime.now(ZoneOffset.UTC));
+            if (positionMapper.updateById(position) != 1) {
+                throw new IllegalStateException("双开腿恢复关闭时本地持仓归零失败");
+            }
+        }
+        state.setPendingAction(null);
+        state.setPendingIdempotencyKey(null);
+        state.setPendingClientOrderId(null);
+        state.setPendingOrderId(null);
+        state.setPendingOrderTime(null);
+        state.setPendingTargetQuantity(null);
+        roundService.markLegClosed(round.getHedgeRoundKey(), leg);
+        stateService.markClosedAwaitingCandleFence(state);
+    }
+
     @Transactional(rollbackFor = Exception.class)
     public void persistClosed(QuantStrategyPositionState state, QuantPosition position) {
         if (state == null || position == null || state.getPositionId() == null
