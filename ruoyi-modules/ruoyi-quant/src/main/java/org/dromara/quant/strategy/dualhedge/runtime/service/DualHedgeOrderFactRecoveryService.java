@@ -375,7 +375,11 @@ public class DualHedgeOrderFactRecoveryService {
         }
         if (DualHedgeLegStateResolver.CONFLICT.equals(status)
             && positionQuantity.signum() == 0 && matchedPosition != null
-            && protectionSummary.complete() && executed != null && executed.signum() > 0
+            && !identityConflict && tradeFactsComplete
+            && "FILLED".equalsIgnoreCase(orderStatus)
+            && original != null && executed != null && executed.signum() > 0
+            && executed.compareTo(original) == 0
+            && protectionSummary.complete()
             && protectionSummary.totalExecutedQuantity().compareTo(executed) == 0
             && protectionSummary.hardStopExecutedQuantity().signum() > 0
             && positions.stream().anyMatch(position -> round.getSymbol().equalsIgnoreCase(position.symbol())
