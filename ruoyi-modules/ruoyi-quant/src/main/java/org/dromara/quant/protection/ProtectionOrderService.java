@@ -3237,40 +3237,43 @@ public class ProtectionOrderService {
             || (positionSide != null && !Set.of("LONG", "SHORT").contains(positionSide.toUpperCase(java.util.Locale.ROOT)))) {
             return false;
         }
-        var query = new LambdaQueryWrapper<QuantProtectionOrder>().eq(QuantProtectionOrder::getCredentialId, credentialId)
+        var orphanQuery = new LambdaQueryWrapper<QuantProtectionOrder>()
+            .eq(QuantProtectionOrder::getCredentialId, credentialId)
             .isNull(QuantProtectionOrder::getPositionId)
             .in(QuantProtectionOrder::getStatus, ACTIVE_STATUSES);
         if (symbol != null && !symbol.isBlank()) {
-            query.eq(QuantProtectionOrder::getSymbol, symbol);
+            orphanQuery.eq(QuantProtectionOrder::getSymbol, symbol);
         }
         if (positionSide != null) {
-            query.eq(QuantProtectionOrder::getPositionSide, positionSide.toUpperCase(java.util.Locale.ROOT));
+            orphanQuery.eq(QuantProtectionOrder::getPositionSide, positionSide.toUpperCase(java.util.Locale.ROOT));
         }
-        List<QuantProtectionOrder> orders = mapper.selectList(query);
+        List<QuantProtectionOrder> orders = mapper.selectList(orphanQuery);
         for (QuantProtectionOrder order : orders) {
-            String positionSide = Objects.toString(order.getPositionSide(), "").toUpperCase(java.util.Locale.ROOT);
-            String expectedOrderSide = "LONG".equals(positionSide) ? "SELL" : "SHORT".equals(positionSide) ? "BUY" : null;
+            String orderPositionSide = Objects.toString(order.getPositionSide(), "").toUpperCase(java.util.Locale.ROOT);
+            String expectedOrderSide = "LONG".equals(orderPositionSide) ? "SELL" : "SHORT".equals(orderPositionSide) ? "BUY" : null;
             if (order.getClientOrderId() == null || !order.getClientOrderId().startsWith("QFTP_")
                 || !"EXCHANGE_CONDITIONAL".equalsIgnoreCase(order.getProtectionType())
                 || !"TAKE_PROFIT_MARKET".equalsIgnoreCase(order.getOrderType())
                 || expectedOrderSide == null
                 || order.getQuantity() == null || order.getQuantity().signum() <= 0
-                || !isExchangePositionFlatForOrphanProtection(credentialId, order.getSymbol(), positionSide)) {
+                || !isExchangePositionFlatForOrphanProtection(credentialId, order.getSymbol(), orderPositionSide)) {
                 continue;
             }
 
-            List<QuantOrder> pendingEntries = orderMapper.selectList(new LambdaQueryWrapper<QuantOrder>()
+            var pendingEntryQuery = new LambdaQueryWrapper<QuantOrder>()
                 .eq(QuantOrder::getCredentialId, credentialId)
                 .eq(QuantOrder::getSymbol, order.getSymbol())
-                .eq(QuantOrder::getSide, "LONG".equals(positionSide) ? "BUY" : "SELL")
+                .eq(QuantOrder::getSide, "LONG".equals(orderPositionSide) ? "BUY" : "SELL")
                 .in(QuantOrder::getStatus, "NEW", "PARTIALLY_FILLED", "ACCEPTED", "PENDING", "UNKNOWN", "DISPATCHING", "PREPARED")
-                .and(query -> query.isNull(QuantOrder::getPositionSide)
-                    .or().eq(QuantOrder::getPositionSide, positionSide)
+                .and(scope -> scope.isNull(QuantOrder::getPositionSide)
+                    .or().eq(QuantOrder::getPositionSide, orderPositionSide)
                     .or().eq(QuantOrder::getPositionSide, "BOTH"))
-                .and(query -> query.isNull(QuantOrder::getReduceOnly).or().eq(QuantOrder::getReduceOnly, false)));
+                .and(reduceOnly -> reduceOnly.isNull(QuantOrder::getReduceOnly)
+                    .or().eq(QuantOrder::getReduceOnly, false));
+            List<QuantOrder> pendingEntries = orderMapper.selectList(pendingEntryQuery);
             if (pendingEntries == null || !pendingEntries.isEmpty()) {
                 log.warn("孤儿首止盈单对应方向仍有未决开仓订单，暂不撤销 credentialId={} symbol={} positionSide={} clientAlgoId={}",
-                    credentialId, order.getSymbol(), positionSide, order.getClientOrderId());
+                    credentialId, order.getSymbol(), orderPositionSide, order.getClientOrderId());
                 continue;
             }
             if (!cancelProtected(credentialId, order, live, Set.of("CANCELED", "EXPIRED", "REJECTED"), true)) {
