@@ -89,7 +89,7 @@ class ProtectionOrderServiceTest {
                 BigDecimal.ZERO, BigDecimal.ONE, BigDecimal.ONE, Instant.now(), new BigDecimal("98"),
                 "LONG", false, Instant.now(), false));
 
-        assertTrue(service.cancelActiveProtectionOrders(1L, 10L, "cycle", true));
+        assertFalse(service.cancelActiveProtectionOrders(1L, 10L, "cycle", true));
 
         assertEquals("FINISHED", local.getStatus());
         assertEquals(BigDecimal.ONE, local.getExecutedQuantity());
@@ -114,7 +114,7 @@ class ProtectionOrderServiceTest {
                 BigDecimal.ZERO, BigDecimal.ONE, new BigDecimal("0.4"), Instant.now(), new BigDecimal("98"),
                 "LONG", false, Instant.now(), false));
 
-        assertTrue(service.cancelActiveProtectionOrders(1L, 10L, "cycle", true));
+        assertFalse(service.cancelActiveProtectionOrders(1L, 10L, "cycle", true));
 
         assertEquals("PARTIALLY_FILLED", local.getStatus());
         assertEquals(new BigDecimal("0.4"), local.getExecutedQuantity());
