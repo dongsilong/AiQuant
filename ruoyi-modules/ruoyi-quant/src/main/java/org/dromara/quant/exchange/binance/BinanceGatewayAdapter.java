@@ -355,6 +355,7 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
         }
         String actualMode = null;
         Integer actualLeverage = null;
+        String actualPositionSide = null;
         for (var row : rows) {
             String actualSymbol = string(row, "getSymbol");
             if (!expectedSymbol.equalsIgnoreCase(actualSymbol)) {
@@ -385,11 +386,20 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
             } catch (NumberFormatException ex) {
                 throw new IllegalStateException("Binance 返回的杠杆值无效");
             }
-            if (leverage < 1 || leverage > 125 || actualMode != null && !actualMode.equals(mode) || actualLeverage != null && actualLeverage != leverage) {
-                throw new IllegalStateException("Binance 不同持仓方向的保证金/杠杆配置不一致");
+            String positionSide = string(row, "getPositionSide");
+            if (leverage < 1 || leverage > 125) {
+                throw new IllegalStateException("Binance 返回的杠杆值超出有效范围; symbol=" + expectedSymbol
+                    + "; positionSide=" + positionSide + "; leverage=" + rawLeverage);
+            }
+            if (actualMode != null && !actualMode.equals(mode) || actualLeverage != null && actualLeverage != leverage) {
+                throw new IllegalStateException("Binance 不同持仓方向的保证金/杠杆配置不一致; symbol=" + expectedSymbol
+                    + "; previousPositionSide=" + actualPositionSide + "; previousMarginMode=" + actualMode
+                    + "; previousLeverage=" + actualLeverage + "; positionSide=" + positionSide
+                    + "; marginMode=" + mode + "; leverage=" + leverage);
             }
             actualMode = mode;
             actualLeverage = leverage;
+            actualPositionSide = positionSide;
         }
         return new org.dromara.quant.exchange.ExchangeAccountPort.SymbolTradingSettings(expectedSymbol, actualMode, actualLeverage);
     }
