@@ -42,7 +42,7 @@ public class ExecutionRecordService {
         }
         Long count = mapper.selectCount(new LambdaQueryWrapper<QuantExecutionRecord>()
             .eq(QuantExecutionRecord::getStrategyId, strategyId)
-            .and(status -> status.in(QuantExecutionRecord::getExecutionStatus, "PENDING", "UNKNOWN", "CONFIRMED")
+            .and(status -> status.in(QuantExecutionRecord::getExecutionStatus, "PENDING", "DISPATCHING", "UNKNOWN", "CONFIRMED", "ACCEPTED", "PARTIALLY_FILLED", "OPEN")
                 .or(recovered -> recovered.eq(QuantExecutionRecord::getExecutionStatus, "RECOVERED")
                     .and(order -> order.isNull(QuantExecutionRecord::getExchangeOrderStatus)
                         .or().notIn(QuantExecutionRecord::getExchangeOrderStatus,
