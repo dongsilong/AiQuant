@@ -95,10 +95,6 @@ public class ProtectionOrderService {
     }
 
     /**
-     * 核验当前双开持仓周期最近一次保护退出的完整成交事实。
-     * 按当前持仓周期累计所有已确认保护子订单成交量，并与本周期初始持仓数量比较，覆盖主动 CLOSE 和保护子订单两类成交。
-     */
-    /**
      * 判断当前持仓是否具备策略/保护计算所需的有效字段。
      */
     private static boolean validPosition(QuantPosition position) {
