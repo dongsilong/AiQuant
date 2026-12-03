@@ -76,6 +76,7 @@ class ProtectionOrderServiceTest {
     void cancelRaceThatTriggersProtectionVerifiesChildFillAndReleasesSameDispatchTicket() {
         QuantProtectionOrder local = order();
         local.setPositionSide("LONG");
+        local.setPositionCycleKey("cycle");
         when(mapper.selectList(any())).thenReturn(List.of(local));
         ExchangeGateway.ProtectionOrderSnapshot triggered = new ExchangeGateway.ProtectionOrderSnapshot(
             "BTCUSDT", 55L, local.getClientOrderId(), "FINISHED", "SELL", "LONG", "STOP_MARKET",
@@ -100,6 +101,7 @@ class ProtectionOrderServiceTest {
     void cancelRaceWithTerminalPartialProtectionFillPersistsPartialFillBeforeReleasingTicket() {
         QuantProtectionOrder local = order();
         local.setPositionSide("LONG");
+        local.setPositionCycleKey("cycle");
         when(mapper.selectList(any())).thenReturn(List.of(local));
         ExchangeGateway.ProtectionOrderSnapshot triggered = new ExchangeGateway.ProtectionOrderSnapshot(
             "BTCUSDT", 55L, local.getClientOrderId(), "FINISHED", "SELL", "LONG", "STOP_MARKET",
@@ -124,6 +126,7 @@ class ProtectionOrderServiceTest {
     void cancelRaceWithNonTerminalProtectionChildKeepsDispatchTicketUnknown() {
         QuantProtectionOrder local = order();
         local.setPositionSide("LONG");
+        local.setPositionCycleKey("cycle");
         when(mapper.selectList(any())).thenReturn(List.of(local));
         ExchangeGateway.ProtectionOrderSnapshot triggered = new ExchangeGateway.ProtectionOrderSnapshot(
             "BTCUSDT", 55L, local.getClientOrderId(), "FINISHED", "SELL", "LONG", "STOP_MARKET",
