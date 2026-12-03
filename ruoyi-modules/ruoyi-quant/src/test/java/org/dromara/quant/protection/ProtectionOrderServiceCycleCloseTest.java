@@ -92,6 +92,36 @@ class ProtectionOrderServiceCycleCloseTest {
             "round-long", "BTCUSDT", "LONG", decimal("1.1"), stateUpdatedAt()));
     }
 
+    @Test
+    void acceptsCycleCloseProvenByStrategyExecutionRecordAndOrderLedger() {
+        QuantProtectionOrder canceledProtection = protection();
+        canceledProtection.setStatus("CANCELED");
+        canceledProtection.setExecutedQuantity(BigDecimal.ZERO);
+        QuantExecutionRecord execution = new QuantExecutionRecord();
+        execution.setCredentialId(7L);
+        execution.setStrategyId(11L);
+        execution.setStrategyInstanceId(12L);
+        execution.setOperationType("CLOSE");
+        execution.setSymbol("BTCUSDT");
+        execution.setIdempotencyKey("DUAL_HEDGE:round-long:EXIT:HARD_STOP:1764763200000");
+        execution.setClientOrderId("child-201");
+        execution.setExchangeOrderId(201L);
+        execution.setExecutionStatus("RECOVERED");
+        QuantOrder closeOrder = child();
+        closeOrder.setIdempotencyKey(execution.getIdempotencyKey());
+        closeOrder.setStrategyId(11L);
+        closeOrder.setStrategyInstanceId(12L);
+        when(protectionMapper.selectList(any())).thenReturn(List.of(canceledProtection));
+        when(executionRecordMapper.selectList(any())).thenReturn(List.of(execution));
+        when(orderMapper.selectList(any())).thenReturn(List.of(closeOrder));
+        when(gateway.queryOrder(any(), any(), any(), any())).thenReturn(exchangeOrder());
+
+        assertTrue(service.verifyDualHedgeProtectionCycleClose(7L, credential(), 11L, 12L, 13L,
+            "round-long", "BTCUSDT", "LONG", decimal("1")));
+
+        verify(ledgerVerifier).verify(7L, credential(), exchangeOrder(), "SELL", "LONG", decimal("1"));
+    }
+
     private static QuantProtectionOrder protection() {
         QuantProtectionOrder value = new QuantProtectionOrder();
         value.setId(101L);
