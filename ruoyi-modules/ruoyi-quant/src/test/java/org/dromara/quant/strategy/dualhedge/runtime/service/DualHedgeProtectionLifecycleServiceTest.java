@@ -195,6 +195,29 @@ class DualHedgeProtectionLifecycleServiceTest {
     }
 
     @Test
+    void continuesProtectingOpenLegWhenOtherLegIsClosedAndRoundIsClosing() {
+        QuantStrategyPositionState state = state();
+        var round = verifiedRound();
+        round.setStatus(StrategyHedgeRoundService.STATUS_CLOSING);
+        round.setShortLegStatus(StrategyHedgeRoundService.LEG_CLOSED);
+        when(roundService.findByRoundKey("round-1")).thenReturn(round);
+        QuantCredential credential = new QuantCredential();
+        credential.setId(3L);
+        credential.setRunMode("TESTNET");
+        when(executionService.requireCredential(3L)).thenReturn(credential);
+        when(protectionService.ensureMarginHardStop(eq(3L), any(QuantPosition.class),
+            eq(new BigDecimal("0.03")), eq(true)))
+            .thenReturn(new org.dromara.quant.protection.domain.QuantProtectionOrder());
+
+        service.ensureExchangeProtections(state, position());
+
+        verify(protectionService).ensureMarginHardStop(eq(3L), any(QuantPosition.class),
+            eq(new BigDecimal("0.03")), eq(true));
+        verify(protectionService).syncStrategyProtections(eq(3L), any(QuantPosition.class),
+            eq(new BigDecimal("2")), anyList(), isNull(), eq(BigDecimal.ZERO), eq(true));
+    }
+
+    @Test
     void refusesProtectionWhenRoundLegHasNotBeenVerifiedOpen() {
         QuantStrategyPositionState state = state();
         var round = verifiedRound();
