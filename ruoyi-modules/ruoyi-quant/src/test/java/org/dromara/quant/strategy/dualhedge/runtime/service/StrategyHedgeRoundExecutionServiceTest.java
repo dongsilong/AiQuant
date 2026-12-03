@@ -117,7 +117,7 @@ class StrategyHedgeRoundExecutionServiceTest {
             any(), any(), eq(10), isNull(), any(), anyLong(), anyString());
         verify(roundService, times(4)).save(round);
         var inOrder = inOrder(executionService);
-        inOrder.verify(executionService).reserveRuntimeOpenCapacityBatch(anyList(), eq(true));
+        inOrder.verify(executionService).reserveRuntimeOpenCapacityBatch(anyList(), eq(true), eq(true));
         inOrder.verify(executionService).openByRuntimeWithOutcomeClassification(eq(3L), eq(1L), eq(2L), eq("BTCUSDT"), eq("BUY"), eq("LONG"),
             any(), eq(new BigDecimal("100")), eq(10), eq("ISOLATED"), eq("round-1:LONG:OPEN"), any(), eq(1L), eq(org.dromara.quant.strategy.dualhedge.DualHedgePositionCycleKey.of("round-1", "LONG")));
         inOrder.verify(executionService).openByRuntimeWithOutcomeClassification(eq(3L), eq(1L), eq(2L), eq("BTCUSDT"), eq("SELL"), eq("SHORT"),
@@ -130,7 +130,7 @@ class StrategyHedgeRoundExecutionServiceTest {
         when(preparationService.requireReady(3L, "BTCUSDT", 10, "ISOLATED"))
             .thenReturn(new TradingPreparationService.Prepared(new ExchangeGateway.PositionMode(true), null, Long.MAX_VALUE));
         doThrow(new org.dromara.quant.risk.OpenCapacityService.CapacityBlockedException("容量不足"))
-            .when(executionService).reserveRuntimeOpenCapacityBatch(anyList(), eq(true));
+            .when(executionService).reserveRuntimeOpenCapacityBatch(anyList(), eq(true), eq(true));
 
         var result = service.dispatchOpening(round, new BigDecimal("100"), Instant.parse("2026-11-25T07:00:00Z"), 1L);
 
