@@ -1592,7 +1592,7 @@ public class ProtectionOrderService {
                 // 立即核验同一快照对应的子订单和成交账本，不必等待下一轮 UNKNOWN 恢复。
                 ExchangeGateway.ProtectionOrderSnapshot triggered = gateway.queryProtectionOrder(credential,
                     local.getExchangeOrderId(), local.getClientOrderId(), local.getSymbol(), local.getCreatedAtEpochMillis());
-                if (triggered != null && "FINISHED".equalsIgnoreCase(triggered.status())) {
+                if (triggered != null && ("FINISHED".equalsIgnoreCase(triggered.status()) || triggered.actualOrderId() != null)) {
                     terminalAlgoId = persistVerifiedTriggeredProtection(credentialId, local, credential, triggered);
                     if (terminalAlgoId != null) {
                         // 触发成交虽已核实并可释放票据，但不能让上层沿用撤单前的持仓快照继续推进。
@@ -1958,7 +1958,8 @@ public class ProtectionOrderService {
         // normalize positionSide/reduceOnly differently in terminal history; only this metadata
         // mismatch may be ignored, and only when every other identity field matches exactly.
         boolean terminalModeMetadataOnly = isTerminalUnfilledModeMetadataMismatch(identityMismatchReason, actual, statusAllowed, executionKnown, requireUnfilled);
-        if (!statusAllowed || !executionKnown || !unfilledWhenRequired || !identityMatches && !terminalModeMetadataOnly) {
+        if (!statusAllowed || actual.actualOrderId() != null || !executionKnown || !unfilledWhenRequired
+            || !identityMatches && !terminalModeMetadataOnly) {
             log.warn("保护单终态记录不满足释放条件，保持派发阻断: accountId={}, symbol={}, clientAlgoId={}, runMode={}, exchangeStatus={}, executedQuantity={}, " +
                 "statusAllowed={}, executionKnown={}, unfilledWhenRequired={}, identityMatches={}, identityMismatchReason={}, localAlgoId={}, exchangeAlgoId={}, " +
                 "localType={}, exchangeType={}, localQuantity={}, exchangeQuantity={}, localTriggerPrice={}, exchangeTriggerPrice={}, localPositionSide={}, " +
