@@ -95,15 +95,15 @@ public class ProtectionOrderService {
 
     /**
      * 核验当前双开持仓周期最近一次保护退出的完整成交事实。
-     * 按当前持仓周期累计所有已确认保护子订单成交量，并与扣除本地止盈后的预期交易所减仓量比较。
+     * 按当前持仓周期累计所有已确认保护子订单成交量，并与本周期初始持仓数量比较，覆盖主动 CLOSE 和保护子订单两类成交。
      */
     public boolean verifyDualHedgeProtectionCycleClose(Long credentialId, ExchangeGateway.Credential credential,
             Long strategyId, Long instanceId, Long positionId, String positionCycleKey, String symbol,
-            String positionSide, BigDecimal expectedCycleExchangeQuantity) {
+            String positionSide, BigDecimal expectedTotalCloseQuantity) {
         if (credentialId == null || credential == null || strategyId == null || instanceId == null
             || positionId == null || positionCycleKey == null || positionCycleKey.isBlank()
             || symbol == null || symbol.isBlank() || positionSide == null
-            || expectedCycleExchangeQuantity == null || expectedCycleExchangeQuantity.signum() <= 0
+            || expectedTotalCloseQuantity == null || expectedTotalCloseQuantity.signum() <= 0
             || orderMapper == null || executionRecordMapper == null
             || tradeLedgerVerifier == null || strategyMapper == null) {
             return false;
@@ -204,7 +204,7 @@ public class ProtectionOrderService {
             BigDecimal activeCloseQuantity = verifyDualHedgeActiveCloseOrders(credentialId, credential,
                 strategyId, instanceId, positionCycleKey, symbol, positionSide);
             return (hasVerifiedFill || activeCloseQuantity.signum() > 0)
-                && verifiedQuantity.add(activeCloseQuantity).compareTo(expectedCycleExchangeQuantity) == 0;
+                && verifiedQuantity.add(activeCloseQuantity).compareTo(expectedTotalCloseQuantity) == 0;
         } catch (RuntimeException ex) {
             log.warn("双开保护退出周期成交证据核验未完成，保持恢复阻断 accountId={} symbol={} positionId={} cycleKey={} errorType={}",
                 credentialId, symbol, positionId, positionCycleKey, ex.getClass().getSimpleName());
