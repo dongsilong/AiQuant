@@ -437,6 +437,7 @@ class DualHedgeOrderFactRecoveryServiceTest {
         QuantStrategyHedgeRound round = round();
         stubPositions(List.of(position("LONG", "0"), position("SHORT", "0")));
         var uncertainClosed = closedLeg("LONG");
+        uncertainClosed.setPositionId(201L);
         uncertainClosed.setRecoveryRequired(true);
         uncertainClosed.setUnsafeRecovery(true);
         when(positionStateService.findByInstanceAndLeg(2L, "LONG")).thenReturn(uncertainClosed);
