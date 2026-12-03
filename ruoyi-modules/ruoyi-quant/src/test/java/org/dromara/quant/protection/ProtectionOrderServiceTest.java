@@ -2060,6 +2060,29 @@ class ProtectionOrderServiceTest {
     }
 
     @Test
+    void unresolvedCancelWithPartialAlgoQuantityButMissingChildRemainsBlocked() {
+        var local = scopedStop("HARD_STOP", "99");
+        local.setCredentialId(1L);
+        local.setStatus("UNKNOWN");
+        var active = new LiveOrderDispatcher.ActiveDispatch(1L, "BTCUSDT", "cancel-partial-unknown", "PROTECT_CANCEL",
+            local.getClientOrderId(), "UNKNOWN", 55L);
+        when(mapper.selectOne(any())).thenReturn(local);
+        when(dispatcher.activeDispatch(1L, "BTCUSDT")).thenReturn(active);
+        when(gateway.queryProtectionOrder(any(), eq(55L), eq(local.getClientOrderId()), eq("BTCUSDT"), any()))
+            .thenReturn(snapshot(55L, local.getClientOrderId(), BigDecimal.ONE, "NEW", BigDecimal.ZERO),
+                new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 55L, local.getClientOrderId(), "CANCELED",
+                    "SELL", "BOTH", "STOP_MARKET", BigDecimal.ONE, new BigDecimal("99"), Instant.now(),
+                    new BigDecimal("0.2"), true, false));
+        
+        assertFalse(service.recoverDispatchBeforeStrategyStart(1L, "BTCUSDT"));
+
+        assertEquals("UNKNOWN", local.getStatus());
+        verify(gateway).cancelProtectionOrder(any());
+        verify(gateway, never()).queryOrder(any(), any(), any(), any());
+        verify(dispatcher, never()).recoveredFromExchange(any(), any(), any(), any(), any());
+    }
+
+    @Test
     void unresolvedCancelRecoveryVerifiesTriggeredChildBeforeReleasingDispatch() {
         var local = scopedStop("HARD_STOP", "99");
         local.setCredentialId(1L);
