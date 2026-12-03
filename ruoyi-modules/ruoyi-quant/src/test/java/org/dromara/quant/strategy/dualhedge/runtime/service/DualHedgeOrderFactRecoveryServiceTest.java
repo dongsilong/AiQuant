@@ -50,7 +50,7 @@ class DualHedgeOrderFactRecoveryServiceTest {
     @Test
     void summarizesVerifiedFirstTakeProfitAsNetRemainingQuantity() throws Exception {
         var round = round();
-        var protection = protection("FIRST_TP", "QFTP_test", 6409L, "TAKE_PROFIT_MARKET", "UNKNOWN");
+        var protection = protection("FIRST_TP", "QFTP_test", 1006409L, "TAKE_PROFIT_MARKET", "UNKNOWN");
         var child = protectionChild(6409L, "QFTP_test", "FILLED", "3204.5", "6409");
         var trade = trade(6409L, "SHORT", "BUY");
         trade.setQuantity(new BigDecimal("3204.5"));
@@ -72,7 +72,7 @@ class DualHedgeOrderFactRecoveryServiceTest {
     @Test
     void unknownProtectionWithoutChildOrderKeepsExecutionFactsIncomplete() throws Exception {
         var round = round();
-        var protection = protection("HARD_STOP", "QHARD_test", 6409L, "STOP_MARKET", "UNKNOWN");
+        var protection = protection("HARD_STOP", "QHARD_test", 1006409L, "STOP_MARKET", "UNKNOWN");
         when(protectionOrderMapper.selectList(any(Wrapper.class))).thenReturn(List.of(protection));
         when(positionMapper.selectById(901L)).thenReturn(localPosition(901L, "SHORT"));
         when(orderMapper.selectList(any(Wrapper.class))).thenReturn(List.of());
