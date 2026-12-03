@@ -915,7 +915,8 @@ public class ProtectionOrderService {
         if (working && existing.getStopPrice() != null) {
             stopPrice = existing.getStopPrice();
         }
-        if (live && working && (existing.getQuantity() == null || existing.getQuantity().compareTo(quantity) != 0)) {
+        if (live && Integer.valueOf(3).equals(position.getProtectionPolicyVersion()) && working
+            && (existing.getQuantity() == null || existing.getQuantity().compareTo(quantity) != 0)) {
             // 数量变化通常意味着旧保护已部分退出；必须先证明旧 Algo 终态，再按最新仓位重建，
             // 不能让旧数量与新数量的硬止损同时活动。
             if (!cancelOne(credentialId, existing, true)) {
