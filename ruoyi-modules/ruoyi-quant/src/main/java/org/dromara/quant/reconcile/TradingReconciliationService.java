@@ -1419,7 +1419,10 @@ public class TradingReconciliationService {
                 try {
                     protectionOrderService.reconcileUnownedSystemStopQuantities(
                         credential.getId(), exchangeCredential, entry.getKey(), entry.getValue());
+                } catch (ExchangeMarketPort.RequestDeferredException deferred) {
+                    throw deferred;
                 } catch (RuntimeException failure) {
+                    unmatchedProtections++;
                     log.warn("系统整仓止损数量协调未完成，保留现有保护并等待下一轮恢复 credentialId={} symbol={} errorType={}",
                         credential.getId(), entry.getKey(), failure.getClass().getSimpleName());
                 }
