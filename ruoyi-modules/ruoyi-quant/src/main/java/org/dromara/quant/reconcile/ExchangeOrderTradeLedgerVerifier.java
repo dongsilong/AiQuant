@@ -30,6 +30,8 @@ public class ExchangeOrderTradeLedgerVerifier {
             || order.orderId() == null || order.orderId() <= 0 || order.symbol() == null || order.symbol().isBlank()
             || order.executedQuantity() == null || order.executedQuantity().signum() <= 0
             || expectedSide == null || expectedPositionSide == null || expectedQuantity == null
+            || !expectedSide.equalsIgnoreCase(order.side())
+            || !expectedPositionSide.equalsIgnoreCase(order.positionSide())
             || expectedQuantity.signum() <= 0 || order.executedQuantity().compareTo(expectedQuantity) != 0
             || order.createTime() == null || order.updateTime() == null) {
             throw new IllegalStateException("订单成交事实缺少完整身份、方向、数量或生命周期时间");
