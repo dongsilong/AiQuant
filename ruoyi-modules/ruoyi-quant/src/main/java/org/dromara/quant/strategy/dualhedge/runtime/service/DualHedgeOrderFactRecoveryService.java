@@ -411,7 +411,11 @@ public class DualHedgeOrderFactRecoveryService {
         for (QuantProtectionOrder protection : protections) {
             String protectionType = java.util.Objects.toString(protection.getProtectionType(), "")
                 .toUpperCase(java.util.Locale.ROOT);
-            if (protection.getId() == null || !expectedCycleKey.equals(protection.getPositionCycleKey())
+            String expectedAlgoType = "FIRST_TP".equals(protectionType) ? "TAKE_PROFIT_MARKET" : "STOP_MARKET";
+            if (protection.getId() == null || protection.getExchangeOrderId() == null
+                || protection.getExchangeOrderId() <= 0 || protection.getOrderType() == null
+                || !expectedAlgoType.equalsIgnoreCase(protection.getOrderType())
+                || !expectedCycleKey.equals(protection.getPositionCycleKey())
                 || !Set.of("HARD_STOP", "FIRST_TP", "STEP_TP").contains(protectionType)
                 || protection.getClientOrderId() == null || protection.getClientOrderId().isBlank()) {
                 continue;
