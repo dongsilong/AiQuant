@@ -10,6 +10,7 @@ import org.mockito.InOrder;
 
 import java.math.BigDecimal;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.*;
 
@@ -52,6 +53,7 @@ class DualHedgeLegClosePersistenceServiceTest {
 
         service.persistClosed(state, position);
 
+        assertEquals(null, state.getPendingTargetQuantity());
         verify(roundService).markLegClosed("round-1", "LONG");
         verify(stateService).markClosedAwaitingCandleFence(state);
     }
