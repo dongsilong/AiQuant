@@ -460,7 +460,8 @@ public class DualHedgeProtectionLifecycleService {
         }
         String roundLegStatus = "LONG".equals(state.getLegKey())
             ? round.getLongLegStatus() : round.getShortLegStatus();
-        return StrategyHedgeRoundService.LEG_OPEN.equals(roundLegStatus) ? round : null;
+        return StrategyHedgeRoundService.LEG_OPEN.equals(roundLegStatus)
+            || StrategyHedgeRoundService.LEG_PARTIALLY_FILLED.equals(roundLegStatus) ? round : null;
     }
 
     private static boolean matchesRecoveredPosition(QuantStrategyPositionState state, QuantPosition position,
