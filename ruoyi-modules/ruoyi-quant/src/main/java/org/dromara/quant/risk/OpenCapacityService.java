@@ -131,7 +131,8 @@ public class OpenCapacityService {
     public void reserveBatch(List<OpenPositionCommand> commands, List<BigDecimal> notionals,
                              List<ExchangeGateway.PositionSnapshot> freshPositions,
                              AccountBalanceSnapshot balance, boolean hedgeModeConfirmed) {
-        if (commands == null || commands.isEmpty() || notionals == null || commands.size() != notionals.size()) {
+        if (commands == null || commands.isEmpty() || commands.getFirst() == null
+            || notionals == null || commands.size() != notionals.size()) {
             throw new IllegalArgumentException("批量开仓容量预留缺少命令或名义金额");
         }
         Long credentialId = commands.getFirst().credentialId();
