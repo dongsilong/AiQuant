@@ -50,7 +50,7 @@ class AccountBalanceCacheTest {
 
         cache.onEvent(1L, new ExchangeGateway.UserDataEvent("ORDER_TRADE_UPDATE", Instant.now(), "{}"));
 
-        assertEquals(new BigDecimal("100"), cache.requireSnapshotForHedgeRound(1L).availableBalance());
+        assertEquals(new BigDecimal("100"), cache.requireSnapshot(1L, true).availableBalance());
         verify(gateway, times(2)).queryAccountFresh(credential);
     }
 
