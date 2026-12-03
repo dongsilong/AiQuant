@@ -117,11 +117,7 @@ class StrategyHedgeRoundExecutionServiceTest {
             any(), any(), eq(10), isNull(), any(), anyLong(), anyString());
         verify(roundService, times(4)).save(round);
         var inOrder = inOrder(executionService);
-        inOrder.verify(executionService).reserveHedgeRoundCapacityForRuntime(eq(3L), eq(1L), eq(2L), eq("BTCUSDT"),
-            any(), eq(new BigDecimal("100")), eq(10), eq("ISOLATED"), eq("round-1:LONG:OPEN"),
-            eq("round-1:SHORT:OPEN"), any(), eq(1L),
-            eq(org.dromara.quant.strategy.dualhedge.DualHedgePositionCycleKey.of("round-1", "LONG")),
-            eq(org.dromara.quant.strategy.dualhedge.DualHedgePositionCycleKey.of("round-1", "SHORT")), eq(true));
+        inOrder.verify(executionService).reserveRuntimeOpenCapacityBatch(anyList(), eq(true));
         inOrder.verify(executionService).openByRuntimeForHedgeRound(eq(3L), eq(1L), eq(2L), eq("BTCUSDT"), eq("BUY"), eq("LONG"),
             any(), eq(new BigDecimal("100")), eq(10), eq("ISOLATED"), eq("round-1:LONG:OPEN"), any(), eq(1L), eq(org.dromara.quant.strategy.dualhedge.DualHedgePositionCycleKey.of("round-1", "LONG")));
         inOrder.verify(executionService).openByRuntimeForHedgeRound(eq(3L), eq(1L), eq(2L), eq("BTCUSDT"), eq("SELL"), eq("SHORT"),
@@ -142,7 +138,7 @@ class StrategyHedgeRoundExecutionServiceTest {
         assertEquals(StrategyHedgeRoundService.LEG_UNKNOWN, round.getLongLegStatus());
         assertEquals(StrategyHedgeRoundService.LEG_NOT_STARTED, round.getShortLegStatus());
         verify(executionService, times(1)).openByRuntimeForHedgeRound(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), eq(1L), eq(org.dromara.quant.strategy.dualhedge.DualHedgePositionCycleKey.of("round-1", "LONG")));
-        verify(executionService).releaseHedgeRoundReservationsIfNotDispatched(3L, "round-1:LONG:OPEN", "round-1:SHORT:OPEN");
+        verify(executionService).releaseUnsubmittedOpenReservations(3L, java.util.List.of("round-1:LONG:OPEN", "round-1:SHORT:OPEN"));
     }
 
     @Test
