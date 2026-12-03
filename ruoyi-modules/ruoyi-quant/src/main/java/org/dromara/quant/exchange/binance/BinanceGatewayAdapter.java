@@ -356,7 +356,9 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
         String actualMode = null;
         Integer actualLeverage = null;
         String actualPositionSide = null;
+        int rowIndex = 0;
         for (var row : rows) {
+            rowIndex++;
             String actualSymbol = string(row, "getSymbol");
             if (!expectedSymbol.equalsIgnoreCase(actualSymbol)) {
                 throw new IllegalStateException("Binance 配置回查返回了不匹配的交易对");
@@ -389,7 +391,13 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
             String positionSide = string(row, "getPositionSide");
             if (leverage < 1 || leverage > 125) {
                 throw new IllegalStateException("Binance 返回的杠杆值超出有效范围; symbol=" + expectedSymbol
-                    + "; positionSide=" + positionSide + "; leverage=" + rawLeverage);
+                    + "; rowIndex=" + rowIndex
+                    + "; positionSide=" + positionSide
+                    + "; leverage=" + rawLeverage
+                    + "; isolated=" + isolated
+                    + "; marginType=" + string(row, "getMarginType")
+                    + "; positionAmt=" + string(row, "getPositionAmt")
+                    + "; rowType=" + row.getClass().getName());
             }
             if (actualMode != null && !actualMode.equals(mode) || actualLeverage != null && actualLeverage != leverage) {
                 throw new IllegalStateException("Binance 不同持仓方向的保证金/杠杆配置不一致; symbol=" + expectedSymbol
