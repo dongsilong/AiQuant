@@ -126,29 +126,28 @@ public class OpenCapacityService {
     }
 
     /**
-     * 双开两腿在同一个短事务中占位；第二腿校验会看到第一腿占位，任一腿失败则两腿一起回滚。
+     * 将一组开仓容量预留放入同一个短事务；任一命令准入失败时整组回滚。
      */
-    public void reserveHedgeRound(OpenPositionCommand longCommand, BigDecimal longNotional,
-                                  OpenPositionCommand shortCommand, BigDecimal shortNotional,
-                                  List<ExchangeGateway.PositionSnapshot> freshPositions,
-                                  AccountBalanceSnapshot balance, boolean hedgeModeConfirmed) {
-        if (longCommand == null || shortCommand == null
-            || longCommand.credentialId() == null || longCommand.strategyId() == null || longCommand.strategyInstanceId() == null
-            || longCommand.idempotencyKey() == null || longCommand.idempotencyKey().isBlank()
-            || shortCommand.idempotencyKey() == null || shortCommand.idempotencyKey().isBlank()
-            || !Objects.equals(longCommand.credentialId(), shortCommand.credentialId())
-            || !Objects.equals(longCommand.strategyId(), shortCommand.strategyId())
-            || !Objects.equals(longCommand.strategyInstanceId(), shortCommand.strategyInstanceId())
-            || !Objects.equals(longCommand.symbol(), shortCommand.symbol())
-            || !Objects.equals(longCommand.runMode(), shortCommand.runMode())
-            || !"BUY".equalsIgnoreCase(longCommand.side()) || !"LONG".equalsIgnoreCase(longCommand.positionSide())
-            || !"SELL".equalsIgnoreCase(shortCommand.side()) || !"SHORT".equalsIgnoreCase(shortCommand.positionSide())
-            || longCommand.idempotencyKey().equals(shortCommand.idempotencyKey())) {
-            throw new IllegalArgumentException("双开容量预留必须是同账户、同策略、同交易对且幂等键独立的 LONG/SHORT 两腿");
+    public void reserveBatch(List<OpenPositionCommand> commands, List<BigDecimal> notionals,
+                             List<ExchangeGateway.PositionSnapshot> freshPositions,
+                             AccountBalanceSnapshot balance, boolean hedgeModeConfirmed) {
+        if (commands == null || commands.isEmpty() || notionals == null || commands.size() != notionals.size()) {
+            throw new IllegalArgumentException("批量开仓容量预留缺少命令或名义金额");
+        }
+        Long credentialId = commands.getFirst().credentialId();
+        String runMode = commands.getFirst().runMode();
+        Set<String> idempotencyKeys = new HashSet<>();
+        for (OpenPositionCommand command : commands) {
+            if (command == null || command.credentialId() == null || !Objects.equals(credentialId, command.credentialId())
+                || !Objects.equals(runMode, command.runMode()) || command.idempotencyKey() == null
+                || command.idempotencyKey().isBlank() || !idempotencyKeys.add(command.idempotencyKey())) {
+                throw new IllegalArgumentException("批量开仓容量预留必须使用同一账户、运行模式和互不重复的幂等键");
+            }
         }
         transaction.executeWithoutResult(status -> {
-            checkCapacityInTransaction(longCommand, longNotional, freshPositions, balance, true, hedgeModeConfirmed);
-            checkCapacityInTransaction(shortCommand, shortNotional, freshPositions, balance, true, hedgeModeConfirmed);
+            for (int i = 0; i < commands.size(); i++) {
+                checkCapacityInTransaction(commands.get(i), notionals.get(i), freshPositions, balance, true, hedgeModeConfirmed);
+            }
         });
     }
 
