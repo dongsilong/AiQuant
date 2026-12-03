@@ -367,6 +367,58 @@ class StrategyFillJournalServiceTest {
     }
 
     @Test
+    void retriesOnlyKnownSecondPrecisionTradeTimeConflictAfterRoundingFix() {
+        var stored = new StrategyFillJournalRecord();
+        stored.setId(77L);
+        stored.setCredentialId(1L);
+        stored.setSymbol("BTCUSDT");
+        stored.setExchangeTradeId(101L);
+        stored.setExchangeOrderId(202L);
+        stored.setSide("BUY");
+        stored.setQuantity(BigDecimal.ONE);
+        stored.setPrice(BigDecimal.TEN);
+        stored.setTradeTime(java.time.LocalDateTime.ofInstant(fill().time(), java.time.ZoneOffset.UTC));
+        stored.setAttributionStatus("CONFLICT");
+        stored.setStatusReason("已分配的 Binance 成交归属与新事实冲突 [exchangeTradeId=101, conflictingFields=trade_time]");
+        when(journal.selectByKey(1L, "BTCUSDT", 101L)).thenReturn(stored);
+        when(journal.updateStatus(77L, "ATTRIBUTED", null)).thenReturn(1);
+        var order = new QuantOrder();
+        order.setCredentialId(1L);
+        order.setSymbol("BTCUSDT");
+        order.setExchangeOrderId(202L);
+        order.setStrategyId(3L);
+        order.setStrategyInstanceId(4L);
+
+        assertEquals("ATTRIBUTED", service.attribute(fill(), order, 1L));
+
+        verify(allocations).allocate(any(), eq(order), eq(1L));
+        verify(journal).updateStatus(77L, "ATTRIBUTED", null);
+    }
+
+    @Test
+    void unrelatedPersistedConflictRemainsQuarantined() {
+        var stored = new StrategyFillJournalRecord();
+        stored.setId(77L);
+        stored.setAttributionStatus("CONFLICT");
+        stored.setStatusReason("同一成交 ID 对应的 Binance 原始成交字段发生冲突; conflictingFields=quantity");
+        when(journal.selectByKey(1L, "BTCUSDT", 101L)).thenReturn(stored);
+
+        assertEquals("CONFLICT", service.attribute(fill(), order(3L), 1L));
+
+        verifyNoInteractions(allocations);
+    }
+
+    private QuantOrder order(Long instanceId) {
+        var order = new QuantOrder();
+        order.setCredentialId(1L);
+        order.setSymbol("BTCUSDT");
+        order.setExchangeOrderId(202L);
+        order.setStrategyId(3L);
+        order.setStrategyInstanceId(instanceId);
+        return order;
+    }
+
+    @Test
     void crossLedgerConflictIsPersistedWithoutRewritingRawExchangeFact() {
         var stored = new StrategyFillJournalRecord();
         stored.setId(77L);
