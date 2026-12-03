@@ -823,7 +823,10 @@ public class DualHedgeOrderFactRecoveryService {
             state.setPositionId(localPosition.getId());
             state.setDirection(leg);
             state.setPositionQty(position.quantity().abs());
-            if (state.getInitialPositionQty() == null) state.setInitialPositionQty(order.executedQuantity());
+            if (state.getInitialPositionQty() == null
+                || order.executedQuantity().compareTo(state.getInitialPositionQty()) > 0) {
+                state.setInitialPositionQty(order.executedQuantity());
+            }
             if (state.getEntryPrice() == null) state.setEntryPrice(position.entryPrice());
             if (state.getInitialMargin() == null) state.setInitialMargin(
                 round.getTargetMarginPerLeg() != null && round.getTargetMarginPerLeg().signum() > 0
