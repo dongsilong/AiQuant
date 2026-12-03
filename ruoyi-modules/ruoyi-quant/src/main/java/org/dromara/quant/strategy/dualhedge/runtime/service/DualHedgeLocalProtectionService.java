@@ -521,7 +521,7 @@ public class DualHedgeLocalProtectionService {
                 stateService.save(state);
                 return;
             }
-            closeLifecycleService.notifyCloseByOrder(state, runtime.credential, runtime.symbol, order);
+            closeLifecycleService.notifyCloseByOrder(state, runtime.credential, runtime.instance.getStrategyId(), runtime.symbol, order);
             if (actualRemaining.signum() == 0) {
                 closePersistenceService.persistClosed(state, position);
                 return;
