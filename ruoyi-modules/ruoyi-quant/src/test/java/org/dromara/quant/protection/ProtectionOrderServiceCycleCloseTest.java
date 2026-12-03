@@ -93,6 +93,48 @@ class ProtectionOrderServiceCycleCloseTest {
     }
 
     @Test
+    void acceptsMixedActiveCloseAndProtectionFillsWhenCycleTotalMatches() {
+        QuantProtectionOrder protection = protection();
+        protection.setExecutedQuantity(decimal("0.5"));
+        QuantOrder protectionChild = child();
+        protectionChild.setOriginalQuantity(decimal("0.5"));
+        protectionChild.setExecutedQuantity(decimal("0.5"));
+
+        QuantExecutionRecord execution = new QuantExecutionRecord();
+        execution.setCredentialId(7L);
+        execution.setStrategyId(11L);
+        execution.setStrategyInstanceId(12L);
+        execution.setOperationType("CLOSE");
+        execution.setSymbol("BTCUSDT");
+        execution.setIdempotencyKey("DUAL_HEDGE:round-long:EXIT:HARD_STOP:1764763200000");
+        execution.setClientOrderId("close-202");
+        execution.setExchangeOrderId(202L);
+        execution.setExecutionStatus("RECOVERED");
+
+        QuantOrder activeClose = child();
+        activeClose.setExchangeOrderId(202L);
+        activeClose.setClientOrderId("close-202");
+        activeClose.setIdempotencyKey(execution.getIdempotencyKey());
+        activeClose.setStrategyId(11L);
+        activeClose.setStrategyInstanceId(12L);
+        activeClose.setOriginalQuantity(decimal("0.5"));
+        activeClose.setExecutedQuantity(decimal("0.5"));
+
+        ExchangeGateway.OrderSnapshot protectionFill = exchangeOrder("child-201", 201L, decimal("0.5"));
+        ExchangeGateway.OrderSnapshot activeFill = exchangeOrder("close-202", 202L, decimal("0.5"));
+        when(protectionMapper.selectList(any())).thenReturn(List.of(protection));
+        when(executionRecordMapper.selectList(any())).thenReturn(List.of(execution));
+        when(orderMapper.selectList(any())).thenReturn(List.of(protectionChild), List.of(activeClose));
+        when(gateway.queryOrder(any(), any(), any(), any())).thenReturn(protectionFill, activeFill);
+
+        assertTrue(service.verifyDualHedgeProtectionCycleClose(7L, credential(), 11L, 12L, 13L,
+            "round-long", "BTCUSDT", "LONG", decimal("1")));
+
+        verify(ledgerVerifier).verify(7L, credential(), protectionFill, "SELL", "LONG", decimal("0.5"));
+        verify(ledgerVerifier).verify(7L, credential(), activeFill, "SELL", "LONG", decimal("0.5"));
+    }
+
+    @Test
     void acceptsCycleCloseProvenByStrategyExecutionRecordAndOrderLedger() {
         QuantProtectionOrder canceledProtection = protection();
         canceledProtection.setStatus("CANCELED");
@@ -161,10 +203,14 @@ class ProtectionOrderServiceCycleCloseTest {
     }
 
     private static ExchangeGateway.OrderSnapshot exchangeOrder() {
+        return exchangeOrder("child-201", 201L, decimal("1"));
+    }
+
+    private static ExchangeGateway.OrderSnapshot exchangeOrder(String clientOrderId, Long orderId, BigDecimal quantity) {
         Instant created = Instant.parse("2026-12-03T12:00:01Z");
         Instant updated = Instant.parse("2026-12-03T12:00:02Z");
-        return new ExchangeGateway.OrderSnapshot("BTCUSDT", 201L, "child-201", "SELL", "MARKET",
-            "FILLED", decimal("100"), decimal("1"), decimal("1"), updated, decimal("100"),
+        return new ExchangeGateway.OrderSnapshot("BTCUSDT", orderId, clientOrderId, "SELL", "MARKET",
+            "FILLED", decimal("100"), quantity, quantity, updated, decimal("100"),
             "LONG", false, created, false);
     }
 
