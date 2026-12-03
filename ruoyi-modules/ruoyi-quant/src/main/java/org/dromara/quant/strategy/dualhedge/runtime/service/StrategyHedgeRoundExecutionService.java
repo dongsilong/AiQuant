@@ -53,6 +53,7 @@ public class StrategyHedgeRoundExecutionService {
             abortBeforeDispatch(round);
             return new DispatchResult("ABORTED", "交易凭证不可用，未发送双开订单");
         }
+        boolean hedgeModeConfirmed = false;
         if (!"PAPER".equalsIgnoreCase(credential.getRunMode())) {
             TradingPreparationService.Prepared prepared;
             try {
@@ -66,6 +67,7 @@ public class StrategyHedgeRoundExecutionService {
                 abortBeforeDispatch(round);
                 return new DispatchResult("ABORTED", "账户未处于 HEDGE 双向持仓模式");
             }
+            hedgeModeConfirmed = true;
         }
 
         QuantStrategy strategy = null;
@@ -94,17 +96,51 @@ public class StrategyHedgeRoundExecutionService {
             round.setShortIdempotencyKey(round.getHedgeRoundKey() + ":SHORT:OPEN");
         }
 
+        QuantStrategyPositionState longState = positionStateService.findByInstanceAndLeg(round.getInstanceId(), "LONG");
+        QuantStrategyPositionState shortState = positionStateService.findByInstanceAndLeg(round.getInstanceId(), "SHORT");
+        if (hasUnresolvedPositionState(longState) || hasUnresolvedPositionState(shortState)) {
+            deferOpeningForRecovery(round);
+            return new DispatchResult(StrategyHedgeRoundService.STATUS_SIGNAL_READY,
+                "旧持仓周期尚未完成恢复，保留信号并等待重试");
+        }
+        try {
+            leaseService.requireCurrentOwner(round.getInstanceId(), round.getCredentialId(),
+                round.getSymbol(), credentialRuntimeVersion);
+        } catch (RuntimeException ex) {
+            abortBeforeDispatch(round);
+            return new DispatchResult(StrategyHedgeRoundService.STATUS_ABORTED,
+                "策略运行租约失效，未预留双开容量或发送订单");
+        }
+
+        tradeExecutionService.reserveHedgeRoundCapacityForRuntime(round.getCredentialId(), round.getStrategyId(),
+            round.getInstanceId(), round.getSymbol(), quantity, referencePrice, round.getLeverage(), MARGIN_MODE,
+            round.getLongIdempotencyKey(), round.getShortIdempotencyKey(), eventTime, credentialRuntimeVersion,
+            DualHedgePositionCycleKey.of(round.getHedgeRoundKey(), "LONG"),
+            DualHedgePositionCycleKey.of(round.getHedgeRoundKey(), "SHORT"), hedgeModeConfirmed);
+
         DispatchResult longResult = dispatchLeg(round, credential, strategy, "LONG", "BUY", quantity, referencePrice, eventTime, credentialRuntimeVersion);
         if (!"ACCEPTED".equals(longResult.status())) {
+            releaseUnsubmittedReservations(round);
             return longResult;
         }
 
         DispatchResult shortResult = dispatchLeg(round, credential, strategy, "SHORT", "SELL", quantity, referencePrice, eventTime, credentialRuntimeVersion);
         if (!"ACCEPTED".equals(shortResult.status())) {
+            releaseUnsubmittedReservations(round);
             return shortResult;
         }
 
         return new DispatchResult("BOTH_ACCEPTED_PENDING_FILL", "LONG/SHORT 开仓订单均已被执行层接受，等待成交事实核实");
+    }
+
+    private void releaseUnsubmittedReservations(QuantStrategyHedgeRound round) {
+        try {
+            tradeExecutionService.releaseHedgeRoundReservationsIfNotDispatched(round.getCredentialId(),
+                round.getLongIdempotencyKey(), round.getShortIdempotencyKey());
+        } catch (RuntimeException ex) {
+            log.error("双开轮次未派发腿的容量预留释放失败 hedgeRoundKey={} credentialId={} symbol={}",
+                round.getHedgeRoundKey(), round.getCredentialId(), round.getSymbol(), ex);
+        }
     }
 
     private DispatchResult dispatchLeg(QuantStrategyHedgeRound round, QuantCredential credential, QuantStrategy strategy,
