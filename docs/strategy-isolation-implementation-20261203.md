@@ -172,3 +172,4 @@
 - 新增 `OpenCapacityServiceTest.hedgeRoundReservationReleaseUsesMatchingLegState`：同一实例 LONG 保持 OPEN、SHORT 已 CLOSED 且两笔订单均已核实成交时，断言只释放 SHORT 容量预留，保留 LONG 预留，并允许后续独立交易对按容量规则开仓。
 - 修改文件：`src/main/resources/mapper/quant/OpenCapacityMapper.xml`、`src/test/java/org/dromara/quant/risk/OpenCapacityServiceTest.java`。
 - 验证状态：已远程复核 XML 和测试源码写入成功；尚未执行 JUnit/Maven，不能将回归测试标记为通过。该项代码修复完成，测试验收待执行。
+- 补充执行环境核实：当前可用容器仅有 OpenJDK 21.0.12，未安装 Maven；项目根 `pom.xml` 明确要求 `java.version=25`，且默认 `maven.test.skip=true`。因此不能在该容器中诚实执行本项目编译/测试；具备 JDK 25 和 Maven Wrapper 后，必须显式传入 `-Dmaven.test.skip=false` 才会执行测试。
