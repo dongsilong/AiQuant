@@ -284,15 +284,6 @@ public class StrategyRuntimeService {
     /**
      * 清理已确认完成的待执行动作。
      */
-    private static void clearPending(QuantStrategyPositionState state) {
-        state.setPendingAction(null);
-        state.setPendingClientOrderId(null);
-        state.setPendingOrderId(null);
-        state.setPendingOrderTime(null);
-        state.setPendingIdempotencyKey(null);
-        state.setPendingNotFoundConfirmations(0);
-    }
-
     /**
      * 生成带业务语义的交易执行幂等键。
      */
@@ -3176,7 +3167,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             // 只有硬止损和动态保护目标整轮确认成功后，保护同步任务才会解除该阻断。
             state.setRecoveryRequired(true);
             runtime.protectionDegraded = true;
-            clearPending(state);
+            stateService.clearPendingOrderFacts(state);
             stateService.save(state);
             runtime.state = state;
             StrategyContext openedContext = buildContext(runtime, context.currentPrice(), new ExchangeGateway.MarketEvent("TRADE", runtime.symbol.getSymbol(),
@@ -3981,7 +3972,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                     if (exit.markFirstTakeProfitTriggered()) {
                         PositionProtectionState.confirmLocalFirstProfit(state, quantity);
                     }
-                    clearPending(state);
+                    stateService.clearPendingOrderFacts(state);
                     stateService.save(state);
                 }
             } else {
@@ -4028,7 +4019,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                     if (exit.markFirstTakeProfitTriggered()) {
                         PositionProtectionState.confirmLocalFirstProfit(state, quantity);
                     }
-                    clearPending(state);
+                    stateService.clearPendingOrderFacts(state);
                     state.setRecoveryRequired(false);
                     state.setUnsafeRecovery(false);
                     stateService.save(state);
@@ -4055,7 +4046,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                 , org.dromara.quant.decision.TradeDecisionLogService.safeReason(ex), executionResult, false);
             if (executionResult == null && "FAILED".equals(status.value())) {
                 state.setStatus("OPEN");
-                clearPending(state);
+                stateService.clearPendingOrderFacts(state);
             } else {
                 state.setStatus("EXIT_PENDING");
                 state.setRecoveryRequired(true);
@@ -5137,7 +5128,7 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
                     releaseFailedOpenEntryGuard(runtime);
                     stateService.markClosed(runtime.state);
                 } else {
-                    clearPending(runtime.state);
+                    stateService.clearPendingOrderFacts(runtime.state);
                     runtime.state.setStatus("OPEN");
                     stateService.save(runtime.state);
                 }
@@ -5176,7 +5167,7 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
 
                 QuantStrategyPositionState recoveredState = new QuantStrategyPositionState();
                 BeanUtils.copyProperties(runtime.state, recoveredState);
-                clearPending(recoveredState);
+                stateService.clearPendingOrderFacts(recoveredState);
                 recoveredState.setStatus("OPEN");
                 recoveredState.setPositionQty(verifiedPosition.getQuantity());
                 // 先解除未知执行身份，但保持恢复标志，直到硬止损和动态保护整轮重新确认。
@@ -5343,7 +5334,7 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
                     freezeFilledProtection(runtime);
                     freezeOrderEntryPrice(runtime.state, order, runtime.partialOpenProtectionVerified);
                     runtime.state.setStatus("OPEN");
-                    clearPending(runtime.state);
+                    stateService.clearPendingOrderFacts(runtime.state);
                     runtime.partialOpenProtectionVerified = false;
                     runtime.state.setRecoveryRequired(false);
                     runtime.state.setUnsafeRecovery(false);
@@ -5384,7 +5375,7 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
                     notifyCloseSafely(runtime, runtime.state.getDirection(), executedQty, runtime.state.getEntryPrice(),
                         order.averagePrice(), null, null, completedAction, "策略平仓订单经异步恢复确认成交");
                     runtime.state.setPositionQty(runtime.position.getQuantity());
-                    clearPending(runtime.state);
+                    stateService.clearPendingOrderFacts(runtime.state);
                     runtime.state.setStatus("OPEN");
                     runtime.state.setRecoveryRequired(false);
                     runtime.state.setUnsafeRecovery(false);
@@ -5498,7 +5489,7 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
                 notifyCloseSafely(runtime, runtime.state.getDirection(), executed, runtime.state.getEntryPrice(),
                     order.averagePrice(), null, null, runtime.state.getPendingAction(), "策略平仓订单部分成交后终止，经交易所确认");
             }
-            clearPending(runtime.state);
+            stateService.clearPendingOrderFacts(runtime.state);
             runtime.partialOpenProtectionVerified = false;
             if (runtime.position != null) {
                 runtime.state.setStatus("OPEN");
@@ -5564,14 +5555,14 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
                 if (runtime.state.getPendingOrderTime() != null && System.currentTimeMillis() - runtime.state.getPendingOrderTime() > 30_000L) {
                     if ("OPEN".equalsIgnoreCase(runtime.state.getPendingAction())) {
                         paperTradingService.failPendingOpen(runtime.credential.getId(), key, runtime.state.getInitialMargin(), "PAPER 执行在确认成交前中断，已按无外部副作用安全回滚");
-                        clearPending(runtime.state);
+                        stateService.clearPendingOrderFacts(runtime.state);
                         runtime.state.setStatus("CLOSED");
                         runtime.state.setRecoveryRequired(false);
                         runtime.state.setUnsafeRecovery(false);
                     } else {
                         executionRecordService.markRecoveryAttempt(execution);
                         executionRecordService.failed(execution, "PAPER 平仓在本地结算前中断，未发生外部副作用");
-                        clearPending(runtime.state);
+                        stateService.clearPendingOrderFacts(runtime.state);
                         runtime.state.setStatus("OPEN");
                         runtime.state.setRecoveryRequired(false);
                         runtime.state.setUnsafeRecovery(false);
@@ -5591,7 +5582,7 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
                 runtime.state.setPositionId(position.getId());
                 runtime.state.setPositionQty(position.getQuantity());
                 runtime.state.setStatus("OPEN");
-                clearPending(runtime.state);
+                stateService.clearPendingOrderFacts(runtime.state);
                 runtime.state.setRecoveryRequired(false);
                 runtime.state.setUnsafeRecovery(false);
                 stateService.save(runtime.state);
@@ -5623,7 +5614,7 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
                 runtime.state.setStatus("OPEN");
                 runtime.state.setRecoveryRequired(false);
                 runtime.state.setUnsafeRecovery(false);
-                clearPending(runtime.state);
+                stateService.clearPendingOrderFacts(runtime.state);
                 stateService.save(runtime.state);
             }
             return true;
@@ -5749,7 +5740,7 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
             runtime.state.setFirstTakeProfitTriggered(true);
         }
         runtime.state.setStatus("OPEN");
-        clearPending(runtime.state);
+        stateService.clearPendingOrderFacts(runtime.state);
         stateService.save(runtime.state);
     }
 
