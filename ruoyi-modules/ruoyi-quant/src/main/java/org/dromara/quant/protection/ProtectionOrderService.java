@@ -3214,7 +3214,7 @@ public class ProtectionOrderService {
             if (order.getClientOrderId() == null || !order.getClientOrderId().startsWith("QFTP_")
                 || !"EXCHANGE_CONDITIONAL".equalsIgnoreCase(order.getProtectionType())
                 || !"TAKE_PROFIT_MARKET".equalsIgnoreCase(order.getOrderType())
-                || expectedOrderSide == null || !expectedOrderSide.equalsIgnoreCase(order.getSide())
+                || expectedOrderSide == null
                 || order.getQuantity() == null || order.getQuantity().signum() <= 0
                 || !isExchangePositionFlatForOrphanProtection(credentialId, order.getSymbol(), positionSide)) {
                 continue;
