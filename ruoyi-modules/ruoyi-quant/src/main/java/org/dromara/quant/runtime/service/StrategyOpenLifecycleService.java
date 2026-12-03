@@ -3,8 +3,6 @@ package org.dromara.quant.runtime.service;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.dromara.quant.credential.domain.QuantCredential;
-import org.dromara.quant.decision.TradeDecisionLogService;
-import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.notification.QuantTradeNotificationService;
 import org.dromara.quant.strategy.domain.QuantStrategy;
 import org.springframework.stereotype.Service;
@@ -21,7 +19,6 @@ import java.time.Instant;
 @RequiredArgsConstructor
 @Service
 public class StrategyOpenLifecycleService {
-    private final TradeDecisionLogService decisionLogs;
     private final QuantTradeNotificationService notificationService;
 
     public void notifyOpen(QuantStrategy strategy, QuantCredential credential, String symbol, String direction,
@@ -36,10 +33,4 @@ public class StrategyOpenLifecycleService {
         }
     }
 
-    public void recordOrderFact(Long credentialId, ExchangeGateway.OrderSnapshot order) {
-        if (credentialId == null || order == null) {
-            return;
-        }
-        decisionLogs.order(credentialId, order);
-    }
 }
