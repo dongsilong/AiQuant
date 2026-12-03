@@ -33,6 +33,8 @@ class ProtectionOrderServiceCycleCloseTest {
     private final QuantOrderMapper orderMapper = mock(QuantOrderMapper.class);
     private final ExchangeOrderTradeLedgerVerifier ledgerVerifier = mock(ExchangeOrderTradeLedgerVerifier.class);
     private final ProtectionOrderJournalService journal = mock(ProtectionOrderJournalService.class);
+    private final org.dromara.quant.strategy.mapper.QuantStrategyMapper strategyMapper =
+        mock(org.dromara.quant.strategy.mapper.QuantStrategyMapper.class);
     private final ProtectionOrderService service = new ProtectionOrderService(
         gateway, protectionMapper, mock(TradeExecutionApplicationService.class));
 
@@ -43,6 +45,11 @@ class ProtectionOrderServiceCycleCloseTest {
         ReflectionTestUtils.setField(service, "orderMapper", orderMapper);
         ReflectionTestUtils.setField(service, "tradeLedgerVerifier", ledgerVerifier);
         ReflectionTestUtils.setField(service, "protectionJournal", journal);
+        ReflectionTestUtils.setField(service, "strategyMapper", strategyMapper);
+        var strategy = new org.dromara.quant.strategy.domain.QuantStrategy();
+        strategy.setId(11L);
+        strategy.setPluginCode("dual_hedge_slope");
+        when(strategyMapper.selectById(11L)).thenReturn(strategy);
     }
 
     @Test
