@@ -114,16 +114,26 @@ public class StrategyHedgeRoundExecutionService {
                 "策略运行租约失效，未预留双开容量或发送订单");
         }
 
-        executionService.reserveRuntimeOpenCapacityBatch(List.of(
-            new RuntimeOpenReservationRequest(round.getCredentialId(), round.getStrategyId(), round.getInstanceId(),
-                round.getSymbol(), "BUY", "LONG", quantity, referencePrice, round.getLeverage(), MARGIN_MODE,
-                round.getLongIdempotencyKey(), eventTime, credentialRuntimeVersion,
-                DualHedgePositionCycleKey.of(round.getHedgeRoundKey(), "LONG")),
-            new RuntimeOpenReservationRequest(round.getCredentialId(), round.getStrategyId(), round.getInstanceId(),
-                round.getSymbol(), "SELL", "SHORT", quantity, referencePrice, round.getLeverage(), MARGIN_MODE,
-                round.getShortIdempotencyKey(), eventTime, credentialRuntimeVersion,
-                DualHedgePositionCycleKey.of(round.getHedgeRoundKey(), "SHORT"))
-        ), hedgeModeConfirmed);
+        try {
+            executionService.reserveRuntimeOpenCapacityBatch(List.of(
+                new RuntimeOpenReservationRequest(round.getCredentialId(), round.getStrategyId(), round.getInstanceId(),
+                    round.getSymbol(), "BUY", "LONG", quantity, referencePrice, round.getLeverage(), MARGIN_MODE,
+                    round.getLongIdempotencyKey(), eventTime, credentialRuntimeVersion,
+                    DualHedgePositionCycleKey.of(round.getHedgeRoundKey(), "LONG")),
+                new RuntimeOpenReservationRequest(round.getCredentialId(), round.getStrategyId(), round.getInstanceId(),
+                    round.getSymbol(), "SELL", "SHORT", quantity, referencePrice, round.getLeverage(), MARGIN_MODE,
+                    round.getShortIdempotencyKey(), eventTime, credentialRuntimeVersion,
+                    DualHedgePositionCycleKey.of(round.getHedgeRoundKey(), "SHORT"))
+            ), hedgeModeConfirmed);
+        } catch (RuntimeException ex) {
+            releaseUnsubmittedReservations(round);
+            abortBeforeDispatch(round);
+            log.warn("双开两腿容量预留失败，未发送任何订单 hedgeRoundKey={} credentialId={} symbol={} errorType={} message={}",
+                round.getHedgeRoundKey(), round.getCredentialId(), round.getSymbol(),
+                ex.getClass().getSimpleName(), ex.getMessage(), ex);
+            return new DispatchResult(StrategyHedgeRoundService.STATUS_ABORTED,
+                "双开容量预留未通过，未发送订单");
+        }
 
         DispatchResult longResult = dispatchLeg(round, credential, strategy, "LONG", "BUY", quantity, referencePrice, eventTime, credentialRuntimeVersion);
         if (!"ACCEPTED".equals(longResult.status())) {
