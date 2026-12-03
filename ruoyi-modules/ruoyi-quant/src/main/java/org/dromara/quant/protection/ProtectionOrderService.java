@@ -18,10 +18,12 @@ import org.dromara.quant.order.mapper.QuantOrderMapper;
 import org.dromara.quant.strategy.domain.QuantStrategy;
 import org.dromara.quant.strategy.mapper.QuantStrategyMapper;
 import org.dromara.quant.reconcile.ExchangeOrderTradeLedgerVerifier;
+import org.dromara.quant.reconcile.ProtectionSystemStopReconcileEvent;
 import org.dromara.quant.strategy.ProtectionSignal;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
@@ -2701,6 +2703,15 @@ public class ProtectionOrderService {
      */
     public boolean cancelActiveProtectionOrders(Long credentialId, Long positionId, boolean live) {
         return cancelActiveProtectionOrders(credentialId, positionId, null, live);
+    }
+
+    /**
+     * 同步处理账户级保护单对账事件，保持原有数量协调执行时序。
+     */
+    @EventListener
+    public void onProtectionSystemStopReconcile(ProtectionSystemStopReconcileEvent event) {
+        reconcileUnownedSystemStopQuantities(
+            event.credentialId(), event.credential(), event.symbol(), event.snapshots());
     }
 
     /**
