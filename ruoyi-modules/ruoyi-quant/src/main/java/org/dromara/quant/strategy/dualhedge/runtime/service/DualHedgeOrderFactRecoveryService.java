@@ -147,6 +147,13 @@ public class DualHedgeOrderFactRecoveryService {
     private LegResult inspectLeg(QuantStrategyHedgeRound round, ExchangeGateway.Credential credential,
                                  String leg, String idempotencyKey, String roundClientOrderId, Long roundOrderId,
                                  String persistedLegStatus, List<ExchangeGateway.PositionSnapshot> positions) {
+        if (hasPersistedClosedLeg(round, leg, positions)) {
+            log.info("双开腿已存在完整的本地关闭事实，恢复轮次腿终态 hedgeRoundKey={} instanceId={} symbol={} leg={} positionCycleKey={}",
+                round.getHedgeRoundKey(), round.getInstanceId(), round.getSymbol(), leg,
+                DualHedgePositionCycleKey.of(round.getHedgeRoundKey(), leg));
+            return new LegResult(DualHedgeLegStateResolver.CLOSED, roundOrderId, roundClientOrderId,
+                false, null, null);
+        }
         if (idempotencyKey == null || idempotencyKey.isBlank()) {
             idempotencyKey = round.getHedgeRoundKey() + ":" + leg + ":OPEN";
         }
@@ -263,6 +270,43 @@ public class DualHedgeOrderFactRecoveryService {
         return new LegResult(status, exchangeOrder == null ? exchangeOrderId : exchangeOrder.orderId(),
             exchangeOrder == null ? clientOrderId : exchangeOrder.clientOrderId(), exchangeOrder != null,
             exchangeOrder, matchedPosition);
+    }
+
+    /**
+     * 仅在策略持仓状态已经由既有平仓流程完整关闭，且本地/交易所持仓均为空时，
+     * 恢复轮次中断的腿终态。快照空仓本身不足以满足此条件。
+     */
+    private boolean hasPersistedClosedLeg(QuantStrategyHedgeRound round, String leg,
+                                          List<ExchangeGateway.PositionSnapshot> positions) {
+        QuantStrategyPositionState state = positionStateService.findByInstanceAndLeg(round.getInstanceId(), leg);
+        if (state == null || !round.getHedgeRoundKey().equals(state.getStrategyCycleKey())
+            || !leg.equals(state.getLegKey()) || !DualHedgePositionCycleKey.of(round.getHedgeRoundKey(), leg)
+                .equals(state.getPositionCycleKey())
+            || !round.getInstanceId().equals(state.getInstanceId())
+            || state.getPositionId() == null || !"CLOSED".equalsIgnoreCase(state.getStatus())
+            || state.getPositionQty() == null || state.getPositionQty().signum() != 0
+            || !Boolean.FALSE.equals(state.getRecoveryRequired())
+            || !Boolean.FALSE.equals(state.getUnsafeRecovery())
+            || state.getPendingAction() != null || state.getPendingIdempotencyKey() != null
+            || state.getPendingOrderId() != null || state.getPendingClientOrderId() != null
+            || state.getPendingTargetQuantity() != null) {
+            return false;
+        }
+        QuantPosition localPosition = positionMapper.selectById(state.getPositionId());
+        if (localPosition == null || !round.getCredentialId().equals(localPosition.getCredentialId())
+            || !round.getSymbol().equalsIgnoreCase(localPosition.getSymbol())
+            || !leg.equalsIgnoreCase(localPosition.getPositionSide())
+            || localPosition.getQuantity() == null || localPosition.getQuantity().signum() != 0) {
+            return false;
+        }
+        for (ExchangeGateway.PositionSnapshot position : positions) {
+            if (round.getSymbol().equalsIgnoreCase(position.symbol())
+                && (leg.equalsIgnoreCase(position.side()) || "BOTH".equalsIgnoreCase(position.side()))
+                && position.quantity().signum() != 0) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private void persistOpenLegState(QuantStrategyHedgeRound round, String leg, LegResult result) {
@@ -523,6 +567,7 @@ public class DualHedgeOrderFactRecoveryService {
                 DualHedgeLegStateResolver.CONFLICT -> result.status();
             case DualHedgeLegStateResolver.PARTIALLY_FILLED -> StrategyHedgeRoundService.LEG_PARTIALLY_FILLED;
             case DualHedgeLegStateResolver.OPEN -> StrategyHedgeRoundService.LEG_OPEN;
+            case DualHedgeLegStateResolver.CLOSED -> StrategyHedgeRoundService.LEG_CLOSED;
             case DualHedgeLegStateResolver.REJECTED, DualHedgeLegStateResolver.CANCELED -> result.status();
             default -> throw new IllegalStateException("未知双开腿恢复状态: " + result.status());
         };
@@ -560,6 +605,16 @@ public class DualHedgeOrderFactRecoveryService {
         }
         if (DualHedgeLegStateResolver.OPEN.equals(longStatus) && DualHedgeLegStateResolver.OPEN.equals(shortStatus)) {
             round.setStatus(StrategyHedgeRoundService.STATUS_OPEN);
+            return;
+        }
+        if (DualHedgeLegStateResolver.CLOSED.equals(longStatus)
+            && DualHedgeLegStateResolver.CLOSED.equals(shortStatus)) {
+            round.setStatus(StrategyHedgeRoundService.STATUS_CLOSED);
+            return;
+        }
+        if (DualHedgeLegStateResolver.CLOSED.equals(longStatus)
+            || DualHedgeLegStateResolver.CLOSED.equals(shortStatus)) {
+            round.setStatus(StrategyHedgeRoundService.STATUS_CLOSING);
             return;
         }
         if (DualHedgeLegStateResolver.CONFLICT.equals(longStatus) || DualHedgeLegStateResolver.CONFLICT.equals(shortStatus)
