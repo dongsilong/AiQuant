@@ -870,6 +870,19 @@ public class DualHedgeOrderFactRecoveryService {
         } else {
             positionStateService.save(state);
         }
+
+        Long existingRoundPositionId = "LONG".equals(leg)
+            ? round.getLongPositionId() : round.getShortPositionId();
+        if (existingRoundPositionId != null && !existingRoundPositionId.equals(localPosition.getId())) {
+            throw new IllegalStateException("双开轮次已关联不同的本地持仓 ID，拒绝覆盖: hedgeRoundKey="
+                + round.getHedgeRoundKey() + ", leg=" + leg);
+        }
+        if ("LONG".equals(leg)) {
+            round.setLongPositionId(localPosition.getId());
+        } else {
+            round.setShortPositionId(localPosition.getId());
+        }
+        roundService.save(round);
     }
 
     /**
