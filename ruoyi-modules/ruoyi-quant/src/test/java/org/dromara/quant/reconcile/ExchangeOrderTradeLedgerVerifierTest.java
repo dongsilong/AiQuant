@@ -24,6 +24,13 @@ class ExchangeOrderTradeLedgerVerifierTest {
     private final ExchangeGateway.Credential credential =
         new ExchangeGateway.Credential("key", "secret", "HMAC", "TESTNET");
 
+    @org.junit.jupiter.api.BeforeEach
+    void initializeTableMetadata() {
+        com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
+            new org.apache.ibatis.builder.MapperBuilderAssistant(new org.apache.ibatis.session.Configuration(), "test"),
+            QuantTrade.class);
+    }
+
     @Test
     void acceptsCompleteExactOrderTradeLedger() {
         when(tradeMapper.selectList(any())).thenReturn(List.of(trade("SELL", "LONG", "0.4"), trade("SELL", "LONG", "0.6")));
