@@ -121,10 +121,35 @@ public class OpenCapacityService {
 
     private void checkCapacity(OpenPositionCommand command, BigDecimal notional, List<ExchangeGateway.PositionSnapshot> freshPositions, AccountBalanceSnapshot balance,
                                boolean reserve, boolean hedgeModeConfirmed) {
-        if (command.credentialId() == null || command.idempotencyKey() == null || command.symbol() == null || notional == null || notional.signum() <= 0 || (!"PAPER".equalsIgnoreCase(command.runMode()) && freshPositions == null)) {
-            throw new CapacityBlockedException("开仓容量检查缺少有效账户、金额或持仓事实");
+        transaction.executeWithoutResult(status ->
+            checkCapacityInTransaction(command, notional, freshPositions, balance, reserve, hedgeModeConfirmed));
+    }
+
+    /**
+     * 双开两腿在同一个短事务中占位；第二腿校验会看到第一腿占位，任一腿失败则两腿一起回滚。
+     */
+    public void reserveHedgeRound(OpenPositionCommand longCommand, BigDecimal longNotional,
+                                  OpenPositionCommand shortCommand, BigDecimal shortNotional,
+                                  List<ExchangeGateway.PositionSnapshot> freshPositions,
+                                  AccountBalanceSnapshot balance, boolean hedgeModeConfirmed) {
+        if (longCommand == null || shortCommand == null
+            || !Objects.equals(longCommand.credentialId(), shortCommand.credentialId())
+            || !Objects.equals(longCommand.strategyId(), shortCommand.strategyId())
+            || !Objects.equals(longCommand.strategyInstanceId(), shortCommand.strategyInstanceId())
+            || !Objects.equals(longCommand.symbol(), shortCommand.symbol())
+            || !"BUY".equalsIgnoreCase(longCommand.side()) || !"LONG".equalsIgnoreCase(longCommand.positionSide())
+            || !"SELL".equalsIgnoreCase(shortCommand.side()) || !"SHORT".equalsIgnoreCase(shortCommand.positionSide())
+            || Objects.equals(longCommand.idempotencyKey(), shortCommand.idempotencyKey())) {
+            throw new IllegalArgumentException("双开容量预留必须是同账户、同策略、同交易对且幂等键独立的 LONG/SHORT 两腿");
         }
         transaction.executeWithoutResult(status -> {
+            checkCapacityInTransaction(longCommand, longNotional, freshPositions, balance, true, hedgeModeConfirmed);
+            checkCapacityInTransaction(shortCommand, shortNotional, freshPositions, balance, true, hedgeModeConfirmed);
+        });
+    }
+
+    private void checkCapacityInTransaction(OpenPositionCommand command, BigDecimal notional, List<ExchangeGateway.PositionSnapshot> freshPositions, AccountBalanceSnapshot balance,
+                                            boolean reserve, boolean hedgeModeConfirmed) {
             List<Long> credentials = mapper.lockCredential(command.credentialId());
             if (credentials.isEmpty()) {
                 throw new CapacityBlockedException("开仓账户不存在");
@@ -244,7 +269,6 @@ public class OpenCapacityService {
             }
             mapper.insertReservation(command.credentialId(), command.idempotencyKey(), command.strategyId(), command.strategyInstanceId(),
                 command.symbol().toUpperCase(Locale.ROOT), direction, margin);
-        });
     }
 
     /**
@@ -340,6 +364,13 @@ public class OpenCapacityService {
      */
     public void releaseFailed(Long credentialId, String idempotencyKey) {
         mapper.releaseFailed(credentialId, idempotencyKey);
+    }
+
+    /**
+     * 仅释放尚未创建执行记录的预留；已进入执行/恢复链路的订单不受影响。
+     */
+    public void releaseNotDispatched(Long credentialId, String idempotencyKey) {
+        mapper.releaseNotDispatched(credentialId, idempotencyKey);
     }
 
     /**
