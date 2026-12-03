@@ -149,6 +149,22 @@ public class DualHedgeOrderFactRecoveryService {
             longResult.exchangeOrderFound(), shortResult.exchangeOrderFound());
     }
 
+    private boolean matchesProtectionPosition(QuantStrategyHedgeRound round, String leg,
+                                               QuantProtectionOrder protection) {
+        if (protection.getPositionId() == null) {
+            return false;
+        }
+        QuantPosition position = positionMapper.selectById(protection.getPositionId());
+        if (position == null || !round.getCredentialId().equals(position.getCredentialId())
+            || !round.getSymbol().equalsIgnoreCase(position.getSymbol())
+            || position.getPositionSide() == null || !leg.equalsIgnoreCase(position.getPositionSide())) {
+            return false;
+        }
+        QuantStrategyPositionState state = positionStateService.findByInstanceAndLeg(round.getInstanceId(), leg);
+        return state == null || state.getPositionId() != null
+            && state.getPositionId().equals(protection.getPositionId());
+    }
+
     /**
      * 将已有保护单的精确子订单补齐策略归属。仅使用保护意图冻结的实例/持仓周期、
      * 客户端订单号及完整成交明细；不按 symbol、方向或数量推断归属。
@@ -174,6 +190,7 @@ public class DualHedgeOrderFactRecoveryService {
                 || !("LONG".equalsIgnoreCase(leg) || "SHORT".equalsIgnoreCase(leg))
                 || !DualHedgePositionCycleKey.of(round.getHedgeRoundKey(), leg)
                     .equals(protection.getPositionCycleKey())
+                || !matchesProtectionPosition(round, leg, protection)
                 || !Set.of("HARD_STOP", "FIRST_TP", "STEP_TP").contains(protectionType)
                 || protection.getOrderType() == null || !expectedAlgoType.equalsIgnoreCase(protection.getOrderType())) {
                 continue;
@@ -445,6 +462,7 @@ public class DualHedgeOrderFactRecoveryService {
                 || protection.getExchangeOrderId() <= 0 || protection.getOrderType() == null
                 || !expectedAlgoType.equalsIgnoreCase(protection.getOrderType())
                 || !expectedCycleKey.equals(protection.getPositionCycleKey())
+                || !matchesProtectionPosition(round, leg, protection)
                 || !Set.of("HARD_STOP", "FIRST_TP", "STEP_TP").contains(protectionType)
                 || protection.getClientOrderId() == null || protection.getClientOrderId().isBlank()) {
                 continue;
