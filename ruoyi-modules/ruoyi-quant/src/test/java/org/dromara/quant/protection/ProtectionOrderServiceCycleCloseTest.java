@@ -172,7 +172,6 @@ class ProtectionOrderServiceCycleCloseTest {
         QuantProtectionOrder triggered = protection();
         QuantProtectionOrder active = protection();
         active.setId(102L);
-        active.setExchangeOrderId(102L);
         active.setClientOrderId("algo-102");
         active.setStatus("WORKING");
         active.setExecutedQuantity(BigDecimal.ZERO);
