@@ -59,4 +59,8 @@ WHERE credential_id=#{credentialId} AND idempotency_key=#{key}
   AND EXISTS (SELECT 1 FROM quant_execution_record e
               WHERE e.credential_id=#{credentialId}
                 AND e.idempotency_key=#{key} AND e.execution_status='FAILED')]]></update>
+    <update id="releaseNotDispatched" timeout="3"><![CDATA[UPDATE quant_open_capacity SET status='RELEASED', updated_at=CURRENT_TIMESTAMP
+WHERE credential_id=#{credentialId} AND idempotency_key=#{key} AND status='RESERVED'
+  AND NOT EXISTS (SELECT 1 FROM quant_execution_record e
+                  WHERE e.credential_id=#{credentialId} AND e.idempotency_key=#{key})]]></update>
 </mapper>
