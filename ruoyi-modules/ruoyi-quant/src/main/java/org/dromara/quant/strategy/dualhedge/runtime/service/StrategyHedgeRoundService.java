@@ -137,7 +137,7 @@ public class StrategyHedgeRoundService {
     }
 
     /**
-     * 返回仍需要核实开仓订单和持仓事实的轮次。
+     * 返回仍需要核实开仓/平仓订单和持仓事实的轮次。
      */
     public java.util.List<QuantStrategyHedgeRound> findPendingRecoveryRounds() {
         return mapper.selectList(new LambdaQueryWrapper<QuantStrategyHedgeRound>()
