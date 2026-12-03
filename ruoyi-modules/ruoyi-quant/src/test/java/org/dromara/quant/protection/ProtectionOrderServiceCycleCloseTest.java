@@ -5,6 +5,8 @@ import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.apache.ibatis.session.Configuration;
 import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.execution.TradeExecutionApplicationService;
+import org.dromara.quant.execution.domain.QuantExecutionRecord;
+import org.dromara.quant.execution.mapper.QuantExecutionRecordMapper;
 import org.dromara.quant.order.domain.QuantOrder;
 import org.dromara.quant.order.mapper.QuantOrderMapper;
 import org.dromara.quant.protection.domain.QuantProtectionOrder;
@@ -31,6 +33,7 @@ class ProtectionOrderServiceCycleCloseTest {
     private final ExchangeGateway gateway = mock(ExchangeGateway.class);
     private final QuantProtectionOrderMapper protectionMapper = mock(QuantProtectionOrderMapper.class);
     private final QuantOrderMapper orderMapper = mock(QuantOrderMapper.class);
+    private final QuantExecutionRecordMapper executionRecordMapper = mock(QuantExecutionRecordMapper.class);
     private final ExchangeOrderTradeLedgerVerifier ledgerVerifier = mock(ExchangeOrderTradeLedgerVerifier.class);
     private final ProtectionOrderJournalService journal = mock(ProtectionOrderJournalService.class);
     private final org.dromara.quant.strategy.mapper.QuantStrategyMapper strategyMapper =
@@ -42,7 +45,10 @@ class ProtectionOrderServiceCycleCloseTest {
     void initialize() {
         TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new Configuration(), "test"), QuantProtectionOrder.class);
         TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new Configuration(), "test"), QuantOrder.class);
+        TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new Configuration(), "test"), QuantExecutionRecord.class);
         ReflectionTestUtils.setField(service, "orderMapper", orderMapper);
+        ReflectionTestUtils.setField(service, "executionRecordMapper", executionRecordMapper);
+        when(executionRecordMapper.selectList(any())).thenReturn(List.of());
         ReflectionTestUtils.setField(service, "tradeLedgerVerifier", ledgerVerifier);
         ReflectionTestUtils.setField(service, "protectionJournal", journal);
         ReflectionTestUtils.setField(service, "strategyMapper", strategyMapper);
