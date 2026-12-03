@@ -182,3 +182,14 @@
 - 扩展 `StrategyDependencyBoundaryTest.sharedLifecycleAndProtectionExecutionMustRemainStrategyAgnostic`，增加上述开仓/平仓公共入口和“先核验、后通知”的源码边界断言。现有 `StrategyHedgeRoundExecutionServiceTest` 已包含双腿开仓通知调用断言，`StrategyCloseLifecycleServiceTest` 覆盖公共平仓通知分发。
 - 修改文件：`src/main/resources/mapper/quant/OpenCapacityMapper.xml`、`src/test/java/org/dromara/quant/risk/OpenCapacityServiceTest.java`、`src/test/java/org/dromara/quant/architecture/StrategyDependencyBoundaryTest.java`。
 - 验证状态：已远程回读确认两个 SQL JOIN 均按持仓方向关联，且测试与架构断言已写入；尚未执行 JUnit/Maven，阶段 2.4/2.5 的测试验收仍未完成。当前环境 JDK 21、无 Maven，而项目要求 JDK 25。
+
+
+### 2026-12-04 开仓容量幂等键参数一致性修复
+
+- 在继续审查阶段 2.4 双腿容量预留时发现：容量服务遇到已存在的 RESERVED 幂等键会直接视为重试成功，但未核对该键原先绑定的策略、实例、交易对、方向及保证金金额。若调用方错误复用幂等键并改变开仓参数，旧预留可能被错误复用，导致容量/保证金占位与实际待执行命令不一致。
+- 已在公共 OpenCapacityService.checkCapacityInTransaction 中补充绑定一致性检查。已存在的 RESERVED 记录必须与当前请求的策略 ID、实例 ID、交易对、方向和计算保证金完全一致；不一致时 fail-closed 抛出 CapacityBlockedException，不覆盖旧预留、不插入新记录。
+- 该校验位于公共容量边界，不识别 Kline/Dual 类型或策略编码；普通开仓和批量双腿预留共用同一规则。原有合法同参数幂等重试仍按原逻辑返回。
+- 新增 OpenCapacityServiceTest.existingReservationRejectsChangedIdempotencyPayload，覆盖同一幂等键变更保证金、交易对、策略 ID、实例 ID 时均拒绝，并断言原 RESERVED 记录和保证金金额不变。
+- 修改文件：src/main/java/org/dromara/quant/risk/OpenCapacityService.java、src/test/java/org/dromara/quant/risk/OpenCapacityServiceTest.java。
+- 验证状态：已通过 GitHub 远程回读确认生产实现和测试源码已写入；尚未执行 JUnit/Maven，不能标记测试通过。该项代码修复完成，阶段 2.4/2.5 验收仍待 JDK 25 + Maven 环境执行。
+- 本次修复未改变任何策略信号、仓位数量、杠杆、保证金计算公式或订单派发顺序。
