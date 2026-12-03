@@ -38,7 +38,13 @@ public class DualHedgeLegClosePersistenceService {
             || state.getPositionQty() == null || state.getPositionQty().signum() <= 0
             || position.getQuantity() == null || position.getQuantity().signum() <= 0
             || state.getPositionQty().compareTo(position.getQuantity()) != 0
-            || !("OPEN".equalsIgnoreCase(state.getStatus()) || "CLOSING".equalsIgnoreCase(state.getStatus()))) {
+            || !("OPEN".equalsIgnoreCase(state.getStatus()) || "CLOSING".equalsIgnoreCase(state.getStatus())
+                || "EXIT_PENDING".equalsIgnoreCase(state.getStatus())
+                    && state.getPendingAction() != null && state.getPendingIdempotencyKey() != null
+                    && !state.getPendingIdempotencyKey().isBlank()
+                    && state.getPendingOrderTime() != null
+                    && state.getPendingTargetQuantity() != null
+                    && state.getPendingTargetQuantity().compareTo(state.getPositionQty()) == 0)) {
             throw new IllegalStateException("双开腿整仓平仓持仓身份或周期不一致，拒绝提交关闭状态");
         }
         var round = roundService.findByRoundKey(state.getStrategyCycleKey());
