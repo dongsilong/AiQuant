@@ -10,6 +10,8 @@ import org.dromara.quant.market.mapper.QuantSymbolMapper;
 import org.dromara.quant.execution.TradeExecutionApplicationService;
 import org.dromara.quant.execution.TradingPreparationService;
 import org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService;
+import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
+import org.dromara.quant.runtime.service.StrategyPositionStateService;
 import org.dromara.quant.strategy.dualhedge.runtime.domain.QuantStrategyHedgeRound;
 import org.dromara.quant.strategy.domain.QuantStrategy;
 import org.dromara.quant.strategy.domain.QuantStrategyInstance;
@@ -37,6 +39,7 @@ class DualHedgeSignalDispatchServiceTest {
     private final TradeExecutionApplicationService tradeExecutionService = mock(TradeExecutionApplicationService.class);
     private final TradingPreparationService preparationService = mock(TradingPreparationService.class);
     private final StrategyRuntimeLeaseService leaseService = mock(StrategyRuntimeLeaseService.class);
+    private final StrategyPositionStateService positionStateService = mock(StrategyPositionStateService.class);
     private final QuantStrategyInstanceMapper instanceMapper = mock(QuantStrategyInstanceMapper.class);
     private final QuantStrategyMapper strategyMapper = mock(QuantStrategyMapper.class);
     private final QuantStrategySymbolMapper strategySymbolMapper = mock(QuantStrategySymbolMapper.class);
@@ -46,7 +49,7 @@ class DualHedgeSignalDispatchServiceTest {
     private final MarketStreamHub marketStreamHub = mock(MarketStreamHub.class);
     private final ExchangeGateway gateway = mock(ExchangeGateway.class);
     private final DualHedgeSignalDispatchService service = new DualHedgeSignalDispatchService(
-        roundService, executionService, tradeExecutionService, preparationService, leaseService,
+        roundService, positionStateService, executionService, tradeExecutionService, preparationService, leaseService,
         instanceMapper, strategyMapper, strategySymbolMapper, credentialMapper, symbolMapper, properties,
         marketStreamHub, gateway);
 
@@ -115,6 +118,27 @@ class DualHedgeSignalDispatchServiceTest {
         verify(tradeExecutionService, never()).prepareOpenForRuntime(any(), any(), anyInt(), any());
         verify(roundService, never()).tryBeginOpening(any());
         verify(executionService, never()).dispatchOpening(any(), any(), any(), any());
+    }
+
+    @Test
+    void keepsSignalReadyWhenClosedPositionStillRequiresRecovery() {
+        QuantStrategyHedgeRound round = round();
+        configureAccount(round);
+        QuantStrategyPositionState closedState = new QuantStrategyPositionState();
+        closedState.setStatus("CLOSED");
+        closedState.setPositionQty(BigDecimal.ZERO);
+        closedState.setRecoveryRequired(true);
+        closedState.setUnsafeRecovery(true);
+        when(positionStateService.findByInstanceAndLeg(2L, "LONG")).thenReturn(closedState);
+        when(preparationService.requireReady(3L, "BTCUSDT", 10, "ISOLATED"))
+            .thenReturn(new TradingPreparationService.Prepared(new ExchangeGateway.PositionMode(true), null, Long.MAX_VALUE));
+
+        service.dispatchSignal(round);
+
+        verify(roundService, never()).tryBeginOpening(any());
+        verify(executionService, never()).dispatchOpening(any(), any(), any(), any());
+        verify(leaseService).release(2L, 3L, "BTCUSDT");
+        assertEquals(StrategyHedgeRoundService.STATUS_SIGNAL_READY, round.getStatus());
     }
 
     @Test
