@@ -147,7 +147,6 @@ public class ProtectionOrderService {
                         protection.getSymbol(), protection.getCreatedAtEpochMillis());
                     if (!Set.of("NEW", "WORKING", "ACCEPTED").contains(
                             Objects.toString(active == null ? null : active.status(), "").toUpperCase(java.util.Locale.ROOT))
-                        || protection.getExchangeOrderId() == null || protection.getExchangeOrderId() <= 0
                         || protection.getClientOrderId() == null || protection.getClientOrderId().isBlank()
                         || recordedExecuted.signum() != 0
                         || active.executedQuantity() == null || active.executedQuantity().signum() != 0
