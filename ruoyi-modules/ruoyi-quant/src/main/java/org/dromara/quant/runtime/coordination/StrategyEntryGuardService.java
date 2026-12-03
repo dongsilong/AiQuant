@@ -45,6 +45,16 @@ public class StrategyEntryGuardService {
     }
 
     /**
+     * 核验指定实例是否仍持有本根 K 线的 ENTRY 记录；CLOSE 覆盖后必须返回 false。
+     */
+    public boolean isEntryClaimOwnedBy(Long instanceId, Long credentialId, String symbol, LocalDateTime klineOpenTime) {
+        if (instanceId == null || credentialId == null || symbol == null || symbol.isBlank() || klineOpenTime == null) {
+            return false;
+        }
+        return mapper.countOwnedEntryClaim(credentialId, symbol.toUpperCase(java.util.Locale.ROOT), instanceId, klineOpenTime) == 1;
+    }
+
+    /**
      * 把成功创建的订单标识回写开仓保护记录。
      */
     public void bindOrder(Long instanceId, Long credentialId, String symbol, Instant klineOpenTime, Long orderId) {
