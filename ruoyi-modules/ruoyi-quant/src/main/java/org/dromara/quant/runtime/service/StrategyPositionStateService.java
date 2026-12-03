@@ -188,6 +188,22 @@ public class StrategyPositionStateService {
     }
 
     /**
+     * 清除已完成执行的公共待处理订单事实。
+     * 双开策略的 pendingTargetQuantity 属于腿级执行目标，由策略侧单独清除。
+     */
+    public void clearPendingOrderFacts(QuantStrategyPositionState state) {
+        if (state == null) {
+            return;
+        }
+        state.setPendingAction(null);
+        state.setPendingClientOrderId(null);
+        state.setPendingOrderId(null);
+        state.setPendingOrderTime(null);
+        state.setPendingIdempotencyKey(null);
+        state.setPendingNotFoundConfirmations(0);
+    }
+
+    /**
      * 保存或更新策略运行状态。
      */
     @Transactional(rollbackFor = Exception.class)
