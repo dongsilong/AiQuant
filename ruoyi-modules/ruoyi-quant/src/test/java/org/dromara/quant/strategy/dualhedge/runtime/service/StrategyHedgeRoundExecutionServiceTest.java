@@ -125,6 +125,23 @@ class StrategyHedgeRoundExecutionServiceTest {
     }
 
     @Test
+    void capacityBatchFailureAbortsBeforeEitherLegIsDispatched() {
+        QuantStrategyHedgeRound round = round();
+        when(preparationService.requireReady(3L, "BTCUSDT", 10, "ISOLATED"))
+            .thenReturn(new TradingPreparationService.Prepared(new ExchangeGateway.PositionMode(true), null, Long.MAX_VALUE));
+        doThrow(new org.dromara.quant.risk.OpenCapacityService.CapacityBlockedException("容量不足"))
+            .when(executionService).reserveRuntimeOpenCapacityBatch(anyList(), eq(true));
+
+        var result = service.dispatchOpening(round, new BigDecimal("100"), Instant.parse("2026-11-25T07:00:00Z"), 1L);
+
+        assertEquals(StrategyHedgeRoundService.STATUS_ABORTED, result.status());
+        verify(executionService, never()).openByRuntimeWithOutcomeClassification(any(), any(), any(), any(),
+            any(), any(), any(), any(), anyInt(), any(), any(), any(), any(), any());
+        verify(executionService).releaseUnsubmittedOpenReservations(3L,
+            java.util.List.of("round-1:LONG:OPEN", "round-1:SHORT:OPEN"));
+    }
+
+    @Test
     void unknownLongStopsShortDispatch() {
         QuantStrategyHedgeRound round = round();
         when(preparationService.requireReady(3L, "BTCUSDT", 10, "ISOLATED"))
