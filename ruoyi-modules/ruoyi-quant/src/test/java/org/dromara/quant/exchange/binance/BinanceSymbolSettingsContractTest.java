@@ -39,6 +39,17 @@ class BinanceSymbolSettingsContractTest {
     }
 
     @Test
+    void zeroLeverageReportsTheExactRiskRowInsteadOfBeingTreatedAsMissing() {
+        var error = assertThrows(IllegalStateException.class,
+            () -> BinanceGatewayAdapter.parseSymbolTradingSettings("ERAUSDT",
+                List.of(new PositionRiskDto("ERAUSDT", true, "0"))));
+        assertEquals(true, error.getMessage().contains("positionSide=null"));
+        assertEquals(true, error.getMessage().contains("leverage=0"));
+        assertEquals(true, error.getMessage().contains("isolated=true"));
+        assertEquals(true, error.getMessage().contains("rowIndex=1"));
+    }
+
+    @Test
     void emptyWrongSymbolOrUnreadableFactsAlwaysFailClosed() {
         assertThrows(IllegalStateException.class, () -> BinanceGatewayAdapter.parseSymbolTradingSettings("BTCUSDT", List.of()));
         assertThrows(IllegalStateException.class, () -> BinanceGatewayAdapter.parseSymbolTradingSettings("BTCUSDT", List.of(new PositionRiskDto("ETHUSDT", true, "10"))));
