@@ -395,16 +395,41 @@ public class QuantTradeNotificationService {
                 credential.getId(), symbol, orderId);
             return;
         }
+        String ownerToken = UUID.randomUUID().toString();
+        LocalDateTime leaseUntil = LocalDateTime.now().plusMinutes(2);
         try {
+            if (pendingTask.getId() == null
+                || notificationMapper.claim(pendingTask.getId(), ownerToken, leaseUntil) != 1) {
+                return;
+            }
+            pendingTask.setStatus("SENDING");
+            pendingTask.setOwnerToken(ownerToken);
+            pendingTask.setLeaseUntil(leaseUntil);
             if (tryNotifyCloseByOrder(strategy, credential, symbol, direction, requestedQuantity, entryPrice, orderId, quoteAsset,
                 maximumReturnRate, openTime, triggerReturnRate, closeType, reason)) {
-                markCloseFactSent(pendingTask);
+                pendingTask.setStatus("SENT");
+                pendingTask.setSentAt(LocalDateTime.now());
+                pendingTask.setNextRetryAt(null);
+                pendingTask.setLastError(null);
             } else {
+                retryCloseFactTask(pendingTask, "平仓成交事实暂未完整确认");
                 log.warn("平仓成交事实暂未完整确认，保留后台补偿任务 credentialId={} symbol={} orderId={}",
                     credential.getId(), symbol, orderId);
             }
         } catch (RuntimeException ex) {
-            log.warn("平仓成交事实核验失败，保留后台补偿任务 credentialId={} symbol={} orderId={}", credential.getId(), symbol, orderId, ex);
+            retryCloseFactTask(pendingTask, "平仓成交事实核验失败：" + ex.getMessage());
+            log.warn("平仓成交事实核验失败，保留后台补偿任务 credentialId={} symbol={} orderId={}",
+                credential.getId(), symbol, orderId, ex);
+        } finally {
+            pendingTask.setOwnerToken(null);
+            pendingTask.setLeaseUntil(null);
+            try {
+                updateFactPendingTask(pendingTask);
+            } catch (RuntimeException ex) {
+                // 任务租约会在超时后自动释放，通知失败不能影响已确认的平仓事实。
+                log.error("平仓通知待核验任务状态更新失败，等待租约超时恢复 credentialId={} symbol={} orderId={}",
+                    credential.getId(), symbol, orderId, ex);
+            }
         }
     }
 
