@@ -32,6 +32,9 @@ public class AccountPositionSnapshotQuery {
             List<ExchangeGateway.PositionSnapshot> snapshots = gateway.queryPositions(credential, null);
             List<ExchangeGateway.PositionSnapshot> result = List.copyOf(
                 java.util.Objects.requireNonNull(snapshots, "Binance full position snapshot missing"));
+            if (result.isEmpty()) {
+                throw new IllegalStateException("Binance 全账户持仓快照为空，无法证明账户已空仓，拒绝覆盖本地持仓账本");
+            }
             created.complete(result);
             return result;
         } catch (RuntimeException | Error failure) {
