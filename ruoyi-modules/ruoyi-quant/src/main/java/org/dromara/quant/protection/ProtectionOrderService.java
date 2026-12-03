@@ -793,11 +793,12 @@ public class ProtectionOrderService {
             stage = "VERIFY_AND_PERSIST_TERMINAL";
             // The cancel request may race with an Algo trigger. Route by the fresh post-cancel
             // snapshot, not by the pre-cancel status used to decide whether retry was necessary.
-            ExchangeGateway.ProtectionOrderSnapshot terminal = readProtectionSnapshot(credential, local);
+            ExchangeGateway.ProtectionOrderSnapshot terminal = gateway.queryProtectionOrder(credential, local.getExchangeOrderId(),
+                local.getClientOrderId(), local.getSymbol(), local.getCreatedAtEpochMillis());
             if (terminal == null) {
                 return false;
             }
-            Long terminalAlgoId = "FINISHED".equalsIgnoreCase(terminal.status())
+            Long terminalAlgoId = "FINISHED".equalsIgnoreCase(terminal.status()) || terminal.actualOrderId() != null
                 ? persistVerifiedTriggeredProtection(active.credentialId(), local, credential, terminal)
                 : persistVerifiedCancelledProtection(active.credentialId(), local, credential,
                     Set.of("CANCELED", "EXPIRED", "REJECTED"), true, terminal);
