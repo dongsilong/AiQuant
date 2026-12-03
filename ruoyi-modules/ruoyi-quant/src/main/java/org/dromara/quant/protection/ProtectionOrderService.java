@@ -1587,6 +1587,15 @@ public class ProtectionOrderService {
             }
             Long terminalAlgoId = persistVerifiedCancelledProtection(credentialId, local, credential, allowedTerminalStatuses, requireUnfilled);
             if (terminalAlgoId == null) {
+                // 撤单与触发可能并发发生。若撤单终态核验发现 Algo 已 FINISHED，
+                // 立即核验同一快照对应的子订单和成交账本，不必等待下一轮 UNKNOWN 恢复。
+                ExchangeGateway.ProtectionOrderSnapshot triggered = gateway.queryProtectionOrder(credential,
+                    local.getExchangeOrderId(), local.getClientOrderId(), local.getSymbol(), local.getCreatedAtEpochMillis());
+                if (triggered != null && "FINISHED".equalsIgnoreCase(triggered.status())) {
+                    terminalAlgoId = persistVerifiedTriggeredProtection(credentialId, local, credential, triggered);
+                }
+            }
+            if (terminalAlgoId == null) {
                 return false;
             }
             dispatcher.acknowledged(ticket, terminalAlgoId);
