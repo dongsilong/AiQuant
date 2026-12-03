@@ -6,7 +6,7 @@
 
 ## 总体进度
 
-- 当前完成度：12%（第一阶段 5 项中完成 3 项；全量依赖扫描和执行验证仍未完成）
+- 当前完成度：20%（第一阶段完成 1.1、1.2、1.4；第二阶段完成 2.1、2.2；架构扫描执行和交易回归仍待验证）
 - 进度口径：阶段一 20%，阶段二 20%，阶段三 15%，阶段四 15%，阶段五 15%，阶段六 15%；按阶段内可验收事项逐项累计。
 - 规则：每项完成后先验证并在此标记，再开始下一项；未验证的工作不得标记完成。
 
@@ -22,8 +22,8 @@
 
 ### 2. 公共开仓/平仓应用服务（20%）
 
-- [ ] 2.1 梳理现有执行服务、端口、幂等记录、容量预留及持仓投影职责。
-- [ ] 2.2 明确公共开仓应用服务边界，优先复用现有执行引擎。
+- [x] 2.1 梳理现有执行服务、端口、幂等记录、容量预留及持仓投影职责。
+- [x] 2.2 明确公共开仓应用服务边界，优先复用现有执行引擎。
 - [ ] 2.3 明确公共平仓/部分平仓应用服务边界，以成交与剩余持仓事实确认完成。
 - [ ] 2.4 保留 Dual 双腿原子容量预留、独立幂等键、部分成交和 UNKNOWN 恢复语义。
 - [ ] 2.5 完成针对性测试与回归验证。
@@ -66,3 +66,18 @@
 - 检查结果：完整读取当前分支 `StrategyRuntimeService` 后，未再发现 Kline/Dual 包名、类名或 Dual 标识引用；架构测试扫描范围扩展到全部公共源码包，并增加两种策略编码检测。
 - 验证限制：当前连接只提供 GitHub 远程文件读写，没有本地 Maven/JDK 执行环境；该提交尚无 CI 状态，不能将构建/测试标记为通过。
 - 最近提交：`90963292d31f4e83fc8e61f785e7d2ea05a3169d`。
+
+### 2026-12-04 继续实施记录
+
+- 完成 2.1：梳理 `TradeExecutionApplicationService`、`TradeExecutionPort`、`UnifiedTradeExecutionService`、`ExecutionRecordService`、`OpenCapacityService`、`StrategyPositionProjectionService` 与 Dual Round 执行链路。
+- 完成 2.2：确认现有 `TradeExecutionApplicationService` 已承担公共交易应用层，`TradeExecutionPort` 是公共执行端口，`UnifiedTradeExecutionService` 是执行引擎。当前不新增仅做转发的 Open/Close 服务，避免重复门面和职责重叠。
+- 发现 2.4 风险：Dual Round 原先按 LONG、SHORT 顺序分别调用单腿容量预留，无法保证两腿容量同时可用；若第二腿容量失败，第一腿可能已被交易所接受。
+- 已实施但尚未验收的 2.4 改动：
+  - `OpenCapacityService.reserveHedgeRound` 在一个 REQUIRES_NEW 短事务内依次校验并插入两腿预留；第二腿可看到第一腿预留，任一腿失败则整个事务回滚。
+  - `TradeExecutionApplicationService.reserveHedgeRoundCapacityForRuntime` 在派发前构建 LONG/SHORT 命令并使用双开专用余额快照，统一提交原子预留。
+  - `StrategyHedgeRoundExecutionService` 在两腿派发前执行状态/租约检查并原子预留；任一腿未派发时，仅释放不存在执行记录的预留，UNKNOWN/已派发订单仍保留。
+  - `OpenCapacityMapper` 增加 `releaseNotDispatched`，SQL 使用 `NOT EXISTS quant_execution_record` 保护执行中和 UNKNOWN 状态。
+  - 增加原子预留成功、容量不足整体回滚、未派发预留安全释放测试；双开执行测试增加“预留先于两腿派发”的顺序断言。
+- 同时补强 1.3 的扫描范围：架构测试改为动态遍历 `org/dromara/quant` 下所有公共顶层包，并扫描通用 `strategy` API/其他策略实现；排除两个策略自身目录后检查包名、实现类名和策略编码。
+- 验证限制：以上 Java 测试和模块编译尚未运行。当前 GitHub 连接没有本地 JDK/Maven 执行环境，也没有可用的 Actions 结果；因此 1.3、1.5、2.4、2.5 均未标记为完成。
+- 当前代码变更覆盖：容量服务、交易应用服务、双开 Round 执行器、容量 Mapper 接口/XML、架构测试、容量服务测试、双开执行器测试。
