@@ -7,7 +7,7 @@ import org.dromara.quant.execution.TradeExecutionApplicationService;
 import org.dromara.quant.execution.RuntimeOpenReservationRequest;
 import org.dromara.quant.execution.TradingPreparationService;
 import org.dromara.quant.credential.domain.QuantCredential;
-import org.dromara.quant.notification.QuantTradeNotificationService;
+import org.dromara.quant.runtime.service.StrategyOpenLifecycleService;
 import org.dromara.quant.strategy.domain.QuantStrategy;
 import org.dromara.quant.strategy.mapper.QuantStrategyMapper;
 import org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService;
@@ -43,7 +43,7 @@ public class StrategyHedgeRoundExecutionService {
     private final StrategyRuntimeLeaseService leaseService;
     private final StrategyEntryGuardService entryGuardService;
     private final QuantStrategyMapper strategyMapper;
-    private final QuantTradeNotificationService notificationService;
+    private final StrategyOpenLifecycleService openLifecycleService;
 
     public DispatchResult dispatchOpening(QuantStrategyHedgeRound round, BigDecimal referencePrice,
                                           Instant eventTime, Long credentialRuntimeVersion) {
@@ -261,7 +261,7 @@ public class StrategyHedgeRoundExecutionService {
         markLeg(round, leg, StrategyHedgeRoundService.LEG_ACCEPTED, result);
         roundService.save(round);
         try {
-            notificationService.notifyOpen(strategy, credential, round.getSymbol(), leg, quantity, referencePrice,
+            openLifecycleService.notifyOpen(strategy, credential, round.getSymbol(), leg, quantity, referencePrice,
                 round.getLeverage(), null, eventTime, result.orderId(), "双开对敲策略双腿开仓");
         } catch (RuntimeException notificationError) {
             log.error("双开腿订单已接受，但开仓通知未能入队 hedgeRoundKey={} credentialId={} symbol={} leg={} orderId={}",
