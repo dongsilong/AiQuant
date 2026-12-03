@@ -5,6 +5,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.dromara.quant.credential.domain.QuantCredential;
 import org.dromara.quant.exchange.ExchangeGateway;
+import org.dromara.quant.decision.TradeDecisionLogService;
 import org.dromara.quant.market.domain.QuantSymbol;
 import org.dromara.quant.market.mapper.QuantSymbolMapper;
 import org.dromara.quant.notification.QuantTradeNotificationService;
@@ -30,6 +31,13 @@ public class StrategyCloseLifecycleService {
     private final QuantStrategyMapper strategyMapper;
     private final QuantSymbolMapper symbolMapper;
     private final QuantTradeNotificationService notificationService;
+    private final TradeDecisionLogService decisionLogs;
+
+    public void recordOrderFact(Long credentialId, ExchangeGateway.OrderSnapshot order) {
+        if (credentialId != null && order != null) {
+            decisionLogs.order(credentialId, order);
+        }
+    }
 
     public void notifyCloseByOrder(QuantStrategyPositionState state, QuantCredential credential,
                                    Long strategyId, String symbolName, ExchangeGateway.OrderSnapshot order, String reason) {
