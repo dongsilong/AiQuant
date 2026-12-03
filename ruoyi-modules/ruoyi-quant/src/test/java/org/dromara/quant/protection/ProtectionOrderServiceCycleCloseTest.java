@@ -104,7 +104,13 @@ class ProtectionOrderServiceCycleCloseTest {
         value.setExchangeOrderId(201L);
         value.setClientOrderId("child-201");
         value.setIdempotencyKey("PROTECTION_CHILD:101:201");
+        value.setSide("SELL");
+        value.setPositionSide("LONG");
+        value.setOrderType("MARKET");
+        value.setReduceOnly(false);
+        value.setClosePosition(false);
         value.setStatus("FILLED");
+        value.setOriginalQuantity(decimal("1"));
         value.setExecutedQuantity(decimal("1"));
         value.setExchangeCreatedAt(LocalDateTime.ofInstant(
             Instant.parse("2026-12-03T12:00:01Z"), ZoneOffset.UTC));
