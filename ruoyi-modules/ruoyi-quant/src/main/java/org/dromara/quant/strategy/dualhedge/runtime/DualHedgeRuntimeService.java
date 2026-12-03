@@ -16,6 +16,7 @@ import org.dromara.quant.market.UserDataStreamHub;
 import org.dromara.quant.market.domain.QuantSymbol;
 import org.dromara.quant.market.mapper.QuantSymbolMapper;
 import org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService;
+import org.dromara.quant.runtime.coordination.StrategyEntryGuardService;
 import org.dromara.quant.strategy.dualhedge.runtime.domain.QuantStrategyHedgeRound;
 import org.dromara.quant.strategy.dualhedge.runtime.service.StrategyHedgeRoundService;
 import org.dromara.quant.strategy.dualhedge.DualHedgeSlopeSignalEvaluator;
@@ -60,6 +61,7 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
     private final QuantCredentialMapper credentialMapper;
     private final QuantSymbolMapper symbolMapper;
     private final StrategyRuntimeLeaseService leaseService;
+    private final StrategyEntryGuardService entryGuardService;
     private final MarketStreamHub marketStreamHub;
     private final UserDataStreamHub userDataStreamHub;
     private final ExchangeGateway gateway;
@@ -372,6 +374,15 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
                 throw new IllegalArgumentException("双开策略杠杆必须大于0");
             }
             BigDecimal marginPerLeg = equity.multiply(marginRatio);
+            if (!entryGuardService.tryClaim(runtime.instance.getId(), runtime.credential.getId(),
+                runtime.symbol.getSymbol(), signal.klineOpenTime())) {
+                runtime.lastSignalHandledKlineOpenTime = signal.klineOpenTime();
+                runtime.clearPendingSignal();
+                log.info("双开信号因账户交易对K线保护已占用而阻止 instanceId={} credentialId={} symbol={} klineOpenTime={}",
+                    runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(),
+                    signal.klineOpenTime());
+                return;
+            }
             QuantStrategyHedgeRound round = new QuantStrategyHedgeRound();
             round.setStrategyId(runtime.instance.getStrategyId());
             round.setInstanceId(runtime.instance.getId());
