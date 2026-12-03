@@ -1958,12 +1958,16 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
         };
         NewAlgoOrderRequest algo =
             new NewAlgoOrderRequest().algoType(AlgoType.CONDITIONAL).symbol(request.symbol()).side(Side.fromValue(request.side().toUpperCase())).type(OrderType.fromValue((request.orderType() == null ? "STOP_MARKET" : request.orderType()).toUpperCase())).quantity(request.quantity().doubleValue()).triggerPrice(request.stopPrice().doubleValue()).workingType(workingType).clientAlgoId(request.clientOrderId());
+        boolean hedgeSide = hedgePositionSide(request.positionSide());
         if (request.positionSide() != null && !request.positionSide().isBlank()) {
             algo.positionSide(request.positionSide().toUpperCase());
         }
-        if (!hedgePositionSide(request.positionSide())) {
+        if (!hedgeSide) {
             algo.reduceOnly(ReduceOnly.TRUE);
         }
+        log.info("Binance Algo 保护单请求参数 clientAlgoId={} symbol={} side={} positionSide={} reduceOnlySent={} runMode={}",
+            request.clientOrderId(), request.symbol(), request.side(), request.positionSide(),
+            hedgeSide ? null : Boolean.TRUE, request.credential().runMode());
         ApiResponse<NewAlgoOrderResponse> response;
         try {
             response = api(request.credential(), true).newAlgoOrder(algo);
