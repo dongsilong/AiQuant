@@ -30,6 +30,21 @@ class StrategyRuntimeExtensionCoordinatorTest {
     }
 
     @Test
+    void failedOtherExtensionStopIsReportedAndDoesNotStopOwnerOrSkipRemainingExtensions() {
+        AtomicInteger ownerCalls = new AtomicInteger();
+        AtomicInteger laterCalls = new AtomicInteger();
+        TestExtension owner = new TestExtension("owner", false, ownerCalls);
+        StrategyRuntimeExtensionCoordinator coordinator = coordinator(
+            owner,
+            new TestExtension("broken", true, new AtomicInteger()),
+            new TestExtension("later", false, laterCalls));
+
+        assertFalse(coordinator.stopOtherExtensions(1L, owner));
+        assertEquals(0, ownerCalls.get());
+        assertEquals(1, laterCalls.get());
+    }
+
+    @Test
     void reportsSuccessWhenAllExtensionsStop() {
         StrategyRuntimeExtensionCoordinator coordinator = coordinator(
             new TestExtension("first", false, new AtomicInteger()),
