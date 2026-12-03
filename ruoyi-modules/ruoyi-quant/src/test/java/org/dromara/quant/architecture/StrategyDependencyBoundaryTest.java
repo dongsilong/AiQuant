@@ -153,6 +153,18 @@ class StrategyDependencyBoundaryTest {
         assertTrue(dualOpen.contains("StrategyOpenLifecycleService")
                 && dualClose.contains("StrategyCloseLifecycleService"),
             "DualHedge 开仓与平仓必须复用公共通知生命周期入口");
+        assertTrue(dualOpen.contains("openLifecycleService.notifyOpen"),
+            "DualHedge 已接受开仓必须进入公共开仓通知生命周期");
+        assertTrue(dualClose.contains("closeLifecycleService.recordOrderFact")
+                && dualClose.contains("closeLifecycleService.notifyCloseByOrder")
+                && dualClose.contains("closeLifecycleService.notifyStrategyOrderClose"),
+            "DualHedge 主动平仓及交易所保护退出必须记录订单事实并进入公共平仓通知生命周期");
+        assertTrue(dualClose.indexOf("tradeLedgerVerifier.verify")
+                < dualClose.indexOf("closeLifecycleService.notifyCloseByOrder"),
+            "主动平仓通知必须晚于完整成交账本核验");
+        assertTrue(dualClose.indexOf("protectionCycleCloseVerifier.verifyProtectionCycleClose")
+                < dualClose.indexOf("closeLifecycleService.notifyStrategyOrderClose"),
+            "交易所保护退出通知必须晚于当前持仓周期成交事实核验");
     }
 
     private static void assertNoStrategyCodeReference(Path sourcePackage, String forbiddenCode)
