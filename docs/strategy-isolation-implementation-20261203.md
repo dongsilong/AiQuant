@@ -134,6 +134,11 @@
 - 已审查 Dual 回归用例：`DualHedgeRuntimeServiceTest` 覆盖15m闭合K线/实时价格决策与显示分离、事件新鲜度和租约；`StrategyHedgeRoundExecutionServiceTest` 覆盖双腿批量容量预留、独立幂等键、UNKNOWN阻断另一腿派发；`DualHedgeOrderFactRecoveryServiceTest` 覆盖UNKNOWN不重发、部分成交、双腿平仓闭环、未派发腿单独释放容量。
 - 上述均为源码/测试断言审查，不代表测试已经通过。6.3、6.4、5.4仍待实际执行回归。
 - 本轮静态构造器核对发现：保护周期核验迁移后，`DualHedgeLocalProtectionService` 构造器新增了策略专属核验器，但两个直接构造该服务的测试仍使用旧参数列表。已为测试补充 `DualHedgeProtectionCycleCloseVerifier` mock 并修正两处构造器调用；同时清理公共保护服务中迁移后遗留的过期方法注释。
+- 继续补强 6.1/6.2 的测试源：
+  - `StrategyRuntimeExtensionCoordinatorTest` 新增“其他扩展停止失败时，owner 不被停止、后续扩展仍被处理且返回失败”的断言。
+  - `StrategyInstanceServiceTest` 新增“持仓已 CLOSED 但保护清理仍未完成时，策略删除仍被阻断”的断言。
+- 这些测试只补充既有契约，不改变运行时业务路径；仍需执行测试确认。
+
 
 
 
