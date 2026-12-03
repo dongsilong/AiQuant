@@ -359,8 +359,11 @@ public class DualHedgeOrderFactRecoveryService {
             && !StrategyHedgeRoundService.LEG_NOT_STARTED.equals(persistedLegStatus);
         String status = DualHedgeLegStateResolver.resolve(dispatchStarted, executionStatus, orderStatus,
             executed, original, positionQuantity, true, identityConflict);
+        ProtectionExecutionSummary protectionSummary = summarizeProtectionExecutions(round, leg);
         if (DualHedgeLegStateResolver.OPEN.equals(status)
-            && (!tradeFactsComplete || executed == null || positionQuantity.compareTo(executed) != 0)) {
+            && (!tradeFactsComplete || executed == null || !protectionSummary.complete()
+                || executed.compareTo(protectionSummary.totalExecutedQuantity()) < 0
+                || executed.subtract(protectionSummary.totalExecutedQuantity()).compareTo(positionQuantity) != 0)) {
             status = DualHedgeLegStateResolver.FILLED_POSITION_UNVERIFIED;
         }
         if (!DualHedgeLegStateResolver.OPEN.equals(status)) {
@@ -378,6 +381,96 @@ public class DualHedgeOrderFactRecoveryService {
      * 通过持久化 CLOSE 意图、精确交易所订单和完整成交明细恢复整腿关闭。
      * 返回 null 表示该腿没有待确认平仓意图；存在意图但证据不足时返回 CONFLICT，禁止回退到开仓事实推断。
      */
+    /**
+     * 汇总本轮保护单实际子订单的已核验减仓成交。保护意图自身的 UNKNOWN/数量字段不作为成交结论；
+     * 只认客户端订单号精确关联、订单归属一致且成交明细完整的实际子订单。
+     */
+    private ProtectionExecutionSummary summarizeProtectionExecutions(QuantStrategyHedgeRound round, String leg) {
+        List<QuantProtectionOrder> protections = protectionOrderMapper.selectList(
+            new LambdaQueryWrapper<QuantProtectionOrder>()
+                .eq(QuantProtectionOrder::getCredentialId, round.getCredentialId())
+                .eq(QuantProtectionOrder::getStrategyId, round.getStrategyId())
+                .eq(QuantProtectionOrder::getStrategyInstanceId, round.getInstanceId())
+                .eq(QuantProtectionOrder::getSymbol, round.getSymbol())
+                .eq(QuantProtectionOrder::getPositionSide, leg));
+        if (protections == null || protections.isEmpty()) {
+            return new ProtectionExecutionSummary(true, BigDecimal.ZERO, BigDecimal.ZERO);
+        }
+        BigDecimal totalExecuted = BigDecimal.ZERO;
+        BigDecimal firstTakeProfitExecuted = BigDecimal.ZERO;
+        Set<Long> childOrderIds = new java.util.HashSet<>();
+        String expectedSide = "LONG".equalsIgnoreCase(leg) ? "SELL" : "BUY";
+        String expectedCycleKey = DualHedgePositionCycleKey.of(round.getHedgeRoundKey(), leg);
+        for (QuantProtectionOrder protection : protections) {
+            String protectionType = java.util.Objects.toString(protection.getProtectionType(), "")
+                .toUpperCase(java.util.Locale.ROOT);
+            if (protection.getId() == null || !expectedCycleKey.equals(protection.getPositionCycleKey())
+                || !Set.of("HARD_STOP", "FIRST_TP", "STEP_TP").contains(protectionType)
+                || protection.getClientOrderId() == null || protection.getClientOrderId().isBlank()) {
+                continue;
+            }
+            List<QuantOrder> children = orderMapper.selectList(new LambdaQueryWrapper<QuantOrder>()
+                .eq(QuantOrder::getCredentialId, round.getCredentialId())
+                .eq(QuantOrder::getSymbol, round.getSymbol())
+                .eq(QuantOrder::getClientOrderId, protection.getClientOrderId()));
+            if (children == null || children.isEmpty()) {
+                continue;
+            }
+            if (children.size() != 1) {
+                return new ProtectionExecutionSummary(false, totalExecuted, firstTakeProfitExecuted);
+            }
+            QuantOrder child = children.getFirst();
+            if (child.getExchangeOrderId() == null || child.getExchangeOrderId() <= 0
+                || !childOrderIds.add(child.getExchangeOrderId())
+                || child.getPositionSide() == null || !leg.equalsIgnoreCase(child.getPositionSide())
+                || child.getSide() == null || !expectedSide.equalsIgnoreCase(child.getSide())
+                || !Boolean.TRUE.equals(child.getReduceOnly()) || Boolean.TRUE.equals(child.getClosePosition())
+                || !round.getStrategyId().equals(child.getStrategyId())
+                || !round.getInstanceId().equals(child.getStrategyInstanceId())
+                || child.getOriginalQuantity() == null || child.getOriginalQuantity().signum() <= 0
+                || child.getExecutedQuantity() == null || child.getExecutedQuantity().signum() <= 0
+                || child.getExecutedQuantity().compareTo(child.getOriginalQuantity()) > 0
+                || protection.getQuantity() == null
+                || protection.getQuantity().compareTo(child.getOriginalQuantity()) != 0
+                || !Set.of("FILLED", "PARTIALLY_FILLED", "CANCELED", "EXPIRED").contains(
+                    java.util.Objects.toString(child.getStatus(), "").toUpperCase(java.util.Locale.ROOT))) {
+                return new ProtectionExecutionSummary(false, totalExecuted, firstTakeProfitExecuted);
+            }
+            List<QuantTrade> trades = tradeMapper.selectList(new LambdaQueryWrapper<QuantTrade>()
+                .eq(QuantTrade::getCredentialId, round.getCredentialId())
+                .eq(QuantTrade::getExchangeOrderId, child.getExchangeOrderId()));
+            if (trades == null || trades.isEmpty()) {
+                return new ProtectionExecutionSummary(false, totalExecuted, firstTakeProfitExecuted);
+            }
+            BigDecimal tradeQuantity = BigDecimal.ZERO;
+            Set<Long> tradeIds = new java.util.HashSet<>();
+            for (QuantTrade trade : trades) {
+                if (trade.getExchangeTradeId() == null || !tradeIds.add(trade.getExchangeTradeId())
+                    || !round.getSymbol().equalsIgnoreCase(trade.getSymbol())
+                    || !leg.equalsIgnoreCase(trade.getPositionSide())
+                    || !expectedSide.equalsIgnoreCase(trade.getSide())
+                    || trade.getQuantity() == null || trade.getQuantity().signum() <= 0
+                    || trade.getPrice() == null || trade.getPrice().signum() <= 0
+                    || trade.getTradeTime() == null || trade.getCommission() == null
+                    || trade.getCommissionAsset() == null || trade.getCommissionAsset().isBlank()
+                    || trade.getRealizedPnl() == null
+                    || trade.getStrategyId() != null && !round.getStrategyId().equals(trade.getStrategyId())
+                    || trade.getStrategyInstanceId() != null && !round.getInstanceId().equals(trade.getStrategyInstanceId())) {
+                    return new ProtectionExecutionSummary(false, totalExecuted, firstTakeProfitExecuted);
+                }
+                tradeQuantity = tradeQuantity.add(trade.getQuantity());
+            }
+            if (tradeQuantity.compareTo(child.getExecutedQuantity()) != 0) {
+                return new ProtectionExecutionSummary(false, totalExecuted, firstTakeProfitExecuted);
+            }
+            totalExecuted = totalExecuted.add(child.getExecutedQuantity());
+            if ("FIRST_TP".equals(protectionType)) {
+                firstTakeProfitExecuted = firstTakeProfitExecuted.add(child.getExecutedQuantity());
+            }
+        }
+        return new ProtectionExecutionSummary(true, totalExecuted, firstTakeProfitExecuted);
+    }
+
     private LegResult inspectPendingCloseLeg(QuantStrategyHedgeRound round, ExchangeGateway.Credential credential,
                                              String leg, QuantStrategyPositionState state,
                                              List<ExchangeGateway.PositionSnapshot> positions) {
@@ -893,6 +986,10 @@ public class DualHedgeOrderFactRecoveryService {
 
     public record RecoveryResult(String longLegStatus, String shortLegStatus, String roundStatus,
                                  boolean longExchangeOrderFound, boolean shortExchangeOrderFound) {
+    }
+
+    private record ProtectionExecutionSummary(boolean complete, BigDecimal totalExecutedQuantity,
+                                               BigDecimal firstTakeProfitExecutedQuantity) {
     }
 
     private record LegResult(String status, Long orderId, String clientOrderId,
