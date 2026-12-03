@@ -85,15 +85,11 @@ public class StrategyHedgeRoundExecutionService {
             round.setShortIdempotencyKey(round.getHedgeRoundKey() + ":SHORT:OPEN");
         }
 
-        round.setLongLegStatus(StrategyHedgeRoundService.LEG_DISPATCHING);
-        roundService.save(round);
         DispatchResult longResult = dispatchLeg(round, credential, strategy, "LONG", "BUY", quantity, referencePrice, eventTime, credentialRuntimeVersion);
         if (!"ACCEPTED".equals(longResult.status())) {
             return longResult;
         }
 
-        round.setShortLegStatus(StrategyHedgeRoundService.LEG_DISPATCHING);
-        roundService.save(round);
         DispatchResult shortResult = dispatchLeg(round, credential, strategy, "SHORT", "SELL", quantity, referencePrice, eventTime, credentialRuntimeVersion);
         if (!"ACCEPTED".equals(shortResult.status())) {
             return shortResult;
@@ -122,8 +118,9 @@ public class StrategyHedgeRoundExecutionService {
             QuantStrategyPositionState longState = positionStateService.findByInstanceAndLeg(round.getInstanceId(), "LONG");
             QuantStrategyPositionState shortState = positionStateService.findByInstanceAndLeg(round.getInstanceId(), "SHORT");
             if (hasUnresolvedPositionState(longState) || hasUnresolvedPositionState(shortState)) {
-                abortBeforeDispatch(round);
-                return new DispatchResult("ABORTED", "旧持仓周期尚未完成恢复，未发送双开订单");
+                deferOpeningForRecovery(round);
+                return new DispatchResult(StrategyHedgeRoundService.STATUS_SIGNAL_READY,
+                    "旧持仓周期尚未完成恢复，保留信号并等待重试");
             }
         }
         try {
@@ -140,6 +137,13 @@ public class StrategyHedgeRoundExecutionService {
             roundService.save(round);
             return new DispatchResult(round.getStatus(), "策略运行租约失效，已阻止后续订单派发");
         }
+
+        if ("LONG".equals(leg)) {
+            round.setLongLegStatus(StrategyHedgeRoundService.LEG_DISPATCHING);
+        } else {
+            round.setShortLegStatus(StrategyHedgeRoundService.LEG_DISPATCHING);
+        }
+        roundService.save(round);
 
         ExecutionResult result;
         try {
@@ -222,6 +226,14 @@ public class StrategyHedgeRoundExecutionService {
                 round.setShortClientOrderId(result.clientOrderId());
             }
         }
+    }
+
+    private void deferOpeningForRecovery(QuantStrategyHedgeRound round) {
+        round.setStatus(StrategyHedgeRoundService.STATUS_SIGNAL_READY);
+        round.setLongLegStatus(StrategyHedgeRoundService.LEG_NOT_STARTED);
+        round.setShortLegStatus(StrategyHedgeRoundService.LEG_NOT_STARTED);
+        roundService.save(round);
+        leaseService.release(round.getInstanceId(), round.getCredentialId(), round.getSymbol());
     }
 
     private static boolean hasUnresolvedPositionState(QuantStrategyPositionState state) {
