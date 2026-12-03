@@ -3,7 +3,6 @@ package org.dromara.quant.strategy.dualhedge.runtime.service;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.dromara.quant.exchange.AccountPositionSnapshotQuery;
 import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.execution.ExecutionRecordService;
 import org.dromara.quant.execution.OrderLedgerService;
@@ -43,7 +42,7 @@ public class DualHedgeOrderFactRecoveryService {
     private final QuantTradeMapper tradeMapper;
     private final OrderLedgerService orderLedgerService;
     private final ExchangeGateway gateway;
-    private final AccountPositionSnapshotQuery positionSnapshotQuery;
+    private final QuantCredentialMapper credentialMapper;
     private final QuantPositionMapper positionMapper;
     private final StrategyPositionStateService positionStateService;
     private final TradingReconciliationService tradingReconciliationService;
@@ -70,9 +69,15 @@ public class DualHedgeOrderFactRecoveryService {
             throw new IllegalStateException("当前轮次状态不允许执行订单事实恢复: " + round.getStatus());
         }
 
-        // 先取完整持仓快照；失败时不修改任何轮次状态。
+        // 恢复流程必须先通过统一对账入口持久化交易所持仓，再读取同一份快照。
+        // 直接调用 AccountPositionSnapshotQuery 只读取交易所事实，不会创建/更新 quant_position，
+        // 因而后续 persistOpenLegState 会持续查不到本地持仓账本。
+        QuantCredential ledgerCredential = credentialMapper.selectById(round.getCredentialId());
+        if (ledgerCredential == null || !round.getCredentialId().equals(ledgerCredential.getId())) {
+            throw new IllegalStateException("双开持仓恢复找不到对应的本地交易凭证");
+        }
         List<ExchangeGateway.PositionSnapshot> positions =
-            positionSnapshotQuery.query(round.getCredentialId(), credential);
+            tradingReconciliationService.refreshSymbolPosition(ledgerCredential, round.getSymbol(), credential);
         if (positions == null) {
             throw new IllegalStateException("交易所未返回完整持仓快照，暂停双开订单恢复");
         }
