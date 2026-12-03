@@ -53,6 +53,29 @@ public class StrategyCloseLifecycleService {
         }
     }
 
+    public void notifyLiveClose(QuantStrategy strategy, QuantCredential credential, Long instanceId,
+                                String positionCycleKey, String symbolName, String direction,
+                                BigDecimal quantity, BigDecimal entryPrice, Long orderId,
+                                String quoteAsset, BigDecimal maximumReturnRate, Instant openTime,
+                                BigDecimal profitRate, String closeType, String reason) {
+        if (quantity == null || quantity.signum() <= 0 || entryPrice == null || entryPrice.signum() <= 0) {
+            return;
+        }
+        try {
+            if (orderId != null) {
+                notificationService.notifyCloseByOrder(strategy, credential, symbolName, direction, quantity,
+                    entryPrice, orderId, quoteAsset, maximumReturnRate, openTime, profitRate, closeType, reason);
+            } else {
+                notificationService.notifyCloseByStrategyOrder(strategy, credential, instanceId, positionCycleKey,
+                    symbolName, direction, quantity, entryPrice, quoteAsset, maximumReturnRate, openTime,
+                    profitRate, closeType, reason);
+            }
+        } catch (RuntimeException ex) {
+            log.error("平仓成交已确认，但 LIVE 平仓通知未能入队 instanceId={} symbol={} closeType={}",
+                instanceId, symbolName, closeType, ex);
+        }
+    }
+
     public void notifyStrategyOrderClose(QuantStrategyPositionState state, QuantCredential credential,
                                          Long strategyId, Long instanceId, String symbolName,
                                          BigDecimal closedQuantity, String closeType, String reason) {
