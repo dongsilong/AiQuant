@@ -2013,6 +2013,26 @@ class ProtectionOrderServiceTest {
     }
 
     @Test
+    void canceledAlgoWithChildOrderIdIsNotAcceptedAsAnUnfilledCancellation() {
+        var local = scopedStop("HARD_STOP", "99");
+        local.setCredentialId(1L);
+        local.setStatus("WORKING");
+        ExchangeGateway.ProtectionOrderSnapshot canceledWithChild = new ExchangeGateway.ProtectionOrderSnapshot(
+            "BTCUSDT", 55L, local.getClientOrderId(), "CANCELED", "SELL", "BOTH", "STOP_MARKET",
+            BigDecimal.ONE, new BigDecimal("99"), Instant.now(), BigDecimal.ZERO, true, false,
+            99L, new BigDecimal("98"), Instant.now(), Instant.now());
+        when(mapper.selectList(any())).thenReturn(List.of(local));
+        when(gateway.queryProtectionOrder(any(), eq(55L), eq(local.getClientOrderId()), eq("BTCUSDT"), any()))
+            .thenReturn(canceledWithChild, canceledWithChild);
+
+        assertFalse(service.cancelActiveProtectionOrders(1L, 10L, "current-cycle", true));
+
+        assertEquals("WORKING", local.getStatus());
+        verify(dispatcher, never()).acknowledged(any(), any());
+        verify(dispatcher).unknown(any(LiveOrderDispatcher.Ticket.class));
+    }
+
+    @Test
     void cancelRaceWithFinishedAlgoKeepsDispatchUnknownInsteadOfRecordingCancellation() {
         var local = scopedStop("HARD_STOP", "99");
         local.setCredentialId(1L);
