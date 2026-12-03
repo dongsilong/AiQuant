@@ -1465,15 +1465,18 @@ public class ProtectionOrderService {
                 + "; childExecutedQuantity=" + child.executedQuantity()
                 + "; algoExecutedQuantity=" + actual.executedQuantity());
         }
-        if (local.getStrategyInstanceId() != null && local.getStrategyId() != null) {
-            if (strategyMapper == null || tradeLedgerVerifier == null) {
-                throw new IllegalStateException("双开策略保护子订单成交账本核验依赖不可用，保持恢复阻断");
+        if (local.getStrategyId() != null || local.getStrategyInstanceId() != null) {
+            if (strategyMapper == null || local.getStrategyId() == null) {
+                throw new IllegalStateException("策略保护单来源无法核实，保持恢复阻断");
             }
             QuantStrategy strategy = strategyMapper.selectById(local.getStrategyId());
             if (strategy == null) {
                 throw new IllegalStateException("策略保护单来源无法核实，保持恢复阻断");
             }
             if ("dual_hedge_slope".equalsIgnoreCase(strategy.getPluginCode())) {
+                if (local.getStrategyInstanceId() == null || tradeLedgerVerifier == null) {
+                    throw new IllegalStateException("双开策略保护子订单成交账本核验依赖不可用，保持恢复阻断");
+                }
                 String expectedSide = "SHORT".equalsIgnoreCase(local.getPositionSide()) ? "BUY" : "SELL";
                 tradeLedgerVerifier.verify(credentialId, credential, child,
                     expectedSide, local.getPositionSide(), child.executedQuantity());
