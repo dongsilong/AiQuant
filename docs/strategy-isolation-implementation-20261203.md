@@ -164,3 +164,11 @@
 - 阶段五复核：`StrategyRuntimeService` 当前 7077 行；已有 `StrategyRuntimeMarketState`、`StrategyRuntimeMarketBootstrapService` 和 `StrategyRuntimeScheduler` 等职责拆分。行情事件、Entry-MA 状态、执行恢复及保护协调仍共享可变 `ActiveRuntime` 状态；本轮不为减少行数而增加包装对象或转发层，后续拆分必须先明确状态所有权并保留 Kline MA 新鲜度/代次门禁。
 - 未完成项保持不变：1.3 全量扫描结果执行确认、1.5 构建与测试、2.4/2.5 双腿容量及回归、3.4 保护 UNKNOWN/部分成交/撤单竞态验证、4.4 通知恢复与可达性验证、5.4 生命周期隔离执行验证、6.1–6.5 完整策略回归与最终构建。
 - 验证限制：当前仅能通过 GitHub 远程读取/写入源码；本轮没有执行 Maven/JUnit，也没有可用的 Actions 检查结果。所有待执行验证继续保持未完成，不以源码审查代替测试通过。
+
+### 2026-12-04 双腿容量状态关联修复
+
+- 在复核 `OpenCapacityService.reserveBatch` 的后续容量释放路径时发现：`OpenCapacityMapper.xml` 的 `reservedSlots` 原先只按 `instance_id` 关联 `quant_strategy_position_state`。DualHedge 同一实例同时有 LONG/SHORT 两条腿时，每条容量预留可能匹配两条持仓状态，释放判断可能受结果行顺序影响。
+- 已修复 `reservedSlots` 的 LEFT JOIN：增加 `s.direction=r.position_side`，确保 LONG 预留只读取 LONG 状态、SHORT 预留只读取 SHORT 状态；不改变容量阈值、保证金计算或策略交易逻辑。
+- 新增 `OpenCapacityServiceTest.hedgeRoundReservationReleaseUsesMatchingLegState`：同一实例 LONG 保持 OPEN、SHORT 已 CLOSED 且两笔订单均已核实成交时，断言只释放 SHORT 容量预留，保留 LONG 预留，并允许后续独立交易对按容量规则开仓。
+- 修改文件：`src/main/resources/mapper/quant/OpenCapacityMapper.xml`、`src/test/java/org/dromara/quant/risk/OpenCapacityServiceTest.java`。
+- 验证状态：已远程复核 XML 和测试源码写入成功；尚未执行 JUnit/Maven，不能将回归测试标记为通过。该项代码修复完成，测试验收待执行。
