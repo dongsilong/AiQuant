@@ -1939,6 +1939,8 @@ public class ProtectionOrderService {
         if (expectedSide == null || !expectedSide.equalsIgnoreCase(actual.side())) mismatches.add("SIDE");
         if (!matchesProtectionExecutionMode(actual.positionSide(), local.getPositionSide(), actual.reduceOnly())) mismatches.add("POSITION_MODE");
         if (!Boolean.FALSE.equals(actual.closePosition())) mismatches.add("CLOSE_POSITION");
+        if (local.getWorkingType() != null && (actual.workingType() == null
+            || !local.getWorkingType().equalsIgnoreCase(actual.workingType()))) mismatches.add("WORKING_TYPE");
         return String.join(",", mismatches);
     }
 
@@ -2699,6 +2701,166 @@ public class ProtectionOrderService {
      */
     public boolean cancelActiveProtectionOrders(Long credentialId, Long positionId, boolean live) {
         return cancelActiveProtectionOrders(credentialId, positionId, null, live);
+    }
+
+    /**
+     * 对账修复未绑定策略周期的系统整仓止损单数量。
+     *
+     * 只处理带本系统 QHARD/QSTEP/QSTOP/QSYM 前缀、且精确关联到当前持仓行的 STOP_MARKET；
+     * 分批止盈 QFTP、人工条件单、策略周期已归属订单均不在此路径处理。
+     */
+    public int reconcileUnownedSystemStopQuantities(Long credentialId, ExchangeGateway.Credential credential,
+                                                     String symbol, List<ExchangeGateway.ProtectionOrderSnapshot> snapshots) {
+        if (credentialId == null || credential == null || symbol == null || symbol.isBlank()
+            || snapshots == null || "PAPER".equalsIgnoreCase(credential.runMode())) {
+            return 0;
+        }
+        if (positionMapper == null) {
+            throw new IllegalStateException("保护单数量协调缺少持仓 Mapper");
+        }
+        int replaced = 0;
+        for (ExchangeGateway.ProtectionOrderSnapshot listed : snapshots) {
+            String prefix = systemStopPrefix(listed == null ? null : listed.clientAlgoId());
+            if (prefix == null || !symbol.equalsIgnoreCase(listed.symbol())
+                || !Set.of("NEW", "WORKING", "ACCEPTED").contains(Objects.toString(listed.status(), "").toUpperCase(java.util.Locale.ROOT))
+                || !"STOP_MARKET".equalsIgnoreCase(listed.type())
+                || listed.workingType() == null
+                || !Set.of("MARK_PRICE", "CONTRACT_PRICE").contains(listed.workingType().toUpperCase(java.util.Locale.ROOT))
+                || listed.positionSide() == null
+                || !Set.of("LONG", "SHORT").contains(listed.positionSide().toUpperCase(java.util.Locale.ROOT))
+                || !Boolean.FALSE.equals(listed.closePosition())) {
+                continue;
+            }
+            String positionSide = listed.positionSide().toUpperCase(java.util.Locale.ROOT);
+            String expectedOrderSide = "SHORT".equals(positionSide) ? "BUY" : "SELL";
+            if (!expectedOrderSide.equalsIgnoreCase(listed.side())) {
+                continue;
+            }
+            QuantProtectionOrder old = mapper.selectOne(new LambdaQueryWrapper<QuantProtectionOrder>()
+                .eq(QuantProtectionOrder::getCredentialId, credentialId)
+                .eq(QuantProtectionOrder::getSymbol, symbol)
+                .eq(QuantProtectionOrder::getClientOrderId, listed.clientAlgoId()));
+            if (old == null || old.getId() == null || old.getPositionId() == null
+                || !"EXCHANGE_CONDITIONAL".equals(old.getProtectionType())
+                || old.getStrategyId() != null || old.getStrategyInstanceId() != null || old.getPositionCycleKey() != null
+                || !positionSide.equalsIgnoreCase(old.getPositionSide())
+                || !Objects.equals(old.getExchangeOrderId(), listed.algoId())
+                || old.getWorkingType() == null || !old.getWorkingType().equalsIgnoreCase(listed.workingType())) {
+                continue;
+            }
+            QuantPosition position = positionMapper.selectById(old.getPositionId());
+            if (position == null || !Objects.equals(position.getId(), old.getPositionId())
+                || !Objects.equals(position.getCredentialId(), credentialId)
+                || !symbol.equalsIgnoreCase(position.getSymbol())
+                || !positionSide.equalsIgnoreCase(position.getPositionSide())
+                || !validPosition(position)) {
+                continue;
+            }
+            if (!matchesProtectionIdentity(old, listed)) {
+                continue;
+            }
+
+            ExchangeGateway.ProtectionOrderSnapshot exact = gateway.queryProtectionOrder(
+                credential, old.getExchangeOrderId(), old.getClientOrderId(), symbol, old.getCreatedAtEpochMillis());
+            if (exact == null || !Set.of("NEW", "WORKING", "ACCEPTED").contains(
+                    Objects.toString(exact.status(), "").toUpperCase(java.util.Locale.ROOT))
+                || exact.actualOrderId() != null
+                || exact.executedQuantity() != null && exact.executedQuantity().signum() != 0
+                || !matchesProtectionIdentity(old, exact)
+                || exact.workingType() == null || !old.getWorkingType().equalsIgnoreCase(exact.workingType())) {
+                continue;
+            }
+
+            BigDecimal exchangeQuantity = normalizeQuantity(credentialId, symbol, queryVerifiedPositionQuantity(credentialId, position), true);
+            if (exchangeQuantity.signum() <= 0 || old.getQuantity() == null || old.getQuantity().compareTo(exchangeQuantity) == 0) {
+                continue;
+            }
+            if (hasUnresolvedProtectionDispatches(credentialId, symbol)) {
+                log.warn("系统整仓止损数量不匹配，但账户交易对仍有未决保护派发，暂不替换 credentialId={} symbol={} positionId={} clientAlgoId={}",
+                    credentialId, symbol, position.getId(), old.getClientOrderId());
+                continue;
+            }
+
+            String replacementClientId = prefix + java.util.UUID.nameUUIDFromBytes(
+                (old.getClientOrderId() + ":" + exchangeQuantity.toPlainString() + ":" + old.getStopPrice().toPlainString()
+                    + ":" + old.getWorkingType()).getBytes(java.nio.charset.StandardCharsets.UTF_8))
+                .toString().replace("-", "").substring(0, 28);
+            QuantProtectionOrder replacement = mapper.selectOne(new LambdaQueryWrapper<QuantProtectionOrder>()
+                .eq(QuantProtectionOrder::getCredentialId, credentialId)
+                .eq(QuantProtectionOrder::getSymbol, symbol)
+                .eq(QuantProtectionOrder::getClientOrderId, replacementClientId));
+            if (replacement == null) {
+                replacement = new QuantProtectionOrder();
+                replacement.setCredentialId(credentialId);
+                replacement.setPositionId(position.getId());
+                replacement.setSymbol(symbol);
+                replacement.setPositionSide(positionSide);
+                replacement.setClientOrderId(replacementClientId);
+                replacement.setProtectionType("EXCHANGE_CONDITIONAL");
+                replacement.setOrderType(old.getOrderType());
+                replacement.setWorkingType(old.getWorkingType());
+                replacement.setQuantity(exchangeQuantity);
+                replacement.setStopPrice(old.getStopPrice());
+                replacement.setStepIndex(old.getStepIndex());
+                replacement.setExecutedQuantity(BigDecimal.ZERO);
+                replacement.setCreatedAtEpochMillis(System.currentTimeMillis());
+                replacement.setStatus("PREPARED");
+                if (mapper.insert(replacement) != 1 || replacement.getId() == null) {
+                    throw new IllegalStateException("系统止损替换意图未能可靠持久化");
+                }
+                try {
+                    ExchangeGateway.ProtectionOrderResult result = submitProtected(credentialId, replacement,
+                        new ExchangeGateway.ProtectionOrderRequest(credential, symbol, expectedOrderSide, positionSide,
+                            replacement.getOrderType(), exchangeQuantity, replacement.getStopPrice(), replacementClientId, true,
+                            replacement.getWorkingType()));
+                    replacement.setExchangeOrderId(result.orderId());
+                    if (mapper.updateById(replacement) != 1) {
+                        throw new IllegalStateException("系统止损替换回执未能可靠持久化");
+                    }
+                } catch (RuntimeException failure) {
+                    replacement.setStatus(protectionFailureStatus(failure));
+                    mapper.updateById(replacement);
+                    throw failure;
+                }
+            } else if (!"WORKING".equalsIgnoreCase(replacement.getStatus())) {
+                if (!ACTIVE_STATUSES.contains(Objects.toString(replacement.getStatus(), "").toUpperCase(java.util.Locale.ROOT))
+                    || !confirmOnExchange(credentialId, replacement, false)) {
+                    continue;
+                }
+            }
+
+            if (!confirmOnExchange(credentialId, replacement, false)) {
+                continue;
+            }
+            BigDecimal quantityBeforeCancel = normalizeQuantity(credentialId, symbol, queryVerifiedPositionQuantity(credentialId, position), true);
+            if (quantityBeforeCancel.compareTo(exchangeQuantity) != 0) {
+                log.warn("系统止损替换期间交易所持仓数量发生变化，保留旧保护等待下一轮协调 credentialId={} symbol={} positionId={} expectedQuantity={} actualQuantity={}",
+                    credentialId, symbol, position.getId(), exchangeQuantity, quantityBeforeCancel);
+                continue;
+            }
+            if (!cancelProtected(credentialId, old, true, Set.of("CANCELED", "EXPIRED", "REJECTED"), true)) {
+                log.warn("系统止损新单已确认但旧单尚未确认撤销，保留两张订单等待恢复 credentialId={} symbol={} oldClientAlgoId={} newClientAlgoId={}",
+                    credentialId, symbol, old.getClientOrderId(), replacementClientId);
+                continue;
+            }
+            BigDecimal quantityAfterCancel = normalizeQuantity(credentialId, symbol, queryVerifiedPositionQuantity(credentialId, position), true);
+            if (quantityAfterCancel.compareTo(exchangeQuantity) != 0) {
+                log.warn("系统止损旧单撤销后持仓数量再次变化，等待下一轮保护协调 credentialId={} symbol={} positionId={} protectedQuantity={} actualQuantity={}",
+                    credentialId, symbol, position.getId(), exchangeQuantity, quantityAfterCancel);
+                continue;
+            }
+            replaced++;
+            log.warn("系统整仓止损已按交易所剩余持仓替换 credentialId={} symbol={} positionId={} positionSide={} oldQuantity={} newQuantity={} oldClientAlgoId={} newClientAlgoId={}",
+                credentialId, symbol, position.getId(), positionSide, old.getQuantity(), exchangeQuantity, old.getClientOrderId(), replacementClientId);
+        }
+        return replaced;
+    }
+
+    private static String systemStopPrefix(String clientId) {
+        if (clientId == null) {
+            return null;
+        }
+        return List.of("QHARD_", "QSTEP_", "QSTOP_", "QSYM_").stream().filter(clientId::startsWith).findFirst().orElse(null);
     }
 
     /**
