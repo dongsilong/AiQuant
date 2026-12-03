@@ -470,6 +470,7 @@ class DualHedgeOrderFactRecoveryServiceTest {
         state.setVersion(4);
         state.setInstanceId(2L);
         state.setLegKey(leg);
+        state.setDirection(leg);
         state.setStatus("CLOSED");
         state.setPositionQty(BigDecimal.ZERO);
         state.setPositionId("LONG".equals(leg) ? 201L : 202L);
