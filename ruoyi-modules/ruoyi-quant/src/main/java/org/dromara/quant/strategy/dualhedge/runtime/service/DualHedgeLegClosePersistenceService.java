@@ -37,9 +37,15 @@ public class DualHedgeLegClosePersistenceService {
             || state.getDirection() == null || !state.getDirection().equalsIgnoreCase(position.getPositionSide())
             || state.getPositionQty() == null || state.getPositionQty().signum() <= 0
             || position.getQuantity() == null || position.getQuantity().signum() <= 0
-            || !state.getPositionQty().equals(position.getQuantity())
+            || state.getPositionQty().compareTo(position.getQuantity()) != 0
             || !("OPEN".equalsIgnoreCase(state.getStatus()) || "CLOSING".equalsIgnoreCase(state.getStatus()))) {
             throw new IllegalStateException("双开腿整仓平仓持仓身份或周期不一致，拒绝提交关闭状态");
+        }
+        var round = roundService.findByRoundKey(state.getStrategyCycleKey());
+        if (round == null || !state.getInstanceId().equals(round.getInstanceId())
+            || !position.getCredentialId().equals(round.getCredentialId())
+            || !position.getSymbol().equalsIgnoreCase(round.getSymbol())) {
+            throw new IllegalStateException("双开腿整仓平仓轮次归属与本地持仓不一致，拒绝提交关闭状态");
         }
         position.setQuantity(BigDecimal.ZERO);
         position.setUpdatedAt(LocalDateTime.now(ZoneOffset.UTC));
