@@ -6,7 +6,7 @@
 
 ## 总体进度
 
-- 当前完成度：20%（第一阶段完成 1.1、1.2、1.4；第二阶段完成 2.1、2.2；架构扫描执行和交易回归仍待验证）
+- 当前完成度：24%（第一阶段完成 1.1、1.2、1.4；第二阶段完成 2.1、2.2、2.3；依赖扫描执行和批量预留回归仍待验证）
 - 进度口径：阶段一 20%，阶段二 20%，阶段三 15%，阶段四 15%，阶段五 15%，阶段六 15%；按阶段内可验收事项逐项累计。
 - 规则：每项完成后先验证并在此标记，再开始下一项；未验证的工作不得标记完成。
 
@@ -24,7 +24,7 @@
 
 - [x] 2.1 梳理现有执行服务、端口、幂等记录、容量预留及持仓投影职责。
 - [x] 2.2 明确公共开仓应用服务边界，优先复用现有执行引擎。
-- [ ] 2.3 明确公共平仓/部分平仓应用服务边界，以成交与剩余持仓事实确认完成。
+- [x] 2.3 明确公共平仓/部分平仓应用服务边界，以成交与剩余持仓事实确认完成。
 - [ ] 2.4 保留 Dual 双腿原子容量预留、独立幂等键、部分成交和 UNKNOWN 恢复语义。
 - [ ] 2.5 完成针对性测试与回归验证。
 
@@ -71,6 +71,7 @@
 
 - 完成 2.1：梳理 `TradeExecutionApplicationService`、`TradeExecutionPort`、`UnifiedTradeExecutionService`、`ExecutionRecordService`、`OpenCapacityService`、`StrategyPositionProjectionService` 与 Dual Round 执行链路。
 - 完成 2.2：确认现有 `TradeExecutionApplicationService` 已承担公共交易应用层，`TradeExecutionPort` 是公共执行端口，`UnifiedTradeExecutionService` 是执行引擎。当前不新增仅做转发的 Open/Close 服务，避免重复门面和职责重叠。
+- 完成 2.3：确认公共平仓入口 `TradeExecutionApplicationService.closeByRuntime` 只提交统一 CLOSE 命令；`UnifiedTradeExecutionService.close` 使用 reduce-only 执行并返回订单结果，不把 ACCEPTED 当作平仓完成。普通策略由 Runtime 的 pending/reconciliation 路径核实订单成交与剩余持仓后更新状态；Dual 由 `DualHedgeLocalProtectionService.reconcilePending` 核验精确订单、完整成交账本和交易所剩余持仓后，再调用 `DualHedgeLegClosePersistenceService` 推进腿/轮次状态。通知由 `StrategyCloseLifecycleService` 在已核实成交后触发。现有测试覆盖 reduce-only 关闭、方向校验、关闭通知分派和 Dual 整腿关闭状态原子性。无需新增重复的平仓门面。
 - 发现 2.4 风险：Dual Round 原先按 LONG、SHORT 顺序分别调用单腿容量预留，无法保证两腿容量同时可用；若第二腿容量失败，第一腿可能已被交易所接受。
 - 已实施但尚未验收的 2.4 改动：
   - `OpenCapacityService.reserveBatch` 提供通用多命令原子容量预留，在一个 REQUIRES_NEW 短事务内逐项校验并插入；任一命令失败则整组回滚，不包含 Dual/Kline 类型或策略编码。
