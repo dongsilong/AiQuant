@@ -133,13 +133,17 @@ public class OpenCapacityService {
                                   List<ExchangeGateway.PositionSnapshot> freshPositions,
                                   AccountBalanceSnapshot balance, boolean hedgeModeConfirmed) {
         if (longCommand == null || shortCommand == null
+            || longCommand.credentialId() == null || longCommand.strategyId() == null || longCommand.strategyInstanceId() == null
+            || longCommand.idempotencyKey() == null || longCommand.idempotencyKey().isBlank()
+            || shortCommand.idempotencyKey() == null || shortCommand.idempotencyKey().isBlank()
             || !Objects.equals(longCommand.credentialId(), shortCommand.credentialId())
             || !Objects.equals(longCommand.strategyId(), shortCommand.strategyId())
             || !Objects.equals(longCommand.strategyInstanceId(), shortCommand.strategyInstanceId())
             || !Objects.equals(longCommand.symbol(), shortCommand.symbol())
+            || !Objects.equals(longCommand.runMode(), shortCommand.runMode())
             || !"BUY".equalsIgnoreCase(longCommand.side()) || !"LONG".equalsIgnoreCase(longCommand.positionSide())
             || !"SELL".equalsIgnoreCase(shortCommand.side()) || !"SHORT".equalsIgnoreCase(shortCommand.positionSide())
-            || Objects.equals(longCommand.idempotencyKey(), shortCommand.idempotencyKey())) {
+            || longCommand.idempotencyKey().equals(shortCommand.idempotencyKey())) {
             throw new IllegalArgumentException("双开容量预留必须是同账户、同策略、同交易对且幂等键独立的 LONG/SHORT 两腿");
         }
         transaction.executeWithoutResult(status -> {
