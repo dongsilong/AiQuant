@@ -488,7 +488,7 @@ class ProtectionOrderServiceTest {
     }
 
     @Test
-    void replacementIsConfirmedBeforeOldOrderIsCanceled() {
+    void oldHardStopIsConfirmedCanceledBeforeReplacementWhenQuantityChanges() {
         QuantProtectionOrder old = order();
         old.setQuantity(new BigDecimal("2"));
         when(mapper.selectOne(any())).thenReturn(old);
@@ -500,12 +500,14 @@ class ProtectionOrderServiceTest {
             return new ExchangeGateway.ProtectionOrderResult(66L, request[0].clientOrderId(), "NEW");
         });
         when(gateway.queryProtectionOrder(any(), eq(66L), any(), any(), any())).thenAnswer(invocation -> snapshot(66L, request[0].clientOrderId(), BigDecimal.ONE, "NEW", null));
-        service.ensureMarginHardStop(1L, position, new BigDecimal("0.1"), true);
+        QuantProtectionOrder replacement = service.ensureMarginHardStop(1L, position, new BigDecimal("0.1"), true);
+        assertEquals("CANCELED", old.getStatus());
+        assertEquals(BigDecimal.ONE, replacement.getQuantity());
         var sequence = inOrder(gateway);
         sequence.verify(gateway).queryProtectionOrder(any(), eq(55L), any(), any(), any());
+        sequence.verify(gateway).cancelProtectionOrder(any());
         sequence.verify(gateway).placeProtectionOrder(any());
         sequence.verify(gateway).queryProtectionOrder(any(), eq(66L), any(), any(), any());
-        sequence.verify(gateway).cancelProtectionOrder(any());
     }
 
     @Test
