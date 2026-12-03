@@ -123,7 +123,7 @@ public class DualHedgeProtectionLifecycleService {
             if (instance == null || !state.getInstanceId().equals(instance.getId())
                 || !position.getCredentialId().equals(instance.getCredentialId())
                 || credential == null || !"0".equals(credential.getStatus())
-                || credential.getCredentialRuntimeVersion() == null
+                || credential.getCredentialRuntimeVersion() == null || credential.getRunMode() == null
                 || "PAPER".equalsIgnoreCase(credential.getRunMode())
                 || !leaseService.acquireOrRenew(state.getInstanceId(), credential.getId(),
                     position.getSymbol(), credential.getCredentialRuntimeVersion())) {
