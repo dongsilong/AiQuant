@@ -100,6 +100,50 @@ class TradingReconciliationTransactionTest {
     }
 
     @Test
+    void symbolSnapshotPersistsBothHedgeModeLegs() {
+        TradingReconciliationService reconciliation = service();
+        try {
+            when(positions.selectOne(any())).thenReturn(null);
+            when(positions.selectList(any())).thenReturn(List.of());
+            when(positions.insert(any(org.dromara.quant.position.domain.QuantPosition.class))).thenReturn(1);
+            var longPosition = new ExchangeGateway.PositionSnapshot("ENAUSDT", "LONG", new BigDecimal("55036"),
+                new BigDecimal("0.1078"), new BigDecimal("0.1080"), BigDecimal.ZERO, null,
+                new BigDecimal("592.287"), 10, null, null);
+            var shortPosition = new ExchangeGateway.PositionSnapshot("ENAUSDT", "SHORT", new BigDecimal("55036"),
+                new BigDecimal("0.1077"), new BigDecimal("0.1080"), BigDecimal.ZERO, null,
+                new BigDecimal("592.287"), 10, null, null);
+
+            org.springframework.test.util.ReflectionTestUtils.invokeMethod(reconciliation, "syncSymbolPosition",
+                credential(), "ENAUSDT", List.of(longPosition, shortPosition));
+
+            var captor = org.mockito.ArgumentCaptor.forClass(org.dromara.quant.position.domain.QuantPosition.class);
+            verify(positions, times(2)).insert(captor.capture());
+            assertEquals(List.of("LONG", "SHORT"), captor.getAllValues().stream()
+                .map(org.dromara.quant.position.domain.QuantPosition::getPositionSide).sorted().toList());
+        } finally {
+            reconciliation.shutdownPositionSnapshotRetries();
+        }
+    }
+
+    @Test
+    void symbolSnapshotStillRejectsAmbiguousMultipleNonzeroDirections() {
+        TradingReconciliationService reconciliation = service();
+        try {
+            var longPosition = new ExchangeGateway.PositionSnapshot("ENAUSDT", "LONG", BigDecimal.ONE,
+                BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ZERO, null, BigDecimal.ONE, 10, null, null);
+            var bothPosition = new ExchangeGateway.PositionSnapshot("ENAUSDT", "BOTH", BigDecimal.ONE,
+                BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ZERO, null, BigDecimal.ONE, 10, null, null);
+
+            assertThrows(IllegalStateException.class, () ->
+                org.springframework.test.util.ReflectionTestUtils.invokeMethod(reconciliation, "syncSymbolPosition",
+                    credential(), "ENAUSDT", List.of(longPosition, bothPosition)));
+            verify(positions, never()).insert(any(org.dromara.quant.position.domain.QuantPosition.class));
+        } finally {
+            reconciliation.shutdownPositionSnapshotRetries();
+        }
+    }
+
+    @Test
     void olderFullSnapshotIsClassifiedAsSupersededWhenNewerSymbolSnapshotWonFence() {
         TradingReconciliationService reconciliation = service();
         try {
