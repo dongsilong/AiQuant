@@ -48,6 +48,91 @@ class DualHedgeOrderFactRecoveryServiceTest {
         new ExchangeGateway.Credential("api", "secret", "HMAC", "TESTNET");
 
     @Test
+    void summarizesVerifiedFirstTakeProfitAsNetRemainingQuantity() throws Exception {
+        var round = round();
+        var protection = protection("FIRST_TP", "QFTP_test", 6409L, "TAKE_PROFIT_MARKET", "UNKNOWN");
+        var child = protectionChild(6409L, "QFTP_test", "FILLED", "3204.5", "6409");
+        var trade = trade(6409L, "SHORT", "BUY");
+        trade.setQuantity(new BigDecimal("3204.5"));
+        when(protectionOrderMapper.selectList(any(Wrapper.class))).thenReturn(List.of(protection));
+        when(positionMapper.selectById(901L)).thenReturn(localPosition(901L, "SHORT"));
+        when(orderMapper.selectList(any(Wrapper.class))).thenReturn(List.of(child));
+        when(tradeMapper.selectList(any(Wrapper.class))).thenReturn(List.of(trade));
+
+        Object summary = summarizeProtectionExecutions(round, "SHORT");
+
+        assertTrue((Boolean) summary.getClass().getDeclaredMethod("complete").invoke(summary));
+        assertEquals(0, new BigDecimal("3204.5").compareTo(
+            (BigDecimal) summary.getClass().getDeclaredMethod("totalExecutedQuantity").invoke(summary)));
+        assertEquals(0, new BigDecimal("3204.5").compareTo(
+            (BigDecimal) summary.getClass().getDeclaredMethod("firstTakeProfitExecutedQuantity").invoke(summary)));
+    }
+
+    @Test
+    void unknownProtectionWithoutChildOrderKeepsExecutionFactsIncomplete() throws Exception {
+        var round = round();
+        var protection = protection("HARD_STOP", "QHARD_test", 6409L, "STOP_MARKET", "UNKNOWN");
+        when(protectionOrderMapper.selectList(any(Wrapper.class))).thenReturn(List.of(protection));
+        when(positionMapper.selectById(901L)).thenReturn(localPosition(901L, "SHORT"));
+        when(orderMapper.selectList(any(Wrapper.class))).thenReturn(List.of());
+
+        Object summary = summarizeProtectionExecutions(round, "SHORT");
+
+        assertFalse((Boolean) summary.getClass().getDeclaredMethod("complete").invoke(summary));
+        assertEquals(0, BigDecimal.ZERO.compareTo(
+            (BigDecimal) summary.getClass().getDeclaredMethod("totalExecutedQuantity").invoke(summary)));
+        verify(tradeMapper, never()).selectList(any(Wrapper.class));
+    }
+
+    private Object summarizeProtectionExecutions(QuantStrategyHedgeRound round, String leg) throws Exception {
+        var method = DualHedgeOrderFactRecoveryService.class
+            .getDeclaredMethod("summarizeProtectionExecutions", QuantStrategyHedgeRound.class, String.class);
+        method.setAccessible(true);
+        return method.invoke(service, round, leg);
+    }
+
+    private static org.dromara.quant.protection.domain.QuantProtectionOrder protection(
+        String type, String clientOrderId, long algoOrderId, String orderType, String status) {
+        var protection = new org.dromara.quant.protection.domain.QuantProtectionOrder();
+        protection.setId(algoOrderId);
+        protection.setCredentialId(3L);
+        protection.setStrategyId(1L);
+        protection.setStrategyInstanceId(2L);
+        protection.setPositionId(901L);
+        protection.setPositionCycleKey(org.dromara.quant.strategy.dualhedge.DualHedgePositionCycleKey.of("round-1", "SHORT"));
+        protection.setSymbol("BTCUSDT");
+        protection.setPositionSide("SHORT");
+        protection.setExchangeOrderId(algoOrderId);
+        protection.setClientOrderId(clientOrderId);
+        protection.setProtectionType(type);
+        protection.setOrderType(orderType);
+        protection.setQuantity(new BigDecimal("6409"));
+        protection.setExecutedQuantity(BigDecimal.ZERO);
+        protection.setStatus(status);
+        return protection;
+    }
+
+    private static org.dromara.quant.order.domain.QuantOrder protectionChild(
+        long exchangeOrderId, String clientOrderId, String status, String executed, String original) {
+        var order = new org.dromara.quant.order.domain.QuantOrder();
+        order.setId(exchangeOrderId);
+        order.setCredentialId(3L);
+        order.setStrategyId(1L);
+        order.setStrategyInstanceId(2L);
+        order.setSymbol("BTCUSDT");
+        order.setExchangeOrderId(exchangeOrderId);
+        order.setClientOrderId(clientOrderId);
+        order.setSide("BUY");
+        order.setPositionSide("SHORT");
+        order.setStatus(status);
+        order.setReduceOnly(true);
+        order.setClosePosition(false);
+        order.setOriginalQuantity(new BigDecimal(original));
+        order.setExecutedQuantity(new BigDecimal(executed));
+        return order;
+    }
+
+    @Test
     void calculatesSymmetricEntryPriceGapPercentage() {
         var longPosition = positionWithEntryPrice("LONG", "100");
         var shortPosition = positionWithEntryPrice("SHORT", "100.2");
