@@ -31,6 +31,10 @@ public class QuantNotification {
      */
     private String recipient;
     /**
+     * FACT_PENDING 任务的稳定去重键；普通通知为空。
+     */
+    private String dedupKey;
+    /**
      * 通知主题。
      */
     private String subject;
