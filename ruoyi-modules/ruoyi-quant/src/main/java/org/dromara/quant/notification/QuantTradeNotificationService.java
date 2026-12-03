@@ -1007,6 +1007,9 @@ public class QuantTradeNotificationService {
                 if (notificationMapper.insert(emailNotification) != 1) {
                     return false;
                 }
+                if (emailNotification.getId() != null) {
+                    dispatchNotification(emailNotification.getId());
+                }
             }
             return true;
         } catch (RuntimeException ex) {
