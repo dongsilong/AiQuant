@@ -74,7 +74,7 @@ public class DualHedgeProtectionLifecycleService {
                 || !round.getStrategyId().equals(instance.getStrategyId())
                 || !round.getCredentialId().equals(instance.getCredentialId())
                 || credential == null || !"0".equals(credential.getStatus())
-                || credential.getCredentialRuntimeVersion() == null
+                || credential.getCredentialRuntimeVersion() == null || credential.getRunMode() == null
                 || "PAPER".equalsIgnoreCase(credential.getRunMode())) {
                 continue;
             }
@@ -182,7 +182,10 @@ public class DualHedgeProtectionLifecycleService {
             if (snapshot == null) {
                 return false;
             }
-            if (snapshot.symbol() == null || !symbol.equalsIgnoreCase(snapshot.symbol())) {
+            if (snapshot.symbol() == null) {
+                return false;
+            }
+            if (!symbol.equalsIgnoreCase(snapshot.symbol())) {
                 continue;
             }
             if (snapshot.side() == null || snapshot.quantity() == null) {
@@ -209,6 +212,9 @@ public class DualHedgeProtectionLifecycleService {
                 || state.getPositionCycleKey() == null || state.getStrategyCycleKey() == null
                 || state.getUpdatedAt() == null || state.getPositionQty() == null
                 || state.getPositionQty().signum() != 0 || state.getPendingAction() != null
+                || state.getPendingIdempotencyKey() != null || state.getPendingClientOrderId() != null
+                || state.getPendingOrderId() != null || state.getPendingOrderTime() != null
+                || state.getPendingTargetQuantity() != null
                 || !Boolean.TRUE.equals(state.getRecoveryRequired())
                     && !Boolean.TRUE.equals(state.getUnsafeRecovery())) {
                 continue;
@@ -217,10 +223,19 @@ public class DualHedgeProtectionLifecycleService {
             if (round == null || !state.getStrategyCycleKey().equals(round.getHedgeRoundKey())
                 || !state.getInstanceId().equals(round.getInstanceId())
                 || round.getStrategyId() == null || round.getCredentialId() == null || round.getSymbol() == null
+                || !(StrategyHedgeRoundService.STATUS_CLOSING.equals(round.getStatus())
+                    || StrategyHedgeRoundService.STATUS_CLOSED.equals(round.getStatus()))
                 || !DualHedgePositionCycleKey.of(round.getHedgeRoundKey(), state.getLegKey())
                     .equals(state.getPositionCycleKey())
                 || !StrategyHedgeRoundService.LEG_CLOSED.equals("LONG".equals(state.getLegKey())
                     ? round.getLongLegStatus() : round.getShortLegStatus())) {
+                continue;
+            }
+            QuantPosition localPosition = positionMapper.selectById(state.getPositionId());
+            if (localPosition == null || !round.getCredentialId().equals(localPosition.getCredentialId())
+                || !round.getSymbol().equalsIgnoreCase(localPosition.getSymbol())
+                || !state.getLegKey().equalsIgnoreCase(localPosition.getPositionSide())
+                || localPosition.getQuantity() == null || localPosition.getQuantity().signum() != 0) {
                 continue;
             }
             QuantStrategyInstance instance = instanceMapper.selectById(state.getInstanceId());
@@ -261,6 +276,9 @@ public class DualHedgeProtectionLifecycleService {
                     || !java.util.Objects.equals(latest.getPositionCycleKey(), state.getPositionCycleKey())
                     || !"CLOSED".equals(latest.getStatus()) || latest.getPositionQty() == null
                     || latest.getPositionQty().signum() != 0 || latest.getPendingAction() != null
+                    || latest.getPendingIdempotencyKey() != null || latest.getPendingClientOrderId() != null
+                    || latest.getPendingOrderId() != null || latest.getPendingOrderTime() != null
+                    || latest.getPendingTargetQuantity() != null
                     || !Boolean.TRUE.equals(latest.getRecoveryRequired())
                         && !Boolean.TRUE.equals(latest.getUnsafeRecovery())) {
                     continue;
