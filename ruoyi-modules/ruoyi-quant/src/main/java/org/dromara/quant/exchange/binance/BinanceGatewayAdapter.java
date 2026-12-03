@@ -1091,6 +1091,32 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
                 throw new IllegalStateException("Binance 交易对持仓快照包含请求范围之外的记录: requested=" + symbol + ", actual=" + item.getSymbol());
             }
         }
+        if (response.isEmpty()) {
+            // V3 may return an empty collection while the account still has positions.
+            // Never let that ambiguous result become an authoritative flat snapshot:
+            // cross-check V2, which also carries leverage metadata.
+            long v2StartedAt = System.nanoTime();
+            var fallbackRows = client.positionInformationV2(symbol == null ? null : symbol.trim(), RECV_WINDOW_MILLIS).getData();
+            long v2ElapsedMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - v2StartedAt);
+            for (var item : fallbackRows) {
+                if (item == null || item.getSymbol() == null || item.getSymbol().isBlank()
+                    || item.getPositionSide() == null || item.getPositionSide().isBlank()
+                    || item.getPositionAmt() == null || item.getPositionAmt().isBlank()) {
+                    throw new IllegalStateException("Binance V2 持仓快照包含缺少交易对、持仓方向或数量的记录，拒绝将其解释为空仓");
+                }
+                if (symbol != null && !symbol.equalsIgnoreCase(item.getSymbol())) {
+                    throw new IllegalStateException("Binance V2 交易对持仓快照包含请求范围之外的记录: requested=" + symbol + ", actual=" + item.getSymbol());
+                }
+            }
+            var fallbackPositions = fallbackRows.stream()
+                .filter(item -> decimal(item.getPositionAmt()).signum() != 0).toList();
+            log.warn("Binance V3 持仓快照无记录，已交叉核验 V2 symbol={} v3ElapsedMs={} v2ElapsedMs={} v2RowCount={} v2OpenPositionCount={}",
+                symbol, v3ElapsedMs, v2ElapsedMs, fallbackRows.size(), fallbackPositions.size());
+            return fallbackPositions.stream().map(item -> new PositionSnapshot(item.getSymbol(), item.getPositionSide(), decimal(item.getPositionAmt()),
+                decimal(item.getEntryPrice()), decimal(item.getMarkPrice()), decimal(item.getUnRealizedProfit()), decimal(item.getLiquidationPrice()),
+                decimal(item.getPositionInitialMargin()), Integer.valueOf(item.getLeverage()), null, null,
+                item.getUpdateTime() == null ? null : Instant.ofEpochMilli(item.getUpdateTime()))).toList();
+        }
         var positions =
             response.stream().filter(item -> decimal(item.getPositionAmt()).signum() != 0).collect(java.util.stream.Collectors.toCollection(java.util.ArrayList::new));
         if (positions.isEmpty()) {
