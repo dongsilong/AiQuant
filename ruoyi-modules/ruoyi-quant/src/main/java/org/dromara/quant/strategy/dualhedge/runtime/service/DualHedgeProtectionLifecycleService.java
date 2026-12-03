@@ -5,7 +5,6 @@ import lombok.extern.slf4j.Slf4j;
 import org.dromara.quant.credential.domain.QuantCredential;
 import org.dromara.quant.credential.mapper.QuantCredentialMapper;
 import org.dromara.quant.execution.TradeExecutionApplicationService;
-import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.exchange.AccountPositionSnapshotQuery;
 import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.market.MarketStreamHub;
@@ -60,7 +59,6 @@ public class DualHedgeProtectionLifecycleService {
     private final ProtectionOrderService protectionOrderService;
     private final MarketStreamHub marketStreamHub;
     private final StrategyRuntimeLeaseService leaseService;
-    private final ExchangeGateway gateway;
     private final StrategyEntryGuardService entryGuardService;
 
     private final ConcurrentHashMap<String, Long> protectionCheckAt = new ConcurrentHashMap<>();
@@ -176,6 +174,35 @@ public class DualHedgeProtectionLifecycleService {
         }
     }
 
+    private static boolean isExchangeLegFlat(List<ExchangeGateway.PositionSnapshot> snapshots,
+                                             String symbol, String leg) {
+        if (snapshots == null) {
+            return false;
+        }
+        for (ExchangeGateway.PositionSnapshot snapshot : snapshots) {
+            if (snapshot == null) {
+                return false;
+            }
+            if (snapshot.symbol() == null || !symbol.equalsIgnoreCase(snapshot.symbol())) {
+                continue;
+            }
+            if (snapshot.side() == null || snapshot.quantity() == null) {
+                return false;
+            }
+            String side = snapshot.side().toUpperCase(java.util.Locale.ROOT);
+            if (!Set.of("LONG", "SHORT", "BOTH").contains(side)) {
+                return false;
+            }
+            boolean matchesLeg = leg.equalsIgnoreCase(side)
+                || "BOTH".equals(side) && (("LONG".equals(leg) && snapshot.quantity().signum() > 0)
+                    || ("SHORT".equals(leg) && snapshot.quantity().signum() < 0));
+            if (matchesLeg && snapshot.quantity().signum() != 0) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     private void reconcileClosedLegProtectionCleanup() {
         for (QuantStrategyPositionState state : positionStateService.findClosedProtectionCleanupPendingAllLegs()) {
             if (!Set.of("LONG", "SHORT").contains(state.getLegKey())
@@ -212,12 +239,9 @@ public class DualHedgeProtectionLifecycleService {
             try {
                 leaseService.requireCurrentOwner(state.getInstanceId(), credential.getId(),
                     round.getSymbol(), credential.getCredentialRuntimeVersion());
-                List<ExchangeGateway.PositionSnapshot> snapshots =
-                    gateway.queryPositions(executionService.toCredential(credential), round.getSymbol());
-                if (snapshots == null || snapshots.stream().anyMatch(snapshot -> snapshot == null
-                    || round.getSymbol().equalsIgnoreCase(snapshot.symbol())
-                        && (state.getLegKey().equalsIgnoreCase(snapshot.side()) || "BOTH".equalsIgnoreCase(snapshot.side()))
-                        && (snapshot.quantity() == null || snapshot.quantity().signum() != 0))) {
+                List<ExchangeGateway.PositionSnapshot> snapshots = positionSnapshotQuery.query(
+                    credential.getId(), executionService.toCredential(credential));
+                if (!isExchangeLegFlat(snapshots, round.getSymbol(), state.getLegKey())) {
                     continue;
                 }
                 if (!protectionOrderService.cancelActiveProtectionOrders(credential.getId(),
