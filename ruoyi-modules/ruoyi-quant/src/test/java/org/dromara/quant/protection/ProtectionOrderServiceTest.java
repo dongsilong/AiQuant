@@ -7,6 +7,7 @@ import org.dromara.quant.execution.TradeExecutionApplicationService;
 import org.dromara.quant.position.domain.QuantPosition;
 import org.dromara.quant.position.mapper.QuantPositionMapper;
 import org.dromara.quant.protection.domain.QuantProtectionOrder;
+import org.dromara.quant.protection.StrategyProtectionExecutionVerifier;
 import org.dromara.quant.protection.mapper.QuantProtectionOrderMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -987,7 +988,7 @@ class ProtectionOrderServiceTest {
     }
 
     @Test
-    void dualHedgeTriggeredChildMustVerifyItsExactTradeLedgerBeforeRecovery() {
+    void strategyProtectionVerifierMustVerifyItsChildBeforeRecovery() {
         var fixture = triggeredRecoveryFixture("QHARD_triggered", "FILLED", "300685",
             "601369", "300685", "300684", "SHORT", false, false);
         fixture.local().setStrategyId(11L);
@@ -997,14 +998,15 @@ class ProtectionOrderServiceTest {
         strategy.setPluginCode("dual_hedge_slope");
         var strategyMapper = mock(org.dromara.quant.strategy.mapper.QuantStrategyMapper.class);
         when(strategyMapper.selectById(11L)).thenReturn(strategy);
-        var verifier = mock(org.dromara.quant.reconcile.ExchangeOrderTradeLedgerVerifier.class);
+        var verifier = mock(StrategyProtectionExecutionVerifier.class);
+        when(verifier.supports(strategy)).thenReturn(true);
         org.springframework.test.util.ReflectionTestUtils.setField(fixture.service(), "strategyMapper", strategyMapper);
-        org.springframework.test.util.ReflectionTestUtils.setField(fixture.service(), "tradeLedgerVerifier", verifier);
+        org.springframework.test.util.ReflectionTestUtils.setField(fixture.service(), "strategyProtectionExecutionVerifiers", List.of(verifier));
 
         assertTrue(fixture.service().recoverDispatchBeforeStrategyStart(1L, "JCTUSDT"));
 
-        verify(verifier).verify(eq(1L), any(ExchangeGateway.Credential.class), any(ExchangeGateway.OrderSnapshot.class),
-            eq("BUY"), eq("SHORT"), eq(new BigDecimal("300685")));
+        verify(verifier).verifyProtectionChildExecution(eq(1L), any(ExchangeGateway.Credential.class),
+            eq(strategy), same(fixture.local()), any(ExchangeGateway.OrderSnapshot.class));
     }
 
     @Test
