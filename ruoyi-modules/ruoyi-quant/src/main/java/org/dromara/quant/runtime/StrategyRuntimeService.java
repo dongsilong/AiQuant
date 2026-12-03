@@ -171,6 +171,8 @@ public class StrategyRuntimeService {
     private final QuantTradeNotificationService notificationService;
     @Autowired
     private org.dromara.quant.runtime.service.StrategyCloseLifecycleService closeLifecycleService;
+    @Autowired
+    private org.dromara.quant.runtime.service.StrategyOpenLifecycleService openLifecycleService;
     /**
      * 用于执行需要数据库原子语义的 SQL 操作。
      */
@@ -3169,7 +3171,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             runtime.state = state;
             StrategyContext openedContext = buildContext(runtime, context.currentPrice(), new ExchangeGateway.MarketEvent("TRADE", runtime.symbol.getSymbol(),
             runtime.strategySymbol.getIntervalCode(), context.currentPrice(), null, context.eventTime()));
-            notificationService.notifyOpen(runtime.strategy, runtime.credential, runtime.symbol.getSymbol(), direction, runtime.position.getQuantity(),
+            openLifecycleService.notifyOpen(runtime.strategy, runtime.credential, runtime.symbol.getSymbol(), direction, runtime.position.getQuantity(),
              runtime.position.getEntryPrice(), leverage, openRatio, openTime, paper ? null : filledOpen.orderId(), signal.get().reason());
             log.info("实时策略开仓 instanceId={} symbol={} direction={} price={} quantity={} reason={}", runtime.instance.getId(), runtime.symbol.getSymbol(), direction,
              context.currentPrice(), quantity, signal.get().reason());
@@ -5350,7 +5352,7 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
                         runtime.state.setOpenedAt(LocalDateTime.ofInstant(openTime, ZoneId.of("Asia/Shanghai")));
                         stateService.save(runtime.state);
                     }
-                    notificationService.notifyOpen(runtime.strategy, runtime.credential, runtime.symbol.getSymbol(), runtime.position.getPositionSide(),
+                    openLifecycleService.notifyOpen(runtime.strategy, runtime.credential, runtime.symbol.getSymbol(), runtime.position.getPositionSide(),
                 runtime.position.getQuantity(), runtime.position.getEntryPrice(), leverage, openRatio, openTime, order.orderId(), "未知执行恢复后确认开仓成交");
                 } else {
                     BigDecimal beforeQty = runtime.state.getPositionQty();
