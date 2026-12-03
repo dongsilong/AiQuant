@@ -6,6 +6,7 @@ import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.position.domain.QuantPosition;
 import org.dromara.quant.protection.ProtectionOrderService;
 import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
+import org.dromara.quant.runtime.coordination.StrategyEntryGuardService;
 import org.dromara.quant.runtime.service.StrategyPositionStateService;
 import org.dromara.quant.strategy.ProtectionSignal;
 import org.junit.jupiter.api.BeforeEach;
@@ -13,6 +14,7 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
+import java.time.LocalDateTime;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -37,10 +39,11 @@ class DualHedgeProtectionLifecycleServiceTest {
     private final org.dromara.quant.market.MarketStreamHub marketStreamHub = mock(org.dromara.quant.market.MarketStreamHub.class);
     private final org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService leaseService =
         mock(org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService.class);
+    private final StrategyEntryGuardService entryGuardService = mock(StrategyEntryGuardService.class);
 
     private final DualHedgeProtectionLifecycleService service = new DualHedgeProtectionLifecycleService(
         roundService, recoveryService, stateService, positionMapper, instanceMapper, credentialMapper,
-        executionService, positionSnapshotQuery, protectionService, marketStreamHub, leaseService);
+        executionService, positionSnapshotQuery, protectionService, marketStreamHub, leaseService, entryGuardService);
 
     @BeforeEach
     void stubFreshExchangePosition() {
@@ -49,6 +52,89 @@ class DualHedgeProtectionLifecycleServiceTest {
         when(positionSnapshotQuery.query(eq(3L), any())).thenReturn(List.of(
             new ExchangeGateway.PositionSnapshot("BTCUSDT", "LONG", new BigDecimal("2"),
                 new BigDecimal("100"), null, null, null, null, 10, null, null, null)));
+    }
+
+    @Test
+    void cleansClosedLegOnlyAfterExchangeFlatAndBlocksItsCloseCandle() {
+        QuantStrategyPositionState state = state();
+        state.setStatus("CLOSED");
+        state.setPositionQty(BigDecimal.ZERO);
+        state.setRecoveryRequired(true);
+        state.setUnsafeRecovery(true);
+        state.setUpdatedAt(LocalDateTime.of(2026, 12, 3, 14, 5));
+        var round = verifiedRound();
+        round.setStatus(StrategyHedgeRoundService.STATUS_CLOSING);
+        round.setLongLegStatus(StrategyHedgeRoundService.LEG_CLOSED);
+        round.setShortLegStatus(StrategyHedgeRoundService.LEG_OPEN);
+        when(roundService.findByRoundKey("round-1")).thenReturn(round);
+        when(stateService.findClosedProtectionCleanupPendingAllLegs()).thenReturn(List.of(state));
+        when(stateService.findByInstanceAndLeg(2L, "LONG")).thenReturn(state);
+        var instance = new org.dromara.quant.strategy.domain.QuantStrategyInstance();
+        instance.setId(2L);
+        instance.setStrategyId(1L);
+        instance.setCredentialId(3L);
+        when(instanceMapper.selectById(2L)).thenReturn(instance);
+        QuantCredential credential = new QuantCredential();
+        credential.setId(3L);
+        credential.setStatus("0");
+        credential.setRunMode("TESTNET");
+        credential.setCredentialRuntimeVersion(7L);
+        when(credentialMapper.selectById(3L)).thenReturn(credential);
+        when(leaseService.acquireOrRenew(2L, 3L, "BTCUSDT", 7L)).thenReturn(true);
+        when(positionSnapshotQuery.query(eq(3L), any())).thenReturn(List.of(
+            new ExchangeGateway.PositionSnapshot("BTCUSDT", "LONG", BigDecimal.ZERO,
+                null, null, null, null, null, null, null, null, null),
+            new ExchangeGateway.PositionSnapshot("BTCUSDT", "SHORT", BigDecimal.ONE,
+                null, null, null, null, null, null, null, null, null)));
+        when(protectionService.cancelActiveProtectionOrders(3L, 201L, "round-1:LONG", true)).thenReturn(true);
+
+        service.reconcile();
+
+        verify(protectionService).cancelActiveProtectionOrders(3L, 201L, "round-1:LONG", true);
+        verify(entryGuardService).blockClosedCandle(2L, 3L, "BTCUSDT",
+            java.time.Instant.parse("2026-12-03T06:00:00Z"));
+        assertEquals(false, state.getRecoveryRequired());
+        assertEquals(false, state.getUnsafeRecovery());
+        verify(stateService).save(state);
+    }
+
+    @Test
+    void keepsClosedLegBlockedWhenItsExchangePositionIsNotFlat() {
+        QuantStrategyPositionState state = state();
+        state.setStatus("CLOSED");
+        state.setPositionQty(BigDecimal.ZERO);
+        state.setRecoveryRequired(true);
+        state.setUnsafeRecovery(true);
+        state.setUpdatedAt(LocalDateTime.of(2026, 12, 3, 14, 5));
+        var round = verifiedRound();
+        round.setStatus(StrategyHedgeRoundService.STATUS_CLOSED);
+        round.setLongLegStatus(StrategyHedgeRoundService.LEG_CLOSED);
+        round.setShortLegStatus(StrategyHedgeRoundService.LEG_CLOSED);
+        when(roundService.findByRoundKey("round-1")).thenReturn(round);
+        when(stateService.findClosedProtectionCleanupPendingAllLegs()).thenReturn(List.of(state));
+        var instance = new org.dromara.quant.strategy.domain.QuantStrategyInstance();
+        instance.setId(2L);
+        instance.setStrategyId(1L);
+        instance.setCredentialId(3L);
+        when(instanceMapper.selectById(2L)).thenReturn(instance);
+        QuantCredential credential = new QuantCredential();
+        credential.setId(3L);
+        credential.setStatus("0");
+        credential.setRunMode("TESTNET");
+        credential.setCredentialRuntimeVersion(7L);
+        when(credentialMapper.selectById(3L)).thenReturn(credential);
+        when(leaseService.acquireOrRenew(2L, 3L, "BTCUSDT", 7L)).thenReturn(true);
+        when(positionSnapshotQuery.query(eq(3L), any())).thenReturn(List.of(
+            new ExchangeGateway.PositionSnapshot("BTCUSDT", "LONG", BigDecimal.ONE,
+                null, null, null, null, null, null, null, null, null)));
+
+        service.reconcile();
+
+        verify(protectionService, never()).cancelActiveProtectionOrders(any(), any(), any(), anyBoolean());
+        verify(entryGuardService, never()).blockClosedCandle(any(), any(), any(), any());
+        assertEquals(true, state.getRecoveryRequired());
+        assertEquals(true, state.getUnsafeRecovery());
+        verify(stateService, never()).save(any());
     }
 
     @Test
