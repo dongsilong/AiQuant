@@ -6923,6 +6923,7 @@ CREATE TABLE `quant_trade_decision_log`  (
   `status` varchar(32) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NULL DEFAULT NULL COMMENT '决策或执行状态，如BLOCKED、REQUESTED、ACCEPTED、PARTIALLY_FILLED、FILLED、FAILED、UNKNOWN、CANCELED、POSITION_CONFIRMED',
   `reason_code` varchar(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NULL DEFAULT NULL COMMENT '决策、拒绝或交易触发原因代码',
   `reason` varchar(2000) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NULL DEFAULT NULL COMMENT '开平仓触发原因或未执行原因说明',
+  `strategy_context` json NULL COMMENT '策略扩展上下文JSON，不包含凭证敏感信息',
   `angle` decimal(20, 8) NULL DEFAULT NULL COMMENT '评估时实际斜率角度，单位为度',
   `threshold` decimal(20, 8) NULL DEFAULT NULL COMMENT '实际配置的开仓角度阈值，绝对角度严格大于此值才达标',
   `kline_time` datetime(3) NULL DEFAULT NULL COMMENT '评估所处K线的开盘时间',
