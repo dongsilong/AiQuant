@@ -811,6 +811,29 @@ class DualHedgeOrderFactRecoveryServiceTest {
     }
 
     @Test
+    void recoveryKeepsUnknownLegReservationAndReleasesOnlyNotDispatchedLeg() {
+        QuantStrategyHedgeRound round = round();
+        round.setLongLegStatus(StrategyHedgeRoundService.LEG_DISPATCHING);
+        round.setShortLegStatus(StrategyHedgeRoundService.LEG_NOT_STARTED);
+        var unknown = new org.dromara.quant.execution.domain.QuantExecutionRecord();
+        unknown.setOperationType("OPEN");
+        unknown.setSymbol("BTCUSDT");
+        unknown.setStrategyId(1L);
+        unknown.setStrategyInstanceId(2L);
+        unknown.setClientOrderId("client-long");
+        unknown.setExecutionStatus("UNKNOWN");
+        when(executionRecordService.find(3L, "round-1:LONG:OPEN")).thenReturn(unknown);
+        stubPositions(List.of());
+
+        service.inspect(round, credential);
+
+        verify(tradeExecutionService, never())
+            .releaseHedgeLegReservationIfNotDispatched(3L, "round-1:LONG:OPEN");
+        verify(tradeExecutionService)
+            .releaseHedgeLegReservationIfNotDispatched(3L, "round-1:SHORT:OPEN");
+    }
+
+    @Test
     void refusesSignalReadyRoundWithoutQueryingExchange() {
         QuantStrategyHedgeRound round = round();
         round.setStatus(StrategyHedgeRoundService.STATUS_SIGNAL_READY);
