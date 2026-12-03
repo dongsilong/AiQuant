@@ -124,7 +124,7 @@ public class StrategyHedgeRoundExecutionService {
                     round.getSymbol(), "SELL", "SHORT", quantity, referencePrice, round.getLeverage(), MARGIN_MODE,
                     round.getShortIdempotencyKey(), eventTime, credentialRuntimeVersion,
                     DualHedgePositionCycleKey.of(round.getHedgeRoundKey(), "SHORT"))
-            ), hedgeModeConfirmed);
+            ), hedgeModeConfirmed, true);
         } catch (RuntimeException ex) {
             releaseUnsubmittedReservations(round);
             abortBeforeDispatch(round);
