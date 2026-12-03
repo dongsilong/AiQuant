@@ -173,6 +173,36 @@ class DualHedgeOrderFactRecoveryServiceTest {
     }
 
     @Test
+    void duplicateEntryTradeIdsCannotVerifyPartialExposure() {
+        QuantStrategyHedgeRound round = round();
+        stubPositions(List.of(position("LONG", "2"), position("SHORT", "0")));
+        when(executionRecordService.find(3L, "round-1:LONG:OPEN"))
+            .thenReturn(execution("round-1:LONG:OPEN", "CONFIRMED"));
+        when(executionRecordService.find(3L, "round-1:SHORT:OPEN"))
+            .thenReturn(execution("round-1:SHORT:OPEN", "FAILED"));
+        when(orderMapper.selectList(any(Wrapper.class))).thenReturn(List.of());
+        var duplicateTradeA = trade(101L, "LONG", "BUY");
+        duplicateTradeA.setQuantity(BigDecimal.ONE);
+        var duplicateTradeB = trade(101L, "LONG", "BUY");
+        duplicateTradeB.setQuantity(BigDecimal.ONE);
+        when(tradeMapper.selectList(any(Wrapper.class)))
+            .thenReturn(List.of(duplicateTradeA, duplicateTradeB));
+        when(gateway.queryOrder(credential, "BTCUSDT", 101L, "client-long"))
+            .thenReturn(new ExchangeGateway.OrderSnapshot("BTCUSDT", 101L, "client-long", "BUY", "MARKET",
+                "PARTIALLY_FILLED", BigDecimal.ZERO, new BigDecimal("4"), new BigDecimal("2"),
+                Instant.now(), new BigDecimal("100"), "LONG", false, Instant.now(), false));
+        when(orderLedgerService.syncSnapshot(eq(3L), eq("BTCUSDT"), any(ExchangeGateway.OrderSnapshot.class)))
+            .thenAnswer(invocation -> ledgerOrder(invocation.getArgument(2)));
+        when(orderMapper.mergeExchangeFactIfMonotonic(any())).thenReturn(1);
+
+        var result = service.inspect(round, credential);
+
+        assertEquals(DualHedgeLegStateResolver.FILLED_POSITION_UNVERIFIED, result.longLegStatus());
+        verify(positionStateService, never()).insertNew(any());
+        verify(positionStateService, never()).save(any());
+    }
+
+    @Test
     void calculatesSymmetricEntryPriceGapPercentage() {
         var longPosition = positionWithEntryPrice("LONG", "100");
         var shortPosition = positionWithEntryPrice("SHORT", "100.2");
