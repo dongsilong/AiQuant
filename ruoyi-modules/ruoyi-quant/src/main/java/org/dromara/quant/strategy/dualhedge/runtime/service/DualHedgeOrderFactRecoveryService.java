@@ -48,6 +48,7 @@ public class DualHedgeOrderFactRecoveryService {
     private final QuantPositionMapper positionMapper;
     private final StrategyPositionStateService positionStateService;
     private final TradingReconciliationService tradingReconciliationService;
+    private final DualHedgeLegClosePersistenceService closePersistenceService;
     private static final BigDecimal MAX_ENTRY_PRICE_GAP_PERCENT = new BigDecimal("0.10");
     private final Set<String> reportedEntryPriceGapRounds = ConcurrentHashMap.newKeySet();
     private static final long TRADE_FACT_RECOVERY_RETRY_NANOS = java.time.Duration.ofSeconds(15).toNanos();
@@ -153,6 +154,11 @@ public class DualHedgeOrderFactRecoveryService {
                 DualHedgePositionCycleKey.of(round.getHedgeRoundKey(), leg));
             return new LegResult(DualHedgeLegStateResolver.CLOSED, roundOrderId, roundClientOrderId,
                 false, null, null);
+        }
+        QuantStrategyPositionState pendingState = positionStateService.findByInstanceAndLeg(round.getInstanceId(), leg);
+        LegResult pendingCloseResult = inspectPendingCloseLeg(round, credential, leg, pendingState, positions);
+        if (pendingCloseResult != null) {
+            return pendingCloseResult;
         }
         if (idempotencyKey == null || idempotencyKey.isBlank()) {
             idempotencyKey = round.getHedgeRoundKey() + ":" + leg + ":OPEN";
@@ -270,6 +276,145 @@ public class DualHedgeOrderFactRecoveryService {
         return new LegResult(status, exchangeOrder == null ? exchangeOrderId : exchangeOrder.orderId(),
             exchangeOrder == null ? clientOrderId : exchangeOrder.clientOrderId(), exchangeOrder != null,
             exchangeOrder, matchedPosition);
+    }
+
+    /**
+     * 通过持久化 CLOSE 意图、精确交易所订单和完整成交明细恢复整腿关闭。
+     * 返回 null 表示该腿没有待确认平仓意图；存在意图但证据不足时返回 CONFLICT，禁止回退到开仓事实推断。
+     */
+    private LegResult inspectPendingCloseLeg(QuantStrategyHedgeRound round, ExchangeGateway.Credential credential,
+                                             String leg, QuantStrategyPositionState state,
+                                             List<ExchangeGateway.PositionSnapshot> positions) {
+        if (state == null || state.getPendingAction() == null && state.getPendingIdempotencyKey() == null
+            && state.getPendingOrderId() == null && state.getPendingClientOrderId() == null) {
+            return null;
+        }
+        if (!round.getInstanceId().equals(state.getInstanceId())
+            || !round.getHedgeRoundKey().equals(state.getStrategyCycleKey())
+            || !leg.equals(state.getLegKey()) || !leg.equalsIgnoreCase(state.getDirection())
+            || !DualHedgePositionCycleKey.of(round.getHedgeRoundKey(), leg).equals(state.getPositionCycleKey())
+            || state.getPositionId() == null
+            || !("EXIT_PENDING".equalsIgnoreCase(state.getStatus()) || "CLOSING".equalsIgnoreCase(state.getStatus()))
+            || state.getPendingAction() == null || state.getPendingIdempotencyKey() == null
+            || state.getPendingIdempotencyKey().isBlank() || state.getPendingOrderTime() == null
+            || state.getPositionQty() == null || state.getPositionQty().signum() <= 0
+            || state.getPendingTargetQuantity() == null
+            || state.getPendingTargetQuantity().compareTo(state.getPositionQty()) != 0) {
+            return new LegResult(DualHedgeLegStateResolver.CONFLICT, null, null, false, null, null);
+        }
+
+        QuantExecutionRecord execution = executionRecordService.find(round.getCredentialId(), state.getPendingIdempotencyKey());
+        if (execution == null || !round.getCredentialId().equals(execution.getCredentialId())
+            || !round.getStrategyId().equals(execution.getStrategyId())
+            || !round.getInstanceId().equals(execution.getStrategyInstanceId())
+            || !"CLOSE".equalsIgnoreCase(execution.getOperationType())
+            || !round.getSymbol().equalsIgnoreCase(execution.getSymbol())
+            || !state.getPendingIdempotencyKey().equals(execution.getIdempotencyKey())
+            || !Set.of("PENDING", "UNKNOWN", "CONFIRMED", "RECOVERED").contains(
+                java.util.Objects.toString(execution.getExecutionStatus(), "").toUpperCase(java.util.Locale.ROOT))
+            || state.getPendingOrderId() != null && execution.getExchangeOrderId() != null
+                && !state.getPendingOrderId().equals(execution.getExchangeOrderId())
+            || state.getPendingClientOrderId() != null && execution.getClientOrderId() != null
+                && !state.getPendingClientOrderId().equals(execution.getClientOrderId())) {
+            return new LegResult(DualHedgeLegStateResolver.CONFLICT, null, null, false, null, null);
+        }
+
+        Long orderId = execution.getExchangeOrderId() == null ? state.getPendingOrderId() : execution.getExchangeOrderId();
+        String clientOrderId = execution.getClientOrderId() == null
+            ? state.getPendingClientOrderId() : execution.getClientOrderId();
+        if (orderId == null && (clientOrderId == null || clientOrderId.isBlank())) {
+            return new LegResult(DualHedgeLegStateResolver.CONFLICT, null, null, false, null, null);
+        }
+        ExchangeGateway.OrderSnapshot order = gateway.queryOrder(credential, round.getSymbol(), orderId, clientOrderId);
+        String expectedSide = "LONG".equals(leg) ? "SELL" : "BUY";
+        BigDecimal targetQuantity = state.getPendingTargetQuantity();
+        if (order == null || order.orderId() == null || orderId != null && !orderId.equals(order.orderId())
+            || !round.getSymbol().equalsIgnoreCase(order.symbol())
+            || !leg.equalsIgnoreCase(order.positionSide()) || !expectedSide.equalsIgnoreCase(order.side())
+            || clientOrderId != null && !clientOrderId.equals(order.clientOrderId())
+            || !"FILLED".equalsIgnoreCase(order.status())
+            || order.originalQuantity() == null || order.originalQuantity().compareTo(targetQuantity) != 0
+            || order.executedQuantity() == null || order.executedQuantity().compareTo(targetQuantity) != 0) {
+            return new LegResult(DualHedgeLegStateResolver.CONFLICT, orderId, clientOrderId,
+                order != null, order, null);
+        }
+
+        QuantPosition localPosition = positionMapper.selectById(state.getPositionId());
+        if (localPosition == null || !round.getCredentialId().equals(localPosition.getCredentialId())
+            || !round.getSymbol().equalsIgnoreCase(localPosition.getSymbol())
+            || !leg.equalsIgnoreCase(localPosition.getPositionSide())
+            || localPosition.getQuantity() == null
+            || localPosition.getQuantity().compareTo(state.getPositionQty()) != 0) {
+            return new LegResult(DualHedgeLegStateResolver.CONFLICT, order.orderId(), order.clientOrderId(),
+                true, order, null);
+        }
+
+        QuantOrder syncedOrder = orderLedgerService.syncSnapshot(round.getCredentialId(), round.getSymbol(), order);
+        requireStrategyOwnership(round, syncedOrder);
+        String tradeRecoveryKey = round.getCredentialId() + ":" + round.getSymbol() + ":" + order.orderId();
+        boolean completeTradeFacts = hasCompleteCloseTradeFacts(round, leg, order);
+        if (!completeTradeFacts && claimTradeFactRecovery(tradeRecoveryKey)) {
+            try {
+                tradingReconciliationService.recoverOrderTrades(round.getCredentialId(), credential, order);
+                completeTradeFacts = hasCompleteCloseTradeFacts(round, leg, order);
+                if (completeTradeFacts) {
+                    tradeFactRecoveryAttemptAt.remove(tradeRecoveryKey);
+                }
+            } catch (RuntimeException recoveryFailure) {
+                log.warn("双开平仓成交事实补采未完成，保持腿关闭恢复阻断 hedgeRoundKey={} symbol={} leg={} exchangeOrderId={} errorType={} errorMessage={}",
+                    round.getHedgeRoundKey(), round.getSymbol(), leg, order.orderId(),
+                    recoveryFailure.getClass().getSimpleName(), recoveryFailure.getMessage(), recoveryFailure);
+            }
+        }
+        if (!completeTradeFacts || positions == null || positions.isEmpty()
+            || positions.stream().anyMatch(position -> round.getSymbol().equalsIgnoreCase(position.symbol())
+                && (leg.equalsIgnoreCase(position.side()) || "BOTH".equalsIgnoreCase(position.side()))
+                && position.quantity().signum() != 0)) {
+            return new LegResult(DualHedgeLegStateResolver.CONFLICT, order.orderId(), order.clientOrderId(),
+                true, order, null);
+        }
+
+        if ("PENDING".equalsIgnoreCase(execution.getExecutionStatus())
+            || "UNKNOWN".equalsIgnoreCase(execution.getExecutionStatus())) {
+            executionRecordService.markRecovered(execution, order.orderId(), order.status());
+        }
+        closePersistenceService.persistClosed(state, localPosition);
+        log.info("双开腿通过精确平仓订单及完整成交事实恢复关闭 hedgeRoundKey={} instanceId={} credentialId={} symbol={} leg={} exchangeOrderId={} executedQuantity={} tradeFactsComplete=true exchangePositionFlat=true",
+            round.getHedgeRoundKey(), round.getInstanceId(), round.getCredentialId(), round.getSymbol(), leg,
+            order.orderId(), order.executedQuantity());
+        return new LegResult(DualHedgeLegStateResolver.CLOSED, order.orderId(), order.clientOrderId(),
+            true, order, null);
+    }
+
+    private boolean hasCompleteCloseTradeFacts(QuantStrategyHedgeRound round, String leg,
+                                                ExchangeGateway.OrderSnapshot order) {
+        List<QuantTrade> trades = tradeMapper.selectList(new LambdaQueryWrapper<QuantTrade>()
+            .eq(QuantTrade::getCredentialId, round.getCredentialId())
+            .eq(QuantTrade::getExchangeOrderId, order.orderId()));
+        if (trades.isEmpty()) {
+            return false;
+        }
+        BigDecimal recordedQuantity = BigDecimal.ZERO;
+        Set<Long> tradeIds = new java.util.HashSet<>();
+        String expectedSide = "LONG".equals(leg) ? "SELL" : "BUY";
+        for (QuantTrade trade : trades) {
+            if (!round.getSymbol().equalsIgnoreCase(trade.getSymbol())
+                || !leg.equalsIgnoreCase(trade.getPositionSide())
+                || !expectedSide.equalsIgnoreCase(trade.getSide())
+                || trade.getExchangeOrderId() == null || !order.orderId().equals(trade.getExchangeOrderId())
+                || trade.getExchangeTradeId() == null || !tradeIds.add(trade.getExchangeTradeId())
+                || trade.getQuantity() == null || trade.getQuantity().signum() <= 0
+                || trade.getPrice() == null || trade.getPrice().signum() <= 0
+                || trade.getTradeTime() == null || trade.getCommission() == null
+                || trade.getCommissionAsset() == null || trade.getCommissionAsset().isBlank()
+                || trade.getRealizedPnl() == null
+                || trade.getStrategyId() != null && !round.getStrategyId().equals(trade.getStrategyId())
+                || trade.getStrategyInstanceId() != null && !round.getInstanceId().equals(trade.getStrategyInstanceId())) {
+                return false;
+            }
+            recordedQuantity = recordedQuantity.add(trade.getQuantity());
+        }
+        return order.executedQuantity() != null && recordedQuantity.compareTo(order.executedQuantity()) == 0;
     }
 
     /**
