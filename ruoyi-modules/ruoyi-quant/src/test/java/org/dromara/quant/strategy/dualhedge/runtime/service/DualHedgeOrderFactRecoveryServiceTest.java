@@ -529,6 +529,29 @@ class DualHedgeOrderFactRecoveryServiceTest {
     }
 
     @Test
+    void preservesRoundClosedLegWhileCandleFenceRecoveryFlagsRemainSet() {
+        QuantStrategyHedgeRound round = round();
+        round.setLongLegStatus(StrategyHedgeRoundService.LEG_CLOSED);
+        stubPositions(List.of(position("LONG", "0"), position("SHORT", "0")));
+        var closed = closedLeg("LONG");
+        closed.setPositionId(201L);
+        closed.setRecoveryRequired(true);
+        closed.setUnsafeRecovery(true);
+        when(positionStateService.findByInstanceAndLeg(2L, "LONG")).thenReturn(closed);
+        QuantPosition flat = localPosition(201L, "LONG");
+        flat.setQuantity(BigDecimal.ZERO);
+        when(positionMapper.selectById(201L)).thenReturn(flat);
+
+        var result = service.inspect(round, credential);
+
+        assertEquals(DualHedgeLegStateResolver.CLOSED, result.longLegStatus());
+        assertEquals(StrategyHedgeRoundService.LEG_CLOSED, round.getLongLegStatus());
+        assertTrue(Boolean.TRUE.equals(closed.getRecoveryRequired()));
+        assertTrue(Boolean.TRUE.equals(closed.getUnsafeRecovery()));
+        verify(gateway, never()).queryOrder(any(), anyString(), any(), anyString());
+    }
+
+    @Test
     void flatSnapshotCannotRecoverClosedLegWhenSafetyRecoveryFlagsRemainSet() {
         QuantStrategyHedgeRound round = round();
         stubPositions(List.of(position("LONG", "0"), position("SHORT", "0")));
