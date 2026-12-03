@@ -73,6 +73,77 @@ class ProtectionOrderServiceTest {
     }
 
     @Test
+    void cancelRaceThatTriggersProtectionVerifiesChildFillAndReleasesSameDispatchTicket() {
+        QuantProtectionOrder local = order();
+        local.setPositionSide("LONG");
+        when(mapper.selectList(any())).thenReturn(List.of(local));
+        ExchangeGateway.ProtectionOrderSnapshot triggered = new ExchangeGateway.ProtectionOrderSnapshot(
+            "BTCUSDT", 55L, local.getClientOrderId(), "FINISHED", "SELL", "LONG", "STOP_MARKET",
+            BigDecimal.ONE, new BigDecimal("99"), Instant.now(), BigDecimal.ONE, false, false,
+            77L, new BigDecimal("98"), Instant.now(), Instant.now());
+        when(gateway.queryProtectionOrder(any(), eq(55L), eq(local.getClientOrderId()), eq("BTCUSDT"), any()))
+            .thenReturn(triggered, triggered);
+        when(gateway.queryOrder(any(), eq("BTCUSDT"), eq(77L), isNull())).thenReturn(
+            new ExchangeGateway.OrderSnapshot("BTCUSDT", 77L, local.getClientOrderId(), "SELL", "MARKET", "FILLED",
+                BigDecimal.ZERO, BigDecimal.ONE, BigDecimal.ONE, Instant.now(), new BigDecimal("98"),
+                "LONG", false, Instant.now(), false));
+
+        assertTrue(service.cancelActiveProtectionOrders(1L, 10L, "cycle", true));
+
+        assertEquals("FINISHED", local.getStatus());
+        assertEquals(BigDecimal.ONE, local.getExecutedQuantity());
+        verify(dispatcher).acknowledged(any(LiveOrderDispatcher.Ticket.class), eq(55L));
+        verify(dispatcher, never()).unknown(any());
+    }
+
+    @Test
+    void cancelRaceWithTerminalPartialProtectionFillPersistsPartialFillBeforeReleasingTicket() {
+        QuantProtectionOrder local = order();
+        local.setPositionSide("LONG");
+        when(mapper.selectList(any())).thenReturn(List.of(local));
+        ExchangeGateway.ProtectionOrderSnapshot triggered = new ExchangeGateway.ProtectionOrderSnapshot(
+            "BTCUSDT", 55L, local.getClientOrderId(), "FINISHED", "SELL", "LONG", "STOP_MARKET",
+            BigDecimal.ONE, new BigDecimal("99"), Instant.now(), new BigDecimal("0.4"), false, false,
+            77L, new BigDecimal("98"), Instant.now(), Instant.now());
+        when(gateway.queryProtectionOrder(any(), eq(55L), eq(local.getClientOrderId()), eq("BTCUSDT"), any()))
+            .thenReturn(triggered, triggered);
+        when(gateway.queryOrder(any(), eq("BTCUSDT"), eq(77L), isNull())).thenReturn(
+            new ExchangeGateway.OrderSnapshot("BTCUSDT", 77L, local.getClientOrderId(), "SELL", "MARKET", "CANCELED",
+                BigDecimal.ZERO, BigDecimal.ONE, new BigDecimal("0.4"), Instant.now(), new BigDecimal("98"),
+                "LONG", false, Instant.now(), false));
+
+        assertTrue(service.cancelActiveProtectionOrders(1L, 10L, "cycle", true));
+
+        assertEquals("PARTIALLY_FILLED", local.getStatus());
+        assertEquals(new BigDecimal("0.4"), local.getExecutedQuantity());
+        verify(dispatcher).acknowledged(any(LiveOrderDispatcher.Ticket.class), eq(55L));
+        verify(dispatcher, never()).unknown(any());
+    }
+
+    @Test
+    void cancelRaceWithNonTerminalProtectionChildKeepsDispatchTicketUnknown() {
+        QuantProtectionOrder local = order();
+        local.setPositionSide("LONG");
+        when(mapper.selectList(any())).thenReturn(List.of(local));
+        ExchangeGateway.ProtectionOrderSnapshot triggered = new ExchangeGateway.ProtectionOrderSnapshot(
+            "BTCUSDT", 55L, local.getClientOrderId(), "FINISHED", "SELL", "LONG", "STOP_MARKET",
+            BigDecimal.ONE, new BigDecimal("99"), Instant.now(), new BigDecimal("0.4"), false, false,
+            77L, new BigDecimal("98"), Instant.now(), Instant.now());
+        when(gateway.queryProtectionOrder(any(), eq(55L), eq(local.getClientOrderId()), eq("BTCUSDT"), any()))
+            .thenReturn(triggered, triggered);
+        when(gateway.queryOrder(any(), eq("BTCUSDT"), eq(77L), isNull())).thenReturn(
+            new ExchangeGateway.OrderSnapshot("BTCUSDT", 77L, local.getClientOrderId(), "SELL", "MARKET", "PARTIALLY_FILLED",
+                BigDecimal.ZERO, BigDecimal.ONE, new BigDecimal("0.4"), Instant.now(), new BigDecimal("98"),
+                "LONG", false, Instant.now(), false));
+
+        assertFalse(service.cancelActiveProtectionOrders(1L, 10L, "cycle", true));
+
+        assertEquals("WORKING", local.getStatus());
+        verify(dispatcher, never()).acknowledged(any(), any());
+        verify(dispatcher).unknown(any(LiveOrderDispatcher.Ticket.class));
+    }
+
+    @Test
     void wrongBinanceAlgoIdMustNotConfirmOrReleaseAnUncertainProtection() {
         QuantProtectionOrder local = order();
         local.setStatus("UNKNOWN");
