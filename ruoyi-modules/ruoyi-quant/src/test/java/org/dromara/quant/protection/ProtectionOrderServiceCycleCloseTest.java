@@ -256,6 +256,28 @@ class ProtectionOrderServiceCycleCloseTest {
     }
 
     @Test
+    void rejectsActiveCloseExecutionFromAnotherPositionCycle() {
+        QuantProtectionOrder canceledProtection = protection();
+        canceledProtection.setStatus("CANCELED");
+        canceledProtection.setExecutedQuantity(BigDecimal.ZERO);
+        QuantExecutionRecord previousCycleExecution = new QuantExecutionRecord();
+        previousCycleExecution.setCredentialId(7L);
+        previousCycleExecution.setStrategyId(11L);
+        previousCycleExecution.setStrategyInstanceId(12L);
+        previousCycleExecution.setOperationType("CLOSE");
+        previousCycleExecution.setSymbol("BTCUSDT");
+        previousCycleExecution.setIdempotencyKey("DUAL_HEDGE:round-old:EXIT:HARD_STOP:1764763200000");
+        previousCycleExecution.setClientOrderId("close-old");
+        previousCycleExecution.setExchangeOrderId(202L);
+        previousCycleExecution.setExecutionStatus("RECOVERED");
+        when(protectionMapper.selectList(any())).thenReturn(List.of(canceledProtection));
+        when(executionRecordMapper.selectList(any())).thenReturn(List.of(previousCycleExecution));
+
+        assertFalse(service.verifyDualHedgeProtectionCycleClose(7L, credential(), 11L, 12L, 13L,
+            "round-long", "BTCUSDT", "LONG", decimal("1")));
+    }
+
+    @Test
     void acceptsCycleCloseProvenByStrategyExecutionRecordAndOrderLedger() {
         QuantProtectionOrder canceledProtection = protection();
         canceledProtection.setStatus("CANCELED");
