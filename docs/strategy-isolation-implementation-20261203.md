@@ -73,11 +73,14 @@
 - 完成 2.2：确认现有 `TradeExecutionApplicationService` 已承担公共交易应用层，`TradeExecutionPort` 是公共执行端口，`UnifiedTradeExecutionService` 是执行引擎。当前不新增仅做转发的 Open/Close 服务，避免重复门面和职责重叠。
 - 发现 2.4 风险：Dual Round 原先按 LONG、SHORT 顺序分别调用单腿容量预留，无法保证两腿容量同时可用；若第二腿容量失败，第一腿可能已被交易所接受。
 - 已实施但尚未验收的 2.4 改动：
-  - `OpenCapacityService.reserveHedgeRound` 在一个 REQUIRES_NEW 短事务内依次校验并插入两腿预留；第二腿可看到第一腿预留，任一腿失败则整个事务回滚。
-  - `TradeExecutionApplicationService.reserveHedgeRoundCapacityForRuntime` 在派发前构建 LONG/SHORT 命令并使用双开专用余额快照，统一提交原子预留。
-  - `StrategyHedgeRoundExecutionService` 在两腿派发前执行状态/租约检查并原子预留；任一腿未派发时，仅释放不存在执行记录的预留，UNKNOWN/已派发订单仍保留。
+  - `OpenCapacityService.reserveBatch` 提供通用多命令原子容量预留，在一个 REQUIRES_NEW 短事务内逐项校验并插入；任一命令失败则整组回滚，不包含 Dual/Kline 类型或策略编码。
+  - 新增通用 `RuntimeOpenReservationRequest`，`TradeExecutionApplicationService.reserveRuntimeOpenCapacityBatch` 统一构建命令、读取可信持仓/余额快照并调用批量预留。
+  - 将执行端口的策略结果分类入口统一为 `openWithOutcomeClassification`，普通策略原有 `open` 异常语义不变；移除公共执行/余额缓存中的 HedgeRound 专属方法名。
+  - `StrategyHedgeRoundExecutionService` 在两腿派发前执行状态/租约检查并提交两个独立幂等键的批量预留；容量失败时终止未派发轮次，避免留下 OPENING 状态。
+  - 任一腿未派发时，仅释放确定未派发/FAILED 的预留；UNKNOWN 或已派发订单仍保留。
+  - `DualHedgeOrderFactRecoveryService` 在交易所订单/持仓事实确认某腿 NOT_DISPATCHED 后，释放该腿遗留的未派发容量；混合 UNKNOWN/NOT_DISPATCHED 状态只释放确定未派发的一腿。
   - `OpenCapacityMapper` 增加 `releaseNotDispatched`，SQL 使用 `NOT EXISTS quant_execution_record` 保护执行中和 UNKNOWN 状态。
-  - 增加原子预留成功、容量不足整体回滚、未派发预留安全释放测试；双开执行测试增加“预留先于两腿派发”的顺序断言。
-- 同时补强 1.3 的扫描范围：架构测试改为动态遍历 `org/dromara/quant` 下所有公共顶层包，并扫描通用 `strategy` API/其他策略实现；排除两个策略自身目录后检查包名、实现类名和策略编码。
+  - 增加批量预留成功、容量不足整体回滚、未派发预留安全释放、UNKNOWN 保留、派发前预留顺序等测试。
+- 同时补强 1.3 的扫描范围：架构测试动态遍历 `org/dromara/quant` 下所有公共顶层包，并扫描通用 `strategy` API/其他策略实现；排除两个策略自身目录后检查包名、实现类名、策略编码和 Dual 专属类型/命名。
 - 验证限制：以上 Java 测试和模块编译尚未运行。当前 GitHub 连接没有本地 JDK/Maven 执行环境，也没有可用的 Actions 结果；因此 1.3、1.5、2.4、2.5 均未标记为完成。
 - 当前代码变更覆盖：容量服务、交易应用服务、双开 Round 执行器、容量 Mapper 接口/XML、架构测试、容量服务测试、双开执行器测试。
