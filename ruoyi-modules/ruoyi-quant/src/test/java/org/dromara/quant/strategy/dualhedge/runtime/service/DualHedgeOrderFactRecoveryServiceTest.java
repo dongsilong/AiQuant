@@ -464,7 +464,9 @@ class DualHedgeOrderFactRecoveryServiceTest {
         assertEquals(DualHedgeLegStateResolver.OPEN, result.longLegStatus());
         assertEquals(DualHedgeLegStateResolver.OPEN, result.shortLegStatus());
         assertEquals(StrategyHedgeRoundService.STATUS_OPEN, result.roundStatus());
-        verify(roundService, times(2)).save(round);
+        assertEquals(201L, round.getLongPositionId());
+        assertEquals(202L, round.getShortPositionId());
+        verify(roundService, times(4)).save(round);
         verify(tradingReconciliationService).refreshSymbolPosition(any(QuantCredential.class), eq("BTCUSDT"), eq(credential));
         verify(orderLedgerService).syncSnapshot(eq(3L), eq("BTCUSDT"),
             argThat(snapshot -> snapshot != null && Long.valueOf(101L).equals(snapshot.orderId())));
