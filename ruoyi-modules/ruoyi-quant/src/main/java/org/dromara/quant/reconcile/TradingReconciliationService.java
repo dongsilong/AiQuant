@@ -139,9 +139,7 @@ public class TradingReconciliationService {
     private final StrategyFillSyncCursorService fillSyncCursorService;
     private final FinancialEventSyncCursorMapper incomeSyncCursors;
     private final FinancialEventSyncCursorService incomeSyncCursorService;
-    @Autowired(required = false)
-
-    @Autowired(required = false)
+    @Autowired
     private ApplicationEventPublisher eventPublisher;
     @Autowired(required = false)
     private LivePositionFreshness positionFreshness;
