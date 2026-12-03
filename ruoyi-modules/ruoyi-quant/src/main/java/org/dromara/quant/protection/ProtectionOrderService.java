@@ -145,11 +145,18 @@ public class ProtectionOrderService {
                     }
                     QuantOrder child = children.getFirst();
                     if (child.getExchangeOrderId() == null || child.getExchangeOrderId() <= 0
+                        || child.getOriginalQuantity() == null || child.getOriginalQuantity().signum() <= 0
                         || child.getExecutedQuantity() == null || child.getExecutedQuantity().signum() <= 0
+                        || child.getExecutedQuantity().compareTo(child.getOriginalQuantity()) > 0
                         || child.getExecutedQuantity().compareTo(recordedExecuted) != 0
                         || !Objects.equals(child.getStrategyId(), strategyId)
                         || !Objects.equals(child.getStrategyInstanceId(), instanceId)
                         || child.getClientOrderId() == null || child.getClientOrderId().isBlank()
+                        || !("SHORT".equalsIgnoreCase(positionSide) ? "BUY" : "SELL").equalsIgnoreCase(child.getSide())
+                        || !positionSide.equalsIgnoreCase(child.getPositionSide())
+                        || !"MARKET".equalsIgnoreCase(child.getOrderType())
+                        || !Boolean.FALSE.equals(child.getReduceOnly())
+                        || !Boolean.FALSE.equals(child.getClosePosition())
                         || !Set.of("FILLED", "CANCELED", "EXPIRED", "REJECTED")
                             .contains(Objects.toString(child.getStatus(), "").toUpperCase(java.util.Locale.ROOT))) {
                         return false;
@@ -158,8 +165,15 @@ public class ProtectionOrderService {
                         credential, symbol, child.getExchangeOrderId(), child.getClientOrderId());
                     if (exchangeOrder == null || !Objects.equals(exchangeOrder.orderId(), child.getExchangeOrderId())
                         || !Objects.equals(exchangeOrder.clientOrderId(), child.getClientOrderId())
+                        || !symbol.equalsIgnoreCase(exchangeOrder.symbol())
+                        || !Objects.equals(exchangeOrder.status(), child.getStatus())
+                        || !"MARKET".equalsIgnoreCase(exchangeOrder.type())
+                        || exchangeOrder.originalQuantity() == null
+                        || exchangeOrder.originalQuantity().compareTo(child.getOriginalQuantity()) != 0
                         || exchangeOrder.executedQuantity() == null
-                        || exchangeOrder.executedQuantity().compareTo(child.getExecutedQuantity()) != 0) {
+                        || exchangeOrder.executedQuantity().compareTo(child.getExecutedQuantity()) != 0
+                        || !Boolean.FALSE.equals(exchangeOrder.reduceOnly())
+                        || !Boolean.FALSE.equals(exchangeOrder.closePosition())) {
                         return false;
                     }
                     String expectedSide = "SHORT".equalsIgnoreCase(positionSide) ? "BUY" : "SELL";
