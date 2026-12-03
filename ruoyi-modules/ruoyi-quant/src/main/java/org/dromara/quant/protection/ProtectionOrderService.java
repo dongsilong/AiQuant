@@ -6,6 +6,8 @@ import org.dromara.quant.exchange.ExchangeTradingRuleCache;
 import org.dromara.quant.exchange.QuantityNormalizer;
 import org.dromara.quant.market.MarketStreamHub;
 import org.dromara.quant.execution.LiveOrderDispatcher;
+import org.dromara.quant.execution.domain.QuantExecutionRecord;
+import org.dromara.quant.execution.mapper.QuantExecutionRecordMapper;
 import org.dromara.quant.execution.TradeExecutionApplicationService;
 import org.dromara.quant.position.domain.QuantPosition;
 import org.dromara.quant.position.mapper.QuantPositionMapper;
@@ -73,6 +75,8 @@ public class ProtectionOrderService {
     private QuantStrategyMapper strategyMapper;
     @Autowired(required = false)
     private QuantOrderMapper orderMapper;
+    @Autowired(required = false)
+    private QuantExecutionRecordMapper executionRecordMapper;
     /**
      * 兼容仅提供保护目标协调器以外依赖的测试与调用方。
      */
@@ -100,7 +104,8 @@ public class ProtectionOrderService {
             || positionId == null || positionCycleKey == null || positionCycleKey.isBlank()
             || symbol == null || symbol.isBlank() || positionSide == null
             || expectedCycleExchangeQuantity == null || expectedCycleExchangeQuantity.signum() <= 0
-            || orderMapper == null || tradeLedgerVerifier == null || strategyMapper == null) {
+            || orderMapper == null || executionRecordMapper == null
+            || tradeLedgerVerifier == null || strategyMapper == null) {
             return false;
         }
         try {
@@ -196,12 +201,99 @@ public class ProtectionOrderService {
                 }
                 return false;
             }
-            return hasVerifiedFill && verifiedQuantity.compareTo(expectedCycleExchangeQuantity) == 0;
+            BigDecimal activeCloseQuantity = verifyDualHedgeActiveCloseOrders(credentialId, credential,
+                strategyId, instanceId, positionCycleKey, symbol, positionSide);
+            return (hasVerifiedFill || activeCloseQuantity.signum() > 0)
+                && verifiedQuantity.add(activeCloseQuantity).compareTo(expectedCycleExchangeQuantity) == 0;
         } catch (RuntimeException ex) {
             log.warn("双开保护退出周期成交证据核验未完成，保持恢复阻断 accountId={} symbol={} positionId={} cycleKey={} errorType={}",
                 credentialId, symbol, positionId, positionCycleKey, ex.getClass().getSimpleName());
             return false;
         }
+    }
+
+    /**
+     * 核验当前持仓周期通过策略主动 CLOSE 发出的全部订单。
+     * 周期归属只接受幂等键中的完整 positionCycleKey，不按 symbol 或时间推断。
+     */
+    private BigDecimal verifyDualHedgeActiveCloseOrders(Long credentialId, ExchangeGateway.Credential credential,
+            Long strategyId, Long instanceId, String positionCycleKey, String symbol, String positionSide) {
+        String prefix = "DUAL_HEDGE:" + positionCycleKey + ":EXIT:";
+        List<QuantExecutionRecord> executions = executionRecordMapper.selectList(
+            new LambdaQueryWrapper<QuantExecutionRecord>()
+                .eq(QuantExecutionRecord::getCredentialId, credentialId)
+                .eq(QuantExecutionRecord::getStrategyId, strategyId)
+                .eq(QuantExecutionRecord::getStrategyInstanceId, instanceId)
+                .eq(QuantExecutionRecord::getSymbol, symbol)
+                .eq(QuantExecutionRecord::getOperationType, "CLOSE")
+                .likeRight(QuantExecutionRecord::getIdempotencyKey, prefix));
+        BigDecimal total = BigDecimal.ZERO;
+        Set<Long> orderIds = new HashSet<>();
+        String expectedSide = "SHORT".equalsIgnoreCase(positionSide) ? "BUY" : "SELL";
+        for (QuantExecutionRecord execution : executions) {
+            if (execution == null || execution.getIdempotencyKey() == null
+                || !execution.getIdempotencyKey().startsWith(prefix)
+                || !Objects.equals(execution.getCredentialId(), credentialId)
+                || !Objects.equals(execution.getStrategyId(), strategyId)
+                || !Objects.equals(execution.getStrategyInstanceId(), instanceId)
+                || !symbol.equalsIgnoreCase(execution.getSymbol())
+                || !"CLOSE".equalsIgnoreCase(execution.getOperationType())) {
+                continue;
+            }
+            String executionStatus = Objects.toString(execution.getExecutionStatus(), "").toUpperCase(java.util.Locale.ROOT);
+            if ("FAILED".equals(executionStatus) && execution.getExchangeOrderId() == null
+                && (execution.getExchangeOrderStatus() == null || execution.getExchangeOrderStatus().isBlank())) {
+                continue;
+            }
+            if (!("CONFIRMED".equals(executionStatus) || "RECOVERED".equals(executionStatus))
+                || execution.getExchangeOrderId() == null || execution.getExchangeOrderId() <= 0
+                || !orderIds.add(execution.getExchangeOrderId())) {
+                throw new IllegalStateException("双开主动 CLOSE 执行记录仍未确认或订单身份重复");
+            }
+            List<QuantOrder> localOrders = orderMapper.selectList(new LambdaQueryWrapper<QuantOrder>()
+                .eq(QuantOrder::getCredentialId, credentialId)
+                .eq(QuantOrder::getSymbol, symbol)
+                .eq(QuantOrder::getExchangeOrderId, execution.getExchangeOrderId())
+                .eq(QuantOrder::getIdempotencyKey, execution.getIdempotencyKey()));
+            if (localOrders == null || localOrders.size() != 1) {
+                throw new IllegalStateException("双开主动 CLOSE 缺少唯一对应的本地订单账本");
+            }
+            QuantOrder localOrder = localOrders.getFirst();
+            ExchangeGateway.OrderSnapshot exchangeOrder = gateway.queryOrder(credential, symbol,
+                execution.getExchangeOrderId(), execution.getClientOrderId());
+            if (exchangeOrder == null || !Objects.equals(exchangeOrder.orderId(), execution.getExchangeOrderId())
+                || !Objects.equals(exchangeOrder.clientOrderId(), execution.getClientOrderId())
+                || !symbol.equalsIgnoreCase(exchangeOrder.symbol())
+                || !expectedSide.equalsIgnoreCase(exchangeOrder.side())
+                || !positionSide.equalsIgnoreCase(exchangeOrder.positionSide())
+                || !"MARKET".equalsIgnoreCase(exchangeOrder.type())
+                || !Objects.equals(exchangeOrder.status(), execution.getExchangeOrderStatus())
+                || !Objects.equals(localOrder.getStrategyId(), strategyId)
+                || !Objects.equals(localOrder.getStrategyInstanceId(), instanceId)
+                || !Objects.equals(localOrder.getExchangeOrderId(), execution.getExchangeOrderId())
+                || !Objects.equals(localOrder.getClientOrderId(), execution.getClientOrderId())
+                || !Objects.equals(localOrder.getIdempotencyKey(), execution.getIdempotencyKey())
+                || !expectedSide.equalsIgnoreCase(localOrder.getSide())
+                || !positionSide.equalsIgnoreCase(localOrder.getPositionSide())
+                || !"MARKET".equalsIgnoreCase(localOrder.getOrderType())
+                || !Objects.equals(localOrder.getStatus(), exchangeOrder.status())
+                || localOrder.getOriginalQuantity() == null || exchangeOrder.originalQuantity() == null
+                || localOrder.getOriginalQuantity().compareTo(exchangeOrder.originalQuantity()) != 0
+                || localOrder.getExecutedQuantity() == null || exchangeOrder.executedQuantity() == null
+                || localOrder.getExecutedQuantity().compareTo(exchangeOrder.executedQuantity()) != 0
+                || exchangeOrder.executedQuantity().signum() < 0
+                || exchangeOrder.executedQuantity().compareTo(exchangeOrder.originalQuantity()) > 0
+                || !Set.of("FILLED", "CANCELED", "EXPIRED", "REJECTED")
+                    .contains(Objects.toString(exchangeOrder.status(), "").toUpperCase(java.util.Locale.ROOT))) {
+                throw new IllegalStateException("双开主动 CLOSE 的本地订单与交易所订单事实不一致");
+            }
+            if (exchangeOrder.executedQuantity().signum() > 0) {
+                tradeLedgerVerifier.verify(credentialId, credential, exchangeOrder,
+                    expectedSide, positionSide, exchangeOrder.executedQuantity());
+                total = total.add(exchangeOrder.executedQuantity());
+            }
+        }
+        return total;
     }
 
     /**
