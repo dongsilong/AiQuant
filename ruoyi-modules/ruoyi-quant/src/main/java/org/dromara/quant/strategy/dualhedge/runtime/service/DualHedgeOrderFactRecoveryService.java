@@ -494,7 +494,7 @@ public class DualHedgeOrderFactRecoveryService {
             || localPosition.getQuantity() == null
             || localPosition.getQuantity().compareTo(position.quantity().abs()) != 0
             || localPosition.getEntryPrice() == null
-            || localPosition.getEntryPrice().compareTo(position.entryPrice()) != 0) {
+            || !matchesLedgerPrice(position.entryPrice(), localPosition.getEntryPrice())) {
             log.warn("双开腿本地持仓账本与交易所快照不一致，暂不创建新周期 hedgeRoundKey={} instanceId={} credentialId={} symbol={} leg={} exchangePositionQty={} localPositionId={} localPositionQty={} exchangeEntryPrice={} localEntryPrice={}",
                 round.getHedgeRoundKey(), round.getInstanceId(), round.getCredentialId(), round.getSymbol(), leg,
                 position.quantity().abs(), localPosition == null ? null : localPosition.getId(),
@@ -534,7 +534,7 @@ public class DualHedgeOrderFactRecoveryService {
                 || !leg.equals(state.getLegKey()) || !"OPEN".equalsIgnoreCase(state.getStatus())
                 || state.getPositionCycleKey() != null && !expectedPositionCycleKey.equals(state.getPositionCycleKey())
                 || state.getDirection() != null && !leg.equalsIgnoreCase(state.getDirection())
-                || state.getEntryPrice() != null && state.getEntryPrice().compareTo(position.entryPrice()) != 0) {
+                || state.getEntryPrice() != null && !matchesLedgerPrice(position.entryPrice(), state.getEntryPrice())) {
                 throw new IllegalStateException("双开持仓状态与已核实轮次/持仓周期冲突，拒绝覆盖: hedgeRoundKey="
                     + round.getHedgeRoundKey() + ", leg=" + leg
                     + ", expectedPositionCycleKey=" + expectedPositionCycleKey
@@ -572,6 +572,15 @@ public class DualHedgeOrderFactRecoveryService {
         } else {
             positionStateService.save(state);
         }
+    }
+
+    /**
+     * Compare exchange prices at the precision persisted by the local ledger column.
+     * Binance may return additional fractional digits that are rounded by DECIMAL storage.
+     */
+    static boolean matchesLedgerPrice(BigDecimal exchangePrice, BigDecimal ledgerPrice) {
+        return exchangePrice != null && ledgerPrice != null
+            && exchangePrice.setScale(ledgerPrice.scale(), java.math.RoundingMode.HALF_UP).compareTo(ledgerPrice) == 0;
     }
 
     private void requireStrategyOwnership(QuantStrategyHedgeRound round, QuantOrder order) {
