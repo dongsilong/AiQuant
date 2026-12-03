@@ -6,7 +6,7 @@
 
 ## 总体进度
 
-- 当前完成度：46%（第一阶段完成 1.1、1.2、1.4；第二阶段完成 2.1、2.2、2.3；第三阶段完成 3.1、3.2、3.3；第四阶段完成 4.1、4.2、4.3；相关测试执行仍待验证）
+- 当前完成度：54%（第一阶段完成 1.1、1.2、1.4；第二阶段完成 2.1、2.2、2.3；第三阶段完成 3.1、3.2、3.3；第四阶段完成 4.1、4.2、4.3；第五阶段完成 5.1、5.3，5.2持续实施）
 - 进度口径：阶段一 20%，阶段二 20%，阶段三 15%，阶段四 15%，阶段五 15%，阶段六 15%；按阶段内可验收事项逐项累计。
 - 规则：每项完成后先验证并在此标记，再开始下一项；未验证的工作不得标记完成。
 
@@ -44,9 +44,9 @@
 
 ### 5. 渐进拆分 StrategyRuntimeService（15%）
 
-- [ ] 5.1 识别行情事件、信号评估、开平仓编排、保护协调、恢复等真实职责边界。
+- [x] 5.1 识别行情事件、信号评估、开平仓编排、保护协调、恢复等真实职责边界。
 - [ ] 5.2 按职责逐步委派/拆分，避免仅为减少行数而抽象。
-- [ ] 5.3 确认公共 Runtime 不包含具体策略业务规则或类型分支。
+- [x] 5.3 确认公共 Runtime 不包含具体策略业务规则或类型分支。
 - [ ] 5.4 验证普通单持仓策略与独立扩展 Runtime 生命周期互不干扰。
 
 ### 6. 新增/移除策略独立性与完整回归（15%）
@@ -114,3 +114,11 @@
 - 完成 4.3：普通策略和 Dual 的开仓通知统一经过 `StrategyOpenLifecycleService`；平仓通知继续经过 `StrategyCloseLifecycleService`。底层 `QuantTradeNotificationService` 已提供持久化 FACT_PENDING 队列、订单事实核验、重试和按订单标识去重；通知失败被隔离，不回滚交易状态。
 - 新增/更新测试：`StrategyOpenLifecycleServiceTest`、`StrategyCloseLifecycleServiceTest`、`TradeDecisionLogTest`、`TradeDecisionLogRepositoryTest`、`KlineSlopeRateStrategyTest`、`DualHedgeOrderFactRecoveryServiceTest`。
 - 阻塞/风险：测试尚未实际执行；部署前必须先执行 `V20261203_02__decision_log_strategy_context.sql`。较大的旧版聚合脚本 `script/sql/quantdb.sql` 通过当前 GitHub 文件更新接口多次遇到 HTTP/2 传输错误，未能同步该列；规范版 `script/sql/quant/quantdb.sql` 与迁移脚本已更新，旧版聚合脚本暂列未完成，不得误认为已同步。
+
+### 2026-12-03 Runtime职责审查与第一项拆分
+
+- 完成 5.1：按方法和状态字段梳理 `StrategyRuntimeService` 的行情接入、Entry-MA就绪状态、信号评估、开平仓编排、保护协调、仓位核对、执行恢复、通知与SSE遥测职责。
+- 完成 5.3：再次扫描 `StrategyRuntimeService`，未发现 Kline/Dual 的具体类、包名或策略编码引用；Entry-MA逻辑通过插件能力契约驱动，不按具体策略类型分支。
+- 5.2持续实施：将原内部 `MarketRuntime`、`EntryMaState`、`EntryMaSnapshot` 抽离到 `StrategyRuntimeMarketState.java`，成为包内独立行情状态组件；`StrategyRuntimeService` 从 7280 行缩减至 7105 行，行情更新/MA就绪算法保持原样。
+- 新增 `StrategyRuntimeMarketStateTest`，覆盖最近7根闭合K线窗口、旧K线忽略、MA历史就绪与实时流新鲜度门禁。
+- 本次为状态职责拆分，不改变Kline/Dual交易规则。测试仍未执行，不能标记测试通过。
