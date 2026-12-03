@@ -168,6 +168,94 @@ class ProtectionOrderServiceCycleCloseTest {
     }
 
     @Test
+    void acceptsVerifiedActiveUnfilledProtectionAlongsideTriggeredProtectionFill() {
+        QuantProtectionOrder triggered = protection();
+        QuantProtectionOrder active = protection();
+        active.setId(102L);
+        active.setExchangeOrderId(102L);
+        active.setClientOrderId("algo-102");
+        active.setStatus("WORKING");
+        active.setExecutedQuantity(BigDecimal.ZERO);
+        active.setOrderType("STOP_MARKET");
+        active.setQuantity(decimal("1"));
+        active.setStopPrice(decimal("90"));
+
+        ExchangeGateway.ProtectionOrderSnapshot activeSnapshot = new ExchangeGateway.ProtectionOrderSnapshot(
+            "BTCUSDT", 102L, "algo-102", "NEW", "SELL", "LONG", "STOP_MARKET",
+            decimal("1"), decimal("90"), Instant.parse("2026-12-03T12:00:02Z"), BigDecimal.ZERO,
+            false, false, null, null, Instant.parse("2026-12-03T12:00:00Z"), null);
+        when(protectionMapper.selectList(any())).thenReturn(List.of(triggered, active));
+        when(orderMapper.selectList(any())).thenReturn(List.of(child()));
+        when(gateway.queryOrder(any(), any(), any(), any())).thenReturn(exchangeOrder());
+        when(gateway.queryProtectionOrder(any(), any(), any(), any(), any())).thenReturn(activeSnapshot);
+
+        assertTrue(service.verifyDualHedgeProtectionCycleClose(7L, credential(), 11L, 12L, 13L,
+            "round-long", "BTCUSDT", "LONG", decimal("1")));
+    }
+
+    @Test
+    void rejectsActiveProtectionWhenExactExchangeQueryFails() {
+        QuantProtectionOrder triggered = protection();
+        QuantProtectionOrder active = protection();
+        active.setId(102L);
+        active.setExchangeOrderId(102L);
+        active.setClientOrderId("algo-102");
+        active.setStatus("WORKING");
+        active.setExecutedQuantity(BigDecimal.ZERO);
+        active.setOrderType("STOP_MARKET");
+        active.setQuantity(decimal("1"));
+        active.setStopPrice(decimal("90"));
+        when(protectionMapper.selectList(any())).thenReturn(List.of(triggered, active));
+        when(orderMapper.selectList(any())).thenReturn(List.of(child()));
+        when(gateway.queryOrder(any(), any(), any(), any())).thenReturn(exchangeOrder());
+        when(gateway.queryProtectionOrder(any(), any(), any(), any(), any()))
+            .thenThrow(new IllegalStateException("query unavailable"));
+
+        assertFalse(service.verifyDualHedgeProtectionCycleClose(7L, credential(), 11L, 12L, 13L,
+            "round-long", "BTCUSDT", "LONG", decimal("1")));
+    }
+
+    @Test
+    void rejectsActiveProtectionWithUnaccountedExchangeExecutionQuantity() {
+        QuantProtectionOrder triggered = protection();
+        QuantProtectionOrder active = protection();
+        active.setId(102L);
+        active.setExchangeOrderId(102L);
+        active.setClientOrderId("algo-102");
+        active.setStatus("WORKING");
+        active.setExecutedQuantity(BigDecimal.ZERO);
+        active.setOrderType("STOP_MARKET");
+        active.setQuantity(decimal("1"));
+        active.setStopPrice(decimal("90"));
+        ExchangeGateway.ProtectionOrderSnapshot activeSnapshot = new ExchangeGateway.ProtectionOrderSnapshot(
+            "BTCUSDT", 102L, "algo-102", "NEW", "SELL", "LONG", "STOP_MARKET",
+            decimal("1"), decimal("90"), Instant.parse("2026-12-03T12:00:02Z"), decimal("0.1"),
+            false, false, null, null, Instant.parse("2026-12-03T12:00:00Z"), null);
+        when(protectionMapper.selectList(any())).thenReturn(List.of(triggered, active));
+        when(orderMapper.selectList(any())).thenReturn(List.of(child()));
+        when(gateway.queryOrder(any(), any(), any(), any())).thenReturn(exchangeOrder());
+        when(gateway.queryProtectionOrder(any(), any(), any(), any(), any())).thenReturn(activeSnapshot);
+
+        assertFalse(service.verifyDualHedgeProtectionCycleClose(7L, credential(), 11L, 12L, 13L,
+            "round-long", "BTCUSDT", "LONG", decimal("1")));
+    }
+
+    @Test
+    void rejectsProtectionEvidenceFromAnotherPositionCycle() {
+        QuantProtectionOrder currentCycle = protection();
+        currentCycle.setStatus("CANCELED");
+        currentCycle.setExecutedQuantity(BigDecimal.ZERO);
+        QuantProtectionOrder previousCycle = protection();
+        previousCycle.setId(99L);
+        previousCycle.setPositionCycleKey("round-old");
+        when(protectionMapper.selectList(any())).thenReturn(List.of(currentCycle, previousCycle));
+        when(executionRecordMapper.selectList(any())).thenReturn(List.of());
+
+        assertFalse(service.verifyDualHedgeProtectionCycleClose(7L, credential(), 11L, 12L, 13L,
+            "round-long", "BTCUSDT", "LONG", decimal("1")));
+    }
+
+    @Test
     void acceptsCycleCloseProvenByStrategyExecutionRecordAndOrderLedger() {
         QuantProtectionOrder canceledProtection = protection();
         canceledProtection.setStatus("CANCELED");
