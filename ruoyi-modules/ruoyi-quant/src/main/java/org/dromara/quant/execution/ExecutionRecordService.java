@@ -46,9 +46,7 @@ public class ExecutionRecordService {
                 .or(recovered -> recovered.eq(QuantExecutionRecord::getExecutionStatus, "RECOVERED")
                     .and(order -> order.isNull(QuantExecutionRecord::getExchangeOrderStatus)
                         .or().notIn(QuantExecutionRecord::getExchangeOrderStatus,
-                            "FILLED", "CANCELED", "REJECTED", "EXPIRED", "EXPIRED_IN_MATCH")
-                        .or().gt(QuantExecutionRecord::getExecutedQuantity, 0)
-                            .ne(QuantExecutionRecord::getExchangeOrderStatus, "FILLED")))));
+                            "FILLED", "CANCELED", "REJECTED", "EXPIRED", "EXPIRED_IN_MATCH")))));
         return count != null && count > 0;
     }
 
