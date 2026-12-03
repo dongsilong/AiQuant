@@ -375,6 +375,28 @@ class ProtectionOrderServiceTest {
     }
 
     @Test
+    void unknownHardStopCreateWithUnresolvedTicketIsNotReplacedWhenExactLookupReportsAbsent() {
+        QuantProtectionOrder local = order();
+        local.setProtectionType("HARD_STOP");
+        local.setStatus("UNKNOWN");
+        local.setQuantity(BigDecimal.ONE);
+        when(mapper.selectList(any())).thenReturn(List.of(local));
+        when(gateway.queryProtectionOrder(any(), any(), eq(local.getClientOrderId()), any(), any()))
+            .thenThrow(new org.dromara.quant.exchange.ExchangeTradingPort.ProtectionOrderAbsentException());
+        when(dispatcher.activeProtectionTicket(1L, "BTCUSDT", local.getClientOrderId(), "PROTECT_CREATE"))
+            .thenReturn("original-hard-stop-create-ticket");
+
+        assertThrows(IllegalStateException.class,
+            () -> service.ensureMarginHardStop(1L, position, new BigDecimal("0.1"), true));
+
+        assertEquals("UNKNOWN", local.getStatus());
+        verify(dispatcher).activeProtectionTicket(1L, "BTCUSDT", local.getClientOrderId(), "PROTECT_CREATE");
+        verify(gateway, never()).placeProtectionOrder(any());
+        verify(gateway, never()).cancelProtectionOrder(any());
+        verify(dispatcher, never()).begin(any(), any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
     void missingDispatcherBlocksLiveAlgoOrderBeforeRemoteCall() {
         var unsafe = new ProtectionOrderService(gateway, mapper, execution);
         assertThrows(IllegalStateException.class, () -> unsafe.placeMarginHardStop(1L, position, new BigDecimal("0.1"), true));
