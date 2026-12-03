@@ -62,6 +62,22 @@ class ExecutionRecordServiceTest {
         verifyNoInteractions(mapper);
     }
 
+    @Test
+    void reportsUnresolvedExecutionRecordsForStrategyRemovalGuard() {
+        when(mapper.selectCount(any(com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper.class)))
+            .thenReturn(1L);
+
+        assertTrue(service.hasUnresolvedForStrategy(77L));
+
+        verify(mapper).selectCount(any(com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper.class));
+    }
+
+    @Test
+    void skipsExecutionLookupWhenStrategyIdentityIsMissing() {
+        assertFalse(service.hasUnresolvedForStrategy(null));
+        verifyNoInteractions(mapper);
+    }
+
     private QuantExecutionRecord closeRecord() {
         QuantExecutionRecord record = new QuantExecutionRecord();
         record.setId(1L);
