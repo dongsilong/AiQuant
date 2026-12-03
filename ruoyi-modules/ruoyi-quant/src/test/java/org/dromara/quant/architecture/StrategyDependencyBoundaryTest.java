@@ -47,6 +47,8 @@ class StrategyDependencyBoundaryTest {
         for (Path sourcePackage : packages) {
             assertNoConcreteStrategyReference(sourcePackage, KLINE_SLOPE);
             assertNoConcreteStrategyReference(sourcePackage, DUAL_HEDGE);
+            assertNoStrategyCodeReference(sourcePackage, "kline_slope_rate");
+            assertNoStrategyCodeReference(sourcePackage, "dual_hedge_slope");
         }
     }
 
@@ -105,6 +107,20 @@ class StrategyDependencyBoundaryTest {
             "生命周期协调器必须动态发现扩展，不能维护具体策略清单");
         assertTrue(coordinator.contains("catch (RuntimeException ex)"),
             "单个扩展异常不得中断其他扩展的生命周期处理");
+    }
+
+    private static void assertNoStrategyCodeReference(Path sourcePackage, String forbiddenCode)
+        throws IOException {
+        assertTrue(Files.isDirectory(sourcePackage), "源码目录不存在: " + sourcePackage);
+        try (Stream<Path> files = Files.walk(sourcePackage)) {
+            List<String> violations = files
+                .filter(path -> path.toString().endsWith(".java"))
+                .filter(path -> containsReference(path, forbiddenCode))
+                .map(Path::toString)
+                .toList();
+            assertTrue(violations.isEmpty(),
+                () -> "公共基础设施发现具体策略编码依赖 " + forbiddenCode + ": " + violations);
+        }
     }
 
     private static void assertNoConcreteStrategyReference(Path sourcePackage, String forbiddenPackage)
