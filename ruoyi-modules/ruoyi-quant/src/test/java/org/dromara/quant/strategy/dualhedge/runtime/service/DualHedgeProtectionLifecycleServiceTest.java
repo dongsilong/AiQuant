@@ -1,11 +1,14 @@
 package org.dromara.quant.strategy.dualhedge.runtime.service;
 
 import org.dromara.quant.credential.domain.QuantCredential;
+import org.dromara.quant.exchange.AccountPositionSnapshotQuery;
+import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.position.domain.QuantPosition;
 import org.dromara.quant.protection.ProtectionOrderService;
 import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
 import org.dromara.quant.runtime.service.StrategyPositionStateService;
 import org.dromara.quant.strategy.ProtectionSignal;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -29,6 +32,7 @@ class DualHedgeProtectionLifecycleServiceTest {
         mock(org.dromara.quant.credential.mapper.QuantCredentialMapper.class);
     private final org.dromara.quant.execution.TradeExecutionApplicationService executionService =
         mock(org.dromara.quant.execution.TradeExecutionApplicationService.class);
+    private final AccountPositionSnapshotQuery positionSnapshotQuery = mock(AccountPositionSnapshotQuery.class);
     private final ProtectionOrderService protectionService = mock(ProtectionOrderService.class);
     private final org.dromara.quant.market.MarketStreamHub marketStreamHub = mock(org.dromara.quant.market.MarketStreamHub.class);
     private final org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService leaseService =
@@ -36,7 +40,16 @@ class DualHedgeProtectionLifecycleServiceTest {
 
     private final DualHedgeProtectionLifecycleService service = new DualHedgeProtectionLifecycleService(
         roundService, recoveryService, stateService, positionMapper, instanceMapper, credentialMapper,
-        executionService, protectionService, marketStreamHub, leaseService);
+        executionService, positionSnapshotQuery, protectionService, marketStreamHub, leaseService);
+
+    @BeforeEach
+    void stubFreshExchangePosition() {
+        when(executionService.toCredential(any(QuantCredential.class)))
+            .thenReturn(new ExchangeGateway.Credential("key", "secret", "HMAC", "TESTNET"));
+        when(positionSnapshotQuery.query(eq(3L), any())).thenReturn(List.of(
+            new ExchangeGateway.PositionSnapshot("BTCUSDT", "LONG", new BigDecimal("2"),
+                new BigDecimal("100"), null, null, null, null, 10, null, null, null)));
+    }
 
     @Test
     void doesNotRecoverPendingRoundWithoutTradeLease() {
@@ -260,6 +273,30 @@ class DualHedgeProtectionLifecycleServiceTest {
             () -> service.ensureExchangeProtections(state, position));
 
         verify(protectionService, never()).ensureMarginHardStop(any(), any(), any(), anyBoolean());
+    }
+
+    @Test
+    void refusesProtectionRebuildWhenExchangePositionQuantityIsNewerThanLocalSnapshot() {
+        QuantStrategyPositionState state = state();
+        when(roundService.findByRoundKey("round-1")).thenReturn(verifiedRound());
+        QuantPosition position = position();
+        when(executionService.requireCredential(3L)).thenReturn(testnetCredential());
+        when(positionSnapshotQuery.query(eq(3L), any())).thenReturn(List.of(
+            new ExchangeGateway.PositionSnapshot("BTCUSDT", "LONG", new BigDecimal("0.6"),
+                new BigDecimal("100"), null, null, null, null, 10, null, null, null)));
+
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
+            () -> service.ensureExchangeProtections(state, position));
+
+        verify(protectionService, never()).ensureMarginHardStop(any(), any(), any(), anyBoolean());
+        verify(protectionService, never()).syncStrategyProtections(any(), any(), any(), any(), any(), any(), anyBoolean());
+    }
+
+    private static QuantCredential testnetCredential() {
+        QuantCredential credential = new QuantCredential();
+        credential.setId(3L);
+        credential.setRunMode("TESTNET");
+        return credential;
     }
 
     private static org.dromara.quant.strategy.dualhedge.runtime.domain.QuantStrategyHedgeRound verifiedRound() {
