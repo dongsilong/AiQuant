@@ -22,6 +22,28 @@ class KlineSlopeRateStrategyTest {
     private final KlineSlopeRateStrategy strategy = new KlineSlopeRateStrategy();
 
     @Test
+    void decisionContextExposesMaFilterFreshnessAndProtectionStep() {
+        StrategyContext context = context("LONG", new BigDecimal("100"), null, new BigDecimal("104"),
+            true, new BigDecimal("104"), null);
+        Map<String, Object> indicators = Map.of(
+            "maReady", true,
+            "ma5", new BigDecimal("101"),
+            "ma7", new BigDecimal("100"),
+            "lastClosedKlineOpenTime", "2026-12-03T10:00:00Z",
+            "closedKlines", 7);
+
+        Map<String, Object> extension = strategy.decisionContext(context,
+            Map.of("entryMaDirectionFilterEnabled", true), indicators);
+
+        assertEquals(true, extension.get("entryMaDirectionFilterEnabled"));
+        assertEquals(new BigDecimal("101"), extension.get("ma5"));
+        assertEquals(new BigDecimal("100"), extension.get("ma7"));
+        assertEquals("2026-12-03T10:00:00Z", extension.get("lastClosedKlineOpenTime"));
+        assertEquals(7, extension.get("closedKlines"));
+        assertEquals(context.highestStep(), extension.get("highestStep"));
+    }
+
+    @Test
     void freezesAndResolvesProtectionPolicyVersionsThroughPluginContract() {
         Map<String, Object> frozen = strategy.freezePositionParams(Map.of("localStopLossRate", "0.08"));
         assertEquals(3, strategy.protectionPolicyVersion(frozen));
