@@ -2706,7 +2706,7 @@ public class ProtectionOrderService {
     /**
      * 对账修复未绑定策略周期的系统整仓止损单数量。
      *
-     * 只处理带本系统 QHARD/QSTEP/QSTOP/QSYM 前缀、且精确关联到当前持仓行的 STOP_MARKET；
+     * 只处理带本系统 QHARD/QSTOP/QSYM 前缀、且精确关联到当前持仓行的 STOP_MARKET；
      * 分批止盈 QFTP、人工条件单、策略周期已归属订单均不在此路径处理。
      */
     public int reconcileUnownedSystemStopQuantities(Long credentialId, ExchangeGateway.Credential credential,
@@ -2860,7 +2860,7 @@ public class ProtectionOrderService {
         if (clientId == null) {
             return null;
         }
-        return List.of("QHARD_", "QSTEP_", "QSTOP_", "QSYM_").stream().filter(clientId::startsWith).findFirst().orElse(null);
+        return List.of("QHARD_", "QSTOP_", "QSYM_").stream().filter(clientId::startsWith).findFirst().orElse(null);
     }
 
     /**
