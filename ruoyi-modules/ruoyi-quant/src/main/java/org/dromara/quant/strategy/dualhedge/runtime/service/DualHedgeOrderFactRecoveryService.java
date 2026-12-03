@@ -197,7 +197,7 @@ public class DualHedgeOrderFactRecoveryService {
                 || protection.getQuantity().compareTo(child.getOriginalQuantity()) != 0
                 || child.getExecutedQuantity() == null || child.getExecutedQuantity().signum() <= 0
                 || child.getExecutedQuantity().compareTo(child.getOriginalQuantity()) > 0
-                || !Set.of("FILLED", "CANCELED", "EXPIRED").contains(
+                || !Set.of("FILLED", "PARTIALLY_FILLED", "CANCELED", "EXPIRED").contains(
                     java.util.Objects.toString(child.getStatus(), "").toUpperCase(java.util.Locale.ROOT))
                 || child.getStrategyId() != null && !round.getStrategyId().equals(child.getStrategyId())
                 || child.getStrategyInstanceId() != null && !round.getInstanceId().equals(child.getStrategyInstanceId())) {
