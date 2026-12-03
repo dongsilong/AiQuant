@@ -112,7 +112,7 @@ class StrategyFillAllocationServiceTest {
         insertIntent(f, order);
         f.service().allocate(subSecond, order, 2L);
         f.jdbc().update("UPDATE quant_strategy_fill_allocation SET trade_time=? WHERE exchange_trade_id=?",
-            java.sql.Timestamp.valueOf(java.time.LocalDateTime.ofInstant(subSecond.time(), java.time.ZoneOffset.UTC).withNano(0)), subSecond.tradeId());
+            java.sql.Timestamp.valueOf(java.time.LocalDateTime.ofInstant(subSecond.time(), java.time.ZoneOffset.UTC).withNano(0).plusSeconds(1)), subSecond.tradeId());
         assertDoesNotThrow(() -> f.service().allocate(subSecond, order, 2L));
         assertEquals(1L, f.jdbc().queryForObject("SELECT COUNT(*) FROM quant_strategy_fill_allocation", Long.class));
     }
