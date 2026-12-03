@@ -13,6 +13,7 @@ public final class DualHedgeLegStateResolver {
     public static final String UNKNOWN = "UNKNOWN";
     public static final String PARTIALLY_FILLED = "PARTIALLY_FILLED";
     public static final String OPEN = "OPEN";
+    public static final String CLOSED = "CLOSED";
     public static final String REJECTED = "REJECTED";
     public static final String CANCELED = "CANCELED";
     public static final String CONFLICT = "CONFLICT";
