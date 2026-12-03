@@ -81,7 +81,8 @@ public class StrategyHedgeRoundExecutionService {
         }
 
         if (round.getEntryKlineOpenTime() == null || !entryGuardService.isEntryClaimOwnedBy(
-            round.getInstanceId(), round.getCredentialId(), round.getSymbol(), round.getEntryKlineOpenTime())) {
+            round.getInstanceId(), round.getCredentialId(), round.getSymbol(),
+            round.getEntryKlineOpenTime().atZone(java.time.ZoneId.of("Asia/Shanghai")).toInstant())) {
             abortBeforeDispatch(round);
             return new DispatchResult("ABORTED", "本轮开仓 K 线保护已被关闭封锁或不再归当前实例持有，未发送订单");
         }
