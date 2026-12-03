@@ -1447,13 +1447,6 @@ public class ProtectionOrderService {
             || !Boolean.FALSE.equals(child.closePosition())) {
             throw new IllegalStateException("Algo 实际子订单身份或成交数量与交易所返回事实不一致");
         }
-        if (local.getStrategyInstanceId() != null) {
-            if (tradeLedgerVerifier == null) {
-                throw new IllegalStateException("策略保护子订单成交账本核验服务不可用，保持恢复阻断");
-            }
-            tradeLedgerVerifier.verify(credentialId, credential, child,
-                child.side(), child.positionSide(), child.executedQuantity());
-        }
         if (protectionJournal != null && !protectionJournal.bindChild(credential, local, actual, child, priorExecuted)) {
             throw new IllegalStateException("保护子订单已核实，但无法可靠绑定到唯一策略持仓周期，保持派发阻断");
         }
@@ -1467,6 +1460,14 @@ public class ProtectionOrderService {
                 + child.status() + "; childOriginalQuantity=" + child.originalQuantity()
                 + "; childExecutedQuantity=" + child.executedQuantity()
                 + "; algoExecutedQuantity=" + actual.executedQuantity());
+        }
+        if (local.getStrategyInstanceId() != null) {
+            if (tradeLedgerVerifier == null) {
+                throw new IllegalStateException("策略保护子订单成交账本核验服务不可用，保持恢复阻断");
+            }
+            String expectedSide = "SHORT".equalsIgnoreCase(local.getPositionSide()) ? "BUY" : "SELL";
+            tradeLedgerVerifier.verify(credentialId, credential, child,
+                expectedSide, local.getPositionSide(), child.executedQuantity());
         }
         if (decisionLogs != null) {
             decisionLogs.protection(credentialId, local, actual);
