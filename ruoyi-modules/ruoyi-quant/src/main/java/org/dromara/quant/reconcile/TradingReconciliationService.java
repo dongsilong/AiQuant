@@ -1043,9 +1043,19 @@ public class TradingReconciliationService {
             throw new IllegalStateException("Binance 返回了请求交易对之外的持仓：" + symbol);
         }
         List<ExchangeGateway.PositionSnapshot> symbolFacts = snapshots.stream().filter(snapshot -> symbol.equalsIgnoreCase(snapshot.symbol())).toList();
-        long nonZeroCount = symbolFacts.stream().filter(snapshot -> snapshot.quantity() != null && snapshot.quantity().signum() != 0).count();
-        if (nonZeroCount > 1) {
-            throw new IllegalStateException("同一凭证同一交易对存在多个非零持仓方向，拒绝自动接管: " + symbol);
+        List<ExchangeGateway.PositionSnapshot> nonZeroFacts = symbolFacts.stream()
+            .filter(snapshot -> snapshot.quantity() != null && snapshot.quantity().signum() != 0).toList();
+        if (nonZeroFacts.size() > 1) {
+            Set<String> sides = new HashSet<>();
+            for (ExchangeGateway.PositionSnapshot snapshot : nonZeroFacts) {
+                String side = snapshot.side() == null ? "" : snapshot.side().toUpperCase(Locale.ROOT);
+                if (!("LONG".equals(side) || "SHORT".equals(side)) || !sides.add(side)) {
+                    throw new IllegalStateException("同一凭证同一交易对存在无法安全归属的多个非零持仓方向，拒绝自动接管: " + symbol);
+                }
+            }
+            if (sides.size() != 2) {
+                throw new IllegalStateException("同一凭证同一交易对的双向持仓快照不完整，拒绝自动接管: " + symbol);
+            }
         }
         syncPositions(credential, symbolFacts, symbol);
     }
