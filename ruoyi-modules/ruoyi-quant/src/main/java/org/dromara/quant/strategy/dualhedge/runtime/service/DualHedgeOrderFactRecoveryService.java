@@ -178,7 +178,7 @@ public class DualHedgeOrderFactRecoveryService {
                 .eq(QuantOrder::getCredentialId, round.getCredentialId())
                 .eq(QuantOrder::getSymbol, round.getSymbol())
                 .eq(QuantOrder::getClientOrderId, protection.getClientOrderId()));
-            if (matches.size() != 1) {
+            if (matches == null || matches.size() != 1) {
                 continue;
             }
             QuantOrder child = matches.getFirst();
