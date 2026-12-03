@@ -2035,6 +2035,36 @@ class ProtectionOrderServiceTest {
     }
 
     @Test
+    void runtimeCancelThatRecoversTriggeredPartialFillDoesNotContinueWithOldPositionSnapshot() {
+        var local = scopedStop("HARD_STOP", "99");
+        local.setCredentialId(1L);
+        local.setStatus("WORKING");
+        var active = new LiveOrderDispatcher.ActiveDispatch(1L, "BTCUSDT", "cancel-race-runtime", "PROTECT_CANCEL",
+            local.getClientOrderId(), "UNKNOWN", 55L);
+        when(mapper.selectList(any())).thenReturn(List.of(local));
+        when(mapper.selectOne(any())).thenReturn(local);
+        when(dispatcher.activeProtectionTicket(1L, "BTCUSDT", local.getClientOrderId(), "PROTECT_CANCEL"))
+            .thenReturn("cancel-race-runtime");
+        when(dispatcher.activeProtectionCancels(1L, "BTCUSDT")).thenReturn(List.of(active));
+        when(gateway.queryProtectionOrder(any(), eq(55L), eq(local.getClientOrderId()), eq("BTCUSDT"), any()))
+            .thenReturn(snapshot(55L, local.getClientOrderId(), BigDecimal.ONE, "NEW", BigDecimal.ZERO),
+                new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 55L, local.getClientOrderId(), "FINISHED",
+                    "SELL", "BOTH", "STOP_MARKET", BigDecimal.ONE, new BigDecimal("99"), Instant.now(),
+                    new BigDecimal("0.2"), true, false, 99L, new BigDecimal("98"), Instant.now(), Instant.now()));
+        when(gateway.queryOrder(any(), eq("BTCUSDT"), eq(99L), isNull()))
+            .thenReturn(new ExchangeGateway.OrderSnapshot("BTCUSDT", 99L, local.getClientOrderId(), "SELL", "MARKET", "CANCELED",
+                null, BigDecimal.ONE, new BigDecimal("0.2"), Instant.now(), new BigDecimal("98"), "BOTH", true, Instant.now(), false));
+        when(dispatcher.recoveredFromExchange(1L, "BTCUSDT", "cancel-race-runtime", local.getClientOrderId(), 55L))
+            .thenReturn(true);
+
+        assertFalse(service.cancelActiveProtectionOrders(1L, 10L, "current-cycle", true));
+
+        assertEquals("PARTIALLY_FILLED", local.getStatus());
+        verify(dispatcher).recoveredFromExchange(1L, "BTCUSDT", "cancel-race-runtime", local.getClientOrderId(), 55L);
+        verify(dispatcher, never()).unknown(any());
+    }
+
+    @Test
     void unresolvedCancelThatTriggersDuringRetryPersistsPartialChildBeforeReleasingDispatch() {
         var local = scopedStop("HARD_STOP", "99");
         local.setCredentialId(1L);
