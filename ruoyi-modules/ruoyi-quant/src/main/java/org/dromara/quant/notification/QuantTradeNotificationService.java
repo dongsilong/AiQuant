@@ -402,9 +402,15 @@ public class QuantTradeNotificationService {
                 || notificationMapper.claim(pendingTask.getId(), ownerToken, leaseUntil) != 1) {
                 return;
             }
-            pendingTask.setStatus("SENDING");
-            pendingTask.setOwnerToken(ownerToken);
-            pendingTask.setLeaseUntil(leaseUntil);
+        } catch (RuntimeException ex) {
+            log.warn("平仓通知待核验任务抢占失败，等待后台补偿 credentialId={} symbol={} orderId={}",
+                credential.getId(), symbol, orderId, ex);
+            return;
+        }
+        pendingTask.setStatus("SENDING");
+        pendingTask.setOwnerToken(ownerToken);
+        pendingTask.setLeaseUntil(leaseUntil);
+        try {
             if (tryNotifyCloseByOrder(strategy, credential, symbol, direction, requestedQuantity, entryPrice, orderId, quoteAsset,
                 maximumReturnRate, openTime, triggerReturnRate, closeType, reason)) {
                 pendingTask.setStatus("SENT");
