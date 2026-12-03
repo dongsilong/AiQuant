@@ -368,6 +368,8 @@ class OpenCapacityServiceTest {
         f.jdbc.update("INSERT INTO quant_execution_record VALUES (1,'round:LONG:OPEN','RECOVERED','FILLED')");
         f.jdbc.update("INSERT INTO quant_execution_record VALUES (1,'round:SHORT:OPEN','RECOVERED','FILLED')");
 
+        f.first.releaseClosedForInstance(1L, 100L, "BTCUSDT", List.of());
+
         reserve(f.first, command(1L, 10L, 101L, "ETHUSDT", "next-entry"), BigDecimal.TEN, List.of());
 
         assertEquals("RESERVED", f.jdbc.queryForObject(
