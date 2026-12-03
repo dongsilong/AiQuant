@@ -335,12 +335,12 @@ public class OpenCapacityService {
     }
 
     /**
-     * 账户事件可能使双开后续腿的余额快照换代；用新鲜快照重新核对全部未覆盖的保证金预留。
+     * 账户事件可能使批量开仓期间的余额快照换代；用新鲜快照重新核对全部未覆盖的保证金预留。
      * 已被快照覆盖的成交不重复扣减，UNKNOWN/PENDING 预留继续计入。
      */
     public void requireReservedCapacityAffordable(Long credentialId, AccountBalanceSnapshot snapshot) {
         if (credentialId == null || snapshot == null || !credentialId.equals(snapshot.credentialId()) || !snapshot.fresh()) {
-            throw new CapacityBlockedException("双开账户余额快照缺失、过期或账户不匹配，暂停后续腿派发");
+            throw new CapacityBlockedException("账户余额快照缺失、过期或账户不匹配，暂停批量开仓派发");
         }
         transaction.executeWithoutResult(status -> {
             if (mapper.lockCredential(credentialId).isEmpty()) {
@@ -353,12 +353,12 @@ public class OpenCapacityService {
                     continue;
                 }
                 if (!(row.get("reserved_margin") instanceof BigDecimal amount) || amount.signum() <= 0) {
-                    throw new CapacityBlockedException("待确认开仓缺少保证金预留金额，必须恢复核实后才能继续双开");
+                    throw new CapacityBlockedException("待确认开仓缺少保证金预留金额，必须恢复核实后才能继续派发");
                 }
                 reserved = reserved.add(amount);
             }
             if (snapshot.availableBalance().compareTo(reserved) < 0) {
-                throw new CapacityBlockedException("账户最新可用保证金不足以覆盖全部待确认开仓预留，暂停双开后续腿派发", true);
+                throw new CapacityBlockedException("账户最新可用保证金不足以覆盖全部待确认开仓预留，暂停批量开仓派发", true);
             }
         });
     }
