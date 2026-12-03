@@ -103,6 +103,17 @@ public class TradeDecisionLogRepository {
         return instant == null ? null : Timestamp.valueOf(LocalDateTime.ofInstant(instant, STORAGE_ZONE));
     }
 
+    private static String strategyContextJson(Map<String, Object> strategyContext) {
+        if (strategyContext == null || strategyContext.isEmpty()) {
+            return null;
+        }
+        try {
+            return JSON.writeValueAsString(strategyContext);
+        } catch (com.fasterxml.jackson.core.JsonProcessingException ex) {
+            throw new IllegalArgumentException("策略日志扩展上下文序列化失败", ex);
+        }
+    }
+
     private static String percent(BigDecimal rate) {
         return rate == null ? null : rate.multiply(BigDecimal.valueOf(100)).stripTrailingZeros().toPlainString() + "%";
     }
@@ -387,9 +398,12 @@ public class TradeDecisionLogRepository {
         boolean growingActual =
             actual && e.tradeTime() != null && e.quantity() != null && (!(old.get("quantity") instanceof BigDecimal oldQuantity) || e.quantity().compareTo(oldQuantity) > 0);
         BigDecimal price = firstActual || growingActual ? e.price() : (olderFill || actual && e.tradeTime() == null || e.price() == null) ? asDecimal(old.get("price")) : e.price();
+        String strategyContext = e.strategyContext() == null
+            ? text(old, "strategy_context") : strategyContextJson(e.strategyContext());
         mapper.updateDecisionLog(status, preserveReason ? text(old, "reason") : e.reason(),
             preserveReason ? text(old, "reason_code") : e.reasonCode(), e.orderId(), e.clientOrderId(), quantity, price,
-            olderFill ? null : timestamp(e.tradeTime()), e.direction(), e.margin(), timestamp(e.eventTime()), key(e.eventKey()));
+            olderFill ? null : timestamp(e.tradeTime()), e.direction(), e.margin(), strategyContext,
+            timestamp(e.eventTime()), key(e.eventKey()));
     }
 
     private void migrateOrderFacts(DecisionLogEvent e) {
@@ -517,6 +531,7 @@ public class TradeDecisionLogRepository {
         m.put("status", e.status());
         m.put("reasonCode", e.reasonCode());
         m.put("reason", e.reason());
+        m.put("strategyContext", strategyContextJson(e.strategyContext()));
         m.put("angle", e.angle());
         m.put("threshold", e.threshold());
         m.put("klineTime", timestamp(e.klineTime()));
