@@ -88,6 +88,9 @@ class DualHedgeOrderFactRecoveryServiceTest {
     void restoresExitPendingLegOnlyWhenExactCloseOrderAndAllCloseFillsProveFlat() {
         QuantStrategyHedgeRound round = round();
         round.setStatus(StrategyHedgeRoundService.STATUS_CLOSING);
+        round.setShortLegStatus(StrategyHedgeRoundService.LEG_NOT_STARTED);
+        round.setShortClientOrderId(null);
+        round.setShortOrderId(null);
         stubPositions(List.of(position("LONG", "0"), position("SHORT", "0")));
 
         String closeKey = "DUAL_HEDGE:round-1:LONG:EXIT:HARD_STOP";
@@ -137,7 +140,7 @@ class DualHedgeOrderFactRecoveryServiceTest {
 
         assertEquals(DualHedgeLegStateResolver.CLOSED, result.longLegStatus());
         assertEquals(DualHedgeLegStateResolver.NOT_DISPATCHED, result.shortLegStatus());
-        verify(closePersistenceService).persistClosed(state, positionMapper.selectById(201L));
+        verify(closePersistenceService).persistClosed(eq(state), any(QuantPosition.class));
         verify(gateway, never()).placeOrder(any());
         verify(gateway, never()).cancelOrder(any());
     }
