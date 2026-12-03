@@ -24,6 +24,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
+import java.util.List;
 
 /**
  * 交易执行应用层。所有手工/策略交易统一经过这里进入 Execution Engine。
@@ -271,37 +272,41 @@ public class TradeExecutionApplicationService {
     }
 
     /**
-     * 双开策略在派发任何一条腿之前，原子预留 LONG/SHORT 两腿的账户容量和保证金。
+     * 在派发订单前，原子预留一组 Runtime 开仓命令的账户容量和保证金。
      */
-    public void reserveHedgeRoundCapacityForRuntime(Long credentialId, Long strategyId, Long strategyInstanceId,
-                                                    String symbol, BigDecimal quantity, BigDecimal referencePrice,
-                                                    int leverage, String marginMode, String longIdempotencyKey,
-                                                    String shortIdempotencyKey, java.time.Instant eventTime,
-                                                    Long credentialRuntimeVersion, String longPositionCycleKey,
-                                                    String shortPositionCycleKey, boolean hedgeModeConfirmed) {
-        OpenPositionCommand longCommand = createRuntimeOpenCommand(credentialId, strategyId, strategyInstanceId,
-            symbol, "BUY", "LONG", quantity, referencePrice, leverage, marginMode, longIdempotencyKey,
-            eventTime, credentialRuntimeVersion, longPositionCycleKey);
-        OpenPositionCommand shortCommand = createRuntimeOpenCommand(credentialId, strategyId, strategyInstanceId,
-            symbol, "SELL", "SHORT", quantity, referencePrice, leverage, marginMode, shortIdempotencyKey,
-            eventTime, credentialRuntimeVersion, shortPositionCycleKey);
-        boolean paper = "PAPER".equalsIgnoreCase(longCommand.runMode());
-        var positions = paper ? null : positionCache.requirePositions(credentialId);
-        var balance = paper ? null : balanceCache.requireSnapshotForHedgeRound(credentialId);
-        openCapacityService.reserveHedgeRound(longCommand, longCommand.notional(), shortCommand,
-            shortCommand.notional(), positions, balance, hedgeModeConfirmed);
+    public void reserveRuntimeOpenCapacityBatch(List<RuntimeOpenReservationRequest> requests,
+                                                boolean hedgeModeConfirmed) {
+        if (requests == null || requests.isEmpty()) {
+            throw new IllegalArgumentException("缺少 Runtime 开仓容量预留请求");
+        }
+        List<OpenPositionCommand> commands = requests.stream().map(request -> {
+            if (request == null) {
+                throw new IllegalArgumentException("Runtime 开仓容量预留请求不能为空");
+            }
+            return createRuntimeOpenCommand(request.credentialId(), request.strategyId(),
+                request.strategyInstanceId(), request.symbol(), request.side(), request.positionSide(),
+                request.quantity(), request.referencePrice(), request.leverage(), request.marginMode(),
+                request.idempotencyKey(), request.eventTime(), request.credentialRuntimeVersion(),
+                request.positionCycleKey());
+        }).toList();
+        OpenPositionCommand first = commands.getFirst();
+        boolean paper = "PAPER".equalsIgnoreCase(first.runMode());
+        var positions = paper ? null : positionCache.requirePositions(first.credentialId());
+        var balance = paper ? null : balanceCache.requireSnapshotForHedgeRound(first.credentialId());
+        openCapacityService.reserveBatch(commands, commands.stream().map(OpenPositionCommand::notional).toList(),
+            positions, balance, hedgeModeConfirmed);
     }
 
     /**
-     * 仅释放未创建执行记录的双开预留；已派发或结果未知的腿由执行恢复流程继续持有。
+     * 只释放确定未派发的容量预留；已有执行记录的订单由执行事实决定是否保留。
      */
-    public void releaseHedgeRoundReservationsIfNotDispatched(Long credentialId, String longIdempotencyKey,
-                                                              String shortIdempotencyKey) {
-        releaseHedgeLegReservationIfNotDispatched(credentialId, longIdempotencyKey);
-        releaseHedgeLegReservationIfNotDispatched(credentialId, shortIdempotencyKey);
+    public void releaseUnsubmittedOpenReservations(Long credentialId, List<String> idempotencyKeys) {
+        for (String idempotencyKey : idempotencyKeys) {
+            releaseUnsubmittedOpenReservation(credentialId, idempotencyKey);
+        }
     }
 
-    public void releaseHedgeLegReservationIfNotDispatched(Long credentialId, String idempotencyKey) {
+    public void releaseUnsubmittedOpenReservation(Long credentialId, String idempotencyKey) {
         openCapacityService.releaseFailed(credentialId, idempotencyKey);
         openCapacityService.releaseNotDispatched(credentialId, idempotencyKey);
     }
