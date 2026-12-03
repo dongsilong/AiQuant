@@ -36,11 +36,11 @@ class StrategyRuntimeMarketBootstrapServiceTest {
         ExchangeGateway gateway = mock(ExchangeGateway.class);
         StrategyRuntimeMarketBootstrapService service = new StrategyRuntimeMarketBootstrapService(gateway);
         Instant start = Instant.parse("2026-12-03T10:00:00Z");
-        when(gateway.queryKlines("LIVE", "BTCUSDT", "15m", 3)).thenReturn(List.of(kline(start, "100")));
+        when(gateway.queryKlines("BTCUSDT", "15m", 3)).thenReturn(List.of(kline(start, "100")));
         assertThrows(IllegalStateException.class,
             () -> service.loadInitialMarket("LIVE", "BTCUSDT", "15m", 3, 3, true));
 
-        when(gateway.queryKlines("LIVE", "BTCUSDT", "15m", 3)).thenReturn(List.of(
+        when(gateway.queryKlines("BTCUSDT", "15m", 3)).thenReturn(List.of(
             kline(start, "100"), kline(start.plusSeconds(901), "101"), kline(start.plusSeconds(1801), "102")));
         assertThrows(IllegalStateException.class,
             () -> service.loadInitialMarket("LIVE", "BTCUSDT", "15m", 3, 3, true));
