@@ -613,7 +613,8 @@ public class DualHedgeLocalProtectionService {
                 runtime.credential.getId(), executionService.toCredential(runtime.credential),
                 runtime.instance.getStrategyId(), state.getInstanceId(), state.getPositionId(),
                 state.getPositionCycleKey(), runtime.symbol, state.getDirection(),
-                state.getInitialPositionQty().subtract(zero(state.getFirstTakeProfitLocalExecutedQty())).max(ZERO))) {
+                state.getInitialPositionQty() == null ? ZERO
+                    : state.getInitialPositionQty().subtract(zero(state.getFirstTakeProfitLocalExecutedQty())).max(ZERO))) {
                 state.setRecoveryRequired(true);
                 state.setUnsafeRecovery(true);
                 stateService.save(state);
