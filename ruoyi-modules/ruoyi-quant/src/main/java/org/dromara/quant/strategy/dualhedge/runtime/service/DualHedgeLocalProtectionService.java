@@ -631,12 +631,12 @@ public class DualHedgeLocalProtectionService {
             BigDecimal initialQuantity = state.getInitialPositionQty();
             BigDecimal cycleCloseQuantity = initialQuantity == null ? ZERO : initialQuantity.subtract(actual);
             if (cycleCloseQuantity.signum() > 0
-                && protectionOrderService.cancelActiveProtectionOrders(runtime.credential.getId(),
-                    state.getPositionId(), state.getPositionCycleKey(), true)
                 && protectionOrderService.verifyDualHedgeProtectionCycleClose(
                     runtime.credential.getId(), executionService.toCredential(runtime.credential),
                     runtime.instance.getStrategyId(), state.getInstanceId(), state.getPositionId(),
-                    state.getPositionCycleKey(), runtime.symbol, state.getDirection(), cycleCloseQuantity)) {
+                    state.getPositionCycleKey(), runtime.symbol, state.getDirection(), cycleCloseQuantity)
+                && protectionOrderService.cancelActiveProtectionOrders(runtime.credential.getId(),
+                    state.getPositionId(), state.getPositionCycleKey(), true)) {
                 notifyExternalExit(state, runtime, state.getPositionQty().subtract(actual).max(ZERO),
                     "EXCHANGE_PARTIAL_EXIT", "双开策略本周期部分退出成交已完成订单及成交账本核验");
                 state.setPositionQty(actual);
