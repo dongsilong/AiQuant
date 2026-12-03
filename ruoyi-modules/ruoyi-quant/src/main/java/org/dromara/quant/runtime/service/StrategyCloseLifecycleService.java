@@ -32,7 +32,7 @@ public class StrategyCloseLifecycleService {
     private final QuantTradeNotificationService notificationService;
 
     public void notifyCloseByOrder(QuantStrategyPositionState state, QuantCredential credential,
-                                   Long strategyId, String symbolName, ExchangeGateway.OrderSnapshot order) {
+                                   Long strategyId, String symbolName, ExchangeGateway.OrderSnapshot order, String reason) {
         if (order == null || order.orderId() == null || order.executedQuantity() == null
             || order.executedQuantity().signum() <= 0 || state.getEntryPrice() == null
             || state.getEntryPrice().signum() <= 0) {
@@ -46,7 +46,7 @@ public class StrategyCloseLifecycleService {
                 order.executedQuantity(), state.getEntryPrice(), order.orderId(),
                 symbol == null ? null : symbol.getQuoteAsset(), state.getMaximumReturnRate(),
                 openTime(state), state.getTrailingStopRoi(), state.getPendingAction(),
-                "策略保护退出：" + state.getPendingAction());
+                reason);
         } catch (RuntimeException ex) {
             log.error("平仓成交已核实，但订单平仓通知未能入队 instanceId={} leg={} cycle={} orderId={}",
                 state.getInstanceId(), state.getLegKey(), state.getPositionCycleKey(), order.orderId(), ex);
