@@ -104,18 +104,19 @@ public class StrategyFillAllocationService {
     }
 
     private static boolean sameTime(Object actual, LocalDateTime expected) {
-        // MySQL DATETIME stores this column at second precision; Binance fill times include milliseconds.
+        // MySQL DATETIME without fractional precision rounds, rather than truncates, incoming milliseconds.
+        LocalDateTime expectedSecond = expected.plusNanos(500_000_000).truncatedTo(ChronoUnit.SECONDS);
         if (actual instanceof CharSequence text) {
             try {
-                return LocalDateTime.parse(text.toString().trim().replace(' ', 'T')).truncatedTo(ChronoUnit.SECONDS).equals(expected.truncatedTo(ChronoUnit.SECONDS));
+                return LocalDateTime.parse(text.toString().trim().replace(' ', 'T')).equals(expectedSecond);
             } catch (java.time.format.DateTimeParseException ignored) {
                 return false;
             }
         }
         if (actual instanceof java.sql.Timestamp timestamp) {
-            return timestamp.toLocalDateTime().truncatedTo(ChronoUnit.SECONDS).equals(expected.truncatedTo(ChronoUnit.SECONDS));
+            return timestamp.toLocalDateTime().equals(expectedSecond);
         }
-        return actual instanceof LocalDateTime time && time.truncatedTo(ChronoUnit.SECONDS).equals(expected.truncatedTo(ChronoUnit.SECONDS));
+        return actual instanceof LocalDateTime time && time.equals(expectedSecond);
     }
 
     /** 未能证明策略归属的交易所成交不得进入任何策略持仓账本。 */
