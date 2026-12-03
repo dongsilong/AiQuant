@@ -1384,7 +1384,15 @@ public class ProtectionOrderService {
         if (actual == null || actual.actualOrderId() == null || actual.actualOrderId() <= 0) terminalMismatches.add("CHILD_ORDER_ID_MISSING");
         if (local != null && local.getExchangeOrderId() != null && actual != null
             && !local.getExchangeOrderId().equals(actual.algoId())) terminalMismatches.add("ALGO_ID");
-        if (!identityMismatch.isEmpty()) terminalMismatches.addAll(List.of(identityMismatch.split(",")));
+        if (!identityMismatch.isEmpty()) {
+            // Triggered Algo quantity may legitimately be reduced by already verified fills;
+            // that quantity is checked below against the protection execution journal.
+            for (String mismatch : identityMismatch.split(",")) {
+                if (!"QUANTITY".equals(mismatch)) {
+                    terminalMismatches.add(mismatch);
+                }
+            }
+        }
         if (actual == null || actual.quantity() == null || actual.quantity().signum() <= 0) terminalMismatches.add("QUANTITY_INVALID");
         if (!terminalMismatches.isEmpty()) {
             throw new IllegalStateException("Algo 触发终态与本地保护单身份或参数不一致; mismatches="
