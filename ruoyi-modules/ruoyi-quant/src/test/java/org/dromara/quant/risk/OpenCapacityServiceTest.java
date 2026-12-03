@@ -384,12 +384,18 @@ class OpenCapacityServiceTest {
     void existingReservationRejectsChangedIdempotencyPayload() {
         Fixture f = fixture(4, 4);
         reserve(f.first, command(1L, 10L, 100L, "BTCUSDT", "same-key"), BigDecimal.TEN, List.of());
+        assertDoesNotThrow(() -> reserve(f.second,
+            command(1L, 10L, 100L, "BTCUSDT", "same-key"), BigDecimal.TEN, List.of()));
 
         assertThrows(OpenCapacityService.CapacityBlockedException.class,
             () -> f.second.reserve(command(1L, 10L, 100L, "BTCUSDT", "same-key"),
                 new BigDecimal("20"), List.of(), balance(1L, "1000", Set.of())));
         assertThrows(OpenCapacityService.CapacityBlockedException.class,
             () -> reserve(f.second, command(1L, 10L, 100L, "ETHUSDT", "same-key"), BigDecimal.TEN, List.of()));
+        var changedDirection = new OpenPositionCommand(1L, 10L, 100L, null, "BTCUSDT", "SELL", "MARKET",
+            BigDecimal.ONE, BigDecimal.TEN, null, "same-key", "TESTNET", null, 1, "ISOLATED", null);
+        assertThrows(OpenCapacityService.CapacityBlockedException.class,
+            () -> reserve(f.second, changedDirection, BigDecimal.TEN, List.of()));
         assertThrows(OpenCapacityService.CapacityBlockedException.class,
             () -> reserve(f.second, command(1L, 20L, 100L, "BTCUSDT", "same-key"), BigDecimal.TEN, List.of()));
         assertThrows(OpenCapacityService.CapacityBlockedException.class,
