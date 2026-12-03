@@ -164,7 +164,7 @@ public class DualHedgeOrderFactRecoveryService {
             return;
         }
         try {
-            tradeExecutionService.releaseHedgeLegReservationIfNotDispatched(round.getCredentialId(),
+            tradeExecutionService.releaseUnsubmittedOpenReservation(round.getCredentialId(),
                 idempotencyKeyFor(round, leg));
         } catch (RuntimeException ex) {
             log.error("双开恢复确认订单未派发，但容量预留释放失败 hedgeRoundKey={} credentialId={} symbol={} leg={}",
