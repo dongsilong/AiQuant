@@ -67,14 +67,9 @@ public class AccountBalanceCache {
     }
 
     /**
-     * 双开轮次的第二腿可能紧随第一腿的账户事件到达；等待该事件触发的余额校准，
-     * 但仍只接受用户流健康且在有效期内的真实交易所快照。
+     * 返回可信余额快照；可选择等待正在进行的账户余额校准。
      */
-    public AccountBalanceSnapshot requireSnapshotForHedgeRound(Long id) {
-        return requireSnapshot(id, true);
-    }
-
-    private AccountBalanceSnapshot requireSnapshot(Long id, boolean waitForRefresh) {
+    public AccountBalanceSnapshot requireSnapshot(Long id, boolean waitForRefresh) {
         Account account = accounts.get(id);
         if (account == null) {
             throw new OpenCapacityService.CapacityBlockedException("账户余额缓存尚未建立，暂停新开仓");
@@ -92,11 +87,11 @@ public class AccountBalanceCache {
                     refresh.get(2500, TimeUnit.MILLISECONDS);
                 } catch (InterruptedException ex) {
                     Thread.currentThread().interrupt();
-                    throw new OpenCapacityService.CapacityBlockedException("等待双开账户余额校准时线程被中断，暂停开仓");
+                    throw new OpenCapacityService.CapacityBlockedException("等待账户余额校准时线程被中断，暂停开仓");
                 } catch (java.util.concurrent.TimeoutException ex) {
-                    throw new OpenCapacityService.CapacityBlockedException("双开账户余额校准超时，暂停后续腿派发");
+                    throw new OpenCapacityService.CapacityBlockedException("账户余额校准超时，暂停开仓");
                 } catch (java.util.concurrent.ExecutionException ex) {
-                    throw new OpenCapacityService.CapacityBlockedException("双开账户余额校准失败，暂停后续腿派发");
+                    throw new OpenCapacityService.CapacityBlockedException("账户余额校准失败，暂停开仓");
                 }
             }
         }
