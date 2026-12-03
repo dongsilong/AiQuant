@@ -54,6 +54,33 @@ class QuantTradeNotificationServiceTest {
     }
 
     @Test
+    void concurrentOpenFactEnqueueUsesStableUniqueKeyAndReusesExistingTask() {
+        com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
+            new org.apache.ibatis.builder.MapperBuilderAssistant(new com.baomidou.mybatisplus.core.MybatisConfiguration(), "notification-open-dedup-test"), QuantNotification.class);
+        var mapper = mock(QuantNotificationMapper.class);
+        var service = new QuantTradeNotificationService(mock(QuantRiskConfigMapper.class), mapper, new QuantProperties(),
+            mock(MessageService.class), mock(QuantTradeNotificationQueryMapper.class),
+            mock(ExchangeGateway.class), mock(TaskExecutor.class));
+        var credential = new QuantCredential();
+        credential.setId(10L);
+        var existing = new QuantNotification();
+        existing.setId(43L);
+        when(mapper.selectCount(any())).thenReturn(0L);
+        when(mapper.insert(any(QuantNotification.class))).thenThrow(new DuplicateKeyException("duplicate fact task"));
+        when(mapper.selectOne(any())).thenReturn(existing);
+
+        service.notifyOpen(null, credential, "BTCUSDT", "LONG", BigDecimal.ONE, BigDecimal.TEN,
+            5, new BigDecimal("0.1"), Instant.now(), 102L, "test open");
+
+        var inserted = ArgumentCaptor.forClass(QuantNotification.class);
+        verify(mapper).insert(inserted.capture());
+        assertEquals("OPEN:BTCUSDT:102", inserted.getValue().getRecipient());
+        assertNotNull(inserted.getValue().getDedupKey());
+        assertEquals(64, inserted.getValue().getDedupKey().length());
+        verify(mapper).selectOne(any());
+    }
+
+    @Test
     void tradingCallerQueuesEmailAndBackgroundWorkerClaimsIt() {
         com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
             new org.apache.ibatis.builder.MapperBuilderAssistant(new com.baomidou.mybatisplus.core.MybatisConfiguration(), "notification-test"), QuantNotification.class);
