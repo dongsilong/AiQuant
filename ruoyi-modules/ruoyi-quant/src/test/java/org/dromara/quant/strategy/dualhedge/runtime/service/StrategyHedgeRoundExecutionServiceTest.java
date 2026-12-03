@@ -53,6 +53,8 @@ class StrategyHedgeRoundExecutionServiceTest {
         closedState.setRecoveryRequired(true);
         closedState.setUnsafeRecovery(true);
         when(positionStateService.findByInstanceAndLeg(2L, "LONG")).thenReturn(closedState);
+        when(preparationService.requireReady(3L, "BTCUSDT", 10, "ISOLATED"))
+            .thenReturn(new TradingPreparationService.Prepared(new ExchangeGateway.PositionMode(true), null, Long.MAX_VALUE));
 
         var result = service.dispatchOpening(round, new BigDecimal("100"), Instant.parse("2026-11-25T07:00:00Z"), 1L);
 
