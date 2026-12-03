@@ -3234,7 +3234,7 @@ public class ProtectionOrderService {
                     credentialId, order.getSymbol(), positionSide, order.getClientOrderId());
                 continue;
             }
-            if (!cancelOne(credentialId, order, live)) {
+            if (!cancelProtected(credentialId, order, live, Set.of("CANCELED", "EXPIRED", "REJECTED"), true)) {
                 return false;
             }
         }
