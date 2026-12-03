@@ -51,6 +51,8 @@ class DualHedgeLocalProtectionServiceTest {
         mock(org.dromara.quant.exchange.AccountPositionSnapshotQuery.class);
     private final ProtectionOrderService protectionOrderService = mock(ProtectionOrderService.class);
     private final StrategyHedgeRoundService roundService = mock(StrategyHedgeRoundService.class);
+    private final DualHedgeLegClosePersistenceService closePersistenceService =
+        mock(DualHedgeLegClosePersistenceService.class);
 
     @Test
     void closesExistingRuntimeWhenCredentialBecomesPaper() throws Exception {
@@ -79,7 +81,8 @@ class DualHedgeLocalProtectionServiceTest {
         DualHedgeLocalProtectionService service = new DualHedgeLocalProtectionService(
             stateService, positionMapper, credentialMapper, instanceMapper, leaseService, marketStreamHub,
             gateway, properties, tradingRuleCache, executionService, executionRecordService,
-            positionSnapshotQuery, protectionOrderService, roundService, strategyMapper, symbolMapper, notificationService);
+            positionSnapshotQuery, protectionOrderService, roundService, closePersistenceService,
+            strategyMapper, symbolMapper, notificationService);
         try {
             service.reconcile();
             verify(marketStreamHub, times(1))
@@ -119,7 +122,8 @@ class DualHedgeLocalProtectionServiceTest {
         DualHedgeLocalProtectionService service = new DualHedgeLocalProtectionService(
             stateService, positionMapper, credentialMapper, instanceMapper, leaseService, marketStreamHub,
             gateway, properties, tradingRuleCache, executionService, executionRecordService,
-            positionSnapshotQuery, protectionOrderService, roundService, strategyMapper, symbolMapper, notificationService);
+            positionSnapshotQuery, protectionOrderService, roundService, closePersistenceService,
+            strategyMapper, symbolMapper, notificationService);
         try {
             service.reconcile();
 
