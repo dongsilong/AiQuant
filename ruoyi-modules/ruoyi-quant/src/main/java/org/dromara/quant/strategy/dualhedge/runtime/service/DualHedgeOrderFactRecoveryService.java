@@ -165,13 +165,17 @@ public class DualHedgeOrderFactRecoveryService {
         }
         for (QuantProtectionOrder protection : protections) {
             String leg = protection.getPositionSide();
-            if (protection.getId() == null || protection.getClientOrderId() == null
-                || protection.getClientOrderId().isBlank()
+            String protectionType = java.util.Objects.toString(protection.getProtectionType(), "")
+                .toUpperCase(java.util.Locale.ROOT);
+            String expectedAlgoType = "FIRST_TP".equals(protectionType) ? "TAKE_PROFIT_MARKET" : "STOP_MARKET";
+            if (protection.getId() == null || protection.getExchangeOrderId() == null
+                || protection.getExchangeOrderId() <= 0 || protection.getQuantity() == null
+                || protection.getClientOrderId() == null || protection.getClientOrderId().isBlank()
                 || !("LONG".equalsIgnoreCase(leg) || "SHORT".equalsIgnoreCase(leg))
                 || !DualHedgePositionCycleKey.of(round.getHedgeRoundKey(), leg)
                     .equals(protection.getPositionCycleKey())
-                || !Set.of("HARD_STOP", "FIRST_TP", "STEP_TP").contains(
-                    java.util.Objects.toString(protection.getProtectionType(), "").toUpperCase(java.util.Locale.ROOT))) {
+                || !Set.of("HARD_STOP", "FIRST_TP", "STEP_TP").contains(protectionType)
+                || protection.getOrderType() == null || !expectedAlgoType.equalsIgnoreCase(protection.getOrderType())) {
                 continue;
             }
             List<QuantOrder> matches = orderMapper.selectList(new LambdaQueryWrapper<QuantOrder>()
@@ -189,6 +193,8 @@ public class DualHedgeOrderFactRecoveryService {
                 || !Boolean.TRUE.equals(child.getReduceOnly())
                 || Boolean.TRUE.equals(child.getClosePosition())
                 || child.getOriginalQuantity() == null || child.getOriginalQuantity().signum() <= 0
+                || protection.getQuantity() == null
+                || protection.getQuantity().compareTo(child.getOriginalQuantity()) != 0
                 || child.getExecutedQuantity() == null || child.getExecutedQuantity().signum() <= 0
                 || child.getExecutedQuantity().compareTo(child.getOriginalQuantity()) > 0
                 || !Set.of("FILLED", "CANCELED", "EXPIRED").contains(
@@ -208,6 +214,7 @@ public class DualHedgeOrderFactRecoveryService {
             boolean complete = true;
             for (QuantTrade trade : trades) {
                 if (trade.getExchangeTradeId() == null || !tradeIds.add(trade.getExchangeTradeId())
+                    || !child.getExchangeOrderId().equals(trade.getExchangeOrderId())
                     || !round.getSymbol().equalsIgnoreCase(trade.getSymbol())
                     || !leg.equalsIgnoreCase(trade.getPositionSide())
                     || !expectedSide.equalsIgnoreCase(trade.getSide())
