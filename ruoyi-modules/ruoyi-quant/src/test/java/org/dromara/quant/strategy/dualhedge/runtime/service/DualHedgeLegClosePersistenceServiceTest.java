@@ -31,11 +31,11 @@ class DualHedgeLegClosePersistenceServiceTest {
 
         verify(positionMapper).updateById(argThat(item -> item.getQuantity().signum() == 0));
         verify(roundService).markLegClosed("round-1", "LONG");
-        verify(stateService).markClosed(state);
+        verify(stateService).markClosedAwaitingCandleFence(state);
         InOrder order = inOrder(positionMapper, roundService, stateService);
         order.verify(positionMapper).updateById(position);
         order.verify(roundService).markLegClosed("round-1", "LONG");
-        order.verify(stateService).markClosed(state);
+        order.verify(stateService).markClosedAwaitingCandleFence(state);
     }
 
     @Test
@@ -53,7 +53,7 @@ class DualHedgeLegClosePersistenceServiceTest {
         service.persistClosed(state, position);
 
         verify(roundService).markLegClosed("round-1", "LONG");
-        verify(stateService).markClosed(state);
+        verify(stateService).markClosedAwaitingCandleFence(state);
     }
 
     @Test
