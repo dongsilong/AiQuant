@@ -9,11 +9,14 @@ import org.dromara.quant.execution.mapper.QuantExecutionRecordMapper;
 import org.dromara.quant.order.domain.QuantOrder;
 import org.dromara.quant.order.mapper.QuantOrderMapper;
 import org.dromara.quant.protection.ProtectionOrderService;
+import org.dromara.quant.protection.ProtectionOrderJournalService;
+import org.dromara.quant.protection.StrategyProtectionExecutionVerifier;
 import org.dromara.quant.protection.domain.QuantProtectionOrder;
 import org.dromara.quant.protection.mapper.QuantProtectionOrderMapper;
 import org.dromara.quant.reconcile.ExchangeOrderTradeLedgerVerifier;
 import org.dromara.quant.strategy.domain.QuantStrategy;
 import org.dromara.quant.strategy.mapper.QuantStrategyMapper;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
@@ -25,13 +28,38 @@ import java.util.Set;
 @Slf4j
 @RequiredArgsConstructor
 @Service
-public class DualHedgeProtectionCycleCloseVerifier {
+public class DualHedgeProtectionCycleCloseVerifier implements StrategyProtectionExecutionVerifier {
     private final ExchangeGateway gateway;
     private final QuantProtectionOrderMapper mapper;
     private final QuantStrategyMapper strategyMapper;
     private final QuantOrderMapper orderMapper;
     private final QuantExecutionRecordMapper executionRecordMapper;
-    private final ExchangeOrderTradeLedgerVerifier tradeLedgerVerifier;
+    @Autowired(required = false)
+    private ExchangeOrderTradeLedgerVerifier tradeLedgerVerifier;
+    @Autowired(required = false)
+    private ProtectionOrderJournalService protectionJournal;
+
+    @Override
+    public boolean supports(QuantStrategy strategy) {
+        return strategy != null && "dual_hedge_slope".equalsIgnoreCase(strategy.getPluginCode());
+    }
+
+    @Override
+    public void verifyProtectionChildExecution(Long credentialId, ExchangeGateway.Credential credential,
+                                               QuantStrategy strategy, QuantProtectionOrder protection,
+                                               ExchangeGateway.OrderSnapshot child) {
+        if (!supports(strategy) || credentialId == null || credential == null || protection == null || child == null
+            || !Objects.equals(protection.getCredentialId(), credentialId)
+            || !Objects.equals(protection.getStrategyId(), strategy.getId())
+            || protection.getStrategyInstanceId() == null
+            || protection.getPositionSide() == null || child.executedQuantity() == null
+            || child.executedQuantity().signum() <= 0 || protectionJournal == null || tradeLedgerVerifier == null) {
+            throw new IllegalStateException("双开保护子订单成交账本核验条件不完整");
+        }
+        String expectedSide = "SHORT".equalsIgnoreCase(protection.getPositionSide()) ? "BUY" : "SELL";
+        tradeLedgerVerifier.verify(credentialId, credential, child, expectedSide,
+            protection.getPositionSide(), child.executedQuantity());
+    }
 
     public boolean verifyProtectionCycleClose(Long credentialId, ExchangeGateway.Credential credential,
             Long strategyId, Long instanceId, Long positionId, String positionCycleKey, String symbol,
