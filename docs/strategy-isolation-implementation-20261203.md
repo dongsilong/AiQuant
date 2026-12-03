@@ -67,7 +67,7 @@
 - 验证限制：当前连接只提供 GitHub 远程文件读写，没有本地 Maven/JDK 执行环境；该提交尚无 CI 状态，不能将构建/测试标记为通过。
 - 最近提交：`90963292d31f4e83fc8e61f785e7d2ea05a3169d`。
 
-### 2026-12-04 继续实施记录
+### 2026-12-03 继续实施记录
 
 - 完成 2.1：梳理 `TradeExecutionApplicationService`、`TradeExecutionPort`、`UnifiedTradeExecutionService`、`ExecutionRecordService`、`OpenCapacityService`、`StrategyPositionProjectionService` 与 Dual Round 执行链路。
 - 完成 2.2：确认现有 `TradeExecutionApplicationService` 已承担公共交易应用层，`TradeExecutionPort` 是公共执行端口，`UnifiedTradeExecutionService` 是执行引擎。当前不新增仅做转发的 Open/Close 服务，避免重复门面和职责重叠。
