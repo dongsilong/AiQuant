@@ -61,7 +61,8 @@ class StrategyHedgeRoundExecutionServiceTest {
         assertEquals(StrategyHedgeRoundService.LEG_FAILED, round.getShortLegStatus());
         verify(executionService, never()).openByRuntimeForHedgeRound(any(), any(), any(), any(), any(), any(),
             any(), any(), anyInt(), any(), any(), any(), any(), any());
-        verify(executionService, never()).requireCredential(any());
+        verify(executionService).requireCredential(3L);
+        verify(preparationService).requireReady(3L, "BTCUSDT", 10, "ISOLATED");
     }
 
     @Test
