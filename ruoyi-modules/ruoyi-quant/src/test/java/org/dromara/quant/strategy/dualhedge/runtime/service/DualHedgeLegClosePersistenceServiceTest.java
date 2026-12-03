@@ -6,6 +6,7 @@ import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
 import org.dromara.quant.runtime.service.StrategyPositionStateService;
 import org.dromara.quant.strategy.dualhedge.DualHedgePositionCycleKey;
 import org.junit.jupiter.api.Test;
+import org.mockito.InOrder;
 
 import java.math.BigDecimal;
 
@@ -24,6 +25,7 @@ class DualHedgeLegClosePersistenceServiceTest {
         QuantStrategyPositionState state = state();
         QuantPosition position = position();
         when(positionMapper.updateById(position)).thenReturn(1);
+        when(roundService.findByRoundKey("round-1")).thenReturn(round());
 
         service.persistClosed(state, position);
 
@@ -53,6 +55,15 @@ class DualHedgeLegClosePersistenceServiceTest {
         assertThrows(IllegalStateException.class, () -> service.persistClosed(state(), position()));
 
         verifyNoInteractions(roundService, stateService);
+    }
+
+    private static org.dromara.quant.strategy.dualhedge.runtime.domain.QuantStrategyHedgeRound round() {
+        var round = new org.dromara.quant.strategy.dualhedge.runtime.domain.QuantStrategyHedgeRound();
+        round.setHedgeRoundKey("round-1");
+        round.setInstanceId(2L);
+        round.setCredentialId(3L);
+        round.setSymbol("BTCUSDT");
+        return round;
     }
 
     private static QuantStrategyPositionState state() {
