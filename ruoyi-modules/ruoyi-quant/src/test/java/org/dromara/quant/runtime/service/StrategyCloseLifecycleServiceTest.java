@@ -1,7 +1,6 @@
 package org.dromara.quant.runtime.service;
 
 import org.dromara.quant.credential.domain.QuantCredential;
-import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.market.mapper.QuantSymbolMapper;
 import org.dromara.quant.notification.QuantTradeNotificationService;
 import org.dromara.quant.strategy.domain.QuantStrategy;
