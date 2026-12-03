@@ -152,7 +152,7 @@ public class ProtectionOrderService {
                         || child.getExecutedQuantity().compareTo(recordedExecuted) != 0
                         || !Objects.equals(child.getStrategyId(), strategyId)
                         || !Objects.equals(child.getStrategyInstanceId(), instanceId)
-                        || !Objects.equals(child.getClientOrderId(), protection.getClientOrderId())
+                        || child.getClientOrderId() == null || child.getClientOrderId().isBlank()
                         || !Set.of("FILLED", "CANCELED", "EXPIRED", "REJECTED")
                             .contains(Objects.toString(child.getStatus(), "").toUpperCase(java.util.Locale.ROOT))) {
                         return false;
