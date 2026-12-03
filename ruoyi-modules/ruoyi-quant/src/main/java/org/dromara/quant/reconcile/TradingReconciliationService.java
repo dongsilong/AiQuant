@@ -24,6 +24,7 @@ import org.dromara.quant.position.domain.QuantPosition;
 import org.dromara.quant.position.mapper.QuantPositionMapper;
 import org.dromara.quant.protection.domain.QuantProtectionOrder;
 import org.dromara.quant.protection.mapper.QuantProtectionOrderMapper;
+import org.dromara.quant.protection.ProtectionOrderService;
 import org.dromara.quant.reconcile.domain.QuantReconcileRecord;
 import org.dromara.quant.reconcile.mapper.LivePositionSnapshotFenceMapper;
 import org.dromara.quant.reconcile.mapper.QuantReconcileRecordMapper;
@@ -137,6 +138,8 @@ public class TradingReconciliationService {
     private final StrategyFillSyncCursorService fillSyncCursorService;
     private final FinancialEventSyncCursorMapper incomeSyncCursors;
     private final FinancialEventSyncCursorService incomeSyncCursorService;
+    @Autowired(required = false)
+    private ProtectionOrderService protectionOrderService;
     @Autowired(required = false)
     private LivePositionFreshness positionFreshness;
     @Autowired
@@ -1412,6 +1415,15 @@ public class TradingReconciliationService {
             Integer unmatched = transaction.execute(status ->
                 syncProtectionOrders(credential, entry.getKey(), positions, entry.getValue()));
             unmatchedProtections += unmatched == null ? 0 : unmatched;
+            if (protectionOrderService != null) {
+                try {
+                    protectionOrderService.reconcileUnownedSystemStopQuantities(
+                        credential.getId(), exchangeCredential, entry.getKey(), entry.getValue());
+                } catch (RuntimeException failure) {
+                    log.warn("系统整仓止损数量协调未完成，保留现有保护并等待下一轮恢复 credentialId={} symbol={} errorType={}",
+                        credential.getId(), entry.getKey(), failure.getClass().getSimpleName());
+                }
+            }
         }
         log.info("周期账户级保护单查询完成 credentialId={} requestCount=1 protectionCount={} symbolCount={} unmatchedCount={}",
             credential.getId(), snapshots.size(), grouped.size(), unmatchedProtections);
