@@ -61,11 +61,12 @@ class DualHedgeOrderFactRecoveryServiceTest {
 
         Object summary = summarizeProtectionExecutions(round, "SHORT");
 
-        assertTrue((Boolean) summary.getClass().getDeclaredMethod("complete").invoke(summary));
+        assertTrue((Boolean) summaryValue(summary, "complete"));
+        BigDecimal executed = (BigDecimal) summaryValue(summary, "totalExecutedQuantity");
+        assertEquals(0, new BigDecimal("3204.5").compareTo(executed));
         assertEquals(0, new BigDecimal("3204.5").compareTo(
-            (BigDecimal) summary.getClass().getDeclaredMethod("totalExecutedQuantity").invoke(summary)));
-        assertEquals(0, new BigDecimal("3204.5").compareTo(
-            (BigDecimal) summary.getClass().getDeclaredMethod("firstTakeProfitExecutedQuantity").invoke(summary)));
+            (BigDecimal) summaryValue(summary, "firstTakeProfitExecutedQuantity")));
+        assertEquals(0, new BigDecimal("3204.5").compareTo(new BigDecimal("6409").subtract(executed)));
     }
 
     @Test
@@ -78,10 +79,15 @@ class DualHedgeOrderFactRecoveryServiceTest {
 
         Object summary = summarizeProtectionExecutions(round, "SHORT");
 
-        assertFalse((Boolean) summary.getClass().getDeclaredMethod("complete").invoke(summary));
-        assertEquals(0, BigDecimal.ZERO.compareTo(
-            (BigDecimal) summary.getClass().getDeclaredMethod("totalExecutedQuantity").invoke(summary)));
+        assertFalse((Boolean) summaryValue(summary, "complete"));
+        assertEquals(0, BigDecimal.ZERO.compareTo((BigDecimal) summaryValue(summary, "totalExecutedQuantity")));
         verify(tradeMapper, never()).selectList(any(Wrapper.class));
+    }
+
+    private static Object summaryValue(Object summary, String accessor) throws Exception {
+        var method = summary.getClass().getDeclaredMethod(accessor);
+        method.setAccessible(true);
+        return method.invoke(summary);
     }
 
     private Object summarizeProtectionExecutions(QuantStrategyHedgeRound round, String leg) throws Exception {
