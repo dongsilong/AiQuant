@@ -58,13 +58,15 @@ class StrategyHedgeRoundExecutionServiceTest {
 
         var result = service.dispatchOpening(round, new BigDecimal("100"), Instant.parse("2026-11-25T07:00:00Z"), 1L);
 
-        assertEquals(StrategyHedgeRoundService.STATUS_ABORTED, result.status());
-        assertEquals(StrategyHedgeRoundService.LEG_FAILED, round.getLongLegStatus());
-        assertEquals(StrategyHedgeRoundService.LEG_FAILED, round.getShortLegStatus());
+        assertEquals(StrategyHedgeRoundService.STATUS_SIGNAL_READY, result.status());
+        assertEquals(StrategyHedgeRoundService.LEG_NOT_STARTED, round.getLongLegStatus());
+        assertEquals(StrategyHedgeRoundService.LEG_NOT_STARTED, round.getShortLegStatus());
         verify(executionService, never()).openByRuntimeForHedgeRound(any(), any(), any(), any(), any(), any(),
             any(), any(), anyInt(), any(), any(), any(), any(), any());
         verify(executionService).requireCredential(3L);
         verify(preparationService).requireReady(3L, "BTCUSDT", 10, "ISOLATED");
+        verify(roundService).save(round);
+        verify(leaseService).release(2L, 3L, "BTCUSDT");
     }
 
     @Test
