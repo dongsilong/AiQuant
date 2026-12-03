@@ -275,7 +275,7 @@ public class TradeExecutionApplicationService {
      * 在派发订单前，原子预留一组 Runtime 开仓命令的账户容量和保证金。
      */
     public void reserveRuntimeOpenCapacityBatch(List<RuntimeOpenReservationRequest> requests,
-                                                boolean hedgeModeConfirmed) {
+                                                boolean hedgeModeConfirmed, boolean waitForBalanceRefresh) {
         if (requests == null || requests.isEmpty()) {
             throw new IllegalArgumentException("缺少 Runtime 开仓容量预留请求");
         }
@@ -292,7 +292,7 @@ public class TradeExecutionApplicationService {
         OpenPositionCommand first = commands.getFirst();
         boolean paper = "PAPER".equalsIgnoreCase(first.runMode());
         var positions = paper ? null : positionCache.requirePositions(first.credentialId());
-        var balance = paper ? null : balanceCache.requireSnapshot(first.credentialId(), true);
+        var balance = paper ? null : balanceCache.requireSnapshot(first.credentialId(), waitForBalanceRefresh);
         openCapacityService.reserveBatch(commands, commands.stream().map(OpenPositionCommand::notional).toList(),
             positions, balance, hedgeModeConfirmed);
     }
