@@ -37,7 +37,7 @@ class StrategyHedgeRoundExecutionServiceTest {
     private final QuantTradeNotificationService notificationService = mock(QuantTradeNotificationService.class);
     private final StrategyHedgeRoundExecutionService service =
         new StrategyHedgeRoundExecutionService(roundService, positionStateService, executionService, preparationService, leaseService,
-            strategyMapper, notificationService, entryGuardService);
+            entryGuardService, strategyMapper, notificationService);
 
     @BeforeEach
     void prepareCredentialAndLease() {
@@ -77,7 +77,8 @@ class StrategyHedgeRoundExecutionServiceTest {
     @Test
     void closeCandleOverridePreventsPreviouslyQueuedRoundFromDispatching() {
         QuantStrategyHedgeRound round = round();
-        when(entryGuardService.isEntryClaimOwnedBy(2L, 3L, "BTCUSDT", round.getEntryKlineOpenTime())).thenReturn(false);
+        when(entryGuardService.isEntryClaimOwnedBy(2L, 3L, "BTCUSDT",
+            round.getEntryKlineOpenTime().atZone(ZoneId.of("Asia/Shanghai")).toInstant())).thenReturn(false);
 
         var result = service.dispatchOpening(round, new BigDecimal("100"), Instant.parse("2026-11-25T07:00:00Z"), 1L);
 
