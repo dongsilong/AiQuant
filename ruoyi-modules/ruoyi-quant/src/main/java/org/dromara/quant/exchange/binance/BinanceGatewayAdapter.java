@@ -1114,7 +1114,7 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
                 symbol, v3ElapsedMs, v2ElapsedMs, fallbackRows.size(), fallbackPositions.size());
             return fallbackPositions.stream().map(item -> new PositionSnapshot(item.getSymbol(), item.getPositionSide(), decimal(item.getPositionAmt()),
                 decimal(item.getEntryPrice()), decimal(item.getMarkPrice()), decimal(item.getUnRealizedProfit()), decimal(item.getLiquidationPrice()),
-                decimal(item.getPositionInitialMargin()), Integer.valueOf(item.getLeverage()), null, null,
+                null, Integer.valueOf(item.getLeverage()), null, null,
                 item.getUpdateTime() == null ? null : Instant.ofEpochMilli(item.getUpdateTime()))).toList();
         }
         var positions =
