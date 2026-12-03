@@ -359,7 +359,7 @@ class OpenCapacityServiceTest {
         var longCommand = hedgeCommand("BUY", "LONG", "round:LONG:OPEN");
         var shortCommand = hedgeCommand("SELL", "SHORT", "round:SHORT:OPEN");
 
-        f.first.reserveHedgeRound(longCommand, BigDecimal.TEN, shortCommand, BigDecimal.TEN,
+        f.first.reserveBatch(List.of(longCommand, shortCommand), List.of(BigDecimal.TEN, BigDecimal.TEN),
             List.of(), balance(1L, "1000", Set.of()), true);
 
         assertEquals(2, f.jdbc.queryForObject(
@@ -376,7 +376,7 @@ class OpenCapacityServiceTest {
         var shortCommand = hedgeCommand("SELL", "SHORT", "round:SHORT:OPEN");
 
         assertThrows(OpenCapacityService.CapacityBlockedException.class, () ->
-            f.first.reserveHedgeRound(longCommand, BigDecimal.TEN, shortCommand, BigDecimal.TEN,
+            f.first.reserveBatch(List.of(longCommand, shortCommand), List.of(BigDecimal.TEN, BigDecimal.TEN),
                 List.of(), balance(1L, "1000", Set.of()), true));
 
         assertEquals(0, f.jdbc.queryForObject("SELECT COUNT(*) FROM quant_open_capacity WHERE status='RESERVED'", Integer.class));
