@@ -51,7 +51,8 @@ class DualHedgeOrderFactRecoveryServiceTest {
     void summarizesVerifiedFirstTakeProfitAsNetRemainingQuantity() throws Exception {
         var round = round();
         var protection = protection("FIRST_TP", "QFTP_test", 1006409L, "TAKE_PROFIT_MARKET", "UNKNOWN");
-        var child = protectionChild(6409L, "QFTP_test", "FILLED", "3204.5", "6409");
+        protection.setQuantity(new BigDecimal("3204.5"));
+        var child = protectionChild(6409L, "QFTP_test", "FILLED", "3204.5", "3204.5");
         var trade = trade(6409L, "SHORT", "BUY");
         trade.setQuantity(new BigDecimal("3204.5"));
         when(protectionOrderMapper.selectList(any(Wrapper.class))).thenReturn(List.of(protection));
