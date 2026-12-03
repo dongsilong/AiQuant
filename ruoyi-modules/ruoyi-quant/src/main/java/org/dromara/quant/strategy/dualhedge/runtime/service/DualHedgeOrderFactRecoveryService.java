@@ -740,7 +740,8 @@ public class DualHedgeOrderFactRecoveryService {
     }
 
     private void persistOpenLegState(QuantStrategyHedgeRound round, String leg, LegResult result) {
-        if (!DualHedgeLegStateResolver.OPEN.equals(result.status())) {
+        if (!DualHedgeLegStateResolver.OPEN.equals(result.status())
+            && !DualHedgeLegStateResolver.PARTIALLY_FILLED.equals(result.status())) {
             return;
         }
         ExchangeGateway.PositionSnapshot position = result.position();
