@@ -617,7 +617,7 @@ public class DualHedgeLocalProtectionService {
                 state.setRecoveryRequired(true);
                 state.setUnsafeRecovery(true);
                 stateService.save(state);
-                log.error("双开交易所持仓已归零，但当前持仓周期的主动平仓与保护单成交证据不足，禁止推进CLOSED instanceId={} symbol={} leg={} positionCycleKey={} expectedRemainingQuantity={} stateUpdatedAt={}",
+                log.error("双开交易所持仓已归零，但当前持仓周期的主动平仓与保护单成交证据不足，禁止推进CLOSED instanceId={} symbol={} leg={} positionCycleKey={} expectedCycleCloseQuantity={} stateUpdatedAt={}",
                     state.getInstanceId(), runtime.symbol, state.getLegKey(), state.getPositionCycleKey(),
                     state.getPositionQty(), state.getUpdatedAt());
                 return;
