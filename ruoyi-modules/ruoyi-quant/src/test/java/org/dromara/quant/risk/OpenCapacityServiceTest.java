@@ -39,6 +39,11 @@ class OpenCapacityServiceTest {
             null);
     }
 
+    private static OpenPositionCommand hedgeCommand(String side, String positionSide, String id) {
+        return new OpenPositionCommand(1L, 10L, 100L, null, "BTCUSDT", side, "MARKET",
+            BigDecimal.ONE, BigDecimal.TEN, positionSide, id, "TESTNET", null, 1, "ISOLATED", null);
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"LIVE", "TESTNET"})
     void fiveConcurrentSymbolsAcrossTwoNodesOnlyAdmitOneForStrategy(String mode) throws Exception {
@@ -349,6 +354,51 @@ class OpenCapacityServiceTest {
     }
 
     @Test
+    void hedgeRoundReservesBothLegsAtomically() {
+        Fixture f = fixture(2, 2);
+        var longCommand = hedgeCommand("BUY", "LONG", "round:LONG:OPEN");
+        var shortCommand = hedgeCommand("SELL", "SHORT", "round:SHORT:OPEN");
+
+        f.first.reserveHedgeRound(longCommand, BigDecimal.TEN, shortCommand, BigDecimal.TEN,
+            List.of(), balance(1L, "1000", Set.of()), true);
+
+        assertEquals(2, f.jdbc.queryForObject(
+            "SELECT COUNT(*) FROM quant_open_capacity WHERE status='RESERVED'", Integer.class));
+        assertEquals(new BigDecimal("20.0000000000000000"), f.jdbc.queryForObject(
+            "SELECT SUM(reserved_margin) FROM quant_open_capacity WHERE status='RESERVED'", BigDecimal.class));
+    }
+
+    @Test
+    void hedgeRoundCapacityFailureRollsBackBothLegReservations() {
+        Fixture f = fixture(1, 2);
+        var longCommand = hedgeCommand("BUY", "LONG", "round:LONG:OPEN");
+        var shortCommand = hedgeCommand("SELL", "SHORT", "round:SHORT:OPEN");
+
+        assertThrows(OpenCapacityService.CapacityBlockedException.class, () ->
+            f.first.reserveHedgeRound(longCommand, BigDecimal.TEN, shortCommand, BigDecimal.TEN,
+                List.of(), balance(1L, "1000", Set.of()), true));
+
+        assertEquals(0, f.jdbc.queryForObject("SELECT COUNT(*) FROM quant_open_capacity WHERE status='RESERVED'", Integer.class));
+    }
+
+    @Test
+    void unsubmittedReservationCanBeReleasedButExecutionFactKeepsItsReservation() {
+        Fixture f = fixture(2, 2);
+        var unsubmitted = command(1L, 10L, 100L, "BTCUSDT", "unsubmitted");
+        reserve(f.first, unsubmitted, BigDecimal.TEN, List.of());
+        f.first.releaseNotDispatched(1L, "unsubmitted");
+        assertEquals("RELEASED", f.jdbc.queryForObject(
+            "SELECT status FROM quant_open_capacity WHERE idempotency_key='unsubmitted'", String.class));
+
+        var unresolved = command(1L, 10L, 100L, "ETHUSDT", "unknown");
+        reserve(f.first, unresolved, BigDecimal.TEN, List.of());
+        f.jdbc.update("INSERT INTO quant_execution_record VALUES (1,'unknown','UNKNOWN','NEW')");
+        f.first.releaseNotDispatched(1L, "unknown");
+        assertEquals("RESERVED", f.jdbc.queryForObject(
+            "SELECT status FROM quant_open_capacity WHERE idempotency_key='unknown'", String.class));
+    }
+
+    @Test
     void readOnlyRetryCheckDoesNotCreateRecordsAndRecognizesLateFailedExecution() {
         Fixture f = fixture(1, 1);
         reserve(f.first, command(1L, 10L, 100L, "BTCUSDT", "old"), BigDecimal.TEN, List.of());
@@ -403,7 +453,7 @@ class OpenCapacityServiceTest {
         jdbc.execute("CREATE TABLE quant_strategy_symbol (id BIGINT, symbol_id BIGINT)");
         jdbc.execute("CREATE TABLE quant_symbol (id BIGINT, symbol VARCHAR(32))");
         jdbc.execute("CREATE TABLE quant_strategy_position_state (instance_id BIGINT, status VARCHAR(32), position_qty DECIMAL(30,16), direction VARCHAR(8), updated_at " +
-            "TIMESTAMP, pending_action VARCHAR(32))");
+            "TIMESTAMP, pending_action VARCHAR(32), recovery_required BOOLEAN, unsafe_recovery BOOLEAN)");
         jdbc.execute("CREATE TABLE quant_execution_record (credential_id BIGINT, idempotency_key VARCHAR(160), execution_status VARCHAR(16), exchange_order_status VARCHAR(32))");
         jdbc.execute("CREATE TABLE quant_open_capacity (credential_id BIGINT, idempotency_key VARCHAR(160), strategy_id BIGINT, instance_id BIGINT, symbol VARCHAR(32), " +
             "position_side VARCHAR(8), reserved_margin DECIMAL(38,16), status VARCHAR(16), created_at TIMESTAMP, updated_at TIMESTAMP, PRIMARY KEY(credential_id,idempotency_key)" +
