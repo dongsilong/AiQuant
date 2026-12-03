@@ -949,4 +949,32 @@ class QuantTradeNotificationServiceTest {
             "EMAIL".equals(row.getChannel()) && "owner@example.invalid".equals(row.getRecipient())));
     }
 
+    
+    @Test
+    void closeNotificationDispatchesEmailImmediately() throws Exception {
+        com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
+            new org.apache.ibatis.builder.MapperBuilderAssistant(new com.baomidou.mybatisplus.core.MybatisConfiguration(), "notification-close-email-dispatch-test"), QuantNotification.class);
+        var mapper = mock(QuantNotificationMapper.class);
+        var properties = new QuantProperties();
+        properties.getNotification().setDefaultEmails("close@example.invalid");
+        var executor = mock(TaskExecutor.class);
+        var service = new QuantTradeNotificationService(mock(QuantRiskConfigMapper.class), mapper, properties,
+            mock(MessageService.class), mock(QuantTradeNotificationQueryMapper.class), mock(ExchangeGateway.class), executor);
+        var nextId = new java.util.concurrent.atomic.AtomicLong(1L);
+        when(mapper.insert(any(QuantNotification.class))).thenAnswer(invocation -> {
+            ((QuantNotification) invocation.getArgument(0)).setId(nextId.getAndIncrement());
+            return 1;
+        });
+
+        var sendCloseOnce = QuantTradeNotificationService.class.getDeclaredMethod(
+            "sendCloseOnce", Long.class, Long.class, String.class, String.class);
+        sendCloseOnce.setAccessible(true);
+        assertTrue((Boolean) sendCloseOnce.invoke(service, 10L, 99L, "平仓通知", "平仓订单: 99"));
+
+        var rows = ArgumentCaptor.forClass(QuantNotification.class);
+        verify(mapper, times(2)).insert(rows.capture());
+        assertTrue(rows.getAllValues().stream().anyMatch(row -> "SYSTEM".equals(row.getChannel())));
+        assertTrue(rows.getAllValues().stream().anyMatch(row -> "EMAIL".equals(row.getChannel())));
+        verify(executor, times(2)).execute(any(Runnable.class));
+    }
 }
