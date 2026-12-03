@@ -167,6 +167,17 @@ class DualHedgeOrderFactRecoveryServiceTest {
     }
 
     @Test
+    void oneClosedLegKeepsRoundClosingWhileOtherLegRemainsOpen() {
+        QuantStrategyHedgeRound round = round();
+        round.setStatus(StrategyHedgeRoundService.STATUS_OPEN);
+
+        DualHedgeOrderFactRecoveryService.updateRoundStatus(round,
+            DualHedgeLegStateResolver.CLOSED, DualHedgeLegStateResolver.OPEN);
+
+        assertEquals(StrategyHedgeRoundService.STATUS_CLOSING, round.getStatus());
+    }
+
+    @Test
     void bothClosedLegFactsAdvanceClosingRoundToClosed() {
         QuantStrategyHedgeRound round = round();
         round.setStatus(StrategyHedgeRoundService.STATUS_CLOSING);
