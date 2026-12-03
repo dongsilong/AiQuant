@@ -9,6 +9,7 @@ import org.dromara.quant.strategy.mapper.QuantStrategyAccountMapper;
 import org.dromara.quant.strategy.mapper.QuantStrategyInstanceMapper;
 import org.dromara.quant.strategy.mapper.QuantStrategySymbolMapper;
 import org.dromara.quant.runtime.StrategyRuntimeService;
+import org.dromara.quant.execution.ExecutionRecordService;
 import org.dromara.quant.runtime.service.StrategyPositionStateService;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -39,6 +40,7 @@ public class StrategyInstanceService {
     private final QuantStrategyInstanceMapper instanceMapper;
     private final StrategyRuntimeService runtimeService;
     private final StrategyPositionStateService positionStateService;
+    private final ExecutionRecordService executionRecordService;
 
     /**
      * 根据绑定关系生成或补齐运行实例。
@@ -140,6 +142,10 @@ public class StrategyInstanceService {
      */
     public void assertNoUnresolvedPositions(Long strategyId) {
         runtimeService.assertNoUnresolvedPluginState(strategyId);
+        if (executionRecordService.hasUnresolvedForStrategy(strategyId)) {
+            throw new org.dromara.common.core.exception.ServiceException(
+                "策略仍存在未完成的交易所执行记录，禁止删除或升级；请先完成订单核验和恢复");
+        }
         java.util.Set<Long> instanceIds = instanceMapper.selectList(
             new LambdaQueryWrapper<QuantStrategyInstance>().eq(QuantStrategyInstance::getStrategyId, strategyId))
             .stream().map(QuantStrategyInstance::getId).collect(java.util.stream.Collectors.toSet());
