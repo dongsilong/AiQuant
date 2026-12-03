@@ -173,6 +173,10 @@ class DualHedgeOrderFactRecoveryServiceTest {
         verify(positionStateService).insertNew(recoveredState.capture());
         assertEquals("OPEN", recoveredState.getValue().getStatus());
         assertEquals(0, new BigDecimal("2").compareTo(recoveredState.getValue().getPositionQty()));
+        var strategyContext = org.mockito.ArgumentCaptor.forClass(Map.class);
+        verify(decisionLogs).order(eq(3L), any(ExchangeGateway.OrderSnapshot.class), strategyContext.capture());
+        assertEquals("round-1", strategyContext.getValue().get("hedgeRoundKey"));
+        assertEquals("LONG", strategyContext.getValue().get("positionSide"));
         assertEquals(0, new BigDecimal("2").compareTo(recoveredState.getValue().getInitialPositionQty()));
     }
 
