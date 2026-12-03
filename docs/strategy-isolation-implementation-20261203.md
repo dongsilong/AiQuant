@@ -118,7 +118,7 @@
 - 继续补强 4.4：复查通知 Outbox 后发现，原“先 SELECT 再 INSERT”的去重仅能减少顺序重复，无法防止多实例并发同时插入；并且仅使用 orderId 作为 recipient，存在同一凭证不同交易对订单号碰撞风险。
   - 新增 `quant_notification.dedup_key`（SHA-256，普通通知保持 NULL）和唯一索引迁移 `V20261203_03__notification_outbox_dedup.sql`，由数据库原子约束兜底并发幂等。
   - 开仓、平仓、平仓资金快照 FACT_PENDING 均设置稳定去重键；任务身份加入 symbol，策略订单平仓任务不再使用随机 UUID，而是由 instance、cycle、symbol、closeType、数量和触发收益率确定。
-  - 唯一键冲突时重新读取已存在任务，避免重复入队；增加并发平仓任务发生唯一键冲突时复用现有任务的测试。
+  - 唯一键冲突时重新读取已存在任务，避免重复入队；增加并发开仓/平仓任务发生唯一键冲突时复用现有任务的测试。
   - 更新规范版 `script/sql/quant/quantdb.sql` 的表结构及样例数据列数；旧版聚合脚本 `script/sql/quantdb.sql` 已确认包含历史快照生成列和 56 条通知样例，但当前 GitHub 大文件更新接口两次发生 HTTP/2 传输错误，未能同步新增列。部署旧版聚合脚本后必须执行 `V20261203_03__notification_outbox_dedup.sql`，不能只依赖聚合脚本。
   - 4.4 仍保持未完成：新增测试未运行，尚不能宣称并发、恢复和开/平仓通知端到端验证通过。
 
