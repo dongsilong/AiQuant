@@ -34,8 +34,13 @@ public class StrategyCloseLifecycleService {
     private final TradeDecisionLogService decisionLogs;
 
     public void recordOrderFact(Long credentialId, ExchangeGateway.OrderSnapshot order) {
+        recordOrderFact(credentialId, order, null);
+    }
+
+    public void recordOrderFact(Long credentialId, ExchangeGateway.OrderSnapshot order,
+                                java.util.Map<String, Object> strategyContext) {
         if (credentialId != null && order != null) {
-            decisionLogs.order(credentialId, order);
+            decisionLogs.order(credentialId, order, strategyContext);
         }
     }
 
