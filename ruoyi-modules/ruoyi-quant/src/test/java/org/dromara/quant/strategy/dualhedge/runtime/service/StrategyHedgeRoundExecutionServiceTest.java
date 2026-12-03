@@ -77,6 +77,8 @@ class StrategyHedgeRoundExecutionServiceTest {
     @Test
     void closeCandleOverridePreventsPreviouslyQueuedRoundFromDispatching() {
         QuantStrategyHedgeRound round = round();
+        when(preparationService.requireReady(3L, "BTCUSDT", 10, "ISOLATED"))
+            .thenReturn(new TradingPreparationService.Prepared(new ExchangeGateway.PositionMode(true), null, Long.MAX_VALUE));
         when(entryGuardService.isEntryClaimOwnedBy(2L, 3L, "BTCUSDT",
             round.getEntryKlineOpenTime().atZone(ZoneId.of("Asia/Shanghai")).toInstant())).thenReturn(false);
 
@@ -87,6 +89,8 @@ class StrategyHedgeRoundExecutionServiceTest {
         assertEquals(StrategyHedgeRoundService.LEG_FAILED, round.getShortLegStatus());
         verify(executionService, never()).openByRuntimeForHedgeRound(any(), any(), any(), any(), any(), any(),
             any(), any(), anyInt(), any(), any(), any(), any(), any());
+        verify(entryGuardService).isEntryClaimOwnedBy(2L, 3L, "BTCUSDT",
+            round.getEntryKlineOpenTime().atZone(ZoneId.of("Asia/Shanghai")).toInstant());
         verify(roundService).save(round);
     }
 
