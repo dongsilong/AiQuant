@@ -244,7 +244,7 @@ public class DualHedgeProtectionLifecycleService {
                 || !round.getStrategyId().equals(instance.getStrategyId())
                 || !round.getCredentialId().equals(instance.getCredentialId())
                 || credential == null || !"0".equals(credential.getStatus())
-                || credential.getCredentialRuntimeVersion() == null
+                || credential.getCredentialRuntimeVersion() == null || credential.getRunMode() == null
                 || "PAPER".equalsIgnoreCase(credential.getRunMode())
                 || !leaseService.acquireOrRenew(state.getInstanceId(), credential.getId(),
                     round.getSymbol(), credential.getCredentialRuntimeVersion())) {
