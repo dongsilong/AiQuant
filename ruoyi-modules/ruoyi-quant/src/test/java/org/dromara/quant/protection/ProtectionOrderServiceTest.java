@@ -146,6 +146,18 @@ class ProtectionOrderServiceTest {
     }
 
     @Test
+    void hedgeModeProtectionRequestUsesTheExactPositionLeg() {
+        when(gateway.queryPositionMode(any())).thenReturn(new ExchangeGateway.PositionMode(true));
+        when(gateway.placeProtectionOrder(any())).thenThrow(new IllegalStateException("capture request boundary"));
+
+        assertThrows(IllegalStateException.class,
+            () -> service.placeMarginHardStop(1L, position, new BigDecimal("0.1"), true));
+
+        verify(gateway).placeProtectionOrder(argThat(request -> "LONG".equals(request.positionSide())
+            && "SELL".equals(request.side())));
+    }
+
+    @Test
     void testnetProtectionAlsoUsesPersistentDispatchAndExactConfirmation() {
         when(execution.toCredential(credential)).thenReturn(new ExchangeGateway.Credential("test", "test", "HMAC", "TESTNET"));
         when(gateway.placeProtectionOrder(any())).thenAnswer(call -> new ExchangeGateway.ProtectionOrderResult(55L,
