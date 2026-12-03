@@ -116,6 +116,6 @@ public class DualHedgeLegClosePersistenceService {
             throw new IllegalStateException("双开腿本地持仓归零失败，拒绝推进轮次关闭状态");
         }
         roundService.markLegClosed(state.getStrategyCycleKey(), state.getLegKey());
-        stateService.markClosed(state);
+        stateService.markClosedAwaitingCandleFence(state);
     }
 }
