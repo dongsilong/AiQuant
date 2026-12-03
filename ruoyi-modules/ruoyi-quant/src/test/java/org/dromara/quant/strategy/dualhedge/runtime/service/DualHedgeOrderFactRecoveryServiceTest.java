@@ -73,6 +73,17 @@ class DualHedgeOrderFactRecoveryServiceTest {
     }
 
     @Test
+    void bothClosedLegFactsAdvanceClosingRoundToClosed() {
+        QuantStrategyHedgeRound round = round();
+        round.setStatus(StrategyHedgeRoundService.STATUS_CLOSING);
+
+        DualHedgeOrderFactRecoveryService.updateRoundStatus(round,
+            DualHedgeLegStateResolver.CLOSED, DualHedgeLegStateResolver.CLOSED);
+
+        assertEquals(StrategyHedgeRoundService.STATUS_CLOSED, round.getStatus());
+    }
+
+    @Test
     void failedExecutionWithoutExchangeOrderOrPositionIsNotDispatchedNotConflict() {
         QuantStrategyHedgeRound round = round();
         stubPositions(List.of());
@@ -390,6 +401,7 @@ class DualHedgeOrderFactRecoveryServiceTest {
     @Test
     void restoresRoundClosedWhenBothLegStatesAndLocalAndExchangePositionsProveFlat() {
         QuantStrategyHedgeRound round = round();
+        round.setStatus(StrategyHedgeRoundService.STATUS_CLOSING);
         stubPositions(List.of());
         var closedLong = closedLeg("LONG");
         var closedShort = closedLeg("SHORT");
