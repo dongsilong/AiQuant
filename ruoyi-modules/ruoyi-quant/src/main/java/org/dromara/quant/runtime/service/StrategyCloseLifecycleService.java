@@ -1,0 +1,80 @@
+package org.dromara.quant.runtime.service;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.dromara.quant.credential.domain.QuantCredential;
+import org.dromara.quant.exchange.ExchangeGateway;
+import org.dromara.quant.market.domain.QuantSymbol;
+import org.dromara.quant.market.mapper.QuantSymbolMapper;
+import org.dromara.quant.notification.QuantTradeNotificationService;
+import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
+import org.dromara.quant.strategy.domain.QuantStrategy;
+import org.dromara.quant.strategy.mapper.QuantStrategyMapper;
+import org.springframework.stereotype.Service;
+
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.time.ZoneOffset;
+
+/**
+ * 已确认平仓成交后的公共生命周期动作。
+ *
+ * <p>只负责将已核实的平仓事实转换为通知；持仓状态机、保护单清理及策略轮次
+ * 仍由各策略自己的生命周期服务负责。</p>
+ */
+@Slf4j
+@RequiredArgsConstructor
+@Service
+public class StrategyCloseLifecycleService {
+    private final QuantStrategyMapper strategyMapper;
+    private final QuantSymbolMapper symbolMapper;
+    private final QuantTradeNotificationService notificationService;
+
+    public void notifyCloseByOrder(QuantStrategyPositionState state, QuantCredential credential,
+                                   Long strategyId, String symbolName, ExchangeGateway.OrderSnapshot order) {
+        if (order == null || order.orderId() == null || order.executedQuantity() == null
+            || order.executedQuantity().signum() <= 0 || state.getEntryPrice() == null
+            || state.getEntryPrice().signum() <= 0) {
+            return;
+        }
+        try {
+            QuantStrategy strategy = strategyMapper.selectById(strategyId);
+            QuantSymbol symbol = symbolMapper.selectOne(new LambdaQueryWrapper<QuantSymbol>()
+                .eq(QuantSymbol::getSymbol, symbolName));
+            notificationService.notifyCloseByOrder(strategy, credential, symbolName, state.getDirection(),
+                order.executedQuantity(), state.getEntryPrice(), order.orderId(),
+                symbol == null ? null : symbol.getQuoteAsset(), state.getMaximumReturnRate(),
+                openTime(state), state.getTrailingStopRoi(), state.getPendingAction(),
+                "策略保护退出：" + state.getPendingAction());
+        } catch (RuntimeException ex) {
+            log.error("平仓成交已核实，但订单平仓通知未能入队 instanceId={} leg={} cycle={} orderId={}",
+                state.getInstanceId(), state.getLegKey(), state.getPositionCycleKey(), order.orderId(), ex);
+        }
+    }
+
+    public void notifyStrategyOrderClose(QuantStrategyPositionState state, QuantCredential credential,
+                                         Long strategyId, Long instanceId, String symbolName,
+                                         BigDecimal closedQuantity, String closeType, String reason) {
+        if (closedQuantity == null || closedQuantity.signum() <= 0
+            || state.getEntryPrice() == null || state.getEntryPrice().signum() <= 0) {
+            return;
+        }
+        try {
+            QuantStrategy strategy = strategyMapper.selectById(strategyId);
+            QuantSymbol symbol = symbolMapper.selectOne(new LambdaQueryWrapper<QuantSymbol>()
+                .eq(QuantSymbol::getSymbol, symbolName));
+            notificationService.notifyCloseByStrategyOrder(strategy, credential, instanceId,
+                state.getPositionCycleKey(), symbolName, state.getDirection(), closedQuantity,
+                state.getEntryPrice(), symbol == null ? null : symbol.getQuoteAsset(),
+                state.getMaximumReturnRate(), openTime(state), state.getTrailingStopRoi(), closeType, reason);
+        } catch (RuntimeException ex) {
+            log.error("平仓成交已核实，但策略持仓平仓通知未能入队 instanceId={} leg={} cycle={} closedQuantity={}",
+                state.getInstanceId(), state.getLegKey(), state.getPositionCycleKey(), closedQuantity, ex);
+        }
+    }
+
+    private static Instant openTime(QuantStrategyPositionState state) {
+        return state.getOpenedAt() == null ? null : state.getOpenedAt().toInstant(ZoneOffset.UTC);
+    }
+}
