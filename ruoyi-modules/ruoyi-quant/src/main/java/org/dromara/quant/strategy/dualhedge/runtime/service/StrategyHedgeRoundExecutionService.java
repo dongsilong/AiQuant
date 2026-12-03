@@ -4,6 +4,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.dromara.quant.execution.ExecutionResult;
 import org.dromara.quant.execution.TradeExecutionApplicationService;
+import org.dromara.quant.execution.RuntimeOpenReservationRequest;
 import org.dromara.quant.execution.TradingPreparationService;
 import org.dromara.quant.credential.domain.QuantCredential;
 import org.dromara.quant.notification.QuantTradeNotificationService;
@@ -20,6 +21,7 @@ import org.springframework.stereotype.Service;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Instant;
+import java.util.List;
 
 /**
  * 双开轮次的顺序派发协调器。
@@ -112,11 +114,16 @@ public class StrategyHedgeRoundExecutionService {
                 "策略运行租约失效，未预留双开容量或发送订单");
         }
 
-        executionService.reserveHedgeRoundCapacityForRuntime(round.getCredentialId(), round.getStrategyId(),
-            round.getInstanceId(), round.getSymbol(), quantity, referencePrice, round.getLeverage(), MARGIN_MODE,
-            round.getLongIdempotencyKey(), round.getShortIdempotencyKey(), eventTime, credentialRuntimeVersion,
-            DualHedgePositionCycleKey.of(round.getHedgeRoundKey(), "LONG"),
-            DualHedgePositionCycleKey.of(round.getHedgeRoundKey(), "SHORT"), hedgeModeConfirmed);
+        executionService.reserveRuntimeOpenCapacityBatch(List.of(
+            new RuntimeOpenReservationRequest(round.getCredentialId(), round.getStrategyId(), round.getInstanceId(),
+                round.getSymbol(), "BUY", "LONG", quantity, referencePrice, round.getLeverage(), MARGIN_MODE,
+                round.getLongIdempotencyKey(), eventTime, credentialRuntimeVersion,
+                DualHedgePositionCycleKey.of(round.getHedgeRoundKey(), "LONG")),
+            new RuntimeOpenReservationRequest(round.getCredentialId(), round.getStrategyId(), round.getInstanceId(),
+                round.getSymbol(), "SELL", "SHORT", quantity, referencePrice, round.getLeverage(), MARGIN_MODE,
+                round.getShortIdempotencyKey(), eventTime, credentialRuntimeVersion,
+                DualHedgePositionCycleKey.of(round.getHedgeRoundKey(), "SHORT"))
+        ), hedgeModeConfirmed);
 
         DispatchResult longResult = dispatchLeg(round, credential, strategy, "LONG", "BUY", quantity, referencePrice, eventTime, credentialRuntimeVersion);
         if (!"ACCEPTED".equals(longResult.status())) {
@@ -135,8 +142,8 @@ public class StrategyHedgeRoundExecutionService {
 
     private void releaseUnsubmittedReservations(QuantStrategyHedgeRound round) {
         try {
-            executionService.releaseHedgeRoundReservationsIfNotDispatched(round.getCredentialId(),
-                round.getLongIdempotencyKey(), round.getShortIdempotencyKey());
+            executionService.releaseUnsubmittedOpenReservations(round.getCredentialId(),
+                List.of(round.getLongIdempotencyKey(), round.getShortIdempotencyKey()));
         } catch (RuntimeException ex) {
             log.error("双开轮次未派发腿的容量预留释放失败 hedgeRoundKey={} credentialId={} symbol={}",
                 round.getHedgeRoundKey(), round.getCredentialId(), round.getSymbol(), ex);
