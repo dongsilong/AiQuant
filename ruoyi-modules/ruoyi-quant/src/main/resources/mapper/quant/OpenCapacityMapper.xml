@@ -36,7 +36,8 @@ VALUES (#{credentialId}, #{key}, #{strategyId}, #{instanceId}, #{symbol},
     <select id="closedKeys" resultType="java.lang.String" timeout="3"><![CDATA[SELECT r.idempotency_key FROM quant_open_capacity r
 JOIN quant_execution_record e
   ON e.credential_id=r.credential_id AND e.idempotency_key=r.idempotency_key
-JOIN quant_strategy_position_state s ON s.instance_id=r.instance_id
+JOIN quant_strategy_position_state s
+  ON s.instance_id=r.instance_id AND s.direction=r.position_side
 WHERE r.credential_id=#{credentialId} AND r.instance_id=#{instanceId}
   AND r.symbol=#{symbol} AND r.status='RESERVED'
   AND e.execution_status IN ('CONFIRMED','RECOVERED')
