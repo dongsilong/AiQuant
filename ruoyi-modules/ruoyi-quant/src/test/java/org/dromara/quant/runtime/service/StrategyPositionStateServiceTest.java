@@ -42,6 +42,76 @@ class StrategyPositionStateServiceTest {
     }
 
     @Test
+    void closedAwaitingCandleFenceClearsCommonPendingFactsButLeavesStrategyTargetForCaller() {
+        var state = state("EXIT_PENDING", "CLOSE", false, false);
+        state.setPendingClientOrderId("client-1");
+        state.setPendingOrderId(9L);
+        state.setPendingOrderTime(123L);
+        state.setPendingIdempotencyKey("idem-1");
+        state.setPendingNotFoundConfirmations(2);
+        state.setPendingTargetQuantity(new BigDecimal("0.5"));
+        when(mapper.updateById(any(QuantStrategyPositionState.class))).thenReturn(1);
+
+        service.markClosedAwaitingCandleFence(state);
+
+        assertEquals("CLOSED", state.getStatus());
+        assertEquals(BigDecimal.ZERO, state.getPositionQty());
+        assertEquals(null, state.getPendingAction());
+        assertEquals(null, state.getPendingClientOrderId());
+        assertEquals(null, state.getPendingOrderId());
+        assertEquals(null, state.getPendingOrderTime());
+        assertEquals(null, state.getPendingIdempotencyKey());
+        assertEquals(0, state.getPendingNotFoundConfirmations());
+        assertEquals(new BigDecimal("0.5"), state.getPendingTargetQuantity());
+        assertEquals(true, state.getRecoveryRequired());
+        assertEquals(true, state.getUnsafeRecovery());
+    }
+
+    @Test
+    void closedProtectionCleanupKeepsRecoveryBlockedWhenCancellationIsUnconfirmed() {
+        var state = state("CLOSED", "CLOSE", true, true);
+        state.setPositionQty(BigDecimal.ZERO);
+        state.setPendingClientOrderId("client-1");
+        state.setPendingOrderId(9L);
+        state.setPendingOrderTime(123L);
+        state.setPendingIdempotencyKey("idem-1");
+        when(mapper.updateById(any(QuantStrategyPositionState.class))).thenReturn(1);
+
+        service.updateClosedProtectionCleanup(state, false);
+
+        assertEquals(null, state.getPendingAction());
+        assertEquals(null, state.getPendingClientOrderId());
+        assertEquals(null, state.getPendingOrderId());
+        assertEquals(null, state.getPendingOrderTime());
+        assertEquals(null, state.getPendingIdempotencyKey());
+        assertEquals(true, state.getRecoveryRequired());
+        assertEquals(true, state.getUnsafeRecovery());
+    }
+
+    @Test
+    void closedProtectionCleanupReleasesRecoveryBlockOnlyAfterConfirmedCancellation() {
+        var state = state("CLOSED", null, true, true);
+        state.setPositionQty(BigDecimal.ZERO);
+        when(mapper.updateById(any(QuantStrategyPositionState.class))).thenReturn(1);
+
+        service.updateClosedProtectionCleanup(state, true);
+
+        assertEquals(false, state.getRecoveryRequired());
+        assertEquals(false, state.getUnsafeRecovery());
+    }
+
+    @Test
+    void closedProtectionCleanupRejectsNonClosedOrNonZeroPosition() {
+        var state = state("OPEN", null, true, true);
+        when(mapper.updateById(any(QuantStrategyPositionState.class))).thenReturn(1);
+
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
+            () -> service.updateClosedProtectionCleanup(state, true));
+
+        verify(mapper, never()).updateById(any(QuantStrategyPositionState.class));
+    }
+
+    @Test
     void rejectedUpdateRestoresVersionMutatedByOptimisticLockInterceptor() {
         var state = state("OPEN", null, false, false);
         state.setVersion(7);
