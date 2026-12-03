@@ -288,9 +288,7 @@ public class DualHedgeProtectionLifecycleService {
                         && !Boolean.TRUE.equals(latest.getUnsafeRecovery())) {
                     continue;
                 }
-                latest.setRecoveryRequired(false);
-                latest.setUnsafeRecovery(false);
-                positionStateService.save(latest);
+                positionStateService.updateClosedProtectionCleanup(latest, true);
                 log.info("双开已关闭腿保护清理及平仓K线封锁完成 instanceId={} leg={} positionId={} cycle={}",
                     latest.getInstanceId(), latest.getLegKey(), latest.getPositionId(), latest.getPositionCycleKey());
             } catch (RuntimeException ex) {
