@@ -1463,8 +1463,8 @@ public class ProtectionOrderService {
                 throw new IllegalStateException("策略保护单来源无法核实，保持恢复阻断");
             }
             if ("dual_hedge_slope".equalsIgnoreCase(strategy.getPluginCode())) {
-                if (local.getStrategyInstanceId() == null || tradeLedgerVerifier == null) {
-                    throw new IllegalStateException("双开策略保护子订单成交账本核验依赖不可用，保持恢复阻断");
+                if (local.getStrategyInstanceId() == null || protectionJournal == null || tradeLedgerVerifier == null) {
+                    throw new IllegalStateException("双开策略保护子订单来源绑定或成交账本核验依赖不可用，保持恢复阻断");
                 }
                 String expectedSide = "SHORT".equalsIgnoreCase(local.getPositionSide()) ? "BUY" : "SELL";
                 tradeLedgerVerifier.verify(credentialId, credential, child,
