@@ -456,7 +456,7 @@ public class DualHedgeOrderFactRecoveryService {
                 return new ProtectionExecutionSummary(false, totalExecuted, firstTakeProfitExecuted, hardStopExecuted);
             }
             QuantOrder child = children.getFirst();
-            if (child.getExecutedQuantity() != null && child.getExecutedQuantity().signum() == 0
+            if ((child.getExecutedQuantity() == null || child.getExecutedQuantity().signum() == 0)
                 && Set.of("NEW", "CANCELED", "EXPIRED", "REJECTED").contains(
                     java.util.Objects.toString(child.getStatus(), "").toUpperCase(java.util.Locale.ROOT))) {
                 continue;
@@ -475,13 +475,13 @@ public class DualHedgeOrderFactRecoveryService {
                 || protection.getQuantity().compareTo(child.getOriginalQuantity()) != 0
                 || !Set.of("FILLED", "PARTIALLY_FILLED", "CANCELED", "EXPIRED").contains(
                     java.util.Objects.toString(child.getStatus(), "").toUpperCase(java.util.Locale.ROOT))) {
-                return new ProtectionExecutionSummary(false, totalExecuted, firstTakeProfitExecuted);
+                return new ProtectionExecutionSummary(false, totalExecuted, firstTakeProfitExecuted, hardStopExecuted);
             }
             List<QuantTrade> trades = tradeMapper.selectList(new LambdaQueryWrapper<QuantTrade>()
                 .eq(QuantTrade::getCredentialId, round.getCredentialId())
                 .eq(QuantTrade::getExchangeOrderId, child.getExchangeOrderId()));
             if (trades == null || trades.isEmpty()) {
-                return new ProtectionExecutionSummary(false, totalExecuted, firstTakeProfitExecuted);
+                return new ProtectionExecutionSummary(false, totalExecuted, firstTakeProfitExecuted, hardStopExecuted);
             }
             BigDecimal tradeQuantity = BigDecimal.ZERO;
             Set<Long> tradeIds = new java.util.HashSet<>();
@@ -498,12 +498,12 @@ public class DualHedgeOrderFactRecoveryService {
                     || trade.getRealizedPnl() == null
                     || trade.getStrategyId() != null && !round.getStrategyId().equals(trade.getStrategyId())
                     || trade.getStrategyInstanceId() != null && !round.getInstanceId().equals(trade.getStrategyInstanceId())) {
-                    return new ProtectionExecutionSummary(false, totalExecuted, firstTakeProfitExecuted);
+                    return new ProtectionExecutionSummary(false, totalExecuted, firstTakeProfitExecuted, hardStopExecuted);
                 }
                 tradeQuantity = tradeQuantity.add(trade.getQuantity());
             }
             if (tradeQuantity.compareTo(child.getExecutedQuantity()) != 0) {
-                return new ProtectionExecutionSummary(false, totalExecuted, firstTakeProfitExecuted);
+                return new ProtectionExecutionSummary(false, totalExecuted, firstTakeProfitExecuted, hardStopExecuted);
             }
             totalExecuted = totalExecuted.add(child.getExecutedQuantity());
             if ("FIRST_TP".equals(protectionType)) {
@@ -670,8 +670,6 @@ public class DualHedgeOrderFactRecoveryService {
             || !round.getInstanceId().equals(state.getInstanceId())
             || state.getPositionId() == null || !"CLOSED".equalsIgnoreCase(state.getStatus())
             || state.getPositionQty() == null || state.getPositionQty().signum() != 0
-            || !Boolean.FALSE.equals(state.getRecoveryRequired())
-            || !Boolean.FALSE.equals(state.getUnsafeRecovery())
             || state.getPendingAction() != null || state.getPendingIdempotencyKey() != null
             || state.getPendingOrderId() != null || state.getPendingClientOrderId() != null
             || state.getPendingOrderTime() != null || state.getPendingTargetQuantity() != null) {
