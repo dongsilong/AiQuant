@@ -208,7 +208,9 @@ public class DualHedgeProtectionLifecycleService {
     private void reconcileClosedLegProtectionCleanup() {
         for (QuantStrategyPositionState state : positionStateService.findClosedProtectionCleanupPendingAllLegs()) {
             if (!"LONG".equals(state.getLegKey()) && !"SHORT".equals(state.getLegKey())
+                || state.getId() == null || state.getVersion() == null
                 || state.getInstanceId() == null || state.getPositionId() == null
+                || !"CLOSED".equals(state.getStatus())
                 || state.getPositionCycleKey() == null || state.getStrategyCycleKey() == null
                 || state.getUpdatedAt() == null || state.getPositionQty() == null
                 || state.getPositionQty().signum() != 0 || state.getPendingAction() != null
@@ -222,7 +224,8 @@ public class DualHedgeProtectionLifecycleService {
             QuantStrategyHedgeRound round = roundService.findByRoundKey(state.getStrategyCycleKey());
             if (round == null || !state.getStrategyCycleKey().equals(round.getHedgeRoundKey())
                 || !state.getInstanceId().equals(round.getInstanceId())
-                || round.getStrategyId() == null || round.getCredentialId() == null || round.getSymbol() == null
+                || round.getStrategyId() == null || round.getCredentialId() == null
+                || round.getSymbol() == null || round.getSymbol().isBlank()
                 || !(StrategyHedgeRoundService.STATUS_CLOSING.equals(round.getStatus())
                     || StrategyHedgeRoundService.STATUS_CLOSED.equals(round.getStatus()))
                 || !DualHedgePositionCycleKey.of(round.getHedgeRoundKey(), state.getLegKey())
