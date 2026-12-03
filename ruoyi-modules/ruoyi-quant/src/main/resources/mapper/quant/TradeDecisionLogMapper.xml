@@ -76,13 +76,13 @@
     <insert id="insertEvaluations" timeout="3">
         INSERT INTO quant_trade_decision_log
         (event_key,record_type,credential_id,account_name,run_mode,strategy_id,strategy_instance_id,strategy_name,
-         symbol,operation,direction,status,reason_code,reason,angle,threshold,kline_time,quantity,price,margin,
+         symbol,operation,direction,status,reason_code,reason,strategy_context,angle,threshold,kline_time,quantity,price,margin,
          idempotency_key,order_id,client_order_id,event_time,trade_time,repeat_count,last_time)
         VALUES
         <foreach collection="rows" item="row" separator=",">
             (#{row.eventKey},#{row.recordType},#{row.credentialId},#{row.accountName},#{row.runMode},
              #{row.strategyId},#{row.strategyInstanceId},#{row.strategyName},#{row.symbol},#{row.operation},
-             #{row.direction},#{row.status},#{row.reasonCode},#{row.reason},#{row.angle},#{row.threshold},
+             #{row.direction},#{row.status},#{row.reasonCode},#{row.reason},#{row.strategyContext},#{row.angle},#{row.threshold},
              #{row.klineTime},#{row.quantity},#{row.price},#{row.margin},#{row.idempotencyKey},#{row.orderId},
              #{row.clientOrderId},#{row.firstTime},#{row.tradeTime},#{row.count},#{row.eventTime})
         </foreach>
@@ -94,12 +94,12 @@
     <insert id="insertLog" parameterType="map" timeout="3">
         INSERT INTO quant_trade_decision_log
         (event_key,record_type,credential_id,account_name,run_mode,strategy_id,strategy_instance_id,strategy_name,
-         symbol,operation,direction,status,reason_code,reason,angle,threshold,kline_time,quantity,price,margin,
+         symbol,operation,direction,status,reason_code,reason,strategy_context,angle,threshold,kline_time,quantity,price,margin,
          idempotency_key,order_id,client_order_id,event_time,trade_time,repeat_count,last_time)
         VALUES
         (#{row.eventKey},#{row.recordType},#{row.credentialId},#{row.accountName},#{row.runMode},
          #{row.strategyId},#{row.strategyInstanceId},#{row.strategyName},#{row.symbol},#{row.operation},
-         #{row.direction},#{row.status},#{row.reasonCode},#{row.reason},#{row.angle},#{row.threshold},
+         #{row.direction},#{row.status},#{row.reasonCode},#{row.reason},#{row.strategyContext},#{row.angle},#{row.threshold},
          #{row.klineTime},#{row.quantity},#{row.price},#{row.margin},#{row.idempotencyKey},#{row.orderId},
          #{row.clientOrderId},#{row.eventTime},#{row.tradeTime},1,#{row.eventTime})
     </insert>
@@ -107,12 +107,12 @@
     <insert id="insertFill" parameterType="map" timeout="3">
         INSERT INTO quant_trade_decision_log
         (event_key,record_type,credential_id,account_name,run_mode,strategy_id,strategy_instance_id,strategy_name,
-         symbol,operation,direction,status,reason_code,reason,angle,threshold,kline_time,quantity,price,margin,
+         symbol,operation,direction,status,reason_code,reason,strategy_context,angle,threshold,kline_time,quantity,price,margin,
          idempotency_key,order_id,client_order_id,event_time,trade_time,repeat_count,last_time,parent_key)
         VALUES
         (#{row.eventKey},#{row.recordType},#{row.credentialId},#{row.accountName},#{row.runMode},
          #{row.strategyId},#{row.strategyInstanceId},#{row.strategyName},#{row.symbol},#{row.operation},
-         #{row.direction},#{row.status},#{row.reasonCode},#{row.reason},#{row.angle},#{row.threshold},
+         #{row.direction},#{row.status},#{row.reasonCode},#{row.reason},#{row.strategyContext},#{row.angle},#{row.threshold},
          #{row.klineTime},#{row.quantity},#{row.price},#{row.margin},#{row.idempotencyKey},#{row.orderId},
          #{row.clientOrderId},#{row.eventTime},#{row.tradeTime},1,#{row.eventTime},#{row.parentKey})
         ON DUPLICATE KEY UPDATE parent_key=VALUES(parent_key)
@@ -127,6 +127,7 @@
     <update id="updateDecisionLog" timeout="3">
         UPDATE quant_trade_decision_log
         SET status=#{status},reason=#{reason},reason_code=#{reasonCode},
+            strategy_context=COALESCE(#{strategyContext},strategy_context),
             order_id=COALESCE(#{orderId},order_id),client_order_id=COALESCE(#{clientOrderId},client_order_id),
             quantity=#{quantity},price=#{price},trade_time=COALESCE(#{tradeTime},trade_time),
             direction=COALESCE(#{direction},direction),margin=COALESCE(#{margin},margin),
