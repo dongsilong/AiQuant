@@ -88,10 +88,12 @@ class DualHedgeProtectionLifecycleServiceTest {
             new ExchangeGateway.PositionSnapshot("BTCUSDT", "SHORT", BigDecimal.ONE,
                 null, null, null, null, null, null, null, null, null)));
         when(protectionService.cancelActiveProtectionOrders(3L, 201L, "round-1:LONG", true)).thenReturn(true);
+        when(protectionService.cancelOrphanProtectionOrders(3L, "BTCUSDT", "LONG", true)).thenReturn(true);
 
         service.reconcile();
 
         verify(protectionService).cancelActiveProtectionOrders(3L, 201L, "round-1:LONG", true);
+        verify(protectionService).cancelOrphanProtectionOrders(3L, "BTCUSDT", "LONG", true);
         verify(entryGuardService).blockClosedCandle(2L, 3L, "BTCUSDT",
             java.time.Instant.parse("2026-12-03T06:00:00Z"));
         assertEquals(false, state.getRecoveryRequired());
@@ -131,6 +133,8 @@ class DualHedgeProtectionLifecycleServiceTest {
             new ExchangeGateway.PositionSnapshot("BTCUSDT", "SHORT", BigDecimal.ZERO,
                 null, null, null, null, null, null, null, null, null)));
         when(protectionService.cancelActiveProtectionOrders(eq(3L), anyLong(), anyString(), eq(true)))
+            .thenReturn(true);
+        when(protectionService.cancelOrphanProtectionOrders(eq(3L), eq("BTCUSDT"), anyString(), eq(true)))
             .thenReturn(true);
 
         service.reconcile();
