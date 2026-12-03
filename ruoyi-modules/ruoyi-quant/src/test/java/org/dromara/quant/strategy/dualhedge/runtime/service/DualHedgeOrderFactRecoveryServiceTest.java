@@ -142,7 +142,7 @@ class DualHedgeOrderFactRecoveryServiceTest {
 
         assertEquals(DualHedgeLegStateResolver.CLOSED, result.longLegStatus());
         assertEquals(DualHedgeLegStateResolver.NOT_DISPATCHED, result.shortLegStatus());
-        verify(closePersistenceService).persistClosed(eq(state), any(QuantPosition.class));
+        verify(closePersistenceService).persistRecoveredClosed(eq(state), any(QuantPosition.class), eq(round), eq("LONG"));
         verify(gateway, never()).placeOrder(any());
         verify(gateway, never()).cancelOrder(any());
     }
