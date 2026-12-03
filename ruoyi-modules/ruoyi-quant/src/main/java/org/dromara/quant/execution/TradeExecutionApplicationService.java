@@ -297,11 +297,12 @@ public class TradeExecutionApplicationService {
      */
     public void releaseHedgeRoundReservationsIfNotDispatched(Long credentialId, String longIdempotencyKey,
                                                               String shortIdempotencyKey) {
-        openCapacityService.releaseNotDispatched(credentialId, longIdempotencyKey);
-        openCapacityService.releaseNotDispatched(credentialId, shortIdempotencyKey);
+        releaseHedgeLegReservationIfNotDispatched(credentialId, longIdempotencyKey);
+        releaseHedgeLegReservationIfNotDispatched(credentialId, shortIdempotencyKey);
     }
 
     public void releaseHedgeLegReservationIfNotDispatched(Long credentialId, String idempotencyKey) {
+        openCapacityService.releaseFailed(credentialId, idempotencyKey);
         openCapacityService.releaseNotDispatched(credentialId, idempotencyKey);
     }
 
