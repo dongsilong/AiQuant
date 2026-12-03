@@ -496,15 +496,15 @@ public class DualHedgeLocalProtectionService {
                 stateService.save(state);
                 return;
             }
-            if ("PENDING".equalsIgnoreCase(execution.getExecutionStatus())
-                || "UNKNOWN".equalsIgnoreCase(execution.getExecutionStatus())) {
-                executionRecordService.markRecovered(execution, order.orderId(), order.status());
-            }
             if (tradeLedgerVerifier == null) {
                 throw new IllegalStateException("双开主动平仓成交账本核验服务不可用，保持恢复阻断");
             }
             tradeLedgerVerifier.verify(runtime.credential.getId(), executionService.toCredential(runtime.credential),
                 order, expectedSide, state.getDirection(), state.getPendingTargetQuantity());
+            if ("PENDING".equalsIgnoreCase(execution.getExecutionStatus())
+                || "UNKNOWN".equalsIgnoreCase(execution.getExecutionStatus())) {
+                executionRecordService.markRecovered(execution, order.orderId(), order.status());
+            }
             positionSnapshots.remove(runtime.credential.getId() + ":" + runtime.credential.getRunMode());
             List<ExchangeGateway.PositionSnapshot> snapshots =
                 positionSnapshotQuery.query(runtime.credential.getId(), executionService.toCredential(runtime.credential));
