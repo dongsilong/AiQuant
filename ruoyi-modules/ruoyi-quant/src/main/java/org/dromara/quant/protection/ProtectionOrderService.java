@@ -1377,19 +1377,33 @@ public class ProtectionOrderService {
     private Long persistVerifiedTriggeredProtection(Long credentialId, QuantProtectionOrder local, ExchangeGateway.Credential credential) {
         ExchangeGateway.ProtectionOrderSnapshot actual = gateway.queryProtectionOrder(credential, local.getExchangeOrderId(),
             local.getClientOrderId(), local.getSymbol(), local.getCreatedAtEpochMillis());
-        if (actual == null || !"FINISHED".equalsIgnoreCase(actual.status()) || actual.algoId() == null || actual.algoId() <= 0
-            || actual.actualOrderId() == null || actual.actualOrderId() <= 0
-            || !Objects.equals(local.getClientOrderId(), actual.clientAlgoId())
-            || local.getExchangeOrderId() != null && !local.getExchangeOrderId().equals(actual.algoId())
-            || local.getSymbol() == null || !local.getSymbol().equalsIgnoreCase(actual.symbol())
-            || local.getPositionSide() == null
-            || !("SHORT".equalsIgnoreCase(local.getPositionSide()) ? "BUY" : "SELL").equalsIgnoreCase(actual.side())
-            || !matchesProtectionExecutionMode(actual.positionSide(), local.getPositionSide(), actual.reduceOnly())
-            || local.getOrderType() == null || !local.getOrderType().equalsIgnoreCase(actual.type())
-            || local.getStopPrice() == null || actual.triggerPrice() == null || local.getStopPrice().compareTo(actual.triggerPrice()) != 0
-            || !Boolean.FALSE.equals(actual.closePosition())
-            || actual.quantity() == null || actual.quantity().signum() <= 0) {
-            throw new IllegalStateException("Algo 触发终态与本地保护单身份或参数不一致");
+        String identityMismatch = protectionIdentityMismatchReason(local, actual);
+        List<String> terminalMismatches = new ArrayList<>();
+        if (actual == null || !"FINISHED".equalsIgnoreCase(actual.status())) terminalMismatches.add("STATUS");
+        if (actual == null || actual.algoId() == null || actual.algoId() <= 0) terminalMismatches.add("ALGO_ID_MISSING");
+        if (actual == null || actual.actualOrderId() == null || actual.actualOrderId() <= 0) terminalMismatches.add("CHILD_ORDER_ID_MISSING");
+        if (local != null && local.getExchangeOrderId() != null && actual != null
+            && !local.getExchangeOrderId().equals(actual.algoId())) terminalMismatches.add("ALGO_ID");
+        if (!identityMismatch.isEmpty()) terminalMismatches.addAll(List.of(identityMismatch.split(",")));
+        if (actual == null || actual.quantity() == null || actual.quantity().signum() <= 0) terminalMismatches.add("QUANTITY_INVALID");
+        if (!terminalMismatches.isEmpty()) {
+            throw new IllegalStateException("Algo 触发终态与本地保护单身份或参数不一致; mismatches="
+                + String.join(",", terminalMismatches)
+                + "; localClientAlgoId=" + (local == null ? null : local.getClientOrderId())
+                + "; exchangeClientAlgoId=" + (actual == null ? null : actual.clientAlgoId())
+                + "; localAlgoId=" + (local == null ? null : local.getExchangeOrderId())
+                + "; exchangeAlgoId=" + (actual == null ? null : actual.algoId())
+                + "; localType=" + (local == null ? null : local.getOrderType())
+                + "; exchangeType=" + (actual == null ? null : actual.type())
+                + "; localQuantity=" + (local == null ? null : local.getQuantity())
+                + "; exchangeQuantity=" + (actual == null ? null : actual.quantity())
+                + "; localTriggerPrice=" + (local == null ? null : local.getStopPrice())
+                + "; exchangeTriggerPrice=" + (actual == null ? null : actual.triggerPrice())
+                + "; localPositionSide=" + (local == null ? null : local.getPositionSide())
+                + "; exchangePositionSide=" + (actual == null ? null : actual.positionSide())
+                + "; exchangeSide=" + (actual == null ? null : actual.side())
+                + "; reduceOnly=" + (actual == null ? null : actual.reduceOnly())
+                + "; closePosition=" + (actual == null ? null : actual.closePosition()));
         }
         if (local.getPositionId() == null || local.getPositionCycleKey() == null || local.getQuantity() == null) {
             throw new IllegalStateException("保护单缺少持仓周期或原始数量，无法证明 Algo 剩余数量");
