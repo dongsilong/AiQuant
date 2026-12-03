@@ -20,6 +20,7 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -366,6 +367,24 @@ public final class KlineSlopeRateStrategy implements StrategyPlugin {
         return evaluation == null ? null : new StrategyMarketTelemetry(
             evaluation.currentPrice(), evaluation.referenceOpenPrice(), evaluation.slopePercent(),
             evaluation.degrees(), evaluation.rawDegrees(), evaluation.entryThreshold(), evaluation.entryApproved());
+    }
+
+    @Override
+    public Map<String, Object> decisionContext(StrategyContext context, Map<String, Object> params,
+                                               Map<String, Object> marketIndicators) {
+        Map<String, Object> extension = new LinkedHashMap<>();
+        extension.put("entryMaDirectionFilterEnabled", entryMaDirectionFilterEnabled(params));
+        extension.put("slopeLookbackBars", SLOPE_LOOKBACK_BARS);
+        if (marketIndicators != null) {
+            extension.putAll(marketIndicators);
+        }
+        if (context != null) {
+            extension.put("firstTakeProfitTriggered", context.firstTakeProfitTriggered());
+            extension.put("highestStep", context.highestStep());
+            extension.put("highestPriceSinceEntry", context.highestPriceSinceEntry());
+            extension.put("lowestPriceSinceEntry", context.lowestPriceSinceEntry());
+        }
+        return extension;
     }
 
     /**
