@@ -47,11 +47,12 @@ public class StrategyEntryGuardService {
     /**
      * 核验指定实例是否仍持有本根 K 线的 ENTRY 记录；CLOSE 覆盖后必须返回 false。
      */
-    public boolean isEntryClaimOwnedBy(Long instanceId, Long credentialId, String symbol, LocalDateTime klineOpenTime) {
+    public boolean isEntryClaimOwnedBy(Long instanceId, Long credentialId, String symbol, Instant klineOpenTime) {
         if (instanceId == null || credentialId == null || symbol == null || symbol.isBlank() || klineOpenTime == null) {
             return false;
         }
-        return mapper.countOwnedEntryClaim(credentialId, symbol.toUpperCase(java.util.Locale.ROOT), instanceId, klineOpenTime) == 1;
+        LocalDateTime openTime = LocalDateTime.ofInstant(klineOpenTime, ZoneOffset.UTC);
+        return mapper.countOwnedEntryClaim(credentialId, symbol.toUpperCase(java.util.Locale.ROOT), instanceId, openTime) == 1;
     }
 
     /**
