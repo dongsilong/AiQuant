@@ -12,6 +12,7 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.ArgumentMatchers;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.core.task.TaskExecutor;
 
 import java.math.BigDecimal;
@@ -24,6 +25,34 @@ import static org.mockito.Mockito.*;
 
 @Tag("dev")
 class QuantTradeNotificationServiceTest {
+    @Test
+    void concurrentCloseFactEnqueueUsesStableUniqueKeyAndReusesExistingTask() {
+        com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
+            new org.apache.ibatis.builder.MapperBuilderAssistant(new com.baomidou.mybatisplus.core.MybatisConfiguration(), "notification-dedup-test"), QuantNotification.class);
+        var mapper = mock(QuantNotificationMapper.class);
+        var service = new QuantTradeNotificationService(mock(QuantRiskConfigMapper.class), mapper, new QuantProperties(),
+            mock(MessageService.class), mock(QuantTradeNotificationQueryMapper.class),
+            mock(ExchangeGateway.class), mock(TaskExecutor.class));
+        var credential = new QuantCredential();
+        credential.setId(10L);
+        var existing = new QuantNotification();
+        existing.setId(42L);
+        when(mapper.selectOne(any())).thenReturn(null, existing);
+        when(mapper.insert(any(QuantNotification.class))).thenThrow(new DuplicateKeyException("duplicate fact task"));
+        when(mapper.claim(eq(42L), any(), any())).thenReturn(0);
+
+        service.notifyCloseByOrder(null, credential, "BTCUSDT", "LONG", BigDecimal.ONE,
+            BigDecimal.valueOf(100), 99L, "USDT", null, null, null, "STOP_LOSS", "test");
+
+        var inserted = ArgumentCaptor.forClass(QuantNotification.class);
+        verify(mapper).insert(inserted.capture());
+        assertEquals("99", inserted.getValue().getRecipient());
+        assertNotNull(inserted.getValue().getDedupKey());
+        assertEquals(64, inserted.getValue().getDedupKey().length());
+        verify(mapper, times(2)).selectOne(any());
+        verify(mapper).claim(eq(42L), any(), any());
+    }
+
     @Test
     void tradingCallerQueuesEmailAndBackgroundWorkerClaimsIt() {
         com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
