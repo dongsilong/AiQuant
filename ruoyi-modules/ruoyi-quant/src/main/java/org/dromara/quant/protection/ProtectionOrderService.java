@@ -267,7 +267,6 @@ public class ProtectionOrderService {
                 || !expectedSide.equalsIgnoreCase(exchangeOrder.side())
                 || !positionSide.equalsIgnoreCase(exchangeOrder.positionSide())
                 || !"MARKET".equalsIgnoreCase(exchangeOrder.type())
-                || !Objects.equals(exchangeOrder.status(), execution.getExchangeOrderStatus())
                 || !Objects.equals(localOrder.getStrategyId(), strategyId)
                 || !Objects.equals(localOrder.getStrategyInstanceId(), instanceId)
                 || !Objects.equals(localOrder.getExchangeOrderId(), execution.getExchangeOrderId())
