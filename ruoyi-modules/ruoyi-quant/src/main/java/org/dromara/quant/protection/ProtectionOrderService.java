@@ -791,16 +791,23 @@ public class ProtectionOrderService {
                 }
             }
             stage = "VERIFY_AND_PERSIST_TERMINAL";
-            Long terminalAlgoId = "FINISHED".equalsIgnoreCase(current == null ? null : current.status())
-                ? persistVerifiedTriggeredProtection(active.credentialId(), local, credential)
-                : persistVerifiedCancelledProtection(active.credentialId(), local, credential, Set.of("CANCELED", "EXPIRED", "REJECTED"), true);
+            // The cancel request may race with an Algo trigger. Route by the fresh post-cancel
+            // snapshot, not by the pre-cancel status used to decide whether retry was necessary.
+            ExchangeGateway.ProtectionOrderSnapshot terminal = readProtectionSnapshot(credential, local);
+            if (terminal == null) {
+                return false;
+            }
+            Long terminalAlgoId = "FINISHED".equalsIgnoreCase(terminal.status())
+                ? persistVerifiedTriggeredProtection(active.credentialId(), local, credential, terminal)
+                : persistVerifiedCancelledProtection(active.credentialId(), local, credential,
+                    Set.of("CANCELED", "EXPIRED", "REJECTED"), true, terminal);
             if (terminalAlgoId == null) {
                 return false;
             }
             stage = "RELEASE_DISPATCH_GATE";
             boolean recovered = requireLiveDispatcher().recoveredFromExchange(active.credentialId(), active.symbol(), active.dispatchKey(), active.clientOrderId(), terminalAlgoId);
             if (recovered) {
-                String recoveryType = "FINISHED".equalsIgnoreCase(current == null ? null : current.status()) ? "触发成交" : "撤单";
+                String recoveryType = "FINISHED".equalsIgnoreCase(terminal.status()) ? "触发成交" : "撤单";
                 log.info("未决保护{}已按交易所终态恢复并释放派发门禁 accountId={} symbol={} dispatchKey={} clientAlgoId={} algoId={}", recoveryType,
                     active.credentialId(), active.symbol(), active.dispatchKey(), active.clientOrderId(), terminalAlgoId);
             } else {
@@ -1607,8 +1614,14 @@ public class ProtectionOrderService {
      * partial fill remains PARTIALLY_FILLED locally so later protection sizing can account for it.
      */
     private Long persistVerifiedTriggeredProtection(Long credentialId, QuantProtectionOrder local, ExchangeGateway.Credential credential) {
-        ExchangeGateway.ProtectionOrderSnapshot actual = gateway.queryProtectionOrder(credential, local.getExchangeOrderId(),
-            local.getClientOrderId(), local.getSymbol(), local.getCreatedAtEpochMillis());
+        return persistVerifiedTriggeredProtection(credentialId, local, credential,
+            gateway.queryProtectionOrder(credential, local.getExchangeOrderId(), local.getClientOrderId(),
+                local.getSymbol(), local.getCreatedAtEpochMillis()));
+    }
+
+    private Long persistVerifiedTriggeredProtection(Long credentialId, QuantProtectionOrder local,
+                                                     ExchangeGateway.Credential credential,
+                                                     ExchangeGateway.ProtectionOrderSnapshot actual) {
         String identityMismatch = protectionIdentityMismatchReason(local, actual);
         List<String> terminalMismatches = new ArrayList<>();
         if (actual == null || !"FINISHED".equalsIgnoreCase(actual.status())) terminalMismatches.add("STATUS");
@@ -1902,9 +1915,15 @@ public class ProtectionOrderService {
             && actual.executedQuantity().signum() == 0 && Set.of("CANCELED", "EXPIRED", "REJECTED").contains(actual.status());
     }
 
-    private Long persistVerifiedCancelledProtection(Long credentialId, QuantProtectionOrder local, ExchangeGateway.Credential credential, Set<String> allowedStatuses,
-                                                    boolean requireUnfilled) {
-        var actual = readProtectionSnapshot(credential, local);
+    private Long persistVerifiedCancelledProtection(Long credentialId, QuantProtectionOrder local, ExchangeGateway.Credential credential,
+                                                      Set<String> allowedStatuses, boolean requireUnfilled) {
+        return persistVerifiedCancelledProtection(credentialId, local, credential, allowedStatuses, requireUnfilled,
+            readProtectionSnapshot(credential, local));
+    }
+
+    private Long persistVerifiedCancelledProtection(Long credentialId, QuantProtectionOrder local, ExchangeGateway.Credential credential,
+                                                      Set<String> allowedStatuses, boolean requireUnfilled,
+                                                      ExchangeGateway.ProtectionOrderSnapshot actual) {
         if (actual == null) {
             log.warn("保护单终态查询没有返回精确记录，保持派发阻断: accountId={}, symbol={}, clientAlgoId={}, runMode={}", credentialId, local.getSymbol(), local.getClientOrderId(),
                 credential.runMode());
