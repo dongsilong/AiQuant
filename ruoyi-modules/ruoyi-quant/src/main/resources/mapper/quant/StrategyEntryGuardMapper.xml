@@ -4,6 +4,12 @@
     <insert id="tryClaim"><![CDATA[INSERT IGNORE INTO quant_strategy_entry_guard
     (credential_id, symbol, instance_id, kline_open_time, guard_type, created_at)
 VALUES (#{credentialId}, #{symbol}, #{instanceId}, #{openTime}, 'ENTRY', UTC_TIMESTAMP())]]></insert>
+    <select id="countOwnedEntryClaim" resultType="int"><![CDATA[SELECT COUNT(1) FROM quant_strategy_entry_guard
+WHERE credential_id = #{credentialId}
+  AND symbol = #{symbol}
+  AND instance_id = #{instanceId}
+  AND kline_open_time = #{openTime}
+  AND guard_type = 'ENTRY']]></select>
     <insert id="blockClosedCandle"><![CDATA[INSERT INTO quant_strategy_entry_guard
     (credential_id, symbol, instance_id, kline_open_time, guard_type, created_at)
 VALUES (#{credentialId}, #{symbol}, #{instanceId}, #{openTime}, 'CLOSE', UTC_TIMESTAMP())
