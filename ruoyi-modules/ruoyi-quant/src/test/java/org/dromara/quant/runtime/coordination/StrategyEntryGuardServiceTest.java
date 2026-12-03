@@ -94,8 +94,10 @@ class StrategyEntryGuardServiceTest {
         var candle = Instant.parse("2026-10-12T00:00:00Z");
 
         assertTrue(first.tryClaim(1L, 10L, "BTCUSDT", candle));
+        assertTrue(first.isEntryClaimOwnedBy(1L, 10L, "BTCUSDT", candle));
         first.bindOrder(1L, 10L, "BTCUSDT", candle, 55L);
         first.blockClosedCandle(1L, 10L, "BTCUSDT", candle);
+        assertFalse(first.isEntryClaimOwnedBy(1L, 10L, "BTCUSDT", candle));
         first.release(1L, 10L, "BTCUSDT", candle);
         first.blockClosedCandle(1L, 10L, "BTCUSDT", candle.plusSeconds(60));
         first.release(1L, 10L, "BTCUSDT", candle.plusSeconds(60));
