@@ -9,6 +9,7 @@ import org.dromara.quant.credential.domain.QuantCredential;
 import org.dromara.quant.credential.mapper.QuantCredentialMapper;
 import org.dromara.quant.decision.TradeDecisionLogService;
 import org.dromara.quant.exchange.ExchangeGateway;
+import org.dromara.quant.market.AccountBalanceCache;
 import org.dromara.quant.market.AccountPositionCache;
 import org.dromara.quant.market.domain.QuantSymbol;
 import org.dromara.quant.market.mapper.QuantSymbolMapper;
@@ -75,6 +76,8 @@ public class TradeExecutionApplicationService {
     private TradeDecisionLogService decisionLogs;
     @Autowired
     private AccountPositionCache positionCache;
+    @Autowired
+    private AccountBalanceCache balanceCache;
     @Autowired
     private OpenCapacityService openCapacityService;
     @Autowired
@@ -265,6 +268,37 @@ public class TradeExecutionApplicationService {
             }
             throw ExecutionOutcomeException.notSent(ExecutionOutcomeException.Stage.APPLICATION_PREFLIGHT, ex);
         }
+    }
+
+    /**
+     * 双开策略在派发任何一条腿之前，原子预留 LONG/SHORT 两腿的账户容量和保证金。
+     */
+    public void reserveHedgeRoundCapacityForRuntime(Long credentialId, Long strategyId, Long strategyInstanceId,
+                                                    String symbol, BigDecimal quantity, BigDecimal referencePrice,
+                                                    int leverage, String marginMode, String longIdempotencyKey,
+                                                    String shortIdempotencyKey, java.time.Instant eventTime,
+                                                    Long credentialRuntimeVersion, String longPositionCycleKey,
+                                                    String shortPositionCycleKey, boolean hedgeModeConfirmed) {
+        OpenPositionCommand longCommand = createRuntimeOpenCommand(credentialId, strategyId, strategyInstanceId,
+            symbol, "BUY", "LONG", quantity, referencePrice, leverage, marginMode, longIdempotencyKey,
+            eventTime, credentialRuntimeVersion, longPositionCycleKey);
+        OpenPositionCommand shortCommand = createRuntimeOpenCommand(credentialId, strategyId, strategyInstanceId,
+            symbol, "SELL", "SHORT", quantity, referencePrice, leverage, marginMode, shortIdempotencyKey,
+            eventTime, credentialRuntimeVersion, shortPositionCycleKey);
+        boolean paper = "PAPER".equalsIgnoreCase(longCommand.runMode());
+        var positions = paper ? null : positionCache.requirePositions(credentialId);
+        var balance = paper ? null : balanceCache.requireSnapshotForHedgeRound(credentialId);
+        openCapacityService.reserveHedgeRound(longCommand, longCommand.notional(), shortCommand,
+            shortCommand.notional(), positions, balance, hedgeModeConfirmed);
+    }
+
+    /**
+     * 仅释放未创建执行记录的双开预留；已派发或结果未知的腿由执行恢复流程继续持有。
+     */
+    public void releaseHedgeRoundReservationsIfNotDispatched(Long credentialId, String longIdempotencyKey,
+                                                              String shortIdempotencyKey) {
+        openCapacityService.releaseNotDispatched(credentialId, longIdempotencyKey);
+        openCapacityService.releaseNotDispatched(credentialId, shortIdempotencyKey);
     }
 
     private OpenPositionCommand createRuntimeOpenCommand(Long credentialId, Long strategyId, Long strategyInstanceId, String symbol,
