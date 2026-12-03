@@ -1085,10 +1085,10 @@ public class QuantTradeNotificationService {
         }
         String taskKey = orderId == null
             ? "STRATEGY:" + strategyInstanceId + ":" + (positionCycleKey == null ? "UNKNOWN" : positionCycleKey)
-                + ":" + Objects.toString(closeType, "UNKNOWN")
+                + ":" + symbol + ":" + Objects.toString(closeType, "UNKNOWN")
                 + ":" + (requestedQuantity == null ? "UNKNOWN" : requestedQuantity.stripTrailingZeros().toPlainString())
                 + ":" + (triggerReturnRate == null ? "UNKNOWN" : triggerReturnRate.stripTrailingZeros().toPlainString())
-            : String.valueOf(orderId);
+            : "CLOSE:" + symbol + ":" + orderId;
         try {
             QuantNotification existing = notificationMapper.selectOne(new LambdaQueryWrapper<QuantNotification>()
                 .eq(QuantNotification::getCredentialId, credential.getId()).eq(QuantNotification::getChannel, "FACT_PENDING")
@@ -1159,7 +1159,7 @@ public class QuantTradeNotificationService {
                 credential == null ? null : credential.getId(), symbol, orderId);
             return;
         }
-        String taskKey = "OPEN:" + orderId;
+        String taskKey = "OPEN:" + symbol + ":" + orderId;
         try {
             long existing = notificationMapper.selectCount(new LambdaQueryWrapper<QuantNotification>()
                 .eq(QuantNotification::getCredentialId, credential.getId()).eq(QuantNotification::getChannel, "FACT_PENDING")
