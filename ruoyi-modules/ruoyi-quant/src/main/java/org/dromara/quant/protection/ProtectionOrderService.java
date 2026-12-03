@@ -3202,13 +3202,67 @@ public class ProtectionOrderService {
      * 撤销无法关联有效持仓的孤儿保护单。
      */
     public boolean cancelOrphanProtectionOrders(Long credentialId, boolean live) {
-        if (credentialId == null) {
-            return true;
+        if (credentialId == null || orderMapper == null) {
+            return false;
         }
         List<QuantProtectionOrder> orders =
-            mapper.selectList(new LambdaQueryWrapper<QuantProtectionOrder>().eq(QuantProtectionOrder::getCredentialId, credentialId).isNull(QuantProtectionOrder::getPositionId).in(QuantProtectionOrder::getStatus, "NEW", "WORKING", "ACCEPTED"));
+            mapper.selectList(new LambdaQueryWrapper<QuantProtectionOrder>().eq(QuantProtectionOrder::getCredentialId, credentialId)
+                .isNull(QuantProtectionOrder::getPositionId).in(QuantProtectionOrder::getStatus, "NEW", "WORKING", "ACCEPTED"));
         for (QuantProtectionOrder order : orders) {
+            String positionSide = Objects.toString(order.getPositionSide(), "").toUpperCase(java.util.Locale.ROOT);
+            String expectedOrderSide = "LONG".equals(positionSide) ? "SELL" : "SHORT".equals(positionSide) ? "BUY" : null;
+            if (order.getClientOrderId() == null || !order.getClientOrderId().startsWith("QFTP_")
+                || !"EXCHANGE_CONDITIONAL".equalsIgnoreCase(order.getProtectionType())
+                || !"TAKE_PROFIT_MARKET".equalsIgnoreCase(order.getOrderType())
+                || expectedOrderSide == null || !expectedOrderSide.equalsIgnoreCase(order.getSide())
+                || order.getQuantity() == null || order.getQuantity().signum() <= 0
+                || !isExchangePositionFlatForOrphanProtection(credentialId, order.getSymbol(), positionSide)) {
+                continue;
+            }
+
+            List<QuantOrder> pendingEntries = orderMapper.selectList(new LambdaQueryWrapper<QuantOrder>()
+                .eq(QuantOrder::getCredentialId, credentialId)
+                .eq(QuantOrder::getSymbol, order.getSymbol())
+                .eq(QuantOrder::getSide, "LONG".equals(positionSide) ? "BUY" : "SELL")
+                .in(QuantOrder::getStatus, "NEW", "PARTIALLY_FILLED", "ACCEPTED", "PENDING", "UNKNOWN", "DISPATCHING", "PREPARED")
+                .and(query -> query.isNull(QuantOrder::getPositionSide)
+                    .or().eq(QuantOrder::getPositionSide, positionSide)
+                    .or().eq(QuantOrder::getPositionSide, "BOTH"))
+                .and(query -> query.isNull(QuantOrder::getReduceOnly).or().eq(QuantOrder::getReduceOnly, false)));
+            if (pendingEntries == null || !pendingEntries.isEmpty()) {
+                log.warn("孤儿首止盈单对应方向仍有未决开仓订单，暂不撤销 credentialId={} symbol={} positionSide={} clientAlgoId={}",
+                    credentialId, order.getSymbol(), positionSide, order.getClientOrderId());
+                continue;
+            }
             if (!cancelOne(credentialId, order, live)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private boolean isExchangePositionFlatForOrphanProtection(Long credentialId, String symbol, String positionSide) {
+        if (symbol == null || symbol.isBlank()) {
+            return false;
+        }
+        ExchangeGateway.Credential credential =
+            executionApplicationService.toCredential(executionApplicationService.requireCredential(credentialId));
+        List<ExchangeGateway.PositionSnapshot> snapshots = gateway.queryPositions(credential, symbol);
+        if (snapshots == null) {
+            return false;
+        }
+        for (ExchangeGateway.PositionSnapshot snapshot : snapshots) {
+            if (snapshot == null || snapshot.symbol() == null || snapshot.side() == null || snapshot.quantity() == null) {
+                return false;
+            }
+            if (!symbol.equalsIgnoreCase(snapshot.symbol())) {
+                continue;
+            }
+            String actualSide = snapshot.side().toUpperCase(java.util.Locale.ROOT);
+            boolean sameDirection = positionSide.equals(actualSide)
+                || "BOTH".equals(actualSide) && (positionSide.equals("LONG")
+                    ? snapshot.quantity().signum() > 0 : snapshot.quantity().signum() < 0);
+            if (sameDirection && snapshot.quantity().signum() != 0) {
                 return false;
             }
         }
