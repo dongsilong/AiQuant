@@ -548,3 +548,12 @@
 - 未发现需要修改生产代码的顺序缺陷。本轮仅增加服务层恢复序列测试和文档。
 - 测试尚未运行；Maven/JDK25限制仍在。H2测试不替代MySQL事务故障注入及Binance测试网联调。
 - 总体代码实施进度维持71%，验证验收进度维持58%。
+
+### 2026-12-04 保护目标已清理但创建派发票据释放失败的恢复
+
+- 审查 `recoverProtectionCreate()` 与 `confirmOnExchange()`：终态事实核验后先写入本地终态，再通过目标租约清理匹配的 pending/current/previous 引用，最后调用 `recoverVerifiedProtection()`。票据释放事务失败时异常向上传递，启动恢复返回 false；目标账本虽已清理，但账户交易对派发票据仍保持占用，不允许策略启动。
+- 下一轮恢复仍可由活动派发票据中的原始 clientAlgoId/algoId 定位同一本地意图，重新查询交易所终态；`terminal()` 和 `markOrderTerminal()` 对已清理引用可幂等跳过，再次尝试释放同一派发票据，不会创建新保护单。
+- 新增 `startupRecoveryRetriesDispatchTicketReleaseAfterTerminalTargetWasAlreadyCleared`：真实H2/MyBatis目标账本预置pending；第一次精确核验CANCELED零成交后目标引用清理成功，模拟派发票据恢复事务抛异常，断言目标引用已清空但启动恢复失败；第二次重新核验同一原始订单，模拟票据恢复成功，断言启动恢复成功、目标账本保持干净、交易所查询两次且从未重新创建保护单。
+- 生产代码无需修改：异常失败关闭，票据释放在自己的事务中，下一轮按原始票据身份幂等重试。`recoverVerifiedProtection()`返回false时，`recoverProtectionCreate()`随后检查账户交易对活动派发槽仍存在，因此仍返回false并保持启动阻断。
+- 测试尚未运行；Maven/JDK25限制仍在。Mockito模拟票据释放事务失败，尚需MySQL事务集成测试与Binance测试网恢复验证。
+- 总体代码实施进度维持71%，验证验收进度维持58%。
