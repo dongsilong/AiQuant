@@ -1313,3 +1313,35 @@ Binance `queryPositions()` 适配器在 V3 返回空记录时会交叉查询 V2�
 ### 方向范围补充
 
 复核发现，按 LONG/SHORT 调用时，孤儿记录查询原先只精确筛选对应方向，可能漏掉 positionSide=BOTH 或 NULL 的 QFTP 本地记录。现已将这两类方向不明确记录一并纳入当前方向清理门禁；进入候选后会因方向无法证明而返回 false，不会自动撤销。对应测试改为从 LONG 方向调用并验证 BOTH 记录阻断。
+
+
+## 本轮实施：发现交易所存在但本地账本缺失的孤儿 QFTP（2026-12-04）
+
+### 问题与调用链
+
+- `cancelOrphanProtectionOrders()` 原先只遍历本地 `position_id IS NULL` 的活动保护记录。
+- 如果本地 QFTP 账本记录已经缺失、但 Binance 仍有活动 QFTP Algo 委托，该方法会因本地查询为空而返回 true。
+- 双开关闭腿生命周期随后还会调用 `cancelActiveProtectionOrders(positionId, cycleKey)`，该后续步骤会发现同方向未登记系统委托并阻断；但孤儿清理方法自身并未形成完整的交易所事实屏障。
+
+### 修复
+
+- LIVE 模式下，本地孤儿记录处理后，追加调用现有 `gateway.queryProtectionOrders(credential, symbol)`；symbol 为空时使用网关支持的账户范围查询。
+- 查询结果为 null、记录缺少交易对或交易对越界，均返回 false。
+- 只检查 QFTP 前缀的活动 Algo 委托，不撤销本地无账本归属的交易所委托。
+- 方向与请求范围相同或交易所方向为 BOTH/空值/未知值时，返回 false，保持恢复阻断。
+- 明确属于另一条 LONG/SHORT 对冲腿的 QFTP 不阻断当前方向清理。
+- 不依赖返回快照的状态字段过滤活动委托，因为 Binance 适配器调用的是 `currentAllAlgoOpenOrders`，其返回集合本身就是活动委托集合。
+- 继续由现有持仓周期级清理处理已登记订单；本轮不扩大孤儿方法的撤单权限。
+
+### 测试
+
+`ProtectionOrderServiceTest` 新增：
+- `orphanCleanupBlocksWhenExchangeQftpHasNoLocalLedgerRecord`：本地账本为空但交易所存在同方向 QFTP 时返回 false，不撤单。
+- `orphanCleanupDoesNotBlockOnOtherHedgeLegExchangeQftp`：明确属于另一对冲腿的 QFTP 不阻断当前腿。
+- `orphanCleanupBlocksExchangeQftpWithUnknownPositionSide`：BOTH 方向委托阻断当前腿。
+
+### 进度与验证
+
+- 代码实施：86%；验证验收：58%。
+- 测试源码已补充，尚未执行 Maven/JUnit；当前环境仍缺 JDK 25 与 Maven。
+- GitHub Combined Status 为空不代表CI通过。
