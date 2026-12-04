@@ -190,9 +190,10 @@ class TradeHistoryAssemblerTest {
         var result = TradeCycleAssembler.assemble(List.of(first, second));
 
         assertEquals(1, result.incompleteCount());
-        assertEquals(1, result.cycles().size());
-        assertEquals("RECONCILE_REQUIRED", result.cycles().getFirst().getStatus());
-        assertEquals(1, result.allocations().size());
+        assertEquals(2, result.cycles().size());
+        assertTrue(result.cycles().stream().allMatch(cycle -> "RECONCILE_REQUIRED".equals(cycle.getStatus())));
+        assertEquals(2, result.allocations().size());
+        assertTrue(result.allocations().stream().allMatch(allocation -> "UNKNOWN".equals(allocation.getFillRole())));
     }
 
     @Test
@@ -203,8 +204,9 @@ class TradeHistoryAssemblerTest {
         ));
 
         assertEquals(1, result.incompleteCount());
-        assertEquals(1, result.cycles().size());
-        assertEquals("RECONCILE_REQUIRED", result.cycles().getFirst().getReconciliationStatus());
-        assertEquals(1, result.allocations().size());
+        assertEquals(2, result.cycles().size());
+        assertTrue(result.cycles().stream().allMatch(cycle -> "RECONCILE_REQUIRED".equals(cycle.getReconciliationStatus())));
+        assertEquals(2, result.allocations().size());
+        assertTrue(result.allocations().stream().allMatch(allocation -> "UNKNOWN".equals(allocation.getFillRole())));
     }
 }
