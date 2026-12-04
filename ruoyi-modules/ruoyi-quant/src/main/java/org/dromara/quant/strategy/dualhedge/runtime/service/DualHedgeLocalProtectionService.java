@@ -137,6 +137,8 @@ public class DualHedgeLocalProtectionService {
         QuantPosition position = positionMapper.selectById(state.getPositionId());
         QuantStrategyInstance instance = instanceMapper.selectById(state.getInstanceId());
         if (position == null || instance == null || instance.getCredentialId() == null
+            || instance.getStrategyId() == null || position.getCredentialId() == null
+            || position.getSymbol() == null || position.getSymbol().isBlank()
             || !state.getPositionId().equals(position.getId())
             || state.getDirection() == null || !state.getDirection().equalsIgnoreCase(position.getPositionSide())) {
             if (current != null && runtimes.remove(key, current)) {
@@ -151,7 +153,8 @@ public class DualHedgeLocalProtectionService {
             || !state.getInstanceId().equals(round.getInstanceId())
             || !instance.getStrategyId().equals(round.getStrategyId())
             || !position.getCredentialId().equals(round.getCredentialId())
-            || !position.getSymbol().equalsIgnoreCase(round.getSymbol())
+            || round.getSymbol() == null || !position.getSymbol().equalsIgnoreCase(round.getSymbol())
+            || roundLegStatus == null
             || !Set.of("OPEN", "PARTIALLY_FILLED", "CLOSING").contains(roundLegStatus)) {
             if (current != null && runtimes.remove(key, current)) {
                 closeSubscription(current);
