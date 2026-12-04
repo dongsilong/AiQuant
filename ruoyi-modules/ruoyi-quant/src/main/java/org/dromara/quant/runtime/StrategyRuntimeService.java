@@ -6909,6 +6909,7 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                 runtime.userSubscription = null;
             }
         }
+        boolean interrupted = false;
         // The market subscription may have callbacks already inside the synchronous entry dispatch path.
         // Fence new callbacks above, then drain the entry critical section before releasing preparation
         // resources or the lease; otherwise an OPEN request could outlive this Runtime's lease.
@@ -6916,7 +6917,6 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
         preparationService.release(runtime.credential.getId(), runtime.symbol.getSymbol());
         // Drain in-flight protection/exit/entry-cleanup work without the market lock. Keep renewing
         // the lease while waiting so another node cannot take over a still-running exchange operation.
-        boolean interrupted = false;
         if (protectionTask != null) {
             try {
                 interrupted |= awaitTaskWithLeaseRenewal(runtime, protectionTask);
