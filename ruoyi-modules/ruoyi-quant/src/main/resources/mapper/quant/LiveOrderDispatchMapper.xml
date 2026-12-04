@@ -243,8 +243,7 @@ WHERE g.credential_id=#{credentialId}
   AND (#{symbol} IS NULL OR g.symbol=#{symbol})
   AND t.operation_type IN ('PROTECT_CREATE','PROTECT_CANCEL')
   AND t.dispatch_status IN ('DISPATCHING','UNKNOWN')
-ORDER BY g.updated_at ASC
-LIMIT 100]]></select>
+ORDER BY g.updated_at ASC, g.symbol ASC]]></select>
     <select id="ticketStatus" resultType="java.lang.String" timeout="3"><![CDATA[SELECT dispatch_status FROM quant_order_dispatch_ticket
 WHERE credential_id=#{credentialId} AND idempotency_key=#{key}]]></select>
     <select id="notExecutedTicketStatus" resultType="java.lang.String" timeout="3"><![CDATA[SELECT dispatch_status FROM quant_order_dispatch_ticket
