@@ -268,12 +268,25 @@ public class ProtectionOrderService {
             return false;
         }
         try {
-            confirmOnExchange(active.credentialId(), local, false);
-            boolean recovered = requireLiveDispatcher().activeDispatch(active.credentialId(), active.symbol()) == null;
-            if (!recovered) {
-                log.warn("策略启动前保护创建票据仍未恢复，保持启动阻断 accountId={} symbol={} clientAlgoId={}", active.credentialId(), active.symbol(), active.clientOrderId());
-            }
-            return recovered;
+            QuantPosition targetPosition = new QuantPosition();
+            targetPosition.setId(local.getPositionId());
+            targetPosition.setSymbol(local.getSymbol());
+            targetPosition.setPositionSide(local.getPositionSide());
+            targetPosition.setProtectionCycleKey(local.getPositionCycleKey());
+            return coordinated(active.credentialId(), targetPosition, local.getProtectionType(), () -> {
+                confirmOnExchange(active.credentialId(), local, false);
+                // Exchange confirmation and dispatch-ticket recovery do not update the
+                // protection-target ledger. Commit the exact confirmed intent before
+                // allowing this recovery path to report success.
+                if ("WORKING".equals(local.getStatus()) && targetLease.get() != null) {
+                    targetLease.get().confirmed(local, local.getStepIndex() == null ? 0 : local.getStepIndex());
+                }
+                boolean recovered = requireLiveDispatcher().activeDispatch(active.credentialId(), active.symbol()) == null;
+                if (!recovered) {
+                    log.warn("策略启动前保护创建票据仍未恢复，保持启动阻断 accountId={} symbol={} clientAlgoId={}", active.credentialId(), active.symbol(), active.clientOrderId());
+                }
+                return recovered;
+            });
         } catch (ProtectionOrderDefinitelyAbsentException absent) {
             // An exact absence proof is not a rejection fact. Retire only when this exact cycle
             // and every exchange open-state query independently prove that no exposure or order remains.
