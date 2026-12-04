@@ -92,6 +92,7 @@ class StrategyHedgeRoundExecutionServiceTest {
         verify(entryGuardService).isEntryClaimOwnedBy(2L, 3L, "BTCUSDT",
             round.getEntryKlineOpenTime().atZone(ZoneId.of("Asia/Shanghai")).toInstant());
         verify(roundService).save(round);
+        verify(leaseService).release(2L, 3L, "BTCUSDT");
     }
 
     @Test
@@ -139,6 +140,7 @@ class StrategyHedgeRoundExecutionServiceTest {
             any(), any(), any(), any(), anyInt(), any(), any(), any(), any(), any());
         verify(executionService).releaseUnsubmittedOpenReservations(3L,
             java.util.List.of("round-1:LONG:OPEN", "round-1:SHORT:OPEN"));
+        verify(leaseService).release(2L, 3L, "BTCUSDT");
     }
 
     @Test
