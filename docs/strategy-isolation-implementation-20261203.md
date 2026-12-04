@@ -2099,3 +2099,57 @@ JUnit/Maven和真实 MySQL 多节点崩溃恢复测试尚未执行；H2/Mockito�
 - [ ] Run 89 最新 HEAD Java 25 + MySQL 8.4 完整测试
 - [ ] MySQL 8.4 实际迁移重放与备份恢复演练
 - [ ] 目标环境 schema drift 与历史数据唯一键预检
+
+## 2026-12-05 迁移唯一索引定义与启动契约审查
+
+### 新发现
+
+此前迁移对唯一索引主要按索引名称判断存在性。MySQL 的 `information_schema.statistics` 同时提供索引列顺序、唯一属性和前缀长度；只核对名称会把同名但定义错误的索引误判为已迁移。
+
+该问题涉及两条交易隔离约束：
+- `quant_strategy_position_state`：`(instance_id, leg_key)` 唯一，确保同一实例的 SINGLE/LONG/SHORT 状态行不会互相覆盖。
+- `quant_strategy_runtime_lease`：`(credential_id, symbol, lease_type, scope_strategy_id)` 唯一，确保 TRADE 与 COMPUTE 租约作用域不会冲突。
+
+### 已实施修复
+
+1. `V20261125_01__dual_hedge_position_state.sql`
+   - 删除旧唯一索引前，先验证其定义确实为唯一的 `(instance_id)`。
+   - 新索引已存在时，验证唯一属性、列顺序和非前缀列；同名错误索引触发 SIGNAL 阻断，不自动删除/重建未知约束。
+   - 继续保留重复数据预检；历史行仍显式归入 `SINGLE`，不推断 LONG/SHORT。
+2. `V20261202_03__strategy_runtime_lease_scope.sql`
+   - 增加运行租约表存在性前置检查。
+   - 删除旧索引前核验旧唯一索引结构。
+   - 新作用域索引已存在时，验证唯一属性、列顺序和非前缀列；错误结构阻断迁移。
+   - 仍保留旧版本节点必须全部停机的发布约束。
+3. `ci-migration-idempotency.sh`
+   - 加入 position state 和 runtime lease 的历史结构 fixture。
+   - 验证两条迁移首次执行、二次执行、历史 SINGLE/TRADE/0 数据保留。
+   - 主动构造同名错误唯一索引，确认迁移必须失败，不能误判通过。
+
+### 相关提交
+
+- `c632cd67a17a87d6e75b0c8471408e5a2aa9bdea`：持仓唯一索引定义检查。
+- `0d80df1d8eba1c588b94ca7714ac181df90f5a0d`：运行租约唯一索引定义检查及表前置检查。
+- `dc243022c1f4051b4aa1665ff28cab45a3fab131`：扩展 MySQL 迁移索引回归脚本。
+- `483f0c51bdaecd2a7078e447de8c10b7db9a5b4c`：增加持仓索引前缀列阻断。
+- `b9ee28754468c441d332f1d6942f8b9460363a91`：增加租约索引前缀列阻断。
+
+### 自动化验证状态
+
+- Run 97：`47389187704`，head SHA `b9ee28754468c441d332f1d6942f8b9460363a91`。
+- MySQL 8.4 migration idempotency + index-contract step：已通过。
+- Java 25 Maven 测试：执行中；日志尚未生成可读取的最终结果。
+- Run 92（旧 head `61f9eb7`）仍在执行；其测试不包含本节新增索引契约修复，不能替代 Run 97。
+
+### 阶段标记
+
+- [x] 双开持仓唯一索引结构验证
+- [x] 运行租约唯一索引结构验证
+- [x] 错误同名索引必须阻断迁移的负向测试
+- [x] MySQL 8.4 重复执行测试覆盖上述两项迁移
+- [ ] Run 97 Java 25 Maven 完整测试结果
+- [ ] LIVE 启动守卫对索引前缀/错误结构的运行时检测
+- [ ] 全量历史迁移在空库、旧库、部分迁移库的矩阵演练
+- [ ] 目标环境 schema drift、重复键与备份恢复验收
+
+本节不调整整体代码实施和验证验收百分比：当前只证明新增迁移检查步骤通过，不代表全量 Java 测试或生产数据库迁移已验收。
