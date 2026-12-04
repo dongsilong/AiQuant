@@ -190,6 +190,7 @@ class OpenCapacityServiceTest {
         closedSlot(f, "old-long", "LONG", "RECOVERED", "FILLED");
         f.jdbc.update("INSERT INTO quant_open_capacity VALUES(1,'old-short',10,100,'BTCUSDT','SHORT',10,'RESERVED',TIMESTAMP '2020-01-01 00:00:00',CURRENT_TIMESTAMP)");
         f.jdbc.update("INSERT INTO quant_execution_record VALUES(1,'old-short','RECOVERED','FILLED')");
+        f.jdbc.update("INSERT INTO quant_strategy_position_state (instance_id,status,position_qty,direction,updated_at) VALUES(100,'CLOSED',23594,'SHORT',CURRENT_TIMESTAMP)");
         var outer = new org.springframework.transaction.support.TransactionTemplate(new DataSourceTransactionManager(Objects.requireNonNull(f.jdbc.getDataSource())));
         outer.executeWithoutResult(status -> {
             cleanup(f, List.of());
