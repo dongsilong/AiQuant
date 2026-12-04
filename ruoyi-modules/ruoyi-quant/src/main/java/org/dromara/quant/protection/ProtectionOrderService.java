@@ -148,9 +148,9 @@ public class ProtectionOrderService {
             return recoverProtectionCreate(active);
         }
         if ("CONFIG_SETTINGS".equals(active.operationType())) {
-            if (!Set.of("DISPATCHING", "UNKNOWN", "CONFIG_APPLIED").contains(active.dispatchStatus())) {
-                log.warn("配置派发票据状态不可恢复，保持策略启动阻断 accountId={} symbol={} dispatchStatus={}",
-                    credentialId, symbol, active.dispatchStatus());
+            if (!"CONFIG_APPLIED".equals(active.dispatchStatus())) {
+                log.warn("配置派发请求尚无已完成的交易所响应证据，保持策略启动阻断 accountId={} symbol={} dispatchKey={} dispatchStatus={}",
+                    credentialId, symbol, active.dispatchKey(), active.dispatchStatus());
                 return false;
             }
             return recoverConfigurationSettings(active);
@@ -161,14 +161,13 @@ public class ProtectionOrderService {
     }
 
     /**
-     * CONFIG_SETTINGS has no exchange order ID. Reconcile the immutable durable target
-     * by applying only mismatched settings, then independently query Binance again.
-     * Replaying the same target is safe even if an earlier timed-out request completes late:
-     * no different target can be installed while this account-symbol dispatch guard is held.
+     * CONFIG_APPLIED is persisted only after the original Binance writes returned and
+     * the requested settings were read back. DISPATCHING/UNKNOWN cannot prove that an
+     * earlier HTTP request has stopped, so they must never be replayed or released here.
      */
     private boolean recoverConfigurationSettings(LiveOrderDispatcher.ActiveDispatch active) {
         if (active == null || active.credentialId() == null || active.symbol() == null || active.dispatchKey() == null
-            || active.clientOrderId() == null) {
+            || active.clientOrderId() == null || !"CONFIG_APPLIED".equals(active.dispatchStatus())) {
             return false;
         }
         String[] identity = active.clientOrderId().split(":", -1);
@@ -193,71 +192,47 @@ public class ProtectionOrderService {
         }
         LiveOrderDispatcher dispatcher = requireLiveDispatcher();
         if (!dispatcher.matchesConfigurationIntent(active.credentialId(), active.symbol(), identity[1], expectedLeverage)) {
-            log.warn("配置派发票据目标与持久化配置意图不一致，禁止修改交易所配置并保持启动阻断 accountId={} symbol={} dispatchKey={} desiredMarginMode={} desiredLeverage={}",
+            log.warn("配置派发票据目标与持久化配置意图不一致，保持启动阻断 accountId={} symbol={} dispatchKey={} desiredMarginMode={} desiredLeverage={}",
                 active.credentialId(), active.symbol(), active.dispatchKey(), identity[1], expectedLeverage);
             return false;
         }
         try {
             var credentialEntity = executionApplicationService.requireCredential(active.credentialId());
             ExchangeGateway.Credential credential = executionApplicationService.toCredential(credentialEntity);
-            org.dromara.quant.exchange.ExchangeAccountPort.SymbolTradingSettings actual = gateway.querySymbolTradingSettings(credential, active.symbol());
-            if (actual == null || actual.symbol() == null || !active.symbol().equalsIgnoreCase(actual.symbol())) {
-                log.warn("配置派发回查未返回匹配的交易对，继续保持启动阻断 accountId={} symbol={} actualSymbol={}",
-                    active.credentialId(), active.symbol(), actual == null ? null : actual.symbol());
+            org.dromara.quant.exchange.ExchangeAccountPort.SymbolTradingSettings actual =
+                gateway.querySymbolTradingSettings(credential, active.symbol());
+            if (actual == null || actual.symbol() == null || !active.symbol().equalsIgnoreCase(actual.symbol())
+                || !identity[1].equalsIgnoreCase(actual.marginMode()) || !Integer.valueOf(expectedLeverage).equals(actual.leverage())) {
+                log.warn("已完成的配置派发与交易所当前配置不一致，禁止自动重写并保持启动阻断 accountId={} symbol={} dispatchKey={} desiredMarginMode={} desiredLeverage={} actualMarginMode={} actualLeverage={}",
+                    active.credentialId(), active.symbol(), active.dispatchKey(), identity[1], expectedLeverage,
+                    actual == null ? null : actual.marginMode(), actual == null ? null : actual.leverage());
                 return false;
             }
-            boolean marginModeMismatch = !identity[1].equalsIgnoreCase(actual.marginMode());
-            boolean leverageMismatch = !Integer.valueOf(expectedLeverage).equals(actual.leverage());
-            if (marginModeMismatch || leverageMismatch) {
-                var positions = gateway.queryPositions(credential, active.symbol());
-                if (positions == null || positions.stream().anyMatch(position -> position == null || position.symbol() == null
-                    || !active.symbol().equalsIgnoreCase(position.symbol()) || position.quantity() == null || position.quantity().signum() != 0)) {
-                    log.warn("配置派发恢复发现持仓事实未证明为空，禁止修改保证金或杠杆并保持启动阻断 accountId={} symbol={} dispatchKey={}",
-                        active.credentialId(), active.symbol(), active.dispatchKey());
-                    return false;
-                }
-                if (!isCurrentConfigurationDispatch(dispatcher, active)) {
-                    return false;
-                }
-                if (marginModeMismatch) {
-                    gateway.setMarginType(credential, active.symbol(), identity[1]);
-                    positions = gateway.queryPositions(credential, active.symbol());
-                    if (positions == null || positions.stream().anyMatch(position -> position == null || position.symbol() == null
-                        || !active.symbol().equalsIgnoreCase(position.symbol()) || position.quantity() == null || position.quantity().signum() != 0)) {
-                        log.warn("配置派发恢复设置保证金模式后发现持仓事实未证明为空，禁止继续修改杠杆并保持启动阻断 accountId={} symbol={} dispatchKey={}",
-                            active.credentialId(), active.symbol(), active.dispatchKey());
-                        return false;
-                    }
-                }
-                if (leverageMismatch || marginModeMismatch) {
-                    if (!isCurrentConfigurationDispatch(dispatcher, active)) {
-                        return false;
-                    }
-                    gateway.setLeverage(credential, active.symbol(), expectedLeverage);
-                }
+            if (!isCurrentConfigurationDispatch(dispatcher, active)) {
+                return false;
             }
             actual = gateway.querySymbolTradingSettings(credential, active.symbol());
             if (actual == null || actual.symbol() == null || !active.symbol().equalsIgnoreCase(actual.symbol())
                 || !identity[1].equalsIgnoreCase(actual.marginMode()) || !Integer.valueOf(expectedLeverage).equals(actual.leverage())) {
-                log.warn("配置派发重试后仍未达到持久化目标，继续保持启动阻断 accountId={} symbol={} desiredMarginMode={} desiredLeverage={} actualMarginMode={} actualLeverage={}",
-                    active.credentialId(), active.symbol(), identity[1], expectedLeverage,
-                    actual == null ? null : actual.marginMode(), actual == null ? null : actual.leverage());
+                log.warn("配置派发二次回查不一致，继续保持启动阻断 accountId={} symbol={} dispatchKey={}",
+                    active.credentialId(), active.symbol(), active.dispatchKey());
                 return false;
             }
             boolean recovered = dispatcher.recoveredConfigurationFromExchange(active.credentialId(), active.symbol(), active.dispatchKey(),
                 active.clientOrderId(), identity[1], expectedLeverage);
             if (recovered) {
-                log.info("配置派发未知状态已通过交易所实际配置核实并恢复 accountId={} symbol={} marginMode={} leverage={}",
+                log.info("已完成的配置派发通过交易所实际配置核实并恢复 accountId={} symbol={} marginMode={} leverage={}",
                     active.credentialId(), active.symbol(), identity[1], expectedLeverage);
             } else {
                 log.warn("交易所配置已匹配，但派发票据或持久化配置意图不匹配，继续保持启动阻断 accountId={} symbol={} dispatchKey={}",
                     active.credentialId(), active.symbol(), active.dispatchKey());
             }
             return recovered;
-        } catch (org.dromara.quant.exchange.ExchangeMarketPort.RequestDeferredException | org.dromara.quant.exchange.ExchangeMarketPort.RateLimitException ex) {
+        } catch (org.dromara.quant.exchange.ExchangeMarketPort.RequestDeferredException
+            | org.dromara.quant.exchange.ExchangeMarketPort.RateLimitException ex) {
             throw ex;
         } catch (RuntimeException ex) {
-            log.warn("配置派发未知状态核实失败，继续保持启动阻断 accountId={} symbol={} dispatchKey={} errorType={}",
+            log.warn("配置派发已完成状态核实失败，继续保持启动阻断 accountId={} symbol={} dispatchKey={} errorType={}",
                 active.credentialId(), active.symbol(), active.dispatchKey(), ex.getClass().getSimpleName());
             return false;
         }
@@ -517,8 +492,8 @@ public class ProtectionOrderService {
             return false;
         }
         if ("CONFIG_SETTINGS".equals(active.operationType())) {
-            if (!Set.of("DISPATCHING", "UNKNOWN", "CONFIG_APPLIED").contains(active.dispatchStatus())) {
-                throw new IllegalStateException("账户配置派发票据状态不可恢复：" + active.dispatchStatus() + "，派发阻断保持不变。");
+            if (!"CONFIG_APPLIED".equals(active.dispatchStatus())) {
+                throw new IllegalStateException("账户配置派发尚无原始请求已完成的证据，状态为 " + active.dispatchStatus() + "；禁止自动重放，派发阻断保持不变。");
             }
             return retryDeferredManualRecheck(() -> recoverConfigurationSettings(active));
         }
