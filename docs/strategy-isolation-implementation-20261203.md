@@ -1648,3 +1648,32 @@ JUnit/Maven与MySQL并发集成测试仍未执行。
 - JUnit/Maven 尚未执行；需要 JDK 25 和 Maven。
 - 本轮修改后代码实施：94%。
 - 验证验收：58%。
+
+
+## 本轮续审：交易所空仓快照关闭策略状态的并发与重试（2026-12-04）
+
+### 调用链审查
+
+`TradingReconciliationService.syncPositions()` 先通过 `markExchangePositionFlatIfUnchanged` 对 `quant_position` 执行旧数量/更新时间 CAS，只有本地持仓归零成功才调用 `markClosedByPositionId`。
+
+`markClosedByPositionId` 只选取指定 positionId 下非 CLOSED 状态；随后仅允许 OPEN、无 pending action、无恢复阻断的状态进入 `markClosedAwaitingCandleFence`。该状态保存最终经 `StrategyPositionStateService.save()` 的 ID+version 乐观锁更新。并发状态转换先提交时，旧快照更新影响行数为 0 并抛出 `StateConflictException`，不会覆盖新状态。
+
+若持仓数量 CAS 已成功、策略状态关闭遇到并发冲突，下一次对账仍会扫描该 position：查询条件包含数量非零或仍关联非 CLOSED 策略状态的持仓行；数量为零但策略状态未关闭时仍会再次进入 `markClosedByPositionId`。因此该窗口可重试，不会因为本地数量已归零而丢失关闭任务。
+
+多个策略腿中某一腿更新冲突会中断本轮循环，但其他未处理腿仍保留非 CLOSED 状态，后续对账可再次扫描。此处是失败后延迟收敛，不是覆盖或永久丢失。
+
+### 本轮测试
+
+新增：
+- `flatSnapshotDoesNotOverwriteConcurrentStrategyStateTransition`：模拟乐观锁冲突，确认原版本恢复且冲突抛出。
+- `repeatedFlatSnapshotDoesNotRewriteAlreadyClosedStrategyState`：重复空仓快照不再更新已关闭状态。
+
+### 生产改动判断
+
+未发现需要修改生产代码的缺陷。现有 ID+version 乐观锁、positionId范围约束和对账重试查询已构成有效保护；不额外引入新 Mapper SQL 或状态字段。
+
+### 验证限制与进度
+
+JUnit/Maven与多节点数据库并发集成测试尚未执行。
+- 代码实施：94%（本轮只增加测试与审查文档）。
+- 验证验收：58%。
