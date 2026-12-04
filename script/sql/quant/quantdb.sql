@@ -3517,6 +3517,8 @@ CREATE TABLE `quant_live_dispatch_guard`  (
   `credential_id` bigint NOT NULL,
   `symbol` varchar(32) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL,
   `active_dispatch_key` varchar(160) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NULL DEFAULT NULL,
+  `cleanup_owner_token` varchar(36) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NULL DEFAULT NULL COMMENT 'Current entry protection cleanup owner',
+  `cleanup_lease_until` datetime NULL DEFAULT NULL COMMENT 'Entry protection cleanup lease expiry',
   `updated_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (`credential_id`, `symbol`) USING BTREE
 ) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci COMMENT = 'Single unexpired in-flight exchange dispatch per account and symbol' ROW_FORMAT = Dynamic;
@@ -3524,15 +3526,15 @@ CREATE TABLE `quant_live_dispatch_guard`  (
 -- ----------------------------
 -- Records of quant_live_dispatch_guard
 -- ----------------------------
-INSERT INTO `quant_live_dispatch_guard` VALUES (2105976685374525441, 'BRUSDT', NULL, '2026-10-28 03:00:39');
-INSERT INTO `quant_live_dispatch_guard` VALUES (2105976685374525441, 'CHZUSDT', NULL, '2026-10-28 03:22:36');
-INSERT INTO `quant_live_dispatch_guard` VALUES (2105976685374525441, 'DOGSUSDT', NULL, '2026-10-28 03:22:42');
-INSERT INTO `quant_live_dispatch_guard` VALUES (2105976685374525441, 'ENAUSDT', NULL, '2026-10-28 03:22:39');
-INSERT INTO `quant_live_dispatch_guard` VALUES (2105976685374525441, 'ERAUSDT', NULL, '2026-10-28 03:22:47');
-INSERT INTO `quant_live_dispatch_guard` VALUES (2105976685374525441, 'ONDOUSDT', NULL, '2026-10-28 03:22:37');
-INSERT INTO `quant_live_dispatch_guard` VALUES (2105976685374525441, 'PIPPINUSDT', NULL, '2026-10-28 03:22:44');
-INSERT INTO `quant_live_dispatch_guard` VALUES (2105976685374525441, 'PUMPUSDT', NULL, '2026-10-28 03:22:46');
-INSERT INTO `quant_live_dispatch_guard` VALUES (2105976685374525441, 'SYNUSDT', NULL, '2026-10-28 03:22:41');
+INSERT INTO `quant_live_dispatch_guard` VALUES (2105976685374525441, 'BRUSDT', NULL, '2026-10-28 03:00:39', NULL, NULL);
+INSERT INTO `quant_live_dispatch_guard` VALUES (2105976685374525441, 'CHZUSDT', NULL, '2026-10-28 03:22:36', NULL, NULL);
+INSERT INTO `quant_live_dispatch_guard` VALUES (2105976685374525441, 'DOGSUSDT', NULL, '2026-10-28 03:22:42', NULL, NULL);
+INSERT INTO `quant_live_dispatch_guard` VALUES (2105976685374525441, 'ENAUSDT', NULL, '2026-10-28 03:22:39', NULL, NULL);
+INSERT INTO `quant_live_dispatch_guard` VALUES (2105976685374525441, 'ERAUSDT', NULL, '2026-10-28 03:22:47', NULL, NULL);
+INSERT INTO `quant_live_dispatch_guard` VALUES (2105976685374525441, 'ONDOUSDT', NULL, '2026-10-28 03:22:37', NULL, NULL);
+INSERT INTO `quant_live_dispatch_guard` VALUES (2105976685374525441, 'PIPPINUSDT', NULL, '2026-10-28 03:22:44', NULL, NULL);
+INSERT INTO `quant_live_dispatch_guard` VALUES (2105976685374525441, 'PUMPUSDT', NULL, '2026-10-28 03:22:46', NULL, NULL);
+INSERT INTO `quant_live_dispatch_guard` VALUES (2105976685374525441, 'SYNUSDT', NULL, '2026-10-28 03:22:41', NULL, NULL);
 
 -- ----------------------------
 -- Table structure for quant_live_recovery_audit
