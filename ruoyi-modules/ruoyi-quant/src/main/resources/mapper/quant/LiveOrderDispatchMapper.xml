@@ -107,11 +107,11 @@ WHERE credential_id=#{credentialId} AND symbol=#{symbol}
     <update id="claim" timeout="3"><![CDATA[UPDATE quant_live_dispatch_guard
 SET active_dispatch_key=#{key}, updated_at=UTC_TIMESTAMP()
 WHERE credential_id=#{credentialId} AND symbol=#{symbol}
-  AND active_dispatch_key IS NULL AND cleanup_owner_token IS NULL]]></update>
+  AND active_dispatch_key IS NULL AND cleanup_owner_token IS NULL AND cleanup_lease_until IS NULL]]></update>
     <update id="claimWithLease" timeout="3"><![CDATA[UPDATE quant_live_dispatch_guard
 SET active_dispatch_key=#{key}, updated_at=UTC_TIMESTAMP()
 WHERE credential_id=#{credentialId} AND symbol=#{symbol}
-  AND active_dispatch_key IS NULL AND cleanup_owner_token IS NULL
+  AND active_dispatch_key IS NULL AND cleanup_owner_token IS NULL AND cleanup_lease_until IS NULL
   AND EXISTS (
       SELECT 1 FROM quant_strategy_runtime_lease l
       WHERE l.credential_id=#{credentialId} AND l.symbol=#{symbol}
