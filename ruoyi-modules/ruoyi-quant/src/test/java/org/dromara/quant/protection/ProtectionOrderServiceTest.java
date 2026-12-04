@@ -1866,6 +1866,19 @@ class ProtectionOrderServiceTest {
         verify(dispatcher).recoveredFromExchange(1L, "BTCUSDT", "cancel-key", local.getClientOrderId(), 55L);
     }
 
+
+    @Test
+    void accountProtectionRecoveryContinuesAfterOneSymbolLookupThrows() {
+        var first = new LiveOrderDispatcher.ActiveDispatch(1L, "AAAUSDT", "create-key", "PROTECT_CREATE", "algo-create", "UNKNOWN", null);
+        var second = new LiveOrderDispatcher.ActiveDispatch(1L, "BBBUSDT", "cancel-key", "PROTECT_CANCEL", "algo-cancel", "UNKNOWN", null);
+        when(dispatcher.activeProtectionDispatches(1L, null)).thenReturn(List.of(first, second));
+        when(mapper.selectOne(any())).thenThrow(new IllegalStateException("simulated local lookup failure")).thenReturn(null);
+
+        assertEquals(0, service.recoverUnresolvedProtectionDispatches(1L, null));
+
+        verify(mapper, times(2)).selectOne(any());
+    }
+
     @Test
     void startupRecoversExactProtectionCreateTicketAfterPersistingExchangeOrder() {
         QuantProtectionOrder local = order();
