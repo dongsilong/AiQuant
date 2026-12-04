@@ -109,8 +109,9 @@ class StrategyPositionProjectionAuditTest {
               (1,'BTCUSDT',101,201,7,8,'BUY','LONG',1,10,0.1,0,TIMESTAMP '2026-11-30 00:00:01')
             """);
         jdbc.update("""
-            INSERT INTO quant_order VALUES
-              (501,1,7,8,'BTCUSDT',201,'BUY','FILLED','LONG',1,1,TIMESTAMP '2026-11-30 00:00:05')
+            INSERT INTO quant_order
+  (id,credential_id,strategy_id,strategy_instance_id,symbol,exchange_order_id,side,status,position_side,original_quantity,executed_quantity,updated_at)
+VALUES (501,1,7,8,'BTCUSDT',201,'BUY','FILLED','LONG',1,1,TIMESTAMP '2026-11-30 00:00:05')
             """);
         jdbc.update("UPDATE quant_order SET average_price=10,price_tick_size_snapshot=0.01 WHERE exchange_order_id=201");
         jdbc.update("""
