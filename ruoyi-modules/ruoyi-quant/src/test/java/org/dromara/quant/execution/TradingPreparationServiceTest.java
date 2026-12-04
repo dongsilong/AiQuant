@@ -205,6 +205,7 @@ class TradingPreparationServiceTest {
         when(dispatcher.beginConfigurationChange(eq(1L), eq("BTCUSDT"), anyString(), eq("ISOLATED"), eq(10))).thenAnswer(inv ->
             new LiveOrderDispatcher.ConfigurationReservation(new LiveOrderDispatcher.Ticket(1L, "BTCUSDT", inv.getArgument(2)),
                 "ISOLATED", 10, "ISOLATED", 10, false));
+        when(dispatcher.isCurrentConfigurationTicket(any())).thenReturn(true);
         return dispatcher;
     }
 
@@ -238,6 +239,27 @@ class TradingPreparationServiceTest {
         sequence.verify(dispatcher).configurationIntentApplied(reservation);
         sequence.verify(dispatcher).configurationApplied(reservation.ticket());
         verify(gateway, never()).setMarginType(any(), any(), any());
+    }
+
+    @Test
+    void liveConfigurationStopsBeforeLeverageWhenRecoveryHasReleasedItsTicket() throws Exception {
+        ready();
+        var dispatcher = liveDispatcher();
+        var reservation = new LiveOrderDispatcher.ConfigurationReservation(
+            new LiveOrderDispatcher.Ticket(1L, "BTCUSDT", "config-change"), "CROSSED", 5, "ISOLATED", 10, true);
+        when(dispatcher.beginConfigurationChange(eq(1L), eq("BTCUSDT"), anyString(), eq("ISOLATED"), eq(10))).thenReturn(reservation);
+        when(dispatcher.isCurrentConfigurationTicket(reservation)).thenReturn(true, false);
+        when(gateway.querySymbolTradingSettings(any(), eq("BTCUSDT"))).thenReturn(
+            new org.dromara.quant.exchange.ExchangeAccountPort.SymbolTradingSettings("BTCUSDT", "CROSSED", 5));
+        service.setLiveOrderDispatcher(dispatcher);
+
+        service.request(1L, liveCredential(), "BTCUSDT", 10, "ISOLATED", approvedLive()).get(3, TimeUnit.SECONDS);
+
+        verify(gateway).setMarginType(any(), eq("BTCUSDT"), eq("ISOLATED"));
+        verify(gateway, never()).setLeverage(any(), any(), anyInt());
+        verify(dispatcher).unknown(reservation.ticket());
+        verify(dispatcher, never()).configurationApplied(any());
+        verify(dispatcher, times(2)).isCurrentConfigurationTicket(reservation);
     }
 
     @Test
