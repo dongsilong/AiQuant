@@ -180,7 +180,7 @@ class DualHedgeLegClosePersistenceServiceTest {
         assertEquals(new BigDecimal("1"), position.getQuantity());
         assertEquals(new BigDecimal("1"), state.getPositionQty());
         verify(positionMapper).updateVerifiedPartialPosition(eq(201L), eq(3L), eq("BTCUSDT"), eq("LONG"),
-            eq(new BigDecimal("2")), eq(position.getUpdatedAt()), eq(BigDecimal.ONE), any(), any(), any(), any(), eq(10), any());
+            eq(new BigDecimal("2")), eq(LocalDateTime.of(2026, 12, 4, 12, 0)), eq(BigDecimal.ONE), any(), any(), any(), any(), eq(10), any());
         verify(stateService).save(state);
         verify(roundService, never()).markLegClosed(anyString(), anyString());
     }
