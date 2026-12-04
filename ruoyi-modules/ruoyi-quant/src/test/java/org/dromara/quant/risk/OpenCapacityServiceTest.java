@@ -453,6 +453,21 @@ class OpenCapacityServiceTest {
     }
 
     @Test
+    void capacityReleasePathsAcquireCredentialLockBeforeConditionalUpdate() {
+        Fixture f = fixture(2, 2);
+        reserve(f.first, command(1L, 10L, 100L, "BTCUSDT", "failed"), BigDecimal.TEN, List.of());
+        f.jdbc.update("INSERT INTO quant_execution_record VALUES (1,'failed','FAILED','NEW')");
+        f.first.releaseFailed(1L, "failed");
+        assertEquals("RELEASED", f.jdbc.queryForObject(
+            "SELECT status FROM quant_open_capacity WHERE idempotency_key='failed'", String.class));
+
+        reserve(f.first, command(1L, 10L, 101L, "ETHUSDT", "not-dispatched"), BigDecimal.TEN, List.of());
+        f.first.releaseNotDispatched(1L, "not-dispatched");
+        assertEquals("RELEASED", f.jdbc.queryForObject(
+            "SELECT status FROM quant_open_capacity WHERE idempotency_key='not-dispatched'", String.class));
+    }
+
+    @Test
     void readOnlyRetryCheckDoesNotCreateRecordsAndRecognizesLateFailedExecution() {
         Fixture f = fixture(1, 1);
         reserve(f.first, command(1L, 10L, 100L, "BTCUSDT", "old"), BigDecimal.TEN, List.of());
@@ -523,6 +538,12 @@ class OpenCapacityServiceTest {
         var factoryBean = new org.mybatis.spring.SqlSessionFactoryBean();
         factoryBean.setDataSource(source);
         factoryBean.setConfiguration(configuration);
+        try {
+            factoryBean.setMapperLocations(new org.springframework.core.io.support.PathMatchingResourcePatternResolver()
+                .getResources("classpath*:mapper/quant/OpenCapacityMapper.xml"));
+        } catch (java.io.IOException ex) {
+            throw new IllegalStateException("Cannot load capacity mapper XML", ex);
+        }
         try {
             var factory = Objects.requireNonNull(factoryBean.getObject());
             var session = new org.mybatis.spring.SqlSessionTemplate(factory);
