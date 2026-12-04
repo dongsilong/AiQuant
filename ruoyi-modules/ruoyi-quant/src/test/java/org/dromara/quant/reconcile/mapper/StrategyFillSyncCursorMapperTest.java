@@ -20,7 +20,7 @@ class StrategyFillSyncCursorMapperTest {
     void cursorAdvancesMonotonicallyAndListsKnownSymbols() throws Exception {
         var source = new DriverManagerDataSource("jdbc:h2:mem:fill_cursor_" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE", "sa", "");
         var jdbc = new JdbcTemplate(source);
-        jdbc.execute("CREATE ALIAS UTC_TIMESTAMP AS $ java.time.LocalDateTime utcTimestamp(Integer precision) { return java.time.LocalDateTime.ofInstant(java.time.Instant.now(), java.time.ZoneOffset.UTC); } $");
+        jdbc.execute("CREATE ALIAS UTC_TIMESTAMP AS $$ java.time.LocalDateTime utcTimestamp(Integer precision) { return java.time.LocalDateTime.ofInstant(java.time.Instant.now(), java.time.ZoneOffset.UTC); } $$");
         jdbc.execute("""
             CREATE TABLE quant_trade_history_collection_lease (
               credential_id BIGINT NOT NULL, symbol VARCHAR(32) NOT NULL,
