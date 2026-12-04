@@ -54,6 +54,7 @@ class TradeDecisionRepositoryTest {
         }
         sqlSession = new SqlSessionFactoryBuilder().build(configuration).openSession(true);
         repository = new TradeDecisionLogRepository(sqlSession.getMapper(TradeDecisionLogMapper.class));
+        org.springframework.test.util.ReflectionTestUtils.setField(repository, "quantProperties", new org.dromara.quant.config.QuantProperties());
     }
 
     @AfterEach
