@@ -31,6 +31,11 @@ public interface OpenCapacityMapper {
     int insertReservation(@Param("credentialId") Long credentialId, @Param("key") String key, @Param("strategyId") Long strategyId, @Param("instanceId") Long instanceId, @Param(
         "symbol") String symbol, @Param("direction") String direction, @Param("margin") BigDecimal margin);
 
+    int reactivateReservation(@Param("credentialId") Long credentialId, @Param("key") String key, @Param("strategyId") Long strategyId, @Param("instanceId") Long instanceId,
+                              @Param("symbol") String symbol, @Param("direction") String direction, @Param("margin") BigDecimal margin);
+
+    int countReservation(@Param("credentialId") Long credentialId, @Param("key") String key);
+
     Long countActiveLocalPositions(@Param("credentialId") Long credentialId, @Param("symbol") String symbol);
 
     List<String> closedKeys(@Param("credentialId") Long credentialId, @Param("instanceId") Long instanceId, @Param("symbol") String symbol);
