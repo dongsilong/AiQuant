@@ -59,6 +59,43 @@ class DualHedgeLegClosePersistenceServiceTest {
     }
 
     @Test
+    void persistsVerifiedPartialFirstProfitOnceAndClearsPendingIntentAtomically() {
+        QuantStrategyPositionState state = state();
+        state.setStatus("EXIT_PENDING");
+        state.setPendingAction("FIRST_TAKE_PROFIT");
+        state.setPendingIdempotencyKey("partial-close");
+        state.setPendingOrderTime(System.currentTimeMillis());
+        state.setPendingTargetQuantity(new BigDecimal("2"));
+        state.setFirstTakeProfitTargetQty(BigDecimal.ONE);
+        state.setFirstTakeProfitExecutedQty(BigDecimal.ZERO);
+        state.setFirstTakeProfitLocalExecutedQty(BigDecimal.ZERO);
+        QuantPosition position = position();
+        when(positionMapper.updateById(position)).thenReturn(1);
+        when(roundService.findByRoundKey("round-1")).thenReturn(round());
+
+        service.persistRecoveredPartialClose(state, position, round(), "LONG",
+            BigDecimal.ONE, BigDecimal.ONE);
+
+        assertEquals(BigDecimal.ONE, position.getQuantity());
+        assertEquals(BigDecimal.ONE, state.getPositionQty());
+        assertEquals(BigDecimal.ONE, state.getFirstTakeProfitExecutedQty());
+        assertEquals(BigDecimal.ONE, state.getFirstTakeProfitLocalExecutedQty());
+        assertEquals("OPEN", state.getStatus());
+        assertEquals(true, state.getRecoveryRequired());
+        assertEquals(false, state.getUnsafeRecovery());
+        assertEquals(null, state.getPendingAction());
+        assertEquals(null, state.getPendingTargetQuantity());
+        verify(stateService).clearPendingOrderFacts(state);
+        verify(stateService).save(state);
+        verify(roundService, never()).markLegClosed(anyString(), anyString());
+
+        assertThrows(IllegalStateException.class, () -> service.persistRecoveredPartialClose(
+            state, position, round(), "LONG", BigDecimal.ONE, BigDecimal.ONE));
+        assertEquals(BigDecimal.ONE, state.getFirstTakeProfitExecutedQty());
+        verify(positionMapper, times(1)).updateById(position);
+    }
+
+    @Test
     void refusesExitPendingWhenTargetDoesNotCoverWholeLeg() {
         QuantStrategyPositionState state = state();
         state.setStatus("EXIT_PENDING");
