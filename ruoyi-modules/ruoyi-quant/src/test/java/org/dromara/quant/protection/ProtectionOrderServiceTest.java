@@ -1879,6 +1879,19 @@ class ProtectionOrderServiceTest {
         verify(mapper, times(2)).selectOne(any());
     }
 
+
+    @Test
+    void accountProtectionCancelRecoveryContinuesAfterOneSymbolLookupThrows() {
+        var first = new LiveOrderDispatcher.ActiveDispatch(1L, "AAAUSDT", "cancel-key-a", "PROTECT_CANCEL", "algo-a", "UNKNOWN", null);
+        var second = new LiveOrderDispatcher.ActiveDispatch(1L, "BBBUSDT", "cancel-key-b", "PROTECT_CANCEL", "algo-b", "UNKNOWN", null);
+        when(dispatcher.activeProtectionCancels(1L, null)).thenReturn(List.of(first, second));
+        when(mapper.selectOne(any())).thenThrow(new IllegalStateException("simulated local lookup failure")).thenReturn(null);
+
+        assertEquals(0, service.recoverUnresolvedProtectionCancels(1L, null));
+
+        verify(mapper, times(2)).selectOne(any());
+    }
+
     @Test
     void startupRecoversExactProtectionCreateTicketAfterPersistingExchangeOrder() {
         QuantProtectionOrder local = order();
