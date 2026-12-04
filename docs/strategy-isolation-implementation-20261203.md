@@ -445,3 +445,14 @@
 - 本轮尚未新增针对该服务分支的自动化测试，也未执行 Maven/JUnit；需要补充 FINISHED/PARTIALLY_FILLED 保留引用、CANCELED 零成交恢复清理的服务层测试，并在 JDK 25/MySQL 环境执行。故本项标记为代码修复待测试验收。
 - 总体代码实施进度：67%；验证进度：58%。
 
+
+### 2026-12-04 previous 保护引用服务层回归测试
+
+- 新增 `ProtectionOrderServiceTest` 三个场景，使用 H2 + MyBatis 真实 `ProtectionTargetCoordinator` 状态表，并将协调器租约注入服务当前线程，直接验证 `cancelSuperseded` 的清理门禁：
+  1. previous 保护单为 FINISHED 且有成交量，必须失败关闭并保留 `previous_order_id` 与替换 `pending_order_id`；
+  2. previous 保护单为 PARTIALLY_FILLED，必须失败关闭并保留两个引用；
+  3. previous 保护单已持久化为 CANCELED 且成交量为零时，允许恢复清理 previous 引用，保留替换 pending，且不向交易所重复发送撤单。
+- 这些测试不模拟 Binance 查询/撤单回执，验证的是服务层对已持久化账本状态的门禁决策及真实目标表状态变化。测试通过反射调用私有协调方法并注入 ThreadLocal 租约，属于针对内部状态分支的单元/数据库混合测试；后续仍需端到端调用入口验证。
+- 本轮仅新增 `ProtectionOrderServiceTest.java` 和实施文档，无生产代码及数据库结构修改。Maven/JUnit 尚未执行，不能标记测试通过。
+- 总体代码实施进度：67%；验证进度：58%。
+
