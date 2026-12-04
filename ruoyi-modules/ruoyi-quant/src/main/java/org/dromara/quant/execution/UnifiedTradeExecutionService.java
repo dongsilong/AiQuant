@@ -598,7 +598,7 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
                     executionRecordService.paperSettled(reservation.record());
                 }
             } catch (RuntimeException ledgerEx) {
-                // 交易所已经返回订单结果；本地账本失败不能把执行事实改写为 FAILED。由恢复/对账补齐账本。
+                // 执行结果已生成；本地账本失败不能改写为 FAILED。真实订单由交易所恢复补齐，PAPER 由本地结算恢复补齐。
                 throw ledgerEx;
             }
             if (testnetDispatchTicketCreated) {
