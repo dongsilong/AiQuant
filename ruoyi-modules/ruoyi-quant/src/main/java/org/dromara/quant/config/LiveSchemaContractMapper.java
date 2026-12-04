@@ -29,4 +29,6 @@ public interface LiveSchemaContractMapper {
 
     List<String> strategyInstanceCreationColumns();
 
+    List<String> executionRunModeColumns();
+
 }
