@@ -47,7 +47,8 @@ public class PaperExecutionRecoveryService {
      */
     public void recover(QuantExecutionRecord candidate) {
         if (candidate == null || candidate.getId() == null || candidate.getCredentialId() == null
-            || candidate.getIdempotencyKey() == null || candidate.getIdempotencyKey().isBlank()) {
+            || candidate.getIdempotencyKey() == null || candidate.getIdempotencyKey().isBlank()
+            || candidate.getClientOrderId() == null || candidate.getClientOrderId().isBlank()) {
             return;
         }
         LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
@@ -62,7 +63,8 @@ public class PaperExecutionRecoveryService {
             }
             List<QuantOrder> orders = orderMapper.selectList(new LambdaQueryWrapper<QuantOrder>()
                 .eq(QuantOrder::getCredentialId, record.getCredentialId())
-                .eq(QuantOrder::getIdempotencyKey, record.getIdempotencyKey()));
+                .eq(QuantOrder::getClientOrderId, record.getClientOrderId())
+                .eq(QuantOrder::getIdempotencyKey, record.getClientOrderId()));
             if (orders.size() > 1) {
                 throw new IllegalStateException("PAPER 执行幂等键对应多条本地订单，拒绝自动恢复");
             }
@@ -97,6 +99,7 @@ public class PaperExecutionRecoveryService {
             && Objects.equals(record.getStrategyId(), order.getStrategyId())
             && Objects.equals(record.getStrategyInstanceId(), order.getStrategyInstanceId())
             && record.getSymbol() != null && record.getSymbol().equalsIgnoreCase(order.getSymbol())
+            && record.getClientOrderId() != null && record.getClientOrderId().equals(order.getClientOrderId())
             && "FILLED".equalsIgnoreCase(order.getStatus())
             && order.getExchangeOrderId() == null
             && original != null && original.signum() > 0
