@@ -669,3 +669,14 @@
 - 严格安全的边界：只有在能够证明旧发送进程/请求不再可能继续影响交易所后，才允许将旧配置票据交给新发送者。可行的运营级降级是：对进程崩溃遗留且无法证明请求终止的 CONFIG_SETTINGS 票据保持阻断，先确认原节点已停止并等待其在途请求最大时限，再由人工精确复核/恢复；不能自动仅凭租约过期接管。若未来需要自动高可用接管，必须有交易所侧 fencing/idempotency/version 条件，或由可强制终止旧执行者的单写者代理提供可证明的执行者隔离；普通数据库租约本身不够。
 - 本轮为架构审查与决策记录，无生产代码、Mapper SQL、数据库结构或测试源码修改。避免引入没有安全收益的新表/字段。下一步应审查现有 CONFIG_SETTINGS 对 `DISPATCHING`、`UNKNOWN`、`CONFIG_APPLIED` 的自动恢复准入条件，重点判断哪些状态能证明原请求已经结束；对无法证明的状态应保持阻断，而不是以租约过期推断安全。
 - 总体代码实施进度维持74%；验证验收进度维持58%。本轮不增加进度：仅完成设计边界审查，尚无构建、自动化测试或交易所验证。
+
+
+### 2026-12-04 CONFIG_SETTINGS 恢复仅允许已完成请求的只读核验
+
+- 发现现有 DISPATCHING、UNKNOWN 自动恢复路径存在关键安全缺陷：当 Binance 当前配置与持久化目标不一致时，恢复节点会再次调用 setMarginType/setLeverage，随后读回并释放 guard。原始 HTTP 请求可能仍在途，旧请求可在 guard 释放后迟到生效，覆盖后续不同配置。
+- 核实 CONFIG_APPLIED 的写入时序：正常 LIVE 配置流程只有在原始设置请求均已返回、Binance 配置读回与目标一致、配置意图迁移完成后，才调用 configurationApplied() 将票据写为 CONFIG_APPLIED；随后才释放 guard。因此它是当前唯一能证明原始设置请求已经完成并读回成功的持久状态。
+- 收紧 ProtectionOrderService：策略启动自动恢复和人工 recheck 对 CONFIG_SETTINGS 只接受 CONFIG_APPLIED；DISPATCHING、UNKNOWN 一律保持 guard 与启动阻断，不再尝试读回后重放配置请求。对 CONFIG_APPLIED 只执行两次只读交易所配置核验，必须与原目标一致且票据身份仍匹配，才恢复并释放；若实际配置不一致，不自动改写，保持阻断。
+- 收紧 LiveOrderDispatchMapper.xml 的 recoverConfiguration SQL：状态条件从 DISPATCHING/UNKNOWN/CONFIG_APPLIED 改为仅 CONFIG_APPLIED，形成服务层与数据库层双重门禁。
+- 更新 ProtectionOrderServiceTest：保留 CONFIG_APPLIED 精确读回恢复和查询调度延迟重试测试；将 UNKNOWN 自动收敛/重放测试改为验证 UNKNOWN 即使交易所配置不同也不查询、不写入、不释放；新增 DISPATCHING 保持阻断测试；UNKNOWN 人工 recheck 无交易所请求测试。
+- 重要限制：DISPATCHING/UNKNOWN 可能因此长期占用账户-交易对 guard，直到有可证明原请求终止的人工处置机制；这是当前没有交易所 fencing 能力时的安全取舍，不能以 TTL 或单次读回自动解锁。本轮未新增数据库表/字段，也未改变保护订单恢复语义。
+- 生产代码、Mapper、测试源码及本文档已修改；JUnit/Maven 尚未运行，CI 状态以提交后的实际查询为准。总体代码实施进度按本轮修复后更新，验证验收仍不得因新增测试源码而提升。
