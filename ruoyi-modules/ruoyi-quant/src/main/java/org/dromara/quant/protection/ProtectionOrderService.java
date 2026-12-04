@@ -461,8 +461,16 @@ public class ProtectionOrderService {
         if (symbol == null || symbol.isBlank()) {
             int recovered = 0;
             for (LiveOrderDispatcher.ActiveDispatch active : requireLiveDispatcher().activeProtectionDispatches(credentialId, null)) {
-                if (recoverProtectionDispatch(active)) {
-                    recovered++;
+                try {
+                    if (recoverProtectionDispatch(active)) {
+                        recovered++;
+                    }
+                } catch (org.dromara.quant.exchange.ExchangeMarketPort.RequestDeferredException
+                    | org.dromara.quant.exchange.ExchangeMarketPort.RateLimitException ex) {
+                    throw ex;
+                } catch (RuntimeException ex) {
+                    log.warn("单个交易对保护派发恢复异常，保留该交易对门禁并继续处理其他交易对 accountId={} symbol={} dispatchKey={} operationType={} errorType={}",
+                        active.credentialId(), active.symbol(), active.dispatchKey(), active.operationType(), ex.getClass().getSimpleName(), ex);
                 }
             }
             return recovered;
