@@ -320,6 +320,8 @@ public class StrategyHedgeRoundExecutionService {
         round.setLongLegStatus(StrategyHedgeRoundService.LEG_FAILED);
         round.setShortLegStatus(StrategyHedgeRoundService.LEG_FAILED);
         roundService.save(round);
+        // Both legs are still definitely unsubmitted; release the trade lease only after the abort fact is durable.
+        leaseService.release(round.getInstanceId(), round.getCredentialId(), round.getSymbol());
     }
 
     private static void requireDispatchable(QuantStrategyHedgeRound round, BigDecimal referencePrice, Instant eventTime) {
