@@ -284,6 +284,14 @@ public class OpenCapacityService {
             if (!reserve) {
                 return;
             }
+            int reactivated = mapper.reactivateReservation(command.credentialId(), command.idempotencyKey(), command.strategyId(),
+                command.strategyInstanceId(), command.symbol().toUpperCase(Locale.ROOT), direction, margin);
+            if (reactivated == 1) {
+                return;
+            }
+            if (mapper.countReservation(command.credentialId(), command.idempotencyKey()) > 0) {
+                throw new CapacityBlockedException("已释放的开仓幂等键绑定了不同的策略、交易对、方向或保证金参数");
+            }
             mapper.insertReservation(command.credentialId(), command.idempotencyKey(), command.strategyId(), command.strategyInstanceId(),
                 command.symbol().toUpperCase(Locale.ROOT), direction, margin);
     }
