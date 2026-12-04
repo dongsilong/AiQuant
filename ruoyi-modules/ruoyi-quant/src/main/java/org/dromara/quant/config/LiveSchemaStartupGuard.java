@@ -187,7 +187,7 @@ public class LiveSchemaStartupGuard implements ApplicationRunner {
             if (missingRuntimeLeaseDependencyColumns.contains("quant_credential|credential_runtime_version")) {
                 requiredMigrations.add("script/sql/quant/V20261117_01__credential_runtime_version.sql");
             }
-            if (missingRuntimeLeaseDependencyColumns.stream().anyMatch(c -> c.startsWith("quant_strategy_position_state|"))) {
+            if (missingRuntimeLeaseDependencyColumns.contains("quant_strategy_position_state|leg_key")) {
                 requiredMigrations.add("script/sql/quant/V20261125_01__dual_hedge_position_state.sql");
             }
             if (!missingExecutionRunModeColumns.isEmpty()) {
