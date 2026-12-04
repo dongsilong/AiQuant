@@ -11,6 +11,7 @@ import org.mybatis.spring.SqlSessionTemplate;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -58,6 +59,8 @@ class StrategyFillAllocationServiceTest {
         var bean = new SqlSessionFactoryBean();
         bean.setDataSource(ds);
         bean.setConfiguration(config);
+        bean.setMapperLocations(new PathMatchingResourcePatternResolver()
+            .getResources("classpath*:mapper/quant/*.xml"));
         var mapper = new SqlSessionTemplate(Objects.requireNonNull(bean.getObject())).getMapper(StrategyFillAllocationMapper.class);
         var projector = readyProjector();
         return new Fixture(new StrategyFillAllocationService(mapper, projector), jdbc, mapper, projector);
