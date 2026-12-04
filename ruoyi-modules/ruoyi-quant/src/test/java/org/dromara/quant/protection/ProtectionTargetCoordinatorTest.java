@@ -254,6 +254,47 @@ class ProtectionTargetCoordinatorTest {
         }
     }
 
+    @Test
+    void terminalReferenceCleanupRollsBackTogetherAndCanRecover() {
+        var f = fixture();
+        try (var lease = f.first.acquire(1L, f.position, "HARD_STOP")) {
+            var original = order(10);
+            lease.prepare(original, 0, null,
+                row -> f.jdbc.update("INSERT INTO test_order VALUES (?,?)", row.getId(), row.getClientOrderId()));
+            lease.confirmed(original, 0);
+
+            var replacement = order(11);
+            lease.prepare(replacement, 0, original,
+                row -> f.jdbc.update("INSERT INTO test_order VALUES (?,?)", row.getId(), row.getClientOrderId()));
+
+            // 替换订单仍 pending 时，约束旧单引用不能提前清空。
+            f.jdbc.execute("ALTER TABLE quant_protection_target ADD CONSTRAINT keep_previous_while_pending " +
+                "CHECK (pending_order_id IS NULL OR previous_order_id IS NOT NULL)");
+            assertThrows(RuntimeException.class, () -> lease.markOrderTerminal(original));
+
+            var afterRollback = lease.state();
+            assertEquals(10L, afterRollback.currentOrderId());
+            assertEquals(10L, afterRollback.previousOrderId());
+            assertEquals(11L, afterRollback.pendingOrderId());
+
+            // 故障解除后，用同一旧订单身份重试清理，再确认原替换意图。
+            f.jdbc.execute("ALTER TABLE quant_protection_target DROP CONSTRAINT keep_previous_while_pending");
+            lease.markOrderTerminal(original);
+            var afterCleanup = lease.state();
+            assertNull(afterCleanup.currentOrderId());
+            assertNull(afterCleanup.previousOrderId());
+            assertEquals(11L, afterCleanup.pendingOrderId());
+
+            lease.confirmed(replacement, 0);
+            lease.cleaned();
+            var recovered = lease.state();
+            assertEquals(11L, recovered.currentOrderId());
+            assertNull(recovered.pendingOrderId());
+            assertNull(recovered.previousOrderId());
+        }
+        assertEquals(2, f.jdbc.queryForObject("SELECT COUNT(*) FROM test_order", Integer.class));
+    }
+
     private record Fixture(JdbcTemplate jdbc, ProtectionTargetCoordinator first, ProtectionTargetCoordinator second, QuantPosition position) {
     }
 }
