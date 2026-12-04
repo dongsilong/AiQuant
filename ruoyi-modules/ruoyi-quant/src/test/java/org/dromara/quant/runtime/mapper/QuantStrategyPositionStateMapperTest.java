@@ -4,6 +4,9 @@ import org.apache.ibatis.builder.xml.XMLMapperBuilder;
 import org.apache.ibatis.mapping.BoundSql;
 import org.apache.ibatis.session.Configuration;
 import org.apache.ibatis.io.Resources;
+import com.baomidou.mybatisplus.annotation.FieldStrategy;
+import com.baomidou.mybatisplus.annotation.TableField;
+import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -29,6 +32,16 @@ class QuantStrategyPositionStateMapperTest {
 
         assertTrue(sql.contains("instance_id = ? and leg_key = ? and position_id = ?"), sql);
         assertTrue(sql.contains("position_cycle_key = ? and status <> 'closed'"), sql);
+    }
+
+    @Test
+    void returnPeakFieldIsExcludedFromGenericEntityUpdates() throws Exception {
+        TableField mapping = QuantStrategyPositionState.class
+            .getDeclaredField("maximumReturnRate").getAnnotation(TableField.class);
+
+        org.junit.jupiter.api.Assertions.assertNotNull(mapping);
+        org.junit.jupiter.api.Assertions.assertEquals(FieldStrategy.NEVER, mapping.updateStrategy(),
+            "return peak must only be changed by its cycle-scoped atomic mapper updates");
     }
 
     @Test
