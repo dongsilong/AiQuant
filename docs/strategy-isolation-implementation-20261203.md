@@ -1345,3 +1345,39 @@ Binance `queryPositions()` 适配器在 V3 返回空记录时会交叉查询 V2�
 - 代码实施：86%；验证验收：58%。
 - 测试源码已补充，尚未执行 Maven/JUnit；当前环境仍缺 JDK 25 与 Maven。
 - GitHub Combined Status 为空不代表CI通过。
+
+
+## 本轮审查：本地 QFTP 记录存在但交易所活动列表缺失时的终态核验（2026-12-04）
+
+### 核查路径
+
+检查 `cancelOrphanProtectionOrders()` → `cancelProtected()` → `persistVerifiedCancelledProtection()` → `readProtectionSnapshot()` → Binance `queryProtectionOrderUnshared()` → `queryProtectionOrderHistory()`。
+
+### 结论
+
+当前路径采取失败关闭，不会把活动列表缺单直接当作撤单成功：
+
+1. 撤单后必须按原 Algo ID/clientAlgoId 精确查询；Binance 精确查询返回订单不存在（-2013）时，转查 Algo 历史，而不是直接返回“已撤销”。
+2. 精确历史命中时，仍按实际状态和身份核验：
+   - CANCELED/EXPIRED/REJECTED 且执行量明确为零，才可能通过 `persistVerifiedCancelledProtection`。
+   - FINISHED 或存在 actualOrderId 时转成交子订单核验；触发终态不会被当作撤单终态。
+   - 子订单查询缺失、非终态、成交数量不完整或身份不一致，均保持阻断。
+3. 历史查询分页通过递归切分饱和时间窗，直到每个窗口完整；单毫秒窗口仍达到分页上限时标记不完整，不能据此证明缺失。
+4. 历史未命中只有在本地意图创建时间位于 Binance 三天可证明窗口内、且历史分页完整时，才抛出 `ProtectionOrderAbsentException`。超出窗口或创建时间未知时返回未知，不释放保护清理门禁。
+5. 当前 `cancelProtected()` 对精确查询/历史核验异常采取保留 UNKNOWN 派发占用的方式；孤儿清理返回 false，不会静默把本地账本状态改成已撤销。
+6. `markProvenMissingProtection()` 还要求无创建/撤单活动票据、无成交量、无保护子订单，并以本地状态和 Algo ID 做条件更新。它不允许绕过未决派发票据。
+
+### 测试覆盖
+
+Binance 适配器已有测试覆盖：
+- 仅在三天历史窗口内证明 Algo 不存在；
+- 历史分页饱和时递归切分；
+- 单毫秒窗口仍饱和时拒绝判定完整；
+- 订单历史查询的完整性边界。
+
+本轮未发现需要修改生产代码的缺陷，因此不新增重复逻辑或改变未知状态处理。当前保护撤单路径的 fail-closed 行为保留。
+
+### 进度
+
+- 代码实施：86%（本轮审查未修改生产代码）。
+- 验证验收：58%（已有测试源码尚未在本环境运行；JDK 25/Maven不可用）。
