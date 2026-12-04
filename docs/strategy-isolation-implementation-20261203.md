@@ -1593,3 +1593,32 @@ JUnit/Maven仍未执行；MySQL事务与并发集成测试待环境验证。
 
 - 代码实施：92%（本轮未改变）。
 - 验证验收：58%（本轮未改变）。
+
+
+## 本轮续审：成交投影更新 Runtime 持仓状态的乐观锁（2026-12-04）
+
+### 发现
+
+`StrategyPositionProjectionService` 已在同一 `TransactionTemplate` 事务内更新策略库存、成交事件和 Runtime 持仓投影；投影失败会抛异常并回滚，因此不存在“库存事务先提交、Runtime投影随后失败”的正常分阶段提交窗口。
+
+但 `RuntimeStrategyPositionProjectionAdapter` 原来调用 `QuantStrategyPositionStateMapper.updateFillProjection` 时只按实例、腿和周期键更新，并递增 version，没有在 WHERE 中匹配读取时的 version。与止损、平仓、恢复等其他 Runtime 状态写入并发时，可能在同一持仓周期内覆盖其刚刚写入的数量/入场价/已实现盈亏。
+
+### 修复
+
+- Adapter 先读取对应实例和腿的 Runtime 状态及 version。
+- 更新 SQL 增加 `AND version=#{version}`，只允许基于读取版本执行投影更新。
+- SQL 成功时仍递增 version；并发状态写入先提交后，本次 CAS 影响行数为 0。
+- 上层投影服务已有失败回滚机制：活动持仓投影 CAS 失败会抛异常，回滚成交事件、库存和游标；成交事实仍保留在分配层，后续可重放。已经确认完全平仓且 Runtime 也为空仓的零数量同步仍允许安全收敛。
+
+### 测试源码
+
+- Adapter 成功路径验证传入读取到的 version。
+- Adapter 并发版本冲突验证返回 false。
+- Mapper SQL 测试验证 WHERE 包含 version CAS 条件。
+
+### 验证限制
+
+JUnit/Maven与MySQL并发集成测试仍未执行。
+
+- 代码实施：93%。
+- 验证验收：58%。
