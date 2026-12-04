@@ -42,6 +42,33 @@ class StrategyPositionStateServiceTest {
     }
 
     @Test
+    void markClosedResetsPendingNotFoundCounterAndClearsStrategyTarget() {
+        var state = state("OPEN_PENDING", "OPEN", true, true);
+        state.setPositionQty(BigDecimal.ONE);
+        state.setPendingClientOrderId("client-1");
+        state.setPendingOrderId(9L);
+        state.setPendingOrderTime(123L);
+        state.setPendingIdempotencyKey("idem-1");
+        state.setPendingNotFoundConfirmations(4);
+        state.setPendingTargetQuantity(new BigDecimal("0.5"));
+        when(mapper.updateById(any(QuantStrategyPositionState.class))).thenReturn(1);
+
+        service.markClosed(state);
+
+        assertEquals("CLOSED", state.getStatus());
+        assertEquals(BigDecimal.ZERO, state.getPositionQty());
+        assertEquals(null, state.getPendingAction());
+        assertEquals(null, state.getPendingClientOrderId());
+        assertEquals(null, state.getPendingOrderId());
+        assertEquals(null, state.getPendingOrderTime());
+        assertEquals(null, state.getPendingIdempotencyKey());
+        assertEquals(0, state.getPendingNotFoundConfirmations());
+        assertEquals(null, state.getPendingTargetQuantity());
+        assertEquals(false, state.getRecoveryRequired());
+        assertEquals(false, state.getUnsafeRecovery());
+    }
+
+    @Test
     void closedAwaitingCandleFenceClearsCommonPendingFactsButLeavesStrategyTargetForCaller() {
         var state = state("EXIT_PENDING", "CLOSE", false, false);
         state.setPendingClientOrderId("client-1");
