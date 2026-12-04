@@ -481,3 +481,11 @@
 - 本轮仅新增 `ProtectionTargetCoordinatorTest.java` 与本实施文档，无生产代码/SQL/数据库结构变更。测试未执行，Maven/JDK25限制仍在。
 - 总体代码实施进度：68%；验证进度：58%。
 
+### 2026-12-04 阻止过期保护确认覆盖当前订单
+
+- 审查发现 Lease.confirmed() 为支持启动恢复，允许在 pending_order_id 为空时确认一个已由交易所核验的本地订单；但原实现没有限制 current_order_id。若当前目标已经指向订单A，迟到的订单B确认回调在pending为空时仍可能把current覆盖为B，丢失A的目标关联。
+- 最小修复：保留“pending为空时允许恢复确认”的既有语义，但仅当 current_order_id 为空或已等于待确认订单ID时允许；如果current指向另一订单且没有对应pending意图，则失败关闭。存在与订单B匹配的pending时，仍允许B完成替换并成为current，兼容“先持久化替换意图、后确认新单”的正常流程。
+- 新增 ProtectionTargetCoordinatorTest.recoveryConfirmationCannotReplaceAnotherCurrentOrderWithoutPendingIntent：先确认订单A，再模拟订单B的迟到恢复确认，断言拒绝覆盖且A仍为current；同时验证对A自身重复确认仍可幂等恢复。已有 terminalReferenceCleanupRollsBackTogetherAndCanRecover 覆盖存在B的pending时，B确认替换A的正常流程。
+- 修改生产文件 ProtectionTargetCoordinator.java、测试文件 ProtectionTargetCoordinatorTest.java 与本实施文档；无Mapper SQL、数据库结构或策略规则修改。
+- 测试尚未运行；Maven/JDK25限制仍在。需在目标环境执行JUnit，并在MySQL集成环境验证事务锁与迟到确认并发场景。
+- 总体代码实施进度：69%；验证进度：58%。
