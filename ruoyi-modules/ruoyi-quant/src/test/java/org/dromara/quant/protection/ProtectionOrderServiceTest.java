@@ -535,6 +535,55 @@ class ProtectionOrderServiceTest {
     }
 
     @Test
+    void hardStopReplacementWaitsForLocalPersistenceAfterExchangeCancellation() {
+        var old = scopedStop("HARD_STOP", "99");
+        old.setClientOrderId("QHARD_old");
+        old.setQuantity(new BigDecimal("2"));
+        old.setExchangeOrderId(55L);
+        position.setProtectionPolicyVersion(3);
+
+        var updates = new java.util.concurrent.atomic.AtomicInteger();
+        doAnswer(call -> {
+            if (updates.incrementAndGet() == 2) {
+                throw new IllegalStateException("simulated local transaction rollback");
+            }
+            return 1;
+        }).when(mapper).updateById(any(QuantProtectionOrder.class));
+
+        when(mapper.selectOne(any())).thenReturn(old);
+        when(gateway.queryProtectionOrder(any(), eq(55L), eq(old.getClientOrderId()), eq("BTCUSDT"), any()))
+            .thenReturn(snapshot(55L, old.getClientOrderId(), new BigDecimal("2"), "NEW", BigDecimal.ZERO),
+                snapshot(55L, old.getClientOrderId(), new BigDecimal("2"), "CANCELED", BigDecimal.ZERO),
+                snapshot(55L, old.getClientOrderId(), new BigDecimal("2"), "CANCELED", BigDecimal.ZERO));
+        when(gateway.placeProtectionOrder(any())).thenAnswer(call -> new ExchangeGateway.ProtectionOrderResult(66L,
+            call.<ExchangeGateway.ProtectionOrderRequest>getArgument(0).clientOrderId(), "NEW"));
+        when(gateway.queryProtectionOrder(any(), eq(66L), any(), eq("BTCUSDT"), any()))
+            .thenAnswer(call -> snapshot(66L, call.getArgument(2), BigDecimal.ONE, "NEW", BigDecimal.ZERO));
+
+        assertThrows(IllegalStateException.class,
+            () -> service.ensureMarginHardStop(1L, position, new BigDecimal("0.1"), true));
+
+        // The exchange cancellation succeeded, but the local update did not commit.
+        // Restore the entity to its persisted WORKING state before the next recovery pass.
+        old.setStatus("WORKING");
+        verify(gateway, never()).placeProtectionOrder(any());
+        verify(dispatcher).unknown(any(LiveOrderDispatcher.Ticket.class));
+
+        QuantProtectionOrder replacement = service.ensureMarginHardStop(1L, position, new BigDecimal("0.1"), true);
+
+        assertEquals(66L, replacement.getExchangeOrderId());
+        assertEquals("CANCELED", old.getStatus());
+        verify(gateway, times(1)).cancelProtectionOrder(any());
+        verify(gateway, times(1)).placeProtectionOrder(any());
+        var sequence = inOrder(gateway);
+        sequence.verify(gateway).queryProtectionOrder(any(), eq(55L), eq(old.getClientOrderId()), eq("BTCUSDT"), any());
+        sequence.verify(gateway).cancelProtectionOrder(any());
+        sequence.verify(gateway).queryProtectionOrder(any(), eq(55L), eq(old.getClientOrderId()), eq("BTCUSDT"), any());
+        sequence.verify(gateway).queryProtectionOrder(any(), eq(55L), eq(old.getClientOrderId()), eq("BTCUSDT"), any());
+        sequence.verify(gateway).placeProtectionOrder(any());
+    }
+
+    @Test
     void unknownAcceptedOrderIsRecoveredWithoutResubmission() {
         QuantProtectionOrder local = order();
         local.setStatus("UNKNOWN");
