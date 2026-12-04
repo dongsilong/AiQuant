@@ -3800,7 +3800,17 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
     }
 
     private void evaluateExit(ActiveRuntime runtime, StrategyContext context, boolean forceHardStop) {
+        evaluateExit(runtime, context, forceHardStop, null, null, null);
+    }
+
+    private void evaluateExit(ActiveRuntime runtime, StrategyContext context, boolean forceHardStop,
+                              QuantStrategyPositionState expectedState, Long expectedPositionId, String expectedCycleKey) {
         synchronized (runtime) {
+            if (expectedState != null && (runtime.state != expectedState || runtime.position == null
+                || !Objects.equals(runtime.position.getId(), expectedPositionId)
+                || !Objects.equals(runtime.state.getPositionCycleKey(), expectedCycleKey))) {
+                return;
+            }
             List<ExitSignal> evaluated = forceHardStop
                 ? List.of(new ExitSignal("HARD_STOP_LOSS", BigDecimal.ONE, "硬止损超过 5 秒仍未确认生效，按未保护持仓执行紧急退出",
                     false, "HARD_STOP", ExitSignal.QuantityBase.CURRENT))
@@ -6069,7 +6079,8 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                                 }
                             }
                             if (emergencyContext != null) {
-                                evaluateExit(runtime, emergencyContext, true);
+                                evaluateExit(runtime, emergencyContext, true, work.state(), work.position().getId(),
+                                    work.position().getProtectionCycleKey());
                             }
                         }
                         if (obsolete) {
@@ -6281,7 +6292,7 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
         } else if (emergencyContext != null) {
             log.error("硬止损超过 5 秒仍未确认生效，对未保护持仓启动紧急市价平仓 instanceId={} credentialId={} symbol={} positionId={} cycle={}",
                 runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), positionId, cycleKey);
-            evaluateExit(runtime, emergencyContext, true);
+            evaluateExit(runtime, emergencyContext, true, expectedState, positionId, cycleKey);
         }
     }
 
