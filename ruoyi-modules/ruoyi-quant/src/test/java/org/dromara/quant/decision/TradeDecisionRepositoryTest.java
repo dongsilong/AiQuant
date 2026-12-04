@@ -30,7 +30,7 @@ class TradeDecisionRepositoryTest {
         jdbc = new JdbcTemplate(ds);
         jdbc.execute("CREATE TABLE quant_trade_decision_log(id BIGINT AUTO_INCREMENT PRIMARY KEY,event_key VARCHAR(64) NOT NULL UNIQUE,record_type VARCHAR(24) NOT NULL,parent_key VARCHAR(64)," +
             "credential_id BIGINT NOT NULL,account_name VARCHAR(255),run_mode VARCHAR(16),strategy_id BIGINT,strategy_instance_id BIGINT,strategy_name VARCHAR(255),symbol VARCHAR(40) NOT NULL," +
-            "operation VARCHAR(16),direction VARCHAR(16),status VARCHAR(32),reason_code VARCHAR(64),reason VARCHAR(2000),angle DECIMAL(20,8),threshold DECIMAL(20,8),kline_time TIMESTAMP," +
+            "operation VARCHAR(16),direction VARCHAR(16),status VARCHAR(32),reason_code VARCHAR(64),reason VARCHAR(2000),strategy_context VARCHAR(4000),angle DECIMAL(20,8),threshold DECIMAL(20,8),kline_time TIMESTAMP," +
             "quantity DECIMAL(38,16),price DECIMAL(38,16),margin DECIMAL(38,16),idempotency_key VARCHAR(255),order_id BIGINT,client_order_id VARCHAR(128),event_time TIMESTAMP NOT NULL," +
             "trade_time TIMESTAMP,repeat_count BIGINT NOT NULL,last_time TIMESTAMP NOT NULL)");
         jdbc.execute("CREATE TABLE quant_credential(id BIGINT,account_name VARCHAR(255),run_mode VARCHAR(20))");
