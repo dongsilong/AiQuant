@@ -69,6 +69,17 @@ class MySqlAtomicConcurrencyTest {
         var db = new JdbcTemplate(source);
         db.execute("DROP TABLE IF EXISTS quant_strategy_runtime_lease");
         db.execute("DROP TABLE IF EXISTS quant_strategy_entry_guard");
+        db.execute("DROP TABLE IF EXISTS quant_credential");
+        db.execute("DROP TABLE IF EXISTS quant_strategy_instance");
+        db.execute("DROP TABLE IF EXISTS quant_strategy_symbol");
+        db.execute("DROP TABLE IF EXISTS quant_symbol");
+        db.execute("DROP TABLE IF EXISTS quant_position");
+        db.execute("DROP TABLE IF EXISTS quant_strategy_position_state");
+        db.execute("DROP TABLE IF EXISTS quant_execution_record");
+        db.execute("DROP TABLE IF EXISTS quant_order");
+        db.execute("DROP TABLE IF EXISTS quant_strategy_fill_journal");
+        db.execute("DROP TABLE IF EXISTS quant_strategy_fill_allocation");
+        db.execute("DROP TABLE IF EXISTS quant_strategy_hedge_round");
         db.execute("""
             CREATE TABLE quant_strategy_runtime_lease (
                 id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
