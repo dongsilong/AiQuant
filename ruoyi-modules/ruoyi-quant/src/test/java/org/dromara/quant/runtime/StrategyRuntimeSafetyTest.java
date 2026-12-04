@@ -9,7 +9,6 @@ import org.dromara.quant.protection.ProtectionOrderService;
 import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
 import org.dromara.quant.strategy.*;
 import org.dromara.quant.strategy.klineslope.KlineSlopeRateStrategy;
-import org.dromara.quant.strategy.klineslope.runtime.StrategySlopeTelemetryHub;
 import org.dromara.quant.execution.TradeExecutionApplicationService;
 import org.dromara.quant.strategy.domain.QuantStrategy;
 import org.dromara.quant.strategy.domain.QuantStrategyInstance;
