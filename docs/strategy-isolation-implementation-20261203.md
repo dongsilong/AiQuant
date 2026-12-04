@@ -680,3 +680,11 @@
 - 更新 ProtectionOrderServiceTest：保留 CONFIG_APPLIED 精确读回恢复和查询调度延迟重试测试；将 UNKNOWN 自动收敛/重放测试改为验证 UNKNOWN 即使交易所配置不同也不查询、不写入、不释放；新增 DISPATCHING 保持阻断测试；UNKNOWN 人工 recheck 无交易所请求测试。
 - 重要限制：DISPATCHING/UNKNOWN 可能因此长期占用账户-交易对 guard，直到有可证明原请求终止的人工处置机制；这是当前没有交易所 fencing 能力时的安全取舍，不能以 TTL 或单次读回自动解锁。本轮未新增数据库表/字段，也未改变保护订单恢复语义。
 - 生产代码、Mapper、测试源码及本文档已修改；JUnit/Maven 尚未运行，CI 状态以提交后的实际查询为准。总体代码实施进度按本轮修复后更新，验证验收仍不得因新增测试源码而提升。
+
+
+### 2026-12-04 CONFIG_SETTINGS 恢复数据库入口同步收紧
+
+- 进一步检查发现，除 recoverConfiguration SQL 外，配置意图迁移 SQL recoverSettingsIntent 也曾允许 DISPATCHING/UNKNOWN/CONFIG_APPLIED。虽然服务层已限制入口，但 LiveOrderDispatcher.recoveredConfigurationFromExchange 是可被其他调用方使用的公共方法，数据库条件必须独立防护。
+- 将 recoverSettingsIntent 的票据状态条件也收紧为 CONFIG_APPLIED，避免任何直接调用绕过服务层状态门禁，在 UNKNOWN/DISPATCHING 时迁移持久化配置意图。
+- 更新 LiveOrderDispatcherTest：模拟旧配置票据只有在明确持久化为 CONFIG_APPLIED 后才可恢复；UNKNOWN 与 DISPATCHING 调用恢复方法均返回 false，票据和账户交易对 guard 保持不变；保留 CONFIG_APPLIED 迁移恢复成功用例。旧的 UNKNOWN 恢复竞态测试改为先将票据置为 CONFIG_APPLIED，以符合新的完成证据前提。
+- 至此，ProtectionOrderService 启动/人工入口、recoverSettingsIntent SQL、recoverConfiguration SQL 三层均只允许 CONFIG_APPLIED。保护订单派发恢复不受本轮 SQL 条件影响。
