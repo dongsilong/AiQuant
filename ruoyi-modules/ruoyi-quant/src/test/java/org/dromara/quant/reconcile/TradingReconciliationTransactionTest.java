@@ -430,16 +430,61 @@ class TradingReconciliationTransactionTest {
             assertEquals(0, p.getQuantity().compareTo(BigDecimal.ZERO));
             assertTrue(TransactionSynchronizationManager.isActualTransactionActive());
             return 1;
-        }).when(positions).updateById(any(org.dromara.quant.position.domain.QuantPosition.class));
+        }).when(positions).markExchangePositionFlatIfUnchanged(any(), any(), any(), any(), any(), any(), any());
         when(gateway.queryOrderHistory(any(), isNull(), any(), anyLong())).thenReturn(List.of(new ExchangeGateway.OrderSnapshot("BTCUSDT", 78L, "filled78", "SELL", "MARKET",
             "FILLED", BigDecimal.TEN, BigDecimal.ONE, BigDecimal.ONE, Instant.EPOCH)));
         when(gateway.queryTrades(any(), eq("BTCUSDT"), any())).thenReturn(List.of());
         when(gateway.queryProtectionOrders(any(), isNull())).thenReturn(List.of());
         when(orders.selectOne(any())).thenThrow(new IllegalStateException("order database write failed"));
         assertThrows(IllegalStateException.class, () -> service().reconcileCredential(credential(), 48));
-        verify(positions).updateById(stale);
+        verify(positions).markExchangePositionFlatIfUnchanged(eq(501L), eq(1L), eq("BTCUSDT"), eq("LONG"), eq(new BigDecimal("0.25")), isNull(), any());
         verify(state).markClosedByPositionId(501L);
         verify(errors).record(eq(1L), anyString());
+    }
+
+    @Test
+    void exchangePositionSnapshotUsesCompareAndSetForExistingLocalPosition() {
+        var reconciliation = service();
+        var local = new org.dromara.quant.position.domain.QuantPosition();
+        var updatedAt = java.time.LocalDateTime.of(2026, 12, 4, 12, 0);
+        local.setId(601L);
+        local.setCredentialId(1L);
+        local.setSymbol("BTCUSDT");
+        local.setPositionSide("LONG");
+        local.setQuantity(new BigDecimal("2"));
+        local.setUpdatedAt(updatedAt);
+        when(positions.selectOne(any())).thenReturn(local);
+        when(positions.selectList(any())).thenReturn(List.of(local));
+        when(positions.updateExchangeSnapshotIfUnchanged(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())).thenReturn(1);
+        var snapshot = new ExchangeGateway.PositionSnapshot("BTCUSDT", "LONG", BigDecimal.ONE, new BigDecimal("100"),
+            new BigDecimal("101"), BigDecimal.ZERO, null, BigDecimal.TEN, 10, null, null, Instant.now());
+
+        org.springframework.test.util.ReflectionTestUtils.invokeMethod(reconciliation, "syncPositions", credential(), List.of(snapshot), "BTCUSDT");
+
+        verify(positions).updateExchangeSnapshotIfUnchanged(eq(601L), eq(1L), eq("BTCUSDT"), eq("LONG"),
+            eq(new BigDecimal("2")), eq(updatedAt), eq(BigDecimal.ONE), eq(new BigDecimal("100")), eq(new BigDecimal("101")),
+            eq(BigDecimal.ZERO), isNull(), eq(BigDecimal.TEN), eq(10), any());
+        verify(positions, never()).updateById(any(org.dromara.quant.position.domain.QuantPosition.class));
+    }
+
+    @Test
+    void failedFlatSnapshotCompareAndSetDoesNotCloseStrategyPosition() {
+        var reconciliation = service();
+        var local = new org.dromara.quant.position.domain.QuantPosition();
+        local.setId(602L);
+        local.setCredentialId(1L);
+        local.setSymbol("BTCUSDT");
+        local.setPositionSide("LONG");
+        local.setQuantity(new BigDecimal("0.25"));
+        when(positions.selectList(any())).thenReturn(List.of(local));
+        when(positions.markExchangePositionFlatIfUnchanged(any(), any(), any(), any(), any(), any(), any())).thenReturn(0);
+
+        assertThrows(IllegalStateException.class, () ->
+            org.springframework.test.util.ReflectionTestUtils.invokeMethod(reconciliation, "syncPositions", credential(), List.of(), null));
+
+        verify(positions).markExchangePositionFlatIfUnchanged(eq(602L), eq(1L), eq("BTCUSDT"), eq("LONG"),
+            eq(new BigDecimal("0.25")), isNull(), any());
+        verify(state, never()).markClosedByPositionId(anyLong());
     }
 
     @Test
