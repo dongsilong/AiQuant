@@ -69,7 +69,9 @@ public class LiveSchemaStartupGuard implements ApplicationRunner {
         "quant_strategy_fill_allocation|exchange_order_id", "quant_strategy_fill_allocation|exchange_trade_id",
         "quant_strategy_fill_allocation|allocated_qty",
         "quant_strategy_hedge_round|instance_id", "quant_strategy_hedge_round|credential_id",
-        "quant_strategy_hedge_round|symbol", "quant_strategy_hedge_round|status");
+        "quant_strategy_hedge_round|symbol", "quant_strategy_hedge_round|status",
+        "quant_strategy_hedge_round|reference_price", "quant_strategy_hedge_round|signal_event_time",
+        "quant_strategy_hedge_round|reference_open_price");
     private static final Set<String> EXECUTION_RUN_MODE_COLUMNS = Set.of("run_mode");
 
     private static final Set<String> UNIQUE = Set.of("quant_strategy_runtime_lease|credential_id,symbol,lease_type,scope_strategy_id", "quant_strategy_entry_guard|credential_id,symbol,kline_open_time",
@@ -107,12 +109,13 @@ public class LiveSchemaStartupGuard implements ApplicationRunner {
         List<String> strategyFillProjectionColumns = mapper.strategyFillProjectionColumns();
         List<String> runtimeLeaseDependencyColumns = mapper.runtimeLeaseDependencyColumns();
         List<String> executionRunModeColumns = mapper.executionRunModeColumns();
+        List<String> hedgeRoundLegStatusColumns = mapper.hedgeRoundLegStatusColumns();
         if (actualTables == null || actualUnique == null || actualPrimary == null || dispatchColumns == null
             || leaseEpoch == null || entryGuardColumns == null
             || positionReturnRateColumns == null || orderBalanceSnapshotColumns == null || positionCycleKeyColumns == null
             || fillCollectionWatermarkColumns == null || strategyInstanceCreationColumns == null
             || strategyFillProjectionColumns == null || runtimeLeaseDependencyColumns == null
-            || executionRunModeColumns == null) {
+            || executionRunModeColumns == null || hedgeRoundLegStatusColumns == null) {
             throw new IllegalStateException("无法获取 LIVE 数据库元数据，拒绝启用实盘交易");
         }
         var missingTables = new java.util.TreeSet<>(TABLES);
@@ -141,12 +144,14 @@ public class LiveSchemaStartupGuard implements ApplicationRunner {
         missingRuntimeLeaseDependencyColumns.removeAll(runtimeLeaseDependencyColumns);
         var missingExecutionRunModeColumns = new java.util.TreeSet<>(EXECUTION_RUN_MODE_COLUMNS);
         missingExecutionRunModeColumns.removeAll(executionRunModeColumns);
+        var missingHedgeRoundLegStatusColumns = new java.util.TreeSet<>(Set.of("long_leg_status", "short_leg_status"));
+        missingHedgeRoundLegStatusColumns.removeAll(hedgeRoundLegStatusColumns);
         if (!missingTables.isEmpty() || !missingUnique.isEmpty() || !missingDispatchPrimaryKeys.isEmpty()
             || !missingDispatchColumns.isEmpty() || missingEpoch || missingEntryGuardType || missingProtectionOwner
             || missingPositionReturnRate || !missingOrderBalanceSnapshotColumns.isEmpty() || !missingPositionCycleKeyColumns.isEmpty()
             || !missingFillCollectionWatermarkColumns.isEmpty() || !missingStrategyInstanceCreationColumns.isEmpty()
             || !missingStrategyFillProjectionColumns.isEmpty() || !missingRuntimeLeaseDependencyColumns.isEmpty()
-            || !missingExecutionRunModeColumns.isEmpty()) {
+            || !missingExecutionRunModeColumns.isEmpty() || !missingHedgeRoundLegStatusColumns.isEmpty()) {
             List<String> requiredMigrations = new java.util.ArrayList<>();
             if (missingUnique.contains("quant_strategy_runtime_lease|credential_id,symbol,lease_type,scope_strategy_id")) {
                 requiredMigrations.add("script/sql/quant/V20261202_03__strategy_runtime_lease_scope.sql");
@@ -244,7 +249,7 @@ public class LiveSchemaStartupGuard implements ApplicationRunner {
                 + ", missingStrategyInstanceCreationColumns=" + missingStrategyInstanceCreationColumns
                 + ", missingStrategyFillProjectionColumns=" + missingStrategyFillProjectionColumns
                 + ", missingRuntimeLeaseDependencyColumns=" + missingRuntimeLeaseDependencyColumns
-                + ", missingExecutionRunModeColumns=" + missingExecutionRunModeColumns
+                + ", missingExecutionRunModeColumns=" + missingExecutionRunModeColumns\n                + ", missingHedgeRoundLegStatusColumns=" + missingHedgeRoundLegStatusColumns
                 + ". On the application's configured MySQL database, " + migrationHint + ", then restart; LIVE schema preflight does not auto-create trading tables.");
         }
     }
