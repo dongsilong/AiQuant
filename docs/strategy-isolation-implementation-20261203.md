@@ -1269,3 +1269,42 @@
 - 未新增数据库结构、网关接口或自动撤销未知委托的逻辑。
 - 代码实施进度：84%；验证验收：58%。
 - 当前环境 JDK 25/Maven 不可用，未执行编译和测试；GitHub Combined Status 为空不代表CI通过。
+
+
+## 本轮实施：孤儿首止盈未满足安全条件时保持恢复阻断（2026-12-04）
+
+### 审查结论
+
+Binance `queryPositions()` 适配器在 V3 返回空记录时会交叉查询 V2；V3/V2 查询错误、响应记录缺字段或交易对越界均抛出异常。因此当前 Binance 实现不会把传输失败直接转换成空仓。本轮不修改该查询适配器。
+
+但 `cancelOrphanProtectionOrders()` 存在状态语义缺陷：对已识别的 QFTP 孤儿首止盈单，若方向、数量、交易所空仓或未决开仓订单检查未通过，原逻辑使用 `continue` 跳过，最终仍可能返回 true。调用方会把“该候选单尚未安全清理”误解为“孤儿清理阶段完成”。
+
+### 最小修复
+
+- 非 QFTP 的本地保护记录继续由其他保护清理流程负责，不在此方法中扩大清理范围。
+- 已识别 QFTP 前缀的记录必须同时满足：
+  - `EXCHANGE_CONDITIONAL`；
+  - `TAKE_PROFIT_MARKET`；
+  - LONG/SHORT 有效方向；
+  - 数量为正；
+  - 交易所该方向已确认空仓；
+  - 不存在同方向未决开仓订单。
+- 任一条件不满足，直接返回 false，保持恢复阻断，不再静默跳过。
+- 对缺少 clientOrderId、但账本类型为 EXCHANGE_CONDITIONAL 且订单类型为 TAKE_PROFIT_MARKET 的记录，按归属不明处理并阻断。
+- 持仓快照交易对匹配后，只接受 LONG/SHORT/BOTH 三种已知方向；未知方向不再被忽略。
+- 不改变正常 QFTP 的撤单方式，不新增未知委托自动撤单逻辑。
+
+### 测试
+
+`ProtectionOrderServiceTest` 新增：
+- `orphanFirstTakeProfitRemainsBlockedWhileExchangePositionIsOpen`：交易所仍有 LONG 敞口时，不查询开仓订单、不撤销 QFTP，并返回 false。
+- `orphanFirstTakeProfitWithUnknownDirectionRemainsBlocked`：本地 QFTP 方向为 BOTH 时拒绝清理。
+
+测试夹具注入 `QuantOrderMapper` mock，避免新增测试依赖 Spring 容器自动注入。
+
+### 进度与验证
+
+- 本轮生产修改：`ProtectionOrderService.cancelOrphanProtectionOrders()` 与交易所持仓快照方向校验。
+- 测试源码新增两个未决安全条件场景。
+- 代码实施：85%；验证验收：58%。
+- JDK 25/Maven 当前不可用，未执行编译和JUnit；远程状态为空不视为CI通过。
