@@ -1161,3 +1161,33 @@
 - 两个测试文件已提交，后续回读确认。
 - JDK 25/Maven仍不可用，测试源码尚未执行。
 - 代码实施进度保持 82%；验证验收进度保持 58%。
+
+
+## 本轮实施：保护清理与新周期开仓竞态审查（2026-12-04）
+
+### 审查结论
+
+本轮沿 `DualHedgeProtectionLifecycleService.reconcileClosedLegProtectionCleanup()`、`ProtectionOrderService.cancelActiveProtectionOrders()`、`cancelOrphanProtectionOrders()`、`StrategyPositionStateService.updateClosedProtectionCleanup()` 及开仓入口复核。
+
+未发现需要修改生产逻辑的竞态缺陷，依据如下：
+
+1. 旧周期恢复阻断在保护清理完成前保持为 true。清理顺序是：核实交易所对应方向空仓 → 撤销当前 positionId/positionCycleKey 的活动保护单 → 清理指定方向的孤儿 QFTP → 持久化封锁平仓 K 线 → 重新读取持仓状态并校验 id/version/positionId/cycle/pending facts → 最后清除 recoveryRequired/unsafeRecovery。
+2. 新周期开仓入口在 `DualHedgeSignalDispatchService` 和 `StrategyHedgeRoundExecutionService` 均检查持仓状态恢复标志。旧周期恢复标志未清除时，不会进入开仓执行权获取、容量预留或下单。
+3. `StrategyEntryGuardService.blockClosedCandle()` 通过 Mapper 写入数据库，不是进程内存标记。封锁写入失败会抛出异常并进入清理失败分支，恢复标志不会被清除；进程重启后仍可由独立扫描任务重试。
+4. 交易租约服务的契约为 TRADE 按账户+交易对互斥；清理流程持有该交易租约，跨实例/节点不能在同一账户交易对同时取得交易权限。清理完成后才解除持仓状态恢复阻断。
+5. 清理前后使用持仓状态 `id/version/positionId/positionCycleKey` 再校验，最终 `save()` 使用 MyBatis 乐观锁更新。并发恢复任务若基于旧版本提交，不会覆盖较新的持仓周期事实；失败会保留阻断并等待下一轮扫描。
+6. 当前周期保护委托按 positionId 和 positionCycleKey 精确选择；孤儿首止盈单额外要求交易所该方向空仓且无未决开仓订单，避免把仍可能生效的新开仓保护错误清理。
+
+### 测试修正与补充
+
+发现生命周期测试未跟上生产实现的状态持久化接口：旧测试仍验证 `save()`，而当前生产代码调用 `updateClosedProtectionCleanup()`。修正测试 Mock 行为并验证实际顺序：
+
+- 单腿关闭清理：活动保护单撤销、孤儿保护单清理、平仓 K 线封锁、更新恢复标志，按顺序发生。
+- 双腿均关闭：LONG 清理与恢复位更新完成后，再处理 SHORT；两腿各自按同样顺序完成。
+- 新增 `keepsClosedLegRecoveryBlockedWhenCandleFencePersistenceFails`：平仓 K 线封锁持久化失败时，不调用 `updateClosedProtectionCleanup(..., true)`，恢复标志保持 true。
+
+### 验证状态
+
+- 未修改生产代码、数据库结构或策略行为。
+- 测试源码已提交并从远程回读；JDK 25/Maven不可用，尚未实际运行测试。
+- 代码实施进度保持 82%；验证验收进度保持 58%。
