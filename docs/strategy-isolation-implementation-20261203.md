@@ -1014,3 +1014,43 @@
 - 提交：生产代码7399288de161de084c680b6d8227689988ea3e96、后续空值边界补丁f61708775d2f0d8f39a6f5dfa221614a9223b6c4；测试d1b19e8a1d920e4a9685e8c090c38ad4fac7685a、fixture补丁52af8368c2b083e14ec2546d9874535d0969ca55。
 - 已补齐不完整账户ID、策略ID、交易对和腿状态的拒绝条件，避免空值导致校验异常而不是安全拒绝。JDK25/Maven仍不可用，测试源码尚未执行；CI状态需以GitHub返回值为准。
 - 代码实施进度维持81%，验证验收维持58%。本项完成的是一个本地保护入口的身份隔离修复，尚未完成完整双腿并发关闭及部分成交端到端验收。
+
+
+## 本轮实施：双开终态部分平仓恢复（2026-12-04）
+
+### 发现的问题
+
+- 本地保护执行器和轮次定时恢复器都只接受 CLOSE 订单状态为 `FILLED` 且累计成交量等于目标数量。
+- 对于交易所最终状态为 `CANCELED`、`EXPIRED`、`EXPIRED_IN_MATCH` 或 `REJECTED`，但已发生部分成交的订单，旧逻辑无法恢复已确定的剩余仓位。
+- 该场景会将本可核实的剩余仓位长期留在 `EXIT_PENDING` / `CONFLICT`，阻断后续保护重建。
+- `UNKNOWN`、订单仍在执行、订单身份冲突、成交明细不完整等场景继续保持阻断，不重发 CLOSE。
+
+### 本轮修改
+
+1. `DualHedgeLocalProtectionService`
+   - 对终态订单区分零成交、部分成交和全部成交。
+   - 部分成交只在原始数量等于持久化目标数量、成交量大于零且小于目标数量时进入恢复。
+   - 使用实际累计成交量核验成交账本，并按“原持仓数量 - 本订单累计成交数量”校验交易所剩余持仓。
+   - 本地持仓与策略腿状态改为调用事务化的 `persistRecoveredPartialClose`，避免先更新持仓、后清除 pending 状态造成重复累计首次止盈成交量。
+2. `DualHedgeOrderFactRecoveryService`
+   - 重启恢复路径增加相同的终态部分成交核验。
+   - 必须存在唯一方向持仓快照，且剩余数量精确匹配；存在 BOTH 模式非零敞口或重复方向快照时拒绝恢复。
+   - 恢复后腿状态回到 OPEN，清除本次 CLOSE pending 信息，保留原开仓订单 ID/客户端订单 ID，不将 CLOSE 订单覆盖到开仓订单字段。
+   - 不对该腿再次执行开仓持仓投影，避免用平仓订单的成交时间/数量覆盖原开仓事实。
+3. `DualHedgeLegClosePersistenceService`
+   - 新增事务化部分平仓持久化：更新本地持仓数量、累计首次止盈本地成交量、更新策略腿剩余数量、清除 pending CLOSE 信息，并设置保护待重建标志。
+   - 只有全部写入成功才提交；重复恢复因 pending 身份已清除而无法再次累计同一笔成交。
+
+### 测试源码
+
+- `DualHedgeOrderFactRecoveryServiceTest.restoresCanceledPartialCloseToVerifiedRemainingOpenQuantity`
+- `DualHedgeLegClosePersistenceServiceTest.persistsVerifiedPartialFirstProfitOnceAndClearsPendingIntentAtomically`
+
+测试源码已提交，但本轮执行环境仍未具备项目要求的 JDK 25 / Maven，不能将测试标记为通过。需要在具备 JDK 25 的 CI 或开发环境运行对应测试类及完整模块测试。
+
+### 安全边界
+
+- 不接受 `UNKNOWN` 或仍处于 `NEW/PARTIALLY_FILLED` 的订单作为终态。
+- 不按订单状态单独推断已平仓；必须同时满足订单身份、完整成交明细、交易所剩余持仓和本地持仓身份校验。
+- 不新增数据库表或字段。
+- LONG/SHORT 两腿继续独立恢复，另一腿状态不因本腿部分成交而被覆盖。
