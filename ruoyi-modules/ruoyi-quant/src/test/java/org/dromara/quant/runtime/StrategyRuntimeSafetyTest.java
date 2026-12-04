@@ -213,6 +213,7 @@ class StrategyRuntimeSafetyTest {
             state.setStatus("CLOSED");
             state.setPositionQty(BigDecimal.ZERO);
             state.setPositionId(4L);
+            ReflectionTestUtils.setField(f.runtime, "position", null);
 
             var pending = (QuantStrategyPositionState) ReflectionTestUtils.invokeMethod(f.service, "preparePendingStateForOpen", f.runtime, "LONG", BigDecimal.ONE,
                 new BigDecimal("100"), Instant.parse("2026-10-17T08:00:00Z"), "open-key", 0L, 0L);
