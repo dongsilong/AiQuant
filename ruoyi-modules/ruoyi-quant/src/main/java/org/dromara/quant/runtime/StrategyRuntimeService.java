@@ -5909,6 +5909,7 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                         }
                         if (!isCurrentProtectionWork(runtime, work)) {
                             runtime.protectionRequested.set(true);
+                            runtime.dynamicProtectionRequested.set(true);
                             continue;
                         }
                         if (heartbeat == null) {
