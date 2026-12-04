@@ -202,3 +202,12 @@
 - `DualHedgeOrderFactRecoveryService` 已按恢复后的 `NOT_DISPATCHED` 状态逐腿释放，不作修改。
 - 修改文件：`ruoyi-modules/ruoyi-quant/src/main/java/org/dromara/quant/strategy/dualhedge/runtime/service/StrategyHedgeRoundExecutionService.java`、`ruoyi-modules/ruoyi-quant/src/test/java/org/dromara/quant/strategy/dualhedge/runtime/service/StrategyHedgeRoundExecutionServiceTest.java`、`docs/strategy-isolation-implementation-20261203.md`。
 - 验证状态：已通过 GitHub 远程回读确认生产代码、测试源码和本记录均已写入；尚未运行 JUnit/Maven。当前执行环境仍缺少 JDK 25 与 Maven，不能标记测试通过。
+
+### 2026-12-04 容量释放与执行幂等记录锁边界审查
+
+- 已确认 OpenCapacityService.reserve() / reserveBatch() 在 REQUIRES_NEW 短事务中先调用 OpenCapacityMapper.lockCredential()（quant_credential 行 FOR UPDATE），然后读取额度并写入容量预留。
+- releaseClosedForInstance() 同样在短事务中获取账户行锁；但 releaseFailed() / releaseNotDispatched() 目前直接执行 Mapper 更新，没有获取同一账户行锁，未与容量准入路径统一串行化。
+- 更重要的是，UnifiedTradeExecutionService.reserve() 通过 ExecutionRecordService.tryCreatePending() 插入 quant_execution_record；该方法当前只有 mapper.insert() 和唯一键冲突处理，没有账户行锁，也没有显式事务边界。因此，即使只给容量释放方法补账户锁，也不能证明 NOT EXISTS(execution_record) 检查与并发 PENDING 记录插入互斥。
+- 结论：目前只能确认“容量预留/释放缺少统一锁协议”，不能把它简单修成只在释放方法加锁。完整修复必须让 tryCreatePending(OPEN) 的账户锁+插入，与 releaseNotDispatched 的账户锁+检查+释放，使用同一账户行锁和短事务；releaseFailed 也应在同一协议下执行。交易所网络请求必须继续留在事务之外。
+- 本轮未修改生产代码，避免引入只有一半锁协议、仍留竞态窗口的伪修复。下一步将以最小范围实现 OPEN 执行记录创建与容量释放的共同锁协议，并补并发回归测试。
+- 当前仍未运行 JUnit/Maven；本轮属于源码静态审查，不能视为并发测试通过。
