@@ -107,6 +107,7 @@ class LiveOrderDispatcherTest {
         f.jdbc().update("INSERT INTO quant_strategy_symbol (strategy_id, symbol_id, status, leverage, margin_mode) VALUES (7, 9, '0', 10, 'ISOLATED')");
         var changed = f.other().beginConfigurationChange(1L, "BTCUSDT", "change-to-10x", "ISOLATED", 10);
         f.other().unknown(changed.ticket());
+        f.jdbc().update("UPDATE quant_order_dispatch_ticket SET dispatch_status='CONFIG_APPLIED' WHERE credential_id=1 AND idempotency_key='change-to-10x'");
 
         assertTrue(f.first().recoveredConfigurationFromExchange(1L, "BTCUSDT", "change-to-10x",
             "SETTINGS:ISOLATED:10", "ISOLATED", 10));
@@ -120,6 +121,7 @@ class LiveOrderDispatcherTest {
         var oldReservation = f.first().beginConfigurationChange(1L, "BTCUSDT", "old-config", "ISOLATED", 10);
         assertTrue(f.first().isCurrentConfigurationTicket(oldReservation));
         f.first().unknown(oldReservation.ticket());
+        f.jdbc().update("UPDATE quant_order_dispatch_ticket SET dispatch_status='CONFIG_APPLIED' WHERE credential_id=1 AND idempotency_key='old-config'");
 
         assertTrue(f.other().recoveredConfigurationFromExchange(1L, "BTCUSDT", "old-config",
             "SETTINGS:ISOLATED:10", "ISOLATED", 10));
@@ -175,36 +177,31 @@ class LiveOrderDispatcherTest {
     }
 
     @Test
-    void configRecoveryRequiresExactDurableTargetAndExchangeSettings() throws Exception {
-        var f = fixture();
-        var setup = f.first().beginConfiguration(1L, "BTCUSDT", "config-recovery", "ISOLATED", 10);
-        assertTrue(f.first().matchesConfigurationIntent(1L, "BTCUSDT", "ISOLATED", 10));
-        assertFalse(f.first().matchesConfigurationIntent(1L, "BTCUSDT", "CROSSED", 10));
-        f.first().unknown(setup);
-
-        // UNKNOWN is recoverable only against the exact immutable target persisted with the ticket.
-        assertFalse(f.other().recoveredConfigurationFromExchange(1L, "BTCUSDT", "config-recovery",
-            "SETTINGS:CROSSED:10", "CROSSED", 10));
-        assertTrue(f.other().recoveredConfigurationFromExchange(1L, "BTCUSDT", "config-recovery",
+    void configRecoveryOnlyAcceptsConfigAppliedAfterOriginalRequestCompletion() throws Exception {
+        var unknownFixture = fixture();
+        var unknown = unknownFixture.first().beginConfiguration(1L, "BTCUSDT", "config-unknown", "ISOLATED", 10);
+        unknownFixture.first().unknown(unknown);
+        assertFalse(unknownFixture.other().recoveredConfigurationFromExchange(1L, "BTCUSDT", "config-unknown",
             "SETTINGS:ISOLATED:10", "ISOLATED", 10));
-        assertEquals("RECOVERED", f.mapper().ticketStatus(1L, "config-recovery"));
-        assertNull(f.jdbc().queryForObject(
+        assertEquals("UNKNOWN", unknownFixture.mapper().ticketStatus(1L, "config-unknown"));
+        assertEquals("config-unknown", unknownFixture.jdbc().queryForObject(
             "SELECT active_dispatch_key FROM quant_live_dispatch_guard WHERE credential_id=1 AND symbol='BTCUSDT'", String.class));
 
-        var dispatching = f.first().beginConfiguration(1L, "BTCUSDT", "config-dispatching", "ISOLATED", 10);
-        assertTrue(f.other().recoveredConfigurationFromExchange(1L, "BTCUSDT", "config-dispatching",
+        var dispatchingFixture = fixture();
+        dispatchingFixture.first().beginConfiguration(1L, "BTCUSDT", "config-dispatching", "ISOLATED", 10);
+        assertFalse(dispatchingFixture.other().recoveredConfigurationFromExchange(1L, "BTCUSDT", "config-dispatching",
             "SETTINGS:ISOLATED:10", "ISOLATED", 10));
-        assertEquals("RECOVERED", f.mapper().ticketStatus(1L, "config-dispatching"));
+        assertEquals("DISPATCHING", dispatchingFixture.mapper().ticketStatus(1L, "config-dispatching"));
+        assertEquals("config-dispatching", dispatchingFixture.jdbc().queryForObject(
+            "SELECT active_dispatch_key FROM quant_live_dispatch_guard WHERE credential_id=1 AND symbol='BTCUSDT'", String.class));
 
-        f.first().beginConfiguration(1L, "BTCUSDT", "config-applied", "ISOLATED", 10);
-        f.jdbc().update("""
-            UPDATE quant_order_dispatch_ticket SET dispatch_status='CONFIG_APPLIED'
-            WHERE credential_id=1 AND idempotency_key='config-applied'
-            """);
-        assertTrue(f.other().recoveredConfigurationFromExchange(1L, "BTCUSDT", "config-applied",
+        var appliedFixture = fixture();
+        appliedFixture.first().beginConfiguration(1L, "BTCUSDT", "config-applied", "ISOLATED", 10);
+        appliedFixture.jdbc().update("UPDATE quant_order_dispatch_ticket SET dispatch_status='CONFIG_APPLIED' WHERE credential_id=1 AND idempotency_key='config-applied'");
+        assertTrue(appliedFixture.other().recoveredConfigurationFromExchange(1L, "BTCUSDT", "config-applied",
             "SETTINGS:ISOLATED:10", "ISOLATED", 10));
-        assertEquals("RECOVERED", f.mapper().ticketStatus(1L, "config-applied"));
-        assertNull(f.jdbc().queryForObject(
+        assertEquals("RECOVERED", appliedFixture.mapper().ticketStatus(1L, "config-applied"));
+        assertNull(appliedFixture.jdbc().queryForObject(
             "SELECT active_dispatch_key FROM quant_live_dispatch_guard WHERE credential_id=1 AND symbol='BTCUSDT'", String.class));
     }
 
