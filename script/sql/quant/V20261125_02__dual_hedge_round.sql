@@ -58,19 +58,19 @@ BEGIN
     END IF;
 
     IF EXISTS (
-        SELECT required.column_name
+        SELECT required_column.column_name
         FROM (
             SELECT 'hedge_round_key' AS column_name
             UNION ALL SELECT 'instance_id'
             UNION ALL SELECT 'symbol'
             UNION ALL SELECT 'entry_kline_open_time'
             UNION ALL SELECT 'status'
-        ) required
+        ) required_column
         WHERE NOT EXISTS (
             SELECT 1 FROM information_schema.columns c
             WHERE c.table_schema=DATABASE()
               AND c.table_name='quant_strategy_hedge_round'
-              AND c.column_name=required.column_name
+              AND c.column_name=required_column.column_name
         )
     ) THEN
         SIGNAL SQLSTATE '45000'
