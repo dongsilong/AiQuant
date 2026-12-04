@@ -621,3 +621,14 @@
 - 当前结论：后端API和权限注解存在；UI策略隔离分支没有确认到对应页面；数据库菜单/权限注册状态无法仅凭仓库代码检索确认。不得臆造菜单SQL，也不在本轮添加权限数据或新页面。
 - 因为未确认菜单和页面入口，分页/截断提示仍没有明确消费端契约。本轮保留 `unresolvedDispatches()` 的只读100条限制，不改响应结构；自动恢复仍使用独立的活动保护派发查询。
 - 本轮只做只读核查与文档记录，无生产代码/SQL/UI修改，无新增测试。代码实施进度维持74%，验证验收进度维持58%。
+
+### 2026-12-04 CONFIG_SETTINGS 未决恢复路径审查
+
+- 检查 `LiveOrderDispatcher`、`LiveOrderDispatchMapper`、`LiveOrderDispatchMapper.xml`、`ProtectionOrderService`、`TradingPreparationService` 及相关测试。
+- CONFIG_SETTINGS 没有独立的账户级批量扫描入口，也没有复用保护单批量查询。当前恢复入口是按账户+交易对读取唯一活动guard（`activeDispatch`），由策略启动前门禁调用；人工 `/recheck` 也先比对当前活动票据身份再进入同一恢复逻辑。因此不存在 CONFIG_SETTINGS 的100条截断或批次内单项异常中断问题，不能为了“对称”而新增批量SQL。
+- 精确身份约束已存在：票据客户端标识必须符合 `SETTINGS:<ISOLATED|CROSSED>:<leverage>`；先匹配持久化设置意图；交易所回读必须匹配symbol；最终 `recoverConfiguration` 更新同时匹配credential、symbol、dispatch key、clientOrderId、operation_type、允许状态、当前guard key及目标配置意图；释放guard也按原dispatch key CAS。
+- 异常策略：普通运行时异常在配置恢复方法内记录并保持阻断；REST延迟/限流异常继续抛出，遵守Retry-After，不将其误判为配置失败或释放guard。
+- 已有 `LiveOrderDispatcherTest` 覆盖目标配置不匹配拒绝恢复、DISPATCHING/UNKNOWN/CONFIG_APPLIED状态恢复、配置意图迁移及UNKNOWN不超时释放；本轮未重复增加同类测试。
+- 发现一个需要单独验证的并发边界：`recoverConfigurationSettings(active)` 基于读取到的活动票据快照执行交易所查询/必要的配置写入，直到最后才通过数据库CAS确认原dispatch key仍占用guard。若另一个恢复入口先完成恢复并释放旧票据，随后新配置票据取得guard，旧恢复线程仍可能继续执行已经开始的配置写请求；最终CAS会阻止旧线程释放新guard，但不能撤销已经发往Binance的配置修改。这与“旧恢复线程不能释放新票据”是不同问题。当前测试只验证数据库终态CAS，没有覆盖交易所写入前的并发失效窗口。
+- 本轮不直接添加应用锁或修改数据库状态：应用内锁无法覆盖多节点；仅增加写入前再次查询guard也无法消除查询与HTTP发送之间的竞态；新增恢复租约/状态则涉及崩溃恢复语义，需先设计可证明的所有权协议。下一步应先为该竞态补充可控并发测试，再决定最小安全修复。
+- 本轮只做代码与测试审查及文档记录，无生产代码修改、无新增测试；代码实施进度维持74%，验证验收进度维持58%。
