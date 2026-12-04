@@ -811,3 +811,14 @@
 - 修改文件：`ruoyi-modules/ruoyi-quant/src/main/java/org/dromara/quant/runtime/StrategyRuntimeService.java`。生产代码提交：`c0d69397a709e9718085324476977c4681625c99`；blob SHA：`c90f36057e888868176fbde67768893d7d6928ae`。
 - 本轮未新增测试源码：外层异步任务与私有执行器的交错测试需要对线程调度/任务入口进行可控注入；不为此扩大生产抽象。JUnit/Maven未运行，CI状态待检查。
 - 总体进度维持代码实施74%、验证验收58%；该缺陷修复尚未编译和回归，不上调进度。
+
+
+### 2026-12-04 保护紧急退出入口再次核对周期身份
+
+- 沿上一项审查记录继续追踪 `checkHardStopFailureExit()` 与保护单触发后的 `evaluateExit()` 调用边界。发现两处在锁内核验旧周期并构建 `StrategyContext` 后，会在释放锁后调用通用 `evaluateExit(runtime, context, true)`；通用入口原先只读取调用时的当前Runtime持仓，没有核对该上下文来自哪个周期。
+- 若旧周期回调完成上下文构建后、进入 `evaluateExit()` 前Runtime切换到新周期，通用入口可能将旧周期的紧急退出信号套用到新持仓。虽然异步退出任务随后会检查其捕获的周期键，但该键是在通用入口中捕获的；如果捕获时已经是新周期，仍无法识别上下文陈旧。
+- 修复：保留原有通用调用签名和行为，增加带预期状态对象、positionId、positionCycleKey的内部重载。只有两个保护紧急退出入口传入预期身份；`evaluateExit()` 在同一把Runtime锁内、计算退出信号和设置 `exitCoordinating` 之前再次核对身份，不匹配则直接返回。异步退出任务仍保留原有周期键二次检查。
+- 未改变普通行情/策略退出调用、退出信号计算、订单派发、数据库结构或保护单状态机。
+- 生产代码提交：`ff151a7bf9d4693fc6947c70cbd937ead3f65de2`；blob SHA：`77d15e0db4c3c01105cfbd482a0ef2111c4e4804`。
+- 本轮未增加自动化测试源码；新增重载属于私有Runtime调度路径，仍需JDK25环境下编译并运行现有保护/退出回归。JUnit/Maven未运行。
+- 本轮进度仍为代码实施74%、验证验收58%；本轮两项周期隔离修复尚未编译和执行回归，不上调进度。
