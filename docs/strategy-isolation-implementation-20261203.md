@@ -217,6 +217,6 @@
 
 - 已将 OPEN 类型的 `ExecutionRecordService.tryCreatePending` 改为独立 `REQUIRES_NEW`、`READ_COMMITTED` 短事务：先对 `quant_credential` 对应账户行执行 `SELECT ... FOR UPDATE`，再插入 `quant_execution_record`。唯一键冲突仍返回空，其他操作类型（CLOSE）不额外获取开仓容量锁。
 - `OpenCapacityService.releaseFailed` 与 `releaseNotDispatched` 现统一在同一账户行锁、同一事务中执行原有条件更新；`NOT EXISTS` / FAILED 条件仍由原子 SQL 保留。锁事务不包含任何交易所网络请求。
-- 双向开仓派发器在进入统一执行服务前先持久化腿状态 `DISPATCHING`；只有明确未派发腿才进入 `releaseNotDispatched`。OPEN 记录插入与容量释放共享账户行锁后，释放 SQL 对执行记录的检查与并发 OPEN 记录创建互斥；交易所请求仍在执行记录事务提交后进行。
-- 新增执行记录服务测试，验证 OPEN 先锁账户再插入、CLOSE 不获取开仓容量锁；新增容量释放集成测试，覆盖 FAILED 与未派发两种释放路径。
+- 双向开仓派发器在进入统一执行服务前先持久化腿状态 `DISPATCHING`；只有明确未派发腿才进入 `releaseNotDispatched`。OPEN 记录插入与容量释放共享账户行锁，且 OPEN 插入事务在锁内再次确认同一幂等键仍有 `RESERVED` 容量记录。这样即使释放先获得锁并提交，后续派发也会因预留已不存在而 fail-closed，不会出现“预留已释放但继续发单”。交易所请求仍在执行记录事务提交后进行。
+- 新增执行记录服务测试，验证 OPEN 先锁账户、再检查 RESERVED 预留、最后插入；预留缺失时拒绝插入；CLOSE 不获取开仓容量锁。新增容量释放集成测试，覆盖 FAILED 与未派发两种释放路径。
 - 验证限制：源码写入后仍需在项目 JDK 25 + Maven 环境执行模块测试；当前运行环境仅有 JDK 21 且无 Maven，不能将测试标记为通过。该项代码实施完成，数据库级并发压测仍待后续验收。
