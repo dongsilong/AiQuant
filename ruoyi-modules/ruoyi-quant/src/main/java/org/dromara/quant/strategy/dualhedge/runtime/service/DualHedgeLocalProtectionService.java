@@ -514,10 +514,17 @@ public class DualHedgeLocalProtectionService {
                 restoreAfterExplicitFailure(state, runtime);
                 return;
             }
-            if (!"FILLED".equalsIgnoreCase(order.status())
-                || order.executedQuantity().compareTo(state.getPendingTargetQuantity()) != 0
-                || order.originalQuantity() == null
-                || order.originalQuantity().compareTo(state.getPendingTargetQuantity()) != 0) {
+            boolean terminalPartialClose = Set.of("CANCELED", "EXPIRED", "REJECTED").contains(
+                java.util.Objects.toString(order.status(), "").toUpperCase(java.util.Locale.ROOT))
+                && order.executedQuantity().signum() > 0
+                && order.executedQuantity().compareTo(state.getPendingTargetQuantity()) < 0
+                && order.originalQuantity() != null
+                && order.originalQuantity().compareTo(state.getPendingTargetQuantity()) == 0;
+            boolean fullyExecutedClose = "FILLED".equalsIgnoreCase(order.status())
+                && order.executedQuantity().compareTo(state.getPendingTargetQuantity()) == 0
+                && order.originalQuantity() != null
+                && order.originalQuantity().compareTo(state.getPendingTargetQuantity()) == 0;
+            if (!terminalPartialClose && !fullyExecutedClose) {
                 state.setRecoveryRequired(true);
                 state.setUnsafeRecovery(true);
                 stateService.save(state);
@@ -527,7 +534,7 @@ public class DualHedgeLocalProtectionService {
                 throw new IllegalStateException("双开主动平仓成交账本核验服务不可用，保持恢复阻断");
             }
             tradeLedgerVerifier.verify(runtime.credential.getId(), executionService.toCredential(runtime.credential),
-                order, expectedSide, state.getDirection(), state.getPendingTargetQuantity());
+                order, expectedSide, state.getDirection(), order.executedQuantity());
             if ("PENDING".equalsIgnoreCase(execution.getExecutionStatus())
                 || "UNKNOWN".equalsIgnoreCase(execution.getExecutionStatus())) {
                 executionRecordService.markRecovered(execution, order.orderId(), order.status());
