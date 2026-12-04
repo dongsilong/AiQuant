@@ -90,7 +90,7 @@ public class DualHedgeLegClosePersistenceService {
             || !round.getHedgeRoundKey().equals(state.getStrategyCycleKey())
             || !DualHedgePositionCycleKey.of(round.getHedgeRoundKey(), leg).equals(state.getPositionCycleKey())
             || !leg.equals(state.getLegKey()) || !leg.equalsIgnoreCase(state.getDirection())
-            || !"EXIT_PENDING".equalsIgnoreCase(state.getStatus())
+            || !("EXIT_PENDING".equalsIgnoreCase(state.getStatus()) || "CLOSING".equalsIgnoreCase(state.getStatus()))
             || state.getPositionQty() == null || state.getPositionQty().signum() <= 0
             || state.getPendingAction() == null || state.getPendingIdempotencyKey() == null
             || state.getPendingIdempotencyKey().isBlank() || state.getPendingTargetQuantity() == null
