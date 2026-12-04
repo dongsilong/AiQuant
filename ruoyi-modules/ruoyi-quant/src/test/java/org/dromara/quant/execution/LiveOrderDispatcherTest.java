@@ -574,6 +574,15 @@ class LiveOrderDispatcherTest {
             () -> f.first().begin(1L, "BTCUSDT", "open-with-corrupt-cleanup-owner", "OPEN", "open-cid", null, null));
         assertEquals("unverifiable-owner", f.jdbc().queryForObject(
             "SELECT cleanup_owner_token FROM quant_live_dispatch_guard WHERE credential_id=1 AND symbol='BTCUSDT'", String.class));
+
+        f.jdbc().update("""
+            UPDATE quant_live_dispatch_guard
+            SET cleanup_owner_token=NULL, cleanup_lease_until=DATEADD('SECOND',30,CURRENT_TIMESTAMP)
+            WHERE credential_id=1 AND symbol='BTCUSDT'
+            """);
+        assertNull(f.first().tryAcquireEntryProtectionCleanup(1L, "BTCUSDT"));
+        assertThrows(LiveOrderDispatcher.DispatchBlockedException.class,
+            () -> f.first().begin(1L, "BTCUSDT", "open-with-orphan-cleanup-expiry", "OPEN", "open-cid-2", null, null));
     }
 
     @Test
