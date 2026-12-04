@@ -204,13 +204,31 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
     }
 
     private void onMarketEvent(DualHedgeRuntime runtime, ExchangeGateway.MarketEvent event) {
-        if (runtime.closed || event == null) {
+        if (event == null) {
             return;
         }
-        if (!isLeaseSnapshotValid(runtime.leaseSnapshot)) {
-            log.warn("双开策略运行租约已失效，停止处理行情信号 instanceId={} credentialId={} symbol={}",
-                runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol());
+        runtime.eventProcessingLock.lock();
+        try {
+            if (runtime.closed) {
+                return;
+            }
+            if (!isLeaseSnapshotValid(runtime.leaseSnapshot)) {
+                log.warn("双开策略运行租约已失效，停止处理行情信号 instanceId={} credentialId={} symbol={}",
+                    runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol());
+                runtime.stopRequested.set(true);
+            } else {
+                handleMarketEventLocked(runtime, event);
+            }
+        } finally {
+            runtime.eventProcessingLock.unlock();
+        }
+        if (runtime.stopRequested.compareAndSet(true, false)) {
             stopInstance(runtime.instance.getId());
+        }
+    }
+
+    private void handleMarketEventLocked(DualHedgeRuntime runtime, ExchangeGateway.MarketEvent event) {
+        if (runtime.closed) {
             return;
         }
         if ("CONNECTING".equals(event.type()) || "DISCONNECTED".equals(event.type()) || "ERROR".equals(event.type())) {
@@ -341,7 +359,7 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
         }
         if (!isLeaseSnapshotValid(runtime.leaseSnapshot)) {
             runtime.clearPendingSignal();
-            stopInstance(runtime.instance.getId());
+            runtime.stopRequested.set(true);
             return;
         }
         if (!isPendingSignalFresh(signalEventTime, receivedAt, localNow, exchangeNow,
@@ -721,6 +739,7 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
             }
             runtime.userSubscription = null;
         }
+        awaitEventProcessingWithLeaseRenewal(runtime);
         boolean acquired = false;
         try {
             acquired = runtime.leaseOperationLock.tryLock(2, TimeUnit.SECONDS);
@@ -738,6 +757,51 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
             runtime.leaseSnapshot = null;
         } finally {
             runtime.leaseOperationLock.unlock();
+        }
+    }
+
+    private void awaitEventProcessingWithLeaseRenewal(DualHedgeRuntime runtime) {
+        boolean interrupted = false;
+        for (;;) {
+            try {
+                if (runtime.eventProcessingLock.tryLock(3, TimeUnit.SECONDS)) {
+                    runtime.eventProcessingLock.unlock();
+                    break;
+                }
+            } catch (InterruptedException ex) {
+                interrupted = true;
+            }
+            boolean leaseLockAcquired = false;
+            try {
+                leaseLockAcquired = runtime.leaseOperationLock.tryLock(1, TimeUnit.SECONDS);
+            } catch (InterruptedException ex) {
+                interrupted = true;
+            }
+            if (!leaseLockAcquired) {
+                runtime.leaseSnapshot = null;
+                log.error("双开策略关闭期间行情回调仍在执行且租约续期锁不可用，继续等待回调结束 instanceId={}",
+                    runtime.instance.getId());
+                continue;
+            }
+            try {
+                StrategyRuntimeLeaseService.LeaseSnapshot snapshot = leaseService.acquireOrRenewComputeSnapshot(
+                    runtime.instance.getId(), runtime.instance.getStrategyId(), runtime.credential.getId(),
+                    runtime.symbol.getSymbol(), runtime.credential.getCredentialRuntimeVersion());
+                runtime.leaseSnapshot = snapshot;
+                if (snapshot == null) {
+                    log.error("双开策略关闭期间行情回调仍在执行且租约续期未确认，继续等待回调结束 instanceId={}",
+                        runtime.instance.getId());
+                }
+            } catch (RuntimeException ex) {
+                runtime.leaseSnapshot = null;
+                log.error("双开策略关闭期间行情回调仍在执行且租约续期异常，继续等待回调结束 instanceId={}",
+                    runtime.instance.getId(), ex);
+            } finally {
+                runtime.leaseOperationLock.unlock();
+            }
+        }
+        if (interrupted) {
+            Thread.currentThread().interrupt();
         }
     }
 
@@ -762,6 +826,8 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
         private volatile AutoCloseable userSubscription;
         private final AtomicBoolean leaseRenewing = new AtomicBoolean();
         private final ReentrantLock leaseOperationLock = new ReentrantLock();
+        private final ReentrantLock eventProcessingLock = new ReentrantLock();
+        private final AtomicBoolean stopRequested = new AtomicBoolean();
         private final java.util.concurrent.atomic.AtomicLong telemetrySequence = new java.util.concurrent.atomic.AtomicLong();
         private volatile boolean marketStreamReady;
         private volatile String marketStreamStatus = "CONNECTING";
