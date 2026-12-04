@@ -22,6 +22,7 @@ class ExecutionRecordServiceTest {
     @Test
     void openPendingCreationLocksCredentialBeforeInserting() {
         when(mapper.lockCredential(2L)).thenReturn(2L);
+        when(mapper.countReservedCapacity(2L, "open-key")).thenReturn(1);
         var transactionalService = new ExecutionRecordService(mapper,
             new DataSourceTransactionManager(new DriverManagerDataSource(
                 "jdbc:h2:mem:execution-record-lock-" + java.util.UUID.randomUUID(), "sa", "")));
@@ -32,7 +33,21 @@ class ExecutionRecordServiceTest {
         assertNotNull(created);
         InOrder order = inOrder(mapper);
         order.verify(mapper).lockCredential(2L);
+        order.verify(mapper).countReservedCapacity(2L, "open-key");
         order.verify(mapper).insert(any(QuantExecutionRecord.class));
+    }
+
+    @Test
+    void openPendingCreationRejectsReleasedOrMissingCapacityReservation() {
+        when(mapper.lockCredential(2L)).thenReturn(2L);
+        when(mapper.countReservedCapacity(2L, "open-key")).thenReturn(0);
+        var transactionalService = new ExecutionRecordService(mapper,
+            new DataSourceTransactionManager(new DriverManagerDataSource(
+                "jdbc:h2:mem:execution-record-no-capacity-" + java.util.UUID.randomUUID(), "sa", "")));
+
+        assertThrows(IllegalStateException.class, () -> transactionalService.tryCreatePending(
+            2L, 77L, 88L, "OPEN", "BTCUSDT", "open-key", "client-key"));
+        verify(mapper, never()).insert(any(QuantExecutionRecord.class));
     }
 
     @Test
