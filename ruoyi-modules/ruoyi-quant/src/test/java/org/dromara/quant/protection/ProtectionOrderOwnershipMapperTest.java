@@ -33,6 +33,10 @@ class ProtectionOrderOwnershipMapperTest {
         jdbc.execute("INSERT INTO quant_protection_order VALUES(71,1,'cycle-a',NULL,NULL)");
         var configuration = new Configuration();
         configuration.addMapper(QuantProtectionOrderMapper.class);
+        try (var input = org.apache.ibatis.io.Resources.getResourceAsStream("mapper/quant/QuantProtectionOrderMapper.xml")) {
+            new org.apache.ibatis.builder.xml.XMLMapperBuilder(input, configuration,
+                "mapper/quant/QuantProtectionOrderMapper.xml", configuration.getSqlFragments()).parse();
+        }
         var factory = new SqlSessionFactoryBean();
         factory.setDataSource(source);
         factory.setConfiguration(configuration);
