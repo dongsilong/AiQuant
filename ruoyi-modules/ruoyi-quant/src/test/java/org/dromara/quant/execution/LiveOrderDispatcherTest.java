@@ -561,6 +561,65 @@ class LiveOrderDispatcherTest {
     }
 
     @Test
+    void malformedCleanupOwnerWithoutExpiryFailsClosed() throws Exception {
+        var f = fixture();
+        f.jdbc().update("""
+            UPDATE quant_live_dispatch_guard
+            SET cleanup_owner_token='unverifiable-owner', cleanup_lease_until=NULL
+            WHERE credential_id=1 AND symbol='BTCUSDT'
+            """);
+
+        assertNull(f.first().tryAcquireEntryProtectionCleanup(1L, "BTCUSDT"));
+        assertThrows(LiveOrderDispatcher.DispatchBlockedException.class,
+            () -> f.first().begin(1L, "BTCUSDT", "open-with-corrupt-cleanup-owner", "OPEN", "open-cid", null, null));
+        assertEquals("unverifiable-owner", f.jdbc().queryForObject(
+            "SELECT cleanup_owner_token FROM quant_live_dispatch_guard WHERE credential_id=1 AND symbol='BTCUSDT'", String.class));
+    }
+
+    @Test
+    void entryCleanupGateAndOpenDispatchRaceHasExactlyOneWinner() throws Exception {
+        var f = fixture();
+        var ready = new java.util.concurrent.CountDownLatch(2);
+        var start = new java.util.concurrent.CountDownLatch(1);
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            var cleanupAttempt = pool.submit(() -> {
+                ready.countDown();
+                start.await();
+                var lease = f.first().tryAcquireEntryProtectionCleanup(1L, "BTCUSDT");
+                if (lease == null) {
+                    return false;
+                }
+                try (lease) {
+                    lease.complete();
+                    return true;
+                }
+            });
+            var openAttempt = pool.submit(() -> {
+                ready.countDown();
+                start.await();
+                try {
+                    var ticket = f.other().begin(1L, "BTCUSDT", "racing-open", "OPEN", "racing-open-cid", null, null);
+                    f.other().notSent(ticket);
+                    return true;
+                } catch (LiveOrderDispatcher.DispatchBlockedException blocked) {
+                    return false;
+                }
+            });
+
+            assertTrue(ready.await(5, java.util.concurrent.TimeUnit.SECONDS));
+            start.countDown();
+            boolean cleanupWon = cleanupAttempt.get(5, java.util.concurrent.TimeUnit.SECONDS);
+            boolean openWon = openAttempt.get(5, java.util.concurrent.TimeUnit.SECONDS);
+            assertNotEquals(cleanupWon, openWon, "清理门禁与 OPEN 原子竞争必须且只能有一个成功");
+            assertNull(f.mapper().activeDispatch(1L, "BTCUSDT"));
+        } finally {
+            start.countDown();
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
     void orderAcknowledgementAndRecoveryCannotFinalizeConfigurationTicket() throws Exception {
         var f = fixture();
         var ticket = f.first().beginConfiguration(1L, "BTCUSDT", "config-not-order", "ISOLATED", 10);
