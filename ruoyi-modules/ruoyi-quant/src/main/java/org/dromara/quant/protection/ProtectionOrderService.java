@@ -2747,6 +2747,8 @@ public class ProtectionOrderService {
      * 手工委托不撤，带本系统前缀但缺少账本归属的委托阻断开仓并等待核查。
      */
     public boolean prepareEntryProtectionCleanup(Long credentialId, String symbol, boolean live) {
+        LiveOrderDispatcher.EntryProtectionCleanupLease cleanupLease = null;
+        LiveOrderDispatcher.EntryProtectionCleanupScope cleanupScope = null;
         long totalStartedAt = System.nanoTime();
         long phaseStartedAt = totalStartedAt;
         long preflightMs = 0L;
@@ -2778,6 +2780,19 @@ public class ProtectionOrderService {
                 boolean dispatchRecovered = recoverDispatchBeforeStrategyStart(credentialId, symbol);
                 dispatchRecoveryMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - phaseStartedAt);
                 if (!dispatchRecovered) {
+                    return false;
+                }
+                stage = "ACQUIRE_ENTRY_PROTECTION_CLEANUP_GATE";
+                cleanupLease = requireLiveDispatcher().tryAcquireEntryProtectionCleanup(credentialId, symbol);
+                if (cleanupLease == null) {
+                    return false;
+                }
+                cleanupScope = cleanupLease.activate();
+                stage = "RECHECK_FLAT_AND_IDLE_AFTER_GATE";
+                phaseStartedAt = System.nanoTime();
+                boolean flatAndIdleAfterGate = exchangeFlatAndIdle(credential, symbol);
+                finalFlatCheckMs += java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - phaseStartedAt);
+                if (!flatAndIdleAfterGate) {
                     return false;
                 }
             }
@@ -2865,8 +2880,17 @@ public class ProtectionOrderService {
                     actual.clientAlgoId() != null && actual.clientAlgoId().equals(local.getClientOrderId())
                         || actual.algoId() != null && actual.algoId().equals(local.getExchangeOrderId())));
             stage = clean ? "COMPLETE" : "FINAL_PROTECTION_REMAINS";
+            if (clean && cleanupLease != null) {
+                cleanupLease.complete();
+            }
             return clean;
         } finally {
+            if (cleanupScope != null) {
+                cleanupScope.close();
+            }
+            if (cleanupLease != null) {
+                cleanupLease.close();
+            }
             long totalMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - totalStartedAt);
             log.info("开仓前保护清理分阶段耗时 credentialId={} symbol={} live={} stage={} preflightMs={} dispatchRecoveryMs={} localReadMs={} initialAlgoQueryMs={} exchangeCancellationMs={} localCancellationMs={} finalFlatCheckMs={} finalDispatchCheckMs={} finalAlgoQueryMs={} localProtectionCount={} exchangeProtectionCount={} canceledProtectionCount={} totalMs={}",
                 credentialId, symbol, live, stage, preflightMs, dispatchRecoveryMs, localReadMs, initialAlgoQueryMs, exchangeCancellationMs, localCancellationMs, finalFlatCheckMs,
