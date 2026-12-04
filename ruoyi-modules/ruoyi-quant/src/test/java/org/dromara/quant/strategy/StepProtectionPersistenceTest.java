@@ -1,6 +1,7 @@
 package org.dromara.quant.strategy;
 
 import org.dromara.quant.runtime.PositionProtectionState;
+import org.dromara.quant.strategy.klineslope.KlineSlopeRateStrategy;
 import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
