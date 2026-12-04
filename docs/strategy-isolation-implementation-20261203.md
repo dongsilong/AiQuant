@@ -303,3 +303,15 @@
 - 发现 PAPER 崩溃恢复缺口：UnifiedTradeExecutionService 在 PAPER 分支先创建 PENDING 执行记录、预留容量，随后才将其标记 CONFIRMED/FILLED 并写本地订单账本；若进程在 PENDING 创建后、CONFIRMED 持久化前退出，ExecutionRecoveryService 对 PAPER 凭证直接 continue，PENDING 将不会被恢复，容量预留和幂等键可能长期占用。实体虽有 paperSettled 字段，当前生产代码仅在创建时设 false，未发现用于结算或恢复的 Mapper 状态转换；主表 schema 也未将运行模式固化到执行记录。当前凭证 runMode 可能发生变更，因此不能仅凭恢复时凭证当前为 PAPER 就安全地把历史 PENDING 标记 FAILED。
 - 本轮未对该 PAPER 缺口直接做猜测性修复：安全修复需要先明确执行记录如何持久化本次执行的模式身份，再设计 PAPER 专属崩溃恢复及容量释放 CAS；否则 TESTNET/LIVE 历史记录在凭证模式变化后可能被误判为无外部副作用。该项列为待解决问题，不视为验收通过。
 - 生产代码未修改。已核对文件包括 ExecutionRecordService、ExecutionRecoveryService、TestnetOpenNotExecutedRecoveryService、DualHedgeOrderFactRecoveryService、StrategyHedgeRoundExecutionService、QuantExecutionRecordMapper.xml、OpenCapacityMapper.xml 及相应测试。源码审查不等于测试执行；Maven/JUnit 与 CI 仍未验证。总体进度保持 58%。
+
+
+### 2026-12-04 PAPER正常结算路径修复与运行模式固化
+
+- 复核真实 Mapper 后确认 PAPER 正常开仓原先错误调用 markAccepted(record, null, 'FILLED')；该 SQL 明确要求 exchange_order_id 非空且大于 0，因此 PAPER（没有交易所订单 ID）无法完成 CONFIRMED 状态迁移。上一轮 mock-only 测试没有覆盖数据库约束，不能证明正常路径有效。
+- 已新增执行记录 run_mode 字段；UnifiedTradeExecutionService 创建 PENDING 时写入本次 runMode。新增迁移 script/sql/quant/V20261204_01__execution_record_run_mode.sql（幂等添加 nullable 列），并同步 quant_db.sql。历史记录保持 NULL，不从凭证当前模式回填。
+- PAPER 开仓不再调用依赖交易所订单 ID 的 accepted()；先写入本地 quant_order 账本，再调用专用 markPaperSettled 状态迁移：仅允许 run_mode='PAPER'、operation_type='OPEN'、execution_status='PENDING' 且 exchange_order_id IS NULL 的记录转为 CONFIRMED/FILLED，并将 paper_settled 置为 1。没有伪造交易所订单 ID。
+- ExecutionRecoveryService 对新记录使用持久化 run_mode；记录模式与当前凭证模式不一致时拒绝跨环境查询；历史 run_mode 为空时拒绝根据当前凭证模式猜测。PAPER 记录仍不走 Binance 订单查询，PENDING PAPER 的本地崩溃恢复尚未完成，仍可能保留容量，列为下一项待办。
+- LIVESchemaStartupGuard 新增 quant_execution_record.run_mode 列检查，缺失时提示执行上述迁移。补充 ExecutionRecordServiceTest 的运行模式持久化与 PAPER 专用状态迁移测试；UnifiedTradeExecutionServiceTest 验证本地订单账本先于 paperSettled；ExecutionRecoveryServiceTest 验证凭证模式变更及历史模式缺失时不跨环境查询；LiveSchemaStartupGuardTest 验证迁移门禁。
+- 修改生产文件：QuantExecutionRecord.java、QuantExecutionRecordMapper.java、QuantExecutionRecordMapper.xml、ExecutionRecordService.java、UnifiedTradeExecutionService.java、ExecutionRecoveryService.java、LiveSchemaContractMapper.java、LiveSchemaContractMapper.xml、LiveSchemaStartupGuard.java、quant_db.sql、新增 V20261204_01__execution_record_run_mode.sql；测试文件：ExecutionRecordServiceTest.java、UnifiedTradeExecutionServiceTest.java、ExecutionRecoveryServiceTest.java、LiveSchemaStartupGuardTest.java。
+- 尚未实现 PAPER PENDING 崩溃恢复中的原子账本核验/状态终结/容量释放；本轮先修复正常结算并固化执行模式身份，避免进一步把当前凭证模式当作历史事实。该项未验收，不提升总体进度。
+- 未运行 Maven/JUnit，未取得 CI 结果。当前环境缺 Maven，且可用 JDK 21 与项目要求 JDK 25 不一致；所有新增测试仅完成源码提交与远程回读。总体进度保持 58%。
