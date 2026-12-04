@@ -1209,8 +1209,16 @@ public class ProtectionOrderService {
             return gateway.placeProtectionOrder(request);
         }
         var dispatcher = requireLiveDispatcher();
-        var ticket = dispatcher.begin(credentialId, local.getSymbol(), "PROT_CREATE:" + local.getId() + ":" + UUID.randomUUID(), "PROTECT_CREATE", local.getClientOrderId(), null
-            , null);
+        LiveOrderDispatcher.Ticket ticket;
+        try {
+            ticket = dispatcher.begin(credentialId, local.getSymbol(), "PROT_CREATE:" + local.getId() + ":" + UUID.randomUUID(), "PROTECT_CREATE", local.getClientOrderId(), null
+                , null);
+        } catch (LiveOrderDispatcher.DispatchBlockedException | org.dromara.quant.exchange.ExchangeTradingPort.OrderNotSentException ex) {
+            throw ex;
+        } catch (RuntimeException ex) {
+            // begin() 只持久化本地派发票据，返回前不会发送交易所请求；失败意味着请求确定未发送。
+            throw new ProtectionOrderNotSentException("保护单派发票据未能持久化，保护单未发送", ex);
+        }
         boolean attempted = false;
         boolean finished = false;
         try {
