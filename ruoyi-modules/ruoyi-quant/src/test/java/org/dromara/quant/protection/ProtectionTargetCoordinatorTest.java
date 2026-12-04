@@ -10,6 +10,10 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 import java.math.BigDecimal;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -172,6 +176,81 @@ class ProtectionTargetCoordinatorTest {
             assertEquals(3L, shortHardStop.state().pendingOrderId());
             assertEquals(4L, shortStepTp.state().pendingOrderId());
             assertEquals(4, f.jdbc.queryForObject("SELECT COUNT(*) FROM quant_protection_target", Integer.class));
+        }
+    }
+
+
+    @Test
+    void concurrentCoordinatorsCannotAcquireTheSameTargetLease() throws Exception {
+        var f = fixture();
+        var pool = Executors.newFixedThreadPool(2);
+        var ready = new CountDownLatch(2);
+        var start = new CountDownLatch(1);
+        var attempted = new CountDownLatch(2);
+        var release = new CountDownLatch(1);
+        var acquired = new AtomicInteger();
+        try {
+            var first = pool.submit(() -> {
+                ready.countDown();
+                start.await();
+                try (var lease = f.first.acquire(1L, f.position, "HARD_STOP")) {
+                    acquired.incrementAndGet();
+                    attempted.countDown();
+                    release.await(5, TimeUnit.SECONDS);
+                    return true;
+                } catch (IllegalStateException leaseUnavailable) {
+                    attempted.countDown();
+                    return false;
+                }
+            });
+            var second = pool.submit(() -> {
+                ready.countDown();
+                start.await();
+                try (var lease = f.second.acquire(1L, f.position, "HARD_STOP")) {
+                    acquired.incrementAndGet();
+                    attempted.countDown();
+                    release.await(5, TimeUnit.SECONDS);
+                    return true;
+                } catch (IllegalStateException leaseUnavailable) {
+                    attempted.countDown();
+                    return false;
+                }
+            });
+
+            assertTrue(ready.await(5, TimeUnit.SECONDS));
+            start.countDown();
+            assertTrue(attempted.await(5, TimeUnit.SECONDS));
+            assertEquals(1, acquired.get(), "同一目标只能有一个协调器取得租约");
+            release.countDown();
+            assertNotEquals(first.get(5, TimeUnit.SECONDS), second.get(5, TimeUnit.SECONDS));
+        } finally {
+            release.countDown();
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    void exchangeAcceptedOrderRemainsPendingWhenLocalConfirmationTransactionRollsBack() {
+        var f = fixture();
+        f.jdbc.execute("CREATE TABLE exchange_order (id BIGINT PRIMARY KEY)");
+        try (var lease = f.first.acquire(1L, f.position, "HARD_STOP")) {
+            var local = order(99);
+            lease.prepare(local, 0, null,
+                row -> f.jdbc.update("INSERT INTO test_order VALUES (?,?)", row.getId(), row.getClientOrderId()));
+
+            // 模拟交易所已接受订单，但本地确认更新因数据库约束失败。
+            f.jdbc.update("INSERT INTO exchange_order VALUES (?)", local.getId());
+            f.jdbc.execute("ALTER TABLE quant_protection_target ADD CONSTRAINT reject_confirmed_order CHECK (current_order_id IS NULL OR current_order_id <> 99)");
+            assertThrows(RuntimeException.class, () -> lease.confirmed(local, 0));
+
+            assertEquals(1, f.jdbc.queryForObject("SELECT COUNT(*) FROM exchange_order", Integer.class));
+            assertEquals(99L, lease.state().pendingOrderId());
+            assertNull(lease.state().currentOrderId());
+
+            f.jdbc.execute("ALTER TABLE quant_protection_target DROP CONSTRAINT reject_confirmed_order");
+            lease.confirmed(local, 0);
+            assertNull(lease.state().pendingOrderId());
+            assertEquals(99L, lease.state().currentOrderId());
         }
     }
 
