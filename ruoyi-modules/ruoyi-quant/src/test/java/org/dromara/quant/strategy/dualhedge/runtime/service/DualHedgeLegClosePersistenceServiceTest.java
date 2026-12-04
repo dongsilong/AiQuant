@@ -143,7 +143,7 @@ class DualHedgeLegClosePersistenceServiceTest {
         QuantPosition position = position();
         var round = round();
         when(roundService.findByRoundKey("round-1")).thenReturn(round);
-        when(positionMapper.updateById(position)).thenReturn(1);
+        when(positionMapper.updateVerifiedPartialPosition(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())).thenReturn(1);
         var snapshot = new org.dromara.quant.exchange.ExchangeGateway.PositionSnapshot(
             "BTCUSDT", "LONG", new BigDecimal("1"), new BigDecimal("100"),
             new BigDecimal("101"), BigDecimal.ONE, null, new BigDecimal("10"),
@@ -153,7 +153,8 @@ class DualHedgeLegClosePersistenceServiceTest {
 
         assertEquals(new BigDecimal("1"), position.getQuantity());
         assertEquals(new BigDecimal("1"), state.getPositionQty());
-        verify(positionMapper).updateById(position);
+        verify(positionMapper).updateVerifiedPartialPosition(eq(100L), eq(3L), eq("BTCUSDT"), eq("LONG"),
+            eq(new BigDecimal("2")), any(), eq(BigDecimal.ONE), any(), any(), any(), any(), eq(10), any());
         verify(stateService).save(state);
         verify(roundService, never()).markLegClosed(anyString(), anyString());
     }
@@ -177,7 +178,7 @@ class DualHedgeLegClosePersistenceServiceTest {
         QuantStrategyPositionState state = state();
         QuantPosition position = position();
         when(roundService.findByRoundKey("round-1")).thenReturn(round());
-        when(positionMapper.updateById(position)).thenReturn(0);
+        when(positionMapper.updateVerifiedPartialPosition(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())).thenReturn(0);
         var snapshot = new org.dromara.quant.exchange.ExchangeGateway.PositionSnapshot(
             "BTCUSDT", "LONG", new BigDecimal("1"), new BigDecimal("100"),
             null, null, null, null, 10, null, null, java.time.Instant.now());
@@ -185,6 +186,7 @@ class DualHedgeLegClosePersistenceServiceTest {
         assertThrows(IllegalStateException.class, () ->
             service.persistVerifiedExchangePartialPosition(state, position, BigDecimal.ONE, snapshot));
 
+        verify(positionMapper).updateVerifiedPartialPosition(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any());
         verify(stateService, never()).save(any());
     }
 
