@@ -165,6 +165,9 @@ public class OpenCapacityService {
             if (!"PAPER".equalsIgnoreCase(command.runMode()) && (balance == null || !balance.fresh() || !command.credentialId().equals(balance.credentialId()))) {
                 throw new CapacityBlockedException("缺少当前账户的可信可用余额快照，暂停新开仓");
             }
+            if (!"PAPER".equalsIgnoreCase(command.runMode()) && freshPositions == null) {
+                throw new CapacityBlockedException("缺少当前账户的可信持仓快照，暂停新开仓");
+            }
             List<Map<String, Object>> configs = mapper.riskConfigs(command.credentialId());
             if (configs.size() != 1) {
                 throw new CapacityBlockedException("账户风控配置缺失或不唯一");
