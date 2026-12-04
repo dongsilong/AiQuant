@@ -2113,7 +2113,7 @@ class StrategyRuntimeSafetyTest {
             state.setPositionId(null);
             ReflectionTestUtils.setField(f.runtime, "position", null);
             ReflectionTestUtils.setField(f.runtime, "positionFactsReady", true);
-            long expectedGeneration = (long) ReflectionTestUtils.getField(f.runtime, "entryProtectionCleanupGeneration");
+            long expectedGeneration = ((java.util.concurrent.atomic.AtomicLong) ReflectionTestUtils.getField(f.runtime, "entryProtectionCleanupGeneration")).get();
             ReflectionTestUtils.invokeMethod(f.service, "invalidateEntryProtectionCleanup", f.runtime);
 
             assertThrows(IllegalStateException.class, () -> ReflectionTestUtils.invokeMethod(f.service,
