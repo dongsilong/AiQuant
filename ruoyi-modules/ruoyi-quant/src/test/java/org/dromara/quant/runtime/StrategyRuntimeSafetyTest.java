@@ -8,6 +8,9 @@ import org.dromara.quant.position.domain.QuantPosition;
 import org.dromara.quant.protection.ProtectionOrderService;
 import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
 import org.dromara.quant.strategy.*;
+import org.dromara.quant.strategy.klineslope.KlineSlopeRateStrategy;
+import org.dromara.quant.strategy.klineslope.runtime.StrategySlopeTelemetryHub;
+import org.dromara.quant.execution.TradeExecutionApplicationService;
 import org.dromara.quant.strategy.domain.QuantStrategy;
 import org.dromara.quant.strategy.domain.QuantStrategyInstance;
 import org.dromara.quant.strategy.domain.QuantStrategySymbol;
@@ -1841,7 +1844,7 @@ class StrategyRuntimeSafetyTest {
                 ReflectionTestUtils.invokeMethod(f.service, "onMarketEvent", f.runtime, new ExchangeGateway.MarketEvent("TRADE", "BTCUSDT", "1m", new BigDecimal(price), null,
                     Instant.now()));
             }
-            var updates = org.mockito.ArgumentCaptor.forClass(StrategySlopeTelemetry.class);
+            var updates = org.mockito.ArgumentCaptor.forClass(StrategyMarketTelemetrySnapshot.class);
             verify(hub, times(2)).publish(updates.capture());
             assertNotEquals(updates.getAllValues().get(0).degrees(), updates.getAllValues().get(1).degrees());
             var plugin = (StrategyPlugin) ReflectionTestUtils.getField(f.runtime, "plugin");
@@ -3611,7 +3614,7 @@ class StrategyRuntimeSafetyTest {
             when(symbolMapper.selectById(501L)).thenReturn(symbol);
             when(registry.require("kline_slope_rate", "1.0"))
                 .thenThrow(new IllegalArgumentException("未注册策略插件版本: kline_slope_rate@1.0"));
-            when(stateService.findUnclosed()).thenReturn(List.of());
+            when(stateService.findUnclosedSingle()).thenReturn(List.of());
             when(stateService.findClosedProtectionCleanupPending()).thenReturn(List.of());
 
             f.service.supervise();
