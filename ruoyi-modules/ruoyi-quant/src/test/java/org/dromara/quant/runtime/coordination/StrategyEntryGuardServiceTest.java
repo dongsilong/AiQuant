@@ -22,7 +22,7 @@ class StrategyEntryGuardServiceTest {
     private TestDatabase database() {
         var source = new DriverManagerDataSource("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", "");
         var jdbc = new JdbcTemplate(source);
-        jdbc.execute("CREATE ALIAS UTC_TIMESTAMP AS $ java.time.LocalDateTime utcTimestamp() { return java.time.LocalDateTime.ofInstant(java.time.Instant.now(), java.time.ZoneOffset.UTC); } $");
+        jdbc.execute("CREATE ALIAS UTC_TIMESTAMP AS $$ java.time.LocalDateTime utcTimestamp() { return java.time.LocalDateTime.ofInstant(java.time.Instant.now(), java.time.ZoneOffset.UTC); } $$");
         jdbc.execute("CREATE TABLE quant_strategy_entry_guard (id BIGINT AUTO_INCREMENT PRIMARY KEY, credential_id BIGINT NOT NULL, symbol VARCHAR(32) NOT NULL, instance_id " +
             "BIGINT NOT NULL, kline_open_time TIMESTAMP NOT NULL, order_id BIGINT, guard_type VARCHAR(16) NOT NULL DEFAULT 'ENTRY', created_at TIMESTAMP NOT NULL, UNIQUE(credential_id,symbol,kline_open_time))");
         // Each mapper call uses a managed SqlSession; no SqlSession is shared between virtual threads.
