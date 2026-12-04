@@ -382,3 +382,14 @@
 - 本轮未发现需要修改 LIVE/TESTNET 生产代码的明确缺口，因此没有为了增加改动而新增恢复门面或重试逻辑。PAPER OPEN/PENDING 的恢复保护缺口已在上一项单独修复。
 - 尚未通过运行测试证明上述跨进程恢复链：需要覆盖 (a) 交易所已成交、本地执行记录仍待恢复；(b) 执行记录已确认、策略状态仍 OPEN_PENDING；(c) OPEN 状态和保护事实已保存、保护创建请求为 DISPATCHING/UNKNOWN；(d) 保护已在交易所创建、本地终态未提交；(e) 原执行订单 UNKNOWN 时重启不得产生第二个订单。还需验证 Kline 与 Dual 插件动态保护各自保持原规则。
 - 本轮修改文件仅为实施文档；无生产代码改动、无新增测试源码。Maven/JUnit、JDK 25 构建、MySQL 与 Binance TESTNET 验证均未执行。总体实施进度保持 61%，验证进度保持 58%。
+
+
+### 2026-12-04 LIVE/TESTNET 保护派发精确身份恢复测试补充
+
+- 检查现有 `ProtectionOrderServiceTest` 后确认，已有测试覆盖 UNKNOWN 精确订单恢复、订单查询超时保持阻断、已持久化交易所订单但本地事实写入失败保持阻断、无活动票据时 PREPARED 意图恢复，以及 UNKNOWN 不盲目重新派发等路径。
+- 本轮补充两个此前缺少的启动恢复身份边界测试：
+  1. 活动 `PROTECT_CREATE` 派发票据存在，但按账户/交易对/clientAlgoId 查不到本地保护意图时，启动必须阻断，且不得查询/创建交易所保护单或释放票据。
+  2. 查询返回的本地保护记录 clientAlgoId 与活动派发票据不一致时，同样阻断，不得进行交易所查询、创建或票据恢复。
+- 只修改 `ruoyi-modules/ruoyi-quant/src/test/java/org/dromara/quant/protection/ProtectionOrderServiceTest.java`，未改生产代码；没有新增数据库字段或表。
+- 以上是测试源码补充，未执行 Maven/JUnit；不能据此标记测试通过。MySQL 持久化与 Binance TESTNET 故障注入仍待执行。
+- 总体代码实施进度：62%；验证进度：58%。
