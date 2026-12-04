@@ -539,3 +539,12 @@
 - 生产代码无需修改：原流程的写入顺序已正确实现失败关闭。交易所事实确认但本地更新失败时，派发票据及目标pending均保留；下一轮仍按原clientAlgoId/algoId精确核验。
 - 测试尚未运行；Maven/JDK25限制仍在。测试模拟Mapper更新失败，不替代MySQL事务故障注入及Binance联调。
 - 本轮仅新增测试与实施文档；总体代码实施进度维持71%，验证验收进度维持58%。
+
+### 2026-12-04 保护创建终态恢复与派发票据释放顺序
+
+- 审查 `confirmOnExchange()` 终态分支：仅对 CANCELED/EXPIRED/REJECTED 且成交量明确为零、订单身份核验通过（或仅存在受限 POSITION_MODE 元数据差异）的情况，先持久化本地终态，再清理目标 pending/current/previous 引用，最后调用 `recoverVerifiedProtection()` 释放 PROTECT_CREATE 票据。任一账本写入失败会抛异常，启动恢复入口返回 false，票据保持占用。
+- 新增 `startupRecoveryKeepsTerminalProtectionTicketAndPendingWhenLocalWriteFailsThenClearsBoth`：真实H2/MyBatis目标账本先建立pending；第一次恢复模拟本地终态更新影响行数为0，断言current为空、pending仍指向原订单且不释放票据；第二次恢复使用独立重新读取实体，交易所再次返回同一订单CANCELED且零成交，断言pending清空、无current/previous残留、票据恢复成功，且从未重新创建保护单。
+- 终态身份夹具复用已有受限 POSITION_MODE 元数据差异验证形式；非该类身份差异、未知成交量和已触发/部分成交订单仍由既有逻辑保持阻断，不扩大终态放行条件。
+- 未发现需要修改生产代码的顺序缺陷。本轮仅增加服务层恢复序列测试和文档。
+- 测试尚未运行；Maven/JDK25限制仍在。H2测试不替代MySQL事务故障注入及Binance测试网联调。
+- 总体代码实施进度维持71%，验证验收进度维持58%。
