@@ -1,12 +1,15 @@
 package org.dromara.quant.execution;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import lombok.RequiredArgsConstructor;
 import org.dromara.quant.execution.domain.QuantExecutionRecord;
 import org.dromara.quant.execution.mapper.QuantExecutionRecordMapper;
 import org.dromara.quant.exchange.TradingSymbolValidator;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
@@ -14,7 +17,6 @@ import java.time.ZoneOffset;
 /**
  * 数据库幂等执行记录服务。
  */
-@RequiredArgsConstructor
 @Service
 public class ExecutionRecordService {
     private static final String VERIFIED_ABSENCE_PREFIX = "VERIFIED_ABSENCE_PENDING:";
@@ -24,6 +26,24 @@ public class ExecutionRecordService {
      * 当前领域 Mapper。
      */
     private final QuantExecutionRecordMapper mapper;
+    private final TransactionTemplate transaction;
+
+    @Autowired
+    public ExecutionRecordService(QuantExecutionRecordMapper mapper, PlatformTransactionManager manager) {
+        this.mapper = mapper;
+        this.transaction = new TransactionTemplate(manager);
+        this.transaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        this.transaction.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
+        this.transaction.setTimeout(5);
+    }
+
+    /**
+     * 兼容不涉及 OPEN 派发的轻量单测构造；生产环境使用注入事务管理器的构造器。
+     */
+    ExecutionRecordService(QuantExecutionRecordMapper mapper) {
+        this.mapper = mapper;
+        this.transaction = null;
+    }
 
     /**
      * 查询符合条件的记录。
@@ -88,6 +108,18 @@ public class ExecutionRecordService {
         entity.setPaperSettled(false);
         entity.setUpdatedAt(entity.getCreatedAt());
         try {
+            if ("OPEN".equalsIgnoreCase(operationType)) {
+                if (transaction == null) {
+                    throw new IllegalStateException("OPEN 执行记录创建必须使用账户锁事务");
+                }
+                return transaction.execute(status -> {
+                    if (mapper.lockCredential(credentialId) == null) {
+                        throw new IllegalStateException("开仓账户不存在，拒绝创建执行记录");
+                    }
+                    mapper.insert(entity);
+                    return entity;
+                });
+            }
             mapper.insert(entity);
             return entity;
         } catch (DuplicateKeyException ex) {
