@@ -27,4 +27,13 @@ public interface QuantPositionMapper extends BaseMapperPlus<QuantPosition, Quant
                                       @Param("margin") BigDecimal margin,
                                       @Param("leverage") Integer leverage,
                                       @Param("updatedAt") LocalDateTime updatedAt);
+    @org.apache.ibatis.annotations.Update("UPDATE quant_position SET quantity = #{quantity}, updated_at = #{updatedAt} WHERE id = #{id} AND credential_id = #{credentialId} AND symbol = #{symbol} AND position_side = #{positionSide} AND quantity = #{expectedQuantity} AND updated_at = #{expectedUpdatedAt}")
+    int updatePositionQuantityIfUnchanged(@Param("id") Long id,
+                                          @Param("credentialId") Long credentialId,
+                                          @Param("symbol") String symbol,
+                                          @Param("positionSide") String positionSide,
+                                          @Param("expectedQuantity") BigDecimal expectedQuantity,
+                                          @Param("expectedUpdatedAt") LocalDateTime expectedUpdatedAt,
+                                          @Param("quantity") BigDecimal quantity,
+                                          @Param("updatedAt") LocalDateTime updatedAt);
 }
