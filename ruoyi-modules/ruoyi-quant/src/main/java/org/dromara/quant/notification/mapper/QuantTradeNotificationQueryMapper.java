@@ -214,6 +214,8 @@ public interface QuantTradeNotificationQueryMapper {
           AND e.paper_settled = '1' AND o.status = 'FILLED'
           AND o.executed_quantity > 0 AND o.average_price > 0
           AND o.leverage_snapshot > 0
+          AND (UPPER(o.position_side) IN ('LONG','SHORT') OR UPPER(o.side) IN ('BUY','SELL'))
+          AND COALESCE(o.reduce_only, '0') = '0'
           AND NOT EXISTS (
               SELECT 1 FROM quant_notification n
               WHERE n.credential_id = e.credential_id AND n.channel = 'FACT_PENDING'
