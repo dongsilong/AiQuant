@@ -1191,3 +1191,36 @@
 - 未修改生产代码、数据库结构或策略行为。
 - 测试源码已提交并从远程回读；JDK 25/Maven不可用，尚未实际运行测试。
 - 代码实施进度保持 82%；验证验收进度保持 58%。
+
+
+## 本轮实施：双开关闭腿交易所条件保护单全量核验（2026-12-04）
+
+### 发现的问题
+
+`prepareEntryProtectionCleanup()` 在开仓前会读取交易所当前交易对全部活动条件保护单，并将本地账本无法匹配的系统前缀委托视为未解决状态；但双开关闭腿使用的 `cancelActiveProtectionOrders(credentialId, positionId, cycleKey, live)` 之前只查询本地 positionId/cycleKey 关联记录。若交易所仍有系统保护单而本地账本缺失对应行，该关闭腿路径无法据此证明交易所保护委托已清空。
+
+### 最小修复
+
+在原本地保护单逐条撤销和精确终态核验完成后，LIVE 路径追加一次交易所活动条件保护单快照核验：
+
+1. 从 positionId 读取本地持仓，校验 credentialId、symbol 和 LONG/SHORT 方向身份；缺少持仓身份时 fail-closed。
+2. 调用现有 `gateway.queryProtectionOrders(credential, symbol)`；查询异常或返回 null 不视为清理完成。
+3. 对交易所快照校验交易对身份。
+4. 若快照仍匹配本周期本地保护记录，或属于本系统 `QHARD/QFTP/QSTEP/QSTOP/QSYM` 前缀且方向与关闭腿相同，则保持清理失败及恢复阻断。
+5. 对方向明确为另一条腿的系统保护单不做处理，避免关闭 LONG 时误阻断/撤销仍开放的 SHORT；方向缺失或 BOTH 的系统保护单按归属不明处理并阻断。
+6. 不撤销无法证明归属的委托，不改变人工条件单；只增加核验，不引入额外撤单动作。PAPER 路径不访问交易所。
+
+### 测试
+
+新增：
+- `closedLegCleanupBlocksWhenUnownedSystemProtectionRemainsOnSameExchangeSide`：本地账本没有记录，但交易所仍有同方向 QHARD 系统委托时，关闭腿清理返回 false。
+- `closedLegCleanupDoesNotBlockOnOtherHedgeLegSystemProtection`：关闭 LONG 时，交易所仍有明确属于 SHORT 的 QHARD 委托，不阻断 LONG 清理。
+
+测试夹具默认返回空交易所保护列表，个别场景可覆盖精确快照。
+
+### 影响范围与验证
+
+- 生产仅修改 `ProtectionOrderService.cancelActiveProtectionOrders()`；复用现有网关查询端口及系统委托前缀识别，不新增接口、数据库表或字段。
+- 不执行未知委托的自动撤销，避免误操作其他策略或人工订单。
+- 测试源码已提交并待远程回读；当前环境 JDK 25/Maven 不可用，未执行编译和测试。
+- 代码实施进度按本次新增生产门禁计入小幅增加；验证验收进度不变。
