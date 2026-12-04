@@ -171,6 +171,42 @@ class DualHedgeLocalProtectionServiceTest {
         }
     }
 
+    @Test
+    void rejectsNonZeroOneWayPositionWhenReconcilingDualLegQuantity() {
+        var snapshot = new ExchangeGateway.PositionSnapshot(
+            "BTCUSDT", "BOTH", new BigDecimal("2"), new BigDecimal("100"),
+            null, null, null, 10, java.time.Instant.now());
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
+            () -> DualHedgeLocalProtectionService.findPositionQuantity(
+                List.of(snapshot), "BTCUSDT", "LONG"));
+    }
+
+    @Test
+    void rejectsUnknownPositionSideWhenReconcilingDualLegQuantity() {
+        var snapshot = new ExchangeGateway.PositionSnapshot(
+            "BTCUSDT", "UNKNOWN", new BigDecimal("2"), new BigDecimal("100"),
+            null, null, null, 10, java.time.Instant.now());
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
+            () -> DualHedgeLocalProtectionService.findPositionQuantity(
+                List.of(snapshot), "BTCUSDT", "LONG"));
+    }
+
+    @Test
+    void returnsOnlyTheRequestedHedgeLegQuantity() {
+        var longPosition = new ExchangeGateway.PositionSnapshot(
+            "BTCUSDT", "LONG", new BigDecimal("2"), new BigDecimal("100"),
+            null, null, null, 10, java.time.Instant.now());
+        var shortPosition = new ExchangeGateway.PositionSnapshot(
+            "BTCUSDT", "SHORT", new BigDecimal("3"), new BigDecimal("101"),
+            null, null, null, 10, java.time.Instant.now());
+        org.junit.jupiter.api.Assertions.assertEquals(new BigDecimal("2"),
+            DualHedgeLocalProtectionService.findPositionQuantity(
+                List.of(longPosition, shortPosition), "BTCUSDT", "LONG"));
+        org.junit.jupiter.api.Assertions.assertEquals(new BigDecimal("3"),
+            DualHedgeLocalProtectionService.findPositionQuantity(
+                List.of(longPosition, shortPosition), "BTCUSDT", "SHORT"));
+    }
+
     private static org.dromara.quant.strategy.dualhedge.runtime.domain.QuantStrategyHedgeRound round() {
         var round = new org.dromara.quant.strategy.dualhedge.runtime.domain.QuantStrategyHedgeRound();
         round.setHedgeRoundKey("round-1");
