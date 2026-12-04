@@ -72,9 +72,10 @@ class MySqlAtomicConcurrencyTest {
         db.execute("""
             CREATE TABLE quant_strategy_runtime_lease (
                 instance_id BIGINT NOT NULL, credential_id BIGINT NOT NULL, symbol VARCHAR(32) NOT NULL,
+                lease_type VARCHAR(16) NOT NULL, scope_strategy_id BIGINT NOT NULL,
                 owner_token VARCHAR(128) NOT NULL, lease_until DATETIME NOT NULL,
                 create_time DATETIME, update_time DATETIME,
-                UNIQUE KEY uk_lease (credential_id, symbol)
+                UNIQUE KEY uk_lease (credential_id, symbol, lease_type, scope_strategy_id)
             ) ENGINE=InnoDB
             """);
         // Exercise the actual additive upgrade shape against the legacy table,
@@ -85,10 +86,65 @@ class MySqlAtomicConcurrencyTest {
               COMMENT 'Monotonic owner epoch; increment on lease takeover or expiry'
             """);
         db.execute("""
+            CREATE TABLE quant_credential (
+                id BIGINT PRIMARY KEY, del_flag INT NOT NULL, credential_runtime_version BIGINT NOT NULL,
+                run_mode VARCHAR(16) NOT NULL
+            ) ENGINE=InnoDB
+            """);
+        db.update("INSERT INTO quant_credential VALUES (1, 0, 1, 'TESTNET')");
+        db.execute("""
+            CREATE TABLE quant_strategy_instance (
+                id BIGINT PRIMARY KEY, credential_id BIGINT NOT NULL, strategy_id BIGINT NOT NULL,
+                strategy_symbol_id BIGINT, fill_projection_status VARCHAR(24)
+            ) ENGINE=InnoDB
+            """);
+        db.update("INSERT INTO quant_strategy_instance VALUES (10, 1, 100, 1, 'READY'), (20, 1, 100, 1, 'READY')");
+        db.execute("CREATE TABLE quant_strategy_symbol (id BIGINT PRIMARY KEY, symbol_id BIGINT)");
+        db.execute("CREATE TABLE quant_symbol (id BIGINT PRIMARY KEY, symbol VARCHAR(32))");
+        db.execute("CREATE TABLE quant_position (id BIGINT PRIMARY KEY, credential_id BIGINT, symbol VARCHAR(32))");
+        db.execute("""
+            CREATE TABLE quant_strategy_position_state (
+                instance_id BIGINT, leg_key VARCHAR(16), status VARCHAR(32), position_qty DECIMAL(30,16),
+                pending_action VARCHAR(32), position_id BIGINT, recovery_required BOOLEAN, unsafe_recovery BOOLEAN
+            ) ENGINE=InnoDB
+            """);
+        db.execute("""
+            CREATE TABLE quant_execution_record (
+                strategy_instance_id BIGINT, credential_id BIGINT, symbol VARCHAR(32),
+                execution_status VARCHAR(24), exchange_order_status VARCHAR(32), exchange_order_id BIGINT
+            ) ENGINE=InnoDB
+            """);
+        db.execute("""
+            CREATE TABLE quant_order (
+                credential_id BIGINT, symbol VARCHAR(32), exchange_order_id BIGINT, strategy_instance_id BIGINT,
+                status VARCHAR(32), exchange_created_at DATETIME, fill_history_verified_at DATETIME,
+                fill_history_verified_quantity DECIMAL(30,16), fill_history_verified_trade_count BIGINT,
+                executed_quantity DECIMAL(30,16)
+            ) ENGINE=InnoDB
+            """);
+        db.execute("""
+            CREATE TABLE quant_strategy_fill_journal (
+                credential_id BIGINT, symbol VARCHAR(32), exchange_order_id BIGINT,
+                attribution_status VARCHAR(24), exchange_trade_id BIGINT, quantity DECIMAL(30,16)
+            ) ENGINE=InnoDB
+            """);
+        db.execute("""
+            CREATE TABLE quant_strategy_fill_allocation (
+                credential_id BIGINT, symbol VARCHAR(32), exchange_trade_id BIGINT,
+                exchange_order_id BIGINT, allocated_qty DECIMAL(30,16)
+            ) ENGINE=InnoDB
+            """);
+        db.execute("""
+            CREATE TABLE quant_strategy_hedge_round (
+                instance_id BIGINT, credential_id BIGINT, symbol VARCHAR(32), status VARCHAR(24)
+            ) ENGINE=InnoDB
+            """);
+        db.execute("""
             CREATE TABLE quant_strategy_entry_guard (
                 id BIGINT AUTO_INCREMENT PRIMARY KEY, credential_id BIGINT NOT NULL,
                 symbol VARCHAR(32) NOT NULL, instance_id BIGINT NOT NULL,
-                kline_open_time DATETIME NOT NULL, order_id BIGINT, created_at DATETIME NOT NULL,
+                kline_open_time DATETIME NOT NULL, guard_type VARCHAR(8) NOT NULL,
+                order_id BIGINT, created_at DATETIME NOT NULL,
                 UNIQUE KEY uk_entry_guard (credential_id, symbol, kline_open_time)
             ) ENGINE=InnoDB
             """);
