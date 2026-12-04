@@ -28,7 +28,8 @@ public class LiveSchemaStartupGuard implements ApplicationRunner {
 
     private static final Set<String> DISPATCH_COLUMNS = Set.of(
         "quant_live_dispatch_guard|credential_id|bigint|NO||", "quant_live_dispatch_guard|symbol|varchar|NO|32|",
-        "quant_live_dispatch_guard|active_dispatch_key|varchar|YES|160|", "quant_live_dispatch_guard|updated_at|datetime|NO||",
+        "quant_live_dispatch_guard|active_dispatch_key|varchar|YES|160|",        "quant_live_dispatch_guard|cleanup_owner_token|varchar|YES|36|", "quant_live_dispatch_guard|cleanup_lease_until|datetime|YES||",
+ "quant_live_dispatch_guard|updated_at|datetime|NO||",
         "quant_order_dispatch_ticket|id|bigint|NO||auto_increment", "quant_order_dispatch_ticket|credential_id|bigint|NO||",
         "quant_order_dispatch_ticket|symbol|varchar|NO|32|", "quant_order_dispatch_ticket|idempotency_key|varchar|NO|160|",
         "quant_order_dispatch_ticket|operation_type|varchar|NO|16|", "quant_order_dispatch_ticket|client_order_id|varchar|NO|80|",
@@ -136,6 +137,10 @@ public class LiveSchemaStartupGuard implements ApplicationRunner {
             }
             if (!missingExecutionRunModeColumns.isEmpty()) {
                 requiredMigrations.add("script/sql/quant/V20261204_01__execution_record_run_mode.sql");
+            }
+            if (missingDispatchColumns.contains("quant_live_dispatch_guard|cleanup_owner_token|varchar|YES|36|")
+                || missingDispatchColumns.contains("quant_live_dispatch_guard|cleanup_lease_until|datetime|YES||")) {
+                requiredMigrations.add("script/sql/quant/V20261204_02__entry_protection_cleanup_gate.sql");
             }
             if (missingTables.contains("quant_strategy_order_intent") || missingUnique.contains("quant_strategy_order_intent|credential_id,symbol,client_order_id")) {
                 requiredMigrations.add("script/sql/quant/V20261014_09__strategy_order_intent.sql");
