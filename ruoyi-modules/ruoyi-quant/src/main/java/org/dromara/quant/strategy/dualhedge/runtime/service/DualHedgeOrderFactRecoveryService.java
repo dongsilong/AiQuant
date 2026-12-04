@@ -132,16 +132,18 @@ public class DualHedgeOrderFactRecoveryService {
 
         RuntimeException persistenceFailure = null;
         try {
-            if (DualHedgeLegStateResolver.OPEN.equals(longResult.status())
-                || DualHedgeLegStateResolver.PARTIALLY_FILLED.equals(longResult.status())) {
+            if ((DualHedgeLegStateResolver.OPEN.equals(longResult.status())
+                || DualHedgeLegStateResolver.PARTIALLY_FILLED.equals(longResult.status()))
+                && longResult.order() != null) {
                 persistOpenLegState(round, "LONG", longResult);
             }
         } catch (RuntimeException ex) {
             persistenceFailure = ex;
         }
         try {
-            if (DualHedgeLegStateResolver.OPEN.equals(shortResult.status())
-                || DualHedgeLegStateResolver.PARTIALLY_FILLED.equals(shortResult.status())) {
+            if ((DualHedgeLegStateResolver.OPEN.equals(shortResult.status())
+                || DualHedgeLegStateResolver.PARTIALLY_FILLED.equals(shortResult.status()))
+                && shortResult.order() != null) {
                 persistOpenLegState(round, "SHORT", shortResult);
             }
         } catch (RuntimeException ex) {
