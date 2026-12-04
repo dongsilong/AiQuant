@@ -2021,8 +2021,29 @@ public class ProtectionOrderService {
                 throw new IllegalStateException("旧保护单仍需撤销对账");
             }
         }
-        if (targetLease.get() != null) {
-            targetLease.get().cleaned();
+        ProtectionTargetCoordinator.Lease lease = targetLease.get();
+        if (lease != null) {
+            Long previousOrderId = lease.state().previousOrderId();
+            if (previousOrderId != null) {
+                QuantProtectionOrder previous = mapper.selectById(previousOrderId);
+                boolean sameTarget = previous != null
+                    && Objects.equals(previous.getId(), previousOrderId)
+                    && Objects.equals(previous.getCredentialId(), credentialId)
+                    && Objects.equals(previous.getPositionId(), positionId)
+                    && Objects.equals(previous.getPositionCycleKey(), cycleKey)
+                    && Objects.equals(previous.getProtectionType(), type);
+                String previousStatus = previous == null ? "" : Objects.toString(previous.getStatus(), "");
+                boolean definitelyTerminalUnfilled = Set.of("CANCELED", "EXPIRED", "REJECTED").contains(previousStatus)
+                    && previous.getExecutedQuantity() != null && previous.getExecutedQuantity().signum() == 0;
+                if (!sameTarget || !definitelyTerminalUnfilled && !"NOT_SENT".equals(previousStatus)) {
+                    throw new IllegalStateException("旧保护单尚未确认未成交终态，禁止清理 previous 引用");
+                }
+                markTerminalTargetReference(credentialId, previous);
+                if (Objects.equals(lease.state().previousOrderId(), previousOrderId)) {
+                    throw new IllegalStateException("旧保护单终态已落账，但 previous 引用尚未可靠清理");
+                }
+            }
+            lease.cleaned();
         }
     }
 
