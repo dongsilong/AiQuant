@@ -2105,6 +2105,31 @@ class StrategyRuntimeSafetyTest {
     }
 
     @Test
+    void invalidatedEntryProtectionProofCannotCreatePendingOpenState() throws Exception {
+        Fixture f = fixture();
+        try {
+            var state = (QuantStrategyPositionState) ReflectionTestUtils.getField(f.runtime, "state");
+            state.setStatus("CLOSED");
+            state.setPositionId(null);
+            ReflectionTestUtils.setField(f.runtime, "position", null);
+            ReflectionTestUtils.setField(f.runtime, "positionFactsReady", true);
+            long expectedGeneration = (long) ReflectionTestUtils.getField(f.runtime, "entryProtectionCleanupGeneration");
+            ReflectionTestUtils.invokeMethod(f.service, "invalidateEntryProtectionCleanup", f.runtime);
+
+            assertThrows(IllegalStateException.class, () -> ReflectionTestUtils.invokeMethod(f.service,
+                "preparePendingStateForOpen", f.runtime, "LONG", BigDecimal.ONE, BigDecimal.TEN, Instant.now(),
+                "stale-entry-attempt", expectedGeneration, 0L));
+
+            assertEquals("CLOSED", state.getStatus());
+            assertNull(state.getPendingAction());
+            verify((org.dromara.quant.runtime.domain.QuantStrategyPositionStateService) ReflectionTestUtils.getField(f.service, "stateService"),
+                never()).save(any());
+        } finally {
+            f.service.destroy();
+        }
+    }
+
+    @Test
     void staleProtectionCleanupRetryCannotClearRecoveryOnReusedStateObject() throws Exception {
         Fixture f = fixture();
         try {
