@@ -717,7 +717,7 @@ public class ProtectionOrderService {
         boolean existingTargetVerified = false;
         if (working && targetLease.get() != null) {
             targetLease.get().confirmed(existing, 0);
-            cancelSuperseded(credentialId, position.getId(), position.getProtectionCycleKey(), "HARD_STOP", existing.getId(), live);
+            cancelSuperseded(credentialId, position.getId(), position.getProtectionCycleKey(), position.getSymbol(), position.getPositionSide(), "HARD_STOP", existing.getId(), live);
             if (live) {
                 assertProtectionQuantityMatchesLivePosition(credentialId, position, existing);
             }
@@ -725,7 +725,7 @@ public class ProtectionOrderService {
         }
         if (working && sameTarget(existing, "STOP_MARKET", quantity, stopPrice)) {
             if (!existingTargetVerified) {
-                cancelSuperseded(credentialId, position.getId(), position.getProtectionCycleKey(), "HARD_STOP", existing.getId(), live);
+                cancelSuperseded(credentialId, position.getId(), position.getProtectionCycleKey(), position.getSymbol(), position.getPositionSide(), "HARD_STOP", existing.getId(), live);
                 if (live) {
                     assertProtectionQuantityMatchesLivePosition(credentialId, position, existing);
                 }
@@ -742,7 +742,7 @@ public class ProtectionOrderService {
         if (existing != null && !cancelOne(credentialId, existing, live)) {
             throw new IllegalStateException("新硬止损已生效，旧硬止损撤销失败，等待对账");
         }
-        cancelSuperseded(credentialId, position.getId(), position.getProtectionCycleKey(), "HARD_STOP", replacement.getId(), live);
+        cancelSuperseded(credentialId, position.getId(), position.getProtectionCycleKey(), position.getSymbol(), position.getPositionSide(), "HARD_STOP", replacement.getId(), live);
         if (live) {
             // 撤单期间仍可能发生最后一笔成交；不能把旧数量的替换单当作最新数量已覆盖。
             assertProtectionQuantityMatchesLivePosition(credentialId, position, replacement);
@@ -1044,13 +1044,13 @@ public class ProtectionOrderService {
         }
         if (working && targetLease.get() != null) {
             targetLease.get().confirmed(existing, existing.getStepIndex() == null ? 0 : existing.getStepIndex());
-            cancelSuperseded(credentialId, position.getId(), position.getProtectionCycleKey(), signal.type(), existing.getId(), live);
+            cancelSuperseded(credentialId, position.getId(), position.getProtectionCycleKey(), position.getSymbol(), position.getPositionSide(), signal.type(), existing.getId(), live);
         }
         if (working && sameTarget(existing, signal.orderType(), targetQty, triggerPrice)) {
             if (targetLease.get() != null) {
                 targetLease.get().confirmed(existing, signal.stepIndex());
             }
-            cancelSuperseded(credentialId, position.getId(), position.getProtectionCycleKey(), signal.type(), existing.getId(), live);
+            cancelSuperseded(credentialId, position.getId(), position.getProtectionCycleKey(), position.getSymbol(), position.getPositionSide(), signal.type(), existing.getId(), live);
             return;
         }
         logReplacement(position, signal.type(), existing, targetQty, triggerPrice, working);
@@ -1068,7 +1068,7 @@ public class ProtectionOrderService {
         if (existing != null && !cancelOne(credentialId, existing, live)) {
             throw new IllegalStateException("新保护已生效，旧保护撤销失败: " + signal.type());
         }
-        cancelSuperseded(credentialId, position.getId(), position.getProtectionCycleKey(), signal.type(), replacement.getId(), live);
+        cancelSuperseded(credentialId, position.getId(), position.getProtectionCycleKey(), position.getSymbol(), position.getPositionSide(), signal.type(), replacement.getId(), live);
     }
 
     /**
@@ -2012,7 +2012,7 @@ public class ProtectionOrderService {
         return true;
     }
 
-    private void cancelSuperseded(Long credentialId, Long positionId, String cycleKey, String type, Long keepId, boolean live) {
+    private void cancelSuperseded(Long credentialId, Long positionId, String cycleKey, String symbol, String positionSide, String type, Long keepId, boolean live) {
         List<QuantProtectionOrder> older =
             mapper.selectList(new LambdaQueryWrapper<QuantProtectionOrder>().eq(QuantProtectionOrder::getCredentialId, credentialId).eq(QuantProtectionOrder::getPositionId,
                 positionId).eq(cycleKey != null, QuantProtectionOrder::getPositionCycleKey, cycleKey).eq(QuantProtectionOrder::getProtectionType, type).ne(QuantProtectionOrder::getId, keepId).in(QuantProtectionOrder::getStatus, ACTIVE_STATUSES));
@@ -2031,6 +2031,8 @@ public class ProtectionOrderService {
                     && Objects.equals(previous.getCredentialId(), credentialId)
                     && Objects.equals(previous.getPositionId(), positionId)
                     && Objects.equals(previous.getPositionCycleKey(), cycleKey)
+                    && previous.getSymbol() != null && symbol != null && previous.getSymbol().equalsIgnoreCase(symbol)
+                    && previous.getPositionSide() != null && positionSide != null && previous.getPositionSide().equalsIgnoreCase(positionSide)
                     && Objects.equals(previous.getProtectionType(), type);
                 String previousStatus = previous == null ? "" : Objects.toString(previous.getStatus(), "");
                 boolean definitelyTerminalUnfilled = Set.of("CANCELED", "EXPIRED", "REJECTED").contains(previousStatus)
