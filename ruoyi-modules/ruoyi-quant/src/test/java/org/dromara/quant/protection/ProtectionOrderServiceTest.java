@@ -3204,6 +3204,45 @@ class ProtectionOrderServiceTest {
     }
 
     @Test
+    void canceledPreviousProtectionWithMismatchedPositionSideKeepsTargetReference() throws Exception {
+        assertPreviousReferenceIdentityMismatch(true);
+    }
+
+    @Test
+    void canceledPreviousProtectionWithMismatchedSymbolKeepsTargetReference() throws Exception {
+        assertPreviousReferenceIdentityMismatch(false);
+    }
+
+    private void assertPreviousReferenceIdentityMismatch(boolean wrongSide) throws Exception {
+        var fixture = targetFixture();
+        var old = scopedStop("HARD_STOP", "99");
+        old.setId(10L);
+        old.setCredentialId(1L);
+        old.setPositionId(fixture.position().getId());
+        old.setPositionCycleKey(fixture.position().getProtectionCycleKey());
+        old.setPositionSide(wrongSide ? "SHORT" : fixture.position().getPositionSide());
+        old.setSymbol(wrongSide ? "BTCUSDT" : "ETHUSDT");
+        old.setStatus("CANCELED");
+        old.setExecutedQuantity(BigDecimal.ZERO);
+        when(mapper.selectList(any())).thenReturn(List.of());
+        when(mapper.selectById(10L)).thenReturn(old);
+        var serviceWithTargets = new ProtectionOrderService(gateway, mapper, execution, fixture.coordinator());
+        var lease = fixture.coordinator().acquire(1L, fixture.position(), "HARD_STOP");
+        seedPreviousTarget(lease, 10L, 11L);
+        setTargetLease(serviceWithTargets, lease);
+        try {
+            var failure = assertThrows(InvocationTargetException.class,
+                () -> invokeCancelSuperseded(serviceWithTargets, fixture.position()));
+            assertInstanceOf(IllegalStateException.class, failure.getCause());
+            assertEquals(10L, lease.state().previousOrderId());
+            verify(gateway, never()).cancelProtectionOrder(any());
+        } finally {
+            setTargetLease(serviceWithTargets, null);
+            lease.close();
+        }
+    }
+
+    @Test
     void canceledUnfilledPreviousProtectionReferenceCanBeRecoveredWithoutExchangeCancel() throws Exception {
         var fixture = targetFixture();
         var old = scopedStop("HARD_STOP", "99");
@@ -3274,9 +3313,10 @@ class ProtectionOrderServiceTest {
     private void invokeCancelSuperseded(ProtectionOrderService targetService, QuantPosition targetPosition)
         throws NoSuchMethodException, InvocationTargetException, IllegalAccessException {
         var method = ProtectionOrderService.class.getDeclaredMethod("cancelSuperseded",
-            Long.class, Long.class, String.class, String.class, Long.class, boolean.class);
+            Long.class, Long.class, String.class, String.class, String.class, String.class, Long.class, boolean.class);
         method.setAccessible(true);
-        method.invoke(targetService, 1L, targetPosition.getId(), targetPosition.getProtectionCycleKey(), "HARD_STOP", 11L, true);
+        method.invoke(targetService, 1L, targetPosition.getId(), targetPosition.getProtectionCycleKey(),
+            targetPosition.getSymbol(), targetPosition.getPositionSide(), "HARD_STOP", 11L, true);
     }
 
     private void setTargetLease(ProtectionOrderService targetService, ProtectionTargetCoordinator.Lease lease) throws Exception {
