@@ -94,11 +94,17 @@ public class ExecutionRecordService {
      */
     public QuantExecutionRecord tryCreatePending(Long credentialId, Long strategyId, Long strategyInstanceId, String operationType, String symbol, String idempotencyKey,
                                                  String clientOrderId) {
+        return tryCreatePending(credentialId, strategyId, strategyInstanceId, operationType, symbol, idempotencyKey, clientOrderId, null);
+    }
+
+    public QuantExecutionRecord tryCreatePending(Long credentialId, Long strategyId, Long strategyInstanceId, String operationType, String symbol, String idempotencyKey,
+                                                 String clientOrderId, String runMode) {
         QuantExecutionRecord entity = new QuantExecutionRecord();
         entity.setCredentialId(credentialId);
         entity.setStrategyId(strategyId);
         entity.setStrategyInstanceId(strategyInstanceId);
         entity.setOperationType(operationType);
+        entity.setRunMode(runMode);
         entity.setSymbol(symbol);
         entity.setIdempotencyKey(idempotencyKey);
         entity.setClientOrderId(clientOrderId == null || clientOrderId.isBlank() ? idempotencyKey : clientOrderId);
@@ -128,6 +134,24 @@ public class ExecutionRecordService {
         } catch (DuplicateKeyException ex) {
             return null;
         }
+    }
+
+    /**
+     * PAPER 没有交易所订单 ID；本地订单账本持久化后，使用独立状态迁移完成结算。
+     */
+    public void paperSettled(QuantExecutionRecord entity) {
+        if (entity == null || entity.getId() == null || !"PAPER".equalsIgnoreCase(entity.getRunMode())
+            || !"OPEN".equalsIgnoreCase(entity.getOperationType())) {
+            throw new IllegalArgumentException("仅允许结算有效的 PAPER 开仓执行记录");
+        }
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
+        if (mapper.markPaperSettled(entity.getId(), now) != 1) {
+            throw new IllegalStateException("PAPER 本地订单账本已写入，但执行结算状态未能持久化；等待恢复");
+        }
+        entity.setExecutionStatus("CONFIRMED");
+        entity.setExchangeOrderStatus("FILLED");
+        entity.setPaperSettled(true);
+        entity.setUpdatedAt(now);
     }
 
     /**
