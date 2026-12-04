@@ -416,6 +416,12 @@ class MySqlAtomicConcurrencyTest {
             org.dromara.quant.execution.StrategyPositionAccounting.Role.OPEN)).thenReturn(true);
         allocations.allocate(fill, order, 1L);
         allocations.allocate(fill, order, 1L);
+        assertThrows(org.springframework.dao.DuplicateKeyException.class, () -> db.update("""
+            INSERT INTO quant_strategy_fill_allocation
+              (credential_id,symbol,exchange_trade_id,exchange_order_id,strategy_id,strategy_instance_id,
+               side,allocated_qty,allocated_price,allocated_fee,allocated_fee_asset,realized_pnl,trade_time)
+            VALUES (1,'BTCUSDT',9007199254740993,500,11,21,'BUY',1.25,100,0.01,'USDT',0,'2026-10-14 03:00:00')
+            """));
         order.setStrategyInstanceId(21L);
         assertThrows(IllegalStateException.class, () -> allocations.allocate(fill, order, 1L));
         assertEquals(1L, db.queryForObject("SELECT COUNT(*) FROM quant_strategy_fill_allocation", Long.class));
