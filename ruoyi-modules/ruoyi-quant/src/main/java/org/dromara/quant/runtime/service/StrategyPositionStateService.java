@@ -191,7 +191,6 @@ public class StrategyPositionStateService {
      * 成交事实已确认并建立持仓状态后，统一保持保护安装门禁。
      * 策略专属恢复标记仍由调用方维护。
      */
-    @Transactional(rollbackFor = Exception.class)
     public void markOpenAwaitingProtection(QuantStrategyPositionState state) {
         if (state == null) {
             return;
@@ -202,7 +201,6 @@ public class StrategyPositionStateService {
         }
         state.setExchangeProtectionReady(false);
         state.setRecoveryRequired(true);
-        save(state);
     }
 
     /**
