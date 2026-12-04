@@ -193,3 +193,12 @@
 - 修改文件：src/main/java/org/dromara/quant/risk/OpenCapacityService.java、src/test/java/org/dromara/quant/risk/OpenCapacityServiceTest.java。
 - 验证状态：已通过 GitHub 远程回读确认生产实现和测试源码已写入；尚未执行 JUnit/Maven，不能标记测试通过。该项代码修复完成，阶段 2.4/2.5 验收仍待 JDK 25 + Maven 环境执行。
 - 本次修复未改变任何策略信号、仓位数量、杠杆、保证金计算公式或订单派发顺序。
+
+### 2026-12-04 双腿派发 UNKNOWN 容量释放修复
+
+- 追踪到真实派发器与恢复服务后发现：`StrategyHedgeRoundExecutionService.releaseUnsubmittedReservations` 原先在任一腿未 ACCEPTED 时无条件释放 LONG/SHORT 两个幂等键。公共 SQL 虽会保留已有执行记录的预留，但 UNKNOWN 腿若因执行记录持久化/查询异常而暂时没有记录，`NOT EXISTS` 条件会错误释放其容量。
+- 修复为按轮次腿状态筛选释放键：仅 `NOT_STARTED` 和明确 `FAILED` 的腿进入未派发释放路径；`ACCEPTED`、`UNKNOWN`、`PARTIALLY_FILLED`、`OPEN` 等状态一律保留预留。无可释放腿时不调用公共释放服务。
+- 扩展 `StrategyHedgeRoundExecutionServiceTest`：LONG UNKNOWN 时只释放尚未派发的 SHORT；SHORT UNKNOWN 且 LONG ACCEPTED 时不调用释放；LONG 明确 NOT_SENT 时两腿可释放；SHORT 明确 NOT_SENT 时只释放 SHORT。
+- `DualHedgeOrderFactRecoveryService` 已按恢复后的 `NOT_DISPATCHED` 状态逐腿释放，不作修改。
+- 修改文件：`${prodPath}`、`${testPath}`、`${docPath}`。
+- 验证状态：已更新生产代码和测试源码，待远程回读确认；尚未运行 JUnit/Maven。当前执行环境仍缺少 JDK 25 与 Maven，不能标记测试通过。
