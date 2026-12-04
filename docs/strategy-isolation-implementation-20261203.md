@@ -1622,3 +1622,29 @@ JUnit/Maven与MySQL并发集成测试仍未执行。
 
 - 代码实施：93%。
 - 验证验收：58%。
+
+
+## 本轮续审：禁止无主键状态对象接管最新版本（2026-12-04）
+
+### 发现
+
+`StrategyPositionStateService.save()` 的旧逻辑允许传入 `id == null` 的状态对象；若按 instanceId+legKey 查询到已存在记录，就把数据库当前 id/version 填入传入对象，再执行 `updateById`。该操作没有调用方读取时的版本依据，可能将从旧快照构造的状态对象包装成“最新版本”，绕过乐观锁并覆盖并发更新。
+
+普通 Runtime 启动时会先加载状态；历史持仓恢复仅在查询无状态时创建新对象。Dual Hedge恢复对新状态使用 `insertNew`，旧周期替换使用版本CAS。因而发现并发已有状态时应冲突退出，而不是自动接管。
+
+### 修复
+
+- `save()` 对 `id == null` 且数据库已存在同一实例/持仓腿状态的情况改为抛出 `StateConflictException`。
+- 只有确实不存在时才执行 INSERT。
+- 已有状态更新仍必须带调用方原有主键和版本，由 MyBatis-Plus 乐观锁插件检查。
+- 不改变 `insertNew`、`replaceClosedForNewCycle` 的专用行为。
+
+### 测试
+
+新增 `saveDoesNotAdoptLatestVersionForStateWithoutPersistentIdentity`，验证并发已有状态时拒绝更新，不向调用方对象注入主键/版本，也不执行 INSERT/UPDATE。
+
+### 验证限制与进度
+
+- JUnit/Maven 尚未执行；需要 JDK 25 和 Maven。
+- 本轮修改后代码实施：94%。
+- 验证验收：58%。
