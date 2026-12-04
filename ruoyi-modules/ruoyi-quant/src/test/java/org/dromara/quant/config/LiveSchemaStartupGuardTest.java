@@ -25,6 +25,7 @@ class LiveSchemaStartupGuardTest {
         when(mapper.positionCycleKeyColumns()).thenReturn(List.of());
         when(mapper.fillCollectionWatermarkColumns()).thenReturn(List.of());
         when(mapper.strategyInstanceCreationColumns()).thenReturn(List.of());
+        when(mapper.executionRunModeColumns()).thenReturn(List.of());
         var error = assertThrows(IllegalStateException.class, guard::verify);
         assertTrue(error.getMessage().contains("quant_strategy_runtime_lease"));
         assertTrue(error.getMessage().contains("quant_strategy_position_state|instance_id,leg_key"));
@@ -36,6 +37,8 @@ class LiveSchemaStartupGuardTest {
         assertTrue(error.getMessage().contains("missingFillCollectionWatermarkColumns"));
         assertTrue(error.getMessage().contains("V20261130_02__trade_history_collection_watermark.sql"));
         assertTrue(error.getMessage().contains("missingStrategyInstanceCreationColumns"));
+        assertTrue(error.getMessage().contains("missingExecutionRunModeColumns"));
+        assertTrue(error.getMessage().contains("V20261204_01__execution_record_run_mode.sql"));
         assertTrue(error.getMessage().contains("V20261201_01__strategy_instance_created_at.sql"));
         assertTrue(error.getMessage().contains("V20261201_02__strategy_instance_fill_projection_verified_through.sql"));
         assertTrue(error.getMessage().contains("V20261201_02__strategy_instance_fill_projection_verified_through.sql"));
@@ -76,6 +79,7 @@ class LiveSchemaStartupGuardTest {
         when(mapper.positionCycleKeyColumns()).thenReturn(List.of());
         when(mapper.fillCollectionWatermarkColumns()).thenReturn(List.of());
         when(mapper.strategyInstanceCreationColumns()).thenReturn(List.of());
+        when(mapper.executionRunModeColumns()).thenReturn(List.of());
 
         var error = assertThrows(IllegalStateException.class, new LiveSchemaStartupGuard(mapper)::verify);
 
@@ -99,6 +103,7 @@ class LiveSchemaStartupGuardTest {
             "quant_strategy_pre_dispatch_intent|position_cycle_key", "quant_strategy_order_intent|position_cycle_key"));
         when(mapper.fillCollectionWatermarkColumns()).thenReturn(List.of("last_complete_to", "cursor_updated_at"));
         when(mapper.strategyInstanceCreationColumns()).thenReturn(List.of("created_at", "fill_projection_verified_through"));
+        when(mapper.executionRunModeColumns()).thenReturn(List.of("run_mode"));
         var ex = assertThrows(IllegalStateException.class, new LiveSchemaStartupGuard(mapper)::verify);
         assertTrue(ex.getMessage().contains("leaseEpochMissing=true"));
     }
@@ -117,6 +122,7 @@ class LiveSchemaStartupGuardTest {
             "quant_strategy_pre_dispatch_intent|position_cycle_key", "quant_strategy_order_intent|position_cycle_key"));
         when(mapper.fillCollectionWatermarkColumns()).thenReturn(List.of("last_complete_to", "cursor_updated_at"));
         when(mapper.strategyInstanceCreationColumns()).thenReturn(List.of("created_at", "fill_projection_verified_through"));
+        when(mapper.executionRunModeColumns()).thenReturn(List.of("run_mode"));
         var ex = assertThrows(IllegalStateException.class, new LiveSchemaStartupGuard(mapper)::verify);
         assertTrue(ex.getMessage().contains("entryGuardTypeMissing=true"));
         assertTrue(ex.getMessage().contains("V20261016_01__close_candle_entry_guard.sql"));
