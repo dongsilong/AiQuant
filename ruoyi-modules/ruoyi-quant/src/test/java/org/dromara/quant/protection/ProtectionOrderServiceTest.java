@@ -3878,7 +3878,10 @@ class ProtectionOrderServiceTest {
     private QuantProtectionOrder order() {
         QuantProtectionOrder order = new QuantProtectionOrder();
         order.setId(7L);
+        order.setCredentialId(1L);
         order.setPositionId(10L);
+        order.setPositionSide(position.getPositionSide());
+        order.setPositionCycleKey(position.getProtectionCycleKey());
         order.setSymbol("BTCUSDT");
         order.setClientOrderId("QFTP_test");
         order.setExchangeOrderId(55L);
