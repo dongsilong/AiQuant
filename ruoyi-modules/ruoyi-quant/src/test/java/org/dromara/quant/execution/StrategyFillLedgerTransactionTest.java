@@ -75,7 +75,7 @@ class StrategyFillLedgerTransactionTest {
         var session = new SqlSessionTemplate(factory.getObject());
         var journal = session.getMapper(StrategyFillJournalMapper.class);
         var allocation = session.getMapper(StrategyFillAllocationMapper.class);
-        var service = new StrategyFillJournalService(journal, new StrategyFillAllocationService(allocation), mock(QuantOrderMapper.class));
+        var service = new StrategyFillJournalService(journal, new StrategyFillAllocationService(allocation, mock(StrategyPositionProjectionService.class)), mock(QuantOrderMapper.class));
         var order = new QuantOrder();
         order.setCredentialId(1L);
         order.setSymbol("BTCUSDT");
