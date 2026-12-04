@@ -36,6 +36,43 @@ class ExecutionRecordServiceTest {
     }
 
     @Test
+    void confirmsOpenWasNotReservedUnderSameCredentialLockUsedByCreation() {
+        when(mapper.lockCredential(2L)).thenReturn(2L);
+        when(mapper.selectOne(any(com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper.class))).thenReturn(null);
+        var transactionalService = new ExecutionRecordService(mapper,
+            new DataSourceTransactionManager(new DriverManagerDataSource(
+                "jdbc:h2:mem:execution-record-absence-" + java.util.UUID.randomUUID(), "sa", "")));
+
+        assertTrue(transactionalService.confirmOpenNotReserved(2L, "open-key"));
+
+        InOrder order = inOrder(mapper);
+        order.verify(mapper).lockCredential(2L);
+        order.verify(mapper).selectOne(any(com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper.class));
+    }
+
+    @Test
+    void doesNotConfirmOpenAbsenceWhenExecutionRecordExists() {
+        when(mapper.lockCredential(2L)).thenReturn(2L);
+        QuantExecutionRecord existing = new QuantExecutionRecord();
+        existing.setCredentialId(2L);
+        existing.setIdempotencyKey("open-key");
+        when(mapper.selectOne(any(com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper.class))).thenReturn(existing);
+        var transactionalService = new ExecutionRecordService(mapper,
+            new DataSourceTransactionManager(new DriverManagerDataSource(
+                "jdbc:h2:mem:execution-record-present-" + java.util.UUID.randomUUID(), "sa", "")));
+
+        assertFalse(transactionalService.confirmOpenNotReserved(2L, "open-key"));
+
+        verify(mapper).lockCredential(2L);
+    }
+
+    @Test
+    void refusesOpenAbsenceCheckWithoutTransactionalAccountLock() {
+        assertThrows(IllegalStateException.class, () -> service.confirmOpenNotReserved(2L, "open-key"));
+        verifyNoInteractions(mapper);
+    }
+
+    @Test
     void closePendingCreationDoesNotAcquireOpenCapacityAccountLock() {
         var transactionalService = new ExecutionRecordService(mapper,
             new DataSourceTransactionManager(new DriverManagerDataSource(
