@@ -119,7 +119,7 @@ class ProtectionOrderServiceTest {
         orphan.setStatus("NEW");
         when(mapper.selectList(any())).thenReturn(List.of(orphan));
 
-        assertFalse(service.cancelOrphanProtectionOrders(1L, "BTCUSDT", null, true));
+        assertFalse(service.cancelOrphanProtectionOrders(1L, "BTCUSDT", "LONG", true));
 
         verify(gateway, never()).cancelProtectionOrder(any());
     }
