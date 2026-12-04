@@ -922,3 +922,16 @@
 - 生产代码提交：5d6b5a32354f7f3f16f5641953d8f1937ca1ed57、58ec3d1a2fac61d5906c31ab316c6e4bf3db47dc；最终生产代码blob SHA待回读确认。
 - 测试源码提交：5782f5db0ae9328b5e841df9ece89c5f71673c3a；测试blob SHA待回读确认。
 - JUnit/Maven未运行；JDK 25与Maven环境仍不可用。GitHub CI需查询实际提交状态，空状态不代表通过。总体进度暂维持代码实施74%、验证验收58%。
+
+### 2026-12-04 崩溃后遗留且从未进入执行服务的 OPEN_PENDING 自动恢复
+
+- 继续审查发现：上轮openDispatchInProgress只能覆盖进程存活期间的并发窗口；若进程在OPEN_PENDING持久化后、UnifiedTradeExecutionService.reserve()之前崩溃，重启后内存标志消失，执行记录不存在，旧逻辑会永久保留recoveryRequired/unsafeRecovery。
+- 已核实执行契约：UnifiedTradeExecutionService.execute()首先reserve()；OPEN reserve通过ExecutionRecordService.tryCreatePending()在账户行锁事务内插入执行记录，事务提交后才继续安全校验、准备和交易所请求。LIVE派发票据和TESTNET派发票据均在该执行记录之后创建。故执行记录缺失只有在与创建路径使用同一账户行锁进行复核后，才能作为“尚未进入统一执行服务”的证据；普通find()返回null本身不够。
+- ExecutionRecordService新增confirmOpenNotReserved(credentialId,idempotencyKey)：在REQUIRES_NEW/READ_COMMITTED事务中先lockCredential，再按账户+幂等键查询执行记录。该锁与tryCreatePending()相同；若另一执行线程已抢占，查询会等待其事务结束并看到已提交记录；只有锁内仍不存在记录才返回true。无事务管理器或账户行不存在均失败关闭。
+- StrategyRuntimeService.applyPendingExecution()只在OPEN待确认、订单ID和Client Order ID均缺失、执行记录查询为空、交易所持仓快照已验证为空仓且本地持仓不存在时，调用上述账户锁证明。证明成立后释放该OPEN幂等键对应的K线entryGuard、关闭遗留PENDING并重新加载持仓状态；任一条件不满足或查询异常，继续保留恢复阻断。PAPER路径保持原有独立恢复逻辑。
+- 这不是UNKNOWN自动重试：没有执行记录意味着该幂等键尚未通过统一执行服务的账户锁预留阶段，因而没有可能发出该笔交易所请求。若记录存在（包括PENDING/UNKNOWN/FAILED/已确认），此路径绝不释放。账户行锁还与并发reserve串行化；运行时恢复仍须先取得当前策略交易租约，旧租约持有者无法通过后续执行服务的租约校验发出请求。
+- ExecutionRecordServiceTest新增：confirmOpenWasNotReservedUnderSameCredentialLockUsedByCreation、doesNotConfirmOpenAbsenceWhenExecutionRecordExists、refusesOpenAbsenceCheckWithoutTransactionalAccountLock，验证账户锁先于查询、记录存在时拒绝确认、无事务时失败关闭。
+- 未新增表/字段、Mapper SQL、执行状态或人工审批路径；仅复用现有账户锁SQL和执行账本。
+- 生产代码提交：72eb01c41da5dbf887625f6e1609b4057b58ae9f（ExecutionRecordService）、ba709260af3c003ba2401e09f980dc556c7b312e（StrategyRuntimeService）。
+- 测试源码提交：9d9ecb65af0e29494eaf96cd4901c9c8355eee2e。
+- 最新Blob SHA将在本轮回读后补充。JUnit/Maven尚未运行；JDK 25与Maven环境不可用。总体代码实施暂更新为76%，验证验收仍为58%。
