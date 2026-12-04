@@ -179,6 +179,21 @@ class ProtectionTargetCoordinatorTest {
     }
 
     @Test
+    void targetUpdateFailureRollsBackInsertedProtectionIntent() {
+        var f = fixture();
+        f.jdbc.execute("ALTER TABLE quant_protection_target ADD CONSTRAINT reject_pending_order CHECK (pending_order_id IS NULL OR pending_order_id <> 101)");
+        try (var lease = f.first.acquire(1L, f.position, "HARD_STOP")) {
+            var candidate = order(101);
+            assertThrows(RuntimeException.class, () -> lease.prepare(candidate, 0, null,
+                row -> f.jdbc.update("INSERT INTO test_order VALUES (?,?)", row.getId(), row.getClientOrderId())));
+
+            assertEquals(0, f.jdbc.queryForObject("SELECT COUNT(*) FROM test_order WHERE id=101", Integer.class));
+            assertEquals(0L, lease.state().version());
+            assertNull(lease.state().pendingOrderId());
+        }
+    }
+
+    @Test
     void failedIntentInsertRollsBackVersionAndConfirmationCannotRegress() {
         var f = fixture();
         try (var lease = f.first.acquire(1L, f.position, "STEP_TP")) {
