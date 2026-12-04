@@ -798,3 +798,16 @@
 - 生产代码提交：`7d22a97b1181f88c8bb3bfb21185deca06e150bc`；测试提交：`eed303902b89e8cf84f44220b7a36435ba8a9a5d`。
 - 本轮测试源码未执行；JUnit/Maven未运行，CI状态待检查。新增测试只覆盖周期身份判定，不等同于异步全链路并发验收。
 - 代码实施仍按74%统计，验证验收58%；待构建与回归后再调整。
+
+
+### 2026-12-04 过期保护任务异常不得污染新持仓周期
+
+- 继续审查 `requestProtectionSync()` 的异步完成路径，重点核对工作线程外层 `catch/finally`、共享保护标志及5秒硬止损失败退出回调。
+- 正常保护结果写入 `hardStopConfirmed`、`hardStopConfirmationPending`、`protectionDegraded` 的分支已有当前工作快照身份检查；`scheduleHardStopFailureExit()` 和延迟回调 `checkHardStopFailureExit()` 均核对原 `state` 对象、positionId、positionCycleKey，延迟执行时不会直接对新周期构造退出上下文。
+- 发现外层 `catch` 存在真实缺口：旧周期保护工作在交易所调用或清理期间抛出普通运行时异常时，原代码只检查 `!runtime.closed`，便调用 `markProtectionDegraded(runtime, ...)`。该方法会直接修改 `runtime.state.recoveryRequired`、保存当前状态并设置Runtime级 `protectionDegraded`。若此时Runtime已切换到新持仓周期，旧任务异常会把新周期错误标记为保护降级。
+- 最小修复：在异步任务作用域保留最近一次 `ProtectionWork`；外层异常处理在Runtime锁内调用既有 `isCurrentProtectionWork()`，只有工作快照的状态对象、positionId、positionCycleKey、数量仍与当前持仓一致时才允许调用 `markProtectionDegraded()`。旧工作快照已过期时只记录旧/当前周期身份，不修改新周期状态。`protectionSyncFailed`仍置位，finally仍触发账户事实对账；不会静默丢失恢复信号。
+- 未修改 `hardStopConfirmed` / `hardStopConfirmationPending` 的正常结果更新规则、5秒紧急退出策略、保护单创建/撤单顺序、数据库结构或Mapper。`finally` 的 `protectionSyncing`释放与 `requestReconciliation()` 属于Runtime级监督动作，不直接改写持仓周期字段；保留其对当前Runtime的对账作用。
+- 延迟硬止损退出回调在执行前再次验证原状态对象与positionId/cycleKey；周期切换后回调直接返回。回调从锁内构建紧急上下文到调用 `evaluateExit()` 之间仍存在短暂并发窗口，后续应继续核对退出协调入口是否以最新持仓/周期再次校验；本轮不将上下文构建时校验描述为跨调用原子保证。
+- 修改文件：`ruoyi-modules/ruoyi-quant/src/main/java/org/dromara/quant/runtime/StrategyRuntimeService.java`。生产代码提交：`c0d69397a709e9718085324476977c4681625c99`；blob SHA：`c90f36057e888868176fbde67768893d7d6928ae`。
+- 本轮未新增测试源码：外层异步任务与私有执行器的交错测试需要对线程调度/任务入口进行可控注入；不为此扩大生产抽象。JUnit/Maven未运行，CI状态待检查。
+- 总体进度维持代码实施74%、验证验收58%；该缺陷修复尚未编译和回归，不上调进度。
