@@ -380,14 +380,27 @@ public class OpenCapacityService {
      * 明确未成交/未发送且执行记录已经标为 FAILED，才允许释放此次占位。
      */
     public void releaseFailed(Long credentialId, String idempotencyKey) {
-        mapper.releaseFailed(credentialId, idempotencyKey);
+        releaseWithAccountLock(credentialId, idempotencyKey, true);
     }
 
     /**
      * 仅释放尚未创建执行记录的预留；已进入执行/恢复链路的订单不受影响。
      */
     public void releaseNotDispatched(Long credentialId, String idempotencyKey) {
-        mapper.releaseNotDispatched(credentialId, idempotencyKey);
+        releaseWithAccountLock(credentialId, idempotencyKey, false);
+    }
+
+    private void releaseWithAccountLock(Long credentialId, String idempotencyKey, boolean failed) {
+        transaction.executeWithoutResult(status -> {
+            if (mapper.lockCredential(credentialId).isEmpty()) {
+                throw new CapacityBlockedException("开仓账户不存在，拒绝释放容量预留");
+            }
+            if (failed) {
+                mapper.releaseFailed(credentialId, idempotencyKey);
+            } else {
+                mapper.releaseNotDispatched(credentialId, idempotencyKey);
+            }
+        });
     }
 
     /**
