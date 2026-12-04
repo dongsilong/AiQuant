@@ -144,7 +144,7 @@ class TestnetOpenNotExecutedRecoveryServiceTest {
         stubVerifiedAbsence();
         service.execute(1L, 12L, "a".repeat(64), "b".repeat(64));
         verify(executions).markNotExecutedAfterVerifiedAbsence(eq(100L), eq(20L), eq("BTCUSDT"), eq("key-1"), eq("client-1"), anyString(), any());
-        verify(positionStates).closeUnexecutedOpenPending(50L, 40L, 7, "key-1", "client-1", "cycle-1", any());
+        verify(positionStates).closeUnexecutedOpenPending(eq(50L), eq(40L), eq(7), eq("key-1"), eq("client-1"), eq("cycle-1"), any());
         verify(dispatch).markNotExecuted(20L, "BTCUSDT", "key-1", "client-1", 40L);
         verify(dispatch).release(20L, "BTCUSDT", "key-1");
         verify(capacity).releaseFailed(20L, "key-1");
@@ -177,7 +177,7 @@ class TestnetOpenNotExecutedRecoveryServiceTest {
 
         service.execute(1L, 12L, "a".repeat(64), "b".repeat(64));
 
-        verify(positionStates).closeUnexecutedOpenPending(50L, 40L, 7, "key-1", "client-1", "cycle-1", any());
+        verify(positionStates).closeUnexecutedOpenPending(eq(50L), eq(40L), eq(7), eq("key-1"), eq("client-1"), eq("cycle-1"), any());
         verify(dispatch, never()).markNotExecuted(any(), any(), any(), any(), any());
         verify(dispatch, never()).release(any(), any(), any());
         verify(executions).markNotExecutedAfterVerifiedAbsence(eq(100L), eq(20L), eq("BTCUSDT"), eq("key-1"), eq("client-1"), anyString(), any());
