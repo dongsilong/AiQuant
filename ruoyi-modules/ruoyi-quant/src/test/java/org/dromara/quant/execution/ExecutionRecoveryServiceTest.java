@@ -75,6 +75,34 @@ class ExecutionRecoveryServiceTest {
     }
 
     @Test
+    void refusesRecoveryForLegacyExecutionWithoutPersistedRunMode() {
+        var records = mock(QuantExecutionRecordMapper.class);
+        var credentials = mock(QuantCredentialMapper.class);
+        var gateway = mock(ExchangeGateway.class);
+        var record = new QuantExecutionRecord();
+        record.setId(8L);
+        record.setCredentialId(1L);
+        record.setSymbol("BTCUSDT");
+        record.setIdempotencyKey("legacy-mode-key");
+        record.setClientOrderId("legacy-mode-client");
+        record.setExecutionStatus("UNKNOWN");
+        record.setOperationType("OPEN");
+        when(records.selectList(any())).thenReturn(List.of(record));
+        var credential = new QuantCredential();
+        credential.setApiKey("test");
+        credential.setSecretKey("test");
+        credential.setRunMode("TESTNET");
+        when(credentials.selectById(1L)).thenReturn(credential);
+
+        var service = new ExecutionRecoveryService(records, credentials, gateway, mock(ExecutionRecordService.class),
+            mock(OrderLedgerService.class), new QuantProperties());
+        service.recover();
+
+        verify(gateway, never()).queryOrder(any(), anyString(), any(), anyString());
+        verify(gateway, never()).queryOrders(any(), anyString());
+    }
+
+    @Test
     void conflictingBinanceOrderIdentityDoesNotRewriteLedgerOrUnlockDispatch() {
         var records = mock(QuantExecutionRecordMapper.class);
         var credentials = mock(QuantCredentialMapper.class);
