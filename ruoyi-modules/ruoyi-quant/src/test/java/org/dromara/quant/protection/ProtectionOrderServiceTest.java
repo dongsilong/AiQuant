@@ -3777,6 +3777,7 @@ class ProtectionOrderServiceTest {
         var source = new DriverManagerDataSource("jdbc:h2:mem:" + UUID.randomUUID()
             + ";MODE=MySQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE", "sa", "");
         var jdbc = new JdbcTemplate(source);
+        jdbc.execute("CREATE ALIAS UTC_TIMESTAMP AS $ java.time.LocalDateTime utcTimestamp() { return java.time.LocalDateTime.ofInstant(java.time.Instant.now(), java.time.ZoneOffset.UTC); } $");
         jdbc.execute("CREATE TABLE quant_protection_target (target_key VARCHAR(64) PRIMARY KEY, credential_id BIGINT NOT NULL, position_id BIGINT NOT NULL, position_cycle_key "
             + "VARCHAR(36) NOT NULL, position_side VARCHAR(8) NOT NULL, protection_type VARCHAR(24) NOT NULL, target_version BIGINT DEFAULT 0 NOT NULL, step_index INT DEFAULT 0 "
             + "NOT NULL, confirmed_step INT DEFAULT 0 NOT NULL, quantity DECIMAL(32,16), trigger_price DECIMAL(32,16), order_type VARCHAR(32), current_order_id BIGINT, "
@@ -3784,6 +3785,10 @@ class ProtectionOrderServiceTest {
         try {
             var configuration = new org.apache.ibatis.session.Configuration();
             configuration.addMapper(org.dromara.quant.protection.mapper.ProtectionTargetMapper.class);
+            try (var input = org.apache.ibatis.io.Resources.getResourceAsStream("mapper/quant/ProtectionTargetMapper.xml")) {
+                new org.apache.ibatis.builder.xml.XMLMapperBuilder(input, configuration,
+                    "mapper/quant/ProtectionTargetMapper.xml", configuration.getSqlFragments()).parse();
+            }
             var factoryBean = new org.mybatis.spring.SqlSessionFactoryBean();
             factoryBean.setDataSource(source);
             factoryBean.setConfiguration(configuration);
