@@ -84,6 +84,34 @@ class ProtectionOrderServiceTest {
     }
 
     @Test
+    void symbolScopedCleanupBlocksWhenUnownedExchangeAlgoProtectionRemains() {
+        when(mapper.selectList(any())).thenReturn(List.of());
+        when(gateway.queryProtectionOrders(any(), eq("BTCUSDT"))).thenReturn(List.of(
+            new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 94L, "QSTOP_unowned", "NEW",
+                "SELL", "LONG", "STOP_MARKET", BigDecimal.ONE, new BigDecimal("99"),
+                Instant.now(), BigDecimal.ZERO, false, false)));
+
+        assertFalse(service.cancelActiveProtectionOrdersForSymbol(1L, "BTCUSDT", true));
+
+        verify(gateway).queryProtectionOrders(any(), eq("BTCUSDT"));
+        verify(gateway, never()).cancelProtectionOrder(any());
+    }
+
+    @Test
+    void symbolScopedCleanupIgnoresUnrelatedManualAlgoProtection() {
+        when(mapper.selectList(any())).thenReturn(List.of());
+        when(gateway.queryProtectionOrders(any(), eq("BTCUSDT"))).thenReturn(List.of(
+            new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 95L, "manual-algo", "NEW",
+                "SELL", "LONG", "STOP_MARKET", BigDecimal.ONE, new BigDecimal("99"),
+                Instant.now(), BigDecimal.ZERO, false, false)));
+
+        assertTrue(service.cancelActiveProtectionOrdersForSymbol(1L, "BTCUSDT", true));
+
+        verify(gateway, times(2)).queryProtectionOrders(any(), eq("BTCUSDT"));
+        verify(gateway, never()).cancelProtectionOrder(any());
+    }
+
+    @Test
     void closedLegCleanupBlocksWhenUnownedSystemProtectionRemainsOnSameExchangeSide() {
         when(mapper.selectList(any())).thenReturn(List.of());
         when(gateway.queryProtectionOrders(any(), eq("BTCUSDT"))).thenReturn(List.of(
