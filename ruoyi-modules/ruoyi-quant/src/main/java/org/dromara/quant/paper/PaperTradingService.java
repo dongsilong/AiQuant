@@ -174,6 +174,9 @@ public class PaperTradingService {
         if (Boolean.TRUE.equals(record.getPaperSettled())) {
             return positionMapper.selectOne(new LambdaQueryWrapper<QuantPosition>().eq(QuantPosition::getCredentialId, credentialId).eq(QuantPosition::getSymbol, symbol).eq(QuantPosition::getPositionSide, direction));
         }
+        if (!"CONFIRMED".equalsIgnoreCase(record.getExecutionStatus()) || !"FILLED".equalsIgnoreCase(record.getExchangeOrderStatus())) {
+            throw new IllegalStateException("PAPER 开仓执行事实尚未确认，拒绝创建本地持仓");
+        }
         QuantPosition position = positionMapper.selectOne(new LambdaQueryWrapper<QuantPosition>().eq(QuantPosition::getCredentialId, credentialId).eq(QuantPosition::getSymbol,
             symbol).eq(QuantPosition::getPositionSide, direction));
         BigDecimal margin = entryPrice.multiply(quantity).divide(BigDecimal.valueOf(Math.max(1, leverage)), 16, RoundingMode.HALF_UP);
