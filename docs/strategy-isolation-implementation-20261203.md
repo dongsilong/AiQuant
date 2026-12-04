@@ -1969,3 +1969,12 @@ JUnit/Maven和真实 MySQL 多节点崩溃恢复测试尚未执行；H2/Mockito�
 - 对当前实施分支远程回读上述三个生产文件，确认当前分支内容已包含对应修正：`ProtectionOrderService` 已导入 `ArrayList`；CANCEL 路径按九参数调用 `reserve()`，与方法签名一致；DualHedge 本地保护服务已导入 `QuantStrategyHedgeRound`。当前分支相对上次记录提交 `cc7d69b7ca4e279c8cbd435a1af3c978e1238469` 已前进 27 个提交。
 - 注意：运行 `47367920509` 是旧代码快照上的失败结果，不能用来判定当前分支仍有上述编译错误；当前修正尚未取得新的 CI 成功证据。本次只更新实施记录以触发当前分支 Java 25 验证，不将编译或测试标记为通过。
 - 当前进度保持：代码实施 95%；验证验收 58%。下一项为取得本次提交对应的完整 Java 25 Maven 结果；若失败，按最新日志继续修复，直到编译和测试实际通过。真实 MySQL 多节点并发、租约恢复及 Binance TESTNET 演练仍未验收。
+
+
+## 2026-12-05 启用 MySQL/InnoDB 集成测试
+
+- 检查 `MySqlAtomicConcurrencyTest` 后确认：测试由环境变量 `AIQUANT_MYSQL_URL` 控制启用；此前工作流未配置 MySQL 服务及该变量，因此该类测试会被 JUnit 条件跳过。普通 Maven BUILD SUCCESS 不能代表真实 InnoDB 并发验收通过。
+- 已仅修改 `.github/workflows/strategy-isolation-validation.yml`：增加 MySQL 8.4 disposable service、专用数据库 `aiquant_ci_test` 和 `AIQUANT_MYSQL_URL/USERNAME/PASSWORD` 环境变量。测试自身还会校验 JDBC URL 数据库名严格为 `aiquant_ci_test`，并且只在该专用数据库中执行 DROP/CREATE。
+- 工作流更新提交：`61d20e97fcb2821743ee93e6044e2fdd45ddc21e`。新运行 `47377035356`（Run 50）已启动，当前正在初始化 MySQL 容器；Maven 尚未开始，不能认定集成测试已执行或通过。
+- 旧运行 `47376321756`（Run 49）使用不含 MySQL service 的旧工作流快照，不作为 MySQL 集成测试验收证据。后续以 Run 50 的日志和测试报告为准。
+- 代码实施仍记录 95%；验证验收仍记录 58%，待 Run 50 完成并审阅测试报告后再调整。真实多节点服务进程部署与 Binance TESTNET 清理演练仍是独立验收项。
