@@ -8,13 +8,45 @@ import org.junit.jupiter.api.Test;
 import java.math.BigDecimal;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class RuntimeStrategyPositionProjectionAdapterTest {
+
+    @Test
+    void updatesFillProjectionOnlyAgainstTheRuntimeVersionReadBeforeTheWrite() {
+        var mapper = mock(QuantStrategyPositionStateMapper.class);
+        var state = new QuantStrategyPositionState();
+        state.setVersion(7);
+        when(mapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(state);
+        when(mapper.updateFillProjection(3L, "LONG", "cycle-1", BigDecimal.ONE, BigDecimal.TEN,
+            BigDecimal.ZERO, 7)).thenReturn(1);
+        var adapter = new RuntimeStrategyPositionProjectionAdapter(mapper);
+
+        assertTrue(adapter.updateFillProjection(3L, "LONG", "cycle-1", BigDecimal.ONE, BigDecimal.TEN,
+            BigDecimal.ZERO));
+        verify(mapper).updateFillProjection(3L, "LONG", "cycle-1", BigDecimal.ONE, BigDecimal.TEN,
+            BigDecimal.ZERO, 7);
+    }
+
+    @Test
+    void rejectsFillProjectionWhenRuntimeVersionChangedAfterRead() {
+        var mapper = mock(QuantStrategyPositionStateMapper.class);
+        var state = new QuantStrategyPositionState();
+        state.setVersion(7);
+        when(mapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(state);
+        when(mapper.updateFillProjection(3L, "LONG", "cycle-1", BigDecimal.ONE, BigDecimal.TEN,
+            BigDecimal.ZERO, 7)).thenReturn(0);
+        var adapter = new RuntimeStrategyPositionProjectionAdapter(mapper);
+
+        assertFalse(adapter.updateFillProjection(3L, "LONG", "cycle-1", BigDecimal.ONE, BigDecimal.TEN,
+            BigDecimal.ZERO));
+    }
 
     @Test
     void returnsLegacyCycleOnlyWhenRuntimeQuantityAndEntryPriceMatchHistory() {
