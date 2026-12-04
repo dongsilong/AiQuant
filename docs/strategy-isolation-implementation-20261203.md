@@ -261,3 +261,15 @@
 - 已确认 `TradeExecutionController` 只暴露手动 CLOSE/CANCEL；`TradeExecutionApplicationService` 当前提供 Runtime OPEN 入口及 DualHedge 批量预留入口，没有手动 OPEN Controller 路径。`TradeExecutionPort` 定义 OPEN 统一端口。由于 GitHub 代码搜索结果不完整，本轮不宣称已完成整个 Java 源码树的所有调用点扫描；还需继续按当前分支完整核对其他服务是否直接注入 `TradeExecutionPort`。
 - 账户容量表主键及 Mapper/Service/Test 源码已远程回读。未运行 Maven/JUnit；H2/MySQL 语法与并发行为仍待 JDK25 + Maven 和目标 MySQL 验证。
 - 总体进度仍为 58%；本轮新增修复不提前计入阶段验收，2.4/2.5 仍待测试。
+
+### 2026-12-04 OPEN调用链复核与账户锁等待测试加固
+
+- 从当前分支最新 Git tree（1306401e）确认仓库包含 1253 个 Java 源文件；本轮已读取 TradeExecutionPort、TradeExecutionApplicationService、UnifiedTradeExecutionService、StrategyRuntimeService、StrategyHedgeRoundExecutionService 及 OpenCapacityService 的关键实现。
+- 已确认普通 Runtime OPEN 经 TradeExecutionApplicationService.openByRuntime(...) 进入 TradeExecutionPort；DualHedge 两腿先通过 reserveRuntimeOpenCapacityBatch(...) 原子预留，再逐腿进入带结果分类的统一 OPEN 入口。当前已核实的唯一生产实现为 UnifiedTradeExecutionService，统一执行层对 PAPER/TESTNET/LIVE 保留差异化路径；本轮没有发现应合并模式分支的必要。
+- UnifiedTradeExecutionService.execute(...) 的顺序为：创建 OPEN 执行记录 → 重新检查信号/余额/持仓 → OpenCapacityService.reserve(...) → 安全门禁/准备校验 → 派发。确定未发送才释放容量；已尝试发单但结果未知时将执行记录标记 UNKNOWN 并保留容量。该顺序与前述释放先行后的容量恢复逻辑相容。
+- 手动 TradeExecutionController 当前只暴露 CLOSE/CANCEL；没有发现手动 OPEN Controller 路径。DualHedge 的批量预留和普通 Runtime 单笔 OPEN 已分别确认。
+- 限制：GitHub 代码搜索接口对该分支返回空结果，无法以搜索结果证明所有 1253 个 Java 文件都不存在其他 TradeExecutionPort 注入或直接调用。因此“全仓库 OPEN 调用点扫描”仍未完成，不能将此子项标记为通过；后续需继续按源文件目录/依赖注入路径分批核对。
+- 并发测试发现原 concurrentOpenRecordCreationWinsBeforeCapacityReleaseAndKeepsReservation 在提交释放线程后立即放行 OPEN，释放线程可能尚未进入数据库锁等待，测试存在调度竞态。现已增加 releaseStarted 同步，并利用 H2 2.3.232 的 INFORMATION_SCHEMA.SESSIONS.BLOCKER_ID 等待状态，确认释放会话确实被 OPEN 持有的账户行锁阻塞后，才允许 OPEN 提交。
+- 修改文件：ruoyi-modules/ruoyi-quant/src/test/java/org/dromara/quant/risk/OpenCapacityServiceTest.java。提交：ab7b05a43b517b346f29ad69d703c294ebb44d80；远程回读 SHA：2128a5868a1f80b25c274ef777b725243f072099。
+- H2 INFORMATION_SCHEMA.SESSIONS 的 BLOCKER_ID 字段及锁等待语义以 H2 官方系统表/锁文档为依据；该测试仍只是 H2 并发验证，不替代目标 MySQL 版本的锁行为验收。
+- 尚未运行 JUnit/Maven；当前环境仍缺 Maven 且只有 JDK 21，项目要求 JDK 25。没有 CI workflow 结果可供确认。总体进度仍为 58%，阶段二的 2.4/2.5 和阶段一全量依赖扫描均未验收。
