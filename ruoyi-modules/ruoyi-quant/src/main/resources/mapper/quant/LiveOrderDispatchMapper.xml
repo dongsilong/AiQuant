@@ -70,14 +70,47 @@ WHERE credential_id=#{credentialId} AND symbol=#{symbol}
       AND (COALESCE(ss.leverage, s.default_leverage, 0) <> #{leverage}
         OR COALESCE(UPPER(NULLIF(ss.margin_mode, '')), UPPER(s.default_margin_mode), '') <> #{marginMode})
   )]]></update>
-    <update id="claim" timeout="3"><![CDATA[UPDATE quant_live_dispatch_guard
-SET active_dispatch_key=#{key}, updated_at=UTC_TIMESTAMP()
+    <update id="acquireEntryProtectionCleanup" timeout="3"><![CDATA[UPDATE quant_live_dispatch_guard
+SET cleanup_owner_token=#{owner},
+    cleanup_lease_until=TIMESTAMPADD(SECOND,30,CURRENT_TIMESTAMP),
+    updated_at=UTC_TIMESTAMP()
 WHERE credential_id=#{credentialId} AND symbol=#{symbol}
-  AND active_dispatch_key IS NULL]]></update>
-    <update id="claimWithLease" timeout="3"><![CDATA[UPDATE quant_live_dispatch_guard
+  AND active_dispatch_key IS NULL
+  AND (cleanup_owner_token IS NULL OR cleanup_lease_until IS NULL OR cleanup_lease_until<=CURRENT_TIMESTAMP)]]></update>
+    <update id="renewEntryProtectionCleanup" timeout="3"><![CDATA[UPDATE quant_live_dispatch_guard
+SET cleanup_lease_until=TIMESTAMPADD(SECOND,30,CURRENT_TIMESTAMP), updated_at=UTC_TIMESTAMP()
+WHERE credential_id=#{credentialId} AND symbol=#{symbol}
+  AND cleanup_owner_token=#{owner} AND cleanup_lease_until>CURRENT_TIMESTAMP]]></update>
+    <select id="countOwnedEntryProtectionCleanup" resultType="java.lang.Long" timeout="3"><![CDATA[SELECT COUNT(*) FROM quant_live_dispatch_guard
+WHERE credential_id=#{credentialId} AND symbol=#{symbol}
+  AND cleanup_owner_token=#{owner} AND cleanup_lease_until>CURRENT_TIMESTAMP]]></select>
+    <update id="releaseEntryProtectionCleanup" timeout="3"><![CDATA[UPDATE quant_live_dispatch_guard
+SET cleanup_owner_token=NULL, cleanup_lease_until=NULL, updated_at=UTC_TIMESTAMP()
+WHERE credential_id=#{credentialId} AND symbol=#{symbol} AND cleanup_owner_token=#{owner}]]></update>
+    <update id="claimDuringEntryProtectionCleanup" timeout="3"><![CDATA[UPDATE quant_live_dispatch_guard
 SET active_dispatch_key=#{key}, updated_at=UTC_TIMESTAMP()
 WHERE credential_id=#{credentialId} AND symbol=#{symbol}
   AND active_dispatch_key IS NULL
+  AND cleanup_owner_token=#{owner} AND cleanup_lease_until>CURRENT_TIMESTAMP]]></update>
+    <update id="claimDuringEntryProtectionCleanupWithLease" timeout="3"><![CDATA[UPDATE quant_live_dispatch_guard
+SET active_dispatch_key=#{key}, updated_at=UTC_TIMESTAMP()
+WHERE credential_id=#{credentialId} AND symbol=#{symbol}
+  AND active_dispatch_key IS NULL
+  AND cleanup_owner_token=#{owner} AND cleanup_lease_until>CURRENT_TIMESTAMP
+  AND EXISTS (
+      SELECT 1 FROM quant_strategy_runtime_lease l
+      WHERE l.credential_id=#{credentialId} AND l.symbol=#{symbol}
+        AND l.instance_id=#{instanceId} AND l.lease_epoch=#{epoch}
+        AND l.lease_until>NOW() AND l.owner_token IS NOT NULL
+  )]]></update>
+    <update id="claim" timeout="3"><![CDATA[UPDATE quant_live_dispatch_guard
+SET active_dispatch_key=#{key}, updated_at=UTC_TIMESTAMP()
+WHERE credential_id=#{credentialId} AND symbol=#{symbol}
+  AND active_dispatch_key IS NULL AND cleanup_owner_token IS NULL]]></update>
+    <update id="claimWithLease" timeout="3"><![CDATA[UPDATE quant_live_dispatch_guard
+SET active_dispatch_key=#{key}, updated_at=UTC_TIMESTAMP()
+WHERE credential_id=#{credentialId} AND symbol=#{symbol}
+  AND active_dispatch_key IS NULL AND cleanup_owner_token IS NULL
   AND EXISTS (
       SELECT 1 FROM quant_strategy_runtime_lease l
       WHERE l.credential_id=#{credentialId} AND l.symbol=#{symbol}
