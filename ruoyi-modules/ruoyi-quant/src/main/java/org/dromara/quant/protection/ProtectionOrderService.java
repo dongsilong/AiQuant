@@ -2644,6 +2644,38 @@ public class ProtectionOrderService {
                 return false;
             }
         }
+        if (live) {
+            QuantPosition target = positionMapper == null ? null : positionMapper.selectById(positionId);
+            if (target == null || !credentialId.equals(target.getCredentialId())
+                || target.getSymbol() == null || target.getSymbol().isBlank()
+                || !Set.of("LONG", "SHORT").contains(Objects.toString(target.getPositionSide(), "").toUpperCase(java.util.Locale.ROOT))) {
+                return false;
+            }
+            var credential = executionApplicationService.toCredential(executionApplicationService.requireCredential(credentialId));
+            List<ExchangeGateway.ProtectionOrderSnapshot> remaining = gateway.queryProtectionOrders(credential, target.getSymbol());
+            if (remaining == null) {
+                return false;
+            }
+            String targetSide = target.getPositionSide().toUpperCase(java.util.Locale.ROOT);
+            for (ExchangeGateway.ProtectionOrderSnapshot actual : remaining) {
+                if (actual == null || actual.symbol() == null || !target.getSymbol().equalsIgnoreCase(actual.symbol())) {
+                    return false;
+                }
+                boolean matchesLocal = orders.stream().anyMatch(order ->
+                    actual.clientAlgoId() != null && actual.clientAlgoId().equals(order.getClientOrderId())
+                        || actual.algoId() != null && actual.algoId().equals(order.getExchangeOrderId()));
+                boolean systemOwned = systemProtectionId(actual.clientAlgoId());
+                String actualSide = Objects.toString(actual.positionSide(), "").toUpperCase(java.util.Locale.ROOT);
+                boolean sameSide = targetSide.equals(actualSide);
+                boolean ambiguousSide = actualSide.isEmpty() || "BOTH".equals(actualSide);
+                if (matchesLocal || systemOwned && (sameSide || ambiguousSide)) {
+                    log.warn("已平仓周期在交易所仍发现未清理保护委托，保持恢复阻断 credentialId={} positionId={} cycleKey={} symbol={} targetSide={} clientAlgoId={} algoId={} exchangeSide={}",
+                        credentialId, positionId, cycleKey, target.getSymbol(), targetSide,
+                        actual.clientAlgoId(), actual.algoId(), actual.positionSide());
+                    return false;
+                }
+            }
+        }
         return true;
     }
 
