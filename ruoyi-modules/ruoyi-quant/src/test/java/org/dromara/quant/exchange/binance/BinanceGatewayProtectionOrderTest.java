@@ -99,8 +99,8 @@ class BinanceGatewayProtectionOrderTest {
             assertEquals(Thread.State.WAITING, secondThread.get().getState());
             releaseQuery.countDown();
 
-            assertEquals(123456L, first.get(5, java.util.concurrent.TimeUnit.SECONDS).orderId());
-            assertEquals(123456L, second.get(5, java.util.concurrent.TimeUnit.SECONDS).orderId());
+            assertEquals(123456L, first.get(5, java.util.concurrent.TimeUnit.SECONDS).actualOrderId());
+            assertEquals(123456L, second.get(5, java.util.concurrent.TimeUnit.SECONDS).actualOrderId());
             assertEquals(1, queryCount.get());
         } finally {
             releaseQuery.countDown();
@@ -140,7 +140,7 @@ class BinanceGatewayProtectionOrderTest {
 
             var result = gateway.placeProtectionOrder(request);
 
-            assertEquals(123456L, result.orderId());
+            assertEquals(123456L, result.actualOrderId());
             assertEquals("QFTP_test", result.clientOrderId());
             assertNotNull(submittedRequest.get());
             assertTrue(submittedRequest.get().contains("workingType=CONTRACT_PRICE"), submittedRequest.get());
