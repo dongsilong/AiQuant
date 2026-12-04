@@ -369,6 +369,73 @@ class DualHedgeOrderFactRecoveryServiceTest {
     }
 
     @Test
+    void restoresCanceledPartialCloseToVerifiedRemainingOpenQuantity() {
+        QuantStrategyHedgeRound round = round();
+        round.setStatus(StrategyHedgeRoundService.STATUS_OPEN);
+        stubPositions(List.of(position("LONG", "1"), position("SHORT", "0")));
+        String closeKey = "DUAL_HEDGE:round-1:LONG:EXIT:FIRST_TAKE_PROFIT";
+        var state = new org.dromara.quant.runtime.domain.QuantStrategyPositionState();
+        state.setInstanceId(2L);
+        state.setLegKey("LONG");
+        state.setStrategyCycleKey("round-1");
+        state.setPositionCycleKey(org.dromara.quant.strategy.dualhedge.DualHedgePositionCycleKey.of("round-1", "LONG"));
+        state.setPositionId(201L);
+        state.setDirection("LONG");
+        state.setPositionQty(new BigDecimal("2"));
+        state.setStatus("EXIT_PENDING");
+        state.setPendingAction("FIRST_TAKE_PROFIT");
+        state.setPendingIdempotencyKey(closeKey);
+        state.setPendingClientOrderId("client-close-long");
+        state.setPendingOrderId(301L);
+        state.setPendingOrderTime(System.currentTimeMillis());
+        state.setPendingTargetQuantity(new BigDecimal("2"));
+        when(positionStateService.findByInstanceAndLeg(2L, "LONG")).thenReturn(state);
+        when(positionStateService.findByInstanceAndLeg(2L, "SHORT")).thenReturn(null);
+        when(positionMapper.selectById(201L)).thenReturn(localPosition(201L, "LONG"));
+        QuantExecutionRecord closeExecution = new QuantExecutionRecord();
+        closeExecution.setCredentialId(3L);
+        closeExecution.setStrategyId(1L);
+        closeExecution.setStrategyInstanceId(2L);
+        closeExecution.setOperationType("CLOSE");
+        closeExecution.setSymbol("BTCUSDT");
+        closeExecution.setIdempotencyKey(closeKey);
+        closeExecution.setClientOrderId("client-close-long");
+        closeExecution.setExchangeOrderId(301L);
+        closeExecution.setExecutionStatus("CONFIRMED");
+        when(executionRecordService.find(3L, closeKey)).thenReturn(closeExecution);
+        when(executionRecordService.find(3L, "round-1:SHORT:OPEN"))
+            .thenReturn(execution("round-1:SHORT:OPEN", "FAILED"));
+        ExchangeGateway.OrderSnapshot canceledPartial = new ExchangeGateway.OrderSnapshot(
+            "BTCUSDT", 301L, "client-close-long", "SELL", "MARKET", "CANCELED",
+            BigDecimal.ZERO, new BigDecimal("2"), BigDecimal.ONE, Instant.now(),
+            new BigDecimal("100"), "LONG", false, Instant.now(), false);
+        when(gateway.queryOrder(credential, "BTCUSDT", 301L, "client-close-long")).thenReturn(canceledPartial);
+        when(orderLedgerService.syncSnapshot(eq(3L), eq("BTCUSDT"), any(ExchangeGateway.OrderSnapshot.class)))
+            .thenAnswer(invocation -> {
+                var synced = ledgerOrder(invocation.getArgument(2));
+                synced.setStrategyId(1L);
+                synced.setStrategyInstanceId(2L);
+                return synced;
+            });
+        var partialTrade = trade(301L, "LONG", "SELL");
+        partialTrade.setQuantity(BigDecimal.ONE);
+        when(tradeMapper.selectList(any(Wrapper.class))).thenReturn(List.of(partialTrade));
+        when(orderMapper.selectList(any(Wrapper.class))).thenReturn(List.of());
+
+        var result = service.inspect(round, credential);
+
+        assertEquals(DualHedgeLegStateResolver.OPEN, result.longLegStatus());
+        assertEquals(new BigDecimal("1"), state.getPositionQty());
+        assertEquals("OPEN", state.getStatus());
+        verify(closePersistenceService).persistRecoveredPartialClose(
+            eq(state), any(QuantPosition.class), eq(round), eq("LONG"),
+            eq(BigDecimal.ONE), eq(BigDecimal.ONE));
+        verify(closePersistenceService, never()).persistRecoveredClosed(any(), any(), any(), anyString());
+        verify(gateway, never()).placeOrder(any());
+        verify(gateway, never()).cancelOrder(any());
+    }
+
+    @Test
     void pendingCloseWithPartialTargetCannotRecoverWholeLegAsClosed() {
         QuantStrategyHedgeRound round = round();
         round.setStatus(StrategyHedgeRoundService.STATUS_CLOSING);
