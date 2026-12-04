@@ -593,20 +593,6 @@ public class DualHedgeLocalProtectionService {
         stateService.save(state);
     }
 
-    private void confirmPartialExit(QuantStrategyPositionState state, BigDecimal remaining, BigDecimal executed) {
-        if ("FIRST_TAKE_PROFIT".equals(state.getPendingAction())) {
-            PositionProtectionState.confirmLocalFirstProfit(state, executed);
-        }
-        state.setPositionQty(remaining);
-        state.setStatus("OPEN");
-        state.setRecoveryRequired(true);
-        state.setUnsafeRecovery(false);
-        state.setExchangeProtectionReady(false);
-        stateService.clearPendingOrderFacts(state);
-        state.setPendingTargetQuantity(null);
-        stateService.save(state);
-    }
-
     private void reconcileExchangePositionChange(QuantStrategyPositionState state, LocalRuntime runtime) {
         QuantPosition position = positionMapper.selectById(state.getPositionId());
         if (!matchesPositionIdentity(state, position)) {
