@@ -596,12 +596,13 @@ class StrategyRuntimeSafetyTest {
     }
 
     @Test
-    void independentLeaseRenewalFailureFencesRuntimeDecisions() throws Exception {
+    void failedLeaseRenewalDoesNotExtendOriginalSnapshot() throws Exception {
         Fixture f = fixture();
         try {
             var lease = (org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService) ReflectionTestUtils.getField(f.service, "leaseService");
+            var originalSnapshot = ReflectionTestUtils.getField(f.runtime, "leaseSnapshot");
             ReflectionTestUtils.setField(f.runtime, "marketHealthy", true);
-            when(lease.acquireOrRenew(any(), any(), any(), any())).thenReturn(false);
+            when(lease.acquireOrRenewSnapshot(any(), any(), any(), any())).thenReturn(null);
 
             f.service.renewActiveRuntimeLeases();
             long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(2);
@@ -610,11 +611,15 @@ class StrategyRuntimeSafetyTest {
                 Thread.sleep(5);
             }
 
-            assertNull(ReflectionTestUtils.getField(f.runtime, "leaseSnapshot"), "a failed renewal must immediately fence event decisions");
+            assertSame(originalSnapshot, ReflectionTestUtils.getField(f.runtime, "leaseSnapshot"),
+                "a failed renewal must not extend or prematurely revoke the previously granted lease");
             assertTrue((boolean) ReflectionTestUtils.getField(f.runtime, "marketHealthy"),
                 "lease renewal failure must not poison the independent public-market health state");
+            var expired = new org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService.LeaseSnapshot(
+                3L, System.nanoTime() - 1L);
+            ReflectionTestUtils.setField(f.runtime, "leaseSnapshot", expired);
             assertFalse((boolean) ReflectionTestUtils.invokeMethod(f.service, "ensureEventLease", f.runtime));
-            verify(lease, atLeastOnce()).acquireOrRenew(any(), any(), any(), any());
+            verify(lease, atLeastOnce()).acquireOrRenewSnapshot(any(), any(), any(), any());
         } finally {
             f.service.destroy();
         }
@@ -627,10 +632,11 @@ class StrategyRuntimeSafetyTest {
         var renewalEntered = new java.util.concurrent.CountDownLatch(1);
         var allowRenewalToFinish = new java.util.concurrent.CountDownLatch(1);
         try {
-            when(lease.acquireOrRenew(any(), any(), any(), any())).thenAnswer(invocation -> {
+            when(lease.acquireOrRenewSnapshot(any(), any(), any(), any())).thenAnswer(invocation -> {
                 renewalEntered.countDown();
                 assertTrue(allowRenewalToFinish.await(5, java.util.concurrent.TimeUnit.SECONDS));
-                return true;
+                return new org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService.LeaseSnapshot(
+                    4L, System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(30));
             });
             f.service.renewActiveRuntimeLeases();
             assertTrue(renewalEntered.await(2, java.util.concurrent.TimeUnit.SECONDS));
@@ -644,7 +650,8 @@ class StrategyRuntimeSafetyTest {
 
             assertTrue(elapsedMillis < 3_500L, "shutdown must be bounded when lease renewal is stuck");
             verify(lease, never()).release(1L, 3L, "BTCUSDT");
-            assertNull(ReflectionTestUtils.getField(f.runtime, "leaseSnapshot"));
+            assertNotNull(ReflectionTestUtils.getField(f.runtime, "leaseSnapshot"),
+                "a closed runtime retains the old snapshot only while its in-flight renewal is unresolved");
         } finally {
             allowRenewalToFinish.countDown();
             long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(2);
@@ -653,6 +660,7 @@ class StrategyRuntimeSafetyTest {
                 Thread.sleep(5);
             }
             f.service.destroy();
+            assertNull(ReflectionTestUtils.getField(f.runtime, "leaseSnapshot"));
         }
     }
 
@@ -663,10 +671,11 @@ class StrategyRuntimeSafetyTest {
             var lease = (org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService) ReflectionTestUtils.getField(f.service, "leaseService");
             var renewalEntered = new java.util.concurrent.CountDownLatch(1);
             var allowRenewalToFinish = new java.util.concurrent.CountDownLatch(1);
-            when(lease.acquireOrRenew(any(), any(), any(), any())).thenAnswer(invocation -> {
+            when(lease.acquireOrRenewSnapshot(any(), any(), any(), any())).thenAnswer(invocation -> {
                 renewalEntered.countDown();
                 assertTrue(allowRenewalToFinish.await(2, java.util.concurrent.TimeUnit.SECONDS));
-                return true;
+                return new org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService.LeaseSnapshot(
+                    4L, System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(30));
             });
 
             f.service.renewActiveRuntimeLeases();
@@ -776,7 +785,7 @@ class StrategyRuntimeSafetyTest {
         Fixture f = fixture();
         try {
             var lease = (org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService) ReflectionTestUtils.getField(f.service, "leaseService");
-            when(lease.acquireOrRenew(any(), any(), any(), any())).thenThrow(new IllegalStateException("database unavailable"));
+            when(lease.acquireOrRenewSnapshot(any(), any(), any(), any())).thenThrow(new IllegalStateException("database unavailable"));
 
             f.service.renewActiveRuntimeLeases();
             long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(2);
@@ -785,8 +794,11 @@ class StrategyRuntimeSafetyTest {
                 Thread.sleep(5);
             }
 
-            assertNull(ReflectionTestUtils.getField(f.runtime, "leaseSnapshot"),
-                "an exception makes lease ownership ambiguous and must fence decisions");
+            var expired = new org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService.LeaseSnapshot(
+                3L, System.nanoTime() - 1L);
+            ReflectionTestUtils.setField(f.runtime, "leaseSnapshot", expired);
+            assertFalse((boolean) ReflectionTestUtils.invokeMethod(f.service, "ensureEventLease", f.runtime),
+                "a failed renewal cannot extend the original lease beyond its expiry");
             assertFalse(((java.util.concurrent.atomic.AtomicBoolean) ReflectionTestUtils.getField(f.runtime, "leaseRenewing")).get(),
                 "the renewal guard must be released after an exception");
             assertFalse((boolean) ReflectionTestUtils.invokeMethod(f.service, "ensureEventLease", f.runtime));
@@ -1827,7 +1839,7 @@ class StrategyRuntimeSafetyTest {
         appender.start();
         logger.addAppender(appender);
         try {
-            ReflectionTestUtils.setField(f.runtime, "plugin", mock(KlineSlopeRateStrategy.class));
+            ReflectionTestUtils.setField(f.runtime, "plugin", org.mockito.Mockito.spy(new KlineSlopeRateStrategy()));
             var state = (QuantStrategyPositionState) ReflectionTestUtils.getField(f.runtime, "state");
             state.setPendingAction("OPEN");
             state.setPendingOrderTime(System.currentTimeMillis());
