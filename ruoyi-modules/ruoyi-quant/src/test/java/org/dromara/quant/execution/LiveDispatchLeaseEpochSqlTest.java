@@ -22,6 +22,7 @@ class LiveDispatchLeaseEpochSqlTest {
     void rejectsStaleEpochAndExpiredLeaseAtAtomicClaim() throws Exception {
         var ds = new DriverManagerDataSource("jdbc:h2:mem:live_lease_claim_" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", "");
         var jdbc = new JdbcTemplate(ds);
+        installMysqlFunctions(jdbc);
         jdbc.execute("""
             CREATE TABLE quant_live_dispatch_guard (
               credential_id BIGINT, symbol VARCHAR(32), active_dispatch_key VARCHAR(160),
@@ -45,6 +46,10 @@ class LiveDispatchLeaseEpochSqlTest {
             """);
         var config = new Configuration();
         config.addMapper(LiveOrderDispatchMapper.class);
+        try (var input = org.apache.ibatis.io.Resources.getResourceAsStream("mapper/quant/LiveOrderDispatchMapper.xml")) {
+            new org.apache.ibatis.builder.xml.XMLMapperBuilder(input, config,
+                "mapper/quant/LiveOrderDispatchMapper.xml", config.getSqlFragments()).parse();
+        }
         var factory = new SqlSessionFactoryBean();
         factory.setDataSource(ds);
         factory.setConfiguration(config);
@@ -60,5 +65,10 @@ class LiveDispatchLeaseEpochSqlTest {
         dispatcher.unknown(ticket);
         assertThrows(IllegalStateException.class, () -> dispatcher.begin(1L, "BTCUSDT", "new", "OPEN", "c-new", 51L, 8L));
         assertEquals("current", jdbc.queryForObject("SELECT active_dispatch_key FROM quant_live_dispatch_guard WHERE credential_id=1 AND symbol='BTCUSDT'", String.class));
+    }
+
+    private static void installMysqlFunctions(JdbcTemplate jdbc) {
+        jdbc.execute("CREATE ALIAS UTC_TIMESTAMP AS $$ java.time.LocalDateTime utcTimestamp(Integer... precision) { return java.time.LocalDateTime.ofInstant(java.time.Instant.now(), java.time.ZoneOffset.UTC); } $$");
+        jdbc.execute("CREATE ALIAS DATE_FORMAT AS $$ String dateFormat(java.sql.Timestamp value, String format) { if (value == null) return null; String pattern = format.replace(\"%Y\", \"yyyy\").replace(\"%m\", \"MM\").replace(\"%d\", \"dd\").replace(\"%H\", \"HH\").replace(\"%i\", \"mm\").replace(\"%s\", \"ss\"); return value.toLocalDateTime().format(java.time.format.DateTimeFormatter.ofPattern(pattern)); } $$");
     }
 }
