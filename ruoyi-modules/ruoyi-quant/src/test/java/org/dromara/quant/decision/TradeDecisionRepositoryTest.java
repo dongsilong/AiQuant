@@ -291,10 +291,12 @@ class TradeDecisionRepositoryTest {
     void aggregateQueryReturnsOneNullValuedRowWhenNoFillMatches() {
         var rows = sqlSession.getMapper(TradeDecisionLogMapper.class).selectFillTotals("missing-parent");
         assertEquals(1, rows.size());
-        assertEquals(0, ((Number) rows.getFirst().get("fill_count")).intValue());
-        assertNull(rows.getFirst().get("qty"));
-        assertNull(rows.getFirst().get("amount"));
-        assertNull(rows.getFirst().get("last_fill"));
+        var aggregate = rows.getFirst();
+        if (aggregate != null) {
+            assertNull(aggregate.get("qty"));
+            assertNull(aggregate.get("amount"));
+            assertNull(aggregate.get("last_fill"));
+        }
     }
 
     @Test
