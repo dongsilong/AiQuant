@@ -712,25 +712,6 @@ public class DualHedgeLocalProtectionService {
         return matches.isEmpty() ? ZERO : matches.getFirst().quantity().abs();
     }
 
-    private static void updatePositionFromSnapshot(QuantPosition position,
-                                                   List<ExchangeGateway.PositionSnapshot> snapshots,
-                                                   BigDecimal quantity) {
-        ExchangeGateway.PositionSnapshot match = snapshots.stream()
-            .filter(row -> position.getSymbol().equalsIgnoreCase(row.symbol())
-                && position.getPositionSide().equalsIgnoreCase(row.side())
-                && row.quantity() != null && row.quantity().signum() != 0)
-            .findFirst().orElse(null);
-        position.setQuantity(quantity);
-        if (match != null) {
-            position.setEntryPrice(match.entryPrice());
-            position.setMarkPrice(match.markPrice());
-            position.setUnrealizedPnl(match.unrealizedPnl());
-            position.setMargin(match.margin());
-            position.setLeverage(match.leverage());
-        }
-        position.setUpdatedAt(LocalDateTime.now(ZoneOffset.UTC));
-    }
-
     private void positionStateServiceSavePosition(QuantStrategyPositionState state, QuantPosition position,
                                                    BigDecimal quantity) {
         state.setPositionQty(quantity);
