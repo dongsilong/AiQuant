@@ -241,3 +241,12 @@
 - 修复要求：保留幂等抢占、容量预留和账户锁的并发语义，调整 OPEN 的记录创建顺序或将两者合并为正确的短事务协议；CLOSE/CANCEL 原有顺序不得被改变；交易所网络请求不得进入事务。必须覆盖普通单笔 OPEN、策略 Runtime OPEN、双腿批量预留后逐腿 OPEN、PAPER/TESTNET/LIVE，以及同一幂等键并发重入。
 - 本轮仅完成调用链审查并记录阻断项，尚未改生产代码。需要在下一项中先修正该顺序，再审查手动开仓和 Dual Round 的完整调用链。
 - 进度仍为 58%；测试未运行（当前环境无 Maven 且仅 JDK 21，项目要求 JDK 25）。
+
+### 2026-12-04 OPEN顺序阻断项修正
+
+- 对照 UnifiedTradeExecutionService.open() 与 execute() 的真实顺序后，确认 OPEN 执行记录必须先创建，后续才会采集可信余额/持仓并调用 OpenCapacityService.reserve(...)；因此不能在 ExecutionRecordService.tryCreatePending(OPEN) 内强制要求 RESERVED 已存在，否则普通单笔 OPEN 会在到达容量准入前被拒绝。
+- 保留 OPEN tryCreatePending 的 REQUIRES_NEW + READ_COMMITTED 账户行锁，但移除锁内 countReservedCapacity 前置检查及对应 Mapper/XML 查询。执行记录 PENDING 的创建与 releaseNotDispatched 仍使用同一账户行锁：若 OPEN 先获得锁，释放路径随后看到执行记录而不会释放；若释放先获得锁，OPEN 创建记录后仍必须经过 execute() 后续的 OpenCapacityService.reserve(...)，该步骤会重新执行完整容量/保证金准入并重新占位，失败则不会触达交易所。
+- 该顺序不会把交易所网络请求放入事务，也不改变 CLOSE/CANCEL 的幂等记录路径。DualHedge 两腿先通过 reserveBatch 原子预留；逐腿 OPEN 再以相同幂等键通过容量服务的一致性校验，释放先行时也必须重新准入后才能派发。
+- 更新 ExecutionRecordServiceTest：验证 OPEN 先锁账户再插入，不再错误断言“没有预留就不能创建 PENDING”；删除 countReservedCapacity 的 Mapper 方法及 XML 查询。更新 OpenCapacityServiceTest 的释放先行交错场景：允许 PENDING 在释放后创建，但必须成功重新 reserve 后才得到 RESERVED 状态，模拟实际 OPEN 的发单前置门禁。
+- 本修正为根据源码调用顺序作出的必要最小调整；此前记录中“OPEN 插入事务在锁内再次确认 RESERVED”的表述不再适用，以本条为准。修改后仍未执行 JUnit/Maven，测试不能标记通过；需在 JDK 25 + Maven 环境运行模块测试，并在目标 MySQL 版本验证真实并发。
+- 当前进度仍为 58%；本轮已修正生产源码与测试源码，但 2.4/2.5 仍未验收。
