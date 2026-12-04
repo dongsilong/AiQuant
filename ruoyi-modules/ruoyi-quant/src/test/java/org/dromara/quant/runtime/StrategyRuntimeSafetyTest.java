@@ -699,7 +699,8 @@ class StrategyRuntimeSafetyTest {
             Object entryDispatchLock = ReflectionTestUtils.getField(f.runtime, "entryDispatchLock");
             var closeFailure = new java.util.concurrent.atomic.AtomicReference<Throwable>();
             var closeDone = new java.util.concurrent.CountDownLatch(1);
-            synchronized (entryDispatchLock) {
+            ((java.util.concurrent.locks.ReentrantLock) entryDispatchLock).lock();
+            try {
                 Thread closer = Thread.ofVirtual().start(() -> {
                     try {
                         ReflectionTestUtils.invokeMethod(f.service, "closeRuntime", f.runtime);
@@ -717,6 +718,10 @@ class StrategyRuntimeSafetyTest {
                     "shutdown must fence the Runtime before draining entry dispatch");
                 assertEquals(1L, closeDone.getCount(), "shutdown must wait for the in-flight entry critical section");
                 verify(lease, never()).release(1L, 3L, "BTCUSDT");
+                Thread.sleep(3_200L);
+                verify(lease).acquireOrRenew(1L, 3L, "BTCUSDT", 1L);
+            } finally {
+                ((java.util.concurrent.locks.ReentrantLock) entryDispatchLock).unlock();
             }
             assertTrue(closeDone.await(2, java.util.concurrent.TimeUnit.SECONDS));
             assertNull(closeFailure.get());
