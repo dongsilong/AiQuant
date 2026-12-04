@@ -137,6 +137,57 @@ class DualHedgeLegClosePersistenceServiceTest {
         verifyNoInteractions(roundService, stateService);
     }
 
+    @Test
+    void persistsVerifiedExternalPartialPositionAndStrategyStateTogether() {
+        QuantStrategyPositionState state = state();
+        QuantPosition position = position();
+        var round = round();
+        when(roundService.findByRoundKey("round-1")).thenReturn(round);
+        when(positionMapper.updateById(position)).thenReturn(1);
+        var snapshot = new org.dromara.quant.exchange.ExchangeGateway.PositionSnapshot(
+            "BTCUSDT", "LONG", new BigDecimal("1"), new BigDecimal("100"),
+            new BigDecimal("101"), BigDecimal.ONE, null, new BigDecimal("10"),
+            10, null, null, java.time.Instant.now());
+
+        service.persistVerifiedExchangePartialPosition(state, position, BigDecimal.ONE, snapshot);
+
+        assertEquals(new BigDecimal("1"), position.getQuantity());
+        assertEquals(new BigDecimal("1"), state.getPositionQty());
+        verify(positionMapper).updateById(position);
+        verify(stateService).save(state);
+        verify(roundService, never()).markLegClosed(anyString(), anyString());
+    }
+
+    @Test
+    void refusesExternalPartialPositionWhenExchangeSnapshotDirectionDoesNotMatch() {
+        QuantStrategyPositionState state = state();
+        QuantPosition position = position();
+        var snapshot = new org.dromara.quant.exchange.ExchangeGateway.PositionSnapshot(
+            "BTCUSDT", "SHORT", new BigDecimal("1"), new BigDecimal("100"),
+            null, null, null, null, 10, null, null, java.time.Instant.now());
+
+        assertThrows(IllegalStateException.class, () ->
+            service.persistVerifiedExchangePartialPosition(state, position, BigDecimal.ONE, snapshot));
+
+        verifyNoInteractions(positionMapper, roundService, stateService);
+    }
+
+    @Test
+    void doesNotSaveStrategyStateWhenLocalPositionProjectionUpdateFails() {
+        QuantStrategyPositionState state = state();
+        QuantPosition position = position();
+        when(roundService.findByRoundKey("round-1")).thenReturn(round());
+        when(positionMapper.updateById(position)).thenReturn(0);
+        var snapshot = new org.dromara.quant.exchange.ExchangeGateway.PositionSnapshot(
+            "BTCUSDT", "LONG", new BigDecimal("1"), new BigDecimal("100"),
+            null, null, null, null, 10, null, null, java.time.Instant.now());
+
+        assertThrows(IllegalStateException.class, () ->
+            service.persistVerifiedExchangePartialPosition(state, position, BigDecimal.ONE, snapshot));
+
+        verify(stateService, never()).save(any());
+    }
+
     private static org.dromara.quant.strategy.dualhedge.runtime.domain.QuantStrategyHedgeRound round() {
         var round = new org.dromara.quant.strategy.dualhedge.runtime.domain.QuantStrategyHedgeRound();
         round.setHedgeRoundKey("round-1");
