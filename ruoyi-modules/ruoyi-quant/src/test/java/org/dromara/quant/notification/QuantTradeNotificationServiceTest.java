@@ -1033,4 +1033,62 @@ class QuantTradeNotificationServiceTest {
         assertTrue(rows.getAllValues().stream().anyMatch(row -> "EMAIL".equals(row.getChannel())));
         verify(executor, times(2)).execute(any(Runnable.class));
     }
+    @Test
+    void paperOpenNotificationPersistsOneTaskByExecutionIdempotencyKey() {
+        com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
+            new org.apache.ibatis.builder.MapperBuilderAssistant(new com.baomidou.mybatisplus.core.MybatisConfiguration(), "notification-paper-open-test"), QuantNotification.class);
+        var mapper = mock(QuantNotificationMapper.class);
+        var service = new QuantTradeNotificationService(mock(QuantRiskConfigMapper.class), mapper, new QuantProperties(),
+            mock(MessageService.class), mock(QuantTradeNotificationQueryMapper.class),
+            mock(ExchangeGateway.class), mock(TaskExecutor.class));
+        when(mapper.selectOne(any())).thenReturn(null);
+        when(mapper.insert(any(QuantNotification.class))).thenReturn(1);
+        var credential = new QuantCredential();
+        credential.setId(10L);
+        var strategy = new org.dromara.quant.strategy.domain.QuantStrategy();
+        strategy.setStrategyName("paper-strategy");
+
+        service.notifyPaperOpen(strategy, credential, "BTCUSDT", "LONG", BigDecimal.ONE, BigDecimal.TEN,
+            5, new BigDecimal("0.1"), Instant.parse("2026-12-04T01:00:00Z"), "execution-open-1", "test open");
+
+        var row = ArgumentCaptor.forClass(QuantNotification.class);
+        verify(mapper).insert(row.capture());
+        assertEquals("FACT_PENDING", row.getValue().getChannel());
+        assertEquals("PAPER_OPEN:execution-open-1", row.getValue().getRecipient());
+        assertEquals(64, row.getValue().getDedupKey().length());
+        assertTrue(row.getValue().getContent().contains("\\"taskType\\":\\"PAPER_OPEN\\""));
+        verifyNoInteractions(mock(MessageService.class));
+    }
+
+    @Test
+    void recoversMissingPaperOpenNotificationFromSettledExecutionCandidate() throws Exception {
+        com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
+            new org.apache.ibatis.builder.MapperBuilderAssistant(new com.baomidou.mybatisplus.core.MybatisConfiguration(), "notification-paper-recovery-test"), QuantNotification.class);
+        var mapper = mock(QuantNotificationMapper.class);
+        var query = mock(QuantTradeNotificationQueryMapper.class);
+        var credentialMapper = mock(org.dromara.quant.credential.mapper.QuantCredentialMapper.class);
+        var service = new QuantTradeNotificationService(mock(QuantRiskConfigMapper.class), mapper, new QuantProperties(),
+            mock(MessageService.class), query, mock(ExchangeGateway.class), mock(TaskExecutor.class));
+        var field = QuantTradeNotificationService.class.getDeclaredField("credentialMapper");
+        field.setAccessible(true);
+        field.set(service, credentialMapper);
+        var credential = new QuantCredential();
+        credential.setId(10L);
+        when(credentialMapper.selectById(10L)).thenReturn(credential);
+        when(query.selectPaperOpenNotificationCandidates(100)).thenReturn(List.of(java.util.Map.of(
+            "credentialId", 10L, "idempotencyKey", "execution-open-2", "symbol", "BTCUSDT",
+            "strategyName", "paper-strategy", "direction", "LONG", "quantity", BigDecimal.ONE,
+            "price", BigDecimal.TEN, "leverage", 5, "openRatio", new BigDecimal("0.1"),
+            "openTime", "2026-12-04T01:00:00")));
+        when(mapper.selectOne(any())).thenReturn(null);
+        when(mapper.insert(any(QuantNotification.class))).thenReturn(1);
+
+        service.recoverMissingPaperOpenNotifications();
+
+        var row = ArgumentCaptor.forClass(QuantNotification.class);
+        verify(mapper).insert(row.capture());
+        assertEquals("PAPER_OPEN:execution-open-2", row.getValue().getRecipient());
+        assertTrue(row.getValue().getContent().contains("\\"taskType\\":\\"PAPER_OPEN\\""));
+    }
+
 }
