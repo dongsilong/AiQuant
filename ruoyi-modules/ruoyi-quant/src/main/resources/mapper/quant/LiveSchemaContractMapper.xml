@@ -72,7 +72,7 @@ WHERE table_schema=DATABASE() AND (
     OR (table_name='quant_strategy_fill_allocation' AND column_name IN
         ('exchange_order_id','exchange_trade_id','allocated_qty'))
     OR (table_name='quant_strategy_hedge_round' AND column_name IN
-        ('instance_id','credential_id','symbol','status'))
+        ('instance_id','credential_id','symbol','status','reference_price','signal_event_time','reference_open_price'))
 )]]></select>
     <select id="executionRunModeColumns" resultType="java.lang.String" timeout="3"><![CDATA[SELECT column_name FROM information_schema.columns
 WHERE table_schema=DATABASE() AND table_name='quant_execution_record'
