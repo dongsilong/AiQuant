@@ -537,7 +537,7 @@ class StrategyFillAuditServiceTest {
     }
 
     private static void installMysqlFunctions(JdbcTemplate jdbc) {
-        jdbc.execute("CREATE ALIAS UTC_TIMESTAMP AS $$ java.time.LocalDateTime utcTimestamp(Integer... precision) { return java.time.LocalDateTime.ofInstant(java.time.Instant.now(), java.time.ZoneOffset.UTC); } $$");
+        jdbc.execute("CREATE ALIAS UTC_TIMESTAMP AS $$ java.time.LocalDateTime utcTimestamp() { return java.time.LocalDateTime.ofInstant(java.time.Instant.now(), java.time.ZoneOffset.UTC); } $$");
         jdbc.execute("CREATE ALIAS DATE_FORMAT AS $$ String dateFormat(java.sql.Timestamp value, String format) { if (value == null) return null; String pattern = format.replace(\"%Y\", \"yyyy\").replace(\"%m\", \"MM\").replace(\"%d\", \"dd\").replace(\"%H\", \"HH\").replace(\"%i\", \"mm\").replace(\"%s\", \"ss\"); return value.toLocalDateTime().format(java.time.format.DateTimeFormatter.ofPattern(pattern)); } $$");
     }
 }
