@@ -6516,8 +6516,8 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                         runtime.instance.getId(), runtime.symbol.getSymbol(), ex.getClass().getSimpleName());
                     return false;
                 }
-                boolean exchangeFlat = snapshots != null && snapshots.stream()
-                    .allMatch(snapshot -> snapshot.quantity() != null && snapshot.quantity().signum() == 0);
+                boolean exchangeFlat = snapshots != null && !snapshots.isEmpty() && snapshots.stream()
+                    .allMatch(snapshot -> snapshot != null && snapshot.quantity() != null && snapshot.quantity().signum() == 0);
                 if (!exchangeFlat) {
                     synchronized (runtime) {
                         if (runtime.state == state && runtime.position == null
