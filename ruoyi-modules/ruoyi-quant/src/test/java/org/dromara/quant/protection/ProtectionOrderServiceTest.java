@@ -3659,9 +3659,9 @@ class ProtectionOrderServiceTest {
 
         assertFalse(service.recoverDispatchBeforeStrategyStart(1L, "BTCUSDT"));
 
-        verify(gateway).setMarginType(any(), eq("BTCUSDT"), eq("ISOLATED"));
-        verify(gateway).setLeverage(any(), eq("BTCUSDT"), eq(10));
-        verify(dispatcher).recoveredConfigurationFromExchange(1L, "BTCUSDT", "old-config-key",
+        verify(gateway, never()).setMarginType(any(), any(), any());
+        verify(gateway, never()).setLeverage(any(), any(), anyInt());
+        verify(dispatcher, never()).recoveredConfigurationFromExchange(1L, "BTCUSDT", "old-config-key",
             "SETTINGS:ISOLATED:10", "ISOLATED", 10);
         verify(dispatcher, never()).recoveredConfigurationFromExchange(1L, "BTCUSDT", "new-config-key",
             "SETTINGS:CROSSED:5", "CROSSED", 5);
