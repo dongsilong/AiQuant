@@ -72,6 +72,15 @@ class DualHedgeLegClosePersistenceServiceTest {
         QuantPosition position = position();
         when(positionMapper.updateById(position)).thenReturn(1);
         when(roundService.findByRoundKey("round-1")).thenReturn(round());
+        doAnswer(invocation -> {
+            QuantStrategyPositionState pending = invocation.getArgument(0);
+            pending.setPendingAction(null);
+            pending.setPendingIdempotencyKey(null);
+            pending.setPendingClientOrderId(null);
+            pending.setPendingOrderId(null);
+            pending.setPendingOrderTime(null);
+            return null;
+        }).when(stateService).clearPendingOrderFacts(state);
 
         service.persistRecoveredPartialClose(state, position, round(), "LONG",
             BigDecimal.ONE, BigDecimal.ONE);
