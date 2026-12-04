@@ -715,7 +715,7 @@ class DualHedgeProtectionLifecycleServiceTest {
         state.setInstanceId(2L);
         state.setLegKey("LONG");
         state.setStrategyCycleKey("round-1");
-        state.setPositionCycleKey("round-1:LONG");
+        state.setPositionCycleKey(org.dromara.quant.strategy.dualhedge.DualHedgePositionCycleKey.of("round-1", "LONG"));
         state.setPositionId(201L);
         state.setStatus("OPEN");
         state.setDirection("LONG");
