@@ -3669,6 +3669,10 @@ class StrategyRuntimeSafetyTest {
         var constructor = StrategyRuntimeService.class.getConstructors()[0];
         Object[] args = Arrays.stream(constructor.getParameterTypes()).map(type -> type == QuantProperties.class ? new QuantProperties() : mock(type)).toArray();
         var service = (StrategyRuntimeService) constructor.newInstance(args);
+        var marketBootstrap = mock(StrategyRuntimeMarketBootstrapService.class);
+        when(marketBootstrap.loadInitialMarket(anyString(), anyString(), anyString(), anyInt(), anyInt(), anyBoolean()))
+            .thenReturn(new StrategyRuntimeMarketState());
+        ReflectionTestUtils.setField(service, "marketBootstrapService", marketBootstrap);
         var gateway = (ExchangeGateway) ReflectionTestUtils.getField(service, "gateway");
         var lease = (org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService) ReflectionTestUtils.getField(service, "leaseService");
         when(lease.acquireOrRenew(any(), any(), any(), any())).thenReturn(true);
