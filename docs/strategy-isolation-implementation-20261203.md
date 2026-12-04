@@ -857,3 +857,16 @@
 - 本轮结论：没有发现需要修改的生产代码缺陷；不为额外REST请求引入新代次/取消令牌。对账请求在提交前的普通并发合并由原子标志和事实失效代次覆盖；刷新/重试旧回调可能产生冗余核验，但不能将旧事实标记为新事实。
 - 本轮只读审查，仅更新本实施文档；未修改生产代码、SQL、数据库结构或测试源码。
 - JUnit/Maven未运行；CI状态待检查。总体进度维持代码实施74%、验证验收58%。
+
+
+### 2026-12-04 残留保护清理任务必须绑定持仓周期
+
+- 沿持仓事实对账审查继续检查 `retryProtectionCleanupIfNeeded()` 与异步 `obsolete` 保护工作清理分支。
+- 发现真实缺陷：残留保护清理重试只捕获 `runtime.state` 对象引用和 `positionId`，完成交易所REST查询后仅比较对象引用；并发路径可能复用同一状态对象并更新 `positionId` / `positionCycleKey`。旧清理任务随后仍可能清除新周期的 `recoveryRequired`、`unsafeRecovery`，并将Runtime级 `protectionCleanupPending` 置为false。原StateConflict恢复分支也从可变状态对象重新读取cycleKey，未使用任务开始时的周期快照。
+- 最小修复：任务开始时同时捕获 `positionId` 与 `positionCycleKey`；REST核验后只有当前状态对象、positionId、cycleKey仍匹配，Runtime仍无持仓且无pending action时，才允许更新 `protectionCleanupPending` 或清除恢复标志。StateConflict后核对最新持久化状态也使用捕获的cycleKey。
+- 同时发现迟到保护清理异步分支在清理前后无条件写入Runtime级 `protectionCleanupPending`。将两处写入都收敛到“当前状态仍是旧任务状态对象、positionId/cycleKey仍匹配、Runtime无持仓且无pending action”的分支内；旧任务若遇到新周期，只完成针对旧positionId/cycleKey的交易所核验，不再覆盖新周期清理门禁。交易所清理仍要求先确认该symbol空仓，并按旧positionId/cycleKey定向撤销保护单。
+- 新增 `StrategyRuntimeSafetyTest.staleProtectionCleanupRetryCannotClearRecoveryOnReusedStateObject`：在交易所持仓REST查询期间复用并修改同一个状态对象的positionId/cycleKey，验证旧清理重试不能清除恢复标志或解除清理门禁，并确认撤单仍限定在旧positionId/cycleKey。测试源码已提交，尚未执行。
+- 未修改保护单业务规则、撤单顺序、数据库结构、Mapper SQL、策略信号或开平仓逻辑。
+- 生产代码提交：`7bc322de9a4278dc00b56f829dfc7c013d698687`、`8b48321d2cf0370acedc97b8e148673e98008704`；最终生产代码blob SHA：`b53cdab53faedff9aacd7bfa9548c19f196cd15f`。
+- 测试提交：`4cab43dcc412ae5e39f3cd1179bf099725def513`、`2094d2a783102947a7662a1e3e4095c4685abd2b`；最终测试blob SHA：`ba54c7e2e26ce0a52df69ebd7cde59dd663763d9`。
+- JUnit/Maven未运行；CI状态需回读。总体进度维持代码实施74%、验证验收58%，测试源码增加不计为测试通过。
