@@ -14,6 +14,13 @@ import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+
+import java.lang.reflect.Field;
+import java.lang.reflect.InvocationTargetException;
+import java.util.UUID;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -3184,6 +3191,126 @@ class ProtectionOrderServiceTest {
         verify(gateway, times(2)).queryOrders(any(), eq("BTCUSDT"));
         verify(gateway, times(2)).queryProtectionOrders(any(), eq("BTCUSDT"));
         verify(dispatcher, times(2)).activeDispatch(1L, "BTCUSDT");
+    }
+
+    @Test
+    void unresolvedTriggeredPreviousProtectionKeepsTargetReference() throws Exception {
+        assertPreviousReferenceBlocksCleanup("FINISHED", BigDecimal.ONE);
+    }
+
+    @Test
+    void partiallyFilledPreviousProtectionKeepsTargetReference() throws Exception {
+        assertPreviousReferenceBlocksCleanup("PARTIALLY_FILLED", new BigDecimal("0.4"));
+    }
+
+    @Test
+    void canceledUnfilledPreviousProtectionReferenceCanBeRecoveredWithoutExchangeCancel() throws Exception {
+        var fixture = targetFixture();
+        var old = scopedStop("HARD_STOP", "99");
+        old.setId(10L);
+        old.setStatus("CANCELED");
+        old.setExecutedQuantity(BigDecimal.ZERO);
+        when(mapper.selectList(any())).thenReturn(List.of());
+        when(mapper.selectById(10L)).thenReturn(old);
+        var serviceWithTargets = new ProtectionOrderService(gateway, mapper, execution, fixture.coordinator());
+        var lease = fixture.coordinator().acquire(1L, fixture.position(), "HARD_STOP");
+        seedPreviousTarget(lease, 10L, 11L);
+        setTargetLease(serviceWithTargets, lease);
+        try {
+            invokeCancelSuperseded(serviceWithTargets, fixture.position());
+            assertNull(lease.state().previousOrderId());
+            assertEquals(11L, lease.state().pendingOrderId());
+            verify(gateway, never()).cancelProtectionOrder(any());
+        } finally {
+            setTargetLease(serviceWithTargets, null);
+            lease.close();
+        }
+    }
+
+    private void assertPreviousReferenceBlocksCleanup(String status, BigDecimal executedQuantity) throws Exception {
+        var fixture = targetFixture();
+        var old = scopedStop("HARD_STOP", "99");
+        old.setId(10L);
+        old.setStatus(status);
+        old.setExecutedQuantity(executedQuantity);
+        when(mapper.selectList(any())).thenReturn(List.of());
+        when(mapper.selectById(10L)).thenReturn(old);
+        var serviceWithTargets = new ProtectionOrderService(gateway, mapper, execution, fixture.coordinator());
+        var lease = fixture.coordinator().acquire(1L, fixture.position(), "HARD_STOP");
+        seedPreviousTarget(lease, 10L, 11L);
+        setTargetLease(serviceWithTargets, lease);
+        try {
+            var failure = assertThrows(InvocationTargetException.class,
+                () -> invokeCancelSuperseded(serviceWithTargets, fixture.position()));
+            assertInstanceOf(IllegalStateException.class, failure.getCause());
+            assertEquals(10L, lease.state().previousOrderId());
+            assertEquals(11L, lease.state().pendingOrderId());
+            verify(gateway, never()).cancelProtectionOrder(any());
+        } finally {
+            setTargetLease(serviceWithTargets, null);
+            lease.close();
+        }
+    }
+
+    private void seedPreviousTarget(ProtectionTargetCoordinator.Lease lease, long oldId, long replacementId) {
+        var old = order();
+        old.setId(oldId);
+        lease.prepare(old, 0, null, ignored -> { });
+        lease.confirmed(old, 0);
+        var replacement = order();
+        replacement.setId(replacementId);
+        lease.prepare(replacement, 0, old, ignored -> { });
+        assertEquals(oldId, lease.state().previousOrderId());
+    }
+
+    private void invokeCancelSuperseded(ProtectionOrderService targetService, QuantPosition targetPosition)
+        throws NoSuchMethodException, InvocationTargetException, IllegalAccessException {
+        var method = ProtectionOrderService.class.getDeclaredMethod("cancelSuperseded",
+            Long.class, Long.class, String.class, String.class, Long.class, boolean.class);
+        method.setAccessible(true);
+        method.invoke(targetService, 1L, targetPosition.getId(), targetPosition.getProtectionCycleKey(), "HARD_STOP", 11L, true);
+    }
+
+    private void setTargetLease(ProtectionOrderService targetService, ProtectionTargetCoordinator.Lease lease) throws Exception {
+        Field field = ProtectionOrderService.class.getDeclaredField("targetLease");
+        field.setAccessible(true);
+        @SuppressWarnings("unchecked")
+        ThreadLocal<ProtectionTargetCoordinator.Lease> target = (ThreadLocal<ProtectionTargetCoordinator.Lease>) field.get(targetService);
+        if (lease == null) {
+            target.remove();
+        } else {
+            target.set(lease);
+        }
+    }
+
+    private TargetFixture targetFixture() {
+        var source = new DriverManagerDataSource("jdbc:h2:mem:" + UUID.randomUUID()
+            + ";MODE=MySQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE", "sa", "");
+        var jdbc = new JdbcTemplate(source);
+        jdbc.execute("CREATE TABLE quant_protection_target (target_key VARCHAR(64) PRIMARY KEY, credential_id BIGINT NOT NULL, position_id BIGINT NOT NULL, position_cycle_key "
+            + "VARCHAR(36) NOT NULL, position_side VARCHAR(8) NOT NULL, protection_type VARCHAR(24) NOT NULL, target_version BIGINT DEFAULT 0 NOT NULL, step_index INT DEFAULT 0 "
+            + "NOT NULL, confirmed_step INT DEFAULT 0 NOT NULL, quantity DECIMAL(32,16), trigger_price DECIMAL(32,16), order_type VARCHAR(32), current_order_id BIGINT, "
+            + "pending_order_id BIGINT, previous_order_id BIGINT, owner_token VARCHAR(36), lease_until TIMESTAMP, updated_at TIMESTAMP)");
+        try {
+            var configuration = new org.apache.ibatis.session.Configuration();
+            configuration.addMapper(org.dromara.quant.protection.mapper.ProtectionTargetMapper.class);
+            var factoryBean = new org.mybatis.spring.SqlSessionFactoryBean();
+            factoryBean.setDataSource(source);
+            factoryBean.setConfiguration(configuration);
+            var session = new org.mybatis.spring.SqlSessionTemplate(java.util.Objects.requireNonNull(factoryBean.getObject()));
+            var mapper = session.getMapper(org.dromara.quant.protection.mapper.ProtectionTargetMapper.class);
+            var coordinator = new ProtectionTargetCoordinator(mapper, new DataSourceTransactionManager(source));
+            var targetPosition = new QuantPosition();
+            targetPosition.setId(10L);
+            targetPosition.setPositionSide("LONG");
+            targetPosition.setProtectionCycleKey(UUID.randomUUID().toString());
+            return new TargetFixture(coordinator, targetPosition);
+        } catch (Exception ex) {
+            throw new IllegalStateException("Cannot initialize MyBatis transactional protection fixture", ex);
+        }
+    }
+
+    private record TargetFixture(ProtectionTargetCoordinator coordinator, QuantPosition position) {
     }
 
     private List<QuantProtectionOrder> selectedStops(org.mockito.invocation.InvocationOnMock call, List<QuantProtectionOrder> rows) {
