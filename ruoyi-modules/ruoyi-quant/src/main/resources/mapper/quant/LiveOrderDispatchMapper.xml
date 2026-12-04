@@ -229,8 +229,7 @@ WHERE g.credential_id=#{credentialId}
   AND (#{symbol} IS NULL OR g.symbol=#{symbol})
   AND t.operation_type='PROTECT_CANCEL'
   AND t.dispatch_status IN ('DISPATCHING','UNKNOWN')
-ORDER BY g.updated_at ASC
-LIMIT 100]]></select>
+ORDER BY g.updated_at ASC, g.symbol ASC]]></select>
     <select id="activeProtectionDispatches" resultType="map" timeout="3"><![CDATA[SELECT g.credential_id AS credentialId, g.symbol AS symbol,
        g.active_dispatch_key AS dispatchKey, t.operation_type AS operationType,
        t.client_order_id AS clientOrderId, t.dispatch_status AS dispatchStatus,
