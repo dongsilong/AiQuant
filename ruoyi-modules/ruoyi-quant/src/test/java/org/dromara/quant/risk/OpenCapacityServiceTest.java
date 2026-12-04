@@ -507,7 +507,7 @@ class OpenCapacityServiceTest {
     }
 
     @Test
-    void capacityReleaseWinsBeforeOpenCreationAndPreventsExecutionRecord() throws Exception {
+    void capacityReleaseWinsBeforeOpenCreationRequiresFreshCapacityReservationBeforeDispatch() throws Exception {
         Fixture f = fixture(2, 2);
         reserve(f.first, command(1L, 10L, 100L, "BTCUSDT", "release-wins"), BigDecimal.TEN, List.of());
         var manager = new DataSourceTransactionManager(f.jdbc.getDataSource());
@@ -539,25 +539,28 @@ class OpenCapacityServiceTest {
                 return openTransaction.execute(status -> {
                     assertEquals(1L, f.jdbc.queryForObject(
                         "SELECT id FROM quant_credential WHERE id=1 FOR UPDATE", Long.class));
-                    int reserved = f.jdbc.queryForObject(
-                        "SELECT COUNT(*) FROM quant_open_capacity WHERE credential_id=1 AND idempotency_key='release-wins' AND status='RESERVED'",
-                        Integer.class);
-                    if (reserved == 0) {
-                        return false;
-                    }
+                    // A release that wins the account lock may clear the old reservation.
+                    // The OPEN claim can then be created, but the execution path must
+                    // reserve capacity again before it is allowed to reach the exchange.
                     f.jdbc.update("INSERT INTO quant_execution_record VALUES (1,'release-wins','PENDING','NEW')");
                     return true;
                 });
             });
             allowReleaseCommit.countDown();
             releasing.get(5, TimeUnit.SECONDS);
-            assertFalse(opening.get(5, TimeUnit.SECONDS));
+            assertTrue(opening.get(5, TimeUnit.SECONDS));
         }
 
         assertEquals("RELEASED", f.jdbc.queryForObject(
             "SELECT status FROM quant_open_capacity WHERE idempotency_key='release-wins'", String.class));
-        assertEquals(0, f.jdbc.queryForObject(
-            "SELECT COUNT(*) FROM quant_execution_record WHERE idempotency_key='release-wins'", Integer.class));
+        assertEquals("PENDING", f.jdbc.queryForObject(
+            "SELECT execution_status FROM quant_execution_record WHERE idempotency_key='release-wins'", String.class));
+
+        // The normal OPEN path re-runs capacity admission after creating the
+        // execution claim; only this successful reservation permits dispatch.
+        reserve(f.first, command(1L, 10L, 100L, "BTCUSDT", "release-wins"), BigDecimal.TEN, List.of());
+        assertEquals("RESERVED", f.jdbc.queryForObject(
+            "SELECT status FROM quant_open_capacity WHERE idempotency_key='release-wins'", String.class));
     }
 
     @Test
