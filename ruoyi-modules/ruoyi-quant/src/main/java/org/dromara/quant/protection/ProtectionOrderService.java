@@ -3059,7 +3059,10 @@ public class ProtectionOrderService {
             orphanQuery.eq(QuantProtectionOrder::getSymbol, symbol);
         }
         if (positionSide != null) {
-            orphanQuery.eq(QuantProtectionOrder::getPositionSide, positionSide.toUpperCase(java.util.Locale.ROOT));
+            String expectedSide = positionSide.toUpperCase(java.util.Locale.ROOT);
+            orphanQuery.and(side -> side.eq(QuantProtectionOrder::getPositionSide, expectedSide)
+                .or().eq(QuantProtectionOrder::getPositionSide, "BOTH")
+                .or().isNull(QuantProtectionOrder::getPositionSide));
         }
         List<QuantProtectionOrder> orders = mapper.selectList(orphanQuery);
         for (QuantProtectionOrder order : orders) {
