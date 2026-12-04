@@ -163,6 +163,7 @@ class LiveSchemaStartupGuardTest {
 
         var error = assertThrows(IllegalStateException.class, new LiveSchemaStartupGuard(mapper)::verify);
 
+        assertTrue(error.getMessage().contains("missingDispatchPrimaryKeys=[]"));
         assertTrue(error.getMessage().contains("missingDispatchColumns="));
         assertTrue(error.getMessage().contains("quant_order_dispatch_ticket|exchange_order_id|bigint|YES"));
         assertTrue(error.getMessage().contains("quant_live_dispatch_guard|active_dispatch_key|varchar|YES|160"));
@@ -204,6 +205,7 @@ class LiveSchemaStartupGuardTest {
 
         var error = assertThrows(IllegalStateException.class, new LiveSchemaStartupGuard(mapper)::verify);
 
+        assertTrue(error.getMessage().contains("missingDispatchColumns=[]"));
         assertTrue(error.getMessage().contains("missingDispatchPrimaryKeys=[quant_live_dispatch_guard|credential_id,symbol]"));
     }
 
