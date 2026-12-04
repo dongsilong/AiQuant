@@ -945,6 +945,6 @@
 - 发现一个真实状态清理遗漏：StrategyPositionStateService.markClosed()没有将pendingNotFoundConfirmations归零，而clearPendingOrderFacts()会归零。现已在markClosed()补充归零，保持其原有清除pendingTargetQuantity的语义（双开策略专属字段仍由关闭流程显式清除）。
 - 新增StrategyPositionStateServiceTest.markClosedResetsPendingNotFoundCounterAndClearsStrategyTarget，覆盖关闭后公共待确认计数、待处理身份、策略专属目标和恢复标志全部归零。
 - 未修改容量服务、租约服务、派发票据状态机、交易所请求流程或数据库结构。
-- 生产代码提交：37cce9fadabdf96a2a54a382a9710c22a6a13516。
-- 测试源码提交：5844a721cb2deeecd92c3ee38d935a54de773290。
-- 最新Blob SHA待回读确认。JUnit/Maven仍未运行；本轮仅完成静态调用链核验与测试源码补充。
+- 生产代码提交：37cce9fadabdf96a2a54a382a9710c22a6a13516；生产代码Blob SHA：4f97fce818bddd1cf52d14ea30aea05e0349263c。
+- 测试源码提交：5844a721cb2deeecd92c3ee38d935a54de773290；测试源码Blob SHA：d2fc00a5a8557a85daeb330bf64b1d6362a04c68。
+- 本轮实施文档前一版提交：3c8dada858cedc48edbe46640ae3fb537fe4663b；文档Blob SHA：197205fd381a17f81f8b1374d7a98cd7e13fa7a6。JUnit/Maven仍未运行；本轮仅完成静态调用链核验与测试源码补充。
