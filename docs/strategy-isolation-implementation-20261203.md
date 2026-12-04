@@ -1978,3 +1978,34 @@ JUnit/Maven和真实 MySQL 多节点崩溃恢复测试尚未执行；H2/Mockito�
 - 工作流更新提交：`61d20e97fcb2821743ee93e6044e2fdd45ddc21e`。新运行 `47377035356`（Run 50）已启动，当前正在初始化 MySQL 容器；Maven 尚未开始，不能认定集成测试已执行或通过。
 - 旧运行 `47376321756`（Run 49）使用不含 MySQL service 的旧工作流快照，不作为 MySQL 集成测试验收证据。后续以 Run 50 的日志和测试报告为准。
 - 代码实施仍记录 95%；验证验收仍记录 58%，待 Run 50 完成并审阅测试报告后再调整。真实多节点服务进程部署与 Binance TESTNET 清理演练仍是独立验收项。
+
+## 2026-12-05 Java 25 CI 首轮失败后的测试装配修复
+
+### Run 68 结果
+
+- Run ID：`47384186179`，提交：`07afe05f75cb5bfb85372c43f7cb1c728d5baee4`。
+- JDK 25 安装成功，主源码编译完成并进入 Surefire 测试阶段。
+- 测试结果：1675 tests，150 failures，333 errors，0 skipped；最终 `BUILD FAILURE`。
+- 主要失败簇：`StrategyRuntimeSafetyTest` 手工构造 Runtime 时未注入新增行情 bootstrap；两个 Mapper 测试只注册接口而未加载 XML；双开保护测试继续使用旧格式腿周期键；对冲派单测试存在整数参数 matcher 与周期键不匹配；斜率单测未关闭默认 MA 门禁且阈值/样本斜率不匹配；插件退役审计测试未初始化 MyBatis-Plus 实体元数据。
+- 这些失败不能整体归类为生产逻辑缺陷；需逐类修复并重新执行完整测试。Run 68 不能作为任何测试通过的证据。
+
+### 已实施的最小测试修复
+
+- `a245c8e1a93aa63cacaafa02fa6ccc3fa6829192`：StrategyRuntimeSafetyTest Fixture 显式注入并 stub 行情 bootstrap。
+- `e8246443004cb062fcaec679ee0b18da494a44cc`：斜率阈值单测显式关闭 MA 过滤，并使用与阈值一致的角度条件。
+- `2fa217ed26e9a4b1fcfade0cfe48eba80ca8b306` / `9b7e9d091e0f2fc153f96124f6d6bc44f969efb9`：对冲轮测试使用正式腿周期键构造，并修正 Integer 参数 matcher。
+- `054e08b940513672862fecb475c39b5e269eb91a`：双开保护测试 Fixture 使用正式腿周期键。
+- `40927055497e4447f9a322f1025b8a9e5627136c` / `7b13814dc4f2a3aa1c97370ea0ab508ecb71f921`：平仓归属和开仓保护 Mapper 测试加载真实 XML 映射文件。
+- `c51707a997511614a75e290cb3e9905998bb4964`：插件版本审计测试初始化 QuantStrategyInstance 的 MyBatis-Plus 元数据。
+
+### 当前 CI 状态与下一步
+
+- Run 73：`47386080845`，检查时仍在执行 Maven 测试；该运行由 `054e08b` 触发，**不包含其后提交的 Mapper XML 与实体元数据测试修复**。
+- 上述后续提交尚未取得对应的完整 Java 25 CI 结果；不得将 Run 73 的结果当作最新 HEAD 的验收结果。
+- 下一步：以当前最新分支 HEAD 重新触发完整 Java 25 + MySQL 8.4 工作流，按新日志继续修复；优先确认 Runtime Fixture、Mapper XML、双开保护事实、对冲派单、斜率策略和插件审计测试。
+- 真实多节点服务进程并发、租约过期接管及 Binance TESTNET 清理演练仍未完成。
+
+### 进度
+
+- 代码实施：保持 95%；本轮只调整测试 Fixture/装配与断言前置条件，没有放宽生产交易门禁。
+- 验证验收：仍为 58%；Run 68 失败，Run 73 尚未结束，后续提交未取得最新 CI 结果。
