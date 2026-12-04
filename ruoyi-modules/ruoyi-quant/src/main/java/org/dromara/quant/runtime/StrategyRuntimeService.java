@@ -5832,7 +5832,8 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                 runtime.protectionSyncing.set(false);
                 return;
             }
-            runtime.protectionTask = recoveryExecutor.submit(() -> {
+            try {
+                runtime.protectionTask = recoveryExecutor.submit(() -> {
                 Thread heartbeat = null;
                 AtomicBoolean renewing = new AtomicBoolean(true);
                 AtomicBoolean leaseHeld = new AtomicBoolean(true);
@@ -6104,6 +6105,7 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                         }
                     } while (!runtime.closed && !runtime.exitCoordinating.get() && runtime.protectionRequested.get());
                 } catch (RuntimeException ex) {
+                    protectionSyncFailed.set(true);
                     synchronized (runtime) {
                         if (!runtime.closed) {
                             markProtectionDegraded(runtime, "异步保护恢复失败", ex);
@@ -6136,7 +6138,19 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                         requestProtectionSync(runtime, runtime.dynamicProtectionRequested.get());
                     }
                 }
-            });
+                });
+            } catch (java.util.concurrent.RejectedExecutionException ex) {
+                runtime.protectionSyncing.set(false);
+                runtime.protectionRequested.set(true);
+                log.warn("保护同步任务未能提交，保留保护意图并安排延迟重试 instanceId={} credentialId={} symbol={} executorShutdown={}",
+                    runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), recoveryExecutor.isShutdown());
+                java.util.concurrent.CompletableFuture.delayedExecutor(5_000L, java.util.concurrent.TimeUnit.MILLISECONDS)
+                    .execute(() -> {
+                        if (!runtime.closed) {
+                            requestProtectionSync(runtime, runtime.dynamicProtectionRequested.get());
+                        }
+                    });
+            }
         }
     }
 
