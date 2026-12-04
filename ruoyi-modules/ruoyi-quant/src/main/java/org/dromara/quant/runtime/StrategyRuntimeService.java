@@ -6434,7 +6434,8 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                     snapshots = gateway.queryPositions(executionService.toCredential(runtime.credential), runtime.symbol.getSymbol());
                 } catch (RuntimeException ex) {
                     synchronized (runtime) {
-                        if (runtime.state == state && runtime.position == null) {
+                        if (runtime.state == state && runtime.position == null
+                            && (state == null || isSameProtectionCycleState(state, positionId, positionCycleKey))) {
                             markProtectionCleanupUnresolved(runtime, state, "缺少 positionId 且无法核实交易所持仓");
                         }
                     }
@@ -6446,7 +6447,8 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                     .allMatch(snapshot -> snapshot.quantity() != null && snapshot.quantity().signum() == 0);
                 if (!exchangeFlat) {
                     synchronized (runtime) {
-                        if (runtime.state == state && runtime.position == null) {
+                        if (runtime.state == state && runtime.position == null
+                            && (state == null || isSameProtectionCycleState(state, positionId, positionCycleKey))) {
                             markProtectionCleanupUnresolved(runtime, state, "缺少 positionId 且交易所持仓非空或未知");
                         }
                     }
