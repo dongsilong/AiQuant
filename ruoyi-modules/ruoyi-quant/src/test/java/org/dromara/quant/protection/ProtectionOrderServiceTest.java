@@ -554,6 +554,7 @@ class ProtectionOrderServiceTest {
         when(gateway.queryProtectionOrder(any(), eq(55L), eq(old.getClientOrderId()), eq("BTCUSDT"), any()))
             .thenReturn(snapshot(55L, old.getClientOrderId(), new BigDecimal("2"), "NEW", BigDecimal.ZERO),
                 snapshot(55L, old.getClientOrderId(), new BigDecimal("2"), "CANCELED", BigDecimal.ZERO),
+                snapshot(55L, old.getClientOrderId(), new BigDecimal("2"), "CANCELED", BigDecimal.ZERO),
                 snapshot(55L, old.getClientOrderId(), new BigDecimal("2"), "CANCELED", BigDecimal.ZERO));
         when(gateway.placeProtectionOrder(any())).thenAnswer(call -> new ExchangeGateway.ProtectionOrderResult(66L,
             call.<ExchangeGateway.ProtectionOrderRequest>getArgument(0).clientOrderId(), "NEW"));
@@ -573,7 +574,7 @@ class ProtectionOrderServiceTest {
 
         assertEquals(66L, replacement.getExchangeOrderId());
         assertEquals("CANCELED", old.getStatus());
-        verify(gateway, times(1)).cancelProtectionOrder(any());
+        verify(gateway, times(2)).cancelProtectionOrder(any());
         verify(gateway, times(1)).placeProtectionOrder(any());
         var sequence = inOrder(gateway);
         sequence.verify(gateway).queryProtectionOrder(any(), eq(55L), eq(old.getClientOrderId()), eq("BTCUSDT"), any());
