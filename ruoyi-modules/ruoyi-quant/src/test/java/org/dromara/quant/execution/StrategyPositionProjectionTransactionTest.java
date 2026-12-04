@@ -356,7 +356,7 @@ class StrategyPositionProjectionTransactionTest {
             "jdbc:h2:mem:position_projection_tx_" + UUID.randomUUID()
                 + ";MODE=MySQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE", "sa", "");
         var jdbc = new JdbcTemplate(dataSource);
-        jdbc.execute("CREATE ALIAS UTC_TIMESTAMP AS $ java.time.LocalDateTime utcTimestamp(Integer... precision) { return java.time.LocalDateTime.ofInstant(java.time.Instant.now(), java.time.ZoneOffset.UTC); } $");
+        jdbc.execute("CREATE ALIAS UTC_TIMESTAMP AS $$ java.time.LocalDateTime utcTimestamp(Integer... precision) { return java.time.LocalDateTime.ofInstant(java.time.Instant.now(), java.time.ZoneOffset.UTC); } $$");
         jdbc.execute("""
             CREATE TABLE quant_strategy_instance (
               id BIGINT PRIMARY KEY, credential_id BIGINT, strategy_symbol_id BIGINT, created_at TIMESTAMP,
