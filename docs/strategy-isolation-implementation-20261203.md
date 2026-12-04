@@ -1929,19 +1929,19 @@ JUnit/Maven和真实 MySQL 多节点崩溃恢复测试尚未执行；H2/Mockito�
 
 ### 最小实现
 
-1. 在现有 guard 增加 `cleanup_owner_token` 和 `cleanup_lease_until` 两列，由新增增量脚本 `script/sql/quant/V20261204_02__entry_protection_cleanup_gate.sql` 幂等添加。
+1. 在现有 guard 增加 `cleanup_owner_token` 和 `cleanup_lease_until` 两列，由新增增量脚本 `script/sql/quant/V20261204_02__entry_protection_cleanup_gate.sql` 幂等添加；同步更新全库基准快照 `script/sql/quant/quantdb.sql`，包括两列 DDL 和原有 9 条初始化记录。
 2. `LiveOrderDispatcher.tryAcquireEntryProtectionCleanup()` 以数据库条件更新原子取得清理租约；同时校验 `active_dispatch_key IS NULL`。租约有独立 owner token，使用心跳续期。
 3. 普通 `claim/claimWithLease` 增加 `cleanup_owner_token IS NULL` 条件。清理门禁持有期间，OPEN、普通订单派发以及非当前清理线程的保护撤单无法取得派发槽。
 4. 只有当前清理线程激活的 owner scope，才能以相同 owner token 派发 `PROTECT_CANCEL`；现有账户交易对派发槽仍负责逐笔串行化撤单。
 5. `prepareEntryProtectionCleanup()` 在初始空仓/空订单核验和未决派发恢复后取得门禁，取得后再次核验交易所空仓及普通委托，然后才读取并清理保护单。最终复核空仓、普通委托、派发槽和系统保护单全部通过后，才条件释放门禁。
-6. 清理失败、超时或进程退出时只停止本机心跳，不主动清空数据库 owner。明确过期后，新恢复线程才能接管并重新执行完整核验；owner token 存在但过期时间缺失时 fail-closed，不允许覆盖。
+6. 清理失败、超时或进程退出时只停止本机心跳，不主动清空数据库 owner。明确过期后，新恢复线程才能接管并重新执行完整核验；owner token 与过期时间必须成对一致：两列均为空才允许首次获取，owner 存在且明确过期才允许接管；owner 存在但过期时间缺失，或 owner 为空但过期时间非空，均 fail-closed。
 7. PAPER 不取得该 LIVE/TESTNET 交易所清理门禁；LIVE/TESTNET 均使用该门禁。LIVE Schema 启动契约同步要求两列存在。
 
 ### 回归测试
 
 新增或调整：
 - `LiveOrderDispatcherTest.entryProtectionCleanupGateFencesDispatchAndCanBeRecoveredAfterLeaseExpiry`：清理持有期间 OPEN 和外部撤单被阻断；当前 owner 可撤单；本机关闭不释放未完成门禁；过期后可接管；完成核验后才允许 OPEN。
-- `LiveOrderDispatcherTest.malformedCleanupOwnerWithoutExpiryFailsClosed`：owner token 非空但过期时间缺失时，不允许接管或 OPEN。
+- `LiveOrderDispatcherTest.malformedCleanupOwnerWithoutExpiryFailsClosed`：owner token 非空但过期时间缺失、以及 owner 为空但过期时间非空时，均不允许接管或 OPEN。
 - `LiveOrderDispatcherTest.entryCleanupGateAndOpenDispatchRaceHasExactlyOneWinner`：用两个 Dispatcher 并发争抢同一账户交易对，验证清理门禁和 OPEN 派发只能一方成功。
 - `ProtectionOrderServiceTest.entryCleanupStopsBeforeReadingProtectionsWhenCrossNodeGateIsOccupied`：未取得门禁时不得查询/撤销保护单。
 - `ProtectionOrderServiceTest.entryCleanupRechecksFlatnessAfterAcquiringCrossNodeGate`：取得门禁后再次读取发现持仓时立即失败，不进入保护单清理。
@@ -1951,7 +1951,7 @@ JUnit/Maven和真实 MySQL 多节点崩溃恢复测试尚未执行；H2/Mockito�
 ### CI 与验证状态
 
 - 实施分支此前缺少 `.github/workflows/strategy-isolation-validation.yml`，导致最近的 push 没有对应的 Java 25 验证运行。本轮补入工作流，执行命令与原验证工作流一致：`bash ./mvnw -B -ntp -pl ruoyi-modules/ruoyi-quant -am test -Dmaven.test.skip=false`。
-- 新工作流运行编号：`47365725972`。检查时已完成 Checkout、JDK 25 安装，Maven 测试步骤正在执行；尚未把 queued/in_progress 视为通过。
+- 最新代码与测试对应的工作流运行编号：`47366028119`（运行提交 `ca76a73d1522d86bb7cb7e212af1d9969c412ae2`）。检查时已完成 Checkout、JDK 25 安装，Maven 测试步骤仍在执行；尚未把 queued/in_progress 视为通过。随后只同步了全库 DDL 快照和本进度记录，没有再改 Java 或 Mapper 逻辑。
 - 尚未执行真实 MySQL 多节点并发、租约过期接管及 Binance TESTNET 清理演练。H2/Mockito 测试不能替代这些验收。
 
 ### 进度
