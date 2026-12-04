@@ -1,5 +1,7 @@
 package org.dromara.quant.strategy;
 
+import org.dromara.quant.strategy.klineslope.KlineSlopeRateStrategy;
+
 import org.junit.jupiter.api.Test;
 
 import java.util.LinkedHashMap;
