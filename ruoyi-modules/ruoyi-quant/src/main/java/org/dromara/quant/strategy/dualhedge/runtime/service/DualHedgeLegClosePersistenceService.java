@@ -145,6 +145,55 @@ public class DualHedgeLegClosePersistenceService {
     }
 
     /**
+     * 原子持久化已由交易所成交事实确认的双开腿剩余数量。
+     * 本地保护器在首次止盈成交后调用，持仓投影与策略腿状态必须共同提交。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void persistVerifiedExchangePositionQuantity(QuantStrategyPositionState state, QuantPosition position,
+                                                         BigDecimal remainingQuantity) {
+        if (state == null || position == null || remainingQuantity == null || remainingQuantity.signum() <= 0
+            || state.getPositionId() == null || !state.getPositionId().equals(position.getId())
+            || state.getInstanceId() == null || state.getStrategyCycleKey() == null
+            || !DualHedgePositionCycleKey.of(state.getStrategyCycleKey(), state.getLegKey()).equals(state.getPositionCycleKey())
+            || !("LONG".equals(state.getLegKey()) || "SHORT".equals(state.getLegKey()))
+            || !state.getLegKey().equalsIgnoreCase(state.getDirection())
+            || !"OPEN".equalsIgnoreCase(state.getStatus())
+            || state.getPendingAction() != null || state.getPendingIdempotencyKey() != null
+            || state.getPositionQty() == null || state.getPositionQty().signum() <= 0
+            || remainingQuantity.compareTo(state.getPositionQty()) >= 0
+            || position.getQuantity() == null || position.getQuantity().compareTo(state.getPositionQty()) != 0
+            || position.getCredentialId() == null || position.getCredentialId() <= 0
+            || position.getSymbol() == null || position.getSymbol().isBlank()
+            || !state.getLegKey().equalsIgnoreCase(position.getPositionSide())) {
+            throw new IllegalStateException("双开交易所成交数量同步的持仓身份、方向或数量不一致，拒绝提交");
+        }
+        var round = roundService.findByRoundKey(state.getStrategyCycleKey());
+        if (round == null || !state.getInstanceId().equals(round.getInstanceId())
+            || !position.getCredentialId().equals(round.getCredentialId())
+            || !position.getSymbol().equalsIgnoreCase(round.getSymbol())) {
+            throw new IllegalStateException("双开交易所成交数量同步轮次归属不一致，拒绝提交");
+        }
+        BigDecimal expectedQuantity = position.getQuantity();
+        LocalDateTime expectedUpdatedAt = position.getUpdatedAt();
+        LocalDateTime updatedAt = LocalDateTime.now(ZoneOffset.UTC);
+        if (positionMapper.updatePositionQuantityIfUnchanged(position.getId(), position.getCredentialId(),
+            position.getSymbol(), position.getPositionSide(), expectedQuantity, expectedUpdatedAt,
+            remainingQuantity, updatedAt) != 1) {
+            throw new IllegalStateException("双开交易所成交数量同步时本地持仓已变化，拒绝覆盖并等待重新对账");
+        }
+        position.setQuantity(remainingQuantity);
+        position.setUpdatedAt(updatedAt);
+        state.setPositionQty(remainingQuantity);
+        state.setStatus("OPEN");
+        state.setRecoveryRequired(true);
+        state.setUnsafeRecovery(false);
+        state.setExchangeProtectionReady(false);
+        stateService.clearPendingOrderFacts(state);
+        state.setPendingTargetQuantity(null);
+        stateService.save(state);
+    }
+
+    /**
      * 原子收敛已由交易所成交账本证明的外部部分减仓，同时更新本地持仓投影和策略腿状态。
      */
     @Transactional(rollbackFor = Exception.class)
