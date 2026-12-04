@@ -151,6 +151,25 @@ class StrategyPositionStateServiceTest {
     }
 
     @Test
+    void saveDoesNotAdoptLatestVersionForStateWithoutPersistentIdentity() {
+        var state = state("OPEN", null, false, false);
+        state.setId(null);
+        state.setVersion(null);
+        var existing = state("OPEN", null, false, false);
+        existing.setVersion(9);
+        when(mapper.selectOne(any())).thenReturn(existing);
+
+        org.junit.jupiter.api.Assertions.assertThrows(StrategyPositionStateService.StateConflictException.class,
+            () -> service.save(state));
+
+        assertEquals(null, state.getId());
+        assertEquals(null, state.getVersion());
+        verify(mapper).selectOne(any());
+        verify(mapper, never()).updateById(any(QuantStrategyPositionState.class));
+        verify(mapper, never()).insert(any(QuantStrategyPositionState.class));
+    }
+
+    @Test
     void insertNewNeverFallsBackToUpdatingAConcurrentExistingState() {
         var state = state("OPEN", null, true, true);
         state.setId(null);
