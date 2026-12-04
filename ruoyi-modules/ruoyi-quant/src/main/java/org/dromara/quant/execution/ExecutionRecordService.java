@@ -116,9 +116,9 @@ public class ExecutionRecordService {
                     if (mapper.lockCredential(credentialId) == null) {
                         throw new IllegalStateException("开仓账户不存在，拒绝创建执行记录");
                     }
-                    if (mapper.countReservedCapacity(credentialId, idempotencyKey) == 0) {
-                        throw new IllegalStateException("开仓容量预留已释放或不存在，拒绝创建执行记录");
-                    }
+                    // Capacity is revalidated and reserved by UnifiedTradeExecutionService
+                    // before any exchange request. This record is created first so that
+                    // releaseNotDispatched cannot win after the execution claim.
                     mapper.insert(entity);
                     return entity;
                 });
