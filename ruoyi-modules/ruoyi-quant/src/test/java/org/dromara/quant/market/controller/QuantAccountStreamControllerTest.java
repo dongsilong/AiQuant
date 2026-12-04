@@ -1,5 +1,6 @@
 package org.dromara.quant.market.controller;
 
+import org.dromara.quant.config.QuantProperties;
 import org.dromara.quant.credential.domain.QuantCredential;
 import org.dromara.quant.exchange.ExchangeGateway;
 import org.junit.jupiter.api.Tag;
@@ -19,7 +20,7 @@ class QuantAccountStreamControllerTest {
 
     @Test
     void skipsExchangeRestQueriesForInitialSnapshot() {
-        QuantAccountStreamController controller = new QuantAccountStreamController(null, null, null, null, null, null);
+        QuantAccountStreamController controller = new QuantAccountStreamController(null, null, null, new QuantProperties(), null, null);
         AtomicReference<Map<String, Object>> payload = new AtomicReference<>();
         QuantCredential credential = new QuantCredential();
         credential.setId(1L);
@@ -38,7 +39,7 @@ class QuantAccountStreamControllerTest {
 
     @Test
     void forwardsAlgoUpdatesWithoutRestQueries() {
-        QuantAccountStreamController controller = new QuantAccountStreamController(null, null, null, null, null, null);
+        QuantAccountStreamController controller = new QuantAccountStreamController(null, null, null, new QuantProperties(), null, null);
         AtomicReference<Map<String, Object>> payload = new AtomicReference<>();
         QuantCredential credential = new QuantCredential();
         credential.setId(1L);
