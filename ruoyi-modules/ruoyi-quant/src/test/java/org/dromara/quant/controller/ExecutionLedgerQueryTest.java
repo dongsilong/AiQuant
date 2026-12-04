@@ -31,7 +31,8 @@ class ExecutionLedgerQueryTest {
         var executions = mock(QuantExecutionRecordMapper.class);
         ReflectionTestUtils.setField(controller, "credentialMapper", credentials);
         ReflectionTestUtils.setField(controller, "executionMapper", executions);
-        ReflectionTestUtils.setField(controller, "quantProperties", new org.dromara.quant.config.QuantProperties());
+        var properties = new org.dromara.quant.config.QuantProperties();
+        ReflectionTestUtils.setField(controller, "quantProperties", properties);
         TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new Configuration(), "test"), QuantExecutionRecord.class);
         TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new Configuration(), "test"), QuantCredential.class);
         var account = new QuantCredential();
@@ -49,7 +50,8 @@ class ExecutionLedgerQueryTest {
         try (var login = mockStatic(LoginHelper.class)) {
             login.when(LoginHelper::getUserId).thenReturn(1L);
             login.when(() -> LoginHelper.isSuperAdmin(1L)).thenReturn(true);
-            var before = LocalDateTime.now().minusHours(24);
+            var displayZone = java.time.ZoneId.of(properties.getTimeZone());
+            var before = LocalDateTime.now(displayZone).minusHours(24).atZone(displayZone).withZoneSameInstant(java.time.ZoneOffset.UTC).toLocalDateTime();
             var result = controller.execution(new PageQuery(), 1L, null, null, null, null, null);
             var filters = org.mockito.ArgumentCaptor.forClass(Wrapper.class);
             verify(executions).selectPage(any(), filters.capture());
@@ -65,7 +67,9 @@ class ExecutionLedgerQueryTest {
             verify(executions).selectPage(any(), filters.capture());
             filters.getValue().getSqlSegment();
             params = ((com.baomidou.mybatisplus.core.conditions.AbstractWrapper<?, ?, ?>) filters.getValue()).getParamNameValuePairs().values();
-            assertTrue(params.containsAll(List.of("RECOVERED", "BTCUSDT", "FILLED", from, to)));
+            var storageFrom = from.atZone(displayZone).withZoneSameInstant(java.time.ZoneOffset.UTC).toLocalDateTime();
+            var storageTo = to.atZone(displayZone).withZoneSameInstant(java.time.ZoneOffset.UTC).toLocalDateTime();
+            assertTrue(params.containsAll(List.of("RECOVERED", "BTCUSDT", "FILLED", storageFrom, storageTo)));
             assertThrows(org.dromara.common.core.exception.ServiceException.class, () -> controller.execution(new PageQuery(), 1L, null, null, null, to, from));
             assertThrows(org.dromara.common.core.exception.ServiceException.class, () -> controller.execution(new PageQuery(), 2L, null, null, null, from, to));
         }
