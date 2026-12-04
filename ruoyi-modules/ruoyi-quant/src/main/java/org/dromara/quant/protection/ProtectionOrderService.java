@@ -446,8 +446,16 @@ public class ProtectionOrderService {
     public int recoverUnresolvedProtectionCancels(Long credentialId, String symbol) {
         int recovered = 0;
         for (LiveOrderDispatcher.ActiveDispatch active : requireLiveDispatcher().activeProtectionCancels(credentialId, symbol)) {
-            if (recoverProtectionCancel(active)) {
-                recovered++;
+            try {
+                if (recoverProtectionCancel(active)) {
+                    recovered++;
+                }
+            } catch (org.dromara.quant.exchange.ExchangeMarketPort.RequestDeferredException
+                | org.dromara.quant.exchange.ExchangeMarketPort.RateLimitException ex) {
+                throw ex;
+            } catch (RuntimeException ex) {
+                log.warn("单个交易对保护撤单恢复异常，保留该交易对门禁并继续处理其他交易对 accountId={} symbol={} dispatchKey={} errorType={}",
+                    active.credentialId(), active.symbol(), active.dispatchKey(), ex.getClass().getSimpleName(), ex);
             }
         }
         return recovered;
