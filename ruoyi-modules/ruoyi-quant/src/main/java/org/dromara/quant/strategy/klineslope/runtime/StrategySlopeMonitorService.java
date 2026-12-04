@@ -39,7 +39,7 @@ import java.util.function.Predicate;
 @Slf4j
 @Component
 @RequiredArgsConstructor
-public class StrategySlopeMonitorService {
+public class StrategySlopeMonitorService implements org.dromara.quant.strategy.StrategyMarketTelemetryMonitor {
     private final StrategySlopeTelemetryHub telemetryHub;
     private final MarketStreamHub marketStreamHub;
     private final QuantStrategySymbolMapper strategySymbolMapper;
