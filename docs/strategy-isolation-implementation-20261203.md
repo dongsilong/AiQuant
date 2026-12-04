@@ -566,3 +566,13 @@
 - 新增LiveOrderDispatcherTest.protectionRecoveryCannotReleaseTheOtherOperationTypeTicket，使用真实H2/MyBatis Mapper和两个独立Dispatcher实例验证：创建票据不能通过撤单操作类型恢复；撤单票据不能通过创建操作类型恢复；错误类型恢复后原UNKNOWN票据及guard继续保留；只有精确操作类型恢复才将票据标记RECOVERED并释放对应guard。
 - 本轮未修改生产代码或Mapper SQL；没有发现创建/撤单交叉释放缺陷。测试源码已补齐数据库层的操作类型隔离证据，但尚未执行JUnit；仍需在JDK25环境运行测试并完成MySQL集成验证。
 - 总体代码实施进度：72%；验证验收进度：58%。
+
+
+### 2026-12-04 并发恢复过期票据不得释放新派发槽
+
+- 审查三个入口：策略启动前的recoverDispatchBeforeStrategyStart、私有流/派发事件调用的recoverUnresolvedProtectionDispatches，以及人工recheckProtectionDispatch。各入口先读取活动票据快照，再进入相同的精确身份恢复路径；恢复过程可能与其他恢复线程重叠。
+- 恢复释放的关键保护由Mapper条件更新提供：recoverVerified必须匹配原credentialId、symbol、dispatchKey、clientOrderId、exchangeOrderId及活动guard；release再次要求guard.active_dispatch_key仍等于原dispatchKey。因此旧恢复快照即使在槽位已被新操作接管后才返回，也不能释放新票据。
+- 新增LiveOrderDispatcherTest.staleRecoveryCannotReleaseANewerAccountSymbolDispatchTicket：先恢复并释放旧PROTECT_CREATE票据，再为同一账户交易对取得新的PROTECT_CANCEL票据；随后模拟旧恢复线程迟到，再次使用旧dispatchKey提交恢复。断言迟到恢复返回false，新票据仍为UNKNOWN且继续持有guard，旧票据保持RECOVERED。
+- 该测试使用真实H2/MyBatis Mapper及两个Dispatcher实例；它验证过期恢复结果不能破坏新票据，但不模拟真实多线程调度时序。当前没有证据表明需要增加应用层锁；数据库CAS已承担最终并发保护，避免引入不必要的串行化。
+- 本轮未修改生产代码或Mapper SQL。测试尚未运行；仍需JDK25/Maven执行、MySQL并发事务验证及连接恢复端到端测试。
+- 总体代码实施进度：72%；验证验收进度：58%。
