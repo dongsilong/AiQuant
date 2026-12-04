@@ -958,6 +958,34 @@ class StrategyRuntimeSafetyTest {
         }
     }
 
+    @Test
+    void pendingOpenDispatchInProgressDefersReconciliationBeforeExecutionRecordExists() throws Exception {
+        Fixture f = fixture();
+        try {
+            var state = (QuantStrategyPositionState) ReflectionTestUtils.getField(f.runtime, "state");
+            state.setStatus("OPEN_PENDING");
+            state.setPendingAction("OPEN");
+            state.setPendingIdempotencyKey("open-dispatch-in-progress");
+            state.setPendingOrderId(null);
+            state.setPendingClientOrderId(null);
+            state.setRecoveryRequired(false);
+            state.setUnsafeRecovery(false);
+            ReflectionTestUtils.setField(f.runtime, "openDispatchInProgress", true);
+
+            assertTrue((Boolean) ReflectionTestUtils.invokeMethod(f.service, "reconcilePendingExecution", f.runtime));
+
+            var records = (org.dromara.quant.execution.ExecutionRecordService) ReflectionTestUtils.getField(f.service, "executionRecordService");
+            var gateway = (ExchangeGateway) ReflectionTestUtils.getField(f.service, "gateway");
+            verify(records, never()).find(any(), anyString());
+            verify(gateway, never()).queryOrder(any(), any(), any(), any());
+            assertEquals("OPEN", state.getPendingAction());
+            assertFalse(Boolean.TRUE.equals(state.getRecoveryRequired()));
+            assertFalse(Boolean.TRUE.equals(state.getUnsafeRecovery()));
+        } finally {
+            f.service.destroy();
+        }
+    }
+
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
     void missingOrderOnlyClearsConfirmedFailedFlatOpen(boolean failed) throws Exception {
