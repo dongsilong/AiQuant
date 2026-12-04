@@ -26,16 +26,18 @@ class DualHedgeLegClosePersistenceServiceTest {
     void persistsPositionRoundAndStrategyStateAsOneCloseTransition() {
         QuantStrategyPositionState state = state();
         QuantPosition position = position();
-        when(positionMapper.updateById(position)).thenReturn(1);
+        when(positionMapper.updatePositionQuantityIfUnchanged(any(), any(), any(), any(), any(), any(), any(), any())).thenReturn(1);
         when(roundService.findByRoundKey("round-1")).thenReturn(round());
 
         service.persistClosed(state, position);
 
-        verify(positionMapper).updateById(argThat(item -> item.getQuantity().signum() == 0));
+        verify(positionMapper).updatePositionQuantityIfUnchanged(eq(201L), eq(3L), eq("BTCUSDT"), eq("LONG"),
+            eq(new BigDecimal("2")), eq(position.getUpdatedAt()), eq(BigDecimal.ZERO), any());
         verify(roundService).markLegClosed("round-1", "LONG");
         verify(stateService).markClosedAwaitingCandleFence(state);
         InOrder order = inOrder(positionMapper, roundService, stateService);
-        order.verify(positionMapper).updateById(position);
+        order.verify(positionMapper).updatePositionQuantityIfUnchanged(eq(201L), eq(3L), eq("BTCUSDT"), eq("LONG"),
+            eq(new BigDecimal("2")), eq(position.getUpdatedAt()), eq(BigDecimal.ZERO), any());
         order.verify(roundService).markLegClosed("round-1", "LONG");
         order.verify(stateService).markClosedAwaitingCandleFence(state);
     }
@@ -102,7 +104,8 @@ class DualHedgeLegClosePersistenceServiceTest {
         assertThrows(IllegalStateException.class, () -> service.persistRecoveredPartialClose(
             state, position, round(), "LONG", BigDecimal.ONE, BigDecimal.ONE));
         assertEquals(BigDecimal.ONE, state.getFirstTakeProfitExecutedQty());
-        verify(positionMapper, times(1)).updateById(position);
+        verify(positionMapper).updatePositionQuantityIfUnchanged(eq(201L), eq(3L), eq("BTCUSDT"), eq("LONG"),
+            eq(new BigDecimal("2")), eq(position.getUpdatedAt()), eq(BigDecimal.ONE), any());
     }
 
     @Test
@@ -131,10 +134,11 @@ class DualHedgeLegClosePersistenceServiceTest {
 
     @Test
     void refusesToAdvanceRoundWhenLocalPositionUpdateFails() {
-        when(positionMapper.updateById(any(QuantPosition.class))).thenReturn(0);
+        when(positionMapper.updatePositionQuantityIfUnchanged(any(), any(), any(), any(), any(), any(), any(), any())).thenReturn(0);
 
         assertThrows(IllegalStateException.class, () -> service.persistClosed(state(), position()));
 
+        verify(positionMapper).updatePositionQuantityIfUnchanged(any(), any(), any(), any(), any(), any(), any(), any());
         verifyNoInteractions(roundService, stateService);
     }
 
@@ -155,7 +159,7 @@ class DualHedgeLegClosePersistenceServiceTest {
         assertEquals(new BigDecimal("1"), position.getQuantity());
         assertEquals(new BigDecimal("1"), state.getPositionQty());
         verify(positionMapper).updateVerifiedPartialPosition(eq(201L), eq(3L), eq("BTCUSDT"), eq("LONG"),
-            eq(new BigDecimal("2")), eq(expectedUpdatedAt), eq(BigDecimal.ONE), any(), any(), any(), any(), eq(10), any());
+            eq(new BigDecimal("2")), eq(position.getUpdatedAt()), eq(BigDecimal.ONE), any(), any(), any(), any(), eq(10), any());
         verify(stateService).save(state);
         verify(roundService, never()).markLegClosed(anyString(), anyString());
     }
@@ -221,6 +225,7 @@ class DualHedgeLegClosePersistenceServiceTest {
         position.setSymbol("BTCUSDT");
         position.setPositionSide("LONG");
         position.setQuantity(new BigDecimal("2"));
+        position.setUpdatedAt(LocalDateTime.of(2026, 12, 4, 12, 0));
         return position;
     }
 }
