@@ -3124,7 +3124,7 @@ public class ProtectionOrderService {
                     continue;
                 }
                 String actualSide = Objects.toString(actual.positionSide(), "").toUpperCase(java.util.Locale.ROOT);
-                boolean ambiguousSide = actualSide.isEmpty() || "BOTH".equals(actualSide);
+                boolean ambiguousSide = !Set.of("LONG", "SHORT").contains(actualSide);
                 boolean sameSide = positionSide == null || positionSide.equalsIgnoreCase(actualSide);
                 if (ambiguousSide || sameSide) {
                     log.warn("交易所仍存在未登记或未清理的孤儿首止盈单，保持恢复阻断 credentialId={} symbol={} requestedSide={} exchangeSide={} clientAlgoId={}",
