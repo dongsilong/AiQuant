@@ -306,6 +306,19 @@ class ProtectionOrderServiceTest {
     }
 
     @Test
+    void concurrentProtectionIntentChangeReleasesOnlyItsOwnDispatchTicket() {
+        when(mapper.update(any(QuantProtectionOrder.class), any())).thenReturn(0);
+
+        assertThrows(IllegalStateException.class,
+            () -> service.placeMarginHardStop(1L, position, new BigDecimal("0.1"), true));
+
+        verify(dispatcher).notSent(any(LiveOrderDispatcher.Ticket.class));
+        verify(dispatcher, never()).unknown(any(LiveOrderDispatcher.Ticket.class));
+        verify(gateway, never()).placeProtectionOrder(any());
+        verify(mapper, never()).updateById(any(QuantProtectionOrder.class));
+    }
+
+    @Test
     void notSentProtectionIntentIsNeverCanceledAtExchangeDuringCleanup() {
         position.setProtectionCycleKey("cycle");
         QuantProtectionOrder neverSent = order();
