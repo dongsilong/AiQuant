@@ -57,11 +57,16 @@ public class DualHedgeLegClosePersistenceService {
             throw new IllegalStateException("双开腿恢复关闭轮次归属不一致，拒绝提交关闭状态");
         }
         if (position.getQuantity().signum() > 0) {
-            position.setQuantity(BigDecimal.ZERO);
-            position.setUpdatedAt(LocalDateTime.now(ZoneOffset.UTC));
-            if (positionMapper.updateById(position) != 1) {
-                throw new IllegalStateException("双开腿恢复关闭时本地持仓归零失败");
+            BigDecimal expectedQuantity = position.getQuantity();
+            LocalDateTime expectedUpdatedAt = position.getUpdatedAt();
+            LocalDateTime updatedAt = LocalDateTime.now(ZoneOffset.UTC);
+            if (expectedUpdatedAt == null || positionMapper.updatePositionQuantityIfUnchanged(
+                position.getId(), position.getCredentialId(), position.getSymbol(), position.getPositionSide(),
+                expectedQuantity, expectedUpdatedAt, BigDecimal.ZERO, updatedAt) != 1) {
+                throw new IllegalStateException("双开腿恢复关闭时本地持仓已变化，拒绝覆盖并等待重新对账");
             }
+            position.setQuantity(BigDecimal.ZERO);
+            position.setUpdatedAt(updatedAt);
         }
         state.setPendingTargetQuantity(null);
         roundService.markLegClosed(round.getHedgeRoundKey(), leg);
@@ -116,11 +121,16 @@ public class DualHedgeLegClosePersistenceService {
             || !java.util.Objects.equals(round.getStrategyId(), persistedRound.getStrategyId())) {
             throw new IllegalStateException("双开腿部分平仓恢复轮次归属不一致，拒绝提交");
         }
-        position.setQuantity(remainingQuantity);
-        position.setUpdatedAt(LocalDateTime.now(ZoneOffset.UTC));
-        if (positionMapper.updateById(position) != 1) {
-            throw new IllegalStateException("双开腿部分平仓恢复时本地持仓数量更新失败");
+        BigDecimal expectedQuantity = position.getQuantity();
+        LocalDateTime expectedUpdatedAt = position.getUpdatedAt();
+        LocalDateTime updatedAt = LocalDateTime.now(ZoneOffset.UTC);
+        if (expectedUpdatedAt == null || positionMapper.updatePositionQuantityIfUnchanged(
+            position.getId(), position.getCredentialId(), position.getSymbol(), position.getPositionSide(),
+            expectedQuantity, expectedUpdatedAt, remainingQuantity, updatedAt) != 1) {
+            throw new IllegalStateException("双开腿部分平仓恢复时本地持仓已变化，拒绝覆盖并等待重新对账");
         }
+        position.setQuantity(remainingQuantity);
+        position.setUpdatedAt(updatedAt);
         if ("FIRST_TAKE_PROFIT".equalsIgnoreCase(state.getPendingAction())) {
             PositionProtectionState.confirmLocalFirstProfit(state, executedQuantity);
         }
@@ -220,11 +230,16 @@ public class DualHedgeLegClosePersistenceService {
             || !position.getSymbol().equalsIgnoreCase(round.getSymbol())) {
             throw new IllegalStateException("双开腿整仓平仓轮次归属与本地持仓不一致，拒绝提交关闭状态");
         }
-        position.setQuantity(BigDecimal.ZERO);
-        position.setUpdatedAt(LocalDateTime.now(ZoneOffset.UTC));
-        if (positionMapper.updateById(position) != 1) {
-            throw new IllegalStateException("双开腿本地持仓归零失败，拒绝推进轮次关闭状态");
+        BigDecimal expectedQuantity = position.getQuantity();
+        LocalDateTime expectedUpdatedAt = position.getUpdatedAt();
+        LocalDateTime updatedAt = LocalDateTime.now(ZoneOffset.UTC);
+        if (expectedUpdatedAt == null || positionMapper.updatePositionQuantityIfUnchanged(
+            position.getId(), position.getCredentialId(), position.getSymbol(), position.getPositionSide(),
+            expectedQuantity, expectedUpdatedAt, BigDecimal.ZERO, updatedAt) != 1) {
+            throw new IllegalStateException("双开腿本地持仓已变化，拒绝覆盖并等待重新对账");
         }
+        position.setQuantity(BigDecimal.ZERO);
+        position.setUpdatedAt(updatedAt);
         state.setPendingTargetQuantity(null);
         roundService.markLegClosed(state.getStrategyCycleKey(), state.getLegKey());
         stateService.markClosedAwaitingCandleFence(state);
