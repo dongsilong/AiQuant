@@ -198,6 +198,16 @@ public class LiveSchemaStartupGuard implements ApplicationRunner {
             if (!missingExecutionRunModeColumns.isEmpty()) {
                 requiredMigrations.add("script/sql/quant/V20261204_01__execution_record_run_mode.sql");
             }
+            if (missingRuntimeLeaseDependencyColumns.contains("quant_strategy_hedge_round|reference_price")
+                || missingRuntimeLeaseDependencyColumns.contains("quant_strategy_hedge_round|signal_event_time")) {
+                requiredMigrations.add("script/sql/quant/V20261125_03__dual_hedge_signal_execution_snapshot.sql");
+            }
+            if (missingRuntimeLeaseDependencyColumns.contains("quant_strategy_hedge_round|reference_open_price")) {
+                requiredMigrations.add("script/sql/quant/V20261202_09__dual_hedge_reference_open_price.sql");
+            }
+            if (!missingHedgeRoundLegStatusColumns.isEmpty()) {
+                requiredMigrations.add("script/sql/quant/V20261203_01__dual_hedge_leg_status_length.sql");
+            }
             if (missingDispatchColumns.contains("quant_live_dispatch_guard|cleanup_owner_token|varchar|YES|36|")
                 || missingDispatchColumns.contains("quant_live_dispatch_guard|cleanup_lease_until|datetime|YES||")) {
                 requiredMigrations.add("script/sql/quant/V20261204_02__entry_protection_cleanup_gate.sql");
@@ -249,7 +259,8 @@ public class LiveSchemaStartupGuard implements ApplicationRunner {
                 + ", missingStrategyInstanceCreationColumns=" + missingStrategyInstanceCreationColumns
                 + ", missingStrategyFillProjectionColumns=" + missingStrategyFillProjectionColumns
                 + ", missingRuntimeLeaseDependencyColumns=" + missingRuntimeLeaseDependencyColumns
-                + ", missingExecutionRunModeColumns=" + missingExecutionRunModeColumns\n                + ", missingHedgeRoundLegStatusColumns=" + missingHedgeRoundLegStatusColumns
+                + ", missingExecutionRunModeColumns=" + missingExecutionRunModeColumns
+                + ", missingHedgeRoundLegStatusColumns=" + missingHedgeRoundLegStatusColumns
                 + ". On the application's configured MySQL database, " + migrationHint + ", then restart; LIVE schema preflight does not auto-create trading tables.");
         }
     }
