@@ -435,3 +435,13 @@
 - 本轮仅修改 `ProtectionTargetCoordinatorTest.java` 与本实施文档；未修改生产代码、数据库迁移或业务状态语义。Maven/JUnit 未执行，不能标记测试通过；仍需 JDK 25 构建、MySQL 集成及 Binance TESTNET 故障恢复验证。
 - 总体代码实施进度：66%；验证进度：58%。
 
+
+### 2026-12-04 阻止保护替换流程提前清理未决 previous 引用
+
+- 审查 `ProtectionOrderService.cancelSuperseded` 后发现：它只遍历 `ACTIVE_STATUSES` 中的旧单，随后无条件调用 `Lease.cleaned()`。但 `FINISHED`（Algo 已触发）和 `PARTIALLY_FILLED` 不在该活动状态集合中；如果目标行仍引用这类旧单为 `previous_order_id`，原流程会跳过旧单核验并直接清空引用，可能丢失待核验触发/成交事实。
+- 最小修复：遍历活动旧单后，若目标仍有 `previous_order_id`，必须读取对应本地保护账本并核验账户、持仓、周期及保护类型身份；仅允许已持久化的 CANCELED/EXPIRED/REJECTED 且执行量明确为零，或 NOT_SENT，清除该引用。FINISHED、PARTIALLY_FILLED、UNKNOWN、身份缺失或执行量未知一律失败关闭，不调用 `cleaned()` 释放引用。
+- 对已经持久化为未成交终态、但此前目标引用清理失败的旧单，重试时复用该终态事实清理引用，不再重复向交易所发送撤单请求。清理后再次读取目标状态，确认原 previous ID 已消失才允许继续。
+- 修改生产文件：`ProtectionOrderService.java`；无数据库表/字段变更。此修复不改变 Kline/Dual 的保护价格、数量、触发或止盈止损规则，只收紧旧单状态尚未收敛时的清理门禁。
+- 本轮尚未新增针对该服务分支的自动化测试，也未执行 Maven/JUnit；需要补充 FINISHED/PARTIALLY_FILLED 保留引用、CANCELED 零成交恢复清理的服务层测试，并在 JDK 25/MySQL 环境执行。故本项标记为代码修复待测试验收。
+- 总体代码实施进度：67%；验证进度：58%。
+
