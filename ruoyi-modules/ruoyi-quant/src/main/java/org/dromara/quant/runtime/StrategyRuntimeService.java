@@ -5838,6 +5838,7 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                 AtomicBoolean renewing = new AtomicBoolean(true);
                 AtomicBoolean leaseHeld = new AtomicBoolean(true);
                 AtomicBoolean protectionSyncFailed = new AtomicBoolean(false);
+                ProtectionWork failedWork = null;
                 try {
                     do {
                         runtime.protectionRequested.set(false);
@@ -5899,6 +5900,7 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                             work = new ProtectionWork(runtime.credential.getId(), snapshot, runtime.state, hardStopRatio, runtime.state == null ? snapshot.getQuantity() :
                              runtime.state.getInitialPositionQty(), signals, includeDynamic, !"PAPER".equalsIgnoreCase(runtime.credential.getRunMode()), signalFailure);
                         }
+                        failedWork = work;
                         if (runtime.closed || !leaseHeld.get()) {
                             break;
                         }
@@ -6116,8 +6118,16 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                 } catch (RuntimeException ex) {
                     protectionSyncFailed.set(true);
                     synchronized (runtime) {
-                        if (!runtime.closed) {
+                        // 异步任务可能在旧持仓周期执行期间观察到新周期；异常只能降级其所属的当前周期。
+                        if (failedWork != null && isCurrentProtectionWork(runtime, failedWork)) {
                             markProtectionDegraded(runtime, "异步保护恢复失败", ex);
+                        } else {
+                            log.warn("过期保护任务异常不修改当前持仓周期状态 instanceId={} symbol={} failedPositionId={} failedCycle={} currentPositionId={} currentCycle={}",
+                                runtime.instance.getId(), runtime.symbol.getSymbol(),
+                                failedWork == null ? null : failedWork.position().getId(),
+                                failedWork == null ? null : failedWork.position().getProtectionCycleKey(),
+                                runtime.position == null ? null : runtime.position.getId(),
+                                runtime.state == null ? null : runtime.state.getPositionCycleKey(), ex);
                         }
                     }
                 } finally {
