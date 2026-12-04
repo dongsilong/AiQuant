@@ -25,14 +25,12 @@ class StrategyPositionStateServiceTest {
         var state = state("OPEN", null, false, false);
         state.setPositionQty(new BigDecimal("2"));
         state.setExchangeProtectionReady(true);
-        when(mapper.updateById(any(QuantStrategyPositionState.class))).thenReturn(1);
-
         service.markOpenAwaitingProtection(state);
 
         assertEquals(false, state.getExchangeProtectionReady());
         assertEquals(true, state.getRecoveryRequired());
         assertEquals(false, state.getUnsafeRecovery());
-        verify(mapper).updateById(state);
+        verify(mapper, never()).updateById(any(QuantStrategyPositionState.class));
     }
 
     @Test
