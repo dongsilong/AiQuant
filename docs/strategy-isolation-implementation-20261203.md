@@ -557,3 +557,12 @@
 - 生产代码无需修改：异常失败关闭，票据释放在自己的事务中，下一轮按原始票据身份幂等重试。`recoverVerifiedProtection()`返回false时，`recoverProtectionCreate()`随后检查账户交易对活动派发槽仍存在，因此仍返回false并保持启动阻断。
 - 测试尚未运行；Maven/JDK25限制仍在。Mockito模拟票据释放事务失败，尚需MySQL事务集成测试与Binance测试网恢复验证。
 - 总体代码实施进度维持71%，验证验收进度维持58%。
+
+
+### 2026-12-04 保护创建/撤单派发票据交叉恢复隔离
+
+- 审查启动恢复入口：recoverDispatchBeforeStrategyStart()按当前账户-交易对唯一活动票据的operationType分派到recoverProtectionCreate()或recoverProtectionCancel()；撤单恢复还会再次校验PROTECT_CANCEL身份，创建恢复通过recoverVerifiedProtection(..., PROTECT_CREATE, ...)查找票据。
+- 审查Mapper SQL：activeProtectionTicket同时匹配账户、交易对、活动dispatch key、clientOrderId和operation_type；recoverVerified及release均要求同一个账户、交易对和dispatch key。账户-交易对guard一次只允许一个活动dispatch key，因此创建和撤单不能同时取得该槽。
+- 新增LiveOrderDispatcherTest.protectionRecoveryCannotReleaseTheOtherOperationTypeTicket，使用真实H2/MyBatis Mapper和两个独立Dispatcher实例验证：创建票据不能通过撤单操作类型恢复；撤单票据不能通过创建操作类型恢复；错误类型恢复后原UNKNOWN票据及guard继续保留；只有精确操作类型恢复才将票据标记RECOVERED并释放对应guard。
+- 本轮未修改生产代码或Mapper SQL；没有发现创建/撤单交叉释放缺陷。测试源码已补齐数据库层的操作类型隔离证据，但尚未执行JUnit；仍需在JDK25环境运行测试并完成MySQL集成验证。
+- 总体代码实施进度：72%；验证验收进度：58%。
