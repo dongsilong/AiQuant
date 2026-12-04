@@ -49,6 +49,34 @@ class ExecutionRecordServiceTest {
     }
 
     @Test
+    void paperSettlementUsesDedicatedTransitionWithoutExchangeOrderId() {
+        QuantExecutionRecord record = new QuantExecutionRecord();
+        record.setId(11L);
+        record.setOperationType("OPEN");
+        record.setRunMode("PAPER");
+        record.setExecutionStatus("PENDING");
+        when(mapper.markPaperSettled(eq(11L), any(LocalDateTime.class))).thenReturn(1);
+
+        service.paperSettled(record);
+
+        assertEquals("CONFIRMED", record.getExecutionStatus());
+        assertEquals("FILLED", record.getExchangeOrderStatus());
+        assertTrue(record.getPaperSettled());
+        verify(mapper).markPaperSettled(eq(11L), any(LocalDateTime.class));
+    }
+
+    @Test
+    void paperSettlementRejectsNonPaperOrNonOpenRecord() {
+        QuantExecutionRecord record = new QuantExecutionRecord();
+        record.setId(12L);
+        record.setOperationType("OPEN");
+        record.setRunMode("TESTNET");
+
+        assertThrows(IllegalArgumentException.class, () -> service.paperSettled(record));
+        verifyNoInteractions(mapper);
+    }
+
+    @Test
     void recordsFirstVerifiedCloseAbsenceWithoutPrematurelyFailingUnknownExecution() {
         QuantExecutionRecord record = closeRecord();
         record.setExchangeOrderStatus("");
