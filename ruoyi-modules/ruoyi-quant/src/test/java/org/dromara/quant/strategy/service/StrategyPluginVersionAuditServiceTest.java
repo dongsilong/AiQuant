@@ -96,6 +96,7 @@ class StrategyPluginVersionAuditServiceTest {
 
     @Test
     void reportsMissingPluginVersionForClosedPositionAwaitingProtectionCleanupWithOwningStrategy() {
+        initializeInstanceMapperMetadata();
         var strategyMapper = org.mockito.Mockito.mock(org.dromara.quant.strategy.mapper.QuantStrategyMapper.class);
         var instanceMapper = org.mockito.Mockito.mock(org.dromara.quant.strategy.mapper.QuantStrategyInstanceMapper.class);
         var positionStateService = org.mockito.Mockito.mock(org.dromara.quant.runtime.service.StrategyPositionStateService.class);
@@ -138,6 +139,7 @@ class StrategyPluginVersionAuditServiceTest {
 
     @Test
     void doesNotBlockRetirementForLegacyPositionOwnedByAnotherPlugin() {
+        initializeInstanceMapperMetadata();
         var strategyMapper = org.mockito.Mockito.mock(org.dromara.quant.strategy.mapper.QuantStrategyMapper.class);
         var instanceMapper = org.mockito.Mockito.mock(org.dromara.quant.strategy.mapper.QuantStrategyInstanceMapper.class);
         var positionStateService = org.mockito.Mockito.mock(org.dromara.quant.runtime.service.StrategyPositionStateService.class);
@@ -167,6 +169,13 @@ class StrategyPluginVersionAuditServiceTest {
         assertEquals(java.util.List.of(), service.findRetirementBlockers("kline_slope_rate", "2.0"));
     }
 
+
+    private static void initializeInstanceMapperMetadata() {
+        com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
+            new org.apache.ibatis.builder.MapperBuilderAssistant(
+                new org.apache.ibatis.session.Configuration(), "test"),
+            org.dromara.quant.strategy.domain.QuantStrategyInstance.class);
+    }
 
     @Test
     void retirementGateRejectsPluginVersionStillBoundByStrategyDefinition() {
