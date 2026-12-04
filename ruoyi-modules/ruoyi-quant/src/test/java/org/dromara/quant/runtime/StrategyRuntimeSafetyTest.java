@@ -2551,6 +2551,7 @@ class StrategyRuntimeSafetyTest {
             var logs = mock(org.dromara.quant.decision.TradeDecisionLogService.class);
             ReflectionTestUtils.setField(f.service, "decisionLogs", logs);
             ReflectionTestUtils.setField(f.runtime, "plugin", new KlineSlopeRateStrategy());
+            ReflectionTestUtils.setField(f.runtime, "params", Map.of("entryMaDirectionFilterEnabled", false));
             var strategy = (QuantStrategy) ReflectionTestUtils.getField(f.runtime, "strategy");
             strategy.setMaxOpenCount(1);
             strategy.setDefaultOpenRatio(new BigDecimal("0.1"));
@@ -3740,6 +3741,7 @@ class StrategyRuntimeSafetyTest {
         var symbol = new QuantSymbol();
         symbol.setSymbol("BTCUSDT");
         var plugin = mock(StrategyPlugin.class);
+        when(plugin.descriptor()).thenReturn(new StrategyDescriptor("test", "1.0", "测试策略", Map.of()));
         when(plugin.evaluateEntry(any(), anyMap(), any())).thenAnswer(call -> {
             Optional<EntrySignal> signal = plugin.evaluateEntry(call.getArgument(0), call.getArgument(1));
             return signal == null || signal.isEmpty()
