@@ -695,6 +695,7 @@ class StrategyRuntimeSafetyTest {
         Fixture f = fixture();
         try {
             var lease = (org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService) ReflectionTestUtils.getField(f.service, "leaseService");
+            ((java.util.Map<?, ?>) ReflectionTestUtils.getField(f.service, "activeRuntimes")).remove(1L);
             Object entryDispatchLock = ReflectionTestUtils.getField(f.runtime, "entryDispatchLock");
             var closeFailure = new java.util.concurrent.atomic.AtomicReference<Throwable>();
             var closeDone = new java.util.concurrent.CountDownLatch(1);
