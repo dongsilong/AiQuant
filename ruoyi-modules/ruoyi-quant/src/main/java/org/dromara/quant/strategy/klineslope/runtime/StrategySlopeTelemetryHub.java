@@ -15,7 +15,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
 @Component
-public class StrategySlopeTelemetryHub implements StrategyMarketTelemetryPublisher {
+public class StrategySlopeTelemetryHub implements StrategyMarketTelemetryPublisher, org.dromara.quant.strategy.StrategyMarketTelemetrySubscriber {
     private final Map<Key, Map<String, StrategyMarketTelemetrySnapshot>> latest = new ConcurrentHashMap<>();
     private final Map<Key, Map<String, Long>> activeRuntimeInstances = new ConcurrentHashMap<>();
     private final Map<Key, CopyOnWriteArrayList<Consumer<StrategyMarketTelemetrySnapshot>>> listeners = new ConcurrentHashMap<>();
