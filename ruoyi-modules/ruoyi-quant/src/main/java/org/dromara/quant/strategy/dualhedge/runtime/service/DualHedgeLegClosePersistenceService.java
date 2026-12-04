@@ -167,16 +167,22 @@ public class DualHedgeLegClosePersistenceService {
             || !position.getSymbol().equalsIgnoreCase(round.getSymbol())) {
             throw new IllegalStateException("双开外部部分减仓轮次归属不一致，拒绝同步");
         }
+        BigDecimal expectedQuantity = position.getQuantity();
+        LocalDateTime expectedUpdatedAt = position.getUpdatedAt();
+        LocalDateTime updatedAt = LocalDateTime.now(ZoneOffset.UTC);
+        if (expectedUpdatedAt == null || positionMapper.updateVerifiedPartialPosition(
+            position.getId(), position.getCredentialId(), position.getSymbol(), position.getPositionSide(),
+            expectedQuantity, expectedUpdatedAt, remainingQuantity, snapshot.entryPrice(), snapshot.markPrice(),
+            snapshot.unrealizedPnl(), snapshot.margin(), snapshot.leverage(), updatedAt) != 1) {
+            throw new IllegalStateException("双开外部部分减仓本地持仓版本已变化，拒绝覆盖并等待重新对账");
+        }
         position.setQuantity(remainingQuantity);
         position.setEntryPrice(snapshot.entryPrice());
         position.setMarkPrice(snapshot.markPrice());
         position.setUnrealizedPnl(snapshot.unrealizedPnl());
         position.setMargin(snapshot.margin());
         position.setLeverage(snapshot.leverage());
-        position.setUpdatedAt(LocalDateTime.now(ZoneOffset.UTC));
-        if (positionMapper.updateById(position) != 1) {
-            throw new IllegalStateException("双开外部部分减仓本地持仓投影更新失败");
-        }
+        position.setUpdatedAt(updatedAt);
         state.setPositionQty(remainingQuantity);
         state.setRecoveryRequired(true);
         state.setUnsafeRecovery(false);
