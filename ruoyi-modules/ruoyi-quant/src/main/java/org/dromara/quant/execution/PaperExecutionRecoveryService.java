@@ -7,6 +7,7 @@ import org.dromara.quant.execution.mapper.QuantExecutionRecordMapper;
 import org.dromara.quant.order.domain.QuantOrder;
 import org.dromara.quant.order.mapper.QuantOrderMapper;
 import org.dromara.quant.risk.mapper.OpenCapacityMapper;
+import org.dromara.quant.paper.PaperTradingService;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
@@ -30,15 +31,17 @@ public class PaperExecutionRecoveryService {
     private final OpenCapacityMapper capacityMapper;
     private final QuantOrderMapper orderMapper;
     private final OrderLedgerService orderLedgerService;
+    private final PaperTradingService paperTradingService;
     private final TransactionTemplate transaction;
 
     public PaperExecutionRecoveryService(QuantExecutionRecordMapper executionMapper, OpenCapacityMapper capacityMapper,
                                          QuantOrderMapper orderMapper, OrderLedgerService orderLedgerService,
-                                         PlatformTransactionManager manager) {
+                                         PaperTradingService paperTradingService, PlatformTransactionManager manager) {
         this.executionMapper = executionMapper;
         this.capacityMapper = capacityMapper;
         this.orderMapper = orderMapper;
         this.orderLedgerService = orderLedgerService;
+        this.paperTradingService = paperTradingService;
         this.transaction = new TransactionTemplate(manager);
         this.transaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
         this.transaction.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
@@ -50,7 +53,7 @@ public class PaperExecutionRecoveryService {
      */
     public void settle(QuantExecutionRecord candidate, org.dromara.quant.exchange.ExchangeGateway.OrderRequest request,
                        org.dromara.quant.exchange.ExchangeGateway.OrderResult result,
-                       Integer leverageSnapshot, BigDecimal priceTickSizeSnapshot) {
+                       Integer leverageSnapshot, BigDecimal priceTickSizeSnapshot, BigDecimal referencePrice) {
         if (candidate == null || candidate.getId() == null || candidate.getCredentialId() == null
             || !"PAPER".equalsIgnoreCase(candidate.getRunMode()) || !"OPEN".equalsIgnoreCase(candidate.getOperationType())
             || candidate.getClientOrderId() == null || candidate.getSymbol() == null
@@ -58,7 +61,8 @@ public class PaperExecutionRecoveryService {
             || !candidate.getClientOrderId().equals(request.clientOrderId())
             || !candidate.getClientOrderId().equals(result.clientOrderId())
             || !candidate.getSymbol().equalsIgnoreCase(request.symbol())
-            || request.reduceOnly() || result.orderId() != null || !"FILLED".equalsIgnoreCase(result.status())) {
+            || request.reduceOnly() || result.orderId() != null || !"FILLED".equalsIgnoreCase(result.status())
+            || referencePrice == null || referencePrice.signum() <= 0) {
             throw new IllegalArgumentException("PAPER 开仓本地结算事实与执行记录不匹配");
         }
         LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
@@ -76,14 +80,14 @@ public class PaperExecutionRecoveryService {
                 throw new IllegalStateException("PAPER 执行记录已被恢复或状态不再允许结算，拒绝写入本地订单账本");
             }
             orderLedgerService.upsert(record.getCredentialId(), record.getStrategyId(), record.getStrategyInstanceId(),
-                request, result, leverageSnapshot, priceTickSizeSnapshot);
-            if (executionMapper.markPaperSettled(record.getId(), now) != 1) {
-                throw new IllegalStateException("PAPER 本地订单账本已写入，但执行结算状态未能原子确认");
+                request, result, leverageSnapshot, priceTickSizeSnapshot, referencePrice);
+            if (executionMapper.markPaperOrderConfirmed(record.getId(), now) != 1) {
+                throw new IllegalStateException("PAPER 本地订单账本已写入，但执行订单事实未能原子确认");
             }
         });
         candidate.setExecutionStatus("CONFIRMED");
         candidate.setExchangeOrderStatus("FILLED");
-        candidate.setPaperSettled(true);
+        candidate.setPaperSettled(false);
         candidate.setUpdatedAt(now);
     }
 
@@ -103,7 +107,7 @@ public class PaperExecutionRecoveryService {
             if (capacityMapper.lockCredential(candidate.getCredentialId()).isEmpty()) {
                 throw new IllegalStateException("PAPER 恢复账户不存在，保留执行记录和容量预留");
             }
-            QuantExecutionRecord record = executionMapper.selectPaperPendingForUpdate(candidate.getId(), cutoff);
+            QuantExecutionRecord record = executionMapper.selectPaperOpenForRecovery(candidate.getId(), cutoff);
             if (record == null) {
                 return;
             }
@@ -121,24 +125,20 @@ public class PaperExecutionRecoveryService {
             if (!orders.isEmpty()) {
                 QuantOrder order = orders.getFirst();
                 if (!matchesCompletePaperOrder(record, order)) {
-                    throw new IllegalStateException("PAPER 本地订单账本与执行记录不匹配或成交事实不完整，保留待恢复状态");
+                    throw new IllegalStateException("PAPER 本地订单账本与执行记录不匹配或持仓恢复字段不完整，保留待恢复状态");
                 }
-                if (executionMapper.markPaperSettled(record.getId(), now) != 1) {
-                    throw new IllegalStateException("PAPER 本地订单事实已存在，但执行结算状态未能原子确认");
+                if ("PENDING".equalsIgnoreCase(record.getExecutionStatus())
+                    && executionMapper.markPaperOrderConfirmed(record.getId(), now) != 1) {
+                    throw new IllegalStateException("PAPER 本地订单事实已存在，但执行订单状态未能原子确认");
                 }
-                log.info("PAPER 开仓根据本地完整订单账本恢复结算 executionId={} credentialId={} symbol={} idempotencyKey={}",
+                paperTradingService.recordOpenFill(record.getCredentialId(), record.getIdempotencyKey(), record.getSymbol(),
+                    order.getPositionSide(), order.getExecutedQuantity(), order.getAveragePrice(), order.getLeverageSnapshot());
+                log.info("PAPER 开仓根据本地完整订单账本恢复持仓 executionId={} credentialId={} symbol={} idempotencyKey={}",
                     record.getId(), record.getCredentialId(), record.getSymbol(), record.getIdempotencyKey());
                 return;
             }
-            if (executionMapper.markPaperFailed(record.getId(), now) != 1) {
-                throw new IllegalStateException("PAPER 未发现本地订单账本，但执行失败状态迁移未成功");
-            }
-            capacityMapper.releaseFailed(record.getCredentialId(), record.getIdempotencyKey());
-            if (capacityMapper.countReserved(record.getCredentialId(), record.getIdempotencyKey()) != 0) {
-                throw new IllegalStateException("PAPER 执行已标记失败，但容量预留仍存在；回滚本次恢复事务");
-            }
-            log.warn("PAPER 开仓超过结算宽限期且无本地订单账本，已原子终结失败并释放容量 executionId={} credentialId={} symbol={} idempotencyKey={}",
-                record.getId(), record.getCredentialId(), record.getSymbol(), record.getIdempotencyKey());
+            throw new IllegalStateException("PAPER 开仓超过结算宽限期但未发现本地订单账本；尚不能证明预留保证金已退款，保留 PENDING 与容量预留等待安全恢复 executionId="
+                + record.getId());
         });
     }
 
@@ -152,6 +152,9 @@ public class PaperExecutionRecoveryService {
             && record.getClientOrderId() != null && record.getClientOrderId().equals(order.getClientOrderId())
             && "FILLED".equalsIgnoreCase(order.getStatus())
             && order.getExchangeOrderId() == null
+            && order.getPositionSide() != null && ("LONG".equalsIgnoreCase(order.getPositionSide()) || "SHORT".equalsIgnoreCase(order.getPositionSide()))
+            && order.getLeverageSnapshot() != null && order.getLeverageSnapshot() > 0
+            && order.getAveragePrice() != null && order.getAveragePrice().signum() > 0
             && original != null && original.signum() > 0
             && executed != null && executed.compareTo(original) == 0;
     }
