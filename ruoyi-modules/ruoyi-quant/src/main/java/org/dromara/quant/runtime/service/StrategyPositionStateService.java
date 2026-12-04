@@ -286,6 +286,7 @@ public class StrategyPositionStateService {
         state.setPendingOrderId(null);
         state.setPendingOrderTime(null);
         state.setPendingIdempotencyKey(null);
+        state.setPendingNotFoundConfirmations(0);
         state.setPendingTargetQuantity(null);
         state.setRecoveryRequired(false);
         state.setUnsafeRecovery(false);
