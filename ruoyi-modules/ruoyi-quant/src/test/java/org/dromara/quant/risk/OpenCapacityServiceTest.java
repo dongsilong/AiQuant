@@ -9,6 +9,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
 import java.util.*;
@@ -465,6 +466,98 @@ class OpenCapacityServiceTest {
         f.first.releaseNotDispatched(1L, "not-dispatched");
         assertEquals("RELEASED", f.jdbc.queryForObject(
             "SELECT status FROM quant_open_capacity WHERE idempotency_key='not-dispatched'", String.class));
+    }
+
+    @Test
+    void concurrentOpenRecordCreationWinsBeforeCapacityReleaseAndKeepsReservation() throws Exception {
+        Fixture f = fixture(2, 2);
+        reserve(f.first, command(1L, 10L, 100L, "BTCUSDT", "open-wins"), BigDecimal.TEN, List.of());
+        var manager = new DataSourceTransactionManager(f.jdbc.getDataSource());
+        var openTransaction = new TransactionTemplate(manager);
+        var openLocked = new CountDownLatch(1);
+        var allowOpenCommit = new CountDownLatch(1);
+
+        try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            Future<?> opening = executor.submit(() -> openTransaction.executeWithoutResult(status -> {
+                assertEquals(1L, f.jdbc.queryForObject(
+                    "SELECT id FROM quant_credential WHERE id=1 FOR UPDATE", Long.class));
+                assertEquals(1, f.jdbc.queryForObject(
+                    "SELECT COUNT(*) FROM quant_open_capacity WHERE credential_id=1 AND idempotency_key='open-wins' AND status='RESERVED'",
+                    Integer.class));
+                f.jdbc.update("INSERT INTO quant_execution_record VALUES (1,'open-wins','PENDING','NEW')");
+                openLocked.countDown();
+                try {
+                    assertTrue(allowOpenCommit.await(5, TimeUnit.SECONDS));
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(ex);
+                }
+            }));
+            assertTrue(openLocked.await(5, TimeUnit.SECONDS));
+            Future<?> releasing = executor.submit(() -> f.first.releaseNotDispatched(1L, "open-wins"));
+            allowOpenCommit.countDown();
+            opening.get(5, TimeUnit.SECONDS);
+            releasing.get(5, TimeUnit.SECONDS);
+        }
+
+        assertEquals("RESERVED", f.jdbc.queryForObject(
+            "SELECT status FROM quant_open_capacity WHERE idempotency_key='open-wins'", String.class));
+        assertEquals("PENDING", f.jdbc.queryForObject(
+            "SELECT execution_status FROM quant_execution_record WHERE idempotency_key='open-wins'", String.class));
+    }
+
+    @Test
+    void capacityReleaseWinsBeforeOpenCreationAndPreventsExecutionRecord() throws Exception {
+        Fixture f = fixture(2, 2);
+        reserve(f.first, command(1L, 10L, 100L, "BTCUSDT", "release-wins"), BigDecimal.TEN, List.of());
+        var manager = new DataSourceTransactionManager(f.jdbc.getDataSource());
+        var releaseTransaction = new TransactionTemplate(manager);
+        var releaseLocked = new CountDownLatch(1);
+        var allowReleaseCommit = new CountDownLatch(1);
+
+        try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            Future<?> releasing = executor.submit(() -> releaseTransaction.executeWithoutResult(status -> {
+                assertEquals(1L, f.jdbc.queryForObject(
+                    "SELECT id FROM quant_credential WHERE id=1 FOR UPDATE", Long.class));
+                f.jdbc.update("""
+                    UPDATE quant_open_capacity SET status='RELEASED', updated_at=CURRENT_TIMESTAMP
+                    WHERE credential_id=1 AND idempotency_key='release-wins' AND status='RESERVED'
+                      AND NOT EXISTS (SELECT 1 FROM quant_execution_record e
+                                      WHERE e.credential_id=1 AND e.idempotency_key='release-wins')
+                    """);
+                releaseLocked.countDown();
+                try {
+                    assertTrue(allowReleaseCommit.await(5, TimeUnit.SECONDS));
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(ex);
+                }
+            }));
+            assertTrue(releaseLocked.await(5, TimeUnit.SECONDS));
+            Future<Boolean> opening = executor.submit(() -> {
+                var openTransaction = new TransactionTemplate(new DataSourceTransactionManager(f.jdbc.getDataSource()));
+                return openTransaction.execute(status -> {
+                    assertEquals(1L, f.jdbc.queryForObject(
+                        "SELECT id FROM quant_credential WHERE id=1 FOR UPDATE", Long.class));
+                    int reserved = f.jdbc.queryForObject(
+                        "SELECT COUNT(*) FROM quant_open_capacity WHERE credential_id=1 AND idempotency_key='release-wins' AND status='RESERVED'",
+                        Integer.class);
+                    if (reserved == 0) {
+                        return false;
+                    }
+                    f.jdbc.update("INSERT INTO quant_execution_record VALUES (1,'release-wins','PENDING','NEW')");
+                    return true;
+                });
+            });
+            allowReleaseCommit.countDown();
+            releasing.get(5, TimeUnit.SECONDS);
+            assertFalse(opening.get(5, TimeUnit.SECONDS));
+        }
+
+        assertEquals("RELEASED", f.jdbc.queryForObject(
+            "SELECT status FROM quant_open_capacity WHERE idempotency_key='release-wins'", String.class));
+        assertEquals(0, f.jdbc.queryForObject(
+            "SELECT COUNT(*) FROM quant_execution_record WHERE idempotency_key='release-wins'", Integer.class));
     }
 
     @Test
