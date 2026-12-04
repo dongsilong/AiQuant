@@ -499,3 +499,14 @@
 - 本轮仅修改 ProtectionTargetCoordinatorTest.java 与本实施文档；无生产代码、Mapper SQL、数据库结构或策略规则变更。
 - 测试尚未运行；Maven/JDK25限制仍在。需要在JDK25环境运行JUnit，并在MySQL集成环境确认相关业务表为事务型引擎且使用同一数据源事务管理器。
 - 总体代码实施进度：69%；验证进度：58%。
+
+### 2026-12-04 保护单派发票据创建失败的未发送状态修正
+
+- 审查 `placeProtection -> submitProtected` 状态链发现：LIVE/TESTNET 的 `dispatcher.begin()` 原先位于 `submitProtected` 内部 try/catch 之前。该方法只在本地事务中申请账户-交易对派发槽并写入派发票据，成功返回前不调用 Binance；但若票据插入或事务提交失败，异常会直接到达外层，并被 `protectionFailureStatus()` 默认分类为 UNKNOWN。
+- 这会把确定未发出请求的本地持久化故障误记为未知提交结果，并让保护目标 pending 保持占用。虽然失败关闭不会导致重复发送，但状态语义不准确，且增加无必要的恢复阻塞。
+- 最小修复：将 `dispatcher.begin()` 纳入明确的本地票据创建异常边界；`DispatchBlockedException` 与已有 `OrderNotSentException` 原样透传，其余 RuntimeException 转为 `ProtectionOrderNotSentException`。外层沿现有路径将保护意图记录为 NOT_SENT，并在有目标租约时清除对应 pending。只有 begin 成功、进入 `gateway.placeProtectionOrder()` 前后发生的异常，才继续按 attempted 状态区分 NOT_SENT/UNKNOWN。
+- 新增 `ProtectionOrderServiceTest.dispatchTicketPersistenceFailureIsRecordedAsNotSent`：模拟 begin() 本地持久化失败，断言异常明确为 OrderNotSentException、保护意图状态为 NOT_SENT、不调用 Binance 下单且不标记 dispatcher UNKNOWN。既有 blocked dispatch 测试继续覆盖派发槽被占用的明确未发送路径。
+- PAPER 不使用 LiveOrderDispatcher，仍走本地保护意图持久化后执行 PAPER gateway 路径；本次修正只影响 LIVE/TESTNET 派发票据创建失败，不改变 PAPER、策略保护规则或交易所请求后的 UNKNOWN 处理。
+- 修改文件：`ProtectionOrderService.java`、`ProtectionOrderServiceTest.java` 与本实施文档；无数据库结构、Mapper SQL或策略规则变更。
+- 测试尚未执行；Maven/JDK25限制仍在。仍需在目标环境执行JUnit，并验证真实数据库事务提交失败时 begin() 回滚后确实没有活动派发票据。
+- 总体代码实施进度：70%；验证进度：58%。
