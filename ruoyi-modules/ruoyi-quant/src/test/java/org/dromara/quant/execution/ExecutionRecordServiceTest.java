@@ -4,8 +4,11 @@ import org.dromara.quant.execution.domain.QuantExecutionRecord;
 import org.dromara.quant.execution.mapper.QuantExecutionRecordMapper;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 import java.time.LocalDateTime;
+import org.mockito.InOrder;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
@@ -15,6 +18,35 @@ import static org.mockito.Mockito.*;
 class ExecutionRecordServiceTest {
     private final QuantExecutionRecordMapper mapper = mock(QuantExecutionRecordMapper.class);
     private final ExecutionRecordService service = new ExecutionRecordService(mapper);
+
+    @Test
+    void openPendingCreationLocksCredentialBeforeInserting() {
+        when(mapper.lockCredential(2L)).thenReturn(2L);
+        var transactionalService = new ExecutionRecordService(mapper,
+            new DataSourceTransactionManager(new DriverManagerDataSource(
+                "jdbc:h2:mem:execution-record-lock-" + java.util.UUID.randomUUID(), "sa", "")));
+
+        QuantExecutionRecord created = transactionalService.tryCreatePending(
+            2L, 77L, 88L, "OPEN", "BTCUSDT", "open-key", "client-key");
+
+        assertNotNull(created);
+        InOrder order = inOrder(mapper);
+        order.verify(mapper).lockCredential(2L);
+        order.verify(mapper).insert(any(QuantExecutionRecord.class));
+    }
+
+    @Test
+    void closePendingCreationDoesNotAcquireOpenCapacityAccountLock() {
+        var transactionalService = new ExecutionRecordService(mapper,
+            new DataSourceTransactionManager(new DriverManagerDataSource(
+                "jdbc:h2:mem:execution-record-close-" + java.util.UUID.randomUUID(), "sa", "")));
+
+        assertNotNull(transactionalService.tryCreatePending(
+            2L, 77L, 88L, "CLOSE", "BTCUSDT", "close-key", "client-key"));
+
+        verify(mapper, never()).lockCredential(any());
+        verify(mapper).insert(any(QuantExecutionRecord.class));
+    }
 
     @Test
     void recordsFirstVerifiedCloseAbsenceWithoutPrematurelyFailingUnknownExecution() {
