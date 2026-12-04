@@ -1544,6 +1544,7 @@ class StrategyRuntimeSafetyTest {
         Fixture f = fixture();
         try {
             ReflectionTestUtils.setField(f.runtime, "marketStreamReady", true);
+            ReflectionTestUtils.setField(f.runtime, "marketHealthy", true);
             ReflectionTestUtils.invokeMethod(f.service, "onMarketEvent", f.runtime, new ExchangeGateway.MarketEvent("CONNECTED", "BTCUSDT", "1m", null, null, Instant.now()));
             // 只设置旧价格缓存，避免过期事件触发异步持仓对账干扰本测试。
             ReflectionTestUtils.setField(f.runtime, "latestTradePrice", new BigDecimal("90"));
