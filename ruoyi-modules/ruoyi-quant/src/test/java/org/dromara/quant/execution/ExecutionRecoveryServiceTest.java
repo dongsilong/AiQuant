@@ -103,6 +103,38 @@ class ExecutionRecoveryServiceTest {
     }
 
     @Test
+    void routesPersistedPaperPendingExecutionToLocalRecoveryWithoutExchangeQueries() {
+        var records = mock(QuantExecutionRecordMapper.class);
+        var credentials = mock(QuantCredentialMapper.class);
+        var gateway = mock(ExchangeGateway.class);
+        var recordService = mock(ExecutionRecordService.class);
+        var paperRecovery = mock(PaperExecutionRecoveryService.class);
+        var record = new QuantExecutionRecord();
+        record.setId(9L);
+        record.setCredentialId(1L);
+        record.setSymbol("BTCUSDT");
+        record.setIdempotencyKey("paper-pending-key");
+        record.setClientOrderId("paper-pending-client");
+        record.setExecutionStatus("PENDING");
+        record.setOperationType("OPEN");
+        record.setRunMode("PAPER");
+        when(records.selectList(any())).thenReturn(List.of(record));
+        var credential = new QuantCredential();
+        credential.setRunMode("PAPER");
+        when(credentials.selectById(1L)).thenReturn(credential);
+
+        var service = new ExecutionRecoveryService(records, credentials, gateway, recordService,
+            mock(OrderLedgerService.class), new QuantProperties());
+        service.setPaperExecutionRecovery(paperRecovery);
+        service.recover();
+
+        verify(recordService).markRecoveryAttempt(record);
+        verify(paperRecovery).recover(record);
+        verify(gateway, never()).queryOrder(any(), anyString(), any(), anyString());
+        verify(gateway, never()).queryOrders(any(), anyString());
+    }
+
+    @Test
     void conflictingBinanceOrderIdentityDoesNotRewriteLedgerOrUnlockDispatch() {
         var records = mock(QuantExecutionRecordMapper.class);
         var credentials = mock(QuantCredentialMapper.class);
