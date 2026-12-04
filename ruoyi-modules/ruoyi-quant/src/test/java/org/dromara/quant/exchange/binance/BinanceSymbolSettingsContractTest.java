@@ -1,5 +1,6 @@
 package org.dromara.quant.exchange.binance;
 
+import org.dromara.quant.exchange.TradingSymbolValidator;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -12,12 +13,12 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 class BinanceSymbolSettingsContractTest {
     @Test
     void acceptsNativeUnicodeTradingSymbolsAndRejectsInvalidLengths() {
-        assertEquals(true, BinanceGatewayAdapter.isValidTradingSymbol("牛来USDT"));
-        assertEquals(true, BinanceGatewayAdapter.isValidTradingSymbol("BTCUSDT"));
-        assertEquals(false, BinanceGatewayAdapter.isValidTradingSymbol(null));
-        assertEquals(false, BinanceGatewayAdapter.isValidTradingSymbol("  "));
-        assertEquals(false, BinanceGatewayAdapter.isValidTradingSymbol("A"));
-        assertEquals(false, BinanceGatewayAdapter.isValidTradingSymbol("123456789012345678901234567890123"));
+        assertEquals(true, TradingSymbolValidator.isValid("牛来USDT"));
+        assertEquals(true, TradingSymbolValidator.isValid("BTCUSDT"));
+        assertEquals(false, TradingSymbolValidator.isValid(null));
+        assertEquals(false, TradingSymbolValidator.isValid("  "));
+        assertEquals(false, TradingSymbolValidator.isValid("A"));
+        assertEquals(false, TradingSymbolValidator.isValid("123456789012345678901234567890123"));
     }
 
     @Test
