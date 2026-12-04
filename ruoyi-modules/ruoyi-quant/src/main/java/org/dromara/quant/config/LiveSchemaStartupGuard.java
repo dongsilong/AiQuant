@@ -28,7 +28,9 @@ public class LiveSchemaStartupGuard implements ApplicationRunner {
 
     private static final Set<String> DISPATCH_COLUMNS = Set.of(
         "quant_live_dispatch_guard|credential_id|bigint|NO||", "quant_live_dispatch_guard|symbol|varchar|NO|32|",
-        "quant_live_dispatch_guard|active_dispatch_key|varchar|YES|160|",        "quant_live_dispatch_guard|cleanup_owner_token|varchar|YES|36|", "quant_live_dispatch_guard|cleanup_lease_until|datetime|YES||",
+        "quant_live_dispatch_guard|active_dispatch_key|varchar|YES|160|",
+        "quant_live_dispatch_guard|cleanup_owner_token|varchar|YES|36|",
+        "quant_live_dispatch_guard|cleanup_lease_until|datetime|YES||",
  "quant_live_dispatch_guard|updated_at|datetime|NO||",
         "quant_order_dispatch_ticket|id|bigint|NO||auto_increment", "quant_order_dispatch_ticket|credential_id|bigint|NO||",
         "quant_order_dispatch_ticket|symbol|varchar|NO|32|", "quant_order_dispatch_ticket|idempotency_key|varchar|NO|160|",
