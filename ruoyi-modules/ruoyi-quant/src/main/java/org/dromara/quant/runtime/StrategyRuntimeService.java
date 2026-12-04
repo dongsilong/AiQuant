@@ -6095,10 +6095,10 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                         if (obsolete) {
                             QuantStrategyPositionState cleanupState;
                             synchronized (runtime) {
-                                runtime.protectionCleanupPending = true;
                                 cleanupState = runtime.state;
                                 if (runtime.position == null && isSameProtectionCycleState(cleanupState, work.position().getId(),
                                     work.position().getProtectionCycleKey())) {
+                                    runtime.protectionCleanupPending = true;
                                     // 仅能标记旧任务所属周期；不能把新周期状态改成旧持仓的清理状态。
                                     cleanupState.setStatus("PROTECTION_CLEANUP");
                                     cleanupState.setRecoveryRequired(true);
@@ -6113,18 +6113,20 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                             boolean cleaned = cleanup.cleaned();
 
                             synchronized (runtime) {
-                                runtime.protectionCleanupPending = !cleaned;
-                                // 防止异步期间状态/持仓被另一条执行路径更新：仅处理同一状态对象且仍确认本地无持仓的情况。
-                                if (exchangeFlat && !runtime.closed && runtime.position == null && runtime.state == cleanupState
+                                // 旧清理任务只能更新自己所属周期的清理标志，不能覆盖新周期的门禁状态。
+                                if (!runtime.closed && runtime.position == null && runtime.state == cleanupState
                                     && isSameProtectionCycleState(cleanupState, work.position().getId(), work.position().getProtectionCycleKey())
                                     && !runtime.hasPendingAction()) {
-                                    blockCloseCandle(runtime, runtime.lastEvaluatedKlineOpenTime);
-                                    stateService.markClosed(cleanupState);
-                                    runtime.state = stateService.findByInstance(runtime.instance.getId());
-                                    // 保护单撤销失败仍必须阻止新开仓；但已确认空仓的记录不应继续占用最大持仓数。
                                     runtime.protectionCleanupPending = !cleaned;
-                                    log.info("迟到保护清理后已确认交易所空仓，释放策略持仓名额 instanceId={} symbol={} protectionCleaned={}", runtime.instance.getId(), runtime.symbol.getSymbol(),
-                                     cleaned);
+                                    if (exchangeFlat) {
+                                        blockCloseCandle(runtime, runtime.lastEvaluatedKlineOpenTime);
+                                        stateService.markClosed(cleanupState);
+                                        runtime.state = stateService.findByInstance(runtime.instance.getId());
+                                        // 保护单撤销失败仍必须阻止新开仓；但已确认空仓的记录不应继续占用最大持仓数。
+                                        runtime.protectionCleanupPending = !cleaned;
+                                        log.info("迟到保护清理后已确认交易所空仓，释放策略持仓名额 instanceId={} symbol={} protectionCleaned={}", runtime.instance.getId(), runtime.symbol.getSymbol(),
+                                         cleaned);
+                                    }
                                 }
                             }
                             if (!exchangeFlat) {
@@ -6312,17 +6314,19 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
     private boolean retryProtectionCleanupIfNeeded(ActiveRuntime runtime) {
         final QuantStrategyPositionState expectedState;
         final Long positionId;
+        final String positionCycleKey;
         synchronized (runtime) {
             if (runtime.closed || !runtime.protectionCleanupPending || runtime.position != null || runtime.state == null || runtime.state.getPositionId() == null || runtime.hasPendingAction()) {
                 return false;
             }
             expectedState = runtime.state;
             positionId = expectedState.getPositionId();
+            positionCycleKey = expectedState.getPositionCycleKey();
         }
         boolean cleaned;
         try {
             boolean live = !"PAPER".equalsIgnoreCase(runtime.credential.getRunMode());
-            ProtectionCleanupResult cleanup = cleanupProtectionIfExchangeFlat(runtime, positionId, expectedState.getPositionCycleKey(), live, "残留保护单重试");
+            ProtectionCleanupResult cleanup = cleanupProtectionIfExchangeFlat(runtime, positionId, positionCycleKey, live, "残留保护单重试");
             if (!cleanup.exchangeFlat()) {
                 requestReconciliation(runtime);
                 return false;
@@ -6333,7 +6337,8 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
             return false;
         }
         synchronized (runtime) {
-            if (runtime.state == expectedState && runtime.position == null && !runtime.closed) {
+            if (runtime.state == expectedState && isSameProtectionCycleState(runtime.state, positionId, positionCycleKey)
+                && runtime.position == null && !runtime.closed && !runtime.hasPendingAction()) {
                 runtime.protectionCleanupPending = !cleaned;
                 if (cleaned) {
                     runtime.state.setRecoveryRequired(false);
