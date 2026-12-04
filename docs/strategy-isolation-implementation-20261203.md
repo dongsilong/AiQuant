@@ -976,3 +976,5 @@
 - 生产代码提交：0a08bbdcbcc48b09a4b59ea484215effaa67dead（初版），fd1765d7434daedac5ae242d9a51393ad79bb6bd（等待逻辑测试化）；生产代码最新Blob SHA：1555af11b0a752f70222a02a63179d318f14bad1。
 - 测试源码提交：cff95351356bd593c228804d47a8af55a9a01076；测试Blob SHA：d2c0de03c108fb442f73e29bea6347c9a3b409de。
 - 未修改双腿执行器、轮次状态机、订单恢复、保护服务或数据库结构。JUnit/Maven与JDK 25构建尚未执行；本轮代码实施进度更新为80%，验证验收仍为58%。
+
+- 后续代码复核修正了排空期间租约锁等待被中断时的中断状态处理：不在续租回调内部立即恢复线程中断标志，避免后续带超时的ReentrantLock.tryLock连续立即抛出InterruptedException形成忙循环；待排空结束后统一恢复中断标志。生产代码最新提交：6a44a36d741f3d2b9bc702d159b2a2cf471ecdd1；最新Blob SHA：f84b45d3f288148df7cb53594e56df8ec01fbb8c。
