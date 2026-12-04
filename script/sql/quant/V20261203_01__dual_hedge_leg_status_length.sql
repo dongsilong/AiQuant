@@ -23,7 +23,7 @@ BEGIN
         SELECT 1 FROM information_schema.columns
         WHERE table_schema=DATABASE() AND table_name='quant_strategy_hedge_round'
           AND column_name='long_leg_status'
-          AND (data_type <> 'varchar' OR character_maximum_length < 40 OR is_nullable <> 'NO' OR column_default <> 'NOT_STARTED')
+          AND (data_type <> 'varchar' OR character_maximum_length < 40 OR is_nullable <> 'NO' OR COALESCE(column_default, '') <> 'NOT_STARTED')
     ) THEN
         ALTER TABLE quant_strategy_hedge_round
             MODIFY COLUMN long_leg_status VARCHAR(40) NOT NULL DEFAULT 'NOT_STARTED'
