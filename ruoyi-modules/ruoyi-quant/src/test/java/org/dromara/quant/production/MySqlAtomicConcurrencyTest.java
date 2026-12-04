@@ -295,7 +295,8 @@ class MySqlAtomicConcurrencyTest {
         jdbc.execute("""
             CREATE TABLE quant_live_dispatch_guard (
               credential_id BIGINT NOT NULL, symbol VARCHAR(32) NOT NULL,
-              active_dispatch_key VARCHAR(160), updated_at DATETIME,
+              active_dispatch_key VARCHAR(160), cleanup_owner_token VARCHAR(36),
+              cleanup_lease_until DATETIME, updated_at DATETIME,
               PRIMARY KEY (credential_id,symbol)) ENGINE=InnoDB
             """);
         jdbc.execute("""
@@ -325,7 +326,7 @@ class MySqlAtomicConcurrencyTest {
             var one = pool.submit(() -> {
                 gate.await();
                 try {
-                    return first.begin(1L, "BTCUSDT", "node1", "OPEN", "cid-node1", 10L, 4L);
+                    return first.begin(1L, "BTCUSDT", "node1", "OPEN", "cid-node1", null, null);
                 } catch (IllegalStateException blocked) {
                     return null;
                 }
@@ -333,7 +334,7 @@ class MySqlAtomicConcurrencyTest {
             var two = pool.submit(() -> {
                 gate.await();
                 try {
-                    return second.begin(1L, "BTCUSDT", "node2", "OPEN", "cid-node2", 20L, 5L);
+                    return second.begin(1L, "BTCUSDT", "node2", "OPEN", "cid-node2", null, null);
                 } catch (IllegalStateException blocked) {
                     return null;
                 }
@@ -345,21 +346,21 @@ class MySqlAtomicConcurrencyTest {
             var winning = ticket1 == null ? ticket2 : ticket1;
             (ticket1 == null ? second : first).unknown(winning);
             assertEquals(1L, jdbc.queryForObject("SELECT COUNT(*) FROM quant_order_dispatch_ticket WHERE dispatch_status='UNKNOWN'", Long.class));
-            assertThrows(IllegalStateException.class, () -> first.begin(1L, "BTCUSDT", "restarted", "OPEN", "cid-restart", 10L, 6L));
+            assertThrows(IllegalStateException.class, () -> first.begin(1L, "BTCUSDT", "restarted", "OPEN", "cid-restart", null, null));
             assertFalse(first.recoveredFromExchange(1L, "BTCUSDT", winning.key(), "wrong-client", 990L));
             String expectedClient = ticket1 == null ? "cid-node2" : "cid-node1";
             assertTrue(second.recoveredFromExchange(1L, "BTCUSDT", winning.key(), expectedClient, 990L));
-            var resumed = first.begin(1L, "BTCUSDT", "new-key", "OPEN", "cid-new", 10L, 6L);
+            var resumed = first.begin(1L, "BTCUSDT", "new-key", "OPEN", "cid-new", null, null);
             first.notSent(resumed);
             var config = first.beginConfiguration(1L, "BTCUSDT", "config-first", "ISOLATED", 10);
-            assertThrows(IllegalStateException.class, () -> second.begin(1L, "BTCUSDT", "during-config", "OPEN", "cid-during", 20L, 6L));
+            assertThrows(IllegalStateException.class, () -> second.begin(1L, "BTCUSDT", "during-config", "OPEN", "cid-during", null, null));
             first.configurationApplied(config);
             assertEquals("CONFIG_APPLIED", mapper.ticketStatus(1L, "config-first"), "Both account settings ACKs must atomically clear the dispatch slot");
             assertThrows(IllegalStateException.class, () -> second.beginConfiguration(1L, "BTCUSDT", "wrong-leverage", "ISOLATED", 20));
             assertEquals(10, jdbc.queryForObject("SELECT leverage FROM quant_live_account_settings_intent WHERE credential_id=1 AND symbol='BTCUSDT'", Integer.class));
             var badConfig = second.beginConfiguration(1L, "BTCUSDT", "config-unknown", "ISOLATED", 10);
             second.unknown(badConfig);
-            assertThrows(IllegalStateException.class, () -> first.begin(1L, "BTCUSDT", "after-unknown-config", "CLOSE", "cid-after", 10L, 6L));
+            assertThrows(IllegalStateException.class, () -> first.begin(1L, "BTCUSDT", "after-unknown-config", "CLOSE", "cid-after", null, null));
         }
     }
 
