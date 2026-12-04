@@ -178,6 +178,7 @@ class DualHedgeLegClosePersistenceServiceTest {
     void doesNotSaveStrategyStateWhenLocalPositionProjectionUpdateFails() {
         QuantStrategyPositionState state = state();
         QuantPosition position = position();
+        position.setUpdatedAt(LocalDateTime.of(2026, 12, 4, 12, 0));
         when(roundService.findByRoundKey("round-1")).thenReturn(round());
         when(positionMapper.updateVerifiedPartialPosition(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())).thenReturn(0);
         var snapshot = new org.dromara.quant.exchange.ExchangeGateway.PositionSnapshot(
