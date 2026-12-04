@@ -148,14 +148,14 @@ public class LiveSchemaStartupGuard implements ApplicationRunner {
         missingRuntimeLeaseDependencyColumns.removeAll(runtimeLeaseDependencyColumns);
         var missingExecutionRunModeColumns = new java.util.TreeSet<>(EXECUTION_RUN_MODE_COLUMNS);
         missingExecutionRunModeColumns.removeAll(executionRunModeColumns);
-        var missingHedgeRoundLegStatusColumns = new java.util.TreeSet<>(Set.of("long_leg_status", "short_leg_status"));
-        missingHedgeRoundLegStatusColumns.removeAll(hedgeRoundLegStatusColumns);
+        var missingRoundLegStatusColumns = new java.util.TreeSet<>(Set.of("long_leg_status", "short_leg_status"));
+        missingRoundLegStatusColumns.removeAll(hedgeRoundLegStatusColumns);
         if (!missingTables.isEmpty() || !missingUnique.isEmpty() || !missingDispatchPrimaryKeys.isEmpty()
             || !missingDispatchColumns.isEmpty() || missingEpoch || missingEntryGuardType || missingProtectionOwner
             || missingPositionReturnRate || !missingOrderBalanceSnapshotColumns.isEmpty() || !missingPositionCycleKeyColumns.isEmpty()
             || !missingFillCollectionWatermarkColumns.isEmpty() || !missingStrategyInstanceCreationColumns.isEmpty()
             || !missingStrategyFillProjectionColumns.isEmpty() || !missingRuntimeLeaseDependencyColumns.isEmpty()
-            || !missingExecutionRunModeColumns.isEmpty() || !missingHedgeRoundLegStatusColumns.isEmpty()) {
+            || !missingExecutionRunModeColumns.isEmpty() || !missingRoundLegStatusColumns.isEmpty()) {
             List<String> requiredMigrations = new java.util.ArrayList<>();
             if (missingUnique.contains("quant_strategy_runtime_lease|credential_id,symbol,lease_type,scope_strategy_id")) {
                 requiredMigrations.add("script/sql/quant/V20261202_03__strategy_runtime_lease_scope.sql");
@@ -215,7 +215,7 @@ public class LiveSchemaStartupGuard implements ApplicationRunner {
             if (missingRuntimeLeaseDependencyColumns.contains("quant_strategy_hedge_round|reference_open_price")) {
                 requiredMigrations.add("script/sql/quant/V20261202_09__dual_hedge_reference_open_price.sql");
             }
-            if (!missingHedgeRoundLegStatusColumns.isEmpty()) {
+            if (!missingRoundLegStatusColumns.isEmpty()) {
                 requiredMigrations.add("script/sql/quant/V20261203_01__dual_hedge_leg_status_length.sql");
             }
             if (missingDispatchColumns.contains("quant_live_dispatch_guard|cleanup_owner_token|varchar|YES|36|")
@@ -270,7 +270,7 @@ public class LiveSchemaStartupGuard implements ApplicationRunner {
                 + ", missingStrategyFillProjectionColumns=" + missingStrategyFillProjectionColumns
                 + ", missingRuntimeLeaseDependencyColumns=" + missingRuntimeLeaseDependencyColumns
                 + ", missingExecutionRunModeColumns=" + missingExecutionRunModeColumns
-                + ", missingHedgeRoundLegStatusColumns=" + missingHedgeRoundLegStatusColumns
+                + ", missingRoundLegStatusColumns=" + missingRoundLegStatusColumns
                 + ". On the application's configured MySQL database, " + migrationHint + ", then restart; LIVE schema preflight does not auto-create trading tables.");
         }
     }
