@@ -682,11 +682,29 @@ public class DualHedgeLocalProtectionService {
         return fresh;
     }
 
-    private static BigDecimal findPositionQuantity(List<ExchangeGateway.PositionSnapshot> snapshots,
-                                                   String symbol, String direction) {
-        List<ExchangeGateway.PositionSnapshot> matches = snapshots.stream()
-            .filter(row -> symbol.equalsIgnoreCase(row.symbol()) && direction.equalsIgnoreCase(row.side())
-                && row.quantity() != null && row.quantity().signum() != 0).toList();
+    static BigDecimal findPositionQuantity(List<ExchangeGateway.PositionSnapshot> snapshots,
+                                            String symbol, String direction) {
+        List<ExchangeGateway.PositionSnapshot> matches = new java.util.ArrayList<>();
+        for (ExchangeGateway.PositionSnapshot row : snapshots) {
+            if (row == null || row.symbol() == null || row.side() == null || row.quantity() == null) {
+                throw new IllegalStateException("双开持仓快照字段不完整，停止本地退出");
+            }
+            if (!symbol.equalsIgnoreCase(row.symbol())) {
+                continue;
+            }
+            if (!Set.of("LONG", "SHORT", "BOTH").contains(row.side().toUpperCase(java.util.Locale.ROOT))) {
+                throw new IllegalStateException("双开持仓快照方向未知，停止本地退出");
+            }
+            if ("BOTH".equalsIgnoreCase(row.side())) {
+                if (row.quantity().signum() != 0) {
+                    throw new IllegalStateException("双开持仓快照出现单向持仓敞口，停止本地退出");
+                }
+                continue;
+            }
+            if (direction.equalsIgnoreCase(row.side())) {
+                matches.add(row);
+            }
+        }
         if (matches.size() > 1) {
             throw new IllegalStateException("双开持仓快照存在重复方向记录，停止本地退出");
         }
