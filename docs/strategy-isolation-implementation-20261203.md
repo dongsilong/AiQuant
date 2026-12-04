@@ -632,3 +632,14 @@
 - 发现一个需要单独验证的并发边界：`recoverConfigurationSettings(active)` 基于读取到的活动票据快照执行交易所查询/必要的配置写入，直到最后才通过数据库CAS确认原dispatch key仍占用guard。若另一个恢复入口先完成恢复并释放旧票据，随后新配置票据取得guard，旧恢复线程仍可能继续执行已经开始的配置写请求；最终CAS会阻止旧线程释放新guard，但不能撤销已经发往Binance的配置修改。这与“旧恢复线程不能释放新票据”是不同问题。当前测试只验证数据库终态CAS，没有覆盖交易所写入前的并发失效窗口。
 - 本轮不直接添加应用锁或修改数据库状态：应用内锁无法覆盖多节点；仅增加写入前再次查询guard也无法消除查询与HTTP发送之间的竞态；新增恢复租约/状态则涉及崩溃恢复语义，需先设计可证明的所有权协议。下一步应先为该竞态补充可控并发测试，再决定最小安全修复。
 - 本轮只做代码与测试审查及文档记录，无生产代码修改、无新增测试；代码实施进度维持74%，验证验收进度维持58%。
+
+
+### 2026-12-04 CONFIG_SETTINGS 过期恢复不得继续写入交易所配置
+
+- 为上一轮识别的竞态增加可控交错测试 `ProtectionOrderServiceTest.staleConfigurationRecoveryMustNotApplySettingsAfterNewDispatchOwnsAccountSymbolGuard`：第一次读取活动票据得到旧 CONFIG_SETTINGS/UNKNOWN；模拟另一恢复入口已完成旧票据恢复并由新配置票据取得同一账户-交易对 guard；旧恢复线程在准备写入交易所前再次读取活动票据时，得到新 dispatchKey。
+- 测试断言旧恢复必须返回失败，不得调用 `setMarginType`、`setLeverage`，也不得尝试恢复旧票据；新票据不受旧恢复线程影响。测试使用确定的 Mockito 返回序列模拟并发交错，不声称它替代真实多线程/多节点集成测试。
+- 修复 `recoverConfigurationSettings()`：在每个交易所配置写操作之前重新读取当前活动派发票据，并核对原 `dispatchKey`、`clientOrderId` 与 `CONFIG_SETTINGS` 操作类型；发现所有权已转移立即停止，不再继续发送配置写请求。保证金模式写入后若还需调整杠杆，则在杠杆写入前再次核验。
+- 该复核能阻止“旧票据已被新票据接管、旧线程尚未发起写请求”的已观测交错，但它仍是检查与HTTP发送之间的短暂窗口，不能构成跨节点原子锁，也不能撤销已经在途的Binance请求。若要求严格排除该窗口，需要后续设计可崩溃恢复的数据库恢复租约/所有权协议；本轮不擅自引入新表或状态字段。
+- 本轮修改：`ProtectionOrderService.java`、`ProtectionOrderServiceTest.java` 和本实施文档；未修改Mapper SQL、数据库结构、策略规则或其他策略执行路径。
+- 测试源码已提交并需远程回读确认；当前环境缺 Maven，且 JDK 版本与项目要求的 JDK 25 不一致，未运行 JUnit/构建。CI状态需以实际检查结果为准。H2/MySQL、多节点并发与Binance TESTNET验证仍未完成。
+- 总体代码实施进度维持74%；验证验收进度维持58%。新增测试源码和生产代码修复不计为测试执行或集成验收完成。
