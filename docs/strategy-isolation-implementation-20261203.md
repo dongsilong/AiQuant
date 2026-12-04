@@ -875,3 +875,15 @@
 - 新增 `StrategyRuntimeSafetyTest.staleCancelStaleProtectionCannotMarkANewerCycleClosed`，覆盖撤单调用期间复用同一状态对象切换positionId/cycleKey，验证旧撤单结果不会将新周期标记为CLOSED或改写清理门禁。测试源码已提交，尚未执行。
 - 补充生产代码提交：`832ae7e52e3809fe54e9f1ef285611f50441c4de`、`8b903be859064f1db184883073861c8d22d3ab3b`；最终生产代码blob SHA：`9ed10356c86ade4a9ad5b0ca708b3388e3450fea`。
 - 补充测试提交：`feda8a0aa686ebda96c8902d9919eb52eb3276c7`、`9ee3d3bde3472ac96a663667e41d7a76e865de93`；最终测试blob SHA：`ab9be5e27c65ba6fed91285fb690163fdf1f6b72`。
+
+
+### 2026-12-04 开仓前保护清理证明的代次、租约与行情边界审查
+
+- 沿上一轮清理周期隔离审查，核对 `warmEntryProtectionCleanupIfReady()`、`invalidateEntryProtectionCleanup()`、`entryProtectionReady()`、`entryProtectionReadyForEvent()` 及清理任务提交/完成路径。
+- 清理证明建立前捕获 `entryProtectionCleanupGeneration` 与当前 `positionCycleKey`；清理完成后及最终租约续期后均重新检查Runtime未关闭、当前无持仓、无pending action、`positionFactsReady`仍为true、代次未变化且cycleKey未变化。任一条件变化均不能建立证明。
+- 租约证明采用清理前后两次 `LeaseSnapshot` 的epoch比较；证明记录的 `entryProtectionCleanupEpoch` 必须与当前有效租约epoch一致。开仓准入再次校验证明代次、租约有效性和epoch，因此租约epoch变化后旧证明不能继续放行。
+- 私有事件/新周期准备通过 `invalidateEntryProtectionCleanup()` 增加代次并清除ready；在途清理任务完成时会因代次或cycleKey不匹配而拒绝建立证明。清理任务单实例运行标志避免同一Runtime并发启动第二个清理任务；旧任务finally释放的是它自己持有的运行槽，不存在旧任务释放新任务运行槽的并发路径。
+- `entryProtectionReadyForEvent()` 还要求行情事件时间严格晚于清理确认时间；清理前排队的行情不能作为清理后的首个有效信号。准入路径重新检查证明和行情时间，不重放旧信号。
+- 本轮结论：未发现清理证明代次、租约epoch或清理后行情时间门禁的生产代码缺陷；不增加额外代次、取消令牌或状态字段。证明与交易所清理API之间仍存在外部请求无法携带本地fencing token的极短窗口，不宣称跨系统原子保证。
+- 本轮只读审查，仅更新实施文档；未修改生产代码、SQL、数据库结构或测试源码。
+- JUnit/Maven未运行；GitHub CI需按提交状态回读。总体进度维持代码实施74%、验证验收58%。
