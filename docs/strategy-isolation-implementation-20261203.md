@@ -1446,3 +1446,5 @@ DualHedgeLocalProtectionService.findPositionQuantity() 原先只筛选目标 LON
 
 - 代码实施：87%。
 - 验证验收：58%。
+
+测试夹具复核补充：依据 ExchangeGateway.PositionSnapshot 的实际 12 字段构造器修正新增快照测试参数，避免测试源码与记录类型签名不一致。该修正已提交，仍待 JDK 25/Maven 环境实际编译执行。
