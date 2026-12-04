@@ -18,6 +18,10 @@ class DualHedgeLegStateResolverTest {
             resolve(true, null, null, null, null, BigDecimal.ZERO, true, false));
         assertEquals(DualHedgeLegStateResolver.UNKNOWN,
             resolve(true, "PENDING", null, null, null, BigDecimal.ZERO, true, false));
+        // Capacity reservation and execution-record creation precede the durable leg DISPATCHING marker.
+        // A crash in that gap must remain UNKNOWN, not be misclassified as safely unsubmitted.
+        assertEquals(DualHedgeLegStateResolver.UNKNOWN,
+            resolve(false, "PENDING", null, null, null, BigDecimal.ZERO, true, false));
     }
 
     @Test
