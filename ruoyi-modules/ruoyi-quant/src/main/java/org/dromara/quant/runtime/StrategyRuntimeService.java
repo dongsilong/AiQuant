@@ -3173,8 +3173,15 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             runtime.state = state;
             StrategyContext openedContext = buildContext(runtime, context.currentPrice(), new ExchangeGateway.MarketEvent("TRADE", runtime.symbol.getSymbol(),
             runtime.strategySymbol.getIntervalCode(), context.currentPrice(), null, context.eventTime()));
-            openLifecycleService.notifyOpen(runtime.strategy, runtime.credential, runtime.symbol.getSymbol(), direction, runtime.position.getQuantity(),
-             runtime.position.getEntryPrice(), leverage, openRatio, openTime, paper ? null : filledOpen.orderId(), signal.get().reason());
+            if (paper) {
+                openLifecycleService.notifyPaperOpen(runtime.strategy, runtime.credential, runtime.symbol.getSymbol(), direction,
+                    runtime.position.getQuantity(), runtime.position.getEntryPrice(), leverage, openRatio, openTime,
+                    idempotencyKey, signal.get().reason());
+            } else {
+                openLifecycleService.notifyOpen(runtime.strategy, runtime.credential, runtime.symbol.getSymbol(), direction,
+                    runtime.position.getQuantity(), runtime.position.getEntryPrice(), leverage, openRatio, openTime,
+                    filledOpen.orderId(), signal.get().reason());
+            }
             log.info("实时策略开仓 instanceId={} symbol={} direction={} price={} quantity={} reason={}", runtime.instance.getId(), runtime.symbol.getSymbol(), direction,
              context.currentPrice(), quantity, signal.get().reason());
             // 按插件声明执行开仓成交后的本地保护检查，避免提交已穿价的 Binance 条件单。
