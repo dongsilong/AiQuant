@@ -1184,7 +1184,7 @@ class TradingReconciliationTransactionTest {
 
         org.springframework.test.util.ReflectionTestUtils.invokeMethod(service(), "syncTrades", credential(), List.of(fill));
 
-        verify(fillJournal).quarantineConflict(1L, "BTCUSDT", 601L, contains("conflicts with immutable Binance fill facts"));
+        verify(fillJournal).quarantineConflict(eq(1L), eq("BTCUSDT"), eq(601L), contains("conflicts with immutable Binance fill facts"));
         verify(trades, never()).updateById(any(org.dromara.quant.account.domain.QuantTrade.class));
     }
 
