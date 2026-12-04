@@ -37,12 +37,16 @@ class ProtectionOrderServiceTest {
         mock(org.dromara.quant.order.mapper.QuantOrderMapper.class);
     private final ProtectionOrderService service = new ProtectionOrderService(gateway, mapper, execution);
     private final LiveOrderDispatcher dispatcher = mock(LiveOrderDispatcher.class);
+    private final LiveOrderDispatcher.EntryProtectionCleanupLease cleanupLease = mock(LiveOrderDispatcher.EntryProtectionCleanupLease.class);
+    private final LiveOrderDispatcher.EntryProtectionCleanupScope cleanupScope = mock(LiveOrderDispatcher.EntryProtectionCleanupScope.class);
     private final QuantPosition position = new QuantPosition();
     private final QuantCredential credential = new QuantCredential();
 
     @BeforeEach
     void setup() {
         service.setLiveOrderDispatcher(dispatcher);
+        when(dispatcher.tryAcquireEntryProtectionCleanup(1L, "BTCUSDT")).thenReturn(cleanupLease);
+        when(cleanupLease.activate()).thenReturn(cleanupScope);
         service.setQuantPositionMapper(positionMapper);
         org.springframework.test.util.ReflectionTestUtils.setField(service, "orderMapper", orderMapper);
         service.setExchangeTradingRuleCache(new org.dromara.quant.exchange.ExchangeTradingRuleCache(gateway));
@@ -3595,8 +3599,8 @@ class ProtectionOrderServiceTest {
 
         assertTrue(service.prepareEntryProtectionCleanup(1L, "BTCUSDT", true));
 
-        verify(gateway, times(2)).queryPositions(any(), eq("BTCUSDT"));
-        verify(gateway, times(2)).queryOrders(any(), eq("BTCUSDT"));
+        verify(gateway, times(3)).queryPositions(any(), eq("BTCUSDT"));
+        verify(gateway, times(3)).queryOrders(any(), eq("BTCUSDT"));
         verify(gateway, times(2)).queryProtectionOrders(any(), eq("BTCUSDT"));
         verify(dispatcher, times(2)).activeDispatch(1L, "BTCUSDT");
     }
