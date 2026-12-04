@@ -401,7 +401,6 @@ class MySqlAtomicConcurrencyTest {
         var mapper =
             session(source, org.dromara.quant.execution.mapper.StrategyFillAllocationMapper.class).getMapper(org.dromara.quant.execution.mapper.StrategyFillAllocationMapper.class);
         var projector = mock(org.dromara.quant.execution.StrategyPositionProjectionService.class);
-        when(projector.projectLive(any(), any(), any(), any(), any())).thenReturn(true);
         var allocations = new org.dromara.quant.execution.StrategyFillAllocationService(mapper, projector);
         var order = new org.dromara.quant.order.domain.QuantOrder();
         order.setCredentialId(1L);
@@ -413,6 +412,8 @@ class MySqlAtomicConcurrencyTest {
         order.setClientOrderId("cid-500");
         var fill = new org.dromara.quant.exchange.ExchangeGateway.TradeSnapshot("BTCUSDT", 9007199254740993L, 500L, "BUY", new BigDecimal("1.25"), new BigDecimal("100"),
             new BigDecimal("0.01"), BigDecimal.ZERO, Instant.parse("2026-10-14T03:00:00Z"), "USDT", "BOTH");
+        when(projector.projectLive(1L, order, fill, org.dromara.quant.execution.StrategyPositionAccounting.PositionSide.LONG,
+            org.dromara.quant.execution.StrategyPositionAccounting.Role.OPEN)).thenReturn(true);
         allocations.allocate(fill, order, 1L);
         allocations.allocate(fill, order, 1L);
         order.setStrategyInstanceId(21L);
