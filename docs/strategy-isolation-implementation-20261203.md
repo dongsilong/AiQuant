@@ -6,9 +6,10 @@
 
 ## 总体进度
 
-- 当前完成度：58%（第一阶段完成 1.1、1.2、1.4；第二阶段完成 2.1、2.2、2.3；第三阶段完成 3.1、3.2、3.3；第四阶段完成 4.1、4.2、4.3；第五阶段完成 5.1、5.2、5.3）
-- 进度口径：阶段一 20%，阶段二 20%，阶段三 15%，阶段四 15%，阶段五 15%，阶段六 15%；按阶段内可验收事项逐项累计。
-- 规则：每项完成后先验证并在此标记，再开始下一项；未验证的工作不得标记完成。
+- 实施进度：60%（含本轮 4.4 的代码实施部分；第一阶段 1.1/1.2/1.4、第二阶段 2.1/2.2/2.3、第三阶段 3.1/3.2/3.3、第四阶段 4.1/4.2/4.3、第五阶段 5.1/5.2/5.3 已完成实施；4.4 的通知崩溃恢复代码已实施，执行验证未完成）。
+- 验证进度：58%（按完整验收项计；当前仍有测试未运行、MySQL集成验证和端到端回归，未将未验证项计为完成）。
+- 进度口径：阶段一 20%，阶段二 20%，阶段三 15%，阶段四 15%，阶段五 15%，阶段六 15%；阶段内按实施与验证拆分记录。实施进度可计入已完成代码，验证进度只计入有实际测试/集成证据的项目。
+- 规则：代码实施、测试源码、测试执行、集成验收分别记录；测试未实际执行不得标记验证完成。
 
 ## 六阶段清单
 
@@ -40,7 +41,7 @@
 - [x] 4.1 定义已确认开仓/平仓/部分平仓的公共生命周期事件边界。
 - [x] 4.2 统一公共持仓投影、交易日志与策略扩展字段传递。
 - [x] 4.3 统一通知触发与幂等机制；通知失败不得回滚交易事实。
-- [ ] 4.4 验证恢复场景不重复通知，开仓和平仓通知均可达（已补原子去重键、迁移和并发测试；测试执行待完成）。
+- [ ] 4.4 验证恢复场景不重复通知，开仓和平仓通知均可达（本轮已实施 PAPER 开仓稳定执行键、持久化 FACT_PENDING、已结算执行账本扫描补建、通知/邮件子 Outbox 去重；测试源码已补，尚未执行及完成端到端验收）。
 
 ### 5. 渐进拆分 StrategyRuntimeService（15%）
 
@@ -346,3 +347,15 @@
 - 本轮未处理开仓通知的崩溃一致性：`StrategyRuntimeService` 在策略状态保存后才调用 `StrategyOpenLifecycleService.notifyOpen`；PAPER `notifyOpen` 走直接 Outbox 入队，当前调用未使用可由执行记录重放的稳定去重键。若进程在状态保存后、通知入队前退出，现有持仓恢复不会自动补发开仓通知。此项需要后续设计事务性、幂等的开仓生命周期 Outbox，不应简单在重启时重复调用现有 `notifyOpen`。
 - 修改生产文件：`PaperExecutionRecoveryService.java`、`ExecutionRecoveryService.java`、`UnifiedTradeExecutionService.java`、`OrderLedgerService.java`、`PaperTradingService.java`、`QuantExecutionRecordMapper.java/.xml`；测试：`PaperExecutionRecoveryServiceTest.java`、`PaperTradingServiceTest.java`、`ExecutionRecoveryServiceTest.java`、`UnifiedTradeExecutionServiceTest.java`。无新增数据库表/列。
 - 验证状态：源码已提交并远程回读；未运行 Maven/JUnit，未取得 CI 结果。当前环境缺 Maven，且只有 JDK 21，项目要求 JDK 25。MySQL 事务、正常 PAPER 开仓端到端（执行记录→订单账本→持仓→策略状态→保护）尚未实测。总体进度保持 58%。
+
+
+### 2026-12-04 PAPER开仓通知持久化与崩溃补偿
+
+- 查明当前普通 Runtime 的 PAPER 开仓通知调用传入 `orderId=null`，会绕过 `FACT_PENDING`，直接发送通知；若进程在策略状态保存后、通知入队前退出，执行恢复无法补建通知。LIVE/TESTNET 的开仓通知则已有订单号级 FACT_PENDING，不能把其 Binance 成交时间核验流程直接套到 PAPER。
+- 新增 `StrategyOpenLifecycleService.notifyPaperOpen`，普通 Runtime 的 PAPER 分支改用执行记录原始 `idempotencyKey` 作为稳定身份；LIVE/TESTNET 仍沿用原订单号通知路径，不改变交易所成交时间核验。
+- `QuantTradeNotificationService` 新增 PAPER_OPEN FACT_PENDING 任务：通知先持久化，使用 `quant_notification.dedup_key` 的 SHA-256 唯一键及 `PAPER_OPEN:<executionKey>` 任务身份；任务处理时不访问 Binance，直接使用已确认的 PAPER 成交事实构建开仓通知。
+- 新增定时补偿扫描：从 `quant_execution_record` 读取 `run_mode=PAPER`、OPEN、CONFIRMED/FILLED、`paper_settled=1` 的执行记录，关联完整 `quant_order` 与策略定义；如果不存在对应 PAPER_OPEN Outbox 任务，则按同一个执行幂等键补建。查询要求订单 FILLED、成交量/均价/杠杆有效、方向可核验且非 reduce-only。使用已有 `average_price` 迁移列和 `quant_notification.dedup_key` 唯一索引，无新增数据库表或列。
+- PAPER_OPEN FACT_PENDING 处理后，系统消息和每个邮箱的子 Outbox 也使用执行幂等键派生的独立 dedup_key，避免“子通知已入队、父任务状态尚未更新”时重复创建通知记录。外部消息/邮件服务与本地数据库不共享事务，因此投递仍是 at-least-once：在外部已接收、Outbox 尚未标记 SENT 的极窄崩溃窗口，外部渠道仍可能重复投递；本轮保证的是任务/Outbox 记录创建幂等，不宣称外部投递 exactly-once。
+- 新增 `QuantTradeNotificationServiceTest` 两个测试源码：PAPER 开仓通知重复调用只创建一个任务；执行记录已完成结算但通知任务缺失时可从订单事实补建。测试未实际运行。
+- 修改文件：`QuantTradeNotificationQueryMapper.java`、`QuantTradeNotificationService.java`、`StrategyOpenLifecycleService.java`、`StrategyRuntimeService.java`、`QuantTradeNotificationServiceTest.java`。无新增迁移；依赖现有 `V20261107_03__quant_order_average_price.sql` 和 `V20261203_03__notification_outbox_dedup.sql`。
+- 当前进度调整为实施 60%、验证 58%：本轮 4.4 已完成代码实施和测试源码补充，但 Maven/JUnit 未运行、MySQL SQL/唯一索引与多实例并发未验证，故 4.4 仍保持未验收状态。保护初始化与通知的端到端生命周期、外部投递极窄窗口仍待验证/处理。
