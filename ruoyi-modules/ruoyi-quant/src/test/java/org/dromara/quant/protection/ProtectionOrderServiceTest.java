@@ -661,7 +661,7 @@ class ProtectionOrderServiceTest {
         when(gateway.queryProtectionOrder(any(), any(), any(), any(), any())).thenReturn(snapshot(55L, "QFTP_test", BigDecimal.ONE, "CANCELED", BigDecimal.ZERO));
         when(dispatcher.recoveredFromExchange(1L, "BTCUSDT", "pending-protection-cancel", "QFTP_test", 55L)).thenReturn(true);
         assertTrue(service.cancelStrategyProtection(1L, position, "FIRST_TP"));
-        verify(gateway, never()).queryProtectionOrder(any(), any(), any(), any(), any());
+        verify(gateway, atLeastOnce()).queryProtectionOrder(any(), eq(55L), eq("QFTP_test"), eq("BTCUSDT"), any());
         verify(dispatcher).recoveredFromExchange(1L, "BTCUSDT", "pending-protection-cancel", "QFTP_test", 55L);
     }
 
@@ -968,7 +968,7 @@ class ProtectionOrderServiceTest {
         position.setMargin(new BigDecimal("12"));
         assertSame(local, service.ensureMarginHardStop(1L, position, new BigDecimal("0.1"), true));
         verify(gateway, never()).placeProtectionOrder(any());
-        verify(gateway, never()).queryProtectionOrder(any(), any(), any(), any(), any());
+        verify(gateway).queryProtectionOrder(any(), eq(55L), eq(local.getClientOrderId()), eq("BTCUSDT"), any());
     }
 
     @Test
@@ -1358,7 +1358,7 @@ class ProtectionOrderServiceTest {
         service.syncStrategyProtections(1L, position, BigDecimal.ONE, List.of(new org.dromara.quant.strategy.ProtectionSignal("STEP_TP", "STOP_MARKET", BigDecimal.ONE,
             org.dromara.quant.strategy.ProtectionSignal.QuantityBase.CURRENT, new BigDecimal("98"), "test")), true);
         verify(gateway, never()).placeProtectionOrder(any());
-        verify(gateway, never()).queryProtectionOrder(any(), any(), any(), any(), any());
+        verify(gateway).queryProtectionOrder(any(), eq(55L), eq(local.getClientOrderId()), eq("BTCUSDT"), any());
     }
 
     @Test
@@ -1760,7 +1760,7 @@ class ProtectionOrderServiceTest {
         assertEquals("MISSING", local.getStatus());
         assertEquals(BigDecimal.ZERO, local.getExecutedQuantity());
         verify(mapper).update(any(QuantProtectionOrder.class), any());
-        verify(gateway, never()).queryProtectionOrder(any(), any(), any(), any(), any());
+        verify(gateway).queryProtectionOrder(any(), eq(55L), eq(local.getClientOrderId()), eq("BTCUSDT"), any());
         verify(dispatcher, never()).unknown(any());
     }
 
@@ -1783,7 +1783,7 @@ class ProtectionOrderServiceTest {
 
         assertEquals("WORKING", local.getStatus());
         verify(mapper, never()).update(any(QuantProtectionOrder.class), any());
-        verify(gateway, never()).queryProtectionOrder(any(), any(), any(), any(), any());
+        verify(gateway).queryProtectionOrder(any(), eq(55L), eq(local.getClientOrderId()), eq("BTCUSDT"), any());
     }
 
     @Test
@@ -1805,7 +1805,7 @@ class ProtectionOrderServiceTest {
 
         assertEquals("WORKING", local.getStatus());
         verify(mapper, never()).update(any(QuantProtectionOrder.class), any());
-        verify(gateway, never()).queryProtectionOrder(any(), any(), any(), any(), any());
+        verify(gateway).queryProtectionOrder(any(), eq(55L), eq(local.getClientOrderId()), eq("BTCUSDT"), any());
     }
 
     @Test
@@ -1825,7 +1825,7 @@ class ProtectionOrderServiceTest {
 
         assertEquals("WORKING", local.getStatus());
         verify(mapper, never()).update(any(QuantProtectionOrder.class), any());
-        verify(gateway, never()).queryProtectionOrder(any(), any(), any(), any(), any());
+        verify(gateway).queryProtectionOrder(any(), eq(55L), eq(local.getClientOrderId()), eq("BTCUSDT"), any());
     }
 
     @Test
@@ -1938,7 +1938,7 @@ class ProtectionOrderServiceTest {
 
         verify(mapper).updateById(local);
         verify(dispatcher).recoveredFromExchange(1L, "BTCUSDT", "cancel-key", local.getClientOrderId(), 55L);
-        verify(gateway, never()).queryProtectionOrder(any(), any(), any(), any(), any());
+        verify(gateway, times(2)).queryProtectionOrder(any(), eq(55L), eq(local.getClientOrderId()), eq("BTCUSDT"), any());
     }
 
     @Test
@@ -2424,7 +2424,7 @@ class ProtectionOrderServiceTest {
         service.syncStrategyProtections(1L, position, BigDecimal.ONE, List.of(stopSignal("LOCAL_STOP", "99")), true);
 
         verify(gateway, never()).placeProtectionOrder(any());
-        verify(gateway, never()).queryProtectionOrder(any(), any(), any(), any(), any());
+        verify(gateway).queryProtectionOrder(any(), eq(55L), eq(hard.getClientOrderId()), eq("BTCUSDT"), any());
     }
 
     @org.junit.jupiter.params.ParameterizedTest
@@ -2464,7 +2464,7 @@ class ProtectionOrderServiceTest {
 
         assertThrows(IllegalStateException.class, () -> service.ensureMarginHardStop(1L, position, new BigDecimal("0.1"), true));
 
-        verify(gateway, never()).queryProtectionOrder(any(), any(), any(), any(), any());
+        verify(gateway).queryProtectionOrder(any(), eq(55L), eq(step.getClientOrderId()), eq("BTCUSDT"), any());
         verify(gateway, never()).placeProtectionOrder(any());
     }
 
@@ -2489,20 +2489,19 @@ class ProtectionOrderServiceTest {
         assertNotSame(step, service.ensureMarginHardStop(1L, position, new BigDecimal("0.1"), true));
 
         verify(gateway).placeProtectionOrder(any());
-        verify(gateway, never()).queryProtectionOrder(any(), any(), any(), any(), any());
+        verify(gateway).queryProtectionOrder(any(), eq(66L), anyString(), eq("BTCUSDT"), any());
     }
 
     @Test
     void reusedStepCannotBeRemovedWithoutReplacementProtection() {
         var step = scopedStop("STEP_TP", "100");
         when(mapper.selectList(any())).thenAnswer(call -> selectedStops(call, List.of(step)));
-        when(gateway.queryProtectionOrder(any(), any(), any(), any(), any())).thenReturn(new ExchangeGateway.ProtectionOrderSnapshot(
-            "BTCUSDT", 55L, step.getClientOrderId(), "NEW", "SELL", "BOTH", "STOP_MARKET", BigDecimal.ONE, new BigDecimal("100"), Instant.now(), BigDecimal.ZERO));
+        when(gateway.queryProtectionOrder(any(), any(), any(), any(), any())).thenReturn(snapshot(55L, step.getClientOrderId(), BigDecimal.ONE, "NEW", BigDecimal.ZERO));
 
         assertSame(step, service.ensureMarginHardStop(1L, position, new BigDecimal("0.1"), true));
         assertThrows(IllegalStateException.class, () -> service.syncStrategyProtections(1L, position, BigDecimal.ONE, List.of(), true));
 
-        verify(gateway, never()).queryProtectionOrder(any(), any(), any(), any(), any());
+        verify(gateway).queryProtectionOrder(any(), eq(55L), eq(step.getClientOrderId()), eq("BTCUSDT"), any());
         verify(gateway, never()).placeProtectionOrder(any());
     }
 
@@ -2516,7 +2515,7 @@ class ProtectionOrderServiceTest {
 
         assertThrows(IllegalStateException.class, () -> service.syncStrategyProtections(1L, position, BigDecimal.ONE, List.of(stopSignal("STEP_TP", "100")), true));
 
-        verify(gateway, never()).queryProtectionOrder(any(), any(), any(), any(), any());
+        verify(gateway).queryProtectionOrder(any(), eq(66L), anyString(), eq("BTCUSDT"), any());
         assertEquals("WORKING", hard.getStatus());
     }
 
@@ -2534,7 +2533,7 @@ class ProtectionOrderServiceTest {
         service.syncStrategyProtections(1L, position, BigDecimal.ONE, List.of(first), true);
 
         verify(gateway).placeProtectionOrder(argThat(request -> "TAKE_PROFIT_MARKET".equals(request.orderType()) && new BigDecimal("0.5").compareTo(request.quantity()) == 0));
-        verify(gateway, never()).queryProtectionOrder(any(), any(), any(), any(), any());
+        verify(gateway).queryProtectionOrder(any(), eq(66L), anyString(), eq("BTCUSDT"), any());
     }
 
     @Test
@@ -2563,7 +2562,7 @@ class ProtectionOrderServiceTest {
         when(mapper.selectList(any())).thenReturn(List.of(hard));
         when(gateway.queryProtectionOrder(any(), any(), any(), any(), any())).thenReturn(snapshot(55L, hard.getClientOrderId(), BigDecimal.ONE, "NEW", BigDecimal.ZERO));
         assertEquals(Boolean.TRUE, org.springframework.test.util.ReflectionTestUtils.invokeMethod(service, "prepareLocalExit", 1L, position, "FIRST_TP"));
-        verify(gateway, never()).queryProtectionOrder(any(), any(), any(), any(), any());
+        verify(gateway).queryProtectionOrder(any(), eq(55L), eq(hard.getClientOrderId()), eq("BTCUSDT"), any());
     }
 
     @Test
@@ -2652,7 +2651,7 @@ class ProtectionOrderServiceTest {
         var hard = service.ensureMarginHardStop(1L, position, new BigDecimal("0.1"), true);
         assertEquals("HARD_STOP", hard.getProtectionType());
         verify(gateway).placeProtectionOrder(any());
-        verify(gateway, never()).queryProtectionOrder(any(), any(), any(), any(), any());
+        verify(gateway).queryProtectionOrder(any(), eq(66L), anyString(), eq("BTCUSDT"), any());
     }
 
     @Test
@@ -2665,7 +2664,7 @@ class ProtectionOrderServiceTest {
         when(gateway.queryOrder(any(), any(), eq(777L), any())).thenReturn(new ExchangeGateway.OrderSnapshot("BTCUSDT", 777L,
             "child", "SELL", "MARKET", "PARTIALLY_FILLED", BigDecimal.ZERO, BigDecimal.ONE, new BigDecimal("0.2"), Instant.now()));
         assertEquals(Boolean.FALSE, org.springframework.test.util.ReflectionTestUtils.invokeMethod(service, "prepareLocalExit", 1L, position, "HARD_STOP"));
-        verify(gateway, never()).queryProtectionOrder(any(), any(), any(), any(), any());
+        verify(gateway).queryProtectionOrder(any(), eq(55L), eq(hard.getClientOrderId()), eq("BTCUSDT"), any());
     }
 
     @Test
@@ -2852,7 +2851,7 @@ class ProtectionOrderServiceTest {
 
         assertEquals("FINISHED", local.getStatus());
         assertEquals(0, BigDecimal.ONE.compareTo(local.getExecutedQuantity()));
-        verify(gateway, never()).queryProtectionOrder(any(), any(), any(), any(), any());
+        verify(gateway, times(2)).queryProtectionOrder(any(), eq(55L), eq(local.getClientOrderId()), eq("BTCUSDT"), any());
         verify(dispatcher).recoveredFromExchange(1L, "BTCUSDT", "cancel-key", local.getClientOrderId(), 55L);
     }
 
