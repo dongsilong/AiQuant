@@ -132,7 +132,7 @@ public class PaperExecutionRecoveryService {
                     throw new IllegalStateException("PAPER 本地订单事实已存在，但执行订单状态未能原子确认");
                 }
                 paperTradingService.recordOpenFill(record.getCredentialId(), record.getIdempotencyKey(), record.getSymbol(),
-                    order.getPositionSide(), order.getExecutedQuantity(), order.getAveragePrice(), order.getLeverageSnapshot());
+                    paperDirection(order), order.getExecutedQuantity(), order.getAveragePrice(), order.getLeverageSnapshot());
                 log.info("PAPER 开仓根据本地完整订单账本恢复持仓 executionId={} credentialId={} symbol={} idempotencyKey={}",
                     record.getId(), record.getCredentialId(), record.getSymbol(), record.getIdempotencyKey());
                 return;
@@ -140,6 +140,19 @@ public class PaperExecutionRecoveryService {
             throw new IllegalStateException("PAPER 开仓超过结算宽限期但未发现本地订单账本；尚不能证明预留保证金已退款，保留 PENDING 与容量预留等待安全恢复 executionId="
                 + record.getId());
         });
+    }
+
+    private static String paperDirection(QuantOrder order) {
+        if ("LONG".equalsIgnoreCase(order.getPositionSide()) || "SHORT".equalsIgnoreCase(order.getPositionSide())) {
+            return order.getPositionSide().toUpperCase(java.util.Locale.ROOT);
+        }
+        if ("BUY".equalsIgnoreCase(order.getSide())) {
+            return "LONG";
+        }
+        if ("SELL".equalsIgnoreCase(order.getSide())) {
+            return "SHORT";
+        }
+        throw new IllegalStateException("PAPER 本地订单缺少可核验的持仓方向");
     }
 
     private static boolean matchesCompletePaperOrder(QuantExecutionRecord record, QuantOrder order) {
@@ -152,7 +165,8 @@ public class PaperExecutionRecoveryService {
             && record.getClientOrderId() != null && record.getClientOrderId().equals(order.getClientOrderId())
             && "FILLED".equalsIgnoreCase(order.getStatus())
             && order.getExchangeOrderId() == null
-            && order.getPositionSide() != null && ("LONG".equalsIgnoreCase(order.getPositionSide()) || "SHORT".equalsIgnoreCase(order.getPositionSide()))
+            && (("LONG".equalsIgnoreCase(order.getPositionSide()) || "SHORT".equalsIgnoreCase(order.getPositionSide()))
+                || ("BUY".equalsIgnoreCase(order.getSide()) || "SELL".equalsIgnoreCase(order.getSide())))
             && order.getLeverageSnapshot() != null && order.getLeverageSnapshot() > 0
             && order.getAveragePrice() != null && order.getAveragePrice().signum() > 0
             && original != null && original.signum() > 0
