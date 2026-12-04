@@ -203,7 +203,7 @@ public interface QuantTradeNotificationQueryMapper {
                CASE WHEN UPPER(o.position_side) IN ('LONG','SHORT') THEN UPPER(o.position_side)
                     WHEN UPPER(o.side) = 'BUY' THEN 'LONG' ELSE 'SHORT' END AS direction,
                o.executed_quantity AS quantity, o.average_price AS price,
-               o.leverage_snapshot AS leverage, s.default_open_ratio AS openRatio,
+               o.leverage_snapshot AS leverage, NULL AS openRatio,
                DATE_FORMAT(o.created_at, '%Y-%m-%dT%H:%i:%s') AS openTime
         FROM quant_execution_record e
         JOIN quant_order o ON o.credential_id = e.credential_id
