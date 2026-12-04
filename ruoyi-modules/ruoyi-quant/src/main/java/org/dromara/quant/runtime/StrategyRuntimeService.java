@@ -4266,9 +4266,9 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
         QuantStrategyPositionState state;
         synchronized (runtime) {
             StrategyRuntimeLeaseService.LeaseSnapshot leaseSnapshot = runtime.leaseSnapshot;
-            if (runtime.closed || runtime.position != null || runtime.hasPendingAction() || !runtime.positionFactsReady
+            if (runtime.closed || runtime.position != null || runtime.hasPendingAction()
                 || runtime.entryProtectionCleanupGeneration.get() != expectedCleanupGeneration
-                || runtime.plugin.requiresEntryProtectionCleanup() && (!runtime.entryProtectionCleanupReady
+                || runtime.plugin.requiresEntryProtectionCleanup() && (!runtime.positionFactsReady || !runtime.entryProtectionCleanupReady
                     || runtime.entryProtectionCleanupProofGeneration != expectedCleanupGeneration
                     || runtime.entryProtectionCleanupEpoch != expectedCleanupEpoch
                     || !isLeaseSnapshotValid(leaseSnapshot) || leaseSnapshot.epoch() != expectedCleanupEpoch)) {
@@ -4296,8 +4296,6 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
             runtime.state = state;
         }
         stateService.resetClosedMaximumReturnRate(runtime.instance.getId());
-        runtime.lastProtectionTarget = null;
-        runtime.partialOpenProtectionVerified = false;
         runtime.lastProtectionTarget = null;
         runtime.partialOpenProtectionVerified = false;
         runtime.maximumReturnRatePersistencePending = false;
