@@ -643,3 +643,17 @@
 - 本轮修改：`ProtectionOrderService.java`、`ProtectionOrderServiceTest.java` 和本实施文档；未修改Mapper SQL、数据库结构、策略规则或其他策略执行路径。
 - 测试源码已提交并需远程回读确认；当前环境缺 Maven，且 JDK 版本与项目要求的 JDK 25 不一致，未运行 JUnit/构建。CI状态需以实际检查结果为准。H2/MySQL、多节点并发与Binance TESTNET验证仍未完成。
 - 总体代码实施进度维持74%；验证验收进度维持58%。新增测试源码和生产代码修复不计为测试执行或集成验收完成。
+
+
+### 2026-12-04 正常 LIVE 配置派发防止恢复线程接管后的过期写入
+
+- 扩展检查正常配置路径 `TradingPreparationService`：LIVE 准备流程通过 `beginConfigurationChange()` 取得账户-交易对持久化派发槽后，依次查询配置、可能修改保证金模式、可能修改杠杆、再次读回验证，最后迁移配置意图并确认/释放票据。此前该流程只检查本地 State/revision 与持仓事实，没有在交易所写入前确认数据库中的原派发票据仍由本流程持有。
+- 竞态成立条件：另一节点的策略启动恢复入口可读取同一 `DISPATCHING` 配置票据；若其先通过交易所事实完成恢复并释放旧票据，正常准备线程可能仍继续执行下一项设置写入。特别是保证金模式已写入后、杠杆写入前，旧票据可能已经被恢复线程释放，新配置票据可能已取得同一 guard。
+- 在 `LiveOrderDispatcher` 增加 `isCurrentConfigurationTicket(ConfigurationReservation)`，按数据库当前活动票据核对账户、交易对、dispatchKey、CONFIG_SETTINGS 操作类型及完整目标 clientOrderId。`TradingPreparationService` 在 LIVE 保证金模式和杠杆每次写入前均调用该检查；若票据不再属于当前准备流程，停止后续交易所写入，并按现有 UNKNOWN 失败关闭路径处理，不释放或覆盖新票据。
+- 新增 `TradingPreparationServiceTest.liveConfigurationStopsBeforeLeverageWhenRecoveryHasReleasedItsTicket`：模拟保证金模式写入成功后，旧票据失去所有权；断言不再写杠杆、不标记配置成功，并将本次旧票据留在UNKNOWN处理路径。
+- 新增 `LiveOrderDispatcherTest.staleConfigurationReservationCannotAuthorizeWritesAfterNewTicketTakesGuard`：使用真实H2/MyBatis及两个Dispatcher实例，恢复并释放旧配置票据，再让新配置票据取得guard；断言旧reservation校验失败、新reservation校验成功，且guard仍指向新dispatchKey。
+- 对照确认配置意图迁移SQL `migrateSettingsIntent` 已同时要求当前guard的active_dispatch_key和原CONFIG_SETTINGS票据身份；`configurationApplied`的确认与释放也按原ticket key执行。因此本轮重点补齐的是外部写请求之前的所有权检查，不改变原有账本迁移和释放CAS。
+- 当前检查仍是数据库读取与Binance HTTP请求之间的前置核验，不能形成跨节点原子临界区；如果恢复线程恰好在核验通过后、请求发出前接管票据，仍存在极短竞态。彻底消除此窗口需要数据库恢复租约/所有权协议或能覆盖外部请求发送过程的协调设计，本轮不引入新表或字段。
+- 修改文件：`LiveOrderDispatcher.java`、`TradingPreparationService.java`、`TradingPreparationServiceTest.java`、`LiveOrderDispatcherTest.java` 和本实施文档。未修改 TESTNET/PAPER 路径、策略规则、Mapper SQL或数据库结构。
+- 测试源码已提交并远程回读；Maven/JDK25限制仍在，JUnit和构建未运行，CI状态需以实际检查为准。真实多节点并发及Binance TESTNET验证仍未完成。
+- 总体代码实施进度维持74%；验证验收进度维持58%。新增测试源码不计为测试执行或集成验收完成。
