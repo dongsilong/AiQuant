@@ -4,6 +4,16 @@ DELIMITER $
 DROP PROCEDURE IF EXISTS migrate_strategy_runtime_lease_scope$
 CREATE PROCEDURE migrate_strategy_runtime_lease_scope()
 BEGIN
+    DECLARE v_index_columns varchar(512);
+    DECLARE v_index_non_unique int;
+
+    IF NOT EXISTS (
+        SELECT 1 FROM information_schema.tables
+        WHERE table_schema=DATABASE() AND table_name='quant_strategy_runtime_lease'
+    ) THEN
+        SIGNAL SQLSTATE '45000'
+            SET MESSAGE_TEXT = 'Runtime lease migration blocked: quant_strategy_runtime_lease does not exist';
+    END IF;
     IF NOT EXISTS (
         SELECT 1 FROM information_schema.columns
         WHERE table_schema=DATABASE() AND table_name='quant_strategy_runtime_lease'
@@ -33,14 +43,33 @@ BEGIN
         WHERE table_schema=DATABASE() AND table_name='quant_strategy_runtime_lease'
           AND index_name='uk_quant_runtime_lease'
     ) THEN
+        SELECT GROUP_CONCAT(column_name ORDER BY seq_in_index SEPARATOR ','), MIN(non_unique)
+          INTO v_index_columns, v_index_non_unique
+        FROM information_schema.statistics
+        WHERE table_schema=DATABASE() AND table_name='quant_strategy_runtime_lease'
+          AND index_name='uk_quant_runtime_lease';
+        IF v_index_columns <> 'credential_id,symbol' OR v_index_non_unique <> 0 THEN
+            SIGNAL SQLSTATE '45000'
+                SET MESSAGE_TEXT = 'Runtime lease migration blocked: unexpected definition for uk_quant_runtime_lease';
+        END IF;
         ALTER TABLE quant_strategy_runtime_lease DROP INDEX uk_quant_runtime_lease;
     END IF;
 
-    IF NOT EXISTS (
+    IF EXISTS (
         SELECT 1 FROM information_schema.statistics
         WHERE table_schema=DATABASE() AND table_name='quant_strategy_runtime_lease'
           AND index_name='uk_quant_runtime_lease_scope'
     ) THEN
+        SELECT GROUP_CONCAT(column_name ORDER BY seq_in_index SEPARATOR ','), MIN(non_unique)
+          INTO v_index_columns, v_index_non_unique
+        FROM information_schema.statistics
+        WHERE table_schema=DATABASE() AND table_name='quant_strategy_runtime_lease'
+          AND index_name='uk_quant_runtime_lease_scope';
+        IF v_index_columns <> 'credential_id,symbol,lease_type,scope_strategy_id' OR v_index_non_unique <> 0 THEN
+            SIGNAL SQLSTATE '45000'
+                SET MESSAGE_TEXT = 'Runtime lease migration blocked: unexpected definition for uk_quant_runtime_lease_scope';
+        END IF;
+    ELSE
         ALTER TABLE quant_strategy_runtime_lease
             ADD UNIQUE KEY uk_quant_runtime_lease_scope
                 (credential_id, symbol, lease_type, scope_strategy_id);
