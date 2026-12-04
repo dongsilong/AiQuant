@@ -393,3 +393,14 @@
 - 只修改 `ruoyi-modules/ruoyi-quant/src/test/java/org/dromara/quant/protection/ProtectionOrderServiceTest.java`，未改生产代码；没有新增数据库字段或表。
 - 以上是测试源码补充，未执行 Maven/JUnit；不能据此标记测试通过。MySQL 持久化与 Binance TESTNET 故障注入仍待执行。
 - 总体代码实施进度：62%；验证进度：58%。
+
+
+### 2026-12-04 保护目标协调器隔离与替换状态审查
+
+- 审查 `ProtectionTargetCoordinator`、`ProtectionTargetMapper.xml`、`ProtectionTargetCoordinatorTest` 及 `ProtectionOrderService` 的调用链。保护目标 key 由 credentialId、positionCycleKey、positionSide、protectionType 共同计算；LONG/SHORT 两腿及 HARD_STOP/STEP_TP 等保护类型各自独立。Kline 与 Dual 的隔离依赖各自持仓周期身份，不把策略类型作为共享目标键的一部分。
+- `prepare` 在 REQUIRES_NEW 短事务中锁定目标行，拒绝已有 pending/previous 的目标，先持久化保护意图和目标版本，再由调用方在事务外请求交易所；插入失败会回滚目标版本。`confirmed`、`terminal`、`cleaned` 和 `markOrderTerminal` 分别维护确认、待确认、旧单清理和终态引用。
+- 替换链在创建新单前要求旧单精确确认终态；旧单撤销失败或执行量不为零时不创建替代单。目标行的 previous_order_id 保留旧单关联，清理完成后才清除。现有 `ProtectionOrderServiceTest` 已覆盖旧硬止损终态确认后才创建替代单、止盈旧单撤销/成交核对，以及保护触发与撤单竞态的一部分路径。
+- 新增 `ProtectionTargetCoordinatorTest.protectionTargetsAreIsolatedByPositionSideAndProtectionType`：在相同账户和持仓周期下，同时持有 LONG/SHORT 与 HARD_STOP/STEP_TP 四个目标租约，分别写入 pending 意图，验证四个目标行及 pending_order_id 不互相覆盖。该测试验证对冲双腿和保护类型的目标键隔离。
+- 本轮只修改 `ruoyi-modules/ruoyi-quant/src/test/java/org/dromara/quant/protection/ProtectionTargetCoordinatorTest.java` 与本实施文档；未修改生产代码、未新增表/字段。
+- 尚未完成运行时并发故障注入：包括两个协调器实例同时争抢同一目标租约、交易所撤销成功但本地旧单清理未提交、交易所创建成功但本地 confirm 事务回滚，以及进程重启后的完整恢复。当前新增测试仅为源码，Maven/JUnit 未执行。
+- 总体代码实施进度：63%；验证进度：58%。
