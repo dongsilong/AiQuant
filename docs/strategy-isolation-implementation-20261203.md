@@ -1537,3 +1537,29 @@ Maven/JUnit和MySQL并发集成测试尚未执行。当前已有账户锁、快�
 
 - 代码实施：91%。
 - 验证验收：58%。
+
+
+## 本轮续审：双开本地首次止盈数量同步 CAS（2026-12-04）
+
+### 发现
+
+继续检查所有持仓写入入口时，发现 `DualHedgeLocalProtectionService.positionStateServiceSavePosition()` 在本地保护器确认首次止盈成交数量后，仍先调用 `stateService.save()`，再无条件执行 `positionMapper.updateById(position)`。这条路径绕过此前为双开持仓建立的 CAS，并且两张表不是同一事务，可能在并发对账时覆盖更新或出现投影分离。
+
+### 修复
+
+- 在 `DualHedgeLegClosePersistenceService` 增加事务化 `persistVerifiedExchangePositionQuantity`。
+- 校验实例、轮次、凭证、交易对、腿方向、持仓周期、OPEN状态、无待处理订单事实及数量递减关系。
+- 使用 `updatePositionQuantityIfUnchanged` 对本地持仓执行行级 CAS；更新时间允许为空时仍按空值安全条件匹配。
+- CAS成功后，在同一事务中更新策略腿剩余数量、恢复标志和保护就绪状态，并清除已确认的pending事实。
+- 本地保护器改为调用事务持久化服务，不再直接写 `quant_position`。
+
+### 测试源码
+
+新增首次止盈数量同步成功和CAS失败测试，验证持仓投影与策略状态同事务提交，CAS失败不触碰策略状态。
+
+### 验证限制
+
+JUnit/Maven仍未执行；MySQL事务与并发集成测试待环境验证。
+
+- 代码实施：92%。
+- 验证验收：58%。
