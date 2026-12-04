@@ -114,6 +114,11 @@ public class OrderLedgerService {
     /** Persist optional immutable opening metadata without changing order execution semantics. */
     public QuantOrder upsert(Long credentialId, Long strategyId, Long strategyInstanceId, ExchangeGateway.OrderRequest request, ExchangeGateway.OrderResult result,
                              Integer leverageSnapshot, java.math.BigDecimal priceTickSizeSnapshot) {
+        return upsert(credentialId, strategyId, strategyInstanceId, request, result, leverageSnapshot, priceTickSizeSnapshot, null);
+    }
+
+    public QuantOrder upsert(Long credentialId, Long strategyId, Long strategyInstanceId, ExchangeGateway.OrderRequest request, ExchangeGateway.OrderResult result,
+                             Integer leverageSnapshot, java.math.BigDecimal priceTickSizeSnapshot, java.math.BigDecimal averagePriceSnapshot) {
         String clientOrderId = result.clientOrderId() == null ? "EXCHANGE:" + result.orderId() : result.clientOrderId();
         QuantOrder entity = result.orderId() == null ? null :
             mapper.selectOne(new LambdaQueryWrapper<QuantOrder>().eq(QuantOrder::getCredentialId, credentialId)
@@ -143,6 +148,9 @@ public class OrderLedgerService {
         entity.setOriginalQuantity(request.quantity());
         entity.setExecutedQuantity("FILLED".equalsIgnoreCase(result.status()) ? request.quantity() : (entity.getExecutedQuantity() == null ? java.math.BigDecimal.ZERO :
             entity.getExecutedQuantity()));
+        if (averagePriceSnapshot != null && averagePriceSnapshot.signum() > 0) {
+            entity.setAveragePrice(averagePriceSnapshot);
+        }
         entity.setReduceOnly(request.reduceOnly());
         if (!request.reduceOnly()) {
             if (entity.getLeverageSnapshot() == null) {
