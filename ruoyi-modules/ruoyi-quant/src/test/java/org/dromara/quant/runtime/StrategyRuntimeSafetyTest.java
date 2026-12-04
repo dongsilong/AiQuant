@@ -3742,7 +3742,7 @@ class StrategyRuntimeSafetyTest {
         var symbol = new QuantSymbol();
         symbol.setSymbol("BTCUSDT");
         var plugin = mock(StrategyPlugin.class);
-        when(plugin.descriptor()).thenReturn(new StrategyDescriptor("test", "1.0", "测试策略", Map.of()));
+        when(plugin.descriptor()).thenReturn(new KlineSlopeRateStrategy().descriptor());
         when(plugin.evaluateEntry(any(), anyMap(), any())).thenAnswer(call -> {
             Optional<EntrySignal> signal = plugin.evaluateEntry(call.getArgument(0), call.getArgument(1));
             return signal == null || signal.isEmpty()
