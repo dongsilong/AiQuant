@@ -76,7 +76,8 @@ SET cleanup_owner_token=#{owner},
     updated_at=UTC_TIMESTAMP()
 WHERE credential_id=#{credentialId} AND symbol=#{symbol}
   AND active_dispatch_key IS NULL
-  AND (cleanup_owner_token IS NULL OR cleanup_lease_until IS NULL OR cleanup_lease_until<=CURRENT_TIMESTAMP)]]></update>
+  AND ((cleanup_owner_token IS NULL AND cleanup_lease_until IS NULL)
+    OR (cleanup_owner_token IS NOT NULL AND cleanup_lease_until<=CURRENT_TIMESTAMP))]]></update>
     <update id="renewEntryProtectionCleanup" timeout="3"><![CDATA[UPDATE quant_live_dispatch_guard
 SET cleanup_lease_until=TIMESTAMPADD(SECOND,30,CURRENT_TIMESTAMP), updated_at=UTC_TIMESTAMP()
 WHERE credential_id=#{credentialId} AND symbol=#{symbol}
