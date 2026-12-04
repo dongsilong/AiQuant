@@ -2691,10 +2691,51 @@ public class ProtectionOrderService {
             new LambdaQueryWrapper<QuantProtectionOrder>()
                 .eq(QuantProtectionOrder::getCredentialId, credentialId)
                 .eq(QuantProtectionOrder::getSymbol, symbol)
-                .in(QuantProtectionOrder::getProtectionType, "HARD_STOP", "LOCAL_STOP", "SYMBOL_STOP", "FIRST_TP", "STEP_TP")
+                .in(QuantProtectionOrder::getProtectionType, "HARD_STOP", "LOCAL_STOP", "SYMBOL_STOP", "FIRST_TP", "STEP_TP",
+                    "EXCHANGE_CONDITIONAL")
                 .and(query -> query.in(QuantProtectionOrder::getStatus, ACTIVE_STATUSES).or().eq(QuantProtectionOrder::getStatus, "MISSING")));
+        if (live) {
+            var credential = executionApplicationService.toCredential(executionApplicationService.requireCredential(credentialId));
+            List<ExchangeGateway.ProtectionOrderSnapshot> active = gateway.queryProtectionOrders(credential, symbol);
+            if (active == null) {
+                return false;
+            }
+            for (ExchangeGateway.ProtectionOrderSnapshot actual : active) {
+                if (actual == null || actual.symbol() == null || !symbol.equalsIgnoreCase(actual.symbol())) {
+                    return false;
+                }
+                List<QuantProtectionOrder> matches = orders.stream().filter(order ->
+                    actual.clientAlgoId() != null && actual.clientAlgoId().equals(order.getClientOrderId())
+                        || actual.algoId() != null && actual.algoId().equals(order.getExchangeOrderId())).toList();
+                if (matches.isEmpty()) {
+                    if (systemProtectionId(actual.clientAlgoId())) {
+                        log.warn("交易对级保护清理发现未登记系统条件单，保持恢复阻断 credentialId={} symbol={} clientAlgoId={} algoId={}",
+                            credentialId, symbol, actual.clientAlgoId(), actual.algoId());
+                        return false;
+                    }
+                    continue;
+                }
+                QuantProtectionOrder matched = matches.getFirst();
+                if (matches.size() != 1 || !"EXCHANGE_CONDITIONAL".equalsIgnoreCase(matched.getProtectionType())
+                    || "NOT_SENT".equals(matched.getStatus())
+                    || !Objects.equals(matched.getClientOrderId(), actual.clientAlgoId())
+                    || matched.getExchangeOrderId() != null && !matched.getExchangeOrderId().equals(actual.algoId())
+                    || !cancelProtected(credentialId, matched, true, Set.of("CANCELED", "EXPIRED", "REJECTED"), true)) {
+                    return false;
+                }
+            }
+        }
         for (QuantProtectionOrder order : orders) {
-            if (!cancelOne(credentialId, order, live)) {
+            if ((ACTIVE_STATUSES.contains(order.getStatus()) || "MISSING".equals(order.getStatus()))
+                && !cancelOne(credentialId, order, live)) {
+                return false;
+            }
+        }
+        if (live) {
+            List<ExchangeGateway.ProtectionOrderSnapshot> remaining = gateway.queryProtectionOrders(
+                executionApplicationService.toCredential(executionApplicationService.requireCredential(credentialId)), symbol);
+            if (remaining == null || remaining.stream().anyMatch(actual -> actual == null || actual.symbol() == null
+                || !symbol.equalsIgnoreCase(actual.symbol()) || systemProtectionId(actual.clientAlgoId()))) {
                 return false;
             }
         }
