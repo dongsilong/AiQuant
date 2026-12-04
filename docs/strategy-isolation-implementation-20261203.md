@@ -250,3 +250,14 @@
 - 更新 ExecutionRecordServiceTest：验证 OPEN 先锁账户再插入，不再错误断言“没有预留就不能创建 PENDING”；删除 countReservedCapacity 的 Mapper 方法及 XML 查询。更新 OpenCapacityServiceTest 的释放先行交错场景：允许 PENDING 在释放后创建，但必须成功重新 reserve 后才得到 RESERVED 状态，模拟实际 OPEN 的发单前置门禁。
 - 本修正为根据源码调用顺序作出的必要最小调整；此前记录中“OPEN 插入事务在锁内再次确认 RESERVED”的表述不再适用，以本条为准。修改后仍未执行 JUnit/Maven，测试不能标记通过；需在 JDK 25 + Maven 环境运行模块测试，并在目标 MySQL 版本验证真实并发。
 - 当前进度仍为 58%；本轮已修正生产源码与测试源码，但 2.4/2.5 仍未验收。
+
+### 2026-12-04 释放先行后的同幂等键容量恢复修正
+
+- 进一步核对 `quant_open_capacity` 表定义，确认主键为 `(credential_id, idempotency_key)`。`OpenCapacityMapper.xml` 的 `reservedSlots` 只读取 `status='RESERVED'`；原 `checkCapacityInTransaction` 对释放记录不可见，准入通过后直接 `INSERT`，因此当 `releaseNotDispatched` 先将同一幂等键改为 `RELEASED`、随后 OPEN 创建 PENDING 并重新准入时，会因主键冲突而失败。上一轮“释放先行后可重新 reserve”的测试原先只模拟了流程意图，未验证旧行重新激活，现已补齐。
+- 新增 `OpenCapacityMapper.reactivateReservation(...)`：只允许在账户行锁事务内，将同一账户/幂等键、策略ID、实例ID、交易对、方向、保证金均完全一致的 `RELEASED` 行恢复为 `RESERVED`，并刷新占位创建/更新时间。
+- 新增 `countReservation(...)`：如果条件恢复未命中但该幂等键历史行仍存在，则明确拒绝不同参数复用；只有确实不存在历史行才执行 INSERT。避免用重复键异常吞掉参数冲突。
+- `OpenCapacityService.checkCapacityInTransaction` 在完整容量/保证金/风控准入通过后，先尝试精确恢复旧占位；恢复成功直接返回，历史键参数不匹配则 fail-closed，只有无历史行才插入新占位。只对 `reserve=true` 生效，`requireCanReserve` 只读检查不修改数据。
+- `OpenCapacityServiceTest` 新增相同幂等键释放后成功恢复、不同交易对参数拒绝恢复两个测试；同时上一轮 `capacityReleaseWinsBeforeOpenCreationRequiresFreshCapacityReservationBeforeDispatch` 现在通过真实 `OpenCapacityService.reserve(...)` 验证释放先行后旧主键行被恢复为 RESERVED，而不是仅检查手工 SQL。
+- 已确认 `TradeExecutionController` 只暴露手动 CLOSE/CANCEL；`TradeExecutionApplicationService` 当前提供 Runtime OPEN 入口及 DualHedge 批量预留入口，没有手动 OPEN Controller 路径。`TradeExecutionPort` 定义 OPEN 统一端口。由于 GitHub 代码搜索结果不完整，本轮不宣称已完成整个 Java 源码树的所有调用点扫描；还需继续按当前分支完整核对其他服务是否直接注入 `TradeExecutionPort`。
+- 账户容量表主键及 Mapper/Service/Test 源码已远程回读。未运行 Maven/JUnit；H2/MySQL 语法与并发行为仍待 JDK25 + Maven 和目标 MySQL 验证。
+- 总体进度仍为 58%；本轮新增修复不提前计入阶段验收，2.4/2.5 仍待测试。
