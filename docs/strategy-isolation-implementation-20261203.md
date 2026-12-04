@@ -822,3 +822,13 @@
 - 生产代码提交：`ff151a7bf9d4693fc6947c70cbd937ead3f65de2`；blob SHA：`77d15e0db4c3c01105cfbd482a0ef2111c4e4804`。
 - 本轮未增加自动化测试源码；新增重载属于私有Runtime调度路径，仍需JDK25环境下编译并运行现有保护/退出回归。JUnit/Maven未运行。
 - 本轮进度仍为代码实施74%、验证验收58%；本轮两项周期隔离修复尚未编译和执行回归，不上调进度。
+
+
+### 2026-12-04 过期退出任务异常恢复不得写入新持仓状态
+
+- 对 `evaluateExit()` 提交的异步退出任务继续检查完成/异常路径。发现退出任务原先只捕获 `positionCycleKey`，但 `SnapshotSupersededException` 与普通 `RuntimeException` 的catch会在 `runtime.state != null` 时直接给当前状态设置 `recoveryRequired` 并保存，没有确认当前持仓仍属于该退出任务。旧退出任务若在等待/交易所核验期间跨越持仓切换，可能污染新周期状态。
+- 最小修复：提交退出任务时同时捕获原 positionId；异步退出派发前检查 cycleKey 与 positionId；两类异常处理和finally中的价格极值回写均要求当前state的cycleKey及positionId仍与任务一致。旧任务异常仍保留日志，但不再修改新周期状态；finally的Runtime级对账与当前保护请求仍保留。
+- 这与前两项形成完整的入口/执行/异常边界：保护紧急退出上下文在进入 `evaluateExit()` 时校验预期状态对象、positionId、cycleKey；异步退出任务派发前再校验positionId/cycleKey；异常恢复写入也按相同身份限定。
+- 生产代码提交：`2dee33156e500c3bfce41eb817ea0776cd055958`；blob SHA：`d5c6b813fbd7042b438139ecc1c35ccbfaf99d0c`。
+- 未新增测试源码；JUnit/Maven未运行，需在JDK25环境编译并运行现有保护与退出回归。此项属于静态审查发现并修复，不能以代码回读替代并发测试。
+- 总体进度维持代码实施74%、验证验收58%。
