@@ -86,6 +86,30 @@ class PaperExecutionRecoveryServiceTest {
     }
 
     @Test
+    void rollsBackLocalLedgerTransactionWhenExecutionConfirmationCasFails() {
+        var executions = mock(QuantExecutionRecordMapper.class);
+        var capacity = mock(OpenCapacityMapper.class);
+        var orders = mock(QuantOrderMapper.class);
+        var ledger = mock(OrderLedgerService.class);
+        when(capacity.lockCredential(1L)).thenReturn(List.of(1L));
+        when(executions.selectPaperPendingForSettlement(10L)).thenReturn(record());
+        when(executions.markPaperSettled(eq(10L), any())).thenReturn(0);
+        var candidate = record();
+        var request = new org.dromara.quant.exchange.ExchangeGateway.OrderRequest(
+            new org.dromara.quant.exchange.ExchangeGateway.Credential("paper", "paper", "HMAC", "PAPER"),
+            "BTCUSDT", "BUY", "MARKET", BigDecimal.ONE, null, false, "BOTH", "paper-client-id", false, null);
+        var result = new org.dromara.quant.exchange.ExchangeGateway.OrderResult(null, "paper-client-id", "FILLED");
+        var service = new PaperExecutionRecoveryService(executions, capacity, orders, ledger,
+            new DataSourceTransactionManager(new DriverManagerDataSource(
+                "jdbc:h2:mem:paper-settle-cas-" + UUID.randomUUID(), "sa", "")));
+
+        assertThrows(IllegalStateException.class, () -> service.settle(candidate, request, result, 10, null));
+
+        assertEquals("PENDING", candidate.getExecutionStatus());
+        verify(ledger).upsert(eq(1L), eq(2L), eq(3L), eq(request), eq(result), eq(10), isNull());
+    }
+
+    @Test
     void refusesLatePaperSettlementAfterRecoveryHasAlreadyFinalizedTheExecution() {
         var executions = mock(QuantExecutionRecordMapper.class);
         var capacity = mock(OpenCapacityMapper.class);
