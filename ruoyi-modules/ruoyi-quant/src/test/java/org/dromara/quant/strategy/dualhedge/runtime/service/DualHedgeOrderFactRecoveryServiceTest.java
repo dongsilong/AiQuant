@@ -425,6 +425,9 @@ class DualHedgeOrderFactRecoveryServiceTest {
         var result = service.inspect(round, credential);
 
         assertEquals(DualHedgeLegStateResolver.OPEN, result.longLegStatus());
+        assertTrue(result.longExchangeOrderFound());
+        assertEquals(101L, round.getLongOrderId());
+        assertEquals("client-long", round.getLongClientOrderId());
         verify(closePersistenceService).persistRecoveredPartialClose(
             eq(state), any(QuantPosition.class), eq(round), eq("LONG"),
             eq(BigDecimal.ONE), eq(BigDecimal.ONE));
