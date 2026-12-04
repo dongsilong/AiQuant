@@ -399,6 +399,8 @@ class UnifiedTradeExecutionServiceTest {
             BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE, "TRADING");
         var service = new UnifiedTradeExecutionService(gateway, mock(LiveTradingGate.class), records, ledger, capacity,
             mock(org.dromara.quant.market.AccountPositionCache.class), balanceCache(), preparation(gateway));
+        var paperRecovery = mock(PaperExecutionRecoveryService.class);
+        service.setPaperExecutionRecovery(paperRecovery);
         var command = new OpenPositionCommand(1L, 2L, 3L, new ExchangeGateway.Credential("paper", "paper", "HMAC", "PAPER"),
             "BTCUSDT", "BUY", "MARKET", BigDecimal.ONE, BigDecimal.TEN, null, "paper-open", "PAPER", rule,
             null, null, null, BigDecimal.TEN, null, null, null, "paper-cycle");
@@ -410,9 +412,9 @@ class UnifiedTradeExecutionServiceTest {
         verify(capacity).reserve(command, BigDecimal.TEN, null, null, false);
         verify(records).tryCreatePending(eq(1L), eq(2L), eq(3L), eq("OPEN"), eq("BTCUSDT"), eq("paper-open"), anyString(), eq("PAPER"));
         verify(records, never()).accepted(any(), any(), anyString());
-        InOrder order = inOrder(ledger, records);
-        order.verify(ledger).upsert(eq(1L), eq(2L), eq(3L), any(), any(), any(), any());
-        order.verify(records).paperSettled(record);
+        verify(ledger, never()).upsert(any(), any(), any(), any(), any(), any(), any());
+        verify(records, never()).paperSettled(any());
+        verify(paperRecovery).settle(eq(record), any(), any(), any(), any());
         verify(gateway, never()).placeOrder(any());
         verify(gateway, never()).queryPositions(any(), any());
         verify(records, never()).markUnknown(any(), anyString());
