@@ -186,6 +186,7 @@ class ProtectionOrderJournalServiceTest {
     void reducedAlgoQuantityIsAcceptedOnlyWhenExactChildProvesFullFill() {
         var parent = local();
         parent.setQuantity(new BigDecimal("2"));
+        when(orders.insert(any(QuantOrder.class))).thenReturn(1);
         assertTrue(journal.bindChild(credential, parent, actual("BOTH"), child(91L), BigDecimal.ONE));
         verify(orders).insert(any(QuantOrder.class));
         verify(intents).recordVerifiedProtectionChild(1L, 2L, 3L, "BTCUSDT", "cycle-a", "LONG", "SELL", 91L, "child-client");
@@ -201,7 +202,7 @@ class ProtectionOrderJournalServiceTest {
             "TAKE_PROFIT_MARKET", new BigDecimal("118316"), BigDecimal.TEN, Instant.now(), new BigDecimal("118316"),
             true, false, 91L, BigDecimal.TEN);
         var filledChild = new ExchangeGateway.OrderSnapshot("BTCUSDT", 91L, "child-client", "SELL", "MARKET", "FILLED",
-            BigDecimal.ZERO, new BigDecimal("118316"), new BigDecimal("118316"), Instant.now(), BigDecimal.TEN);
+            BigDecimal.ZERO, new BigDecimal("118316"), new BigDecimal("118316"), Instant.now(), BigDecimal.TEN, "BOTH", true, Instant.now(), false);
         when(orders.insert(any(QuantOrder.class))).thenReturn(1);
 
         assertTrue(journal.bindChild(credential, parent, algo, filledChild, new BigDecimal("118315")));
@@ -229,7 +230,7 @@ class ProtectionOrderJournalServiceTest {
         var algo = new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 81L, "QFTP_test", "FINISHED", "SELL", "BOTH",
             "TAKE_PROFIT_MARKET", BigDecimal.ONE, BigDecimal.TEN, Instant.now(), new BigDecimal("0.5"), true, false, 91L, BigDecimal.TEN);
         var partialChild = new ExchangeGateway.OrderSnapshot("BTCUSDT", 91L, "child-client", "SELL", "MARKET", "CANCELED",
-            BigDecimal.ZERO, BigDecimal.ONE, new BigDecimal("0.5"), Instant.now(), BigDecimal.TEN);
+            BigDecimal.ZERO, BigDecimal.ONE, new BigDecimal("0.5"), Instant.now(), BigDecimal.TEN, "BOTH", true, Instant.now(), false);
         when(orders.insert(any(QuantOrder.class))).thenReturn(1);
 
         assertTrue(journal.bindChild(credential, local(), algo, partialChild, BigDecimal.ZERO));
@@ -283,7 +284,7 @@ class ProtectionOrderJournalServiceTest {
         var parent = local();
         parent.setQuantity(new BigDecimal("2"));
         var partialChild = new ExchangeGateway.OrderSnapshot("BTCUSDT", 91L, "child-client", "SELL", "MARKET", "CANCELED",
-            BigDecimal.ZERO, BigDecimal.ONE, new BigDecimal("0.5"), Instant.now(), BigDecimal.TEN);
+            BigDecimal.ZERO, BigDecimal.ONE, new BigDecimal("0.5"), Instant.now(), BigDecimal.TEN, "BOTH", true, Instant.now(), false);
         when(orders.insert(any(QuantOrder.class))).thenReturn(1);
 
         assertTrue(journal.bindChild(credential, parent, actual("BOTH"), partialChild, BigDecimal.ONE));
