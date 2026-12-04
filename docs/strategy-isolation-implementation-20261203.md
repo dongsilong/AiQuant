@@ -2219,3 +2219,39 @@ JUnit/Maven和真实 MySQL 多节点崩溃恢复测试尚未执行；H2/Mockito�
 - [ ] 最新 Java 25 Maven 测试通过
 - [ ] 全量迁移空库/旧库/部分迁移库矩阵演练
 - [ ] 目标环境脱敏结构快照、重复键预检和备份恢复验收
+
+## 2026-12-05 Maven 全量失败簇修复记录
+
+### Run 92 基线结果
+
+Run 92（head `61f9eb7`）完成后，Maven 汇总为 1675 tests、151 failures、320 errors、0 skipped。失败不是单一根因，主要包括测试夹具落后于当前结构、H2 未模拟 MySQL 函数、MyBatis XML 未加载、一个策略隔离依赖越界，以及若干断言未跟进现有投影语义。
+
+### 已实施的修复
+
+- `StrategyRuntimeSafetyTest`：将旧 `leaseValid` 反射字段改为 `LeaseSnapshot`，保留失租约立即 fencing 的断言。
+- `StrategyEntryGuardServiceTest`、`StrategyFillSyncCursorMapperTest`、`LiveDispatchLeaseEpochSqlTest`、`LiveOrderDispatcherTest`：H2 测试显式提供 UTC 时间函数；需要真实 SQL 的 Mapper 测试加载对应 XML，而不是只注册 Mapper interface。
+- `TradeDecisionRepositoryTest`：测试表补充生产 mapper 已使用的 `strategy_context` 字段。
+- `TradingReconciliationService`：恢复历史订单快照提交后对决策日志的异步修复调用，保持日志失败隔离，不在数据库写事务内发送异步日志事件。
+- `StrategySlopeTelemetryController`：改为依赖策略通用遥测订阅/监控端口；斜率 Hub/Monitor 实现端口，通用 runtime/controller 不再引用 `strategy.klineslope` 具体实现。
+- `StrategyPositionProjectionAuditTest`：订单 fixture 使用显式列清单，避免表结构增加列后位置式 INSERT 失配。
+- `StrategyPositionProjectionTransactionTest`、`StrategyPositionProjectionAuditTest`、`StrategyFillAuditServiceTest`：补充 H2 对 MySQL UTC_TIMESTAMP/DATE_FORMAT 的测试兼容；清除审计测试重复创建同一 lease 表的 fixture 错误。
+- `TradeCycleMapperSqlContractTest`：断言改为实际输出的 `last_close_fill.trade_time`，不再检查不存在的 `ce.close_event_time` 字段。
+- `TradeHistoryAssemblerTest`：更新冲突流的期望，要求首个冲突成交及同一账户/交易对/持仓方向后续成交全部保留为 UNKNOWN/RECONCILE_REQUIRED，不允许推断成有效周期。
+
+### 最新自动化验证
+
+- Run 132：`47392759083`，head `c00974e2`；MySQL 8.4 迁移步骤通过，Maven 仍执行中。
+- Run 133：`47393397720`，head `aa91bf68`；包含成交周期 SQL 契约修正，执行中。
+- Run 137：`47393560016`，head `c75a9c9c`；包含当前 H2 UTC 时间别名签名修正，刚触发，等待完整验证。
+- Run 92 只作为失败基线，不作为当前代码的验收结果。
+
+### 本阶段标记
+
+- [x] 租约快照测试 fixture 更新
+- [x] 策略遥测控制器依赖边界修复
+- [x] 历史订单决策日志修复路径恢复
+- [x] H2/MyBatis 测试夹具及 SQL mapper 加载修复（已提交，等待当前 CI 验证）
+- [x] 成交周期投影审计测试 fixture/断言修正（已提交，等待当前 CI 验证）
+- [ ] Run 137 Java 25 Maven 全量测试结果
+- [ ] 根据新失败汇总继续逐簇修复，不删除测试、不降低交易安全断言
+- [ ] 所有失败/错误归零并完成完整 Maven 构建
