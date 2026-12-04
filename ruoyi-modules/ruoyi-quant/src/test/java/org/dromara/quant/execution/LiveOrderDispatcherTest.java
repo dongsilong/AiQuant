@@ -396,4 +396,27 @@ class LiveOrderDispatcherTest {
 
     private record Fixture(LiveOrderDispatcher first, LiveOrderDispatcher other, LiveOrderDispatchMapper mapper, JdbcTemplate jdbc) {
     }
+
+    @Test
+    void protectionRecoveryCannotReleaseTheOtherOperationTypeTicket() throws Exception {
+        var f = fixture();
+        var create = f.first().begin(1L, "BTCUSDT", "create-key", "PROTECT_CREATE", "algo-create", null, null);
+        f.first().unknown(create);
+
+        assertFalse(f.other().recoverVerifiedProtection(1L, "BTCUSDT", "algo-create", "PROTECT_CANCEL", 501L));
+        assertEquals("create-key", f.mapper().activeDispatch(1L, "BTCUSDT").get("dispatchKey"));
+        assertEquals("UNKNOWN", f.mapper().ticketStatus(1L, "create-key"));
+        assertTrue(f.other().recoverVerifiedProtection(1L, "BTCUSDT", "algo-create", "PROTECT_CREATE", 501L));
+        assertNull(f.mapper().activeDispatch(1L, "BTCUSDT"));
+
+        var cancel = f.first().begin(1L, "BTCUSDT", "cancel-key", "PROTECT_CANCEL", "algo-cancel", null, null);
+        f.first().unknown(cancel);
+
+        assertFalse(f.other().recoverVerifiedProtection(1L, "BTCUSDT", "algo-cancel", "PROTECT_CREATE", 502L));
+        assertEquals("cancel-key", f.mapper().activeDispatch(1L, "BTCUSDT").get("dispatchKey"));
+        assertEquals("UNKNOWN", f.mapper().ticketStatus(1L, "cancel-key"));
+        assertTrue(f.other().recoverVerifiedProtection(1L, "BTCUSDT", "algo-cancel", "PROTECT_CANCEL", 502L));
+        assertNull(f.mapper().activeDispatch(1L, "BTCUSDT"));
+    }
+
 }
