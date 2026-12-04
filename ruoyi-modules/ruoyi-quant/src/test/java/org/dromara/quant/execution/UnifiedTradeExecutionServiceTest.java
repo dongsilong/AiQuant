@@ -408,6 +408,7 @@ class UnifiedTradeExecutionServiceTest {
         assertTrue(result.accepted());
         assertEquals("FILLED", result.status());
         verify(capacity).reserve(command, BigDecimal.TEN, null, null, false);
+        verify(records).tryCreatePending(eq(1L), eq(2L), eq(3L), eq("OPEN"), eq("BTCUSDT"), eq("paper-open"), anyString(), eq("PAPER"));
         verify(records, never()).accepted(any(), any(), anyString());
         InOrder order = inOrder(ledger, records);
         order.verify(ledger).upsert(eq(1L), eq(2L), eq(3L), any(), any(), any(), any());
