@@ -12,6 +12,7 @@ import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.sql.Timestamp;
 import java.util.Objects;
 import java.util.UUID;
 
@@ -19,11 +20,15 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
 @Tag("dev")
-class StrategyFillJournalMapperTest {
+public class StrategyFillJournalMapperTest {
+    public static Timestamp utcTimestamp(Integer precision) {
+        return Timestamp.from(java.time.Instant.now());
+    }
     @Test
     void storesNullableRawFactsAndExposesRetryAndUnresolvedQueries() throws Exception {
         var source = new DriverManagerDataSource("jdbc:h2:mem:fill_journal_" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE", "sa", "");
         var jdbc = new JdbcTemplate(source);
+        jdbc.execute("CREATE ALIAS UTC_TIMESTAMP FOR \"org.dromara.quant.execution.mapper.StrategyFillJournalMapperTest.utcTimestamp\"");
         jdbc.execute("""
             CREATE TABLE quant_strategy_fill_journal (
               id BIGINT PRIMARY KEY, credential_id BIGINT NOT NULL, symbol VARCHAR(32) NOT NULL,
