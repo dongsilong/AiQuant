@@ -1,6 +1,7 @@
 package org.dromara.quant.strategy;
 
 import org.dromara.quant.strategy.domain.QuantStrategy;
+import org.dromara.quant.strategy.klineslope.KlineSlopeRateStrategy;
 import org.dromara.quant.strategy.domain.QuantStrategyInstance;
 import org.junit.jupiter.api.Test;
 
@@ -77,7 +78,7 @@ class StrategyRuntimeExtensionCoordinatorTest {
         when(extension.descriptor()).thenReturn(new StrategyDescriptor("pending", "1.0", "pending", Map.of()));
         when(extension.hasUnresolvedRuntimeState(10L)).thenReturn(true);
         StrategyRuntimeExtensionCoordinator coordinator = coordinator(extension);
-        StrategyPlugin ordinary = new TestPlugin("ordinary", "1.0");
+        StrategyPlugin ordinary = new KlineSlopeRateStrategy();
 
         assertTrue(coordinator.hasUnresolvedRuntimeState(extension, 10L));
         assertFalse(coordinator.hasUnresolvedRuntimeState(ordinary, 10L));
