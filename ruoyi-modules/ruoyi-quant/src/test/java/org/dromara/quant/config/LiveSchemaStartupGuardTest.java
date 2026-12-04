@@ -47,6 +47,10 @@ class LiveSchemaStartupGuardTest {
         assertTrue(error.getMessage().contains("V20261117_01__credential_runtime_version.sql"));
         assertTrue(error.getMessage().contains("missingExecutionRunModeColumns"));
         assertTrue(error.getMessage().contains("V20261204_01__execution_record_run_mode.sql"));
+        assertTrue(error.getMessage().contains("V20261125_03__dual_hedge_signal_execution_snapshot.sql"));
+        assertTrue(error.getMessage().contains("V20261202_09__dual_hedge_reference_open_price.sql"));
+        assertTrue(error.getMessage().contains("V20261203_01__dual_hedge_leg_status_length.sql"));
+        assertTrue(error.getMessage().contains("missingHedgeRoundLegStatusColumns"));
         assertTrue(error.getMessage().contains("V20261201_01__strategy_instance_created_at.sql"));
         assertTrue(error.getMessage().contains("V20261201_02__strategy_instance_fill_projection_verified_through.sql"));
         assertTrue(error.getMessage().contains("V20261201_02__strategy_instance_fill_projection_verified_through.sql"));
