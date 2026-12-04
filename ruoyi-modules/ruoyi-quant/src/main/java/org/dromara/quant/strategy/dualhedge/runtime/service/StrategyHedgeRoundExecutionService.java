@@ -151,13 +151,27 @@ public class StrategyHedgeRoundExecutionService {
     }
 
     private void releaseUnsubmittedReservations(QuantStrategyHedgeRound round) {
-        try {
-            executionService.releaseUnsubmittedOpenReservations(round.getCredentialId(),
-                List.of(round.getLongIdempotencyKey(), round.getShortIdempotencyKey()));
-        } catch (RuntimeException ex) {
-            log.error("双开轮次未派发腿的容量预留释放失败 hedgeRoundKey={} credentialId={} symbol={}",
-                round.getHedgeRoundKey(), round.getCredentialId(), round.getSymbol(), ex);
+        List<String> idempotencyKeys = new java.util.ArrayList<>(2);
+        if (isDefinitelyUnsubmitted(round.getLongLegStatus())) {
+            idempotencyKeys.add(round.getLongIdempotencyKey());
         }
+        if (isDefinitelyUnsubmitted(round.getShortLegStatus())) {
+            idempotencyKeys.add(round.getShortIdempotencyKey());
+        }
+        if (idempotencyKeys.isEmpty()) {
+            return;
+        }
+        try {
+            executionService.releaseUnsubmittedOpenReservations(round.getCredentialId(), idempotencyKeys);
+        } catch (RuntimeException ex) {
+            log.error("双开轮次未派发腿的容量预留释放失败 hedgeRoundKey={} credentialId={} symbol={} idempotencyKeys={}",
+                round.getHedgeRoundKey(), round.getCredentialId(), round.getSymbol(), idempotencyKeys, ex);
+        }
+    }
+
+    private static boolean isDefinitelyUnsubmitted(String legStatus) {
+        return StrategyHedgeRoundService.LEG_NOT_STARTED.equals(legStatus)
+            || StrategyHedgeRoundService.LEG_FAILED.equals(legStatus);
     }
 
     private DispatchResult dispatchLeg(QuantStrategyHedgeRound round, QuantCredential credential, QuantStrategy strategy,
