@@ -27,7 +27,7 @@ class ClosedOpenReservationPreparationTest {
 
     private TradeExecutionApplicationService service() {
         var service = new TradeExecutionApplicationService(mock(QuantCredentialMapper.class), mock(QuantSymbolMapper.class), mock(QuantRiskConfigMapper.class),
-            mock(RiskDecisionService.class), mock(TradeExecutionPort.class), new QuantProperties(), gateway, mock(QuantPositionMapper.class), mock(PaperTradingService.class),
+            mock(RiskDecisionService.class), mock(TradeExecutionPort.class), mock(ExecutionRecordService.class), new QuantProperties(), gateway, mock(QuantPositionMapper.class), mock(PaperTradingService.class),
             mock(TradingPreparationService.class));
         ReflectionTestUtils.setField(service, "positionCache", positions);
         ReflectionTestUtils.setField(service, "openCapacityService", capacity);
