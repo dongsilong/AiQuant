@@ -31,6 +31,15 @@ WHERE credential_id=#{credentialId} AND idempotency_key=#{key} AND status='RESER
    position_side, reserved_margin, status, created_at, updated_at)
 VALUES (#{credentialId}, #{key}, #{strategyId}, #{instanceId}, #{symbol},
         #{direction}, #{margin}, 'RESERVED', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)]]></insert>
+    <update id="reactivateReservation" timeout="3"><![CDATA[UPDATE quant_open_capacity
+SET status='RESERVED', reserved_margin=#{margin}, created_at=CURRENT_TIMESTAMP, updated_at=CURRENT_TIMESTAMP
+WHERE credential_id=#{credentialId} AND idempotency_key=#{key} AND status='RELEASED'
+  AND ((strategy_id=#{strategyId}) OR (strategy_id IS NULL AND #{strategyId} IS NULL))
+  AND ((instance_id=#{instanceId}) OR (instance_id IS NULL AND #{instanceId} IS NULL))
+  AND UPPER(symbol)=UPPER(#{symbol}) AND UPPER(position_side)=UPPER(#{direction})
+  AND reserved_margin=#{margin}]]></update>
+    <select id="countReservation" resultType="int" timeout="3"><![CDATA[SELECT COUNT(1) FROM quant_open_capacity
+WHERE credential_id=#{credentialId} AND idempotency_key=#{key}]]></select>
     <select id="countActiveLocalPositions" resultType="java.lang.Long" timeout="3"><![CDATA[SELECT COUNT(*) FROM quant_position WHERE credential_id=#{credentialId}
   AND symbol=#{symbol} AND (quantity<>0 OR quantity IS NULL)]]></select>
     <select id="closedKeys" resultType="java.lang.String" timeout="3"><![CDATA[SELECT r.idempotency_key FROM quant_open_capacity r
