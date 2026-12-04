@@ -71,7 +71,8 @@ public class LiveSchemaStartupGuard implements ApplicationRunner {
         "quant_strategy_hedge_round|instance_id", "quant_strategy_hedge_round|credential_id",
         "quant_strategy_hedge_round|symbol", "quant_strategy_hedge_round|status",
         "quant_strategy_hedge_round|reference_price", "quant_strategy_hedge_round|signal_event_time",
-        "quant_strategy_hedge_round|reference_open_price");
+        "quant_strategy_hedge_round|reference_open_price", "quant_strategy_hedge_round|hedge_round_key",
+        "quant_strategy_hedge_round|entry_kline_open_time", "quant_strategy_hedge_round|active_scope_key");
     private static final Set<String> EXECUTION_RUN_MODE_COLUMNS = Set.of("run_mode");
 
     private static final Set<String> UNIQUE = Set.of("quant_strategy_runtime_lease|credential_id,symbol,lease_type,scope_strategy_id", "quant_strategy_entry_guard|credential_id,symbol,kline_open_time",
@@ -80,6 +81,9 @@ public class LiveSchemaStartupGuard implements ApplicationRunner {
         "quant_strategy_fill_allocation|credential_id,symbol,exchange_trade_id", "quant_strategy_fill_journal|credential_id,symbol,exchange_trade_id",
         "quant_trade_history_collection_lease|credential_id,symbol", "quant_financial_event|credential_id,event_identity_key", "quant_financial_event_sync_cursor|credential_id",
         "quant_live_recovery_case|credential_id,symbol,active_case_key",
+        "quant_strategy_hedge_round|hedge_round_key",
+        "quant_strategy_hedge_round|instance_id,symbol,entry_kline_open_time",
+        "quant_strategy_hedge_round|active_scope_key",
         "quant_live_account_settings_intent|credential_id,symbol", "quant_strategy_order_intent|credential_id,symbol,client_order_id",
         "quant_strategy_pre_dispatch_intent|credential_id,idempotency_key", "quant_position_sync_fence|credential_id");
 
@@ -159,7 +163,13 @@ public class LiveSchemaStartupGuard implements ApplicationRunner {
             if (missingUnique.contains("quant_strategy_position_state|instance_id,leg_key")) {
                 requiredMigrations.add("script/sql/quant/V20261125_01__dual_hedge_position_state.sql");
             }
-            if (missingTables.contains("quant_strategy_hedge_round")) {
+            if (missingTables.contains("quant_strategy_hedge_round")
+                || missingUnique.contains("quant_strategy_hedge_round|hedge_round_key")
+                || missingUnique.contains("quant_strategy_hedge_round|instance_id,symbol,entry_kline_open_time")
+                || missingUnique.contains("quant_strategy_hedge_round|active_scope_key")
+                || missingRuntimeLeaseDependencyColumns.contains("quant_strategy_hedge_round|hedge_round_key")
+                || missingRuntimeLeaseDependencyColumns.contains("quant_strategy_hedge_round|entry_kline_open_time")
+                || missingRuntimeLeaseDependencyColumns.contains("quant_strategy_hedge_round|active_scope_key")) {
                 requiredMigrations.add("script/sql/quant/V20261125_02__dual_hedge_round.sql");
             }
             if (missingTables.contains("quant_strategy_fill_journal")
