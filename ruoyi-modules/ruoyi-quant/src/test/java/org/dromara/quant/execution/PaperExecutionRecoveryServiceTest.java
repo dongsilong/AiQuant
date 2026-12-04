@@ -1,0 +1,126 @@
+package org.dromara.quant.execution;
+
+import org.dromara.quant.execution.domain.QuantExecutionRecord;
+import org.dromara.quant.execution.mapper.QuantExecutionRecordMapper;
+import org.dromara.quant.order.domain.QuantOrder;
+import org.dromara.quant.order.mapper.QuantOrderMapper;
+import org.dromara.quant.risk.mapper.OpenCapacityMapper;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+
+import java.math.BigDecimal;
+import java.util.List;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+
+@Tag("dev")
+class PaperExecutionRecoveryServiceTest {
+    private static PaperExecutionRecoveryService service(QuantExecutionRecordMapper executions,
+                                                         OpenCapacityMapper capacity, QuantOrderMapper orders) {
+        var manager = new DataSourceTransactionManager(new DriverManagerDataSource(
+            "jdbc:h2:mem:paper-recovery-" + UUID.randomUUID(), "sa", ""));
+        return new PaperExecutionRecoveryService(executions, capacity, orders, manager);
+    }
+
+    private static QuantExecutionRecord record() {
+        var record = new QuantExecutionRecord();
+        record.setId(10L);
+        record.setCredentialId(1L);
+        record.setStrategyId(2L);
+        record.setStrategyInstanceId(3L);
+        record.setOperationType("OPEN");
+        record.setRunMode("PAPER");
+        record.setSymbol("BTCUSDT");
+        record.setIdempotencyKey("paper-open-10");
+        record.setExecutionStatus("PENDING");
+        return record;
+    }
+
+    private static QuantOrder filledOrder() {
+        var order = new QuantOrder();
+        order.setCredentialId(1L);
+        order.setStrategyId(2L);
+        order.setStrategyInstanceId(3L);
+        order.setSymbol("BTCUSDT");
+        order.setIdempotencyKey("paper-open-10");
+        order.setStatus("FILLED");
+        order.setOriginalQuantity(BigDecimal.ONE);
+        order.setExecutedQuantity(BigDecimal.ONE);
+        return order;
+    }
+
+    @Test
+    void restoresConfirmedStateWhenCompleteLocalPaperOrderExists() {
+        var executions = mock(QuantExecutionRecordMapper.class);
+        var capacity = mock(OpenCapacityMapper.class);
+        var orders = mock(QuantOrderMapper.class);
+        when(capacity.lockCredential(1L)).thenReturn(List.of(1L));
+        when(executions.selectPaperPendingForUpdate(eq(10L), any())).thenReturn(record());
+        when(orders.selectList(any())).thenReturn(List.of(filledOrder()));
+        when(executions.markPaperSettled(eq(10L), any())).thenReturn(1);
+
+        service(executions, capacity, orders).recover(record());
+
+        verify(executions).markPaperSettled(eq(10L), any());
+        verify(executions, never()).markPaperFailed(anyLong(), any());
+        verify(capacity, never()).releaseFailed(anyLong(), anyString());
+    }
+
+    @Test
+    void failsAndReleasesCapacityWhenNoLocalPaperOrderExists() {
+        var executions = mock(QuantExecutionRecordMapper.class);
+        var capacity = mock(OpenCapacityMapper.class);
+        var orders = mock(QuantOrderMapper.class);
+        when(capacity.lockCredential(1L)).thenReturn(List.of(1L));
+        when(executions.selectPaperPendingForUpdate(eq(10L), any())).thenReturn(record());
+        when(orders.selectList(any())).thenReturn(List.of());
+        when(executions.markPaperFailed(eq(10L), any())).thenReturn(1);
+        when(capacity.countReserved(1L, "paper-open-10")).thenReturn(0);
+
+        service(executions, capacity, orders).recover(record());
+
+        var order = inOrder(executions, capacity);
+        order.verify(executions).markPaperFailed(eq(10L), any());
+        order.verify(capacity).releaseFailed(1L, "paper-open-10");
+        order.verify(capacity).countReserved(1L, "paper-open-10");
+    }
+
+    @Test
+    void keepsPendingWhenLocalPaperOrderConflictsWithExecutionIdentity() {
+        var executions = mock(QuantExecutionRecordMapper.class);
+        var capacity = mock(OpenCapacityMapper.class);
+        var orders = mock(QuantOrderMapper.class);
+        when(capacity.lockCredential(1L)).thenReturn(List.of(1L));
+        when(executions.selectPaperPendingForUpdate(eq(10L), any())).thenReturn(record());
+        var conflicting = filledOrder();
+        conflicting.setSymbol("ETHUSDT");
+        when(orders.selectList(any())).thenReturn(List.of(conflicting));
+
+        assertThrows(IllegalStateException.class, () -> service(executions, capacity, orders).recover(record()));
+
+        verify(executions, never()).markPaperSettled(anyLong(), any());
+        verify(executions, never()).markPaperFailed(anyLong(), any());
+        verify(capacity, never()).releaseFailed(anyLong(), anyString());
+    }
+
+    @Test
+    void refusesToFinishWhenFailedReservationRemainsAfterRelease() {
+        var executions = mock(QuantExecutionRecordMapper.class);
+        var capacity = mock(OpenCapacityMapper.class);
+        var orders = mock(QuantOrderMapper.class);
+        when(capacity.lockCredential(1L)).thenReturn(List.of(1L));
+        when(executions.selectPaperPendingForUpdate(eq(10L), any())).thenReturn(record());
+        when(orders.selectList(any())).thenReturn(List.of());
+        when(executions.markPaperFailed(eq(10L), any())).thenReturn(1);
+        when(capacity.countReserved(1L, "paper-open-10")).thenReturn(1);
+
+        assertThrows(IllegalStateException.class, () -> service(executions, capacity, orders).recover(record()));
+
+        verify(capacity).releaseFailed(1L, "paper-open-10");
+    }
+}
