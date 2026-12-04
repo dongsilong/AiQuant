@@ -105,12 +105,17 @@ assert_value() {
 assert_value "SELECT recovery_mode FROM quant_live_recovery_case WHERE id=1" "TICKETED"
 assert_value "SELECT CONCAT(status, '|', long_leg_status, '|', short_leg_status) FROM quant_strategy_hedge_round WHERE id=1" "OPEN|NOT_STARTED|NOT_STARTED"
 assert_value "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='quant_strategy_hedge_round' AND column_name IN ('reference_price','signal_event_time','reference_open_price')" "3"
-assert_value "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='quant_strategy_hedge_round' AND column_name IN ('long_leg_status','short_leg_status') AND data_type='varchar' AND character_maximum_length >= 40 AND is_nullable='NO'" "2"
+assert_value "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='quant_strategy_hedge_round' AND column_name IN ('long_leg_status','short_leg_status') AND data_type='varchar' AND character_maximum_length >= 40 AND is_nullable='NO' AND column_default='NOT_STARTED'" "2"
 
 assert_value "SELECT GROUP_CONCAT(column_name ORDER BY seq_in_index SEPARATOR ',') FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name='quant_strategy_position_state' AND index_name='uk_quant_strategy_position_state_instance_leg'" "instance_id,leg_key"
 assert_value "SELECT GROUP_CONCAT(column_name ORDER BY seq_in_index SEPARATOR ',') FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name='quant_strategy_runtime_lease' AND index_name='uk_quant_runtime_lease_scope'" "credential_id,symbol,lease_type,scope_strategy_id"
 assert_value "SELECT leg_key FROM quant_strategy_position_state WHERE id=1" "SINGLE"
 assert_value "SELECT CONCAT(lease_type, '|', scope_strategy_id) FROM quant_strategy_runtime_lease WHERE id=1" "TRADE|0"
+
+# A partially drifted column with the right length but wrong default must be repaired.
+mysql_cmd -e "ALTER TABLE quant_strategy_hedge_round MODIFY COLUMN long_leg_status VARCHAR(40) NOT NULL DEFAULT 'BROKEN'"
+mysql_cmd < "$migration_dir/V20261203_01__dual_hedge_leg_status_length.sql"
+assert_value "SELECT column_default FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='quant_strategy_hedge_round' AND column_name='long_leg_status'" "NOT_STARTED"
 
 # Same-name but structurally incorrect indexes must block migration, never be silently accepted.
 mysql_cmd <<'SQL'
