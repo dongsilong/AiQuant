@@ -32,7 +32,7 @@ class DualHedgeLegClosePersistenceServiceTest {
         service.persistClosed(state, position);
 
         verify(positionMapper).updatePositionQuantityIfUnchanged(eq(201L), eq(3L), eq("BTCUSDT"), eq("LONG"),
-            eq(new BigDecimal("2")), eq(position.getUpdatedAt()), eq(BigDecimal.ZERO), any());
+            eq(new BigDecimal("2")), eq(LocalDateTime.of(2026, 12, 4, 12, 0)), eq(BigDecimal.ZERO), any());
         verify(roundService).markLegClosed("round-1", "LONG");
         verify(stateService).markClosedAwaitingCandleFence(state);
         InOrder order = inOrder(positionMapper, roundService, stateService);
@@ -51,7 +51,7 @@ class DualHedgeLegClosePersistenceServiceTest {
         state.setPendingOrderTime(System.currentTimeMillis());
         state.setPendingTargetQuantity(new BigDecimal("2"));
         QuantPosition position = position();
-        when(positionMapper.updateById(position)).thenReturn(1);
+        when(positionMapper.updatePositionQuantityIfUnchanged(any(), any(), any(), any(), any(), any(), any(), any())).thenReturn(1);
         when(roundService.findByRoundKey("round-1")).thenReturn(round());
 
         service.persistClosed(state, position);
@@ -73,7 +73,7 @@ class DualHedgeLegClosePersistenceServiceTest {
         state.setFirstTakeProfitExecutedQty(BigDecimal.ZERO);
         state.setFirstTakeProfitLocalExecutedQty(BigDecimal.ZERO);
         QuantPosition position = position();
-        when(positionMapper.updateById(position)).thenReturn(1);
+        when(positionMapper.updatePositionQuantityIfUnchanged(any(), any(), any(), any(), any(), any(), any(), any())).thenReturn(1);
         when(roundService.findByRoundKey("round-1")).thenReturn(round());
         doAnswer(invocation -> {
             QuantStrategyPositionState pending = invocation.getArgument(0);
@@ -105,7 +105,28 @@ class DualHedgeLegClosePersistenceServiceTest {
             state, position, round(), "LONG", BigDecimal.ONE, BigDecimal.ONE));
         assertEquals(BigDecimal.ONE, state.getFirstTakeProfitExecutedQty());
         verify(positionMapper).updatePositionQuantityIfUnchanged(eq(201L), eq(3L), eq("BTCUSDT"), eq("LONG"),
-            eq(new BigDecimal("2")), eq(position.getUpdatedAt()), eq(BigDecimal.ONE), any());
+            eq(new BigDecimal("2")), eq(LocalDateTime.of(2026, 12, 4, 12, 0)), eq(BigDecimal.ONE), any());
+    }
+
+    @Test
+    void refusesRecoveredPartialCloseWhenLocalPositionChangedConcurrently() {
+        QuantStrategyPositionState state = state();
+        state.setStatus("EXIT_PENDING");
+        state.setPendingAction("FIRST_TAKE_PROFIT");
+        state.setPendingIdempotencyKey("partial-close");
+        state.setPendingOrderTime(System.currentTimeMillis());
+        state.setPendingTargetQuantity(new BigDecimal("2"));
+        QuantPosition position = position();
+        when(roundService.findByRoundKey("round-1")).thenReturn(round());
+        when(positionMapper.updatePositionQuantityIfUnchanged(any(), any(), any(), any(), any(), any(), any(), any())).thenReturn(0);
+
+        assertThrows(IllegalStateException.class, () -> service.persistRecoveredPartialClose(
+            state, position, round(), "LONG", BigDecimal.ONE, BigDecimal.ONE));
+
+        assertEquals("EXIT_PENDING", state.getStatus());
+        verify(positionMapper).updatePositionQuantityIfUnchanged(any(), any(), any(), any(), any(), any(), any(), any());
+        verifyNoInteractions(stateService);
+        verify(roundService, never()).markLegClosed(anyString(), anyString());
     }
 
     @Test
