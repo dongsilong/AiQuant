@@ -164,6 +164,8 @@ class LiveSchemaStartupGuardTest {
         when(mapper.positionCycleKeyColumns()).thenReturn(List.of());
         when(mapper.fillCollectionWatermarkColumns()).thenReturn(List.of());
         when(mapper.strategyInstanceCreationColumns()).thenReturn(List.of());
+        when(mapper.strategyFillProjectionColumns()).thenReturn(List.of());
+        when(mapper.runtimeLeaseDependencyColumns()).thenReturn(List.of());
         when(mapper.executionRunModeColumns()).thenReturn(List.of());
 
         var error = assertThrows(IllegalStateException.class, new LiveSchemaStartupGuard(mapper)::verify);
@@ -172,6 +174,11 @@ class LiveSchemaStartupGuardTest {
         assertTrue(error.getMessage().contains("missingDispatchColumns="));
         assertTrue(error.getMessage().contains("quant_order_dispatch_ticket|exchange_order_id|bigint|YES"));
         assertTrue(error.getMessage().contains("quant_live_dispatch_guard|active_dispatch_key|varchar|YES|160"));
+        assertTrue(error.getMessage().contains("missingRuntimeLeaseDependencyColumns="));
+        assertTrue(error.getMessage().contains("V20261125_02__dual_hedge_round.sql"));
+        assertTrue(error.getMessage().contains("V20261116_01__credential_effective_time.sql"));
+        assertTrue(error.getMessage().contains("V20261202_07__order_fill_history_verification.sql"));
+        assertTrue(error.getMessage().contains("V20261117_01__credential_runtime_version.sql"));
     }
 
     @Test
