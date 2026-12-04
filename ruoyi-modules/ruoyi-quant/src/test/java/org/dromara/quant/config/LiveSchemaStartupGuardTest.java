@@ -146,6 +146,35 @@ class LiveSchemaStartupGuardTest {
         assertTrue(ex.getMessage().contains("V20261016_01__close_candle_entry_guard.sql"));
     }
 
+
+    @Test
+    void refusesStartupWhenHedgeRoundIdentityIndexesAreMissing() {
+        var mapper = mock(LiveSchemaContractMapper.class);
+        when(mapper.innodbTables()).thenReturn(List.of("quant_strategy_hedge_round"));
+        when(mapper.uniqueContracts()).thenReturn(List.of());
+        when(mapper.primaryContracts()).thenReturn(List.of());
+        when(mapper.dispatchColumns()).thenReturn(List.of());
+        when(mapper.leaseEpochColumns()).thenReturn(List.of());
+        when(mapper.entryGuardColumns()).thenReturn(List.of());
+        when(mapper.protectionOwnerColumns()).thenReturn(List.of());
+        when(mapper.positionReturnRateColumns()).thenReturn(List.of());
+        when(mapper.orderBalanceSnapshotColumns()).thenReturn(List.of());
+        when(mapper.positionCycleKeyColumns()).thenReturn(List.of());
+        when(mapper.fillCollectionWatermarkColumns()).thenReturn(List.of());
+        when(mapper.strategyInstanceCreationColumns()).thenReturn(List.of());
+        when(mapper.strategyFillProjectionColumns()).thenReturn(List.of());
+        when(mapper.runtimeLeaseDependencyColumns()).thenReturn(List.of());
+        when(mapper.executionRunModeColumns()).thenReturn(List.of());
+        when(mapper.hedgeRoundLegStatusColumns()).thenReturn(List.of());
+
+        var error = assertThrows(IllegalStateException.class, new LiveSchemaStartupGuard(mapper)::verify);
+
+        assertTrue(error.getMessage().contains("quant_strategy_hedge_round|hedge_round_key"));
+        assertTrue(error.getMessage().contains("quant_strategy_hedge_round|instance_id,symbol,entry_kline_open_time"));
+        assertTrue(error.getMessage().contains("quant_strategy_hedge_round|active_scope_key"));
+        assertTrue(error.getMessage().contains("V20261125_02__dual_hedge_round.sql"));
+    }
+
     @Test
     void refusesStartupWhenMetadataCannotBeRead() {
         var mapper = mock(LiveSchemaContractMapper.class);
