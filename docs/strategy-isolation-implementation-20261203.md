@@ -935,3 +935,16 @@
 - 生产代码提交：72eb01c41da5dbf887625f6e1609b4057b58ae9f（ExecutionRecordService）、ba709260af3c003ba2401e09f980dc556c7b312e（StrategyRuntimeService）。
 - 测试源码提交：9d9ecb65af0e29494eaf96cd4901c9c8355eee2e、894c061659965a4f6e14ffc2681dad7fbf38d28a；StrategyRuntimeSafetyTest最新Blob SHA：7aa6ce242a9bd94333db148d81a4daf6f1ec5059。
 - 最新Blob SHA将在本轮回读后补充。JUnit/Maven尚未运行；JDK 25与Maven环境不可用。总体代码实施暂更新为76%，验证验收仍为58%。
+
+### 2026-12-04 OPEN_PENDING恢复后的容量、租约与状态收敛审查
+
+- 追踪UnifiedTradeExecutionService.execute()顺序确认：执行记录reserve()在前，OpenCapacityService.reserve()在后；LIVE派发票据与TESTNET预派发意图更晚，均位于执行记录创建和租约/准备校验之后。因此，恢复分支在账户锁内证明幂等记录不存在时，不存在由该次请求创建的保证金预留、LIVE dispatch ticket或TESTNET预派发意图，无需调用这些资源的释放接口。
+- 进一步核对reserve()的前置普通find()与tryCreatePending()：二者之间确有一个窄窗口，旧节点可能在恢复证明后才尝试插入执行记录。该窗口不能仅凭账户锁消除；但旧节点StrategyRuntimeLeaseService的ownerTokenPrefix是JVM启动时生成的UUID，租约接管后旧JVM的owner token不再匹配。统一执行服务在容量预留之后、创建LIVE/TESTNET派发票据及交易所请求之前重新校验当前租约；旧节点校验失败走exchangeAttempted=false路径，将迟到创建的执行记录标记FAILED，并尝试释放其容量预留，不会派单。若旧执行记录在恢复账户锁检查前已创建，恢复证明会看到该记录并拒绝关闭PENDING。
+- 因此，可能出现的迟到副作用仅是旧节点创建一条最终FAILED的执行记录；其不具备交易所订单身份，不会成为UNKNOWN，也不会产生第二笔交易所请求。该失败记录由既有执行记录和容量恢复流程收敛。Binance请求边界仍存在既有的跨系统非原子窗口（交易所不接受本地租约fencing token），本轮没有扩大或声称消除该限制。
+- entryGuard释放只针对pending幂等键解析出的实例、凭证、交易对和K线时间。恢复时本地持仓与交易所快照均为空；执行记录不存在也意味着统一执行流程尚未执行容量预留。markClosed后立即重新读取数据库状态赋给runtime.state，避免内存状态继续引用已清除pending字段的旧对象。保护清理门禁不在此处强制清除；此前开仓准入必须先通过保护清理证明，且本次没有创建新保护单。
+- 发现一个真实状态清理遗漏：StrategyPositionStateService.markClosed()没有将pendingNotFoundConfirmations归零，而clearPendingOrderFacts()会归零。现已在markClosed()补充归零，保持其原有清除pendingTargetQuantity的语义（双开策略专属字段仍由关闭流程显式清除）。
+- 新增StrategyPositionStateServiceTest.markClosedResetsPendingNotFoundCounterAndClearsStrategyTarget，覆盖关闭后公共待确认计数、待处理身份、策略专属目标和恢复标志全部归零。
+- 未修改容量服务、租约服务、派发票据状态机、交易所请求流程或数据库结构。
+- 生产代码提交：37cce9fadabdf96a2a54a382a9710c22a6a13516。
+- 测试源码提交：5844a721cb2deeecd92c3ee38d935a54de773290。
+- 最新Blob SHA待回读确认。JUnit/Maven仍未运行；本轮仅完成静态调用链核验与测试源码补充。
