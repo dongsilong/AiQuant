@@ -506,6 +506,7 @@ class OpenCapacityServiceTest {
         var manager = new DataSourceTransactionManager(f.jdbc.getDataSource());
         var openTransaction = new TransactionTemplate(manager);
         var openLocked = new CountDownLatch(1);
+        var releaseStarted = new CountDownLatch(1);
         var allowOpenCommit = new CountDownLatch(1);
 
         try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
@@ -525,7 +526,22 @@ class OpenCapacityServiceTest {
                 }
             }));
             assertTrue(openLocked.await(5, TimeUnit.SECONDS));
-            Future<?> releasing = executor.submit(() -> f.first.releaseNotDispatched(1L, "open-wins"));
+            Future<?> releasing = executor.submit(() -> {
+                releaseStarted.countDown();
+                f.first.releaseNotDispatched(1L, "open-wins");
+            });
+            assertTrue(releaseStarted.await(5, TimeUnit.SECONDS));
+            long lockWaitDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            int blockedSessions = 0;
+            while (System.nanoTime() < lockWaitDeadline) {
+                blockedSessions = f.jdbc.queryForObject(
+                    "SELECT COUNT(*) FROM INFORMATION_SCHEMA.SESSIONS WHERE BLOCKER_ID IS NOT NULL", Integer.class);
+                if (blockedSessions > 0) {
+                    break;
+                }
+                Thread.onSpinWait();
+            }
+            assertTrue(blockedSessions > 0, "释放事务必须确实等待 OPEN 持有的账户行锁");
             allowOpenCommit.countDown();
             opening.get(5, TimeUnit.SECONDS);
             releasing.get(5, TimeUnit.SECONDS);
