@@ -359,3 +359,15 @@
 - 新增 `QuantTradeNotificationServiceTest` 两个测试源码：PAPER 开仓通知重复调用只创建一个任务；执行记录已完成结算但通知任务缺失时可从订单事实补建。测试未实际运行。
 - 修改文件：`QuantTradeNotificationQueryMapper.java`、`QuantTradeNotificationService.java`、`StrategyOpenLifecycleService.java`、`StrategyRuntimeService.java`、`QuantTradeNotificationServiceTest.java`。无新增迁移；依赖现有 `V20261107_03__quant_order_average_price.sql` 和 `V20261203_03__notification_outbox_dedup.sql`。
 - 当前进度调整为实施 60%、验证 58%：本轮 4.4 已完成代码实施和测试源码补充，但 Maven/JUnit 未运行、MySQL SQL/唯一索引与多实例并发未验证，故 4.4 仍保持未验收状态。保护初始化与通知的端到端生命周期、外部投递极窄窗口仍待验证/处理。
+
+
+### 2026-12-04 PAPER 开仓恢复后的保护初始化补偿
+
+- 检查 `StrategyRuntimeService.reconcilePaperPendingExecution` 后发现：当 PAPER 执行记录已 CONFIRMED、持仓已由执行恢复服务创建，但策略 Runtime 仍停留在 OPEN_PENDING 时，原恢复分支只加载持仓、更新状态并清除 pending 字段；随后直接返回。
+- 该路径未调用 `freezeFilledProtection`、`ensureHardStop` 或 `syncPluginProtections`。因此恢复后的持仓可能已被标记 OPEN 且清除恢复门禁，却没有重新进入保护初始化。
+- 已修复该分支：恢复持仓后同步补齐 entryPrice、initialPositionQty、initialMargin，冻结保护事实；将 recoveryRequired 保持为 true、标记 protectionDegraded；保存状态后调用现有硬止损同步入口，并在有效价格可用时调用插件动态保护同步。
+- 动态保护仍通过 StrategyPlugin 和现有 ProtectionOrderService 执行；未修改 Kline/Dual 的保护规则、阈值、价格口径或数量语义。保护确认成功后，沿用既有保护同步完成路径解除 recoveryRequired。
+- PAPER 通知继续依赖已有的稳定 execution key Outbox 和恢复扫描，不在此处重复直接发送通知。
+- 修改文件：`ruoyi-modules/ruoyi-quant/src/main/java/org/dromara/quant/runtime/StrategyRuntimeService.java`。
+- 提交：`ee49a9f973d890b3d58f24b90a5f93fc7c2e153b`。
+- 验证：已通过 GitHub 远程读取回看目标代码块并确认修改提交；未执行 Maven/JUnit，尚无 MySQL 或 PAPER 端到端运行证据，因此本项标记为“代码实施完成、验证待执行”。
