@@ -510,3 +510,13 @@
 - 修改文件：`ProtectionOrderService.java`、`ProtectionOrderServiceTest.java` 与本实施文档；无数据库结构、Mapper SQL或策略规则变更。
 - 测试尚未执行；Maven/JDK25限制仍在。仍需在目标环境执行JUnit，并验证真实数据库事务提交失败时 begin() 回滚后确实没有活动派发票据。
 - 总体代码实施进度：70%；验证进度：58%。
+
+### 2026-12-04 保护意图 DISPATCHING CAS 失败并发接管审查
+
+- 审查 `submitProtected()` 中 PREPARED/当前状态到 DISPATCHING 的条件更新：SQL按保护意图ID、读取时状态、exchange_order_id IS NULL 做CAS；影响行数不是1时抛 `ProtectionIntentChangedException`，不会调用 Binance。
+- 该异常在派发方法内部仍会执行 `dispatcher.notSent(ticket)`，只终结本次刚创建且尚未发出请求的账户-交易对派发票据；随后专用异常绕过外层通用失败处理，不用旧实体 `updateById` 覆盖数据库中的新状态，也不调用目标租约 `terminal()` 清除pending。
+- 这种处理是必要的：CAS失败意味着本线程没有取得该保护意图的派发权。若另一线程已把意图推进到 DISPATCHING/其他状态，保留目标pending由实际持有者继续处理；本线程不能释放其他线程的保护目标或重写其账本。若CAS失败源于意外状态/记录缺失而非并发接管，也会失败关闭，保留pending等待恢复/人工核验，不会误发订单。
+- 新增 `ProtectionOrderServiceTest.concurrentProtectionIntentChangeReleasesOnlyItsOwnDispatchTicket`：模拟条件更新返回0，断言本线程派发票据走 `notSent`、不走 `unknown`、不调用交易所下单，也不使用旧实体执行 `updateById`。
+- 现有恢复路径 `recoverProtectionCreate()` 通过精确 clientAlgoId 查询本地意图并核验交易所事实；无法确认时保持账户交易对派发阻断。未发现应在CAS失败处自动清除目标pending或自动重试的安全依据，因此不修改生产代码。
+- 测试尚未运行；Maven/JDK25限制仍在。当前测试验证服务分支行为，尚未通过真实多线程并发集成测试证明两个服务实例争抢同一保护意图的完整时序。
+- 本轮修改仅测试文件和实施文档；总体代码实施进度维持70%，验证进度维持58%。
