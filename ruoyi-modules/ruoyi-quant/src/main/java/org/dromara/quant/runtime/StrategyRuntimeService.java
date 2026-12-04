@@ -6075,8 +6075,9 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                             synchronized (runtime) {
                                 runtime.protectionCleanupPending = true;
                                 cleanupState = runtime.state;
-                                if (runtime.position == null && cleanupState != null) {
-                                    // 旧保护任务已过期，先阻止开仓并标记待清理；此时不能仅凭本地 position=null 判定交易所空仓。
+                                if (runtime.position == null && isSameProtectionCycleState(cleanupState, work.position().getId(),
+                                    work.position().getProtectionCycleKey())) {
+                                    // 仅能标记旧任务所属周期；不能把新周期状态改成旧持仓的清理状态。
                                     cleanupState.setStatus("PROTECTION_CLEANUP");
                                     cleanupState.setRecoveryRequired(true);
                                     cleanupState.setUnsafeRecovery(true);
@@ -6092,7 +6093,9 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                             synchronized (runtime) {
                                 runtime.protectionCleanupPending = !cleaned;
                                 // 防止异步期间状态/持仓被另一条执行路径更新：仅处理同一状态对象且仍确认本地无持仓的情况。
-                                if (exchangeFlat && !runtime.closed && runtime.position == null && runtime.state == cleanupState && cleanupState != null && !runtime.hasPendingAction()) {
+                                if (exchangeFlat && !runtime.closed && runtime.position == null && runtime.state == cleanupState
+                                    && isSameProtectionCycleState(cleanupState, work.position().getId(), work.position().getProtectionCycleKey())
+                                    && !runtime.hasPendingAction()) {
                                     blockCloseCandle(runtime, runtime.lastEvaluatedKlineOpenTime);
                                     stateService.markClosed(cleanupState);
                                     runtime.state = stateService.findByInstance(runtime.instance.getId());
@@ -6158,6 +6161,11 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                     });
             }
         }
+    }
+
+    private boolean isSameProtectionCycleState(QuantStrategyPositionState state, Long positionId, String positionCycleKey) {
+        return state != null && Objects.equals(state.getPositionId(), positionId)
+            && Objects.equals(state.getPositionCycleKey(), positionCycleKey);
     }
 
     /**
