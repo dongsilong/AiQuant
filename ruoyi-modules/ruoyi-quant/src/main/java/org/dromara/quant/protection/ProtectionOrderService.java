@@ -216,6 +216,9 @@ public class ProtectionOrderService {
                         active.credentialId(), active.symbol(), active.dispatchKey());
                     return false;
                 }
+                if (!isCurrentConfigurationDispatch(dispatcher, active)) {
+                    return false;
+                }
                 if (marginModeMismatch) {
                     gateway.setMarginType(credential, active.symbol(), identity[1]);
                     positions = gateway.queryPositions(credential, active.symbol());
@@ -227,6 +230,9 @@ public class ProtectionOrderService {
                     }
                 }
                 if (leverageMismatch || marginModeMismatch) {
+                    if (!isCurrentConfigurationDispatch(dispatcher, active)) {
+                        return false;
+                    }
                     gateway.setLeverage(credential, active.symbol(), expectedLeverage);
                 }
             }
@@ -255,6 +261,14 @@ public class ProtectionOrderService {
                 active.credentialId(), active.symbol(), active.dispatchKey(), ex.getClass().getSimpleName());
             return false;
         }
+    }
+
+    private boolean isCurrentConfigurationDispatch(LiveOrderDispatcher dispatcher, LiveOrderDispatcher.ActiveDispatch expected) {
+        LiveOrderDispatcher.ActiveDispatch current = dispatcher.activeDispatch(expected.credentialId(), expected.symbol());
+        return current != null
+            && expected.dispatchKey().equals(current.dispatchKey())
+            && expected.clientOrderId().equals(current.clientOrderId())
+            && "CONFIG_SETTINGS".equals(current.operationType());
     }
 
     private boolean recoverProtectionCreate(LiveOrderDispatcher.ActiveDispatch active) {
