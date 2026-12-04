@@ -384,17 +384,35 @@ class MySqlAtomicConcurrencyTest {
               UNIQUE KEY uk_strategy_exchange_fill(credential_id,symbol,exchange_trade_id)
             ) ENGINE=InnoDB
             """);
+        db.execute("DROP TABLE IF EXISTS quant_strategy_order_intent");
+        db.execute("""
+            CREATE TABLE quant_strategy_order_intent (
+              credential_id BIGINT NOT NULL, symbol VARCHAR(32) NOT NULL, exchange_order_id BIGINT NOT NULL,
+              strategy_id BIGINT NOT NULL, strategy_instance_id BIGINT NOT NULL, position_side VARCHAR(8) NOT NULL,
+              fill_role VARCHAR(8) NOT NULL, exchange_side VARCHAR(8) NOT NULL, client_order_id VARCHAR(120) NOT NULL,
+              UNIQUE KEY uk_strategy_order_intent (credential_id, symbol, exchange_order_id)
+            ) ENGINE=InnoDB
+            """);
+        db.update("""
+            INSERT INTO quant_strategy_order_intent
+              (credential_id,symbol,exchange_order_id,strategy_id,strategy_instance_id,position_side,fill_role,exchange_side,client_order_id)
+            VALUES (1,'BTCUSDT',500,10,20,'LONG','OPEN','BUY','cid-500')
+            """);
         var mapper =
             session(source, org.dromara.quant.execution.mapper.StrategyFillAllocationMapper.class).getMapper(org.dromara.quant.execution.mapper.StrategyFillAllocationMapper.class);
-        var allocations = new org.dromara.quant.execution.StrategyFillAllocationService(mapper, mock(org.dromara.quant.execution.StrategyPositionProjectionService.class));
+        var projector = mock(org.dromara.quant.execution.StrategyPositionProjectionService.class);
+        when(projector.projectLive(any(), any(), any(), any(), any())).thenReturn(true);
+        var allocations = new org.dromara.quant.execution.StrategyFillAllocationService(mapper, projector);
         var order = new org.dromara.quant.order.domain.QuantOrder();
         order.setCredentialId(1L);
         order.setSymbol("BTCUSDT");
         order.setExchangeOrderId(500L);
         order.setStrategyId(10L);
         order.setStrategyInstanceId(20L);
+        order.setSide("BUY");
+        order.setClientOrderId("cid-500");
         var fill = new org.dromara.quant.exchange.ExchangeGateway.TradeSnapshot("BTCUSDT", 9007199254740993L, 500L, "BUY", new BigDecimal("1.25"), new BigDecimal("100"),
-            new BigDecimal("0.01"), BigDecimal.ZERO, Instant.parse("2026-10-14T03:00:00Z"));
+            new BigDecimal("0.01"), BigDecimal.ZERO, Instant.parse("2026-10-14T03:00:00Z"), "USDT", "BOTH");
         allocations.allocate(fill, order, 1L);
         allocations.allocate(fill, order, 1L);
         order.setStrategyInstanceId(21L);
