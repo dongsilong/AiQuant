@@ -12,6 +12,28 @@ public interface LiveOrderDispatchMapper {
     int ensureGuard(@Param("credentialId") Long credentialId, @Param("symbol") String symbol);
 
     /**
+     * 跨节点保护清理门禁。门禁持有期间普通派发全部阻断，只有持有当前清理租约的撤单可进入。
+     */
+    int acquireEntryProtectionCleanup(@Param("credentialId") Long credentialId, @Param("symbol") String symbol,
+                                      @Param("owner") String owner);
+
+    int renewEntryProtectionCleanup(@Param("credentialId") Long credentialId, @Param("symbol") String symbol,
+                                    @Param("owner") String owner);
+
+    Long countOwnedEntryProtectionCleanup(@Param("credentialId") Long credentialId, @Param("symbol") String symbol,
+                                          @Param("owner") String owner);
+
+    int releaseEntryProtectionCleanup(@Param("credentialId") Long credentialId, @Param("symbol") String symbol,
+                                      @Param("owner") String owner);
+
+    int claimDuringEntryProtectionCleanup(@Param("credentialId") Long credentialId, @Param("symbol") String symbol,
+                                          @Param("key") String key, @Param("owner") String owner);
+
+    int claimDuringEntryProtectionCleanupWithLease(@Param("credentialId") Long credentialId, @Param("symbol") String symbol,
+                                                  @Param("key") String key, @Param("owner") String owner,
+                                                  @Param("instanceId") Long instanceId, @Param("epoch") Long epoch);
+
+    /**
      * Immutable approved desired configuration, created in the same transaction
      * as the account-symbol dispatch claim. Concurrent contradictory nodes
      * cannot silently change each other's margin or leverage settings.
