@@ -725,8 +725,7 @@ public class DualHedgeOrderFactRecoveryService {
             log.info("双开腿通过终态部分平仓订单及完整成交事实恢复剩余持仓 hedgeRoundKey={} instanceId={} symbol={} leg={} exchangeOrderId={} executedQuantity={} remainingQuantity={}",
                 round.getHedgeRoundKey(), round.getInstanceId(), round.getSymbol(), leg,
                 order.orderId(), order.executedQuantity(), expectedRemaining);
-            return new LegResult(DualHedgeLegStateResolver.OPEN, order.orderId(), order.clientOrderId(),
-                true, null, null);
+            return new LegResult(DualHedgeLegStateResolver.OPEN, null, null, true, null, null);
         }
         boolean explicitFlatLeg = positions != null && positions.stream().anyMatch(position ->
             round.getSymbol().equalsIgnoreCase(position.symbol()) && leg.equalsIgnoreCase(position.side())
