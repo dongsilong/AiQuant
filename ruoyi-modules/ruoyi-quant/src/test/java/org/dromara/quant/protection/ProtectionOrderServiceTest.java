@@ -582,6 +582,9 @@ class ProtectionOrderServiceTest {
         sequence.verify(gateway).queryProtectionOrder(any(), eq(55L), eq(old.getClientOrderId()), eq("BTCUSDT"), any());
         sequence.verify(gateway).queryProtectionOrder(any(), eq(55L), eq(old.getClientOrderId()), eq("BTCUSDT"), any());
         sequence.verify(gateway).placeProtectionOrder(any());
+        sequence.verify(gateway).queryProtectionOrder(any(), eq(66L), any(), eq("BTCUSDT"), any());
+        sequence.verify(gateway).cancelProtectionOrder(any());
+        sequence.verify(gateway).queryProtectionOrder(any(), eq(55L), eq(old.getClientOrderId()), eq("BTCUSDT"), any());
     }
 
     @Test
