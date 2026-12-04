@@ -263,6 +263,31 @@ class StrategyPositionStateServiceTest {
     }
 
     @Test
+    void flatSnapshotDoesNotOverwriteConcurrentStrategyStateTransition() {
+        var open = state("OPEN", null, false, false);
+        open.setId(17L);
+        open.setPositionId(7L);
+        open.setVersion(4);
+        when(mapper.selectList(any())).thenReturn(List.of(open));
+        when(mapper.updateById(open)).thenReturn(0);
+
+        org.junit.jupiter.api.Assertions.assertThrows(StrategyPositionStateService.StateConflictException.class,
+            () -> service.markClosedByPositionId(7L));
+
+        assertEquals(4, open.getVersion(), "failed optimistic update must restore the original version");
+        verify(mapper).updateById(open);
+    }
+
+    @Test
+    void repeatedFlatSnapshotDoesNotRewriteAlreadyClosedStrategyState() {
+        when(mapper.selectList(any())).thenReturn(List.of());
+
+        service.markClosedByPositionId(7L);
+
+        verify(mapper, never()).updateById(any(QuantStrategyPositionState.class));
+    }
+
+    @Test
     void savesLongAndShortLegsAsSeparateRowsForOneInstance() {
         when(mapper.selectOne(any())).thenReturn(null, null);
         var longLeg = state("OPEN_PENDING", "OPEN", false, false);
