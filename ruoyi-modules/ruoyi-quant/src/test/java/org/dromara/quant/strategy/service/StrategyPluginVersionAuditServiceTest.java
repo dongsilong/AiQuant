@@ -116,7 +116,7 @@ class StrategyPluginVersionAuditServiceTest {
             "{\"_quantPluginCode\":\"kline_slope_rate\",\"_quantPluginVersion\":\"1.0\"}");
         org.mockito.Mockito.when(strategyMapper.selectList(org.mockito.ArgumentMatchers.any()))
             .thenReturn(java.util.List.of(strategy));
-        org.mockito.Mockito.when(instanceMapper.selectBatchIds(org.mockito.ArgumentMatchers.anyCollection()))
+        org.mockito.Mockito.when(instanceMapper.selectList(org.mockito.ArgumentMatchers.any()))
             .thenReturn(java.util.List.of(instance));
         org.mockito.Mockito.when(positionStateService.findUnclosedAllLegs()).thenReturn(java.util.List.of());
         org.mockito.Mockito.when(positionStateService.findClosedProtectionCleanupPendingAllLegs())
@@ -157,7 +157,7 @@ class StrategyPluginVersionAuditServiceTest {
         state.setStrategyParamsSnapshot("{\"legacyParam\":true}");
         org.mockito.Mockito.when(strategyMapper.selectList(org.mockito.ArgumentMatchers.any()))
             .thenReturn(java.util.List.of(strategy));
-        org.mockito.Mockito.when(instanceMapper.selectBatchIds(org.mockito.ArgumentMatchers.anyCollection()))
+        org.mockito.Mockito.when(instanceMapper.selectList(org.mockito.ArgumentMatchers.any()))
             .thenReturn(java.util.List.of(instance));
         org.mockito.Mockito.when(positionStateService.findUnclosedAllLegs()).thenReturn(java.util.List.of(state));
         org.mockito.Mockito.when(positionStateService.findClosedProtectionCleanupPendingAllLegs())
