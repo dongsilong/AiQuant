@@ -367,7 +367,7 @@ public class QuantTradeNotificationService {
             pending.setNextRetryAt(LocalDateTime.now());
             pending.setCreatedAt(LocalDateTime.now());
             notificationMapper.insert(pending);
-        } catch (RuntimeException ex) {
+        } catch (Exception ex) {
             QuantNotification existing = notificationMapper.selectOne(new LambdaQueryWrapper<QuantNotification>()
                 .eq(QuantNotification::getCredentialId, credential.getId())
                 .eq(QuantNotification::getChannel, "FACT_PENDING")
@@ -1241,7 +1241,7 @@ public class QuantTradeNotificationService {
     private static String readTaskType(QuantNotification task) {
         try {
             return String.valueOf(QuantJsonMapper.readMap(task.getContent()).get("taskType"));
-        } catch (RuntimeException ex) {
+        } catch (Exception ex) {
             return null;
         }
     }
