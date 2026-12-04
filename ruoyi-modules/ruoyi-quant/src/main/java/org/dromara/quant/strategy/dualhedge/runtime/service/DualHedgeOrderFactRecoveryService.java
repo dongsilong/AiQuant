@@ -858,9 +858,7 @@ public class DualHedgeOrderFactRecoveryService {
             state.setFirstTakeProfitTriggered(true);
             state.setFirstTakeProfitExecutedQty(recoveredFirstTakeProfitExecuted);
         }
-        if (state.getRecoveryRequired() == null) {
-            state.setRecoveryRequired(true);
-        }
+        positionStateService.markOpenAwaitingProtection(state);
         if (state.getUnsafeRecovery() == null) {
             state.setUnsafeRecovery(true);
         }
