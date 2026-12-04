@@ -53,6 +53,7 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
     private org.dromara.quant.config.QuantProperties quantProperties;
     private volatile LiveOrderDispatcher liveDispatcher;
     private volatile StrategyOrderAcceptanceJournal acceptanceJournal;
+    private volatile PaperExecutionRecoveryService paperExecutionRecovery;
     private volatile StrategyPreDispatchIntentService testnetPreDispatchIntentService;
     private volatile org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService runtimeLease;
     private org.dromara.quant.reconcile.LiveUserStreamLeaseService liveUserStreamLease;
@@ -133,6 +134,11 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
     @Autowired
     public void setAcceptanceJournal(StrategyOrderAcceptanceJournal journal) {
         this.acceptanceJournal = java.util.Objects.requireNonNull(journal);
+    }
+
+    @Autowired
+    public void setPaperExecutionRecovery(PaperExecutionRecoveryService recovery) {
+        this.paperExecutionRecovery = java.util.Objects.requireNonNull(recovery);
     }
 
     @Autowired
@@ -581,21 +587,30 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
                 boolean liveStrategyOrder = "LIVE".equalsIgnoreCase(runMode) && strategyId != null && strategyInstanceId != null;
                 boolean testnetStrategyOrder = "TESTNET".equalsIgnoreCase(runMode) && strategyId != null && strategyInstanceId != null
                     && positionCycleKey != null;
-                if (liveStrategyOrder || testnetStrategyOrder) {
-                    if (acceptanceJournal == null) {
-                        throw new IllegalStateException("缺少事务性策略订单来源记录");
+                if (paperExecution && "OPEN".equalsIgnoreCase(operationType)) {
+                    if (paperExecutionRecovery == null) {
+                        throw new IllegalStateException("PAPER 本地结算事务服务尚未就绪");
                     }
-                    acceptanceJournal.persist(credentialId, strategyId, strategyInstanceId, runMode, operationType, request, exchangeResult,
-                        openCommand == null ? null : openCommand.leverage() == null ? 1 : openCommand.leverage(),
-                        openCommand == null || openCommand.symbolRule() == null ? null : openCommand.symbolRule().priceTickSize(),
-                        positionCycleKey, idempotencyKey);
-                } else {
-                    orderLedgerService.upsert(credentialId, strategyId, strategyInstanceId, request, exchangeResult,
+                    paperExecutionRecovery.settle(reservation.record(), request, exchangeResult,
                         openCommand == null ? null : openCommand.leverage() == null ? 1 : openCommand.leverage(),
                         openCommand == null || openCommand.symbolRule() == null ? null : openCommand.symbolRule().priceTickSize());
-                }
-                if (paperExecution) {
-                    executionRecordService.paperSettled(reservation.record());
+                } else {
+                    if (liveStrategyOrder || testnetStrategyOrder) {
+                        if (acceptanceJournal == null) {
+                            throw new IllegalStateException("缺少事务性策略订单来源记录");
+                        }
+                        acceptanceJournal.persist(credentialId, strategyId, strategyInstanceId, runMode, operationType, request, exchangeResult,
+                            openCommand == null ? null : openCommand.leverage() == null ? 1 : openCommand.leverage(),
+                            openCommand == null || openCommand.symbolRule() == null ? null : openCommand.symbolRule().priceTickSize(),
+                            positionCycleKey, idempotencyKey);
+                    } else {
+                        orderLedgerService.upsert(credentialId, strategyId, strategyInstanceId, request, exchangeResult,
+                            openCommand == null ? null : openCommand.leverage() == null ? 1 : openCommand.leverage(),
+                            openCommand == null || openCommand.symbolRule() == null ? null : openCommand.symbolRule().priceTickSize());
+                    }
+                    if (paperExecution) {
+                        executionRecordService.paperSettled(reservation.record());
+                    }
                 }
             } catch (RuntimeException ledgerEx) {
                 // 执行结果已生成；本地账本失败不能改写为 FAILED。真实订单由交易所恢复补齐，PAPER 由本地结算恢复补齐。
