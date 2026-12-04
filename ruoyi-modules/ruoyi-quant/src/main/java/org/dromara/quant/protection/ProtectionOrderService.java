@@ -3118,9 +3118,7 @@ public class ProtectionOrderService {
                     || symbol != null && !symbol.isBlank() && !symbol.equalsIgnoreCase(actual.symbol())) {
                     return false;
                 }
-                if (actual.clientAlgoId() == null || !actual.clientAlgoId().startsWith("QFTP_")
-                    || !Set.of("NEW", "WORKING", "ACCEPTED").contains(
-                        Objects.toString(actual.status(), "").toUpperCase(java.util.Locale.ROOT))) {
+                if (actual.clientAlgoId() == null || !actual.clientAlgoId().startsWith("QFTP_")) {
                     continue;
                 }
                 String actualSide = Objects.toString(actual.positionSide(), "").toUpperCase(java.util.Locale.ROOT);
