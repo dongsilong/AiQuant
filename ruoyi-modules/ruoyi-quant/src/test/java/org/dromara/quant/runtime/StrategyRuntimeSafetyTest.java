@@ -2175,6 +2175,9 @@ class StrategyRuntimeSafetyTest {
             state.setPendingAction("OPEN");
             state.setPendingOrderTime(System.currentTimeMillis());
             state.setPendingOrderId(55L);
+            state.setPendingClientOrderId("open");
+            state.setPendingIdempotencyKey("STRATEGY:1:OPEN:filled-open");
+            state.setDirection("LONG");
             ReflectionTestUtils.setField(f.runtime, "position", null);
             var order = new ExchangeGateway.OrderSnapshot("BTCUSDT", 55L, "open", "BUY", "MARKET", "FILLED", BigDecimal.TEN, BigDecimal.ONE, BigDecimal.ONE, Instant.now());
             var states = (org.dromara.quant.runtime.service.StrategyPositionStateService) ReflectionTestUtils.getField(f.service, "stateService");
@@ -3090,6 +3093,8 @@ class StrategyRuntimeSafetyTest {
             var state = (QuantStrategyPositionState) ReflectionTestUtils.getField(f.runtime, "state");
             state.setPendingAction("OPEN");
             state.setPendingOrderId(55L);
+            state.setPendingClientOrderId("open");
+            state.setPendingIdempotencyKey("STRATEGY:1:OPEN:terminal-partial");
             state.setPendingOrderTime(System.currentTimeMillis());
             state.setDirection("LONG");
             state.setUnsafeRecovery(true);
@@ -3328,7 +3333,7 @@ class StrategyRuntimeSafetyTest {
             state.setStatus("CLOSED");
             state.setPositionQty(BigDecimal.ZERO);
             var lease = (org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService) ReflectionTestUtils.getField(f.service, "leaseService");
-            when(lease.requireCurrentEpoch(any(), any(), any(), any())).thenReturn(1L);
+            when(lease.requireCurrentEpoch(any(), any(), any(), any())).thenReturn(3L);
             when(f.protection.prepareEntryProtectionCleanup(any(), any(), anyBoolean())).thenAnswer(call -> {
                 entered.countDown();
                 release.await(3, java.util.concurrent.TimeUnit.SECONDS);
