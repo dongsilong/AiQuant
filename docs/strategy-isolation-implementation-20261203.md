@@ -696,3 +696,15 @@
 
 - 将文档首页实施进度从历史遗留的61%同步为当前分支已报告的74%；验证进度仍为58%。本次只同步进度口径，不将本轮新增测试源码计入验证完成。
 - 当前仍未完成：策略增删完整生命周期独立性验收、Kline/Dual 全量回归、JDK 25 + Maven 构建测试、MySQL及Binance TESTNET验证。
+
+
+### 2026-12-04 CONFIG_SETTINGS 三种持久状态与人工 recheck 入口复核
+
+- 逐段核对 `TradingPreparationService`、`LiveOrderDispatcher`、`ProtectionOrderService` 与 `LiveOrderDispatchMapper.xml`，确认配置票据状态转换顺序及人工核查是否绕过自动恢复门禁。
+- `DISPATCHING`：票据已持久化，但原配置写请求可能尚未发送、正在执行，或在部分配置步骤后中断；不能证明请求已经结束。策略启动入口返回阻断，人工 recheck 在任何 Binance 请求前抛出异常；不得读回后重放或释放。
+- `UNKNOWN`：原始配置请求结果不确定，超时/连接异常不能证明 Binance 未执行或请求已停止。策略启动入口阻断；人工 recheck 在任何 Binance 请求前拒绝；Mapper 的 `recoverSettingsIntent` 与 `recoverConfiguration` 均不允许该状态迁移/恢复。
+- `CONFIG_APPLIED`：正常 LIVE 路径先完成所需保证金/杠杆HTTP写请求，随后查询并确认交易所实际配置与目标一致，再迁移配置意图，最后调用 `configurationApplied()` 持久化状态并按原dispatchKey释放guard。若进程在状态持久化后、释放前崩溃，恢复只执行两次只读交易所核验；要求实际配置、原始票据身份、活动guard和持久化意图均匹配，最终由SQL CAS恢复并释放。若交易所配置已漂移，不自动写回，继续阻断。
+- 人工 `recheckProtectionDispatch()` 先按账户、交易对取得当前活动票据，再精确比较页面提交的 `dispatchKey` 与 `clientOrderId`；CONFIG_SETTINGS 仅放行 CONFIG_APPLIED，并调用与自动恢复相同的只读核验方法。旧页面请求不能误处理后来取得guard的新票据。限流/请求暂缓重试仍不改变票据身份，失败时保持阻断。
+- 结论：三种状态的自动/人工恢复准入已经形成一致门禁；本轮没有发现 CONFIG_SETTINGS 状态绕过或自动重放缺口。此前“正常配置路径检查与HTTP发送间”的理论窗口仍然存在，但在本状态机内，恢复入口不会接管 DISPATCHING/UNKNOWN，因此不能由配置恢复线程通过租约过期制造新发送者；若原进程仍运行且仍持有guard，其他配置恢复者无法释放该票据。真正跨节点安全边界仍依赖不自动接管不确定状态。
+- 本轮为代码路径审查与实施文档补记，无生产代码、Mapper SQL、数据库结构或测试源码修改。没有运行构建或JUnit；CI状态以文档提交实际查询为准。
+- 总体代码实施进度维持74%；验证验收进度维持58%。本轮不提升进度。
