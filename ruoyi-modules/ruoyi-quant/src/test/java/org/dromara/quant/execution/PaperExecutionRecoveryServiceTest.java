@@ -24,7 +24,7 @@ class PaperExecutionRecoveryServiceTest {
                                                          OpenCapacityMapper capacity, QuantOrderMapper orders) {
         var manager = new DataSourceTransactionManager(new DriverManagerDataSource(
             "jdbc:h2:mem:paper-recovery-" + UUID.randomUUID(), "sa", ""));
-        return new PaperExecutionRecoveryService(executions, capacity, orders, manager);
+        return new PaperExecutionRecoveryService(executions, capacity, orders, mock(OrderLedgerService.class), manager);
     }
 
     private static QuantExecutionRecord record() {
@@ -54,6 +54,57 @@ class PaperExecutionRecoveryServiceTest {
         order.setOriginalQuantity(BigDecimal.ONE);
         order.setExecutedQuantity(BigDecimal.ONE);
         return order;
+    }
+
+    @Test
+    void settlesLocalPaperOrderAndExecutionConfirmationInOneTransaction() {
+        var executions = mock(QuantExecutionRecordMapper.class);
+        var capacity = mock(OpenCapacityMapper.class);
+        var orders = mock(QuantOrderMapper.class);
+        var ledger = mock(OrderLedgerService.class);
+        when(capacity.lockCredential(1L)).thenReturn(List.of(1L));
+        when(executions.selectPaperPendingForSettlement(10L)).thenReturn(record());
+        when(executions.markPaperSettled(eq(10L), any())).thenReturn(1);
+        var candidate = record();
+        var request = new org.dromara.quant.exchange.ExchangeGateway.OrderRequest(
+            new org.dromara.quant.exchange.ExchangeGateway.Credential("paper", "paper", "HMAC", "PAPER"),
+            "BTCUSDT", "BUY", "MARKET", BigDecimal.ONE, null, false, "BOTH", "paper-client-id", false, null);
+        var result = new org.dromara.quant.exchange.ExchangeGateway.OrderResult(null, "paper-client-id", "FILLED");
+        var service = new PaperExecutionRecoveryService(executions, capacity, orders, ledger,
+            new DataSourceTransactionManager(new DriverManagerDataSource(
+                "jdbc:h2:mem:paper-settle-" + UUID.randomUUID(), "sa", "")));
+
+        service.settle(candidate, request, result, 10, new BigDecimal("0.01"));
+
+        var order = inOrder(capacity, executions, ledger);
+        order.verify(capacity).lockCredential(1L);
+        order.verify(executions).selectPaperPendingForSettlement(10L);
+        order.verify(ledger).upsert(eq(1L), eq(2L), eq(3L), eq(request), eq(result), eq(10), eq(new BigDecimal("0.01")));
+        order.verify(executions).markPaperSettled(eq(10L), any());
+        assertEquals("CONFIRMED", candidate.getExecutionStatus());
+        assertTrue(candidate.getPaperSettled());
+    }
+
+    @Test
+    void refusesLatePaperSettlementAfterRecoveryHasAlreadyFinalizedTheExecution() {
+        var executions = mock(QuantExecutionRecordMapper.class);
+        var capacity = mock(OpenCapacityMapper.class);
+        var orders = mock(QuantOrderMapper.class);
+        var ledger = mock(OrderLedgerService.class);
+        when(capacity.lockCredential(1L)).thenReturn(List.of(1L));
+        when(executions.selectPaperPendingForSettlement(10L)).thenReturn(null);
+        var candidate = record();
+        var request = new org.dromara.quant.exchange.ExchangeGateway.OrderRequest(
+            new org.dromara.quant.exchange.ExchangeGateway.Credential("paper", "paper", "HMAC", "PAPER"),
+            "BTCUSDT", "BUY", "MARKET", BigDecimal.ONE, null, false, "BOTH", "paper-client-id", false, null);
+        var result = new org.dromara.quant.exchange.ExchangeGateway.OrderResult(null, "paper-client-id", "FILLED");
+        var service = new PaperExecutionRecoveryService(executions, capacity, orders, ledger,
+            new DataSourceTransactionManager(new DriverManagerDataSource(
+                "jdbc:h2:mem:paper-settle-fenced-" + UUID.randomUUID(), "sa", "")));
+
+        assertThrows(IllegalStateException.class, () -> service.settle(candidate, request, result, 10, null));
+
+        verifyNoInteractions(ledger);
     }
 
     @Test
