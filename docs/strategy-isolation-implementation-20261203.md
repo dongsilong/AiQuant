@@ -720,3 +720,15 @@
 - 修改文件：`ProtectionOrderService.java`、`ProtectionOrderServiceTest.java` 与本实施文档。生产代码提交 `d1d88e4c28a1a422f7e10d7a285d229691475f5a`，测试提交 `f2464663ef7fe101d923d3d59c287f145d459ea5`；最终文件blob SHA分别为 `87abdd3181204d2eb11cd10bdaee090a51f4223c`、`efcffcfc6b3478fd3e7f307daeec3508181656f8`。
 - 已远程回读生产代码和测试源码，确认UNKNOWN自动SUPERSEDED路径已关闭，三项原正向测试已改为保持阻断断言。JUnit/Maven未运行，当前环境仍缺Maven且JDK版本与项目要求的JDK25不匹配；CI状态需以本轮文档提交查询结果为准。
 - 本轮修复属于派发安全缺陷，代码实施进度暂维持74%（仍有其他策略隔离工作未完成）；验证验收维持58%，新增测试源码不代表测试执行通过。UNKNOWN票据可能持续占用guard，需后续设计有明确原请求终止证据的人工处置流程，不能以空闲快照或TTL替代。
+
+
+### 2026-12-04 PROTECT_CANCEL 未决撤单恢复链路审查
+
+- 逐段审查 `recoverProtectionCancel()`、`persistVerifiedCancelledProtection()`、`persistVerifiedTriggeredProtection()`、`isExactUnfilledWorkingProtection()` 及人工 recheck/启动恢复入口，并核对现有撤单竞态测试。
+- `DISPATCHING/UNKNOWN` 不会仅因本地状态或普通委托列表为空而释放。恢复必须读取与原始 `clientAlgoId`、symbol、创建时间/Algo ID 对应的精确 Algo 事实；本地缺少对应账本记录、查询异常、身份不匹配或返回空值均保持 guard。
+- 若精确快照显示原 Algo 仍为 NEW/WORKING/ACCEPTED 且 executedQuantity 明确为0，恢复逻辑才会使用原始 `exchangeOrderId/clientOrderId` 重试同一撤单，不创建新票据、不更换客户端标识。撤单调用即使异常也不会直接释放，而是继续查询原 Algo 终态。
+- 撤单后重新读取同一 Algo：CANCELED/EXPIRED/REJECTED 必须满足允许终态、成交量明确为0、无 actualOrderId、完整身份字段一致（终态历史中允许的仓位模式元数据差异除外），随后先更新本地账本，再按原 dispatchKey CAS恢复并释放 guard。若 Algo 为 FINISHED 或有 actualOrderId，则转入触发子订单核验；必须核实子订单身份、方向、数量、成交状态及保护成交账本，核验失败保持阻断。
+- 撤单与触发成交并发时，代码以撤单后的新快照分流，不沿用撤单前的活动状态；已有测试覆盖触发成交、部分成交、子订单缺失、错误触发价、子订单非终态、取消超时和已终结保护单不重复撤单等情况。
+- 结论：本轮没有发现 PROTECT_CANCEL 通过空列表、超时回执或普通撤单响应直接释放 guard 的路径；同一Algo重复撤单仅在交易所明确回报该原Algo仍活动且未成交时进行，后续仍要求精确终态核验。现有CAS释放仍绑定原dispatchKey，迟到恢复不能释放新票据。没有必要为该链路增加新字段或额外锁。
+- 本轮为只读代码与测试覆盖审查，未修改生产代码、SQL、数据库结构或测试源码；未运行JUnit/Maven。现有测试源码包含对应竞态用例，但不能据此声称执行通过。
+- 本轮不调整总体进度：代码实施74%，验证验收58%。下一步应继续审查保护单正常撤单路径（`cancelOne`/替换旧保护单）在交易所终态确认、本地账本持久化、目标引用更新和新保护单创建之间的时序，重点排查先创建后撤旧策略是否存在并发成交导致的保护空窗或重复保护。
