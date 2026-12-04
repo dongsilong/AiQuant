@@ -125,6 +125,47 @@ class ProtectionOrderServiceTest {
     }
 
     @Test
+    void orphanCleanupBlocksWhenExchangeQftpHasNoLocalLedgerRecord() {
+        when(mapper.selectList(any())).thenReturn(List.of());
+        when(gateway.queryProtectionOrders(any(), eq("BTCUSDT"))).thenReturn(List.of(
+            new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 96L, "QFTP_exchange_only", "NEW",
+                "SELL", "LONG", "TAKE_PROFIT_MARKET", BigDecimal.ONE, new BigDecimal("105"),
+                Instant.now(), BigDecimal.ZERO, false, false)));
+
+        assertFalse(service.cancelOrphanProtectionOrders(1L, "BTCUSDT", "LONG", true));
+
+        verify(gateway).queryProtectionOrders(any(), eq("BTCUSDT"));
+        verify(gateway, never()).cancelProtectionOrder(any());
+    }
+
+    @Test
+    void orphanCleanupDoesNotBlockOnOtherHedgeLegExchangeQftp() {
+        when(mapper.selectList(any())).thenReturn(List.of());
+        when(gateway.queryProtectionOrders(any(), eq("BTCUSDT"))).thenReturn(List.of(
+            new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 97L, "QFTP_short", "NEW",
+                "BUY", "SHORT", "TAKE_PROFIT_MARKET", BigDecimal.ONE, new BigDecimal("95"),
+                Instant.now(), BigDecimal.ZERO, false, false)));
+
+        assertTrue(service.cancelOrphanProtectionOrders(1L, "BTCUSDT", "LONG", true));
+
+        verify(gateway).queryProtectionOrders(any(), eq("BTCUSDT"));
+        verify(gateway, never()).cancelProtectionOrder(any());
+    }
+
+    @Test
+    void orphanCleanupBlocksExchangeQftpWithUnknownPositionSide() {
+        when(mapper.selectList(any())).thenReturn(List.of());
+        when(gateway.queryProtectionOrders(any(), eq("BTCUSDT"))).thenReturn(List.of(
+            new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 98L, "QFTP_unknown_side", "NEW",
+                "SELL", "BOTH", "TAKE_PROFIT_MARKET", BigDecimal.ONE, new BigDecimal("105"),
+                Instant.now(), BigDecimal.ZERO, false, false)));
+
+        assertFalse(service.cancelOrphanProtectionOrders(1L, "BTCUSDT", "LONG", true));
+
+        verify(gateway, never()).cancelProtectionOrder(any());
+    }
+
+    @Test
     void symbolScopedCleanupBlocksWhenUnownedExchangeAlgoProtectionRemains() {
         when(mapper.selectList(any())).thenReturn(List.of());
         when(gateway.queryProtectionOrders(any(), eq("BTCUSDT"))).thenReturn(List.of(
