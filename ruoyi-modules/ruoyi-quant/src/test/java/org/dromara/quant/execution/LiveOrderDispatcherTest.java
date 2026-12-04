@@ -454,4 +454,20 @@ class LiveOrderDispatcherTest {
         assertEquals("SYM104USDT", active.get(104).symbol());
     }
 
+    @Test
+    void accountProtectionCancelRecoveryQueryReturnsMoreThanOneHundredActiveSymbols() throws Exception {
+        var f = fixture();
+        for (int i = 0; i < 105; i++) {
+            String symbol = "CAN" + String.format("%03d", i) + "USDT";
+            var ticket = f.first().begin(1L, symbol, "cancel-key-" + i, "PROTECT_CANCEL", "algo-" + i, null, null);
+            f.first().unknown(ticket);
+        }
+
+        var active = f.first().activeProtectionCancels(1L, null);
+
+        assertEquals(105, active.size());
+        assertEquals("CAN000USDT", active.get(0).symbol());
+        assertEquals("CAN104USDT", active.get(104).symbol());
+    }
+
 }
