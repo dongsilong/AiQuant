@@ -691,6 +691,55 @@ class StrategyRuntimeSafetyTest {
     }
 
     @Test
+    void shutdownWaitsForSynchronousEntryDispatchBeforeReleasingLease() throws Exception {
+        Fixture f = fixture();
+        try {
+            var lease = (org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService) ReflectionTestUtils.getField(f.service, "leaseService");
+            Object entryDispatchLock = ReflectionTestUtils.getField(f.runtime, "entryDispatchLock");
+            var closeFailure = new java.util.concurrent.atomic.AtomicReference<Throwable>();
+            var closeDone = new java.util.concurrent.CountDownLatch(1);
+            synchronized (entryDispatchLock) {
+                Thread closer = Thread.ofVirtual().start(() -> {
+                    try {
+                        ReflectionTestUtils.invokeMethod(f.service, "closeRuntime", f.runtime);
+                    } catch (Throwable ex) {
+                        closeFailure.set(ex);
+                    } finally {
+                        closeDone.countDown();
+                    }
+                });
+                long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(2);
+                while (!(boolean) ReflectionTestUtils.getField(f.runtime, "closed") && System.nanoTime() < deadline) {
+                    Thread.sleep(5);
+                }
+                assertTrue((boolean) ReflectionTestUtils.getField(f.runtime, "closed"),
+                    "shutdown must fence the Runtime before draining entry dispatch");
+                assertEquals(1L, closeDone.getCount(), "shutdown must wait for the in-flight entry critical section");
+                verify(lease, never()).release(1L, 3L, "BTCUSDT");
+            }
+            assertTrue(closeDone.await(2, java.util.concurrent.TimeUnit.SECONDS));
+            assertNull(closeFailure.get());
+            verify(lease).release(1L, 3L, "BTCUSDT");
+        } finally {
+            f.service.destroy();
+        }
+    }
+
+    @Test
+    void closedRuntimeCannotEvaluateAnotherEntry() {
+        Fixture f = fixture();
+        try {
+            ReflectionTestUtils.setField(f.runtime, "closed", true);
+
+            ReflectionTestUtils.invokeMethod(f.service, "evaluateEntryLocked", f.runtime, null, null, null);
+
+            verify(f.plugin, never()).evaluateEntry(any(), anyMap());
+        } finally {
+            f.service.destroy();
+        }
+    }
+
+    @Test
     void shutdownRenewsLeaseWhileWaitingForInFlightProtectionTask() throws Exception {
         Fixture f = fixture();
         try {
