@@ -253,7 +253,7 @@ class MySqlAtomicConcurrencyTest {
         jdbc.execute("CREATE TABLE quant_strategy_symbol (id BIGINT, symbol_id BIGINT) ENGINE=InnoDB");
         jdbc.execute("CREATE TABLE quant_symbol (id BIGINT, symbol VARCHAR(32)) ENGINE=InnoDB");
         jdbc.execute("CREATE TABLE quant_strategy_position_state (instance_id BIGINT, status VARCHAR(32), position_qty DECIMAL(30,16), direction VARCHAR(8), updated_at DATETIME," +
-            " pending_action VARCHAR(32)) ENGINE=InnoDB");
+            " pending_action VARCHAR(32), recovery_required BOOLEAN, unsafe_recovery BOOLEAN) ENGINE=InnoDB");
         jdbc.execute("CREATE TABLE quant_execution_record (credential_id BIGINT, idempotency_key VARCHAR(160), execution_status VARCHAR(16), exchange_order_status VARCHAR(32)) " +
             "ENGINE=InnoDB");
         jdbc.execute("""
