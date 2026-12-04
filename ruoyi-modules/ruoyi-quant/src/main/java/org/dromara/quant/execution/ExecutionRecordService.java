@@ -54,6 +54,27 @@ public class ExecutionRecordService {
     }
 
     /**
+     * 在账户行锁内确认 OPEN 幂等记录尚未被任何执行线程创建。
+     * OPEN 执行记录必须先于交易所请求提交；该检查与 tryCreatePending 使用同一账户行锁，
+     * 因此返回 true 时可证明本次幂等键尚未进入统一执行服务的交易所派发阶段。
+     */
+    public boolean confirmOpenNotReserved(Long credentialId, String idempotencyKey) {
+        if (credentialId == null || credentialId <= 0 || idempotencyKey == null || idempotencyKey.isBlank()) {
+            throw new IllegalArgumentException("确认未派发需要有效账户和开仓幂等键");
+        }
+        if (transaction == null) {
+            throw new IllegalStateException("确认 OPEN 未派发必须使用账户锁事务");
+        }
+        Boolean absent = transaction.execute(status -> {
+            if (mapper.lockCredential(credentialId) == null) {
+                return false;
+            }
+            return find(credentialId, idempotencyKey) == null;
+        });
+        return Boolean.TRUE.equals(absent);
+    }
+
+    /**
      * 策略删除/升级前检查是否仍有未完成的交易所执行事实。
      */
     public boolean hasUnresolvedForStrategy(Long strategyId) {
