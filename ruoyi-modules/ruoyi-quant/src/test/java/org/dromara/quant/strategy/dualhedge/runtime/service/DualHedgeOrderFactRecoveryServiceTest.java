@@ -419,6 +419,19 @@ class DualHedgeOrderFactRecoveryServiceTest {
     }
 
     @Test
+    void abortsOpeningRoundWhenBothLegsAreProvenNotDispatchedAfterRestart() {
+        QuantStrategyHedgeRound round = round();
+        round.setStatus(StrategyHedgeRoundService.STATUS_OPENING);
+        round.setLongLegStatus(StrategyHedgeRoundService.LEG_NOT_STARTED);
+        round.setShortLegStatus(StrategyHedgeRoundService.LEG_NOT_STARTED);
+
+        DualHedgeOrderFactRecoveryService.updateRoundStatus(round,
+            DualHedgeLegStateResolver.NOT_DISPATCHED, DualHedgeLegStateResolver.NOT_DISPATCHED);
+
+        assertEquals(StrategyHedgeRoundService.STATUS_ABORTED, round.getStatus());
+    }
+
+    @Test
     void abortsRoundWhenBothLegsAreTerminalWithoutExposure() {
         QuantStrategyHedgeRound round = round();
 
