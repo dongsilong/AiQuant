@@ -1,0 +1,361 @@
+# 策略隔离改造实施跟踪
+
+基线分支：`refactor/strategy-isolation-20261129`
+
+实施分支：`refactor/strategy-isolation-implementation-20261203`
+
+## 总体进度
+
+- 实施进度：60%（含本轮 4.4 的代码实施部分；第一阶段 1.1/1.2/1.4、第二阶段 2.1/2.2/2.3、第三阶段 3.1/3.2/3.3、第四阶段 4.1/4.2/4.3、第五阶段 5.1/5.2/5.3 已完成实施；4.4 的通知崩溃恢复代码已实施，执行验证未完成）。
+- 验证进度：58%（按完整验收项计；当前仍有测试未运行、MySQL集成验证和端到端回归，未将未验证项计为完成）。
+- 进度口径：阶段一 20%，阶段二 20%，阶段三 15%，阶段四 15%，阶段五 15%，阶段六 15%；阶段内按实施与验证拆分记录。实施进度可计入已完成代码，验证进度只计入有实际测试/集成证据的项目。
+- 规则：代码实施、测试源码、测试执行、集成验收分别记录；测试未实际执行不得标记验证完成。
+
+## 六阶段清单
+
+### 1. 架构边界与依赖测试（20%）
+
+- [x] 1.1 移除公共运行时对 `KlineSlopeRateStrategy` 的直接类型判断，改用 `StrategyPlugin.supportsMarketTelemetry()` 能力契约。
+- [x] 1.2 增强架构测试，明确禁止公共运行时引用具体策略实现类，并约束 MARK 遥测走通用插件能力。
+- [ ] 1.3 全量扫描公共基础设施与两个策略包的依赖方向，修复发现的反向依赖。
+- [x] 1.4 补齐策略编码、具体类名、包名三类边界检测，避免简单字符串断言漏检。
+- [ ] 1.5 运行架构测试及 ruoyi-quant 编译/测试，确认 Kline 与 Dual 行为未被改变。
+
+### 2. 公共开仓/平仓应用服务（20%）
+
+- [x] 2.1 梳理现有执行服务、端口、幂等记录、容量预留及持仓投影职责。
+- [x] 2.2 明确公共开仓应用服务边界，优先复用现有执行引擎。
+- [x] 2.3 明确公共平仓/部分平仓应用服务边界，以成交与剩余持仓事实确认完成。
+- [ ] 2.4 保留 Dual 双腿原子容量预留、独立幂等键、部分成交和 UNKNOWN 恢复语义。
+- [ ] 2.5 完成针对性测试与回归验证。
+
+### 3. 保护单执行与策略规则分离（15%）
+
+- [x] 3.1 梳理保护意图、保护单创建/撤销、订单账本、恢复与对账链路。
+- [x] 3.2 统一公共保护单执行能力，复用现有保护服务。
+- [x] 3.3 保持各策略保护规则、阶梯、价格口径和数量语义独立。
+- [ ] 3.4 验证 UNKNOWN、部分成交、撤单竞态及恢复路径。
+
+### 4. 公共生命周期、日志与通知（15%）
+
+- [x] 4.1 定义已确认开仓/平仓/部分平仓的公共生命周期事件边界。
+- [x] 4.2 统一公共持仓投影、交易日志与策略扩展字段传递。
+- [x] 4.3 统一通知触发与幂等机制；通知失败不得回滚交易事实。
+- [ ] 4.4 验证恢复场景不重复通知，开仓和平仓通知均可达（本轮已实施 PAPER 开仓稳定执行键、持久化 FACT_PENDING、已结算执行账本扫描补建、通知/邮件子 Outbox 去重；测试源码已补，尚未执行及完成端到端验收）。
+
+### 5. 渐进拆分 StrategyRuntimeService（15%）
+
+- [x] 5.1 识别行情事件、信号评估、开平仓编排、保护协调、恢复等真实职责边界。
+- [x] 5.2 按职责逐步委派/拆分，避免仅为减少行数而抽象。
+- [x] 5.3 确认公共 Runtime 不包含具体策略业务规则或类型分支。
+- [ ] 5.4 验证普通单持仓策略与独立扩展 Runtime 生命周期互不干扰（协调器/注册表/状态门禁测试已具备；执行待完成）。
+
+### 6. 新增/移除策略独立性与完整回归（15%）
+
+- [ ] 6.1 测试插件注册、启动、停止、移除和异常隔离（已有注册表、协调器和异常隔离测试；执行待完成）。
+- [ ] 6.2 测试未完成订单、UNKNOWN、保护清理等状态对启动/移除的限制（已有删除门禁测试并补充保护清理测试；执行待完成）。
+- [ ] 6.3 回归 `kline_slope_rate` 的开仓、平仓、止盈止损、MA过滤、实时斜率和通知。
+- [ ] 6.4 回归 `dual_hedge_slope` 的双腿开仓、Round状态、成交恢复、保护与平仓。
+- [ ] 6.5 最终构建、测试、依赖扫描和分支差异审查。
+
+## 实施记录
+
+### 2026-12-03
+
+- 完成 1.1：公共运行时 MARK 遥测门禁由具体类判断改为插件能力判断。
+- 完成 1.2：架构测试增加具体实现类名检测，并断言 MARK 遥测使用通用能力契约。
+- 检查结果：完整读取当前分支 `StrategyRuntimeService` 后，未再发现 Kline/Dual 包名、类名或 Dual 标识引用；架构测试扫描范围扩展到全部公共源码包，并增加两种策略编码检测。
+- 验证限制：当前连接只提供 GitHub 远程文件读写，没有本地 Maven/JDK 执行环境；该提交尚无 CI 状态，不能将构建/测试标记为通过。
+- 最近提交：`90963292d31f4e83fc8e61f785e7d2ea05a3169d`。
+
+### 2026-12-03 继续实施记录
+
+- 完成 2.1：梳理 `TradeExecutionApplicationService`、`TradeExecutionPort`、`UnifiedTradeExecutionService`、`ExecutionRecordService`、`OpenCapacityService`、`StrategyPositionProjectionService` 与 Dual Round 执行链路。
+- 完成 2.2：确认现有 `TradeExecutionApplicationService` 已承担公共交易应用层，`TradeExecutionPort` 是公共执行端口，`UnifiedTradeExecutionService` 是执行引擎。当前不新增仅做转发的 Open/Close 服务，避免重复门面和职责重叠。
+- 完成 2.3：确认公共平仓入口 `TradeExecutionApplicationService.closeByRuntime` 只提交统一 CLOSE 命令；`UnifiedTradeExecutionService.close` 使用 reduce-only 执行并返回订单结果，不把 ACCEPTED 当作平仓完成。普通策略由 Runtime 的 pending/reconciliation 路径核实订单成交与剩余持仓后更新状态；Dual 由 `DualHedgeLocalProtectionService.reconcilePending` 核验精确订单、完整成交账本和交易所剩余持仓后，再调用 `DualHedgeLegClosePersistenceService` 推进腿/轮次状态。通知由 `StrategyCloseLifecycleService` 在已核实成交后触发。现有测试覆盖 reduce-only 关闭、方向校验、关闭通知分派和 Dual 整腿关闭状态原子性。无需新增重复的平仓门面。
+- 发现 2.4 风险：Dual Round 原先按 LONG、SHORT 顺序分别调用单腿容量预留，无法保证两腿容量同时可用；若第二腿容量失败，第一腿可能已被交易所接受。
+- 已实施但尚未验收的 2.4 改动：
+  - `OpenCapacityService.reserveBatch` 提供通用多命令原子容量预留，在一个 REQUIRES_NEW 短事务内逐项校验并插入；任一命令失败则整组回滚，不包含 Dual/Kline 类型或策略编码。
+  - 新增通用 `RuntimeOpenReservationRequest`，`TradeExecutionApplicationService.reserveRuntimeOpenCapacityBatch` 统一构建命令、读取可信持仓/余额快照并调用批量预留。
+  - 将执行端口的策略结果分类入口统一为 `openWithOutcomeClassification`，普通策略原有 `open` 异常语义不变；移除公共执行/余额缓存中的 HedgeRound 专属方法名。
+  - `StrategyHedgeRoundExecutionService` 在两腿派发前执行状态/租约检查并提交两个独立幂等键的批量预留；容量失败时终止未派发轮次，避免留下 OPENING 状态。
+  - 任一腿未派发时，仅释放确定未派发/FAILED 的预留；UNKNOWN 或已派发订单仍保留。
+  - `DualHedgeOrderFactRecoveryService` 在交易所订单/持仓事实确认某腿 NOT_DISPATCHED 后，释放该腿遗留的未派发容量；混合 UNKNOWN/NOT_DISPATCHED 状态只释放确定未派发的一腿。
+  - `OpenCapacityMapper` 增加 `releaseNotDispatched`，SQL 使用 `NOT EXISTS quant_execution_record` 保护执行中和 UNKNOWN 状态。
+  - 增加批量预留成功、容量不足整体回滚、未派发预留安全释放、UNKNOWN 保留、派发前预留顺序等测试。
+- 同时补强 1.3 的扫描范围：架构测试动态遍历 `org/dromara/quant` 下所有公共顶层包，并扫描通用 `strategy` API/其他策略实现；排除两个策略自身目录后检查包名、实现类名、策略编码和 Dual 专属类型/命名。
+- 验证限制：以上 Java 测试和模块编译尚未运行。当前 GitHub 连接没有本地 JDK/Maven 执行环境，也没有可用的 Actions 结果；因此 1.3、1.5、2.4、2.5 均未标记为完成。
+- 当前代码变更覆盖：容量服务、交易应用服务、双开 Round 执行器、容量 Mapper 接口/XML、架构测试、容量服务测试、双开执行器测试。
+
+### 2026-12-03 保护单边界审查与修复
+
+- 完成 3.1：核对 `ProtectionOrderService`、`ProtectionOrderJournalService`、`ProtectionTargetCoordinator` 以及 Dual 本地保护、保护生命周期、平仓恢复链路。
+- 完成 3.2：确认公共保护单创建/撤销/派发/恢复继续由现有 `ProtectionOrderService`、`ProtectionOrderJournalService`、`ProtectionTargetCoordinator` 承担，不新增重复执行服务。
+- 完成 3.3：Kline 继续通过 `StrategyPlugin.evaluateProtection` 提供保护意图；Dual 的硬止损、首次止盈、阶梯与本地退出仍留在 Dual 自己的服务中，没有合并规则或修改阈值。
+- 发现并修复公共层反向依赖：原 `ProtectionOrderService` 内含 `verifyDualHedgeProtectionCycleClose`、主动 CLOSE 成交核验及 `dual_hedge_slope` 特殊分支。
+  - 将周期成交核验迁移到 `DualHedgeProtectionCycleCloseVerifier`。
+  - 新增通用 `StrategyProtectionExecutionVerifier` 扩展契约；公共保护服务只遍历并调用策略扩展，不识别 Dual/Kline 类名或策略编码。
+  - Dual 本地保护服务直接依赖自己的周期核验器；公共保护服务保留通用保护订单身份核验、订单账本绑定和生命周期职责。
+  - 移除公共保护服务不再使用的执行记录 Mapper 和成交账本依赖。
+- 静态扫描结果：当前公共 `protection` 包 6 个 Java 文件均未发现 Dual/Kline 包名、类名或策略编码引用；新扩展接口也不包含具体策略引用。
+- 测试调整：将原周期核验测试迁入 Dual 策略测试包，新增扩展支持判断和保护子订单成交账本验证测试；公共保护恢复测试改为验证通用扩展调用。并修正原测试中两个与生产方法签名不匹配的 `stateUpdatedAt()` 多余实参。
+- 验证限制：相关测试和模块编译仍未运行，3.4 未标记完成；整体测试执行阻塞原因与 1.5/2.5 相同。
+
+### 2026-12-03 公共生命周期、日志与通知
+
+- 完成 4.1：建立对称的公共开仓/平仓生命周期入口。
+  - 新增 `StrategyOpenLifecycleService.notifyOpen`，普通 Runtime 与 Dual 开仓执行均调用该入口。
+  - `StrategyCloseLifecycleService` 继续统一平仓通知，并增加订单事实记录入口。
+  - 策略各自的 Round/腿状态、普通持仓状态、保护规则和清理动作仍由各自运行时维护。
+- 完成 4.2：确认普通 Runtime 与 Dual 都通过公共 `TradingReconciliationService` 刷新交易所持仓事实；策略私有状态不混入公共持仓投影。
+  - Dual 开仓/平仓订单恢复现在写入公共 `TradeDecisionLogService`，不再缺少 Dual 订单事实日志。
+  - `DecisionLogEvent` 增加可选 `strategyContext`，通过插件默认扩展契约 `StrategyPlugin.decisionContext` 传递，不由公共 Runtime 识别具体策略。
+  - Kline 扩展包含 MA5/MA7、过滤开关、MA新鲜度、最后闭合K线时间、阶梯与极值信息；Dual 扩展包含 hedgeRoundKey、leg、positionSide、Round/腿状态和退出动作。
+  - 复用现有 `quant_trade_decision_log`，新增 nullable JSON 列 `strategy_context`，不新增表；新增迁移 `V20261203_02__decision_log_strategy_context.sql`，并更新规范版 `script/sql/quant/quantdb.sql`。
+- 完成 4.3：普通策略和 Dual 的开仓通知统一经过 `StrategyOpenLifecycleService`；平仓通知继续经过 `StrategyCloseLifecycleService`。底层 `QuantTradeNotificationService` 已提供持久化 FACT_PENDING 队列、订单事实核验、重试和按订单标识去重；通知失败被隔离，不回滚交易状态。
+- 新增/更新测试：`StrategyOpenLifecycleServiceTest`、`StrategyCloseLifecycleServiceTest`、`TradeDecisionLogTest`、`TradeDecisionLogRepositoryTest`、`KlineSlopeRateStrategyTest`、`DualHedgeOrderFactRecoveryServiceTest`。
+- 阻塞/风险：测试尚未实际执行；部署前必须先执行 `V20261203_02__decision_log_strategy_context.sql`。较大的旧版聚合脚本 `script/sql/quantdb.sql` 通过当前 GitHub 文件更新接口多次遇到 HTTP/2 传输错误，未能同步该列；规范版 `script/sql/quant/quantdb.sql` 与迁移脚本已更新，旧版聚合脚本暂列未完成，不得误认为已同步。
+
+- 继续补强 4.4：复查通知 Outbox 后发现，原“先 SELECT 再 INSERT”的去重仅能减少顺序重复，无法防止多实例并发同时插入；并且仅使用 orderId 作为 recipient，存在同一凭证不同交易对订单号碰撞风险。
+  - 新增 `quant_notification.dedup_key`（SHA-256，普通通知保持 NULL）和唯一索引迁移 `V20261203_03__notification_outbox_dedup.sql`，由数据库原子约束兜底并发幂等。
+  - 开仓、平仓、平仓资金快照 FACT_PENDING 均设置稳定去重键；任务身份加入 symbol，策略订单平仓任务不再使用随机 UUID，而是由 instance、cycle、symbol、closeType、数量和触发收益率确定。
+  - 唯一键冲突时重新读取已存在任务，避免重复入队；增加并发开仓/平仓任务发生唯一键冲突时复用现有任务的测试。
+  - 更新规范版 `script/sql/quant/quantdb.sql` 的表结构及样例数据列数；旧版聚合脚本 `script/sql/quantdb.sql` 已确认包含历史快照生成列和 56 条通知样例，但当前 GitHub 大文件更新接口两次发生 HTTP/2 传输错误，未能同步新增列。部署旧版聚合脚本后必须执行 `V20261203_03__notification_outbox_dedup.sql`，不能只依赖聚合脚本。
+  - 4.4 仍保持未完成：新增测试未运行，尚不能宣称并发、恢复和开/平仓通知端到端验证通过。
+
+### 2026-12-04 生命周期独立性与策略回归覆盖审查
+
+- 对 5.4/6.1/6.2 进行代码和测试覆盖审查，暂不勾选完成，原因是当前没有可用的本地 Maven/JDK 执行环境，GitHub 分支也没有对应的 Actions 检查结果。
+- 已确认现有覆盖：
+  - `StrategyRuntimeExtensionCoordinatorTest`：扩展启动委派、只停止非 owner 扩展、停止异常隔离、后续扩展仍继续执行。
+  - `StrategyPluginRegistryTest`：插件注册、精确历史版本解析、重复 code/version 拒绝、动态发现 Runtime Extension。
+  - `StrategyRuntimePluginStateGuardTest`：插件专属未完成状态阻止删除、历史版本缺失 fail-closed、无未完成状态允许删除、无关插件不检查其他策略状态。
+  - `QuantStrategyService.delete` / `StrategyInstanceService.assertNoUnresolvedPositions`：删除前统一检查插件专属未完成状态、未完成执行记录、未关闭持仓及保护清理状态；插件版本切换同样执行未完成状态门禁。
+- 已审查 Kline 回归用例：`KlineSlopeRateStrategyTest` 覆盖斜率阈值、MA5/MA7过滤、七根闭合K线就绪、同一行情事件遥测复用、首次止盈、硬止损、本地保护、阶梯回撤、Mark/Contract价格语义。
+- 已审查 Dual 回归用例：`DualHedgeRuntimeServiceTest` 覆盖15m闭合K线/实时价格决策与显示分离、事件新鲜度和租约；`StrategyHedgeRoundExecutionServiceTest` 覆盖双腿批量容量预留、独立幂等键、UNKNOWN阻断另一腿派发；`DualHedgeOrderFactRecoveryServiceTest` 覆盖UNKNOWN不重发、部分成交、双腿平仓闭环、未派发腿单独释放容量。
+- 上述均为源码/测试断言审查，不代表测试已经通过。6.3、6.4、5.4仍待实际执行回归。
+- 本轮静态构造器核对发现：保护周期核验迁移后，`DualHedgeLocalProtectionService` 构造器新增了策略专属核验器，但两个直接构造该服务的测试仍使用旧参数列表。已为测试补充 `DualHedgeProtectionCycleCloseVerifier` mock 并修正两处构造器调用；同时清理公共保护服务中迁移后遗留的过期方法注释。
+- 继续补强 6.1/6.2 的测试源：
+  - `StrategyRuntimeExtensionCoordinatorTest` 新增“其他扩展停止失败时，owner 不被停止、后续扩展仍被处理且返回失败”的断言。
+  - `StrategyInstanceServiceTest` 新增“持仓已 CLOSED 但保护清理仍未完成时，策略删除仍被阻断”的断言。
+- 这些测试只补充既有契约，不改变运行时业务路径；仍需执行测试确认。
+
+
+
+
+
+### 2026-12-03 Runtime职责审查与第一项拆分
+
+- 完成 5.1：按方法和状态字段梳理 `StrategyRuntimeService` 的行情接入、Entry-MA就绪状态、信号评估、开平仓编排、保护协调、仓位核对、执行恢复、通知与SSE遥测职责。
+- 完成 5.3：再次扫描 `StrategyRuntimeService`，未发现 Kline/Dual 的具体类、包名或策略编码引用；Entry-MA逻辑通过插件能力契约驱动，不按具体策略类型分支。
+- 5.2持续实施：将原内部 `MarketRuntime`、`EntryMaState`、`EntryMaSnapshot` 抽离到 `StrategyRuntimeMarketState.java`，成为包内独立行情状态组件；`StrategyRuntimeService` 从 7280 行缩减至 7105 行，行情更新/MA就绪算法保持原样。
+- 新增 `StrategyRuntimeMarketStateTest`，覆盖最近7根闭合K线窗口、旧K线忽略、MA历史就绪与实时流新鲜度门禁。
+- 本次为状态职责拆分，不改变Kline/Dual交易规则。测试仍未执行，不能标记测试通过。
+
+- 继续完成 5.2：新增 `StrategyRuntimeMarketBootstrapService`，将启动历史K线读取、排序、参考价校验和连续性校验从 `StrategyRuntimeService` 移出；启动行情状态由独立 `StrategyRuntimeMarketState` 承载。
+- 新增 `StrategyRuntimeMarketBootstrapServiceTest`，覆盖 TESTNET/LIVE 查询分流、历史不足和K线不连续。
+- 当前 `StrategyRuntimeService` 为 7077 行。剩余部分保留为普通插件 Runtime 的生命周期编排器：Entry/Exit规则通过插件契约执行，订单执行、保护单、交易所持仓对账、日志和通知均委派给既有公共服务。本阶段不继续拆分共享可变上下文强耦合的代码块，避免为了行数引入大量参数包装或重复状态。
+
+### 2026-12-04 继续实施记录
+
+- 复核阶段二公共开仓/平仓生命周期：`StrategyOpenLifecycleService`、`StrategyCloseLifecycleService` 已分别承载公共开仓/平仓通知入口；普通 Runtime 与 DualHedge 共用入口，策略自己的持仓/Round/腿状态、保护和清理仍由各自运行时负责。`TradeExecutionApplicationService` 与 `UnifiedTradeExecutionService` 继续承担公共执行边界，不新增重复转发门面。
+- 复核阶段三保护边界：Kline 通过 `StrategyPlugin.evaluateProtection` 生成通用 `ProtectionSignal`；DualHedge 的本地规则留在 `DualHedgeLocalProtectionEvaluator` 与 Dual 专属服务；实际条件单执行继续由公共 `ProtectionOrderService` 处理。未修改任何策略保护阈值、价格口径或数量规则。
+- 复核阶段四通知事实门禁：Dual 开仓派发后调用 `StrategyOpenLifecycleService` 创建 `FACT_PENDING` 任务；`QuantTradeNotificationService` 后台要求订单为 FILLED 且成交明细完整，并核实最早成交时间后才发送用户通知。因此 ACCEPTED 阶段创建任务不等于提前发送，不应将其误改为直接发送或移除幂等任务。
+- 增强阶段一架构回归测试：`StrategyDependencyBoundaryTest` 新增 `sharedLifecycleAndProtectionExecutionMustRemainStrategyAgnostic`，约束公共生命周期/保护执行不依赖具体策略，并固定 Kline 普通插件、DualHedge 独立扩展及公共生命周期调用契约。提交：`fa77810f7effd437d21e4ad39f6fe82ff099139f`。
+- 阶段五复核：`StrategyRuntimeService` 当前 7077 行；已有 `StrategyRuntimeMarketState`、`StrategyRuntimeMarketBootstrapService` 和 `StrategyRuntimeScheduler` 等职责拆分。行情事件、Entry-MA 状态、执行恢复及保护协调仍共享可变 `ActiveRuntime` 状态；本轮不为减少行数而增加包装对象或转发层，后续拆分必须先明确状态所有权并保留 Kline MA 新鲜度/代次门禁。
+- 未完成项保持不变：1.3 全量扫描结果执行确认、1.5 构建与测试、2.4/2.5 双腿容量及回归、3.4 保护 UNKNOWN/部分成交/撤单竞态验证、4.4 通知恢复与可达性验证、5.4 生命周期隔离执行验证、6.1–6.5 完整策略回归与最终构建。
+- 验证限制：当前仅能通过 GitHub 远程读取/写入源码；本轮没有执行 Maven/JUnit，也没有可用的 Actions 检查结果。所有待执行验证继续保持未完成，不以源码审查代替测试通过。
+
+### 2026-12-04 双腿容量状态关联修复
+
+- 在复核 `OpenCapacityService.reserveBatch` 的后续容量释放路径时发现：`OpenCapacityMapper.xml` 的 `reservedSlots` 原先只按 `instance_id` 关联 `quant_strategy_position_state`。DualHedge 同一实例同时有 LONG/SHORT 两条腿时，每条容量预留可能匹配两条持仓状态，释放判断可能受结果行顺序影响。
+- 已修复 `reservedSlots` 的 LEFT JOIN：增加 `s.direction=r.position_side`，确保 LONG 预留只读取 LONG 状态、SHORT 预留只读取 SHORT 状态；不改变容量阈值、保证金计算或策略交易逻辑。
+- 新增 `OpenCapacityServiceTest.hedgeRoundReservationReleaseUsesMatchingLegState`：同一实例 LONG 保持 OPEN、SHORT 已 CLOSED 且两笔订单均已核实成交时，断言只释放 SHORT 容量预留，保留 LONG 预留，并允许后续独立交易对按容量规则开仓。
+- 修改文件：`src/main/resources/mapper/quant/OpenCapacityMapper.xml`、`src/test/java/org/dromara/quant/risk/OpenCapacityServiceTest.java`。
+- 验证状态：已远程复核 XML 和测试源码写入成功；尚未执行 JUnit/Maven，不能将回归测试标记为通过。该项代码修复完成，测试验收待执行。
+- 补充执行环境核实：当前可用容器仅有 OpenJDK 21.0.12，未安装 Maven；项目根 `pom.xml` 明确要求 `java.version=25`，且默认 `maven.test.skip=true`。因此不能在该容器中诚实执行本项目编译/测试；具备 JDK 25 和 Maven Wrapper 后，必须显式传入 `-Dmaven.test.skip=false` 才会执行测试。
+
+### 2026-12-04 双腿容量释放与公共开平仓回归边界补强
+
+- 继续审查发现 `closedKeys` 仍按 `instance_id` 单字段关联持仓状态；即使 `reservedSlots` 已按方向关联，`releaseClosedForInstance` 仍可能跨 LONG/SHORT 释放容量。现已将 `closedKeys` JOIN 同样修正为 `s.instance_id=r.instance_id AND s.direction=r.position_side`。
+- 扩展 `OpenCapacityServiceTest.hedgeRoundReservationReleaseUsesMatchingLegState`：在 LONG OPEN、SHORT CLOSED 的同一实例场景中，先执行 `releaseClosedForInstance`，再执行下一笔开仓预留；断言只释放 SHORT 历史预留，LONG 仍保留。
+- 阶段 2.5 公共开平仓边界复核：DualHedge 开仓通过 `StrategyHedgeRoundExecutionService` 调用 `StrategyOpenLifecycleService.notifyOpen`；主动平仓通过 `DualHedgeLocalProtectionService` 在成交账本核验后调用 `StrategyCloseLifecycleService.notifyCloseByOrder`；交易所保护整仓/部分退出在 `protectionCycleCloseVerifier` 核验后调用 `notifyStrategyOrderClose`。公共生命周期服务不承载策略专属轮次或保护规则。
+- 扩展 `StrategyDependencyBoundaryTest.sharedLifecycleAndProtectionExecutionMustRemainStrategyAgnostic`，增加上述开仓/平仓公共入口和“先核验、后通知”的源码边界断言。现有 `StrategyHedgeRoundExecutionServiceTest` 已包含双腿开仓通知调用断言，`StrategyCloseLifecycleServiceTest` 覆盖公共平仓通知分发。
+- 修改文件：`src/main/resources/mapper/quant/OpenCapacityMapper.xml`、`src/test/java/org/dromara/quant/risk/OpenCapacityServiceTest.java`、`src/test/java/org/dromara/quant/architecture/StrategyDependencyBoundaryTest.java`。
+- 验证状态：已远程回读确认两个 SQL JOIN 均按持仓方向关联，且测试与架构断言已写入；尚未执行 JUnit/Maven，阶段 2.4/2.5 的测试验收仍未完成。当前环境 JDK 21、无 Maven，而项目要求 JDK 25。
+
+
+### 2026-12-04 开仓容量幂等键参数一致性修复
+
+- 在继续审查阶段 2.4 双腿容量预留时发现：容量服务遇到已存在的 RESERVED 幂等键会直接视为重试成功，但未核对该键原先绑定的策略、实例、交易对、方向及保证金金额。若调用方错误复用幂等键并改变开仓参数，旧预留可能被错误复用，导致容量/保证金占位与实际待执行命令不一致。
+- 已在公共 OpenCapacityService.checkCapacityInTransaction 中补充绑定一致性检查。已存在的 RESERVED 记录必须与当前请求的策略 ID、实例 ID、交易对、方向和计算保证金完全一致；不一致时 fail-closed 抛出 CapacityBlockedException，不覆盖旧预留、不插入新记录。
+- 该校验位于公共容量边界，不识别 Kline/Dual 类型或策略编码；普通开仓和批量双腿预留共用同一规则。原有合法同参数幂等重试仍按原逻辑返回。
+- 新增 OpenCapacityServiceTest.existingReservationRejectsChangedIdempotencyPayload，覆盖同一幂等键参数完全一致时可幂等复用，变更保证金、交易对、方向、策略 ID、实例 ID 时均拒绝，并断言原 RESERVED 记录和保证金金额不变。
+- 修改文件：src/main/java/org/dromara/quant/risk/OpenCapacityService.java、src/test/java/org/dromara/quant/risk/OpenCapacityServiceTest.java。
+- 验证状态：已通过 GitHub 远程回读确认生产实现和测试源码已写入；尚未执行 JUnit/Maven，不能标记测试通过。该项代码修复完成，阶段 2.4/2.5 验收仍待 JDK 25 + Maven 环境执行。
+- 本次修复未改变任何策略信号、仓位数量、杠杆、保证金计算公式或订单派发顺序。
+
+### 2026-12-04 双腿派发 UNKNOWN 容量释放修复
+
+- 追踪到真实派发器与恢复服务后发现：`StrategyHedgeRoundExecutionService.releaseUnsubmittedReservations` 原先在任一腿未 ACCEPTED 时无条件释放 LONG/SHORT 两个幂等键。公共 SQL 虽会保留已有执行记录的预留，但 UNKNOWN 腿若因执行记录持久化/查询异常而暂时没有记录，`NOT EXISTS` 条件会错误释放其容量。
+- 修复为按轮次腿状态筛选释放键：仅 `NOT_STARTED` 和明确 `FAILED` 的腿进入未派发释放路径；`ACCEPTED`、`UNKNOWN`、`PARTIALLY_FILLED`、`OPEN` 等状态一律保留预留。无可释放腿时不调用公共释放服务。
+- 扩展 `StrategyHedgeRoundExecutionServiceTest`：LONG UNKNOWN 时只释放尚未派发的 SHORT；SHORT UNKNOWN 且 LONG ACCEPTED 时不调用释放；LONG 明确 NOT_SENT 时两腿可释放；SHORT 明确 NOT_SENT 时只释放 SHORT。
+- `DualHedgeOrderFactRecoveryService` 已按恢复后的 `NOT_DISPATCHED` 状态逐腿释放，不作修改。
+- 修改文件：`ruoyi-modules/ruoyi-quant/src/main/java/org/dromara/quant/strategy/dualhedge/runtime/service/StrategyHedgeRoundExecutionService.java`、`ruoyi-modules/ruoyi-quant/src/test/java/org/dromara/quant/strategy/dualhedge/runtime/service/StrategyHedgeRoundExecutionServiceTest.java`、`docs/strategy-isolation-implementation-20261203.md`。
+- 验证状态：已通过 GitHub 远程回读确认生产代码、测试源码和本记录均已写入；尚未运行 JUnit/Maven。当前执行环境仍缺少 JDK 25 与 Maven，不能标记测试通过。
+
+### 2026-12-04 容量释放与执行幂等记录锁边界审查
+
+- 已确认 OpenCapacityService.reserve() / reserveBatch() 在 REQUIRES_NEW 短事务中先调用 OpenCapacityMapper.lockCredential()（quant_credential 行 FOR UPDATE），然后读取额度并写入容量预留。
+- releaseClosedForInstance() 同样在短事务中获取账户行锁；但 releaseFailed() / releaseNotDispatched() 目前直接执行 Mapper 更新，没有获取同一账户行锁，未与容量准入路径统一串行化。
+- 更重要的是，UnifiedTradeExecutionService.reserve() 通过 ExecutionRecordService.tryCreatePending() 插入 quant_execution_record；该方法当前只有 mapper.insert() 和唯一键冲突处理，没有账户行锁，也没有显式事务边界。因此，即使只给容量释放方法补账户锁，也不能证明 NOT EXISTS(execution_record) 检查与并发 PENDING 记录插入互斥。
+- 结论：目前只能确认“容量预留/释放缺少统一锁协议”，不能把它简单修成只在释放方法加锁。完整修复必须让 tryCreatePending(OPEN) 的账户锁+插入，与 releaseNotDispatched 的账户锁+检查+释放，使用同一账户行锁和短事务；releaseFailed 也应在同一协议下执行。交易所网络请求必须继续留在事务之外。
+- 本轮未修改生产代码，避免引入只有一半锁协议、仍留竞态窗口的伪修复。下一步将以最小范围实现 OPEN 执行记录创建与容量释放的共同锁协议，并补并发回归测试。
+- 当前仍未运行 JUnit/Maven；本轮属于源码静态审查，不能视为并发测试通过。
+
+
+### 2026-12-04 容量释放与 OPEN 执行记录统一账户锁协议实施
+
+- 已将 OPEN 类型的 `ExecutionRecordService.tryCreatePending` 改为独立 `REQUIRES_NEW`、`READ_COMMITTED` 短事务：先对 `quant_credential` 对应账户行执行 `SELECT ... FOR UPDATE`，再插入 `quant_execution_record`。唯一键冲突仍返回空，其他操作类型（CLOSE）不额外获取开仓容量锁。
+- `OpenCapacityService.releaseFailed` 与 `releaseNotDispatched` 现统一在同一账户行锁、同一事务中执行原有条件更新；`NOT EXISTS` / FAILED 条件仍由原子 SQL 保留。锁事务不包含任何交易所网络请求。
+- 双向开仓派发器在进入统一执行服务前先持久化腿状态 `DISPATCHING`；只有明确未派发腿才进入 `releaseNotDispatched`。OPEN 记录插入与容量释放共享账户行锁，且 OPEN 插入事务在锁内再次确认同一幂等键仍有 `RESERVED` 容量记录。这样即使释放先获得锁并提交，后续派发也会因预留已不存在而 fail-closed，不会出现“预留已释放但继续发单”。交易所请求仍在执行记录事务提交后进行。
+- 新增执行记录服务测试，验证 OPEN 先锁账户、再检查 RESERVED 预留、最后插入；预留缺失时拒绝插入；CLOSE 不获取开仓容量锁。新增容量释放集成测试，覆盖 FAILED 与未派发两种释放路径。
+- 验证限制：源码写入后仍需在项目 JDK 25 + Maven 环境执行模块测试；当前运行环境仅有 JDK 21 且无 Maven，不能将测试标记为通过。该项代码实施完成，数据库级并发压测仍待后续验收。
+
+
+### 2026-12-04 账户锁并发交错回归用例
+
+- 新增 H2 MySQL 模式下的真实事务并发测试，使用独立线程、独立事务和同一 DataSource，覆盖账户行锁竞争的两种先后顺序。
+- OPEN 事务先锁账户并写入 PENDING 后提交：并发 `releaseNotDispatched` 等待锁释放，随后因执行记录存在而保留 RESERVED。
+- 容量释放事务先锁账户并提交 RELEASED：后续 OPEN 事务获得锁后重新检查 RESERVED，拒绝创建执行记录。
+- 这两项测试验证数据库事务与条件 SQL 的交错结果，不等同于 MySQL 生产库压力测试；仍需在 JDK 25 + Maven 环境执行模块测试，并在目标 MySQL 版本进行最终并发验收。
+
+
+### 2026-12-04 OPEN 容量预留调用顺序审查（阻断项）
+
+- 追踪 UnifiedTradeExecutionService.open() / openWithOutcomeClassification() 后确认，两者均进入 open(command, classifyOutcome)，再进入统一 execute("OPEN", ...)。
+- 当前 execute(...) 在方法前段先调用 reserve(...)；reserve(...) 对新 OPEN 调用 ExecutionRecordService.tryCreatePending(...)。
+- 当前 tryCreatePending(OPEN) 在账户行锁事务内先执行 countReservedCapacity(credentialId, idempotencyKey)，不存在 RESERVED 时直接拒绝创建执行记录。
+- 但同一个 execute(...) 的后续开仓准备阶段才调用 openCapacityService.reserve(openCommand, ...)。因此从已核实的 open() 主路径看，执行记录创建发生在容量预留之前，与新增的 RESERVED 前置条件顺序相反；若不存在更早的外部预留，此路径会在创建执行记录时被拒绝，无法进入后续容量预留与发单阶段。
+- TradeExecutionApplicationService.openByRuntime(...) 只是构建命令并调用 executionPort.open(...)；其 reserveRuntimeOpenCapacityBatch(...) 是独立批量预留入口，不能证明所有普通单笔 OPEN 都先经过批量预留。手动开仓路径仍需继续核对是否存在独立容量预留。
+- 该发现推翻了此前“统一账户锁协议已完成调用顺序闭环”的判断：账户行锁本身已加，但 OPEN 主路径的“先容量预留、后创建执行记录”顺序尚未成立。不能勾选 2.4/2.5，也不能宣称本轮开仓链路审查通过。
+- 修复要求：保留幂等抢占、容量预留和账户锁的并发语义，调整 OPEN 的记录创建顺序或将两者合并为正确的短事务协议；CLOSE/CANCEL 原有顺序不得被改变；交易所网络请求不得进入事务。必须覆盖普通单笔 OPEN、策略 Runtime OPEN、双腿批量预留后逐腿 OPEN、PAPER/TESTNET/LIVE，以及同一幂等键并发重入。
+- 本轮仅完成调用链审查并记录阻断项，尚未改生产代码。需要在下一项中先修正该顺序，再审查手动开仓和 Dual Round 的完整调用链。
+- 进度仍为 58%；测试未运行（当前环境无 Maven 且仅 JDK 21，项目要求 JDK 25）。
+
+### 2026-12-04 OPEN顺序阻断项修正
+
+- 对照 UnifiedTradeExecutionService.open() 与 execute() 的真实顺序后，确认 OPEN 执行记录必须先创建，后续才会采集可信余额/持仓并调用 OpenCapacityService.reserve(...)；因此不能在 ExecutionRecordService.tryCreatePending(OPEN) 内强制要求 RESERVED 已存在，否则普通单笔 OPEN 会在到达容量准入前被拒绝。
+- 保留 OPEN tryCreatePending 的 REQUIRES_NEW + READ_COMMITTED 账户行锁，但移除锁内 countReservedCapacity 前置检查及对应 Mapper/XML 查询。执行记录 PENDING 的创建与 releaseNotDispatched 仍使用同一账户行锁：若 OPEN 先获得锁，释放路径随后看到执行记录而不会释放；若释放先获得锁，OPEN 创建记录后仍必须经过 execute() 后续的 OpenCapacityService.reserve(...)，该步骤会重新执行完整容量/保证金准入并重新占位，失败则不会触达交易所。
+- 该顺序不会把交易所网络请求放入事务，也不改变 CLOSE/CANCEL 的幂等记录路径。DualHedge 两腿先通过 reserveBatch 原子预留；逐腿 OPEN 再以相同幂等键通过容量服务的一致性校验，释放先行时也必须重新准入后才能派发。
+- 更新 ExecutionRecordServiceTest：验证 OPEN 先锁账户再插入，不再错误断言“没有预留就不能创建 PENDING”；删除 countReservedCapacity 的 Mapper 方法及 XML 查询。更新 OpenCapacityServiceTest 的释放先行交错场景：允许 PENDING 在释放后创建，但必须成功重新 reserve 后才得到 RESERVED 状态，模拟实际 OPEN 的发单前置门禁。
+- 本修正为根据源码调用顺序作出的必要最小调整；此前记录中“OPEN 插入事务在锁内再次确认 RESERVED”的表述不再适用，以本条为准。修改后仍未执行 JUnit/Maven，测试不能标记通过；需在 JDK 25 + Maven 环境运行模块测试，并在目标 MySQL 版本验证真实并发。
+- 当前进度仍为 58%；本轮已修正生产源码与测试源码，但 2.4/2.5 仍未验收。
+
+### 2026-12-04 释放先行后的同幂等键容量恢复修正
+
+- 进一步核对 `quant_open_capacity` 表定义，确认主键为 `(credential_id, idempotency_key)`。`OpenCapacityMapper.xml` 的 `reservedSlots` 只读取 `status='RESERVED'`；原 `checkCapacityInTransaction` 对释放记录不可见，准入通过后直接 `INSERT`，因此当 `releaseNotDispatched` 先将同一幂等键改为 `RELEASED`、随后 OPEN 创建 PENDING 并重新准入时，会因主键冲突而失败。上一轮“释放先行后可重新 reserve”的测试原先只模拟了流程意图，未验证旧行重新激活，现已补齐。
+- 新增 `OpenCapacityMapper.reactivateReservation(...)`：只允许在账户行锁事务内，将同一账户/幂等键、策略ID、实例ID、交易对、方向、保证金均完全一致的 `RELEASED` 行恢复为 `RESERVED`，并刷新占位创建/更新时间。
+- 新增 `countReservation(...)`：如果条件恢复未命中但该幂等键历史行仍存在，则明确拒绝不同参数复用；只有确实不存在历史行才执行 INSERT。避免用重复键异常吞掉参数冲突。
+- `OpenCapacityService.checkCapacityInTransaction` 在完整容量/保证金/风控准入通过后，先尝试精确恢复旧占位；恢复成功直接返回，历史键参数不匹配则 fail-closed，只有无历史行才插入新占位。只对 `reserve=true` 生效，`requireCanReserve` 只读检查不修改数据。
+- `OpenCapacityServiceTest` 新增相同幂等键释放后成功恢复、不同交易对参数拒绝恢复两个测试；同时上一轮 `capacityReleaseWinsBeforeOpenCreationRequiresFreshCapacityReservationBeforeDispatch` 现在通过真实 `OpenCapacityService.reserve(...)` 验证释放先行后旧主键行被恢复为 RESERVED，而不是仅检查手工 SQL。
+- 已确认 `TradeExecutionController` 只暴露手动 CLOSE/CANCEL；`TradeExecutionApplicationService` 当前提供 Runtime OPEN 入口及 DualHedge 批量预留入口，没有手动 OPEN Controller 路径。`TradeExecutionPort` 定义 OPEN 统一端口。由于 GitHub 代码搜索结果不完整，本轮不宣称已完成整个 Java 源码树的所有调用点扫描；还需继续按当前分支完整核对其他服务是否直接注入 `TradeExecutionPort`。
+- 账户容量表主键及 Mapper/Service/Test 源码已远程回读。未运行 Maven/JUnit；H2/MySQL 语法与并发行为仍待 JDK25 + Maven 和目标 MySQL 验证。
+- 总体进度仍为 58%；本轮新增修复不提前计入阶段验收，2.4/2.5 仍待测试。
+
+### 2026-12-04 OPEN调用链复核与账户锁等待测试加固
+
+- 从当前分支最新 Git tree（1306401e）确认仓库包含 1253 个 Java 源文件；本轮已读取 TradeExecutionPort、TradeExecutionApplicationService、UnifiedTradeExecutionService、StrategyRuntimeService、StrategyHedgeRoundExecutionService 及 OpenCapacityService 的关键实现。
+- 已确认普通 Runtime OPEN 经 TradeExecutionApplicationService.openByRuntime(...) 进入 TradeExecutionPort；DualHedge 两腿先通过 reserveRuntimeOpenCapacityBatch(...) 原子预留，再逐腿进入带结果分类的统一 OPEN 入口。当前已核实的唯一生产实现为 UnifiedTradeExecutionService，统一执行层对 PAPER/TESTNET/LIVE 保留差异化路径；本轮没有发现应合并模式分支的必要。
+- UnifiedTradeExecutionService.execute(...) 的顺序为：创建 OPEN 执行记录 → 重新检查信号/余额/持仓 → OpenCapacityService.reserve(...) → 安全门禁/准备校验 → 派发。确定未发送才释放容量；已尝试发单但结果未知时将执行记录标记 UNKNOWN 并保留容量。该顺序与前述释放先行后的容量恢复逻辑相容。
+- 手动 TradeExecutionController 当前只暴露 CLOSE/CANCEL；没有发现手动 OPEN Controller 路径。DualHedge 的批量预留和普通 Runtime 单笔 OPEN 已分别确认。
+- 限制：GitHub 代码搜索接口对该分支返回空结果，无法以搜索结果证明所有 1253 个 Java 文件都不存在其他 TradeExecutionPort 注入或直接调用。因此“全仓库 OPEN 调用点扫描”仍未完成，不能将此子项标记为通过；后续需继续按源文件目录/依赖注入路径分批核对。
+- 并发测试发现原 concurrentOpenRecordCreationWinsBeforeCapacityReleaseAndKeepsReservation 在提交释放线程后立即放行 OPEN，释放线程可能尚未进入数据库锁等待，测试存在调度竞态。现已增加 releaseStarted 同步，并利用 H2 2.3.232 的 INFORMATION_SCHEMA.SESSIONS.BLOCKER_ID 等待状态，确认释放会话确实被 OPEN 持有的账户行锁阻塞后，才允许 OPEN 提交。
+- 修改文件：ruoyi-modules/ruoyi-quant/src/test/java/org/dromara/quant/risk/OpenCapacityServiceTest.java。提交：ab7b05a43b517b346f29ad69d703c294ebb44d80；远程回读 SHA：2128a5868a1f80b25c274ef777b725243f072099。
+- H2 INFORMATION_SCHEMA.SESSIONS 的 BLOCKER_ID 字段及锁等待语义以 H2 官方系统表/锁文档为依据；该测试仍只是 H2 并发验证，不替代目标 MySQL 版本的锁行为验收。
+- 尚未运行 JUnit/Maven；当前环境仍缺 Maven 且只有 JDK 21，项目要求 JDK 25。没有 CI workflow 结果可供确认。总体进度仍为 58%，阶段二的 2.4/2.5 和阶段一全量依赖扫描均未验收。
+
+
+### 2026-12-04 OPEN生产调用方分批扫描（第二轮）
+
+- 基于分支头 ca274a6c 的完整 Git tree（非截断）枚举 ruoyi-quant 模块 280 个生产 Java 文件；本轮从执行、Runtime、策略、保护、风控及账户/交易所/行情/通知/对账等目录选取核心服务和调用方逐文件检查 TradeExecutionPort、openByRuntime、openByRuntimeWithOutcomeClassification 的注入与调用。未逐一读取全部 280 个文件。
+- 当前已核实的生产 OPEN 调用点仍只有两处：StrategyRuntimeService 调用 TradeExecutionApplicationService.openByRuntime(...)；StrategyHedgeRoundExecutionService 调用 TradeExecutionApplicationService.openByRuntimeWithOutcomeClassification(...)。TradeExecutionPort 的生产实现为 UnifiedTradeExecutionService。未发现 Kline 策略直接调用交易所下单接口，也未发现 DualHedge 绕过应用服务直接调用统一执行端口。
+- 生产执行顺序复核：普通单笔与 DualHedge 逐腿 OPEN 均进入 UnifiedTradeExecutionService.execute(...)；创建执行幂等记录后，重新检查信号、余额和持仓，再调用 OpenCapacityService.reserve(...)，随后执行安全门禁和最终派发前检查。DualHedge 先原子 reserveBatch 两腿，逐腿执行时再按同幂等键校验/恢复容量；PAPER 不向交易所派单，但仍经过容量准入并写入确定性 FILLED 事实；TESTNET/LIVE 走真实交易所派发及各自的准备/租约门禁。
+- 当前扫描是对 ruoyi-quant 模块主要业务服务、Runtime、策略和相关控制器的分批源码检查；仓库共有 1253 个 Java 源文件，其中 970 个生产 Java 文件。本轮未逐一读取全部 970 个文件，因此不将全仓库逐文件扫描标记为完成。GitHub code search 当前分支结果不可靠，不能用其空结果替代静态源码检查。
+- H2 并发测试所用 INFORMATION_SCHEMA.SESSIONS.BLOCKER_ID 已核对 H2 官方系统表文档（https://h2database.github.io/html/systemtables.html）；文档明确该列表示阻塞当前会话的会话标识。该测试仍待实际执行。
+- 本轮未修改生产代码；未发现需要为开仓调用链新增绕行修复的证据。总体进度仍为 58%；JUnit/Maven 未运行，MySQL 生产锁并发验证、2.4/2.5 生命周期验收、阶段一完整依赖扫描及后续阶段仍未完成。
+
+
+### 2026-12-04 PAPER与UNKNOWN异常路径回归补充
+
+- 复核 UnifiedTradeExecutionService.execute(...) 的异常分支及 OpenCapacityMapper.xml：确定未发送时调用 releaseFailed，但 SQL 额外要求 quant_execution_record.execution_status='FAILED'；若失败状态未能持久化、仍为 PENDING 或已为 UNKNOWN，则数据库不会释放容量。releaseNotDispatched 仅在对应幂等键不存在执行记录时生效，因此不会释放已进入执行/恢复链路的容量。
+- 已触达交易所且响应未知时，执行记录标记 UNKNOWN，代码不调用 releaseFailed/releaseNotDispatched；交易所已返回结果但本地账本写入失败时，执行记录已确认，容量保留，由恢复/对账补齐账本。没有发现需要修改生产代码的错误释放路径。
+- 补充 UnifiedTradeExecutionServiceTest.paperOpenReservesCapacityAndPersistsFilledFactWithoutExchangeDispatch：验证 PAPER 仍调用容量 reserve、写入 FILLED 执行事实并写订单账本，但不调用交易所 placeOrder。补充 hedgeRoundTimeoutAfterExchangeAttemptRemainsUnknown 的容量断言：UNKNOWN 不调用 releaseFailed 或 releaseNotDispatched。
+- 修改文件：ruoyi-modules/ruoyi-quant/src/test/java/org/dromara/quant/execution/UnifiedTradeExecutionServiceTest.java。提交：cd3ea032be814e93bc777073205688fd79b1a934；远程回读 SHA：12aa5a9a868ac1087e7c590ee5078ac6bfb172f2。
+- 现有 OpenCapacityServiceTest.filledCoveredByNewSnapshotIsNotDeductedTwiceButUnknownStillReserves 已验证：UNKNOWN 对应预留不能被 releaseFailed 释放；只有执行记录更新为 FAILED 后，releaseFailed 才能释放该预留。本轮未重复添加同类数据库测试。
+- 未运行 Maven/JUnit，未取得 CI 运行结果。PAPER 单测和 UNKNOWN 容量断言仅完成源码写入与远程回读，尚未编译/执行；总体进度仍为 58%。
+
+
+### 2026-12-04 执行恢复状态与容量门禁审查
+
+- 通用执行状态转换已核对：OPEN 创建 PENDING 使用账户行锁 + REQUIRES_NEW；确定未发送仅允许 PENDING -> FAILED；已触达交易所但无确定响应转 UNKNOWN；OPEN UNKNOWN 只有两次间隔至少一分钟的完整交易所核验才允许转 FAILED；精确订单事实核实后转 RECOVERED。Mapper CAS 均限制源状态及订单身份，FAILED 容量释放 SQL 仅接受 execution_status='FAILED'，不会因释放调用本身覆盖 UNKNOWN/PENDING。
+- TESTNET 人工未执行恢复在同一事务内 CAS 终结执行记录、关闭 OPEN_PENDING 状态、完成恢复工单、释放派发票据并调用 releaseFailed；容量释放后还检查目标幂等键不再存在 RESERVED 记录。任一 CAS 或释放核验失败会回滚事务。
+- DualHedge 恢复逐腿独立检查 LONG/SHORT；仅解析为 NOT_DISPATCHED 的腿释放对应幂等键。UNKNOWN、PARTIALLY_FILLED、FILLED_POSITION_UNVERIFIED、CONFLICT 均不进入该释放方法。现有测试 recoveryKeepsUnknownLegReservationAndReleasesOnlyNotDispatchedLeg 覆盖一腿 UNKNOWN、另一腿 NOT_DISPATCHED 的组合；恢复服务没有发现跨腿释放问题。
+- 发现 PAPER 崩溃恢复缺口：UnifiedTradeExecutionService 在 PAPER 分支先创建 PENDING 执行记录、预留容量，随后才将其标记 CONFIRMED/FILLED 并写本地订单账本；若进程在 PENDING 创建后、CONFIRMED 持久化前退出，ExecutionRecoveryService 对 PAPER 凭证直接 continue，PENDING 将不会被恢复，容量预留和幂等键可能长期占用。实体虽有 paperSettled 字段，当前生产代码仅在创建时设 false，未发现用于结算或恢复的 Mapper 状态转换；主表 schema 也未将运行模式固化到执行记录。当前凭证 runMode 可能发生变更，因此不能仅凭恢复时凭证当前为 PAPER 就安全地把历史 PENDING 标记 FAILED。
+- 本轮未对该 PAPER 缺口直接做猜测性修复：安全修复需要先明确执行记录如何持久化本次执行的模式身份，再设计 PAPER 专属崩溃恢复及容量释放 CAS；否则 TESTNET/LIVE 历史记录在凭证模式变化后可能被误判为无外部副作用。该项列为待解决问题，不视为验收通过。
+- 生产代码未修改。已核对文件包括 ExecutionRecordService、ExecutionRecoveryService、TestnetOpenNotExecutedRecoveryService、DualHedgeOrderFactRecoveryService、StrategyHedgeRoundExecutionService、QuantExecutionRecordMapper.xml、OpenCapacityMapper.xml 及相应测试。源码审查不等于测试执行；Maven/JUnit 与 CI 仍未验证。总体进度保持 58%。
+
+
+### 2026-12-04 PAPER正常结算路径修复与运行模式固化
+
+- 复核真实 Mapper 后确认 PAPER 正常开仓原先错误调用 markAccepted(record, null, 'FILLED')；该 SQL 明确要求 exchange_order_id 非空且大于 0，因此 PAPER（没有交易所订单 ID）无法完成 CONFIRMED 状态迁移。上一轮 mock-only 测试没有覆盖数据库约束，不能证明正常路径有效。
+- 已新增执行记录 run_mode 字段；UnifiedTradeExecutionService 创建 PENDING 时写入本次 runMode。新增迁移 script/sql/quant/V20261204_01__execution_record_run_mode.sql（幂等添加 nullable 列），并同步 quant_db.sql。历史记录保持 NULL，不从凭证当前模式回填。
+- PAPER 开仓不再调用依赖交易所订单 ID 的 accepted()；先写入本地 quant_order 账本，再调用专用 markPaperSettled 状态迁移：仅允许 run_mode='PAPER'、operation_type='OPEN'、execution_status='PENDING' 且 exchange_order_id IS NULL 的记录转为 CONFIRMED/FILLED，并将 paper_settled 置为 1。没有伪造交易所订单 ID。
+- ExecutionRecoveryService 对新记录使用持久化 run_mode；记录模式与当前凭证模式不一致时拒绝跨环境查询；历史 run_mode 为空时拒绝根据当前凭证模式猜测。PAPER 记录仍不走 Binance 订单查询，PENDING PAPER 的本地崩溃恢复尚未完成，仍可能保留容量，列为下一项待办。
+- LIVESchemaStartupGuard 新增 quant_execution_record.run_mode 列检查，缺失时提示执行上述迁移。补充 ExecutionRecordServiceTest 的运行模式持久化与 PAPER 专用状态迁移测试；UnifiedTradeExecutionServiceTest 验证本地订单账本先于 paperSettled；ExecutionRecoveryServiceTest 验证凭证模式变更及历史模式缺失时不跨环境查询；LiveSchemaStartupGuardTest 验证迁移门禁。
+- 修改生产文件：QuantExecutionRecord.java、QuantExecutionRecordMapper.java、QuantExecutionRecordMapper.xml、ExecutionRecordService.java、UnifiedTradeExecutionService.java、ExecutionRecoveryService.java、LiveSchemaContractMapper.java、LiveSchemaContractMapper.xml、LiveSchemaStartupGuard.java、quant_db.sql、新增 V20261204_01__execution_record_run_mode.sql；测试文件：ExecutionRecordServiceTest.java、UnifiedTradeExecutionServiceTest.java、ExecutionRecoveryServiceTest.java、LiveSchemaStartupGuardTest.java。
+- 尚未实现 PAPER PENDING 崩溃恢复中的原子账本核验/状态终结/容量释放；本轮先修复正常结算并固化执行模式身份，避免进一步把当前凭证模式当作历史事实。该项未验收，不提升总体进度。
+- 未运行 Maven/JUnit，未取得 CI 结果。当前环境缺 Maven，且可用 JDK 21 与项目要求 JDK 25 不一致；所有新增测试仅完成源码提交与远程回读。总体进度保持 58%。
+
+- 最终复核补充：UnifiedTradeExecutionServiceTest 进一步断言 PAPER 创建执行记录时传入的 runMode 确为 PAPER，并使用 Mockito InOrder 验证 quant_order 本地账本写入先于专用 PAPER 结算；执行恢复测试同时覆盖历史 run_mode 为空和当前凭证模式已变化两种拒绝跨环境恢复情况。相关测试源码已远程回读，仍未执行。
+
+
+### 2026-12-04 PAPER PENDING 崩溃恢复与容量释放原子化
+
+- 新增 `PaperExecutionRecoveryService`，由 `ExecutionRecoveryService` 对运行模式已持久化且与当前凭证一致的 PAPER OPEN/PENDING，以及 PAPER OPEN/CONFIRMED 且 `paper_settled=0` 的记录调用；PAPER CLOSE、已完成本地持仓结算的 CONFIRMED、UNKNOWN 不进入此专用恢复路径，不调用 Binance 查询。
+- 恢复只处理创建时间至少 5 分钟以前的 PAPER OPEN/PENDING，给同步的本地准备/账本写入留出宽限期，降低恢复任务与仍在执行的本地结算流程竞争的可能。恢复前先锁 `quant_credential` 账户行，再 `SELECT ... FOR UPDATE` 锁定精确执行记录；与 OPEN 创建、容量预留及容量释放使用相同账户行锁顺序。
+- 本地订单事实使用执行记录的确定性 `client_order_id` 精确匹配 `quant_order.client_order_id` 和 `quant_order.idempotency_key`。注意订单账本的 `idempotency_key` 实际存储的是客户端订单号（`OrderLedgerService.upsert`），不等于原始执行记录幂等键；已按真实写入语义修正匹配条件。还核验账户、策略、实例、交易对、FILLED 状态、无交易所订单 ID、原始数量大于零且累计成交数量等于原始数量，并要求可恢复的参考成交价与杠杆快照。订单事实确认只执行 PENDING→CONFIRMED/FILLED，保持 `paper_settled=0`；随后调用 `PaperTradingService.recordOpenFill` 创建持仓并将 `paper_settled` 置 1。
+- 若宽限期后完全不存在该客户端订单号对应的本地订单，目前 fail-closed 保留 PENDING 与容量预留，不自动标记 FAILED 或释放容量：现有执行记录未持久化 PAPER 账户已预留保证金金额，且容量预留可能尚未创建，无法证明可安全退款。该情形需要后续补齐保证金预留事实及账户退款原子事务后再恢复；不能把“未发现订单”直接等同于“可释放容量/可退款”。
+- 如果本地订单存在但身份、状态、成交数量、参考成交价或杠杆快照不完整，或者同一客户端订单号出现多条记录，则 fail-closed：不确认、不创建持仓、不标记失败、不释放容量，保留待恢复状态供后续核验。已存在完整订单账本的崩溃窗口会恢复执行记录并幂等创建本地持仓，不重复生成订单。
+- 新增 Mapper SQL：`selectPaperPendingForSettlement`、`selectPaperOpenForRecovery`、`markPaperOrderConfirmed`；新增 `PaperExecutionRecoveryServiceTest`，覆盖订单确认与持仓结算分离、PENDING/CONFIRMED 恢复、缺失订单与账本冲突 fail-closed；扩展 `ExecutionRecoveryServiceTest` 验证 PAPER PENDING/CONFIRMED 未结算记录路由到本地恢复且不访问交易所。
+- 本轮新增生产文件 `PaperExecutionRecoveryService.java`；修改 `ExecutionRecoveryService.java`、`UnifiedTradeExecutionService.java`、`OrderLedgerService.java`、`PaperTradingService.java`、`QuantExecutionRecordMapper.java/.xml`；新增测试 `PaperExecutionRecoveryServiceTest.java`、`PaperTradingServiceTest.java` 并扩展 `ExecutionRecoveryServiceTest.java`、`UnifiedTradeExecutionServiceTest.java`。未新增数据库表或列，无需额外迁移。
+- 验证状态：新增测试源码已提交并远程回读；未运行 Maven/JUnit，未取得 CI 结果。当前可用 JDK 21 与项目要求 JDK 25 不一致，且缺 Maven。特别是账户锁与双 Mapper 同事务回滚行为仍需在目标 MySQL 环境集成验证。总体进度仍保持 58%。
+
+- 进一步收紧正常 PAPER OPEN 路径：`UnifiedTradeExecutionService` 不再分别调用订单账本 upsert 和 `paperSettled()`；改由 `PaperExecutionRecoveryService.settle()` 在同一 `REQUIRES_NEW` 事务内先锁账户行、再 `SELECT ... FOR UPDATE` 锁定仍为 PENDING 的执行记录、写入本地订单账本、最后 CAS 为 CONFIRMED/FILLED，但刻意保持 `paper_settled=0`。该标志代表本地 PAPER 持仓/资金结算完成，不代表订单账本已写入。若最后状态迁移失败，订单账本写入随事务回滚。
+- 该结算事务与崩溃恢复共用账户行锁及执行记录锁顺序。若恢复先获得账户锁并把记录终结 FAILED，迟到的正常执行路径随后无法再取得 PENDING 执行记录，因此会在写订单账本之前被拒绝；若正常结算先获得锁，则恢复随后看到的已是 CONFIRMED，不会误释放容量。新增测试覆盖正常结算调用顺序、CAS失败、恢复已终结后的迟到结算拒绝。
+- 修正本地订单账本匹配键：`OrderLedgerService.upsert` 将 `request.clientOrderId()` 同时写入 `quant_order.client_order_id` 与 `quant_order.idempotency_key`，而执行记录保存原始内部幂等键及转换后的 `client_order_id`。恢复必须用执行记录的 `client_order_id` 匹配账本两列；已增加原始幂等键与客户端订单号不同的测试数据，避免长幂等键哈希后漏认订单并错误释放容量。
+
+
+### 2026-12-04 PAPER订单事实与本地持仓结算状态拆分
+
+- 复核 `PaperTradingService.recordOpenFill` 后发现 `paper_settled` 的语义是本地持仓结算完成：该方法看到 `paper_settled=true` 会直接返回既有持仓，不创建新持仓。上一版 `PaperExecutionRecoveryService.settle` 在写入订单账本后就置该标志为 1，导致后续正常 `recordOpenFill` 跳过创建持仓。这是必须修复的状态语义错误；之前只验证执行记录和订单账本，没有验证持仓落库。
+- 现拆成两个状态边界：`markPaperOrderConfirmed` 只将 PAPER OPEN 从 PENDING 更新为 CONFIRMED/FILLED，并明确保持 `paper_settled=0`；`PaperTradingService.recordOpenFill` 在确认执行状态后创建本地持仓，最后才将 `paper_settled=1`。因此正常路径的 `recordOpenFill` 不会误判已完成。
+- 为使进程在订单账本已写入、持仓尚未创建时可恢复，`OrderLedgerService.upsert` 增加仅供 PAPER 调用的参考成交价快照写入；价格由 `OpenPositionCommand.notional / quantity` 计算，杠杆继续使用现有 `leverage_snapshot`。恢复核验要求 FILLED、完整数量、正参考成交价、正杠杆及策略归属完整；持仓方向优先使用 LONG/SHORT position_side，PAPER 单向订单未提供该字段时依据 BUY/SELL 确定 LONG/SHORT。
+- `ExecutionRecoveryService` 现在会路由 PAPER OPEN/CONFIRMED 且 `paper_settled=0` 的记录；恢复服务在账户锁和执行记录锁内核验本地订单，必要时先将 PENDING 转 CONFIRMED，再调用 `PaperTradingService.recordOpenFill`。该方法本身使用同一事务管理器的 REQUIRED 事务，恢复时订单事实确认与持仓写入共同提交；正常运行时则由原有 Runtime 后续调用完成持仓创建。
+- 重新审查“没有本地订单”的恢复分支，发现旧实现只释放 `quant_open_capacity`，却没有退款 `quant_paper_account` 已预留保证金。当前执行记录也未固化该笔 PAPER 预留保证金，且容量预留可能尚未创建，因此不能安全退款。本轮改为保留 PENDING 和容量占位并 fail-closed，不再自动 FAILED/释放；保证金金额持久化及退款原子化列为明确未完成项。
+- 新增 `PaperTradingServiceTest`，验证 CONFIRMED/FILLED 且 `paper_settled=0` 时创建持仓、PENDING 时拒绝创建；`PaperExecutionRecoveryServiceTest` 覆盖订单事实确认不提前置 `paper_settled`、PENDING 与 CONFIRMED 未结算恢复、缺失订单/账本冲突保留；`ExecutionRecoveryServiceTest` 增加 CONFIRMED 未结算路由；`UnifiedTradeExecutionServiceTest` 验证参考成交价随 PAPER 结算调用传递。
+- 本轮未处理开仓通知的崩溃一致性：`StrategyRuntimeService` 在策略状态保存后才调用 `StrategyOpenLifecycleService.notifyOpen`；PAPER `notifyOpen` 走直接 Outbox 入队，当前调用未使用可由执行记录重放的稳定去重键。若进程在状态保存后、通知入队前退出，现有持仓恢复不会自动补发开仓通知。此项需要后续设计事务性、幂等的开仓生命周期 Outbox，不应简单在重启时重复调用现有 `notifyOpen`。
+- 修改生产文件：`PaperExecutionRecoveryService.java`、`ExecutionRecoveryService.java`、`UnifiedTradeExecutionService.java`、`OrderLedgerService.java`、`PaperTradingService.java`、`QuantExecutionRecordMapper.java/.xml`；测试：`PaperExecutionRecoveryServiceTest.java`、`PaperTradingServiceTest.java`、`ExecutionRecoveryServiceTest.java`、`UnifiedTradeExecutionServiceTest.java`。无新增数据库表/列。
+- 验证状态：源码已提交并远程回读；未运行 Maven/JUnit，未取得 CI 结果。当前环境缺 Maven，且只有 JDK 21，项目要求 JDK 25。MySQL 事务、正常 PAPER 开仓端到端（执行记录→订单账本→持仓→策略状态→保护）尚未实测。总体进度保持 58%。
+
+
+### 2026-12-04 PAPER开仓通知持久化与崩溃补偿
+
+- 查明当前普通 Runtime 的 PAPER 开仓通知调用传入 `orderId=null`，会绕过 `FACT_PENDING`，直接发送通知；若进程在策略状态保存后、通知入队前退出，执行恢复无法补建通知。LIVE/TESTNET 的开仓通知则已有订单号级 FACT_PENDING，不能把其 Binance 成交时间核验流程直接套到 PAPER。
+- 新增 `StrategyOpenLifecycleService.notifyPaperOpen`，普通 Runtime 的 PAPER 分支改用执行记录原始 `idempotencyKey` 作为稳定身份；LIVE/TESTNET 仍沿用原订单号通知路径，不改变交易所成交时间核验。
+- `QuantTradeNotificationService` 新增 PAPER_OPEN FACT_PENDING 任务：通知先持久化，使用 `quant_notification.dedup_key` 的 SHA-256 唯一键及 `PAPER_OPEN:<executionKey>` 任务身份；任务处理时不访问 Binance，直接使用已确认的 PAPER 成交事实构建开仓通知。
+- 新增定时补偿扫描：从 `quant_execution_record` 读取 `run_mode=PAPER`、OPEN、CONFIRMED/FILLED、`paper_settled=1` 的执行记录，关联完整 `quant_order` 与策略定义；如果不存在对应 PAPER_OPEN Outbox 任务，则按同一个执行幂等键补建。查询要求订单 FILLED、成交量/均价/杠杆有效、方向可核验且非 reduce-only。使用已有 `average_price` 迁移列和 `quant_notification.dedup_key` 唯一索引，无新增数据库表或列。
+- PAPER_OPEN FACT_PENDING 处理后，系统消息和每个邮箱的子 Outbox 也使用执行幂等键派生的独立 dedup_key，避免“子通知已入队、父任务状态尚未更新”时重复创建通知记录。外部消息/邮件服务与本地数据库不共享事务，因此投递仍是 at-least-once：在外部已接收、Outbox 尚未标记 SENT 的极窄崩溃窗口，外部渠道仍可能重复投递；本轮保证的是任务/Outbox 记录创建幂等，不宣称外部投递 exactly-once。
+- 新增 `QuantTradeNotificationServiceTest` 两个测试源码：PAPER 开仓通知重复调用只创建一个任务；执行记录已完成结算但通知任务缺失时可从订单事实补建。测试未实际运行。
+- 修改文件：`QuantTradeNotificationQueryMapper.java`、`QuantTradeNotificationService.java`、`StrategyOpenLifecycleService.java`、`StrategyRuntimeService.java`、`QuantTradeNotificationServiceTest.java`。无新增迁移；依赖现有 `V20261107_03__quant_order_average_price.sql` 和 `V20261203_03__notification_outbox_dedup.sql`。
+- 当前进度调整为实施 60%、验证 58%：本轮 4.4 已完成代码实施和测试源码补充，但 Maven/JUnit 未运行、MySQL SQL/唯一索引与多实例并发未验证，故 4.4 仍保持未验收状态。保护初始化与通知的端到端生命周期、外部投递极窄窗口仍待验证/处理。
