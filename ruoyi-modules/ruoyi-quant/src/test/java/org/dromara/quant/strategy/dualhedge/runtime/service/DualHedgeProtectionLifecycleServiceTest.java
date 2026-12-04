@@ -227,16 +227,24 @@ class DualHedgeProtectionLifecycleServiceTest {
                 null, null, null, null, null, null, null, null, null)));
         when(protectionService.cancelActiveProtectionOrders(3L, 201L, "round-1:LONG", true)).thenReturn(true);
         when(protectionService.cancelOrphanProtectionOrders(3L, "BTCUSDT", "LONG", true)).thenReturn(true);
+        doAnswer(invocation -> {
+            QuantStrategyPositionState latest = invocation.getArgument(0);
+            boolean cleaned = invocation.getArgument(1);
+            latest.setRecoveryRequired(!cleaned);
+            latest.setUnsafeRecovery(!cleaned);
+            return null;
+        }).when(stateService).updateClosedProtectionCleanup(state, true);
 
         service.reconcile();
 
-        verify(protectionService).cancelActiveProtectionOrders(3L, 201L, "round-1:LONG", true);
-        verify(protectionService).cancelOrphanProtectionOrders(3L, "BTCUSDT", "LONG", true);
-        verify(entryGuardService).blockClosedCandle(2L, 3L, "BTCUSDT",
+        InOrder cleanupOrder = inOrder(protectionService, entryGuardService, stateService);
+        cleanupOrder.verify(protectionService).cancelActiveProtectionOrders(3L, 201L, "round-1:LONG", true);
+        cleanupOrder.verify(protectionService).cancelOrphanProtectionOrders(3L, "BTCUSDT", "LONG", true);
+        cleanupOrder.verify(entryGuardService).blockClosedCandle(2L, 3L, "BTCUSDT",
             java.time.Instant.parse("2026-12-03T06:00:00Z"));
+        cleanupOrder.verify(stateService).updateClosedProtectionCleanup(state, true);
         assertEquals(false, state.getRecoveryRequired());
         assertEquals(false, state.getUnsafeRecovery());
-        verify(stateService).save(state);
     }
 
     @Test
@@ -274,20 +282,31 @@ class DualHedgeProtectionLifecycleServiceTest {
             .thenReturn(true);
         when(protectionService.cancelOrphanProtectionOrders(eq(3L), eq("BTCUSDT"), anyString(), eq(true)))
             .thenReturn(true);
+        doAnswer(invocation -> {
+            QuantStrategyPositionState latest = invocation.getArgument(0);
+            boolean cleaned = invocation.getArgument(1);
+            latest.setRecoveryRequired(!cleaned);
+            latest.setUnsafeRecovery(!cleaned);
+            return null;
+        }).when(stateService).updateClosedProtectionCleanup(any(), eq(true));
 
         service.reconcile();
 
-        verify(protectionService).cancelActiveProtectionOrders(3L, 201L, "round-1:LONG", true);
-        verify(protectionService).cancelActiveProtectionOrders(3L, 202L, "round-1:SHORT", true);
-        verify(protectionService).cancelOrphanProtectionOrders(3L, "BTCUSDT", "LONG", true);
-        verify(protectionService).cancelOrphanProtectionOrders(3L, "BTCUSDT", "SHORT", true);
-        verify(entryGuardService, times(2)).blockClosedCandle(2L, 3L, "BTCUSDT",
+        InOrder cleanupOrder = inOrder(protectionService, entryGuardService, stateService);
+        cleanupOrder.verify(protectionService).cancelActiveProtectionOrders(3L, 201L, "round-1:LONG", true);
+        cleanupOrder.verify(protectionService).cancelOrphanProtectionOrders(3L, "BTCUSDT", "LONG", true);
+        cleanupOrder.verify(entryGuardService).blockClosedCandle(2L, 3L, "BTCUSDT",
             java.time.Instant.parse("2026-12-03T06:00:00Z"));
+        cleanupOrder.verify(stateService).updateClosedProtectionCleanup(longState, true);
+        cleanupOrder.verify(protectionService).cancelActiveProtectionOrders(3L, 202L, "round-1:SHORT", true);
+        cleanupOrder.verify(protectionService).cancelOrphanProtectionOrders(3L, "BTCUSDT", "SHORT", true);
+        cleanupOrder.verify(entryGuardService).blockClosedCandle(2L, 3L, "BTCUSDT",
+            java.time.Instant.parse("2026-12-03T06:00:00Z"));
+        cleanupOrder.verify(stateService).updateClosedProtectionCleanup(shortState, true);
         assertEquals(false, longState.getRecoveryRequired());
         assertEquals(false, longState.getUnsafeRecovery());
         assertEquals(false, shortState.getRecoveryRequired());
         assertEquals(false, shortState.getUnsafeRecovery());
-        verify(stateService, times(2)).save(any());
     }
 
     private static QuantStrategyPositionState closedState(String leg, Long positionId) {
