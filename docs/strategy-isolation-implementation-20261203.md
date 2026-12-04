@@ -1870,3 +1870,50 @@ JUnit/Maven和真实 MySQL 多节点崩溃恢复测试尚未执行；H2/Mockito�
 测试源码已补充，但当前未执行 JUnit。H2 测试不能代替生产 MySQL 并发事务验证。
 - 代码实施：94%。
 - 验证验收：58%。
+
+
+## 本轮续审：LIVE 派发数据库 Schema 契约（2026-12-04）
+
+### 基准 DDL 核验
+
+从当前分支 `script/sql/quant/quantdb.sql` 提取并核对两张表的 CREATE TABLE 定义：
+- `quant_live_dispatch_guard`：InnoDB；主键 `(credential_id, symbol)`；`active_dispatch_key` 为可空 VARCHAR(160)，`updated_at` 为非空 DATETIME。
+- `quant_order_dispatch_ticket`：InnoDB；`id` 为 BIGINT 自增主键；`(credential_id, idempotency_key)` 有唯一索引；派单字段包含 symbol、operation_type、client_order_id、strategy_instance_id、lease_epoch、dispatch_status、exchange_order_id、created_at、updated_at。
+
+### 发现的启动预检查缺口
+
+此前 `LiveSchemaStartupGuard` 已检查两张表存在及两个唯一列组合，但没有检查：
+- guard 的唯一列组合是否确实为 PRIMARY KEY；
+- ticket 的 id 是否仍是自增主键；
+- 派单 SQL 使用的关键列是否存在、类型/长度/可空性是否符合当前 DDL。
+
+因此，表名和唯一索引看似齐全但列结构不完整或主键定义错误时，启动预检查可能仍通过。
+
+### 修复
+
+新增只读元数据查询：
+- `primaryContracts()`：读取两张表的 PRIMARY 索引列组合。
+- `dispatchColumns()`：读取派单两张表的列名、类型、可空性、VARCHAR 长度及自增属性。
+
+`LiveSchemaStartupGuard` 现在同时强制校验：
+- guard 复合 PRIMARY KEY；
+- ticket 自增 id PRIMARY KEY；
+- ticket 的 credential、symbol、幂等键、operation、client order、instance、lease epoch、status、exchange order id、创建/更新时间字段；
+- guard 的 credential、symbol、active dispatch key、更新时间字段；
+- ticket 的 `(credential_id,idempotency_key)` 唯一索引仍由现有 UNIQUE 合同检查。
+
+任何元数据查询返回 null，或关键列/主键/唯一索引缺失，LIVE 启动均失败关闭；没有自动建表或修复数据库。
+
+### 部署来源说明
+
+当前分支完整 DDL 快照位于 `script/sql/quant/quantdb.sql`，其中包含上述两张表结构。旧派单说明文档提及的独立 `V20261014_01` / `V20261014_02` 脚本在当前分支文件树中不存在；`quantdb.sql` 是全库快照，不应直接当作生产增量迁移脚本执行。生产部署应由 DBA 将已审阅的表结构变更纳入受控迁移，再通过启动预检查核验结果。
+
+### 回归测试与验证状态
+
+`LiveSchemaStartupGuardTest` 新增：
+- `refusesStartupWhenLiveDispatchColumnsDoNotMatchTheRequiredSchema`
+- `refusesStartupWhenLiveDispatchGuardHasOnlyAUniqueIndexButNoCompositePrimaryKey`
+
+现有预检查测试的 Mapper Mock 也补充了新增元数据接口返回值。未触及运行时派单逻辑或数据库数据。
+- 代码实施：94%（本轮补全数据库部署契约检查）。
+- 验证验收：58%；尚未执行 JUnit / Maven，也没有连接生产 MySQL 做元数据集成验证。
