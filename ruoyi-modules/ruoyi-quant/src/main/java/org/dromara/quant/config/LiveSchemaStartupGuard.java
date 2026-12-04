@@ -26,6 +26,18 @@ public class LiveSchemaStartupGuard implements ApplicationRunner {
         "quant_strategy_fill_journal", "quant_trade_history_collection_lease", "quant_live_account_settings_intent", "quant_position_sync_fence", "quant_live_user_stream_lease",
         "quant_strategy_order_intent", "quant_strategy_pre_dispatch_intent", "quant_live_recovery_case", "quant_live_recovery_audit");
 
+    private static final Set<String> DISPATCH_COLUMNS = Set.of(
+        "quant_live_dispatch_guard|credential_id|bigint|NO||", "quant_live_dispatch_guard|symbol|varchar|NO|32|",
+        "quant_live_dispatch_guard|active_dispatch_key|varchar|YES|160|", "quant_live_dispatch_guard|updated_at|datetime|NO||",
+        "quant_order_dispatch_ticket|id|bigint|NO||auto_increment", "quant_order_dispatch_ticket|credential_id|bigint|NO||",
+        "quant_order_dispatch_ticket|symbol|varchar|NO|32|", "quant_order_dispatch_ticket|idempotency_key|varchar|NO|160|",
+        "quant_order_dispatch_ticket|operation_type|varchar|NO|16|", "quant_order_dispatch_ticket|client_order_id|varchar|NO|80|",
+        "quant_order_dispatch_ticket|strategy_instance_id|bigint|YES||", "quant_order_dispatch_ticket|lease_epoch|bigint|YES||",
+        "quant_order_dispatch_ticket|dispatch_status|varchar|NO|32|", "quant_order_dispatch_ticket|exchange_order_id|bigint|YES||",
+        "quant_order_dispatch_ticket|created_at|datetime|NO||", "quant_order_dispatch_ticket|updated_at|datetime|NO||");
+    private static final Set<String> DISPATCH_PRIMARY_KEYS = Set.of(
+        "quant_live_dispatch_guard|credential_id,symbol", "quant_order_dispatch_ticket|id");
+
     private static final Set<String> ORDER_BALANCE_SNAPSHOT_COLUMNS = Set.of("leverage_snapshot", "price_tick_size_snapshot",
         "post_fill_wallet_balance", "post_fill_balance_at", "post_fill_balance_requested_at");
     private static final Set<String> POSITION_CYCLE_KEY_COLUMNS = Set.of(
@@ -56,6 +68,8 @@ public class LiveSchemaStartupGuard implements ApplicationRunner {
     void verify() {
         List<String> actualTables = mapper.innodbTables();
         List<String> actualUnique = mapper.uniqueContracts();
+        List<String> actualPrimary = mapper.primaryContracts();
+        List<String> dispatchColumns = mapper.dispatchColumns();
         List<String> leaseEpoch = mapper.leaseEpochColumns();
         List<String> entryGuardColumns = mapper.entryGuardColumns();
         List<String> protectionOwnerColumns = mapper.protectionOwnerColumns();
@@ -65,7 +79,8 @@ public class LiveSchemaStartupGuard implements ApplicationRunner {
         List<String> fillCollectionWatermarkColumns = mapper.fillCollectionWatermarkColumns();
         List<String> strategyInstanceCreationColumns = mapper.strategyInstanceCreationColumns();
         List<String> executionRunModeColumns = mapper.executionRunModeColumns();
-        if (actualTables == null || actualUnique == null || leaseEpoch == null || entryGuardColumns == null
+        if (actualTables == null || actualUnique == null || actualPrimary == null || dispatchColumns == null
+            || leaseEpoch == null || entryGuardColumns == null
             || positionReturnRateColumns == null || orderBalanceSnapshotColumns == null || positionCycleKeyColumns == null
             || fillCollectionWatermarkColumns == null || strategyInstanceCreationColumns == null || executionRunModeColumns == null) {
             throw new IllegalStateException("无法获取 LIVE 数据库元数据，拒绝启用实盘交易");
@@ -74,6 +89,10 @@ public class LiveSchemaStartupGuard implements ApplicationRunner {
         missingTables.removeAll(actualTables);
         var missingUnique = new java.util.TreeSet<>(UNIQUE);
         missingUnique.removeAll(actualUnique);
+        var missingDispatchPrimaryKeys = new java.util.TreeSet<>(DISPATCH_PRIMARY_KEYS);
+        missingDispatchPrimaryKeys.removeAll(actualPrimary);
+        var missingDispatchColumns = new java.util.TreeSet<>(DISPATCH_COLUMNS);
+        missingDispatchColumns.removeAll(dispatchColumns);
         boolean missingEpoch = !leaseEpoch.contains("quant_strategy_runtime_lease|lease_epoch");
         boolean missingEntryGuardType = !entryGuardColumns.contains("quant_strategy_entry_guard|guard_type");
         boolean missingProtectionOwner = protectionOwnerColumns == null || !protectionOwnerColumns.containsAll(List.of("strategy_id", "strategy_instance_id"));
@@ -88,7 +107,8 @@ public class LiveSchemaStartupGuard implements ApplicationRunner {
         missingStrategyInstanceCreationColumns.removeAll(strategyInstanceCreationColumns);
         var missingExecutionRunModeColumns = new java.util.TreeSet<>(EXECUTION_RUN_MODE_COLUMNS);
         missingExecutionRunModeColumns.removeAll(executionRunModeColumns);
-        if (!missingTables.isEmpty() || !missingUnique.isEmpty() || missingEpoch || missingEntryGuardType || missingProtectionOwner
+        if (!missingTables.isEmpty() || !missingUnique.isEmpty() || !missingDispatchPrimaryKeys.isEmpty()
+            || !missingDispatchColumns.isEmpty() || missingEpoch || missingEntryGuardType || missingProtectionOwner
             || missingPositionReturnRate || !missingOrderBalanceSnapshotColumns.isEmpty() || !missingPositionCycleKeyColumns.isEmpty()
             || !missingFillCollectionWatermarkColumns.isEmpty() || !missingStrategyInstanceCreationColumns.isEmpty()
             || !missingExecutionRunModeColumns.isEmpty()) {
@@ -155,6 +175,8 @@ public class LiveSchemaStartupGuard implements ApplicationRunner {
                 ? "apply the migrations corresponding to the missing schema contracts"
                 : "apply required migration(s): " + String.join(", ", requiredMigrations);
             throw new IllegalStateException("LIVE 数据库结构预检查未通过，缺少 InnoDB 表：" + missingTables + ", missing unique-index contracts=" + missingUnique
+                + ", missingDispatchPrimaryKeys=" + missingDispatchPrimaryKeys
+                + ", missingDispatchColumns=" + missingDispatchColumns
                 + ", leaseEpochMissing=" + missingEpoch + ", entryGuardTypeMissing=" + missingEntryGuardType
                 + ", missingOrderBalanceSnapshotColumns=" + missingOrderBalanceSnapshotColumns
                 + ", missingPositionCycleKeyColumns=" + missingPositionCycleKeyColumns
