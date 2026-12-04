@@ -2031,6 +2031,56 @@ class ProtectionOrderServiceTest {
     }
 
     @Test
+    void startupRecoveryRetriesDispatchTicketReleaseAfterTerminalTargetWasAlreadyCleared() {
+        var fixture = targetFixture();
+        var local = order();
+        local.setId(8L);
+        local.setCredentialId(1L);
+        local.setPositionId(fixture.position().getId());
+        local.setPositionCycleKey(fixture.position().getProtectionCycleKey());
+        local.setPositionSide(fixture.position().getPositionSide());
+        local.setSymbol(fixture.position().getSymbol());
+        local.setProtectionType("HARD_STOP");
+        local.setStatus("UNKNOWN");
+        local.setExchangeOrderId(55L);
+        var active = new LiveOrderDispatcher.ActiveDispatch(1L, "BTCUSDT", "create-key", "PROTECT_CREATE",
+            local.getClientOrderId(), "UNKNOWN", 55L);
+        try (var lease = fixture.coordinator().acquire(1L, fixture.position(), "HARD_STOP")) {
+            lease.prepare(local, 0, null, ignored -> { });
+        }
+        var serviceWithTargets = new ProtectionOrderService(gateway, mapper, execution, fixture.coordinator());
+        serviceWithTargets.setLiveOrderDispatcher(dispatcher);
+        serviceWithTargets.setQuantPositionMapper(positionMapper);
+        when(dispatcher.activeDispatch(1L, "BTCUSDT")).thenReturn(active, active, active, null);
+        when(mapper.selectOne(any())).thenReturn(local);
+        when(mapper.updateById(any(QuantProtectionOrder.class))).thenReturn(1);
+        var canceled = new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 55L, local.getClientOrderId(), "CANCELED",
+            "SELL", "BOTH", "STOP_MARKET", BigDecimal.ONE, new BigDecimal("99"), Instant.now(), BigDecimal.ZERO, null, false);
+        when(gateway.queryProtectionOrder(any(), eq(55L), eq(local.getClientOrderId()), eq("BTCUSDT"), any())).thenReturn(canceled);
+        when(dispatcher.recoverVerifiedProtection(1L, "BTCUSDT", local.getClientOrderId(), "PROTECT_CREATE", 55L))
+            .thenThrow(new IllegalStateException("dispatch ticket release transaction failed"))
+            .thenReturn(true);
+
+        assertFalse(serviceWithTargets.recoverDispatchBeforeStrategyStart(1L, "BTCUSDT"));
+        try (var lease = fixture.coordinator().acquire(1L, fixture.position(), "HARD_STOP")) {
+            assertNull(lease.state().currentOrderId());
+            assertNull(lease.state().pendingOrderId());
+            assertNull(lease.state().previousOrderId());
+        }
+        verify(dispatcher, times(1)).recoverVerifiedProtection(1L, "BTCUSDT", local.getClientOrderId(), "PROTECT_CREATE", 55L);
+
+        assertTrue(serviceWithTargets.recoverDispatchBeforeStrategyStart(1L, "BTCUSDT"));
+        try (var lease = fixture.coordinator().acquire(1L, fixture.position(), "HARD_STOP")) {
+            assertNull(lease.state().currentOrderId());
+            assertNull(lease.state().pendingOrderId());
+            assertNull(lease.state().previousOrderId());
+        }
+        verify(dispatcher, times(2)).recoverVerifiedProtection(1L, "BTCUSDT", local.getClientOrderId(), "PROTECT_CREATE", 55L);
+        verify(gateway, times(2)).queryProtectionOrder(any(), eq(55L), eq(local.getClientOrderId()), eq("BTCUSDT"), any());
+        verify(gateway, never()).placeProtectionOrder(any());
+    }
+
+    @Test
     void privateStreamRecoveryChecksActiveProtectionCreateTicket() {
         QuantProtectionOrder local = order();
         local.setCredentialId(1L);
