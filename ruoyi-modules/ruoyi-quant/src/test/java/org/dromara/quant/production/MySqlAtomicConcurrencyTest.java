@@ -319,7 +319,7 @@ class MySqlAtomicConcurrencyTest {
             """);
         var mapper =
             session(source, org.dromara.quant.execution.mapper.StrategyFillAllocationMapper.class).getMapper(org.dromara.quant.execution.mapper.StrategyFillAllocationMapper.class);
-        var allocations = new org.dromara.quant.execution.StrategyFillAllocationService(mapper);
+        var allocations = new org.dromara.quant.execution.StrategyFillAllocationService(mapper, mock(org.dromara.quant.execution.StrategyPositionProjectionService.class));
         var order = new org.dromara.quant.order.domain.QuantOrder();
         order.setCredentialId(1L);
         order.setSymbol("BTCUSDT");
