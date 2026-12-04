@@ -3,6 +3,7 @@ package org.dromara.quant.strategy.dualhedge.runtime.service;
 import lombok.RequiredArgsConstructor;
 import org.dromara.quant.position.domain.QuantPosition;
 import org.dromara.quant.position.mapper.QuantPositionMapper;
+import org.dromara.quant.runtime.PositionProtectionState;
 import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
 import org.dromara.quant.runtime.service.StrategyPositionStateService;
 import org.dromara.quant.strategy.dualhedge.DualHedgePositionCycleKey;
@@ -117,8 +118,7 @@ public class DualHedgeLegClosePersistenceService {
             throw new IllegalStateException("双开腿部分平仓恢复时本地持仓数量更新失败");
         }
         if ("FIRST_TAKE_PROFIT".equalsIgnoreCase(state.getPendingAction())) {
-            org.dromara.quant.strategy.dualhedge.runtime.service.PositionProtectionState
-                .confirmLocalFirstProfit(state, executedQuantity);
+            PositionProtectionState.confirmLocalFirstProfit(state, executedQuantity);
         }
         state.setPositionQty(remainingQuantity);
         state.setStatus("OPEN");
