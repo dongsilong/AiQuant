@@ -64,7 +64,9 @@ class StrategyRuntimePluginStateGuardTest {
 
         StrategyRuntimeService service = mock(StrategyRuntimeService.class, CALLS_REAL_METHODS);
         ReflectionTestUtils.setField(service, "strategyMapper", mapper);
-        ReflectionTestUtils.setField(service, "pluginRegistry", new StrategyPluginRegistry(List.of(plugins)));
+        StrategyPluginRegistry registry = new StrategyPluginRegistry(List.of(plugins));
+        ReflectionTestUtils.setField(service, "pluginRegistry", registry);
+        ReflectionTestUtils.setField(service, "runtimeExtensionCoordinator", new StrategyRuntimeExtensionCoordinator(registry));
         return service;
     }
 
