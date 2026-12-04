@@ -1677,3 +1677,32 @@ JUnit/Maven与MySQL并发集成测试仍未执行。
 JUnit/Maven与多节点数据库并发集成测试尚未执行。
 - 代码实施：94%（本轮只增加测试与审查文档）。
 - 验证验收：58%。
+
+
+## 本轮续审：收益峰值专用更新与通用状态保存隔离（2026-12-04）
+
+### updateMaximumReturnRate
+
+该SQL以 instanceId、legKey、positionId、positionCycleKey 精确定位持仓周期，并要求 status 非 CLOSED；使用 GREATEST 防止并发采样把峰值写低。它不递增 version，避免高频收益率采样使普通策略状态写入持续发生乐观锁冲突。
+
+不递增 version 的关键前提已在实体上落实：`maximumReturnRate` 使用 `@TableField(updateStrategy = FieldStrategy.NEVER)`。因此普通 MyBatis-Plus `updateById` 不会把内存实体中的旧峰值写回数据库，专用 SQL 成为该字段的唯一更新入口。该字段策略也隔离了关闭/成交投影等普通状态保存与峰值采样之间的覆盖风险。
+
+### resetClosedMaximumReturnRate
+
+该SQL只作用于指定 instanceId、SINGLE腿且状态为 CLOSED 的记录，不触碰 LONG/SHORT 双开腿，也不可能更新当前 OPEN 周期。实例/腿状态行由唯一实例+腿身份维护，旧周期替换前还要求 CLOSED、数量归零、恢复清理完成并通过ID+version删除。因此正常新周期替换不会被该重置SQL跨周期命中。
+
+该方法不按 positionId/cycleKey 区分关闭历史；其语义是重置指定实例当前保留的已关闭 SINGLE 状态峰值。当前SQL范围与这一语义一致。若未来要求保留已关闭周期的峰值历史，应由独立历史记录承载，而不是扩大本状态行。
+
+### 本轮测试
+
+新增 `returnPeakFieldIsExcludedFromGenericEntityUpdates`，直接检查实体字段的 MyBatis-Plus 更新策略为 NEVER。已有Mapper测试继续验证峰值更新的周期/腿/持仓身份约束，以及重置仅限 SINGLE + CLOSED。
+
+### 生产改动判断
+
+未发现需要修改生产代码的缺陷。保留现有专用SQL和字段更新策略，不增加版本递增、不改变高频采样行为、不新增数据结构。
+
+### 验证限制与进度
+
+JUnit/Maven尚未执行；MyBatis XML测试源码已补充但未运行。
+- 代码实施：94%（本轮仅增强回归测试与审查记录）。
+- 验证验收：58%。
