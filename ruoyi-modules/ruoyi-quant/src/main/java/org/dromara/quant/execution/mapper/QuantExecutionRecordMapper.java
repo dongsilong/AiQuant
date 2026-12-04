@@ -19,6 +19,9 @@ public interface QuantExecutionRecordMapper extends BaseMapperPlus<QuantExecutio
     int markAccepted(@Param("id") Long id, @Param("orderId") Long orderId, @Param("exchangeStatus") String exchangeStatus, @Param("now") LocalDateTime now);
 
     int markPaperSettled(@Param("id") Long id, @Param("now") LocalDateTime now);
+    QuantExecutionRecord selectPaperPendingForUpdate(@Param("id") Long id, @Param("cutoff") LocalDateTime cutoff);
+
+    int markPaperFailed(@Param("id") Long id, @Param("now") LocalDateTime now);
 
     int markFailedBeforeSend(@Param("id") Long id, @Param("message") String message, @Param("now") LocalDateTime now);
 
