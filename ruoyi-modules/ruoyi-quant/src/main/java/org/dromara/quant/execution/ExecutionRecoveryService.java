@@ -53,10 +53,16 @@ public class ExecutionRecoveryService {
     private final QuantProperties properties;
     private volatile LiveOrderDispatcher liveOrderDispatcher;
     private volatile StrategyOrderCrashRecoveryService crashRecovery;
+    private volatile PaperExecutionRecoveryService paperExecutionRecovery;
 
     @Autowired
     public void setCrashRecovery(StrategyOrderCrashRecoveryService recovery) {
         this.crashRecovery = java.util.Objects.requireNonNull(recovery);
+    }
+
+    @Autowired
+    public void setPaperExecutionRecovery(PaperExecutionRecoveryService recovery) {
+        this.paperExecutionRecovery = java.util.Objects.requireNonNull(recovery);
     }
 
     /**
@@ -118,7 +124,11 @@ public class ExecutionRecoveryService {
                     continue;
                 }
                 if ("PAPER".equalsIgnoreCase(recoveryRunMode)) {
-                    // PAPER has no exchange order identity; its local settlement recovery is handled separately.
+                    recordService.markRecoveryAttempt(record);
+                    if (paperExecutionRecovery == null) {
+                        throw new IllegalStateException("PAPER 本地结算恢复服务尚未就绪，保留执行记录和容量预留");
+                    }
+                    paperExecutionRecovery.recover(record);
                     continue;
                 }
                 recordService.markRecoveryAttempt(record);
