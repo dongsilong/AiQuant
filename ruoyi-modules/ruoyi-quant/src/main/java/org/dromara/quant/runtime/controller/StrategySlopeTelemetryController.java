@@ -11,8 +11,8 @@ import org.dromara.quant.credential.domain.QuantCredential;
 import org.dromara.quant.credential.mapper.QuantCredentialMapper;
 import org.dromara.quant.market.controller.SseEventDispatcher;
 import org.dromara.quant.market.controller.SseResponseReadyGate;
-import org.dromara.quant.strategy.klineslope.runtime.StrategySlopeTelemetryHub;
-import org.dromara.quant.strategy.klineslope.runtime.StrategySlopeMonitorService;
+import org.dromara.quant.strategy.StrategyMarketTelemetrySubscriber;
+import org.dromara.quant.strategy.StrategyMarketTelemetryMonitor;
 import org.dromara.quant.strategy.domain.QuantStrategy;
 import org.dromara.quant.strategy.domain.QuantStrategyAccount;
 import org.dromara.quant.strategy.mapper.QuantStrategyAccountMapper;
@@ -37,8 +37,8 @@ import java.util.concurrent.atomic.AtomicReference;
 @RequiredArgsConstructor
 @RequestMapping("/quant/strategy")
 public class StrategySlopeTelemetryController {
-    private final StrategySlopeTelemetryHub hub;
-    private final StrategySlopeMonitorService monitorService;
+    private final StrategyMarketTelemetrySubscriber hub;
+    private final StrategyMarketTelemetryMonitor monitorService;
     private final QuantStrategyMapper strategyMapper;
     private final QuantCredentialMapper credentialMapper;
     private final QuantStrategyAccountMapper accountMapper;
