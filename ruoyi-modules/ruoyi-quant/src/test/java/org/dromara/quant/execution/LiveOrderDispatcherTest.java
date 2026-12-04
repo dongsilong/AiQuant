@@ -23,7 +23,8 @@ class LiveOrderDispatcherTest {
         jdbc.execute("""
             CREATE TABLE quant_live_dispatch_guard (
               credential_id BIGINT NOT NULL, symbol VARCHAR(32) NOT NULL,
-              active_dispatch_key VARCHAR(160), updated_at TIMESTAMP,
+              active_dispatch_key VARCHAR(160), cleanup_owner_token VARCHAR(36), cleanup_lease_until TIMESTAMP,
+              updated_at TIMESTAMP,
               PRIMARY KEY(credential_id,symbol))
             """);
         jdbc.execute("""
@@ -524,6 +525,39 @@ class LiveOrderDispatcherTest {
             WHERE credential_id=1 AND idempotency_key='known-order-id'
             """, Long.class));
         assertEquals(ticket.key(), f.mapper().activeDispatch(1L, "BTCUSDT").get("dispatchKey"));
+    }
+
+    @Test
+    void entryProtectionCleanupGateFencesDispatchAndCanBeRecoveredAfterLeaseExpiry() throws Exception {
+        var f = fixture();
+        var cleanup = f.first().tryAcquireEntryProtectionCleanup(1L, "BTCUSDT");
+        assertNotNull(cleanup);
+        try (var scope = cleanup.activate()) {
+            assertThrows(LiveOrderDispatcher.DispatchBlockedException.class,
+                () -> f.first().begin(1L, "BTCUSDT", "open-during-cleanup", "OPEN", "open-cid", null, null));
+            assertThrows(LiveOrderDispatcher.DispatchBlockedException.class,
+                () -> f.first().begin(1L, "BTCUSDT", "foreign-cancel", "PROTECT_CANCEL", "foreign-algo", null, null));
+            var cancel = f.first().begin(1L, "BTCUSDT", "owned-cancel", "PROTECT_CANCEL", "owned-algo", null, null);
+            assertEquals("PROTECT_CANCEL", f.mapper().activeDispatch(1L, "BTCUSDT").operationType());
+            assertEquals(1, f.mapper().release(1L, "BTCUSDT", cancel.key()));
+        }
+        cleanup.close();
+
+        // 未完成清理不得因线程退出而释放门禁；过期后只能由新的恢复租约接管。
+        assertThrows(LiveOrderDispatcher.DispatchBlockedException.class,
+            () -> f.first().begin(1L, "BTCUSDT", "open-before-recovery", "OPEN", "open-cid-2", null, null));
+        f.jdbc().update("UPDATE quant_live_dispatch_guard SET cleanup_lease_until=DATEADD('SECOND',-1,CURRENT_TIMESTAMP) WHERE credential_id=1 AND symbol='BTCUSDT'");
+        var recovery = f.other().tryAcquireEntryProtectionCleanup(1L, "BTCUSDT");
+        assertNotNull(recovery);
+        try (var scope = recovery.activate()) {
+            assertThrows(LiveOrderDispatcher.DispatchBlockedException.class,
+                () -> f.first().begin(1L, "BTCUSDT", "open-during-recovery", "OPEN", "open-cid-3", null, null));
+            recovery.complete();
+        }
+        recovery.close();
+        var open = f.first().begin(1L, "BTCUSDT", "open-after-cleanup", "OPEN", "open-cid-4", null, null);
+        assertEquals("open-after-cleanup", f.mapper().activeDispatch(1L, "BTCUSDT").dispatchKey());
+        f.first().notSent(open);
     }
 
     @Test
