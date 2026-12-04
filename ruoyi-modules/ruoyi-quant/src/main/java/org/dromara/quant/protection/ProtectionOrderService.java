@@ -266,6 +266,8 @@ public class ProtectionOrderService {
     private boolean isCurrentConfigurationDispatch(LiveOrderDispatcher dispatcher, LiveOrderDispatcher.ActiveDispatch expected) {
         LiveOrderDispatcher.ActiveDispatch current = dispatcher.activeDispatch(expected.credentialId(), expected.symbol());
         return current != null
+            && expected.credentialId().equals(current.credentialId())
+            && expected.symbol().equalsIgnoreCase(current.symbol())
             && expected.dispatchKey().equals(current.dispatchKey())
             && expected.clientOrderId().equals(current.clientOrderId())
             && "CONFIG_SETTINGS".equals(current.operationType());
