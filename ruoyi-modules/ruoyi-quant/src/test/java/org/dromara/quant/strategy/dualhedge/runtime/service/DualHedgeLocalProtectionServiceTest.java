@@ -62,6 +62,7 @@ class DualHedgeLocalProtectionServiceTest {
         QuantPosition position = position();
         QuantStrategyInstance instance = new QuantStrategyInstance();
         instance.setId(2L);
+        instance.setStrategyId(10L);
         instance.setCredentialId(3L);
         QuantCredential credential = new QuantCredential();
         credential.setId(3L);
