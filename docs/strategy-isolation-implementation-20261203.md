@@ -321,15 +321,28 @@
 
 ### 2026-12-04 PAPER PENDING 崩溃恢复与容量释放原子化
 
-- 新增 `PaperExecutionRecoveryService`，由 `ExecutionRecoveryService` 对运行模式已持久化且与当前凭证一致的 PAPER OPEN/PENDING 记录调用；PAPER CLOSE、CONFIRMED、UNKNOWN 不进入此专用恢复路径，不调用 Binance 查询。
+- 新增 `PaperExecutionRecoveryService`，由 `ExecutionRecoveryService` 对运行模式已持久化且与当前凭证一致的 PAPER OPEN/PENDING，以及 PAPER OPEN/CONFIRMED 且 `paper_settled=0` 的记录调用；PAPER CLOSE、已完成本地持仓结算的 CONFIRMED、UNKNOWN 不进入此专用恢复路径，不调用 Binance 查询。
 - 恢复只处理创建时间至少 5 分钟以前的 PAPER OPEN/PENDING，给同步的本地准备/账本写入留出宽限期，降低恢复任务与仍在执行的本地结算流程竞争的可能。恢复前先锁 `quant_credential` 账户行，再 `SELECT ... FOR UPDATE` 锁定精确执行记录；与 OPEN 创建、容量预留及容量释放使用相同账户行锁顺序。
-- 本地订单事实使用执行记录的确定性 `client_order_id` 精确匹配 `quant_order.client_order_id` 和 `quant_order.idempotency_key`。注意订单账本的 `idempotency_key` 实际存储的是客户端订单号（`OrderLedgerService.upsert`），不等于原始执行记录幂等键；已按真实写入语义修正匹配条件。还核验账户、策略、实例、交易对、FILLED 状态、无交易所订单 ID、原始数量大于零且累计成交数量等于原始数量。唯一且完整时执行 PENDING→CONFIRMED/FILLED，并置 `paper_settled=1`。
-- 若宽限期后完全不存在该客户端订单号对应的本地订单，恢复事务内执行 PENDING→FAILED，再调用容量 Mapper 的 `releaseFailed`，最后检查同一幂等键不再有 RESERVED 容量。执行记录状态迁移、容量释放和残留核验共用同一 `REQUIRES_NEW`、`READ_COMMITTED` 事务；释放失败或仍有 RESERVED 时抛异常回滚，下一轮仍可从 PENDING 重新恢复。没有容量预留的记录允许失败终结（例如进程在 reserve 前退出）。
-- 如果本地订单存在但身份、状态或成交数量不完整，或者同一客户端订单号出现多条记录，则 fail-closed：不确认、不标记失败、不释放容量，保留待恢复状态供后续核验。已存在完整订单账本的崩溃窗口会恢复为 CONFIRMED，不重复生成订单。
-- 新增 Mapper SQL：`selectPaperPendingForUpdate`、`markPaperFailed`、`countReserved`；新增 `PaperExecutionRecoveryServiceTest`，覆盖完整订单恢复、无订单失败并释放、账本冲突保留、容量残留导致恢复失败；扩展 `ExecutionRecoveryServiceTest` 验证 PAPER PENDING 路由到本地恢复且不访问交易所。
-- 本轮新增生产文件 `PaperExecutionRecoveryService.java`；修改 `ExecutionRecoveryService.java`、`QuantExecutionRecordMapper.java/.xml`、`OpenCapacityMapper.java/.xml`；新增测试 `PaperExecutionRecoveryServiceTest.java` 并扩展 `ExecutionRecoveryServiceTest.java`。未新增数据库表或列，无需额外迁移。
+- 本地订单事实使用执行记录的确定性 `client_order_id` 精确匹配 `quant_order.client_order_id` 和 `quant_order.idempotency_key`。注意订单账本的 `idempotency_key` 实际存储的是客户端订单号（`OrderLedgerService.upsert`），不等于原始执行记录幂等键；已按真实写入语义修正匹配条件。还核验账户、策略、实例、交易对、FILLED 状态、无交易所订单 ID、原始数量大于零且累计成交数量等于原始数量，并要求可恢复的参考成交价与杠杆快照。订单事实确认只执行 PENDING→CONFIRMED/FILLED，保持 `paper_settled=0`；随后调用 `PaperTradingService.recordOpenFill` 创建持仓并将 `paper_settled` 置 1。
+- 若宽限期后完全不存在该客户端订单号对应的本地订单，目前 fail-closed 保留 PENDING 与容量预留，不自动标记 FAILED 或释放容量：现有执行记录未持久化 PAPER 账户已预留保证金金额，且容量预留可能尚未创建，无法证明可安全退款。该情形需要后续补齐保证金预留事实及账户退款原子事务后再恢复；不能把“未发现订单”直接等同于“可释放容量/可退款”。
+- 如果本地订单存在但身份、状态、成交数量、参考成交价或杠杆快照不完整，或者同一客户端订单号出现多条记录，则 fail-closed：不确认、不创建持仓、不标记失败、不释放容量，保留待恢复状态供后续核验。已存在完整订单账本的崩溃窗口会恢复执行记录并幂等创建本地持仓，不重复生成订单。
+- 新增 Mapper SQL：`selectPaperPendingForSettlement`、`selectPaperOpenForRecovery`、`markPaperOrderConfirmed`；新增 `PaperExecutionRecoveryServiceTest`，覆盖订单确认与持仓结算分离、PENDING/CONFIRMED 恢复、缺失订单与账本冲突 fail-closed；扩展 `ExecutionRecoveryServiceTest` 验证 PAPER PENDING/CONFIRMED 未结算记录路由到本地恢复且不访问交易所。
+- 本轮新增生产文件 `PaperExecutionRecoveryService.java`；修改 `ExecutionRecoveryService.java`、`UnifiedTradeExecutionService.java`、`OrderLedgerService.java`、`PaperTradingService.java`、`QuantExecutionRecordMapper.java/.xml`；新增测试 `PaperExecutionRecoveryServiceTest.java`、`PaperTradingServiceTest.java` 并扩展 `ExecutionRecoveryServiceTest.java`、`UnifiedTradeExecutionServiceTest.java`。未新增数据库表或列，无需额外迁移。
 - 验证状态：新增测试源码已提交并远程回读；未运行 Maven/JUnit，未取得 CI 结果。当前可用 JDK 21 与项目要求 JDK 25 不一致，且缺 Maven。特别是账户锁与双 Mapper 同事务回滚行为仍需在目标 MySQL 环境集成验证。总体进度仍保持 58%。
 
-- 进一步收紧正常 PAPER OPEN 路径：`UnifiedTradeExecutionService` 不再分别调用订单账本 upsert 和 `paperSettled()`；改由 `PaperExecutionRecoveryService.settle()` 在同一 `REQUIRES_NEW` 事务内先锁账户行、再 `SELECT ... FOR UPDATE` 锁定仍为 PENDING 的执行记录、写入本地订单账本、最后 CAS 为 CONFIRMED/FILLED。若最后状态迁移失败，订单账本写入随事务回滚。
+- 进一步收紧正常 PAPER OPEN 路径：`UnifiedTradeExecutionService` 不再分别调用订单账本 upsert 和 `paperSettled()`；改由 `PaperExecutionRecoveryService.settle()` 在同一 `REQUIRES_NEW` 事务内先锁账户行、再 `SELECT ... FOR UPDATE` 锁定仍为 PENDING 的执行记录、写入本地订单账本、最后 CAS 为 CONFIRMED/FILLED，但刻意保持 `paper_settled=0`。该标志代表本地 PAPER 持仓/资金结算完成，不代表订单账本已写入。若最后状态迁移失败，订单账本写入随事务回滚。
 - 该结算事务与崩溃恢复共用账户行锁及执行记录锁顺序。若恢复先获得账户锁并把记录终结 FAILED，迟到的正常执行路径随后无法再取得 PENDING 执行记录，因此会在写订单账本之前被拒绝；若正常结算先获得锁，则恢复随后看到的已是 CONFIRMED，不会误释放容量。新增测试覆盖正常结算调用顺序、CAS失败、恢复已终结后的迟到结算拒绝。
 - 修正本地订单账本匹配键：`OrderLedgerService.upsert` 将 `request.clientOrderId()` 同时写入 `quant_order.client_order_id` 与 `quant_order.idempotency_key`，而执行记录保存原始内部幂等键及转换后的 `client_order_id`。恢复必须用执行记录的 `client_order_id` 匹配账本两列；已增加原始幂等键与客户端订单号不同的测试数据，避免长幂等键哈希后漏认订单并错误释放容量。
+
+
+### 2026-12-04 PAPER订单事实与本地持仓结算状态拆分
+
+- 复核 `PaperTradingService.recordOpenFill` 后发现 `paper_settled` 的语义是本地持仓结算完成：该方法看到 `paper_settled=true` 会直接返回既有持仓，不创建新持仓。上一版 `PaperExecutionRecoveryService.settle` 在写入订单账本后就置该标志为 1，导致后续正常 `recordOpenFill` 跳过创建持仓。这是必须修复的状态语义错误；之前只验证执行记录和订单账本，没有验证持仓落库。
+- 现拆成两个状态边界：`markPaperOrderConfirmed` 只将 PAPER OPEN 从 PENDING 更新为 CONFIRMED/FILLED，并明确保持 `paper_settled=0`；`PaperTradingService.recordOpenFill` 在确认执行状态后创建本地持仓，最后才将 `paper_settled=1`。因此正常路径的 `recordOpenFill` 不会误判已完成。
+- 为使进程在订单账本已写入、持仓尚未创建时可恢复，`OrderLedgerService.upsert` 增加仅供 PAPER 调用的参考成交价快照写入；价格由 `OpenPositionCommand.notional / quantity` 计算，杠杆继续使用现有 `leverage_snapshot`。恢复核验要求 FILLED、完整数量、正参考成交价、正杠杆及策略归属完整；持仓方向优先使用 LONG/SHORT position_side，PAPER 单向订单未提供该字段时依据 BUY/SELL 确定 LONG/SHORT。
+- `ExecutionRecoveryService` 现在会路由 PAPER OPEN/CONFIRMED 且 `paper_settled=0` 的记录；恢复服务在账户锁和执行记录锁内核验本地订单，必要时先将 PENDING 转 CONFIRMED，再调用 `PaperTradingService.recordOpenFill`。该方法本身使用同一事务管理器的 REQUIRED 事务，恢复时订单事实确认与持仓写入共同提交；正常运行时则由原有 Runtime 后续调用完成持仓创建。
+- 重新审查“没有本地订单”的恢复分支，发现旧实现只释放 `quant_open_capacity`，却没有退款 `quant_paper_account` 已预留保证金。当前执行记录也未固化该笔 PAPER 预留保证金，且容量预留可能尚未创建，因此不能安全退款。本轮改为保留 PENDING 和容量占位并 fail-closed，不再自动 FAILED/释放；保证金金额持久化及退款原子化列为明确未完成项。
+- 新增 `PaperTradingServiceTest`，验证 CONFIRMED/FILLED 且 `paper_settled=0` 时创建持仓、PENDING 时拒绝创建；`PaperExecutionRecoveryServiceTest` 覆盖订单事实确认不提前置 `paper_settled`、PENDING 与 CONFIRMED 未结算恢复、缺失订单/账本冲突保留；`ExecutionRecoveryServiceTest` 增加 CONFIRMED 未结算路由；`UnifiedTradeExecutionServiceTest` 验证参考成交价随 PAPER 结算调用传递。
+- 本轮未处理开仓通知的崩溃一致性：`StrategyRuntimeService` 在策略状态保存后才调用 `StrategyOpenLifecycleService.notifyOpen`；PAPER `notifyOpen` 走直接 Outbox 入队，当前调用未使用可由执行记录重放的稳定去重键。若进程在状态保存后、通知入队前退出，现有持仓恢复不会自动补发开仓通知。此项需要后续设计事务性、幂等的开仓生命周期 Outbox，不应简单在重启时重复调用现有 `notifyOpen`。
+- 修改生产文件：`PaperExecutionRecoveryService.java`、`ExecutionRecoveryService.java`、`UnifiedTradeExecutionService.java`、`OrderLedgerService.java`、`PaperTradingService.java`、`QuantExecutionRecordMapper.java/.xml`；测试：`PaperExecutionRecoveryServiceTest.java`、`PaperTradingServiceTest.java`、`ExecutionRecoveryServiceTest.java`、`UnifiedTradeExecutionServiceTest.java`。无新增数据库表/列。
+- 验证状态：源码已提交并远程回读；未运行 Maven/JUnit，未取得 CI 结果。当前环境缺 Maven，且只有 JDK 21，项目要求 JDK 25。MySQL 事务、正常 PAPER 开仓端到端（执行记录→订单账本→持仓→策略状态→保护）尚未实测。总体进度保持 58%。
