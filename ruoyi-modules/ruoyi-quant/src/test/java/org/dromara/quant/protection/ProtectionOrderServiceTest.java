@@ -3221,7 +3221,7 @@ class ProtectionOrderServiceTest {
     }
 
     @Test
-    void flatAndIdleCycleSupersedesUnknownProtectionCreateWithoutClaimingExchangeCancellation() {
+    void flatAndIdleCycleKeepsUnknownProtectionCreateBlockedUntilOriginalRequestTerminationIsProven() {
         QuantProtectionOrder local = order();
         local.setCredentialId(1L);
         local.setPositionCycleKey("closed-cycle");
@@ -3244,9 +3244,9 @@ class ProtectionOrderServiceTest {
         when(positionMapper.selectById(10L)).thenReturn(closed);
         when(dispatcher.supersedeProtectionCreate(1L, "BTCUSDT", "create-key", local.getClientOrderId())).thenReturn(true);
 
-        assertTrue(service.recheckProtectionDispatch(1L, "BTCUSDT", "create-key", local.getClientOrderId()));
-        assertEquals("SUPERSEDED", local.getStatus());
-        verify(dispatcher).supersedeProtectionCreate(1L, "BTCUSDT", "create-key", local.getClientOrderId());
+        assertFalse(service.recheckProtectionDispatch(1L, "BTCUSDT", "create-key", local.getClientOrderId()));
+        assertEquals("UNKNOWN", local.getStatus());
+        verify(dispatcher, never()).supersedeProtectionCreate(any(), any(), any(), any());
         verify(dispatcher, never()).recoveredFromExchange(any(), any(), any(), any(), any());
         verify(gateway, never()).placeProtectionOrder(any());
     }
@@ -3284,7 +3284,7 @@ class ProtectionOrderServiceTest {
     }
 
     @Test
-    void exactExchangeAbsenceSupersedesUnknownProtectionOnlyWhenCycleAndExchangeAreFlatAndIdle() {
+    void exactExchangeAbsenceDoesNotReleaseUnknownProtectionCreateEvenWhenCycleAndExchangeAreFlat() {
         QuantProtectionOrder local = order();
         local.setCredentialId(1L);
         local.setPositionSide("LONG");
@@ -3309,10 +3309,10 @@ class ProtectionOrderServiceTest {
         when(positionMapper.selectById(10L)).thenReturn(closed);
         when(dispatcher.supersedeProtectionCreate(1L, "BTCUSDT", "create-key", local.getClientOrderId())).thenReturn(true);
 
-        assertTrue(service.recheckProtectionDispatch(1L, "BTCUSDT", "create-key", local.getClientOrderId()));
+        assertFalse(service.recheckProtectionDispatch(1L, "BTCUSDT", "create-key", local.getClientOrderId()));
 
-        assertEquals("SUPERSEDED", local.getStatus());
-        verify(dispatcher).supersedeProtectionCreate(1L, "BTCUSDT", "create-key", local.getClientOrderId());
+        assertEquals("UNKNOWN", local.getStatus());
+        verify(dispatcher, never()).supersedeProtectionCreate(any(), any(), any(), any());
         verify(gateway).queryPositions(any(), eq("BTCUSDT"));
         verify(gateway).queryOrders(any(), eq("BTCUSDT"));
         verify(gateway).queryProtectionOrders(any(), eq("BTCUSDT"));
@@ -3369,7 +3369,7 @@ class ProtectionOrderServiceTest {
     }
 
     @Test
-    void triggeredProtectionWithMissingChildIsSupersededOnlyWhenCycleAndExchangeAreFlatAndIdle() {
+    void triggeredProtectionWithMissingChildKeepsUnknownCreateBlockedWhenOriginalRequestTerminationIsUnproven() {
         QuantProtectionOrder local = order();
         local.setCredentialId(1L);
         local.setPositionCycleKey("closed-cycle");
@@ -3395,9 +3395,9 @@ class ProtectionOrderServiceTest {
         when(positionMapper.selectById(10L)).thenReturn(closed);
         when(dispatcher.supersedeProtectionCreate(1L, "BTCUSDT", "create-key", local.getClientOrderId())).thenReturn(true);
 
-        assertTrue(service.recheckProtectionDispatch(1L, "BTCUSDT", "create-key", local.getClientOrderId()));
-        assertEquals("SUPERSEDED", local.getStatus());
-        verify(dispatcher).supersedeProtectionCreate(1L, "BTCUSDT", "create-key", local.getClientOrderId());
+        assertFalse(service.recheckProtectionDispatch(1L, "BTCUSDT", "create-key", local.getClientOrderId()));
+        assertEquals("UNKNOWN", local.getStatus());
+        verify(dispatcher, never()).supersedeProtectionCreate(any(), any(), any(), any());
         verify(dispatcher, never()).recoveredFromExchange(any(), any(), any(), any(), any());
         verify(gateway, never()).placeProtectionOrder(any());
     }
