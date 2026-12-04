@@ -25,7 +25,35 @@ MYSQL_PWD="$MYSQL_PASSWORD" mysql \
   -e "CREATE DATABASE IF NOT EXISTS \`$MYSQL_DATABASE\` CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci"
 
 mysql_cmd <<'SQL'
+DROP TABLE IF EXISTS quant_strategy_runtime_lease;
+DROP TABLE IF EXISTS quant_strategy_position_state;
 DROP TABLE IF EXISTS quant_live_recovery_case;
+CREATE TABLE quant_strategy_position_state (
+    id BIGINT NOT NULL PRIMARY KEY,
+    instance_id BIGINT NOT NULL,
+    initial_margin DECIMAL(20,8) NULL,
+    first_take_profit_triggered CHAR(1) NOT NULL DEFAULT '0',
+    UNIQUE KEY uk_quant_strategy_position_state_instance (instance_id)
+) ENGINE=InnoDB;
+
+CREATE TABLE quant_strategy_runtime_lease (
+    id BIGINT NOT NULL PRIMARY KEY,
+    instance_id BIGINT NOT NULL,
+    credential_id BIGINT NOT NULL,
+    symbol VARCHAR(32) NOT NULL,
+    owner_token VARCHAR(128) NOT NULL,
+    lease_until DATETIME NOT NULL,
+    create_time DATETIME NOT NULL,
+    update_time DATETIME NOT NULL,
+    lease_epoch BIGINT NOT NULL DEFAULT 1,
+    UNIQUE KEY uk_quant_runtime_lease (credential_id, symbol)
+) ENGINE=InnoDB;
+
+INSERT INTO quant_strategy_position_state (id, instance_id) VALUES (1, 1001);
+INSERT INTO quant_strategy_runtime_lease
+    (id, instance_id, credential_id, symbol, owner_token, lease_until, create_time, update_time)
+VALUES (1, 1001, 2001, 'BTCUSDT', 'owner', NOW(), NOW(), NOW());
+
 CREATE TABLE quant_live_recovery_case (
     id BIGINT NOT NULL PRIMARY KEY,
     operation_type VARCHAR(32) NOT NULL
@@ -48,7 +76,9 @@ SQL
 migration_dir="script/sql/quant"
 migrations=(
   V20261118_02__quant_live_recovery_mode.sql
+  V20261125_01__dual_hedge_position_state.sql
   V20261125_03__dual_hedge_signal_execution_snapshot.sql
+  V20261202_03__strategy_runtime_lease_scope.sql
   V20261202_09__dual_hedge_reference_open_price.sql
   V20261203_01__dual_hedge_leg_status_length.sql
 )
@@ -77,4 +107,28 @@ assert_value "SELECT CONCAT(status, '|', long_leg_status, '|', short_leg_status)
 assert_value "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='quant_strategy_hedge_round' AND column_name IN ('reference_price','signal_event_time','reference_open_price')" "3"
 assert_value "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='quant_strategy_hedge_round' AND column_name IN ('long_leg_status','short_leg_status') AND data_type='varchar' AND character_maximum_length >= 40 AND is_nullable='NO'" "2"
 
-printf 'MySQL migration idempotency checks passed.\n'
+assert_value "SELECT GROUP_CONCAT(column_name ORDER BY seq_in_index SEPARATOR ',') FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name='quant_strategy_position_state' AND index_name='uk_quant_strategy_position_state_instance_leg'" "instance_id,leg_key"
+assert_value "SELECT GROUP_CONCAT(column_name ORDER BY seq_in_index SEPARATOR ',') FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name='quant_strategy_runtime_lease' AND index_name='uk_quant_runtime_lease_scope'" "credential_id,symbol,lease_type,scope_strategy_id"
+assert_value "SELECT leg_key FROM quant_strategy_position_state WHERE id=1" "SINGLE"
+assert_value "SELECT CONCAT(lease_type, '|', scope_strategy_id) FROM quant_strategy_runtime_lease WHERE id=1" "TRADE|0"
+
+# Same-name but structurally incorrect indexes must block migration, never be silently accepted.
+mysql_cmd <<'SQL'
+ALTER TABLE quant_strategy_position_state DROP INDEX uk_quant_strategy_position_state_instance_leg;
+ALTER TABLE quant_strategy_position_state ADD UNIQUE INDEX uk_quant_strategy_position_state_instance_leg (instance_id);
+SQL
+if mysql_cmd < "$migration_dir/V20261125_01__dual_hedge_position_state.sql" >/dev/null 2>&1; then
+  echo "Position-state migration accepted a malformed same-name unique index." >&2
+  exit 1
+fi
+
+mysql_cmd <<'SQL'
+ALTER TABLE quant_strategy_runtime_lease DROP INDEX uk_quant_runtime_lease_scope;
+ALTER TABLE quant_strategy_runtime_lease ADD UNIQUE INDEX uk_quant_runtime_lease_scope (credential_id);
+SQL
+if mysql_cmd < "$migration_dir/V20261202_03__strategy_runtime_lease_scope.sql" >/dev/null 2>&1; then
+  echo "Runtime-lease migration accepted a malformed same-name unique index." >&2
+  exit 1
+fi
+
+printf 'MySQL migration idempotency and index-contract checks passed.\n'
