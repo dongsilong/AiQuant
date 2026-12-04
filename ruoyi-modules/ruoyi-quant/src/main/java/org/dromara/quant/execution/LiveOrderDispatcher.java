@@ -28,6 +28,7 @@ public class LiveOrderDispatcher {
     private final LiveOrderDispatchMapper mapper;
     private final TransactionTemplate transaction;
     private volatile ApplicationEventPublisher eventPublisher;
+    private final ThreadLocal<String> entryProtectionCleanupOwner = new ThreadLocal<>();
 
     public LiveOrderDispatcher(LiveOrderDispatchMapper mapper, PlatformTransactionManager manager) {
         this.mapper = Objects.requireNonNull(mapper);
@@ -40,6 +41,23 @@ public class LiveOrderDispatcher {
     @Autowired(required = false)
     public void setEventPublisher(ApplicationEventPublisher eventPublisher) {
         this.eventPublisher = eventPublisher;
+    }
+
+    /**
+     * 原子取得账户 + 交易对级别的开仓前保护清理门禁。失败清理不会自动释放；
+     * 租约过期后恢复线程可接管并重新完成全量核验。
+     */
+    public EntryProtectionCleanupLease tryAcquireEntryProtectionCleanup(Long credentialId, String symbol) {
+        if (credentialId == null || credentialId <= 0 || symbol == null || symbol.isBlank()) {
+            throw new IllegalArgumentException("保护清理门禁缺少账户或交易对");
+        }
+        String normalized = symbol.toUpperCase(Locale.ROOT);
+        String owner = java.util.UUID.randomUUID().toString();
+        boolean acquired = Boolean.TRUE.equals(transaction.execute(status -> {
+            mapper.ensureGuard(credentialId, normalized);
+            return mapper.acquireEntryProtectionCleanup(credentialId, normalized, owner) == 1;
+        }));
+        return acquired ? new EntryProtectionCleanupLease(credentialId, normalized, owner) : null;
     }
 
     /**
@@ -189,7 +207,16 @@ public class LiveOrderDispatcher {
         try {
             return transaction.execute(status -> {
                 mapper.ensureGuard(credentialId, normalized);
-                int claimed = instanceId == null ? mapper.claim(credentialId, normalized, key) : mapper.claimWithLease(credentialId, normalized, key, instanceId, epoch);
+                String cleanupOwner = "PROTECT_CANCEL".equalsIgnoreCase(operation) ? entryProtectionCleanupOwner.get() : null;
+                int claimed;
+                if (cleanupOwner != null) {
+                    claimed = instanceId == null
+                        ? mapper.claimDuringEntryProtectionCleanup(credentialId, normalized, key, cleanupOwner)
+                        : mapper.claimDuringEntryProtectionCleanupWithLease(credentialId, normalized, key, cleanupOwner, instanceId, epoch);
+                } else {
+                    claimed = instanceId == null ? mapper.claim(credentialId, normalized, key)
+                        : mapper.claimWithLease(credentialId, normalized, key, instanceId, epoch);
+                }
                 if (claimed != 1) {
                     boolean slotOccupied = mapper.activeDispatch(credentialId, normalized) != null;
                     if (slotOccupied) {
@@ -544,6 +571,103 @@ public class LiveOrderDispatcher {
         ApplicationEventPublisher publisher = eventPublisher;
         if (publisher != null) {
             publisher.publishEvent(new DispatchRecoveryRequestedEvent(ticket.credentialId(), ticket.symbol()));
+        }
+    }
+
+    /**
+     * 持有跨节点清理门禁的租约。close 只停止本地续租，不释放未完成门禁；
+     * 只有完整清理核验成功后 complete 才能释放数据库门禁。
+     */
+    public final class EntryProtectionCleanupLease implements AutoCloseable {
+        private final Long credentialId;
+        private final String symbol;
+        private final String owner;
+        private final java.util.concurrent.atomic.AtomicBoolean closed = new java.util.concurrent.atomic.AtomicBoolean();
+        private final java.util.concurrent.atomic.AtomicBoolean lost = new java.util.concurrent.atomic.AtomicBoolean();
+        private final Thread heartbeat;
+
+        private EntryProtectionCleanupLease(Long credentialId, String symbol, String owner) {
+            this.credentialId = credentialId;
+            this.symbol = symbol;
+            this.owner = owner;
+            heartbeat = Thread.ofVirtual().name("quant-entry-protection-cleanup-lease").start(() -> {
+                try {
+                    while (!closed.get()) {
+                        Thread.sleep(10000);
+                        if (closed.get()) {
+                            break;
+                        }
+                        if (mapper.renewEntryProtectionCleanup(credentialId, symbol, owner) != 1) {
+                            lost.set(true);
+                            break;
+                        }
+                    }
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                } catch (RuntimeException ex) {
+                    lost.set(true);
+                }
+            });
+        }
+
+        public void check() {
+            if (closed.get() || lost.get()
+                || !Long.valueOf(1).equals(mapper.countOwnedEntryProtectionCleanup(credentialId, symbol, owner))) {
+                lost.set(true);
+                throw new IllegalStateException("开仓前保护清理门禁租约失效，拒绝继续清理");
+            }
+        }
+
+        /** 在当前清理线程中授权精确的 PROTECT_CANCEL 派发。 */
+        public EntryProtectionCleanupScope activate() {
+            check();
+            String previous = entryProtectionCleanupOwner.get();
+            entryProtectionCleanupOwner.set(owner);
+            return new EntryProtectionCleanupScope(owner, previous);
+        }
+
+        /** 只在交易所空仓、普通委托和系统保护单均已完成最终核验后调用。 */
+        public void complete() {
+            check();
+            int released = transaction.execute(status -> mapper.releaseEntryProtectionCleanup(credentialId, symbol, owner));
+            if (released != 1) {
+                lost.set(true);
+                throw new IllegalStateException("开仓前保护清理已完成核验，但门禁所有权释放失败");
+            }
+        }
+
+        @Override
+        public void close() {
+            if (closed.compareAndSet(false, true)) {
+                heartbeat.interrupt();
+            }
+        }
+    }
+
+    /** 当前线程的清理派发授权范围。 */
+    public final class EntryProtectionCleanupScope implements AutoCloseable {
+        private final String owner;
+        private final String previous;
+        private boolean closed;
+
+        private EntryProtectionCleanupScope(String owner, String previous) {
+            this.owner = owner;
+            this.previous = previous;
+        }
+
+        @Override
+        public void close() {
+            if (closed) {
+                return;
+            }
+            closed = true;
+            if (Objects.equals(entryProtectionCleanupOwner.get(), owner)) {
+                if (previous == null) {
+                    entryProtectionCleanupOwner.remove();
+                } else {
+                    entryProtectionCleanupOwner.set(previous);
+                }
+            }
         }
     }
 
