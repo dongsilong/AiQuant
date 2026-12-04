@@ -228,3 +228,16 @@
 - OPEN 事务先锁账户并写入 PENDING 后提交：并发 `releaseNotDispatched` 等待锁释放，随后因执行记录存在而保留 RESERVED。
 - 容量释放事务先锁账户并提交 RELEASED：后续 OPEN 事务获得锁后重新检查 RESERVED，拒绝创建执行记录。
 - 这两项测试验证数据库事务与条件 SQL 的交错结果，不等同于 MySQL 生产库压力测试；仍需在 JDK 25 + Maven 环境执行模块测试，并在目标 MySQL 版本进行最终并发验收。
+
+
+### 2026-12-04 OPEN 容量预留调用顺序审查（阻断项）
+
+- 追踪 UnifiedTradeExecutionService.open() / openWithOutcomeClassification() 后确认，两者均进入 open(command, classifyOutcome)，再进入统一 execute("OPEN", ...)。
+- 当前 execute(...) 在方法前段先调用 reserve(...)；reserve(...) 对新 OPEN 调用 ExecutionRecordService.tryCreatePending(...)。
+- 当前 tryCreatePending(OPEN) 在账户行锁事务内先执行 countReservedCapacity(credentialId, idempotencyKey)，不存在 RESERVED 时直接拒绝创建执行记录。
+- 但同一个 execute(...) 的后续开仓准备阶段才调用 openCapacityService.reserve(openCommand, ...)。因此从已核实的 open() 主路径看，执行记录创建发生在容量预留之前，与新增的 RESERVED 前置条件顺序相反；若不存在更早的外部预留，此路径会在创建执行记录时被拒绝，无法进入后续容量预留与发单阶段。
+- TradeExecutionApplicationService.openByRuntime(...) 只是构建命令并调用 executionPort.open(...)；其 reserveRuntimeOpenCapacityBatch(...) 是独立批量预留入口，不能证明所有普通单笔 OPEN 都先经过批量预留。手动开仓路径仍需继续核对是否存在独立容量预留。
+- 该发现推翻了此前“统一账户锁协议已完成调用顺序闭环”的判断：账户行锁本身已加，但 OPEN 主路径的“先容量预留、后创建执行记录”顺序尚未成立。不能勾选 2.4/2.5，也不能宣称本轮开仓链路审查通过。
+- 修复要求：保留幂等抢占、容量预留和账户锁的并发语义，调整 OPEN 的记录创建顺序或将两者合并为正确的短事务协议；CLOSE/CANCEL 原有顺序不得被改变；交易所网络请求不得进入事务。必须覆盖普通单笔 OPEN、策略 Runtime OPEN、双腿批量预留后逐腿 OPEN、PAPER/TESTNET/LIVE，以及同一幂等键并发重入。
+- 本轮仅完成调用链审查并记录阻断项，尚未改生产代码。需要在下一项中先修正该顺序，再审查手动开仓和 Dual Round 的完整调用链。
+- 进度仍为 58%；测试未运行（当前环境无 Maven 且仅 JDK 21，项目要求 JDK 25）。
