@@ -489,3 +489,13 @@
 - 修改生产文件 ProtectionTargetCoordinator.java、测试文件 ProtectionTargetCoordinatorTest.java 与本实施文档；无Mapper SQL、数据库结构或策略规则修改。
 - 测试尚未运行；Maven/JDK25限制仍在。需在目标环境执行JUnit，并在MySQL集成环境验证事务锁与迟到确认并发场景。
 - 总体代码实施进度：69%；验证进度：58%。
+
+### 2026-12-04 保护意图插入与目标更新原子回滚测试
+
+- 继续审查 Lease.prepare() 的事务边界。协调器使用 TransactionTemplate(REQUIRES_NEW)，在同一事务回调中先执行调用方提供的保护意图 insert/update，再执行 prepareTarget 更新目标版本、pending_order_id 和 previous_order_id；任一步抛异常都会回滚该短事务。外部 Binance 请求位于 prepare() 返回之后，不在该事务内。
+- 已有 failedIntentInsertRollsBackVersionAndConfirmationCannotRegress 覆盖意图插入回调自身失败时目标版本与测试订单记录回滚，但没有覆盖“意图插入成功、随后目标行更新失败”的反向故障窗口。
+- 新增 ProtectionTargetCoordinatorTest.targetUpdateFailureRollsBackInsertedProtectionIntent：通过 H2 CHECK 约束使 prepareTarget 在插入测试保护意图后失败，断言意图记录也被回滚、目标版本仍为0且pending为空。该测试补齐了同一事务内两个写入步骤的原子性证据。
+- 未发现需要修改生产代码的事务边界缺陷：意图写入回调和目标行更新均由同一个 REQUIRES_NEW TransactionTemplate 包裹；现有调用在 prepare() 成功返回后才进入交易所派发。该结论仍以Mapper/测试使用同一Spring事务数据源为前提，生产MySQL事务引擎及实际Spring上下文尚待验证。
+- 本轮仅修改 ProtectionTargetCoordinatorTest.java 与本实施文档；无生产代码、Mapper SQL、数据库结构或策略规则变更。
+- 测试尚未运行；Maven/JDK25限制仍在。需要在JDK25环境运行JUnit，并在MySQL集成环境确认相关业务表为事务型引擎且使用同一数据源事务管理器。
+- 总体代码实施进度：69%；验证进度：58%。
