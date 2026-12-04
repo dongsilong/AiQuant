@@ -2101,6 +2101,7 @@ class StrategyRuntimeSafetyTest {
                 return List.of();
             }).when(gateway).queryPositions(any(), eq("BTCUSDT"));
             when(f.protection.cancelActiveProtectionOrders(any(), eq(4L), eq("cycle"), anyBoolean())).thenReturn(true);
+            when(gateway.queryProtectionOrders(any(), eq("BTCUSDT"))).thenReturn(List.of());
 
             ReflectionTestUtils.invokeMethod(f.service, "retryProtectionCleanupIfNeeded", f.runtime);
 
