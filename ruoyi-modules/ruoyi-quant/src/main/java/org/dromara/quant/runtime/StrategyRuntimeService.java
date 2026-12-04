@@ -5907,6 +5907,10 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                             runtime.protectionRequested.set(false);
                             break;
                         }
+                        if (!isCurrentProtectionWork(runtime, work)) {
+                            runtime.protectionRequested.set(true);
+                            continue;
+                        }
                         if (heartbeat == null) {
                             heartbeat = Thread.ofVirtual().name("quant-protection-lease").start(() -> {
                                 try {
@@ -5964,8 +5968,9 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                                 if (work.signalFailure() != null) {
                                     throw work.signalFailure();
                                 }
-                                if (work.dynamic() && !runtime.closed && leaseHeld.get() && leaseService.acquireOrRenew(runtime.instance.getId(), work.credentialId(),
-                                 work.position().getSymbol(), runtime.credential.getCredentialRuntimeVersion())) {
+                                if (work.dynamic() && isCurrentProtectionWork(runtime, work) && !runtime.closed && leaseHeld.get()
+                                    && leaseService.acquireOrRenew(runtime.instance.getId(), work.credentialId(), work.position().getSymbol(),
+                                        runtime.credential.getCredentialRuntimeVersion())) {
                                     // 硬止损价可能已冻结；跨类型覆盖必须由保护服务精确核实实际委托，不能用重算价格提前过滤。
                                     List<ProtectionSignal> exchangeSignals = deduplicateExchangeProtectionSignals(work.signals(), work.position(), work.initialQuantity(),
                                      null, runtime.protectionRule, work.state() != null && work.state().getFrozenLeverage() != null ?
@@ -6151,6 +6156,19 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                         }
                     });
             }
+        }
+    }
+
+    /**
+     * 保护工作快照只有在持仓、周期、状态对象和数量均未变化时才允许开始下一项交易所操作。
+     */
+    private boolean isCurrentProtectionWork(ActiveRuntime runtime, ProtectionWork work) {
+        synchronized (runtime) {
+            return !runtime.closed && runtime.state == work.state() && runtime.position != null
+                && Objects.equals(runtime.position.getId(), work.position().getId())
+                && Objects.equals(runtime.state == null ? null : runtime.state.getPositionCycleKey(), work.position().getProtectionCycleKey())
+                && runtime.position.getQuantity() != null && work.position().getQuantity() != null
+                && runtime.position.getQuantity().compareTo(work.position().getQuantity()) == 0;
         }
     }
 
