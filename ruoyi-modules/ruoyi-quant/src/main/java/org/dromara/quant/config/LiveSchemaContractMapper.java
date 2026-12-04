@@ -39,4 +39,6 @@ public interface LiveSchemaContractMapper {
 
     List<String> executionRunModeColumns();
 
+    List<String> hedgeRoundLegStatusColumns();
+
 }
