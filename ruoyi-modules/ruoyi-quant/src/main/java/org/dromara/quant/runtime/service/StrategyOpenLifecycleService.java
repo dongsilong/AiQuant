@@ -21,6 +21,18 @@ import java.time.Instant;
 public class StrategyOpenLifecycleService {
     private final QuantTradeNotificationService notificationService;
 
+    public void notifyPaperOpen(QuantStrategy strategy, QuantCredential credential, String symbol, String direction,
+                               BigDecimal quantity, BigDecimal price, Integer leverage, BigDecimal openRatio,
+                               Instant openTime, String executionKey, String reason) {
+        try {
+            notificationService.notifyPaperOpen(strategy, credential, symbol, direction, quantity, price,
+                leverage == null ? 1 : leverage, openRatio, openTime, executionKey, reason);
+        } catch (RuntimeException ex) {
+            log.error("PAPER 开仓已提交，但开仓通知未能持久化 credentialId={} symbol={}",
+                credential.getId(), symbol, ex);
+        }
+    }
+
     public void notifyOpen(QuantStrategy strategy, QuantCredential credential, String symbol, String direction,
                           BigDecimal quantity, BigDecimal price, Integer leverage, BigDecimal openRatio,
                           Instant openTime, Long orderId, String reason) {
