@@ -134,6 +134,56 @@ public class DualHedgeLegClosePersistenceService {
         stateService.save(state);
     }
 
+    /**
+     * 原子收敛已由交易所成交账本证明的外部部分减仓，同时更新本地持仓投影和策略腿状态。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void persistVerifiedExchangePartialPosition(QuantStrategyPositionState state, QuantPosition position,
+                                                        BigDecimal remainingQuantity,
+                                                        org.dromara.quant.exchange.ExchangeGateway.PositionSnapshot snapshot) {
+        if (state == null || position == null || snapshot == null || remainingQuantity == null
+            || remainingQuantity.signum() <= 0 || state.getPositionId() == null
+            || !state.getPositionId().equals(position.getId())
+            || state.getInstanceId() == null || state.getStrategyCycleKey() == null
+            || !DualHedgePositionCycleKey.of(state.getStrategyCycleKey(), state.getLegKey())
+                .equals(state.getPositionCycleKey())
+            || !("LONG".equals(state.getLegKey()) || "SHORT".equals(state.getLegKey()))
+            || !state.getLegKey().equalsIgnoreCase(state.getDirection())
+            || !"OPEN".equalsIgnoreCase(state.getStatus())
+            || state.getPendingAction() != null || state.getPendingIdempotencyKey() != null
+            || state.getPositionQty() == null || state.getPositionQty().signum() <= 0
+            || position.getQuantity() == null || position.getQuantity().compareTo(state.getPositionQty()) != 0
+            || position.getCredentialId() == null || position.getCredentialId() <= 0
+            || position.getSymbol() == null || !position.getSymbol().equalsIgnoreCase(snapshot.symbol())
+            || !state.getLegKey().equalsIgnoreCase(position.getPositionSide())
+            || !state.getLegKey().equalsIgnoreCase(snapshot.side()) || snapshot.quantity() == null
+            || snapshot.quantity().abs().compareTo(remainingQuantity) != 0
+            || remainingQuantity.compareTo(state.getPositionQty()) >= 0) {
+            throw new IllegalStateException("双开外部部分减仓的持仓身份、方向或数量不一致，拒绝同步");
+        }
+        var round = roundService.findByRoundKey(state.getStrategyCycleKey());
+        if (round == null || !state.getInstanceId().equals(round.getInstanceId())
+            || !position.getCredentialId().equals(round.getCredentialId())
+            || !position.getSymbol().equalsIgnoreCase(round.getSymbol())) {
+            throw new IllegalStateException("双开外部部分减仓轮次归属不一致，拒绝同步");
+        }
+        position.setQuantity(remainingQuantity);
+        position.setEntryPrice(snapshot.entryPrice());
+        position.setMarkPrice(snapshot.markPrice());
+        position.setUnrealizedPnl(snapshot.unrealizedPnl());
+        position.setMargin(snapshot.margin());
+        position.setLeverage(snapshot.leverage());
+        position.setUpdatedAt(LocalDateTime.now(ZoneOffset.UTC));
+        if (positionMapper.updateById(position) != 1) {
+            throw new IllegalStateException("双开外部部分减仓本地持仓投影更新失败");
+        }
+        state.setPositionQty(remainingQuantity);
+        state.setRecoveryRequired(true);
+        state.setUnsafeRecovery(false);
+        state.setExchangeProtectionReady(false);
+        stateService.save(state);
+    }
+
     @Transactional(rollbackFor = Exception.class)
     public void persistClosed(QuantStrategyPositionState state, QuantPosition position) {
         if (state == null || position == null || state.getPositionId() == null
