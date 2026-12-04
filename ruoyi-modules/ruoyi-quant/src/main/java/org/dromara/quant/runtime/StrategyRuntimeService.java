@@ -2825,6 +2825,9 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
 
     /** 开仓决策与实际派单共用同一临界区，避免暂停请求与开仓请求交错。 */
     private void evaluateEntryLocked(ActiveRuntime runtime, StrategyContext context, EntryMaSnapshot decisionMaSnapshot, StrategyMarketTelemetry decisionTelemetry) {
+        if (runtime.closed) {
+            return;
+        }
         // FIXED: 策略/凭证/交易对被停用后仅保留保护，不再允许开仓。
         if (!runtime.runtimeEnabled || Boolean.FALSE.equals(runtime.strategySymbol.getRuntimeEnabled())) {
             logEntryDecision(runtime, context, "SYMBOL_RUNTIME_DISABLED", "该策略交易对已单独暂停开仓");
@@ -6865,7 +6868,6 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
         if (runtime == null) {
             return;
         }
-        preparationService.release(runtime.credential.getId(), runtime.symbol.getSymbol());
         entryProtectionGateDecisionLogged.remove(runtime.instance.getId());
         java.util.concurrent.Future<?> protectionTask;
         java.util.concurrent.Future<?> exitTask;
@@ -6898,6 +6900,13 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                 runtime.userSubscription = null;
             }
         }
+        // The market subscription may have callbacks already inside the synchronous entry dispatch path.
+        // Fence new callbacks above, then drain the entry critical section before releasing preparation
+        // resources or the lease; otherwise an OPEN request could outlive this Runtime's lease.
+        synchronized (runtime.entryDispatchLock) {
+            // Barrier only: evaluateEntryLocked observes runtime.closed and cannot start another open.
+        }
+        preparationService.release(runtime.credential.getId(), runtime.symbol.getSymbol());
         // Drain in-flight protection/exit/entry-cleanup work without the market lock. Keep renewing
         // the lease while waiting so another node cannot take over a still-running exchange operation.
         boolean interrupted = false;
