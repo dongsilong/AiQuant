@@ -832,3 +832,15 @@
 - 生产代码提交：`2dee33156e500c3bfce41eb817ea0776cd055958`；blob SHA：`d5c6b813fbd7042b438139ecc1c35ccbfaf99d0c`。
 - 未新增测试源码；JUnit/Maven未运行，需在JDK25环境编译并运行现有保护与退出回归。此项属于静态审查发现并修复，不能以代码回读替代并发测试。
 - 总体进度维持代码实施74%、验证验收58%。
+
+
+### 2026-12-04 保护任务租约失效必须触发账户事实恢复
+
+- 审查 `protectionRequested` / `dynamicProtectionRequested`、`hardStopConfirmed` / `hardStopConfirmationPending` 与 `requestReconciliation()` 的异步交错。
+- `hardStopConfirmed`、`hardStopConfirmationPending`仅在保护工作仍属于当前Runtime状态对象、positionId/cycleKey一致且数量未变化的 `current` 分支内写入；保护降级清除也位于同一 `current` 分支。`protectionDegraded` 的恢复清除因此不会由旧周期保护任务执行。
+- 保护请求标志在工作开始时清除，但动态请求单独保存在 `dynamicProtectionRequested`；捕获快照时在Runtime锁内消费该标志。新请求若在快照捕获后到达，会重新置位请求标志；旧工作发现周期/数量过期时也会重新置位两项请求。任务正常收尾先释放 `protectionSyncing` 再检查请求标志，避免请求仅因正在执行而丢失。
+- 发现真实恢复缺口：保护任务在初始租约校验失败或工作执行后的最终租约校验失败时，会将 `protectionRequested` 清零并退出，但没有置位 `protectionSyncFailed`。因此 `finally` 不会触发 `requestReconciliation()`；若此时新周期的保护请求恰好在旧任务持有 `protectionSyncing` 期间到达，该请求可能被旧任务清零，且没有由本次失败保证的后续账户事实核验。独立租约续期只更新租约快照，不直接重新提交保护同步。
+- 最小修复：两个保护任务租约失败分支均在清除本轮请求标志后设置 `protectionSyncFailed=true`。`finally` 因而沿既有路径触发账户事实对账；对账未能取得租约时会设置5秒退避并安排 `scheduleReconciliationRetry()`，租约恢复且事实核验成功后重新执行 `ensureHardStop()` / `syncPluginProtections()`。不保留请求标志造成无租约时的热循环，也不新增定时器/状态字段。
+- `requestReconciliation()` 是账户/交易对事实核验，不携带旧持仓周期快照；`reconcilePosition()` 在REST前后校验原状态、pending身份、position对象及数量，完成后基于核实后的当前持仓重新同步保护。延迟重试仅重新请求当前Runtime核验，不把旧周期事实写回新周期。
+- 生产代码提交：`d699596c091fe21d5a766dda9f67dd052cae4d56`；blob SHA：`fe7a99a77378634868cc815e5839a7167be22e66`。
+- 本轮未新增测试源码；JUnit/Maven未运行，CI需以提交状态回读为准。当前进度维持代码实施74%、验证验收58%。
