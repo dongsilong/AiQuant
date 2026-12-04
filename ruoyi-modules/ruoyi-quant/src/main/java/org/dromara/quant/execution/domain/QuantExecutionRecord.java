@@ -35,6 +35,10 @@ public class QuantExecutionRecord {
      */
     private String operationType;
     /**
+     * 创建该执行记录时的运行模式；历史记录为空时不得从当前凭证模式反推。
+     */
+    private String runMode;
+    /**
      * 交易对，例如 BTCUSDT。
      */
     private String symbol;
