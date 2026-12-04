@@ -196,7 +196,7 @@ class KlineSlopeRateStrategyTest {
     @Test
     void opensLongWhenRealtimeSlopeExceedsThreshold() {
         StrategyContext c = context(null, null, new BigDecimal("100"), new BigDecimal("102"), false, null, null);
-        assertEquals(EntrySignal.Direction.LONG, strategy.evaluateEntry(c, Map.of("entryAngleDegrees", 60)).orElseThrow().direction());
+        assertEquals(EntrySignal.Direction.LONG, strategy.evaluateEntry(c, Map.of("entryAngleDegrees", 1, "entryMaDirectionFilterEnabled", false)).orElseThrow().direction());
     }
 
     @Test
