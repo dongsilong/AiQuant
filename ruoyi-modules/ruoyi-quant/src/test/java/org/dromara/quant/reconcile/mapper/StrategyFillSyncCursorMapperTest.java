@@ -19,7 +19,9 @@ class StrategyFillSyncCursorMapperTest {
     @Test
     void cursorAdvancesMonotonicallyAndListsKnownSymbols() throws Exception {
         var source = new DriverManagerDataSource("jdbc:h2:mem:fill_cursor_" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE", "sa", "");
-        new JdbcTemplate(source).execute("""
+        var jdbc = new JdbcTemplate(source);
+        jdbc.execute("CREATE ALIAS UTC_TIMESTAMP FOR \"org.dromara.quant.reconcile.mapper.StrategyFillSyncCursorMapperTest.utcTimestamp\"");
+        jdbc.execute("""
             CREATE TABLE quant_trade_history_collection_lease (
               credential_id BIGINT NOT NULL, symbol VARCHAR(32) NOT NULL,
               owner_token VARCHAR(36) NOT NULL DEFAULT '', lease_epoch BIGINT NOT NULL DEFAULT 0,
@@ -28,6 +30,10 @@ class StrategyFillSyncCursorMapperTest {
             """);
         var configuration = new Configuration();
         configuration.addMapper(StrategyFillSyncCursorMapper.class);
+        try (var input = org.apache.ibatis.io.Resources.getResourceAsStream("mapper/quant/StrategyFillSyncCursorMapper.xml")) {
+            new org.apache.ibatis.builder.xml.XMLMapperBuilder(input, configuration,
+                "mapper/quant/StrategyFillSyncCursorMapper.xml", configuration.getSqlFragments()).parse();
+        }
         var factory = new SqlSessionFactoryBean();
         factory.setDataSource(source);
         factory.setConfiguration(configuration);
@@ -50,5 +56,9 @@ class StrategyFillSyncCursorMapperTest {
         assertEquals(0, mapper.repairFuture(9L, "BTCUSDT", later, first.minusHours(1)));
         assertEquals(0, mapper.repairFuture(9L, "BTCUSDT", first, later));
         assertEquals(first, mapper.selectLastCompleteTo(9L, "BTCUSDT"));
+    }
+
+    public static java.time.LocalDateTime utcTimestamp() {
+        return java.time.LocalDateTime.ofInstant(java.time.Instant.now(), java.time.ZoneOffset.UTC);
     }
 }
