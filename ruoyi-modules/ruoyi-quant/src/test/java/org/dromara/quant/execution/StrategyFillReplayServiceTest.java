@@ -394,7 +394,7 @@ class StrategyFillReplayServiceTest {
         prepareInstance("BTCUSDT");
         var order = verifiedOrder();
         order.setReduceOnly(false);
-        var legacyOrigin = Map.of("strategy_id", 20L, "strategy_instance_id", 30L,
+        Map<String, Object> legacyOrigin = Map.<String, Object>of("strategy_id", 20L, "strategy_instance_id", 30L,
             "position_side", "LONG", "fill_role", "OPEN", "exchange_side", "BUY", "client_order_id", "client-99");
         when(mapper.verifiedIntent(1L, "BTCUSDT", 99L)).thenReturn(legacyOrigin);
         when(orders.selectOne(any())).thenReturn(order);

@@ -1181,7 +1181,7 @@ class ProtectionOrderServiceTest {
 
         assertEquals("UNKNOWN", fixture.local().getStatus());
         verify(dispatcher, never()).recoveredFromExchange(any(), any(), any(), any(), any());
-        verify(mapper, never()).updateById(argThat(order -> "FINISHED".equals(order.getStatus())));
+        verify(mapper, never()).updateById(argThat((QuantProtectionOrder order) -> "FINISHED".equals(order.getStatus())));
     }
 
     @Test

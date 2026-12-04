@@ -12,6 +12,10 @@ import java.time.Instant;
 import static org.junit.jupiter.api.Assertions.*;
 
 class BinanceGatewayAdapterTest {
+    static final class ActualQuantityAlgoOrder extends QueryAllAlgoOrdersResponseInner {
+        public String getActualQty() { return "0.25"; }
+    }
+
     @Test
     void preservesMissingAlgoBooleanMetadataInsteadOfInventingFalse() {
         var adapter = new BinanceGatewayAdapter(new org.dromara.quant.config.QuantProperties());
@@ -292,9 +296,10 @@ class BinanceGatewayAdapterTest {
 
     @Test
     void mapsActualAlgoQuantityFromHistoricalTriggeredOrderWithoutInventingZero() {
-        QueryAllAlgoOrdersResponseInner triggered = new QueryAllAlgoOrdersResponseInner().symbol("BTCUSDT").algoId(13L)
+        ActualQuantityAlgoOrder triggered = new ActualQuantityAlgoOrder();
+        triggered.symbol("BTCUSDT").algoId(13L)
             .clientAlgoId("QHARD_triggered").orderType("STOP_MARKET").side("SELL").positionSide("BOTH")
-            .quantity("1").triggerPrice("99").algoStatus("FINISHED").actualQty("0.25")
+            .quantity("1").triggerPrice("99").algoStatus("FINISHED")
             .createTime(1_760_759_990_000L).updateTime(1_760_760_001_000L).triggerTime(1_760_760_000_500L)
             .reduceOnly(true).closePosition(false);
 

@@ -140,7 +140,7 @@ class BinanceGatewayProtectionOrderTest {
 
             var result = gateway.placeProtectionOrder(request);
 
-            assertEquals(123456L, result.actualOrderId());
+            assertEquals(123456L, result.orderId());
             assertEquals("QFTP_test", result.clientOrderId());
             assertNotNull(submittedRequest.get());
             assertTrue(submittedRequest.get().contains("workingType=CONTRACT_PRICE"), submittedRequest.get());

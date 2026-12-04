@@ -85,7 +85,8 @@ class DualHedgeLocalProtectionServiceTest {
             stateService, positionMapper, credentialMapper, instanceMapper, leaseService, marketStreamHub,
             gateway, properties, tradingRuleCache, executionService, executionRecordService,
             positionSnapshotQuery, protectionOrderService, protectionCycleCloseVerifier, roundService, closePersistenceService,
-            new StrategyCloseLifecycleService(strategyMapper, symbolMapper, notificationService));
+            new StrategyCloseLifecycleService(strategyMapper, symbolMapper, notificationService,
+                mock(org.dromara.quant.decision.TradeDecisionLogService.class)));
         try {
             service.reconcile();
             verify(marketStreamHub, times(1))
@@ -126,7 +127,8 @@ class DualHedgeLocalProtectionServiceTest {
             stateService, positionMapper, credentialMapper, instanceMapper, leaseService, marketStreamHub,
             gateway, properties, tradingRuleCache, executionService, executionRecordService,
             positionSnapshotQuery, protectionOrderService, roundService, closePersistenceService,
-            new StrategyCloseLifecycleService(strategyMapper, symbolMapper, notificationService));
+            new StrategyCloseLifecycleService(strategyMapper, symbolMapper, notificationService,
+                mock(org.dromara.quant.decision.TradeDecisionLogService.class)));
         try {
             service.reconcile();
 
@@ -161,7 +163,8 @@ class DualHedgeLocalProtectionServiceTest {
             stateService, positionMapper, credentialMapper, instanceMapper, leaseService, marketStreamHub,
             gateway, properties, tradingRuleCache, executionService, executionRecordService,
             positionSnapshotQuery, protectionOrderService, protectionCycleCloseVerifier, roundService, closePersistenceService,
-            new StrategyCloseLifecycleService(strategyMapper, symbolMapper, notificationService));
+            new StrategyCloseLifecycleService(strategyMapper, symbolMapper, notificationService,
+                mock(org.dromara.quant.decision.TradeDecisionLogService.class)));
         try {
             service.reconcile();
 

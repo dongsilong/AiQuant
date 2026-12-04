@@ -83,8 +83,8 @@ class StrategyPluginVersionAuditServiceTest {
         strategy.setPluginVersion("1.0");
         org.mockito.Mockito.when(strategyMapper.selectList(org.mockito.ArgumentMatchers.any()))
             .thenReturn(java.util.List.of(strategy));
-        org.mockito.Mockito.when(positionStateService.findUnclosed()).thenReturn(java.util.List.of());
-        org.mockito.Mockito.when(positionStateService.findClosedProtectionCleanupPending()).thenReturn(java.util.List.of());
+        org.mockito.Mockito.when(positionStateService.findUnclosedAllLegs()).thenReturn(java.util.List.of());
+        org.mockito.Mockito.when(positionStateService.findClosedProtectionCleanupPendingAllLegs()).thenReturn(java.util.List.of());
 
         var service = new StrategyPluginVersionAuditService(
             strategyMapper, instanceMapper, positionStateService, registry);
@@ -117,8 +117,8 @@ class StrategyPluginVersionAuditServiceTest {
             .thenReturn(java.util.List.of(strategy));
         org.mockito.Mockito.when(instanceMapper.selectBatchIds(org.mockito.ArgumentMatchers.anyCollection()))
             .thenReturn(java.util.List.of(instance));
-        org.mockito.Mockito.when(positionStateService.findUnclosed()).thenReturn(java.util.List.of());
-        org.mockito.Mockito.when(positionStateService.findClosedProtectionCleanupPending())
+        org.mockito.Mockito.when(positionStateService.findUnclosedAllLegs()).thenReturn(java.util.List.of());
+        org.mockito.Mockito.when(positionStateService.findClosedProtectionCleanupPendingAllLegs())
             .thenReturn(java.util.List.of(state));
 
         var service = new StrategyPluginVersionAuditService(
@@ -157,8 +157,8 @@ class StrategyPluginVersionAuditServiceTest {
             .thenReturn(java.util.List.of(strategy));
         org.mockito.Mockito.when(instanceMapper.selectBatchIds(org.mockito.ArgumentMatchers.anyCollection()))
             .thenReturn(java.util.List.of(instance));
-        org.mockito.Mockito.when(positionStateService.findUnclosed()).thenReturn(java.util.List.of(state));
-        org.mockito.Mockito.when(positionStateService.findClosedProtectionCleanupPending())
+        org.mockito.Mockito.when(positionStateService.findUnclosedAllLegs()).thenReturn(java.util.List.of(state));
+        org.mockito.Mockito.when(positionStateService.findClosedProtectionCleanupPendingAllLegs())
             .thenReturn(java.util.List.of());
 
         var service = new StrategyPluginVersionAuditService(
@@ -180,8 +180,8 @@ class StrategyPluginVersionAuditServiceTest {
         strategy.setPluginVersion("2.0");
         org.mockito.Mockito.when(strategyMapper.selectList(org.mockito.ArgumentMatchers.any()))
             .thenReturn(java.util.List.of(strategy));
-        org.mockito.Mockito.when(positionStateService.findUnclosed()).thenReturn(java.util.List.of());
-        org.mockito.Mockito.when(positionStateService.findClosedProtectionCleanupPending())
+        org.mockito.Mockito.when(positionStateService.findUnclosedAllLegs()).thenReturn(java.util.List.of());
+        org.mockito.Mockito.when(positionStateService.findClosedProtectionCleanupPendingAllLegs())
             .thenReturn(java.util.List.of());
 
         var service = new StrategyPluginVersionAuditService(

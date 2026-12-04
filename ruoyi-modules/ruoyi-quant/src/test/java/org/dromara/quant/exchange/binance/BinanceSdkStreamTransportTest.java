@@ -41,12 +41,17 @@ class BinanceSdkStreamTransportTest {
     }
 
     @Test
-    void notifiesTheMarketOwnerWhenSdkSocketClosesInsteadOfAllowingSdkReconnect() {
+    void notifiesTheMarketOwnerWhenJettyReportsAnUnexpectedSocketClose() {
         AtomicBoolean disconnected = new AtomicBoolean();
+        var wrapper = new MarketStreamConnectionWrapper(
+            BinanceSdkStreamTransport.configuration("wss://example.test/stream", null),
+            new com.google.gson.Gson(), () -> disconnected.set(true), "BTCUSDT", "1m");
+        var callback = org.mockito.Mockito.mock(org.eclipse.jetty.websocket.api.Callback.class);
 
-        BinanceSdkStreamTransport.notifyMarketSocketClosed("test-connection", 1006, "Session Closed", () -> disconnected.set(true), "BTCUSDT", "1m");
+        wrapper.onWebSocketClose(1006, "Session Closed", callback);
 
         assertTrue(disconnected.get());
+        org.mockito.Mockito.verify(callback).succeed();
     }
 
     @Test

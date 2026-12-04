@@ -181,7 +181,7 @@ class StrategyPositionStateServiceTest {
 
         verify(mapper).insert(state);
         verify(mapper, never()).selectOne(any());
-        verify(mapper, never()).updateById(any());
+        verify(mapper, never()).updateById(any(QuantStrategyPositionState.class));
     }
 
     @Test

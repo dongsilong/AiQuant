@@ -800,7 +800,7 @@ class QuantTradeNotificationServiceTest {
         credential.setId(10L);
         credential.setRunMode("LIVE");
 
-        service.notifyOrderTradeSyncResult(credential, null, 3, 27, 24);
+        service.notifyOrderTradeSyncResult(credential, null, 3, 27, 24, org.dromara.quant.reconcile.TradingReconciliationService.ManualTradingHistoryRange.THREE_DAYS);
 
         var notification = ArgumentCaptor.forClass(QuantNotification.class);
         verify(mapper).insert(notification.capture());
@@ -830,7 +830,7 @@ class QuantTradeNotificationServiceTest {
         credential.setId(10L);
         var failure = new IllegalStateException("JCTUSDT 历史成交同步失败");
 
-        assertDoesNotThrow(() -> service.notifyOrderTradeSyncFailure(credential, null, failure));
+        assertDoesNotThrow(() -> service.notifyOrderTradeSyncFailure(credential, null, org.dromara.quant.reconcile.TradingReconciliationService.ManualTradingHistoryRange.THREE_DAYS, failure));
 
         var notification = ArgumentCaptor.forClass(QuantNotification.class);
         verify(mapper).insert(notification.capture());
@@ -853,7 +853,7 @@ class QuantTradeNotificationServiceTest {
         var credential = new QuantCredential();
         credential.setId(10L);
 
-        assertDoesNotThrow(() -> service.notifyOrderTradeSyncResult(credential, null, 1, 5, 4));
+        assertDoesNotThrow(() -> service.notifyOrderTradeSyncResult(credential, null, 1, 5, 4, org.dromara.quant.reconcile.TradingReconciliationService.ManualTradingHistoryRange.THREE_DAYS));
 
         verify(mapper).insert(any(QuantNotification.class));
         verifyNoInteractions(executor);

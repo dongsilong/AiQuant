@@ -642,7 +642,7 @@ class LiveOrderDispatcherTest {
         var f = fixture();
         var ticket = f.first().beginConfiguration(1L, "BTCUSDT", "config-not-order", "ISOLATED", 10);
 
-        assertThrows(IllegalStateException.class, () -> f.first().acknowledged(ticket.ticket(), 66L));
+        assertThrows(IllegalStateException.class, () -> f.first().acknowledged(ticket, 66L));
         assertFalse(f.other().recoveredFromExchange(1L, "BTCUSDT", "config-not-order", "SETTINGS:ISOLATED:10", 66L));
         assertEquals("DISPATCHING", f.mapper().ticketStatus(1L, "config-not-order"));
         assertEquals("config-not-order", f.mapper().activeDispatch(1L, "BTCUSDT").get("dispatchKey"));

@@ -83,9 +83,9 @@ class KlineSlopeRateStrategyTest {
         StrategyContext retraced = context("LONG", new BigDecimal("100"), null, new BigDecimal("100.5"),
             false, new BigDecimal("104"), null);
         StrategyContext withPersistedStep = new StrategyContext(retraced.symbol(), retraced.direction(), retraced.entryPrice(),
-            retraced.currentPrice(), retraced.referencePrice(), retraced.previousKlineOpenPrice(), retraced.eventTime(),
-            retraced.currentKlineOpen(), retraced.currentKlineClosed(), retraced.quantity(), retraced.initialPositionQty(),
-            retraced.margin(), retraced.leverage(), retraced.highestPriceSinceEntry(), retraced.lowestPriceSinceEntry(),
+            retraced.currentPrice(), retraced.referencePrice(), retraced.previousKlineOpenPrice(), retraced.klineOpenTime(),
+            retraced.klineClosed(), retraced.eventTime(), retraced.quantity(), retraced.initialPositionQuantity(),
+            retraced.initialMargin(), retraced.leverage(), retraced.highestPriceSinceEntry(), retraced.lowestPriceSinceEntry(),
             retraced.firstTakeProfitTriggered(), 5, retraced.markPrice());
         assertEquals(5, strategy.evaluateProtectionStep(withPersistedStep, Map.of("stepRatio", "0.10")));
         assertTrue(strategy.supportsProtectionSteps());

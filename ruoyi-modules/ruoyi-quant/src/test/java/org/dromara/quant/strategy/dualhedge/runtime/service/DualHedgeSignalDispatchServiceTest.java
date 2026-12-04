@@ -316,7 +316,7 @@ class DualHedgeSignalDispatchServiceTest {
         round.setLongLegStatus(StrategyHedgeRoundService.LEG_NOT_STARTED);
         round.setShortLegStatus(StrategyHedgeRoundService.LEG_NOT_STARTED);
         round.setReferencePrice(new BigDecimal("100"));
-        round.setSignalEventTime(LocalDateTime.now(ZoneId.of("Asia/Shanghai")).minusMillis(100));
+        round.setSignalEventTime(LocalDateTime.now(ZoneId.of("Asia/Shanghai")).minusNanos(100_000_000));
         round.setTargetNotionalPerLeg(new BigDecimal("1000"));
         round.setLeverage(10);
         return round;
