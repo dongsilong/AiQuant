@@ -1,0 +1,107 @@
+package org.dromara.quant.execution;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.dromara.quant.execution.domain.QuantExecutionRecord;
+import org.dromara.quant.execution.mapper.QuantExecutionRecordMapper;
+import org.dromara.quant.order.domain.QuantOrder;
+import org.dromara.quant.order.mapper.QuantOrderMapper;
+import org.dromara.quant.risk.mapper.OpenCapacityMapper;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.util.List;
+import java.util.Objects;
+
+/**
+ * PAPER 开仓没有交易所订单事实；从本地订单账本恢复其崩溃前的结算步骤。
+ */
+@Slf4j
+@RequiredArgsConstructor
+@Service
+public class PaperExecutionRecoveryService {
+    private static final long SETTLEMENT_GRACE_MINUTES = 5;
+
+    private final QuantExecutionRecordMapper executionMapper;
+    private final OpenCapacityMapper capacityMapper;
+    private final QuantOrderMapper orderMapper;
+    private final TransactionTemplate transaction;
+
+    public PaperExecutionRecoveryService(QuantExecutionRecordMapper executionMapper, OpenCapacityMapper capacityMapper,
+                                         QuantOrderMapper orderMapper, PlatformTransactionManager manager) {
+        this.executionMapper = executionMapper;
+        this.capacityMapper = capacityMapper;
+        this.orderMapper = orderMapper;
+        this.transaction = new TransactionTemplate(manager);
+        this.transaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        this.transaction.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
+        this.transaction.setTimeout(5);
+    }
+
+    /**
+     * 只恢复创建超过宽限期的 PAPER OPEN，避免与仍在执行的本地结算流程竞争。
+     */
+    public void recover(QuantExecutionRecord candidate) {
+        if (candidate == null || candidate.getId() == null || candidate.getCredentialId() == null
+            || candidate.getIdempotencyKey() == null || candidate.getIdempotencyKey().isBlank()) {
+            return;
+        }
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
+        LocalDateTime cutoff = now.minusMinutes(SETTLEMENT_GRACE_MINUTES);
+        transaction.executeWithoutResult(status -> {
+            if (capacityMapper.lockCredential(candidate.getCredentialId()).isEmpty()) {
+                throw new IllegalStateException("PAPER 恢复账户不存在，保留执行记录和容量预留");
+            }
+            QuantExecutionRecord record = executionMapper.selectPaperPendingForUpdate(candidate.getId(), cutoff);
+            if (record == null) {
+                return;
+            }
+            List<QuantOrder> orders = orderMapper.selectList(new LambdaQueryWrapper<QuantOrder>()
+                .eq(QuantOrder::getCredentialId, record.getCredentialId())
+                .eq(QuantOrder::getIdempotencyKey, record.getIdempotencyKey()));
+            if (orders.size() > 1) {
+                throw new IllegalStateException("PAPER 执行幂等键对应多条本地订单，拒绝自动恢复");
+            }
+            if (!orders.isEmpty()) {
+                QuantOrder order = orders.getFirst();
+                if (!matchesCompletePaperOrder(record, order)) {
+                    throw new IllegalStateException("PAPER 本地订单账本与执行记录不匹配或成交事实不完整，保留待恢复状态");
+                }
+                if (executionMapper.markPaperSettled(record.getId(), now) != 1) {
+                    throw new IllegalStateException("PAPER 本地订单事实已存在，但执行结算状态未能原子确认");
+                }
+                log.info("PAPER 开仓根据本地完整订单账本恢复结算 executionId={} credentialId={} symbol={} idempotencyKey={}",
+                    record.getId(), record.getCredentialId(), record.getSymbol(), record.getIdempotencyKey());
+                return;
+            }
+            if (executionMapper.markPaperFailed(record.getId(), now) != 1) {
+                throw new IllegalStateException("PAPER 未发现本地订单账本，但执行失败状态迁移未成功");
+            }
+            capacityMapper.releaseFailed(record.getCredentialId(), record.getIdempotencyKey());
+            if (capacityMapper.countReserved(record.getCredentialId(), record.getIdempotencyKey()) != 0) {
+                throw new IllegalStateException("PAPER 执行已标记失败，但容量预留仍存在；回滚本次恢复事务");
+            }
+            log.warn("PAPER 开仓超过结算宽限期且无本地订单账本，已原子终结失败并释放容量 executionId={} credentialId={} symbol={} idempotencyKey={}",
+                record.getId(), record.getCredentialId(), record.getSymbol(), record.getIdempotencyKey());
+        });
+    }
+
+    private static boolean matchesCompletePaperOrder(QuantExecutionRecord record, QuantOrder order) {
+        BigDecimal original = order.getOriginalQuantity();
+        BigDecimal executed = order.getExecutedQuantity();
+        return Objects.equals(record.getCredentialId(), order.getCredentialId())
+            && Objects.equals(record.getStrategyId(), order.getStrategyId())
+            && Objects.equals(record.getStrategyInstanceId(), order.getStrategyInstanceId())
+            && record.getSymbol() != null && record.getSymbol().equalsIgnoreCase(order.getSymbol())
+            && "FILLED".equalsIgnoreCase(order.getStatus())
+            && order.getExchangeOrderId() == null
+            && original != null && original.signum() > 0
+            && executed != null && executed.compareTo(original) == 0;
+    }
+}
