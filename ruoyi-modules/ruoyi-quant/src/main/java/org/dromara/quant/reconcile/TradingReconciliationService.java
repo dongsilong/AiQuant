@@ -1484,18 +1484,23 @@ public class TradingReconciliationService {
                 entity.setSymbol(s.symbol());
                 entity.setPositionSide(direction);
             }
-            entity.setQuantity(s.quantity().abs());
-            entity.setEntryPrice(nvl(s.entryPrice()));
-            entity.setMarkPrice(nvl(s.markPrice()));
-            entity.setUnrealizedPnl(nvl(s.unrealizedPnl()));
-            entity.setLiquidationPrice(s.liquidationPrice());
-            entity.setMargin(s.margin());
-            entity.setLeverage(s.leverage());
-            entity.setUpdatedAt(LocalDateTime.now(ZoneOffset.UTC));
+            LocalDateTime updatedAt = LocalDateTime.now(ZoneOffset.UTC);
             if (entity.getId() == null) {
-                positionMapper.insert(entity);
-            } else {
-                positionMapper.updateById(entity);
+                entity.setQuantity(s.quantity().abs());
+                entity.setEntryPrice(nvl(s.entryPrice()));
+                entity.setMarkPrice(nvl(s.markPrice()));
+                entity.setUnrealizedPnl(nvl(s.unrealizedPnl()));
+                entity.setLiquidationPrice(s.liquidationPrice());
+                entity.setMargin(s.margin());
+                entity.setLeverage(s.leverage());
+                entity.setUpdatedAt(updatedAt);
+                if (positionMapper.insert(entity) != 1) {
+                    throw new IllegalStateException("交易所持仓快照新增本地持仓失败");
+                }
+            } else if (positionMapper.updateExchangeSnapshotIfUnchanged(entity.getId(), entity.getCredentialId(), entity.getSymbol(), entity.getPositionSide(),
+                entity.getQuantity(), entity.getUpdatedAt(), s.quantity().abs(), nvl(s.entryPrice()), nvl(s.markPrice()), nvl(s.unrealizedPnl()),
+                s.liquidationPrice(), s.margin(), s.leverage(), updatedAt) != 1) {
+                throw new IllegalStateException("交易所持仓快照提交时本地持仓已变化，拒绝覆盖并等待重新对账");
             }
         }
 
@@ -1511,10 +1516,12 @@ public class TradingReconciliationService {
             if (!activeKeys.contains(key)) {
                 BigDecimal previousQuantity = local.getQuantity();
                 if (previousQuantity != null && previousQuantity.signum() > 0) {
+                    if (positionMapper.markExchangePositionFlatIfUnchanged(local.getId(), local.getCredentialId(), local.getSymbol(), local.getPositionSide(),
+                        previousQuantity, local.getUpdatedAt(), LocalDateTime.now(ZoneOffset.UTC)) != 1) {
+                        throw new IllegalStateException("交易所空仓快照提交时本地持仓已变化，拒绝标记策略持仓关闭");
+                    }
                     local.setQuantity(BigDecimal.ZERO);
                     local.setUnrealizedPnl(BigDecimal.ZERO);
-                    local.setUpdatedAt(LocalDateTime.now(ZoneOffset.UTC));
-                    positionMapper.updateById(local);
                 }
                 strategyPositionStateService.markClosedByPositionId(local.getId());
                 if (previousQuantity != null && previousQuantity.signum() > 0) {
