@@ -3046,7 +3046,8 @@ class ProtectionOrderServiceTest {
             "SETTINGS:ISOLATED:10", "UNKNOWN", null);
         when(dispatcher.activeDispatch(1L, "BTCUSDT")).thenReturn(active);
 
-        assertFalse(service.recheckProtectionDispatch(1L, "BTCUSDT", "config-key", "SETTINGS:ISOLATED:10"));
+        assertThrows(IllegalStateException.class,
+            () -> service.recheckProtectionDispatch(1L, "BTCUSDT", "config-key", "SETTINGS:ISOLATED:10"));
 
         verify(gateway, never()).querySymbolTradingSettings(any(), any());
         verify(gateway, never()).queryPositions(any(), any());
@@ -3056,15 +3057,34 @@ class ProtectionOrderServiceTest {
     }
 
     @Test
-    void manualRecheckDoesNotWriteWhenTicketTargetDiffersFromDurableConfigurationIntent() {
+    void manualRecheckRejectsUnknownBeforeCheckingIntentOrCallingExchange() {
         var active = new LiveOrderDispatcher.ActiveDispatch(1L, "BTCUSDT", "config-key", "CONFIG_SETTINGS",
             "SETTINGS:ISOLATED:10", "UNKNOWN", null);
         when(dispatcher.activeDispatch(1L, "BTCUSDT")).thenReturn(active);
-        when(dispatcher.matchesConfigurationIntent(1L, "BTCUSDT", "ISOLATED", 10)).thenReturn(false);
+
+        assertThrows(IllegalStateException.class,
+            () -> service.recheckProtectionDispatch(1L, "BTCUSDT", "config-key", "SETTINGS:ISOLATED:10"));
+        verify(dispatcher, never()).matchesConfigurationIntent(any(), any(), any(), anyInt());
+
+        verify(gateway, never()).querySymbolTradingSettings(any(), any());
+        verify(gateway, never()).setMarginType(any(), any(), any());
+        verify(gateway, never()).setLeverage(any(), any(), anyInt());
+        verify(dispatcher, never()).recoveredConfigurationFromExchange(any(), any(), any(), any(), any(), anyInt());
+    }
+
+    @Test
+    void manualRecheckDoesNotRewriteConfigurationWhenConfigAppliedReadbackDiffers() {
+        var active = new LiveOrderDispatcher.ActiveDispatch(1L, "BTCUSDT", "config-key", "CONFIG_SETTINGS",
+            "SETTINGS:ISOLATED:10", "CONFIG_APPLIED", null);
+        when(dispatcher.activeDispatch(1L, "BTCUSDT")).thenReturn(active);
+        when(dispatcher.matchesConfigurationIntent(1L, "BTCUSDT", "ISOLATED", 10)).thenReturn(true);
+        when(gateway.querySymbolTradingSettings(any(), eq("BTCUSDT")))
+            .thenReturn(new org.dromara.quant.exchange.ExchangeAccountPort.SymbolTradingSettings("BTCUSDT", "CROSSED", 5));
 
         assertFalse(service.recheckProtectionDispatch(1L, "BTCUSDT", "config-key", "SETTINGS:ISOLATED:10"));
 
-        verify(gateway, never()).querySymbolTradingSettings(any(), any());
+        verify(gateway).querySymbolTradingSettings(any(), eq("BTCUSDT"));
+        verify(gateway, never()).queryPositions(any(), any());
         verify(gateway, never()).setMarginType(any(), any(), any());
         verify(gateway, never()).setLeverage(any(), any(), anyInt());
         verify(dispatcher, never()).recoveredConfigurationFromExchange(any(), any(), any(), any(), any(), anyInt());
@@ -3076,7 +3096,8 @@ class ProtectionOrderServiceTest {
             "SETTINGS:ISOLATED:10", "UNKNOWN", null);
         when(dispatcher.activeDispatch(1L, "BTCUSDT")).thenReturn(active);
 
-        assertFalse(service.recheckProtectionDispatch(1L, "BTCUSDT", "config-key", "SETTINGS:ISOLATED:10"));
+        assertThrows(IllegalStateException.class,
+            () -> service.recheckProtectionDispatch(1L, "BTCUSDT", "config-key", "SETTINGS:ISOLATED:10"));
 
         verify(gateway, never()).querySymbolTradingSettings(any(), any());
         verify(gateway, never()).setMarginType(any(), any(), any());
