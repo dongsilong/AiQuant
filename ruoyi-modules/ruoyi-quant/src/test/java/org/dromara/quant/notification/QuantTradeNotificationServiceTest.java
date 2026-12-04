@@ -1057,7 +1057,6 @@ class QuantTradeNotificationServiceTest {
         assertEquals("PAPER_OPEN:execution-open-1", row.getValue().getRecipient());
         assertEquals(64, row.getValue().getDedupKey().length());
         assertTrue(row.getValue().getContent().contains("\\"taskType\\":\\"PAPER_OPEN\\""));
-        verifyNoInteractions(mock(MessageService.class));
     }
 
     @Test
