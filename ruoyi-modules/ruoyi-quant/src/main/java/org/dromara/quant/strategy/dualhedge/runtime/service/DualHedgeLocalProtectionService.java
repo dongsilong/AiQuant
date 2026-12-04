@@ -714,17 +714,7 @@ public class DualHedgeLocalProtectionService {
 
     private void positionStateServiceSavePosition(QuantStrategyPositionState state, QuantPosition position,
                                                    BigDecimal quantity) {
-        state.setPositionQty(quantity);
-        state.setStatus("OPEN");
-        state.setRecoveryRequired(true);
-        state.setUnsafeRecovery(false);
-        state.setExchangeProtectionReady(false);
-        stateService.clearPendingOrderFacts(state);
-        state.setPendingTargetQuantity(null);
-        stateService.save(state);
-        position.setQuantity(quantity);
-        position.setUpdatedAt(LocalDateTime.now(ZoneOffset.UTC));
-        positionMapper.updateById(position);
+        closePersistenceService.persistVerifiedExchangePositionQuantity(state, position, quantity);
     }
 
     private boolean isDualRoundLeg(QuantStrategyPositionState state) {
