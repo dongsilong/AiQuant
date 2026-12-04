@@ -71,7 +71,7 @@ class DualHedgeLocalProtectionServiceTest {
         AutoCloseable subscription = mock(AutoCloseable.class);
 
         when(stateService.findUnclosedDualLegs()).thenReturn(List.of(state));
-        when(roundService.findByRoundKey("round-1")).thenReturn(new org.dromara.quant.strategy.dualhedge.runtime.domain.QuantStrategyHedgeRound());
+        when(roundService.findByRoundKey("round-1")).thenReturn(round());
         when(positionMapper.selectById(201L)).thenReturn(position);
         when(instanceMapper.selectById(2L)).thenReturn(instance);
         when(credentialMapper.selectById(3L)).thenReturn(credential);
@@ -115,7 +115,7 @@ class DualHedgeLocalProtectionServiceTest {
         credential.setCredentialRuntimeVersion(9L);
 
         when(stateService.findUnclosedDualLegs()).thenReturn(List.of(state));
-        when(roundService.findByRoundKey("round-1")).thenReturn(new org.dromara.quant.strategy.dualhedge.runtime.domain.QuantStrategyHedgeRound());
+        when(roundService.findByRoundKey("round-1")).thenReturn(round());
         when(positionMapper.selectById(201L)).thenReturn(position);
         when(instanceMapper.selectById(2L)).thenReturn(instance);
         when(credentialMapper.selectById(3L)).thenReturn(credential);
@@ -133,6 +133,53 @@ class DualHedgeLocalProtectionServiceTest {
         } finally {
             service.destroy();
         }
+    }
+
+    @Test
+    void refusesLocalProtectionWhenRoundBelongsToAnotherInstance() throws Exception {
+        QuantStrategyPositionState state = state();
+        QuantPosition position = position();
+        QuantStrategyInstance instance = new QuantStrategyInstance();
+        instance.setId(2L);
+        instance.setStrategyId(10L);
+        instance.setCredentialId(3L);
+        QuantCredential credential = new QuantCredential();
+        credential.setId(3L);
+        credential.setStatus("0");
+        credential.setRunMode("TESTNET");
+        credential.setCredentialRuntimeVersion(9L);
+        var mismatchedRound = round();
+        mismatchedRound.setInstanceId(99L);
+
+        when(stateService.findUnclosedDualLegs()).thenReturn(List.of(state));
+        when(roundService.findByRoundKey("round-1")).thenReturn(mismatchedRound);
+        when(positionMapper.selectById(201L)).thenReturn(position);
+        when(instanceMapper.selectById(2L)).thenReturn(instance);
+
+        DualHedgeLocalProtectionService service = new DualHedgeLocalProtectionService(
+            stateService, positionMapper, credentialMapper, instanceMapper, leaseService, marketStreamHub,
+            gateway, properties, tradingRuleCache, executionService, executionRecordService,
+            positionSnapshotQuery, protectionOrderService, protectionCycleCloseVerifier, roundService, closePersistenceService,
+            new StrategyCloseLifecycleService(strategyMapper, symbolMapper, notificationService));
+        try {
+            service.reconcile();
+
+            org.mockito.Mockito.verifyNoInteractions(leaseService, marketStreamHub, credentialMapper);
+        } finally {
+            service.destroy();
+        }
+    }
+
+    private static org.dromara.quant.strategy.dualhedge.runtime.domain.QuantStrategyHedgeRound round() {
+        var round = new org.dromara.quant.strategy.dualhedge.runtime.domain.QuantStrategyHedgeRound();
+        round.setHedgeRoundKey("round-1");
+        round.setInstanceId(2L);
+        round.setStrategyId(10L);
+        round.setCredentialId(3L);
+        round.setSymbol("BTCUSDT");
+        round.setStatus(StrategyHedgeRoundService.STATUS_CLOSING);
+        round.setLongLegStatus(StrategyHedgeRoundService.LEG_OPEN);
+        return round;
     }
 
     private static QuantStrategyPositionState state() {
