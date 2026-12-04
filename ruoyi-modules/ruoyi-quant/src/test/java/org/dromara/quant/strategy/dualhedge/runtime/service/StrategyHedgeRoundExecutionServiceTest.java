@@ -162,7 +162,7 @@ class StrategyHedgeRoundExecutionServiceTest {
         assertEquals(StrategyHedgeRoundService.STATUS_DEGRADED, result.status());
         assertEquals(StrategyHedgeRoundService.LEG_UNKNOWN, round.getLongLegStatus());
         assertEquals(StrategyHedgeRoundService.LEG_NOT_STARTED, round.getShortLegStatus());
-        verify(executionService, times(1)).openByRuntimeWithOutcomeClassification(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), eq(1L), eq(org.dromara.quant.strategy.dualhedge.DualHedgePositionCycleKey.of("round-1", "LONG")));
+        verify(executionService, times(1)).openByRuntimeWithOutcomeClassification(any(), any(), any(), any(), any(), any(), any(), any(), anyInt(), any(), any(), any(), eq(1L), eq(org.dromara.quant.strategy.dualhedge.DualHedgePositionCycleKey.of("round-1", "LONG")));
         verify(executionService).releaseUnsubmittedOpenReservations(3L, java.util.List.of("round-1:SHORT:OPEN"));
     }
 
@@ -207,7 +207,7 @@ class StrategyHedgeRoundExecutionServiceTest {
         QuantStrategyHedgeRound round = round();
         when(preparationService.requireReady(3L, "BTCUSDT", 10, "ISOLATED"))
             .thenReturn(new TradingPreparationService.Prepared(new ExchangeGateway.PositionMode(true), null, Long.MAX_VALUE));
-        when(executionService.openByRuntimeWithOutcomeClassification(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), eq(1L), eq(org.dromara.quant.strategy.dualhedge.DualHedgePositionCycleKey.of("round-1", "LONG"))))
+        when(executionService.openByRuntimeWithOutcomeClassification(any(), any(), any(), any(), any(), any(), any(), any(), anyInt(), any(), any(), any(), eq(1L), eq(org.dromara.quant.strategy.dualhedge.DualHedgePositionCycleKey.of("round-1", "LONG"))))
             .thenThrow(org.dromara.quant.execution.ExecutionOutcomeException.notSent(
                 org.dromara.quant.execution.ExecutionOutcomeException.Stage.APPLICATION_PREFLIGHT,
                 new IllegalStateException("symbol unavailable")));
@@ -217,7 +217,7 @@ class StrategyHedgeRoundExecutionServiceTest {
         assertEquals(StrategyHedgeRoundService.STATUS_ABORTED, result.status());
         assertEquals(StrategyHedgeRoundService.LEG_FAILED, round.getLongLegStatus());
         assertEquals(StrategyHedgeRoundService.LEG_FAILED, round.getShortLegStatus());
-        verify(executionService, times(1)).openByRuntimeWithOutcomeClassification(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), eq(1L), eq(org.dromara.quant.strategy.dualhedge.DualHedgePositionCycleKey.of("round-1", "LONG")));
+        verify(executionService, times(1)).openByRuntimeWithOutcomeClassification(any(), any(), any(), any(), any(), any(), any(), any(), anyInt(), any(), any(), any(), eq(1L), eq(org.dromara.quant.strategy.dualhedge.DualHedgePositionCycleKey.of("round-1", "LONG")));
         verify(executionService).releaseUnsubmittedOpenReservations(3L,
             java.util.List.of("round-1:LONG:OPEN", "round-1:SHORT:OPEN"));
     }
@@ -251,7 +251,7 @@ class StrategyHedgeRoundExecutionServiceTest {
         QuantStrategyHedgeRound round = round();
         when(preparationService.requireReady(3L, "BTCUSDT", 10, "ISOLATED"))
             .thenReturn(new TradingPreparationService.Prepared(new ExchangeGateway.PositionMode(true), null, Long.MAX_VALUE));
-        when(executionService.openByRuntimeWithOutcomeClassification(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), eq(1L), eq(org.dromara.quant.strategy.dualhedge.DualHedgePositionCycleKey.of("round-1", "LONG"))))
+        when(executionService.openByRuntimeWithOutcomeClassification(any(), any(), any(), any(), any(), any(), any(), any(), anyInt(), any(), any(), any(), eq(1L), eq(org.dromara.quant.strategy.dualhedge.DualHedgePositionCycleKey.of("round-1", "LONG"))))
             .thenThrow(org.dromara.quant.execution.ExecutionOutcomeException.unknown(
                 org.dromara.quant.execution.ExecutionOutcomeException.Stage.IDEMPOTENCY_RESERVATION,
                 new IllegalStateException("cannot confirm idempotency reservation")));
