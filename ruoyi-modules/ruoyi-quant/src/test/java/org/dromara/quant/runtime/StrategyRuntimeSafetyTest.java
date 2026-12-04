@@ -959,6 +959,40 @@ class StrategyRuntimeSafetyTest {
     }
 
     @Test
+    void restartRecoveryClosesOpenPendingOnlyWhenNoExecutionClaimAndVerifiedFlat() throws Exception {
+        Fixture f = fixture();
+        try {
+            var state = (QuantStrategyPositionState) ReflectionTestUtils.getField(f.runtime, "state");
+            state.setStatus("OPEN_PENDING");
+            state.setPositionId(null);
+            state.setPositionQty(BigDecimal.ONE);
+            state.setPendingAction("OPEN");
+            state.setPendingIdempotencyKey("STRATEGY:1:OPEN:1796400000000");
+            state.setPendingOrderId(null);
+            state.setPendingClientOrderId(null);
+            state.setRecoveryRequired(true);
+            state.setUnsafeRecovery(true);
+            ReflectionTestUtils.setField(f.runtime, "position", null);
+
+            var executionService = (TradeExecutionApplicationService) ReflectionTestUtils.getField(f.service, "executionService");
+            var executionRecords = (org.dromara.quant.execution.ExecutionRecordService) ReflectionTestUtils.getField(f.service, "executionRecordService");
+            var positionMapper = (org.dromara.quant.position.mapper.QuantPositionMapper) ReflectionTestUtils.getField(f.service, "positionMapper");
+            var stateService = (org.dromara.quant.runtime.service.StrategyPositionStateService) ReflectionTestUtils.getField(f.service, "stateService");
+            when(executionService.toCredential(any())).thenReturn(null);
+            when(positionMapper.selectList(any())).thenReturn(List.of());
+            when(executionRecords.confirmOpenNotReserved(3L, "STRATEGY:1:OPEN:1796400000000")).thenReturn(true);
+
+            assertTrue((Boolean) ReflectionTestUtils.invokeMethod(f.service, "applyPendingExecution",
+                f.runtime, null, null, List.of(), false, false, false));
+
+            verify(executionRecords).confirmOpenNotReserved(3L, "STRATEGY:1:OPEN:1796400000000");
+            verify(stateService).markClosed(state);
+        } finally {
+            f.service.destroy();
+        }
+    }
+
+    @Test
     void pendingOpenDispatchInProgressDefersReconciliationBeforeExecutionRecordExists() throws Exception {
         Fixture f = fixture();
         try {
