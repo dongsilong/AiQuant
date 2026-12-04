@@ -125,7 +125,9 @@ WHERE i.id=#{instanceId}
     <update id="acknowledge" timeout="3"><![CDATA[UPDATE quant_order_dispatch_ticket
 SET dispatch_status='ACKED', exchange_order_id=#{orderId}, updated_at=UTC_TIMESTAMP()
 WHERE credential_id=#{credentialId} AND idempotency_key=#{key}
-  AND dispatch_status='DISPATCHING']]></update>
+  AND operation_type<>'CONFIG_SETTINGS'
+  AND dispatch_status='DISPATCHING'
+  AND (exchange_order_id IS NULL OR exchange_order_id=#{orderId})]]></update>
     <update id="acknowledgeConfiguration" timeout="3"><![CDATA[UPDATE quant_order_dispatch_ticket
 SET dispatch_status='CONFIG_APPLIED', updated_at=UTC_TIMESTAMP()
 WHERE credential_id=#{credentialId} AND idempotency_key=#{key}
@@ -160,11 +162,11 @@ WHERE credential_id=#{credentialId} AND symbol=#{symbol} AND idempotency_key=#{k
     <update id="notSent" timeout="3"><![CDATA[UPDATE quant_order_dispatch_ticket
 SET dispatch_status='FAILED_NOT_SENT', updated_at=UTC_TIMESTAMP()
 WHERE credential_id=#{credentialId} AND idempotency_key=#{key}
-  AND dispatch_status='DISPATCHING']]></update>
+  AND dispatch_status='DISPATCHING' AND exchange_order_id IS NULL]]></update>
     <update id="unknown" timeout="3"><![CDATA[UPDATE quant_order_dispatch_ticket
 SET dispatch_status='UNKNOWN', updated_at=UTC_TIMESTAMP()
 WHERE credential_id=#{credentialId} AND idempotency_key=#{key}
-  AND dispatch_status='DISPATCHING']]></update>
+  AND dispatch_status='DISPATCHING' AND exchange_order_id IS NULL]]></update>
     <update id="markNotExecuted" timeout="3"><![CDATA[UPDATE quant_order_dispatch_ticket
 SET dispatch_status='VERIFIED_NOT_EXECUTED', updated_at=UTC_TIMESTAMP()
 WHERE credential_id=#{credentialId} AND symbol=#{symbol}
@@ -183,6 +185,7 @@ SET dispatch_status='RECOVERED', exchange_order_id=#{orderId}, updated_at=UTC_TI
 WHERE credential_id=#{credentialId} AND idempotency_key=#{key}
   AND symbol=#{symbol} AND client_order_id=#{clientOrderId}
   AND (exchange_order_id IS NULL OR exchange_order_id=#{orderId})
+  AND operation_type<>'CONFIG_SETTINGS'
   AND dispatch_status IN ('DISPATCHING','UNKNOWN')
   AND EXISTS (
     SELECT 1 FROM quant_live_dispatch_guard g
