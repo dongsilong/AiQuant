@@ -1814,6 +1814,22 @@ class ProtectionOrderServiceTest {
     }
 
     @Test
+    void startupKeepsProtectionCreateTicketBlockedWhenLocalClientAlgoIdDiffers() {
+        QuantProtectionOrder local = order();
+        local.setClientOrderId("QHARD_other");
+        local.setStatus("UNKNOWN");
+        when(dispatcher.activeDispatch(1L, "BTCUSDT")).thenReturn(
+            new LiveOrderDispatcher.ActiveDispatch(1L, "BTCUSDT", "create-key", "PROTECT_CREATE", "QHARD_expected", "UNKNOWN", 55L));
+        when(mapper.selectOne(any())).thenReturn(local);
+
+        assertFalse(service.recoverDispatchBeforeStrategyStart(1L, "BTCUSDT"));
+
+        verify(gateway, never()).queryProtectionOrder(any(), any(), any(), any(), any());
+        verify(gateway, never()).placeProtectionOrder(any());
+        verify(dispatcher, never()).recoverVerifiedProtection(any(), any(), any(), any(), any());
+    }
+
+    @Test
     void startupKeepsProtectionCreateTicketBlockedWhenExactLocalIntentIsMissing() {
         var active = new LiveOrderDispatcher.ActiveDispatch(1L, "BTCUSDT", "create-key", "PROTECT_CREATE", "QHARD_missing", "UNKNOWN", 55L);
         when(dispatcher.activeDispatch(1L, "BTCUSDT")).thenReturn(active);
