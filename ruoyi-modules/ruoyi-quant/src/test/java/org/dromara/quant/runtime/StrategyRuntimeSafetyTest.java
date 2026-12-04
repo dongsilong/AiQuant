@@ -3450,6 +3450,7 @@ class StrategyRuntimeSafetyTest {
 
             Object entryMa = ReflectionTestUtils.getField(f.runtime, "entryMa");
             Object market = ReflectionTestUtils.getField(entryMa, "market");
+            ReflectionTestUtils.setField(entryMa, "historyReady", true);
             assertEquals("STREAM_NOT_READY", ReflectionTestUtils.invokeMethod(f.service, "entryMaMarketBlockReason",
                 f.runtime, ReflectionTestUtils.invokeMethod(entryMa, "snapshot")));
 
