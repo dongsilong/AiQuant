@@ -8,6 +8,7 @@ import org.mybatis.spring.SqlSessionFactoryBean;
 import org.mybatis.spring.SqlSessionTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 
 import java.time.LocalDateTime;
 import java.util.Objects;
@@ -32,6 +33,7 @@ class ExecutionStatusTransitionTest {
         var factory = new SqlSessionFactoryBean();
         factory.setDataSource(source);
         factory.setConfiguration(config);
+        factory.setMapperLocations(new PathMatchingResourcePatternResolver().getResources("classpath*:mapper/quant/QuantExecutionRecordMapper.xml"));
         return new TestDb(jdbc, new SqlSessionTemplate(Objects.requireNonNull(factory.getObject())).getMapper(QuantExecutionRecordMapper.class));
     }
 
