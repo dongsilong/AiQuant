@@ -3055,19 +3055,21 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         entryProtectionGateDecisionLogged.remove(runtime.instance.getId());
         long expectedEntryProtectionGeneration;
         long expectedEntryProtectionEpoch;
+        boolean entryProtectionProofValid;
         synchronized (runtime) {
             StrategyRuntimeLeaseService.LeaseSnapshot proofLease = runtime.leaseSnapshot;
-            if (runtime.plugin.requiresEntryProtectionCleanup()
-                && (runtime.closed || runtime.position != null || runtime.hasPendingAction() || !runtime.positionFactsReady
-                    || !runtime.entryProtectionCleanupReady
-                    || runtime.entryProtectionCleanupProofGeneration != runtime.entryProtectionCleanupGeneration.get()
-                    || !isLeaseSnapshotValid(proofLease)
-                    || runtime.entryProtectionCleanupEpoch != proofLease.epoch())) {
-                logEntryDecision(runtime, context, "ENTRY_PROTECTION_PROOF_CHANGED", "开仓前保护清理证明已失效");
-                return;
-            }
+            entryProtectionProofValid = !runtime.plugin.requiresEntryProtectionCleanup()
+                || !runtime.closed && runtime.position == null && !runtime.hasPendingAction() && runtime.positionFactsReady
+                    && runtime.entryProtectionCleanupReady
+                    && runtime.entryProtectionCleanupProofGeneration == runtime.entryProtectionCleanupGeneration.get()
+                    && isLeaseSnapshotValid(proofLease)
+                    && runtime.entryProtectionCleanupEpoch == proofLease.epoch();
             expectedEntryProtectionGeneration = runtime.entryProtectionCleanupGeneration.get();
             expectedEntryProtectionEpoch = runtime.plugin.requiresEntryProtectionCleanup() ? runtime.entryProtectionCleanupEpoch : 0L;
+        }
+        if (!entryProtectionProofValid) {
+            logEntryDecision(runtime, context, "ENTRY_PROTECTION_PROOF_CHANGED", "开仓前保护清理证明已失效");
+            return;
         }
         // 开仓前重新读取持久化开关，避免其他节点/监督周期尚未刷新缓存时沿用旧状态。
         // 查询失败时必须 fail closed；不能因数据库暂时不可读而放行新开仓。
