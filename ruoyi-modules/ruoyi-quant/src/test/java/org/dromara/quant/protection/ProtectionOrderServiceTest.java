@@ -2030,6 +2030,34 @@ class ProtectionOrderServiceTest {
     }
 
     @Test
+    void unresolvedCancelDoesNotRetryOrReleaseWhenActiveAlgoIdentityDiffers() {
+        QuantProtectionOrder local = order();
+        local.setCredentialId(1L);
+        local.setPositionSide("LONG");
+        local.setStatus("UNKNOWN");
+        var active = new LiveOrderDispatcher.ActiveDispatch(1L, "BTCUSDT", "cancel-identity-mismatch",
+            "PROTECT_CANCEL", local.getClientOrderId(), "UNKNOWN", 55L);
+        when(mapper.selectOne(any())).thenReturn(local);
+        when(dispatcher.activeDispatch(1L, "BTCUSDT")).thenReturn(active);
+        var mismatchedActive = new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 55L,
+            local.getClientOrderId(), "NEW", "SELL", "BOTH", "STOP_MARKET",
+            new BigDecimal("2"), local.getStopPrice(), Instant.now(), BigDecimal.ZERO,
+            true, false, null, null);
+        var mismatchedTerminal = new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 55L,
+            local.getClientOrderId(), "CANCELED", "SELL", "BOTH", "STOP_MARKET",
+            new BigDecimal("2"), local.getStopPrice(), Instant.now(), BigDecimal.ZERO,
+            true, false, null, null);
+        when(gateway.queryProtectionOrder(any(), eq(55L), eq(local.getClientOrderId()), eq("BTCUSDT"), any()))
+            .thenReturn(mismatchedActive, mismatchedTerminal);
+
+        assertFalse(service.recoverDispatchBeforeStrategyStart(1L, "BTCUSDT"));
+
+        assertEquals("UNKNOWN", local.getStatus());
+        verify(gateway, never()).cancelProtectionOrder(any());
+        verify(dispatcher, never()).recoveredFromExchange(any(), any(), any(), any(), any());
+    }
+
+    @Test
     void unresolvedCancelRetriesSameExactOrderOnlyAfterExchangeConfirmsItIsStillWorking() {
         QuantProtectionOrder local = order();
         local.setCredentialId(1L);
