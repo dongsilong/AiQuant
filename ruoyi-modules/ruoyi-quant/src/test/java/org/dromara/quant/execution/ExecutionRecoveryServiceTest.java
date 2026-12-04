@@ -536,6 +536,60 @@ class ExecutionRecoveryServiceTest {
     }
 
     @Test
+    void recoversStrandedFinalizedLiveTicketEvenWhenOtherExecutionsRemainPending() {
+        var records = mock(QuantExecutionRecordMapper.class);
+        var credentials = mock(QuantCredentialMapper.class);
+        var gateway = mock(ExchangeGateway.class);
+        var recordService = mock(ExecutionRecordService.class);
+        var ledger = mock(OrderLedgerService.class);
+        var dispatcher = mock(LiveOrderDispatcher.class);
+        var crashRecovery = mock(StrategyOrderCrashRecoveryService.class);
+
+        QuantExecutionRecord unrelatedPending = new QuantExecutionRecord();
+        unrelatedPending.setExecutionStatus("PENDING");
+        when(records.selectList(any())).thenReturn(List.of(unrelatedPending));
+
+        QuantExecutionRecord stranded = new QuantExecutionRecord();
+        stranded.setId(91L);
+        stranded.setCredentialId(1L);
+        stranded.setStrategyId(2L);
+        stranded.setStrategyInstanceId(3L);
+        stranded.setSymbol("BTCUSDT");
+        stranded.setIdempotencyKey("stranded-live-key");
+        stranded.setClientOrderId("stranded-live-client");
+        stranded.setExchangeOrderId(901L);
+        stranded.setOperationType("OPEN");
+        stranded.setExecutionStatus("RECOVERED");
+        stranded.setRunMode("LIVE");
+        when(records.strandedRecoveredDispatches()).thenReturn(List.of(stranded));
+
+        var credential = new QuantCredential();
+        credential.setApiKey("test");
+        credential.setSecretKey("test");
+        credential.setSignatureType("HMAC");
+        credential.setRunMode("LIVE");
+        when(credentials.selectById(1L)).thenReturn(credential);
+
+        var exact = new ExchangeGateway.OrderSnapshot("BTCUSDT", 901L, "stranded-live-client", "BUY",
+            "MARKET", "FILLED", BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE, Instant.now());
+        when(gateway.queryOrder(any(), eq("BTCUSDT"), eq(901L), eq("stranded-live-client"))).thenReturn(exact);
+        var persistedOrder = new org.dromara.quant.order.domain.QuantOrder();
+        persistedOrder.setId(902L);
+        when(crashRecovery.restore(stranded, exact)).thenReturn(persistedOrder);
+
+        var service = new ExecutionRecoveryService(records, credentials, gateway, recordService, ledger, new QuantProperties());
+        service.setLiveOrderDispatcher(dispatcher);
+        service.setCrashRecovery(crashRecovery);
+
+        service.recover();
+
+        verify(records).strandedRecoveredDispatches();
+        verify(crashRecovery).restore(stranded, exact);
+        verify(dispatcher).recoveredFromExchange(1L, "BTCUSDT", "stranded-live-key", "stranded-live-client", 901L);
+        verifyNoInteractions(ledger);
+    }
+
+    @Test
     void nullUnresolvedScanDoesNotAttemptToReleaseStrandedDispatches() {
         var records = mock(QuantExecutionRecordMapper.class);
         when(records.selectList(any())).thenReturn(null);
