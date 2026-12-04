@@ -414,3 +414,13 @@
 - 旧保护单撤销已成功但本地清理事务回滚的故障窗口仍需沿 `ProtectionOrderService` 实际撤单/替换调用链补测；不能仅用协调器字段写入测试代替交易所撤单核验。
 - 测试源码尚未执行；当前环境缺 Maven 且仅有 JDK 21，项目要求 JDK 25。H2 并发与 CHECK 约束测试仍需在目标构建环境执行，并补充 MySQL 集成验证。没有测试运行结果，不标记为通过。
 - 总体代码实施进度：64%；验证进度：58%。
+
+
+### 2026-12-04 旧保护单撤销成功但本地状态未提交的恢复测试
+
+- 新增 `ProtectionOrderServiceTest.hardStopReplacementWaitsForLocalPersistenceAfterExchangeCancellation`，沿真实服务编排入口 `ensureMarginHardStop` 覆盖硬止损数量变化的替换路径。
+- 测试模拟旧 Algo 第一次查询为 NEW、撤销后精确查询为 CANCELED，但本地 `mapper.updateById` 在终态写入时失败。首次调用必须失败关闭：不创建替代单，并将撤单派发票据保持 UNKNOWN。
+- 测试随后将 Mockito 中的实体恢复为数据库已提交的 WORKING 状态，再启动下一轮恢复；服务必须重新查询原 clientAlgoId/Algo ID，确认交易所 CANCELED 后才创建一张替代保护单。断言旧单撤销只发送一次、替代单只创建一次，且交易所查询/撤销/再次核验/新单创建顺序正确。
+- 该测试通过 mapper 故障注入和实体回滚模拟持久化失败窗口，验证服务层失败关闭及重试行为；它不是数据库事务集成测试，仍需在 MySQL 测试环境验证真实事务回滚与目标行 previous/current 引用原子性。
+- 本轮仅修改 `ProtectionOrderServiceTest.java` 与本实施文档；无生产代码、表结构或业务状态变更。Maven/JUnit 仍未执行（当前环境缺 Maven、只有 JDK 21，项目要求 JDK 25）。
+- 总体代码实施进度：65%；验证进度：58%。
