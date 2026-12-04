@@ -8,6 +8,7 @@ import org.dromara.quant.strategy.StrategyDescriptor;
 import org.dromara.quant.strategy.StrategyPlugin;
 import org.dromara.quant.strategy.StrategyPluginRegistry;
 import org.dromara.quant.strategy.StrategyRuntimeExtension;
+import org.dromara.quant.strategy.StrategyRuntimeExtensionCoordinator;
 import org.dromara.quant.strategy.domain.QuantStrategy;
 import org.dromara.quant.strategy.mapper.QuantStrategyMapper;
 import org.springframework.test.util.ReflectionTestUtils;
