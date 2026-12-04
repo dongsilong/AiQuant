@@ -504,7 +504,7 @@ public class DualHedgeLocalProtectionService {
             if ("NEW".equalsIgnoreCase(order.status()) || "PARTIALLY_FILLED".equalsIgnoreCase(order.status())) {
                 return;
             }
-            if (Set.of("CANCELED", "EXPIRED", "REJECTED").contains(
+            if (Set.of("CANCELED", "EXPIRED", "EXPIRED_IN_MATCH", "REJECTED").contains(
                 java.util.Objects.toString(order.status(), "").toUpperCase(java.util.Locale.ROOT))
                 && order.executedQuantity().signum() == 0) {
                 if ("PENDING".equalsIgnoreCase(execution.getExecutionStatus())
@@ -520,7 +520,9 @@ public class DualHedgeLocalProtectionService {
                 && order.executedQuantity().compareTo(state.getPendingTargetQuantity()) < 0
                 && order.originalQuantity() != null
                 && order.originalQuantity().compareTo(state.getPendingTargetQuantity()) == 0;
-            boolean fullyExecutedClose = "FILLED".equalsIgnoreCase(order.status())
+            boolean fullyExecutedClose = ("FILLED".equalsIgnoreCase(order.status())
+                || Set.of("CANCELED", "EXPIRED", "EXPIRED_IN_MATCH", "REJECTED").contains(
+                    java.util.Objects.toString(order.status(), "").toUpperCase(java.util.Locale.ROOT)))
                 && order.executedQuantity().compareTo(state.getPendingTargetQuantity()) == 0
                 && order.originalQuantity() != null
                 && order.originalQuantity().compareTo(state.getPendingTargetQuantity()) == 0;
