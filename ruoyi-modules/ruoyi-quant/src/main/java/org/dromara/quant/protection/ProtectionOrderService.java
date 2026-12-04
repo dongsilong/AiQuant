@@ -3063,15 +3063,23 @@ public class ProtectionOrderService {
         }
         List<QuantProtectionOrder> orders = mapper.selectList(orphanQuery);
         for (QuantProtectionOrder order : orders) {
+            boolean qftpClientId = order.getClientOrderId() != null && order.getClientOrderId().startsWith("QFTP_");
+            boolean unidentifiedAlgoTakeProfit = order.getClientOrderId() == null
+                && "EXCHANGE_CONDITIONAL".equalsIgnoreCase(order.getProtectionType())
+                && "TAKE_PROFIT_MARKET".equalsIgnoreCase(order.getOrderType());
+            if (!qftpClientId && !unidentifiedAlgoTakeProfit) {
+                continue;
+            }
             String orderPositionSide = Objects.toString(order.getPositionSide(), "").toUpperCase(java.util.Locale.ROOT);
             String expectedOrderSide = "LONG".equals(orderPositionSide) ? "SELL" : "SHORT".equals(orderPositionSide) ? "BUY" : null;
-            if (order.getClientOrderId() == null || !order.getClientOrderId().startsWith("QFTP_")
-                || !"EXCHANGE_CONDITIONAL".equalsIgnoreCase(order.getProtectionType())
+            if (!qftpClientId || !"EXCHANGE_CONDITIONAL".equalsIgnoreCase(order.getProtectionType())
                 || !"TAKE_PROFIT_MARKET".equalsIgnoreCase(order.getOrderType())
                 || expectedOrderSide == null
                 || order.getQuantity() == null || order.getQuantity().signum() <= 0
                 || !isExchangePositionFlatForOrphanProtection(credentialId, order.getSymbol(), orderPositionSide)) {
-                continue;
+                log.warn("孤儿首止盈单身份或空仓事实未通过核验，保持恢复阻断 credentialId={} symbol={} positionSide={} clientAlgoId={}",
+                    credentialId, order.getSymbol(), order.getPositionSide(), order.getClientOrderId());
+                return false;
             }
 
             var pendingEntryQuery = new LambdaQueryWrapper<QuantOrder>()
@@ -3086,9 +3094,9 @@ public class ProtectionOrderService {
                     .or().eq(QuantOrder::getReduceOnly, false));
             List<QuantOrder> pendingEntries = orderMapper.selectList(pendingEntryQuery);
             if (pendingEntries == null || !pendingEntries.isEmpty()) {
-                log.warn("孤儿首止盈单对应方向仍有未决开仓订单，暂不撤销 credentialId={} symbol={} positionSide={} clientAlgoId={}",
+                log.warn("孤儿首止盈单对应方向仍有未决开仓订单，保持恢复阻断 credentialId={} symbol={} positionSide={} clientAlgoId={}",
                     credentialId, order.getSymbol(), orderPositionSide, order.getClientOrderId());
-                continue;
+                return false;
             }
             if (!cancelProtected(credentialId, order, live, Set.of("CANCELED", "EXPIRED", "REJECTED"), true)) {
                 return false;
@@ -3115,6 +3123,9 @@ public class ProtectionOrderService {
                 continue;
             }
             String actualSide = snapshot.side().toUpperCase(java.util.Locale.ROOT);
+            if (!Set.of("LONG", "SHORT", "BOTH").contains(actualSide)) {
+                return false;
+            }
             boolean sameDirection = positionSide.equals(actualSide)
                 || "BOTH".equals(actualSide) && (positionSide.equals("LONG")
                     ? snapshot.quantity().signum() > 0 : snapshot.quantity().signum() < 0);
