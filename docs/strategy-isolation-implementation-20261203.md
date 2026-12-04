@@ -530,3 +530,12 @@
 - 若目标账本确认事务失败，恢复方法返回失败并保持启动阻断；目标pending仍保留，后续同类保护目标无法生成第二份意图。派发票据的精确交易所核验仍遵循原逻辑。
 - 测试尚未运行；Maven/JDK25限制仍在。H2测试覆盖目标账本恢复路径，不替代MySQL真实事务与Binance联调验证。
 - 本轮生产代码、测试和文档均已提交；总体代码实施进度更新为71%，验证验收进度维持58%。
+
+### 2026-12-04 保护创建恢复本地确认写入失败重试验证
+
+- 追踪 `confirmOnExchange()`：交易所返回身份匹配的 NEW/WORKING 保护单后，先把本地意图更新为 WORKING；只有 `mapper.updateById()` 成功后才调用 `dispatcher.recoverVerifiedProtection()`。因此本地写入失败会抛异常，恢复入口捕获后返回 false，派发票据不会释放。
+- 本轮增加 `startupRecoveryKeepsTicketAndPendingWhenLocalConfirmationWriteFailsThenConverges`：使用真实H2/MyBatis目标协调器，先持久化pending目标；第一次恢复模拟本地WORKING状态更新影响行数为0，断言恢复失败、目标current仍为空、pending仍指向原订单，且没有调用派发票据恢复；第二次恢复从数据库语义上重新读取UNKNOWN意图，模拟更新成功，断言current指向原订单、pending清空、派发票据精确恢复，且不重新创建保护单。
+- 此测试验证本地确认写入失败后可通过下一轮启动恢复收敛；使用两个独立实体对象模拟数据库重新读取，避免第一次调用中实体内存状态变为WORKING污染第二轮。
+- 生产代码无需修改：原流程的写入顺序已正确实现失败关闭。交易所事实确认但本地更新失败时，派发票据及目标pending均保留；下一轮仍按原clientAlgoId/algoId精确核验。
+- 测试尚未运行；Maven/JDK25限制仍在。测试模拟Mapper更新失败，不替代MySQL事务故障注入及Binance联调。
+- 本轮仅新增测试与实施文档；总体代码实施进度维持71%，验证验收进度维持58%。
