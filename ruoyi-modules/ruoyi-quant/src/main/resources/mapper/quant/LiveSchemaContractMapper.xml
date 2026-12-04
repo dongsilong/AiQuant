@@ -7,6 +7,17 @@ WHERE table_schema=DATABASE() AND engine='InnoDB']]></select>
 FROM information_schema.statistics
 WHERE table_schema=DATABASE() AND non_unique=0
 GROUP BY table_name,index_name]]></select>
+    <select id="primaryContracts" resultType="java.lang.String" timeout="3"><![CDATA[SELECT CONCAT(table_name,'|',GROUP_CONCAT(column_name ORDER BY seq_in_index SEPARATOR ','))
+FROM information_schema.statistics
+WHERE table_schema=DATABASE() AND index_name='PRIMARY'
+  AND table_name IN ('quant_live_dispatch_guard','quant_order_dispatch_ticket')
+GROUP BY table_name]]></select>
+    <select id="dispatchColumns" resultType="java.lang.String" timeout="3"><![CDATA[SELECT CONCAT(table_name,'|',column_name,'|',LOWER(data_type),'|',is_nullable,'|',
+  COALESCE(CAST(character_maximum_length AS CHAR),''),'|',
+  CASE WHEN LOCATE('auto_increment',LOWER(extra))>0 THEN 'auto_increment' ELSE '' END)
+FROM information_schema.columns
+WHERE table_schema=DATABASE()
+  AND table_name IN ('quant_live_dispatch_guard','quant_order_dispatch_ticket')]]></select>
     <select id="leaseEpochColumns" resultType="java.lang.String" timeout="3"><![CDATA[SELECT CONCAT(table_name,'|',column_name)
 FROM information_schema.columns
 WHERE table_schema=DATABASE() AND table_name='quant_strategy_runtime_lease'
