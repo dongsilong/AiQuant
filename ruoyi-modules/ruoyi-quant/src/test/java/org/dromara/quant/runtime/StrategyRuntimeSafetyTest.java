@@ -3731,6 +3731,8 @@ class StrategyRuntimeSafetyTest {
         instance.setStatus("RUNNING");
         var strategy = new QuantStrategy();
         strategy.setId(2L);
+        strategy.setPluginCode("kline_slope_rate");
+        strategy.setPluginVersion("1.0");
         strategy.setDefaultLeverage(10);
         strategy.setStopLossRatio(new BigDecimal("0.1"));
         var symbolConfig = new QuantStrategySymbol();
