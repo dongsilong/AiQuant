@@ -291,6 +291,21 @@ class ProtectionOrderServiceTest {
     }
 
     @Test
+    void dispatchTicketPersistenceFailureIsRecordedAsNotSent() {
+        doThrow(new IllegalStateException("dispatch ticket persistence failed")).when(dispatcher)
+            .begin(eq(1L), eq("BTCUSDT"), anyString(), eq("PROTECT_CREATE"), anyString(), isNull(), isNull());
+
+        var error = assertThrows(org.dromara.quant.exchange.ExchangeTradingPort.OrderNotSentException.class,
+            () -> service.placeMarginHardStop(1L, position, new BigDecimal("0.1"), true));
+        var intent = org.mockito.ArgumentCaptor.forClass(QuantProtectionOrder.class);
+        verify(mapper).insert(intent.capture());
+        assertEquals("NOT_SENT", intent.getValue().getStatus());
+        assertTrue(error.getMessage().contains("未发送"));
+        verify(gateway, never()).placeProtectionOrder(any());
+        verify(dispatcher, never()).unknown(any());
+    }
+
+    @Test
     void notSentProtectionIntentIsNeverCanceledAtExchangeDuringCleanup() {
         position.setProtectionCycleKey("cycle");
         QuantProtectionOrder neverSent = order();
