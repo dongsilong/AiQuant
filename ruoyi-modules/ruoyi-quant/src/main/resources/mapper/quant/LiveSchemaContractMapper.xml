@@ -73,7 +73,16 @@ WHERE table_schema=DATABASE() AND (
     OR (table_name='quant_strategy_fill_allocation' AND column_name IN
         ('exchange_order_id','exchange_trade_id','allocated_qty'))
     OR (table_name='quant_strategy_hedge_round' AND column_name IN
-        ('instance_id','credential_id','symbol','status','reference_price','signal_event_time','reference_open_price'))
+        ('instance_id','credential_id','symbol','status','reference_price','signal_event_time','reference_open_price',
+         'hedge_round_key','entry_kline_open_time'))
+    OR (table_name='quant_strategy_hedge_round' AND column_name='active_scope_key'
+        AND data_type='varchar' AND character_maximum_length >= 160
+        AND LOCATE('STORED GENERATED', UPPER(extra)) > 0
+        AND LOCATE('instance_id', LOWER(generation_expression)) > 0
+        AND LOCATE('symbol', LOWER(generation_expression)) > 0
+        AND LOCATE('status', LOWER(generation_expression)) > 0
+        AND LOCATE('closed', LOWER(generation_expression)) > 0
+        AND LOCATE('aborted', LOWER(generation_expression)) > 0)
 )]]></select>
     <select id="executionRunModeColumns" resultType="java.lang.String" timeout="3"><![CDATA[SELECT column_name FROM information_schema.columns
 WHERE table_schema=DATABASE() AND table_name='quant_execution_record'
