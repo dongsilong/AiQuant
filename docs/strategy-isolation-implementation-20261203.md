@@ -1706,3 +1706,42 @@ JUnit/Maven与多节点数据库并发集成测试尚未执行。
 JUnit/Maven尚未执行；MyBatis XML测试源码已补充但未运行。
 - 代码实施：94%（本轮仅增强回归测试与审查记录）。
 - 验证验收：58%。
+
+
+## 本轮续审：OPEN_PENDING 未执行恢复与订单接受竞态（2026-12-04）
+
+### 生产调用链核验
+
+`closeUnexecutedOpenPending()` 不是普通超时清理入口，只由 TESTNET 专用人工未执行恢复服务调用。执行前要求：
+- 恢复工单已独立审批，执行人不同于申请人和审批人。
+- 凭证必须为 TESTNET；执行记录必须是无交易所订单 ID 的 OPEN/UNKNOWN。
+- 派发票据/账户交易对 guard、不可变预派发意图、实例、交易对、方向、客户端订单号和周期键一致。
+- 交易所精确订单查询不存在目标订单；活动订单查询完整且无目标订单；三天保留窗口内完整历史订单不存在目标订单；成交历史完整且每笔成交可关联到已查历史订单；当前交易所持仓为空。
+- 本地订单账本不存在目标订单，本地活动持仓数为零。
+
+### 接受/部分成交竞态
+
+最终提交在同一个 TransactionTemplate 事务内先执行 `markNotExecutedAfterVerifiedAbsence`，再执行 `closeUnexecutedOpenPending`，随后更新工单、派发票据/guard、容量预留和审计。
+
+执行记录 CAS 只允许 UNKNOWN、OPEN、无 exchange_order_id 且具有至少一分钟成熟的完整核验标记转为 FAILED。订单接受路径 `markAccepted` 只允许 PENDING/UNKNOWN 转为 CONFIRMED，并要求有效 exchange_order_id。两者更新同一执行记录行：
+- 若交易所接受事实先持久化，状态变为 CONFIRMED，未执行恢复 CAS 影响行数为 0，整个事务回滚，策略状态不会关闭。
+- 若人工未执行恢复 CAS 先提交为 FAILED，后到的接受写入不再满足 PENDING/UNKNOWN 条件，不能反向覆盖失败终态。
+- PARTIALLY_FILLED 订单已存在交易所订单事实，无法通过“精确订单不存在 + 完整历史无目标订单/成交”的核验；执行记录若已确认也不满足 UNKNOWN CAS。不会把部分成交开仓清零。
+
+### 状态关闭 SQL 门禁
+
+`closeUnexecutedOpenPending` 同时要求 id、instanceId、version、OPEN_PENDING、pending_action=OPEN、幂等键、clientOrderId、pending_order_id为空、position_id为空、position_cycle_key和正的预期数量一致。成功后才清除pending事实、将数量归零并推进version。它不会仅凭实例ID关闭新周期。
+
+### 本轮测试
+
+新增Mapper SQL结构测试 `closingUnexecutedOpenPendingRequiresExactCycleAndPendingOrderIdentity`，检查上述周期、订单身份、状态和版本门禁。
+
+### 生产改动判断
+
+未发现生产逻辑缺陷。不修改执行状态机或生产SQL，不放宽 UNKNOWN/ACCEPTED/PARTIALLY_FILLED 的恢复门禁。
+
+### 验证限制与进度
+
+JUnit/Maven及真实TESTNET/数据库事务并发测试尚未执行。
+- 代码实施：94%（本轮仅增加SQL回归测试和审查记录）。
+- 验证验收：58%。
