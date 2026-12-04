@@ -291,6 +291,7 @@ class TradeDecisionRepositoryTest {
     void aggregateQueryReturnsOneNullValuedRowWhenNoFillMatches() {
         var rows = sqlSession.getMapper(TradeDecisionLogMapper.class).selectFillTotals("missing-parent");
         assertEquals(1, rows.size());
+        assertEquals(0, ((Number) rows.getFirst().get("fill_count")).intValue());
         assertNull(rows.getFirst().get("qty"));
         assertNull(rows.getFirst().get("amount"));
         assertNull(rows.getFirst().get("last_fill"));
@@ -318,7 +319,7 @@ class TradeDecisionRepositoryTest {
         org.mockito.Mockito.verify(mapper).insertLog(org.mockito.ArgumentMatchers.anyMap());
         org.mockito.Mockito.verify(mapper).updateAggregatedFill(
             org.mockito.ArgumentMatchers.eq(BigDecimal.ONE),
-            org.mockito.ArgumentMatchers.eq(BigDecimal.TEN),
+            org.mockito.ArgumentMatchers.argThat((BigDecimal value) -> value.compareTo(BigDecimal.TEN) == 0),
             org.mockito.ArgumentMatchers.any(),
             org.mockito.ArgumentMatchers.eq("PARTIALLY_FILLED"),
             org.mockito.ArgumentMatchers.any(),
