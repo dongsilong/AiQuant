@@ -6411,9 +6411,16 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
         if (runtime == null) {
             return false;
         }
-        QuantStrategyPositionState state = runtime.state;
-        boolean live = !"PAPER".equalsIgnoreCase(runtime.credential.getRunMode());
-        Long positionId = state == null ? null : state.getPositionId();
+        final QuantStrategyPositionState state;
+        final boolean live;
+        final Long positionId;
+        final String positionCycleKey;
+        synchronized (runtime) {
+            state = runtime.state;
+            live = !"PAPER".equalsIgnoreCase(runtime.credential.getRunMode());
+            positionId = state == null ? null : state.getPositionId();
+            positionCycleKey = state == null ? null : state.getPositionCycleKey();
+        }
         boolean success;
 
         if (positionId != null) {
@@ -6426,7 +6433,11 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                 try {
                     snapshots = gateway.queryPositions(executionService.toCredential(runtime.credential), runtime.symbol.getSymbol());
                 } catch (RuntimeException ex) {
-                    markProtectionCleanupUnresolved(runtime, state, "缺少 positionId 且无法核实交易所持仓");
+                    synchronized (runtime) {
+                        if (runtime.state == state && runtime.position == null) {
+                            markProtectionCleanupUnresolved(runtime, state, "缺少 positionId 且无法核实交易所持仓");
+                        }
+                    }
                     log.warn("缺少 positionId，无法确认交易所空仓，保留开仓阻断 instanceId={} symbol={} errorType={}",
                         runtime.instance.getId(), runtime.symbol.getSymbol(), ex.getClass().getSimpleName());
                     return false;
@@ -6434,9 +6445,19 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                 boolean exchangeFlat = snapshots != null && snapshots.stream()
                     .allMatch(snapshot -> snapshot.quantity() != null && snapshot.quantity().signum() == 0);
                 if (!exchangeFlat) {
-                    markProtectionCleanupUnresolved(runtime, state, "缺少 positionId 且交易所持仓非空或未知");
+                    synchronized (runtime) {
+                        if (runtime.state == state && runtime.position == null) {
+                            markProtectionCleanupUnresolved(runtime, state, "缺少 positionId 且交易所持仓非空或未知");
+                        }
+                    }
                     log.warn("缺少 positionId，交易所持仓非空或结果不完整，保留开仓阻断 instanceId={} symbol={}",
                         runtime.instance.getId(), runtime.symbol.getSymbol());
+                    return false;
+                }
+            }
+            synchronized (runtime) {
+                if (runtime.state != state || runtime.position != null
+                    || (state != null && !isSameProtectionCycleState(state, positionId, positionCycleKey))) {
                     return false;
                 }
             }
@@ -6444,13 +6465,20 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                 runtime.credential.getId(), runtime.symbol.getSymbol(), live);
         }
 
-        runtime.protectionCleanupPending = !success;
-        if (state != null) {
-            // 普通策略由本层负责清理单持仓执行目标；公共服务只处理跨策略通用事实。
-            state.setPendingTargetQuantity(null);
-            state.setStatus("CLOSED");
-            state.setPositionQty(BigDecimal.ZERO);
-            stateService.updateClosedProtectionCleanup(state, success);
+        synchronized (runtime) {
+            // 交易所撤单期间可能切换持仓周期；旧任务不能更新新周期状态或清理门禁。
+            if (runtime.state != state || runtime.position != null
+                || (state != null && !isSameProtectionCycleState(state, positionId, positionCycleKey))) {
+                return false;
+            }
+            runtime.protectionCleanupPending = !success;
+            if (state != null) {
+                // 普通策略由本层负责清理单持仓执行目标；公共服务只处理跨策略通用事实。
+                state.setPendingTargetQuantity(null);
+                state.setStatus("CLOSED");
+                state.setPositionQty(BigDecimal.ZERO);
+                stateService.updateClosedProtectionCleanup(state, success);
+            }
         }
         if (!success) {
             log.warn("持仓保护单清理未确认，已保留恢复阻断 instanceId={} positionId={} symbol={}",
