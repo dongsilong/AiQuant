@@ -424,3 +424,14 @@
 - 该测试通过 mapper 故障注入和实体回滚模拟持久化失败窗口，验证服务层失败关闭及重试行为；它不是数据库事务集成测试，仍需在 MySQL 测试环境验证真实事务回滚与目标行 previous/current 引用原子性。
 - 本轮仅修改 `ProtectionOrderServiceTest.java` 与本实施文档；无生产代码、表结构或业务状态变更。Maven/JUnit 仍未执行（当前环境缺 Maven、只有 JDK 21，项目要求 JDK 25）。
 - 总体代码实施进度：65%；验证进度：58%。
+
+
+### 2026-12-04 保护目标旧单引用清理失败回滚测试补充
+
+- 新增 `ProtectionTargetCoordinatorTest.terminalReferenceCleanupRollsBackTogetherAndCanRecover`，使用现有 H2 + MyBatis 真实 Mapper/事务夹具，先创建并确认旧保护单，再持久化替换意图，使旧单同时关联 current/previous，新单保持 pending。
+- 通过 H2 CHECK 约束模拟旧单终态清理时数据库拒绝同时清空旧单引用。断言 `markOrderTerminal` 失败后，数据库中的 `current_order_id`、`previous_order_id` 和替换 `pending_order_id` 均保持原值；不存在部分清理。
+- 移除约束后，使用同一旧订单身份重试清理，再确认原替换订单，断言 current 指向替换单、pending 与 previous 均清空，且本地订单意图仅有两条，没有重新插入第三条订单。
+- 本测试覆盖协调器 Mapper SQL 的真实数据库约束失败与单语句原子回滚；不模拟 Binance 网络，也不等价于 MySQL 生产版本集成验证。由于 `markOrderTerminal` 是单条 UPDATE，其 current/previous 两列更新由数据库语句原子提交；若 UPDATE 失败，目标行不应部分更新。
+- 本轮仅修改 `ProtectionTargetCoordinatorTest.java` 与本实施文档；未修改生产代码、数据库迁移或业务状态语义。Maven/JUnit 未执行，不能标记测试通过；仍需 JDK 25 构建、MySQL 集成及 Binance TESTNET 故障恢复验证。
+- 总体代码实施进度：66%；验证进度：58%。
+
