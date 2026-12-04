@@ -33,6 +33,8 @@ class ProtectionOrderServiceTest {
     private final QuantProtectionOrderMapper mapper = mock(QuantProtectionOrderMapper.class);
     private final TradeExecutionApplicationService execution = mock(TradeExecutionApplicationService.class);
     private final QuantPositionMapper positionMapper = mock(QuantPositionMapper.class);
+    private final org.dromara.quant.order.mapper.QuantOrderMapper orderMapper =
+        mock(org.dromara.quant.order.mapper.QuantOrderMapper.class);
     private final ProtectionOrderService service = new ProtectionOrderService(gateway, mapper, execution);
     private final LiveOrderDispatcher dispatcher = mock(LiveOrderDispatcher.class);
     private final QuantPosition position = new QuantPosition();
@@ -42,6 +44,7 @@ class ProtectionOrderServiceTest {
     void setup() {
         service.setLiveOrderDispatcher(dispatcher);
         service.setQuantPositionMapper(positionMapper);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "orderMapper", orderMapper);
         service.setExchangeTradingRuleCache(new org.dromara.quant.exchange.ExchangeTradingRuleCache(gateway));
         when(dispatcher.begin(any(), any(), any(), any(), any(), org.mockito.ArgumentMatchers.<Long>nullable(Long.class),
             org.mockito.ArgumentMatchers.<Long>nullable(Long.class))).thenAnswer(call -> new LiveOrderDispatcher.Ticket(call.getArgument(0), call.getArgument(1),
@@ -81,6 +84,44 @@ class ProtectionOrderServiceTest {
         }).when(mapper).insert(any(QuantProtectionOrder.class));
         when(mapper.updateById(any(QuantProtectionOrder.class))).thenReturn(1);
         when(mapper.update(any(QuantProtectionOrder.class), any())).thenReturn(1);
+    }
+
+    @Test
+    void orphanFirstTakeProfitRemainsBlockedWhileExchangePositionIsOpen() {
+        QuantProtectionOrder orphan = new QuantProtectionOrder();
+        orphan.setCredentialId(1L);
+        orphan.setSymbol("BTCUSDT");
+        orphan.setPositionSide("LONG");
+        orphan.setClientOrderId("QFTP_orphan");
+        orphan.setProtectionType("EXCHANGE_CONDITIONAL");
+        orphan.setOrderType("TAKE_PROFIT_MARKET");
+        orphan.setQuantity(BigDecimal.ONE);
+        orphan.setStatus("NEW");
+        when(mapper.selectList(any())).thenReturn(List.of(orphan));
+        when(gateway.queryPositions(any(), eq("BTCUSDT"))).thenReturn(List.of(positionSnapshot(BigDecimal.ONE, "LONG")));
+
+        assertFalse(service.cancelOrphanProtectionOrders(1L, "BTCUSDT", "LONG", true));
+
+        verify(orderMapper, never()).selectList(any());
+        verify(gateway, never()).cancelProtectionOrder(any());
+    }
+
+    @Test
+    void orphanFirstTakeProfitWithUnknownDirectionRemainsBlocked() {
+        QuantProtectionOrder orphan = new QuantProtectionOrder();
+        orphan.setCredentialId(1L);
+        orphan.setSymbol("BTCUSDT");
+        orphan.setPositionSide("BOTH");
+        orphan.setClientOrderId("QFTP_orphan");
+        orphan.setProtectionType("EXCHANGE_CONDITIONAL");
+        orphan.setOrderType("TAKE_PROFIT_MARKET");
+        orphan.setQuantity(BigDecimal.ONE);
+        orphan.setStatus("NEW");
+        when(mapper.selectList(any())).thenReturn(List.of(orphan));
+
+        assertFalse(service.cancelOrphanProtectionOrders(1L, "BTCUSDT", null, true));
+
+        verify(gateway, never()).cancelProtectionOrder(any());
     }
 
     @Test
