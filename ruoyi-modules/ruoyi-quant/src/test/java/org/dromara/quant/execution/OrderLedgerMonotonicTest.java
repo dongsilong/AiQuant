@@ -9,6 +9,7 @@ import org.mybatis.spring.SqlSessionFactoryBean;
 import org.mybatis.spring.SqlSessionTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
@@ -54,6 +55,8 @@ class OrderLedgerMonotonicTest {
         var factory = new SqlSessionFactoryBean();
         factory.setDataSource(ds);
         factory.setConfiguration(config);
+        factory.setMapperLocations(new PathMatchingResourcePatternResolver()
+            .getResources("classpath*:mapper/quant/*.xml"));
         var mapper = new SqlSessionTemplate(Objects.requireNonNull(factory.getObject())).getMapper(QuantOrderMapper.class);
         return new Fixture(mapper, jdbc);
     }
