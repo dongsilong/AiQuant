@@ -3825,6 +3825,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                     context.direction(), context.currentPrice(), context.eventTime(), Instant.now(), evaluated.getFirst().reason());
             }
             String cycle = runtime.state == null ? null : runtime.state.getPositionCycleKey();
+            Long positionId = runtime.position.getId();
             runtime.exitTask = recoveryExecutor.submit(() -> {
                 AtomicBoolean renewing = new AtomicBoolean(true);
                 AtomicBoolean leaseHeld = new AtomicBoolean(true);
@@ -3858,7 +3859,8 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                         }
                     }
                     synchronized (runtime) {
-                        if (runtime.closed || runtime.state == null || !Objects.equals(cycle, runtime.state.getPositionCycleKey()) || runtime.hasPendingAction() || runtime.position == null) {
+                        if (runtime.closed || runtime.state == null || !Objects.equals(cycle, runtime.state.getPositionCycleKey())
+                            || runtime.position == null || !Objects.equals(positionId, runtime.position.getId()) || runtime.hasPendingAction()) {
                             return;
                         }
                     }
@@ -3873,7 +3875,9 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                     String pendingAction = null;
                     Long pendingOrderId = null;
                     synchronized (runtime) {
-                        if (!runtime.closed && runtime.state != null) {
+                        if (!runtime.closed && runtime.state != null && runtime.position != null
+                            && Objects.equals(cycle, runtime.state.getPositionCycleKey())
+                            && Objects.equals(positionId, runtime.position.getId())) {
                             runtime.state.setRecoveryRequired(true);
                             stateService.save(runtime.state);
                             pendingAction = runtime.state.getPendingAction();
@@ -3885,7 +3889,9 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                         runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), pendingAction, pendingOrderId, ex.getMessage());
                 } catch (RuntimeException ex) {
                     synchronized (runtime) {
-                        if (!runtime.closed && runtime.state != null) {
+                        if (!runtime.closed && runtime.state != null && runtime.position != null
+                            && Objects.equals(cycle, runtime.state.getPositionCycleKey())
+                            && Objects.equals(positionId, runtime.position.getId())) {
                             runtime.state.setRecoveryRequired(true);
                             // 普通订单结果未知由执行路径保留 unsafe；等待保护核实或明确未发送的失败不能否定持仓归属。
                             stateService.save(runtime.state);
@@ -3908,7 +3914,8 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                         Thread.currentThread().interrupt();
                     }
                     synchronized (runtime) {
-                        if (runtime.position != null && runtime.state != null && Objects.equals(cycle, runtime.state.getPositionCycleKey())) {
+                        if (runtime.position != null && runtime.state != null && Objects.equals(cycle, runtime.state.getPositionCycleKey())
+                            && Objects.equals(positionId, runtime.position.getId())) {
                             if (runtime.exitWindowHigh != null) {
                                 updateRuntimeExtrema(runtime, runtime.exitWindowHigh);
                             }
