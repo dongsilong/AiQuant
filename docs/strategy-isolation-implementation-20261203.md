@@ -1074,3 +1074,32 @@
 - 最终文档更新提交：`0acaac76c31cec26cb5a6a41bbd9fb9cd95b629f`；本条补充后的文档版本以当前分支回读为准。
 
 - 部分平仓持久化测试的 Mockito 清理行为已补充为真实状态变更模拟，避免 mock 空实现导致断言误报；测试提交：`e5a1c2115d853e1d10ee2b5123135944e62f37b9`。
+
+
+## 本轮实施：单腿关闭后的另一腿保护恢复验收补充（2026-12-04）
+
+### 审查结论
+
+沿 `DualHedgeProtectionLifecycleService.reconcile()` 检查一腿 CLOSED、另一腿 OPEN 的重启路径：
+
+1. 轮次恢复器将 CLOSED/OPEN 映射为 `STATUS_CLOSING`，不会把整轮误标 CLOSED。
+2. 已关闭腿必须具备 CLOSED 策略状态、本地零数量持仓、交易所该方向零敞口及无 pending 平仓事实，才被识别为终态。
+3. 已关闭腿的保护清理独立执行，并且只有交易所方向确认为空仓才撤销其保护委托、封锁平仓 K 线。
+4. `findVerifiedOpenRound()` 明确允许轮次处于 `STATUS_CLOSING`，但要求待恢复腿自身状态为 OPEN/PARTIALLY_FILLED；因此另一腿仍可独立重建硬止损与策略保护。
+5. 两腿各自按 positionCycleKey 与 positionId 校验，不会将已关闭腿的保护迁移到另一腿。
+
+### 新增测试源码
+
+- `DualHedgeProtectionLifecycleServiceTest.restoresProtectionForOpenShortLegWhileLongLegRemainsClosed`
+  - 构造 LONG 已关闭、SHORT 仍有持仓的轮次。
+  - 验证 LONG 只执行保护清理。
+  - 验证轮次仍为 CLOSING 时，SHORT 仍能安装硬止损和策略保护。
+  - 验证不会为 LONG 已关闭的 positionId 安装新保护。
+
+本轮未发现需要修改生产逻辑的缺陷，因此仅增加针对性回归测试，不为理论边界扩张生产代码。
+
+### 验证状态
+
+- 测试源码提交后已回读确认。
+- 当前执行环境仍无法运行项目要求的 JDK 25/Maven；该测试及完整双开模块测试尚未执行。
+- 代码实施进度保持 82%；验证验收进度保持 58%。
