@@ -551,6 +551,29 @@ class ProtectionOrderServiceTest {
     }
 
     @Test
+    void startupRecoveryKeepsUnknownCreateTicketBlockedWhenExactLookupReportsAbsent() {
+        QuantProtectionOrder local = order();
+        local.setCredentialId(1L);
+        local.setSymbol("BTCUSDT");
+        local.setStatus("UNKNOWN");
+        local.setExchangeOrderId(null);
+        var active = new LiveOrderDispatcher.ActiveDispatch(1L, "BTCUSDT", "create-key",
+            "PROTECT_CREATE", local.getClientOrderId(), "UNKNOWN", null);
+        when(dispatcher.activeDispatch(1L, "BTCUSDT")).thenReturn(active);
+        when(mapper.selectOne(any())).thenReturn(local);
+        when(gateway.queryProtectionOrder(any(), org.mockito.ArgumentMatchers.<Long>isNull(),
+            eq(local.getClientOrderId()), eq("BTCUSDT"), any()))
+            .thenThrow(new org.dromara.quant.exchange.ExchangeTradingPort.ProtectionOrderAbsentException());
+
+        assertFalse(service.recoverDispatchBeforeStrategyStart(1L, "BTCUSDT"));
+
+        assertEquals("UNKNOWN", local.getStatus());
+        verify(dispatcher, never()).recoveredFromExchange(any(), any(), any(), any(), any());
+        verify(dispatcher, never()).recoverVerifiedProtection(any(), any(), any(), any(), any());
+        verify(gateway, never()).placeProtectionOrder(any());
+    }
+
+    @Test
     void unresolvedCreateTicketIsNotRetriedWhenExactLookupReportsAbsent() {
         QuantProtectionOrder local = order();
         local.setProtectionType("FIRST_TP");
