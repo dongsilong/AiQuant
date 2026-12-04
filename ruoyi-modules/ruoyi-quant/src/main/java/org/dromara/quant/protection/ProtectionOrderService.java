@@ -331,104 +331,15 @@ public class ProtectionOrderService {
      * its exact local position cycle is closed and every exchange open-state query is complete and empty.
      * SUPERSEDED means no current exposure or active order remains; it does not claim the historical Algo was rejected, canceled, or unfilled.
      */
+    /**
+     * UNKNOWN 创建请求可能仍在途。交易所当前查无活动委托不能证明旧请求已终止，
+     * 因此不得仅凭持仓周期关闭和空闲快照将创建票据标记 SUPERSEDED 并释放派发门禁。
+     */
     private boolean supersedeInactiveProtectionCreate(LiveOrderDispatcher.ActiveDispatch active, QuantProtectionOrder local) {
-        QuantPositionMapper positions = positionMapper;
-        if (active == null || local == null || positions == null
-            || !"PROTECT_CREATE".equals(active.operationType()) || !"UNKNOWN".equals(active.dispatchStatus())
-            || local.getPositionId() == null || local.getPositionCycleKey() == null
-            || local.getExchangeOrderId() != null || local.getExecutedQuantity() == null
-            || local.getExecutedQuantity().signum() != 0
-            || !Set.of("UNKNOWN", "SUPERSEDED").contains(local.getStatus())) {
-            return false;
-        }
-        try {
-            QuantPosition position = positions.selectById(local.getPositionId());
-            if (position == null || !Objects.equals(position.getCredentialId(), active.credentialId())
-                || position.getSymbol() == null || !position.getSymbol().equalsIgnoreCase(active.symbol())
-                || position.getQuantity() == null || position.getQuantity().signum() != 0) {
-                return false;
-            }
-            List<QuantProtectionOrder> cycleOrders = mapper.selectList(new LambdaQueryWrapper<QuantProtectionOrder>()
-                .eq(QuantProtectionOrder::getCredentialId, active.credentialId())
-                .eq(QuantProtectionOrder::getPositionId, local.getPositionId())
-                .eq(QuantProtectionOrder::getPositionCycleKey, local.getPositionCycleKey()));
-            if (cycleOrders == null) {
-                log.warn("UNKNOWN 保护创建票据无法读取同周期保护单账本，继续保持派发阻断 accountId={} symbol={} positionId={} cycleKey={} clientAlgoId={}",
-                    active.credentialId(), active.symbol(), local.getPositionId(), local.getPositionCycleKey(), active.clientOrderId());
-                return false;
-            }
-            List<QuantProtectionOrder> activeCycleOrders = cycleOrders.stream()
-                .filter(order -> !Objects.equals(order.getId(), local.getId()))
-                .filter(order -> ACTIVE_STATUSES.contains(order.getStatus()))
-                .toList();
-            if (!activeCycleOrders.isEmpty()) {
-                for (QuantProtectionOrder sibling : activeCycleOrders) {
-                    try {
-                        ExchangeGateway.ProtectionOrderSnapshot actual = gateway.queryProtectionOrder(
-                            executionApplicationService.toCredential(executionApplicationService.requireCredential(active.credentialId())),
-                            sibling.getExchangeOrderId(), sibling.getClientOrderId(), sibling.getSymbol(), sibling.getCreatedAtEpochMillis());
-                        boolean identityMatches = matchesProtectionIdentity(sibling, actual);
-                        log.warn("UNKNOWN 保护创建票据同周期保护单交易所核验结果 accountId={} symbol={} protectionId={} protectionType={} clientAlgoId={} exchangeOrderId={} exchangeStatus={} exchangeAlgoId={} exchangeClientAlgoId={} identityMatches={}",
-                            active.credentialId(), active.symbol(), sibling.getId(), sibling.getProtectionType(), sibling.getClientOrderId(),
-                            sibling.getExchangeOrderId(), actual == null ? "NOT_FOUND" : actual.status(),
-                            actual == null ? null : actual.algoId(), actual == null ? null : actual.clientAlgoId(), identityMatches);
-                    } catch (RuntimeException ex) {
-                        log.warn("UNKNOWN 保护创建票据同周期保护单交易所核验失败 accountId={} symbol={} protectionId={} protectionType={} clientAlgoId={} exchangeOrderId={} errorType={} errorMessage={}",
-                            active.credentialId(), active.symbol(), sibling.getId(), sibling.getProtectionType(), sibling.getClientOrderId(),
-                            sibling.getExchangeOrderId(), ex.getClass().getSimpleName(), Objects.toString(ex.getMessage(), ""));
-                    }
-                }
-                log.warn("UNKNOWN 保护创建票据不能按 SUPERSEDED 终结，同周期仍有活动保护单 accountId={} symbol={} positionId={} cycleKey={} clientAlgoId={} activeOrders={}",
-                    active.credentialId(), active.symbol(), local.getPositionId(), local.getPositionCycleKey(), active.clientOrderId(),
-                    activeCycleOrders.stream().map(order -> order.getId() + ":" + order.getProtectionType() + ":" + order.getStatus()
-                        + ":exchangeOrderId=" + order.getExchangeOrderId()).toList());
-                return false;
-            }
-            ExchangeGateway.Credential credential = executionApplicationService.toCredential(
-                executionApplicationService.requireCredential(active.credentialId()));
-            List<ExchangeGateway.PositionSnapshot> exchangePositions = gateway.queryPositions(credential, active.symbol());
-            List<ExchangeGateway.OrderSnapshot> exchangeOrders = gateway.queryOrders(credential, active.symbol());
-            List<ExchangeGateway.ProtectionOrderSnapshot> exchangeProtections = gateway.queryProtectionOrders(credential, active.symbol());
-            if (exchangePositions == null || !exchangePositions.isEmpty()
-                || exchangeOrders == null || !exchangeOrders.isEmpty()
-                || exchangeProtections == null || !exchangeProtections.isEmpty()) {
-                log.warn("UNKNOWN 保护创建票据不能按 SUPERSEDED 终结，交易所仍有持仓或活动委托 accountId={} symbol={} positions={} orders={} protections={}",
-                    active.credentialId(), active.symbol(),
-                    exchangePositions == null ? "UNKNOWN" : exchangePositions.size(),
-                    exchangeOrders == null ? "UNKNOWN" : exchangeOrders.size(),
-                    exchangeProtections == null ? "UNKNOWN" : exchangeProtections.size());
-                return false;
-            }
-            if ("UNKNOWN".equals(local.getStatus())) {
-                QuantProtectionOrder update = new QuantProtectionOrder();
-                update.setStatus("SUPERSEDED");
-                if (mapper.update(update, new LambdaQueryWrapper<QuantProtectionOrder>()
-                    .eq(QuantProtectionOrder::getId, local.getId())
-                    .eq(QuantProtectionOrder::getStatus, "UNKNOWN")
-                    .isNull(QuantProtectionOrder::getExchangeOrderId)
-                    .eq(QuantProtectionOrder::getExecutedQuantity, BigDecimal.ZERO)) != 1) {
-                    return false;
-                }
-                local.setStatus("SUPERSEDED");
-            }
-            boolean superseded = requireLiveDispatcher().supersedeProtectionCreate(active.credentialId(), active.symbol(),
-                active.dispatchKey(), active.clientOrderId());
-            if (superseded) {
-                log.info("已结束持仓周期的保护创建票据按本地与交易所空闲事实终结，未将历史结果伪装为已成交/已撤销 accountId={} symbol={} dispatchKey={} clientAlgoId={}",
-                    active.credentialId(), active.symbol(), active.dispatchKey(), active.clientOrderId());
-            }
-            return superseded;
-        } catch (org.dromara.quant.exchange.ExchangeMarketPort.RequestDeferredException | org.dromara.quant.exchange.ExchangeMarketPort.RateLimitException ex) {
-            throw ex;
-        } catch (RuntimeException ex) {
-            String errorMessage = Objects.toString(ex.getMessage(), "");
-            if (errorMessage.length() > 1000) {
-                errorMessage = errorMessage.substring(0, 1000);
-            }
-            log.warn("保护创建票据当前空闲状态核验失败，继续保持调度阻断 accountId={} symbol={} dispatchKey={} errorType={} errorMessage={}",
-                active.credentialId(), active.symbol(), active.dispatchKey(), ex.getClass().getSimpleName(), errorMessage);
-            return false;
-        }
+        log.warn("UNKNOWN 保护创建请求无法证明原始请求已终止，拒绝自动 SUPERSEDED 并保持派发阻断 accountId={} symbol={} dispatchKey={} clientAlgoId={}",
+            active == null ? null : active.credentialId(), active == null ? null : active.symbol(),
+            active == null ? null : active.dispatchKey(), active == null ? null : active.clientOrderId());
+        return false;
     }
 
     /**
