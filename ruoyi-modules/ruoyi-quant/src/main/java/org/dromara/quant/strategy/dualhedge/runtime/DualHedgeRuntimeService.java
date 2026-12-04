@@ -761,12 +761,13 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
     }
 
     private void awaitEventProcessingWithLeaseRenewal(DualHedgeRuntime runtime) {
+        AtomicBoolean interrupted = new AtomicBoolean();
         awaitEventProcessingLock(runtime.eventProcessingLock, () -> {
             boolean leaseLockAcquired = false;
             try {
                 leaseLockAcquired = runtime.leaseOperationLock.tryLock(1, TimeUnit.SECONDS);
             } catch (InterruptedException ex) {
-                Thread.currentThread().interrupt();
+                interrupted.set(true);
             }
             if (!leaseLockAcquired) {
                 runtime.leaseSnapshot = null;
@@ -791,6 +792,9 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
                 runtime.leaseOperationLock.unlock();
             }
         });
+        if (interrupted.get()) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     static void awaitEventProcessingLock(ReentrantLock eventProcessingLock, Runnable renewLease) {
