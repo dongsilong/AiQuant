@@ -98,6 +98,20 @@ class ProtectionOrderServiceTest {
     }
 
     @Test
+    void closedLegCleanupBlocksWhenSystemProtectionSideIsAmbiguous() {
+        when(mapper.selectList(any())).thenReturn(List.of());
+        when(gateway.queryProtectionOrders(any(), eq("BTCUSDT"))).thenReturn(List.of(
+            new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 93L, "QFTP_unowned", "NEW",
+                "SELL", "BOTH", "TAKE_PROFIT_MARKET", BigDecimal.ONE, new BigDecimal("101"),
+                Instant.now(), BigDecimal.ZERO, false, false)));
+
+        assertFalse(service.cancelActiveProtectionOrders(1L, 10L, "cycle", true));
+
+        verify(gateway).queryProtectionOrders(any(), eq("BTCUSDT"));
+        verify(gateway, never()).cancelProtectionOrder(any());
+    }
+
+    @Test
     void closedLegCleanupDoesNotBlockOnOtherHedgeLegSystemProtection() {
         when(mapper.selectList(any())).thenReturn(List.of());
         when(gateway.queryProtectionOrders(any(), eq("BTCUSDT"))).thenReturn(List.of(
