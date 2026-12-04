@@ -315,3 +315,5 @@
 - 修改生产文件：QuantExecutionRecord.java、QuantExecutionRecordMapper.java、QuantExecutionRecordMapper.xml、ExecutionRecordService.java、UnifiedTradeExecutionService.java、ExecutionRecoveryService.java、LiveSchemaContractMapper.java、LiveSchemaContractMapper.xml、LiveSchemaStartupGuard.java、quant_db.sql、新增 V20261204_01__execution_record_run_mode.sql；测试文件：ExecutionRecordServiceTest.java、UnifiedTradeExecutionServiceTest.java、ExecutionRecoveryServiceTest.java、LiveSchemaStartupGuardTest.java。
 - 尚未实现 PAPER PENDING 崩溃恢复中的原子账本核验/状态终结/容量释放；本轮先修复正常结算并固化执行模式身份，避免进一步把当前凭证模式当作历史事实。该项未验收，不提升总体进度。
 - 未运行 Maven/JUnit，未取得 CI 结果。当前环境缺 Maven，且可用 JDK 21 与项目要求 JDK 25 不一致；所有新增测试仅完成源码提交与远程回读。总体进度保持 58%。
+
+- 最终复核补充：UnifiedTradeExecutionServiceTest 进一步断言 PAPER 创建执行记录时传入的 runMode 确为 PAPER，并使用 Mockito InOrder 验证 quant_order 本地账本写入先于专用 PAPER 结算；执行恢复测试同时覆盖历史 run_mode 为空和当前凭证模式已变化两种拒绝跨环境恢复情况。相关测试源码已远程回读，仍未执行。
