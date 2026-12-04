@@ -2083,6 +2083,37 @@ class StrategyRuntimeSafetyTest {
     }
 
     @Test
+    void staleProtectionCleanupRetryCannotClearRecoveryOnReusedStateObject() throws Exception {
+        Fixture f = fixture();
+        try {
+            var state = (QuantStrategyPositionState) ReflectionTestUtils.getField(f.runtime, "state");
+            state.setStatus("CLOSED");
+            state.setPositionQty(BigDecimal.ZERO);
+            state.setRecoveryRequired(true);
+            state.setUnsafeRecovery(true);
+            ReflectionTestUtils.setField(f.runtime, "position", null);
+            ReflectionTestUtils.setField(f.runtime, "protectionCleanupPending", true);
+
+            var gateway = (ExchangeGateway) ReflectionTestUtils.getField(f.service, "gateway");
+            doAnswer(invocation -> {
+                state.setPositionId(99L);
+                state.setPositionCycleKey("new-cycle");
+                return List.of();
+            }).when(gateway).queryPositions(any(), eq("BTCUSDT"));
+            when(f.protection.cancelActiveProtectionOrders(any(), eq(4L), eq("cycle"), anyBoolean())).thenReturn(true);
+
+            ReflectionTestUtils.invokeMethod(f.service, "retryProtectionCleanupIfNeeded", f.runtime);
+
+            assertTrue(Boolean.TRUE.equals(state.getRecoveryRequired()));
+            assertTrue(Boolean.TRUE.equals(state.getUnsafeRecovery()));
+            assertTrue((boolean) ReflectionTestUtils.getField(f.runtime, "protectionCleanupPending"));
+            verify(f.protection).cancelActiveProtectionOrders(any(), eq(4L), eq("cycle"), anyBoolean());
+        } finally {
+            f.service.destroy();
+        }
+    }
+
+    @Test
     void protectionCleanupRetryPreservesOrdersWhileExchangePositionIsOpen() throws Exception {
         Fixture f = fixture();
         try {
