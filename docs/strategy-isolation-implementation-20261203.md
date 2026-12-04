@@ -978,3 +978,12 @@
 - 未修改双腿执行器、轮次状态机、订单恢复、保护服务或数据库结构。JUnit/Maven与JDK 25构建尚未执行；本轮代码实施进度更新为80%，验证验收仍为58%。
 
 - 后续代码复核修正了排空期间租约锁等待被中断时的中断状态处理：不在续租回调内部立即恢复线程中断标志，避免后续带超时的ReentrantLock.tryLock连续立即抛出InterruptedException形成忙循环；待排空结束后统一恢复中断标志。生产代码最新提交：6a44a36d741f3d2b9bc702d159b2a2cf471ecdd1；最新Blob SHA：f84b45d3f288148df7cb53594e56df8ec01fbb8c。
+
+### 2026-12-04 双开确定未派单分支释放交易租约
+
+- 检查DualHedgeSignalDispatchService.dispatchSignal()与StrategyHedgeRoundExecutionService.dispatchOpening()后确认：外层在tryBeginOpening成功后将openingClaimed置true，因此外层finally不再释放交易租约；但dispatchOpening()在凭证不可用、交易准备失败、HEDGE模式不满足、开仓数量无效、K线entryGuard失效、计算租约失效、双腿容量预留失败等确定尚未发送订单的分支会调用abortBeforeDispatch()。该方法此前只持久化ABORTED/FAILED状态，未释放已取得的交易租约，形成TTL期间的交易对占用。
+- 最小修复：abortBeforeDispatch()先持久化ABORTED和双腿FAILED，再调用leaseService.release(instanceId, credentialId, symbol)。先保存终态再释放租约，避免终态事实未落库时提前让其他策略接管。该方法只覆盖双腿均确定未派发的前置分支；dispatchLeg()中的NOT_SENT/UNKNOWN/已接受分支未改，避免误释放已有一腿订单或结果不确定时的交易租约。
+- 扩展既有StrategyHedgeRoundExecutionServiceTest：closeCandleOverridePreventsPreviouslyQueuedRoundFromDispatching与capacityBatchFailureAbortsBeforeEitherLegIsDispatched增加交易租约释放断言。已有deferOpeningForRecovery()继续保留其原有保存SIGNAL_READY后释放租约行为。
+- 生产代码提交：e1d6e99a98dfd06481b6c1418ae05d702e53ec77；Blob SHA：70af888fcaacead1fa005f8f16d08c915e1ca673。
+- 测试源码提交：7f9c6678c382d932536c108fb14b879b8ea25cf2；Blob SHA：33c43fff4455bb2e52a2e5014a6b2d23ab80b143。
+- 代码实施进度更新为81%，验证验收仍为58%。Maven/JUnit及JDK 25完整构建未运行。
