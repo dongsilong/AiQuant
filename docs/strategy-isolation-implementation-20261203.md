@@ -404,3 +404,13 @@
 - 本轮只修改 `ruoyi-modules/ruoyi-quant/src/test/java/org/dromara/quant/protection/ProtectionTargetCoordinatorTest.java` 与本实施文档；未修改生产代码、未新增表/字段。
 - 尚未完成运行时并发故障注入：包括两个协调器实例同时争抢同一目标租约、交易所撤销成功但本地旧单清理未提交、交易所创建成功但本地 confirm 事务回滚，以及进程重启后的完整恢复。当前新增测试仅为源码，Maven/JUnit 未执行。
 - 总体代码实施进度：63%；验证进度：58%。
+
+
+### 2026-12-04 保护目标租约竞争与确认回滚测试补充
+
+- 新增 `ProtectionTargetCoordinatorTest.concurrentCoordinatorsCannotAcquireTheSameTargetLease`：两个独立协调器实例通过屏障同时争抢同一账户、持仓周期、方向和保护类型目标；持有者在竞争窗口内不释放租约，断言两个实例中恰好一个获得租约，另一个被拒绝。测试使用真实 H2/MyBatis Mapper 更新语句，而非 mock 租约结果。
+- 新增 `ProtectionTargetCoordinatorTest.exchangeAcceptedOrderRemainsPendingWhenLocalConfirmationTransactionRollsBack`：先持久化本地保护意图，再模拟交易所已接受原订单；通过 H2 CHECK 约束令本地 `confirmTarget` 更新失败，断言确认事务回滚后原 `pending_order_id` 仍保留、`current_order_id` 未写入。移除故障约束后，仅对同一订单执行确认，验证原意图可完成恢复，不需要创建第二张订单。
+- 这两项仅增加测试源码，没有修改生产代码、数据库迁移或业务状态语义。已有 `sameCycleIsExclusiveAndPendingIntentSurvivesRestart` 继续覆盖另一协调器接管后读取原 pending 意图并完成确认；本轮未重复添加相同的重启测试。
+- 旧保护单撤销已成功但本地清理事务回滚的故障窗口仍需沿 `ProtectionOrderService` 实际撤单/替换调用链补测；不能仅用协调器字段写入测试代替交易所撤单核验。
+- 测试源码尚未执行；当前环境缺 Maven 且仅有 JDK 21，项目要求 JDK 25。H2 并发与 CHECK 约束测试仍需在目标构建环境执行，并补充 MySQL 集成验证。没有测试运行结果，不标记为通过。
+- 总体代码实施进度：64%；验证进度：58%。
