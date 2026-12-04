@@ -19,6 +19,23 @@ jobs:
     name: Java 25 - Quant module tests
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    env:
+      AIQUANT_MYSQL_URL: jdbc:mysql://127.0.0.1:3306/aiquant_ci_test?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC
+      AIQUANT_MYSQL_USERNAME: root
+      AIQUANT_MYSQL_PASSWORD: only_for_ci
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: only_for_ci
+          MYSQL_DATABASE: aiquant_ci_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -p$MYSQL_ROOT_PASSWORD --silent"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
     steps:
       - name: Checkout
         uses: actions/checkout@v4
