@@ -948,3 +948,14 @@
 - 生产代码提交：37cce9fadabdf96a2a54a382a9710c22a6a13516；生产代码Blob SHA：4f97fce818bddd1cf52d14ea30aea05e0349263c。
 - 测试源码提交：5844a721cb2deeecd92c3ee38d935a54de773290；测试源码Blob SHA：d2fc00a5a8557a85daeb330bf64b1d6362a04c68。
 - 本轮实施文档前一版提交：3c8dada858cedc48edbe46640ae3fb537fe4663b；文档Blob SHA：197205fd381a17f81f8b1374d7a98cd7e13fa7a6。JUnit/Maven仍未运行；本轮仅完成静态调用链核验与测试源码补充。
+
+### 2026-12-04 Runtime关闭时同步开仓派单未纳入排空的问题
+
+- 沿策略停止、实例失效、凭证失效和Spring @PreDestroy路径检查closeRuntime()。此前它先将runtime.closed置true并关闭订阅，然后只等待protectionTask、exitTask和entryProtectionCleanupTask；但行情回调中的开仓决策/派单是同步运行在回调线程，通过entryDispatchLock串行化，不属于上述Future。若关闭发生在openByRuntime()执行期间，closeRuntime()可能在开仓请求完成前释放运行租约，另一节点即可接管，形成同一实例旧派单与新Runtime并发的风险。
+- 修复：evaluateEntryLocked()增加runtime.closed入口门禁；closeRuntime()先在Runtime锁内置closed并关闭订阅，随后通过同步获取/释放entryDispatchLock建立排空屏障。只有已进入的同步开仓临界区退出后，才释放preparation资源并继续等待异步保护/平仓/开仓前清理任务；这些任务完成后才释放租约。等待entryDispatchLock期间不持有Runtime锁，避免与开仓路径的Runtime锁形成死锁。
+- 该屏障也处理已从行情订阅投递、但尚未进入entryDispatchLock的迟到回调：它们进入临界区后首先观察closed并返回，不会再创建OPEN_PENDING或派单。
+- 新增StrategyRuntimeSafetyTest.shutdownWaitsForSynchronousEntryDispatchBeforeReleasingLease，验证Runtime先被fence、关闭线程等待开仓临界区、临界区退出前不释放租约；新增closedRuntimeCannotEvaluateAnotherEntry，验证关闭Runtime不能再执行策略开仓评估。
+- 未取消可能已发送的交易所请求；等待超时/中断的既有保护与平仓任务处理规则保持不变。未修改执行账本、租约表、交易所派单或数据库结构。
+- 生产代码提交：cb944d903d88271bee984a2c74285b30de785346；生产代码Blob SHA：c1ec9c8672157f09e4f676269c6ae4983e9fca31。
+- 测试源码提交：a11fc0017e1ba417125e337827c29657528f1867（初版），db808fe53137db05dda6b61b7616edec97034615（测试清理修正）；最新测试Blob SHA：df79b5d944a03c3dc27713aa43cf951d5ca74e7c。
+- JUnit/Maven尚未运行；JDK 25和Maven仍不可用。静态回读和并发测试源码已完成。本轮代码实施进度更新为78%，验证验收仍为58%。
