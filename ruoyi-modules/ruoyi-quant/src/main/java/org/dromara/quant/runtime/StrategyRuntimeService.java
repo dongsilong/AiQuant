@@ -5204,6 +5204,19 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
         }
         if (runtime.state.getPendingOrderId() == null && (runtime.state.getPendingClientOrderId() == null || runtime.state.getPendingClientOrderId().isBlank())) {
             runtime.position = loadPosition(runtime.credential, runtime.symbol.getSymbol(), credential, snapshots);
+            if ("OPEN".equalsIgnoreCase(runtime.state.getPendingAction())
+                && runtime.position == null
+                && isVerifiedFlatSnapshot(snapshots, runtime.symbol.getSymbol())
+                && execution == null
+                && executionRecordService.confirmOpenNotReserved(runtime.credential.getId(), pendingKey)) {
+                String pendingKeyForLog = pendingKey;
+                releaseFailedOpenEntryGuard(runtime);
+                stateService.markClosed(runtime.state);
+                runtime.state = stateService.findByInstance(runtime.instance.getId());
+                log.warn("恢复确认开仓请求尚未进入统一执行服务，已安全结束遗留OPEN_PENDING instanceId={} credentialId={} symbol={} idempotencyKey={}",
+                    runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), pendingKeyForLog);
+                return true;
+            }
             if (runtime.position != null && "OPEN".equalsIgnoreCase(runtime.state.getPendingAction())) {
                 // 只有持仓不是本次订单成交证明；缺少订单身份时保留 pending，不猜测初始数量或归属。
                 runtime.state.setRecoveryRequired(true);
