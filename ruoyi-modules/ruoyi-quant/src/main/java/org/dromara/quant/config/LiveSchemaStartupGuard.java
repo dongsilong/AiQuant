@@ -32,6 +32,7 @@ public class LiveSchemaStartupGuard implements ApplicationRunner {
         "quant_strategy_pre_dispatch_intent|position_cycle_key", "quant_strategy_order_intent|position_cycle_key");
     private static final Set<String> FILL_COLLECTION_WATERMARK_COLUMNS = Set.of("last_complete_to", "cursor_updated_at");
     private static final Set<String> STRATEGY_INSTANCE_CREATION_COLUMNS = Set.of("created_at", "fill_projection_verified_through");
+    private static final Set<String> EXECUTION_RUN_MODE_COLUMNS = Set.of("run_mode");
 
     private static final Set<String> UNIQUE = Set.of("quant_strategy_runtime_lease|credential_id,symbol,lease_type,scope_strategy_id", "quant_strategy_entry_guard|credential_id,symbol,kline_open_time",
         "quant_execution_record|credential_id,idempotency_key", "quant_open_capacity|credential_id,idempotency_key", "quant_strategy_position_state|instance_id,leg_key",
@@ -63,9 +64,10 @@ public class LiveSchemaStartupGuard implements ApplicationRunner {
         List<String> positionCycleKeyColumns = mapper.positionCycleKeyColumns();
         List<String> fillCollectionWatermarkColumns = mapper.fillCollectionWatermarkColumns();
         List<String> strategyInstanceCreationColumns = mapper.strategyInstanceCreationColumns();
+        List<String> executionRunModeColumns = mapper.executionRunModeColumns();
         if (actualTables == null || actualUnique == null || leaseEpoch == null || entryGuardColumns == null
             || positionReturnRateColumns == null || orderBalanceSnapshotColumns == null || positionCycleKeyColumns == null
-            || fillCollectionWatermarkColumns == null || strategyInstanceCreationColumns == null) {
+            || fillCollectionWatermarkColumns == null || strategyInstanceCreationColumns == null || executionRunModeColumns == null) {
             throw new IllegalStateException("无法获取 LIVE 数据库元数据，拒绝启用实盘交易");
         }
         var missingTables = new java.util.TreeSet<>(TABLES);
@@ -84,9 +86,12 @@ public class LiveSchemaStartupGuard implements ApplicationRunner {
         missingFillCollectionWatermarkColumns.removeAll(fillCollectionWatermarkColumns);
         var missingStrategyInstanceCreationColumns = new java.util.TreeSet<>(STRATEGY_INSTANCE_CREATION_COLUMNS);
         missingStrategyInstanceCreationColumns.removeAll(strategyInstanceCreationColumns);
+        var missingExecutionRunModeColumns = new java.util.TreeSet<>(EXECUTION_RUN_MODE_COLUMNS);
+        missingExecutionRunModeColumns.removeAll(executionRunModeColumns);
         if (!missingTables.isEmpty() || !missingUnique.isEmpty() || missingEpoch || missingEntryGuardType || missingProtectionOwner
             || missingPositionReturnRate || !missingOrderBalanceSnapshotColumns.isEmpty() || !missingPositionCycleKeyColumns.isEmpty()
-            || !missingFillCollectionWatermarkColumns.isEmpty() || !missingStrategyInstanceCreationColumns.isEmpty()) {
+            || !missingFillCollectionWatermarkColumns.isEmpty() || !missingStrategyInstanceCreationColumns.isEmpty()
+            || !missingExecutionRunModeColumns.isEmpty()) {
             List<String> requiredMigrations = new java.util.ArrayList<>();
             if (missingUnique.contains("quant_strategy_runtime_lease|credential_id,symbol,lease_type,scope_strategy_id")) {
                 requiredMigrations.add("script/sql/quant/V20261202_03__strategy_runtime_lease_scope.sql");
@@ -108,6 +113,9 @@ public class LiveSchemaStartupGuard implements ApplicationRunner {
             if (!missingStrategyInstanceCreationColumns.isEmpty()) {
                 requiredMigrations.add("script/sql/quant/V20261201_01__strategy_instance_created_at.sql");
                 requiredMigrations.add("script/sql/quant/V20261201_02__strategy_instance_fill_projection_verified_through.sql");
+            }
+            if (!missingExecutionRunModeColumns.isEmpty()) {
+                requiredMigrations.add("script/sql/quant/V20261204_01__execution_record_run_mode.sql");
             }
             if (missingTables.contains("quant_strategy_order_intent") || missingUnique.contains("quant_strategy_order_intent|credential_id,symbol,client_order_id")) {
                 requiredMigrations.add("script/sql/quant/V20261014_09__strategy_order_intent.sql");
@@ -152,6 +160,7 @@ public class LiveSchemaStartupGuard implements ApplicationRunner {
                 + ", missingPositionCycleKeyColumns=" + missingPositionCycleKeyColumns
                 + ", missingFillCollectionWatermarkColumns=" + missingFillCollectionWatermarkColumns
                 + ", missingStrategyInstanceCreationColumns=" + missingStrategyInstanceCreationColumns
+                + ", missingExecutionRunModeColumns=" + missingExecutionRunModeColumns
                 + ". On the application's configured MySQL database, " + migrationHint + ", then restart; LIVE schema preflight does not auto-create trading tables.");
         }
     }
