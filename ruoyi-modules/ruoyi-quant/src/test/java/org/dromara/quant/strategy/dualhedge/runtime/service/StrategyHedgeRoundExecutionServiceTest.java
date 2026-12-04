@@ -155,7 +155,7 @@ class StrategyHedgeRoundExecutionServiceTest {
         assertEquals(StrategyHedgeRoundService.LEG_UNKNOWN, round.getLongLegStatus());
         assertEquals(StrategyHedgeRoundService.LEG_NOT_STARTED, round.getShortLegStatus());
         verify(executionService, times(1)).openByRuntimeWithOutcomeClassification(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), eq(1L), eq(org.dromara.quant.strategy.dualhedge.DualHedgePositionCycleKey.of("round-1", "LONG")));
-        verify(executionService).releaseUnsubmittedOpenReservations(3L, java.util.List.of("round-1:LONG:OPEN", "round-1:SHORT:OPEN"));
+        verify(executionService).releaseUnsubmittedOpenReservations(3L, java.util.List.of("round-1:SHORT:OPEN"));
     }
 
     @Test
@@ -176,6 +176,7 @@ class StrategyHedgeRoundExecutionServiceTest {
         assertEquals(StrategyHedgeRoundService.LEG_ACCEPTED, round.getLongLegStatus());
         assertEquals(StrategyHedgeRoundService.LEG_UNKNOWN, round.getShortLegStatus());
         assertEquals(101L, round.getLongOrderId());
+        verify(executionService, never()).releaseUnsubmittedOpenReservations(anyLong(), anyList());
     }
 
     @Test
@@ -209,6 +210,8 @@ class StrategyHedgeRoundExecutionServiceTest {
         assertEquals(StrategyHedgeRoundService.LEG_FAILED, round.getLongLegStatus());
         assertEquals(StrategyHedgeRoundService.LEG_FAILED, round.getShortLegStatus());
         verify(executionService, times(1)).openByRuntimeWithOutcomeClassification(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), eq(1L), eq(org.dromara.quant.strategy.dualhedge.DualHedgePositionCycleKey.of("round-1", "LONG")));
+        verify(executionService).releaseUnsubmittedOpenReservations(3L,
+            java.util.List.of("round-1:LONG:OPEN", "round-1:SHORT:OPEN"));
     }
 
     @Test
@@ -231,6 +234,8 @@ class StrategyHedgeRoundExecutionServiceTest {
         assertEquals(StrategyHedgeRoundService.LEG_ACCEPTED, round.getLongLegStatus());
         assertEquals(StrategyHedgeRoundService.LEG_FAILED, round.getShortLegStatus());
         assertEquals(101L, round.getLongOrderId());
+        verify(executionService).releaseUnsubmittedOpenReservations(3L,
+            java.util.List.of("round-1:SHORT:OPEN"));
     }
 
     @Test
