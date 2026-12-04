@@ -448,6 +448,25 @@ public class LiveOrderDispatcher {
     }
 
     /**
+     * Verify that a normal configuration preparation still owns its exact durable ticket
+     * before each exchange-side settings mutation.
+     */
+    public boolean isCurrentConfigurationTicket(ConfigurationReservation reservation) {
+        if (reservation == null || reservation.ticket() == null || reservation.targetMarginMode() == null
+            || reservation.targetLeverage() < 1 || reservation.targetLeverage() > 125) {
+            return false;
+        }
+        Ticket ticket = reservation.ticket();
+        ActiveDispatch active = activeDispatch(ticket.credentialId(), ticket.symbol());
+        return active != null
+            && ticket.credentialId().equals(active.credentialId())
+            && ticket.symbol().equalsIgnoreCase(active.symbol())
+            && ticket.key().equals(active.dispatchKey())
+            && "CONFIG_SETTINGS".equals(active.operationType())
+            && ("SETTINGS:" + reservation.targetMarginMode() + ":" + reservation.targetLeverage()).equals(active.clientOrderId());
+    }
+
+    /**
      * 列出账户或指定交易对当前持有的未决保护撤单票据，供连接恢复和事件恢复使用。
      */
     public java.util.List<ActiveDispatch> activeProtectionCancels(Long credentialId, String symbol) {
