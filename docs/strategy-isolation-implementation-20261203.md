@@ -1745,3 +1745,56 @@ JUnit/Maven尚未执行；MyBatis XML测试源码已补充但未运行。
 JUnit/Maven及真实TESTNET/数据库事务并发测试尚未执行。
 - 代码实施：94%（本轮仅增加SQL回归测试和审查记录）。
 - 验证验收：58%。
+
+
+## 本轮续审：OPEN_PENDING 到统一执行派单的崩溃窗口与租约交接（2026-12-04）
+
+### 状态转换与线性化边界
+
+1. Runtime 先持久化 `OPEN_PENDING`、方向、数量、周期键和幂等键；此时尚不能认为已进入交易所派单。
+2. 同一 Runtime 在该阶段设置进程内 `openDispatchInProgress`。本地持仓核验看到该标记时继续保持 pending，不把执行记录暂时缺失解释为未派发。
+3. 统一执行服务创建 OPEN 执行记录前，通过 `ExecutionRecordService.tryCreatePending` 在事务内锁定凭证行，然后插入 PENDING 记录。只有执行记录创建后，才会继续容量/交易准备和交易所派单。
+4. LIVE 派单另通过 `LiveOrderDispatcher.begin` 原子创建持久化票据并占用账户交易对 guard。进程崩溃、超时或本地订单接受账本写入失败均不会自动释放未知票据。
+5. 交易所接受后，`StrategyOrderAcceptanceJournal.persist` 在一个事务中写本地订单账本和不可变策略来源；成功后才允许 `acknowledged` 释放派发 guard。失败则保留 UNKNOWN/阻断。
+6. Runtime 的 OPEN_PENDING 恢复在完整交易所/持仓读取后，最终仍需取得当前 TRADE 租约才能应用状态变化。租约 owner token 含 JVM 随机前缀，另一节点不能续用旧节点租约；旧节点存活且持有租约时，恢复节点不能提前关闭 pending。
+
+### 最关键的“执行记录不存在”竞态
+
+`confirmOpenNotReserved` 与 `tryCreatePending` 使用相同的凭证行锁：
+- 若执行线程先取得锁并插入 PENDING，恢复线程随后读取到记录，不能确认未派发。
+- 若恢复线程先取得锁并确认记录不存在，执行线程只能在该检查事务提交后插入记录。
+- 但恢复线程只有在最终取得 TRADE 租约后才会关闭策略状态；旧节点仍持有租约时，另一个节点无法应用关闭结果。
+- 凭证行不存在/无法锁定时，恢复检查返回 false，不执行记录查询或状态关闭。
+
+因此，进程崩溃后的 OPEN_PENDING 无记录窗口可以安全收敛；活跃旧节点仍在派单临界区时不会被另一个节点提前清除。
+
+### 派单结果分类
+
+- 交易所请求前明确失败且 FAILED 状态持久化成功：可释放未绑定的 ENTRY guard，并结束待开仓状态。
+- 请求可能已到达交易所、超时、接受账本失败或派发票据状态不确定：保持 UNKNOWN/恢复阻断，不释放 guard，不自动重发。
+- 已存在 PENDING/UNKNOWN 幂等记录：统一执行服务拒绝作为新 owner 重发。
+- CONFIRMED/RECOVERED：复用已确认结果，后续通过精确订单/成交事实推进持仓状态。
+
+### 本轮测试
+
+新增 `doesNotConfirmOpenAbsenceWhenCredentialRowCannotBeLocked`，确认凭证行锁无法取得时，不能把 OPEN 记录缺失解释为未派发。
+
+现有测试已覆盖：
+- 创建 OPEN PENDING 记录先锁凭证行。
+- 未派发确认使用同一凭证行锁。
+- 已存在执行记录时拒绝确认未派发。
+- 缺少事务锁时拒绝执行未派发确认。
+- 统一执行遇到已有 PENDING 记录时返回 UNKNOWN，且不调用交易所下单。
+- LIVE 租约代次变化后拒绝下单。
+- 超时保留 UNKNOWN，不释放容量或派发阻断。
+- 执行记录创建后、交易所请求前失败但 FAILED 持久化失败时仍按 UNKNOWN 处理。
+
+### 生产改动判断
+
+未发现需要修改生产逻辑的缺陷。OPEN_PENDING 暂存、凭证行锁、运行租约 epoch、执行记录幂等键、LIVE 持久化派发票据和接受账本共同构成分层屏障。没有把单一进程内标记当成跨节点安全机制。
+
+### 验证限制与进度
+
+JUnit/Maven和真实 MySQL 多节点崩溃恢复测试尚未执行；H2/Mockito测试源码不能替代MySQL锁语义验收。
+- 代码实施：94%（本轮仅增加回归测试与审查记录）。
+- 验证验收：58%。
