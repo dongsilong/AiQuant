@@ -761,27 +761,18 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
     }
 
     private void awaitEventProcessingWithLeaseRenewal(DualHedgeRuntime runtime) {
-        boolean interrupted = false;
-        for (;;) {
-            try {
-                if (runtime.eventProcessingLock.tryLock(3, TimeUnit.SECONDS)) {
-                    runtime.eventProcessingLock.unlock();
-                    break;
-                }
-            } catch (InterruptedException ex) {
-                interrupted = true;
-            }
+        awaitEventProcessingLock(runtime.eventProcessingLock, () -> {
             boolean leaseLockAcquired = false;
             try {
                 leaseLockAcquired = runtime.leaseOperationLock.tryLock(1, TimeUnit.SECONDS);
             } catch (InterruptedException ex) {
-                interrupted = true;
+                Thread.currentThread().interrupt();
             }
             if (!leaseLockAcquired) {
                 runtime.leaseSnapshot = null;
                 log.error("双开策略关闭期间行情回调仍在执行且租约续期锁不可用，继续等待回调结束 instanceId={}",
                     runtime.instance.getId());
-                continue;
+                return;
             }
             try {
                 StrategyRuntimeLeaseService.LeaseSnapshot snapshot = leaseService.acquireOrRenewComputeSnapshot(
@@ -799,6 +790,21 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
             } finally {
                 runtime.leaseOperationLock.unlock();
             }
+        });
+    }
+
+    static void awaitEventProcessingLock(ReentrantLock eventProcessingLock, Runnable renewLease) {
+        boolean interrupted = false;
+        for (;;) {
+            try {
+                if (eventProcessingLock.tryLock(3, TimeUnit.SECONDS)) {
+                    eventProcessingLock.unlock();
+                    break;
+                }
+            } catch (InterruptedException ex) {
+                interrupted = true;
+            }
+            renewLease.run();
         }
         if (interrupted) {
             Thread.currentThread().interrupt();
