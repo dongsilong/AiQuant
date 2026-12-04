@@ -21,6 +21,36 @@ class StrategyPositionStateServiceTest {
     private final StrategyPositionStateService service = new StrategyPositionStateService(mapper);
 
     @Test
+    void markOpenAwaitingProtectionKeepsRecoveryBlockedUntilProtectionIsReady() {
+        var state = state("OPEN", null, false, false);
+        state.setPositionQty(new BigDecimal("2"));
+        state.setExchangeProtectionReady(true);
+        when(mapper.updateById(any(QuantStrategyPositionState.class))).thenReturn(1);
+
+        service.markOpenAwaitingProtection(state);
+
+        assertEquals(false, state.getExchangeProtectionReady());
+        assertEquals(true, state.getRecoveryRequired());
+        assertEquals(false, state.getUnsafeRecovery());
+        verify(mapper).updateById(state);
+    }
+
+    @Test
+    void markOpenAwaitingProtectionRejectsUnconfirmedOrFlatPosition() {
+        var state = state("OPEN_PENDING", "OPEN", false, false);
+        state.setPositionQty(new BigDecimal("2"));
+
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
+            () -> service.markOpenAwaitingProtection(state));
+
+        state.setStatus("OPEN");
+        state.setPositionQty(BigDecimal.ZERO);
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
+            () -> service.markOpenAwaitingProtection(state));
+        verify(mapper, never()).updateById(any(QuantStrategyPositionState.class));
+    }
+
+    @Test
     void clearsCommonPendingOrderFactsWithoutChangingStrategySpecificTargetQuantity() {
         var state = state("EXIT_PENDING", "CLOSE", false, false);
         state.setPendingClientOrderId("client-1");
