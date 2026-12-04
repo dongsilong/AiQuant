@@ -688,3 +688,5 @@
 - 将 recoverSettingsIntent 的票据状态条件也收紧为 CONFIG_APPLIED，避免任何直接调用绕过服务层状态门禁，在 UNKNOWN/DISPATCHING 时迁移持久化配置意图。
 - 更新 LiveOrderDispatcherTest：模拟旧配置票据只有在明确持久化为 CONFIG_APPLIED 后才可恢复；UNKNOWN 与 DISPATCHING 调用恢复方法均返回 false，票据和账户交易对 guard 保持不变；保留 CONFIG_APPLIED 迁移恢复成功用例。旧的 UNKNOWN 恢复竞态测试改为先将票据置为 CONFIG_APPLIED，以符合新的完成证据前提。
 - 至此，ProtectionOrderService 启动/人工入口、recoverSettingsIntent SQL、recoverConfiguration SQL 三层均只允许 CONFIG_APPLIED。保护订单派发恢复不受本轮 SQL 条件影响。
+
+- 另补充 CONFIG_APPLIED 但交易所读回已漂移的测试：恢复只能报告不一致并保持阻断，不得自动重新写入保证金模式或杠杆。人工 recheck 对 UNKNOWN 的现有异常契约保持为拒绝请求，测试断言异常发生在任何交易所调用之前。
