@@ -466,3 +466,18 @@
 - 测试仍未执行；Maven/JDK25运行环境限制未解除，CI状态为空，不标记验收通过。
 - 总体代码实施进度：68%；验证进度：58%。
 
+
+### 2026-12-04 保护目标终态引用精确性测试
+
+- 审查 `ProtectionTargetCoordinator.Lease` 与 `ProtectionTargetMapper.xml` 的终态转换：
+  - `terminal(local)` 仅当 `pending_order_id` 精确等于该订单ID时清除pending；订单ID不匹配时不执行清理。
+  - `markOrderTerminal(local)` 的SQL仅在 `current_order_id` 或 `previous_order_id` 精确匹配时清理对应引用，并受owner token及租约有效期约束；影响行数非1会将租约标记为失效并失败关闭。
+  - `confirmed(local)` 对存在的pending意图校验订单ID；pending为空时允许启动恢复路径确认已核验的现有订单，这是既有恢复语义，不应改为强制pending匹配。
+  - `cleaned()` 当前是租约有效时清除previous字段的最终清理动作；其调用方 `cancelSuperseded()` 在调用前已确认previous引用消失。没有发现需要修改生产SQL的证据。
+- 新增两个H2/MyBatis真实SQL测试：
+  1. 对错误订单ID调用 `terminal()` 不得清除其他订单的pending；随后对精确订单ID调用才清除。
+  2. 对只存在于pending、而非current/previous的订单调用 `markOrderTerminal()` 必须失败关闭，且直接读取数据库确认current、previous、pending原值均未被改写。
+- 第二个测试在预期租约失效后直接读取数据库，不再调用该租约的 `state()`，避免测试本身触发失效租约检查。
+- 本轮仅新增 `ProtectionTargetCoordinatorTest.java` 与本实施文档，无生产代码/SQL/数据库结构变更。测试未执行，Maven/JDK25限制仍在。
+- 总体代码实施进度：68%；验证进度：58%。
+
