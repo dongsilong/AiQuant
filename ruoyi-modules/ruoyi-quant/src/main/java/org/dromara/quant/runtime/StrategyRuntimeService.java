@@ -5604,11 +5604,23 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
                 runtime.position = position;
                 runtime.state.setPositionId(position.getId());
                 runtime.state.setPositionQty(position.getQuantity());
+                runtime.state.setEntryPrice(position.getEntryPrice());
+                runtime.state.setInitialPositionQty(position.getQuantity());
+                runtime.state.setInitialMargin(position.getMargin());
+                freezeFilledProtection(runtime);
                 runtime.state.setStatus("OPEN");
-                stateService.clearPendingOrderFacts(runtime.state);
-                runtime.state.setRecoveryRequired(false);
+                // 执行确认后恢复的 PAPER 持仓必须重新进入保护初始化；保护确认前继续保留恢复门禁。
+                runtime.state.setRecoveryRequired(true);
                 runtime.state.setUnsafeRecovery(false);
+                runtime.protectionDegraded = true;
+                stateService.clearPendingOrderFacts(runtime.state);
                 stateService.save(runtime.state);
+                ensureHardStop(runtime);
+                BigDecimal current = runtime.currentPrice() != null ? runtime.currentPrice() : runtime.position.getMarkPrice();
+                if (current != null && current.signum() > 0) {
+                    syncPluginProtections(runtime, buildContext(runtime, current, new ExchangeGateway.MarketEvent(
+                        "RECOVERY", runtime.symbol.getSymbol(), runtime.strategySymbol.getIntervalCode(), current, null, Instant.now())));
+                }
                 return true;
             }
             if (runtime.position == null) {
