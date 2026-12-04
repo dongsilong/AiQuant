@@ -9,6 +9,7 @@ import org.dromara.quant.account.mapper.QuantAccountSnapshotMapper;
 import org.dromara.quant.account.mapper.QuantTradeMapper;
 import org.dromara.quant.account.mapper.TradeHistoryMapper;
 import org.dromara.quant.credential.domain.QuantCredential;
+import org.dromara.quant.decision.TradeDecisionLogService;
 import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.exchange.AccountPositionSnapshotQuery;
 import org.dromara.quant.exchange.ExchangeHistoryCollector;
@@ -130,6 +131,8 @@ public class TradingReconciliationService {
     private TradeHistoryMapper tradeHistoryMapper;
     @Autowired(required = false)
     private org.dromara.quant.execution.TradeCycleProjectionService tradeCycleProjectionService;
+    @Autowired(required = false)
+    private TradeDecisionLogService decisionLogs;
     private final StrictBinanceTradeCollector tradeCollector;
     private final org.dromara.quant.execution.StrictBinanceIncomeCollector incomeCollector;
     private final StrategyFillJournalService fillJournal;
@@ -1372,6 +1375,10 @@ public class TradingReconciliationService {
                         }
                     }
                 });
+                if (decisionLogs != null) {
+                    symbolHistory.forEach(order -> decisionLogs.order(credential.getId(), order));
+                    symbolOpenOrders.forEach(order -> decisionLogs.order(credential.getId(), order));
+                }
                 int verifiedOrders = verifyPendingOrderFillHistory(credential, exchangeCredential, symbol, lease, remainingVerificationBudget);
                 if (verifiedOrders > 0) {
                     log.info("周期订单级成交完整性核验完成 credentialId={} symbol={} verifiedOrderCount={}",
