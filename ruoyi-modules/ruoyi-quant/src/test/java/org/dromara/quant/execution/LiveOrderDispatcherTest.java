@@ -438,4 +438,20 @@ class LiveOrderDispatcherTest {
         assertEquals("RECOVERED", f.mapper().ticketStatus(1L, old.key()));
     }
 
+    @Test
+    void accountProtectionRecoveryQueryReturnsMoreThanOneHundredActiveSymbols() throws Exception {
+        var f = fixture();
+        for (int i = 0; i < 105; i++) {
+            String symbol = "SYM" + String.format("%03d", i) + "USDT";
+            var ticket = f.first().begin(1L, symbol, "protection-key-" + i, "PROTECT_CREATE", "algo-" + i, null, null);
+            f.first().unknown(ticket);
+        }
+
+        var active = f.first().activeProtectionDispatches(1L, null);
+
+        assertEquals(105, active.size());
+        assertEquals("SYM000USDT", active.get(0).symbol());
+        assertEquals("SYM104USDT", active.get(104).symbol());
+    }
+
 }
