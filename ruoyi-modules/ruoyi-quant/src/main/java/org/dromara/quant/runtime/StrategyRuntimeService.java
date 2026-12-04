@@ -6958,7 +6958,6 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
             interrupted = true;
         }
         if (!leaseLockAcquired) {
-            invalidateLeaseSnapshot(runtime);
             log.error("策略运行租约操作仍在途，停止等待并保留租约直至自然过期 instanceId={} credentialId={} symbol={}",
                 runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol());
             if (interrupted) {
@@ -6969,6 +6968,7 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
         try {
             leaseService.release(runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol());
         } finally {
+            invalidateLeaseSnapshot(runtime);
             runtime.leaseOperationLock.unlock();
         }
         if (interrupted) {
