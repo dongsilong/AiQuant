@@ -408,6 +408,37 @@ class OpenCapacityServiceTest {
     }
 
     @Test
+    void releasedReservationCanBeReactivatedForSameOpenClaim() {
+        Fixture f = fixture(4, 4);
+        var candidate = command(1L, 10L, 100L, "BTCUSDT", "release-wins");
+        reserve(f.first, candidate, BigDecimal.TEN, List.of());
+        f.first.releaseNotDispatched(1L, "release-wins");
+
+        assertEquals("RELEASED", f.jdbc.queryForObject(
+            "SELECT status FROM quant_open_capacity WHERE idempotency_key='release-wins'", String.class));
+        reserve(f.second, candidate, BigDecimal.TEN, List.of());
+
+        assertEquals(1, f.jdbc.queryForObject(
+            "SELECT COUNT(*) FROM quant_open_capacity WHERE credential_id=1 AND idempotency_key='release-wins'", Integer.class));
+        assertEquals("RESERVED", f.jdbc.queryForObject(
+            "SELECT status FROM quant_open_capacity WHERE idempotency_key='release-wins'", String.class));
+    }
+
+    @Test
+    void releasedReservationRejectsChangedPayloadWithoutReactivation() {
+        Fixture f = fixture(4, 4);
+        reserve(f.first, command(1L, 10L, 100L, "BTCUSDT", "release-mismatch"), BigDecimal.TEN, List.of());
+        f.first.releaseNotDispatched(1L, "release-mismatch");
+
+        assertThrows(OpenCapacityService.CapacityBlockedException.class,
+            () -> reserve(f.second, command(1L, 10L, 100L, "ETHUSDT", "release-mismatch"), BigDecimal.TEN, List.of()));
+        assertEquals("RELEASED", f.jdbc.queryForObject(
+            "SELECT status FROM quant_open_capacity WHERE idempotency_key='release-mismatch'", String.class));
+        assertEquals(1, f.jdbc.queryForObject(
+            "SELECT COUNT(*) FROM quant_open_capacity WHERE credential_id=1 AND idempotency_key='release-mismatch'", Integer.class));
+    }
+
+    @Test
     void hedgeRoundReservesBothLegsAtomically() {
         Fixture f = fixture(2, 2);
         var longCommand = hedgeCommand("BUY", "LONG", "round:LONG:OPEN");
