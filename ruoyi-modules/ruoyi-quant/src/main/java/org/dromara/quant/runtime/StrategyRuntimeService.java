@@ -3118,13 +3118,13 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             entryGuardService.release(runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), context.klineOpenTime());
             throw ex;
         }
-        runtime.state = state;
-        recordTradeDecision(runtime, context, "OPEN", direction, quantity, margin, idempotencyKey, "REQUESTED", "SLOPE_ENTRY", signal.get().reason(), null, false);
-        runtime.lastEntryAttemptEventTime = context.eventTime();
-        runtime.lastEntryAttemptPrice = context.currentPrice();
         boolean marginReserved = false;
         ExecutionResult executionResult = null;
         try {
+            runtime.state = state;
+            recordTradeDecision(runtime, context, "OPEN", direction, quantity, margin, idempotencyKey, "REQUESTED", "SLOPE_ENTRY", signal.get().reason(), null, false);
+            runtime.lastEntryAttemptEventTime = context.eventTime();
+            runtime.lastEntryAttemptPrice = context.currentPrice();
             if (paper) {
                 paperTradingService.reserveMargin(runtime.credential.getId(), margin);
                 marginReserved = true;
@@ -3244,6 +3244,10 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             log.warn("策略开仓执行未完成，保留行情连接 instanceId={} symbol={} executionStatus={} reason={}", runtime.instance.getId(), runtime.symbol.getSymbol(), status.value(), reason);
             if (!"FAILED".equals(status.value())) {
                 requestReconciliation(runtime);
+            }
+        } finally {
+            synchronized (runtime) {
+                runtime.openDispatchInProgress = false;
             }
         }
     }
@@ -4295,6 +4299,7 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
             state.setPendingNotFoundConfirmations(0);
             state.setRecoveryRequired(false);
             state.setUnsafeRecovery(false);
+            runtime.openDispatchInProgress = true;
             runtime.state = state;
         }
         stateService.resetClosedMaximumReturnRate(runtime.instance.getId());
@@ -4339,6 +4344,11 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
         synchronized (runtime) {
             if (runtime.closed || !runtime.hasPendingAction()) {
                 return false;
+            }
+            if ("OPEN".equalsIgnoreCase(runtime.state.getPendingAction()) && runtime.openDispatchInProgress) {
+                // OPEN_PENDING 在执行服务创建幂等记录前就已持久化；在统一派发调用完成前，
+                // 不得把“执行记录暂时不存在”误判为一次 UNKNOWN 执行。
+                return true;
             }
             if ("PAPER".equalsIgnoreCase(runtime.credential.getRunMode())) {
                 return reconcilePaperPendingExecution(runtime);
@@ -7050,6 +7060,8 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
         /**
          * FIXED: 仅保护模式；策略/凭证/交易对停用但仍有未平仓持仓时为 true。
          */
+        /** OPEN_PENDING 已建立、统一执行服务尚未完成本次派发流程时，禁止并发对账抢先判定未知。 */
+        private volatile boolean openDispatchInProgress;
         private volatile boolean protectionOnly;
         /**
          * 当前策略运行实例定义。
