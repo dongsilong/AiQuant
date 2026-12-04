@@ -49,10 +49,10 @@ class StrategyOrderAcceptanceJournalTest {
         order.setId(19L);
         when(ledger.upsert(any(), any(), any(), any(), any(), any(), any())).thenReturn(order);
 
-        journal.persist(1L, 2L, 3L, "TESTNET", "OPEN", request("LONG"), result(), 10, null,
+        journal.persist(1L, 2L, 3L, "TESTNET", "OPEN", request("LONG"), result, 10, null,
             "cycle-1", "idempotency-1");
 
-        verify(intents).recordAccepted(1L, 2L, 3L, "OPEN", request("LONG"), result(),
+        verify(intents).recordAccepted(1L, 2L, 3L, "OPEN", request("LONG"), result,
             "cycle-1", "idempotency-1");
     }
 
