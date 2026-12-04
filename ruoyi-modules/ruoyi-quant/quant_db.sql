@@ -450,6 +450,7 @@ CREATE TABLE `quant_execution_record`
     `strategy_id`           bigint NULL COMMENT '来源策略ID，手工执行可为空',
     `strategy_instance_id`  bigint NULL COMMENT '来源策略实例ID，手工执行可为空',
     `operation_type`        varchar(20)  NOT NULL COMMENT 'OPEN/CLOSE/CANCEL',
+    `run_mode`              varchar(16)  NULL COMMENT '创建执行记录时的运行模式；历史未知记录为空',
     `symbol`                varchar(32)  NOT NULL COMMENT '交易对',
     `idempotency_key`       varchar(128) NOT NULL COMMENT '幂等键',
     `client_order_id`       varchar(128) NOT NULL COMMENT '客户端订单ID',
