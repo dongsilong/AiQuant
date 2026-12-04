@@ -1,7 +1,6 @@
 package org.dromara.quant.execution;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.dromara.quant.execution.domain.QuantExecutionRecord;
 import org.dromara.quant.execution.mapper.QuantExecutionRecordMapper;
@@ -23,7 +22,6 @@ import java.util.Objects;
  * PAPER 开仓没有交易所订单事实；从本地订单账本恢复其崩溃前的结算步骤。
  */
 @Slf4j
-@RequiredArgsConstructor
 @Service
 public class PaperExecutionRecoveryService {
     private static final long SETTLEMENT_GRACE_MINUTES = 5;
