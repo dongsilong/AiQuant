@@ -1082,7 +1082,7 @@ class QuantTradeNotificationServiceTest {
         when(query.selectPaperOpenNotificationCandidates(100)).thenReturn(List.of(java.util.Map.of(
             "credentialId", 10L, "idempotencyKey", "execution-open-2", "symbol", "BTCUSDT",
             "strategyName", "paper-strategy", "direction", "LONG", "quantity", BigDecimal.ONE,
-            "price", BigDecimal.TEN, "leverage", 5, "openRatio", new BigDecimal("0.1"),
+            "price", BigDecimal.TEN, "leverage", 5,
             "openTime", "2026-12-04T01:00:00")));
         when(mapper.selectOne(any())).thenReturn(null);
         when(mapper.insert(any(QuantNotification.class))).thenReturn(1);
