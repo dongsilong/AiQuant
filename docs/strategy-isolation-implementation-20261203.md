@@ -1496,3 +1496,17 @@ Maven/JUnit 和数据库并发集成测试尚未执行；需在 JDK 25 + MySQL �
 
 - 代码实施：89%。
 - 验证验收：58%。
+
+
+## 本轮续审：双开整腿及恢复平仓的持仓 CAS（2026-12-04）
+
+继续沿双开持仓写入入口检查，发现 `persistClosed`、`persistRecoveredClosed`、`persistRecoveredPartialClose` 仍使用无条件 `QuantPositionMapper.updateById`。这些路径虽然核验了订单/成交和持仓身份，但并发对账期间仍可能覆盖较新的本地数量。
+
+已在 `QuantPositionMapper` 增加 `updatePositionQuantityIfUnchanged`，以持仓主键、凭证、交易对、方向、原数量和原更新时间作为条件，只更新数量及更新时间。三条整腿/恢复路径均改用该条件更新；条件不匹配或更新时间缺失时抛异常，事务回滚，不推进轮次或策略状态。外部部分减仓路径继续使用包含交易所快照字段的 CAS 更新。
+
+测试源码更新：整腿关闭、首次止盈部分平仓恢复、CAS失败门禁均改为验证条件更新；测试持仓fixture补充非空更新时间。修正此前外部部分减仓测试中引用未定义 `expectedUpdatedAt` 的源码问题，改为直接断言fixture原始更新时间。
+
+未新增表或字段。Maven/JUnit与MySQL并发集成测试尚未执行，不能将其标记为通过。
+
+- 代码实施：90%。
+- 验证验收：58%。
