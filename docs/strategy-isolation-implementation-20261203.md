@@ -1835,3 +1835,38 @@ JUnit/Maven和真实 MySQL 多节点崩溃恢复测试尚未执行；H2/Mockito�
 本轮仅增加回归测试和审查文档。JUnit/Maven及真实数据库事务测试仍未执行。
 - 代码实施：94%。
 - 验证验收：58%。
+
+
+## 本轮续审：LIVE 派发票据终态 SQL 条件与订单身份约束（2026-12-04）
+
+### 审查结论与修正
+
+逐项核对 `acknowledge`、`notSent`、`unknown`、`markNotExecuted`、`recoverVerified` 与 guard 释放 SQL，确认状态条件与 guard 更新均在同一事务内执行：状态迁移失败不会释放 guard，guard 释放失败会回滚状态迁移。
+
+本轮收紧三项数据库不变量：
+1. `acknowledge` 原来只要求票据为 DISPATCHING，可覆盖该票据中已存在且与本次不同的 exchange_order_id；现增加“订单 ID 为空或与传入 ID 相同”的条件。
+2. `notSent` 与 `unknown` 原来只检查 DISPATCHING，未显式要求 exchange_order_id 为空；现增加空值条件，防止已记录交易所订单身份的票据被分类为未发送或未知。
+3. `acknowledge` 与 `recoverVerified` 现显式排除 `CONFIG_SETTINGS`；配置票据必须走 `acknowledgeConfiguration` / `recoverConfiguration` 专用迁移，不得被订单接受/订单恢复接口终结。
+
+没有调整 `release` 的 SQL：它必须在上述状态迁移成功后，在同一事务中按 credential、symbol、active_dispatch_key 精确释放；若释放不匹配，整个事务回滚。
+
+### 新增 H2/MySQL 模式回归测试
+
+`LiveOrderDispatcherTest` 新增：
+- `acknowledgementCannotOverwriteAConflictingPreviouslyRecordedOrderId`：冲突订单 ID 被拒绝且 guard 保留；同一订单 ID 可完成 ACKED。
+- `notSentAndUnknownCannotFinalizeATicketWithAnExchangeOrderId`：已有订单 ID 时，两种迁移均失败，票据状态与 guard 不变。
+- `orderAcknowledgementAndRecoveryCannotFinalizeConfigurationTicket`：订单接口不能错误终结配置票据。
+
+### 保持不变的安全边界
+
+- ACKED/RECOVERED 与 guard 释放原子提交。
+- UNKNOWN 不自动过期，不允许新的账户交易对派单接管。
+- notSent 只允许 DISPATCHING 且未记录交易所订单 ID 的票据。
+- verifiedNotExecuted 仍要求完整核验、精确 OPEN 身份与执行记录终结在同一事务。
+- 配置、普通订单和保护委托采用各自的终态核验入口。
+
+### 验证限制与进度
+
+测试源码已补充，但当前未执行 JUnit。H2 测试不能代替生产 MySQL 并发事务验证。
+- 代码实施：94%。
+- 验证验收：58%。
