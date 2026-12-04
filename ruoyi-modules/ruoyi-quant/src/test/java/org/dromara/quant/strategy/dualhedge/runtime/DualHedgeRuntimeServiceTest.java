@@ -17,6 +17,34 @@ class DualHedgeRuntimeServiceTest {
     private static final Instant NOW = Instant.parse("2026-11-25T12:15:00Z");
 
     @Test
+    void shutdownWaitsForInFlightMarketCallbackAndRenewsLeaseWhileWaiting() throws Exception {
+        java.util.concurrent.locks.ReentrantLock eventLock = new java.util.concurrent.locks.ReentrantLock();
+        java.util.concurrent.atomic.AtomicInteger renewals = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.concurrent.CountDownLatch finished = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.atomic.AtomicReference<Throwable> failure = new java.util.concurrent.atomic.AtomicReference<>();
+        eventLock.lock();
+        try {
+            Thread closer = Thread.ofVirtual().start(() -> {
+                try {
+                    DualHedgeRuntimeService.awaitEventProcessingLock(eventLock, renewals::incrementAndGet);
+                } catch (Throwable ex) {
+                    failure.set(ex);
+                } finally {
+                    finished.countDown();
+                }
+            });
+            Thread.sleep(3_200L);
+            assertEquals(1, renewals.get(), "shutdown should renew the compute lease while the callback is still active");
+            assertEquals(1L, finished.getCount(), "shutdown must not pass the callback barrier");
+        } finally {
+            eventLock.unlock();
+        }
+        assertTrue(finished.await(2, java.util.concurrent.TimeUnit.SECONDS));
+        assertNull(failure.get());
+        assertEquals(1, renewals.get());
+    }
+
+    @Test
     void acceptsOnlyFreshClosedFifteenMinuteKlinesForTheSubscribedSymbol() {
         assertTrue(DualHedgeRuntimeService.isFreshClosed15mKlineEvent(
             event("BTCUSDT", "15m", true, false, NOW), "BTCUSDT", NOW, NOW, 3_000));
