@@ -1953,6 +1953,7 @@ JUnit/Maven和真实 MySQL 多节点崩溃恢复测试尚未执行；H2/Mockito�
 - 实施分支此前缺少 `.github/workflows/strategy-isolation-validation.yml`，导致最近的 push 没有对应的 Java 25 验证运行。本轮补入工作流，执行命令与原验证工作流一致：`bash ./mvnw -B -ntp -pl ruoyi-modules/ruoyi-quant -am test -Dmaven.test.skip=false`。
 - 最新代码与测试对应的工作流运行编号：`47366028119`（运行提交 `ca76a73d1522d86bb7cb7e212af1d9969c412ae2`）。检查时已完成 Checkout、JDK 25 安装，Maven 测试步骤仍在执行；尚未把 queued/in_progress 视为通过。随后只同步了全库 DDL 快照和本进度记录，没有再改 Java 或 Mapper 逻辑。
 - 本阶段复核发现并修正并发竞争测试的资源持有时序；修正后的最新提交 `48a21e8927f467669ca4c225b2dc2f71427bc799` 对应运行编号 `47367711867`，检查时已进入 Actions 执行队列，尚无 Maven 结果。
+- 首轮 Java 25 CI（`47365725972`、`47366028119`）均在 `ruoyi-quant` 主源码编译阶段失败，原因是 `StrategyFillReplayService.LegacyCycleCursor` 引用了 `BigDecimal` 但缺少 import；已在 `01ca97b1d2e6ef37589acecee70f24c962275fd7` 以单行 import 修复，等待包含该修复的下一轮 CI。
 - 尚未执行真实 MySQL 多节点并发、租约过期接管及 Binance TESTNET 清理演练。H2/Mockito 测试不能替代这些验收。
 
 ### 进度
