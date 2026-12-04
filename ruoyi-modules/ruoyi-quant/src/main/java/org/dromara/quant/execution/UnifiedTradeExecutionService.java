@@ -591,9 +591,9 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
                     if (paperExecutionRecovery == null) {
                         throw new IllegalStateException("PAPER 本地结算事务服务尚未就绪");
                     }
-                    BigDecimal referencePrice = openCommand == null || openCommand.notional() == null || request.quantity() == null
-                        || request.quantity().signum() <= 0 ? null
-                        : openCommand.notional().divide(request.quantity(), 16, java.math.RoundingMode.HALF_UP);
+                    BigDecimal referencePrice = openCommand == null || openCommand.notional() == null || openCommand.quantity() == null
+                        || openCommand.quantity().signum() <= 0 ? null
+                        : openCommand.notional().divide(openCommand.quantity(), 16, java.math.RoundingMode.HALF_UP);
                     paperExecutionRecovery.settle(reservation.record(), request, exchangeResult,
                         openCommand == null ? null : openCommand.leverage() == null ? 1 : openCommand.leverage(),
                         openCommand == null || openCommand.symbolRule() == null ? null : openCommand.symbolRule().priceTickSize(),
