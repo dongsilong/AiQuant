@@ -36,21 +36,42 @@ manual reconciliation is implemented.
 
 ## Required database migration
 
-1. Disable LIVE on **all** nodes; stop the strategy supervisor and outbound
-   order activity; resolve or quarantine in-flight requests.
-2. Verify a backup/restore drill and the currently deployed schema.
-3. Install `script/sql/quant/V20261014_01__runtime_lease_epoch.sql`, if absent.
-4. Install `script/sql/quant/V20261014_02__live_dispatch_guard.sql` **exactly once**.
-5. Review and install V03 immutable fill allocation and V04 account-settings-intent migrations, exactly once each.
-6. Run `script/sql/quant/production-preflight.sql`. The LIVE startup guard
-   additionally rejects missing dispatch tables/uniqueness.
+The original rollout notes referenced standalone `V20261014_01` through
+`V20261014_04` migration files. Those files are **not present in the current
+branch tree**. The current branch contains the full schema snapshot
+`script/sql/quant/quantdb.sql`, including the definitions of
+`quant_live_dispatch_guard` and `quant_order_dispatch_ticket`; this snapshot
+also contains unrelated application tables and data and **must not be executed
+as a production incremental migration**.
+
+Before enabling LIVE on any node:
+
+1. Disable LIVE on all nodes; stop the strategy supervisor and outbound order
+   activity; resolve or quarantine in-flight requests.
+2. Verify a backup/restore drill and inspect the deployed MySQL schema.
+3. Have the DBA prepare and review a controlled incremental migration for the
+   dispatch tables/indexes using the current schema contract as the reference.
+   Do not recreate or drop a populated dispatch table to make the schema match.
+4. Verify that `quant_live_dispatch_guard` is InnoDB with PRIMARY KEY
+   `(credential_id,symbol)`, and that
+   `quant_order_dispatch_ticket` is InnoDB with auto-increment PRIMARY KEY
+   `id` and UNIQUE `(credential_id,idempotency_key)`; verify all required
+   column types, lengths and nullability against the current DDL.
+5. The read-only `LiveSchemaStartupGuard` runs these checks at application
+   startup when `quant.live.enabled=true`; it rejects missing tables,
+   uniqueness contracts, primary keys or required dispatch columns. It does
+   not create or repair trading tables.
 6. Deploy all nodes together; do not run legacy direct-LIVE dispatch workers
    alongside the new guard because they do not honor it.
 7. Validate recovery with a controlled network-timeout simulation before
    considering real money.
 
-**Do not apply CI's disposable MySQL test schema to production.**
+The old references to `script/sql/quant/production-preflight.sql` are also
+not present in the current branch tree. Do not treat them as an executable
+deployment step until that script is restored and reviewed.
 
+**Do not apply CI's disposable MySQL test schema or the full `quantdb.sql`
+snapshot to production.**
 ## Boundaries and blockers
 
 - This version covers unified LIVE entry/exit/cancel **and the ProtectionOrderService
