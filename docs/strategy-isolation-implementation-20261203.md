@@ -2009,3 +2009,44 @@ JUnit/Maven和真实 MySQL 多节点崩溃恢复测试尚未执行；H2/Mockito�
 
 - 代码实施：保持 95%；本轮只调整测试 Fixture/装配与断言前置条件，没有放宽生产交易门禁。
 - 验证验收：仍为 58%；Run 68 失败，Run 73 尚未结束，后续提交未取得最新 CI 结果。
+
+## 2026-12-05 数据库迁移审查：双开轮次 Schema Guard 补强
+
+### 审查发现
+
+- 原 `LiveSchemaStartupGuard` 只检查 `quant_strategy_hedge_round` 的 `instance_id/credential_id/symbol/status`，没有检查双开信号执行依赖字段：
+  - `reference_price`、`signal_event_time`（`V20261125_03`）
+  - `reference_open_price`（`V20261202_09`）
+- 原启动检查没有验证 `long_leg_status` 和 `short_leg_status` 的 VARCHAR 长度。状态迁移 `V20261203_01` 将其扩展到 40，以容纳完整恢复状态；旧长度可能导致持久化失败。
+- 因此原 LIVE 预检查存在“表存在、部分基础字段存在，但双开运行所需字段/长度不完整仍可放行”的契约缺口。
+
+### 已修复
+
+- `9daefd6461913cb75257935a26c382a094f9066b`：扩展 Schema Contract Mapper 接口。
+- `99dba7ded1647ac45de4f8cb75d7880f60d0801d`、`9ec3888f82bdb5ebdf3bb8651aeac4086b4cd891`：增加双开轮次字段和腿状态长度元数据查询。
+- `a2efee01158a0317a4db497848e2f550944270f9`、`9eeff0717cda561e86621a5b3d05804a6443fbe3`：LIVE 启动守卫检查新契约，并提示对应迁移脚本。
+- `fd8d9a532caa854e9f297a7e5a97a64aa026c7cf`：增加缺失迁移提示的回归断言。
+
+### 迁移审查初步结论
+
+- `V20261204_01` 的历史 `run_mode` 保持 NULL，符合“不从当前凭证模式反推历史执行环境”的数据语义。
+- `V20261203_03` 的去重键允许 NULL，符合普通通知不参与去重的设计；SHA-256 去重键由账户 ID 和任务身份共同计算。
+- `V20261202_03` 对既有租约默认迁移到 TRADE/0，和旧的账户+交易对唯一约束兼容；但必须遵守停机迁移要求，禁止新旧租约 SQL 并行运行。
+- `V20261125_01` 保留既有持仓为 SINGLE，不猜测历史 LONG/SHORT 腿归属。
+- 尚未取得实际部署数据库的 DDL、索引和行数快照，因此以上属于源码级审查，不代表生产数据库迁移已验收。
+
+### 验证状态
+
+- 当前分支提交：`fd8d9a532caa854e9f297a7e5a97a64aa026c7cf`。
+- 对应 Java 25 + MySQL 8.4 工作流 Run 84：`47387326951`，检查时为 `in_progress`。
+- 本轮代码修复尚未取得 CI 最终结果。
+- 实际 LIVE 数据库 staging clone、备份恢复和 DBA 验收仍未执行；按 runbook 禁止直接在 LIVE 主库试跑迁移。
+
+### 阶段标记
+
+- [x] 双开轮次关键字段与状态长度源码审查
+- [x] LIVE Schema Guard 缺口修复
+- [x] 增加迁移提示和回归断言
+- [ ] Run 84 Java 25 + MySQL 8.4 完整验证
+- [ ] 全量迁移依赖顺序与旧数据兼容审查
+- [ ] 实际部署库 staging clone / restore 演练
