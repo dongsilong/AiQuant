@@ -2109,6 +2109,7 @@ class StrategyRuntimeSafetyTest {
         Fixture f = fixture();
         try {
             var state = (QuantStrategyPositionState) ReflectionTestUtils.getField(f.runtime, "state");
+            when(f.plugin.requiresEntryProtectionCleanup()).thenReturn(true);
             state.setStatus("CLOSED");
             state.setPositionId(null);
             ReflectionTestUtils.setField(f.runtime, "position", null);
