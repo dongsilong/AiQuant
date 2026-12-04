@@ -49,8 +49,11 @@ class ProtectionOrderServiceTest {
         com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(new org.apache.ibatis.builder.MapperBuilderAssistant(new org.apache.ibatis.session.Configuration(),
             "test"), QuantProtectionOrder.class);
         position.setId(10L);
+        position.setCredentialId(1L);
         position.setSymbol("BTCUSDT");
         position.setPositionSide("LONG");
+        when(positionMapper.selectById(10L)).thenReturn(position);
+        when(gateway.queryProtectionOrders(any(), any())).thenReturn(List.of());
         position.setEntryPrice(new BigDecimal("100"));
         position.setQuantity(BigDecimal.ONE);
         position.setMargin(new BigDecimal("10"));
@@ -78,6 +81,34 @@ class ProtectionOrderServiceTest {
         }).when(mapper).insert(any(QuantProtectionOrder.class));
         when(mapper.updateById(any(QuantProtectionOrder.class))).thenReturn(1);
         when(mapper.update(any(QuantProtectionOrder.class), any())).thenReturn(1);
+    }
+
+    @Test
+    void closedLegCleanupBlocksWhenUnownedSystemProtectionRemainsOnSameExchangeSide() {
+        when(mapper.selectList(any())).thenReturn(List.of());
+        when(gateway.queryProtectionOrders(any(), eq("BTCUSDT"))).thenReturn(List.of(
+            new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 91L, "QHARD_unowned", "NEW",
+                "SELL", "LONG", "STOP_MARKET", BigDecimal.ONE, new BigDecimal("99"),
+                Instant.now(), BigDecimal.ZERO, false, false)));
+
+        assertFalse(service.cancelActiveProtectionOrders(1L, 10L, "cycle", true));
+
+        verify(gateway).queryProtectionOrders(any(), eq("BTCUSDT"));
+        verify(gateway, never()).cancelProtectionOrder(any());
+    }
+
+    @Test
+    void closedLegCleanupDoesNotBlockOnOtherHedgeLegSystemProtection() {
+        when(mapper.selectList(any())).thenReturn(List.of());
+        when(gateway.queryProtectionOrders(any(), eq("BTCUSDT"))).thenReturn(List.of(
+            new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 92L, "QHARD_short", "NEW",
+                "BUY", "SHORT", "STOP_MARKET", BigDecimal.ONE, new BigDecimal("101"),
+                Instant.now(), BigDecimal.ZERO, false, false)));
+
+        assertTrue(service.cancelActiveProtectionOrders(1L, 10L, "cycle", true));
+
+        verify(gateway).queryProtectionOrders(any(), eq("BTCUSDT"));
+        verify(gateway, never()).cancelProtectionOrder(any());
     }
 
     @Test
