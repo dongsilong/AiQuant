@@ -646,13 +646,14 @@ public class DualHedgeLocalProtectionService {
                     "EXCHANGE_PARTIAL_EXIT", "双开策略本周期部分退出成交已完成订单及成交账本核验");
                 if (protectionOrderService.cancelActiveProtectionOrders(runtime.credential.getId(),
                     state.getPositionId(), state.getPositionCycleKey(), true)) {
-                    state.setPositionQty(actual);
-                    state.setRecoveryRequired(true);
-                    state.setUnsafeRecovery(false);
-                    state.setExchangeProtectionReady(false);
-                    updatePositionFromSnapshot(position, snapshots, actual);
-                    positionMapper.updateById(position);
-                    stateService.save(state);
+                    ExchangeGateway.PositionSnapshot matched = snapshots.stream()
+                        .filter(row -> runtime.symbol.equalsIgnoreCase(row.symbol())
+                            && state.getDirection().equalsIgnoreCase(row.side())
+                            && row.quantity() != null && row.quantity().signum() != 0)
+                        .findFirst().orElseThrow(() ->
+                            new IllegalStateException("双开部分减仓缺少精确方向持仓快照"));
+                    closePersistenceService.persistVerifiedExchangePartialPosition(
+                        state, position, actual, matched);
                     return;
                 }
             }
