@@ -73,6 +73,19 @@ class ExecutionRecordServiceTest {
     }
 
     @Test
+    void doesNotConfirmOpenAbsenceWhenCredentialRowCannotBeLocked() {
+        when(mapper.lockCredential(2L)).thenReturn(null);
+        var transactionalService = new ExecutionRecordService(mapper,
+            new DataSourceTransactionManager(new DriverManagerDataSource(
+                "jdbc:h2:mem:execution-record-missing-credential-" + java.util.UUID.randomUUID(), "sa", "")));
+
+        assertFalse(transactionalService.confirmOpenNotReserved(2L, "open-key"));
+
+        verify(mapper).lockCredential(2L);
+        verify(mapper, never()).selectOne(any(com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper.class));
+    }
+
+    @Test
     void closePendingCreationDoesNotAcquireOpenCapacityAccountLock() {
         var transactionalService = new ExecutionRecordService(mapper,
             new DataSourceTransactionManager(new DriverManagerDataSource(
