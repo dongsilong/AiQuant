@@ -3208,6 +3208,10 @@ class ProtectionOrderServiceTest {
         var fixture = targetFixture();
         var old = scopedStop("HARD_STOP", "99");
         old.setId(10L);
+        old.setCredentialId(1L);
+        old.setPositionId(fixture.position().getId());
+        old.setPositionCycleKey(fixture.position().getProtectionCycleKey());
+        old.setPositionSide(fixture.position().getPositionSide());
         old.setStatus("CANCELED");
         old.setExecutedQuantity(BigDecimal.ZERO);
         when(mapper.selectList(any())).thenReturn(List.of());
@@ -3231,6 +3235,10 @@ class ProtectionOrderServiceTest {
         var fixture = targetFixture();
         var old = scopedStop("HARD_STOP", "99");
         old.setId(10L);
+        old.setCredentialId(1L);
+        old.setPositionId(fixture.position().getId());
+        old.setPositionCycleKey(fixture.position().getProtectionCycleKey());
+        old.setPositionSide(fixture.position().getPositionSide());
         old.setStatus(status);
         old.setExecutedQuantity(executedQuantity);
         when(mapper.selectList(any())).thenReturn(List.of());
