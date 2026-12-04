@@ -36,7 +36,7 @@ class UnifiedTradeExecutionServiceTest {
     void accountLeaseEpochChangeAfterDispatchReservationPreventsLiveEntrySend() {
         var gateway = mock(ExchangeGateway.class);
         var records = mock(ExecutionRecordService.class);
-        when(records.tryCreatePending(any(), any(), any(), any(), any(), any(), any())).thenReturn(new QuantExecutionRecord());
+        when(records.tryCreatePending(any(), any(), any(), any(), any(), any(), any(), any())).thenReturn(new QuantExecutionRecord());
         when(records.failedAndConfirm(any(), anyString())).thenReturn(true);
         var rule = new ExchangeGateway.SymbolRule("BTCUSDT", "USDT", 2, 0, new BigDecimal("0.01"), BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE, "TRADING");
         when(gateway.queryTradingRule(any(), any())).thenReturn(rule);
@@ -119,7 +119,7 @@ class UnifiedTradeExecutionServiceTest {
 
         assertEquals(ExecutionOutcomeException.Outcome.UNKNOWN, failure.outcome());
         assertEquals(ExecutionOutcomeException.Stage.IDEMPOTENCY_RESERVATION, failure.stage());
-        verify(records, never()).tryCreatePending(any(), any(), any(), any(), any(), any(), any());
+        verify(records, never()).tryCreatePending(any(), any(), any(), any(), any(), any(), any(), any());
         verify(gateway, never()).placeOrder(any());
     }
 
@@ -143,7 +143,7 @@ class UnifiedTradeExecutionServiceTest {
 
         assertEquals(ExecutionOutcomeException.Outcome.NOT_SENT, failure.outcome());
         assertEquals(ExecutionOutcomeException.Stage.IDEMPOTENCY_RESERVATION, failure.stage());
-        verify(records, never()).tryCreatePending(any(), any(), any(), any(), any(), any(), any());
+        verify(records, never()).tryCreatePending(any(), any(), any(), any(), any(), any(), any(), any());
         verify(gateway, never()).placeOrder(any());
     }
 
@@ -152,7 +152,7 @@ class UnifiedTradeExecutionServiceTest {
         var gateway = mock(ExchangeGateway.class);
         var records = mock(ExecutionRecordService.class);
         var record = new QuantExecutionRecord();
-        when(records.tryCreatePending(any(), any(), any(), any(), any(), any(), any())).thenReturn(record);
+        when(records.tryCreatePending(any(), any(), any(), any(), any(), any(), any(), any())).thenReturn(record);
         when(gateway.placeOrder(any())).thenThrow(new IllegalStateException("timeout", new java.net.SocketTimeoutException()));
         var rule = new ExchangeGateway.SymbolRule("BTCUSDT", "USDT", 2, 0, new BigDecimal("0.01"),
             BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE, "TRADING");
@@ -185,7 +185,7 @@ class UnifiedTradeExecutionServiceTest {
         var gateway = mock(ExchangeGateway.class);
         var records = mock(ExecutionRecordService.class);
         var record = new QuantExecutionRecord();
-        when(records.tryCreatePending(any(), any(), any(), any(), any(), any(), any())).thenReturn(record);
+        when(records.tryCreatePending(any(), any(), any(), any(), any(), any(), any(), any())).thenReturn(record);
         var positions = mock(org.dromara.quant.market.AccountPositionCache.class);
         when(positions.requirePositions(1L)).thenReturn(java.util.List.of())
             .thenThrow(new org.dromara.quant.risk.OpenCapacityService.CapacityBlockedException("账户持仓流断线"));
@@ -259,7 +259,7 @@ class UnifiedTradeExecutionServiceTest {
     void testnetStrategyOpenAndClosePersistImmutableCycleIntentBeforeSending() {
         var gateway = mock(ExchangeGateway.class);
         var records = mock(ExecutionRecordService.class);
-        when(records.tryCreatePending(any(), any(), any(), any(), any(), any(), any())).thenAnswer(invocation -> new QuantExecutionRecord());
+        when(records.tryCreatePending(any(), any(), any(), any(), any(), any(), any(), any())).thenAnswer(invocation -> new QuantExecutionRecord());
         var rule = new ExchangeGateway.SymbolRule("BTCUSDT", "USDT", 2, 0, new BigDecimal("0.01"),
             BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE, "TRADING");
         when(gateway.queryTradingRule(any(), any())).thenReturn(rule);
@@ -302,7 +302,7 @@ class UnifiedTradeExecutionServiceTest {
     void unpreparedEntryNeverChangesAccountSettingsOrPlacesOrder() {
         var gateway = mock(ExchangeGateway.class);
         var records = mock(ExecutionRecordService.class);
-        when(records.tryCreatePending(any(), any(), any(), any(), any(), any(), any())).thenReturn(new QuantExecutionRecord());
+        when(records.tryCreatePending(any(), any(), any(), any(), any(), any(), any(), any())).thenReturn(new QuantExecutionRecord());
         when(records.failedAndConfirm(any(), anyString())).thenReturn(true);
         when(gateway.placeOrder(any())).thenReturn(new ExchangeGateway.OrderResult(1L, "test", "FILLED"));
         var rule = new ExchangeGateway.SymbolRule("BTCUSDT", "USDT", 2, 0, new BigDecimal("0.01"), BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE, "TRADING");
@@ -322,7 +322,7 @@ class UnifiedTradeExecutionServiceTest {
         ExchangeGateway gateway = mock(ExchangeGateway.class);
         when(gateway.queryPrice(any())).thenReturn(new ExchangeGateway.PriceSnapshot("ONDOUSDT", BigDecimal.TEN, BigDecimal.TEN, java.time.Instant.now()));
         ExecutionRecordService records = mock(ExecutionRecordService.class);
-        when(records.tryCreatePending(any(), any(), any(), any(), any(), any(), any())).thenReturn(new QuantExecutionRecord());
+        when(records.tryCreatePending(any(), any(), any(), any(), any(), any(), any(), any())).thenReturn(new QuantExecutionRecord());
         when(gateway.placeOrder(any())).thenReturn(new ExchangeGateway.OrderResult(1L, "test", "FILLED"));
         var rule = new ExchangeGateway.SymbolRule("ONDOUSDT", "USDT", 2, 1, new BigDecimal("0.01"), new BigDecimal("0.2"), new BigDecimal("0.3"), BigDecimal.ONE, "TRADING");
         var service = new UnifiedTradeExecutionService(gateway, mock(LiveTradingGate.class), records, mock(OrderLedgerService.class),
@@ -339,7 +339,7 @@ class UnifiedTradeExecutionServiceTest {
             when(gateway.queryPrice(any())).thenReturn(new ExchangeGateway.PriceSnapshot("ONDOUSDT", BigDecimal.TEN, BigDecimal.TEN, java.time.Instant.now()));
             ExecutionRecordService records = mock(ExecutionRecordService.class);
             QuantExecutionRecord record = new QuantExecutionRecord();
-            when(records.tryCreatePending(any(), any(), any(), any(), any(), any(), any())).thenReturn(record);
+            when(records.tryCreatePending(any(), any(), any(), any(), any(), any(), any(), any())).thenReturn(record);
             when(records.failedAndConfirm(eq(record), anyString())).thenReturn(rejected);
             RuntimeException failure = rejected ? new org.dromara.quant.exchange.ExchangeTradingPort.OrderRejectedException(-4023, "step size") : new IllegalStateException(
                 "timeout", new java.net.SocketTimeoutException());
@@ -370,7 +370,7 @@ class UnifiedTradeExecutionServiceTest {
         var records = mock(ExecutionRecordService.class);
         var capacity = mock(org.dromara.quant.risk.OpenCapacityService.class);
         var record = new QuantExecutionRecord();
-        when(records.tryCreatePending(any(), any(), any(), any(), any(), any(), any())).thenReturn(record);
+        when(records.tryCreatePending(any(), any(), any(), any(), any(), any(), any(), any())).thenReturn(record);
         when(records.failedAndConfirm(eq(record), anyString())).thenReturn(true);
         when(gateway.placeOrder(any())).thenThrow(new org.dromara.quant.exchange.ExchangeTradingPort.OrderNotSentException("expired before HTTP"));
         var rule = new ExchangeGateway.SymbolRule("BTCUSDT", "USDT", 2, 0, new BigDecimal("0.01"), BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE, "TRADING");
@@ -390,7 +390,10 @@ class UnifiedTradeExecutionServiceTest {
         var capacity = mock(org.dromara.quant.risk.OpenCapacityService.class);
         var ledger = mock(OrderLedgerService.class);
         var record = new QuantExecutionRecord();
-        when(records.tryCreatePending(any(), any(), any(), any(), any(), any(), any())).thenReturn(record);
+        when(records.tryCreatePending(any(), any(), any(), any(), any(), any(), any(), anyString())).thenAnswer(invocation -> {
+            record.setRunMode(invocation.getArgument(7));
+            return record;
+        });
         var rule = new ExchangeGateway.SymbolRule("BTCUSDT", "USDT", 2, 0, new BigDecimal("0.01"),
             BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE, "TRADING");
         var service = new UnifiedTradeExecutionService(gateway, mock(LiveTradingGate.class), records, ledger, capacity,
@@ -404,8 +407,10 @@ class UnifiedTradeExecutionServiceTest {
         assertTrue(result.accepted());
         assertEquals("FILLED", result.status());
         verify(capacity).reserve(command, BigDecimal.TEN, null, null, false);
-        verify(records).accepted(record, null, "FILLED");
-        verify(ledger).upsert(eq(1L), eq(2L), eq(3L), any(), any(), any(), any());
+        verify(records, never()).accepted(any(), any(), anyString());
+        InOrder order = inOrder(ledger, records);
+        order.verify(ledger).upsert(eq(1L), eq(2L), eq(3L), any(), any(), any(), any());
+        order.verify(records).paperSettled(record);
         verify(gateway, never()).placeOrder(any());
         verify(gateway, never()).queryPositions(any(), any());
         verify(records, never()).markUnknown(any(), anyString());
@@ -416,7 +421,7 @@ class UnifiedTradeExecutionServiceTest {
         ExchangeGateway gateway = mock(ExchangeGateway.class);
         when(gateway.queryPrice(any())).thenReturn(new ExchangeGateway.PriceSnapshot("ONDOUSDT", BigDecimal.TEN, BigDecimal.TEN, java.time.Instant.now()));
         ExecutionRecordService records = mock(ExecutionRecordService.class);
-        when(records.tryCreatePending(any(), any(), any(), any(), any(), any(), any())).thenReturn(new QuantExecutionRecord());
+        when(records.tryCreatePending(any(), any(), any(), any(), any(), any(), any(), any())).thenReturn(new QuantExecutionRecord());
         var local = new ExchangeGateway.SymbolRule("ONDOUSDT", "USDT", 2, 2, new BigDecimal("0.01"), new BigDecimal("0.01"), new BigDecimal("0.01"), BigDecimal.ONE, "TRADING");
         var actual = new ExchangeGateway.SymbolRule("ONDOUSDT", "USDT", 2, 0, new BigDecimal("0.01"), BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE, "TRADING");
         when(gateway.queryTradingRule(any(), eq("ONDOUSDT"))).thenReturn(actual);
@@ -434,7 +439,7 @@ class UnifiedTradeExecutionServiceTest {
         var records = mock(ExecutionRecordService.class);
         var capacity = mock(org.dromara.quant.risk.OpenCapacityService.class);
         var record = new QuantExecutionRecord();
-        when(records.tryCreatePending(any(), any(), any(), any(), any(), any(), any())).thenReturn(record);
+        when(records.tryCreatePending(any(), any(), any(), any(), any(), any(), any(), any())).thenReturn(record);
         when(records.failedAndConfirm(eq(record), anyString())).thenReturn(true);
         doThrow(new org.dromara.quant.risk.OpenCapacityService.CapacityBlockedException("策略最大持仓数已达到")).when(capacity).reserve(any(), any(), any(), any(), anyBoolean());
         var positions = mock(org.dromara.quant.market.AccountPositionCache.class);
@@ -453,7 +458,7 @@ class UnifiedTradeExecutionServiceTest {
     void expiredSignalNeverReachesExchange() {
         var gateway = mock(ExchangeGateway.class);
         var records = mock(ExecutionRecordService.class);
-        when(records.tryCreatePending(any(), any(), any(), any(), any(), any(), any())).thenReturn(new QuantExecutionRecord());
+        when(records.tryCreatePending(any(), any(), any(), any(), any(), any(), any(), any())).thenReturn(new QuantExecutionRecord());
         when(records.failedAndConfirm(any(), anyString())).thenReturn(true);
         var service = new UnifiedTradeExecutionService(gateway, mock(LiveTradingGate.class), records, mock(OrderLedgerService.class),
             mock(org.dromara.quant.risk.OpenCapacityService.class), mock(org.dromara.quant.market.AccountPositionCache.class), balanceCache(), preparation(gateway));
@@ -468,7 +473,7 @@ class UnifiedTradeExecutionServiceTest {
     void healthyAccountChecksUseStreamCacheAndNeverQueryRest() {
         var gateway = mock(ExchangeGateway.class);
         var records = mock(ExecutionRecordService.class);
-        when(records.tryCreatePending(any(), any(), any(), any(), any(), any(), any())).thenReturn(new QuantExecutionRecord());
+        when(records.tryCreatePending(any(), any(), any(), any(), any(), any(), any(), any())).thenReturn(new QuantExecutionRecord());
         var cache = mock(org.dromara.quant.market.AccountPositionCache.class);
         when(cache.requirePositions(1L)).thenReturn(java.util.List.of());
         var service = new UnifiedTradeExecutionService(gateway, mock(LiveTradingGate.class), records, mock(OrderLedgerService.class),
@@ -487,7 +492,7 @@ class UnifiedTradeExecutionServiceTest {
         var records = mock(ExecutionRecordService.class);
         var capacity = mock(org.dromara.quant.risk.OpenCapacityService.class);
         var cache = mock(org.dromara.quant.market.AccountPositionCache.class);
-        when(records.tryCreatePending(any(), any(), any(), any(), any(), any(), any())).thenReturn(new QuantExecutionRecord());
+        when(records.tryCreatePending(any(), any(), any(), any(), any(), any(), any(), any())).thenReturn(new QuantExecutionRecord());
         when(records.failedAndConfirm(any(), anyString())).thenReturn(true);
         when(cache.requirePositions(1L)).thenThrow(new org.dromara.quant.risk.OpenCapacityService.CapacityBlockedException("账户持仓流未就绪"));
         var service = new UnifiedTradeExecutionService(gateway, mock(LiveTradingGate.class), records, mock(OrderLedgerService.class), capacity, cache, balanceCache(),
@@ -506,7 +511,7 @@ class UnifiedTradeExecutionServiceTest {
         var capacity = mock(org.dromara.quant.risk.OpenCapacityService.class);
         var cache = mock(org.dromara.quant.market.AccountPositionCache.class);
         var record = new QuantExecutionRecord();
-        when(records.tryCreatePending(any(), any(), any(), any(), any(), any(), any())).thenReturn(record);
+        when(records.tryCreatePending(any(), any(), any(), any(), any(), any(), any(), any())).thenReturn(record);
         when(records.failedAndConfirm(eq(record), anyString())).thenReturn(true);
         when(cache.requirePositions(1L)).thenReturn(java.util.List.of()).thenThrow(new org.dromara.quant.risk.OpenCapacityService.CapacityBlockedException("账户持仓流断线"));
         var service = new UnifiedTradeExecutionService(gateway, mock(LiveTradingGate.class), records, mock(OrderLedgerService.class), capacity, cache, balanceCache(),
@@ -525,7 +530,7 @@ class UnifiedTradeExecutionServiceTest {
     void entrySwitchMustNotBlockReduceOnlyClose(String mode) {
         var gateway = mock(ExchangeGateway.class);
         var records = mock(ExecutionRecordService.class);
-        when(records.tryCreatePending(any(), any(), any(), any(), any(), any(), any())).thenReturn(new QuantExecutionRecord());
+        when(records.tryCreatePending(any(), any(), any(), any(), any(), any(), any(), any())).thenReturn(new QuantExecutionRecord());
         var rule = new ExchangeGateway.SymbolRule("BTCUSDT", "USDT", 2, 0, new BigDecimal("0.01"), BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE, "TRADING");
         when(gateway.queryTradingRule(any(), any())).thenReturn(rule);
         when(gateway.placeOrder(any())).thenReturn(new ExchangeGateway.OrderResult(55L, "close", "FILLED"));
@@ -546,7 +551,7 @@ class UnifiedTradeExecutionServiceTest {
     void liveCloseStillRequiresAccountPermissionAndAuthorization(String failure) {
         var gateway = mock(ExchangeGateway.class);
         var records = mock(ExecutionRecordService.class);
-        when(records.tryCreatePending(any(), any(), any(), any(), any(), any(), any())).thenReturn(new QuantExecutionRecord());
+        when(records.tryCreatePending(any(), any(), any(), any(), any(), any(), any(), any())).thenReturn(new QuantExecutionRecord());
         var rule = new ExchangeGateway.SymbolRule("BTCUSDT", "USDT", 2, 0, new BigDecimal("0.01"), BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE, "TRADING");
         var safety = new ExecutionSafetyContext(false, !failure.equals("accountDisabled"), !failure.equals("noPermission"), true, !failure.equals("offline"), !failure.equals(
             "unauthorized"), false, false);
@@ -562,7 +567,7 @@ class UnifiedTradeExecutionServiceTest {
     void enabledModesUseSameEntryQuantityAndPositionSide(String mode) {
         var gateway = mock(ExchangeGateway.class);
         var records = mock(ExecutionRecordService.class);
-        when(records.tryCreatePending(any(), any(), any(), any(), any(), any(), any())).thenReturn(new QuantExecutionRecord());
+        when(records.tryCreatePending(any(), any(), any(), any(), any(), any(), any(), any())).thenReturn(new QuantExecutionRecord());
         var rule = new ExchangeGateway.SymbolRule("BTCUSDT", "USDT", 2, 0, new BigDecimal("0.01"), BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE, "TRADING");
         when(gateway.placeOrder(any())).thenReturn(new ExchangeGateway.OrderResult(55L, "open", "FILLED"));
         var service = new UnifiedTradeExecutionService(gateway, new LiveTradingGate(), records, mock(OrderLedgerService.class),
@@ -603,7 +608,7 @@ class UnifiedTradeExecutionServiceTest {
     void liveCloseUsesExchangeRulesWhenImportedRuleIsUnavailable(String localRule) {
         var gateway = mock(ExchangeGateway.class);
         var records = mock(ExecutionRecordService.class);
-        when(records.tryCreatePending(any(), any(), any(), any(), any(), any(), any())).thenReturn(new QuantExecutionRecord());
+        when(records.tryCreatePending(any(), any(), any(), any(), any(), any(), any(), any())).thenReturn(new QuantExecutionRecord());
         var actual = new ExchangeGateway.SymbolRule("BTCUSDT", "USDT", 2, 0, new BigDecimal("0.01"), BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE, "TRADING");
         when(gateway.queryTradingRule(any(), any())).thenReturn(actual);
         when(gateway.placeOrder(any())).thenReturn(new ExchangeGateway.OrderResult(55L, "close", "FILLED"));
@@ -626,7 +631,7 @@ class UnifiedTradeExecutionServiceTest {
     void liveCannotBypassMissingDurableDispatchGate() {
         var gateway = mock(ExchangeGateway.class);
         var records = mock(ExecutionRecordService.class);
-        when(records.tryCreatePending(any(), any(), any(), any(), any(), any(), any())).thenReturn(new QuantExecutionRecord());
+        when(records.tryCreatePending(any(), any(), any(), any(), any(), any(), any(), any())).thenReturn(new QuantExecutionRecord());
         var rule = new ExchangeGateway.SymbolRule("BTCUSDT", "USDT", 2, 0, new BigDecimal("0.01"), BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE, "TRADING");
         when(gateway.queryTradingRule(any(), any())).thenReturn(rule);
         var service = new UnifiedTradeExecutionService(gateway, new LiveTradingGate(), records, mock(OrderLedgerService.class),
@@ -643,7 +648,7 @@ class UnifiedTradeExecutionServiceTest {
     void liveRuntimeCloseWithoutCurrentLeaseCannotReachBinance() {
         var gateway = mock(ExchangeGateway.class);
         var records = mock(ExecutionRecordService.class);
-        when(records.tryCreatePending(any(), any(), any(), any(), any(), any(), any())).thenReturn(new QuantExecutionRecord());
+        when(records.tryCreatePending(any(), any(), any(), any(), any(), any(), any(), any())).thenReturn(new QuantExecutionRecord());
         var rule = new ExchangeGateway.SymbolRule("BTCUSDT", "USDT", 2, 0, new BigDecimal("0.01"), BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE, "TRADING");
         when(gateway.queryTradingRule(any(), any())).thenReturn(rule);
         var service = new UnifiedTradeExecutionService(gateway, new LiveTradingGate(), records, mock(OrderLedgerService.class),
@@ -663,7 +668,7 @@ class UnifiedTradeExecutionServiceTest {
     void epochChangeDuringOrderPreparationRejectsStaleLiveClose() {
         var gateway = mock(ExchangeGateway.class);
         var records = mock(ExecutionRecordService.class);
-        when(records.tryCreatePending(any(), any(), any(), any(), any(), any(), any())).thenReturn(new QuantExecutionRecord());
+        when(records.tryCreatePending(any(), any(), any(), any(), any(), any(), any(), any())).thenReturn(new QuantExecutionRecord());
         var rule = new ExchangeGateway.SymbolRule("BTCUSDT", "USDT", 2, 0, new BigDecimal("0.01"), BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE, "TRADING");
         when(gateway.queryTradingRule(any(), any())).thenReturn(rule);
         var service = new UnifiedTradeExecutionService(gateway, new LiveTradingGate(), records, mock(OrderLedgerService.class),
@@ -683,7 +688,7 @@ class UnifiedTradeExecutionServiceTest {
     void leaseTakenOverWhileWaitingForDurableDispatchIsNeverSent() {
         var gateway = mock(ExchangeGateway.class);
         var records = mock(ExecutionRecordService.class);
-        when(records.tryCreatePending(any(), any(), any(), any(), any(), any(), any())).thenReturn(new QuantExecutionRecord());
+        when(records.tryCreatePending(any(), any(), any(), any(), any(), any(), any(), any())).thenReturn(new QuantExecutionRecord());
         var rule = new ExchangeGateway.SymbolRule("BTCUSDT", "USDT", 2, 0, new BigDecimal("0.01"), BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE, "TRADING");
         when(gateway.queryTradingRule(any(), any())).thenReturn(rule);
         var service = new UnifiedTradeExecutionService(gateway, new LiveTradingGate(), records, mock(OrderLedgerService.class),
@@ -706,7 +711,7 @@ class UnifiedTradeExecutionServiceTest {
     void disabledLiveEntryStillNeverSendsAnOrder() {
         var gateway = mock(ExchangeGateway.class);
         var records = mock(ExecutionRecordService.class);
-        when(records.tryCreatePending(any(), any(), any(), any(), any(), any(), any())).thenReturn(new QuantExecutionRecord());
+        when(records.tryCreatePending(any(), any(), any(), any(), any(), any(), any(), any())).thenReturn(new QuantExecutionRecord());
         when(records.failedAndConfirm(any(), anyString())).thenReturn(true);
         var rule = new ExchangeGateway.SymbolRule("BTCUSDT", "USDT", 2, 0, new BigDecimal("0.01"), BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE, "TRADING");
         var service = new UnifiedTradeExecutionService(gateway, new LiveTradingGate(), records, mock(OrderLedgerService.class),
