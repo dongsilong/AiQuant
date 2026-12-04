@@ -31,6 +31,7 @@ class ExecutionLedgerQueryTest {
         var executions = mock(QuantExecutionRecordMapper.class);
         ReflectionTestUtils.setField(controller, "credentialMapper", credentials);
         ReflectionTestUtils.setField(controller, "executionMapper", executions);
+        ReflectionTestUtils.setField(controller, "quantProperties", new org.dromara.quant.config.QuantProperties());
         TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new Configuration(), "test"), QuantExecutionRecord.class);
         TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new Configuration(), "test"), QuantCredential.class);
         var account = new QuantCredential();
