@@ -1369,7 +1369,7 @@ class ProtectionOrderServiceTest {
         local.setProtectionType("STEP_TP");
         when(mapper.selectOne(any())).thenReturn(local);
         when(gateway.queryProtectionOrder(any(), any(), any(), any(), any())).thenReturn(new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 55L, local.getClientOrderId(), "NEW",
-            "BUY", "BOTH", "STOP_MARKET", BigDecimal.ONE, new BigDecimal("99"), Instant.now(), null));
+            "BUY", "BOTH", "STOP_MARKET", BigDecimal.ONE, new BigDecimal("99"), Instant.now(), BigDecimal.ZERO, true, false));
         service.syncStrategyProtections(1L, position, BigDecimal.ONE, List.of(new org.dromara.quant.strategy.ProtectionSignal("STEP_TP", "STOP_MARKET", BigDecimal.ONE,
             org.dromara.quant.strategy.ProtectionSignal.QuantityBase.CURRENT, new BigDecimal("100"), "test")), true);
         verify(gateway, never()).placeProtectionOrder(any());
@@ -1604,7 +1604,7 @@ class ProtectionOrderServiceTest {
         when(mapper.selectList(any())).thenAnswer(call -> selectedStops(call, List.of(existing)));
         when(gateway.queryProtectionOrder(any(), eq(55L), eq(existing.getClientOrderId()), eq("BTCUSDT"), any()))
             .thenReturn(new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 55L, existing.getClientOrderId(), "NEW",
-                "SELL", "BOTH", "TAKE_PROFIT_MARKET", BigDecimal.ONE, new BigDecimal("101"), Instant.now(), null));
+                "SELL", "BOTH", "TAKE_PROFIT_MARKET", BigDecimal.ONE, new BigDecimal("101"), Instant.now(), BigDecimal.ZERO, true, false));
         when(dispatcher.recoverVerifiedProtection(1L, "BTCUSDT", existing.getClientOrderId(), "PROTECT_CREATE", 55L)).thenReturn(true);
 
         service.syncStrategyProtections(1L, position, BigDecimal.ONE,
@@ -1614,7 +1614,6 @@ class ProtectionOrderServiceTest {
 
         verify(gateway, times(1)).queryProtectionOrder(any(), eq(55L), eq(existing.getClientOrderId()), eq("BTCUSDT"), any());
         verify(gateway, never()).placeProtectionOrder(any());
-        verify(gateway, never()).queryProtectionOrder(any(), any(), any(), any(), any());
     }
 
     @Test
@@ -2442,7 +2441,7 @@ class ProtectionOrderServiceTest {
             var local = Long.valueOf(55L).equals(call.getArgument(1)) ? step : hard;
             return new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", local.getExchangeOrderId(), local.getClientOrderId(),
                 "CANCELED".equals(local.getStatus()) ? "CANCELED" : "NEW", "SHORT".equals(direction) ? "BUY" : "SELL", "BOTH", "STOP_MARKET",
-                BigDecimal.ONE, local.getStopPrice(), Instant.now(), BigDecimal.ZERO);
+                BigDecimal.ONE, local.getStopPrice(), Instant.now(), BigDecimal.ZERO, true, false);
         });
         doAnswer(call -> {
             hard.setStatus("CANCELED");
@@ -3061,7 +3060,7 @@ class ProtectionOrderServiceTest {
             boolean firstQuery = !previous || oldOrderQueries.getAndIncrement() == 0;
             return new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", previous ? 55L : 66L, clientOrderId,
                 previous && !firstQuery ? "CANCELED" : "NEW", "SELL", "BOTH", "STOP_MARKET",
-                previous ? BigDecimal.ONE : new BigDecimal("0.8"), new BigDecimal("105"), Instant.now(), BigDecimal.ZERO);
+                previous ? BigDecimal.ONE : new BigDecimal("0.8"), new BigDecimal("105"), Instant.now(), BigDecimal.ZERO, true, false);
         });
         when(gateway.placeProtectionOrder(any())).thenAnswer(call -> new ExchangeGateway.ProtectionOrderResult(66L,
             call.<ExchangeGateway.ProtectionOrderRequest>getArgument(0).clientOrderId(), "NEW"));
