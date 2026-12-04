@@ -646,12 +646,15 @@ public class DualHedgeOrderFactRecoveryService {
         String expectedSide = "LONG".equals(leg) ? "SELL" : "BUY";
         BigDecimal targetQuantity = state.getPendingTargetQuantity();
         boolean terminalPartialClose = order != null
-            && Set.of("CANCELED", "EXPIRED", "REJECTED").contains(
+            && Set.of("CANCELED", "EXPIRED", "EXPIRED_IN_MATCH", "REJECTED").contains(
                 java.util.Objects.toString(order.status(), "").toUpperCase(java.util.Locale.ROOT))
             && order.executedQuantity() != null && order.executedQuantity().signum() > 0
             && order.executedQuantity().compareTo(targetQuantity) < 0
             && order.originalQuantity() != null && order.originalQuantity().compareTo(targetQuantity) == 0;
-        boolean fullyExecutedClose = order != null && "FILLED".equalsIgnoreCase(order.status())
+        boolean fullyExecutedClose = order != null
+            && ("FILLED".equalsIgnoreCase(order.status())
+                || Set.of("CANCELED", "EXPIRED", "EXPIRED_IN_MATCH", "REJECTED").contains(
+                    java.util.Objects.toString(order.status(), "").toUpperCase(java.util.Locale.ROOT)))
             && order.originalQuantity() != null && order.originalQuantity().compareTo(targetQuantity) == 0
             && order.executedQuantity() != null && order.executedQuantity().compareTo(targetQuantity) == 0;
         if (order == null || order.orderId() == null || orderId != null && !orderId.equals(order.orderId())
