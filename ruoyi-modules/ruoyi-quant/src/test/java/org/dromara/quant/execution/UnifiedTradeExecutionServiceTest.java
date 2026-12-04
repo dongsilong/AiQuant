@@ -414,7 +414,7 @@ class UnifiedTradeExecutionServiceTest {
         verify(records, never()).accepted(any(), any(), anyString());
         verify(ledger, never()).upsert(any(), any(), any(), any(), any(), any(), any());
         verify(records, never()).paperSettled(any());
-        verify(paperRecovery).settle(eq(record), any(), any(), any(), any());
+        verify(paperRecovery).settle(eq(record), any(), any(), any(), any(), eq(BigDecimal.TEN));
         verify(gateway, never()).placeOrder(any());
         verify(gateway, never()).queryPositions(any(), any());
         verify(records, never()).markUnknown(any(), anyString());
