@@ -180,6 +180,8 @@ class DualHedgeProtectionLifecycleServiceTest {
         verify(protectionService, never())
             .cancelOrphanProtectionOrders(3L, "BTCUSDT", "LONG", true);
         verify(stateService, never()).updateClosedProtectionCleanup(any(), eq(true));
+        verify(leaseService, times(4)).acquireOrRenew(2L, 3L, "BTCUSDT", 7L);
+        verify(leaseService, never()).release(2L, 3L, "BTCUSDT");
         var protectedPosition = org.mockito.ArgumentCaptor.forClass(QuantPosition.class);
         verify(protectionService).ensureMarginHardStop(eq(3L), protectedPosition.capture(),
             eq(new BigDecimal("0.03")), eq(true));
