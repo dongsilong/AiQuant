@@ -787,3 +787,14 @@
 
 - 补充收敛：派发前发现快照过期时，同时保留普通保护请求并置位 `dynamicProtectionRequested`，确保下一轮针对新持仓重新计算动态保护目标，而不只是重试旧硬止损快照。
 - 对应生产代码后续提交：`5bc1a069c5013a0a58dda6b4c2e2e6190dad2a96`。
+
+
+### 2026-12-04 迟到保护清理不得修改新持仓周期状态
+
+- 审查异步保护任务 `obsolete` 分支，发现旧持仓保护清理只按“Runtime当前无持仓、状态对象引用未变”决定是否对当前状态执行 `PROTECTION_CLEANUP` / `markClosed`，没有在写入前确认当前状态的 `positionId` 与 `positionCycleKey` 仍属于旧任务。
+- 风险场景：旧保护任务对应周期A；周期A持仓消失后Runtime进入周期B状态，但周期B此时也暂时没有本地持仓对象；旧任务完成对周期A的交易所空仓/清理核验后，可能把周期B状态误标记为 `CLOSED`。
+- 新增 `isSameProtectionCycleState`，在旧清理开始标记状态和清理完成后调用 `markClosed` 前，均要求当前状态的 `positionId`、`positionCycleKey` 与旧任务持仓快照完全一致。旧周期清理仍可核验和撤销其自身保护单，但不能改写新周期状态。
+- 新增测试 `staleProtectionCleanupCannotMutateANewerPositionCycleState`，覆盖positionId不匹配、cycleKey不匹配及两者均匹配的判断。
+- 生产代码提交：`7d22a97b1181f88c8bb3bfb21185deca06e150bc`；测试提交：`eed303902b89e8cf84f44220b7a36435ba8a9a5d`。
+- 本轮测试源码未执行；JUnit/Maven未运行，CI状态待检查。新增测试只覆盖周期身份判定，不等同于异步全链路并发验收。
+- 代码实施仍按74%统计，验证验收58%；待构建与回归后再调整。
