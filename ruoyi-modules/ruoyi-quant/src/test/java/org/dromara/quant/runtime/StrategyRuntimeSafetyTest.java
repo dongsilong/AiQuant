@@ -3338,8 +3338,12 @@ class StrategyRuntimeSafetyTest {
             ReflectionTestUtils.setField(f.runtime, "plugin", new KlineSlopeRateStrategy());
             ReflectionTestUtils.setField(f.runtime, "params", Map.of("localStopLossRate", "0.05", "_quantProtectionPolicyVersion", 999));
             ReflectionTestUtils.setField(f.runtime, "position", null);
+            ReflectionTestUtils.setField(f.runtime, "positionFactsReady", true);
+            ReflectionTestUtils.setField(f.runtime, "entryProtectionCleanupReady", true);
+            ReflectionTestUtils.setField(f.runtime, "entryProtectionCleanupProofGeneration", 0L);
+            ReflectionTestUtils.setField(f.runtime, "entryProtectionCleanupEpoch", 3L);
             org.dromara.quant.runtime.domain.QuantStrategyPositionState state = ReflectionTestUtils.invokeMethod(f.service,
-                "preparePendingStateForOpen", f.runtime, "LONG", BigDecimal.ONE, new BigDecimal("100"), Instant.now(), "open-policy-v2");
+                "preparePendingStateForOpen", f.runtime, "LONG", BigDecimal.ONE, new BigDecimal("100"), Instant.now(), "open-policy-v2", 0L, 3L);
             assertEquals(0, new BigDecimal("0.05").compareTo(state.getFrozenStopLossRatio()));
             assertTrue(state.getStrategyParamsSnapshot().contains("\"_quantProtectionPolicyVersion\":2"));
         } finally {
