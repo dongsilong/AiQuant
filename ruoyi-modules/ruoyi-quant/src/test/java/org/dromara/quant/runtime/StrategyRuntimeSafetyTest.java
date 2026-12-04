@@ -2091,7 +2091,9 @@ class StrategyRuntimeSafetyTest {
             ReflectionTestUtils.setField(f.runtime, "position", null);
 
             var gateway = (ExchangeGateway) ReflectionTestUtils.getField(f.service, "gateway");
-            when(gateway.queryPositions(nullable(ExchangeGateway.Credential.class), eq("BTCUSDT"))).thenReturn(List.of());
+            when(gateway.queryPositions(nullable(ExchangeGateway.Credential.class), eq("BTCUSDT"))).thenReturn(List.of(
+                new ExchangeGateway.PositionSnapshot("BTCUSDT", "BOTH", BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO,
+                    BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, 10, null, null)));
             when(f.protection.cancelActiveProtectionOrdersForSymbol(3L, "BTCUSDT", true)).thenReturn(true);
 
             assertTrue((boolean) ReflectionTestUtils.invokeMethod(f.service, "cancelStaleProtection", f.runtime));
