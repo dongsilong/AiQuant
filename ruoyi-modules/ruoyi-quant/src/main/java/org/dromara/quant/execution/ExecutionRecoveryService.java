@@ -124,12 +124,13 @@ public class ExecutionRecoveryService {
                     continue;
                 }
                 if ("PAPER".equalsIgnoreCase(recoveryRunMode)) {
-                    if (!"PENDING".equalsIgnoreCase(record.getExecutionStatus()) || !"OPEN".equalsIgnoreCase(record.getOperationType())) {
+                    if (!"OPEN".equalsIgnoreCase(record.getOperationType()) || Boolean.TRUE.equals(record.getPaperSettled())
+                        || !java.util.Set.of("PENDING", "CONFIRMED").contains(record.getExecutionStatus())) {
                         continue;
                     }
                     recordService.markRecoveryAttempt(record);
                     if (paperExecutionRecovery == null) {
-                        throw new IllegalStateException("PAPER 本地结算恢复服务尚未就绪，保留执行记录和容量预留");
+                        throw new IllegalStateException("PAPER 本地持仓恢复服务尚未就绪，保留执行记录和容量预留");
                     }
                     paperExecutionRecovery.recover(record);
                     continue;
