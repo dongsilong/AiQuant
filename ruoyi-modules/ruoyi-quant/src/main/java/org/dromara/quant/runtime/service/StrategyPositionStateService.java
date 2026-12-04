@@ -248,9 +248,7 @@ public class StrategyPositionStateService {
                 if (existing == null) {
                     mapper.insert(state);
                 } else {
-                    state.setId(existing.getId());
-                    state.setVersion(existing.getVersion());
-                    updateExisting(state);
+                    throw new StateConflictException(state.getInstanceId());
                 }
             } else {
                 updateExisting(state);
