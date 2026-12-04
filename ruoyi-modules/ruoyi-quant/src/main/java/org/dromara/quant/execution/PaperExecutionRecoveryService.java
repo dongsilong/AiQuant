@@ -52,10 +52,13 @@ public class PaperExecutionRecoveryService {
                        org.dromara.quant.exchange.ExchangeGateway.OrderResult result,
                        Integer leverageSnapshot, BigDecimal priceTickSizeSnapshot) {
         if (candidate == null || candidate.getId() == null || candidate.getCredentialId() == null
-            || candidate.getClientOrderId() == null || request == null || result == null
+            || !"PAPER".equalsIgnoreCase(candidate.getRunMode()) || !"OPEN".equalsIgnoreCase(candidate.getOperationType())
+            || candidate.getClientOrderId() == null || candidate.getSymbol() == null
+            || request == null || result == null || request.symbol() == null
             || !candidate.getClientOrderId().equals(request.clientOrderId())
+            || !candidate.getClientOrderId().equals(result.clientOrderId())
             || !candidate.getSymbol().equalsIgnoreCase(request.symbol())
-            || result.orderId() != null || !"FILLED".equalsIgnoreCase(result.status())) {
+            || request.reduceOnly() || result.orderId() != null || !"FILLED".equalsIgnoreCase(result.status())) {
             throw new IllegalArgumentException("PAPER 开仓本地结算事实与执行记录不匹配");
         }
         LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
