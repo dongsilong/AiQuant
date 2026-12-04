@@ -71,20 +71,28 @@ class MySqlAtomicConcurrencyTest {
         db.execute("DROP TABLE IF EXISTS quant_strategy_entry_guard");
         db.execute("""
             CREATE TABLE quant_strategy_runtime_lease (
+                id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
                 instance_id BIGINT NOT NULL, credential_id BIGINT NOT NULL, symbol VARCHAR(32) NOT NULL,
-                lease_type VARCHAR(16) NOT NULL, scope_strategy_id BIGINT NOT NULL,
                 owner_token VARCHAR(128) NOT NULL, lease_until DATETIME NOT NULL,
-                create_time DATETIME, update_time DATETIME,
-                UNIQUE KEY uk_lease (credential_id, symbol, lease_type, scope_strategy_id)
+                create_time DATETIME NOT NULL, update_time DATETIME NOT NULL,
+                lease_epoch BIGINT NOT NULL DEFAULT 1,
+                UNIQUE KEY uk_quant_runtime_lease (credential_id, symbol),
+                KEY idx_quant_runtime_lease_until (lease_until)
             ) ENGINE=InnoDB
             """);
-        // Exercise the actual additive upgrade shape against the legacy table,
-        // rather than starting tests with the column already present.
-        db.execute("""
-            ALTER TABLE quant_strategy_runtime_lease
-              ADD COLUMN lease_epoch BIGINT NOT NULL DEFAULT 1
-              COMMENT 'Monotonic owner epoch; increment on lease takeover or expiry'
+        // Exercise the production scope migration against the legacy table.
+        db.update("""
+            INSERT INTO quant_strategy_runtime_lease
+                (instance_id, credential_id, symbol, owner_token, lease_until, create_time, update_time, lease_epoch)
+            VALUES (99, 1, 'ETHUSDT', 'legacy-owner', DATE_SUB(NOW(), INTERVAL 1 SECOND), NOW(), NOW(), 7)
             """);
+        db.execute("ALTER TABLE quant_strategy_runtime_lease ADD COLUMN lease_type VARCHAR(16) NOT NULL DEFAULT 'TRADE' AFTER symbol");
+        db.execute("ALTER TABLE quant_strategy_runtime_lease ADD COLUMN scope_strategy_id BIGINT NOT NULL DEFAULT 0 AFTER lease_type");
+        db.execute("ALTER TABLE quant_strategy_runtime_lease DROP INDEX uk_quant_runtime_lease");
+        db.execute("ALTER TABLE quant_strategy_runtime_lease ADD UNIQUE KEY uk_quant_runtime_lease_scope (credential_id, symbol, lease_type, scope_strategy_id)");
+        assertEquals("TRADE", db.queryForObject("SELECT lease_type FROM quant_strategy_runtime_lease WHERE symbol='ETHUSDT'", String.class));
+        assertEquals(0L, db.queryForObject("SELECT scope_strategy_id FROM quant_strategy_runtime_lease WHERE symbol='ETHUSDT'", Long.class));
+        assertEquals(7L, db.queryForObject("SELECT lease_epoch FROM quant_strategy_runtime_lease WHERE symbol='ETHUSDT'", Long.class));
         db.execute("""
             CREATE TABLE quant_credential (
                 id BIGINT PRIMARY KEY, del_flag INT NOT NULL, credential_runtime_version BIGINT NOT NULL,
@@ -141,11 +149,11 @@ class MySqlAtomicConcurrencyTest {
             """);
         db.execute("""
             CREATE TABLE quant_strategy_entry_guard (
-                id BIGINT AUTO_INCREMENT PRIMARY KEY, credential_id BIGINT NOT NULL,
+                id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY, credential_id BIGINT NOT NULL,
                 symbol VARCHAR(32) NOT NULL, instance_id BIGINT NOT NULL,
-                kline_open_time DATETIME NOT NULL, guard_type VARCHAR(8) NOT NULL,
-                order_id BIGINT, created_at DATETIME NOT NULL,
-                UNIQUE KEY uk_entry_guard (credential_id, symbol, kline_open_time)
+                kline_open_time DATETIME NOT NULL, order_id BIGINT,
+                created_at DATETIME NOT NULL, guard_type VARCHAR(16) NOT NULL DEFAULT 'ENTRY',
+                UNIQUE KEY uk_quant_strategy_entry (credential_id, symbol, kline_open_time)
             ) ENGINE=InnoDB
             """);
         var session = session(source, StrategyRuntimeLeaseMapper.class, StrategyEntryGuardMapper.class);
