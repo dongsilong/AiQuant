@@ -130,6 +130,12 @@ class DualHedgeSignalDispatchServiceTest {
         closedState.setRecoveryRequired(true);
         closedState.setUnsafeRecovery(true);
         when(positionStateService.findByInstanceAndLeg(2L, "LONG")).thenReturn(closedState);
+        QuantStrategyPositionState closedShortState = new QuantStrategyPositionState();
+        closedShortState.setStatus("CLOSED");
+        closedShortState.setPositionQty(BigDecimal.ZERO);
+        closedShortState.setRecoveryRequired(true);
+        closedShortState.setUnsafeRecovery(true);
+        when(positionStateService.findByInstanceAndLeg(2L, "SHORT")).thenReturn(closedShortState);
         when(preparationService.requireReady(3L, "BTCUSDT", 10, "ISOLATED"))
             .thenReturn(new TradingPreparationService.Prepared(new ExchangeGateway.PositionMode(true), null, Long.MAX_VALUE));
 
