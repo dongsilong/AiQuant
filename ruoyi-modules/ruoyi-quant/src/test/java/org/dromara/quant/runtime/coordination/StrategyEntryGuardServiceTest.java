@@ -26,7 +26,12 @@ class StrategyEntryGuardServiceTest {
             "BIGINT NOT NULL, kline_open_time TIMESTAMP NOT NULL, order_id BIGINT, guard_type VARCHAR(16) NOT NULL DEFAULT 'ENTRY', created_at TIMESTAMP NOT NULL, UNIQUE(credential_id,symbol,kline_open_time))");
         // Each mapper call uses a managed SqlSession; no SqlSession is shared between virtual threads.
         var configuration = new Configuration(new Environment("guard-test", new JdbcTransactionFactory(), source));
-        configuration.addMapper(StrategyEntryGuardMapper.class);
+        try (var input = org.apache.ibatis.io.Resources.getResourceAsStream("mapper/quant/StrategyEntryGuardMapper.xml")) {
+            new org.apache.ibatis.builder.xml.XMLMapperBuilder(input, configuration,
+                "mapper/quant/StrategyEntryGuardMapper.xml", configuration.getSqlFragments()).parse();
+        } catch (java.io.IOException ex) {
+            throw new IllegalStateException("无法加载策略开仓保护 Mapper XML", ex);
+        }
         var session = new SqlSessionTemplate(new SqlSessionFactoryBuilder().build(configuration));
         return new TestDatabase(jdbc, session.getMapper(StrategyEntryGuardMapper.class));
     }
