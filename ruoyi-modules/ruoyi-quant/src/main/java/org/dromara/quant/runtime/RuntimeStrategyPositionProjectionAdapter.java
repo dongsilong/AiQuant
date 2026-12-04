@@ -20,7 +20,14 @@ public class RuntimeStrategyPositionProjectionAdapter implements StrategyPositio
     @Override
     public boolean updateFillProjection(long instanceId, String legKey, String cycleKey,
                                         BigDecimal quantity, BigDecimal entryPrice, BigDecimal realizedPnl) {
-        return mapper.updateFillProjection(instanceId, legKey, cycleKey, quantity, entryPrice, realizedPnl) == 1;
+        QuantStrategyPositionState state = mapper.selectOne(new LambdaQueryWrapper<QuantStrategyPositionState>()
+            .eq(QuantStrategyPositionState::getInstanceId, instanceId)
+            .eq(QuantStrategyPositionState::getLegKey, legKey));
+        if (state == null || state.getVersion() == null) {
+            return false;
+        }
+        return mapper.updateFillProjection(instanceId, legKey, cycleKey, quantity, entryPrice, realizedPnl,
+            state.getVersion()) == 1;
     }
 
     @Override
