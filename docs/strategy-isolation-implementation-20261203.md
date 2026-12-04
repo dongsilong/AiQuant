@@ -317,3 +317,15 @@
 - 未运行 Maven/JUnit，未取得 CI 结果。当前环境缺 Maven，且可用 JDK 21 与项目要求 JDK 25 不一致；所有新增测试仅完成源码提交与远程回读。总体进度保持 58%。
 
 - 最终复核补充：UnifiedTradeExecutionServiceTest 进一步断言 PAPER 创建执行记录时传入的 runMode 确为 PAPER，并使用 Mockito InOrder 验证 quant_order 本地账本写入先于专用 PAPER 结算；执行恢复测试同时覆盖历史 run_mode 为空和当前凭证模式已变化两种拒绝跨环境恢复情况。相关测试源码已远程回读，仍未执行。
+
+
+### 2026-12-04 PAPER PENDING 崩溃恢复与容量释放原子化
+
+- 新增 `PaperExecutionRecoveryService`，由 `ExecutionRecoveryService` 对运行模式已持久化且与当前凭证一致的 PAPER OPEN/PENDING 记录调用；PAPER CLOSE、CONFIRMED、UNKNOWN 不进入此专用恢复路径，不调用 Binance 查询。
+- 恢复只处理创建时间至少 5 分钟以前的 PAPER OPEN/PENDING，给同步的本地准备/账本写入留出宽限期，降低恢复任务与仍在执行的本地结算流程竞争的可能。恢复前先锁 `quant_credential` 账户行，再 `SELECT ... FOR UPDATE` 锁定精确执行记录；与 OPEN 创建、容量预留及容量释放使用相同账户行锁顺序。
+- 本地订单事实使用执行记录的确定性 `client_order_id` 精确匹配 `quant_order.client_order_id` 和 `quant_order.idempotency_key`。注意订单账本的 `idempotency_key` 实际存储的是客户端订单号（`OrderLedgerService.upsert`），不等于原始执行记录幂等键；已按真实写入语义修正匹配条件。还核验账户、策略、实例、交易对、FILLED 状态、无交易所订单 ID、原始数量大于零且累计成交数量等于原始数量。唯一且完整时执行 PENDING→CONFIRMED/FILLED，并置 `paper_settled=1`。
+- 若宽限期后完全不存在该客户端订单号对应的本地订单，恢复事务内执行 PENDING→FAILED，再调用容量 Mapper 的 `releaseFailed`，最后检查同一幂等键不再有 RESERVED 容量。执行记录状态迁移、容量释放和残留核验共用同一 `REQUIRES_NEW`、`READ_COMMITTED` 事务；释放失败或仍有 RESERVED 时抛异常回滚，下一轮仍可从 PENDING 重新恢复。没有容量预留的记录允许失败终结（例如进程在 reserve 前退出）。
+- 如果本地订单存在但身份、状态或成交数量不完整，或者同一客户端订单号出现多条记录，则 fail-closed：不确认、不标记失败、不释放容量，保留待恢复状态供后续核验。已存在完整订单账本的崩溃窗口会恢复为 CONFIRMED，不重复生成订单。
+- 新增 Mapper SQL：`selectPaperPendingForUpdate`、`markPaperFailed`、`countReserved`；新增 `PaperExecutionRecoveryServiceTest`，覆盖完整订单恢复、无订单失败并释放、账本冲突保留、容量残留导致恢复失败；扩展 `ExecutionRecoveryServiceTest` 验证 PAPER PENDING 路由到本地恢复且不访问交易所。
+- 本轮新增生产文件 `PaperExecutionRecoveryService.java`；修改 `ExecutionRecoveryService.java`、`QuantExecutionRecordMapper.java/.xml`、`OpenCapacityMapper.java/.xml`；新增测试 `PaperExecutionRecoveryServiceTest.java` 并扩展 `ExecutionRecoveryServiceTest.java`。未新增数据库表或列，无需额外迁移。
+- 验证状态：新增测试源码已提交并远程回读；未运行 Maven/JUnit，未取得 CI 结果。当前可用 JDK 21 与项目要求 JDK 25 不一致，且缺 Maven。特别是账户锁与双 Mapper 同事务回滚行为仍需在目标 MySQL 环境集成验证。总体进度仍保持 58%。
