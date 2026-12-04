@@ -1230,3 +1230,42 @@
 
 - 代码实施：83%（本轮补齐关闭腿交易所条件单快照核验及针对性测试源码）。
 - 验证验收：58%（尚未在 JDK 25/Maven 环境执行测试；GitHub 状态列表为空，不计作通过）。
+
+
+## 本轮实施：交易对级旧状态清理及孤儿首止盈顺序核验（2026-12-04）
+
+### 发现的问题
+
+1. `cancelActiveProtectionOrdersForSymbol(credentialId, symbol, live)` 原先只读取本地 HARD_STOP/LOCAL_STOP/SYMBOL_STOP/FIRST_TP/STEP_TP 记录，不包含 `EXCHANGE_CONDITIONAL`，也不查询交易所活动 Algo 条件单。因此本地账本清空不代表交易所条件保护单清空。
+2. 双开关闭腿恢复原先先调用 `cancelActiveProtectionOrders(positionId, cycleKey)`，再调用 `cancelOrphanProtectionOrders(symbol, side)`。前者新增交易所侧核验后，会将尚未清理的 QFTP 孤儿委托识别为同方向未归属系统委托并阻断；后面的孤儿清理根本无法执行，形成调用顺序冲突。
+
+### 最小修复
+
+- 交易对级清理将本地查询范围扩展至 `EXCHANGE_CONDITIONAL`。
+- LIVE 路径先查询指定 symbol 的活动 Algo 列表：
+  - 必须返回完整非 null 列表，快照交易对必须与请求一致。
+  - 只对 clientAlgoId/algoId 能唯一匹配本地条件单账本的委托调用现有 `cancelProtected`。
+  - 本地无匹配且属于 QHARD/QFTP/QSTEP/QSTOP/QSYM 系统前缀的委托，保持恢复阻断，不自动撤销。
+  - 非系统/人工委托不撤销。
+- 清理本地记录后再次查询交易所活动 Algo 列表；仍有系统前缀委托、查询不完整或快照身份异常均返回失败。
+- 双开关闭腿恢复改为先执行 `cancelOrphanProtectionOrders(credentialId, symbol, leg)`，再执行本地持仓周期清理。这样只有已满足孤儿首止盈清理条件的 QFTP 会先被精确撤销；未满足条件、未知归属或其他系统类型的委托仍会被后续周期级交易所核验阻断。
+- 不改变孤儿清理自身的安全条件：必须是 QFTP、TAKE_PROFIT_MARKET、方向和数量有效、交易所对应方向空仓，且没有未决开仓订单。
+
+### 测试
+
+`ProtectionOrderServiceTest` 新增：
+- `symbolScopedCleanupBlocksWhenUnownedExchangeAlgoProtectionRemains`：未登记 QSTOP 仍活动时，交易对级清理失败且不撤单。
+- `symbolScopedCleanupIgnoresUnrelatedManualAlgoProtection`：人工 Algo 委托不撤销，且不阻断系统清理。
+
+`DualHedgeProtectionLifecycleServiceTest` 调整已有严格顺序断言：
+- 孤儿首止盈清理必须先于当前 positionId/cycleKey 条件单全量核验。
+- 孤儿清理失败时，不继续当前周期清理，也不解除恢复标志。
+- 存活的另一条腿保护恢复仍独立执行。
+
+### 影响范围与验证
+
+- 生产修改：`ProtectionOrderService`、`DualHedgeProtectionLifecycleService`。
+- 测试修改：`ProtectionOrderServiceTest`、`DualHedgeProtectionLifecycleServiceTest`。
+- 未新增数据库结构、网关接口或自动撤销未知委托的逻辑。
+- 代码实施进度：84%；验证验收：58%。
+- 当前环境 JDK 25/Maven 不可用，未执行编译和测试；GitHub Combined Status 为空不代表CI通过。
