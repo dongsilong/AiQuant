@@ -293,6 +293,9 @@ public class TradingPreparationService {
                                         throw new IllegalStateException("查询 Binance 配置后出现持仓，禁止修改保证金或杠杆");
                                     }
                                     if (!state.marginMode.equalsIgnoreCase(current.marginMode())) {
+                                        if (!dispatcher.isCurrentConfigurationTicket(configReservation)) {
+                                            throw new IllegalStateException("LIVE 配置派发票据已失去所有权，拒绝修改保证金模式");
+                                        }
                                         stage = "SET_MARGIN_TYPE";
                                         updateLoadingStage(state, stage);
                                         gateway.setMarginType(state.credential, state.symbol, state.marginMode);
@@ -307,6 +310,9 @@ public class TradingPreparationService {
                                         throw new IllegalStateException("准备期间出现持仓，禁止修改杠杆");
                                     }
                                     if (current.leverage() != state.leverage) {
+                                        if (!dispatcher.isCurrentConfigurationTicket(configReservation)) {
+                                            throw new IllegalStateException("LIVE 配置派发票据已失去所有权，拒绝修改杠杆");
+                                        }
                                         stage = "SET_LEVERAGE";
                                         updateLoadingStage(state, stage);
                                         gateway.setLeverage(state.credential, state.symbol, state.leverage);
