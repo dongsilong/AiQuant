@@ -153,10 +153,10 @@ class ProtectionTargetCoordinatorTest {
             lease.prepare(replacement, 0, original, ignored -> { });
             assertThrows(IllegalStateException.class, () -> lease.markOrderTerminal(order(2)));
 
-            var state = lease.state();
-            assertEquals(1L, state.currentOrderId());
-            assertEquals(1L, state.previousOrderId());
-            assertEquals(2L, state.pendingOrderId());
+            var state = f.jdbc.queryForMap("SELECT current_order_id,previous_order_id,pending_order_id FROM quant_protection_target");
+            assertEquals(1L, ((Number) state.get("current_order_id")).longValue());
+            assertEquals(1L, ((Number) state.get("previous_order_id")).longValue());
+            assertEquals(2L, ((Number) state.get("pending_order_id")).longValue());
         }
     }
 
