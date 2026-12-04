@@ -47,5 +47,14 @@ jobs:
           java-version: '25'
           cache: maven
 
+      - name: Verify migration idempotency on MySQL 8.4
+        env:
+          MYSQL_HOST: 127.0.0.1
+          MYSQL_PORT: 3306
+          MYSQL_USER: root
+          MYSQL_PASSWORD: only_for_ci
+          MYSQL_DATABASE: aiquant_migration_test
+        run: bash ./script/sql/quant/ci-migration-idempotency.sh
+
       - name: Run quant module tests and required modules
         run: bash ./mvnw -B -ntp -pl ruoyi-modules/ruoyi-quant -am test -Dmaven.test.skip=false
