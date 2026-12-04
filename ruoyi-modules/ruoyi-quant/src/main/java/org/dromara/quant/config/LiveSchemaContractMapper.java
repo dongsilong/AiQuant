@@ -13,6 +13,10 @@ public interface LiveSchemaContractMapper {
 
     List<String> uniqueContracts();
 
+    List<String> primaryContracts();
+
+    List<String> dispatchColumns();
+
     List<String> leaseEpochColumns();
 
     List<String> entryGuardColumns();
