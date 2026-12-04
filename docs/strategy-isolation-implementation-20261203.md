@@ -1563,3 +1563,33 @@ JUnit/Maven仍未执行；MySQL事务与并发集成测试待环境验证。
 
 - 代码实施：92%。
 - 验证验收：58%。
+
+
+## 本轮审查：开仓接受、成交分配与策略持仓投影恢复链路（2026-12-04）
+
+### 审查范围
+
+沿开仓订单派发继续检查 `ExecutionRecordService`、`UnifiedTradeExecutionService`、`StrategyOrderAcceptanceJournal`、`LiveOrderDispatcher`、`StrategyFillAllocationService`、`StrategyPositionProjectionService`、`StrategyFillReplayService` 和 `ExecutionRecoveryService`。
+
+### 核验结论
+
+1. **订单接受不是持仓创建。** 统一执行先持久化 PENDING 执行记录，再发出交易所请求。交易所接受后，`StrategyOrderAcceptanceJournal.persist()` 在一个 Spring 事务中写入订单账本和不可变策略订单意图；该事务失败时不会把订单接受事实伪装为本地成功。
+2. **调度票据不会因本地落账失败而提前释放。** `LiveOrderDispatcher.acknowledged()` 只有在订单账本与订单来源记录已持久化后才执行；失败时事务回滚并保留派发阻断。执行流程异常路径将已尝试但结果不确定的请求标记 UNKNOWN，不允许按未发送释放。
+3. **成交分配具备唯一键和不可变事实核验。** `StrategyFillAllocationService.allocate()` 按交易所 tradeId 写入分账；并发重复键只有在既有分账事实完全一致时才接受，否则隔离冲突。
+4. **成交分配和策略库存投影采用可恢复的分阶段提交。** 分账先持久化；投影尚未READY时保留已分配事实并抛出 ProjectionPendingException，后续重放可再次进入投影。投影本身通过 TransactionTemplate 在单个事务中锁定实例库存、校验不可变订单意图、写入成交事件、更新库存CAS、同步Runtime持仓投影并推进游标。任何不变量失败均回滚该投影事务。
+5. **重复成交重放不重复增加库存。** 投影按 credential+symbol+tradeId 检查已有不可变成交；完全一致的重复事实只验证游标并按需校准Runtime投影，不再次应用成交数量。
+6. **历史恢复不猜测策略归属。** `StrategyFillReplayService` 要求订单、实例、策略和不可变来源意图一致；缺少来源或事实冲突的成交进入隔离，不从账户聚合持仓反推策略归属。
+7. **执行结果恢复不把 ACCEPTED/UNKNOWN 当成交。** `ExecutionRecoveryService` 查询精确订单及历史事实，部分成交且订单仍未终结时保持阻断；缺少完整历史不能证明订单不存在。
+
+### 生产改动判断
+
+本轮未发现需要通过新增 `quant_position` INSERT 或把远程交易所调用纳入数据库事务来修复的生产缺陷。交易所订单与本地数据库无法组成分布式原子事务；当前采用“先持久化派发意图、远程派单、事务化记录接受事实、成交事实分配与投影、精确恢复”的补偿式一致性设计，方向正确。将 Binance HTTP 调用包进数据库事务反而会延长锁持有时间且不能消除远端成功/本地回滚窗口。
+
+现有测试源码覆盖订单账本/来源意图事务边界、分账幂等、重复键竞态、投影失败和 UNKNOWN 恢复等关键场景；本轮未增加重复测试。
+
+### 验证限制
+
+本轮为源码与测试覆盖审查，没有修改生产代码。相关 JUnit/Maven 测试尚未执行；数据库事务和并发集成行为仍需 JDK 25 + Maven + MySQL 环境实际验证。
+
+- 代码实施：92%（本轮未改变）。
+- 验证验收：58%（本轮未改变）。
