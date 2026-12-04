@@ -1381,3 +1381,40 @@ Binance 适配器已有测试覆盖：
 
 - 代码实施：86%（本轮审查未修改生产代码）。
 - 验证验收：58%（已有测试源码尚未在本环境运行；JDK 25/Maven不可用）。
+
+
+## 本轮审查：QFTP 触发、终态部分成交与双开周期归属（2026-12-04）
+
+### 核查范围
+
+- `ProtectionOrderService.persistVerifiedTriggeredProtection()`：Algo FINISHED 到实际子订单的身份和成交核验。
+- `ProtectionOrderJournalService.bindChild()`：Algo→子订单的唯一绑定、持仓周期归属及不可变成交角色。
+- `ProtectionOrderJournalService.priorProtectionExecutedAfter()`：旧保护单成交是否能解释新 Algo 数量减少。
+- `DualHedgeProtectionCycleCloseVerifier.verifyProtectionChildExecution()` 和 `verifyProtectionCycleClose()`：双开策略对保护成交的独立交易账本核验。
+- `ProtectionOrderServiceTest`、`ProtectionOrderJournalServiceTest`、`DualHedgeProtectionCycleCloseVerifierTest`：对应测试覆盖。
+
+### 核查结论
+
+1. Algo FINISHED 不会直接被当作撤单完成。必须存在精确 actualOrderId，并查询到对应 MARKET 子订单；Algo ID、clientAlgoId、symbol、方向、positionSide、订单类型、原始数量、成交数量均需匹配。
+2. 子订单仍为 NEW/PARTIALLY_FILLED 时，不会把它当作可恢复终态。保护服务保留 UNKNOWN 派发门禁，调用方不能沿用撤单前持仓快照继续创建替代保护。
+3. 子订单为 FILLED 且足额成交，或 CANCELED/EXPIRED/REJECTED 且有严格大于零、小于原始数量的终态部分成交，才会持久化 FINISHED/PARTIALLY_FILLED。终态部分成交保留真实 executedQuantity，不按原始委托量计成交。
+4. `bindChild()` 在事务中将唯一子订单绑定到保护单，并冻结 credential、strategy、instance、positionId、positionCycleKey、symbol、positionSide 等来源。冲突会回滚，不允许仅凭交易所子订单存在就把成交归给当前持仓周期。
+5. 新 Algo 数量小于本地原始保护数量时，`priorProtectionExecutedAfter()`只累计同 credential、positionId、positionCycleKey、symbol、positionSide 的其他保护单；子订单必须唯一、创建时间晚于当前 Algo 创建时间、成交量与父保护单记录一致，且订单状态为完整成交或终态部分成交。旧周期或人工平仓不会用于解释数量差。
+6. 双开策略 verifier 会再按交易账本核验实际子订单成交方向、positionSide 和 executedQuantity；周期平仓核验同时校验策略实例归属、保护子订单唯一性、交易所订单事实及交易账本。
+7. 交易所子订单已部分成交但仍活动时，保护成交日志可以记录已观察到的事实，但派发门禁不释放；待子订单达到终态并完成账本核验后才继续恢复。这避免持仓快照尚未同步时提前重建保护。
+
+### 已有测试证据
+
+- `cancelRaceWithTerminalPartialProtectionFillPersistsPartialFillBeforeReleasingTicket`：终态部分成交先持久化，再确认派发票据。
+- `cancelRaceWithNonTerminalProtectionChildKeepsDispatchTicketUnknown`：子订单仍活动时保持 UNKNOWN。
+- `priorHedgeTerminalProtectionFillContributesToReducedAlgoQuantity`：前一保护单的终态部分成交可以解释新 Algo 数量减少。
+- `legacyHedgeProtectionChildWithSyntheticReduceOnlyStillCountsVerifiedFill`：兼容旧账本记录，但仍要求方向和成交事实吻合。
+- `acceptsMixedActiveCloseAndProtectionFillsWhenCycleTotalMatches`：保护成交与策略平仓成交合计匹配时才通过周期核验。
+- `rejectsMissingProtectionChildOrder`、`rejectsUnknownActiveCloseExecutionInsteadOfCountingItsFill`：缺少子订单或执行状态未知时拒绝周期完成。
+
+### 结论与进度
+
+本轮未发现需要修改的生产逻辑缺陷；现有链路对部分成交、持仓同步延迟和跨周期归属均采取失败关闭。本轮仅更新审查记录，不将已有测试源码计为已执行验证。
+
+- 代码实施：86%（本轮未修改生产代码）。
+- 验证验收：58%（测试源码仍未在本环境运行；JDK 25/Maven不可用）。
