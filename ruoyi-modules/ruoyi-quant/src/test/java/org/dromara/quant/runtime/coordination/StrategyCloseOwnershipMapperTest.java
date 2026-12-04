@@ -39,7 +39,10 @@ class StrategyCloseOwnershipMapperTest {
             """);
 
         var config = new Configuration();
-        config.addMapper(StrategyCloseOwnershipMapper.class);
+        try (var input = org.apache.ibatis.io.Resources.getResourceAsStream("mapper/quant/StrategyCloseOwnershipMapper.xml")) {
+            new org.apache.ibatis.builder.xml.XMLMapperBuilder(input, config,
+                "mapper/quant/StrategyCloseOwnershipMapper.xml", config.getSqlFragments()).parse();
+        }
         var factory = new SqlSessionFactoryBean();
         factory.setDataSource(source);
         factory.setConfiguration(config);
