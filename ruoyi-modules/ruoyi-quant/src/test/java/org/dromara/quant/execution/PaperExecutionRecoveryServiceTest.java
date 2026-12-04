@@ -133,14 +133,14 @@ class PaperExecutionRecoveryServiceTest {
         when(executions.selectPaperPendingForUpdate(eq(10L), any())).thenReturn(record());
         when(orders.selectList(any())).thenReturn(List.of());
         when(executions.markPaperFailed(eq(10L), any())).thenReturn(1);
-        when(capacity.countReserved(1L, "paper-open-10")).thenReturn(0);
+        when(capacity.countReserved(1L, "paper-open-original-key")).thenReturn(0);
 
         service(executions, capacity, orders).recover(record());
 
         var order = inOrder(executions, capacity);
         order.verify(executions).markPaperFailed(eq(10L), any());
-        order.verify(capacity).releaseFailed(1L, "paper-open-10");
-        order.verify(capacity).countReserved(1L, "paper-open-10");
+        order.verify(capacity).releaseFailed(1L, "paper-open-original-key");
+        order.verify(capacity).countReserved(1L, "paper-open-original-key");
     }
 
     @Test
@@ -170,10 +170,10 @@ class PaperExecutionRecoveryServiceTest {
         when(executions.selectPaperPendingForUpdate(eq(10L), any())).thenReturn(record());
         when(orders.selectList(any())).thenReturn(List.of());
         when(executions.markPaperFailed(eq(10L), any())).thenReturn(1);
-        when(capacity.countReserved(1L, "paper-open-10")).thenReturn(1);
+        when(capacity.countReserved(1L, "paper-open-original-key")).thenReturn(1);
 
         assertThrows(IllegalStateException.class, () -> service(executions, capacity, orders).recover(record()));
 
-        verify(capacity).releaseFailed(1L, "paper-open-10");
+        verify(capacity).releaseFailed(1L, "paper-open-original-key");
     }
 }
