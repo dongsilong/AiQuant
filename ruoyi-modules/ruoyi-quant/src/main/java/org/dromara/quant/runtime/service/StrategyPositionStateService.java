@@ -188,6 +188,24 @@ public class StrategyPositionStateService {
     }
 
     /**
+     * 成交事实已确认并建立持仓状态后，统一保持保护安装门禁。
+     * 策略专属恢复标记仍由调用方维护。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void markOpenAwaitingProtection(QuantStrategyPositionState state) {
+        if (state == null) {
+            return;
+        }
+        if (!"OPEN".equals(state.getStatus()) || state.getPositionQty() == null
+            || state.getPositionQty().signum() <= 0) {
+            throw new IllegalStateException("开仓保护门禁只能应用于已确认的非空 OPEN 持仓");
+        }
+        state.setExchangeProtectionReady(false);
+        state.setRecoveryRequired(true);
+        save(state);
+    }
+
+    /**
      * 清除已完成执行的公共待处理订单事实。
      * 双开策略的 pendingTargetQuantity 属于腿级执行目标，由策略侧单独清除。
      */
