@@ -657,3 +657,15 @@
 - 修改文件：`LiveOrderDispatcher.java`、`TradingPreparationService.java`、`TradingPreparationServiceTest.java`、`LiveOrderDispatcherTest.java` 和本实施文档。未修改 TESTNET/PAPER 路径、策略规则、Mapper SQL或数据库结构。
 - 测试源码已提交并远程回读；Maven/JDK25限制仍在，JUnit和构建未运行，CI状态需以实际检查为准。真实多节点并发及Binance TESTNET验证仍未完成。
 - 总体代码实施进度维持74%；验证验收进度维持58%。新增测试源码不计为测试执行或集成验收完成。
+
+
+### 2026-12-04 CONFIG_SETTINGS 跨节点恢复租约方案评估：不引入无法提供外部 fencing 的伪安全租约
+
+- 审查现有 `quant_strategy_runtime_lease`：已有 `owner_token`、单调 `lease_epoch`、数据库时钟 `lease_until`，策略订单派发通过 `claimWithLease` 在数据库原子校验租约代次。但该租约以策略运行实例为主体；`beginConfigurationChange()` 不携带 instanceId/ownerToken/epoch，配置准备也不应假设只属于某一个策略实例，因此不能直接复用 TRADE/COMPUTE 租约作为账户配置恢复所有权。
+- 审查 `quant_trade_history_collection_lease`：已有独立 owner token、epoch、数据库时钟续租和释放CAS，但它只协调成交历史采集任务，不能为 Binance 配置写请求提供隔离；复制一张相似租约表也只能阻止两个恢复者同时执行，不能阻止原始配置发送线程继续执行。
+- 关键结论：Binance 的保证金模式/杠杆设置API不接收 AiQuant 自己生成的 fencing token。数据库租约只能在发送前检查持有权，无法让 Binance 拒绝已经失去租约的旧节点请求。即使使用 ownerToken+epoch+TTL+续租，仍存在“旧节点检查通过后暂停，租约过期并由新节点恢复，旧节点恢复运行后继续发出HTTP请求”的窗口。单独新增 recovery lease、JVM锁或写入前再查一次数据库都不能严格消除此问题。
+- 还存在请求超时不等于交易所请求终止的问题：旧配置请求可能已到达 Binance，但客户端超时/进程退出；恢复节点查询时仍看到旧配置并完成新目标配置，随后旧请求迟到生效，覆盖新目标。因而只在本地记录 UNKNOWN 或恢复租约到期也不能证明远端请求已经静止。
+- 不采用“只给恢复线程加租约”的方案，也不复用策略运行租约伪装成配置发送者租约；这会增加字段/迁移/续租线程，却无法提供承诺的跨节点安全性。当前派发guard仍保持 fail-closed，不按TTL自动释放。
+- 严格安全的边界：只有在能够证明旧发送进程/请求不再可能继续影响交易所后，才允许将旧配置票据交给新发送者。可行的运营级降级是：对进程崩溃遗留且无法证明请求终止的 CONFIG_SETTINGS 票据保持阻断，先确认原节点已停止并等待其在途请求最大时限，再由人工精确复核/恢复；不能自动仅凭租约过期接管。若未来需要自动高可用接管，必须有交易所侧 fencing/idempotency/version 条件，或由可强制终止旧执行者的单写者代理提供可证明的执行者隔离；普通数据库租约本身不够。
+- 本轮为架构审查与决策记录，无生产代码、Mapper SQL、数据库结构或测试源码修改。避免引入没有安全收益的新表/字段。下一步应审查现有 CONFIG_SETTINGS 对 `DISPATCHING`、`UNKNOWN`、`CONFIG_APPLIED` 的自动恢复准入条件，重点判断哪些状态能证明原请求已经结束；对无法证明的状态应保持阻断，而不是以租约过期推断安全。
+- 总体代码实施进度维持74%；验证验收进度维持58%。本轮不增加进度：仅完成设计边界审查，尚无构建、自动化测试或交易所验证。
