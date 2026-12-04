@@ -3,6 +3,8 @@ DELIMITER $
 DROP PROCEDURE IF EXISTS migrate_dual_hedge_position_state$
 CREATE PROCEDURE migrate_dual_hedge_position_state()
 BEGIN
+    DECLARE v_index_columns varchar(512);
+    DECLARE v_index_non_unique int;
     IF NOT EXISTS (
         SELECT 1 FROM information_schema.tables
         WHERE table_schema = DATABASE() AND table_name = 'quant_strategy_position_state'
@@ -55,14 +57,33 @@ BEGIN
         WHERE table_schema=DATABASE() AND table_name='quant_strategy_position_state'
           AND index_name='uk_quant_strategy_position_state_instance'
     ) THEN
+        SELECT GROUP_CONCAT(column_name ORDER BY seq_in_index SEPARATOR ','), MIN(non_unique)
+          INTO v_index_columns, v_index_non_unique
+        FROM information_schema.statistics
+        WHERE table_schema=DATABASE() AND table_name='quant_strategy_position_state'
+          AND index_name='uk_quant_strategy_position_state_instance';
+        IF v_index_columns <> 'instance_id' OR v_index_non_unique <> 0 THEN
+            SIGNAL SQLSTATE '45000'
+                SET MESSAGE_TEXT = 'Dual hedge state migration blocked: unexpected definition for uk_quant_strategy_position_state_instance';
+        END IF;
         ALTER TABLE quant_strategy_position_state DROP INDEX uk_quant_strategy_position_state_instance;
     END IF;
 
-    IF NOT EXISTS (
+    IF EXISTS (
         SELECT 1 FROM information_schema.statistics
         WHERE table_schema=DATABASE() AND table_name='quant_strategy_position_state'
           AND index_name='uk_quant_strategy_position_state_instance_leg'
     ) THEN
+        SELECT GROUP_CONCAT(column_name ORDER BY seq_in_index SEPARATOR ','), MIN(non_unique)
+          INTO v_index_columns, v_index_non_unique
+        FROM information_schema.statistics
+        WHERE table_schema=DATABASE() AND table_name='quant_strategy_position_state'
+          AND index_name='uk_quant_strategy_position_state_instance_leg';
+        IF v_index_columns <> 'instance_id,leg_key' OR v_index_non_unique <> 0 THEN
+            SIGNAL SQLSTATE '45000'
+                SET MESSAGE_TEXT = 'Dual hedge state migration blocked: unexpected definition for uk_quant_strategy_position_state_instance_leg';
+        END IF;
+    ELSE
         ALTER TABLE quant_strategy_position_state
             ADD UNIQUE INDEX uk_quant_strategy_position_state_instance_leg (instance_id, leg_key);
     END IF;
