@@ -6348,7 +6348,7 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                     } catch (org.dromara.quant.runtime.service.StrategyPositionStateService.StateConflictException ex) {
                         QuantStrategyPositionState latestState = stateService.findByInstance(runtime.instance.getId());
                         if (latestState != null && Objects.equals(latestState.getPositionId(), positionId)
-                            && Objects.equals(latestState.getPositionCycleKey(), expectedState.getPositionCycleKey())
+                            && Objects.equals(latestState.getPositionCycleKey(), positionCycleKey)
                             && "CLOSED".equals(latestState.getStatus())
                             && (latestState.getPositionQty() == null || latestState.getPositionQty().signum() == 0)
                             && latestState.getPendingAction() == null) {
