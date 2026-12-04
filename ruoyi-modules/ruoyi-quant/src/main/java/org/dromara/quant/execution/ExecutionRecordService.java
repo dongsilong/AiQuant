@@ -40,7 +40,7 @@ public class ExecutionRecordService {
     /**
      * 兼容不涉及 OPEN 派发的轻量单测构造；生产环境使用注入事务管理器的构造器。
      */
-    ExecutionRecordService(QuantExecutionRecordMapper mapper) {
+    public ExecutionRecordService(QuantExecutionRecordMapper mapper) {
         this.mapper = mapper;
         this.transaction = null;
     }
@@ -115,6 +115,9 @@ public class ExecutionRecordService {
                 return transaction.execute(status -> {
                     if (mapper.lockCredential(credentialId) == null) {
                         throw new IllegalStateException("开仓账户不存在，拒绝创建执行记录");
+                    }
+                    if (mapper.countReservedCapacity(credentialId, idempotencyKey) == 0) {
+                        throw new IllegalStateException("开仓容量预留已释放或不存在，拒绝创建执行记录");
                     }
                     mapper.insert(entity);
                     return entity;
