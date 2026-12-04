@@ -369,7 +369,7 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
         QuantExecutionRecordReservation reservation;
         try {
             reservation = reserve(operationType, credentialId, strategyId, strategyInstanceId, symbol, idempotencyKey,
-                exchangeClientOrderId(idempotencyKey), classifiedStrategyOpen);
+                exchangeClientOrderId(idempotencyKey), runMode, classifiedStrategyOpen);
         } catch (ExecutionOutcomeException ex) {
             throw ex;
         } catch (RuntimeException ex) {
@@ -571,7 +571,10 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
                 log.debug("交易所下单耗时 credentialId={} symbol={} elapsedMillis={}", credentialId, symbol,
                     java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - orderStarted));
             }
-            executionRecordService.accepted(reservation.record(), exchangeResult.orderId(), exchangeResult.status());
+            boolean paperExecution = "PAPER".equalsIgnoreCase(runMode);
+            if (!paperExecution) {
+                executionRecordService.accepted(reservation.record(), exchangeResult.orderId(), exchangeResult.status());
+            }
             recordDecision(operationType, credentialId, strategyId, strategyInstanceId, symbol, idempotencyKey, runMode, "PARTIALLY_FILLED".equals(exchangeResult.status()) ?
                 "PARTIALLY_FILLED" : "ACCEPTED", "交易所已受理，等待成交事实", request, exchangeResult, null, null);
             try {
@@ -590,6 +593,9 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
                     orderLedgerService.upsert(credentialId, strategyId, strategyInstanceId, request, exchangeResult,
                         openCommand == null ? null : openCommand.leverage() == null ? 1 : openCommand.leverage(),
                         openCommand == null || openCommand.symbolRule() == null ? null : openCommand.symbolRule().priceTickSize());
+                }
+                if (paperExecution) {
+                    executionRecordService.paperSettled(reservation.record());
                 }
             } catch (RuntimeException ledgerEx) {
                 // 交易所已经返回订单结果；本地账本失败不能把执行事实改写为 FAILED。由恢复/对账补齐账本。
@@ -741,7 +747,7 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
      * 抢占执行幂等记录并判断当前调用是否拥有执行权。
      */
     private QuantExecutionRecordReservation reserve(String operationType, Long credentialId, Long strategyId, Long strategyInstanceId, String symbol, String idempotencyKey,
-                                                    String clientOrderId, boolean classifiedStrategyOpen) {
+                                                    String clientOrderId, String runMode, boolean classifiedStrategyOpen) {
         if (credentialId == null) {
             throw new IllegalArgumentException("缺少凭证ID");
         }
@@ -749,7 +755,7 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
         if (existing != null) {
             return existingReservation(existing, classifiedStrategyOpen);
         }
-        var record = executionRecordService.tryCreatePending(credentialId, strategyId, strategyInstanceId, operationType, symbol, idempotencyKey, clientOrderId);
+        var record = executionRecordService.tryCreatePending(credentialId, strategyId, strategyInstanceId, operationType, symbol, idempotencyKey, clientOrderId, runMode);
         if (record != null) {
             return new QuantExecutionRecordReservation(record, true, null);
         }
