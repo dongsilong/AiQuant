@@ -36,7 +36,8 @@ class PaperExecutionRecoveryServiceTest {
         record.setOperationType("OPEN");
         record.setRunMode("PAPER");
         record.setSymbol("BTCUSDT");
-        record.setIdempotencyKey("paper-open-10");
+        record.setIdempotencyKey("paper-open-original-key");
+        record.setClientOrderId("paper-client-id");
         record.setExecutionStatus("PENDING");
         return record;
     }
@@ -47,7 +48,8 @@ class PaperExecutionRecoveryServiceTest {
         order.setStrategyId(2L);
         order.setStrategyInstanceId(3L);
         order.setSymbol("BTCUSDT");
-        order.setIdempotencyKey("paper-open-10");
+        order.setClientOrderId("paper-client-id");
+        order.setIdempotencyKey("paper-client-id");
         order.setStatus("FILLED");
         order.setOriginalQuantity(BigDecimal.ONE);
         order.setExecutedQuantity(BigDecimal.ONE);
