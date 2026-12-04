@@ -115,6 +115,23 @@ class LiveOrderDispatcherTest {
     }
 
     @Test
+    void staleConfigurationReservationCannotAuthorizeWritesAfterNewTicketTakesGuard() throws Exception {
+        var f = fixture();
+        var oldReservation = f.first().beginConfigurationChange(1L, "BTCUSDT", "old-config", "ISOLATED", 10);
+        assertTrue(f.first().isCurrentConfigurationTicket(oldReservation));
+        f.first().unknown(oldReservation.ticket());
+
+        assertTrue(f.other().recoveredConfigurationFromExchange(1L, "BTCUSDT", "old-config",
+            "SETTINGS:ISOLATED:10", "ISOLATED", 10));
+        var newReservation = f.other().beginConfigurationChange(1L, "BTCUSDT", "new-config", "CROSSED", 5);
+
+        assertFalse(f.first().isCurrentConfigurationTicket(oldReservation));
+        assertTrue(f.other().isCurrentConfigurationTicket(newReservation));
+        assertEquals("new-config", f.jdbc().queryForObject(
+            "SELECT active_dispatch_key FROM quant_live_dispatch_guard WHERE credential_id=1 AND symbol='BTCUSDT'", String.class));
+    }
+
+    @Test
     void conflictingStrategyBindingsPreventLiveIntentMigration() throws Exception {
         var f = fixture();
         var initial = f.first().beginConfigurationChange(1L, "BTCUSDT", "initial-5x", "ISOLATED", 5);
