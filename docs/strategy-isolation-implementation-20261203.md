@@ -520,3 +520,13 @@
 - 现有恢复路径 `recoverProtectionCreate()` 通过精确 clientAlgoId 查询本地意图并核验交易所事实；无法确认时保持账户交易对派发阻断。未发现应在CAS失败处自动清除目标pending或自动重试的安全依据，因此不修改生产代码。
 - 测试尚未运行；Maven/JDK25限制仍在。当前测试验证服务分支行为，尚未通过真实多线程并发集成测试证明两个服务实例争抢同一保护意图的完整时序。
 - 本轮修改仅测试文件和实施文档；总体代码实施进度维持70%，验证进度维持58%。
+
+### 2026-12-04 保护创建恢复同步目标账本
+
+- 审查确认：`recoverProtectionCreate()`此前调用 `confirmOnExchange(..., false)`，成功时会将本地保护单更新为 `WORKING` 并通过精确 `clientOrderId`/Algo ID 核验后释放创建派发票据，但该启动恢复路径没有取得 `ProtectionTargetCoordinator.Lease`，也没有将同一意图写入目标账本的 `current_order_id`、清空 `pending_order_id`。
+- 风险：交易所保护单已生效、派发票据已释放，但目标账本仍保留pending。后续同一保护类型调用 `prepare()` 会因 pending 未清理而持续抛 `PendingTargetException`，形成保护目标账本与订单账本不一致。
+- 最小修复：`recoverProtectionCreate()`基于本地意图的 positionId、symbol、positionSide、positionCycleKey 构造恢复作用域，通过现有 `coordinated()` 取得相同目标租约；完成原有交易所精确核验后，仅当本地意图已变为 `WORKING` 时调用该租约的 `confirmed(local, stepIndex)`，再判断创建派发票据是否已释放。未改变交易所请求、订单身份或UNKNOWN重试策略。
+- 新增 `ProtectionOrderServiceTest.startupRecoveryConfirmsThePersistentProtectionTargetBeforeReturningSuccess`：使用真实H2/MyBatis `ProtectionTargetCoordinator`，先持久化pending目标，再模拟交易所返回与本地身份一致的活动保护单；断言启动恢复后current指向原订单ID、pending/previous清空、本地状态为WORKING，且不重新创建订单。
+- 若目标账本确认事务失败，恢复方法返回失败并保持启动阻断；目标pending仍保留，后续同类保护目标无法生成第二份意图。派发票据的精确交易所核验仍遵循原逻辑。
+- 测试尚未运行；Maven/JDK25限制仍在。H2测试覆盖目标账本恢复路径，不替代MySQL真实事务与Binance联调验证。
+- 本轮生产代码、测试和文档均已提交；总体代码实施进度更新为71%，验证验收进度维持58%。
