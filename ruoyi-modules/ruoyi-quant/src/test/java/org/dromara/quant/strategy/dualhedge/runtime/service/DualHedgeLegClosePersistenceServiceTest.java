@@ -37,7 +37,7 @@ class DualHedgeLegClosePersistenceServiceTest {
         verify(stateService).markClosedAwaitingCandleFence(state);
         InOrder order = inOrder(positionMapper, roundService, stateService);
         order.verify(positionMapper).updatePositionQuantityIfUnchanged(eq(201L), eq(3L), eq("BTCUSDT"), eq("LONG"),
-            eq(new BigDecimal("2")), eq(position.getUpdatedAt()), eq(BigDecimal.ZERO), any());
+            eq(new BigDecimal("2")), eq(LocalDateTime.of(2026, 12, 4, 12, 0)), eq(BigDecimal.ZERO), any());
         order.verify(roundService).markLegClosed("round-1", "LONG");
         order.verify(stateService).markClosedAwaitingCandleFence(state);
     }
