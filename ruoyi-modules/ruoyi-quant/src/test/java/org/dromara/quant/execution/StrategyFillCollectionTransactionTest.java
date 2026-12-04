@@ -111,7 +111,7 @@ class StrategyFillCollectionTransactionTest {
         var allocations = session.getMapper(StrategyFillAllocationMapper.class);
         var cursorMapper = session.getMapper(StrategyFillSyncCursorMapper.class);
         var journalService = new StrategyFillJournalService(
-            journal, new StrategyFillAllocationService(allocations), mock(QuantOrderMapper.class));
+            journal, new StrategyFillAllocationService(allocations, mock(StrategyPositionProjectionService.class)), mock(QuantOrderMapper.class));
         var order = new QuantOrder();
         order.setCredentialId(1L);
         order.setSymbol("BTCUSDT");
