@@ -2159,3 +2159,12 @@ JUnit/Maven和真实 MySQL 多节点崩溃恢复测试尚未执行；H2/Mockito�
 - `LiveSchemaContractMapper.xml` 的 `uniqueContracts` 查询现在排除包含前缀列的唯一索引（`SUM(sub_part IS NOT NULL)=0`）。
 - 这样即使某个唯一索引的列名和顺序看似匹配，只要它实际是前缀唯一索引，就不会被 LIVE 启动守卫认定为完整唯一性契约。
 - 该改动由 Run 99（`47389430690`，head `b542bf0`）执行验证；截至记录时仍在运行，不能标记通过。
+
+### 双开腿状态列约束进一步收紧
+
+复核迁移与 LIVE 启动守卫时发现，腿状态列除了 VARCHAR(40) 外，还必须保证 NOT NULL，并保持默认值 `NOT_STARTED`。本轮补齐：
+- LIVE 元数据查询同时要求 `is_nullable='NO'`。
+- `V20261203_01` 在列长度、类型或可空性不符合要求时修正；即使长度和可空性正确，只要默认值不是 `NOT_STARTED` 也会修正。
+- CI fixture 增加“正确长度但错误默认值”的部分 schema drift 场景，执行迁移后断言默认值恢复。
+- 对应提交：`a53e3f779a08fc15ee19e386636a3a7f1c4283c0`、`ec2503dcb379b6955a3359f1c61ad8006d86c286`、`5663c385af68364f0c4f4db577b64f3495c0eddc`、`bfdae4bc8e4090a32fbe9794f85a2bae913a6014`。
+- 最新 Run 103：`47389683126`，head `5663c385`；尚待 MySQL 迁移检查与 Maven 测试最终结果。
