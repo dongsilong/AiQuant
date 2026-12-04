@@ -45,6 +45,7 @@ public interface OpenCapacityMapper {
     List<Map<String, Object>> marginReservations(@Param("credentialId") Long credentialId);
 
     int releaseFailed(@Param("credentialId") Long credentialId, @Param("key") String key);
+    int countReserved(@Param("credentialId") Long credentialId, @Param("key") String key);
 
     int releaseNotDispatched(@Param("credentialId") Long credentialId, @Param("key") String key);
 }
