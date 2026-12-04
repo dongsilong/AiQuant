@@ -1448,3 +1448,29 @@ DualHedgeLocalProtectionService.findPositionQuantity() 原先只筛选目标 LON
 - 验证验收：58%。
 
 测试夹具复核补充：依据 ExchangeGateway.PositionSnapshot 的实际 12 字段构造器修正新增快照测试参数，避免测试源码与记录类型签名不一致。该修正已提交，仍待 JDK 25/Maven 环境实际编译执行。
+
+
+## 本轮审查：交易所外部部分减仓的本地双投影原子性（2026-12-04）
+
+### 发现
+
+DualHedgeLocalProtectionService.reconcileExchangePositionChange() 在确认外部部分减仓后，先调用 positionMapper.updateById(position)，再独立调用 stateService.save(state)。两次写入没有共同的事务边界，且原代码忽略持仓投影 updateById 的影响行数。进程若在两次写入之间退出，或持仓更新未命中，quant_position 与 quant_strategy_position_state 会分离。
+
+### 修复
+
+- 将已核验的外部部分减仓持久化集中到 DualHedgeLegClosePersistenceService.persistVerifiedExchangePartialPosition()。
+- 在一个 Spring 事务中校验实例、轮次、持仓 ID、交易对、方向和快照剩余数量。
+- 先更新 quant_position，并要求影响行数为 1；随后更新策略腿数量及恢复/保护标志。
+- 任何持仓投影更新失败都会抛异常，事务回滚，不继续保存策略状态。
+- 调用方仅在保护单撤销成功、成交账本核验通过后调用原子持久化方法。
+
+### 测试源码
+
+新增成功同步、方向不匹配拒绝、持仓投影更新失败不保存策略状态三个测试。
+
+### 验证限制
+
+测试源码尚未执行；JDK 25/Maven不可用。事务是否覆盖两个 Mapper 的实际数据库连接，仍需 MySQL 集成测试验证。本轮不增加数据库表或字段。
+
+- 代码实施：88%。
+- 验证验收：58%。
