@@ -296,17 +296,18 @@ class MySqlAtomicConcurrencyTest {
             CREATE TABLE quant_live_dispatch_guard (
               credential_id BIGINT NOT NULL, symbol VARCHAR(32) NOT NULL,
               active_dispatch_key VARCHAR(160), cleanup_owner_token VARCHAR(36),
-              cleanup_lease_until DATETIME, updated_at DATETIME,
+              cleanup_lease_until DATETIME, updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
               PRIMARY KEY (credential_id,symbol)) ENGINE=InnoDB
             """);
         jdbc.execute("""
             CREATE TABLE quant_order_dispatch_ticket (
               id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
               credential_id BIGINT NOT NULL, symbol VARCHAR(32) NOT NULL,
-              idempotency_key VARCHAR(160) NOT NULL, operation_type VARCHAR(16),
-              client_order_id VARCHAR(80), strategy_instance_id BIGINT, lease_epoch BIGINT,
-              dispatch_status VARCHAR(32), exchange_order_id BIGINT,
-              created_at DATETIME, updated_at DATETIME,
+              idempotency_key VARCHAR(160) NOT NULL, operation_type VARCHAR(16) NOT NULL,
+              client_order_id VARCHAR(80) NOT NULL, strategy_instance_id BIGINT, lease_epoch BIGINT,
+              dispatch_status VARCHAR(32) NOT NULL, exchange_order_id BIGINT,
+              created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+              updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
               UNIQUE KEY uk_ticket(credential_id,idempotency_key)) ENGINE=InnoDB
             """);
         jdbc.execute("""
@@ -377,6 +378,7 @@ class MySqlAtomicConcurrencyTest {
               strategy_id BIGINT NOT NULL, strategy_instance_id BIGINT NOT NULL,
               side VARCHAR(8) NOT NULL, allocated_qty DECIMAL(38,16) NOT NULL,
               allocated_price DECIMAL(38,16) NOT NULL, allocated_fee DECIMAL(38,16) NOT NULL,
+              allocated_fee_asset VARCHAR(20) NOT NULL,
               realized_pnl DECIMAL(38,16) NOT NULL, trade_time DATETIME NOT NULL,
               created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
               UNIQUE KEY uk_strategy_exchange_fill(credential_id,symbol,exchange_trade_id)
@@ -412,9 +414,12 @@ class MySqlAtomicConcurrencyTest {
               symbol VARCHAR(32), exchange_order_id BIGINT,
               client_order_id VARCHAR(120), side VARCHAR(8), order_type VARCHAR(24),
               status VARCHAR(32), position_side VARCHAR(8),
-              price DECIMAL(30,12), original_quantity DECIMAL(30,12),
-              executed_quantity DECIMAL(30,12), reduce_only BOOLEAN,
-              updated_at DATETIME
+              price DECIMAL(30,12), average_price DECIMAL(30,12), original_quantity DECIMAL(30,12),
+              executed_quantity DECIMAL(30,12), fill_history_verified_quantity DECIMAL(30,12),
+              fill_history_verified_trade_count BIGINT, fill_history_verified_at DATETIME,
+              fill_history_verification_attempted_at DATETIME, leverage_snapshot INT,
+              price_tick_size_snapshot DECIMAL(30,12), reduce_only BOOLEAN, reduce_only_source VARCHAR(32),
+              close_position BOOLEAN, exchange_created_at DATETIME, updated_at DATETIME
             ) ENGINE=InnoDB
             """);
         db.update("""
