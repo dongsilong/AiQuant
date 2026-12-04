@@ -352,7 +352,7 @@ class TradeDecisionRepositoryTest {
         assertDoesNotThrow(() -> repository.writeBatch(List.of(fill)));
         org.mockito.Mockito.verify(mapper).updateAggregatedFill(
             org.mockito.ArgumentMatchers.eq(BigDecimal.ONE),
-            org.mockito.ArgumentMatchers.eq(BigDecimal.TEN),
+            org.mockito.ArgumentMatchers.argThat((BigDecimal value) -> value.compareTo(BigDecimal.TEN) == 0),
             org.mockito.ArgumentMatchers.any(),
             org.mockito.ArgumentMatchers.eq("PARTIALLY_FILLED"),
             org.mockito.ArgumentMatchers.any(),
