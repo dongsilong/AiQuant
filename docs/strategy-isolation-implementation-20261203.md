@@ -844,3 +844,16 @@
 - `requestReconciliation()` 是账户/交易对事实核验，不携带旧持仓周期快照；`reconcilePosition()` 在REST前后校验原状态、pending身份、position对象及数量，完成后基于核实后的当前持仓重新同步保护。延迟重试仅重新请求当前Runtime核验，不把旧周期事实写回新周期。
 - 生产代码提交：`d699596c091fe21d5a766dda9f67dd052cae4d56`；blob SHA：`fe7a99a77378634868cc815e5839a7167be22e66`。
 - 本轮未新增测试源码；JUnit/Maven未运行，CI需以提交状态回读为准。当前进度维持代码实施74%、验证验收58%。
+
+
+### 2026-12-04 持仓事实对账请求合并与延迟刷新回调审查
+
+- 审查 `requestReconciliation()`、`reconcilePosition()`、`scheduleReconciliationRetry()`、`schedulePositionFactsRefresh()` 及开仓事实门禁。
+- 请求合并：`reconcileRequested` 在Runtime锁内置位，`reconciling` CAS确保同一Runtime只有一个对账工作线程。工作线程在每轮开始时清除已消费请求；执行期间到达的新请求会重新置位并在本轮结束后触发下一轮。若请求在工作线程开始前到达，后续对账会在请求消费后才捕获 `positionFactsInvalidationGeneration` 并执行账户/交易所事实读取；私有事实更新同时调用 `invalidatePositionFacts()`，增加代次并将 `positionFactsReady=false`。对账期间代次发生变化时，finally拒绝将本轮标记为完成。未发现旧任务能以旧快照覆盖新代次的路径。
+- 对账快照身份：REST前后均比较state对象、pending状态及其身份、position对象引用和数量；持久化状态版本变化会触发重新加载/退避。最终持仓/状态写入位于Runtime锁内，完成时再次检查事实失效代次。
+- `positionFactsReady` / `stateRefreshRequired`：成功清除 `stateRefreshRequired` 并设置 `positionFactsReady=true` 仅发生在对账完成且失效代次未变化时。对账失败或快照过期不会走成功分支；已由新事实调用 `invalidatePositionFacts()` 的Runtime保持 `positionFactsReady=false`。行情决策入口对 `stateRefreshRequired`、`positionFactsReady` 和 `positionFactsVerifiedAt` 进行门禁，事实未核验或已过期不会开仓。
+- 延迟刷新：`schedulePositionFactsRefresh()` 回调先比较 `positionFactsReady` 和 `positionFactsVerifiedAt == verifiedAt`。若新对账已完成并更新时间，旧定时回调失效；若旧回调在新对账完成前通过比较，它最多额外请求一次对账，不能直接设置事实就绪或覆盖新快照。`scheduleReconciliationRetry()` 的旧定时回调也只调用 `requestReconciliation()`；请求入口再次检查 `nextReconcileAt`，不会绕过新退避时间。额外核验可能增加一次REST读取，但不构成旧周期解除门禁。
+- `finally` 会清除 `positionReconciling` 并在失败/保护恢复未完成时安排重试。该标志是Runtime级单工作线程占用标志；单个Runtime只有一个对账线程，且其释放发生在该工作线程退出时，不存在旧对账线程释放新对账线程占用的并发路径。
+- 本轮结论：没有发现需要修改的生产代码缺陷；不为额外REST请求引入新代次/取消令牌。对账请求在提交前的普通并发合并由原子标志和事实失效代次覆盖；刷新/重试旧回调可能产生冗余核验，但不能将旧事实标记为新事实。
+- 本轮只读审查，仅更新本实施文档；未修改生产代码、SQL、数据库结构或测试源码。
+- JUnit/Maven未运行；CI状态待检查。总体进度维持代码实施74%、验证验收58%。
