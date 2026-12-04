@@ -3350,6 +3350,7 @@ class ProtectionOrderServiceTest {
             var coordinator = new ProtectionTargetCoordinator(mapper, new DataSourceTransactionManager(source));
             var targetPosition = new QuantPosition();
             targetPosition.setId(10L);
+            targetPosition.setSymbol("BTCUSDT");
             targetPosition.setPositionSide("LONG");
             targetPosition.setProtectionCycleKey(UUID.randomUUID().toString());
             return new TargetFixture(coordinator, targetPosition);
