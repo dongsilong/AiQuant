@@ -197,6 +197,33 @@ public interface QuantTradeNotificationQueryMapper {
                                       @Param("symbol") String symbol,
                                       @Param("orderId") Long orderId);
 
+    @Select("""
+        SELECT e.credential_id AS credentialId, e.idempotency_key AS idempotencyKey,
+               e.symbol AS symbol, s.strategy_name AS strategyName,
+               CASE WHEN UPPER(o.position_side) IN ('LONG','SHORT') THEN UPPER(o.position_side)
+                    WHEN UPPER(o.side) = 'BUY' THEN 'LONG' ELSE 'SHORT' END AS direction,
+               o.executed_quantity AS quantity, o.average_price AS price,
+               o.leverage_snapshot AS leverage, s.default_open_ratio AS openRatio,
+               DATE_FORMAT(o.created_at, '%Y-%m-%dT%H:%i:%s') AS openTime
+        FROM quant_execution_record e
+        JOIN quant_order o ON o.credential_id = e.credential_id
+          AND o.client_order_id = e.client_order_id AND o.symbol = e.symbol
+        JOIN quant_strategy s ON s.id = e.strategy_id
+        WHERE e.run_mode = 'PAPER' AND e.operation_type = 'OPEN'
+          AND e.execution_status = 'CONFIRMED' AND e.exchange_order_status = 'FILLED'
+          AND e.paper_settled = '1' AND o.status = 'FILLED'
+          AND o.executed_quantity > 0 AND o.average_price > 0
+          AND o.leverage_snapshot > 0
+          AND NOT EXISTS (
+              SELECT 1 FROM quant_notification n
+              WHERE n.credential_id = e.credential_id AND n.channel = 'FACT_PENDING'
+                AND n.recipient = CONCAT('PAPER_OPEN:', e.idempotency_key)
+          )
+        ORDER BY e.created_at ASC
+        LIMIT #{limit}
+        """)
+    List<Map<String, Object>> selectPaperOpenNotificationCandidates(@Param("limit") int limit);
+
     @Select("SELECT user_id FROM quant_credential WHERE id = #{credentialId} AND del_flag = '0'")
     Long selectCredentialOwnerId(@Param("credentialId") Long credentialId);
 
