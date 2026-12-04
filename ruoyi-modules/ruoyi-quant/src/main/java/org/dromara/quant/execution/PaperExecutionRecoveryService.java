@@ -67,7 +67,11 @@ public class PaperExecutionRecoveryService {
                 throw new IllegalStateException("PAPER 结算账户不存在，拒绝写入本地订单账本");
             }
             QuantExecutionRecord record = executionMapper.selectPaperPendingForSettlement(candidate.getId());
-            if (record == null || !Objects.equals(record.getClientOrderId(), candidate.getClientOrderId())
+            if (record == null || !Objects.equals(record.getCredentialId(), candidate.getCredentialId())
+                || !Objects.equals(record.getStrategyId(), candidate.getStrategyId())
+                || !Objects.equals(record.getStrategyInstanceId(), candidate.getStrategyInstanceId())
+                || !Objects.equals(record.getSymbol(), candidate.getSymbol())
+                || !Objects.equals(record.getClientOrderId(), candidate.getClientOrderId())
                 || !Objects.equals(record.getIdempotencyKey(), candidate.getIdempotencyKey())) {
                 throw new IllegalStateException("PAPER 执行记录已被恢复或状态不再允许结算，拒绝写入本地订单账本");
             }
@@ -88,7 +92,8 @@ public class PaperExecutionRecoveryService {
      */
     public void recover(QuantExecutionRecord candidate) {
         if (candidate == null || candidate.getId() == null || candidate.getCredentialId() == null
-            || candidate.getIdempotencyKey() == null || candidate.getIdempotencyKey().isBlank()
+            || !"PAPER".equalsIgnoreCase(candidate.getRunMode()) || !"OPEN".equalsIgnoreCase(candidate.getOperationType())
+            || candidate.getSymbol() == null || candidate.getIdempotencyKey() == null || candidate.getIdempotencyKey().isBlank()
             || candidate.getClientOrderId() == null || candidate.getClientOrderId().isBlank()) {
             return;
         }
@@ -101,6 +106,10 @@ public class PaperExecutionRecoveryService {
             QuantExecutionRecord record = executionMapper.selectPaperPendingForUpdate(candidate.getId(), cutoff);
             if (record == null) {
                 return;
+            }
+            if (record.getCredentialId() == null || record.getSymbol() == null
+                || record.getIdempotencyKey() == null || record.getClientOrderId() == null) {
+                throw new IllegalStateException("PAPER 执行记录缺少本地恢复身份，保留执行记录和容量预留");
             }
             List<QuantOrder> orders = orderMapper.selectList(new LambdaQueryWrapper<QuantOrder>()
                 .eq(QuantOrder::getCredentialId, record.getCredentialId())
