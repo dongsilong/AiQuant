@@ -121,6 +121,75 @@ class DualHedgeProtectionLifecycleServiceTest {
     }
 
     @Test
+    void closedLegProtectionCleanupFailureDoesNotBlockSurvivingLegAndRetries() {
+        QuantStrategyPositionState closedLong = state();
+        closedLong.setStatus("CLOSED");
+        closedLong.setPositionQty(BigDecimal.ZERO);
+        closedLong.setRecoveryRequired(true);
+        closedLong.setUnsafeRecovery(true);
+        closedLong.setUpdatedAt(LocalDateTime.of(2026, 12, 3, 14, 5));
+
+        QuantStrategyPositionState openShort = state();
+        openShort.setId(102L);
+        openShort.setLegKey("SHORT");
+        openShort.setDirection("SHORT");
+        openShort.setPositionCycleKey("round-1:SHORT");
+        openShort.setPositionId(202L);
+
+        var round = verifiedRound();
+        round.setStatus(StrategyHedgeRoundService.STATUS_CLOSING);
+        round.setLongLegStatus(StrategyHedgeRoundService.LEG_CLOSED);
+        round.setShortLegStatus(StrategyHedgeRoundService.LEG_OPEN);
+        when(roundService.findByRoundKey("round-1")).thenReturn(round);
+        when(stateService.findClosedProtectionCleanupPendingAllLegs()).thenReturn(List.of(closedLong));
+        when(stateService.findByInstanceAndLeg(2L, "LONG")).thenReturn(closedLong);
+        when(stateService.findUnclosedDualLegs()).thenReturn(List.of(openShort));
+        when(positionMapper.selectById(201L)).thenReturn(closedPosition("LONG", 201L));
+        QuantPosition shortPosition = position();
+        shortPosition.setId(202L);
+        shortPosition.setPositionSide("SHORT");
+        when(positionMapper.selectById(202L)).thenReturn(shortPosition);
+
+        var instance = new org.dromara.quant.strategy.domain.QuantStrategyInstance();
+        instance.setId(2L);
+        instance.setStrategyId(1L);
+        instance.setCredentialId(3L);
+        when(instanceMapper.selectById(2L)).thenReturn(instance);
+        QuantCredential credential = testnetCredential();
+        credential.setStatus("0");
+        credential.setCredentialRuntimeVersion(7L);
+        when(credentialMapper.selectById(3L)).thenReturn(credential);
+        when(executionService.requireCredential(3L)).thenReturn(credential);
+        when(leaseService.acquireOrRenew(2L, 3L, "BTCUSDT", 7L)).thenReturn(true);
+        when(positionSnapshotQuery.query(eq(3L), any())).thenReturn(List.of(
+            new ExchangeGateway.PositionSnapshot("BTCUSDT", "LONG", BigDecimal.ZERO,
+                null, null, null, null, null, null, null, null, null),
+            new ExchangeGateway.PositionSnapshot("BTCUSDT", "SHORT", new BigDecimal("-2"),
+                new BigDecimal("100"), null, null, null, null, 10, null, null, null)));
+        when(protectionService.cancelActiveProtectionOrders(3L, 201L, "round-1:LONG", true))
+            .thenReturn(false);
+        when(protectionService.ensureMarginHardStop(eq(3L), any(QuantPosition.class),
+            eq(new BigDecimal("0.03")), eq(true)))
+            .thenReturn(new org.dromara.quant.protection.domain.QuantProtectionOrder());
+
+        service.reconcile();
+        service.reconcile();
+
+        verify(protectionService, times(2))
+            .cancelActiveProtectionOrders(3L, 201L, "round-1:LONG", true);
+        verify(protectionService, never())
+            .cancelOrphanProtectionOrders(3L, "BTCUSDT", "LONG", true);
+        verify(stateService, never()).updateClosedProtectionCleanup(any(), eq(true));
+        var protectedPosition = org.mockito.ArgumentCaptor.forClass(QuantPosition.class);
+        verify(protectionService).ensureMarginHardStop(eq(3L), protectedPosition.capture(),
+            eq(new BigDecimal("0.03")), eq(true));
+        assertEquals(202L, protectedPosition.getValue().getId());
+        assertEquals("SHORT", protectedPosition.getValue().getPositionSide());
+        verify(protectionService).syncStrategyProtections(eq(3L), eq(shortPosition),
+            eq(new BigDecimal("2")), anyList(), isNull(), eq(BigDecimal.ZERO), eq(true));
+    }
+
+    @Test
     void cleansClosedLegOnlyAfterExchangeFlatAndBlocksItsCloseCandle() {
         QuantStrategyPositionState state = state();
         state.setStatus("CLOSED");
