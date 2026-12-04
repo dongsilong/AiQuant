@@ -164,6 +164,47 @@ class DualHedgeLegClosePersistenceServiceTest {
     }
 
     @Test
+    void persistsVerifiedExchangeFirstProfitQuantityAndStrategyStateTogether() {
+        QuantStrategyPositionState state = state();
+        QuantPosition position = position();
+        when(roundService.findByRoundKey("round-1")).thenReturn(round());
+        when(positionMapper.updatePositionQuantityIfUnchanged(any(), any(), any(), any(), any(), any(), any(), any())).thenReturn(1);
+        doAnswer(invocation -> {
+            QuantStrategyPositionState pending = invocation.getArgument(0);
+            pending.setPendingAction(null);
+            pending.setPendingIdempotencyKey(null);
+            return null;
+        }).when(stateService).clearPendingOrderFacts(state);
+
+        service.persistVerifiedExchangePositionQuantity(state, position, BigDecimal.ONE);
+
+        assertEquals(BigDecimal.ONE, position.getQuantity());
+        assertEquals(BigDecimal.ONE, state.getPositionQty());
+        assertEquals("OPEN", state.getStatus());
+        assertEquals(true, state.getRecoveryRequired());
+        assertEquals(false, state.getUnsafeRecovery());
+        assertEquals(false, state.getExchangeProtectionReady());
+        verify(positionMapper).updatePositionQuantityIfUnchanged(eq(201L), eq(3L), eq("BTCUSDT"), eq("LONG"),
+            eq(new BigDecimal("2")), eq(LocalDateTime.of(2026, 12, 4, 12, 0)), eq(BigDecimal.ONE), any());
+        verify(stateService).clearPendingOrderFacts(state);
+        verify(stateService).save(state);
+    }
+
+    @Test
+    void refusesVerifiedExchangeQuantityWhenPositionChangedConcurrently() {
+        QuantStrategyPositionState state = state();
+        QuantPosition position = position();
+        when(roundService.findByRoundKey("round-1")).thenReturn(round());
+        when(positionMapper.updatePositionQuantityIfUnchanged(any(), any(), any(), any(), any(), any(), any(), any())).thenReturn(0);
+
+        assertThrows(IllegalStateException.class,
+            () -> service.persistVerifiedExchangePositionQuantity(state, position, BigDecimal.ONE));
+
+        verify(positionMapper).updatePositionQuantityIfUnchanged(any(), any(), any(), any(), any(), any(), any(), any());
+        verifyNoInteractions(stateService);
+    }
+
+    @Test
     void persistsVerifiedExternalPartialPositionAndStrategyStateTogether() {
         QuantStrategyPositionState state = state();
         QuantPosition position = position();
