@@ -1960,3 +1960,12 @@ JUnit/Maven和真实 MySQL 多节点崩溃恢复测试尚未执行；H2/Mockito�
 
 - 代码实施：95%（本轮完成跨节点清理门禁、增量迁移、schema 契约及针对性回归测试）。
 - 验证验收：58%（等待本轮 Java 25 GitHub Actions 结果；真实 MySQL/TESTNET 验收仍未完成）。
+
+
+## 2026-12-05 Java 25 CI 失败定位与复核
+
+- 回读 GitHub Actions 运行日志：运行 `47367711867` 在 `ruoyi-quant` 编译阶段因 `StrategyFillReplayService.LegacyCycleCursor` 缺少 `BigDecimal` import 失败；该问题已有单行 import 修复提交。
+- 继续检查运行 `47367920509` 的日志，发现它使用的代码仍包含五处编译错误：`ProtectionOrderService` 缺少 `ArrayList` import（两处）、`UnifiedTradeExecutionService` 的 CANCEL 路径调用 `reserve()` 参数数量/顺序不匹配、`DualHedgeLocalProtectionService` 缺少 `QuantStrategyHedgeRound` import。
+- 对当前实施分支远程回读上述三个生产文件，确认当前分支内容已包含对应修正：`ProtectionOrderService` 已导入 `ArrayList`；CANCEL 路径按九参数调用 `reserve()`，与方法签名一致；DualHedge 本地保护服务已导入 `QuantStrategyHedgeRound`。当前分支相对上次记录提交 `cc7d69b7ca4e279c8cbd435a1af3c978e1238469` 已前进 27 个提交。
+- 注意：运行 `47367920509` 是旧代码快照上的失败结果，不能用来判定当前分支仍有上述编译错误；当前修正尚未取得新的 CI 成功证据。本次只更新实施记录以触发当前分支 Java 25 验证，不将编译或测试标记为通过。
+- 当前进度保持：代码实施 95%；验证验收 58%。下一项为取得本次提交对应的完整 Java 25 Maven 结果；若失败，按最新日志继续修复，直到编译和测试实际通过。真实 MySQL 多节点并发、租约恢复及 Binance TESTNET 演练仍未验收。
