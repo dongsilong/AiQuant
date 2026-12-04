@@ -1135,3 +1135,29 @@
 - 测试源码已提交并回读确认。
 - JDK 25/Maven仍不可用，测试源码尚未执行。
 - 代码实施进度保持 82%；验证验收进度保持 58%。
+
+
+## 本轮实施：双开轮次 CLOSED 与保护清理完成状态解耦审查（2026-12-04）
+
+### 审查结论
+
+确认双开轮次的 `CLOSED` 表示两腿敞口已由持仓/订单事实确认关闭，不等同于保护委托清理和恢复门禁均已完成：
+
+1. `DualHedgeLegClosePersistenceService.persistRecoveredClosed()` 在事务内先将对应腿轮次状态推进为 `LEG_CLOSED`，`StrategyHedgeRoundService.markLegClosed()` 在两腿均关闭时将轮次标记为 `STATUS_CLOSED`，随后将策略持仓状态置为 `CLOSED` 且保留 `recoveryRequired/unsafeRecovery=true`，等待 K 线封锁及保护委托清理。
+2. `DualHedgeOrderFactRecoveryService.hasPersistedClosedLeg()` 允许在轮次腿已确认 `LEG_CLOSED` 时识别仍带恢复标志的关闭腿；两腿均核实关闭后，`updateRoundStatus()` 可将轮次推进为 `CLOSED`。因此轮次 CLOSED 确实可能早于保护清理完成。
+3. 该状态分离目前有独立恢复路径：`StrategyPositionStateService.findClosedProtectionCleanupPendingAllLegs()` 会继续扫描 CLOSED 且数量归零、恢复标志未清除的腿；`DualHedgeProtectionLifecycleService.reconcileClosedLegProtectionCleanup()` 接受轮次 `CLOSING/CLOSED`，清理成功后才清除恢复标志。
+4. 新轮次派发不会因轮次 CLOSED 而绕过清理门禁：`DualHedgeSignalDispatchService.hasUnresolvedPositionState()` 和 `StrategyHedgeRoundExecutionService.hasUnresolvedPositionState()` 均把 CLOSED 但恢复标志仍为 true 的腿视为未解决状态；信号保留在 SIGNAL_READY，不会进入 tryBeginOpening 或容量预留/下单。
+5. `persistOpenLegState()` 还会拒绝复用仍带恢复标志的上一持仓周期，形成订单派发前与持仓投影阶段的双重保护。
+
+结论：轮次 CLOSED 是“敞口终态”，持仓状态的恢复标志是“保护清理终态”。两者不应强行合并为同一状态。本轮未发现生产逻辑缺陷，不修改生产代码，也不把轮次 CLOSED 改回 CLOSING；否则会混淆已平仓事实与尚未完成的清理任务。
+
+### 新增测试覆盖
+
+- `DualHedgeSignalDispatchServiceTest.keepsSignalReadyWhenClosedPositionStillRequiresRecovery`：扩展为 LONG、SHORT 两腿均 CLOSED、数量归零但恢复标志仍为 true；验证不会取得开仓执行权或派发订单。
+- `StrategyHedgeRoundExecutionServiceTest.blocksOrderDispatchWhenClosedPositionStillRequiresRecovery`：扩展为两腿均待清理；验证不会进入双腿开仓下单路径。
+
+### 验证状态
+
+- 两个测试文件已提交，后续回读确认。
+- JDK 25/Maven仍不可用，测试源码尚未执行。
+- 代码实施进度保持 82%；验证验收进度保持 58%。
