@@ -49,6 +49,23 @@ class ExecutionRecordServiceTest {
     }
 
     @Test
+    void persistsRunModeWhenCreatingExecutionClaim() {
+        when(mapper.lockCredential(2L)).thenReturn(2L);
+        var transactionalService = new ExecutionRecordService(mapper,
+            new DataSourceTransactionManager(new DriverManagerDataSource(
+                "jdbc:h2:mem:execution-record-run-mode-" + java.util.UUID.randomUUID(), "sa", "")));
+
+        QuantExecutionRecord created = transactionalService.tryCreatePending(
+            2L, 77L, 88L, "OPEN", "BTCUSDT", "paper-key", "paper-client", "PAPER");
+
+        assertNotNull(created);
+        assertEquals("PAPER", created.getRunMode());
+        var inserted = org.mockito.ArgumentCaptor.forClass(QuantExecutionRecord.class);
+        verify(mapper).insert(inserted.capture());
+        assertEquals("PAPER", inserted.getValue().getRunMode());
+    }
+
+    @Test
     void paperSettlementUsesDedicatedTransitionWithoutExchangeOrderId() {
         QuantExecutionRecord record = new QuantExecutionRecord();
         record.setId(11L);
