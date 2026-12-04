@@ -81,5 +81,5 @@ WHERE table_schema=DATABASE() AND table_name='quant_execution_record'
     <select id="hedgeRoundLegStatusColumns" resultType="java.lang.String" timeout="3"><![CDATA[SELECT column_name FROM information_schema.columns
 WHERE table_schema=DATABASE() AND table_name='quant_strategy_hedge_round'
   AND column_name IN ('long_leg_status','short_leg_status')
-  AND data_type='varchar' AND character_maximum_length >= 40]]></select>
+  AND data_type='varchar' AND character_maximum_length >= 40 AND is_nullable='NO']]></select>
 </mapper>
