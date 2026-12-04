@@ -62,7 +62,7 @@ class TradingReconciliationTransactionTest {
 
     private TradingReconciliationService service() {
         var source = new DriverManagerDataSource("jdbc:h2:mem:reconciliation_" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", "");
-        var reconciliation = new TradingReconciliationService(gateway, accounts, positions, orders, trades, protection, finance, records, errors, state,
+        var reconciliation = new TradingReconciliationService(gateway, mock(org.dromara.quant.exchange.AccountPositionSnapshotQuery.class), accounts, positions, orders, trades, protection, finance, records, errors, state,
             new DataSourceTransactionManager(source), new StrictBinanceTradeCollector(gateway), new StrictBinanceIncomeCollector(gateway), fillJournal,
             fillCursors, fillCursorService, incomeCursors, incomeCursorService, tradeLedgerRecovery, historyLeases);
         when(historyLeases.acquire(anyLong(), anyString())).thenReturn(historyLease);
