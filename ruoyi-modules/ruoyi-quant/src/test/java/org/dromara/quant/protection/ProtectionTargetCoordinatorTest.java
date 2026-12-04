@@ -142,6 +142,39 @@ class ProtectionTargetCoordinatorTest {
         }
     }
 
+    @Test
+    void protectionTargetsAreIsolatedByPositionSideAndProtectionType() {
+        var f = fixture();
+        var shortPosition = new QuantPosition();
+        shortPosition.setId(11L);
+        shortPosition.setPositionSide("SHORT");
+        shortPosition.setProtectionCycleKey(f.position.getProtectionCycleKey());
+
+        try (var longHardStop = f.first.acquire(1L, f.position, "HARD_STOP");
+             var longStepTp = f.second.acquire(1L, f.position, "STEP_TP");
+             var shortHardStop = f.first.acquire(1L, shortPosition, "HARD_STOP");
+             var shortStepTp = f.second.acquire(1L, shortPosition, "STEP_TP")) {
+            var longStop = order(1);
+            var longStep = order(2);
+            var shortStop = order(3);
+            var shortStep = order(4);
+            longHardStop.prepare(longStop, 0, null,
+                row -> f.jdbc.update("INSERT INTO test_order VALUES (?,?)", row.getId(), row.getClientOrderId()));
+            longStepTp.prepare(longStep, 1, null,
+                row -> f.jdbc.update("INSERT INTO test_order VALUES (?,?)", row.getId(), row.getClientOrderId()));
+            shortHardStop.prepare(shortStop, 0, null,
+                row -> f.jdbc.update("INSERT INTO test_order VALUES (?,?)", row.getId(), row.getClientOrderId()));
+            shortStepTp.prepare(shortStep, 1, null,
+                row -> f.jdbc.update("INSERT INTO test_order VALUES (?,?)", row.getId(), row.getClientOrderId()));
+
+            assertEquals(1L, longHardStop.state().pendingOrderId());
+            assertEquals(2L, longStepTp.state().pendingOrderId());
+            assertEquals(3L, shortHardStop.state().pendingOrderId());
+            assertEquals(4L, shortStepTp.state().pendingOrderId());
+            assertEquals(4, f.jdbc.queryForObject("SELECT COUNT(*) FROM quant_protection_target", Integer.class));
+        }
+    }
+
     private record Fixture(JdbcTemplate jdbc, ProtectionTargetCoordinator first, ProtectionTargetCoordinator second, QuantPosition position) {
     }
 }
