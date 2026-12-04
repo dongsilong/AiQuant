@@ -75,6 +75,61 @@ public class DualHedgeLegClosePersistenceService {
         stateService.markClosedAwaitingCandleFence(state);
     }
 
+    /**
+     * 持久化已由精确订单、完整成交账本和交易所持仓共同证明的部分平仓。
+     * pending 信息与剩余数量在同一事务中更新，避免重启后重复累计同一笔成交。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void persistRecoveredPartialClose(QuantStrategyPositionState state, QuantPosition position,
+                                             org.dromara.quant.strategy.dualhedge.runtime.domain.QuantStrategyHedgeRound round,
+                                             String leg, BigDecimal remainingQuantity, BigDecimal executedQuantity) {
+        if (state == null || position == null || round == null || remainingQuantity == null
+            || remainingQuantity.signum() <= 0 || executedQuantity == null || executedQuantity.signum() <= 0
+            || state.getPositionId() == null || !state.getPositionId().equals(position.getId())
+            || state.getInstanceId() == null || !state.getInstanceId().equals(round.getInstanceId())
+            || !round.getHedgeRoundKey().equals(state.getStrategyCycleKey())
+            || !DualHedgePositionCycleKey.of(round.getHedgeRoundKey(), leg).equals(state.getPositionCycleKey())
+            || !leg.equals(state.getLegKey()) || !leg.equalsIgnoreCase(state.getDirection())
+            || !"EXIT_PENDING".equalsIgnoreCase(state.getStatus())
+            || state.getPositionQty() == null || state.getPositionQty().signum() <= 0
+            || state.getPendingAction() == null || state.getPendingIdempotencyKey() == null
+            || state.getPendingIdempotencyKey().isBlank() || state.getPendingTargetQuantity() == null
+            || state.getPendingTargetQuantity().compareTo(state.getPositionQty()) != 0
+            || state.getPositionQty().subtract(executedQuantity).compareTo(remainingQuantity) != 0
+            || position.getCredentialId() == null || !position.getCredentialId().equals(round.getCredentialId())
+            || !round.getSymbol().equalsIgnoreCase(position.getSymbol())
+            || !leg.equalsIgnoreCase(position.getPositionSide())
+            || position.getQuantity() == null
+            || position.getQuantity().signum() != 0
+                && position.getQuantity().compareTo(state.getPositionQty()) != 0
+                && position.getQuantity().compareTo(remainingQuantity) != 0) {
+            throw new IllegalStateException("双开腿部分平仓恢复的持仓身份、数量或周期不一致，拒绝提交");
+        }
+        var persistedRound = roundService.findByRoundKey(round.getHedgeRoundKey());
+        if (persistedRound == null || !round.getInstanceId().equals(persistedRound.getInstanceId())
+            || !round.getCredentialId().equals(persistedRound.getCredentialId())
+            || !round.getSymbol().equalsIgnoreCase(persistedRound.getSymbol())) {
+            throw new IllegalStateException("双开腿部分平仓恢复轮次归属不一致，拒绝提交");
+        }
+        position.setQuantity(remainingQuantity);
+        position.setUpdatedAt(LocalDateTime.now(ZoneOffset.UTC));
+        if (positionMapper.updateById(position) != 1) {
+            throw new IllegalStateException("双开腿部分平仓恢复时本地持仓数量更新失败");
+        }
+        if ("FIRST_TAKE_PROFIT".equalsIgnoreCase(state.getPendingAction())) {
+            org.dromara.quant.strategy.dualhedge.runtime.service.PositionProtectionState
+                .confirmLocalFirstProfit(state, executedQuantity);
+        }
+        state.setPositionQty(remainingQuantity);
+        state.setStatus("OPEN");
+        state.setRecoveryRequired(true);
+        state.setUnsafeRecovery(false);
+        state.setExchangeProtectionReady(false);
+        stateService.clearPendingOrderFacts(state);
+        state.setPendingTargetQuantity(null);
+        stateService.save(state);
+    }
+
     @Transactional(rollbackFor = Exception.class)
     public void persistClosed(QuantStrategyPositionState state, QuantPosition position) {
         if (state == null || position == null || state.getPositionId() == null
