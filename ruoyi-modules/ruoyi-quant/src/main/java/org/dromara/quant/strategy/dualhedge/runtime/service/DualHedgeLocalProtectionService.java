@@ -565,9 +565,9 @@ public class DualHedgeLocalProtectionService {
                 closePersistenceService.persistClosed(state, position);
                 return;
             }
-            updatePositionFromSnapshot(position, snapshots, actualRemaining);
-            positionMapper.updateById(position);
-            confirmPartialExit(state, actualRemaining, order.executedQuantity());
+            QuantStrategyHedgeRound round = roundService.findByRoundKey(state.getStrategyCycleKey());
+            closePersistenceService.persistRecoveredPartialClose(
+                state, position, round, state.getLegKey(), actualRemaining, order.executedQuantity());
         } finally {
             lock.unlock();
         }
