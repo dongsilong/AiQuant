@@ -419,4 +419,23 @@ class LiveOrderDispatcherTest {
         assertNull(f.mapper().activeDispatch(1L, "BTCUSDT"));
     }
 
+
+    @Test
+    void staleRecoveryCannotReleaseANewerAccountSymbolDispatchTicket() throws Exception {
+        var f = fixture();
+        var old = f.first().begin(1L, "BTCUSDT", "old-create-key", "PROTECT_CREATE", "algo-old", null, null);
+        f.first().unknown(old);
+
+        assertTrue(f.other().recoveredFromExchange(1L, "BTCUSDT", old.key(), "algo-old", 601L));
+        assertEquals("RECOVERED", f.mapper().ticketStatus(1L, old.key()));
+
+        var current = f.first().begin(1L, "BTCUSDT", "new-cancel-key", "PROTECT_CANCEL", "algo-new", null, null);
+        f.first().unknown(current);
+
+        assertFalse(f.other().recoveredFromExchange(1L, "BTCUSDT", old.key(), "algo-old", 601L));
+        assertEquals("new-cancel-key", f.mapper().activeDispatch(1L, "BTCUSDT").get("dispatchKey"));
+        assertEquals("UNKNOWN", f.mapper().ticketStatus(1L, current.key()));
+        assertEquals("RECOVERED", f.mapper().ticketStatus(1L, old.key()));
+    }
+
 }
