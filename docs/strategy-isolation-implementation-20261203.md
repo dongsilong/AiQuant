@@ -708,3 +708,15 @@
 - 结论：三种状态的自动/人工恢复准入已经形成一致门禁；本轮没有发现 CONFIG_SETTINGS 状态绕过或自动重放缺口。此前“正常配置路径检查与HTTP发送间”的理论窗口仍然存在，但在本状态机内，恢复入口不会接管 DISPATCHING/UNKNOWN，因此不能由配置恢复线程通过租约过期制造新发送者；若原进程仍运行且仍持有guard，其他配置恢复者无法释放该票据。真正跨节点安全边界仍依赖不自动接管不确定状态。
 - 本轮为代码路径审查与实施文档补记，无生产代码、Mapper SQL、数据库结构或测试源码修改。没有运行构建或JUnit；CI状态以文档提交实际查询为准。
 - 总体代码实施进度维持74%；验证验收进度维持58%。本轮不提升进度。
+
+
+### 2026-12-04 PROTECT_CREATE UNKNOWN 不再凭空闲快照自动释放派发门禁
+
+- 审查 `recoverProtectionCreate()` 与 `supersedeInactiveProtectionCreate()`：对 UNKNOWN 创建票据，原逻辑在精确历史查询未找到/结果暂不确定时，若本地持仓周期已关闭、同周期无其他活动保护单，且交易所持仓/普通委托/保护委托查询均为空，就将本地保护记录改为 SUPERSEDED，再按原 dispatchKey 终结票据并释放账户-交易对guard。
+- 该证明不充分：交易所空闲快照只描述各查询时刻的可见状态，不能证明先前超时的创建HTTP请求已经终止。旧请求可能在最后一次空快照之后才到达交易所；若此时释放guard，新保护创建操作可能与迟到的旧创建同时存在，造成重复保护单或保护目标错配。
+- 修复 `ProtectionOrderService.supersedeInactiveProtectionCreate()`：UNKNOWN 创建票据不再通过持仓周期关闭和交易所空闲快照自动标记 SUPERSEDED，也不再释放派发门禁；明确记录“无法证明原始请求已终止”并保持阻断。精确查询确认已存在的保护单仍按原路径核实；触发单仍须核验真实子订单；撤单恢复逻辑不在本次改动范围。
+- 更新三个原本允许空闲快照后SUPERSEDED的测试，改为验证即使本地周期已关闭、交易所持仓/普通委托/保护委托均为空，UNKNOWN票据仍保持UNKNOWN，且不会调用派发器的 `supersedeProtectionCreate()` 或释放门禁。覆盖历史查询缺失与触发单缺少子订单两种入口。
+- 未修改 `LiveOrderDispatcher`、Mapper SQL、数据库结构、普通保护单创建/撤单派发行为或策略规则。保留派发器底层精确CAS终结方法，但本服务不再用无法证明请求终止的空闲快照调用它。
+- 修改文件：`ProtectionOrderService.java`、`ProtectionOrderServiceTest.java` 与本实施文档。生产代码提交 `d1d88e4c28a1a422f7e10d7a285d229691475f5a`，测试提交 `f2464663ef7fe101d923d3d59c287f145d459ea5`；最终文件blob SHA分别为 `87abdd3181204d2eb11cd10bdaee090a51f4223c`、`efcffcfc6b3478fd3e7f307daeec3508181656f8`。
+- 已远程回读生产代码和测试源码，确认UNKNOWN自动SUPERSEDED路径已关闭，三项原正向测试已改为保持阻断断言。JUnit/Maven未运行，当前环境仍缺Maven且JDK版本与项目要求的JDK25不匹配；CI状态需以本轮文档提交查询结果为准。
+- 本轮修复属于派发安全缺陷，代码实施进度暂维持74%（仍有其他策略隔离工作未完成）；验证验收维持58%，新增测试源码不代表测试执行通过。UNKNOWN票据可能持续占用guard，需后续设计有明确原请求终止证据的人工处置流程，不能以空闲快照或TTL替代。
