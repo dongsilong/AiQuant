@@ -1105,3 +1105,33 @@
 - 代码实施进度保持 82%；验证验收进度保持 58%。
 
 - 测试夹具补充：明确 stub `TradeExecutionApplicationService.requireCredential(3L)`，使保护重建路径使用有效 TESTNET 凭证；提交：`3300d67031c56931532fb294c1543989763e2497`。
+
+
+## 本轮实施：关闭腿保护清理失败隔离、重试与交易租约审查（2026-12-04）
+
+### 审查结论
+
+沿 `DualHedgeProtectionLifecycleService.reconcile()` 和 `reconcileClosedLegProtectionCleanup()` 核对清理失败后的控制流：
+
+1. 已关闭腿保护清理失败时，清理方法只记录失败并保留 `recoveryRequired/unsafeRecovery`，不会将该腿标记为清理完成。
+2. 每次 5 秒调度重新查询 `findClosedProtectionCleanupPendingAllLegs()`，因此失败项目会再次尝试；取消活动保护单失败时，不会继续取消孤儿保护单，也不会解除清理阻断。
+3. 清理循环结束后仍会独立遍历 `findUnclosedDualLegs()`。单腿清理失败不会中断另一条 OPEN/PARTIALLY_FILLED 腿的交易所保护重建。
+4. 交易租约由实例、凭证、交易对维度共享。清理与存活腿保护恢复均使用同一实例租约，不应在某一腿清理失败时释放；否则可能在孤儿保护单仍存在时让其他实例取得该交易对租约。
+5. 当另一腿仍开放时租约持续续期是必要的交易所有权；当只剩关闭腿清理未完成时，清理任务继续续期会形成安全占用，直到清理成功。不能为了缩短占用而提前释放，否则会破坏未完成保护清理的互斥边界。该占用是待解决保护清理的安全门禁，不是无条件的资源泄漏。
+
+### 新增测试源码
+
+- `DualHedgeProtectionLifecycleServiceTest.closedLegProtectionCleanupFailureDoesNotBlockSurvivingLegAndRetries`
+  - 模拟 LONG 保护单清理失败。
+  - 连续执行两轮 reconcile，验证失败清理会被重试。
+  - 验证不会继续取消孤儿保护单，也不会将关闭腿清理标记为完成。
+  - 验证 SHORT 仍成功安装硬止损和策略保护。
+  - 验证两轮调度中清理和存活腿均续租，且不会提前释放交易租约。
+
+本轮未发现生产代码缺陷，因此不修改生产逻辑。交易租约在清理未完成期间保持占用属于安全策略；如果后续需要调整，必须先设计不允许其他实例抢占、且不破坏同实例存活腿交易权限的替代机制。
+
+### 验证状态
+
+- 测试源码已提交并回读确认。
+- JDK 25/Maven仍不可用，测试源码尚未执行。
+- 代码实施进度保持 82%；验证验收进度保持 58%。
