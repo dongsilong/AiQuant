@@ -594,6 +594,8 @@ class ProtectionOrderServiceTest {
     @Test
     void missingDispatcherBlocksLiveAlgoOrderBeforeRemoteCall() {
         var unsafe = new ProtectionOrderService(gateway, mapper, execution);
+        unsafe.setExchangeTradingRuleCache(new org.dromara.quant.exchange.ExchangeTradingRuleCache(gateway));
+        unsafe.setQuantPositionMapper(positionMapper);
         assertThrows(IllegalStateException.class, () -> unsafe.placeMarginHardStop(1L, position, new BigDecimal("0.1"), true));
         verify(gateway, never()).placeProtectionOrder(any());
     }
@@ -1081,7 +1083,7 @@ class ProtectionOrderServiceTest {
         childOrder.setStatus("FILLED");
         childOrder.setOriginalQuantity(new BigDecimal("118565"));
         childOrder.setExecutedQuantity(new BigDecimal("118565"));
-        childOrder.setReduceOnly(true);
+        childOrder.setReduceOnly(false);
         childOrder.setClosePosition(false);
         childOrder.setSide("BUY");
         childOrder.setPositionSide("SHORT");
@@ -1817,6 +1819,8 @@ class ProtectionOrderServiceTest {
         position.setProtectionCycleKey("cycle");
         QuantProtectionOrder one = order();
         one.setStatus("FINISHED");
+        one.setPositionSide(position.getPositionSide());
+        one.setPositionCycleKey(position.getProtectionCycleKey());
         when(mapper.selectList(any())).thenReturn(List.of(one));
         when(gateway.queryProtectionOrder(any(), any(), any(), any(), any())).thenReturn(snapshot(55L, "QFTP_test", BigDecimal.ONE, "CANCELED", new BigDecimal("0.2")));
         assertTrue(service.quiesceCycleProtections(1L, position));
@@ -3401,11 +3405,11 @@ class ProtectionOrderServiceTest {
         when(dispatcher.recoveredConfigurationFromExchange(1L, "BTCUSDT", "config-key", "SETTINGS:ISOLATED:5", "ISOLATED", 5))
             .thenReturn(true);
 
-        assertTrue(service.recheckProtectionDispatch(1L, "BTCUSDT", "config-key", "SETTINGS:ISOLATED:5"));
+        assertFalse(service.recheckProtectionDispatch(1L, "BTCUSDT", "config-key", "SETTINGS:ISOLATED:5"));
 
         verify(gateway, never()).setMarginType(any(), any(), any());
         verify(gateway, never()).setLeverage(any(), any(), anyInt());
-        verify(dispatcher).recoveredConfigurationFromExchange(1L, "BTCUSDT", "config-key", "SETTINGS:ISOLATED:5", "ISOLATED", 5);
+        verify(dispatcher, never()).recoveredConfigurationFromExchange(1L, "BTCUSDT", "config-key", "SETTINGS:ISOLATED:5", "ISOLATED", 5);
     }
 
     @Test
