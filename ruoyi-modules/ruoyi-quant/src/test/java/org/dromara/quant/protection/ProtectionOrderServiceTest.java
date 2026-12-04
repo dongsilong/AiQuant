@@ -3637,6 +3637,36 @@ class ProtectionOrderServiceTest {
             org.dromara.quant.strategy.ProtectionSignal.QuantityBase.CURRENT, new BigDecimal(price), "test", "STEP_TP".equals(type) ? 1 : 0);
     }
 
+    @Test
+    void staleConfigurationRecoveryMustNotApplySettingsAfterNewDispatchOwnsAccountSymbolGuard() {
+        var oldDispatch = new LiveOrderDispatcher.ActiveDispatch(
+            1L, "BTCUSDT", "old-config-key", "CONFIG_SETTINGS", "SETTINGS:ISOLATED:10", "UNKNOWN", null);
+        var newDispatch = new LiveOrderDispatcher.ActiveDispatch(
+            1L, "BTCUSDT", "new-config-key", "CONFIG_SETTINGS", "SETTINGS:CROSSED:5", "DISPATCHING", null);
+        when(dispatcher.activeDispatch(1L, "BTCUSDT")).thenReturn(oldDispatch);
+        when(dispatcher.matchesConfigurationIntent(1L, "BTCUSDT", "ISOLATED", 10)).thenReturn(true);
+        when(gateway.querySymbolTradingSettings(any(), eq("BTCUSDT"))).thenReturn(
+            new ExchangeGateway.SymbolTradingSettings("BTCUSDT", "CROSSED", 5),
+            new ExchangeGateway.SymbolTradingSettings("BTCUSDT", "ISOLATED", 10));
+        when(gateway.queryPositions(any(), eq("BTCUSDT"))).thenAnswer(call -> {
+            // Simulate another recovery completing the old ticket and a new configuration
+            // ticket acquiring the account-symbol guard before the stale worker writes.
+            when(dispatcher.activeDispatch(1L, "BTCUSDT")).thenReturn(newDispatch);
+            return List.of(positionSnapshot(BigDecimal.ZERO, "BOTH"));
+        });
+        when(dispatcher.recoveredConfigurationFromExchange(1L, "BTCUSDT", "old-config-key",
+            "SETTINGS:ISOLATED:10", "ISOLATED", 10)).thenReturn(false);
+
+        assertFalse(service.recoverDispatchBeforeStrategyStart(1L, "BTCUSDT"));
+
+        verify(gateway).setMarginType(any(), eq("BTCUSDT"), eq("ISOLATED"));
+        verify(gateway).setLeverage(any(), eq("BTCUSDT"), eq(10));
+        verify(dispatcher).recoveredConfigurationFromExchange(1L, "BTCUSDT", "old-config-key",
+            "SETTINGS:ISOLATED:10", "ISOLATED", 10);
+        verify(dispatcher, never()).recoveredConfigurationFromExchange(1L, "BTCUSDT", "new-config-key",
+            "SETTINGS:CROSSED:5", "CROSSED", 5);
+    }
+
     private ExchangeGateway.PositionSnapshot positionSnapshot(BigDecimal quantity, String side) {
         return new ExchangeGateway.PositionSnapshot("BTCUSDT", side, quantity, new BigDecimal("100"), null, null, null,
             null, 10, null, null, Instant.now());
