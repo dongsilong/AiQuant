@@ -643,24 +643,33 @@ public class DualHedgeOrderFactRecoveryService {
         recordOrderFact(round, leg, order);
         String expectedSide = "LONG".equals(leg) ? "SELL" : "BUY";
         BigDecimal targetQuantity = state.getPendingTargetQuantity();
+        boolean terminalPartialClose = order != null
+            && Set.of("CANCELED", "EXPIRED", "REJECTED").contains(
+                java.util.Objects.toString(order.status(), "").toUpperCase(java.util.Locale.ROOT))
+            && order.executedQuantity() != null && order.executedQuantity().signum() > 0
+            && order.executedQuantity().compareTo(targetQuantity) < 0
+            && order.originalQuantity() != null && order.originalQuantity().compareTo(targetQuantity) == 0;
+        boolean fullyExecutedClose = order != null && "FILLED".equalsIgnoreCase(order.status())
+            && order.originalQuantity() != null && order.originalQuantity().compareTo(targetQuantity) == 0
+            && order.executedQuantity() != null && order.executedQuantity().compareTo(targetQuantity) == 0;
         if (order == null || order.orderId() == null || orderId != null && !orderId.equals(order.orderId())
             || !round.getSymbol().equalsIgnoreCase(order.symbol())
             || !leg.equalsIgnoreCase(order.positionSide()) || !expectedSide.equalsIgnoreCase(order.side())
             || clientOrderId != null && !clientOrderId.equals(order.clientOrderId())
-            || !"FILLED".equalsIgnoreCase(order.status())
-            || order.originalQuantity() == null || order.originalQuantity().compareTo(targetQuantity) != 0
-            || order.executedQuantity() == null || order.executedQuantity().compareTo(targetQuantity) != 0) {
+            || !terminalPartialClose && !fullyExecutedClose) {
             return new LegResult(DualHedgeLegStateResolver.CONFLICT, orderId, clientOrderId,
                 order != null, order, null);
         }
 
+        BigDecimal expectedRemaining = state.getPositionQty().subtract(order.executedQuantity()).max(BigDecimal.ZERO);
         QuantPosition localPosition = positionMapper.selectById(state.getPositionId());
         if (localPosition == null || !round.getCredentialId().equals(localPosition.getCredentialId())
             || !round.getSymbol().equalsIgnoreCase(localPosition.getSymbol())
             || !leg.equalsIgnoreCase(localPosition.getPositionSide())
             || localPosition.getQuantity() == null
             || localPosition.getQuantity().signum() != 0
-                && localPosition.getQuantity().compareTo(state.getPositionQty()) != 0) {
+                && localPosition.getQuantity().compareTo(state.getPositionQty()) != 0
+                && localPosition.getQuantity().compareTo(expectedRemaining) != 0) {
             return new LegResult(DualHedgeLegStateResolver.CONFLICT, order.orderId(), order.clientOrderId(),
                 true, order, null);
         }
@@ -682,6 +691,38 @@ public class DualHedgeOrderFactRecoveryService {
                     recoveryFailure.getClass().getSimpleName(), recoveryFailure.getMessage(), recoveryFailure);
             }
         }
+        if (!completeTradeFacts) {
+            return new LegResult(DualHedgeLegStateResolver.CONFLICT, order.orderId(), order.clientOrderId(),
+                true, order, null);
+        }
+        if (terminalPartialClose) {
+            List<BigDecimal> matchingLegQuantities = positions == null ? List.of() : positions.stream()
+                .filter(position -> round.getSymbol().equalsIgnoreCase(position.symbol())
+                    && leg.equalsIgnoreCase(position.side()))
+                .map(position -> position.quantity().abs()).toList();
+            BigDecimal exchangeRemaining = matchingLegQuantities.size() == 1
+                ? matchingLegQuantities.getFirst() : null;
+            long matchingLegSnapshots = matchingLegQuantities.size();
+            boolean conflictingExposure = positions != null && positions.stream().anyMatch(position ->
+                round.getSymbol().equalsIgnoreCase(position.symbol()) && "BOTH".equalsIgnoreCase(position.side())
+                    && position.quantity().signum() != 0);
+            if (matchingLegSnapshots != 1 || conflictingExposure || exchangeRemaining == null
+                || exchangeRemaining.compareTo(expectedRemaining) != 0 || expectedRemaining.signum() <= 0) {
+                return new LegResult(DualHedgeLegStateResolver.CONFLICT, order.orderId(), order.clientOrderId(),
+                    true, order, null);
+            }
+            if ("PENDING".equalsIgnoreCase(execution.getExecutionStatus())
+                || "UNKNOWN".equalsIgnoreCase(execution.getExecutionStatus())) {
+                executionRecordService.markRecovered(execution, order.orderId(), order.status());
+            }
+            closePersistenceService.persistRecoveredPartialClose(
+                state, localPosition, round, leg, expectedRemaining, order.executedQuantity());
+            log.info("双开腿通过终态部分平仓订单及完整成交事实恢复剩余持仓 hedgeRoundKey={} instanceId={} symbol={} leg={} exchangeOrderId={} executedQuantity={} remainingQuantity={}",
+                round.getHedgeRoundKey(), round.getInstanceId(), round.getSymbol(), leg,
+                order.orderId(), order.executedQuantity(), expectedRemaining);
+            return new LegResult(DualHedgeLegStateResolver.OPEN, order.orderId(), order.clientOrderId(),
+                true, null, null);
+        }
         boolean explicitFlatLeg = positions != null && positions.stream().anyMatch(position ->
             round.getSymbol().equalsIgnoreCase(position.symbol()) && leg.equalsIgnoreCase(position.side())
                 && position.quantity().signum() == 0);
@@ -689,7 +730,7 @@ public class DualHedgeOrderFactRecoveryService {
             round.getSymbol().equalsIgnoreCase(position.symbol())
                 && (leg.equalsIgnoreCase(position.side()) || "BOTH".equalsIgnoreCase(position.side()))
                 && position.quantity().signum() != 0);
-        if (!completeTradeFacts || !explicitFlatLeg || exchangeExposureRemains) {
+        if (!explicitFlatLeg || exchangeExposureRemains) {
             return new LegResult(DualHedgeLegStateResolver.CONFLICT, order.orderId(), order.clientOrderId(),
                 true, order, null);
         }
