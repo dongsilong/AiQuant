@@ -2546,6 +2546,35 @@ class ProtectionOrderServiceTest {
     }
 
     @Test
+    void entryCleanupStopsBeforeReadingProtectionsWhenCrossNodeGateIsOccupied() {
+        when(gateway.queryPositions(any(), eq("BTCUSDT"))).thenReturn(List.of());
+        when(gateway.queryOrders(any(), eq("BTCUSDT"))).thenReturn(List.of());
+        when(dispatcher.activeDispatch(1L, "BTCUSDT")).thenReturn(null);
+        when(dispatcher.tryAcquireEntryProtectionCleanup(1L, "BTCUSDT")).thenReturn(null);
+
+        assertFalse(service.prepareEntryProtectionCleanup(1L, "BTCUSDT", true));
+
+        verify(gateway, never()).queryProtectionOrders(any(), eq("BTCUSDT"));
+        verify(gateway, never()).cancelProtectionOrder(any());
+        verify(cleanupLease, never()).complete();
+    }
+
+    @Test
+    void entryCleanupRechecksFlatnessAfterAcquiringCrossNodeGate() {
+        when(gateway.queryPositions(any(), eq("BTCUSDT"))).thenReturn(List.of(),
+            List.of(positionSnapshot(BigDecimal.ONE, "LONG")));
+        when(gateway.queryOrders(any(), eq("BTCUSDT"))).thenReturn(List.of());
+        when(dispatcher.activeDispatch(1L, "BTCUSDT")).thenReturn(null);
+
+        assertFalse(service.prepareEntryProtectionCleanup(1L, "BTCUSDT", true));
+
+        verify(gateway, times(2)).queryPositions(any(), eq("BTCUSDT"));
+        verify(gateway, never()).queryProtectionOrders(any(), eq("BTCUSDT"));
+        verify(gateway, never()).cancelProtectionOrder(any());
+        verify(cleanupLease, never()).complete();
+    }
+
+    @Test
     void entryCleanupDoesNotTreatImportedManualLedgerAsSystemOwnership() {
         var manual = order();
         manual.setProtectionType("EXCHANGE_CONDITIONAL");
@@ -3599,6 +3628,7 @@ class ProtectionOrderServiceTest {
 
         assertTrue(service.prepareEntryProtectionCleanup(1L, "BTCUSDT", true));
 
+        verify(cleanupLease).complete();
         verify(gateway, times(3)).queryPositions(any(), eq("BTCUSDT"));
         verify(gateway, times(3)).queryOrders(any(), eq("BTCUSDT"));
         verify(gateway, times(2)).queryProtectionOrders(any(), eq("BTCUSDT"));
