@@ -1418,3 +1418,31 @@ Binance 适配器已有测试覆盖：
 
 - 代码实施：86%（本轮未修改生产代码）。
 - 验证验收：58%（测试源码仍未在本环境运行；JDK 25/Maven不可用）。
+
+
+## 本轮审查：双开本地持仓同步的方向歧义防护（2026-12-04）
+
+### 发现
+
+DualHedgeLocalProtectionService.findPositionQuantity() 原先只筛选目标 LONG/SHORT 方向的非零快照。若账户意外切换为单向持仓模式，或交易所返回非零 BOTH 快照，该方法会忽略 BOTH 敞口并返回目标腿数量为零。该零值随后可能进入平仓/部分平仓恢复分支，属于不安全的持仓事实解释。
+
+### 修复
+
+- 目标交易对快照字段缺失（symbol、side、quantity）时拒绝继续。
+- 只接受 LONG、SHORT、BOTH 三种方向；未知方向阻断。
+- BOTH 方向存在非零敞口时阻断，不将其折算为 LONG/SHORT。
+- 对目标腿统计快照记录时包含零数量行，重复方向记录仍然阻断。
+- BOTH 零数量行不构成敞口，忽略；未返回目标腿行时仍按零数量处理，但后续关闭验证必须通过本周期成交账本与保护清理核验。
+
+### 测试源码
+
+- rejectsNonZeroOneWayPositionWhenReconcilingDualLegQuantity：非零 BOTH 敞口不能被解释为目标腿空仓。
+- rejectsUnknownPositionSideWhenReconcilingDualLegQuantity：未知方向快照不能参与持仓数量收敛。
+- returnsOnlyTheRequestedHedgeLegQuantity：LONG/SHORT 数量分别独立读取。
+
+### 影响范围与验证
+
+仅修改双开本地保护服务的持仓快照解释及其单元测试；不修改普通 kline_slope_rate、双开订单派发、交易所撤单、数据库结构或持仓投影结构。测试源码已增加，但尚未执行 Maven/JUnit；当前环境缺少 JDK 25 和 Maven。
+
+- 代码实施：87%。
+- 验证验收：58%。
