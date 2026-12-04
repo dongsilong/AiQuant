@@ -2066,6 +2066,23 @@ class StrategyRuntimeSafetyTest {
     }
 
     @Test
+    void staleProtectionCleanupCannotMutateANewerPositionCycleState() throws Exception {
+        Fixture f = fixture();
+        try {
+            var current = (QuantStrategyPositionState) ReflectionTestUtils.getField(f.runtime, "state");
+            current.setPositionId(99L);
+            current.setPositionCycleKey("new-cycle");
+
+            assertFalse((boolean) ReflectionTestUtils.invokeMethod(f.service, "isSameProtectionCycleState", current, 4L, "old-cycle"));
+            assertFalse((boolean) ReflectionTestUtils.invokeMethod(f.service, "isSameProtectionCycleState", current, 99L, "old-cycle"));
+            assertFalse((boolean) ReflectionTestUtils.invokeMethod(f.service, "isSameProtectionCycleState", current, 4L, "new-cycle"));
+            assertTrue((boolean) ReflectionTestUtils.invokeMethod(f.service, "isSameProtectionCycleState", current, 99L, "new-cycle"));
+        } finally {
+            f.service.destroy();
+        }
+    }
+
+    @Test
     void protectionCleanupRetryPreservesOrdersWhileExchangePositionIsOpen() throws Exception {
         Fixture f = fixture();
         try {
