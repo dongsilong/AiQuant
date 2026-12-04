@@ -1103,3 +1103,5 @@
 - 测试源码提交后已回读确认。
 - 当前执行环境仍无法运行项目要求的 JDK 25/Maven；该测试及完整双开模块测试尚未执行。
 - 代码实施进度保持 82%；验证验收进度保持 58%。
+
+- 测试夹具补充：明确 stub `TradeExecutionApplicationService.requireCredential(3L)`，使保护重建路径使用有效 TESTNET 凭证；提交：`3300d67031c56931532fb294c1543989763e2497`。
