@@ -47,6 +47,12 @@ WHERE table_schema=DATABASE() AND table_name='quant_trade_history_collection_lea
     <select id="strategyInstanceCreationColumns" resultType="java.lang.String" timeout="3"><![CDATA[SELECT column_name FROM information_schema.columns
 WHERE table_schema=DATABASE() AND table_name='quant_strategy_instance'
   AND column_name IN ('created_at','fill_projection_verified_through') AND data_type='datetime' AND is_nullable='YES']]></select>
+    <select id="strategyFillProjectionColumns" resultType="java.lang.String" timeout="3"><![CDATA[SELECT CONCAT(column_name,'|',LOWER(data_type),'|',is_nullable,'|',
+  COALESCE(CAST(character_maximum_length AS CHAR),''),'|',
+  COALESCE(CAST(datetime_precision AS CHAR),''))
+FROM information_schema.columns
+WHERE table_schema=DATABASE() AND table_name='quant_strategy_instance'
+  AND column_name IN ('fill_projection_trade_time','fill_projection_trade_id','fill_projection_status')]]></select>
     <select id="executionRunModeColumns" resultType="java.lang.String" timeout="3"><![CDATA[SELECT column_name FROM information_schema.columns
 WHERE table_schema=DATABASE() AND table_name='quant_execution_record'
   AND column_name='run_mode' AND data_type='varchar' AND character_maximum_length=16]]></select>
