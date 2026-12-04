@@ -3643,17 +3643,14 @@ class ProtectionOrderServiceTest {
             1L, "BTCUSDT", "old-config-key", "CONFIG_SETTINGS", "SETTINGS:ISOLATED:10", "UNKNOWN", null);
         var newDispatch = new LiveOrderDispatcher.ActiveDispatch(
             1L, "BTCUSDT", "new-config-key", "CONFIG_SETTINGS", "SETTINGS:CROSSED:5", "DISPATCHING", null);
-        when(dispatcher.activeDispatch(1L, "BTCUSDT")).thenReturn(oldDispatch);
+        when(dispatcher.activeDispatch(1L, "BTCUSDT")).thenReturn(oldDispatch, newDispatch);
         when(dispatcher.matchesConfigurationIntent(1L, "BTCUSDT", "ISOLATED", 10)).thenReturn(true);
         when(gateway.querySymbolTradingSettings(any(), eq("BTCUSDT"))).thenReturn(
             new ExchangeGateway.SymbolTradingSettings("BTCUSDT", "CROSSED", 5),
             new ExchangeGateway.SymbolTradingSettings("BTCUSDT", "ISOLATED", 10));
-        when(gateway.queryPositions(any(), eq("BTCUSDT"))).thenAnswer(call -> {
-            // Simulate another recovery completing the old ticket and a new configuration
-            // ticket acquiring the account-symbol guard before the stale worker writes.
-            when(dispatcher.activeDispatch(1L, "BTCUSDT")).thenReturn(newDispatch);
-            return List.of(positionSnapshot(BigDecimal.ZERO, "BOTH"));
-        });
+        // The first read returns the old ticket; the pre-write ownership check sees the new ticket.
+        when(gateway.queryPositions(any(), eq("BTCUSDT"))).thenReturn(
+            List.of(positionSnapshot(BigDecimal.ZERO, "BOTH")));
         when(dispatcher.recoveredConfigurationFromExchange(1L, "BTCUSDT", "old-config-key",
             "SETTINGS:ISOLATED:10", "ISOLATED", 10)).thenReturn(false);
 
