@@ -103,12 +103,24 @@ public class ExecutionRecoveryService {
             }
             try {
                 QuantCredential credential = credentialMapper.selectById(record.getCredentialId());
-                if (credential == null || "PAPER".equalsIgnoreCase(credential.getRunMode())) {
+                if (credential == null) {
+                    continue;
+                }
+                String recoveryRunMode = record.getRunMode() == null || record.getRunMode().isBlank()
+                    ? credential.getRunMode() : record.getRunMode();
+                if (record.getRunMode() != null && !record.getRunMode().isBlank()
+                    && !record.getRunMode().equalsIgnoreCase(credential.getRunMode())) {
+                    log.error("执行记录创建时的运行模式与当前凭证模式不一致，拒绝跨环境恢复 executionId={} recordedRunMode={} credentialRunMode={}",
+                        record.getId(), record.getRunMode(), credential.getRunMode());
+                    continue;
+                }
+                if ("PAPER".equalsIgnoreCase(recoveryRunMode)) {
+                    // PAPER has no exchange order identity; its local settlement recovery is handled separately.
                     continue;
                 }
                 recordService.markRecoveryAttempt(record);
                 ExchangeGateway.Credential c = new ExchangeGateway.Credential(credential.getApiKey(), credential.getSecretKey(), credential.getSignatureType(),
-                    credential.getRunMode());
+                    recoveryRunMode);
                 ExchangeGateway.OrderSnapshot exact = null;
                 boolean exactLookupFailed = false;
                 try {
