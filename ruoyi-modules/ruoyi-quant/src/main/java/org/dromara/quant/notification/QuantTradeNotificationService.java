@@ -314,6 +314,100 @@ public class QuantTradeNotificationService {
         sendOpenNotification(strategy, credential, symbol, direction, quantity, price, leverage, openRatio, openTime, reason);
     }
 
+    /**
+     * PAPER 开仓通知以执行幂等键持久化；通知任务可在进程重启后从执行账本补建。
+     */
+    public void notifyPaperOpen(QuantStrategy strategy, QuantCredential credential, String symbol, String direction,
+                                BigDecimal quantity, BigDecimal price, int leverage, BigDecimal openRatio,
+                                Instant openTime, String executionKey, String reason) {
+        enqueuePaperOpenFact(strategy, credential, symbol, direction, quantity, price, leverage, openRatio,
+            openTime, executionKey, reason);
+    }
+
+    private void enqueuePaperOpenFact(QuantStrategy strategy, QuantCredential credential, String symbol, String direction,
+                                      BigDecimal quantity, BigDecimal price, int leverage, BigDecimal openRatio,
+                                      Instant openTime, String executionKey, String reason) {
+        if (credential == null || credential.getId() == null || executionKey == null || executionKey.isBlank()
+            || symbol == null || direction == null || quantity == null || quantity.signum() <= 0
+            || price == null || price.signum() <= 0 || leverage <= 0) {
+            log.error("PAPER 开仓通知缺少可核验的执行身份或成交数据 credentialId={} symbol={}",
+                credential == null ? null : credential.getId(), symbol);
+            return;
+        }
+        String taskKey = "PAPER_OPEN:" + executionKey;
+        try {
+            QuantNotification existing = notificationMapper.selectOne(new LambdaQueryWrapper<QuantNotification>()
+                .eq(QuantNotification::getCredentialId, credential.getId())
+                .eq(QuantNotification::getChannel, "FACT_PENDING")
+                .eq(QuantNotification::getRecipient, taskKey).last("LIMIT 1"));
+            if (existing != null) {
+                return;
+            }
+            Map<String, Object> task = new LinkedHashMap<>();
+            task.put("taskType", "PAPER_OPEN");
+            task.put("credentialId", String.valueOf(credential.getId()));
+            task.put("strategyName", strategy == null ? null : strategy.getStrategyName());
+            task.put("symbol", symbol);
+            task.put("direction", direction);
+            task.put("quantity", quantity.toPlainString());
+            task.put("price", price.toPlainString());
+            task.put("leverage", leverage);
+            task.put("openRatio", openRatio == null ? null : openRatio.toPlainString());
+            task.put("openTime", openTime == null ? null : openTime.toString());
+            task.put("reason", reason);
+            QuantNotification pending = new QuantNotification();
+            pending.setCredentialId(credential.getId());
+            pending.setChannel("FACT_PENDING");
+            pending.setRecipient(taskKey);
+            pending.setDedupKey(factDedupKey(credential.getId(), "PAPER_OPEN:" + executionKey));
+            pending.setSubject("PAPER 开仓通知待发送");
+            pending.setContent(QuantJsonMapper.writeMap(task));
+            pending.setStatus("PENDING");
+            pending.setRetryCount(0);
+            pending.setNextRetryAt(LocalDateTime.now());
+            pending.setCreatedAt(LocalDateTime.now());
+            notificationMapper.insert(pending);
+        } catch (RuntimeException ex) {
+            QuantNotification existing = notificationMapper.selectOne(new LambdaQueryWrapper<QuantNotification>()
+                .eq(QuantNotification::getCredentialId, credential.getId())
+                .eq(QuantNotification::getChannel, "FACT_PENDING")
+                .eq(QuantNotification::getRecipient, taskKey).last("LIMIT 1"));
+            if (existing == null) {
+                log.error("PAPER 开仓通知持久化失败 credentialId={} symbol={} executionKey={}",
+                    credential.getId(), symbol, executionKey, ex);
+            }
+        }
+    }
+
+    /**
+     * 执行记录已完成 PAPER 持仓结算，但进程可能在通知入队前退出；根据订单账本补建通知任务。
+     */
+    @Scheduled(fixedDelay = 30000L, initialDelay = 30000L)
+    public void recoverMissingPaperOpenNotifications() {
+        List<Map<String, Object>> candidates = tradeNotificationQueryMapper.selectPaperOpenNotificationCandidates(100);
+        for (Map<String, Object> candidate : candidates) {
+            try {
+                Long credentialId = Long.valueOf(String.valueOf(candidate.get("credentialId")));
+                QuantCredential credential = credentialMapper.selectById(credentialId);
+                if (credential == null) {
+                    continue;
+                }
+                QuantStrategy strategy = new QuantStrategy();
+                strategy.setStrategyName(String.valueOf(candidate.get("strategyName")));
+                String direction = String.valueOf(candidate.get("direction"));
+                String openTimeValue = String.valueOf(candidate.get("openTime"));
+                Instant openTime = LocalDateTime.parse(openTimeValue).toInstant(ZoneOffset.UTC);
+                enqueuePaperOpenFact(strategy, credential, String.valueOf(candidate.get("symbol")), direction,
+                    decimal(candidate.get("quantity")), decimal(candidate.get("price")),
+                    Integer.parseInt(String.valueOf(candidate.get("leverage"))), decimal(candidate.get("openRatio")),
+                    openTime, String.valueOf(candidate.get("idempotencyKey")), "PAPER 开仓成交");
+            } catch (RuntimeException ex) {
+                log.error("PAPER 开仓通知恢复失败，保留执行账本等待下轮补偿 executionKey={}",
+                    candidate.get("idempotencyKey"), ex);
+            }
+        }
+    }
+
     private void sendOpenNotification(QuantStrategy strategy, QuantCredential credential, String symbol, String direction, BigDecimal quantity,
                                       BigDecimal price, int leverage, BigDecimal openRatio, Instant openTime, String reason) {
         String subject = "量化开仓通知 - " + symbol + " " + cnDirection(direction);
@@ -1144,6 +1238,14 @@ public class QuantTradeNotificationService {
         }
     }
 
+    private static String readTaskType(QuantNotification task) {
+        try {
+            return String.valueOf(QuantJsonMapper.readMap(task.getContent()).get("taskType"));
+        } catch (RuntimeException ex) {
+            return null;
+        }
+    }
+
     private void updateFactPendingTask(QuantNotification task) {
         notificationMapper.updateById(task);
         if (task.getId() != null && "SENT".equalsIgnoreCase(task.getStatus())) {
@@ -1234,7 +1336,8 @@ public class QuantTradeNotificationService {
                 log.warn("平仓资金快照超过即时采集窗口，停止重试 notificationId={} recipient={}", task.getId(), task.getRecipient());
                 continue;
             }
-            if (task.getCreatedAt() != null && task.getCreatedAt().isBefore(now.minusDays(5))) {
+            if (task.getCreatedAt() != null && task.getCreatedAt().isBefore(now.minusDays(5))
+                && !"PAPER_OPEN".equalsIgnoreCase(readTaskType(task))) {
                 task.setStatus("FAILED");
                 task.setNextRetryAt(null);
                 task.setLastError("超过 Binance 成交明细可查询窗口，无法继续自动核验");
@@ -1300,6 +1403,17 @@ public class QuantTradeNotificationService {
                             retryCloseFactTask(task, "平仓账户资金快照尚未完整");
                         }
                     }
+                } else if ("PAPER_OPEN".equalsIgnoreCase(String.valueOf(data.get("taskType")))) {
+                    Instant openTime = data.get("openTime") == null ? null
+                        : LocalDateTime.parse(String.valueOf(data.get("openTime"))).toInstant(ZoneOffset.UTC);
+                    sendOpenNotification(strategy, credential, String.valueOf(data.get("symbol")),
+                        String.valueOf(data.get("direction")), decimal(data.get("quantity")), decimal(data.get("price")),
+                        Integer.parseInt(String.valueOf(data.get("leverage"))), decimal(data.get("openRatio")),
+                        openTime, String.valueOf(data.get("reason")));
+                    task.setStatus("SENT");
+                    task.setSentAt(LocalDateTime.now());
+                    task.setNextRetryAt(null);
+                    task.setLastError(null);
                 } else if ("OPEN".equalsIgnoreCase(String.valueOf(data.get("taskType")))) {
                     Instant openTime = resolveOpenFillTime(credential, String.valueOf(data.get("symbol")),
                         String.valueOf(data.get("direction")), Long.valueOf(String.valueOf(data.get("orderId"))));
