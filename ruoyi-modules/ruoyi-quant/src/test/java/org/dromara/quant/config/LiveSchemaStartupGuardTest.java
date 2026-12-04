@@ -18,6 +18,8 @@ class LiveSchemaStartupGuardTest {
         var guard = new LiveSchemaStartupGuard(mapper);
         when(mapper.innodbTables()).thenReturn(List.of("quant_credential"));
         when(mapper.uniqueContracts()).thenReturn(List.of());
+        when(mapper.primaryContracts()).thenReturn(List.of());
+        when(mapper.dispatchColumns()).thenReturn(List.of());
         when(mapper.leaseEpochColumns()).thenReturn(List.of());
         when(mapper.entryGuardColumns()).thenReturn(List.of("quant_strategy_entry_guard|guard_type"));
         when(mapper.positionReturnRateColumns()).thenReturn(List.of());
@@ -71,6 +73,8 @@ class LiveSchemaStartupGuardTest {
         var mapper = mock(LiveSchemaContractMapper.class);
         when(mapper.innodbTables()).thenReturn(List.of("quant_strategy_fill_sync_cursor"));
         when(mapper.uniqueContracts()).thenReturn(List.of());
+        when(mapper.primaryContracts()).thenReturn(List.of());
+        when(mapper.dispatchColumns()).thenReturn(List.of());
         when(mapper.leaseEpochColumns()).thenReturn(List.of());
         when(mapper.entryGuardColumns()).thenReturn(List.of());
         when(mapper.protectionOwnerColumns()).thenReturn(List.of());
@@ -94,6 +98,8 @@ class LiveSchemaStartupGuardTest {
         // Other metadata is non-null but may be incomplete; epoch is a mandatory release gate.
         when(mapper.innodbTables()).thenReturn(List.of("quant_strategy_runtime_lease"));
         when(mapper.uniqueContracts()).thenReturn(List.of("quant_strategy_runtime_lease|credential_id,symbol,lease_type,scope_strategy_id"));
+        when(mapper.primaryContracts()).thenReturn(List.of());
+        when(mapper.dispatchColumns()).thenReturn(List.of());
         when(mapper.leaseEpochColumns()).thenReturn(List.of());
         when(mapper.entryGuardColumns()).thenReturn(List.of());
         when(mapper.positionReturnRateColumns()).thenReturn(List.of("maximum_return_rate"));
@@ -113,6 +119,8 @@ class LiveSchemaStartupGuardTest {
         var mapper = mock(LiveSchemaContractMapper.class);
         when(mapper.innodbTables()).thenReturn(List.of());
         when(mapper.uniqueContracts()).thenReturn(List.of());
+        when(mapper.primaryContracts()).thenReturn(List.of());
+        when(mapper.dispatchColumns()).thenReturn(List.of());
         when(mapper.leaseEpochColumns()).thenReturn(List.of("quant_strategy_runtime_lease|lease_epoch"));
         when(mapper.entryGuardColumns()).thenReturn(List.of());
         when(mapper.positionReturnRateColumns()).thenReturn(List.of("maximum_return_rate"));
@@ -133,4 +141,70 @@ class LiveSchemaStartupGuardTest {
         var mapper = mock(LiveSchemaContractMapper.class);
         assertThrows(IllegalStateException.class, new LiveSchemaStartupGuard(mapper)::verify);
     }
+
+    @Test
+    void refusesStartupWhenLiveDispatchColumnsDoNotMatchTheRequiredSchema() {
+        var mapper = mock(LiveSchemaContractMapper.class);
+        when(mapper.innodbTables()).thenReturn(List.of());
+        when(mapper.uniqueContracts()).thenReturn(List.of());
+        when(mapper.primaryContracts()).thenReturn(List.of(
+            "quant_live_dispatch_guard|credential_id,symbol", "quant_order_dispatch_ticket|id"));
+        when(mapper.dispatchColumns()).thenReturn(List.of());
+        when(mapper.leaseEpochColumns()).thenReturn(List.of());
+        when(mapper.entryGuardColumns()).thenReturn(List.of());
+        when(mapper.protectionOwnerColumns()).thenReturn(List.of());
+        when(mapper.positionReturnRateColumns()).thenReturn(List.of());
+        when(mapper.orderBalanceSnapshotColumns()).thenReturn(List.of());
+        when(mapper.positionCycleKeyColumns()).thenReturn(List.of());
+        when(mapper.fillCollectionWatermarkColumns()).thenReturn(List.of());
+        when(mapper.strategyInstanceCreationColumns()).thenReturn(List.of());
+        when(mapper.executionRunModeColumns()).thenReturn(List.of());
+
+        var error = assertThrows(IllegalStateException.class, new LiveSchemaStartupGuard(mapper)::verify);
+
+        assertTrue(error.getMessage().contains("missingDispatchColumns="));
+        assertTrue(error.getMessage().contains("quant_order_dispatch_ticket|exchange_order_id|bigint|YES"));
+        assertTrue(error.getMessage().contains("quant_live_dispatch_guard|active_dispatch_key|varchar|YES|160"));
+    }
+
+    @Test
+    void refusesStartupWhenLiveDispatchGuardHasOnlyAUniqueIndexButNoCompositePrimaryKey() {
+        var mapper = mock(LiveSchemaContractMapper.class);
+        when(mapper.innodbTables()).thenReturn(List.of());
+        when(mapper.uniqueContracts()).thenReturn(List.of(
+            "quant_live_dispatch_guard|credential_id,symbol", "quant_order_dispatch_ticket|credential_id,idempotency_key"));
+        when(mapper.primaryContracts()).thenReturn(List.of("quant_order_dispatch_ticket|id"));
+        when(mapper.dispatchColumns()).thenReturn(List.of(
+            "quant_live_dispatch_guard|credential_id|bigint|NO||",
+            "quant_live_dispatch_guard|symbol|varchar|NO|32|",
+            "quant_live_dispatch_guard|active_dispatch_key|varchar|YES|160|",
+            "quant_live_dispatch_guard|updated_at|datetime|NO||",
+            "quant_order_dispatch_ticket|id|bigint|NO||auto_increment",
+            "quant_order_dispatch_ticket|credential_id|bigint|NO||",
+            "quant_order_dispatch_ticket|symbol|varchar|NO|32|",
+            "quant_order_dispatch_ticket|idempotency_key|varchar|NO|160|",
+            "quant_order_dispatch_ticket|operation_type|varchar|NO|16|",
+            "quant_order_dispatch_ticket|client_order_id|varchar|NO|80|",
+            "quant_order_dispatch_ticket|strategy_instance_id|bigint|YES||",
+            "quant_order_dispatch_ticket|lease_epoch|bigint|YES||",
+            "quant_order_dispatch_ticket|dispatch_status|varchar|NO|32|",
+            "quant_order_dispatch_ticket|exchange_order_id|bigint|YES||",
+            "quant_order_dispatch_ticket|created_at|datetime|NO||",
+            "quant_order_dispatch_ticket|updated_at|datetime|NO||"));
+        when(mapper.leaseEpochColumns()).thenReturn(List.of());
+        when(mapper.entryGuardColumns()).thenReturn(List.of());
+        when(mapper.protectionOwnerColumns()).thenReturn(List.of());
+        when(mapper.positionReturnRateColumns()).thenReturn(List.of());
+        when(mapper.orderBalanceSnapshotColumns()).thenReturn(List.of());
+        when(mapper.positionCycleKeyColumns()).thenReturn(List.of());
+        when(mapper.fillCollectionWatermarkColumns()).thenReturn(List.of());
+        when(mapper.strategyInstanceCreationColumns()).thenReturn(List.of());
+        when(mapper.executionRunModeColumns()).thenReturn(List.of());
+
+        var error = assertThrows(IllegalStateException.class, new LiveSchemaStartupGuard(mapper)::verify);
+
+        assertTrue(error.getMessage().contains("missingDispatchPrimaryKeys=[quant_live_dispatch_guard|credential_id,symbol]"));
+    }
+
+
 }
