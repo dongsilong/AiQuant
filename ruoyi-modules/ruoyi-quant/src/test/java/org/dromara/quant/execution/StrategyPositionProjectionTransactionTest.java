@@ -3,7 +3,7 @@ package org.dromara.quant.execution;
 import org.apache.ibatis.session.Configuration;
 import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.order.domain.QuantOrder;
-import org.dromara.quant.runtime.mapper.QuantStrategyPositionStateMapper;
+import org.dromara.quant.execution.StrategyPositionRuntimeProjection;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.mybatis.spring.SqlSessionFactoryBean;
@@ -29,7 +29,7 @@ class StrategyPositionProjectionTransactionTest {
     @Test
     void runtimeProjectionFailureRollsBackCycleInventoryAndFillEvent() throws Exception {
         var fixture = fixture();
-        var stateMapper = mock(QuantStrategyPositionStateMapper.class);
+        var stateMapper = mock(StrategyPositionRuntimeProjection.class);
         when(stateMapper.updateFillProjection(anyLong(), anyString(), anyString(), any(), any(), any())).thenThrow(
             new IllegalStateException("runtime state projection failure"));
         var service = new StrategyPositionProjectionService(fixture.mapper(), stateMapper,
@@ -47,8 +47,8 @@ class StrategyPositionProjectionTransactionTest {
     @Test
     void instanceBecomesReadyOnlyAtTheExactCommittedReplayBoundary() throws Exception {
         var fixture = fixture();
-        var stateMapper = mock(QuantStrategyPositionStateMapper.class);
-        when(stateMapper.updateFillProjection(anyLong(), anyString(), anyString(), any(), any(), any())).thenReturn(1);
+        var stateMapper = mock(StrategyPositionRuntimeProjection.class);
+        when(stateMapper.updateFillProjection(anyLong(), anyString(), anyString(), any(), any(), any())).thenReturn(true);
         var service = new StrategyPositionProjectionService(fixture.mapper(), stateMapper,
             new DataSourceTransactionManager(fixture.dataSource()));
 
@@ -83,7 +83,7 @@ class StrategyPositionProjectionTransactionTest {
               (id,credential_id,strategy_symbol_id,created_at,fill_projection_status)
             VALUES (5,1,5,TIMESTAMP '2026-10-18 00:00:00','READY')
             """);
-        var service = new StrategyPositionProjectionService(fixture.mapper(), mock(QuantStrategyPositionStateMapper.class),
+        var service = new StrategyPositionProjectionService(fixture.mapper(), mock(StrategyPositionRuntimeProjection.class),
             new DataSourceTransactionManager(fixture.dataSource()));
 
         service.blockForUnattributedFill(1L, "btcusdt", java.time.LocalDateTime.parse("2026-10-17T12:00:00"));
@@ -103,7 +103,7 @@ class StrategyPositionProjectionTransactionTest {
             VALUES (5,1,5,TIMESTAMP '2026-10-16 00:00:00','READY'),
                    (6,1,5,TIMESTAMP '2026-10-18 00:00:00','READY')
             """);
-        var service = new StrategyPositionProjectionService(fixture.mapper(), mock(QuantStrategyPositionStateMapper.class),
+        var service = new StrategyPositionProjectionService(fixture.mapper(), mock(StrategyPositionRuntimeProjection.class),
             new DataSourceTransactionManager(fixture.dataSource()));
 
         service.blockSiblingInstancesForStrategyFill(1L, "BTCUSDT",
@@ -120,7 +120,7 @@ class StrategyPositionProjectionTransactionTest {
     @Test
     void liveFillCannotRaceAnInstanceHistoricalRebuild() throws Exception {
         var fixture = fixture();
-        var stateMapper = mock(QuantStrategyPositionStateMapper.class);
+        var stateMapper = mock(StrategyPositionRuntimeProjection.class);
         var service = new StrategyPositionProjectionService(fixture.mapper(), stateMapper,
             new DataSourceTransactionManager(fixture.dataSource()));
 
@@ -142,8 +142,8 @@ class StrategyPositionProjectionTransactionTest {
                 fill_projection_verified_through=TIMESTAMP '2026-10-16 00:00:00'
             WHERE id=4
             """);
-        var stateMapper = mock(QuantStrategyPositionStateMapper.class);
-        when(stateMapper.updateFillProjection(anyLong(), anyString(), anyString(), any(), any(), any())).thenReturn(1);
+        var stateMapper = mock(StrategyPositionRuntimeProjection.class);
+        when(stateMapper.updateFillProjection(anyLong(), anyString(), anyString(), any(), any(), any())).thenReturn(true);
         var service = new StrategyPositionProjectionService(fixture.mapper(), stateMapper,
             new DataSourceTransactionManager(fixture.dataSource()));
 
@@ -160,8 +160,8 @@ class StrategyPositionProjectionTransactionTest {
     @Test
     void olderReplayCannotMoveVerifiedHistoryBoundaryBackwards() throws Exception {
         var fixture = fixture();
-        var stateMapper = mock(QuantStrategyPositionStateMapper.class);
-        when(stateMapper.updateFillProjection(anyLong(), anyString(), anyString(), any(), any(), any())).thenReturn(1);
+        var stateMapper = mock(StrategyPositionRuntimeProjection.class);
+        when(stateMapper.updateFillProjection(anyLong(), anyString(), anyString(), any(), any(), any())).thenReturn(true);
         var service = new StrategyPositionProjectionService(fixture.mapper(), stateMapper,
             new DataSourceTransactionManager(fixture.dataSource()));
         var tradeTime = java.time.LocalDateTime.parse("2026-10-17T00:00:00.123");
@@ -184,8 +184,8 @@ class StrategyPositionProjectionTransactionTest {
     @Test
     void replayOfCommittedFillDoesNotApplyInventoryOrRuntimeProjectionTwice() throws Exception {
         var fixture = fixture();
-        var stateMapper = mock(QuantStrategyPositionStateMapper.class);
-        when(stateMapper.updateFillProjection(anyLong(), anyString(), anyString(), any(), any(), any())).thenReturn(1);
+        var stateMapper = mock(StrategyPositionRuntimeProjection.class);
+        when(stateMapper.updateFillProjection(anyLong(), anyString(), anyString(), any(), any(), any())).thenReturn(true);
         var service = new StrategyPositionProjectionService(fixture.mapper(), stateMapper,
             new DataSourceTransactionManager(fixture.dataSource()));
 
@@ -206,8 +206,8 @@ class StrategyPositionProjectionTransactionTest {
     @Test
     void instanceCursorOrdersLongAndShortFillsTogether() throws Exception {
         var fixture = fixture();
-        var stateMapper = mock(QuantStrategyPositionStateMapper.class);
-        when(stateMapper.updateFillProjection(anyLong(), anyString(), anyString(), any(), any(), any())).thenReturn(1);
+        var stateMapper = mock(StrategyPositionRuntimeProjection.class);
+        when(stateMapper.updateFillProjection(anyLong(), anyString(), anyString(), any(), any(), any())).thenReturn(true);
         var service = new StrategyPositionProjectionService(fixture.mapper(), stateMapper,
             new DataSourceTransactionManager(fixture.dataSource()));
 
@@ -233,8 +233,8 @@ class StrategyPositionProjectionTransactionTest {
     @Test
     void newCycleCanUseDifferentCommissionAssetAfterPreviousCycleCloses() throws Exception {
         var fixture = fixture();
-        var stateMapper = mock(QuantStrategyPositionStateMapper.class);
-        when(stateMapper.updateFillProjection(anyLong(), anyString(), anyString(), any(), any(), any())).thenReturn(1);
+        var stateMapper = mock(StrategyPositionRuntimeProjection.class);
+        when(stateMapper.updateFillProjection(anyLong(), anyString(), anyString(), any(), any(), any())).thenReturn(true);
         var service = new StrategyPositionProjectionService(fixture.mapper(), stateMapper,
             new DataSourceTransactionManager(fixture.dataSource()));
 
@@ -276,8 +276,8 @@ class StrategyPositionProjectionTransactionTest {
     @Test
     void sameOpenCycleStillRejectsMixedCommissionAssets() throws Exception {
         var fixture = fixture();
-        var stateMapper = mock(QuantStrategyPositionStateMapper.class);
-        when(stateMapper.updateFillProjection(anyLong(), anyString(), anyString(), any(), any(), any())).thenReturn(1);
+        var stateMapper = mock(StrategyPositionRuntimeProjection.class);
+        when(stateMapper.updateFillProjection(anyLong(), anyString(), anyString(), any(), any(), any())).thenReturn(true);
         var service = new StrategyPositionProjectionService(fixture.mapper(), stateMapper,
             new DataSourceTransactionManager(fixture.dataSource()));
 
@@ -311,8 +311,8 @@ class StrategyPositionProjectionTransactionTest {
             VALUES (1,'BTCUSDT',203,3,4,'LONG','CLOSE','cycle-202','SELL','client-203'),
                    (1,'BTCUSDT',204,3,4,'LONG','OPEN','cycle-204','BUY','client-204')
             """);
-        var stateMapper = mock(QuantStrategyPositionStateMapper.class);
-        when(stateMapper.updateFillProjection(anyLong(), anyString(), anyString(), any(), any(), any())).thenReturn(1);
+        var stateMapper = mock(StrategyPositionRuntimeProjection.class);
+        when(stateMapper.updateFillProjection(anyLong(), anyString(), anyString(), any(), any(), any())).thenReturn(true);
         var service = new StrategyPositionProjectionService(fixture.mapper(), stateMapper,
             new DataSourceTransactionManager(fixture.dataSource()));
 
