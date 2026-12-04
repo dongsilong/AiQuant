@@ -106,10 +106,13 @@ public class ExecutionRecoveryService {
                 if (credential == null) {
                     continue;
                 }
-                String recoveryRunMode = record.getRunMode() == null || record.getRunMode().isBlank()
-                    ? credential.getRunMode() : record.getRunMode();
-                if (record.getRunMode() != null && !record.getRunMode().isBlank()
-                    && !record.getRunMode().equalsIgnoreCase(credential.getRunMode())) {
+                if (record.getRunMode() == null || record.getRunMode().isBlank()) {
+                    log.error("历史执行记录未持久化运行模式，拒绝根据当前凭证模式猜测恢复环境 executionId={} credentialId={}",
+                        record.getId(), record.getCredentialId());
+                    continue;
+                }
+                String recoveryRunMode = record.getRunMode();
+                if (credential.getRunMode() == null || !record.getRunMode().equalsIgnoreCase(credential.getRunMode())) {
                     log.error("执行记录创建时的运行模式与当前凭证模式不一致，拒绝跨环境恢复 executionId={} recordedRunMode={} credentialRunMode={}",
                         record.getId(), record.getRunMode(), credential.getRunMode());
                     continue;
