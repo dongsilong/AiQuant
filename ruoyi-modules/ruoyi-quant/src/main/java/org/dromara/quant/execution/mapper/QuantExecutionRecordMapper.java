@@ -16,6 +16,8 @@ public interface QuantExecutionRecordMapper extends BaseMapperPlus<QuantExecutio
 
     Long lockCredential(@Param("credentialId") Long credentialId);
 
+    int countReservedCapacity(@Param("credentialId") Long credentialId, @Param("key") String key);
+
     int markAccepted(@Param("id") Long id, @Param("orderId") Long orderId, @Param("exchangeStatus") String exchangeStatus, @Param("now") LocalDateTime now);
 
     int markFailedBeforeSend(@Param("id") Long id, @Param("message") String message, @Param("now") LocalDateTime now);
