@@ -5924,6 +5924,7 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                         if (!leaseService.acquireOrRenew(runtime.instance.getId(), work.credentialId(), work.position().getSymbol(), runtime.credential.getCredentialRuntimeVersion())) {
                             runtime.marketHealthy = false;
                             runtime.protectionRequested.set(false);
+                            protectionSyncFailed.set(true);
                             break;
                         }
                         if (!isCurrentProtectionWork(runtime, work)) {
@@ -6021,6 +6022,7 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                         if (!leaseHeld.get() || !leaseService.acquireOrRenew(runtime.instance.getId(), work.credentialId(), work.position().getSymbol(), runtime.credential.getCredentialRuntimeVersion())) {
                             runtime.marketHealthy = false;
                             runtime.protectionRequested.set(false);
+                            protectionSyncFailed.set(true);
                             break;
                         }
                         boolean obsolete;
