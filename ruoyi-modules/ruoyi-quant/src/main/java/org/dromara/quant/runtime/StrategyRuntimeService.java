@@ -427,9 +427,12 @@ public class StrategyRuntimeService {
             activeRuntimes.values().stream()
                 .filter(runtime -> runtime.strategySymbol != null && strategySymbolId.equals(runtime.strategySymbol.getId()))
                 .forEach(runtime -> {
-                    synchronized (runtime.entryDispatchLock) {
+                    runtime.entryDispatchLock.lock();
+                    try {
                         runtime.runtimeEnabled = enabled;
                         runtime.strategySymbol.setRuntimeEnabled(enabled);
+                    } finally {
+                        runtime.entryDispatchLock.unlock();
                     }
                 });
         } finally {
@@ -2807,16 +2810,22 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         Long strategySymbolId = runtime.strategySymbol == null ? null : runtime.strategySymbol.getId();
         if (strategySymbolId == null) {
             // 未持久化的测试/构造上下文不应发起分布式锁请求；生产实例始终有绑定 ID。
-            synchronized (runtime.entryDispatchLock) {
+            runtime.entryDispatchLock.lock();
+            try {
                 evaluateEntryLocked(runtime, context, decisionMaSnapshot, decisionTelemetry);
+            } finally {
+                runtime.entryDispatchLock.unlock();
             }
             return;
         }
         RLock distributedLock = redissonClient.getLock(strategySymbolRuntimeLockKey(strategySymbolId));
         distributedLock.lock();
         try {
-            synchronized (runtime.entryDispatchLock) {
+            runtime.entryDispatchLock.lock();
+            try {
                 evaluateEntryLocked(runtime, context, decisionMaSnapshot, decisionTelemetry);
+            } finally {
+                runtime.entryDispatchLock.unlock();
             }
         } finally {
             if (distributedLock.isHeldByCurrentThread()) distributedLock.unlock();
@@ -6903,9 +6912,7 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
         // The market subscription may have callbacks already inside the synchronous entry dispatch path.
         // Fence new callbacks above, then drain the entry critical section before releasing preparation
         // resources or the lease; otherwise an OPEN request could outlive this Runtime's lease.
-        synchronized (runtime.entryDispatchLock) {
-            // Barrier only: evaluateEntryLocked observes runtime.closed and cannot start another open.
-        }
+        interrupted |= awaitEntryDispatchWithLeaseRenewal(runtime);
         preparationService.release(runtime.credential.getId(), runtime.symbol.getSymbol());
         // Drain in-flight protection/exit/entry-cleanup work without the market lock. Keep renewing
         // the lease while waiting so another node cannot take over a still-running exchange operation.
@@ -6966,6 +6973,53 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
         }
         if (interrupted) {
             Thread.currentThread().interrupt();
+        }
+    }
+
+    /**
+     * 等待同步开仓决策/派单临界区退出；Runtime已关闭，必须由关闭线程维持租约直至在途请求结束。
+     */
+    private boolean awaitEntryDispatchWithLeaseRenewal(ActiveRuntime runtime) {
+        boolean interrupted = false;
+        for (;;) {
+            try {
+                if (runtime.entryDispatchLock.tryLock(3, java.util.concurrent.TimeUnit.SECONDS)) {
+                    runtime.entryDispatchLock.unlock();
+                    return interrupted;
+                }
+            } catch (InterruptedException ex) {
+                interrupted = true;
+            }
+            if ("PAPER".equalsIgnoreCase(runtime.credential.getRunMode())) {
+                continue;
+            }
+            boolean leaseLockAcquired = false;
+            try {
+                leaseLockAcquired = runtime.leaseOperationLock.tryLock(1, java.util.concurrent.TimeUnit.SECONDS);
+            } catch (InterruptedException ex) {
+                interrupted = true;
+            }
+            if (!leaseLockAcquired) {
+                invalidateLeaseSnapshot(runtime);
+                log.error("关闭运行时等待开仓派单期间无法取得租约续期锁，继续等待且不释放租约 instanceId={} credentialId={} symbol={}",
+                    runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol());
+                continue;
+            }
+            try {
+                boolean renewed = leaseService.acquireOrRenew(runtime.instance.getId(), runtime.credential.getId(),
+                    runtime.symbol.getSymbol(), runtime.credential.getCredentialRuntimeVersion());
+                if (!renewed) {
+                    invalidateLeaseSnapshot(runtime);
+                    log.error("关闭运行时等待开仓派单期间租约续期失败，继续等待且不释放租约 instanceId={} credentialId={} symbol={}",
+                        runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol());
+                }
+            } catch (RuntimeException ex) {
+                invalidateLeaseSnapshot(runtime);
+                log.error("关闭运行时等待开仓派单期间租约续期异常，继续等待且不释放租约 instanceId={} credentialId={} symbol={}",
+                    runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), ex);
+            } finally {
+                runtime.leaseOperationLock.unlock();
+            }
         }
     }
 
@@ -7074,7 +7128,7 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
         private volatile long lastPendingOrderQueryFailureLogAt;
         private final EntryRetryGate entryRetryGate = new EntryRetryGate();
         /** 串行化交易对暂停操作与完整开仓决策/派单流程。 */
-        private final Object entryDispatchLock = new Object();
+        private final java.util.concurrent.locks.ReentrantLock entryDispatchLock = new java.util.concurrent.locks.ReentrantLock();
         /** 单个交易对运行开关；关闭时只禁止新开仓，不停止已有持仓管理。 */
         private volatile boolean runtimeEnabled = true;
         /** Instance-level fill history must be complete before new entries are allowed. */
