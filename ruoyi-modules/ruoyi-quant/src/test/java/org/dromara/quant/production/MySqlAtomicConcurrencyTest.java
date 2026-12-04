@@ -100,46 +100,46 @@ class MySqlAtomicConcurrencyTest {
         try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
             var a = pool.submit(() -> {
                 start.await();
-                return first.acquireOrRenew(10L, 1L, "BTCUSDT");
+                return first.acquireOrRenew(10L, 1L, "BTCUSDT", 1L);
             });
             var b = pool.submit(() -> {
                 start.await();
-                return second.acquireOrRenew(20L, 1L, "BTCUSDT");
+                return second.acquireOrRenew(20L, 1L, "BTCUSDT", 1L);
             });
             start.countDown();
             boolean firstWon = a.get(15, TimeUnit.SECONDS);
             boolean secondWon = b.get(15, TimeUnit.SECONDS);
             assertNotEquals(firstWon, secondWon, "Exactly one owner is required");
             if (firstWon) {
-                assertEquals(1L, first.requireCurrentEpoch(10L, 1L, "BTCUSDT"));
-                assertThrows(IllegalStateException.class, () -> second.requireCurrentOwner(20L, 1L, "BTCUSDT"));
+                assertEquals(1L, first.requireCurrentEpoch(10L, 1L, "BTCUSDT", 1L));
+                assertThrows(IllegalStateException.class, () -> second.requireCurrentOwner(20L, 1L, "BTCUSDT", 1L));
                 second.release(20L, 1L, "BTCUSDT");
-                assertFalse(second.acquireOrRenew(20L, 1L, "BTCUSDT"));
+                assertFalse(second.acquireOrRenew(20L, 1L, "BTCUSDT", 1L));
                 first.release(10L, 1L, "BTCUSDT");
-                assertTrue(second.acquireOrRenew(20L, 1L, "BTCUSDT"));
-                assertEquals(2L, second.requireCurrentEpoch(20L, 1L, "BTCUSDT"), "Takeover must increment the persistent fencing epoch");
-                assertThrows(IllegalStateException.class, () -> first.requireCurrentOwner(10L, 1L, "BTCUSDT"));
-                assertEquals(2L, second.requireCurrentEpoch(20L, 1L, "BTCUSDT"));
-                assertTrue(second.acquireOrRenew(20L, 1L, "BTCUSDT"));
-                assertEquals(2L, second.requireCurrentEpoch(20L, 1L, "BTCUSDT"), "Renewal by the same active owner must not increment epoch");
+                assertTrue(second.acquireOrRenew(20L, 1L, "BTCUSDT", 1L));
+                assertEquals(2L, second.requireCurrentEpoch(20L, 1L, "BTCUSDT", 1L), "Takeover must increment the persistent fencing epoch");
+                assertThrows(IllegalStateException.class, () -> first.requireCurrentOwner(10L, 1L, "BTCUSDT", 1L));
+                assertEquals(2L, second.requireCurrentEpoch(20L, 1L, "BTCUSDT", 1L));
+                assertTrue(second.acquireOrRenew(20L, 1L, "BTCUSDT", 1L));
+                assertEquals(2L, second.requireCurrentEpoch(20L, 1L, "BTCUSDT", 1L), "Renewal by the same active owner must not increment epoch");
                 second.release(20L, 1L, "BTCUSDT");
-                assertTrue(second.acquireOrRenew(20L, 1L, "BTCUSDT"));
-                assertEquals(3L, second.requireCurrentEpoch(20L, 1L, "BTCUSDT"), "Reacquiring an expired/released lease increments epoch even on the same node");
+                assertTrue(second.acquireOrRenew(20L, 1L, "BTCUSDT", 1L));
+                assertEquals(3L, second.requireCurrentEpoch(20L, 1L, "BTCUSDT", 1L), "Reacquiring an expired/released lease increments epoch even on the same node");
             } else {
-                assertTrue(second.requireCurrentEpoch(20L, 1L, "BTCUSDT") >= 1);
-                assertThrows(IllegalStateException.class, () -> first.requireCurrentOwner(10L, 1L, "BTCUSDT"));
+                assertTrue(second.requireCurrentEpoch(20L, 1L, "BTCUSDT", 1L) >= 1);
+                assertThrows(IllegalStateException.class, () -> first.requireCurrentOwner(10L, 1L, "BTCUSDT", 1L));
                 first.release(10L, 1L, "BTCUSDT");
-                assertFalse(first.acquireOrRenew(10L, 1L, "BTCUSDT"));
+                assertFalse(first.acquireOrRenew(10L, 1L, "BTCUSDT", 1L));
                 second.release(20L, 1L, "BTCUSDT");
-                assertTrue(first.acquireOrRenew(10L, 1L, "BTCUSDT"));
-                assertEquals(2L, first.requireCurrentEpoch(10L, 1L, "BTCUSDT"), "Takeover must increment the persistent fencing epoch");
-                assertThrows(IllegalStateException.class, () -> second.requireCurrentOwner(20L, 1L, "BTCUSDT"));
-                first.requireCurrentOwner(10L, 1L, "BTCUSDT");
-                assertTrue(first.acquireOrRenew(10L, 1L, "BTCUSDT"));
-                assertEquals(2L, first.requireCurrentEpoch(10L, 1L, "BTCUSDT"), "Same-owner renewal must keep the epoch");
+                assertTrue(first.acquireOrRenew(10L, 1L, "BTCUSDT", 1L));
+                assertEquals(2L, first.requireCurrentEpoch(10L, 1L, "BTCUSDT", 1L), "Takeover must increment the persistent fencing epoch");
+                assertThrows(IllegalStateException.class, () -> second.requireCurrentOwner(20L, 1L, "BTCUSDT", 1L));
+                first.requireCurrentOwner(10L, 1L, "BTCUSDT", 1L);
+                assertTrue(first.acquireOrRenew(10L, 1L, "BTCUSDT", 1L));
+                assertEquals(2L, first.requireCurrentEpoch(10L, 1L, "BTCUSDT", 1L), "Same-owner renewal must keep the epoch");
                 first.release(10L, 1L, "BTCUSDT");
-                assertTrue(first.acquireOrRenew(10L, 1L, "BTCUSDT"));
-                assertEquals(3L, first.requireCurrentEpoch(10L, 1L, "BTCUSDT"), "Same-owner reacquisition must increment the epoch");
+                assertTrue(first.acquireOrRenew(10L, 1L, "BTCUSDT", 1L));
+                assertEquals(3L, first.requireCurrentEpoch(10L, 1L, "BTCUSDT", 1L), "Same-owner reacquisition must increment the epoch");
             }
         }
         var entry = session.getMapper(StrategyEntryGuardMapper.class);
