@@ -1976,6 +1976,62 @@ class ProtectionOrderServiceTest {
     }
 
     @Test
+    void startupRecoveryKeepsTerminalProtectionTicketAndPendingWhenLocalWriteFailsThenClearsBoth() {
+        var fixture = targetFixture();
+        var firstRead = order();
+        firstRead.setId(8L);
+        firstRead.setCredentialId(1L);
+        firstRead.setPositionId(fixture.position().getId());
+        firstRead.setPositionCycleKey(fixture.position().getProtectionCycleKey());
+        firstRead.setPositionSide(fixture.position().getPositionSide());
+        firstRead.setSymbol(fixture.position().getSymbol());
+        firstRead.setProtectionType("HARD_STOP");
+        firstRead.setStatus("UNKNOWN");
+        var secondRead = order();
+        secondRead.setId(8L);
+        secondRead.setCredentialId(1L);
+        secondRead.setPositionId(fixture.position().getId());
+        secondRead.setPositionCycleKey(fixture.position().getProtectionCycleKey());
+        secondRead.setPositionSide(fixture.position().getPositionSide());
+        secondRead.setSymbol(fixture.position().getSymbol());
+        secondRead.setProtectionType("HARD_STOP");
+        secondRead.setStatus("UNKNOWN");
+        var active = new LiveOrderDispatcher.ActiveDispatch(1L, "BTCUSDT", "create-key", "PROTECT_CREATE",
+            firstRead.getClientOrderId(), "UNKNOWN", 55L);
+        try (var lease = fixture.coordinator().acquire(1L, fixture.position(), "HARD_STOP")) {
+            lease.prepare(firstRead, 0, null, ignored -> { });
+        }
+        var serviceWithTargets = new ProtectionOrderService(gateway, mapper, execution, fixture.coordinator());
+        serviceWithTargets.setLiveOrderDispatcher(dispatcher);
+        serviceWithTargets.setQuantPositionMapper(positionMapper);
+        when(dispatcher.activeDispatch(1L, "BTCUSDT")).thenReturn(active, active, (LiveOrderDispatcher.ActiveDispatch) null);
+        when(mapper.selectOne(any())).thenReturn(firstRead, secondRead);
+        when(mapper.updateById(any(QuantProtectionOrder.class))).thenReturn(0, 1);
+        var canceled = new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 55L, firstRead.getClientOrderId(), "CANCELED",
+            "SELL", "BOTH", "STOP_MARKET", BigDecimal.ONE, new BigDecimal("99"), Instant.now(), BigDecimal.ZERO,
+            false, false);
+        when(gateway.queryProtectionOrder(any(), eq(55L), eq(firstRead.getClientOrderId()), eq("BTCUSDT"), any()))
+            .thenReturn(canceled, canceled);
+        when(dispatcher.recoverVerifiedProtection(1L, "BTCUSDT", firstRead.getClientOrderId(), "PROTECT_CREATE", 55L)).thenReturn(true);
+
+        assertFalse(serviceWithTargets.recoverDispatchBeforeStrategyStart(1L, "BTCUSDT"));
+        try (var lease = fixture.coordinator().acquire(1L, fixture.position(), "HARD_STOP")) {
+            assertNull(lease.state().currentOrderId());
+            assertEquals(8L, lease.state().pendingOrderId());
+        }
+        verify(dispatcher, never()).recoverVerifiedProtection(any(), any(), any(), any(), any());
+
+        assertTrue(serviceWithTargets.recoverDispatchBeforeStrategyStart(1L, "BTCUSDT"));
+        try (var lease = fixture.coordinator().acquire(1L, fixture.position(), "HARD_STOP")) {
+            assertNull(lease.state().currentOrderId());
+            assertNull(lease.state().pendingOrderId());
+            assertNull(lease.state().previousOrderId());
+        }
+        verify(dispatcher).recoverVerifiedProtection(1L, "BTCUSDT", firstRead.getClientOrderId(), "PROTECT_CREATE", 55L);
+        verify(gateway, never()).placeProtectionOrder(any());
+    }
+
+    @Test
     void privateStreamRecoveryChecksActiveProtectionCreateTicket() {
         QuantProtectionOrder local = order();
         local.setCredentialId(1L);
