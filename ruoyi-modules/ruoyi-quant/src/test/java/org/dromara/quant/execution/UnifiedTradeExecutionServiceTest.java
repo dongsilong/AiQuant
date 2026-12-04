@@ -159,9 +159,9 @@ class UnifiedTradeExecutionServiceTest {
         var preparation = mock(TradingPreparationService.class);
         var prepared = new TradingPreparationService.Prepared(new ExchangeGateway.PositionMode(true), rule, Long.MAX_VALUE);
         when(preparation.requireReady(1L, "BTCUSDT", 10, "ISOLATED")).thenReturn(prepared);
+        var capacity = mock(org.dromara.quant.risk.OpenCapacityService.class);
         var service = new UnifiedTradeExecutionService(gateway, mock(LiveTradingGate.class), records, mock(OrderLedgerService.class),
-            mock(org.dromara.quant.risk.OpenCapacityService.class), mock(org.dromara.quant.market.AccountPositionCache.class),
-            balanceCache(), preparation);
+            capacity, mock(org.dromara.quant.market.AccountPositionCache.class), balanceCache(), preparation);
         service.setTestnetPreDispatchIntentService(mock(StrategyPreDispatchIntentService.class));
         var credential = new ExchangeGateway.Credential("test", "test", "HMAC", "TESTNET");
         var safety = new ExecutionSafetyContext(false, true, true, true, true, true, false, false);
@@ -176,6 +176,8 @@ class UnifiedTradeExecutionServiceTest {
         verify(gateway).placeOrder(any());
         verify(records).markUnknown(eq(record), anyString());
         verify(records, never()).failedAndConfirm(any(), anyString());
+        verify(capacity, never()).releaseFailed(any(), anyString());
+        verify(capacity, never()).releaseNotDispatched(any(), anyString());
     }
 
     @Test
@@ -379,6 +381,34 @@ class UnifiedTradeExecutionServiceTest {
         verify(records).failedAndConfirm(eq(record), any());
         verify(records, never()).markUnknown(any(), any());
         verify(capacity).releaseFailed(1L, "unsent");
+    }
+
+    @Test
+    void paperOpenReservesCapacityAndPersistsFilledFactWithoutExchangeDispatch() {
+        var gateway = mock(ExchangeGateway.class);
+        var records = mock(ExecutionRecordService.class);
+        var capacity = mock(org.dromara.quant.risk.OpenCapacityService.class);
+        var ledger = mock(OrderLedgerService.class);
+        var record = new QuantExecutionRecord();
+        when(records.tryCreatePending(any(), any(), any(), any(), any(), any(), any())).thenReturn(record);
+        var rule = new ExchangeGateway.SymbolRule("BTCUSDT", "USDT", 2, 0, new BigDecimal("0.01"),
+            BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE, "TRADING");
+        var service = new UnifiedTradeExecutionService(gateway, mock(LiveTradingGate.class), records, ledger, capacity,
+            mock(org.dromara.quant.market.AccountPositionCache.class), balanceCache(), preparation(gateway));
+        var command = new OpenPositionCommand(1L, 2L, 3L, new ExchangeGateway.Credential("paper", "paper", "HMAC", "PAPER"),
+            "BTCUSDT", "BUY", "MARKET", BigDecimal.ONE, BigDecimal.TEN, null, "paper-open", "PAPER", rule,
+            null, null, null, BigDecimal.TEN, null, null, null, "paper-cycle");
+
+        var result = service.open(command);
+
+        assertTrue(result.accepted());
+        assertEquals("FILLED", result.status());
+        verify(capacity).reserve(command, BigDecimal.TEN, null, null, false);
+        verify(records).accepted(record, null, "FILLED");
+        verify(ledger).upsert(eq(1L), eq(2L), eq(3L), any(), any(), any(), any());
+        verify(gateway, never()).placeOrder(any());
+        verify(gateway, never()).queryPositions(any(), any());
+        verify(records, never()).markUnknown(any(), anyString());
     }
 
     @Test
