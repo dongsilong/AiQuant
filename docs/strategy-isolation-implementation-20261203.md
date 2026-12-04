@@ -1510,3 +1510,30 @@ Maven/JUnit 和数据库并发集成测试尚未执行；需在 JDK 25 + MySQL �
 
 - 代码实施：90%。
 - 验证验收：58%。
+
+
+## 本轮续审：交易所持仓对账写入统一 CAS（2026-12-04）
+
+### 发现
+
+`TradingReconciliationService.syncPositions()`仍通过 `positionMapper.updateById()`直接覆盖已有 `quant_position`，包括非零持仓快照和快照确认空仓两条路径。空仓路径还会在持仓更新后无条件调用 `markClosedByPositionId()`；若持仓写入失败或并发状态已变化，可能错误推进策略腿关闭状态。
+
+### 修复
+
+- `QuantPositionMapper` 新增 `updateExchangeSnapshotIfUnchanged`，按持仓身份、原数量、原更新时间 CAS 更新交易所完整持仓快照字段。
+- 新增 `markExchangePositionFlatIfUnchanged`，按相同身份及旧值条件归零数量、未实现盈亏。
+- CAS条件使用MySQL空值安全比较 `updated_at <=> expectedUpdatedAt`，兼容历史记录更新时间为空的情况。
+- 非零快照新增记录时检查insert影响行数；已有记录CAS失败则抛异常，回滚当前快照事务。
+- 空仓快照只有CAS成功后才调用 `markClosedByPositionId`；CAS失败直接中止，不会错误关闭策略状态。
+- `TradingReconciliationService.syncPositions()`不再直接调用 `positionMapper.updateById()`。
+
+### 测试源码
+
+更新 `TradingReconciliationTransactionTest`：已有持仓快照验证CAS字段；确认空仓测试验证CAS更新；新增CAS失败不关闭策略状态的测试。
+
+### 验证限制
+
+Maven/JUnit和MySQL并发集成测试尚未执行。当前已有账户锁、快照代次与跨节点快照Fence；本次CAS补足与双开本地持久化写入之间的数据库行级并发边界。
+
+- 代码实施：91%。
+- 验证验收：58%。
