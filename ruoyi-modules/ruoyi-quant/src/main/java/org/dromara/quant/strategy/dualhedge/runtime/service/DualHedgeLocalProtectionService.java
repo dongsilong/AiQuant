@@ -514,7 +514,7 @@ public class DualHedgeLocalProtectionService {
                 restoreAfterExplicitFailure(state, runtime);
                 return;
             }
-            boolean terminalPartialClose = Set.of("CANCELED", "EXPIRED", "REJECTED").contains(
+            boolean terminalPartialClose = Set.of("CANCELED", "EXPIRED", "EXPIRED_IN_MATCH", "REJECTED").contains(
                 java.util.Objects.toString(order.status(), "").toUpperCase(java.util.Locale.ROOT))
                 && order.executedQuantity().signum() > 0
                 && order.executedQuantity().compareTo(state.getPendingTargetQuantity()) < 0
