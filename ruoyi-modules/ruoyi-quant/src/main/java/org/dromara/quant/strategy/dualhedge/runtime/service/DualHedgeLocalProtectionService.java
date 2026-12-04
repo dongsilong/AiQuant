@@ -144,6 +144,24 @@ public class DualHedgeLocalProtectionService {
             }
             return null;
         }
+        var round = roundService.findByRoundKey(state.getStrategyCycleKey());
+        String roundLegStatus = round == null ? null
+            : "LONG".equals(state.getLegKey()) ? round.getLongLegStatus() : round.getShortLegStatus();
+        if (round == null || !state.getStrategyCycleKey().equals(round.getHedgeRoundKey())
+            || !state.getInstanceId().equals(round.getInstanceId())
+            || !instance.getStrategyId().equals(round.getStrategyId())
+            || !position.getCredentialId().equals(round.getCredentialId())
+            || !position.getSymbol().equalsIgnoreCase(round.getSymbol())
+            || !Set.of("OPEN", "PARTIALLY_FILLED", "CLOSING").contains(roundLegStatus)) {
+            if (current != null && runtimes.remove(key, current)) {
+                closeSubscription(current);
+            }
+            log.error("双开本地保护拒绝启动：持仓状态与轮次、账户、交易对或腿状态不匹配 instanceId={} leg={} positionId={} cycle={} roundInstanceId={} roundCredentialId={} roundSymbol={} roundLegStatus={}",
+                state.getInstanceId(), state.getLegKey(), state.getPositionId(), state.getStrategyCycleKey(),
+                round == null ? null : round.getInstanceId(), round == null ? null : round.getCredentialId(),
+                round == null ? null : round.getSymbol(), roundLegStatus);
+            return null;
+        }
         QuantCredential credential = credentialMapper.selectById(position.getCredentialId());
         if (credential == null || !"0".equals(credential.getStatus())
             || credential.getCredentialRuntimeVersion() == null
