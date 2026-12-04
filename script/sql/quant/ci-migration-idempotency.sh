@@ -64,19 +64,29 @@ INSERT INTO quant_live_recovery_case (id, operation_type) VALUES (1, 'OPEN');
 DROP TABLE IF EXISTS quant_strategy_hedge_round;
 CREATE TABLE quant_strategy_hedge_round (
     id BIGINT NOT NULL PRIMARY KEY,
+    hedge_round_key VARCHAR(36) NOT NULL,
+    instance_id BIGINT NOT NULL,
+    symbol VARCHAR(64) NOT NULL,
+    entry_kline_open_time DATETIME NOT NULL,
     status VARCHAR(24) NOT NULL,
     long_leg_status VARCHAR(24) NOT NULL DEFAULT 'NOT_STARTED',
-    short_leg_status VARCHAR(24) NOT NULL DEFAULT 'NOT_STARTED'
+    short_leg_status VARCHAR(24) NOT NULL DEFAULT 'NOT_STARTED',
+    created_at DATETIME NOT NULL,
+    updated_at DATETIME NOT NULL
 ) ENGINE=InnoDB;
 
-INSERT INTO quant_strategy_hedge_round (id, status, long_leg_status, short_leg_status)
-VALUES (1, 'OPEN', 'NOT_STARTED', 'NOT_STARTED');
+INSERT INTO quant_strategy_hedge_round
+    (id, hedge_round_key, instance_id, symbol, entry_kline_open_time, status, long_leg_status, short_leg_status, created_at, updated_at)
+VALUES
+    (1, 'round-1', 1001, 'BTCUSDT', '2026-12-01 00:00:00', 'OPEN', 'NOT_STARTED', 'NOT_STARTED', NOW(), NOW()),
+    (2, 'round-2', 1001, 'BTCUSDT', '2026-12-01 00:15:00', 'CLOSED', 'NOT_STARTED', 'NOT_STARTED', NOW(), NOW());
 SQL
 
 migration_dir="script/sql/quant"
 migrations=(
   V20261118_02__quant_live_recovery_mode.sql
   V20261125_01__dual_hedge_position_state.sql
+  V20261125_02__dual_hedge_round.sql
   V20261125_03__dual_hedge_signal_execution_snapshot.sql
   V20261202_03__strategy_runtime_lease_scope.sql
   V20261202_09__dual_hedge_reference_open_price.sql
@@ -104,6 +114,11 @@ assert_value() {
 
 assert_value "SELECT recovery_mode FROM quant_live_recovery_case WHERE id=1" "TICKETED"
 assert_value "SELECT CONCAT(status, '|', long_leg_status, '|', short_leg_status) FROM quant_strategy_hedge_round WHERE id=1" "OPEN|NOT_STARTED|NOT_STARTED"
+assert_value "SELECT GROUP_CONCAT(column_name ORDER BY seq_in_index SEPARATOR ',') FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name='quant_strategy_hedge_round' AND index_name='uk_quant_hedge_round_key'" "hedge_round_key"
+assert_value "SELECT GROUP_CONCAT(column_name ORDER BY seq_in_index SEPARATOR ',') FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name='quant_strategy_hedge_round' AND index_name='uk_quant_hedge_round_instance_symbol_kline'" "instance_id,symbol,entry_kline_open_time"
+assert_value "SELECT GROUP_CONCAT(column_name ORDER BY seq_in_index SEPARATOR ',') FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name='quant_strategy_hedge_round' AND index_name='uk_quant_hedge_round_active_scope'" "active_scope_key"
+assert_value "SELECT active_scope_key FROM quant_strategy_hedge_round WHERE id=1" "1001:BTCUSDT"
+assert_value "SELECT IF(active_scope_key IS NULL, 'NULL', active_scope_key) FROM quant_strategy_hedge_round WHERE id=2" "NULL"
 assert_value "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='quant_strategy_hedge_round' AND column_name IN ('reference_price','signal_event_time','reference_open_price')" "3"
 assert_value "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='quant_strategy_hedge_round' AND column_name IN ('long_leg_status','short_leg_status') AND data_type='varchar' AND character_maximum_length >= 40 AND is_nullable='NO' AND column_default='NOT_STARTED'" "2"
 
@@ -116,6 +131,16 @@ assert_value "SELECT CONCAT(lease_type, '|', scope_strategy_id) FROM quant_strat
 mysql_cmd -e "ALTER TABLE quant_strategy_hedge_round MODIFY COLUMN long_leg_status VARCHAR(40) NOT NULL DEFAULT 'BROKEN'"
 mysql_cmd < "$migration_dir/V20261203_01__dual_hedge_leg_status_length.sql"
 assert_value "SELECT column_default FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='quant_strategy_hedge_round' AND column_name='long_leg_status'" "NOT_STARTED"
+
+# A malformed same-name hedge-round index must block migration.
+mysql_cmd <<'SQL'
+ALTER TABLE quant_strategy_hedge_round DROP INDEX uk_quant_hedge_round_active_scope;
+ALTER TABLE quant_strategy_hedge_round ADD UNIQUE INDEX uk_quant_hedge_round_active_scope (status);
+SQL
+if mysql_cmd < "$migration_dir/V20261125_02__dual_hedge_round.sql" >/dev/null 2>&1; then
+  echo "Hedge-round migration accepted a malformed same-name active-scope index." >&2
+  exit 1
+fi
 
 # Same-name but structurally incorrect indexes must block migration, never be silently accepted.
 mysql_cmd <<'SQL'
