@@ -897,3 +897,15 @@
 - 本轮只完成静态定位，尚未修改生产代码。下一步应以最小改动把开仓准入时的清理证明代次/租约epoch作为预期身份传递到PENDING状态创建边界，并在该边界与私有事件失效操作使用同一Runtime锁完成“身份复核+开始新开仓周期/失效旧证明”的原子状态转换；复核失败应释放本根K线entry guard并退出，不得派发订单。还需补充并发回归测试，覆盖私有事件在前置门禁通过后、PENDING创建前到达的场景。
 - 订单派发后若收到私有事件，仍按现有PENDING/UNKNOWN事实对账与恢复流程处理；UNKNOWN不得盲目重试。本轮没有改变该状态机。
 - JUnit/Maven未运行；GitHub CI需按提交状态回读。总体进度维持代码实施74%、验证验收58%。
+
+### 2026-12-04 开仓保护证明与PENDING创建竞态修复
+
+- 在 entryProtectionReadyForEvent() 放行后，立即在 synchronized(runtime) 内固定本次准入所依据的清理证明generation与lease epoch；捕获时再次核对Runtime未关闭、空仓、无pending action、持仓事实就绪、证明generation一致且租约快照有效。
+- 将预期generation/epoch传入 preparePendingStateForOpen()。该方法在同一Runtime锁内再次核验预期身份；若私有订单/成交事件已使generation变化、租约epoch变化、持仓事实失效或出现持仓/pending action，则拒绝创建OPEN_PENDING。上层沿既有失败路径释放本根K线entry guard，不会调用 openByRuntime()。
+- 将 invalidateEntryProtectionCleanup() 的generation递增与ready清除放入同一Runtime锁；私有事件回调在同一个临界区内完成 invalidatePositionFacts() 与保护证明失效。这样私有事件与PENDING周期转换有明确先后顺序：事件先取得锁则旧证明被拒绝；PENDING先取得锁则事件看到已建立的pending周期，后续按现有pending事实对账处理。
+- PENDING状态的内存周期转换（新cycle、OPEN_PENDING、OPEN幂等键及Runtime.state绑定）在锁内完成；数据库状态重置/保存、参数冻结等I/O留在锁外，避免持锁执行数据库操作。该锁只定义本地Runtime内的线性化边界，不宣称与交易所私有流或REST请求跨系统原子。
+- 新增 StrategyRuntimeSafetyTest.invalidatedEntryProtectionProofCannotCreatePendingOpenState，验证旧generation在PENDING创建边界被拒绝，且不保存OPEN_PENDING状态。测试源码已提交，尚未执行。
+- 生产代码提交：5e8c75a80f00d531a196d2ad25dbd24e1ad43809、3f9afdbd61246dadadce5f37cc823e059a767192；最新生产代码blob SHA待回读确认。
+- 测试源码提交：6e49f6e7f9dd968df0513ed6a477de5dfd9a9435、0e235f1846474bd5d70270a555869727bfbc076e、7a1f41278536c8d4ae0246c22565919bbd61b386、e4c4d2a2e23276ecaf690501b8e14e02e0d666f3；最新测试blob SHA待回读确认。
+- JUnit/Maven未运行；当前环境缺少项目要求的JDK 25与Maven。CI状态以GitHub提交状态查询为准，空状态不代表通过。
+- 本项代码和测试源码已实施，但并发测试尚未执行，整体进度暂维持代码实施74%、验证验收58%。
