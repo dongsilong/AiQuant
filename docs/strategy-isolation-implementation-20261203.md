@@ -200,5 +200,5 @@
 - 修复为按轮次腿状态筛选释放键：仅 `NOT_STARTED` 和明确 `FAILED` 的腿进入未派发释放路径；`ACCEPTED`、`UNKNOWN`、`PARTIALLY_FILLED`、`OPEN` 等状态一律保留预留。无可释放腿时不调用公共释放服务。
 - 扩展 `StrategyHedgeRoundExecutionServiceTest`：LONG UNKNOWN 时只释放尚未派发的 SHORT；SHORT UNKNOWN 且 LONG ACCEPTED 时不调用释放；LONG 明确 NOT_SENT 时两腿可释放；SHORT 明确 NOT_SENT 时只释放 SHORT。
 - `DualHedgeOrderFactRecoveryService` 已按恢复后的 `NOT_DISPATCHED` 状态逐腿释放，不作修改。
-- 修改文件：`${prodPath}`、`${testPath}`、`${docPath}`。
-- 验证状态：已更新生产代码和测试源码，待远程回读确认；尚未运行 JUnit/Maven。当前执行环境仍缺少 JDK 25 与 Maven，不能标记测试通过。
+- 修改文件：`ruoyi-modules/ruoyi-quant/src/main/java/org/dromara/quant/strategy/dualhedge/runtime/service/StrategyHedgeRoundExecutionService.java`、`ruoyi-modules/ruoyi-quant/src/test/java/org/dromara/quant/strategy/dualhedge/runtime/service/StrategyHedgeRoundExecutionServiceTest.java`、`docs/strategy-isolation-implementation-20261203.md`。
+- 验证状态：已通过 GitHub 远程回读确认生产代码、测试源码和本记录均已写入；尚未运行 JUnit/Maven。当前执行环境仍缺少 JDK 25 与 Maven，不能标记测试通过。
