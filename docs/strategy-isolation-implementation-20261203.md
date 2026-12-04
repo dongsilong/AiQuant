@@ -283,3 +283,13 @@
 - 当前扫描是对 ruoyi-quant 模块主要业务服务、Runtime、策略和相关控制器的分批源码检查；仓库共有 1253 个 Java 源文件，其中 970 个生产 Java 文件。本轮未逐一读取全部 970 个文件，因此不将全仓库逐文件扫描标记为完成。GitHub code search 当前分支结果不可靠，不能用其空结果替代静态源码检查。
 - H2 并发测试所用 INFORMATION_SCHEMA.SESSIONS.BLOCKER_ID 已核对 H2 官方系统表文档（https://h2database.github.io/html/systemtables.html）；文档明确该列表示阻塞当前会话的会话标识。该测试仍待实际执行。
 - 本轮未修改生产代码；未发现需要为开仓调用链新增绕行修复的证据。总体进度仍为 58%；JUnit/Maven 未运行，MySQL 生产锁并发验证、2.4/2.5 生命周期验收、阶段一完整依赖扫描及后续阶段仍未完成。
+
+
+### 2026-12-04 PAPER与UNKNOWN异常路径回归补充
+
+- 复核 UnifiedTradeExecutionService.execute(...) 的异常分支及 OpenCapacityMapper.xml：确定未发送时调用 releaseFailed，但 SQL 额外要求 quant_execution_record.execution_status='FAILED'；若失败状态未能持久化、仍为 PENDING 或已为 UNKNOWN，则数据库不会释放容量。releaseNotDispatched 仅在对应幂等键不存在执行记录时生效，因此不会释放已进入执行/恢复链路的容量。
+- 已触达交易所且响应未知时，执行记录标记 UNKNOWN，代码不调用 releaseFailed/releaseNotDispatched；交易所已返回结果但本地账本写入失败时，执行记录已确认，容量保留，由恢复/对账补齐账本。没有发现需要修改生产代码的错误释放路径。
+- 补充 UnifiedTradeExecutionServiceTest.paperOpenReservesCapacityAndPersistsFilledFactWithoutExchangeDispatch：验证 PAPER 仍调用容量 reserve、写入 FILLED 执行事实并写订单账本，但不调用交易所 placeOrder。补充 hedgeRoundTimeoutAfterExchangeAttemptRemainsUnknownRemainsUnknown 的容量断言：UNKNOWN 不调用 releaseFailed 或 releaseNotDispatched。
+- 修改文件：ruoyi-modules/ruoyi-quant/src/test/java/org/dromara/quant/execution/UnifiedTradeExecutionServiceTest.java。提交：cd3ea032be814e93bc777073205688fd79b1a934；远程回读 SHA：12aa5a9a868ac1087e7c590ee5078ac6bfb172f2。
+- 现有 OpenCapacityServiceTest.filledCoveredByNewSnapshotIsNotDeductedTwiceButUnknownStillReserves 已验证：UNKNOWN 对应预留不能被 releaseFailed 释放；只有执行记录更新为 FAILED 后，releaseFailed 才能释放该预留。本轮未重复添加同类数据库测试。
+- 未运行 Maven/JUnit，未取得 CI 运行结果。PAPER 单测和 UNKNOWN 容量断言仅完成源码写入与远程回读，尚未编译/执行；总体进度仍为 58%。
