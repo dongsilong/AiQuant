@@ -16,7 +16,8 @@ public interface QuantStrategyPositionStateMapper extends BaseMapperPlus<QuantSt
 
     int updateFillProjection(@Param("instanceId") Long instanceId, @Param("legKey") String legKey,
                              @Param("cycleKey") String cycleKey, @Param("quantity") BigDecimal quantity,
-                             @Param("entryPrice") BigDecimal entryPrice, @Param("realizedPnl") BigDecimal realizedPnl);
+                             @Param("entryPrice") BigDecimal entryPrice, @Param("realizedPnl") BigDecimal realizedPnl,
+                             @Param("version") Integer version);
 
     int resetClosedMaximumReturnRate(@Param("instanceId") Long instanceId);
 
