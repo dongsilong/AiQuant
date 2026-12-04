@@ -8,6 +8,7 @@ import org.mybatis.spring.SqlSessionFactoryBean;
 import org.mybatis.spring.SqlSessionTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 
 import java.util.Objects;
 import java.util.UUID;
@@ -43,6 +44,8 @@ class LiveDispatchRecoveryGuardSqlTest {
         cfg.addMapper(LiveOrderDispatchMapper.class);
         var factory = new SqlSessionFactoryBean();
         factory.setConfiguration(cfg);
+        factory.setMapperLocations(new PathMatchingResourcePatternResolver()
+            .getResources("classpath*:mapper/quant/*.xml"));
         factory.setDataSource(data);
         var mapper = new SqlSessionTemplate(Objects.requireNonNull(factory.getObject())).getMapper(LiveOrderDispatchMapper.class);
 
