@@ -2122,7 +2122,7 @@ class StrategyRuntimeSafetyTest {
 
             assertEquals("CLOSED", state.getStatus());
             assertNull(state.getPendingAction());
-            verify((org.dromara.quant.runtime.domain.QuantStrategyPositionStateService) ReflectionTestUtils.getField(f.service, "stateService"),
+            verify((org.dromara.quant.runtime.StrategyPositionStateService) ReflectionTestUtils.getField(f.service, "stateService"),
                 never()).save(any());
         } finally {
             f.service.destroy();
