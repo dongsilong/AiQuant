@@ -3113,6 +3113,9 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             state = preparePendingStateForOpen(runtime, direction, quantity, context.currentPrice(), context.klineOpenTime(), idempotencyKey,
                 expectedEntryProtectionGeneration, expectedEntryProtectionEpoch);
         } catch (RuntimeException ex) {
+            synchronized (runtime) {
+                runtime.openDispatchInProgress = false;
+            }
             recordTradeDecision(runtime, context, "OPEN", signal.get().direction().name(), quantity, margin, idempotencyKey, "FAILED", "PENDING_STATE_FAILED",
                 org.dromara.quant.decision.TradeDecisionLogService.safeReason(ex), null, false);
             entryGuardService.release(runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), context.klineOpenTime());
