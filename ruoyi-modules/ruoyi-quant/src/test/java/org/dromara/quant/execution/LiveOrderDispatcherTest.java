@@ -484,4 +484,57 @@ class LiveOrderDispatcherTest {
         assertEquals("CAN104USDT", active.get(104).symbol());
     }
 
+
+    @Test
+    void acknowledgementCannotOverwriteAConflictingPreviouslyRecordedOrderId() throws Exception {
+        var f = fixture();
+        var ticket = f.first().begin(1L, "BTCUSDT", "ack-order-id-conflict", "OPEN", "cid-ack", null, null);
+        f.jdbc().update("""
+            UPDATE quant_order_dispatch_ticket SET exchange_order_id=33
+            WHERE credential_id=1 AND idempotency_key='ack-order-id-conflict'
+            """);
+
+        assertThrows(IllegalStateException.class, () -> f.first().acknowledged(ticket, 44L));
+        assertEquals("DISPATCHING", f.mapper().ticketStatus(1L, ticket.key()));
+        assertEquals(33L, f.jdbc().queryForObject("""
+            SELECT exchange_order_id FROM quant_order_dispatch_ticket
+            WHERE credential_id=1 AND idempotency_key='ack-order-id-conflict'
+            """, Long.class));
+        assertEquals(ticket.key(), f.mapper().activeDispatch(1L, "BTCUSDT").get("dispatchKey"));
+
+        assertDoesNotThrow(() -> f.first().acknowledged(ticket, 33L));
+        assertEquals("ACKED", f.mapper().ticketStatus(1L, ticket.key()));
+        assertNull(f.mapper().activeDispatch(1L, "BTCUSDT"));
+    }
+
+    @Test
+    void notSentAndUnknownCannotFinalizeATicketWithAnExchangeOrderId() throws Exception {
+        var f = fixture();
+        var ticket = f.first().begin(1L, "BTCUSDT", "known-order-id", "OPEN", "cid-known", null, null);
+        f.jdbc().update("""
+            UPDATE quant_order_dispatch_ticket SET exchange_order_id=55
+            WHERE credential_id=1 AND idempotency_key='known-order-id'
+            """);
+
+        assertThrows(IllegalStateException.class, () -> f.first().notSent(ticket));
+        assertThrows(IllegalStateException.class, () -> f.first().unknown(ticket));
+        assertEquals("DISPATCHING", f.mapper().ticketStatus(1L, ticket.key()));
+        assertEquals(55L, f.jdbc().queryForObject("""
+            SELECT exchange_order_id FROM quant_order_dispatch_ticket
+            WHERE credential_id=1 AND idempotency_key='known-order-id'
+            """, Long.class));
+        assertEquals(ticket.key(), f.mapper().activeDispatch(1L, "BTCUSDT").get("dispatchKey"));
+    }
+
+    @Test
+    void orderAcknowledgementAndRecoveryCannotFinalizeConfigurationTicket() throws Exception {
+        var f = fixture();
+        var ticket = f.first().beginConfiguration(1L, "BTCUSDT", "config-not-order", "ISOLATED", 10);
+
+        assertThrows(IllegalStateException.class, () -> f.first().acknowledged(ticket.ticket(), 66L));
+        assertFalse(f.other().recoveredFromExchange(1L, "BTCUSDT", "config-not-order", "SETTINGS:ISOLATED:10", 66L));
+        assertEquals("DISPATCHING", f.mapper().ticketStatus(1L, "config-not-order"));
+        assertEquals("config-not-order", f.mapper().activeDispatch(1L, "BTCUSDT").get("dispatchKey"));
+    }
+
 }
