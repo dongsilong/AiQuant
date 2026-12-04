@@ -22,12 +22,16 @@ class LiveSchemaStartupGuardTest {
         when(mapper.dispatchColumns()).thenReturn(List.of());
         when(mapper.leaseEpochColumns()).thenReturn(List.of());
         when(mapper.entryGuardColumns()).thenReturn(List.of("quant_strategy_entry_guard|guard_type"));
+        when(mapper.protectionOwnerColumns()).thenReturn(List.of());
         when(mapper.positionReturnRateColumns()).thenReturn(List.of());
         when(mapper.orderBalanceSnapshotColumns()).thenReturn(List.of());
         when(mapper.positionCycleKeyColumns()).thenReturn(List.of());
         when(mapper.fillCollectionWatermarkColumns()).thenReturn(List.of());
         when(mapper.strategyInstanceCreationColumns()).thenReturn(List.of());
+        when(mapper.strategyFillProjectionColumns()).thenReturn(List.of());
+        when(mapper.runtimeLeaseDependencyColumns()).thenReturn(List.of());
         when(mapper.executionRunModeColumns()).thenReturn(List.of());
+        when(mapper.hedgeRoundLegStatusColumns()).thenReturn(List.of());
         var error = assertThrows(IllegalStateException.class, guard::verify);
         assertTrue(error.getMessage().contains("quant_strategy_runtime_lease"));
         assertTrue(error.getMessage().contains("quant_strategy_position_state|instance_id,leg_key"));
