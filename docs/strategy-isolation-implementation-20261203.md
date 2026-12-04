@@ -2153,3 +2153,9 @@ JUnit/Maven和真实 MySQL 多节点崩溃恢复测试尚未执行；H2/Mockito�
 - [ ] 目标环境 schema drift、重复键与备份恢复验收
 
 本节不调整整体代码实施和验证验收百分比：当前只证明新增迁移检查步骤通过，不代表全量 Java 测试或生产数据库迁移已验收。
+
+### LIVE 启动守卫补充
+
+- `LiveSchemaContractMapper.xml` 的 `uniqueContracts` 查询现在排除包含前缀列的唯一索引（`SUM(sub_part IS NOT NULL)=0`）。
+- 这样即使某个唯一索引的列名和顺序看似匹配，只要它实际是前缀唯一索引，就不会被 LIVE 启动守卫认定为完整唯一性契约。
+- 该改动由 Run 99（`47389430690`，head `b542bf0`）执行验证；截至记录时仍在运行，不能标记通过。
