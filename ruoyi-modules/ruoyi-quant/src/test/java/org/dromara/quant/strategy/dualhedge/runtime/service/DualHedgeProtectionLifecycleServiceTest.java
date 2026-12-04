@@ -167,6 +167,7 @@ class DualHedgeProtectionLifecycleServiceTest {
                 null, null, null, null, null, null, null, null, null),
             new ExchangeGateway.PositionSnapshot("BTCUSDT", "SHORT", new BigDecimal("-2"),
                 new BigDecimal("100"), null, null, null, null, 10, null, null, null)));
+        when(protectionService.cancelOrphanProtectionOrders(3L, "BTCUSDT", "LONG", true)).thenReturn(true);
         when(protectionService.cancelActiveProtectionOrders(3L, 201L, "round-1:LONG", true))
             .thenReturn(false);
         when(protectionService.ensureMarginHardStop(eq(3L), any(QuantPosition.class),
@@ -178,7 +179,7 @@ class DualHedgeProtectionLifecycleServiceTest {
 
         verify(protectionService, times(2))
             .cancelActiveProtectionOrders(3L, 201L, "round-1:LONG", true);
-        verify(protectionService, never())
+        verify(protectionService, times(2))
             .cancelOrphanProtectionOrders(3L, "BTCUSDT", "LONG", true);
         verify(stateService, never()).updateClosedProtectionCleanup(any(), eq(true));
         verify(leaseService, times(4)).acquireOrRenew(2L, 3L, "BTCUSDT", 7L);
@@ -239,8 +240,8 @@ class DualHedgeProtectionLifecycleServiceTest {
         service.reconcile();
 
         InOrder cleanupOrder = inOrder(protectionService, entryGuardService, stateService);
-        cleanupOrder.verify(protectionService).cancelActiveProtectionOrders(3L, 201L, "round-1:LONG", true);
         cleanupOrder.verify(protectionService).cancelOrphanProtectionOrders(3L, "BTCUSDT", "LONG", true);
+        cleanupOrder.verify(protectionService).cancelActiveProtectionOrders(3L, 201L, "round-1:LONG", true);
         cleanupOrder.verify(entryGuardService).blockClosedCandle(2L, 3L, "BTCUSDT",
             java.time.Instant.parse("2026-12-03T06:00:00Z"));
         cleanupOrder.verify(stateService).updateClosedProtectionCleanup(state, true);
@@ -341,13 +342,13 @@ class DualHedgeProtectionLifecycleServiceTest {
         service.reconcile();
 
         InOrder cleanupOrder = inOrder(protectionService, entryGuardService, stateService);
-        cleanupOrder.verify(protectionService).cancelActiveProtectionOrders(3L, 201L, "round-1:LONG", true);
         cleanupOrder.verify(protectionService).cancelOrphanProtectionOrders(3L, "BTCUSDT", "LONG", true);
+        cleanupOrder.verify(protectionService).cancelActiveProtectionOrders(3L, 201L, "round-1:LONG", true);
         cleanupOrder.verify(entryGuardService).blockClosedCandle(2L, 3L, "BTCUSDT",
             java.time.Instant.parse("2026-12-03T06:00:00Z"));
         cleanupOrder.verify(stateService).updateClosedProtectionCleanup(longState, true);
-        cleanupOrder.verify(protectionService).cancelActiveProtectionOrders(3L, 202L, "round-1:SHORT", true);
         cleanupOrder.verify(protectionService).cancelOrphanProtectionOrders(3L, "BTCUSDT", "SHORT", true);
+        cleanupOrder.verify(protectionService).cancelActiveProtectionOrders(3L, 202L, "round-1:SHORT", true);
         cleanupOrder.verify(entryGuardService).blockClosedCandle(2L, 3L, "BTCUSDT",
             java.time.Instant.parse("2026-12-03T06:00:00Z"));
         cleanupOrder.verify(stateService).updateClosedProtectionCleanup(shortState, true);
