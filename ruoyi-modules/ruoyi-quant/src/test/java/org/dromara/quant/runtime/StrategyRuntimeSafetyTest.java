@@ -735,7 +735,7 @@ class StrategyRuntimeSafetyTest {
     }
 
     @Test
-    void closedRuntimeCannotEvaluateAnotherEntry() {
+    void closedRuntimeCannotEvaluateAnotherEntry() throws Exception {
         Fixture f = fixture();
         try {
             ReflectionTestUtils.setField(f.runtime, "closed", true);

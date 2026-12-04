@@ -126,7 +126,7 @@ class DualHedgeLocalProtectionServiceTest {
         DualHedgeLocalProtectionService service = new DualHedgeLocalProtectionService(
             stateService, positionMapper, credentialMapper, instanceMapper, leaseService, marketStreamHub,
             gateway, properties, tradingRuleCache, executionService, executionRecordService,
-            positionSnapshotQuery, protectionOrderService, roundService, closePersistenceService,
+            positionSnapshotQuery, protectionOrderService, protectionCycleCloseVerifier, roundService, closePersistenceService,
             new StrategyCloseLifecycleService(strategyMapper, symbolMapper, notificationService,
                 mock(org.dromara.quant.decision.TradeDecisionLogService.class)));
         try {
