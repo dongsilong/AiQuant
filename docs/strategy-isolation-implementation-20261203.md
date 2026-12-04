@@ -870,3 +870,8 @@
 - 生产代码提交：`7bc322de9a4278dc00b56f829dfc7c013d698687`、`8b48321d2cf0370acedc97b8e148673e98008704`；最终生产代码blob SHA：`b53cdab53faedff9aacd7bfa9548c19f196cd15f`。
 - 测试提交：`4cab43dcc412ae5e39f3cd1179bf099725def513`、`2094d2a783102947a7662a1e3e4095c4685abd2b`；最终测试blob SHA：`ba54c7e2e26ce0a52df69ebd7cde59dd663763d9`。
 - JUnit/Maven未运行；CI状态需回读。总体进度维持代码实施74%、验证验收58%，测试源码增加不计为测试通过。
+
+- 同轮继续发现 `cancelStaleProtection()` 也存在相同窗口：它在交易所撤单期间不持有Runtime锁，返回后无条件把当前状态对象标记为 `CLOSED` 并更新 `protectionCleanupPending`。若状态对象在撤单期间被复用为新周期，旧撤单结果会覆盖新状态。已将状态对象、positionId、positionCycleKey在操作开始时固定；撤单完成后仅在Runtime仍无持仓且三者仍匹配时更新状态/清理标志。缺少positionId的symbol级清理在发出撤单前增加本地状态复核；核验异常也只允许标记原周期。外部交易所请求与本地复核之间仍有API不支持fencing的极短竞态，不将其描述为跨系统原子保证。
+- 新增 `StrategyRuntimeSafetyTest.staleCancelStaleProtectionCannotMarkANewerCycleClosed`，覆盖撤单调用期间复用同一状态对象切换positionId/cycleKey，验证旧撤单结果不会将新周期标记为CLOSED或改写清理门禁。测试源码已提交，尚未执行。
+- 补充生产代码提交：`832ae7e52e3809fe54e9f1ef285611f50441c4de`、`8b903be859064f1db184883073861c8d22d3ab3b`；最终生产代码blob SHA：`9ed10356c86ade4a9ad5b0ca708b3388e3450fea`。
+- 补充测试提交：`feda8a0aa686ebda96c8902d9919eb52eb3276c7`、`9ee3d3bde3472ac96a663667e41d7a76e865de93`；最终测试blob SHA：`ab9be5e27c65ba6fed91285fb690163fdf1f6b72`。
