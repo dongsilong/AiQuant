@@ -1814,6 +1814,19 @@ class ProtectionOrderServiceTest {
     }
 
     @Test
+    void startupKeepsProtectionCreateTicketBlockedWhenExactLocalIntentIsMissing() {
+        var active = new LiveOrderDispatcher.ActiveDispatch(1L, "BTCUSDT", "create-key", "PROTECT_CREATE", "QHARD_missing", "UNKNOWN", 55L);
+        when(dispatcher.activeDispatch(1L, "BTCUSDT")).thenReturn(active);
+        when(mapper.selectOne(any())).thenReturn(null);
+
+        assertFalse(service.recoverDispatchBeforeStrategyStart(1L, "BTCUSDT"));
+
+        verify(gateway, never()).queryProtectionOrder(any(), any(), any(), any(), any());
+        verify(gateway, never()).placeProtectionOrder(any());
+        verify(dispatcher, never()).recoverVerifiedProtection(any(), any(), any(), any(), any());
+    }
+
+    @Test
     void startupKeepsProtectionCreateTicketBlockedWhenExactOrderCannotBeConfirmed() {
         QuantProtectionOrder local = order();
         local.setCredentialId(1L);
