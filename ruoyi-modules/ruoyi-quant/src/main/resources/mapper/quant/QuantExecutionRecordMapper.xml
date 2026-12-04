@@ -2,8 +2,6 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="org.dromara.quant.execution.mapper.QuantExecutionRecordMapper">
     <select id="lockCredential" resultType="java.lang.Long" timeout="3"><![CDATA[SELECT id FROM quant_credential WHERE id=#{credentialId} FOR UPDATE]]></select>
-    <select id="countReservedCapacity" resultType="int" timeout="3"><![CDATA[SELECT COUNT(1) FROM quant_open_capacity
-WHERE credential_id=#{credentialId} AND idempotency_key=#{key} AND status='RESERVED']]></select>
     <update id="markAccepted" timeout="3"><![CDATA[UPDATE quant_execution_record
 SET execution_status='CONFIRMED', exchange_order_id=COALESCE(#{orderId},exchange_order_id),
     exchange_order_status=#{exchangeStatus},
