@@ -127,6 +127,40 @@ class ProtectionTargetCoordinatorTest {
     }
 
     @Test
+    void terminalOnlyClearsItsOwnPendingIntent() {
+        var f = fixture();
+        try (var lease = f.first.acquire(1L, f.position, "HARD_STOP")) {
+            var first = order(1);
+            lease.prepare(first, 0, null, ignored -> { });
+            lease.terminal(order(99));
+            assertEquals(1L, lease.state().pendingOrderId());
+
+            lease.terminal(first);
+            assertNull(lease.state().pendingOrderId());
+            assertNull(lease.state().currentOrderId());
+        }
+    }
+
+    @Test
+    void terminalReferenceCleanupCannotClearDifferentCurrentOrPreviousOrder() {
+        var f = fixture();
+        try (var lease = f.first.acquire(1L, f.position, "HARD_STOP")) {
+            var original = order(1);
+            lease.prepare(original, 0, null, ignored -> { });
+            lease.confirmed(original, 0);
+
+            var replacement = order(2);
+            lease.prepare(replacement, 0, original, ignored -> { });
+            assertThrows(IllegalStateException.class, () -> lease.markOrderTerminal(order(2)));
+
+            var state = lease.state();
+            assertEquals(1L, state.currentOrderId());
+            assertEquals(1L, state.previousOrderId());
+            assertEquals(2L, state.pendingOrderId());
+        }
+    }
+
+    @Test
     void failedIntentInsertRollsBackVersionAndConfirmationCannotRegress() {
         var f = fixture();
         try (var lease = f.first.acquire(1L, f.position, "STEP_TP")) {
