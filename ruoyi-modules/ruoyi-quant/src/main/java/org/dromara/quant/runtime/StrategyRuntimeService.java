@@ -1637,8 +1637,10 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                 if (!"PAPER".equalsIgnoreCase(credential.getRunMode())) {
                     runtime.userSubscription = userDataStreamHub.subscribe(credential, event -> {
                         if (event != null && affectsRuntimePositionFacts(runtime, event)) {
-                            invalidatePositionFacts(runtime);
-                            invalidateEntryProtectionCleanup(runtime);
+                            synchronized (runtime) {
+                                invalidatePositionFacts(runtime);
+                                invalidateEntryProtectionCleanup(runtime);
+                            }
                             reconciliationService.invalidateRuntimePositionSnapshot(credential.getId());
                             requestReconciliation(runtime, "ORDER_TRADE_UPDATE".equalsIgnoreCase(event.eventType()));
                         }
@@ -2551,9 +2553,10 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
 
     /** 私有事件或新周期准备使旧清理证明失效；在途清理只能完成核实，不能放行开仓。 */
     private void invalidateEntryProtectionCleanup(ActiveRuntime runtime) {
-        // 行情评估可能正持有 runtime 锁等待准入；私有事件必须立即使证明失效。
-        runtime.entryProtectionCleanupGeneration.incrementAndGet();
-        runtime.entryProtectionCleanupReady = false;
+        synchronized (runtime) {
+            runtime.entryProtectionCleanupGeneration.incrementAndGet();
+            runtime.entryProtectionCleanupReady = false;
+        }
     }
 
     /** 清理线程获取租约时与 Runtime 关闭释放使用同一把锁，禁止关闭后重新获取并遗留租约。 */
@@ -3050,6 +3053,22 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             return;
         }
         entryProtectionGateDecisionLogged.remove(runtime.instance.getId());
+        long expectedEntryProtectionGeneration;
+        long expectedEntryProtectionEpoch;
+        synchronized (runtime) {
+            StrategyRuntimeLeaseService.LeaseSnapshot proofLease = runtime.leaseSnapshot;
+            if (runtime.plugin.requiresEntryProtectionCleanup()
+                && (runtime.closed || runtime.position != null || runtime.hasPendingAction() || !runtime.positionFactsReady
+                    || !runtime.entryProtectionCleanupReady
+                    || runtime.entryProtectionCleanupProofGeneration != runtime.entryProtectionCleanupGeneration.get()
+                    || !isLeaseSnapshotValid(proofLease)
+                    || runtime.entryProtectionCleanupEpoch != proofLease.epoch())) {
+                logEntryDecision(runtime, context, "ENTRY_PROTECTION_PROOF_CHANGED", "开仓前保护清理证明已失效");
+                return;
+            }
+            expectedEntryProtectionGeneration = runtime.entryProtectionCleanupGeneration.get();
+            expectedEntryProtectionEpoch = runtime.plugin.requiresEntryProtectionCleanup() ? runtime.entryProtectionCleanupEpoch : 0L;
+        }
         // 开仓前重新读取持久化开关，避免其他节点/监督周期尚未刷新缓存时沿用旧状态。
         // 查询失败时必须 fail closed；不能因数据库暂时不可读而放行新开仓。
         // 生产 Runtime 必须有持久化绑定 ID；无 ID 仅用于单元测试/内部构造上下文，不能查询 null 主键并误判为绑定不存在。
@@ -3089,7 +3108,8 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         }
         QuantStrategyPositionState state;
         try {
-            state = preparePendingStateForOpen(runtime, direction, quantity, context.currentPrice(), context.klineOpenTime(), idempotencyKey);
+            state = preparePendingStateForOpen(runtime, direction, quantity, context.currentPrice(), context.klineOpenTime(), idempotencyKey,
+                expectedEntryProtectionGeneration, expectedEntryProtectionEpoch);
         } catch (RuntimeException ex) {
             recordTradeDecision(runtime, context, "OPEN", signal.get().direction().name(), quantity, margin, idempotencyKey, "FAILED", "PENDING_STATE_FAILED",
                 org.dromara.quant.decision.TradeDecisionLogService.safeReason(ex), null, false);
@@ -4242,23 +4262,44 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
      * 在发送开仓执行前持久化待确认动作。
      */
     private QuantStrategyPositionState preparePendingStateForOpen(ActiveRuntime runtime, String direction, BigDecimal quantity, BigDecimal price, Instant klineOpenTime,
-     String idempotencyKey) {
-        QuantStrategyPositionState state = runtime.state == null ? new QuantStrategyPositionState() : runtime.state;
-        state.setInstanceId(runtime.instance.getId());
-        invalidateEntryProtectionCleanup(runtime);
-        // This state now represents a new opening cycle; detach the previous closed position before snapshot reconciliation.
-        state.setPositionId(null);
-        PositionProtectionState.startCycle(state, runtime.strategySymbol.getLeverage() == null ? runtime.strategy.getDefaultLeverage() : runtime.strategySymbol.getLeverage(),
-            runtime.strategySymbol.getStopLossRatio(), price);
+     String idempotencyKey, long expectedCleanupGeneration, long expectedCleanupEpoch) {
+        QuantStrategyPositionState state;
+        synchronized (runtime) {
+            StrategyRuntimeLeaseService.LeaseSnapshot leaseSnapshot = runtime.leaseSnapshot;
+            if (runtime.closed || runtime.position != null || runtime.hasPendingAction() || !runtime.positionFactsReady
+                || runtime.entryProtectionCleanupGeneration.get() != expectedCleanupGeneration
+                || runtime.plugin.requiresEntryProtectionCleanup() && (!runtime.entryProtectionCleanupReady
+                    || runtime.entryProtectionCleanupProofGeneration != expectedCleanupGeneration
+                    || runtime.entryProtectionCleanupEpoch != expectedCleanupEpoch
+                    || !isLeaseSnapshotValid(leaseSnapshot) || leaseSnapshot.epoch() != expectedCleanupEpoch)) {
+                throw new IllegalStateException("开仓前保护清理证明在待开仓状态创建前已失效");
+            }
+            state = runtime.state == null ? new QuantStrategyPositionState() : runtime.state;
+            state.setInstanceId(runtime.instance.getId());
+            // 该临界区是准入证明与 OPEN_PENDING 周期转换的线性化边界。
+            invalidateEntryProtectionCleanup(runtime);
+            state.setPositionId(null);
+            PositionProtectionState.startCycle(state, runtime.strategySymbol.getLeverage() == null ? runtime.strategy.getDefaultLeverage() : runtime.strategySymbol.getLeverage(),
+                runtime.strategySymbol.getStopLossRatio(), price);
+            state.setStatus("OPEN_PENDING");
+            state.setDirection(direction);
+            state.setEntryPrice(price);
+            state.setPositionQty(quantity);
+            state.setInitialPositionQty(quantity);
+            state.setMaximumReturnRate(BigDecimal.ZERO);
+            state.setPendingAction("OPEN");
+            state.setPendingIdempotencyKey(idempotencyKey);
+            state.setPendingOrderTime(System.currentTimeMillis());
+            state.setPendingNotFoundConfirmations(0);
+            state.setRecoveryRequired(false);
+            state.setUnsafeRecovery(false);
+            runtime.state = state;
+        }
         stateService.resetClosedMaximumReturnRate(runtime.instance.getId());
         runtime.lastProtectionTarget = null;
         runtime.partialOpenProtectionVerified = false;
-        state.setStatus("OPEN_PENDING");
-        state.setDirection(direction);
-        state.setEntryPrice(price);
-        state.setPositionQty(quantity);
-        state.setInitialPositionQty(quantity);
-        state.setMaximumReturnRate(BigDecimal.ZERO);
+        runtime.lastProtectionTarget = null;
+        runtime.partialOpenProtectionVerified = false;
         runtime.maximumReturnRatePersistencePending = false;
         state.setInitialMargin(price.multiply(quantity).divide(BigDecimal.valueOf(Math.max(1, runtime.strategySymbol.getLeverage() == null ?
          runtime.strategy.getDefaultLeverage() : runtime.strategySymbol.getLeverage())), 16, RoundingMode.HALF_UP));
@@ -4266,12 +4307,6 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
         state.setStrategyParamsSnapshot(writeParams(StrategyPositionSnapshot.withPluginVersion(runtime.plugin, snapshotParams)));
         BigDecimal frozenStopLossRatio = runtime.plugin.frozenStopLossRatio(snapshotParams);
         state.setFrozenStopLossRatio(frozenStopLossRatio != null ? frozenStopLossRatio : resolveHardStopRatio(runtime));
-        state.setPendingAction("OPEN");
-        state.setPendingIdempotencyKey(idempotencyKey);
-        state.setPendingOrderTime(System.currentTimeMillis());
-        state.setPendingNotFoundConfirmations(0);
-        state.setRecoveryRequired(false);
-        state.setUnsafeRecovery(false);
         stateService.save(state);
         return state;
     }
