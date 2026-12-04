@@ -175,7 +175,7 @@ class DualHedgeLocalProtectionServiceTest {
     void rejectsNonZeroOneWayPositionWhenReconcilingDualLegQuantity() {
         var snapshot = new ExchangeGateway.PositionSnapshot(
             "BTCUSDT", "BOTH", new BigDecimal("2"), new BigDecimal("100"),
-            null, null, null, 10, java.time.Instant.now());
+            null, null, null, null, 10, null, null, java.time.Instant.now();
         org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
             () -> DualHedgeLocalProtectionService.findPositionQuantity(
                 List.of(snapshot), "BTCUSDT", "LONG"));
@@ -185,7 +185,7 @@ class DualHedgeLocalProtectionServiceTest {
     void rejectsUnknownPositionSideWhenReconcilingDualLegQuantity() {
         var snapshot = new ExchangeGateway.PositionSnapshot(
             "BTCUSDT", "UNKNOWN", new BigDecimal("2"), new BigDecimal("100"),
-            null, null, null, 10, java.time.Instant.now());
+            null, null, null, null, 10, null, null, java.time.Instant.now();
         org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
             () -> DualHedgeLocalProtectionService.findPositionQuantity(
                 List.of(snapshot), "BTCUSDT", "LONG"));
@@ -195,10 +195,10 @@ class DualHedgeLocalProtectionServiceTest {
     void returnsOnlyTheRequestedHedgeLegQuantity() {
         var longPosition = new ExchangeGateway.PositionSnapshot(
             "BTCUSDT", "LONG", new BigDecimal("2"), new BigDecimal("100"),
-            null, null, null, 10, java.time.Instant.now());
+            null, null, null, null, 10, null, null, java.time.Instant.now();
         var shortPosition = new ExchangeGateway.PositionSnapshot(
             "BTCUSDT", "SHORT", new BigDecimal("3"), new BigDecimal("101"),
-            null, null, null, 10, java.time.Instant.now());
+            null, null, null, null, 10, null, null, java.time.Instant.now();
         org.junit.jupiter.api.Assertions.assertEquals(new BigDecimal("2"),
             DualHedgeLocalProtectionService.findPositionQuantity(
                 List.of(longPosition, shortPosition), "BTCUSDT", "LONG"));
