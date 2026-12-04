@@ -2083,6 +2083,29 @@ class StrategyRuntimeSafetyTest {
     }
 
     @Test
+    void staleCancelStaleProtectionCannotMarkANewerCycleClosed() throws Exception {
+        Fixture f = fixture();
+        try {
+            var state = (QuantStrategyPositionState) ReflectionTestUtils.getField(f.runtime, "state");
+            state.setStatus("OPEN");
+            state.setPositionQty(BigDecimal.ONE);
+            var protection = (ProtectionOrderService) ReflectionTestUtils.getField(f.service, "protectionOrderService");
+            when(protection.cancelActiveProtectionOrders(any(), eq(4L), anyBoolean())).thenAnswer(invocation -> {
+                state.setPositionId(99L);
+                state.setPositionCycleKey("new-cycle");
+                return true;
+            });
+
+            assertFalse((boolean) ReflectionTestUtils.invokeMethod(f.service, "cancelStaleProtection", f.runtime));
+
+            assertEquals("OPEN", state.getStatus());
+            assertFalse((boolean) ReflectionTestUtils.getField(f.runtime, "protectionCleanupPending"));
+        } finally {
+            f.service.destroy();
+        }
+    }
+
+    @Test
     void staleProtectionCleanupRetryCannotClearRecoveryOnReusedStateObject() throws Exception {
         Fixture f = fixture();
         try {
