@@ -2089,8 +2089,7 @@ class StrategyRuntimeSafetyTest {
             var state = (QuantStrategyPositionState) ReflectionTestUtils.getField(f.runtime, "state");
             state.setStatus("OPEN");
             state.setPositionQty(BigDecimal.ONE);
-            var protection = (ProtectionOrderService) ReflectionTestUtils.getField(f.service, "protectionOrderService");
-            when(protection.cancelActiveProtectionOrders(any(), eq(4L), anyBoolean())).thenAnswer(invocation -> {
+            when(f.protection.cancelActiveProtectionOrders(any(), eq(4L), anyBoolean())).thenAnswer(invocation -> {
                 state.setPositionId(99L);
                 state.setPositionCycleKey("new-cycle");
                 return true;
