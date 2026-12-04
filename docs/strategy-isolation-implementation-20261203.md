@@ -1474,3 +1474,25 @@ DualHedgeLocalProtectionService.reconcileExchangePositionChange() 在确认外�
 
 - 代码实施：88%。
 - 验证验收：58%。
+
+
+## 本轮审查：本地持仓投影并发覆盖防护（2026-12-04）
+
+### 发现
+
+QuantStrategyPositionState 使用 @Version 并由 StrategyPositionStateService.save() 检查 updateById 影响行数，乐观锁冲突会抛 StateConflictException；但 QuantPosition 没有版本字段。前一轮原子事务虽然解决两表之间的中断窗口，仍使用无条件 updateById，可能覆盖并发交易所对账/保护更新刚写入的持仓数量或快照。
+
+### 修复
+
+- QuantPositionMapper 新增 updateVerifiedPartialPosition 条件更新。
+- WHERE 同时约束 id、credential_id、symbol、position_side、原 quantity 和原 updated_at。
+- 只有影响行数为 1 才继续更新策略状态；0 行表示本地持仓已变化，抛异常并由事务回滚，等待下一轮重新对账。
+- 保留 QuantStrategyPositionState 的 @Version 乐观锁；两个层次分别防止持仓投影覆盖与策略状态覆盖。
+- 不新增数据库字段或表。
+
+### 验证限制
+
+Maven/JUnit 和数据库并发集成测试尚未执行；需在 JDK 25 + MySQL 环境验证注解 SQL、事务回滚及并发更新只允许一个写入者成功。
+
+- 代码实施：89%。
+- 验证验收：58%。
