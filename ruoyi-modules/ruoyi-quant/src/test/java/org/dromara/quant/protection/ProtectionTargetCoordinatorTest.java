@@ -127,6 +127,24 @@ class ProtectionTargetCoordinatorTest {
     }
 
     @Test
+    void recoveryConfirmationCannotReplaceAnotherCurrentOrderWithoutPendingIntent() {
+        var f = fixture();
+        try (var lease = f.first.acquire(1L, f.position, "HARD_STOP")) {
+            var current = order(1);
+            lease.prepare(current, 0, null, ignored -> { });
+            lease.confirmed(current, 0);
+
+            assertThrows(IllegalStateException.class, () -> lease.confirmed(order(2), 1));
+            assertEquals(1L, lease.state().currentOrderId());
+            assertNull(lease.state().pendingOrderId());
+
+            // 对当前订单自身重复确认仍允许启动恢复幂等路径。
+            lease.confirmed(current, 0);
+            assertEquals(1L, lease.state().currentOrderId());
+        }
+    }
+
+    @Test
     void terminalOnlyClearsItsOwnPendingIntent() {
         var f = fixture();
         try (var lease = f.first.acquire(1L, f.position, "HARD_STOP")) {
