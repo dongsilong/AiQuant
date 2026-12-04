@@ -20,6 +20,7 @@ class LiveOrderDispatcherTest {
     private Fixture fixture() throws Exception {
         var source = new DriverManagerDataSource("jdbc:h2:mem:live_dispatch_" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", "");
         var jdbc = new JdbcTemplate(source);
+        installMysqlFunctions(jdbc);
         jdbc.execute("""
             CREATE TABLE quant_live_dispatch_guard (
               credential_id BIGINT NOT NULL, symbol VARCHAR(32) NOT NULL,
@@ -69,6 +70,10 @@ class LiveOrderDispatcherTest {
             """);
         var config = new Configuration();
         config.addMapper(LiveOrderDispatchMapper.class);
+        try (var input = org.apache.ibatis.io.Resources.getResourceAsStream("mapper/quant/LiveOrderDispatchMapper.xml")) {
+            new org.apache.ibatis.builder.xml.XMLMapperBuilder(input, config,
+                "mapper/quant/LiveOrderDispatchMapper.xml", config.getSqlFragments()).parse();
+        }
         var bean = new SqlSessionFactoryBean();
         bean.setConfiguration(config);
         bean.setDataSource(source);
@@ -648,4 +653,9 @@ class LiveOrderDispatcherTest {
         assertEquals("config-not-order", f.mapper().activeDispatch(1L, "BTCUSDT").get("dispatchKey"));
     }
 
+
+    private static void installMysqlFunctions(JdbcTemplate jdbc) {
+        jdbc.execute("CREATE ALIAS UTC_TIMESTAMP AS $$ java.time.LocalDateTime utcTimestamp(Integer... precision) { return java.time.LocalDateTime.ofInstant(java.time.Instant.now(), java.time.ZoneOffset.UTC); } $$");
+        jdbc.execute("CREATE ALIAS DATE_FORMAT AS $$ String dateFormat(java.sql.Timestamp value, String format) { if (value == null) return null; String pattern = format.replace(\"%Y\", \"yyyy\").replace(\"%m\", \"MM\").replace(\"%d\", \"dd\").replace(\"%H\", \"HH\").replace(\"%i\", \"mm\").replace(\"%s\", \"ss\"); return value.toLocalDateTime().format(java.time.format.DateTimeFormatter.ofPattern(pattern)); } $$");
+    }
 }
