@@ -59,7 +59,7 @@ WHERE credential_id=#{credentialId} AND symbol=#{symbol}
     WHERE t.credential_id=#{credentialId} AND t.symbol=#{symbol}
       AND t.idempotency_key=#{key} AND t.operation_type='CONFIG_SETTINGS'
       AND t.client_order_id=#{clientOrderId}
-      AND t.dispatch_status IN ('DISPATCHING','UNKNOWN','CONFIG_APPLIED')
+      AND t.dispatch_status='CONFIG_APPLIED'
   )
   AND NOT EXISTS (
     SELECT 1 FROM quant_strategy_account a
