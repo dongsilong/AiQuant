@@ -10,6 +10,7 @@ import org.mybatis.spring.SqlSessionTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 
 import java.math.BigDecimal;
 import java.util.List;
@@ -47,6 +48,7 @@ class MySqlLiveCapacityRaceTest {
         var bean = new SqlSessionFactoryBean();
         bean.setDataSource(ds);
         bean.setConfiguration(config);
+        bean.setMapperLocations(new PathMatchingResourcePatternResolver().getResources("classpath*:mapper/quant/OpenCapacityMapper.xml"));
         var mapper = new SqlSessionTemplate(java.util.Objects.requireNonNull(bean.getObject())).getMapper(OpenCapacityMapper.class);
         return new OpenCapacityService(mapper, new DataSourceTransactionManager(ds), risk);
     }
