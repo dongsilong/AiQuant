@@ -37,11 +37,11 @@ BEGIN
     END IF;
 
     UPDATE quant_strategy_instance
-    SET created_at = TIMESTAMPADD(
+    SET created_at = COALESCE(created_at, TIMESTAMPADD(
             MICROSECOND,
             (((id >> 22) + 1288834974657) * 1000),
             '1970-01-01 00:00:00.000'
-        ),
+        )),
         fill_projection_status = CASE
             WHEN fill_projection_status = 'BLOCKED'
              AND fill_projection_trade_time IS NULL
