@@ -1942,7 +1942,7 @@ JUnit/Maven和真实 MySQL 多节点崩溃恢复测试尚未执行；H2/Mockito�
 新增或调整：
 - `LiveOrderDispatcherTest.entryProtectionCleanupGateFencesDispatchAndCanBeRecoveredAfterLeaseExpiry`：清理持有期间 OPEN 和外部撤单被阻断；当前 owner 可撤单；本机关闭不释放未完成门禁；过期后可接管；完成核验后才允许 OPEN。
 - `LiveOrderDispatcherTest.malformedCleanupOwnerWithoutExpiryFailsClosed`：owner token 非空但过期时间缺失、以及 owner 为空但过期时间非空时，均不允许接管或 OPEN。
-- `LiveOrderDispatcherTest.entryCleanupGateAndOpenDispatchRaceHasExactlyOneWinner`：用两个 Dispatcher 并发争抢同一账户交易对，验证清理门禁和 OPEN 派发只能一方成功。
+- `LiveOrderDispatcherTest.entryCleanupGateAndOpenDispatchRaceHasExactlyOneWinner`：用两个 Dispatcher 并发争抢同一账户交易对；胜出方持有门禁/派发槽直到双方均完成争抢，再释放资源，避免顺序执行导致的假阳性。
 - `ProtectionOrderServiceTest.entryCleanupStopsBeforeReadingProtectionsWhenCrossNodeGateIsOccupied`：未取得门禁时不得查询/撤销保护单。
 - `ProtectionOrderServiceTest.entryCleanupRechecksFlatnessAfterAcquiringCrossNodeGate`：取得门禁后再次读取发现持仓时立即失败，不进入保护单清理。
 - 清理成功测试增加门禁完成断言，并验证门禁取得后的空仓复核次数。
@@ -1952,6 +1952,7 @@ JUnit/Maven和真实 MySQL 多节点崩溃恢复测试尚未执行；H2/Mockito�
 
 - 实施分支此前缺少 `.github/workflows/strategy-isolation-validation.yml`，导致最近的 push 没有对应的 Java 25 验证运行。本轮补入工作流，执行命令与原验证工作流一致：`bash ./mvnw -B -ntp -pl ruoyi-modules/ruoyi-quant -am test -Dmaven.test.skip=false`。
 - 最新代码与测试对应的工作流运行编号：`47366028119`（运行提交 `ca76a73d1522d86bb7cb7e212af1d9969c412ae2`）。检查时已完成 Checkout、JDK 25 安装，Maven 测试步骤仍在执行；尚未把 queued/in_progress 视为通过。随后只同步了全库 DDL 快照和本进度记录，没有再改 Java 或 Mapper 逻辑。
+- 本阶段复核发现并修正并发竞争测试的资源持有时序；修正后的最新提交 `48a21e8927f467669ca4c225b2dc2f71427bc799` 对应运行编号 `47367711867`，检查时已进入 Actions 执行队列，尚无 Maven 结果。
 - 尚未执行真实 MySQL 多节点并发、租约过期接管及 Binance TESTNET 清理演练。H2/Mockito 测试不能替代这些验收。
 
 ### 进度
