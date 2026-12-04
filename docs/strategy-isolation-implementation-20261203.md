@@ -456,3 +456,13 @@
 - 本轮仅新增 `ProtectionOrderServiceTest.java` 和实施文档，无生产代码及数据库结构修改。Maven/JUnit 尚未执行，不能标记测试通过。
 - 总体代码实施进度：67%；验证进度：58%。
 
+
+### 2026-12-04 previous 保护引用身份校验一致性修复
+
+- 对比 `reconcileTerminalPreviousTarget()` 与 `cancelSuperseded()` 后发现身份校验不一致：前者校验订单的账户、持仓、周期、交易对、方向及保护类型；后者此前遗漏交易对和持仓方向。
+- 这会导致一个异常账本引用在账户/持仓/周期/保护类型相同、但交易对或方向不匹配时，仍有机会被当作当前目标的旧单清理。已在 `cancelSuperseded()` 增加 symbol 与 positionSide 精确校验，并将调用方现有持仓身份透传；不改变撤单、交易所确认或策略定价逻辑。
+- 新增服务测试：CANCELED 零成交旧单若持仓方向不匹配，或交易对不匹配，均必须保留 `previous_order_id` 并失败关闭；既有 FINISHED、PARTIALLY_FILLED 阻断与 CANCELED 零成交恢复清理测试继续保留。
+- 本轮涉及生产文件 `ProtectionOrderService.java`、测试文件 `ProtectionOrderServiceTest.java` 与本实施文档。未修改数据库结构。
+- 测试仍未执行；Maven/JDK25运行环境限制未解除，CI状态为空，不标记验收通过。
+- 总体代码实施进度：68%；验证进度：58%。
+
