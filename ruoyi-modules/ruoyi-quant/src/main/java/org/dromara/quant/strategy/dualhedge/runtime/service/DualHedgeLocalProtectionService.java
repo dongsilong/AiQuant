@@ -24,6 +24,7 @@ import org.dromara.quant.strategy.dualhedge.DualHedgeLocalProtectionEvaluator;
 import org.dromara.quant.util.LeveragedPriceReturn;
 import org.dromara.quant.runtime.PositionProtectionState;
 import org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService;
+import org.dromara.quant.strategy.dualhedge.runtime.domain.QuantStrategyHedgeRound;
 import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
 import org.dromara.quant.runtime.service.StrategyPositionStateService;
 import org.dromara.quant.runtime.service.StrategyCloseLifecycleService;
