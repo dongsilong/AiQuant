@@ -1798,3 +1798,40 @@ JUnit/Maven及真实TESTNET/数据库事务并发测试尚未执行。
 JUnit/Maven和真实 MySQL 多节点崩溃恢复测试尚未执行；H2/Mockito测试源码不能替代MySQL锁语义验收。
 - 代码实施：94%（本轮仅增加回归测试与审查记录）。
 - 验证验收：58%。
+
+
+## 本轮续审：RECOVERED 后票据释放中断的恢复覆盖（2026-12-04）
+
+### 代码路径复核
+
+重新核对 `ExecutionRecoveryService.recover()` 的完整控制流后，确认普通未决记录处理循环结束后，无论本轮待恢复列表为空还是非空，都会调用 `recoverStrandedFinalizedDispatches()`。因此，不存在“其他 PENDING/UNKNOWN 记录持续存在就永远跳过 RECOVERED 票据恢复”的生产缺陷；上一轮审查中的疑点经完整方法尾部代码排除，不修改生产代码。
+
+### 接受账本恢复与票据释放顺序
+
+- `StrategyOrderAcceptanceJournal.persist()` 在单一事务内先写订单账本，再写 LIVE 策略订单不可变来源；任一失败整体回滚。
+- 若进程在交易所已接受、接受账本事务提交前退出，执行记录仍保持 PENDING/UNKNOWN，后续恢复使用精确订单查询。
+- `StrategyOrderCrashRecoveryService.restore()` 必须匹配已提交的发送前意图：credential、strategy、instance、symbol、clientOrderId、operation、exchange side、逻辑方向及positionCycleKey；随后在事务中恢复订单账本、提升发送前意图并绑定策略订单来源。
+- 订单及来源恢复成功后，`ExecutionRecordService.markRecovered()` 使用条件更新持久化 RECOVERED；失败抛异常，不会继续释放票据。
+- `LiveOrderDispatcher.recoveredFromExchange()` 再次按 credential、symbol、dispatch key、clientOrderId、exchangeOrderId核验票据，且在一个事务中先标记票据恢复、再释放账户交易对 guard。
+- 若进程在 RECOVERED 持久化后、票据释放前退出，普通扫描不再选择该记录，但 `strandedRecoveredDispatches()` 会重新发现它。恢复器再次精确查询交易所、重复校验/幂等恢复订单来源，最后释放匹配票据。
+- 如果订单来源缺失、身份不匹配、交易所查询失败、RECOVERED条件更新失败或票据条件不匹配，guard仍保留。
+
+### 本轮新增测试
+
+`ExecutionRecoveryServiceTest.recoversStrandedFinalizedLiveTicketEvenWhenOtherExecutionsRemainPending`
+
+构造一个无凭证身份的无关 PENDING 记录，以及一个已 RECOVERED 但票据仍滞留的 LIVE 策略订单。验证同一轮恢复会：
+1. 继续扫描滞留 RECOVERED 票据；
+2. 对交易所精确订单执行策略崩溃恢复；
+3. 仅在订单账本/策略来源恢复成功后调用精确票据释放；
+4. 不走普通订单账本兜底路径。
+
+### 生产改动判断
+
+完整控制流确认现有实现已覆盖该崩溃窗口，本轮不修改生产代码。此前“仅待恢复列表为空时才扫描滞留票据”的判断是读取代码片段不完整造成的误判，已在本记录中更正。
+
+### 验证限制与进度
+
+本轮仅增加回归测试和审查文档。JUnit/Maven及真实数据库事务测试仍未执行。
+- 代码实施：94%。
+- 验证验收：58%。
