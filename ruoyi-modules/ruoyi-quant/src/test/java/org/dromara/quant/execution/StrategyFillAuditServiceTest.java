@@ -130,6 +130,7 @@ class StrategyFillAuditServiceTest {
         var source = new DriverManagerDataSource("jdbc:h2:mem:projection_readiness_" + UUID.randomUUID()
             + ";MODE=MySQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE", "sa", "");
         var jdbc = new JdbcTemplate(source);
+        installMysqlFunctions(jdbc);
         jdbc.execute("CREATE TABLE quant_strategy_instance (id BIGINT PRIMARY KEY, fill_projection_status VARCHAR(16), fill_projection_trade_time TIMESTAMP, fill_projection_trade_id BIGINT)");
         jdbc.update("INSERT INTO quant_strategy_instance VALUES (8,'READY',NULL,NULL)");
         jdbc.execute("CREATE TABLE quant_trade (credential_id BIGINT, symbol VARCHAR(32), exchange_order_id BIGINT, exchange_trade_id BIGINT, trade_time TIMESTAMP, strategy_instance_id BIGINT)");
@@ -167,13 +168,7 @@ class StrategyFillAuditServiceTest {
     void auditedTotalsUseExactVerifiedFillsAndNeverClaimLivePositionSize() throws Exception {
         var source = new DriverManagerDataSource("jdbc:h2:mem:fill_audit_" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE", "sa", "");
         var jdbc = new JdbcTemplate(source);
-        jdbc.execute("""
-            CREATE TABLE quant_trade_history_collection_lease (
-              credential_id BIGINT, symbol VARCHAR(32), lease_until TIMESTAMP NOT NULL,
-              last_complete_to TIMESTAMP, cursor_updated_at TIMESTAMP,
-              PRIMARY KEY (credential_id, symbol))
-            """);
-        jdbc.update("INSERT INTO quant_trade_history_collection_lease VALUES (1,'BTCUSDT',TIMESTAMP '2099-01-01 00:00:00',TIMESTAMP '2099-01-01 00:00:00',TIMESTAMP '2026-11-30 00:00:00')");
+        installMysqlFunctions(jdbc);
         jdbc.execute("""
             CREATE TABLE quant_trade_history_collection_lease (
               credential_id BIGINT, symbol VARCHAR(32), lease_until TIMESTAMP NOT NULL,
@@ -240,6 +235,7 @@ class StrategyFillAuditServiceTest {
     void reconcileReportsMissingRowsAndCrossLedgerFieldConflictsWithoutMutation() throws Exception {
         var source = new DriverManagerDataSource("jdbc:h2:mem:fill_reconcile_" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE", "sa", "");
         var jdbc = new JdbcTemplate(source);
+        installMysqlFunctions(jdbc);
         jdbc.execute("""
             CREATE TABLE quant_trade_history_collection_lease (
               credential_id BIGINT, symbol VARCHAR(32), lease_until TIMESTAMP NOT NULL,
@@ -329,6 +325,7 @@ class StrategyFillAuditServiceTest {
         var source = new DriverManagerDataSource("jdbc:h2:mem:fill_reconcile_" + UUID.randomUUID()
             + ";MODE=MySQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE", "sa", "");
         var jdbc = new JdbcTemplate(source);
+        installMysqlFunctions(jdbc);
         jdbc.execute("""
             CREATE TABLE quant_trade_history_collection_lease (
               credential_id BIGINT, symbol VARCHAR(32), lease_until TIMESTAMP NOT NULL,
@@ -409,6 +406,7 @@ class StrategyFillAuditServiceTest {
         var source = new DriverManagerDataSource("jdbc:h2:mem:fill_reconcile_cursor_" + UUID.randomUUID()
             + ";MODE=MySQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE", "sa", "");
         var jdbc = new JdbcTemplate(source);
+        installMysqlFunctions(jdbc);
         jdbc.execute("""
             CREATE TABLE quant_trade_history_collection_lease (
               credential_id BIGINT, symbol VARCHAR(32), lease_until TIMESTAMP NOT NULL,
@@ -536,5 +534,10 @@ class StrategyFillAuditServiceTest {
             String.class, String.class);
         assertArrayEquals(new String[]{"/reconcile"}, reconcile.getAnnotation(GetMapping.class).value());
         assertEquals("quant:allocation:view", reconcile.getAnnotation(SaCheckPermission.class).value()[0]);
+    }
+
+    private static void installMysqlFunctions(JdbcTemplate jdbc) {
+        jdbc.execute("CREATE ALIAS UTC_TIMESTAMP AS $$ java.time.LocalDateTime utcTimestamp(Integer... precision) { return java.time.LocalDateTime.ofInstant(java.time.Instant.now(), java.time.ZoneOffset.UTC); } $$");
+        jdbc.execute("CREATE ALIAS DATE_FORMAT AS $$ String dateFormat(java.sql.Timestamp value, String format) { if (value == null) return null; String pattern = format.replace(\"%Y\", \"yyyy\").replace(\"%m\", \"MM\").replace(\"%d\", \"dd\").replace(\"%H\", \"HH\").replace(\"%i\", \"mm\").replace(\"%s\", \"ss\"); return value.toLocalDateTime().format(java.time.format.DateTimeFormatter.ofPattern(pattern)); } $$");
     }
 }
