@@ -88,13 +88,16 @@ public class DualHedgeLegClosePersistenceService {
             || remainingQuantity.signum() <= 0 || executedQuantity == null || executedQuantity.signum() <= 0
             || state.getPositionId() == null || !state.getPositionId().equals(position.getId())
             || state.getInstanceId() == null || !state.getInstanceId().equals(round.getInstanceId())
+            || round.getHedgeRoundKey() == null || round.getHedgeRoundKey().isBlank()
             || !round.getHedgeRoundKey().equals(state.getStrategyCycleKey())
+            || !("LONG".equals(leg) || "SHORT".equals(leg))
             || !DualHedgePositionCycleKey.of(round.getHedgeRoundKey(), leg).equals(state.getPositionCycleKey())
             || !leg.equals(state.getLegKey()) || !leg.equalsIgnoreCase(state.getDirection())
             || !("EXIT_PENDING".equalsIgnoreCase(state.getStatus()) || "CLOSING".equalsIgnoreCase(state.getStatus()))
             || state.getPositionQty() == null || state.getPositionQty().signum() <= 0
             || state.getPendingAction() == null || state.getPendingIdempotencyKey() == null
-            || state.getPendingIdempotencyKey().isBlank() || state.getPendingTargetQuantity() == null
+            || state.getPendingIdempotencyKey().isBlank() || state.getPendingOrderTime() == null
+            || state.getPendingTargetQuantity() == null
             || state.getPendingTargetQuantity().compareTo(state.getPositionQty()) != 0
             || state.getPositionQty().subtract(executedQuantity).compareTo(remainingQuantity) != 0
             || position.getCredentialId() == null || !position.getCredentialId().equals(round.getCredentialId())
@@ -109,7 +112,8 @@ public class DualHedgeLegClosePersistenceService {
         var persistedRound = roundService.findByRoundKey(round.getHedgeRoundKey());
         if (persistedRound == null || !round.getInstanceId().equals(persistedRound.getInstanceId())
             || !round.getCredentialId().equals(persistedRound.getCredentialId())
-            || !round.getSymbol().equalsIgnoreCase(persistedRound.getSymbol())) {
+            || !round.getSymbol().equalsIgnoreCase(persistedRound.getSymbol())
+            || !java.util.Objects.equals(round.getStrategyId(), persistedRound.getStrategyId())) {
             throw new IllegalStateException("双开腿部分平仓恢复轮次归属不一致，拒绝提交");
         }
         position.setQuantity(remainingQuantity);
