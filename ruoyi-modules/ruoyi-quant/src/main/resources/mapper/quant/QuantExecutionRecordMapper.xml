@@ -19,6 +19,11 @@ WHERE id=#{id} AND run_mode='PAPER' AND operation_type='OPEN'
   AND execution_status='PENDING' AND exchange_order_id IS NULL
   AND COALESCE(paper_settled,0)=0 AND created_at<=#{cutoff}
 FOR UPDATE]]></select>
+    <select id="selectPaperPendingForSettlement" resultType="org.dromara.quant.execution.domain.QuantExecutionRecord" timeout="3"><![CDATA[SELECT * FROM quant_execution_record
+WHERE id=#{id} AND run_mode='PAPER' AND operation_type='OPEN'
+  AND execution_status='PENDING' AND exchange_order_id IS NULL
+  AND COALESCE(paper_settled,0)=0
+FOR UPDATE]]></select>
     <update id="markPaperFailed" timeout="3"><![CDATA[UPDATE quant_execution_record
 SET execution_status='FAILED', error_message='PAPER 本地结算恢复：未发现对应的完整 FILLED 本地订单账本', updated_at=#{now}
 WHERE id=#{id} AND run_mode='PAPER' AND operation_type='OPEN'
