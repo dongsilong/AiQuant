@@ -25,6 +25,7 @@ class LiveDispatchLeaseEpochSqlTest {
         jdbc.execute("""
             CREATE TABLE quant_live_dispatch_guard (
               credential_id BIGINT, symbol VARCHAR(32), active_dispatch_key VARCHAR(160),
+              cleanup_owner_token VARCHAR(36), cleanup_lease_until TIMESTAMP,
               updated_at TIMESTAMP, PRIMARY KEY(credential_id,symbol))
             """);
         jdbc.execute("""
