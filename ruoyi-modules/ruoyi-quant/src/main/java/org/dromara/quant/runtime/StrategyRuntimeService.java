@@ -4269,8 +4269,8 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
         synchronized (runtime) {
             StrategyRuntimeLeaseService.LeaseSnapshot leaseSnapshot = runtime.leaseSnapshot;
             if (runtime.closed || runtime.position != null || runtime.hasPendingAction()
-                || runtime.entryProtectionCleanupGeneration.get() != expectedCleanupGeneration
-                || runtime.plugin.requiresEntryProtectionCleanup() && (!runtime.positionFactsReady || !runtime.entryProtectionCleanupReady
+                || runtime.plugin.requiresEntryProtectionCleanup() && (runtime.entryProtectionCleanupGeneration.get() != expectedCleanupGeneration
+                    || !runtime.positionFactsReady || !runtime.entryProtectionCleanupReady
                     || runtime.entryProtectionCleanupProofGeneration != expectedCleanupGeneration
                     || runtime.entryProtectionCleanupEpoch != expectedCleanupEpoch
                     || !isLeaseSnapshotValid(leaseSnapshot) || leaseSnapshot.epoch() != expectedCleanupEpoch)) {
