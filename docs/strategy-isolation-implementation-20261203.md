@@ -329,3 +329,7 @@
 - 新增 Mapper SQL：`selectPaperPendingForUpdate`、`markPaperFailed`、`countReserved`；新增 `PaperExecutionRecoveryServiceTest`，覆盖完整订单恢复、无订单失败并释放、账本冲突保留、容量残留导致恢复失败；扩展 `ExecutionRecoveryServiceTest` 验证 PAPER PENDING 路由到本地恢复且不访问交易所。
 - 本轮新增生产文件 `PaperExecutionRecoveryService.java`；修改 `ExecutionRecoveryService.java`、`QuantExecutionRecordMapper.java/.xml`、`OpenCapacityMapper.java/.xml`；新增测试 `PaperExecutionRecoveryServiceTest.java` 并扩展 `ExecutionRecoveryServiceTest.java`。未新增数据库表或列，无需额外迁移。
 - 验证状态：新增测试源码已提交并远程回读；未运行 Maven/JUnit，未取得 CI 结果。当前可用 JDK 21 与项目要求 JDK 25 不一致，且缺 Maven。特别是账户锁与双 Mapper 同事务回滚行为仍需在目标 MySQL 环境集成验证。总体进度仍保持 58%。
+
+- 进一步收紧正常 PAPER OPEN 路径：`UnifiedTradeExecutionService` 不再分别调用订单账本 upsert 和 `paperSettled()`；改由 `PaperExecutionRecoveryService.settle()` 在同一 `REQUIRES_NEW` 事务内先锁账户行、再 `SELECT ... FOR UPDATE` 锁定仍为 PENDING 的执行记录、写入本地订单账本、最后 CAS 为 CONFIRMED/FILLED。若最后状态迁移失败，订单账本写入随事务回滚。
+- 该结算事务与崩溃恢复共用账户行锁及执行记录锁顺序。若恢复先获得账户锁并把记录终结 FAILED，迟到的正常执行路径随后无法再取得 PENDING 执行记录，因此会在写订单账本之前被拒绝；若正常结算先获得锁，则恢复随后看到的已是 CONFIRMED，不会误释放容量。新增测试覆盖正常结算调用顺序、CAS失败、恢复已终结后的迟到结算拒绝。
+- 修正本地订单账本匹配键：`OrderLedgerService.upsert` 将 `request.clientOrderId()` 同时写入 `quant_order.client_order_id` 与 `quant_order.idempotency_key`，而执行记录保存原始内部幂等键及转换后的 `client_order_id`。恢复必须用执行记录的 `client_order_id` 匹配账本两列；已增加原始幂等键与客户端订单号不同的测试数据，避免长幂等键哈希后漏认订单并错误释放容量。
