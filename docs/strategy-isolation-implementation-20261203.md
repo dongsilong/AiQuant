@@ -371,3 +371,14 @@
 - 修改文件：`ruoyi-modules/ruoyi-quant/src/main/java/org/dromara/quant/runtime/StrategyRuntimeService.java`。
 - 提交：`ee49a9f973d890b3d58f24b90a5f93fc7c2e153b`。
 - 验证：已通过 GitHub 远程读取回看目标代码块并确认修改提交；未执行 Maven/JUnit，尚无 MySQL 或 PAPER 端到端运行证据，因此本项标记为“代码实施完成、验证待执行”。
+
+
+### 2026-12-04 LIVE/TESTNET 开仓后保护恢复链审查
+
+- 审查 `StrategyRuntimeService` 的 LIVE/TESTNET 开仓持久化顺序：发单前先保存 `OPEN_PENDING`、`pendingIdempotencyKey` 和冻结参数；成交确认后先保存 OPEN 状态及保护事实，并将 `recoveryRequired=true`，随后才入队通知和启动保护同步。因此在订单已成交但通知/保护尚未执行时退出，启动恢复仍有持久化门禁，不会把持仓当作已完成保护。
+- Runtime 启动会先调用 `ProtectionOrderService.recoverDispatchBeforeStrategyStart`；存在活动保护派发时先按派发身份恢复，未能确认时阻止策略启动。UNKNOWN 保护创建不会直接重新提交；服务要求精确核验原 clientAlgoId/交易所订单身份及同周期保护账本，无法确认时保留派发阻断。
+- `resumeRecoveryIfNeeded` 对持久化的 pending/recovery/unsafe 状态立即触发账户事实对账。`reconcilePendingExecution` 对 OPEN/CLOSE 先按原执行幂等键查询执行记录和交易所订单；查询异常保留 UNKNOWN，不创建新幂等键、不重发原订单。持仓事实恢复后，`reconcilePosition` 再核验账户快照、租约和策略状态版本，之后通过 `ensureHardStop` 与 `syncPluginProtections` 重建硬止损和插件动态保护。
+- `requestProtectionSync` 在持仓周期冻结事实不完整、状态刷新中、退出协调中或运行时关闭时拒绝派发；保护同步成功后才沿现有路径解除恢复门禁。旧保护任务过期时通过交易所空仓核验后清理，不以本地 position=null 作为撤单依据。
+- 本轮未发现需要修改 LIVE/TESTNET 生产代码的明确缺口，因此没有为了增加改动而新增恢复门面或重试逻辑。PAPER OPEN/PENDING 的恢复保护缺口已在上一项单独修复。
+- 尚未通过运行测试证明上述跨进程恢复链：需要覆盖 (a) 交易所已成交、本地执行记录仍待恢复；(b) 执行记录已确认、策略状态仍 OPEN_PENDING；(c) OPEN 状态和保护事实已保存、保护创建请求为 DISPATCHING/UNKNOWN；(d) 保护已在交易所创建、本地终态未提交；(e) 原执行订单 UNKNOWN 时重启不得产生第二个订单。还需验证 Kline 与 Dual 插件动态保护各自保持原规则。
+- 本轮修改文件仅为实施文档；无生产代码改动、无新增测试源码。Maven/JUnit、JDK 25 构建、MySQL 与 Binance TESTNET 验证均未执行。总体实施进度保持 61%，验证进度保持 58%。
