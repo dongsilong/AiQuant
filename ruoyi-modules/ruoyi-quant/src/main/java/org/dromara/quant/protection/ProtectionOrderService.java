@@ -3105,6 +3105,34 @@ public class ProtectionOrderService {
                 return false;
             }
         }
+        if (live) {
+            ExchangeGateway.Credential credential =
+                executionApplicationService.toCredential(executionApplicationService.requireCredential(credentialId));
+            List<ExchangeGateway.ProtectionOrderSnapshot> exchangeOrders =
+                gateway.queryProtectionOrders(credential, symbol);
+            if (exchangeOrders == null) {
+                return false;
+            }
+            for (ExchangeGateway.ProtectionOrderSnapshot actual : exchangeOrders) {
+                if (actual == null || actual.symbol() == null
+                    || symbol != null && !symbol.isBlank() && !symbol.equalsIgnoreCase(actual.symbol())) {
+                    return false;
+                }
+                if (actual.clientAlgoId() == null || !actual.clientAlgoId().startsWith("QFTP_")
+                    || !Set.of("NEW", "WORKING", "ACCEPTED").contains(
+                        Objects.toString(actual.status(), "").toUpperCase(java.util.Locale.ROOT))) {
+                    continue;
+                }
+                String actualSide = Objects.toString(actual.positionSide(), "").toUpperCase(java.util.Locale.ROOT);
+                boolean ambiguousSide = actualSide.isEmpty() || "BOTH".equals(actualSide);
+                boolean sameSide = positionSide == null || positionSide.equalsIgnoreCase(actualSide);
+                if (ambiguousSide || sameSide) {
+                    log.warn("交易所仍存在未登记或未清理的孤儿首止盈单，保持恢复阻断 credentialId={} symbol={} requestedSide={} exchangeSide={} clientAlgoId={}",
+                        credentialId, actual.symbol(), positionSide, actual.positionSide(), actual.clientAlgoId());
+                    return false;
+                }
+            }
+        }
         return true;
     }
 
