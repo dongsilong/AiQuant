@@ -35,6 +35,8 @@ public interface LiveSchemaContractMapper {
 
     List<String> strategyFillProjectionColumns();
 
+    List<String> runtimeLeaseDependencyColumns();
+
     List<String> executionRunModeColumns();
 
 }

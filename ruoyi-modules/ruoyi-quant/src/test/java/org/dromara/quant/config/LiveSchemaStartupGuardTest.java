@@ -41,6 +41,10 @@ class LiveSchemaStartupGuardTest {
         assertTrue(error.getMessage().contains("V20261130_02__trade_history_collection_watermark.sql"));
         assertTrue(error.getMessage().contains("missingStrategyInstanceCreationColumns"));
         assertTrue(error.getMessage().contains("V20261129_01__strategy_instance_fill_projection_cursor.sql"));
+        assertTrue(error.getMessage().contains("V20261125_02__dual_hedge_round.sql"));
+        assertTrue(error.getMessage().contains("V20261116_01__credential_effective_time.sql"));
+        assertTrue(error.getMessage().contains("V20261202_07__order_fill_history_verification.sql"));
+        assertTrue(error.getMessage().contains("V20261117_01__credential_runtime_version.sql"));
         assertTrue(error.getMessage().contains("missingExecutionRunModeColumns"));
         assertTrue(error.getMessage().contains("V20261204_01__execution_record_run_mode.sql"));
         assertTrue(error.getMessage().contains("V20261201_01__strategy_instance_created_at.sql"));
