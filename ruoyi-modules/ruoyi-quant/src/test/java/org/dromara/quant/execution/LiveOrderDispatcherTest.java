@@ -590,12 +590,15 @@ class LiveOrderDispatcherTest {
         var f = fixture();
         var ready = new java.util.concurrent.CountDownLatch(2);
         var start = new java.util.concurrent.CountDownLatch(1);
+        var attemptsFinished = new java.util.concurrent.CountDownLatch(2);
         var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
         try {
             var cleanupAttempt = pool.submit(() -> {
                 ready.countDown();
                 start.await();
                 var lease = f.first().tryAcquireEntryProtectionCleanup(1L, "BTCUSDT");
+                attemptsFinished.countDown();
+                attemptsFinished.await();
                 if (lease == null) {
                     return false;
                 }
@@ -607,13 +610,19 @@ class LiveOrderDispatcherTest {
             var openAttempt = pool.submit(() -> {
                 ready.countDown();
                 start.await();
+                LiveOrderDispatcher.Ticket ticket = null;
                 try {
-                    var ticket = f.other().begin(1L, "BTCUSDT", "racing-open", "OPEN", "racing-open-cid", null, null);
+                    ticket = f.other().begin(1L, "BTCUSDT", "racing-open", "OPEN", "racing-open-cid", null, null);
+                } catch (LiveOrderDispatcher.DispatchBlockedException blocked) {
+                    // 清理门禁已先取得 guard。
+                }
+                attemptsFinished.countDown();
+                attemptsFinished.await();
+                if (ticket != null) {
                     f.other().notSent(ticket);
                     return true;
-                } catch (LiveOrderDispatcher.DispatchBlockedException blocked) {
-                    return false;
                 }
+                return false;
             });
 
             assertTrue(ready.await(5, java.util.concurrent.TimeUnit.SECONDS));
