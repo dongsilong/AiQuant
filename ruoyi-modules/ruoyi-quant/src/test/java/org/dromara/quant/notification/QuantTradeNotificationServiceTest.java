@@ -1041,13 +1041,17 @@ class QuantTradeNotificationServiceTest {
         var service = new QuantTradeNotificationService(mock(QuantRiskConfigMapper.class), mapper, new QuantProperties(),
             mock(MessageService.class), mock(QuantTradeNotificationQueryMapper.class),
             mock(ExchangeGateway.class), mock(TaskExecutor.class));
-        when(mapper.selectOne(any())).thenReturn(null);
+        var existing = new QuantNotification();
+        existing.setId(99L);
+        when(mapper.selectOne(any())).thenReturn(null, existing);
         when(mapper.insert(any(QuantNotification.class))).thenReturn(1);
         var credential = new QuantCredential();
         credential.setId(10L);
         var strategy = new org.dromara.quant.strategy.domain.QuantStrategy();
         strategy.setStrategyName("paper-strategy");
 
+        service.notifyPaperOpen(strategy, credential, "BTCUSDT", "LONG", BigDecimal.ONE, BigDecimal.TEN,
+            5, new BigDecimal("0.1"), Instant.parse("2026-12-04T01:00:00Z"), "execution-open-1", "test open");
         service.notifyPaperOpen(strategy, credential, "BTCUSDT", "LONG", BigDecimal.ONE, BigDecimal.TEN,
             5, new BigDecimal("0.1"), Instant.parse("2026-12-04T01:00:00Z"), "execution-open-1", "test open");
 
@@ -1057,6 +1061,7 @@ class QuantTradeNotificationServiceTest {
         assertEquals("PAPER_OPEN:execution-open-1", row.getValue().getRecipient());
         assertEquals(64, row.getValue().getDedupKey().length());
         assertTrue(row.getValue().getContent().contains("\\"taskType\\":\\"PAPER_OPEN\\""));
+        assertTrue(row.getValue().getContent().contains("\\"executionKey\\":\\"execution-open-1\\""));
     }
 
     @Test
