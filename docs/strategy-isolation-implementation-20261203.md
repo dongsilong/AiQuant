@@ -277,7 +277,7 @@
 
 ### 2026-12-04 OPEN生产调用方分批扫描（第二轮）
 
-- 基于分支头 ca274a6c 的完整 Git tree（非截断）核对 ruoyi-quant 模块 280 个生产 Java 文件，并按执行、Runtime、策略、保护、风控及账户/交易所/行情/通知/对账等业务服务分批检查 TradeExecutionPort、openByRuntime、openByRuntimeWithOutcomeClassification 的注入与调用。
+- 基于分支头 ca274a6c 的完整 Git tree（非截断）枚举 ruoyi-quant 模块 280 个生产 Java 文件；本轮从执行、Runtime、策略、保护、风控及账户/交易所/行情/通知/对账等目录选取核心服务和调用方逐文件检查 TradeExecutionPort、openByRuntime、openByRuntimeWithOutcomeClassification 的注入与调用。未逐一读取全部 280 个文件。
 - 当前已核实的生产 OPEN 调用点仍只有两处：StrategyRuntimeService 调用 TradeExecutionApplicationService.openByRuntime(...)；StrategyHedgeRoundExecutionService 调用 TradeExecutionApplicationService.openByRuntimeWithOutcomeClassification(...)。TradeExecutionPort 的生产实现为 UnifiedTradeExecutionService。未发现 Kline 策略直接调用交易所下单接口，也未发现 DualHedge 绕过应用服务直接调用统一执行端口。
 - 生产执行顺序复核：普通单笔与 DualHedge 逐腿 OPEN 均进入 UnifiedTradeExecutionService.execute(...)；创建执行幂等记录后，重新检查信号、余额和持仓，再调用 OpenCapacityService.reserve(...)，随后执行安全门禁和最终派发前检查。DualHedge 先原子 reserveBatch 两腿，逐腿执行时再按同幂等键校验/恢复容量；PAPER 不向交易所派单，但仍经过容量准入并写入确定性 FILLED 事实；TESTNET/LIVE 走真实交易所派发及各自的准备/租约门禁。
 - 当前扫描是对 ruoyi-quant 模块主要业务服务、Runtime、策略和相关控制器的分批源码检查；仓库共有 1253 个 Java 源文件，其中 970 个生产 Java 文件。本轮未逐一读取全部 970 个文件，因此不将全仓库逐文件扫描标记为完成。GitHub code search 当前分支结果不可靠，不能用其空结果替代静态源码检查。
