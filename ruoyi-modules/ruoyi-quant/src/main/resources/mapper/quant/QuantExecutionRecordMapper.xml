@@ -10,13 +10,14 @@ SET execution_status='CONFIRMED', exchange_order_id=COALESCE(#{orderId},exchange
 WHERE id=#{id} AND execution_status IN ('PENDING','UNKNOWN')
   AND (exchange_order_id IS NULL OR exchange_order_id=#{orderId})
   AND #{orderId} IS NOT NULL AND #{orderId}>0]]></update>
-    <update id="markPaperSettled" timeout="3"><![CDATA[UPDATE quant_execution_record
-SET execution_status='CONFIRMED', exchange_order_status='FILLED', paper_settled='1', updated_at=#{now}
-WHERE id=#{id} AND run_mode='PAPER' AND operation_type='OPEN'
-  AND execution_status='PENDING' AND exchange_order_id IS NULL]]></update>
-    <select id="selectPaperPendingForUpdate" resultType="org.dromara.quant.execution.domain.QuantExecutionRecord" timeout="3"><![CDATA[SELECT * FROM quant_execution_record
+    <update id="markPaperOrderConfirmed" timeout="3"><![CDATA[UPDATE quant_execution_record
+SET execution_status='CONFIRMED', exchange_order_status='FILLED', paper_settled='0', updated_at=#{now}
 WHERE id=#{id} AND run_mode='PAPER' AND operation_type='OPEN'
   AND execution_status='PENDING' AND exchange_order_id IS NULL
+  AND COALESCE(paper_settled,0)=0]]></update>
+    <select id="selectPaperOpenForRecovery" resultType="org.dromara.quant.execution.domain.QuantExecutionRecord" timeout="3"><![CDATA[SELECT * FROM quant_execution_record
+WHERE id=#{id} AND run_mode='PAPER' AND operation_type='OPEN'
+  AND execution_status IN ('PENDING','CONFIRMED') AND exchange_order_id IS NULL
   AND COALESCE(paper_settled,0)=0 AND created_at<=#{cutoff}
 FOR UPDATE]]></select>
     <select id="selectPaperPendingForSettlement" resultType="org.dromara.quant.execution.domain.QuantExecutionRecord" timeout="3"><![CDATA[SELECT * FROM quant_execution_record
