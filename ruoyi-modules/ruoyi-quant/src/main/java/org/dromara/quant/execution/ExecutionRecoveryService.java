@@ -124,6 +124,9 @@ public class ExecutionRecoveryService {
                     continue;
                 }
                 if ("PAPER".equalsIgnoreCase(recoveryRunMode)) {
+                    if (!"PENDING".equalsIgnoreCase(record.getExecutionStatus()) || !"OPEN".equalsIgnoreCase(record.getOperationType())) {
+                        continue;
+                    }
                     recordService.markRecoveryAttempt(record);
                     if (paperExecutionRecovery == null) {
                         throw new IllegalStateException("PAPER 本地结算恢复服务尚未就绪，保留执行记录和容量预留");
