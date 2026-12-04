@@ -1060,8 +1060,8 @@ class QuantTradeNotificationServiceTest {
         assertEquals("FACT_PENDING", row.getValue().getChannel());
         assertEquals("PAPER_OPEN:execution-open-1", row.getValue().getRecipient());
         assertEquals(64, row.getValue().getDedupKey().length());
-        assertTrue(row.getValue().getContent().contains("\\"taskType\\":\\"PAPER_OPEN\\""));
-        assertTrue(row.getValue().getContent().contains("\\"executionKey\\":\\"execution-open-1\\""));
+        assertTrue(row.getValue().getContent().contains("\"taskType\":\"PAPER_OPEN\""));
+        assertTrue(row.getValue().getContent().contains("\"executionKey\":\"execution-open-1\""));
     }
 
     @Test
@@ -1092,7 +1092,7 @@ class QuantTradeNotificationServiceTest {
         var row = ArgumentCaptor.forClass(QuantNotification.class);
         verify(mapper).insert(row.capture());
         assertEquals("PAPER_OPEN:execution-open-2", row.getValue().getRecipient());
-        assertTrue(row.getValue().getContent().contains("\\"taskType\\":\\"PAPER_OPEN\\""));
+        assertTrue(row.getValue().getContent().contains("\"taskType\":\"PAPER_OPEN\""));
     }
 
 }
