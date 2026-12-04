@@ -84,6 +84,28 @@ class QuantStrategyPositionStateMapperTest {
     }
 
     @Test
+    void closingUnexecutedOpenPendingRequiresExactCycleAndPendingOrderIdentity() throws Exception {
+        Configuration configuration = new Configuration();
+        try (InputStream input = Resources.getResourceAsStream("mapper/quant/QuantStrategyPositionStateMapper.xml")) {
+            new XMLMapperBuilder(input, configuration, "mapper/quant/QuantStrategyPositionStateMapper.xml",
+                configuration.getSqlFragments()).parse();
+        }
+        BoundSql boundSql = configuration.getMappedStatement(
+            QuantStrategyPositionStateMapper.class.getName() + ".closeUnexecutedOpenPending")
+            .getBoundSql(Map.of("id", 1L, "instanceId", 2L, "version", 3, "key", "open-key",
+                "clientOrderId", "client-open", "cycleKey", "cycle-1",
+                "now", java.time.LocalDateTime.of(2026, 12, 4, 12, 0)));
+        String sql = boundSql.getSql().replaceAll("\\s+", " ").toLowerCase(java.util.Locale.ROOT);
+
+        assertTrue(sql.contains("id = ? and instance_id = ? and version = ?"), sql);
+        assertTrue(sql.contains("status = 'open_pending' and pending_action = 'open'"), sql);
+        assertTrue(sql.contains("pending_idempotency_key = ? and pending_client_order_id = ?"), sql);
+        assertTrue(sql.contains("pending_order_id is null and position_id is null"), sql);
+        assertTrue(sql.contains("position_cycle_key = ? and position_qty > 0"), sql);
+        assertTrue(sql.contains("set status = 'closed'"), sql);
+    }
+
+    @Test
     void closedStateReplacementRequiresVersionAndCompletedCleanup() throws Exception {
         Configuration configuration = new Configuration();
         try (InputStream input = Resources.getResourceAsStream("mapper/quant/QuantStrategyPositionStateMapper.xml")) {
