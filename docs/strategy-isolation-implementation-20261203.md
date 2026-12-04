@@ -293,3 +293,13 @@
 - 修改文件：ruoyi-modules/ruoyi-quant/src/test/java/org/dromara/quant/execution/UnifiedTradeExecutionServiceTest.java。提交：cd3ea032be814e93bc777073205688fd79b1a934；远程回读 SHA：12aa5a9a868ac1087e7c590ee5078ac6bfb172f2。
 - 现有 OpenCapacityServiceTest.filledCoveredByNewSnapshotIsNotDeductedTwiceButUnknownStillReserves 已验证：UNKNOWN 对应预留不能被 releaseFailed 释放；只有执行记录更新为 FAILED 后，releaseFailed 才能释放该预留。本轮未重复添加同类数据库测试。
 - 未运行 Maven/JUnit，未取得 CI 运行结果。PAPER 单测和 UNKNOWN 容量断言仅完成源码写入与远程回读，尚未编译/执行；总体进度仍为 58%。
+
+
+### 2026-12-04 执行恢复状态与容量门禁审查
+
+- 通用执行状态转换已核对：OPEN 创建 PENDING 使用账户行锁 + REQUIRES_NEW；确定未发送仅允许 PENDING -> FAILED；已触达交易所但无确定响应转 UNKNOWN；OPEN UNKNOWN 只有两次间隔至少一分钟的完整交易所核验才允许转 FAILED；精确订单事实核实后转 RECOVERED。Mapper CAS 均限制源状态及订单身份，FAILED 容量释放 SQL 仅接受 execution_status='FAILED'，不会因释放调用本身覆盖 UNKNOWN/PENDING。
+- TESTNET 人工未执行恢复在同一事务内 CAS 终结执行记录、关闭 OPEN_PENDING 状态、完成恢复工单、释放派发票据并调用 releaseFailed；容量释放后还检查目标幂等键不再存在 RESERVED 记录。任一 CAS 或释放核验失败会回滚事务。
+- DualHedge 恢复逐腿独立检查 LONG/SHORT；仅解析为 NOT_DISPATCHED 的腿释放对应幂等键。UNKNOWN、PARTIALLY_FILLED、FILLED_POSITION_UNVERIFIED、CONFLICT 均不进入该释放方法。现有测试 recoveryKeepsUnknownLegReservationAndReleasesOnlyNotDispatchedLeg 覆盖一腿 UNKNOWN、另一腿 NOT_DISPATCHED 的组合；恢复服务没有发现跨腿释放问题。
+- 发现 PAPER 崩溃恢复缺口：UnifiedTradeExecutionService 在 PAPER 分支先创建 PENDING 执行记录、预留容量，随后才将其标记 CONFIRMED/FILLED 并写本地订单账本；若进程在 PENDING 创建后、CONFIRMED 持久化前退出，ExecutionRecoveryService 对 PAPER 凭证直接 continue，PENDING 将不会被恢复，容量预留和幂等键可能长期占用。实体虽有 paperSettled 字段，当前生产代码仅在创建时设 false，未发现用于结算或恢复的 Mapper 状态转换；主表 schema 也未将运行模式固化到执行记录。当前凭证 runMode 可能发生变更，因此不能仅凭恢复时凭证当前为 PAPER 就安全地把历史 PENDING 标记 FAILED。
+- 本轮未对该 PAPER 缺口直接做猜测性修复：安全修复需要先明确执行记录如何持久化本次执行的模式身份，再设计 PAPER 专属崩溃恢复及容量释放 CAS；否则 TESTNET/LIVE 历史记录在凭证模式变化后可能被误判为无外部副作用。该项列为待解决问题，不视为验收通过。
+- 生产代码未修改。已核对文件包括 ExecutionRecordService、ExecutionRecoveryService、TestnetOpenNotExecutedRecoveryService、DualHedgeOrderFactRecoveryService、StrategyHedgeRoundExecutionService、QuantExecutionRecordMapper.xml、OpenCapacityMapper.xml 及相应测试。源码审查不等于测试执行；Maven/JUnit 与 CI 仍未验证。总体进度保持 58%。
