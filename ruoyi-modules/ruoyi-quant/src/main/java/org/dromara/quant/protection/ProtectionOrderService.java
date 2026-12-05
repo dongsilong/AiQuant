@@ -96,6 +96,16 @@ public class ProtectionOrderService {
         this.tradingRuleCache = java.util.Objects.requireNonNull(cache);
     }
 
+    public ProtectionOrderJournalService.ConfirmedProtectionFill confirmedFillSince(Long credentialId, QuantPosition position,
+                                                                                           java.time.LocalDateTime previousUpdatedAt,
+                                                                                           BigDecimal expectedQuantity) {
+        if (position == null) {
+            return null;
+        }
+        return protectionJournal.confirmedFillSince(credentialId, position.getId(), position.getProtectionCycleKey(),
+            position.getSymbol(), position.getPositionSide(), previousUpdatedAt, expectedQuantity);
+    }
+
     private LiveOrderDispatcher requireLiveDispatcher() {
         var value = liveOrderDispatcher;
         if (value == null) {
