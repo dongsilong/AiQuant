@@ -391,6 +391,7 @@ class StrategyPositionStateServiceTest {
     }
 
     private boolean queryContainsValue(LambdaQueryWrapper<?> query, String expected) {
+        query.getSqlSegment();
         return query.getParamNameValuePairs().values().stream().anyMatch(value ->
             value instanceof java.util.Collection<?> values ? values.contains(expected) : expected.equals(value));
     }
