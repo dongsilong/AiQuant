@@ -1678,6 +1678,8 @@ class StrategyRuntimeSafetyTest {
             symbolConfig.setOpenRatio(new BigDecimal("0.1"));
             ((java.util.concurrent.atomic.AtomicBoolean) ReflectionTestUtils.getField(f.runtime, "reconciling")).set(true);
             var gateway = (ExchangeGateway) ReflectionTestUtils.getField(f.service, "gateway");
+            var fillAudit = (org.dromara.quant.execution.StrategyFillAuditService) ReflectionTestUtils.getField(f.service, "fillAudit");
+            when(fillAudit.isPositionProjectionReady(f.instance)).thenReturn(true);
             var capacity = (org.dromara.quant.risk.OpenCapacityService) ReflectionTestUtils.getField(f.service, "openCapacityService");
             when(capacity.availableBalance(any(), nullable(org.dromara.quant.market.AccountBalanceSnapshot.class))).thenReturn(new BigDecimal("100"));
             when(f.plugin.evaluateEntry(any(), anyMap())).thenReturn(Optional.of(new EntrySignal(EntrySignal.Direction.LONG, "test")));
