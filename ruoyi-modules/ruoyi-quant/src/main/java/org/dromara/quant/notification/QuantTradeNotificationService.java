@@ -1464,7 +1464,8 @@ public class QuantTradeNotificationService {
                 continue;
             }
             if (task.getCreatedAt() != null && task.getCreatedAt().isBefore(now.minusDays(5))
-                && !"PAPER_OPEN".equalsIgnoreCase(readTaskType(task))) {
+                && !"PAPER_OPEN".equalsIgnoreCase(readTaskType(task))
+                && !"PAPER_CLOSE".equalsIgnoreCase(readTaskType(task))) {
                 task.setStatus("FAILED");
                 task.setNextRetryAt(null);
                 task.setLastError("超过 Binance 成交明细可查询窗口，无法继续自动核验");
@@ -1543,6 +1544,17 @@ public class QuantTradeNotificationService {
                         task.setLastError(null);
                     } else {
                         retryCloseFactTask(task, "PAPER 开仓通知子 Outbox 尚未完整入队");
+                    }
+                } else if ("PAPER_CLOSE".equalsIgnoreCase(String.valueOf(data.get("taskType")))) {
+                    String executionKey = String.valueOf(data.get("executionKey"));
+                    if (sendPaperCloseNotificationOnce(credentialId, executionKey,
+                        String.valueOf(data.get("notificationSubject")), String.valueOf(data.get("notificationContent")))) {
+                        task.setStatus("SENT");
+                        task.setSentAt(LocalDateTime.now());
+                        task.setNextRetryAt(null);
+                        task.setLastError(null);
+                    } else {
+                        retryCloseFactTask(task, "PAPER 平仓通知子 Outbox 尚未完整入队");
                     }
                 } else if ("OPEN".equalsIgnoreCase(String.valueOf(data.get("taskType")))) {
                     Instant openTime = resolveOpenFillTime(credential, String.valueOf(data.get("symbol")),
