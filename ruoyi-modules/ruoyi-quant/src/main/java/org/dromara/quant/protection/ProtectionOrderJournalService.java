@@ -196,6 +196,7 @@ public class ProtectionOrderJournalService {
             order.setStatus(child.status());
         }
         order.setPrice(child.price());
+        order.setAveragePrice(child.averagePrice());
         order.setOriginalQuantity(child.originalQuantity());
         order.setExecutedQuantity(order.getExecutedQuantity() == null ? child.executedQuantity()
             : child.executedQuantity() == null ? order.getExecutedQuantity() : order.getExecutedQuantity().max(child.executedQuantity()));
