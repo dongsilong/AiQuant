@@ -14,6 +14,8 @@ class StrategyMarketDataContractTest {
     void currentMarketProviderRejectsUnsupportedIntervalsAndMaPeriods() {
         assertFalse(new StrategyMarketDataRequirement("5m", java.util.List.of(5, 7), 7, true)
             .supportedByCurrentMarketProvider());
+        assertFalse(new StrategyMarketDataRequirement(null, java.util.List.of(5, 7), 7, true)
+            .supportedByCurrentMarketProvider());
         assertFalse(new StrategyMarketDataRequirement("1m", java.util.List.of(5, 10), 10, true)
             .supportedByCurrentMarketProvider());
         assertFalse(new StrategyMarketDataRequirement("1m", java.util.List.of(5, 7), 7, false)
