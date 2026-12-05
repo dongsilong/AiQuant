@@ -31,6 +31,28 @@ public interface StrategyPlugin {
     }
 
     /**
+     * 声明策略评估所需的附加行情数据；无需附加数据的插件保持默认实现。
+     */
+    default StrategyMarketDataRequirement marketDataRequirement(Map<String, Object> params) {
+        return StrategyMarketDataRequirement.NONE;
+    }
+
+    /**
+     * 当前参数是否要求附加行情数据参与开仓判断。
+     */
+    default boolean requiresEntryMarketData(Map<String, Object> params) {
+        return false;
+    }
+
+    /**
+     * 使用 Runtime 在本轮决策中捕获的附加行情快照计算开仓信号。
+     */
+    default Optional<EntrySignal> evaluateEntry(StrategyContext context, Map<String, Object> params,
+                                                  StrategyMarketDataSnapshot marketData) {
+        return evaluateEntry(context, params);
+    }
+
+    /**
      * 根据当前持仓和实时价格计算退出信号。
      */
     List<ExitSignal> evaluateExit(StrategyContext context);
