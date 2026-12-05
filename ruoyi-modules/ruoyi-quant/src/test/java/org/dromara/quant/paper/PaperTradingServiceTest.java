@@ -116,6 +116,7 @@ class PaperTradingServiceTest {
         when(positions.selectById(55L)).thenReturn(position);
         when(accounts.selectOne(any())).thenReturn(account);
         when(atomic.lockAccount(10L)).thenReturn(account);
+        // settleClose 参数顺序为 accountId、realizedPnl、releasedMargin、oldUnrealizedPnl。
         when(atomic.settleClose(92L, new BigDecimal("10"), new BigDecimal("10.0000000000000000"), BigDecimal.ZERO)).thenReturn(1);
         when(positions.updateById(position)).thenReturn(1);
         when(executions.updateById(record)).thenReturn(1);
