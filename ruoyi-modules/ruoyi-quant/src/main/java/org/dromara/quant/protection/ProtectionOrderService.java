@@ -1838,7 +1838,11 @@ public class ProtectionOrderService {
             return false;
         }
         if (local.getClientOrderId() == null || !local.getClientOrderId().equals(actual.clientAlgoId()) || actual.algoId() == null || actual.algoId() <= 0 || local.getExchangeOrderId() != null && !local.getExchangeOrderId().equals(actual.algoId())) {
-            throw new IllegalStateException("Binance 保护单恢复返回了冲突的算法订单身份");
+            throw new IllegalStateException("Binance 保护单恢复返回了冲突的算法订单身份"
+                + "; localClientAlgoId=" + local.getClientOrderId()
+                + "; exchangeClientAlgoId=" + actual.clientAlgoId()
+                + "; localAlgoId=" + local.getExchangeOrderId()
+                + "; exchangeAlgoId=" + actual.algoId());
         }
         if (decisionLogs != null && !"FINISHED".equalsIgnoreCase(actual.status())) {
             decisionLogs.protection(credentialId, local, actual);
