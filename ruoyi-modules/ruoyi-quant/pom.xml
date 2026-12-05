@@ -151,4 +151,26 @@
 
     </dependencies>
 
+
+    <profiles>
+        <profile>
+            <id>strategy-market-data-contract-tests</id>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-compiler-plugin</artifactId>
+                        <configuration>
+                            <testIncludes>
+                                <testInclude>**/KlineSlopeRateStrategyTest.java</testInclude>
+                                <testInclude>**/StrategyMarketDataContractTest.java</testInclude>
+                                <testInclude>**/OneMinuteMovingAverageTest.java</testInclude>
+                            </testIncludes>
+                        </configuration>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+    </profiles>
+
 </project>
