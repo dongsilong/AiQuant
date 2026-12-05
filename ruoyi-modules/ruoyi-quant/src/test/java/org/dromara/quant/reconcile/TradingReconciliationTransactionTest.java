@@ -873,6 +873,7 @@ class TradingReconciliationTransactionTest {
         when(orders.insert(any(org.dromara.quant.order.domain.QuantOrder.class))).thenReturn(1);
         when(trades.selectOne(any())).thenReturn(null);
         when(trades.insert(any(org.dromara.quant.account.domain.QuantTrade.class))).thenReturn(1);
+        when(orders.markFillHistoryVerified(anyLong(), anyString(), anyLong(), any(), anyInt(), any())).thenReturn(1);
 
         TradingReconciliationService.TradingDataSyncResult result = service().syncTradingData(credential(), "BTCUSDT");
 
