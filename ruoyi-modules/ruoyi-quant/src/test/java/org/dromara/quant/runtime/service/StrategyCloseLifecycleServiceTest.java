@@ -126,6 +126,27 @@ class StrategyCloseLifecycleServiceTest {
     }
 
     @Test
+    void delegatesPaperCloseToTheSameDurableNotificationService() {
+        QuantStrategy strategy = new QuantStrategy();
+        QuantCredential credential = new QuantCredential();
+        credential.setId(3L);
+        Instant openTime = Instant.parse("2026-12-03T10:00:00Z");
+        Instant closeTime = Instant.parse("2026-12-03T10:01:00Z");
+
+        service.notifyPaperClose(strategy, credential, "BTCUSDT", "LONG", BigDecimal.ONE,
+            BigDecimal.TEN, new BigDecimal("11"), BigDecimal.ONE, "USDT",
+            new BigDecimal("101"), new BigDecimal("90"), BigDecimal.ZERO, new BigDecimal("8"),
+            openTime, closeTime, new BigDecimal("5"), "TAKE_PROFIT", "模拟止盈", "paper-close-1");
+
+        verify(notificationService).notifyClosePaper(strategy, credential, "BTCUSDT", "LONG",
+            BigDecimal.ONE, BigDecimal.TEN, new BigDecimal("11"), BigDecimal.ONE, "USDT",
+            new BigDecimal("101"), new BigDecimal("90"), BigDecimal.ZERO, new BigDecimal("8"),
+            openTime, closeTime, new BigDecimal("5"), "TAKE_PROFIT", "模拟止盈", "paper-close-1");
+        verifyNoMoreInteractions(notificationService);
+        org.mockito.Mockito.verifyNoInteractions(decisionLogs);
+    }
+
+    @Test
     void ignoresInvalidCloseQuantity() {
         service.notifyLiveClose(new QuantStrategy(), new QuantCredential(), 10L, "cycle-3",
             "BTCUSDT", "LONG", BigDecimal.ZERO, BigDecimal.TEN, null, "USDT",
