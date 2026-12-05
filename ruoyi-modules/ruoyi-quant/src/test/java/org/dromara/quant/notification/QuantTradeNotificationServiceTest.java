@@ -141,6 +141,45 @@ class QuantTradeNotificationServiceTest {
     }
 
     @Test
+    void liveOpenNotificationUsesOrderScopedIdempotencyForBothChannels() throws Exception {
+        com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
+            new org.apache.ibatis.builder.MapperBuilderAssistant(new com.baomidou.mybatisplus.core.MybatisConfiguration(), "notification-live-open-outbox-dedup-test"), QuantNotification.class);
+        var mapper = mock(QuantNotificationMapper.class);
+        var properties = new QuantProperties();
+        properties.getNotification().setDefaultEmails("open@example.invalid");
+        var executor = mock(TaskExecutor.class);
+        var existing = new QuantNotification();
+        when(mapper.selectOne(any())).thenReturn(null, null, existing, existing);
+        when(mapper.insert(any(QuantNotification.class))).thenAnswer(invocation -> {
+            ((QuantNotification) invocation.getArgument(0)).setId(1L);
+            return 1;
+        });
+        var service = new QuantTradeNotificationService(mock(QuantRiskConfigMapper.class), mapper, properties,
+            mock(MessageService.class), mock(QuantTradeNotificationQueryMapper.class),
+            mock(ExchangeGateway.class), executor);
+        var method = QuantTradeNotificationService.class.getDeclaredMethod(
+            "sendOpenNotification", org.dromara.quant.strategy.domain.QuantStrategy.class,
+            QuantCredential.class, String.class, String.class, BigDecimal.class, BigDecimal.class,
+            int.class, BigDecimal.class, Instant.class, String.class, String.class);
+        method.setAccessible(true);
+        var credential = new QuantCredential();
+        credential.setId(10L);
+
+        assertTrue((Boolean) method.invoke(service, null, credential, "BTCUSDT", "LONG",
+            BigDecimal.ONE, BigDecimal.TEN, 5, new BigDecimal("0.1"), Instant.now(),
+            "测试开仓", "102"));
+        assertTrue((Boolean) method.invoke(service, null, credential, "BTCUSDT", "LONG",
+            BigDecimal.ONE, BigDecimal.TEN, 5, new BigDecimal("0.1"), Instant.now(),
+            "测试开仓", "102"));
+
+        var rows = ArgumentCaptor.forClass(QuantNotification.class);
+        verify(mapper, times(2)).insert(rows.capture());
+        assertTrue(rows.getAllValues().stream().allMatch(row -> row.getDedupKey() != null));
+        assertNotEquals(rows.getAllValues().get(0).getDedupKey(), rows.getAllValues().get(1).getDedupKey());
+        verify(executor, times(2)).execute(any(Runnable.class));
+    }
+
+    @Test
     void pendingOpenNotificationUsesEarliestConfirmedExchangeFillTime() throws Exception {
         com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
             new org.apache.ibatis.builder.MapperBuilderAssistant(new com.baomidou.mybatisplus.core.MybatisConfiguration(), "notification-open-fill-test"), QuantNotification.class);
