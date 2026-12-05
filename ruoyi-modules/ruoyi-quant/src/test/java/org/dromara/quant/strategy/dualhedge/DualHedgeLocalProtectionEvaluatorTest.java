@@ -54,7 +54,7 @@ class DualHedgeLocalProtectionEvaluatorTest {
         var decision = DualHedgeLocalProtectionEvaluator.evaluate(
             "LONG", bd("104.9"), bd("100"), 1, bd("0.075"), true);
 
-        assertEquals(bd("0.049"), decision.currentRoi());
+        assertEquals(0, decision.currentRoi().compareTo(bd("0.049")));
         assertEquals(bd("0.075"), decision.maximumRoi());
         assertEquals(bd("0.05"), decision.lockRoi());
         assertEquals(1, decision.stepIndex());
