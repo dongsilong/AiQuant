@@ -93,6 +93,39 @@ class StrategyCloseLifecycleServiceTest {
     }
 
     @Test
+    void recoveredCloseQueuesNotificationWithoutDuplicatingOrderDecisionLog() {
+        QuantCredential credential = new QuantCredential();
+        credential.setId(3L);
+        QuantStrategy strategy = new QuantStrategy();
+        QuantSymbol symbol = new QuantSymbol();
+        symbol.setQuoteAsset("USDT");
+        QuantStrategyPositionState state = new QuantStrategyPositionState();
+        state.setInstanceId(2L);
+        state.setDirection("SHORT");
+        state.setEntryPrice(new BigDecimal("100"));
+        state.setOpenedAt(LocalDateTime.of(2026, 12, 3, 10, 0));
+        state.setMaximumReturnRate(new BigDecimal("0.2"));
+        state.setTrailingStopRoi(new BigDecimal("0.1"));
+        state.setPendingAction("FIRST_TAKE_PROFIT");
+        ExchangeGateway.OrderSnapshot order = new ExchangeGateway.OrderSnapshot(
+            "BTCUSDT", 124L, "recovered-close-client", "BUY", "MARKET", "CANCELED",
+            new BigDecimal("95"), new BigDecimal("2"), BigDecimal.ONE,
+            Instant.parse("2026-12-03T10:01:00Z"), new BigDecimal("95"), "SHORT",
+            false, Instant.parse("2026-12-03T10:00:59Z"), false);
+        org.mockito.Mockito.when(strategyMapper.selectById(11L)).thenReturn(strategy);
+        org.mockito.Mockito.when(symbolMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(symbol);
+
+        service.notifyRecoveredCloseByOrder(state, credential, 11L, "BTCUSDT", order, "恢复确认部分止盈");
+
+        verify(notificationService).notifyCloseByOrder(strategy, credential, "BTCUSDT", "SHORT",
+            BigDecimal.ONE, new BigDecimal("100"), 124L, "USDT", new BigDecimal("0.2"),
+            Instant.parse("2026-12-03T10:00:00Z"), new BigDecimal("0.1"),
+            "FIRST_TAKE_PROFIT", "恢复确认部分止盈");
+        verifyNoMoreInteractions(notificationService);
+        org.mockito.Mockito.verifyNoInteractions(decisionLogs);
+    }
+
+    @Test
     void ignoresInvalidCloseQuantity() {
         service.notifyLiveClose(new QuantStrategy(), new QuantCredential(), 10L, "cycle-3",
             "BTCUSDT", "LONG", BigDecimal.ZERO, BigDecimal.TEN, null, "USDT",
