@@ -116,7 +116,7 @@ class PaperTradingServiceTest {
         when(positions.selectById(55L)).thenReturn(position);
         when(accounts.selectOne(any())).thenReturn(account);
         when(atomic.lockAccount(10L)).thenReturn(account);
-        when(atomic.settleClose(92L, new BigDecimal("10.0000000000000000"), new BigDecimal("10"), BigDecimal.ZERO)).thenReturn(1);
+        when(atomic.settleClose(92L, new BigDecimal("10"), new BigDecimal("10.0000000000000000"), BigDecimal.ZERO)).thenReturn(1);
         when(positions.updateById(position)).thenReturn(1);
         when(executions.updateById(record)).thenReturn(1);
         var service = new PaperTradingService(properties, accounts, positions, executions, atomic);
@@ -129,7 +129,7 @@ class PaperTradingServiceTest {
         assertEquals(0, replay.fillPrice().compareTo(new BigDecimal("110")));
         assertEquals(0, replay.realizedPnl().compareTo(new BigDecimal("10")));
         assertEquals(first.settledAt(), replay.settledAt());
-        verify(atomic, times(1)).settleClose(92L, new BigDecimal("10.0000000000000000"), new BigDecimal("10"), BigDecimal.ZERO);
+        verify(atomic, times(1)).settleClose(92L, new BigDecimal("10"), new BigDecimal("10.0000000000000000"), BigDecimal.ZERO);
         verify(positions, times(1)).updateById(position);
         verify(executions, times(1)).updateById(record);
     }
