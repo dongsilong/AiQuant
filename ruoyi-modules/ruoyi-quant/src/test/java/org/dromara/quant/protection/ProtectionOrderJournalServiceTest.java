@@ -55,6 +55,66 @@ class ProtectionOrderJournalServiceTest {
     }
 
     @Test
+    void confirmedFillRequiresExactCycleQuantityAndRealAveragePrice() {
+        var protection = local();
+        protection.setStatus("FINISHED");
+        protection.setExecutedQuantity(BigDecimal.ONE);
+        var child = new QuantOrder();
+        child.setCredentialId(1L);
+        child.setSymbol("BTCUSDT");
+        child.setExchangeOrderId(91L);
+        child.setClientOrderId("child-client");
+        child.setIdempotencyKey("PROTECTION_CHILD:71:91");
+        child.setStatus("FILLED");
+        child.setSide("SELL");
+        child.setPositionSide("BOTH");
+        child.setReduceOnly(true);
+        child.setClosePosition(false);
+        child.setOriginalQuantity(BigDecimal.ONE);
+        child.setExecutedQuantity(BigDecimal.ONE);
+        child.setAveragePrice(new BigDecimal("101.25"));
+        child.setUpdatedAt(java.time.LocalDateTime.of(2026, 12, 6, 1, 0));
+
+        when(protections.selectList(any())).thenReturn(List.of(protection));
+        when(orders.selectList(any())).thenReturn(List.of(child));
+
+        var fill = journal.confirmedFillSince(1L, 51L, "cycle-a", "BTCUSDT", "LONG",
+            java.time.LocalDateTime.of(2026, 12, 6, 0, 59), BigDecimal.ONE);
+
+        assertNotNull(fill);
+        assertEquals(BigDecimal.ONE, fill.quantity());
+        assertEquals(new BigDecimal("101.2500000000000000"), fill.averagePrice());
+        assertEquals(Instant.parse("2026-12-06T01:00:00Z"), fill.fillTime());
+    }
+
+    @Test
+    void confirmedFillDoesNotAttributeQuantityMismatchOrOldFill() {
+        var protection = local();
+        protection.setStatus("FINISHED");
+        protection.setExecutedQuantity(BigDecimal.ONE);
+        var child = new QuantOrder();
+        child.setExchangeOrderId(91L);
+        child.setIdempotencyKey("PROTECTION_CHILD:71:91");
+        child.setStatus("FILLED");
+        child.setSide("SELL");
+        child.setPositionSide("BOTH");
+        child.setReduceOnly(true);
+        child.setClosePosition(false);
+        child.setOriginalQuantity(BigDecimal.ONE);
+        child.setExecutedQuantity(BigDecimal.ONE);
+        child.setAveragePrice(new BigDecimal("101.25"));
+        child.setUpdatedAt(java.time.LocalDateTime.of(2026, 12, 6, 0, 58));
+
+        when(protections.selectList(any())).thenReturn(List.of(protection));
+        when(orders.selectList(any())).thenReturn(List.of(child));
+
+        assertNull(journal.confirmedFillSince(1L, 51L, "cycle-a", "BTCUSDT", "LONG",
+            java.time.LocalDateTime.of(2026, 12, 6, 0, 59), BigDecimal.ONE));
+        assertNull(journal.confirmedFillSince(1L, 51L, "cycle-a", "BTCUSDT", "LONG",
+            java.time.LocalDateTime.of(2026, 12, 6, 0, 57), new BigDecimal("2")));
+    }
+
+    @Test
     void childRetainsFrozenOwnerAfterRuntimeHasMovedToAnotherCycle() {
         when(orders.insert(any(QuantOrder.class))).thenReturn(1);
         assertTrue(journal.bindChild(credential, local(), actual("BOTH"), child(91L), BigDecimal.ZERO));
