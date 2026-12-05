@@ -1383,7 +1383,10 @@ public class QuantTradeNotificationService {
         systemNotification.setNextRetryAt(LocalDateTime.now());
         systemNotification.setCreatedAt(LocalDateTime.now());
         try {
-            if (notificationMapper.insert(systemNotification) == 1 && systemNotification.getId() != null) {
+            int inserted = notificationMapper.insert(systemNotification);
+            if (inserted != 1) {
+                persisted = false;
+            } else if (systemNotification.getId() != null) {
                 dispatchNotification(systemNotification.getId());
             }
         } catch (org.springframework.dao.DuplicateKeyException duplicate) {
@@ -1417,7 +1420,10 @@ public class QuantTradeNotificationService {
             notification.setNextRetryAt(LocalDateTime.now());
             notification.setCreatedAt(LocalDateTime.now());
             try {
-                if (notificationMapper.insert(notification) == 1 && notification.getId() != null) {
+                int inserted = notificationMapper.insert(notification);
+                if (inserted != 1) {
+                    persisted = false;
+                } else if (notification.getId() != null) {
                     dispatchNotification(notification.getId());
                 }
                 // 邮件网络请求在独立线程执行；定时任务负责失败重试和异常恢复。
