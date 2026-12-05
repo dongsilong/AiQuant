@@ -473,7 +473,7 @@ public class QuantTradeNotificationService {
                 log.error("PAPER 平仓通知事实入队失败 credentialId={} symbol={} executionKey={}",
                     credential.getId(), symbol, executionKey);
             }
-        } catch (RuntimeException ex) {
+        } catch (Exception ex) {
             QuantNotification existing = notificationMapper.selectOne(new LambdaQueryWrapper<QuantNotification>()
                 .eq(QuantNotification::getDedupKey, factDedupKey(credential.getId(), taskKey)).last("LIMIT 1"));
             if (existing == null) {
