@@ -319,6 +319,9 @@ public final class KlineSlopeRateStrategy implements StrategyPlugin {
     public Optional<EntrySignal> evaluateEntry(StrategyContext context, Map<String, Object> params,
                                                StrategyMarketDataSnapshot marketData) {
         StrategyMarketDataSnapshot snapshot = marketData == null ? StrategyMarketDataSnapshot.EMPTY : marketData;
+        if (requiresEntryMarketData(params) && !snapshot.ready()) {
+            return Optional.empty();
+        }
         return evaluateEntry(context, params, snapshot.ma5(), snapshot.ma7());
     }
 
