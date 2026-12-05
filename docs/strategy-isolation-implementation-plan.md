@@ -659,3 +659,57 @@ PAPER 来源没有交易所订单快照，应明确标识订单维度字段不�
 - Commit SHA：待提交
 - 未解决问题/风险：需要调整 `ConfirmedOpenExecution` 字段，覆盖 PAPER 无订单事实、交易所订单均价缺失但持仓快照有效的场景
 - 阶段状态及整体完成率：阶段 3 仍为 40%（2/5）；总体 28.3%
+
+
+## 5O. 阶段 3C-2：增加已确认开仓事实通知入口（2026-12-05）
+
+### 修改内容
+
+修改：
+- `notification/QuantTradeNotificationService.java`
+- 新增 `notification/ConfirmedOpenNotificationTest.java`
+- `ruoyi-quant/pom.xml`：将新增测试加入可选定向 Profile
+- `.github/workflows/strategy-isolation-validation.yml`：定向执行新增测试
+
+新增 `notifyOpen(ConfirmedOpenExecution, ...)` 重载。该入口只接受已确认开仓事实，并明确从持仓维度字段读取通知数量和价格：
+- 通知数量：`positionQuantity`
+- 通知价格：`positionAveragePrice`
+- 交易所订单 ID：仅 `EXCHANGE_FILLED_ORDER` 来源提供
+- PAPER：继续走现有即时通知 Outbox
+- TESTNET/LIVE：继续走现有 `FACT_PENDING`，由 Outbox 后续核验成交明细时间
+
+未改变既有通知 Outbox、系统通知/邮件投递方式及订单成交时间核验逻辑。该重载目前尚未替换 Runtime 的旧调用点，因此本次没有改变生产开仓调用行为。
+
+### 测试与验证
+
+- 新增测试覆盖交易所确认开仓仍进入 `FACT_PENDING`，以及 PAPER 确认开仓仍走即时通知路径。
+- Commit：`30453aa3348d5cb72a99accfbe12ea9dc0fef589`；随后测试构造修正提交：`0358065a46e51c2aa8fe0b83bd579df531179302`。
+- Java 25 定向 CI Run：`47502578416`（run 309），当前 `in_progress`；Java 25 与 Maven Wrapper 步骤成功，测试步骤仍运行。尚未取得最终结果，不能标记验收完成。
+
+### 当前权威进度
+
+| 阶段 | 进度 | 状态 |
+|---|---:|---|
+| 0 基线盘点 | 100% | 已完成（静态盘点） |
+| 1 实施分支与回归保护 | 100% | 已完成 |
+| 2 策略边界与最小契约 | 100% | 已完成（定向验收） |
+| 3 统一开仓生命周期 | 40%（2/5） | 进行中：3A、3B完成；3C通知入口待CI，尚未接入Runtime |
+| 4 统一平仓生命周期 | 0% | 未开始 |
+| 5 保护单执行与管理 | 0% | 未开始 |
+| 6 订单、成交、账本和日志 | 0% | 未开始 |
+| 7 统一通知 | 0% | 未开始 |
+| 8 公共恢复与策略恢复 | 0% | 未开始 |
+| 9 后端策略隔离收口 | 0% | 未开始 |
+| 10 UI 适配 | 0% | 未开始 |
+| 11 全量验收 | 0% | 未开始 |
+
+总体完成率仍为 `28.3%`。本次通知入口和测试尚未通过CI，且Runtime尚未切换到该入口，不计入阶段完成度。
+
+- 日期/任务编号：2026-12-05 / 3C-2
+- 对应阶段：阶段 3C
+- 修改文件：上述4个文件
+- 行为变化及兼容性：新增类型化通知入口；旧 Runtime 调用保持不变；Outbox语义不变
+- 测试命令与结果：Java 25 GitHub Actions Run `47502578416`，运行中
+- Commit SHA：`0358065a46e51c2aa8fe0b83bd579df531179302`
+- 未解决问题/风险：需CI通过后，将正常开仓与恢复确认两个 Runtime 调用点切换到类型化事实入口，并测试不重复发送
+- 阶段状态及整体完成率：阶段 3 为 40%；总体 28.3%
