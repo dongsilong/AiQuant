@@ -2368,3 +2368,107 @@ Run 387（`47548105113`，commit `98b826bb47f3cf23fde9c4d854407c3a31f2fd81`）�
 
 - 总体代码/方案进度：38.3%，按 12 阶段等权计算：`(4 + 0.60) / 12`。
 - 完整验收进度：33.3%；阶段 4 尚未最终验收。
+
+
+## 5AO. 人工退出命令持久化载体复用评估（2026-12-06）
+
+### 本轮核查对象
+
+- `quant_strategy_position_state` 实体、Mapper、XML、`StrategyPositionStateService`
+- `quant_execution_record` 实体、Mapper、XML、`ExecutionRecordService`、`ExecutionRecoveryService`
+- `quant_notification` 的 FACT_PENDING 快照任务身份迁移 `V20261115_01__close_snapshot_task_idempotency.sql`
+- 现有人工恢复审批/审计记录模型及其服务
+
+### 现有表能否复用
+
+#### A. quant_strategy_position_state：不能单独承担命令队列
+
+当前表是一条策略实例当前持仓运行状态记录，具有 position_id、position_cycle_key、position_qty、pending_action、pending_idempotency_key、pending_client_order_id、pending_order_id、pending_order_time、recovery_required、unsafe_recovery 和 version。
+
+它适合保存当前周期的交易状态，但不具备独立命令生命周期：
+- 没有命令创建时间、请求人/来源、请求目标数量、命令状态、领取者/租约 epoch、领取期限和命令结果字段。
+- `pending_action` 与 pending order 字段是现有交易订单核实门禁；复用它表示尚未派发的命令，会使既有恢复流程把“命令待执行”误认为“订单待核实”。
+- 一条实例只有当前持仓状态，不能自然保留命令历史、拒绝原因和重复请求结果。
+- 虽然可增加多个字段，但把命令队列、命令审计和持仓事实混为一个当前态实体，会破坏状态边界并增加 Runtime 恢复复杂度。
+
+结论：该表应只承载持仓周期当前状态与订单 pending 状态；可以增加必要的当前命令引用/阻断字段，但不应作为命令记录本身。
+
+#### B. quant_execution_record：不能承担派发前命令队列
+
+该表当前状态定义为 RESERVED/PENDING/CONFIRMED/UNKNOWN/FAILED/RECOVERED，但现有 `ExecutionRecordService.tryCreatePending(...)` 实际创建的是 PENDING 订单执行记录；`ExecutionRecoveryService` 定时扫描 PENDING/UNKNOWN/CONFIRMED，并立即按 clientOrderId/exchangeOrderId 查询交易所订单。
+
+- 表中没有 position_id、position_cycle_key、目标退出数量、命令请求来源、领取状态/租约 epoch。
+- 现有 PENDING 语义意味着交易请求已进入执行链，恢复服务会按订单身份核实；不能用它表示“尚未向交易所发送的人工命令”。
+- 虽然实体注释列有 RESERVED，但当前创建服务没有建立独立 RESERVED 命令状态、领取和消费协议；不能只插入 RESERVED 记录就认为已有可恢复命令队列。
+- 把人工命令预先插成 PENDING 会触发交易所查询并可能错误处理订单不存在；把它插成 RESERVED 则需要新建完整的命令状态迁移与扫描器，而且仍缺少周期/目标数量字段，语义仍混杂。
+
+结论：保留该表作为执行订单账本，不把它扩展为人工命令队列。
+
+#### C. quant_notification FACT_PENDING：不能复用
+
+现有 `quant_notification` 中 FACT_PENDING + SNAPSHOT recipient 是平仓后账户快照任务。迁移脚本通过生成列和唯一索引保证同一 credential/order 只有一条快照任务。该任务的生命周期、重试和消费者都绑定平仓后快照，不是交易命令；复用会混淆通知投递与交易执行，也会带来通知重试误触发交易的风险。
+
+#### D. 人工恢复审批/审计记录：不能复用
+
+现有 Live Recovery Case/Approval/Audit 面向双人审批的历史订单/执行恢复操作；其状态和安全语义是恢复授权及审计，不是 Runtime 新订单命令。将普通人工平仓塞入审批记录会扩大权限语义，并让恢复审批工作流承载交易指令。
+
+### 数据模型结论
+
+已检查的现有表中，没有一张能在不混淆既有语义的情况下完整表达：
+- 目标策略实例、持仓 ID、持仓周期；
+- 目标退出数量、幂等键、请求人/请求来源；
+- PENDING/CLAIMED/DISPATCHING/UNKNOWN/COMPLETED/REJECTED 状态；
+- Runtime 消费者身份、租约 fencing epoch、领取时间/租约过期时间；
+- 执行记录 ID、最终订单 ID、累计已成交数量和拒绝/失败原因。
+
+因此，若继续实现“策略定向人工平仓”，需要一张窄职责的持久化 Runtime 命令记录表；这不是为了抽象而增加通用任务平台，而是因为现有状态表和执行账本的职责不同。命令表只保存人工退出命令与消费状态；真正下单后仍使用既有 `quant_execution_record`、dispatch ticket、pre-dispatch intent、order intent 和 fill journal。
+
+### 下一步实施边界（先不改生产代码）
+
+在创建表前，先完成数据库基线与迁移规范核对，确认：
+1. `quant_db_表结构.sql` 的当前基准文件路径及目标分支迁移命名/索引风格；
+2. `quant_strategy_position_state` 是否有唯一实例约束，以及当前实例/周期索引；
+3. `quant_execution_record`、`quant_order_dispatch_ticket`、`quant_strategy_order_intent` 现有唯一键和事务边界；
+4. 人工请求是否已有可靠的操作者 ID 获取方式（从登录上下文，不由请求体信任）；
+5. Runtime 多节点如何按 instanceId 扫描/领取命令，并在领取后实时校验 lease epoch。
+
+数据表初步候选字段：command_id、credential_id、strategy_id、strategy_instance_id、position_id、position_cycle_key、symbol、position_direction、target_quantity、idempotency_key、requested_by、status、claimed_by、lease_epoch、claimed_at、claim_expires_at、execution_record_id、exchange_order_id、executed_quantity、result_message、created_at、updated_at。最终字段需结合现有 ID 类型、字符集、时间规范和索引长度收敛，不能直接照此清单无审查建表。
+
+### 本轮交付与验证
+
+- 仅更新本实施计划文档；未修改生产代码或 SQL。
+- 未新增 CI；最近可确认 Java 25 定向 CI Run 390（47548782760）SUCCESS，88 项定向测试通过，验证 SHA：`11f40ebdab3cd4fb17a2b8faf97d5c4f1742bc99`。
+- 本轮是表结构和状态语义静态审查，未验收人工定向平仓功能。
+
+### 阶段 4 子任务进度
+
+| 子任务 | 进度 | 状态 |
+|---|---:|---|
+| 4A 平仓调用链审查 | 100% | 完成 |
+| 4B PAPER 平仓事实持久化 | 100% | Run 344 通过；MySQL 8.x 实测待完成 |
+| 4C-1 类型化平仓事实契约 | 100% | Run 344 通过 |
+| 4C-2 平仓事件幂等 | 92% | 保护成交归属已收紧；人工订单归属及重复减仓边界待完成 |
+| 4C-3 通知入口统一 | 90% | Run 390 定向失败重试通过；全量重放/SMTP 集成待完成 |
+| 4D Runtime 后置动作统一 | 88% | 普通策略、异步恢复、保护退出已接入；人工命令消费和成交归属待完成 |
+| 4E 手动平仓接入 | 80% | 账户级手动路径保留；策略定向平仓命令持久化和 Runtime 消费待实现 |
+| 4F 定向测试与最终验收 | 55% | Run 390 88 项定向测试通过；人工命令/恢复场景、全量测试、MySQL 8.x 实测待完成 |
+
+### 最新 12 阶段进度
+
+| 阶段 | 工作内容 | 代码/方案进度 | 状态 |
+|---|---|---:|---|
+| 0 | 基线盘点 | 100% | 已完成（静态盘点） |
+| 1 | 分支与回归保护 | 100% | 已完成 |
+| 2 | 策略边界与最小契约 | 100% | 已完成（定向 CI） |
+| 3 | 统一开仓生命周期 | 100% | 已完成（Run 336） |
+| 4 | 统一平仓生命周期 | 60% | 进行中；确认现有表不能安全充当派发前命令队列 |
+| 5 | 保护单执行与管理 | 0% | 未开始 |
+| 6 | 订单、成交、账本和日志 | 0% | 未开始 |
+| 7 | 统一通知 | 0% | 未开始（阶段 4 已接入平仓通知 Outbox） |
+| 8 | 公共恢复与策略恢复 | 0% | 未开始（阶段 4 已接入既有异步平仓恢复路径） |
+| 9 | 后端策略隔离收口 | 0% | 未开始 |
+| 10 | UI 适配 | 0% | 未开始 |
+| 11 | 全量测试与上线验收 | 0% | 未开始 |
+
+- 总体代码/方案进度：38.3%，按 12 阶段等权计算：`(4 + 0.60) / 12`。
+- 完整验收进度：33.3%；阶段 4 尚未最终验收。
