@@ -441,8 +441,8 @@
 |---|---|---|
 | 0 基线盘点 | 已完成（静态盘点） | 两仓 HEAD、目录、核心调用链、SQL、测试及 CI 现状已记录；真实数据库配置和本地运行测试待环境可用时验证 |
 | 1 分支与回归保护 | 已完成 | 两个实施分支已从指定 SHA 创建；本文已提交并复核；回归基线风险已记录 |
-| 2 策略边界与契约 | 进行中 | Java 25 生产编译及目标测试源码编译通过；新增契约测试通过；两个基线既有 Kline 测试失败，需与新增测试隔离后复验 |
-| 3 统一开仓 | 未开始 |  |
+| 2 策略边界与契约 | 已完成（定向验收） | Java 25 生产编译、3 个目标测试源码编译及新增契约测试全部通过；完整 Kline 历史测试和全量 testCompile 留待阶段 11 对照基线处理 |
+| 3 统一开仓 | 进行中（职责核查） | 已确认 Runtime 当前承担开仓后持仓状态、成交核验、通知及保护同步等职责；正在逐项确定可迁移到公共生命周期的最小边界，尚未修改交易行为 |
 | 4 统一平仓 | 未开始 |  |
 | 5 保护单 | 未开始 |  |
 | 6 账本与日志 | 未开始 |  |
@@ -452,7 +452,7 @@
 | 10 UI 适配 | 未开始 |  |
 | 11 全量验收 | 未开始 |  |
 
-当前实施完成率：0%（分支和盘点准备不等于策略隔离代码已完成）。
+当前实施完成率：10%（阶段 2 已完成代码实现及定向验收；阶段 3 正在进行职责核查，尚未计入完成）。
 
 ## 8. 后续任务记录模板
 
@@ -465,3 +465,37 @@
 - Commit SHA：
 - 未解决问题/风险：
 - 阶段状态及整体完成率：
+
+
+## 5I. 阶段 2 定向验收完成与阶段 3 开仓生命周期复核（2026-12-05）
+
+### 阶段 2 最终定向验收
+
+GitHub Actions 运行 `47499945769`，提交 `728cc5209dc5cb3acc7b55c08078b96840a91202`，最终结论 SUCCESS。
+
+Java 25 / Maven Wrapper 下：
+- `ruoyi-quant` 生产代码 240 个 Java 源文件编译成功。
+- Profile 限定的 3 个测试源文件编译成功。
+- `OneMinuteMovingAverageTest`：3/3 通过。
+- `KlineSlopeRateStrategyTest`：本轮新增的 3 个契约测试通过。
+- `StrategyMarketDataContractTest`：3/3 通过。
+- 总计执行 9 项测试，0 failures、0 errors、0 skipped；Maven Reactor BUILD SUCCESS。
+
+CI 链接：`https://github.com/dongsilong/AiQuant/actions/runs/47499945769`
+
+阶段 2 标记为“已完成（定向验收）”。此结论仅表示本阶段新增行情契约、生产编译和目标测试通过，不代表完整 Kline 历史测试或整个量化模块全量测试通过。此前两个旧 Kline 用例失败，以及全量 testCompile 的既有 API 不匹配问题，继续保留为阶段 11 的回归验收风险；不得通过删除/禁用原测试规避。
+
+### 阶段 3 开仓生命周期当前职责复核
+
+已重新读取 `StrategyRuntimeService`、`TradeExecutionApplicationService`、`UnifiedTradeExecutionService` 和 `StrategyPositionStateService`。
+
+确认当前开仓调用链：
+1. `StrategyRuntimeService` 计算策略信号、保证金/数量，完成行情新鲜度、账户余额、开仓容量和策略运行门禁。
+2. 调用 `TradeExecutionApplicationService.openByRuntime(...)`。
+3. 应用服务构建 `OpenPositionCommand` 并进入 `TradeExecutionPort`。
+4. `UnifiedTradeExecutionService` 负责执行幂等预留、账户级开仓容量、LIVE 租约/私有流校验、派单和执行记录/账本等公共执行事实。
+5. 执行返回后，Runtime 仍自行完成策略决策记录、pending 订单字段、实例信号时间、PAPER 成交结算或交易所持仓刷新、成交订单核验、策略持仓状态保存及后续保护流程。
+
+阶段 3 的边界必须避免把策略专属状态塞进通用执行引擎。下一步先拆分“交易执行事实”和“策略实例状态”之间的职责：公共执行层负责订单/成交事实、幂等和统一交易事件；策略运行适配负责将已确认的执行事实映射为本策略持仓周期状态。通知与保护同步应由公共生命周期以成交事实触发，但不能把部分成交/已受理订单误认为完整成交。
+
+本次复核未修改交易代码。进入具体迁移前仍需逐行核对 `openByRuntime`、`UnifiedTradeExecutionService.open` 及 Runtime 开仓成功/异常分支，优先选取可独立测试的最小公共后置动作；不改变 PAPER/TESTNET/LIVE 差异、UNKNOWN 门禁和 LIVE 安全检查。
