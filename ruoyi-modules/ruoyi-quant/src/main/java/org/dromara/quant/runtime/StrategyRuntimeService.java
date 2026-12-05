@@ -3043,7 +3043,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             } else if ("FAILED".equals(status.value())) {
                 entryGuardService.release(runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), context.klineOpenTime());
                 if (paper && marginReserved) {
-                    releasePaperMargin(runtime.credential.getId(), margin);
+                    releasePaperMargin(runtime.credential.getId(), idempotencyKey, margin);
                 }
                 stateService.markClosed(state);
                 boolean waitForChange = ex instanceof OpenCapacityService.CapacityBlockedException blocked && blocked.waitForCapacityChange();
@@ -5513,50 +5513,141 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
                 return true;
             }
             if ("PENDING".equalsIgnoreCase(executionStatus)) {
-                // PAPER 执行不存在交易所外部副作用；PENDING 说明本地执行事务尚未确认，不得凭空创建成交。
-                if (runtime.state.getPendingOrderTime() != null && System.currentTimeMillis() - runtime.state.getPendingOrderTime() > 30_000L) {
-                    if ("OPEN".equalsIgnoreCase(runtime.state.getPendingAction())) {
-                        paperTradingService.failPendingOpen(runtime.credential.getId(), key, runtime.state.getInitialMargin(), "PAPER 执行在确认成交前中断，已按无外部副作用安全回滚");
-                        clearPending(runtime.state);
-                        runtime.state.setStatus("CLOSED");
-                        runtime.state.setRecoveryRequired(false);
-                        runtime.state.setUnsafeRecovery(false);
-                    } else {
-                        executionRecordService.markRecoveryAttempt(execution);
-                        executionRecordService.failed(execution, "PAPER 平仓在本地结算前中断，未发生外部副作用");
-                        clearPending(runtime.state);
-                        runtime.state.setStatus("OPEN");
-                        runtime.state.setRecoveryRequired(false);
-                        runtime.state.setUnsafeRecovery(false);
+                if (runtime.state.getPendingOrderTime() == null || System.currentTimeMillis() - runtime.state.getPendingOrderTime() <= 30_000L) {
+                    return true;
+                }
+                if ("OPEN".equalsIgnoreCase(runtime.state.getPendingAction())) {
+                    boolean failed = paperTradingService.failPendingOpen(runtime.credential.getId(), key,
+                        runtime.state.getInitialMargin(), "PAPER 执行在确认成交前中断，已按无外部副作用安全回滚");
+                    if (!failed) {
+                        var latest = executionRecordService.find(runtime.credential.getId(), key);
+                        if (latest == null || !"FAILED".equalsIgnoreCase(latest.getExecutionStatus())) {
+                            runtime.state.setRecoveryRequired(true);
+                            runtime.state.setUnsafeRecovery(true);
+                            stateService.save(runtime.state);
+                            return true;
+                        }
+                        if (!Boolean.TRUE.equals(latest.getPaperSettled())) {
+                            paperTradingService.refundFailedOpenMargin(runtime.credential.getId(), key, runtime.state.getInitialMargin());
+                        }
                     }
+                    releaseFailedOpenEntryGuard(runtime);
+                    stateService.markClosed(runtime.state);
+                } else {
+                    executionRecordService.markRecoveryAttempt(execution);
+                    executionRecordService.failed(execution, "PAPER 平仓在本地结算前中断，未发生外部副作用");
+                    var latest = executionRecordService.find(runtime.credential.getId(), key);
+                    if (latest == null || !"FAILED".equalsIgnoreCase(latest.getExecutionStatus())) {
+                        runtime.state.setRecoveryRequired(true);
+                        runtime.state.setUnsafeRecovery(true);
+                        stateService.save(runtime.state);
+                        return true;
+                    }
+                    runtime.position = loadPosition(runtime.credential, runtime.symbol.getSymbol(), null);
+                    if (runtime.position == null || !Objects.equals(runtime.position.getId(), runtime.state.getPositionId())
+                        || !Objects.equals(runtime.position.getPositionSide(), runtime.state.getDirection())
+                        || runtime.state.getPositionQty() == null
+                        || runtime.position.getQuantity().compareTo(runtime.state.getPositionQty()) != 0) {
+                        runtime.state.setRecoveryRequired(true);
+                        runtime.state.setUnsafeRecovery(true);
+                        stateService.save(runtime.state);
+                        return true;
+                    }
+                    clearPending(runtime.state);
+                    runtime.state.setStatus("OPEN");
+                    runtime.state.setRecoveryRequired(false);
+                    runtime.state.setUnsafeRecovery(false);
                     stateService.save(runtime.state);
                 }
+                return true;
+            }
+            if ("FAILED".equalsIgnoreCase(executionStatus)) {
+                if ("OPEN".equalsIgnoreCase(runtime.state.getPendingAction())) {
+                    if (!Boolean.TRUE.equals(execution.getPaperSettled())) {
+                        paperTradingService.refundFailedOpenMargin(runtime.credential.getId(), key, runtime.state.getInitialMargin());
+                    }
+                    runtime.position = loadPosition(runtime.credential, runtime.symbol.getSymbol(), null);
+                    if (runtime.position != null) {
+                        runtime.state.setRecoveryRequired(true);
+                        runtime.state.setUnsafeRecovery(true);
+                        stateService.save(runtime.state);
+                        return true;
+                    }
+                    releaseFailedOpenEntryGuard(runtime);
+                    stateService.markClosed(runtime.state);
+                } else {
+                    runtime.position = loadPosition(runtime.credential, runtime.symbol.getSymbol(), null);
+                    if (runtime.position == null || !Objects.equals(runtime.position.getId(), runtime.state.getPositionId())
+                        || !Objects.equals(runtime.position.getPositionSide(), runtime.state.getDirection())
+                        || runtime.state.getPositionQty() == null
+                        || runtime.position.getQuantity().compareTo(runtime.state.getPositionQty()) != 0) {
+                        runtime.state.setRecoveryRequired(true);
+                        runtime.state.setUnsafeRecovery(true);
+                        stateService.save(runtime.state);
+                        return true;
+                    }
+                    clearPending(runtime.state);
+                    runtime.state.setStatus("OPEN");
+                    runtime.state.setRecoveryRequired(false);
+                    runtime.state.setUnsafeRecovery(false);
+                    stateService.save(runtime.state);
+                }
+                return true;
+            }
+            if (!"CONFIRMED".equalsIgnoreCase(executionStatus)) {
+                runtime.state.setRecoveryRequired(true);
+                runtime.state.setUnsafeRecovery(true);
+                stateService.save(runtime.state);
                 return true;
             }
             if ("OPEN".equalsIgnoreCase(runtime.state.getPendingAction())) {
                 QuantPosition position = loadPosition(runtime.credential, runtime.symbol.getSymbol(), null);
                 if (position == null) {
-                    position = paperTradingService.recordOpenFill(runtime.credential.getId(), key, runtime.symbol.getSymbol(), runtime.state.getDirection(),
-                     runtime.state.getPositionQty(), runtime.state.getEntryPrice(), runtime.strategySymbol.getLeverage() == null ? runtime.strategy.getDefaultLeverage() :
-                      runtime.strategySymbol.getLeverage());
+                    position = paperTradingService.recordOpenFill(runtime.credential.getId(), key, runtime.symbol.getSymbol(),
+                        runtime.state.getDirection(), runtime.state.getPositionQty(), runtime.state.getEntryPrice(),
+                        runtime.strategySymbol.getLeverage() == null ? runtime.strategy.getDefaultLeverage() : runtime.strategySymbol.getLeverage());
+                }
+                if (position == null) {
+                    runtime.state.setRecoveryRequired(true);
+                    runtime.state.setUnsafeRecovery(true);
+                    stateService.save(runtime.state);
+                    return true;
                 }
                 runtime.position = position;
                 runtime.state.setPositionId(position.getId());
                 runtime.state.setPositionQty(position.getQuantity());
+                runtime.state.setInitialPositionQty(position.getQuantity());
+                runtime.state.setEntryPrice(position.getEntryPrice());
+                runtime.state.setInitialMargin(position.getMargin());
+                freezeFilledProtection(runtime);
+                Instant confirmedAt = execution.getUpdatedAt() == null ? Instant.now()
+                    : execution.getUpdatedAt().toInstant(java.time.ZoneOffset.UTC);
+                if (runtime.state.getOpenedAt() == null) {
+                    runtime.state.setOpenedAt(LocalDateTime.ofInstant(confirmedAt, ZoneId.of("Asia/Shanghai")));
+                }
                 runtime.state.setStatus("OPEN");
-                clearPending(runtime.state);
-                runtime.state.setRecoveryRequired(false);
+                runtime.state.setRecoveryRequired(true);
                 runtime.state.setUnsafeRecovery(false);
+                runtime.protectionDegraded = true;
+                clearPending(runtime.state);
                 stateService.save(runtime.state);
                 BigDecimal openRatio = runtime.strategySymbol.getOpenRatio() == null
                     ? runtime.strategy.getDefaultOpenRatio() : runtime.strategySymbol.getOpenRatio();
                 int leverage = runtime.strategySymbol.getLeverage() == null
                     ? runtime.strategy.getDefaultLeverage() : runtime.strategySymbol.getLeverage();
-                Instant confirmedAt = runtime.state.getOpenedAt() == null ? Instant.now()
-                    : runtime.state.getOpenedAt().atZone(ZoneId.of("Asia/Shanghai")).toInstant();
                 ConfirmedOpenExecution confirmedOpen = createConfirmedOpenExecution(runtime, key, null, confirmedAt);
                 notificationService.notifyOpen(confirmedOpen, runtime.strategy, runtime.credential, leverage, openRatio,
                     "PAPER 未知执行恢复后确认本地结算成交");
+                BigDecimal current = runtime.currentPrice() != null ? runtime.currentPrice()
+                    : position.getMarkPrice() != null ? position.getMarkPrice() : position.getEntryPrice();
+                StrategyContext openedContext = buildContext(runtime, current, new ExchangeGateway.MarketEvent("RECOVERY",
+                    runtime.symbol.getSymbol(), runtime.strategySymbol.getIntervalCode(), current, null, confirmedAt));
+                if (runtime.plugin instanceof KlineSlopeRateStrategy) {
+                    evaluateExit(runtime, openedContext);
+                }
+                if (!runtime.exitCoordinating.get()) {
+                    syncPluginProtections(runtime, openedContext);
+                }
                 return true;
             }
             if (runtime.position == null) {
@@ -5570,8 +5661,8 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
             }
             BigDecimal closeQty = runtime.state.getPositionQty() == null ? runtime.position.getQuantity() : runtime.state.getPositionQty();
             BigDecimal price = runtime.position.getMarkPrice() == null ? runtime.position.getEntryPrice() : runtime.position.getMarkPrice();
-            PaperTradingService.PaperCloseSettlement settlement = paperTradingService.settlePaperExecution(runtime.credential.getId(), key, runtime.position.getId(),
-             closeQty.min(runtime.position.getQuantity()), price);
+            PaperTradingService.PaperCloseSettlement settlement = paperTradingService.settlePaperExecution(runtime.credential.getId(), key,
+                runtime.position.getId(), closeQty.min(runtime.position.getQuantity()), price);
             runtime.position = settlement.position();
             if (runtime.position == null) {
                 blockCloseCandle(runtime, runtime.lastEvaluatedKlineOpenTime);
@@ -5597,9 +5688,6 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
         }
     }
 
-    /**
-     * 查询指定幂等键的执行状态。
-     */
     private QuantExecutionRecordStatus findExecutionStatus(Long credentialId, String idempotencyKey) {
         var record = executionRecordService.find(credentialId, idempotencyKey);
         return new QuantExecutionRecordStatus(record == null ? "MISSING" : record.getExecutionStatus());
@@ -5608,11 +5696,8 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
     /**
      * 释放 PAPER 中已预留但未形成有效持仓的保证金。
      */
-    private void releasePaperMargin(Long credentialId, BigDecimal margin) {
-        if (margin == null || margin.signum() <= 0) {
-            return;
-        }
-        paperTradingService.refundReservedMargin(credentialId, margin);
+    private void releasePaperMargin(Long credentialId, String idempotencyKey, BigDecimal margin) {
+        paperTradingService.refundFailedOpenMargin(credentialId, idempotencyKey, margin);
     }
 
     /**
