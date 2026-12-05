@@ -1387,3 +1387,10 @@ Run 336 关键测试摘要：
 
 - 总体代码/方案进度：35.4%（`(4 + 0.25) / 12`）。
 - 完整验收阶段进度：33.3%（阶段 0～3 完成验收；阶段 4 未完成）。
+
+## 5Z. 修正定向测试编译白名单遗漏（2026-12-06）
+
+- Run 347（47543330302）状态 SUCCESS，但日志再次确认新增的 `QuantTradeNotificationServiceTest` 未进入执行结果（总测试数仍为 70）。
+- 根因不是 Surefire 标签过滤，而是 `ruoyi-modules/ruoyi-quant/pom.xml` 的 `strategy-market-data-contract-tests` profile 使用 `maven-compiler-plugin.testIncludes` 白名单；只把类加入工作流 `-Dtest` 不足以编译/执行该测试。
+- 已将 `QuantTradeNotificationServiceTest.java` 加入 profile 的 `testIncludes`。配合前一提交的 workflow `-Dtest` 清单，下一次 Java 25 CI 才会真正运行该测试类。
+- 本轮新增的通知幂等测试仍未获得执行结果；以 Run 348 的结果为准。
