@@ -327,6 +327,23 @@
 - 现有 `OneMinuteMovingAverageTest` 已覆盖最近 7 根已收盘 K 线计算、忽略未收盘 K 线、不足 7 根不就绪及严格方向判断；本轮新增契约测试覆盖需求支持范围及快照完整性。
 - 未执行 JDK 25/Maven 编译和 JUnit；没有新的 GitHub Actions 运行证据。阶段 2 继续保持“进行中”。
 
+## 5E. 阶段 2 契约完整性收口（2026-12-05）
+
+本轮继续修正了契约声明与实际数据源能力之间的边界：
+
+- 行情需求声明如果包含 MA/历史窗口需求，却没有声明周期，当前数据源支持校验会拒绝该需求，避免将无效声明误判为“不需要行情”。
+- Runtime 的 MA 门禁按策略声明校验最少已收盘 K 线数和每个所需 MA 值；仅支持 MA5/MA7 的当前共享行情源不会错误接收 MA10 或其他周期请求。
+- `StrategyMarketDataSnapshot.ready(requirement)` 统一校验历史恢复、实时流、窗口数量、所需 MA 值和最近已收盘 K 线时间。该方法不替代 Runtime 对事件时间、接收时间和交易所时钟偏差的新鲜度校验。
+- 测试源码增加缺少周期、非支持 MA 周期、非已收盘数据要求、窗口不足、缺少 MA 值等覆盖。
+
+静态审查确认：
+- Runtime 新开仓路径已移除原先的 Kline 专属 `evaluateEntry` 重载分支，统一调用 `StrategyPlugin.evaluateEntry(context, params, snapshot)`。
+- `configureEntryMaMarket` 已按插件声明的 interval 配置订阅。
+- Runtime 仍存在其他 Kline 专属保护、退出、持仓冻结、遥测、恢复及斜率计算分支，属于后续阶段，不在阶段 2 声称已清除。
+- 本轮未修改 `MarketStreamHub` 和 `OneMinuteMovingAverage`，因为它们已经提供了共享行情计算和闭合K线语义；通过契约消费现有能力比复制计算更小、更安全。
+
+阶段 2 仍未验收：JDK 25/Maven 编译和 JUnit 尚未执行，GitHub Actions 未提供本分支运行记录。
+
 ## 6. 执行和进度规则
 
 - 每次开工前：读取本文；核对分支/HEAD；检查上次任务、工作区/差异和未解决问题；明确本次文件范围及测试。
