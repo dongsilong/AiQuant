@@ -1240,5 +1240,5 @@ Run 336 关键测试摘要：
 - Run 342（47510779665）实际结果为 FAILURE，不能沿用此前“排队/运行中”的状态。
 - 失败仅发生在 `PaperTradingServiceTest.paperCloseSettlementReplayReturnsOriginalCloseFactsWithoutSettlingTwice`：生产代码按 `settleClose(accountId, realizedPnl, releasedMargin, oldUnrealizedPnl)` 调用，测试 Stub/verify 将 realizedPnl 与 releasedMargin 的预期顺序写反；两个金额数值相同但 BigDecimal scale 不同，Mockito 未匹配 Stub，返回默认值 0，触发“PAPER 平仓资金结算失败”。
 - 未修改生产结算逻辑。已修正测试 Stub 和 verify 的金额参数顺序，保持生产方法签名及行为不变。
-- 修正提交：`d8f6449d047de8b021321035f8432e13f2bbeff7`。
-- 该提交尚未取得新的 Java 25 Actions Run 证据；4B/4C-1 仍不得标记最终验收完成。下一步需为该 SHA 取得定向 CI 结果，再继续 4C-2。
+- 修正提交：`d8f6449d047de8b021321035f8432e13f2bbeff7`；随后在 `c3aba4bcc471d68946917c2a8f9ddb83fa543b4a` 补充参数语义注释，明确 Stub 顺序与生产方法一致。
+- 已核对工作流 `.github/workflows/strategy-isolation-validation.yml` 的 push 路径过滤包含 `ruoyi-modules/ruoyi-quant/**`，但 GitHub Actions 查询尚未返回上述新 SHA 的运行记录；不能把旧 Run 342 重新运行冒充新代码验证。4B/4C-1 仍不得标记最终验收完成。下一步需让修正后 SHA 触发/取得定向 CI 结果，再继续 4C-2。
