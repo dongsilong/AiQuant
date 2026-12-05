@@ -276,9 +276,10 @@ class QuantTradeNotificationServiceTest {
         com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
             new org.apache.ibatis.builder.MapperBuilderAssistant(new com.baomidou.mybatisplus.core.MybatisConfiguration(), "notification-paper-close-fact-test"), QuantNotification.class);
         var mapper = mock(QuantNotificationMapper.class);
+        var executor = mock(TaskExecutor.class);
         var service = new QuantTradeNotificationService(mock(QuantRiskConfigMapper.class), mapper,
             new QuantProperties(), mock(MessageService.class), mock(QuantTradeNotificationQueryMapper.class),
-            mock(ExchangeGateway.class), mock(TaskExecutor.class));
+            mock(ExchangeGateway.class), executor);
         when(mapper.selectOne(any())).thenReturn(null);
         when(mapper.insert(any(QuantNotification.class))).thenAnswer(invocation -> {
             ((QuantNotification) invocation.getArgument(0)).setId(700L);
@@ -300,6 +301,7 @@ class QuantTradeNotificationServiceTest {
         assertEquals("PAPER_CLOSE:paper-close-execution-1", task.getValue().getRecipient());
         assertNotNull(task.getValue().getDedupKey());
         assertTrue(task.getValue().getContent().contains("\"taskType\":\"PAPER_CLOSE\""));
+        verify(executor).execute(any(Runnable.class));
     }
 
     @Test
