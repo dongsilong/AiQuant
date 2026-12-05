@@ -1891,9 +1891,9 @@ public class ProtectionOrderService {
             }
             return false;
         }
-        boolean matching = matchesProtectionIdentity(local, actual);
-        if (!matching) {
-            throw new IllegalStateException("Binance 保护单字段与持久化意图不一致");
+        String identityMismatch = protectionIdentityMismatchReason(local, actual);
+        if (!identityMismatch.isEmpty()) {
+            throw new IllegalStateException("Binance 保护单字段与持久化意图不一致; mismatches=" + identityMismatch);
         }
         boolean newlyConfirmed = !"WORKING".equals(local.getStatus());
         local.setStatus("WORKING");
