@@ -1373,7 +1373,7 @@ class ProtectionOrderServiceTest {
         service.syncStrategyProtections(1L, position, BigDecimal.ONE, List.of(new org.dromara.quant.strategy.ProtectionSignal("STEP_TP", "STOP_MARKET", BigDecimal.ONE,
             org.dromara.quant.strategy.ProtectionSignal.QuantityBase.CURRENT, new BigDecimal("100"), "test")), true);
         verify(gateway, never()).placeProtectionOrder(any());
-        verify(gateway, never()).queryProtectionOrder(any(), any(), any(), any(), any());
+        verify(gateway).queryProtectionOrder(any(), eq(55L), eq(local.getClientOrderId()), eq("BTCUSDT"), any());
     }
 
     @Test
