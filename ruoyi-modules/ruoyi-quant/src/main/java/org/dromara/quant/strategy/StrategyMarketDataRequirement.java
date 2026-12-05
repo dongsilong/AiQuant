@@ -22,4 +22,12 @@ public record StrategyMarketDataRequirement(
         return interval != null && !interval.isBlank()
             && (!movingAveragePeriods.isEmpty() || minimumClosedKlines > 0);
     }
+
+    /**
+     * 当前共享行情源仅支持 1m 已收盘 K 线计算 MA5/MA7。
+     */
+    public boolean supportedByCurrentMarketProvider() {
+        return !requiresData() || ("1m".equalsIgnoreCase(interval) && closedKlinesOnly
+            && movingAveragePeriods.stream().allMatch(period -> period != null && (period == 5 || period == 7)));
+    }
 }
