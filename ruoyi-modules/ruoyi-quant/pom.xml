@@ -172,6 +172,7 @@
                                 <testInclude>**/ExecutionRecoveryServiceTest.java</testInclude>
                                 <testInclude>**/ExecutionRecoveryValidationTest.java</testInclude>
                                 <testInclude>**/TestnetOpenNotExecutedRecoveryServiceTest.java</testInclude>
+                                <testInclude>**/ConfirmedOpenOrderValidationTest.java</testInclude>
                             </testIncludes>
                         </configuration>
                     </plugin>
