@@ -257,7 +257,7 @@ class DualHedgeOrderFactRecoveryServiceTest {
         assertEquals(DualHedgeLegStateResolver.OPEN, result.shortLegStatus());
         verify(closeLifecycleService).notifyStrategyOrderClose(
             eq(state), any(QuantCredential.class), eq(1L), eq(2L), eq("BTCUSDT"),
-            eq(BigDecimal.ONE), eq("FIRST_TAKE_PROFIT"),
+            eq(BigDecimal.ONE), eq("EXCHANGE_PROTECTION"),
             contains("双开策略恢复确认保护单部分成交"));
         verify(gateway, never()).placeOrder(any());
     }
