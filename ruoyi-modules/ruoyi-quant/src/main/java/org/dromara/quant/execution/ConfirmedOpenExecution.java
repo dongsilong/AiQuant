@@ -7,7 +7,7 @@ import java.time.Instant;
  * 已确认的策略开仓事实。
  *
  * <p>订单维度事实与本地持仓维度事实分开表达。PAPER 仅有已结算持仓事实；
- * TESTNET/LIVE 必须先确认订单 FILLED，再同时提供订单成交量和持仓快照。
+ * TESTNET/LIVE 必须确认订单进入终态且存在正成交量：FILLED 全部成交，或 CANCELED/EXPIRED/REJECTED 后保留的部分成交。
  * 订单均价允许未知，但不得使用委托价格代替。</p>
  *
  * @param credentialId 交易凭证 ID

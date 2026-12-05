@@ -349,7 +349,9 @@ public class StrategyRuntimeService {
             paper ? null : order.clientOrderId(),
             paper ? ConfirmedOpenExecution.Source.PAPER_SETTLEMENT
                 : "FILLED".equalsIgnoreCase(order.status()) ? ConfirmedOpenExecution.Source.EXCHANGE_FILLED_ORDER
-                : ConfirmedOpenExecution.Source.EXCHANGE_TERMINAL_PARTIAL_ORDER
+                : Set.of("CANCELED", "EXPIRED", "REJECTED").contains(order.status() == null ? "" : order.status().toUpperCase(Locale.ROOT))
+                    ? ConfirmedOpenExecution.Source.EXCHANGE_TERMINAL_PARTIAL_ORDER
+                    : throw new IllegalArgumentException("开仓成交事实必须来自交易所终态订单")
         );
     }
 
@@ -5403,6 +5405,7 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
             if (recoveredOpenFill) {
                 freezeOrderEntryPrice(runtime.state, order, true);
                 runtime.state.setRecoveryRequired(true);
+                runtime.state.setUnsafeRecovery(false);
                 runtime.protectionDegraded = true;
             }
             clearPending(runtime.state);
