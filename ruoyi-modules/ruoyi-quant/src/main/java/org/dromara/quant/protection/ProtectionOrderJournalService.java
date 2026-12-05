@@ -26,7 +26,7 @@ public class ProtectionOrderJournalService {
     private final QuantOrderMapper orders;
     private final StrategyOrderIntentService intents;
 
-    public record ConfirmedProtectionFill(BigDecimal quantity, BigDecimal averagePrice, java.time.Instant fillTime) {
+    public record ConfirmedProtectionFill(BigDecimal quantity, BigDecimal averagePrice, java.time.Instant eventTime) {
     }
 
     /**
@@ -66,9 +66,12 @@ public class ProtectionOrderJournalService {
                 continue;
             }
             QuantOrder child = children.getFirst();
-            LocalDateTime fillUpdatedAt = child.getUpdatedAt();
+            java.time.Instant protectionTriggerTime = protection.getTriggerTimeEpochMillis() == null
+                ? null : java.time.Instant.ofEpochMilli(protection.getTriggerTimeEpochMillis());
             if (child.getExchangeOrderId() == null || childOrderIds.contains(child.getExchangeOrderId())
-                || child.getExchangeCreatedAt() == null || !child.getExchangeCreatedAt().isAfter(previousPositionUpdatedAt)) {
+                || child.getExchangeCreatedAt() == null || !child.getExchangeCreatedAt().isAfter(previousPositionUpdatedAt)
+                || protectionTriggerTime == null
+                || !protectionTriggerTime.isAfter(previousPositionUpdatedAt.toInstant(ZoneOffset.UTC))) {
                 continue;
             }
             childOrderIds.add(child.getExchangeOrderId());
@@ -82,16 +85,14 @@ public class ProtectionOrderJournalService {
                 || !Boolean.TRUE.equals(child.getReduceOnly()) || !Boolean.FALSE.equals(child.getClosePosition())
                 || child.getSide() == null || !expectedSide.equalsIgnoreCase(child.getSide())
                 || child.getPositionSide() == null
-                || !("BOTH".equalsIgnoreCase(child.getPositionSide()) || positionSide.equalsIgnoreCase(child.getPositionSide()))
-                || fillUpdatedAt == null || !fillUpdatedAt.isAfter(previousPositionUpdatedAt)) {
+                || !("BOTH".equalsIgnoreCase(child.getPositionSide()) || positionSide.equalsIgnoreCase(child.getPositionSide()))) {
                 childOrderIds.remove(child.getExchangeOrderId());
                 continue;
             }
             totalQuantity = totalQuantity.add(child.getExecutedQuantity());
             totalNotional = totalNotional.add(child.getExecutedQuantity().multiply(child.getAveragePrice()));
-            java.time.Instant fillTime = fillUpdatedAt.toInstant(ZoneOffset.UTC);
-            if (latestFillTime == null || fillTime.isAfter(latestFillTime)) {
-                latestFillTime = fillTime;
+            if (latestFillTime == null || protectionTriggerTime.isAfter(latestFillTime)) {
+                latestFillTime = protectionTriggerTime;
             }
         }
         if (totalQuantity.compareTo(expectedQuantity) != 0 || totalQuantity.signum() <= 0 || latestFillTime == null) {
