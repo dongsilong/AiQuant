@@ -301,7 +301,7 @@ class KlineSlopeRateStrategyTest {
         StrategyContext c = context("LONG", new BigDecimal("100"), null, new BigDecimal("101"), true, new BigDecimal("102.1"), null);
         var exit = strategy.evaluateExit(c, Map.of()).getFirst();
         assertEquals(KlineSlopeRateStrategy.EXIT_STEP_TP, exit.type());
-        assertTrue(exit.reason().contains("持仓期间最大回报率=21%"));
+        assertTrue(exit.reason().contains("阶梯实际最高回报率=21%"));
         assertTrue(exit.reason().contains("回撤保护比例=10%"));
     }
 
