@@ -66,9 +66,12 @@ public class ProtectionOrderJournalService {
                 continue;
             }
             QuantOrder child = children.getFirst();
-            LocalDateTime fillUpdatedAt = child.getUpdatedAt() == null ? child.getExchangeCreatedAt() : child.getUpdatedAt();
-            if (child.getExchangeOrderId() == null || !childOrderIds.add(child.getExchangeOrderId())
-                || child.getIdempotencyKey() == null
+            LocalDateTime fillUpdatedAt = child.getUpdatedAt();
+            if (child.getExchangeOrderId() == null || childOrderIds.contains(child.getExchangeOrderId())) {
+                continue;
+            }
+            childOrderIds.add(child.getExchangeOrderId());
+            if (child.getIdempotencyKey() == null
                 || !child.getIdempotencyKey().startsWith("PROTECTION_CHILD:" + protection.getId() + ":")
                 || !"FILLED".equalsIgnoreCase(child.getStatus())
                 || child.getOriginalQuantity() == null || child.getExecutedQuantity() == null
