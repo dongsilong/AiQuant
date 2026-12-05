@@ -4,11 +4,11 @@ import java.math.BigDecimal;
 import java.time.Instant;
 
 /**
- * 已确认的策略开仓成交事实。
+ * 已确认的策略开仓事实。
  *
- * <p>该类型只能在 PAPER 模拟成交结算完成，或 TESTNET/LIVE 订单已核实为 FILLED、
- * 且持仓快照与成交数量/方向一致后创建。订单 ACCEPTED、部分成交、查询失败和 UNKNOWN
- * 均不得转换为该事实。</p>
+ * <p>订单维度事实与本地持仓维度事实分开表达。PAPER 仅有已结算持仓事实；
+ * TESTNET/LIVE 必须先确认订单 FILLED，再同时提供订单成交量和持仓快照。
+ * 订单均价允许未知，但不得使用委托价格代替。</p>
  *
  * @param credentialId 交易凭证 ID
  * @param strategyId 策略 ID
@@ -18,8 +18,10 @@ import java.time.Instant;
  * @param symbol 交易对
  * @param direction 持仓方向 LONG/SHORT
  * @param runMode 运行模式 PAPER/TESTNET/LIVE
- * @param executedQuantity 已确认成交数量
- * @param averagePrice 已确认持仓均价
+ * @param orderExecutedQuantity 本次订单累计成交数量；PAPER 不存在
+ * @param orderAveragePrice 本次订单累计成交均价；PAPER 不存在，交易所未返回时为空
+ * @param positionQuantity 已确认的本地持仓数量
+ * @param positionAveragePrice 已确认的本地持仓均价
  * @param confirmedAt 本地确认该成交事实的时间，不代表交易所首笔成交时间
  * @param exchangeOrderId 交易所订单 ID；PAPER 不提供
  * @param clientOrderId 交易所客户端订单 ID；PAPER 不提供
@@ -34,8 +36,10 @@ public record ConfirmedOpenExecution(
     String symbol,
     String direction,
     String runMode,
-    BigDecimal executedQuantity,
-    BigDecimal averagePrice,
+    BigDecimal orderExecutedQuantity,
+    BigDecimal orderAveragePrice,
+    BigDecimal positionQuantity,
+    BigDecimal positionAveragePrice,
     Instant confirmedAt,
     Long exchangeOrderId,
     String clientOrderId,
@@ -54,17 +58,22 @@ public record ConfirmedOpenExecution(
             || !("PAPER".equalsIgnoreCase(runMode) || "TESTNET".equalsIgnoreCase(runMode) || "LIVE".equalsIgnoreCase(runMode))) {
             throw new IllegalArgumentException("已确认开仓事实的幂等键、交易对、方向或运行模式无效");
         }
-        if (executedQuantity == null || executedQuantity.signum() <= 0
-            || averagePrice == null || averagePrice.signum() <= 0
+        if (positionQuantity == null || positionQuantity.signum() <= 0
+            || positionAveragePrice == null || positionAveragePrice.signum() <= 0
             || confirmedAt == null || source == null) {
-            throw new IllegalArgumentException("已确认开仓事实的成交数量、均价、确认时间或来源无效");
+            throw new IllegalArgumentException("已确认开仓事实的持仓数量、持仓均价、确认时间或来源无效");
+        }
+        if (orderAveragePrice != null && orderAveragePrice.signum() <= 0) {
+            throw new IllegalArgumentException("订单累计成交均价必须为正数或为空");
         }
         if (source == Source.PAPER_SETTLEMENT) {
-            if (!"PAPER".equalsIgnoreCase(runMode) || exchangeOrderId != null || clientOrderId != null) {
-                throw new IllegalArgumentException("PAPER 成交事实不能携带交易所订单身份");
+            if (!"PAPER".equalsIgnoreCase(runMode) || exchangeOrderId != null || clientOrderId != null
+                || orderExecutedQuantity != null || orderAveragePrice != null) {
+                throw new IllegalArgumentException("PAPER 成交事实不能携带交易所订单数据");
             }
-        } else if ("PAPER".equalsIgnoreCase(runMode) || exchangeOrderId == null || exchangeOrderId <= 0) {
-            throw new IllegalArgumentException("交易所成交事实必须来自 TESTNET/LIVE 且包含有效订单 ID");
+        } else if ("PAPER".equalsIgnoreCase(runMode) || exchangeOrderId == null || exchangeOrderId <= 0
+            || orderExecutedQuantity == null || orderExecutedQuantity.signum() <= 0) {
+            throw new IllegalArgumentException("交易所成交事实必须来自 TESTNET/LIVE 且包含有效订单 ID 和成交数量");
         }
     }
 
