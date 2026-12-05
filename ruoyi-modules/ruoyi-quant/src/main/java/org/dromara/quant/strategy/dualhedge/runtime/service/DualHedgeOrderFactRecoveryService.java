@@ -439,16 +439,13 @@ public class DualHedgeOrderFactRecoveryService {
             status = DualHedgeLegStateResolver.FILLED_POSITION_UNVERIFIED;
         }
         if (DualHedgeLegStateResolver.CONFLICT.equals(status)
-            && positionQuantity.signum() == 0 && matchedPosition != null
+            && positionQuantity.signum() == 0
             && !identityConflict && tradeFactsComplete
             && "FILLED".equalsIgnoreCase(orderStatus)
             && original != null && executed != null && executed.signum() > 0
             && executed.compareTo(original) == 0
             && protectionSummary.complete()
             && protectionSummary.totalExecutedQuantity().compareTo(executed) == 0
-            && protectionSummary.hardStopExecutedQuantity().signum() > 0
-            && positions.stream().anyMatch(position -> round.getSymbol().equalsIgnoreCase(position.symbol())
-                && leg.equalsIgnoreCase(position.side()) && position.quantity().signum() == 0)
             && positions.stream().noneMatch(position -> round.getSymbol().equalsIgnoreCase(position.symbol())
                 && (leg.equalsIgnoreCase(position.side()) || "BOTH".equalsIgnoreCase(position.side()))
                 && position.quantity().signum() != 0)) {
@@ -460,7 +457,7 @@ public class DualHedgeOrderFactRecoveryService {
                 if (localClosedPosition != null) {
                     closePersistenceService.persistRecoveredClosed(closedState, localClosedPosition, round, leg);
                     status = DualHedgeLegStateResolver.CLOSED;
-                    log.info("双开腿通过硬止损保护单成交事实恢复关闭 hedgeRoundKey={} instanceId={} symbol={} leg={} hardStopExecutedQuantity={} totalProtectionExecutedQuantity={} entryExecutedQuantity={}",
+                    log.info("双开腿通过完整保护单成交事实恢复关闭 hedgeRoundKey={} instanceId={} symbol={} leg={} hardStopExecutedQuantity={} totalProtectionExecutedQuantity={} entryExecutedQuantity={}",
                         round.getHedgeRoundKey(), round.getInstanceId(), round.getSymbol(), leg,
                         protectionSummary.hardStopExecutedQuantity(), protectionSummary.totalExecutedQuantity(), executed);
                 }
