@@ -1142,3 +1142,64 @@ Run 336 关键测试摘要：
 ### 下一阶段
 
 进入阶段 4：统一平仓生命周期。开始前重新读取本方案并先审查当前所有平仓路径，区分公共动作（执行事实、持仓状态、账本、通知、保护撤销和恢复）与策略专属退出决策。保持现有 Kline 斜率止盈/止损行为不变，不把策略判断迁入公共执行服务；先列出调用图、状态时序和最小迁移方案，再逐项实施。
+
+## 5X. 阶段 4A：平仓生命周期只读审查与实施方案（2026-12-05）
+
+### 4A 审查范围
+
+已检查以下生产路径及其相邻实现：
+- StrategyRuntimeService 正常策略退出、PAPER 结算、TESTNET/LIVE 成交确认、异步恢复、交易所保护单触发、REST 持仓快照对账。
+- TradeExecutionApplicationService 手动平仓和 Runtime 平仓命令入口。
+- UnifiedTradeExecutionService.close、执行记录和订单账本职责。
+- PaperTradingService.settlePaperExecution、QuantExecutionRecord、QuantPosition、QuantOrder、QuantTrade。
+- QuantTradeNotificationService 的 PAPER 通知、交易所订单成交核验、FACT_PENDING 重试、平仓资金快照及 SYSTEM/EMAIL Outbox。
+- StrategyPositionStateService.markClosed、markClosedAwaitingCandleFence，以及 ProtectionOrderService 的周期保护清理。
+
+### 4A 核查结论
+
+1. 执行层边界正确：TradeExecutionApplicationService.closeByRuntime 只构造 ClosePositionCommand；UnifiedTradeExecutionService.close 负责幂等、风控、数量标准化和交易所派单，不应在其中触发成交通知或假设订单已成交。
+2. Runtime 正常平仓路径已经区分 PAPER 本地结算和 TESTNET/LIVE 订单 FILLED 与持仓快照核验；部分减仓保留 OPEN，完整平仓还要封锁 K 线并清理本周期保护单。策略退出信号和数量规则必须留在插件/Runtime，不迁入通用执行引擎。
+3. PAPER 待执行恢复路径存在明确遗漏：reconcilePaperPendingExecution 在 settlePaperExecution 成功后更新持仓状态，但没有调用平仓通知入口。进程在结算后崩溃时，恢复可以完成账本状态，却可能永久漏掉平仓通知。
+4. PAPER 平仓结算重放存在事实丢失：paperSettled=true 时 settlePaperExecution 只返回当前持仓和零盈亏，没有持久化的本次 closedQuantity、fillPrice、realizedPnl、settledAt。恢复路径因此无法可靠重建通知事实；不能用当前行情或当前持仓推测历史成交。
+5. PAPER 正常策略平仓通知使用请求数量并重新计算盈亏，没有使用 PaperCloseSettlement 的实际结算数量和 realizedPnl。结算层会对数量执行 min(position.quantity)，应以结算返回的实际关闭数量和盈亏为准。
+6. 手动 PAPER 平仓也直接调用 notifyClosePaper；手动 TESTNET/LIVE 平仓调用 notifyCloseByOrder。策略 Runtime、手动平仓、保护单/外部持仓变化、异步恢复存在多个通知调用点，必须收敛到同一个类型化 close notification 入口。
+7. 现有交易所平仓通知会查询订单终态和成交明细，核对订单累计成交量与 fills，并采集平仓后账户资金快照；这些事实核验和快照流程必须保留，不能改成直接使用 Runtime 的 mark price 发送交易所盈亏。
+8. 现有 close FACT_PENDING 在缺少订单 ID 时使用 UUID 作为 taskKey，重复恢复/对账可能创建多个任务；最终 SYSTEM/EMAIL 通过内容中订单号查询去重，存在并发竞态。event_key 和 uk_quant_notification_event 已经存在，可复用，不需要新增通知表。
+9. 外部/保护单导致的持仓变化目前通过 positionId + remainingQuantity 生成 POSITION_CHANGE 决策事件键；这可作为没有原始 close execution key 时的稳定事件标识，避免为同一次快照确认生成随机通知键。
+10. markClosed 会清除 pending/recovery 标记；保护清理失败时 Runtime 会重新持久化阻断。完整平仓状态归零、保护单清理、K 线封锁的顺序属于交易安全边界，阶段 4 只统一重复动作，不得提前释放恢复阻断。
+
+### 4B～4F 实施方案
+
+- **4B：确认平仓事实契约与 PAPER 结算持久化。** 新增 ConfirmedCloseExecution，区分 PAPER 结算、交易所订单成交和外部持仓快照确认；明确 requestedQuantity、实际关闭数量、订单累计成交量、剩余持仓数量、开仓均价、平仓均价和已实现盈亏的不同口径。给现有 quant_execution_record 增加 PAPER 平仓事实字段（关闭数量、结算价格、已实现盈亏、结算时间），不新增表；settlePaperExecution 首次结算和幂等重放都返回同一事实。
+- **4C：统一且幂等的平仓通知入口。** 在 QuantTradeNotificationService 增加 notifyClose(ConfirmedCloseExecution, ...)，由一个入口分派 PAPER 结算通知或交易所 FACT_PENDING 核验；SYSTEM/EMAIL 继续走现有 Outbox。将 eventKey 写入 FACT_PENDING、SYSTEM、EMAIL，复用现有唯一索引。策略正常/恢复使用原 close idempotencyKey；手动平仓使用 request.idempotencyKey；外部快照使用稳定的 positionId + remainingQuantity 事件键。去掉新路径对 UUID taskKey 的依赖，兼容历史无 eventKey 的任务。
+- **4D：统一 Runtime 平仓确认后置动作。** 保留各策略 evaluateExit、退出类型、数量基数和止盈状态判断；把确认成交后的通知构造、实际关闭数量确认、持仓状态落库、完整平仓保护清理/部分减仓保护重同步整理为少量公共方法。覆盖正常执行、PAPER 恢复、交易所订单恢复、保护单触发和 REST 对账；PAPER 恢复补齐当前缺失的通知调用。
+- **4E：手动平仓接入同一事实与通知入口。** PAPER 手动平仓使用结算结果；TESTNET/LIVE 使用请求幂等键、订单 ID 和客户端订单 ID，通知仍必须等订单终态及成交明细核验。不得把订单 ACCEPTED 当成成交确认。
+- **4F：定向测试与 Java 25 CI。** 覆盖 PAPER 首次结算/重放事实一致、恢复后补发通知但不重复入账、事件键重复不重复创建 SYSTEM/EMAIL/FACT_PENDING、交易所订单身份/方向/成交量核验、完整平仓和部分减仓状态/保护顺序、手动平仓入口兼容。
+
+### 4 阶段安全约束
+
+- 不修改策略退出信号、斜率/MA/止盈止损规则和退出数量计算。
+- 不把通知、保护单、成交确认放入 UnifiedTradeExecutionService。
+- 不在订单 ACCEPTED、NEW、PARTIALLY_FILLED 或 UNKNOWN 时发送完整平仓成功通知；终态部分成交只能通知已确认成交量，并保留剩余持仓保护。
+- 交易所通知使用真实订单成交明细核算均价、realizedPnl、手续费和成交时间；PAPER 使用事务结算事实；外部快照只触发待核验任务，不伪造成交价。
+- 完整平仓只有在空仓事实确认、K 线封锁和保护单清理规则满足后才能释放恢复阻断；部分减仓必须保留 OPEN 和剩余持仓保护。
+- 复用 quant_execution_record、quant_notification、quant_strategy_position_state 和现有保护/账本表；除 quant_execution_record 的 PAPER 平仓事实字段外，不预设新增表。
+
+### 当前进度
+
+| 阶段 | 内容 | 进度 | 状态 |
+|---|---|---:|---|
+| 0 | 基线盘点 | 100% | 已完成（静态盘点） |
+| 1 | 实施分支与回归保护 | 100% | 已完成 |
+| 2 | 策略边界与最小契约 | 100% | 已完成（定向 CI） |
+| 3 | 统一开仓生命周期 | 100% | 已完成（Run 336） |
+| 4 | 统一平仓生命周期 | 0%（4A 只读审查完成） | 方案已制定，尚未修改生产代码 |
+| 5 | 保护单执行与管理 | 0% | 未开始 |
+| 6 | 订单、成交、账本和日志 | 0% | 未开始 |
+| 7 | 统一通知 | 0% | 未开始（平仓通知接入属于阶段 4） |
+| 8 | 公共恢复与策略恢复 | 0% | 未开始 |
+| 9 | 后端策略隔离收口 | 0% | 未开始 |
+| 10 | UI 适配 | 0% | 未开始 |
+| 11 | 全量测试与上线验收 | 0% | 未开始 |
+
+总体完成率仍为 **33.3%**。阶段 4A 是只读审查，不计为阶段 4 代码完成度。下一项从 4B 开始，先补齐 PAPER 结算可恢复事实契约，再接通知，最后统一 Runtime 和手动平仓调用点。
