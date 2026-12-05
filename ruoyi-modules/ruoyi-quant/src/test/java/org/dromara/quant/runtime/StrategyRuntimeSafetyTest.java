@@ -1584,7 +1584,7 @@ class StrategyRuntimeSafetyTest {
             when(f.plugin.evaluateEntry(any(), anyMap())).thenReturn(Optional.of(new EntrySignal(EntrySignal.Direction.LONG, "test")));
             var gateway = (ExchangeGateway) ReflectionTestUtils.getField(f.service, "gateway");
             var capacity = (org.dromara.quant.risk.OpenCapacityService) ReflectionTestUtils.getField(f.service, "openCapacityService");
-            when(capacity.availableBalance(any(), any())).thenAnswer(i -> {
+            when(capacity.availableBalance(any(), nullable(org.dromara.quant.market.AccountBalanceSnapshot.class))).thenAnswer(i -> {
                 ReflectionTestUtils.setField(f.runtime, "marketStreamReady", false);
                 return BigDecimal.TEN;
             });
@@ -1621,7 +1621,7 @@ class StrategyRuntimeSafetyTest {
             ReflectionTestUtils.setField(f.runtime, "marketHealthy", true);
             ReflectionTestUtils.setField(f.runtime, "marketStreamReady", true);
             var capacity = (org.dromara.quant.risk.OpenCapacityService) ReflectionTestUtils.getField(f.service, "openCapacityService");
-            when(capacity.availableBalance(any(), any())).thenReturn(new BigDecimal("100"));
+            when(capacity.availableBalance(any(), nullable(org.dromara.quant.market.AccountBalanceSnapshot.class))).thenReturn(new BigDecimal("100"));
             when(f.plugin.evaluateEntry(any(), anyMap())).thenReturn(Optional.of(new EntrySignal(EntrySignal.Direction.LONG, "test slope")));
             var guard = (org.dromara.quant.runtime.coordination.StrategyEntryGuardService) ReflectionTestUtils.getField(f.service, "entryGuardService");
             when(guard.tryClaim(any(), any(), any(), any())).thenReturn(true);
@@ -1679,7 +1679,7 @@ class StrategyRuntimeSafetyTest {
             ((java.util.concurrent.atomic.AtomicBoolean) ReflectionTestUtils.getField(f.runtime, "reconciling")).set(true);
             var gateway = (ExchangeGateway) ReflectionTestUtils.getField(f.service, "gateway");
             var capacity = (org.dromara.quant.risk.OpenCapacityService) ReflectionTestUtils.getField(f.service, "openCapacityService");
-            when(capacity.availableBalance(any(), any())).thenReturn(new BigDecimal("100"));
+            when(capacity.availableBalance(any(), nullable(org.dromara.quant.market.AccountBalanceSnapshot.class))).thenReturn(new BigDecimal("100"));
             when(f.plugin.evaluateEntry(any(), anyMap())).thenReturn(Optional.of(new EntrySignal(EntrySignal.Direction.LONG, "test")));
             var guard = (org.dromara.quant.runtime.coordination.StrategyEntryGuardService) ReflectionTestUtils.getField(f.service, "entryGuardService");
             when(guard.tryClaim(any(), any(), any(), any())).thenReturn(true);
