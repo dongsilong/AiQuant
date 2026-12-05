@@ -266,6 +266,14 @@ public final class KlineSlopeRateStrategy implements StrategyPlugin {
     }
 
     /**
+     * 当前策略是否启用 1 分钟 MA5/MA7 开仓方向过滤；未显式配置时保持原有默认启用行为。
+     */
+    @Override
+    public boolean requiresEntryMaDirectionFilter(Map<String, Object> params) {
+        return entryMaDirectionFilterEnabled(params);
+    }
+
+    /**
      * 返回当前策略插件的编码、版本和展示名称。
      * FIXED: 统一对外示例为 localStopLossRate；runtime 仍兼容旧名 stopLossRatio。
      */
