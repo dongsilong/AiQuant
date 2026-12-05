@@ -161,6 +161,68 @@ class StrategyRuntimeSafetyTest {
     }
 
     @Test
+    void confirmedPartialCloseUsesSharedPostCloseStateTransition() throws Exception {
+        Fixture f = fixture();
+        try {
+            Instant closeCandle = Instant.parse("2026-12-05T10:15:00Z");
+            var runtime = f.runtime;
+            var state = (QuantStrategyPositionState) ReflectionTestUtils.getField(runtime, "state");
+            state.setPendingAction("TAKE_PROFIT");
+            state.setPendingIdempotencyKey("exit-attempt-1");
+            state.setRecoveryRequired(true);
+            state.setUnsafeRecovery(true);
+            var remaining = new QuantPosition();
+            remaining.setId(4L);
+            remaining.setSymbol("BTCUSDT");
+            remaining.setPositionSide("LONG");
+            remaining.setEntryPrice(new BigDecimal("100"));
+            remaining.setQuantity(new BigDecimal("0.5"));
+            ReflectionTestUtils.setField(runtime, "position", remaining);
+
+            Boolean completed = ReflectionTestUtils.invokeMethod(f.service, "completeConfirmedClose", runtime, closeCandle, "LONG",
+                new BigDecimal("0.5"), new BigDecimal("100"), new BigDecimal("110"), new BigDecimal("5"), new BigDecimal("0.1"),
+                "TAKE_PROFIT", "partial close", true, new BigDecimal("0.5"));
+
+            assertTrue(completed);
+            assertEquals("OPEN", state.getStatus());
+            assertEquals(new BigDecimal("0.5"), state.getPositionQty());
+            assertTrue(state.getFirstTakeProfitTriggered());
+            assertNull(state.getPendingIdempotencyKey());
+            assertFalse(state.getRecoveryRequired());
+            assertFalse(state.getUnsafeRecovery());
+            verify((StrategyPositionStateService) ReflectionTestUtils.getField(f.service, "stateService")).save(state);
+        } finally {
+            ReflectionTestUtils.invokeMethod(f.service, "closeRuntime", f.runtime);
+        }
+    }
+
+    @Test
+    void confirmedFullCloseCleansProtectionBeforeMarkingStateClosed() throws Exception {
+        Fixture f = fixture();
+        try {
+            Instant closeCandle = Instant.parse("2026-12-05T10:15:00Z");
+            var runtime = f.runtime;
+            var state = (QuantStrategyPositionState) ReflectionTestUtils.getField(runtime, "state");
+            state.setPendingAction("STOP_LOSS");
+            state.setPendingIdempotencyKey("exit-attempt-2");
+            ReflectionTestUtils.setField(runtime, "position", null);
+            when(f.protection.cancelActiveProtectionOrders(3L, 4L, true)).thenReturn(true);
+            var stateService = (StrategyPositionStateService) ReflectionTestUtils.getField(f.service, "stateService");
+
+            Boolean completed = ReflectionTestUtils.invokeMethod(f.service, "completeConfirmedClose", runtime, closeCandle, "LONG",
+                BigDecimal.ONE, new BigDecimal("100"), new BigDecimal("90"), new BigDecimal("-10"), new BigDecimal("-0.1"),
+                "STOP_LOSS", "full close", false, BigDecimal.ONE);
+
+            assertTrue(completed);
+            var order = inOrder(f.protection, stateService);
+            order.verify(f.protection).cancelActiveProtectionOrders(3L, 4L, true);
+            order.verify(stateService).markClosed(state);
+        } finally {
+            ReflectionTestUtils.invokeMethod(f.service, "closeRuntime", f.runtime);
+        }
+    }
+
+    @Test
     void staleMarketRestPriceEvaluatesOnlyExistingPositionExitSignals() throws Exception {
         Fixture f = fixture();
         try {

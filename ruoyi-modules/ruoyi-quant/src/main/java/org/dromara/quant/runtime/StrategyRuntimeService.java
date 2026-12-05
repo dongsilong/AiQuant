@@ -243,6 +243,34 @@ public class StrategyRuntimeService {
     /**
      * 持仓减仓或平仓事实已确认后再入队通知；通知设施异常不能回滚或阻断交易状态恢复。
      */
+    private boolean completeConfirmedClose(ActiveRuntime runtime, Instant klineOpenTime, String direction, BigDecimal closedQuantity,
+                                            BigDecimal entryPrice, BigDecimal closePrice, BigDecimal profitAmount, BigDecimal profitRate,
+                                            String closeType, String reason, boolean markFirstTakeProfitTriggered,
+                                            BigDecimal firstTakeProfitQuantity) {
+        if (closedQuantity != null && closedQuantity.signum() > 0) {
+            notifyCloseSafely(runtime, direction, closedQuantity, entryPrice, closePrice, profitAmount, profitRate, closeType, reason);
+        }
+        blockCloseCandle(runtime, klineOpenTime);
+        if (runtime.position == null) {
+            if (!cancelStaleProtection(runtime)) {
+                return false;
+            }
+            stateService.markClosed(runtime.state);
+            runtime.state = stateService.findByInstance(runtime.instance.getId());
+            return true;
+        }
+        runtime.state.setPositionQty(runtime.position.getQuantity());
+        runtime.state.setStatus("OPEN");
+        if (markFirstTakeProfitTriggered) {
+            PositionProtectionState.confirmLocalFirstProfit(runtime.state, firstTakeProfitQuantity);
+        }
+        clearPending(runtime.state);
+        runtime.state.setRecoveryRequired(false);
+        runtime.state.setUnsafeRecovery(false);
+        stateService.save(runtime.state);
+        return true;
+    }
+
     private void notifyCloseSafely(ActiveRuntime runtime, String direction, BigDecimal quantity, BigDecimal entryPrice, BigDecimal closePrice,
                                    BigDecimal profitAmount, BigDecimal profitRate, String closeType, String reason) {
         try {
@@ -3841,24 +3869,10 @@ KlineSlopeRateStrategy.priceForReturn(context.entryPrice(), context.direction(),
                 runtime.position = settlement.position();
                 BigDecimal settledClosePrice = settlement.fillPrice();
                 BigDecimal profitRate = leveragedReturnRate(runtime, directionBeforeClose, settledClosePrice, entryPriceBeforeClose);
-                notifyCloseSafely(runtime, directionBeforeClose, settlement.closedQuantity(), entryPriceBeforeClose, settledClosePrice,
-                    settlement.realizedPnl(), profitRate, exit.type(), exit.reason());
-                blockCloseCandle(runtime, klineOpenTime);
-                if (runtime.position == null) {
-                    if (!cancelStaleProtection(runtime)) {
-                        return;
-                    }
-                    stateService.markClosed(state);
-                    runtime.position = null;
-                    runtime.state = stateService.findByInstance(runtime.instance.getId());
-                } else {
-                    state.setPositionQty(runtime.position.getQuantity());
-                    state.setStatus("OPEN");
-                    if (exit.markFirstTakeProfitTriggered()) {
-                        PositionProtectionState.confirmLocalFirstProfit(state, quantity);
-                    }
-                    clearPending(state);
-                    stateService.save(state);
+                if (!completeConfirmedClose(runtime, klineOpenTime, directionBeforeClose, settlement.closedQuantity(), entryPriceBeforeClose,
+                    settledClosePrice, settlement.realizedPnl(), profitRate, exit.type(), exit.reason(),
+                    exit.markFirstTakeProfitTriggered(), quantity)) {
+                    return;
                 }
             } else {
                 BigDecimal previousQuantity = state.getPositionQty();
@@ -3871,20 +3885,16 @@ KlineSlopeRateStrategy.priceForReturn(context.entryPrice(), context.direction(),
                     return;
                 }
                 blockCloseCandleForExecution(runtime, executionResult, klineOpenTime);
-                blockCloseCandle(runtime, klineOpenTime);
                 if (runtime.position == null) {
-                    if (previousQuantity != null && previousQuantity.signum() > 0) {
-                        BigDecimal profitRate = leveragedReturnRate(runtime, directionBeforeClose, context.currentPrice(), entryPriceBeforeClose);
-                        BigDecimal profitAmount = calculateProfitAmount(directionBeforeClose, context.currentPrice(), entryPriceBeforeClose, previousQuantity);
-                        notifyCloseSafely(runtime, directionBeforeClose, previousQuantity, entryPriceBeforeClose, context.currentPrice(), profitAmount, profitRate,
-                            exit.type(), exit.reason());
-                    }
-                    if (!cancelStaleProtection(runtime)) {
+                    BigDecimal closedQuantity = previousQuantity == null ? BigDecimal.ZERO : previousQuantity;
+                    BigDecimal profitRate = closedQuantity.signum() > 0
+                        ? leveragedReturnRate(runtime, directionBeforeClose, context.currentPrice(), entryPriceBeforeClose) : null;
+                    BigDecimal profitAmount = closedQuantity.signum() > 0
+                        ? calculateProfitAmount(directionBeforeClose, context.currentPrice(), entryPriceBeforeClose, closedQuantity) : null;
+                    if (!completeConfirmedClose(runtime, klineOpenTime, directionBeforeClose, closedQuantity, entryPriceBeforeClose,
+                        context.currentPrice(), profitAmount, profitRate, exit.type(), exit.reason(), false, quantity)) {
                         return;
                     }
-                    stateService.markClosed(state);
-                    runtime.position = null;
-                    runtime.state = stateService.findByInstance(runtime.instance.getId());
                 } else if (executionResult == null || !"FILLED".equalsIgnoreCase(executionResult.status()) || previousQuantity == null || runtime.position.getQuantity().compareTo(previousQuantity.subtract(quantity).max(BigDecimal.ZERO)) > 0) {
                     state.setStatus("EXIT_PENDING");
                     state.setRecoveryRequired(true);
@@ -3893,21 +3903,15 @@ KlineSlopeRateStrategy.priceForReturn(context.entryPrice(), context.direction(),
                     return;
                 } else {
                     BigDecimal closedQuantity = previousQuantity.subtract(runtime.position.getQuantity()).max(BigDecimal.ZERO);
-                    if (closedQuantity.signum() > 0) {
-                        BigDecimal profitRate = leveragedReturnRate(runtime, directionBeforeClose, context.currentPrice(), entryPriceBeforeClose);
-                        BigDecimal profitAmount = calculateProfitAmount(directionBeforeClose, context.currentPrice(), entryPriceBeforeClose, closedQuantity);
-                        notifyCloseSafely(runtime, directionBeforeClose, closedQuantity, entryPriceBeforeClose, context.currentPrice(), profitAmount, profitRate,
-                            exit.type(), exit.reason());
+                    BigDecimal profitRate = closedQuantity.signum() > 0
+                        ? leveragedReturnRate(runtime, directionBeforeClose, context.currentPrice(), entryPriceBeforeClose) : null;
+                    BigDecimal profitAmount = closedQuantity.signum() > 0
+                        ? calculateProfitAmount(directionBeforeClose, context.currentPrice(), entryPriceBeforeClose, closedQuantity) : null;
+                    if (!completeConfirmedClose(runtime, klineOpenTime, directionBeforeClose, closedQuantity, entryPriceBeforeClose,
+                        context.currentPrice(), profitAmount, profitRate, exit.type(), exit.reason(),
+                        exit.markFirstTakeProfitTriggered(), quantity)) {
+                        return;
                     }
-                    state.setStatus("OPEN");
-                    state.setPositionQty(runtime.position.getQuantity());
-                    if (exit.markFirstTakeProfitTriggered()) {
-                        PositionProtectionState.confirmLocalFirstProfit(state, quantity);
-                    }
-                    clearPending(state);
-                    state.setRecoveryRequired(false);
-                    state.setUnsafeRecovery(false);
-                    stateService.save(state);
                 }
             }
             if (exit.markFirstTakeProfitTriggered() && runtime.state != null && runtime.position != null) {
