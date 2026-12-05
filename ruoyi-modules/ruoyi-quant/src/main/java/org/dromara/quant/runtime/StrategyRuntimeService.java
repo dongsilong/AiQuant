@@ -5338,19 +5338,23 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
                 stateService.save(runtime.state);
                 return true;
             }
-            if (runtime.state.getPositionQty() != null && order.executedQuantity() != null && order.executedQuantity().signum() > 0) {
-                if (runtime.state.getPendingOrderId() == null) {
-                    runtime.state.setPendingOrderId(order.orderId());
-                }
-                notifyCloseSafely(runtime, runtime.state.getDirection(), order.executedQuantity(), runtime.state.getEntryPrice(),
-                    order.averagePrice(), null, null, runtime.state.getPendingAction(), "策略平仓订单经异步恢复确认全部成交");
+            BigDecimal closedQuantity = order.executedQuantity();
+            BigDecimal entryPrice = runtime.state.getEntryPrice();
+            BigDecimal closePrice = order.averagePrice();
+            BigDecimal profitAmount = calculateProfitAmount(runtime.state.getDirection(), closePrice, entryPrice, closedQuantity);
+            BigDecimal profitRate = closePrice == null || entryPrice == null ? null
+                : leveragedReturnRate(runtime, runtime.state.getDirection(), closePrice, entryPrice);
+            Instant closeTime = order.updateTime() == null ? Instant.now() : order.updateTime();
+            Instant closeKlineOpenTime = klineOpenAt(closeTime, runtime.strategySymbol.getIntervalCode());
+            if (runtime.state.getPendingOrderId() == null) {
+                runtime.state.setPendingOrderId(order.orderId());
             }
-            if (!cancelStaleProtection(runtime)) {
+            if (!completeConfirmedClose(runtime, closeKlineOpenTime, runtime.state.getDirection(), closedQuantity,
+                entryPrice, closePrice, profitAmount, profitRate, runtime.state.getPendingAction(),
+                "策略平仓订单经异步恢复确认全部成交",
+                "FIRST_TAKE_PROFIT".equalsIgnoreCase(runtime.state.getPendingAction()), closedQuantity)) {
                 return true;
             }
-            blockCloseCandle(runtime, runtime.lastEvaluatedKlineOpenTime);
-            stateService.markClosed(runtime.state);
-            runtime.state = stateService.findByInstance(runtime.instance.getId());
             return true;
         }
         if ("CANCELED".equalsIgnoreCase(status) || "EXPIRED".equalsIgnoreCase(status) || "REJECTED".equalsIgnoreCase(status)) {
