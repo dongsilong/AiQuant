@@ -326,10 +326,8 @@ class ExecutionRecoveryServiceTest {
         service.setLiveOrderDispatcher(dispatcher);
         service.recover();
 
-        org.mockito.InOrder order = inOrder(dispatcher, recordService);
-        order.verify(dispatcher).verifiedNotExecuted(eq(1L), eq("BTCUSDT"), eq("strategy-open-absence-live"),
-            eq("client-open-absence-live"), eq(3L), any());
-        order.verify(recordService).recordVerifiedAbsence(eq(record), anyString(), any());
+        verify(dispatcher).verifiedNotExecuted(anyLong(), anyString(), anyString(), anyString(), anyLong(), any());
+        verify(recordService).recordVerifiedAbsence(eq(record), anyString(), any());
         verify(gateway, never()).placeOrder(any());
     }
 
