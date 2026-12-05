@@ -344,6 +344,23 @@
 
 阶段 2 仍未验收：当前可用容器仅有 OpenJDK 21.0.12，未安装 Maven；仓库根 pom.xml 明确要求 Java 25，故不能用当前 JDK 进行项目编译。JUnit 尚未执行，GitHub Actions 未提供本分支运行记录。
 
+## 5F. Java 25 自动验证工作流建立（2026-12-05）
+
+由于当前开发容器仅提供 Java 21 且没有 Maven，不能在本地满足项目 Java 25 要求。本轮为当前隔离实施分支新增专用 GitHub Actions 工作流：
+
+- 文件：`.github/workflows/strategy-isolation-validation.yml`
+- 仅监听 `refactor/strategy-isolation-kline-20261205` 分支相关代码及工作流变更，并支持手动触发。
+- 使用 Temurin Java 25 和仓库自带 Maven Wrapper。
+- 显式覆盖根 POM 默认的 `maven.test.skip=true`，运行 `KlineSlopeRateStrategyTest`、`StrategyMarketDataContractTest`、`OneMinuteMovingAverageTest`。
+- 首次运行发现仓库 `mvnw` 没有执行权限，工作流改为 `bash ./mvnw`，没有修改仓库脚本权限。
+
+验证记录：
+- 首次运行 `47498657050`：Java 25 安装成功；Maven Wrapper 步骤因文件无执行权限失败，尚未进入编译。
+- 修正后运行 `47498697309`：Java 25 和 Maven Wrapper 检查已成功；策略契约 Maven 编译/测试步骤仍在运行，当前尚无最终结果。
+- 阶段 2 不得在该运行结束且失败项修复、重新运行成功前标记验收完成。
+
+工作流链接：`https://github.com/dongsilong/AiQuant/actions/runs/47498697309`
+
 ## 6. 执行和进度规则
 
 - 每次开工前：读取本文；核对分支/HEAD；检查上次任务、工作区/差异和未解决问题；明确本次文件范围及测试。
