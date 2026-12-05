@@ -35,6 +35,7 @@ jobs:
         run: >
           bash ./mvnw -B
           -pl ruoyi-modules/ruoyi-quant -am
+          -Pstrategy-market-data-contract-tests
           -Dmaven.test.skip=false
           -DskipTests=false
           -Dtest=KlineSlopeRateStrategyTest,StrategyMarketDataContractTest,OneMinuteMovingAverageTest
