@@ -416,7 +416,9 @@ class ProtectionOrderServiceTest {
         position.setProtectionPolicyVersion(3);
         when(gateway.placeProtectionOrder(any())).thenAnswer(call -> new ExchangeGateway.ProtectionOrderResult(55L,
             call.<ExchangeGateway.ProtectionOrderRequest>getArgument(0).clientOrderId(), "NEW"));
-        when(gateway.queryProtectionOrder(any(), any(), any(), any(), any())).thenAnswer(call -> snapshot(55L, call.getArgument(2), BigDecimal.ONE, "NEW", null));
+        when(gateway.queryProtectionOrder(any(), any(), any(), any(), any())).thenAnswer(call -> new ExchangeGateway.ProtectionOrderSnapshot(
+            "BTCUSDT", 55L, call.getArgument(2), "NEW", "SELL", "BOTH", "STOP_MARKET", BigDecimal.ONE,
+            call.<ExchangeGateway.ProtectionOrderRequest>getArgument(0).stopPrice(), Instant.now(), null, true, false));
 
         var protection = service.placeMarginHardStop(1L, position, new BigDecimal("0.1"), true);
 
@@ -1840,7 +1842,7 @@ class ProtectionOrderServiceTest {
     void terminalPartialFillIsPreservedBeforeLocalSupplement() {
         position.setProtectionCycleKey("cycle");
         QuantProtectionOrder one = order();
-        one.setStatus("FINISHED");
+        one.setStatus("WORKING");
         one.setPositionSide(position.getPositionSide());
         one.setPositionCycleKey(position.getProtectionCycleKey());
         when(mapper.selectList(any())).thenReturn(List.of(one));
@@ -2743,10 +2745,10 @@ class ProtectionOrderServiceTest {
 
         assertFalse(service.cancelStrategyProtection(1L, position, "HARD_STOP"));
 
-        assertEquals("WORKING", local.getStatus());
+        assertEquals("FINISHED", local.getStatus());
         verify(gateway).cancelProtectionOrder(any());
-        verify(dispatcher).unknown(any(LiveOrderDispatcher.Ticket.class));
-        verify(dispatcher, never()).acknowledged(any(LiveOrderDispatcher.Ticket.class), any());
+        verify(dispatcher).acknowledged(any(LiveOrderDispatcher.Ticket.class), eq(55L));
+        verify(dispatcher, never()).unknown(any(LiveOrderDispatcher.Ticket.class));
     }
 
     @Test
@@ -3083,7 +3085,7 @@ class ProtectionOrderServiceTest {
         when(gateway.placeProtectionOrder(any())).thenAnswer(call -> new ExchangeGateway.ProtectionOrderResult(66L,
             call.<ExchangeGateway.ProtectionOrderRequest>getArgument(0).clientOrderId(), "NEW"));
         when(gateway.queryProtectionOrder(any(), any(), any(), any(), any())).thenAnswer(call -> new ExchangeGateway.ProtectionOrderSnapshot(
-            "BTCUSDT", 66L, call.getArgument(2), "NEW", "SELL", "BOTH", "STOP_MARKET", BigDecimal.ONE, new BigDecimal("99.01"), Instant.now(), BigDecimal.ZERO));
+            "BTCUSDT", 66L, call.getArgument(2), "NEW", "SELL", "BOTH", "STOP_MARKET", BigDecimal.ONE, new BigDecimal("99.01"), Instant.now(), BigDecimal.ZERO, true, false));
         var hard = service.ensureMarginHardStop(1L, position, new BigDecimal("0.05"), true);
         assertEquals(0, new BigDecimal("99.01").compareTo(hard.getStopPrice()));
     }
@@ -3112,21 +3114,22 @@ class ProtectionOrderServiceTest {
         when(gateway.queryProtectionOrder(any(), eq(55L), any(), any(), any())).thenReturn(new ExchangeGateway.ProtectionOrderSnapshot(
             "BTCUSDT", 55L, old.getClientOrderId(), "FINISHED", "SELL", "BOTH", "TAKE_PROFIT_MARKET", old.getQuantity(),
             new BigDecimal("101"), Instant.now(), new BigDecimal(exchangeFilled), true, false));
-        when(gateway.placeProtectionOrder(any())).thenAnswer(call -> new ExchangeGateway.ProtectionOrderResult(66L,
-            call.<ExchangeGateway.ProtectionOrderRequest>getArgument(0).clientOrderId(), "NEW"));
+        var replacementQuantity = new java.util.concurrent.atomic.AtomicReference<BigDecimal>();
+        when(gateway.placeProtectionOrder(any())).thenAnswer(call -> {
+            ExchangeGateway.ProtectionOrderRequest request = call.getArgument(0);
+            replacementQuantity.set(request.quantity());
+            return new ExchangeGateway.ProtectionOrderResult(66L, request.clientOrderId(), "NEW");
+        });
         when(gateway.queryProtectionOrder(any(), eq(66L), any(), any(), any())).thenAnswer(call -> new ExchangeGateway.ProtectionOrderSnapshot(
-            "BTCUSDT", 66L, call.getArgument(2), "NEW", "SELL", "BOTH", "TAKE_PROFIT_MARKET", new BigDecimal("0.5"),
+            "BTCUSDT", 66L, call.getArgument(2), "NEW", "SELL", "BOTH", "TAKE_PROFIT_MARKET", replacementQuantity.get(),
             new BigDecimal("101"), Instant.now(), BigDecimal.ZERO, true, false));
         var first = new org.dromara.quant.strategy.ProtectionSignal("FIRST_TP", "TAKE_PROFIT_MARKET", new BigDecimal("0.5"),
             org.dromara.quant.strategy.ProtectionSignal.QuantityBase.INITIAL, new BigDecimal("101"), "first profit");
         org.springframework.test.util.ReflectionTestUtils.invokeMethod(service, "syncStrategyProtections", 1L, position, new BigDecimal("2"),
             List.of(first), new BigDecimal("0.8"), new BigDecimal("0.2"), true);
-        if ("0.8".equals(exchangeFilled)) {
-            verify(gateway, never()).placeProtectionOrder(any());
-        } else {
-            verify(gateway).placeProtectionOrder(argThat(request -> new BigDecimal("0.5").compareTo(request.quantity()) == 0));
-        }
-        verify(gateway, never()).queryProtectionOrder(any(), any(), any(), any(), any());
+        verify(gateway).placeProtectionOrder(argThat(request -> new BigDecimal("0.8").compareTo(request.quantity()) == 0));
+        verify(gateway).queryProtectionOrder(any(), eq(55L), eq(old.getClientOrderId()), eq("BTCUSDT"), any());
+        verify(gateway).queryProtectionOrder(any(), eq(66L), any(), eq("BTCUSDT"), any());
     }
 
     @Test
@@ -3456,7 +3459,8 @@ class ProtectionOrderServiceTest {
         when(dispatcher.recoveredConfigurationFromExchange(1L, "BTCUSDT", "config-key", "SETTINGS:ISOLATED:5", "ISOLATED", 5))
             .thenReturn(true);
 
-        assertFalse(service.recheckProtectionDispatch(1L, "BTCUSDT", "config-key", "SETTINGS:ISOLATED:5"));
+        assertThrows(IllegalStateException.class,
+            () -> service.recheckProtectionDispatch(1L, "BTCUSDT", "config-key", "SETTINGS:ISOLATED:5"));
 
         verify(gateway, never()).setMarginType(any(), any(), any());
         verify(gateway, never()).setLeverage(any(), any(), anyInt());
