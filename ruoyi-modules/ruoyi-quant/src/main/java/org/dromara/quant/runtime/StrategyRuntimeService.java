@@ -1234,6 +1234,9 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                     return;
                 }
                 QuantPosition previousPosition = runtime.position;
+                if (previousPosition != null && expectedState != null && expectedState.getPositionCycleKey() != null) {
+                    previousPosition.setProtectionCycleKey(expectedState.getPositionCycleKey());
+                }
                 runtime.position = refreshed;
                 if (runtime.position != null) {
                     // 交易所确认当前仍有持仓时，不能继续沿用“空仓后的保护单清理”状态。
