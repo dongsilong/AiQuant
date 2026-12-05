@@ -62,6 +62,40 @@ class DualHedgeLegClosePersistenceServiceTest {
     }
 
     @Test
+    void finalizesExchangeFlatStateOnlyWhenRecoveryFenceFlagsAreStillSet() {
+        QuantStrategyPositionState state = state();
+        state.setStatus("CLOSED");
+        state.setPositionQty(BigDecimal.ZERO);
+        state.setRecoveryRequired(true);
+        state.setUnsafeRecovery(true);
+        QuantPosition position = position();
+        position.setQuantity(BigDecimal.ZERO);
+        when(roundService.findByRoundKey("round-1")).thenReturn(round());
+
+        service.persistRecoveredClosed(state, position, round(), "LONG");
+
+        verify(positionMapper, never()).updatePositionQuantityIfUnchanged(any(), any(), any(), any(), any(), any(), any(), any());
+        verify(roundService).markLegClosed("round-1", "LONG");
+        verify(stateService).markClosedAwaitingCandleFence(state);
+    }
+
+    @Test
+    void refusesAlreadyClosedStateWithoutRecoveryFenceFlags() {
+        QuantStrategyPositionState state = state();
+        state.setStatus("CLOSED");
+        state.setPositionQty(BigDecimal.ZERO);
+        state.setRecoveryRequired(false);
+        state.setUnsafeRecovery(false);
+        QuantPosition position = position();
+        position.setQuantity(BigDecimal.ZERO);
+
+        assertThrows(IllegalStateException.class,
+            () -> service.persistRecoveredClosed(state, position, round(), "LONG"));
+
+        verifyNoInteractions(positionMapper, roundService, stateService);
+    }
+
+    @Test
     void persistsVerifiedPartialFirstProfitOnceAndClearsPendingIntentAtomically() {
         QuantStrategyPositionState state = state();
         state.setStatus("EXIT_PENDING");
