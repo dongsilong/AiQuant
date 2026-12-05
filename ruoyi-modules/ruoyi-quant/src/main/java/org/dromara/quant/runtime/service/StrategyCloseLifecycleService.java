@@ -51,9 +51,24 @@ public class StrategyCloseLifecycleService {
         if (credential != null) {
             recordOrderFact(credential.getId(), order);
         }
-        if (order == null || order.orderId() == null || order.executedQuantity() == null
-            || order.executedQuantity().signum() <= 0 || state.getEntryPrice() == null
-            || state.getEntryPrice().signum() <= 0) {
+        enqueueCloseByOrder(state, credential, strategyId, symbolName, order, reason);
+    }
+
+    /**
+     * 恢复流程已单独记录订单事实时使用，避免重复写入订单决策日志。
+     */
+    public void notifyRecoveredCloseByOrder(QuantStrategyPositionState state, QuantCredential credential,
+                                            Long strategyId, String symbolName,
+                                            ExchangeGateway.OrderSnapshot order, String reason) {
+        enqueueCloseByOrder(state, credential, strategyId, symbolName, order, reason);
+    }
+
+    private void enqueueCloseByOrder(QuantStrategyPositionState state, QuantCredential credential,
+                                     Long strategyId, String symbolName,
+                                     ExchangeGateway.OrderSnapshot order, String reason) {
+        if (state == null || credential == null || order == null || order.orderId() == null
+            || order.executedQuantity() == null || order.executedQuantity().signum() <= 0
+            || state.getEntryPrice() == null || state.getEntryPrice().signum() <= 0) {
             return;
         }
         try {
@@ -63,8 +78,7 @@ public class StrategyCloseLifecycleService {
             notificationService.notifyCloseByOrder(strategy, credential, symbolName, state.getDirection(),
                 order.executedQuantity(), state.getEntryPrice(), order.orderId(),
                 symbol == null ? null : symbol.getQuoteAsset(), state.getMaximumReturnRate(),
-                openTime(state), state.getTrailingStopRoi(), state.getPendingAction(),
-                reason);
+                openTime(state), state.getTrailingStopRoi(), state.getPendingAction(), reason);
         } catch (RuntimeException ex) {
             log.error("平仓成交已核实，但订单平仓通知未能入队 instanceId={} leg={} cycle={} orderId={}",
                 state.getInstanceId(), state.getLegKey(), state.getPositionCycleKey(), order.orderId(), ex);
