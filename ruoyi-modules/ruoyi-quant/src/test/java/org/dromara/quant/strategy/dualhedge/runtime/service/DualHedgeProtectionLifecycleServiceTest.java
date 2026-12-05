@@ -489,7 +489,8 @@ class DualHedgeProtectionLifecycleServiceTest {
         var positionCaptor = org.mockito.ArgumentCaptor.forClass(QuantPosition.class);
         verify(protectionService).ensureMarginHardStop(eq(3L), positionCaptor.capture(),
             eq(new BigDecimal("0.03")), eq(true));
-        assertEquals("round-1:LONG", positionCaptor.getValue().getProtectionCycleKey());
+        assertEquals(org.dromara.quant.strategy.dualhedge.DualHedgePositionCycleKey.of("round-1", "LONG"),
+            positionCaptor.getValue().getProtectionCycleKey());
         assertEquals(3, positionCaptor.getValue().getProtectionPolicyVersion());
         var signalCaptor = org.mockito.ArgumentCaptor.forClass(List.class);
         verify(protectionService).syncStrategyProtections(eq(3L), eq(positionCaptor.getValue()),
