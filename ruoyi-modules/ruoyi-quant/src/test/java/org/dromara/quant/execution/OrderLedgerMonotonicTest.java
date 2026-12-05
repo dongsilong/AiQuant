@@ -24,7 +24,7 @@ class OrderLedgerMonotonicTest {
     private Fixture fixture() throws Exception {
         var ds = new DriverManagerDataSource("jdbc:h2:mem:oms_order_" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE", "sa", "");
         var jdbc = new JdbcTemplate(ds);
-        jdbc.execute("CREATE ALIAS UTC_TIMESTAMP AS $ java.sql.Timestamp utcTimestamp() { return java.sql.Timestamp.from(java.time.Instant.now()); } $");
+        jdbc.execute("CREATE ALIAS UTC_TIMESTAMP AS 'java.sql.Timestamp utcTimestamp() { return java.sql.Timestamp.from(java.time.Instant.now()); }'");
         jdbc.execute("""
             CREATE TABLE quant_order (
               id BIGINT PRIMARY KEY,
