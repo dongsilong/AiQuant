@@ -299,6 +299,18 @@ class KlineSlopeRateStrategyTest {
         assertTrue(signal.reason().contains("1分钟5MA高于7MA"));
     }
 
+    @Test
+    void typedMarketDataSnapshotMustBeReadyWhenMaFilterIsEnabled() {
+        StrategyContext context = context(null, null, new BigDecimal("100"), new BigDecimal("102"), false, null, null);
+        StrategyMarketDataSnapshot marketData = new StrategyMarketDataSnapshot(
+            false, true, true, new BigDecimal("101.5"), new BigDecimal("101.2"), 7,
+            Instant.ofEpochMilli(2_000), Instant.ofEpochMilli(2_010), Instant.ofEpochMilli(60_000));
+
+        assertTrue(strategy.evaluateEntry(context, Map.of(), marketData).isEmpty());
+        assertEquals(EntrySignal.Direction.LONG, strategy.evaluateEntry(context,
+            Map.of("entryMaDirectionFilterEnabled", false), marketData).orElseThrow().direction());
+    }
+
     private StrategyContext context(String direction, BigDecimal entry, BigDecimal previousOpen, BigDecimal current, boolean firstTp, BigDecimal high, BigDecimal low) {
         return new StrategyContext("BTCUSDT", direction, entry, current, current, previousOpen == null ? new BigDecimal("100") : previousOpen, Instant.ofEpochMilli(1_000), false
             , Instant.ofEpochMilli(2_000), direction == null ? BigDecimal.ZERO : new BigDecimal("1"), direction == null ? BigDecimal.ZERO : new BigDecimal("1"),
