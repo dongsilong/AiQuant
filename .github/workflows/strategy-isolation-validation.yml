@@ -11,6 +11,10 @@ on:
       - refactor/strategy-isolation-20261129
   workflow_dispatch:
 
+concurrency:
+  group: strategy-isolation-validation-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
