@@ -29,6 +29,7 @@ import org.dromara.quant.paper.PaperTradingService;
 import org.dromara.quant.position.domain.QuantPosition;
 import org.dromara.quant.position.mapper.QuantPositionMapper;
 import org.dromara.quant.protection.ProtectionOrderService;
+import org.dromara.quant.protection.ProtectionOrderJournalService;
 import org.dromara.quant.protection.ProtectionTargetCoordinator;
 import org.dromara.quant.reconcile.TradingReconciliationService;
 import org.dromara.quant.risk.LiveTradingGate;
@@ -1243,6 +1244,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                         ProtectionOrderJournalService.ConfirmedProtectionFill fill = protectionOrderService.confirmedFillSince(
                             runtime.credential.getId(), previousPosition, previousPosition.getUpdatedAt(), closedQty);
                         if (fill != null) {
+                            closeLifecycleAttempted = true;
                             BigDecimal closePrice = fill.averagePrice();
                             BigDecimal profitRate = leveragedReturnRate(runtime, previousPosition.getPositionSide(), closePrice, previousPosition.getEntryPrice());
                             BigDecimal profitAmount = calculateProfitAmount(previousPosition.getPositionSide(), closePrice, previousPosition.getEntryPrice(), fill.quantity());
@@ -1281,6 +1283,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                     }
                     boolean protectionCleaned;
                     boolean closeLifecycleCompleted = false;
+                    boolean closeLifecycleAttempted = false;
                     if (previousPosition != null) {
                         BigDecimal closedQty = previousPosition.getQuantity();
                         recordPositionDecrease(runtime, previousPosition, closedQty, "交易所保护单或外部操作导致持仓关闭，具体触发原因待确认");
@@ -1299,7 +1302,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                     if (closeLifecycleCompleted) {
                         protectionCleaned = true;
                     } else {
-                        protectionCleaned = cancelStaleProtection(runtime);
+                        protectionCleaned = closeLifecycleAttempted ? false : cancelStaleProtection(runtime);
                         // 无条件将 state 归零：status=CLOSED + position_qty=0，从"最大持仓数"统计中排除。
                         QuantStrategyPositionState closedState = runtime.state;
                         stateService.markClosed(closedState);
