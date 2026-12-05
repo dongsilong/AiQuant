@@ -67,7 +67,8 @@ public class ProtectionOrderJournalService {
             }
             QuantOrder child = children.getFirst();
             LocalDateTime fillUpdatedAt = child.getUpdatedAt();
-            if (child.getExchangeOrderId() == null || childOrderIds.contains(child.getExchangeOrderId())) {
+            if (child.getExchangeOrderId() == null || childOrderIds.contains(child.getExchangeOrderId())
+                || child.getExchangeCreatedAt() == null || !child.getExchangeCreatedAt().isAfter(previousPositionUpdatedAt)) {
                 continue;
             }
             childOrderIds.add(child.getExchangeOrderId());
@@ -277,7 +278,8 @@ public class ProtectionOrderJournalService {
         if (child.createTime() != null) {
             order.setExchangeCreatedAt(LocalDateTime.ofInstant(child.createTime(), ZoneOffset.UTC));
         }
-        order.setUpdatedAt(child.updateTime() == null ? LocalDateTime.now(ZoneOffset.UTC) : LocalDateTime.ofInstant(child.updateTime(), ZoneOffset.UTC));
+        order.setUpdatedAt(child.updateTime() != null ? LocalDateTime.ofInstant(child.updateTime(), ZoneOffset.UTC)
+            : child.createTime() == null ? LocalDateTime.now(ZoneOffset.UTC) : LocalDateTime.ofInstant(child.createTime(), ZoneOffset.UTC));
         if ((order.getId() == null ? orders.insert(order) : orders.updateById(order)) != 1) {
             throw new IllegalStateException("保护单子订单未可靠入账");
         }
