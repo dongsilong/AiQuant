@@ -3839,7 +3839,7 @@ KlineSlopeRateStrategy.priceForReturn(context.entryPrice(), context.direction(),
                  runtime.position.getId(), quantity, context.currentPrice());
                 recordTradeDecision(runtime, context, "CLOSE", direction, quantity, null, idempotencyKey, "FILLED", "EXECUTION_RESULT", exit.reason(), executionResult, true);
                 runtime.position = settlement.position();
-                BigDecimal settledClosePrice = settlement.closePrice();
+                BigDecimal settledClosePrice = settlement.fillPrice();
                 BigDecimal profitRate = leveragedReturnRate(runtime, directionBeforeClose, settledClosePrice, entryPriceBeforeClose);
                 notifyCloseSafely(runtime, directionBeforeClose, settlement.closedQuantity(), entryPriceBeforeClose, settledClosePrice,
                     settlement.realizedPnl(), profitRate, exit.type(), exit.reason());
