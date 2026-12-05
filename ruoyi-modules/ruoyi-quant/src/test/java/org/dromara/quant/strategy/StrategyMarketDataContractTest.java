@@ -10,6 +10,16 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 
 class StrategyMarketDataContractTest {
     @Test
+    void currentMarketProviderRejectsUnsupportedIntervalsAndMaPeriods() {
+        assertFalse(new StrategyMarketDataRequirement("5m", java.util.List.of(5, 7), 7, true)
+            .supportedByCurrentMarketProvider());
+        assertFalse(new StrategyMarketDataRequirement("1m", java.util.List.of(5, 10), 10, true)
+            .supportedByCurrentMarketProvider());
+        assertFalse(new StrategyMarketDataRequirement("1m", java.util.List.of(5, 7), 7, false)
+            .supportedByCurrentMarketProvider());
+    }
+
+    @Test
     void legacyPluginDoesNotRequireAdditionalMarketData() {
         StrategyPlugin plugin = new RealtimeKlineMomentumStrategy();
 
