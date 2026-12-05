@@ -299,7 +299,7 @@ class QuantTradeNotificationServiceTest {
         assertEquals("FACT_PENDING", task.getValue().getChannel());
         assertEquals("PAPER_CLOSE:paper-close-execution-1", task.getValue().getRecipient());
         assertNotNull(task.getValue().getDedupKey());
-        assertTrue(task.getValue().getContent().contains("\\"taskType\\":\\"PAPER_CLOSE\\""));
+        assertTrue(task.getValue().getContent().contains("\\\"taskType\\\":\\\"PAPER_CLOSE\\\""));
     }
 
     @Test
