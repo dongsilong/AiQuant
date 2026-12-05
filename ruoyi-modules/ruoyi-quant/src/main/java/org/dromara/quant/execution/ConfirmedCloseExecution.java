@@ -87,11 +87,13 @@ public record ConfirmedCloseExecution(
                 || orderExecutedQuantity == null || orderExecutedQuantity.compareTo(closedQuantity) != 0) {
                 throw new IllegalArgumentException("交易所平仓事实必须包含订单身份，且订单成交数量必须与确认关闭数量一致");
             }
-        } else if (!"EXTERNAL_POSITION_SNAPSHOT".equals(source.name())) {
+        } else if (source == Source.EXTERNAL_POSITION_SNAPSHOT) {
+            if ("PAPER".equalsIgnoreCase(runMode) || exchangeOrderId != null || clientOrderId != null
+                || orderExecutedQuantity != null || orderAveragePrice != null || closePrice != null || realizedPnl != null) {
+                throw new IllegalArgumentException("外部持仓快照仅适用于交易所账户，且不得伪造订单成交价格或已实现盈亏");
+            }
+        } else {
             throw new IllegalArgumentException("未知平仓事实来源");
-        } else if (exchangeOrderId != null || clientOrderId != null || orderExecutedQuantity != null || orderAveragePrice != null
-            || closePrice != null || realizedPnl != null) {
-            throw new IllegalArgumentException("外部持仓快照不得伪造订单成交价格或已实现盈亏");
         }
         if (source != Source.EXTERNAL_POSITION_SNAPSHOT && "PAPER".equalsIgnoreCase(runMode) != (source == Source.PAPER_SETTLEMENT)) {
             throw new IllegalArgumentException("平仓事实来源与运行模式不匹配");

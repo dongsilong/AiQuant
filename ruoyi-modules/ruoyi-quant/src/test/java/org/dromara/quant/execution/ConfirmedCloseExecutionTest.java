@@ -53,6 +53,15 @@ class ConfirmedCloseExecutionTest {
     }
 
     @Test
+    void rejectsPaperExternalSnapshotBecausePaperMustUseSettlementFacts() {
+        assertThrows(IllegalArgumentException.class, () -> new ConfirmedCloseExecution(
+            1L, null, null, 4L, "POSITION_CHANGE:4:0.01", "BTCUSDT", "LONG", "PAPER",
+            BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ZERO, new BigDecimal("90000"),
+            null, null, null, null, CONFIRMED_AT, null, null,
+            ConfirmedCloseExecution.Source.EXTERNAL_POSITION_SNAPSHOT));
+    }
+
+    @Test
     void rejectsSourceAndRunModeMismatchOrFabricatedSnapshotFacts() {
         assertThrows(IllegalArgumentException.class, () -> new ConfirmedCloseExecution(
             1L, null, null, 4L, "CLOSE:3", "BTCUSDT", "LONG", "LIVE",
