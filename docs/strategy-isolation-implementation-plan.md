@@ -499,3 +499,24 @@ CI 链接：`https://github.com/dongsilong/AiQuant/actions/runs/47499945769`
 阶段 3 的边界必须避免把策略专属状态塞进通用执行引擎。下一步先拆分“交易执行事实”和“策略实例状态”之间的职责：公共执行层负责订单/成交事实、幂等和统一交易事件；策略运行适配负责将已确认的执行事实映射为本策略持仓周期状态。通知与保护同步应由公共生命周期以成交事实触发，但不能把部分成交/已受理订单误认为完整成交。
 
 本次复核未修改交易代码。进入具体迁移前仍需逐行核对 `openByRuntime`、`UnifiedTradeExecutionService.open` 及 Runtime 开仓成功/异常分支，优先选取可独立测试的最小公共后置动作；不改变 PAPER/TESTNET/LIVE 差异、UNKNOWN 门禁和 LIVE 安全检查。
+
+
+## 5J. 阶段 3 开仓后置动作与通知/保护边界核查（2026-12-05）
+
+进一步逐行核对 Runtime 开仓成功和异常分支、通知 Outbox、保护单同步入口后，确认：
+
+1. `TradeExecutionApplicationService.openByRuntime` 目前只构建并提交 `OpenPositionCommand`，返回 `ExecutionResult`；它不会把“订单受理”伪装成“持仓已完整成交”。
+2. Runtime 在执行返回后先更新 pending 订单标识，再分别处理 PAPER 成交结算和 TESTNET/LIVE 持仓查询；非 PAPER 还会主动查询订单，只有订单状态为 FILLED、成交数量有效且持仓方向/数量相符时，才继续把策略状态推进到 OPEN。
+3. 非 PAPER 查询不到完整成交事实时，Runtime 会保留 `recoveryRequired/unsafeRecovery`，不发送开仓通知、不进入保护同步。这是必须保留的安全语义。
+4. `QuantTradeNotificationService.notifyOpen` 已是系统通知和邮件的统一入口：系统消息和邮件分别写入既有 Outbox；带交易所 orderId 时先写入 `FACT_PENDING`，异步核验订单成交时间后再发送。不能在开仓执行“已受理”时提前触发普通开仓通知。
+5. `ProtectionOrderService.syncStrategyProtections` 已负责策略保护单目标的创建/更新/撤销及旧保护保留。策略运行层仍负责计算保护意图并维护本地镜像退出；本阶段不能把策略止盈止损规则移入公共保护执行服务。
+
+### 阶段 3 的最小迁移顺序
+
+- **3A（已完成：只读核查）**：明确执行受理与成交确认边界、PAPER 与交易所模式差异、通知 Outbox 的事实核验机制、保护同步入口。
+- **3B（下一任务）**：定义一个明确的“已确认开仓事实”输入边界，避免公共生命周期以 `ExecutionResult.accepted()` 代替成交事实；先确定该边界的必要字段和现有订单/成交数据来源，再编写契约测试。
+- **3C**：将开仓成功后的公共事实动作集中到公共生命周期入口；策略专属持仓周期冻结、Kline 本地镜像退出仍由策略运行适配执行。
+- **3D**：迁移开仓失败、部分成交、UNKNOWN 的状态处理，保证幂等、恢复阻断及 LIVE 安全门禁不变。
+- **3E**：完成开仓路径回归后再进入平仓阶段。
+
+当前没有发现需要重建通知 Outbox 或保护单服务的理由；不新增数据库表。阶段 3A 未修改业务代码，3B 尚未开始代码实施。
