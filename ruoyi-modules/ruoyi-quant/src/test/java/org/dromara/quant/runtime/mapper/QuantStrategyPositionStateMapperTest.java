@@ -62,7 +62,7 @@ class QuantStrategyPositionStateMapperTest {
         assertTrue(sql.contains("version=version+1"), sql);
         assertTrue(sql.contains("version=?"), sql);
         assertTrue(sql.contains("whereinstance_id=?andleg_key=?andposition_cycle_key=?"), sql);
-        assertTrue(sql.contains("(status<>'closed' or ?=0)"), sql);
+        assertTrue(sql.contains("(status<>'closed'or?=0)"), sql);
         assertTrue(!sql.contains("stop_loss_price"), sql);
         assertTrue(!sql.contains("pending_action"), sql);
         assertTrue(!sql.contains("exchange_protection_ready"), sql);
