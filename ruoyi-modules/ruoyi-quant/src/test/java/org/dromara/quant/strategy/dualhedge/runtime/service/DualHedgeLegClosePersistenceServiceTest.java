@@ -70,7 +70,11 @@ class DualHedgeLegClosePersistenceServiceTest {
         state.setUnsafeRecovery(true);
         QuantPosition position = position();
         position.setQuantity(BigDecimal.ZERO);
-        when(roundService.findByRoundKey("round-1")).thenReturn(round());
+        var persistedRound = round();
+        persistedRound.setVersion(1);
+        var updatedRound = round();
+        updatedRound.setVersion(2);
+        when(roundService.findByRoundKey("round-1")).thenReturn(persistedRound, updatedRound);
 
         service.persistRecoveredClosed(state, position, round(), "LONG");
 
