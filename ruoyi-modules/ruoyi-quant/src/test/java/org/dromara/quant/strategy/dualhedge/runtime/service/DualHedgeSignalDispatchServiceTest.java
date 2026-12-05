@@ -228,7 +228,7 @@ class DualHedgeSignalDispatchServiceTest {
         configureAccount(round);
         Instant now = Instant.now();
         Instant periodOpen = Instant.ofEpochSecond(Math.floorDiv(now.getEpochSecond(), 900L) * 900L);
-        round.setSignalEventTime(LocalDateTime.ofInstant(now.minusSeconds(10), ZoneId.of("Asia/Shanghai")));
+        round.setSignalEventTime(LocalDateTime.ofInstant(now.minusSeconds(30), ZoneId.of("Asia/Shanghai")));
         round.setEntryKlineOpenTime(LocalDateTime.ofInstant(periodOpen, ZoneId.of("Asia/Shanghai")));
         round.setReferenceOpenPrice(new BigDecimal("100"));
         round.setStrategyParamsSnapshot("{}");
