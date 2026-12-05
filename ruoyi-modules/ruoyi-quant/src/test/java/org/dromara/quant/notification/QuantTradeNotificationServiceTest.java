@@ -1026,12 +1026,41 @@ class QuantTradeNotificationServiceTest {
             "sendCloseOnce", Long.class, Long.class, String.class, String.class);
         sendCloseOnce.setAccessible(true);
         assertTrue((Boolean) sendCloseOnce.invoke(service, 10L, 99L, "平仓通知", "平仓订单: 99"));
+        assertTrue((Boolean) sendCloseOnce.invoke(service, 10L, 990L, "平仓通知", "平仓订单: 990"));
 
         var rows = ArgumentCaptor.forClass(QuantNotification.class);
-        verify(mapper, times(2)).insert(rows.capture());
-        assertTrue(rows.getAllValues().stream().anyMatch(row -> "SYSTEM".equals(row.getChannel())));
-        assertTrue(rows.getAllValues().stream().anyMatch(row -> "EMAIL".equals(row.getChannel())));
-        verify(executor, times(2)).execute(any(Runnable.class));
+        verify(mapper, times(4)).insert(rows.capture());
+        assertEquals(2, rows.getAllValues().stream().filter(row -> "SYSTEM".equals(row.getChannel())).count());
+        assertEquals(2, rows.getAllValues().stream().filter(row -> "EMAIL".equals(row.getChannel())).count());
+        assertTrue(rows.getAllValues().stream().allMatch(row -> row.getDedupKey() != null));
+        assertNotEquals(rows.getAllValues().get(0).getDedupKey(), rows.getAllValues().get(2).getDedupKey());
+        verify(mapper, never()).selectCount(any());
+        verify(executor, times(4)).execute(any(Runnable.class));
+    }
+
+    @Test
+    void closeNotificationRemainsPendingWhenNoEmailRecipientsAreConfigured() throws Exception {
+        com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
+            new org.apache.ibatis.builder.MapperBuilderAssistant(new com.baomidou.mybatisplus.core.MybatisConfiguration(), "notification-close-no-email-test"), QuantNotification.class);
+        var mapper = mock(QuantNotificationMapper.class);
+        var service = new QuantTradeNotificationService(mock(QuantRiskConfigMapper.class), mapper, new QuantProperties(),
+            mock(MessageService.class), mock(QuantTradeNotificationQueryMapper.class),
+            mock(ExchangeGateway.class), mock(TaskExecutor.class));
+        when(mapper.insert(any(QuantNotification.class))).thenAnswer(invocation -> {
+            ((QuantNotification) invocation.getArgument(0)).setId(1L);
+            return 1;
+        });
+
+        var sendCloseOnce = QuantTradeNotificationService.class.getDeclaredMethod(
+            "sendCloseOnce", Long.class, Long.class, String.class, String.class);
+        sendCloseOnce.setAccessible(true);
+
+        assertFalse((Boolean) sendCloseOnce.invoke(service, 10L, 99L, "平仓通知", "平仓订单: 99"));
+
+        var row = ArgumentCaptor.forClass(QuantNotification.class);
+        verify(mapper).insert(row.capture());
+        assertEquals("SYSTEM", row.getValue().getChannel());
+        verify(mapper, never()).insert(argThat(notification -> "EMAIL".equals(notification.getChannel())));
     }
     @Test
     void paperOpenNotificationPersistsOneTaskByExecutionIdempotencyKey() {
