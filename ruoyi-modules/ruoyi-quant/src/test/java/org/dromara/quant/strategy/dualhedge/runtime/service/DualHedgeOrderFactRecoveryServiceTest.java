@@ -919,7 +919,7 @@ class DualHedgeOrderFactRecoveryServiceTest {
     @Test
     void flatSnapshotCannotRecoverClosedLegWhenSafetyRecoveryFlagsRemainSet() {
         QuantStrategyHedgeRound round = round();
-        stubPositions(List.of(position("LONG", "0"), position("SHORT", "0")));
+        stubPositions(List.of());
         var uncertainClosed = closedLeg("LONG");
         uncertainClosed.setPositionId(201L);
         uncertainClosed.setRecoveryRequired(true);
