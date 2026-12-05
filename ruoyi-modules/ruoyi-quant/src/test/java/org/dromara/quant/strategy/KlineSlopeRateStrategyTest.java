@@ -272,6 +272,33 @@ class KlineSlopeRateStrategyTest {
         )).stream().noneMatch(signal -> signal.type().equals("STEP_TP")));
     }
 
+    @Test
+    void declaresOneMinuteClosedCandleMovingAverageRequirement() {
+        StrategyMarketDataRequirement requirement = strategy.marketDataRequirement(Map.of());
+
+        assertEquals("1m", requirement.interval());
+        assertEquals(java.util.List.of(5, 7), requirement.movingAveragePeriods());
+        assertEquals(7, requirement.minimumClosedKlines());
+        assertTrue(requirement.closedKlinesOnly());
+        assertTrue(requirement.requiresData());
+        assertTrue(strategy.requiresEntryMarketData(Map.of()));
+        org.junit.jupiter.api.Assertions.assertFalse(
+            strategy.requiresEntryMarketData(Map.of("entryMaDirectionFilterEnabled", false)));
+    }
+
+    @Test
+    void evaluatesEntryFromTypedMarketDataSnapshot() {
+        StrategyContext context = context(null, null, new BigDecimal("100"), new BigDecimal("102"), false, null, null);
+        StrategyMarketDataSnapshot marketData = new StrategyMarketDataSnapshot(
+            true, true, new BigDecimal("101.5"), new BigDecimal("101.2"), 7,
+            Instant.ofEpochMilli(2_000), Instant.ofEpochMilli(2_010), Instant.ofEpochMilli(60_000));
+
+        EntrySignal signal = strategy.evaluateEntry(context, Map.of(), marketData).orElseThrow();
+
+        assertEquals(EntrySignal.Direction.LONG, signal.direction());
+        assertTrue(signal.reason().contains("1分钟5MA高于7MA"));
+    }
+
     private StrategyContext context(String direction, BigDecimal entry, BigDecimal previousOpen, BigDecimal current, boolean firstTp, BigDecimal high, BigDecimal low) {
         return new StrategyContext("BTCUSDT", direction, entry, current, current, previousOpen == null ? new BigDecimal("100") : previousOpen, Instant.ofEpochMilli(1_000), false
             , Instant.ofEpochMilli(2_000), direction == null ? BigDecimal.ZERO : new BigDecimal("1"), direction == null ? BigDecimal.ZERO : new BigDecimal("1"),
