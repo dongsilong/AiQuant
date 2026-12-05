@@ -200,6 +200,10 @@ class DualHedgeOrderFactRecoveryServiceTest {
 
         assertEquals(DualHedgeLegStateResolver.CLOSED, result.shortLegStatus());
         assertEquals(StrategyHedgeRoundService.STATUS_CLOSING, result.roundStatus());
+        verify(closeLifecycleService).notifyStrategyOrderClose(
+            eq(state), any(QuantCredential.class), eq(1L), eq(2L), eq("BTCUSDT"),
+            eq(new BigDecimal("2")), eq("EXCHANGE_PROTECTION"),
+            contains("双开策略恢复确认保护单成交并关闭持仓"));
         verify(closePersistenceService).persistRecoveredClosed(eq(state), eq(flatPosition), eq(round), eq("SHORT"));
         verify(gateway, never()).placeOrder(any());
         verify(gateway, never()).cancelOrder(any());
