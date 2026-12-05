@@ -1813,8 +1813,8 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         if (snapshot.closedKlines() < requirement.minimumClosedKlines()) {
             return "INSUFFICIENT_CLOSED_KLINES";
         }
-        if (requirement.movingAveragePeriods().contains(5) && snapshot.ma5() == null
-            || requirement.movingAveragePeriods().contains(7) && snapshot.ma7() == null) {
+        if ((requirement.movingAveragePeriods().contains(5) && snapshot.ma5() == null)
+            || (requirement.movingAveragePeriods().contains(7) && snapshot.ma7() == null)) {
             return "REQUIRED_MOVING_AVERAGE_MISSING";
         }
         if (snapshot.eventTime() == null) {
