@@ -124,15 +124,25 @@ public class PaperTradingService {
      * LIVE/TESTNET 订单不得调用此方法；仅当订单明确未发送时由策略协调层调用。
      */
     @Transactional
-    public void refundReservedMargin(Long credentialId, BigDecimal margin) {
-        if (margin == null || margin.signum() <= 0) {
-            return;
+    public boolean refundFailedOpenMargin(Long credentialId, String idempotencyKey, BigDecimal margin) {
+        QuantExecutionRecord record = lockExecution(credentialId, idempotencyKey);
+        if (!"FAILED".equalsIgnoreCase(record.getExecutionStatus()) || Boolean.TRUE.equals(record.getPaperSettled())) {
+            return false;
         }
-        ensure(credentialId);
-        QuantPaperAccount account = atomicMapper.lockAccount(credentialId);
-        if (account == null || atomicMapper.refundMargin(account.getId(), margin) != 1) {
-            throw new IllegalStateException("PAPER 预留保证金退款失败");
+        BigDecimal refund = margin == null || margin.signum() <= 0 ? BigDecimal.ZERO : margin;
+        if (refund.signum() > 0) {
+            ensure(credentialId);
+            QuantPaperAccount account = atomicMapper.lockAccount(credentialId);
+            if (account == null || atomicMapper.refundMargin(account.getId(), refund) != 1) {
+                throw new IllegalStateException("PAPER 预留保证金退款失败");
+            }
         }
+        record.setPaperSettled(true);
+        record.setUpdatedAt(LocalDateTime.now(ZoneOffset.UTC));
+        if (executionRecordMapper.updateById(record) != 1) {
+            throw new IllegalStateException("PAPER 失败退款状态持久化失败");
+        }
+        return true;
     }
 
     /**
@@ -158,9 +168,12 @@ public class PaperTradingService {
         record.setRecoveryAttempts((record.getRecoveryAttempts() == null ? 0 : record.getRecoveryAttempts()) + 1);
         record.setLastRecoveryAt(LocalDateTime.now(ZoneOffset.UTC));
         record.setExecutionStatus("FAILED");
+        record.setPaperSettled(true);
         record.setErrorMessage(message == null ? "PAPER 执行未确认" : message);
         record.setUpdatedAt(record.getLastRecoveryAt());
-        executionRecordMapper.updateById(record);
+        if (executionRecordMapper.updateById(record) != 1) {
+            throw new IllegalStateException("PAPER 开仓失败状态持久化失败");
+        }
         return true;
     }
 
@@ -170,6 +183,12 @@ public class PaperTradingService {
     @Transactional
     public QuantPosition recordOpenFill(Long credentialId, String idempotencyKey, String symbol, String direction, BigDecimal quantity, BigDecimal entryPrice, int leverage) {
         QuantExecutionRecord record = lockExecution(credentialId, idempotencyKey);
+        if ("FAILED".equalsIgnoreCase(record.getExecutionStatus())) {
+            throw new IllegalStateException("PAPER 开仓执行已失败，禁止创建成交持仓");
+        }
+        if (!"CONFIRMED".equalsIgnoreCase(record.getExecutionStatus())) {
+            throw new IllegalStateException("PAPER 开仓执行尚未确认，禁止结算成交");
+        }
         // 重放相同成交事件时只返回既有结果，不重复生成持仓或扣减保证金。
         if (Boolean.TRUE.equals(record.getPaperSettled())) {
             return positionMapper.selectOne(new LambdaQueryWrapper<QuantPosition>().eq(QuantPosition::getCredentialId, credentialId).eq(QuantPosition::getSymbol, symbol).eq(QuantPosition::getPositionSide, direction));
@@ -205,6 +224,12 @@ public class PaperTradingService {
     @Transactional
     public PaperCloseSettlement settlePaperExecution(Long credentialId, String idempotencyKey, Long positionId, BigDecimal quantity, BigDecimal fillPrice) {
         QuantExecutionRecord record = lockExecution(credentialId, idempotencyKey);
+        if ("FAILED".equalsIgnoreCase(record.getExecutionStatus())) {
+            throw new IllegalStateException("PAPER 平仓执行已失败，禁止结算平仓");
+        }
+        if (!"CONFIRMED".equalsIgnoreCase(record.getExecutionStatus())) {
+            throw new IllegalStateException("PAPER 平仓执行尚未确认，禁止结算平仓");
+        }
         // 幂等保护：已结算的平仓不得再次释放保证金或累计已实现盈亏。
         if (Boolean.TRUE.equals(record.getPaperSettled())) {
             QuantPosition current = positionId == null ? null : positionMapper.selectById(positionId);
