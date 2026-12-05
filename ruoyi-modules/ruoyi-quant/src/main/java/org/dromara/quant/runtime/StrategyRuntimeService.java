@@ -2975,7 +2975,11 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                 if (decisionLogs != null && filledOpen != null) {
                     decisionLogs.order(runtime.credential.getId(), filledOpen);
                 }
-                if (filledOpen == null || !"FILLED".equalsIgnoreCase(filledOpen.status()) || filledOpen.executedQuantity() == null || filledOpen.executedQuantity().signum() <= 0 || runtime.position.getQuantity().compareTo(filledOpen.executedQuantity()) > 0 || !direction.equalsIgnoreCase(runtime.position.getPositionSide())) {
+                if (filledOpen == null || !"FILLED".equalsIgnoreCase(filledOpen.status())
+                    || !matchesConfirmedOpenOrder(filledOpen, runtime.symbol.getSymbol(), direction, executionResult.orderId(), executionResult.clientOrderId())
+                    || filledOpen.executedQuantity() == null || filledOpen.executedQuantity().signum() <= 0
+                    || runtime.position.getQuantity().compareTo(filledOpen.executedQuantity()) > 0
+                    || !direction.equalsIgnoreCase(runtime.position.getPositionSide())) {
                     state.setRecoveryRequired(true);
                     state.setUnsafeRecovery(true);
                     stateService.save(state);
@@ -4677,6 +4681,21 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
             && symbol.equalsIgnoreCase(position.symbol()) && position.quantity() != null && position.quantity().signum() == 0);
     }
 
+    static boolean matchesConfirmedOpenOrder(ExchangeGateway.OrderSnapshot order, String symbol, String direction,
+                                             Long expectedOrderId, String expectedClientOrderId) {
+        if (order == null || symbol == null || direction == null || order.orderId() == null
+            || !symbol.equalsIgnoreCase(order.symbol())
+            || expectedOrderId == null && (expectedClientOrderId == null || expectedClientOrderId.isBlank())
+            || expectedOrderId != null && !expectedOrderId.equals(order.orderId())
+            || expectedClientOrderId != null && !expectedClientOrderId.isBlank()
+                && !expectedClientOrderId.equals(order.clientOrderId())) {
+            return false;
+        }
+        String expectedSide = "LONG".equalsIgnoreCase(direction) ? "BUY"
+            : "SHORT".equalsIgnoreCase(direction) ? "SELL" : null;
+        return expectedSide != null && expectedSide.equalsIgnoreCase(order.side());
+    }
+
     private static boolean hasExactPendingOrderIdentity(ExchangeGateway.OrderSnapshot order, String symbol, Long expectedOrderId,
                                                          String expectedClientOrderId) {
         return order != null && symbol.equalsIgnoreCase(order.symbol()) && order.orderId() != null
@@ -5187,8 +5206,16 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
                     runtime.state.setPositionId(runtime.position.getId());
                     runtime.state.setPositionQty(runtime.position.getQuantity());
                     runtime.state.setEntryPrice(runtime.position.getEntryPrice());
-                    if (order.executedQuantity() == null || order.executedQuantity().signum() <= 0 || runtime.state.getDirection() == null
-                        || !runtime.state.getDirection().equalsIgnoreCase(runtime.position.getPositionSide()) || runtime.position.getQuantity().compareTo(order.executedQuantity()) > 0) {
+                    Long expectedOpenOrderId = runtime.state.getPendingOrderId() == null && execution != null
+                        ? execution.getExchangeOrderId() : runtime.state.getPendingOrderId();
+                    String expectedOpenClientOrderId = runtime.state.getPendingClientOrderId() == null && execution != null
+                        ? execution.getClientOrderId() : runtime.state.getPendingClientOrderId();
+                    if (!matchesConfirmedOpenOrder(order, runtime.symbol.getSymbol(), runtime.state.getDirection(),
+                            expectedOpenOrderId, expectedOpenClientOrderId)
+                        || order.executedQuantity() == null || order.executedQuantity().signum() <= 0
+                        || runtime.state.getDirection() == null
+                        || !runtime.state.getDirection().equalsIgnoreCase(runtime.position.getPositionSide())
+                        || runtime.position.getQuantity().compareTo(order.executedQuantity()) > 0) {
                         runtime.state.setRecoveryRequired(true);
                         runtime.state.setUnsafeRecovery(true);
                         stateService.save(runtime.state);
