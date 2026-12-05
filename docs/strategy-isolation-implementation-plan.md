@@ -2193,3 +2193,103 @@ Run 387（`47548105113`，commit `98b826bb47f3cf23fde9c4d854407c3a31f2fd81`）�
 - 总体代码/方案进度：38.3%，按 12 阶段等权计算：`(4 + 0.60) / 12`。
 - 完整验收进度：33.3%；阶段 4 仍未最终验收。
 - 本轮文档提交后，HEAD 以 GitHub 返回的提交 SHA 为准。
+
+
+## 5AN. Runtime 人工退出命令载体与消费机制核查（2026-12-06）
+
+### 本轮核查范围
+
+继续检查 Redis 队列/PubSub、运行时调度、持仓状态字段和执行账本，判断是否必须新增命令表，以及是否已有可恢复的命令承载机制：
+
+- `QueueUtils` / `RedisUtils`
+- `StrategyRuntimeScheduler`
+- `LivePositionEventCoordinator`
+- `QuantStrategyPositionState` / `StrategyPositionStateService` / Mapper XML
+- `QuantExecutionRecord` / `QuantExecutionRecordMapper.xml`
+- `StrategyRuntimeLedgerMapper.xml`
+- `StrategyRuntimeService`
+
+### 消息/队列机制核查结论
+
+1. `RedisUtils.publish/subscribe` 使用 Redisson `RTopic`，属于 Pub/Sub 通知；运行时调度器自身也明确承认 Redis Pub/Sub 断连期间通知可能丢失，并以数据库版本轮询兜底。因此不能将 Pub/Sub 作为唯一人工退出命令存储或交付机制。
+2. `QueueUtils` 提供 Redisson `RBlockingQueue` 和 `subscribeOnElements`，Redis 队列内容可跨应用进程保留，但该工具没有与 MySQL 持仓状态/订单预派发意图组成同一事务的能力，也没有本项目层面的命令状态、业务确认、租约 fencing、UNKNOWN 恢复协议。不能直接把队列 offer 成功当作退出命令已可靠受理。
+3. `LivePositionEventCoordinator` 的 pending 集合和 retry map 是 JVM 内存态，只适用于可由全量账户快照重建的行情/对账触发信号，不适合承载唯一且不可丢失的人工交易意图。
+4. `StrategyRuntimeScheduler` 已有固定周期监督、租约续约和持仓对账调度，可作为唤醒/扫描触发点，但不能单独保证命令消费正确；最终消费仍必须由当前 Runtime 持有者在实例同步区内执行，并在派发边界再次核验 lease epoch。
+5. `quant_execution_record` 记录的是执行预留/派发阶段的幂等执行事实，现有模型没有 `position_id` / `position_cycle_key` / 人工命令目标数量等字段；它不适合在没有重复派生执行记录的情况下充当新的前置人工命令表。
+
+### 现有持仓状态可复用字段
+
+`quant_strategy_position_state` 已具备持久化承载人工退出意图的字段：
+
+- `status`
+- `position_id`
+- `position_cycle_key`
+- `position_qty`
+- `pending_action`
+- `pending_idempotency_key`
+- `pending_target_quantity`
+- `pending_client_order_id`
+- `pending_order_id`
+- `recovery_required`
+- `unsafe_recovery`
+- `version`
+
+`StrategyPositionStateService.findUnclosed()` 已能查询非 CLOSED 且有持仓、pending action 或保护清理状态的记录。现有 mapper 已使用 version + 状态 + 幂等键 + 周期键条件更新处理 OPEN_PENDING 恢复，这提供了可沿用的 CAS SQL 模式。
+
+### 最小可行架构结论
+
+当前优先方案是不新增命令表、不使用 Redis 队列作为事实源，而是将现有持仓状态作为持久化命令载体：
+
+1. 人工定向请求在事务内通过单条 CAS UPDATE 将精确目标周期从 OPEN 改为专用人工退出待消费状态（例如明确的 `MANUAL_CLOSE_PENDING`），写入 `pending_action=MANUAL_CLOSE`、稳定幂等键和 `pending_target_quantity`；同时要求 pending/恢复门禁为空、持仓 ID/周期/数量/version 全部匹配。
+2. 该状态变化本身就是可恢复的命令事实。提交事务后可发 Spring/Redis 事件仅用于加速唤醒；通知丢失不影响命令，因为当前 Runtime 的定时扫描会从数据库重建待消费命令。
+3. Runtime 调度/扫描只选择自己当前持有有效租约的实例；在实例同步区内重新加载状态、校验版本/周期/数量和恢复门禁，避免同一 Runtime 同时发出策略退出与人工退出。
+4. Runtime 将人工退出动作转为现有策略 CLOSE 执行流程，继续使用现有派发票据、预派发意图、执行记录、订单意图和成交投影，不让 HTTP 线程直接调用交易所。
+5. 订单进入 UNKNOWN/部分成交时保持 pending 和恢复阻断；只有精确交易所订单/成交事实证明后，才更新持仓数量、保护单和公共平仓后置动作。明确未发送且可证明的失败才允许通过 CAS 释放或恢复预留。
+6. 由于当前 `findUnclosed()` 和 Runtime 主循环把 pending action 作为通用暂停门禁，不能仅增加一个新的 pending_action 常量就认为 Runtime 会自动执行；必须新增受控的 Runtime 消费分支，并证明该分支不会绕过原有策略退出判断、订单恢复和租约校验。
+
+### 实施前仍需完成的安全核验
+
+- `pending_target_quantity` 是否在所有状态持久化路径中保留，以及是否被其他 OPEN/CLOSE 路径覆盖/清除。
+- Runtime 主循环对 pending action 的具体门禁位置，以及当前 CLOSE 处理函数能否接收明确的外部命令目标数量，而不是重新计算策略退出信号。
+- 活跃 Runtime 与实例级锁的取得/释放时序；若命令在实例未运行时到达，必须等 Runtime 启动、完成持仓/租约恢复后再消费。
+- CAS 预留、Runtime 消费、执行记录创建、预派发意图写入之间的事务边界和 crash window。
+- PAPER 模式下人工命令应使用同一持仓状态命令事实，但结算必须仍使用 PAPER 实际成交事实，不得将 LIVE 订单流程复用到 PAPER。
+
+### 本轮决定与验证
+
+- 本轮仅完成静态核查并明确“复用 position_state 持久化命令事实 + Runtime 数据库轮询消费”的候选最小方案；未修改生产代码、SQL 或 API。
+- 没有新增 CI Run；最近可确认的 Java 25 定向 CI 为 Run 390（47548782760），88 项定向测试 SUCCESS，验证 SHA：`11f40ebdab3cd4fb17a2b8faf97d5c4f1742bc99`。
+- 当前分支代码 HEAD 仍为 `3a85a83778171502fc0d0f6c28798ffc29bc6e18`，上一轮文档提交为 `9dce0778cd01b74a64ec0d8479ae86e0423db413`；本轮文档提交后以 GitHub 返回 SHA 为准。
+
+### 阶段 4 子任务更新
+
+| 子任务 | 进度 | 状态 |
+|---|---:|---|
+| 4A 平仓调用链审查 | 100% | 完成 |
+| 4B PAPER 平仓事实持久化 | 100% | Run 344 通过；MySQL 8.x 实测待完成 |
+| 4C-1 类型化平仓事实契约 | 100% | Run 344 通过 |
+| 4C-2 平仓事件幂等 | 92% | 保护成交数量及周期归属已收紧；人工订单归属待实现 |
+| 4C-3 通知入口统一 | 90% | Run 390 定向通知失败重试通过；完整重放/SMTP 集成待完成 |
+| 4D Runtime 后置动作统一 | 88% | 普通策略、异步恢复和保护退出已接入；人工命令消费及成交归属待实现 |
+| 4E 手动平仓接入 | 80% | 已确定优先复用 position_state 承载命令；CAS 预留和 Runtime 消费未实现 |
+| 4F 定向测试与最终验收 | 55% | Run 390 的 88 项定向测试通过；新增人工命令场景、全量测试及 MySQL 8.x 实测待完成 |
+
+### 最新 12 阶段进度
+
+| 阶段 | 工作内容 | 代码/方案进度 | 状态 |
+|---|---|---:|---|
+| 0 | 基线盘点 | 100% | 已完成（静态盘点） |
+| 1 | 分支与回归保护 | 100% | 已完成 |
+| 2 | 策略边界与最小契约 | 100% | 已完成（定向 CI） |
+| 3 | 统一开仓生命周期 | 100% | 已完成（Run 336） |
+| 4 | 统一平仓生命周期 | 60% | 进行中；已找到复用 position_state 持久化人工命令的候选方案，Runtime 安全消费和 CAS 尚未实现 |
+| 5 | 保护单执行与管理 | 0% | 未开始 |
+| 6 | 订单、成交、账本和日志 | 0% | 未开始 |
+| 7 | 统一通知 | 0% | 未开始（阶段 4 已接入平仓通知 Outbox 和定向失败重试） |
+| 8 | 公共恢复与策略恢复 | 0% | 未开始（阶段 4 已接入既有异步平仓恢复路径） |
+| 9 | 后端策略隔离收口 | 0% | 未开始 |
+| 10 | UI 适配 | 0% | 未开始 |
+| 11 | 全量测试与上线验收 | 0% | 未开始 |
+
+- 总体代码/方案进度：38.3%，按 12 阶段等权计算：`(4 + 0.60) / 12`。
+- 完整验收进度：33.3%；阶段 4 仍未最终验收。
