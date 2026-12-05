@@ -589,7 +589,7 @@ public class QuantTradeNotificationService {
             + "账户权益: " + (account == null ? "待核实" : amount2(account.marginBalance()) + " " + asset) + "\n"
             + "可用余额: " + (account == null ? "待核实" : amount2(account.availableBalance()) + " " + asset) + "\n"
             + "时间: " + LocalDateTime.now();
-        return sendCloseOnce(credential.getId(), orderId, subject, content, eventKey);
+        return send(credential.getId(), subject, content, eventKey);
     }
 
     private static boolean withinCloseSnapshotWindow(Instant closeTime) {
@@ -984,61 +984,6 @@ public class QuantTradeNotificationService {
         }
     }
 
-    private boolean sendCloseOnce(Long credentialId, Long orderId, String subject, String content, String eventKey) {
-        eventKey = eventKey == null || eventKey.isBlank() ? "CLOSE:ORDER:" + orderId : eventKey;
-        try {
-            long systemCount = notificationMapper.selectCount(new LambdaQueryWrapper<QuantNotification>()
-                .eq(QuantNotification::getCredentialId, credentialId).eq(QuantNotification::getChannel, "SYSTEM")
-                .eq(QuantNotification::getEventKey, eventKey));
-            if (systemCount == 0) {
-                QuantNotification systemNotification = new QuantNotification();
-                systemNotification.setCredentialId(credentialId);
-                systemNotification.setChannel("SYSTEM");
-                systemNotification.setRecipient("TERMINAL");
-                systemNotification.setEventKey(eventKey);
-                systemNotification.setSubject(subject);
-                systemNotification.setContent(content);
-                systemNotification.setStatus("PENDING");
-                systemNotification.setRetryCount(0);
-                systemNotification.setNextRetryAt(LocalDateTime.now());
-                systemNotification.setCreatedAt(LocalDateTime.now());
-                if (notificationMapper.insert(systemNotification) != 1) {
-                    return false;
-                }
-                if (systemNotification.getId() != null) {
-                    dispatchNotification(systemNotification.getId());
-                }
-            }
-            List<String> emailRecipients = recipients(credentialId);
-            for (String email : emailRecipients) {
-                long emailCount = notificationMapper.selectCount(new LambdaQueryWrapper<QuantNotification>()
-                    .eq(QuantNotification::getCredentialId, credentialId).eq(QuantNotification::getChannel, "EMAIL")
-                    .eq(QuantNotification::getRecipient, email).eq(QuantNotification::getEventKey, eventKey));
-                if (emailCount > 0) {
-                    continue;
-                }
-                QuantNotification emailNotification = new QuantNotification();
-                emailNotification.setCredentialId(credentialId);
-                emailNotification.setChannel("EMAIL");
-                emailNotification.setRecipient(email);
-                emailNotification.setEventKey(eventKey);
-                emailNotification.setSubject(subject);
-                emailNotification.setContent(content);
-                emailNotification.setStatus("PENDING");
-                emailNotification.setRetryCount(0);
-                emailNotification.setNextRetryAt(LocalDateTime.now());
-                emailNotification.setCreatedAt(LocalDateTime.now());
-                if (notificationMapper.insert(emailNotification) != 1) {
-                    return false;
-                }
-            }
-            return true;
-        } catch (RuntimeException ex) {
-            log.error("平仓通知 Outbox 写入失败 credentialId={} orderId={}", credentialId, orderId, ex);
-            return false;
-        }
-    }
-
     private void enqueuePendingCloseFact(QuantStrategy strategy, QuantCredential credential, String symbol, String direction, BigDecimal requestedQuantity,
                                          BigDecimal entryPrice, Long orderId, String quoteAsset, BigDecimal maximumReturnRate, String closeType, String reason) {
         enqueuePendingCloseFact(strategy, credential, symbol, direction, requestedQuantity, entryPrice, orderId, null, null, quoteAsset,
@@ -1423,7 +1368,8 @@ public class QuantTradeNotificationService {
         send(credentialId, subject, content, null);
     }
 
-    private void send(Long credentialId, String subject, String content, String eventKey) {
+    private boolean send(Long credentialId, String subject, String content, String eventKey) {
+        boolean persisted = true;
         // 站内消息也走 Outbox，避免即时推送失败后仍被误标记为已发送。
         QuantNotification systemNotification = new QuantNotification();
         systemNotification.setCredentialId(credentialId);
@@ -1437,13 +1383,13 @@ public class QuantTradeNotificationService {
         systemNotification.setNextRetryAt(LocalDateTime.now());
         systemNotification.setCreatedAt(LocalDateTime.now());
         try {
-            notificationMapper.insert(systemNotification);
-            if (systemNotification.getId() != null) {
+            if (notificationMapper.insert(systemNotification) == 1 && systemNotification.getId() != null) {
                 dispatchNotification(systemNotification.getId());
             }
         } catch (org.springframework.dao.DuplicateKeyException duplicate) {
             log.debug("量化交易站内通知已存在，忽略重复事件 credentialId={} eventKey={}", credentialId, eventKey);
         } catch (RuntimeException ex) {
+            persisted = false;
             log.error("量化交易站内通知入队或即时投递失败 credentialId={} subject={}", credentialId, subject, ex);
         }
 
@@ -1452,11 +1398,11 @@ public class QuantTradeNotificationService {
             recipients = recipients(credentialId);
         } catch (RuntimeException ex) {
             log.error("量化交易通知邮箱解析失败 credentialId={} subject={}", credentialId, subject, ex);
-            return;
+            return false;
         }
         if (recipients.isEmpty()) {
             log.warn("未配置量化交易通知邮箱，邮件未发送: subject={}", subject);
-            return;
+            return persisted;
         }
         for (String email : recipients) {
             QuantNotification notification = new QuantNotification();
@@ -1471,18 +1417,19 @@ public class QuantTradeNotificationService {
             notification.setNextRetryAt(LocalDateTime.now());
             notification.setCreatedAt(LocalDateTime.now());
             try {
-                notificationMapper.insert(notification);
-                if (notification.getId() != null) {
+                if (notificationMapper.insert(notification) == 1 && notification.getId() != null) {
                     dispatchNotification(notification.getId());
                 }
                 // 邮件网络请求在独立线程执行；定时任务负责失败重试和异常恢复。
             } catch (org.springframework.dao.DuplicateKeyException duplicate) {
                 log.debug("量化交易邮件通知已存在，忽略重复事件 credentialId={} recipient={} eventKey={}", credentialId, email, eventKey);
             } catch (RuntimeException ex) {
+                persisted = false;
                 // Outbox 入库本身失败时不能影响交易，但必须留下高优先级错误日志。
                 log.error("量化交易通知 Outbox 写入失败 credentialId={} recipient={} subject={}", credentialId, email, subject, ex);
             }
         }
+        return persisted;
     }
 
     /**
