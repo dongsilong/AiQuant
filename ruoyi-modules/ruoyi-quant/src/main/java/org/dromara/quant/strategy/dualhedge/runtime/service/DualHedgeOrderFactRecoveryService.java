@@ -446,8 +446,8 @@ public class DualHedgeOrderFactRecoveryService {
             && pendingState != null && pendingState.getPositionId() != null
             && round.getHedgeRoundKey().equals(pendingState.getStrategyCycleKey())
             && DualHedgePositionCycleKey.of(round.getHedgeRoundKey(), leg).equals(pendingState.getPositionCycleKey())) {
-            String closeType = protectionSummary.hardStopExecutedQuantity().signum() > 0
-                ? "EXCHANGE_PROTECTION" : "FIRST_TAKE_PROFIT";
+            String closeType = protectionSummary.firstTakeProfitExecutedQuantity().signum() > 0
+                ? "FIRST_TAKE_PROFIT" : "EXCHANGE_PROTECTION";
             closeLifecycleService.notifyStrategyOrderClose(pendingState, ledgerCredential, round.getStrategyId(),
                 round.getInstanceId(), round.getSymbol(), protectionSummary.totalExecutedQuantity(),
                 closeType, "双开策略恢复确认保护单部分成交，剩余持仓继续保护");
