@@ -114,10 +114,11 @@ public class TradeExecutionApplicationService {
                 credential.getId(), request.getIdempotencyKey(), position.getId(), request.getQuantity(), closePrice);
             var paperAccount = paperTradingService.find(credential.getId());
             String direction = position.getQuantity().signum() < 0 || "SHORT".equalsIgnoreCase(position.getPositionSide()) ? "SHORT" : "LONG";
-            notificationService.notifyClosePaper(null, credential, request.getSymbol(), direction, request.getQuantity(),
-                position.getEntryPrice(), closePrice, settlement.realizedPnl(), symbol.getQuoteAsset(),
+            notificationService.notifyClosePaper(null, credential, request.getSymbol(), direction, settlement.closedQuantity(),
+                position.getEntryPrice(), settlement.fillPrice(), settlement.realizedPnl(), symbol.getQuoteAsset(),
                 paperAccount == null ? null : paperAccount.getBalance(), paperAccount == null ? null : paperAccount.getAvailableBalance(),
-                paperAccount == null ? null : paperAccount.getUnrealizedPnl(), "MANUAL", "手动平仓");
+                paperAccount == null ? null : paperAccount.getUnrealizedPnl(), null, null, java.time.Instant.now(), null,
+                "MANUAL", "手动平仓", request.getIdempotencyKey());
             recordManualClose(request, credential, "FILLED", "手动平仓", position.getPositionSide(), closePrice, true);
             return result;
         }
@@ -136,7 +137,8 @@ public class TradeExecutionApplicationService {
             String direction = position.quantity().signum() < 0 || "SHORT".equalsIgnoreCase(position.side()) ? "SHORT" : "LONG";
             try {
                 notificationService.notifyCloseByOrder(null, credential, request.getSymbol(), direction, request.getQuantity(),
-                    position.entryPrice(), result.orderId(), symbol.getQuoteAsset(), "MANUAL", "手动平仓");
+                    position.entryPrice(), result.orderId(), symbol.getQuoteAsset(), null, null, null, "MANUAL", "手动平仓",
+                    request.getIdempotencyKey());
             } catch (RuntimeException ex) {
                 // 平仓事实已提交，通知查询失败不得把成功的交易伪装成执行失败。
                 org.slf4j.LoggerFactory.getLogger(TradeExecutionApplicationService.class)

@@ -373,7 +373,7 @@ public class QuantTradeNotificationService {
             positionCycleKey, symbol, direction, requestedQuantity);
         if (orderId != null) {
             notifyCloseByOrder(strategy, credential, symbol, direction, requestedQuantity, entryPrice, orderId, quoteAsset,
-                maximumReturnRate, openTime, triggerReturnRate, closeType, reason);
+                maximumReturnRate, openTime, triggerReturnRate, closeType, reason, eventKey);
             return;
         }
         enqueuePendingCloseFact(strategy, credential, symbol, direction, requestedQuantity, entryPrice, null, strategyInstanceId,
@@ -414,13 +414,21 @@ public class QuantTradeNotificationService {
     public void notifyCloseByOrder(QuantStrategy strategy, QuantCredential credential, String symbol, String direction, BigDecimal requestedQuantity,
                                   BigDecimal entryPrice, Long orderId, String quoteAsset, BigDecimal maximumReturnRate, Instant openTime,
                                   BigDecimal triggerReturnRate, String closeType, String reason) {
+        notifyCloseByOrder(strategy, credential, symbol, direction, requestedQuantity, entryPrice, orderId, quoteAsset,
+            maximumReturnRate, openTime, triggerReturnRate, closeType, reason, null);
+    }
+
+    public void notifyCloseByOrder(QuantStrategy strategy, QuantCredential credential, String symbol, String direction, BigDecimal requestedQuantity,
+                                  BigDecimal entryPrice, Long orderId, String quoteAsset, BigDecimal maximumReturnRate, Instant openTime,
+                                  BigDecimal triggerReturnRate, String closeType, String reason, String eventKey) {
         if (credential == null || orderId == null || entryPrice == null || entryPrice.signum() <= 0) {
             log.warn("平仓成交通知暂缓：缺少账户、订单或开仓价 credentialId={} symbol={} orderId={}",
                 credential == null ? null : credential.getId(), symbol, orderId);
             return;
         }
+        String resolvedEventKey = eventKey == null || eventKey.isBlank() ? "CLOSE:ORDER:" + orderId : eventKey;
         QuantNotification pendingTask = enqueuePendingCloseFact(strategy, credential, symbol, direction, requestedQuantity, entryPrice,
-            orderId, null, null, quoteAsset, maximumReturnRate, openTime, triggerReturnRate, closeType, reason);
+            orderId, null, null, quoteAsset, maximumReturnRate, openTime, triggerReturnRate, closeType, reason, resolvedEventKey);
         if (pendingTask == null) {
             log.error("平仓通知待核验任务未能持久化，跳过即时核验以避免产生不可恢复的通知事实 credentialId={} symbol={} orderId={}",
                 credential.getId(), symbol, orderId);
@@ -428,7 +436,7 @@ public class QuantTradeNotificationService {
         }
         try {
             if (tryNotifyCloseByOrder(strategy, credential, symbol, direction, requestedQuantity, entryPrice, orderId, quoteAsset,
-                maximumReturnRate, openTime, triggerReturnRate, closeType, reason)) {
+                maximumReturnRate, openTime, triggerReturnRate, closeType, reason, resolvedEventKey)) {
                 markCloseFactSent(pendingTask);
             } else {
                 log.warn("平仓成交事实暂未完整确认，保留后台补偿任务 credentialId={} symbol={} orderId={}",
@@ -441,7 +449,7 @@ public class QuantTradeNotificationService {
 
     private boolean tryNotifyCloseByOrder(QuantStrategy strategy, QuantCredential credential, String symbol, String direction, BigDecimal requestedQuantity,
                                           BigDecimal entryPrice, Long orderId, String quoteAsset, BigDecimal maximumReturnRate, Instant openTime,
-                                          BigDecimal triggerReturnRate, String closeType, String reason) {
+                                          BigDecimal triggerReturnRate, String closeType, String reason, String eventKey) {
         if (credential == null || orderId == null || entryPrice == null || entryPrice.signum() <= 0 || requestedQuantity == null
             || requestedQuantity.signum() <= 0) {
             return false;
@@ -581,7 +589,7 @@ public class QuantTradeNotificationService {
             + "账户权益: " + (account == null ? "待核实" : amount2(account.marginBalance()) + " " + asset) + "\n"
             + "可用余额: " + (account == null ? "待核实" : amount2(account.availableBalance()) + " " + asset) + "\n"
             + "时间: " + LocalDateTime.now();
-        return sendCloseOnce(credential.getId(), orderId, subject, content);
+        return sendCloseOnce(credential.getId(), orderId, subject, content, eventKey);
     }
 
     private static boolean withinCloseSnapshotWindow(Instant closeTime) {
@@ -976,8 +984,8 @@ public class QuantTradeNotificationService {
         }
     }
 
-    private boolean sendCloseOnce(Long credentialId, Long orderId, String subject, String content) {
-        String eventKey = "CLOSE:ORDER:" + orderId;
+    private boolean sendCloseOnce(Long credentialId, Long orderId, String subject, String content, String eventKey) {
+        eventKey = eventKey == null || eventKey.isBlank() ? "CLOSE:ORDER:" + orderId : eventKey;
         try {
             long systemCount = notificationMapper.selectCount(new LambdaQueryWrapper<QuantNotification>()
                 .eq(QuantNotification::getCredentialId, credentialId).eq(QuantNotification::getChannel, "SYSTEM")

@@ -265,7 +265,7 @@ class QuantTradeNotificationServiceTest {
             new ExchangeGateway.AccountSnapshot(new BigDecimal("1000"), new BigDecimal("900"), new BigDecimal("1003"), new BigDecimal("3")));
 
         service.notifyCloseByOrder(null, credential, "BTCUSDT", "LONG", BigDecimal.valueOf(2), BigDecimal.valueOf(100),
-            99L, "USDT", new BigDecimal("5.86351456"), "MANUAL", "test close");
+            99L, "USDT", new BigDecimal("5.86351456"), null, null, "MANUAL", "test close", "manual-close-99");
 
         var rows = ArgumentCaptor.forClass(QuantNotification.class);
         verify(mapper, times(3)).insert(rows.capture());
@@ -276,6 +276,8 @@ class QuantTradeNotificationServiceTest {
         var snapshotTask = notifications.stream().filter(row -> "FACT_PENDING".equals(row.getChannel())
             && "SNAPSHOT:BTCUSDT:99".equals(row.getRecipient())).findFirst().orElseThrow();
         assertEquals("SENT", factTask.getStatus());
+        assertEquals("manual-close-99", factTask.getEventKey());
+        assertEquals("manual-close-99", notifications.stream().filter(row -> "SYSTEM".equals(row.getChannel())).findFirst().orElseThrow().getEventKey());
         assertEquals("SENT", snapshotTask.getStatus());
         verify(mapper, atLeastOnce()).updateById(Collections.singleton(argThat(updated -> "SENT".equals(updated.getStatus()) && "FACT_PENDING".equals(updated.getChannel()))));
         verify(jdbc).updateIncompleteCloseEquity(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any());

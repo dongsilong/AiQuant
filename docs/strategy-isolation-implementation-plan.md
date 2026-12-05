@@ -1394,3 +1394,44 @@ Run 336 关键测试摘要：
 - 根因不是 Surefire 标签过滤，而是 `ruoyi-modules/ruoyi-quant/pom.xml` 的 `strategy-market-data-contract-tests` profile 使用 `maven-compiler-plugin.testIncludes` 白名单；只把类加入工作流 `-Dtest` 不足以编译/执行该测试。
 - 已将 `QuantTradeNotificationServiceTest.java` 加入 profile 的 `testIncludes`。配合前一提交的 workflow `-Dtest` 清单，下一次 Java 25 CI 才会真正运行该测试类。
 - 本轮新增的通知幂等测试仍未获得执行结果；以 Run 348 的结果为准。
+
+## 5AA. 手动平仓事件键贯通（2026-12-06）
+
+- `TradeExecutionApplicationService`：PAPER 手动平仓通知改用 `PaperCloseSettlement` 的 `closedQuantity`、`fillPrice`、`realizedPnl`，并将 `ClosePositionRequest.idempotencyKey` 传给通知；交易所手动平仓同样传递原始请求幂等键。
+- `QuantTradeNotificationService`：增加带 `eventKey` 的订单平仓通知重载；策略平仓解析到订单 ID 时继续传递策略原始执行键；FACT_PENDING、SYSTEM、EMAIL 使用同一事件键。既有调用不传事件键时仍回退到 `CLOSE:ORDER:<orderId>`，保持兼容。
+- `QuantTradeNotificationServiceTest`：扩展已存在的交易所成交事实测试，断言手动事件键写入 FACT_PENDING 与 SYSTEM Outbox。
+- Run 348（47543477927）在 GitHub API 中仍为 in_progress，updated_at 停留在 2026-12-05 16:41Z；作业日志接口返回 404，无法确认该轮是否实际结束。不能把它计为通过。
+- 本轮代码已生成 Git blobs，尚待提交和 Java 25 CI 验证。
+
+### 阶段 4 子任务更新
+
+| 子任务 | 进度 | 状态 |
+|---|---:|---|
+| 4A 平仓调用链审查 | 100% | 完成 |
+| 4B PAPER 平仓事实持久化 | 100% | Run 344 通过 |
+| 4C-1 类型化平仓事实契约 | 100% | Run 344 通过 |
+| 4C-2 平仓事件幂等 | 75% | 策略、订单、PAPER、手动事件键路径已接入，待本轮 CI 验证和外部持仓边界测试 |
+| 4C-3 通知入口统一 | 0% | 未完成 |
+| 4D Runtime 后置动作统一 | 0% | 未完成 |
+| 4E 手动平仓接入 | 50% | 手动平仓事件键和 PAPER 结算事实已接入；公共平仓后置动作仍待统一 |
+| 4F 定向测试与最终验收 | 0% | 未完成 |
+
+### 最新 12 阶段进度
+
+| 阶段 | 工作内容 | 代码/方案进度 | 状态 |
+|---|---|---:|---|
+| 0 | 基线盘点 | 100% | 已完成（静态盘点） |
+| 1 | 分支与回归保护 | 100% | 已完成 |
+| 2 | 策略边界与最小契约 | 100% | 已完成（定向 CI） |
+| 3 | 统一开仓生命周期 | 100% | 已完成（Run 336） |
+| 4 | 统一平仓生命周期 | 30% | 进行中；本轮手动事件键路径待 CI |
+| 5 | 保护单执行与管理 | 0% | 未开始 |
+| 6 | 订单、成交、账本和日志 | 0% | 未开始 |
+| 7 | 统一通知 | 0% | 未开始 |
+| 8 | 公共恢复与策略恢复 | 0% | 未开始 |
+| 9 | 后端策略隔离收口 | 0% | 未开始 |
+| 10 | UI 适配 | 0% | 未开始 |
+| 11 | 全量测试与上线验收 | 0% | 未开始 |
+
+- 总体代码/方案进度：35.8%，按 12 个阶段等权计算：`(4 + 0.30) / 12`。
+- 完整验收阶段进度：33.3%；阶段 4 尚未完成最终验收。
