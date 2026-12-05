@@ -198,7 +198,7 @@ class StrategyPositionStateServiceTest {
         @SuppressWarnings("unchecked")
         LambdaQueryWrapper<QuantStrategyPositionState> lambdaQuery =
             (LambdaQueryWrapper<QuantStrategyPositionState>) query.getValue();
-        assertTrue(lambdaQuery.getParamNameValuePairs().containsValue("SINGLE"));
+        assertTrue(queryContainsValue(lambdaQuery, "SINGLE"));
     }
 
     @Test
@@ -316,9 +316,9 @@ class StrategyPositionStateServiceTest {
         @SuppressWarnings("unchecked")
         LambdaQueryWrapper<QuantStrategyPositionState> lambdaQuery =
             (LambdaQueryWrapper<QuantStrategyPositionState>) query.getValue();
-        assertTrue(lambdaQuery.getParamNameValuePairs().containsValue("SINGLE"));
-        assertTrue(!lambdaQuery.getParamNameValuePairs().containsValue("LONG"));
-        assertTrue(!lambdaQuery.getParamNameValuePairs().containsValue("SHORT"));
+        assertTrue(queryContainsValue(lambdaQuery, "SINGLE"));
+        assertTrue(!queryContainsValue(lambdaQuery, "LONG"));
+        assertTrue(!queryContainsValue(lambdaQuery, "SHORT"));
     }
 
     @Test
@@ -332,9 +332,9 @@ class StrategyPositionStateServiceTest {
         @SuppressWarnings("unchecked")
         LambdaQueryWrapper<QuantStrategyPositionState> lambdaQuery =
             (LambdaQueryWrapper<QuantStrategyPositionState>) query.getValue();
-        assertTrue(lambdaQuery.getParamNameValuePairs().containsValue("LONG"));
-        assertTrue(lambdaQuery.getParamNameValuePairs().containsValue("SHORT"));
-        assertTrue(!lambdaQuery.getParamNameValuePairs().containsValue("SINGLE"));
+        assertTrue(queryContainsValue(lambdaQuery, "LONG"));
+        assertTrue(queryContainsValue(lambdaQuery, "SHORT"));
+        assertTrue(!queryContainsValue(lambdaQuery, "SINGLE"));
     }
 
     @Test
@@ -348,9 +348,9 @@ class StrategyPositionStateServiceTest {
         @SuppressWarnings("unchecked")
         LambdaQueryWrapper<QuantStrategyPositionState> lambdaQuery =
             (LambdaQueryWrapper<QuantStrategyPositionState>) query.getValue();
-        assertTrue(lambdaQuery.getParamNameValuePairs().containsValue("SINGLE"));
-        assertTrue(lambdaQuery.getParamNameValuePairs().containsValue("LONG"));
-        assertTrue(lambdaQuery.getParamNameValuePairs().containsValue("SHORT"));
+        assertTrue(queryContainsValue(lambdaQuery, "SINGLE"));
+        assertTrue(queryContainsValue(lambdaQuery, "LONG"));
+        assertTrue(queryContainsValue(lambdaQuery, "SHORT"));
     }
 
     @Test
@@ -364,9 +364,9 @@ class StrategyPositionStateServiceTest {
         @SuppressWarnings("unchecked")
         LambdaQueryWrapper<QuantStrategyPositionState> lambdaQuery =
             (LambdaQueryWrapper<QuantStrategyPositionState>) query.getValue();
-        assertTrue(lambdaQuery.getParamNameValuePairs().containsValue("SINGLE"));
-        assertTrue(lambdaQuery.getParamNameValuePairs().containsValue("LONG"));
-        assertTrue(lambdaQuery.getParamNameValuePairs().containsValue("SHORT"));
+        assertTrue(queryContainsValue(lambdaQuery, "SINGLE"));
+        assertTrue(queryContainsValue(lambdaQuery, "LONG"));
+        assertTrue(queryContainsValue(lambdaQuery, "SHORT"));
     }
 
     @Test
@@ -388,6 +388,11 @@ class StrategyPositionStateServiceTest {
 
         assertEquals("SINGLE", legacy.getLegKey());
         verify(mapper).insert(legacy);
+    }
+
+    private boolean queryContainsValue(LambdaQueryWrapper<?> query, String expected) {
+        return query.getParamNameValuePairs().values().stream().anyMatch(value ->
+            value instanceof java.util.Collection<?> values ? values.contains(expected) : expected.equals(value));
     }
 
     private QuantStrategyPositionState state(String status, String pendingAction, boolean recoveryRequired, boolean unsafeRecovery) {
