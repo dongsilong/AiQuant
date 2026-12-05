@@ -176,7 +176,15 @@ class QuantTradeNotificationServiceTest {
         var task = new QuantNotification();
         task.setId(47L);
         task.setCreatedAt(java.time.LocalDateTime.now());
-        task.setContent(org.dromara.quant.util.QuantJsonMapper.writeMap(java.util.Map.of()));
+        task.setChannel("FACT_PENDING");
+        task.setRecipient("OPEN:102");
+        task.setStatus("PENDING");
+        task.setRetryCount(0);
+        task.setNextRetryAt(java.time.LocalDateTime.now());
+        task.setContent(org.dromara.quant.util.QuantJsonMapper.writeMap(java.util.Map.of(
+            "taskType", "OPEN", "credentialId", "10", "symbol", "BTCUSDT", "direction", "LONG",
+            "orderId", "102", "quantity", "2", "price", "100", "leverage", "5", "openRatio", "0.1",
+            "reason", "test open")));
         when(mapper.selectList(any())).thenReturn(List.of(task));
         when(mapper.claim(eq(47L), any(), any())).thenReturn(1);
         when(mapper.insert(any(QuantNotification.class))).thenAnswer(invocation -> {
@@ -448,7 +456,8 @@ class QuantTradeNotificationServiceTest {
         credential.setRunMode("TESTNET");
 
         service.notifyCloseByStrategyOrder(null, credential, 21L, "cycle-abc", "BTCUSDT", "LONG",
-            BigDecimal.ONE, BigDecimal.valueOf(100), "USDT", null, "EXCHANGE_PROTECTION_OR_EXTERNAL", "protection close");
+            BigDecimal.ONE, BigDecimal.valueOf(100), "USDT", null, null, null,
+            "EXCHANGE_PROTECTION_OR_EXTERNAL", "protection close", "protection-close-21-cycle-abc");
 
         var rows = ArgumentCaptor.forClass(QuantNotification.class);
         verify(mapper).insert(rows.capture());
