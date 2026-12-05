@@ -311,7 +311,7 @@ public class QuantTradeNotificationService {
             enqueuePendingOpenFact(strategy, credential, symbol, direction, quantity, price, leverage, openRatio, orderId, reason);
             return;
         }
-        sendOpenNotification(strategy, credential, symbol, direction, quantity, price, leverage, openRatio, openTime, reason);
+        sendOpenNotification(strategy, credential, symbol, direction, quantity, price, leverage, openRatio, openTime, reason, null);
     }
 
     /**
@@ -409,11 +409,38 @@ public class QuantTradeNotificationService {
         }
     }
 
-    private void sendOpenNotification(QuantStrategy strategy, QuantCredential credential, String symbol, String direction, BigDecimal quantity,
-                                      BigDecimal price, int leverage, BigDecimal openRatio, Instant openTime, String reason) {
+    private boolean sendOpenNotification(QuantStrategy strategy, QuantCredential credential, String symbol, String direction, BigDecimal quantity,
+                                         BigDecimal price, int leverage, BigDecimal openRatio, Instant openTime,
+                                         String reason, String executionKey) {
         String subject = openNotificationSubject(symbol, direction);
         String content = openNotificationContent(strategy, credential, symbol, direction, quantity, price, leverage, openRatio, openTime, reason);
-        send(credential == null ? null : credential.getId(), subject, content);
+        if (executionKey == null || executionKey.isBlank()) {
+            send(credential == null ? null : credential.getId(), subject, content);
+            return true;
+        }
+        if (credential == null || credential.getId() == null) {
+            log.error("开仓通知缺少交易凭证，无法建立幂等 Outbox executionKey={}", executionKey);
+            return false;
+        }
+        boolean queued = enqueueNotificationOnce(credential.getId(), "SYSTEM", "TERMINAL", subject, content,
+            factDedupKey(credential.getId(), "LIVE_OPEN_NOTICE:" + executionKey + ":SYSTEM"));
+        List<String> emailRecipients;
+        try {
+            emailRecipients = recipients(credential.getId());
+        } catch (RuntimeException ex) {
+            log.error("开仓邮件接收人解析失败 credentialId={} executionKey={}", credential.getId(), executionKey, ex);
+            return false;
+        }
+        if (emailRecipients.isEmpty()) {
+            log.warn("开仓系统通知已入队，但未配置邮件接收人，保留开仓通知待核验任务 credentialId={} executionKey={}",
+                credential.getId(), executionKey);
+            return false;
+        }
+        for (String email : emailRecipients) {
+            queued &= enqueueNotificationOnce(credential.getId(), "EMAIL", email, subject, content,
+                factDedupKey(credential.getId(), "LIVE_OPEN_NOTICE:" + executionKey + ":EMAIL:" + email));
+        }
+        return queued;
     }
 
     private static String openNotificationSubject(String symbol, String direction) {
@@ -1460,13 +1487,17 @@ public class QuantTradeNotificationService {
                     if (openTime == null) {
                         retryCloseFactTask(task, "开仓订单成交明细尚未完整，无法确认最早成交时间");
                     } else {
-                        sendOpenNotification(strategy, credential, String.valueOf(data.get("symbol")), String.valueOf(data.get("direction")),
+                        boolean queued = sendOpenNotification(strategy, credential, String.valueOf(data.get("symbol")), String.valueOf(data.get("direction")),
                             decimal(data.get("quantity")), decimal(data.get("price")), Integer.parseInt(String.valueOf(data.get("leverage"))),
-                            decimal(data.get("openRatio")), openTime, String.valueOf(data.get("reason")));
-                        task.setStatus("SENT");
-                        task.setSentAt(LocalDateTime.now());
-                        task.setNextRetryAt(null);
-                        task.setLastError(null);
+                            decimal(data.get("openRatio")), openTime, String.valueOf(data.get("reason")), String.valueOf(data.get("orderId")));
+                        if (queued) {
+                            task.setStatus("SENT");
+                            task.setSentAt(LocalDateTime.now());
+                            task.setNextRetryAt(null);
+                            task.setLastError(null);
+                        } else {
+                            retryCloseFactTask(task, "开仓通知子 Outbox 尚未完整入队");
+                        }
                     }
                 } else {
                 String symbol = String.valueOf(data.get("symbol"));
@@ -1704,13 +1735,17 @@ public class QuantTradeNotificationService {
                             strategy = new QuantStrategy();
                             strategy.setStrategyName(String.valueOf(data.get("strategyName")));
                         }
-                        sendOpenNotification(strategy, credential, String.valueOf(data.get("symbol")), String.valueOf(data.get("direction")),
+                        boolean queued = sendOpenNotification(strategy, credential, String.valueOf(data.get("symbol")), String.valueOf(data.get("direction")),
                             decimal(data.get("quantity")), decimal(data.get("price")), Integer.parseInt(String.valueOf(data.get("leverage"))),
-                            decimal(data.get("openRatio")), openTime, String.valueOf(data.get("reason")));
-                        task.setStatus("SENT");
-                        task.setSentAt(LocalDateTime.now());
-                        task.setNextRetryAt(null);
-                        task.setLastError(null);
+                            decimal(data.get("openRatio")), openTime, String.valueOf(data.get("reason")), String.valueOf(data.get("orderId")));
+                        if (queued) {
+                            task.setStatus("SENT");
+                            task.setSentAt(LocalDateTime.now());
+                            task.setNextRetryAt(null);
+                            task.setLastError(null);
+                        } else {
+                            retryCloseFactTask(task, "开仓通知子 Outbox 尚未完整入队");
+                        }
                     }
                 } catch (Exception ex) {
                     retryCloseFactTask(task, ex.getClass().getSimpleName() + ": " + ex.getMessage());
