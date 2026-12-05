@@ -2691,7 +2691,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             }
         }
         StrategyMarketDataSnapshot marketData = new StrategyMarketDataSnapshot(
-            decisionMaSnapshot.ready(), decisionMaSnapshot.historyReady(), decisionMaSnapshot.streamReady(), decisionMaSnapshot.ma5(),
+            decisionMaSnapshot.historyReady(), decisionMaSnapshot.streamReady(), decisionMaSnapshot.ma5(),
             decisionMaSnapshot.ma7(), decisionMaSnapshot.closedKlines(), decisionMaSnapshot.eventTime(),
             decisionMaSnapshot.receivedAt(), decisionMaSnapshot.lastClosedKlineOpenTime());
         signal = runtime.plugin.evaluateEntry(context, runtime.params, marketData);
