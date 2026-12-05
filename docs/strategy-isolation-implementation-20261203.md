@@ -2335,3 +2335,30 @@ Run 92（head `61f9eb7`）完成后，Maven 汇总为 1675 tests、151 failures�
 - 已确认 Run 250 中 H2 的 `UTC_TIMESTAMP()` 缺失、部分 per-order fill Mock 为空但订单 executedQuantity 非零、保护单快照身份字段不一致等具体失败证据。
 - 当前尚未完成任何新的生产代码修复；下一步先修测试环境/事实夹具中证据明确的问题，再处理生产行为失败簇。
 - 整体完成率暂不重算：Run 250 仍有 183 个测试失败/错误，且旧文档的 95% 代码实施、58% 验收只是历史基准，不代表当前最新完成率。
+
+
+### 2026-12-05 实施记录 1：测试夹具与成交投影 SQL
+
+#### 已完成的代码修改
+
+- [x] `70f4e78f834f7d6420be90cc2e7e2057db7be544`：`StrategyFillAllocationServiceTest` 的独立 H2 数据源补充 MySQL `UTC_TIMESTAMP()` / `DATE_FORMAT()` 测试函数。仅修改测试夹具，没有增加生产兼容代码。
+- [x] `5e0653b32b4f0ec236b0d274bbc1a3c006c09ee4`：`TradingReconciliationTransactionTest` 两个历史订单同步用例补充与订单 `executedQuantity=1` 相匹配的逐订单成交事实；保留生产侧成交数量完整性校验。
+- [x] `f71ddefac501e0abf6af53c6a5437bb7dc4e7965`：修复 `countUnprojectedStrategyFills` 子查询只投影成交身份字段、外层却读取 `f.trade_time` 的 SQL 缺陷；补齐订单账本和成交日志两路的 `trade_time`。
+- [x] `1835981e4dc3318ad88d7046305a71249f0cbe59`：将成交账本审计 SQL 中 MySQL 专有的空值安全比较运算符改为等价的显式 NULL-safe 比较表达式，便于 H2 与 MySQL 使用同一查询语义；仅涉及 `reconcileLedgersPage` 查询。
+
+#### 当前验证状态
+
+- [ ] 上述 4 项修复的专项测试通过。
+- [ ] 最新完整 Java 25 + MySQL 8.4 CI 通过。
+- Run 253：`47487887167`，对应 H2 UTC 函数修复提交，检查时 Maven 运行中。
+- Run 254：`47487917713`，对应历史订单成交 Fixture 修复提交，检查时 Maven 运行中。
+- Run 255：`47488068735`，对应成交投影时间字段修复提交，检查时 Maven 运行中。
+- Run 256：`47488127487`，对应审计 SQL 空值比较修复提交，检查时 Maven 运行中。
+- 四个 CI 均已通过 JDK 25 初始化及 MySQL 8.4 migration idempotency 步骤；Maven 结果尚未完成，暂不把这些修复标记为验证通过。
+
+#### 阶段进度
+
+- 阶段 1：基线核对完成；全量失败逐条归因仍在进行。
+- 阶段 2：已提交 4 项修复，均待 CI 验证；其余 H2 Mapper、MyBatis、Mockito、派发 Fixture 问题尚未处理完。
+- 阶段 3 至阶段 8：尚未完成，按上方计划顺序继续。
+- 本轮没有修改保护单生产身份校验、UNKNOWN 重放规则或成交完整性门禁。
