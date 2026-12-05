@@ -281,6 +281,7 @@ class KlineSlopeRateStrategyTest {
         assertEquals(7, requirement.minimumClosedKlines());
         assertTrue(requirement.closedKlinesOnly());
         assertTrue(requirement.requiresData());
+        assertTrue(requirement.supportedByCurrentMarketProvider());
         assertTrue(strategy.requiresEntryMarketData(Map.of()));
         org.junit.jupiter.api.Assertions.assertFalse(
             strategy.requiresEntryMarketData(Map.of("entryMaDirectionFilterEnabled", false)));
