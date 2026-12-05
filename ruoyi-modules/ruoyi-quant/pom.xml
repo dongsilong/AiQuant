@@ -178,6 +178,7 @@
                                 <testInclude>**/CloseNotificationEventTest.java</testInclude>
                                 <testInclude>**/QuantTradeNotificationServiceTest.java</testInclude>
                                 <testInclude>**/StrategyRuntimeSafetyTest.java</testInclude>
+                                <testInclude>**/ProtectionOrderJournalServiceTest.java</testInclude>
                             </testIncludes>
                         </configuration>
                     </plugin>
