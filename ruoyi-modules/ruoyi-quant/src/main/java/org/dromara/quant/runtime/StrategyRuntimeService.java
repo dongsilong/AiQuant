@@ -16,6 +16,7 @@ import org.dromara.quant.exchange.ExchangeTradingPort;
 import org.dromara.quant.exchange.ExchangeMarketPort;
 import org.dromara.quant.execution.ExecutionRecordService;
 import org.dromara.quant.execution.ExecutionResult;
+import org.dromara.quant.execution.ConfirmedOpenExecution;
 import org.dromara.quant.execution.TradeExecutionApplicationService;
 import org.dromara.quant.execution.domain.QuantExecutionRecord;
 import org.dromara.quant.market.MarketEventFreshness;
@@ -325,6 +326,29 @@ public class StrategyRuntimeService {
                 throw new IllegalArgumentException("默认/绑定止损比例必须 > 0 且 < 1");
             }
         }
+    }
+
+    private static ConfirmedOpenExecution createConfirmedOpenExecution(ActiveRuntime runtime, String idempotencyKey,
+                                                                           ExchangeGateway.OrderSnapshot order, Instant confirmedAt) {
+        boolean paper = "PAPER".equalsIgnoreCase(runtime.credential.getRunMode());
+        return new ConfirmedOpenExecution(
+            runtime.credential.getId(),
+            runtime.strategy.getId(),
+            runtime.instance.getId(),
+            runtime.position.getId(),
+            idempotencyKey,
+            runtime.symbol.getSymbol(),
+            runtime.position.getPositionSide(),
+            runtime.credential.getRunMode(),
+            paper ? null : order.executedQuantity(),
+            paper ? null : order.averagePrice(),
+            runtime.position.getQuantity(),
+            runtime.position.getEntryPrice(),
+            confirmedAt,
+            paper ? null : order.orderId(),
+            paper ? null : order.clientOrderId(),
+            paper ? ConfirmedOpenExecution.Source.PAPER_SETTLEMENT : ConfirmedOpenExecution.Source.EXCHANGE_FILLED_ORDER
+        );
     }
 
     private static void freezeOrderEntryPrice(QuantStrategyPositionState state, ExchangeGateway.OrderSnapshot order) {
@@ -2979,8 +3003,8 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             runtime.state = state;
             StrategyContext openedContext = buildContext(runtime, context.currentPrice(), new ExchangeGateway.MarketEvent("TRADE", runtime.symbol.getSymbol(),
             runtime.strategySymbol.getIntervalCode(), context.currentPrice(), null, context.eventTime()));
-            notificationService.notifyOpen(runtime.strategy, runtime.credential, runtime.symbol.getSymbol(), direction, runtime.position.getQuantity(),
-             runtime.position.getEntryPrice(), leverage, openRatio, openTime, paper ? null : filledOpen.orderId(), signal.get().reason());
+            ConfirmedOpenExecution confirmedOpen = createConfirmedOpenExecution(runtime, idempotencyKey, paper ? null : filledOpen, openTime);
+            notificationService.notifyOpen(confirmedOpen, runtime.strategy, runtime.credential, leverage, openRatio, signal.get().reason());
             log.info("实时策略开仓 instanceId={} symbol={} direction={} price={} quantity={} reason={}", runtime.instance.getId(), runtime.symbol.getSymbol(), direction,
              context.currentPrice(), quantity, signal.get().reason());
             // kline_slope_rate 开仓成交后先检查本地镜像保护，避免提交已穿价的 Binance 条件单。
@@ -5194,8 +5218,16 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
                         runtime.state.setOpenedAt(LocalDateTime.ofInstant(openTime, ZoneId.of("Asia/Shanghai")));
                         stateService.save(runtime.state);
                     }
-                    notificationService.notifyOpen(runtime.strategy, runtime.credential, runtime.symbol.getSymbol(), runtime.position.getPositionSide(),
-                runtime.position.getQuantity(), runtime.position.getEntryPrice(), leverage, openRatio, openTime, order.orderId(), "未知执行恢复后确认开仓成交");
+                    String confirmedOpenKey = pendingKey == null || pendingKey.isBlank()
+                        ? execution == null ? null : execution.getIdempotencyKey() : pendingKey;
+                    if (confirmedOpenKey == null || confirmedOpenKey.isBlank()) {
+                        log.warn("未知开仓恢复已确认成交，但缺少原始幂等键，跳过开仓通知 instanceId={} symbol={} orderId={}",
+                            runtime.instance.getId(), runtime.symbol.getSymbol(), order.orderId());
+                    } else {
+                        ConfirmedOpenExecution confirmedOpen = createConfirmedOpenExecution(runtime, confirmedOpenKey, order, Instant.now());
+                        notificationService.notifyOpen(confirmedOpen, runtime.strategy, runtime.credential, leverage, openRatio,
+                            "未知执行恢复后确认开仓成交");
+                    }
                 } else {
                     BigDecimal beforeQty = runtime.state.getPositionQty();
                     BigDecimal executedQty = order.executedQuantity();
