@@ -713,3 +713,49 @@ PAPER 来源没有交易所订单快照，应明确标识订单维度字段不�
 - Commit SHA：`0358065a46e51c2aa8fe0b83bd579df531179302`
 - 未解决问题/风险：需CI通过后，将正常开仓与恢复确认两个 Runtime 调用点切换到类型化事实入口，并测试不重复发送
 - 阶段状态及整体完成率：阶段 3 为 40%；总体 28.3%
+
+
+## 5P. 阶段 3C-3：通知 Outbox 事件幂等（2026-12-05）
+
+### 3C-2 定向 CI 验收
+
+- GitHub Actions Run：`47502578416`（run 309）
+- Commit：`0358065a46e51c2aa8fe0b83bd579df531179302`
+- 结论：`SUCCESS`
+- Java 25 定向测试：15 项通过，0 失败、0 错误
+- Maven Reactor：`BUILD SUCCESS`
+
+因此 3C-2「已确认开仓事实通知入口及定向测试」验收完成。该结果不代表 Runtime 已接入该入口。
+
+### 本轮发现与修改
+
+原 `quant_notification` 仅有主键和重试索引，没有按业务事件去重的唯一约束。新通知入口虽然持有 `ConfirmedOpenExecution.idempotencyKey`，此前却没有持久化使用它；PAPER 的 SYSTEM/EMAIL 通知在重放时存在重复入队风险。
+
+本轮为既有 `quant_notification` 增加可空 `event_key` 和基于账户、渠道、事件键、接收方生成的唯一身份列，不新增表。已有通知的 `event_key` 保持 NULL，不参与唯一约束。通知入口将事实幂等键写入：
+- PAPER：SYSTEM 和 EMAIL Outbox 行；
+- TESTNET/LIVE：FACT_PENDING 开仓成交核验任务。
+
+数据库唯一约束负责并发去重；服务将重复键冲突作为已存在事件处理，不再次派发。旧通知调用不传事件键，保持原行为。
+
+修改文件：
+- `QuantTradeNotificationService.java`
+- `QuantNotification.java`
+- `ConfirmedOpenNotificationTest.java`
+- `ruoyi-quant/quant_db.sql`
+- 新增 `script/sql/quant/V20261205_01__quant_notification_open_event_idempotency.sql`
+
+### 测试与验证
+
+- 新增 PAPER 重复事件唯一键冲突测试。
+- 增加 PAPER 和交易所 FACT_PENDING 的 eventKey 映射断言。
+- Commit：`c68c348c94f02a89a1ca4c94f9b8fc387bbe7ba3`；测试补充提交：`3cab8afc94baee2646f9f556af75ad345e72cb1b`。
+- Java 25 定向 CI Run：`47503603289`（run 310），当前运行中；Java 25 和 Maven Wrapper 已通过，测试步骤尚无最终结果。
+
+### 当前进度
+
+- 3A：完成。
+- 3B：完成。
+- 3C：进行中；通知入口 CI 已通过，事件幂等改造等待 CI。
+- 3D、3E：未开始。
+- 0～11 阶段总表维持上一节的完整口径；在 Run 310 通过前，本轮事件幂等改造不计入完成率。
+- Runtime 正常开仓和 UNKNOWN 恢复调用点尚未迁移。应用新版本前必须先执行事件幂等数据库迁移。
