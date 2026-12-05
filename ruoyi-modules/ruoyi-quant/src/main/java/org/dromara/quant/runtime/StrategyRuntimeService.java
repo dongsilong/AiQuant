@@ -4020,17 +4020,26 @@ KlineSlopeRateStrategy.priceForReturn(context.entryPrice(), context.direction(),
             blockCloseCandle(runtime, context.klineOpenTime());
             runtime.position = null;
             recordPositionDecrease(runtime, before, before.getQuantity(), "持仓关闭；本地同时满足退出条件：" + exit.reason());
-            BigDecimal closePrice = context.currentPrice();
-            BigDecimal profitRate = leveragedReturnRate(runtime, before.getPositionSide(), closePrice, before.getEntryPrice());
-            BigDecimal profitAmount = calculateProfitAmount(before.getPositionSide(), closePrice, before.getEntryPrice(), before.getQuantity());
-            notifyCloseSafely(runtime, before.getPositionSide(), before.getQuantity(), before.getEntryPrice(), closePrice, profitAmount, profitRate,
-                "EXCHANGE_" + exit.type(), "Binance 条件单已执行并关闭持仓：" + exit.reason());
-            if (!cancelStaleProtection(runtime)) {
-                return true;
-            }
-            if (runtime.state != null) {
-                stateService.markClosed(runtime.state);
-                runtime.state = stateService.findByInstance(runtime.instance.getId());
+            ProtectionOrderJournalService.ConfirmedProtectionFill fill = protectionOrderService.confirmedFillSince(
+                runtime.credential.getId(), before, before.getUpdatedAt(), before.getQuantity());
+            if (fill != null) {
+                BigDecimal closePrice = fill.averagePrice();
+                BigDecimal profitRate = leveragedReturnRate(runtime, before.getPositionSide(), closePrice, before.getEntryPrice());
+                BigDecimal profitAmount = calculateProfitAmount(before.getPositionSide(), closePrice, before.getEntryPrice(), fill.quantity());
+                Instant closeKlineOpenTime = klineOpenAt(fill.eventTime(), runtime.strategySymbol.getIntervalCode());
+                if (!completeConfirmedClose(runtime, closeKlineOpenTime, before.getPositionSide(), fill.quantity(),
+                    before.getEntryPrice(), closePrice, profitAmount, profitRate, "EXCHANGE_" + exit.type(),
+                    "保护子订单实际成交事实已与全部平仓数量匹配：" + exit.reason(), false, BigDecimal.ZERO)) {
+                    return true;
+                }
+            } else {
+                if (!cancelStaleProtection(runtime)) {
+                    return true;
+                }
+                if (runtime.state != null) {
+                    stateService.markClosed(runtime.state);
+                    runtime.state = stateService.findByInstance(runtime.instance.getId());
+                }
             }
             warmEntryProtectionCleanupIfReady(runtime);
             return true;
@@ -4048,14 +4057,20 @@ runtime.state.getFirstTakeProfitLocalExecutedQty());
         if (before.getQuantity() != null && refreshed.getQuantity() != null && refreshed.getQuantity().compareTo(before.getQuantity()) < 0) {
             BigDecimal closedQty = before.getQuantity().subtract(refreshed.getQuantity());
             recordPositionDecrease(runtime, before, closedQty, "保护条件单已确认成交，按剩余目标补平");
-
-            BigDecimal closePrice = context.currentPrice() != null ? context.currentPrice() : (refreshed.getMarkPrice() != null ? refreshed.getMarkPrice() :
-before.getEntryPrice());
-            BigDecimal profitRate = leveragedReturnRate(runtime, before.getPositionSide(), closePrice, before.getEntryPrice());
-            BigDecimal profitAmount = calculateProfitAmount(before.getPositionSide(), closePrice, before.getEntryPrice(), closedQty);
-
-            notifyCloseSafely(runtime, before.getPositionSide(), closedQty, before.getEntryPrice(), closePrice, profitAmount, profitRate, "EXCHANGE_" + exit.type(),
-                "Binance 条件单已执行部分减仓：" + exit.reason());
+            ProtectionOrderJournalService.ConfirmedProtectionFill fill = protectionOrderService.confirmedFillSince(
+                runtime.credential.getId(), before, before.getUpdatedAt(), closedQty);
+            if (fill != null) {
+                BigDecimal closePrice = fill.averagePrice();
+                BigDecimal profitRate = leveragedReturnRate(runtime, before.getPositionSide(), closePrice, before.getEntryPrice());
+                BigDecimal profitAmount = calculateProfitAmount(before.getPositionSide(), closePrice, before.getEntryPrice(), fill.quantity());
+                Instant closeKlineOpenTime = klineOpenAt(fill.eventTime(), runtime.strategySymbol.getIntervalCode());
+                runtime.position = refreshed;
+                if (!completeConfirmedClose(runtime, closeKlineOpenTime, before.getPositionSide(), fill.quantity(),
+                    before.getEntryPrice(), closePrice, profitAmount, profitRate, "EXCHANGE_" + exit.type(),
+                    "保护子订单实际成交事实已与本次减仓数量匹配：" + exit.reason(), false, BigDecimal.ZERO)) {
+                    return true;
+                }
+            }
         }
         if (before.getQuantity() != null && refreshed.getQuantity() != null && refreshed.getQuantity().compareTo(before.getQuantity()) > 0) {
             // 出现外部加仓/事实异常时不按旧数量继续 fallback，交给恢复链路处理。
