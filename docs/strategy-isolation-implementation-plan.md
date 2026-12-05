@@ -2293,3 +2293,78 @@ Run 387（`47548105113`，commit `98b826bb47f3cf23fde9c4d854407c3a31f2fd81`）�
 
 - 总体代码/方案进度：38.3%，按 12 阶段等权计算：`(4 + 0.60) / 12`。
 - 完整验收进度：33.3%；阶段 4 仍未最终验收。
+
+
+## 5AN. Runtime 事件机制与持久化命令载体核查（2026-12-06）
+
+### 本轮核查范围
+
+- `StrategyRuntimeService.subscribeCredentialLifecycleEvents(...)`
+- `publishCredentialLifecycleEvent(...)` / `scheduleCredentialLifecycleAction(...)`
+- `ExecutionRecoveryService.recover(...)`
+- `QuantExecutionRecordMapper`
+- `ActiveRuntime` 的 pending-action 门禁和 lease snapshot
+- 量化模块现有 Event/Command 类型与 Redis Topic 使用情况
+
+### 事件机制结论
+
+1. 量化 Runtime 当前可见的 Redisson Topic 用于凭证运行时失效/禁用广播（`quant:credential-runtime-invalidation`、`quant:credential-runtime-disable`）。订阅者收到后只安排本节点凭证生命周期处理。
+2. 这类 Topic 是通知/唤醒机制，不保存未消费消息；节点离线或订阅期间断开时，消息不能作为可靠命令记录。现有代码也没有策略实例级 Runtime Command Listener 或持久化消费游标。
+3. `DispatchRecoveryRequestedEvent` 是派发进入 UNKNOWN 后的进程内事件提示；真正恢复依靠 `ExecutionRecoveryService` 定时扫描 `quant_execution_record`，不是依赖事件消息本身。
+4. `ExecutionRecoveryService` 只扫描已有交易执行记录中的 PENDING/UNKNOWN/CONFIRMED 状态，按精确交易所订单身份恢复；它的记录模型表达的是“已经发起或可能已经发起的交易”，不是“等待 Runtime 执行的人工命令”。不能在没有订单派发事实时伪造一条 execution record 来承载命令。
+5. `quant_execution_record` 及 `quant_strategy_order_intent` 在实际派发后才具备订单身份/订单意图，不能直接作为派发前的人工退出命令载体。
+6. Runtime 的 `pendingAction` 是未决交易/退出协调门禁；一旦非空，行情决策暂停并进入订单核实/对账。现有 pending 字段没有一个独立的、可被 Runtime 消费的人工命令状态机。直接写入 `MANUAL_CLOSE` 不能证明 Runtime 会安全地执行命令，反而可能永久暂停策略或被现有恢复逻辑误判为“已有订单待核实”。
+
+### 设计决策
+
+- Redis Topic 只能用于“有持久化命令可检查”的低延迟唤醒，不能作为命令的唯一存储。
+- 不能把 `quant_execution_record` 当作派发前命令表，也不能仅靠写 `pendingAction=MANUAL_CLOSE` 就认为 Runtime 能执行。
+- 下一步应评估复用 `quant_strategy_position_state` 的可扩展字段是否足以承载命令身份、目标数量、创建时间和状态迁移；同时检查该表是否只有一条实例当前持仓状态，是否允许在不污染现有 pending-order 语义的前提下区分“命令待消费”和“订单待核实”。
+- 如果现有持仓状态不能安全承载完整命令生命周期，则必须使用独立的持久化命令记录（新增表或经证明可复用的既有任务表）；不能将 Redis Pub/Sub 或交易执行记录伪装成持久化队列。
+- 命令应具备稳定 commandId/idempotencyKey、目标持仓周期、目标数量、请求来源、创建/过期时间、状态（至少 PENDING/CLAIMED/DISPATCHING/UNKNOWN/COMPLETED/REJECTED），并通过条件更新保证单消费者领取；Runtime 处理时再次核验租约 epoch 和持仓周期。
+- Runtime 收到 Topic 唤醒后只查询数据库待处理命令；Topic 丢失不影响正确性，定时扫描负责兜底。命令过期不能自动释放已经进入 DISPATCHING/UNKNOWN 的订单保护。
+
+### 本轮决定与边界
+
+本轮未修改生产代码、SQL 或 API。当前证据表明：项目有跨节点通知能力和持久化交易执行恢复能力，但没有通用的持久化 Runtime 命令队列。不能把前两者简单拼接后宣称已具备可靠命令消费能力。
+
+下一步检查 `quant_strategy_position_state` 与现有任务/恢复表的完整字段和读写语义，判断是否可用最少字段承载命令，或确需新增专用命令表。只有数据模型确定后，才开始修改 Mapper 和 Runtime 消费逻辑。
+
+### 本轮交付与验证
+
+- 仅更新本实施计划文档。
+- 未新增 CI；最近 Java 25 定向 CI Run 390（47548782760）SUCCESS，88 项定向测试，验证 SHA：`11f40ebdab3cd4fb17a2b8faf97d5c4f1742bc99`。
+- 本轮为事件与恢复机制静态审查，不代表人工定向平仓已实现。
+
+### 阶段 4 子任务进度
+
+| 子任务 | 进度 | 状态 |
+|---|---:|---|
+| 4A 平仓调用链审查 | 100% | 完成 |
+| 4B PAPER 平仓事实持久化 | 100% | Run 344 通过；MySQL 8.x 实测待完成 |
+| 4C-1 类型化平仓事实契约 | 100% | Run 344 通过 |
+| 4C-2 平仓事件幂等 | 92% | 保护成交归属已收紧；人工订单归属及重复减仓边界待完成 |
+| 4C-3 通知入口统一 | 90% | Run 390 定向失败重试通过；全量重放/SMTP 集成待完成 |
+| 4D Runtime 后置动作统一 | 88% | 普通策略、异步恢复、保护退出已接入；人工命令消费和成交归属待完成 |
+| 4E 手动平仓接入 | 80% | 账户级手动路径保留；策略定向平仓命令持久化和 Runtime 消费待实现 |
+| 4F 定向测试与最终验收 | 55% | Run 390 88 项定向测试通过；人工命令/恢复场景、全量测试、MySQL 8.x 实测待完成 |
+
+### 最新 12 阶段进度
+
+| 阶段 | 工作内容 | 代码/方案进度 | 状态 |
+|---|---|---:|---|
+| 0 | 基线盘点 | 100% | 已完成（静态盘点） |
+| 1 | 分支与回归保护 | 100% | 已完成 |
+| 2 | 策略边界与最小契约 | 100% | 已完成（定向 CI） |
+| 3 | 统一开仓生命周期 | 100% | 已完成（Run 336） |
+| 4 | 统一平仓生命周期 | 60% | 进行中；已确认缺少持久化 Runtime 命令消费机制 |
+| 5 | 保护单执行与管理 | 0% | 未开始 |
+| 6 | 订单、成交、账本和日志 | 0% | 未开始 |
+| 7 | 统一通知 | 0% | 未开始（阶段 4 已接入平仓通知 Outbox） |
+| 8 | 公共恢复与策略恢复 | 0% | 未开始（阶段 4 已接入既有异步平仓恢复路径） |
+| 9 | 后端策略隔离收口 | 0% | 未开始 |
+| 10 | UI 适配 | 0% | 未开始 |
+| 11 | 全量测试与上线验收 | 0% | 未开始 |
+
+- 总体代码/方案进度：38.3%，按 12 阶段等权计算：`(4 + 0.60) / 12`。
+- 完整验收进度：33.3%；阶段 4 尚未最终验收。
