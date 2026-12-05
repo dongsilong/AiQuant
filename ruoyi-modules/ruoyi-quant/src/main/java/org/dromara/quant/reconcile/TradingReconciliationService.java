@@ -937,9 +937,9 @@ public class TradingReconciliationService {
         if (credential == null || credential.getId() == null || symbol == null || symbol.isBlank() || snapshots == null || fetchStartedAt == null) {
             throw new IllegalArgumentException("必须提供完整的交易对持仓快照元数据");
         }
-        if (snapshots.isEmpty()) {
-            throw new IllegalStateException("Binance 交易对持仓快照为空，无法证明该交易对已空仓，拒绝覆盖本地持仓账本: " + symbol);
-        }
+        // gateway.queryPositions() 成功返回空列表表示交易所已核实该交易对无非零持仓；
+        // 查询失败会在网关层抛异常。空列表必须继续进入 syncSymbolPosition()，
+        // 由其按该交易对对账本地持仓，不能误判为“快照未验证”。
         long generation = eventGeneration;
         var accountLock = positionLock(credential.getId());
         accountLock.lock();
