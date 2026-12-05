@@ -268,11 +268,21 @@ public class StrategyRuntimeService {
             Instant openTime = runtime.state == null || runtime.state.getOpenedAt() == null ? null
                 : runtime.state.getOpenedAt().atZone(ZoneId.of("Asia/Shanghai")).toInstant();
             if ("PAPER".equalsIgnoreCase(runtime.credential.getRunMode())) {
+                String executionKey = runtime.state == null ? null : runtime.state.getPendingIdempotencyKey();
+                if ((executionKey == null || executionKey.isBlank())
+                    && runtime.state != null && runtime.state.getPendingOrderId() != null) {
+                    executionKey = "ORDER:" + runtime.state.getPendingOrderId();
+                }
+                if (executionKey == null || executionKey.isBlank()) {
+                    log.error("PAPER 平仓已确认，但缺少持久化执行幂等键，通知无法安全入队 instanceId={} symbol={} closeType={}",
+                        runtime.instance.getId(), runtime.symbol.getSymbol(), closeType);
+                    return;
+                }
                 var account = paperTradingService.find(runtime.credential.getId());
                 notificationService.notifyClosePaper(runtime.strategy, runtime.credential, runtime.symbol.getSymbol(), direction, quantity, entryPrice,
                     closePrice, profitAmount, runtime.symbol.getQuoteAsset(), account == null ? null : account.getBalance(),
                     account == null ? null : account.getAvailableBalance(), account == null ? null : account.getUnrealizedPnl(), maximumReturnRate,
-                    openTime, Instant.now(), profitRate, closeType, reason);
+                    openTime, Instant.now(), profitRate, closeType, reason, executionKey);
             } else {
                 Long orderId = runtime.state == null ? null : runtime.state.getPendingOrderId();
                 closeLifecycleService.notifyLiveClose(runtime.strategy, runtime.credential, runtime.instance.getId(),
