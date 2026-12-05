@@ -758,14 +758,16 @@ public class DualHedgeOrderFactRecoveryService {
                 order.orderId(), order.executedQuantity(), expectedRemaining);
             return new LegResult(DualHedgeLegStateResolver.OPEN, null, null, true, null, null);
         }
-        boolean explicitFlatLeg = positions != null && positions.stream().anyMatch(position ->
-            round.getSymbol().equalsIgnoreCase(position.symbol()) && leg.equalsIgnoreCase(position.side())
-                && position.quantity().signum() == 0);
         boolean exchangeExposureRemains = positions != null && positions.stream().anyMatch(position ->
             round.getSymbol().equalsIgnoreCase(position.symbol())
                 && (leg.equalsIgnoreCase(position.side()) || "BOTH".equalsIgnoreCase(position.side()))
                 && position.quantity().signum() != 0);
-        if (!explicitFlatLeg || exchangeExposureRemains) {
+        // refreshSymbolPosition returns a complete symbol-scoped snapshot with zero-quantity rows filtered out.
+        // Therefore, absence of this leg is the authoritative flat fact; requiring an explicit zero row
+        // would make a successfully verified flat leg impossible to recover.
+        if (exchangeExposureRemains) {
+            log.warn("双开平仓订单及成交事实完整，但交易所快照仍存在该腿仓位，保持关闭恢复阻断 hedgeRoundKey={} symbol={} leg={} exchangeOrderId={} executedQuantity={}",
+                round.getHedgeRoundKey(), round.getSymbol(), leg, order.orderId(), order.executedQuantity());
             return new LegResult(DualHedgeLegStateResolver.CONFLICT, order.orderId(), order.clientOrderId(),
                 true, order, null);
         }
