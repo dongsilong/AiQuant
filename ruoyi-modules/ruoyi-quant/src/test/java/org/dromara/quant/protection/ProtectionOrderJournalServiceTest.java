@@ -142,6 +142,7 @@ class ProtectionOrderJournalServiceTest {
 
     @Test
     void reducedAlgoQuantityIsAcceptedOnlyWhenExactChildProvesFullFill() {
+        when(orders.insert(any(QuantOrder.class))).thenReturn(1);
         var parent = local();
         parent.setQuantity(new BigDecimal("2"));
         assertTrue(journal.bindChild(credential, parent, actual("BOTH"), child(91L), BigDecimal.ONE));
