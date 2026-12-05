@@ -87,7 +87,28 @@ class DualHedgeOrderFactRecoveryServiceTest {
 
         assertFalse((Boolean) summaryValue(summary, "complete"));
         assertEquals(0, BigDecimal.ZERO.compareTo((BigDecimal) summaryValue(summary, "totalExecutedQuantity")));
+        verify(gateway).queryProtectionOrder(credential, 1006409L, "QHARD_test", "BTCUSDT", protection.getCreatedAtEpochMillis());
         verify(tradeMapper, never()).selectList(any(Wrapper.class));
+    }
+
+    @Test
+    void unknownProtectionWithoutChildOrderAcceptsExactExchangeConfirmedNoFillTerminalState() throws Exception {
+        var round = round();
+        var hardStop = protection("HARD_STOP", "QHARD_test", 1006409L, "STOP_MARKET", "UNKNOWN");
+        var firstTakeProfit = protection("FIRST_TP", "QFTP_test", 1006410L, "TAKE_PROFIT_MARKET", "UNKNOWN");
+        when(protectionOrderMapper.selectList(any(Wrapper.class))).thenReturn(List.of(hardStop, firstTakeProfit));
+        when(positionMapper.selectById(901L)).thenReturn(localPosition(901L, "SHORT"));
+        when(orderMapper.selectList(any(Wrapper.class))).thenReturn(List.of());
+        when(gateway.queryProtectionOrder(eq(credential), eq(1006409L), eq("QHARD_test"), eq("BTCUSDT"), anyLong()))
+            .thenReturn(protectionSnapshot(1006409L, "QHARD_test", "STOP_MARKET", "CANCELED"));
+        when(gateway.queryProtectionOrder(eq(credential), eq(1006410L), eq("QFTP_test"), eq("BTCUSDT"), anyLong()))
+            .thenReturn(protectionSnapshot(1006410L, "QFTP_test", "TAKE_PROFIT_MARKET", "EXPIRED"));
+
+        Object summary = summarizeProtectionExecutions(round, "SHORT");
+
+        assertTrue((Boolean) summaryValue(summary, "complete"));
+        assertEquals(0, BigDecimal.ZERO.compareTo((BigDecimal) summaryValue(summary, "totalExecutedQuantity")));
+        verify(gateway, times(2)).queryProtectionOrder(eq(credential), anyLong(), anyString(), eq("BTCUSDT"), anyLong());
     }
 
     @Test
@@ -149,9 +170,10 @@ class DualHedgeOrderFactRecoveryServiceTest {
 
     private Object summarizeProtectionExecutions(QuantStrategyHedgeRound round, String leg) throws Exception {
         var method = DualHedgeOrderFactRecoveryService.class
-            .getDeclaredMethod("summarizeProtectionExecutions", QuantStrategyHedgeRound.class, String.class);
+            .getDeclaredMethod("summarizeProtectionExecutions", QuantStrategyHedgeRound.class, String.class,
+                ExchangeGateway.Credential.class);
         method.setAccessible(true);
-        return method.invoke(service, round, leg);
+        return method.invoke(service, round, leg, credential);
     }
 
     private static org.dromara.quant.protection.domain.QuantProtectionOrder protection(
@@ -171,8 +193,16 @@ class DualHedgeOrderFactRecoveryServiceTest {
         protection.setOrderType(orderType);
         protection.setQuantity(new BigDecimal("6409"));
         protection.setExecutedQuantity(BigDecimal.ZERO);
+        protection.setCreatedAtEpochMillis(1796409223001L);
         protection.setStatus(status);
         return protection;
+    }
+
+    private static ExchangeGateway.ProtectionOrderSnapshot protectionSnapshot(
+        Long algoId, String clientAlgoId, String type, String status) {
+        return new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", algoId, clientAlgoId, status,
+            "BUY", "SHORT", type, new BigDecimal("6409"), new BigDecimal("900"),
+            Instant.now(), BigDecimal.ZERO, true, false, null, null, Instant.now(), null, "CONTRACT_PRICE");
     }
 
     private static org.dromara.quant.order.domain.QuantOrder protectionChild(
