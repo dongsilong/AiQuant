@@ -120,7 +120,8 @@ public class StrategySlopeTelemetryHub implements StrategyMarketTelemetryPublish
                 return previous;
             }
             boolean waitingPlaceholder = previous != null && previous.slopeBlockReason() != null
-                && (previous.slopeBlockReason().endsWith("WAITING_FOR_EVENT")
+                && ("WAITING_FOR_RUNTIME_EVENT".equals(previous.slopeBlockReason())
+                || previous.slopeBlockReason().endsWith("WAITING_FOR_EVENT")
                 || "WAITING_FOR_MARKET".equals(previous.slopeBlockReason()));
             if (!waitingPlaceholder && previous != null && Objects.equals(previous.instanceId(), telemetry.instanceId())
                 && Objects.equals(source(previous), dataSource) && previous.sequence() >= telemetry.sequence()) {
