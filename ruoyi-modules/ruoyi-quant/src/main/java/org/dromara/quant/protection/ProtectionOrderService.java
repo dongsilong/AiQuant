@@ -1303,12 +1303,10 @@ public class ProtectionOrderService {
         if (local.getPositionId() == null || local.getPositionCycleKey() == null || local.getQuantity() == null) {
             throw new IllegalStateException("保护单缺少持仓周期或原始数量，无法证明 Algo 剩余数量");
         }
-        boolean quantityMatches = local.getQuantity().compareTo(actual.quantity()) == 0;
-        BigDecimal priorExecuted = quantityMatches ? BigDecimal.ZERO : priorProtectionExecuted(credentialId, local, actual.createTime());
+        BigDecimal priorExecuted = priorProtectionExecuted(credentialId, local, actual.createTime());
         BigDecimal expectedRemaining = local.getQuantity().subtract(priorExecuted);
-        boolean reducedQuantityProven = actual.createTime() != null && priorExecuted.signum() > 0
-            && expectedRemaining.signum() > 0 && expectedRemaining.compareTo(actual.quantity()) == 0;
-        if (!quantityMatches && !reducedQuantityProven) {
+        boolean quantityMatches = expectedRemaining.signum() > 0 && expectedRemaining.compareTo(actual.quantity()) == 0;
+        if (!quantityMatches) {
             throw new IllegalStateException("Algo 数量变化无法由当前 Algo 创建后已确认的保护成交解释；localQuantity=" + local.getQuantity()
                 + "; postAlgoProtectionExecuted=" + priorExecuted + "; algoQuantity=" + actual.quantity()
                 + "; algoCreateTime=" + actual.createTime());
