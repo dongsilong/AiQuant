@@ -85,6 +85,22 @@ public class StrategyCloseLifecycleService {
         }
     }
 
+    public void notifyPaperClose(QuantStrategy strategy, QuantCredential credential, String symbol,
+                                 String direction, BigDecimal quantity, BigDecimal entryPrice,
+                                 BigDecimal closePrice, BigDecimal realizedPnl, String quoteAsset,
+                                 BigDecimal walletBalance, BigDecimal availableBalance, BigDecimal unrealizedPnl,
+                                 BigDecimal maximumReturnRate, Instant openTime, Instant closeTime,
+                                 BigDecimal triggerReturnRate, String closeType, String reason, String executionKey) {
+        try {
+            notificationService.notifyClosePaper(strategy, credential, symbol, direction, quantity, entryPrice,
+                closePrice, realizedPnl, quoteAsset, walletBalance, availableBalance, unrealizedPnl,
+                maximumReturnRate, openTime, closeTime, triggerReturnRate, closeType, reason, executionKey);
+        } catch (RuntimeException ex) {
+            log.error("PAPER 平仓事实已结算，但通知任务未能持久化 credentialId={} symbol={} executionKey={}",
+                credential == null ? null : credential.getId(), symbol, executionKey, ex);
+        }
+    }
+
     public void notifyLiveClose(QuantStrategy strategy, QuantCredential credential, Long instanceId,
                                 String positionCycleKey, String symbolName, String direction,
                                 BigDecimal quantity, BigDecimal entryPrice, Long orderId,
