@@ -236,6 +236,8 @@ class DualHedgeSignalDispatchServiceTest {
         when(gateway.exchangeTimeOffsetMillis("TESTNET")).thenReturn(0L);
         when(marketStreamHub.protectionPriceAt(eq("TESTNET"), eq("BTCUSDT"), any(Instant.class)))
             .thenReturn(new MarketStreamHub.ProtectionPriceSnapshot(new BigDecimal("101"), markTime, null, null));
+        when(preparationService.requireReady(3L, "BTCUSDT", 10, "ISOLATED"))
+            .thenReturn(new TradingPreparationService.Prepared(new ExchangeGateway.PositionMode(true), null, Long.MAX_VALUE));
 
         service.dispatchSignal(round);
 
