@@ -1,6 +1,6 @@
 package org.dromara.quant.execution;
 
-import org.apache.ibatis.session.Configuration;
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import org.dromara.quant.order.domain.QuantOrder;
 import org.dromara.quant.order.mapper.QuantOrderMapper;
 import org.junit.jupiter.api.Tag;
@@ -24,6 +24,7 @@ class OrderLedgerMonotonicTest {
     private Fixture fixture() throws Exception {
         var ds = new DriverManagerDataSource("jdbc:h2:mem:oms_order_" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE", "sa", "");
         var jdbc = new JdbcTemplate(ds);
+        jdbc.execute("CREATE ALIAS UTC_TIMESTAMP AS $ java.sql.Timestamp utcTimestamp() { return java.sql.Timestamp.from(java.time.Instant.now()); } $");
         jdbc.execute("""
             CREATE TABLE quant_order (
               id BIGINT PRIMARY KEY,
@@ -36,7 +37,12 @@ class OrderLedgerMonotonicTest {
               reduce_only BOOLEAN, reduce_only_source VARCHAR(24), close_position BOOLEAN,
               average_price DECIMAL(30,12), leverage_snapshot INT, price_tick_size_snapshot DECIMAL(32,16),
               post_fill_wallet_balance DECIMAL(32,16), post_fill_balance_at TIMESTAMP,
-              post_fill_balance_requested_at TIMESTAMP, idempotency_key VARCHAR(128) NOT NULL,
+              post_fill_balance_requested_at TIMESTAMP,
+              fill_history_verified_quantity DECIMAL(30,12),
+              fill_history_verified_trade_count INT,
+              fill_history_verified_at TIMESTAMP,
+              fill_history_verification_attempted_at TIMESTAMP,
+              idempotency_key VARCHAR(128) NOT NULL,
               exchange_created_at TIMESTAMP, created_at TIMESTAMP NOT NULL, updated_at TIMESTAMP,
               UNIQUE (credential_id, idempotency_key),
               UNIQUE (credential_id, symbol, exchange_order_id)
@@ -50,7 +56,7 @@ class OrderLedgerMonotonicTest {
             VALUES (1,1,10,20,'BTCUSDT',99,'cid-99','BUY','LIMIT',
               'PARTIALLY_FILLED',0.7,'local-cid-99',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)
             """);
-        var config = new Configuration();
+        var config = new MybatisConfiguration();
         config.addMapper(QuantOrderMapper.class);
         var factory = new SqlSessionFactoryBean();
         factory.setDataSource(ds);
