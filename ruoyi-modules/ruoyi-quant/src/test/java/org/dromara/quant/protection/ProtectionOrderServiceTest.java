@@ -66,6 +66,39 @@ class ProtectionOrderServiceTest {
     }
 
     @Test
+    void triggeredAlgoQuantityCannotIgnoreEarlierConfirmedProtectionFills() {
+        var local = order();
+        local.setCredentialId(1L);
+        local.setPositionCycleKey("cycle-a");
+        local.setPositionSide("LONG");
+        local.setQuantity(new BigDecimal("2"));
+        local.setOrderType("STOP_MARKET");
+        local.setStopPrice(new BigDecimal("99"));
+        var previous = order();
+        previous.setId(8L);
+        previous.setCredentialId(1L);
+        previous.setPositionCycleKey("cycle-a");
+        previous.setPositionSide("LONG");
+        previous.setStatus("FINISHED");
+        previous.setExecutedQuantity(BigDecimal.ONE);
+        var journal = mock(ProtectionOrderJournalService.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "protectionJournal", journal);
+        when(mapper.selectList(any())).thenReturn(List.of(previous));
+        when(journal.priorProtectionExecutedAfter(eq(1L), eq(local), anyList(), any())).thenReturn(BigDecimal.ONE);
+        when(gateway.queryProtectionOrder(any(), any(), any(), any(), any())).thenReturn(
+            new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 55L, "QFTP_test", "FINISHED", "SELL", "BOTH",
+                "STOP_MARKET", new BigDecimal("2"), new BigDecimal("99"), Instant.now(), new BigDecimal("2"),
+                true, false, 777L, new BigDecimal("99")));
+
+        assertThrows(IllegalStateException.class, () -> org.springframework.test.util.ReflectionTestUtils.invokeMethod(
+            service, "persistVerifiedTriggeredProtection", 1L, local,
+            new ExchangeGateway.Credential("test", "test", "HMAC", "LIVE")));
+
+        verify(gateway, never()).queryOrder(any(), any(), any(), any());
+        verify(journal, never()).bindChild(any(), any(), any(), any(), any());
+    }
+
+    @Test
     void wrongBinanceAlgoIdMustNotConfirmOrReleaseAnUncertainProtection() {
         QuantProtectionOrder local = order();
         local.setStatus("UNKNOWN");
