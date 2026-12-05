@@ -38,6 +38,6 @@ jobs:
           -Pstrategy-market-data-contract-tests
           -Dmaven.test.skip=false
           -DskipTests=false
-          -Dtest=ConfirmedOpenExecutionTest,ConfirmedOpenNotificationTest,OneMinuteMovingAverageTest,StrategyMarketDataContractTest,ExecutionRecordServiceTest,ExecutionRecoveryValidationTest,ExecutionStatusTransitionTest,ExecutionRecoveryServiceTest,TestnetOpenNotExecutedRecoveryServiceTest,ConfirmedOpenOrderValidationTest,PaperTradingServiceTest,KlineSlopeRateStrategyTest#declaresOneMinuteClosedCandleMovingAverageRequirement+evaluatesEntryFromTypedMarketDataSnapshot+typedMarketDataSnapshotMustBeReadyWhenMaFilterIsEnabled
+          -Dtest=ConfirmedOpenExecutionTest,ConfirmedOpenNotificationTest,OneMinuteMovingAverageTest,StrategyMarketDataContractTest,ExecutionRecordServiceTest,ExecutionRecoveryValidationTest,ExecutionStatusTransitionTest,ExecutionRecoveryServiceTest,TestnetOpenNotExecutedRecoveryServiceTest,ConfirmedOpenOrderValidationTest,PaperTradingServiceTest,CloseNotificationEventTest,KlineSlopeRateStrategyTest#declaresOneMinuteClosedCandleMovingAverageRequirement+evaluatesEntryFromTypedMarketDataSnapshot+typedMarketDataSnapshotMustBeReadyWhenMaFilterIsEnabled
           -Dsurefire.failIfNoSpecifiedTests=false
           test
