@@ -56,7 +56,7 @@ class QuantStrategyPositionStateMapperTest {
             .getBoundSql(Map.of("instanceId", 1L, "legKey", "LONG", "cycleKey", "cycle-1",
                 "quantity", java.math.BigDecimal.ONE, "entryPrice", java.math.BigDecimal.TEN,
                 "realizedPnl", java.math.BigDecimal.ZERO));
-        String sql = boundSql.getSql().replaceAll("\\s+", " ").toLowerCase(java.util.Locale.ROOT);
+        String sql = boundSql.getSql().replaceAll("\\s+", "").toLowerCase(java.util.Locale.ROOT);
 
         assertTrue(sql.contains("set position_qty=?,entry_price=?,realized_pnl=?"), sql);
         assertTrue(sql.contains("version=version+1"), sql);
@@ -80,7 +80,7 @@ class QuantStrategyPositionStateMapperTest {
             .getBoundSql(Map.of("instanceId", 1L));
         String sql = boundSql.getSql().replaceAll("\\s+", " ").toLowerCase(java.util.Locale.ROOT);
 
-        assertTrue(sql.contains("instance_id = ? and leg_key = 'single' and status = 'closed'"), sql);
+        assertTrue(sql.contains("instance_id=?andleg_key='single'andstatus='closed'"), sql);
     }
 
     @Test
@@ -95,7 +95,7 @@ class QuantStrategyPositionStateMapperTest {
             .getBoundSql(Map.of("id", 1L, "instanceId", 2L, "version", 3, "key", "open-key",
                 "clientOrderId", "client-open", "cycleKey", "cycle-1",
                 "now", java.time.LocalDateTime.of(2026, 12, 4, 12, 0)));
-        String sql = boundSql.getSql().replaceAll("\\s+", " ").toLowerCase(java.util.Locale.ROOT);
+        String sql = boundSql.getSql().replaceAll("\\s+", "").toLowerCase(java.util.Locale.ROOT);
 
         assertTrue(sql.contains("id=? and instance_id=? and version=?"), sql);
         assertTrue(sql.contains("status='open_pending' and pending_action='open'"), sql);
