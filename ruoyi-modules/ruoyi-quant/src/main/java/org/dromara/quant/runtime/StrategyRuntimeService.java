@@ -5436,6 +5436,12 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
                         ? runtime.strategy.getDefaultOpenRatio() : runtime.strategySymbol.getOpenRatio();
                     int leverage = runtime.strategySymbol.getLeverage() == null
                         ? runtime.strategy.getDefaultLeverage() : runtime.strategySymbol.getLeverage();
+                    ensureHardStop(runtime);
+                    BigDecimal current = runtime.currentPrice() != null ? runtime.currentPrice() : runtime.position.getMarkPrice();
+                    if (current != null && current.signum() > 0) {
+                        syncPluginProtections(runtime, buildContext(runtime, current, new ExchangeGateway.MarketEvent("RECOVERY",
+                            runtime.symbol.getSymbol(), runtime.strategySymbol.getIntervalCode(), current, null, Instant.now())));
+                    }
                     if (confirmedOpenKey == null || confirmedOpenKey.isBlank()) {
                         log.warn("终态部分成交恢复已确认持仓，但缺少原始幂等键，跳过开仓通知 instanceId={} symbol={} orderId={}",
                             runtime.instance.getId(), runtime.symbol.getSymbol(), order.orderId());
@@ -5443,12 +5449,6 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
                         ConfirmedOpenExecution confirmedOpen = createConfirmedOpenExecution(runtime, confirmedOpenKey, order, Instant.now());
                         notificationService.notifyOpen(confirmedOpen, runtime.strategy, runtime.credential, leverage, openRatio,
                             "开仓订单终态部分成交后确认持仓");
-                    }
-                    ensureHardStop(runtime);
-                    BigDecimal current = runtime.currentPrice() != null ? runtime.currentPrice() : runtime.position.getMarkPrice();
-                    if (current != null && current.signum() > 0) {
-                        syncPluginProtections(runtime, buildContext(runtime, current, new ExchangeGateway.MarketEvent("RECOVERY",
-                            runtime.symbol.getSymbol(), runtime.strategySymbol.getIntervalCode(), current, null, Instant.now())));
                     }
                 }
             } else {
