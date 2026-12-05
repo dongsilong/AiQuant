@@ -458,6 +458,9 @@ public class DualHedgeOrderFactRecoveryService {
                 && closedState.getPositionId() != null) {
                 QuantPosition localClosedPosition = positionMapper.selectById(closedState.getPositionId());
                 if (localClosedPosition != null) {
+                    closeLifecycleService.notifyStrategyOrderClose(closedState, ledgerCredential, round.getStrategyId(),
+                        round.getInstanceId(), round.getSymbol(), protectionSummary.totalExecutedQuantity(),
+                        "EXCHANGE_PROTECTION", "双开策略恢复确认保护单成交并关闭持仓");
                     closePersistenceService.persistRecoveredClosed(closedState, localClosedPosition, round, leg);
                     status = DualHedgeLegStateResolver.CLOSED;
                     log.info("双开腿通过完整保护单成交事实恢复关闭 hedgeRoundKey={} instanceId={} symbol={} leg={} hardStopExecutedQuantity={} totalProtectionExecutedQuantity={} entryExecutedQuantity={}",
