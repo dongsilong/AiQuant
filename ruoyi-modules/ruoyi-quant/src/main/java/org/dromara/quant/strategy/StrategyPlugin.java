@@ -9,6 +9,13 @@ import java.util.Optional;
  */
 public interface StrategyPlugin {
     /**
+     * 当前策略是否需要 1 分钟 MA5/MA7 开仓方向数据；默认不需要。
+     */
+    default boolean requiresEntryMaDirectionFilter(Map<String, Object> params) {
+        return false;
+    }
+
+    /**
      * 返回当前策略插件的编码、版本和展示名称。
      */
     StrategyDescriptor descriptor();
