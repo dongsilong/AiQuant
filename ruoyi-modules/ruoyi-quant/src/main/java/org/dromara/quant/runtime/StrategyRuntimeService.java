@@ -5293,20 +5293,21 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
                         return true;
                     }
                     String completedAction = runtime.state.getPendingAction();
-                    if ("FIRST_TAKE_PROFIT".equalsIgnoreCase(completedAction)) {
-                        PositionProtectionState.confirmLocalFirstProfit(runtime.state, executedQty);
-                    }
                     if (runtime.state.getPendingOrderId() == null) {
                         runtime.state.setPendingOrderId(order.orderId());
                     }
-                    notifyCloseSafely(runtime, runtime.state.getDirection(), executedQty, runtime.state.getEntryPrice(),
-                        order.averagePrice(), null, null, completedAction, "策略平仓订单经异步恢复确认成交");
-                    runtime.state.setPositionQty(runtime.position.getQuantity());
-                    clearPending(runtime.state);
-                    runtime.state.setStatus("OPEN");
-                    runtime.state.setRecoveryRequired(false);
-                    runtime.state.setUnsafeRecovery(false);
-                    stateService.save(runtime.state);
+                    BigDecimal closePrice = order.averagePrice();
+                    BigDecimal entryPrice = runtime.state.getEntryPrice();
+                    BigDecimal profitAmount = calculateProfitAmount(runtime.state.getDirection(), closePrice, entryPrice, executedQty);
+                    BigDecimal profitRate = closePrice == null || entryPrice == null ? null
+                        : leveragedReturnRate(runtime, runtime.state.getDirection(), closePrice, entryPrice);
+                    Instant closeTime = order.updateTime() == null ? Instant.now() : order.updateTime();
+                    Instant closeKlineOpenTime = klineOpenAt(closeTime, runtime.strategySymbol.getIntervalCode());
+                    if (!completeConfirmedClose(runtime, closeKlineOpenTime, runtime.state.getDirection(), executedQty,
+                        entryPrice, closePrice, profitAmount, profitRate, completedAction, "策略平仓订单经异步恢复确认成交",
+                        "FIRST_TAKE_PROFIT".equalsIgnoreCase(completedAction), executedQty)) {
+                        return true;
+                    }
                     ensureHardStop(runtime);
                     BigDecimal current = runtime.currentPrice() != null ? runtime.currentPrice() : runtime.position.getMarkPrice();
                     if (current != null && current.signum() > 0) {
@@ -5687,20 +5688,18 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
             PaperTradingService.PaperCloseSettlement settlement = paperTradingService.settlePaperExecution(runtime.credential.getId(), key,
                 runtime.position.getId(), closeQty.min(runtime.position.getQuantity()), price);
             runtime.position = settlement.position();
-            if (runtime.position == null) {
-                blockCloseCandle(runtime, runtime.lastEvaluatedKlineOpenTime);
-                if (!cancelStaleProtection(runtime)) {
-                    return true;
-                }
-                stateService.markClosed(runtime.state);
-                runtime.state = stateService.findByInstance(runtime.instance.getId());
-            } else {
-                runtime.state.setPositionQty(runtime.position.getQuantity());
-                runtime.state.setStatus("OPEN");
-                runtime.state.setRecoveryRequired(false);
-                runtime.state.setUnsafeRecovery(false);
-                clearPending(runtime.state);
-                stateService.save(runtime.state);
+            BigDecimal closePrice = settlement.fillPrice();
+            BigDecimal entryPrice = runtime.state.getEntryPrice();
+            BigDecimal profitRate = closePrice == null || entryPrice == null ? null
+                : leveragedReturnRate(runtime, runtime.state.getDirection(), closePrice, entryPrice);
+            Instant closeTime = execution.getUpdatedAt() == null ? Instant.now()
+                : execution.getUpdatedAt().toInstant(java.time.ZoneOffset.UTC);
+            Instant closeKlineOpenTime = klineOpenAt(closeTime, runtime.strategySymbol.getIntervalCode());
+            if (!completeConfirmedClose(runtime, closeKlineOpenTime, runtime.state.getDirection(), settlement.closedQuantity(),
+                entryPrice, closePrice, settlement.realizedPnl(), profitRate, runtime.state.getPendingAction(),
+                "PAPER 未知执行恢复后确认本地结算成交",
+                "FIRST_TAKE_PROFIT".equalsIgnoreCase(runtime.state.getPendingAction()), closeQty)) {
+                return true;
             }
             return true;
         } catch (RuntimeException ex) {
