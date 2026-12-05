@@ -272,6 +272,37 @@ class QuantTradeNotificationServiceTest {
         assertNotNull(updated.getValue().getNextRetryAt());
     }
     @Test
+    void paperCloseNotificationPersistsRetryableFactByExecutionKey() {
+        com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
+            new org.apache.ibatis.builder.MapperBuilderAssistant(new com.baomidou.mybatisplus.core.MybatisConfiguration(), "notification-paper-close-fact-test"), QuantNotification.class);
+        var mapper = mock(QuantNotificationMapper.class);
+        var service = new QuantTradeNotificationService(mock(QuantRiskConfigMapper.class), mapper,
+            new QuantProperties(), mock(MessageService.class), mock(QuantTradeNotificationQueryMapper.class),
+            mock(ExchangeGateway.class), mock(TaskExecutor.class));
+        when(mapper.selectOne(any())).thenReturn(null);
+        when(mapper.insert(any(QuantNotification.class))).thenAnswer(invocation -> {
+            ((QuantNotification) invocation.getArgument(0)).setId(700L);
+            return 1;
+        });
+        var credential = new QuantCredential();
+        credential.setId(10L);
+        credential.setAccountName("PAPER");
+
+        service.notifyClosePaper(null, credential, "BTCUSDT", "LONG", BigDecimal.ONE,
+            BigDecimal.TEN, BigDecimal.valueOf(11), BigDecimal.ONE, "USDT",
+            BigDecimal.valueOf(101), BigDecimal.valueOf(90), BigDecimal.ZERO, new BigDecimal("8"),
+            Instant.parse("2026-12-03T10:00:00Z"), Instant.parse("2026-12-03T10:01:00Z"),
+            new BigDecimal("5"), "TAKE_PROFIT", "模拟止盈", "paper-close-execution-1");
+
+        var task = ArgumentCaptor.forClass(QuantNotification.class);
+        verify(mapper).insert(task.capture());
+        assertEquals("FACT_PENDING", task.getValue().getChannel());
+        assertEquals("PAPER_CLOSE:paper-close-execution-1", task.getValue().getRecipient());
+        assertNotNull(task.getValue().getDedupKey());
+        assertTrue(task.getValue().getContent().contains("\\"taskType\\":\\"PAPER_CLOSE\\""));
+    }
+
+    @Test
     void closeNotificationUsesConfirmedExchangeFillsAndPersistsPostCloseAccountSnapshot() {
         com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
             new org.apache.ibatis.builder.MapperBuilderAssistant(new com.baomidou.mybatisplus.core.MybatisConfiguration(), "notification-fill-test"), QuantNotification.class);
