@@ -2,7 +2,6 @@ package org.dromara.quant.notification;
 
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
-import org.dromara.common.mybatis.core.MybatisConfiguration;
 import org.dromara.quant.config.QuantProperties;
 import org.dromara.quant.credential.domain.QuantCredential;
 import org.dromara.quant.exchange.ExchangeGateway;
@@ -31,8 +30,9 @@ class ConfirmedOpenNotificationTest {
             new MapperBuilderAssistant(new com.baomidou.mybatisplus.core.MybatisConfiguration(), "confirmed-open-notification-exchange"),
             QuantNotification.class);
         var mapper = mock(QuantNotificationMapper.class);
+        var gateway = mock(ExchangeGateway.class);
         var service = new QuantTradeNotificationService(mock(QuantRiskConfigMapper.class), mapper, new QuantProperties(),
-            mock(MessageService.class), mock(QuantTradeNotificationQueryMapper.class), mock(ExchangeGateway.class), mock(TaskExecutor.class));
+            mock(MessageService.class), mock(QuantTradeNotificationQueryMapper.class), gateway, mock(TaskExecutor.class));
         when(mapper.insert(any(QuantNotification.class))).thenAnswer(invocation -> {
             invocation.getArgument(0, QuantNotification.class).setId(46L);
             return 1;
@@ -51,7 +51,7 @@ class ConfirmedOpenNotificationTest {
         verify(mapper).insert(row.capture());
         assertEquals("FACT_PENDING", row.getValue().getChannel());
         assertEquals("OPEN:102", row.getValue().getRecipient());
-        verifyNoInteractions(mock(ExchangeGateway.class));
+        verifyNoInteractions(gateway);
     }
 
     @Test
