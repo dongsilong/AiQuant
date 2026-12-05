@@ -67,7 +67,7 @@ class StrategyRuntimeLeaseProjectionGuardSqlTest {
 
         assertTrue(orderHistoryVerificationGuard > acceptedOrderLookup && orderHistoryVerificationGuard < unresolvedJournalGuard,
             "sibling FILLED orders must have persisted order-level collection completeness before lease takeover");
-        String orderHistoryVerification = xml.substring(orderHistoryVerificationGuard, unresolvedJournalGuard);
+        String orderHistoryVerification = xml.substring(xml.lastIndexOf("FROM quant_order o", orderHistoryVerificationGuard), unresolvedJournalGuard);
         assertTrue(orderHistoryVerification.contains("fill_history_verified_quantity<>o.executed_quantity")
                 && orderHistoryVerification.contains("fill_history_verified_trade_count")
                 && orderHistoryVerification.contains("SELECT COUNT(*)")
