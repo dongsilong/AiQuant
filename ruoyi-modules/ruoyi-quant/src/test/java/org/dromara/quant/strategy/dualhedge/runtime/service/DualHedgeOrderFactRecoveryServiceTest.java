@@ -90,6 +90,57 @@ class DualHedgeOrderFactRecoveryServiceTest {
         verify(tradeMapper, never()).selectList(any(Wrapper.class));
     }
 
+    @Test
+    void recoversProtectiveFullCloseWhenVerifiedFlatSnapshotOmitsZeroPositionRows() {
+        QuantStrategyHedgeRound round = round();
+        stubPositions(List.of());
+
+        var state = new org.dromara.quant.runtime.domain.QuantStrategyPositionState();
+        state.setInstanceId(2L);
+        state.setLegKey("SHORT");
+        state.setStrategyCycleKey("round-1");
+        state.setPositionCycleKey(org.dromara.quant.strategy.dualhedge.DualHedgePositionCycleKey.of("round-1", "SHORT"));
+        state.setPositionId(901L);
+        state.setDirection("SHORT");
+        state.setPositionQty(new BigDecimal("2"));
+        state.setStatus("OPEN");
+        state.setRecoveryRequired(false);
+        state.setUnsafeRecovery(false);
+        when(positionStateService.findByInstanceAndLeg(2L, "SHORT")).thenReturn(state);
+
+        var protection = protection("STEP_TP", "QSTEP_test", 1006409L, "STOP_MARKET", "UNKNOWN");
+        protection.setQuantity(new BigDecimal("2"));
+        var child = protectionChild(6409L, "QSTEP_test", "FILLED", "2", "2");
+        var entryTrade = trade(102L, "SHORT", "SELL");
+        var protectionTrade = trade(6409L, "SHORT", "BUY");
+        var flatPosition = localPosition(901L, "SHORT");
+        flatPosition.setQuantity(BigDecimal.ZERO);
+
+        when(executionRecordService.find(3L, "round-1:LONG:OPEN"))
+            .thenReturn(execution("round-1:LONG:OPEN", "FAILED"));
+        when(executionRecordService.find(3L, "round-1:SHORT:OPEN"))
+            .thenReturn(execution("round-1:SHORT:OPEN", "CONFIRMED"));
+        when(gateway.queryOrder(credential, "BTCUSDT", 102L, "client-short"))
+            .thenReturn(order(102L, "client-short", "SELL", "SHORT"));
+        when(orderLedgerService.syncSnapshot(eq(3L), eq("BTCUSDT"), any(ExchangeGateway.OrderSnapshot.class)))
+            .thenAnswer(invocation -> ledgerOrder(invocation.getArgument(2)));
+        when(orderMapper.mergeExchangeFactIfMonotonic(any())).thenReturn(1);
+        when(orderMapper.selectList(any(Wrapper.class))).thenReturn(List.of(), List.of(), List.of(child));
+        when(tradeMapper.selectList(any(Wrapper.class))).thenReturn(
+            List.of(entryTrade), List.of(entryTrade), List.of(protectionTrade));
+        when(protectionOrderMapper.selectList(any(Wrapper.class))).thenReturn(
+            List.of(), List.of(), List.of(protection));
+        when(positionMapper.selectById(901L)).thenReturn(flatPosition);
+
+        var result = service.inspect(round, credential);
+
+        assertEquals(DualHedgeLegStateResolver.CLOSED, result.shortLegStatus());
+        assertEquals(StrategyHedgeRoundService.STATUS_CLOSING, result.roundStatus());
+        verify(closePersistenceService).persistRecoveredClosed(eq(state), eq(flatPosition), eq(round), eq("SHORT"));
+        verify(gateway, never()).placeOrder(any());
+        verify(gateway, never()).cancelOrder(any());
+    }
+
     private static Object summaryValue(Object summary, String accessor) throws Exception {
         var method = summary.getClass().getDeclaredMethod(accessor);
         method.setAccessible(true);
