@@ -393,7 +393,7 @@ class DualHedgeOrderFactRecoveryServiceTest {
         round.setShortLegStatus(StrategyHedgeRoundService.LEG_NOT_STARTED);
         round.setShortClientOrderId(null);
         round.setShortOrderId(null);
-        stubPositions(List.of(position("LONG", "0"), position("SHORT", "0")));
+        stubPositions(List.of());
 
         String closeKey = "DUAL_HEDGE:round-1:LONG:EXIT:HARD_STOP";
         var state = new org.dromara.quant.runtime.domain.QuantStrategyPositionState();
