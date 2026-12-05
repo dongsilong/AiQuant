@@ -212,13 +212,18 @@ class QuantTradeNotificationServiceTest {
         var jdbc = mock(QuantTradeNotificationQueryMapper.class);
         var messageService = mock(MessageService.class);
         var properties = new QuantProperties();
+        var insertedRow = new java.util.concurrent.atomic.AtomicReference<QuantNotification>();
         var service = new QuantTradeNotificationService(mock(QuantRiskConfigMapper.class), mapper, properties,
-            messageService, jdbc, mock(ExchangeGateway.class), mock(TaskExecutor.class));
+            messageService, jdbc, mock(ExchangeGateway.class), new org.springframework.core.task.SyncTaskExecutor());
         when(mapper.insert(any(QuantNotification.class))).thenAnswer(invocation -> {
-            ((QuantNotification) invocation.getArgument(0)).setId(42L);
+            QuantNotification row = invocation.getArgument(0);
+            row.setId(42L);
+            insertedRow.set(row);
             return 1;
         });
+        when(mapper.selectById(42L)).thenAnswer(invocation -> insertedRow.get());
         when(mapper.claim(eq(42L), any(), any())).thenReturn(1);
+        when(mapper.updateById(any(QuantNotification.class))).thenReturn(1);
         when(jdbc.selectCredentialOwnerId(any())).thenReturn(7L);
         when(jdbc.selectActiveAdminUserIds()).thenReturn(List.of(9L));
         doThrow(new IllegalStateException("temporary message bus failure"))
