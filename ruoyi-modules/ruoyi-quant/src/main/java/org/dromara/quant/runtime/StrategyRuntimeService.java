@@ -5517,16 +5517,21 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
                     return true;
                 }
                 if ("OPEN".equalsIgnoreCase(runtime.state.getPendingAction())) {
+                    runtime.position = loadPosition(runtime.credential, runtime.symbol.getSymbol(), null);
+                    if (runtime.position != null) {
+                        runtime.state.setRecoveryRequired(true);
+                        runtime.state.setUnsafeRecovery(true);
+                        stateService.save(runtime.state);
+                        return true;
+                    }
                     boolean failed = paperTradingService.failPendingOpen(runtime.credential.getId(), key,
                         runtime.state.getInitialMargin(), "PAPER 执行在确认成交前中断，已按无外部副作用安全回滚");
-                    if (!failed) {
-                        var latest = executionRecordService.find(runtime.credential.getId(), key);
-                        if (latest == null || !"FAILED".equalsIgnoreCase(latest.getExecutionStatus())) {
-                            runtime.state.setRecoveryRequired(true);
-                            runtime.state.setUnsafeRecovery(true);
-                            stateService.save(runtime.state);
-                            return true;
-                        }
+                    var failedExecution = executionRecordService.find(runtime.credential.getId(), key);
+                    if (!failed && (failedExecution == null || !"FAILED".equalsIgnoreCase(failedExecution.getExecutionStatus()))) {
+                        runtime.state.setRecoveryRequired(true);
+                        runtime.state.setUnsafeRecovery(true);
+                        stateService.save(runtime.state);
+                        return true;
                     }
                     runtime.position = loadPosition(runtime.credential, runtime.symbol.getSymbol(), null);
                     if (runtime.position != null) {
@@ -5535,7 +5540,6 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
                         stateService.save(runtime.state);
                         return true;
                     }
-                    var failedExecution = executionRecordService.find(runtime.credential.getId(), key);
                     if (failedExecution != null && !Boolean.TRUE.equals(failedExecution.getPaperSettled())) {
                         paperTradingService.refundFailedOpenMargin(runtime.credential.getId(), key, runtime.state.getInitialMargin());
                     }
