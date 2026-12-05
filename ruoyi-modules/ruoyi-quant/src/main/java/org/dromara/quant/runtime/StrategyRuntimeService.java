@@ -1240,11 +1240,19 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                     if (previousPosition != null && previousPosition.getQuantity() != null && runtime.position.getQuantity() != null && runtime.position.getQuantity().compareTo(previousPosition.getQuantity()) < 0) {
                         BigDecimal closedQty = previousPosition.getQuantity().subtract(runtime.position.getQuantity());
                         recordPositionDecrease(runtime, previousPosition, closedQty, firstTpFilled ? "交易所首次止盈保护已确认减仓" : "交易所保护单或外部操作导致部分减仓，具体触发原因待确认");
-                        BigDecimal closePrice = runtime.currentPrice() != null ? runtime.currentPrice() : runtime.position.getMarkPrice();
-                        BigDecimal profitRate = leveragedReturnRate(runtime, previousPosition.getPositionSide(), closePrice, previousPosition.getEntryPrice());
-                        BigDecimal profitAmount = calculateProfitAmount(previousPosition.getPositionSide(), closePrice, previousPosition.getEntryPrice(), closedQty);
-                        notifyCloseSafely(runtime, previousPosition.getPositionSide(), closedQty, previousPosition.getEntryPrice(), closePrice, profitAmount, null,
-                            "EXCHANGE_PARTIAL_CLOSE", "交易所保护单/外部操作导致部分减仓，经 REST 对账确认");
+                        ProtectionOrderJournalService.ConfirmedProtectionFill fill = protectionOrderService.confirmedFillSince(
+                            runtime.credential.getId(), previousPosition, previousPosition.getUpdatedAt(), closedQty);
+                        if (fill != null) {
+                            BigDecimal closePrice = fill.averagePrice();
+                            BigDecimal profitRate = leveragedReturnRate(runtime, previousPosition.getPositionSide(), closePrice, previousPosition.getEntryPrice());
+                            BigDecimal profitAmount = calculateProfitAmount(previousPosition.getPositionSide(), closePrice, previousPosition.getEntryPrice(), fill.quantity());
+                            Instant closeKlineOpenTime = klineOpenAt(fill.fillTime(), runtime.strategySymbol.getIntervalCode());
+                            if (!completeConfirmedClose(runtime, closeKlineOpenTime, previousPosition.getPositionSide(), fill.quantity(),
+                                previousPosition.getEntryPrice(), closePrice, profitAmount, profitRate, "EXCHANGE_PROTECTION",
+                                "保护单实际子订单完整成交并与本次持仓减仓数量一致", false, BigDecimal.ZERO)) {
+                                return;
+                            }
+                        }
                     }
                     if (firstExecuted != null) {
                         PositionProtectionState.confirmExchangeFirstProfit(runtime.state, firstExecuted);
@@ -1271,31 +1279,35 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                             runtime.instance.getId(), runtime.symbol.getSymbol(), runtime.state.getStatus());
                         return;
                     }
+                    boolean protectionCleaned;
+                    boolean closeLifecycleCompleted = false;
                     if (previousPosition != null) {
-                        recordPositionDecrease(runtime, previousPosition, previousPosition.getQuantity(), "交易所保护单或外部操作导致持仓关闭，具体触发原因待确认");
-                        BigDecimal closePrice = runtime.currentPrice() != null ? runtime.currentPrice() : previousPosition.getMarkPrice();
-                        BigDecimal profitRate = leveragedReturnRate(runtime, previousPosition.getPositionSide(), closePrice, previousPosition.getEntryPrice());
-                        BigDecimal profitAmount = calculateProfitAmount(previousPosition.getPositionSide(), closePrice, previousPosition.getEntryPrice(),
-                         previousPosition.getQuantity());
-                        notifyCloseSafely(runtime, previousPosition.getPositionSide(), previousPosition.getQuantity(), previousPosition.getEntryPrice(), closePrice,
-                            profitAmount, null, "EXCHANGE_PROTECTION_OR_EXTERNAL", "交易所保护单/外部操作导致持仓关闭，经 REST 对账确认");
-                    } else if (runtime.state.getPositionQty() != null && runtime.state.getPositionQty().signum() > 0
-                        && runtime.state.getEntryPrice() != null && runtime.state.getDirection() != null) {
-                        BigDecimal closePrice = runtime.currentPrice() != null ? runtime.currentPrice() : runtime.state.getEntryPrice();
-                        BigDecimal qty = runtime.state.getPositionQty();
-                        BigDecimal profitRate = leveragedReturnRate(runtime, runtime.state.getDirection(), closePrice, runtime.state.getEntryPrice());
-                        BigDecimal profitAmount = calculateProfitAmount(runtime.state.getDirection(), closePrice, runtime.state.getEntryPrice(), qty);
-                        notifyCloseSafely(runtime, runtime.state.getDirection(), qty, runtime.state.getEntryPrice(), closePrice, profitAmount, null,
-                            "EXCHANGE_PROTECTION_OR_EXTERNAL", "策略恢复时经账户快照确认持仓已关闭");
+                        BigDecimal closedQty = previousPosition.getQuantity();
+                        recordPositionDecrease(runtime, previousPosition, closedQty, "交易所保护单或外部操作导致持仓关闭，具体触发原因待确认");
+                        ProtectionOrderJournalService.ConfirmedProtectionFill fill = protectionOrderService.confirmedFillSince(
+                            runtime.credential.getId(), previousPosition, previousPosition.getUpdatedAt(), closedQty);
+                        if (fill != null) {
+                            BigDecimal closePrice = fill.averagePrice();
+                            BigDecimal profitRate = leveragedReturnRate(runtime, previousPosition.getPositionSide(), closePrice, previousPosition.getEntryPrice());
+                            BigDecimal profitAmount = calculateProfitAmount(previousPosition.getPositionSide(), closePrice, previousPosition.getEntryPrice(), fill.quantity());
+                            Instant closeKlineOpenTime = klineOpenAt(fill.fillTime(), runtime.strategySymbol.getIntervalCode());
+                            closeLifecycleCompleted = completeConfirmedClose(runtime, closeKlineOpenTime, previousPosition.getPositionSide(),
+                                fill.quantity(), previousPosition.getEntryPrice(), closePrice, profitAmount, profitRate,
+                                "EXCHANGE_PROTECTION", "保护单实际子订单完整成交并与本次全部平仓数量一致", false, BigDecimal.ZERO);
+                        }
                     }
-                    boolean protectionCleaned = cancelStaleProtection(runtime);
-                    // 无条件将 state 归零：status=CLOSED + position_qty=0，从"最大持仓数"统计中排除。
-                    QuantStrategyPositionState closedState = runtime.state;
-                    stateService.markClosed(closedState);
-                    // 正常情况下可从持久层重载关闭状态；若并发删除/测试替身返回 null，保留已标记关闭的对象，
-                    // 避免随后设置保护清理阻断时发生 NPE，并确保本地运行时仍有明确的恢复状态。
-                    QuantStrategyPositionState reloadedClosedState = stateService.findByInstance(runtime.instance.getId());
-                    runtime.state = reloadedClosedState != null ? reloadedClosedState : closedState;
+                    if (closeLifecycleCompleted) {
+                        protectionCleaned = true;
+                    } else {
+                        protectionCleaned = cancelStaleProtection(runtime);
+                        // 无条件将 state 归零：status=CLOSED + position_qty=0，从"最大持仓数"统计中排除。
+                        QuantStrategyPositionState closedState = runtime.state;
+                        stateService.markClosed(closedState);
+                        // 正常情况下可从持久层重载关闭状态；若并发删除/测试替身返回 null，保留已标记关闭的对象，
+                        // 避免随后设置保护清理阻断时发生 NPE，并确保本地运行时仍有明确的恢复状态。
+                        QuantStrategyPositionState reloadedClosedState = stateService.findByInstance(runtime.instance.getId());
+                        runtime.state = reloadedClosedState != null ? reloadedClosedState : closedState;
+                    }
                     // 清理成功必须同时解除运行时阻断；失败则保留重试标志，避免遗留保护单误触发。
                     runtime.protectionCleanupPending = !protectionCleaned;
                     if (!protectionCleaned) {
