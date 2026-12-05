@@ -317,7 +317,8 @@ class ExecutionRecoveryServiceTest {
             return null;
         }).when(recordService).markRecoveryAttempt(record);
         when(recordService.hasVerifiedAbsenceMatured(eq(record), any())).thenReturn(true);
-        when(dispatcher.verifiedNotExecuted(1L, "BTCUSDT", "strategy-open-absence-live", "client-open-absence-live", 3L, any()))
+        when(dispatcher.verifiedNotExecuted(eq(1L), eq("BTCUSDT"), eq("strategy-open-absence-live"),
+            eq("client-open-absence-live"), eq(3L), any()))
             .thenAnswer(invocation -> ((java.util.function.BooleanSupplier) invocation.getArgument(5)).getAsBoolean());
         when(recordService.recordVerifiedAbsence(eq(record), anyString(), any())).thenReturn(true);
 
