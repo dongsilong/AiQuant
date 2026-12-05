@@ -435,8 +435,8 @@ class TradingReconciliationTransactionTest {
         when(gateway.queryOrderHistory(any(), isNull(), any(), anyLong())).thenReturn(List.of(new ExchangeGateway.OrderSnapshot("BTCUSDT", 78L, "filled78", "SELL", "MARKET",
             "FILLED", BigDecimal.TEN, BigDecimal.ONE, BigDecimal.ONE, Instant.EPOCH)));
         when(gateway.queryTrades(any(), eq("BTCUSDT"), any())).thenReturn(List.of());
-        when(gateway.queryTradesByOrder(any(), eq("BTCUSDT"), eq(404L), any(), anyLong())).thenReturn(List.of(
-            new ExchangeGateway.TradeSnapshot("BTCUSDT", 4041L, 404L, "BUY", BigDecimal.ONE,
+        when(gateway.queryTradesByOrder(any(), eq("BTCUSDT"), eq(78L), any(), anyLong())).thenReturn(List.of(
+            new ExchangeGateway.TradeSnapshot("BTCUSDT", 7801L, 78L, "SELL", BigDecimal.ONE,
                 BigDecimal.TEN, BigDecimal.ZERO, BigDecimal.ZERO, beforeSync.minusSeconds(60), "USDT", "BOTH")));
         when(gateway.queryProtectionOrders(any(), isNull())).thenReturn(List.of());
         when(orders.selectOne(any())).thenThrow(new IllegalStateException("order database write failed"));
