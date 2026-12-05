@@ -247,6 +247,12 @@ public class StrategyRuntimeService {
                                    BigDecimal profitAmount, BigDecimal profitRate, String closeType, String reason) {
         try {
             BigDecimal maximumReturnRate = runtime.state == null ? null : runtime.state.getMaximumReturnRate();
+            String eventKey = runtime.state == null ? null : runtime.state.getPendingIdempotencyKey();
+            if ((eventKey == null || eventKey.isBlank()) && runtime.state != null && runtime.state.getPositionId() != null) {
+                BigDecimal remaining = runtime.position == null ? BigDecimal.ZERO : runtime.position.getQuantity();
+                eventKey = "POSITION:" + runtime.credential.getId() + ":" + runtime.state.getPositionId() + ":"
+                    + (remaining == null ? "0" : remaining.stripTrailingZeros().toPlainString());
+            }
             Instant openTime = runtime.state == null || runtime.state.getOpenedAt() == null ? null
                 : runtime.state.getOpenedAt().atZone(ZoneId.of("Asia/Shanghai")).toInstant();
             if ("PAPER".equalsIgnoreCase(runtime.credential.getRunMode())) {
@@ -254,7 +260,7 @@ public class StrategyRuntimeService {
                 notificationService.notifyClosePaper(runtime.strategy, runtime.credential, runtime.symbol.getSymbol(), direction, quantity, entryPrice,
                     closePrice, profitAmount, runtime.symbol.getQuoteAsset(), account == null ? null : account.getBalance(),
                     account == null ? null : account.getAvailableBalance(), account == null ? null : account.getUnrealizedPnl(), maximumReturnRate,
-                    openTime, Instant.now(), profitRate, closeType, reason);
+                    openTime, Instant.now(), profitRate, closeType, reason, eventKey);
             } else {
                 Long orderId = runtime.state == null ? null : runtime.state.getPendingOrderId();
                 if (orderId != null) {
@@ -263,7 +269,7 @@ public class StrategyRuntimeService {
                 } else {
                     notificationService.notifyCloseByStrategyOrder(runtime.strategy, runtime.credential, runtime.instance.getId(),
                         runtime.state == null ? null : runtime.state.getPositionCycleKey(), runtime.symbol.getSymbol(), direction, quantity,
-                        entryPrice, runtime.symbol.getQuoteAsset(), maximumReturnRate, openTime, profitRate, closeType, reason);
+                        entryPrice, runtime.symbol.getQuoteAsset(), maximumReturnRate, openTime, profitRate, closeType, reason, eventKey);
                 }
             }
         } catch (RuntimeException ex) {
@@ -3833,9 +3839,10 @@ KlineSlopeRateStrategy.priceForReturn(context.entryPrice(), context.direction(),
                  runtime.position.getId(), quantity, context.currentPrice());
                 recordTradeDecision(runtime, context, "CLOSE", direction, quantity, null, idempotencyKey, "FILLED", "EXECUTION_RESULT", exit.reason(), executionResult, true);
                 runtime.position = settlement.position();
-                BigDecimal profitRate = leveragedReturnRate(runtime, directionBeforeClose, context.currentPrice(), entryPriceBeforeClose);
-                BigDecimal profitAmount = calculateProfitAmount(directionBeforeClose, context.currentPrice(), entryPriceBeforeClose, quantity);
-                notifyCloseSafely(runtime, directionBeforeClose, quantity, entryPriceBeforeClose, context.currentPrice(), profitAmount, profitRate, exit.type(), exit.reason());
+                BigDecimal settledClosePrice = settlement.closePrice();
+                BigDecimal profitRate = leveragedReturnRate(runtime, directionBeforeClose, settledClosePrice, entryPriceBeforeClose);
+                notifyCloseSafely(runtime, directionBeforeClose, settlement.closedQuantity(), entryPriceBeforeClose, settledClosePrice,
+                    settlement.realizedPnl(), profitRate, exit.type(), exit.reason());
                 blockCloseCandle(runtime, klineOpenTime);
                 if (runtime.position == null) {
                     if (!cancelStaleProtection(runtime)) {

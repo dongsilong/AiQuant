@@ -25,6 +25,60 @@ import static org.mockito.Mockito.*;
 @Tag("dev")
 class QuantTradeNotificationServiceTest {
     @Test
+    void strategyCloseFactTaskReusesStableExecutionEventKeyOnReplay() {
+        com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
+            new org.apache.ibatis.builder.MapperBuilderAssistant(new com.baomidou.mybatisplus.core.MybatisConfiguration(), "notification-close-idempotency-test"), QuantNotification.class);
+        var mapper = mock(QuantNotificationMapper.class);
+        var service = new QuantTradeNotificationService(mock(QuantRiskConfigMapper.class), mapper, new QuantProperties(),
+            mock(MessageService.class), mock(QuantTradeNotificationQueryMapper.class), mock(ExchangeGateway.class), mock(TaskExecutor.class));
+        var credential = new QuantCredential();
+        credential.setId(10L);
+        var persisted = new java.util.concurrent.atomic.AtomicReference<QuantNotification>();
+        when(mapper.selectOne(any())).thenAnswer(invocation -> persisted.get());
+        when(mapper.insert(any(QuantNotification.class))).thenAnswer(invocation -> {
+            var row = (QuantNotification) invocation.getArgument(0);
+            row.setId(88L);
+            persisted.set(row);
+            return 1;
+        });
+
+        service.notifyCloseByStrategyOrder(null, credential, 20L, "cycle-1", "BTCUSDT", "LONG", BigDecimal.ONE,
+            BigDecimal.TEN, "USDT", null, Instant.parse("2026-12-05T00:00:00Z"), null, "STOP", "test", "exit-attempt-1");
+        service.notifyCloseByStrategyOrder(null, credential, 20L, "cycle-1", "BTCUSDT", "LONG", BigDecimal.ONE,
+            BigDecimal.TEN, "USDT", null, Instant.parse("2026-12-05T00:00:00Z"), null, "STOP", "test", "exit-attempt-1");
+
+        assertNotNull(persisted.get());
+        assertEquals("exit-attempt-1", persisted.get().getEventKey());
+        assertEquals("STRATEGY:20:cycle-1:exit-attempt-1", persisted.get().getRecipient());
+        verify(mapper, times(1)).insert(any(QuantNotification.class));
+    }
+
+    @Test
+    void paperCloseNotificationPersistsEventKeyForOutboxIdempotency() {
+        com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
+            new org.apache.ibatis.builder.MapperBuilderAssistant(new com.baomidou.mybatisplus.core.MybatisConfiguration(), "notification-paper-idempotency-test"), QuantNotification.class);
+        var mapper = mock(QuantNotificationMapper.class);
+        var properties = new QuantProperties();
+        properties.getNotification().setDefaultEmails("test@example.invalid");
+        var service = new QuantTradeNotificationService(mock(QuantRiskConfigMapper.class), mapper, properties,
+            mock(MessageService.class), mock(QuantTradeNotificationQueryMapper.class), mock(ExchangeGateway.class), mock(TaskExecutor.class));
+        when(mapper.insert(any(QuantNotification.class))).thenAnswer(invocation -> {
+            ((QuantNotification) invocation.getArgument(0)).setId(89L);
+            return 1;
+        });
+
+        service.notifyClosePaper(null, null, "BTCUSDT", "LONG", BigDecimal.ONE, BigDecimal.TEN, BigDecimal.valueOf(11),
+            BigDecimal.ONE, "USDT", BigDecimal.valueOf(101), BigDecimal.valueOf(90), BigDecimal.ZERO, BigDecimal.valueOf(8),
+            null, Instant.parse("2026-12-05T00:00:00Z"), null, "STOP", "test", "paper-exit-1");
+
+        var rows = ArgumentCaptor.forClass(QuantNotification.class);
+        verify(mapper, times(2)).insert(rows.capture());
+        assertEquals(2, rows.getAllValues().size());
+        assertTrue(rows.getAllValues().stream().allMatch(row -> "paper-exit-1".equals(row.getEventKey())));
+        assertEquals(List.of("SYSTEM", "EMAIL"), rows.getAllValues().stream().map(QuantNotification::getChannel).toList());
+    }
+
+    @Test
     void tradingCallerQueuesEmailAndBackgroundWorkerClaimsIt() {
         com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
             new org.apache.ibatis.builder.MapperBuilderAssistant(new com.baomidou.mybatisplus.core.MybatisConfiguration(), "notification-test"), QuantNotification.class);
