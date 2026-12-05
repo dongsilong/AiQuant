@@ -5459,6 +5459,15 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
                 runtime.state.setRecoveryRequired(false);
                 runtime.state.setUnsafeRecovery(false);
                 stateService.save(runtime.state);
+                BigDecimal openRatio = runtime.strategySymbol.getOpenRatio() == null
+                    ? runtime.strategy.getDefaultOpenRatio() : runtime.strategySymbol.getOpenRatio();
+                int leverage = runtime.strategySymbol.getLeverage() == null
+                    ? runtime.strategy.getDefaultLeverage() : runtime.strategySymbol.getLeverage();
+                Instant confirmedAt = runtime.state.getOpenedAt() == null ? Instant.now()
+                    : runtime.state.getOpenedAt().atZone(ZoneId.of("Asia/Shanghai")).toInstant();
+                ConfirmedOpenExecution confirmedOpen = createConfirmedOpenExecution(runtime, key, null, confirmedAt);
+                notificationService.notifyOpen(confirmedOpen, runtime.strategy, runtime.credential, leverage, openRatio,
+                    "PAPER 未知执行恢复后确认本地结算成交");
                 return true;
             }
             if (runtime.position == null) {
