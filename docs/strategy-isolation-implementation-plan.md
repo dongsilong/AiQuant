@@ -899,3 +899,55 @@ PAPER 恢复补充提交：
 | 11 | 全量测试与上线验收 | 0% | 未开始 |
 
 总体完成率按 12 个阶段等权、阶段 3 的 5 个子任务等权计算：`(3 + 3/5) / 12 = 30.0%`。
+
+
+## 5T. 阶段 3D-1：执行状态与开仓订单身份核查（2026-12-05）
+
+### 执行状态语义审查
+
+核对 `ExecutionResult`、`UnifiedTradeExecutionService.execute`、`ExecutionRecordService`、Runtime 正常开仓及恢复路径后确认：
+
+1. `ExecutionResult.accepted=true` 仅表示执行请求/订单已被接受，不代表订单已成交。
+2. 执行记录的 `executionStatus=CONFIRMED` 表示接受结果已持久化；交易所订单状态另存于 `exchangeOrderStatus`，如 NEW、PARTIALLY_FILLED、FILLED。
+3. Runtime 只有在订单 `FILLED` 且本地持仓方向/数量核验通过后，才将策略状态推进为完整 OPEN 并发送开仓通知。
+4. 部分成交路径仍保持 pending；只有订单身份、方向、数量、周期参数等全部匹配时，才认为部分成交持仓已核实并立即建立硬止损，动态保护等待完整成交。
+5. 下单已发出但无确定响应时，执行记录转 UNKNOWN；恢复查询失败不作为订单不存在证据，不释放恢复阻断，不重复派单。
+6. PAPER 本地执行 PENDING 超时后调用 `failPendingOpen` 回滚预留保证金；已确认结算通过 `paperSettled` 和原始幂等键重放保护。
+
+### 本轮发现并修正的身份核验缺口
+
+正常开仓和 FILLED 恢复路径此前虽然按订单 ID/客户端订单 ID查询订单，但最终确认条件没有显式校验查询结果的交易对、订单 ID、客户端订单 ID及买卖方向。部分成交恢复路径已有更严格的身份检查。
+
+为避免错误或异常返回的订单快照被当成本策略开仓事实，本轮新增 `matchesConfirmedOpenOrder`，并在正常开仓和 FILLED 恢复两条完整成交路径复用。缺少订单身份、交易对/订单 ID/客户端订单 ID不匹配、方向与 BUY/SELL 不匹配时，保持恢复阻断，不触发确认开仓通知。
+
+修改：
+- `StrategyRuntimeService.java`
+- 新增 `ConfirmedOpenOrderValidationTest.java`
+- `ruoyi-quant/pom.xml`：将相关恢复测试和订单身份测试纳入可选定向 Profile
+- `.github/workflows/strategy-isolation-validation.yml`：扩展定向执行测试范围
+
+### 定向测试范围扩展
+
+除原有 5 组契约/策略测试外，新增执行以下现有状态恢复测试：
+- `ExecutionRecordServiceTest`
+- `ExecutionStatusTransitionTest`
+- `ExecutionRecoveryServiceTest`
+- `ExecutionRecoveryValidationTest`
+- `TestnetOpenNotExecutedRecoveryServiceTest`
+
+另新增 3 个订单身份校验测试，覆盖 LONG/SHORT 正常匹配、错误交易对/订单 ID/客户端订单 ID/买卖方向、缺失身份和非法方向。
+
+### CI 状态
+
+- Run 313（旧选择器）：`47504374924`，运行中。
+- Run 314（扩展恢复测试选择器）：`47504378339`，运行中。
+- Run 315（订单身份生产代码）：`47504539917`，运行中。
+- Run 316（包含新测试及最终选择器）：`47504554914`，运行中；以 Run 316 最终结论作为本轮验收依据。
+- 当前无本地 JDK 25/Maven，不能声称本地编译通过。
+
+### 风险与后续
+
+- 等待 Run 316 验证新增测试源码及生产代码编译。
+- 若测试编译暴露原有测试 API 不匹配，只修复与本轮新增测试范围直接相关的问题；不借机改动无关历史测试。
+- 继续 3D-2：核对部分成交数量与持仓快照门禁及硬止损保护时序。
+- 阶段 3D 尚未完成，阶段 3 仍按 60%（3A、3B、3C完成）计；总体完成率仍为 **30.0%**。
