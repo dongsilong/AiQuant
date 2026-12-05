@@ -1721,6 +1721,7 @@ class StrategyRuntimeSafetyTest {
                 state.setPendingAction(null);
                 return null;
             }).when(states).markClosed(state);
+            ReflectionTestUtils.setField(f.runtime, "leaseSnapshot", new org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService.LeaseSnapshot(3L, System.nanoTime() + java.util.concurrent.TimeUnit.MINUTES.toNanos(1)));
             ReflectionTestUtils.setField(f.runtime, "marketStreamReady", true);
             ReflectionTestUtils.invokeMethod(f.service, "onMarketEvent", f.runtime, new ExchangeGateway.MarketEvent("CONNECTED", "BTCUSDT", "1m", null, null, Instant.now()));
             ReflectionTestUtils.setField(f.runtime, "entryProtectionCleanupReady", true);
