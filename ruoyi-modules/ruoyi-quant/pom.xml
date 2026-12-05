@@ -167,6 +167,11 @@
                                 <testInclude>**/KlineSlopeRateStrategyTest.java</testInclude>
                                 <testInclude>**/StrategyMarketDataContractTest.java</testInclude>
                                 <testInclude>**/OneMinuteMovingAverageTest.java</testInclude>
+                                <testInclude>**/ExecutionRecordServiceTest.java</testInclude>
+                                <testInclude>**/ExecutionStatusTransitionTest.java</testInclude>
+                                <testInclude>**/ExecutionRecoveryServiceTest.java</testInclude>
+                                <testInclude>**/ExecutionRecoveryValidationTest.java</testInclude>
+                                <testInclude>**/TestnetOpenNotExecutedRecoveryServiceTest.java</testInclude>
                             </testIncludes>
                         </configuration>
                     </plugin>
