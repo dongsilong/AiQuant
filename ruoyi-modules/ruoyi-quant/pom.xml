@@ -179,6 +179,7 @@
                                 <testInclude>**/QuantTradeNotificationServiceTest.java</testInclude>
                                 <testInclude>**/StrategyRuntimeSafetyTest.java</testInclude>
                                 <testInclude>**/ProtectionOrderJournalServiceTest.java</testInclude>
+                                <testInclude>**/ProtectionOrderServiceTest.java</testInclude>
                             </testIncludes>
                         </configuration>
                     </plugin>
