@@ -1015,3 +1015,65 @@ PAPER 恢复补充提交：
 | 11 | 全量测试与上线验收 | 0% | 未开始 |
 
 总体完成率仍为 **30.0%**；3D-1/3D-2尚未通过最终 Java 25 CI，不增加阶段完成度。
+
+## 5V. 阶段 3D 补充：状态恢复、终态部分成交与 PAPER 失败退款（2026-12-05）
+
+### 3D-1：订单身份与执行状态门禁
+
+- ExecutionResult.accepted 仅代表请求已接受，不代表成交；执行记录 CONFIRMED 也不替代交易所订单状态。
+- 完整开仓必须同时满足交易所订单 FILLED、交易对/订单 ID/客户端订单 ID/BUY-SELL 方向匹配、本地持仓方向及数量核验。
+- NEW、PARTIALLY_FILLED、查询失败、身份缺失及 UNKNOWN 不得构造完整开仓事实或释放恢复阻断。
+- ConfirmedOpenOrderValidationTest 覆盖 LONG/SHORT 精确匹配和身份/方向错误拒绝。
+
+### 3D-2：终态部分成交
+
+- CANCELED、EXPIRED、REJECTED 可能保留已成交数量；只有订单终态、成交数量为正、订单身份精确匹配且本地持仓数量与订单累计成交量一致，才作为独立的终态部分成交事实处理。
+- 新增 EXCHANGE_TERMINAL_PARTIAL_ORDER 来源，不与 FILLED 混淆。
+- 确认后先建立硬止损，再尝试动态保护同步；保护尚未完整确认时继续保持 recoveryRequired/protectionDegraded，不能解除恢复门禁。
+- 通知复用原始执行幂等键和 FACT_PENDING 订单成交时间核验，不以委托价伪造成交均价。
+- ConfirmedOpenExecutionTest.acceptsTerminalPartialExchangeOrderWithConfirmedPosition 覆盖终态部分成交事实契约。Runtime 分支尚无完整端到端测试，列为后续回归风险。
+
+### 3D-3：UNKNOWN 与恢复阻断
+
+复核后保持既有 fail-closed 语义：
+- UNKNOWN 不重复派单。
+- 订单查询失败、订单身份不匹配、持仓数量/方向不匹配时继续恢复阻断。
+- LIVE 只有两次完整交易所核验均确认开仓不存在，才允许通过精确票据释放流程结束执行。
+- ExecutionRecoveryServiceTest、ExecutionRecoveryValidationTest、ExecutionStatusTransitionTest 和 TestnetOpenNotExecutedRecoveryServiceTest 已纳入定向验证范围。
+
+### 3D-4：PAPER 失败恢复与退款幂等
+
+核查并补强：
+- failPendingOpen 在同一事务中锁定执行记录和 PAPER 账户，退款与 FAILED/paperSettled=true 状态更新原子完成。
+- 对历史 FAILED/paperSettled=false 记录，新增 refundFailedOpenMargin(credentialId, idempotencyKey, margin)，用原始执行幂等键行锁和 paperSettled 防止重复退款。
+- recordOpenFill 和平仓结算入口拒绝 FAILED 执行记录，防止失败执行被再次结算。
+- Runtime 在退款前先核验本地持仓；如果仍存在持仓则保留恢复阻断，不先退保证金。
+- paperSettled 语义扩展为 PAPER 成交结算或失败退款已完成；SQL 列本身无需变更。
+
+新增 PaperTradingServiceTest 覆盖：
+- 失败开仓退款重复调用只退款一次；
+- PENDING 超时失败、退款和 FAILED 状态在同一服务事务内完成；
+- FAILED 执行不能创建 PAPER 持仓。
+
+### Java 25 定向 CI
+
+| Run | SHA/内容 | 结果 |
+|---|---|---|
+| 328 47506258443 | 恢复身份校验、终态部分成交处理和测试夹具修复 | SUCCESS，55 项通过 |
+| 329 47506319444 | PAPER 失败退款/失败开仓阻断测试首轮 | SUCCESS，55 项通过（当时 PAPER 测试未全部纳入选择器） |
+| 330 47506357655 | 纳入 PaperTradingServiceTest | SUCCESS，57 项通过；PAPER 服务测试 2/2 |
+| 331 47506459974 | 补充 PAPER 失败退款原子性测试 | SUCCESS，58 项通过；PAPER 服务测试 3/3 |
+| 332 47506631872 | 修正 LIVE 恢复测试的 InOrder 参数验证方式 | 运行中 |
+| 333 47506791711 | PAPER 退款前先核验持仓的 Runtime 顺序修正 | 运行中 |
+
+Run 327（旧 SHA 80021d5c）曾因 Runtime 残留调用旧退款方法而编译失败；后续 Runtime 已切换到按幂等键退款，Run 328/330/331 的生产代码编译和定向测试成功。Run 332、333 是当前最终改动的验收依据。
+
+### 当前状态
+
+- 3D-1：代码和定向测试通过。
+- 3D-2：代码及事实契约测试已通过；Runtime 终态部分成交恢复尚无完整端到端测试，列为后续回归风险。
+- 3D-3：恢复阻断语义复核完成，定向恢复测试通过。
+- 3D-4：服务层退款原子性和幂等测试通过；Runtime 退款前持仓检查等待 Run 333。
+- 3D-5：等待 Run 332/333 最终 Java 25 CI 结论。
+
+阶段 3D 尚未全部验收，阶段 3 仍按 60%（3A、3B、3C完成）计；总体完成率仍为 30.0%。当前不推进平仓生命周期阶段 4，先收口开仓恢复状态机，避免把未验证的失败/部分成交边界带入后续公共生命周期。
