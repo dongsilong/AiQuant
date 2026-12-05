@@ -282,6 +282,9 @@ class KlineSlopeRateStrategyTest {
         assertTrue(requirement.closedKlinesOnly());
         assertTrue(requirement.requiresData());
         assertTrue(requirement.supportedByCurrentMarketProvider());
+        assertTrue(new StrategyMarketDataSnapshot(true, true, new BigDecimal("101.5"),
+            new BigDecimal("101.2"), 7, Instant.ofEpochMilli(2_000), Instant.ofEpochMilli(2_010),
+            Instant.ofEpochMilli(60_000)).ready(requirement));
         assertTrue(strategy.requiresEntryMarketData(Map.of()));
         org.junit.jupiter.api.Assertions.assertFalse(
             strategy.requiresEntryMarketData(Map.of("entryMaDirectionFilterEnabled", false)));
@@ -291,7 +294,7 @@ class KlineSlopeRateStrategyTest {
     void evaluatesEntryFromTypedMarketDataSnapshot() {
         StrategyContext context = context(null, null, new BigDecimal("100"), new BigDecimal("102"), false, null, null);
         StrategyMarketDataSnapshot marketData = new StrategyMarketDataSnapshot(
-            true, true, true, new BigDecimal("101.5"), new BigDecimal("101.2"), 7,
+            true, true, new BigDecimal("101.5"), new BigDecimal("101.2"), 7,
             Instant.ofEpochMilli(2_000), Instant.ofEpochMilli(2_010), Instant.ofEpochMilli(60_000));
 
         EntrySignal signal = strategy.evaluateEntry(context, Map.of(), marketData).orElseThrow();
@@ -304,7 +307,7 @@ class KlineSlopeRateStrategyTest {
     void typedMarketDataSnapshotMustBeReadyWhenMaFilterIsEnabled() {
         StrategyContext context = context(null, null, new BigDecimal("100"), new BigDecimal("102"), false, null, null);
         StrategyMarketDataSnapshot marketData = new StrategyMarketDataSnapshot(
-            false, true, true, new BigDecimal("101.5"), new BigDecimal("101.2"), 7,
+            false, true, new BigDecimal("101.5"), new BigDecimal("101.2"), 7,
             Instant.ofEpochMilli(2_000), Instant.ofEpochMilli(2_010), Instant.ofEpochMilli(60_000));
 
         assertTrue(strategy.evaluateEntry(context, Map.of(), marketData).isEmpty());
