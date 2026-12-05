@@ -1250,7 +1250,7 @@ Run 336 关键测试摘要：
 
 - 当前实施分支：`refactor/strategy-isolation-kline-20261205`。
 - PAPER 平仓 Mock 修正代码提交：`c3aba4bcc471d68946917c2a8f9ddb83fa543b4a`。
-- 对应 Java 25 工作流 Run 344：`47511609506`，工作流 `Strategy Isolation Validation`，当前状态 `in_progress`；Checkout、Java 25 安装、Maven Wrapper 版本检查均成功，定向 Maven 测试步骤仍在执行。
+- 对应 Java 25 工作流 Run 344：`47511609506`，工作流 `Strategy Isolation Validation`，最终状态 `success`；Checkout、Java 25 安装、Maven Wrapper 版本检查和定向 Maven 测试均成功。
 - Run 344 已通过，可将 4B/4C-1 的 Java 25 定向 CI 验收标记为通过；MySQL 8.x 迁移验证仍保留为上线前事项。此前 Run 342 已失败，不能用其结果替代新 SHA 验证。
 
 ### 4C-2 实施前契约核查
@@ -1283,9 +1283,8 @@ Run 336 关键测试摘要：
 
 ### 下一步
 
-1. 等待并检查 Run 344 的 Java 25 定向测试结果；失败则读取完整日志，修复测试或生产缺陷后重新验证。
-2. Run 344 通过后，将 4B/4C-1 标记为 CI 验收通过，但 MySQL 8.x 迁移验证仍保留为上线前事项。
-3. 进入 4C-2：追踪 `ConfirmedCloseExecution.idempotencyKey` 在策略平仓、手动平仓、PAPER 结算和外部快照确认路径中的生成与传递，随后统一 FACT_PENDING、SYSTEM、EMAIL 的幂等写入。
+1. Run 344 已通过，4B/4C-1 的 Java 25 定向 CI 验收完成；MySQL 8.x 迁移验证仍保留为上线前事项。
+2. 进入 4C-2：追踪 `ConfirmedCloseExecution.idempotencyKey` 在策略平仓、手动平仓、PAPER 结算和外部快照确认路径中的生成与传递，随后统一 FACT_PENDING、SYSTEM、EMAIL 的幂等写入。
 
 
 ### Run 344 最终验收结果（2026-12-05）
