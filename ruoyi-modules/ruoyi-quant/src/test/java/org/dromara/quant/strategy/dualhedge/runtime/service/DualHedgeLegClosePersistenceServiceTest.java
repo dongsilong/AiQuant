@@ -74,7 +74,7 @@ class DualHedgeLegClosePersistenceServiceTest {
         persistedRound.setVersion(1);
         var updatedRound = round();
         updatedRound.setVersion(2);
-        when(roundService.findByRoundKey("round-1")).thenReturn(persistedRound, updatedRound);
+        when(roundService.findByRoundKey("round-1")).thenReturn(persistedRound, updatedRound, updatedRound);
 
         service.persistRecoveredClosed(state, position, round(), "LONG");
 
