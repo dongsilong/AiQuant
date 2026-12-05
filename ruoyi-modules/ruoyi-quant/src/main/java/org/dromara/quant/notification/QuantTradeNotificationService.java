@@ -422,25 +422,8 @@ public class QuantTradeNotificationService {
             log.error("开仓通知缺少交易凭证，无法建立幂等 Outbox executionKey={}", executionKey);
             return false;
         }
-        boolean queued = enqueueNotificationOnce(credential.getId(), "SYSTEM", "TERMINAL", subject, content,
-            factDedupKey(credential.getId(), "LIVE_OPEN_NOTICE:" + executionKey + ":SYSTEM"));
-        List<String> emailRecipients;
-        try {
-            emailRecipients = recipients(credential.getId());
-        } catch (RuntimeException ex) {
-            log.error("开仓邮件接收人解析失败 credentialId={} executionKey={}", credential.getId(), executionKey, ex);
-            return false;
-        }
-        if (emailRecipients.isEmpty()) {
-            log.warn("开仓系统通知已入队，但未配置邮件接收人，保留开仓通知待核验任务 credentialId={} executionKey={}",
-                credential.getId(), executionKey);
-            return false;
-        }
-        for (String email : emailRecipients) {
-            queued &= enqueueNotificationOnce(credential.getId(), "EMAIL", email, subject, content,
-                factDedupKey(credential.getId(), "LIVE_OPEN_NOTICE:" + executionKey + ":EMAIL:" + email));
-        }
-        return queued;
+        return enqueueTradeNotificationChannels(credential.getId(),
+            "LIVE_OPEN_NOTICE:" + executionKey, subject, content);
     }
 
     private static String openNotificationSubject(String symbol, String direction) {
@@ -500,25 +483,8 @@ public class QuantTradeNotificationService {
 
     private boolean sendPaperCloseNotificationOnce(Long credentialId, String executionKey,
                                                     String subject, String content) {
-        boolean queued = enqueueNotificationOnce(credentialId, "SYSTEM", "TERMINAL", subject, content,
-            factDedupKey(credentialId, "PAPER_CLOSE_NOTICE:" + executionKey + ":SYSTEM"));
-        List<String> emailRecipients;
-        try {
-            emailRecipients = recipients(credentialId);
-        } catch (RuntimeException ex) {
-            log.error("PAPER 平仓邮件接收人解析失败 credentialId={} executionKey={}", credentialId, executionKey, ex);
-            return false;
-        }
-        if (emailRecipients.isEmpty()) {
-            log.warn("PAPER 平仓系统通知已入队，但未配置邮件接收人，保留通知任务 credentialId={} executionKey={}",
-                credentialId, executionKey);
-            return false;
-        }
-        for (String email : emailRecipients) {
-            queued &= enqueueNotificationOnce(credentialId, "EMAIL", email, subject, content,
-                factDedupKey(credentialId, "PAPER_CLOSE_NOTICE:" + executionKey + ":EMAIL:" + email));
-        }
-        return queued;
+        return enqueueTradeNotificationChannels(credentialId,
+            "PAPER_CLOSE_NOTICE:" + executionKey, subject, content);
     }
 
     private boolean sendPaperOpenNotificationOnce(QuantStrategy strategy, QuantCredential credential, String symbol, String direction,
@@ -526,18 +492,8 @@ public class QuantTradeNotificationService {
                                                   Instant openTime, String reason, String executionKey) {
         String subject = openNotificationSubject(symbol, direction);
         String content = openNotificationContent(strategy, credential, symbol, direction, quantity, price, leverage, openRatio, openTime, reason);
-        boolean queued = enqueueNotificationOnce(credential.getId(), "SYSTEM", "TERMINAL", subject, content,
-            factDedupKey(credential.getId(), "PAPER_OPEN_NOTICE:" + executionKey + ":SYSTEM"));
-        try {
-            for (String email : recipients(credential.getId())) {
-                queued &= enqueueNotificationOnce(credential.getId(), "EMAIL", email, subject, content,
-                    factDedupKey(credential.getId(), "PAPER_OPEN_NOTICE:" + executionKey + ":EMAIL:" + email));
-            }
-        } catch (RuntimeException ex) {
-            log.error("PAPER 开仓邮件接收人解析失败 credentialId={} executionKey={}", credential.getId(), executionKey, ex);
-            return false;
-        }
-        return queued;
+        return enqueueTradeNotificationChannels(credential.getId(),
+            "PAPER_OPEN_NOTICE:" + executionKey, subject, content);
     }
 
     private boolean enqueueNotificationOnce(Long credentialId, String channel, String recipient, String subject,
@@ -575,6 +531,36 @@ public class QuantTradeNotificationService {
             log.error("幂等通知 Outbox 入队失败 credentialId={} channel={} dedupKey={}", credentialId, channel, dedupKey, ex);
             return false;
         }
+    }
+
+    /**
+     * 开仓、平仓共用的通知渠道入口；系统消息和邮件分别持久化、独立重试。
+     */
+    private boolean enqueueTradeNotificationChannels(Long credentialId, String eventIdentity,
+                                                      String subject, String content) {
+        if (credentialId == null || eventIdentity == null || eventIdentity.isBlank()) {
+            return false;
+        }
+        boolean queued = enqueueNotificationOnce(credentialId, "SYSTEM", "TERMINAL", subject, content,
+            factDedupKey(credentialId, eventIdentity + ":SYSTEM"));
+        List<String> emailRecipients;
+        try {
+            emailRecipients = recipients(credentialId);
+        } catch (RuntimeException ex) {
+            log.error("量化交易通知邮件接收人解析失败 credentialId={} eventIdentity={}",
+                credentialId, eventIdentity, ex);
+            return false;
+        }
+        if (emailRecipients.isEmpty()) {
+            log.warn("量化交易系统通知已入队，但未配置邮件接收人，保留交易通知事实 credentialId={} eventIdentity={}",
+                credentialId, eventIdentity);
+            return false;
+        }
+        for (String email : emailRecipients) {
+            queued &= enqueueNotificationOnce(credentialId, "EMAIL", email, subject, content,
+                factDedupKey(credentialId, eventIdentity + ":EMAIL:" + email));
+        }
+        return queued;
     }
 
     /**
@@ -1254,25 +1240,7 @@ public class QuantTradeNotificationService {
     }
 
     private boolean sendCloseOnce(Long credentialId, Long orderId, String subject, String content) {
-        boolean queued = enqueueNotificationOnce(credentialId, "SYSTEM", "TERMINAL", subject, content,
-            factDedupKey(credentialId, "CLOSE_NOTICE:" + orderId + ":SYSTEM"));
-        List<String> emailRecipients;
-        try {
-            emailRecipients = recipients(credentialId);
-        } catch (RuntimeException ex) {
-            log.error("平仓邮件接收人解析失败 credentialId={} orderId={}", credentialId, orderId, ex);
-            return false;
-        }
-        if (emailRecipients.isEmpty()) {
-            log.warn("平仓系统通知已入队，但未配置邮件接收人，保留平仓通知待核验任务 credentialId={} orderId={}",
-                credentialId, orderId);
-            return false;
-        }
-        for (String email : emailRecipients) {
-            queued &= enqueueNotificationOnce(credentialId, "EMAIL", email, subject, content,
-                factDedupKey(credentialId, "CLOSE_NOTICE:" + orderId + ":EMAIL:" + email));
-        }
-        return queued;
+        return enqueueTradeNotificationChannels(credentialId, "CLOSE_NOTICE:" + orderId, subject, content);
     }
 
     private void enqueuePendingCloseFact(QuantStrategy strategy, QuantCredential credential, String symbol, String direction, BigDecimal requestedQuantity,
