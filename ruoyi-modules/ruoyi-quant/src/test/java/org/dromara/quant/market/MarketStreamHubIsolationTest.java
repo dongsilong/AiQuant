@@ -180,7 +180,8 @@ class MarketStreamHubIsolationTest {
                 "K线周期已切换，REST校验当前状态", null);
 
             verify(gateway, times(1)).queryKlines("BTCUSDT", "1m", 8);
-            verify(gateway, timeout(3_500).times(2)).queryKlines("BTCUSDT", "1m", 8);
+            verify(gateway, timeout(3_500).times(1))
+                .queryKlinesFrom(eq("BTCUSDT"), eq("1m"), any(Instant.class), eq(1000));
         } finally {
             hub.close();
             scheduler.shutdownNow();
@@ -499,6 +500,10 @@ class MarketStreamHubIsolationTest {
             org.junit.jupiter.api.Assertions.assertTrue(gateClosed.await(2, TimeUnit.SECONDS),
                 "decision gate must close as soon as the current KLINE becomes invalid");
 
+            callback.get().accept(new ExchangeGateway.MarketEvent("KLINE", "BTCUSDT", "1m", null,
+                new ExchangeGateway.Kline(currentOpen, nextOpen.minusMillis(1), BigDecimal.ONE, BigDecimal.ONE,
+                    BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE, true),
+                nextPeriodTradeTime, null, Instant.now(), false));
             callback.get().accept(new ExchangeGateway.MarketEvent("KLINE", "BTCUSDT", "1m", null,
                 new ExchangeGateway.Kline(nextOpen, nextOpen.plusSeconds(60).minusMillis(1), BigDecimal.ONE, BigDecimal.ONE,
                     BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE, false),
