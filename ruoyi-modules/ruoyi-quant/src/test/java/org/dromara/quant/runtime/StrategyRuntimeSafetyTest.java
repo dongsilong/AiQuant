@@ -3223,12 +3223,12 @@ class StrategyRuntimeSafetyTest {
             String base = "STRATEGY:1:LOCAL_STOP_LOSS:" + context.klineOpenTime().toEpochMilli();
             when(records.find(3L, base)).thenReturn(failed);
             var execution = (org.dromara.quant.execution.TradeExecutionApplicationService) ReflectionTestUtils.getField(f.service, "executionService");
-            doThrow(new IllegalStateException("not sent")).when(execution).closeByRuntime(any(), any(), any(), any(), any(), any(), any(), any());
+            doThrow(new IllegalStateException("not sent")).when(execution).closeByRuntime(any(), any(), any(), any(), any(), any(), any(), any(), any(), any());
 
             assertThrows(IllegalStateException.class, () -> ReflectionTestUtils.invokeMethod(f.service, "executeProtectedExit", f.runtime, context,
                 new java.util.concurrent.atomic.AtomicBoolean(true), new ExitSignal("LOCAL_STOP_LOSS", BigDecimal.ONE, "test", false)));
 
-            verify(execution).closeByRuntime(eq(3L), eq(2L), eq(1L), eq("BTCUSDT"), eq("SELL"), eq("LONG"), any(), startsWith(base + ":RETRY:"));
+            verify(execution).closeByRuntime(eq(3L), eq(2L), eq(1L), eq("BTCUSDT"), eq("SELL"), eq("LONG"), any(), startsWith(base + ":RETRY:"), any(), any());
         } finally {
             f.service.destroy();
         }
