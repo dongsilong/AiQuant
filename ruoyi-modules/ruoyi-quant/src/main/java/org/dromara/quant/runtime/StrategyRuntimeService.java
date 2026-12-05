@@ -5527,9 +5527,17 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
                             stateService.save(runtime.state);
                             return true;
                         }
-                        if (!Boolean.TRUE.equals(latest.getPaperSettled())) {
-                            paperTradingService.refundFailedOpenMargin(runtime.credential.getId(), key, runtime.state.getInitialMargin());
-                        }
+                    }
+                    runtime.position = loadPosition(runtime.credential, runtime.symbol.getSymbol(), null);
+                    if (runtime.position != null) {
+                        runtime.state.setRecoveryRequired(true);
+                        runtime.state.setUnsafeRecovery(true);
+                        stateService.save(runtime.state);
+                        return true;
+                    }
+                    var failedExecution = executionRecordService.find(runtime.credential.getId(), key);
+                    if (failedExecution != null && !Boolean.TRUE.equals(failedExecution.getPaperSettled())) {
+                        paperTradingService.refundFailedOpenMargin(runtime.credential.getId(), key, runtime.state.getInitialMargin());
                     }
                     releaseFailedOpenEntryGuard(runtime);
                     stateService.markClosed(runtime.state);
@@ -5563,15 +5571,15 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
             }
             if ("FAILED".equalsIgnoreCase(executionStatus)) {
                 if ("OPEN".equalsIgnoreCase(runtime.state.getPendingAction())) {
-                    if (!Boolean.TRUE.equals(execution.getPaperSettled())) {
-                        paperTradingService.refundFailedOpenMargin(runtime.credential.getId(), key, runtime.state.getInitialMargin());
-                    }
                     runtime.position = loadPosition(runtime.credential, runtime.symbol.getSymbol(), null);
                     if (runtime.position != null) {
                         runtime.state.setRecoveryRequired(true);
                         runtime.state.setUnsafeRecovery(true);
                         stateService.save(runtime.state);
                         return true;
+                    }
+                    if (!Boolean.TRUE.equals(execution.getPaperSettled())) {
+                        paperTradingService.refundFailedOpenMargin(runtime.credential.getId(), key, runtime.state.getInitialMargin());
                     }
                     releaseFailedOpenEntryGuard(runtime);
                     stateService.markClosed(runtime.state);
