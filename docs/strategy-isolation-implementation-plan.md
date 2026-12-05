@@ -1203,3 +1203,33 @@ Run 336 关键测试摘要：
 | 11 | 全量测试与上线验收 | 0% | 未开始 |
 
 总体完成率仍为 **33.3%**。阶段 4A 是只读审查，不计为阶段 4 代码完成度。下一项从 4B 开始，先补齐 PAPER 结算可恢复事实契约，再接通知，最后统一 Runtime 和手动平仓调用点。
+
+## 5Y. 阶段 4B：PAPER 平仓事实持久化与平仓事实契约（2026-12-05）
+
+### 4B 实施核查与结果
+
+- 复核确认当前分支已经包含 quant_execution_record 的 PAPER 平仓事实字段：paper_closed_quantity、paper_close_price、paper_realized_pnl、paper_close_time；ruoyi-quant/quant_db.sql 与 script/sql/quant/quantdb.sql 均包含字段定义。
+- 增量迁移 script/sql/quant/V20261205_02__paper_close_settlement_facts.sql 通过 information_schema 检查后逐字段添加，支持已存在表和部分字段已存在的场景；没有新增数据表。
+- PaperTradingService.settlePaperExecution 首次结算时在同一事务中完成持仓/资金结算并持久化上述四项原始事实；paperSettled=true 的重放返回原始 closedQuantity、fillPrice、realizedPnl、settledAt，不再使用当前行情重新估算。
+- PaperTradingServiceTest.paperCloseSettlementReplayReturnsOriginalCloseFactsWithoutSettlingTwice 覆盖首次结算与重放事实一致，并验证资金和持仓只结算一次。
+- 新增 ConfirmedCloseExecution 类型化平仓事实契约，区分 PAPER_SETTLEMENT、EXCHANGE_ORDER_FILL、EXTERNAL_POSITION_SNAPSHOT；分别表达请求数量、实际关闭数量、剩余数量、开仓均价、平仓均价、已实现盈亏、订单累计成交数量/均价及订单身份。
+- 事实来源约束：PAPER 必须携带本地结算价格和已实现盈亏，不能携带交易所订单身份；交易所来源必须携带订单 ID 且订单累计成交量等于确认关闭量；外部快照不允许伪造成交价、订单成交量或已实现盈亏，并且不能用于 PAPER。
+- 新增 ConfirmedCloseExecutionTest，覆盖三类事实来源、订单成交数量匹配、PAPER/交易所来源不匹配及外部快照不伪造交易事实；已加入 Java 25 定向测试 Profile 和工作流选择器。
+
+### 4B / 4C-1 验收情况
+
+- Run 337（47508540780）：首次纳入 PAPER 平仓事实测试时失败，后续定位为测试对 settleClose(accountId, releasedMargin, realizedPnl, oldUnrealizedPnl) 的 Mock 参数顺序写反。
+- Run 338（47508602937）、Run 339（47509196814）：同一测试夹具参数顺序错误，生产结算逻辑本身未发现相应异常；已在提交 c5dcc472ea9bbf25bb59047b7d7a046e21c8f580 修正 Mock 入参顺序。
+- Run 340（47510644469）：类型化平仓事实契约首轮 CI，运行中。
+- Run 341（47510718228）：事实来源约束和测试选择器 CI，运行中。
+- Run 342（47510779665）：修正 PAPER 测试夹具后的最新代码 CI，排队/运行中；最终以该 Run 作为当前验收依据。
+
+**4B 代码实现完成，等待 Run 342 Java 25 定向 CI 通过后正式标记验收完成。** MySQL 迁移尚未在真实 MySQL 8.x 实例执行，仍是上线前必须完成的数据库验收项。
+
+### 4C 当前进度
+
+- 4C-1 类型化平仓事实契约已提交；通知服务尚未切换到该入口。
+- 4C-2 FACT_PENDING、SYSTEM、EMAIL 统一事件幂等键接入未开始。
+- 4C-3 策略、手动及外部快照通知入口统一未开始。
+
+阶段 4 当前代码进度按 4B～4F 五项计为 20%（4B 代码已完成，Java 25 CI 待确认）；总体方案阶段完成率暂按 **35.0%** 记录。CI 未通过前不将 4B 标记为最终验收完成。
