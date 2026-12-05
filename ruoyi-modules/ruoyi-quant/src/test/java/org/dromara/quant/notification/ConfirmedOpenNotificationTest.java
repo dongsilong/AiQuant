@@ -51,6 +51,7 @@ class ConfirmedOpenNotificationTest {
         verify(mapper).insert(row.capture());
         assertEquals("FACT_PENDING", row.getValue().getChannel());
         assertEquals("OPEN:102", row.getValue().getRecipient());
+        assertEquals("OPEN:2", row.getValue().getEventKey());
         verifyNoInteractions(gateway);
     }
 
