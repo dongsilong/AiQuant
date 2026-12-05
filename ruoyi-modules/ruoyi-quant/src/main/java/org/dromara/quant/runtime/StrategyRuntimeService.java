@@ -328,6 +328,22 @@ public class StrategyRuntimeService {
         }
     }
 
+    private static ConfirmedOpenExecution.Source confirmedOpenSource(boolean paper, ExchangeGateway.OrderSnapshot order) {
+        if (paper) {
+            return ConfirmedOpenExecution.Source.PAPER_SETTLEMENT;
+        }
+        if (order == null) {
+            throw new IllegalArgumentException("交易所开仓成交事实缺少订单快照");
+        }
+        if ("FILLED".equalsIgnoreCase(order.status())) {
+            return ConfirmedOpenExecution.Source.EXCHANGE_FILLED_ORDER;
+        }
+        if (Set.of("CANCELED", "EXPIRED", "REJECTED").contains(order.status() == null ? "" : order.status().toUpperCase(Locale.ROOT))) {
+            return ConfirmedOpenExecution.Source.EXCHANGE_TERMINAL_PARTIAL_ORDER;
+        }
+        throw new IllegalArgumentException("开仓成交事实必须来自交易所终态订单");
+    }
+
     private static ConfirmedOpenExecution createConfirmedOpenExecution(ActiveRuntime runtime, String idempotencyKey,
                                                                            ExchangeGateway.OrderSnapshot order, Instant confirmedAt) {
         boolean paper = "PAPER".equalsIgnoreCase(runtime.credential.getRunMode());
@@ -347,11 +363,7 @@ public class StrategyRuntimeService {
             confirmedAt,
             paper ? null : order.orderId(),
             paper ? null : order.clientOrderId(),
-            paper ? ConfirmedOpenExecution.Source.PAPER_SETTLEMENT
-                : "FILLED".equalsIgnoreCase(order.status()) ? ConfirmedOpenExecution.Source.EXCHANGE_FILLED_ORDER
-                : Set.of("CANCELED", "EXPIRED", "REJECTED").contains(order.status() == null ? "" : order.status().toUpperCase(Locale.ROOT))
-                    ? ConfirmedOpenExecution.Source.EXCHANGE_TERMINAL_PARTIAL_ORDER
-                    : throw new IllegalArgumentException("开仓成交事实必须来自交易所终态订单")
+            confirmedOpenSource(paper, order)
         );
     }
 
