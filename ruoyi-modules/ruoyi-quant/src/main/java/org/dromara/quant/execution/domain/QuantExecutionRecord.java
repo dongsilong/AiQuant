@@ -79,6 +79,22 @@ public class QuantExecutionRecord {
      */
     private Boolean paperSettled;
     /**
+     * PAPER 平仓实际结算数量；开仓和历史未记录事实的执行为空。
+     */
+    private java.math.BigDecimal paperClosedQuantity;
+    /**
+     * PAPER 平仓实际结算价格。
+     */
+    private java.math.BigDecimal paperClosePrice;
+    /**
+     * PAPER 平仓实际已实现盈亏。
+     */
+    private java.math.BigDecimal paperRealizedPnl;
+    /**
+     * PAPER 平仓结算时间（UTC）。
+     */
+    private LocalDateTime paperCloseTime;
+    /**
      * 最后更新时间。
      */
     private LocalDateTime updatedAt;

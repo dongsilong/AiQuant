@@ -86,6 +86,54 @@ class PaperTradingServiceTest {
     }
 
     @Test
+    void paperCloseSettlementReplayReturnsOriginalCloseFactsWithoutSettlingTwice() {
+        var properties = new QuantProperties();
+        var accounts = mock(QuantPaperAccountMapper.class);
+        var positions = mock(QuantPositionMapper.class);
+        var executions = mock(QuantExecutionRecordMapper.class);
+        var atomic = mock(PaperAtomicMapper.class);
+        var account = new QuantPaperAccount();
+        account.setId(92L);
+        account.setCredentialId(10L);
+        var position = new org.dromara.quant.position.domain.QuantPosition();
+        position.setId(55L);
+        position.setCredentialId(10L);
+        position.setSymbol("BTCUSDT");
+        position.setPositionSide("LONG");
+        position.setQuantity(new BigDecimal("2"));
+        position.setEntryPrice(new BigDecimal("100"));
+        position.setMarkPrice(new BigDecimal("110"));
+        position.setMargin(new BigDecimal("20"));
+        position.setUnrealizedPnl(BigDecimal.ZERO);
+        var record = new QuantExecutionRecord();
+        record.setOperationType("CLOSE");
+        record.setExecutionStatus("CONFIRMED");
+        record.setPaperSettled(false);
+        when(atomic.lockExecution(10L, "CLOSE:55")).thenReturn(105L);
+        when(executions.selectById(105L)).thenReturn(record);
+        when(atomic.lockPosition(55L)).thenReturn(55L);
+        when(positions.selectById(55L)).thenReturn(position);
+        when(accounts.selectOne(any())).thenReturn(account);
+        when(atomic.lockAccount(10L)).thenReturn(account);
+        when(atomic.settleClose(92L, new BigDecimal("10.0000000000000000"), new BigDecimal("10"), BigDecimal.ZERO)).thenReturn(1);
+        when(positions.updateById(position)).thenReturn(1);
+        when(executions.updateById(record)).thenReturn(1);
+        var service = new PaperTradingService(properties, accounts, positions, executions, atomic);
+
+        var first = service.settlePaperExecution(10L, "CLOSE:55", 55L, BigDecimal.ONE, new BigDecimal("110"));
+        var replay = service.settlePaperExecution(10L, "CLOSE:55", 55L, BigDecimal.ONE, new BigDecimal("120"));
+
+        assertEquals(0, first.closedQuantity().compareTo(BigDecimal.ONE));
+        assertEquals(0, replay.closedQuantity().compareTo(BigDecimal.ONE));
+        assertEquals(0, replay.fillPrice().compareTo(new BigDecimal("110")));
+        assertEquals(0, replay.realizedPnl().compareTo(new BigDecimal("10")));
+        assertEquals(first.settledAt(), replay.settledAt());
+        verify(atomic, times(1)).settleClose(92L, new BigDecimal("10.0000000000000000"), new BigDecimal("10"), BigDecimal.ZERO);
+        verify(positions, times(1)).updateById(position);
+        verify(executions, times(1)).updateById(record);
+    }
+
+    @Test
     void failedExecutionCannotCreatePaperOpenPosition() {
         var properties = new QuantProperties();
         var accounts = mock(QuantPaperAccountMapper.class);
