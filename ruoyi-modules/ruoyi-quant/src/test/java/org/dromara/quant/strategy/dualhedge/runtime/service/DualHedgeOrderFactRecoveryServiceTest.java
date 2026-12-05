@@ -209,6 +209,59 @@ class DualHedgeOrderFactRecoveryServiceTest {
         verify(gateway, never()).cancelOrder(any());
     }
 
+    @Test
+    void recoversProtectivePartialCloseAndQueuesNotificationForRemainingLeg() {
+        QuantStrategyHedgeRound round = round();
+        stubPositions(List.of(position("SHORT", "1")));
+
+        var state = new org.dromara.quant.runtime.domain.QuantStrategyPositionState();
+        state.setInstanceId(2L);
+        state.setLegKey("SHORT");
+        state.setStrategyCycleKey("round-1");
+        state.setPositionCycleKey(org.dromara.quant.strategy.dualhedge.DualHedgePositionCycleKey.of("round-1", "SHORT"));
+        state.setPositionId(901L);
+        state.setDirection("SHORT");
+        state.setPositionQty(new BigDecimal("2"));
+        state.setStatus("OPEN");
+        state.setRecoveryRequired(false);
+        state.setUnsafeRecovery(false);
+        when(positionStateService.findByInstanceAndLeg(2L, "SHORT")).thenReturn(state);
+
+        var protection = protection("STEP_TP", "QSTEP_test", 1006409L, "STOP_MARKET", "UNKNOWN");
+        protection.setQuantity(new BigDecimal("2"));
+        var child = protectionChild(6409L, "QSTEP_test", "FILLED", "2", "1");
+        var entryTrade = trade(102L, "SHORT", "SELL");
+        var protectionTrade = trade(6409L, "SHORT", "BUY");
+        protectionTrade.setQuantity(BigDecimal.ONE);
+        var remainingPosition = localPosition(901L, "SHORT");
+        remainingPosition.setQuantity(BigDecimal.ONE);
+
+        when(executionRecordService.find(3L, "round-1:LONG:OPEN"))
+            .thenReturn(execution("round-1:LONG:OPEN", "FAILED"));
+        when(executionRecordService.find(3L, "round-1:SHORT:OPEN"))
+            .thenReturn(execution("round-1:SHORT:OPEN", "CONFIRMED"));
+        when(gateway.queryOrder(credential, "BTCUSDT", 102L, "client-short"))
+            .thenReturn(order(102L, "client-short", "SELL", "SHORT"));
+        when(orderLedgerService.syncSnapshot(eq(3L), eq("BTCUSDT"), any(ExchangeGateway.OrderSnapshot.class)))
+            .thenAnswer(invocation -> ledgerOrder(invocation.getArgument(2)));
+        when(orderMapper.mergeExchangeFactIfMonotonic(any())).thenReturn(1);
+        when(orderMapper.selectList(any(Wrapper.class))).thenReturn(List.of(), List.of(), List.of(child));
+        when(tradeMapper.selectList(any(Wrapper.class))).thenReturn(
+            List.of(entryTrade), List.of(entryTrade), List.of(protectionTrade));
+        when(protectionOrderMapper.selectList(any(Wrapper.class))).thenReturn(
+            List.of(), List.of(), List.of(protection));
+        when(positionMapper.selectOne(any(Wrapper.class))).thenReturn(remainingPosition);
+
+        var result = service.inspect(round, credential);
+
+        assertEquals(DualHedgeLegStateResolver.OPEN, result.shortLegStatus());
+        verify(closeLifecycleService).notifyStrategyOrderClose(
+            eq(state), any(QuantCredential.class), eq(1L), eq(2L), eq("BTCUSDT"),
+            eq(BigDecimal.ONE), eq("FIRST_TAKE_PROFIT"),
+            contains("双开策略恢复确认保护单部分成交"));
+        verify(gateway, never()).placeOrder(any());
+    }
+
     private static Object summaryValue(Object summary, String accessor) throws Exception {
         var method = summary.getClass().getDeclaredMethod(accessor);
         method.setAccessible(true);
