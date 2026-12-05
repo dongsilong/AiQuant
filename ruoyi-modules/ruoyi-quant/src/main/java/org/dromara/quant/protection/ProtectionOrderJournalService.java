@@ -26,6 +26,76 @@ public class ProtectionOrderJournalService {
     private final QuantOrderMapper orders;
     private final StrategyOrderIntentService intents;
 
+    public record ConfirmedProtectionFill(BigDecimal quantity, BigDecimal averagePrice, java.time.Instant fillTime) {
+    }
+
+    /**
+     * 仅返回本次持仓快照之后、同一持仓周期内由保护子订单严格证明的减仓成交事实。
+     * 无法精确匹配本次减仓数量时返回 null，不使用行情价格补齐成交事实。
+     */
+    public ConfirmedProtectionFill confirmedFillSince(Long credentialId, Long positionId, String cycleKey,
+                                                       String symbol, String positionSide,
+                                                       LocalDateTime previousPositionUpdatedAt, BigDecimal expectedQuantity) {
+        if (credentialId == null || positionId == null || cycleKey == null || cycleKey.isBlank()
+            || symbol == null || symbol.isBlank() || positionSide == null || previousPositionUpdatedAt == null
+            || expectedQuantity == null || expectedQuantity.signum() <= 0) {
+            return null;
+        }
+        List<QuantProtectionOrder> finished = protections.selectList(new LambdaQueryWrapper<QuantProtectionOrder>()
+            .eq(QuantProtectionOrder::getCredentialId, credentialId)
+            .eq(QuantProtectionOrder::getPositionId, positionId)
+            .eq(QuantProtectionOrder::getPositionCycleKey, cycleKey)
+            .eq(QuantProtectionOrder::getSymbol, symbol)
+            .eq(QuantProtectionOrder::getPositionSide, positionSide)
+            .eq(QuantProtectionOrder::getStatus, "FINISHED"));
+        BigDecimal totalQuantity = BigDecimal.ZERO;
+        BigDecimal totalNotional = BigDecimal.ZERO;
+        java.time.Instant latestFillTime = null;
+        Set<Long> childOrderIds = new java.util.HashSet<>();
+        String expectedSide = "SHORT".equalsIgnoreCase(positionSide) ? "BUY" : "SELL";
+        for (QuantProtectionOrder protection : finished) {
+            if (protection == null || protection.getId() == null || protection.getExecutedQuantity() == null
+                || protection.getExecutedQuantity().signum() <= 0 || protection.getClientOrderId() == null) {
+                continue;
+            }
+            List<QuantOrder> children = orders.selectList(new LambdaQueryWrapper<QuantOrder>()
+                .eq(QuantOrder::getCredentialId, credentialId)
+                .eq(QuantOrder::getSymbol, symbol)
+                .likeRight(QuantOrder::getIdempotencyKey, "PROTECTION_CHILD:" + protection.getId() + ":"));
+            if (children.size() != 1) {
+                continue;
+            }
+            QuantOrder child = children.getFirst();
+            LocalDateTime fillUpdatedAt = child.getUpdatedAt() == null ? child.getExchangeCreatedAt() : child.getUpdatedAt();
+            if (child.getExchangeOrderId() == null || !childOrderIds.add(child.getExchangeOrderId())
+                || !Objects.equals(protection.getClientOrderId(), child.getClientOrderId())
+                || !"FILLED".equalsIgnoreCase(child.getStatus())
+                || child.getOriginalQuantity() == null || child.getExecutedQuantity() == null
+                || child.getOriginalQuantity().compareTo(child.getExecutedQuantity()) != 0
+                || child.getExecutedQuantity().compareTo(protection.getExecutedQuantity()) != 0
+                || child.getAveragePrice() == null || child.getAveragePrice().signum() <= 0
+                || !Boolean.TRUE.equals(child.getReduceOnly()) || !Boolean.FALSE.equals(child.getClosePosition())
+                || child.getSide() == null || !expectedSide.equalsIgnoreCase(child.getSide())
+                || child.getPositionSide() == null
+                || !("BOTH".equalsIgnoreCase(child.getPositionSide()) || positionSide.equalsIgnoreCase(child.getPositionSide()))
+                || fillUpdatedAt == null || !fillUpdatedAt.isAfter(previousPositionUpdatedAt)) {
+                childOrderIds.remove(child.getExchangeOrderId());
+                continue;
+            }
+            totalQuantity = totalQuantity.add(child.getExecutedQuantity());
+            totalNotional = totalNotional.add(child.getExecutedQuantity().multiply(child.getAveragePrice()));
+            java.time.Instant fillTime = fillUpdatedAt.toInstant(ZoneOffset.UTC);
+            if (latestFillTime == null || fillTime.isAfter(latestFillTime)) {
+                latestFillTime = fillTime;
+            }
+        }
+        if (totalQuantity.compareTo(expectedQuantity) != 0 || totalQuantity.signum() <= 0 || latestFillTime == null) {
+            return null;
+        }
+        return new ConfirmedProtectionFill(totalQuantity,
+            totalNotional.divide(totalQuantity, 16, java.math.RoundingMode.HALF_UP), latestFillTime);
+    }
+
     /**
      * 只累计当前 Algo 创建后、由其他已完成保护单的精确成交子订单证明的减仓量。
      * 使用 Binance 子订单创建时间，而非本地账本更新时间，避免延迟恢复或历史成交误归属。
