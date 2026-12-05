@@ -163,6 +163,7 @@
                         <configuration>
                             <testIncludes>
                                 <testInclude>**/ConfirmedOpenExecutionTest.java</testInclude>
+                                <testInclude>**/ConfirmedOpenNotificationTest.java</testInclude>
                                 <testInclude>**/KlineSlopeRateStrategyTest.java</testInclude>
                                 <testInclude>**/StrategyMarketDataContractTest.java</testInclude>
                                 <testInclude>**/OneMinuteMovingAverageTest.java</testInclude>

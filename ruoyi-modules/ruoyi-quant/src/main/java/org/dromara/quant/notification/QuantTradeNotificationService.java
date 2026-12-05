@@ -9,6 +9,7 @@ import org.dromara.common.mail.core.MailBuilder;
 import org.dromara.quant.config.QuantProperties;
 import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.execution.StrategyOrderIntentMapper;
+import org.dromara.quant.execution.ConfirmedOpenExecution;
 import org.dromara.quant.credential.domain.QuantCredential;
 import org.dromara.quant.credential.mapper.QuantCredentialMapper;
 import org.dromara.quant.notification.domain.QuantNotification;
@@ -308,6 +309,18 @@ public class QuantTradeNotificationService {
             return;
         }
         sendOpenNotification(strategy, credential, symbol, direction, quantity, price, leverage, openRatio, openTime, reason);
+    }
+
+    /**
+     * 仅接受已确认的开仓事实，统一映射到现有通知 Outbox。
+     */
+    public void notifyOpen(ConfirmedOpenExecution execution, QuantStrategy strategy, QuantCredential credential, int leverage,
+                           BigDecimal openRatio, String reason) {
+        Objects.requireNonNull(execution, "已确认开仓事实不能为空");
+        Long orderId = execution.source() == ConfirmedOpenExecution.Source.EXCHANGE_FILLED_ORDER
+            ? execution.exchangeOrderId() : null;
+        notifyOpen(strategy, credential, execution.symbol(), execution.direction(), execution.positionQuantity(),
+            execution.positionAveragePrice(), leverage, openRatio, execution.confirmedAt(), orderId, reason);
     }
 
     private void sendOpenNotification(QuantStrategy strategy, QuantCredential credential, String symbol, String direction, BigDecimal quantity,
