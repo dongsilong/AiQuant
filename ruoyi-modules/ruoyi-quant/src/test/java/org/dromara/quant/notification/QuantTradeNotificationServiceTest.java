@@ -231,7 +231,7 @@ class QuantTradeNotificationServiceTest {
         var rows = ArgumentCaptor.forClass(QuantNotification.class);
         verify(mapper).insert(rows.capture());
         assertEquals("SYSTEM", rows.getValue().getChannel());
-        assertTrue(rows.getValue().getContent().contains("最大回报率: 8%"));
+        assertTrue(rows.getValue().getContent().contains("最大回报率: 8.00%"));
         var updated = ArgumentCaptor.forClass(QuantNotification.class);
         verify(mapper).updateById(updated.capture());
         assertEquals("RETRY", updated.getValue().getStatus());
