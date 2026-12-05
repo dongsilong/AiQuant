@@ -414,11 +414,15 @@ class ProtectionOrderServiceTest {
     @Test
     void v3HardStopUsesMarkRoiAndPersistsMarkWorkingType() {
         position.setProtectionPolicyVersion(3);
-        when(gateway.placeProtectionOrder(any())).thenAnswer(call -> new ExchangeGateway.ProtectionOrderResult(55L,
-            call.<ExchangeGateway.ProtectionOrderRequest>getArgument(0).clientOrderId(), "NEW"));
+        var requestedStopPrice = new java.util.concurrent.atomic.AtomicReference<BigDecimal>();
+        when(gateway.placeProtectionOrder(any())).thenAnswer(call -> {
+            ExchangeGateway.ProtectionOrderRequest request = call.getArgument(0);
+            requestedStopPrice.set(request.stopPrice());
+            return new ExchangeGateway.ProtectionOrderResult(55L, request.clientOrderId(), "NEW");
+        });
         when(gateway.queryProtectionOrder(any(), any(), any(), any(), any())).thenAnswer(call -> new ExchangeGateway.ProtectionOrderSnapshot(
             "BTCUSDT", 55L, call.getArgument(2), "NEW", "SELL", "BOTH", "STOP_MARKET", BigDecimal.ONE,
-            call.<ExchangeGateway.ProtectionOrderRequest>getArgument(0).stopPrice(), Instant.now(), null, true, false));
+            requestedStopPrice.get(), Instant.now(), null, true, false));
 
         var protection = service.placeMarginHardStop(1L, position, new BigDecimal("0.1"), true);
 
