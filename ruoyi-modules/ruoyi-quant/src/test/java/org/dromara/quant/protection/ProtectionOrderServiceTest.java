@@ -88,7 +88,7 @@ class ProtectionOrderServiceTest {
         when(gateway.queryProtectionOrder(any(), any(), any(), any(), any())).thenReturn(
             new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 55L, "QFTP_test", "FINISHED", "SELL", "BOTH",
                 "STOP_MARKET", new BigDecimal("2"), new BigDecimal("99"), Instant.now(), new BigDecimal("2"),
-                true, false, 777L, new BigDecimal("99")));
+                true, false, 777L, new BigDecimal("99"), Instant.now()));
 
         assertThrows(IllegalStateException.class, () -> org.springframework.test.util.ReflectionTestUtils.invokeMethod(
             service, "persistVerifiedTriggeredProtection", 1L, local,
