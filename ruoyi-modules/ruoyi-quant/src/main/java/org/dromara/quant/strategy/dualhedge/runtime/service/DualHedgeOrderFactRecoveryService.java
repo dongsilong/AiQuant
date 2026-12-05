@@ -441,6 +441,17 @@ public class DualHedgeOrderFactRecoveryService {
                 || positionQuantity.signum() <= 0)) {
             status = DualHedgeLegStateResolver.FILLED_POSITION_UNVERIFIED;
         }
+        if (DualHedgeLegStateResolver.OPEN.equals(status)
+            && protectionSummary.complete() && protectionSummary.totalExecutedQuantity().signum() > 0
+            && pendingState != null && pendingState.getPositionId() != null
+            && round.getHedgeRoundKey().equals(pendingState.getStrategyCycleKey())
+            && DualHedgePositionCycleKey.of(round.getHedgeRoundKey(), leg).equals(pendingState.getPositionCycleKey())) {
+            String closeType = protectionSummary.hardStopExecutedQuantity().signum() > 0
+                ? "EXCHANGE_PROTECTION" : "FIRST_TAKE_PROFIT";
+            closeLifecycleService.notifyStrategyOrderClose(pendingState, ledgerCredential, round.getStrategyId(),
+                round.getInstanceId(), round.getSymbol(), protectionSummary.totalExecutedQuantity(),
+                closeType, "双开策略恢复确认保护单部分成交，剩余持仓继续保护");
+        }
         if (DualHedgeLegStateResolver.CONFLICT.equals(status)
             && positionQuantity.signum() == 0
             && !identityConflict && tradeFactsComplete
