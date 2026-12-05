@@ -59,6 +59,7 @@ class ProtectionOrderJournalServiceTest {
         var protection = local();
         protection.setStatus("FINISHED");
         protection.setExecutedQuantity(BigDecimal.ONE);
+        protection.setTriggerTimeEpochMillis(Instant.parse("2026-12-06T01:00:00Z").toEpochMilli());
         var child = new QuantOrder();
         child.setCredentialId(1L);
         child.setSymbol("BTCUSDT");
@@ -85,7 +86,7 @@ class ProtectionOrderJournalServiceTest {
         assertNotNull(fill);
         assertEquals(BigDecimal.ONE, fill.quantity());
         assertEquals(new BigDecimal("101.2500000000000000"), fill.averagePrice());
-        assertEquals(Instant.parse("2026-12-06T01:00:00Z"), fill.fillTime());
+        assertEquals(Instant.parse("2026-12-06T01:00:00Z"), fill.eventTime());
     }
 
     @Test
@@ -93,6 +94,7 @@ class ProtectionOrderJournalServiceTest {
         var protection = local();
         protection.setStatus("FINISHED");
         protection.setExecutedQuantity(BigDecimal.ONE);
+        protection.setTriggerTimeEpochMillis(Instant.parse("2026-12-06T00:58:00Z").toEpochMilli());
         var child = new QuantOrder();
         child.setExchangeOrderId(91L);
         child.setIdempotencyKey("PROTECTION_CHILD:71:91");
