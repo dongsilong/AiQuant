@@ -951,3 +951,67 @@ PAPER 恢复补充提交：
 - 若测试编译暴露原有测试 API 不匹配，只修复与本轮新增测试范围直接相关的问题；不借机改动无关历史测试。
 - 继续 3D-2：核对部分成交数量与持仓快照门禁及硬止损保护时序。
 - 阶段 3D 尚未完成，阶段 3 仍按 60%（3A、3B、3C完成）计；总体完成率仍为 **30.0%**。
+
+
+## 5U. 阶段 3D-2：终态部分成交恢复与保护补齐（2026-12-05）
+
+### 核查发现
+
+订单进入 `CANCELED`、`EXPIRED` 或 `REJECTED` 时仍可能已经有正数成交量。原 Runtime 会在本地持仓数量等于该订单成交量时把策略状态恢复为 OPEN，但该路径存在三项缺口：
+1. 未使用与其他开仓恢复路径一致的交易对、订单 ID、客户端订单 ID和 BUY/SELL 方向校验。
+2. 已确认终态部分成交持仓后没有触发类型化开仓通知。
+3. 没有在该终态恢复分支立即请求硬止损和策略动态保护同步。
+
+### 修改内容
+
+- 新增 `ConfirmedOpenExecution.Source.EXCHANGE_TERMINAL_PARTIAL_ORDER`，区分完整 FILLED 和终态部分成交来源。
+- 通知服务对所有非 PAPER 的确认开仓来源统一进入原有 `FACT_PENDING` 成交时间核验队列。
+- 终态部分成交恢复路径复用 `matchesConfirmedOpenOrder`，必须匹配交易对、订单身份、客户端订单身份及方向。
+- 本地持仓数量必须与终态订单累计成交量一致；不匹配时继续保留恢复阻断。
+- 确认后冻结订单均价（若交易所返回）、清除已解决的 unsafeRecovery，但保留 recoveryRequired；触发通知、硬止损和动态保护同步。只有保护同步完整确认后才允许解除保护降级。
+- 仍沿用原始 pending 幂等键，不生成新的事件键。
+
+涉及文件：
+- `StrategyRuntimeService.java`
+- `ConfirmedOpenExecution.java`
+- `QuantTradeNotificationService.java`
+- `ConfirmedOpenExecutionTest.java`
+- `ConfirmedOpenNotificationTest.java`
+
+### 测试夹具修复
+
+扩展执行恢复测试时，Run 317（`47504559905`）暴露了既有测试夹具问题，并非生产代码编译失败：
+- `ExecutionStatusTransitionTest` 未加载 `QuantExecutionRecordMapper.xml`，导致 MyBatis statement not found。
+- `ExecutionRecoveryServiceTest` 和 `TestnetOpenNotExecutedRecoveryServiceTest` 的 Mockito verify/stub 混用了原始参数和 matcher，触发 `InvalidUseOfMatchers`。
+
+已修复测试夹具：
+- H2 SqlSessionFactory 显式加载真实 Mapper XML。
+- Mockito 参数统一使用 `eq(...)` 与 matcher。
+- 保留上述状态转换和恢复测试在定向 CI 范围内，不通过排除失败测试来取得绿色结果。
+
+修复提交：`8dea9576829f0476fb04b993f0bfdbc39a7b65d7`。
+
+### CI
+
+- Run 317：`47504559905`，失败；失败原因是上述测试夹具缺陷，已修复。
+- Run 323：`47505208208`，包含修复后的测试夹具、订单身份校验及终态部分成交恢复改造，当前运行中。
+- Run 323 是本轮最终验收依据；完成前不标记 3D-1/3D-2 已验收。
+
+### 当前进度
+
+| 阶段 | 内容 | 进度 | 状态 |
+|---|---|---:|---|
+| 0 | 基线盘点 | 100% | 已完成（静态盘点） |
+| 1 | 实施分支与回归保护 | 100% | 已完成 |
+| 2 | 策略边界与最小契约 | 100% | 已完成（定向 CI） |
+| 3 | 统一开仓生命周期 | 60%（3A、3B、3C完成） | 进行中；3D-1/3D-2代码已提交，等待 Run 323 |
+| 4 | 统一平仓生命周期 | 0% | 未开始 |
+| 5 | 保护单执行与管理 | 0% | 未开始 |
+| 6 | 订单、成交、账本和日志 | 0% | 未开始 |
+| 7 | 统一通知 | 0% | 未开始 |
+| 8 | 公共恢复与策略恢复 | 0% | 未开始 |
+| 9 | 后端策略隔离收口 | 0% | 未开始 |
+| 10 | UI 适配 | 0% | 未开始 |
+| 11 | 全量测试与上线验收 | 0% | 未开始 |
+
+总体完成率仍为 **30.0%**；3D-1/3D-2尚未通过最终 Java 25 CI，不增加阶段完成度。
