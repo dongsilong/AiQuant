@@ -303,6 +303,56 @@ class QuantTradeNotificationServiceTest {
     }
 
     @Test
+    void paperCloseFactRetriesNotificationOutboxBeyondExchangeFillWindow() throws Exception {
+        com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
+            new org.apache.ibatis.builder.MapperBuilderAssistant(new com.baomidou.mybatisplus.core.MybatisConfiguration(), "notification-paper-close-retry-test"), QuantNotification.class);
+        var mapper = mock(QuantNotificationMapper.class);
+        var queryMapper = mock(QuantTradeNotificationQueryMapper.class);
+        var credentialMapper = mock(org.dromara.quant.credential.mapper.QuantCredentialMapper.class);
+        var properties = new QuantProperties();
+        properties.getNotification().setDefaultEmails("paper@example.invalid");
+        var service = new QuantTradeNotificationService(mock(QuantRiskConfigMapper.class), mapper, properties,
+            mock(MessageService.class), queryMapper, mock(ExchangeGateway.class), mock(TaskExecutor.class));
+        var credentialMapperField = QuantTradeNotificationService.class.getDeclaredField("credentialMapper");
+        credentialMapperField.setAccessible(true);
+        credentialMapperField.set(service, credentialMapper);
+        var credential = new QuantCredential();
+        credential.setId(10L);
+        credential.setRunMode("PAPER");
+        when(credentialMapper.selectById(10L)).thenReturn(credential);
+
+        var data = new java.util.LinkedHashMap<String, Object>();
+        data.put("taskType", "PAPER_CLOSE");
+        data.put("credentialId", "10");
+        data.put("executionKey", "paper-close-1");
+        data.put("notificationSubject", "模拟平仓通知");
+        data.put("notificationContent", "模拟平仓已确认");
+        var task = new QuantNotification();
+        task.setId(701L);
+        task.setCredentialId(10L);
+        task.setChannel("FACT_PENDING");
+        task.setRecipient("PAPER_CLOSE:paper-close-1");
+        task.setContent(org.dromara.quant.util.QuantJsonMapper.writeMap(data));
+        task.setStatus("PENDING");
+        task.setCreatedAt(java.time.LocalDateTime.now().minusDays(6));
+        when(mapper.selectList(any())).thenReturn(List.of(task));
+        when(mapper.claim(eq(701L), any(), any())).thenReturn(1);
+        when(mapper.selectOne(any())).thenReturn(null, null);
+        when(mapper.insert(any(QuantNotification.class))).thenAnswer(invocation -> {
+            ((QuantNotification) invocation.getArgument(0)).setId(702L);
+            return 1;
+        });
+
+        service.retryPendingCloseFacts();
+
+        var rows = ArgumentCaptor.forClass(QuantNotification.class);
+        verify(mapper, times(2)).insert(rows.capture());
+        assertTrue(rows.getAllValues().stream().anyMatch(row -> "SYSTEM".equals(row.getChannel())));
+        assertTrue(rows.getAllValues().stream().anyMatch(row -> "EMAIL".equals(row.getChannel())));
+        verify(mapper).updateById(argThat(updated -> "SENT".equals(updated.getStatus())));
+    }
+
+    @Test
     void closeNotificationUsesConfirmedExchangeFillsAndPersistsPostCloseAccountSnapshot() {
         com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
             new org.apache.ibatis.builder.MapperBuilderAssistant(new com.baomidou.mybatisplus.core.MybatisConfiguration(), "notification-fill-test"), QuantNotification.class);
