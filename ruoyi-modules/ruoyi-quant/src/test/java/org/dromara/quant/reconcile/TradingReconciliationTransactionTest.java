@@ -417,6 +417,7 @@ class TradingReconciliationTransactionTest {
 
     @Test
     void confirmedFlatAccountPositionIsNotRolledBackByLaterOrderFailure() {
+        Instant beforeSync = Instant.now();
         stubCommonFacts();
         var stale = new org.dromara.quant.position.domain.QuantPosition();
         stale.setId(501L);
