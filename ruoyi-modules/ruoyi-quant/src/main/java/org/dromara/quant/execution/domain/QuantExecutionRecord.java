@@ -75,7 +75,7 @@ public class QuantExecutionRecord {
      */
     private LocalDateTime lastRecoveryAt;
     /**
-     * PAPER 执行是否已经完成本地结算。
+     * PAPER 执行是否已完成成交结算或失败退款。
      */
     private Boolean paperSettled;
     /**
