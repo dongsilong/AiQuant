@@ -462,7 +462,7 @@ class DualHedgeOrderFactRecoveryServiceTest {
         var result = service.inspect(round, credential);
 
         assertEquals(DualHedgeLegStateResolver.CONFLICT, result.longLegStatus());
-        verify(gateway, never()).queryOrder(any(), anyString(), any(), anyString());
+        verify(gateway, never()).queryOrder(eq(credential), eq("BTCUSDT"), isNull(), anyString());
         verify(closePersistenceService, never()).persistClosed(any(), any());
     }
 
@@ -668,7 +668,8 @@ class DualHedgeOrderFactRecoveryServiceTest {
 
         assertEquals("CLOSING", closing.getStatus());
         verify(positionStateService, never()).save(any());
-        verify(roundService, never()).save(any());
+        verify(roundService).save(round);
+        assertEquals(StrategyHedgeRoundService.STATUS_DEGRADED, round.getStatus());
     }
 
     @Test
@@ -742,7 +743,8 @@ class DualHedgeOrderFactRecoveryServiceTest {
         verify(positionStateService).insertNew(recoveredLong.capture());
         assertEquals("LONG", recoveredLong.getValue().getLegKey());
         verify(positionStateService, never()).replaceClosedForNewCycle(any(), any());
-        verify(roundService).save(round);
+        verify(roundService, times(2)).save(round);
+        assertEquals(201L, round.getLongPositionId());
         assertEquals(StrategyHedgeRoundService.STATUS_DEGRADED, round.getStatus());
         assertEquals(StrategyHedgeRoundService.LEG_OPEN, round.getLongLegStatus());
         assertEquals(StrategyHedgeRoundService.LEG_OPEN, round.getShortLegStatus());
@@ -790,7 +792,8 @@ class DualHedgeOrderFactRecoveryServiceTest {
         verify(positionStateService).insertNew(recoveredShort.capture());
         assertEquals("SHORT", recoveredShort.getValue().getLegKey());
         verify(positionStateService, never()).replaceClosedForNewCycle(any(), any());
-        verify(roundService).save(round);
+        verify(roundService, times(2)).save(round);
+        assertEquals(202L, round.getShortPositionId());
         assertEquals(StrategyHedgeRoundService.STATUS_DEGRADED, round.getStatus());
         assertEquals(StrategyHedgeRoundService.LEG_OPEN, round.getLongLegStatus());
         assertEquals(StrategyHedgeRoundService.LEG_OPEN, round.getShortLegStatus());
