@@ -144,6 +144,11 @@ public class StrategyPositionStateService {
             || !java.util.Objects.equals(previous.getLegKey(), replacement.getLegKey())) {
             throw new IllegalArgumentException("替换持仓周期状态缺少有效的旧状态或新周期身份");
         }
+        if (!"CLOSED".equals(previous.getStatus()) || previous.getPositionQty() == null
+            || previous.getPositionQty().signum() != 0 || previous.getPendingAction() != null
+            || Boolean.TRUE.equals(previous.getRecoveryRequired()) || Boolean.TRUE.equals(previous.getUnsafeRecovery())) {
+            throw new IllegalStateException("旧持仓周期尚未完成保护清理或恢复封锁");
+        }
         Object lock = locks.computeIfAbsent(previous.getInstanceId(), ignored -> new Object());
         synchronized (lock) {
             if (mapper.deleteClosedForNewCycle(previous.getId(), previous.getVersion()) != 1) {
@@ -219,7 +224,7 @@ public class StrategyPositionStateService {
         synchronized (lock) {
             // updated_at 在数据库中是 NOT NULL 且没有默认值，插入和更新都由服务统一维护。
             state.setUpdatedAt(LocalDateTime.now(ZoneId.of("Asia/Shanghai")));
-            if (state.getVersion() == null) {
+            if (state.getId() != null && state.getVersion() == null) {
                 state.setVersion(0);
             }
             if (state.getHighestStep() == null) {
@@ -246,6 +251,9 @@ public class StrategyPositionStateService {
             if (state.getId() == null) {
                 QuantStrategyPositionState existing = findByInstanceAndLeg(state.getInstanceId(), state.getLegKey());
                 if (existing == null) {
+                    if (state.getVersion() == null) {
+                        state.setVersion(0);
+                    }
                     mapper.insert(state);
                 } else {
                     throw new StateConflictException(state.getInstanceId());
