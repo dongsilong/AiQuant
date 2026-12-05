@@ -458,6 +458,69 @@ public class QuantTradeNotificationService {
             + "开仓时间: " + tradeTime(openTime) + "\n" + "触发原因: " + safe(reason);
     }
 
+    private void enqueuePaperCloseFact(QuantCredential credential, String symbol, String executionKey,
+                                       String subject, String notificationContent) {
+        String taskKey = "PAPER_CLOSE:" + executionKey;
+        try {
+            QuantNotification existing = notificationMapper.selectOne(new LambdaQueryWrapper<QuantNotification>()
+                .eq(QuantNotification::getDedupKey, factDedupKey(credential.getId(), taskKey)).last("LIMIT 1"));
+            if (existing != null) {
+                return;
+            }
+            Map<String, Object> task = new LinkedHashMap<>();
+            task.put("taskType", "PAPER_CLOSE");
+            task.put("credentialId", String.valueOf(credential.getId()));
+            task.put("executionKey", executionKey);
+            task.put("notificationSubject", subject);
+            task.put("notificationContent", notificationContent);
+            QuantNotification pending = new QuantNotification();
+            pending.setCredentialId(credential.getId());
+            pending.setChannel("FACT_PENDING");
+            pending.setRecipient(taskKey);
+            pending.setDedupKey(factDedupKey(credential.getId(), taskKey));
+            pending.setSubject("PAPER 平仓通知待投递");
+            pending.setContent(QuantJsonMapper.writeMap(task));
+            pending.setStatus("PENDING");
+            pending.setRetryCount(0);
+            pending.setNextRetryAt(LocalDateTime.now());
+            pending.setCreatedAt(LocalDateTime.now());
+            if (notificationMapper.insert(pending) != 1) {
+                log.error("PAPER 平仓通知事实入队失败 credentialId={} symbol={} executionKey={}",
+                    credential.getId(), symbol, executionKey);
+            }
+        } catch (RuntimeException ex) {
+            QuantNotification existing = notificationMapper.selectOne(new LambdaQueryWrapper<QuantNotification>()
+                .eq(QuantNotification::getDedupKey, factDedupKey(credential.getId(), taskKey)).last("LIMIT 1"));
+            if (existing == null) {
+                log.error("PAPER 平仓通知事实入队异常 credentialId={} symbol={} executionKey={}",
+                    credential.getId(), symbol, executionKey, ex);
+            }
+        }
+    }
+
+    private boolean sendPaperCloseNotificationOnce(Long credentialId, String executionKey,
+                                                    String subject, String content) {
+        boolean queued = enqueueNotificationOnce(credentialId, "SYSTEM", "TERMINAL", subject, content,
+            factDedupKey(credentialId, "PAPER_CLOSE_NOTICE:" + executionKey + ":SYSTEM"));
+        List<String> emailRecipients;
+        try {
+            emailRecipients = recipients(credentialId);
+        } catch (RuntimeException ex) {
+            log.error("PAPER 平仓邮件接收人解析失败 credentialId={} executionKey={}", credentialId, executionKey, ex);
+            return false;
+        }
+        if (emailRecipients.isEmpty()) {
+            log.warn("PAPER 平仓系统通知已入队，但未配置邮件接收人，保留通知任务 credentialId={} executionKey={}",
+                credentialId, executionKey);
+            return false;
+        }
+        for (String email : emailRecipients) {
+            queued &= enqueueNotificationOnce(credentialId, "EMAIL", email, subject, content,
+                factDedupKey(credentialId, "PAPER_CLOSE_NOTICE:" + executionKey + ":EMAIL:" + email));
+        }
+        return queued;
+    }
+
     private boolean sendPaperOpenNotificationOnce(QuantStrategy strategy, QuantCredential credential, String symbol, String direction,
                                                   BigDecimal quantity, BigDecimal price, int leverage, BigDecimal openRatio,
                                                   Instant openTime, String reason, String executionKey) {
@@ -1576,10 +1639,38 @@ public class QuantTradeNotificationService {
                                  BigDecimal entryPrice, BigDecimal closePrice, BigDecimal realizedPnl, String quoteAsset,
                                  BigDecimal walletBalance, BigDecimal availableBalance, BigDecimal unrealizedPnl, BigDecimal maximumReturnRate,
                                  Instant openTime, Instant closeTime, BigDecimal triggerReturnRate, String closeType, String reason) {
+        String subject = "量化平仓通知 - " + symbol + " " + cnDirection(direction);
+        String content = paperCloseNotificationContent(strategy, credential, symbol, direction, quantity, entryPrice,
+            closePrice, realizedPnl, quoteAsset, walletBalance, availableBalance, unrealizedPnl, maximumReturnRate,
+            openTime, closeTime, triggerReturnRate, closeType, reason);
+        send(credential == null ? null : credential.getId(), subject, content);
+    }
+
+    public void notifyClosePaper(QuantStrategy strategy, QuantCredential credential, String symbol, String direction, BigDecimal quantity,
+                                 BigDecimal entryPrice, BigDecimal closePrice, BigDecimal realizedPnl, String quoteAsset,
+                                 BigDecimal walletBalance, BigDecimal availableBalance, BigDecimal unrealizedPnl, BigDecimal maximumReturnRate,
+                                 Instant openTime, Instant closeTime, BigDecimal triggerReturnRate, String closeType,
+                                 String reason, String executionKey) {
+        if (credential == null || credential.getId() == null || executionKey == null || executionKey.isBlank()) {
+            log.error("PAPER 平仓通知缺少凭证或执行幂等键，无法持久化通知事实 credentialId={} symbol={}",
+                credential == null ? null : credential.getId(), symbol);
+            return;
+        }
+        String subject = "量化平仓通知 - " + symbol + " " + cnDirection(direction);
+        String content = paperCloseNotificationContent(strategy, credential, symbol, direction, quantity, entryPrice,
+            closePrice, realizedPnl, quoteAsset, walletBalance, availableBalance, unrealizedPnl, maximumReturnRate,
+            openTime, closeTime, triggerReturnRate, closeType, reason);
+        enqueuePaperCloseFact(credential, symbol, executionKey, subject, content);
+    }
+
+    private static String paperCloseNotificationContent(QuantStrategy strategy, QuantCredential credential,
+            String symbol, String direction, BigDecimal quantity, BigDecimal entryPrice, BigDecimal closePrice,
+            BigDecimal realizedPnl, String quoteAsset, BigDecimal walletBalance, BigDecimal availableBalance,
+            BigDecimal unrealizedPnl, BigDecimal maximumReturnRate, Instant openTime, Instant closeTime,
+            BigDecimal triggerReturnRate, String closeType, String reason) {
         String asset = safe(quoteAsset);
         BigDecimal marginBalance = walletBalance == null || unrealizedPnl == null ? null : walletBalance.add(unrealizedPnl);
-        String subject = "量化平仓通知 - " + symbol + " " + cnDirection(direction);
-        String content = "【量化平仓通知】\n"
+        return "【量化平仓通知】\n"
             + "策略名称: " + safe(strategy == null ? null : strategy.getStrategyName()) + "\n"
             + "账户: " + safe(credential == null ? null : credential.getAccountName()) + "\n"
             + "交易对: " + symbol + "\n"
@@ -1600,7 +1691,6 @@ public class QuantTradeNotificationService {
             + "账户权益: " + amount2(marginBalance) + " " + asset + "\n"
             + "可用余额: " + amount2(availableBalance) + " " + asset + "\n"
             + "时间: " + LocalDateTime.now();
-        send(credential == null ? null : credential.getId(), subject, content);
     }
 
     /**
