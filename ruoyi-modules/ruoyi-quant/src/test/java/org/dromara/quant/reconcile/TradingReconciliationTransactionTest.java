@@ -434,6 +434,9 @@ class TradingReconciliationTransactionTest {
         when(gateway.queryOrderHistory(any(), isNull(), any(), anyLong())).thenReturn(List.of(new ExchangeGateway.OrderSnapshot("BTCUSDT", 78L, "filled78", "SELL", "MARKET",
             "FILLED", BigDecimal.TEN, BigDecimal.ONE, BigDecimal.ONE, Instant.EPOCH)));
         when(gateway.queryTrades(any(), eq("BTCUSDT"), any())).thenReturn(List.of());
+        when(gateway.queryTradesByOrder(any(), eq("BTCUSDT"), eq(404L), any(), anyLong())).thenReturn(List.of(
+            new ExchangeGateway.TradeSnapshot("BTCUSDT", 4041L, 404L, "BUY", BigDecimal.ONE,
+                BigDecimal.TEN, BigDecimal.ZERO, BigDecimal.ZERO, beforeSync.minusSeconds(60), "USDT", "BOTH")));
         when(gateway.queryProtectionOrders(any(), isNull())).thenReturn(List.of());
         when(orders.selectOne(any())).thenThrow(new IllegalStateException("order database write failed"));
         assertThrows(IllegalStateException.class, () -> service().reconcileCredential(credential(), 48));
@@ -900,7 +903,12 @@ class TradingReconciliationTransactionTest {
         when(gateway.queryOrderHistory(any(), isNull(), any(), anyLong())).thenReturn(List.of(btcOrder, ethOrder));
         when(gateway.queryOrderHistory(any(), eq("BTCUSDT"), any(), anyLong())).thenReturn(List.of(btcOrder));
         when(gateway.queryOrderHistory(any(), eq("ETHUSDT"), any(), anyLong())).thenReturn(List.of(ethOrder));
-        when(gateway.queryTradesByOrder(any(), anyString(), anyLong(), any(), anyLong())).thenReturn(List.of());
+        when(gateway.queryTradesByOrder(any(), anyString(), anyLong(), any(), anyLong())).thenAnswer(invocation ->
+            List.of(new ExchangeGateway.TradeSnapshot((String) invocation.getArgument(1),
+                (Long) invocation.getArgument(2), (Long) invocation.getArgument(2),
+                "BTCUSDT".equals(invocation.getArgument(1)) ? "BUY" : "SELL",
+                BigDecimal.ONE, BigDecimal.TEN, BigDecimal.ZERO, BigDecimal.ZERO,
+                orderUpdatedAt, "USDT", "BOTH")));
         when(orders.selectOne(any())).thenReturn(null);
         when(orders.insert(any(org.dromara.quant.order.domain.QuantOrder.class))).thenReturn(1);
 
