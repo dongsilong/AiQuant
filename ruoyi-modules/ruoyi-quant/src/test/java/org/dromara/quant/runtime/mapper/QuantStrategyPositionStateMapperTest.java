@@ -58,11 +58,11 @@ class QuantStrategyPositionStateMapperTest {
                 "realizedPnl", java.math.BigDecimal.ZERO));
         String sql = boundSql.getSql().replaceAll("\\s+", " ").toLowerCase(java.util.Locale.ROOT);
 
-        assertTrue(sql.contains("set position_qty = ?, entry_price = ?, realized_pnl = ?"), sql);
-        assertTrue(sql.contains("version = version + 1"), sql);
-        assertTrue(sql.contains("version = ?"), sql);
-        assertTrue(sql.contains("where instance_id = ? and leg_key = ? and position_cycle_key = ?"), sql);
-        assertTrue(sql.contains("(status <> 'closed' or ? = 0)"), sql);
+        assertTrue(sql.contains("set position_qty=?,entry_price=?,realized_pnl=?"), sql);
+        assertTrue(sql.contains("version=version+1"), sql);
+        assertTrue(sql.contains("version=?"), sql);
+        assertTrue(sql.contains("where instance_id=? and leg_key=? and position_cycle_key=?"), sql);
+        assertTrue(sql.contains("(status<>'closed' or ?=0)"), sql);
         assertTrue(!sql.contains("stop_loss_price"), sql);
         assertTrue(!sql.contains("pending_action"), sql);
         assertTrue(!sql.contains("exchange_protection_ready"), sql);
@@ -97,12 +97,12 @@ class QuantStrategyPositionStateMapperTest {
                 "now", java.time.LocalDateTime.of(2026, 12, 4, 12, 0)));
         String sql = boundSql.getSql().replaceAll("\\s+", " ").toLowerCase(java.util.Locale.ROOT);
 
-        assertTrue(sql.contains("id = ? and instance_id = ? and version = ?"), sql);
-        assertTrue(sql.contains("status = 'open_pending' and pending_action = 'open'"), sql);
-        assertTrue(sql.contains("pending_idempotency_key = ? and pending_client_order_id = ?"), sql);
+        assertTrue(sql.contains("id=? and instance_id=? and version=?"), sql);
+        assertTrue(sql.contains("status='open_pending' and pending_action='open'"), sql);
+        assertTrue(sql.contains("pending_idempotency_key=? and pending_client_order_id=?"), sql);
         assertTrue(sql.contains("pending_order_id is null and position_id is null"), sql);
-        assertTrue(sql.contains("position_cycle_key = ? and position_qty > 0"), sql);
-        assertTrue(sql.contains("set status = 'closed'"), sql);
+        assertTrue(sql.contains("position_cycle_key=? and position_qty>0"), sql);
+        assertTrue(sql.contains("set status='closed'"), sql);
     }
 
     @Test
