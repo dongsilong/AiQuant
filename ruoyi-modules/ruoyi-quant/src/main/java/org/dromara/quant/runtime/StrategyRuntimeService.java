@@ -279,10 +279,11 @@ public class StrategyRuntimeService {
                     return;
                 }
                 var account = paperTradingService.find(runtime.credential.getId());
-                notificationService.notifyClosePaper(runtime.strategy, runtime.credential, runtime.symbol.getSymbol(), direction, quantity, entryPrice,
-                    closePrice, profitAmount, runtime.symbol.getQuoteAsset(), account == null ? null : account.getBalance(),
-                    account == null ? null : account.getAvailableBalance(), account == null ? null : account.getUnrealizedPnl(), maximumReturnRate,
-                    openTime, Instant.now(), profitRate, closeType, reason, executionKey);
+                closeLifecycleService.notifyPaperClose(runtime.strategy, runtime.credential, runtime.symbol.getSymbol(),
+                    direction, quantity, entryPrice, closePrice, profitAmount, runtime.symbol.getQuoteAsset(),
+                    account == null ? null : account.getBalance(), account == null ? null : account.getAvailableBalance(),
+                    account == null ? null : account.getUnrealizedPnl(), maximumReturnRate, openTime,
+                    Instant.now(), profitRate, closeType, reason, executionKey);
             } else {
                 Long orderId = runtime.state == null ? null : runtime.state.getPendingOrderId();
                 closeLifecycleService.notifyLiveClose(runtime.strategy, runtime.credential, runtime.instance.getId(),
