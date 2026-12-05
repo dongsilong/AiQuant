@@ -74,6 +74,7 @@ class ProtectionOrderJournalServiceTest {
         child.setExecutedQuantity(BigDecimal.ONE);
         child.setAveragePrice(new BigDecimal("101.25"));
         child.setUpdatedAt(java.time.LocalDateTime.of(2026, 12, 6, 1, 0));
+        child.setExchangeCreatedAt(java.time.LocalDateTime.of(2026, 12, 6, 1, 0));
 
         when(protections.selectList(any())).thenReturn(List.of(protection));
         when(orders.selectList(any())).thenReturn(List.of(child));
@@ -104,6 +105,7 @@ class ProtectionOrderJournalServiceTest {
         child.setExecutedQuantity(BigDecimal.ONE);
         child.setAveragePrice(new BigDecimal("101.25"));
         child.setUpdatedAt(java.time.LocalDateTime.of(2026, 12, 6, 0, 58));
+        child.setExchangeCreatedAt(java.time.LocalDateTime.of(2026, 12, 6, 0, 58));
 
         when(protections.selectList(any())).thenReturn(List.of(protection));
         when(orders.selectList(any())).thenReturn(List.of(child));
