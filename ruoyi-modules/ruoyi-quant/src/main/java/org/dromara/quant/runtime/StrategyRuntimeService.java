@@ -1800,14 +1800,22 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
 
     /** 返回 1 分钟均线行情门禁的具体阻断原因；不改变原有 fail-closed 条件。 */
     private String entryMaMarketBlockReason(ActiveRuntime runtime, EntryMaSnapshot snapshot) {
+        StrategyMarketDataRequirement requirement = runtime.plugin.marketDataRequirement(runtime.params);
+        if (!requirement.supportedByCurrentMarketProvider()) {
+            return "UNSUPPORTED_MARKET_DATA_REQUIREMENT";
+        }
         if (!snapshot.historyReady()) {
             return "HISTORY_NOT_READY";
         }
         if (!snapshot.streamReady()) {
             return "STREAM_NOT_READY";
         }
-        if (snapshot.ma5() == null || snapshot.ma7() == null) {
+        if (snapshot.closedKlines() < requirement.minimumClosedKlines()) {
             return "INSUFFICIENT_CLOSED_KLINES";
+        }
+        if (requirement.movingAveragePeriods().contains(5) && snapshot.ma5() == null
+            || requirement.movingAveragePeriods().contains(7) && snapshot.ma7() == null) {
+            return "REQUIRED_MOVING_AVERAGE_MISSING";
         }
         if (snapshot.eventTime() == null) {
             return "EVENT_TIME_MISSING";
