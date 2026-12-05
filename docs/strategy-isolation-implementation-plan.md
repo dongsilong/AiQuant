@@ -1063,7 +1063,7 @@ PAPER 恢复补充提交：
 | 329 47506319444 | PAPER 失败退款/失败开仓阻断测试首轮 | SUCCESS，55 项通过（当时 PAPER 测试未全部纳入选择器） |
 | 330 47506357655 | 纳入 PaperTradingServiceTest | SUCCESS，57 项通过；PAPER 服务测试 2/2 |
 | 331 47506459974 | 补充 PAPER 失败退款原子性测试 | SUCCESS，58 项通过；PAPER 服务测试 3/3 |
-| 332 47506631872 | 修正 LIVE 恢复测试的 InOrder 参数验证方式 | 运行中 |
+| 332 47506631872 | 修正 LIVE 恢复测试的 InOrder 参数验证方式 | SUCCESS，58 项通过；PaperTradingServiceTest 3/3 |
 | 333 47506791711 | PAPER 退款前先核验持仓的 Runtime 顺序修正 | 运行中 |
 
 Run 327（旧 SHA 80021d5c）曾因 Runtime 残留调用旧退款方法而编译失败；后续 Runtime 已切换到按幂等键退款，Run 328/330/331 的生产代码编译和定向测试成功。Run 332、333 是当前最终改动的验收依据。
