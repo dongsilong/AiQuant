@@ -57,6 +57,7 @@ public class DualHedgeOrderFactRecoveryService {
     private final StrategyPositionStateService positionStateService;
     private final TradingReconciliationService tradingReconciliationService;
     private final TradeDecisionLogService decisionLogs;
+    private final org.dromara.quant.runtime.service.StrategyCloseLifecycleService closeLifecycleService;
     private final DualHedgeLegClosePersistenceService closePersistenceService;
     private static final BigDecimal MAX_ENTRY_PRICE_GAP_PERCENT = new BigDecimal("0.10");
     private final Set<String> reportedEntryPriceGapRounds = ConcurrentHashMap.newKeySet();
@@ -96,9 +97,9 @@ public class DualHedgeOrderFactRecoveryService {
         validatePositions(positions, round.getSymbol());
         recoverProtectionChildOwnership(round);
 
-        LegResult longResult = inspectLeg(round, credential, "LONG", round.getLongIdempotencyKey(),
+        LegResult longResult = inspectLeg(round, credential, ledgerCredential, "LONG", round.getLongIdempotencyKey(),
             round.getLongClientOrderId(), round.getLongOrderId(), round.getLongLegStatus(), positions);
-        LegResult shortResult = inspectLeg(round, credential, "SHORT", round.getShortIdempotencyKey(),
+        LegResult shortResult = inspectLeg(round, credential, ledgerCredential, "SHORT", round.getShortIdempotencyKey(),
             round.getShortClientOrderId(), round.getShortOrderId(), round.getShortLegStatus(), positions);
         releaseUnsubmittedCapacity(round, "LONG", longResult.status());
         releaseUnsubmittedCapacity(round, "SHORT", shortResult.status());
@@ -309,8 +310,9 @@ public class DualHedgeOrderFactRecoveryService {
     }
 
     private LegResult inspectLeg(QuantStrategyHedgeRound round, ExchangeGateway.Credential credential,
-                                 String leg, String idempotencyKey, String roundClientOrderId, Long roundOrderId,
-                                 String persistedLegStatus, List<ExchangeGateway.PositionSnapshot> positions) {
+                                 QuantCredential ledgerCredential, String leg, String idempotencyKey,
+                                 String roundClientOrderId, Long roundOrderId, String persistedLegStatus,
+                                 List<ExchangeGateway.PositionSnapshot> positions) {
         if (hasPersistedClosedLeg(round, leg, persistedLegStatus, positions)) {
             log.info("双开腿已存在完整的本地关闭事实，恢复轮次腿终态 hedgeRoundKey={} instanceId={} symbol={} leg={} positionCycleKey={}",
                 round.getHedgeRoundKey(), round.getInstanceId(), round.getSymbol(), leg,
@@ -319,7 +321,8 @@ public class DualHedgeOrderFactRecoveryService {
                 false, null, null);
         }
         QuantStrategyPositionState pendingState = positionStateService.findByInstanceAndLeg(round.getInstanceId(), leg);
-        LegResult pendingCloseResult = inspectPendingCloseLeg(round, credential, leg, pendingState, positions);
+        LegResult pendingCloseResult = inspectPendingCloseLeg(
+            round, credential, ledgerCredential, leg, pendingState, positions);
         if (pendingCloseResult != null) {
             return pendingCloseResult;
         }
@@ -630,7 +633,8 @@ public class DualHedgeOrderFactRecoveryService {
     }
 
     private LegResult inspectPendingCloseLeg(QuantStrategyHedgeRound round, ExchangeGateway.Credential credential,
-                                             String leg, QuantStrategyPositionState state,
+                                             QuantCredential ledgerCredential, String leg,
+                                             QuantStrategyPositionState state,
                                              List<ExchangeGateway.PositionSnapshot> positions) {
         if (state == null || state.getPendingAction() == null && state.getPendingIdempotencyKey() == null
             && state.getPendingOrderId() == null && state.getPendingClientOrderId() == null) {
@@ -779,6 +783,8 @@ public class DualHedgeOrderFactRecoveryService {
                 || "UNKNOWN".equalsIgnoreCase(execution.getExecutionStatus())) {
                 executionRecordService.markRecovered(execution, order.orderId(), order.status());
             }
+            closeLifecycleService.notifyRecoveredCloseByOrder(state, ledgerCredential, round.getStrategyId(),
+                round.getSymbol(), order, "双开对敲策略恢复部分平仓：" + state.getPendingAction());
             closePersistenceService.persistRecoveredPartialClose(
                 state, localPosition, round, leg, expectedRemaining, order.executedQuantity());
             log.info("双开腿通过终态部分平仓订单及完整成交事实恢复剩余持仓 hedgeRoundKey={} instanceId={} symbol={} leg={} exchangeOrderId={} executedQuantity={} remainingQuantity={}",
@@ -804,6 +810,8 @@ public class DualHedgeOrderFactRecoveryService {
             || "UNKNOWN".equalsIgnoreCase(execution.getExecutionStatus())) {
             executionRecordService.markRecovered(execution, order.orderId(), order.status());
         }
+        closeLifecycleService.notifyRecoveredCloseByOrder(state, ledgerCredential, round.getStrategyId(),
+            round.getSymbol(), order, "双开对敲策略恢复平仓：" + state.getPendingAction());
         try {
             closePersistenceService.persistRecoveredClosed(state, localPosition, round, leg);
         } catch (RuntimeException persistenceFailure) {
