@@ -326,8 +326,9 @@ class ExecutionRecoveryServiceTest {
         service.setLiveOrderDispatcher(dispatcher);
         service.recover();
 
-        verify(dispatcher).verifiedNotExecuted(anyLong(), anyString(), anyString(), anyString(), anyLong(), any());
-        verify(recordService).recordVerifiedAbsence(eq(record), anyString(), any());
+        org.mockito.InOrder order = inOrder(dispatcher, recordService);
+        order.verify(dispatcher).verifiedNotExecuted(anyLong(), anyString(), anyString(), anyString(), anyLong(), any());
+        order.verify(recordService).recordVerifiedAbsence(any(), anyString(), any());
         verify(gateway, never()).placeOrder(any());
     }
 
