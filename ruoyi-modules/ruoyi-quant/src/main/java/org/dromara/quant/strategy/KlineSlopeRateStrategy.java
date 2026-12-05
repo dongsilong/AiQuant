@@ -39,6 +39,8 @@ public final class KlineSlopeRateStrategy implements StrategyPlugin {
      * 策略插件唯一编码。
      */
     public static final String CODE = "kline_slope_rate";
+    private static final StrategyMarketDataRequirement MARKET_DATA_REQUIREMENT =
+        new StrategyMarketDataRequirement("1m", List.of(5, 7), 7, true);
     /** 仅由服务端在新持仓周期参数快照中写入；无标识的历史持仓保持原规则。 */
     public static final String PROTECTION_POLICY_VERSION_KEY = "_quantProtectionPolicyVersion";
 
@@ -301,6 +303,23 @@ public final class KlineSlopeRateStrategy implements StrategyPlugin {
             && !"false".equalsIgnoreCase(String.valueOf(maFilter))) {
             throw new IllegalArgumentException("entryMaDirectionFilterEnabled 必须为 true 或 false");
         }
+    }
+
+    @Override
+    public StrategyMarketDataRequirement marketDataRequirement(Map<String, Object> params) {
+        return MARKET_DATA_REQUIREMENT;
+    }
+
+    @Override
+    public boolean requiresEntryMarketData(Map<String, Object> params) {
+        return entryMaDirectionFilterEnabled(params);
+    }
+
+    @Override
+    public Optional<EntrySignal> evaluateEntry(StrategyContext context, Map<String, Object> params,
+                                               StrategyMarketDataSnapshot marketData) {
+        StrategyMarketDataSnapshot snapshot = marketData == null ? StrategyMarketDataSnapshot.EMPTY : marketData;
+        return evaluateEntry(context, params, snapshot.ma5(), snapshot.ma7());
     }
 
     /**
