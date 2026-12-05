@@ -2106,3 +2106,90 @@ Run 387（`47548105113`，commit `98b826bb47f3cf23fde9c4d854407c3a31f2fd81`）�
 
 - 总体代码/方案进度：38.3%，按 12 阶段等权计算：`(4 + 0.60) / 12`。
 - 完整验收进度：33.3%；阶段 4 仍未最终验收。
+
+
+## 5AM. 人工定向平仓的状态预留与 Runtime 租约协调审查（2026-12-06）
+
+### 本轮核查范围
+
+继续核对以下实现，重点确认能否在不绕过现有安全门禁的前提下，为人工定向策略平仓建立原子退出预留：
+
+- `QuantStrategyPositionStateMapper.java` / `QuantStrategyPositionStateMapper.xml`
+- `StrategyPositionStateService.java`
+- `StrategyRuntimeLeaseService.java` / `StrategyRuntimeLeaseMapper.xml`
+- `StrategyRuntimeService.java`
+- `LiveOrderDispatcher.java`
+- `StrategyCloseOwnershipGuard.java` / `StrategyCloseOwnershipMapper.xml`
+- `TradeExecutionApplicationService.closeByUserAuthorized(...)`
+- `ExecutionRecoveryService.java`
+
+### 已确认的状态并发控制事实
+
+1. `QuantStrategyPositionStateMapper` 当前没有人工退出预留专用 SQL；已有自定义 SQL 主要是最大收益率更新、关闭 CLOSED 状态收益率和关闭未执行 OPEN_PENDING。
+2. `StrategyPositionStateService.save(...)` 使用实例级 JVM 内锁，并通过 MyBatis-Plus 乐观锁执行 `updateById`。乐观锁冲突会抛出 `StateConflictException`，但 JVM 内锁不跨节点，且普通 `save` 是按实体更新，不足以单独表达“数据库当前状态必须仍为 OPEN、周期/持仓 ID/数量必须完全匹配、pending_action 必须为空”的人工退出 CAS 契约。
+3. 现有 `markClosed(...)` 会清除 pending、恢复标志并归零数量；它只适用于已证明平仓完成的路径，不能用于人工订单提交前预留。
+4. 因此，后续若实施人工退出预留，应使用独立条件更新 SQL（带 instance_id、position_id、position_cycle_key、status、pending_action、recovery 标志、version 和已确认数量条件），并要求更新行数严格为 1。不能只依赖先 SELECT 再 `save`，也不能把 JVM 内锁当作分布式互斥。
+
+### 已确认的租约与 Runtime 协调事实
+
+1. `StrategyRuntimeLeaseService` 的 owner token 由当前 Spring 服务实例的随机前缀和 instanceId 组成，外部 HTTP 请求不能自行构造或证明该 token。
+2. `acquireOrRenewSnapshot(...)` 返回数据库 fencing epoch 和本地有效期；`requireCurrentOwner/requireCurrentEpoch` 在最终下单边界再次核验 owner、实例、凭证运行版本和未过期租约。
+3. `StrategyRuntimeService` 的活跃 Runtime 会周期性续租，并在运行生命周期内维护 lease snapshot。直接让人工服务再次 acquire 同一实例租约并不能解决同 JVM Runtime 正在决策的问题；即使拿到同一 owner 的 epoch，也不能阻止 Runtime 同时处理另一条 CLOSE。
+4. `LiveOrderDispatcher.beginStrategy(...)` 强制要求 strategyId、instanceId、有效 epoch、逻辑持仓方向和交易所方向一致；派发事务还会原子占用账户/交易对槽并插入预派发意图。该槽是共享派发串行门禁，不能替代 Runtime 内部退出协调。
+5. `StrategyCloseOwnershipGuard.requireOwnedClose(...)` 只接受持仓状态已经是 EXIT_PENDING、幂等键匹配、恢复安全且数量不超过持仓额度的订单；不能通过放宽该 Guard 来支持人工请求。
+6. Runtime 已将 pending action 作为暂停新决策/防止重复退出的门禁，并由异步对账恢复 UNKNOWN、部分成交和订单状态不确定场景。本轮未发现可供外部人工服务直接提交“由现有 Runtime 持有者执行一次退出”的正式命令接口。
+
+### 失败与恢复路径审查结论
+
+- 订单未发送：必须依赖派发层可证明的未发送结果及状态 CAS，才能释放预留；不能仅凭请求异常回滚。
+- 订单 UNKNOWN：现有恢复服务会精确查询交易所订单并保持未知状态的派发保护；人工预留必须继续保持，禁止重发或清除。
+- 部分成交：不能把订单受理视为全部成交；只能按订单/成交账本已经确认的数量推进周期持仓，剩余数量仍需保持待处理或进入后续明确退出流程。
+- 订单拒绝/撤销：需要核验交易所终态和累计成交量后才能决定恢复 OPEN 或按部分成交更新，不能直接恢复旧实体快照覆盖新状态。
+- 服务重启：预留必须能够从持仓状态、执行记录、派发票据和订单意图恢复；不得依赖 JVM 内存标记。
+- Runtime 并行：需要在同一 Runtime 状态机内串行化人工退出命令与策略退出决策；单独持有数据库租约或账户派发槽不足以阻止同一 Runtime 生成竞争退出。
+
+### 本轮决定
+
+本轮不修改生产交易代码或数据库结构。当前缺少的不是单一 SQL，而是一个安全的 Runtime 命令入口：它需要由持有 Runtime 租约的执行者串行消费人工退出意图，并沿用现有 pending 状态、派发票据、预派发意图、订单意图及恢复链。
+
+下一步优先核查是否已有可复用的 Runtime 事件总线/实例级命令队列，以及它是否具备跨节点持久化、幂等、服务重启恢复能力。若没有，则先设计最小持久化命令载体；在确认现有表能否承载前，不新增表。不得由人工 HTTP 线程直接接管 Runtime 租约或直接调用 `beginStrategy`。
+
+### 本轮交付与验证
+
+- 本轮仅新增源码审查记录，没有修改生产代码、SQL、API 或 UI。
+- 未新增 CI Run；最近可确认的 Java 25 定向验证仍为 Run 390（47548782760），验证 SHA：`11f40ebdab3cd4fb17a2b8faf97d5c4f1742bc99`，88 项定向测试 SUCCESS。
+- 本轮是状态/租约/恢复链静态核验，不代表人工定向平仓已经实现或验收。
+
+### 阶段 4 子任务更新
+
+| 子任务 | 进度 | 状态 |
+|---|---:|---|
+| 4A 平仓调用链审查 | 100% | 完成 |
+| 4B PAPER 平仓事实持久化 | 100% | Run 344 通过；MySQL 8.x 实测待完成 |
+| 4C-1 类型化平仓事实契约 | 100% | Run 344 通过 |
+| 4C-2 平仓事件幂等 | 92% | 保护成交数量及周期归属已收紧；人工订单归属和重复减仓边界待实现/覆盖 |
+| 4C-3 通知入口统一 | 90% | Run 390 定向通知失败重试通过；全量通知重放/SMTP 集成测试待完成 |
+| 4D Runtime 后置动作统一 | 88% | 普通策略、异步恢复和严格证明的保护退出已接入；人工成交归属与 Runtime 命令协调待完成 |
+| 4E 手动平仓接入 | 80% | 账户级手动路径保留；策略定向手动平仓的状态预留、Runtime 命令协调和周期订单意图待实现 |
+| 4F 定向测试与最终验收 | 55% | Run 390 的 88 项定向测试通过；人工定向平仓场景、全量测试和 MySQL 8.x 实测待完成 |
+
+### 最新 12 阶段进度
+
+| 阶段 | 工作内容 | 代码/方案进度 | 状态 |
+|---|---|---:|---|
+| 0 | 基线盘点 | 100% | 已完成（静态盘点） |
+| 1 | 分支与回归保护 | 100% | 已完成 |
+| 2 | 策略边界与最小契约 | 100% | 已完成（定向 CI） |
+| 3 | 统一开仓生命周期 | 100% | 已完成（Run 336） |
+| 4 | 统一平仓生命周期 | 60% | 进行中；订单意图链可复用，原子状态预留和 Runtime 命令协调尚未实现 |
+| 5 | 保护单执行与管理 | 0% | 未开始 |
+| 6 | 订单、成交、账本和日志 | 0% | 未开始 |
+| 7 | 统一通知 | 0% | 未开始（阶段 4 已接入平仓通知 Outbox 及定向失败重试） |
+| 8 | 公共恢复与策略恢复 | 0% | 未开始（阶段 4 已接入既有异步平仓恢复路径） |
+| 9 | 后端策略隔离收口 | 0% | 未开始 |
+| 10 | UI 适配 | 0% | 未开始 |
+| 11 | 全量测试与上线验收 | 0% | 未开始 |
+
+- 总体代码/方案进度：38.3%，按 12 阶段等权计算：`(4 + 0.60) / 12`。
+- 完整验收进度：33.3%；阶段 4 仍未最终验收。
+- 本轮文档提交后，HEAD 以 GitHub 返回的提交 SHA 为准。
