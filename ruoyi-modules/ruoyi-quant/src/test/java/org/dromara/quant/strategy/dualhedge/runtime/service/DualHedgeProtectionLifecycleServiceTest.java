@@ -68,7 +68,7 @@ class DualHedgeProtectionLifecycleServiceTest {
         openShort.setId(102L);
         openShort.setLegKey("SHORT");
         openShort.setDirection("SHORT");
-        openShort.setPositionCycleKey("round-1:SHORT");
+        openShort.setPositionCycleKey(org.dromara.quant.strategy.dualhedge.DualHedgePositionCycleKey.of("round-1", "SHORT"));
         openShort.setPositionId(202L);
 
         var round = verifiedRound();
@@ -100,7 +100,7 @@ class DualHedgeProtectionLifecycleServiceTest {
                 null, null, null, null, null, null, null, null, null),
             new ExchangeGateway.PositionSnapshot("BTCUSDT", "SHORT", new BigDecimal("-2"),
                 new BigDecimal("100"), null, null, null, null, 10, null, null, null)));
-        when(protectionService.cancelActiveProtectionOrders(3L, 201L, "round-1:LONG", true)).thenReturn(true);
+        when(protectionService.cancelActiveProtectionOrders(3L, 201L, org.dromara.quant.strategy.dualhedge.DualHedgePositionCycleKey.of("round-1", "LONG"), true)).thenReturn(true);
         when(protectionService.cancelOrphanProtectionOrders(3L, "BTCUSDT", "LONG", true)).thenReturn(true);
         when(protectionService.ensureMarginHardStop(eq(3L), any(QuantPosition.class),
             eq(new BigDecimal("0.03")), eq(true)))
@@ -108,7 +108,7 @@ class DualHedgeProtectionLifecycleServiceTest {
 
         service.reconcile();
 
-        verify(protectionService).cancelActiveProtectionOrders(3L, 201L, "round-1:LONG", true);
+        verify(protectionService).cancelActiveProtectionOrders(3L, 201L, org.dromara.quant.strategy.dualhedge.DualHedgePositionCycleKey.of("round-1", "LONG"), true);
         var protectedPosition = org.mockito.ArgumentCaptor.forClass(QuantPosition.class);
         verify(protectionService).ensureMarginHardStop(eq(3L), protectedPosition.capture(),
             eq(new BigDecimal("0.03")), eq(true));
@@ -134,7 +134,7 @@ class DualHedgeProtectionLifecycleServiceTest {
         openShort.setId(102L);
         openShort.setLegKey("SHORT");
         openShort.setDirection("SHORT");
-        openShort.setPositionCycleKey("round-1:SHORT");
+        openShort.setPositionCycleKey(org.dromara.quant.strategy.dualhedge.DualHedgePositionCycleKey.of("round-1", "SHORT"));
         openShort.setPositionId(202L);
 
         var round = verifiedRound();
@@ -168,7 +168,7 @@ class DualHedgeProtectionLifecycleServiceTest {
             new ExchangeGateway.PositionSnapshot("BTCUSDT", "SHORT", new BigDecimal("-2"),
                 new BigDecimal("100"), null, null, null, null, 10, null, null, null)));
         when(protectionService.cancelOrphanProtectionOrders(3L, "BTCUSDT", "LONG", true)).thenReturn(true);
-        when(protectionService.cancelActiveProtectionOrders(3L, 201L, "round-1:LONG", true))
+        when(protectionService.cancelActiveProtectionOrders(3L, 201L, org.dromara.quant.strategy.dualhedge.DualHedgePositionCycleKey.of("round-1", "LONG"), true))
             .thenReturn(false);
         when(protectionService.ensureMarginHardStop(eq(3L), any(QuantPosition.class),
             eq(new BigDecimal("0.03")), eq(true)))
@@ -178,7 +178,7 @@ class DualHedgeProtectionLifecycleServiceTest {
         service.reconcile();
 
         verify(protectionService, times(2))
-            .cancelActiveProtectionOrders(3L, 201L, "round-1:LONG", true);
+            .cancelActiveProtectionOrders(3L, 201L, org.dromara.quant.strategy.dualhedge.DualHedgePositionCycleKey.of("round-1", "LONG"), true);
         verify(protectionService, times(2))
             .cancelOrphanProtectionOrders(3L, "BTCUSDT", "LONG", true);
         verify(stateService, never()).updateClosedProtectionCleanup(any(), eq(true));
@@ -227,7 +227,7 @@ class DualHedgeProtectionLifecycleServiceTest {
                 null, null, null, null, null, null, null, null, null),
             new ExchangeGateway.PositionSnapshot("BTCUSDT", "SHORT", BigDecimal.ONE,
                 null, null, null, null, null, null, null, null, null)));
-        when(protectionService.cancelActiveProtectionOrders(3L, 201L, "round-1:LONG", true)).thenReturn(true);
+        when(protectionService.cancelActiveProtectionOrders(3L, 201L, org.dromara.quant.strategy.dualhedge.DualHedgePositionCycleKey.of("round-1", "LONG"), true)).thenReturn(true);
         when(protectionService.cancelOrphanProtectionOrders(3L, "BTCUSDT", "LONG", true)).thenReturn(true);
         doAnswer(invocation -> {
             QuantStrategyPositionState latest = invocation.getArgument(0);
@@ -241,7 +241,7 @@ class DualHedgeProtectionLifecycleServiceTest {
 
         InOrder cleanupOrder = inOrder(protectionService, entryGuardService, stateService);
         cleanupOrder.verify(protectionService).cancelOrphanProtectionOrders(3L, "BTCUSDT", "LONG", true);
-        cleanupOrder.verify(protectionService).cancelActiveProtectionOrders(3L, 201L, "round-1:LONG", true);
+        cleanupOrder.verify(protectionService).cancelActiveProtectionOrders(3L, 201L, org.dromara.quant.strategy.dualhedge.DualHedgePositionCycleKey.of("round-1", "LONG"), true);
         cleanupOrder.verify(entryGuardService).blockClosedCandle(2L, 3L, "BTCUSDT",
             java.time.Instant.parse("2026-12-03T06:00:00Z"));
         cleanupOrder.verify(stateService).updateClosedProtectionCleanup(state, true);
@@ -281,14 +281,14 @@ class DualHedgeProtectionLifecycleServiceTest {
         when(positionSnapshotQuery.query(eq(3L), any())).thenReturn(List.of(
             new ExchangeGateway.PositionSnapshot("BTCUSDT", "LONG", BigDecimal.ZERO,
                 null, null, null, null, null, null, null, null, null)));
-        when(protectionService.cancelActiveProtectionOrders(3L, 201L, "round-1:LONG", true)).thenReturn(true);
+        when(protectionService.cancelActiveProtectionOrders(3L, 201L, org.dromara.quant.strategy.dualhedge.DualHedgePositionCycleKey.of("round-1", "LONG"), true)).thenReturn(true);
         when(protectionService.cancelOrphanProtectionOrders(3L, "BTCUSDT", "LONG", true)).thenReturn(true);
         doThrow(new IllegalStateException("entry guard persistence failed"))
             .when(entryGuardService).blockClosedCandle(eq(2L), eq(3L), eq("BTCUSDT"), any());
 
         service.reconcile();
 
-        verify(protectionService).cancelActiveProtectionOrders(3L, 201L, "round-1:LONG", true);
+        verify(protectionService).cancelActiveProtectionOrders(3L, 201L, org.dromara.quant.strategy.dualhedge.DualHedgePositionCycleKey.of("round-1", "LONG"), true);
         verify(protectionService).cancelOrphanProtectionOrders(3L, "BTCUSDT", "LONG", true);
         verify(entryGuardService).blockClosedCandle(eq(2L), eq(3L), eq("BTCUSDT"), any());
         verify(stateService, never()).updateClosedProtectionCleanup(any(), eq(true));
@@ -343,12 +343,12 @@ class DualHedgeProtectionLifecycleServiceTest {
 
         InOrder cleanupOrder = inOrder(protectionService, entryGuardService, stateService);
         cleanupOrder.verify(protectionService).cancelOrphanProtectionOrders(3L, "BTCUSDT", "LONG", true);
-        cleanupOrder.verify(protectionService).cancelActiveProtectionOrders(3L, 201L, "round-1:LONG", true);
+        cleanupOrder.verify(protectionService).cancelActiveProtectionOrders(3L, 201L, org.dromara.quant.strategy.dualhedge.DualHedgePositionCycleKey.of("round-1", "LONG"), true);
         cleanupOrder.verify(entryGuardService).blockClosedCandle(2L, 3L, "BTCUSDT",
             java.time.Instant.parse("2026-12-03T06:00:00Z"));
         cleanupOrder.verify(stateService).updateClosedProtectionCleanup(longState, true);
         cleanupOrder.verify(protectionService).cancelOrphanProtectionOrders(3L, "BTCUSDT", "SHORT", true);
-        cleanupOrder.verify(protectionService).cancelActiveProtectionOrders(3L, 202L, "round-1:SHORT", true);
+        cleanupOrder.verify(protectionService).cancelActiveProtectionOrders(3L, 202L, org.dromara.quant.strategy.dualhedge.DualHedgePositionCycleKey.of("round-1", "SHORT"), true);
         cleanupOrder.verify(entryGuardService).blockClosedCandle(2L, 3L, "BTCUSDT",
             java.time.Instant.parse("2026-12-03T06:00:00Z"));
         cleanupOrder.verify(stateService).updateClosedProtectionCleanup(shortState, true);
