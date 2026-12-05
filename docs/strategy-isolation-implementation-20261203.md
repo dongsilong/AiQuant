@@ -2385,3 +2385,31 @@ Run 92（head `61f9eb7`）完成后，Maven 汇总为 1675 tests、151 failures�
 - 订单成交 Fixture 的订单身份/方向不一致已修复并提交。
 - 两项均待最新 Java 25 CI 验证，暂不标记为验收完成。
 - 此次暴露出此前实施记录将“补齐逐订单成交事实”描述为完成过早；后续记录将严格区分“代码已提交”和“CI 已验证”。
+
+
+### 2026-12-05 实施记录 3：保护单身份校验失败定位
+
+#### 失败证据
+
+Run 250 的保护单失败日志显示，部分测试在 `ProtectionOrderService.confirmOnExchange` 中因保护单身份字段不匹配而失败。生产身份规则包括 clientAlgoId、symbol、algoId、orderType、quantity、triggerPrice、side、position mode、closePosition 和 workingType。
+
+检查测试 Fixture 后确认存在至少一类明确问题：`v3HardStopUsesMarkRoiAndPersistsMarkWorkingType` 复用的 `snapshot(...)` helper 将 triggerPrice 固定为 99，而该用例期望新保护单触发价为 99.01；`unifiedStopPriceRoundsLongUpAndKeepsLegacyFloor` 使用的 11 参数快照构造器没有提供 reduceOnly/closePosition，导致身份模式字段为 null。其他失败用例仍需按实际 mismatch reason 逐项核实，不预先推定全部都是 Fixture 错误。
+
+#### 修改
+
+- [x] `ProtectionOrderService.confirmOnExchange` 的严格身份检查保留原规则，只将异常信息补充为实际 mismatch 字段，避免仅返回笼统错误；提交 `8621951f4f6a24820321f33b7f604421380e7e5e`。
+- [ ] 根据新 CI 输出的 mismatch 字段修复对应测试快照；不放宽身份校验。
+- [ ] 逐项核实 Algo/子订单 ID、部分成交和取消竞态测试，保留 UNKNOWN 与触发中门禁。
+- [ ] 保护单专项测试通过。
+
+#### CI 状态
+
+- Run 250：保护单错误簇已从原始日志确认，但该提交是旧基线，仅用于归因。
+- Run 263：`47488957274`，head `7396c5ec85679afcff14a348c1661d1891d25afa`，执行中；包含历史订单 Fixture 纠正。
+- 本次身份 mismatch 诊断改动提交 `8621951f4f6a24820321f33b7f604421380e7e5e`，等待对应 CI。
+
+#### 阶段状态调整
+
+- 阶段 2：H2 函数、成交时间字段和 NULL-safe SQL 修复已提交；历史订单 Fixture 编译/订单身份修复已提交；尚未获得这些修改在同一最新 HEAD 上的完整 Maven 通过证据，因此阶段 2 仍为进行中。
+- 阶段 3：开始处理；当前仅完成可观测性诊断改进，保护单专项测试尚未通过。
+- 不把 Run 258/259 的编译失败当作保护单生产逻辑失败；这两个 Run 的 Maven 在 testCompile 阶段即停止。
