@@ -109,6 +109,15 @@ CREATE TABLE `quant_notification`
     `credential_id` bigint NULL DEFAULT NULL COMMENT '量化凭证ID',
     `channel`       varchar(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci   NOT NULL COMMENT '通知渠道',
     `recipient`     varchar(1000) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL COMMENT '接收人',
+    `event_key`     varchar(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NULL DEFAULT NULL COMMENT '业务事件幂等键',
+    `event_identity` char(64) CHARACTER SET ascii COLLATE ascii_bin GENERATED ALWAYS AS (
+        CASE WHEN `event_key` IS NOT NULL THEN SHA2(CONCAT(
+            COALESCE(CAST(`credential_id` AS CHAR), 'NULL'), ':',
+            CHAR_LENGTH(`channel`), ':', `channel`,
+            CHAR_LENGTH(`event_key`), ':', `event_key`,
+            CHAR_LENGTH(`recipient`), ':', `recipient`
+        ), 256) ELSE NULL END
+    ) STORED COMMENT '通知业务事件唯一标识',
     `subject`       varchar(200) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci  NOT NULL COMMENT '通知主题',
     `content`       text CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL COMMENT '通知内容',
     `status`        varchar(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci   NOT NULL COMMENT '状态',
@@ -116,6 +125,7 @@ CREATE TABLE `quant_notification`
     `next_retry_at` datetime NULL DEFAULT NULL COMMENT '下次重试时间',
     `created_at`    datetime                                                       NOT NULL COMMENT '创建时间',
     PRIMARY KEY (`id`) USING BTREE,
+    UNIQUE INDEX `uk_quant_notification_event` (`event_identity` ASC) USING BTREE,
     INDEX           `idx_quant_notification_retry`(`channel` ASC, `status` ASC, `next_retry_at` ASC) USING BTREE
 ) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_general_ci COMMENT = '量化通知记录表' ROW_FORMAT = Dynamic;
 

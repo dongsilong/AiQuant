@@ -319,16 +319,26 @@ public class QuantTradeNotificationService {
         Objects.requireNonNull(execution, "已确认开仓事实不能为空");
         Long orderId = execution.source() == ConfirmedOpenExecution.Source.EXCHANGE_FILLED_ORDER
             ? execution.exchangeOrderId() : null;
-        notifyOpen(strategy, credential, execution.symbol(), execution.direction(), execution.positionQuantity(),
-            execution.positionAveragePrice(), leverage, openRatio, execution.confirmedAt(), orderId, reason);
+        if (orderId != null) {
+            enqueuePendingOpenFact(strategy, credential, execution.symbol(), execution.direction(), execution.positionQuantity(),
+                execution.positionAveragePrice(), leverage, openRatio, orderId, reason, execution.idempotencyKey());
+            return;
+        }
+        sendOpenNotification(strategy, credential, execution.symbol(), execution.direction(), execution.positionQuantity(),
+            execution.positionAveragePrice(), leverage, openRatio, execution.confirmedAt(), reason, execution.idempotencyKey());
     }
 
     private void sendOpenNotification(QuantStrategy strategy, QuantCredential credential, String symbol, String direction, BigDecimal quantity,
                                       BigDecimal price, int leverage, BigDecimal openRatio, Instant openTime, String reason) {
+        sendOpenNotification(strategy, credential, symbol, direction, quantity, price, leverage, openRatio, openTime, reason, null);
+    }
+
+    private void sendOpenNotification(QuantStrategy strategy, QuantCredential credential, String symbol, String direction, BigDecimal quantity,
+                                      BigDecimal price, int leverage, BigDecimal openRatio, Instant openTime, String reason, String eventKey) {
         String subject = "量化开仓通知 - " + symbol + " " + cnDirection(direction);
         String content = "【量化开仓通知】\n" + "策略名称: " + safe(strategy == null ? null : strategy.getStrategyName()) + "\n" + "账户: " + safe(credential == null ? null :
             credential.getAccountName()) + "\n" + "交易对: " + symbol + "\n" + "方向: " + cnDirection(direction) + "\n" + "开仓数量: " + plain(quantity) + "\n" + "开仓价格: " + plain(price) + "\n" + "杠杆倍数: " + leverage + "倍\n" + "开仓比例: " + plain(openRatio) + "\n" + "开仓时间: " + tradeTime(openTime) + "\n" + "触发原因: " + safe(reason);
-        send(credential == null ? null : credential.getId(), subject, content);
+        send(credential == null ? null : credential.getId(), subject, content, eventKey);
     }
 
     /**
@@ -1109,6 +1119,11 @@ public class QuantTradeNotificationService {
 
     private void enqueuePendingOpenFact(QuantStrategy strategy, QuantCredential credential, String symbol, String direction, BigDecimal quantity,
                                         BigDecimal price, int leverage, BigDecimal openRatio, Long orderId, String reason) {
+        enqueuePendingOpenFact(strategy, credential, symbol, direction, quantity, price, leverage, openRatio, orderId, reason, null);
+    }
+
+    private void enqueuePendingOpenFact(QuantStrategy strategy, QuantCredential credential, String symbol, String direction, BigDecimal quantity,
+                                        BigDecimal price, int leverage, BigDecimal openRatio, Long orderId, String reason, String eventKey) {
         if (credential == null || credential.getId() == null || orderId == null || symbol == null || direction == null
             || quantity == null || quantity.signum() <= 0 || price == null || price.signum() <= 0) {
             log.error("开仓通知无法建立待核验任务：缺少账户、订单或开仓数据 credentialId={} symbol={} orderId={}",
@@ -1139,6 +1154,7 @@ public class QuantTradeNotificationService {
             pending.setCredentialId(credential.getId());
             pending.setChannel("FACT_PENDING");
             pending.setRecipient(taskKey);
+            pending.setEventKey(eventKey);
             pending.setSubject("开仓成交事实待核验");
             pending.setContent(QuantJsonMapper.writeMap(task));
             pending.setStatus("PENDING");
@@ -1149,6 +1165,9 @@ public class QuantTradeNotificationService {
                 dispatchPendingOpenFact(pending.getId());
             }
             log.info("开仓通知已进入即时成交时间核验队列 credentialId={} symbol={} orderId={}", credential.getId(), symbol, orderId);
+        } catch (org.springframework.dao.DuplicateKeyException duplicate) {
+            log.debug("开仓通知事实已存在，忽略重复事件 credentialId={} symbol={} orderId={} eventKey={}",
+                credential.getId(), symbol, orderId, eventKey);
         } catch (Exception ex) {
             log.error("开仓通知待核验任务持久化失败 credentialId={} symbol={} orderId={}", credential.getId(), symbol, orderId, ex);
         }
@@ -1360,11 +1379,16 @@ public class QuantTradeNotificationService {
      * 站内消息和邮件先写入 Outbox；邮件 SMTP 网络请求由后台任务执行。
      */
     private void send(Long credentialId, String subject, String content) {
+        send(credentialId, subject, content, null);
+    }
+
+    private void send(Long credentialId, String subject, String content, String eventKey) {
         // 站内消息也走 Outbox，避免即时推送失败后仍被误标记为已发送。
         QuantNotification systemNotification = new QuantNotification();
         systemNotification.setCredentialId(credentialId);
         systemNotification.setChannel("SYSTEM");
         systemNotification.setRecipient("TERMINAL");
+        systemNotification.setEventKey(eventKey);
         systemNotification.setSubject(subject);
         systemNotification.setContent(content);
         systemNotification.setStatus("PENDING");
@@ -1376,6 +1400,8 @@ public class QuantTradeNotificationService {
             if (systemNotification.getId() != null) {
                 dispatchNotification(systemNotification.getId());
             }
+        } catch (org.springframework.dao.DuplicateKeyException duplicate) {
+            log.debug("量化交易站内通知已存在，忽略重复事件 credentialId={} eventKey={}", credentialId, eventKey);
         } catch (RuntimeException ex) {
             log.error("量化交易站内通知入队或即时投递失败 credentialId={} subject={}", credentialId, subject, ex);
         }
@@ -1396,6 +1422,7 @@ public class QuantTradeNotificationService {
             notification.setCredentialId(credentialId);
             notification.setChannel("EMAIL");
             notification.setRecipient(email);
+            notification.setEventKey(eventKey);
             notification.setSubject(subject);
             notification.setContent(content);
             notification.setStatus("PENDING");
@@ -1408,6 +1435,8 @@ public class QuantTradeNotificationService {
                     dispatchNotification(notification.getId());
                 }
                 // 邮件网络请求在独立线程执行；定时任务负责失败重试和异常恢复。
+            } catch (org.springframework.dao.DuplicateKeyException duplicate) {
+                log.debug("量化交易邮件通知已存在，忽略重复事件 credentialId={} recipient={} eventKey={}", credentialId, email, eventKey);
             } catch (RuntimeException ex) {
                 // Outbox 入库本身失败时不能影响交易，但必须留下高优先级错误日志。
                 log.error("量化交易通知 Outbox 写入失败 credentialId={} recipient={} subject={}", credentialId, email, subject, ex);

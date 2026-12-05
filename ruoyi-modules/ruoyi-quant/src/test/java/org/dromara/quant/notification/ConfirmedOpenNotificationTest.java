@@ -55,6 +55,30 @@ class ConfirmedOpenNotificationTest {
     }
 
     @Test
+    void paperDuplicateConfirmedOpenIsIgnoredByOutboxUniqueKey() {
+        TableInfoHelper.initTableInfo(
+            new MapperBuilderAssistant(new com.baomidou.mybatisplus.core.MybatisConfiguration(), "confirmed-open-notification-paper-duplicate"),
+            QuantNotification.class);
+        var mapper = mock(QuantNotificationMapper.class);
+        var service = new QuantTradeNotificationService(mock(QuantRiskConfigMapper.class), mapper, new QuantProperties(),
+            mock(MessageService.class), mock(QuantTradeNotificationQueryMapper.class), mock(ExchangeGateway.class), mock(TaskExecutor.class));
+        when(mapper.insert(any(QuantNotification.class))).thenThrow(new org.springframework.dao.DuplicateKeyException("duplicate event"));
+
+        var credential = new QuantCredential();
+        credential.setId(10L);
+        credential.setRunMode("PAPER");
+        var execution = new ConfirmedOpenExecution(
+            10L, 20L, 30L, 40L, "OPEN:1", "BTCUSDT", "SHORT", "PAPER",
+            null, null, new BigDecimal("0.02"), new BigDecimal("91000"),
+            CONFIRMED_AT, null, null, ConfirmedOpenExecution.Source.PAPER_SETTLEMENT);
+
+        service.notifyOpen(execution, null, credential, 5, new BigDecimal("0.1"), "paper confirmed");
+        service.notifyOpen(execution, null, credential, 5, new BigDecimal("0.1"), "paper confirmed");
+
+        verify(mapper, times(2)).insert(any(QuantNotification.class));
+    }
+
+    @Test
     void paperConfirmedOpenUsesImmediateExistingNotificationPath() {
         TableInfoHelper.initTableInfo(
             new MapperBuilderAssistant(new com.baomidou.mybatisplus.core.MybatisConfiguration(), "confirmed-open-notification-paper"),
@@ -64,14 +88,20 @@ class ConfirmedOpenNotificationTest {
         var service = new QuantTradeNotificationService(mock(QuantRiskConfigMapper.class), mapper, new QuantProperties(),
             mock(MessageService.class), mock(QuantTradeNotificationQueryMapper.class), gateway, mock(TaskExecutor.class));
         when(mapper.insert(any(QuantNotification.class))).thenReturn(1);
+        var credential = new QuantCredential();
+        credential.setId(10L);
+        credential.setRunMode("PAPER");
         var execution = new ConfirmedOpenExecution(
             10L, 20L, 30L, 40L, "OPEN:1", "BTCUSDT", "SHORT", "PAPER",
             null, null, new BigDecimal("0.02"), new BigDecimal("91000"),
             CONFIRMED_AT, null, null, ConfirmedOpenExecution.Source.PAPER_SETTLEMENT);
 
-        service.notifyOpen(execution, null, null, 5, new BigDecimal("0.1"), "paper confirmed");
+        service.notifyOpen(execution, null, credential, 5, new BigDecimal("0.1"), "paper confirmed");
 
-        verify(mapper, atLeastOnce()).insert(any(QuantNotification.class));
+        var row = org.mockito.ArgumentCaptor.forClass(QuantNotification.class);
+        verify(mapper).insert(row.capture());
+        assertEquals("OPEN:1", row.getValue().getEventKey());
+        assertEquals("SYSTEM", row.getValue().getChannel());
         verifyNoInteractions(gateway);
     }
 }
