@@ -1250,7 +1250,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                             BigDecimal closePrice = fill.averagePrice();
                             BigDecimal profitRate = leveragedReturnRate(runtime, previousPosition.getPositionSide(), closePrice, previousPosition.getEntryPrice());
                             BigDecimal profitAmount = calculateProfitAmount(previousPosition.getPositionSide(), closePrice, previousPosition.getEntryPrice(), fill.quantity());
-                            Instant closeKlineOpenTime = klineOpenAt(fill.fillTime(), runtime.strategySymbol.getIntervalCode());
+                            Instant closeKlineOpenTime = klineOpenAt(fill.eventTime(), runtime.strategySymbol.getIntervalCode());
                             if (!completeConfirmedClose(runtime, closeKlineOpenTime, previousPosition.getPositionSide(), fill.quantity(),
                                 previousPosition.getEntryPrice(), closePrice, profitAmount, profitRate, "EXCHANGE_PROTECTION",
                                 "保护单实际子订单完整成交并与本次持仓减仓数量一致", false, BigDecimal.ZERO)) {
@@ -1296,7 +1296,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                             BigDecimal closePrice = fill.averagePrice();
                             BigDecimal profitRate = leveragedReturnRate(runtime, previousPosition.getPositionSide(), closePrice, previousPosition.getEntryPrice());
                             BigDecimal profitAmount = calculateProfitAmount(previousPosition.getPositionSide(), closePrice, previousPosition.getEntryPrice(), fill.quantity());
-                            Instant closeKlineOpenTime = klineOpenAt(fill.fillTime(), runtime.strategySymbol.getIntervalCode());
+                            Instant closeKlineOpenTime = klineOpenAt(fill.eventTime(), runtime.strategySymbol.getIntervalCode());
                             closeLifecycleCompleted = completeConfirmedClose(runtime, closeKlineOpenTime, previousPosition.getPositionSide(),
                                 fill.quantity(), previousPosition.getEntryPrice(), closePrice, profitAmount, profitRate,
                                 "EXCHANGE_PROTECTION", "保护单实际子订单完整成交并与本次全部平仓数量一致", false, BigDecimal.ZERO);
