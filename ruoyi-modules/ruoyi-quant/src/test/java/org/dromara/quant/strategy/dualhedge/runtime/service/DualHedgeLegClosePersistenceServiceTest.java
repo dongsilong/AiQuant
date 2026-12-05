@@ -155,12 +155,15 @@ class DualHedgeLegClosePersistenceServiceTest {
 
     @Test
     void refusesToAdvanceRoundWhenLocalPositionUpdateFails() {
+        when(roundService.findByRoundKey("round-1")).thenReturn(round());
         when(positionMapper.updatePositionQuantityIfUnchanged(any(), any(), any(), any(), any(), any(), any(), any())).thenReturn(0);
 
         assertThrows(IllegalStateException.class, () -> service.persistClosed(state(), position()));
 
+        verify(roundService).findByRoundKey("round-1");
         verify(positionMapper).updatePositionQuantityIfUnchanged(any(), any(), any(), any(), any(), any(), any(), any());
-        verifyNoInteractions(roundService, stateService);
+        verify(roundService, never()).markLegClosed(anyString(), anyString());
+        verifyNoInteractions(stateService);
     }
 
     @Test
