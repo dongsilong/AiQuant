@@ -361,6 +361,33 @@
 
 工作流链接：`https://github.com/dongsilong/AiQuant/actions/runs/47498697309`
 
+## 5G. 定向验证与既有测试源码编译阻塞（2026-12-05）
+
+第二次 CI（`47498697309`）已完成，Java 25、Maven Wrapper 正常，但 `ruoyi-quant` 在 `testCompile` 失败。编译器报告的问题集中在以下既有测试文件：
+
+- `QuantTradeVoTimeTest`、`QuantAccountQueryTimeTest`
+- `BinanceGatewayProtectionOrderTest`、`BinanceSdkStreamTransportTest`
+- `UnifiedTradeExecutionServiceTest`
+- `QuantAccountStreamControllerTest`
+- `QuantTradeNotificationServiceTest`
+- `MySqlAtomicConcurrencyTest`
+- `TradingReconciliationTransactionTest`
+
+错误主要是测试仍调用旧构造器/方法签名或旧时间类型，与当前生产代码 API 不一致。对比指定基线 `9b36da0922ce0cf06c35f483f24304bfd359f8ca` 到本分支的 Git 文件差异，以上失败测试文件均不在本轮变更文件清单内；本轮新增/修改的策略测试文件也没有出现在这批编译错误中。因此当前证据指向基线已有测试源码问题，而非本轮策略行情契约直接引入的编译错误。该结论仍需通过基线分支复现或定向测试结果进一步确认。
+
+为避免让无关的既有测试编译问题阻断本阶段的目标测试，同时不改变默认全量测试行为，本轮增加可选 Maven Profile：
+
+- Profile：`strategy-market-data-contract-tests`
+- 仅在显式启用时，把 `ruoyi-quant` 测试编译范围限定为 `KlineSlopeRateStrategyTest`、`StrategyMarketDataContractTest`、`OneMinuteMovingAverageTest`。
+- 默认 Maven 构建不受影响，其他测试源码没有被删除、跳过或修改。
+- CI 定向验证命令增加 `-Pstrategy-market-data-contract-tests`，仍显式覆盖 `maven.test.skip=true`。
+
+当前新运行：
+- `47499252719`：包含 Profile 的工作流版本，等待最终结果。
+- `47499246368`：POM 变更触发的前一版本运行，工作流命令未包含 Profile，不作为最终定向验证依据。
+
+阶段 2 继续保持“进行中”。只有定向生产编译、目标测试编译和 JUnit 均通过，才完成阶段 2 的目标验收；全量模块测试编译问题作为已知基线风险单独记录，后续在全量验收阶段处理，不能伪装成全量测试通过。
+
 ## 6. 执行和进度规则
 
 - 每次开工前：读取本文；核对分支/HEAD；检查上次任务、工作区/差异和未解决问题；明确本次文件范围及测试。
