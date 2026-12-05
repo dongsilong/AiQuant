@@ -1940,3 +1940,84 @@ Run 387（`47548105113`，commit `98b826bb47f3cf23fde9c4d854407c3a31f2fd81`）�
 - 完整验收进度：33.3%；阶段 4 仍未最终验收。
 - Run 390 SUCCESS 的验证 SHA：11f40ebdab3cd4fb17a2b8faf97d5c4f1742bc99。
 - 本段文档提交后，HEAD 将更新为新提交 SHA。
+
+
+## 5AK. 人工平仓持仓周期归属链核验（2026-12-06）
+
+### 本轮核验范围
+
+继续检查以下实现，确认人工平仓订单是否能够安全关联到策略持仓周期：
+
+- `ClosePositionRequest.java`
+- `TradeExecutionApplicationService.closeByUserAuthorized(...)`
+- `QuantOrder.java`
+- `StrategyFillJournalRecord.java` / `StrategyFillJournalMapper.xml`
+- `StrategyFillAllocationService.java` / `StrategyFillAllocationMapper.xml`
+- `QuantStrategyPositionState.java`
+- `StrategyPositionReconciliation.requireMatching(...)`
+
+### 已确认的数据模型事实
+
+1. 人工平仓请求目前只有 `credentialId`、`symbol`、`side`、`positionSide`、`quantity` 和 `idempotencyKey`，没有 `positionId`、`strategyInstanceId` 或 `positionCycleKey`。
+2. LIVE 手动平仓通过 `ClosePositionCommand` 传入 `strategyId=null`、`strategyInstanceId=null`；因此本地 `quant_order` 订单记录没有策略归属。
+3. `QuantOrder` 当前包含策略 ID/实例 ID、交易所订单 ID、方向和数量等字段，但没有持仓周期键，也没有关联 `quant_strategy_position_state` 的持仓身份字段。
+4. 原始成交日志 `quant_strategy_fill_journal` 保存账户、交易对、交易所成交/订单 ID、买卖方向、持仓方向、数量、价格和成交时间；这些字段可以证明交易所发生了什么，但无法单独证明该成交属于哪个策略实例或持仓周期。
+5. `quant_strategy_fill_allocation` 记录策略 ID/实例 ID及成交事实，但没有 `position_id` 或 `position_cycle_key`；`StrategyFillAllocationService.allocate(...)` 也明确拒绝没有策略订单归属的成交。
+6. `quant_strategy_position_state` 保存 `instance_id + position_id + position_cycle_key`，但现有人工订单没有指向该状态的关联键。
+7. `StrategyPositionReconciliation.requireMatching(...)` 通过完整成交历史、没有未归属人工成交和相同快照水位等门禁防止把账户总量差异猜测分配给策略；不得绕过此约束。
+
+### 结论与实施决定
+
+- 当前人工平仓请求和订单模型不能证明“人工成交 -> 唯一策略持仓周期”的关联。
+- 仅凭 credential、symbol、positionSide、数量、成交时间或账户持仓变化做自动分配，不能排除同账户同交易对存在多个策略实例、人工仓位或其他订单的情况。
+- 本轮不修改生产交易逻辑，不将手动订单强行标记为策略订单，不伪造成交价格/时间，不调用策略级 `completeConfirmedClose(...)`。
+- 继续保留原始成交日志的 `WAITING_ORDER` / 未归属状态和现有恢复门禁；账户级手动平仓通知与策略持仓周期结算保持分离。
+
+### 下一项最小实施方案
+
+1. 为人工平仓增加可选且明确的目标持仓身份；策略持仓定向平仓必须携带 `positionId + strategyInstanceId + positionCycleKey`，并在请求入口一次性校验该三元组与当前运行状态一致。
+2. 订单受理时将目标持仓身份作为不可变订单事实保存；优先评估复用现有 `quant_order` 字段/幂等元数据，只有不能保证可查询、不可变和兼容旧订单时才增加必要字段。
+3. 成交归属时同时核验账户、交易对、交易所订单 ID、成交方向、positionSide、持仓 ID、持仓周期和可解释的成交数量；重复成交必须幂等，身份冲突进入隔离状态。
+4. 只有订单身份和成交事实完整匹配时，才将该成交关联到目标策略持仓周期并调用公共平仓后置动作；未指定目标持仓的账户级手动平仓仍保持未归属，不自动影响策略 Runtime。
+5. 为同账户同交易对多策略实例、部分减仓、全部平仓、重复回放、过期 positionCycleKey、订单 UNKNOWN/部分成交和 PAPER/LIVE 差异增加测试，并纳入 Java 25 定向 CI。
+
+### 本轮改动与验证
+
+- 仅完成源码/数据模型核验，没有修改生产代码或数据库结构。
+- 本轮没有新增 CI Run；最近可确认的 Java 25 定向验证仍为 Run 390（47548782760），验证 SHA：`11f40ebdab3cd4fb17a2b8faf97d5c4f1742bc99`，88 项定向测试 SUCCESS。
+- 当前分支 HEAD：`eee9120633cb7c56c631c1ac9285c0c7a12588a9`。
+- 本轮结论属于数据模型与调用链静态核验，不代表新增人工平仓场景已通过测试。
+
+### 阶段 4 子任务状态
+
+| 子任务 | 进度 | 状态 |
+|---|---:|---|
+| 4A 平仓调用链审查 | 100% | 完成 |
+| 4B PAPER 平仓事实持久化 | 100% | Run 344 通过；MySQL 8.x 迁移实测待完成 |
+| 4C-1 类型化平仓事实契约 | 100% | Run 344 通过 |
+| 4C-2 平仓事件幂等 | 92% | 保护成交数量和持仓周期归属已收紧；人工订单归属和重复减仓边界待实现/覆盖 |
+| 4C-3 通知入口统一 | 90% | Run 390 定向通知失败重试通过；全量通知重放/SMTP 集成测试待完成 |
+| 4D Runtime 后置动作统一 | 88% | 普通策略、异步恢复及严格证明的保护退出已接入；人工成交关联策略周期后才能接入 Runtime |
+| 4E 手动平仓接入 | 80% | 手动订单通知与 PAPER 结算已接入；LIVE 目标持仓身份及周期后置动作待实现 |
+| 4F 定向测试与最终验收 | 55% | Run 390 的 88 项定向测试通过；新增人工平仓归属测试、全量测试和 MySQL 8.x 实测待完成 |
+
+### 最新 12 阶段进度
+
+| 阶段 | 工作内容 | 代码/方案进度 | 状态 |
+|---|---|---:|---|
+| 0 | 基线盘点 | 100% | 已完成（静态盘点） |
+| 1 | 分支与回归保护 | 100% | 已完成 |
+| 2 | 策略边界与最小契约 | 100% | 已完成（定向 CI） |
+| 3 | 统一开仓生命周期 | 100% | 已完成（Run 336） |
+| 4 | 统一平仓生命周期 | 60% | 进行中；保护退出定向 CI 通过，人工平仓周期身份关联待实施 |
+| 5 | 保护单执行与管理 | 0% | 未开始 |
+| 6 | 订单、成交、账本和日志 | 0% | 未开始 |
+| 7 | 统一通知 | 0% | 未开始（阶段 4 已接入平仓通知入口及定向失败重试） |
+| 8 | 公共恢复与策略恢复 | 0% | 未开始（阶段 4 已接入既有异步平仓恢复路径） |
+| 9 | 后端策略隔离收口 | 0% | 未开始 |
+| 10 | UI 适配 | 0% | 未开始 |
+| 11 | 全量测试与上线验收 | 0% | 未开始 |
+
+- 总体代码/方案进度：38.3%，按 12 阶段等权计算：`(4 + 0.60) / 12`。
+- 完整验收进度：33.3%；阶段 4 仍未最终验收。
+- 本轮只新增审查记录，未增加生产代码完成量。
