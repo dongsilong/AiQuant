@@ -1164,59 +1164,25 @@ public class QuantTradeNotificationService {
     }
 
     private boolean sendCloseOnce(Long credentialId, Long orderId, String subject, String content) {
-        String orderMarker = "平仓订单: " + orderId;
+        boolean queued = enqueueNotificationOnce(credentialId, "SYSTEM", "TERMINAL", subject, content,
+            factDedupKey(credentialId, "CLOSE_NOTICE:" + orderId + ":SYSTEM"));
+        List<String> emailRecipients;
         try {
-            long systemCount = notificationMapper.selectCount(new LambdaQueryWrapper<QuantNotification>()
-                .eq(QuantNotification::getCredentialId, credentialId).eq(QuantNotification::getChannel, "SYSTEM")
-                .like(QuantNotification::getContent, orderMarker));
-            if (systemCount == 0) {
-                QuantNotification systemNotification = new QuantNotification();
-                systemNotification.setCredentialId(credentialId);
-                systemNotification.setChannel("SYSTEM");
-                systemNotification.setRecipient("TERMINAL");
-                systemNotification.setSubject(subject);
-                systemNotification.setContent(content);
-                systemNotification.setStatus("PENDING");
-                systemNotification.setRetryCount(0);
-                systemNotification.setNextRetryAt(LocalDateTime.now());
-                systemNotification.setCreatedAt(LocalDateTime.now());
-                if (notificationMapper.insert(systemNotification) != 1) {
-                    return false;
-                }
-                if (systemNotification.getId() != null) {
-                    dispatchNotification(systemNotification.getId());
-                }
-            }
-            List<String> emailRecipients = recipients(credentialId);
-            for (String email : emailRecipients) {
-                long emailCount = notificationMapper.selectCount(new LambdaQueryWrapper<QuantNotification>()
-                    .eq(QuantNotification::getCredentialId, credentialId).eq(QuantNotification::getChannel, "EMAIL")
-                    .eq(QuantNotification::getRecipient, email).like(QuantNotification::getContent, orderMarker));
-                if (emailCount > 0) {
-                    continue;
-                }
-                QuantNotification emailNotification = new QuantNotification();
-                emailNotification.setCredentialId(credentialId);
-                emailNotification.setChannel("EMAIL");
-                emailNotification.setRecipient(email);
-                emailNotification.setSubject(subject);
-                emailNotification.setContent(content);
-                emailNotification.setStatus("PENDING");
-                emailNotification.setRetryCount(0);
-                emailNotification.setNextRetryAt(LocalDateTime.now());
-                emailNotification.setCreatedAt(LocalDateTime.now());
-                if (notificationMapper.insert(emailNotification) != 1) {
-                    return false;
-                }
-                if (emailNotification.getId() != null) {
-                    dispatchNotification(emailNotification.getId());
-                }
-            }
-            return true;
+            emailRecipients = recipients(credentialId);
         } catch (RuntimeException ex) {
-            log.error("平仓通知 Outbox 写入失败 credentialId={} orderId={}", credentialId, orderId, ex);
+            log.error("平仓邮件接收人解析失败 credentialId={} orderId={}", credentialId, orderId, ex);
             return false;
         }
+        if (emailRecipients.isEmpty()) {
+            log.warn("平仓系统通知已入队，但未配置邮件接收人，保留平仓通知待核验任务 credentialId={} orderId={}",
+                credentialId, orderId);
+            return false;
+        }
+        for (String email : emailRecipients) {
+            queued &= enqueueNotificationOnce(credentialId, "EMAIL", email, subject, content,
+                factDedupKey(credentialId, "CLOSE_NOTICE:" + orderId + ":EMAIL:" + email));
+        }
+        return queued;
     }
 
     private void enqueuePendingCloseFact(QuantStrategy strategy, QuantCredential credential, String symbol, String direction, BigDecimal requestedQuantity,
