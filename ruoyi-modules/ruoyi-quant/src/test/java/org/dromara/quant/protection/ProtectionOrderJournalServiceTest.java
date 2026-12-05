@@ -63,6 +63,7 @@ class ProtectionOrderJournalServiceTest {
         assertEquals(2L, saved.getValue().getStrategyId());
         assertEquals(3L, saved.getValue().getStrategyInstanceId());
         assertEquals(91L, saved.getValue().getExchangeOrderId());
+        assertEquals(BigDecimal.TEN, saved.getValue().getAveragePrice());
         assertTrue(saved.getValue().getReduceOnly());
         verifyNoInteractions(protections);
         verify(intents).recordVerifiedProtectionChild(1L, 2L, 3L, "BTCUSDT", "cycle-a", "LONG", "SELL", 91L, "child-client");
