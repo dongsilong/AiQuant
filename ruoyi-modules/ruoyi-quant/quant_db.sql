@@ -465,7 +465,7 @@ CREATE TABLE `quant_execution_record`
     `created_at`            datetime     NOT NULL COMMENT '创建时间',
     `recovery_attempts`     int          NOT NULL DEFAULT 0 COMMENT '恢复检查次数',
     `last_recovery_at`      datetime NULL COMMENT '最近恢复检查时间',
-    `paper_settled`         char(1)      NOT NULL DEFAULT '0' COMMENT 'PAPER是否已结算',
+    `paper_settled`         char(1)      NOT NULL DEFAULT '0' COMMENT 'PAPER执行是否已完成成交结算或失败退款',
     `updated_at`            datetime     NOT NULL COMMENT '更新时间',
     PRIMARY KEY (`id`),
     UNIQUE KEY `uk_quant_execution_idempotency` (`credential_id`,`idempotency_key`),

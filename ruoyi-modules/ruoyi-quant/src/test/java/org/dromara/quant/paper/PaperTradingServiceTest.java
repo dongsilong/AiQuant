@@ -58,6 +58,34 @@ class PaperTradingServiceTest {
     }
 
     @Test
+    void pendingOpenFailureAtomicallyRefundsAndFinalizesTheExecution() {
+        var properties = new QuantProperties();
+        var accounts = mock(QuantPaperAccountMapper.class);
+        var positions = mock(QuantPositionMapper.class);
+        var executions = mock(QuantExecutionRecordMapper.class);
+        var atomic = mock(PaperAtomicMapper.class);
+        var account = new QuantPaperAccount();
+        account.setId(91L);
+        account.setCredentialId(10L);
+        var record = new QuantExecutionRecord();
+        record.setExecutionStatus("PENDING");
+        record.setPaperSettled(false);
+        when(atomic.lockExecution(10L, "OPEN:12")).thenReturn(102L);
+        when(executions.selectById(102L)).thenReturn(record);
+        when(accounts.selectOne(any())).thenReturn(account);
+        when(atomic.lockAccount(10L)).thenReturn(account);
+        when(atomic.refundMargin(91L, new BigDecimal("15"))).thenReturn(1);
+        when(executions.updateById(record)).thenReturn(1);
+        var service = new PaperTradingService(properties, accounts, positions, executions, atomic);
+
+        assertTrue(service.failPendingOpen(10L, "OPEN:12", new BigDecimal("15"), "pending timeout"));
+
+        assertTrue("FAILED".equals(record.getExecutionStatus()));
+        assertTrue(Boolean.TRUE.equals(record.getPaperSettled()));
+        verify(atomic).refundMargin(91L, new BigDecimal("15"));
+    }
+
+    @Test
     void failedExecutionCannotCreatePaperOpenPosition() {
         var properties = new QuantProperties();
         var accounts = mock(QuantPaperAccountMapper.class);
