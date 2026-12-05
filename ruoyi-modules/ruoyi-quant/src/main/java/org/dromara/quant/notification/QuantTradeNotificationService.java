@@ -467,7 +467,9 @@ public class QuantTradeNotificationService {
             pending.setRetryCount(0);
             pending.setNextRetryAt(LocalDateTime.now());
             pending.setCreatedAt(LocalDateTime.now());
-            if (notificationMapper.insert(pending) != 1) {
+            if (notificationMapper.insert(pending) == 1 && pending.getId() != null) {
+                dispatchPendingPaperCloseFact(pending.getId());
+            } else {
                 log.error("PAPER 平仓通知事实入队失败 credentialId={} symbol={} executionKey={}",
                     credential.getId(), symbol, executionKey);
             }
@@ -1773,6 +1775,46 @@ public class QuantTradeNotificationService {
         } catch (RuntimeException ex) {
             // 保留 PENDING 状态，由定时 Outbox 扫描任务补发。
             log.warn("通知异步投递任务提交失败，等待后台重试 notificationId={}", notificationId, ex);
+        }
+    }
+
+    private void dispatchPendingPaperCloseFact(Long notificationId) {
+        try {
+            notificationExecutor.execute(() -> {
+                QuantNotification task = notificationMapper.selectById(notificationId);
+                String ownerToken = UUID.randomUUID().toString();
+                LocalDateTime leaseUntil = LocalDateTime.now().plusMinutes(2);
+                if (task == null || notificationMapper.claim(task.getId(), ownerToken, leaseUntil) != 1) {
+                    return;
+                }
+                task.setStatus("SENDING");
+                task.setOwnerToken(ownerToken);
+                task.setLeaseUntil(leaseUntil);
+                try {
+                    Map<String, Object> data = QuantJsonMapper.readMap(task.getContent());
+                    Long credentialId = Long.valueOf(String.valueOf(data.get("credentialId")));
+                    if (credentialMapper.selectById(credentialId) == null) {
+                        throw new IllegalStateException("PAPER 平仓通知对应的交易凭证不存在");
+                    }
+                    if (sendPaperCloseNotificationOnce(credentialId, String.valueOf(data.get("executionKey")),
+                        String.valueOf(data.get("notificationSubject")), String.valueOf(data.get("notificationContent")))) {
+                        task.setStatus("SENT");
+                        task.setSentAt(LocalDateTime.now());
+                        task.setNextRetryAt(null);
+                        task.setLastError(null);
+                    } else {
+                        retryCloseFactTask(task, "PAPER 平仓通知子 Outbox 尚未完整入队");
+                    }
+                } catch (Exception ex) {
+                    retryCloseFactTask(task, ex.getClass().getSimpleName() + ": " + ex.getMessage());
+                    log.warn("PAPER 平仓通知即时投递失败，保留后台补偿任务 notificationId={}", task.getId(), ex);
+                }
+                task.setOwnerToken(null);
+                task.setLeaseUntil(null);
+                updateFactPendingTask(task);
+            });
+        } catch (RuntimeException ex) {
+            log.warn("PAPER 平仓通知即时任务提交失败，等待后台补偿 notificationId={}", notificationId, ex);
         }
     }
 
