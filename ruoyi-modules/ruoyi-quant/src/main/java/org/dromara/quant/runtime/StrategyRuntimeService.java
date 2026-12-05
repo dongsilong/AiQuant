@@ -5370,9 +5370,16 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
                         stateService.save(runtime.state);
                         return true;
                     }
-                    runtime.state.setInitialPositionQty(executed);
+                    runtime.state.setPositionId(runtime.position.getId());
                     runtime.state.setPositionQty(executed);
+                    runtime.state.setInitialPositionQty(executed);
+                    runtime.state.setEntryPrice(runtime.position.getEntryPrice());
+                    runtime.state.setInitialMargin(runtime.position.getMargin());
                     freezeFilledProtection(runtime);
+                    Instant openTime = order.updateTime() == null ? Instant.now() : order.updateTime();
+                    if (runtime.state.getOpenedAt() == null) {
+                        runtime.state.setOpenedAt(LocalDateTime.ofInstant(openTime, ZoneId.of("Asia/Shanghai")));
+                    }
                 } else if (runtime.position != null && (beforeQty == null || runtime.state.getDirection() == null
                     || !runtime.state.getDirection().equalsIgnoreCase(runtime.position.getPositionSide())
                     || runtime.position.getQuantity().compareTo(beforeQty.subtract(executed).max(BigDecimal.ZERO)) > 0)) {
