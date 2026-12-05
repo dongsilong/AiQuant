@@ -29,11 +29,11 @@ jobs:
           cache: maven
 
       - name: Verify Maven wrapper
-        run: ./mvnw --version
+        run: bash ./mvnw --version
 
       - name: Compile and run strategy market-data tests
         run: >
-          ./mvnw -B
+          bash ./mvnw -B
           -pl ruoyi-modules/ruoyi-quant -am
           -Dmaven.test.skip=false
           -DskipTests=false
