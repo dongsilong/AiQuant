@@ -135,7 +135,7 @@ public class DualHedgeOrderFactRecoveryService {
             if ((DualHedgeLegStateResolver.OPEN.equals(longResult.status())
                 || DualHedgeLegStateResolver.PARTIALLY_FILLED.equals(longResult.status()))
                 && longResult.order() != null) {
-                persistOpenLegState(round, "LONG", longResult);
+                persistOpenLegState(round, credential, "LONG", longResult);
             }
         } catch (RuntimeException ex) {
             persistenceFailure = ex;
@@ -144,7 +144,7 @@ public class DualHedgeOrderFactRecoveryService {
             if ((DualHedgeLegStateResolver.OPEN.equals(shortResult.status())
                 || DualHedgeLegStateResolver.PARTIALLY_FILLED.equals(shortResult.status()))
                 && shortResult.order() != null) {
-                persistOpenLegState(round, "SHORT", shortResult);
+                persistOpenLegState(round, credential, "SHORT", shortResult);
             }
         } catch (RuntimeException ex) {
             if (persistenceFailure == null) {
@@ -852,7 +852,8 @@ public class DualHedgeOrderFactRecoveryService {
         return true;
     }
 
-    private void persistOpenLegState(QuantStrategyHedgeRound round, String leg, LegResult result) {
+    private void persistOpenLegState(QuantStrategyHedgeRound round, ExchangeGateway.Credential credential,
+                                     String leg, LegResult result) {
         if (!DualHedgeLegStateResolver.OPEN.equals(result.status())
             && !DualHedgeLegStateResolver.PARTIALLY_FILLED.equals(result.status())) {
             return;
@@ -955,7 +956,7 @@ public class DualHedgeOrderFactRecoveryService {
             if (state.getOpenedAt() == null) state.setOpenedAt(
                 LocalDateTime.ofInstant(order.createTime(), ZoneId.of("Asia/Shanghai")));
         }
-        ProtectionExecutionSummary protectionSummary = summarizeProtectionExecutions(round, leg);
+        ProtectionExecutionSummary protectionSummary = summarizeProtectionExecutions(round, leg, credential);
         if (!protectionSummary.complete()) {
             throw new IllegalStateException("双开腿保护单成交事实不完整，拒绝覆盖首次止盈状态");
         }
