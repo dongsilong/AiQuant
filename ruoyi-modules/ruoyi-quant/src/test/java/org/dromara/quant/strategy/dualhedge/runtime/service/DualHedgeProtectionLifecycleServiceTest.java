@@ -95,6 +95,7 @@ class DualHedgeProtectionLifecycleServiceTest {
         credential.setStatus("0");
         credential.setCredentialRuntimeVersion(7L);
         when(credentialMapper.selectById(3L)).thenReturn(credential);
+        when(executionService.requireCredential(3L)).thenReturn(credential);
         when(leaseService.acquireOrRenew(2L, 3L, "BTCUSDT", 7L)).thenReturn(true);
         when(positionSnapshotQuery.query(eq(3L), any())).thenReturn(List.of(
             new ExchangeGateway.PositionSnapshot("BTCUSDT", "LONG", BigDecimal.ZERO,
