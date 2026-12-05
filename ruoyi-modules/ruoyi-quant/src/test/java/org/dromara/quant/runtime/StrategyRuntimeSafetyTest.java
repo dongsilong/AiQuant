@@ -3504,7 +3504,9 @@ class StrategyRuntimeSafetyTest {
         ReflectionTestUtils.setField(runtime, "positionFactsVerifiedAt", System.currentTimeMillis());
         ReflectionTestUtils.setField(runtime, "state", state);
         ReflectionTestUtils.setField(runtime, "lastEvaluatedKlineOpenTime", Instant.now());
-        ReflectionTestUtils.setField(runtime, "leaseValid", true);
+        ReflectionTestUtils.setField(runtime, "leaseSnapshot",
+            new org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService.LeaseSnapshot(
+                1L, System.nanoTime() + java.util.concurrent.TimeUnit.MINUTES.toNanos(1)));
         ((java.util.Map) ReflectionTestUtils.getField(service, "activeRuntimes")).put(1L, runtime);
         return new Fixture(service, runtime, plugin, instance, (ProtectionOrderService) ReflectionTestUtils.getField(service, "protectionOrderService"));
     }
