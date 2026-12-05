@@ -2021,3 +2021,88 @@ Run 387（`47548105113`，commit `98b826bb47f3cf23fde9c4d854407c3a31f2fd81`）�
 - 总体代码/方案进度：38.3%，按 12 阶段等权计算：`(4 + 0.60) / 12`。
 - 完整验收进度：33.3%；阶段 4 仍未最终验收。
 - 本轮只新增审查记录，未增加生产代码完成量。
+
+
+## 5AL. 复用策略订单意图链的可行性与人工平仓准入门禁（2026-12-06）
+
+### 本轮新增发现
+
+进一步核对 `StrategyOrderIntentService`、`StrategyOrderAcceptanceJournal`、`LiveOrderDispatcher`、`LiveOrderDispatchMapper.xml`、`UnifiedTradeExecutionService` 和 `StrategyCloseOwnershipGuard` 后，确认项目已经存在持仓周期级订单归属链：
+
+1. `quant_strategy_position_state` 保存 `instance_id + position_id + position_cycle_key + direction + position_qty`。
+2. LIVE 策略订单派发前，`LiveOrderDispatcher.beginStrategy(...)` 在派发票据同一事务内写入 `quant_strategy_pre_dispatch_intent`。
+3. `LiveOrderDispatchMapper.xml.insertPreDispatchIntent` 从唯一实例持仓状态读取 `position_cycle_key`，并要求 `pending_idempotency_key` 与本次请求一致，状态只能为 `OPEN_PENDING`、`OPEN` 或 `EXIT_PENDING`。
+4. 交易所受理并持久化本地订单后，`StrategyOrderAcceptanceJournal.persist(...)` 调用 `StrategyOrderIntentService.record(...)`，把预派发意图提升为带 `position_cycle_key` 的 `quant_strategy_order_intent`。
+5. `StrategyPositionProjectionService` 在分配成交时核验订单意图中的策略实例、逻辑方向、OPEN/CLOSE 角色、交易所方向和客户端订单号；不是只凭 BUY/SELL 推断归属。
+6. `StrategyOrderIntentMapper.findCloseOrderIdsByCycle(...)` 已支持按实例、持仓周期、逻辑方向和交易方向检索已确认 CLOSE 订单。
+7. `quant_order` 已有 `strategy_id` 和 `strategy_instance_id`；无需再重复增加一个订单周期字段来替代已有的不可变订单意图表。
+
+### 不能直接复用的原因
+
+虽然上述链路具备周期归属能力，但它当前只接受已经进入策略运行时待派发状态的订单：
+
+- 预派发 SQL 强制要求持仓状态中的 `pending_idempotency_key` 等于请求幂等键。
+- `StrategyCloseOwnershipGuard.requireOwnedClose(...)` 只允许状态为 `EXIT_PENDING`、存在匹配 `pending_action` 和幂等键、恢复状态安全且数量不超过策略已确认额度的平仓。
+- LIVE 策略派发还要求有效的策略租约代次；不能把人工 HTTP 请求伪装成 Runtime 信号或绕过租约/派发票据。
+- 当前人工平仓入口不接收策略实例/持仓周期身份，也不会先原子地预留策略持仓退出状态。
+
+所以不能简单地给人工请求补上 `strategyInstanceId` 后，就把它传给现有 `closeByRuntime`。这样会缺少周期身份冻结、退出状态占位和正确的 Runtime 租约上下文。
+
+### 确定的最小实现方向
+
+不新增订单归属表，不在 `quant_order` 再造一份 `position_cycle_key`。复用既有持仓状态、派发票据、预派发意图和订单意图，但新增一个明确的“人工定向策略平仓”受理流程：
+
+1. 请求携带 `strategyInstanceId`、`positionId`、`positionCycleKey`；三者必须同时存在或同时不存在。全部为空表示账户级手动平仓，保持现有未归属行为。
+2. 在请求边界一次性核验凭证、实例、策略定义、交易对、持仓方向、`positionId`、`positionCycleKey`、OPEN 状态、恢复安全标志及请求数量不超过该实例已确认数量。
+3. 通过带版本/状态条件的原子更新，将目标持仓状态从 OPEN 预留为专用人工退出待处理状态，设置本次幂等键和 MANUAL_CLOSE 动作；如果 Runtime 已有待处理动作、恢复门禁或版本发生变化，拒绝请求，不覆盖状态。
+4. 将此人工退出预留接入同一 LIVE 租约和账户-交易对派发槽，派发前意图必须从已预留的精确持仓周期读取；不得放宽现有 `insertPreDispatchIntent` 的周期键和幂等键核验。
+5. 交易所接受后继续调用既有 `StrategyOrderAcceptanceJournal` 和 `StrategyOrderIntentService`；成交事实通过既有 `StrategyPositionProjectionService` 按订单意图归属到周期。
+6. 只有订单成交事实完整解释本次减仓数量后，调用 `completeConfirmedClose(...)`。部分成交仅按已确认数量更新状态；订单 UNKNOWN/部分成交/拒绝/撤销必须走已有恢复与状态回滚/核实机制，不能直接清除人工退出预留。
+7. 对 PAPER 模式单独验证结算事实与持仓周期映射；账户级人工平仓维持现有路径，不强行归属策略。
+
+### 下一步必须继续核对的实现点
+
+- LIVE 策略租约能否由人工操作安全获取/委托，以及租约代次如何传入派发；不能绕过 `runtimeLease`。
+- `quant_strategy_position_state` 是否有现成的条件更新 Mapper 可原子预留人工退出；若没有，复用现有乐观锁/条件更新模式，避免新增表。
+- 人工退出失败、未发送、UNKNOWN、部分成交、重复提交和服务重启时，如何恢复/释放预留；必须沿用订单执行记录、dispatch ticket 和恢复服务。
+- Runtime 仍在运行时，人工退出预留如何通知/协调 Runtime，避免 Runtime 同时发出另一笔 CLOSE。
+- 完成以上检查后再修改生产代码，并为多实例同账户、过期周期、数量超额、状态竞争、重复幂等键和各执行结果建立测试。
+
+### 本轮交付与验证
+
+- 本轮只完成现有订单意图链与人工平仓准入门禁的源码核验，未修改生产代码、SQL 或 API。
+- 不新增 CI Run；最近可确认的 Java 25 定向 CI 仍是 Run 390（47548782760），88 项测试 SUCCESS，验证 SHA：`11f40ebdab3cd4fb17a2b8faf97d5c4f1742bc99`。
+- 本轮属于静态架构核验，不表示人工定向平仓已实现或验收。
+
+### 阶段 4 子任务进度
+
+| 子任务 | 进度 | 状态 |
+|---|---:|---|
+| 4A 平仓调用链审查 | 100% | 完成 |
+| 4B PAPER 平仓事实持久化 | 100% | Run 344 通过；MySQL 8.x 实测待完成 |
+| 4C-1 类型化平仓事实契约 | 100% | Run 344 通过 |
+| 4C-2 平仓事件幂等 | 92% | 保护成交归属已收紧；人工订单归属和重复减仓边界待实现/覆盖 |
+| 4C-3 通知入口统一 | 90% | Run 390 定向通知失败重试通过；全量通知重放/SMTP 集成测试待完成 |
+| 4D Runtime 后置动作统一 | 88% | 普通策略、异步恢复和严格证明的保护退出已接入；人工成交归属后才能接入 |
+| 4E 手动平仓接入 | 80% | 账户级手动路径保留；策略定向手动平仓的状态预留、租约和周期订单意图待实现 |
+| 4F 定向测试与最终验收 | 55% | Run 390 的 88 项定向测试通过；新增人工定向平仓测试、全量测试和 MySQL 8.x 实测待完成 |
+
+### 最新 12 阶段进度
+
+| 阶段 | 工作内容 | 代码/方案进度 | 状态 |
+|---|---|---:|---|
+| 0 | 基线盘点 | 100% | 已完成（静态盘点） |
+| 1 | 分支与回归保护 | 100% | 已完成 |
+| 2 | 策略边界与最小契约 | 100% | 已完成（定向 CI） |
+| 3 | 统一开仓生命周期 | 100% | 已完成（Run 336） |
+| 4 | 统一平仓生命周期 | 60% | 进行中；已确认可复用订单意图链，但人工平仓专用状态预留和租约协调尚未实现 |
+| 5 | 保护单执行与管理 | 0% | 未开始 |
+| 6 | 订单、成交、账本和日志 | 0% | 未开始 |
+| 7 | 统一通知 | 0% | 未开始（阶段 4 已接入平仓通知入口及定向失败重试） |
+| 8 | 公共恢复与策略恢复 | 0% | 未开始（阶段 4 已接入既有异步平仓恢复路径） |
+| 9 | 后端策略隔离收口 | 0% | 未开始 |
+| 10 | UI 适配 | 0% | 未开始 |
+| 11 | 全量测试与上线验收 | 0% | 未开始 |
+
+- 总体代码/方案进度：38.3%，按 12 阶段等权计算：`(4 + 0.60) / 12`。
+- 完整验收进度：33.3%；阶段 4 仍未最终验收。
