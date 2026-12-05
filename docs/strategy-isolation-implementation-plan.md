@@ -342,7 +342,7 @@
 - Runtime 仍存在其他 Kline 专属保护、退出、持仓冻结、遥测、恢复及斜率计算分支，属于后续阶段，不在阶段 2 声称已清除。
 - 本轮未修改 `MarketStreamHub` 和 `OneMinuteMovingAverage`，因为它们已经提供了共享行情计算和闭合K线语义；通过契约消费现有能力比复制计算更小、更安全。
 
-阶段 2 仍未验收：JDK 25/Maven 编译和 JUnit 尚未执行，GitHub Actions 未提供本分支运行记录。
+阶段 2 仍未验收：当前可用容器仅有 OpenJDK 21.0.12，未安装 Maven；仓库根 pom.xml 明确要求 Java 25，故不能用当前 JDK 进行项目编译。JUnit 尚未执行，GitHub Actions 未提供本分支运行记录。
 
 ## 6. 执行和进度规则
 
