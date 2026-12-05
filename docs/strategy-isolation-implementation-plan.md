@@ -1758,3 +1758,48 @@ CI 仍在运行，尚无本轮异步恢复接入的成功验收证据。本地�
 - 新增提交：5959545dd81eb8fafb91ae432d2d42ace16123aa（严格要求快照后的交易所成交时间）、037f1f54177ceeb02aa4faec9f3789555cf29161（测试补齐交易所创建时间）、723ec959aa25736069dd44325b7bcbc1bab7e340（对账前补齐持仓周期标识）。
 - 最新 CI Run 374（47547247364）基于 723ec959... 正在执行；Run 371～373 仍显示 in_progress，Run 370 及更早版本失败不能作为当前代码验收结论。
 - 本文档提交 e45e8bf15011a63dcdafcd4a745d1fbc92467cc0 是进度记录；当前最新代码提交为 723ec959aa25736069dd44325b7bcbc1bab7e340。
+
+### 5AH 补充：保护成交数量证明漏洞与定向测试收敛（2026-12-06）
+
+- Run 371（47546784711）失败后，定位到两个问题：保护成交账本测试缺少 insert Mock 返回值；更重要的是，ProtectionOrderService.persistVerifiedTriggeredProtection 原先在 Algo 数量仍等于本地原始数量时，将 priorProtectionExecuted 强制视为 0，可能忽略本 Algo 创建后其他保护单已确认的减仓量。
+- 已修正保护单数量证明：始终计算当前 Algo 创建后其他保护单的已确认成交量，要求 localQuantity - priorExecuted 与 Binance Algo quantity 严格相等；保护子单绑定时也要求原始数量相等的分支必须同时证明 priorExecuted 为 0。这样既有成交不会被相同数量的旧/未更新 Algo 掩盖。
+- 新增 ProtectionOrderServiceTest.triggeredAlgoQuantityCannotIgnoreEarlierConfirmedProtectionFills，验证 localQuantity=2、此前保护成交=1、Algo quantity 仍为 2 时必须拒绝，且不得查询/绑定子单。
+- 修复 ProtectionOrderJournalServiceTest.reducedAlgoQuantityIsAcceptedOnlyWhenExactChildProvesFullFill 缺少 orders.insert 返回值；fullAlgoQuantityIsRejectedWhenPriorCycleFillsReduceExpectedRemainingQuantity 现在会在触碰订单 Mapper 前拒绝错误数量。
+- 修正通知测试：策略平仓待核验任务必须提供稳定 eventKey；OPEN 重试用例提供完整 taskType/credential/order payload；系统通知最大回报率断言按两位小数精度校准。
+- StrategyRuntimeSafetyTest 整个历史测试类在 Run 371 暴露 39 failures、18 errors，原因包括多个已重命名的私有方法、已移除的 leaseValid 字段以及旧的 MarketDataRequirement Mock。为避免将整套未迁移的历史测试混入本轮验收，CI 改为只执行本轮新增的两个 completeConfirmedClose 生命周期用例；其余历史用例保留源码，列为独立测试迁移工作，不宣称通过。
+- Java 25 workflow 现对通知、Runtime、保护服务、保护账本分别使用方法级定向测试；ProtectionOrderServiceTest 已加入 Maven testIncludes。最新 Run 387（47548105113）基于 98b826bb... 正在执行，尚无最终结论。
+- 新增提交：7ed395c629e2cae11d8534d9940541c65a26476f（保护 Algo 始终扣除既有成交）、0894cc24bcff5786ad9c0706082efc4ca8d56e17（保护子单绑定数量核验）、75b1489094842963861b0035c94fc81cd287c89b（账本测试 Mock 修正）、d4cbbc64d84733ba69df17afd083f699ca295946（服务层数量漏洞回归测试）、463d29a82eca5184bc1200dcb1c22fb9c96afa00（保护服务测试编译白名单）、98b826bb47f3cf23fde9c4d854407c3a31f2fd81（方法级 CI 选择器）、426ad6b612046435de62b5a39db5230cf19c55b3（通知测试数据修正）、5fd66e77d3d2e8a67dbb4054db396158e24052e9（通知百分比断言修正）、88a1a876cd27b9b3bd80b92400e09e649d199116（通知 Outbox 定向测试）。
+
+### 最新阶段 4 子任务进度校正
+
+| 子任务 | 进度 | 状态 |
+|---|---:|---|
+| 4A 平仓调用链审查 | 100% | 完成 |
+| 4B PAPER 平仓事实持久化 | 100% | Run 344 通过；MySQL 8.x 迁移实测仍待完成 |
+| 4C-1 类型化平仓事实契约 | 100% | Run 344 通过 |
+| 4C-2 平仓事件幂等 | 92% | 保护成交数量及持仓周期归属已收紧；外部人工订单/重复减仓边界仍待覆盖 |
+| 4C-3 通知入口统一 | 72% | SYSTEM/EMAIL 共用 Outbox；本轮定向通知测试待 Run 387；全部历史通知测试未验收 |
+| 4D Runtime 后置动作统一 | 84% | 普通策略、异步恢复及严格证明的保护单部分/全部平仓已接入；外部人工操作成交事实待补 |
+| 4E 手动平仓接入 | 80% | 事件键和 PAPER 结算事实已接入；手动交易所平仓的公共状态/保护清理流程待核查 |
+| 4F 定向测试与最终验收 | 25% | 保护服务与账本回归测试已加入方法级 CI；Run 387 待最终结果 |
+
+### 最新 12 阶段进度
+
+| 阶段 | 工作内容 | 代码/方案进度 | 状态 |
+|---|---|---:|---|
+| 0 | 基线盘点 | 100% | 已完成（静态盘点） |
+| 1 | 分支与回归保护 | 100% | 已完成 |
+| 2 | 策略边界与最小契约 | 100% | 已完成（定向 CI） |
+| 3 | 统一开仓生命周期 | 100% | 已完成（Run 336） |
+| 4 | 统一平仓生命周期 | 56% | 进行中；保护成交事实、数量证明和 Runtime 接入已完成代码修改，待定向 CI、外部人工成交及手动后置动作验收 |
+| 5 | 保护单执行与管理 | 0% | 未开始 |
+| 6 | 订单、成交、账本和日志 | 0% | 未开始 |
+| 7 | 统一通知 | 0% | 未开始（阶段 4 仅接入平仓通知入口） |
+| 8 | 公共恢复与策略恢复 | 0% | 未开始（阶段 4 仅接入既有异步平仓恢复路径） |
+| 9 | 后端策略隔离收口 | 0% | 未开始 |
+| 10 | UI 适配 | 0% | 未开始 |
+| 11 | 全量测试与上线验收 | 0% | 未开始 |
+
+- 总体代码/方案进度：38.0%，按 12 个阶段等权计算：(4 + 0.56) / 12。
+- 完整验收进度：33.3%；阶段 4 尚未完成最终验收。
+- 当前代码提交：98b826bb47f3cf23fde9c4d854407c3a31f2fd81；本段进度文档提交将作为后续最新 HEAD。
