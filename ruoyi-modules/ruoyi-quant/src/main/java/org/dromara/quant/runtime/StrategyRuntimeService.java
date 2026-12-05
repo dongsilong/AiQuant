@@ -294,9 +294,7 @@ public class StrategyRuntimeService {
      * 判断是否启用 1 分钟 MA5/MA7 开仓方向过滤；未显式配置时保持插件默认启用。
      */
     private static boolean entryMaDirectionFilterEnabled(StrategyPlugin plugin, Map<String, Object> params) {
-        if (!(plugin instanceof KlineSlopeRateStrategy)) return false;
-        Object value = params == null ? null : params.get("entryMaDirectionFilterEnabled");
-        return value == null || Boolean.parseBoolean(String.valueOf(value));
+        return plugin.requiresEntryMarketData(params);
     }
 
     /**
@@ -1647,7 +1645,8 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
      */
     private void configureEntryMaMarket(ActiveRuntime runtime) {
         synchronized (runtime) {
-            boolean required = runtime.plugin instanceof KlineSlopeRateStrategy;
+            StrategyMarketDataRequirement requirement = runtime.plugin.marketDataRequirement(runtime.params);
+            boolean required = requirement.requiresData();
             runtime.entryMaEnabled = required;
             if (!required) {
                 if (runtime.entryMaSubscription != null) {
@@ -1661,7 +1660,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                 return;
             }
             if (runtime.entryMaSubscription == null) {
-                runtime.entryMaSubscription = marketStreamHub.subscribe(runtime.credential.getRunMode(), runtime.symbol.getSymbol(), "1m",
+                runtime.entryMaSubscription = marketStreamHub.subscribe(runtime.credential.getRunMode(), runtime.symbol.getSymbol(), requirement.interval(),
                     event -> onEntryMaMarketEvent(runtime, event), ready -> {
                         // Hub 仅在历史恢复完成且当前K线与MARK通过新鲜度校验后才报告健康；
                         // 该握手也可补足订阅队列中被旧连接代次丢弃的KLINE_READY通知。
@@ -2673,26 +2672,21 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         }
         long strategyEvaluationStartedAt = System.nanoTime();
         Optional<EntrySignal> signal;
-        if (runtime.plugin instanceof KlineSlopeRateStrategy slopeStrategy) {
-            if (!entryMaDirectionFilterEnabled(runtime.plugin, runtime.params)) {
-                signal = slopeStrategy.evaluateEntry(context, runtime.params, null, null, decisionSlope);
-            } else if (decisionSlope == null || !decisionSlope.entryApproved()) {
-                // 斜率无效或角度未达到阈值时，不读取/阻断 MA 行情；复用本轮已计算的斜率结果。
-                signal = slopeStrategy.evaluateEntry(context, runtime.params, null, null, decisionSlope);
-            } else {
-                String entryMaBlockReason = entryMaMarketBlockReason(runtime, decisionMaSnapshot);
-                if (entryMaBlockReason != null) {
-                    runtime.latestMaBlockedEntryEvent = runtime.latestDecisionMarketEvent;
-                    logEntryDecision(runtime, context, "ENTRY_MA_" + entryMaBlockReason,
-                        entryMaMarketDiagnostic(runtime, decisionMaSnapshot, entryMaBlockReason));
-                    return;
-                }
-                signal = slopeStrategy.evaluateEntry(context, runtime.params, decisionMaSnapshot.ma5(),
-                    decisionMaSnapshot.ma7(), decisionSlope);
+        if (entryMaDirectionFilterEnabled(runtime.plugin, runtime.params)
+            && decisionSlope != null && decisionSlope.entryApproved()) {
+            String entryMaBlockReason = entryMaMarketBlockReason(runtime, decisionMaSnapshot);
+            if (entryMaBlockReason != null) {
+                runtime.latestMaBlockedEntryEvent = runtime.latestDecisionMarketEvent;
+                logEntryDecision(runtime, context, "ENTRY_MA_" + entryMaBlockReason,
+                    entryMaMarketDiagnostic(runtime, decisionMaSnapshot, entryMaBlockReason));
+                return;
             }
-        } else {
-            signal = runtime.plugin.evaluateEntry(context, runtime.params);
         }
+        StrategyMarketDataSnapshot marketData = new StrategyMarketDataSnapshot(
+            decisionMaSnapshot.historyReady(), decisionMaSnapshot.streamReady(), decisionMaSnapshot.ma5(),
+            decisionMaSnapshot.ma7(), decisionMaSnapshot.closedKlines(), decisionMaSnapshot.eventTime(),
+            decisionMaSnapshot.receivedAt(), decisionMaSnapshot.lastClosedKlineOpenTime());
+        signal = runtime.plugin.evaluateEntry(context, runtime.params, marketData);
         long strategyEvaluationMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - strategyEvaluationStartedAt);
         long metricNow = System.currentTimeMillis();
         if (strategyEvaluationMs >= 50L) {
