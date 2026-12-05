@@ -647,6 +647,10 @@ public class DualHedgeOrderFactRecoveryService {
             || state.getPositionQty() == null || state.getPositionQty().signum() <= 0
             || state.getPendingTargetQuantity() == null
             || state.getPendingTargetQuantity().compareTo(state.getPositionQty()) != 0) {
+            log.warn("双开待平仓状态字段校验失败，保持恢复阻断 hedgeRoundKey={} symbol={} leg={} stateId={} stateStatus={} direction={} positionCycleKey={} pendingAction={} pendingOrderId={} pendingOrderTime={} positionQty={} pendingTargetQuantity={}",
+                round.getHedgeRoundKey(), round.getSymbol(), leg, state.getId(), state.getStatus(), state.getDirection(),
+                state.getPositionCycleKey(), state.getPendingAction(), state.getPendingOrderId(), state.getPendingOrderTime(),
+                state.getPositionQty(), state.getPendingTargetQuantity());
             return new LegResult(DualHedgeLegStateResolver.CONFLICT, null, null, false, null, null);
         }
 
@@ -663,6 +667,11 @@ public class DualHedgeOrderFactRecoveryService {
                 && !state.getPendingOrderId().equals(execution.getExchangeOrderId())
             || state.getPendingClientOrderId() != null && execution.getClientOrderId() != null
                 && !state.getPendingClientOrderId().equals(execution.getClientOrderId())) {
+            log.warn("双开平仓执行记录与待平仓意图不匹配，保持恢复阻断 hedgeRoundKey={} symbol={} leg={} idempotencyKey={} executionFound={} executionStatus={} operationType={} executionOrderId={} pendingOrderId={} executionClientOrderId={} pendingClientOrderId={}",
+                round.getHedgeRoundKey(), round.getSymbol(), leg, state.getPendingIdempotencyKey(), execution != null,
+                execution == null ? null : execution.getExecutionStatus(), execution == null ? null : execution.getOperationType(),
+                execution == null ? null : execution.getExchangeOrderId(), state.getPendingOrderId(),
+                execution == null ? null : execution.getClientOrderId(), state.getPendingClientOrderId());
             return new LegResult(DualHedgeLegStateResolver.CONFLICT, null, null, false, null, null);
         }
 
@@ -670,6 +679,8 @@ public class DualHedgeOrderFactRecoveryService {
         String clientOrderId = execution.getClientOrderId() == null
             ? state.getPendingClientOrderId() : execution.getClientOrderId();
         if (orderId == null && (clientOrderId == null || clientOrderId.isBlank())) {
+            log.warn("双开平仓意图缺少可查询的订单标识，保持恢复阻断 hedgeRoundKey={} symbol={} leg={} idempotencyKey={}",
+                round.getHedgeRoundKey(), round.getSymbol(), leg, state.getPendingIdempotencyKey());
             return new LegResult(DualHedgeLegStateResolver.CONFLICT, null, null, false, null, null);
         }
         ExchangeGateway.OrderSnapshot order = gateway.queryOrder(credential, round.getSymbol(), orderId, clientOrderId);
@@ -693,6 +704,12 @@ public class DualHedgeOrderFactRecoveryService {
             || !leg.equalsIgnoreCase(order.positionSide()) || !expectedSide.equalsIgnoreCase(order.side())
             || clientOrderId != null && !clientOrderId.equals(order.clientOrderId())
             || !terminalPartialClose && !fullyExecutedClose) {
+            log.warn("双开平仓交易所订单核验失败，保持恢复阻断 hedgeRoundKey={} symbol={} leg={} expectedOrderId={} actualOrderId={} expectedClientOrderId={} actualClientOrderId={} expectedSide={} actualSide={} actualPositionSide={} orderStatus={} originalQuantity={} executedQuantity={} targetQuantity={}",
+                round.getHedgeRoundKey(), round.getSymbol(), leg, orderId, order == null ? null : order.orderId(),
+                clientOrderId, order == null ? null : order.clientOrderId(), expectedSide,
+                order == null ? null : order.side(), order == null ? null : order.positionSide(),
+                order == null ? null : order.status(), order == null ? null : order.originalQuantity(),
+                order == null ? null : order.executedQuantity(), targetQuantity);
             return new LegResult(DualHedgeLegStateResolver.CONFLICT, orderId, clientOrderId,
                 order != null, order, null);
         }
@@ -706,6 +723,12 @@ public class DualHedgeOrderFactRecoveryService {
             || localPosition.getQuantity().signum() != 0
                 && localPosition.getQuantity().compareTo(state.getPositionQty()) != 0
                 && localPosition.getQuantity().compareTo(expectedRemaining) != 0) {
+            log.warn("双开平仓本地持仓投影与平仓意图不匹配，保持恢复阻断 hedgeRoundKey={} symbol={} leg={} positionId={} localPositionFound={} localCredentialId={} localSymbol={} localPositionSide={} localQuantity={} pendingQuantity={} expectedRemaining={}",
+                round.getHedgeRoundKey(), round.getSymbol(), leg, state.getPositionId(), localPosition != null,
+                localPosition == null ? null : localPosition.getCredentialId(),
+                localPosition == null ? null : localPosition.getSymbol(),
+                localPosition == null ? null : localPosition.getPositionSide(),
+                localPosition == null ? null : localPosition.getQuantity(), state.getPositionQty(), expectedRemaining);
             return new LegResult(DualHedgeLegStateResolver.CONFLICT, order.orderId(), order.clientOrderId(),
                 true, order, null);
         }
@@ -728,6 +751,8 @@ public class DualHedgeOrderFactRecoveryService {
             }
         }
         if (!completeTradeFacts) {
+            log.warn("双开平仓订单已核验但成交账本不完整，保持恢复阻断 hedgeRoundKey={} symbol={} leg={} exchangeOrderId={} executedQuantity={}",
+                round.getHedgeRoundKey(), round.getSymbol(), leg, order.orderId(), order.executedQuantity());
             return new LegResult(DualHedgeLegStateResolver.CONFLICT, order.orderId(), order.clientOrderId(),
                 true, order, null);
         }
@@ -744,6 +769,9 @@ public class DualHedgeOrderFactRecoveryService {
                     && position.quantity().signum() != 0);
             if (matchingLegSnapshots != 1 || conflictingExposure || exchangeRemaining == null
                 || exchangeRemaining.compareTo(expectedRemaining) != 0 || expectedRemaining.signum() <= 0) {
+                log.warn("双开终态部分平仓的交易所剩余数量核验失败，保持恢复阻断 hedgeRoundKey={} symbol={} leg={} exchangeOrderId={} expectedRemaining={} exchangeRemaining={} matchingLegSnapshots={} conflictingBothExposure={}",
+                    round.getHedgeRoundKey(), round.getSymbol(), leg, order.orderId(), expectedRemaining,
+                    exchangeRemaining, matchingLegSnapshots, conflictingExposure);
                 return new LegResult(DualHedgeLegStateResolver.CONFLICT, order.orderId(), order.clientOrderId(),
                     true, order, null);
             }
@@ -776,7 +804,15 @@ public class DualHedgeOrderFactRecoveryService {
             || "UNKNOWN".equalsIgnoreCase(execution.getExecutionStatus())) {
             executionRecordService.markRecovered(execution, order.orderId(), order.status());
         }
-        closePersistenceService.persistRecoveredClosed(state, localPosition, round, leg);
+        try {
+            closePersistenceService.persistRecoveredClosed(state, localPosition, round, leg);
+        } catch (RuntimeException persistenceFailure) {
+            log.error("双开平仓事实已核验，但关闭状态持久化失败，事务将回滚并保留恢复阻断 hedgeRoundKey={} instanceId={} symbol={} leg={} positionId={} exchangeOrderId={} stateVersion={} roundVersion={} errorType={} errorMessage={}",
+                round.getHedgeRoundKey(), round.getInstanceId(), round.getSymbol(), leg, state.getPositionId(),
+                order.orderId(), state.getVersion(), round.getVersion(), persistenceFailure.getClass().getSimpleName(),
+                persistenceFailure.getMessage(), persistenceFailure);
+            throw persistenceFailure;
+        }
         log.info("双开腿通过精确平仓订单及完整成交事实恢复关闭 hedgeRoundKey={} instanceId={} credentialId={} symbol={} leg={} exchangeOrderId={} executedQuantity={} tradeFactsComplete=true exchangePositionFlat=true",
             round.getHedgeRoundKey(), round.getInstanceId(), round.getCredentialId(), round.getSymbol(), leg,
             order.orderId(), order.executedQuantity());
