@@ -1721,6 +1721,10 @@ class StrategyRuntimeSafetyTest {
             }).when(states).markClosed(state);
             ReflectionTestUtils.setField(f.runtime, "marketStreamReady", true);
             ReflectionTestUtils.invokeMethod(f.service, "onMarketEvent", f.runtime, new ExchangeGateway.MarketEvent("CONNECTED", "BTCUSDT", "1m", null, null, Instant.now()));
+            ReflectionTestUtils.setField(f.runtime, "entryProtectionCleanupReady", true);
+            ReflectionTestUtils.setField(f.runtime, "entryProtectionCleanupProofGeneration", 0L);
+            ReflectionTestUtils.setField(f.runtime, "entryProtectionCleanupEpoch", 3L);
+            ReflectionTestUtils.setField(f.runtime, "entryProtectionCleanupConfirmedAt", Instant.now().minusSeconds(1));
             var context = new StrategyContext("BTCUSDT", "LONG", BigDecimal.ZERO, new BigDecimal("100"), BigDecimal.ONE, Instant.now(), false, Instant.now(), BigDecimal.ZERO,
                 BigDecimal.ZERO);
             assertDoesNotThrow(() -> ReflectionTestUtils.invokeMethod(f.service, "evaluateEntry", f.runtime, context, null, null));
