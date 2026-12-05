@@ -328,7 +328,7 @@ public class StrategyRuntimeService {
         }
     }
 
-    private static ConfirmedOpenExecution.Source confirmedOpenSource(boolean paper, ExchangeGateway.OrderSnapshot order) {
+    static ConfirmedOpenExecution.Source confirmedOpenSource(boolean paper, ExchangeGateway.OrderSnapshot order) {
         if (paper) {
             return ConfirmedOpenExecution.Source.PAPER_SETTLEMENT;
         }

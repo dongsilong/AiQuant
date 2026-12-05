@@ -7,12 +7,39 @@ import java.math.BigDecimal;
 import java.time.Instant;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ConfirmedOpenOrderValidationTest {
     private ExchangeGateway.OrderSnapshot order(String symbol, Long orderId, String clientOrderId, String side) {
         return new ExchangeGateway.OrderSnapshot(symbol, orderId, clientOrderId, side, "MARKET", "FILLED",
             BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE, Instant.now());
+    }
+
+    private ExchangeGateway.OrderSnapshot orderWithStatus(String status) {
+        return new ExchangeGateway.OrderSnapshot("BTCUSDT", 101L, "open-101", "BUY", "MARKET", status,
+            BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE, Instant.now());
+    }
+
+    @Test
+    void mapsFilledAndTerminalPartialOrderStatesToDistinctOpenFacts() {
+        assertEquals(org.dromara.quant.execution.ConfirmedOpenExecution.Source.EXCHANGE_FILLED_ORDER,
+            StrategyRuntimeService.confirmedOpenSource(false, orderWithStatus("FILLED")));
+        for (String status : java.util.List.of("CANCELED", "EXPIRED", "REJECTED")) {
+            assertEquals(org.dromara.quant.execution.ConfirmedOpenExecution.Source.EXCHANGE_TERMINAL_PARTIAL_ORDER,
+                StrategyRuntimeService.confirmedOpenSource(false, orderWithStatus(status)));
+        }
+    }
+
+    @Test
+    void refusesNonTerminalOrdersAsConfirmedOpenFacts() {
+        for (String status : java.util.List.of("NEW", "PARTIALLY_FILLED", "PENDING_CANCEL")) {
+            assertThrows(IllegalArgumentException.class,
+                () -> StrategyRuntimeService.confirmedOpenSource(false, orderWithStatus(status)));
+        }
+        assertThrows(IllegalArgumentException.class,
+            () -> StrategyRuntimeService.confirmedOpenSource(false, null));
     }
 
     @Test
