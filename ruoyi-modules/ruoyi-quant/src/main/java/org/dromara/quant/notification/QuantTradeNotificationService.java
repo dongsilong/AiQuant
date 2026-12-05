@@ -1261,6 +1261,9 @@ public class QuantTradeNotificationService {
                         symbol, direction, requestedQuantity);
                 }
                 String eventKey = data.get("eventKey") == null ? task.getEventKey() : String.valueOf(data.get("eventKey"));
+                if ((eventKey == null || eventKey.isBlank()) && orderId != null) {
+                    eventKey = "CLOSE:ORDER:" + orderId;
+                }
                 boolean sent = orderId != null && tryNotifyCloseByOrder(strategy, credential, symbol, direction, requestedQuantity,
                     decimal(data.get("entryPrice")), orderId, String.valueOf(data.get("quoteAsset")),
                     decimal(data.get("maximumReturnRate")), data.get("openTime") == null ? null : Instant.parse(String.valueOf(data.get("openTime"))),
