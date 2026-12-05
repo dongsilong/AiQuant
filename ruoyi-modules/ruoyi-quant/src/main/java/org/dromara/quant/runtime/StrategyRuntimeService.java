@@ -1244,7 +1244,6 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                         ProtectionOrderJournalService.ConfirmedProtectionFill fill = protectionOrderService.confirmedFillSince(
                             runtime.credential.getId(), previousPosition, previousPosition.getUpdatedAt(), closedQty);
                         if (fill != null) {
-                            closeLifecycleAttempted = true;
                             BigDecimal closePrice = fill.averagePrice();
                             BigDecimal profitRate = leveragedReturnRate(runtime, previousPosition.getPositionSide(), closePrice, previousPosition.getEntryPrice());
                             BigDecimal profitAmount = calculateProfitAmount(previousPosition.getPositionSide(), closePrice, previousPosition.getEntryPrice(), fill.quantity());
@@ -1290,6 +1289,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                         ProtectionOrderJournalService.ConfirmedProtectionFill fill = protectionOrderService.confirmedFillSince(
                             runtime.credential.getId(), previousPosition, previousPosition.getUpdatedAt(), closedQty);
                         if (fill != null) {
+                            closeLifecycleAttempted = true;
                             BigDecimal closePrice = fill.averagePrice();
                             BigDecimal profitRate = leveragedReturnRate(runtime, previousPosition.getPositionSide(), closePrice, previousPosition.getEntryPrice());
                             BigDecimal profitAmount = calculateProfitAmount(previousPosition.getPositionSide(), closePrice, previousPosition.getEntryPrice(), fill.quantity());
