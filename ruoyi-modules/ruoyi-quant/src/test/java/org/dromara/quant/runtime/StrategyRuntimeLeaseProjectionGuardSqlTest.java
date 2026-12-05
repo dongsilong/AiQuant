@@ -44,7 +44,7 @@ class StrategyRuntimeLeaseProjectionGuardSqlTest {
             xml = new String(stream.readAllBytes(), StandardCharsets.UTF_8);
         }
 
-        int tradeGuard = xml.indexOf("lease_type}<>'TRADE'");
+        int tradeGuard = xml.indexOf("#{leaseType}<>'TRADE'");
         int acceptedFillGuard = xml.indexOf("FROM quant_execution_record e");
         int acceptedOrderLookup = xml.indexOf("FROM quant_order o\n                    WHERE o.credential_id=e.credential_id", acceptedFillGuard);
         int orderHistoryVerificationGuard = xml.indexOf("o.fill_history_verified_at IS NULL");
