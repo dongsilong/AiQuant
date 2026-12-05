@@ -24,8 +24,8 @@
 
 - [x] 0. 创建后端和 UI 独立实施分支，保留稳定基线。
 - [x] 1. 确认数据库结构基准及现有量化表清单。
-- [ ] 2. 建立稳定基线的代码/测试清单，梳理策略到执行、保护、账本、通知和恢复的调用链。
-- [ ] 3. 移除公共 Runtime 对具体策略的业务判断，逐项迁移到策略契约；每次只迁移一类行为并增加回归测试。
+- [~] 2. 正在建立稳定基线代码/测试清单；已定位主要执行、保护、账本、通知、恢复组件和策略测试入口，完整调用链核查未完成。
+- [~] 3. 已完成第一项小范围隔离：MA5/MA7 过滤需求由 StrategyPlugin.requiresEntryMaDirectionFilter 声明，KlineSlopeRateStrategy 保持原默认启用/显式关闭语义，StrategyRuntimeService 不再通过 instanceof 判断该能力；其余 KlineSlopeRateStrategy 直接引用仍待逐类迁移。
 - [ ] 4. 明确公共开平仓、订单/成交/交易账本和保护单生命周期边界，修正实际绕过统一入口的路径。
 - [ ] 5. 统一成交事实驱动的通知入口，确保通知失败不影响交易状态；通知策略采用订单结束汇总。
 - [ ] 6. 完成公共恢复与策略恢复职责划分，保留 UNKNOWN 安全门禁和人工恢复审计。
@@ -47,3 +47,17 @@
 ## 每阶段交付要求
 
 每项完成后更新本文件：完成项、变更文件、关键行为变化、测试命令及真实结果、未完成风险。未执行的测试明确标注未执行；失败项修复后重新运行。
+
+
+## 本轮增量记录
+
+### 2026-12-05：MA 方向过滤能力归属策略
+
+- 变更文件：
+  - `StrategyPlugin.java`：新增默认关闭的 `requiresEntryMaDirectionFilter(params)` 能力声明。
+  - `KlineSlopeRateStrategy.java`：覆盖该能力，沿用既有参数解析，未配置时仍默认启用。
+  - `StrategyRuntimeService.java`：移除该 MA 过滤开关处的 `instanceof KlineSlopeRateStrategy` 和参数解析。
+  - `KlineSlopeRateStrategyTest.java`：增加默认启用、显式启用、显式关闭测试。
+- 行为约束：不改变 Kline 策略过滤默认值，不改变其他插件（默认不需要 MA 过滤）的行为。
+- 验证：尚未在本执行环境运行 JDK 25 / Maven；GitHub 当前 HEAD 未返回 push workflow run 或 commit status，不能认定 CI 通过。
+- 后续：继续按职责簇迁移 Runtime 中斜率诊断、首止盈、保护策略、冻结参数和恢复行为；每次迁移前核查调用上下文并补充针对性测试。
