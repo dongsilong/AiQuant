@@ -82,6 +82,7 @@ class DualHedgeProtectionLifecycleServiceTest {
         when(positionMapper.selectById(201L)).thenReturn(closedPosition("LONG", 201L));
         QuantPosition shortPosition = position();
         shortPosition.setId(202L);
+        shortPosition.setCredentialId(3L);
         shortPosition.setPositionSide("SHORT");
         when(positionMapper.selectById(202L)).thenReturn(shortPosition);
 
@@ -364,7 +365,7 @@ class DualHedgeProtectionLifecycleServiceTest {
         state.setVersion(0);
         state.setLegKey(leg);
         state.setDirection(leg);
-        state.setPositionCycleKey("round-1:" + leg);
+        state.setPositionCycleKey(org.dromara.quant.strategy.dualhedge.DualHedgePositionCycleKey.of("round-1", leg));
         state.setPositionId(positionId);
         state.setStatus("CLOSED");
         state.setPositionQty(BigDecimal.ZERO);
