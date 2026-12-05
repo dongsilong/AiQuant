@@ -45,10 +45,13 @@ class DualHedgeOrderFactRecoveryServiceTest {
     private final StrategyPositionStateService positionStateService = mock(StrategyPositionStateService.class);
     private final TradingReconciliationService tradingReconciliationService = mock(TradingReconciliationService.class);
     private final TradeDecisionLogService decisionLogs = mock(TradeDecisionLogService.class);
+    private final org.dromara.quant.runtime.service.StrategyCloseLifecycleService closeLifecycleService =
+        mock(org.dromara.quant.runtime.service.StrategyCloseLifecycleService.class);
     private final DualHedgeLegClosePersistenceService closePersistenceService = mock(DualHedgeLegClosePersistenceService.class);
     private final DualHedgeOrderFactRecoveryService service = new DualHedgeOrderFactRecoveryService(
         roundService, executionRecordService, tradeExecutionService, orderMapper, tradeMapper, orderLedgerService, gateway,
-        credentialMapper, positionMapper, protectionOrderMapper, positionStateService, tradingReconciliationService, decisionLogs, closePersistenceService);
+        credentialMapper, positionMapper, protectionOrderMapper, positionStateService, tradingReconciliationService,
+        decisionLogs, closeLifecycleService, closePersistenceService);
     private final ExchangeGateway.Credential credential =
         new ExchangeGateway.Credential("api", "secret", "HMAC", "TESTNET");
 
@@ -484,6 +487,10 @@ class DualHedgeOrderFactRecoveryServiceTest {
 
         assertEquals(DualHedgeLegStateResolver.CLOSED, result.longLegStatus());
         assertEquals(DualHedgeLegStateResolver.NOT_DISPATCHED, result.shortLegStatus());
+        verify(closeLifecycleService).notifyRecoveredCloseByOrder(
+            eq(state), any(QuantCredential.class), eq(1L), eq("BTCUSDT"),
+            argThat(order -> order != null && Long.valueOf(301L).equals(order.orderId())),
+            contains("HARD_STOP"));
         verify(closePersistenceService).persistRecoveredClosed(eq(state), any(QuantPosition.class), eq(round), eq("LONG"));
         verify(gateway, never()).placeOrder(any());
         verify(gateway, never()).cancelOrder(any());
@@ -549,6 +556,10 @@ class DualHedgeOrderFactRecoveryServiceTest {
         assertTrue(result.longExchangeOrderFound());
         assertEquals(101L, round.getLongOrderId());
         assertEquals("client-long", round.getLongClientOrderId());
+        verify(closeLifecycleService).notifyRecoveredCloseByOrder(
+            eq(state), any(QuantCredential.class), eq(1L), eq("BTCUSDT"),
+            argThat(order -> order != null && Long.valueOf(301L).equals(order.orderId())),
+            contains("FIRST_TAKE_PROFIT"));
         verify(closePersistenceService).persistRecoveredPartialClose(
             eq(state), any(QuantPosition.class), eq(round), eq("LONG"),
             eq(BigDecimal.ONE), eq(BigDecimal.ONE));
