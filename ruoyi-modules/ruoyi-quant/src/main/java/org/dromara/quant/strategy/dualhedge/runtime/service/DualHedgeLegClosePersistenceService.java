@@ -39,9 +39,12 @@ public class DualHedgeLegClosePersistenceService {
             || state.getPositionCycleKey() == null
             || !DualHedgePositionCycleKey.of(round.getHedgeRoundKey(), leg).equals(state.getPositionCycleKey())
             || !leg.equals(state.getLegKey()) || !leg.equalsIgnoreCase(state.getDirection())
-            || !("OPEN".equalsIgnoreCase(state.getStatus()) || "CLOSING".equalsIgnoreCase(state.getStatus())
-                || "EXIT_PENDING".equalsIgnoreCase(state.getStatus()))
-            || state.getPositionQty() == null || state.getPositionQty().signum() <= 0
+            || state.getPositionQty() == null
+            || !((state.getPositionQty().signum() > 0
+                    && ("OPEN".equalsIgnoreCase(state.getStatus()) || "CLOSING".equalsIgnoreCase(state.getStatus())
+                        || "EXIT_PENDING".equalsIgnoreCase(state.getStatus())))
+                || (state.getPositionQty().signum() == 0 && "CLOSED".equalsIgnoreCase(state.getStatus())
+                    && Boolean.TRUE.equals(state.getRecoveryRequired()) && Boolean.TRUE.equals(state.getUnsafeRecovery())))
             || position.getQuantity() == null
             || position.getQuantity().signum() != 0
                 && position.getQuantity().compareTo(state.getPositionQty()) != 0
