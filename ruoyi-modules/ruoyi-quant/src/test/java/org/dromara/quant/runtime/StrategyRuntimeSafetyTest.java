@@ -3733,6 +3733,7 @@ class StrategyRuntimeSafetyTest {
         ReflectionTestUtils.setField(service, "marketBootstrapService", marketBootstrap);
         ReflectionTestUtils.setField(service, "openLifecycleService", mock(org.dromara.quant.runtime.service.StrategyOpenLifecycleService.class));
         ReflectionTestUtils.setField(service, "closeLifecycleService", mock(org.dromara.quant.runtime.service.StrategyCloseLifecycleService.class));
+        ReflectionTestUtils.setField(service, "fillAudit", mock(org.dromara.quant.execution.StrategyFillAuditService.class));
         var gateway = (ExchangeGateway) ReflectionTestUtils.getField(service, "gateway");
         var lease = (org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService) ReflectionTestUtils.getField(service, "leaseService");
         when(lease.acquireOrRenew(any(), any(), any(), any())).thenReturn(true);
