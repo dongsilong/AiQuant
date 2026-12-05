@@ -659,3 +659,35 @@ PAPER 来源没有交易所订单快照，应明确标识订单维度字段不�
 - Commit SHA：待提交
 - 未解决问题/风险：需要调整 `ConfirmedOpenExecution` 字段，覆盖 PAPER 无订单事实、交易所订单均价缺失但持仓快照有效的场景
 - 阶段状态及整体完成率：阶段 3 仍为 40%（2/5）；总体 28.3%
+
+
+## 5N. 阶段 3C-1：拆分订单成交事实与持仓快照字段（2026-12-05）
+
+### 修改内容
+
+修改：
+- `execution/ConfirmedOpenExecution.java`
+- `execution/ConfirmedOpenExecutionTest.java`
+
+契约现在分别表达：
+- `orderExecutedQuantity`：本次交易所订单累计成交量；PAPER 不存在。
+- `orderAveragePrice`：本次交易所订单累计成交均价；PAPER 不存在，交易所未提供时允许为空，禁止回退到委托价。
+- `positionQuantity`：已确认的本地持仓数量。
+- `positionAveragePrice`：已确认的本地持仓均价。
+
+校验规则：
+- PAPER 只允许提供持仓数量/均价，不允许携带交易所订单数据。
+- TESTNET/LIVE 必须提供有效交易所订单 ID 和正的订单累计成交量；订单均价可空或正数。
+- 所有来源都必须提供正的持仓数量/均价。
+- 不改变 Runtime 当前 FILLED、方向匹配和 `positionQty <= orderExecutedQty` 的安全门禁。
+
+测试新增覆盖 PAPER 无订单事实、交易所订单均价缺失但持仓均价有效、订单成交量/持仓数量无效、均价非正及来源冲突。
+
+### 验证状态
+
+- 提交：`76a5a05f156b333231344fd40fe70d447028ff17`
+- Java 25 定向 CI：Run `47502211673`（run 307），当前运行中。
+- 该契约尚未接入 Runtime，当前修改不改变生产交易行为。
+- CI 成功后才把 3C-1 标记为已验证；失败则按日志修复并重跑。
+
+阶段 3 仍为 40%（3A、3B 完成；3C 进行中），总体计划完成率仍为 28.3%。所有阶段进度按 0～11 全量展示。
