@@ -317,8 +317,8 @@ public class QuantTradeNotificationService {
     public void notifyOpen(ConfirmedOpenExecution execution, QuantStrategy strategy, QuantCredential credential, int leverage,
                            BigDecimal openRatio, String reason) {
         Objects.requireNonNull(execution, "已确认开仓事实不能为空");
-        Long orderId = execution.source() == ConfirmedOpenExecution.Source.EXCHANGE_FILLED_ORDER
-            ? execution.exchangeOrderId() : null;
+        Long orderId = execution.source() == ConfirmedOpenExecution.Source.PAPER_SETTLEMENT
+            ? null : execution.exchangeOrderId();
         if (orderId != null) {
             enqueuePendingOpenFact(strategy, credential, execution.symbol(), execution.direction(), execution.positionQuantity(),
                 execution.positionAveragePrice(), leverage, openRatio, orderId, reason, execution.idempotencyKey());

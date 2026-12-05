@@ -34,6 +34,15 @@ class ConfirmedOpenExecutionTest {
     }
 
     @Test
+    void acceptsTerminalPartialExchangeOrderWithConfirmedPosition() {
+        assertDoesNotThrow(() -> new ConfirmedOpenExecution(
+            1L, 2L, 3L, 4L, "OPEN:2C", "BTCUSDT", "SHORT", "TESTNET",
+            new BigDecimal("0.01"), new BigDecimal("91000"),
+            new BigDecimal("0.01"), new BigDecimal("91000"), CONFIRMED_AT,
+            101L, "client-order-101", ConfirmedOpenExecution.Source.EXCHANGE_TERMINAL_PARTIAL_ORDER));
+    }
+
+    @Test
     void rejectsIncompleteOrNonPositivePositionAndOrderFacts() {
         assertThrows(IllegalArgumentException.class, () -> new ConfirmedOpenExecution(
             1L, 2L, 3L, 4L, "OPEN:3", "BTCUSDT", "LONG", "LIVE",

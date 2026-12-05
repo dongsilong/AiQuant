@@ -79,6 +79,7 @@ public record ConfirmedOpenExecution(
 
     public enum Source {
         PAPER_SETTLEMENT,
-        EXCHANGE_FILLED_ORDER
+        EXCHANGE_FILLED_ORDER,
+        EXCHANGE_TERMINAL_PARTIAL_ORDER
     }
 }

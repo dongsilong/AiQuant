@@ -347,7 +347,9 @@ public class StrategyRuntimeService {
             confirmedAt,
             paper ? null : order.orderId(),
             paper ? null : order.clientOrderId(),
-            paper ? ConfirmedOpenExecution.Source.PAPER_SETTLEMENT : ConfirmedOpenExecution.Source.EXCHANGE_FILLED_ORDER
+            paper ? ConfirmedOpenExecution.Source.PAPER_SETTLEMENT
+                : "FILLED".equalsIgnoreCase(order.status()) ? ConfirmedOpenExecution.Source.EXCHANGE_FILLED_ORDER
+                : ConfirmedOpenExecution.Source.EXCHANGE_TERMINAL_PARTIAL_ORDER
         );
     }
 
@@ -5340,7 +5342,14 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
                     blockCloseCandleAtExchangeTime(runtime, order.updateTime());
                 }
                 if ("OPEN".equalsIgnoreCase(runtime.state.getPendingAction())) {
-                    if (runtime.position == null || runtime.state.getDirection() == null || !runtime.state.getDirection().equalsIgnoreCase(runtime.position.getPositionSide())
+                    Long expectedOpenOrderId = runtime.state.getPendingOrderId() == null && execution != null
+                        ? execution.getExchangeOrderId() : runtime.state.getPendingOrderId();
+                    String expectedOpenClientOrderId = runtime.state.getPendingClientOrderId() == null && execution != null
+                        ? execution.getClientOrderId() : runtime.state.getPendingClientOrderId();
+                    if (!matchesConfirmedOpenOrder(order, runtime.symbol.getSymbol(), runtime.state.getDirection(),
+                            expectedOpenOrderId, expectedOpenClientOrderId)
+                        || runtime.position == null || runtime.state.getDirection() == null
+                        || !runtime.state.getDirection().equalsIgnoreCase(runtime.position.getPositionSide())
                         || runtime.position.getQuantity().compareTo(executed) != 0) {
                         runtime.state.setRecoveryRequired(true);
                         runtime.state.setUnsafeRecovery(true);
@@ -5389,13 +5398,44 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
                 notifyCloseSafely(runtime, runtime.state.getDirection(), executed, runtime.state.getEntryPrice(),
                     order.averagePrice(), null, null, runtime.state.getPendingAction(), "策略平仓订单部分成交后终止，经交易所确认");
             }
+            boolean recoveredOpenFill = "OPEN".equalsIgnoreCase(runtime.state.getPendingAction())
+                && executed.signum() > 0 && runtime.position != null;
+            if (recoveredOpenFill) {
+                freezeOrderEntryPrice(runtime.state, order, true);
+                runtime.state.setRecoveryRequired(true);
+                runtime.protectionDegraded = true;
+            }
             clearPending(runtime.state);
             runtime.partialOpenProtectionVerified = false;
             if (runtime.position != null) {
                 runtime.state.setStatus("OPEN");
-                runtime.state.setRecoveryRequired(false);
-                runtime.state.setUnsafeRecovery(false);
+                if (!recoveredOpenFill) {
+                    runtime.state.setRecoveryRequired(false);
+                    runtime.state.setUnsafeRecovery(false);
+                }
                 stateService.save(runtime.state);
+                if (recoveredOpenFill) {
+                    String confirmedOpenKey = pendingKey == null || pendingKey.isBlank()
+                        ? execution == null ? null : execution.getIdempotencyKey() : pendingKey;
+                    BigDecimal openRatio = runtime.strategySymbol.getOpenRatio() == null
+                        ? runtime.strategy.getDefaultOpenRatio() : runtime.strategySymbol.getOpenRatio();
+                    int leverage = runtime.strategySymbol.getLeverage() == null
+                        ? runtime.strategy.getDefaultLeverage() : runtime.strategySymbol.getLeverage();
+                    if (confirmedOpenKey == null || confirmedOpenKey.isBlank()) {
+                        log.warn("终态部分成交恢复已确认持仓，但缺少原始幂等键，跳过开仓通知 instanceId={} symbol={} orderId={}",
+                            runtime.instance.getId(), runtime.symbol.getSymbol(), order.orderId());
+                    } else {
+                        ConfirmedOpenExecution confirmedOpen = createConfirmedOpenExecution(runtime, confirmedOpenKey, order, Instant.now());
+                        notificationService.notifyOpen(confirmedOpen, runtime.strategy, runtime.credential, leverage, openRatio,
+                            "开仓订单终态部分成交后确认持仓");
+                    }
+                    ensureHardStop(runtime);
+                    BigDecimal current = runtime.currentPrice() != null ? runtime.currentPrice() : runtime.position.getMarkPrice();
+                    if (current != null && current.signum() > 0) {
+                        syncPluginProtections(runtime, buildContext(runtime, current, new ExchangeGateway.MarketEvent("RECOVERY",
+                            runtime.symbol.getSymbol(), runtime.strategySymbol.getIntervalCode(), current, null, Instant.now())));
+                    }
+                }
             } else {
                 if (!cancelStaleProtection(runtime)) {
                     return true;
