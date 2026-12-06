@@ -143,5 +143,40 @@ class StrategyPositionReviewExecutionServiceTest {
             eq("a".repeat(64)), eq("b".repeat(64)));
         verifyNoInteractions(journal, journalMapper, allocations);
     }
+ 
+    @Test
+    void fillQuantityCannotExceedReviewedPositionSnapshot() {
+        when(reviews.findCase(123L, 3L)).thenReturn(details("STRATEGY_FILL"));
+        when(reviews.claimExecution(123L, 3L, 120, "a".repeat(64), "b".repeat(64)))
+            .thenReturn(new StrategyPositionReviewService.ExecutionClaim("123", "claim-token", 120));
+        QuantCredential credential = new QuantCredential();
+        credential.setId(20L);
+        credential.setStatus("0");
+        credential.setRunMode("TESTNET");
+        credential.setApiKey("api-key");
+        credential.setSecretKey("secret-key");
+        credential.setSignatureType("HMAC");
+        when(credentials.selectById(20L)).thenReturn(credential);
+        QuantOrder order = new QuantOrder();
+        order.setCredentialId(20L);
+        order.setStrategyId(30L);
+        order.setStrategyInstanceId(40L);
+        order.setSymbol("BTCUSDT");
+        order.setExchangeOrderId(202L);
+        order.setExchangeCreatedAt(LocalDateTime.now(ZoneOffset.UTC).minusMinutes(1));
+        when(orders.selectOne(any(com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper.class))).thenReturn(order);
+        ExchangeGateway.TradeSnapshot fill = new ExchangeGateway.TradeSnapshot("BTCUSDT", 101L, 202L,
+            "SELL", new BigDecimal("1.1"), new BigDecimal("101.5"), new BigDecimal("0.01"),
+            new BigDecimal("1.5"), Instant.now(), "USDT", "BOTH");
+        when(exchange.queryTradesByOrderComplete(any(), eq("BTCUSDT"), eq(202L), any())).thenReturn(List.of(fill));
+
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
+            () -> service.execute(123L, 3L, 120, "a".repeat(64), "b".repeat(64)));
+
+        verifyNoInteractions(journal, journalMapper, allocations);
+        verify(reviews, never()).completeExecution(anyLong(), anyLong(), anyString(), anyString(), anyString(), anyString());
+        verify(reviews).failExecution(eq(123L), eq(3L), eq("claim-token"),
+            eq("成交数量超过工单记录的持仓数量快照，拒绝完成成交"), eq("a".repeat(64)), eq("b".repeat(64)));
+    }
 
 }
