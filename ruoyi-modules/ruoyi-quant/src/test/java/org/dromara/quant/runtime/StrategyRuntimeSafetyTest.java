@@ -1029,6 +1029,71 @@ class StrategyRuntimeSafetyTest {
     }
 
     @Test
+    void staleProtectionSyncRepeatsWithLatestPartialPositionQuantity() throws Exception {
+        Fixture f = fixture();
+        var entered = new java.util.concurrent.CountDownLatch(1);
+        var release = new java.util.concurrent.CountDownLatch(1);
+        var first = new java.util.concurrent.atomic.AtomicBoolean(true);
+        var quantities = new java.util.concurrent.CopyOnWriteArrayList<BigDecimal>();
+        try {
+            var position = (QuantPosition) ReflectionTestUtils.getField(f.runtime, "position");
+            var state = (QuantStrategyPositionState) ReflectionTestUtils.getField(f.runtime, "state");
+            position.setMarkPrice(new BigDecimal("100"));
+            doAnswer(call -> {
+                QuantPosition snapshot = call.getArgument(1);
+                quantities.add(snapshot.getQuantity());
+                if (first.compareAndSet(true, false)) {
+                    entered.countDown();
+                    assertTrue(release.await(2, java.util.concurrent.TimeUnit.SECONDS));
+                }
+                return new org.dromara.quant.protection.domain.QuantProtectionOrder();
+            }).when(f.protection).ensureMarginHardStop(any(), any(), any(), anyBoolean());
+
+            ReflectionTestUtils.invokeMethod(f.service, "requestProtectionSync", f.runtime, true);
+            assertTrue(entered.await(2, java.util.concurrent.TimeUnit.SECONDS));
+
+            position.setQuantity(new BigDecimal("0.4"));
+            state.setPositionQty(new BigDecimal("0.4"));
+            ReflectionTestUtils.invokeMethod(f.service, "requestProtectionSync", f.runtime, true);
+            release.countDown();
+
+            ((java.util.concurrent.Future<?>) ReflectionTestUtils.getField(f.runtime, "protectionTask"))
+                .get(5, java.util.concurrent.TimeUnit.SECONDS);
+
+            assertTrue(quantities.size() >= 2, "数量变化后必须再次同步保护");
+            assertEquals(new BigDecimal("0.4"), quantities.get(quantities.size() - 1),
+                "最后一次保护同步必须使用已核实的剩余持仓数量");
+        } finally {
+            release.countDown();
+            f.service.destroy();
+        }
+    }
+
+    @Test
+    void persistedOpenPositionRecoveryFlagBlocksEntryWithoutRuntimeDegradedFlag() throws Exception {
+        Fixture f = fixture();
+        try {
+            var state = (QuantStrategyPositionState) ReflectionTestUtils.getField(f.runtime, "state");
+            state.setRecoveryRequired(true);
+            state.setUnsafeRecovery(false);
+            ReflectionTestUtils.setField(f.runtime, "position", null);
+            ReflectionTestUtils.setField(f.runtime, "protectionDegraded", false);
+            ((java.util.concurrent.atomic.AtomicBoolean) ReflectionTestUtils.getField(f.runtime, "reconciling")).set(true);
+
+            ReflectionTestUtils.invokeMethod(f.service, "resumeRecoveryIfNeeded", f.runtime);
+            assertTrue(((java.util.concurrent.atomic.AtomicBoolean) ReflectionTestUtils.getField(f.runtime, "reconcileRequested")).get());
+
+            var context = new StrategyContext("BTCUSDT", "LONG", BigDecimal.ZERO, new BigDecimal("100"), BigDecimal.ONE,
+                Instant.parse("2026-10-16T00:00:00Z"), false, Instant.now(), BigDecimal.ONE, BigDecimal.ONE);
+            ReflectionTestUtils.invokeMethod(f.service, "evaluateEntry", f.runtime, context);
+
+            verify(f.plugin, never()).evaluateEntry(any(), anyMap());
+        } finally {
+            f.service.destroy();
+        }
+    }
+
+    @Test
     void confirmedStepOnlyAdvancesAfterSuccessfulCurrentCycleProtection() throws Exception {
         Fixture f = fixture();
         try {
