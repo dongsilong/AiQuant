@@ -278,9 +278,12 @@ public class StrategyRuntimeService {
             PositionProtectionState.confirmLocalFirstProfit(runtime.state, firstTakeProfitQuantity);
         }
         clearPending(runtime.state);
-        runtime.state.setRecoveryRequired(false);
-        runtime.state.setUnsafeRecovery(false);
+        runtime.state.setOtherRecoveryRequired(false);
+        runtime.state.setOtherUnsafeRecovery(false);
+        runtime.state.setRecoveryRequired(Boolean.TRUE.equals(runtime.state.getProtectionRecoveryRequired()));
+        runtime.state.setUnsafeRecovery(Boolean.TRUE.equals(runtime.state.getProtectionUnsafeRecovery()));
         stateService.save(runtime.state);
+        stateService.updateOtherRecoveryState(runtime.state.getId(), false, false);
         return true;
     }
 
