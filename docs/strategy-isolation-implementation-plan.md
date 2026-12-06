@@ -3134,5 +3134,5 @@ GitHub Actions：
 - 该测试验证的是派发前持仓事实校验，不等同于 ActiveRuntime 锁、租约、claim CAS、执行器提交和交易所派发的完整生命周期测试。
 - 修改文件：StrategyRuntimeService.java、ReservedManualCloseFactsTest.java。
 - 提交：81495b5e7a77772691a9b9376540d5aafc9b3a0c（生产校验提取，判定逻辑保持一致）；89c250e58a13d0d19d6e226bbe2d786d8471472d（新增专项测试）。
-- CI Run 442（ID 47614076481，SHA 89c250e58a13d0d19d6e226bbe2d786d8471472d）运行中；完成前不计为测试通过。
+- CI Run 442（ID 47614076481，SHA 89c250e58a13d0d19d6e226bbe2d786d8471472d）SUCCESS；Java 25，Maven BUILD SUCCESS，99 项定向测试通过，0 failures、0 errors、0 skipped。
 - 下一步仍需实际 Runtime 消费路径测试、保护单取消确认/恢复屏障、双节点 claim 竞争和异常恢复测试。
