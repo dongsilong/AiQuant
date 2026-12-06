@@ -72,6 +72,16 @@ public class StrategyPositionStateService {
         }
     }
 
+    /**
+     * 仅当已关闭周期的持仓身份和更新时间均未变化时，清除保护恢复来源。
+     */
+    public boolean clearProtectionRecoveryStateIfUnchanged(QuantStrategyPositionState state) {
+        return state != null && state.getId() != null && state.getPositionId() != null
+            && state.getPositionCycleKey() != null && state.getUpdatedAt() != null
+            && mapper.clearProtectionRecoveryStateIfUnchanged(state.getId(), state.getPositionId(),
+                state.getPositionCycleKey(), state.getUpdatedAt()) == 1;
+    }
+
     @Transactional(rollbackFor = Exception.class)
     public void resetClosedMaximumReturnRate(Long instanceId) {
         if (instanceId != null) {
