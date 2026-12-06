@@ -94,12 +94,13 @@ class StrategyPositionReviewExecutionServiceTest {
         raw.setExchangeOrderId(202L);
         raw.setAttributionStatus("ATTRIBUTED");
         when(journalMapper.selectByKey(20L, "BTCUSDT", 101L)).thenReturn(raw);
-        when(allocations.getAllocation(20L, "BTCUSDT", 101L)).thenReturn(Map.of(
-            "strategy_id", 30L, "strategy_instance_id", 40L, "exchange_order_id", 202L,
-            "allocated_qty", new BigDecimal("1.0"), "allocated_price", new BigDecimal("101.5"),
-            "allocated_fee", new BigDecimal("0.01"), "allocated_fee_asset", "USDT",
-            "realized_pnl", new BigDecimal("1.5"), "side", "SELL", "position_side", "LONG",
-            "fill_role", "CLOSE", "position_cycle_key", "cycle-1"));
+        when(allocations.getAllocation(20L, "BTCUSDT", 101L)).thenReturn(Map.ofEntries(
+            Map.entry("strategy_id", 30L), Map.entry("strategy_instance_id", 40L),
+            Map.entry("exchange_order_id", 202L), Map.entry("allocated_qty", new BigDecimal("1.0")),
+            Map.entry("allocated_price", new BigDecimal("101.5")), Map.entry("allocated_fee", new BigDecimal("0.01")),
+            Map.entry("allocated_fee_asset", "USDT"), Map.entry("realized_pnl", new BigDecimal("1.5")),
+            Map.entry("side", "SELL"), Map.entry("position_side", "LONG"),
+            Map.entry("fill_role", "CLOSE"), Map.entry("position_cycle_key", "cycle-1")));
 
         service.execute(123L, 3L, 120, "a".repeat(64), "b".repeat(64));
 
