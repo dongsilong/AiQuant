@@ -44,6 +44,7 @@ class StrategyPositionReviewMySqlIntegrationTest {
             statement.executeUpdate("DELETE FROM quant_strategy_position_review_case WHERE case_id=" + CASE_ID);
             statement.executeUpdate("DELETE FROM quant_strategy_fill_journal WHERE credential_id=" + CREDENTIAL_ID);
             statement.executeUpdate("DELETE FROM quant_strategy_fill_allocation WHERE credential_id=" + CREDENTIAL_ID);
+            statement.executeUpdate("DELETE FROM quant_strategy_order_intent WHERE credential_id=" + CREDENTIAL_ID);
             statement.executeUpdate("DELETE FROM quant_strategy_position_state WHERE id=" + INSTANCE_ID);
             statement.executeUpdate("DELETE FROM quant_credential WHERE id=" + CREDENTIAL_ID);
             statement.executeUpdate("""
