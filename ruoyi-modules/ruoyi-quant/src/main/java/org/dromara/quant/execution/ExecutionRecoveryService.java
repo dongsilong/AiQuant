@@ -53,10 +53,16 @@ public class ExecutionRecoveryService {
     private final QuantProperties properties;
     private volatile LiveOrderDispatcher liveOrderDispatcher;
     private volatile StrategyOrderCrashRecoveryService crashRecovery;
+    private volatile org.dromara.quant.paper.PaperTradingService paperTradingService;
 
     @Autowired
     public void setCrashRecovery(StrategyOrderCrashRecoveryService recovery) {
         this.crashRecovery = java.util.Objects.requireNonNull(recovery);
+    }
+
+    @Autowired
+    public void setPaperTradingService(org.dromara.quant.paper.PaperTradingService service) {
+        this.paperTradingService = java.util.Objects.requireNonNull(service);
     }
 
     /**
@@ -79,6 +85,7 @@ public class ExecutionRecoveryService {
         try {
             pending = recordMapper.selectList(new LambdaQueryWrapper<QuantExecutionRecord>().in(QuantExecutionRecord::getExecutionStatus, "PENDING",
                     "UNKNOWN", "CONFIRMED")
+                .and(q -> q.isNull(QuantExecutionRecord::getPaperSettled).or().eq(QuantExecutionRecord::getPaperSettled, false))
                 // Avoid querying the same unresolved order every scheduler tick, while never expiring it.
                 .and(q -> q.isNull(QuantExecutionRecord::getLastRecoveryAt).or().le(QuantExecutionRecord::getLastRecoveryAt, LocalDateTime.now().minusMinutes(1)))
                 // Do not drop unresolved orders after 24h; oldest never-retried records are examined first.
@@ -103,7 +110,33 @@ public class ExecutionRecoveryService {
             }
             try {
                 QuantCredential credential = credentialMapper.selectById(record.getCredentialId());
-                if (credential == null || "PAPER".equalsIgnoreCase(credential.getRunMode())) {
+                if (credential == null) {
+                    continue;
+                }
+                if ("PAPER".equalsIgnoreCase(credential.getRunMode())) {
+                    if ("CLOSE".equalsIgnoreCase(record.getOperationType())
+                        && "CONFIRMED".equalsIgnoreCase(record.getExecutionStatus())
+                        && !Boolean.TRUE.equals(record.getPaperSettled())) {
+                        recordService.markRecoveryAttempt(record);
+                        if (record.getPositionId() == null || record.getTargetQuantity() == null
+                            || record.getTargetQuantity().signum() <= 0 || record.getPaperClosePrice() == null
+                            || record.getPaperClosePrice().signum() <= 0) {
+                            log.error("PAPER 平仓已确认但缺少完整持仓成交事实，禁止猜测补偿 executionId={} credentialId={} symbol={} positionId={} quantity={} closePrice={}",
+                                record.getId(), record.getCredentialId(), record.getSymbol(), record.getPositionId(),
+                                record.getTargetQuantity(), record.getPaperClosePrice());
+                            continue;
+                        }
+                        if (paperTradingService == null) {
+                            log.error("PAPER 平仓恢复服务尚未注入，保持未结算 executionId={} credentialId={}",
+                                record.getId(), record.getCredentialId());
+                            continue;
+                        }
+                        paperTradingService.settlePaperExecution(record.getCredentialId(), record.getIdempotencyKey(),
+                            record.getPositionId(), record.getTargetQuantity(), record.getPaperClosePrice());
+                        log.info("PAPER 平仓恢复结算完成 executionId={} credentialId={} symbol={} positionId={} quantity={} closePrice={}",
+                            record.getId(), record.getCredentialId(), record.getSymbol(), record.getPositionId(),
+                            record.getTargetQuantity(), record.getPaperClosePrice());
+                    }
                     continue;
                 }
                 recordService.markRecoveryAttempt(record);
