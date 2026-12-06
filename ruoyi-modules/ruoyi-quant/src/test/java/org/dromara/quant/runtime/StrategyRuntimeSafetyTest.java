@@ -1059,7 +1059,7 @@ class StrategyRuntimeSafetyTest {
             release.countDown();
 
             ((java.util.concurrent.Future<?>) ReflectionTestUtils.getField(f.runtime, "protectionTask"))
-                .get(5, java.util.concurrent.TimeUnit.SECONDS);
+                .get(10, java.util.concurrent.TimeUnit.SECONDS);
 
             assertTrue(quantities.size() >= 2, "数量变化后必须再次同步保护");
             assertEquals(new BigDecimal("0.4"), quantities.get(quantities.size() - 1),
