@@ -16,7 +16,8 @@ public interface StrategyFillAllocationMapper {
     Map<String, Object> getAllocation(@Param("credentialId") Long credentialId, @Param("symbol") String symbol, @Param("tradeId") Long tradeId);
 
     int insertAllocation(@Param("credentialId") Long credentialId, @Param("symbol") String symbol, @Param("tradeId") Long tradeId, @Param("orderId") Long orderId, @Param(
-        "strategyId") Long strategyId, @Param("instanceId") Long instanceId, @Param("side") String side, @Param("quantity") BigDecimal quantity, @Param("price") BigDecimal price
+        "strategyId") Long strategyId, @Param("instanceId") Long instanceId, @Param("side") String side, @Param("positionSide") String positionSide, @Param("fillRole") String fillRole,
+        @Param("positionCycleKey") String positionCycleKey, @Param("quantity") BigDecimal quantity, @Param("price") BigDecimal price
         , @Param("fee") BigDecimal fee, @Param("feeAsset") String feeAsset, @Param("pnl") BigDecimal pnl, @Param("tradeTime") LocalDateTime tradeTime);
 
     /**
