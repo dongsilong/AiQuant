@@ -334,7 +334,7 @@ class BinanceGatewayAdapterTest {
 
         var duplicate = trade(1L, "BUY");
         var duplicated = BinanceGatewayAdapter.collectCompleteOrderTradeHistory(0L, 1L, 11L,
-            (from, to) -> List.of(duplicate));
+            (from, to) -> List.of(duplicate, duplicate));
         assertFalse(duplicated.complete());
     }
 
