@@ -3078,11 +3078,11 @@ GitHub Actions：
 
 - QuantExecutionRecordMapper 新增 findReservedManualCloses，只查询 CLOSE + RESERVED，要求策略、实例、交易对、持仓周期、目标数量、幂等键和 clientOrderId 等关键字段完整。
 - 查询仅返回尚未领取或领取租约已过期的记录，按 created_at、id 稳定排序，限制最多 100 条；不扫描 PENDING/UNKNOWN/FAILED，不进入普通订单恢复器。
-- ExecutionRecordService.findReservedManualCloses 对扫描时间进行入口校验，并将批量大小限制在 1–100。
+- ExecutionRecordService.findReservedManualCloses 仅接受非空实例范围和扫描时间，并将批量大小限制在 1–100；空范围直接返回空列表。
 - StrategyRuntimeService 增加独立 daemon 单线程扫描调度器：启动 15 秒后首次扫描，此后每 30 秒触发一次；调度线程只向现有 recoveryExecutor 提交任务，不执行数据库查询或 Runtime 消费。
-- 扫描任务通过 AtomicBoolean 防止重叠，只对本节点 activeRuntimes 中存在的实例调用既有 dispatchReservedManualClose。真正消费仍经过 ActiveRuntime 退出互斥锁、持仓周期核验和数据库 claim CAS；扫描本身不会派单。
+- 扫描任务通过 AtomicBoolean 防止重叠，先快照本节点 activeRuntimes 的实例 ID，并将实例 ID 范围下推到 SQL，避免其他节点的旧 RESERVED 记录占满本节点 100 条批次。无本地实例时跳过查询。真正消费仍经过 ActiveRuntime 退出互斥锁、持仓周期核验和数据库 claim CAS；扫描本身不会派单。
 - Runtime 销毁时先停止扫描调度器，再停止 Runtime 和恢复执行器。
-- 增加 ExecutionRecordServiceTest：验证批量上限为 100、查询参数正确，以及扫描时间为空时拒绝访问 Mapper。
+- 增加 ExecutionRecordServiceTest：验证批量上限为 100、查询参数正确，以及空实例范围/空扫描时间时不访问 Mapper。
 
 ### 本轮修改文件
 
@@ -3103,9 +3103,9 @@ GitHub Actions：
 
 ### 验证状态与剩余风险
 
-- 最新提交 CI Run 434（ID 47611798461，SHA 139f8ca5d4905b30867f2ddfa423b0110a62a883）正在运行，尚不能标记通过。
+- 基础扫描补偿提交 CI Run 434（ID 47611798461，SHA 139f8ca5d4905b30867f2ddfa423b0110a62a883）SUCCESS，99 项定向测试通过。
 - 尚未执行真实 MySQL 8.x 查询计划/索引验证，也未做多节点扫描和 claim 竞争集成测试。
-- 每轮最多 100 条且按创建时间排序；如果存在超过 100 条长期未领取、且本节点无对应 Runtime 的旧记录，可能挤占后续批次。本轮暂不引入复杂游标或动态实例 IN 查询，需结合真实数据量和索引验证再决定。
+- 每轮最多 100 条且按创建时间排序，并已按本节点实例 ID 限定查询范围；仍需关注本节点存在大量上下文失配或长期 RESERVED 的实例命令时是否挤占批次。
 - 由于当前没有扫描查询专用索引的实测证据，必须关注 operation_type + execution_status + claim_until + created_at 条件在生产数据量下的执行计划。
 - 4E-3C 仍未完成：ActiveRuntime 直接测试、保护单取消顺序、双节点竞争、部分成交/UNKNOWN/PAPER 结算故障恢复及 MySQL 事务/CAS 实测仍待完成；生产开放限制不变。
 
@@ -3115,3 +3115,13 @@ GitHub Actions：
 - GitHub Actions 使用 Java 25，Maven Reactor BUILD SUCCESS；定向测试共 99 项，0 failures、0 errors、0 skipped。
 - 相比前一轮 97 项定向测试，本轮新增的 RESERVED 扫描服务测试已纳入执行；现有 KlineSlopeRateStrategyTest（3 项）及 StrategyMarketDataContractTest（3 项）通过。
 - 该 CI 证明当前提交可编译且定向回归通过；不等同于 MySQL 实际执行计划、多节点并发和生产环境验证。
+
+### 5BB-2 本节点实例范围扫描修正（2026-12-06）
+
+- 发现全局扫描后在 Java 侧过滤 ActiveRuntime 会让其他节点的旧记录占满 100 条批次，导致本节点命令饥饿。
+- Mapper 查询增加 `strategy_instance_id IN (...)`，查询范围来自本节点 `activeRuntimes` 快照；空实例集合不访问数据库。
+- Service 对实例 ID 去空、去重，并继续限制批量 1–100。
+- 修改文件：QuantExecutionRecordMapper.java、QuantExecutionRecordMapper.xml、ExecutionRecordService.java、ExecutionRecordServiceTest.java、StrategyRuntimeService.java。
+- 提交：`b6354e825695108bba010aec1f99fb33f000ca56`、`694c3c9678ed68b36cb1d0dd2eb87b907cc8b29c`、`7e8ccee8f9642ebf9de708f31fa1012735cc2321`、`50d5d76544aab7109e596903d276122abfb7efd9`、`f9fa5db5c15cf2968e286591e85b3506f369b948`、`298c15298579792ab14811e2c15245c233a7c8b6`。
+- 最新 CI Run 440（ID `47613709155`，SHA `298c15298579792ab14811e2c15245c233a7c8b6`）状态待完成；通过前不计入验收。
+- 仍未完成 MySQL 8.x 执行计划、ActiveRuntime 消费专项测试、保护单取消/恢复顺序、双节点竞争及异常恢复测试。
