@@ -1,9 +1,17 @@
 package org.dromara.quant.execution;
 
+import org.dromara.quant.credential.domain.QuantCredential;
 import org.dromara.quant.credential.mapper.QuantCredentialMapper;
 import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.execution.mapper.StrategyFillAllocationMapper;
 import org.dromara.quant.execution.mapper.StrategyFillJournalMapper;
+import org.dromara.quant.order.domain.QuantOrder;
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.util.List;
+import java.util.Map;
 import org.dromara.quant.order.mapper.QuantOrderMapper;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -55,4 +63,85 @@ class StrategyPositionReviewExecutionServiceTest {
             "交易凭证不存在、未启用或不具备安全的真实交易查询配置", "a".repeat(64), "b".repeat(64));
         verifyNoInteractions(orders, exchange, journal, journalMapper, allocations);
     }
+    @Test
+    void exactCompleteExchangeFillAndCloseAllocationFinalizeReview() {
+        when(reviews.findCase(123L, 3L)).thenReturn(details("STRATEGY_FILL"));
+        when(reviews.claimExecution(123L, 3L, 120, "a".repeat(64), "b".repeat(64)))
+            .thenReturn(new StrategyPositionReviewService.ExecutionClaim("123", "claim-token", 120));
+        QuantCredential credential = new QuantCredential();
+        credential.setId(20L);
+        credential.setStatus("0");
+        credential.setRunMode("TESTNET");
+        credential.setApiKey("api-key");
+        credential.setSecretKey("secret-key");
+        credential.setSignatureType("HMAC");
+        when(credentials.selectById(20L)).thenReturn(credential);
+        QuantOrder order = new QuantOrder();
+        order.setCredentialId(20L);
+        order.setStrategyId(30L);
+        order.setStrategyInstanceId(40L);
+        order.setSymbol("BTCUSDT");
+        order.setExchangeOrderId(202L);
+        order.setExchangeCreatedAt(LocalDateTime.now(ZoneOffset.UTC).minusMinutes(1));
+        when(orders.selectOne(any(com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper.class))).thenReturn(order);
+        Instant tradeTime = Instant.now();
+        ExchangeGateway.TradeSnapshot fill = new ExchangeGateway.TradeSnapshot("BTCUSDT", 101L, 202L,
+            "SELL", new BigDecimal("1.0"), new BigDecimal("101.5"), new BigDecimal("0.01"),
+            new BigDecimal("1.5"), tradeTime, "USDT", "BOTH");
+        when(exchange.queryTradesByOrderComplete(any(), eq("BTCUSDT"), eq(202L), any())).thenReturn(List.of(fill));
+        when(journal.attribute(fill, order, 20L)).thenReturn("ATTRIBUTED");
+        StrategyFillJournalRecord raw = new StrategyFillJournalRecord();
+        raw.setExchangeOrderId(202L);
+        raw.setAttributionStatus("ATTRIBUTED");
+        when(journalMapper.selectByKey(20L, "BTCUSDT", 101L)).thenReturn(raw);
+        when(allocations.getAllocation(20L, "BTCUSDT", 101L)).thenReturn(Map.of(
+            "strategy_id", 30L, "strategy_instance_id", 40L, "exchange_order_id", 202L,
+            "allocated_qty", new BigDecimal("1.0"), "allocated_price", new BigDecimal("101.5"),
+            "allocated_fee", new BigDecimal("0.01"), "allocated_fee_asset", "USDT",
+            "realized_pnl", new BigDecimal("1.5"), "side", "SELL", "position_side", "LONG",
+            "fill_role", "CLOSE", "position_cycle_key", "cycle-1"));
+
+        service.execute(123L, 3L, 120, "a".repeat(64), "b".repeat(64));
+
+        verify(exchange).queryTradesByOrderComplete(any(), eq("BTCUSDT"), eq(202L), any());
+        verify(journal).attribute(fill, order, 20L);
+        verify(reviews).completeExecution(eq(123L), eq(3L), eq("claim-token"), anyString(),
+            eq("a".repeat(64)), eq("b".repeat(64)));
+    }
+
+    @Test
+    void duplicateRequestedTradeInCompleteHistoryCannotFinalize() {
+        when(reviews.findCase(123L, 3L)).thenReturn(details("STRATEGY_FILL"));
+        when(reviews.claimExecution(123L, 3L, 120, "a".repeat(64), "b".repeat(64)))
+            .thenReturn(new StrategyPositionReviewService.ExecutionClaim("123", "claim-token", 120));
+        QuantCredential credential = new QuantCredential();
+        credential.setId(20L);
+        credential.setStatus("0");
+        credential.setRunMode("TESTNET");
+        credential.setApiKey("api-key");
+        credential.setSecretKey("secret-key");
+        credential.setSignatureType("HMAC");
+        when(credentials.selectById(20L)).thenReturn(credential);
+        QuantOrder order = new QuantOrder();
+        order.setCredentialId(20L);
+        order.setStrategyId(30L);
+        order.setStrategyInstanceId(40L);
+        order.setSymbol("BTCUSDT");
+        order.setExchangeOrderId(202L);
+        order.setExchangeCreatedAt(LocalDateTime.now(ZoneOffset.UTC).minusMinutes(1));
+        when(orders.selectOne(any(com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper.class))).thenReturn(order);
+        ExchangeGateway.TradeSnapshot fill = new ExchangeGateway.TradeSnapshot("BTCUSDT", 101L, 202L,
+            "SELL", BigDecimal.ONE, new BigDecimal("101.5"), new BigDecimal("0.01"),
+            new BigDecimal("1.5"), Instant.now(), "USDT", "BOTH");
+        when(exchange.queryTradesByOrderComplete(any(), eq("BTCUSDT"), eq(202L), any())).thenReturn(List.of(fill, fill));
+
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
+            () -> service.execute(123L, 3L, 120, "a".repeat(64), "b".repeat(64)));
+
+        verify(reviews, never()).completeExecution(anyLong(), anyLong(), anyString(), anyString(), anyString(), anyString());
+        verify(reviews).failExecution(eq(123L), eq(3L), eq("claim-token"), anyString(),
+            eq("a".repeat(64)), eq("b".repeat(64)));
+        verifyNoInteractions(journal, journalMapper, allocations);
+    }
+
 }
