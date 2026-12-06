@@ -308,6 +308,47 @@ class BinanceGatewayAdapterTest {
         assertTrue(result.trades().isEmpty());
     }
 
+    @Test
+    void splitsSaturatedOrderFillHistoryAndRejectsMismatchedOrDuplicateTrades() {
+        var queried = new java.util.ArrayList<String>();
+        var complete = BinanceGatewayAdapter.collectCompleteOrderTradeHistory(0L, 3L, 77L, (from, to) -> {
+            queried.add(from + ":" + to);
+            if (to - from >= 1) {
+                return java.util.Collections.nCopies(1000, trade(1L, "BUY"));
+            }
+            return List.of(new ExchangeGateway.TradeSnapshot("JCTUSDT", from + 1, 77L, "BUY",
+                java.math.BigDecimal.ONE, java.math.BigDecimal.ONE, java.math.BigDecimal.ZERO,
+                java.math.BigDecimal.ZERO, Instant.ofEpochMilli(from + 1), "USDT", "BOTH"));
+        });
+        assertTrue(complete.complete());
+        assertEquals(4, complete.trades().size());
+        assertEquals(7, complete.queryCount());
+        assertEquals(List.of("0:3", "0:1", "0:0", "1:1", "2:3", "2:2", "3:3"), queried);
+
+        var wrongOrder = BinanceGatewayAdapter.collectCompleteOrderTradeHistory(0L, 1L, 77L,
+            (from, to) -> List.of(new ExchangeGateway.TradeSnapshot("JCTUSDT", 1L, 78L, "BUY",
+                java.math.BigDecimal.ONE, java.math.BigDecimal.ONE, java.math.BigDecimal.ZERO,
+                java.math.BigDecimal.ZERO, Instant.ofEpochMilli(1), "USDT", "BOTH")));
+        assertFalse(wrongOrder.complete());
+        assertTrue(wrongOrder.trades().isEmpty());
+
+        var duplicate = trade(1L, "BUY");
+        var duplicated = BinanceGatewayAdapter.collectCompleteOrderTradeHistory(0L, 1L, 11L,
+            (from, to) -> List.of(duplicate));
+        assertFalse(duplicated.complete());
+    }
+
+    @Test
+    void rejectsOrderFillHistoryWhenSingleMillisecondWindowRemainsSaturated() {
+        var result = BinanceGatewayAdapter.collectCompleteOrderTradeHistory(100L, 100L, 77L,
+            (from, to) -> java.util.Collections.nCopies(1000,
+                new ExchangeGateway.TradeSnapshot("JCTUSDT", 1L, 77L, "BUY",
+                    java.math.BigDecimal.ONE, java.math.BigDecimal.ONE, java.math.BigDecimal.ZERO,
+                    java.math.BigDecimal.ZERO, Instant.ofEpochMilli(100), "USDT", "BOTH")));
+        assertFalse(result.complete());
+        assertTrue(result.trades().isEmpty());
+    }
+
     private static ExchangeGateway.TradeSnapshot trade(long id, String side) {
         return new ExchangeGateway.TradeSnapshot("JCTUSDT", id, id + 10, side, java.math.BigDecimal.ONE,
             java.math.BigDecimal.ONE, java.math.BigDecimal.ZERO, java.math.BigDecimal.ZERO, Instant.ofEpochMilli(id), null, "BOTH");
