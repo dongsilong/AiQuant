@@ -59,8 +59,35 @@ jobs:
           INSERT INTO quant_strategy_position_state
               (id, recovery_required, unsafe_recovery, updated_at)
           VALUES (1, '1', '1', CURRENT_TIMESTAMP(6));
+          CREATE TABLE quant_strategy_fill_allocation (
+              id BIGINT NOT NULL PRIMARY KEY,
+              credential_id BIGINT NOT NULL, symbol VARCHAR(32) NOT NULL,
+              exchange_trade_id BIGINT NOT NULL, exchange_order_id BIGINT NOT NULL,
+              strategy_id BIGINT NOT NULL, strategy_instance_id BIGINT NOT NULL,
+              side VARCHAR(8) NOT NULL, allocated_qty DECIMAL(20,8) NOT NULL,
+              allocated_price DECIMAL(20,8) NOT NULL, allocated_fee DECIMAL(20,8) NOT NULL,
+              allocated_fee_asset VARCHAR(20) NOT NULL, realized_pnl DECIMAL(20,8) NOT NULL,
+              trade_time DATETIME NOT NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+              UNIQUE KEY uk_strategy_exchange_fill (credential_id,symbol,exchange_trade_id)
+          ) ENGINE=InnoDB;
+          CREATE TABLE quant_strategy_order_intent (
+              credential_id BIGINT NOT NULL, symbol VARCHAR(32) NOT NULL,
+              exchange_order_id BIGINT NOT NULL, strategy_id BIGINT NOT NULL,
+              strategy_instance_id BIGINT NOT NULL, position_side VARCHAR(8) NOT NULL,
+              fill_role VARCHAR(8) NOT NULL, position_cycle_key VARCHAR(64) NOT NULL,
+              PRIMARY KEY (credential_id,symbol,exchange_order_id)
+          ) ENGINE=InnoDB;
+          INSERT INTO quant_strategy_fill_allocation
+              (id,credential_id,symbol,exchange_trade_id,exchange_order_id,strategy_id,strategy_instance_id,
+               side,allocated_qty,allocated_price,allocated_fee,allocated_fee_asset,realized_pnl,trade_time)
+          VALUES (1,2,'BTCUSDT',101,202,3,4,'BUY',1,100,0.01,'USDT',0,'2026-12-06 00:00:00');
+          INSERT INTO quant_strategy_order_intent
+              (credential_id,symbol,exchange_order_id,strategy_id,strategy_instance_id,position_side,fill_role,position_cycle_key)
+          VALUES (2,'BTCUSDT',202,3,4,'LONG','OPEN','cycle-ci-1');
           SQL
           mysql --host=127.0.0.1 --user=root quantdb < script/sql/quant/V20261206_03__strategy_position_recovery_sources.sql
+          mysql --host=127.0.0.1 --user=root quantdb < script/sql/quant/V20261206_04__strategy_fill_position_cycle_attribution.sql
+          test "$(mysql --host=127.0.0.1 --user=root --batch --skip-column-names quantdb -e "SELECT CONCAT(position_side,':',fill_role,':',position_cycle_key) FROM quant_strategy_fill_allocation WHERE id=1")" = "LONG:OPEN:cycle-ci-1"
 
       - name: Compile and run strategy market-data tests
         env:
