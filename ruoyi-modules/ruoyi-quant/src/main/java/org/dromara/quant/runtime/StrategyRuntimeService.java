@@ -2242,27 +2242,35 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
 
     private static boolean matchesReservedManualClose(ActiveRuntime runtime, QuantStrategyPositionState state,
                                                        QuantExecutionRecord record) {
-        if (state == null || record == null || runtime.position == null
-            || !Objects.equals(state.getInstanceId(), runtime.instance.getId())
-            || !"EXIT_PENDING".equalsIgnoreCase(state.getStatus())
-            || !"MANUAL_CLOSE_RESERVED".equalsIgnoreCase(state.getPendingAction())
-            || state.getPositionId() == null || !state.getPositionId().equals(runtime.position.getId())
-            || !Objects.equals(state.getPositionCycleKey(), runtime.state.getPositionCycleKey())
-            || state.getPositionQty() == null || runtime.position.getQuantity() == null
-            || state.getPositionQty().compareTo(runtime.position.getQuantity()) != 0
-            || state.getDirection() == null
-            || !state.getDirection().equalsIgnoreCase(runtime.position.getPositionSide())
-            || !("LONG".equalsIgnoreCase(state.getDirection()) || "SHORT".equalsIgnoreCase(state.getDirection()))
-            || record.getId() == null || !Objects.equals(record.getCredentialId(), runtime.credential.getId())
-            || !Objects.equals(record.getStrategyId(), runtime.strategy.getId())
-            || !Objects.equals(record.getStrategyInstanceId(), runtime.instance.getId())
-            || !runtime.symbol.getSymbol().equalsIgnoreCase(record.getSymbol())
-            || !Objects.equals(record.getPositionId(), state.getPositionId())
-            || !Objects.equals(record.getPositionCycleKey(), state.getPositionCycleKey())
+        return matchesReservedManualCloseFacts(runtime.instance, runtime.credential, runtime.strategy, runtime.symbol,
+            runtime.position, runtime.state, state, record);
+    }
+
+    static boolean matchesReservedManualCloseFacts(QuantStrategyInstance instance, QuantCredential credential,
+            QuantStrategy strategy, QuantSymbol symbol, QuantPosition position, QuantStrategyPositionState currentState,
+            QuantStrategyPositionState persistedState, QuantExecutionRecord record) {
+        if (instance == null || credential == null || strategy == null || symbol == null || position == null
+            || currentState == null || persistedState == null || record == null
+            || !Objects.equals(persistedState.getInstanceId(), instance.getId())
+            || !"EXIT_PENDING".equalsIgnoreCase(persistedState.getStatus())
+            || !"MANUAL_CLOSE_RESERVED".equalsIgnoreCase(persistedState.getPendingAction())
+            || persistedState.getPositionId() == null || !persistedState.getPositionId().equals(position.getId())
+            || !Objects.equals(persistedState.getPositionCycleKey(), currentState.getPositionCycleKey())
+            || persistedState.getPositionQty() == null || position.getQuantity() == null
+            || persistedState.getPositionQty().compareTo(position.getQuantity()) != 0
+            || persistedState.getDirection() == null
+            || !persistedState.getDirection().equalsIgnoreCase(position.getPositionSide())
+            || !("LONG".equalsIgnoreCase(persistedState.getDirection()) || "SHORT".equalsIgnoreCase(persistedState.getDirection()))
+            || record.getId() == null || !Objects.equals(record.getCredentialId(), credential.getId())
+            || !Objects.equals(record.getStrategyId(), strategy.getId())
+            || !Objects.equals(record.getStrategyInstanceId(), instance.getId())
+            || !symbol.getSymbol().equalsIgnoreCase(record.getSymbol())
+            || !Objects.equals(record.getPositionId(), persistedState.getPositionId())
+            || !Objects.equals(record.getPositionCycleKey(), persistedState.getPositionCycleKey())
             || record.getTargetQuantity() == null || record.getTargetQuantity().signum() <= 0
-            || record.getTargetQuantity().compareTo(state.getPositionQty()) > 0
-            || !Objects.equals(record.getIdempotencyKey(), state.getPendingIdempotencyKey())
-            || !Objects.equals(record.getClientOrderId(), state.getPendingClientOrderId())
+            || record.getTargetQuantity().compareTo(persistedState.getPositionQty()) > 0
+            || !Objects.equals(record.getIdempotencyKey(), persistedState.getPendingIdempotencyKey())
+            || !Objects.equals(record.getClientOrderId(), persistedState.getPendingClientOrderId())
             || !"CLOSE".equalsIgnoreCase(record.getOperationType())
             || !"RESERVED".equalsIgnoreCase(record.getExecutionStatus())
             || record.getExchangeOrderId() != null) {
