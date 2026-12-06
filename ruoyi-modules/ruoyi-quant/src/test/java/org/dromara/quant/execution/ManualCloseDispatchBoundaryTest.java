@@ -49,6 +49,9 @@ class ManualCloseDispatchBoundaryTest {
             mock(org.dromara.quant.market.AccountPositionCache.class),
             mock(org.dromara.quant.market.AccountBalanceCache.class),
             mock(TradingPreparationService.class));
+        var lease = mock(org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService.class);
+        when(lease.requireCurrentEpoch(3L, 1L, "BTCUSDT", 1L)).thenReturn(7L);
+        service.setRuntimeLease(lease);
 
         var result = service.close(command());
 
