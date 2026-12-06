@@ -235,13 +235,21 @@ CREATE TABLE `quant_strategy_position_review_case` (
   `state` varchar(16) NOT NULL DEFAULT 'PENDING',
   `created_at` datetime(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
   `reviewed_at` datetime(6) NULL DEFAULT NULL,
-  `active_case_key` varchar(160) GENERATED ALWAYS AS ((CASE WHEN (`state` IN (_utf8mb4'PENDING',_utf8mb4'APPROVED')) THEN CONCAT(`credential_id`,_utf8mb4':',`strategy_instance_id`,_utf8mb4':',`position_cycle_key`) ELSE NULL END)) STORED NULL,
+  `execution_claim_token` varchar(96) NULL DEFAULT NULL,
+  `execution_claim_until` datetime(6) NULL DEFAULT NULL,
+  `execution_started_by` bigint NULL DEFAULT NULL,
+  `execution_started_at` datetime(6) NULL DEFAULT NULL,
+  `execution_finished_by` bigint NULL DEFAULT NULL,
+  `execution_finished_at` datetime(6) NULL DEFAULT NULL,
+  `execution_result_sha256` char(64) NULL DEFAULT NULL,
+  `execution_error` varchar(500) NULL DEFAULT NULL,
+  `active_case_key` varchar(160) GENERATED ALWAYS AS ((CASE WHEN (`state` IN (_utf8mb4'PENDING',_utf8mb4'APPROVED',_utf8mb4'EXECUTING',_utf8mb4'EXECUTION_FAILED')) THEN CONCAT(`credential_id`,_utf8mb4':',`strategy_instance_id`,_utf8mb4':',`position_cycle_key`) ELSE NULL END)) STORED NULL,
   PRIMARY KEY (`case_id`) USING BTREE,
   UNIQUE INDEX `uq_position_review_active`(`active_case_key` ASC) USING BTREE,
   INDEX `idx_position_review_state`(`state` ASC, `created_at` ASC) USING BTREE,
   INDEX `idx_position_review_cycle`(`credential_id` ASC, `strategy_instance_id` ASC, `position_cycle_key` ASC) USING BTREE,
   CONSTRAINT `chk_position_review_type` CHECK (`review_type` IN (_utf8mb4'STRATEGY_FILL',_utf8mb4'EXTERNAL_ADJUSTMENT')),
-  CONSTRAINT `chk_position_review_state` CHECK (`state` IN (_utf8mb4'PENDING',_utf8mb4'APPROVED',_utf8mb4'REJECTED')),
+  CONSTRAINT `chk_position_review_state` CHECK (`state` IN (_utf8mb4'PENDING',_utf8mb4'APPROVED',_utf8mb4'EXECUTING',_utf8mb4'EXECUTION_FAILED',_utf8mb4'EXECUTED',_utf8mb4'REJECTED')),
   CONSTRAINT `chk_position_review_distinct` CHECK ((`reviewed_by` IS NULL) OR (`reviewed_by` <> `requested_by`)),
   CONSTRAINT `chk_position_review_fill_identity` CHECK (((`review_type` = _utf8mb4'STRATEGY_FILL') AND (`exchange_trade_id` IS NOT NULL) AND (`exchange_order_id` IS NOT NULL)) OR ((`review_type` = _utf8mb4'EXTERNAL_ADJUSTMENT') AND (`exchange_trade_id` IS NULL) AND (`exchange_order_id` IS NULL)))
 ) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci COMMENT = '策略持仓人工核实工单；审批不直接解除恢复门禁' ROW_FORMAT = DYNAMIC;
@@ -254,14 +262,14 @@ CREATE TABLE `quant_strategy_position_review_audit` (
   `audit_id` bigint NOT NULL,
   `case_id` bigint NOT NULL,
   `actor_id` bigint NOT NULL,
-  `action` varchar(16) NOT NULL,
+  `action` varchar(32) NOT NULL,
   `evidence_sha256` char(64) NOT NULL,
   `detail_sha256` char(64) NOT NULL,
   `created_at` datetime(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
   PRIMARY KEY (`audit_id`) USING BTREE,
   INDEX `idx_position_review_audit_case`(`case_id` ASC, `created_at` ASC) USING BTREE,
   CONSTRAINT `fk_position_review_audit_case` FOREIGN KEY (`case_id`) REFERENCES `quant_strategy_position_review_case` (`case_id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
-  CONSTRAINT `chk_position_review_audit_action` CHECK (`action` IN (_utf8mb4'REQUEST',_utf8mb4'APPROVE',_utf8mb4'REJECT'))
+  CONSTRAINT `chk_position_review_audit_action` CHECK (`action` IN (_utf8mb4'REQUEST',_utf8mb4'APPROVE',_utf8mb4'REJECT',_utf8mb4'EXECUTION_START',_utf8mb4'EXECUTION_FAILED',_utf8mb4'EXECUTION_SUCCEEDED',_utf8mb4'EXECUTION_RETRY'))
 ) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci COMMENT = '策略持仓人工核实追加式审计事件' ROW_FORMAT = DYNAMIC;
 
 -- ----------------------------
