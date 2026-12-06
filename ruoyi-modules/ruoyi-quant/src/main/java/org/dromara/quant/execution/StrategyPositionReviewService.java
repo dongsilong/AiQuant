@@ -104,6 +104,24 @@ public class StrategyPositionReviewService {
         }
     }
 
+    public CaseDetails findCase(long caseId) {
+        if (caseId <= 0) {
+            throw new IllegalArgumentException("持仓核实工单编号无效");
+        }
+        Map<String, Object> row = mapper.findCase(caseId);
+        if (row == null) {
+            throw new IllegalArgumentException("持仓核实工单不存在");
+        }
+        return new CaseDetails(value(row, "case_id"), value(row, "credential_id"),
+            value(row, "strategy_id"), value(row, "strategy_instance_id"), value(row, "position_id"),
+            value(row, "position_cycle_key"), value(row, "symbol"), value(row, "position_side"),
+            value(row, "review_type"), value(row, "exchange_trade_id"), value(row, "exchange_order_id"),
+            value(row, "position_qty_snapshot"), value(row, "position_updated_at"),
+            value(row, "requested_by"), value(row, "reviewed_by"), value(row, "evidence_sha256"),
+            value(row, "detail_sha256"), value(row, "review_evidence_sha256"),
+            value(row, "state"), value(row, "created_at"), value(row, "reviewed_at"));
+    }
+
     public List<AuditEvent> audit(long caseId) {
         if (caseId <= 0) {
             throw new IllegalArgumentException("持仓核实工单编号无效");
@@ -117,6 +135,14 @@ public class StrategyPositionReviewService {
     private static String value(Map<String, Object> row, String key) {
         Object raw = row.get(key);
         return raw == null ? null : raw.toString();
+    }
+
+    public record CaseDetails(String caseId, String credentialId, String strategyId, String instanceId,
+                              String positionId, String positionCycleKey, String symbol, String positionSide,
+                              String reviewType, String exchangeTradeId, String exchangeOrderId,
+                              String positionQuantitySnapshot, String positionUpdatedAt, String requestedBy,
+                              String reviewedBy, String evidenceSha256, String detailSha256,
+                              String reviewEvidenceSha256, String state, String createdAt, String reviewedAt) {
     }
 
     public record AuditEvent(String auditId, String caseId, String actorId, String action,
