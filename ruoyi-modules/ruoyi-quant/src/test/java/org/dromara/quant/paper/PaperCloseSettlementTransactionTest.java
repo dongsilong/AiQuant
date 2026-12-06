@@ -231,8 +231,8 @@ class PaperCloseSettlementTransactionTest {
         assertEquals(0, result.closedQuantity().compareTo(new BigDecimal("2")));
         assertEquals(0, result.fillPrice().compareTo(new BigDecimal("110")));
         assertEquals(0, result.realizedPnl().compareTo(new BigDecimal("20")));
-        assertEquals(null, jdbc.queryForObject(
-            "SELECT quantity FROM quant_position WHERE id=55", BigDecimal.class));
+        assertEquals(0, jdbc.queryForList(
+            "SELECT id FROM quant_position WHERE id=55").size());
         assertDecimal("1020", "SELECT balance FROM quant_paper_account WHERE id=92");
         assertDecimal("1020", "SELECT available_balance FROM quant_paper_account WHERE id=92");
         assertDecimal("20", "SELECT realized_pnl FROM quant_paper_account WHERE id=92");
