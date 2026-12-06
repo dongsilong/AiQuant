@@ -3108,3 +3108,10 @@ GitHub Actions：
 - 每轮最多 100 条且按创建时间排序；如果存在超过 100 条长期未领取、且本节点无对应 Runtime 的旧记录，可能挤占后续批次。本轮暂不引入复杂游标或动态实例 IN 查询，需结合真实数据量和索引验证再决定。
 - 由于当前没有扫描查询专用索引的实测证据，必须关注 operation_type + execution_status + claim_until + created_at 条件在生产数据量下的执行计划。
 - 4E-3C 仍未完成：ActiveRuntime 直接测试、保护单取消顺序、双节点竞争、部分成交/UNKNOWN/PAPER 结算故障恢复及 MySQL 事务/CAS 实测仍待完成；生产开放限制不变。
+
+### 5BB 补充 CI 结果
+
+- CI Run 434（ID 47611798461，代码 SHA 139f8ca5d4905b30867f2ddfa423b0110a62a883）SUCCESS。
+- GitHub Actions 使用 Java 25，Maven Reactor BUILD SUCCESS；定向测试共 99 项，0 failures、0 errors、0 skipped。
+- 相比前一轮 97 项定向测试，本轮新增的 RESERVED 扫描服务测试已纳入执行；现有 KlineSlopeRateStrategyTest（3 项）及 StrategyMarketDataContractTest（3 项）通过。
+- 该 CI 证明当前提交可编译且定向回归通过；不等同于 MySQL 实际执行计划、多节点并发和生产环境验证。
