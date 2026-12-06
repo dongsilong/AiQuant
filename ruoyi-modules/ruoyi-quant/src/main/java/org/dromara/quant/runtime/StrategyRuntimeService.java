@@ -2358,9 +2358,12 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                         runtime.state.setPendingOrderId(result.orderId());
                         runtime.state.setPendingClientOrderId(result.clientOrderId());
                         runtime.state.setPendingOrderTime(System.currentTimeMillis());
+                        runtime.state.setOtherRecoveryRequired(true);
+                        runtime.state.setOtherUnsafeRecovery(true);
                         runtime.state.setRecoveryRequired(true);
                         runtime.state.setUnsafeRecovery(true);
                         stateService.save(runtime.state);
+                        stateService.updateOtherRecoveryState(runtime.state.getId(), true, true);
                     }
                 }
             }
@@ -2375,17 +2378,23 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                     if (latest != null && "FAILED".equalsIgnoreCase(latest.getExecutionStatus())) {
                         runtime.state.setStatus("OPEN");
                         clearPending(runtime.state);
-                        runtime.state.setRecoveryRequired(false);
-                        runtime.state.setUnsafeRecovery(false);
+                        runtime.state.setOtherRecoveryRequired(false);
+                        runtime.state.setOtherUnsafeRecovery(false);
+                        runtime.state.setRecoveryRequired(Boolean.TRUE.equals(runtime.state.getProtectionRecoveryRequired()));
+                        runtime.state.setUnsafeRecovery(Boolean.TRUE.equals(runtime.state.getProtectionUnsafeRecovery()));
                         stateService.save(runtime.state);
+                        stateService.updateOtherRecoveryState(runtime.state.getId(), false, false);
                     } else if (latest != null && !"RESERVED".equalsIgnoreCase(latest.getExecutionStatus())) {
                         runtime.state.setStatus("EXIT_PENDING");
                         runtime.state.setPendingAction("MANUAL_CLOSE");
                         runtime.state.setPendingOrderId(latest.getExchangeOrderId());
                         runtime.state.setPendingClientOrderId(latest.getClientOrderId());
+                        runtime.state.setOtherRecoveryRequired(true);
+                        runtime.state.setOtherUnsafeRecovery(true);
                         runtime.state.setRecoveryRequired(true);
                         runtime.state.setUnsafeRecovery(true);
                         stateService.save(runtime.state);
+                        stateService.updateOtherRecoveryState(runtime.state.getId(), true, true);
                     }
                 }
             }
