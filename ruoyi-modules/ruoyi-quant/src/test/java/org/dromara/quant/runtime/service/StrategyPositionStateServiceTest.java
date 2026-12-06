@@ -31,6 +31,24 @@ class StrategyPositionStateServiceTest {
     }
 
     @Test
+    void newStateInitializesAllRecoverySourcesAndAggregateGatesToFalse() {
+        var state = new QuantStrategyPositionState();
+        state.setInstanceId(2L);
+        when(mapper.selectOne(any())).thenReturn(null);
+        when(mapper.insert(state)).thenReturn(1);
+
+        service.save(state);
+
+        assertEquals(false, state.getRecoveryRequired());
+        assertEquals(false, state.getUnsafeRecovery());
+        assertEquals(false, state.getOtherRecoveryRequired());
+        assertEquals(false, state.getOtherUnsafeRecovery());
+        assertEquals(false, state.getProtectionRecoveryRequired());
+        assertEquals(false, state.getProtectionUnsafeRecovery());
+        verify(mapper).insert(state);
+    }
+
+    @Test
     void recoverySourcesAreUpdatedIndependentlyThroughAtomicMapperMethods() {
         when(mapper.updateOtherRecoveryState(1L, false, false)).thenReturn(1);
         when(mapper.updateProtectionRecoveryState(1L, true, true)).thenReturn(1);
