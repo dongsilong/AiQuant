@@ -287,6 +287,31 @@ public class StrategyRuntimeService {
         return true;
     }
 
+    private void notifyPositionReconciliationSafely(ActiveRuntime runtime, QuantPosition previousPosition,
+                                                    BigDecimal closedQuantity, BigDecimal remainingQuantity, String reason) {
+        if (runtime.state == null || previousPosition.getId() == null
+            || runtime.state.getPositionCycleKey() == null || runtime.state.getPositionCycleKey().isBlank()
+            || previousPosition.getEntryPrice() == null || previousPosition.getEntryPrice().signum() <= 0) {
+            log.warn("持仓变化已确认，但缺少周期或开仓参考价，暂不能生成待核实通知 instanceId={} positionId={} symbol={}",
+                runtime.instance.getId(), previousPosition.getId(), runtime.symbol.getSymbol());
+            return;
+        }
+        String eventKey = "POSITION_RECONCILIATION:" + runtime.credential.getId() + ":" + previousPosition.getId()
+            + ":" + remainingQuantity.stripTrailingZeros().toPlainString();
+        Instant openTime = runtime.state.getOpenedAt() == null ? null
+            : runtime.state.getOpenedAt().atZone(ZoneId.of("Asia/Shanghai")).toInstant();
+        try {
+            notificationService.notifyPositionReconciliation(runtime.strategy, runtime.credential, runtime.instance.getId(),
+                previousPosition.getId(), runtime.state.getPositionCycleKey(), runtime.symbol.getSymbol(),
+                previousPosition.getPositionSide(), previousPosition.getQuantity(), closedQuantity, remainingQuantity,
+                previousPosition.getEntryPrice(), runtime.symbol.getQuoteAsset(), runtime.state.getMaximumReturnRate(),
+                openTime, eventKey, reason);
+        } catch (RuntimeException ex) {
+            log.error("持仓变化待核实通知处理失败 instanceId={} positionId={} symbol={}",
+                runtime.instance.getId(), previousPosition.getId(), runtime.symbol.getSymbol(), ex);
+        }
+    }
+
     private void notifyCloseSafely(ActiveRuntime runtime, String direction, BigDecimal quantity, BigDecimal entryPrice, BigDecimal closePrice,
                                    BigDecimal profitAmount, BigDecimal profitRate, String closeType, String reason) {
         try {
@@ -1362,6 +1387,9 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                                 "保护单实际子订单完整成交并与本次持仓减仓数量一致", false, BigDecimal.ZERO)) {
                                 return;
                             }
+                        } else {
+                            notifyPositionReconciliationSafely(runtime, previousPosition, closedQty,
+                                runtime.position.getQuantity(), "交易所快照确认持仓减少，但未找到数量完全匹配的成交明细");
                         }
                     }
                     if (firstExecuted != null) {
@@ -1406,6 +1434,9 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                             closeLifecycleCompleted = completeConfirmedClose(runtime, closeKlineOpenTime, previousPosition.getPositionSide(),
                                 fill.quantity(), previousPosition.getEntryPrice(), closePrice, profitAmount, profitRate,
                                 "EXCHANGE_PROTECTION", "保护单实际子订单完整成交并与本次全部平仓数量一致", false, BigDecimal.ZERO);
+                        } else {
+                            notifyPositionReconciliationSafely(runtime, previousPosition, closedQty, BigDecimal.ZERO,
+                                "交易所快照确认持仓已全部关闭，但未找到数量完全匹配的成交明细");
                         }
                     }
                     if (closeLifecycleCompleted) {
