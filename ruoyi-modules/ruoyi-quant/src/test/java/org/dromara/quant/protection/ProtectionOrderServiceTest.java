@@ -1683,17 +1683,21 @@ class ProtectionOrderServiceTest {
         old.setClientOrderId("QHARD_old");
         old.setQuantity(BigDecimal.ONE);
         java.util.concurrent.atomic.AtomicInteger oldOrderQueries = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.concurrent.atomic.AtomicReference<ExchangeGateway.ProtectionOrderRequest> replacementRequest = new java.util.concurrent.atomic.AtomicReference<>();
         when(mapper.selectList(any())).thenAnswer(call -> "WORKING".equals(old.getStatus()) ? List.of(old) : List.of());
         when(gateway.queryProtectionOrder(any(), any(), any(), any(), any())).thenAnswer(call -> {
             String clientOrderId = call.getArgument(2);
             if (old.getClientOrderId().equals(clientOrderId)) {
                 boolean firstQuery = oldOrderQueries.getAndIncrement() == 0;
-                return snapshot(55L, clientOrderId, BigDecimal.ONE, firstQuery ? "NEW" : "CANCELED", BigDecimal.ZERO);
+                return snapshot(55L, clientOrderId, old.getQuantity(), firstQuery ? "NEW" : "CANCELED", BigDecimal.ZERO, old.getStopPrice());
             }
-            return snapshot(66L, clientOrderId, new BigDecimal("0.8"), "NEW", BigDecimal.ZERO);
+            return snapshot(66L, replacementRequest.get(), "NEW", BigDecimal.ZERO);
         });
-        when(gateway.placeProtectionOrder(any())).thenAnswer(call -> new ExchangeGateway.ProtectionOrderResult(66L,
-            call.<ExchangeGateway.ProtectionOrderRequest>getArgument(0).clientOrderId(), "NEW"));
+        when(gateway.placeProtectionOrder(any())).thenAnswer(call -> {
+            var request = call.<ExchangeGateway.ProtectionOrderRequest>getArgument(0);
+            replacementRequest.set(request);
+            return new ExchangeGateway.ProtectionOrderResult(66L, request.clientOrderId(), "NEW");
+        });
 
         QuantProtectionOrder replacement = service.ensureMarginHardStop(1L, position, new BigDecimal("0.1"), true);
 
@@ -1710,17 +1714,21 @@ class ProtectionOrderServiceTest {
         old.setQuantity(BigDecimal.ONE);
         old.setStepIndex(1);
         java.util.concurrent.atomic.AtomicInteger oldOrderQueries = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.concurrent.atomic.AtomicReference<ExchangeGateway.ProtectionOrderRequest> replacementRequest = new java.util.concurrent.atomic.AtomicReference<>();
         when(mapper.selectList(any())).thenAnswer(call -> "WORKING".equals(old.getStatus()) ? List.of(old) : List.of());
         when(gateway.queryProtectionOrder(any(), any(), any(), any(), any())).thenAnswer(call -> {
             String clientOrderId = call.getArgument(2);
-            boolean previous = old.getClientOrderId().equals(clientOrderId);
-            boolean firstQuery = !previous || oldOrderQueries.getAndIncrement() == 0;
-            return new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", previous ? 55L : 66L, clientOrderId,
-                previous && !firstQuery ? "CANCELED" : "NEW", "SELL", "BOTH", "STOP_MARKET",
-                previous ? BigDecimal.ONE : new BigDecimal("0.8"), new BigDecimal("105"), Instant.now(), BigDecimal.ZERO);
+            if (old.getClientOrderId().equals(clientOrderId)) {
+                boolean firstQuery = oldOrderQueries.getAndIncrement() == 0;
+                return snapshot(55L, clientOrderId, old.getQuantity(), firstQuery ? "NEW" : "CANCELED", BigDecimal.ZERO, old.getStopPrice());
+            }
+            return snapshot(66L, replacementRequest.get(), "NEW", BigDecimal.ZERO);
         });
-        when(gateway.placeProtectionOrder(any())).thenAnswer(call -> new ExchangeGateway.ProtectionOrderResult(66L,
-            call.<ExchangeGateway.ProtectionOrderRequest>getArgument(0).clientOrderId(), "NEW"));
+        when(gateway.placeProtectionOrder(any())).thenAnswer(call -> {
+            var request = call.<ExchangeGateway.ProtectionOrderRequest>getArgument(0);
+            replacementRequest.set(request);
+            return new ExchangeGateway.ProtectionOrderResult(66L, request.clientOrderId(), "NEW");
+        });
 
         service.syncStrategyProtections(1L, position, BigDecimal.ONE, List.of(stopSignal("STEP_TP", "105")), null, true);
 
@@ -2232,6 +2240,16 @@ class ProtectionOrderServiceTest {
     private ExchangeGateway.ProtectionOrderSnapshot snapshot(Long id, String clientId, BigDecimal qty, String status, BigDecimal filled) {
         return new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", id, clientId, status, "SELL", "BOTH", "STOP_MARKET", qty, new BigDecimal("99"), Instant.now(), filled,
             true, false);
+    }
+
+    private ExchangeGateway.ProtectionOrderSnapshot snapshot(Long id, String clientId, BigDecimal qty, String status, BigDecimal filled, BigDecimal triggerPrice) {
+        return new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", id, clientId, status, "SELL", "BOTH", "STOP_MARKET", qty, triggerPrice, Instant.now(), filled,
+            true, false);
+    }
+
+    private ExchangeGateway.ProtectionOrderSnapshot snapshot(Long id, ExchangeGateway.ProtectionOrderRequest request, String status, BigDecimal filled) {
+        return new ExchangeGateway.ProtectionOrderSnapshot(request.symbol(), id, request.clientOrderId(), status, request.side(), request.positionSide(),
+            request.orderType(), request.quantity(), request.stopPrice(), Instant.now(), filled, true, false);
     }
 
     private QuantProtectionOrder order() {
