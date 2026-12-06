@@ -26,6 +26,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @Tag("dev")
@@ -171,8 +172,8 @@ class ManualCloseReservationMySqlIntegrationTest {
                  "SELECT execution_status, claim_token, claim_until FROM quant_execution_record WHERE id=" + RECORD_ID)) {
             assertTrue(result.next());
             assertEquals("PENDING", result.getString(1));
-            assertEquals(null, result.getString(2));
-            assertEquals(null, result.getTimestamp(3));
+            assertNull(result.getString(2));
+            assertNull(result.getTimestamp(3));
         } catch (Exception ex) {
             throw new IllegalStateException(ex);
         }
