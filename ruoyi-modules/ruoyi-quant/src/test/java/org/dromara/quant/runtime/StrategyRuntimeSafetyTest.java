@@ -1039,6 +1039,7 @@ class StrategyRuntimeSafetyTest {
             var position = (QuantPosition) ReflectionTestUtils.getField(f.runtime, "position");
             var state = (QuantStrategyPositionState) ReflectionTestUtils.getField(f.runtime, "state");
             position.setMarkPrice(new BigDecimal("100"));
+            when(f.protection.confirmedStep(any(), any())).thenReturn(0);
             doAnswer(call -> {
                 QuantPosition snapshot = call.getArgument(1);
                 quantities.add(snapshot.getQuantity());
