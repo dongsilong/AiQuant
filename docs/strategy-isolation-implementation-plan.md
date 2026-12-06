@@ -2571,3 +2571,34 @@ Run 387（`47548105113`，commit `98b826bb47f3cf23fde9c4d854407c3a31f2fd81`）�
 
 - 总体代码/方案进度：38.3%，按 12 阶段等权计算：`(4 + 0.60) / 12`。
 - 完整验收进度：33.3%；阶段 4 尚未最终验收。
+
+
+## 5AQ. RESERVED 复用候选的 Runtime 消费与人工身份边界核验（2026-12-06）
+
+### 核验结果
+
+1. `QuantExecutionRecord.executionStatus` 注释包含 `RESERVED`，但 `ExecutionRecordService.tryCreatePending(...)` 当前只创建 `PENDING`；该服务没有现成的 RESERVED 创建/领取 API。
+2. `ExecutionRecoveryService` 查询状态限定为 `PENDING/UNKNOWN/CONFIRMED`，`QuantExecutionRecordMapper.xml` 的订单恢复状态迁移也主要限定这些已派发状态。当前没有证据显示 RESERVED 已经有独立消费流程。
+3. `TradeExecutionController.close(...)` 只把请求交给 `TradeExecutionApplicationService.closeByUser(...)`。
+4. `TradeExecutionApplicationService.assertOwner(...)` 已使用 `LoginHelper.getUserId()` 校验凭证所有权，因此可信操作者身份在当前服务边界可获取；人工退出记录的 requested_by 应直接从登录上下文读取，不能信任请求体。
+5. `StrategyRuntimeService` 的行情决策流程在检查 `runtime.hasPendingAction()` 后会直接返回；这会暂停策略入场/出场和保护同步。若只把 `pending_action` 设置成 MANUAL_CLOSE 而不增加专用消费分支，命令将不会执行，Runtime 只会持续暂停。
+6. `StrategyRuntimeService` 维护按 instanceId 索引的 ActiveRuntime；已有有效租约快照和退出协调门禁。策略定向人工退出命令必须由对应 ActiveRuntime 的当前持有者消费，不能由 Controller 请求线程绕过 Runtime 租约直接调用 `closeByRuntime`。
+
+### 方案约束收敛
+
+- 继续优先复用 `quant_execution_record` 的主键、credential + idempotency 唯一键和 RESERVED 状态；暂不设计新命令表。
+- 复用 `quant_strategy_position_state` 当前周期行作为互斥门禁，但需在 Runtime 的 pending-action 快速返回之前加入对“专用人工命令 + RESERVED 记录”的处理分支。
+- 命令领取不能只更新 RESERVED 为 PENDING：PENDING 会被订单恢复器解释为已进入交易执行阶段。必须在真正建立派发票据、预派发意图并准备进入交易所请求时，才完成 RESERVED -> PENDING 的原子迁移。
+- RESERVED 期间若请求拒绝、周期变更、数量不足或安全门禁不通过，必须以条件更新将命令置为 FAILED/REJECTED 并恢复 position_state 的互斥字段；只有确认该命令尚未进入派发阶段且持仓周期/版本仍匹配时才允许释放。
+- RESERVED -> PENDING 后，无论节点重启、订单 UNKNOWN、部分成交或订单恢复失败，都继续保留原执行账本记录和持仓阻断，不允许按命令过期时间自动释放。
+- 由于当前执行账本的实体、Mapper 和恢复器并未实现 RESERVED 消费协议，当前结论是“具备低成本复用基础”，不是“现有功能已经支持人工命令”。
+
+### 下一步具体工作
+
+1. 等待/定位用户指定的 `script/sql/quant/quant_db_表结构.sql` 权威文件；继续从当前代码核对手动平仓请求、持仓状态迁移、Runtime pending-action 和 LIVE 派发事务。
+2. 先设计并测试 RESERVED 创建/取消/领取/升级 PENDING 的状态迁移和 SQL CAS，不新增表。
+3. 设计 Runtime 命令消费入口，并证明只有有效 lease epoch 的 ActiveRuntime 可以派发。
+4. 完成后再改 API 可选策略身份字段、持仓周期验证和 requested_by 审计字段；账户级人工平仓路径不变。
+5. 若权威 SQL 显示现有表无法保存必要事实，再评估最小字段增量；只有证明无法通过现有执行账本和持仓状态表安全实现，才重新考虑新增表。
+
+本轮没有新增生产代码或 SQL，没有新增 CI。最近 Run 390（47548782760）仍是最近可确认的 Java 25 定向成功结果，88 项测试通过；本轮静态审查不计入测试验收。
