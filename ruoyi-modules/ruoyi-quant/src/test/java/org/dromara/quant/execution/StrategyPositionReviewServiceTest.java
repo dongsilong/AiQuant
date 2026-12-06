@@ -122,6 +122,20 @@ class StrategyPositionReviewServiceTest {
     }
 
     @Test
+    void executionClaimAuditFailureRollsBackClaim() {
+        caseOwner(3L);
+        when(mapper.findCase(123L)).thenReturn(Map.of("credential_id", 20L, "state", "APPROVED"));
+        when(mapper.claimExecution(eq(123L), eq(3L), anyString(), eq(120), eq(3L), eq(false))).thenReturn(1);
+
+        assertThrows(IllegalStateException.class, () -> service.claimExecution(123L, 3L, 120, "a".repeat(64), "b".repeat(64)));
+
+        verify(mapper).claimExecution(eq(123L), eq(3L), anyString(), eq(120), eq(3L), eq(false));
+        verify(mapper).appendAudit(anyLong(), eq(123L), eq(3L), eq("EXECUTION_START"), anyString(), anyString());
+        verify(manager).rollback(status);
+        verify(manager, never()).commit(any());
+    }
+
+    @Test
     void requesterCannotClaimExecutionEvenWhenCaseWasApproved() {
         caseOwner(2L);
         when(mapper.findCase(123L)).thenReturn(Map.of("credential_id", 20L, "state", "APPROVED"));
