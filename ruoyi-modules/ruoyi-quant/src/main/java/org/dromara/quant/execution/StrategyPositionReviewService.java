@@ -134,6 +134,54 @@ public class StrategyPositionReviewService {
         }
     }
 
+    /**
+     * Atomically claim an approved or retryable review case. This does not verify fills
+     * and must never be interpreted as successful reconciliation.
+     */
+    public ExecutionClaim claimExecution(long caseId, long actorId, int leaseSeconds, String evidenceHash, String detailHash) {
+        if (caseId <= 0 || leaseSeconds < 30 || leaseSeconds > 900) {
+            throw new IllegalArgumentException("核实工单编号或执行租约时长无效");
+        }
+        validateActor(actorId);
+        String evidence = hash(evidenceHash);
+        String detail = hash(detailHash);
+        assertCaseOwner(caseId, actorId);
+        String claimToken = java.util.UUID.randomUUID().toString();
+        tx.executeWithoutResult(status -> {
+            Map<String, Object> current = mapper.findCase(caseId);
+            String previousState = current == null ? null : value(current, "state");
+            if (!"APPROVED".equals(previousState) && !"EXECUTION_FAILED".equals(previousState)
+                && !"EXECUTING".equals(previousState)) {
+                throw new IllegalStateException("只有已批准或可恢复的执行工单才能领取");
+            }
+            if (mapper.claimExecution(caseId, actorId, claimToken, leaseSeconds, actorId, isSuperAdmin(actorId)) != 1) {
+                throw new IllegalStateException("工单已被其他执行者领取、租约尚未过期或凭证权限已变化");
+            }
+            append(caseId, actorId, "EXECUTION_FAILED".equals(previousState) ? "EXECUTION_RETRY" : "EXECUTION_START", evidence, detail);
+        });
+        return new ExecutionClaim(Long.toString(caseId), claimToken, leaseSeconds);
+    }
+
+    /** Persist a failed attempt only while the caller still owns the execution lease. */
+    public void failExecution(long caseId, long actorId, String claimToken, String error, String evidenceHash, String detailHash) {
+        if (caseId <= 0 || claimToken == null || claimToken.isBlank() || claimToken.length() > 96
+            || error == null || error.isBlank()) {
+            throw new IllegalArgumentException("执行失败记录缺少有效的工单、领取令牌或错误原因");
+        }
+        validateActor(actorId);
+        String evidence = hash(evidenceHash);
+        String detail = hash(detailHash);
+        String safeError = error.replaceAll("[\\\\r\\\\n\\\\t]", " ").trim();
+        if (safeError.length() > 500) safeError = safeError.substring(0, 500);
+        assertCaseOwner(caseId, actorId);
+        tx.executeWithoutResult(status -> {
+            if (mapper.failExecution(caseId, claimToken, actorId, safeError, evidence) != 1) {
+                throw new IllegalStateException("执行租约已失效，拒绝覆盖其他执行者的结果");
+            }
+            append(caseId, actorId, "EXECUTION_FAILED", evidence, detail);
+        });
+    }
+
     public CaseDetails findCase(long caseId, long actorId) {
         if (caseId <= 0) {
             throw new IllegalArgumentException("持仓核实工单编号无效");
@@ -167,6 +215,9 @@ public class StrategyPositionReviewService {
     private static String value(Map<String, Object> row, String key) {
         Object raw = row.get(key);
         return raw == null ? null : raw.toString();
+    }
+
+    public record ExecutionClaim(String caseId, String claimToken, int leaseSeconds) {
     }
 
     public record CaseDetails(String caseId, String credentialId, String strategyId, String instanceId,
