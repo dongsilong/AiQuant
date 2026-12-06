@@ -115,6 +115,22 @@ class StrategyPositionStateServiceTest {
     }
 
     @Test
+    void protectionRecoveryCanBeClearedWithoutTouchingOrdinaryRecoverySource() {
+        var state = state("CLOSED", null, true, true);
+        state.setPositionQty(BigDecimal.ZERO);
+        state.setPositionId(7L);
+        state.setPositionCycleKey("cycle");
+        state.setUpdatedAt(java.time.LocalDateTime.of(2026, 12, 6, 12, 0));
+
+        when(mapper.clearProtectionRecoveryStateIfUnchanged(1L, 7L, "cycle", state.getUpdatedAt())).thenReturn(1);
+
+        org.junit.jupiter.api.Assertions.assertTrue(service.clearProtectionRecoveryStateIfUnchanged(state));
+
+        verify(mapper).clearProtectionRecoveryStateIfUnchanged(1L, 7L, "cycle", state.getUpdatedAt());
+        verify(mapper, never()).updateOtherRecoveryState(anyLong(), anyBoolean(), anyBoolean());
+    }
+
+    @Test
     void markClosedClearsRecoveryFlagsForConfirmedCleanup() {
         var state = state("OPEN", "CLOSE", true, true);
         when(mapper.updateById(any(QuantStrategyPositionState.class))).thenReturn(1);
