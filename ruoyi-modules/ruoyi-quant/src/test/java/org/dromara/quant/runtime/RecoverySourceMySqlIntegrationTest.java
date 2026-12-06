@@ -1,0 +1,102 @@
+package org.dromara.quant.runtime;
+
+import org.apache.ibatis.builder.xml.XMLMapperBuilder;
+import org.apache.ibatis.datasource.unpooled.UnpooledDataSource;
+import org.apache.ibatis.mapping.Environment;
+import org.apache.ibatis.session.SqlSession;
+import org.apache.ibatis.session.SqlSessionFactory;
+import org.apache.ibatis.session.SqlSessionFactoryBuilder;
+import org.apache.ibatis.transaction.jdbc.JdbcTransactionFactory;
+import org.dromara.quant.runtime.mapper.QuantStrategyPositionStateMapper;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+
+import javax.sql.DataSource;
+import java.io.InputStream;
+import java.sql.Connection;
+import java.sql.Statement;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+@Tag("dev")
+@EnabledIfEnvironmentVariable(named = "QUANT_MYSQL_URL", matches = ".+")
+class RecoverySourceMySqlIntegrationTest {
+
+    private SqlSessionFactory sessionFactory;
+    private DataSource dataSource;
+
+    @BeforeEach
+    void setUp() throws Exception {
+        dataSource = new UnpooledDataSource("com.mysql.cj.jdbc.Driver",
+            System.getenv("QUANT_MYSQL_URL"),
+            System.getenv("QUANT_MYSQL_USER"),
+            System.getenv("QUANT_MYSQL_PASSWORD"));
+        try (Connection connection = dataSource.getConnection(); Statement statement = connection.createStatement()) {
+            statement.executeUpdate("DELETE FROM quant_strategy_position_state WHERE id=2");
+            statement.executeUpdate("""
+                INSERT INTO quant_strategy_position_state
+                    (id, recovery_required, unsafe_recovery, updated_at)
+                VALUES (2, '0', '0', CURRENT_TIMESTAMP(6))
+                ON DUPLICATE KEY UPDATE recovery_required='0', unsafe_recovery='0',
+                    other_recovery_required='0', other_unsafe_recovery='0',
+                    protection_recovery_required='0', protection_unsafe_recovery='0'
+                """);
+        }
+        var configuration = new org.apache.ibatis.session.Configuration(
+            new Environment("recovery-source-mysql-test", new JdbcTransactionFactory(), dataSource));
+        try (InputStream mapperXml = getClass().getClassLoader()
+            .getResourceAsStream("mapper/quant/QuantStrategyPositionStateMapper.xml")) {
+            if (mapperXml == null) throw new IllegalStateException("未找到 QuantStrategyPositionStateMapper.xml");
+            new XMLMapperBuilder(mapperXml, configuration, "mapper/quant/QuantStrategyPositionStateMapper.xml",
+                configuration.getSqlFragments()).parse();
+        }
+        sessionFactory = new SqlSessionFactoryBuilder().build(configuration);
+    }
+
+    @Test
+    void migrationBackfillsLegacyAggregateFlagsIntoOrdinarySource() throws Exception {
+        try (Connection connection = dataSource.getConnection(); Statement statement = connection.createStatement();
+             var result = statement.executeQuery("""
+                 SELECT other_recovery_required, other_unsafe_recovery,
+                        protection_recovery_required, protection_unsafe_recovery,
+                        recovery_required, unsafe_recovery
+                 FROM quant_strategy_position_state WHERE id=1
+                 """)) {
+            assertTrue(result.next(), "迁移前的历史恢复记录必须保留");
+            assertEquals("1", result.getString(1));
+            assertEquals("1", result.getString(2));
+            assertEquals("0", result.getString(3));
+            assertEquals("0", result.getString(4));
+            assertEquals("1", result.getString(5));
+            assertEquals("1", result.getString(6));
+        }
+    }
+
+    @Test
+    void mysqlAtomicUpdatesKeepRecoverySourcesIndependent() throws Exception {
+        try (SqlSession session = sessionFactory.openSession(true)) {
+            var mapper = session.getMapper(QuantStrategyPositionStateMapper.class);
+            assertEquals(1, mapper.updateOtherRecoveryState(2L, true, true));
+            assertEquals(1, mapper.updateProtectionRecoveryState(2L, true, false));
+            assertEquals(1, mapper.updateOtherRecoveryState(2L, false, false));
+        }
+        try (Connection connection = dataSource.getConnection(); Statement statement = connection.createStatement();
+             var result = statement.executeQuery("""
+                 SELECT other_recovery_required, other_unsafe_recovery,
+                        protection_recovery_required, protection_unsafe_recovery,
+                        recovery_required, unsafe_recovery
+                 FROM quant_strategy_position_state WHERE id=2
+                 """)) {
+            assertTrue(result.next());
+            assertEquals("0", result.getString(1));
+            assertEquals("0", result.getString(2));
+            assertEquals("1", result.getString(3));
+            assertEquals("0", result.getString(4));
+            assertEquals("1", result.getString(5));
+            assertEquals("0", result.getString(6));
+        }
+    }
+}
