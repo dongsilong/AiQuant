@@ -102,18 +102,20 @@ SET recovery_attempts=COALESCE(recovery_attempts,0)+1,
 WHERE id=#{id} AND operation_type='CLOSE' AND execution_status='CONFIRMED'
   AND (paper_settled IS NULL OR paper_settled=0)
   AND (last_recovery_at IS NULL OR last_recovery_at<=#{staleBefore})]]></update>
-    <select id="findReservedManualCloses" resultType="org.dromara.quant.execution.domain.QuantExecutionRecord" timeout="3"><![CDATA[SELECT *
-FROM quant_execution_record
-WHERE operation_type='CLOSE' AND execution_status='RESERVED'
-  AND strategy_instance_id IN
-  <foreach collection="instanceIds" item="instanceId" open="(" separator="," close=")">#{instanceId}</foreach>
-  AND strategy_id IS NOT NULL AND strategy_instance_id IS NOT NULL
-  AND symbol IS NOT NULL AND position_id IS NOT NULL
-  AND position_cycle_key IS NOT NULL AND target_quantity > 0
-  AND idempotency_key IS NOT NULL AND client_order_id IS NOT NULL
-  AND (claim_token IS NULL OR claim_until IS NULL OR claim_until <= #{now})
-ORDER BY created_at ASC, id ASC
-LIMIT #{limit}]]></select>
+    <select id="findReservedManualCloses" resultType="org.dromara.quant.execution.domain.QuantExecutionRecord" timeout="3">
+        SELECT *
+        FROM quant_execution_record
+        WHERE operation_type='CLOSE' AND execution_status='RESERVED'
+          AND strategy_instance_id IN
+          <foreach collection="instanceIds" item="instanceId" open="(" separator="," close=")">#{instanceId}</foreach>
+          AND strategy_id IS NOT NULL AND strategy_instance_id IS NOT NULL
+          AND symbol IS NOT NULL AND position_id IS NOT NULL
+          AND position_cycle_key IS NOT NULL AND target_quantity > 0
+          AND idempotency_key IS NOT NULL AND client_order_id IS NOT NULL
+          AND (claim_token IS NULL OR claim_until IS NULL OR claim_until &lt;= #{now})
+        ORDER BY created_at ASC, id ASC
+        LIMIT #{limit}
+    </select>
     <select id="strandedRecoveredDispatches" resultType="org.dromara.quant.execution.domain.QuantExecutionRecord" timeout="3"><![CDATA[SELECT e.id, e.credential_id AS credentialId,
        e.symbol, e.idempotency_key AS idempotencyKey,
        e.client_order_id AS clientOrderId,
