@@ -74,6 +74,7 @@ class StrategyPositionReviewServiceTest {
 
         service.approve(123L, 3L, evidence, detail);
 
+        verify(mapper).findCase(123L);
         verify(mapper).approve(123L, 3L, evidence, 3L, false);
         verify(mapper).appendAudit(anyLong(), eq(123L), eq(3L), eq("APPROVE"), eq(evidence), eq(detail));
         verify(manager).commit(status);
@@ -89,6 +90,7 @@ class StrategyPositionReviewServiceTest {
 
         assertThrows(IllegalStateException.class, () -> service.approve(123L, 3L, evidence, detail));
 
+        verify(mapper).findCase(123L);
         verify(manager).rollback(status);
         verify(manager, never()).commit(any());
     }
