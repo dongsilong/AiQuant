@@ -76,7 +76,6 @@ class ManualCloseReservationMySqlIntegrationTest {
                         last_recovery_at DATETIME NULL,
                         paper_settled CHAR(1) NOT NULL DEFAULT '0',
                         updated_at DATETIME NOT NULL,
-                        paper_close_price DECIMAL(32,16) NULL,
                         PRIMARY KEY (id),
                         UNIQUE KEY uk_quant_execution_idempotency (credential_id,idempotency_key),
                         KEY idx_quant_execution_status (execution_status,updated_at),
