@@ -230,6 +230,12 @@ public class PaperTradingService {
         if ("FAILED".equalsIgnoreCase(record.getExecutionStatus())) {
             throw new IllegalStateException("PAPER 平仓执行已失败，禁止结算平仓");
         }
+        if (positionId == null || quantity == null || quantity.signum() <= 0
+            || record.getTargetQuantity() == null || record.getTargetQuantity().compareTo(quantity) != 0
+            || record.getPositionId() != null && !record.getPositionId().equals(positionId)
+            || record.getPositionId() == null && record.getStrategyInstanceId() == null) {
+            throw new IllegalStateException("PAPER 平仓请求与持久化持仓上下文不匹配，禁止结算");
+        }
         if (!"CONFIRMED".equalsIgnoreCase(record.getExecutionStatus())) {
             throw new IllegalStateException("PAPER 平仓执行尚未确认，禁止结算平仓");
         }
