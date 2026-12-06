@@ -136,6 +136,22 @@ public class ExecutionRecordService {
     /**
      * 把执行记录更新为已确认并保存交易所订单状态。
      */
+    /** PAPER 平仓在确认前原子保存本地成交价格；PAPER 不存在交易所订单号。 */
+    public void acceptedPaperClose(QuantExecutionRecord entity, java.math.BigDecimal closePrice) {
+        if (entity == null || entity.getId() == null || !"CLOSE".equalsIgnoreCase(entity.getOperationType())
+            || closePrice == null || closePrice.signum() <= 0) {
+            throw new IllegalArgumentException("PAPER 平仓成交事实无效");
+        }
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
+        if (mapper.markPaperCloseAccepted(entity.getId(), entity.getCredentialId(), entity.getIdempotencyKey(), closePrice, now) != 1) {
+            throw new IllegalStateException("PAPER 平仓成交价格未能与确认状态原子持久化，禁止继续结算");
+        }
+        entity.setPaperClosePrice(closePrice);
+        entity.setExecutionStatus("CONFIRMED");
+        entity.setExchangeOrderStatus("FILLED");
+        entity.setUpdatedAt(now);
+    }
+
     public void accepted(QuantExecutionRecord entity, Long exchangeOrderId, String exchangeStatus) {
         String status = exchangeStatus == null ? "ACCEPTED" : exchangeStatus;
         LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
