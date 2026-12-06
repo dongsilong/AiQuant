@@ -87,6 +87,35 @@ public class ExecutionRecordService {
     }
 
     /**
+     * 在首次外部派发之前，将已领取的策略人工平仓命令原子升级为 PENDING。
+     * 只有 claim token 仍有效且完整命令上下文完全匹配时，才允许进入订单恢复生命周期。
+     */
+    public boolean promoteReservedManualClose(QuantExecutionRecord record, String claimToken, LocalDateTime now) {
+        if (record == null || record.getId() == null || record.getCredentialId() == null
+            || record.getStrategyId() == null || record.getStrategyInstanceId() == null
+            || record.getSymbol() == null || record.getPositionId() == null
+            || record.getPositionCycleKey() == null || record.getTargetQuantity() == null
+            || record.getIdempotencyKey() == null || record.getClientOrderId() == null
+            || !"CLOSE".equalsIgnoreCase(record.getOperationType())
+            || !"RESERVED".equalsIgnoreCase(record.getExecutionStatus())
+            || claimToken == null || claimToken.isBlank()
+            || !claimToken.equals(record.getClaimToken()) || now == null
+            || record.getClaimUntil() == null || !record.getClaimUntil().isAfter(now)) {
+            return false;
+        }
+        if (mapper.promoteReservedManualClose(record.getId(), record.getCredentialId(), record.getStrategyId(),
+            record.getStrategyInstanceId(), record.getSymbol(), record.getPositionId(), record.getPositionCycleKey(),
+            record.getTargetQuantity(), record.getIdempotencyKey(), record.getClientOrderId(), claimToken, now) != 1) {
+            return false;
+        }
+        record.setExecutionStatus("PENDING");
+        record.setClaimToken(null);
+        record.setClaimUntil(null);
+        record.setUpdatedAt(now);
+        return true;
+    }
+
+    /**
      * 把执行记录更新为已确认并保存交易所订单状态。
      */
     public void accepted(QuantExecutionRecord entity, Long exchangeOrderId, String exchangeStatus) {
