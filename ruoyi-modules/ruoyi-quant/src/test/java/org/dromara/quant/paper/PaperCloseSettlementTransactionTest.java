@@ -209,6 +209,43 @@ class PaperCloseSettlementTransactionTest {
         verify(executions, times(1)).updateById(record);
     }
 
+    @Test
+    void successfulFullCloseDeletesPositionAndSettlesAccountAndExecutionAtomically() {
+        record.setTargetQuantity(new BigDecimal("2"));
+        when(positions.deleteById(55L)).thenAnswer(invocation ->
+            jdbc.update("DELETE FROM quant_position WHERE id=?", invocation.getArgument(0, Long.class)));
+        when(executions.updateById(record)).thenAnswer(invocation -> jdbc.update("""
+            UPDATE quant_execution_record
+            SET paper_settled=?, paper_close_price=?, paper_closed_quantity=?,
+                paper_realized_pnl=?, paper_close_time=?, execution_status=?,
+                exchange_order_status=?, updated_at=?
+            WHERE id=?
+            """, record.getPaperSettled(), record.getPaperClosePrice(),
+            record.getPaperClosedQuantity(), record.getPaperRealizedPnl(),
+            record.getPaperCloseTime(), record.getExecutionStatus(),
+            record.getExchangeOrderStatus(), record.getUpdatedAt(), record.getId()));
+
+        var result = transaction.execute(status ->
+            service.settlePaperExecution(10L, "CLOSE:55", 55L, new BigDecimal("2"), new BigDecimal("110")));
+
+        assertEquals(0, result.closedQuantity().compareTo(new BigDecimal("2")));
+        assertEquals(0, result.fillPrice().compareTo(new BigDecimal("110")));
+        assertEquals(0, result.realizedPnl().compareTo(new BigDecimal("20")));
+        assertEquals(null, jdbc.queryForObject(
+            "SELECT quantity FROM quant_position WHERE id=55", BigDecimal.class));
+        assertDecimal("1020", "SELECT balance FROM quant_paper_account WHERE id=92");
+        assertDecimal("1020", "SELECT available_balance FROM quant_paper_account WHERE id=92");
+        assertDecimal("20", "SELECT realized_pnl FROM quant_paper_account WHERE id=92");
+        assertEquals(true, jdbc.queryForObject(
+            "SELECT paper_settled FROM quant_execution_record WHERE id=105", Boolean.class));
+        assertDecimal("2", "SELECT paper_closed_quantity FROM quant_execution_record WHERE id=105");
+        assertDecimal("20", "SELECT paper_realized_pnl FROM quant_execution_record WHERE id=105");
+        verify(positions, times(1)).deleteById(55L);
+        verify(atomic, times(1)).settleClose(92L, new BigDecimal("20"),
+            new BigDecimal("20.0000000000000000"), BigDecimal.ZERO);
+        verify(executions, times(1)).updateById(record);
+    }
+
     private void assertDecimal(String expected, String sql) {
         assertEquals(0, jdbc.queryForObject(sql, BigDecimal.class).compareTo(new BigDecimal(expected)));
     }
