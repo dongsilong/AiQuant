@@ -81,4 +81,7 @@ public interface QuantExecutionRecordMapper extends BaseMapperPlus<QuantExecutio
     java.util.List<QuantExecutionRecord> strandedRecoveredDispatches();
 
     int recordRecoveryAttempt(@Param("id") Long id, @Param("now") LocalDateTime now);
+
+    int claimPaperCloseRecovery(@Param("id") Long id, @Param("now") LocalDateTime now,
+                                @Param("staleBefore") LocalDateTime staleBefore);
 }
