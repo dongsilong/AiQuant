@@ -15,7 +15,8 @@ WHERE id=#{id} AND instance_id=#{instanceId} AND version=#{version}
   AND status='OPEN_PENDING' AND pending_action='OPEN'
   AND pending_idempotency_key=#{key} AND pending_client_order_id=#{clientOrderId}
   AND pending_order_id IS NULL AND position_id IS NULL
-  AND position_cycle_key=#{cycleKey} AND position_qty>0]]></update>
+  AND position_cycle_key=#{cycleKey} AND position_qty>0
+  AND other_recovery_required='1' AND other_unsafe_recovery='1']]></update>
     <update id="reserveManualClose" timeout="3"><![CDATA[UPDATE quant_strategy_position_state
 SET status='EXIT_PENDING', pending_action='MANUAL_CLOSE_RESERVED',
     pending_idempotency_key=#{key}, pending_client_order_id=#{clientOrderId},
