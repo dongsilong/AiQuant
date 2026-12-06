@@ -122,6 +122,17 @@ class StrategyPositionReviewServiceTest {
     }
 
     @Test
+    void requesterCannotClaimExecutionEvenWhenCaseWasApproved() {
+        caseOwner(2L);
+        when(mapper.findCase(123L)).thenReturn(Map.of("credential_id", 20L, "state", "APPROVED"));
+        when(mapper.claimExecution(eq(123L), eq(2L), anyString(), eq(120), eq(2L), eq(false))).thenReturn(0);
+        assertThrows(IllegalStateException.class, () -> service.claimExecution(123L, 2L, 120, "a".repeat(64), "b".repeat(64)));
+        verify(mapper).claimExecution(eq(123L), eq(2L), anyString(), eq(120), eq(2L), eq(false));
+        verify(mapper, never()).appendAudit(anyLong(), anyLong(), anyLong(), anyString(), anyString(), anyString());
+        verify(manager).rollback(status);
+    }
+
+    @Test
     void executionClaimRejectsUnapprovedCase() {
         caseOwner(3L);
         when(mapper.findCase(123L)).thenReturn(Map.of("credential_id", 20L, "state", "PENDING"));
