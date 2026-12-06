@@ -157,7 +157,7 @@ public class StrategyPositionReviewService {
             if (mapper.claimExecution(caseId, actorId, claimToken, leaseSeconds, actorId, isSuperAdmin(actorId)) != 1) {
                 throw new IllegalStateException("工单已被其他执行者领取、租约尚未过期或凭证权限已变化");
             }
-            append(caseId, actorId, "EXECUTION_FAILED".equals(previousState) ? "EXECUTION_RETRY" : "EXECUTION_START", evidence, detail);
+            append(caseId, actorId, ("EXECUTION_FAILED".equals(previousState) || "EXECUTING".equals(previousState)) ? "EXECUTION_RETRY" : "EXECUTION_START", evidence, detail);
         });
         return new ExecutionClaim(Long.toString(caseId), claimToken, leaseSeconds);
     }
