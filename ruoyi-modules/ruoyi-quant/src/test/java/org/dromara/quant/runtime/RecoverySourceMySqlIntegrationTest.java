@@ -17,6 +17,9 @@ import javax.sql.DataSource;
 import java.io.InputStream;
 import java.sql.Connection;
 import java.sql.Statement;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -72,6 +75,49 @@ class RecoverySourceMySqlIntegrationTest {
             assertEquals("0", result.getString(4));
             assertEquals("1", result.getString(5));
             assertEquals("1", result.getString(6));
+        }
+    }
+
+    @Test
+    void concurrentMysqlUpdatesPreserveBothRecoverySourcesAndAggregateGates() throws Exception {
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch start = new CountDownLatch(1);
+        var executor = Executors.newFixedThreadPool(2);
+        try {
+            var ordinary = executor.submit(() -> updateAfterBarrier(ready, start, true));
+            var protection = executor.submit(() -> updateAfterBarrier(ready, start, false));
+            assertTrue(ready.await(5, TimeUnit.SECONDS));
+            start.countDown();
+            assertEquals(1, ordinary.get(10, TimeUnit.SECONDS));
+            assertEquals(1, protection.get(10, TimeUnit.SECONDS));
+        } finally {
+            executor.shutdownNow();
+        }
+        try (Connection connection = dataSource.getConnection(); Statement statement = connection.createStatement();
+             var result = statement.executeQuery("""
+                 SELECT other_recovery_required, other_unsafe_recovery,
+                        protection_recovery_required, protection_unsafe_recovery,
+                        recovery_required, unsafe_recovery
+                 FROM quant_strategy_position_state WHERE id=2
+                 """)) {
+            assertTrue(result.next());
+            assertEquals("1", result.getString(1));
+            assertEquals("1", result.getString(2));
+            assertEquals("1", result.getString(3));
+            assertEquals("1", result.getString(4));
+            assertEquals("1", result.getString(5));
+            assertEquals("1", result.getString(6));
+        }
+    }
+
+    private int updateAfterBarrier(CountDownLatch ready, CountDownLatch start, boolean ordinary) throws Exception {
+        ready.countDown();
+        assertTrue(start.await(5, TimeUnit.SECONDS));
+        try (SqlSession session = sessionFactory.openSession(true)) {
+            var mapper = session.getMapper(QuantStrategyPositionStateMapper.class);
+            return ordinary
+                ? mapper.updateOtherRecoveryState(2L, true, true)
+                : mapper.updateProtectionRecoveryState(2L, true, true);
         }
     }
 
