@@ -2995,3 +2995,70 @@ GitHub Actions：
 
 - 总体实施进度：39.3%，按 12 阶段等权计算：(4 + 0.72) / 12。
 - 完整阶段验收进度：33.3%；阶段 4 尚未最终验收。
+
+
+## 5BA. 策略实例人工平仓请求入口（2026-12-06）
+
+### 本轮实现
+
+- 新增 `StrategyManualCloseRequest`：请求只接受 `instanceId`、`quantity` 和 `idempotencyKey`，不允许客户端指定 credentialId、strategyId、symbol 或 requestedBy。
+- 新增 `StrategyManualCloseApplicationService`：通过 instanceId 读取实例，调用 `QuantStrategyService.get(...)` 执行策略授权校验；再校验实例状态为 RUNNING、策略交易对绑定归属及启用状态、策略账户绑定、凭证启用状态和当前用户凭证所有权，最后从服务端解析 symbol 并调用既有 `StrategyManualCloseReservationService.reserve(...)`。
+- `requestedBy` 从 `LoginHelper.getUserId()` 取得，不接受客户端伪造。
+- `TradeExecutionController` 新增 `POST /quant/execution/strategy/close`，使用现有 `quant:position:close` 权限。账户级 `POST /quant/execution/close` 保持原样，不改变原有手动交易行为。
+- 额外要求实例必须处于 RUNNING，避免请求成功落库但没有 ActiveRuntime 可以消费；停止实例仍不能通过该入口创建待消费命令。
+- 未新增数据库表或字段，仍复用 `quant_execution_record` 和 `quant_strategy_position_state`。
+
+### 修改文件
+
+- `StrategyManualCloseRequest.java`
+- `StrategyManualCloseReservationResult.java`
+- `StrategyManualCloseApplicationService.java`
+- `TradeExecutionController.java`
+
+### 提交与验证
+
+- `179acd6d38b5a86231bc932603ad4bab3851ac95`：新增请求 DTO。
+- `491655106d4dab13acc96404fdfce99c9978c2ac`：新增预留结果 DTO。
+- `d5679f704e4010355d3f13891882779c1b50f77e`：新增服务端身份/绑定校验服务。
+- `77d7de0de2f187f541dc0f3647e9769d95f22ff4`：接入策略定向人工平仓 Controller。
+- `7ff0fffd4a126e921d36ecadd242a167f6f26e3f`：限制请求只允许 RUNNING 实例。
+- CI Run 427（47610787135）针对 Controller 接入提交运行中；Run 428（47610821269）针对最新 HEAD 运行中。尚未取得 SUCCESS 结果，不能标记验证通过。
+
+### 当前未完成项
+
+- 本轮只完成请求入口和请求边界归属校验；尚未增加该应用服务的直接单元测试。
+- RESERVED 数据库扫描补偿仍未实现，Redis Pub/Sub 丢消息或服务重启后仍可能滞留 RESERVED。
+- ActiveRuntime 消费方法直接测试、保护单取消顺序、双节点竞争、部分成交/UNKNOWN/PAPER 结算故障恢复及 MySQL 8.x 事务/CAS 实测仍未完成。
+- 因上述缺口，策略定向人工平仓仍不得作为生产可用功能开放。
+
+### 当前 4E 子任务进度
+
+| 子任务 | 实施进度 | 状态 |
+|---|---:|---|
+| 4E-1/2 预留数据协议和状态保护 | 100% | 完成 |
+| 4E-3A RESERVED 原子领取 | 100% | 完成 |
+| 4E-3B 派发边界与 CAS 专项测试 | 100% | 完成，Run 415 SUCCESS |
+| 4E-3C ActiveRuntime 消费、跨节点触发及请求入口 | 60% | 请求入口已接入，CI 和消费补偿/专项测试待完成 |
+| 4E-3D 成交与恢复收口 | 0% | 未开始 |
+| 4E-3E 竞争及恢复测试 | 0% | 未开始 |
+| 4F 定向测试与最终验收 | 55% | 进行中 |
+
+### 全部 12 阶段进度
+
+| 阶段 | 工作内容 | 实施进度 | 验收进度 | 状态 |
+|---|---|---:|---:|---|
+| 0 | 基线盘点 | 100% | 100% | 完成 |
+| 1 | 分支与回归保护 | 100% | 100% | 完成 |
+| 2 | 策略边界与最小契约 | 100% | 100% | 完成 |
+| 3 | 统一开仓生命周期 | 100% | 100% | 完成 |
+| 4 | 统一平仓生命周期 | 72% | 0% | 进行中 |
+| 5 | 保护单执行与管理 | 0% | 0% | 未开始 |
+| 6 | 订单、成交、账本和日志 | 0% | 0% | 未开始 |
+| 7 | 统一通知 | 0% | 0% | 未开始（已有局部 Outbox 能力） |
+| 8 | 公共恢复与策略恢复 | 0% | 0% | 未开始（已有局部订单恢复能力） |
+| 9 | 后端策略隔离收口 | 0% | 0% | 未开始 |
+| 10 | UI 适配 | 0% | 0% | 未开始 |
+| 11 | 全量测试与上线验收 | 0% | 0% | 未开始 |
+
+- 总体实施进度仍为 39.3%，按 12 阶段等权计算：`(4 + 0.72) / 12`。
+- 完整阶段验收进度仍为 33.3%；阶段 4 未完成最终验收。
