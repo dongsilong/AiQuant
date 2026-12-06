@@ -17,6 +17,48 @@ class ExecutionRecordServiceTest {
     private final ExecutionRecordService service = new ExecutionRecordService(mapper);
 
     @Test
+    void atomicallyPersistsPaperClosePriceWithConfirmedFilledState() {
+        QuantExecutionRecord record = closeRecord();
+        record.setExecutionStatus("PENDING");
+        LocalDateTime now = LocalDateTime.of(2026, 12, 6, 3, 0);
+        when(mapper.markPaperCloseAccepted(eq(1L), eq(2L), eq("key"),
+            eq(new java.math.BigDecimal("123.45")), any())).thenReturn(1);
+
+        service.acceptedPaperClose(record, new java.math.BigDecimal("123.45"));
+
+        assertEquals("CONFIRMED", record.getExecutionStatus());
+        assertEquals("FILLED", record.getExchangeOrderStatus());
+        assertEquals(new java.math.BigDecimal("123.45"), record.getPaperClosePrice());
+        assertNotNull(record.getUpdatedAt());
+        verify(mapper).markPaperCloseAccepted(eq(1L), eq(2L), eq("key"),
+            eq(new java.math.BigDecimal("123.45")), any());
+    }
+
+    @Test
+    void rejectsPaperCloseWithoutValidPriceBeforeDatabaseUpdate() {
+        QuantExecutionRecord record = closeRecord();
+        record.setExecutionStatus("PENDING");
+
+        assertThrows(IllegalArgumentException.class, () -> service.acceptedPaperClose(record, null));
+        assertThrows(IllegalArgumentException.class,
+            () -> service.acceptedPaperClose(record, java.math.BigDecimal.ZERO));
+        verifyNoInteractions(mapper);
+    }
+
+    @Test
+    void keepsPaperCloseUnconfirmedWhenAtomicPricePersistenceLosesRace() {
+        QuantExecutionRecord record = closeRecord();
+        record.setExecutionStatus("PENDING");
+        when(mapper.markPaperCloseAccepted(any(), any(), any(), any(), any())).thenReturn(0);
+
+        assertThrows(IllegalStateException.class,
+            () -> service.acceptedPaperClose(record, new java.math.BigDecimal("123.45")));
+
+        assertEquals("PENDING", record.getExecutionStatus());
+        assertNull(record.getPaperClosePrice());
+    }
+
+    @Test
     void scansReservedManualClosesWithBoundedBatchSize() {
         LocalDateTime now = LocalDateTime.of(2026, 12, 6, 3, 0);
         java.util.List<QuantExecutionRecord> expected = java.util.List.of(reservedCloseRecord());
