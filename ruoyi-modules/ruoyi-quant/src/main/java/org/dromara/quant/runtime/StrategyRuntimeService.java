@@ -5774,6 +5774,8 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
             }
             boolean recoveredOpenFill = "OPEN".equalsIgnoreCase(runtime.state.getPendingAction())
                 && executed.signum() > 0 && runtime.position != null;
+            boolean recoveredCloseFill = !"OPEN".equalsIgnoreCase(runtime.state.getPendingAction())
+                && executed.signum() > 0 && runtime.position != null;
             if (recoveredOpenFill) {
                 freezeOrderEntryPrice(runtime.state, order, true);
                 runtime.state.setRecoveryRequired(true);
@@ -5814,6 +5816,13 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
                         ConfirmedOpenExecution confirmedOpen = createConfirmedOpenExecution(runtime, confirmedOpenKey, order, Instant.now());
                         notificationService.notifyOpen(confirmedOpen, runtime.strategy, runtime.credential, leverage, openRatio,
                             "开仓订单终态部分成交后确认持仓");
+                    }
+                } else if (recoveredCloseFill) {
+                    ensureHardStop(runtime);
+                    BigDecimal current = runtime.currentPrice() != null ? runtime.currentPrice() : runtime.position.getMarkPrice();
+                    if (current != null && current.signum() > 0) {
+                        syncPluginProtections(runtime, buildContext(runtime, current, new ExchangeGateway.MarketEvent("RECOVERY",
+                            runtime.symbol.getSymbol(), runtime.strategySymbol.getIntervalCode(), current, null, Instant.now())));
                     }
                 }
             } else {
