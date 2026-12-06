@@ -17,6 +17,19 @@ jobs:
   strategy-market-data-contract:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: quantdb
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -proot"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -31,13 +44,34 @@ jobs:
       - name: Verify Maven wrapper
         run: bash ./mvnw --version
 
+      - name: Prepare MySQL 8.4 recovery-source schema
+        env:
+          MYSQL_PWD: root
+        run: |
+          mysql --host=127.0.0.1 --user=root quantdb <<'SQL'
+          CREATE TABLE quant_strategy_position_state (
+              id BIGINT NOT NULL PRIMARY KEY,
+              recovery_required CHAR(1) NOT NULL DEFAULT '0',
+              unsafe_recovery CHAR(1) NOT NULL DEFAULT '0',
+              updated_at DATETIME(6) NULL
+          ) ENGINE=InnoDB;
+          INSERT INTO quant_strategy_position_state
+              (id, recovery_required, unsafe_recovery, updated_at)
+          VALUES (1, '1', '1', CURRENT_TIMESTAMP(6));
+          SQL
+          mysql --host=127.0.0.1 --user=root quantdb < script/sql/quant/V20261206_03__strategy_position_recovery_sources.sql
+
       - name: Compile and run strategy market-data tests
+        env:
+          QUANT_MYSQL_URL: jdbc:mysql://127.0.0.1:3306/quantdb?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC
+          QUANT_MYSQL_USER: root
+          QUANT_MYSQL_PASSWORD: root
         run: >
           bash ./mvnw -B
           -pl ruoyi-modules/ruoyi-quant -am
           -Pstrategy-market-data-contract-tests
           -Dmaven.test.skip=false
           -DskipTests=false
-          -Dtest=RecoverySourceMapperTest,RecoverySourceSchemaContractTest,PaperCloseSettlementTransactionTest,PaperCloseRecoveryClaimMapperTest,ManualCloseDispatchBoundaryTest,ConfirmedOpenExecutionTest,ConfirmedOpenNotificationTest,OneMinuteMovingAverageTest,StrategyMarketDataContractTest,ExecutionRecordServiceTest,StrategyManualCloseReservationServiceTest,ExecutionRecoveryValidationTest,ExecutionStatusTransitionTest,ExecutionRecoveryServiceTest,TestnetOpenNotExecutedRecoveryServiceTest,ConfirmedOpenOrderValidationTest,PaperTradingServiceTest,ConfirmedCloseExecutionTest,CloseNotificationEventTest,QuantTradeNotificationServiceTest#protectionCloseWithoutJournaledChildOrderIsPersistedForResolution+failedSystemMessageIsPersistedForRetryInsteadOfMarkedSent,StrategyRuntimeSafetyTest#confirmedPartialCloseUsesSharedPostCloseStateTransition+partialPositionReconciliationUpdatesRemainingQuantityWithoutChangingInitialQuantity+externalPartialDecreasePersistsIdempotentPositionFactWithoutInventingFillPrice+staleProtectionSyncRepeatsWithLatestPartialPositionQuantity+persistedOpenPositionRecoveryFlagBlocksEntryWithoutRuntimeDegradedFlag+confirmedFullCloseCleansProtectionBeforeMarkingStateClosed+failedFullCloseProtectionCleanupKeepsRecoveryBlockAfterConfirmedFlat,ProtectionOrderServiceTest#triggeredAlgoQuantityCannotIgnoreEarlierConfirmedProtectionFills+replacesHardStopWithRemainingPositionQuantityAfterPartialExit+replacesStepTakeProfitWithRemainingPositionQuantityAfterPartialExit,ProtectionOrderJournalServiceTest,KlineSlopeRateStrategyTest#declaresOneMinuteClosedCandleMovingAverageRequirement+evaluatesEntryFromTypedMarketDataSnapshot+typedMarketDataSnapshotMustBeReadyWhenMaFilterIsEnabled
+          -Dtest=RecoverySourceMapperTest,RecoverySourceMySqlIntegrationTest,RecoverySourceSchemaContractTest,PaperCloseSettlementTransactionTest,PaperCloseRecoveryClaimMapperTest,ManualCloseDispatchBoundaryTest,ConfirmedOpenExecutionTest,ConfirmedOpenNotificationTest,OneMinuteMovingAverageTest,StrategyMarketDataContractTest,ExecutionRecordServiceTest,StrategyManualCloseReservationServiceTest,ExecutionRecoveryValidationTest,ExecutionStatusTransitionTest,ExecutionRecoveryServiceTest,TestnetOpenNotExecutedRecoveryServiceTest,ConfirmedOpenOrderValidationTest,PaperTradingServiceTest,ConfirmedCloseExecutionTest,CloseNotificationEventTest,QuantTradeNotificationServiceTest#protectionCloseWithoutJournaledChildOrderIsPersistedForResolution+failedSystemMessageIsPersistedForRetryInsteadOfMarkedSent,StrategyRuntimeSafetyTest#confirmedPartialCloseUsesSharedPostCloseStateTransition+partialPositionReconciliationUpdatesRemainingQuantityWithoutChangingInitialQuantity+externalPartialDecreasePersistsIdempotentPositionFactWithoutInventingFillPrice+staleProtectionSyncRepeatsWithLatestPartialPositionQuantity+persistedOpenPositionRecoveryFlagBlocksEntryWithoutRuntimeDegradedFlag+confirmedFullCloseCleansProtectionBeforeMarkingStateClosed+failedFullCloseProtectionCleanupKeepsRecoveryBlockAfterConfirmedFlat,ProtectionOrderServiceTest#triggeredAlgoQuantityCannotIgnoreEarlierConfirmedProtectionFills+replacesHardStopWithRemainingPositionQuantityAfterPartialExit+replacesStepTakeProfitWithRemainingPositionQuantityAfterPartialExit,ProtectionOrderJournalServiceTest,KlineSlopeRateStrategyTest#declaresOneMinuteClosedCandleMovingAverageRequirement+evaluatesEntryFromTypedMarketDataSnapshot+typedMarketDataSnapshotMustBeReadyWhenMaFilterIsEnabled
           -Dsurefire.failIfNoSpecifiedTests=false
           test
