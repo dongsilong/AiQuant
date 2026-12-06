@@ -5657,7 +5657,7 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
             if ("OPEN".equalsIgnoreCase(runtime.state.getPendingAction()) && execution != null && "FAILED".equalsIgnoreCase(execution.getExecutionStatus()) && snapshots != null && snapshots.isEmpty() && !runtime.protectionSyncing.get() && !runtime.protectionCleanupPending) {
                 runtime.position = null;
                 releaseFailedOpenEntryGuard(runtime);
-                stateService.markClosed(runtime.state);
+                stateService.markClosedClearingOtherRecovery(runtime.state);
                 log.info("待确认开仓恢复完成：执行已明确失败且交易所空仓 instanceId={} symbol={}", runtime.instance.getId(), runtime.symbol.getSymbol());
                 return true;
             }
@@ -6082,7 +6082,7 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
                         paperTradingService.refundFailedOpenMargin(runtime.credential.getId(), key, runtime.state.getInitialMargin());
                     }
                     releaseFailedOpenEntryGuard(runtime);
-                    stateService.markClosed(runtime.state);
+                    stateService.markClosedClearingOtherRecovery(runtime.state);
                 } else {
                     runtime.position = loadPosition(runtime.credential, runtime.symbol.getSymbol(), null);
                     if (runtime.position == null || !Objects.equals(runtime.position.getId(), runtime.state.getPositionId())
