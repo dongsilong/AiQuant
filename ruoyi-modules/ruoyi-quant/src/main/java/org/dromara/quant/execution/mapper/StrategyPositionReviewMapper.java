@@ -18,6 +18,8 @@ public interface StrategyPositionReviewMapper {
                 @Param("orderId") Long orderId, @Param("requesterId") long requesterId,
                 @Param("evidenceHash") String evidenceHash, @Param("detailHash") String detailHash);
 
+    Map<String, Object> findCase(@Param("caseId") long caseId);
+
     int approve(@Param("caseId") long caseId, @Param("reviewerId") long reviewerId,
                 @Param("evidenceHash") String evidenceHash);
 
