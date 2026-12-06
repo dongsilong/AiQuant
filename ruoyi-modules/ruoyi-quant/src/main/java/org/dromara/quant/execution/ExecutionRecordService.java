@@ -59,6 +59,34 @@ public class ExecutionRecordService {
     }
 
     /**
+     * 原子领取尚未派发的策略人工平仓命令。
+     * 该领取只写入短期消费租约，不改变 RESERVED 状态，也不会触发交易所请求。
+     */
+    public boolean claimReservedManualClose(QuantExecutionRecord record, String claimToken,
+                                            LocalDateTime now, LocalDateTime claimUntil) {
+        if (record == null || record.getId() == null || record.getCredentialId() == null
+            || record.getStrategyId() == null || record.getStrategyInstanceId() == null
+            || record.getSymbol() == null || record.getPositionId() == null
+            || record.getPositionCycleKey() == null || record.getTargetQuantity() == null
+            || record.getIdempotencyKey() == null || record.getClientOrderId() == null
+            || !"CLOSE".equalsIgnoreCase(record.getOperationType())
+            || !"RESERVED".equalsIgnoreCase(record.getExecutionStatus())
+            || claimToken == null || claimToken.isBlank()
+            || now == null || claimUntil == null || !claimUntil.isAfter(now)) {
+            return false;
+        }
+        if (mapper.claimReservedManualClose(record.getId(), record.getCredentialId(), record.getStrategyId(),
+            record.getStrategyInstanceId(), record.getSymbol(), record.getPositionId(), record.getPositionCycleKey(),
+            record.getTargetQuantity(), record.getIdempotencyKey(), record.getClientOrderId(),
+            claimToken, now, claimUntil) != 1) {
+            return false;
+        }
+        record.setClaimToken(claimToken);
+        record.setClaimUntil(claimUntil);
+        return true;
+    }
+
+    /**
      * 把执行记录更新为已确认并保存交易所订单状态。
      */
     public void accepted(QuantExecutionRecord entity, Long exchangeOrderId, String exchangeStatus) {
