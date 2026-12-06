@@ -1,0 +1,133 @@
+package org.dromara.quant.execution;
+
+import org.apache.ibatis.builder.xml.XMLMapperBuilder;
+import org.apache.ibatis.datasource.unpooled.UnpooledDataSource;
+import org.apache.ibatis.mapping.Environment;
+import org.apache.ibatis.session.SqlSession;
+import org.apache.ibatis.session.SqlSessionFactory;
+import org.apache.ibatis.session.SqlSessionFactoryBuilder;
+import org.apache.ibatis.transaction.jdbc.JdbcTransactionFactory;
+import org.dromara.quant.execution.mapper.QuantExecutionRecordMapper;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+
+import javax.sql.DataSource;
+import java.io.InputStream;
+import java.math.BigDecimal;
+import java.sql.Connection;
+import java.sql.Statement;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+@Tag("dev")
+@EnabledIfEnvironmentVariable(named = "QUANT_MYSQL_URL", matches = ".+")
+class ManualCloseReservationMySqlIntegrationTest {
+    private static final long RECORD_ID = 998877665544332211L;
+    private static final long CREDENTIAL_ID = 998877665544332212L;
+    private static final long STRATEGY_ID = 998877665544332213L;
+    private static final long INSTANCE_ID = 998877665544332214L;
+    private static final long POSITION_ID = 998877665544332215L;
+
+    private DataSource dataSource;
+    private SqlSessionFactory sessionFactory;
+
+    @BeforeEach
+    void setUp() throws Exception {
+        dataSource = new UnpooledDataSource("com.mysql.cj.jdbc.Driver", System.getenv("QUANT_MYSQL_URL"),
+            System.getenv("QUANT_MYSQL_USER"), System.getenv("QUANT_MYSQL_PASSWORD"));
+        try (Connection connection = dataSource.getConnection(); Statement statement = connection.createStatement()) {
+            statement.executeUpdate("DELETE FROM quant_execution_record WHERE id=" + RECORD_ID);
+            statement.executeUpdate("""
+                INSERT INTO quant_execution_record
+                    (id, credential_id, strategy_id, strategy_instance_id, position_id, position_cycle_key,
+                     target_quantity, operation_type, symbol, idempotency_key, client_order_id,
+                     execution_status, created_at, recovery_attempts, paper_settled, updated_at)
+                VALUES (%d, %d, %d, %d, %d, 'manual-close-cycle', 0.25, 'CLOSE', 'BTCUSDT',
+                    'manual-close-mysql-idempotency', 'manual-close-mysql-client', 'RESERVED',
+                    UTC_TIMESTAMP(), 0, '0', UTC_TIMESTAMP())
+                """.formatted(RECORD_ID, CREDENTIAL_ID, STRATEGY_ID, INSTANCE_ID, POSITION_ID));
+        }
+        var configuration = new org.apache.ibatis.session.Configuration(
+            new Environment("manual-close-reservation-mysql-test", new JdbcTransactionFactory(), dataSource));
+        try (InputStream xml = getClass().getClassLoader().getResourceAsStream("mapper/quant/QuantExecutionRecordMapper.xml")) {
+            if (xml == null) throw new IllegalStateException("未找到 QuantExecutionRecordMapper.xml");
+            new XMLMapperBuilder(xml, configuration, "mapper/quant/QuantExecutionRecordMapper.xml",
+                configuration.getSqlFragments()).parse();
+        }
+        sessionFactory = new SqlSessionFactoryBuilder().build(configuration);
+    }
+
+    @AfterEach
+    void tearDown() throws Exception {
+        if (dataSource != null) {
+            try (Connection connection = dataSource.getConnection(); Statement statement = connection.createStatement()) {
+                statement.executeUpdate("DELETE FROM quant_execution_record WHERE id=" + RECORD_ID);
+            }
+        }
+    }
+
+    @Test
+    void concurrentMysqlClaimsAllowOnlyOneRuntimeToOwnReservation() throws Exception {
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch start = new CountDownLatch(1);
+        var executor = Executors.newFixedThreadPool(2);
+        try {
+            var first = executor.submit(() -> claimAfterBarrier("runtime-claim-a", now, now.plusMinutes(2), ready, start));
+            var second = executor.submit(() -> claimAfterBarrier("runtime-claim-b", now, now.plusMinutes(2), ready, start));
+            assertTrue(ready.await(5, TimeUnit.SECONDS));
+            start.countDown();
+            assertEquals(1, (first.get(10, TimeUnit.SECONDS) ? 1 : 0) + (second.get(10, TimeUnit.SECONDS) ? 1 : 0));
+        } finally {
+            executor.shutdownNow();
+        }
+        try (SqlSession session = sessionFactory.openSession(true);
+             var result = session.getConnection().createStatement().executeQuery(
+                 "SELECT claim_token, execution_status FROM quant_execution_record WHERE id=" + RECORD_ID)) {
+            assertTrue(result.next());
+            assertTrue("runtime-claim-a".equals(result.getString(1) == null ? "" : result.getString(1))
+                || "runtime-claim-b".equals(result.getString(1)));
+            assertEquals("RESERVED", result.getString(2));
+        }
+    }
+
+    @Test
+    void mysqlClaimCanBeRetakenOnlyAfterPreviousLeaseExpires() throws Exception {
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
+        assertTrue(claim("runtime-claim-first", now, now.plusMinutes(2)));
+        assertEquals(0, claim("runtime-claim-second", now.plusSeconds(1), now.plusMinutes(2)) ? 1 : 0);
+        assertTrue(claim("runtime-claim-second", now.plusMinutes(3), now.plusMinutes(5)));
+        try (SqlSession session = sessionFactory.openSession(true);
+             var result = session.getConnection().createStatement().executeQuery(
+                 "SELECT claim_token, execution_status FROM quant_execution_record WHERE id=" + RECORD_ID)) {
+            assertTrue(result.next());
+            assertEquals("runtime-claim-second", result.getString(1));
+            assertEquals("RESERVED", result.getString(2));
+        }
+    }
+
+    private boolean claimAfterBarrier(String token, LocalDateTime now, LocalDateTime until,
+                                      CountDownLatch ready, CountDownLatch start) throws Exception {
+        ready.countDown();
+        if (!start.await(5, TimeUnit.SECONDS)) throw new IllegalStateException("并发领取测试启动超时");
+        return claim(token, now, until);
+    }
+
+    private boolean claim(String token, LocalDateTime now, LocalDateTime until) {
+        try (SqlSession session = sessionFactory.openSession(true)) {
+            return session.getMapper(QuantExecutionRecordMapper.class).claimReservedManualClose(
+                RECORD_ID, CREDENTIAL_ID, STRATEGY_ID, INSTANCE_ID, "BTCUSDT", POSITION_ID,
+                "manual-close-cycle", new BigDecimal("0.25"), "manual-close-mysql-idempotency",
+                "manual-close-mysql-client", token, now, until) == 1;
+        }
+    }
+}
