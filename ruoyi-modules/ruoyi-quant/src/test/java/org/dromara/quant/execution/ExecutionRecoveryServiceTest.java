@@ -46,6 +46,71 @@ class ExecutionRecoveryServiceTest {
     }
 
     @Test
+    void recoversConfirmedUnsettledPaperCloseFromPersistedPositionAndFillFacts() {
+        var records = mock(QuantExecutionRecordMapper.class);
+        var credentials = mock(QuantCredentialMapper.class);
+        var gateway = mock(ExchangeGateway.class);
+        var recordService = mock(ExecutionRecordService.class);
+        var ledger = mock(OrderLedgerService.class);
+        var paper = mock(org.dromara.quant.paper.PaperTradingService.class);
+
+        var record = new QuantExecutionRecord();
+        record.setId(55L);
+        record.setCredentialId(1L);
+        record.setSymbol("BTCUSDT");
+        record.setIdempotencyKey("paper-close-recovery");
+        record.setOperationType("CLOSE");
+        record.setExecutionStatus("CONFIRMED");
+        record.setPositionId(88L);
+        record.setTargetQuantity(new BigDecimal("0.40"));
+        record.setPaperClosePrice(new BigDecimal("123.45"));
+        record.setPaperSettled(false);
+        when(records.selectList(any())).thenReturn(List.of(record));
+        var credential = new QuantCredential();
+        credential.setRunMode("PAPER");
+        when(credentials.selectById(1L)).thenReturn(credential);
+
+        var service = new ExecutionRecoveryService(records, credentials, gateway, recordService, ledger, new QuantProperties());
+        service.setPaperTradingService(paper);
+        service.recover();
+
+        verify(recordService).markRecoveryAttempt(record);
+        verify(paper).settlePaperExecution(1L, "paper-close-recovery", 88L,
+            new BigDecimal("0.40"), new BigDecimal("123.45"));
+        verifyNoInteractions(gateway, ledger);
+    }
+
+    @Test
+    void refusesToGuessMissingPaperCloseFactsDuringRecovery() {
+        var records = mock(QuantExecutionRecordMapper.class);
+        var credentials = mock(QuantCredentialMapper.class);
+        var gateway = mock(ExchangeGateway.class);
+        var recordService = mock(ExecutionRecordService.class);
+        var ledger = mock(OrderLedgerService.class);
+        var paper = mock(org.dromara.quant.paper.PaperTradingService.class);
+
+        var record = new QuantExecutionRecord();
+        record.setId(56L);
+        record.setCredentialId(1L);
+        record.setSymbol("BTCUSDT");
+        record.setIdempotencyKey("paper-close-missing-facts");
+        record.setOperationType("CLOSE");
+        record.setExecutionStatus("CONFIRMED");
+        record.setPaperSettled(false);
+        when(records.selectList(any())).thenReturn(List.of(record));
+        var credential = new QuantCredential();
+        credential.setRunMode("PAPER");
+        when(credentials.selectById(1L)).thenReturn(credential);
+
+        var service = new ExecutionRecoveryService(records, credentials, gateway, recordService, ledger, new QuantProperties());
+        service.setPaperTradingService(paper);
+        service.recover();
+
+        verify(recordService).markRecoveryAttempt(record);
+        verifyNoInteractions(paper, gateway, ledger);
+    }
+
+    @Test
     void conflictingBinanceOrderIdentityDoesNotRewriteLedgerOrUnlockDispatch() {
         var records = mock(QuantExecutionRecordMapper.class);
         var credentials = mock(QuantCredentialMapper.class);
