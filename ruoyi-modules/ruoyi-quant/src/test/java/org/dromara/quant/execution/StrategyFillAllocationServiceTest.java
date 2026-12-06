@@ -3,6 +3,9 @@ package org.dromara.quant.execution;
 import org.apache.ibatis.session.Configuration;
 import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.execution.mapper.StrategyFillAllocationMapper;
+import org.mockito.Mockito;
+
+import java.util.Map;
 import org.dromara.quant.order.domain.QuantOrder;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -29,7 +32,8 @@ class StrategyFillAllocationServiceTest {
               credential_id BIGINT NOT NULL, symbol VARCHAR(32) NOT NULL,
               exchange_trade_id BIGINT NOT NULL, exchange_order_id BIGINT NOT NULL,
               strategy_id BIGINT NOT NULL, strategy_instance_id BIGINT NOT NULL,
-              side VARCHAR(8) NOT NULL, allocated_qty DECIMAL(38,16),
+              side VARCHAR(8) NOT NULL, position_side VARCHAR(8) NOT NULL, fill_role VARCHAR(8) NOT NULL,
+              position_cycle_key VARCHAR(64) NOT NULL, allocated_qty DECIMAL(38,16),
               allocated_price DECIMAL(38,16), allocated_fee DECIMAL(38,16),
               allocated_fee_asset VARCHAR(20) NOT NULL,
               realized_pnl DECIMAL(38,16), trade_time DATETIME, created_at TIMESTAMP,
@@ -41,7 +45,11 @@ class StrategyFillAllocationServiceTest {
         bean.setDataSource(ds);
         bean.setConfiguration(config);
         var mapper = new SqlSessionTemplate(Objects.requireNonNull(bean.getObject())).getMapper(StrategyFillAllocationMapper.class);
-        return new Fixture(new StrategyFillAllocationService(mapper), jdbc, mapper);
+        var intents = Mockito.mock(StrategyOrderIntentMapper.class);
+        Mockito.when(intents.find(2L, "BTCUSDT", 99L)).thenReturn(Map.of(
+            "strategy_id", 10L, "strategy_instance_id", 11L, "position_side", "LONG",
+            "fill_role", "OPEN", "position_cycle_key", "cycle-11"));
+        return new Fixture(new StrategyFillAllocationService(mapper, intents), jdbc, mapper);
     }
 
     private QuantOrder order(Long instance) {
@@ -66,6 +74,8 @@ class StrategyFillAllocationServiceTest {
         f.service().allocate(fill("1.25000"), order(11L), 2L);
         assertEquals(1L, f.jdbc().queryForObject("SELECT COUNT(*) FROM quant_strategy_fill_allocation", Long.class));
         assertEquals(9007199254740993L, f.jdbc().queryForObject("SELECT exchange_trade_id FROM quant_strategy_fill_allocation", Long.class));
+        assertEquals("cycle-11", f.jdbc().queryForObject("SELECT position_cycle_key FROM quant_strategy_fill_allocation", String.class));
+        assertEquals("OPEN", f.jdbc().queryForObject("SELECT fill_role FROM quant_strategy_fill_allocation", String.class));
     }
 
     @Test
