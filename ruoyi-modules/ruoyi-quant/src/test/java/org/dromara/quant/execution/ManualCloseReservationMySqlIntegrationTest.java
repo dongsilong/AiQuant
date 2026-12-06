@@ -158,6 +158,35 @@ class ManualCloseReservationMySqlIntegrationTest {
         }
     }
 
+    @Test
+    void expiredRuntimeCannotPromoteAfterAnotherRuntimeReclaimsReservation() {
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
+        assertTrue(claim("runtime-claim-old", now, now.plusMinutes(2)));
+        assertTrue(claim("runtime-claim-new", now.plusMinutes(3), now.plusMinutes(5)));
+
+        assertEquals(0, promote("runtime-claim-old", now.plusMinutes(3)));
+        assertEquals(1, promote("runtime-claim-new", now.plusMinutes(3)));
+        try (SqlSession session = sessionFactory.openSession(true);
+             var result = session.getConnection().createStatement().executeQuery(
+                 "SELECT execution_status, claim_token, claim_until FROM quant_execution_record WHERE id=" + RECORD_ID)) {
+            assertTrue(result.next());
+            assertEquals("PENDING", result.getString(1));
+            assertEquals(null, result.getString(2));
+            assertEquals(null, result.getTimestamp(3));
+        } catch (Exception ex) {
+            throw new IllegalStateException(ex);
+        }
+    }
+
+    private int promote(String token, LocalDateTime now) {
+        try (SqlSession session = sessionFactory.openSession(true)) {
+            return session.getMapper(QuantExecutionRecordMapper.class).promoteReservedManualClose(
+                RECORD_ID, CREDENTIAL_ID, STRATEGY_ID, INSTANCE_ID, "BTCUSDT", POSITION_ID,
+                "manual-close-cycle", new BigDecimal("0.25"), "manual-close-mysql-idempotency",
+                "manual-close-mysql-client", token, now);
+        }
+    }
+
     private boolean claimAfterBarrier(String token, LocalDateTime now, LocalDateTime until,
                                       CountDownLatch ready, CountDownLatch start) throws Exception {
         ready.countDown();
