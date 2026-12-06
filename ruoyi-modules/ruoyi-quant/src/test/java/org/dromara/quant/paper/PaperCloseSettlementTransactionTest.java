@@ -154,7 +154,7 @@ class PaperCloseSettlementTransactionTest {
     void fullCloseDeleteRollsBackWhenExecutionFactPersistenceFails() {
         record.setTargetQuantity(new BigDecimal("2"));
         when(positions.deleteById(55L)).thenAnswer(invocation ->
-            jdbc.update("DELETE FROM quant_position WHERE id=?", invocation.getArgument(0)));
+            jdbc.update("DELETE FROM quant_position WHERE id=?", invocation.getArgument(0, Long.class)));
 
         assertThrows(IllegalStateException.class, () -> transaction.executeWithoutResult(status ->
             service.settlePaperExecution(10L, "CLOSE:55", 55L, new BigDecimal("2"), new BigDecimal("110"))));
