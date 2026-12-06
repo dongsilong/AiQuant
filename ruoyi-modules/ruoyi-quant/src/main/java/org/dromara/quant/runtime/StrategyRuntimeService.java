@@ -4476,11 +4476,21 @@ KlineSlopeRateStrategy.priceForReturn(context.entryPrice(), context.direction(),
                     return true;
                 }
             } else {
+                // 空仓快照只能证明数量归零；没有完整成交事实时必须保留待核实门禁。
+                notifyPositionReconciliationSafely(runtime, before, before.getQuantity(), BigDecimal.ZERO,
+                    "交易所保护退出后已确认空仓，但未找到数量完全匹配的已验证成交明细");
+                if (runtime.state != null) {
+                    runtime.state.setOtherRecoveryRequired(true);
+                    runtime.state.setOtherUnsafeRecovery(true);
+                    runtime.state.setRecoveryRequired(true);
+                    runtime.state.setUnsafeRecovery(true);
+                    stateService.updateOtherRecoveryState(runtime.state.getId(), true, true);
+                }
                 if (!cancelStaleProtection(runtime)) {
                     return true;
                 }
                 if (runtime.state != null) {
-                    stateService.markClosed(runtime.state);
+                    stateService.markClosedPreservingRecovery(runtime.state);
                     runtime.state = stateService.findByInstance(runtime.instance.getId());
                 }
             }
