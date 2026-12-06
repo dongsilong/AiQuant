@@ -1024,6 +1024,35 @@ class QuantTradeNotificationServiceTest {
     }
 
     @Test
+    void positionReconciliationNotificationUsesOutboxUniqueKeyOnReplay() {
+        com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
+            new org.apache.ibatis.builder.MapperBuilderAssistant(new com.baomidou.mybatisplus.core.MybatisConfiguration(), "notification-position-reconciliation-idempotency-test"), QuantNotification.class);
+        var mapper = mock(QuantNotificationMapper.class);
+        var service = new QuantTradeNotificationService(mock(QuantRiskConfigMapper.class), mapper, new QuantProperties(),
+            mock(MessageService.class), mock(QuantTradeNotificationQueryMapper.class), mock(ExchangeGateway.class), mock(TaskExecutor.class));
+        var credential = new QuantCredential();
+        credential.setId(10L);
+        credential.setRunMode("LIVE");
+        when(mapper.insert(any(QuantNotification.class))).thenAnswer(invocation -> {
+            QuantNotification row = invocation.getArgument(0);
+            if (org.mockito.Mockito.mockingDetails(mapper).getInvocations().stream()
+                .filter(call -> call.getMethod().getName().equals("insert")).count() > 1) {
+                throw new org.springframework.dao.DuplicateKeyException("duplicate event identity");
+            }
+            row.setId(101L);
+            return 1;
+        });
+
+        for (int i = 0; i < 2; i++) {
+            service.notifyPositionReconciliation(null, credential, 20L, 30L, "cycle-1", "BTCUSDT", "LONG",
+                new BigDecimal("2"), new BigDecimal("0.5"), new BigDecimal("1.5"), new BigDecimal("100"),
+                "USDT", null, null, "POSITION_RECONCILIATION:10:30:1.5", "交易所快照确认部分减仓");
+        }
+
+        verify(mapper, times(2)).insert(any(QuantNotification.class));
+    }
+
+    @Test
     void positionReconciliationNotificationOutboxFailureDoesNotEscapeToReconciliationCaller() {
         com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
             new org.apache.ibatis.builder.MapperBuilderAssistant(new com.baomidou.mybatisplus.core.MybatisConfiguration(), "notification-position-reconciliation-failure-test"), QuantNotification.class);
