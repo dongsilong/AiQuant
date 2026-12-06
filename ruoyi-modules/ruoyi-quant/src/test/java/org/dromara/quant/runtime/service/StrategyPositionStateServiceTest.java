@@ -17,6 +17,18 @@ class StrategyPositionStateServiceTest {
     private final StrategyPositionStateService service = new StrategyPositionStateService(mapper);
 
     @Test
+    void recoverySourcesAreUpdatedIndependentlyThroughAtomicMapperMethods() {
+        when(mapper.updateOtherRecoveryState(1L, false, false)).thenReturn(1);
+        when(mapper.updateProtectionRecoveryState(1L, true, true)).thenReturn(1);
+
+        service.updateOtherRecoveryState(1L, false, false);
+        service.updateProtectionRecoveryState(1L, true, true);
+
+        verify(mapper).updateOtherRecoveryState(1L, false, false);
+        verify(mapper).updateProtectionRecoveryState(1L, true, true);
+    }
+
+    @Test
     void rejectedUpdateRestoresVersionMutatedByOptimisticLockInterceptor() {
         var state = state("OPEN", null, false, false);
         state.setVersion(7);
