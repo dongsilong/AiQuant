@@ -2712,3 +2712,51 @@ Run 387（`47548105113`，commit `98b826bb47f3cf23fde9c4d854407c3a31f2fd81`）�
 
 - 总体实施进度：38.5%，按 12 阶段等权计算：`(4 + 0.62) / 12`。
 - 完整阶段验收进度：33.3%；阶段 4 尚未最终验收。
+
+## 5AT. RESERVED 命令原子领取（4E-3A，2026-12-06）
+
+### 实施内容
+
+在现有 `quant_execution_record` 上复用执行账本，新增短期消费租约：
+
+- 新增 `claim_token`、`claim_until` 两个可空字段，增量迁移为 `V20261206_02__strategy_manual_close_claim_lease.sql`，迁移按字段存在性幂等执行。
+- `QuantExecutionRecordMapper.claimReservedManualClose` 使用单条条件 UPDATE 领取命令。必须精确匹配执行记录 ID、credential、strategy、instance、CLOSE、symbol、positionId、positionCycleKey、targetQuantity、idempotencyKey 和 clientOrderId。
+- 只允许当前无 claim、同一 claim token 续领或已过期 claim 被领取；未过期的其他 token 不能覆盖。
+- `ExecutionRecordService.claimReservedManualClose` 在调用 Mapper 前检查记录必须完整且状态为 RESERVED；仅在数据库更新成功时写回实体 claim 信息。
+- 领取不改变 `execution_status='RESERVED'`，不会进入 `ExecutionRecoveryService`，也不触达交易所。
+- 没有新增表；继续复用 `quant_execution_record`。
+
+### 测试与 CI
+
+新增 `ExecutionRecordServiceTest` 用例：
+- 成功领取后状态仍为 RESERVED，claim token 和截止时间写回实体。
+- 另一 Runtime 已持有未过期租约时，数据库 CAS 返回 0，当前执行者不得消费。
+- 非 RESERVED 或上下文不完整的记录不能领取。
+
+GitHub Actions：
+- Run 397，ID `47603384812`，提交 SHA `599bcb4cbe2510e74dbc700eddf4668078cbfeef`。
+- 本次 Java 25 定向验证已触发；本计划记录写入时状态为 `in_progress`，必须以最终 workflow 结果决定验收，不提前标记通过。
+
+### 当前边界和后续依赖
+
+本节只完成 4E-3A 的账本原子领取接口，不等于 Runtime 已调用它。当前还没有消费调度器、claim 过期策略调用点或人工退出订单派发入口。4E-3B 必须保证只有当前 claim 持有者能在完成 Runtime lease/fencing epoch 和 LiveOrderDispatcher 校验后执行 RESERVED -> PENDING；升级失败不得发送订单。4E-3C 再接入 ActiveRuntime 串行消费，防止人工退出与自动保护退出并发。
+
+### 最新整体阶段进度（4E-3A 完成，CI 待最终结果）
+
+| 阶段 | 工作内容 | 实施进度 | 验收进度 | 状态 |
+|---|---|---:|---:|---|
+| 0 | 基线盘点 | 100% | 100%（静态盘点） | 完成 |
+| 1 | 分支与回归保护 | 100% | 100% | 完成 |
+| 2 | 策略边界与最小契约 | 100% | 100%（定向 CI） | 完成 |
+| 3 | 统一开仓生命周期 | 100% | 100%（Run 336） | 完成 |
+| 4 | 统一平仓生命周期 | 63% | 0%（阶段尚未最终验收） | 进行中 |
+| 5 | 保护单执行与管理 | 0% | 0% | 未开始 |
+| 6 | 订单、成交、账本和日志 | 0% | 0% | 未开始 |
+| 7 | 统一通知 | 0% | 0% | 未开始（已有平仓通知 Outbox 局部能力） |
+| 8 | 公共恢复与策略恢复 | 0% | 0% | 未开始（已有平仓订单恢复局部能力） |
+| 9 | 后端策略隔离收口 | 0% | 0% | 未开始 |
+| 10 | UI 适配 | 0% | 0% | 未开始 |
+| 11 | 全量测试与上线验收 | 0% | 0% | 未开始 |
+
+- 总体实施进度：38.6%，按 12 阶段等权计算：`(4 + 0.63) / 12`。
+- 完整阶段验收进度：33.3%；阶段 4 尚未最终验收。
