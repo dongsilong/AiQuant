@@ -492,7 +492,7 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
                     // This guards the entire preparation window, not only final token ownership.
                     long currentEpoch = runtimeLease.requireCurrentEpoch(strategyInstanceId, credentialId, symbol, credentialRuntimeVersion);
                     if (preparationEpoch.longValue() != currentEpoch) {
-                        throw new IllegalStateException("LIVE 策略租约代次在下单准备期间变化，拒绝旧交易信号");
+                        throw new IllegalStateException("策略运行租约代次在下单准备期间变化，拒绝旧交易信号");
                     }
                 }
                 if ("LIVE".equalsIgnoreCase(runMode)) {
