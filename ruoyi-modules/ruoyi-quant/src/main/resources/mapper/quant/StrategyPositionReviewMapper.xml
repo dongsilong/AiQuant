@@ -169,6 +169,7 @@ UPDATE quant_strategy_position_review_case
 SET state='EXECUTION_FAILED',execution_claim_token=NULL,execution_claim_until=NULL,
     execution_finished_by=#{actorId},execution_finished_at=UTC_TIMESTAMP(6),execution_error=#{error}
 WHERE case_id=#{caseId} AND state='EXECUTING' AND execution_claim_token=#{claimToken}
+  AND execution_claim_until > UTC_TIMESTAMP(6)
   AND (#{superAdmin}=1 OR EXISTS (SELECT 1 FROM quant_credential qc WHERE qc.id=quant_strategy_position_review_case.credential_id AND qc.user_id=#{actorOwnerId} AND qc.del_flag=0))
 ]]></update>
 
