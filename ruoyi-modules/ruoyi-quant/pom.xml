@@ -169,6 +169,7 @@
                                 <testInclude>**/OneMinuteMovingAverageTest.java</testInclude>
                                 <testInclude>**/ManualCloseDispatchBoundaryTest.java</testInclude>
                                 <testInclude>**/ExecutionRecordServiceTest.java</testInclude>
+                                <testInclude>**/ManualCloseReservationMySqlIntegrationTest.java</testInclude>
                                 <testInclude>**/PaperCloseRecoveryClaimMapperTest.java</testInclude>
                                 <testInclude>**/PaperCloseSettlementTransactionTest.java</testInclude>
                                 <testInclude>**/ExecutionRecoveryValidationTest.java</testInclude>
