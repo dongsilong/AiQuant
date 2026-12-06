@@ -177,7 +177,7 @@ class StrategyPositionReviewExecutionServiceTest {
         verifyNoInteractions(journal, journalMapper, allocations);
         verify(reviews, never()).completeExecution(anyLong(), anyLong(), anyString(), anyString(), anyString(), anyString());
         verify(reviews).failExecution(eq(123L), eq(3L), eq("claim-token"),
-            eq("成交数量超过工单记录的持仓数量快照，拒绝完成成交"), eq("a".repeat(64)), eq("b".repeat(64)));
+            eq("成交数量超过工单记录的持仓数量快照，拒绝完成成交核实"), eq("a".repeat(64)), eq("b".repeat(64)));
     }
 
 }
