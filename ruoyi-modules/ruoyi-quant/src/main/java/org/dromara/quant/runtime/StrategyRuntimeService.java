@@ -2404,6 +2404,12 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         }
     }
 
+    static void syncRecoveredClosePositionQuantity(QuantStrategyPositionState state, QuantPosition position) {
+        if (state != null && position != null && position.getQuantity() != null) {
+            state.setPositionQty(position.getQuantity());
+        }
+    }
+
     /**
      * 根据共享行情流状态区分主行情决策门禁的阻断原因；只用于诊断，不改变门禁条件。
      */
@@ -5790,7 +5796,7 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
                     // 退出订单终态部分成交后，以已核实的最新持仓数量覆盖旧数量，
                     // 否则人工部分平仓会留下过期 positionQty，后续保护同步也会沿用旧目标。
                     if (executed.signum() > 0) {
-                        runtime.state.setPositionQty(runtime.position.getQuantity());
+                        syncRecoveredClosePositionQuantity(runtime.state, runtime.position);
                     }
                     runtime.state.setRecoveryRequired(false);
                     runtime.state.setUnsafeRecovery(false);
