@@ -77,11 +77,15 @@ class StrategyPositionStateServiceTest {
     void markClosedClearsRecoveryFlagsForConfirmedCleanup() {
         var state = state("OPEN", "CLOSE", true, true);
         when(mapper.updateById(any(QuantStrategyPositionState.class))).thenReturn(1);
+        when(mapper.updateOtherRecoveryState(1L, false, false)).thenReturn(1);
+        when(mapper.updateProtectionRecoveryState(1L, false, false)).thenReturn(1);
 
         service.markClosed(state);
 
         assertEquals(false, state.getRecoveryRequired());
         assertEquals(false, state.getUnsafeRecovery());
+        verify(mapper).updateOtherRecoveryState(1L, false, false);
+        verify(mapper).updateProtectionRecoveryState(1L, false, false);
     }
 
     @Test
@@ -92,6 +96,7 @@ class StrategyPositionStateServiceTest {
         var cleanup = state("PROTECTION_CLEANUP", null, false, false);
         when(mapper.selectList(any())).thenReturn(List.of(cleanOpen, opening, recovery, cleanup));
         when(mapper.updateById(any(QuantStrategyPositionState.class))).thenReturn(1);
+        when(mapper.updateOtherRecoveryState(1L, true, true)).thenReturn(1);
 
         service.markClosedByPositionId(7L);
 
@@ -99,6 +104,7 @@ class StrategyPositionStateServiceTest {
         assertEquals(BigDecimal.ZERO, cleanOpen.getPositionQty());
         assertEquals(true, cleanOpen.getRecoveryRequired(), "snapshot closure must wait for a durable close-candle fence");
         assertEquals(true, cleanOpen.getUnsafeRecovery(), "entries must remain blocked until the close candle is fenced and protections are checked");
+        verify(mapper).updateOtherRecoveryState(1L, true, true);
         assertEquals("OPEN_PENDING", opening.getStatus());
         assertEquals("OPEN", opening.getPendingAction());
         assertEquals("OPEN", recovery.getStatus());
