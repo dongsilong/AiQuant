@@ -3807,7 +3807,7 @@ class StrategyRuntimeSafetyTest {
             assertTrue(state.getRecoveryRequired());
             assertTrue(state.getUnsafeRecovery());
             verify(paper).settlePaperExecution(3L, "paper-manual-close-1", 4L, BigDecimal.ONE, new BigDecimal("110"));
-            verify(execution, never()).closeReservedByRuntime(any(), anyString(), anyString(), any(), any());
+            verify(execution).closeReservedByRuntime(eq(reservation), eq("LONG"), eq("claim-1"), any(), eq(new BigDecimal("110")));
         } finally {
             f.service.destroy();
         }
