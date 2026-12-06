@@ -193,6 +193,24 @@ public class StrategyPositionStateService {
     }
 
     /**
+     * 平仓/开仓失败事实已确认时，只清除普通恢复来源，保留独立的保护恢复门禁。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void markClosedClearingOtherRecovery(QuantStrategyPositionState state) {
+        if (state == null) {
+            return;
+        }
+        markClosed(state, false);
+        if (state.getId() != null) {
+            updateOtherRecoveryState(state.getId(), false, false);
+        }
+        state.setOtherRecoveryRequired(false);
+        state.setOtherUnsafeRecovery(false);
+        state.setRecoveryRequired(Boolean.TRUE.equals(state.getProtectionRecoveryRequired()));
+        state.setUnsafeRecovery(Boolean.TRUE.equals(state.getProtectionUnsafeRecovery()));
+    }
+
+    /**
      * 标记持仓已关闭，但保留已有恢复标记，供保护单清理尚未完成的路径使用。
      */
     @Transactional(rollbackFor = Exception.class)
