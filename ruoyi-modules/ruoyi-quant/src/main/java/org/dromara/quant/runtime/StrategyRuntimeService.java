@@ -564,7 +564,11 @@ public class StrategyRuntimeService {
             recoveryExecutor.execute(() -> {
                 try {
                     LocalDateTime now = LocalDateTime.now(java.time.ZoneOffset.UTC);
-                    List<QuantExecutionRecord> records = executionRecordService.findReservedManualCloses(now, 100);
+                    List<Long> localInstanceIds = List.copyOf(activeRuntimes.keySet());
+                    if (localInstanceIds.isEmpty()) {
+                        return;
+                    }
+                    List<QuantExecutionRecord> records = executionRecordService.findReservedManualCloses(localInstanceIds, now, 100);
                     for (QuantExecutionRecord record : records) {
                         if (record.getStrategyInstanceId() != null
                             && activeRuntimes.containsKey(record.getStrategyInstanceId())) {
