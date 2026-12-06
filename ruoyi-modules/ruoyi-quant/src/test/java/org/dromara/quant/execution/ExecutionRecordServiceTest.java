@@ -20,16 +20,18 @@ class ExecutionRecordServiceTest {
     void scansReservedManualClosesWithBoundedBatchSize() {
         LocalDateTime now = LocalDateTime.of(2026, 12, 6, 3, 0);
         java.util.List<QuantExecutionRecord> expected = java.util.List.of(reservedCloseRecord());
-        when(mapper.findReservedManualCloses(now, 100)).thenReturn(expected);
+        java.util.List<Long> instanceIds = java.util.List.of(3L, 4L);
+        when(mapper.findReservedManualCloses(instanceIds, now, 100)).thenReturn(expected);
 
-        assertSame(expected, service.findReservedManualCloses(now, 500));
+        assertSame(expected, service.findReservedManualCloses(instanceIds, now, 500));
 
-        verify(mapper).findReservedManualCloses(now, 100);
+        verify(mapper).findReservedManualCloses(instanceIds, now, 100);
     }
 
     @Test
     void rejectsMissingScanTime() {
-        assertThrows(IllegalArgumentException.class, () -> service.findReservedManualCloses(null, 20));
+        assertTrue(service.findReservedManualCloses(java.util.List.of(), LocalDateTime.now(), 20).isEmpty());
+        assertTrue(service.findReservedManualCloses(java.util.List.of(1L), null, 20).isEmpty());
         verifyNoInteractions(mapper);
     }
 
