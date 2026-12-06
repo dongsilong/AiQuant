@@ -2210,7 +2210,6 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             }
             String direction;
             BigDecimal entryPrice;
-            BigDecimal previousQuantity;
             synchronized (runtime) {
                 if (runtime.closed || runtime.state == null || runtime.position == null
                     || !Objects.equals(runtime.state.getPositionCycleKey(), record.getPositionCycleKey())
@@ -2221,15 +2220,23 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                 }
                 direction = runtime.state.getDirection();
                 entryPrice = runtime.position.getEntryPrice();
-                previousQuantity = runtime.position.getQuantity();
+            }
+            BigDecimal paperClosePrice = null;
+            if ("PAPER".equalsIgnoreCase(runtime.credential.getRunMode())) {
+                paperClosePrice = runtime.latestTradePrice;
+                Instant tradeAt = runtime.latestTradeEventAt;
+                Instant exchangeNow = Instant.now().plusMillis(gateway.exchangeTimeOffsetMillis(runtime.credential.getRunMode()));
+                long maxAgeMillis = Math.max(1, properties.getMarket().getMaxEventAgeMillis());
+                if (paperClosePrice == null || paperClosePrice.signum() <= 0 || tradeAt == null
+                    || java.time.Duration.between(tradeAt, exchangeNow).isNegative()
+                    || java.time.Duration.between(tradeAt, exchangeNow).toMillis() > maxAgeMillis) {
+                    throw new IllegalStateException("模拟盘缺少新鲜成交价格，人工平仓等待行情恢复");
+                }
             }
             ExecutionResult result = executionService.closeReservedByRuntime(record, direction, claimToken,
                 runtime.credential.getCredentialRuntimeVersion());
             if ("PAPER".equalsIgnoreCase(runtime.credential.getRunMode())) {
-                BigDecimal closePrice = runtime.currentPrice();
-                if (closePrice == null || closePrice.signum() <= 0) {
-                    throw new IllegalStateException("模拟盘缺少有效成交价格，人工平仓等待行情恢复");
-                }
+                BigDecimal closePrice = paperClosePrice;
                 PaperTradingService.PaperCloseSettlement settlement = paperTradingService.settlePaperExecution(
                     runtime.credential.getId(), record.getIdempotencyKey(), record.getPositionId(), record.getTargetQuantity(), closePrice);
                 synchronized (runtime) {
