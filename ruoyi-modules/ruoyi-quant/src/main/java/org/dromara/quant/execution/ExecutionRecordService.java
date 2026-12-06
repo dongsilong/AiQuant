@@ -38,12 +38,12 @@ public class ExecutionRecordService {
     }
 
     /** 查询待消费的策略人工平仓预留命令；限制批量，避免恢复扫描占用过多数据库资源。 */
-    public java.util.List<QuantExecutionRecord> findReservedManualCloses(LocalDateTime now, int limit) {
-        if (now == null) {
-            throw new IllegalArgumentException("扫描时间不能为空");
+    public java.util.List<QuantExecutionRecord> findReservedManualCloses(java.util.List<Long> instanceIds, LocalDateTime now, int limit) {
+        if (instanceIds == null || instanceIds.isEmpty() || now == null) {
+            return java.util.List.of();
         }
         int batchSize = Math.max(1, Math.min(limit, 100));
-        return mapper.findReservedManualCloses(now, batchSize);
+        return mapper.findReservedManualCloses(instanceIds.stream().filter(java.util.Objects::nonNull).distinct().toList(), now, batchSize);
     }
 
     /**
