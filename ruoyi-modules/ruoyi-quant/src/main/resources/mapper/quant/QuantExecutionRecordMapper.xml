@@ -85,6 +85,13 @@ WHERE id=#{id} AND operation_type='CANCEL'
 SET recovery_attempts=COALESCE(recovery_attempts,0)+1,
     last_recovery_at=#{now}
 WHERE id=#{id} AND execution_status IN ('PENDING','UNKNOWN','CONFIRMED')]]></update>
+    <select id="findReservedManualCloses" resultType="org.dromara.quant.execution.domain.QuantExecutionRecord" timeout="3"><![CDATA[SELECT *
+FROM quant_execution_record
+WHERE operation_type='CLOSE' AND execution_status='RESERVED'
+  AND strategy_instance_id IS NOT NULL AND position_id IS NOT NULL
+  AND (claim_token IS NULL OR claim_until IS NULL OR claim_until <= #{now})
+ORDER BY created_at ASC, id ASC
+LIMIT #{limit}]]></select>
     <select id="strandedRecoveredDispatches" resultType="org.dromara.quant.execution.domain.QuantExecutionRecord" timeout="3"><![CDATA[SELECT e.id, e.credential_id AS credentialId,
        e.symbol, e.idempotency_key AS idempotencyKey,
        e.client_order_id AS clientOrderId,
