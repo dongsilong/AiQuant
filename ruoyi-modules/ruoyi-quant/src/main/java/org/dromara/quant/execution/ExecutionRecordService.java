@@ -24,6 +24,11 @@ public class ExecutionRecordService {
      */
     private final QuantExecutionRecordMapper mapper;
 
+    /** 根据主键读取已有执行记录，不创建或改变任何执行状态。 */
+    public QuantExecutionRecord findById(Long id) {
+        return id == null ? null : mapper.selectById(id);
+    }
+
     /**
      * 查询符合条件的记录。
      */
