@@ -444,7 +444,7 @@ class UnifiedTradeExecutionServiceTest {
         var rule = new ExchangeGateway.SymbolRule("BTCUSDT", "USDT", 2, 0, new BigDecimal("0.01"), BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE, "TRADING");
         when(gateway.queryTradingRule(any(), any())).thenReturn(rule);
         var lease = mock(org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService.class);
-        when(lease.requireCurrentEpoch(3L, 1L, "BTCUSDT")).thenReturn(11L, 11L, 12L);
+        when(lease.requireCurrentEpoch(3L, 1L, "BTCUSDT", 1L)).thenReturn(11L, 11L, 12L);
         var service = new UnifiedTradeExecutionService(gateway, new LiveTradingGate(), records, mock(OrderLedgerService.class),
             mock(org.dromara.quant.risk.OpenCapacityService.class), mock(org.dromara.quant.market.AccountPositionCache.class), balanceCache(), preparation(gateway));
         service.setRuntimeLease(lease);
@@ -453,7 +453,7 @@ class UnifiedTradeExecutionServiceTest {
             "BTCUSDT", "SELL", "MARKET", BigDecimal.ONE, null, "LONG", "testnet-manual-close", "TESTNET", rule, null, 1L, 91L, "claim-token");
         assertThrows(IllegalStateException.class, () -> service.close(command));
 
-        verify(lease, times(3)).requireCurrentEpoch(3L, 1L, "BTCUSDT");
+        verify(lease, times(3)).requireCurrentEpoch(3L, 1L, "BTCUSDT", 1L);
         verify(records, never()).promoteReservedManualClose(any(), any(), any());
         verify(gateway, never()).placeOrder(any());
         assertTrue("RESERVED".equals(reserved.getExecutionStatus()));
