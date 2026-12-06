@@ -382,7 +382,7 @@ class QuantTradeNotificationServiceTest {
                 new BigDecimal("0.01"), BigDecimal.ONE, Instant.now(), "USDT", "LONG")));
 
         service.notifyCloseByOrder(null, credential, "BTCUSDT", "LONG", BigDecimal.valueOf(2), BigDecimal.valueOf(100),
-            100L, "USDT", "STOP", "partial close");
+            100L, "USDT", null, null, null, "STOP", "partial close", "STRATEGY:21:CLOSE:attempt-100");
 
         var rows = ArgumentCaptor.forClass(QuantNotification.class);
         verify(mapper, times(3)).insert(rows.capture());
@@ -393,6 +393,7 @@ class QuantTradeNotificationServiceTest {
         var snapshotTask = notifications.stream().filter(row -> "FACT_PENDING".equals(row.getChannel())
             && "SNAPSHOT:BTCUSDT:100".equals(row.getRecipient())).findFirst().orElseThrow();
         assertEquals("SENT", factTask.getStatus());
+        assertEquals("STRATEGY:21:CLOSE:attempt-100", factTask.getEventKey());
         assertEquals("PENDING", snapshotTask.getStatus());
         assertTrue(systemNotice.getContent().contains("平仓数量: 1"));
         assertTrue(systemNotice.getContent().contains("实际平仓均价: 102"));
