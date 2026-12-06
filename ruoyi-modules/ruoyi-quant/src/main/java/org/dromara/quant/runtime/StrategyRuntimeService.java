@@ -6459,11 +6459,11 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                                 } else if (work.dynamic() && runtime.protectionDegraded && !runtime.hasPendingAction()) {
                                     // 保护恢复只能解除自身降级；未知成交/持仓归属必须由事实恢复链路核实。
                                     runtime.state.setProtectionRecoveryRequired(false);
+                                    runtime.state.setProtectionUnsafeRecovery(false);
                                     runtime.state.setRecoveryRequired(Boolean.TRUE.equals(runtime.state.getOtherRecoveryRequired()));
                                     runtime.state.setUnsafeRecovery(Boolean.TRUE.equals(runtime.state.getOtherUnsafeRecovery()));
                                     stateService.save(runtime.state);
-                                    stateService.updateProtectionRecoveryState(runtime.state.getId(), false,
-                                        Boolean.TRUE.equals(runtime.state.getProtectionUnsafeRecovery()));
+                                    stateService.updateProtectionRecoveryState(runtime.state.getId(), false, false);
                                     runtime.protectionDegraded = false;
                                     clearProtectionErrorAfterConfirmedSync(runtime);
                                 }
@@ -6828,8 +6828,10 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
             state.setPendingOrderId(null);
             state.setPendingOrderTime(null);
             state.setPendingIdempotencyKey(null);
-            state.setRecoveryRequired(!success);
-            state.setUnsafeRecovery(!success);
+            state.setProtectionRecoveryRequired(!success);
+            state.setProtectionUnsafeRecovery(!success);
+            state.setRecoveryRequired(!success || Boolean.TRUE.equals(state.getOtherRecoveryRequired()));
+            state.setUnsafeRecovery(!success || Boolean.TRUE.equals(state.getOtherUnsafeRecovery()));
             stateService.save(state);
             stateService.updateProtectionRecoveryState(state.getId(), !success, !success);
         }
