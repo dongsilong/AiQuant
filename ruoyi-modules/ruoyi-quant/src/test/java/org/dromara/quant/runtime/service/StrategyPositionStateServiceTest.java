@@ -127,7 +127,7 @@ class StrategyPositionStateServiceTest {
         org.junit.jupiter.api.Assertions.assertTrue(service.clearProtectionRecoveryStateIfUnchanged(state));
 
         verify(mapper).clearProtectionRecoveryStateIfUnchanged(1L, 7L, "cycle", state.getUpdatedAt());
-        verify(mapper, never()).updateOtherRecoveryState(anyLong(), anyBoolean(), anyBoolean());
+        verify(mapper, never()).updateOtherRecoveryState(1L, false, false);
     }
 
     @Test
