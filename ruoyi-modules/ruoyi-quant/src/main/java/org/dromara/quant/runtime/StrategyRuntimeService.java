@@ -1395,19 +1395,20 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                         protectionCleaned = closeLifecycleAttempted ? false : cancelStaleProtection(runtime);
                         // 无条件将 state 归零：status=CLOSED + position_qty=0，从"最大持仓数"统计中排除。
                         QuantStrategyPositionState closedState = runtime.state;
-                        stateService.markClosed(closedState);
-                        // 正常情况下可从持久层重载关闭状态；若并发删除/测试替身返回 null，保留已标记关闭的对象，
-                        // 避免随后设置保护清理阻断时发生 NPE，并确保本地运行时仍有明确的恢复状态。
+                        if (protectionCleaned) {
+                            stateService.markClosed(closedState);
+                        } else {
+                            closedState.setRecoveryRequired(true);
+                            closedState.setUnsafeRecovery(true);
+                            stateService.markClosedPreservingRecovery(closedState);
+                        }
+                        // 正常情况下可从持久层重载关闭状态；若并发删除/测试替身返回 null，保留已标记关闭的对象。
                         QuantStrategyPositionState reloadedClosedState = stateService.findByInstance(runtime.instance.getId());
                         runtime.state = reloadedClosedState != null ? reloadedClosedState : closedState;
                     }
                     // 清理成功必须同时解除运行时阻断；失败则保留重试标志，避免遗留保护单误触发。
                     runtime.protectionCleanupPending = !protectionCleaned;
                     if (!protectionCleaned) {
-                        // markClosed 会清除恢复位；保护单未清理时必须重新持久化阻断，确保重启后能继续恢复。
-                        runtime.state.setRecoveryRequired(true);
-                        runtime.state.setUnsafeRecovery(true);
-                        stateService.save(runtime.state);
                         log.warn("交易所持仓快照已确认空仓，但保护单终态尚未确认；已将策略持仓归零并继续阻断开仓 instanceId={} positionId={} symbol={}",
                             runtime.instance.getId(), runtime.state.getPositionId(), runtime.symbol.getSymbol());
                     } else {
@@ -6500,7 +6501,13 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                                 // 防止异步期间状态/持仓被另一条执行路径更新：仅处理同一状态对象且仍确认本地无持仓的情况。
                                 if (exchangeFlat && !runtime.closed && runtime.position == null && runtime.state == cleanupState && cleanupState != null && !runtime.hasPendingAction()) {
                                     blockCloseCandle(runtime, runtime.lastEvaluatedKlineOpenTime);
-                                    stateService.markClosed(cleanupState);
+                                    if (cleaned) {
+                                        stateService.markClosed(cleanupState);
+                                    } else {
+                                        cleanupState.setRecoveryRequired(true);
+                                        cleanupState.setUnsafeRecovery(true);
+                                        stateService.markClosedPreservingRecovery(cleanupState);
+                                    }
                                     runtime.state = stateService.findByInstance(runtime.instance.getId());
                                     // 保护单撤销失败仍必须阻止新开仓；但已确认空仓的记录不应继续占用最大持仓数。
                                     runtime.protectionCleanupPending = !cleaned;
