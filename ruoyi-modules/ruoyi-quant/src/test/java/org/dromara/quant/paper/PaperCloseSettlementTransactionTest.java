@@ -31,6 +31,7 @@ class PaperCloseSettlementTransactionTest {
     private QuantExecutionRecordMapper executions;
     private PaperAtomicMapper atomic;
     private PaperTradingService service;
+    private QuantExecutionRecord record;
 
     @BeforeEach
     void setUp() {
@@ -81,7 +82,7 @@ class PaperCloseSettlementTransactionTest {
         position.setMarkPrice(new BigDecimal("110"));
         position.setMargin(new BigDecimal("20"));
         position.setUnrealizedPnl(BigDecimal.ZERO);
-        var record = new QuantExecutionRecord();
+        record = new QuantExecutionRecord();
         record.setId(105L);
         record.setCredentialId(10L);
         record.setIdempotencyKey("CLOSE:55");
@@ -145,6 +146,45 @@ class PaperCloseSettlementTransactionTest {
             "SELECT paper_closed_quantity FROM quant_execution_record WHERE id=105", BigDecimal.class));
         assertEquals(null, jdbc.queryForObject(
             "SELECT paper_realized_pnl FROM quant_execution_record WHERE id=105", BigDecimal.class));
+    }
+
+
+    @Test
+    void successfulSettlementReplayDoesNotUpdateAccountPositionOrExecutionTwice() {
+        when(executions.updateById(record)).thenAnswer(invocation -> jdbc.update("""
+            UPDATE quant_execution_record
+            SET paper_settled=?, paper_close_price=?, paper_closed_quantity=?,
+                paper_realized_pnl=?, paper_close_time=?, execution_status=?,
+                exchange_order_status=?, updated_at=?
+            WHERE id=?
+            """, record.getPaperSettled(), record.getPaperClosePrice(),
+            record.getPaperClosedQuantity(), record.getPaperRealizedPnl(),
+            record.getPaperCloseTime(), record.getExecutionStatus(),
+            record.getExchangeOrderStatus(), record.getUpdatedAt(), record.getId()));
+
+        var first = transaction.execute(status ->
+            service.settlePaperExecution(10L, "CLOSE:55", 55L, BigDecimal.ONE, new BigDecimal("110")));
+        var replay = transaction.execute(status ->
+            service.settlePaperExecution(10L, "CLOSE:55", 55L, BigDecimal.ONE, new BigDecimal("120")));
+
+        assertEquals(0, first.closedQuantity().compareTo(BigDecimal.ONE));
+        assertEquals(0, replay.closedQuantity().compareTo(BigDecimal.ONE));
+        assertEquals(0, replay.fillPrice().compareTo(new BigDecimal("110")));
+        assertEquals(0, replay.realizedPnl().compareTo(new BigDecimal("10")));
+        assertEquals(first.settledAt(), replay.settledAt());
+        assertDecimal("1010", "SELECT balance FROM quant_paper_account WHERE id=92");
+        assertDecimal("1000", "SELECT available_balance FROM quant_paper_account WHERE id=92");
+        assertDecimal("10", "SELECT realized_pnl FROM quant_paper_account WHERE id=92");
+        assertDecimal("1", "SELECT quantity FROM quant_position WHERE id=55");
+        assertDecimal("10", "SELECT margin FROM quant_position WHERE id=55");
+        assertEquals(true, jdbc.queryForObject(
+            "SELECT paper_settled FROM quant_execution_record WHERE id=105", Boolean.class));
+        assertDecimal("1", "SELECT paper_closed_quantity FROM quant_execution_record WHERE id=105");
+        assertDecimal("10", "SELECT paper_realized_pnl FROM quant_execution_record WHERE id=105");
+        verify(atomic, times(1)).settleClose(92L, new BigDecimal("10"),
+            new BigDecimal("10.0000000000000000"), BigDecimal.ZERO);
+        verify(positions, times(1)).updateById(position);
+        verify(executions, times(1)).updateById(record);
     }
 
     private void assertDecimal(String expected, String sql) {
