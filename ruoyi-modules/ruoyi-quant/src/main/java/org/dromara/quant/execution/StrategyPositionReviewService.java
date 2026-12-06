@@ -171,8 +171,8 @@ public class StrategyPositionReviewService {
         validateActor(actorId);
         String evidence = hash(evidenceHash);
         String detail = hash(detailHash);
-        String safeError = error.replace('\r', ' ').replace('\n', ' ').replace('\t', ' ').trim();
-        if (safeError.length() > 500) safeError = safeError.substring(0, 500);
+        String sanitizedError = error.replace('\r', ' ').replace('\n', ' ').replace('\t', ' ').trim();
+        String safeError = sanitizedError.length() > 500 ? sanitizedError.substring(0, 500) : sanitizedError;
         assertCaseOwner(caseId, actorId);
         tx.executeWithoutResult(status -> {
             if (mapper.failExecution(caseId, claimToken, actorId, safeError, evidence, actorId, isSuperAdmin(actorId)) != 1) {
