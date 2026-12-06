@@ -175,7 +175,7 @@ public class StrategyPositionReviewService {
         if (safeError.length() > 500) safeError = safeError.substring(0, 500);
         assertCaseOwner(caseId, actorId);
         tx.executeWithoutResult(status -> {
-            if (mapper.failExecution(caseId, claimToken, actorId, safeError, evidence) != 1) {
+            if (mapper.failExecution(caseId, claimToken, actorId, safeError, evidence, actorId, isSuperAdmin(actorId)) != 1) {
                 throw new IllegalStateException("执行租约已失效，拒绝覆盖其他执行者的结果");
             }
             append(caseId, actorId, "EXECUTION_FAILED", evidence, detail);
