@@ -989,4 +989,56 @@ class QuantTradeNotificationServiceTest {
         verify(gateway, timeout(3000)).queryAccountFresh(any());
         verify(mapper, never()).insert(any(QuantNotification.class));
     }
+    @Test
+    void positionReconciliationNotificationContainsNoEstimatedClosePriceOrPnlAndIsIdempotent() {
+        com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
+            new org.apache.ibatis.builder.MapperBuilderAssistant(new com.baomidou.mybatisplus.core.MybatisConfiguration(), "notification-position-reconciliation-test"), QuantNotification.class);
+        var mapper = mock(QuantNotificationMapper.class);
+        var service = new QuantTradeNotificationService(mock(QuantRiskConfigMapper.class), mapper, new QuantProperties(),
+            mock(MessageService.class), mock(QuantTradeNotificationQueryMapper.class), mock(ExchangeGateway.class), mock(TaskExecutor.class));
+        var credential = new QuantCredential();
+        credential.setId(10L);
+        credential.setAccountName("test-account");
+        credential.setRunMode("LIVE");
+        when(mapper.insert(any(QuantNotification.class))).thenAnswer(invocation -> {
+            QuantNotification row = invocation.getArgument(0);
+            row.setId(100L);
+            return 1;
+        });
+
+        service.notifyPositionReconciliation(null, credential, 20L, 30L, "cycle-1", "BTCUSDT", "LONG",
+            new BigDecimal("2"), new BigDecimal("0.5"), new BigDecimal("1.5"), new BigDecimal("100"),
+            "USDT", null, Instant.parse("2026-12-05T00:00:00Z"), "POSITION_RECONCILIATION:10:30:1.5",
+            "交易所快照确认部分减仓");
+
+        var row = ArgumentCaptor.forClass(QuantNotification.class);
+        verify(mapper).insert(row.capture());
+        assertEquals("SYSTEM", row.getValue().getChannel());
+        assertEquals("POSITION_RECONCILIATION:10:30:1.5", row.getValue().getEventKey());
+        assertTrue(row.getValue().getContent().contains("已确认减少数量: 0.5"));
+        assertTrue(row.getValue().getContent().contains("当前剩余数量: 1.5"));
+        assertTrue(row.getValue().getContent().contains("实际平仓价格: 待核实"));
+        assertTrue(row.getValue().getContent().contains("已实现盈亏: 待核实"));
+        assertTrue(row.getValue().getContent().contains("手续费: 待核实"));
+        assertFalse(row.getValue().getContent().contains("实际平仓价格: 100"));
+    }
+
+    @Test
+    void positionReconciliationNotificationOutboxFailureDoesNotEscapeToReconciliationCaller() {
+        com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
+            new org.apache.ibatis.builder.MapperBuilderAssistant(new com.baomidou.mybatisplus.core.MybatisConfiguration(), "notification-position-reconciliation-failure-test"), QuantNotification.class);
+        var mapper = mock(QuantNotificationMapper.class);
+        var service = new QuantTradeNotificationService(mock(QuantRiskConfigMapper.class), mapper, new QuantProperties(),
+            mock(MessageService.class), mock(QuantTradeNotificationQueryMapper.class), mock(ExchangeGateway.class), mock(TaskExecutor.class));
+        var credential = new QuantCredential();
+        credential.setId(10L);
+        credential.setRunMode("TESTNET");
+        when(mapper.insert(any(QuantNotification.class))).thenThrow(new IllegalStateException("outbox unavailable"));
+
+        assertDoesNotThrow(() -> service.notifyPositionReconciliation(null, credential, 20L, 30L, "cycle-1",
+            "BTCUSDT", "SHORT", BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ZERO, BigDecimal.TEN,
+            "USDT", null, null, "POSITION_RECONCILIATION:10:30:0", "交易所快照确认全部平仓"));
+        verify(mapper).insert(any(QuantNotification.class));
+    }
+
 }
