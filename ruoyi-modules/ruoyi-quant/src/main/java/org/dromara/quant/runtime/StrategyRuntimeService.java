@@ -3365,9 +3365,12 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                 runtime.position = loadPosition(runtime.credential, runtime.symbol.getSymbol(), executionService.toCredential(runtime.credential));
             }
             if (runtime.position == null) {
+                state.setOtherRecoveryRequired(true);
+                state.setOtherUnsafeRecovery(!paper);
                 state.setRecoveryRequired(true);
                 state.setUnsafeRecovery(!paper);
                 stateService.save(state);
+                stateService.updateOtherRecoveryState(state.getId(), true, !paper);
                 return;
             }
             state.setPositionId(runtime.position.getId());
@@ -3387,9 +3390,12 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                     || filledOpen.executedQuantity() == null || filledOpen.executedQuantity().signum() <= 0
                     || runtime.position.getQuantity().compareTo(filledOpen.executedQuantity()) > 0
                     || !direction.equalsIgnoreCase(runtime.position.getPositionSide())) {
+                    state.setOtherRecoveryRequired(true);
+                    state.setOtherUnsafeRecovery(true);
                     state.setRecoveryRequired(true);
                     state.setUnsafeRecovery(true);
                     stateService.save(state);
+                    stateService.updateOtherRecoveryState(state.getId(), true, true);
                     return;
                 }
                 state.setInitialPositionQty(filledOpen.executedQuantity());
@@ -3431,9 +3437,12 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         } catch (RuntimeException ex) {
             QuantExecutionRecordStatus status = findExecutionStatus(runtime.credential.getId(), idempotencyKey);
             if (executionResult != null && executionResult.accepted()) {
+                state.setOtherRecoveryRequired(true);
+                state.setOtherUnsafeRecovery(!paper);
                 state.setRecoveryRequired(true);
                 state.setUnsafeRecovery(!paper);
                 stateService.save(state);
+                stateService.updateOtherRecoveryState(state.getId(), true, !paper);
             } else if ("FAILED".equals(status.value())) {
                 entryGuardService.release(runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), context.klineOpenTime());
                 if (paper && marginReserved) {
@@ -3446,9 +3455,12 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                     notificationService.notifyLiveBlocked(runtime.credential, runtime.symbol.getSymbol(), ex.getMessage());
                 }
             } else {
+                state.setOtherRecoveryRequired(true);
+                state.setOtherUnsafeRecovery(!paper);
                 state.setRecoveryRequired(true);
                 state.setUnsafeRecovery(!paper);
                 stateService.save(state);
+                stateService.updateOtherRecoveryState(state.getId(), true, !paper);
             }
             String reason = ex instanceof ExchangeTradingPort.ExchangeRequestException || ex instanceof OpenCapacityService.CapacityBlockedException ? ex.getMessage() :
              ex.getClass().getSimpleName();
