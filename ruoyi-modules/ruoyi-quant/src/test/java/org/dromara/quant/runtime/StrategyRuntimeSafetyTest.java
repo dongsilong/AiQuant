@@ -224,6 +224,38 @@ class StrategyRuntimeSafetyTest {
     }
 
     @Test
+    void failedFullCloseProtectionCleanupKeepsRecoveryBlockAfterConfirmedFlat() throws Exception {
+        Fixture f = fixture();
+        try {
+            var runtime = f.runtime;
+            var state = (QuantStrategyPositionState) ReflectionTestUtils.getField(runtime, "state");
+            state.setPendingAction("STOP_LOSS");
+            state.setPendingIdempotencyKey("exit-attempt-cleanup-failed");
+            ReflectionTestUtils.setField(runtime, "position", null);
+            when(f.protection.cancelActiveProtectionOrders(3L, 4L, true)).thenReturn(false);
+            var stateService = (StrategyPositionStateService) ReflectionTestUtils.getField(f.service, "stateService");
+
+            Boolean completed = ReflectionTestUtils.invokeMethod(f.service, "completeConfirmedClose", runtime,
+                Instant.parse("2026-12-05T10:15:00Z"), "LONG", BigDecimal.ONE,
+                new BigDecimal("100"), new BigDecimal("90"), new BigDecimal("-10"), new BigDecimal("-0.1"),
+                "STOP_LOSS", "full close protection cleanup failed", false, BigDecimal.ONE);
+
+            assertFalse(completed);
+            assertEquals("CLOSED", state.getStatus());
+            assertEquals(BigDecimal.ZERO, state.getPositionQty());
+            assertTrue(state.getRecoveryRequired());
+            assertTrue(state.getUnsafeRecovery());
+            assertTrue((boolean) ReflectionTestUtils.getField(runtime, "protectionCleanupPending"));
+            assertNull(state.getPendingAction());
+            verify(f.protection).cancelActiveProtectionOrders(3L, 4L, true);
+            verify(stateService, never()).markClosed(state);
+            verify(stateService).save(state);
+        } finally {
+            ReflectionTestUtils.invokeMethod(f.service, "closeRuntime", f.runtime);
+        }
+    }
+
+    @Test
     void staleMarketRestPriceEvaluatesOnlyExistingPositionExitSignals() throws Exception {
         Fixture f = fixture();
         try {
