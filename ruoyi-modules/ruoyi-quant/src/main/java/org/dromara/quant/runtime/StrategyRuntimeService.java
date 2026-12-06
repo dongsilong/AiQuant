@@ -838,6 +838,11 @@ public class StrategyRuntimeService {
             closeRuntime(runtime);
         }
     }
+    static boolean hasProtectionRecoverySource(QuantStrategyPositionState state) {
+        return state != null && (Boolean.TRUE.equals(state.getProtectionRecoveryRequired())
+            || Boolean.TRUE.equals(state.getProtectionUnsafeRecovery()));
+    }
+
     /**
      * 已关闭周期的保护单清理不能依赖 ActiveRuntime；STOPPED 实例也必须能够从持久化状态恢复。
      */
@@ -856,7 +861,7 @@ public class StrategyRuntimeService {
                             || latest.getPositionQty() == null || latest.getPositionQty().signum() != 0
                             || latest.getPositionId() == null || latest.getPositionCycleKey() == null
                             || latest.getPendingAction() != null
-                            || !Boolean.TRUE.equals(latest.getRecoveryRequired()) && !Boolean.TRUE.equals(latest.getUnsafeRecovery())) {
+                            || !hasProtectionRecoverySource(latest)) {
                             return;
                         }
 
