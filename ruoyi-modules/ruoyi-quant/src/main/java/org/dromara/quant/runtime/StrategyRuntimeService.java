@@ -4185,7 +4185,7 @@ KlineSlopeRateStrategy.priceForReturn(context.entryPrice(), context.direction(),
         ExecutionResult executionResult = null;
         try {
             executionResult = executionService.closeByRuntime(runtime.credential.getId(), runtime.strategy.getId(), runtime.instance.getId(), runtime.symbol.getSymbol(), side,
-             direction, quantity, idempotencyKey, runtime.credential.getCredentialRuntimeVersion(), context.currentPrice());
+             direction, quantity, idempotencyKey, runtime.credential.getCredentialRuntimeVersion(), context.currentPrice(), runtime.position.getId());
             recordTradeDecision(runtime, context, "CLOSE", direction, quantity, null, idempotencyKey, "ACCEPTED", "EXECUTION_RESULT", exit.reason(), executionResult, false);
             state.setPendingOrderId(executionResult.orderId());
             state.setPendingClientOrderId(executionResult.clientOrderId());
