@@ -906,7 +906,11 @@ public class StrategyRuntimeService {
                             || confirmed.getPendingAction() != null) {
                             return;
                         }
-                        stateService.updateProtectionRecoveryState(confirmed.getId(), false, false);
+                        if (!stateService.clearProtectionRecoveryStateIfUnchanged(confirmed)) {
+                            log.warn("已关闭周期保护清理后状态发生变化，保留恢复标记并等待下一轮核验 instanceId={} positionId={} cycle={}",
+                                instanceId, confirmed.getPositionId(), confirmed.getPositionCycleKey());
+                            return;
+                        }
                         log.info("已关闭周期保护单清理恢复完成 instanceId={} positionId={} cycle={}",
                             instanceId, confirmed.getPositionId(), confirmed.getPositionCycleKey());
                     } catch (RuntimeException ex) {
