@@ -6623,19 +6623,25 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                                 // 防止异步期间状态/持仓被另一条执行路径更新：仅处理同一状态对象且仍确认本地无持仓的情况。
                                 if (exchangeFlat && !runtime.closed && runtime.position == null && runtime.state == cleanupState && cleanupState != null && !runtime.hasPendingAction()) {
                                     blockCloseCandle(runtime, runtime.lastEvaluatedKlineOpenTime);
+                                    stateService.markClosedPreservingRecovery(cleanupState);
                                     if (cleaned) {
-                                        stateService.markClosed(cleanupState);
+                                        // 仅清除本次已完成的保护恢复来源，不能连带清除普通成交/持仓核实门禁。
+                                        if (!stateService.clearProtectionRecoveryStateIfUnchanged(cleanupState)) {
+                                            log.warn("迟到保护单已清理，但保护恢复来源 CAS 未命中，继续保留恢复门禁 instanceId={} positionId={}",
+                                                runtime.instance.getId(), work.position().getId());
+                                        }
                                     } else {
                                         cleanupState.setProtectionRecoveryRequired(true);
                                         cleanupState.setProtectionUnsafeRecovery(true);
                                         cleanupState.setRecoveryRequired(true);
                                         cleanupState.setUnsafeRecovery(true);
-                                        stateService.markClosedPreservingRecovery(cleanupState);
                                         stateService.updateProtectionRecoveryState(cleanupState.getId(), true, true);
                                     }
                                     runtime.state = stateService.findByInstance(runtime.instance.getId());
-                                    // 保护单撤销失败仍必须阻止新开仓；但已确认空仓的记录不应继续占用最大持仓数。
-                                    runtime.protectionCleanupPending = !cleaned;
+                                    // 保护恢复来源未能安全清除时继续阻止开仓；已确认空仓不占用最大持仓数。
+                                    runtime.protectionCleanupPending = !cleaned
+                                        || (runtime.state != null && (Boolean.TRUE.equals(runtime.state.getProtectionRecoveryRequired())
+                                            || Boolean.TRUE.equals(runtime.state.getProtectionUnsafeRecovery())));
                                     log.info("迟到保护清理后已确认交易所空仓，释放策略持仓名额 instanceId={} symbol={} protectionCleaned={}", runtime.instance.getId(), runtime.symbol.getSymbol(),
                                      cleaned);
                                 }
