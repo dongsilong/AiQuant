@@ -92,6 +92,10 @@ public class StrategyPositionReviewExecutionService {
             }
             ExchangeGateway.TradeSnapshot fill = matched.getFirst();
             verifyExchangeFact(fill, symbol, exchangeOrderId, exchangeTradeId, details.positionSide());
+            BigDecimal positionQuantity = new BigDecimal(details.positionQuantitySnapshot());
+            if (positionQuantity.signum() <= 0 || fill.quantity().compareTo(positionQuantity) > 0) {
+                throw new IllegalStateException("成交数量超过工单记录的持仓数量快照，拒绝完成成交核实");
+            }
 
             String attribution = journal.attribute(fill, order, credentialId);
             if (!"ATTRIBUTED".equals(attribution)) {
