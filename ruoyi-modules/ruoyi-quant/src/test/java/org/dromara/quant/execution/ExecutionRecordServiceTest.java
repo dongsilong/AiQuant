@@ -21,8 +21,9 @@ class ExecutionRecordServiceTest {
         QuantExecutionRecord record = closeRecord();
         record.setExecutionStatus("PENDING");
         LocalDateTime now = LocalDateTime.of(2026, 12, 6, 3, 0);
-        when(mapper.markPaperCloseAccepted(eq(1L), eq(2L), eq("key"),
-            eq(new java.math.BigDecimal("123.45")), any())).thenReturn(1);
+        record.setTargetQuantity(new java.math.BigDecimal("0.25"));
+        when(mapper.markPaperCloseAccepted(eq(1L), eq(2L), eq("key"), isNull(),
+            eq(new java.math.BigDecimal("0.25")), eq(new java.math.BigDecimal("123.45")), any())).thenReturn(1);
 
         service.acceptedPaperClose(record, new java.math.BigDecimal("123.45"));
 
@@ -30,8 +31,37 @@ class ExecutionRecordServiceTest {
         assertEquals("FILLED", record.getExchangeOrderStatus());
         assertEquals(new java.math.BigDecimal("123.45"), record.getPaperClosePrice());
         assertNotNull(record.getUpdatedAt());
-        verify(mapper).markPaperCloseAccepted(eq(1L), eq(2L), eq("key"),
-            eq(new java.math.BigDecimal("123.45")), any());
+        verify(mapper).markPaperCloseAccepted(eq(1L), eq(2L), eq("key"), isNull(),
+            eq(new java.math.BigDecimal("0.25")), eq(new java.math.BigDecimal("123.45")), any());
+    }
+
+    @Test
+    void atomicallyPersistsAccountLevelPaperPositionIdentityAndQuantity() {
+        QuantExecutionRecord record = closeRecord();
+        record.setStrategyInstanceId(null);
+        record.setExecutionStatus("PENDING");
+        java.math.BigDecimal quantity = new java.math.BigDecimal("0.40");
+        when(mapper.markPaperCloseAccepted(eq(1L), eq(2L), eq("key"), eq(88L),
+            eq(quantity), eq(new java.math.BigDecimal("123.45")), any())).thenReturn(1);
+
+        service.acceptedPaperClose(record, new java.math.BigDecimal("123.45"), 88L, quantity);
+
+        assertEquals(88L, record.getPositionId());
+        assertEquals(quantity, record.getTargetQuantity());
+        assertEquals("CONFIRMED", record.getExecutionStatus());
+        verify(mapper).markPaperCloseAccepted(eq(1L), eq(2L), eq("key"), eq(88L),
+            eq(quantity), eq(new java.math.BigDecimal("123.45")), any());
+    }
+
+    @Test
+    void rejectsAccountLevelPaperCloseWithoutPositionIdentity() {
+        QuantExecutionRecord record = closeRecord();
+        record.setStrategyInstanceId(null);
+        record.setTargetQuantity(new java.math.BigDecimal("0.25"));
+
+        assertThrows(IllegalArgumentException.class,
+            () -> service.acceptedPaperClose(record, new java.math.BigDecimal("123.45")));
+        verifyNoInteractions(mapper);
     }
 
     @Test
@@ -49,7 +79,8 @@ class ExecutionRecordServiceTest {
     void keepsPaperCloseUnconfirmedWhenAtomicPricePersistenceLosesRace() {
         QuantExecutionRecord record = closeRecord();
         record.setExecutionStatus("PENDING");
-        when(mapper.markPaperCloseAccepted(any(), any(), any(), any(), any())).thenReturn(0);
+        record.setTargetQuantity(new java.math.BigDecimal("0.25"));
+        when(mapper.markPaperCloseAccepted(any(), any(), any(), any(), any(), any(), any())).thenReturn(0);
 
         assertThrows(IllegalStateException.class,
             () -> service.acceptedPaperClose(record, new java.math.BigDecimal("123.45")));
