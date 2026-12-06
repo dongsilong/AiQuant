@@ -6051,8 +6051,7 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
                     runtime.state.setOpenedAt(LocalDateTime.ofInstant(confirmedAt, ZoneId.of("Asia/Shanghai")));
                 }
                 runtime.state.setStatus("OPEN");
-                runtime.state.setRecoveryRequired(true);
-                runtime.state.setUnsafeRecovery(false);
+                updateOtherRecoveryState(runtime.state, true, false);
                 runtime.protectionDegraded = true;
                 clearPending(runtime.state);
                 stateService.save(runtime.state);
