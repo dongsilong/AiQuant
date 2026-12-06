@@ -2421,6 +2421,37 @@ class StrategyRuntimeSafetyTest {
     }
 
     @Test
+    void protectionCleanupRetryKeepsGateWhenExchangeAlgoQueryFails() throws Exception {
+        Fixture f = fixture();
+        try {
+            var state = (QuantStrategyPositionState) ReflectionTestUtils.getField(f.runtime, "state");
+            state.setStatus("CLOSED");
+            state.setPositionQty(BigDecimal.ZERO);
+            state.setProtectionRecoveryRequired(true);
+            state.setProtectionUnsafeRecovery(true);
+            state.setRecoveryRequired(true);
+            state.setUnsafeRecovery(true);
+            ReflectionTestUtils.setField(f.runtime, "position", null);
+            ReflectionTestUtils.setField(f.runtime, "protectionCleanupPending", true);
+            var gateway = (ExchangeGateway) ReflectionTestUtils.getField(f.service, "gateway");
+            when(gateway.queryPositions(any(), eq("BTCUSDT"))).thenReturn(List.of());
+            when(f.protection.cancelActiveProtectionOrders(any(), eq(4L), eq("cycle"), anyBoolean())).thenReturn(true);
+            when(gateway.queryProtectionOrders(any(), eq("BTCUSDT"))).thenThrow(new IllegalStateException("algo query unavailable"));
+
+            ReflectionTestUtils.invokeMethod(f.service, "retryProtectionCleanupIfNeeded", f.runtime);
+
+            assertTrue((boolean) ReflectionTestUtils.getField(f.runtime, "protectionCleanupPending"));
+            assertTrue(state.getProtectionRecoveryRequired());
+            assertTrue(state.getProtectionUnsafeRecovery());
+            assertTrue(state.getRecoveryRequired());
+            assertTrue(state.getUnsafeRecovery());
+            verify(f.protection).cancelActiveProtectionOrders(any(), eq(4L), eq("cycle"), anyBoolean());
+        } finally {
+            f.service.destroy();
+        }
+    }
+
+    @Test
     void protectionCleanupRetryPreservesOrdersWhileExchangePositionIsOpen() throws Exception {
         Fixture f = fixture();
         try {
