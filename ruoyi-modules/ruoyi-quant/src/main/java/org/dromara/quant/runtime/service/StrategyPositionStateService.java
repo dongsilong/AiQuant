@@ -134,6 +134,18 @@ public class StrategyPositionStateService {
             if (state.getUnsafeRecovery() == null) {
                 state.setUnsafeRecovery(false);
             }
+            if (state.getOtherRecoveryRequired() == null) {
+                state.setOtherRecoveryRequired(false);
+            }
+            if (state.getOtherUnsafeRecovery() == null) {
+                state.setOtherUnsafeRecovery(false);
+            }
+            if (state.getProtectionRecoveryRequired() == null) {
+                state.setProtectionRecoveryRequired(false);
+            }
+            if (state.getProtectionUnsafeRecovery() == null) {
+                state.setProtectionUnsafeRecovery(false);
+            }
             if (state.getId() == null) {
                 QuantStrategyPositionState existing = findByInstance(state.getInstanceId());
                 if (existing == null) {
