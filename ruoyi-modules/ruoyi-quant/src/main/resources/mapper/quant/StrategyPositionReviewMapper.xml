@@ -99,6 +99,7 @@ SET c.state='EXECUTING',c.execution_claim_token=#{claimToken},
 WHERE c.case_id=#{caseId}
   AND (c.state IN ('APPROVED','EXECUTION_FAILED')
        OR (c.state='EXECUTING' AND c.execution_claim_until < UTC_TIMESTAMP(6)))
+  AND c.requested_by <> #{actorId}
   AND (#{superAdmin}=1 OR EXISTS (SELECT 1 FROM quant_credential qc WHERE qc.id=c.credential_id AND qc.user_id=#{actorOwnerId} AND qc.del_flag=0))
 ]]></update>
 
