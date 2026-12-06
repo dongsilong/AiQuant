@@ -110,8 +110,21 @@ class PaperCloseSettlementTransactionTest {
             UPDATE quant_position SET quantity=?, margin=?, mark_price=?, unrealized_pnl=? WHERE id=?
             """, position.getQuantity(), position.getMargin(), position.getMarkPrice(),
             position.getUnrealizedPnl(), position.getId()));
-        // 模拟最后一步执行事实持久化失败，前面的账户和持仓 SQL 必须随事务一起回滚。
-        when(executions.updateById(record)).thenReturn(0);
+        // 模拟执行事实 UPDATE 已写入当前事务，但 Mapper 最终报告失败；
+        // 结算服务抛出异常后，执行记录、账户和持仓三处写入都必须回滚。
+        when(executions.updateById(record)).thenAnswer(invocation -> {
+            jdbc.update("""
+                UPDATE quant_execution_record
+                SET paper_settled=?, paper_close_price=?, paper_closed_quantity=?,
+                    paper_realized_pnl=?, paper_close_time=?, execution_status=?,
+                    exchange_order_status=?, updated_at=?
+                WHERE id=?
+                """, record.getPaperSettled(), record.getPaperClosePrice(),
+                record.getPaperClosedQuantity(), record.getPaperRealizedPnl(),
+                record.getPaperCloseTime(), record.getExecutionStatus(),
+                record.getExchangeOrderStatus(), record.getUpdatedAt(), record.getId());
+            return 0;
+        });
 
         service = new PaperTradingService(new QuantProperties(), accounts, positions, executions, atomic);
     }
@@ -128,6 +141,10 @@ class PaperCloseSettlementTransactionTest {
         assertDecimal("20", "SELECT margin FROM quant_position WHERE id=55");
         assertEquals(false, jdbc.queryForObject(
             "SELECT paper_settled FROM quant_execution_record WHERE id=105", Boolean.class));
+        assertEquals(null, jdbc.queryForObject(
+            "SELECT paper_closed_quantity FROM quant_execution_record WHERE id=105", BigDecimal.class));
+        assertEquals(null, jdbc.queryForObject(
+            "SELECT paper_realized_pnl FROM quant_execution_record WHERE id=105", BigDecimal.class));
     }
 
     private void assertDecimal(String expected, String sql) {
