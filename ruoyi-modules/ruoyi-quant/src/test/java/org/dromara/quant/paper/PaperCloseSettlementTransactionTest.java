@@ -32,6 +32,7 @@ class PaperCloseSettlementTransactionTest {
     private PaperAtomicMapper atomic;
     private PaperTradingService service;
     private QuantExecutionRecord record;
+    private QuantPosition position;
 
     @BeforeEach
     void setUp() {
@@ -72,7 +73,7 @@ class PaperCloseSettlementTransactionTest {
         var account = new QuantPaperAccount();
         account.setId(92L);
         account.setCredentialId(10L);
-        var position = new QuantPosition();
+        position = new QuantPosition();
         position.setId(55L);
         position.setCredentialId(10L);
         position.setSymbol("BTCUSDT");
