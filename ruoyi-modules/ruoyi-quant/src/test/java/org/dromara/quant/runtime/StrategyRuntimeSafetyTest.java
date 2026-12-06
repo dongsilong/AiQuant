@@ -26,6 +26,17 @@ import static org.mockito.Mockito.*;
 @org.junit.jupiter.api.Tag("dev")
 class StrategyRuntimeSafetyTest {
     @Test
+    void closedProtectionCleanupRequiresProtectionRecoverySourceNotOrdinaryRecovery() {
+        var state = new QuantStrategyPositionState();
+        state.setRecoveryRequired(true);
+        state.setUnsafeRecovery(true);
+        assertFalse(StrategyRuntimeService.hasProtectionRecoverySource(state));
+
+        state.setProtectionUnsafeRecovery(true);
+        assertTrue(StrategyRuntimeService.hasProtectionRecoverySource(state));
+    }
+
+    @Test
     void provesCloseWasNotExecutedOnlyWithCompleteNoTradeAndUnchangedPositionFacts() {
         Instant attempt = Instant.parse("2026-11-20T09:23:23Z");
         Instant from = attempt.minusSeconds(1);
