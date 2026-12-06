@@ -170,6 +170,7 @@
                                 <testInclude>**/ManualCloseDispatchBoundaryTest.java</testInclude>
                                 <testInclude>**/ExecutionRecordServiceTest.java</testInclude>
                                 <testInclude>**/PaperCloseRecoveryClaimMapperTest.java</testInclude>
+                                <testInclude>**/PaperCloseSettlementTransactionTest.java</testInclude>
                                 <testInclude>**/ExecutionRecoveryValidationTest.java</testInclude>
                                 <testInclude>**/ExecutionStatusTransitionTest.java</testInclude>
                                 <testInclude>**/ExecutionRecoveryServiceTest.java</testInclude>
