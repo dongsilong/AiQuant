@@ -107,6 +107,39 @@ class StrategyPositionReviewServiceTest {
     }
 
     @Test
+    void executionClaimAndAuditMustCommitTogether() {
+        caseOwner(3L);
+        when(mapper.findCase(123L)).thenReturn(Map.of("credential_id", 20L, "state", "APPROVED"));
+        when(mapper.claimExecution(eq(123L), eq(3L), anyString(), eq(120), eq(3L), eq(false))).thenReturn(1);
+        when(mapper.appendAudit(anyLong(), eq(123L), eq(3L), eq("EXECUTION_START"), anyString(), anyString())).thenReturn(1);
+
+        StrategyPositionReviewService.ExecutionClaim claim = service.claimExecution(123L, 3L, 120, "a".repeat(64), "b".repeat(64));
+
+        assertEquals("123", claim.caseId());
+        assertNotNull(claim.claimToken());
+        verify(mapper).claimExecution(eq(123L), eq(3L), eq(claim.claimToken()), eq(120), eq(3L), eq(false));
+        verify(manager).commit(status);
+    }
+
+    @Test
+    void executionClaimRejectsUnapprovedCase() {
+        caseOwner(3L);
+        when(mapper.findCase(123L)).thenReturn(Map.of("credential_id", 20L, "state", "PENDING"));
+        assertThrows(IllegalStateException.class, () -> service.claimExecution(123L, 3L, 120, "a".repeat(64), "b".repeat(64)));
+        verify(mapper, never()).claimExecution(anyLong(), anyLong(), anyString(), anyInt(), anyLong(), anyBoolean());
+        verify(manager).rollback(status);
+    }
+
+    @Test
+    void staleExecutionClaimCannotRecordFailure() {
+        caseOwner(3L);
+        when(mapper.failExecution(123L, "stale-token", 3L, "failed", "a".repeat(64))).thenReturn(0);
+        assertThrows(IllegalStateException.class, () -> service.failExecution(123L, 3L, "stale-token", "failed", "a".repeat(64), "b".repeat(64)));
+        verify(mapper, never()).appendAudit(anyLong(), anyLong(), anyLong(), anyString(), anyString(), anyString());
+        verify(manager).rollback(status);
+    }
+
+    @Test
     void anotherCredentialOwnerCannotRequestReview() {
         owner(99L);
         assertThrows(IllegalStateException.class, () -> service.request(20L, 30L, 40L,
