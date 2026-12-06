@@ -561,6 +561,9 @@ CREATE TABLE `quant_strategy_fill_allocation`  (
   `strategy_id` bigint NOT NULL,
   `strategy_instance_id` bigint NOT NULL,
   `side` varchar(8) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL,
+  `position_side` varchar(8) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NULL DEFAULT NULL COMMENT '策略逻辑持仓方向；历史无法证明时为空',
+  `fill_role` varchar(8) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NULL DEFAULT NULL COMMENT 'OPEN/CLOSE；历史无法证明时为空',
+  `position_cycle_key` varchar(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NULL DEFAULT NULL COMMENT '策略持仓周期；历史无法证明时为空',
   `allocated_qty` decimal(20, 8) NOT NULL,
   `allocated_price` decimal(20, 8) NOT NULL,
   `allocated_fee` decimal(20, 8) NOT NULL,
@@ -570,7 +573,8 @@ CREATE TABLE `quant_strategy_fill_allocation`  (
   `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`) USING BTREE,
   UNIQUE INDEX `uk_strategy_exchange_fill`(`credential_id` ASC, `symbol` ASC, `exchange_trade_id` ASC) USING BTREE,
-  INDEX `ix_strategy_instance_fills`(`strategy_instance_id` ASC, `trade_time` ASC) USING BTREE
+  INDEX `ix_strategy_instance_fills`(`strategy_instance_id` ASC, `trade_time` ASC) USING BTREE,
+  INDEX `ix_strategy_fill_cycle`(`credential_id` ASC, `strategy_instance_id` ASC, `position_cycle_key` ASC, `fill_role` ASC) USING BTREE
 ) ENGINE = InnoDB AUTO_INCREMENT = 191 CHARACTER SET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci COMMENT = 'Immutable, idempotent attribution of individual Binance fills' ROW_FORMAT = DYNAMIC;
 
 -- ----------------------------
