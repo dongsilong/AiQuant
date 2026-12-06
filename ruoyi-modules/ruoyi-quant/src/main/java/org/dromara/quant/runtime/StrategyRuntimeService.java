@@ -4431,9 +4431,12 @@ KlineSlopeRateStrategy.priceForReturn(context.entryPrice(), context.direction(),
         BigDecimal totalFirst = firstExecuted.add(runtime.state.getFirstTakeProfitLocalExecutedQty() == null ? BigDecimal.ZERO :
 runtime.state.getFirstTakeProfitLocalExecutedQty());
         if (runtime.state.getInitialPositionQty() != null && refreshed.getQuantity().compareTo(runtime.state.getInitialPositionQty().subtract(totalFirst).max(BigDecimal.ZERO)) > 0) {
+            runtime.state.setOtherRecoveryRequired(true);
+            runtime.state.setOtherUnsafeRecovery(true);
             runtime.state.setRecoveryRequired(true);
             runtime.state.setUnsafeRecovery(true);
             stateService.save(runtime.state);
+            stateService.updateOtherRecoveryState(runtime.state.getId(), true, true);
             return true;
         }
         PositionProtectionState.confirmExchangeFirstProfit(runtime.state, firstExecuted);
@@ -4460,8 +4463,11 @@ runtime.state.getFirstTakeProfitLocalExecutedQty());
             // 出现外部加仓/事实异常时不按旧数量继续 fallback，交给恢复链路处理。
             runtime.position = refreshed;
             if (runtime.state != null) {
+                runtime.state.setOtherRecoveryRequired(true);
                 runtime.state.setRecoveryRequired(true);
                 stateService.save(runtime.state);
+                stateService.updateOtherRecoveryState(runtime.state.getId(), true,
+                    Boolean.TRUE.equals(runtime.state.getOtherUnsafeRecovery()));
             }
             return true;
         }
