@@ -182,6 +182,27 @@ public class StrategyPositionReviewService {
         });
     }
 
+    /**
+     * Internal finalization only: the database independently requires an ATTRIBUTED
+     * journal fact and an exact CLOSE allocation for this case before EXECUTED is set.
+     */
+    void completeExecution(long caseId, long actorId, String claimToken, String resultHash, String evidenceHash, String detailHash) {
+        if (caseId <= 0 || claimToken == null || claimToken.isBlank() || claimToken.length() > 96) {
+            throw new IllegalArgumentException("执行成功记录缺少有效的工单或领取令牌");
+        }
+        validateActor(actorId);
+        String result = hash(resultHash);
+        String evidence = hash(evidenceHash);
+        String detail = hash(detailHash);
+        assertCaseOwner(caseId, actorId);
+        tx.executeWithoutResult(status -> {
+            if (mapper.completeExecution(caseId, claimToken, actorId, result, actorId, isSuperAdmin(actorId)) != 1) {
+                throw new IllegalStateException("成交归属、持仓快照或执行租约未通过最终核验，不能完成工单");
+            }
+            append(caseId, actorId, "EXECUTION_SUCCEEDED", evidence, detail);
+        });
+    }
+
     public CaseDetails findCase(long caseId, long actorId) {
         if (caseId <= 0) {
             throw new IllegalArgumentException("持仓核实工单编号无效");
