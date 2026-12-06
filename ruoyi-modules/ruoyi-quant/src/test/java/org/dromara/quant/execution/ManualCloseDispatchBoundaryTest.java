@@ -60,6 +60,56 @@ class ManualCloseDispatchBoundaryTest {
         verify(ledger).upsert(eq(1L), eq(2L), eq(3L), any(), any(), isNull(), isNull());
     }
 
+
+    @Test
+    void liveReservationPromotionFailureReleasesTicketAsNotSentWithoutExchangeCall() {
+        var gateway = mock(ExchangeGateway.class);
+        var records = mock(ExecutionRecordService.class);
+        var dispatcher = mock(LiveOrderDispatcher.class);
+        var lease = mock(org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService.class);
+        var ownership = mock(org.dromara.quant.runtime.coordination.StrategyCloseOwnershipGuard.class);
+        var credentialMapper = mock(org.dromara.quant.credential.mapper.QuantCredentialMapper.class);
+        var riskMapper = mock(org.dromara.quant.risk.mapper.QuantRiskConfigMapper.class);
+        var reserved = reservedRecord();
+        var credential = new org.dromara.quant.credential.domain.QuantCredential();
+        credential.setStatus("0");
+        credential.setRunMode("LIVE");
+        credential.setConnectionStatus("NORMAL");
+        credential.setTradePermission(true);
+        credential.setWithdrawalDisabled(true);
+        var ticket = new LiveOrderDispatcher.Ticket(1L, "BTCUSDT", "manual-close-idempotency");
+
+        when(records.findById(99L)).thenReturn(reserved);
+        when(records.promoteReservedManualClose(eq(reserved), eq(CLAIM_TOKEN), any())).thenReturn(false);
+        when(gateway.queryTradingRule(any(), eq("BTCUSDT"))).thenReturn(symbolRule());
+        when(dispatcher.beginStrategy(eq(1L), eq("BTCUSDT"), eq("manual-close-idempotency"), eq("CLOSE"),
+            eq(CLIENT_ORDER_ID), eq(2L), eq(3L), eq(7L), eq("LONG"), eq("SELL"))).thenReturn(ticket);
+        when(lease.requireCurrentEpoch(3L, 1L, "BTCUSDT", 1L)).thenReturn(7L);
+        when(credentialMapper.selectById(1L)).thenReturn(credential);
+
+        var service = service(gateway, records);
+        service.setLiveDispatcher(dispatcher);
+        service.setRuntimeLease(lease);
+        service.setCloseOwnershipGuard(ownership);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "credentialMapper", credentialMapper);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "riskConfigMapper", riskMapper);
+
+        var liveCommand = new ClosePositionCommand(1L, 2L, 3L,
+            new ExchangeGateway.Credential("key", "secret", "HMAC", "LIVE"),
+            "BTCUSDT", "SELL", "MARKET", BigDecimal.ONE, null, "BOTH", "manual-close-idempotency",
+            "LIVE", symbolRule(),
+            new ExecutionSafetyContext(true, true, true, true, true, true, true, true), 1L, 99L, CLAIM_TOKEN);
+
+        assertThrows(IllegalStateException.class, () -> service.close(liveCommand));
+
+        verify(dispatcher).beginStrategy(eq(1L), eq("BTCUSDT"), eq("manual-close-idempotency"), eq("CLOSE"),
+            eq(CLIENT_ORDER_ID), eq(2L), eq(3L), eq(7L), eq("LONG"), eq("SELL"));
+        verify(dispatcher).notSent(ticket);
+        verify(dispatcher, never()).unknown(any());
+        verify(gateway, never()).placeOrder(any());
+        verify(records).failed(reserved, "人工平仓预留状态升级失败，禁止发送或结算订单");
+    }
+
     private static UnifiedTradeExecutionService service(ExchangeGateway gateway, ExecutionRecordService records) {
         return new UnifiedTradeExecutionService(gateway, new LiveTradingGate(), records, mock(OrderLedgerService.class),
             mock(org.dromara.quant.risk.OpenCapacityService.class),
