@@ -6262,8 +6262,15 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                             QuantPosition snapshot = new QuantPosition();
                             BeanUtils.copyProperties(runtime.position, snapshot);
                             snapshot.setProtectionCycleKey(runtime.state == null ? null : runtime.state.getPositionCycleKey());
-                            snapshot.setProtectionPolicyVersion(runtime.plugin instanceof KlineSlopeRateStrategy && KlineSlopeRateStrategy.markPriceProtection(frozenParams(runtime)) ? 3
-                                 : runtime.plugin instanceof KlineSlopeRateStrategy && KlineSlopeRateStrategy.unifiedProtection(frozenParams(runtime)) ? 2 : null);
+                            Integer protectionPolicyVersion = null;
+                            if (runtime.plugin instanceof KlineSlopeRateStrategy) {
+                                if (KlineSlopeRateStrategy.markPriceProtection(frozenParams(runtime))) {
+                                    protectionPolicyVersion = 3;
+                                } else if (KlineSlopeRateStrategy.unifiedProtection(frozenParams(runtime))) {
+                                    protectionPolicyVersion = 2;
+                                }
+                            }
+                            snapshot.setProtectionPolicyVersion(protectionPolicyVersion);
                             if (runtime.state != null && runtime.state.getFrozenLeverage() != null) {
                                 snapshot.setLeverage(runtime.state.getFrozenLeverage());
                                 snapshot.setEntryPrice(runtime.state.getEntryPrice());
