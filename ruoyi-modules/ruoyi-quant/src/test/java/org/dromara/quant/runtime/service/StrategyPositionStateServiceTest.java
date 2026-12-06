@@ -17,6 +17,17 @@ class StrategyPositionStateServiceTest {
     private final StrategyPositionStateService service = new StrategyPositionStateService(mapper);
 
     @Test
+    void ordinarySaveCannotOverwriteAggregatedRecoveryGate() throws Exception {
+        var recoveryField = QuantStrategyPositionState.class.getDeclaredField("recoveryRequired");
+        var unsafeField = QuantStrategyPositionState.class.getDeclaredField("unsafeRecovery");
+
+        assertEquals(com.baomidou.mybatisplus.annotation.FieldStrategy.NEVER,
+            recoveryField.getAnnotation(com.baomidou.mybatisplus.annotation.TableField.class).updateStrategy());
+        assertEquals(com.baomidou.mybatisplus.annotation.FieldStrategy.NEVER,
+            unsafeField.getAnnotation(com.baomidou.mybatisplus.annotation.TableField.class).updateStrategy());
+    }
+
+    @Test
     void recoverySourcesAreUpdatedIndependentlyThroughAtomicMapperMethods() {
         when(mapper.updateOtherRecoveryState(1L, false, false)).thenReturn(1);
         when(mapper.updateProtectionRecoveryState(1L, true, true)).thenReturn(1);
