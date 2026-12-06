@@ -47,6 +47,10 @@ public class StrategyManualCloseApplicationService {
             throw new ServiceException("策略实例不存在或实例关联信息不完整");
         }
 
+        if (!"RUNNING".equals(instance.getStatus())) {
+            throw new ServiceException("策略实例未运行，不能提交由 ActiveRuntime 消费的人工平仓命令");
+        }
+
         var strategy = strategyService.get(instance.getStrategyId());
         QuantStrategySymbol strategySymbol = strategySymbolMapper.selectById(instance.getStrategySymbolId());
         if (strategySymbol == null || !Objects.equals(strategySymbol.getStrategyId(), instance.getStrategyId())
