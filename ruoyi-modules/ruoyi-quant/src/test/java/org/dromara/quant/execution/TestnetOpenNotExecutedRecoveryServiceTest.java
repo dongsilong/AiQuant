@@ -98,6 +98,10 @@ class TestnetOpenNotExecutedRecoveryServiceTest {
         state.setPendingIdempotencyKey("key-1");
         state.setPendingClientOrderId("client-1");
         state.setPositionCycleKey("cycle-1");
+        state.setOtherRecoveryRequired(true);
+        state.setOtherUnsafeRecovery(true);
+        state.setProtectionRecoveryRequired(false);
+        state.setProtectionUnsafeRecovery(false);
         state.setRecoveryRequired(true);
         state.setUnsafeRecovery(true);
         state.setVersion(7);
@@ -149,6 +153,22 @@ class TestnetOpenNotExecutedRecoveryServiceTest {
         verify(dispatch).release(20L, "BTCUSDT", "key-1");
         verify(capacity).releaseFailed(20L, "key-1");
         verify(manager).commit(any());
+    }
+
+    @Test
+    void protectionRecoveryAloneCannotAuthorizeTestnetOpenAbsenceRecovery() {
+        stubVerifiedAbsence();
+        QuantStrategyPositionState state = pendingState();
+        state.setOtherRecoveryRequired(false);
+        state.setOtherUnsafeRecovery(false);
+        state.setProtectionRecoveryRequired(true);
+        state.setProtectionUnsafeRecovery(true);
+        when(positionStates.selectOne(any())).thenReturn(state);
+
+        assertThrows(IllegalStateException.class, () -> service.execute(1L, 12L, "a".repeat(64), "b".repeat(64)));
+
+        verify(gateway, never()).queryOrder(any(), anyString(), any(), anyString());
+        verify(positionStates, never()).closeUnexecutedOpenPending(any(), any(), any(), any(), any(), any(), any());
     }
 
     @Test
