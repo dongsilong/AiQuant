@@ -145,6 +145,63 @@ class StrategyPositionReviewExecutionServiceTest {
         verifyNoInteractions(journal, journalMapper, allocations);
     }
  
+
+    @Test
+    void retriesFinalizationWithAlreadyAttributedJournalAndExistingAllocation() {
+        when(reviews.findCase(123L, 3L)).thenReturn(details("STRATEGY_FILL"));
+        when(reviews.claimExecution(123L, 3L, 120, "a".repeat(64), "b".repeat(64)))
+            .thenReturn(new StrategyPositionReviewService.ExecutionClaim("123", "claim-token-1", 120),
+                new StrategyPositionReviewService.ExecutionClaim("123", "claim-token-2", 120));
+        QuantCredential credential = new QuantCredential();
+        credential.setId(20L);
+        credential.setStatus("0");
+        credential.setRunMode("TESTNET");
+        credential.setApiKey("api-key");
+        credential.setSecretKey("secret-key");
+        credential.setSignatureType("HMAC");
+        when(credentials.selectById(20L)).thenReturn(credential);
+        QuantOrder order = new QuantOrder();
+        order.setCredentialId(20L);
+        order.setStrategyId(30L);
+        order.setStrategyInstanceId(40L);
+        order.setSymbol("BTCUSDT");
+        order.setExchangeOrderId(202L);
+        order.setExchangeCreatedAt(LocalDateTime.now(ZoneOffset.UTC).minusMinutes(1));
+        when(orders.selectOne(any(com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper.class)))
+            .thenReturn(order);
+        ExchangeGateway.TradeSnapshot fill = new ExchangeGateway.TradeSnapshot("BTCUSDT", 101L, 202L,
+            "SELL", BigDecimal.ONE, new BigDecimal("101.5"), new BigDecimal("0.01"),
+            new BigDecimal("1.5"), Instant.now(), "USDT", "BOTH");
+        when(exchange.queryTradesByOrderComplete(any(), eq("BTCUSDT"), eq(202L), any())).thenReturn(List.of(fill));
+        when(journal.attribute(fill, order, 20L)).thenReturn("ATTRIBUTED");
+        StrategyFillJournalRecord raw = new StrategyFillJournalRecord();
+        raw.setExchangeOrderId(202L);
+        raw.setAttributionStatus("ATTRIBUTED");
+        when(journalMapper.selectByKey(20L, "BTCUSDT", 101L)).thenReturn(raw);
+        when(allocations.getAllocation(20L, "BTCUSDT", 101L)).thenReturn(Map.ofEntries(
+            Map.entry("strategy_id", 30L), Map.entry("strategy_instance_id", 40L),
+            Map.entry("exchange_order_id", 202L), Map.entry("allocated_qty", BigDecimal.ONE),
+            Map.entry("allocated_price", new BigDecimal("101.5")), Map.entry("allocated_fee", new BigDecimal("0.01")),
+            Map.entry("allocated_fee_asset", "USDT"), Map.entry("realized_pnl", new BigDecimal("1.5")),
+            Map.entry("side", "SELL"), Map.entry("position_side", "LONG"),
+            Map.entry("fill_role", "CLOSE"), Map.entry("position_cycle_key", "cycle-1")));
+        doThrow(new IllegalStateException("首次最终 CAS 失败")).doNothing()
+            .when(reviews).completeExecution(eq(123L), eq(3L), anyString(), anyString(),
+                eq("a".repeat(64)), eq("b".repeat(64)));
+
+        assertThrows(IllegalStateException.class,
+            () -> service.execute(123L, 3L, 120, "a".repeat(64), "b".repeat(64)));
+        service.execute(123L, 3L, 120, "a".repeat(64), "b".repeat(64));
+
+        verify(journal, times(2)).attribute(fill, order, 20L);
+        verify(journalMapper, times(2)).selectByKey(20L, "BTCUSDT", 101L);
+        verify(allocations, times(2)).getAllocation(20L, "BTCUSDT", 101L);
+        verify(reviews, times(2)).completeExecution(eq(123L), eq(3L), anyString(), anyString(),
+            eq("a".repeat(64)), eq("b".repeat(64)));
+        verify(reviews).failExecution(eq(123L), eq(3L), eq("claim-token-1"),
+            eq("首次最终 CAS 失败"), eq("a".repeat(64)), eq("b".repeat(64)));
+    }
+
     @Test
     void fillQuantityCannotExceedReviewedPositionSnapshot() {
         when(reviews.findCase(123L, 3L)).thenReturn(details("STRATEGY_FILL"));
