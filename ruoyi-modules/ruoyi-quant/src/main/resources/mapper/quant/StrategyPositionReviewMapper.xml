@@ -160,6 +160,11 @@ WHERE c.case_id=#{caseId} AND c.state='EXECUTING'
       AND a.strategy_id=c.strategy_id AND a.strategy_instance_id=c.strategy_instance_id
       AND a.position_side=c.position_side AND a.fill_role='CLOSE'
       AND a.position_cycle_key=c.position_cycle_key
+      AND a.side=j.side AND a.allocated_qty=j.quantity
+      AND a.allocated_price=j.price AND a.allocated_fee=j.commission
+      AND a.allocated_fee_asset=j.commission_asset
+      AND a.realized_pnl=j.realized_pnl
+      AND a.allocated_qty <= c.position_qty_snapshot
   )
   AND (#{superAdmin}=1 OR EXISTS (SELECT 1 FROM quant_credential qc WHERE qc.id=c.credential_id AND qc.user_id=#{actorOwnerId} AND qc.del_flag=0))
 ]]></update>
