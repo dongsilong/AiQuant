@@ -1406,7 +1406,10 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                         // 无条件将 state 归零：status=CLOSED + position_qty=0，从"最大持仓数"统计中排除。
                         QuantStrategyPositionState closedState = runtime.state;
                         if (protectionCleaned) {
-                            stateService.markClosed(closedState);
+                            closedState.setProtectionRecoveryRequired(false);
+                            closedState.setProtectionUnsafeRecovery(false);
+                            stateService.markClosedPreservingRecovery(closedState);
+                            stateService.updateProtectionRecoveryState(closedState.getId(), false, false);
                         } else {
                             closedState.setProtectionRecoveryRequired(true);
                             closedState.setProtectionUnsafeRecovery(true);
