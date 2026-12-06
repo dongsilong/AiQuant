@@ -109,6 +109,8 @@ class PaperTradingServiceTest {
         var record = new QuantExecutionRecord();
         record.setOperationType("CLOSE");
         record.setExecutionStatus("CONFIRMED");
+        record.setPositionId(55L);
+        record.setTargetQuantity(BigDecimal.ONE);
         record.setPaperSettled(false);
         record.setPaperClosePrice(new BigDecimal("110"));
         when(atomic.lockExecution(10L, "CLOSE:55")).thenReturn(105L);
@@ -134,6 +136,31 @@ class PaperTradingServiceTest {
         verify(atomic, times(1)).settleClose(92L, new BigDecimal("10"), new BigDecimal("10.0000000000000000"), BigDecimal.ZERO);
         verify(positions, times(1)).updateById(position);
         verify(executions, times(1)).updateById(record);
+    }
+
+    @Test
+    void paperCloseSettlementRejectsMismatchedPersistedPositionOrQuantity() {
+        var properties = new QuantProperties();
+        var accounts = mock(QuantPaperAccountMapper.class);
+        var positions = mock(QuantPositionMapper.class);
+        var executions = mock(QuantExecutionRecordMapper.class);
+        var atomic = mock(PaperAtomicMapper.class);
+        var record = new QuantExecutionRecord();
+        record.setOperationType("CLOSE");
+        record.setExecutionStatus("CONFIRMED");
+        record.setPositionId(55L);
+        record.setTargetQuantity(BigDecimal.ONE);
+        record.setPaperClosePrice(new BigDecimal("110"));
+        record.setPaperSettled(false);
+        when(atomic.lockExecution(10L, "CLOSE:56")).thenReturn(106L);
+        when(executions.selectById(106L)).thenReturn(record);
+        var service = new PaperTradingService(properties, accounts, positions, executions, atomic);
+
+        assertThrows(IllegalStateException.class, () -> service.settlePaperExecution(
+            10L, "CLOSE:56", 99L, BigDecimal.ONE, new BigDecimal("110")));
+        assertThrows(IllegalStateException.class, () -> service.settlePaperExecution(
+            10L, "CLOSE:56", 55L, new BigDecimal("0.50"), new BigDecimal("110")));
+        verifyNoInteractions(positions, accounts);
     }
 
     @Test
