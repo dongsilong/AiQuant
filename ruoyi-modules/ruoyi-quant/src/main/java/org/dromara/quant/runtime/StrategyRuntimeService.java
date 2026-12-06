@@ -1418,7 +1418,15 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                             closedState.setProtectionRecoveryRequired(false);
                             closedState.setProtectionUnsafeRecovery(false);
                             stateService.markClosedPreservingRecovery(closedState);
-                            stateService.updateProtectionRecoveryState(closedState.getId(), false, false);
+                            QuantStrategyPositionState confirmedClosedState = stateService.findByInstance(runtime.instance.getId());
+                            if (confirmedClosedState == null
+                                || !stateService.clearProtectionRecoveryStateIfUnchanged(confirmedClosedState)) {
+                                protectionCleaned = false;
+                                log.warn("保护单清理完成后持仓恢复状态发生变化，保留恢复门禁并等待再次核验 instanceId={} positionId={}",
+                                    runtime.instance.getId(), closedState.getPositionId());
+                            } else {
+                                closedState = confirmedClosedState;
+                            }
                         } else {
                             closedState.setProtectionRecoveryRequired(true);
                             closedState.setProtectionUnsafeRecovery(true);
