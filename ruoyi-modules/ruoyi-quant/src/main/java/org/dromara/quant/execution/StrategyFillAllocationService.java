@@ -24,17 +24,27 @@ import java.util.*;
 @RequiredArgsConstructor
 public class StrategyFillAllocationService {
     private final StrategyFillAllocationMapper mapper;
+    private final StrategyOrderIntentMapper orderIntents;
 
     /**
      * 检查已分配成交的关键字段未被后续事实覆盖或改写。
      */
-    private static void verifyImmutable(Map<String, Object> row, ExchangeGateway.TradeSnapshot fill, QuantOrder order, BigDecimal fee, String feeAsset, BigDecimal pnl) {
+    private static void verifyImmutable(Map<String, Object> row, ExchangeGateway.TradeSnapshot fill, QuantOrder order, Map<String, Object> intent, BigDecimal fee, String feeAsset, BigDecimal pnl) {
         List<String> conflicts = new ArrayList<>();
         if (!sameLong(row.get("strategy_id"), order.getStrategyId())) {
             conflicts.add("strategy_id");
         }
         if (!sameLong(row.get("strategy_instance_id"), order.getStrategyInstanceId())) {
             conflicts.add("strategy_instance_id");
+        }
+        if (!Objects.equals(row.get("fill_role"), intent.get("fill_role"))) {
+            conflicts.add("fill_role");
+        }
+        if (!Objects.equals(row.get("position_side"), intent.get("position_side"))) {
+            conflicts.add("position_side");
+        }
+        if (!Objects.equals(row.get("position_cycle_key"), intent.get("position_cycle_key"))) {
+            conflicts.add("position_cycle_key");
         }
         if (!sameLong(row.get("exchange_order_id"), fill.orderId())) {
             conflicts.add("exchange_order_id");
@@ -111,21 +121,36 @@ public class StrategyFillAllocationService {
         if (when == null || fill.side() == null || fill.side().isBlank()) {
             throw new IllegalStateException("交易所成交缺少方向或成交时间");
         }
+        Map<String, Object> intent = orderIntents.find(credentialId, symbol, fill.orderId());
+        if (intent == null || !sameLong(intent.get("strategy_id"), order.getStrategyId())
+            || !sameLong(intent.get("strategy_instance_id"), order.getStrategyInstanceId())
+            || !(intent.get("position_cycle_key") instanceof String cycleKey) || cycleKey.isBlank()
+            || !(intent.get("position_side") instanceof String positionSide)
+            || !Set.of("LONG", "SHORT").contains(positionSide)
+            || !Set.of("OPEN", "CLOSE").contains(String.valueOf(intent.get("fill_role")))
+            || fill.positionSide() != null && !Set.of(positionSide, "BOTH").contains(fill.positionSide().toUpperCase(Locale.ROOT))) {
+            throw new IllegalStateException("缺少与策略订单一致的持仓周期及开平仓意图，不得分配成交");
+        }
+        String role = String.valueOf(intent.get("fill_role"));
+        String expectedSide = ("LONG".equals(positionSide) == "OPEN".equals(role)) ? "BUY" : "SELL";
+        if (!expectedSide.equals(fill.side().toUpperCase(Locale.ROOT))) {
+            throw new IllegalStateException("成交方向与不可变策略订单意图冲突，不得分配成交");
+        }
         Map<String, Object> existing = mapper.getAllocation(credentialId, symbol, fill.tradeId());
         if (existing != null) {
-            verifyImmutable(existing, fill, order, fee, feeAsset, pnl);
+            verifyImmutable(existing, fill, order, intent, fee, feeAsset, pnl);
             return;
         }
         try {
             mapper.insertAllocation(credentialId, symbol, fill.tradeId(), fill.orderId(), order.getStrategyId(), order.getStrategyInstanceId(),
-                fill.side().toUpperCase(Locale.ROOT), fill.quantity(), fill.price(), fee, feeAsset, pnl, when);
+                fill.side().toUpperCase(Locale.ROOT), positionSide, role, cycleKey, fill.quantity(), fill.price(), fee, feeAsset, pnl, when);
         } catch (DuplicateKeyException race) {
             // A second reconciler may have committed the same exchange fill.
             existing = mapper.getAllocation(credentialId, symbol, fill.tradeId());
             if (existing == null) {
                 throw race;
             }
-            verifyImmutable(existing, fill, order, fee, feeAsset, pnl);
+            verifyImmutable(existing, fill, order, intent, fee, feeAsset, pnl);
         }
     }
 }
