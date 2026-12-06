@@ -2653,3 +2653,62 @@ Run 387（`47548105113`，commit `98b826bb47f3cf23fde9c4d854407c3a31f2fd81`）�
 - 5AR 数据层预留代码已提交；Run 391（SHA `d68a9c28852d58608b3d0dea1ca7319300b9f1c2`）编译及既有定向测试 SUCCESS。
 - Run 392（SHA `61e304041d9d1016684e135dd3031543b0528fd6`）额外纳入 `StrategyManualCloseReservationServiceTest`，当前仍在运行；新测试通过前不标记该子项验收完成。
 - 当前尚未接入 HTTP 请求和 Runtime 消费，策略定向人工平仓仍不可用；禁止将本轮数据预留提交解释为完整平仓功能。
+
+## 5AS. RESERVED 命令消费链核验（2026-12-06）
+
+### 本轮核验范围
+
+检查当前分支的：
+- `StrategyRuntimeService` 行情事件入口、`pendingAction` 快速返回、退出协调及 ActiveRuntime。
+- `StrategyRuntimeLeaseService` 的本地 LeaseSnapshot、数据库 fencing epoch 和最终派发核验。
+- `UnifiedTradeExecutionService` 的幂等预留、LIVE 派发票据、租约二次核验和交易所请求边界。
+- `ExecutionRecordService`、`QuantExecutionRecordMapper.xml` 和 `ExecutionRecoveryService` 的执行状态迁移及恢复扫描。
+- `TradeExecutionApplicationService.closeByRuntime` 的公共平仓调用入口。
+
+### 已确认的实现缺口
+
+1. Runtime 在行情事件处理阶段发现任意 `pendingAction` 后会提前返回；目前没有识别并消费 `MANUAL_CLOSE_RESERVED` 的专用路径。
+2. `UnifiedTradeExecutionService.reserve(...)` 对已存在执行记录调用 `existingReservation(...)`。该方法只将 `PENDING/UNKNOWN` 视为未决，将 `CONFIRMED/RECOVERED` 视为已受理；`RESERVED` 不具备执行所有权。因此直接调用现有 `closeByRuntime` 不会消费预留命令。
+3. `QuantExecutionRecordMapper.xml` 的 `markAccepted` 和 `markFailedBeforeSend` 当前只接受 `PENDING/UNKNOWN`；缺少 `RESERVED -> PENDING` 的条件迁移。
+4. `ExecutionRecoveryService` 只扫描 `PENDING/UNKNOWN/CONFIRMED`。这是正确边界：`RESERVED` 尚未触达交易所，不应作为已派发订单进入订单恢复查询。
+5. LIVE 执行已有租约 epoch 在准备阶段、取得派发票据后和最终派发前的复核；人工命令必须复用该路径，不能只依赖 Runtime 的本地 LeaseSnapshot。
+6. `evaluateExit` 使用 `exitCoordinating` 与 `hasPendingAction()` 互斥自动退出。人工命令消费必须在同一个 ActiveRuntime 协调域内串行化，并保留该互斥约束。
+7. 当前 `closeByRuntime` 的执行幂等键由调用方传入，但 Runtime 自动退出会生成自己的退出 key；人工命令消费必须使用 RESERVED 记录原有的 key 和 clientOrderId，不能生成新订单身份。
+
+### 安全实施顺序
+
+本轮没有修改交易执行代码，因为仅把 `RESERVED` 当作执行者会产生多 Runtime 并发重复下单风险；提前将其改为 `PENDING` 又会让恢复器误以为订单已经发送。必须按以下顺序实现：
+
+- **4E-3A：执行账本原子领取。** 只允许匹配 credential、instance、CLOSE、idempotencyKey、clientOrderId 的 RESERVED 记录参与领取；竞争者只能有一个成功。领取本身不把状态改为 PENDING。
+- **4E-3B：派发边界升级。** 完成 LIVE 安全检查、租约 epoch 复核、账户-交易对派发票据获取后，在首次外部副作用之前原子执行 RESERVED -> PENDING。只有该迁移成功的执行者可以发送；失败则不得触达交易所。PAPER/TESTNET 也必须在确定性执行/提交前完成对应状态迁移。
+- **4E-3C：ActiveRuntime 消费。** 由对应 ActiveRuntime 消费命令，验证 instance、credential、symbol、positionId、positionCycleKey、direction 和 targetQuantity；确认本地状态与数据库周期一致，并与自动保护退出共用退出协调锁。
+- **4E-3D：成交与恢复收口。** 部分成交按真实累计成交量推进剩余数量；UNKNOWN 保留退出门禁并进入现有恢复器，禁止重新发送；只有明确未发送且经过条件核验的失败才允许恢复 OPEN 状态。
+- **4E-3E：测试。** 覆盖双消费者竞争、失效 lease epoch、派发票据冲突、自动退出互斥、UNKNOWN 不重发、部分成交和重启恢复；另做 MySQL 8.x 事务/CAS 集成验证。
+
+不新增命令表，继续复用 `quant_execution_record`、`quant_strategy_position_state`、订单意图和 LIVE 派发票据。该核验不改变账户级人工平仓路径，也未将策略定向人工平仓标记为可用。
+
+### 本轮结果
+
+- 本轮为当前分支静态代码核验和实施顺序收敛；没有修改生产 Java、Mapper 或 SQL。
+- 未新增 CI；上一轮 Java 25 定向 CI Run 392（SHA `61e304041d9d1016684e135dd3031543b0528fd6`）SUCCESS 的结果仍只覆盖数据层预留服务及定向测试，不覆盖本节所述 Runtime 消费链。
+- 4E-3 尚未完成，策略定向人工平仓仍不可开放生产使用。
+
+### 最新整体阶段进度（2026-12-06，4E-3 消费链核验后）
+
+| 阶段 | 工作内容 | 实施进度 | 验收进度 | 状态 |
+|---|---|---:|---:|---|
+| 0 | 基线盘点 | 100% | 100%（静态盘点） | 完成 |
+| 1 | 分支与回归保护 | 100% | 100% | 完成 |
+| 2 | 策略边界与最小契约 | 100% | 100%（定向 CI） | 完成 |
+| 3 | 统一开仓生命周期 | 100% | 100%（Run 336） | 完成 |
+| 4 | 统一平仓生命周期 | 62% | 0%（阶段尚未最终验收） | 进行中 |
+| 5 | 保护单执行与管理 | 0% | 0% | 未开始 |
+| 6 | 订单、成交、账本和日志 | 0% | 0% | 未开始 |
+| 7 | 统一通知 | 0% | 0% | 未开始（已有平仓通知 Outbox 局部能力） |
+| 8 | 公共恢复与策略恢复 | 0% | 0% | 未开始（已有平仓订单恢复局部能力） |
+| 9 | 后端策略隔离收口 | 0% | 0% | 未开始 |
+| 10 | UI 适配 | 0% | 0% | 未开始 |
+| 11 | 全量测试与上线验收 | 0% | 0% | 未开始 |
+
+- 总体实施进度：38.5%，按 12 阶段等权计算：`(4 + 0.62) / 12`。
+- 完整阶段验收进度：33.3%；阶段 4 尚未最终验收。
