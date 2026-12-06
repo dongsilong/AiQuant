@@ -7,6 +7,8 @@ import org.dromara.quant.execution.mapper.QuantExecutionRecordMapper;
 import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
 import org.dromara.quant.runtime.mapper.QuantStrategyPositionStateMapper;
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -26,6 +28,19 @@ import java.util.UUID;
 public class StrategyManualCloseReservationService {
     private final QuantExecutionRecordMapper executionRecordMapper;
     private final QuantStrategyPositionStateMapper positionStateMapper;
+    private ApplicationEventPublisher eventPublisher;
+
+    @Autowired(required = false)
+    public void setEventPublisher(ApplicationEventPublisher eventPublisher) {
+        this.eventPublisher = eventPublisher;
+    }
+
+    private void publishReserved(QuantExecutionRecord record) {
+        if (eventPublisher != null && record != null && record.getId() != null
+            && "RESERVED".equalsIgnoreCase(record.getExecutionStatus())) {
+            eventPublisher.publishEvent(new StrategyManualCloseReservedEvent(record.getId()));
+        }
+    }
 
     @Transactional(rollbackFor = Exception.class)
     public QuantExecutionRecord reserve(Long credentialId, Long strategyId, Long instanceId, String symbol,
@@ -38,7 +53,9 @@ public class StrategyManualCloseReservationService {
 
         QuantExecutionRecord existing = find(credentialId, idempotencyKey);
         if (existing != null) {
-            return requireSameRequest(existing, strategyId, instanceId, symbol, targetQuantity, requestedBy);
+            QuantExecutionRecord same = requireSameRequest(existing, strategyId, instanceId, symbol, targetQuantity, requestedBy);
+            publishReserved(same);
+            return same;
         }
 
         QuantStrategyPositionState state = positionStateMapper.selectOne(
@@ -73,7 +90,9 @@ public class StrategyManualCloseReservationService {
             if (raced == null) {
                 throw duplicate;
             }
-            return requireSameRequest(raced, strategyId, instanceId, symbol, targetQuantity, requestedBy);
+            QuantExecutionRecord same = requireSameRequest(raced, strategyId, instanceId, symbol, targetQuantity, requestedBy);
+            publishReserved(same);
+            return same;
         }
 
         int reserved = positionStateMapper.reserveManualClose(
@@ -83,6 +102,7 @@ public class StrategyManualCloseReservationService {
         if (reserved != 1) {
             throw new IllegalStateException("策略持仓状态已变化，人工平仓预留失败；执行记录事务将回滚");
         }
+        publishReserved(record);
         return record;
     }
 
