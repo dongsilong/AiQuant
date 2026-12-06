@@ -140,6 +140,18 @@ class StrategyPositionReviewServiceTest {
     }
 
     @Test
+    void executionFailureAndAuditMustCommitTogether() {
+        caseOwner(3L);
+        when(mapper.failExecution(123L, "owned-token", 3L, "exchange history incomplete", "a".repeat(64), 3L, false)).thenReturn(1);
+        when(mapper.appendAudit(anyLong(), eq(123L), eq(3L), eq("EXECUTION_FAILED"), eq("a".repeat(64)), eq("b".repeat(64)))).thenReturn(1);
+
+        service.failExecution(123L, 3L, "owned-token", "exchange history incomplete", "a".repeat(64), "b".repeat(64));
+
+        verify(mapper).failExecution(123L, "owned-token", 3L, "exchange history incomplete", "a".repeat(64), 3L, false);
+        verify(manager).commit(status);
+    }
+
+    @Test
     void anotherCredentialOwnerCannotRequestReview() {
         owner(99L);
         assertThrows(IllegalStateException.class, () -> service.request(20L, 30L, 40L,
