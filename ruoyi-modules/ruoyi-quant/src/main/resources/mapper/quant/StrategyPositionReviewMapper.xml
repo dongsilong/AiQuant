@@ -122,7 +122,7 @@ WHERE c.case_id=#{caseId}
        AND oi.exchange_order_id=j.exchange_order_id
       WHERE j.credential_id=c.credential_id AND j.symbol=c.symbol
         AND j.exchange_trade_id=c.exchange_trade_id AND j.exchange_order_id=c.exchange_order_id
-        AND j.attribution_status IN ('CAPTURED','WAITING_ORDER','PENDING_FACTS','CONFLICT')
+        AND j.attribution_status IN ('CAPTURED','WAITING_ORDER','PENDING_FACTS','CONFLICT','ATTRIBUTED')
         AND oi.strategy_id=c.strategy_id AND oi.strategy_instance_id=c.strategy_instance_id
         AND oi.position_side=c.position_side AND oi.fill_role='CLOSE'
         AND oi.position_cycle_key=c.position_cycle_key AND oi.exchange_side=j.side
