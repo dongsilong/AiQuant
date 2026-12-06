@@ -554,10 +554,10 @@ class ExecutionRecoveryServiceTest {
         credential.setRunMode("PAPER");
         when(credentials.selectById(1L)).thenReturn(credential);
         when(recordService.claimPaperCloseRecovery(record)).thenReturn(true, false, true);
-        doThrow(new IllegalStateException("模拟结算事务失败"))
-            .doNothing()
-            .when(paper).settlePaperExecution(1L, "paper-close-retry-after-lease", 88L,
-                new BigDecimal("0.40"), new BigDecimal("123.45"));
+        when(paper.settlePaperExecution(1L, "paper-close-retry-after-lease", 88L,
+            new BigDecimal("0.40"), new BigDecimal("123.45")))
+            .thenThrow(new IllegalStateException("模拟结算事务失败"))
+            .thenReturn(null);
 
         var service = new ExecutionRecoveryService(records, credentials, gateway, recordService, ledger, new QuantProperties());
         service.setPaperTradingService(paper);
