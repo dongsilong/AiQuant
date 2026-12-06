@@ -41,6 +41,15 @@ WHERE i.credential_id=#{credentialId} AND i.id=#{instanceId}
   )
 ]]></insert>
 
+    <select id="findCase" resultType="map" timeout="3"><![CDATA[
+SELECT case_id,credential_id,strategy_id,strategy_instance_id,position_id,position_cycle_key,
+       symbol,position_side,review_type,exchange_trade_id,exchange_order_id,
+       position_qty_snapshot,position_updated_at,requested_by,reviewed_by,
+       evidence_sha256,detail_sha256,review_evidence_sha256,state,created_at,reviewed_at
+FROM quant_strategy_position_review_case
+WHERE case_id=#{caseId}
+]]></select>
+
     <update id="approve" timeout="3"><![CDATA[
 UPDATE quant_strategy_position_review_case c
 JOIN quant_strategy_position_state s ON s.instance_id=c.strategy_instance_id
