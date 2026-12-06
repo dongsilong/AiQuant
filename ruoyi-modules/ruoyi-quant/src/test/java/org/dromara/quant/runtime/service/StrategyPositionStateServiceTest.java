@@ -2,6 +2,9 @@ package org.dromara.quant.runtime.service;
 
 import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
 import org.dromara.quant.runtime.mapper.QuantStrategyPositionStateMapper;
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
@@ -83,6 +86,12 @@ class StrategyPositionStateServiceTest {
         assertEquals(List.of(pending), service.findClosedProtectionCleanupPending());
         var query = org.mockito.ArgumentCaptor.forClass(com.baomidou.mybatisplus.core.conditions.Wrapper.class);
         verify(mapper).selectList(query.capture());
+        if (TableInfoHelper.getTableInfo(QuantStrategyPositionState.class) == null) {
+            var configuration = new MybatisConfiguration();
+            var assistant = new MapperBuilderAssistant(configuration, "strategy-position-state-test");
+            assistant.setCurrentNamespace(QuantStrategyPositionStateMapper.class.getName());
+            TableInfoHelper.initTableInfo(assistant, QuantStrategyPositionState.class);
+        }
         String sqlSegment = query.getValue().getSqlSegment();
         org.junit.jupiter.api.Assertions.assertTrue(sqlSegment.contains("protection_recovery_required"));
         org.junit.jupiter.api.Assertions.assertTrue(sqlSegment.contains("protection_unsafe_recovery"));
