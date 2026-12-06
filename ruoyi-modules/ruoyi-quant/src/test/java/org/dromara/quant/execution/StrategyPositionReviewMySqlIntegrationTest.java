@@ -117,6 +117,18 @@ class StrategyPositionReviewMySqlIntegrationTest {
     }
 
     @Test
+    void mysqlClaimAllowsIdempotentRetryAfterFillWasAlreadyAttributed() throws Exception {
+        try (Connection connection = dataSource.getConnection(); Statement statement = connection.createStatement()) {
+            statement.executeUpdate("UPDATE quant_strategy_position_review_case SET state='APPROVED',"
+                + "execution_claim_token=NULL,execution_claim_until=NULL WHERE case_id=" + CASE_ID);
+        }
+        try (SqlSession session = sessionFactory.openSession(true)) {
+            StrategyPositionReviewMapper mapper = session.getMapper(StrategyPositionReviewMapper.class);
+            assertEquals(1, mapper.claimExecution(CASE_ID, ACTOR_ID, CLAIM_TOKEN, 120, 77L, false));
+        }
+    }
+
+    @Test
     void mysqlFailureTransitionRequiresCurrentUnexpiredClaim() throws Exception {
         try (SqlSession session = sessionFactory.openSession(true)) {
             StrategyPositionReviewMapper mapper = session.getMapper(StrategyPositionReviewMapper.class);
