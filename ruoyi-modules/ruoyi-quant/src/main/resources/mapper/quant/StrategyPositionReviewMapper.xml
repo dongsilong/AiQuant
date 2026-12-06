@@ -16,12 +16,13 @@ JOIN quant_symbol q ON q.id=ss.symbol_id
 WHERE i.credential_id=#{credentialId} AND i.id=#{instanceId}
   AND s.position_id=#{positionId} AND s.position_cycle_key=#{cycleKey}
   AND q.symbol=#{symbol}
+  AND s.position_qty IS NOT NULL AND s.direction IN ('LONG','SHORT')
   AND s.recovery_required='1' AND s.unsafe_recovery='1'
   AND s.other_recovery_required='1' AND s.other_unsafe_recovery='1'
   AND (
-    (#{reviewType}='EXTERNAL_ADJUSTMENT' AND #{tradeId} IS NULL AND #{orderId} IS NULL)
+    (#{reviewType}='EXTERNAL_ADJUSTMENT' AND #{tradeId,jdbcType=BIGINT} IS NULL AND #{orderId,jdbcType=BIGINT} IS NULL)
     OR
-    (#{reviewType}='STRATEGY_FILL' AND #{tradeId} IS NOT NULL AND #{orderId} IS NOT NULL
+    (#{reviewType}='STRATEGY_FILL' AND #{tradeId,jdbcType=BIGINT} IS NOT NULL AND #{orderId,jdbcType=BIGINT} IS NOT NULL
       AND EXISTS (
         SELECT 1
         FROM quant_strategy_fill_journal j
