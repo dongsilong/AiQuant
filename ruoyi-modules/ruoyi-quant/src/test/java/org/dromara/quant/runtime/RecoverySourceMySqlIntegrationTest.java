@@ -38,10 +38,21 @@ class RecoverySourceMySqlIntegrationTest {
             System.getenv("QUANT_MYSQL_USER"),
             System.getenv("QUANT_MYSQL_PASSWORD"));
         try (Connection connection = dataSource.getConnection(); Statement statement = connection.createStatement()) {
-            statement.execute("ALTER TABLE quant_strategy_position_state ADD COLUMN IF NOT EXISTS status VARCHAR(20)");
-            statement.execute("ALTER TABLE quant_strategy_position_state ADD COLUMN IF NOT EXISTS position_qty DECIMAL(30, 8)");
-            statement.execute("ALTER TABLE quant_strategy_position_state ADD COLUMN IF NOT EXISTS position_id BIGINT");
-            statement.execute("ALTER TABLE quant_strategy_position_state ADD COLUMN IF NOT EXISTS position_cycle_key VARCHAR(100)");
+            for (String[] column : new String[][] {
+                {"status", "VARCHAR(20)"},
+                {"position_qty", "DECIMAL(30, 8)"},
+                {"position_id", "BIGINT"},
+                {"position_cycle_key", "VARCHAR(100)"}
+            }) {
+                try (var result = statement.executeQuery("SELECT 1 FROM information_schema.columns "
+                    + "WHERE table_schema=DATABASE() AND table_name='quant_strategy_position_state' "
+                    + "AND column_name='" + column[0] + "'")) {
+                    if (!result.next()) {
+                        statement.execute("ALTER TABLE quant_strategy_position_state ADD COLUMN "
+                            + column[0] + " " + column[1]);
+                    }
+                }
+            }
             statement.executeUpdate("DELETE FROM quant_strategy_position_state WHERE id=2");
             statement.executeUpdate("""
                 INSERT INTO quant_strategy_position_state
