@@ -163,7 +163,7 @@ class ManualCloseDispatchBoundaryTest {
         var result = service.close(liveCommand);
 
         org.junit.jupiter.api.Assertions.assertTrue(result.accepted());
-        org.junit.jupiter.api.Assertions.assertEquals(123L, result.exchangeOrderId());
+        org.junit.jupiter.api.Assertions.assertEquals(123L, result.orderId());
         verify(dispatcher).beginStrategy(eq(1L), eq("BTCUSDT"), eq("manual-close-idempotency"), eq("CLOSE"),
             eq(CLIENT_ORDER_ID), eq(2L), eq(3L), eq(7L), eq("BOTH"), eq("SELL"));
         verify(records).promoteReservedManualClose(eq(reserved), eq(CLAIM_TOKEN), any());
