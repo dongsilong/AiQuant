@@ -108,9 +108,13 @@ public class TradeExecutionApplicationService {
                 throw new ServiceException("平仓数量超过当前 PAPER 持仓");
             }
             String closeSide = "SHORT".equalsIgnoreCase(position.getPositionSide()) ? "BUY" : "SELL";
+            BigDecimal closePrice = position.getMarkPrice();
+            if (closePrice == null || closePrice.signum() <= 0) {
+                throw new ServiceException("PAPER 持仓缺少有效标记价格，等待行情恢复后再平仓");
+            }
             ExecutionResult result = executionPort.close(new ClosePositionCommand(credential.getId(), null, null, exchangeCredential, request.getSymbol(), closeSide, "MARKET",
-                request.getQuantity(), null, position.getPositionSide(), request.getIdempotencyKey(), credential.getRunMode(), symbolRule(symbol), safety(credential, null, true)));
-            BigDecimal closePrice = position.getMarkPrice() == null ? position.getEntryPrice() : position.getMarkPrice();
+                request.getQuantity(), null, position.getPositionSide(), request.getIdempotencyKey(), credential.getRunMode(), symbolRule(symbol), safety(credential, null, true),
+                null, null, null, closePrice));
             PaperTradingService.PaperCloseSettlement settlement = paperTradingService.settlePaperExecution(
                 credential.getId(), request.getIdempotencyKey(), position.getId(), request.getQuantity(), closePrice);
             var paperAccount = paperTradingService.find(credential.getId());
@@ -187,13 +191,20 @@ public class TradeExecutionApplicationService {
 
     public ExecutionResult closeByRuntime(Long credentialId, Long strategyId, Long strategyInstanceId, String symbol, String side, String positionSide, BigDecimal quantity,
                                           String idempotencyKey, Long credentialRuntimeVersion) {
+        return closeByRuntime(credentialId, strategyId, strategyInstanceId, symbol, side, positionSide, quantity, idempotencyKey,
+            credentialRuntimeVersion, null);
+    }
+
+    public ExecutionResult closeByRuntime(Long credentialId, Long strategyId, Long strategyInstanceId, String symbol, String side, String positionSide, BigDecimal quantity,
+                                          String idempotencyKey, Long credentialRuntimeVersion, BigDecimal paperClosePrice) {
         QuantCredential credential = requireCredential(credentialId);
         QuantSymbol symbolEntity = requireSymbol(symbol);
         ExchangeGateway.Credential exchangeCredential = toCredential(credential);
         String resolvedPositionSide = normalizePositionSide(exchangeCredential, side, positionSide);
         QuantRiskConfig risk = riskMapper.selectOne(new LambdaQueryWrapper<QuantRiskConfig>().eq(QuantRiskConfig::getCredentialId, credentialId));
         return executionPort.close(new ClosePositionCommand(credentialId, strategyId, strategyInstanceId, exchangeCredential, symbol, side, "MARKET", quantity, null,
-            resolvedPositionSide, idempotencyKey, credential.getRunMode(), symbolRule(symbolEntity), safety(credential, risk, true), credentialRuntimeVersion));
+            resolvedPositionSide, idempotencyKey, credential.getRunMode(), symbolRule(symbolEntity), safety(credential, risk, true),
+            credentialRuntimeVersion, null, null, paperClosePrice));
     }
 
     /**
@@ -201,6 +212,11 @@ public class TradeExecutionApplicationService {
      */
     public ExecutionResult closeReservedByRuntime(QuantExecutionRecord reservation, String direction, String claimToken,
                                                   Long credentialRuntimeVersion) {
+        return closeReservedByRuntime(reservation, direction, claimToken, credentialRuntimeVersion, null);
+    }
+
+    public ExecutionResult closeReservedByRuntime(QuantExecutionRecord reservation, String direction, String claimToken,
+                                                  Long credentialRuntimeVersion, BigDecimal paperClosePrice) {
         if (reservation == null || reservation.getId() == null || reservation.getCredentialId() == null
             || reservation.getStrategyId() == null || reservation.getStrategyInstanceId() == null
             || reservation.getSymbol() == null || reservation.getTargetQuantity() == null
@@ -222,7 +238,7 @@ public class TradeExecutionApplicationService {
             reservation.getStrategyInstanceId(), exchangeCredential, reservation.getSymbol(), side, "MARKET",
             reservation.getTargetQuantity(), null, resolvedPositionSide, reservation.getIdempotencyKey(),
             credential.getRunMode(), symbolRule(symbolEntity), safety(credential, risk, true),
-            credentialRuntimeVersion, reservation.getId(), claimToken));
+            credentialRuntimeVersion, reservation.getId(), claimToken, paperClosePrice));
     }
 
     /**
