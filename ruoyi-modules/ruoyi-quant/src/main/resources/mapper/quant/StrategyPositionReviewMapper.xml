@@ -89,6 +89,26 @@ WHERE case_id=#{caseId} AND state='PENDING' AND requested_by<>#{reviewerId}
   AND (#{superAdmin}=1 OR EXISTS (SELECT 1 FROM quant_credential qc WHERE qc.id=quant_strategy_position_review_case.credential_id AND qc.user_id=#{actorId} AND qc.del_flag=0))
 ]]></update>
 
+    <update id="claimExecution" timeout="3"><![CDATA[
+UPDATE quant_strategy_position_review_case c
+SET c.state='EXECUTING',c.execution_claim_token=#{claimToken},
+    c.execution_claim_until=DATE_ADD(UTC_TIMESTAMP(6), INTERVAL #{leaseSeconds} SECOND),
+    c.execution_started_by=#{actorId},c.execution_started_at=UTC_TIMESTAMP(6),
+    c.execution_finished_by=NULL,c.execution_finished_at=NULL,
+    c.execution_result_sha256=NULL,c.execution_error=NULL
+WHERE c.case_id=#{caseId}
+  AND (c.state IN ('APPROVED','EXECUTION_FAILED')
+       OR (c.state='EXECUTING' AND c.execution_claim_until < UTC_TIMESTAMP(6)))
+  AND (#{superAdmin}=1 OR EXISTS (SELECT 1 FROM quant_credential qc WHERE qc.id=c.credential_id AND qc.user_id=#{actorOwnerId} AND qc.del_flag=0))
+]]></update>
+
+    <update id="failExecution" timeout="3"><![CDATA[
+UPDATE quant_strategy_position_review_case
+SET state='EXECUTION_FAILED',execution_claim_token=NULL,execution_claim_until=NULL,
+    execution_finished_by=#{actorId},execution_finished_at=UTC_TIMESTAMP(6),execution_error=#{error}
+WHERE case_id=#{caseId} AND state='EXECUTING' AND execution_claim_token=#{claimToken}
+]]></update>
+
     <insert id="appendAudit" timeout="3"><![CDATA[
 INSERT INTO quant_strategy_position_review_audit
 (audit_id,case_id,actor_id,action,evidence_sha256,detail_sha256,created_at)
