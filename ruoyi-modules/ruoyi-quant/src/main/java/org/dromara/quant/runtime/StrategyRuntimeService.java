@@ -5440,8 +5440,8 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
                 }
                 return true;
             }
-            runtime.state.setRecoveryRequired(true);
-            runtime.state.setUnsafeRecovery("OPEN".equalsIgnoreCase(runtime.state.getPendingAction()));
+            updateOtherRecoveryState(runtime.state, true, Boolean.TRUE.equals(runtime.state.getOtherUnsafeRecovery()));
+                 runtime.state.setUnsafeRecovery("OPEN".equalsIgnoreCase(runtime.state.getPendingAction()));
             stateService.save(runtime.state);
             return true;
         }
@@ -5476,8 +5476,7 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
                 recoveredState.setStatus("OPEN");
                 recoveredState.setPositionQty(verifiedPosition.getQuantity());
                 // 先解除未知执行身份，但保持恢复标志，直到硬止损和动态保护整轮重新确认。
-                recoveredState.setRecoveryRequired(true);
-                recoveredState.setUnsafeRecovery(false);
+                updateOtherRecoveryState(recoveredState, true, false);
                 stateService.save(recoveredState);
 
                 runtime.state = recoveredState;
@@ -5541,7 +5540,7 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
                 // A timeout, rate limit, or other query error is not evidence that the order
                 // was absent. Keep the original pending identity and recovery block; do not
                 // increase not-found confirmations based on a failed read.
-                runtime.state.setRecoveryRequired(true);
+                updateOtherRecoveryState(runtime.state, true, Boolean.TRUE.equals(runtime.state.getOtherUnsafeRecovery()));
                 stateService.save(runtime.state);
                 long now = System.currentTimeMillis();
                 if (now - runtime.lastPendingOrderQueryFailureLogAt >= 60_000L) {
@@ -5566,8 +5565,8 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
                 log.info("待确认开仓恢复完成：执行已明确失败且交易所空仓 instanceId={} symbol={}", runtime.instance.getId(), runtime.symbol.getSymbol());
                 return true;
             }
-            runtime.state.setRecoveryRequired(true);
-            stateService.save(runtime.state);
+            updateOtherRecoveryState(runtime.state, true, Boolean.TRUE.equals(runtime.state.getOtherUnsafeRecovery()));
+                stateService.save(runtime.state);
             // UNKNOWN 可能是交易所请求已受理但响应丢失，不能仅凭多次未找到就清除保护。
             // 将重复诊断降为每 6 次一次，避免恢复卡住时持续刷 WARN；每次恢复仍会查询订单事实。
             if (confirmations % 6 == 0) {
