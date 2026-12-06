@@ -72,6 +72,12 @@ class StrategyPositionReviewMySqlIntegrationTest {
                         'mysql-cycle-1',1.00000000,100.00000000,0.01000000,'USDT',2.00000000,'2026-12-06 12:00:00')
                 """);
             statement.executeUpdate("""
+                INSERT INTO quant_strategy_order_intent
+                    (credential_id,symbol,exchange_order_id,strategy_id,strategy_instance_id,
+                     position_side,fill_role,position_cycle_key,exchange_side)
+                VALUES (990003,'BTCUSDT',990007,990009,990002,'LONG','CLOSE','mysql-cycle-1','SELL')
+                """);
+            statement.executeUpdate("""
                 INSERT INTO quant_strategy_position_review_case
                     (case_id,credential_id,strategy_id,strategy_instance_id,position_id,position_cycle_key,
                      symbol,position_side,review_type,exchange_trade_id,exchange_order_id,position_qty_snapshot,
@@ -99,6 +105,8 @@ class StrategyPositionReviewMySqlIntegrationTest {
         try (Connection connection = dataSource.getConnection(); Statement statement = connection.createStatement()) {
             statement.executeUpdate("UPDATE quant_strategy_position_review_case SET state='APPROVED',"
                 + "execution_claim_token=NULL,execution_claim_until=NULL WHERE case_id=" + CASE_ID);
+            statement.executeUpdate("UPDATE quant_strategy_fill_journal SET attribution_status='CAPTURED' "
+                + "WHERE credential_id=" + CREDENTIAL_ID + " AND exchange_trade_id=990006");
         }
         try (SqlSession session = sessionFactory.openSession(true)) {
             StrategyPositionReviewMapper mapper = session.getMapper(StrategyPositionReviewMapper.class);
