@@ -2734,8 +2734,8 @@ Run 387（`47548105113`，commit `98b826bb47f3cf23fde9c4d854407c3a31f2fd81`）�
 - 非 RESERVED 或上下文不完整的记录不能领取。
 
 GitHub Actions：
-- Run 397，ID `47603384812`，提交 SHA `599bcb4cbe2510e74dbc700eddf4668078cbfeef`。
-- 本次 Java 25 定向验证已触发；本计划记录写入时状态为 `in_progress`，必须以最终 workflow 结果决定验收，不提前标记通过。
+- Run 397，ID `47603384812`，提交 SHA `599bcb4cbe2510e74dbc700eddf4668078cbfeef`：失败，原因是 Mapper 方法声明误写入字面量换行转义，Java 编译报 illegal character。已立即修正，不将失败隐藏为通过。
+- 修复提交 SHA `860a7cc48c65e6f535a68f2d8ba083699ec3ebde` 已触发 Run 398，ID `47603497699`；当前等待 Java 25 编译和定向测试最终结果。
 
 ### 当前边界和后续依赖
 
