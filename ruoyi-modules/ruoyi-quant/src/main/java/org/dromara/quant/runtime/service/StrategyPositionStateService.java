@@ -151,6 +151,18 @@ public class StrategyPositionStateService {
      */
     @Transactional(rollbackFor = Exception.class)
     public void markClosed(QuantStrategyPositionState state) {
+        markClosed(state, true);
+    }
+
+    /**
+     * 标记持仓已关闭，但保留已有恢复标记，供保护单清理尚未完成的路径使用。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void markClosedPreservingRecovery(QuantStrategyPositionState state) {
+        markClosed(state, false);
+    }
+
+    private void markClosed(QuantStrategyPositionState state, boolean clearRecovery) {
         if (state == null) {
             return;
         }
@@ -161,8 +173,10 @@ public class StrategyPositionStateService {
         state.setPendingOrderId(null);
         state.setPendingOrderTime(null);
         state.setPendingIdempotencyKey(null);
-        state.setRecoveryRequired(false);
-        state.setUnsafeRecovery(false);
+        if (clearRecovery) {
+            state.setRecoveryRequired(false);
+            state.setUnsafeRecovery(false);
+        }
         save(state);
     }
 
