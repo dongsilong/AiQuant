@@ -52,6 +52,12 @@ jobs:
           mysql --host=127.0.0.1 --user=root quantdb <<'SQL'
           CREATE TABLE quant_strategy_position_state (
               id BIGINT NOT NULL PRIMARY KEY,
+              instance_id BIGINT NULL,
+              position_id BIGINT NULL,
+              position_cycle_key VARCHAR(100) NULL,
+              direction VARCHAR(8) NULL,
+              status VARCHAR(20) NULL,
+              position_qty DECIMAL(30,8) NULL,
               recovery_required CHAR(1) NOT NULL DEFAULT '0',
               unsafe_recovery CHAR(1) NOT NULL DEFAULT '0',
               updated_at DATETIME(6) NULL
@@ -70,11 +76,24 @@ jobs:
               trade_time DATETIME NOT NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
               UNIQUE KEY uk_strategy_exchange_fill (credential_id,symbol,exchange_trade_id)
           ) ENGINE=InnoDB;
+          CREATE TABLE quant_strategy_fill_journal (
+              id BIGINT NOT NULL PRIMARY KEY, credential_id BIGINT NOT NULL,
+              symbol VARCHAR(32) NOT NULL, exchange_trade_id BIGINT NOT NULL,
+              exchange_order_id BIGINT NOT NULL, side VARCHAR(8) NOT NULL,
+              quantity DECIMAL(20,8) NOT NULL, price DECIMAL(20,8) NOT NULL,
+              commission DECIMAL(20,8) NOT NULL, commission_asset VARCHAR(20) NOT NULL,
+              realized_pnl DECIMAL(20,8) NOT NULL, attribution_status VARCHAR(24) NOT NULL,
+              UNIQUE KEY uk_strategy_fill_journal (credential_id,symbol,exchange_trade_id)
+          ) ENGINE=InnoDB;
+          CREATE TABLE quant_credential (
+              id BIGINT NOT NULL PRIMARY KEY, user_id BIGINT NOT NULL, del_flag CHAR(1) NOT NULL DEFAULT '0'
+          ) ENGINE=InnoDB;
           CREATE TABLE quant_strategy_order_intent (
               credential_id BIGINT NOT NULL, symbol VARCHAR(32) NOT NULL,
               exchange_order_id BIGINT NOT NULL, strategy_id BIGINT NOT NULL,
               strategy_instance_id BIGINT NOT NULL, position_side VARCHAR(8) NOT NULL,
               fill_role VARCHAR(8) NOT NULL, position_cycle_key VARCHAR(64) NOT NULL,
+              exchange_side VARCHAR(8) NOT NULL, client_order_id VARCHAR(64) NULL,
               PRIMARY KEY (credential_id,symbol,exchange_order_id)
           ) ENGINE=InnoDB;
           INSERT INTO quant_strategy_fill_allocation
@@ -89,6 +108,7 @@ jobs:
           mysql --host=127.0.0.1 --user=root quantdb < script/sql/quant/V20261206_04__strategy_fill_position_cycle_attribution.sql
           test "$(mysql --host=127.0.0.1 --user=root --batch --skip-column-names quantdb -e "SELECT CONCAT(position_side,':',fill_role,':',position_cycle_key) FROM quant_strategy_fill_allocation WHERE id=1")" = "LONG:OPEN:cycle-ci-1"
           mysql --host=127.0.0.1 --user=root quantdb < script/sql/quant/V20261206_05__strategy_position_review_cases.sql
+          mysql --host=127.0.0.1 --user=root quantdb < script/sql/quant/V20261206_07__strategy_position_review_execution.sql
           test "$(mysql --host=127.0.0.1 --user=root --batch --skip-column-names quantdb -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='quantdb' AND table_name IN ('quant_strategy_position_review_case','quant_strategy_position_review_audit')")" = "2"
 
       - name: Compile and run strategy market-data tests
@@ -102,6 +122,6 @@ jobs:
           -Pstrategy-market-data-contract-tests
           -Dmaven.test.skip=false
           -DskipTests=false
-          -Dtest=BinanceGatewayAdapterTest,StrategyPositionReviewExecutionServiceTest,StrategyFillAllocationServiceTest,StrategyFillAuditServiceTest,StrategyFillJournalServiceTest,StrategyFillReplayServiceTest,StrategyPositionReviewServiceTest,RecoverySourceMapperTest,RecoverySourceMySqlIntegrationTest,RecoverySourceSchemaContractTest,StrategyPositionStateServiceTest,PaperCloseSettlementTransactionTest,PaperCloseRecoveryClaimMapperTest,ManualCloseDispatchBoundaryTest,ConfirmedOpenExecutionTest,ConfirmedOpenNotificationTest,OneMinuteMovingAverageTest,StrategyMarketDataContractTest,ExecutionRecordServiceTest,StrategyManualCloseReservationServiceTest,ExecutionRecoveryValidationTest,ExecutionStatusTransitionTest,ExecutionRecoveryServiceTest,TestnetOpenNotExecutedRecoveryServiceTest,ConfirmedOpenOrderValidationTest,PaperTradingServiceTest,ConfirmedCloseExecutionTest,CloseNotificationEventTest,QuantTradeNotificationServiceTest#protectionCloseWithoutJournaledChildOrderIsPersistedForResolution+failedSystemMessageIsPersistedForRetryInsteadOfMarkedSent+positionReconciliationNotificationContainsNoEstimatedClosePriceOrPnl+positionReconciliationNotificationUsesOutboxUniqueKeyOnReplay+positionReconciliationNotificationOutboxFailureDoesNotEscapeToReconciliationCaller,StrategyRuntimeSafetyTest#confirmedPartialCloseUsesSharedPostCloseStateTransition+partialPositionReconciliationUpdatesRemainingQuantityWithoutChangingInitialQuantity+externalPartialDecreasePersistsIdempotentPositionFactWithoutInventingFillPrice+staleProtectionSyncRepeatsWithLatestPartialPositionQuantity+unverifiedPositionReconciliationPersistsUnsafeRecoveryGate+persistedOpenPositionRecoveryFlagBlocksEntryWithoutRuntimeDegradedFlag+confirmedFullCloseCleansProtectionBeforeMarkingStateClosed+failedFullCloseProtectionCleanupKeepsRecoveryBlockAfterConfirmedFlat+closedProtectionCleanupRequiresProtectionRecoverySourceNotOrdinaryRecovery,ProtectionOrderServiceTest#triggeredAlgoQuantityCannotIgnoreEarlierConfirmedProtectionFills+replacesHardStopWithRemainingPositionQuantityAfterPartialExit+replacesStepTakeProfitWithRemainingPositionQuantityAfterPartialExit,ProtectionOrderJournalServiceTest,KlineSlopeRateStrategyTest#declaresOneMinuteClosedCandleMovingAverageRequirement+evaluatesEntryFromTypedMarketDataSnapshot+typedMarketDataSnapshotMustBeReadyWhenMaFilterIsEnabled
+          -Dtest=BinanceGatewayAdapterTest,StrategyPositionReviewExecutionServiceTest,StrategyPositionReviewMySqlIntegrationTest,StrategyFillAllocationServiceTest,StrategyFillAuditServiceTest,StrategyFillJournalServiceTest,StrategyFillReplayServiceTest,StrategyPositionReviewServiceTest,RecoverySourceMapperTest,RecoverySourceMySqlIntegrationTest,RecoverySourceSchemaContractTest,StrategyPositionStateServiceTest,PaperCloseSettlementTransactionTest,PaperCloseRecoveryClaimMapperTest,ManualCloseDispatchBoundaryTest,ConfirmedOpenExecutionTest,ConfirmedOpenNotificationTest,OneMinuteMovingAverageTest,StrategyMarketDataContractTest,ExecutionRecordServiceTest,StrategyManualCloseReservationServiceTest,ExecutionRecoveryValidationTest,ExecutionStatusTransitionTest,ExecutionRecoveryServiceTest,TestnetOpenNotExecutedRecoveryServiceTest,ConfirmedOpenOrderValidationTest,PaperTradingServiceTest,ConfirmedCloseExecutionTest,CloseNotificationEventTest,QuantTradeNotificationServiceTest#protectionCloseWithoutJournaledChildOrderIsPersistedForResolution+failedSystemMessageIsPersistedForRetryInsteadOfMarkedSent+positionReconciliationNotificationContainsNoEstimatedClosePriceOrPnl+positionReconciliationNotificationUsesOutboxUniqueKeyOnReplay+positionReconciliationNotificationOutboxFailureDoesNotEscapeToReconciliationCaller,StrategyRuntimeSafetyTest#confirmedPartialCloseUsesSharedPostCloseStateTransition+partialPositionReconciliationUpdatesRemainingQuantityWithoutChangingInitialQuantity+externalPartialDecreasePersistsIdempotentPositionFactWithoutInventingFillPrice+staleProtectionSyncRepeatsWithLatestPartialPositionQuantity+unverifiedPositionReconciliationPersistsUnsafeRecoveryGate+persistedOpenPositionRecoveryFlagBlocksEntryWithoutRuntimeDegradedFlag+confirmedFullCloseCleansProtectionBeforeMarkingStateClosed+failedFullCloseProtectionCleanupKeepsRecoveryBlockAfterConfirmedFlat+closedProtectionCleanupRequiresProtectionRecoverySourceNotOrdinaryRecovery,ProtectionOrderServiceTest#triggeredAlgoQuantityCannotIgnoreEarlierConfirmedProtectionFills+replacesHardStopWithRemainingPositionQuantityAfterPartialExit+replacesStepTakeProfitWithRemainingPositionQuantityAfterPartialExit,ProtectionOrderJournalServiceTest,KlineSlopeRateStrategyTest#declaresOneMinuteClosedCandleMovingAverageRequirement+evaluatesEntryFromTypedMarketDataSnapshot+typedMarketDataSnapshotMustBeReadyWhenMaFilterIsEnabled
           -Dsurefire.failIfNoSpecifiedTests=false
           test
