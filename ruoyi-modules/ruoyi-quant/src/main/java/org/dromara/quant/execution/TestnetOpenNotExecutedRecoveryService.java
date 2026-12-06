@@ -194,7 +194,7 @@ public class TestnetOpenNotExecutedRecoveryService {
             || !key.equals(state.getPendingIdempotencyKey()) || !clientOrderId.equals(state.getPendingClientOrderId())
             || state.getPendingOrderId() != null || state.getPositionId() != null || state.getPositionQty() == null
             || state.getPositionQty().signum() <= 0 || state.getVersion() == null
-            || !Boolean.TRUE.equals(state.getRecoveryRequired()) || !Boolean.TRUE.equals(state.getUnsafeRecovery())
+            || !Boolean.TRUE.equals(state.getOtherRecoveryRequired()) || !Boolean.TRUE.equals(state.getOtherUnsafeRecovery())
             || state.getPositionCycleKey() == null || state.getPositionCycleKey().isBlank()
             || !Set.of("LONG", "SHORT").contains(Objects.toString(state.getDirection(), ""))
             || (dispatchTicketPresent && (!intentCycleKey.equals(state.getPositionCycleKey())
