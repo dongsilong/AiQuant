@@ -141,7 +141,7 @@ class ManualCloseDispatchBoundaryTest {
         when(gateway.queryTradingRule(any(), eq("BTCUSDT"))).thenReturn(symbolRule());
         when(gateway.placeOrder(any())).thenReturn(exchangeResult);
         when(dispatcher.beginStrategy(eq(1L), eq("BTCUSDT"), eq("manual-close-idempotency"), eq("CLOSE"),
-            eq(CLIENT_ORDER_ID), eq(2L), eq(3L), eq(7L), eq("LONG"), eq("SELL"))).thenReturn(ticket);
+            eq(CLIENT_ORDER_ID), eq(2L), eq(3L), eq(7L), eq("BOTH"), eq("SELL"))).thenReturn(ticket);
         when(lease.requireCurrentEpoch(3L, 1L, "BTCUSDT", 1L)).thenReturn(7L);
         when(credentialMapper.selectById(1L)).thenReturn(credential);
 
@@ -165,7 +165,7 @@ class ManualCloseDispatchBoundaryTest {
         org.junit.jupiter.api.Assertions.assertTrue(result.accepted());
         org.junit.jupiter.api.Assertions.assertEquals(123L, result.exchangeOrderId());
         verify(dispatcher).beginStrategy(eq(1L), eq("BTCUSDT"), eq("manual-close-idempotency"), eq("CLOSE"),
-            eq(CLIENT_ORDER_ID), eq(2L), eq(3L), eq(7L), eq("LONG"), eq("SELL"));
+            eq(CLIENT_ORDER_ID), eq(2L), eq(3L), eq(7L), eq("BOTH"), eq("SELL"));
         verify(records).promoteReservedManualClose(eq(reserved), eq(CLAIM_TOKEN), any());
         verify(gateway).placeOrder(argThat(request -> request.reduceOnly()
             && CLIENT_ORDER_ID.equals(request.clientOrderId())
