@@ -63,6 +63,14 @@ public class QuantExecutionRecord {
      */
     private Long requestedBy;
     /**
+     * RESERVED 人工平仓命令的短期消费租约令牌；不代表已向交易所派发。
+     */
+    private String claimToken;
+    /**
+     * RESERVED 人工平仓命令的消费租约截止时间（UTC）。
+     */
+    private LocalDateTime claimUntil;
+    /**
      * 交易所订单主键。
      */
     private Long exchangeOrderId;
