@@ -10,9 +10,20 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @Tag("dev")
 class RecoverySourceSchemaContractTest {
+    private Path repositoryRoot() {
+        Path current = Path.of("").toAbsolutePath();
+        while (current != null) {
+            if (Files.isDirectory(current.resolve("script/sql/quant"))) {
+                return current;
+            }
+            current = current.getParent();
+        }
+        throw new IllegalStateException("无法定位仓库根目录");
+    }
+
     @Test
     void baselineSchemaContainsAllRecoverySourceColumns() throws Exception {
-        String ddl = Files.readString(Path.of("script/sql/quant/quant_db_表结构.sql"));
+        String ddl = Files.readString(repositoryRoot().resolve("script/sql/quant/quant_db_表结构.sql"));
         int tableStart = ddl.indexOf("CREATE TABLE `quant_strategy_position_state`");
         int tableEnd = ddl.indexOf(") ENGINE =", tableStart);
         String table = ddl.substring(tableStart, tableEnd);
@@ -24,7 +35,7 @@ class RecoverySourceSchemaContractTest {
 
     @Test
     void migrationBackfillsOnlyAggregateFlagsWithoutAnExistingSourceAndCanBeRerun() throws Exception {
-        String migration = Files.readString(Path.of(
+        String migration = Files.readString(repositoryRoot().resolve(
             "script/sql/quant/V20261206_03__strategy_position_recovery_sources.sql"));
         assertTrue(migration.contains("recovery_required='1' AND other_recovery_required='0'"));
         assertTrue(migration.contains("AND protection_recovery_required='0'"));
