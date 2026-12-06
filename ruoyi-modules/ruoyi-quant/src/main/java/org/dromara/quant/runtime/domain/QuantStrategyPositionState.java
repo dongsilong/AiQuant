@@ -144,10 +144,12 @@ public class QuantStrategyPositionState {
     /**
      * 是否需要进入恢复流程。
      */
+    @TableField(updateStrategy = FieldStrategy.NEVER)
     private Boolean recoveryRequired;
     /**
      * 恢复状态是否不安全；为 true 时禁止继续自动交易。
      */
+    @TableField(updateStrategy = FieldStrategy.NEVER)
     private Boolean unsafeRecovery;
     /** 非保护类恢复来源；由专用原子更新接口维护。 */
     @TableField(updateStrategy = FieldStrategy.NEVER)
