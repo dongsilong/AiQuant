@@ -89,8 +89,8 @@ public class StrategyPositionStateService {
             .isNotNull(QuantStrategyPositionState::getPositionId)
             .isNotNull(QuantStrategyPositionState::getPositionCycleKey)
             .isNull(QuantStrategyPositionState::getPendingAction)
-            .and(query -> query.eq(QuantStrategyPositionState::getRecoveryRequired, true)
-                .or().eq(QuantStrategyPositionState::getUnsafeRecovery, true)));
+            .and(query -> query.eq(QuantStrategyPositionState::getProtectionRecoveryRequired, true)
+                .or().eq(QuantStrategyPositionState::getProtectionUnsafeRecovery, true)));
     }
 
     /**
