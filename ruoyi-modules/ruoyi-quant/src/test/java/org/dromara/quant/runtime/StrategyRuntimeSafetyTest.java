@@ -342,6 +342,7 @@ class StrategyRuntimeSafetyTest {
             assertTrue(state.getRecoveryRequired());
             assertTrue(state.getUnsafeRecovery());
             assertTrue((boolean) ReflectionTestUtils.getField(runtime, "protectionCleanupPending"));
+            // Local journal cancellation is insufficient while the exchange still reports an active algo order.
             verify(f.protection).cancelActiveProtectionOrders(3L, 4L, true);
         } finally {
             ReflectionTestUtils.invokeMethod(f.service, "closeRuntime", f.runtime);
