@@ -2303,16 +2303,16 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                     runtime.exitCoordinating.set(false);
                 }
             }
-        }
-        try {
-            recoveryExecutor.execute(() -> executeReservedManualClose(runtime, record, claimToken));
-            return true;
-        } catch (java.util.concurrent.RejectedExecutionException ex) {
-            synchronized (runtime) {
+            try {
+                // Keep submission and Future publication under the Runtime monitor.
+                // closeRuntime must observe and drain this task before releasing its lease.
+                runtime.manualCloseTask = recoveryExecutor.submit(() -> executeReservedManualClose(runtime, record, claimToken));
+                return true;
+            } catch (java.util.concurrent.RejectedExecutionException ex) {
                 runtime.exitCoordinating.set(false);
+                log.error("策略人工平仓消费任务提交失败 instanceId={} executionRecordId={}", instanceId, executionRecordId, ex);
+                return false;
             }
-            log.error("策略人工平仓消费任务提交失败 instanceId={} executionRecordId={}", instanceId, executionRecordId, ex);
-            return false;
         }
     }
 
@@ -7302,6 +7302,7 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
         preparationService.release(runtime.credential.getId(), runtime.symbol.getSymbol());
         java.util.concurrent.Future<?> protectionTask;
         java.util.concurrent.Future<?> exitTask;
+        java.util.concurrent.Future<?> manualCloseTask;
         synchronized (runtime) {
             runtime.closed = true;
             if (runtime.plugin instanceof KlineSlopeRateStrategy) {
@@ -7310,6 +7311,7 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
             }
             protectionTask = runtime.protectionTask;
             exitTask = runtime.exitTask;
+            manualCloseTask = runtime.manualCloseTask;
             if (runtime.subscription != null) {
                 try {
                     runtime.subscription.close();
@@ -7348,6 +7350,17 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                 interrupted |= awaitTaskWithLeaseRenewal(runtime, exitTask);
             } catch (java.util.concurrent.CancellationException ex) {
                 log.error("平仓任务被提前取消，暂不释放租约 instanceId={}", runtime.instance.getId());
+                if (interrupted) {
+                    Thread.currentThread().interrupt();
+                }
+                return;
+            }
+        }
+        if (manualCloseTask != null) {
+            try {
+                interrupted |= awaitTaskWithLeaseRenewal(runtime, manualCloseTask);
+            } catch (java.util.concurrent.CancellationException ex) {
+                log.error("人工平仓任务被提前取消，暂不释放租约 instanceId={}", runtime.instance.getId());
                 if (interrupted) {
                     Thread.currentThread().interrupt();
                 }
@@ -7708,6 +7721,7 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
         private volatile AutoCloseable entryMaSubscription;
         private volatile AutoCloseable userSubscription;
         private volatile java.util.concurrent.Future<?> protectionTask;
+        private volatile java.util.concurrent.Future<?> manualCloseTask;
         private long nextPreparationNoticeAt;
         private volatile java.util.concurrent.Future<?> exitTask;
         private ExchangeGateway.SymbolRule protectionRule;
