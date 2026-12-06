@@ -157,6 +157,10 @@ class StrategyPositionStateServiceTest {
     @Test
     void markClosedClearsRecoveryFlagsForConfirmedCleanup() {
         var state = state("OPEN", "CLOSE", true, true);
+        state.setOtherRecoveryRequired(true);
+        state.setOtherUnsafeRecovery(true);
+        state.setProtectionRecoveryRequired(true);
+        state.setProtectionUnsafeRecovery(true);
         when(mapper.updateById(any(QuantStrategyPositionState.class))).thenReturn(1);
         when(mapper.updateOtherRecoveryState(1L, false, false)).thenReturn(1);
         when(mapper.updateProtectionRecoveryState(1L, false, false)).thenReturn(1);
@@ -165,6 +169,10 @@ class StrategyPositionStateServiceTest {
 
         assertEquals(false, state.getRecoveryRequired());
         assertEquals(false, state.getUnsafeRecovery());
+        assertEquals(false, state.getOtherRecoveryRequired());
+        assertEquals(false, state.getOtherUnsafeRecovery());
+        assertEquals(false, state.getProtectionRecoveryRequired());
+        assertEquals(false, state.getProtectionUnsafeRecovery());
         verify(mapper).updateOtherRecoveryState(1L, false, false);
         verify(mapper).updateProtectionRecoveryState(1L, false, false);
     }
