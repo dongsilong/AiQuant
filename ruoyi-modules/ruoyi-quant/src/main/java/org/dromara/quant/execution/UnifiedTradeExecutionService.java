@@ -439,10 +439,10 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
                 openCapacityService.reserve(openCommand, notional, positions, balance, hedgeModeConfirmed);
             }
             checkLive(operationType, runMode, safety, credential, rule);
-            if ("LIVE".equalsIgnoreCase(runMode) && strategyInstanceId != null) {
+            if (sendsToExchange(runMode) && strategyInstanceId != null) {
                 var verifier = runtimeLease;
                 if (verifier == null) {
-                    throw new IllegalStateException("LIVE 策略执行缺少租约验证器");
+                    throw new IllegalStateException("策略执行缺少运行租约验证器");
                 }
                 preparationEpoch = verifier.requireCurrentEpoch(strategyInstanceId, credentialId, symbol, credentialRuntimeVersion);
             }
@@ -538,11 +538,12 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
                     }
                     openCapacityService.requireLivePositionGeneration(credentialId, livePositionGeneration);
                 }
+                if (preparationEpoch != null
+                    && runtimeLease.requireCurrentEpoch(strategyInstanceId, credentialId, symbol, credentialRuntimeVersion) != preparationEpoch.longValue()) {
+                    throw new IllegalStateException("策略运行租约代次在最终派发前变化，拒绝旧节点下单");
+                }
                 if ("LIVE".equalsIgnoreCase(runMode)) {
                     recheckLiveBeforeDispatch(operationType, credentialId, symbol, idempotencyKey, safety, rule, openNotional);
-                    if (preparationEpoch != null && runtimeLease.requireCurrentEpoch(strategyInstanceId, credentialId, symbol, credentialRuntimeVersion) != preparationEpoch.longValue()) {
-                        throw new IllegalStateException("LIVE 策略租约代次在最终派发前变化，拒绝旧节点下单");
-                    }
                     if (accountLeaseEpoch != null) {
                         requireCurrentAccountLease(credentialId, accountLeaseEpoch);
                     }
