@@ -181,6 +181,9 @@
                                 <testInclude>**/CloseNotificationEventTest.java</testInclude>
                                 <testInclude>**/QuantTradeNotificationServiceTest.java</testInclude>
                                 <testInclude>**/StrategyRuntimeSafetyTest.java</testInclude>
+                                <testInclude>**/BinanceGatewayAdapterTest.java</testInclude>
+                                <testInclude>**/StrategyFillAllocationServiceTest.java</testInclude>
+                                <testInclude>**/StrategyPositionReviewServiceTest.java</testInclude>
                                 <testInclude>**/RecoverySourceMapperTest.java</testInclude>
                                 <testInclude>**/RecoverySourceMySqlIntegrationTest.java</testInclude>
                                 <testInclude>**/RecoverySourceSchemaContractTest.java</testInclude>
