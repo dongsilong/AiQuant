@@ -58,7 +58,6 @@ WHERE id=#{id}
     AND position_id=#{positionId}
     AND position_cycle_key=#{cycleKey}
     AND updated_at=#{updatedAt}
-    AND (protection_recovery_required='1' OR protection_unsafe_recovery='1')
     ]]></update>
     <update id="resetClosedMaximumReturnRate">
         <![CDATA[UPDATE quant_strategy_position_state SET maximum_return_rate = 0 WHERE instance_id = #{instanceId} AND status = 'CLOSED']]></update>
