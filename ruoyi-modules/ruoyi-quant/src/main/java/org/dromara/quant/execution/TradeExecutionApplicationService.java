@@ -9,6 +9,7 @@ import org.dromara.quant.credential.domain.QuantCredential;
 import org.dromara.quant.credential.mapper.QuantCredentialMapper;
 import org.dromara.quant.decision.TradeDecisionLogService;
 import org.dromara.quant.exchange.ExchangeGateway;
+import org.dromara.quant.execution.domain.QuantExecutionRecord;
 import org.dromara.quant.market.AccountPositionCache;
 import org.dromara.quant.market.domain.QuantSymbol;
 import org.dromara.quant.market.mapper.QuantSymbolMapper;
@@ -193,6 +194,35 @@ public class TradeExecutionApplicationService {
         QuantRiskConfig risk = riskMapper.selectOne(new LambdaQueryWrapper<QuantRiskConfig>().eq(QuantRiskConfig::getCredentialId, credentialId));
         return executionPort.close(new ClosePositionCommand(credentialId, strategyId, strategyInstanceId, exchangeCredential, symbol, side, "MARKET", quantity, null,
             resolvedPositionSide, idempotencyKey, credential.getRunMode(), symbolRule(symbolEntity), safety(credential, risk, true), credentialRuntimeVersion));
+    }
+
+    /**
+     * 由 ActiveRuntime 消费已原子领取的策略人工平仓预留命令。
+     */
+    public ExecutionResult closeReservedByRuntime(QuantExecutionRecord reservation, String direction, String claimToken,
+                                                  Long credentialRuntimeVersion) {
+        if (reservation == null || reservation.getId() == null || reservation.getCredentialId() == null
+            || reservation.getStrategyId() == null || reservation.getStrategyInstanceId() == null
+            || reservation.getSymbol() == null || reservation.getTargetQuantity() == null
+            || reservation.getIdempotencyKey() == null || reservation.getClientOrderId() == null
+            || !"CLOSE".equalsIgnoreCase(reservation.getOperationType())
+            || !"RESERVED".equalsIgnoreCase(reservation.getExecutionStatus())
+            || claimToken == null || !claimToken.equals(reservation.getClaimToken())
+            || !("LONG".equalsIgnoreCase(direction) || "SHORT".equalsIgnoreCase(direction))) {
+            throw new IllegalArgumentException("策略人工平仓预留上下文不完整或方向无效");
+        }
+        QuantCredential credential = requireCredential(reservation.getCredentialId());
+        QuantSymbol symbolEntity = requireSymbol(reservation.getSymbol());
+        ExchangeGateway.Credential exchangeCredential = toCredential(credential);
+        String side = "SHORT".equalsIgnoreCase(direction) ? "BUY" : "SELL";
+        String resolvedPositionSide = normalizePositionSide(exchangeCredential, side, direction);
+        QuantRiskConfig risk = riskMapper.selectOne(new LambdaQueryWrapper<QuantRiskConfig>()
+            .eq(QuantRiskConfig::getCredentialId, reservation.getCredentialId()));
+        return executionPort.close(new ClosePositionCommand(credential.getId(), reservation.getStrategyId(),
+            reservation.getStrategyInstanceId(), exchangeCredential, reservation.getSymbol(), side, "MARKET",
+            reservation.getTargetQuantity(), null, resolvedPositionSide, reservation.getIdempotencyKey(),
+            credential.getRunMode(), symbolRule(symbolEntity), safety(credential, risk, true),
+            credentialRuntimeVersion, reservation.getId(), claimToken));
     }
 
     /**
