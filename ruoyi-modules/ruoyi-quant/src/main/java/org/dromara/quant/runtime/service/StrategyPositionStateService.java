@@ -194,6 +194,14 @@ public class StrategyPositionStateService {
             state.setUnsafeRecovery(false);
         }
         save(state);
+        if (clearRecovery && state.getId() != null) {
+            updateOtherRecoveryState(state.getId(), false, false);
+            updateProtectionRecoveryState(state.getId(), false, false);
+            state.setOtherRecoveryRequired(false);
+            state.setOtherUnsafeRecovery(false);
+            state.setProtectionRecoveryRequired(false);
+            state.setProtectionUnsafeRecovery(false);
+        }
     }
 
     /**
@@ -206,9 +214,12 @@ public class StrategyPositionStateService {
         }
         state.setStatus("CLOSED");
         state.setPositionQty(BigDecimal.ZERO);
+        state.setOtherRecoveryRequired(true);
+        state.setOtherUnsafeRecovery(true);
         state.setRecoveryRequired(true);
         state.setUnsafeRecovery(true);
         save(state);
+        updateOtherRecoveryState(state.getId(), true, true);
     }
 
     /**
