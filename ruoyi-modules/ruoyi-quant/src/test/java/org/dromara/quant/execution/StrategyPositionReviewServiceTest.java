@@ -165,6 +165,37 @@ class StrategyPositionReviewServiceTest {
     }
 
     @Test
+    void executionSuccessRequiresDatabaseVerifiedAttributionAndAudit() {
+        caseOwner(3L);
+        when(mapper.completeExecution(123L, "owned-token", 3L, "c".repeat(64), 3L, false)).thenReturn(1);
+        when(mapper.appendAudit(anyLong(), eq(123L), eq(3L), eq("EXECUTION_SUCCEEDED"), eq("a".repeat(64)), eq("b".repeat(64)))).thenReturn(1);
+
+        service.completeExecution(123L, 3L, "owned-token", "c".repeat(64), "a".repeat(64), "b".repeat(64));
+
+        verify(mapper).completeExecution(123L, "owned-token", 3L, "c".repeat(64), 3L, false);
+        verify(manager).commit(status);
+    }
+
+    @Test
+    void staleExecutionCannotFinalizeSuccessfully() {
+        caseOwner(3L);
+        when(mapper.completeExecution(123L, "stale-token", 3L, "c".repeat(64), 3L, false)).thenReturn(0);
+        assertThrows(IllegalStateException.class, () -> service.completeExecution(123L, 3L, "stale-token", "c".repeat(64), "a".repeat(64), "b".repeat(64)));
+        verify(mapper, never()).appendAudit(anyLong(), anyLong(), anyLong(), anyString(), anyString(), anyString());
+        verify(manager).rollback(status);
+    }
+
+    @Test
+    void executionSuccessAuditFailureRollsBackFinalization() {
+        caseOwner(3L);
+        when(mapper.completeExecution(123L, "owned-token", 3L, "c".repeat(64), 3L, false)).thenReturn(1);
+        assertThrows(IllegalStateException.class, () -> service.completeExecution(123L, 3L, "owned-token", "c".repeat(64), "a".repeat(64), "b".repeat(64)));
+        verify(mapper).completeExecution(123L, "owned-token", 3L, "c".repeat(64), 3L, false);
+        verify(manager).rollback(status);
+        verify(manager, never()).commit(any());
+    }
+
+    @Test
     void executionFailureAndAuditMustCommitTogether() {
         caseOwner(3L);
         when(mapper.failExecution(123L, "owned-token", 3L, "exchange history incomplete", "a".repeat(64), 3L, false)).thenReturn(1);
