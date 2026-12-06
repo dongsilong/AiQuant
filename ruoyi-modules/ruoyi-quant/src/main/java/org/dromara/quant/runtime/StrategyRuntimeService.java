@@ -322,6 +322,15 @@ public class StrategyRuntimeService {
     }
 
 
+    /** 更新普通恢复来源，并在内存中同步聚合门禁，避免 PAPER 恢复覆盖保护恢复状态。 */
+    private void updateOtherRecoveryState(QuantStrategyPositionState state, boolean recoveryRequired, boolean unsafeRecovery) {
+        state.setOtherRecoveryRequired(recoveryRequired);
+        state.setOtherUnsafeRecovery(unsafeRecovery);
+        state.setRecoveryRequired(recoveryRequired || Boolean.TRUE.equals(state.getProtectionRecoveryRequired()));
+        state.setUnsafeRecovery(unsafeRecovery || Boolean.TRUE.equals(state.getProtectionUnsafeRecovery()));
+        stateService.updateOtherRecoveryState(state.getId(), recoveryRequired, unsafeRecovery);
+    }
+
     /**
      * 清理已确认完成的待执行动作。
      */
@@ -5915,8 +5924,7 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
     private boolean reconcilePaperPendingExecution(ActiveRuntime runtime) {
         String key = runtime.state.getPendingIdempotencyKey();
         if (key == null || key.isBlank()) {
-            runtime.state.setRecoveryRequired(true);
-            runtime.state.setUnsafeRecovery(true);
+            updateOtherRecoveryState(runtime.state, true, true);
             stateService.save(runtime.state);
             return true;
         }
@@ -5924,9 +5932,8 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
             var execution = executionRecordService.find(runtime.credential.getId(), key);
             String executionStatus = execution == null ? "MISSING" : execution.getExecutionStatus();
             if ("MISSING".equals(executionStatus)) {
-                runtime.state.setRecoveryRequired(true);
-                runtime.state.setUnsafeRecovery(true);
-                stateService.save(runtime.state);
+                updateOtherRecoveryState(runtime.state, true, true);
+            stateService.save(runtime.state);
                 return true;
             }
             if ("PENDING".equalsIgnoreCase(executionStatus)) {
@@ -5936,25 +5943,22 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
                 if ("OPEN".equalsIgnoreCase(runtime.state.getPendingAction())) {
                     runtime.position = loadPosition(runtime.credential, runtime.symbol.getSymbol(), null);
                     if (runtime.position != null) {
-                        runtime.state.setRecoveryRequired(true);
-                        runtime.state.setUnsafeRecovery(true);
-                        stateService.save(runtime.state);
+                        updateOtherRecoveryState(runtime.state, true, true);
+            stateService.save(runtime.state);
                         return true;
                     }
                     boolean failed = paperTradingService.failPendingOpen(runtime.credential.getId(), key,
                         runtime.state.getInitialMargin(), "PAPER 执行在确认成交前中断，已按无外部副作用安全回滚");
                     var failedExecution = executionRecordService.find(runtime.credential.getId(), key);
                     if (!failed && (failedExecution == null || !"FAILED".equalsIgnoreCase(failedExecution.getExecutionStatus()))) {
-                        runtime.state.setRecoveryRequired(true);
-                        runtime.state.setUnsafeRecovery(true);
-                        stateService.save(runtime.state);
+                        updateOtherRecoveryState(runtime.state, true, true);
+            stateService.save(runtime.state);
                         return true;
                     }
                     runtime.position = loadPosition(runtime.credential, runtime.symbol.getSymbol(), null);
                     if (runtime.position != null) {
-                        runtime.state.setRecoveryRequired(true);
-                        runtime.state.setUnsafeRecovery(true);
-                        stateService.save(runtime.state);
+                        updateOtherRecoveryState(runtime.state, true, true);
+            stateService.save(runtime.state);
                         return true;
                     }
                     if (failedExecution != null && !Boolean.TRUE.equals(failedExecution.getPaperSettled())) {
@@ -5967,9 +5971,8 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
                     executionRecordService.failed(execution, "PAPER 平仓在本地结算前中断，未发生外部副作用");
                     var latest = executionRecordService.find(runtime.credential.getId(), key);
                     if (latest == null || !"FAILED".equalsIgnoreCase(latest.getExecutionStatus())) {
-                        runtime.state.setRecoveryRequired(true);
-                        runtime.state.setUnsafeRecovery(true);
-                        stateService.save(runtime.state);
+                        updateOtherRecoveryState(runtime.state, true, true);
+            stateService.save(runtime.state);
                         return true;
                     }
                     runtime.position = loadPosition(runtime.credential, runtime.symbol.getSymbol(), null);
@@ -5977,16 +5980,14 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
                         || !Objects.equals(runtime.position.getPositionSide(), runtime.state.getDirection())
                         || runtime.state.getPositionQty() == null
                         || runtime.position.getQuantity().compareTo(runtime.state.getPositionQty()) != 0) {
-                        runtime.state.setRecoveryRequired(true);
-                        runtime.state.setUnsafeRecovery(true);
-                        stateService.save(runtime.state);
+                        updateOtherRecoveryState(runtime.state, true, true);
+            stateService.save(runtime.state);
                         return true;
                     }
                     clearPending(runtime.state);
                     runtime.state.setStatus("OPEN");
-                    runtime.state.setRecoveryRequired(false);
-                    runtime.state.setUnsafeRecovery(false);
-                    stateService.save(runtime.state);
+                    updateOtherRecoveryState(runtime.state, false, false);
+            stateService.save(runtime.state);
                 }
                 return true;
             }
@@ -5994,9 +5995,8 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
                 if ("OPEN".equalsIgnoreCase(runtime.state.getPendingAction())) {
                     runtime.position = loadPosition(runtime.credential, runtime.symbol.getSymbol(), null);
                     if (runtime.position != null) {
-                        runtime.state.setRecoveryRequired(true);
-                        runtime.state.setUnsafeRecovery(true);
-                        stateService.save(runtime.state);
+                        updateOtherRecoveryState(runtime.state, true, true);
+            stateService.save(runtime.state);
                         return true;
                     }
                     if (!Boolean.TRUE.equals(execution.getPaperSettled())) {
@@ -6010,23 +6010,20 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
                         || !Objects.equals(runtime.position.getPositionSide(), runtime.state.getDirection())
                         || runtime.state.getPositionQty() == null
                         || runtime.position.getQuantity().compareTo(runtime.state.getPositionQty()) != 0) {
-                        runtime.state.setRecoveryRequired(true);
-                        runtime.state.setUnsafeRecovery(true);
-                        stateService.save(runtime.state);
+                        updateOtherRecoveryState(runtime.state, true, true);
+            stateService.save(runtime.state);
                         return true;
                     }
                     clearPending(runtime.state);
                     runtime.state.setStatus("OPEN");
-                    runtime.state.setRecoveryRequired(false);
-                    runtime.state.setUnsafeRecovery(false);
-                    stateService.save(runtime.state);
+                    updateOtherRecoveryState(runtime.state, false, false);
+            stateService.save(runtime.state);
                 }
                 return true;
             }
             if (!"CONFIRMED".equalsIgnoreCase(executionStatus)) {
-                runtime.state.setRecoveryRequired(true);
-                runtime.state.setUnsafeRecovery(true);
-                stateService.save(runtime.state);
+                updateOtherRecoveryState(runtime.state, true, true);
+            stateService.save(runtime.state);
                 return true;
             }
             if ("OPEN".equalsIgnoreCase(runtime.state.getPendingAction())) {
@@ -6037,9 +6034,8 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
                         runtime.strategySymbol.getLeverage() == null ? runtime.strategy.getDefaultLeverage() : runtime.strategySymbol.getLeverage());
                 }
                 if (position == null) {
-                    runtime.state.setRecoveryRequired(true);
-                    runtime.state.setUnsafeRecovery(true);
-                    stateService.save(runtime.state);
+                    updateOtherRecoveryState(runtime.state, true, true);
+            stateService.save(runtime.state);
                     return true;
                 }
                 runtime.position = position;
@@ -6083,17 +6079,15 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
                 runtime.position = loadPosition(runtime.credential, runtime.symbol.getSymbol(), null);
             }
             if (runtime.position == null) {
-                runtime.state.setRecoveryRequired(true);
-                runtime.state.setUnsafeRecovery(true);
-                stateService.save(runtime.state);
+                updateOtherRecoveryState(runtime.state, true, true);
+            stateService.save(runtime.state);
                 return true;
             }
             BigDecimal closeQty = runtime.state.getPositionQty() == null ? runtime.position.getQuantity() : runtime.state.getPositionQty();
             BigDecimal price = execution.getPaperClosePrice();
             if (price == null || price.signum() <= 0) {
-                runtime.state.setRecoveryRequired(true);
-                runtime.state.setUnsafeRecovery(true);
-                stateService.save(runtime.state);
+                updateOtherRecoveryState(runtime.state, true, true);
+            stateService.save(runtime.state);
                 log.error("PAPER 平仓执行已确认，但缺少持久化成交价格，禁止使用当前行情或开仓价代替 instanceId={} executionRecordId={} symbol={} idempotencyKey={}",
                     runtime.instance.getId(), execution.getId(), runtime.symbol.getSymbol(), key);
                 return true;
@@ -6116,8 +6110,7 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
             }
             return true;
         } catch (RuntimeException ex) {
-            runtime.state.setRecoveryRequired(true);
-            runtime.state.setUnsafeRecovery(true);
+            updateOtherRecoveryState(runtime.state, true, true);
             stateService.save(runtime.state);
             return true;
         }
