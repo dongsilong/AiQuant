@@ -44,13 +44,15 @@ class RecoverySourceMySqlIntegrationTest {
                 {"position_id", "BIGINT"},
                 {"position_cycle_key", "VARCHAR(100)"}
             }) {
+                boolean exists;
                 try (var result = statement.executeQuery("SELECT 1 FROM information_schema.columns "
                     + "WHERE table_schema=DATABASE() AND table_name='quant_strategy_position_state' "
                     + "AND column_name='" + column[0] + "'")) {
-                    if (!result.next()) {
-                        statement.execute("ALTER TABLE quant_strategy_position_state ADD COLUMN "
-                            + column[0] + " " + column[1]);
-                    }
+                    exists = result.next();
+                }
+                if (!exists) {
+                    statement.execute("ALTER TABLE quant_strategy_position_state ADD COLUMN "
+                        + column[0] + " " + column[1]);
                 }
             }
             statement.executeUpdate("DELETE FROM quant_strategy_position_state WHERE id=2");
