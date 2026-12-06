@@ -58,7 +58,7 @@ public interface QuantExecutionRecordMapper extends BaseMapperPlus<QuantExecutio
                                             @Param("message") String message, @Param("now") LocalDateTime now);
 
     /** 查询尚未领取或领取租约已过期的策略人工平仓预留命令。 */
-    java.util.List<QuantExecutionRecord> findReservedManualCloses(@Param("now") LocalDateTime now, @Param("limit") int limit);
+    java.util.List<QuantExecutionRecord> findReservedManualCloses(@Param("instanceIds") java.util.List<Long> instanceIds, @Param("now") LocalDateTime now, @Param("limit") int limit);
 
     /**
      * A CANCEL may race with a fill. Annotate only the exact recovered exchange fact;
