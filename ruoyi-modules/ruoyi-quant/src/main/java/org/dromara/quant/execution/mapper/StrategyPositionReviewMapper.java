@@ -26,6 +26,14 @@ public interface StrategyPositionReviewMapper {
     int reject(@Param("caseId") long caseId, @Param("reviewerId") long reviewerId,
                @Param("evidenceHash") String evidenceHash, @Param("actorId") long actorId, @Param("superAdmin") boolean superAdmin);
 
+    int claimExecution(@Param("caseId") long caseId, @Param("actorId") long actorId,
+                       @Param("claimToken") String claimToken, @Param("leaseSeconds") int leaseSeconds,
+                       @Param("actorOwnerId") long actorOwnerId, @Param("superAdmin") boolean superAdmin);
+
+    int failExecution(@Param("caseId") long caseId, @Param("claimToken") String claimToken,
+                      @Param("actorId") long actorId, @Param("error") String error,
+                      @Param("evidenceHash") String evidenceHash);
+
     int appendAudit(@Param("auditId") long auditId, @Param("caseId") long caseId,
                     @Param("actorId") long actorId, @Param("action") String action,
                     @Param("evidenceHash") String evidenceHash, @Param("detailHash") String detailHash);
