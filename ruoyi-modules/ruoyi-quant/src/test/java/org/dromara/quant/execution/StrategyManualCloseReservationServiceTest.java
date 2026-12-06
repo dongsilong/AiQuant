@@ -24,6 +24,9 @@ class StrategyManualCloseReservationServiceTest {
     @Test
     void persistsReservedExecutionAndAtomicallyMovesCurrentCycleToExitPending() {
         QuantStrategyPositionState state = openState();
+        var eventPublisher = mock(org.springframework.context.ApplicationEventPublisher.class);
+        var reservationService = new StrategyManualCloseReservationService(executionMapper, stateMapper);
+        reservationService.setEventPublisher(eventPublisher);
         when(executionMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(null);
         when(stateMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(state);
         when(executionMapper.insert(any(QuantExecutionRecord.class))).thenAnswer(invocation -> {
@@ -34,7 +37,7 @@ class StrategyManualCloseReservationServiceTest {
         when(stateMapper.reserveManualClose(eq(30L), eq(40L), eq("cycle-1"), eq(7),
             eq("manual-key"), anyString(), eq(new BigDecimal("0.4")), any())).thenReturn(1);
 
-        QuantExecutionRecord record = service.reserve(10L, 20L, 30L, "BTCUSDT",
+        QuantExecutionRecord record = reservationService.reserve(10L, 20L, 30L, "BTCUSDT",
             new BigDecimal("0.4"), "manual-key", 50L);
 
         assertEquals("RESERVED", record.getExecutionStatus());
@@ -43,6 +46,7 @@ class StrategyManualCloseReservationServiceTest {
         assertEquals(new BigDecimal("0.4"), record.getTargetQuantity());
         assertEquals(50L, record.getRequestedBy());
         assertEquals(35, record.getClientOrderId().length());
+        verify(eventPublisher).publishEvent(new StrategyManualCloseReservedEvent(91L));
         verify(stateMapper).reserveManualClose(eq(30L), eq(40L), eq("cycle-1"), eq(7),
             eq("manual-key"), eq(record.getClientOrderId()), eq(new BigDecimal("0.4")), any());
     }
