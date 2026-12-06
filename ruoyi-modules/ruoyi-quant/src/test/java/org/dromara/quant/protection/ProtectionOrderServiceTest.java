@@ -1684,7 +1684,10 @@ class ProtectionOrderServiceTest {
         old.setQuantity(BigDecimal.ONE);
         java.util.concurrent.atomic.AtomicInteger oldOrderQueries = new java.util.concurrent.atomic.AtomicInteger();
         java.util.concurrent.atomic.AtomicReference<ExchangeGateway.ProtectionOrderRequest> replacementRequest = new java.util.concurrent.atomic.AtomicReference<>();
-        when(mapper.selectList(any())).thenAnswer(call -> "WORKING".equals(old.getStatus()) ? List.of(old) : List.of());
+        when(mapper.selectList(any())).thenAnswer(call -> {
+            var query = call.<com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<QuantProtectionOrder>>getArgument(0);
+            return query.getSqlSegment().contains("status IN") ? selectedStops(call, List.of(old)) : List.of();
+        });
         when(gateway.queryProtectionOrder(any(), any(), any(), any(), any())).thenAnswer(call -> {
             String clientOrderId = call.getArgument(2);
             Long exchangeOrderId = call.getArgument(1);
@@ -1716,7 +1719,10 @@ class ProtectionOrderServiceTest {
         old.setStepIndex(1);
         java.util.concurrent.atomic.AtomicInteger oldOrderQueries = new java.util.concurrent.atomic.AtomicInteger();
         java.util.concurrent.atomic.AtomicReference<ExchangeGateway.ProtectionOrderRequest> replacementRequest = new java.util.concurrent.atomic.AtomicReference<>();
-        when(mapper.selectList(any())).thenAnswer(call -> "WORKING".equals(old.getStatus()) ? List.of(old) : List.of());
+        when(mapper.selectList(any())).thenAnswer(call -> {
+            var query = call.<com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<QuantProtectionOrder>>getArgument(0);
+            return query.getSqlSegment().contains("status IN") ? selectedStops(call, List.of(old)) : List.of();
+        });
         when(gateway.queryProtectionOrder(any(), any(), any(), any(), any())).thenAnswer(call -> {
             String clientOrderId = call.getArgument(2);
             Long exchangeOrderId = call.getArgument(1);
