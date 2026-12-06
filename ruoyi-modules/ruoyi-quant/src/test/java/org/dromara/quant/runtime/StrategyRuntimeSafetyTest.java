@@ -3758,6 +3758,7 @@ class StrategyRuntimeSafetyTest {
 
             var state = (QuantStrategyPositionState) ReflectionTestUtils.getField(runtime, "state");
             state.setStatus("EXIT_PENDING");
+            state.setDirection("LONG");
             state.setPendingAction("MANUAL_CLOSE_RESERVED");
             state.setPendingIdempotencyKey("paper-manual-close-1");
             state.setOtherRecoveryRequired(false);
