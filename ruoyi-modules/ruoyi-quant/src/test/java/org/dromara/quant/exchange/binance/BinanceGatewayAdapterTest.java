@@ -318,7 +318,7 @@ class BinanceGatewayAdapterTest {
             }
             return List.of(new ExchangeGateway.TradeSnapshot("JCTUSDT", from + 1, 77L, "BUY",
                 java.math.BigDecimal.ONE, java.math.BigDecimal.ONE, java.math.BigDecimal.ZERO,
-                java.math.BigDecimal.ZERO, Instant.ofEpochMilli(from + 1), "USDT", "BOTH"));
+                java.math.BigDecimal.ZERO, Instant.ofEpochMilli(from), "USDT", "BOTH"));
         });
         assertTrue(complete.complete());
         assertEquals(4, complete.trades().size());
@@ -336,6 +336,32 @@ class BinanceGatewayAdapterTest {
         var duplicated = BinanceGatewayAdapter.collectCompleteOrderTradeHistory(0L, 1L, 11L,
             (from, to) -> List.of(duplicate));
         assertFalse(duplicated.complete());
+    }
+
+    @Test
+    void splitsOrderFillHistoryIntoSevenDayWindowsAndRejectsOutOfWindowFacts() {
+        long sevenDays = java.time.Duration.ofDays(7).toMillis();
+        var queried = new java.util.ArrayList<String>();
+        var split = BinanceGatewayAdapter.collectCompleteOrderTradeHistory(0L, sevenDays, 77L, (from, to) -> {
+            queried.add(from + ":" + to);
+            return List.of();
+        });
+        assertTrue(split.complete());
+        assertEquals(List.of("0:" + (sevenDays - 1), sevenDays + ":" + sevenDays), queried);
+
+        var outOfWindow = BinanceGatewayAdapter.collectCompleteOrderTradeHistory(10L, 10L, 77L,
+            (from, to) -> List.of(new ExchangeGateway.TradeSnapshot("JCTUSDT", 1L, 77L, "BUY",
+                java.math.BigDecimal.ONE, java.math.BigDecimal.ONE, java.math.BigDecimal.ZERO,
+                java.math.BigDecimal.ZERO, Instant.ofEpochMilli(11), "USDT", "BOTH")));
+        assertFalse(outOfWindow.complete());
+        assertTrue(outOfWindow.trades().isEmpty());
+
+        var unknownTime = BinanceGatewayAdapter.collectCompleteOrderTradeHistory(10L, 10L, 77L,
+            (from, to) -> List.of(new ExchangeGateway.TradeSnapshot("JCTUSDT", 1L, 77L, "BUY",
+                java.math.BigDecimal.ONE, java.math.BigDecimal.ONE, java.math.BigDecimal.ZERO,
+                java.math.BigDecimal.ZERO, null, "USDT", "BOTH")));
+        assertFalse(unknownTime.complete());
+        assertTrue(unknownTime.trades().isEmpty());
     }
 
     @Test
