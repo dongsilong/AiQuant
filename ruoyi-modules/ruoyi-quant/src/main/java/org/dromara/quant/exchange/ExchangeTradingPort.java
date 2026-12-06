@@ -23,6 +23,14 @@ public interface ExchangeTradingPort {
 
     List<ExchangeGateway.TradeSnapshot> queryTradesByOrder(ExchangeGateway.Credential credential, String symbol, Long orderId, ExchangeGateway.TimeRange range, Long limit);
 
+    /**
+     * 按订单查询并证明成交历史窗口完整；无法证明完整时必须抛出异常。
+     */
+    default List<ExchangeGateway.TradeSnapshot> queryTradesByOrderComplete(ExchangeGateway.Credential credential, String symbol, Long orderId,
+                                                                            ExchangeGateway.TimeRange range) {
+        throw new UnsupportedOperationException("交易所网关未实现指定订单的完整成交核验");
+    }
+
     ExchangeGateway.OrderResult placeOrder(ExchangeGateway.OrderRequest request);
 
     /**
