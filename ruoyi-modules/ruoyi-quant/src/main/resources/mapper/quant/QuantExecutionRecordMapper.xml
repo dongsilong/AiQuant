@@ -88,6 +88,8 @@ WHERE id=#{id} AND execution_status IN ('PENDING','UNKNOWN','CONFIRMED')]]></upd
     <select id="findReservedManualCloses" resultType="org.dromara.quant.execution.domain.QuantExecutionRecord" timeout="3"><![CDATA[SELECT *
 FROM quant_execution_record
 WHERE operation_type='CLOSE' AND execution_status='RESERVED'
+  AND strategy_instance_id IN
+  <foreach collection="instanceIds" item="instanceId" open="(" separator="," close=")">#{instanceId}</foreach>
   AND strategy_id IS NOT NULL AND strategy_instance_id IS NOT NULL
   AND symbol IS NOT NULL AND position_id IS NOT NULL
   AND position_cycle_key IS NOT NULL AND target_quantity > 0
