@@ -113,17 +113,21 @@ class ManualCloseDispatchBoundaryTest {
     }
 
     private static UnifiedTradeExecutionService service(ExchangeGateway gateway, ExecutionRecordService records) {
-        return new UnifiedTradeExecutionService(gateway, new LiveTradingGate(), records, mock(OrderLedgerService.class),
+        var service = new UnifiedTradeExecutionService(gateway, new LiveTradingGate(), records, mock(OrderLedgerService.class),
             mock(org.dromara.quant.risk.OpenCapacityService.class),
             mock(org.dromara.quant.market.AccountPositionCache.class),
             mock(org.dromara.quant.market.AccountBalanceCache.class),
             mock(TradingPreparationService.class));
+        var lease = mock(org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService.class);
+        when(lease.requireCurrentEpoch(3L, 1L, "BTCUSDT", 1L)).thenReturn(7L);
+        service.setRuntimeLease(lease);
+        return service;
     }
 
     private static ClosePositionCommand command() {
         return new ClosePositionCommand(1L, 2L, 3L, new ExchangeGateway.Credential("key", "secret", "HMAC", "TESTNET"),
             "BTCUSDT", "SELL", "MARKET", BigDecimal.ONE, null, "BOTH", "manual-close-idempotency",
-            "TESTNET", symbolRule(), null, null, 99L, CLAIM_TOKEN);
+            "TESTNET", symbolRule(), null, 1L, 99L, CLAIM_TOKEN);
     }
 
     private static QuantExecutionRecord reservedRecord() {
