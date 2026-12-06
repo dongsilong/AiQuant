@@ -246,6 +246,27 @@ class PaperCloseSettlementTransactionTest {
         verify(executions, times(1)).updateById(record);
     }
 
+    @Test
+    void rejectsCloseQuantityExceedingCurrentPositionWithoutChangingSettlementFacts() {
+        record.setTargetQuantity(new BigDecimal("3"));
+
+        assertThrows(IllegalStateException.class, () -> transaction.executeWithoutResult(status ->
+            service.settlePaperExecution(10L, "CLOSE:55", 55L, new BigDecimal("3"), new BigDecimal("110"))));
+
+        assertDecimal("1000", "SELECT balance FROM quant_paper_account WHERE id=92");
+        assertDecimal("980", "SELECT available_balance FROM quant_paper_account WHERE id=92");
+        assertDecimal("0", "SELECT realized_pnl FROM quant_paper_account WHERE id=92");
+        assertDecimal("2", "SELECT quantity FROM quant_position WHERE id=55");
+        assertEquals(false, jdbc.queryForObject(
+            "SELECT paper_settled FROM quant_execution_record WHERE id=105", Boolean.class));
+        assertEquals(null, jdbc.queryForObject(
+            "SELECT paper_closed_quantity FROM quant_execution_record WHERE id=105", BigDecimal.class));
+        verify(positions, never()).deleteById(55L);
+        verify(positions, never()).updateById(any());
+        verify(atomic, never()).settleClose(any(), any(), any(), any());
+        verify(executions, never()).updateById(any());
+    }
+
     private void assertDecimal(String expected, String sql) {
         assertEquals(0, jdbc.queryForObject(sql, BigDecimal.class).compareTo(new BigDecimal(expected)));
     }
