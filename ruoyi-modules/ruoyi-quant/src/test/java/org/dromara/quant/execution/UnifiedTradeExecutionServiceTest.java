@@ -426,6 +426,40 @@ class UnifiedTradeExecutionServiceTest {
     }
 
     @Test
+    void testnetReservedCloseRechecksRuntimeLeaseAtFinalDispatchBoundary() {
+        var gateway = mock(ExchangeGateway.class);
+        var records = mock(ExecutionRecordService.class);
+        var reserved = new QuantExecutionRecord();
+        reserved.setId(91L);
+        reserved.setCredentialId(1L);
+        reserved.setStrategyId(2L);
+        reserved.setStrategyInstanceId(3L);
+        reserved.setOperationType("CLOSE");
+        reserved.setSymbol("BTCUSDT");
+        reserved.setIdempotencyKey("testnet-manual-close");
+        reserved.setTargetQuantity(BigDecimal.ONE);
+        reserved.setExecutionStatus("RESERVED");
+        reserved.setClaimToken("claim-token");
+        when(records.findById(91L)).thenReturn(reserved);
+        var rule = new ExchangeGateway.SymbolRule("BTCUSDT", "USDT", 2, 0, new BigDecimal("0.01"), BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE, "TRADING");
+        when(gateway.queryTradingRule(any(), any())).thenReturn(rule);
+        var lease = mock(org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService.class);
+        when(lease.requireCurrentEpoch(3L, 1L, "BTCUSDT")).thenReturn(11L, 11L, 12L);
+        var service = new UnifiedTradeExecutionService(gateway, new LiveTradingGate(), records, mock(OrderLedgerService.class),
+            mock(org.dromara.quant.risk.OpenCapacityService.class), mock(org.dromara.quant.market.AccountPositionCache.class), balanceCache(), preparation(gateway));
+        service.setRuntimeLease(lease);
+
+        var command = new ClosePositionCommand(1L, 2L, 3L, new ExchangeGateway.Credential("test", "test", "HMAC", "TESTNET"),
+            "BTCUSDT", "SELL", "MARKET", BigDecimal.ONE, null, "LONG", "testnet-manual-close", "TESTNET", rule, null, 1L, 91L, "claim-token");
+        assertThrows(IllegalStateException.class, () -> service.close(command));
+
+        verify(lease, times(3)).requireCurrentEpoch(3L, 1L, "BTCUSDT");
+        verify(records, never()).promoteReservedManualClose(any(), any(), any());
+        verify(gateway, never()).placeOrder(any());
+        assertTrue("RESERVED".equals(reserved.getExecutionStatus()));
+    }
+
+    @Test
     void liveRuntimeCloseWithoutCurrentLeaseCannotReachBinance() {
         var gateway = mock(ExchangeGateway.class);
         var records = mock(ExecutionRecordService.class);
