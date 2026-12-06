@@ -2834,7 +2834,7 @@ GitHub Actions：
 
 - 上一子步骤的 Run 402（ID `47605560053`）SUCCESS。
 - 本轮执行引擎接入提交：`9d1b86b1e0722864c116f71c9f599caa541a7944`。
-- 本轮 Run 407（ID `47605935685`）已启动，Java 25 初始化和 Maven Wrapper 检查成功；编译/定向测试仍在运行，暂不标记通过。
+- 本轮 Run 407（ID `47605935685`）对执行引擎接入提交 `9d1b86b1e0722864c116f71c9f599caa541a7944` 执行 Java 25 编译/定向测试，结果 SUCCESS。之后追加的数量比较精度修正提交为 `7267c60b068e1c96b5879e3b59ec57f7b6f2e683`，尚未被该 Run 覆盖，因此最终 HEAD 仍需新的 CI 验证。
 - 尚未进行 MySQL 真实 CAS 集成测试。
 - 风险：目前缺少执行引擎级测试来验证“CAS 失败绝不调用 gateway.placeOrder”及 LIVE ticket 的真实回滚行为；下一子步骤开始 ActiveRuntime 接入前应先补该测试。
 
