@@ -360,20 +360,20 @@ public class QuantTradeNotificationService {
             entryPrice, null, null, null, null, quoteAsset, maximumReturnRate, openTime, null, null,
             "POSITION_RECONCILIATION", reason, CloseNotificationEvent.Source.POSITION_RECONCILIATION);
         String subject = "量化持仓变化待核实 - " + event.symbol() + " " + cnDirection(event.direction());
-        String content = "【量化持仓变化待核实】\\n"
-            + "策略名称: " + safe(strategy == null ? null : strategy.getStrategyName()) + "\\n"
-            + "账户: " + safe(credential == null ? null : credential.getAccountName()) + "\\n"
-            + "交易对: " + event.symbol() + "\\n"
-            + "方向: " + cnDirection(event.direction()) + "\\n"
-            + "已确认减少数量: " + plain(event.closedQuantity()) + "\\n"
-            + "当前剩余数量: " + plain(remainingQuantity) + "\\n"
-            + "开仓参考价格: " + plain(event.entryPrice()) + "\\n"
-            + "实际平仓价格: 待核实（未取得匹配的成交明细）\\n"
-            + "已实现盈亏: 待核实\\n"
-            + "手续费: 待核实\\n"
-            + "最大回报率: " + percentage(event.maximumReturnRate()) + "\\n"
-            + "变化原因: " + safe(event.reason()) + "\\n"
-            + "说明: 本通知仅表示交易所持仓数量变化已确认，不是完整平仓结算凭据；成交价格、盈亏及手续费须以后续核实的订单成交记录为准。\\n"
+        String content = "【量化持仓变化待核实】\n"
+            + "策略名称: " + safe(strategy == null ? null : strategy.getStrategyName()) + "\n"
+            + "账户: " + safe(credential == null ? null : credential.getAccountName()) + "\n"
+            + "交易对: " + event.symbol() + "\n"
+            + "方向: " + cnDirection(event.direction()) + "\n"
+            + "已确认减少数量: " + plain(event.closedQuantity()) + "\n"
+            + "当前剩余数量: " + plain(remainingQuantity) + "\n"
+            + "开仓参考价格: " + plain(event.entryPrice()) + "\n"
+            + "实际平仓价格: 待核实（未取得匹配的成交明细）\n"
+            + "已实现盈亏: 待核实\n"
+            + "手续费: 待核实\n"
+            + "最大回报率: " + percentage(event.maximumReturnRate()) + "\n"
+            + "变化原因: " + safe(event.reason()) + "\n"
+            + "说明: 本通知仅表示交易所持仓数量变化已确认，不是完整平仓结算凭据；成交价格、盈亏及手续费须以后续核实的订单成交记录为准。\n"
             + "核实时间: " + NOTIFICATION_TIME_FORMAT.format(LocalDateTime.now(NOTIFICATION_ZONE));
         send(event.credentialId(), subject, content, event.eventKey());
     }
