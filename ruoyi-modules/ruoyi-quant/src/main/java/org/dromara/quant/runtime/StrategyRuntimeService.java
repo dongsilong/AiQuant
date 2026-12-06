@@ -4113,8 +4113,11 @@ KlineSlopeRateStrategy.priceForReturn(context.entryPrice(), context.direction(),
                     Long pendingOrderId = null;
                     synchronized (runtime) {
                         if (!runtime.closed && runtime.state != null) {
+                            runtime.state.setOtherRecoveryRequired(true);
                             runtime.state.setRecoveryRequired(true);
                             stateService.save(runtime.state);
+                            stateService.updateOtherRecoveryState(runtime.state.getId(), true,
+                                Boolean.TRUE.equals(runtime.state.getOtherUnsafeRecovery()));
                             pendingAction = runtime.state.getPendingAction();
                             pendingOrderId = runtime.state.getPendingOrderId();
                         }
@@ -4125,9 +4128,12 @@ KlineSlopeRateStrategy.priceForReturn(context.entryPrice(), context.direction(),
                 } catch (RuntimeException ex) {
                     synchronized (runtime) {
                         if (!runtime.closed && runtime.state != null) {
+                            runtime.state.setOtherRecoveryRequired(true);
                             runtime.state.setRecoveryRequired(true);
                             // 普通订单结果未知由执行路径保留 unsafe；等待保护核实或明确未发送的失败不能否定持仓归属。
                             stateService.save(runtime.state);
+                            stateService.updateOtherRecoveryState(runtime.state.getId(), true,
+                                Boolean.TRUE.equals(runtime.state.getOtherUnsafeRecovery()));
                         }
                     }
                     log.error("本地保护兜底等待恢复 instanceId={} symbol={}", runtime.instance.getId(), runtime.symbol.getSymbol(), ex);
@@ -4525,9 +4531,10 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
         state.setPendingIdempotencyKey(idempotencyKey);
         state.setPendingOrderTime(System.currentTimeMillis());
         state.setPendingNotFoundConfirmations(0);
-        state.setRecoveryRequired(false);
-        state.setUnsafeRecovery(false);
+        state.setRecoveryRequired(Boolean.TRUE.equals(state.getProtectionRecoveryRequired()));
+        state.setUnsafeRecovery(Boolean.TRUE.equals(state.getProtectionUnsafeRecovery()));
         stateService.save(state);
+        stateService.updateOtherRecoveryState(state.getId(), false, false);
         return state;
     }
 
@@ -6229,11 +6236,14 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
         Map<String, Object> legacyParams = new java.util.LinkedHashMap<>(runtime.params);
         legacyParams.remove(KlineSlopeRateStrategy.PROTECTION_POLICY_VERSION_KEY);
         state.setStrategyParamsSnapshot(writeParams(legacyParams));
+        state.setOtherRecoveryRequired(true);
+        state.setOtherUnsafeRecovery(true);
         state.setRecoveryRequired(true);
         state.setUnsafeRecovery(true);
         state.setOpenedAt(null);
         log.error("历史持仓缺少冻结参数和首次止盈事实，保留已有保护并暂停自动接管 instanceId={} symbol={}", runtime.instance.getId(), runtime.symbol.getSymbol());
         stateService.save(state);
+        stateService.updateOtherRecoveryState(state.getId(), true, true);
         return stateService.findByInstance(runtime.instance.getId());
     }
 
