@@ -149,6 +149,18 @@ public class QuantStrategyPositionState {
      * 恢复状态是否不安全；为 true 时禁止继续自动交易。
      */
     private Boolean unsafeRecovery;
+    /** 非保护类恢复来源；由专用原子更新接口维护。 */
+    @TableField(updateStrategy = FieldStrategy.NEVER)
+    private Boolean otherRecoveryRequired;
+    /** 非保护类不安全恢复来源；由专用原子更新接口维护。 */
+    @TableField(updateStrategy = FieldStrategy.NEVER)
+    private Boolean otherUnsafeRecovery;
+    /** 保护单恢复来源；由专用原子更新接口维护。 */
+    @TableField(updateStrategy = FieldStrategy.NEVER)
+    private Boolean protectionRecoveryRequired;
+    /** 保护单不安全恢复来源；由专用原子更新接口维护。 */
+    @TableField(updateStrategy = FieldStrategy.NEVER)
+    private Boolean protectionUnsafeRecovery;
     /**
      * 待确认订单连续未查询到的确认次数。
      */
