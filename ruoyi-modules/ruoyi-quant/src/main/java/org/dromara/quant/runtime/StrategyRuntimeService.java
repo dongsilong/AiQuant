@@ -6925,6 +6925,22 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                 runtime.credential.getId(), runtime.symbol.getSymbol(), live);
         }
 
+        if (success && live) {
+            try {
+                List<ExchangeGateway.ProtectionOrderSnapshot> remaining = gateway.queryProtectionOrders(
+                    executionService.toCredential(runtime.credential), runtime.symbol.getSymbol());
+                success = remaining != null && remaining.isEmpty();
+                if (!success) {
+                    log.warn("本地保护单撤销后交易所仍有活动保护单或查询结果不完整，保留恢复阻断 instanceId={} positionId={} symbol={} remainingCount={}",
+                        runtime.instance.getId(), positionId, runtime.symbol.getSymbol(), remaining == null ? null : remaining.size());
+                }
+            } catch (RuntimeException ex) {
+                success = false;
+                log.warn("本地保护单撤销后无法核实交易所活动保护单，保留恢复阻断 instanceId={} positionId={} symbol={} errorType={}",
+                    runtime.instance.getId(), positionId, runtime.symbol.getSymbol(), ex.getClass().getSimpleName());
+            }
+        }
+
         runtime.protectionCleanupPending = !success;
         if (state != null) {
             // 只有保护单清理已确认成功才清除恢复标志；失败时继续 fail-closed。
