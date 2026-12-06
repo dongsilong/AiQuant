@@ -1390,6 +1390,9 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                         } else {
                             notifyPositionReconciliationSafely(runtime, previousPosition, closedQty,
                                 runtime.position.getQuantity(), "交易所快照确认持仓减少，但未找到数量完全匹配的成交明细");
+                            updateOtherRecoveryState(runtime.state, true, true);
+                            log.warn("持仓减少缺少可归属成交事实，已持久化不安全恢复门禁并暂停策略自动交易 instanceId={} positionId={} symbol={} closedQty={} remainingQty={}",
+                                runtime.instance.getId(), previousPosition.getId(), runtime.symbol.getSymbol(), closedQty, runtime.position.getQuantity());
                         }
                     }
                     if (firstExecuted != null) {
@@ -1437,6 +1440,9 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                         } else {
                             notifyPositionReconciliationSafely(runtime, previousPosition, closedQty, BigDecimal.ZERO,
                                 "交易所快照确认持仓已全部关闭，但未找到数量完全匹配的成交明细");
+                            updateOtherRecoveryState(runtime.state, true, true);
+                            log.warn("持仓已确认关闭但缺少可归属成交事实，保留不安全恢复门禁，禁止策略自动开启新周期 instanceId={} positionId={} symbol={} closedQty={}",
+                                runtime.instance.getId(), previousPosition.getId(), runtime.symbol.getSymbol(), closedQty);
                         }
                     }
                     if (closeLifecycleCompleted) {
