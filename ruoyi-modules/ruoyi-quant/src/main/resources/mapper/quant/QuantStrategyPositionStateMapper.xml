@@ -45,6 +45,21 @@ SET protection_recovery_required=CASE WHEN #{recoveryRequired} THEN '1' ELSE '0'
     updated_at=CURRENT_TIMESTAMP(6)
 WHERE id=#{id}
     ]]></update>
+    <update id="clearProtectionRecoveryStateIfUnchanged" timeout="3"><![CDATA[
+UPDATE quant_strategy_position_state
+SET protection_recovery_required='0',
+    protection_unsafe_recovery='0',
+    recovery_required=other_recovery_required,
+    unsafe_recovery=other_unsafe_recovery,
+    updated_at=CURRENT_TIMESTAMP(6)
+WHERE id=#{id}
+    AND status='CLOSED'
+    AND position_qty=0
+    AND position_id=#{positionId}
+    AND position_cycle_key=#{cycleKey}
+    AND updated_at=#{updatedAt}
+    AND (protection_recovery_required='1' OR protection_unsafe_recovery='1')
+    ]]></update>
     <update id="resetClosedMaximumReturnRate">
         <![CDATA[UPDATE quant_strategy_position_state SET maximum_return_rate = 0 WHERE instance_id = #{instanceId} AND status = 'CLOSED']]></update>
 </mapper>
