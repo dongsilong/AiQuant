@@ -72,9 +72,11 @@ class ExecutionRecoveryServiceTest {
 
         var service = new ExecutionRecoveryService(records, credentials, gateway, recordService, ledger, new QuantProperties());
         service.setPaperTradingService(paper);
+        when(recordService.claimPaperCloseRecovery(record)).thenReturn(true);
         service.recover();
 
-        verify(recordService).markRecoveryAttempt(record);
+        verify(recordService).claimPaperCloseRecovery(record);
+        verify(recordService, never()).markRecoveryAttempt(record);
         verify(paper).settlePaperExecution(1L, "paper-close-recovery", 88L,
             new BigDecimal("0.40"), new BigDecimal("123.45"));
         verifyNoInteractions(gateway, ledger);
@@ -104,9 +106,44 @@ class ExecutionRecoveryServiceTest {
 
         var service = new ExecutionRecoveryService(records, credentials, gateway, recordService, ledger, new QuantProperties());
         service.setPaperTradingService(paper);
+        when(recordService.claimPaperCloseRecovery(record)).thenReturn(true);
         service.recover();
 
-        verify(recordService).markRecoveryAttempt(record);
+        verify(recordService).claimPaperCloseRecovery(record);
+        verifyNoInteractions(paper, gateway, ledger);
+    }
+
+    @Test
+    void skipsPaperSettlementWhenAnotherNodeAlreadyClaimedRecoveryLease() {
+        var records = mock(QuantExecutionRecordMapper.class);
+        var credentials = mock(QuantCredentialMapper.class);
+        var gateway = mock(ExchangeGateway.class);
+        var recordService = mock(ExecutionRecordService.class);
+        var ledger = mock(OrderLedgerService.class);
+        var paper = mock(org.dromara.quant.paper.PaperTradingService.class);
+
+        var record = new QuantExecutionRecord();
+        record.setId(57L);
+        record.setCredentialId(1L);
+        record.setSymbol("BTCUSDT");
+        record.setIdempotencyKey("paper-close-already-claimed");
+        record.setOperationType("CLOSE");
+        record.setExecutionStatus("CONFIRMED");
+        record.setPositionId(88L);
+        record.setTargetQuantity(new BigDecimal("0.40"));
+        record.setPaperClosePrice(new BigDecimal("123.45"));
+        record.setPaperSettled(false);
+        when(records.selectList(any())).thenReturn(List.of(record));
+        var credential = new QuantCredential();
+        credential.setRunMode("PAPER");
+        when(credentials.selectById(1L)).thenReturn(credential);
+        when(recordService.claimPaperCloseRecovery(record)).thenReturn(false);
+
+        var service = new ExecutionRecoveryService(records, credentials, gateway, recordService, ledger, new QuantProperties());
+        service.setPaperTradingService(paper);
+        service.recover();
+
+        verify(recordService).claimPaperCloseRecovery(record);
         verifyNoInteractions(paper, gateway, ledger);
     }
 
