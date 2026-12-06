@@ -101,8 +101,8 @@ jobs:
                side,allocated_qty,allocated_price,allocated_fee,allocated_fee_asset,realized_pnl,trade_time)
           VALUES (1,2,'BTCUSDT',101,202,3,4,'BUY',1,100,0.01,'USDT',0,'2026-12-06 00:00:00');
           INSERT INTO quant_strategy_order_intent
-              (credential_id,symbol,exchange_order_id,strategy_id,strategy_instance_id,position_side,fill_role,position_cycle_key)
-          VALUES (2,'BTCUSDT',202,3,4,'LONG','OPEN','cycle-ci-1');
+              (credential_id,symbol,exchange_order_id,strategy_id,strategy_instance_id,position_side,fill_role,position_cycle_key,exchange_side)
+          VALUES (2,'BTCUSDT',202,3,4,'LONG','OPEN','cycle-ci-1','BUY');
           SQL
           mysql --host=127.0.0.1 --user=root quantdb < script/sql/quant/V20261206_03__strategy_position_recovery_sources.sql
           mysql --host=127.0.0.1 --user=root quantdb < script/sql/quant/V20261206_04__strategy_fill_position_cycle_attribution.sql
