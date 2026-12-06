@@ -3622,6 +3622,28 @@ class StrategyRuntimeSafetyTest {
         }
     }
 
+    @Test
+    void unverifiedPositionReconciliationPersistsUnsafeRecoveryGate() throws Exception {
+        Fixture f = fixture();
+        try {
+            var state = (QuantStrategyPositionState) ReflectionTestUtils.getField(f.runtime, "state");
+            state.setId(78L);
+            state.setStatus("OPEN");
+            state.setPositionQty(new BigDecimal("0.4"));
+
+            ReflectionTestUtils.invokeMethod(f.service, "updateOtherRecoveryState", state, true, true);
+
+            assertTrue(state.getOtherRecoveryRequired());
+            assertTrue(state.getOtherUnsafeRecovery());
+            assertTrue(state.getRecoveryRequired());
+            assertTrue(state.getUnsafeRecovery());
+            var stateService = (StrategyPositionStateService) ReflectionTestUtils.getField(f.service, "stateService");
+            verify(stateService).updateOtherRecoveryState(78L, true, true);
+        } finally {
+            f.service.destroy();
+        }
+    }
+
     private void configureFlatLiveCloseRecovery(Fixture f, ExchangeGateway.OrderSnapshot active,
                                                     ExchangeGateway.OrderSnapshot terminal,
                                                     List<ExchangeGateway.TradeSnapshot> trades) throws Exception {
