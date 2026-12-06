@@ -133,7 +133,7 @@ class StrategyPositionReviewServiceTest {
     @Test
     void staleExecutionClaimCannotRecordFailure() {
         caseOwner(3L);
-        when(mapper.failExecution(123L, "stale-token", 3L, "failed", "a".repeat(64))).thenReturn(0);
+        when(mapper.failExecution(123L, "stale-token", 3L, "failed", "a".repeat(64), 3L, false)).thenReturn(0);
         assertThrows(IllegalStateException.class, () -> service.failExecution(123L, 3L, "stale-token", "failed", "a".repeat(64), "b".repeat(64)));
         verify(mapper, never()).appendAudit(anyLong(), anyLong(), anyLong(), anyString(), anyString(), anyString());
         verify(manager).rollback(status);
