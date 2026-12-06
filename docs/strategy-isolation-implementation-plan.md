@@ -2938,7 +2938,7 @@ GitHub Actions：
 | 1 | 分支与回归保护 | 100% | 100% | 完成 |
 | 2 | 策略边界与最小契约 | 100% | 100% | 完成 |
 | 3 | 统一开仓生命周期 | 100% | 100% | 完成 |
-| 4 | 统一平仓生命周期 | 72% | 0% | 进行中 |
+| 4 | 统一平仓生命周期 | 74% | 0% | 进行中 |
 | 5 | 保护单执行与管理 | 0% | 0% | 未开始 |
 | 6 | 订单、成交、账本和日志 | 0% | 0% | 未开始 |
 | 7 | 统一通知 | 0% | 0% | 未开始（已有平仓通知 Outbox 局部能力） |
@@ -3027,7 +3027,7 @@ GitHub Actions：
 ### 当前未完成项
 
 - 本轮只完成请求入口和请求边界归属校验；尚未增加该应用服务的直接单元测试。
-- RESERVED 数据库扫描补偿仍未实现，Redis Pub/Sub 丢消息或服务重启后仍可能滞留 RESERVED。
+- RESERVED 数据库扫描补偿已加入代码，CI 和运行时专项测试尚待完成。
 - ActiveRuntime 消费方法直接测试、保护单取消顺序、双节点竞争、部分成交/UNKNOWN/PAPER 结算故障恢复及 MySQL 8.x 事务/CAS 实测仍未完成。
 - 因上述缺口，策略定向人工平仓仍不得作为生产可用功能开放。
 
@@ -3038,7 +3038,7 @@ GitHub Actions：
 | 4E-1/2 预留数据协议和状态保护 | 100% | 完成 |
 | 4E-3A RESERVED 原子领取 | 100% | 完成 |
 | 4E-3B 派发边界与 CAS 专项测试 | 100% | 完成，Run 415 SUCCESS |
-| 4E-3C ActiveRuntime 消费、跨节点触发及请求入口 | 60% | 请求入口已接入，CI 和消费补偿/专项测试待完成 |
+| 4E-3C ActiveRuntime 消费、跨节点触发、请求入口及 RESERVED 扫描补偿 | 65% | 扫描补偿代码已接入，CI、运行时专项测试和保护单取消顺序待完成 |
 | 4E-3D 成交与恢复收口 | 0% | 未开始 |
 | 4E-3E 竞争及恢复测试 | 0% | 未开始 |
 | 4F 定向测试与最终验收 | 55% | 进行中 |
@@ -3060,7 +3060,7 @@ GitHub Actions：
 | 10 | UI 适配 | 0% | 0% | 未开始 |
 | 11 | 全量测试与上线验收 | 0% | 0% | 未开始 |
 
-- 总体实施进度仍为 39.3%，按 12 阶段等权计算：`(4 + 0.72) / 12`。
+- 总体实施进度为 39.5%，按 12 阶段等权计算：`(4 + 0.74) / 12`。
 - 完整阶段验收进度仍为 33.3%；阶段 4 未完成最终验收。
 
 
@@ -3070,3 +3070,41 @@ GitHub Actions：
 - Run 428（47610821269，代码 SHA `7ff0fffd4a126e921d36ecadd242a167f6f26e3f`）SUCCESS；Java 25 编译及 97 项定向测试通过，0 failures、0 errors、0 skipped。
 - 本次 CI 覆盖现有 `ManualCloseDispatchBoundaryTest`、执行恢复、平仓通知、保护单和 `KlineSlopeRateStrategyTest` 等回归用例；没有新增 `StrategyManualCloseApplicationService` 的直接单元测试，因此只能确认编译和既有回归通过，不能视为请求权限矩阵已完整测试。
 - 代码验证已通过；数据库 RESERVED 扫描补偿、ActiveRuntime 直接测试和保护单取消顺序仍是 4E-3C 的后续任务。
+
+
+## 5BB. RESERVED 数据库扫描补偿（4E-3C，2026-12-06）
+
+### 实施内容
+
+- QuantExecutionRecordMapper 新增 findReservedManualCloses，只查询 CLOSE + RESERVED，要求策略、实例、交易对、持仓周期、目标数量、幂等键和 clientOrderId 等关键字段完整。
+- 查询仅返回尚未领取或领取租约已过期的记录，按 created_at、id 稳定排序，限制最多 100 条；不扫描 PENDING/UNKNOWN/FAILED，不进入普通订单恢复器。
+- ExecutionRecordService.findReservedManualCloses 对扫描时间进行入口校验，并将批量大小限制在 1–100。
+- StrategyRuntimeService 增加独立 daemon 单线程扫描调度器：启动 15 秒后首次扫描，此后每 30 秒触发一次；调度线程只向现有 recoveryExecutor 提交任务，不执行数据库查询或 Runtime 消费。
+- 扫描任务通过 AtomicBoolean 防止重叠，只对本节点 activeRuntimes 中存在的实例调用既有 dispatchReservedManualClose。真正消费仍经过 ActiveRuntime 退出互斥锁、持仓周期核验和数据库 claim CAS；扫描本身不会派单。
+- Runtime 销毁时先停止扫描调度器，再停止 Runtime 和恢复执行器。
+- 增加 ExecutionRecordServiceTest：验证批量上限为 100、查询参数正确，以及扫描时间为空时拒绝访问 Mapper。
+
+### 本轮修改文件
+
+- ruoyi-modules/ruoyi-quant/src/main/java/org/dromara/quant/execution/mapper/QuantExecutionRecordMapper.java
+- ruoyi-modules/ruoyi-quant/src/main/resources/mapper/quant/QuantExecutionRecordMapper.xml
+- ruoyi-modules/ruoyi-quant/src/main/java/org/dromara/quant/execution/ExecutionRecordService.java
+- ruoyi-modules/ruoyi-quant/src/main/java/org/dromara/quant/runtime/StrategyRuntimeService.java
+- ruoyi-modules/ruoyi-quant/src/test/java/org/dromara/quant/execution/ExecutionRecordServiceTest.java
+
+### 提交记录
+
+- a48159e2d144f37384b1660ebed3c169592fb55f：增加 RESERVED 查询 Mapper。
+- aa970af9e235bf54e05567bf33e91a8641c51861：增加 RESERVED 扫描 SQL。
+- f45a097eb4e2089af2d966a180866cf7a61047ba：增加有界批量查询服务。
+- 94a50c8ffd837b80c5316d96860685a263ccd0d0：接入 Runtime 周期扫描补偿。
+- 22f287e219b41d52ec287359b68d2187396347a6：增加扫描服务单元测试。
+- 139f8ca5d4905b30867f2ddfa423b0110a62a883：过滤关键上下文不完整的 RESERVED 记录。
+
+### 验证状态与剩余风险
+
+- 最新提交 CI Run 434（ID 47611798461，SHA 139f8ca5d4905b30867f2ddfa423b0110a62a883）正在运行，尚不能标记通过。
+- 尚未执行真实 MySQL 8.x 查询计划/索引验证，也未做多节点扫描和 claim 竞争集成测试。
+- 每轮最多 100 条且按创建时间排序；如果存在超过 100 条长期未领取、且本节点无对应 Runtime 的旧记录，可能挤占后续批次。本轮暂不引入复杂游标或动态实例 IN 查询，需结合真实数据量和索引验证再决定。
+- 由于当前没有扫描查询专用索引的实测证据，必须关注 operation_type + execution_status + claim_until + created_at 条件在生产数据量下的执行计划。
+- 4E-3C 仍未完成：ActiveRuntime 直接测试、保护单取消顺序、双节点竞争、部分成交/UNKNOWN/PAPER 结算故障恢复及 MySQL 事务/CAS 实测仍待完成；生产开放限制不变。
