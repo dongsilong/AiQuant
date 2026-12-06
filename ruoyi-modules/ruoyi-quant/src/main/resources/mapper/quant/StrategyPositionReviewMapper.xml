@@ -131,6 +131,39 @@ WHERE c.case_id=#{caseId}
   AND (#{superAdmin}=1 OR EXISTS (SELECT 1 FROM quant_credential qc WHERE qc.id=c.credential_id AND qc.user_id=#{actorOwnerId} AND qc.del_flag=0))
 ]]></update>
 
+    <update id="completeExecution" timeout="3"><![CDATA[
+UPDATE quant_strategy_position_review_case c
+SET c.state='EXECUTED',c.execution_result_sha256=#{resultHash},
+    c.execution_claim_token=NULL,c.execution_claim_until=NULL,
+    c.execution_finished_by=#{actorId},c.execution_finished_at=UTC_TIMESTAMP(6),c.execution_error=NULL
+WHERE c.case_id=#{caseId} AND c.state='EXECUTING'
+  AND c.execution_claim_token=#{claimToken} AND c.execution_claim_until > UTC_TIMESTAMP(6)
+  AND c.requested_by <> #{actorId} AND c.review_type='STRATEGY_FILL'
+  AND EXISTS (
+    SELECT 1 FROM quant_strategy_position_state s
+    WHERE s.instance_id=c.strategy_instance_id
+      AND s.position_id=c.position_id AND s.position_cycle_key=c.position_cycle_key
+      AND s.direction=c.position_side AND s.position_qty=c.position_qty_snapshot
+      AND s.updated_at=c.position_updated_at
+      AND s.recovery_required='1' AND s.unsafe_recovery='1'
+      AND s.other_recovery_required='1' AND s.other_unsafe_recovery='1'
+  )
+  AND EXISTS (
+    SELECT 1 FROM quant_strategy_fill_journal j
+    JOIN quant_strategy_fill_allocation a
+      ON a.credential_id=j.credential_id AND a.symbol=j.symbol
+     AND a.exchange_trade_id=j.exchange_trade_id
+    WHERE j.credential_id=c.credential_id AND j.symbol=c.symbol
+      AND j.exchange_trade_id=c.exchange_trade_id AND j.exchange_order_id=c.exchange_order_id
+      AND j.attribution_status='ATTRIBUTED'
+      AND a.exchange_order_id=c.exchange_order_id
+      AND a.strategy_id=c.strategy_id AND a.strategy_instance_id=c.strategy_instance_id
+      AND a.position_side=c.position_side AND a.fill_role='CLOSE'
+      AND a.position_cycle_key=c.position_cycle_key
+  )
+  AND (#{superAdmin}=1 OR EXISTS (SELECT 1 FROM quant_credential qc WHERE qc.id=c.credential_id AND qc.user_id=#{actorOwnerId} AND qc.del_flag=0))
+]]></update>
+
     <update id="failExecution" timeout="3"><![CDATA[
 UPDATE quant_strategy_position_review_case
 SET state='EXECUTION_FAILED',execution_claim_token=NULL,execution_claim_until=NULL,
