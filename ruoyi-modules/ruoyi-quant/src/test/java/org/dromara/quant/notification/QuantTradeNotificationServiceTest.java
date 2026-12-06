@@ -990,7 +990,7 @@ class QuantTradeNotificationServiceTest {
         verify(mapper, never()).insert(any(QuantNotification.class));
     }
     @Test
-    void positionReconciliationNotificationContainsNoEstimatedClosePriceOrPnlAndIsIdempotent() {
+    void positionReconciliationNotificationContainsNoEstimatedClosePriceOrPnl() {
         com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
             new org.apache.ibatis.builder.MapperBuilderAssistant(new com.baomidou.mybatisplus.core.MybatisConfiguration(), "notification-position-reconciliation-test"), QuantNotification.class);
         var mapper = mock(QuantNotificationMapper.class);
