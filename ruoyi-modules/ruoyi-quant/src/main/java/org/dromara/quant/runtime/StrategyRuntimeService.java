@@ -52,6 +52,8 @@ import org.redisson.api.RTopic;
 import org.redisson.api.RedissonClient;
 import org.springframework.beans.BeanUtils;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.transaction.event.TransactionPhase;
+import org.springframework.transaction.event.TransactionalEventListener;
 import org.springframework.stereotype.Component;
 
 import java.math.BigDecimal;
@@ -83,8 +85,10 @@ public class StrategyRuntimeService {
     /** 凭证身份变化的跨节点即时失效通知；数据库版本轮询作为消息丢失兜底。 */
     private RTopic credentialInvalidationTopic;
     private RTopic credentialDisableTopic;
+    private RTopic manualCloseReservationTopic;
     private int credentialInvalidationListenerId = -1;
     private int credentialDisableListenerId = -1;
+    private int manualCloseReservationListenerId = -1;
     private final Set<Long> credentialLifecyclePending = ConcurrentHashMap.newKeySet();
     /**
      * 策略实例 Mapper。
@@ -515,6 +519,44 @@ public class StrategyRuntimeService {
         credentialDisableTopic = redissonClient.getTopic("quant:credential-runtime-disable");
         credentialDisableListenerId = credentialDisableTopic.addListener(Long.class,
             (channel, credentialId) -> scheduleCredentialLifecycleAction(credentialId, true));
+        manualCloseReservationTopic = redissonClient.getTopic("quant:strategy-manual-close-reserved");
+        manualCloseReservationListenerId = manualCloseReservationTopic.addListener(Long.class,
+            (channel, executionRecordId) -> scheduleManualCloseConsumption(executionRecordId));
+    }
+
+    /**
+     * 只有预留事务提交后才广播命令，避免其他节点读取到尚未提交的执行记录。
+     */
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+    public void publishManualCloseReservation( org.dromara.quant.execution.StrategyManualCloseReservedEvent event) {
+        if (event == null || event.executionRecordId() == null) {
+            return;
+        }
+        try {
+            if (manualCloseReservationTopic != null) {
+                manualCloseReservationTopic.publish(event.executionRecordId());
+            }
+        } catch (RuntimeException ex) {
+            log.error("策略人工平仓跨节点消费通知发送失败 executionRecordId={}", event.executionRecordId(), ex);
+        }
+        scheduleManualCloseConsumption(event.executionRecordId());
+    }
+
+    private void scheduleManualCloseConsumption(Long executionRecordId) {
+        if (executionRecordId == null) {
+            return;
+        }
+        try {
+            recoveryExecutor.execute(() -> {
+                QuantExecutionRecord record = executionRecordService.findById(executionRecordId);
+                if (record == null || !dispatchReservedManualClose(record.getStrategyInstanceId(), executionRecordId)) {
+                    log.debug("当前节点未领取策略人工平仓命令 executionRecordId={} instanceId={}",
+                        executionRecordId, record == null ? null : record.getStrategyInstanceId());
+                }
+            });
+        } catch (java.util.concurrent.RejectedExecutionException ex) {
+            log.error("策略人工平仓消费通知无法提交 executionRecordId={}", executionRecordId, ex);
+        }
     }
 
     /** 在凭证变更事务提交后广播给所有 JVM，并立即处理当前节点。 */
@@ -6995,6 +7037,9 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
         }
         if (credentialDisableTopic != null && credentialDisableListenerId >= 0) {
             credentialDisableTopic.removeListener(credentialDisableListenerId);
+        }
+        if (manualCloseReservationTopic != null && manualCloseReservationListenerId >= 0) {
+            manualCloseReservationTopic.removeListener(manualCloseReservationListenerId);
         }
         stopAll();
         recoveryExecutor.shutdownNow();
