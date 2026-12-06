@@ -3,17 +3,17 @@
 <mapper namespace="org.dromara.quant.execution.mapper.StrategyFillAllocationMapper">
     <select id="getAllocation" resultType="map" timeout="3"><![CDATA[SELECT strategy_id, strategy_instance_id, exchange_order_id,
        allocated_qty, allocated_price, allocated_fee, allocated_fee_asset, realized_pnl, side,
-       CAST(trade_time AS CHAR(19)) AS trade_time
+       position_side, fill_role, position_cycle_key, CAST(trade_time AS CHAR(19)) AS trade_time
 FROM quant_strategy_fill_allocation
 WHERE credential_id=#{credentialId} AND symbol=#{symbol}
   AND exchange_trade_id=#{tradeId}]]></select>
     <insert id="insertAllocation" timeout="3"><![CDATA[INSERT INTO quant_strategy_fill_allocation
   (credential_id,symbol,exchange_trade_id,exchange_order_id,strategy_id,
-   strategy_instance_id,side,allocated_qty,allocated_price,allocated_fee,
-   allocated_fee_asset,realized_pnl,trade_time,created_at)
+   strategy_instance_id,side,position_side,fill_role,position_cycle_key,
+   allocated_qty,allocated_price,allocated_fee,allocated_fee_asset,realized_pnl,trade_time,created_at)
 VALUES (#{credentialId},#{symbol},#{tradeId},#{orderId},#{strategyId},
-        #{instanceId},#{side},#{quantity},#{price},#{fee},#{feeAsset},#{pnl},
-        #{tradeTime},UTC_TIMESTAMP())]]></insert>
+        #{instanceId},#{side},#{positionSide},#{fillRole},#{positionCycleKey},
+        #{quantity},#{price},#{fee},#{feeAsset},#{pnl},#{tradeTime},UTC_TIMESTAMP())]]></insert>
     <select id="summarizeVerifiedFills" resultType="map" timeout="3"><![CDATA[SELECT COUNT(*) AS fill_count,
        COALESCE(SUM(CASE WHEN side='BUY' THEN allocated_qty ELSE 0 END),0) AS bought_qty,
        COALESCE(SUM(CASE WHEN side='SELL' THEN allocated_qty ELSE 0 END),0) AS sold_qty,
