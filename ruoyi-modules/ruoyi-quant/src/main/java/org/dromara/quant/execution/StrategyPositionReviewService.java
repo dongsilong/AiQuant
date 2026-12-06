@@ -171,7 +171,7 @@ public class StrategyPositionReviewService {
         validateActor(actorId);
         String evidence = hash(evidenceHash);
         String detail = hash(detailHash);
-        String safeError = error.replaceAll("[\\\\r\\\\n\\\\t]", " ").trim();
+        String safeError = error.replace('\r', ' ').replace('\n', ' ').replace('\t', ' ').trim();
         if (safeError.length() > 500) safeError = safeError.substring(0, 500);
         assertCaseOwner(caseId, actorId);
         tx.executeWithoutResult(status -> {
