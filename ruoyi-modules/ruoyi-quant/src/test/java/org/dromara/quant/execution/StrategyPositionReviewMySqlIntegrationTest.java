@@ -95,18 +95,75 @@ class StrategyPositionReviewMySqlIntegrationTest {
     }
 
     @Test
-    void mysqlCompleteExecutionRequiresExactJournalAndAllocationFacts() throws Exception {
+    void mysqlClaimRequiresApprovedCaseAndIndependentActor() throws Exception {
+        try (Connection connection = dataSource.getConnection(); Statement statement = connection.createStatement()) {
+            statement.executeUpdate("UPDATE quant_strategy_position_review_case SET state='APPROVED',"
+                + "execution_claim_token=NULL,execution_claim_until=NULL WHERE case_id=" + CASE_ID);
+        }
         try (SqlSession session = sessionFactory.openSession(true)) {
             StrategyPositionReviewMapper mapper = session.getMapper(StrategyPositionReviewMapper.class);
+            assertEquals(0, mapper.claimExecution(CASE_ID, 66L, "requester-token", 120, 77L, false));
+            assertEquals(1, mapper.claimExecution(CASE_ID, ACTOR_ID, CLAIM_TOKEN, 120, 77L, false));
+        }
+    }
+
+    @Test
+    void mysqlFailureTransitionRequiresCurrentUnexpiredClaim() throws Exception {
+        try (SqlSession session = sessionFactory.openSession(true)) {
+            StrategyPositionReviewMapper mapper = session.getMapper(StrategyPositionReviewMapper.class);
+            assertEquals(1, mapper.failExecution(CASE_ID, CLAIM_TOKEN, ACTOR_ID, "核实失败",
+                "a".repeat(64), 77L, false));
+        }
+        try (Connection connection = dataSource.getConnection(); Statement statement = connection.createStatement()) {
+            statement.executeUpdate("UPDATE quant_strategy_position_review_case SET state='EXECUTING',"
+                + "execution_claim_token='expired-token',"
+                + "execution_claim_until=DATE_SUB(UTC_TIMESTAMP(6), INTERVAL 1 SECOND) WHERE case_id=" + CASE_ID);
+        }
+        try (SqlSession session = sessionFactory.openSession(true)) {
+            StrategyPositionReviewMapper mapper = session.getMapper(StrategyPositionReviewMapper.class);
+            assertEquals(0, mapper.failExecution(CASE_ID, "expired-token", ACTOR_ID, "过期执行者",
+                "a".repeat(64), 77L, false));
+        }
+    }
+
+    @Test
+    void mysqlCompleteExecutionAndAuditCommitTogether() throws Exception {
+        try (SqlSession session = sessionFactory.openSession(false)) {
+            StrategyPositionReviewMapper mapper = session.getMapper(StrategyPositionReviewMapper.class);
             assertEquals(1, mapper.completeExecution(CASE_ID, CLAIM_TOKEN, ACTOR_ID, RESULT_HASH, ACTOR_ID, false));
+            assertEquals(1, mapper.appendAudit(990010L, CASE_ID, ACTOR_ID, "EXECUTION_SUCCEEDED",
+                "a".repeat(64), "b".repeat(64)));
+            session.commit();
         }
         try (Connection connection = dataSource.getConnection(); Statement statement = connection.createStatement();
-             var result = statement.executeQuery("SELECT state,execution_result_sha256,execution_finished_by "
-                 + "FROM quant_strategy_position_review_case WHERE case_id=" + CASE_ID)) {
+             var result = statement.executeQuery("SELECT c.state,c.execution_result_sha256,a.action "
+                 + "FROM quant_strategy_position_review_case c JOIN quant_strategy_position_review_audit a "
+                 + "ON a.case_id=c.case_id WHERE c.case_id=" + CASE_ID + " AND a.audit_id=990010")) {
             assertTrue(result.next());
             assertEquals("EXECUTED", result.getString(1));
             assertEquals(RESULT_HASH, result.getString(2));
-            assertEquals(ACTOR_ID, result.getLong(3));
+            assertEquals("EXECUTION_SUCCEEDED", result.getString(3));
+        }
+    }
+
+    @Test
+    void mysqlExecutionAndAuditRollbackTogether() throws Exception {
+        try (SqlSession session = sessionFactory.openSession(false)) {
+            StrategyPositionReviewMapper mapper = session.getMapper(StrategyPositionReviewMapper.class);
+            assertEquals(1, mapper.completeExecution(CASE_ID, CLAIM_TOKEN, ACTOR_ID, RESULT_HASH, ACTOR_ID, false));
+            assertEquals(1, mapper.appendAudit(990011L, CASE_ID, ACTOR_ID, "EXECUTION_SUCCEEDED",
+                "a".repeat(64), "b".repeat(64)));
+            session.rollback();
+        }
+        try (Connection connection = dataSource.getConnection(); Statement statement = connection.createStatement();
+             var result = statement.executeQuery("SELECT state FROM quant_strategy_position_review_case WHERE case_id=" + CASE_ID)) {
+            assertTrue(result.next());
+            assertEquals("EXECUTING", result.getString(1));
+        }
+        try (Connection connection = dataSource.getConnection(); Statement statement = connection.createStatement();
+             var result = statement.executeQuery("SELECT COUNT(*) FROM quant_strategy_position_review_audit WHERE audit_id=990011")) {
+            assertTrue(result.next());
+            assertEquals(0, result.getInt(1));
         }
     }
 
