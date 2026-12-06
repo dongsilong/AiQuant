@@ -2472,3 +2472,102 @@ Run 387（`47548105113`，commit `98b826bb47f3cf23fde9c4d854407c3a31f2fd81`）�
 
 - 总体代码/方案进度：38.3%，按 12 阶段等权计算：`(4 + 0.60) / 12`。
 - 完整验收进度：33.3%；阶段 4 尚未最终验收。
+
+
+## 5AP. 按用户指定 SQL 基线重新核对人工退出持久化方案（2026-12-06）
+
+### 用户确认的数据库修改原则
+
+- 量化表结构以 `script/sql/quant/quant_db_表结构.sql` 为准。
+- 优先复用现有表、字段、唯一键和索引；只增加确实缺失的字段/索引。
+- 不新增表，除非通过现有表结构和读写语义证明无法安全承载。
+- 删除表或字段前，必须确认无代码引用、无历史数据价值、无迁移/恢复/运维依赖，并提供可回滚迁移。
+
+### SQL 基线文件定位结果
+
+截至当前实施分支 HEAD `74f5878cd3ac4ff50e6959a176a74214dd0d7b8f`：
+
+1. GitHub 当前分支不存在 `script/sql/quant/quant_db_表结构.sql`；按完整 Git tree、目录内容和精确文件路径查询均未找到。
+2. 指定基线分支 `fix/live-dispatch-manual-recheck-20261112` 也不存在该路径。
+3. 当前分支 `script/sql/quant/` 目录实际包含版本迁移脚本（V2026...），并没有全量建表快照。
+4. 其他历史分支存在 `ruoyi-modules/ruoyi-quant/quant_db.sql`，但路径、分支和文件版本均不同；不能未经确认就把它冒充为用户指定的 SQL 基准。
+5. 因此，本轮没有基于其他分支的旧快照修改 DDL，也没有新增/删除任何表或字段。下一次数据库 DDL 实施前，必须先让指定文件进入当前实施分支，或由用户确认旧快照是否可作为临时基线。
+
+### 已确认的可复用结构（仅作为候选，不等同于当前权威 DDL）
+
+从历史分支 `refactor/strategy-isolation-stable-20261205` 的 `ruoyi-modules/ruoyi-quant/quant_db.sql` 读取到：
+
+- `quant_strategy_position_state` 具有 `UNIQUE(instance_id)`，保存当前持仓周期、`position_id`、`position_cycle_key`、`position_qty`、`status`、`pending_action`、`pending_idempotency_key`、`pending_client_order_id`、`pending_order_id`、恢复标记和乐观锁版本。它可以用现有 `EXIT_PENDING` 和 pending 字段阻断同一实例的并发策略退出，不需要先增加命令队列字段；但它是当前态，不适合保存命令历史。
+- `quant_execution_record` 具有唯一键 `(credential_id,idempotency_key)`，并保存 `strategy_id`、`strategy_instance_id`、`operation_type`、`symbol`、`client_order_id`、执行状态及错误信息。实体已经声明 `RESERVED` 状态，但现有 `ExecutionRecordService.tryCreatePending(...)` 创建的是 `PENDING`。
+- 当前 `ExecutionRecoveryService` 的扫描条件明确为 `PENDING/UNKNOWN/CONFIRMED`，不扫描 `RESERVED`。这使得 RESERVED 有机会表达“已持久化但尚未发起交易所请求”的阶段，而不会被现有订单恢复器误认为已有订单。
+- `quant_execution_record` 的既有主键可充当命令/执行记录 ID；既有幂等唯一键可继续使用，不需要再增加独立 command_id 或单独命令表。
+- 上述 DDL 来自其他历史分支，只用于识别候选复用方向；必须等用户指定 SQL 基线可读后，重新核对当前实际字段、索引和迁移历史。
+
+### 本轮重新评估后的优先方案：复用 quant_execution_record
+
+上一节关于“必须新增专用命令表”的结论不再作为最终决定。当前更优先验证以下最小复用方案：
+
+1. 人工策略定向平仓先在 `quant_execution_record` 创建 `RESERVED` 记录，复用其主键、credential + idempotency 唯一键、strategy_instance_id、operation_type=CLOSE、symbol 和 client_order_id。
+2. 若权威 SQL 确认缺少字段，再评估仅为该执行记录增加必要的持仓周期与请求信息，例如 `position_id`、`position_cycle_key`、`target_quantity`、`requested_by`；不能照候选清单全部新增。
+3. 同一事务内用 `quant_strategy_position_state` 的实例唯一行、当前 position_id/cycle、OPEN 状态、version 和恢复安全标记做条件更新，将其切换到现有 `EXIT_PENDING`，并写入现有 `pending_action`、`pending_idempotency_key`、`pending_client_order_id`。该行只负责当前周期退出互斥和命令引用，不承载命令历史。
+4. Runtime 只允许当前持有有效租约的 ActiveRuntime 消费该实例的 RESERVED 记录。领取必须通过单条条件 UPDATE/CAS，并绑定当前 lease epoch；租约失效或周期不匹配立即停止。
+5. Runtime 在已有 pending-action 快速返回逻辑之前，必须识别“人工命令仍为 RESERVED”的专用动作，并处理它；不得把 RESERVED 误送入普通订单查询恢复，也不得让策略继续自行退出。
+6. Runtime 完成持仓周期、方向、数量、凭证、策略实例和请求来源核验后，才建立现有 dispatch ticket / pre-dispatch intent / order intent。只有进入真实派发边界时，才把执行记录从 RESERVED 条件迁移到现有 PENDING；PENDING 之后继续使用既有 UNKNOWN/CONFIRMED/RECOVERED 订单恢复。
+7. 订单部分成交、UNKNOWN、拒绝、撤销和超时仍严格按成交事实与现有恢复状态机处理。不得因命令过期或领取租约过期而清除已经进入 PENDING/UNKNOWN 的订单保护。
+8. 账户级手动平仓（无策略实例身份）继续走现有未归属路径；不得猜测归属或强行分配到策略周期。
+
+### 必须继续验证的关键点
+
+- `RESERVED` 是否在当前全部代码中仅为实体注释/预留值，是否有其他插入、扫描、状态迁移或 UI 依赖。
+- `quant_execution_record` 的当前实际 DDL 是否允许 RESERVED 记录先存在而没有交易所订单号；client_order_id 的生成和唯一性是否满足现有交易所限制。
+- `quant_strategy_position_state` 当前 XML/Service 的所有 pending-action 分支，是否会将 MANUAL_CLOSE 当作普通订单核实；必须逐处核对并只做最小兼容。
+- Runtime 的 ActiveRuntime 是否可在现有事件循环中安全消费命令，并在最终派发前校验当前 lease epoch；不能由 Controller 线程代持 Runtime 租约。
+- 同一实例多节点、同一 JVM 并发事件、重复 HTTP 请求、部分成交、UNKNOWN、节点重启等测试必须覆盖。
+- 操作者 ID 可由现有 `LoginHelper.getUserId()` 从登录上下文读取；不接受请求体传入的 requested_by 作为可信身份。需要核对手动交易 Controller 是否已经使用相同登录上下文。
+
+### 已确认的辅助事实
+
+- 当前 `LoginHelper.getUserId()` 从 Sa-Token 登录会话的 `userId` extra 读取用户 ID，适合作为请求边界可信操作者来源；后台任务不得伪造用户 ID。
+- `StrategyRuntimeLeaseService.LeaseSnapshot` 暴露数据库 fencing epoch 和本地有效期；当前 owner token 为服务实例随机前缀 + instanceId，且最终派发边界会再次核验当前 owner/epoch。
+- `StrategyRuntimeService` 维护 `activeRuntimes` 实例映射；单实例 ActiveRuntime 已有 pending-action 交易决策暂停门禁。新命令消费应在 ActiveRuntime 持有者内完成，并明确区分 RESERVED 命令与已经派发的 pending 订单。
+- 迁移脚本风格包括增量 ALTER、预检注释、唯一索引、以及对部分历史表/列采用 information_schema + 存储过程幂等保护；本轮不据此直接生成新表。
+
+### 本轮交付与验证
+
+- 未修改生产 Java 代码和 SQL。
+- 计划文档补充了数据库基线定位结果和优先复用现有执行账本的方向。
+- 本轮为 GitHub 文件、迁移脚本、实体/Mapper/Runtime 静态审查；没有新增 CI。
+- 最近可确认 Java 25 定向 CI Run 390（47548782760）SUCCESS，88 项定向测试通过，验证 SHA：`11f40ebdab3cd4fb17a2b8faf97d5c4f1742bc99`。该结果不是本轮代码验证。
+
+### 当前阶段 4 子任务修订
+
+| 子任务 | 进度 | 状态 |
+|---|---:|---|
+| 4A 平仓调用链审查 | 100% | 完成 |
+| 4B PAPER 平仓事实持久化 | 100% | Run 344 通过；MySQL 8.x 实测待完成 |
+| 4C-1 类型化平仓事实契约 | 100% | Run 344 通过 |
+| 4C-2 平仓事件幂等 | 92% | 保护成交归属已收紧；人工订单归属及重复减仓边界待完成 |
+| 4C-3 通知入口统一 | 90% | Run 390 定向失败重试通过；全量重放/SMTP 集成待完成 |
+| 4D Runtime 后置动作统一 | 88% | 普通策略、异步恢复、保护退出已接入；人工命令消费和成交归属待完成 |
+| 4E 手动平仓接入 | 80% | 账户级路径保留；策略定向人工退出命令尚未实现 |
+| 4F 定向测试与最终验收 | 55% | Run 390 88 项定向测试通过；人工命令/恢复、全量测试、MySQL 8.x 实测待完成 |
+
+### 最新 12 阶段进度
+
+| 阶段 | 工作内容 | 代码/方案进度 | 状态 |
+|---|---|---:|---|
+| 0 | 基线盘点 | 100% | 已完成（静态盘点） |
+| 1 | 分支与回归保护 | 100% | 已完成 |
+| 2 | 策略边界与最小契约 | 100% | 已完成（定向 CI） |
+| 3 | 统一开仓生命周期 | 100% | 已完成（Run 336） |
+| 4 | 统一平仓生命周期 | 60% | 进行中；优先复用 quant_execution_record RESERVED + position_state 退出互斥，权威 SQL 文件尚未定位 |
+| 5 | 保护单执行与管理 | 0% | 未开始 |
+| 6 | 订单、成交、账本和日志 | 0% | 未开始（与阶段4共用既有执行账本） |
+| 7 | 统一通知 | 0% | 未开始（阶段4已接入平仓通知 Outbox） |
+| 8 | 公共恢复与策略恢复 | 0% | 未开始（阶段4已接入既有异步平仓恢复路径） |
+| 9 | 后端策略隔离收口 | 0% | 未开始 |
+| 10 | UI 适配 | 0% | 未开始 |
+| 11 | 全量测试与上线验收 | 0% | 未开始 |
+
+- 总体代码/方案进度：38.3%，按 12 阶段等权计算：`(4 + 0.60) / 12`。
+- 完整验收进度：33.3%；阶段 4 尚未最终验收。
