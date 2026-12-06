@@ -179,6 +179,37 @@ class ManualCloseDispatchBoundaryTest {
         verify(dispatcher, never()).unknown(ticket);
     }
 
+    @Test
+    void paperReservationPersistsConfirmedCloseFactWithoutExchangeOrder() {
+        var gateway = mock(ExchangeGateway.class);
+        var records = mock(ExecutionRecordService.class);
+        var ledger = mock(OrderLedgerService.class);
+        var reserved = reservedRecord();
+        when(records.findById(99L)).thenReturn(reserved);
+        when(records.promoteReservedManualClose(eq(reserved), eq(CLAIM_TOKEN), any())).thenReturn(true);
+
+        var service = new UnifiedTradeExecutionService(gateway, new LiveTradingGate(), records, ledger,
+            mock(org.dromara.quant.risk.OpenCapacityService.class),
+            mock(org.dromara.quant.market.AccountPositionCache.class),
+            mock(org.dromara.quant.market.AccountBalanceCache.class),
+            mock(TradingPreparationService.class));
+
+        var paperCommand = new ClosePositionCommand(1L, 2L, 3L,
+            new ExchangeGateway.Credential("paper", "paper", "HMAC", "PAPER"),
+            "BTCUSDT", "SELL", "MARKET", BigDecimal.ONE, null, "LONG", "manual-close-idempotency",
+            "PAPER", symbolRule(), null, 1L, 99L, CLAIM_TOKEN, new BigDecimal("110"), 55L);
+
+        var result = service.close(paperCommand);
+
+        org.junit.jupiter.api.Assertions.assertTrue(result.accepted());
+        org.junit.jupiter.api.Assertions.assertEquals("FILLED", result.status());
+        verify(records).promoteReservedManualClose(eq(reserved), eq(CLAIM_TOKEN), any());
+        verify(records).acceptedPaperClose(reserved, new BigDecimal("110"), 55L, BigDecimal.ONE);
+        verify(records, never()).accepted(any(), any(), any());
+        verify(gateway, never()).placeOrder(any());
+        verify(ledger).upsert(eq(1L), eq(2L), eq(3L), any(), any(), isNull(), isNull());
+    }
+
     private static UnifiedTradeExecutionService service(ExchangeGateway gateway, ExecutionRecordService records) {
         var service = new UnifiedTradeExecutionService(gateway, new LiveTradingGate(), records, mock(OrderLedgerService.class),
             mock(org.dromara.quant.risk.OpenCapacityService.class),
