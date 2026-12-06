@@ -134,6 +134,14 @@ public class StrategyRuntimeService {
     private final org.dromara.quant.execution.TradingPreparationService preparationService;
     private final TradingReconciliationService reconciliationService;
     private final ExecutorService recoveryExecutor = Executors.newVirtualThreadPerTaskExecutor();
+    /** 周期性扫描数据库中的 RESERVED 命令，弥补 Redis Pub/Sub 消息丢失。 */
+    private final java.util.concurrent.ScheduledExecutorService manualCloseReservationRecoveryScheduler =
+        Executors.newSingleThreadScheduledExecutor(task -> {
+            Thread thread = new Thread(task, "quant-manual-close-reservation-recovery");
+            thread.setDaemon(true);
+            return thread;
+        });
+    private final AtomicBoolean manualCloseReservationRecoveryRunning = new AtomicBoolean();
     /** Dedicated executor prevents slow account renewals from serializing unrelated strategy leases. */
     private final ExecutorService leaseRenewalExecutor = Executors.newVirtualThreadPerTaskExecutor();
     /**
@@ -522,6 +530,8 @@ public class StrategyRuntimeService {
         manualCloseReservationTopic = redissonClient.getTopic("quant:strategy-manual-close-reserved");
         manualCloseReservationListenerId = manualCloseReservationTopic.addListener(Long.class,
             (channel, executionRecordId) -> scheduleManualCloseConsumption(executionRecordId));
+        manualCloseReservationRecoveryScheduler.scheduleWithFixedDelay(
+            this::scheduleReservedManualCloseRecovery, 15, 30, java.util.concurrent.TimeUnit.SECONDS);
     }
 
     /**
@@ -540,6 +550,37 @@ public class StrategyRuntimeService {
             log.error("策略人工平仓跨节点消费通知发送失败 executionRecordId={}", event.executionRecordId(), ex);
         }
         scheduleManualCloseConsumption(event.executionRecordId());
+    }
+
+    /**
+     * 数据库是 RESERVED 命令的事实来源；Redis 只用于低延迟通知。
+     * 每轮最多读取 100 条，仅尝试本节点持有 ActiveRuntime 的实例。
+     */
+    private void scheduleReservedManualCloseRecovery() {
+        if (!manualCloseReservationRecoveryRunning.compareAndSet(false, true)) {
+            return;
+        }
+        try {
+            recoveryExecutor.execute(() -> {
+                try {
+                    LocalDateTime now = LocalDateTime.now(java.time.ZoneOffset.UTC);
+                    List<QuantExecutionRecord> records = executionRecordService.findReservedManualCloses(now, 100);
+                    for (QuantExecutionRecord record : records) {
+                        if (record.getStrategyInstanceId() != null
+                            && activeRuntimes.containsKey(record.getStrategyInstanceId())) {
+                            dispatchReservedManualClose(record.getStrategyInstanceId(), record.getId());
+                        }
+                    }
+                } catch (RuntimeException ex) {
+                    log.error("扫描策略人工平仓预留命令失败", ex);
+                } finally {
+                    manualCloseReservationRecoveryRunning.set(false);
+                }
+            });
+        } catch (java.util.concurrent.RejectedExecutionException ex) {
+            manualCloseReservationRecoveryRunning.set(false);
+            log.warn("策略人工平仓预留命令扫描任务未能提交，等待下一轮补偿", ex);
+        }
     }
 
     private void scheduleManualCloseConsumption(Long executionRecordId) {
@@ -7040,6 +7081,7 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
         if (manualCloseReservationTopic != null && manualCloseReservationListenerId >= 0) {
             manualCloseReservationTopic.removeListener(manualCloseReservationListenerId);
         }
+        manualCloseReservationRecoveryScheduler.shutdownNow();
         stopAll();
         recoveryExecutor.shutdownNow();
         leaseRenewalExecutor.shutdownNow();
