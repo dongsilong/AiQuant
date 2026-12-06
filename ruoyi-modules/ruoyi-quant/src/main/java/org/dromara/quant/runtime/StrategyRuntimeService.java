@@ -2206,6 +2206,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             || state.getPositionQty() == null || runtime.position.getQuantity() == null
             || state.getPositionQty().compareTo(runtime.position.getQuantity()) != 0
             || state.getDirection() == null
+            || !state.getDirection().equalsIgnoreCase(runtime.position.getPositionSide())
             || !("LONG".equalsIgnoreCase(state.getDirection()) || "SHORT".equalsIgnoreCase(state.getDirection()))
             || record.getId() == null || !Objects.equals(record.getCredentialId(), runtime.credential.getId())
             || !Objects.equals(record.getStrategyId(), runtime.strategy.getId())
@@ -2281,15 +2282,13 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                 BigDecimal closePrice = paperClosePrice;
                 PaperTradingService.PaperCloseSettlement settlement = paperTradingService.settlePaperExecution(
                     runtime.credential.getId(), record.getIdempotencyKey(), record.getPositionId(), record.getTargetQuantity(), closePrice);
-                synchronized (runtime) {
-                    runtime.position = settlement.position();
-                    BigDecimal profitRate = leveragedReturnRate(runtime, direction, settlement.fillPrice(), entryPrice);
-                    completeConfirmedClose(runtime, runtime.latestDecisionMarketEvent == null
-                            || runtime.latestDecisionMarketEvent.kline() == null
-                            ? Instant.now() : runtime.latestDecisionMarketEvent.kline().openTime(),
-                        direction, settlement.closedQuantity(), entryPrice, settlement.fillPrice(), settlement.realizedPnl(),
-                        profitRate, "MANUAL_CLOSE", "策略人工平仓", false, record.getTargetQuantity());
-                }
+                runtime.position = settlement.position();
+                BigDecimal profitRate = leveragedReturnRate(runtime, direction, settlement.fillPrice(), entryPrice);
+                completeConfirmedClose(runtime, runtime.latestDecisionMarketEvent == null
+                        || runtime.latestDecisionMarketEvent.kline() == null
+                        ? Instant.now() : runtime.latestDecisionMarketEvent.kline().openTime(),
+                    direction, settlement.closedQuantity(), entryPrice, settlement.fillPrice(), settlement.realizedPnl(),
+                    profitRate, "MANUAL_CLOSE", "策略人工平仓", false, record.getTargetQuantity());
             } else {
                 synchronized (runtime) {
                     if (runtime.state != null && Objects.equals(runtime.state.getPositionCycleKey(), record.getPositionCycleKey())) {
