@@ -181,6 +181,8 @@
                                 <testInclude>**/CloseNotificationEventTest.java</testInclude>
                                 <testInclude>**/QuantTradeNotificationServiceTest.java</testInclude>
                                 <testInclude>**/StrategyRuntimeSafetyTest.java</testInclude>
+                                <testInclude>**/RecoverySourceMapperTest.java</testInclude>
+                                <testInclude>**/RecoverySourceSchemaContractTest.java</testInclude>
                                 <testInclude>**/ProtectionOrderJournalServiceTest.java</testInclude>
                                 <testInclude>**/ProtectionOrderServiceTest.java</testInclude>
                             </testIncludes>
