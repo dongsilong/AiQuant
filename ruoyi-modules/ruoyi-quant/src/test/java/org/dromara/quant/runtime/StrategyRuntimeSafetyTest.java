@@ -3005,6 +3005,8 @@ class StrategyRuntimeSafetyTest {
             state.setPendingOrderTime(System.currentTimeMillis());
             state.setRecoveryRequired(true);
             state.setUnsafeRecovery(true);
+            state.setOtherRecoveryRequired(true);
+            state.setOtherUnsafeRecovery(true);
 
             var execution = (org.dromara.quant.execution.TradeExecutionApplicationService)
                 ReflectionTestUtils.getField(f.service, "executionService");
