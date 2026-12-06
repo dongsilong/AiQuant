@@ -230,6 +230,7 @@ CREATE TABLE `quant_notification`  (
   `credential_id` bigint NULL DEFAULT NULL COMMENT '量化凭证ID',
   `channel` varchar(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL COMMENT '通知渠道',
   `recipient` varchar(1000) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL COMMENT '接收人',
+  `event_key` varchar(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NULL DEFAULT NULL COMMENT '业务事件幂等键',
   `subject` varchar(200) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL COMMENT '通知主题',
   `content` text CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL COMMENT '通知内容',
   `status` varchar(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL COMMENT '状态',
@@ -240,8 +241,10 @@ CREATE TABLE `quant_notification`  (
   `lease_until` datetime NULL DEFAULT NULL COMMENT '发送任务租约截止时间',
   `sent_at` datetime NULL DEFAULT NULL COMMENT '实际发送时间',
   `last_error` varchar(2000) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NULL DEFAULT NULL COMMENT '最近一次发送错误',
+  `event_identity` char(64) CHARACTER SET ascii COLLATE ascii_bin GENERATED ALWAYS AS ((case when (`event_key` is not null) then sha2(concat(coalesce(cast(`credential_id` as char charset utf8mb4),_utf8mb4'NULL'),_utf8mb4':',char_length(`channel`),_utf8mb4':',`channel`,char_length(`event_key`),_utf8mb4':',`event_key`,char_length(`recipient`),_utf8mb4':',`recipient`),256) else NULL end)) STORED NULL COMMENT '通知业务事件唯一标识',
   `snapshot_task_identity` varchar(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci GENERATED ALWAYS AS ((case when ((`channel` = _utf8mb4'FACT_PENDING') and (`recipient` like _utf8mb4'SNAPSHOT:%')) then concat(cast(`credential_id` as char charset utf8mb4),_utf8mb4':',`recipient`) else NULL end)) STORED NULL,
   PRIMARY KEY (`id`) USING BTREE,
+  UNIQUE INDEX `uk_quant_notification_event`(`event_identity` ASC) USING BTREE,
   UNIQUE INDEX `uk_quant_notification_snapshot_task`(`snapshot_task_identity` ASC) USING BTREE,
   INDEX `idx_quant_notification_retry`(`channel` ASC, `status` ASC, `next_retry_at` ASC) USING BTREE,
   INDEX `idx_quant_notification_claim`(`channel` ASC, `status` ASC, `next_retry_at` ASC, `lease_until` ASC) USING BTREE
