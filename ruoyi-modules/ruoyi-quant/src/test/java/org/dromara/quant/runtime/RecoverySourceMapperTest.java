@@ -44,6 +44,10 @@ class RecoverySourceMapperTest {
                     protection_unsafe_recovery CHAR(1) NOT NULL DEFAULT '0',
                     recovery_required CHAR(1) NOT NULL DEFAULT '0',
                     unsafe_recovery CHAR(1) NOT NULL DEFAULT '0',
+                    status VARCHAR(20),
+                    position_qty DECIMAL(30, 8),
+                    position_id BIGINT,
+                    position_cycle_key VARCHAR(100),
                     updated_at TIMESTAMP
                 )
                 """);
@@ -69,6 +73,35 @@ class RecoverySourceMapperTest {
             assertEquals(1, mapper.updateOtherRecoveryState(1L, false, false));
         }
         assertState("0", "0", "1", "0", "1", "0");
+    }
+
+    @Test
+    void clearingProtectionRecoveryRequiresUnchangedClosedPositionSnapshot() throws Exception {
+        java.time.LocalDateTime staleSnapshot = java.time.LocalDateTime.of(2000, 1, 1, 0, 0);
+        try (Connection connection = dataSource.getConnection(); Statement statement = connection.createStatement()) {
+            statement.executeUpdate("""
+                UPDATE quant_strategy_position_state
+                SET status='CLOSED', position_qty=0, position_id=10, position_cycle_key='cycle-a',
+                    updated_at=TIMESTAMP '2000-01-01 00:00:00'
+                WHERE id=1
+                """);
+        }
+        try (SqlSession session = sessionFactory.openSession(true)) {
+            var mapper = session.getMapper(QuantStrategyPositionStateMapper.class);
+            assertEquals(1, mapper.updateProtectionRecoveryState(1L, true, true));
+            assertEquals(0, mapper.clearProtectionRecoveryStateIfUnchanged(1L, 10L, "cycle-a", staleSnapshot));
+        }
+        java.time.LocalDateTime currentSnapshot;
+        try (Connection connection = dataSource.getConnection(); Statement statement = connection.createStatement();
+             var result = statement.executeQuery("SELECT updated_at FROM quant_strategy_position_state WHERE id=1")) {
+            assertTrue(result.next());
+            currentSnapshot = result.getTimestamp(1).toLocalDateTime();
+        }
+        try (SqlSession session = sessionFactory.openSession(true)) {
+            var mapper = session.getMapper(QuantStrategyPositionStateMapper.class);
+            assertEquals(1, mapper.clearProtectionRecoveryStateIfUnchanged(1L, 10L, "cycle-a", currentSnapshot));
+        }
+        assertState("0", "0", "0", "0", "0", "0");
     }
 
     @Test
