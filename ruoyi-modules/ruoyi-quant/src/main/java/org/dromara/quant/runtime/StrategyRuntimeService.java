@@ -268,7 +268,7 @@ public class StrategyRuntimeService {
             if (!cancelStaleProtection(runtime)) {
                 return false;
             }
-            stateService.markClosedClearingOtherRecovery(runtime.state);
+            stateService.markClosed(runtime.state);
             runtime.state = stateService.findByInstance(runtime.instance.getId());
             return true;
         }
