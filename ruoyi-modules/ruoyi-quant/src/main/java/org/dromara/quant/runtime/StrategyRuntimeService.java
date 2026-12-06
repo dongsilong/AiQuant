@@ -889,9 +889,7 @@ public class StrategyRuntimeService {
                             || confirmed.getPendingAction() != null) {
                             return;
                         }
-                        confirmed.setRecoveryRequired(false);
-                        confirmed.setUnsafeRecovery(false);
-                        stateService.save(confirmed);
+                        stateService.updateProtectionRecoveryState(confirmed.getId(), false, false);
                         log.info("已关闭周期保护单清理恢复完成 instanceId={} positionId={} cycle={}",
                             instanceId, confirmed.getPositionId(), confirmed.getPositionCycleKey());
                     } catch (RuntimeException ex) {
@@ -6442,10 +6440,8 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                                     markProtectionDegraded(runtime, "交易所保护创建/同步失败", failure);
                                 } else if (work.dynamic() && runtime.protectionDegraded && !runtime.hasPendingAction()) {
                                     // 保护恢复只能解除自身降级；未知成交/持仓归属必须由事实恢复链路核实。
-                                    if (!Boolean.TRUE.equals(runtime.state.getUnsafeRecovery())) {
-                                        runtime.state.setRecoveryRequired(false);
-                                    }
-                                    stateService.save(runtime.state);
+                                    stateService.updateProtectionRecoveryState(runtime.state.getId(), false,
+                                        Boolean.TRUE.equals(runtime.state.getProtectionUnsafeRecovery()));
                                     runtime.protectionDegraded = false;
                                     clearProtectionErrorAfterConfirmedSync(runtime);
                                 }
@@ -6565,9 +6561,9 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
      */
     private void markProtectionDegraded(ActiveRuntime runtime, String reason, RuntimeException ex) {
         if (runtime.state != null) {
-            runtime.state.setRecoveryRequired(true);
-            // 保护状态未知由目标/派发门禁处理，不能据此把已确认的持仓归属改成不可信，阻断本地安全减仓。
-            stateService.save(runtime.state);
+            // 保护恢复只更新保护来源，不覆盖订单/持仓归属恢复状态。
+            stateService.updateProtectionRecoveryState(runtime.state.getId(), true,
+                Boolean.TRUE.equals(runtime.state.getProtectionUnsafeRecovery()));
         }
         // 保留运行时监管和本地退出能力，仅阻止下一次开仓。
         runtime.protectionDegraded = true;
@@ -6798,9 +6794,8 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
             state.setPendingOrderId(null);
             state.setPendingOrderTime(null);
             state.setPendingIdempotencyKey(null);
-            state.setRecoveryRequired(!success);
-            state.setUnsafeRecovery(!success);
             stateService.save(state);
+            stateService.updateProtectionRecoveryState(state.getId(), !success, !success);
         }
         if (!success) {
             log.warn("持仓保护单清理未确认，已保留恢复阻断 instanceId={} positionId={} symbol={}",
@@ -6816,9 +6811,8 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
         runtime.protectionCleanupPending = true;
         if (state != null) {
             // 只记录“需恢复”，不能在交易所事实未知时伪造 CLOSED 或清除待执行身份。
-            state.setRecoveryRequired(true);
-            state.setUnsafeRecovery(true);
             stateService.save(state);
+            stateService.updateProtectionRecoveryState(state.getId(), true, true);
         }
         runtime.instance.setLastError(reason + "，已暂停新开仓并等待再次核实");
         instanceMapper.updateById(runtime.instance);
