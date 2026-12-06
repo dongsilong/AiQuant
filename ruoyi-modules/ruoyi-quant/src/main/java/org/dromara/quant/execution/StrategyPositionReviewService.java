@@ -1,6 +1,9 @@
 package org.dromara.quant.execution;
 
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
+import org.dromara.common.satoken.utils.LoginHelper;
+import org.dromara.quant.credential.domain.QuantCredential;
+import org.dromara.quant.credential.mapper.QuantCredentialMapper;
 import org.dromara.quant.execution.mapper.StrategyPositionReviewMapper;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -20,10 +23,12 @@ import java.util.regex.Pattern;
 public class StrategyPositionReviewService {
     private static final Pattern SHA256 = Pattern.compile("[0-9a-fA-F]{64}");
     private final StrategyPositionReviewMapper mapper;
+    private final QuantCredentialMapper credentials;
     private final TransactionTemplate tx;
 
-    public StrategyPositionReviewService(StrategyPositionReviewMapper mapper, PlatformTransactionManager manager) {
+    public StrategyPositionReviewService(StrategyPositionReviewMapper mapper, QuantCredentialMapper credentials, PlatformTransactionManager manager) {
         this.mapper = Objects.requireNonNull(mapper);
+        this.credentials = Objects.requireNonNull(credentials);
         this.tx = new TransactionTemplate(Objects.requireNonNull(manager));
         this.tx.setTimeout(5);
     }
@@ -41,10 +46,33 @@ public class StrategyPositionReviewService {
         return value.toLowerCase(Locale.ROOT);
     }
 
+    private boolean isSuperAdmin(long actorId) {
+        return LoginHelper.isSuperAdmin(actorId);
+    }
+
+    private void assertCredentialOwner(long credentialId, long actorId) {
+        if (isSuperAdmin(actorId)) {
+            return;
+        }
+        QuantCredential credential = credentials.selectById(credentialId);
+        if (credential == null || !Objects.equals(credential.getUserId(), actorId)) {
+            throw new IllegalStateException("无权访问该交易凭证的持仓核实工单");
+        }
+    }
+
+    private void assertCaseOwner(long caseId, long actorId) {
+        Map<String, Object> row = mapper.findCase(caseId);
+        if (row == null || !(row.get("credential_id") instanceof Number credentialId)) {
+            throw new IllegalArgumentException("持仓核实工单不存在");
+        }
+        assertCredentialOwner(credentialId.longValue(), actorId);
+    }
+
     public long request(long credentialId, long instanceId, long positionId, String cycleKey, String symbol,
                         String reviewType, Long tradeId, Long orderId, long requesterId,
                         String evidenceHash, String detailHash) {
         validateActor(requesterId);
+        assertCredentialOwner(credentialId, requesterId);
         String evidence = hash(evidenceHash);
         String detail = hash(detailHash);
         if (credentialId <= 0 || instanceId <= 0 || positionId <= 0 || cycleKey == null || cycleKey.isBlank()
@@ -66,7 +94,7 @@ public class StrategyPositionReviewService {
         long caseId = IdWorker.getId();
         tx.executeWithoutResult(status -> {
             if (mapper.request(caseId, credentialId, instanceId, positionId, cycleKey, symbol.toUpperCase(Locale.ROOT),
-                reviewType, tradeId, orderId, requesterId, evidence, detail) != 1) {
+                reviewType, tradeId, orderId, requesterId, evidence, detail, isSuperAdmin(requesterId)) != 1) {
                 throw new IllegalStateException("持仓状态、恢复门禁或成交订单证据不匹配，无法创建核实工单");
             }
             append(caseId, requesterId, "REQUEST", evidence, detail);
@@ -89,8 +117,10 @@ public class StrategyPositionReviewService {
         validateActor(actorId);
         String evidence = hash(evidenceHash);
         String detail = hash(detailHash);
+        assertCaseOwner(caseId, actorId);
         tx.executeWithoutResult(status -> {
-            int changed = approve ? mapper.approve(caseId, actorId, evidence) : mapper.reject(caseId, actorId, evidence);
+            int changed = approve ? mapper.approve(caseId, actorId, evidence, actorId, isSuperAdmin(actorId))
+                : mapper.reject(caseId, actorId, evidence, actorId, isSuperAdmin(actorId));
             if (changed != 1) {
                 throw new IllegalStateException("核实工单已变化、操作人不符合双人分离要求或持仓事实已变化");
             }
@@ -104,7 +134,7 @@ public class StrategyPositionReviewService {
         }
     }
 
-    public CaseDetails findCase(long caseId) {
+    public CaseDetails findCase(long caseId, long actorId) {
         if (caseId <= 0) {
             throw new IllegalArgumentException("持仓核实工单编号无效");
         }
@@ -112,6 +142,7 @@ public class StrategyPositionReviewService {
         if (row == null) {
             throw new IllegalArgumentException("持仓核实工单不存在");
         }
+        assertCredentialOwner(((Number) row.get("credential_id")).longValue(), actorId);
         return new CaseDetails(value(row, "case_id"), value(row, "credential_id"),
             value(row, "strategy_id"), value(row, "strategy_instance_id"), value(row, "position_id"),
             value(row, "position_cycle_key"), value(row, "symbol"), value(row, "position_side"),
@@ -122,10 +153,11 @@ public class StrategyPositionReviewService {
             value(row, "state"), value(row, "created_at"), value(row, "reviewed_at"));
     }
 
-    public List<AuditEvent> audit(long caseId) {
+    public List<AuditEvent> audit(long caseId, long actorId) {
         if (caseId <= 0) {
             throw new IllegalArgumentException("持仓核实工单编号无效");
         }
+        assertCaseOwner(caseId, actorId);
         return mapper.listAudit(caseId).stream().map(row -> new AuditEvent(
             value(row, "audit_id"), value(row, "case_id"), value(row, "actor_id"),
             value(row, "action"), value(row, "evidence_sha256"), value(row, "detail_sha256"),
