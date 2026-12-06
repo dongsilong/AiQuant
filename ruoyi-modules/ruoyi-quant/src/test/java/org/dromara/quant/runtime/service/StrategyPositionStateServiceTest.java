@@ -41,6 +41,32 @@ class StrategyPositionStateServiceTest {
     }
 
     @Test
+    void markClosedPreservingRecoveryKeepsBothRecoveryFlags() {
+        var state = state("OPEN", "CLOSE", true, true);
+        when(mapper.updateById(any(QuantStrategyPositionState.class))).thenReturn(1);
+
+        service.markClosedPreservingRecovery(state);
+
+        assertEquals("CLOSED", state.getStatus());
+        assertEquals(BigDecimal.ZERO, state.getPositionQty());
+        assertEquals(null, state.getPendingAction());
+        assertEquals(true, state.getRecoveryRequired());
+        assertEquals(true, state.getUnsafeRecovery());
+        verify(mapper).updateById(state);
+    }
+
+    @Test
+    void markClosedClearsRecoveryFlagsForConfirmedCleanup() {
+        var state = state("OPEN", "CLOSE", true, true);
+        when(mapper.updateById(any(QuantStrategyPositionState.class))).thenReturn(1);
+
+        service.markClosed(state);
+
+        assertEquals(false, state.getRecoveryRequired());
+        assertEquals(false, state.getUnsafeRecovery());
+    }
+
+    @Test
     void flatSnapshotClosesOnlyCleanOpenState() {
         var cleanOpen = state("OPEN", null, false, false);
         var opening = state("OPEN_PENDING", "OPEN", false, false);
