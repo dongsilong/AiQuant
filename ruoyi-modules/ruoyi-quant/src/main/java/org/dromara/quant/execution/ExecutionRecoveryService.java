@@ -117,7 +117,9 @@ public class ExecutionRecoveryService {
                     if ("CLOSE".equalsIgnoreCase(record.getOperationType())
                         && "CONFIRMED".equalsIgnoreCase(record.getExecutionStatus())
                         && !Boolean.TRUE.equals(record.getPaperSettled())) {
-                        recordService.markRecoveryAttempt(record);
+                        if (!recordService.claimPaperCloseRecovery(record)) {
+                            continue;
+                        }
                         if (record.getPositionId() == null || record.getTargetQuantity() == null
                             || record.getTargetQuantity().signum() <= 0 || record.getPaperClosePrice() == null
                             || record.getPaperClosePrice().signum() <= 0) {
