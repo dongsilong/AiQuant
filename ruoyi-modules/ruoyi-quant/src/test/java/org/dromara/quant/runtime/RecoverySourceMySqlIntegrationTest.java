@@ -38,6 +38,10 @@ class RecoverySourceMySqlIntegrationTest {
             System.getenv("QUANT_MYSQL_USER"),
             System.getenv("QUANT_MYSQL_PASSWORD"));
         try (Connection connection = dataSource.getConnection(); Statement statement = connection.createStatement()) {
+            statement.execute("ALTER TABLE quant_strategy_position_state ADD COLUMN IF NOT EXISTS status VARCHAR(20)");
+            statement.execute("ALTER TABLE quant_strategy_position_state ADD COLUMN IF NOT EXISTS position_qty DECIMAL(30, 8)");
+            statement.execute("ALTER TABLE quant_strategy_position_state ADD COLUMN IF NOT EXISTS position_id BIGINT");
+            statement.execute("ALTER TABLE quant_strategy_position_state ADD COLUMN IF NOT EXISTS position_cycle_key VARCHAR(100)");
             statement.executeUpdate("DELETE FROM quant_strategy_position_state WHERE id=2");
             statement.executeUpdate("""
                 INSERT INTO quant_strategy_position_state
