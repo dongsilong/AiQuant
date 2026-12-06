@@ -230,6 +230,50 @@ class StrategyRuntimeSafetyTest {
     }
 
     @Test
+    void externalPartialDecreasePersistsIdempotentPositionFactWithoutInventingFillPrice() throws Exception {
+        Fixture f = fixture();
+        try {
+            var before = new QuantPosition();
+            before.setId(4L);
+            before.setSymbol("BTCUSDT");
+            before.setPositionSide("LONG");
+            before.setQuantity(BigDecimal.ONE);
+            before.setUpdatedAt(java.time.LocalDateTime.now(java.time.ZoneOffset.UTC).minusMinutes(1));
+            var remaining = new QuantPosition();
+            remaining.setId(4L);
+            remaining.setSymbol("BTCUSDT");
+            remaining.setPositionSide("LONG");
+            remaining.setQuantity(new BigDecimal("0.4"));
+            ReflectionTestUtils.setField(f.runtime, "position", remaining);
+            var logs = mock(org.dromara.quant.decision.TradeDecisionLogService.class);
+            ReflectionTestUtils.setField(f.service, "decisionLogs", logs);
+
+            ReflectionTestUtils.invokeMethod(f.service, "recordPositionDecrease", f.runtime, before,
+                new BigDecimal("0.6"), "外部部分减仓，成交来源待确认");
+            ReflectionTestUtils.invokeMethod(f.service, "recordPositionDecrease", f.runtime, before,
+                new BigDecimal("0.6"), "外部部分减仓，成交来源待确认");
+
+            var captor = org.mockito.ArgumentCaptor.forClass(org.dromara.quant.decision.DecisionLogEvent.class);
+            verify(logs, org.mockito.Mockito.times(2)).record(captor.capture());
+            var first = captor.getAllValues().get(0);
+            var replay = captor.getAllValues().get(1);
+            assertEquals("POSITION_CHANGE", first.recordType());
+            assertEquals("POSITION_CONFIRMED", first.status());
+            assertEquals("EXCHANGE_POSITION_CHANGE", first.reasonCode());
+            assertEquals(new BigDecimal("0.6"), first.quantity());
+            assertEquals("P:3:4:0.4", first.eventKey());
+            assertEquals(first.eventKey(), replay.eventKey());
+            assertEquals(null, first.price());
+            assertEquals(null, first.averagePrice());
+            assertEquals(null, first.tradeId());
+            var entryGuard = (org.dromara.quant.runtime.coordination.StrategyEntryGuardService) ReflectionTestUtils.getField(f.service, "entryGuardService");
+            verify(entryGuard, org.mockito.Mockito.times(2)).blockClosedCandle(eq(1L), eq(3L), eq("BTCUSDT"), any());
+        } finally {
+            f.service.destroy();
+        }
+    }
+
+    @Test
     void confirmedFullCloseCleansProtectionBeforeMarkingStateClosed() throws Exception {
         Fixture f = fixture();
         try {
