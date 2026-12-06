@@ -1479,6 +1479,8 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                             replaceRuntimeStatePreservingExtrema(runtime, latestState);
                         } else if (runtime.state != null) {
                             // 状态行缺失时不能把本地旧状态当作空仓事实；留存阻断并等待人工/后续恢复。
+                            runtime.state.setOtherRecoveryRequired(true);
+                            runtime.state.setOtherUnsafeRecovery(true);
                             runtime.state.setRecoveryRequired(true);
                             runtime.state.setUnsafeRecovery(true);
                         }
@@ -3964,8 +3966,11 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
     private void freezeFilledProtection(ActiveRuntime runtime) {
         QuantStrategyPositionState state = runtime.state;
         if (state.getPositionCycleKey() == null) {
+            state.setOtherRecoveryRequired(true);
+            state.setOtherUnsafeRecovery(true);
             state.setRecoveryRequired(true);
             state.setUnsafeRecovery(true);
+            stateService.updateOtherRecoveryState(state.getId(), true, true);
             throw new IllegalStateException("历史持仓缺少周期及冻结事实，保留现有保护，需人工核查");
         }
         state.setEntryPrice(runtime.position.getEntryPrice());
