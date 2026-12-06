@@ -3123,5 +3123,5 @@ GitHub Actions：
 - Service 对实例 ID 去空、去重，并继续限制批量 1–100。
 - 修改文件：QuantExecutionRecordMapper.java、QuantExecutionRecordMapper.xml、ExecutionRecordService.java、ExecutionRecordServiceTest.java、StrategyRuntimeService.java。
 - 提交：`b6354e825695108bba010aec1f99fb33f000ca56`、`694c3c9678ed68b36cb1d0dd2eb87b907cc8b29c`、`7e8ccee8f9642ebf9de708f31fa1012735cc2321`、`50d5d76544aab7109e596903d276122abfb7efd9`、`f9fa5db5c15cf2968e286591e85b3506f369b948`、`298c15298579792ab14811e2c15245c233a7c8b6`。
-- 最新 CI Run 440（ID `47613709155`，SHA `298c15298579792ab14811e2c15245c233a7c8b6`）状态待完成；通过前不计入验收。
+- CI Run 440（ID `47613709155`，SHA `298c15298579792ab14811e2c15245c233a7c8b6`）SUCCESS；Java 25，Maven BUILD SUCCESS，99 项定向测试通过，0 failures、0 errors、0 skipped。
 - 仍未完成 MySQL 8.x 执行计划、ActiveRuntime 消费专项测试、保护单取消/恢复顺序、双节点竞争及异常恢复测试。
