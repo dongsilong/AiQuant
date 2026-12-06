@@ -220,6 +220,10 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
      */
     @Override
     public ExecutionResult close(ClosePositionCommand command) {
+        if ("PAPER".equalsIgnoreCase(command.runMode())
+            && (command.paperClosePrice() == null || command.paperClosePrice().signum() <= 0)) {
+            throw new IllegalArgumentException("PAPER 平仓缺少有效成交价格");
+        }
         if (sendsToExchange(command.runMode()) && !("BOTH".equalsIgnoreCase(command.positionSide()) || "LONG".equalsIgnoreCase(command.positionSide()) && "SELL".equalsIgnoreCase(command.side()) || "SHORT".equalsIgnoreCase(command.positionSide()) && "BUY".equalsIgnoreCase(command.side()))) {
             throw new IllegalArgumentException("平仓方向不明确或与持仓方向不匹配，拒绝交易所请求");
         }
@@ -257,7 +261,7 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
             BigDecimal price = normalizePrice(command.price(), rule, command.runMode());
             return new ExchangeGateway.OrderRequest(command.credential(), command.symbol(), command.side(), command.type(), quantity, price, true, command.positionSide(),
                 manualReservation == null ? exchangeClientOrderId(command.idempotencyKey()) : manualReservation.getClientOrderId(), sendsToExchange(command.runMode()));
-        }, null, null, manualReservation, command.reservationClaimToken());
+        }, null, null, manualReservation, command.reservationClaimToken(), command.paperClosePrice());
     }
 
     /**
@@ -361,6 +365,16 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
                                     Supplier<ExchangeGateway.OrderRequest> requestSupplier, OpenPositionCommand openCommand,
                                     Supplier<TradingPreparationService.Prepared> capacityPreparation,
                                     org.dromara.quant.execution.domain.QuantExecutionRecord reservedRecord, String reservationClaimToken) {
+        return execute(operationType, credentialId, strategyId, strategyInstanceId, credentialRuntimeVersion, credential, symbol, idempotencyKey,
+            runMode, safety, rule, beforeExchangeAction, requestSupplier, openCommand, capacityPreparation, reservedRecord, reservationClaimToken, null);
+    }
+
+    private ExecutionResult execute(String operationType, Long credentialId, Long strategyId, Long strategyInstanceId, Long credentialRuntimeVersion, ExchangeGateway.Credential credential, String symbol,
+                                    String idempotencyKey, String runMode, ExecutionSafetyContext safety, ExchangeGateway.SymbolRule rule, Runnable beforeExchangeAction,
+                                    Supplier<ExchangeGateway.OrderRequest> requestSupplier, OpenPositionCommand openCommand,
+                                    Supplier<TradingPreparationService.Prepared> capacityPreparation,
+                                    org.dromara.quant.execution.domain.QuantExecutionRecord reservedRecord, String reservationClaimToken,
+                                    BigDecimal paperClosePrice) {
         requireIdempotency(idempotencyKey);
         QuantExecutionRecordReservation reservation;
         if (reservedRecord != null) {
@@ -531,7 +545,11 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
                 log.debug("交易所下单耗时 credentialId={} symbol={} elapsedMillis={}", credentialId, symbol,
                     java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - orderStarted));
             }
-            executionRecordService.accepted(reservation.record(), exchangeResult.orderId(), exchangeResult.status());
+            if ("PAPER".equalsIgnoreCase(runMode) && "CLOSE".equalsIgnoreCase(operationType)) {
+                executionRecordService.acceptedPaperClose(reservation.record(), paperClosePrice);
+            } else {
+                executionRecordService.accepted(reservation.record(), exchangeResult.orderId(), exchangeResult.status());
+            }
             recordDecision(operationType, credentialId, strategyId, strategyInstanceId, symbol, idempotencyKey, runMode, "PARTIALLY_FILLED".equals(exchangeResult.status()) ?
                 "PARTIALLY_FILLED" : "ACCEPTED", "交易所已受理，等待成交事实", request, exchangeResult, null, null);
             try {
