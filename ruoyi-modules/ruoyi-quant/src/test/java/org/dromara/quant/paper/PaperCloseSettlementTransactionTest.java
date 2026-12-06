@@ -100,7 +100,7 @@ class PaperCloseSettlementTransactionTest {
         when(atomic.lockPosition(55L)).thenReturn(55L);
         when(positions.selectById(55L)).thenReturn(position);
         when(atomic.lockAccount(10L)).thenReturn(account);
-        when(atomic.settleClose(92L, new BigDecimal("10"), new BigDecimal("10.0000000000000000"), BigDecimal.ZERO))
+        when(atomic.settleClose(any(), any(BigDecimal.class), any(BigDecimal.class), any(BigDecimal.class)))
             .thenAnswer(invocation -> jdbc.update("""
                 UPDATE quant_paper_account
                 SET balance=balance+?, available_balance=available_balance+?+?,
@@ -149,6 +149,27 @@ class PaperCloseSettlementTransactionTest {
             "SELECT paper_realized_pnl FROM quant_execution_record WHERE id=105", BigDecimal.class));
     }
 
+
+    @Test
+    void fullCloseDeleteRollsBackWhenExecutionFactPersistenceFails() {
+        record.setTargetQuantity(new BigDecimal("2"));
+        when(positions.deleteById(55L)).thenAnswer(invocation ->
+            jdbc.update("DELETE FROM quant_position WHERE id=?", invocation.getArgument(0)));
+
+        assertThrows(IllegalStateException.class, () -> transaction.executeWithoutResult(status ->
+            service.settlePaperExecution(10L, "CLOSE:55", 55L, new BigDecimal("2"), new BigDecimal("110"))));
+
+        assertDecimal("1000", "SELECT balance FROM quant_paper_account WHERE id=92");
+        assertDecimal("980", "SELECT available_balance FROM quant_paper_account WHERE id=92");
+        assertDecimal("0", "SELECT realized_pnl FROM quant_paper_account WHERE id=92");
+        assertDecimal("2", "SELECT quantity FROM quant_position WHERE id=55");
+        assertDecimal("20", "SELECT margin FROM quant_position WHERE id=55");
+        assertEquals(false, jdbc.queryForObject(
+            "SELECT paper_settled FROM quant_execution_record WHERE id=105", Boolean.class));
+        assertEquals(null, jdbc.queryForObject(
+            "SELECT paper_closed_quantity FROM quant_execution_record WHERE id=105", BigDecimal.class));
+        verify(positions, times(1)).deleteById(55L);
+    }
 
     @Test
     void successfulSettlementReplayDoesNotUpdateAccountPositionOrExecutionTwice() {
