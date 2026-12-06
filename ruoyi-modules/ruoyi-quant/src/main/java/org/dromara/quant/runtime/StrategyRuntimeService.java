@@ -268,7 +268,7 @@ public class StrategyRuntimeService {
             if (!cancelStaleProtection(runtime)) {
                 return false;
             }
-            stateService.markClosed(runtime.state);
+            stateService.markClosedClearingOtherRecovery(runtime.state);
             runtime.state = stateService.findByInstance(runtime.instance.getId());
             return true;
         }
@@ -3504,7 +3504,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                 if (paper && marginReserved) {
                     releasePaperMargin(runtime.credential.getId(), idempotencyKey, margin);
                 }
-                stateService.markClosed(state);
+                stateService.markClosedClearingOtherRecovery(state);
                 boolean waitForChange = ex instanceof OpenCapacityService.CapacityBlockedException blocked && blocked.waitForCapacityChange();
                 runtime.entryRetryGate.failed(System.currentTimeMillis(), waitForChange);
                 if (ex instanceof LiveTradingGate.LiveTradingBlockedException || ex instanceof org.dromara.quant.risk.OpenCapacityService.CapacityBlockedException) {
@@ -5529,7 +5529,7 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
             if (execution != null && "FAILED".equalsIgnoreCase(execution.getExecutionStatus())) {
                 if ("OPEN".equalsIgnoreCase(runtime.state.getPendingAction())) {
                     releaseFailedOpenEntryGuard(runtime);
-                    stateService.markClosed(runtime.state);
+                    stateService.markClosedClearingOtherRecovery(runtime.state);
                 } else {
                     clearPending(runtime.state);
                     runtime.state.setStatus("OPEN");
@@ -5811,7 +5811,7 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
             if ("OPEN".equals(runtime.state.getPendingAction())) {
                 if (closedOpenProven && cancelStaleProtection(runtime)) {
                     blockCloseCandle(runtime, runtime.lastEvaluatedKlineOpenTime);
-                    stateService.markClosed(runtime.state);
+                    stateService.markClosedClearingOtherRecovery(runtime.state);
                     runtime.state = stateService.findByInstance(runtime.instance.getId());
                     log.info("待确认开仓恢复完成：开平仓成交完整且交易所空仓 instanceId={} symbol={} orderId={}", runtime.instance.getId(), runtime.symbol.getSymbol(), order.orderId());
                     return true;
@@ -6044,7 +6044,7 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
                         paperTradingService.refundFailedOpenMargin(runtime.credential.getId(), key, runtime.state.getInitialMargin());
                     }
                     releaseFailedOpenEntryGuard(runtime);
-                    stateService.markClosed(runtime.state);
+                    stateService.markClosedClearingOtherRecovery(runtime.state);
                 } else {
                     executionRecordService.markRecoveryAttempt(execution);
                     executionRecordService.failed(execution, "PAPER 平仓在本地结算前中断，未发生外部副作用");
