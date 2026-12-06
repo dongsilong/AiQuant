@@ -22,8 +22,10 @@ class StrategyPositionStateServiceTest {
             "otherRecoveryRequired", "otherUnsafeRecovery",
             "protectionRecoveryRequired", "protectionUnsafeRecovery")) {
             var field = QuantStrategyPositionState.class.getDeclaredField(fieldName);
-            assertEquals(com.baomidou.mybatisplus.annotation.FieldStrategy.NEVER,
-                field.getAnnotation(com.baomidou.mybatisplus.annotation.TableField.class).updateStrategy(),
+            var tableField = field.getAnnotation(com.baomidou.mybatisplus.annotation.TableField.class);
+            assertEquals(com.baomidou.mybatisplus.annotation.FieldStrategy.NOT_NULL, tableField.insertStrategy(),
+                fieldName + " must be persisted when explicitly populated on insert");
+            assertEquals(com.baomidou.mybatisplus.annotation.FieldStrategy.NEVER, tableField.updateStrategy(),
                 fieldName + " must only be changed through source-specific atomic updates");
         }
     }
