@@ -3584,6 +3584,33 @@ class StrategyRuntimeSafetyTest {
         }
     }
 
+    @Test
+    void paperRecoveryUpdatesDoNotClearProtectionRecoverySource() throws Exception {
+        Fixture f = fixture();
+        try {
+            var state = (QuantStrategyPositionState) ReflectionTestUtils.getField(f.runtime, "state");
+            state.setId(77L);
+            state.setProtectionRecoveryRequired(true);
+            state.setProtectionUnsafeRecovery(true);
+
+            ReflectionTestUtils.invokeMethod(f.service, "updateOtherRecoveryState", state, true, true);
+            assertTrue(state.getRecoveryRequired());
+            assertTrue(state.getUnsafeRecovery());
+
+            ReflectionTestUtils.invokeMethod(f.service, "updateOtherRecoveryState", state, false, false);
+            assertTrue(state.getRecoveryRequired());
+            assertTrue(state.getUnsafeRecovery());
+            assertFalse(state.getOtherRecoveryRequired());
+            assertFalse(state.getOtherUnsafeRecovery());
+
+            var stateService = (StrategyPositionStateService) ReflectionTestUtils.getField(f.service, "stateService");
+            verify(stateService).updateOtherRecoveryState(77L, true, true);
+            verify(stateService).updateOtherRecoveryState(77L, false, false);
+        } finally {
+            f.service.destroy();
+        }
+    }
+
     private void configureFlatLiveCloseRecovery(Fixture f, ExchangeGateway.OrderSnapshot active,
                                                     ExchangeGateway.OrderSnapshot terminal,
                                                     List<ExchangeGateway.TradeSnapshot> trades) throws Exception {
