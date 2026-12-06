@@ -141,6 +141,17 @@ class ExecutionRecordServiceTest {
     }
 
     @Test
+    void scanDeduplicatesLocalInstancesAndClampsBatchSizeToAtLeastOne() {
+        LocalDateTime now = LocalDateTime.of(2026, 12, 6, 3, 0);
+        java.util.List<Long> instanceIds = java.util.Arrays.asList(3L, null, 3L, 4L);
+        when(mapper.findReservedManualCloses(java.util.List.of(3L, 4L), now, 1)).thenReturn(java.util.List.of());
+
+        assertTrue(service.findReservedManualCloses(instanceIds, now, 0).isEmpty());
+
+        verify(mapper).findReservedManualCloses(java.util.List.of(3L, 4L), now, 1);
+    }
+
+    @Test
     void rejectsMissingScanTime() {
         assertTrue(service.findReservedManualCloses(java.util.List.of(), LocalDateTime.now(), 20).isEmpty());
         assertTrue(service.findReservedManualCloses(java.util.List.of(1L), null, 20).isEmpty());
