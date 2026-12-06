@@ -8,8 +8,8 @@ SET status='CLOSED', position_qty=0, initial_position_qty=0, pending_action=NULL
     pending_idempotency_key=NULL, pending_client_order_id=NULL,
     pending_order_id=NULL, pending_order_time=NULL,
     other_recovery_required='0', other_unsafe_recovery='0',
-    recovery_required=IF(protection_recovery_required='1','1','0'),
-    unsafe_recovery=IF(protection_unsafe_recovery='1','1','0'),
+    recovery_required=CASE WHEN protection_recovery_required='1' THEN '1' ELSE '0' END,
+    unsafe_recovery=CASE WHEN protection_unsafe_recovery='1' THEN '1' ELSE '0' END,
     pending_not_found_confirmations=0, updated_at=#{now}, version=version+1
 WHERE id=#{id} AND instance_id=#{instanceId} AND version=#{version}
   AND status='OPEN_PENDING' AND pending_action='OPEN'
@@ -29,19 +29,19 @@ WHERE instance_id=#{instanceId} AND position_id=#{positionId}
   AND recovery_required='0' AND unsafe_recovery='0']]></update>
     <update id="updateOtherRecoveryState" timeout="3"><![CDATA[
 UPDATE quant_strategy_position_state
-SET other_recovery_required=IF(#{recoveryRequired},'1','0'),
-    other_unsafe_recovery=IF(#{unsafeRecovery},'1','0'),
-    recovery_required=IF(#{recoveryRequired} OR protection_recovery_required='1','1','0'),
-    unsafe_recovery=IF(#{unsafeRecovery} OR protection_unsafe_recovery='1','1','0'),
+SET other_recovery_required=CASE WHEN #{recoveryRequired} THEN '1' ELSE '0' END,
+    other_unsafe_recovery=CASE WHEN #{unsafeRecovery} THEN '1' ELSE '0' END,
+    recovery_required=CASE WHEN #{recoveryRequired} OR protection_recovery_required='1' THEN '1' ELSE '0' END,
+    unsafe_recovery=CASE WHEN #{unsafeRecovery} OR protection_unsafe_recovery='1' THEN '1' ELSE '0' END,
     updated_at=CURRENT_TIMESTAMP(6)
 WHERE id=#{id}
     ]]></update>
     <update id="updateProtectionRecoveryState" timeout="3"><![CDATA[
 UPDATE quant_strategy_position_state
-SET protection_recovery_required=IF(#{recoveryRequired},'1','0'),
-    protection_unsafe_recovery=IF(#{unsafeRecovery},'1','0'),
-    recovery_required=IF(other_recovery_required='1' OR #{recoveryRequired},'1','0'),
-    unsafe_recovery=IF(other_unsafe_recovery='1' OR #{unsafeRecovery},'1','0'),
+SET protection_recovery_required=CASE WHEN #{recoveryRequired} THEN '1' ELSE '0' END,
+    protection_unsafe_recovery=CASE WHEN #{unsafeRecovery} THEN '1' ELSE '0' END,
+    recovery_required=CASE WHEN other_recovery_required='1' OR #{recoveryRequired} THEN '1' ELSE '0' END,
+    unsafe_recovery=CASE WHEN other_unsafe_recovery='1' OR #{unsafeRecovery} THEN '1' ELSE '0' END,
     updated_at=CURRENT_TIMESTAMP(6)
 WHERE id=#{id}
     ]]></update>
