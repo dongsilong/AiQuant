@@ -5425,8 +5425,7 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
             runtime.position = loadPosition(runtime.credential, runtime.symbol.getSymbol(), credential, snapshots);
             if (runtime.position != null && "OPEN".equalsIgnoreCase(runtime.state.getPendingAction())) {
                 // 只有持仓不是本次订单成交证明；缺少订单身份时保留 pending，不猜测初始数量或归属。
-                runtime.state.setRecoveryRequired(true);
-                runtime.state.setUnsafeRecovery(true);
+                updateOtherRecoveryState(runtime.state, true, true);
                 stateService.save(runtime.state);
                 return true;
             }
@@ -5462,8 +5461,7 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
                     && verifiedPosition.getQuantity() != null
                     && verifiedPosition.getQuantity().compareTo(runtime.state.getPositionQty()) == 0;
                 if (!positionMatches) {
-                    runtime.state.setRecoveryRequired(true);
-                    runtime.state.setUnsafeRecovery(true);
+                    updateOtherRecoveryState(runtime.state, true, true);
                     stateService.save(runtime.state);
                     log.warn("CLOSE 未执行证明已成立，但本地持仓身份或数量与策略周期不一致，继续保留恢复阻断 instanceId={} symbol={} positionId={} stateQuantity={} localPositionId={} localQuantity={}",
                         runtime.instance.getId(), runtime.symbol.getSymbol(), runtime.state.getPositionId(), runtime.state.getPositionQty(),
@@ -5512,8 +5510,7 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
                         gateway.queryProtectionOrders(credential, runtime.symbol.getSymbol());
                     if (remainingProtections == null || !remainingProtections.isEmpty()) {
                         runtime.protectionCleanupPending = true;
-                        runtime.state.setRecoveryRequired(true);
-                        runtime.state.setUnsafeRecovery(true);
+                        updateOtherRecoveryState(runtime.state, true, true);
                         stateService.save(runtime.state);
                         log.warn("未知退出已核实空仓，但交易所仍有活动保护单，继续阻断策略 instanceId={} symbol={} remainingProtections={}",
                             runtime.instance.getId(), runtime.symbol.getSymbol(), remainingProtections == null ? "UNKNOWN" : remainingProtections.size());
@@ -5521,8 +5518,7 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
                     }
                 } catch (RuntimeException ex) {
                     runtime.protectionCleanupPending = true;
-                    runtime.state.setRecoveryRequired(true);
-                    runtime.state.setUnsafeRecovery(true);
+                    updateOtherRecoveryState(runtime.state, true, true);
                     stateService.save(runtime.state);
                     log.warn("未知退出已核实空仓，但保护单最终核查失败，继续阻断策略 instanceId={} symbol={} errorType={}",
                         runtime.instance.getId(), runtime.symbol.getSymbol(), ex.getClass().getSimpleName());
@@ -5639,8 +5635,7 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
                         || runtime.state.getDirection() == null
                         || !runtime.state.getDirection().equalsIgnoreCase(runtime.position.getPositionSide())
                         || runtime.position.getQuantity().compareTo(order.executedQuantity()) > 0) {
-                        runtime.state.setRecoveryRequired(true);
-                        runtime.state.setUnsafeRecovery(true);
+                        updateOtherRecoveryState(runtime.state, true, true);
                         stateService.save(runtime.state);
                         return true;
                     }
@@ -5651,8 +5646,7 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
                     runtime.state.setStatus("OPEN");
                     clearPending(runtime.state);
                     runtime.partialOpenProtectionVerified = false;
-                    runtime.state.setRecoveryRequired(false);
-                    runtime.state.setUnsafeRecovery(false);
+                    updateOtherRecoveryState(runtime.state, false, false);
                     stateService.save(runtime.state);
                     ensureHardStop(runtime);
                     BigDecimal current = runtime.currentPrice() != null ? runtime.currentPrice() : runtime.position.getMarkPrice();
@@ -5683,8 +5677,7 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
                     BigDecimal executedQty = order.executedQuantity();
                     if (beforeQty == null || executedQty == null || executedQty.signum() <= 0 || runtime.state.getDirection() == null || !runtime.state.getDirection().equalsIgnoreCase(runtime.position.getPositionSide()) || runtime.position.getQuantity().compareTo(beforeQty.subtract(executedQty).max(BigDecimal.ZERO)) > 0) {
                         // FILLED 是订单事实，持仓快照必须同时反映全部成交数量，才能解除退出保护。
-                        runtime.state.setRecoveryRequired(true);
-                        runtime.state.setUnsafeRecovery(true);
+                        updateOtherRecoveryState(runtime.state, true, true);
                         stateService.save(runtime.state);
                         return true;
                     }
@@ -5714,8 +5707,7 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
                 return true;
             }
             if (!"OPEN".equalsIgnoreCase(runtime.state.getPendingAction()) && !closedCloseProven) {
-                runtime.state.setRecoveryRequired(true);
-                runtime.state.setUnsafeRecovery(true);
+                updateOtherRecoveryState(runtime.state, true, true);
                 stateService.save(runtime.state);
                 log.warn("退出订单已终态但完整平仓证明未成立，继续保留策略名额 instanceId={} symbol={} orderId={} status={}",
                     runtime.instance.getId(), runtime.symbol.getSymbol(), order.orderId(), order.status());
@@ -5729,8 +5721,7 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
                     log.info("待确认开仓恢复完成：开平仓成交完整且交易所空仓 instanceId={} symbol={} orderId={}", runtime.instance.getId(), runtime.symbol.getSymbol(), order.orderId());
                     return true;
                 }
-                runtime.state.setRecoveryRequired(true);
-                runtime.state.setUnsafeRecovery(true);
+                updateOtherRecoveryState(runtime.state, true, true);
                 stateService.save(runtime.state);
                 return true;
             }
@@ -5756,8 +5747,7 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
         if ("CANCELED".equalsIgnoreCase(status) || "EXPIRED".equalsIgnoreCase(status) || "REJECTED".equalsIgnoreCase(status)) {
             BigDecimal executed = order.executedQuantity();
             if (executed == null) {
-                runtime.state.setRecoveryRequired(true);
-                runtime.state.setUnsafeRecovery(true);
+                updateOtherRecoveryState(runtime.state, true, true);
                 stateService.save(runtime.state);
                 return true;
             }
@@ -5777,8 +5767,7 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
                         || runtime.position == null || runtime.state.getDirection() == null
                         || !runtime.state.getDirection().equalsIgnoreCase(runtime.position.getPositionSide())
                         || runtime.position.getQuantity().compareTo(executed) != 0) {
-                        runtime.state.setRecoveryRequired(true);
-                        runtime.state.setUnsafeRecovery(true);
+                        updateOtherRecoveryState(runtime.state, true, true);
                         stateService.save(runtime.state);
                         return true;
                     }
@@ -5795,8 +5784,7 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
                 } else if (runtime.position != null && (beforeQty == null || runtime.state.getDirection() == null
                     || !runtime.state.getDirection().equalsIgnoreCase(runtime.position.getPositionSide())
                     || runtime.position.getQuantity().compareTo(beforeQty.subtract(executed).max(BigDecimal.ZERO)) > 0)) {
-                    runtime.state.setRecoveryRequired(true);
-                    runtime.state.setUnsafeRecovery(true);
+                    updateOtherRecoveryState(runtime.state, true, true);
                     stateService.save(runtime.state);
                     return true;
                 } else if ("FIRST_TAKE_PROFIT".equalsIgnoreCase(runtime.state.getPendingAction())) {
@@ -5810,15 +5798,13 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
                 if (runtime.position != null && ("OPEN".equalsIgnoreCase(runtime.state.getPendingAction())
                     || runtime.state.getDirection() == null || !runtime.state.getDirection().equalsIgnoreCase(runtime.position.getPositionSide())
                     || runtime.state.getPositionQty() == null || runtime.position.getQuantity().compareTo(runtime.state.getPositionQty()) != 0)) {
-                    runtime.state.setRecoveryRequired(true);
-                    runtime.state.setUnsafeRecovery(true);
+                    updateOtherRecoveryState(runtime.state, true, true);
                     stateService.save(runtime.state);
                     return true;
                 }
             }
             if (!"OPEN".equalsIgnoreCase(runtime.state.getPendingAction()) && runtime.position == null && !closedCloseProven) {
-                runtime.state.setRecoveryRequired(true);
-                runtime.state.setUnsafeRecovery(true);
+                updateOtherRecoveryState(runtime.state, true, true);
                 stateService.save(runtime.state);
                 log.warn("退出订单终态但空仓成交证明未成立，继续保留策略名额 instanceId={} symbol={} orderId={} status={} executedQuantity={}",
                     runtime.instance.getId(), runtime.symbol.getSymbol(), order.orderId(), status, executed);
@@ -5837,8 +5823,7 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
                 && executed.signum() > 0 && runtime.position != null;
             if (recoveredOpenFill) {
                 freezeOrderEntryPrice(runtime.state, order, true);
-                runtime.state.setRecoveryRequired(true);
-                runtime.state.setUnsafeRecovery(false);
+                updateOtherRecoveryState(runtime.state, true, false);
                 runtime.protectionDegraded = true;
             }
             clearPending(runtime.state);
@@ -5851,8 +5836,7 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
                     if (executed.signum() > 0) {
                         syncRecoveredClosePositionQuantity(runtime.state, runtime.position);
                     }
-                    runtime.state.setRecoveryRequired(false);
-                    runtime.state.setUnsafeRecovery(false);
+                    updateOtherRecoveryState(runtime.state, false, false);
                 }
                 stateService.save(runtime.state);
                 if (recoveredOpenFill) {
