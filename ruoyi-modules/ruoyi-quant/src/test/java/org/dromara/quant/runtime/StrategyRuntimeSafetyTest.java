@@ -296,6 +296,8 @@ class StrategyRuntimeSafetyTest {
             state.setPendingIdempotencyKey("exit-attempt-2");
             ReflectionTestUtils.setField(runtime, "position", null);
             when(f.protection.cancelActiveProtectionOrders(3L, 4L, true)).thenReturn(true);
+            when(((ExchangeGateway) ReflectionTestUtils.getField(f.service, "gateway"))
+                .queryProtectionOrders(any(), eq("BTCUSDT"))).thenReturn(List.of());
             var stateService = (StrategyPositionStateService) ReflectionTestUtils.getField(f.service, "stateService");
 
             Boolean completed = ReflectionTestUtils.invokeMethod(f.service, "completeConfirmedClose", runtime, closeCandle, "LONG",
@@ -306,6 +308,41 @@ class StrategyRuntimeSafetyTest {
             var order = inOrder(f.protection, stateService);
             order.verify(f.protection).cancelActiveProtectionOrders(3L, 4L, true);
             order.verify(stateService).markClosed(state);
+        } finally {
+            ReflectionTestUtils.invokeMethod(f.service, "closeRuntime", f.runtime);
+        }
+    }
+
+    @Test
+    void fullCloseKeepsRecoveryGateWhenExchangeStillHasProtectionOrders() throws Exception {
+        Fixture f = fixture();
+        try {
+            var runtime = f.runtime;
+            var state = (QuantStrategyPositionState) ReflectionTestUtils.getField(runtime, "state");
+            state.setPendingAction("STOP_LOSS");
+            state.setPendingIdempotencyKey("exit-attempt-unmatched-protection");
+            ReflectionTestUtils.setField(runtime, "position", null);
+            when(f.protection.cancelActiveProtectionOrders(3L, 4L, true)).thenReturn(true);
+            when(((ExchangeGateway) ReflectionTestUtils.getField(f.service, "gateway"))
+                .queryProtectionOrders(any(), eq("BTCUSDT"))).thenReturn(List.of(
+                    new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 99L, "orphan-protection", "NEW",
+                        "SELL", "LONG", "STOP_MARKET", BigDecimal.ONE, new BigDecimal("90"), Instant.now(),
+                        BigDecimal.ZERO)));
+
+            Boolean completed = ReflectionTestUtils.invokeMethod(f.service, "completeConfirmedClose", runtime,
+                Instant.parse("2026-12-05T10:15:00Z"), "LONG", BigDecimal.ONE,
+                new BigDecimal("100"), new BigDecimal("90"), new BigDecimal("-10"), new BigDecimal("-0.1"),
+                "STOP_LOSS", "exchange protection remains after local cleanup", false, BigDecimal.ONE);
+
+            assertFalse(completed);
+            assertEquals("CLOSED", state.getStatus());
+            assertEquals(BigDecimal.ZERO, state.getPositionQty());
+            assertTrue(state.getProtectionRecoveryRequired());
+            assertTrue(state.getProtectionUnsafeRecovery());
+            assertTrue(state.getRecoveryRequired());
+            assertTrue(state.getUnsafeRecovery());
+            assertTrue((boolean) ReflectionTestUtils.getField(runtime, "protectionCleanupPending"));
+            verify(f.protection).cancelActiveProtectionOrders(3L, 4L, true);
         } finally {
             ReflectionTestUtils.invokeMethod(f.service, "closeRuntime", f.runtime);
         }
