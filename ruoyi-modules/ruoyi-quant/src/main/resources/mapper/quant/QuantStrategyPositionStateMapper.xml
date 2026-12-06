@@ -32,7 +32,7 @@ SET other_recovery_required=IF(#{recoveryRequired},'1','0'),
     other_unsafe_recovery=IF(#{unsafeRecovery},'1','0'),
     recovery_required=IF(#{recoveryRequired} OR protection_recovery_required='1','1','0'),
     unsafe_recovery=IF(#{unsafeRecovery} OR protection_unsafe_recovery='1','1','0'),
-    updated_at=CURRENT_TIMESTAMP(6), version=version+1
+    updated_at=CURRENT_TIMESTAMP(6)
 WHERE id=#{id}
     ]]></update>
     <update id="updateProtectionRecoveryState" timeout="3"><![CDATA[
@@ -41,7 +41,7 @@ SET protection_recovery_required=IF(#{recoveryRequired},'1','0'),
     protection_unsafe_recovery=IF(#{unsafeRecovery},'1','0'),
     recovery_required=IF(other_recovery_required='1' OR #{recoveryRequired},'1','0'),
     unsafe_recovery=IF(other_unsafe_recovery='1' OR #{unsafeRecovery},'1','0'),
-    updated_at=CURRENT_TIMESTAMP(6), version=version+1
+    updated_at=CURRENT_TIMESTAMP(6)
 WHERE id=#{id}
     ]]></update>
     <update id="resetClosedMaximumReturnRate">
