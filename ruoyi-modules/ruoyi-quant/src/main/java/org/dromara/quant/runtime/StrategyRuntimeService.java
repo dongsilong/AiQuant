@@ -6045,7 +6045,15 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
                 return true;
             }
             BigDecimal closeQty = runtime.state.getPositionQty() == null ? runtime.position.getQuantity() : runtime.state.getPositionQty();
-            BigDecimal price = runtime.position.getMarkPrice() == null ? runtime.position.getEntryPrice() : runtime.position.getMarkPrice();
+            BigDecimal price = execution.getPaperClosePrice();
+            if (price == null || price.signum() <= 0) {
+                runtime.state.setRecoveryRequired(true);
+                runtime.state.setUnsafeRecovery(true);
+                stateService.save(runtime.state);
+                log.error("PAPER 平仓执行已确认，但缺少持久化成交价格，禁止使用当前行情或开仓价代替 instanceId={} executionRecordId={} symbol={} idempotencyKey={}",
+                    runtime.instance.getId(), execution.getId(), runtime.symbol.getSymbol(), key);
+                return true;
+            }
             PaperTradingService.PaperCloseSettlement settlement = paperTradingService.settlePaperExecution(runtime.credential.getId(), key,
                 runtime.position.getId(), closeQty.min(runtime.position.getQuantity()), price);
             runtime.position = settlement.position();
