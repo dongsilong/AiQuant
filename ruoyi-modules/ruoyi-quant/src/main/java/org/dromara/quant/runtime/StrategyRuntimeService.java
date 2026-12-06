@@ -1666,9 +1666,12 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             runtime.state = recoverState(runtime);
         }
         if (runtime.position != null && !hasFrozenProtectionFacts(runtime)) {
+            runtime.state.setProtectionRecoveryRequired(true);
+            runtime.state.setProtectionUnsafeRecovery(true);
             runtime.state.setRecoveryRequired(true);
             runtime.state.setUnsafeRecovery(true);
             stateService.save(runtime.state);
+            stateService.updateProtectionRecoveryState(runtime.state.getId(), true, true);
             runtime.instance.setLastError("既有持仓冻结参数/首次止盈事实不完整，保留现有委托，需人工核查");
             instanceMapper.updateById(runtime.instance);
             log.error("既有持仓保护事实不完整，保留现有委托，需人工核查 instanceId={}", instance.getId());
@@ -3377,10 +3380,13 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             }
             // 新开仓的交易所保护尚未确认前，持久化恢复阻断；本地镜像仍立即运行。
             // 只有硬止损和动态保护目标整轮确认成功后，保护同步任务才会解除该阻断。
+            state.setProtectionRecoveryRequired(true);
             state.setRecoveryRequired(true);
             runtime.protectionDegraded = true;
             clearPending(state);
             stateService.save(state);
+            stateService.updateProtectionRecoveryState(state.getId(), true,
+                Boolean.TRUE.equals(state.getProtectionUnsafeRecovery()));
             runtime.state = state;
             StrategyContext openedContext = buildContext(runtime, context.currentPrice(), new ExchangeGateway.MarketEvent("TRADE", runtime.symbol.getSymbol(),
             runtime.strategySymbol.getIntervalCode(), context.currentPrice(), null, context.eventTime()));
@@ -4306,9 +4312,12 @@ KlineSlopeRateStrategy.priceForReturn(context.entryPrice(), context.direction(),
             ? protectionOrderService.quiesceCycleProtections(runtime.credential.getId(), runtime.position)
             : protectionOrderService.prepareLocalExit(runtime.credential.getId(), runtime.position, exit.exchangeProtectionType());
         if (!protectionsQuiesced) {
+            runtime.state.setProtectionRecoveryRequired(true);
             runtime.state.setRecoveryRequired(true);
             // 全平前必须精确核实本周期所有条件单；任何触发中或未知状态都禁止重复提交减仓。
             stateService.save(runtime.state);
+            stateService.updateProtectionRecoveryState(runtime.state.getId(), true,
+                Boolean.TRUE.equals(runtime.state.getProtectionUnsafeRecovery()));
             return true;
         }
         BigDecimal firstExecuted = protectionOrderService.firstTakeProfitExecutedQuantity(runtime.credential.getId(), runtime.position);
@@ -4320,8 +4329,11 @@ KlineSlopeRateStrategy.priceForReturn(context.entryPrice(), context.direction(),
         } catch (RuntimeException ex) {
             // 保护单状态与持仓事实都无法确认时绝不盲目再发一笔减仓单，等待 REST/UserData 恢复。
             if (runtime.state != null) {
+                runtime.state.setProtectionRecoveryRequired(true);
                 runtime.state.setRecoveryRequired(true);
                 stateService.save(runtime.state);
+                stateService.updateProtectionRecoveryState(runtime.state.getId(), true,
+                    Boolean.TRUE.equals(runtime.state.getProtectionUnsafeRecovery()));
             }
             return true;
         }
@@ -6481,9 +6493,12 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                                 if (runtime.position == null && cleanupState != null) {
                                     // 旧保护任务已过期，先阻止开仓并标记待清理；此时不能仅凭本地 position=null 判定交易所空仓。
                                     cleanupState.setStatus("PROTECTION_CLEANUP");
+                                    cleanupState.setProtectionRecoveryRequired(true);
+                                    cleanupState.setProtectionUnsafeRecovery(true);
                                     cleanupState.setRecoveryRequired(true);
                                     cleanupState.setUnsafeRecovery(true);
                                     stateService.save(cleanupState);
+                                    stateService.updateProtectionRecoveryState(cleanupState.getId(), true, true);
                                 }
                             }
                             // 先确认交易所确实空仓，再撤保护单；本地持仓过期不能作为撤单依据。
@@ -6500,9 +6515,12 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                                     if (cleaned) {
                                         stateService.markClosed(cleanupState);
                                     } else {
+                                        cleanupState.setProtectionRecoveryRequired(true);
+                                        cleanupState.setProtectionUnsafeRecovery(true);
                                         cleanupState.setRecoveryRequired(true);
                                         cleanupState.setUnsafeRecovery(true);
                                         stateService.markClosedPreservingRecovery(cleanupState);
+                                        stateService.updateProtectionRecoveryState(cleanupState.getId(), true, true);
                                     }
                                     runtime.state = stateService.findByInstance(runtime.instance.getId());
                                     // 保护单撤销失败仍必须阻止新开仓；但已确认空仓的记录不应继续占用最大持仓数。
@@ -6562,6 +6580,9 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
     private void markProtectionDegraded(ActiveRuntime runtime, String reason, RuntimeException ex) {
         if (runtime.state != null) {
             // 保护恢复只更新保护来源，不覆盖订单/持仓归属恢复状态。
+            runtime.state.setProtectionRecoveryRequired(true);
+            runtime.state.setRecoveryRequired(true);
+            stateService.save(runtime.state);
             stateService.updateProtectionRecoveryState(runtime.state.getId(), true,
                 Boolean.TRUE.equals(runtime.state.getProtectionUnsafeRecovery()));
         }
@@ -6681,10 +6702,13 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
             if (runtime.state == expectedState && runtime.position == null && !runtime.closed) {
                 runtime.protectionCleanupPending = !cleaned;
                 if (cleaned) {
-                    runtime.state.setRecoveryRequired(false);
-                    runtime.state.setUnsafeRecovery(false);
+                    runtime.state.setProtectionRecoveryRequired(false);
+                    runtime.state.setProtectionUnsafeRecovery(false);
+                    runtime.state.setRecoveryRequired(Boolean.TRUE.equals(runtime.state.getOtherRecoveryRequired()));
+                    runtime.state.setUnsafeRecovery(Boolean.TRUE.equals(runtime.state.getOtherUnsafeRecovery()));
                     try {
                         stateService.save(runtime.state);
+                        stateService.updateProtectionRecoveryState(runtime.state.getId(), false, false);
                     } catch (org.dromara.quant.runtime.service.StrategyPositionStateService.StateConflictException ex) {
                         QuantStrategyPositionState latestState = stateService.findByInstance(runtime.instance.getId());
                         if (latestState != null && Objects.equals(latestState.getPositionId(), positionId)
