@@ -10,28 +10,28 @@ BEGIN
                          AND column_name='other_recovery_required') THEN
             ALTER TABLE quant_strategy_position_state
                 ADD COLUMN other_recovery_required CHAR(1) NOT NULL DEFAULT '0'
-                    COMMENT '非保护类恢复门禁来源' AFTER unsafe_recovery;
+                    COMMENT '非保护类恢复是否必需' AFTER unsafe_recovery;
         END IF;
         IF NOT EXISTS (SELECT 1 FROM information_schema.columns
                        WHERE table_schema=DATABASE() AND table_name='quant_strategy_position_state'
                          AND column_name='other_unsafe_recovery') THEN
             ALTER TABLE quant_strategy_position_state
                 ADD COLUMN other_unsafe_recovery CHAR(1) NOT NULL DEFAULT '0'
-                    COMMENT '非保护类不安全恢复来源' AFTER other_recovery_required;
+                    COMMENT '非保护类恢复是否不安全' AFTER other_recovery_required;
         END IF;
         IF NOT EXISTS (SELECT 1 FROM information_schema.columns
                        WHERE table_schema=DATABASE() AND table_name='quant_strategy_position_state'
                          AND column_name='protection_recovery_required') THEN
             ALTER TABLE quant_strategy_position_state
                 ADD COLUMN protection_recovery_required CHAR(1) NOT NULL DEFAULT '0'
-                    COMMENT '保护单恢复门禁来源' AFTER other_unsafe_recovery;
+                    COMMENT '保护单恢复是否必需' AFTER other_unsafe_recovery;
         END IF;
         IF NOT EXISTS (SELECT 1 FROM information_schema.columns
                        WHERE table_schema=DATABASE() AND table_name='quant_strategy_position_state'
                          AND column_name='protection_unsafe_recovery') THEN
             ALTER TABLE quant_strategy_position_state
                 ADD COLUMN protection_unsafe_recovery CHAR(1) NOT NULL DEFAULT '0'
-                    COMMENT '保护单不安全恢复来源' AFTER protection_recovery_required;
+                    COMMENT '保护单恢复是否不安全' AFTER protection_recovery_required;
         END IF;
 
         UPDATE quant_strategy_position_state
