@@ -49,7 +49,7 @@ class StrategyFillAllocationServiceTest {
         Mockito.when(intents.find(2L, "BTCUSDT", 99L)).thenReturn(Map.of(
             "strategy_id", 10L, "strategy_instance_id", 11L, "position_side", "LONG",
             "fill_role", "OPEN", "position_cycle_key", "cycle-11"));
-        return new Fixture(new StrategyFillAllocationService(mapper, intents), jdbc, mapper);
+        return new Fixture(new StrategyFillAllocationService(mapper, intents), jdbc, mapper, intents);
     }
 
     private QuantOrder order(Long instance) {
@@ -133,6 +133,19 @@ class StrategyFillAllocationServiceTest {
         assertEquals(0L, f.jdbc().queryForObject("SELECT COUNT(*) FROM quant_strategy_fill_allocation", Long.class));
     }
 
-    private record Fixture(StrategyFillAllocationService service, JdbcTemplate jdbc, StrategyFillAllocationMapper mapper) {
+    @Test
+    void refusesFillWhenImmutableCycleIntentIsMissingOrDirectionConflicts() throws Exception {
+        var f = fixture();
+        Mockito.when(f.intents().find(2L, "BTCUSDT", 99L)).thenReturn(null);
+        assertThrows(IllegalStateException.class, () -> f.service().allocate(fill("1.25"), order(11L), 2L));
+
+        Mockito.when(f.intents().find(2L, "BTCUSDT", 99L)).thenReturn(Map.of(
+            "strategy_id", 10L, "strategy_instance_id", 11L, "position_side", "SHORT",
+            "fill_role", "OPEN", "position_cycle_key", "cycle-11"));
+        assertThrows(IllegalStateException.class, () -> f.service().allocate(fill("1.25"), order(11L), 2L));
+        assertEquals(0L, f.jdbc().queryForObject("SELECT COUNT(*) FROM quant_strategy_fill_allocation", Long.class));
+    }
+
+    private record Fixture(StrategyFillAllocationService service, JdbcTemplate jdbc, StrategyFillAllocationMapper mapper, StrategyOrderIntentMapper intents) {
     }
 }
