@@ -58,14 +58,14 @@ public class StrategyPositionReviewController {
     @SaCheckPermission("quant:position:review:approve")
     public R<StrategyPositionReviewService.CaseDetails> findCase(@PathVariable String caseId) {
         StpUtil.checkLogin();
-        return R.ok(reviews.findCase(parseId(caseId)));
+        return R.ok(reviews.findCase(parseId(caseId), actor()));
     }
 
     @GetMapping("/{caseId}/audit")
     @SaCheckPermission("quant:position:review:audit")
     public R<List<StrategyPositionReviewService.AuditEvent>> audit(@PathVariable String caseId) {
         StpUtil.checkLogin();
-        return R.ok(reviews.audit(parseId(caseId)));
+        return R.ok(reviews.audit(parseId(caseId), actor()));
     }
 
     public record RequestCase(String credentialId, String instanceId, String positionId,
