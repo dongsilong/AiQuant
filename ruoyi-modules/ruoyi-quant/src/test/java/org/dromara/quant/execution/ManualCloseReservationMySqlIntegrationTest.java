@@ -160,6 +160,23 @@ class ManualCloseReservationMySqlIntegrationTest {
     }
 
     @Test
+    void mysqlClaimCanRecoverReservationWithTokenButMissingLease() throws Exception {
+        try (Connection connection = dataSource.getConnection(); Statement statement = connection.createStatement()) {
+            statement.executeUpdate("UPDATE quant_execution_record SET claim_token='orphaned-token', claim_until=NULL "
+                + "WHERE id=" + RECORD_ID);
+        }
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
+        assertTrue(claim("runtime-claim-recovered", now, now.plusMinutes(2)));
+        try (SqlSession session = sessionFactory.openSession(true);
+             var result = session.getConnection().createStatement().executeQuery(
+                 "SELECT claim_token, execution_status FROM quant_execution_record WHERE id=" + RECORD_ID)) {
+            assertTrue(result.next());
+            assertEquals("runtime-claim-recovered", result.getString(1));
+            assertEquals("RESERVED", result.getString(2));
+        }
+    }
+
+    @Test
     void expiredRuntimeCannotPromoteAfterAnotherRuntimeReclaimsReservation() {
         LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
         assertTrue(claim("runtime-claim-old", now, now.plusMinutes(2)));
