@@ -1688,6 +1688,28 @@ class StrategyRuntimeSafetyTest {
     }
 
     @Test
+    void closingRuntimeCannotReleaseLeaseBeforeManualCloseTaskFinishes() throws Exception {
+        Fixture f = fixture();
+        var task = new java.util.concurrent.CompletableFuture<Void>();
+        var executor = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor();
+        var lease = (org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService) ReflectionTestUtils.getField(f.service, "leaseService");
+        try {
+            ReflectionTestUtils.setField(f.runtime, "manualCloseTask", task);
+            var closing = executor.submit(() -> ReflectionTestUtils.invokeMethod(f.service, "closeRuntime", f.runtime));
+            Thread.sleep(100);
+            verify(lease, never()).release(any(), any(), any());
+            assertFalse(closing.isDone());
+            task.complete(null);
+            closing.get(1, java.util.concurrent.TimeUnit.SECONDS);
+            verify(lease).release(eq(1L), eq(3L), eq("BTCUSDT"));
+        } finally {
+            task.complete(null);
+            executor.shutdownNow();
+            f.service.destroy();
+        }
+    }
+
+    @Test
     void delayedExchangeEventMustNotTradeEvenWhenJustReceived() throws Exception {
         Fixture f = fixture();
         try {
