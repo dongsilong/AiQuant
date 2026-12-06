@@ -2330,7 +2330,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                 }
             }
             ExecutionResult result = executionService.closeReservedByRuntime(record, direction, claimToken,
-                runtime.credential.getCredentialRuntimeVersion());
+                runtime.credential.getCredentialRuntimeVersion(), paperClosePrice);
             if ("PAPER".equalsIgnoreCase(runtime.credential.getRunMode())) {
                 BigDecimal closePrice = paperClosePrice;
                 PaperTradingService.PaperCloseSettlement settlement = paperTradingService.settlePaperExecution(
@@ -4185,7 +4185,7 @@ KlineSlopeRateStrategy.priceForReturn(context.entryPrice(), context.direction(),
         ExecutionResult executionResult = null;
         try {
             executionResult = executionService.closeByRuntime(runtime.credential.getId(), runtime.strategy.getId(), runtime.instance.getId(), runtime.symbol.getSymbol(), side,
-             direction, quantity, idempotencyKey, runtime.credential.getCredentialRuntimeVersion());
+             direction, quantity, idempotencyKey, runtime.credential.getCredentialRuntimeVersion(), context.currentPrice());
             recordTradeDecision(runtime, context, "CLOSE", direction, quantity, null, idempotencyKey, "ACCEPTED", "EXECUTION_RESULT", exit.reason(), executionResult, false);
             state.setPendingOrderId(executionResult.orderId());
             state.setPendingClientOrderId(executionResult.clientOrderId());
