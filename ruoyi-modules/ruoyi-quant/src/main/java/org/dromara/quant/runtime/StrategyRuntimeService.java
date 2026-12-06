@@ -2101,6 +2101,209 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
     }
 
     /**
+     * ActiveRuntime 消费已持久化的策略人工平仓命令。
+     * 人工退出与自动保护退出共用 exitCoordinating，命令领取成功前不改变执行账本状态。
+     */
+    public boolean dispatchReservedManualClose(Long instanceId, Long executionRecordId) {
+        ActiveRuntime runtime = activeRuntimes.get(instanceId);
+        if (runtime == null || executionRecordId == null) {
+            return false;
+        }
+        String claimToken = UUID.randomUUID().toString();
+        QuantExecutionRecord record;
+        synchronized (runtime) {
+            if (runtime.closed || runtime.protectionOnly || runtime.stateRefreshRequired || runtime.positionReconciling
+                || !runtime.positionFactsReady || runtime.position == null || runtime.state == null
+                || !runtime.exitCoordinating.compareAndSet(false, true)) {
+                return false;
+            }
+            boolean claimed = false;
+            try {
+                if (!ensureEventLease(runtime) || !"PAPER".equalsIgnoreCase(runtime.credential.getRunMode())
+                    && !leaseService.acquireOrRenew(runtime.instance.getId(), runtime.credential.getId(),
+                        runtime.symbol.getSymbol(), runtime.credential.getCredentialRuntimeVersion())) {
+                    return false;
+                }
+                QuantStrategyPositionState persisted = stateService.findByInstance(instanceId);
+                record = executionRecordService.findById(executionRecordId);
+                if (!matchesReservedManualClose(runtime, persisted, record)) {
+                    return false;
+                }
+                LocalDateTime now = LocalDateTime.now(java.time.ZoneOffset.UTC);
+                if (!executionRecordService.claimReservedManualClose(record, claimToken, now, now.plusMinutes(2))) {
+                    return false;
+                }
+                runtime.state = persisted;
+                claimed = true;
+            } finally {
+                if (!claimed) {
+                    runtime.exitCoordinating.set(false);
+                }
+            }
+        }
+        try {
+            recoveryExecutor.execute(() -> executeReservedManualClose(runtime, record, claimToken));
+            return true;
+        } catch (java.util.concurrent.RejectedExecutionException ex) {
+            synchronized (runtime) {
+                runtime.exitCoordinating.set(false);
+            }
+            log.error("策略人工平仓消费任务提交失败 instanceId={} executionRecordId={}", instanceId, executionRecordId, ex);
+            return false;
+        }
+    }
+
+    private static boolean matchesReservedManualClose(ActiveRuntime runtime, QuantStrategyPositionState state,
+                                                       QuantExecutionRecord record) {
+        if (state == null || record == null || runtime.position == null
+            || !Objects.equals(state.getInstanceId(), runtime.instance.getId())
+            || !"EXIT_PENDING".equalsIgnoreCase(state.getStatus())
+            || !"MANUAL_CLOSE_RESERVED".equalsIgnoreCase(state.getPendingAction())
+            || state.getPositionId() == null || !state.getPositionId().equals(runtime.position.getId())
+            || !Objects.equals(state.getPositionCycleKey(), runtime.state.getPositionCycleKey())
+            || state.getPositionQty() == null || runtime.position.getQuantity() == null
+            || state.getPositionQty().compareTo(runtime.position.getQuantity()) != 0
+            || state.getDirection() == null
+            || !("LONG".equalsIgnoreCase(state.getDirection()) || "SHORT".equalsIgnoreCase(state.getDirection()))
+            || record.getId() == null || !Objects.equals(record.getCredentialId(), runtime.credential.getId())
+            || !Objects.equals(record.getStrategyId(), runtime.strategy.getId())
+            || !Objects.equals(record.getStrategyInstanceId(), runtime.instance.getId())
+            || !runtime.symbol.getSymbol().equalsIgnoreCase(record.getSymbol())
+            || !Objects.equals(record.getPositionId(), state.getPositionId())
+            || !Objects.equals(record.getPositionCycleKey(), state.getPositionCycleKey())
+            || record.getTargetQuantity() == null || record.getTargetQuantity().signum() <= 0
+            || record.getTargetQuantity().compareTo(state.getPositionQty()) > 0
+            || !Objects.equals(record.getIdempotencyKey(), state.getPendingIdempotencyKey())
+            || !Objects.equals(record.getClientOrderId(), state.getPendingClientOrderId())
+            || !"CLOSE".equalsIgnoreCase(record.getOperationType())
+            || !"RESERVED".equalsIgnoreCase(record.getExecutionStatus())
+            || record.getExchangeOrderId() != null) {
+            return false;
+        }
+        return true;
+    }
+
+    private void executeReservedManualClose(ActiveRuntime runtime, QuantExecutionRecord record, String claimToken) {
+        AtomicBoolean renewing = new AtomicBoolean(true);
+        AtomicBoolean leaseHeld = new AtomicBoolean(true);
+        Thread heartbeat = Thread.ofVirtual().name("quant-manual-close-lease").start(() -> {
+            try {
+                while (renewing.get() && !"PAPER".equalsIgnoreCase(runtime.credential.getRunMode())) {
+                    Thread.sleep(5000);
+                    if (renewing.get() && !leaseService.acquireOrRenew(runtime.instance.getId(), runtime.credential.getId(),
+                        runtime.symbol.getSymbol(), runtime.credential.getCredentialRuntimeVersion())) {
+                        leaseHeld.set(false);
+                        break;
+                    }
+                }
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+            } catch (RuntimeException ex) {
+                leaseHeld.set(false);
+            }
+        });
+        try {
+            if (!leaseHeld.get() || !"PAPER".equalsIgnoreCase(runtime.credential.getRunMode())
+                && !leaseService.acquireOrRenew(runtime.instance.getId(), runtime.credential.getId(),
+                    runtime.symbol.getSymbol(), runtime.credential.getCredentialRuntimeVersion())) {
+                throw new IllegalStateException("策略运行租约失效，人工平仓等待重试");
+            }
+            String direction;
+            BigDecimal entryPrice;
+            BigDecimal previousQuantity;
+            synchronized (runtime) {
+                if (runtime.closed || runtime.state == null || runtime.position == null
+                    || !Objects.equals(runtime.state.getPositionCycleKey(), record.getPositionCycleKey())
+                    || !Objects.equals(runtime.state.getPositionId(), record.getPositionId())
+                    || !Objects.equals(runtime.state.getPendingIdempotencyKey(), record.getIdempotencyKey())
+                    || !runtime.hasPendingAction()) {
+                    throw new IllegalStateException("策略持仓周期已变化，人工平仓命令不再匹配当前持仓");
+                }
+                direction = runtime.state.getDirection();
+                entryPrice = runtime.position.getEntryPrice();
+                previousQuantity = runtime.position.getQuantity();
+            }
+            ExecutionResult result = executionService.closeReservedByRuntime(record, direction, claimToken,
+                runtime.credential.getCredentialRuntimeVersion());
+            if ("PAPER".equalsIgnoreCase(runtime.credential.getRunMode())) {
+                BigDecimal closePrice = runtime.currentPrice();
+                if (closePrice == null || closePrice.signum() <= 0) {
+                    throw new IllegalStateException("模拟盘缺少有效成交价格，人工平仓等待行情恢复");
+                }
+                PaperTradingService.PaperCloseSettlement settlement = paperTradingService.settlePaperExecution(
+                    runtime.credential.getId(), record.getIdempotencyKey(), record.getPositionId(), record.getTargetQuantity(), closePrice);
+                synchronized (runtime) {
+                    runtime.position = settlement.position();
+                    BigDecimal profitRate = leveragedReturnRate(runtime, direction, settlement.fillPrice(), entryPrice);
+                    completeConfirmedClose(runtime, runtime.latestDecisionMarketEvent == null
+                            || runtime.latestDecisionMarketEvent.kline() == null
+                            ? Instant.now() : runtime.latestDecisionMarketEvent.kline().openTime(),
+                        direction, settlement.closedQuantity(), entryPrice, settlement.fillPrice(), settlement.realizedPnl(),
+                        profitRate, "MANUAL_CLOSE", "策略人工平仓", false, record.getTargetQuantity());
+                }
+            } else {
+                synchronized (runtime) {
+                    if (runtime.state != null && Objects.equals(runtime.state.getPositionCycleKey(), record.getPositionCycleKey())) {
+                        runtime.state.setStatus("EXIT_PENDING");
+                        runtime.state.setPendingAction("MANUAL_CLOSE");
+                        runtime.state.setPendingOrderId(result.orderId());
+                        runtime.state.setPendingClientOrderId(result.clientOrderId());
+                        runtime.state.setPendingOrderTime(System.currentTimeMillis());
+                        runtime.state.setRecoveryRequired(true);
+                        runtime.state.setUnsafeRecovery(true);
+                        stateService.save(runtime.state);
+                    }
+                }
+            }
+            log.info("策略人工平仓命令已提交 instanceId={} executionRecordId={} symbol={} status={} orderId={}",
+                runtime.instance.getId(), record.getId(), runtime.symbol.getSymbol(), result.status(), result.orderId());
+        } catch (RuntimeException ex) {
+            QuantExecutionRecord latest = executionRecordService.findById(record.getId());
+            synchronized (runtime) {
+                if (!runtime.closed && runtime.state != null
+                    && Objects.equals(runtime.state.getPositionCycleKey(), record.getPositionCycleKey())
+                    && Objects.equals(runtime.state.getPendingIdempotencyKey(), record.getIdempotencyKey())) {
+                    if (latest != null && "FAILED".equalsIgnoreCase(latest.getExecutionStatus())) {
+                        runtime.state.setStatus("OPEN");
+                        clearPending(runtime.state);
+                        runtime.state.setRecoveryRequired(false);
+                        runtime.state.setUnsafeRecovery(false);
+                        stateService.save(runtime.state);
+                    } else if (latest != null && !"RESERVED".equalsIgnoreCase(latest.getExecutionStatus())) {
+                        runtime.state.setStatus("EXIT_PENDING");
+                        runtime.state.setPendingAction("MANUAL_CLOSE");
+                        runtime.state.setPendingOrderId(latest.getExchangeOrderId());
+                        runtime.state.setPendingClientOrderId(latest.getClientOrderId());
+                        runtime.state.setRecoveryRequired(true);
+                        runtime.state.setUnsafeRecovery(true);
+                        stateService.save(runtime.state);
+                    }
+                }
+            }
+            log.error("策略人工平仓执行等待恢复 instanceId={} executionRecordId={} symbol={}",
+                runtime.instance.getId(), record.getId(), runtime.symbol.getSymbol(), ex);
+        } finally {
+            renewing.set(false);
+            boolean interrupted = false;
+            for (;;) {
+                try {
+                    heartbeat.join();
+                    break;
+                } catch (InterruptedException ex) {
+                    interrupted = true;
+                }
+            }
+            if (interrupted) {
+                Thread.currentThread().interrupt();
+            }
+            synchronized (runtime) {
+                runtime.exitCoordinating.set(false);
+            }
+            requestReconciliation(runtime);
+        }
+    }
+
+    /**
      * 根据共享行情流状态区分主行情决策门禁的阻断原因；只用于诊断，不改变门禁条件。
      */
     private static String marketDecisionBlockReason(ActiveRuntime runtime, ExchangeGateway.MarketEvent event) {
