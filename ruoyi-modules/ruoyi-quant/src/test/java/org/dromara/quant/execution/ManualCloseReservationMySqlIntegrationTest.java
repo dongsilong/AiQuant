@@ -21,6 +21,7 @@ import java.sql.Connection;
 import java.sql.Statement;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -173,6 +174,39 @@ class ManualCloseReservationMySqlIntegrationTest {
             assertTrue(result.next());
             assertEquals("runtime-claim-recovered", result.getString(1));
             assertEquals("RESERVED", result.getString(2));
+        }
+    }
+
+    @Test
+    void mysqlRecoveryScanMatchesClaimLeaseEligibility() throws Exception {
+        try (Connection connection = dataSource.getConnection(); Statement statement = connection.createStatement()) {
+            statement.executeUpdate("UPDATE quant_execution_record SET claim_token='active-token', "
+                + "claim_until=UTC_TIMESTAMP() + INTERVAL 2 MINUTE WHERE id=" + RECORD_ID);
+        }
+        try (SqlSession session = sessionFactory.openSession(true)) {
+            assertTrue(session.getMapper(QuantExecutionRecordMapper.class)
+                .findReservedManualCloses(List.of(INSTANCE_ID), LocalDateTime.now(ZoneOffset.UTC), 100).isEmpty());
+        }
+
+        try (Connection connection = dataSource.getConnection(); Statement statement = connection.createStatement()) {
+            statement.executeUpdate("UPDATE quant_execution_record SET claim_until=NULL WHERE id=" + RECORD_ID);
+        }
+        try (SqlSession session = sessionFactory.openSession(true)) {
+            var records = session.getMapper(QuantExecutionRecordMapper.class)
+                .findReservedManualCloses(List.of(INSTANCE_ID), LocalDateTime.now(ZoneOffset.UTC), 100);
+            assertEquals(1, records.size());
+            assertEquals(RECORD_ID, records.getFirst().getId());
+        }
+
+        try (Connection connection = dataSource.getConnection(); Statement statement = connection.createStatement()) {
+            statement.executeUpdate("UPDATE quant_execution_record SET claim_until=UTC_TIMESTAMP() - INTERVAL 1 SECOND "
+                + "WHERE id=" + RECORD_ID);
+        }
+        try (SqlSession session = sessionFactory.openSession(true)) {
+            var records = session.getMapper(QuantExecutionRecordMapper.class)
+                .findReservedManualCloses(List.of(INSTANCE_ID), LocalDateTime.now(ZoneOffset.UTC), 100);
+            assertEquals(1, records.size());
+            assertEquals(RECORD_ID, records.getFirst().getId());
         }
     }
 
