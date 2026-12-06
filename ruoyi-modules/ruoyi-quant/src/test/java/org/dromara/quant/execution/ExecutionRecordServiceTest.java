@@ -76,6 +76,45 @@ class ExecutionRecordServiceTest {
     }
 
     @Test
+    void claimsPaperCloseRecoveryOnlyForConfirmedUnsettledClose() {
+        QuantExecutionRecord record = closeRecord();
+        record.setExecutionStatus("CONFIRMED");
+        record.setPaperSettled(false);
+        record.setRecoveryAttempts(2);
+        when(mapper.claimPaperCloseRecovery(eq(1L), any(), any())).thenReturn(1);
+
+        assertTrue(service.claimPaperCloseRecovery(record));
+
+        assertEquals(3, record.getRecoveryAttempts());
+        assertNotNull(record.getLastRecoveryAt());
+        verify(mapper).claimPaperCloseRecovery(eq(1L), any(), any());
+    }
+
+    @Test
+    void doesNotClaimSettledOrUnconfirmedPaperClose() {
+        QuantExecutionRecord record = closeRecord();
+        record.setExecutionStatus("PENDING");
+        assertFalse(service.claimPaperCloseRecovery(record));
+        record.setExecutionStatus("CONFIRMED");
+        record.setPaperSettled(true);
+        assertFalse(service.claimPaperCloseRecovery(record));
+        verifyNoInteractions(mapper);
+    }
+
+    @Test
+    void returnsFalseWhenAnotherRecoveryNodeOwnsPaperCloseLease() {
+        QuantExecutionRecord record = closeRecord();
+        record.setExecutionStatus("CONFIRMED");
+        record.setPaperSettled(false);
+        when(mapper.claimPaperCloseRecovery(eq(1L), any(), any())).thenReturn(0);
+
+        assertFalse(service.claimPaperCloseRecovery(record));
+
+        assertEquals(0, record.getRecoveryAttempts() == null ? 0 : record.getRecoveryAttempts());
+        assertNull(record.getLastRecoveryAt());
+    }
+
+    @Test
     void keepsPaperCloseUnconfirmedWhenAtomicPricePersistenceLosesRace() {
         QuantExecutionRecord record = closeRecord();
         record.setExecutionStatus("PENDING");
