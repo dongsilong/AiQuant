@@ -528,4 +528,53 @@ class ExecutionRecoveryServiceTest {
         verify(records, never()).strandedRecoveredDispatches();
     }
 
+
+    @Test
+    void paperCloseRecoveryFailureKeepsLeaseUntilExpiryThenAllowsRetry() {
+        var records = mock(QuantExecutionRecordMapper.class);
+        var credentials = mock(QuantCredentialMapper.class);
+        var gateway = mock(ExchangeGateway.class);
+        var recordService = mock(ExecutionRecordService.class);
+        var ledger = mock(OrderLedgerService.class);
+        var paper = mock(org.dromara.quant.paper.PaperTradingService.class);
+
+        var record = new QuantExecutionRecord();
+        record.setId(58L);
+        record.setCredentialId(1L);
+        record.setSymbol("BTCUSDT");
+        record.setIdempotencyKey("paper-close-retry-after-lease");
+        record.setOperationType("CLOSE");
+        record.setExecutionStatus("CONFIRMED");
+        record.setPositionId(88L);
+        record.setTargetQuantity(new BigDecimal("0.40"));
+        record.setPaperClosePrice(new BigDecimal("123.45"));
+        record.setPaperSettled(false);
+        when(records.selectList(any())).thenReturn(List.of(record));
+        var credential = new QuantCredential();
+        credential.setRunMode("PAPER");
+        when(credentials.selectById(1L)).thenReturn(credential);
+        when(recordService.claimPaperCloseRecovery(record)).thenReturn(true, false, true);
+        doThrow(new IllegalStateException("模拟结算事务失败"))
+            .doNothing()
+            .when(paper).settlePaperExecution(1L, "paper-close-retry-after-lease", 88L,
+                new BigDecimal("0.40"), new BigDecimal("123.45"));
+
+        var service = new ExecutionRecoveryService(records, credentials, gateway, recordService, ledger, new QuantProperties());
+        service.setPaperTradingService(paper);
+
+        // 第一次领取成功，但结算异常；恢复服务捕获异常，不主动释放数据库租约。
+        service.recover();
+        // 租约仍有效时，第二个扫描周期不能重复进入结算。
+        service.recover();
+        // 模拟租约过期后数据库允许接管，结算可以再次执行。
+        service.recover();
+
+        verify(recordService, times(3)).claimPaperCloseRecovery(record);
+        verify(paper, times(2)).settlePaperExecution(1L, "paper-close-retry-after-lease", 88L,
+            new BigDecimal("0.40"), new BigDecimal("123.45"));
+        verify(recordService, never()).markRecoveryAttempt(record);
+        verifyNoInteractions(gateway, ledger);
+    }
+
+
 }
