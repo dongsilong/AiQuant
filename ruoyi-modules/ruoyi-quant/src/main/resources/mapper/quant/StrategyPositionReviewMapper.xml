@@ -100,6 +100,34 @@ WHERE c.case_id=#{caseId}
   AND (c.state IN ('APPROVED','EXECUTION_FAILED')
        OR (c.state='EXECUTING' AND c.execution_claim_until < UTC_TIMESTAMP(6)))
   AND c.requested_by <> #{actorId}
+  AND EXISTS (
+    SELECT 1
+    FROM quant_strategy_position_state s
+    WHERE s.instance_id=c.strategy_instance_id
+      AND s.position_id=c.position_id
+      AND s.position_cycle_key=c.position_cycle_key
+      AND s.direction=c.position_side
+      AND s.position_qty=c.position_qty_snapshot
+      AND s.updated_at=c.position_updated_at
+      AND s.recovery_required='1' AND s.unsafe_recovery='1'
+      AND s.other_recovery_required='1' AND s.other_unsafe_recovery='1'
+  )
+  AND (
+    c.review_type='EXTERNAL_ADJUSTMENT'
+    OR EXISTS (
+      SELECT 1
+      FROM quant_strategy_fill_journal j
+      JOIN quant_strategy_order_intent oi
+        ON oi.credential_id=j.credential_id AND oi.symbol=j.symbol
+       AND oi.exchange_order_id=j.exchange_order_id
+      WHERE j.credential_id=c.credential_id AND j.symbol=c.symbol
+        AND j.exchange_trade_id=c.exchange_trade_id AND j.exchange_order_id=c.exchange_order_id
+        AND j.attribution_status IN ('CAPTURED','WAITING_ORDER','PENDING_FACTS','CONFLICT')
+        AND oi.strategy_id=c.strategy_id AND oi.strategy_instance_id=c.strategy_instance_id
+        AND oi.position_side=c.position_side AND oi.fill_role='CLOSE'
+        AND oi.position_cycle_key=c.position_cycle_key AND oi.exchange_side=j.side
+    )
+  )
   AND (#{superAdmin}=1 OR EXISTS (SELECT 1 FROM quant_credential qc WHERE qc.id=c.credential_id AND qc.user_id=#{actorOwnerId} AND qc.del_flag=0))
 ]]></update>
 
