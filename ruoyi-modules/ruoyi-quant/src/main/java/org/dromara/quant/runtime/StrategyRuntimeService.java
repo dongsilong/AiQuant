@@ -1399,9 +1399,12 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                         if (protectionCleaned) {
                             stateService.markClosed(closedState);
                         } else {
+                            closedState.setProtectionRecoveryRequired(true);
+                            closedState.setProtectionUnsafeRecovery(true);
                             closedState.setRecoveryRequired(true);
                             closedState.setUnsafeRecovery(true);
                             stateService.markClosedPreservingRecovery(closedState);
+                            stateService.updateProtectionRecoveryState(closedState.getId(), true, true);
                         }
                         // 正常情况下可从持久层重载关闭状态；若并发删除/测试替身返回 null，保留已标记关闭的对象。
                         QuantStrategyPositionState reloadedClosedState = stateService.findByInstance(runtime.instance.getId());
@@ -6455,6 +6458,10 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                                     markProtectionDegraded(runtime, "交易所保护创建/同步失败", failure);
                                 } else if (work.dynamic() && runtime.protectionDegraded && !runtime.hasPendingAction()) {
                                     // 保护恢复只能解除自身降级；未知成交/持仓归属必须由事实恢复链路核实。
+                                    runtime.state.setProtectionRecoveryRequired(false);
+                                    runtime.state.setRecoveryRequired(Boolean.TRUE.equals(runtime.state.getOtherRecoveryRequired()));
+                                    runtime.state.setUnsafeRecovery(Boolean.TRUE.equals(runtime.state.getOtherUnsafeRecovery()));
+                                    stateService.save(runtime.state);
                                     stateService.updateProtectionRecoveryState(runtime.state.getId(), false,
                                         Boolean.TRUE.equals(runtime.state.getProtectionUnsafeRecovery()));
                                     runtime.protectionDegraded = false;
