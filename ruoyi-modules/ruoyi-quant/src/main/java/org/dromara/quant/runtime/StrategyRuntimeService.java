@@ -5440,8 +5440,7 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
                 }
                 return true;
             }
-            updateOtherRecoveryState(runtime.state, true, Boolean.TRUE.equals(runtime.state.getOtherUnsafeRecovery()));
-                 runtime.state.setUnsafeRecovery("OPEN".equalsIgnoreCase(runtime.state.getPendingAction()));
+            updateOtherRecoveryState(runtime.state, true, "OPEN".equalsIgnoreCase(runtime.state.getPendingAction()));
             stateService.save(runtime.state);
             return true;
         }
