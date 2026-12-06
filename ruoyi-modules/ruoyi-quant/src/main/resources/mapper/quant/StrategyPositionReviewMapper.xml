@@ -32,7 +32,7 @@ WHERE i.credential_id=#{credentialId} AND i.id=#{instanceId}
          AND oi.exchange_order_id=j.exchange_order_id
         WHERE j.credential_id=i.credential_id AND j.symbol=q.symbol
           AND j.exchange_trade_id=#{tradeId} AND j.exchange_order_id=#{orderId}
-          AND j.attribution_status IN ('CAPTURED','WAITING_ORDER','PENDING_FACTS','CONFLICT')
+          AND j.attribution_status IN ('CAPTURED','WAITING_ORDER','PENDING_FACTS','CONFLICT','ATTRIBUTED')
           AND oi.strategy_id=i.strategy_id AND oi.strategy_instance_id=i.id
           AND oi.position_side=s.direction AND oi.fill_role='CLOSE'
           AND oi.position_cycle_key=s.position_cycle_key
