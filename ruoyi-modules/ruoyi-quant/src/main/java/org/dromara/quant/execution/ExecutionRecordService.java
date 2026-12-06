@@ -42,8 +42,12 @@ public class ExecutionRecordService {
         if (instanceIds == null || instanceIds.isEmpty() || now == null) {
             return java.util.List.of();
         }
+        java.util.List<Long> validInstanceIds = instanceIds.stream().filter(java.util.Objects::nonNull).distinct().toList();
+        if (validInstanceIds.isEmpty()) {
+            return java.util.List.of();
+        }
         int batchSize = Math.max(1, Math.min(limit, 100));
-        return mapper.findReservedManualCloses(instanceIds.stream().filter(java.util.Objects::nonNull).distinct().toList(), now, batchSize);
+        return mapper.findReservedManualCloses(validInstanceIds, now, batchSize);
     }
 
     /**
