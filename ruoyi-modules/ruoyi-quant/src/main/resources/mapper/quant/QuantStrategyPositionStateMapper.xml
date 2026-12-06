@@ -14,6 +14,16 @@ WHERE id=#{id} AND instance_id=#{instanceId} AND version=#{version}
   AND pending_idempotency_key=#{key} AND pending_client_order_id=#{clientOrderId}
   AND pending_order_id IS NULL AND position_id IS NULL
   AND position_cycle_key=#{cycleKey} AND position_qty>0]]></update>
+    <update id="reserveManualClose" timeout="3"><![CDATA[UPDATE quant_strategy_position_state
+SET status='EXIT_PENDING', pending_action='MANUAL_CLOSE_RESERVED',
+    pending_idempotency_key=#{key}, pending_client_order_id=#{clientOrderId},
+    pending_order_id=NULL, pending_order_time=UNIX_TIMESTAMP(#{now}) * 1000,
+    updated_at=#{now}, version=version+1
+WHERE instance_id=#{instanceId} AND position_id=#{positionId}
+  AND position_cycle_key=#{cycleKey} AND version=#{version}
+  AND status='OPEN' AND position_qty >= #{targetQuantity}
+  AND pending_action IS NULL
+  AND recovery_required='0' AND unsafe_recovery='0']]></update>
     <update id="resetClosedMaximumReturnRate">
         <![CDATA[UPDATE quant_strategy_position_state SET maximum_return_rate = 0 WHERE instance_id = #{instanceId} AND status = 'CLOSED']]></update>
 </mapper>

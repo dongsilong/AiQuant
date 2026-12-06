@@ -47,6 +47,22 @@ public class QuantExecutionRecord {
      */
     private String clientOrderId;
     /**
+     * 策略定向平仓所对应的本地持仓 ID；账户级人工操作为空。
+     */
+    private Long positionId;
+    /**
+     * 策略定向平仓所对应的持仓周期键。
+     */
+    private String positionCycleKey;
+    /**
+     * 策略定向人工平仓的目标数量。
+     */
+    private java.math.BigDecimal targetQuantity;
+    /**
+     * 发起人工策略平仓的登录用户 ID。
+     */
+    private Long requestedBy;
+    /**
      * 交易所订单主键。
      */
     private Long exchangeOrderId;
