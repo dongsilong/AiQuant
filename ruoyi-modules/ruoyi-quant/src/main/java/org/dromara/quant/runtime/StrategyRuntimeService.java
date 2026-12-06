@@ -6794,6 +6794,8 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
             state.setPendingOrderId(null);
             state.setPendingOrderTime(null);
             state.setPendingIdempotencyKey(null);
+            state.setRecoveryRequired(!success);
+            state.setUnsafeRecovery(!success);
             stateService.save(state);
             stateService.updateProtectionRecoveryState(state.getId(), !success, !success);
         }
@@ -6811,6 +6813,8 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
         runtime.protectionCleanupPending = true;
         if (state != null) {
             // 只记录“需恢复”，不能在交易所事实未知时伪造 CLOSED 或清除待执行身份。
+            state.setRecoveryRequired(true);
+            state.setUnsafeRecovery(true);
             stateService.save(state);
             stateService.updateProtectionRecoveryState(state.getId(), true, true);
         }
