@@ -4290,6 +4290,10 @@ KlineSlopeRateStrategy.priceForReturn(context.entryPrice(), context.direction(),
             if (executionResult == null && "FAILED".equals(status.value())) {
                 state.setStatus("OPEN");
                 clearPending(state);
+                state.setOtherRecoveryRequired(false);
+                state.setOtherUnsafeRecovery(false);
+                state.setRecoveryRequired(Boolean.TRUE.equals(state.getProtectionRecoveryRequired()));
+                state.setUnsafeRecovery(Boolean.TRUE.equals(state.getProtectionUnsafeRecovery()));
             } else {
                 state.setStatus("EXIT_PENDING");
                 state.setOtherRecoveryRequired(true);
