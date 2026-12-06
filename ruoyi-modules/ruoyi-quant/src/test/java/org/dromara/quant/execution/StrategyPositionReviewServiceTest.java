@@ -55,6 +55,7 @@ class StrategyPositionReviewServiceTest {
         service.approve(123L, 3L, evidence, detail);
 
         verify(mapper).approve(123L, 3L, evidence);
+        verify(mapper).appendAudit(anyLong(), eq(123L), eq(3L), eq("APPROVE"), eq(evidence), eq(detail));
         verify(manager).commit(status);
         verifyNoMoreInteractions(mapper);
     }
