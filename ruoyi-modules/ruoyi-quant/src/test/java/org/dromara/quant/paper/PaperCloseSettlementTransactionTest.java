@@ -262,9 +262,9 @@ class PaperCloseSettlementTransactionTest {
         assertEquals(null, jdbc.queryForObject(
             "SELECT paper_closed_quantity FROM quant_execution_record WHERE id=105", BigDecimal.class));
         verify(positions, never()).deleteById(55L);
-        verify(positions, never()).updateById(any());
+        verify(positions, never()).updateById(any(QuantPosition.class));
         verify(atomic, never()).settleClose(any(), any(), any(), any());
-        verify(executions, never()).updateById(any());
+        verify(executions, never()).updateById(any(QuantExecutionRecord.class));
     }
 
     private void assertDecimal(String expected, String sql) {
