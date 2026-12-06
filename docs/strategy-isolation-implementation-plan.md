@@ -2760,3 +2760,51 @@ GitHub Actions：
 
 - 总体实施进度：38.6%，按 12 阶段等权计算：`(4 + 0.63) / 12`。
 - 完整阶段验收进度：33.3%；阶段 4 尚未最终验收。
+
+
+## 5AU. 人工平仓 RESERVED -> PENDING 原子升级接口（4E-3B-1，2026-12-06）
+
+### 本轮实施
+
+- 在现有 `quant_execution_record` 状态机上新增 `promoteReservedManualClose` Mapper 条件更新，不新增表或字段。
+- SQL 仅在以下条件全部满足时升级：执行记录 ID、credential、strategy、instance、CLOSE、symbol、positionId、positionCycleKey、targetQuantity、idempotencyKey、clientOrderId 完全匹配；状态仍为 RESERVED；claim_token 匹配；claim_until 严格晚于当前 UTC 时间；exchange_order_id 为空。
+- 成功时单条 UPDATE 将状态推进到 PENDING 并清空短期 claim 租约；失败返回 0，不允许调用方把命令当成已升级。
+- `ExecutionRecordService.promoteReservedManualClose` 在调用 Mapper 前校验记录上下文、claim token 和本地租约截止时间；只有数据库 CAS 成功后才更新实体状态。
+- 增加单元测试覆盖成功升级、错误/过期 token 拒绝、并发竞争失败时保留 RESERVED。
+
+### 尚未完成的派发集成
+
+本轮只实现状态机升级原语，**尚未把它接入 `UnifiedTradeExecutionService.execute` 的首次网络请求前边界**，也尚未让 `ClosePositionCommand` 携带 RESERVED 记录上下文。因此当前不能声称 RESERVED 命令已经可以执行，更不能开放生产策略定向人工平仓。
+
+4E-3B 后续必须完成：
+1. 显式传入已有执行记录 ID 与 claim token，并读取/校验原始 RESERVED 记录；保持原幂等键和 clientOrderId。
+2. LIVE 路径在现有租约 epoch、策略归属、LiveOrderDispatcher ticket 和最终风控复核之后，紧邻首次 `gateway.placeOrder` 之前执行上述 CAS；CAS 不成功时释放本次确定未发送的 ticket，不得调用交易所。
+3. PAPER 在本地确定性 FILLED 事实生成前升级；TESTNET 在首次交易所请求前升级。
+4. 确认升级后异常路径只允许 PENDING -> FAILED（确定未发送）或 PENDING -> UNKNOWN（可能已发送）；UNKNOWN 绝不重发。
+5. 增加执行引擎集成测试，覆盖稳定 clientOrderId、LIVE 升级失败不发单、PAPER/TESTNET 顺序及既有自动平仓回归。
+
+### 当前验证边界
+
+- 已增加 Mapper、服务和单元测试；本轮代码尚未获得本次提交 SHA 对应的 Java 25 CI 结果。
+- 未做 MySQL 8.x 真实 CAS/事务集成验证。
+- 4E-3B 仍为进行中，4E-3C ActiveRuntime 消费入口未开始。
+
+### 最新整体阶段进度（4E-3B-1 已提交）
+
+| 阶段 | 工作内容 | 实施进度 | 验收进度 | 状态 |
+|---|---|---:|---:|---|
+| 0 | 基线盘点 | 100% | 100% | 完成 |
+| 1 | 分支与回归保护 | 100% | 100% | 完成 |
+| 2 | 策略边界与最小契约 | 100% | 100% | 完成 |
+| 3 | 统一开仓生命周期 | 100% | 100% | 完成 |
+| 4 | 统一平仓生命周期 | 64% | 0% | 进行中 |
+| 5 | 保护单执行与管理 | 0% | 0% | 未开始 |
+| 6 | 订单、成交、账本和日志 | 0% | 0% | 未开始 |
+| 7 | 统一通知 | 0% | 0% | 未开始（已有平仓通知 Outbox 局部能力） |
+| 8 | 公共恢复与策略恢复 | 0% | 0% | 未开始（已有平仓订单恢复局部能力） |
+| 9 | 后端策略隔离收口 | 0% | 0% | 未开始 |
+| 10 | UI 适配 | 0% | 0% | 未开始 |
+| 11 | 全量测试与上线验收 | 0% | 0% | 未开始 |
+
+- 总体实施进度：38.7%，按 12 阶段等权计算：`(4 + 0.64) / 12`。
+- 完整阶段验收进度：33.3%；阶段 4 未完成最终验收。
