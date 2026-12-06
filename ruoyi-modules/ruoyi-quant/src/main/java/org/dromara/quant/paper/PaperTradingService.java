@@ -265,7 +265,10 @@ public class PaperTradingService {
         if (position == null || position.getQuantity() == null || position.getQuantity().signum() <= 0) {
             throw new IllegalStateException("PAPER 持仓不存在");
         }
-        BigDecimal closeQty = quantity.min(position.getQuantity());
+        if (quantity.compareTo(position.getQuantity()) > 0) {
+            throw new IllegalStateException("PAPER 平仓数量超过当前持仓数量，禁止按较小数量确认成交");
+        }
+        BigDecimal closeQty = quantity;
         BigDecimal oldUnrealizedPnl = position.getUnrealizedPnl() == null ? BigDecimal.ZERO : position.getUnrealizedPnl();
         BigDecimal delta = fillPrice.subtract(position.getEntryPrice());
         if ("SHORT".equalsIgnoreCase(position.getPositionSide())) {
