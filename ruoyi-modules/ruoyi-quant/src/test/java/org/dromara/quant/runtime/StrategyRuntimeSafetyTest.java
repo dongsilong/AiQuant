@@ -2989,6 +2989,54 @@ class StrategyRuntimeSafetyTest {
     }
 
     @Test
+    void exactCloseOrderQueryFailureKeepsUnknownAndNeverResubmitsClose() throws Exception {
+        Fixture f = fixture();
+        try {
+            var state = (QuantStrategyPositionState) ReflectionTestUtils.getField(f.runtime, "state");
+            state.setStatus("EXIT_PENDING");
+            state.setPositionId(4L);
+            state.setPositionCycleKey("cycle");
+            state.setDirection("LONG");
+            state.setPositionQty(BigDecimal.ONE);
+            state.setPendingAction("CLOSE");
+            state.setPendingOrderId(58L);
+            state.setPendingClientOrderId("close-client-58");
+            state.setPendingIdempotencyKey("close-key-58");
+            state.setPendingOrderTime(System.currentTimeMillis());
+            state.setRecoveryRequired(true);
+            state.setUnsafeRecovery(true);
+
+            var execution = (org.dromara.quant.execution.TradeExecutionApplicationService)
+                ReflectionTestUtils.getField(f.service, "executionService");
+            when(execution.toCredential(any())).thenReturn(new ExchangeGateway.Credential("", "", "", "LIVE"));
+            var gateway = (ExchangeGateway) ReflectionTestUtils.getField(f.service, "gateway");
+            var reconciliation = (org.dromara.quant.reconcile.TradingReconciliationService)
+                ReflectionTestUtils.getField(f.service, "reconciliationService");
+            when(gateway.queryOrder(any(), eq("BTCUSDT"), eq(58L), eq("close-client-58")))
+                .thenThrow(new IllegalStateException("simulated REST rate limit"));
+            when(reconciliation.refreshSymbolPosition(any(), eq("BTCUSDT"), any())).thenReturn(List.of(
+                new ExchangeGateway.PositionSnapshot("BTCUSDT", "LONG", BigDecimal.ONE, new BigDecimal("100"),
+                    new BigDecimal("100"), BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.TEN, 10, null, null)));
+
+            assertDoesNotThrow(() -> ReflectionTestUtils.invokeMethod(f.service, "reconcilePendingExecution", f.runtime));
+
+            verify(gateway).queryOrder(any(), eq("BTCUSDT"), eq(58L), eq("close-client-58"));
+            verify(gateway, never()).queryOrders(any(), anyString());
+            verify(execution, never()).closeByRuntime(any(), any(), any(), any(), any(), any(), any(), any());
+            assertEquals("CLOSE", state.getPendingAction(), "订单查询异常不能清除未知平仓动作");
+            assertEquals(58L, state.getPendingOrderId());
+            assertEquals("close-client-58", state.getPendingClientOrderId());
+            assertEquals("close-key-58", state.getPendingIdempotencyKey());
+            assertEquals("EXIT_PENDING", state.getStatus());
+            assertTrue(state.getRecoveryRequired());
+            assertTrue(state.getUnsafeRecovery());
+            assertEquals("IllegalStateException", ReflectionTestUtils.getField(f.runtime, "lastPendingOrderQueryFailure"));
+        } finally {
+            f.service.destroy();
+        }
+    }
+
+    @Test
     void openOrdersFallbackRejectsMismatchedClientOrderIdAndKeepsUnknown() throws Exception {
         Fixture f = fixture();
         try {
