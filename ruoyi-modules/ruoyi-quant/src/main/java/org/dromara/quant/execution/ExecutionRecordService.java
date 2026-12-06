@@ -189,6 +189,25 @@ public class ExecutionRecordService {
         }
     }
 
+    /**
+     * 跨节点领取 PAPER 平仓恢复任务。领取租约一分钟，进程崩溃后允许其他节点接管。
+     */
+    public boolean claimPaperCloseRecovery(QuantExecutionRecord entity) {
+        if (entity == null || entity.getId() == null
+            || !"CLOSE".equalsIgnoreCase(entity.getOperationType())
+            || !"CONFIRMED".equalsIgnoreCase(entity.getExecutionStatus())
+            || Boolean.TRUE.equals(entity.getPaperSettled())) {
+            return false;
+        }
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
+        if (mapper.claimPaperCloseRecovery(entity.getId(), now, now.minusMinutes(1)) != 1) {
+            return false;
+        }
+        entity.setRecoveryAttempts((entity.getRecoveryAttempts() == null ? 0 : entity.getRecoveryAttempts()) + 1);
+        entity.setLastRecoveryAt(now);
+        return true;
+    }
+
     public boolean hasVerifiedAbsencePending(QuantExecutionRecord entity) {
         return entity.getErrorMessage() != null && entity.getErrorMessage().startsWith(VERIFIED_ABSENCE_PREFIX);
     }
