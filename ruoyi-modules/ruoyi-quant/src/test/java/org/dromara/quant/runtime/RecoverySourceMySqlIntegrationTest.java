@@ -122,6 +122,48 @@ class RecoverySourceMySqlIntegrationTest {
     }
 
     @Test
+    void mysqlProtectionRecoveryClearRejectsStalePositionSnapshot() throws Exception {
+        java.time.LocalDateTime staleSnapshot = java.time.LocalDateTime.of(2000, 1, 1, 0, 0);
+        try (Connection connection = dataSource.getConnection(); Statement statement = connection.createStatement()) {
+            statement.executeUpdate("""
+                UPDATE quant_strategy_position_state
+                SET status='CLOSED', position_qty=0, position_id=10, position_cycle_key='cycle-a',
+                    other_recovery_required='0', other_unsafe_recovery='0',
+                    protection_recovery_required='0', protection_unsafe_recovery='0',
+                    recovery_required='0', unsafe_recovery='0',
+                    updated_at='2000-01-01 00:00:00.000000'
+                WHERE id=2
+                """);
+        }
+        try (SqlSession session = sessionFactory.openSession(true)) {
+            var mapper = session.getMapper(QuantStrategyPositionStateMapper.class);
+            assertEquals(1, mapper.updateProtectionRecoveryState(2L, true, true));
+            assertEquals(0, mapper.clearProtectionRecoveryStateIfUnchanged(2L, 10L, "cycle-a", staleSnapshot));
+        }
+        java.time.LocalDateTime currentSnapshot;
+        try (Connection connection = dataSource.getConnection(); Statement statement = connection.createStatement();
+             var result = statement.executeQuery("SELECT updated_at FROM quant_strategy_position_state WHERE id=2")) {
+            assertTrue(result.next());
+            currentSnapshot = result.getTimestamp(1).toLocalDateTime();
+        }
+        try (SqlSession session = sessionFactory.openSession(true)) {
+            var mapper = session.getMapper(QuantStrategyPositionStateMapper.class);
+            assertEquals(1, mapper.clearProtectionRecoveryStateIfUnchanged(2L, 10L, "cycle-a", currentSnapshot));
+        }
+        try (Connection connection = dataSource.getConnection(); Statement statement = connection.createStatement();
+             var result = statement.executeQuery("""
+                 SELECT protection_recovery_required, protection_unsafe_recovery, recovery_required, unsafe_recovery
+                 FROM quant_strategy_position_state WHERE id=2
+                 """)) {
+            assertTrue(result.next());
+            assertEquals("0", result.getString(1));
+            assertEquals("0", result.getString(2));
+            assertEquals("0", result.getString(3));
+            assertEquals("0", result.getString(4));
+        }
+    }
+
+    @Test
     void mysqlAtomicUpdatesKeepRecoverySourcesIndependent() throws Exception {
         try (SqlSession session = sessionFactory.openSession(true)) {
             var mapper = session.getMapper(QuantStrategyPositionStateMapper.class);
