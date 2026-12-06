@@ -17,6 +17,58 @@ class ExecutionRecordServiceTest {
     private final ExecutionRecordService service = new ExecutionRecordService(mapper);
 
     @Test
+    void claimsReservedManualCloseWithoutChangingItsExecutionStatus() {
+        QuantExecutionRecord record = reservedCloseRecord();
+        LocalDateTime now = LocalDateTime.of(2026, 12, 6, 3, 0);
+        LocalDateTime until = now.plusSeconds(30);
+        when(mapper.claimReservedManualClose(any(), any(), any(), any(), any(), any(), any(), any(),
+            any(), any(), any(), any(), any())).thenReturn(1);
+
+        assertTrue(service.claimReservedManualClose(record, "runtime-claim-1", now, until));
+
+        assertEquals("RESERVED", record.getExecutionStatus());
+        assertEquals("runtime-claim-1", record.getClaimToken());
+        assertEquals(until, record.getClaimUntil());
+        verify(mapper).claimReservedManualClose(eq(1L), eq(2L), eq(4L), eq(3L), eq("JCTUSDT"),
+            eq(5L), eq("cycle-1"), eq(new java.math.BigDecimal("0.25")), eq("key"), eq("client"),
+            eq("runtime-claim-1"), eq(now), eq(until));
+    }
+
+    @Test
+    void doesNotClaimWhenAnotherRuntimeOwnsTheUnexpiredReservation() {
+        QuantExecutionRecord record = reservedCloseRecord();
+        LocalDateTime now = LocalDateTime.of(2026, 12, 6, 3, 0);
+        when(mapper.claimReservedManualClose(any(), any(), any(), any(), any(), any(), any(), any(),
+            any(), any(), any(), any(), any())).thenReturn(0);
+
+        assertFalse(service.claimReservedManualClose(record, "runtime-claim-2", now, now.plusSeconds(30)));
+
+        assertNull(record.getClaimToken());
+        verify(mapper).claimReservedManualClose(any(), any(), any(), any(), any(), any(), any(), any(),
+            any(), any(), eq("runtime-claim-2"), eq(now), eq(now.plusSeconds(30)));
+    }
+
+    @Test
+    void refusesToClaimNonReservedOrIncompleteCloseRecords() {
+        QuantExecutionRecord record = reservedCloseRecord();
+        record.setExecutionStatus("UNKNOWN");
+
+        assertFalse(service.claimReservedManualClose(record, "runtime-claim", LocalDateTime.now(),
+            LocalDateTime.now().plusSeconds(30)));
+        verifyNoInteractions(mapper);
+    }
+
+    private QuantExecutionRecord reservedCloseRecord() {
+        QuantExecutionRecord record = closeRecord();
+        record.setStrategyId(4L);
+        record.setPositionId(5L);
+        record.setPositionCycleKey("cycle-1");
+        record.setTargetQuantity(new java.math.BigDecimal("0.25"));
+        record.setExecutionStatus("RESERVED");
+        return record;
+    }
+
+    @Test
     void recordsFirstVerifiedCloseAbsenceWithoutPrematurelyFailingUnknownExecution() {
         QuantExecutionRecord record = closeRecord();
         record.setExchangeOrderStatus("");
