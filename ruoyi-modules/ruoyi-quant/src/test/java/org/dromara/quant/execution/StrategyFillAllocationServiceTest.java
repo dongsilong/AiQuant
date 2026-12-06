@@ -48,7 +48,8 @@ class StrategyFillAllocationServiceTest {
         var intents = Mockito.mock(StrategyOrderIntentMapper.class);
         Mockito.when(intents.find(2L, "BTCUSDT", 99L)).thenReturn(Map.of(
             "strategy_id", 10L, "strategy_instance_id", 11L, "position_side", "LONG",
-            "fill_role", "OPEN", "position_cycle_key", "cycle-11"));
+            "fill_role", "OPEN", "position_cycle_key", "cycle-11",
+            "exchange_side", "BUY", "client_order_id", "client-99"));
         return new Fixture(new StrategyFillAllocationService(mapper, intents), jdbc, mapper, intents);
     }
 
@@ -57,6 +58,7 @@ class StrategyFillAllocationServiceTest {
         order.setCredentialId(2L);
         order.setSymbol("BTCUSDT");
         order.setExchangeOrderId(99L);
+        order.setClientOrderId("client-99");
         order.setStrategyId(10L);
         order.setStrategyInstanceId(instance);
         return order;
@@ -141,7 +143,8 @@ class StrategyFillAllocationServiceTest {
 
         Mockito.when(f.intents().find(2L, "BTCUSDT", 99L)).thenReturn(Map.of(
             "strategy_id", 10L, "strategy_instance_id", 11L, "position_side", "SHORT",
-            "fill_role", "OPEN", "position_cycle_key", "cycle-11"));
+            "fill_role", "OPEN", "position_cycle_key", "cycle-11",
+            "exchange_side", "BUY", "client_order_id", "client-99"));
         assertThrows(IllegalStateException.class, () -> f.service().allocate(fill("1.25"), order(11L), 2L));
         assertEquals(0L, f.jdbc().queryForObject("SELECT COUNT(*) FROM quant_strategy_fill_allocation", Long.class));
     }
