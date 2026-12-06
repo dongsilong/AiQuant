@@ -9,7 +9,7 @@ WHERE id=#{id} AND credential_id=#{credentialId} AND strategy_id=#{strategyId}
   AND position_cycle_key=#{positionCycleKey} AND target_quantity=#{targetQuantity}
   AND idempotency_key=#{idempotencyKey} AND client_order_id=#{clientOrderId}
   AND execution_status='RESERVED'
-  AND (claim_token IS NULL OR claim_token=#{claimToken} OR claim_until <= #{now})]]></update>
+  AND (claim_token IS NULL OR claim_token=#{claimToken} OR claim_until IS NULL OR claim_until <= #{now})]]></update>
     <update id="promoteReservedManualClose" timeout="3"><![CDATA[UPDATE quant_execution_record
 SET execution_status='PENDING', claim_token=NULL, claim_until=NULL, updated_at=#{now}
 WHERE id=#{id} AND credential_id=#{credentialId} AND strategy_id=#{strategyId}
