@@ -49,7 +49,13 @@ class StrategyPositionStateServiceTest {
         when(mapper.selectList(any())).thenReturn(List.of(pending));
 
         assertEquals(List.of(pending), service.findClosedProtectionCleanupPending());
-        verify(mapper).selectList(any());
+        var query = org.mockito.ArgumentCaptor.forClass(com.baomidou.mybatisplus.core.conditions.Wrapper.class);
+        verify(mapper).selectList(query.capture());
+        String sqlSegment = query.getValue().getSqlSegment();
+        org.junit.jupiter.api.Assertions.assertTrue(sqlSegment.contains("protection_recovery_required"));
+        org.junit.jupiter.api.Assertions.assertTrue(sqlSegment.contains("protection_unsafe_recovery"));
+        org.junit.jupiter.api.Assertions.assertFalse(sqlSegment.contains("recovery_required ="));
+
     }
 
     @Test
