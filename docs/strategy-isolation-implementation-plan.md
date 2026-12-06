@@ -2900,3 +2900,52 @@ GitHub Actions：
 
 - 总体实施进度：39.0%，按 12 阶段等权计算：(4 + 0.68) / 12。
 - 完整阶段验收进度：33.3%；阶段 4 尚未最终验收。
+
+
+## 5AX. 人工平仓派发边界验收与 ActiveRuntime 消费入口（4E-3B-3 / 4E-3C，2026-12-06）
+
+### 4E-3B-3 派发边界验收
+
+- ManualCloseDispatchBoundaryTest 覆盖 3 条执行边界：TESTNET 预留升级失败不下单；TESTNET 升级成功沿用原始 clientOrderId；LIVE 已取得 LiveOrderDispatcher 票据后 CAS 升级失败，调用 notSent(ticket)、不调用 unknown(ticket)、不调用 gateway.placeOrder，执行记录按确定未发送路径标记 FAILED。
+- LIVE 测试保留真实 LiveTradingGate、最终风控复核、策略租约 epoch 复核和持仓归属校验，仅 mock 外部依赖。
+- Run 411（47606705987，SHA d3b43dae53ad134460c5719b5ee4b9720ca96965）SUCCESS，TESTNET 两项测试通过。
+- Run 412/413/414 分别暴露测试依赖注入缺失、one-way BOTH 方向断言错误和第二处 verify 未同步；均已修正测试，不修改生产逻辑。
+- Run 415（47607654556，SHA 32c91d27c8a049e3006cf16ad75126d23537b367）SUCCESS；ManualCloseDispatchBoundaryTest 3 项通过，定向测试总数 97 项通过。
+
+### 4E-3C ActiveRuntime 消费入口
+
+- TradeExecutionApplicationService 新增 closeReservedByRuntime，严格使用 RESERVED 原始订单身份和 claim token 构造统一 ClosePositionCommand。
+- StrategyRuntimeService 新增 dispatchReservedManualClose：定位 ActiveRuntime，在 exitCoordinating 锁下与自动保护退出互斥；重新读取持仓状态和执行记录，校验 instance、positionId、positionCycleKey、方向、数量、pendingAction、幂等键、clientOrderId 及 RESERVED 状态后才原子领取。
+- 领取租约 2 分钟，不改变 RESERVED 状态。最终 RESERVED -> PENDING 仍由 UnifiedTradeExecutionService 在 LIVE 票据和租约复核之后执行。
+- PAPER 要求最近成交价有效，完成本地执行事实后结算并复用 completeConfirmedClose；LIVE/TESTNET 受理后进入现有对账恢复流程。确定未发送且执行记录 FAILED 时恢复 OPEN；PENDING/UNKNOWN 则保留 EXIT_PENDING 和恢复门禁。
+- 新增 StrategyManualCloseReservedEvent。预留事务提交后由 AFTER_COMMIT 监听器广播 Redis Topic quant:strategy-manual-close-reserved，各节点尝试消费；同节点本地也执行消费尝试，重复事件由退出锁和数据库 claim CAS 抑制。
+- Run 418（47608435111，SHA 5ae48682eb147a98431108da82568a52112325ae）SUCCESS；Runtime 消费代码和执行应用入口编译通过，97 项定向测试通过。
+- Run 421（47608838107，SHA 7cb4c287fbca964346354228bd45f65010dfaa24）SUCCESS；跨节点事件监听和 Redis Topic 接线编译通过。
+- Run 422（47608894500，SHA abf5d8df840ecb98c8785dc2def237f0111a99dc）SUCCESS；新增预留服务事件发布测试，定向测试 97 项全部通过。
+
+### 尚未完成的安全边界
+
+- 当前仍未接入策略人工平仓 HTTP 请求入口和权限/实例归属校验；ActiveRuntime 消费入口由预留提交事件触发，但请求端调用链尚未完成。
+- Redis Pub/Sub 消息可能丢失，尚未实现 RESERVED 数据库扫描补偿；消息丢失时命令可能保持 RESERVED。
+- 尚未完成人工平仓前保护单取消与确认、双节点竞争集成测试、部分成交/UNKNOWN 恢复、PAPER 结算故障恢复及 MySQL 8.x 真实 CAS/事务测试。
+- 策略定向人工平仓仍不得开放生产使用。本轮未新增数据库表，继续复用 quant_execution_record、quant_strategy_position_state 和既有 LIVE 派发票据。
+
+### 最新整体阶段进度
+
+| 阶段 | 工作内容 | 实施进度 | 验收进度 | 状态 |
+|---|---|---:|---:|---|
+| 0 | 基线盘点 | 100% | 100% | 完成 |
+| 1 | 分支与回归保护 | 100% | 100% | 完成 |
+| 2 | 策略边界与最小契约 | 100% | 100% | 完成 |
+| 3 | 统一开仓生命周期 | 100% | 100% | 完成 |
+| 4 | 统一平仓生命周期 | 72% | 0% | 进行中 |
+| 5 | 保护单执行与管理 | 0% | 0% | 未开始 |
+| 6 | 订单、成交、账本和日志 | 0% | 0% | 未开始 |
+| 7 | 统一通知 | 0% | 0% | 未开始（已有平仓通知 Outbox 局部能力） |
+| 8 | 公共恢复与策略恢复 | 0% | 0% | 未开始（已有平仓订单恢复局部能力） |
+| 9 | 后端策略隔离收口 | 0% | 0% | 未开始 |
+| 10 | UI 适配 | 0% | 0% | 未开始 |
+| 11 | 全量测试与上线验收 | 0% | 0% | 未开始 |
+
+- 总体实施进度：39.3%，按 12 阶段等权计算：(4 + 0.72) / 12。
+- 完整阶段验收进度：33.3%；阶段 4 尚未最终验收。
