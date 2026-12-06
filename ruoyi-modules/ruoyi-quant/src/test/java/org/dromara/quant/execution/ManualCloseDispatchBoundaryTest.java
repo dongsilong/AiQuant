@@ -105,7 +105,7 @@ class ManualCloseDispatchBoundaryTest {
         assertThrows(IllegalStateException.class, () -> service.close(liveCommand));
 
         verify(dispatcher).beginStrategy(eq(1L), eq("BTCUSDT"), eq("manual-close-idempotency"), eq("CLOSE"),
-            eq(CLIENT_ORDER_ID), eq(2L), eq(3L), eq(7L), eq("LONG"), eq("SELL"));
+            eq(CLIENT_ORDER_ID), eq(2L), eq(3L), eq(7L), eq("BOTH"), eq("SELL"));
         verify(dispatcher).notSent(ticket);
         verify(dispatcher, never()).unknown(any());
         verify(gateway, never()).placeOrder(any());
