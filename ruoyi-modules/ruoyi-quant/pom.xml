@@ -184,6 +184,7 @@
                                 <testInclude>**/RecoverySourceMapperTest.java</testInclude>
                                 <testInclude>**/RecoverySourceMySqlIntegrationTest.java</testInclude>
                                 <testInclude>**/RecoverySourceSchemaContractTest.java</testInclude>
+                                <testInclude>**/StrategyPositionStateServiceTest.java</testInclude>
                                 <testInclude>**/ProtectionOrderJournalServiceTest.java</testInclude>
                                 <testInclude>**/ProtectionOrderServiceTest.java</testInclude>
                             </testIncludes>
