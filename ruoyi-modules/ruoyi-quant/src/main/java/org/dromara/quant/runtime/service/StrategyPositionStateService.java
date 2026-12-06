@@ -56,6 +56,22 @@ public class StrategyPositionStateService {
         return mapper.updateMaximumReturnRate(instanceId, positionId, cycleKey, rate);
     }
 
+    /** 更新非保护类恢复来源，并由数据库原子重算聚合门禁字段。 */
+    @Transactional(rollbackFor = Exception.class)
+    public void updateOtherRecoveryState(Long stateId, boolean recoveryRequired, boolean unsafeRecovery) {
+        if (stateId != null && mapper.updateOtherRecoveryState(stateId, recoveryRequired, unsafeRecovery) != 1) {
+            throw new IllegalStateException("更新非保护恢复来源失败，持仓状态可能已不存在: stateId=" + stateId);
+        }
+    }
+
+    /** 更新保护单恢复来源，不得清除订单或持仓归属恢复门禁。 */
+    @Transactional(rollbackFor = Exception.class)
+    public void updateProtectionRecoveryState(Long stateId, boolean recoveryRequired, boolean unsafeRecovery) {
+        if (stateId != null && mapper.updateProtectionRecoveryState(stateId, recoveryRequired, unsafeRecovery) != 1) {
+            throw new IllegalStateException("更新保护恢复来源失败，持仓状态可能已不存在: stateId=" + stateId);
+        }
+    }
+
     @Transactional(rollbackFor = Exception.class)
     public void resetClosedMaximumReturnRate(Long instanceId) {
         if (instanceId != null) {
