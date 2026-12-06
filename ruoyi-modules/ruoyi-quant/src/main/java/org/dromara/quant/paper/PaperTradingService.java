@@ -233,6 +233,15 @@ public class PaperTradingService {
         if (!"CONFIRMED".equalsIgnoreCase(record.getExecutionStatus())) {
             throw new IllegalStateException("PAPER 平仓执行尚未确认，禁止结算平仓");
         }
+        // 成交价格必须来自执行确认时的持久化事实，调用方不得用后续行情覆盖。
+        if (!Boolean.TRUE.equals(record.getPaperSettled())) {
+            BigDecimal confirmedPrice = record.getPaperClosePrice();
+            if (confirmedPrice == null || confirmedPrice.signum() <= 0
+                || fillPrice == null || confirmedPrice.compareTo(fillPrice) != 0) {
+                throw new IllegalStateException("PAPER 平仓结算价格与已确认成交事实不一致");
+            }
+            fillPrice = confirmedPrice;
+        }
         // 幂等重放必须返回首次结算的原始事实，不能用当前行情或剩余持仓重新估算。
         if (Boolean.TRUE.equals(record.getPaperSettled())) {
             QuantPosition current = positionId == null ? null : positionMapper.selectById(positionId);
