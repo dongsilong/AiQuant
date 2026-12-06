@@ -1407,6 +1407,56 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
         });
     }
 
+    /**
+     * 按指定订单完整查询成交；达到分页上限时递归拆分时间窗口，无法证明完整则失败关闭。
+     */
+    @Override
+    public List<TradeSnapshot> queryTradesByOrderComplete(Credential credential, String symbol, Long orderId, TimeRange range) {
+        requireCredential(credential);
+        if (symbol == null || symbol.isBlank() || orderId == null || orderId <= 0
+            || range == null || range.from() == null || range.to() == null || range.from().isAfter(range.to())) {
+            throw new IllegalArgumentException("完整查询订单成交必须指定交易对、订单 ID 和有效时间范围");
+        }
+        long from = range.from().toEpochMilli();
+        long to = range.to().toEpochMilli();
+        TradeHistoryResult result = collectCompleteOrderTradeHistory(from, to, orderId, (startTime, endTime) ->
+            signedRead(credential, RestRequestScheduler.Kind.BACKGROUND, client -> {
+                ApiResponse<AccountTradeListResponse> response = client.accountTradeList(
+                    symbol.trim(), orderId, startTime, endTime, null, (long) ALGO_HISTORY_PAGE_SIZE, RECV_WINDOW_MILLIS);
+                return response == null || response.getData() == null ? null
+                    : response.getData().stream().map(BinanceGatewayAdapter::tradeSnapshot).toList();
+            }));
+        if (!result.complete()) {
+            throw new IllegalStateException("Binance 指定订单成交历史无法证明完整，禁止执行人工成交核实");
+        }
+        if (result.trades().stream().anyMatch(fill -> !symbol.trim().equalsIgnoreCase(fill.symbol())
+            || !orderId.equals(fill.orderId()) || fill.tradeId() == null || fill.tradeId() <= 0)) {
+            throw new IllegalStateException("Binance 指定订单成交返回了不匹配的成交身份，禁止执行人工成交核实");
+        }
+        return result.trades();
+    }
+
+    static TradeHistoryResult collectCompleteOrderTradeHistory(long startTime, long endTime, long expectedOrderId,
+                                                                 java.util.function.BiFunction<Long, Long, List<TradeSnapshot>> query) {
+        if (startTime < 0 || endTime < startTime || expectedOrderId <= 0 || query == null) {
+            return new TradeHistoryResult(List.of(), false, 0);
+        }
+        List<TradeSnapshot> trades = new ArrayList<>();
+        int[] queryCount = {0};
+        boolean complete = collectTradeHistoryRange(startTime, endTime, query, trades, queryCount);
+        if (!complete) {
+            return new TradeHistoryResult(List.of(), false, queryCount[0]);
+        }
+        Map<Long, TradeSnapshot> unique = new LinkedHashMap<>();
+        for (TradeSnapshot trade : trades) {
+            if (trade == null || trade.tradeId() == null || trade.orderId() == null || trade.orderId() != expectedOrderId
+                || unique.putIfAbsent(trade.tradeId(), trade) != null) {
+                return new TradeHistoryResult(List.of(), false, queryCount[0]);
+            }
+        }
+        return new TradeHistoryResult(List.copyOf(unique.values()), true, queryCount[0]);
+    }
+
     static TradeSnapshot tradeSnapshot(AccountTradeListResponseInner item) {
         return new TradeSnapshot(item.getSymbol(), item.getId(), item.getOrderId(), item.getSide(), decimal(item.getQty()),
             decimal(item.getPrice()), decimal(item.getCommission()), decimal(item.getRealizedPnl()), instant(item.getTime()),
