@@ -358,8 +358,9 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
             if (!"CLOSE".equalsIgnoreCase(operationType) || !idempotencyKey.equals(reservedRecord.getIdempotencyKey())
                 || !credentialId.equals(reservedRecord.getCredentialId()) || !strategyId.equals(reservedRecord.getStrategyId())
                 || !strategyInstanceId.equals(reservedRecord.getStrategyInstanceId())
-                || !executionRecordService.promoteReservedManualClose(reservedRecord, reservationClaimToken, java.time.LocalDateTime.now(java.time.ZoneOffset.UTC))) {
-                throw new IllegalStateException("人工平仓预留命令未能原子升级为待派发状态，禁止发送订单");
+                || !"RESERVED".equalsIgnoreCase(reservedRecord.getExecutionStatus())
+                || reservationClaimToken == null || !reservationClaimToken.equals(reservedRecord.getClaimToken())) {
+                throw new IllegalStateException("人工平仓预留命令上下文不匹配，拒绝执行");
             }
             reservation = new QuantExecutionRecordReservation(reservedRecord, true, null);
         } else {
@@ -433,8 +434,8 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
                 }
             }
             if ("PAPER".equalsIgnoreCase(runMode)) {
-                if (reservedRecord != null && !"PENDING".equalsIgnoreCase(reservedRecord.getExecutionStatus())) {
-                    throw new IllegalStateException("PAPER 人工平仓预留状态未升级，禁止结算");
+                if (reservedRecord != null) {
+                    promoteManualCloseBeforeDispatch(reservedRecord, reservationClaimToken);
                 }
                 // PAPER 没有外部交易副作用；直接写入确定性的 FILLED 执行事实，避免“已保留保证金但进程崩溃”产生无法判定的本地订单。
                 exchangeResult = new ExchangeGateway.OrderResult(null, request.clientOrderId(), "FILLED");
@@ -512,8 +513,8 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
                         requireCurrentAccountLease(credentialId, accountLeaseEpoch);
                     }
                 }
-                if (reservedRecord != null && !"PENDING".equalsIgnoreCase(reservedRecord.getExecutionStatus())) {
-                    throw new IllegalStateException("人工平仓预留状态未升级，禁止发送订单");
+                if (reservedRecord != null) {
+                    promoteManualCloseBeforeDispatch(reservedRecord, reservationClaimToken);
                 }
                 exchangeAttempted = true;
                 long orderStarted = System.nanoTime();
@@ -577,6 +578,15 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
                 }
             }
             throw ex;
+        }
+    }
+
+    /**
+     * 在首次外部/本地成交副作用前，原子升级已领取的人工平仓预留。
+     */
+    private void promoteManualCloseBeforeDispatch(org.dromara.quant.execution.domain.QuantExecutionRecord record, String claimToken) {
+        if (!executionRecordService.promoteReservedManualClose(record, claimToken, java.time.LocalDateTime.now(java.time.ZoneOffset.UTC))) {
+            throw new IllegalStateException("人工平仓预留状态升级失败，禁止发送或结算订单");
         }
     }
 
