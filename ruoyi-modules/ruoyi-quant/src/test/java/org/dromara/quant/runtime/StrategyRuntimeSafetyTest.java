@@ -2,6 +2,7 @@ package org.dromara.quant.runtime;
 
 import org.dromara.quant.config.QuantProperties;
 import org.dromara.quant.credential.domain.QuantCredential;
+import org.dromara.quant.execution.domain.QuantExecutionRecord;
 import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.market.domain.QuantSymbol;
 import org.dromara.quant.position.domain.QuantPosition;
@@ -3743,6 +3744,73 @@ class StrategyRuntimeSafetyTest {
             new org.apache.ibatis.builder.MapperBuilderAssistant(new org.apache.ibatis.session.Configuration(), "test"), QuantPosition.class);
         when(positionMapper.selectList(any())).thenReturn(List.of());
         when(f.protection.cancelActiveProtectionOrders(any(), eq(4L), anyBoolean())).thenReturn(true);
+    }
+
+    @Test
+    void paperManualCloseSettlementFailureKeepsRecoveryGate() throws Exception {
+        Fixture f = fixture();
+        try {
+            var runtime = f.runtime;
+            var credential = (QuantCredential) ReflectionTestUtils.getField(runtime, "credential");
+            credential.setRunMode("PAPER");
+            ReflectionTestUtils.setField(runtime, "latestTradePrice", new BigDecimal("110"));
+            ReflectionTestUtils.setField(runtime, "latestTradeEventAt", Instant.now());
+
+            var state = (QuantStrategyPositionState) ReflectionTestUtils.getField(runtime, "state");
+            state.setStatus("EXIT_PENDING");
+            state.setPendingAction("MANUAL_CLOSE_RESERVED");
+            state.setPendingIdempotencyKey("paper-manual-close-1");
+            state.setOtherRecoveryRequired(false);
+            state.setOtherUnsafeRecovery(false);
+            state.setRecoveryRequired(false);
+            state.setUnsafeRecovery(false);
+
+            var reservation = new QuantExecutionRecord();
+            reservation.setId(91L);
+            reservation.setCredentialId(3L);
+            reservation.setStrategyId(2L);
+            reservation.setStrategyInstanceId(1L);
+            reservation.setOperationType("CLOSE");
+            reservation.setSymbol("BTCUSDT");
+            reservation.setIdempotencyKey("paper-manual-close-1");
+            reservation.setClientOrderId("paper-close-client");
+            reservation.setPositionId(4L);
+            reservation.setPositionCycleKey("cycle");
+            reservation.setTargetQuantity(BigDecimal.ONE);
+            reservation.setClaimToken("claim-1");
+            reservation.setExecutionStatus("RESERVED");
+
+            var execution = (org.dromara.quant.execution.TradeExecutionApplicationService)
+                ReflectionTestUtils.getField(f.service, "executionService");
+            when(execution.closeReservedByRuntime(eq(reservation), eq("LONG"), eq("claim-1"), any(), any()))
+                .thenReturn(new org.dromara.quant.execution.ExecutionResult(true, "FILLED", null, "paper-close-client"));
+
+            var paper = (org.dromara.quant.paper.PaperTradingService)
+                ReflectionTestUtils.getField(f.service, "paperTradingService");
+            when(paper.settlePaperExecution(3L, "paper-manual-close-1", 4L, BigDecimal.ONE, new BigDecimal("110")))
+                .thenThrow(new IllegalStateException("模拟结算故障"));
+
+            var latest = new QuantExecutionRecord();
+            latest.setId(91L);
+            latest.setExecutionStatus("CONFIRMED");
+            var records = (org.dromara.quant.execution.QuantExecutionRecordService)
+                ReflectionTestUtils.getField(f.service, "executionRecordService");
+            when(records.findById(91L)).thenReturn(latest);
+
+            ReflectionTestUtils.invokeMethod(f.service, "executeReservedManualClose", runtime, reservation, "claim-1");
+
+            assertEquals("EXIT_PENDING", state.getStatus());
+            assertEquals("MANUAL_CLOSE", state.getPendingAction());
+            assertEquals("paper-manual-close-1", state.getPendingIdempotencyKey());
+            assertTrue(state.getOtherRecoveryRequired());
+            assertTrue(state.getOtherUnsafeRecovery());
+            assertTrue(state.getRecoveryRequired());
+            assertTrue(state.getUnsafeRecovery());
+            verify(paper).settlePaperExecution(3L, "paper-manual-close-1", 4L, BigDecimal.ONE, new BigDecimal("110"));
+            verify(execution, never()).closeReservedByRuntime(any(), anyString(), anyString(), any(), any());
+        } finally {
+            f.service.destroy();
+        }
     }
 
     private Fixture fixture() throws Exception {
