@@ -110,6 +110,7 @@ class PaperTradingServiceTest {
         record.setOperationType("CLOSE");
         record.setExecutionStatus("CONFIRMED");
         record.setPaperSettled(false);
+        record.setPaperClosePrice(new BigDecimal("110"));
         when(atomic.lockExecution(10L, "CLOSE:55")).thenReturn(105L);
         when(executions.selectById(105L)).thenReturn(record);
         when(atomic.lockPosition(55L)).thenReturn(55L);
