@@ -70,6 +70,7 @@ class ManualCloseDispatchBoundaryTest {
         var ownership = mock(org.dromara.quant.runtime.coordination.StrategyCloseOwnershipGuard.class);
         var credentialMapper = mock(org.dromara.quant.credential.mapper.QuantCredentialMapper.class);
         var riskMapper = mock(org.dromara.quant.risk.mapper.QuantRiskConfigMapper.class);
+        var quantProperties = mock(org.dromara.quant.config.QuantProperties.class);
         var reserved = reservedRecord();
         var credential = new org.dromara.quant.credential.domain.QuantCredential();
         credential.setStatus("0");
@@ -93,6 +94,7 @@ class ManualCloseDispatchBoundaryTest {
         service.setCloseOwnershipGuard(ownership);
         org.springframework.test.util.ReflectionTestUtils.setField(service, "credentialMapper", credentialMapper);
         org.springframework.test.util.ReflectionTestUtils.setField(service, "riskConfigMapper", riskMapper);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "quantProperties", quantProperties);
 
         var liveCommand = new ClosePositionCommand(1L, 2L, 3L,
             new ExchangeGateway.Credential("key", "secret", "HMAC", "LIVE"),
