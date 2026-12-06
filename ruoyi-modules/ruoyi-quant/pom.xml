@@ -187,6 +187,8 @@
                                 <testInclude>**/StrategyFillJournalServiceTest.java</testInclude>
                                 <testInclude>**/StrategyFillReplayServiceTest.java</testInclude>
                                 <testInclude>**/StrategyPositionReviewServiceTest.java</testInclude>
+                                <testInclude>**/StrategyPositionReviewExecutionServiceTest.java</testInclude>
+                                <testInclude>**/StrategyPositionReviewMySqlIntegrationTest.java</testInclude>
                                 <testInclude>**/RecoverySourceMapperTest.java</testInclude>
                                 <testInclude>**/RecoverySourceMySqlIntegrationTest.java</testInclude>
                                 <testInclude>**/RecoverySourceSchemaContractTest.java</testInclude>
