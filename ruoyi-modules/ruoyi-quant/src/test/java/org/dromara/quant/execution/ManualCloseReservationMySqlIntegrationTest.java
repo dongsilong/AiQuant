@@ -39,12 +39,53 @@ class ManualCloseReservationMySqlIntegrationTest {
 
     private DataSource dataSource;
     private SqlSessionFactory sessionFactory;
+    private boolean executionTableCreatedByTest;
 
     @BeforeEach
     void setUp() throws Exception {
         dataSource = new UnpooledDataSource("com.mysql.cj.jdbc.Driver", System.getenv("QUANT_MYSQL_URL"),
             System.getenv("QUANT_MYSQL_USER"), System.getenv("QUANT_MYSQL_PASSWORD"));
         try (Connection connection = dataSource.getConnection(); Statement statement = connection.createStatement()) {
+            try (var result = statement.executeQuery("SELECT 1 FROM information_schema.tables "
+                + "WHERE table_schema=DATABASE() AND table_name='quant_execution_record'")) {
+                executionTableCreatedByTest = !result.next();
+            }
+            if (executionTableCreatedByTest) {
+                statement.execute("""
+                    CREATE TABLE quant_execution_record (
+                        id BIGINT NOT NULL,
+                        credential_id BIGINT NOT NULL,
+                        strategy_id BIGINT NULL,
+                        strategy_instance_id BIGINT NULL,
+                        position_id BIGINT NULL,
+                        position_cycle_key VARCHAR(36) NULL,
+                        target_quantity DECIMAL(32,16) NULL,
+                        requested_by BIGINT NULL,
+                        claim_token VARCHAR(64) NULL,
+                        claim_until DATETIME NULL,
+                        operation_type VARCHAR(20) NOT NULL,
+                        symbol VARCHAR(32) NOT NULL,
+                        idempotency_key VARCHAR(128) NOT NULL,
+                        client_order_id VARCHAR(128) NOT NULL,
+                        exchange_order_id BIGINT NULL,
+                        execution_status VARCHAR(20) NOT NULL,
+                        exchange_order_status VARCHAR(30) NULL,
+                        error_message VARCHAR(2000) NULL,
+                        created_at DATETIME NOT NULL,
+                        recovery_attempts INT NOT NULL DEFAULT 0,
+                        last_recovery_at DATETIME NULL,
+                        paper_settled CHAR(1) NOT NULL DEFAULT '0',
+                        updated_at DATETIME NOT NULL,
+                        paper_close_price DECIMAL(32,16) NULL,
+                        PRIMARY KEY (id),
+                        UNIQUE KEY uk_quant_execution_idempotency (credential_id,idempotency_key),
+                        KEY idx_quant_execution_status (execution_status,updated_at),
+                        KEY idx_quant_execution_pending (execution_status,created_at),
+                        KEY idx_quant_execution_strategy_instance (strategy_instance_id,created_at),
+                        KEY idx_quant_execution_cycle_lookup (credential_id,symbol,exchange_order_id,operation_type)
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+                    """);
+            }
             statement.executeUpdate("DELETE FROM quant_execution_record WHERE id=" + RECORD_ID);
             statement.executeUpdate("""
                 INSERT INTO quant_execution_record
@@ -71,6 +112,9 @@ class ManualCloseReservationMySqlIntegrationTest {
         if (dataSource != null) {
             try (Connection connection = dataSource.getConnection(); Statement statement = connection.createStatement()) {
                 statement.executeUpdate("DELETE FROM quant_execution_record WHERE id=" + RECORD_ID);
+                if (executionTableCreatedByTest) {
+                    statement.execute("DROP TABLE quant_execution_record");
+                }
             }
         }
     }
