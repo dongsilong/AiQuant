@@ -19,6 +19,7 @@ WHERE i.credential_id=#{credentialId} AND i.id=#{instanceId}
   AND s.position_qty IS NOT NULL AND s.direction IN ('LONG','SHORT')
   AND s.recovery_required='1' AND s.unsafe_recovery='1'
   AND s.other_recovery_required='1' AND s.other_unsafe_recovery='1'
+  AND (#{superAdmin}=1 OR EXISTS (SELECT 1 FROM quant_credential qc WHERE qc.id=i.credential_id AND qc.user_id=#{requesterId} AND qc.del_flag=0))
   AND (
     (#{reviewType}='EXTERNAL_ADJUSTMENT' AND #{tradeId,jdbcType=BIGINT} IS NULL AND #{orderId,jdbcType=BIGINT} IS NULL)
     OR
@@ -57,6 +58,7 @@ SET c.state='APPROVED',c.reviewed_by=#{reviewerId},c.review_evidence_sha256=#{ev
     c.reviewed_at=UTC_TIMESTAMP(6)
 WHERE c.case_id=#{caseId} AND c.state='PENDING'
   AND c.requested_by<>#{reviewerId}
+  AND (#{superAdmin}=1 OR EXISTS (SELECT 1 FROM quant_credential qc WHERE qc.id=c.credential_id AND qc.user_id=#{actorId} AND qc.del_flag=0))
   AND c.position_id=s.position_id AND c.position_cycle_key=s.position_cycle_key
   AND c.position_updated_at=s.updated_at AND c.position_qty_snapshot=s.position_qty
   AND s.recovery_required='1' AND s.unsafe_recovery='1'
@@ -84,6 +86,7 @@ UPDATE quant_strategy_position_review_case
 SET state='REJECTED',reviewed_by=#{reviewerId},review_evidence_sha256=#{evidenceHash},
     reviewed_at=UTC_TIMESTAMP(6)
 WHERE case_id=#{caseId} AND state='PENDING' AND requested_by<>#{reviewerId}
+  AND (#{superAdmin}=1 OR EXISTS (SELECT 1 FROM quant_credential qc WHERE qc.id=quant_strategy_position_review_case.credential_id AND qc.user_id=#{actorId} AND qc.del_flag=0))
 ]]></update>
 
     <insert id="appendAudit" timeout="3"><![CDATA[
