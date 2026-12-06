@@ -1078,6 +1078,8 @@ class StrategyRuntimeSafetyTest {
             state.setUnsafeRecovery(false);
             ReflectionTestUtils.setField(f.runtime, "position", null);
             ReflectionTestUtils.setField(f.runtime, "protectionDegraded", false);
+            ReflectionTestUtils.setField(f.runtime, "runtimeEnabled", true);
+            ((org.dromara.quant.strategy.domain.QuantStrategySymbol) ReflectionTestUtils.getField(f.runtime, "strategySymbol")).setRuntimeEnabled(true);
             ((java.util.concurrent.atomic.AtomicBoolean) ReflectionTestUtils.getField(f.runtime, "reconciling")).set(true);
 
             ReflectionTestUtils.invokeMethod(f.service, "resumeRecoveryIfNeeded", f.runtime);
@@ -1085,7 +1087,8 @@ class StrategyRuntimeSafetyTest {
 
             var context = new StrategyContext("BTCUSDT", "LONG", BigDecimal.ZERO, new BigDecimal("100"), BigDecimal.ONE,
                 Instant.parse("2026-10-16T00:00:00Z"), false, Instant.now(), BigDecimal.ONE, BigDecimal.ONE);
-            ReflectionTestUtils.invokeMethod(f.service, "evaluateEntry", f.runtime, context);
+            ReflectionTestUtils.invokeMethod(f.service, "evaluateEntry", f.runtime, context, null,
+                (KlineSlopeRateStrategy.SlopeEvaluation) null);
 
             verify(f.plugin, never()).evaluateEntry(any(), anyMap());
         } finally {
