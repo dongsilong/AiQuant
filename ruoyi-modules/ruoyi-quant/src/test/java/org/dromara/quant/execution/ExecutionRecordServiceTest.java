@@ -17,6 +17,23 @@ class ExecutionRecordServiceTest {
     private final ExecutionRecordService service = new ExecutionRecordService(mapper);
 
     @Test
+    void scansReservedManualClosesWithBoundedBatchSize() {
+        LocalDateTime now = LocalDateTime.of(2026, 12, 6, 3, 0);
+        java.util.List<QuantExecutionRecord> expected = java.util.List.of(reservedCloseRecord());
+        when(mapper.findReservedManualCloses(now, 100)).thenReturn(expected);
+
+        assertSame(expected, service.findReservedManualCloses(now, 500));
+
+        verify(mapper).findReservedManualCloses(now, 100);
+    }
+
+    @Test
+    void rejectsMissingScanTime() {
+        assertThrows(IllegalArgumentException.class, () -> service.findReservedManualCloses(null, 20));
+        verifyNoInteractions(mapper);
+    }
+
+    @Test
     void claimsReservedManualCloseWithoutChangingItsExecutionStatus() {
         QuantExecutionRecord record = reservedCloseRecord();
         LocalDateTime now = LocalDateTime.of(2026, 12, 6, 3, 0);
