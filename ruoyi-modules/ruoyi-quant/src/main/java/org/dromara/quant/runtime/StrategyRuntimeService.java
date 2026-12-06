@@ -5785,6 +5785,11 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
             if (runtime.position != null) {
                 runtime.state.setStatus("OPEN");
                 if (!recoveredOpenFill) {
+                    // 退出订单终态部分成交后，以已核实的最新持仓数量覆盖旧数量，
+                    // 否则人工部分平仓会留下过期 positionQty，后续保护同步也会沿用旧目标。
+                    if (executed.signum() > 0) {
+                        runtime.state.setPositionQty(runtime.position.getQuantity());
+                    }
                     runtime.state.setRecoveryRequired(false);
                     runtime.state.setUnsafeRecovery(false);
                 }
