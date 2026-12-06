@@ -6849,6 +6849,8 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
         runtime.protectionCleanupPending = true;
         if (state != null) {
             // 只记录“需恢复”，不能在交易所事实未知时伪造 CLOSED 或清除待执行身份。
+            state.setProtectionRecoveryRequired(true);
+            state.setProtectionUnsafeRecovery(true);
             state.setRecoveryRequired(true);
             state.setUnsafeRecovery(true);
             stateService.save(state);
