@@ -4227,9 +4227,12 @@ KlineSlopeRateStrategy.priceForReturn(context.entryPrice(), context.direction(),
                 runtime.position = loadPosition(runtime.credential, runtime.symbol.getSymbol(), executionService.toCredential(runtime.credential));
                 if (executionResult == null || !"FILLED".equalsIgnoreCase(executionResult.status())) {
                     state.setStatus("EXIT_PENDING");
+                    state.setOtherRecoveryRequired(true);
+                    state.setOtherUnsafeRecovery(true);
                     state.setRecoveryRequired(true);
                     state.setUnsafeRecovery(true);
                     stateService.save(state);
+                    stateService.updateOtherRecoveryState(state.getId(), true, true);
                     return;
                 }
                 blockCloseCandleForExecution(runtime, executionResult, klineOpenTime);
@@ -4245,9 +4248,12 @@ KlineSlopeRateStrategy.priceForReturn(context.entryPrice(), context.direction(),
                     }
                 } else if (executionResult == null || !"FILLED".equalsIgnoreCase(executionResult.status()) || previousQuantity == null || runtime.position.getQuantity().compareTo(previousQuantity.subtract(quantity).max(BigDecimal.ZERO)) > 0) {
                     state.setStatus("EXIT_PENDING");
+                    state.setOtherRecoveryRequired(true);
+                    state.setOtherUnsafeRecovery(true);
                     state.setRecoveryRequired(true);
                     state.setUnsafeRecovery(true);
                     stateService.save(state);
+                    stateService.updateOtherRecoveryState(state.getId(), true, true);
                     return;
                 } else {
                     BigDecimal closedQuantity = previousQuantity.subtract(runtime.position.getQuantity()).max(BigDecimal.ZERO);
@@ -4286,10 +4292,18 @@ KlineSlopeRateStrategy.priceForReturn(context.entryPrice(), context.direction(),
                 clearPending(state);
             } else {
                 state.setStatus("EXIT_PENDING");
+                state.setOtherRecoveryRequired(true);
+                state.setOtherUnsafeRecovery(!"PAPER".equalsIgnoreCase(runtime.credential.getRunMode()));
                 state.setRecoveryRequired(true);
                 state.setUnsafeRecovery(!"PAPER".equalsIgnoreCase(runtime.credential.getRunMode()));
             }
             stateService.save(state);
+            if (!("FAILED".equals(status.value()) && executionResult == null)) {
+                stateService.updateOtherRecoveryState(state.getId(), true,
+                    !"PAPER".equalsIgnoreCase(runtime.credential.getRunMode()));
+            } else {
+                stateService.updateOtherRecoveryState(state.getId(), false, false);
+            }
             throw ex;
         }
     }
