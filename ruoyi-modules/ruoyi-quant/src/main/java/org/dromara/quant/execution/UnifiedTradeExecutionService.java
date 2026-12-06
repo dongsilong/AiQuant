@@ -261,7 +261,7 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
             BigDecimal price = normalizePrice(command.price(), rule, command.runMode());
             return new ExchangeGateway.OrderRequest(command.credential(), command.symbol(), command.side(), command.type(), quantity, price, true, command.positionSide(),
                 manualReservation == null ? exchangeClientOrderId(command.idempotencyKey()) : manualReservation.getClientOrderId(), sendsToExchange(command.runMode()));
-        }, null, null, manualReservation, command.reservationClaimToken(), command.paperClosePrice());
+        }, null, null, manualReservation, command.reservationClaimToken(), command.paperClosePrice(), command.paperPositionId());
     }
 
     /**
@@ -366,7 +366,7 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
                                     Supplier<TradingPreparationService.Prepared> capacityPreparation,
                                     org.dromara.quant.execution.domain.QuantExecutionRecord reservedRecord, String reservationClaimToken) {
         return execute(operationType, credentialId, strategyId, strategyInstanceId, credentialRuntimeVersion, credential, symbol, idempotencyKey,
-            runMode, safety, rule, beforeExchangeAction, requestSupplier, openCommand, capacityPreparation, reservedRecord, reservationClaimToken, null);
+            runMode, safety, rule, beforeExchangeAction, requestSupplier, openCommand, capacityPreparation, reservedRecord, reservationClaimToken, null, null);
     }
 
     private ExecutionResult execute(String operationType, Long credentialId, Long strategyId, Long strategyInstanceId, Long credentialRuntimeVersion, ExchangeGateway.Credential credential, String symbol,
@@ -375,6 +375,17 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
                                     Supplier<TradingPreparationService.Prepared> capacityPreparation,
                                     org.dromara.quant.execution.domain.QuantExecutionRecord reservedRecord, String reservationClaimToken,
                                     BigDecimal paperClosePrice) {
+        return execute(operationType, credentialId, strategyId, strategyInstanceId, credentialRuntimeVersion, credential, symbol, idempotencyKey,
+            runMode, safety, rule, beforeExchangeAction, requestSupplier, openCommand, capacityPreparation, reservedRecord, reservationClaimToken,
+            paperClosePrice, null);
+    }
+
+    private ExecutionResult execute(String operationType, Long credentialId, Long strategyId, Long strategyInstanceId, Long credentialRuntimeVersion, ExchangeGateway.Credential credential, String symbol,
+                                    String idempotencyKey, String runMode, ExecutionSafetyContext safety, ExchangeGateway.SymbolRule rule, Runnable beforeExchangeAction,
+                                    Supplier<ExchangeGateway.OrderRequest> requestSupplier, OpenPositionCommand openCommand,
+                                    Supplier<TradingPreparationService.Prepared> capacityPreparation,
+                                    org.dromara.quant.execution.domain.QuantExecutionRecord reservedRecord, String reservationClaimToken,
+                                    BigDecimal paperClosePrice, Long paperPositionId) {
         requireIdempotency(idempotencyKey);
         QuantExecutionRecordReservation reservation;
         if (reservedRecord != null) {
@@ -546,7 +557,8 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
                     java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - orderStarted));
             }
             if ("PAPER".equalsIgnoreCase(runMode) && "CLOSE".equalsIgnoreCase(operationType)) {
-                executionRecordService.acceptedPaperClose(reservation.record(), paperClosePrice);
+                executionRecordService.acceptedPaperClose(reservation.record(), paperClosePrice, paperPositionId,
+                    reservation.record().getTargetQuantity() == null ? request.quantity() : reservation.record().getTargetQuantity());
             } else {
                 executionRecordService.accepted(reservation.record(), exchangeResult.orderId(), exchangeResult.status());
             }

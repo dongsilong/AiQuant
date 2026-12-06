@@ -30,7 +30,8 @@ public interface QuantExecutionRecordMapper extends BaseMapperPlus<QuantExecutio
                                    @Param("claimToken") String claimToken, @Param("now") LocalDateTime now);
 
     int markPaperCloseAccepted(@Param("id") Long id, @Param("credentialId") Long credentialId,
-                               @Param("idempotencyKey") String idempotencyKey, @Param("closePrice") java.math.BigDecimal closePrice,
+                               @Param("idempotencyKey") String idempotencyKey, @Param("positionId") Long positionId,
+                               @Param("targetQuantity") java.math.BigDecimal targetQuantity, @Param("closePrice") java.math.BigDecimal closePrice,
                                @Param("now") LocalDateTime now);
 
     int markAccepted(@Param("id") Long id, @Param("orderId") Long orderId, @Param("exchangeStatus") String exchangeStatus, @Param("now") LocalDateTime now);

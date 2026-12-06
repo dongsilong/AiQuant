@@ -138,15 +138,24 @@ public class ExecutionRecordService {
      */
     /** PAPER 平仓在确认前原子保存本地成交价格；PAPER 不存在交易所订单号。 */
     public void acceptedPaperClose(QuantExecutionRecord entity, java.math.BigDecimal closePrice) {
+        acceptedPaperClose(entity, closePrice, null, entity == null ? null : entity.getTargetQuantity());
+    }
+
+    public void acceptedPaperClose(QuantExecutionRecord entity, java.math.BigDecimal closePrice, Long positionId,
+                                   java.math.BigDecimal targetQuantity) {
         if (entity == null || entity.getId() == null || !"CLOSE".equalsIgnoreCase(entity.getOperationType())
-            || closePrice == null || closePrice.signum() <= 0) {
-            throw new IllegalArgumentException("PAPER 平仓成交事实无效");
+            || closePrice == null || closePrice.signum() <= 0 || targetQuantity == null || targetQuantity.signum() <= 0
+            || (entity.getStrategyInstanceId() == null && positionId == null)) {
+            throw new IllegalArgumentException("PAPER 平仓成交事实或持仓上下文无效");
         }
         LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
-        if (mapper.markPaperCloseAccepted(entity.getId(), entity.getCredentialId(), entity.getIdempotencyKey(), closePrice, now) != 1) {
-            throw new IllegalStateException("PAPER 平仓成交价格未能与确认状态原子持久化，禁止继续结算");
+        if (mapper.markPaperCloseAccepted(entity.getId(), entity.getCredentialId(), entity.getIdempotencyKey(),
+            positionId, targetQuantity, closePrice, now) != 1) {
+            throw new IllegalStateException("PAPER 平仓成交价格和持仓上下文未能与确认状态原子持久化，禁止继续结算");
         }
         entity.setPaperClosePrice(closePrice);
+        if (positionId != null) entity.setPositionId(positionId);
+        entity.setTargetQuantity(targetQuantity);
         entity.setExecutionStatus("CONFIRMED");
         entity.setExchangeOrderStatus("FILLED");
         entity.setUpdatedAt(now);

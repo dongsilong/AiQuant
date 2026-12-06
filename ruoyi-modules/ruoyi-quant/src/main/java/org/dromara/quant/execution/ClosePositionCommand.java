@@ -24,19 +24,27 @@ import java.math.BigDecimal;
  */
 public record ClosePositionCommand(Long credentialId, Long strategyId, Long strategyInstanceId, ExchangeGateway.Credential credential, String symbol, String side, String type,
                                    BigDecimal quantity, BigDecimal price, String positionSide, String idempotencyKey, String runMode, ExchangeGateway.SymbolRule symbolRule,
-                                   ExecutionSafetyContext safety, Long credentialRuntimeVersion, Long reservedExecutionRecordId, String reservationClaimToken, BigDecimal paperClosePrice) {
+                                   ExecutionSafetyContext safety, Long credentialRuntimeVersion, Long reservedExecutionRecordId, String reservationClaimToken, BigDecimal paperClosePrice, Long paperPositionId) {
+    public ClosePositionCommand(Long credentialId, Long strategyId, Long strategyInstanceId, ExchangeGateway.Credential credential, String symbol, String side,
+                                String type, BigDecimal quantity, BigDecimal price, String positionSide, String idempotencyKey, String runMode,
+                                ExchangeGateway.SymbolRule symbolRule, ExecutionSafetyContext safety, Long credentialRuntimeVersion,
+                                Long reservedExecutionRecordId, String reservationClaimToken, BigDecimal paperClosePrice) {
+        this(credentialId, strategyId, strategyInstanceId, credential, symbol, side, type, quantity, price, positionSide, idempotencyKey,
+            runMode, symbolRule, safety, credentialRuntimeVersion, reservedExecutionRecordId, reservationClaimToken, paperClosePrice, null);
+    }
+
     public ClosePositionCommand(Long credentialId, Long strategyId, Long strategyInstanceId, ExchangeGateway.Credential credential, String symbol, String side,
                                 String type, BigDecimal quantity, BigDecimal price, String positionSide, String idempotencyKey, String runMode,
                                 ExchangeGateway.SymbolRule symbolRule, ExecutionSafetyContext safety, Long credentialRuntimeVersion) {
         this(credentialId, strategyId, strategyInstanceId, credential, symbol, side, type, quantity, price, positionSide, idempotencyKey,
-            runMode, symbolRule, safety, credentialRuntimeVersion, null, null, null);
+            runMode, symbolRule, safety, credentialRuntimeVersion, null, null, null, null);
     }
 
     public ClosePositionCommand(Long credentialId, Long strategyId, Long strategyInstanceId, ExchangeGateway.Credential credential, String symbol, String side,
                                 String type, BigDecimal quantity, BigDecimal price, String positionSide, String idempotencyKey, String runMode,
                                 ExchangeGateway.SymbolRule symbolRule, ExecutionSafetyContext safety) {
         this(credentialId, strategyId, strategyInstanceId, credential, symbol, side, type, quantity, price, positionSide, idempotencyKey, runMode,
-            symbolRule, safety, null, null, null, null);
+            symbolRule, safety, null, null, null, null, null);
     }
     public ClosePositionCommand(Long credentialId, Long strategyId, Long strategyInstanceId, ExchangeGateway.Credential credential, String symbol, String side,
                                 String type, BigDecimal quantity, BigDecimal price, String positionSide, String idempotencyKey, String runMode,

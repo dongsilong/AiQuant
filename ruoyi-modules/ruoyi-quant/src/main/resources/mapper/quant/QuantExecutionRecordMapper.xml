@@ -21,11 +21,14 @@ WHERE id=#{id} AND credential_id=#{credentialId} AND strategy_id=#{strategyId}
   AND claim_until > #{now} AND exchange_order_id IS NULL]]></update>
     <update id="markPaperCloseAccepted" timeout="3"><![CDATA[UPDATE quant_execution_record
 SET execution_status='CONFIRMED', exchange_order_status='FILLED',
+    position_id=COALESCE(position_id,#{positionId}),
+    target_quantity=COALESCE(target_quantity,#{targetQuantity}),
     paper_close_price=#{closePrice}, updated_at=#{now}
 WHERE id=#{id} AND credential_id=#{credentialId}
   AND idempotency_key=#{idempotencyKey} AND operation_type='CLOSE'
   AND execution_status='PENDING' AND exchange_order_id IS NULL
   AND paper_close_price IS NULL
+  AND #{targetQuantity}>0 AND (#{positionId} IS NOT NULL OR strategy_instance_id IS NOT NULL)
   AND #{closePrice}>0]]></update>
     <update id="markAccepted" timeout="3"><![CDATA[UPDATE quant_execution_record
 SET execution_status='CONFIRMED', exchange_order_id=COALESCE(#{orderId},exchange_order_id),
