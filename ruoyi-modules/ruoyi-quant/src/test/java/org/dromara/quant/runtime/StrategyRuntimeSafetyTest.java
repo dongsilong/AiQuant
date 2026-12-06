@@ -343,6 +343,49 @@ class StrategyRuntimeSafetyTest {
     }
 
     @Test
+    void exchangeProtectedFlatWithoutVerifiedFillKeepsOrdinaryRecoveryGate() throws Exception {
+        Fixture f = fixture();
+        try {
+            var runtime = f.runtime;
+            var before = (QuantPosition) ReflectionTestUtils.getField(runtime, "position");
+            before.setUpdatedAt(java.time.LocalDateTime.now(java.time.ZoneOffset.UTC).minusMinutes(1));
+            var state = (QuantStrategyPositionState) ReflectionTestUtils.getField(runtime, "state");
+            var protection = f.protection;
+            when(protection.quiesceCycleProtections(3L, before)).thenReturn(true);
+            when(protection.cancelActiveProtectionOrders(3L, 4L, true)).thenReturn(true);
+            var reconciliation = (org.dromara.quant.reconcile.TradingReconciliationService)
+                ReflectionTestUtils.getField(f.service, "reconciliationService");
+            when(reconciliation.refreshSymbolPosition(any(), eq("BTCUSDT"), any()))
+                .thenReturn(List.of(new ExchangeGateway.PositionSnapshot("BTCUSDT", "BOTH", BigDecimal.ZERO,
+                    BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO,
+                    10, null, null)));
+            var positionMapper = (org.dromara.quant.position.mapper.QuantPositionMapper)
+                ReflectionTestUtils.getField(f.service, "positionMapper");
+            when(positionMapper.selectList(any())).thenReturn(List.of());
+            var stateService = (StrategyPositionStateService) ReflectionTestUtils.getField(f.service, "stateService");
+
+            Boolean handled = ReflectionTestUtils.invokeMethod(f.service, "handleExchangeProtectedExit", runtime,
+                new org.dromara.quant.strategy.StrategyContext("BTCUSDT", "LONG", new BigDecimal("100"),
+                    new BigDecimal("90"), null, Instant.now(), false, Instant.now(), BigDecimal.ONE, BigDecimal.ONE),
+                new org.dromara.quant.strategy.ExitSignal("STOP_LOSS", BigDecimal.ONE, "test", false, "STOP_MARKET"));
+
+            assertTrue(handled);
+            assertEquals("CLOSED", state.getStatus());
+            assertEquals(BigDecimal.ZERO, state.getPositionQty());
+            assertTrue(state.getOtherRecoveryRequired());
+            assertTrue(state.getOtherUnsafeRecovery());
+            assertTrue(state.getRecoveryRequired());
+            assertTrue(state.getUnsafeRecovery());
+            verify(stateService).updateOtherRecoveryState(state.getId(), true, true);
+            verify(stateService).markClosedPreservingRecovery(state);
+            verify(stateService, never()).markClosed(state);
+            verify(protection).cancelActiveProtectionOrders(3L, 4L, true);
+        } finally {
+            ReflectionTestUtils.invokeMethod(f.service, "closeRuntime", f.runtime);
+        }
+    }
+
+    @Test
     void staleMarketRestPriceEvaluatesOnlyExistingPositionExitSignals() throws Exception {
         Fixture f = fixture();
         try {
