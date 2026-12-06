@@ -3062,3 +3062,11 @@ GitHub Actions：
 
 - 总体实施进度仍为 39.3%，按 12 阶段等权计算：`(4 + 0.72) / 12`。
 - 完整阶段验收进度仍为 33.3%；阶段 4 未完成最终验收。
+
+
+### 5BA 补充验证记录
+
+- Run 427（47610787135，代码 SHA `77d7de0de2f187f541dc0f3647e9769d95f22ff4`）SUCCESS。
+- Run 428（47610821269，代码 SHA `7ff0fffd4a126e921d36ecadd242a167f6f26e3f`）SUCCESS；Java 25 编译及 97 项定向测试通过，0 failures、0 errors、0 skipped。
+- 本次 CI 覆盖现有 `ManualCloseDispatchBoundaryTest`、执行恢复、平仓通知、保护单和 `KlineSlopeRateStrategyTest` 等回归用例；没有新增 `StrategyManualCloseApplicationService` 的直接单元测试，因此只能确认编译和既有回归通过，不能视为请求权限矩阵已完整测试。
+- 代码验证已通过；数据库 RESERVED 扫描补偿、ActiveRuntime 直接测试和保护单取消顺序仍是 4E-3C 的后续任务。
