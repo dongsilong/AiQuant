@@ -13,6 +13,7 @@ import org.mybatis.spring.SqlSessionFactoryBean;
 import org.mybatis.spring.SqlSessionTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -44,6 +45,8 @@ class StrategyFillAllocationServiceTest {
         var bean = new SqlSessionFactoryBean();
         bean.setDataSource(ds);
         bean.setConfiguration(config);
+        bean.setMapperLocations(new PathMatchingResourcePatternResolver()
+            .getResources("classpath*:mapper/quant/StrategyFillAllocationMapper.xml"));
         var mapper = new SqlSessionTemplate(Objects.requireNonNull(bean.getObject())).getMapper(StrategyFillAllocationMapper.class);
         var intents = Mockito.mock(StrategyOrderIntentMapper.class);
         Mockito.when(intents.find(2L, "BTCUSDT", 99L)).thenReturn(Map.of(
