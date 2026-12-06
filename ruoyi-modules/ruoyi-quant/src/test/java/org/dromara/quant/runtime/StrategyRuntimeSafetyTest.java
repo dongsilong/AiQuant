@@ -198,6 +198,38 @@ class StrategyRuntimeSafetyTest {
     }
 
     @Test
+    void partialPositionReconciliationUpdatesRemainingQuantityWithoutChangingInitialQuantity() throws Exception {
+        Fixture f = fixture();
+        try {
+            var runtime = f.runtime;
+            var state = (QuantStrategyPositionState) ReflectionTestUtils.getField(runtime, "state");
+            state.setPositionId(4L);
+            state.setPositionCycleKey("cycle-1");
+            state.setInitialPositionQty(new BigDecimal("1.0"));
+            state.setPositionQty(BigDecimal.ONE);
+            state.setStatus("OPEN");
+            var remaining = new QuantPosition();
+            remaining.setId(4L);
+            remaining.setSymbol("BTCUSDT");
+            remaining.setPositionSide("LONG");
+            remaining.setEntryPrice(new BigDecimal("100"));
+            remaining.setQuantity(new BigDecimal("0.4"));
+            ReflectionTestUtils.setField(runtime, "position", remaining);
+
+            ReflectionTestUtils.invokeMethod(f.service, "syncRuntimeStateWithPosition", runtime);
+
+            assertEquals(new BigDecimal("0.4"), state.getPositionQty());
+            assertEquals(new BigDecimal("1.0"), state.getInitialPositionQty());
+            assertEquals("cycle-1", state.getPositionCycleKey());
+            assertEquals(4L, state.getPositionId());
+            assertEquals("OPEN", state.getStatus());
+            verify((StrategyPositionStateService) ReflectionTestUtils.getField(f.service, "stateService")).save(state);
+        } finally {
+            ReflectionTestUtils.invokeMethod(f.service, "closeRuntime", f.runtime);
+        }
+    }
+
+    @Test
     void confirmedFullCloseCleansProtectionBeforeMarkingStateClosed() throws Exception {
         Fixture f = fixture();
         try {
