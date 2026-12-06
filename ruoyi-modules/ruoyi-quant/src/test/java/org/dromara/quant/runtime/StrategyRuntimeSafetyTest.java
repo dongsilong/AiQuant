@@ -3794,7 +3794,7 @@ class StrategyRuntimeSafetyTest {
             var latest = new QuantExecutionRecord();
             latest.setId(91L);
             latest.setExecutionStatus("CONFIRMED");
-            var records = (org.dromara.quant.execution.QuantExecutionRecordService)
+            var records = (org.dromara.quant.execution.ExecutionRecordService)
                 ReflectionTestUtils.getField(f.service, "executionRecordService");
             when(records.findById(91L)).thenReturn(latest);
 
