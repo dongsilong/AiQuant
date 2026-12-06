@@ -16,15 +16,15 @@ public interface StrategyPositionReviewMapper {
                 @Param("cycleKey") String cycleKey, @Param("symbol") String symbol,
                 @Param("reviewType") String reviewType, @Param("tradeId") Long tradeId,
                 @Param("orderId") Long orderId, @Param("requesterId") long requesterId,
-                @Param("evidenceHash") String evidenceHash, @Param("detailHash") String detailHash);
+                @Param("evidenceHash") String evidenceHash, @Param("detailHash") String detailHash, @Param("superAdmin") boolean superAdmin);
 
     Map<String, Object> findCase(@Param("caseId") long caseId);
 
     int approve(@Param("caseId") long caseId, @Param("reviewerId") long reviewerId,
-                @Param("evidenceHash") String evidenceHash);
+                @Param("evidenceHash") String evidenceHash, @Param("actorId") long actorId, @Param("superAdmin") boolean superAdmin);
 
     int reject(@Param("caseId") long caseId, @Param("reviewerId") long reviewerId,
-               @Param("evidenceHash") String evidenceHash);
+               @Param("evidenceHash") String evidenceHash, @Param("actorId") long actorId, @Param("superAdmin") boolean superAdmin);
 
     int appendAudit(@Param("auditId") long auditId, @Param("caseId") long caseId,
                     @Param("actorId") long actorId, @Param("action") String action,
