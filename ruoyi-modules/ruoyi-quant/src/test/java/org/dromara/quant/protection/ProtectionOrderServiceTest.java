@@ -1687,11 +1687,12 @@ class ProtectionOrderServiceTest {
         when(mapper.selectList(any())).thenAnswer(call -> "WORKING".equals(old.getStatus()) ? List.of(old) : List.of());
         when(gateway.queryProtectionOrder(any(), any(), any(), any(), any())).thenAnswer(call -> {
             String clientOrderId = call.getArgument(2);
+            Long exchangeOrderId = call.getArgument(1);
             if (old.getClientOrderId().equals(clientOrderId)) {
                 boolean firstQuery = oldOrderQueries.getAndIncrement() == 0;
-                return snapshot(55L, clientOrderId, old.getQuantity(), firstQuery ? "NEW" : "CANCELED", BigDecimal.ZERO, old.getStopPrice());
+                return snapshot(exchangeOrderId, clientOrderId, old.getQuantity(), firstQuery ? "NEW" : "CANCELED", BigDecimal.ZERO, old.getStopPrice());
             }
-            return snapshot(66L, replacementRequest.get(), "NEW", BigDecimal.ZERO);
+            return snapshot(exchangeOrderId, replacementRequest.get(), clientOrderId, "NEW", BigDecimal.ZERO);
         });
         when(gateway.placeProtectionOrder(any())).thenAnswer(call -> {
             var request = call.<ExchangeGateway.ProtectionOrderRequest>getArgument(0);
@@ -1718,11 +1719,12 @@ class ProtectionOrderServiceTest {
         when(mapper.selectList(any())).thenAnswer(call -> "WORKING".equals(old.getStatus()) ? List.of(old) : List.of());
         when(gateway.queryProtectionOrder(any(), any(), any(), any(), any())).thenAnswer(call -> {
             String clientOrderId = call.getArgument(2);
+            Long exchangeOrderId = call.getArgument(1);
             if (old.getClientOrderId().equals(clientOrderId)) {
                 boolean firstQuery = oldOrderQueries.getAndIncrement() == 0;
-                return snapshot(55L, clientOrderId, old.getQuantity(), firstQuery ? "NEW" : "CANCELED", BigDecimal.ZERO, old.getStopPrice());
+                return snapshot(exchangeOrderId, clientOrderId, old.getQuantity(), firstQuery ? "NEW" : "CANCELED", BigDecimal.ZERO, old.getStopPrice());
             }
-            return snapshot(66L, replacementRequest.get(), "NEW", BigDecimal.ZERO);
+            return snapshot(exchangeOrderId, replacementRequest.get(), clientOrderId, "NEW", BigDecimal.ZERO);
         });
         when(gateway.placeProtectionOrder(any())).thenAnswer(call -> {
             var request = call.<ExchangeGateway.ProtectionOrderRequest>getArgument(0);
@@ -2247,8 +2249,8 @@ class ProtectionOrderServiceTest {
             true, false);
     }
 
-    private ExchangeGateway.ProtectionOrderSnapshot snapshot(Long id, ExchangeGateway.ProtectionOrderRequest request, String status, BigDecimal filled) {
-        return new ExchangeGateway.ProtectionOrderSnapshot(request.symbol(), id, request.clientOrderId(), status, request.side(), request.positionSide(),
+    private ExchangeGateway.ProtectionOrderSnapshot snapshot(Long id, ExchangeGateway.ProtectionOrderRequest request, String clientOrderId, String status, BigDecimal filled) {
+        return new ExchangeGateway.ProtectionOrderSnapshot(request.symbol(), id, clientOrderId, status, request.side(), request.positionSide(),
             request.orderType(), request.quantity(), request.stopPrice(), Instant.now(), filled, true, false);
     }
 
