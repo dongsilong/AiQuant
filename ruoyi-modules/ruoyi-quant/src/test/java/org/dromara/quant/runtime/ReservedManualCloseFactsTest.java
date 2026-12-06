@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -74,6 +75,18 @@ class ReservedManualCloseFactsTest {
         facts.record.setTargetQuantity(new BigDecimal("1.01"));
 
         assertFalse(matches(facts));
+    }
+
+    @Test
+    void recoveredPartialCloseUsesConfirmedRemainingPositionQuantity() {
+        QuantStrategyPositionState state = new QuantStrategyPositionState();
+        state.setPositionQty(new BigDecimal("1.00"));
+        QuantPosition remaining = new QuantPosition();
+        remaining.setQuantity(new BigDecimal("0.40"));
+
+        StrategyRuntimeService.syncRecoveredClosePositionQuantity(state, remaining);
+
+        assertEquals(0, new BigDecimal("0.40").compareTo(state.getPositionQty()));
     }
 
     private static boolean matches(Facts facts) {
