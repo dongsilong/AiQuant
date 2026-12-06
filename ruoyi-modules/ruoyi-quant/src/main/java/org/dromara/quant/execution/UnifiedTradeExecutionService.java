@@ -235,7 +235,8 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
                 || !java.util.Objects.equals(reservedRecord.getStrategyInstanceId(), command.strategyInstanceId())
                 || !java.util.Objects.equals(reservedRecord.getSymbol(), command.symbol())
                 || !java.util.Objects.equals(reservedRecord.getIdempotencyKey(), command.idempotencyKey())
-                || !java.util.Objects.equals(reservedRecord.getTargetQuantity(), command.quantity())
+                || reservedRecord.getTargetQuantity() == null || command.quantity() == null
+                || reservedRecord.getTargetQuantity().compareTo(command.quantity()) != 0
                 || !"RESERVED".equalsIgnoreCase(reservedRecord.getExecutionStatus())
                 || !command.reservationClaimToken().equals(reservedRecord.getClaimToken())) {
                 throw new IllegalStateException("人工平仓预留记录与当前执行命令不匹配");
