@@ -85,6 +85,7 @@ WHERE credential_id=#{credentialId} AND symbol=#{symbol}
   AND build_dirty_version=#{dirtyVersion}
   AND build_generation=#{generation}
   AND build_token=#{buildToken}
+  AND build_lease_until>UTC_TIMESTAMP(3)
 ]]></update>
 
     <update id="releaseProjectionBuild" timeout="3"><![CDATA[
