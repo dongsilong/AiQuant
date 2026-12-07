@@ -260,6 +260,74 @@ class TradeCycleProjectionMySqlIntegrationTest {
     }
 
     @Test
+    void inactiveGenerationCleanupPreservesActiveAndBuildingGenerations() {
+        JdbcTemplate jdbc = new JdbcTemplate(dataSource);
+        var mapper = sqlSession.getMapper(TradeCycleMapper.class);
+        jdbc.update("""
+            INSERT INTO quant_credential (id,account_name,effective_time)
+            VALUES (10,'Generation cleanup test', '2026-01-01 00:00:00.000')
+            """);
+        jdbc.update("""
+            INSERT INTO quant_trade_cycle_scope
+                (credential_id,symbol,active_projection_generation,build_generation,dirty_version,projected_version,projection_status)
+            VALUES (10,'BTCUSDT',2,4,8,8,'BUILDING')
+            """);
+
+        var openedAt = LocalDateTime.of(2026, 12, 6, 0, 0);
+        insertProjectedCycle(jdbc, 920L, 0L, "cleanup-cycle-0", "EXCHANGE", openedAt);
+        insertProjectedCycle(jdbc, 921L, 2L, "cleanup-cycle-2", "EXCHANGE", openedAt);
+        insertProjectedCycle(jdbc, 922L, 3L, "cleanup-cycle-3", "EXCHANGE", openedAt);
+        insertProjectedCycle(jdbc, 923L, 4L, "cleanup-cycle-4", "EXCHANGE", openedAt);
+        insertProjectedCloseFill(jdbc, 930L, 920L, 0L, 800L, openedAt);
+        insertProjectedCloseFill(jdbc, 931L, 921L, 2L, 800L, openedAt);
+        insertProjectedCloseFill(jdbc, 932L, 922L, 3L, 800L, openedAt);
+        insertProjectedCloseFill(jdbc, 933L, 923L, 4L, 800L, openedAt);
+
+        assertEquals(1, mapper.selectScopesWithInactiveGenerations(20).size());
+        var transaction = new org.springframework.transaction.support.TransactionTemplate(
+            new DataSourceTransactionManager(dataSource));
+        transaction.executeWithoutResult(status -> {
+            assertEquals(4L, ((Number) mapper.lockScope(10L, "BTCUSDT").get("buildGeneration")).longValue());
+            assertEquals(2, mapper.deleteInactiveCycleFillsBatch(10L, "BTCUSDT", 1000));
+            assertEquals(2, mapper.deleteInactiveCyclesBatch(10L, "BTCUSDT", 1000));
+        });
+
+        assertEquals(1, jdbc.queryForObject(
+            "SELECT COUNT(*) FROM quant_trade_cycle WHERE credential_id=10 AND symbol='BTCUSDT' AND projection_generation=2",
+            Integer.class));
+        assertEquals(1, jdbc.queryForObject(
+            "SELECT COUNT(*) FROM quant_trade_cycle_fill WHERE credential_id=10 AND symbol='BTCUSDT' AND projection_generation=2",
+            Integer.class));
+        assertEquals(1, jdbc.queryForObject(
+            "SELECT COUNT(*) FROM quant_trade_cycle WHERE credential_id=10 AND symbol='BTCUSDT' AND projection_generation=4",
+            Integer.class));
+        assertEquals(1, jdbc.queryForObject(
+            "SELECT COUNT(*) FROM quant_trade_cycle_fill WHERE credential_id=10 AND symbol='BTCUSDT' AND projection_generation=4",
+            Integer.class));
+        assertEquals(0, jdbc.queryForObject(
+            "SELECT COUNT(*) FROM quant_trade_cycle WHERE credential_id=10 AND symbol='BTCUSDT' AND projection_generation IN (0,3)",
+            Integer.class));
+        assertEquals(0, jdbc.queryForObject(
+            "SELECT COUNT(*) FROM quant_trade_cycle_fill WHERE credential_id=10 AND symbol='BTCUSDT' AND projection_generation IN (0,3)",
+            Integer.class));
+
+        jdbc.update("""
+            UPDATE quant_trade_cycle_scope
+            SET build_generation=NULL,build_dirty_version=NULL,build_token=NULL,build_lease_until=NULL
+            WHERE credential_id=10 AND symbol='BTCUSDT'
+            """);
+        assertEquals(1, mapper.deleteInactiveCycleFillsBatch(10L, "BTCUSDT", 1000));
+        assertEquals(1, mapper.deleteInactiveCyclesBatch(10L, "BTCUSDT", 1000));
+        assertEquals(0, jdbc.queryForObject(
+            "SELECT COUNT(*) FROM quant_trade_cycle WHERE credential_id=10 AND symbol='BTCUSDT' AND projection_generation=4",
+            Integer.class));
+        assertEquals(0, jdbc.queryForObject(
+            "SELECT COUNT(*) FROM quant_trade_cycle_fill WHERE credential_id=10 AND symbol='BTCUSDT' AND projection_generation=4",
+            Integer.class));
+        assertTrue(mapper.selectScopesWithInactiveGenerations(20).isEmpty());
+    }
+
+    @Test
     void generationBuildLeaseIsExclusiveAndFencesExpiredOrDirtyWorkers() {
         JdbcTemplate jdbc = new JdbcTemplate(dataSource);
         var mapper = sqlSession.getMapper(TradeCycleMapper.class);
