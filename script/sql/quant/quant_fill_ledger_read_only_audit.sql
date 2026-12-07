@@ -1,0 +1,115 @@
+-- Read-only cross-ledger audit for quant_trade, raw exchange fill journal and strategy allocation.
+-- Run after V20261207_01__strategy_fill_financial_precision.sql.
+-- Every comparison is per fill and keeps commission assets separate. This script performs no writes.
+
+-- A. Matching main-ledger and strategy-allocation rows with immutable fact differences.
+SELECT t.credential_id, t.symbol, t.exchange_trade_id,
+       t.quantity AS trade_qty, a.allocated_qty,
+       t.price AS trade_price, a.allocated_price,
+       t.commission AS trade_fee, a.allocated_fee,
+       t.commission_asset AS trade_fee_asset, a.allocated_fee_asset,
+       t.realized_pnl AS trade_realized_pnl, a.realized_pnl AS allocated_realized_pnl,
+       t.exchange_order_id AS trade_order_id, a.exchange_order_id AS allocated_order_id,
+       t.side AS trade_side, a.side AS allocated_side,
+       t.position_side AS trade_position_side, a.position_side AS allocated_position_side
+FROM quant_trade t
+INNER JOIN quant_strategy_fill_allocation a
+   ON a.credential_id = t.credential_id
+  AND a.symbol = t.symbol
+  AND a.exchange_trade_id = t.exchange_trade_id
+WHERE NOT (t.quantity <=> a.allocated_qty)
+   OR NOT (t.price <=> a.allocated_price)
+   OR NOT (t.commission <=> a.allocated_fee)
+   OR NOT (UPPER(t.commission_asset) <=> UPPER(a.allocated_fee_asset))
+   OR NOT (t.realized_pnl <=> a.realized_pnl)
+   OR NOT (t.exchange_order_id <=> a.exchange_order_id)
+   OR NOT (UPPER(t.side) <=> UPPER(a.side))
+   OR NOT (UPPER(t.position_side) <=> UPPER(a.position_side))
+ORDER BY t.credential_id, t.symbol, t.exchange_trade_id;
+
+-- B. ATTRIBUTED raw facts that differ from, or have no matching, main-ledger facts.
+SELECT j.credential_id, j.symbol, j.exchange_trade_id,
+       j.quantity AS journal_qty, t.quantity AS trade_qty,
+       j.price AS journal_price, t.price AS trade_price,
+       j.commission AS journal_fee, t.commission AS trade_fee,
+       j.commission_asset AS journal_fee_asset, t.commission_asset AS trade_fee_asset,
+       j.realized_pnl AS journal_realized_pnl, t.realized_pnl AS trade_realized_pnl
+FROM quant_strategy_fill_journal j
+LEFT JOIN quant_trade t
+   ON t.credential_id = j.credential_id
+  AND t.symbol = j.symbol
+  AND t.exchange_trade_id = j.exchange_trade_id
+WHERE j.attribution_status = 'ATTRIBUTED'
+  AND (
+       t.id IS NULL
+       OR NOT (j.exchange_order_id <=> t.exchange_order_id)
+       OR NOT (j.side <=> t.side)
+       OR NOT (j.position_side <=> t.position_side)
+       OR NOT (j.quantity <=> t.quantity)
+       OR NOT (j.price <=> t.price)
+       OR NOT (j.commission <=> t.commission)
+       OR NOT (UPPER(j.commission_asset) <=> UPPER(t.commission_asset))
+       OR NOT (j.realized_pnl <=> t.realized_pnl)
+       OR NOT (j.trade_time <=> t.trade_time)
+  )
+ORDER BY j.credential_id, j.symbol, j.exchange_trade_id;
+
+-- C. Strategy-owned main-ledger fills without an exact strategy allocation.
+-- Rows with only one ownership field populated are included for review, not silently ignored.
+SELECT t.credential_id, t.strategy_id, t.strategy_instance_id,
+       t.symbol, t.exchange_trade_id, t.exchange_order_id,
+       t.side, t.position_side, t.quantity, t.price, t.trade_time,
+       CASE
+           WHEN t.strategy_id IS NULL OR t.strategy_instance_id IS NULL THEN 'PARTIAL_STRATEGY_OWNERSHIP'
+           ELSE 'MISSING_STRATEGY_ALLOCATION'
+       END AS audit_reason
+FROM quant_trade t
+LEFT JOIN quant_strategy_fill_allocation a
+   ON a.credential_id = t.credential_id
+  AND a.symbol = t.symbol
+  AND a.exchange_trade_id = t.exchange_trade_id
+WHERE (t.strategy_id IS NOT NULL OR t.strategy_instance_id IS NOT NULL)
+  AND a.id IS NULL
+ORDER BY t.credential_id, t.symbol, t.exchange_trade_id;
+
+-- D. Strategy allocations without an exact main-ledger fill.
+SELECT a.credential_id, a.strategy_id, a.strategy_instance_id,
+       a.symbol, a.exchange_trade_id, a.exchange_order_id,
+       a.side, a.position_side, a.fill_role, a.position_cycle_key,
+       a.allocated_qty, a.allocated_price, a.allocated_fee, a.allocated_fee_asset,
+       a.realized_pnl, a.trade_time
+FROM quant_strategy_fill_allocation a
+LEFT JOIN quant_trade t
+   ON t.credential_id = a.credential_id
+  AND t.symbol = a.symbol
+  AND t.exchange_trade_id = a.exchange_trade_id
+WHERE t.id IS NULL
+ORDER BY a.credential_id, a.symbol, a.exchange_trade_id;
+
+-- E. Raw-journal TradeId collisions across symbols within one credential.
+-- Binance TradeId scope must not be assumed; any result needs exchange-fact review.
+SELECT j.credential_id, j.exchange_trade_id,
+       COUNT(DISTINCT j.symbol) AS journal_symbol_count,
+       GROUP_CONCAT(DISTINCT j.symbol ORDER BY j.symbol SEPARATOR ',') AS journal_symbols,
+       MAX(t.symbol) AS main_ledger_symbol
+FROM quant_strategy_fill_journal j
+LEFT JOIN quant_trade t
+   ON t.credential_id = j.credential_id
+  AND t.exchange_trade_id = j.exchange_trade_id
+GROUP BY j.credential_id, j.exchange_trade_id
+HAVING COUNT(DISTINCT j.symbol) > 1
+    OR (MAX(t.symbol) IS NOT NULL
+        AND COUNT(DISTINCT CASE WHEN j.symbol <> t.symbol THEN j.symbol END) > 0)
+ORDER BY j.credential_id, j.exchange_trade_id;
+
+-- F. Raw fill status backlog and missing financial-fact counts.
+-- NULL is UNKNOWN, never an implicit zero; fee totals must remain grouped by asset.
+SELECT attribution_status, COUNT(*) AS fill_count,
+       SUM(commission IS NULL) AS missing_commission,
+       SUM(commission_asset IS NULL) AS missing_commission_asset,
+       SUM(realized_pnl IS NULL) AS missing_realized_pnl,
+       MIN(trade_time) AS first_trade_time,
+       MAX(trade_time) AS last_trade_time
+FROM quant_strategy_fill_journal
+GROUP BY attribution_status
+ORDER BY attribution_status;
