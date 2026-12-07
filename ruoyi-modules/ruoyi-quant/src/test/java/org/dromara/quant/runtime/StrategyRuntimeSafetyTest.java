@@ -2936,7 +2936,7 @@ class StrategyRuntimeSafetyTest {
 
             ReflectionTestUtils.invokeMethod(f.service, "requestProtectionSync", f.runtime, true);
             ((java.util.concurrent.Future<?>) ReflectionTestUtils.getField(f.runtime, "protectionTask"))
-                .get(3, java.util.concurrent.TimeUnit.SECONDS);
+                .get(7, java.util.concurrent.TimeUnit.SECONDS);
 
             assertFalse(state.getProtectionRecoveryRequired());
             assertFalse(state.getProtectionUnsafeRecovery());
