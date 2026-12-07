@@ -346,6 +346,32 @@ jobs:
             exit 46
           fi
 
+          mysql --host=127.0.0.1 --user=root -e "DROP DATABASE IF EXISTS quant_cycle_generation_row_version_test; CREATE DATABASE quant_cycle_generation_row_version_test"
+          mysql --host=127.0.0.1 --user=root quant_cycle_generation_row_version_test <<'SQL'
+          CREATE TABLE quant_trade_cycle_scope (
+              credential_id BIGINT NOT NULL,
+              symbol VARCHAR(32) NOT NULL,
+              dirty_version BIGINT NOT NULL DEFAULT 0,
+              projected_version BIGINT NOT NULL DEFAULT 0,
+              projection_status VARCHAR(16) NOT NULL DEFAULT 'PENDING',
+              PRIMARY KEY (credential_id,symbol)
+          ) ENGINE=InnoDB;
+          CREATE TABLE quant_trade_cycle (id BIGINT NOT NULL PRIMARY KEY) ENGINE=InnoDB;
+          CREATE TABLE quant_trade_cycle_fill (id BIGINT NOT NULL PRIMARY KEY) ENGINE=InnoDB;
+          SQL
+          for i in $(seq 1 64); do
+            printf 'ALTER TABLE quant_trade_cycle_scope ADD COLUMN ci_row_version_%02d INT NULL, ALGORITHM=INSTANT;\n' "$i"
+          done | mysql --host=127.0.0.1 --user=root quant_cycle_generation_row_version_test
+          if ! mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_cycle_generation_row_version_test < script/sql/quant/quant_trade_cycle_generation_migration_preflight.sql > /tmp/quant-trade-cycle-generation-preflight-row-version-limit.out; then
+            echo "Row-version-limit migration preflight SQL failed to execute"
+            exit 47
+          fi
+          if ! awk -F '\\t' '$1 == "quant_trade_cycle_scope" && $2 == "64" && $3 == "6" && $4 == "0" && $5 == "6" && $6 == "70" && $7 == "BLOCK" { found=1 } END { exit !found }' /tmp/quant-trade-cycle-generation-preflight-row-version-limit.out; then
+            cat /tmp/quant-trade-cycle-generation-preflight-row-version-limit.out
+            echo "Generation preflight did not block 64 existing INSTANT row versions plus six required columns"
+            exit 48
+          fi
+
           mysql --host=127.0.0.1 --user=root quant_cycle_generation_migration_test < script/sql/quant/V20261207_02__trade_cycle_projection_generation.sql
           mysql --host=127.0.0.1 --user=root quant_cycle_generation_migration_test < script/sql/quant/V20261207_02__trade_cycle_projection_generation.sql
 
