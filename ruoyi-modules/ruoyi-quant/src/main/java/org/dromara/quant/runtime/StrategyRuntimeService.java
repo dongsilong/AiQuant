@@ -5141,7 +5141,8 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
                 }
                 long applyStartedAt = System.nanoTime();
                 try {
-                    return applyPendingExecution(runtime, execution, order, snapshots, closedOpenProven, closedCloseProven, closeNotExecutedProven);
+                    return applyPendingExecution(runtime, execution, order, snapshots, closedOpenProven, closedCloseProven,
+                        closeNotExecutedProven, historicalOrderAbsenceConfirmed);
                 } finally {
                     timing.stateApplyMs += pendingExecutionElapsedMillis(applyStartedAt);
                 }
@@ -5567,6 +5568,14 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
     private boolean applyPendingExecution(ActiveRuntime runtime, QuantExecutionRecord execution, ExchangeGateway.OrderSnapshot order,
                                           List<ExchangeGateway.PositionSnapshot> snapshots, boolean closedOpenProven,
                                           boolean closedCloseProven, boolean closeNotExecutedProven) {
+        return applyPendingExecution(runtime, execution, order, snapshots, closedOpenProven, closedCloseProven,
+            closeNotExecutedProven, false);
+    }
+
+    private boolean applyPendingExecution(ActiveRuntime runtime, QuantExecutionRecord execution, ExchangeGateway.OrderSnapshot order,
+                                          List<ExchangeGateway.PositionSnapshot> snapshots, boolean closedOpenProven,
+                                          boolean closedCloseProven, boolean closeNotExecutedProven,
+                                          boolean historicalOrderAbsenceConfirmed) {
         if (!runtime.hasPendingAction() || runtime.state == null) {
             return false;
         }
@@ -5670,6 +5679,53 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
                 && p.quantity() != null && p.quantity().signum() == 0)) {
                 // 仅在账户空仓、完整成交数量与原持仓完全吻合且普通活动订单为空后，才允许结束未知退出。
                 BigDecimal recoveredPositionQty = runtime.state.getPositionQty();
+                if ("MANUAL_CLOSE".equalsIgnoreCase(runtime.state.getPendingAction())) {
+                    boolean closeAbsenceAlreadyVerified = execution != null
+                        && executionRecordService.hasVerifiedCloseAbsence(execution);
+                    boolean manualCloseIdentityMatches = execution != null
+                        && "CLOSE".equalsIgnoreCase(execution.getOperationType())
+                        && execution.getExchangeOrderId() == null
+                        && (execution.getExchangeOrderStatus() == null || execution.getExchangeOrderStatus().isBlank())
+                        && Objects.equals(execution.getCredentialId(), runtime.credential.getId())
+                        && Objects.equals(execution.getStrategyInstanceId(), runtime.instance.getId())
+                        && Objects.equals(execution.getSymbol(), runtime.symbol.getSymbol())
+                        && Objects.equals(execution.getPositionId(), runtime.state.getPositionId())
+                        && Objects.equals(execution.getPositionCycleKey(), runtime.state.getPositionCycleKey())
+                        && Objects.equals(execution.getIdempotencyKey(), runtime.state.getPendingIdempotencyKey())
+                        && Objects.equals(execution.getClientOrderId(), runtime.state.getPendingClientOrderId());
+                    if (!manualCloseIdentityMatches
+                        || !closeAbsenceAlreadyVerified && !historicalOrderAbsenceConfirmed
+                            && !executionRecordService.hasVerifiedAbsencePending(execution)) {
+                        updateOtherRecoveryState(runtime.state, true, true);
+                        stateService.save(runtime.state);
+                        log.warn("未知人工平仓订单未取得完整缺失证明，禁止仅凭空仓成交总量清除人工恢复门禁 instanceId={} symbol={} executionId={} historicalOrderAbsent={}",
+                            runtime.instance.getId(), runtime.symbol.getSymbol(), execution == null ? null : execution.getId(),
+                            historicalOrderAbsenceConfirmed);
+                        return true;
+                    }
+                    ProtectionOrderJournalService.ConfirmedProtectionFill protectionFill =
+                        confirmedManualCloseProtectionFill(runtime, execution, recoveredPositionQty);
+                    if (protectionFill == null || protectionFill.quantity().compareTo(recoveredPositionQty) != 0) {
+                        updateOtherRecoveryState(runtime.state, true, true);
+                        stateService.save(runtime.state);
+                        log.warn("未知人工平仓订单导致空仓，但完整保护子订单成交无法精确覆盖原持仓数量，继续保留人工恢复门禁 instanceId={} symbol={} executionId={} positionQuantity={}",
+                            runtime.instance.getId(), runtime.symbol.getSymbol(), execution.getId(), recoveredPositionQty);
+                        return true;
+                    }
+                    notifyConcurrentProtectionFillSafely(runtime, protectionFill);
+                    if (!closeAbsenceAlreadyVerified) {
+                        closeAbsenceAlreadyVerified = executionRecordService.recordVerifiedCloseAbsence(execution,
+                            "完整保护子订单成交精确覆盖本持仓周期全部减仓，且交易所订单/成交历史完整核验未发现人工平仓成交",
+                            LocalDateTime.now(java.time.ZoneOffset.UTC));
+                    }
+                    if (!closeAbsenceAlreadyVerified && !executionRecordService.hasVerifiedCloseAbsence(execution)) {
+                        updateOtherRecoveryState(runtime.state, true, true);
+                        stateService.save(runtime.state);
+                        log.info("保护子订单已证明完整平仓，人工平仓订单缺失证明尚未成熟，继续保留恢复门禁 instanceId={} symbol={} executionId={}",
+                            runtime.instance.getId(), runtime.symbol.getSymbol(), execution.getId());
+                        return true;
+                    }
+                }
                 if (!cancelStaleProtection(runtime)) {
                     return true;
                 }
