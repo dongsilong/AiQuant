@@ -1,0 +1,233 @@
+package org.dromara.quant.execution;
+
+import org.apache.ibatis.builder.xml.XMLMapperBuilder;
+import org.apache.ibatis.mapping.Environment;
+import org.apache.ibatis.session.SqlSessionFactory;
+import org.apache.ibatis.session.SqlSessionFactoryBuilder;
+import org.apache.ibatis.transaction.managed.SpringManagedTransactionFactory;
+import org.dromara.quant.account.mapper.TradeCycleMapper;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.mybatis.spring.SqlSessionTemplate;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+
+import javax.sql.DataSource;
+import java.io.InputStream;
+import java.sql.Connection;
+import java.sql.Statement;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+@Tag("dev")
+@EnabledIfEnvironmentVariable(named = "QUANT_MYSQL_URL", matches = ".+")
+class TradeCycleProjectionMySqlIntegrationTest {
+    private DataSource dataSource;
+    private String databaseName;
+    private SqlSessionTemplate sqlSession;
+
+    @BeforeEach
+    void setUp() throws Exception {
+        String sourceUrl = System.getenv("QUANT_MYSQL_URL");
+        databaseName = "quant_cycle_it_" + UUID.randomUUID().toString().replace("-", "");
+        int query = sourceUrl.indexOf('?');
+        int slash = sourceUrl.lastIndexOf('/', query < 0 ? sourceUrl.length() : query);
+        String testUrl = sourceUrl.substring(0, slash + 1) + databaseName
+            + (query < 0 ? "" : sourceUrl.substring(query));
+        var admin = new DriverManagerDataSource("com.mysql.cj.jdbc.Driver", sourceUrl,
+            System.getenv("QUANT_MYSQL_USER"), System.getenv("QUANT_MYSQL_PASSWORD"));
+        try (Connection connection = admin.getConnection(); Statement statement = connection.createStatement()) {
+            statement.execute("CREATE DATABASE " + databaseName);
+        }
+        dataSource = new DriverManagerDataSource("com.mysql.cj.jdbc.Driver", testUrl,
+            System.getenv("QUANT_MYSQL_USER"), System.getenv("QUANT_MYSQL_PASSWORD"));
+        createSchema(new JdbcTemplate(dataSource));
+
+        var configuration = new org.apache.ibatis.session.Configuration(
+            new Environment("trade-cycle-projection-mysql-test", new SpringManagedTransactionFactory(), dataSource));
+        try (InputStream mapperXml = getClass().getClassLoader()
+            .getResourceAsStream("mapper/quant/TradeCycleMapper.xml")) {
+            if (mapperXml == null) throw new IllegalStateException("未找到 TradeCycleMapper.xml");
+            new XMLMapperBuilder(mapperXml, configuration, "mapper/quant/TradeCycleMapper.xml",
+                configuration.getSqlFragments()).parse();
+        }
+        SqlSessionFactory factory = new SqlSessionFactoryBuilder().build(configuration);
+        sqlSession = new SqlSessionTemplate(factory);
+    }
+
+    @AfterEach
+    void tearDown() throws Exception {
+        if (databaseName == null) return;
+        String sourceUrl = System.getenv("QUANT_MYSQL_URL");
+        var admin = new DriverManagerDataSource("com.mysql.cj.jdbc.Driver", sourceUrl,
+            System.getenv("QUANT_MYSQL_USER"), System.getenv("QUANT_MYSQL_PASSWORD"));
+        try (Connection connection = admin.getConnection(); Statement statement = connection.createStatement()) {
+            statement.execute("DROP DATABASE IF EXISTS " + databaseName);
+        }
+    }
+
+    @Test
+    void mysqlProjectionRebuildsFromImmutableFillsAndAdvancesScopeVersion() throws Exception {
+        JdbcTemplate jdbc = new JdbcTemplate(dataSource);
+        String cycleKey = "cycle-20261207-00000000000001";
+        insertFill(jdbc, 1L, 101L, 201L, "1.0000000000", "100.0000000000", cycleKey);
+        var mapper = sqlSession.getMapper(TradeCycleMapper.class);
+        var service = new TradeCycleProjectionService(mapper, new DataSourceTransactionManager(dataSource));
+
+        assertEquals(1, mapper.markDirty(10L, "BTCUSDT"));
+        service.projectNow(10L, "BTCUSDT");
+
+        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM quant_trade_cycle", Integer.class));
+        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM quant_trade_cycle_fill", Integer.class));
+        assertEquals("READY", jdbc.queryForObject(
+            "SELECT projection_status FROM quant_trade_cycle_scope WHERE credential_id=10 AND symbol='BTCUSDT'",
+            String.class));
+        assertEquals(1L, jdbc.queryForObject(
+            "SELECT projected_version FROM quant_trade_cycle_scope WHERE credential_id=10 AND symbol='BTCUSDT'",
+            Long.class));
+        assertEquals("OPEN", jdbc.queryForObject("SELECT status FROM quant_trade_cycle", String.class));
+
+        insertFill(jdbc, 2L, 102L, 202L, "0.5000000000", "120.0000000000", cycleKey);
+        assertEquals(1, mapper.markDirty(10L, "BTCUSDT"));
+        service.projectNow(10L, "BTCUSDT");
+
+        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM quant_trade_cycle", Integer.class));
+        assertEquals(2, jdbc.queryForObject("SELECT COUNT(*) FROM quant_trade_cycle_fill", Integer.class));
+        assertEquals(0, new java.math.BigDecimal("1.5000000000").compareTo(jdbc.queryForObject(
+            "SELECT opening_quantity FROM quant_trade_cycle", java.math.BigDecimal.class)));
+        assertEquals(2, jdbc.queryForObject("SELECT fill_count FROM quant_trade_cycle", Integer.class));
+        assertEquals(2L, jdbc.queryForObject(
+            "SELECT projected_version FROM quant_trade_cycle_scope WHERE credential_id=10 AND symbol='BTCUSDT'",
+            Long.class));
+
+        service.projectNow(10L, "BTCUSDT");
+        assertEquals(2, jdbc.queryForObject("SELECT COUNT(*) FROM quant_trade_cycle_fill", Integer.class));
+    }
+
+    private void insertFill(JdbcTemplate jdbc, long id, long tradeId, long orderId,
+                            String quantity, String price, String cycleKey) {
+        jdbc.update("""
+            INSERT INTO quant_trade
+                (id,credential_id,symbol,exchange_trade_id,exchange_order_id,side,position_side,
+                 strategy_instance_id,quantity,price,commission,commission_asset,realized_pnl,trade_time)
+            VALUES (?,?, 'BTCUSDT', ?, ?, 'BUY', 'BOTH', 5001, ?, ?, 0.0100000000, 'USDT', 0,
+                    DATE_ADD('2026-12-07 00:00:00', INTERVAL ? SECOND))
+            """, id, 10L, tradeId, orderId, new java.math.BigDecimal(quantity),
+            new java.math.BigDecimal(price), tradeId);
+
+        jdbc.update("""
+            INSERT INTO quant_strategy_order_intent
+                (credential_id,symbol,exchange_order_id,strategy_id,strategy_instance_id,
+                 position_side,fill_role,exchange_side,position_cycle_key)
+            VALUES (10,'BTCUSDT',?,5000,5001,'LONG','OPEN','BUY',?)
+            """, orderId, cycleKey);
+    }
+
+    private static void createSchema(JdbcTemplate jdbc) {
+        jdbc.execute("""
+            CREATE TABLE quant_trade (
+                id BIGINT NOT NULL PRIMARY KEY,
+                credential_id BIGINT NOT NULL,
+                symbol VARCHAR(32) NOT NULL,
+                exchange_trade_id BIGINT NOT NULL,
+                exchange_order_id BIGINT NOT NULL,
+                side VARCHAR(10) NOT NULL,
+                position_side VARCHAR(20) NULL,
+                strategy_instance_id BIGINT NULL,
+                quantity DECIMAL(20,10) NOT NULL,
+                price DECIMAL(20,10) NOT NULL,
+                commission DECIMAL(20,10) NOT NULL,
+                commission_asset VARCHAR(32) NULL,
+                realized_pnl DECIMAL(20,10) NOT NULL,
+                trade_time DATETIME(3) NOT NULL
+            ) ENGINE=InnoDB
+            """);
+        jdbc.execute("""
+            CREATE TABLE quant_order (
+                credential_id BIGINT NOT NULL, symbol VARCHAR(32) NOT NULL,
+                exchange_order_id BIGINT NOT NULL, client_order_id VARCHAR(80) NULL,
+                strategy_instance_id BIGINT NULL, side VARCHAR(10) NULL, position_side VARCHAR(20) NULL,
+                reduce_only_source VARCHAR(24) NULL, reduce_only CHAR(1) NULL,
+                close_position CHAR(1) NULL, executed_quantity DECIMAL(20,10) NULL,
+                PRIMARY KEY (credential_id,symbol,exchange_order_id)
+            ) ENGINE=InnoDB
+            """);
+        jdbc.execute("""
+            CREATE TABLE quant_strategy_order_intent (
+                credential_id BIGINT NOT NULL, symbol VARCHAR(32) NOT NULL,
+                exchange_order_id BIGINT NOT NULL, strategy_id BIGINT NOT NULL,
+                strategy_instance_id BIGINT NOT NULL, position_side VARCHAR(8) NOT NULL,
+                fill_role VARCHAR(8) NOT NULL, exchange_side VARCHAR(8) NOT NULL,
+                position_cycle_key VARCHAR(64) NULL,
+                PRIMARY KEY (credential_id,symbol,exchange_order_id)
+            ) ENGINE=InnoDB
+            """);
+        jdbc.execute("""
+            CREATE TABLE quant_strategy_pre_dispatch_intent (
+                credential_id BIGINT NOT NULL, symbol VARCHAR(32) NOT NULL,
+                client_order_id VARCHAR(80) NOT NULL, operation_type VARCHAR(8) NOT NULL,
+                position_side VARCHAR(8) NOT NULL, position_cycle_key VARCHAR(64) NULL,
+                exchange_side VARCHAR(8) NOT NULL, strategy_instance_id BIGINT NOT NULL
+            ) ENGINE=InnoDB
+            """);
+        jdbc.execute("""
+            CREATE TABLE quant_execution_record (
+                credential_id BIGINT NOT NULL, symbol VARCHAR(32) NOT NULL,
+                exchange_order_id BIGINT NOT NULL, operation_type VARCHAR(8) NOT NULL
+            ) ENGINE=InnoDB
+            """);
+        jdbc.execute("""
+            CREATE TABLE quant_strategy_fill_journal (
+                credential_id BIGINT NOT NULL, symbol VARCHAR(32) NOT NULL,
+                exchange_trade_id BIGINT NOT NULL, position_side VARCHAR(20) NULL,
+                attribution_status VARCHAR(24) NULL, commission DECIMAL(20,10) NULL,
+                commission_asset VARCHAR(32) NULL, realized_pnl DECIMAL(20,10) NULL
+            ) ENGINE=InnoDB
+            """);
+        jdbc.execute("""
+            CREATE TABLE quant_trade_cycle_scope (
+                credential_id BIGINT NOT NULL, symbol VARCHAR(32) NOT NULL,
+                dirty_version BIGINT NOT NULL DEFAULT 0, projected_version BIGINT NOT NULL DEFAULT 0,
+                projection_status VARCHAR(16) NOT NULL DEFAULT 'PENDING',
+                incomplete_count INT NOT NULL DEFAULT 0, inferred_count INT NOT NULL DEFAULT 0,
+                last_error VARCHAR(1000) NULL, last_projected_at DATETIME(3) NULL,
+                updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+                PRIMARY KEY (credential_id,symbol)
+            ) ENGINE=InnoDB
+            """);
+        jdbc.execute("""
+            CREATE TABLE quant_trade_cycle (
+                id BIGINT NOT NULL PRIMARY KEY, cycle_key VARCHAR(64) NOT NULL UNIQUE,
+                credential_id BIGINT NOT NULL, symbol VARCHAR(32) NOT NULL,
+                position_side VARCHAR(8) NOT NULL, status VARCHAR(24) NOT NULL,
+                reconstruction_source VARCHAR(16) NOT NULL, reconciliation_status VARCHAR(24) NOT NULL,
+                reconciliation_reason VARCHAR(500) NULL, opened_at DATETIME(3) NULL, closed_at DATETIME(3) NULL,
+                opening_quantity DECIMAL(28,10) NOT NULL, opening_notional DECIMAL(38,16) NOT NULL,
+                entry_price DECIMAL(28,16) NULL, closing_quantity DECIMAL(28,10) NOT NULL,
+                closing_notional DECIMAL(38,16) NOT NULL, close_price DECIMAL(28,16) NULL,
+                remaining_quantity DECIMAL(28,10) NOT NULL, realized_pnl DECIMAL(28,10) NULL,
+                commission_display VARCHAR(1000) NOT NULL, commission_by_asset JSON NOT NULL,
+                fill_count INT NOT NULL, created_at DATETIME(3) NOT NULL, updated_at DATETIME(3) NOT NULL
+            ) ENGINE=InnoDB
+            """);
+        jdbc.execute("""
+            CREATE TABLE quant_trade_cycle_fill (
+                id BIGINT NOT NULL PRIMARY KEY, cycle_id BIGINT NOT NULL,
+                credential_id BIGINT NOT NULL, symbol VARCHAR(32) NOT NULL,
+                exchange_trade_id BIGINT NOT NULL, exchange_order_id BIGINT NOT NULL,
+                allocation_seq INT NOT NULL, fill_role VARCHAR(8) NOT NULL,
+                position_side VARCHAR(8) NOT NULL, allocated_quantity DECIMAL(28,10) NOT NULL,
+                price DECIMAL(28,16) NOT NULL, commission DECIMAL(28,10) NULL,
+                commission_asset VARCHAR(32) NULL, realized_pnl DECIMAL(28,10) NULL,
+                trade_time DATETIME(3) NOT NULL, created_at DATETIME(3) NOT NULL,
+                UNIQUE KEY uk_cycle_fill (credential_id,symbol,exchange_trade_id,allocation_seq)
+            ) ENGINE=InnoDB
+            """);
+    }
+}
