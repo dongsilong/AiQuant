@@ -103,6 +103,40 @@ WHERE TABLE_SCHEMA = DATABASE()
   AND TABLE_NAME IN ('quant_strategy_fill_journal', 'quant_strategy_fill_allocation')
 ORDER BY TABLE_NAME;
 
+-- 4. Metadata locks on the two tables modified by V20261207_01.
+-- PENDING or unexpectedly long GRANTED locks must be resolved before table-copy DDL.
+SELECT
+    locks.OBJECT_NAME AS TABLE_NAME,
+    locks.LOCK_TYPE,
+    locks.LOCK_DURATION,
+    locks.LOCK_STATUS,
+    threads.PROCESSLIST_ID AS CONNECTION_ID,
+    threads.PROCESSLIST_USER AS USER_NAME,
+    threads.PROCESSLIST_TIME AS STATE_SECONDS,
+    threads.PROCESSLIST_STATE AS PROCESS_STATE,
+    threads.PROCESSLIST_INFO AS CURRENT_SQL
+FROM performance_schema.metadata_locks locks
+LEFT JOIN performance_schema.threads threads
+    ON threads.THREAD_ID = locks.OWNER_THREAD_ID
+WHERE locks.OBJECT_TYPE = 'TABLE'
+  AND locks.OBJECT_SCHEMA = DATABASE()
+  AND locks.OBJECT_NAME IN ('quant_strategy_fill_journal', 'quant_strategy_fill_allocation')
+ORDER BY locks.OBJECT_NAME, locks.LOCK_STATUS, threads.PROCESSLIST_TIME DESC;
+
+-- 5. InnoDB transactions older than 30 seconds; review whether they hold source-table locks.
+SELECT
+    trx_id,
+    trx_started,
+    TIMESTAMPDIFF(SECOND, trx_started, CURRENT_TIMESTAMP) AS AGE_SECONDS,
+    trx_state,
+    trx_mysql_thread_id AS CONNECTION_ID,
+    trx_rows_locked,
+    trx_rows_modified,
+    trx_query AS CURRENT_SQL
+FROM information_schema.innodb_trx
+WHERE trx_started < CURRENT_TIMESTAMP - INTERVAL 30 SECOND
+ORDER BY trx_started;
+
 -- Execution gate:
 -- * BLOCK_MISSING_COLUMN / BLOCK_TYPE_MISMATCH / BLOCK_NULLABILITY_MISMATCH blocks the migration.
 -- * DECIMAL_CONVERSION_REQUIRES_DATA_CHECK is not approval; inspect every loss-count row.
