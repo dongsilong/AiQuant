@@ -935,7 +935,7 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
             BigDecimal amount = item.getIncome() == null ? null : decimal(item.getIncome());
             Instant eventTime = item.getTime() == null ? null : Instant.ofEpochMilli(item.getTime());
             result.add(new IncomeSnapshot(item.getSymbol(), string(item, "getIncomeType"), amount, item.getAsset(), item.getTranId(), item.getInfo(),
-                eventTime));
+                eventTime, number(item, "getTradeId")));
         }
         return result;
     }
