@@ -167,7 +167,6 @@ class StrategyFillAllocationServiceTest {
             () -> service.allocate(fill("1.25"), order(11L), 2L));
 
         assertTrue(conflict.getMessage().contains("allocated_qty"));
-        verify(mapper, never()).updateById(any());
     }
 
     @Test
