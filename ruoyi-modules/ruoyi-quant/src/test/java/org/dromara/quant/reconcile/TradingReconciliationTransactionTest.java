@@ -1135,8 +1135,8 @@ class TradingReconciliationTransactionTest {
         org.springframework.test.util.ReflectionTestUtils.invokeMethod(reconciliation, "syncTrades", credential(),
             List.of(assetFill, pnlFill));
 
-        verify(fillJournal).quarantineConflict(1L, "BTCUSDT", 701L, contains("conflictingFields=commissionAsset"));
-        verify(fillJournal).quarantineConflict(1L, "BTCUSDT", 702L, contains("conflictingFields=realizedPnl"));
+        verify(fillJournal).quarantineConflict(eq(1L), eq("BTCUSDT"), eq(701L), contains("conflictingFields=commissionAsset"));
+        verify(fillJournal).quarantineConflict(eq(1L), eq("BTCUSDT"), eq(702L), contains("conflictingFields=realizedPnl"));
         verify(trades, never()).updateById(any(org.dromara.quant.account.domain.QuantTrade.class));
         assertEquals("USDT", storedAsset.getCommissionAsset());
         assertEquals(BigDecimal.ZERO, storedAsset.getRealizedPnl());
