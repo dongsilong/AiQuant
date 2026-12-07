@@ -1278,8 +1278,8 @@ public class ProtectionOrderService {
     }
 
     /**
-     * Algo FINISHED is a triggered execution, not a cancellation. Release only after the exact
-     * child order is fully filled and the remaining quantity is explained by prior protection fills.
+     * Algo FINISHED is a triggered execution, not a cancellation. Persist exact terminal child
+     * fills; release dispatch only when prior and current protection fills close the whole position.
      */
     private Long persistVerifiedTriggeredProtection(Long credentialId, QuantProtectionOrder local, ExchangeGateway.Credential credential) {
         ExchangeGateway.ProtectionOrderSnapshot actual = gateway.queryProtectionOrder(credential, local.getExchangeOrderId(),
@@ -1397,6 +1397,12 @@ public class ProtectionOrderService {
             triggerTime, local.getTriggerMarkPrice(), local.getTriggerMarkPriceAtEpochMillis(), markSampleAgeMs,
             local.getTriggerContractTradePrice(), local.getTriggerContractTradeAtEpochMillis(), contractSampleAgeMs,
             childCreatedAt, triggerToChildDelayMillis, local.getActualFillPrice(), adverseSlippagePct, child.executedQuantity());
+        boolean fullPositionClosed = priorExecuted.add(childExecuted).compareTo(local.getQuantity()) == 0;
+        if (!fullPositionClosed) {
+            log.warn("保护单实际成交仅覆盖部分持仓，已记入成交账本但继续保留派发门禁 accountId={} symbol={} clientAlgoId={} algoId={} priorExecuted={} currentExecuted={} positionQuantity={}",
+                credentialId, local.getSymbol(), local.getClientOrderId(), actual.algoId(), priorExecuted, childExecuted, local.getQuantity());
+            return null;
+        }
         return actual.algoId();
     }
 

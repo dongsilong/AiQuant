@@ -85,7 +85,8 @@ class ProtectionOrderServiceTest {
             "SELL", "BOTH", "STOP_MARKET", BigDecimal.ONE, new BigDecimal("99"), childCreatedAt,
             new BigDecimal("0.4"), true, false, 777L, new BigDecimal("98.5"), algoCreatedAt, triggerTime);
         var child = new ExchangeGateway.OrderSnapshot("BTCUSDT", 777L, local.getClientOrderId(), "SELL", "MARKET", "EXPIRED",
-            BigDecimal.ZERO, BigDecimal.ONE, new BigDecimal("0.4"), childCreatedAt, new BigDecimal("98.5"));
+            BigDecimal.ZERO, BigDecimal.ONE, new BigDecimal("0.4"), childCreatedAt, new BigDecimal("98.5"),
+            "BOTH", true, childCreatedAt, false);
         var journal = mock(ProtectionOrderJournalService.class);
         org.springframework.test.util.ReflectionTestUtils.setField(service, "protectionJournal", journal);
         when(mapper.selectList(any())).thenReturn(List.of(local));
@@ -94,15 +95,15 @@ class ProtectionOrderServiceTest {
             .thenReturn(actual, actual);
         when(gateway.queryOrder(any(), eq("BTCUSDT"), eq(777L), isNull())).thenReturn(child, child);
 
-        assertTrue(service.cancelActiveProtectionOrders(1L, 10L, "cycle-a", true));
+        assertFalse(service.cancelActiveProtectionOrders(1L, 10L, "cycle-a", true));
 
         assertEquals("FINISHED", local.getStatus());
         assertEquals(0, local.getExecutedQuantity().compareTo(new BigDecimal("0.4")));
         assertEquals(triggerTime.toEpochMilli(), local.getTriggerTimeEpochMillis());
         assertEquals(0, local.getActualFillPrice().compareTo(new BigDecimal("98.5")));
         verify(journal, times(2)).bindChild(any(), eq(local), eq(actual), eq(child), any());
-        verify(dispatcher).acknowledged(any(LiveOrderDispatcher.Ticket.class), eq(55L));
-        verify(dispatcher, never()).unknown(any(LiveOrderDispatcher.Ticket.class));
+        verify(dispatcher).unknown(any(LiveOrderDispatcher.Ticket.class));
+        verify(dispatcher, never()).acknowledged(any(LiveOrderDispatcher.Ticket.class), anyLong());
     }
 
     @Test
