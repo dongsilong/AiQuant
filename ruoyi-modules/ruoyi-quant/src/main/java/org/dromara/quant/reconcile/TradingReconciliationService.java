@@ -1073,7 +1073,7 @@ public class TradingReconciliationService {
                     incomeSyncCursorService.advance(credential.getId(), incomeCursorEnd);
                 } catch (IllegalStateException ex) {
                     // Preserve already persisted symbol facts and do not advance a conflicting income cursor.
-                    if (ex.getMessage() == null || !ex.getMessage().startsWith("Binance financial event conflicts with persisted ledger:")) {
+                    if (ex.getMessage() == null || !ex.getMessage().startsWith("Binance 财务事件与已持久化账本冲突：")) {
                         throw ex;
                     }
                     financialLedgerConflict[0] = true;
