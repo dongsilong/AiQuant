@@ -50,13 +50,26 @@ public final class TradeCycleAssembler {
      * fills belonging to one order can cross a page boundary.
      */
     public static Session newSessionAfterOrderFillPreflight() {
-        return new Session();
+        return new Session(null);
+    }
+
+    /**
+     * Creates a streaming assembler with the first conflicting fill identified by a full-scope
+     * order-total preflight. The marker must occur exactly once in the ordered input batches.
+     */
+    public static Session newSessionAfterOrderFillPreflight(Long firstInconsistentOrderFillId) {
+        if (firstInconsistentOrderFillId != null && firstInconsistentOrderFillId <= 0) {
+            throw new IllegalArgumentException("订单成交预检返回的成交记录 ID 必须为正数");
+        }
+        return new Session(firstInconsistentOrderFillId);
     }
 
     public static final class Session {
         private final List<Cycle> cycles = new ArrayList<>();
         private final Map<String, Cycle> explicitCycles = new LinkedHashMap<>();
         private final Set<String> blockedHedgeFlows = new HashSet<>();
+        private final Long firstInconsistentOrderFillId;
+        private boolean firstInconsistentOrderFillSeen;
         private boolean globallyBlocked;
         private boolean finished;
         private int incompleteCount;
@@ -64,7 +77,8 @@ public final class TradeCycleAssembler {
         private String symbol;
         private TradeCycleSourceFill previousFill;
 
-        private Session() {
+        private Session(Long firstInconsistentOrderFillId) {
+            this.firstInconsistentOrderFillId = firstInconsistentOrderFillId;
         }
 
         public BatchResult acceptBatch(List<TradeCycleSourceFill> fills) {
@@ -79,6 +93,13 @@ public final class TradeCycleAssembler {
                 }
                 validateScope(fill);
                 validateOrder(fill);
+                if (Objects.equals(firstInconsistentOrderFillId, fill.getId())) {
+                    if (firstInconsistentOrderFillSeen) {
+                        throw new IllegalArgumentException("订单成交预检指定的冲突成交在分页结果中重复出现");
+                    }
+                    fill.setSourceConflict(true);
+                    firstInconsistentOrderFillSeen = true;
+                }
                 String hedgeFlow = hedgeFlowKey(fill);
                 if (globallyBlocked || (hedgeFlow != null && blockedHedgeFlows.contains(hedgeFlow))) {
                     continue;
@@ -126,6 +147,9 @@ public final class TradeCycleAssembler {
         public Summary finish() {
             if (finished) {
                 throw new IllegalStateException("交易周期组装 Session 已结束");
+            }
+            if (firstInconsistentOrderFillId != null && !firstInconsistentOrderFillSeen) {
+                throw new IllegalStateException("订单成交预检指定的冲突成交未出现在完整分页结果中，禁止完成交易周期投影");
             }
             finished = true;
             cycles.sort(Comparator.comparing((Cycle cycle) -> cycle.openedAt,
