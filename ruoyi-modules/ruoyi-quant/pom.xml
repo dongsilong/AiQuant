@@ -171,6 +171,7 @@
                                 <testInclude>**/ExecutionRecordServiceTest.java</testInclude>
                                 <testInclude>**/ManualCloseReservationMySqlIntegrationTest.java</testInclude>
                                 <testInclude>**/StrategyManualCloseReservationServiceTest.java</testInclude>
+                                <testInclude>**/StrategyManualCloseApplicationServiceTest.java</testInclude>
                                 <testInclude>**/TradeExecutionApplicationServiceTest.java</testInclude>
                                 <testInclude>**/PaperCloseRecoveryClaimMapperTest.java</testInclude>
                                 <testInclude>**/PaperCloseSettlementTransactionTest.java</testInclude>
