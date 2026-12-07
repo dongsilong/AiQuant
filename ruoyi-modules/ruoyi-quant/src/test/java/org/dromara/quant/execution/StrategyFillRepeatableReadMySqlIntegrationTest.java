@@ -108,7 +108,7 @@ class StrategyFillRepeatableReadMySqlIntegrationTest {
 
             StrategyFillJournalRecord winner = loser.get(10, TimeUnit.SECONDS);
             assertNotNull(winner, "FOR UPDATE must see the committed winner despite T1's earlier RR snapshot");
-            assertEquals(1L, winner.getId());
+            assertEquals(CREDENTIAL_ID + 11L, winner.getId());
             assertEquals(new BigDecimal("0.0001"), winner.getQuantity());
             assertEquals(new BigDecimal("0.00000001"), winner.getPrice());
         } finally {
