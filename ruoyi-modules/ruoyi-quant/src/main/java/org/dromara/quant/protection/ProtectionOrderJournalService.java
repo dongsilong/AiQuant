@@ -26,7 +26,7 @@ public class ProtectionOrderJournalService {
     private final QuantOrderMapper orders;
     private final StrategyOrderIntentService intents;
 
-    public record ConfirmedProtectionFill(BigDecimal quantity, BigDecimal averagePrice, java.time.Instant eventTime) {
+    public record ConfirmedProtectionFill(BigDecimal quantity, BigDecimal averagePrice, java.time.Instant eventTime, List<Long> orderIds) {
     }
 
     /**
@@ -52,6 +52,7 @@ public class ProtectionOrderJournalService {
         BigDecimal totalNotional = BigDecimal.ZERO;
         java.time.Instant latestFillTime = null;
         Set<Long> childOrderIds = new java.util.HashSet<>();
+        List<Long> matchedOrderIds = new java.util.ArrayList<>();
         String expectedSide = "SHORT".equalsIgnoreCase(positionSide) ? "BUY" : "SELL";
         for (QuantProtectionOrder protection : finished) {
             if (protection == null || protection.getId() == null || protection.getExecutedQuantity() == null
@@ -91,6 +92,7 @@ public class ProtectionOrderJournalService {
             }
             totalQuantity = totalQuantity.add(child.getExecutedQuantity());
             totalNotional = totalNotional.add(child.getExecutedQuantity().multiply(child.getAveragePrice()));
+            matchedOrderIds.add(child.getExchangeOrderId());
             if (latestFillTime == null || protectionTriggerTime.isAfter(latestFillTime)) {
                 latestFillTime = protectionTriggerTime;
             }
@@ -99,7 +101,7 @@ public class ProtectionOrderJournalService {
             return null;
         }
         return new ConfirmedProtectionFill(totalQuantity,
-            totalNotional.divide(totalQuantity, 16, java.math.RoundingMode.HALF_UP), latestFillTime);
+            totalNotional.divide(totalQuantity, 16, java.math.RoundingMode.HALF_UP), latestFillTime, List.copyOf(matchedOrderIds));
     }
 
     /**
