@@ -102,10 +102,10 @@ class TradeCycleProjectionServiceTest {
     @Test
     void rejectsOversizedProjectionBeforeDeletingExistingProjection() {
         stubPendingScope();
-        when(mapper.countSourceFills(1L, "BTCUSDT")).thenAnswer(call -> {
+        doAnswer(call -> {
             assertTrue(TransactionSynchronizationManager.isActualTransactionActive());
             return 100_001L;
-        });
+        }).when(mapper).countSourceFills(1L, "BTCUSDT");
         when(mapper.markFailed(eq(1L), eq("BTCUSDT"), anyString())).thenAnswer(call -> {
             assertFalse(TransactionSynchronizationManager.isActualTransactionActive());
             assertTrue(((String) call.getArgument(2)).contains("单次重建上限"));
