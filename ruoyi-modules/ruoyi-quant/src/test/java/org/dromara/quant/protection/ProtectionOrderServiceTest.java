@@ -2328,6 +2328,40 @@ class ProtectionOrderServiceTest {
         verify(dispatcher).acknowledged(any(LiveOrderDispatcher.Ticket.class), eq(55L));
     }
 
+    @Test
+    void paperProtectionMustNotConfirmWhenAcceptedStateCannotBePersisted() {
+        when(execution.toCredential(credential)).thenReturn(new ExchangeGateway.Credential("test", "test", "HMAC", "PAPER"));
+        ProtectionTargetCoordinator targets = mock(ProtectionTargetCoordinator.class);
+        ProtectionTargetCoordinator.Lease lease = mock(ProtectionTargetCoordinator.Lease.class);
+        when(targets.acquire(eq(1L), any(QuantPosition.class), eq("HARD_STOP"))).thenReturn(lease);
+        when(lease.state()).thenReturn(new ProtectionTargetCoordinator.State(0, 0, 0, null, null, null, null, null, null));
+        doAnswer(call -> {
+            QuantProtectionOrder candidate = call.getArgument(0);
+            java.util.function.Consumer<QuantProtectionOrder> persist = call.getArgument(3);
+            persist.accept(candidate);
+            return null;
+        }).when(lease).prepare(any(QuantProtectionOrder.class), anyInt(),
+            org.mockito.ArgumentMatchers.<QuantProtectionOrder>nullable(QuantProtectionOrder.class), any());
+        when(gateway.placeProtectionOrder(any())).thenAnswer(call -> {
+            ExchangeGateway.ProtectionOrderRequest request = call.getArgument(0);
+            return new ExchangeGateway.ProtectionOrderResult(null, request.clientOrderId(), "PAPER_ACCEPTED");
+        });
+        when(mapper.updateById(any(QuantProtectionOrder.class))).thenReturn(0, 1);
+
+        ProtectionOrderService coordinatedService = new ProtectionOrderService(gateway, mapper, execution, targets);
+        coordinatedService.setLiveOrderDispatcher(dispatcher);
+        coordinatedService.setExchangeTradingRuleCache(new org.dromara.quant.exchange.ExchangeTradingRuleCache(gateway));
+
+        IllegalStateException failure = assertThrows(IllegalStateException.class,
+            () -> coordinatedService.placeMarginHardStop(1L, position, new BigDecimal("0.1"), false));
+
+        assertTrue(failure.getMessage().contains("模拟保护单已提交但本地状态未可靠写入"));
+        verify(gateway).placeProtectionOrder(any());
+        verify(lease, never()).confirmed(any(QuantProtectionOrder.class), anyInt());
+        verify(lease).close();
+        verify(dispatcher, never()).begin(any(), any(), any(), any(), any(), any(), any());
+    }
+
     private List<QuantProtectionOrder> selectedStops(org.mockito.invocation.InvocationOnMock call, List<QuantProtectionOrder> rows) {
         var query = call.<com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<QuantProtectionOrder>>getArgument(0);
         String sql = query.getSqlSegment();

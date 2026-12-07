@@ -1048,7 +1048,9 @@ public class ProtectionOrderService {
             entity.setExchangeOrderId(result.orderId());
             if (!live) {
                 entity.setStatus("PAPER_ACCEPTED");
-                mapper.updateById(entity);
+                if (mapper.updateById(entity) != 1) {
+                    throw new IllegalStateException("模拟保护单已提交但本地状态未可靠写入");
+                }
                 log.info("止盈止损模拟设置完成: symbol={}, protectionType={}, clientAlgoId={}, quantity={}, triggerPrice={}", entity.getSymbol(), protectionType, clientAlgoId, quantity,
                     stopPrice);
             } else if (!confirmOnExchange(credentialId, entity)) {
