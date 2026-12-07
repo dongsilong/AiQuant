@@ -80,6 +80,37 @@ class StrategyFillJournalServiceTest {
     }
 
     @Test
+    void exactDuplicateReplayDoesNotRewriteRawFactsOrAcquireLock() {
+        var complete = new ExchangeGateway.TradeSnapshot("BTCUSDT", 101L, 202L, "BUY", BigDecimal.ONE,
+            BigDecimal.TEN, new BigDecimal("0.01"), BigDecimal.ZERO,
+            Instant.parse("2026-10-17T00:00:00.123Z"), "USDT", "LONG");
+        var stored = new StrategyFillJournalRecord();
+        stored.setId(77L);
+        stored.setCredentialId(1L);
+        stored.setSymbol("BTCUSDT");
+        stored.setExchangeTradeId(101L);
+        stored.setExchangeOrderId(202L);
+        stored.setSide("BUY");
+        stored.setPositionSide("LONG");
+        stored.setQuantity(BigDecimal.ONE);
+        stored.setPrice(BigDecimal.TEN);
+        stored.setCommission(new BigDecimal("0.01"));
+        stored.setCommissionAsset("USDT");
+        stored.setRealizedPnl(BigDecimal.ZERO);
+        stored.setTradeTime(java.time.LocalDateTime.ofInstant(complete.time(), java.time.ZoneOffset.UTC));
+        stored.setAttributionStatus("WAITING_ORDER");
+        when(journal.selectByKey(1L, "BTCUSDT", 101L)).thenReturn(stored);
+        when(journal.updateStatus(77L, "WAITING_ORDER", "未找到具有明确策略实例归属的本地订单")).thenReturn(1);
+
+        assertEquals("WAITING_ORDER", service.attribute(complete, null, 1L));
+
+        verify(journal, never()).enrichMissingFacts(any());
+        verify(journal, never()).selectByKeyForUpdate(anyLong(), anyString(), anyLong());
+        verify(journal, never()).insertRaw(any());
+        verifyNoInteractions(allocations);
+    }
+
+    @Test
     void laterCompleteReplayEnrichesPreviouslyUnknownMoneyFactsWithoutConflict() {
         var incoming = new ExchangeGateway.TradeSnapshot("BTCUSDT", 101L, 202L, "BUY", BigDecimal.ONE, BigDecimal.TEN,
             new BigDecimal("0.01"), BigDecimal.ZERO, Instant.parse("2026-10-17T00:00:00.123Z"), "USDT", "SHORT");
