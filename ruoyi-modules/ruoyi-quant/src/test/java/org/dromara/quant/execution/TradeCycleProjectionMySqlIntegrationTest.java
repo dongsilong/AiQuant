@@ -194,6 +194,75 @@ class TradeCycleProjectionMySqlIntegrationTest {
     }
 
     @Test
+    void generationBuildLeaseIsExclusiveAndFencesExpiredOrDirtyWorkers() {
+        JdbcTemplate jdbc = new JdbcTemplate(dataSource);
+        var mapper = sqlSession.getMapper(TradeCycleMapper.class);
+        var transaction = new org.springframework.transaction.support.TransactionTemplate(
+            new DataSourceTransactionManager(dataSource));
+        String firstToken = UUID.randomUUID().toString();
+        String secondToken = UUID.randomUUID().toString();
+        String thirdToken = UUID.randomUUID().toString();
+
+        mapper.markDirty(10L, "BTCUSDT");
+        Map<String, Object> firstClaim = transaction.execute(status -> {
+            var scope = mapper.lockScope(10L, "BTCUSDT");
+            assertEquals(1L, ((Number) scope.get("dirtyVersion")).longValue());
+            assertEquals(1, mapper.claimProjectionBuild(10L, "BTCUSDT", firstToken, 60));
+            return mapper.lockScope(10L, "BTCUSDT");
+        });
+        assertEquals(1L, ((Number) firstClaim.get("buildGeneration")).longValue());
+        assertEquals(1L, ((Number) firstClaim.get("buildDirtyVersion")).longValue());
+        assertEquals(firstToken, firstClaim.get("buildToken"));
+
+        int concurrentClaim = transaction.execute(status -> {
+            mapper.lockScope(10L, "BTCUSDT");
+            return mapper.claimProjectionBuild(10L, "BTCUSDT", secondToken, 60);
+        });
+        assertEquals(0, concurrentClaim);
+        assertEquals(1, mapper.renewProjectionBuild(10L, "BTCUSDT", 1L, 1L, firstToken, 60));
+
+        mapper.markDirty(10L, "BTCUSDT");
+        assertEquals(0, mapper.renewProjectionBuild(10L, "BTCUSDT", 1L, 1L, firstToken, 60));
+        assertEquals(0, mapper.completeGenerationProjection(10L, "BTCUSDT", 1L, 1L,
+            firstToken, 0, 0));
+
+        Map<String, Object> secondClaim = transaction.execute(status -> {
+            var scope = mapper.lockScope(10L, "BTCUSDT");
+            assertEquals(2L, ((Number) scope.get("dirtyVersion")).longValue());
+            assertEquals(1, mapper.claimProjectionBuild(10L, "BTCUSDT", secondToken, 60));
+            return mapper.lockScope(10L, "BTCUSDT");
+        });
+        assertEquals(2L, ((Number) secondClaim.get("buildGeneration")).longValue());
+
+        jdbc.update("""
+            UPDATE quant_trade_cycle_scope
+            SET build_lease_until=DATE_SUB(UTC_TIMESTAMP(3), INTERVAL 1 SECOND)
+            WHERE credential_id=10 AND symbol='BTCUSDT'
+            """);
+        assertEquals(0, mapper.renewProjectionBuild(10L, "BTCUSDT", 2L, 2L, secondToken, 60));
+
+        Map<String, Object> thirdClaim = transaction.execute(status -> {
+            mapper.lockScope(10L, "BTCUSDT");
+            assertEquals(1, mapper.claimProjectionBuild(10L, "BTCUSDT", thirdToken, 60));
+            return mapper.lockScope(10L, "BTCUSDT");
+        });
+        assertEquals(3L, ((Number) thirdClaim.get("buildGeneration")).longValue());
+        assertEquals(3L, ((Number) thirdClaim.get("nextGeneration")).longValue());
+        assertEquals(0, mapper.completeGenerationProjection(10L, "BTCUSDT", 2L, 2L,
+            secondToken, 0, 0));
+        assertEquals(1, mapper.completeGenerationProjection(10L, "BTCUSDT", 3L, 2L,
+            thirdToken, 1, 2));
+
+        Map<String, Object> completed = mapper.lockScope(10L, "BTCUSDT");
+        assertEquals(3L, ((Number) completed.get("activeGeneration")).longValue());
+        assertEquals(2L, ((Number) completed.get("projectedVersion")).longValue());
+        assertNull(completed.get("buildGeneration"));
+        assertNull(completed.get("buildToken"));
+        assertNull(completed.get("buildLeaseUntil"));
+        assertEquals("READY", completed.get("projectionStatus"));
+    }
+
+    @Test
     void concurrentDirtyMarkDuringProjectionIsPreservedForNextRebuild() throws Exception {
         JdbcTemplate jdbc = new JdbcTemplate(dataSource);
         var mapper = sqlSession.getMapper(TradeCycleMapper.class);
@@ -394,6 +463,8 @@ class TradeCycleProjectionMySqlIntegrationTest {
                 credential_id BIGINT NOT NULL, symbol VARCHAR(32) NOT NULL,
                 active_projection_generation BIGINT NOT NULL DEFAULT 0,
                 next_projection_generation BIGINT NOT NULL DEFAULT 1,
+                build_generation BIGINT NULL, build_dirty_version BIGINT NULL,
+                build_token VARCHAR(64) NULL, build_lease_until DATETIME(3) NULL,
                 dirty_version BIGINT NOT NULL DEFAULT 0, projected_version BIGINT NOT NULL DEFAULT 0,
                 projection_status VARCHAR(16) NOT NULL DEFAULT 'PENDING',
                 incomplete_count INT NOT NULL DEFAULT 0, inferred_count INT NOT NULL DEFAULT 0,
