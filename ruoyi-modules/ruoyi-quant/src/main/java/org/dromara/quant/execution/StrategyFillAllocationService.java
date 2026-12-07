@@ -84,18 +84,26 @@ public class StrategyFillAllocationService {
     }
 
     private static boolean sameTime(Object actual, LocalDateTime expected) {
-        // MySQL DATETIME stores this column at second precision; Binance fill times include milliseconds.
+        // MySQL DATETIME stores this column at second precision and rounds fractional seconds.
+        LocalDateTime stored;
         if (actual instanceof CharSequence text) {
             try {
-                return LocalDateTime.parse(text.toString().trim().replace(' ', 'T')).truncatedTo(ChronoUnit.SECONDS).equals(expected.truncatedTo(ChronoUnit.SECONDS));
+                stored = LocalDateTime.parse(text.toString().trim().replace(' ', 'T'));
             } catch (java.time.format.DateTimeParseException ignored) {
                 return false;
             }
+        } else if (actual instanceof java.sql.Timestamp timestamp) {
+            stored = timestamp.toLocalDateTime();
+        } else if (actual instanceof LocalDateTime time) {
+            stored = time;
+        } else {
+            return false;
         }
-        if (actual instanceof java.sql.Timestamp timestamp) {
-            return timestamp.toLocalDateTime().truncatedTo(ChronoUnit.SECONDS).equals(expected.truncatedTo(ChronoUnit.SECONDS));
+        LocalDateTime persistedPrecision = expected.truncatedTo(ChronoUnit.SECONDS);
+        if (expected.getNano() >= 500_000_000) {
+            persistedPrecision = persistedPrecision.plusSeconds(1);
         }
-        return actual instanceof LocalDateTime time && time.truncatedTo(ChronoUnit.SECONDS).equals(expected.truncatedTo(ChronoUnit.SECONDS));
+        return stored.truncatedTo(ChronoUnit.SECONDS).equals(persistedPrecision);
     }
 
     /**
