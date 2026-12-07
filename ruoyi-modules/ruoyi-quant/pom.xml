@@ -203,6 +203,10 @@
                                 <testInclude>**/ProtectionOrderOwnershipMapperTest.java</testInclude>
                                 <testInclude>**/ProtectionTargetCoordinatorTest.java</testInclude>
                                 <testInclude>**/ProtectionTargetCoordinatorMySqlIntegrationTest.java</testInclude>
+                                <testInclude>**/BinanceGatewayProtectionOrderTest.java</testInclude>
+                                <testInclude>**/PositionProtectionStateTest.java</testInclude>
+                                <testInclude>**/StepProtectionPersistenceTest.java</testInclude>
+                                <testInclude>**/UnifiedProtectionPolicyTest.java</testInclude>
                                 <testInclude>**/ProtectionOrderServiceTest.java</testInclude>
                             </testIncludes>
                         </configuration>
