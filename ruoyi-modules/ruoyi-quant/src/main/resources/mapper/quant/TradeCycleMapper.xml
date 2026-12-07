@@ -9,6 +9,10 @@ VALUES
 ON DUPLICATE KEY UPDATE
     dirty_version=dirty_version+1,
     projection_status='PENDING',
+    build_generation=NULL,
+    build_dirty_version=NULL,
+    build_token=NULL,
+    build_lease_until=NULL,
     last_error=NULL,
     updated_at=UTC_TIMESTAMP(3)
 ]]></insert>
@@ -22,11 +26,80 @@ LIMIT #{limit}
 ]]></select>
 
     <select id="lockScope" resultType="map" timeout="3"><![CDATA[
-SELECT dirty_version AS dirtyVersion,projected_version AS projectedVersion
+SELECT dirty_version AS dirtyVersion,
+       projected_version AS projectedVersion,
+       active_projection_generation AS activeGeneration,
+       next_projection_generation AS nextGeneration,
+       build_generation AS buildGeneration,
+       build_dirty_version AS buildDirtyVersion,
+       build_token AS buildToken,
+       build_lease_until AS buildLeaseUntil
 FROM quant_trade_cycle_scope
 WHERE credential_id=#{credentialId} AND symbol=#{symbol}
 FOR UPDATE
 ]]></select>
+
+    <update id="claimProjectionBuild" timeout="3"><![CDATA[
+UPDATE quant_trade_cycle_scope
+SET build_generation=next_projection_generation,
+    next_projection_generation=next_projection_generation+1,
+    build_dirty_version=dirty_version,
+    build_token=#{buildToken},
+    build_lease_until=DATE_ADD(UTC_TIMESTAMP(3), INTERVAL #{leaseSeconds} SECOND),
+    projection_status='BUILDING',
+    last_error=NULL,
+    updated_at=UTC_TIMESTAMP(3)
+WHERE credential_id=#{credentialId} AND symbol=#{symbol}
+  AND dirty_version>projected_version
+  AND (build_token IS NULL OR build_lease_until IS NULL OR build_lease_until<=UTC_TIMESTAMP(3))
+]]></update>
+
+    <update id="renewProjectionBuild" timeout="3"><![CDATA[
+UPDATE quant_trade_cycle_scope
+SET build_lease_until=DATE_ADD(UTC_TIMESTAMP(3), INTERVAL #{leaseSeconds} SECOND),
+    updated_at=UTC_TIMESTAMP(3)
+WHERE credential_id=#{credentialId} AND symbol=#{symbol}
+  AND build_generation=#{generation}
+  AND build_dirty_version=#{dirtyVersion}
+  AND dirty_version=#{dirtyVersion}
+  AND build_token=#{buildToken}
+  AND build_lease_until>UTC_TIMESTAMP(3)
+]]></update>
+
+    <update id="completeGenerationProjection" timeout="3"><![CDATA[
+UPDATE quant_trade_cycle_scope
+SET active_projection_generation=#{generation},
+    projected_version=#{dirtyVersion},
+    projection_status='READY',
+    incomplete_count=#{incompleteCount},
+    inferred_count=#{inferredCount},
+    last_error=NULL,
+    last_projected_at=UTC_TIMESTAMP(3),
+    build_generation=NULL,
+    build_dirty_version=NULL,
+    build_token=NULL,
+    build_lease_until=NULL,
+    updated_at=UTC_TIMESTAMP(3)
+WHERE credential_id=#{credentialId} AND symbol=#{symbol}
+  AND dirty_version=#{dirtyVersion}
+  AND build_dirty_version=#{dirtyVersion}
+  AND build_generation=#{generation}
+  AND build_token=#{buildToken}
+]]></update>
+
+    <update id="releaseProjectionBuild" timeout="3"><![CDATA[
+UPDATE quant_trade_cycle_scope
+SET projection_status=CASE WHEN dirty_version>projected_version THEN 'FAILED' ELSE 'READY' END,
+    last_error=LEFT(#{reason},1000),
+    build_generation=NULL,
+    build_dirty_version=NULL,
+    build_token=NULL,
+    build_lease_until=NULL,
+    updated_at=UTC_TIMESTAMP(3)
+WHERE credential_id=#{credentialId} AND symbol=#{symbol}
+  AND build_generation=#{generation}
+  AND build_token=#{buildToken}
+]]></update>
 
     <select id="countSourceFills" resultType="long" timeout="5"><![CDATA[
 SELECT COUNT(*) FROM quant_trade
