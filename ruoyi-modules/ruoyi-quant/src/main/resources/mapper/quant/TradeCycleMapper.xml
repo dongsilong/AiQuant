@@ -288,6 +288,62 @@ VALUES
      CAST(#{commissionByAssetJson} AS JSON),#{fillCount},UTC_TIMESTAMP(3),UTC_TIMESTAMP(3))
 ]]></insert>
 
+    <insert id="upsertGenerationCycle" timeout="5"><![CDATA[
+INSERT INTO quant_trade_cycle
+    (id,cycle_key,credential_id,symbol,projection_generation,position_side,status,reconstruction_source,
+     reconciliation_status,reconciliation_reason,opened_at,closed_at,opening_quantity,opening_notional,
+     entry_price,closing_quantity,closing_notional,close_price,remaining_quantity,realized_pnl,
+     commission_display,commission_by_asset,fill_count,created_at,updated_at)
+VALUES
+    (#{cycle.id},#{cycle.cycleKey},#{cycle.credentialId},#{cycle.symbol},#{generation},#{cycle.positionSide},
+     #{cycle.status},#{cycle.reconstructionSource},#{cycle.reconciliationStatus},#{cycle.reconciliationReason},
+     #{cycle.openedAt},#{cycle.closedAt},#{cycle.openingQuantity},#{cycle.openingNotional},
+     #{cycle.entryPrice},#{cycle.closingQuantity},#{cycle.closingNotional},#{cycle.closePrice},
+     #{cycle.remainingQuantity},#{cycle.realizedPnl},#{cycle.commissionDisplay},
+     CAST(#{cycle.commissionByAssetJson} AS JSON),#{cycle.fillCount},UTC_TIMESTAMP(3),UTC_TIMESTAMP(3))
+ON DUPLICATE KEY UPDATE
+    status=VALUES(status),
+    reconstruction_source=VALUES(reconstruction_source),
+    reconciliation_status=VALUES(reconciliation_status),
+    reconciliation_reason=VALUES(reconciliation_reason),
+    opened_at=VALUES(opened_at),
+    closed_at=VALUES(closed_at),
+    opening_quantity=VALUES(opening_quantity),
+    opening_notional=VALUES(opening_notional),
+    entry_price=VALUES(entry_price),
+    closing_quantity=VALUES(closing_quantity),
+    closing_notional=VALUES(closing_notional),
+    close_price=VALUES(close_price),
+    remaining_quantity=VALUES(remaining_quantity),
+    realized_pnl=VALUES(realized_pnl),
+    commission_display=VALUES(commission_display),
+    commission_by_asset=VALUES(commission_by_asset),
+    fill_count=VALUES(fill_count),
+    updated_at=UTC_TIMESTAMP(3)
+]]></insert>
+
+    <insert id="upsertGenerationCycleFill" timeout="5"><![CDATA[
+INSERT INTO quant_trade_cycle_fill
+    (id,cycle_id,credential_id,symbol,projection_generation,exchange_trade_id,exchange_order_id,
+     allocation_seq,fill_role,position_side,allocated_quantity,price,commission,commission_asset,
+     realized_pnl,trade_time,created_at)
+VALUES
+    (#{fill.id},#{fill.cycleId},#{fill.credentialId},#{fill.symbol},#{generation},
+     #{fill.exchangeTradeId},#{fill.exchangeOrderId},#{fill.allocationSeq},#{fill.fillRole},
+     #{fill.positionSide},#{fill.allocatedQuantity},#{fill.price},#{fill.commission},
+     #{fill.commissionAsset},#{fill.realizedPnl},#{fill.tradeTime},UTC_TIMESTAMP(3))
+ON DUPLICATE KEY UPDATE
+    cycle_id=VALUES(cycle_id),
+    fill_role=VALUES(fill_role),
+    position_side=VALUES(position_side),
+    allocated_quantity=VALUES(allocated_quantity),
+    price=VALUES(price),
+    commission=VALUES(commission),
+    commission_asset=VALUES(commission_asset),
+    realized_pnl=VALUES(realized_pnl),
+    trade_time=VALUES(trade_time)
+]]></insert>
+
     <insert id="insertCycleFill" timeout="3"><![CDATA[
 INSERT INTO quant_trade_cycle_fill
     (id,cycle_id,credential_id,symbol,exchange_trade_id,exchange_order_id,
