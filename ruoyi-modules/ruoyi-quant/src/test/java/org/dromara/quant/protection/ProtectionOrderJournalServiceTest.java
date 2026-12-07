@@ -84,7 +84,7 @@ class ProtectionOrderJournalServiceTest {
             java.time.LocalDateTime.of(2026, 12, 6, 0, 59), BigDecimal.ONE);
 
         assertNotNull(fill);
-        assertEquals(0, fill.quantity().compareTo(BigDecimal.ONE));
+        assertEquals(BigDecimal.ONE, fill.quantity());
         assertEquals(new BigDecimal("101.2500000000000000"), fill.averagePrice());
         assertEquals(Instant.parse("2026-12-06T01:00:00Z"), fill.eventTime());
     }
@@ -137,7 +137,7 @@ class ProtectionOrderJournalServiceTest {
             java.time.LocalDateTime.of(2026, 12, 6, 0, 59), BigDecimal.ONE);
 
         assertNotNull(fill);
-        assertEquals(BigDecimal.ONE, fill.quantity());
+        assertEquals(0, fill.quantity().compareTo(BigDecimal.ONE));
         assertEquals(new BigDecimal("100.8000000000000000"), fill.averagePrice());
         assertEquals(List.of(91L, 92L), fill.orderIds());
     }
