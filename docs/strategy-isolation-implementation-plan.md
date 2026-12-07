@@ -1736,3 +1736,80 @@ migration preflight 现可区分：
 - 12 阶段整体实施进度：56.0%（按 12 阶段等权）。
 - 12 阶段整体验收进度：55.6%（按 12 阶段等权）。
 - 下一步：阶段六自动化迁移/schema 契约门禁已较完整，转向剩余 6C/6D/6E 目标生产只读验收准备：整理实际执行顺序、结果判读和部署阻断项；目标生产库一旦可访问，执行九组成交审计、row-version/MDL/长事务/空间/索引核查及实际迁移窗口验证。生产验收前不启动阶段七至十一。
+
+
+## 5CX. 阶段六F 成交事实 DECIMAL 迁移预检与生产验收顺序（2026-12-08）
+
+### 本轮实施与 CI 验收
+
+- 新增 `script/sql/quant/quant_strategy_fill_financial_precision_preflight.sql`，专门覆盖 `V20261207_01__strategy_fill_financial_precision.sql` 实际修改的 8 个字段：
+  - `quant_strategy_fill_journal`: quantity、price、commission、realized_pnl；
+  - `quant_strategy_fill_allocation`: allocated_qty、allocated_price、allocated_fee、realized_pnl。
+- 对照权威 `script/sql/quant/quant_db_表结构.sql`：journal 四列目标为 `DECIMAL(20,10) NULL)，allocation 四列目标为 `DECIMAL(20,10) NOT NULL)。迁移源 schema 为 `DECIMAL(20,8)` 时，目标小数位增加，但整数位容量从 12 位降到 10 位，不能仅凭“精度增加”判断无损。
+- 新预检只读核对字段存在性、数据类型、可空性；对 8 列逐列统计不能无损映射到目标 `DECIMAL(20,10)` 的行数。journal 的 NULL 继续作为未知值保留，allocation 的 NULL 因目标约束为 NOT NULL 计入阻断行。
+- 新增 table size、两张实际改表的 metadata locks、超过 30 秒的 InnoDB transactions 查询。预检脚本全程 SELECT-only，不写数据、不修改 schema。
+- MySQL 8.4 CI 覆盖安全转换、`10^10` 整数范围溢出、错误的 VARCHAR 字段类型、allocation NOT NULL 字段被改成 NULL，以及恢复安全 schema 后执行真实 migration。
+- Run #47932180656 SUCCESS，SHA：`9c5c11cc4ca6e09ffffd5cf0dcb6214b1e863fce)。
+  - MySQL 8.4 migration/preflight 夹具通过；
+  - Java 25 / Maven 定向回归：626/626，0 failures、0 errors、0 skipped，`BUILD SUCCESS)。
+  - CI：https://github.com/dongsilong/AiQuant/actions/runs/47932180656
+- 成交表 MDL/长事务查询加入后，Run #47932964492 SUCCESS，SHA：`bee95e89b716db7a6aa107d750ea12649f453d21)。
+  - MySQL 8.4 migration/preflight 夹具通过；
+  - Java 25 / Maven 定向回归：626/626，0 failures、0 errors、0 skipped，`BUILD SUCCESS)。
+  - CI：https://github.com/dongsilong/AiQuant/actions/runs/47932964492
+
+### 生产只读验收执行顺序与阻断规则
+
+以下为目标生产库的人工执行顺序，当前尚未连接目标生产库，不能将 CI fixture 结果当成生产数据验收。
+
+1. **确认数据库和备份/维护窗口。** 确认连接的 schema、MySQL 版本、备份可恢复性、可用磁盘、复制延迟和维护窗口。不得对错库执行任何迁移。
+2. **先运行成交精度预检。** 执行 `quant_strategy_fill_financial_precision_preflight.sql)。第一组 8 个字段必须为目标类型 MATCH 或明确的 DECIMAL 转换待数据检查状态；任何 `BLOCK_MISSING_COLUMN`、`BLOCK_TYPE_MISMATCH)、`BLOCK_NULLABILITY_MISMATCH` 都必须停止。第二组 8 个 loss count 必须全部为 0；任何非零都禁止执行 `V20261207_01)，不能通过强制转换、舍入、填 0 或删除历史记录绕过。第三组记录两张表的估算行数、数据/索引尺寸；第四组检查两张表的 MDL；第五组排查长事务及其连接。
+3. **单独评估 DDL 影响。** `V20261207_01` 含 MODIFY COLUMN，必须按目标 MySQL 实际版本、表尺寸和执行计划评估 DDL 算法、锁、磁盘临时空间和复制影响。预检通过不等于 DDL 可在线执行，也不等于已经批准维护窗口。
+4. **满足前置条件后执行成交精度迁移。** 仅在备份、零损失行数、锁/长事务清理、磁盘和维护窗口全部确认后执行 `V20261207_01__strategy_fill_financial_precision.sql)。执行后重新核对 8 列类型、NULL 属性及原始值/记录数量。
+5. **运行成交跨账本只读审计。** 执行 `quant_fill_ledger_read_only_audit.sql) 的 A-I 九组 SELECT。逐组归类并解决不一致；特别是 raw journal ATTRIBUTED 无 allocation、allocation 与 immutable order intent 不一致、main ledger ownership 部分缺失。I 组 legacy allocation without intent 是 review-only，不可仅凭缺少历史 intent 自动判错。手续费金额始终按 asset 分组，NULL 不代表 0。
+6. **评估 generation migration。** 在停掉旧版 projection workers 后运行 `quant_trade_cycle_generation_migration_preflight.sql)，核对 row-version、表引擎/大小、MDL/长事务、8 个 generation 列定义和 5 个 generation 索引定义。只允许合法缺失对象和已匹配对象；`BLOCK_SCHEMA_MISMATCH)、`BLOCK_INDEX_MISMATCH)、`CHECK_TABLE_ENGINE_OR_PRIVILEGE)、row-version 超限、未处理的 MDL/长事务均阻断迁移。
+7. **维护窗口内执行 generation migration。** 旧 writer/reader 与新 generation writer/reader 不得混跑。运行 `V20261207_02__trade_cycle_projection_generation.sql) 后再次执行 generation preflight，要求 3 项 row-version、8 项列、5 项索引合计 16 项全部 OK；随后按部署步骤启用新 writer/reader，验证 active generation 与投影重建结果。
+8. **完成阶段六的真实规模验收。** 在生产只读/受控窗口收集成交账本审计结果、长事务和锁影响、表大小/磁盘、migration 耗时、projection 重建耗时与实际行数；以大账户/高成交基数验证分页、恢复和查询成本。全部结果归档后，阶段六方可进入完成评审。
+
+### 明确的部署阻断条件
+
+- 8 个金融字段存在类型/NULL 约束不兼容；或任一目标精度 loss count 非零。
+- 生产备份不可恢复、可用磁盘不足、无维护窗口、DDL 锁影响不明确。
+- 账本 A-I 出现未解决的事实冲突或策略归属错误；unknown attribution 不得猜测补齐。
+- generation 表不是 InnoDB、row-version 余量不足、同名列/索引定义错误，或存在未处理 MDL/长事务。
+- 不能保证旧 projection workers 全部停止，或迁移后 16 项 schema contract 未全部 OK。
+- 实际 projection generation 构建/切换结果无法验证，或大账户运行成本/耗时未达到预先确认的上线标准。
+
+### 当前阶段六与全部阶段进度
+
+本轮完成成交精度迁移的自动化预检、负向夹具和生产执行门槛整理；CI 通过，但目标生产 SQL 尚未执行，故阶段百分比不变。
+
+| 子任务 | 工作内容 | 实施进度 | 验收进度 | 状态 |
+|---|---|---:|---:|---|
+| 6A | 数据模型和调用链盘点 | 100% | 100% | 已完成 |
+| 6B | 订单身份、幂等和状态单调性 | 100% | 100% | 已完成 |
+| 6C | 成交事实、去重和策略归属 | 70% | 65% | 九组只读审计及 MySQL 8.4 正常/负向夹具通过；目标生产历史数据审计待执行 |
+| 6D | 周期投影、重建和恢复 | 96% | 86% | 分代分页、恢复和部分迁移续跑 CI 通过；生产迁移、真实大账户压力验收待执行 |
+| 6E | 财务事件与日志职责边界 | 45% | 40% | income identity/cursor 与日志故障隔离代码级回归已通过；生产财务审计待执行 |
+| 6F | 数据兼容和集成验收 | 18% | 13% | DECIMAL、字段/索引契约、迁移恢复、真实迁移前只读门禁与负向样例已覆盖 CI；生产 schema/账本/锁/磁盘/耗时验收待执行 |
+
+阶段 6 实施进度：71.5%；验收进度：67.3%。
+
+| 阶段 | 工作内容 | 实施进度 | 验收进度 | 状态 |
+|---|---|---:|---:|---|
+| 0 | 基线盘点 | 100% | 100% | 已完成 |
+| 1 | 分支与回归保护 | 100% | 100% | 已完成 |
+| 2 | 策略边界与最小契约 | 100% | 100% | 已完成 |
+| 3 | 统一开仓生命周期 | 100% | 100% | 已完成 |
+| 4 | 统一平仓生命周期 | 100% | 100% | 已完成 |
+| 5 | 保护单执行与管理 | 100% | 100% | 已完成 |
+| 6 | 订单、成交、账本和日志 | 71.5% | 67.3% | 进行中；生产账本审计、generation 迁移/压力验收和目标 schema 验收待执行 |
+| 7 | 统一通知 | 0% | 0% | 未开始 |
+| 8 | 公共恢复与策略恢复 | 0% | 0% | 未开始 |
+| 9 | 后端策略隔离收口 | 0% | 0% | 未开始 |
+| 10 | UI 适配 | 0% | 0% | 未开始 |
+| 11 | 全量测试与上线验收 | 0% | 0% | 未开始 |
+
+- 12 阶段整体实施进度：56.0%（按 12 阶段等权）。
+- 12 阶段整体验收进度：55.6%（按 12 阶段等权）。
+- 下一步：优先完成目标生产 MySQL 的只读预检和 A-I 账本审计，按本节顺序归档真实结果；随后评估并执行 generation migration 维护窗口与大账户压力验收。生产门槛完成前不启动阶段七至十一。
