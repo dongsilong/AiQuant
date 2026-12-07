@@ -41,6 +41,66 @@ WHERE credential_id=#{credentialId} AND symbol=#{symbol}
 FOR UPDATE
 ]]></select>
 
+    <select id="selectScopesWithInactiveGenerations" resultType="map" timeout="5"><![CDATA[
+SELECT s.credential_id AS credentialId,s.symbol
+FROM quant_trade_cycle_scope s
+WHERE EXISTS (
+    SELECT 1 FROM quant_trade_cycle c
+    WHERE c.credential_id=s.credential_id AND c.symbol=s.symbol
+      AND c.projection_generation<>s.active_projection_generation
+      AND (s.build_generation IS NULL OR c.projection_generation<>s.build_generation)
+)
+OR EXISTS (
+    SELECT 1 FROM quant_trade_cycle_fill f
+    WHERE f.credential_id=s.credential_id AND f.symbol=s.symbol
+      AND f.projection_generation<>s.active_projection_generation
+      AND (s.build_generation IS NULL OR f.projection_generation<>s.build_generation)
+)
+ORDER BY s.updated_at,s.credential_id,s.symbol
+LIMIT #{limit}
+]]></select>
+
+    <delete id="deleteInactiveCycleFillsBatch" timeout="10"><![CDATA[
+DELETE FROM quant_trade_cycle_fill
+WHERE id IN (
+    SELECT candidate.id
+    FROM (
+        SELECT f.id
+        FROM quant_trade_cycle_fill f
+        INNER JOIN quant_trade_cycle_scope s
+            ON s.credential_id=f.credential_id AND s.symbol=f.symbol
+        WHERE f.credential_id=#{credentialId} AND f.symbol=#{symbol}
+          AND f.projection_generation<>s.active_projection_generation
+          AND (s.build_generation IS NULL OR f.projection_generation<>s.build_generation)
+        ORDER BY f.projection_generation,f.id
+        LIMIT #{limit}
+    ) candidate
+)
+]]></delete>
+
+    <delete id="deleteInactiveCyclesBatch" timeout="10"><![CDATA[
+DELETE FROM quant_trade_cycle
+WHERE id IN (
+    SELECT candidate.id
+    FROM (
+        SELECT c.id
+        FROM quant_trade_cycle c
+        INNER JOIN quant_trade_cycle_scope s
+            ON s.credential_id=c.credential_id AND s.symbol=c.symbol
+        WHERE c.credential_id=#{credentialId} AND c.symbol=#{symbol}
+          AND c.projection_generation<>s.active_projection_generation
+          AND (s.build_generation IS NULL OR c.projection_generation<>s.build_generation)
+          AND NOT EXISTS (
+              SELECT 1
+              FROM quant_trade_cycle_fill f
+              WHERE f.cycle_id=c.id AND f.projection_generation=c.projection_generation
+          )
+        ORDER BY c.projection_generation,c.id
+        LIMIT #{limit}
+    ) candidate
+)
+]]></delete>
+
     <update id="claimProjectionBuild" timeout="3"><![CDATA[
 UPDATE quant_trade_cycle_scope
 SET build_generation=next_projection_generation,
