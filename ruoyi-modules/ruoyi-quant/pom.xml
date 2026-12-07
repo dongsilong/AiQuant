@@ -177,6 +177,11 @@
                                 <testInclude>**/PaperCloseSettlementTransactionTest.java</testInclude>
                                 <testInclude>**/ExecutionRecoveryValidationTest.java</testInclude>
                                 <testInclude>**/ExecutionStatusTransitionTest.java</testInclude>
+                                <testInclude>**/OrderLedgerMonotonicTest.java</testInclude>
+                                <testInclude>**/LiveOrderDispatcherTest.java</testInclude>
+                                <testInclude>**/StrategyOrderAcceptanceJournalTest.java</testInclude>
+                                <testInclude>**/StrategyOrderIntentServiceTest.java</testInclude>
+                                <testInclude>**/StrategyOrderCrashRecoveryServiceTest.java</testInclude>
                                 <testInclude>**/ExecutionRecoveryServiceTest.java</testInclude>
                                 <testInclude>**/TestnetOpenNotExecutedRecoveryServiceTest.java</testInclude>
                                 <testInclude>**/UnifiedTradeExecutionServiceTest.java</testInclude>
