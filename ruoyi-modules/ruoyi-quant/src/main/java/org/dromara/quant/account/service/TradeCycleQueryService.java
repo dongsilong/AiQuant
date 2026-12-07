@@ -12,6 +12,7 @@ import org.dromara.quant.credential.domain.QuantCredential;
 import org.dromara.quant.credential.mapper.QuantCredentialMapper;
 import org.dromara.quant.exchange.TradingSymbolValidator;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.beans.factory.annotation.Autowired;
 
@@ -34,7 +35,7 @@ public class TradeCycleQueryService {
     private final QuantCredentialMapper credentialMapper;
     private final TradeCycleMapper cycleMapper;
 
-    @Transactional(readOnly = true)
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public TradeCyclePageVo page(PageQuery query, Long credentialId, String symbol, String from, String to,
                                  String sortField, String sortOrder) {
         Long userId = LoginHelper.getUserId();
