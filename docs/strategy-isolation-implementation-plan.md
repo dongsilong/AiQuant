@@ -1319,7 +1319,7 @@
 ### CI 验收
 
 - Run #47927275258 SUCCESS，SHA：`5fce3911f82aa153ad34d69634dade101aec559b`。
-- MySQL 8.4 初始正向预检：三张投影表均为 InnoDB，三项 `OK)。
+- MySQL 8.4 初始正向预检：三张投影表均为 InnoDB，三项 `OK`。
 - 负向预检：将 `quant_trade_cycle_fill` 临时切换为 MyISAM，预检识别并返回 `CHECK_TABLE_ENGINE_OR_PRIVILEGE`。
 - 恢复测试：将该表切回 InnoDB，预检重新返回三项 `OK)。
 - Java 25 / Maven 定向回归：626/626，0 failures、0 errors、0 skipped，`BUILD SUCCESS`。
@@ -1328,7 +1328,7 @@
 ### INSTANT row-version 上限负向测试
 
 - 新增独立 MySQL 8.4 夹具，执行 64 次 `ALGORITHM=INSTANT ADD COLUMN`，将 `quant_trade_cycle_scope` 的 row versions 推至上限。
-- 计划需要为该 scope 增加 6 列，预检应计算 projected row versions = 70 并返回 `BLOCK)。
+- 计划需要为该 scope 增加 6 列，预检应计算 projected row versions = 70 并返回 `BLOCK`。
 - Run #47927510735，SHA：`2f5ff869782cb2ac7daa24b6ffd99597be0f98ee`，MySQL 8.4 准备和预检步骤已通过，完整 Maven 回归正在执行，尚未取得最终结论。
 - CI：https://github.com/dongsilong/AiQuant/actions/runs/47927510735
 
@@ -1579,7 +1579,7 @@ row-version 上限、非 InnoDB 引擎负向门禁已通过完整 CI；部分迁
 
 ### 本轮新增索引契约
 
-- generation migration 对新索引同样按名称判断是否存在；如果同名索引的唯一性或列组成/顺序错误，migration 会跳过它。只读预检现增加 5 个 generation 索引的契约核对：`NON_UNIQUE`、有序列名、`INDEX_TYPE` 和 `IS_VISIBLE)。
+- generation migration 对新索引同样按名称判断是否存在；如果同名索引的唯一性或列组成/顺序错误，migration 会跳过它。只读预检现增加 5 个 generation 索引的契约核对：`NON_UNIQUE`、有序列名、`INDEX_TYPE` 和 `IS_VISIBLE`。
 - 缺失索引返回 `MISSING_WILL_BE_ADDED`；同名但定义不符返回 `BLOCK_INDEX_MISMATCH`；定义正确返回 `OK`。
 - MySQL 8.4 负向 fixture 制造 4 个同名错误索引，覆盖 unique index 被建成 non-unique、non-unique index 被建成 unique、以及两个 fill/cycle 索引列组成/顺序不符。另一个 generation 查询索引刻意缺失，必须允许迁移补齐。
 - 预检仍只执行 SELECT；无 DDL/DML，不修改目标表。
@@ -1639,7 +1639,7 @@ row-version 上限、非 InnoDB 引擎负向门禁已通过完整 CI；部分迁
 
 ### 迁移后完整 schema 正向闭环
 
-- 新增 migration 完成后的只读预检：要求 3 项 row-version 状态、8 项 generation 列定义、5 项 generation 索引定义全部返回 `OK)，并且不得出现 BLOCK、CHECK 或 MISSING 状态。
+- 新增 migration 完成后的只读预检：要求 3 项 row-version 状态、8 项 generation 列定义、5 项 generation 索引定义全部返回 `OK`，并且不得出现 BLOCK、CHECK 或 MISSING 状态。
 - CI Run #47930452725，SHA：`7dce3f1185ed4a18c3d7cbe64e04b3201bdf906a`。MySQL 8.4 准备及 post-migration 预检夹具已通过，Maven 定向回归正在运行，尚未取得完整 workflow 结论。
 - CI：https://github.com/dongsilong/AiQuant/actions/runs/47930452725
 
@@ -1696,7 +1696,7 @@ row-version 上限、非 InnoDB 引擎负向门禁已通过完整 CI；部分迁
 ### 阶段六F 当前代码覆盖
 
 migration preflight 现可区分：
-- 旧 schema：缺失字段/索引为 `MISSING_WILL_BE_ADDED)，允许新增。
+- 旧 schema：缺失字段/索引为 `MISSING_WILL_BE_ADDED`，允许新增。
 - 错误 schema：同名字段定义不匹配返回 `BLOCK_SCHEMA_MISMATCH)；同名索引唯一性、列顺序/组成、类型或可见性不匹配返回 `BLOCK_INDEX_MISMATCH)。
 - 合法部分迁移：已存在的正确字段/索引返回 OK，剩余对象允许续跑。
 - 完整迁移后：row-version、8 个字段契约、5 个索引契约共 16 项均返回 OK。
@@ -1745,17 +1745,17 @@ migration preflight 现可区分：
 - 新增 `script/sql/quant/quant_strategy_fill_financial_precision_preflight.sql`，专门覆盖 `V20261207_01__strategy_fill_financial_precision.sql` 实际修改的 8 个字段：
   - `quant_strategy_fill_journal`: quantity、price、commission、realized_pnl；
   - `quant_strategy_fill_allocation`: allocated_qty、allocated_price、allocated_fee、realized_pnl。
-- 对照权威 `script/sql/quant/quant_db_表结构.sql`：journal 四列目标为 `DECIMAL(20,10) NULL)，allocation 四列目标为 `DECIMAL(20,10) NOT NULL)。迁移源 schema 为 `DECIMAL(20,8)` 时，目标小数位增加，但整数位容量从 12 位降到 10 位，不能仅凭“精度增加”判断无损。
+- 对照权威 `script/sql/quant/quant_db_表结构.sql`：journal 四列目标为 `DECIMAL(20,10) NULL`，allocation 四列目标为 `DECIMAL(20,10) NOT NULL`。迁移源 schema 为 `DECIMAL(20,8)` 时，目标小数位增加，但整数位容量从 12 位降到 10 位，不能仅凭“精度增加”判断无损。
 - 新预检只读核对字段存在性、数据类型、可空性；对 8 列逐列统计不能无损映射到目标 `DECIMAL(20,10)` 的行数。journal 的 NULL 继续作为未知值保留，allocation 的 NULL 因目标约束为 NOT NULL 计入阻断行。
 - 新增 table size、两张实际改表的 metadata locks、超过 30 秒的 InnoDB transactions 查询。预检脚本全程 SELECT-only，不写数据、不修改 schema。
 - MySQL 8.4 CI 覆盖安全转换、`10^10` 整数范围溢出、错误的 VARCHAR 字段类型、allocation NOT NULL 字段被改成 NULL，以及恢复安全 schema 后执行真实 migration。
-- Run #47932180656 SUCCESS，SHA：`9c5c11cc4ca6e09ffffd5cf0dcb6214b1e863fce)。
+- Run #47932180656 SUCCESS，SHA：`9c5c11cc4ca6e09ffffd5cf0dcb6214b1e863fce`。
   - MySQL 8.4 migration/preflight 夹具通过；
-  - Java 25 / Maven 定向回归：626/626，0 failures、0 errors、0 skipped，`BUILD SUCCESS)。
+  - Java 25 / Maven 定向回归：626/626，0 failures、0 errors、0 skipped，`BUILD SUCCESS`。
   - CI：https://github.com/dongsilong/AiQuant/actions/runs/47932180656
-- 成交表 MDL/长事务查询加入后，Run #47932964492 SUCCESS，SHA：`bee95e89b716db7a6aa107d750ea12649f453d21)。
+- 成交表 MDL/长事务查询加入后，Run #47932964492 SUCCESS，SHA：`bee95e89b716db7a6aa107d750ea12649f453d21`。
   - MySQL 8.4 migration/preflight 夹具通过；
-  - Java 25 / Maven 定向回归：626/626，0 failures、0 errors、0 skipped，`BUILD SUCCESS)。
+  - Java 25 / Maven 定向回归：626/626，0 failures、0 errors、0 skipped，`BUILD SUCCESS`。
   - CI：https://github.com/dongsilong/AiQuant/actions/runs/47932964492
 
 ### 生产只读验收执行顺序与阻断规则
@@ -1763,12 +1763,12 @@ migration preflight 现可区分：
 以下为目标生产库的人工执行顺序，当前尚未连接目标生产库，不能将 CI fixture 结果当成生产数据验收。
 
 1. **确认数据库和备份/维护窗口。** 确认连接的 schema、MySQL 版本、备份可恢复性、可用磁盘、复制延迟和维护窗口。不得对错库执行任何迁移。
-2. **先运行成交精度预检。** 执行 `quant_strategy_fill_financial_precision_preflight.sql)。第一组 8 个字段必须为目标类型 MATCH 或明确的 DECIMAL 转换待数据检查状态；任何 `BLOCK_MISSING_COLUMN`、`BLOCK_TYPE_MISMATCH)、`BLOCK_NULLABILITY_MISMATCH` 都必须停止。第二组 8 个 loss count 必须全部为 0；任何非零都禁止执行 `V20261207_01)，不能通过强制转换、舍入、填 0 或删除历史记录绕过。第三组记录两张表的估算行数、数据/索引尺寸；第四组检查两张表的 MDL；第五组排查长事务及其连接。
+2. **先运行成交精度预检。** 执行 `quant_strategy_fill_financial_precision_preflight.sql`。第一组 8 个字段必须为目标类型 MATCH 或明确的 DECIMAL 转换待数据检查状态；任何 `BLOCK_MISSING_COLUMN`、`BLOCK_TYPE_MISMATCH`、`BLOCK_NULLABILITY_MISMATCH` 都必须停止。第二组 8 个 loss count 必须全部为 0；任何非零都禁止执行 `V20261207_01`，不能通过强制转换、舍入、填 0 或删除历史记录绕过。第三组记录两张表的估算行数、数据/索引尺寸；第四组检查两张表的 MDL；第五组排查长事务及其连接。
 3. **单独评估 DDL 影响。** `V20261207_01` 含 MODIFY COLUMN，必须按目标 MySQL 实际版本、表尺寸和执行计划评估 DDL 算法、锁、磁盘临时空间和复制影响。预检通过不等于 DDL 可在线执行，也不等于已经批准维护窗口。
-4. **满足前置条件后执行成交精度迁移。** 仅在备份、零损失行数、锁/长事务清理、磁盘和维护窗口全部确认后执行 `V20261207_01__strategy_fill_financial_precision.sql)。执行后重新核对 8 列类型、NULL 属性及原始值/记录数量。
-5. **运行成交跨账本只读审计。** 执行 `quant_fill_ledger_read_only_audit.sql) 的 A-I 九组 SELECT。逐组归类并解决不一致；特别是 raw journal ATTRIBUTED 无 allocation、allocation 与 immutable order intent 不一致、main ledger ownership 部分缺失。I 组 legacy allocation without intent 是 review-only，不可仅凭缺少历史 intent 自动判错。手续费金额始终按 asset 分组，NULL 不代表 0。
-6. **评估 generation migration。** 在停掉旧版 projection workers 后运行 `quant_trade_cycle_generation_migration_preflight.sql)，核对 row-version、表引擎/大小、MDL/长事务、8 个 generation 列定义和 5 个 generation 索引定义。只允许合法缺失对象和已匹配对象；`BLOCK_SCHEMA_MISMATCH)、`BLOCK_INDEX_MISMATCH)、`CHECK_TABLE_ENGINE_OR_PRIVILEGE)、row-version 超限、未处理的 MDL/长事务均阻断迁移。
-7. **维护窗口内执行 generation migration。** 旧 writer/reader 与新 generation writer/reader 不得混跑。运行 `V20261207_02__trade_cycle_projection_generation.sql) 后再次执行 generation preflight，要求 3 项 row-version、8 项列、5 项索引合计 16 项全部 OK；随后按部署步骤启用新 writer/reader，验证 active generation 与投影重建结果。
+4. **满足前置条件后执行成交精度迁移。** 仅在备份、零损失行数、锁/长事务清理、磁盘和维护窗口全部确认后执行 `V20261207_01__strategy_fill_financial_precision.sql`。执行后重新核对 8 列类型、NULL 属性及原始值/记录数量。
+5. **运行成交跨账本只读审计。** 执行 `quant_fill_ledger_read_only_audit.sql` 的 A-I 九组 SELECT。逐组归类并解决不一致；特别是 raw journal ATTRIBUTED 无 allocation、allocation 与 immutable order intent 不一致、main ledger ownership 部分缺失。I 组 legacy allocation without intent 是 review-only，不可仅凭缺少历史 intent 自动判错。手续费金额始终按 asset 分组，NULL 不代表 0。
+6. **评估 generation migration。** 在停掉旧版 projection workers 后运行 `quant_trade_cycle_generation_migration_preflight.sql`，核对 row-version、表引擎/大小、MDL/长事务、8 个 generation 列定义和 5 个 generation 索引定义。只允许合法缺失对象和已匹配对象；`BLOCK_SCHEMA_MISMATCH`、`BLOCK_INDEX_MISMATCH`、`CHECK_TABLE_ENGINE_OR_PRIVILEGE`、row-version 超限、未处理的 MDL/长事务均阻断迁移。
+7. **维护窗口内执行 generation migration。** 旧 writer/reader 与新 generation writer/reader 不得混跑。运行 `V20261207_02__trade_cycle_projection_generation.sql` 后再次执行 generation preflight，要求 3 项 row-version、8 项列、5 项索引合计 16 项全部 OK；随后按部署步骤启用新 writer/reader，验证 active generation 与投影重建结果。
 8. **完成阶段六的真实规模验收。** 在生产只读/受控窗口收集成交账本审计结果、长事务和锁影响、表大小/磁盘、migration 耗时、projection 重建耗时与实际行数；以大账户/高成交基数验证分页、恢复和查询成本。全部结果归档后，阶段六方可进入完成评审。
 
 ### 明确的部署阻断条件
