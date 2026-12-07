@@ -2008,6 +2008,44 @@ class StrategyRuntimeSafetyTest {
         }
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"FILLED", "CANCELED"})
+    void nonManualExitCannotAbsorbConcurrentProtectionDecrease(String status) throws Exception {
+        Fixture f = fixture();
+        try {
+            var state = (QuantStrategyPositionState) ReflectionTestUtils.getField(f.runtime, "state");
+            state.setStatus("EXIT_PENDING");
+            state.setDirection("LONG");
+            state.setPendingAction("STOP_LOSS");
+            state.setPendingOrderId(55L);
+            state.setPendingClientOrderId("strategy-close-client");
+            state.setPendingIdempotencyKey("strategy-close-key");
+            state.setPositionQty(BigDecimal.ONE);
+            state.setEntryPrice(new BigDecimal("100"));
+            configureFreshPosition(f, new BigDecimal("0.2"));
+
+            var executionService = (org.dromara.quant.execution.TradeExecutionApplicationService)
+                ReflectionTestUtils.getField(f.service, "executionService");
+            when(executionService.toCredential(any())).thenReturn(new ExchangeGateway.Credential("", "", "", "LIVE"));
+            var order = new ExchangeGateway.OrderSnapshot("BTCUSDT", 55L, "strategy-close-client", "SELL", "MARKET", status,
+                new BigDecimal("100"), new BigDecimal("0.5"), new BigDecimal("0.5"), Instant.now());
+            var notifications = (org.dromara.quant.notification.QuantTradeNotificationService)
+                ReflectionTestUtils.getField(f.service, "notificationService");
+
+            ReflectionTestUtils.invokeMethod(f.service, "applyPendingExecution", f.runtime, null, order, List.of());
+
+            assertEquals("EXIT_PENDING", state.getStatus());
+            assertEquals("STOP_LOSS", state.getPendingAction());
+            assertEquals(BigDecimal.ONE, state.getPositionQty(), "未归属减仓不能覆盖原策略持仓数量");
+            assertTrue(state.getOtherRecoveryRequired());
+            assertTrue(state.getOtherUnsafeRecovery());
+            verify(notifications, never()).notifyCloseByOrder(any(), any(), any(), any(), any(), any(), any(), any(),
+                any(), any(), any(), any(), any(), any());
+        } finally {
+            f.service.destroy();
+        }
+    }
+
     @Test
     void reservedManualCloseDefersWhileProtectionSynchronizationIsInFlight() throws Exception {
         Fixture f = fixture();
