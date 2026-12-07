@@ -4234,7 +4234,7 @@ CI 验证记录：Run #47820683721，head SHA `87a00343bf26f0118b466d46912bbe411
    - Run #47830790503（head SHA `6accb5c847900376cabe35d7d9d5649b55dd25ec`）SUCCESS：Maven 584/584，0 failures、0 errors、0 skipped；`TradeCycleProjectionMySqlIntegrationTest` 2/2、`TradeCycleProjectionServiceTest` 3/3、`TradeCycleAssemblerTest` 7/7、`TradeCycleMapperSqlContractTest` 1/1、`StrategyFillSyncCursorMapperTest` 1/1 通过，包含真实 MySQL 8.4 顺序重建与并发 dirty 版本用例。
    - 提交 `c17ee8d0a8e6361ee8a4f570bbb6da9d7dc0bea6` 新增 `TradeCycleProjectionServiceTest.rejectsOversizedProjectionBeforeDeletingExistingProjection`：模拟 100,001 笔源成交，验证不读取全量成交、不删除现有周期/成交投影、不写入新投影、不推进版本，并在事务外标记 FAILED。该测试只验证当前 100,000 上限的失败关闭不会破坏旧投影，不代表大账户分页重建已实现。
    - Run #47832733496 与 Run #47832944157 均在超限测试的 Mockito stub 配置阶段失败：使用 `when(mapper.countSourceFills(...))` 覆盖旧 stub 时，Mockito 会先调用旧 Answer，旧 Answer 的“必须处于事务中”断言因此在测试事务启动前失败；未进入超限服务逻辑，也未触发生产代码缺陷。
-   - 提交 `802183277f04d6327616ca0fdc525f879166b1c6` 已将错误文本断言改为匹配生产代码现有的“单次重建上限”消息；提交 `dbc20e94397e1d95cf554dd41a390e2f4aba5779` 改用 `doAnswer().when(mapper)` 覆盖 stub，避免设置阶段执行旧 Answer。Run #47833373539 已 SUCCESS：`TradeCycleProjectionServiceTest` 4/4、Maven 585/585，0 failures、0 errors、0 skipped；新增超限保护用例通过。
+   - 提交 `802183277f04d6327616ca0fdc525f879166b1c6` 已将错误文本断言改为匹配生产代码现有的“单次重建上限”消息；提交 `dbc20e94397e1d95cf554dd41a390e2f4aba5779` 改用 `doAnswer().when(mapper)` 覆盖 stub，避免设置阶段执行旧 Answer。Run #47833373539（head SHA `dbc20e94397e1d95cf554dd41a390e2f4aba5779`）已 SUCCESS：Maven 585 tests、0 failures、0 errors、0 skipped、BUILD SUCCESS；`TradeCycleProjectionServiceTest` 4/4（含新增超限保护）、`TradeCycleProjectionMySqlIntegrationTest` 2/2。超限 100,001 笔时不读取全量成交、不删除旧投影、不写部分投影、不推进版本，并在事务外标记 FAILED。
    - Run #47831855588（head SHA `129b28b3c14a470acabe0a1117c40a6e498f2314`）已 SUCCESS：正式 DDL 列宽对齐后的 MySQL 集成测试 2/2，Maven 584/584，0 failures、0 errors、0 skipped，BUILD SUCCESS。
    - 基于 MySQL 8.4 真实 Mapper/事务与正式 DDL 列宽版本已通过，6D 验收进度为 30%；超限失败关闭测试尚在 CI 验证，大历史分页重建和生产数据仍未验收。
 
@@ -4263,6 +4263,14 @@ CI 验证记录：Run #47820683721，head SHA `87a00343bf26f0118b466d46912bbe411
    - 大历史账户支持必须先通过 MySQL 8.4 的跨批次开平仓、跨页反向成交、订单量冲突、进程中断重启、dirtyVersion 并发变化、代切换和旧代清理测试。完成这些验收前保留当前 100,000 上限和失败关闭行为。
 
    **实施拆分：** 先审查三张表的现有读写路径并确定最小 DDL；再实现 assembler Session 与订单级全范围预检；之后实现 build lease、批次 staging 写入和原子 active-generation 切换；最后实现崩溃恢复/旧代清理和 MySQL 压力测试。每一步独立回归，不一次性改完。
+
+   **已完成的代码影响范围盘点（作为下一步 DDL 变更清单）：**
+   - 写路径集中在 `TradeCycleProjectionService.rebuild()` 和 `TradeCycleMapper.xml`：`markDirty`、`lockScope`、`countSourceFills`、`selectSourceFills`、删除、插入及 `completeProjection`/`markFailed`。当前 mapper 返回全量 List，没有 keyset 查询接口。
+   - 读路径集中在 `TradeCycleQueryService.page()`：调用 `countCycles`、`countIncompleteScopes`、`countInferredCycles`、`selectCycles`。前三者中涉及 cycle 的 count 和 select 必须按 active generation 过滤；scope incomplete 统计仍按 scope 状态统计。
+   - Controller `TradeCycleController` 和返回 VO `TradeCyclePageVo` 不需要暴露 generation 字段；generation 是投影内部可见性机制，API 返回契约保持不变。
+   - DDL 涉及基线 `script/sql/quant/quant_db_表结构.sql` 和现有迁移 `V20261104_01__account_trade_cycle_projection.sql` 后新增的增量迁移。现有部署 cycle/fill 行必须迁移到初始 generation，不能把默认 generation 改为新值后导致旧行不可见。
+   - 周期详情关闭时间通过 `quant_trade_cycle_fill` 的最后一笔 CLOSE 成交读取；该关联也必须限定同一个 generation。count 与 page select 需在同一个只读事务/同一 active-generation 快照中执行，避免版本切换时返回数量和记录不一致。
+
 
 4. **6D 尚未完成。**
    - MySQL 顺序重建、并发版本集成、周期组装、游标 Mapper，以及超限失败关闭测试均已通过 CI；仍需设计并实现大历史账户的可恢复分段重建。
