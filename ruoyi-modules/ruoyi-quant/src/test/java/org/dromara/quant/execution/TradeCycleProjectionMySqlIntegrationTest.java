@@ -29,6 +29,7 @@ import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -123,6 +124,29 @@ class TradeCycleProjectionMySqlIntegrationTest {
     }
 
     @Test
+    void orderFillPreflightUsesWholeOrderTotalsAndReturnsEarliestConflictingFill() {
+        JdbcTemplate jdbc = new JdbcTemplate(dataSource);
+        var mapper = sqlSession.getMapper(TradeCycleMapper.class);
+
+        insertRawTrade(jdbc, 1L, 101L, 201L, "BTCUSDT", "0.4");
+        insertRawTrade(jdbc, 2L, 102L, 201L, "BTCUSDT", "0.5");
+        insertRawTrade(jdbc, 3L, 103L, 202L, "BTCUSDT", "0.2");
+        insertRawTrade(jdbc, 4L, 104L, 202L, "BTCUSDT", "0.3");
+        insertOrder(jdbc, 201L, "BTCUSDT", "1.0");
+        insertOrder(jdbc, 202L, "BTCUSDT", "1.0");
+        insertRawTrade(jdbc, 5L, 105L, 205L, "ETHUSDT", "0.5");
+        insertOrder(jdbc, 205L, "ETHUSDT", "0.7");
+
+        assertEquals(1L, mapper.selectFirstInconsistentOrderFillId(10L, "BTCUSDT"));
+
+        jdbc.update("UPDATE quant_order SET executed_quantity=0.9 WHERE credential_id=10 AND symbol='BTCUSDT' AND exchange_order_id=201");
+        assertEquals(3L, mapper.selectFirstInconsistentOrderFillId(10L, "BTCUSDT"));
+
+        jdbc.update("UPDATE quant_order SET executed_quantity=0.5 WHERE credential_id=10 AND symbol='BTCUSDT' AND exchange_order_id=202");
+        assertNull(mapper.selectFirstInconsistentOrderFillId(10L, "BTCUSDT"));
+    }
+
+    @Test
     void concurrentDirtyMarkDuringProjectionIsPreservedForNextRebuild() throws Exception {
         JdbcTemplate jdbc = new JdbcTemplate(dataSource);
         var mapper = sqlSession.getMapper(TradeCycleMapper.class);
@@ -170,6 +194,24 @@ class TradeCycleProjectionMySqlIntegrationTest {
                 "SELECT projection_status FROM quant_trade_cycle_scope WHERE credential_id=10 AND symbol='BTCUSDT'",
                 String.class));
         }
+    }
+
+    private void insertRawTrade(JdbcTemplate jdbc, long id, long tradeId, long orderId,
+                                String symbol, String quantity) {
+        jdbc.update("""
+            INSERT INTO quant_trade
+                (id,credential_id,symbol,exchange_trade_id,exchange_order_id,side,position_side,
+                 quantity,price,commission,commission_asset,realized_pnl,trade_time)
+            VALUES (?,10,?,?,?,'BUY','BOTH',?,100,0,'USDT',0,
+                    DATE_ADD('2026-12-07 00:00:00', INTERVAL ? SECOND))
+            """, id, symbol, tradeId, orderId, new java.math.BigDecimal(quantity), tradeId);
+    }
+
+    private void insertOrder(JdbcTemplate jdbc, long orderId, String symbol, String executedQuantity) {
+        jdbc.update("""
+            INSERT INTO quant_order (credential_id,symbol,exchange_order_id,executed_quantity)
+            VALUES (10,?,?,?)
+            """, symbol, orderId, new java.math.BigDecimal(executedQuantity));
     }
 
     private DriverManagerDataSource mysqlDataSource(String url) {
