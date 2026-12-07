@@ -247,7 +247,7 @@ class TradeCycleProjectionMySqlIntegrationTest {
             return mapper.lockScope(10L, "BTCUSDT");
         });
         assertEquals(3L, ((Number) thirdClaim.get("buildGeneration")).longValue());
-        assertEquals(3L, ((Number) thirdClaim.get("nextGeneration")).longValue());
+        assertEquals(4L, ((Number) thirdClaim.get("nextGeneration")).longValue());
         assertEquals(0, mapper.completeGenerationProjection(10L, "BTCUSDT", 2L, 2L,
             secondToken, 0, 0));
         assertEquals(1, mapper.completeGenerationProjection(10L, "BTCUSDT", 3L, 2L,
@@ -260,6 +260,27 @@ class TradeCycleProjectionMySqlIntegrationTest {
         assertNull(completed.get("buildToken"));
         assertNull(completed.get("buildLeaseUntil"));
         assertEquals("READY", completed.get("projectionStatus"));
+
+        mapper.markDirty(10L, "BTCUSDT");
+        Map<String, Object> fourthClaim = transaction.execute(status -> {
+            mapper.lockScope(10L, "BTCUSDT");
+            assertEquals(1, mapper.claimProjectionBuild(10L, "BTCUSDT", UUID.randomUUID().toString(), 60));
+            return mapper.lockScope(10L, "BTCUSDT");
+        });
+        long fourthGeneration = ((Number) fourthClaim.get("buildGeneration")).longValue();
+        String fourthToken = (String) fourthClaim.get("buildToken");
+        assertEquals(4L, fourthGeneration);
+        assertEquals(1, mapper.releaseProjectionBuild(10L, "BTCUSDT", fourthGeneration, fourthToken, "test release"));
+
+        Map<String, Object> released = mapper.lockScope(10L, "BTCUSDT");
+        assertEquals(3L, ((Number) released.get("activeGeneration")).longValue());
+        assertEquals(2L, ((Number) released.get("projectedVersion")).longValue());
+        assertEquals(5L, ((Number) released.get("nextGeneration")).longValue());
+        assertEquals("FAILED", released.get("projectionStatus"));
+        assertEquals("test release", released.get("lastError"));
+        assertNull(released.get("buildGeneration"));
+        assertNull(released.get("buildToken"));
+        assertNull(released.get("buildLeaseUntil"));
     }
 
     @Test
