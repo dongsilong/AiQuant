@@ -1111,14 +1111,14 @@ public class TradingReconciliationService {
     }
 
     /**
-     * Binance income history is retained for up to six months. A missing cursor is
-     * a bootstrap, not proof that the recent scheduler window is the full history.
+     * Binance documents income history as available for the last three months.
+     * A missing cursor bootstraps that retained interval, not an unsupported six-month range.
      */
     static Instant initialRetainedHistoryStart(Instant now, LocalDateTime storedCursor) {
         if (now == null) {
             throw new IllegalArgumentException("必须提供交易所对账时间");
         }
-        return storedCursor == null ? now.minus(Duration.ofDays(180)) : storedCursor.toInstant(ZoneOffset.UTC);
+        return storedCursor == null ? now.atZone(ZoneOffset.UTC).minusMonths(3).toInstant() : storedCursor.toInstant(ZoneOffset.UTC);
     }
 
     /**
@@ -1770,8 +1770,18 @@ public class TradingReconciliationService {
         return org.dromara.quant.execution.StrictBinanceIncomeCollector.identityKey(event);
     }
 
+    private QuantTrade findFinancialEventTrade(Long credentialId, String symbol, Long exchangeTradeId) {
+        if (exchangeTradeId == null || exchangeTradeId <= 0 || symbol == null || symbol.isBlank()) {
+            return null;
+        }
+        return tradeMapper.selectOne(new LambdaQueryWrapper<QuantTrade>()
+            .eq(QuantTrade::getCredentialId, credentialId)
+            .eq(QuantTrade::getSymbol, symbol)
+            .eq(QuantTrade::getExchangeTradeId, exchangeTradeId));
+    }
+
     /**
-     * 同步交易所财务流水到独立财务事件账本。
+     * 同步交易所财务流水到独立账本；只使用 Binance 明确提供的 tradeId 关联成交和策略归属。
      */
     private void syncFinancialEvents(QuantCredential credential, List<ExchangeGateway.IncomeSnapshot> snapshots) {
         for (ExchangeGateway.IncomeSnapshot s : snapshots) {
@@ -1784,9 +1794,6 @@ public class TradingReconciliationService {
                     + credential.getId() + ", transactionId=" + s.transactionId());
             }
             LocalDateTime eventTime = LocalDateTime.ofInstant(s.time(), ZoneOffset.UTC);
-            // Binance tranId is only unique within the same incomeType. Different
-            // financial event types may legally share a transaction ID, so the
-            // idempotency key must include eventType as well as credential and tranId.
             String identityKey = financialEventIdentityKey(s);
             QuantFinancialEventVo vo = financialEventMapper.selectVoOne(new LambdaQueryWrapper<QuantFinancialEvent>()
                 .eq(QuantFinancialEvent::getCredentialId, credential.getId())
@@ -1803,17 +1810,45 @@ public class TradingReconciliationService {
                 entity.setAmount(vo.getAmount());
                 entity.setAsset(vo.getAsset());
                 entity.setExchangeTransactionId(vo.getExchangeTransactionId());
+                entity.setExchangeTradeId(vo.getExchangeTradeId());
                 entity.setInfo(vo.getInfo());
                 entity.setEventTime(vo.getEventTime());
                 entity.setCreatedAt(vo.getCreatedAt());
-            }
-            if (entity != null) {
-                // Treat the exchange ledger as immutable. A replay may confirm the
-                // original event, but must not silently rewrite a conflicting fact.
+
+                // The exchange financial fact is immutable. An optional tradeId may enrich
+                // a legacy row, but conflicting links or strategy owners must never be overwritten.
+                boolean updateRequired = false;
+                List<String> conflictingFields = new ArrayList<>();
+                if (entity.getExchangeTradeId() != null && s.tradeId() != null
+                    && !entity.getExchangeTradeId().equals(s.tradeId())) {
+                    conflictingFields.add("exchangeTradeId");
+                } else if (entity.getExchangeTradeId() == null && s.tradeId() != null) {
+                    entity.setExchangeTradeId(s.tradeId());
+                    updateRequired = true;
+                }
+                Long linkedTradeId = entity.getExchangeTradeId() == null ? s.tradeId() : entity.getExchangeTradeId();
+                QuantTrade linkedTrade = findFinancialEventTrade(credential.getId(), s.symbol(), linkedTradeId);
+                if (linkedTrade != null) {
+                    if ((entity.getStrategyId() != null && linkedTrade.getStrategyId() != null
+                            && !entity.getStrategyId().equals(linkedTrade.getStrategyId()))
+                        || (entity.getStrategyInstanceId() != null && linkedTrade.getStrategyInstanceId() != null
+                            && !entity.getStrategyInstanceId().equals(linkedTrade.getStrategyInstanceId()))) {
+                        conflictingFields.add("strategyAttribution");
+                    } else {
+                        if (entity.getStrategyId() == null && linkedTrade.getStrategyId() != null) {
+                            entity.setStrategyId(linkedTrade.getStrategyId());
+                            updateRequired = true;
+                        }
+                        if (entity.getStrategyInstanceId() == null && linkedTrade.getStrategyInstanceId() != null) {
+                            entity.setStrategyInstanceId(linkedTrade.getStrategyInstanceId());
+                            updateRequired = true;
+                        }
+                    }
+                }
+
                 boolean sameTime = entity.getEventTime() != null
                     && entity.getEventTime().truncatedTo(java.time.temporal.ChronoUnit.SECONDS)
                         .equals(eventTime.truncatedTo(java.time.temporal.ChronoUnit.SECONDS));
-                List<String> conflictingFields = new ArrayList<>();
                 if (!Objects.equals(entity.getSymbol(), s.symbol())) conflictingFields.add("symbol");
                 if (!Objects.equals(entity.getEventType(), s.incomeType())) conflictingFields.add("eventType");
                 if (entity.getAmount() == null || entity.getAmount().compareTo(s.amount()) != 0) conflictingFields.add("amount");
@@ -1823,9 +1858,7 @@ public class TradingReconciliationService {
                 if (!conflictingFields.isEmpty()) {
                     /*
                      * Narrow compatibility repair for rows written by the legacy Beijing-local-time
-                     * representation: the immutable exchange identity and every non-time fact must
-                     * match, and the stored time must equal the incoming UTC time plus exactly 8h.
-                     * Never normalize arbitrary timestamp conflicts or overwrite other financial facts.
+                     * representation: every non-time fact and direct ownership link must still match.
                      */
                     boolean legacyBeijingTime = conflictingFields.equals(List.of("eventTime"))
                         && entity.getEventTime() != null
@@ -1845,11 +1878,16 @@ public class TradingReconciliationService {
                     throw new IllegalStateException("Binance 财务事件与已持久化账本冲突：credentialId="
                         + credential.getId() + ", transactionId=" + s.transactionId() + ", fields=" + String.join(",", conflictingFields));
                 }
+                if (updateRequired && entity.getId() != null && financialEventMapper.updateById(entity) != 1) {
+                    throw new IllegalStateException("无法补充财务事件的精确成交归属：credentialId="
+                        + credential.getId() + ", transactionId=" + s.transactionId());
+                }
                 continue;
             }
             entity = new QuantFinancialEvent();
             entity.setCredentialId(credential.getId());
             entity.setExchangeTransactionId(s.transactionId());
+            entity.setExchangeTradeId(s.tradeId());
             entity.setCreatedAt(LocalDateTime.now(ZoneOffset.UTC));
             entity.setSymbol(s.symbol());
             entity.setEventType(s.incomeType());
@@ -1858,6 +1896,11 @@ public class TradingReconciliationService {
             entity.setAsset(s.asset());
             entity.setInfo(s.info());
             entity.setEventTime(eventTime);
+            QuantTrade linkedTrade = findFinancialEventTrade(credential.getId(), s.symbol(), s.tradeId());
+            if (linkedTrade != null) {
+                entity.setStrategyId(linkedTrade.getStrategyId());
+                entity.setStrategyInstanceId(linkedTrade.getStrategyInstanceId());
+            }
             if (financialEventMapper.insert(entity) != 1) {
                 throw new IllegalStateException("Binance 财务事件未能持久化：credentialId="
                     + credential.getId() + ", transactionId=" + s.transactionId());
