@@ -135,8 +135,7 @@ LIMIT 1
 ]]></select>
 
 
-    <select id="selectSourceFills" resultType="org.dromara.quant.account.domain.vo.TradeCycleSourceFill" timeout="15">
-        <![CDATA[ SELECT
+    <sql id="sourceFillProjectionBody"><![CDATA[ SELECT
             t.id,
             t.credential_id AS credentialId,
             t.symbol,
@@ -235,9 +234,33 @@ LIMIT 1
             ON j.credential_id=t.credential_id
             AND j.symbol=t.symbol
             AND j.exchange_trade_id=t.exchange_trade_id
+    ]]></sql>
+
+    <select id="selectSourceFills" resultType="org.dromara.quant.account.domain.vo.TradeCycleSourceFill" timeout="15">
+        <include refid="sourceFillProjectionBody"/>
+        <![CDATA[
         WHERE t.credential_id=#{credentialId}
           AND t.symbol=#{symbol}
-        ORDER BY t.trade_time,t.exchange_trade_id,t.id ]]>
+        ORDER BY t.trade_time,t.exchange_trade_id,t.id
+        ]]>
+    </select>
+
+    <select id="selectSourceFillsPage" resultType="org.dromara.quant.account.domain.vo.TradeCycleSourceFill" timeout="15">
+        <include refid="sourceFillProjectionBody"/>
+        <![CDATA[
+        WHERE t.credential_id=#{credentialId}
+          AND t.symbol=#{symbol}
+        ]]>
+        <if test="lastTradeTime != null">
+            AND (
+                t.trade_time > #{lastTradeTime}
+                OR (t.trade_time = #{lastTradeTime} AND t.exchange_trade_id > #{lastExchangeTradeId})
+                OR (t.trade_time = #{lastTradeTime} AND t.exchange_trade_id = #{lastExchangeTradeId}
+                    AND t.id > #{lastId})
+            )
+        </if>
+        ORDER BY t.trade_time,t.exchange_trade_id,t.id
+        LIMIT #{limit}
     </select>
 
     <delete id="deleteCycleFills" timeout="5"><![CDATA[
