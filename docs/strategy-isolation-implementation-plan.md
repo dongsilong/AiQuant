@@ -415,10 +415,10 @@
 | 6B | 订单身份、幂等、受理/UNKNOWN、状态单调性及部分成交 | 100% | 100% | 已完成 |
 | 6C | 原始成交、不可变事实、重复去重与策略归属 | 60% | 55% | CI 通过；目标生产 MySQL 跨账本只读审计待执行 |
 | 6D | 交易周期投影、重建、历史对账和游标恢复 | 90% | 80% | generation 分页、租约 fencing、原子切换、旧代清理、Hedge/开平跨页、2,001 笔多页、真实 Mapper EXPLAIN、迁移前只读门禁和在线 DDL 均通过 CI；生产迁移和真实规模压力测试待执行 |
-| 6E | 财务事件、决策日志、执行事实日志职责边界 | 0% | 0% | 未开始 |
+| 6E | 财务事件、决策日志、执行事实日志职责边界 | 20% | 15% | 第一轮职责矩阵、写入点和恢复依赖审查完成；尚需增加边界回归测试并处理/记录兼容问题 |
 | 6F | 阶段 6 数据兼容、集成回归及最终验收 | 0% | 0% | 未开始 |
 
-阶段 6 实施进度：58.3%；验收进度：55.8%。
+阶段 6 实施进度：61.7%；验收进度：58.3%。
 
 ### 最新全部 12 阶段进度
 
@@ -430,14 +430,101 @@
 | 3 | 统一开仓生命周期 | 100% | 100% | 已完成 |
 | 4 | 统一平仓生命周期 | 100% | 100% | 已完成 |
 | 5 | 保护单执行与管理 | 100% | 100% | 已完成 |
-| 6 | 订单、成交、账本和日志 | 58.3% | 55.8% | 进行中；6C 生产跨账本审计待执行；6D 代码链路和迁移前预检已通过 CI，生产 migration/真实规模压力验收未完成 |
+| 6 | 订单、成交、账本和日志 | 61.7% | 58.3% | 进行中；6C 生产跨账本审计待执行；6D 生产迁移/压力验收未完成；6E 已完成首轮职责盘点，边界回归测试待补 |
 | 7 | 统一通知 | 0% | 0% | 未开始 |
 | 8 | 公共恢复与策略恢复 | 0% | 0% | 未开始 |
 | 9 | 后端策略隔离收口 | 0% | 0% | 未开始 |
 | 10 | UI 适配 | 0% | 0% | 未开始 |
 | 11 | 全量测试与上线验收 | 0% | 0% | 未开始 |
 
-- 12 阶段整体实施进度：54.9%（按 12 阶段等权）。
-- 12 阶段整体验收进度：54.7%（按 12 阶段等权）。
+- 12 阶段整体实施进度：55.1%（按 12 阶段等权）。
+- 12 阶段整体验收进度：54.9%（按 12 阶段等权）。
 - 下一步：目标生产 MySQL 先执行并审阅只读 preflight，确认 row-version/MDL/长事务/磁盘空间，再在备份和维护窗口下执行 migration；生产历史跨账本审计和大账户压力/回收吞吐验收继续作为独立门槛。代码阶段 6E（财务事件、决策日志、执行事实日志职责边界）可进入设计盘点，但不能据此宣称阶段 6 完成。
+
+
+
+## 5CA. 阶段六E财务事件、决策日志与执行事实职责边界盘点（2026-12-07）
+
+### 本轮审查结论
+
+本轮只做代码与表结构盘点，没有新增表、字段或修改交易行为。现有存储职责可以划分清楚，不应把不同生命周期合并成单一“交易日志”表。
+
+| 业务事实/状态 | 当前权威存储 | 生命周期与语义 | 不得替代的职责 |
+|---|---|---|---|
+| 交易所逐笔成交事实 | quant_trade，并由 quant_strategy_fill_journal 保留原始观察与归属处理状态 | quant_trade 是本地逐笔成交账本；journal 的交易所原始字段未知时保留 NULL，归属状态可从 CAPTURED/WAITING_ORDER/PENDING_FACTS 迁移至 ATTRIBUTED/CONFLICT | 不得用决策日志 FILL 镜像补造或覆盖成交财务事实 |
+| 成交策略归属 | quant_strategy_fill_allocation | 只有精确订单、预派发意图、策略实例、开平仓角色和持仓周期均可证明时才写入；重复成交必须逐字段一致 | 不得按交易对、时间、净持仓或成交数量猜测策略归属 |
+| 订单状态 | quant_order | Binance 订单快照和本地订单身份的单调合并；状态、累计成交量、均价随新事实推进 | 不代表执行请求是否曾触达交易所，也不替代逐笔成交 |
+| 执行请求与恢复 | quant_execution_record | 通过幂等键记录 RESERVED/PENDING/CONFIRMED/UNKNOWN/FAILED/RECOVERED；包含恢复尝试、双重完整未执行核验和 PAPER 结算状态 | 不得将 REQUESTED/CONFIRMED 的计划状态视为已成交；实际数量/价格必须回到成交事实核验 |
+| LIVE 外发派发与互斥门禁 | quant_order_dispatch_ticket、quant_live_dispatch_guard | 记录单账户/交易对外发请求、owner/lease/epoch、ACK/UNKNOWN/VERIFIED_NOT_EXECUTED 等发送边界事实 | 不替代 execution record 或 exchange order snapshot；ticket ACK 只确认派发请求响应，不证明成交 |
+| 账户级财务流水 | quant_financial_event，游标在 quant_financial_event_sync_cursor | 收入历史（资金费、手续费、已实现盈亏、返佣、划转等）按账户级事件 identity 持久化；游标仅在整段同步成功后单调推进 | 不得直接当作策略分账；没有精确来源关联时 strategy_id/strategy_instance_id 必须保留 NULL |
+| 交易周期与持仓统计 | quant_trade_cycle_scope / quant_trade_cycle / quant_trade_cycle_fill | 从原始成交和策略归属重建的 generation projection | 是派生读模型，不是资金或成交事实源 |
+| 决策/交易观察日志 | quant_trade_decision_log | EVALUATION 合并计数；EXECUTION/ORDER/FILL 用于管理员观察；FILL 是 parent-linked 镜像并可聚合/迁移/删除 | 不得用于开平仓恢复、成交去重、财务对账或持仓数量计算 |
+| 通知投递 | quant_notification | 业务事件 outbox、event identity、重试、发送租约和 sent 状态 | 不得当作业务交易事实或执行状态 |
+
+### 调用链与反向依赖检查
+
+- 交易成交权威链：TradingReconciliationService 收集严格完整的 Binance 成交历史，先捕获/补齐 quant_strategy_fill_journal，再按精确订单与意图写 quant_strategy_fill_allocation，最后以账户成交唯一键写入 quant_trade。冲突隔离在 journal 中持久化，不会改写已有原始成交。
+- 财务事件链：同一对账服务通过 StrictBinanceIncomeCollector 获取完整收入窗口，按 incomeType + tranId 或零 ID 的不可变事实指纹幂等写入 quant_financial_event；只有整段 syncFinancialEvents 完成后才推进 cursor。缺字段或已存在事实发生差异时，对账失败且不推进游标。
+- 执行恢复链：ExecutionRecoveryService 直接读取 quant_execution_record，依赖 Binance 精确订单/历史订单/成交核验和 OrderLedgerService；StrategyOrderCrashRecoveryService 使用已提交的不可变预派发意图和精确 Binance 订单恢复策略归属。未发现从 quant_trade_decision_log 读取恢复状态的路径。
+- 决策日志链：TradeDecisionWriter 使用有界队列异步批量写入，队列满、持久化重试耗尽或关闭中断时会丢弃并告警；这是明确的非阻塞/可丢失观察链。TradeDecisionLogRepository 的 enrich 方向是从 execution record、order、protection 读取事实后补充日志，不是反向驱动这些领域状态。
+- 私有 WebSocket ORDER_TRADE_UPDATE 经 UserDataStreamHub 转成日志事件；保护单确认由 ProtectionOrderService 侧写观察事件；人工执行入口记录执行观察行。以上均未替代原始成交/执行记录写入。
+- TradeDecisionLogController 是管理员日志查询入口；日志表只通过决策日志 repository 暴露查询，不作为执行恢复 API。
+- quant_notification 仅由通知服务作为发送 outbox 使用，与财务账本和执行恢复分开。
+
+### 已发现的语义边界与风险
+
+1. quant_trade 的 commission/realized_pnl 是逐笔成交返回的财务事实；quant_financial_event 保存账户收入历史事件。两者可能出现相同财务类型，但其来源粒度不同。任何账户盈亏或手续费汇总不得在未经事件身份/业务规则去重前直接把两表金额相加，否则存在重复统计风险。当前阶段仅确认写入边界，不擅自修改统计公式。
+2. quant_trade.funding_fee 的实体注释明确指出完整资金费以 quant_financial_event 为准；对账创建成交行时只初始化该兼容字段为零，不用它承载收入历史。暂无证据可安全删除该列或历史值，因此保留，不做 schema 清理。
+3. quant_financial_event DDL 保留 strategy_id/strategy_instance_id，但当前 syncFinancialEvents 创建事件时不设置这两个字段。收入事件没有经过验证的订单/成交身份映射时保持 NULL 是安全行为；不能按 symbol/time/amount 推测归属。当前审查未发现独立财务事件查询/报表服务，数据已持久化，但策略级或账户级展示消费路径尚需确认需求。
+4. quant_trade_decision_log 的 FILL 子记录由日志 repository 镜像并聚合，主行也会更新；源 ORDER 显示行在迁移关联后可删除。它并非不可变账本。数据库异常可通过异步队列丢弃并告警，因此任何账本恢复或审计都不能依赖它完整。
+5. quant_execution_record 与 quant_order_dispatch_ticket 都有状态，但不存在职责重复：前者跟踪业务执行命令与恢复终态；后者跟踪 LIVE 发送边界、串行占位和派发 ACK/UNKNOWN。不能删掉其中一张表来“统一状态”。
+
+### 本轮不做的改动
+
+- 不新增 finance/ledger/log 表；现有 quant_financial_event、quant_trade、quant_strategy_fill_journal、quant_strategy_fill_allocation 已覆盖独立事实和归属。
+- 不将决策日志 writer 改成交易线程同步写入；其有界异步与可丢失语义是防止数据库日志故障阻塞真实交易的保护。
+- 不自动补填财务事件的策略归属；在没有 exchange order/trade 级身份之前保留 NULL。
+- 不删除 quant_trade.funding_fee，不更改财务聚合口径；需要先核对 API/报表消费者和历史数据。
+- 不把 execution record、order dispatch ticket、order snapshot 合并为一张状态表；三者提交边界不同。
+
+### 后续验收项
+
+- 增加回归断言：决策日志队列满或数据库写入失败时，交易执行/恢复结果不变，且丢弃计数/告警可观测。
+- 增加财务事件账本回放测试：同一 identity 相同事实幂等；同 identity 不同 amount/asset/type/time 必须失败且 cursor 不推进；不同 incomeType 同 tranId 可并存；tranId=0 使用指纹并明确完全相同事件无法区分的边界。
+- 核查所有财务汇总读路径，明确 quant_trade 逐笔财务字段与 quant_financial_event 账户级收入之间的去重/汇总口径后，才能调整任何盈亏或费用统计。
+- 阶段 6E 当前进度只计入职责盘点和写入/恢复依赖追踪；以上回归测试和财务查询口径仍未完成。
+
+### 最新阶段 6 子任务进度
+
+| 子任务 | 工作内容 | 实施进度 | 验收进度 | 状态 |
+|---|---|---:|---:|---|
+| 6A | 订单、成交、执行记录、周期和日志数据模型/调用链盘点 | 100% | 100% | 已完成 |
+| 6B | 订单身份、幂等、受理/UNKNOWN、状态单调性及部分成交 | 100% | 100% | 已完成 |
+| 6C | 原始成交、不可变事实、重复去重与策略归属 | 60% | 55% | CI 通过；目标生产 MySQL 跨账本只读审计待执行 |
+| 6D | 交易周期投影、重建、历史对账和游标恢复 | 90% | 80% | generation 分页、租约 fencing、原子切换、旧代清理、Hedge/开平跨页、2,001 笔多页、真实 Mapper EXPLAIN、迁移前只读门禁和在线 DDL 均通过 CI；生产迁移和真实规模压力测试待执行 |
+| 6E | 财务事件、决策日志、执行事实日志职责边界 | 20% | 15% | 第一轮职责矩阵、写入点和恢复依赖审查完成；尚需增加边界回归测试并处理/记录兼容问题 |
+| 6F | 阶段 6 数据兼容、集成回归及最终验收 | 0% | 0% | 未开始 |
+
+阶段 6 实施进度：61.7%；验收进度：58.3%。
+
+### 最新全部 12 阶段进度
+
+| 阶段 | 工作内容 | 实施进度 | 验收进度 | 状态 |
+|---|---|---:|---:|---|
+| 0 | 基线盘点 | 100% | 100% | 已完成 |
+| 1 | 分支与回归保护 | 100% | 100% | 已完成 |
+| 2 | 策略边界与最小契约 | 100% | 100% | 已完成 |
+| 3 | 统一开仓生命周期 | 100% | 100% | 已完成 |
+| 4 | 统一平仓生命周期 | 100% | 100% | 已完成 |
+| 5 | 保护单执行与管理 | 100% | 100% | 已完成 |
+| 6 | 订单、成交、账本和日志 | 61.7% | 58.3% | 进行中；6C 生产跨账本审计待执行；6D 生产迁移/压力验收未完成；6E 已完成首轮职责盘点，边界回归测试待补 |
+| 7 | 统一通知 | 0% | 0% | 未开始 |
+| 8 | 公共恢复与策略恢复 | 0% | 0% | 未开始 |
+| 9 | 后端策略隔离收口 | 0% | 0% | 未开始 |
+| 10 | UI 适配 | 0% | 0% | 未开始 |
+| 11 | 全量测试与上线验收 | 0% | 0% | 未开始 |
+
+- 12 阶段整体实施进度：55.1%（按 12 阶段等权）。
+- 12 阶段整体验收进度：54.9%（按 12 阶段等权）。
+- 下一步：增加 6E 边界回归测试，重点验证决策日志异步写入失败不改变执行/恢复结果，以及财务事件 identity 重放冲突阻止 cursor 推进；随后核对所有财务展示/汇总读路径是否对 quant_trade 与 quant_financial_event 重复计数。生产跨账本审计、generation migration 和真实规模压力验收继续作为阶段 6 的独立门槛。
 
