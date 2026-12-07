@@ -4,7 +4,7 @@ import org.apache.ibatis.builder.xml.XMLMapperBuilder;
 import org.apache.ibatis.mapping.Environment;
 import org.apache.ibatis.session.SqlSessionFactory;
 import org.apache.ibatis.session.SqlSessionFactoryBuilder;
-import org.apache.ibatis.transaction.managed.SpringManagedTransactionFactory;
+import org.mybatis.spring.transaction.SpringManagedTransactionFactory;
 import org.dromara.quant.account.mapper.TradeCycleMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
