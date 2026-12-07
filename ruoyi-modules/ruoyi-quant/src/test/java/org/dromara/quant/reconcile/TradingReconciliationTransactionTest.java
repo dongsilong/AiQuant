@@ -1093,6 +1093,59 @@ class TradingReconciliationTransactionTest {
     }
 
     @Test
+    void commissionAssetAndRealizedPnlConflictsAreQuarantinedWithoutUpdatingMainTradeLedger() {
+        var assetFill = new ExchangeGateway.TradeSnapshot("BTCUSDT", 701L, 202L, "BUY", BigDecimal.ONE,
+            BigDecimal.TEN, new BigDecimal("0.01"), BigDecimal.ZERO,
+            Instant.parse("2026-10-17T00:00:00Z"), "BNB");
+        var pnlFill = new ExchangeGateway.TradeSnapshot("BTCUSDT", 702L, 203L, "BUY", BigDecimal.ONE,
+            BigDecimal.TEN, new BigDecimal("0.01"), BigDecimal.ZERO,
+            Instant.parse("2026-10-17T00:01:00Z"), "USDT");
+
+        var storedAsset = new org.dromara.quant.account.domain.QuantTrade();
+        storedAsset.setId(77L);
+        storedAsset.setCredentialId(1L);
+        storedAsset.setSymbol("BTCUSDT");
+        storedAsset.setExchangeTradeId(701L);
+        storedAsset.setExchangeOrderId(202L);
+        storedAsset.setSide("BUY");
+        storedAsset.setQuantity(BigDecimal.ONE);
+        storedAsset.setPrice(BigDecimal.TEN);
+        storedAsset.setCommission(new BigDecimal("0.01"));
+        storedAsset.setCommissionAsset("USDT");
+        storedAsset.setRealizedPnl(BigDecimal.ZERO);
+        storedAsset.setTradeTime(java.time.LocalDateTime.ofInstant(assetFill.time(), java.time.ZoneOffset.UTC));
+
+        var storedPnl = new org.dromara.quant.account.domain.QuantTrade();
+        storedPnl.setId(78L);
+        storedPnl.setCredentialId(1L);
+        storedPnl.setSymbol("BTCUSDT");
+        storedPnl.setExchangeTradeId(702L);
+        storedPnl.setExchangeOrderId(203L);
+        storedPnl.setSide("BUY");
+        storedPnl.setQuantity(BigDecimal.ONE);
+        storedPnl.setPrice(BigDecimal.TEN);
+        storedPnl.setCommission(new BigDecimal("0.01"));
+        storedPnl.setCommissionAsset("USDT");
+        storedPnl.setRealizedPnl(new BigDecimal("0.25"));
+        storedPnl.setTradeTime(java.time.LocalDateTime.ofInstant(pnlFill.time(), java.time.ZoneOffset.UTC));
+
+        when(trades.selectOne(any())).thenReturn(storedAsset, storedPnl);
+
+        var reconciliation = service();
+        org.springframework.test.util.ReflectionTestUtils.invokeMethod(reconciliation, "syncTrades", credential(),
+            List.of(assetFill, pnlFill));
+
+        verify(fillJournal).quarantineConflict(1L, "BTCUSDT", 701L, contains("conflictingFields=commissionAsset"));
+        verify(fillJournal).quarantineConflict(1L, "BTCUSDT", 702L, contains("conflictingFields=realizedPnl"));
+        verify(trades, never()).updateById(any(org.dromara.quant.account.domain.QuantTrade.class));
+        assertEquals("USDT", storedAsset.getCommissionAsset());
+        assertEquals(BigDecimal.ZERO, storedAsset.getRealizedPnl());
+        assertEquals("USDT", storedPnl.getCommissionAsset());
+        assertEquals(new BigDecimal("0.25"), storedPnl.getRealizedPnl());
+        verifyNoInteractions(fillCursors, fillCursorService);
+    }
+
+    @Test
     void tradeTimeWithFractionalSecondsMatchesMysqlDatetimeRounding() {
         Instant incomingTime = Instant.parse("2026-10-16T11:55:32.794Z");
         var fill = new ExchangeGateway.TradeSnapshot("BATUSDT", 72167948L, 366327650L, "BUY", BigDecimal.ONE, BigDecimal.TEN,
