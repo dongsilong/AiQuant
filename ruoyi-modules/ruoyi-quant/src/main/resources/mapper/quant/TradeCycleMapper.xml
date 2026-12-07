@@ -33,7 +33,9 @@ SELECT dirty_version AS dirtyVersion,
        build_generation AS buildGeneration,
        build_dirty_version AS buildDirtyVersion,
        build_token AS buildToken,
-       build_lease_until AS buildLeaseUntil
+       build_lease_until AS buildLeaseUntil,
+       projection_status AS projectionStatus,
+       last_error AS lastError
 FROM quant_trade_cycle_scope
 WHERE credential_id=#{credentialId} AND symbol=#{symbol}
 FOR UPDATE
