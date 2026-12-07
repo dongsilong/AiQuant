@@ -144,6 +144,14 @@ jobs:
             echo "Financial event trade-ID migration preflight fixture did not pass"
             exit 95
           fi
+          mysql --host=127.0.0.1 --user=root quantdb -e "ALTER TABLE quant_financial_event DROP INDEX idx_quant_financial_event_trade"
+          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_financial_event_trade_id_migration_preflight.sql > /tmp/quant-financial-event-trade-id-preflight-partial.out
+          if ! awk -F '\\t' '$1 == "MIGRATION_STATE" && $3 == "BLOCK_PARTIAL_OR_INVALID_STATE" { blocked=1 } END { exit !blocked }' /tmp/quant-financial-event-trade-id-preflight-partial.out; then
+            cat /tmp/quant-financial-event-trade-id-preflight-partial.out
+            echo "Financial event trade-ID preflight failed to block a partial migration state"
+            exit 97
+          fi
+          mysql --host=127.0.0.1 --user=root quantdb -e "ALTER TABLE quant_financial_event ADD INDEX idx_quant_financial_event_trade (credential_id,exchange_trade_id,symbol)"
           mysql --host=127.0.0.1 --user=root quantdb <<'SQL'
           INSERT INTO quant_financial_event
               (id,credential_id,strategy_id,strategy_instance_id,symbol,event_type,amount,asset,
