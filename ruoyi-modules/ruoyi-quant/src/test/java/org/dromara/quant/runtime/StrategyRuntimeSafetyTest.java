@@ -2137,11 +2137,11 @@ class StrategyRuntimeSafetyTest {
                     new BigDecimal("100"), new BigDecimal("100"), BigDecimal.ZERO, BigDecimal.ZERO,
                     BigDecimal.ZERO, 10, null, null)), false, true, false, false);
 
-            verify(f.protection).confirmedFillSince(eq(credential.getId()), argThat(position ->
-                Long.valueOf(4L).equals(position.getId()) && "cycle".equals(position.getProtectionCycleKey())
-                    && "BTCUSDT".equals(position.getSymbol()) && "LONG".equals(position.getPositionSide())),
-                eq(execution.getCreatedAt()), eq(BigDecimal.ONE));
             if (absenceVerified) {
+                verify(f.protection).confirmedFillSince(eq(credential.getId()), argThat(position ->
+                    Long.valueOf(4L).equals(position.getId()) && "cycle".equals(position.getProtectionCycleKey())
+                        && "BTCUSDT".equals(position.getSymbol()) && "LONG".equals(position.getPositionSide())),
+                    eq(execution.getCreatedAt()), eq(BigDecimal.ONE));
                 verify(notifications).notifyCloseByProtectionOrders(any(), any(), eq(1L), eq("cycle"), eq("BTCUSDT"),
                     eq("LONG"), eq(BigDecimal.ONE), eq(new BigDecimal("100")), eq(List.of(904L)),
                     any(), any(), any(), any(), eq("EXCHANGE_PROTECTION"), any(), any());
@@ -2149,6 +2149,7 @@ class StrategyRuntimeSafetyTest {
                 verify(stateService).markClosed(state);
                 assertNull(ReflectionTestUtils.getField(f.runtime, "state"));
             } else {
+                verify(f.protection, never()).confirmedFillSince(any(), any(), any(), any());
                 assertEquals("EXIT_PENDING", state.getStatus());
                 assertEquals("MANUAL_CLOSE", state.getPendingAction());
                 assertEquals(55L, state.getPendingOrderId());
