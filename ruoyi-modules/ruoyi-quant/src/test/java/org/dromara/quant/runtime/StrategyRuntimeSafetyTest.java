@@ -1862,7 +1862,7 @@ class StrategyRuntimeSafetyTest {
             refreshed.setEntryPrice(new BigDecimal("100"));
             when(positionMapper.selectList(any())).thenReturn(List.of(refreshed));
 
-            ReflectionTestUtils.setField(f.runtime, "positionReconciling", true);
+            ((java.util.concurrent.atomic.AtomicBoolean) ReflectionTestUtils.getField(f.runtime, "reconciling")).set(true);
             ReflectionTestUtils.invokeMethod(f.service, "executeReservedManualClose", f.runtime, reservation, "claim-1");
 
             assertEquals(BigDecimal.ONE, runtimePosition.getQuantity(), "预检不得用新数量静默覆盖旧持仓基线");
@@ -1875,6 +1875,7 @@ class StrategyRuntimeSafetyTest {
             verify(execution, never()).closeReservedByRuntime(any(), any(), any(), any(), any());
             verify(records).failReservedManualClose(eq(latest), eq("claim-1"), contains("命令未发送"));
         } finally {
+            ((java.util.concurrent.atomic.AtomicBoolean) ReflectionTestUtils.getField(f.runtime, "reconciling")).set(false);
             f.service.destroy();
         }
     }
