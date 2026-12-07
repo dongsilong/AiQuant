@@ -1157,17 +1157,15 @@ public class TradingReconciliationService {
                     from = range.from().minus(Duration.between(to, from));
                 }
                 Instant earliestRetainedFillTime = range.to().atZone(ZoneOffset.UTC).minusMonths(3).toInstant();
-                if (from.isBefore(earliestRetainedFillTime)) {
-                    fillHistoryBacklogSymbols++;
+                boolean fillHistoryUnavailable = from.isBefore(earliestRetainedFillTime);
+                if (fillHistoryUnavailable) {
                     log.error("成交历史游标超出 Binance 最近三个月可查询范围；保留原游标并标记对账降级 credentialId={} symbol={} cursor={} earliestRetainedTime={}",
                         credential.getId(), symbol, from, earliestRetainedFillTime);
-                    continue;
-                }
-                if (Duration.between(from, to).compareTo(FILL_HISTORY_RECONCILE_WINDOW) > 0) {
+                } else if (Duration.between(from, to).compareTo(FILL_HISTORY_RECONCILE_WINDOW) > 0) {
                     to = from.plus(FILL_HISTORY_RECONCILE_WINDOW);
                 }
-                boolean hasBacklog = to.isBefore(range.to());
-                List<ExchangeGateway.TradeSnapshot> trades = from.isBefore(to)
+                boolean hasBacklog = fillHistoryUnavailable || to.isBefore(range.to());
+                List<ExchangeGateway.TradeSnapshot> trades = !fillHistoryUnavailable && from.isBefore(to)
                     ? tradeCollector.collect(exchangeCredential, symbol, from, to)
                     : List.of();
                 List<ExchangeGateway.OrderSnapshot> symbolHistory = history.stream()
@@ -1184,7 +1182,7 @@ public class TradingReconciliationService {
                     syncOrders(credential, symbolHistory);
                     syncOrders(credential, symbolOpenOrders);
                     syncTrades(credential, trades);
-                    if (collectedFrom.isBefore(collectedTo)) {
+                    if (!fillHistoryUnavailable && collectedFrom.isBefore(collectedTo)) {
                         LocalDateTime cursorEnd = LocalDateTime.ofInstant(collectedTo, ZoneOffset.UTC);
                         if (expectedFutureCursor == null) {
                             fillSyncCursorService.advance(credential.getId(), symbol, cursorEnd);
