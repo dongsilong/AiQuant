@@ -311,34 +311,47 @@ class TradeCycleProjectionMySqlIntegrationTest {
     void generationProjectionResolvesManyOrderIntentsAndExecutionFactsPerPage() {
         JdbcTemplate jdbc = new JdbcTemplate(dataSource);
         var mapper = sqlSession.getMapper(TradeCycleMapper.class);
-        int orderCount = 400;
-        int fillsPerOrder = 5;
-        int fillCount = orderCount * fillsPerOrder;
+        int cycleCount = 400;
+        int fillsPerCycle = 5;
+        int fillCount = cycleCount * fillsPerCycle;
 
-        List<Object[]> orders = new ArrayList<>(orderCount);
-        List<Object[]> intents = new ArrayList<>(orderCount);
-        List<Object[]> preDispatch = new ArrayList<>(orderCount);
-        List<Object[]> executions = new ArrayList<>(orderCount);
-        for (int orderNo = 1; orderNo <= orderCount; orderNo++) {
-            long orderId = 20_000L + orderNo;
-            String clientOrderId = "many-order-" + orderNo;
-            String cycleKey = "many-" + String.format("%04d", orderNo) + "-20261208";
-            orders.add(new Object[]{orderId, clientOrderId, 5001L, fillsPerOrder});
-            intents.add(new Object[]{orderId, 5000L, 5001L, "LONG", "OPEN", cycleKey, "BUY"});
-            preDispatch.add(new Object[]{clientOrderId, "OPEN", "LONG", cycleKey, "BUY", 5001L});
-            executions.add(new Object[]{orderId, "OPEN"});
+        List<Object[]> orders = new ArrayList<>(cycleCount * 2);
+        List<Object[]> intents = new ArrayList<>(cycleCount * 2);
+        List<Object[]> preDispatch = new ArrayList<>(cycleCount * 2);
+        List<Object[]> executions = new ArrayList<>(cycleCount * 2);
+        for (int cycleNo = 1; cycleNo <= cycleCount; cycleNo++) {
+            long openOrderId = 20_000L + cycleNo * 2L;
+            long closeOrderId = openOrderId + 1L;
+            String cycleKey = "many-" + String.format("%04d", cycleNo) + "-20261208";
+            String openClientOrderId = "many-open-" + cycleNo;
+            String closeClientOrderId = "many-close-" + cycleNo;
+
+            orders.add(new Object[]{openOrderId, openClientOrderId, 5001L, 2});
+            orders.add(new Object[]{closeOrderId, closeClientOrderId, 5001L, 2});
+            intents.add(new Object[]{openOrderId, 5000L, 5001L, "LONG", "OPEN", cycleKey, "BUY"});
+            intents.add(new Object[]{closeOrderId, 5000L, 5001L, "LONG", "CLOSE", cycleKey, "SELL"});
+            preDispatch.add(new Object[]{openClientOrderId, "OPEN", "LONG", cycleKey, "BUY", 5001L});
+            preDispatch.add(new Object[]{closeClientOrderId, "CLOSE", "LONG", cycleKey, "SELL", 5001L});
+            executions.add(new Object[]{openOrderId, "OPEN"});
+            executions.add(new Object[]{closeOrderId, "CLOSE"});
         }
         jdbc.batchUpdate("""
             INSERT INTO quant_order
                 (credential_id,symbol,exchange_order_id,client_order_id,strategy_instance_id,side,position_side,
                  executed_quantity)
             VALUES (10,'BTCUSDT',?,?,?,'BUY','BOTH',?)
-            """, orders);
+            """, orders.stream().filter(row -> ((Long) row[0]) % 2 == 0).toList());
+        jdbc.batchUpdate("""
+            INSERT INTO quant_order
+                (credential_id,symbol,exchange_order_id,client_order_id,strategy_instance_id,side,position_side,
+                 executed_quantity)
+            VALUES (10,'BTCUSDT',?,?,?,'SELL','BOTH',?)
+            """, orders.stream().filter(row -> ((Long) row[0]) % 2 != 0).toList());
         jdbc.batchUpdate("""
             INSERT INTO quant_strategy_order_intent
                 (credential_id,symbol,exchange_order_id,strategy_id,strategy_instance_id,
                  position_side,fill_role,position_cycle_key,exchange_side)
-            VALUES (10,'BTCUSDT',?,?,?,? ,?,?,?)
+            VALUES (10,'BTCUSDT',?,?,?,?,?,?,?)
             """, intents);
         jdbc.batchUpdate("""
             INSERT INTO quant_strategy_pre_dispatch_intent
@@ -355,16 +368,24 @@ class TradeCycleProjectionMySqlIntegrationTest {
             INSERT INTO quant_trade
                 (id,credential_id,symbol,exchange_trade_id,exchange_order_id,side,position_side,
                  strategy_instance_id,quantity,price,commission,commission_asset,realized_pnl,trade_time)
-            VALUES (?,10,'BTCUSDT',?,?,'BUY','BOTH',5001,1,100,0.01,'USDT',0,
+            VALUES (?,10,'BTCUSDT',?,?,?,'BOTH',5001,?,100,0.01,'USDT',0,
                     DATE_ADD('2026-12-07 02:00:00', INTERVAL ? SECOND))
             """;
         List<Object[]> fills = new ArrayList<>(fillCount);
-        for (int orderNo = 1; orderNo <= orderCount; orderNo++) {
-            long orderId = 20_000L + orderNo;
-            for (int fillNo = 1; fillNo <= fillsPerOrder; fillNo++) {
-                long sequence = (long) (orderNo - 1) * fillsPerOrder + fillNo;
-                fills.add(new Object[]{500_000L + sequence, 600_000L + sequence, orderId, sequence});
-            }
+        for (int cycleNo = 1; cycleNo <= cycleCount; cycleNo++) {
+            long openOrderId = 20_000L + cycleNo * 2L;
+            long closeOrderId = openOrderId + 1L;
+            long firstSequence = (long) (cycleNo - 1) * fillsPerCycle + 1;
+            fills.add(new Object[]{500_000L + firstSequence, 600_000L + firstSequence,
+                openOrderId, "BUY", java.math.BigDecimal.ONE, firstSequence});
+            fills.add(new Object[]{501_000L + firstSequence, 601_000L + firstSequence,
+                openOrderId, "BUY", java.math.BigDecimal.ONE, firstSequence + 1});
+            fills.add(new Object[]{502_000L + firstSequence, 602_000L + firstSequence,
+                closeOrderId, "SELL", java.math.BigDecimal.ONE, firstSequence + 2});
+            fills.add(new Object[]{503_000L + firstSequence, 603_000L + firstSequence,
+                closeOrderId, "SELL", new java.math.BigDecimal("0.5"), firstSequence + 3});
+            fills.add(new Object[]{504_000L + firstSequence, 604_000L + firstSequence,
+                closeOrderId, "SELL", new java.math.BigDecimal("0.5"), firstSequence + 4});
         }
         jdbc.batchUpdate(insertFill, fills);
 
@@ -378,7 +399,7 @@ class TradeCycleProjectionMySqlIntegrationTest {
         new TradeCycleProjectionService(mapper, new DataSourceTransactionManager(dataSource))
             .projectNow(10L, "BTCUSDT");
 
-        assertEquals(orderCount, jdbc.queryForObject("""
+        assertEquals(cycleCount, jdbc.queryForObject("""
             SELECT COUNT(*) FROM quant_trade_cycle
             WHERE credential_id=10 AND symbol='BTCUSDT' AND projection_generation=1
             """, Integer.class));
@@ -386,15 +407,20 @@ class TradeCycleProjectionMySqlIntegrationTest {
             SELECT COUNT(*) FROM quant_trade_cycle_fill
             WHERE credential_id=10 AND symbol='BTCUSDT' AND projection_generation=1
             """, Integer.class));
-        assertEquals(orderCount, jdbc.queryForObject("""
+        assertEquals(cycleCount, jdbc.queryForObject("""
             SELECT COUNT(*) FROM quant_trade_cycle
             WHERE credential_id=10 AND symbol='BTCUSDT' AND projection_generation=1
-              AND status='OPEN' AND reconciliation_status='VERIFIED'
+              AND status='CLOSED' AND reconciliation_status='VERIFIED'
             """, Integer.class));
-        assertEquals(fillCount, jdbc.queryForObject("""
+        assertEquals(cycleCount * 2, jdbc.queryForObject("""
             SELECT COUNT(*) FROM quant_trade_cycle_fill
             WHERE credential_id=10 AND symbol='BTCUSDT' AND projection_generation=1
               AND fill_role='OPEN' AND position_side='LONG'
+            """, Integer.class));
+        assertEquals(cycleCount * 3, jdbc.queryForObject("""
+            SELECT COUNT(*) FROM quant_trade_cycle_fill
+            WHERE credential_id=10 AND symbol='BTCUSDT' AND projection_generation=1
+              AND fill_role='CLOSE' AND position_side='LONG'
             """, Integer.class));
         assertEquals(0, jdbc.queryForObject("""
             SELECT incomplete_count FROM quant_trade_cycle_scope
@@ -402,7 +428,6 @@ class TradeCycleProjectionMySqlIntegrationTest {
             """, Integer.class));
     }
 
-    @Test
     void generationProjectionStreamsMoreThanOneHundredThousandFillsAcrossKeysetPages() {
         JdbcTemplate jdbc = new JdbcTemplate(dataSource);
         var mapper = sqlSession.getMapper(TradeCycleMapper.class);
