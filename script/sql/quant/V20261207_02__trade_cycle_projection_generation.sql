@@ -14,7 +14,7 @@ BEGIN
     ) THEN
         ALTER TABLE quant_trade_cycle_scope
             ADD COLUMN active_projection_generation BIGINT NOT NULL DEFAULT 0
-                COMMENT '当前对查询端可见的交易周期投影代';
+                COMMENT '当前对查询端可见的交易周期投影代', ALGORITHM=INSTANT;
     END IF;
 
     IF NOT EXISTS (
@@ -24,7 +24,7 @@ BEGIN
     ) THEN
         ALTER TABLE quant_trade_cycle_scope
             ADD COLUMN next_projection_generation BIGINT NOT NULL DEFAULT 1
-                COMMENT '下一个可分配的投影代号，单调递增且不复用废弃代';
+                COMMENT '下一个可分配的投影代号，单调递增且不复用废弃代', ALGORITHM=INSTANT;
     END IF;
 
     IF NOT EXISTS (
@@ -34,7 +34,7 @@ BEGIN
     ) THEN
         ALTER TABLE quant_trade_cycle_scope
             ADD COLUMN build_generation BIGINT NULL DEFAULT NULL
-                COMMENT '当前正在构建的投影代';
+                COMMENT '当前正在构建的投影代', ALGORITHM=INSTANT;
     END IF;
 
     IF NOT EXISTS (
@@ -44,7 +44,7 @@ BEGIN
     ) THEN
         ALTER TABLE quant_trade_cycle_scope
             ADD COLUMN build_dirty_version BIGINT NULL DEFAULT NULL
-                COMMENT '本次投影构建开始时绑定的 dirty_version';
+                COMMENT '本次投影构建开始时绑定的 dirty_version', ALGORITHM=INSTANT;
     END IF;
 
     IF NOT EXISTS (
@@ -54,7 +54,7 @@ BEGIN
     ) THEN
         ALTER TABLE quant_trade_cycle_scope
             ADD COLUMN build_token VARCHAR(64) NULL DEFAULT NULL
-                COMMENT '本次投影构建的 owner/token fencing 标识';
+                COMMENT '本次投影构建的 owner/token fencing 标识', ALGORITHM=INSTANT;
     END IF;
 
     IF NOT EXISTS (
@@ -64,7 +64,7 @@ BEGIN
     ) THEN
         ALTER TABLE quant_trade_cycle_scope
             ADD COLUMN build_lease_until DATETIME(3) NULL DEFAULT NULL
-                COMMENT '本次投影构建租约截止时间';
+                COMMENT '本次投影构建租约截止时间', ALGORITHM=INSTANT;
     END IF;
 
     IF NOT EXISTS (
@@ -74,7 +74,7 @@ BEGIN
     ) THEN
         ALTER TABLE quant_trade_cycle
             ADD COLUMN projection_generation BIGINT NOT NULL DEFAULT 0
-                COMMENT '交易周期所属投影代；0 为历史当前投影';
+                COMMENT '交易周期所属投影代；0 为历史当前投影', ALGORITHM=INSTANT;
     END IF;
 
     IF NOT EXISTS (
@@ -84,7 +84,7 @@ BEGIN
     ) THEN
         ALTER TABLE quant_trade_cycle_fill
             ADD COLUMN projection_generation BIGINT NOT NULL DEFAULT 0
-                COMMENT '成交分配所属投影代；0 为历史当前投影';
+                COMMENT '成交分配所属投影代；0 为历史当前投影', ALGORITHM=INSTANT;
     END IF;
 
     IF NOT EXISTS (
@@ -92,8 +92,10 @@ BEGIN
         WHERE table_schema=DATABASE() AND table_name='quant_trade_cycle'
           AND index_name='uk_quant_trade_cycle_generation_key'
     ) THEN
-        CREATE UNIQUE INDEX uk_quant_trade_cycle_generation_key
-            ON quant_trade_cycle (credential_id,symbol,projection_generation,cycle_key);
+        ALTER TABLE quant_trade_cycle
+            ADD UNIQUE INDEX uk_quant_trade_cycle_generation_key
+                (credential_id,symbol,projection_generation,cycle_key),
+            ALGORITHM=INPLACE, LOCK=NONE;
     END IF;
 
     IF NOT EXISTS (
@@ -101,8 +103,10 @@ BEGIN
         WHERE table_schema=DATABASE() AND table_name='quant_trade_cycle'
           AND index_name='idx_quant_trade_cycle_active_opened'
     ) THEN
-        CREATE INDEX idx_quant_trade_cycle_active_opened
-            ON quant_trade_cycle (credential_id,symbol,projection_generation,opened_at,id);
+        ALTER TABLE quant_trade_cycle
+            ADD INDEX idx_quant_trade_cycle_active_opened
+                (credential_id,symbol,projection_generation,opened_at,id),
+            ALGORITHM=INPLACE, LOCK=NONE;
     END IF;
 
     IF NOT EXISTS (
@@ -110,8 +114,10 @@ BEGIN
         WHERE table_schema=DATABASE() AND table_name='quant_trade_cycle'
           AND index_name='idx_quant_trade_cycle_active_status'
     ) THEN
-        CREATE INDEX idx_quant_trade_cycle_active_status
-            ON quant_trade_cycle (credential_id,symbol,projection_generation,status,opened_at,id);
+        ALTER TABLE quant_trade_cycle
+            ADD INDEX idx_quant_trade_cycle_active_status
+                (credential_id,symbol,projection_generation,status,opened_at,id),
+            ALGORITHM=INPLACE, LOCK=NONE;
     END IF;
 
     IF EXISTS (
@@ -119,7 +125,8 @@ BEGIN
         WHERE table_schema=DATABASE() AND table_name='quant_trade_cycle'
           AND index_name='uk_quant_trade_cycle_key'
     ) THEN
-        ALTER TABLE quant_trade_cycle DROP INDEX uk_quant_trade_cycle_key;
+        ALTER TABLE quant_trade_cycle DROP INDEX uk_quant_trade_cycle_key,
+            ALGORITHM=INPLACE, LOCK=NONE;
     END IF;
 
     IF NOT EXISTS (
@@ -127,9 +134,10 @@ BEGIN
         WHERE table_schema=DATABASE() AND table_name='quant_trade_cycle_fill'
           AND index_name='uk_quant_trade_cycle_fill_generation'
     ) THEN
-        CREATE UNIQUE INDEX uk_quant_trade_cycle_fill_generation
-            ON quant_trade_cycle_fill
-                (credential_id,symbol,projection_generation,exchange_trade_id,allocation_seq);
+        ALTER TABLE quant_trade_cycle_fill
+            ADD UNIQUE INDEX uk_quant_trade_cycle_fill_generation
+                (credential_id,symbol,projection_generation,exchange_trade_id,allocation_seq),
+            ALGORITHM=INPLACE, LOCK=NONE;
     END IF;
 
     IF NOT EXISTS (
@@ -137,8 +145,10 @@ BEGIN
         WHERE table_schema=DATABASE() AND table_name='quant_trade_cycle_fill'
           AND index_name='idx_quant_trade_cycle_fill_generation_cycle'
     ) THEN
-        CREATE INDEX idx_quant_trade_cycle_fill_generation_cycle
-            ON quant_trade_cycle_fill (cycle_id,projection_generation,fill_role,trade_time,id);
+        ALTER TABLE quant_trade_cycle_fill
+            ADD INDEX idx_quant_trade_cycle_fill_generation_cycle
+                (cycle_id,projection_generation,fill_role,trade_time,id),
+            ALGORITHM=INPLACE, LOCK=NONE;
     END IF;
 
     IF EXISTS (
@@ -146,7 +156,8 @@ BEGIN
         WHERE table_schema=DATABASE() AND table_name='quant_trade_cycle_fill'
           AND index_name='uk_quant_trade_cycle_fill'
     ) THEN
-        ALTER TABLE quant_trade_cycle_fill DROP INDEX uk_quant_trade_cycle_fill;
+        ALTER TABLE quant_trade_cycle_fill DROP INDEX uk_quant_trade_cycle_fill,
+            ALGORITHM=INPLACE, LOCK=NONE;
     END IF;
 END$$
 CALL migrate_trade_cycle_projection_generation_v1()$$
