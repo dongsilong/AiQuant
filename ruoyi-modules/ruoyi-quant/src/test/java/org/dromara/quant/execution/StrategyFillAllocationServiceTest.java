@@ -46,10 +46,10 @@ class StrategyFillAllocationServiceTest {
               exchange_trade_id BIGINT NOT NULL, exchange_order_id BIGINT NOT NULL,
               strategy_id BIGINT NOT NULL, strategy_instance_id BIGINT NOT NULL,
               side VARCHAR(8) NOT NULL, position_side VARCHAR(8) NOT NULL, fill_role VARCHAR(8) NOT NULL,
-              position_cycle_key VARCHAR(64) NOT NULL, allocated_qty DECIMAL(38,16),
-              allocated_price DECIMAL(38,16), allocated_fee DECIMAL(38,16),
+              position_cycle_key VARCHAR(64) NOT NULL, allocated_qty DECIMAL(20,8),
+              allocated_price DECIMAL(20,8), allocated_fee DECIMAL(20,8),
               allocated_fee_asset VARCHAR(20) NOT NULL,
-              realized_pnl DECIMAL(38,16), trade_time DATETIME, created_at TIMESTAMP,
+              realized_pnl DECIMAL(20,8), trade_time DATETIME, created_at TIMESTAMP,
               UNIQUE(credential_id,symbol,exchange_trade_id))
             """);
         var config = new Configuration();
@@ -184,6 +184,24 @@ class StrategyFillAllocationServiceTest {
         assertNotNull(allocation);
         assertEquals(11L, ((Number) allocation.get("strategy_instance_id")).longValue());
         assertEquals("cycle-11", allocation.get("position_cycle_key"));
+    }
+
+    @Test
+    void preservesEightDecimalExchangePriceFeeAndPnlAtSchemaPrecision() throws Exception {
+        var f = fixture();
+        var precise = new ExchangeGateway.TradeSnapshot("BTCUSDT", 9007199254740993L, 99L, "BUY",
+            new BigDecimal("0.0001"), new BigDecimal("0.00000001"), new BigDecimal("0.00000001"),
+            new BigDecimal("-0.00000001"), Instant.parse("2026-10-14T02:00:00Z"), "USDT");
+
+        f.service().allocate(precise, order(11L), 2L);
+        f.service().allocate(precise, order(11L), 2L);
+
+        Map<String, Object> stored = f.mapper().getAllocationForUpdate(2L, "BTCUSDT", precise.tradeId());
+        assertEquals(0, new BigDecimal("0.0001").compareTo((BigDecimal) stored.get("allocated_qty")));
+        assertEquals(0, new BigDecimal("0.00000001").compareTo((BigDecimal) stored.get("allocated_price")));
+        assertEquals(0, new BigDecimal("0.00000001").compareTo((BigDecimal) stored.get("allocated_fee")));
+        assertEquals(0, new BigDecimal("-0.00000001").compareTo((BigDecimal) stored.get("realized_pnl")));
+        assertEquals(1L, f.jdbc().queryForObject("SELECT COUNT(*) FROM quant_strategy_fill_allocation", Long.class));
     }
 
     @Test
