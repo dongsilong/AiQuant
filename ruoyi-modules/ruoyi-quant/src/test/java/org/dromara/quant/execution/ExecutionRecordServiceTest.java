@@ -211,6 +211,42 @@ class ExecutionRecordServiceTest {
     }
 
     @Test
+    void atomicallyFailsReservedManualCloseOnlyBeforeDispatch() {
+        QuantExecutionRecord record = reservedCloseRecord();
+        LocalDateTime now = LocalDateTime.now(java.time.ZoneOffset.UTC);
+        record.setClaimToken("runtime-claim-1");
+        record.setClaimUntil(now.plusMinutes(2));
+        when(mapper.failReservedManualClose(eq(1L), eq(2L), eq(4L), eq(3L), eq("JCTUSDT"),
+            eq(5L), eq("cycle-1"), eq(new java.math.BigDecimal("0.25")), eq("key"), eq("client"),
+            eq("runtime-claim-1"), eq("持仓事实已变化，命令未发送"), any())).thenReturn(1);
+
+        assertTrue(service.failReservedManualClose(record, "runtime-claim-1", "持仓事实已变化，命令未发送"));
+
+        assertEquals("FAILED", record.getExecutionStatus());
+        assertEquals("持仓事实已变化，命令未发送", record.getErrorMessage());
+        assertNull(record.getClaimToken());
+        assertNull(record.getClaimUntil());
+        assertNotNull(record.getUpdatedAt());
+        verify(mapper).failReservedManualClose(eq(1L), eq(2L), eq(4L), eq(3L), eq("JCTUSDT"),
+            eq(5L), eq("cycle-1"), eq(new java.math.BigDecimal("0.25")), eq("key"), eq("client"),
+            eq("runtime-claim-1"), eq("持仓事实已变化，命令未发送"), any());
+    }
+
+    @Test
+    void refusesToFailReservedManualCloseWhenClaimDoesNotMatchOrHasExpired() {
+        QuantExecutionRecord record = reservedCloseRecord();
+        LocalDateTime now = LocalDateTime.now(java.time.ZoneOffset.UTC);
+        record.setClaimToken("runtime-claim-1");
+        record.setClaimUntil(now);
+
+        assertFalse(service.failReservedManualClose(record, "wrong-token", "not sent"));
+        assertFalse(service.failReservedManualClose(record, "runtime-claim-1", "not sent"));
+
+        assertEquals("RESERVED", record.getExecutionStatus());
+        verifyNoInteractions(mapper);
+    }
+
+    @Test
     void promotesClaimedReservedManualCloseToPendingOnlyOnce() {
         QuantExecutionRecord record = reservedCloseRecord();
         LocalDateTime now = LocalDateTime.of(2026, 12, 6, 3, 0);
