@@ -2196,6 +2196,28 @@ class StrategyRuntimeSafetyTest {
     }
 
     @Test
+    void persistedProtectionRecoveryFlagsRestoreRuntimeDegradedAfterRestart() throws Exception {
+        Fixture f = fixture();
+        try {
+            var state = (QuantStrategyPositionState) ReflectionTestUtils.getField(f.runtime, "state");
+            state.setProtectionRecoveryRequired(true);
+            state.setProtectionUnsafeRecovery(true);
+            state.setRecoveryRequired(true);
+            state.setUnsafeRecovery(true);
+            ((java.util.concurrent.atomic.AtomicBoolean) ReflectionTestUtils.getField(f.runtime, "reconciling")).set(true);
+
+            assertFalse((boolean) ReflectionTestUtils.getField(f.runtime, "protectionDegraded"));
+
+            ReflectionTestUtils.invokeMethod(f.service, "resumeRecoveryIfNeeded", f.runtime);
+
+            assertTrue((boolean) ReflectionTestUtils.getField(f.runtime, "protectionDegraded"),
+                "持久化的保护恢复来源必须在 Runtime 重建后恢复到内存门禁");
+        } finally {
+            f.service.destroy();
+        }
+    }
+
+    @Test
     void persistedPendingActionWithoutTimestampStartsFailClosedRecovery() throws Exception {
         Fixture f = fixture();
         try {
