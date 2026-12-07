@@ -336,7 +336,8 @@ jobs:
             exit 1
           fi
           test "$(awk 'NF==4 {rows++; if ($3+0 > 0) bad++} END {if (rows != 12 || bad != 2) exit 1; print bad+0}' /tmp/quant-cycle-precision-preflight-unsafe.out)" = "2"
-          test "$(mysql --host=127.0.0.1 --user=root --batch --skip-column-names quant_cycle_precision_preflight_test -e "SELECT CONCAT(opening_notional=10000000000.0000000000000000,'|',(SELECT price=100.1234567890123000 FROM quant_trade_cycle_fill WHERE id=1)) FROM quant_trade_cycle WHERE id=1")" = "1|1"
+          test "$(mysql --host=127.0.0.1 --user=root --batch --skip-column-names quant_cycle_precision_preflight_test -e "SELECT COUNT(*) FROM quant_trade_cycle WHERE id=1 AND opening_notional=CAST('10000000000.0000000000000000' AS DECIMAL(38,16))")" = "1"
+          test "$(mysql --host=127.0.0.1 --user=root --batch --skip-column-names quant_cycle_precision_preflight_test -e "SELECT COUNT(*) FROM quant_trade_cycle_fill WHERE id=1 AND price=CAST('100.1234567890123000' AS DECIMAL(28,16))")" = "1"
 
       - name: Compile and run strategy market-data tests
         env:
