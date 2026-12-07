@@ -41,6 +41,13 @@ public interface TradeCycleMapper {
 
     List<TradeCycleSourceFill> selectSourceFills(@Param("credentialId") Long credentialId, @Param("symbol") String symbol);
 
+    List<TradeCycleSourceFill> selectSourceFillsPage(@Param("credentialId") Long credentialId,
+                                                     @Param("symbol") String symbol,
+                                                     @Param("lastTradeTime") LocalDateTime lastTradeTime,
+                                                     @Param("lastExchangeTradeId") Long lastExchangeTradeId,
+                                                     @Param("lastId") Long lastId,
+                                                     @Param("limit") int limit);
+
     int deleteCycleFills(@Param("credentialId") Long credentialId, @Param("symbol") String symbol);
 
     int deleteCycles(@Param("credentialId") Long credentialId, @Param("symbol") String symbol);
