@@ -676,3 +676,72 @@
 - 12 阶段整体实施进度：55.7%（按 12 阶段等权）。
 - 12 阶段整体验收进度：55.3%（按 12 阶段等权）。
 - 下一步：在目标生产 MySQL 备份/维护窗口评估下运行 DECIMAL 兼容预检和 6C 跨账本审计；根据真实损失计数决定是否保持宽列或另建 table-copy 收敛迁移。然后完成 6D generation migration 真实规模压力验收和阶段 6F 全量回归。不要将 CI fixture 结果冒充生产数据结论。
+
+
+## 5CE. 阶段六D崩溃接管恢复闭环与阶段六F完整迁移链验收（2026-12-08）
+
+### 6D：generation 崩溃恢复端到端 MySQL 验收
+
+- 新增 `TradeCycleProjectionMySqlIntegrationTest.crashedGenerationIsFencedReclaimedAndCleanedBeforeNewGenerationBecomesActive`，在 MySQL 8.4 实际执行以下状态序列：
+  1. scope 初始活动代为 generation 0，dirtyVersion=1。
+  2. worker A claim generation 1，并写入该 staging 代的一条 Cycle 和 Fill；随后将 lease 设置为过期，模拟进程中断留下未完成 staging 数据。
+  3. worker A 的旧 token 续租失败；worker B claim 到 generation 2，不能复用 generation 1。
+  4. worker A 的旧 token 无法 renew 或 complete；旧 generation 1 的 Fill/Cycle 被 inactive-generation cleaner 按先 Fill 后 Cycle 顺序清理。
+  5. worker B 写入 generation 2 后完成 fencing 条件更新，active generation 原子切到 2，projectedVersion 推进到 1，状态变为 READY。
+  6. 回收器随后清理旧 active generation 0，保留新活动 generation 2；scope 不再存在非活动遗留代。
+- 这验证了“租约过期后从不可变原始成交重新 claim 更高 generation、完整重建，再原子切换”的实际数据路径，而非只验证单独的 claim/cleanup Mapper。
+- 保持不变的设计边界：没有伪造持久化 Session checkpoint；恢复 worker 从原始成交头部完整重放，避免只恢复 keyset cursor 却丢失活动 Cycle、显式 cycle key 和 Hedge 方向阻断状态。
+
+### 6F：MySQL 8.4 完整迁移链与数值精度兼容预检
+
+- 修正 CI 的完整迁移链索引断言：原先在 `information_schema.statistics` 中用 `COUNT(*)` 统计索引列记录数，把多列索引计成多行；改成按 `table_name + index_name` 去重计数。没有修改生产索引定义或 migration。
+- 修正 generation 迁移预检的 shell 命令替换引号/括号顺序，保留独立诊断退出码；修复后迁移预检、InnoDB 字典可见性和后续精度预检均通过。
+- CI MySQL 8.4 前置阶段验证：
+  - 完整迁移链 `V20261104_01`、`V20261104_02`、`V20261114_01`、`V20261207_02` 顺序执行。
+  - generation migration 幂等执行、旧代 generation 0 数据保留、索引替换与跨代唯一键隔离。
+  - generation 预检在测试连接具备 PROCESS 权限时能读取三张 InnoDB 投影表的内部字典和 row-version 状态；仍保留 BLOCK/CHECK fail-closed 判断。
+  - DECIMAL compatibility preflight safe fixture 的 12 个目标列均识别为 wider-decimal、lossy row count 为 0；unsafe fixture 精确识别 opening_notional 超范围与 fill.price 超 10 位精度两类各 1 行问题。
+  - 数值预检 SQL 保持 SELECT-only，测试构造的异常值未由预检脚本修改。
+- Workflow 诊断仍保留独立退出码，能区分迁移链列/索引检查、表引擎/字典可见性、precision 数据样例检查和 generation preflight 结果检查。
+
+### CI 最终验收
+
+- Run #47912239725（Run #1070）SUCCESS：MySQL 8.4 recovery-source schema / 完整迁移链 / generation 预检 / DECIMAL 安全与异常样例全部通过。
+- Java 25 定向 Maven：618/618，0 failures、0 errors、0 skipped，BUILD SUCCESS。
+- 重点测试类：`TradeCycleProjectionMySqlIntegrationTest` 10/10、`TradeCycleProjectionServiceTest` 5/5、`TradeCycleAssemblerTest` 11/11、`TradeCycleMapperSqlContractTest` 1/1；原有 KlineSlopeRateStrategyTest 仍 33/33。
+- CI：https://github.com/dongsilong/AiQuant/actions/runs/47912239725
+
+### 最新阶段 6 子任务进度
+
+| 子任务 | 工作内容 | 实施进度 | 验收进度 | 状态 |
+|---|---|---:|---:|---|
+| 6A | 订单、成交、执行记录、周期和日志数据模型/调用链盘点 | 100% | 100% | 已完成 |
+| 6B | 订单身份、幂等、受理/UNKNOWN、状态单调性及部分成交 | 100% | 100% | 已完成 |
+| 6C | 原始成交、不可变事实、重复去重与策略归属 | 60% | 55% | CI 通过；目标生产 MySQL 跨账本只读审计待执行 |
+| 6D | 交易周期投影、重建、历史对账和游标恢复 | 92% | 82% | generation 分页、lease/token fencing、原子切换、旧代回收、Hedge/开平跨页、2,001 笔多页、EXPLAIN 和崩溃接管恢复均通过 CI；生产迁移/压力验收待执行 |
+| 6E | 财务事件、决策日志、执行事实日志职责边界 | 45% | 40% | 职责隔离、收入 identity/cursor、日志故障隔离和代码级回归已通过；生产财务审计及报表汇总口径待明确 |
+| 6F | 阶段 6 数据兼容、集成回归及最终验收 | 18% | 13% | 完整 MySQL 迁移链、generation/DECIMAL 只读预检及正负向 CI 样例通过；目标生产 schema 审计和最终全量上线验收待执行 |
+
+阶段 6 实施进度：69.2%；验收进度：65.0%。
+
+### 最新全部 12 阶段进度
+
+| 阶段 | 工作内容 | 实施进度 | 验收进度 | 状态 |
+|---|---|---:|---:|---|
+| 0 | 基线盘点 | 100% | 100% | 已完成 |
+| 1 | 分支与回归保护 | 100% | 100% | 已完成 |
+| 2 | 策略边界与最小契约 | 100% | 100% | 已完成 |
+| 3 | 统一开仓生命周期 | 100% | 100% | 已完成 |
+| 4 | 统一平仓生命周期 | 100% | 100% | 已完成 |
+| 5 | 保护单执行与管理 | 100% | 100% | 已完成 |
+| 6 | 订单、成交、账本和日志 | 69.2% | 65.0% | 进行中；6C 生产跨账本审计待执行，6D generation 生产迁移/压力验收待执行，6E 生产财务审计/报表口径待完成，6F 目标生产 schema 审计和最终上线验收待完成 |
+| 7 | 统一通知 | 0% | 0% | 未开始 |
+| 8 | 公共恢复与策略恢复 | 0% | 0% | 未开始 |
+| 9 | 后端策略隔离收口 | 0% | 0% | 未开始 |
+| 10 | UI 适配 | 0% | 0% | 未开始 |
+| 11 | 全量测试与上线验收 | 0% | 0% | 未开始 |
+
+- 12 阶段整体实施进度：55.8%（按 12 阶段等权）。
+- 12 阶段整体验收进度：55.4%（按 12 阶段等权）。
+- 下一步：执行目标生产 MySQL 的 6C 成交/分配跨账本只读审计、6D generation migration 前置评估与大账户压力测试、6F DECIMAL/schema 兼容只读预检；保存真实结果后再决定是否需要 table-copy 精度收敛迁移。生产部署仍须先停旧投影 worker，再迁移和部署新 writer/reader，禁止新旧投影 worker 并行混跑。CI fixture 结果不得替代生产数据验收。
+
