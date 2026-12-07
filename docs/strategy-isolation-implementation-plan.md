@@ -4040,7 +4040,7 @@ CI 链接：https://github.com/dongsilong/AiQuant/actions/runs/47783743040
 
 - 阶段 5：实施 100.0%，验收 100.0%。
 - 阶段 6：实施 39.2%，验收 38.3%。
-- 12 阶段整体实施进度：53.3%（按 12 阶段等权）。
+- 12 阶段整体实施进度：53.5%（按 12 阶段等权）。
 - 12 阶段整体验收进度：53.2%（按 12 阶段等权）。
 - 下一步继续 6C：核对 `quant_trade` 主成交记录与原始日志/策略分配的财务字段一致性、手续费资产和已实现盈亏补齐，再推进 6D；tradeId 唯一范围未证实前不修改现有唯一索引。
 
@@ -4111,7 +4111,7 @@ CI 链接：https://github.com/dongsilong/AiQuant/actions/runs/47783743040
 
 1. `quant_trade` 目前账户级唯一键仍为 `(credential_id, exchange_trade_id)`；Binance 官方 USDⓈ-M Account Trade List 文档没有明确承诺 trade ID 的账户全局唯一范围。现有跨 symbol 冲突隔离保留，不修改唯一索引。
 2. 尚未连接用户生产数据库，未核验历史数据中相同账户相同 tradeId 跨 symbol 的实际数量、原始日志 CONFLICT 积压、主成交与分配金额差异。
-3. 本轮 8 位精度测试验证了正式 DDL 可保留 8 位小数，但不是 Binance commission/realizedPnl 最大 scale 的官方契约证明；超过现有列精度的实际交易样本仍需核验，不能仅凭价格 tick / 数量 step 推断所有财务字段精度。
+3. 原始成交日志和策略分配表已从 DECIMAL(20,8) 扩至 DECIMAL(20,10)，与 quant_trade 对齐；Binance 接口返回十进制字符串，但公开文档未承诺所有字段统一的最大 scale。历史已按 8 位落库的数据不会由扩列自动恢复第 9、10 位，回放若发现不可变事实不同仍必须隔离，不能覆盖猜测。
 4. 已验证 MySQL RR 两种唯一键竞争当前读的代表性双连接竞态，但不是高并发压力测试；生产多节点压力和跨账本真实数据对账仍需在后续验收中覆盖。
 
 ### 七、更新后的阶段 6 子任务进度
@@ -4120,7 +4120,7 @@ CI 链接：https://github.com/dongsilong/AiQuant/actions/runs/47783743040
 |---|---|---:|---:|---|
 | 6A | 订单、成交、执行记录、周期和日志数据模型/调用链盘点 | 100% | 100% | 已完成 |
 | 6B | 订单身份、幂等、受理/UNKNOWN、状态单调性及部分成交 | 100% | 100% | 已完成（Run #862） |
-| 6C | 原始成交、不可变成交、重复去重与策略归属 | 40% | 40% | 完成本轮真实 MySQL RR 当前读与 DDL 精度验收；历史/跨账本核验继续 |
+| 6C | 原始成交、不可变成交、重复去重与策略归属 | 50% | 40% | 已实施跨账本金额精度统一和 DATETIME 回放修正；最新 CI 与生产数据核验待完成 |
 | 6D | 交易周期投影、重建、历史对账和游标恢复 | 0% | 0% | 未开始 |
 | 6E | 财务事件、决策日志、执行事实日志职责边界 | 0% | 0% | 未开始 |
 | 6F | 阶段 6 数据兼容、集成回归及最终验收 | 0% | 0% | 未开始 |
@@ -4135,7 +4135,7 @@ CI 链接：https://github.com/dongsilong/AiQuant/actions/runs/47783743040
 | 3 | 统一开仓生命周期 | 100% | 100% | 已完成 |
 | 4 | 统一平仓生命周期 | 100% | 100% | 已完成 |
 | 5 | 保护单执行与管理 | 100% | 100% | 已完成（Run #845） |
-| 6 | 订单、成交、账本和日志 | 40.0% | 40.0% | 进行中；6A、6B 完成，6C 部分完成 |
+| 6 | 订单、成交、账本和日志 | 41.7% | 40.0% | 进行中；6A、6B 完成，6C 部分完成 |
 | 7 | 统一通知 | 0% | 0% | 未开始 |
 | 8 | 公共恢复与策略恢复 | 0% | 0% | 未开始 |
 | 9 | 后端策略隔离收口 | 0% | 0% | 未开始 |
@@ -4146,4 +4146,85 @@ CI 链接：https://github.com/dongsilong/AiQuant/actions/runs/47783743040
 - 阶段 6：实施 40.0%，验收 40.0%。
 - 12 阶段整体实施进度：53.3%（按 12 阶段等权）。
 - 12 阶段整体验收进度：53.3%（按 12 阶段等权）。
-- 下一步继续 6C：核验 `quant_trade`、原始成交日志和策略分配账本之间的金额/手续费资产/已实现盈亏跨表一致性，以及未知财务字段补齐的历史路径；之后再推进 6D。Trade ID 唯一范围和生产历史数据未证明前，不做猜测性索引调整。
+- 下一步继续 6C：先取得最新精度/回放修正 CI 结果，再在实际数据库运行本节的只读跨账本差异查询，核对历史 8 位精度数据与待处理/冲突积压；完成后进入 6D。Trade ID 唯一范围和生产历史数据未证明前，不做猜测性索引调整。
+
+
+### 6C 本轮核查与实施记录（2026-12-07）
+
+1. **三本账的字段职责保持分离。**
+   - `quant_trade`：已完整验证的交易所成交主账本，保存 quantity、price、commission、commission_asset、realized_pnl；资金费继续以 `quant_financial_event` 为独立事实来源。
+   - `quant_strategy_fill_journal`：LIVE 原始成交及归属处理状态。财务字段允许 NULL；未知手续费、手续费资产或已实现盈亏不伪造为 0。
+   - `quant_strategy_fill_allocation`：仅保存具备精确订单意图、策略实例和持仓周期依据的策略成交分配；未知金额事实不能写入分配账本。
+
+2. **本轮代码/DDL 修正。**
+   - 新增 `V20261207_01__strategy_fill_financial_precision.sql`，将 raw journal 的 quantity/price/commission/realized_pnl，以及 allocation 的 allocated_qty/allocated_price/allocated_fee/realized_pnl，从 DECIMAL(20,8) 扩为 DECIMAL(20,10)，与 `quant_trade` 精度对齐；同时更新 `quant_db_表结构.sql`。
+   - 修正 `StrategyFillAllocationService.sameTime`：按 MySQL `DATETIME(0)` 的秒级四舍五入比较回放时间，不再把毫秒时间截断后与已落库时间错误判冲突。
+   - 新增/更新 10 位小数的主账本、原始日志和策略分配测试；增加毫秒时间四舍五入回放测试；CI 将从原 8 位测试表结构执行新迁移并检查 8 个字段的最终精度。
+   - 以上变更不新增数据库表，不更改手续费资产分组方式，不把资金费混入成交已实现盈亏。
+
+3. **历史缺失财务字段的真实恢复路径。**
+   - 周期同步使用 `quant_strategy_fill_sync_cursor` 只收集游标之后的时间段；`fillJournal.retryPending()` 仅使用已保存的成交事实重试订单归属/策略分配，不会自行再次请求 Binance。
+   - 手动历史同步会重新收集所选时间范围内的成交，再经 `syncTrades()` → `fillJournal.attribute()` → `enrichMissingFacts()` 补齐原来为 NULL 的事实；只有精确核验通过后才进入主成交账本/策略分配账本。
+   - Binance 于 2026-08-26 将 USDⓈ-M `GET /fapi/v1/userTrades` 的可查询历史范围调整为最近 3 个月。当前代码的手动同步默认 90 天，支持选择最长 3 个月；超出 Binance 接口保留范围的缺失成交事实不能通过此接口恢复，必须保留 UNKNOWN/待核查状态，不得推测补值。
+   - 扩大 DECIMAL 列只能防止后续写入继续损失精度，不能还原历史已被 8 位列舍入掉的第 9、10 位。若重新拉取的不可变事实与旧值不同，现有逻辑会隔离冲突，而不是自动覆盖；需要用交易所事实进一步核对后单独处理。
+
+4. **生产数据验收仍未执行。** 当前连接仅能读取 GitHub 仓库与 CI，未连接用户的 MySQL 实例。因此尚未给出真实账户的跨表差异行数、历史 `CONFLICT` / `PENDING_FACTS` 数量，也未修改任何生产数据。完成迁移后，可在生产数据库执行以下只读核查：
+
+```sql
+-- A. 主成交账本与已归属策略成交分配的金额/方向差异
+SELECT t.credential_id, t.symbol, t.exchange_trade_id,
+       t.quantity, a.allocated_qty,
+       t.price, a.allocated_price,
+       t.commission, a.allocated_fee,
+       t.commission_asset, a.allocated_fee_asset,
+       t.realized_pnl, a.realized_pnl,
+       t.exchange_order_id, a.exchange_order_id,
+       t.side, a.side, t.position_side, a.position_side
+FROM quant_trade t
+JOIN quant_strategy_fill_allocation a
+  ON a.credential_id = t.credential_id
+ AND a.symbol = t.symbol
+ AND a.exchange_trade_id = t.exchange_trade_id
+WHERE NOT (t.quantity <=> a.allocated_qty)
+   OR NOT (t.price <=> a.allocated_price)
+   OR NOT (t.commission <=> a.allocated_fee)
+   OR NOT (UPPER(t.commission_asset) <=> UPPER(a.allocated_fee_asset))
+   OR NOT (t.realized_pnl <=> a.realized_pnl)
+   OR NOT (t.exchange_order_id <=> a.exchange_order_id)
+   OR NOT (UPPER(t.side) <=> UPPER(a.side))
+   OR NOT (UPPER(t.position_side) <=> UPPER(a.position_side));
+
+-- B. 已标记 ATTRIBUTED 的原始成交与主成交账本差异
+SELECT j.credential_id, j.symbol, j.exchange_trade_id,
+       j.quantity AS journal_qty, t.quantity AS trade_qty,
+       j.price AS journal_price, t.price AS trade_price,
+       j.commission AS journal_fee, t.commission AS trade_fee,
+       j.commission_asset AS journal_fee_asset, t.commission_asset AS trade_fee_asset,
+       j.realized_pnl AS journal_pnl, t.realized_pnl AS trade_pnl
+FROM quant_strategy_fill_journal j
+LEFT JOIN quant_trade t
+  ON t.credential_id = j.credential_id
+ AND t.symbol = j.symbol
+ AND t.exchange_trade_id = j.exchange_trade_id
+WHERE j.attribution_status = 'ATTRIBUTED'
+  AND (
+       t.id IS NULL
+       OR NOT (j.quantity <=> t.quantity)
+       OR NOT (j.price <=> t.price)
+       OR NOT (j.commission <=> t.commission)
+       OR NOT (UPPER(j.commission_asset) <=> UPPER(t.commission_asset))
+       OR NOT (j.realized_pnl <=> t.realized_pnl)
+  );
+
+-- C. 原始成交归属积压分布（NULL 金额仍属于待补齐，不视为 0）
+SELECT attribution_status, COUNT(*) AS fill_count,
+       SUM(commission IS NULL) AS missing_commission,
+       SUM(commission_asset IS NULL) AS missing_commission_asset,
+       SUM(realized_pnl IS NULL) AS missing_realized_pnl
+FROM quant_strategy_fill_journal
+GROUP BY attribution_status
+ORDER BY attribution_status;
+```
+
+以上查询只检查同一成交的逐笔金额和资产，不跨手续费资产求和；执行前应先确认新迁移已应用。此处尚未执行生产库查询。
+
