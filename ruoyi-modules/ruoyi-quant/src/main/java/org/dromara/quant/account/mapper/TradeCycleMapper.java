@@ -17,6 +17,14 @@ public interface TradeCycleMapper {
 
     List<Map<String, Object>> selectPendingScopes(@Param("limit") int limit);
 
+    List<Map<String, Object>> selectScopesWithInactiveGenerations(@Param("limit") int limit);
+
+    int deleteInactiveCycleFillsBatch(@Param("credentialId") Long credentialId,
+                                      @Param("symbol") String symbol, @Param("limit") int limit);
+
+    int deleteInactiveCyclesBatch(@Param("credentialId") Long credentialId,
+                                  @Param("symbol") String symbol, @Param("limit") int limit);
+
     Map<String, Object> lockScope(@Param("credentialId") Long credentialId, @Param("symbol") String symbol);
 
     int claimProjectionBuild(@Param("credentialId") Long credentialId, @Param("symbol") String symbol,
