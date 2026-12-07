@@ -53,6 +53,8 @@ class TradeExecutionApplicationServiceTest {
 
         var symbol = new QuantSymbol();
         symbol.setSymbol("BTCUSDT");
+        symbol.setPricePrecision(2);
+        symbol.setQuantityPrecision(3);
         symbol.setStatus("0");
         when(symbolMapper.selectOne(any())).thenReturn(symbol);
         when(riskMapper.selectOne(any())).thenReturn(new QuantRiskConfig());
