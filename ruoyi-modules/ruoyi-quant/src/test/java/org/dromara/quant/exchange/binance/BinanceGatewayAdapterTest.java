@@ -29,6 +29,19 @@ class BinanceGatewayAdapterTest {
     }
 
     @Test
+    void incomeHistorySdkExposesAndMapsOptionalTradeId() throws Exception {
+        Class<?> responseType = Class.forName(
+            "com.binance.connector.client.derivatives_trading_usds_futures.rest.model.GetIncomeHistoryResponseInner");
+        Object response = responseType.getDeclaredConstructor().newInstance();
+        responseType.getMethod("tradeId", String.class).invoke(response, "12345");
+
+        Long tradeId = org.springframework.test.util.ReflectionTestUtils.invokeMethod(
+            new BinanceGatewayAdapter(new org.dromara.quant.config.QuantProperties()), "number", response, "getTradeId");
+
+        assertEquals(12345L, tradeId);
+    }
+
+    @Test
     void treatsZeroAlgoTriggerTimeAsUnavailable() {
         assertNull(BinanceGatewayAdapter.instantPositiveNullable(null));
         assertNull(BinanceGatewayAdapter.instantPositiveNullable(0L));
