@@ -159,6 +159,39 @@ class TradeCycleProjectionMySqlIntegrationTest {
     }
 
     @Test
+    void tradeHistoryQueriesOnlyReadScopeActiveProjectionGeneration() {
+        JdbcTemplate jdbc = new JdbcTemplate(dataSource);
+        var mapper = sqlSession.getMapper(TradeCycleMapper.class);
+        jdbc.update("""
+            INSERT INTO quant_credential (id,account_name,effective_time)
+            VALUES (10,'Generation test', '2026-01-01 00:00:00.000')
+            """);
+        jdbc.update("""
+            INSERT INTO quant_trade_cycle_scope
+                (credential_id,symbol,active_projection_generation,dirty_version,projected_version,projection_status)
+            VALUES (10,'BTCUSDT',2,8,8,'READY')
+            """);
+
+        var openedAt = LocalDateTime.of(2026, 12, 6, 0, 0);
+        insertProjectedCycle(jdbc, 900L, 0L, "same-cycle-key", "EXCHANGE", openedAt);
+        insertProjectedCycle(jdbc, 901L, 2L, "same-cycle-key", "INFERRED", openedAt);
+        insertProjectedCycle(jdbc, 902L, 3L, "same-cycle-key", "INFERRED", openedAt);
+
+        insertProjectedCloseFill(jdbc, 910L, 900L, 0L, 700L, LocalDateTime.of(2026, 12, 6, 1, 0));
+        insertProjectedCloseFill(jdbc, 911L, 901L, 2L, 700L, LocalDateTime.of(2026, 12, 7, 0, 0));
+        insertProjectedCloseFill(jdbc, 912L, 902L, 3L, 700L, LocalDateTime.of(2026, 12, 7, 2, 0));
+
+        assertEquals(1L, mapper.countCycles(List.of(10L), "BTCUSDT", null, null));
+        assertEquals(1, mapper.countInferredCycles(List.of(10L), "BTCUSDT", null, null));
+
+        var rows = mapper.selectCycles(List.of(10L), "BTCUSDT", null, null,
+            "closedAt", "DESC", 0L, 10);
+        assertEquals(1, rows.size());
+        assertEquals("901", rows.getFirst().get("id"));
+        assertEquals("2026-12-07T00:00:00Z", rows.getFirst().get("closeEventTime"));
+    }
+
+    @Test
     void concurrentDirtyMarkDuringProjectionIsPreservedForNextRebuild() throws Exception {
         JdbcTemplate jdbc = new JdbcTemplate(dataSource);
         var mapper = sqlSession.getMapper(TradeCycleMapper.class);
@@ -206,6 +239,30 @@ class TradeCycleProjectionMySqlIntegrationTest {
                 "SELECT projection_status FROM quant_trade_cycle_scope WHERE credential_id=10 AND symbol='BTCUSDT'",
                 String.class));
         }
+    }
+
+    private void insertProjectedCycle(JdbcTemplate jdbc, long id, long generation, String cycleKey,
+                                      String reconstructionSource, LocalDateTime openedAt) {
+        jdbc.update("""
+            INSERT INTO quant_trade_cycle
+                (id,cycle_key,credential_id,symbol,projection_generation,position_side,status,
+                 reconstruction_source,reconciliation_status,opened_at,closed_at,opening_quantity,
+                 opening_notional,entry_price,closing_quantity,closing_notional,close_price,
+                 remaining_quantity,realized_pnl,commission_display,commission_by_asset,fill_count,
+                 created_at,updated_at)
+            VALUES (?, ?,10,'BTCUSDT',?,'LONG','CLOSED',?,'VERIFIED',?,?,1,100,100,1,110,110,0,10,
+                    'USDT 0.01',JSON_OBJECT('USDT',0.01),2,CURRENT_TIMESTAMP(3),CURRENT_TIMESTAMP(3))
+            """, id, cycleKey, generation, reconstructionSource, openedAt, openedAt.plusHours(1));
+    }
+
+    private void insertProjectedCloseFill(JdbcTemplate jdbc, long id, long cycleId, long generation,
+                                          long exchangeTradeId, LocalDateTime tradeTime) {
+        jdbc.update("""
+            INSERT INTO quant_trade_cycle_fill
+                (id,cycle_id,credential_id,symbol,projection_generation,exchange_trade_id,exchange_order_id,
+                 allocation_seq,fill_role,position_side,allocated_quantity,price,trade_time,created_at)
+            VALUES (?, ?,10,'BTCUSDT',?,?,2001,0,'CLOSE','LONG',1,110,?,CURRENT_TIMESTAMP(3))
+            """, id, cycleId, generation, exchangeTradeId, tradeTime);
     }
 
     private void insertRawTrade(JdbcTemplate jdbc, long id, long tradeId, long orderId,
@@ -316,8 +373,25 @@ class TradeCycleProjectionMySqlIntegrationTest {
             ) ENGINE=InnoDB
             """);
         jdbc.execute("""
+            CREATE TABLE quant_credential (
+                id BIGINT NOT NULL PRIMARY KEY, account_name VARCHAR(100) NOT NULL,
+                effective_time DATETIME(3) NULL
+            ) ENGINE=InnoDB
+            """);
+        jdbc.execute("""
+            CREATE TABLE quant_trade_close_equity (
+                credential_id BIGINT NOT NULL, symbol VARCHAR(32) NOT NULL,
+                exchange_order_id BIGINT NOT NULL, closing_equity DECIMAL(20,8) NULL,
+                wallet_balance DECIMAL(20,8) NULL, unrealized_pnl DECIMAL(20,8) NULL,
+                captured_at DATETIME(3) NULL, rest_response_received_at DATETIME(3) NULL,
+                capture_source VARCHAR(24) NULL, account_update_transaction_time DATETIME(3) NULL
+            ) ENGINE=InnoDB
+            """);
+        jdbc.execute("""
             CREATE TABLE quant_trade_cycle_scope (
                 credential_id BIGINT NOT NULL, symbol VARCHAR(32) NOT NULL,
+                active_projection_generation BIGINT NOT NULL DEFAULT 0,
+                next_projection_generation BIGINT NOT NULL DEFAULT 1,
                 dirty_version BIGINT NOT NULL DEFAULT 0, projected_version BIGINT NOT NULL DEFAULT 0,
                 projection_status VARCHAR(16) NOT NULL DEFAULT 'PENDING',
                 incomplete_count INT NOT NULL DEFAULT 0, inferred_count INT NOT NULL DEFAULT 0,
@@ -328,8 +402,9 @@ class TradeCycleProjectionMySqlIntegrationTest {
             """);
         jdbc.execute("""
             CREATE TABLE quant_trade_cycle (
-                id BIGINT NOT NULL PRIMARY KEY, cycle_key VARCHAR(64) NOT NULL UNIQUE,
+                id BIGINT NOT NULL PRIMARY KEY, cycle_key VARCHAR(64) NOT NULL,
                 credential_id BIGINT NOT NULL, symbol VARCHAR(32) NOT NULL,
+                projection_generation BIGINT NOT NULL DEFAULT 0,
                 position_side VARCHAR(8) NOT NULL, status VARCHAR(24) NOT NULL,
                 reconstruction_source VARCHAR(16) NOT NULL, reconciliation_status VARCHAR(24) NOT NULL,
                 reconciliation_reason VARCHAR(500) NULL, opened_at DATETIME(3) NULL, closed_at DATETIME(3) NULL,
@@ -338,20 +413,23 @@ class TradeCycleProjectionMySqlIntegrationTest {
                 closing_notional DECIMAL(20,10) NOT NULL, close_price DECIMAL(20,10) NULL,
                 remaining_quantity DECIMAL(20,10) NOT NULL, realized_pnl DECIMAL(20,10) NULL,
                 commission_display VARCHAR(1000) NOT NULL, commission_by_asset JSON NOT NULL,
-                fill_count INT NOT NULL, created_at DATETIME(3) NOT NULL, updated_at DATETIME(3) NOT NULL
+                fill_count INT NOT NULL, created_at DATETIME(3) NOT NULL, updated_at DATETIME(3) NOT NULL,
+                UNIQUE KEY uk_cycle_generation_key (credential_id,symbol,projection_generation,cycle_key)
             ) ENGINE=InnoDB
             """);
         jdbc.execute("""
             CREATE TABLE quant_trade_cycle_fill (
                 id BIGINT NOT NULL PRIMARY KEY, cycle_id BIGINT NOT NULL,
                 credential_id BIGINT NOT NULL, symbol VARCHAR(32) NOT NULL,
+                projection_generation BIGINT NOT NULL DEFAULT 0,
                 exchange_trade_id BIGINT NOT NULL, exchange_order_id BIGINT NOT NULL,
                 allocation_seq INT NOT NULL, fill_role VARCHAR(8) NOT NULL,
                 position_side VARCHAR(8) NOT NULL, allocated_quantity DECIMAL(20,10) NOT NULL,
                 price DECIMAL(20,10) NOT NULL, commission DECIMAL(20,10) NULL,
                 commission_asset VARCHAR(32) NULL, realized_pnl DECIMAL(20,10) NULL,
                 trade_time DATETIME(3) NOT NULL, created_at DATETIME(3) NOT NULL,
-                UNIQUE KEY uk_cycle_fill (credential_id,symbol,exchange_trade_id,allocation_seq)
+                UNIQUE KEY uk_cycle_fill_generation
+                    (credential_id,symbol,projection_generation,exchange_trade_id,allocation_seq)
             ) ENGINE=InnoDB
             """);
     }
