@@ -148,7 +148,7 @@ public class StrategyFillAllocationService {
                 fill.side().toUpperCase(Locale.ROOT), positionSide, role, cycleKey, fill.quantity(), fill.price(), fee, feeAsset, pnl, when);
         } catch (DuplicateKeyException race) {
             // A second reconciler may have committed the same exchange fill.
-            existing = mapper.getAllocation(credentialId, symbol, fill.tradeId());
+            existing = mapper.getAllocationForUpdate(credentialId, symbol, fill.tradeId());
             if (existing == null) {
                 throw race;
             }
