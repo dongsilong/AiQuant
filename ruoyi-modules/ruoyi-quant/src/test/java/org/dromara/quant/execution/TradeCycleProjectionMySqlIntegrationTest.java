@@ -554,9 +554,11 @@ class TradeCycleProjectionMySqlIntegrationTest {
             return mapper.lockScope(10L, "BTCUSDT");
         });
         assertEquals(1L, ((Number) firstClaim.get("buildGeneration")).longValue());
-        assertEquals(1L, ((Number) firstClaim.get("activeGeneration")).longValue() - 1L);
+        assertEquals(0L, ((Number) firstClaim.get("activeGeneration")).longValue());
 
         var openedAt = LocalDateTime.of(2026, 12, 7, 0, 0);
+        insertProjectedCycle(jdbc, 930L, 0L, cycleKey, "EXCHANGE", openedAt);
+        insertProjectedCloseFill(jdbc, 931L, 930L, 0L, 9001L, openedAt);
         insertProjectedCycle(jdbc, 940L, 1L, cycleKey, "EXCHANGE", openedAt);
         insertProjectedCloseFill(jdbc, 941L, 940L, 1L, 9001L, openedAt);
 
@@ -569,7 +571,7 @@ class TradeCycleProjectionMySqlIntegrationTest {
 
         Map<String, Object> secondClaim = transaction.execute(status -> {
             var scope = mapper.lockScope(10L, "BTCUSDT");
-            assertEquals(1L, ((Number) scope.get("activeGeneration")).longValue() - 1L);
+            assertEquals(0L, ((Number) scope.get("activeGeneration")).longValue());
             assertEquals(1, mapper.claimProjectionBuild(10L, "BTCUSDT", secondToken, 60));
             return mapper.lockScope(10L, "BTCUSDT");
         });
