@@ -197,7 +197,7 @@ jobs:
               (2,2,'BTCUSDT',102,303,3,4,'SELL','SHORT','CLOSE','legacy-cycle-without-intent',1,101,0.01,'USDT',0,'2026-12-06 00:01:00');
           SQL
           mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_fill_ledger_read_only_audit.sql > /tmp/quant-fill-ledger-legacy-without-intent.out
-          if ! grep -Eq '^2[[:space:]]+BTCUSDT[[:space:]]+102[[:space:]]+303[[:space:]]+3[[:space:]]+4[[:space:]]+SELL[[:space:]]+SHORT[[:space:]]+CLOSE([[:space:]]|$)' /tmp/quant-fill-ledger-legacy-without-intent.out; then
+          if ! grep -Eq '^2[[:space:]]+3[[:space:]]+4[[:space:]]+BTCUSDT[[:space:]]+102[[:space:]]+303[[:space:]]+SELL[[:space:]]+SHORT[[:space:]]+CLOSE([[:space:]]|$)' /tmp/quant-fill-ledger-legacy-without-intent.out; then
             cat /tmp/quant-fill-ledger-legacy-without-intent.out
             echo "Legacy allocation without an order intent was not surfaced for review"
             exit 1
