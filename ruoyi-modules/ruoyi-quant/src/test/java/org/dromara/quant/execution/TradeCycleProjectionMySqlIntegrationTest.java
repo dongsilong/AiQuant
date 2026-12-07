@@ -5,6 +5,7 @@ import org.apache.ibatis.mapping.Environment;
 import org.apache.ibatis.session.SqlSessionFactory;
 import org.apache.ibatis.session.SqlSessionFactoryBuilder;
 import org.mybatis.spring.transaction.SpringManagedTransactionFactory;
+import org.dromara.quant.account.TradeCycleAssembler;
 import org.dromara.quant.account.mapper.TradeCycleMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -137,7 +138,18 @@ class TradeCycleProjectionMySqlIntegrationTest {
         insertRawTrade(jdbc, 5L, 105L, 205L, "ETHUSDT", "0.5");
         insertOrder(jdbc, 205L, "ETHUSDT", "0.7");
 
-        assertEquals(1L, mapper.selectFirstInconsistentOrderFillId(10L, "BTCUSDT"));
+        Long firstConflictFillId = mapper.selectFirstInconsistentOrderFillId(10L, "BTCUSDT");
+        assertEquals(1L, firstConflictFillId);
+
+        var sourceFills = mapper.selectSourceFills(10L, "BTCUSDT");
+        var session = TradeCycleAssembler.newSessionAfterOrderFillPreflight(firstConflictFillId);
+        var firstBatch = session.acceptBatch(sourceFills.subList(0, 1));
+        session.acceptBatch(sourceFills.subList(1, sourceFills.size()));
+        var summary = session.finish();
+        assertEquals(1, summary.incompleteCount());
+        assertEquals("UNKNOWN", firstBatch.allocations().getFirst().getFillRole());
+        assertTrue(summary.cycles().stream().anyMatch(cycle ->
+            "RECONCILE_REQUIRED".equals(cycle.getStatus())));
 
         jdbc.update("UPDATE quant_order SET executed_quantity=0.9 WHERE credential_id=10 AND symbol='BTCUSDT' AND exchange_order_id=201");
         assertEquals(3L, mapper.selectFirstInconsistentOrderFillId(10L, "BTCUSDT"));
