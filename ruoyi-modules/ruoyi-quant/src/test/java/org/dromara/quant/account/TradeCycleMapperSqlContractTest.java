@@ -37,6 +37,20 @@ class TradeCycleMapperSqlContractTest {
         assertTrue(sql.contains("WHERE f.cycle_id=c.id"));
         assertTrue(sql.contains("AND f.fill_role='CLOSE'"));
         assertTrue(sql.contains("ORDER BY f.trade_time DESC,f.id DESC"));
+        assertTrue(sql.contains("INNER JOIN quant_trade_cycle_scope s"));
+        assertTrue(sql.contains("s.active_projection_generation=c.projection_generation"));
+        assertTrue(sql.contains("f.projection_generation=c.projection_generation"));
+
+        int countCyclesStart = mapperXml.indexOf("<select id=\\\"countCycles\\\"");
+        int countCyclesEnd = mapperXml.indexOf("</select>", countCyclesStart);
+        String countCyclesSql = mapperXml.substring(countCyclesStart, countCyclesEnd);
+        assertTrue(countCyclesSql.contains("s.active_projection_generation=c.projection_generation"));
+
+        int countInferredStart = mapperXml.indexOf("<select id=\\\"countInferredCycles\\\"");
+        int countInferredEnd = mapperXml.indexOf("</select>", countInferredStart);
+        String countInferredSql = mapperXml.substring(countInferredStart, countInferredEnd);
+        assertTrue(countInferredSql.contains("s.active_projection_generation=c.projection_generation"));
+
         assertTrue(sql.contains("LEFT JOIN quant_trade_close_equity ce"));
         assertTrue(sql.contains("ce.exchange_order_id=last_close_fill.exchange_order_id"));
 
