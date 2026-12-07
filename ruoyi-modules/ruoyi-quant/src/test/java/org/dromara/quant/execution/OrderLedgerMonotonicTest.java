@@ -31,6 +31,13 @@ class OrderLedgerMonotonicTest {
         var ds = new DriverManagerDataSource("jdbc:h2:mem:oms_order_" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE", "sa", "");
         var jdbc = new JdbcTemplate(ds);
         jdbc.execute("""
+            CREATE ALIAS UTC_TIMESTAMP AS $
+            java.sql.Timestamp utcTimestamp() {
+                return new java.sql.Timestamp(System.currentTimeMillis());
+            }
+            $
+            """);
+        jdbc.execute("""
             CREATE TABLE quant_order (
               id BIGINT PRIMARY KEY,
               credential_id BIGINT NOT NULL, strategy_id BIGINT,
