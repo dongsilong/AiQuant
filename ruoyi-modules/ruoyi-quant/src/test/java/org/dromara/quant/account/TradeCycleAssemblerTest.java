@@ -197,6 +197,27 @@ class TradeCycleAssemblerTest {
     }
 
     @Test
+    void sessionMarksPreflightConflictAsUnknownAndRequiresMarkerToBePresent() {
+        TradeCycleSourceFill inconsistent = fill(95L, 195L, "BUY", "LONG", "BOTH", false, "1");
+        inconsistent.setId(950L);
+        inconsistent.setSourceConflict(false);
+
+        TradeCycleAssembler.Session session = TradeCycleAssembler.newSessionAfterOrderFillPreflight(950L);
+        TradeCycleAssembler.BatchResult batch = session.acceptBatch(List.of(inconsistent));
+        TradeCycleAssembler.Summary summary = session.finish();
+
+        assertTrue(inconsistent.getSourceConflict());
+        assertEquals(1, summary.incompleteCount());
+        assertEquals("UNKNOWN", batch.allocations().getFirst().getFillRole());
+        assertTrue(summary.cycles().stream().anyMatch(cycle ->
+            "RECONCILE_REQUIRED".equals(cycle.getStatus())));
+
+        TradeCycleAssembler.Session missingMarker = TradeCycleAssembler.newSessionAfterOrderFillPreflight(951L);
+        missingMarker.acceptBatch(List.of(fill(96L, 196L, "BUY", "LONG", "BOTH", false, "1")));
+        assertThrows(IllegalStateException.class, missingMarker::finish);
+    }
+
+    @Test
     void sessionRejectsOutOfOrderOrMixedScopeBatches() {
         TradeCycleAssembler.Session outOfOrder = TradeCycleAssembler.newSessionAfterOrderFillPreflight();
         TradeCycleSourceFill later = fill(92L, 192L, "BUY", "LONG", "BOTH", false, "1");
