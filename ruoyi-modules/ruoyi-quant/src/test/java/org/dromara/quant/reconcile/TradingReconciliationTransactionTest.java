@@ -941,6 +941,30 @@ class TradingReconciliationTransactionTest {
     }
 
     @Test
+    void persistsTenDecimalFinancialFactsInMainTradeLedgerWithoutRounding() {
+        var fill = new ExchangeGateway.TradeSnapshot("BTCUSDT", 704L, 705L, "BUY",
+            new BigDecimal("0.0000000123"), new BigDecimal("0.0000000123"),
+            new BigDecimal("0.0000000123"), new BigDecimal("-0.0000000123"),
+            Instant.parse("2026-10-17T00:00:00Z"), "USDT");
+        when(orders.selectOne(any())).thenReturn(null);
+        when(trades.selectOne(any())).thenReturn(null);
+        when(trades.insert(any(org.dromara.quant.account.domain.QuantTrade.class))).thenAnswer(invocation -> {
+            var trade = invocation.getArgument(0, org.dromara.quant.account.domain.QuantTrade.class);
+            assertEquals(0, new BigDecimal("0.0000000123").compareTo(trade.getQuantity()));
+            assertEquals(0, new BigDecimal("0.0000000123").compareTo(trade.getPrice()));
+            assertEquals(0, new BigDecimal("0.0000000123").compareTo(trade.getCommission()));
+            assertEquals(0, new BigDecimal("-0.0000000123").compareTo(trade.getRealizedPnl()));
+            return 1;
+        });
+
+        Integer accepted = org.springframework.test.util.ReflectionTestUtils.invokeMethod(
+            service(), "syncTrades", credential(), List.of(fill));
+
+        assertEquals(1, accepted);
+        verify(trades).insert(any(org.dromara.quant.account.domain.QuantTrade.class));
+    }
+
+    @Test
     void backfillsExactOrderFactsForExistingFillsThatHaveNoCompleteOrderRecord() {
         initializeManualSyncMapperMetadata();
         when(gateway.queryOrderHistory(any(), eq("BTCUSDT"), any(), anyLong())).thenReturn(List.of());
