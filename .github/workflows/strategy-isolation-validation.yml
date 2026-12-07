@@ -270,6 +270,49 @@ jobs:
             exit 84
           fi
 
+          mysql --host=127.0.0.1 --user=root quantdb -e "UPDATE quant_strategy_fill_journal SET price=101 WHERE id=1"
+          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_fill_ledger_read_only_audit.sql > /tmp/quant-fill-ledger-journal-fact-mismatch.out
+          if ! awk -F '\\t' '$1 == "2" && $2 == "BTCUSDT" && $3 == "101" && $6+0 == 101 && $7+0 == 100 { found=1 } END { exit !found }' /tmp/quant-fill-ledger-journal-fact-mismatch.out; then
+            cat /tmp/quant-fill-ledger-journal-fact-mismatch.out
+            echo "ATTRIBUTED journal/main-ledger price mismatch was not detected"
+            exit 85
+          fi
+          mysql --host=127.0.0.1 --user=root quantdb -e "UPDATE quant_strategy_fill_journal SET price=100 WHERE id=1"
+
+          mysql --host=127.0.0.1 --user=root quantdb <<'SQL'
+          INSERT INTO quant_trade
+              (id,credential_id,strategy_id,strategy_instance_id,symbol,exchange_trade_id,exchange_order_id,
+               side,position_side,quantity,price,commission,funding_fee,realized_pnl,trade_time,commission_asset)
+          VALUES
+              (3,2,3,NULL,'BTCUSDT',104,404,'BUY','BOTH',1,102,0,0,0,'2026-12-06 00:03:00','USDT'),
+              (4,2,3,4,'BTCUSDT',105,405,'BUY','BOTH',1,103,0,0,0,'2026-12-06 00:04:00','USDT');
+          SQL
+          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_fill_ledger_read_only_audit.sql > /tmp/quant-fill-ledger-owned-without-allocation.out
+          if ! awk -F '\\t' '$1 == "2" && $2 == "3" && $3 == "" && $4 == "BTCUSDT" && $5 == "104" && $12 == "PARTIAL_STRATEGY_OWNERSHIP" { partial=1 } $1 == "2" && $2 == "3" && $3 == "4" && $4 == "BTCUSDT" && $5 == "105" && $12 == "MISSING_STRATEGY_ALLOCATION" { missing=1 } END { exit !(partial && missing) }' /tmp/quant-fill-ledger-owned-without-allocation.out; then
+            cat /tmp/quant-fill-ledger-owned-without-allocation.out
+            echo "Main-ledger strategy fills without exact allocation were not correctly classified"
+            exit 86
+          fi
+
+          mysql --host=127.0.0.1 --user=root quantdb <<'SQL'
+          INSERT INTO quant_strategy_fill_allocation
+              (id,credential_id,symbol,exchange_trade_id,exchange_order_id,strategy_id,strategy_instance_id,
+               side,position_side,fill_role,position_cycle_key,allocated_qty,allocated_price,allocated_fee,
+               allocated_fee_asset,realized_pnl,trade_time)
+          VALUES
+              (3,2,'BTCUSDT',106,406,3,4,'BUY','LONG','OPEN','orphan-cycle',1,104,0,'USDT',0,'2026-12-06 00:05:00');
+          INSERT INTO quant_strategy_fill_journal
+              (id,credential_id,symbol,exchange_trade_id,attribution_status,created_at,updated_at)
+          VALUES
+              (4,2,'ETHUSDT',101,'CAPTURED','2026-12-06 00:06:00.000','2026-12-06 00:06:00.000');
+          SQL
+          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_fill_ledger_read_only_audit.sql > /tmp/quant-fill-ledger-orphan-and-collision.out
+          if ! awk -F '\\t' '$1 == "2" && $2 == "3" && $3 == "4" && $4 == "BTCUSDT" && $5 == "106" && $6 == "406" { orphan=1 } $1 == "2" && $2 == "101" && $3 == "2" && $4 == "BTCUSDT,ETHUSDT" && $5 == "BTCUSDT" { collision=1 } END { exit !(orphan && collision) }' /tmp/quant-fill-ledger-orphan-and-collision.out; then
+            cat /tmp/quant-fill-ledger-orphan-and-collision.out
+            echo "Allocation without a main fill or raw TradeId cross-symbol collision was not detected"
+            exit 87
+          fi
+
           mysql --host=127.0.0.1 --user=root -e "DROP DATABASE IF EXISTS quant_cycle_full_chain_test; CREATE DATABASE quant_cycle_full_chain_test"
           mysql --host=127.0.0.1 --user=root quant_cycle_full_chain_test <<'SQL'
           CREATE TABLE quant_trade (
