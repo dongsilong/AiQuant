@@ -76,12 +76,17 @@ public class ProtectionOrderJournalService {
                 continue;
             }
             childOrderIds.add(child.getExchangeOrderId());
-            if (child.getIdempotencyKey() == null
-                || !child.getIdempotencyKey().startsWith("PROTECTION_CHILD:" + protection.getId() + ":")
-                || !"FILLED".equalsIgnoreCase(child.getStatus())
-                || child.getOriginalQuantity() == null || child.getExecutedQuantity() == null
-                || child.getOriginalQuantity().compareTo(child.getExecutedQuantity()) != 0
-                || child.getExecutedQuantity().compareTo(protection.getExecutedQuantity()) != 0
+            String childStatus = Objects.toString(child.getStatus(), "").toUpperCase();
+            BigDecimal originalQuantity = child.getOriginalQuantity();
+            BigDecimal executedQuantity = child.getExecutedQuantity();
+            boolean terminalFill = originalQuantity != null && originalQuantity.signum() > 0
+                && executedQuantity != null && executedQuantity.signum() > 0 && executedQuantity.compareTo(originalQuantity) <= 0
+                && ("FILLED".equals(childStatus) && executedQuantity.compareTo(originalQuantity) == 0
+                    || Set.of("CANCELED", "EXPIRED").contains(childStatus));
+            if (!Objects.equals(child.getIdempotencyKey(),
+                    "PROTECTION_CHILD:" + protection.getId() + ":" + child.getExchangeOrderId())
+                || !terminalFill
+                || executedQuantity.compareTo(protection.getExecutedQuantity()) != 0
                 || child.getAveragePrice() == null || child.getAveragePrice().signum() <= 0
                 || !Boolean.TRUE.equals(child.getReduceOnly()) || !Boolean.FALSE.equals(child.getClosePosition())
                 || child.getSide() == null || !expectedSide.equalsIgnoreCase(child.getSide())
@@ -137,13 +142,18 @@ public class ProtectionOrderJournalService {
                 continue;
             }
             QuantOrder child = childOrders.getFirst();
+            String childStatus = Objects.toString(child.getStatus(), "").toUpperCase();
+            BigDecimal originalQuantity = child.getOriginalQuantity();
+            BigDecimal executedQuantity = child.getExecutedQuantity();
+            boolean terminalFill = originalQuantity != null && originalQuantity.signum() > 0
+                && executedQuantity != null && executedQuantity.signum() > 0 && executedQuantity.compareTo(originalQuantity) <= 0
+                && ("FILLED".equals(childStatus) && executedQuantity.compareTo(originalQuantity) == 0
+                    || Set.of("CANCELED", "EXPIRED").contains(childStatus));
             if (child.getExchangeOrderId() == null || child.getExchangeOrderId() <= 0
+                || !Objects.equals(child.getIdempotencyKey(), "PROTECTION_CHILD:" + candidate.getId() + ":" + child.getExchangeOrderId())
                 || child.getExchangeCreatedAt() == null || !child.getExchangeCreatedAt().isAfter(algoCreatedAt)
-                || !"FILLED".equalsIgnoreCase(child.getStatus())
-                || child.getOriginalQuantity() == null || child.getExecutedQuantity() == null
-                || child.getExecutedQuantity().signum() <= 0
-                || child.getOriginalQuantity().compareTo(child.getExecutedQuantity()) != 0
-                || child.getExecutedQuantity().compareTo(candidate.getExecutedQuantity()) != 0
+                || !terminalFill
+                || executedQuantity.compareTo(candidate.getExecutedQuantity()) != 0
                 || candidate.getClientOrderId() == null || !candidate.getClientOrderId().equals(child.getClientOrderId())
                 || !Boolean.TRUE.equals(child.getReduceOnly()) || !Boolean.FALSE.equals(child.getClosePosition())
                 || child.getSide() == null || !expectedChildSide.equalsIgnoreCase(child.getSide())

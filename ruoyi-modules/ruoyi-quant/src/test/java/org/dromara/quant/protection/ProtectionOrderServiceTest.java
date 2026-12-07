@@ -66,6 +66,46 @@ class ProtectionOrderServiceTest {
     }
 
     @Test
+    void cancellationRaceWithTerminalPartialChildPersistsVerifiedExecution() {
+        QuantProtectionOrder local = order();
+        local.setCredentialId(1L);
+        local.setPositionCycleKey("cycle-a");
+        local.setPositionSide("LONG");
+        local.setProtectionType("HARD_STOP");
+        local.setOrderType("STOP_MARKET");
+        local.setStopPrice(new BigDecimal("99"));
+        local.setQuantity(BigDecimal.ONE);
+        local.setExchangeOrderId(55L);
+        local.setStatus("WORKING");
+
+        Instant algoCreatedAt = Instant.parse("2026-12-07T04:00:00Z");
+        Instant triggerTime = Instant.parse("2026-12-07T04:01:00Z");
+        Instant childCreatedAt = Instant.parse("2026-12-07T04:01:01Z");
+        var actual = new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 55L, local.getClientOrderId(), "FINISHED",
+            "SELL", "BOTH", "STOP_MARKET", BigDecimal.ONE, new BigDecimal("99"), childCreatedAt,
+            new BigDecimal("0.4"), true, false, 777L, new BigDecimal("98.5"), algoCreatedAt, triggerTime);
+        var child = new ExchangeGateway.OrderSnapshot("BTCUSDT", 777L, local.getClientOrderId(), "SELL", "MARKET", "EXPIRED",
+            BigDecimal.ZERO, BigDecimal.ONE, new BigDecimal("0.4"), childCreatedAt, new BigDecimal("98.5"));
+        var journal = mock(ProtectionOrderJournalService.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "protectionJournal", journal);
+        when(mapper.selectList(any())).thenReturn(List.of(local));
+        doThrow(new IllegalStateException("already triggered")).when(gateway).cancelProtectionOrder(any());
+        when(gateway.queryProtectionOrder(any(), eq(55L), eq(local.getClientOrderId()), eq("BTCUSDT"), any()))
+            .thenReturn(actual, actual);
+        when(gateway.queryOrder(any(), eq("BTCUSDT"), eq(777L), isNull())).thenReturn(child, child);
+
+        assertTrue(service.cancelActiveProtectionOrders(1L, 10L, "cycle-a", true));
+
+        assertEquals("FINISHED", local.getStatus());
+        assertEquals(0, local.getExecutedQuantity().compareTo(new BigDecimal("0.4")));
+        assertEquals(triggerTime.toEpochMilli(), local.getTriggerTimeEpochMillis());
+        assertEquals(0, local.getActualFillPrice().compareTo(new BigDecimal("98.5")));
+        verify(journal, times(2)).bindChild(any(), eq(local), eq(actual), eq(child), any());
+        verify(dispatcher).acknowledged(any(LiveOrderDispatcher.Ticket.class), eq(55L));
+        verify(dispatcher, never()).unknown(any(LiveOrderDispatcher.Ticket.class));
+    }
+
+    @Test
     void triggeredAlgoQuantityCannotIgnoreEarlierConfirmedProtectionFills() {
         var local = order();
         local.setCredentialId(1L);
@@ -341,7 +381,9 @@ class ProtectionOrderServiceTest {
 
     @Test
     void unresolvedLiveCancelChecksExactBinanceFactWithoutResending() {
+        position.setProtectionCycleKey("cycle-a");
         var local = order();
+        local.setPositionCycleKey("cycle-a");
         local.setPositionSide("LONG");
         when(mapper.selectOne(any())).thenReturn(local);
         when(dispatcher.activeProtectionTicket(1L, "BTCUSDT", "QFTP_test", "PROTECT_CANCEL")).thenReturn("pending-protection-cancel");
@@ -350,6 +392,44 @@ class ProtectionOrderServiceTest {
         assertTrue(service.cancelStrategyProtection(1L, position, "FIRST_TP"));
         verify(gateway, never()).cancelProtectionOrder(any());
         verify(dispatcher).recoveredFromExchange(1L, "BTCUSDT", "pending-protection-cancel", "QFTP_test", 55L);
+    }
+
+    @Test
+    void strategyProtectionCancellationOwnsTargetLeaseBeforeSendingCancel() {
+        position.setProtectionCycleKey("cycle-a");
+        QuantProtectionOrder local = order();
+        local.setCredentialId(1L);
+        local.setPositionCycleKey("cycle-a");
+        local.setPositionSide("LONG");
+        local.setProtectionType("FIRST_TP");
+        local.setStatus("WORKING");
+
+        ProtectionTargetCoordinator targets = mock(ProtectionTargetCoordinator.class);
+        ProtectionTargetCoordinator.Lease lease = mock(ProtectionTargetCoordinator.Lease.class);
+        java.util.concurrent.atomic.AtomicBoolean targetLeaseAcquired = new java.util.concurrent.atomic.AtomicBoolean();
+        when(targets.acquire(eq(1L), any(QuantPosition.class), eq("FIRST_TP"))).thenAnswer(call -> {
+            targetLeaseAcquired.set(true);
+            return lease;
+        });
+        when(lease.state()).thenReturn(new ProtectionTargetCoordinator.State(0, 0, 0, null, null, null, null, null, null));
+        when(mapper.selectOne(any())).thenReturn(local);
+        doAnswer(call -> {
+            assertTrue(targetLeaseAcquired.get(), "单笔撤销必须先取得保护目标租约");
+            verify(lease).check();
+            return null;
+        }).when(gateway).cancelProtectionOrder(any());
+        when(gateway.queryProtectionOrder(any(), eq(55L), eq(local.getClientOrderId()), eq("BTCUSDT"), any()))
+            .thenReturn(snapshot(local, 55L, "CANCELED", BigDecimal.ZERO));
+
+        ProtectionOrderService coordinatedService = new ProtectionOrderService(gateway, mapper, execution, targets);
+        coordinatedService.setLiveOrderDispatcher(dispatcher);
+        coordinatedService.setExchangeTradingRuleCache(new org.dromara.quant.exchange.ExchangeTradingRuleCache(gateway));
+
+        assertTrue(coordinatedService.cancelStrategyProtection(1L, position, "FIRST_TP"));
+
+        verify(targets).acquire(eq(1L), any(QuantPosition.class), eq("FIRST_TP"));
+        verify(lease).close();
+        verify(dispatcher).acknowledged(any(LiveOrderDispatcher.Ticket.class), eq(55L));
     }
 
     @Test
@@ -481,7 +561,10 @@ class ProtectionOrderServiceTest {
 
     @Test
     void failedCancellationAndEmptyOpenListCannotAuthorizePartialFallback() {
-        when(mapper.selectOne(any())).thenReturn(order());
+        position.setProtectionCycleKey("cycle-a");
+        QuantProtectionOrder local = order();
+        local.setPositionCycleKey("cycle-a");
+        when(mapper.selectOne(any())).thenReturn(local);
         doThrow(new IllegalStateException("already triggered")).when(gateway).cancelProtectionOrder(any());
         when(gateway.queryProtectionOrders(any(), any())).thenReturn(List.of());
         when(gateway.queryProtectionOrder(any(), any(), any(), any(), any())).thenReturn(snapshot(55L, "QFTP_test", BigDecimal.ONE, "FINISHED", new BigDecimal("0.5")));

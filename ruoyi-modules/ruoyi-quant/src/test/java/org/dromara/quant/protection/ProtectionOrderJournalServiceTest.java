@@ -90,6 +90,75 @@ class ProtectionOrderJournalServiceTest {
     }
 
     @Test
+    void confirmedFillIncludesTerminalPartialChildExecutionButNotAnActivePartialChild() {
+        var protection = local();
+        protection.setStatus("FINISHED");
+        protection.setExecutedQuantity(new BigDecimal("0.4"));
+        protection.setTriggerTimeEpochMillis(Instant.parse("2026-12-06T01:00:00Z").toEpochMilli());
+        var child = new QuantOrder();
+        child.setCredentialId(1L);
+        child.setSymbol("BTCUSDT");
+        child.setExchangeOrderId(91L);
+        child.setClientOrderId("child-client");
+        child.setIdempotencyKey("PROTECTION_CHILD:71:91");
+        child.setStatus("EXPIRED");
+        child.setSide("SELL");
+        child.setPositionSide("BOTH");
+        child.setReduceOnly(true);
+        child.setClosePosition(false);
+        child.setOriginalQuantity(BigDecimal.ONE);
+        child.setExecutedQuantity(new BigDecimal("0.4"));
+        child.setAveragePrice(new BigDecimal("101.25"));
+        child.setExchangeCreatedAt(java.time.LocalDateTime.of(2026, 12, 6, 1, 1));
+
+        when(protections.selectList(any())).thenReturn(List.of(protection));
+        when(orders.selectList(any())).thenReturn(List.of(child));
+
+        var fill = journal.confirmedFillSince(1L, 51L, "cycle-a", "BTCUSDT", "LONG",
+            java.time.LocalDateTime.of(2026, 12, 6, 0, 59), new BigDecimal("0.4"));
+
+        assertNotNull(fill);
+        assertEquals(0, fill.quantity().compareTo(new BigDecimal("0.4")));
+        assertEquals(new BigDecimal("101.2500000000000000"), fill.averagePrice());
+        assertEquals(List.of(91L), fill.orderIds());
+
+        child.setStatus("PARTIALLY_FILLED");
+        assertNull(journal.confirmedFillSince(1L, 51L, "cycle-a", "BTCUSDT", "LONG",
+            java.time.LocalDateTime.of(2026, 12, 6, 0, 59), new BigDecimal("0.4")));
+    }
+
+    @Test
+    void priorProtectionExecutedAfterIncludesExactTerminalPartialChildFill() {
+        var current = local();
+        current.setId(72L);
+        current.setClientOrderId("current-algo");
+        var previous = local();
+        previous.setStatus("FINISHED");
+        previous.setExecutedQuantity(new BigDecimal("0.4"));
+        previous.setClientOrderId("child-client");
+
+        var child = new QuantOrder();
+        child.setExchangeOrderId(91L);
+        child.setClientOrderId("child-client");
+        child.setIdempotencyKey("PROTECTION_CHILD:71:91");
+        child.setStatus("CANCELED");
+        child.setOriginalQuantity(BigDecimal.ONE);
+        child.setExecutedQuantity(new BigDecimal("0.4"));
+        child.setAveragePrice(new BigDecimal("101.25"));
+        child.setSide("SELL");
+        child.setPositionSide("BOTH");
+        child.setReduceOnly(true);
+        child.setClosePosition(false);
+        child.setExchangeCreatedAt(java.time.LocalDateTime.of(2026, 12, 6, 1, 1));
+        when(orders.selectList(any())).thenReturn(List.of(child));
+
+        BigDecimal executed = journal.priorProtectionExecutedAfter(1L, current, List.of(previous),
+            Instant.parse("2026-12-06T01:00:00Z"));
+
+        assertEquals(0, executed.compareTo(new BigDecimal("0.4")));
+    }
+
+    @Test
     void confirmedFillReturnsEveryExactChildOrderForAnAggregatedPositionDecrease() {
         var first = local();
         first.setStatus("FINISHED");

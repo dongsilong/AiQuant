@@ -1311,6 +1311,13 @@ public class ProtectionOrderService {
         }
 
         ExchangeGateway.OrderSnapshot child = gateway.queryOrder(credential, local.getSymbol(), actual.actualOrderId(), null);
+        BigDecimal childExecuted = child == null ? null : child.executedQuantity();
+        BigDecimal childOriginal = child == null ? null : child.originalQuantity();
+        String childStatus = child == null ? null : child.status();
+        boolean terminalChildFill = child != null && childOriginal != null && childOriginal.signum() > 0
+            && childExecuted != null && childExecuted.signum() > 0 && childExecuted.compareTo(childOriginal) <= 0
+            && ("FILLED".equalsIgnoreCase(childStatus) && childExecuted.compareTo(childOriginal) == 0
+                || Set.of("CANCELED", "EXPIRED").contains(Objects.toString(childStatus, "").toUpperCase()));
         if (child == null || !Objects.equals(actual.actualOrderId(), child.orderId())
             || !Objects.equals(local.getClientOrderId(), child.clientOrderId())
             || !local.getSymbol().equalsIgnoreCase(child.symbol())
@@ -1320,13 +1327,12 @@ public class ProtectionOrderService {
             || !(child.positionSide().equalsIgnoreCase(actual.positionSide())
                 || "BOTH".equalsIgnoreCase(child.positionSide()) && "BOTH".equalsIgnoreCase(actual.positionSide()))
             || !"MARKET".equalsIgnoreCase(child.type())
-            || !"FILLED".equalsIgnoreCase(child.status())
-            || child.originalQuantity() == null || child.executedQuantity() == null
-            || child.originalQuantity().compareTo(actual.quantity()) != 0
-            || child.executedQuantity().compareTo(child.originalQuantity()) != 0
-            || actual.executedQuantity() == null || actual.executedQuantity().compareTo(child.executedQuantity()) != 0
+            || !terminalChildFill
+            || childOriginal.compareTo(actual.quantity()) != 0
+            || actual.executedQuantity() == null || actual.executedQuantity().compareTo(childExecuted) != 0
+            || child.averagePrice() == null || child.averagePrice().signum() <= 0
             || !Boolean.TRUE.equals(child.reduceOnly()) || !Boolean.FALSE.equals(child.closePosition())) {
-            throw new IllegalStateException("Algo 实际子订单未能证明身份一致且完整成交");
+            throw new IllegalStateException("Algo 实际子订单未能证明身份一致且成交子单已终结");
         }
         if (protectionJournal != null) {
             protectionJournal.bindChild(credential, local, actual, child, priorExecuted);
@@ -1515,6 +1521,12 @@ public class ProtectionOrderService {
             log.warn("保护单终态查询没有返回精确记录，保持派发阻断: accountId={}, symbol={}, clientAlgoId={}, runMode={}", credentialId, local.getSymbol(), local.getClientOrderId(),
                 credential.runMode());
             return null;
+        }
+        if ("FINISHED".equalsIgnoreCase(actual.status())) {
+            if (!allowedStatuses.contains("FINISHED") || requireUnfilled) {
+                return null;
+            }
+            return persistVerifiedTriggeredProtection(credentialId, local, credential);
         }
         boolean statusAllowed = allowedStatuses.contains(actual.status());
         boolean executionKnown = actual.executedQuantity() != null;
@@ -1999,14 +2011,29 @@ public class ProtectionOrderService {
      * 部分减仓 fallback 前必须确认对应条件单已撤销，避免双重首止盈。
      */
     public boolean cancelStrategyProtection(Long credentialId, QuantPosition position, String type) {
+        if (credentialId == null || position == null || position.getId() == null
+            || position.getProtectionCycleKey() == null || position.getProtectionCycleKey().isBlank()
+            || type == null || type.isBlank()) {
+            return false;
+        }
         QuantProtectionOrder local =
-            mapper.selectOne(new LambdaQueryWrapper<QuantProtectionOrder>().eq(QuantProtectionOrder::getCredentialId, credentialId).eq(QuantProtectionOrder::getPositionId,
-                position.getId()).eq(QuantProtectionOrder::getProtectionType, type).orderByDesc(QuantProtectionOrder::getId).last("LIMIT 1"));
+            mapper.selectOne(new LambdaQueryWrapper<QuantProtectionOrder>().eq(QuantProtectionOrder::getCredentialId, credentialId)
+                .eq(QuantProtectionOrder::getPositionId, position.getId())
+                .eq(QuantProtectionOrder::getPositionCycleKey, position.getProtectionCycleKey())
+                .eq(QuantProtectionOrder::getProtectionType, type)
+                .orderByDesc(QuantProtectionOrder::getId).last("LIMIT 1"));
         if (local == null) {
             return true;
         }
-        // Cancel + exact terminal proof + durable state update execute under one dispatch ticket.
-        return cancelProtected(credentialId, local, true, Set.of("CANCELED", "EXPIRED", "REJECTED"), true);
+        if (!Objects.equals(local.getPositionCycleKey(), position.getProtectionCycleKey())
+            || local.getPositionSide() == null || position.getPositionSide() == null
+            || !local.getPositionSide().equalsIgnoreCase(position.getPositionSide())
+            || local.getSymbol() == null || position.getSymbol() == null
+            || !local.getSymbol().equalsIgnoreCase(position.getSymbol())) {
+            return false;
+        }
+        // 复用协调撤销入口：目标租约覆盖精确终态回查、撤单派发和本地状态写入。
+        return cancelOne(credentialId, local, true, true);
     }
 
     /**
