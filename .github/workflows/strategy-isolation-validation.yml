@@ -288,7 +288,7 @@ jobs:
               (4,2,3,4,'BTCUSDT',105,405,'BUY','BOTH',1,103,0,0,0,'2026-12-06 00:04:00','USDT');
           SQL
           mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_fill_ledger_read_only_audit.sql > /tmp/quant-fill-ledger-owned-without-allocation.out
-          if ! awk -F '\\t' '$1 == "2" && $2 == "3" && $3 == "" && $4 == "BTCUSDT" && $5 == "104" && $12 == "PARTIAL_STRATEGY_OWNERSHIP" { partial=1 } $1 == "2" && $2 == "3" && $3 == "4" && $4 == "BTCUSDT" && $5 == "105" && $12 == "MISSING_STRATEGY_ALLOCATION" { missing=1 } END { exit !(partial && missing) }' /tmp/quant-fill-ledger-owned-without-allocation.out; then
+          if ! awk -F '\\t' '$1 == "2" && $2 == "3" && $3 == "NULL" && $4 == "BTCUSDT" && $5 == "104" && $12 == "PARTIAL_STRATEGY_OWNERSHIP" { partial=1 } $1 == "2" && $2 == "3" && $3 == "4" && $4 == "BTCUSDT" && $5 == "105" && $12 == "MISSING_STRATEGY_ALLOCATION" { missing=1 } END { exit !(partial && missing) }' /tmp/quant-fill-ledger-owned-without-allocation.out; then
             cat /tmp/quant-fill-ledger-owned-without-allocation.out
             echo "Main-ledger strategy fills without exact allocation were not correctly classified"
             exit 86
