@@ -282,7 +282,7 @@ class TradingReconciliationTransactionTest {
         var reconcile = org.mockito.ArgumentCaptor.forClass(org.dromara.quant.reconcile.domain.QuantReconcileRecord.class);
         verify(records).insert(reconcile.capture());
         assertEquals("DEGRADED", reconcile.getValue().getResult());
-        assertTrue(reconcile.getValue().getDetailJson().contains("\\"financialLedgerConflict\\":true"));
+        assertTrue(reconcile.getValue().getDetailJson().contains("\"financialLedgerConflict\":true"));
         verify(finance, never()).updateById(any(QuantFinancialEvent.class));
         verify(incomeCursorService, never()).advance(eq(1L), any(java.time.LocalDateTime.class));
     }
