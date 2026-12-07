@@ -24,6 +24,7 @@ class LiveSchemaStartupGuardTest {
         when(mapper.orderBalanceSnapshotColumns()).thenReturn(List.of());
         when(mapper.positionCycleKeyColumns()).thenReturn(List.of());
         when(mapper.financialEventTradeIdColumns()).thenReturn(List.of());
+        when(mapper.financialEventTradeIdIndexes()).thenReturn(List.of());
         var error = assertThrows(IllegalStateException.class, guard::verify);
         assertTrue(error.getMessage().contains("quant_strategy_runtime_lease"));
         assertTrue(error.getMessage().contains("quant_execution_record|credential_id,idempotency_key"));
@@ -32,6 +33,7 @@ class LiveSchemaStartupGuardTest {
         assertTrue(error.getMessage().contains("quant_financial_event|credential_id,event_identity_key"));
         assertTrue(error.getMessage().contains("financialEventTradeIdMissing=true"));
         assertTrue(error.getMessage().contains("V20261208_01__financial_event_exchange_trade_id.sql"));
+        assertTrue(error.getMessage().contains("financialEventTradeIdIndexMissing=true"));
         assertTrue(error.getMessage().contains("V20261026_01__financial_event_identity_key.sql"));
         assertTrue(error.getMessage().contains("quant_financial_event_sync_cursor"));
         assertTrue(error.getMessage().contains("V20261025_02__financial_event_sync_cursor.sql"));
@@ -68,6 +70,7 @@ class LiveSchemaStartupGuardTest {
         when(mapper.positionCycleKeyColumns()).thenReturn(List.of(
             "quant_strategy_pre_dispatch_intent|position_cycle_key", "quant_strategy_order_intent|position_cycle_key"));
         when(mapper.financialEventTradeIdColumns()).thenReturn(List.of("quant_financial_event|exchange_trade_id"));
+        when(mapper.financialEventTradeIdIndexes()).thenReturn(List.of("quant_financial_event|credential_id,exchange_trade_id,symbol"));
         var ex = assertThrows(IllegalStateException.class, new LiveSchemaStartupGuard(mapper)::verify);
         assertTrue(ex.getMessage().contains("leaseEpochMissing=true"));
     }
@@ -85,6 +88,7 @@ class LiveSchemaStartupGuardTest {
         when(mapper.positionCycleKeyColumns()).thenReturn(List.of(
             "quant_strategy_pre_dispatch_intent|position_cycle_key", "quant_strategy_order_intent|position_cycle_key"));
         when(mapper.financialEventTradeIdColumns()).thenReturn(List.of("quant_financial_event|exchange_trade_id"));
+        when(mapper.financialEventTradeIdIndexes()).thenReturn(List.of("quant_financial_event|credential_id,exchange_trade_id,symbol"));
         var ex = assertThrows(IllegalStateException.class, new LiveSchemaStartupGuard(mapper)::verify);
         assertTrue(ex.getMessage().contains("entryGuardTypeMissing=true"));
         assertTrue(ex.getMessage().contains("V20261016_01__close_candle_entry_guard.sql"));
