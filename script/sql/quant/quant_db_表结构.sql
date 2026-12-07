@@ -85,7 +85,7 @@ CREATE TABLE `quant_execution_record`  (
   `idempotency_key` varchar(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL COMMENT '幂等键',
   `client_order_id` varchar(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL COMMENT '客户端订单ID',
   `exchange_order_id` bigint NULL DEFAULT NULL COMMENT '交易所订单ID',
-  `execution_status` varchar(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL COMMENT 'PENDING/CONFIRMED/UNKNOWN/FAILED/RECOVERED',
+  `execution_status` varchar(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL COMMENT 'RESERVED/PENDING/CONFIRMED/UNKNOWN/FAILED/RECOVERED',
   `exchange_order_status` varchar(30) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NULL DEFAULT NULL COMMENT 'NEW/PARTIALLY_FILLED/FILLED/CANCELED/EXPIRED/REJECTED 等交易所订单状态',
   `error_message` varchar(2000) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NULL DEFAULT NULL COMMENT '执行错误',
   `created_at` datetime NOT NULL COMMENT '创建时间',
