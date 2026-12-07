@@ -1000,6 +1000,7 @@ CREATE TABLE `quant_trade_cycle`  (
   `cycle_key` varchar(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL,
   `credential_id` bigint NOT NULL,
   `symbol` varchar(32) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL,
+  `projection_generation` bigint NOT NULL DEFAULT 0 COMMENT '交易周期所属投影代；0 为历史当前投影',
   `position_side` varchar(8) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL,
   `status` varchar(24) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL,
   `reconstruction_source` varchar(16) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL,
@@ -1021,11 +1022,13 @@ CREATE TABLE `quant_trade_cycle`  (
   `created_at` datetime(3) NOT NULL,
   `updated_at` datetime(3) NOT NULL,
   PRIMARY KEY (`id`) USING BTREE,
-  UNIQUE INDEX `uk_quant_trade_cycle_key`(`cycle_key` ASC) USING BTREE,
+  UNIQUE INDEX `uk_quant_trade_cycle_generation_key`(`credential_id` ASC, `symbol` ASC, `projection_generation` ASC, `cycle_key` ASC) USING BTREE,
   INDEX `idx_quant_trade_cycle_account_time`(`credential_id` ASC, `opened_at` ASC, `id` ASC) USING BTREE,
   INDEX `idx_quant_trade_cycle_symbol_time`(`symbol` ASC, `opened_at` ASC, `id` ASC) USING BTREE,
   INDEX `idx_quant_trade_cycle_status`(`credential_id` ASC, `status` ASC, `opened_at` ASC) USING BTREE,
-  INDEX `idx_quant_trade_cycle_recent_closed`(`credential_id` ASC, `status` ASC, `closed_at` ASC, `id` ASC) USING BTREE
+  INDEX `idx_quant_trade_cycle_recent_closed`(`credential_id` ASC, `status` ASC, `closed_at` ASC, `id` ASC) USING BTREE,
+  INDEX `idx_quant_trade_cycle_active_opened`(`credential_id` ASC, `symbol` ASC, `projection_generation` ASC, `opened_at` ASC, `id` ASC) USING BTREE,
+  INDEX `idx_quant_trade_cycle_active_status`(`credential_id` ASC, `symbol` ASC, `projection_generation` ASC, `status` ASC, `opened_at` ASC, `id` ASC) USING BTREE
 ) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci COMMENT = '由实际成交归并得到的账户持仓周期汇总账本' ROW_FORMAT = DYNAMIC;
 
 -- ----------------------------
@@ -1037,6 +1040,7 @@ CREATE TABLE `quant_trade_cycle_fill`  (
   `cycle_id` bigint NOT NULL,
   `credential_id` bigint NOT NULL,
   `symbol` varchar(32) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL,
+  `projection_generation` bigint NOT NULL DEFAULT 0 COMMENT '成交分配所属投影代；0 为历史当前投影',
   `exchange_trade_id` bigint NOT NULL,
   `exchange_order_id` bigint NOT NULL,
   `allocation_seq` int NOT NULL DEFAULT 0,
@@ -1050,9 +1054,10 @@ CREATE TABLE `quant_trade_cycle_fill`  (
   `trade_time` datetime(3) NOT NULL,
   `created_at` datetime(3) NOT NULL,
   PRIMARY KEY (`id`) USING BTREE,
-  UNIQUE INDEX `uk_quant_trade_cycle_fill`(`credential_id` ASC, `symbol` ASC, `exchange_trade_id` ASC, `allocation_seq` ASC) USING BTREE,
+  UNIQUE INDEX `uk_quant_trade_cycle_fill_generation`(`credential_id` ASC, `symbol` ASC, `projection_generation` ASC, `exchange_trade_id` ASC, `allocation_seq` ASC) USING BTREE,
   INDEX `idx_quant_trade_cycle_fill_cycle`(`cycle_id` ASC, `trade_time` ASC, `id` ASC) USING BTREE,
-  INDEX `idx_quant_trade_cycle_fill_order`(`credential_id` ASC, `symbol` ASC, `exchange_order_id` ASC) USING BTREE
+  INDEX `idx_quant_trade_cycle_fill_order`(`credential_id` ASC, `symbol` ASC, `exchange_order_id` ASC) USING BTREE,
+  INDEX `idx_quant_trade_cycle_fill_generation_cycle`(`cycle_id` ASC, `projection_generation` ASC, `fill_role` ASC, `trade_time` ASC, `id` ASC) USING BTREE
 ) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci COMMENT = '原始成交在交易周期中的数量、角色及财务分配' ROW_FORMAT = DYNAMIC;
 
 -- ----------------------------
@@ -1062,6 +1067,12 @@ DROP TABLE IF EXISTS `quant_trade_cycle_scope`;
 CREATE TABLE `quant_trade_cycle_scope`  (
   `credential_id` bigint NOT NULL,
   `symbol` varchar(32) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL,
+  `active_projection_generation` bigint NOT NULL DEFAULT 0 COMMENT '当前对查询端可见的交易周期投影代',
+  `next_projection_generation` bigint NOT NULL DEFAULT 1 COMMENT '下一个可分配的投影代号，单调递增且不复用废弃代',
+  `build_generation` bigint NULL DEFAULT NULL COMMENT '当前正在构建的投影代',
+  `build_dirty_version` bigint NULL DEFAULT NULL COMMENT '本次投影构建开始时绑定的 dirty_version',
+  `build_token` varchar(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NULL DEFAULT NULL COMMENT '本次投影构建的 owner/token fencing 标识',
+  `build_lease_until` datetime(3) NULL DEFAULT NULL COMMENT '本次投影构建租约截止时间',
   `dirty_version` bigint NOT NULL DEFAULT 0,
   `projected_version` bigint NOT NULL DEFAULT 0,
   `projection_status` varchar(16) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL DEFAULT 'PENDING',
