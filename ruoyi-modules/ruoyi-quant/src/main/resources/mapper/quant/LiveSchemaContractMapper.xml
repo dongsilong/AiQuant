@@ -33,4 +33,10 @@ WHERE table_schema=DATABASE() AND data_type='varchar' AND character_maximum_leng
         <![CDATA[SELECT CONCAT(table_name,'|',column_name) FROM information_schema.columns
 WHERE table_schema=DATABASE() AND table_name='quant_financial_event'
   AND column_name='exchange_trade_id' AND data_type='bigint' AND is_nullable='YES']]></select>
+    <select id="financialEventTradeIdIndexes" resultType="java.lang.String" timeout="3">
+        <![CDATA[SELECT CONCAT(table_name,'|',GROUP_CONCAT(column_name ORDER BY seq_in_index SEPARATOR ','))
+FROM information_schema.statistics
+WHERE table_schema=DATABASE() AND table_name='quant_financial_event'
+  AND index_name='idx_quant_financial_event_trade' AND non_unique=1
+GROUP BY table_name,index_name]]></select>
 </mapper>
