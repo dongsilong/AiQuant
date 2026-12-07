@@ -1223,7 +1223,8 @@ public class ProtectionOrderService {
                         local.getClientOrderId(), credential.runMode());
                     return false;
                 }
-                return dispatcher.recoveredFromExchange(credentialId, local.getSymbol(), unresolved, local.getClientOrderId(), terminalAlgoId);
+                boolean recovered = dispatcher.recoveredFromExchange(credentialId, local.getSymbol(), unresolved, local.getClientOrderId(), terminalAlgoId);
+                return requireUnfilled && "FINISHED".equalsIgnoreCase(local.getStatus()) ? false : recovered;
             } catch (RuntimeException ex) {
                 log.warn("既有保护撤单仍未知，继续保留调度占用: accountId={}, symbol={}, clientAlgoId={}, runMode={}, errorType={}", credentialId, local.getSymbol(),
                     local.getClientOrderId(), credential.runMode(), ex.getClass().getSimpleName());
@@ -1259,7 +1260,7 @@ public class ProtectionOrderService {
             }
             dispatcher.acknowledged(ticket, terminalAlgoId);
             finished = true;
-            return true;
+            return !(requireUnfilled && "FINISHED".equalsIgnoreCase(local.getStatus()));
         } catch (ProtectionExecutionPendingException pending) {
             throw pending;
         } catch (RuntimeException ex) {
@@ -1529,9 +1530,6 @@ public class ProtectionOrderService {
             return null;
         }
         if ("FINISHED".equalsIgnoreCase(actual.status())) {
-            if (!allowedStatuses.contains("FINISHED") || requireUnfilled) {
-                return null;
-            }
             return persistVerifiedTriggeredProtection(credentialId, local, credential);
         }
         boolean statusAllowed = allowedStatuses.contains(actual.status());

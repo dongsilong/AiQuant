@@ -434,6 +434,72 @@ class ProtectionOrderServiceTest {
     }
 
     @Test
+    void strategyProtectionCancellationRecordsPartialTriggerWithoutAuthorizingFallback() {
+        position.setProtectionCycleKey("cycle-a");
+        QuantProtectionOrder local = order();
+        local.setPositionCycleKey("cycle-a");
+        local.setProtectionType("FIRST_TP");
+        local.setStatus("WORKING");
+
+        Instant algoCreatedAt = Instant.parse("2026-12-07T04:00:00Z");
+        Instant triggerTime = Instant.parse("2026-12-07T04:01:00Z");
+        Instant childCreatedAt = Instant.parse("2026-12-07T04:01:01Z");
+        var actual = new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 55L, local.getClientOrderId(), "FINISHED",
+            "SELL", "BOTH", "STOP_MARKET", BigDecimal.ONE, new BigDecimal("99"), childCreatedAt,
+            new BigDecimal("0.4"), true, false, 777L, new BigDecimal("98.5"), algoCreatedAt, triggerTime);
+        var child = new ExchangeGateway.OrderSnapshot("BTCUSDT", 777L, local.getClientOrderId(), "SELL", "MARKET", "EXPIRED",
+            BigDecimal.ZERO, BigDecimal.ONE, new BigDecimal("0.4"), childCreatedAt, new BigDecimal("98.5"),
+            "BOTH", true, childCreatedAt, false);
+        when(mapper.selectOne(any())).thenReturn(local);
+        when(mapper.selectList(any())).thenReturn(List.of(local));
+        doThrow(new IllegalStateException("already triggered")).when(gateway).cancelProtectionOrder(any());
+        when(gateway.queryProtectionOrder(any(), eq(55L), eq(local.getClientOrderId()), eq("BTCUSDT"), any()))
+            .thenReturn(actual, actual);
+        when(gateway.queryOrder(any(), eq("BTCUSDT"), eq(777L), isNull())).thenReturn(child, child);
+
+        assertFalse(service.cancelStrategyProtection(1L, position, "FIRST_TP"));
+
+        assertEquals("FINISHED", local.getStatus());
+        assertEquals(0, local.getExecutedQuantity().compareTo(new BigDecimal("0.4")));
+        assertEquals(triggerTime.toEpochMilli(), local.getTriggerTimeEpochMillis());
+        assertEquals(0, local.getActualFillPrice().compareTo(new BigDecimal("98.5")));
+        verify(dispatcher).unknown(any(LiveOrderDispatcher.Ticket.class));
+        verify(dispatcher, never()).acknowledged(any(LiveOrderDispatcher.Ticket.class), anyLong());
+    }
+
+    @Test
+    void strategyProtectionCancellationDoesNotAuthorizeFallbackAfterFullTrigger() {
+        position.setProtectionCycleKey("cycle-a");
+        QuantProtectionOrder local = order();
+        local.setPositionCycleKey("cycle-a");
+        local.setProtectionType("FIRST_TP");
+        local.setStatus("WORKING");
+
+        Instant algoCreatedAt = Instant.parse("2026-12-07T04:00:00Z");
+        Instant triggerTime = Instant.parse("2026-12-07T04:01:00Z");
+        Instant childCreatedAt = Instant.parse("2026-12-07T04:01:01Z");
+        var actual = new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 55L, local.getClientOrderId(), "FINISHED",
+            "SELL", "BOTH", "STOP_MARKET", BigDecimal.ONE, new BigDecimal("99"), childCreatedAt,
+            BigDecimal.ONE, true, false, 777L, new BigDecimal("98.5"), algoCreatedAt, triggerTime);
+        var child = new ExchangeGateway.OrderSnapshot("BTCUSDT", 777L, local.getClientOrderId(), "SELL", "MARKET", "FILLED",
+            BigDecimal.ZERO, BigDecimal.ONE, BigDecimal.ONE, childCreatedAt, new BigDecimal("98.5"),
+            "BOTH", true, childCreatedAt, false);
+        when(mapper.selectOne(any())).thenReturn(local);
+        when(mapper.selectList(any())).thenReturn(List.of(local));
+        doThrow(new IllegalStateException("already triggered")).when(gateway).cancelProtectionOrder(any());
+        when(gateway.queryProtectionOrder(any(), eq(55L), eq(local.getClientOrderId()), eq("BTCUSDT"), any()))
+            .thenReturn(actual, actual);
+        when(gateway.queryOrder(any(), eq("BTCUSDT"), eq(777L), isNull())).thenReturn(child, child);
+
+        assertFalse(service.cancelStrategyProtection(1L, position, "FIRST_TP"));
+
+        assertEquals("FINISHED", local.getStatus());
+        assertEquals(0, local.getExecutedQuantity().compareTo(BigDecimal.ONE));
+        verify(dispatcher).acknowledged(any(LiveOrderDispatcher.Ticket.class), eq(55L));
+        verify(dispatcher, never()).unknown(any(LiveOrderDispatcher.Ticket.class));
+    }
+
+    @Test
     void exactRecoveredLiveAlgoPlacementUnblocksOnlyMatchingProtectionTicket() {
         QuantProtectionOrder local = order();
         local.setStatus("UNKNOWN");
