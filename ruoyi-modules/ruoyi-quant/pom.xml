@@ -186,6 +186,7 @@
                                 <testInclude>**/QuantTradeNotificationServiceTest.java</testInclude>
                                 <testInclude>**/StrategyRuntimeSafetyTest.java</testInclude>
                                 <testInclude>**/BinanceGatewayAdapterTest.java</testInclude>
+                                <testInclude>**/QuantityNormalizerTest.java</testInclude>
                                 <testInclude>**/StrategyFillAllocationServiceTest.java</testInclude>
                                 <testInclude>**/StrategyFillAuditServiceTest.java</testInclude>
                                 <testInclude>**/StrategyFillJournalServiceTest.java</testInclude>
