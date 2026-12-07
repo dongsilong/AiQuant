@@ -265,22 +265,31 @@ class StrategyFillJournalServiceTest {
         var storedPnl = rawRecord(78L, new ExchangeGateway.TradeSnapshot("BTCUSDT", 302L, 202L, "BUY",
             BigDecimal.ONE, BigDecimal.TEN, new BigDecimal("0.01"), BigDecimal.ZERO,
             baseline.time(), "USDT", "LONG"));
+        var storedFee = rawRecord(79L, new ExchangeGateway.TradeSnapshot("BTCUSDT", 303L, 202L, "BUY",
+            BigDecimal.ONE, BigDecimal.TEN, new BigDecimal("0.01"), BigDecimal.ZERO,
+            baseline.time(), "USDT", "LONG"));
         when(journal.selectByKey(1L, "BTCUSDT", 301L)).thenReturn(storedAsset);
         when(journal.selectByKey(1L, "BTCUSDT", 302L)).thenReturn(storedPnl);
+        when(journal.selectByKey(1L, "BTCUSDT", 303L)).thenReturn(storedFee);
         when(journal.updateStatus(anyLong(), eq("CONFLICT"), anyString())).thenReturn(1);
 
         var changedAsset = new ExchangeGateway.TradeSnapshot("BTCUSDT", 301L, 202L, "BUY", BigDecimal.ONE,
             BigDecimal.TEN, new BigDecimal("0.01"), BigDecimal.ZERO, baseline.time(), "BNB", "LONG");
         var changedPnl = new ExchangeGateway.TradeSnapshot("BTCUSDT", 302L, 202L, "BUY", BigDecimal.ONE,
             BigDecimal.TEN, new BigDecimal("0.01"), new BigDecimal("0.25"), baseline.time(), "USDT", "LONG");
+        var changedCommission = new ExchangeGateway.TradeSnapshot("BTCUSDT", 303L, 202L, "BUY", BigDecimal.ONE,
+            BigDecimal.TEN, new BigDecimal("0.02"), BigDecimal.ZERO, baseline.time(), "USDT", "LONG");
 
         assertEquals("CONFLICT", service.attribute(changedAsset, null, 1L));
         assertEquals("CONFLICT", service.attribute(changedPnl, null, 1L));
+        assertEquals("CONFLICT", service.attribute(changedCommission, null, 1L));
 
         verify(journal).updateStatus(eq(77L), eq("CONFLICT"), contains("commissionAsset"));
         verify(journal).updateStatus(eq(78L), eq("CONFLICT"), contains("realizedPnl"));
+        verify(journal).updateStatus(eq(79L), eq("CONFLICT"), contains("commission"));
         assertEquals("USDT", storedAsset.getCommissionAsset());
         assertEquals(BigDecimal.ZERO, storedAsset.getRealizedPnl());
+        assertEquals(new BigDecimal("0.01"), storedFee.getCommission());
         assertEquals("USDT", storedPnl.getCommissionAsset());
         assertEquals(BigDecimal.ZERO, storedPnl.getRealizedPnl());
         verifyNoInteractions(allocations);
