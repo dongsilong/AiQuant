@@ -1793,6 +1793,90 @@ class StrategyRuntimeSafetyTest {
     }
 
     @Test
+    void reservedManualCloseRejectsStaleExchangeQuantityBeforeOrderSubmission() throws Exception {
+        Fixture f = fixture();
+        try {
+            var runtimePosition = (QuantPosition) ReflectionTestUtils.getField(f.runtime, "position");
+            var state = (QuantStrategyPositionState) ReflectionTestUtils.getField(f.runtime, "state");
+            state.setId(78L);
+            state.setStatus("EXIT_PENDING");
+            state.setPositionId(4L);
+            state.setPositionCycleKey("cycle");
+            state.setDirection("LONG");
+            state.setPositionQty(BigDecimal.ONE);
+            state.setPendingAction("MANUAL_CLOSE_RESERVED");
+            state.setPendingIdempotencyKey("manual-close-key");
+            state.setPendingClientOrderId("manual-close-client");
+
+            QuantExecutionRecord reservation = new QuantExecutionRecord();
+            reservation.setId(91L);
+            reservation.setCredentialId(3L);
+            reservation.setStrategyId(2L);
+            reservation.setStrategyInstanceId(1L);
+            reservation.setOperationType("CLOSE");
+            reservation.setSymbol("BTCUSDT");
+            reservation.setPositionId(4L);
+            reservation.setPositionCycleKey("cycle");
+            reservation.setTargetQuantity(new BigDecimal("0.5"));
+            reservation.setIdempotencyKey("manual-close-key");
+            reservation.setClientOrderId("manual-close-client");
+            reservation.setExecutionStatus("RESERVED");
+
+            QuantExecutionRecord latest = new QuantExecutionRecord();
+            latest.setId(91L);
+            latest.setExecutionStatus("RESERVED");
+            latest.setClaimToken("claim-1");
+
+            var records = (org.dromara.quant.execution.ExecutionRecordService)
+                ReflectionTestUtils.getField(f.service, "executionRecordService");
+            when(records.findById(91L)).thenReturn(latest);
+            when(records.failReservedManualClose(eq(latest), eq("claim-1"), anyString())).thenAnswer(invocation -> {
+                latest.setExecutionStatus("FAILED");
+                return true;
+            });
+
+            var execution = (org.dromara.quant.execution.TradeExecutionApplicationService)
+                ReflectionTestUtils.getField(f.service, "executionService");
+            when(execution.toCredential(any())).thenReturn(new ExchangeGateway.Credential("", "", "", "LIVE"));
+
+            var reconciliation = (org.dromara.quant.reconcile.TradingReconciliationService)
+                ReflectionTestUtils.getField(f.service, "reconciliationService");
+            when(reconciliation.refreshSymbolPosition(any(), eq("BTCUSDT"), any())).thenReturn(List.of(
+                new ExchangeGateway.PositionSnapshot("BTCUSDT", "LONG", new BigDecimal("0.7"),
+                    new BigDecimal("100"), new BigDecimal("100"), BigDecimal.ZERO, BigDecimal.ZERO,
+                    BigDecimal.TEN, 10, null, null)));
+
+            var positionMapper = (org.dromara.quant.position.mapper.QuantPositionMapper)
+                ReflectionTestUtils.getField(f.service, "positionMapper");
+            com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
+                new org.apache.ibatis.builder.MapperBuilderAssistant(new org.apache.ibatis.session.Configuration(), "test"),
+                QuantPosition.class);
+            QuantPosition refreshed = new QuantPosition();
+            refreshed.setId(4L);
+            refreshed.setSymbol("BTCUSDT");
+            refreshed.setPositionSide("LONG");
+            refreshed.setQuantity(new BigDecimal("0.7"));
+            refreshed.setEntryPrice(new BigDecimal("100"));
+            when(positionMapper.selectList(any())).thenReturn(List.of(refreshed));
+
+            ReflectionTestUtils.setField(f.runtime, "positionReconciling", true);
+            ReflectionTestUtils.invokeMethod(f.service, "executeReservedManualClose", f.runtime, reservation, "claim-1");
+
+            assertEquals(BigDecimal.ONE, runtimePosition.getQuantity(), "预检不得用新数量静默覆盖旧持仓基线");
+            assertEquals("FAILED", latest.getExecutionStatus());
+            assertEquals("OPEN", state.getStatus());
+            assertNull(state.getPendingAction());
+            assertTrue(state.getOtherRecoveryRequired(), "持仓变化必须继续保持恢复门禁");
+            assertTrue(state.getOtherUnsafeRecovery());
+            verify(execution).toCredential(any());
+            verify(execution, never()).closeReservedByRuntime(any(), any(), any(), any(), any());
+            verify(records).failReservedManualClose(eq(latest), eq("claim-1"), contains("命令未发送"));
+        } finally {
+            f.service.destroy();
+        }
+    }
+
+    @Test
     void reservedManualCloseDefersWhileProtectionSynchronizationIsInFlight() throws Exception {
         Fixture f = fixture();
         try {
