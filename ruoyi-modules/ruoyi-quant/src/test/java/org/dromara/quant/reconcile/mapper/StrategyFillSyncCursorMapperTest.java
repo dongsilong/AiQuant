@@ -17,10 +17,20 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 @Tag("dev")
 class StrategyFillSyncCursorMapperTest {
+    public static class H2Functions {
+        public static java.sql.Timestamp utcTimestamp(int precision) {
+            var now = LocalDateTime.now(java.time.ZoneOffset.UTC);
+            int factor = (int) Math.pow(10, 9 - precision);
+            return java.sql.Timestamp.valueOf(now.withNano((now.getNano() / factor) * factor));
+        }
+    }
+
     @Test
     void cursorAdvancesMonotonicallyAndListsKnownSymbols() throws Exception {
         var source = new DriverManagerDataSource("jdbc:h2:mem:fill_cursor_" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE", "sa", "");
-        new JdbcTemplate(source).execute("""
+        var jdbc = new JdbcTemplate(source);
+        jdbc.execute("CREATE ALIAS UTC_TIMESTAMP FOR \\"org.dromara.quant.reconcile.mapper.StrategyFillSyncCursorMapperTest$H2Functions.utcTimestamp\\"");
+        jdbc.execute("""
             CREATE TABLE quant_strategy_fill_sync_cursor (
               credential_id BIGINT NOT NULL, symbol VARCHAR(32) NOT NULL,
               last_complete_to DATETIME(3) NOT NULL, updated_at DATETIME(3) NOT NULL,
