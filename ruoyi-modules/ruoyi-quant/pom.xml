@@ -166,6 +166,7 @@
                                 <testInclude>**/TradeCycleProjectionServiceTest.java</testInclude>
                                 <testInclude>**/TradeCycleAssemblerTest.java</testInclude>
                                 <testInclude>**/TradeCycleMapperSqlContractTest.java</testInclude>
+                                <testInclude>**/StrategyFillLedgerReadOnlyAuditSqlContractTest.java</testInclude>
                                 <testInclude>**/StrategyFillSyncCursorServiceTest.java</testInclude>
                                 <testInclude>**/StrategyFillSyncCursorMapperTest.java</testInclude>
                                 <testInclude>**/ConfirmedOpenExecutionTest.java</testInclude>
