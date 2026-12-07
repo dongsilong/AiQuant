@@ -59,8 +59,10 @@ public class LiveSchemaStartupGuard implements ApplicationRunner {
         List<String> positionReturnRateColumns = mapper.positionReturnRateColumns();
         List<String> orderBalanceSnapshotColumns = mapper.orderBalanceSnapshotColumns();
         List<String> positionCycleKeyColumns = mapper.positionCycleKeyColumns();
+        List<String> financialEventTradeIdColumns = mapper.financialEventTradeIdColumns();
         if (actualTables == null || actualUnique == null || leaseEpoch == null || entryGuardColumns == null
-            || positionReturnRateColumns == null || orderBalanceSnapshotColumns == null || positionCycleKeyColumns == null) {
+            || positionReturnRateColumns == null || orderBalanceSnapshotColumns == null || positionCycleKeyColumns == null
+            || financialEventTradeIdColumns == null) {
             throw new IllegalStateException("无法获取 LIVE 数据库元数据，拒绝启用实盘交易");
         }
         var missingTables = new java.util.TreeSet<>(TABLES);
@@ -75,8 +77,10 @@ public class LiveSchemaStartupGuard implements ApplicationRunner {
         missingOrderBalanceSnapshotColumns.removeAll(orderBalanceSnapshotColumns);
         var missingPositionCycleKeyColumns = new java.util.TreeSet<>(POSITION_CYCLE_KEY_COLUMNS);
         missingPositionCycleKeyColumns.removeAll(positionCycleKeyColumns);
+        boolean missingFinancialEventTradeId = !financialEventTradeIdColumns.contains("quant_financial_event|exchange_trade_id");
         if (!missingTables.isEmpty() || !missingUnique.isEmpty() || missingEpoch || missingEntryGuardType || missingProtectionOwner
-            || missingPositionReturnRate || !missingOrderBalanceSnapshotColumns.isEmpty() || !missingPositionCycleKeyColumns.isEmpty()) {
+            || missingPositionReturnRate || !missingOrderBalanceSnapshotColumns.isEmpty() || !missingPositionCycleKeyColumns.isEmpty()
+            || missingFinancialEventTradeId) {
             List<String> requiredMigrations = new java.util.ArrayList<>();
             if (missingTables.contains("quant_strategy_fill_journal") || missingTables.contains("quant_strategy_fill_sync_cursor")
                 || missingUnique.contains("quant_strategy_fill_journal|credential_id,symbol,exchange_trade_id")
@@ -97,6 +101,9 @@ public class LiveSchemaStartupGuard implements ApplicationRunner {
             }
             if (missingTables.contains("quant_financial_event") || missingUnique.contains("quant_financial_event|credential_id,event_identity_key")) {
                 requiredMigrations.add("script/sql/quant/V20261026_01__financial_event_identity_key.sql");
+            }
+            if (missingFinancialEventTradeId) {
+                requiredMigrations.add("script/sql/quant/V20261208_01__financial_event_exchange_trade_id.sql");
             }
             if (missingTables.contains("quant_live_recovery_case") || missingTables.contains("quant_live_recovery_audit")
                 || missingUnique.contains("quant_live_recovery_case|credential_id,symbol,active_case_key")) {
@@ -124,6 +131,7 @@ public class LiveSchemaStartupGuard implements ApplicationRunner {
                 + ", leaseEpochMissing=" + missingEpoch + ", entryGuardTypeMissing=" + missingEntryGuardType
                 + ", missingOrderBalanceSnapshotColumns=" + missingOrderBalanceSnapshotColumns
                 + ", missingPositionCycleKeyColumns=" + missingPositionCycleKeyColumns
+                + ", financialEventTradeIdMissing=" + missingFinancialEventTradeId
                 + ". On the application's configured MySQL database, " + migrationHint + ", then restart; LIVE schema preflight does not auto-create trading tables.");
         }
     }
