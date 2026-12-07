@@ -99,8 +99,8 @@ class BinanceGatewayProtectionOrderTest {
             assertEquals(Thread.State.WAITING, secondThread.get().getState());
             releaseQuery.countDown();
 
-            assertEquals(123456L, first.get(5, java.util.concurrent.TimeUnit.SECONDS).orderId());
-            assertEquals(123456L, second.get(5, java.util.concurrent.TimeUnit.SECONDS).orderId());
+            assertEquals(123456L, first.get(5, java.util.concurrent.TimeUnit.SECONDS).algoId());
+            assertEquals(123456L, second.get(5, java.util.concurrent.TimeUnit.SECONDS).algoId());
             assertEquals(1, queryCount.get());
         } finally {
             releaseQuery.countDown();
