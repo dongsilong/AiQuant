@@ -153,7 +153,7 @@ jobs:
             exit 77
           fi
           if ! grep -Eq '^quant_strategy_fill_journal[[:space:]]+quantity[[:space:]]+decimal\\(20,10\\)[[:space:]]+varchar\\(40\\)[[:space:]]+YES[[:space:]]+YES[[:space:]]+BLOCK_TYPE_MISMATCH([[:space:]]|$)' /tmp/quant-strategy-fill-precision-type-mismatch.out; then
-            cat /tmp/quant-strategy-fill-precision-type-mismatch.out
+          if ! awk -F '\t' '$1 == "quant_strategy_fill_journal" && $2 == "quantity" && $3 == "decimal(20,10)" && $4 == "varchar(40)" && $5 == "YES" && $6 == "YES" && $7 == "BLOCK_TYPE_MISMATCH" { found=1 } END { exit !found }' /tmp/quant-strategy-fill-precision-type-mismatch.out; then
             echo "Financial precision preflight did not block a non-DECIMAL source column"
             exit 78
           fi
@@ -165,7 +165,7 @@ jobs:
             exit 79
           fi
           if ! grep -Eq '^quant_strategy_fill_allocation[[:space:]]+allocated_fee[[:space:]]+decimal\\(20,10\\)[[:space:]]+decimal\\(20,8\\)[[:space:]]+NO[[:space:]]+YES[[:space:]]+BLOCK_NULLABILITY_MISMATCH([[:space:]]|$)' /tmp/quant-strategy-fill-precision-nullability.out; then
-            cat /tmp/quant-strategy-fill-precision-nullability.out
+          if ! awk -F '\t' '$1 == "quant_strategy_fill_allocation" && $2 == "allocated_fee" && $3 == "decimal(20,10)" && $4 == "decimal(20,8)" && $5 == "NO" && $6 == "YES" && $7 == "BLOCK_NULLABILITY_MISMATCH" { found=1 } END { exit !found }' /tmp/quant-strategy-fill-precision-nullability.out; then
             echo "Financial precision preflight did not block a nullable source column for a NOT NULL target"
             exit 80
           fi
