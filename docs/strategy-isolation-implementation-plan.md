@@ -600,3 +600,79 @@
 - 12 阶段整体验收进度：55.2%（按 12 阶段等权）。
 - 下一步：完成目标生产 MySQL 的 6C 财务/成交跨账本只读审计与 6D generation migration/索引锁影响评估；随后完成阶段 6F 的兼容和全量回归。若需要新增财务展示，先定义账户收入与成交级财务字段的业务去重口径，不直接把两张账本金额相加。
 
+
+
+## 5CD. 阶段六F周期投影 schema 精度漂移与 MySQL 8.4 只读兼容预检（2026-12-08）
+
+### 兼容核对结果
+
+- 对照权威 `script/sql/quant/quant_db_表结构.sql`、`V20261104_01__account_trade_cycle_projection.sql`、`V20261207_02__trade_cycle_projection_generation.sql`：
+  - `quant_trade_cycle_scope` generation 字段由 V02 增加；列名、NULL 属性、默认值与权威 DDL 一致。
+  - `quant_trade_cycle` / `quant_trade_cycle_fill` generation 字段及唯一索引由 V02 增加；活动代、staging 代唯一键与权威 DDL 一致。
+  - `idx_quant_trade_cycle_recent_closed` 不在 V01 中，但由 `V20261114_01__recent_close_equity_recovery_index.sql` 创建；不是缺失迁移。
+  - `idx_quant_trade_cycle_scope` 由 V01 创建；活动代查询索引由 V02 创建；本轮未发现其他缺失的生产索引迁移。
+- 确认存在历史数值精度漂移：V01 新建周期 projection 时采用更宽的 DECIMAL：
+  - Cycle：`opening_quantity/closing_quantity/remaining_quantity/realized_pnl DECIMAL(28,10)`，`opening_notional/closing_notional DECIMAL(38,16)`，`entry_price/close_price DECIMAL(28,16)`。
+  - Fill：`allocated_quantity/commission/realized_pnl DECIMAL(28,10)`，`price DECIMAL(28,16)`。
+  - 权威建库 DDL 对应列定义统一为 `DECIMAL(20,10)`。
+- 后续 V02 只处理 generation 列和索引，没有收窄这些旧 DECIMAL 列。更宽列当前可以承载权威目标精度的数据，但不能据此假设现有历史值一定能够无损收窄。
+- 没有直接追加 MODIFY COLUMN 迁移。MySQL 8.4 将改变列数据类型列为仅支持 `ALGORITHM=COPY` 的操作；这会重建表并不允许并发 DML，因此必须先检查真实数据及维护窗口，而不是将其误标为在线 DDL。官方依据：https://dev.mysql.com/doc/refman/8.4/en/innodb-online-ddl-operations.html
+
+### 新增只读预检
+
+- 新增 `script/sql/quant/quant_trade_cycle_precision_compatibility_preflight.sql`，仅两组 SELECT：
+  - 逐列对比当前类型与权威目标 `DECIMAL(20,10)`，区分 MATCH、WIDER_DECIMAL_REQUIRES_DATA_CHECK、缺列和类型不兼容。
+  - 对 12 个目标列计算无法无损表示为 `DECIMAL(20,10)` 的行数及最大绝对值；范围门槛为绝对值小于 10^10，小数精度不得超过 10 位。
+- 脚本没有 CREATE / ALTER / INSERT / UPDATE / DELETE / DROP 等变更语句；执行不会修改历史数据或 schema。
+- 保留 legacy wider DECIMAL 是当前兼容策略；只有在生产预检所有损失行数为 0、且维护窗口/磁盘空间/table-copy 代价已明确后，才考虑新增收敛迁移。否则保持宽列并同步记录 DDL 漂移。
+
+### MySQL 8.4 CI 验收
+
+- `.github/workflows/strategy-isolation-validation.yml` 的 MySQL preparation 增加独立精度兼容 fixture：
+  - 安全样例：12 列均为 legacy wider DECIMAL，预检结果必须有 12 条 WIDER_DECIMAL_REQUIRES_DATA_CHECK，损失计数全部为 0。
+  - 异常样例：将 Cycle `opening_notional` 注入 10^10，Fill `price` 注入超过 10 位小数；预检必须准确报告这两列各 1 条，其余列为 0。
+  - 执行预检前静态确认脚本是 SELECT-only；执行后再次读取异常值，确认原值未被改变。
+- Run #47880222049（Run #1050）SUCCESS：MySQL 8.4 初始化、cycle generation migration、精度兼容预检安全/异常样例、Java 25 定向 Maven 全部通过；618/618，0 failures、0 errors、0 skipped，BUILD SUCCESS。
+- 本次关键投影回归类仍通过：`TradeCycleProjectionMySqlIntegrationTest` 10/10、`TradeCycleProjectionServiceTest` 5/5、`TradeCycleAssemblerTest` 11/11；收入事实与日志覆盖亦包含在 618 项中。
+- CI：https://github.com/dongsilong/AiQuant/actions/runs/47880222049
+
+### 尚未完成的 6F/阶段六门槛
+
+- 本次 CI 使用隔离 fixture，证明预检语句在 MySQL 8.4 上可执行且正确识别人为构造的安全/损失数据；并不代表目标生产库 12 列当前损失计数已为 0。
+- 必须在目标生产 MySQL 先做备份/维护窗口评估，再运行只读 `quant_trade_cycle_precision_compatibility_preflight.sql`，保存列类型、损失行数及最大值结果；本轮没有连接或修改生产数据库。
+- 若生产 loss count 为 0，也不意味着必须收窄：更宽列目前兼容应用；是否收敛应比较 DDL 一致性收益、表复制时间、磁盘双份空间、停写窗口和回滚方案。
+- 6C 目标生产 MySQL 跨账本审计、6D generation migration / 大账户压力验收仍未完成；阶段 6F 还需要合并所有迁移链、做真实目标库审计和完整上线回归，当前不能标记阶段 6 完成。
+
+### 最新阶段 6 子任务进度
+
+| 子任务 | 工作内容 | 实施进度 | 验收进度 | 状态 |
+|---|---|---:|---:|---|
+| 6A | 订单、成交、执行记录、周期和日志数据模型/调用链盘点 | 100% | 100% | 已完成 |
+| 6B | 订单身份、幂等、受理/UNKNOWN、状态单调性及部分成交 | 100% | 100% | 已完成 |
+| 6C | 原始成交、不可变事实、重复去重与策略归属 | 60% | 55% | CI 通过；目标生产 MySQL 跨账本只读审计待执行 |
+| 6D | 交易周期投影、重建、历史对账和游标恢复 | 90% | 80% | generation 分页、租约 fencing、原子切换、旧代清理、Hedge/开平跨页、2,001 笔多页、EXPLAIN 和崩溃接管恢复均通过 CI；生产迁移/压力验收待执行 |
+| 6E | 财务事件、决策日志、执行事实日志职责边界 | 45% | 40% | 职责隔离、收入 identity/cursor、日志故障隔离和对应 CI 回归已通过；生产财务审计及报表汇总口径待明确 |
+| 6F | 阶段 6 数据兼容、集成回归及最终验收 | 15% | 10% | 索引迁移链核对、DECIMAL 漂移定位、只读兼容预检和 MySQL 8.4 正/负向样例已完成；目标生产库审计和全量验收待执行 |
+
+阶段 6 实施进度：68.3%；验收进度：64.2%。
+
+### 最新全部 12 阶段进度
+
+| 阶段 | 工作内容 | 实施进度 | 验收进度 | 状态 |
+|---|---|---:|---:|---|
+| 0 | 基线盘点 | 100% | 100% | 已完成 |
+| 1 | 分支与回归保护 | 100% | 100% | 已完成 |
+| 2 | 策略边界与最小契约 | 100% | 100% | 已完成 |
+| 3 | 统一开仓生命周期 | 100% | 100% | 已完成 |
+| 4 | 统一平仓生命周期 | 100% | 100% | 已完成 |
+| 5 | 保护单执行与管理 | 100% | 100% | 已完成 |
+| 6 | 订单、成交、账本和日志 | 68.3% | 64.2% | 进行中；6C 生产跨账本审计待执行，6D generation 生产迁移/压力验收未完成，6E 代码回归已通过但生产审计/报表口径待完成，6F 生产 schema 审计和全量兼容验收待完成 |
+| 7 | 统一通知 | 0% | 0% | 未开始 |
+| 8 | 公共恢复与策略恢复 | 0% | 0% | 未开始 |
+| 9 | 后端策略隔离收口 | 0% | 0% | 未开始 |
+| 10 | UI 适配 | 0% | 0% | 未开始 |
+| 11 | 全量测试与上线验收 | 0% | 0% | 未开始 |
+
+- 12 阶段整体实施进度：55.7%（按 12 阶段等权）。
+- 12 阶段整体验收进度：55.3%（按 12 阶段等权）。
+- 下一步：在目标生产 MySQL 备份/维护窗口评估下运行 DECIMAL 兼容预检和 6C 跨账本审计；根据真实损失计数决定是否保持宽列或另建 table-copy 收敛迁移。然后完成 6D generation migration 真实规模压力验收和阶段 6F 全量回归。不要将 CI fixture 结果冒充生产数据结论。
