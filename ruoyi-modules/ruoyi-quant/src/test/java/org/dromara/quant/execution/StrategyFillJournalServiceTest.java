@@ -277,8 +277,8 @@ class StrategyFillJournalServiceTest {
         assertEquals("CONFLICT", service.attribute(changedAsset, null, 1L));
         assertEquals("CONFLICT", service.attribute(changedPnl, null, 1L));
 
-        verify(journal).updateStatus(77L, "CONFLICT", contains("commissionAsset"));
-        verify(journal).updateStatus(78L, "CONFLICT", contains("realizedPnl"));
+        verify(journal).updateStatus(eq(77L), eq("CONFLICT"), contains("commissionAsset"));
+        verify(journal).updateStatus(eq(78L), eq("CONFLICT"), contains("realizedPnl"));
         assertEquals("USDT", storedAsset.getCommissionAsset());
         assertEquals(BigDecimal.ZERO, storedAsset.getRealizedPnl());
         assertEquals("USDT", storedPnl.getCommissionAsset());
