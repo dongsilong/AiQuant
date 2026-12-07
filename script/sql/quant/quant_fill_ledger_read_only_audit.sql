@@ -3,6 +3,8 @@
 -- Every comparison is per fill and keeps commission assets separate. This script performs no writes.
 
 -- A. Matching main-ledger and strategy-allocation rows with immutable fact differences.
+-- quant_trade.position_side is the raw Binance side (LONG/SHORT/BOTH); allocation.position_side
+-- is the strategy's logical direction. BOTH is valid for one-way mode and is not compared to LONG/SHORT.
 SELECT t.credential_id, t.symbol, t.exchange_trade_id,
        t.quantity AS trade_qty, a.allocated_qty,
        t.price AS trade_price, a.allocated_price,
@@ -24,7 +26,8 @@ WHERE NOT (t.quantity <=> a.allocated_qty)
    OR NOT (t.realized_pnl <=> a.realized_pnl)
    OR NOT (t.exchange_order_id <=> a.exchange_order_id)
    OR NOT (UPPER(t.side) <=> UPPER(a.side))
-   OR NOT (UPPER(t.position_side) <=> UPPER(a.position_side))
+   OR (UPPER(t.position_side) IN ('LONG', 'SHORT')
+       AND NOT (UPPER(t.position_side) <=> UPPER(a.position_side)))
    OR NOT (a.trade_time <=> t.trade_time)
 ORDER BY t.credential_id, t.symbol, t.exchange_trade_id;
 
