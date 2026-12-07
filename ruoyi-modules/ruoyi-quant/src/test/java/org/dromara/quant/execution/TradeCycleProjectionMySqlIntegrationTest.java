@@ -250,22 +250,29 @@ class TradeCycleProjectionMySqlIntegrationTest {
         }
         jdbc.batchUpdate(insertSql, batch);
 
-        Map<String, Object> explain = jdbc.queryForMap("""
-            EXPLAIN
-            SELECT t.id
-            FROM quant_trade t
-            WHERE t.credential_id=10 AND t.symbol='BTCUSDT'
-              AND (
-                  t.trade_time>'2026-12-07 00:10:00'
-                  OR (t.trade_time='2026-12-07 00:10:00' AND t.exchange_trade_id>200600)
-                  OR (t.trade_time='2026-12-07 00:10:00' AND t.exchange_trade_id=200600 AND t.id>100600)
-              )
-            ORDER BY t.trade_time,t.exchange_trade_id,t.id
-            LIMIT 200
-            """);
-        assertEquals("idx_quant_trade_cycle_scope", explain.get("key"));
-        assertTrue(!String.valueOf(explain.get("Extra")).contains("Using filesort"),
-            "keyset 游标排序不应退化为 filesort: " + explain);
+        Map<String, Object> explainParameters = Map.of(
+            "credentialId", 10L,
+            "symbol", "BTCUSDT",
+            "lastTradeTime", LocalDateTime.of(2026, 12, 7, 0, 10),
+            "lastExchangeTradeId", 200600L,
+            "lastId", 100600L,
+            "limit", 200
+        );
+        String actualPageSql = sqlSession.getSqlSessionFactory().getConfiguration()
+            .getMappedStatement("org.dromara.quant.account.mapper.TradeCycleMapper.selectSourceFillsPage")
+            .getBoundSql(explainParameters).getSql();
+        List<Map<String, Object>> explainRows = jdbc.queryForList(
+            "EXPLAIN " + actualPageSql,
+            10L, "BTCUSDT",
+            LocalDateTime.of(2026, 12, 7, 0, 10),
+            LocalDateTime.of(2026, 12, 7, 0, 10), 200600L,
+            LocalDateTime.of(2026, 12, 7, 0, 10), 200600L, 100600L, 200);
+        Map<String, Object> sourcePlan = explainRows.stream()
+            .filter(row -> "t".equals(row.get("table")))
+            .findFirst().orElseThrow();
+        assertEquals("idx_quant_trade_cycle_scope", sourcePlan.get("key"));
+        assertTrue(!String.valueOf(sourcePlan.get("Extra")).contains("Using filesort"),
+            "真实成交分页 Mapper 的主表扫描不应退化为 filesort: " + explainRows);
 
         mapper.markDirty(10L, "BTCUSDT");
         new TradeCycleProjectionService(mapper, new DataSourceTransactionManager(dataSource))
