@@ -912,6 +912,9 @@
 - 静态检查：九条 SQL 均以 SELECT 开始，审计脚本引用的 quant_trade、quant_strategy_fill_journal、quant_strategy_fill_allocation、quant_strategy_order_intent 字段均可在当前权威 DDL 中找到。
 - CI Run #47920675644 对原审计 SQL 提交成功，但发生在 G/H/I 测试加入之前，不能作为新契约测试的最终验收。
 - CI Run #47921430516 成功，但该 SHA 早于 Maven 编译白名单和 workflow 执行名单提交，不能证明新测试已执行。
+- CI Run #47921484765 SUCCESS：`StrategyFillLedgerReadOnlyAuditSqlContractTest` 实际执行 4/4；定向 Maven 626/626，0 failures、0 errors、0 skipped，BUILD SUCCESS。该轮已验证九组 SQL 契约、只读边界和基础 MySQL fixture；但尚未加入 G/H/I 三组 MySQL 负向夹具。
+- CI Run #47922643517 FAILURE：九组审计 SQL 正确返回 I 组历史分配行；失败点仅为工作流 grep 断言将列顺序写成 strategy/instance 在 symbol 前。G/H 两项负向断言已通过。已根据真实 MySQL 输出顺序修正断言，不修改审计 SQL。
+- CI Run #47922894984：包含修正后 G/H/I MySQL 负向夹具的重跑，当前等待最终结果。
 - 包含测试编译白名单和 CI 测试选择器的后续运行仍需取得最终完成状态；最新工作流初始化/测试状态未确认前，不将新测试计为通过。
 - MySQL 8.4 CI fixture 只证明预设样例的查询行为，不替代目标生产 MySQL 的历史账本审计。生产环境仍须执行九组结果集，并按实际异常修复；不得把 CI fixture 输出解释为生产零异常。
 - 本轮没有修改 Java 交易执行逻辑、财务金额逻辑、数据表结构或历史数据。
