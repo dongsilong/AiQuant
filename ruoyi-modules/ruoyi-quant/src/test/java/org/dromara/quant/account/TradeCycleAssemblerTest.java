@@ -84,6 +84,41 @@ class TradeCycleAssemblerTest {
         assertEquals("UNKNOWN", result.allocations().get(0).getFillRole());
     }
 
+    @Test
+    void explicitCycleKeyCannotMergeOppositeHedgeDirection() {
+        TradeCycleSourceFill longOpen = fill(51L, 151L, "BUY", "LONG", "LONG", false, "1");
+        longOpen.setPositionCycleKey("shared-cycle");
+        TradeCycleSourceFill shortOpen = fill(52L, 152L, "SELL", "SHORT", "SHORT", false, "2");
+        shortOpen.setPositionCycleKey("shared-cycle");
+
+        TradeCycleAssembler.Result result = TradeCycleAssembler.assemble(List.of(longOpen, shortOpen));
+
+        assertEquals(1, result.incompleteCount());
+        assertTrue(result.cycles().stream().anyMatch(cycle ->
+            "LONG".equals(cycle.getPositionSide())
+                && new BigDecimal("1").compareTo(cycle.getOpeningQuantity()) == 0));
+        assertTrue(result.cycles().stream().anyMatch(cycle ->
+            "SHORT".equals(cycle.getPositionSide())
+                && "RECONCILE_REQUIRED".equals(cycle.getStatus())));
+        assertEquals("UNKNOWN", result.allocations().getLast().getFillRole());
+    }
+
+    @Test
+    void explicitCycleKeyCannotMergeDifferentPositionModes() {
+        TradeCycleSourceFill hedgeOpen = fill(61L, 161L, "BUY", "LONG", "LONG", false, "1");
+        hedgeOpen.setPositionCycleKey("shared-cycle");
+        TradeCycleSourceFill oneWayOpen = fill(62L, 162L, "BUY", "LONG", "BOTH", false, "2");
+        oneWayOpen.setPositionCycleKey("shared-cycle");
+
+        TradeCycleAssembler.Result result = TradeCycleAssembler.assemble(List.of(hedgeOpen, oneWayOpen));
+
+        assertEquals(1, result.incompleteCount());
+        assertTrue(result.cycles().stream().anyMatch(cycle ->
+            "LONG".equals(cycle.getPositionSide())
+                && new BigDecimal("1").compareTo(cycle.getOpeningQuantity()) == 0));
+        assertEquals("UNKNOWN", result.allocations().getLast().getFillRole());
+    }
+
     private static TradeCycleSourceFill fill(long tradeId, long orderId, String side,
                                              String positionSide, String exchangePositionSide,
                                              boolean reduceOnly, String quantity) {
