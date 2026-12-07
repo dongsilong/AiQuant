@@ -4200,7 +4200,8 @@ CI 验证记录：Run #47820683721，head SHA `87a00343bf26f0118b466d46912bbe411
 - 提交：`2c13ad6d47e15cf0a1ca8594ddf53c046172383b`。GitHub Actions Run #960（ID `47839345128`）已触发；MySQL 8.4 schema 初始化步骤通过，Java 25 Maven 定向步骤执行中，尚无最终结果。
 - 生产审计仍未执行：当前没有目标 MySQL 连接。CI 样本只验证 SQL 和已知记录，不能替代真实账户的历史重复 Trade ID、CONFLICT/PENDING_FACTS 积压和跨账本差异核验。
 - 另在 `.github/workflows/strategy-isolation-validation.yml` 增加 MySQL 8.4 负向夹具：分别只制造主账 `strategy_id` 不一致、只制造 `strategy_instance_id` 不一致，要求审计结果集 A 输出对应成交，避免仅验证“正常样本无异常”。
-- Run #960（ID `47839345128`）SUCCESS：MySQL 8.4 迁移和只读审计脚本在正常样本上执行通过；Java 25 定向 Maven 585/585，0 failures、0 errors、0 skipped，BUILD SUCCESS。该 Run 未包含后续新增的归属不一致负向样例。\n- 当前有效工作流对应 Run #963（ID `47840275434`）：MySQL 8.4 初始化步骤 SUCCESS，包含正常样本无异常、单独制造 strategy_id 不一致、单独制造 strategy_instance_id 不一致三项审计断言，均通过；Java 25 Maven 定向步骤仍在执行，暂未取得最终结果。
+- Run #960（ID `47839345128`）SUCCESS：MySQL 8.4 迁移和正常样本只读审计通过；Java 25 定向 Maven 585/585，0 failures、0 errors、0 skipped，BUILD SUCCESS。该 Run 尚未包含后续增加的归属不一致负向样例。
+- Run #963（ID `47840275434`）SUCCESS：MySQL 8.4 正常样本、strategy_id 错配和 strategy_instance_id 错配三项审计断言全部通过；Java 25 定向 Maven 585/585，0 failures、0 errors、0 skipped，BUILD SUCCESS。生产数据库审计仍未执行。
 
 ### 6D 本轮核查与实施记录（2026-12-07）
 
@@ -4286,3 +4287,82 @@ CI 验证记录：Run #47820683721，head SHA `87a00343bf26f0118b466d46912bbe411
    - MySQL 顺序重建、并发版本集成、周期组装、游标 Mapper，以及超限失败关闭测试均已通过 CI；仍需设计并实现大历史账户的可恢复分段重建。
    - 仍需实现/核查大历史账户超过 100,000 笔时的可操作恢复路径；当前实现失败关闭，不截断或部分覆盖投影。已增加测试证明超限不会删除旧周期与成交投影，但分页重建/恢复机制仍未实现。
    - 6C 的生产跨账本只读审计仍未执行；没有真实查询结果，不把生产历史数据标记为一致。
+
+
+## 5BS. 阶段六C审计补强与阶段六D跨批次能力（2026-12-07）
+
+### 6C：只读审计补强与验证状态
+
+- 结果集 A 已补充主成交与策略分配的 `strategy_id`、`strategy_instance_id` NULL-safe 一致性比较，避免成交虽有分配记录、却归属到错误策略/实例时漏报。
+- `.github/workflows/strategy-isolation-validation.yml` 加入 MySQL 8.4 负向样例：分别只改动主成交的策略 ID、策略实例 ID，审计必须在结果集 A 报出相应差异。
+- Run #47840275434（Run #963）SUCCESS：正常样本无异常；策略 ID 错配和实例 ID 错配均被准确检出；Java 25 定向 Maven 585/585，0 failures、0 errors、0 skipped，BUILD SUCCESS。
+- 生产目标库仍未连接，真实账户差异数量、跨 symbol Trade ID 冲突、CONFLICT/PENDING_FACTS 积压及缺失财务字段数量均未知。6C 保持实施 60%、验收 55%，不得以 CI 夹具替代生产审计。
+
+### 6D：状态化跨批次组装器
+
+涉及文件：
+- `ruoyi-modules/ruoyi-quant/src/main/java/org/dromara/quant/account/TradeCycleAssembler.java`
+- `ruoyi-modules/ruoyi-quant/src/test/java/org/dromara/quant/account/TradeCycleAssemblerTest.java`
+
+实施内容：
+- 新增 `TradeCycleAssembler.Session`、`newSessionAfterOrderFillPreflight()`、`acceptBatch()`、`finish()`，跨批次保留活动周期、显式周期键、one-way 全局冲突门禁、Hedge 分方向冲突门禁和账户/交易对范围。
+- 每批只返回本批新生成/变更的周期快照和本批成交分配；Session 不累计全历史 fill allocations。
+- 对批次顺序执行 `trade_time / exchange_trade_id / id` 单调性校验；不同账户或交易对不能复用同一个 Session。
+- 原有 `assemble(List)` 接口保留，仍执行原有全列表订单成交数量校验，再委派给单批 Session。当前生产 `TradeCycleProjectionService` 尚未切换到分页 Session。
+- 新增跨批次开仓/部分平仓/完全平仓等价性、手续费/已实现盈亏分摊、Hedge 方向阻断延续、批次乱序和混合范围测试。
+- Run #47842476578（Run #965）SUCCESS：`TradeCycleAssemblerTest` 10/10；Maven 588/588，0 failures、0 errors、0 skipped，BUILD SUCCESS。
+
+### 6D：全范围订单成交数量预检
+
+涉及文件：
+- `ruoyi-modules/ruoyi-quant/src/main/java/org/dromara/quant/account/mapper/TradeCycleMapper.java`
+- `ruoyi-modules/ruoyi-quant/src/main/resources/mapper/quant/TradeCycleMapper.xml`
+- `ruoyi-modules/ruoyi-quant/src/test/java/org/dromara/quant/execution/TradeCycleProjectionMySqlIntegrationTest.java`
+
+实施内容：
+- 增加 `selectFirstInconsistentOrderFillId(credentialId, symbol)`，在分页之前按整个账户/交易对范围聚合 `quant_trade`，以 `credential_id + symbol + exchange_order_id` 关联订单，精确比较 `SUM(fill.quantity)` 与订单 `executed_quantity`；同时检查同一订单关联的执行量快照是否一致。
+- 返回时间排序最早的异常订单的第一笔成交 ID。无订单记录或订单 executed_quantity 未知的事实保持与旧组装器一致的处理边界；不引入数量容差。
+- MySQL 8.4 集成用例覆盖一张订单有多笔成交、不同订单存在多个冲突、修正最早冲突后定位下一冲突、全部修正后返回 NULL，以及其他交易对隔离。
+- Run #47843283667（Run #968）SUCCESS：`TradeCycleProjectionMySqlIntegrationTest` 3/3、`TradeCycleAssemblerTest` 10/10；Maven 589/589，0 failures、0 errors、0 skipped，BUILD SUCCESS。
+
+### 6D 当前未完成边界
+
+- Session 和全范围预检 Mapper 已分别实现并通过 MySQL 8.4 / Java 25 CI，但尚未在生产投影重建入口串联。
+- 尚未实现 keyset 分页源成交读取、generation staging 写入、build lease/token、checkpoint 持久化、dirtyVersion 最终原子切换、崩溃恢复及旧 generation 清理。
+- 当前 `TradeCycleProjectionService` 的 100,000 笔单次重建上限和失败关闭逻辑保持不变；未提高上限、未增加数据库表、未修改线上投影数据。
+- 上线前还需要跨页反向成交、跨页 Hedge 双腿/同方向阻断、订单量冲突、进程中断、dirtyVersion 并发变化、原子代切换及旧代清理的 MySQL 8.4 集成测试。
+- 本轮没有连接生产 MySQL；6C 生产数据审计仍然是独立的未完成项。
+
+### 更新后的阶段 6 子任务进度
+
+| 子任务 | 工作内容 | 实施进度 | 验收进度 | 状态 |
+|---|---|---:|---:|---|
+| 6A | 订单、成交、执行记录、周期和日志数据模型/调用链盘点 | 100% | 100% | 已完成 |
+| 6B | 订单身份、幂等、受理/UNKNOWN、状态单调性及部分成交 | 100% | 100% | 已完成 |
+| 6C | 原始成交、不可变事实、重复去重与策略归属 | 60% | 55% | CI 通过；生产历史审计待执行 |
+| 6D | 交易周期投影、重建、历史对账和游标恢复 | 55% | 40% | Session 和全范围订单预检已实现/验证；generation 分页重建未完成 |
+| 6E | 财务事件、决策日志、执行事实日志职责边界 | 0% | 0% | 未开始 |
+| 6F | 阶段 6 数据兼容、集成回归及最终验收 | 0% | 0% | 未开始 |
+
+阶段 6 实施进度：52.5%；验收进度：49.2%。
+
+### 最新全部 12 阶段进度
+
+| 阶段 | 工作内容 | 实施进度 | 验收进度 | 状态 |
+|---|---|---:|---:|---|
+| 0 | 基线盘点 | 100% | 100% | 已完成 |
+| 1 | 分支与回归保护 | 100% | 100% | 已完成 |
+| 2 | 策略边界与最小契约 | 100% | 100% | 已完成 |
+| 3 | 统一开仓生命周期 | 100% | 100% | 已完成 |
+| 4 | 统一平仓生命周期 | 100% | 100% | 已完成 |
+| 5 | 保护单执行与管理 | 100% | 100% | 已完成 |
+| 6 | 订单、成交、账本和日志 | 52.5% | 49.2% | 进行中；6C 生产审计待执行，6D 跨批次能力已通过 CI |
+| 7 | 统一通知 | 0% | 0% | 未开始 |
+| 8 | 公共恢复与策略恢复 | 0% | 0% | 未开始 |
+| 9 | 后端策略隔离收口 | 0% | 0% | 未开始 |
+| 10 | UI 适配 | 0% | 0% | 未开始 |
+| 11 | 全量测试与上线验收 | 0% | 0% | 未开始 |
+
+- 12 阶段整体实施进度：54.4%（按 12 阶段等权）。
+- 12 阶段整体验收进度：54.1%（按 12 阶段等权）。
+- 下一个 6D 子项：把全范围预检结果接入 Session 初始化，遇到指定首个冲突成交时准确生成 UNKNOWN/RECONCILE_REQUIRED 事实；随后才进入 generation staging / keyset 分页写入设计。接入前不改变当前投影生产路径。
