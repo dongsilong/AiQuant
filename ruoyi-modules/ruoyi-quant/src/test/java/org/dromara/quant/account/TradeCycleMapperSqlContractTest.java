@@ -14,6 +14,31 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class TradeCycleMapperSqlContractTest {
 
     @Test
+    void sourceFillProjectionUsesPageScopedIndexedIntentAndExecutionLookups() throws IOException {
+        String mapperXml;
+        try (InputStream input = getClass().getResourceAsStream("/mapper/quant/TradeCycleMapper.xml")) {
+            if (input == null) {
+                throw new IllegalStateException("TradeCycleMapper.xml is not on the test classpath");
+            }
+            mapperXml = new String(input.readAllBytes(), StandardCharsets.UTF_8);
+        }
+        int joinsStart = mapperXml.indexOf("<sql id=\"sourceFillProjectionJoins\">");
+        int joinsEnd = mapperXml.indexOf("</sql>", joinsStart);
+        assertTrue(joinsStart >= 0 && joinsEnd > joinsStart, "source fill joins must exist");
+        String joins = mapperXml.substring(joinsStart, joinsEnd);
+
+        assertTrue(joins.contains("LEFT JOIN LATERAL ("));
+        assertTrue(joins.contains("p.client_order_id=o.client_order_id"));
+        assertTrue(joins.contains("e.exchange_order_id=t.exchange_order_id"));
+        assertTrue(joins.contains("idx_quant_execution_cycle_lookup") == false,
+            "index definitions belong to schema/EXPLAIN, not SQL join predicates");
+        assertFalse(joins.contains("GROUP BY credential_id,symbol,client_order_id"),
+            "pre-dispatch history must not be re-aggregated in full for every keyset page");
+        assertFalse(joins.contains("GROUP BY credential_id,symbol,exchange_order_id"),
+            "execution history must be looked up for page rows, not aggregated across the whole scope");
+    }
+
+    @Test
     void closeAccountBalancesUseOnlySnapshotForFinalCloseOrder() throws IOException {
         String mapperXml;
         try (InputStream input = getClass().getResourceAsStream("/mapper/quant/TradeCycleMapper.xml")) {
