@@ -25,6 +25,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.math.BigDecimal;
@@ -228,7 +229,7 @@ class TradingReconciliationTransactionTest {
             new BigDecimal("-0.025"), "USDT", 8803L, "commission", eventTime);
         when(gateway.queryIncomeHistory(any(), isNull(), isNull(), any(), anyLong()))
             .thenReturn(List.of(funding, commission));
-        when(finance.selectVoOne(any())).thenReturn(null, null);
+        when(finance.selectVoOne(any())).thenAnswer(invocation -> null);
         when(finance.insert(any(QuantFinancialEvent.class))).thenReturn(1);
 
         service().reconcileCredential(credential(), 24);
