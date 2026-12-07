@@ -102,6 +102,8 @@ class TradeCycleProjectionMySqlIntegrationTest {
         assertEquals(0, new java.math.BigDecimal("1.5000000000").compareTo(jdbc.queryForObject(
             "SELECT opening_quantity FROM quant_trade_cycle", java.math.BigDecimal.class)));
         assertEquals(2, jdbc.queryForObject("SELECT fill_count FROM quant_trade_cycle", Integer.class));
+        assertEquals(0, new java.math.BigDecimal("160.0000000000").compareTo(jdbc.queryForObject(
+            "SELECT opening_notional FROM quant_trade_cycle", java.math.BigDecimal.class)));
         assertEquals(2L, jdbc.queryForObject(
             "SELECT projected_version FROM quant_trade_cycle_scope WHERE credential_id=10 AND symbol='BTCUSDT'",
             Long.class));
@@ -145,7 +147,7 @@ class TradeCycleProjectionMySqlIntegrationTest {
                 commission DECIMAL(20,10) NOT NULL,
                 commission_asset VARCHAR(32) NULL,
                 realized_pnl DECIMAL(20,10) NOT NULL,
-                trade_time DATETIME(3) NOT NULL
+                trade_time DATETIME NOT NULL
             ) ENGINE=InnoDB
             """);
         jdbc.execute("""
@@ -154,7 +156,7 @@ class TradeCycleProjectionMySqlIntegrationTest {
                 exchange_order_id BIGINT NOT NULL, client_order_id VARCHAR(80) NULL,
                 strategy_instance_id BIGINT NULL, side VARCHAR(10) NULL, position_side VARCHAR(20) NULL,
                 reduce_only_source VARCHAR(24) NULL, reduce_only CHAR(1) NULL,
-                close_position CHAR(1) NULL, executed_quantity DECIMAL(20,10) NULL,
+                close_position CHAR(1) NULL, executed_quantity DECIMAL(20,8) NULL,
                 PRIMARY KEY (credential_id,symbol,exchange_order_id)
             ) ENGINE=InnoDB
             """);
@@ -208,10 +210,10 @@ class TradeCycleProjectionMySqlIntegrationTest {
                 position_side VARCHAR(8) NOT NULL, status VARCHAR(24) NOT NULL,
                 reconstruction_source VARCHAR(16) NOT NULL, reconciliation_status VARCHAR(24) NOT NULL,
                 reconciliation_reason VARCHAR(500) NULL, opened_at DATETIME(3) NULL, closed_at DATETIME(3) NULL,
-                opening_quantity DECIMAL(28,10) NOT NULL, opening_notional DECIMAL(38,16) NOT NULL,
-                entry_price DECIMAL(28,16) NULL, closing_quantity DECIMAL(28,10) NOT NULL,
-                closing_notional DECIMAL(38,16) NOT NULL, close_price DECIMAL(28,16) NULL,
-                remaining_quantity DECIMAL(28,10) NOT NULL, realized_pnl DECIMAL(28,10) NULL,
+                opening_quantity DECIMAL(20,10) NOT NULL, opening_notional DECIMAL(20,10) NOT NULL,
+                entry_price DECIMAL(20,10) NULL, closing_quantity DECIMAL(20,10) NOT NULL,
+                closing_notional DECIMAL(20,10) NOT NULL, close_price DECIMAL(20,10) NULL,
+                remaining_quantity DECIMAL(20,10) NOT NULL, realized_pnl DECIMAL(20,10) NULL,
                 commission_display VARCHAR(1000) NOT NULL, commission_by_asset JSON NOT NULL,
                 fill_count INT NOT NULL, created_at DATETIME(3) NOT NULL, updated_at DATETIME(3) NOT NULL
             ) ENGINE=InnoDB
@@ -222,9 +224,9 @@ class TradeCycleProjectionMySqlIntegrationTest {
                 credential_id BIGINT NOT NULL, symbol VARCHAR(32) NOT NULL,
                 exchange_trade_id BIGINT NOT NULL, exchange_order_id BIGINT NOT NULL,
                 allocation_seq INT NOT NULL, fill_role VARCHAR(8) NOT NULL,
-                position_side VARCHAR(8) NOT NULL, allocated_quantity DECIMAL(28,10) NOT NULL,
-                price DECIMAL(28,16) NOT NULL, commission DECIMAL(28,10) NULL,
-                commission_asset VARCHAR(32) NULL, realized_pnl DECIMAL(28,10) NULL,
+                position_side VARCHAR(8) NOT NULL, allocated_quantity DECIMAL(20,10) NOT NULL,
+                price DECIMAL(20,10) NOT NULL, commission DECIMAL(20,10) NULL,
+                commission_asset VARCHAR(32) NULL, realized_pnl DECIMAL(20,10) NULL,
                 trade_time DATETIME(3) NOT NULL, created_at DATETIME(3) NOT NULL,
                 UNIQUE KEY uk_cycle_fill (credential_id,symbol,exchange_trade_id,allocation_seq)
             ) ENGINE=InnoDB
