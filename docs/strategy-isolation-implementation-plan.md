@@ -4121,7 +4121,7 @@ CI 链接：https://github.com/dongsilong/AiQuant/actions/runs/47783743040
 | 6A | 订单、成交、执行记录、周期和日志数据模型/调用链盘点 | 100% | 100% | 已完成 |
 | 6B | 订单身份、幂等、受理/UNKNOWN、状态单调性及部分成交 | 100% | 100% | 已完成（Run #862） |
 | 6C | 原始成交、不可变成交、重复去重与策略归属 | 60% | 55% | Run #47820683721：只读审计脚本及 564 项测试通过；生产数据核验待完成 |
-| 6D | 交易周期投影、重建、历史对账和游标恢复 | 40% | 30% | 周期键方向/模式保护、游标连续补采已实施；MySQL 8.4 顺序重建及并发版本集成测试 2/2 通过；正式 DDL 列宽版本待复验；大历史账户恢复路径未完成 |
+| 6D | 交易周期投影、重建、历史对账和游标恢复 | 40% | 30% | 周期键方向/模式保护、游标连续补采已实施；MySQL 8.4 正式 DDL 列宽版本顺序重建及并发测试 2/2、Maven 584/584 通过；超限保护测试待 CI；大历史分页恢复未实现 |
 | 6E | 财务事件、决策日志、执行事实日志职责边界 | 0% | 0% | 未开始 |
 | 6F | 阶段 6 数据兼容、集成回归及最终验收 | 0% | 0% | 未开始 |
 
@@ -4231,12 +4231,12 @@ CI 验证记录：Run #47820683721，head SHA `87a00343bf26f0118b466d46912bbe411
    - 已在提交 `6accb5c847900376cabe35d7d9d5649b55dd25ec` 修复：通过 `DriverManagerDataSource` 无参构造与 `setDriverClassName/setUrl/setUsername/setPassword` 完成配置，并由同一个测试 helper 供建库、业务测试连接和清理连接复用。
    - 包含该修复的 CI Run #47830790503（head SHA `6accb5c847900376cabe35d7d9d5649b55dd25ec`）仍显示 Maven 编译/测试步骤执行中；GitHub 尚未返回终态或可下载日志，不能将其计为通过。
    - 提交 `129b28b3c14a470acabe0a1117c40a6e498f2314` 将 MySQL 测试夹具中的 `quant_order.client_order_id`、订单意图的 `position_side/fill_role/exchange_side/position_cycle_key`、预派发意图的 `operation_type/position_side/exchange_side/position_cycle_key` 列宽调整到权威 `quant_db_表结构.sql` 定义。该变更只影响测试 DDL，避免夹具约束比正式表宽而掩盖长度问题。
-   - Run #47830790503 的 MySQL 8.4 集成测试已证明原有周期投影实现可成功执行；列宽收敛只改变测试 DDL 声明，测试样本值均在生产列宽内，因此不改变测试数据语义，但仍由 Run #47831855588 做最终 CI 复核。
+   - Run #47830790503（head SHA `6accb5c847900376cabe35d7d9d5649b55dd25ec`）SUCCESS：Maven 584/584，0 failures、0 errors、0 skipped；`TradeCycleProjectionMySqlIntegrationTest` 2/2、`TradeCycleProjectionServiceTest` 3/3、`TradeCycleAssemblerTest` 7/7、`TradeCycleMapperSqlContractTest` 1/1、`StrategyFillSyncCursorMapperTest` 1/1 通过，包含真实 MySQL 8.4 顺序重建与并发 dirty 版本用例。
    - 提交 `c17ee8d0a8e6361ee8a4f570bbb6da9d7dc0bea6` 新增 `TradeCycleProjectionServiceTest.rejectsOversizedProjectionBeforeDeletingExistingProjection`：模拟 100,001 笔源成交，验证不读取全量成交、不删除现有周期/成交投影、不写入新投影、不推进版本，并在事务外标记 FAILED。该测试只验证当前 100,000 上限的失败关闭不会破坏旧投影，不代表大账户分页重建已实现。
-   - Run #47831855588（head SHA `129b28b3c14a470acabe0a1117c40a6e498f2314`）仍在 Maven 编译/测试阶段，负责复核列宽对齐后的 MySQL 集成测试；包含超限失败关闭用例的后续提交 `c17ee8d` 还需独立 CI。
-   - 6D 验收进度目前为 30%；列宽对齐与超限保护测试的 CI 完成后再继续调整。
+   - Run #47831855588（head SHA `129b28b3c14a470acabe0a1117c40a6e498f2314`）已 SUCCESS：正式 DDL 列宽对齐后的 MySQL 集成测试 2/2，Maven 584/584，0 failures、0 errors、0 skipped，BUILD SUCCESS。
+   - 基于 MySQL 8.4 真实 Mapper/事务与正式 DDL 列宽版本已通过，6D 验收进度为 30%；超限失败关闭测试尚在 CI 验证，大历史分页重建和生产数据仍未验收。
 
 4. **6D 尚未完成。**
-   - 仍需最新 CI 验证本轮新增测试，并补足真实 MySQL 周期投影的重建/版本并发集成验证。
+   - 仍需通过最新 CI 验证新增的超限失败关闭测试；MySQL 顺序重建、并发版本集成、周期组装和游标 Mapper 已通过。
    - 仍需实现/核查大历史账户超过 100,000 笔时的可操作恢复路径；当前实现失败关闭，不截断或部分覆盖投影。已增加测试证明超限不会删除旧周期与成交投影，但分页重建/恢复机制仍未实现。
    - 6C 的生产跨账本只读审计仍未执行；没有真实查询结果，不把生产历史数据标记为一致。
