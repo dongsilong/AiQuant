@@ -162,6 +162,7 @@
                         <artifactId>maven-compiler-plugin</artifactId>
                         <configuration>
                             <testIncludes>
+                                <testInclude>**/TradeCycleProjectionServiceTest.java</testInclude>
                                 <testInclude>**/TradeCycleAssemblerTest.java</testInclude>
                                 <testInclude>**/TradeCycleMapperSqlContractTest.java</testInclude>
                                 <testInclude>**/StrategyFillSyncCursorServiceTest.java</testInclude>
