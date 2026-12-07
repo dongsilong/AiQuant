@@ -1,0 +1,117 @@
+package org.dromara.quant.execution;
+
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+@Tag("dev")
+class StrategyFillLedgerReadOnlyAuditSqlContractTest {
+    private static final Path AUDIT_SQL = Path.of("..", "..", "script", "sql", "quant", "quant_fill_ledger_read_only_audit.sql");
+
+    private static String sql() throws IOException {
+        Path path = AUDIT_SQL.toAbsolutePath().normalize();
+        if (!Files.isRegularFile(path)) {
+            throw new IOException("Missing fill ledger audit SQL: " + path);
+        }
+        return Files.readString(path);
+    }
+
+    private static String section(String sql, char current, char next) {
+        String startMarker = "-- " + current + ".";
+        String endMarker = "-- " + next + ".";
+        int start = sql.indexOf(startMarker);
+        int end = sql.indexOf(endMarker, start + startMarker.length());
+        if (start < 0 || end <= start) {
+            throw new IllegalStateException("Missing audit section " + current + " or following section " + next);
+        }
+        return sql.substring(start, end);
+    }
+
+    @Test
+    void everyAuditStatementIsReadOnlyAndAllNineSectionsArePresent() throws IOException {
+        String sql = sql();
+        String executable = sql.replaceAll("(?s)/\\*.*?\\*/", "")
+            .replaceAll("(?m)^\\s*--.*$", "")
+            .trim();
+        List<String> statements = new ArrayList<>();
+        for (String statement : executable.split(";")) {
+            if (!statement.isBlank()) {
+                statements.add(statement.trim());
+            }
+        }
+
+        assertEquals(9, statements.size(), "audit must keep its nine independently reviewable result sets");
+        for (String statement : statements) {
+            assertTrue(statement.matches("(?is)^SELECT\\b[\\s\\S]*"), "non-read-only SQL statement: " + statement);
+            assertFalse(statement.matches("(?is).*\\b(?:INSERT|UPDATE|DELETE|REPLACE|ALTER|CREATE|DROP|TRUNCATE|CALL)\\b.*"),
+                "audit must not mutate production data");
+        }
+        for (char section = 'A'; section <= 'I'; section++) {
+            assertTrue(sql.contains("-- " + section + "."), "missing audit result section " + section);
+        }
+    }
+
+    @Test
+    void crossLedgerChecksUseExactFillIdentityAndPreserveStrategyOwnershipSemantics() throws IOException {
+        String sql = sql();
+        String mainVersusAllocation = section(sql, 'A', 'B');
+        assertTrue(mainVersusAllocation.contains("a.credential_id = t.credential_id"));
+        assertTrue(mainVersusAllocation.contains("a.symbol = t.symbol"));
+        assertTrue(mainVersusAllocation.contains("a.exchange_trade_id = t.exchange_trade_id"));
+        assertTrue(mainVersusAllocation.contains("t.position_side) IN ('LONG', 'SHORT')"));
+        assertTrue(mainVersusAllocation.contains("t.position_side) <=> UPPER(a.position_side)"));
+
+        String ownedWithoutAllocation = section(sql, 'C', 'D');
+        assertTrue(ownedWithoutAllocation.contains("t.strategy_id IS NOT NULL OR t.strategy_instance_id IS NOT NULL"));
+        assertTrue(ownedWithoutAllocation.contains("PARTIAL_STRATEGY_OWNERSHIP"));
+
+        String allocationWithoutMainFill = section(sql, 'D', 'E');
+        assertTrue(allocationWithoutMainFill.contains("LEFT JOIN quant_trade t"));
+        assertTrue(allocationWithoutMainFill.contains("WHERE t.id IS NULL"));
+
+        String tradeIdCollision = section(sql, 'E', 'F');
+        assertTrue(tradeIdCollision.contains("GROUP BY j.credential_id, j.exchange_trade_id"));
+        assertTrue(tradeIdCollision.contains("COUNT(DISTINCT j.symbol) > 1"));
+    }
+
+    @Test
+    void immutableOrderIntentAndAttributedStatusAreAuditedWithoutMisclassifyingLegacyRows() throws IOException {
+        String sql = sql();
+        String intentMismatch = section(sql, 'G', 'H');
+        assertTrue(intentMismatch.contains("INNER JOIN quant_strategy_order_intent i"));
+        assertTrue(intentMismatch.contains("i.exchange_order_id = a.exchange_order_id"));
+        assertTrue(intentMismatch.contains("a.position_cycle_key <=> i.position_cycle_key"));
+
+        String attributedWithoutAllocation = section(sql, 'H', 'I');
+        assertTrue(attributedWithoutAllocation.contains("j.attribution_status = 'ATTRIBUTED'"));
+        assertTrue(attributedWithoutAllocation.contains("LEFT JOIN quant_strategy_fill_allocation a"));
+        assertTrue(attributedWithoutAllocation.contains("AND a.exchange_trade_id = j.exchange_trade_id"));
+        assertTrue(attributedWithoutAllocation.contains("AND a.id IS NULL"));
+
+        String legacyWithoutIntent = sql.substring(sql.indexOf("-- I."));
+        assertTrue(legacyWithoutIntent.contains("LEFT JOIN quant_strategy_order_intent i"));
+        assertTrue(legacyWithoutIntent.contains("WHERE i.exchange_order_id IS NULL"));
+        assertTrue(legacyWithoutIntent.contains("review-only, not automatic failures"));
+    }
+
+    @Test
+    void unresolvedRawFactsKeepNullMoneyFieldsVisibleAndFeesAreNotCombinedAcrossAssets() throws IOException {
+        String sql = sql();
+        String summary = sql.substring(sql.indexOf("-- F."), sql.indexOf("-- G."));
+        assertTrue(summary.contains("SUM(commission IS NULL)"));
+        assertTrue(summary.contains("SUM(commission_asset IS NULL)"));
+        assertTrue(summary.contains("SUM(realized_pnl IS NULL)"));
+        assertTrue(summary.contains("GROUP BY attribution_status"));
+        assertTrue(sql.contains("keeps commission assets separate"));
+        assertTrue(sql.contains("NULL is UNKNOWN, never an implicit zero"));
+    }
+}
