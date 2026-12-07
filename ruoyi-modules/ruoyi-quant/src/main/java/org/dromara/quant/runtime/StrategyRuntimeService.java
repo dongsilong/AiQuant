@@ -1808,6 +1808,10 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             if (runtime.closed || runtime.state == null) {
                 return;
             }
+            // Runtime 重建后从持久化来源恢复保护降级标志，确保保护同步成功时能够清除本来源门禁。
+            runtime.protectionDegraded = runtime.protectionDegraded
+                || Boolean.TRUE.equals(runtime.state.getProtectionRecoveryRequired())
+                || Boolean.TRUE.equals(runtime.state.getProtectionUnsafeRecovery());
             recoveryNeeded = runtime.hasPendingAction()
                 || Boolean.TRUE.equals(runtime.state.getRecoveryRequired())
                 || Boolean.TRUE.equals(runtime.state.getUnsafeRecovery())
