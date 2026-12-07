@@ -117,7 +117,8 @@ class StrategyFillAllocationServiceTest {
             Map.entry("allocated_fee", new BigDecimal("0.01")),
             Map.entry("allocated_fee_asset", "USDT"),
             Map.entry("realized_pnl", BigDecimal.ZERO));
-        when(mapper.getAllocation(2L, "BTCUSDT", 9007199254740993L)).thenReturn(null, winner);
+        when(mapper.getAllocation(2L, "BTCUSDT", 9007199254740993L)).thenReturn(null);
+        when(mapper.getAllocationForUpdate(2L, "BTCUSDT", 9007199254740993L)).thenReturn(winner);
         doThrow(new DuplicateKeyException("concurrent allocation insert")).when(mapper).insertAllocation(
             anyLong(), anyString(), anyLong(), anyLong(), anyLong(), anyLong(), anyString(), anyString(),
             anyString(), anyString(), any(BigDecimal.class), any(BigDecimal.class), any(BigDecimal.class),
@@ -128,6 +129,7 @@ class StrategyFillAllocationServiceTest {
         assertDoesNotThrow(() -> service.allocate(fill("1.2500"), order(11L), 2L));
 
         verify(mapper, times(2)).getAllocation(2L, "BTCUSDT", 9007199254740993L);
+        verify(mapper).getAllocationForUpdate(2L, "BTCUSDT", 9007199254740993L);
         verify(mapper).insertAllocation(anyLong(), anyString(), anyLong(), anyLong(), anyLong(), anyLong(),
             anyString(), anyString(), anyString(), anyString(), any(BigDecimal.class), any(BigDecimal.class),
             any(BigDecimal.class), anyString(), any(BigDecimal.class), any(java.time.LocalDateTime.class));
@@ -155,7 +157,8 @@ class StrategyFillAllocationServiceTest {
             Map.entry("allocated_fee", new BigDecimal("0.01")),
             Map.entry("allocated_fee_asset", "USDT"),
             Map.entry("realized_pnl", BigDecimal.ZERO));
-        when(mapper.getAllocation(2L, "BTCUSDT", 9007199254740993L)).thenReturn(null, winner);
+        when(mapper.getAllocation(2L, "BTCUSDT", 9007199254740993L)).thenReturn(null);
+        when(mapper.getAllocationForUpdate(2L, "BTCUSDT", 9007199254740993L)).thenReturn(winner);
         doThrow(new DuplicateKeyException("concurrent allocation insert")).when(mapper).insertAllocation(
             anyLong(), anyString(), anyLong(), anyLong(), anyLong(), anyLong(), anyString(), anyString(),
             anyString(), anyString(), any(BigDecimal.class), any(BigDecimal.class), any(BigDecimal.class),
@@ -167,6 +170,7 @@ class StrategyFillAllocationServiceTest {
             () -> service.allocate(fill("1.25"), order(11L), 2L));
 
         assertTrue(conflict.getMessage().contains("allocated_qty"));
+        verify(mapper).getAllocationForUpdate(2L, "BTCUSDT", 9007199254740993L);
     }
 
     @Test
