@@ -2,7 +2,6 @@ package org.dromara.quant.reconcile;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import lombok.extern.slf4j.Slf4j;
-import org.dromara.common.core.utils.MapstructUtils;
 import org.dromara.quant.account.domain.QuantAccountSnapshot;
 import org.dromara.quant.account.domain.QuantTrade;
 import org.dromara.quant.account.mapper.QuantAccountSnapshotMapper;
@@ -1792,7 +1791,22 @@ public class TradingReconciliationService {
             QuantFinancialEventVo vo = financialEventMapper.selectVoOne(new LambdaQueryWrapper<QuantFinancialEvent>()
                 .eq(QuantFinancialEvent::getCredentialId, credential.getId())
                 .eq(QuantFinancialEvent::getEventIdentityKey, identityKey));
-            QuantFinancialEvent entity = MapstructUtils.convert(vo, QuantFinancialEvent.class);
+            QuantFinancialEvent entity = null;
+            if (vo != null) {
+                entity = new QuantFinancialEvent();
+                entity.setId(vo.getId());
+                entity.setCredentialId(vo.getCredentialId());
+                entity.setStrategyId(vo.getStrategyId());
+                entity.setStrategyInstanceId(vo.getStrategyInstanceId());
+                entity.setSymbol(vo.getSymbol());
+                entity.setEventType(vo.getEventType());
+                entity.setAmount(vo.getAmount());
+                entity.setAsset(vo.getAsset());
+                entity.setExchangeTransactionId(vo.getExchangeTransactionId());
+                entity.setInfo(vo.getInfo());
+                entity.setEventTime(vo.getEventTime());
+                entity.setCreatedAt(vo.getCreatedAt());
+            }
             if (entity != null) {
                 // Treat the exchange ledger as immutable. A replay may confirm the
                 // original event, but must not silently rewrite a conflicting fact.
