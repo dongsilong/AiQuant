@@ -1028,7 +1028,7 @@ class TradingReconciliationTransactionTest {
 
         assertEquals(0, accepted);
         verify(fillJournal).attribute(fill, null, 1L);
-        verify(fillJournal).quarantineConflict(1L, "ETHUSDT", 9001L,
+        verify(fillJournal).quarantineConflict(eq(1L), eq("ETHUSDT"), eq(9001L),
             contains("同一账户的 Binance 成交 ID 已绑定其他交易对"));
         verify(trades, times(2)).selectOne(any());
         verify(trades, never()).updateById(any(org.dromara.quant.account.domain.QuantTrade.class));
