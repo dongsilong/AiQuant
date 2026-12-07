@@ -362,3 +362,82 @@
 - 12 阶段整体验收进度：54.6%（按 12 阶段等权）。
 - 下一步：进入 6E 前先完成 6D 部署前风险清单：检查迁移的旧唯一索引删除/新索引创建顺序、DDL 锁风险、回收器实际批次吞吐及大账户真实数据查询计划；生产数据库迁移仍需独立维护窗口和备份，不得以 CI 代替。6C 生产跨账本只读审计继续保留为独立验收门槛。
 
+
+
+## 5BZ. 阶段六D实际 Mapper 执行计划与迁移前只读门禁（2026-12-07）
+
+### 实际分页 SQL 与执行计划
+
+- 先前 2,001 笔用例的首版 EXPLAIN 使用简化 SELECT，只能证明基础 keyset 条件能够命中 `idx_quant_trade_cycle_scope`，不能代表完整生产 Mapper。
+- 将测试升级为从 MyBatis `MappedStatement` 获取 `selectSourceFillsPage` 的实际 BoundSql，并按 `getParameterMappings()` 顺序绑定参数，覆盖订单、策略订单意图、预派发意图、执行记录和成交财务 Journal 的完整关联。
+- 完整 Mapper 的首轮 EXPLAIN 暴露主成交表 JOIN 后存在 `Using temporary; Using filesort`；仅把 OR 游标条件改成 tuple comparison 未能消除该排序。
+- 随后将分页边界前移：分页 SQL 先从 `quant_trade` 按 `(trade_time,exchange_trade_id,id)` 游标和 `idx_quant_trade_cycle_scope` 选出至多 200 笔，再关联订单、归因、执行和 Journal 来源。完整历史查询 `selectSourceFills` 未改变。
+- 2,001 笔 MySQL 8.4 用例现对真实 Mapper BoundSql 执行 EXPLAIN，确认有限页主表扫描使用 `idx_quant_trade_cycle_scope` 且没有 filesort；同一测试仍验证 11 页累计投影结果、数量守恒和活动代原子完成。
+- 不新增 `quant_trade` 索引；现有权威表结构中的 `idx_quant_trade_cycle_scope(credential_id,symbol,trade_time,exchange_trade_id)` 已满足内层分页路径。
+
+### generation 迁移 DDL 风险约束
+
+- `V20261207_02__trade_cycle_projection_generation.sql` 对 8 个新增列明确指定 `ALGORITHM=INSTANT`。
+- 普通索引创建和删除明确指定 `ALGORITHM=INPLACE, LOCK=NONE`，不接受静默回退到更重的 COPY/锁表算法；MySQL 不支持所要求算法/锁级别时应直接失败。
+- 在线 DDL 不代表完全没有 metadata lock：开始/结束阶段仍可能等待已有事务释放 MDL。生产执行前必须排查长事务、目标表 pending metadata lock、可用磁盘空间和表/索引体量。
+- INSTANT 列新增还受 InnoDB instant row-version 上限影响。本 migration 对 scope/cycle/fill 最多分别新增 6/1/1 列；目标库须先确认当前 `TOTAL_ROW_VERSIONS` 加本次缺失列数量不超过 MySQL 8.4 的上限 64。
+
+### 迁移前只读预检脚本
+
+新增 `script/sql/quant/quant_trade_cycle_generation_migration_preflight.sql`，只含 SELECT，包含五类检查：
+1. 目标表 INSTANT row-version 当前值、待新增列数、预计新增后的值和 BLOCK/OK 状态；
+2. 三张投影表的 InnoDB 估算行数、数据/索引占用和更新时间；
+3. 三张目标表当前 metadata locks、连接和等待状态；
+4. 已运行超过 30 秒的 InnoDB 事务；
+5. 当前索引名称、唯一性及列顺序，帮助识别迁移是否已部分执行。
+
+- 预检不自动终止或清理连接，不执行 DDL/DML；BLOCK、表引擎/权限 CHECK 或无法取得完整信息时，操作者必须暂停迁移并人工调查。
+- CI 在旧版三张投影表 fixture 上、执行 generation migration 之前运行该预检，断言无 BLOCK/CHECK 且三张表各自返回 OK。随后执行迁移两次，继续校验历史 generation 0、字段和索引、跨代可并存、同代重复由 MySQL 1062 拒绝。
+
+### CI 验收
+
+- Run #47865980464（Run #1029）SUCCESS：真实 Mapper SQL 的 EXPLAIN 与 2,001 笔/11 页投影通过；`TradeCycleProjectionMySqlIntegrationTest` 10/10，Java 25 + MySQL 8.4 定向 Maven 598/598，0 failures、0 errors、0 skipped。
+- Run #47867723868（Run #1035）SUCCESS：MySQL 8.4 迁移前 preflight 五组 SELECT 执行成功，三张投影表通过 OK 门禁；在线 DDL migration 连续执行两次成功；定向 Maven 598/598，0 failures、0 errors、0 skipped，BUILD SUCCESS。
+- CI：https://github.com/dongsilong/AiQuant/actions/runs/47867723868
+
+### 部署边界与剩余工作
+
+- CI 使用合成旧表 fixture，不代表已经检查或迁移生产数据库。生产 preflight 必须在目标 schema 上执行，并留存真实 row-version、表体量、MDL、长事务、索引和磁盘空间结果。
+- 部署前必须备份并安排维护窗口；停止/排空旧版 projection worker 后运行 preflight 和 migration，再部署新版 writer/reader，验证活动代和查询数据后再开放定时 worker。禁止旧版全量 DELETE writer 与新版 generation writer 并行。
+- MySQL 8.4 2,001 笔/11 页集成样例和 EXPLAIN 属于代码级回归与小规模执行计划验证，不等价于生产大账户持续压力测试、回收吞吐测试或 migration 锁耗时测量。
+- 6C 的生产跨账本 SELECT-only audit 仍未执行；本会话没有目标生产 MySQL 连接，不能将 MySQL CI 夹具验收替代生产账本审计。
+
+### 最新阶段 6 子任务进度
+
+| 子任务 | 工作内容 | 实施进度 | 验收进度 | 状态 |
+|---|---|---:|---:|---|
+| 6A | 订单、成交、执行记录、周期和日志数据模型/调用链盘点 | 100% | 100% | 已完成 |
+| 6B | 订单身份、幂等、受理/UNKNOWN、状态单调性及部分成交 | 100% | 100% | 已完成 |
+| 6C | 原始成交、不可变事实、重复去重与策略归属 | 60% | 55% | CI 通过；目标生产 MySQL 跨账本只读审计待执行 |
+| 6D | 交易周期投影、重建、历史对账和游标恢复 | 90% | 80% | generation 分页、租约 fencing、原子切换、旧代清理、Hedge/开平跨页、2,001 笔多页、真实 Mapper EXPLAIN、迁移前只读门禁和在线 DDL 均通过 CI；生产迁移和真实规模压力测试待执行 |
+| 6E | 财务事件、决策日志、执行事实日志职责边界 | 0% | 0% | 未开始 |
+| 6F | 阶段 6 数据兼容、集成回归及最终验收 | 0% | 0% | 未开始 |
+
+阶段 6 实施进度：58.3%；验收进度：55.8%。
+
+### 最新全部 12 阶段进度
+
+| 阶段 | 工作内容 | 实施进度 | 验收进度 | 状态 |
+|---|---|---:|---:|---|
+| 0 | 基线盘点 | 100% | 100% | 已完成 |
+| 1 | 分支与回归保护 | 100% | 100% | 已完成 |
+| 2 | 策略边界与最小契约 | 100% | 100% | 已完成 |
+| 3 | 统一开仓生命周期 | 100% | 100% | 已完成 |
+| 4 | 统一平仓生命周期 | 100% | 100% | 已完成 |
+| 5 | 保护单执行与管理 | 100% | 100% | 已完成 |
+| 6 | 订单、成交、账本和日志 | 58.3% | 55.8% | 进行中；6C 生产跨账本审计待执行；6D 代码链路和迁移前预检已通过 CI，生产 migration/真实规模压力验收未完成 |
+| 7 | 统一通知 | 0% | 0% | 未开始 |
+| 8 | 公共恢复与策略恢复 | 0% | 0% | 未开始 |
+| 9 | 后端策略隔离收口 | 0% | 0% | 未开始 |
+| 10 | UI 适配 | 0% | 0% | 未开始 |
+| 11 | 全量测试与上线验收 | 0% | 0% | 未开始 |
+
+- 12 阶段整体实施进度：54.9%（按 12 阶段等权）。
+- 12 阶段整体验收进度：54.7%（按 12 阶段等权）。
+- 下一步：目标生产 MySQL 先执行并审阅只读 preflight，确认 row-version/MDL/长事务/磁盘空间，再在备份和维护窗口下执行 migration；生产历史跨账本审计和大账户压力/回收吞吐验收继续作为独立门槛。代码阶段 6E（财务事件、决策日志、执行事实日志职责边界）可进入设计盘点，但不能据此宣称阶段 6 完成。
+
