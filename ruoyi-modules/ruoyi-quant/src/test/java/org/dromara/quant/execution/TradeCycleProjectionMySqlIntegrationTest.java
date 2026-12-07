@@ -258,15 +258,14 @@ class TradeCycleProjectionMySqlIntegrationTest {
             "lastId", 100600L,
             "limit", 200
         );
-        String actualPageSql = sqlSession.getSqlSessionFactory().getConfiguration()
+        var pageBoundSql = sqlSession.getSqlSessionFactory().getConfiguration()
             .getMappedStatement("org.dromara.quant.account.mapper.TradeCycleMapper.selectSourceFillsPage")
-            .getBoundSql(explainParameters).getSql();
+            .getBoundSql(explainParameters);
+        Object[] explainArguments = pageBoundSql.getParameterMappings().stream()
+            .map(mapping -> explainParameters.get(mapping.getProperty()))
+            .toArray();
         List<Map<String, Object>> explainRows = jdbc.queryForList(
-            "EXPLAIN " + actualPageSql,
-            10L, "BTCUSDT",
-            LocalDateTime.of(2026, 12, 7, 0, 10),
-            LocalDateTime.of(2026, 12, 7, 0, 10), 200600L,
-            LocalDateTime.of(2026, 12, 7, 0, 10), 200600L, 100600L, 200);
+            "EXPLAIN " + pageBoundSql.getSql(), explainArguments);
         Map<String, Object> sourcePlan = explainRows.stream()
             .filter(row -> "t".equals(row.get("table")))
             .findFirst().orElseThrow();
