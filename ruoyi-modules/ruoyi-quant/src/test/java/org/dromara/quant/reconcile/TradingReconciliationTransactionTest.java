@@ -5,6 +5,7 @@ import org.dromara.quant.account.mapper.QuantTradeMapper;
 import org.dromara.quant.account.mapper.TradeHistoryMapper;
 import org.dromara.quant.credential.domain.QuantCredential;
 import org.dromara.quant.exchange.ExchangeGateway;
+import org.dromara.quant.exchange.AccountPositionSnapshotQuery;
 import org.dromara.quant.execution.StrictBinanceTradeCollector;
 import org.dromara.quant.execution.StrictBinanceIncomeCollector;
 import org.dromara.quant.execution.StrategyFillJournalService;
@@ -63,8 +64,9 @@ class TradingReconciliationTransactionTest {
 
     private TradingReconciliationService service() {
         var source = new DriverManagerDataSource("jdbc:h2:mem:reconciliation_" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", "");
-        var reconciliation = new TradingReconciliationService(gateway, accounts, positions, orders, trades, protection, finance, records, errors, state,
-            new DataSourceTransactionManager(source), new StrictBinanceTradeCollector(gateway), new StrictBinanceIncomeCollector(gateway), fillJournal,
+        var reconciliation = new TradingReconciliationService(gateway, new AccountPositionSnapshotQuery(gateway), accounts, positions, orders, trades, protection, finance,
+            records, errors, state, new DataSourceTransactionManager(source), new StrictBinanceTradeCollector(gateway),
+            new StrictBinanceIncomeCollector(gateway), fillJournal,
             fillCursors, fillCursorService, incomeCursors, incomeCursorService, tradeLedgerRecovery, historyLeases);
         when(historyLeases.acquire(anyLong(), anyString())).thenReturn(historyLease);
         org.springframework.test.util.ReflectionTestUtils.setField(reconciliation, "tradeHistoryMapper", tradeHistory);
