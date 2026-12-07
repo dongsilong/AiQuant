@@ -1,0 +1,73 @@
+-- Read-only preflight for V20261208_01.
+-- The migration adds one nullable BIGINT and one secondary index; it does not create a new table.
+SELECT
+    'TABLE_ENGINE' AS check_name,
+    COALESCE(t.engine, 'MISSING') AS current_value,
+    CASE WHEN t.engine = 'InnoDB' THEN 'OK' ELSE 'BLOCK_TABLE_ENGINE' END AS status
+FROM (SELECT 'quant_financial_event' AS table_name) expected
+LEFT JOIN information_schema.tables t
+    ON t.table_schema = DATABASE()
+   AND t.table_name = expected.table_name;
+
+SELECT
+    'EXCHANGE_TRADE_ID_COLUMN' AS check_name,
+    COALESCE(c.column_type, 'MISSING') AS current_value,
+    CASE
+        WHEN c.column_name IS NULL THEN 'WILL_BE_ADDED'
+        WHEN c.data_type = 'bigint' AND c.is_nullable = 'YES' AND c.column_type NOT LIKE '%unsigned%' THEN 'OK'
+        ELSE 'BLOCK_COLUMN_DEFINITION'
+    END AS status
+FROM (SELECT 'exchange_trade_id' AS column_name) expected
+LEFT JOIN information_schema.columns c
+    ON c.table_schema = DATABASE()
+   AND c.table_name = 'quant_financial_event'
+   AND c.column_name = expected.column_name;
+
+SELECT
+    'TRADE_ID_INDEX' AS check_name,
+    COALESCE(i.columns_in_order, 'MISSING') AS current_value,
+    CASE
+        WHEN i.index_name IS NULL THEN 'WILL_BE_ADDED'
+        WHEN i.columns_in_order = 'credential_id,exchange_trade_id,symbol' THEN 'OK'
+        ELSE 'BLOCK_INDEX_DEFINITION'
+    END AS status
+FROM (SELECT 'idx_quant_financial_event_trade' AS index_name) expected
+LEFT JOIN (
+    SELECT index_name, GROUP_CONCAT(column_name ORDER BY seq_in_index SEPARATOR ',') AS columns_in_order
+    FROM information_schema.statistics
+    WHERE table_schema = DATABASE()
+      AND table_name = 'quant_financial_event'
+      AND index_name = 'idx_quant_financial_event_trade'
+    GROUP BY index_name
+) i ON i.index_name = expected.index_name;
+
+SELECT
+    'TABLE_SIZE' AS check_name,
+    CONCAT(
+        'estimated_rows=', COALESCE(t.table_rows, 0),
+        ';data_mb=', ROUND(COALESCE(t.data_length, 0) / 1024 / 1024, 2),
+        ';index_mb=', ROUND(COALESCE(t.index_length, 0) / 1024 / 1024, 2)
+    ) AS current_value,
+    'REVIEW' AS status
+FROM (SELECT 'quant_financial_event' AS table_name) expected
+LEFT JOIN information_schema.tables t
+    ON t.table_schema = DATABASE()
+   AND t.table_name = expected.table_name;
+
+SELECT
+    'PENDING_METADATA_LOCKS' AS check_name,
+    CAST(COUNT(*) AS CHAR) AS current_value,
+    CASE WHEN COUNT(*) = 0 THEN 'OK' ELSE 'BLOCK_PENDING_METADATA_LOCKS' END AS status
+FROM performance_schema.metadata_locks
+WHERE object_type = 'TABLE'
+  AND object_schema = DATABASE()
+  AND object_name = 'quant_financial_event'
+  AND lock_status = 'PENDING';
+
+SELECT
+    'LONG_RUNNING_TRANSACTIONS' AS check_name,
+    CAST(COUNT(*) AS CHAR) AS current_value,
+    CASE WHEN COUNT(*) = 0 THEN 'OK' ELSE 'BLOCK_LONG_RUNNING_TRANSACTIONS' END AS status
+FROM information_schema.innodb_trx
+WHERE trx_started < NOW() - INTERVAL 30 SECOND
+  AND trx_mysql_thread_id <> CONNECTION_ID();
