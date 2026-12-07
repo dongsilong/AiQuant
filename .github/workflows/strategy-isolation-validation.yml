@@ -223,7 +223,7 @@ jobs:
             echo "Generation-scoped cycle uniqueness did not reject a duplicate key in the same generation"
             exit 1
           fi
-          if mysql --host=127.0.0.1 --user=root quant_cycle_generation_migration_test -e "INSERT INTO quant_trade_cycle_fill (id,cycle_id,credential_id,symbol,projection_generation,exchange_trade_id,exchange_order_id,allocation_seq,fill_role,position_side,allocated_quaO quant_trade_cycle_fill (id,cycle_id,credential_id,symbol,projection_generation,exchange_trade_id,exchange_order_id,trade_time) VALUES (14,2,10,'BTCUSDT',1,101,201,'2026-12-07 00:00:00.000')" >/tmp/quant-cycle-fill-generation-duplicate.out 2>&1; then
+          if mysql --host=127.0.0.1 --user=root quant_cycle_generation_migration_test -e "INSERT INTO quant_trade_cycle_fill (id,cycle_id,credential_id,symbol,projection_generation,exchange_trade_id,exchange_order_id,allocation_seq,fill_role,position_side,allocated_quantity,price,trade_time) VALUES (83,72,7,'BTCUSDT',1,901,1001,0,'OPEN','LONG',1,100,'2026-12-07 00:00:00.000')" >/tmp/quant-cycle-fill-generation-duplicate.out 2>&1; then
             echo "Duplicate trade allocation inside one generation unexpectedly succeeded"
             exit 1
           fi
