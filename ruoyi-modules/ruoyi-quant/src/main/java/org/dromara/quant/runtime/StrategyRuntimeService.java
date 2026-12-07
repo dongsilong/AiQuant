@@ -5808,7 +5808,7 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
             } else if (runtime.position == null && !"OPEN".equalsIgnoreCase(runtime.state.getPendingAction())
                 && runtime.state.getPositionQty() != null && order.executedQuantity() != null
                 && order.executedQuantity().signum() > 0
-                && order.executedQuantity().compareTo(runtime.state.getPositionQty()) < 0 && !closedCloseProven) {
+                && order.executedQuantity().compareTo(runtime.state.getPositionQty()) < 0) {
                 updateOtherRecoveryState(runtime.state, true, true);
                 stateService.save(runtime.state);
                 return true;
