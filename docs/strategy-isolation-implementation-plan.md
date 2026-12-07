@@ -3804,3 +3804,92 @@ CI 链接：https://github.com/dongsilong/AiQuant/actions/runs/47783743040
 - 12 阶段整体实施进度：53.0%（按 12 阶段等权）。
 - 12 阶段整体验收进度：52.9%（按 12 阶段等权）。
 - 下一步继续 6C：检查 `quant_trade` 成交账本并发重复写入和不可变事实合并规则，再分析唯一键范围证据；不进行猜测性表结构调整。
+
+
+## 5BN. 阶段 6C 账户级成交 ID 冲突隔离与精确回归（2026-12-07）
+
+### 核实的表结构事实
+
+- 权威 schema `script/sql/quant/quant_db_表结构.sql` 中，`quant_trade` 的唯一键为 `(credential_id, exchange_trade_id)`，没有包含 symbol。
+- `quant_strategy_fill_journal` 与 `quant_strategy_fill_allocation` 的唯一键均为 `(credential_id, symbol, exchange_trade_id)`。
+- 对账服务此前在 `quant_trade.insert()` 遇到 DuplicateKeyException 后，仍按 credentialId+symbol+tradeId 查询胜出行。如果唯一键冲突实际来自同账户的另一 symbol，这个查询会返回 null；LIVE 原始成交已在同一事务中先写入，随后异常会使整笔事务回滚，导致原始冲突证据无法保存，历史游标也不能推进。
+- Binance 官方 USDⓈ-M Account Trade List 文档定义的是按账户和必填 symbol 查询成交，返回数据包含 `id` 与 `symbol`；文档没有明确说明 `id` 是账户全局唯一还是 symbol 内唯一。不能仅据查询 API 的 symbol 参数推断 ID 唯一范围，也不能未经历史数据核验就改变当前唯一索引。
+- 官方文档：https://developers.binance.com/docs/derivatives/usds-margined-futures/trade/rest-api/Account-Trade-List
+
+### 已实施的生产修复
+
+文件：`ruoyi-modules/ruoyi-quant/src/main/java/org/dromara/quant/reconcile/TradingReconciliationService.java`
+
+- `quant_trade.insert()` 发生 DuplicateKeyException 后，改为按数据库真实唯一键 `credential_id + exchange_trade_id` 查询胜出行，并附加 `FOR UPDATE`，获取 MySQL 当前读/加锁读结果，避免 REPEATABLE READ 下普通快照读看不到刚提交的并发胜出行。
+- 若胜出行 symbol 与当前成交相同，继续校验 exchangeOrderId、side、quantity、price、commission、commissionAsset、realizedPnl、tradeTime 等不可变字段；仅补充此前缺失、且来源可证明的策略归属、手续费资产或持仓方向。
+- 若胜出行属于同账户的另一 symbol：
+  - 保留已有 `quant_trade` 行，不更新其 symbol、订单身份、金额或策略来源。
+  - LIVE 当前成交的原始事实通过 `StrategyFillJournalService.quarantineConflict()` 标记为 `CONFLICT`，记录冲突原因和 stored/incoming symbol。
+  - 跳过本条成交归属分配，不把该成交计入 acceptedTradeCount；继续处理同批后续成交。
+  - 不再因为跨 symbol 唯一键冲突抛出未处理异常，从而避免回滚此前保存的原始成交证据。
+- TESTNET 对同一冲突仍 fail-closed，不把冲突成交写入主成交账本。
+- 没有改动任何数据库唯一索引、表、字段或约束。
+
+### 对应回归测试与最终 CI
+
+- 文件：`ruoyi-modules/ruoyi-quant/src/test/java/org/dromara/quant/reconcile/TradingReconciliationTransactionTest.java`
+- 新增 `accountWideTradeIdCollisionAcrossSymbolsQuarantinesLiveFillWithoutOverwritingWinner`，模拟 BTCUSDT 胜出记录与 ETHUSDT 同账户同 tradeId 的并发唯一键冲突，验证：
+  - 原始 ETHUSDT 成交先被记录；
+  - insert 发生唯一键冲突后按真实唯一键读取 BTCUSDT 胜出行；
+  - 当前 ETHUSDT 原始成交被隔离为 CONFLICT；
+  - 返回 accepted 数量为 0；
+  - 不更新胜出成交行，不调用 updateById。
+- 将该测试类加入 `ruoyi-modules/ruoyi-quant/pom.xml` 测试编译范围；GitHub Actions 只执行新增的目标方法，避免把该历史测试类中尚未清理的旧测试断言误当成本次功能回归。
+- Run #873：ID `47795378185`，SHA `6b1e9f603b09be559c007a38e0b2e45e6f193494`，GitHub Actions `SUCCESS`。
+- 定向 Maven 回归：551/551 通过；Failures=0、Errors=0、Skipped=0；`BUILD SUCCESS`。
+- 新增跨交易对唯一键冲突测试：1/1 通过。
+- 同一完整回归中，6B 的订单账本和派发测试全部通过：`OrderLedgerMonotonicTest` 11/11、`LiveOrderDispatcherTest` 22/22、`StrategyOrderAcceptanceJournalTest` 4/4、`StrategyOrderIntentServiceTest` 8/8、`StrategyOrderCrashRecoveryServiceTest` 4/4、`ExecutionStatusTransitionTest` 5/5。
+- 6C 原始成交测试继续通过：`StrategyFillJournalServiceTest` 9/9、`StrategyFillAllocationServiceTest` 7/7、`StrategyFillReplayServiceTest` 5/5。
+- CI 链接：https://github.com/dongsilong/AiQuant/actions/runs/47795378185
+
+### 完整历史对账测试类的额外诊断结果
+
+- 曾临时把 `TradingReconciliationTransactionTest` 整个 56 项测试类加入一次完整执行，Run #872（ID `47794484551`，SHA `aeae74d81d83c00f07fb462ab012810d84b68a5f`）结果为 56 项中 6 failures、4 errors；该次完整定向任务共 606 项，不能标记为通过。
+- 已定位的测试问题包括：历史测试仍反射已不存在的 `decisionLogs` 字段；一个旧断言混用 Mockito raw 参数和 matcher；两个历史成交事实测试未考虑代码现在允许补齐缺失的手续费资产字段；另有手动历史同步结果、快照水位、订单客户端 ID 断言和收入游标纳秒精度等测试需要单独核实。
+- 这些失败中有测试夹具/旧断言过期的明确证据，但剩余断言尚未逐项完成根因定性。本轮没有为让测试变绿而修改生产逻辑，也没有把它们计入当前绿色 CI 的 551 项。
+- 因此：新增跨 symbol 唯一键冲突场景和既有定向回归已经验收；`TradingReconciliationTransactionTest` 全类仍有遗留测试债务，不能声称整类 56 项已通过。后续阶段 6D/6F 若依赖该类中的完整历史游标、投影或快照行为，应先逐项修复这些测试并确认业务预期。
+
+### 6C 尚未完成
+
+1. Binance `tradeId` 的唯一范围仍没有官方文档的明确全局唯一承诺；真实账户历史数据也未连接核验是否发生跨 symbol ID 重复。
+2. `quant_trade` 已有账户级唯一键暂时保留。当前跨 symbol 冲突采用 fail-closed 隔离；是否调整唯一键必须等取得 Binance 契约或生产数据证据后再决定。
+3. 继续完成原始成交与主成交间的全字段冲突核验、同 symbol 并发归属补齐验证、分配账本与回放事务一致性审查；尚未检查生产库的真实冲突/待归属积压数量。
+
+### 当前阶段 6 子任务
+
+| 子任务 | 工作内容 | 实施进度 | 验收进度 | 状态 |
+|---|---|---:|---:|---|
+| 6A | 订单、成交、执行记录、周期和日志数据模型/调用链盘点 | 100% | 100% | 已完成 |
+| 6B | 订单身份、幂等、受理/UNKNOWN、状态单调性及部分成交 | 100% | 100% | 已完成（Run #862） |
+| 6C | 原始成交、不可变成交、重复去重与策略归属 | 25% | 20% | 原始日志竞争补齐和账户级唯一键冲突隔离已完成定向验收；其他核查继续 |
+| 6D | 交易周期投影、重建、历史对账和游标恢复 | 0% | 0% | 未开始 |
+| 6E | 财务事件、决策日志、执行事实日志职责边界 | 0% | 0% | 未开始 |
+| 6F | 阶段 6 数据兼容、集成回归及最终验收 | 0% | 0% | 未开始 |
+
+### 最新全部 12 阶段进度
+
+| 阶段 | 工作内容 | 实施进度 | 验收进度 | 状态 |
+|---|---|---:|---:|---|
+| 0 | 基线盘点 | 100% | 100% | 已完成 |
+| 1 | 分支与回归保护 | 100% | 100% | 已完成 |
+| 2 | 策略边界与最小契约 | 100% | 100% | 已完成 |
+| 3 | 统一开仓生命周期 | 100% | 100% | 已完成 |
+| 4 | 统一平仓生命周期 | 100% | 100% | 已完成 |
+| 5 | 保护单执行与管理 | 100% | 100% | 已完成（Run #845） |
+| 6 | 订单、成交、账本和日志 | 37.5% | 36.7% | 进行中；6A、6B 完成，6C 部分完成 |
+| 7 | 统一通知 | 0% | 0% | 未开始 |
+| 8 | 公共恢复与策略恢复 | 0% | 0% | 未开始 |
+| 9 | 后端策略隔离收口 | 0% | 0% | 未开始 |
+| 10 | UI 适配 | 0% | 0% | 未开始 |
+| 11 | 全量测试与上线验收 | 0% | 0% | 未开始 |
+
+- 阶段 5：实施 100.0%，验收 100.0%。
+- 阶段 6：实施 37.5%，验收 36.7%。
+- 12 阶段整体实施进度：53.1%（按 12 阶段等权）。
+- 12 阶段整体验收进度：53.1%（按 12 阶段等权）。
+- 下一步：继续阶段 6C，核对原始成交/主成交/策略分配的完整不可变字段与并发补齐边界，再决定是否需要生产数据核验方案；不凭猜测修改成交唯一索引。
