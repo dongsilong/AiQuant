@@ -19,6 +19,22 @@ public interface TradeCycleMapper {
 
     Map<String, Object> lockScope(@Param("credentialId") Long credentialId, @Param("symbol") String symbol);
 
+    int claimProjectionBuild(@Param("credentialId") Long credentialId, @Param("symbol") String symbol,
+                             @Param("buildToken") String buildToken, @Param("leaseSeconds") int leaseSeconds);
+
+    int renewProjectionBuild(@Param("credentialId") Long credentialId, @Param("symbol") String symbol,
+                             @Param("generation") long generation, @Param("dirtyVersion") long dirtyVersion,
+                             @Param("buildToken") String buildToken, @Param("leaseSeconds") int leaseSeconds);
+
+    int completeGenerationProjection(@Param("credentialId") Long credentialId, @Param("symbol") String symbol,
+                                     @Param("generation") long generation, @Param("dirtyVersion") long dirtyVersion,
+                                     @Param("buildToken") String buildToken, @Param("incompleteCount") int incompleteCount,
+                                     @Param("inferredCount") int inferredCount);
+
+    int releaseProjectionBuild(@Param("credentialId") Long credentialId, @Param("symbol") String symbol,
+                              @Param("generation") long generation, @Param("buildToken") String buildToken,
+                              @Param("reason") String reason);
+
     long countSourceFills(@Param("credentialId") Long credentialId, @Param("symbol") String symbol);
 
     Long selectFirstInconsistentOrderFillId(@Param("credentialId") Long credentialId, @Param("symbol") String symbol);
