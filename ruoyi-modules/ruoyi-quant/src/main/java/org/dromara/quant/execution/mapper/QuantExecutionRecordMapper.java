@@ -29,6 +29,16 @@ public interface QuantExecutionRecordMapper extends BaseMapperPlus<QuantExecutio
                                    @Param("idempotencyKey") String idempotencyKey, @Param("clientOrderId") String clientOrderId,
                                    @Param("claimToken") String claimToken, @Param("now") LocalDateTime now);
 
+    /** 仅在副作用边界之前，原子终止未派发且仍由当前领取者持有的 RESERVED 命令。 */
+    int failReservedManualClose(@Param("id") Long id, @Param("credentialId") Long credentialId,
+                                @Param("strategyId") Long strategyId, @Param("instanceId") Long instanceId,
+                                @Param("symbol") String symbol, @Param("positionId") Long positionId,
+                                @Param("positionCycleKey") String positionCycleKey,
+                                @Param("targetQuantity") java.math.BigDecimal targetQuantity,
+                                @Param("idempotencyKey") String idempotencyKey, @Param("clientOrderId") String clientOrderId,
+                                @Param("claimToken") String claimToken, @Param("message") String message,
+                                @Param("now") LocalDateTime now);
+
     int markPaperCloseAccepted(@Param("id") Long id, @Param("credentialId") Long credentialId,
                                @Param("idempotencyKey") String idempotencyKey, @Param("positionId") Long positionId,
                                @Param("targetQuantity") java.math.BigDecimal targetQuantity, @Param("closePrice") java.math.BigDecimal closePrice,
