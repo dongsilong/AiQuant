@@ -132,9 +132,54 @@ WHERE TABLE_SCHEMA = DATABASE()
 GROUP BY TABLE_NAME, INDEX_NAME, NON_UNIQUE, INDEX_TYPE
 ORDER BY TABLE_NAME, INDEX_NAME;
 
+-- 6. 已存在的 generation 字段必须符合 migration 契约。
+-- 缺失字段允许由迁移新增；同名字段若类型、NULL 属性或默认值不符则必须阻断。
+SELECT
+    expected.TABLE_NAME,
+    expected.COLUMN_NAME,
+    expected.EXPECTED_COLUMN_TYPE,
+    COALESCE(LOWER(actual.COLUMN_TYPE), 'MISSING') AS ACTUAL_COLUMN_TYPE,
+    expected.EXPECTED_IS_NULLABLE,
+    COALESCE(actual.IS_NULLABLE, 'MISSING') AS ACTUAL_IS_NULLABLE,
+    COALESCE(expected.EXPECTED_COLUMN_DEFAULT, '<NULL>') AS EXPECTED_COLUMN_DEFAULT,
+    COALESCE(actual.COLUMN_DEFAULT, '<NULL>') AS ACTUAL_COLUMN_DEFAULT,
+    CASE
+        WHEN actual.COLUMN_NAME IS NULL THEN 'MISSING_WILL_BE_ADDED'
+        WHEN LOWER(actual.COLUMN_TYPE) <> expected.EXPECTED_COLUMN_TYPE
+          OR actual.IS_NULLABLE <> expected.EXPECTED_IS_NULLABLE
+          OR NOT (actual.COLUMN_DEFAULT <=> expected.EXPECTED_COLUMN_DEFAULT)
+            THEN 'BLOCK_SCHEMA_MISMATCH'
+        ELSE 'OK'
+    END AS SCHEMA_COMPATIBILITY_STATUS
+FROM (
+    SELECT 'quant_trade_cycle_scope' AS TABLE_NAME, 'active_projection_generation' AS COLUMN_NAME,
+           'bigint' AS EXPECTED_COLUMN_TYPE, 'NO' AS EXPECTED_IS_NULLABLE, '0' AS EXPECTED_COLUMN_DEFAULT
+    UNION ALL
+    SELECT 'quant_trade_cycle_scope', 'next_projection_generation', 'bigint', 'NO', '1'
+    UNION ALL
+    SELECT 'quant_trade_cycle_scope', 'build_generation', 'bigint', 'YES', NULL
+    UNION ALL
+    SELECT 'quant_trade_cycle_scope', 'build_dirty_version', 'bigint', 'YES', NULL
+    UNION ALL
+    SELECT 'quant_trade_cycle_scope', 'build_token', 'varchar(64)', 'YES', NULL
+    UNION ALL
+    SELECT 'quant_trade_cycle_scope', 'build_lease_until', 'datetime(3)', 'YES', NULL
+    UNION ALL
+    SELECT 'quant_trade_cycle', 'projection_generation', 'bigint', 'NO', '0'
+    UNION ALL
+    SELECT 'quant_trade_cycle_fill', 'projection_generation', 'bigint', 'NO', '0'
+) expected
+LEFT JOIN information_schema.COLUMNS actual
+    ON actual.TABLE_SCHEMA = DATABASE()
+   AND actual.TABLE_NAME = expected.TABLE_NAME
+   AND actual.COLUMN_NAME = expected.COLUMN_NAME
+ORDER BY expected.TABLE_NAME, expected.COLUMN_NAME;
+
 -- 执行门禁：
 -- 1) 第一组 PREFLIGHT_STATUS 不得出现 BLOCK 或 CHECK_TABLE_ENGINE_OR_PRIVILEGE。
+-- 2) 第六组 SCHEMA_COMPATIBILITY_STATUS 不得出现 BLOCK_SCHEMA_MISMATCH；MISSING_WILL_BE_ADDED 合法。
 -- 2) 确认三张表均为 InnoDB，并记录估算行数、数据/索引体量及可用磁盘空间。
 -- 3) 排查目标表 PENDING metadata locks 和持有目标表锁的长事务。
--- 4) 确认现有旧唯一索引/新 generation 索引状态与当前 migration 执行阶段一致。
--- 5) 维护窗口、备份和旧版 projection worker 停止确认后，再运行 V20261207_02。
+-- 4) 第六组不得出现 BLOCK_SCHEMA_MISMATCH；缺失字段可新增，但已有同名字段定义必须匹配 migration 契约。 
+-- 5) 确认现有旧唯一索引/新 generation 索引状态与当前 migration 执行阶段一致。
+-- 6) 维护窗口、备份和旧版 projection worker 停止确认后，再运行 V20261207_02。
