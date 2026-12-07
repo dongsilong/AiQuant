@@ -538,6 +538,97 @@ class TradeCycleProjectionMySqlIntegrationTest {
     }
 
     @Test
+    void crashedGenerationIsFencedReclaimedAndCleanedBeforeNewGenerationBecomesActive() {
+        JdbcTemplate jdbc = new JdbcTemplate(dataSource);
+        var mapper = sqlSession.getMapper(TradeCycleMapper.class);
+        var transaction = new org.springframework.transaction.support.TransactionTemplate(
+            new DataSourceTransactionManager(dataSource));
+        String firstToken = UUID.randomUUID().toString();
+        String secondToken = UUID.randomUUID().toString();
+        String cycleKey = "crash-recovery-cycle-20261207";
+
+        mapper.markDirty(10L, "BTCUSDT");
+        Map<String, Object> firstClaim = transaction.execute(status -> {
+            mapper.lockScope(10L, "BTCUSDT");
+            assertEquals(1, mapper.claimProjectionBuild(10L, "BTCUSDT", firstToken, 60));
+            return mapper.lockScope(10L, "BTCUSDT");
+        });
+        assertEquals(1L, ((Number) firstClaim.get("buildGeneration")).longValue());
+        assertEquals(1L, ((Number) firstClaim.get("activeGeneration")).longValue() - 1L);
+
+        var openedAt = LocalDateTime.of(2026, 12, 7, 0, 0);
+        insertProjectedCycle(jdbc, 940L, 1L, cycleKey, "EXCHANGE", openedAt);
+        insertProjectedCloseFill(jdbc, 941L, 940L, 1L, 9001L, openedAt);
+
+        jdbc.update("""
+            UPDATE quant_trade_cycle_scope
+            SET build_lease_until=DATE_SUB(UTC_TIMESTAMP(3), INTERVAL 1 SECOND)
+            WHERE credential_id=10 AND symbol='BTCUSDT'
+            """);
+        assertEquals(0, mapper.renewProjectionBuild(10L, "BTCUSDT", 1L, 1L, firstToken, 60));
+
+        Map<String, Object> secondClaim = transaction.execute(status -> {
+            var scope = mapper.lockScope(10L, "BTCUSDT");
+            assertEquals(1L, ((Number) scope.get("activeGeneration")).longValue() - 1L);
+            assertEquals(1, mapper.claimProjectionBuild(10L, "BTCUSDT", secondToken, 60));
+            return mapper.lockScope(10L, "BTCUSDT");
+        });
+        assertEquals(2L, ((Number) secondClaim.get("buildGeneration")).longValue());
+        assertEquals(0, mapper.renewProjectionBuild(10L, "BTCUSDT", 1L, 1L, firstToken, 60));
+        assertEquals(0, mapper.completeGenerationProjection(10L, "BTCUSDT", 1L, 1L,
+            firstToken, 0, 0));
+
+        assertEquals(1, mapper.selectScopesWithInactiveGenerations(20).size());
+        transaction.executeWithoutResult(status -> {
+            mapper.lockScope(10L, "BTCUSDT");
+            assertEquals(1, mapper.deleteInactiveCycleFillsBatch(10L, "BTCUSDT", 1000));
+            assertEquals(1, mapper.deleteInactiveCyclesBatch(10L, "BTCUSDT", 1000));
+        });
+        assertEquals(0, jdbc.queryForObject("""
+            SELECT COUNT(*) FROM quant_trade_cycle
+            WHERE credential_id=10 AND symbol='BTCUSDT' AND projection_generation=1
+            """, Integer.class));
+        assertEquals(0, jdbc.queryForObject("""
+            SELECT COUNT(*) FROM quant_trade_cycle_fill
+            WHERE credential_id=10 AND symbol='BTCUSDT' AND projection_generation=1
+            """, Integer.class));
+
+        insertProjectedCycle(jdbc, 950L, 2L, cycleKey, "EXCHANGE", openedAt);
+        insertProjectedCloseFill(jdbc, 951L, 950L, 2L, 9001L, openedAt);
+        assertEquals(1, mapper.completeGenerationProjection(10L, "BTCUSDT", 2L, 1L,
+            secondToken, 0, 0));
+        assertEquals(2L, ((Number) mapper.lockScope(10L, "BTCUSDT").get("activeGeneration")).longValue());
+
+        transaction.executeWithoutResult(status -> {
+            mapper.lockScope(10L, "BTCUSDT");
+            assertEquals(1, mapper.deleteInactiveCycleFillsBatch(10L, "BTCUSDT", 1000));
+            assertEquals(1, mapper.deleteInactiveCyclesBatch(10L, "BTCUSDT", 1000));
+        });
+        assertEquals(0, jdbc.queryForObject("""
+            SELECT COUNT(*) FROM quant_trade_cycle
+            WHERE credential_id=10 AND symbol='BTCUSDT' AND projection_generation=0
+            """, Integer.class));
+        assertEquals(0, jdbc.queryForObject("""
+            SELECT COUNT(*) FROM quant_trade_cycle_fill
+            WHERE credential_id=10 AND symbol='BTCUSDT' AND projection_generation=0
+            """, Integer.class));
+        assertEquals(1, jdbc.queryForObject("""
+            SELECT COUNT(*) FROM quant_trade_cycle
+            WHERE credential_id=10 AND symbol='BTCUSDT' AND projection_generation=2
+            """, Integer.class));
+        assertEquals(1, jdbc.queryForObject("""
+            SELECT COUNT(*) FROM quant_trade_cycle_fill
+            WHERE credential_id=10 AND symbol='BTCUSDT' AND projection_generation=2
+            """, Integer.class));
+        Map<String, Object> completed = mapper.lockScope(10L, "BTCUSDT");
+        assertEquals(2L, ((Number) completed.get("activeGeneration")).longValue());
+        assertEquals(1L, ((Number) completed.get("projectedVersion")).longValue());
+        assertEquals("READY", completed.get("projectionStatus"));
+        assertNull(completed.get("buildGeneration"));
+        assertTrue(mapper.selectScopesWithInactiveGenerations(20).isEmpty());
+    }
+
+    @Test
     void generationBuildLeaseIsExclusiveAndFencesExpiredOrDirtyWorkers() {
         JdbcTemplate jdbc = new JdbcTemplate(dataSource);
         var mapper = sqlSession.getMapper(TradeCycleMapper.class);
