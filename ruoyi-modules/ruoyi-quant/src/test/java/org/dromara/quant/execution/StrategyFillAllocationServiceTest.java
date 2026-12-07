@@ -128,7 +128,7 @@ class StrategyFillAllocationServiceTest {
 
         assertDoesNotThrow(() -> service.allocate(fill("1.2500"), order(11L), 2L));
 
-        verify(mapper, times(2)).getAllocation(2L, "BTCUSDT", 9007199254740993L);
+        verify(mapper).getAllocation(2L, "BTCUSDT", 9007199254740993L);
         verify(mapper).getAllocationForUpdate(2L, "BTCUSDT", 9007199254740993L);
         verify(mapper).insertAllocation(anyLong(), anyString(), anyLong(), anyLong(), anyLong(), anyLong(),
             anyString(), anyString(), anyString(), anyString(), any(BigDecimal.class), any(BigDecimal.class),
