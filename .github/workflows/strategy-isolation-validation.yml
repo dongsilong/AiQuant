@@ -229,6 +229,80 @@ jobs:
           mysql --host=127.0.0.1 --user=root -e "DROP DATABASE quant_cycle_generation_migration_test"
 
 
+      - name: Verify trade-cycle generation migration on MySQL 8.4
+        env:
+          MYSQL_PWD: root
+        run: |
+          mysql --host=127.0.0.1 --user=root quantdb <<'SQL'
+          CREATE TABLE quant_trade_cycle_scope (
+              credential_id BIGINT NOT NULL, symbol VARCHAR(32) NOT NULL,
+              dirty_version BIGINT NOT NULL DEFAULT 0, projected_version BIGINT NOT NULL DEFAULT 0,
+              projection_status VARCHAR(16) NOT NULL DEFAULT 'PENDING',
+              incomplete_count INT NOT NULL DEFAULT 0, inferred_count INT NOT NULL DEFAULT 0,
+              last_error VARCHAR(1000) NULL, last_projected_at DATETIME(3) NULL,
+              updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+              PRIMARY KEY (credential_id,symbol)
+          ) ENGINE=InnoDB;
+          CREATE TABLE quant_trade_cycle (
+              id BIGINT NOT NULL PRIMARY KEY, cycle_key VARCHAR(64) NOT NULL,
+              credential_id BIGINT NOT NULL, symbol VARCHAR(32) NOT NULL,
+              position_side VARCHAR(8) NOT NULL DEFAULT 'LONG', status VARCHAR(24) NOT NULL DEFAULT 'OPEN',
+              reconstruction_source VARCHAR(16) NOT NULL DEFAULT 'EXCHANGE',
+              reconciliation_status VARCHAR(24) NOT NULL DEFAULT 'VERIFIED',
+              reconciliation_reason VARCHAR(500) NULL, opened_at DATETIME(3) NULL, closed_at DATETIME(3) NULL,
+              UNIQUE KEY uk_quant_trade_cycle_key (cycle_key)
+          ) ENGINE=InnoDB;
+          CREATE TABLE quant_trade_cycle_fill (
+              id BIGINT NOT NULL PRIMARY KEY, cycle_id BIGINT NOT NULL,
+              credential_id BIGINT NOT NULL, symbol VARCHAR(32) NOT NULL,
+              exchange_trade_id BIGINT NOT NULL, exchange_order_id BIGINT NOT NULL,
+              allocation_seq INT NOT NULL DEFAULT 0, fill_role VARCHAR(8) NOT NULL DEFAULT 'OPEN',
+              position_side VARCHAR(8) NOT NULL DEFAULT 'LONG', trade_time DATETIME(3) NOT NULL,
+              UNIQUE KEY uk_quant_trade_cycle_fill
+                  (credential_id,symbol,exchange_trade_id,allocation_seq)
+          ) ENGINE=InnoDB;
+          INSERT INTO quant_trade_cycle_scope
+              (credential_id,symbol,dirty_version,projected_version,projection_status)
+          VALUES (10,'BTCUSDT',7,6,'PENDING');
+          INSERT INTO quant_trade_cycle
+              (id,cycle_key,credential_id,symbol,opened_at)
+          VALUES (1,'legacy-cycle-key',10,'BTCUSDT','2026-12-06 00:00:00.000');
+          INSERT INTO quant_trade_cycle_fill
+              (id,cycle_id,credential_id,symbol,exchange_trade_id,exchange_order_id,trade_time)
+          VALUES (11,1,10,'BTCUSDT',101,201,'2026-12-06 00:00:00.000');
+          SQL
+
+          mysql --host=127.0.0.1 --user=root quantdb < script/sql/quant/V20261207_02__trade_cycle_projection_generation.sql
+          mysql --host=127.0.0.1 --user=root quantdb < script/sql/quant/V20261207_02__trade_cycle_projection_generation.sql
+
+          test "$(mysql --host=127.0.0.1 --user=root --batch --skip-column-names quantdb -e "SELECT CONCAT(active_projection_generation,':',next_projection_generation,':',COALESCE(build_generation,'NULL'),':',COALESCE(build_dirty_version,'NULL'),':',dirty_version,':',projected_version) FROM quant_trade_cycle_scope WHERE credential_id=10 AND symbol='BTCUSDT'")" = "0:1:NULL:NULL:7:6"
+          test "$(mysql --host=127.0.0.1 --user=root --batch --skip-column-names quantdb -e "SELECT COUNT(*) FROM quant_trade_cycle WHERE id=1 AND projection_generation=0 AND cycle_key='legacy-cycle-key'")" = "1"
+          test "$(mysql --host=127.0.0.1 --user=root --batch --skip-column-names quantdb -e "SELECT COUNT(*) FROM quant_trade_cycle_fill WHERE id=11 AND projection_generation=0 AND exchange_trade_id=101")" = "1"
+          test "$(mysql --host=127.0.0.1 --user=root --batch --skip-column-names quantdb -e "SELECT COUNT(*) FROM information_schema.statistics WHERE table_schema='quantdb' AND ((table_name='quant_trade_cycle' AND index_name='uk_quant_trade_cycle_key') OR (table_name='quant_trade_cycle_fill' AND index_name='uk_quant_trade_cycle_fill'))")" = "0"
+          test "$(mysql --host=127.0.0.1 --user=root --batch --skip-column-names quantdb -e "SELECT COUNT(*) FROM information_schema.statistics WHERE table_schema='quantdb' AND index_name IN ('uk_quant_trade_cycle_generation_key','idx_quant_trade_cycle_active_opened','idx_quant_trade_cycle_active_status','uk_quant_trade_cycle_fill_generation','idx_quant_trade_cycle_fill_generation_cycle')")" = "5"
+
+          mysql --host=127.0.0.1 --user=root quantdb <<'SQL'
+          INSERT INTO quant_trade_cycle
+              (id,cycle_key,credential_id,symbol,projection_generation,opened_at)
+          VALUES
+              (2,'legacy-cycle-key',10,'BTCUSDT',1,'2026-12-07 00:00:00.000'),
+              (3,'legacy-cycle-key',11,'BTCUSDT',0,'2026-12-07 00:00:00.000');
+          INSERT INTO quant_trade_cycle_fill
+              (id,cycle_id,credential_id,symbol,projection_generation,exchange_trade_id,exchange_order_id,trade_time)
+          VALUES
+              (12,2,10,'BTCUSDT',1,101,201,'2026-12-07 00:00:00.000'),
+              (13,3,10,'BTCUSDT',2,101,201,'2026-12-07 00:00:00.000');
+          SQL
+
+          if mysql --host=127.0.0.1 --user=root quantdb -e "INSERT INTO quant_trade_cycle (id,cycle_key,credential_id,symbol,projection_generation,opened_at) VALUES (4,'legacy-cycle-key',10,'BTCUSDT',1,'2026-12-07 00:00:00.000')" >/tmp/quant-cycle-generation-duplicate.out 2>&1; then
+            echo "Duplicate cycle key inside one generation unexpectedly succeeded"
+            exit 1
+          fi
+          if mysql --host=127.0.0.1 --user=root quantdb -e "INSERT INTO quant_trade_cycle_fill (id,cycle_id,credential_id,symbol,projection_generation,exchange_trade_id,exchange_order_id,trade_time) VALUES (14,2,10,'BTCUSDT',1,101,201,'2026-12-07 00:00:00.000')" >/tmp/quant-cycle-fill-generation-duplicate.out 2>&1; then
+            echo "Duplicate trade allocation inside one generation unexpectedly succeeded"
+            exit 1
+          fi
+
       - name: Compile and run strategy market-data tests
         env:
           QUANT_MYSQL_URL: jdbc:mysql://127.0.0.1:3306/quantdb?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC
