@@ -1028,7 +1028,9 @@
 - MySQL 8.4 审计工作流不再手写宽松的 `quant_strategy_order_intent` 表定义，改为从权威 `quant_db_表结构.sql` 提取 CREATE TABLE 语句，确保字段宽度、NOT NULL、唯一键及 CHECK 约束真实参与测试。
 - Run #47923651892 的 MySQL 准备步骤成功，但 Maven 暴露 `StrategyPositionReviewMySqlIntegrationTest` 的测试 seed 遗漏必填 `client_order_id`，导致 7 个 setUp errors；不是生产逻辑错误，也不是新审计 SQL 失败。
 - 已在 `StrategyPositionReviewMySqlIntegrationTest` 为测试订单意图补齐唯一 client_order_id（提交 `fbe4514b29e261df40c735e0026320446023a7a9`），不放宽权威 DDL，也不修改业务代码。
-- CI Run #47924209289 正在验证该测试适配后的完整 Java 25/Maven 回归，最终结论以该 workflow 完成状态为准。
+- CI Run #47924209289 SUCCESS：权威订单意图 DDL 夹具、A-I 成交账本审计、G/H/I 负向样例、`StrategyFillLedgerReadOnlyAuditSqlContractTest` 4/4、`StrategyPositionReviewMySqlIntegrationTest` 7/7 全部通过；Java 25 定向 Maven 626/626，0 failures、0 errors、0 skipped，BUILD SUCCESS。
+- CI：https://github.com/dongsilong/AiQuant/actions/runs/47924209289
+- 新增精度预检类型负向用例：将测试库 `quant_trade_cycle.entry_price` 临时改为 `VARCHAR(40)`，要求预检返回 `BLOCK_TYPE_MISMATCH`；已提交到 CI，等待结果。
 
 ### 当前阶段六和全部阶段进度
 
