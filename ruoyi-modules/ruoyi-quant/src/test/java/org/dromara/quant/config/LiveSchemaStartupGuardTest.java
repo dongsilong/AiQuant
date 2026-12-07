@@ -84,6 +84,7 @@ class LiveSchemaStartupGuardTest {
             "post_fill_balance_at", "post_fill_balance_requested_at"));
         when(mapper.positionCycleKeyColumns()).thenReturn(List.of(
             "quant_strategy_pre_dispatch_intent|position_cycle_key", "quant_strategy_order_intent|position_cycle_key"));
+        when(mapper.financialEventTradeIdColumns()).thenReturn(List.of("quant_financial_event|exchange_trade_id"));
         var ex = assertThrows(IllegalStateException.class, new LiveSchemaStartupGuard(mapper)::verify);
         assertTrue(ex.getMessage().contains("entryGuardTypeMissing=true"));
         assertTrue(ex.getMessage().contains("V20261016_01__close_candle_entry_guard.sql"));
