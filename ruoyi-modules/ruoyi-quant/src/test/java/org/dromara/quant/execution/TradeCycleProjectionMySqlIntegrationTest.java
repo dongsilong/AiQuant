@@ -47,13 +47,11 @@ class TradeCycleProjectionMySqlIntegrationTest {
         int slash = sourceUrl.lastIndexOf('/', query < 0 ? sourceUrl.length() : query);
         String testUrl = sourceUrl.substring(0, slash + 1) + databaseName
             + (query < 0 ? "" : sourceUrl.substring(query));
-        var admin = new DriverManagerDataSource("com.mysql.cj.jdbc.Driver", sourceUrl,
-            System.getenv("QUANT_MYSQL_USER"), System.getenv("QUANT_MYSQL_PASSWORD"));
+        var admin = mysqlDataSource(sourceUrl);
         try (Connection connection = admin.getConnection(); Statement statement = connection.createStatement()) {
             statement.execute("CREATE DATABASE " + databaseName);
         }
-        dataSource = new DriverManagerDataSource("com.mysql.cj.jdbc.Driver", testUrl,
-            System.getenv("QUANT_MYSQL_USER"), System.getenv("QUANT_MYSQL_PASSWORD"));
+        dataSource = mysqlDataSource(testUrl);
         createSchema(new JdbcTemplate(dataSource));
 
         var configuration = new org.apache.ibatis.session.Configuration(
@@ -72,8 +70,7 @@ class TradeCycleProjectionMySqlIntegrationTest {
     void tearDown() throws Exception {
         if (databaseName == null) return;
         String sourceUrl = System.getenv("QUANT_MYSQL_URL");
-        var admin = new DriverManagerDataSource("com.mysql.cj.jdbc.Driver", sourceUrl,
-            System.getenv("QUANT_MYSQL_USER"), System.getenv("QUANT_MYSQL_PASSWORD"));
+        var admin = mysqlDataSource(sourceUrl);
         try (Connection connection = admin.getConnection(); Statement statement = connection.createStatement()) {
             statement.execute("DROP DATABASE IF EXISTS " + databaseName);
         }
@@ -173,6 +170,15 @@ class TradeCycleProjectionMySqlIntegrationTest {
                 "SELECT projection_status FROM quant_trade_cycle_scope WHERE credential_id=10 AND symbol='BTCUSDT'",
                 String.class));
         }
+    }
+
+    private DriverManagerDataSource mysqlDataSource(String url) {
+        var source = new DriverManagerDataSource();
+        source.setDriverClassName("com.mysql.cj.jdbc.Driver");
+        source.setUrl(url);
+        source.setUsername(System.getenv("QUANT_MYSQL_USER"));
+        source.setPassword(System.getenv("QUANT_MYSQL_PASSWORD"));
+        return source;
     }
 
     private void insertFill(JdbcTemplate jdbc, long id, long tradeId, long orderId,
