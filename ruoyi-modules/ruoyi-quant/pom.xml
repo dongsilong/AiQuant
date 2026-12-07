@@ -170,6 +170,7 @@
                                 <testInclude>**/ManualCloseDispatchBoundaryTest.java</testInclude>
                                 <testInclude>**/ExecutionRecordServiceTest.java</testInclude>
                                 <testInclude>**/ManualCloseReservationMySqlIntegrationTest.java</testInclude>
+                                <testInclude>**/StrategyManualCloseReservationServiceTest.java</testInclude>
                                 <testInclude>**/TradeExecutionApplicationServiceTest.java</testInclude>
                                 <testInclude>**/PaperCloseRecoveryClaimMapperTest.java</testInclude>
                                 <testInclude>**/PaperCloseSettlementTransactionTest.java</testInclude>
@@ -177,6 +178,7 @@
                                 <testInclude>**/ExecutionStatusTransitionTest.java</testInclude>
                                 <testInclude>**/ExecutionRecoveryServiceTest.java</testInclude>
                                 <testInclude>**/TestnetOpenNotExecutedRecoveryServiceTest.java</testInclude>
+                                <testInclude>**/UnifiedTradeExecutionServiceTest.java</testInclude>
                                 <testInclude>**/ConfirmedOpenOrderValidationTest.java</testInclude>
                                 <testInclude>**/PaperTradingServiceTest.java</testInclude>
                                 <testInclude>**/ConfirmedCloseExecutionTest.java</testInclude>
