@@ -1749,6 +1749,28 @@ class StrategyRuntimeSafetyTest {
     }
 
     @Test
+    void reservedManualCloseDefersWhileProtectionSynchronizationIsInFlight() throws Exception {
+        Fixture f = fixture();
+        try {
+            var protectionSyncing = (java.util.concurrent.atomic.AtomicBoolean) ReflectionTestUtils.getField(f.runtime, "protectionSyncing");
+            protectionSyncing.set(true);
+            var records = (org.dromara.quant.execution.ExecutionRecordService) ReflectionTestUtils.getField(f.service, "executionRecordService");
+            var execution = (org.dromara.quant.execution.TradeExecutionApplicationService) ReflectionTestUtils.getField(f.service, "executionService");
+
+            assertFalse(f.service.dispatchReservedManualClose(1L, 91L));
+
+            assertTrue(protectionSyncing.get(), "人工平仓不能取消仍在运行的保护同步任务");
+            assertFalse(((java.util.concurrent.atomic.AtomicBoolean) ReflectionTestUtils.getField(f.runtime, "exitCoordinating")).get());
+            assertNull(ReflectionTestUtils.getField(f.runtime, "manualCloseTask"));
+            assertEquals("OPEN", ((QuantStrategyPositionState) ReflectionTestUtils.getField(f.runtime, "state")).getStatus());
+            verify(records, never()).findById(91L);
+            verify(execution, never()).closeReservedByRuntime(any(), any(), any(), any(), any());
+        } finally {
+            f.service.destroy();
+        }
+    }
+
+    @Test
     void delayedExchangeEventMustNotTradeEvenWhenJustReceived() throws Exception {
         Fixture f = fixture();
         try {
