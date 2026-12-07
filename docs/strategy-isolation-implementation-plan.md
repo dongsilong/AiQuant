@@ -1120,7 +1120,7 @@
 ### MySQL 8.4 与 Maven 验收
 
 - CI Run #47925770164 SUCCESS，SHA：`fbd8ddb6dc0c521d3358fa57b1362ac7e2b52892`。
-- MySQL 8.4 负向夹具先将 `entry_price` 改为 `VARCHAR(40)`，断言 `BLOCK_TYPE_MISMATCH)；随后改为 `DECIMAL(20,16)`，再次断言 `BLOCK_TYPE_MISMATCH`，两种类型边界均通过。
+- MySQL 8.4 负向夹具先将 `entry_price` 改为 `VARCHAR(40)`，断言 `BLOCK_TYPE_MISMATCH`；随后改为 `DECIMAL(20,16)`，再次断言 `BLOCK_TYPE_MISMATCH`，两种类型边界均通过。
 - 原有 12 个更宽 DECIMAL 列兼容分类、零损失数据样例、DECIMAL(20,10) 整数范围溢出、小数位损失检测，以及完整迁移链夹具均继续通过。
 - Java 25 / Maven 定向回归：626/626，0 failures、0 errors、0 skipped，`BUILD SUCCESS`。
 - CI：https://github.com/dongsilong/AiQuant/actions/runs/47925770164
@@ -1158,3 +1158,54 @@
 - 12 阶段整体实施进度：56.0%（按 12 阶段等权）。
 - 12 阶段整体验收进度：55.6%（按 12 阶段等权）。
 - 下一步：生产 MySQL 不可由当前连接访问，故继续完善 6C/6D/6F 的部署前可重复只读检查和兼容契约；生产九组账本结果、row-version/MDL/长事务/空间与迁移实测仍作为阶段六最终验收门槛，不以 CI 结果替代。
+
+
+## 5CM. 阶段六F DECIMAL signedness 门禁补充（MySQL 8.4 夹具通过，整体验收进行中）（2026-12-08）
+
+### 本轮修正
+
+- 继续审查 signed DECIMAL(20,10) 目标字段时发现，`DECIMAL(30,10) UNSIGNED` 即使整数位和小数位均足够，也无法表示负数，不能视为 signed 目标列的兼容超集。
+- 已在“更宽 DECIMAL”判断中增加 `column_type NOT LIKE '%unsigned%'` 条件。带 UNSIGNED 的 DECIMAL 对 signed 目标字段输出 `BLOCK_TYPE_MISMATCH`。
+- CI 增加 MySQL 8.4 负向夹具：将 `quant_trade_cycle.entry_price` 改为 `DECIMAL(30,10) UNSIGNED`，核对精确列类型、目标类型及 `BLOCK_TYPE_MISMATCH` 状态。
+- 首次运行 #47926308977 的 SQL 结果已正确输出 BLOCK，但 shell grep 正则过度转义，导致测试断言退出码 69。已改用 awk 按制表符分列精确比较，不调整 SQL 结果或放宽条件。
+
+### 验证状态
+
+- 最新完整工作流 Run #47926550521，SHA：`ab3b84995c45f33b3f239ab9a8b8089c7bbd7fe1`。
+- MySQL 8.4 预检和 signedness 负向夹具步骤已 SUCCESS；日志中 `entry_price | decimal(30,10) unsigned | decimal(20,10) | BLOCK_TYPE_MISMATCH` 与预期一致。
+- Java 25、Maven wrapper 已通过；Maven 626 项定向回归仍在执行，本次提交暂不标记完整 CI SUCCESS。
+- CI：https://github.com/dongsilong/AiQuant/actions/runs/47926550521
+
+### 当前阶段六和全部阶段进度
+
+本轮属于预检代码及自动化覆盖完善；目标生产库 schema、数据账本和迁移窗口均未实测，进度百分比保持不变。
+
+| 子任务 | 工作内容 | 实施进度 | 验收进度 | 状态 |
+|---|---|---:|---:|---|
+| 6A | 数据模型和调用链盘点 | 100% | 100% | 已完成 |
+| 6B | 订单身份、幂等和状态单调性 | 100% | 100% | 已完成 |
+| 6C | 成交事实、去重和策略归属 | 70% | 65% | 九组只读审计及 MySQL 8.4 正常/负向夹具通过；目标生产历史数据审计待执行 |
+| 6D | 周期投影、重建和恢复 | 96% | 86% | 分代分页、恢复、批量投影及高基数查询 CI 通过；生产迁移和真实大账户压力验收待执行 |
+| 6E | 财务事件与日志职责边界 | 45% | 40% | income identity/cursor 与日志故障隔离代码级回归已通过；生产财务审计待执行 |
+| 6F | 数据兼容和集成验收 | 18% | 13% | 精度范围、整数位、signedness、非 DECIMAL 类型及迁移链夹具已加入；本轮 Maven 回归待完成，目标生产 schema 验收待执行 |
+
+阶段 6 实施进度：71.5%；验收进度：67.3%。
+
+| 阶段 | 工作内容 | 实施进度 | 验收进度 | 状态 |
+|---|---|---:|---:|---|
+| 0 | 基线盘点 | 100% | 100% | 已完成 |
+| 1 | 分支与回归保护 | 100% | 100% | 已完成 |
+| 2 | 策略边界与最小契约 | 100% | 100% | 已完成 |
+| 3 | 统一开仓生命周期 | 100% | 100% | 已完成 |
+| 4 | 统一平仓生命周期 | 100% | 100% | 已完成 |
+| 5 | 保护单执行与管理 | 100% | 100% | 已完成 |
+| 6 | 订单、成交、账本和日志 | 71.5% | 67.3% | 进行中；生产账本审计、generation 迁移/压力验收和目标 schema 验收待执行 |
+| 7 | 统一通知 | 0% | 0% | 未开始 |
+| 8 | 公共恢复与策略恢复 | 0% | 0% | 未开始 |
+| 9 | 后端策略隔离收口 | 0% | 0% | 未开始 |
+| 10 | UI 适配 | 0% | 0% | 未开始 |
+| 11 | 全量测试与上线验收 | 0% | 0% | 未开始 |
+
+- 12 阶段整体实施进度：56.0%（按 12 阶段等权）。
+- 12 阶段整体验收进度：55.6%（按 12 阶段等权）。
+- 当前阻塞：本轮 Maven 回归尚未结束；目标生产 MySQL 仍不可由当前连接访问。最终阶段六验收必须包括生产九组成交账本审计、generation 迁移 row-version/MDL/长事务/空间及真实执行窗口检查。
