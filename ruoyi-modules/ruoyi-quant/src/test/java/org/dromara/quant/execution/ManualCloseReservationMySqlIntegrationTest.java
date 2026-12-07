@@ -235,13 +235,7 @@ class ManualCloseReservationMySqlIntegrationTest {
         LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
         assertTrue(claim("runtime-claim-fail", now, now.plusMinutes(2)));
 
-        try (SqlSession session = sessionFactory.openSession(true)) {
-            int failed = session.getMapper(QuantExecutionRecordMapper.class).failReservedManualClose(
-                RECORD_ID, CREDENTIAL_ID, STRATEGY_ID, INSTANCE_ID, "BTCUSDT", POSITION_ID,
-                "manual-close-cycle", new BigDecimal("0.25"), "manual-close-mysql-idempotency",
-                "manual-close-mysql-client", "runtime-claim-fail", "预检发现持仓数量变化，未发送", now.plusSeconds(1));
-            assertEquals(1, failed);
-        }
+        assertEquals(1, failReserved("runtime-claim-fail", now.plusSeconds(1)));
         assertEquals(0, promote("runtime-claim-fail", now.plusSeconds(2)));
 
         try (SqlSession session = sessionFactory.openSession(true);
