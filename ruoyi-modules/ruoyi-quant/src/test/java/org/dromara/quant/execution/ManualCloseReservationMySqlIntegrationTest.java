@@ -230,6 +230,42 @@ class ManualCloseReservationMySqlIntegrationTest {
         }
     }
 
+    @Test
+    void mysqlCanFailOnlyAnUnpromotedReservedCloseAndReleasesItsClaim() throws Exception {
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
+        assertTrue(claim("runtime-claim-fail", now, now.plusMinutes(2)));
+
+        try (SqlSession session = sessionFactory.openSession(true)) {
+            int failed = session.getMapper(QuantExecutionRecordMapper.class).failReservedManualClose(
+                RECORD_ID, CREDENTIAL_ID, STRATEGY_ID, INSTANCE_ID, "BTCUSDT", POSITION_ID,
+                "manual-close-cycle", new BigDecimal("0.25"), "manual-close-mysql-idempotency",
+                "manual-close-mysql-client", "runtime-claim-fail", "预检发现持仓数量变化，未发送", now.plusSeconds(1));
+            assertEquals(1, failed);
+        }
+        assertEquals(0, promote("runtime-claim-fail", now.plusSeconds(2)));
+
+        try (SqlSession session = sessionFactory.openSession(true);
+             var result = session.getConnection().createStatement().executeQuery(
+                 "SELECT execution_status, claim_token, claim_until, exchange_order_id, error_message "
+                     + "FROM quant_execution_record WHERE id=" + RECORD_ID)) {
+            assertTrue(result.next());
+            assertEquals("FAILED", result.getString(1));
+            assertNull(result.getString(2));
+            assertNull(result.getTimestamp(3));
+            assertNull(result.getObject(4));
+            assertEquals("预检发现持仓数量变化，未发送", result.getString(5));
+        }
+    }
+
+    private int failReserved(String token, LocalDateTime now) {
+        try (SqlSession session = sessionFactory.openSession(true)) {
+            return session.getMapper(QuantExecutionRecordMapper.class).failReservedManualClose(
+                RECORD_ID, CREDENTIAL_ID, STRATEGY_ID, INSTANCE_ID, "BTCUSDT", POSITION_ID,
+                "manual-close-cycle", new BigDecimal("0.25"), "manual-close-mysql-idempotency",
+                "manual-close-mysql-client", token, "预检发现持仓数量变化，未发送", now);
+        }
+    }
+
     private int promote(String token, LocalDateTime now) {
         try (SqlSession session = sessionFactory.openSession(true)) {
             return session.getMapper(QuantExecutionRecordMapper.class).promoteReservedManualClose(
