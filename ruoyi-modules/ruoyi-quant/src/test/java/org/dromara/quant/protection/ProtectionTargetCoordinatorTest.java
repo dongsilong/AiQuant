@@ -5,6 +5,7 @@ import org.dromara.quant.protection.domain.QuantProtectionOrder;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
@@ -33,6 +34,7 @@ class ProtectionTargetCoordinatorTest {
             var factoryBean = new org.mybatis.spring.SqlSessionFactoryBean();
             factoryBean.setDataSource(source);
             factoryBean.setConfiguration(configuration);
+            factoryBean.setMapperLocations(new ClassPathResource("mapper/quant/ProtectionTargetMapper.xml"));
             var session = new org.mybatis.spring.SqlSessionTemplate(java.util.Objects.requireNonNull(factoryBean.getObject()));
             var mapper = session.getMapper(org.dromara.quant.protection.mapper.ProtectionTargetMapper.class);
             return new Fixture(jdbc, new ProtectionTargetCoordinator(mapper, new DataSourceTransactionManager(source)), new ProtectionTargetCoordinator(mapper,
