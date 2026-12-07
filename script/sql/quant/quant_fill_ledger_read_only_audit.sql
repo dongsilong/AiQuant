@@ -126,3 +126,55 @@ SELECT attribution_status, COUNT(*) AS fill_count,
 FROM quant_strategy_fill_journal
 GROUP BY attribution_status
 ORDER BY attribution_status;
+
+
+-- G. Existing strategy allocations that disagree with their immutable exact-order intent.
+-- Only rows WITH an intent are compared here. Legacy allocations without an order-intent
+-- row are reported separately below because pre-intent history may legitimately lack it.
+SELECT a.credential_id, a.symbol, a.exchange_trade_id, a.exchange_order_id,
+       a.strategy_id AS allocated_strategy_id, i.strategy_id AS intent_strategy_id,
+       a.strategy_instance_id AS allocated_instance_id, i.strategy_instance_id AS intent_instance_id,
+       a.side AS allocated_exchange_side, i.exchange_side AS intent_exchange_side,
+       a.position_side AS allocated_position_side, i.position_side AS intent_position_side,
+       a.fill_role AS allocated_fill_role, i.fill_role AS intent_fill_role,
+       a.position_cycle_key AS allocated_cycle_key, i.position_cycle_key AS intent_cycle_key
+FROM quant_strategy_fill_allocation a
+INNER JOIN quant_strategy_order_intent i
+   ON i.credential_id = a.credential_id
+  AND i.symbol = a.symbol
+  AND i.exchange_order_id = a.exchange_order_id
+WHERE NOT (a.strategy_id <=> i.strategy_id)
+   OR NOT (a.strategy_instance_id <=> i.strategy_instance_id)
+   OR NOT (UPPER(a.side) <=> UPPER(i.exchange_side))
+   OR NOT (UPPER(a.position_side) <=> UPPER(i.position_side))
+   OR NOT (UPPER(a.fill_role) <=> UPPER(i.fill_role))
+   OR NOT (a.position_cycle_key <=> i.position_cycle_key)
+ORDER BY a.credential_id, a.symbol, a.exchange_trade_id;
+
+-- H. ATTRIBUTED raw exchange facts must have an exact immutable strategy allocation.
+-- Allocation and journal status are committed in the same reconciliation transaction.
+SELECT j.credential_id, j.symbol, j.exchange_trade_id, j.exchange_order_id,
+       j.attribution_status, j.status_reason, j.trade_time,
+       j.quantity, j.price, j.commission, j.commission_asset, j.realized_pnl
+FROM quant_strategy_fill_journal j
+LEFT JOIN quant_strategy_fill_allocation a
+   ON a.credential_id = j.credential_id
+  AND a.symbol = j.symbol
+  AND a.exchange_trade_id = j.exchange_trade_id
+WHERE j.attribution_status = 'ATTRIBUTED'
+  AND a.id IS NULL
+ORDER BY j.credential_id, j.symbol, j.exchange_trade_id;
+
+-- I. Legacy allocations without an exact order-intent row are review-only, not automatic failures.
+-- Older fills can predate immutable order-intent persistence, so the absence alone is not
+-- proof of incorrect attribution. Use source order/history facts to resolve these rows.
+SELECT a.credential_id, a.symbol, a.exchange_trade_id, a.exchange_order_id,
+       a.strategy_id, a.strategy_instance_id, a.side, a.position_side,
+       a.fill_role, a.position_cycle_key, a.trade_time
+FROM quant_strategy_fill_allocation a
+LEFT JOIN quant_strategy_order_intent i
+   ON i.credential_id = a.credential_id
+  AND i.symbol = a.symbol
+  AND i.exchange_order_id = a.exchange_order_id
+WHERE i.exchange_order_id IS NULL
+ORDER BY a.credential_id, a.symbol, a.exchange_trade_id;
