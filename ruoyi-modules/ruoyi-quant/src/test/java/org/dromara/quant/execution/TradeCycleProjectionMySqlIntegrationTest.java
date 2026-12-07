@@ -395,6 +395,24 @@ class TradeCycleProjectionMySqlIntegrationTest {
         assertEquals("LONG", firstPage.getFirst().getPositionSide());
         assertEquals(Boolean.FALSE, firstPage.getFirst().getSourceConflict());
 
+        Map<String, Object> explainParameters = Map.of(
+            "credentialId", 10L,
+            "symbol", "BTCUSDT",
+            "limit", 200
+        );
+        var pageBoundSql = sqlSession.getSqlSessionFactory().getConfiguration()
+            .getMappedStatement("org.dromara.quant.account.mapper.TradeCycleMapper.selectSourceFillsPage")
+            .getBoundSql(explainParameters);
+        Object[] explainArguments = pageBoundSql.getParameterMappings().stream()
+            .map(mapping -> explainParameters.get(mapping.getProperty()))
+            .toArray();
+        String explainJson = jdbc.queryForObject(
+            "EXPLAIN FORMAT=JSON " + pageBoundSql.getSql(), String.class, explainArguments);
+        assertTrue(explainJson.contains("uq_pre_dispatch_client"),
+            "pre-dispatch LATERAL lookup must use the client-order unique index: " + explainJson);
+        assertTrue(explainJson.contains("idx_quant_execution_cycle_lookup"),
+            "execution LATERAL lookup must use the account-symbol-order index: " + explainJson);
+
         mapper.markDirty(10L, "BTCUSDT");
         new TradeCycleProjectionService(mapper, new DataSourceTransactionManager(dataSource))
             .projectNow(10L, "BTCUSDT");
