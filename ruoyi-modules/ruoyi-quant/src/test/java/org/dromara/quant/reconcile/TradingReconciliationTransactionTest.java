@@ -1030,7 +1030,13 @@ class TradingReconciliationTransactionTest {
         verify(fillJournal).attribute(fill, null, 1L);
         verify(fillJournal).quarantineConflict(eq(1L), eq("ETHUSDT"), eq(9001L),
             contains("同一账户的 Binance 成交 ID 已绑定其他交易对"));
-        verify(trades, times(2)).selectOne(any());
+        var tradeQueries = org.mockito.ArgumentCaptor.forClass(
+            com.baomidou.mybatisplus.core.conditions.Wrapper.class);
+        verify(trades, times(2)).selectOne(tradeQueries.capture());
+        String duplicateKeyReadSql = tradeQueries.getAllValues().get(1).getSqlSegment().toUpperCase(java.util.Locale.ROOT);
+        assertTrue(duplicateKeyReadSql.contains("EXCHANGE_TRADE_ID"), duplicateKeyReadSql);
+        assertFalse(duplicateKeyReadSql.contains("SYMBOL"), duplicateKeyReadSql);
+        assertTrue(duplicateKeyReadSql.endsWith("FOR UPDATE"), duplicateKeyReadSql);
         verify(trades, never()).updateById(any(org.dromara.quant.account.domain.QuantTrade.class));
     }
 
