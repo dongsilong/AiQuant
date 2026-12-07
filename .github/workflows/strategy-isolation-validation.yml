@@ -250,7 +250,7 @@ jobs:
             echo "Could not read MySQL CURRENT_USER"
             exit 22
           fi
-          if ! generation_engine_count="$(mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_cycle_generation_migration_test -e "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN ('quant_trade_cycle_scope','quant_trade_cycle','quant_trade_cycle_fill') AND ENGINE='InnoDB')"; then
+          if ! generation_engine_count="$(mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_cycle_generation_migration_test -e "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN ('quant_trade_cycle_scope','quant_trade_cycle','quant_trade_cycle_fill') AND ENGINE='InnoDB'")"; then
             echo "Could not read projection table engines"
             exit 23
           fi
