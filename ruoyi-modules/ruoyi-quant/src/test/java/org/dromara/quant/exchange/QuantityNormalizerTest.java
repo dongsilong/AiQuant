@@ -39,6 +39,48 @@ class QuantityNormalizerTest {
     }
 
     @Test
+    void zeroPriceTickDisablesAlignmentButKeepsPriceBounds() {
+        var rule = new ExchangeGateway.SymbolRule("TACUSDT", "USDT", 8, 8, BigDecimal.ZERO,
+            BigDecimal.ONE, BigDecimal.ONE, new BigDecimal("1000"), new BigDecimal("1000"), new BigDecimal("5"), "TRADING",
+            new BigDecimal("0.05"), new BigDecimal("10"), BigDecimal.ONE, BigDecimal.ONE);
+
+        assertEquals(new BigDecimal("1.123"), QuantityNormalizer.price(new BigDecimal("1.123"), rule));
+        assertEquals(new BigDecimal("1.123"), QuantityNormalizer.protectionPrice(new BigDecimal("1.123"), rule, "LONG", "STOP_MARKET"));
+        assertThrows(IllegalArgumentException.class, () -> QuantityNormalizer.price(new BigDecimal("10.01"), rule));
+    }
+
+    @Test
+    void zeroLotStepDisablesOnlyLotAlignment() {
+        var rule = new ExchangeGateway.SymbolRule("TACUSDT", "USDT", 8, 8, new BigDecimal("0.01"),
+            BigDecimal.ZERO, BigDecimal.ZERO, new BigDecimal("1000"), new BigDecimal("1000"), new BigDecimal("5"), "TRADING",
+            BigDecimal.ZERO, BigDecimal.ZERO, new BigDecimal("0.05"), BigDecimal.ZERO);
+
+        assertEquals(new BigDecimal("0.137"), QuantityNormalizer.quantity(new BigDecimal("0.137"), rule));
+    }
+
+    @Test
+    void marketStepRemainsEnforcedWhenLotStepIsDisabled() {
+        var rule = new ExchangeGateway.SymbolRule("TACUSDT", "USDT", 8, 8, new BigDecimal("0.01"),
+            BigDecimal.ZERO, new BigDecimal("0.02"), new BigDecimal("1000"), new BigDecimal("500"),
+            new BigDecimal("5"), "TRADING", BigDecimal.ZERO, BigDecimal.ZERO,
+            new BigDecimal("0.05"), new BigDecimal("0.03"));
+
+        assertEquals(0, new BigDecimal("0.15").compareTo(
+            QuantityNormalizer.quantity(new BigDecimal("0.159"), rule, "MARKET")));
+    }
+
+    @Test
+    void bothMarketQuantityStepsCanBeDisabledWhileBoundsRemainActive() {
+        var rule = new ExchangeGateway.SymbolRule("TACUSDT", "USDT", 8, 8, new BigDecimal("0.01"),
+            BigDecimal.ZERO, BigDecimal.ZERO, new BigDecimal("1000"), new BigDecimal("500"),
+            new BigDecimal("5"), "TRADING", BigDecimal.ZERO, BigDecimal.ZERO,
+            new BigDecimal("0.05"), BigDecimal.ZERO);
+
+        assertEquals(new BigDecimal("0.137"),
+            QuantityNormalizer.quantity(new BigDecimal("0.137"), rule, "MARKET"));
+    }
+
+    @Test
     void quantityMustMeetLotAndMarketMinimumQuantityFilters() {
         var rule = new ExchangeGateway.SymbolRule("TACUSDT", "USDT", 8, 8, new BigDecimal("0.01"),
             new BigDecimal("0.01"), new BigDecimal("0.02"), new BigDecimal("1000"), new BigDecimal("500"),

@@ -513,7 +513,9 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
                 BigDecimal priceTick = BigDecimal.ZERO;
                 BigDecimal minPrice = BigDecimal.ZERO;
                 BigDecimal maxPrice = BigDecimal.ZERO;
+                boolean hasPriceFilter = false;
                 BigDecimal step = BigDecimal.ZERO;
+                boolean hasLotSizeFilter = false;
                 BigDecimal minQuantity = BigDecimal.ZERO;
                 BigDecimal marketStep = BigDecimal.ZERO;
                 BigDecimal marketMinQuantity = BigDecimal.ZERO;
@@ -525,11 +527,13 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
                 }
                 for (var filter : symbol.getFilters()) {
                     if ("PRICE_FILTER".equals(filter.getFilterType())) {
+                        hasPriceFilter = true;
                         priceTick = decimal(filter.getTickSize());
                         minPrice = decimal(filter.getMinPrice());
                         maxPrice = decimal(filter.getMaxPrice());
                     }
                     if ("LOT_SIZE".equals(filter.getFilterType())) {
+                        hasLotSizeFilter = true;
                         step = decimal(filter.getStepSize());
                         minQuantity = decimal(filter.getMinQty());
                         maxQuantity = decimal(filter.getMaxQty());
@@ -543,7 +547,10 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
                         minNotional = decimal(filter.getNotional());
                     }
                 }
-                if (priceTick.signum() <= 0 || step.signum() <= 0 || minNotional.signum() <= 0) {
+                if (!hasPriceFilter || !hasLotSizeFilter || priceTick.signum() < 0 || minPrice.signum() < 0
+                    || maxPrice.signum() < 0 || step.signum() < 0 || minQuantity.signum() < 0
+                    || maxQuantity.signum() < 0 || marketStep.signum() < 0 || marketMinQuantity.signum() < 0
+                    || marketMaxQuantity.signum() < 0 || minNotional.signum() <= 0) {
                     continue;
                 }
                 rules.add(new SymbolRule(symbol.getSymbol(), symbol.getQuoteAsset(), symbol.getPricePrecision().intValue(), symbol.getQuantityPrecision().intValue(),
