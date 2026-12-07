@@ -178,8 +178,7 @@ ORDER BY expected.TABLE_NAME, expected.COLUMN_NAME;
 -- 执行门禁：
 -- 1) 第一组 PREFLIGHT_STATUS 不得出现 BLOCK 或 CHECK_TABLE_ENGINE_OR_PRIVILEGE。
 -- 2) 第六组 SCHEMA_COMPATIBILITY_STATUS 不得出现 BLOCK_SCHEMA_MISMATCH；MISSING_WILL_BE_ADDED 合法。
--- 2) 确认三张表均为 InnoDB，并记录估算行数、数据/索引体量及可用磁盘空间。
--- 3) 排查目标表 PENDING metadata locks 和持有目标表锁的长事务。
--- 4) 第六组不得出现 BLOCK_SCHEMA_MISMATCH；缺失字段可新增，但已有同名字段定义必须匹配 migration 契约。 
+-- 3) 确认三张表均为 InnoDB，并记录估算行数、数据/索引体量及可用磁盘空间。
+-- 4) 排查目标表 PENDING metadata locks 和持有目标表锁的长事务。
 -- 5) 确认现有旧唯一索引/新 generation 索引状态与当前 migration 执行阶段一致。
 -- 6) 维护窗口、备份和旧版 projection worker 停止确认后，再运行 V20261207_02。
