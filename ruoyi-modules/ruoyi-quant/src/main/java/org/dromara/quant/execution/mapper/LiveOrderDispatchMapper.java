@@ -44,6 +44,9 @@ public interface LiveOrderDispatchMapper {
     int claimWithLease(@Param("credentialId") Long credentialId, @Param("symbol") String symbol, @Param("key") String key, @Param("instanceId") Long instanceId,
                        @Param("epoch") Long epoch);
 
+    long validStrategyLeaseCount(@Param("credentialId") Long credentialId, @Param("symbol") String symbol,
+                                 @Param("instanceId") Long instanceId, @Param("epoch") Long epoch);
+
     int insertTicket(@Param("credentialId") Long credentialId, @Param("symbol") String symbol, @Param("key") String key, @Param("operation") String operation, @Param(
         "clientOrderId") String clientOrderId, @Param("instanceId") Long instanceId, @Param("epoch") Long epoch);
 
