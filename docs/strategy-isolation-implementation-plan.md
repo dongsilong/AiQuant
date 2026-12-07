@@ -1934,3 +1934,77 @@ migration preflight 现可区分：
 - 12 阶段整体实施进度：56.0%（按 12 阶段等权）。
 - 12 阶段整体验收进度：55.6%（按 12 阶段等权）。
 - 下一步：在目标生产 MySQL 维护窗口之外，先以单一连接执行成交精度 preflight 和 A-I 一致性快照审计，归档真实输出并逐项处置异常；之后再评估 generation migration 的实际维护窗口和大账户压力验收。CI 结果不能代替生产数据审计。
+
+
+## 5DA. 阶段六E 财务事件 tradeId 精确归属与三个月回补窗口修正（2026-12-08）
+
+### 发现与决策
+
+- Binance USDⓈ-M Futures 的 Income History 响应提供可选 tradeId（字符串）；该接口仅保留最近三个月的收入历史。官方文档：[Get Income History](https://developers.binance.com/docs/derivatives/usds-margined-futures/account/rest-api/Get-Income-History)。
+- 原适配层丢弃 tradeId，导致交易所给出精确成交关联时，财务事件仍无法关联到 quant_trade 的策略归属。
+- 原始无 cursor 回补起点使用 180 天，与接口三个月可用窗口不一致；现改为 UTC 当前时间向前 3 个日历月。已有 cursor 不被回退或强行重置，仍按既有窗口顺序推进。
+
+### 已实施修改
+
+- ExchangeGateway.IncomeSnapshot 新增可选 tradeId，保留旧构造器兼容；Binance adapter 从 SDK 的 getTradeId() 读取。
+- tradeId 空字符串仍表示无直接关联；非空值必须能解析为正 Long，否则本轮同步失败，不静默丢弃关联键。
+- StrictBinanceIncomeCollector 将直接 trade ID 作为重复事实核验字段；相同 income identity 的重复项优先保留带 trade ID 的记录，两个非空 trade ID 不一致则 fail closed。
+- quant_financial_event 增加 exchange_trade_id BIGINT NULL，并增加非唯一索引 idx_quant_financial_event_trade(credential_id, exchange_trade_id, symbol)。没有新增数据表。
+- TradingReconciliationService 只通过 (credential_id, symbol, exchange_trade_id) 精确查找 quant_trade，复制其 strategy_id / strategy_instance_id；没有 trade ID、没有精确主成交或源成交没有策略归属时，仍保留 NULL，不按 symbol、时间、金额近似推断。
+- 增加 backfillStrategyAttributionFromExactTrades，每轮收入对账在游标推进之前执行。它只填补空策略字段，且要求现有非空字段与源成交一致；冲突归属不会被覆盖。
+- 当前窗口内发现既有财务事实与精确成交归属冲突时，继续 fail closed，收入 cursor 不推进。
+- LIVE schema guard 同时要求成交 ID 列为有符号 BIGINT NULL，且非唯一复合索引列顺序准确。
+
+### 新增 SQL 和验收
+
+- 迁移：script/sql/quant/V20261208_01__financial_event_exchange_trade_id.sql
+- 迁移只读预检：script/sql/quant/quant_financial_event_trade_id_migration_preflight.sql
+  - 核对 InnoDB、字段类型/可空性/符号、索引列与唯一性、表大小、pending MDL 和长事务。
+  - 只允许两种可执行状态：READY_TO_MIGRATE 或 ALREADY_MIGRATED；部分状态、错误索引、unsigned 字段会阻断。
+- 精确归属只读审计：script/sql/quant/quant_financial_event_trade_attribution_audit.sql
+  - 在同一 REPEATABLE READ / READ ONLY 快照中检查精确主成交缺失和策略归属不一致，并统计无 trade ID 的事件。
+- 权威表结构：script/sql/quant/quant_db_表结构.sql 已同步增加字段和索引。
+- 回归覆盖 SDK tradeId getter、空值和非法值、重复事实去重、相同流水号的 tradeId 冲突、精确策略归属、冲突不覆盖、cursor 顺序、三个月回补起点和 mapper SQL 契约。
+- MySQL 8.4 夹具覆盖迁移前/后、部分迁移、同名错误唯一索引、unsigned 字段、精确回补以及策略归属冲突审计。
+- CI Run #47940776767 SUCCESS，SHA：9b842dbdff2a79fd61e7fef1286fd9dc6c1e7ae4；MySQL 8.4 迁移/负向夹具通过；Maven 632/632，0 failures、0 errors、0 skipped，BUILD SUCCESS。
+- CI：https://github.com/dongsilong/AiQuant/actions/runs/47940776767
+
+### 生产边界和未完成项
+
+- 当前没有目标生产 MySQL 连接，本轮没有在生产库执行预检、DDL 或审计；CI 夹具成功不等于生产数据已验收。
+- 生产执行顺序：先运行 quant_financial_event_trade_id_migration_preflight.sql；只有结果为 READY_TO_MIGRATE 且表大小/锁/长事务评估通过，才在维护窗口执行迁移；随后必须复跑并确认 ALREADY_MIGRATED。
+- 迁移后执行 quant_financial_event_trade_attribution_audit.sql，逐条处理精确成交缺失和归属不一致。
+- 迁移前历史财务事件的 exchange_trade_id 默认保持 NULL；不能凭 symbol/time/amount 补历史策略归属。只有重新取得 Binance 直接 trade ID 后，现有精确回补才能安全补齐。
+- 阶段六C 的 A-I 生产账本审计、阶段六D 的 generation 生产迁移及真实规模压力验收、阶段六E 的生产财务审计、阶段六F 的目标 schema/锁/磁盘/耗时验收仍未完成。
+
+### 阶段六子任务及全部 12 阶段进度
+
+| 子任务 | 工作内容 | 实施进度 | 验收进度 | 状态 |
+|---|---|---:|---:|---|
+| 6A | 数据模型和调用链盘点 | 100% | 100% | 已完成 |
+| 6B | 订单身份、幂等和状态单调性 | 100% | 100% | 已完成 |
+| 6C | 成交事实、去重和策略归属 | 70% | 65% | A-I 审计及 CI 负向覆盖完成；生产真实账本审计待执行 |
+| 6D | 周期投影、重建和恢复 | 96% | 86% | 分代分页/续跑 CI 通过；生产迁移和真实规模验收待执行 |
+| 6E | 财务事件与日志职责边界 | 60% | 55% | tradeId 精确归属、迟到成交回补、cursor 顺序和 CI 完成；生产财务审计待执行 |
+| 6F | 数据兼容和集成验收 | 25% | 20% | 财务事件字段/索引迁移预检和 MySQL 负向测试完成；生产 DDL 与真实 schema 验收待执行 |
+
+阶段 6 实施进度：75.2%；验收进度：71.0%。
+
+| 阶段 | 工作内容 | 实施进度 | 验收进度 | 状态 |
+|---|---|---:|---:|---|
+| 0 | 基线盘点 | 100% | 100% | 已完成 |
+| 1 | 分支与回归保护 | 100% | 100% | 已完成 |
+| 2 | 策略边界与最小契约 | 100% | 100% | 已完成 |
+| 3 | 统一开仓生命周期 | 100% | 100% | 已完成 |
+| 4 | 统一平仓生命周期 | 100% | 100% | 已完成 |
+| 5 | 保护单执行与管理 | 100% | 100% | 已完成 |
+| 6 | 订单、成交、账本和日志 | 75.2% | 71.0% | 进行中；生产账本审计、generation 迁移/压力验收、财务审计和目标 schema 验收待执行 |
+| 7 | 统一通知 | 0% | 0% | 未开始 |
+| 8 | 公共恢复与策略恢复 | 0% | 0% | 未开始 |
+| 9 | 后端策略隔离收口 | 0% | 0% | 未开始 |
+| 10 | UI 适配 | 0% | 0% | 未开始 |
+| 11 | 全量测试与上线验收 | 0% | 0% | 未开始 |
+
+- 12 阶段整体实施进度：56.3%（按 12 阶段等权）。
+- 12 阶段整体验收进度：55.9%（按 12 阶段等权）。
+- 下一步：执行目标生产只读预检和账本审计，确认真实数据及迁移条件；生产审计通过后继续阶段六D/六F 维护窗口评估和压力验收。阶段六未完成前不启动阶段七至十一。
