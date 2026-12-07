@@ -5704,6 +5704,34 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
             if (snapshots != null && !snapshots.isEmpty()) {
                 // 查不到订单不代表没有敞口：刷新实际持仓，外层继续挂载硬止损，保留待确认身份。
                 runtime.position = loadPosition(runtime.credential, runtime.symbol.getSymbol(), credential, snapshots);
+                if (runtime.position != null && execution != null
+                    && "MANUAL_CLOSE".equalsIgnoreCase(runtime.state.getPendingAction())
+                    && runtime.state.getPositionQty() != null && runtime.state.getPositionQty().signum() > 0
+                    && runtime.position.getQuantity() != null
+                    && runtime.position.getQuantity().compareTo(runtime.state.getPositionQty()) < 0) {
+                    BigDecimal protectedDecrease = runtime.state.getPositionQty().subtract(runtime.position.getQuantity());
+                    ProtectionOrderJournalService.ConfirmedProtectionFill concurrentProtectionFill =
+                        confirmedManualCloseProtectionFill(runtime, execution, protectedDecrease);
+                    if (concurrentProtectionFill != null) {
+                        runtime.position.setProtectionCycleKey(runtime.state.getPositionCycleKey());
+                        runtime.state.setPositionQty(runtime.position.getQuantity());
+                        // 只确认保护成交事实；未知人工订单身份及其恢复门禁必须继续保留。
+                        updateOtherRecoveryState(runtime.state, true, true);
+                        stateService.save(runtime.state);
+                        notifyConcurrentProtectionFillSafely(runtime, concurrentProtectionFill);
+                        log.info("人工平仓订单仍未知期间已独立确认保护单减仓，保留人工执行恢复门禁 instanceId={} symbol={} positionId={} positionCycleKey={} protectedQuantity={} remainingQuantity={} executionId={}",
+                            runtime.instance.getId(), runtime.symbol.getSymbol(), runtime.state.getPositionId(),
+                            runtime.state.getPositionCycleKey(), concurrentProtectionFill.quantity(),
+                            runtime.state.getPositionQty(), execution.getId());
+                    } else {
+                        updateOtherRecoveryState(runtime.state, true, true);
+                        stateService.save(runtime.state);
+                        log.warn("人工平仓订单仍未知且持仓已减少，但保护子订单成交无法精确匹配，保留原持仓数量和人工恢复门禁 instanceId={} symbol={} positionId={} positionCycleKey={} stateQuantity={} exchangeQuantity={} executionId={}",
+                            runtime.instance.getId(), runtime.symbol.getSymbol(), runtime.state.getPositionId(),
+                            runtime.state.getPositionCycleKey(), runtime.state.getPositionQty(),
+                            runtime.position.getQuantity(), execution.getId());
+                    }
+                }
             }
             if (runtime.lastPendingOrderQueryFailure != null) {
                 // A timeout, rate limit, or other query error is not evidence that the order
