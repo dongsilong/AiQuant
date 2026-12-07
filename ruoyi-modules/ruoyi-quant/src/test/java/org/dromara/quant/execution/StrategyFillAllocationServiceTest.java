@@ -103,20 +103,20 @@ class StrategyFillAllocationServiceTest {
             "strategy_id", 10L, "strategy_instance_id", 11L, "position_side", "LONG",
             "fill_role", "OPEN", "position_cycle_key", "cycle-11",
             "exchange_side", "BUY", "client_order_id", "client-99"));
-        Map<String, Object> winner = Map.of(
-            "strategy_id", 10L,
-            "strategy_instance_id", 11L,
-            "fill_role", "OPEN",
-            "position_side", "LONG",
-            "position_cycle_key", "cycle-11",
-            "exchange_order_id", 99L,
-            "side", "BUY",
-            "trade_time", "2026-10-14 02:00:00",
-            "allocated_qty", new BigDecimal("1.25"),
-            "allocated_price", new BigDecimal("66000.25"),
-            "allocated_fee", new BigDecimal("0.01"),
-            "allocated_fee_asset", "USDT",
-            "realized_pnl", BigDecimal.ZERO);
+        Map<String, Object> winner = Map.ofEntries(
+            Map.entry("strategy_id", 10L),
+            Map.entry("strategy_instance_id", 11L),
+            Map.entry("fill_role", "OPEN"),
+            Map.entry("position_side", "LONG"),
+            Map.entry("position_cycle_key", "cycle-11"),
+            Map.entry("exchange_order_id", 99L),
+            Map.entry("side", "BUY"),
+            Map.entry("trade_time", "2026-10-14 02:00:00"),
+            Map.entry("allocated_qty", new BigDecimal("1.25")),
+            Map.entry("allocated_price", new BigDecimal("66000.25")),
+            Map.entry("allocated_fee", new BigDecimal("0.01")),
+            Map.entry("allocated_fee_asset", "USDT"),
+            Map.entry("realized_pnl", BigDecimal.ZERO));
         when(mapper.getAllocation(2L, "BTCUSDT", 9007199254740993L)).thenReturn(null, winner);
         doThrow(new DuplicateKeyException("concurrent allocation insert")).when(mapper).insertAllocation(
             anyLong(), anyString(), anyLong(), anyLong(), anyLong(), anyLong(), anyString(), anyString(),
@@ -141,20 +141,20 @@ class StrategyFillAllocationServiceTest {
             "strategy_id", 10L, "strategy_instance_id", 11L, "position_side", "LONG",
             "fill_role", "OPEN", "position_cycle_key", "cycle-11",
             "exchange_side", "BUY", "client_order_id", "client-99"));
-        Map<String, Object> winner = Map.of(
-            "strategy_id", 10L,
-            "strategy_instance_id", 11L,
-            "fill_role", "OPEN",
-            "position_side", "LONG",
-            "position_cycle_key", "cycle-11",
-            "exchange_order_id", 99L,
-            "side", "BUY",
-            "trade_time", "2026-10-14 02:00:00",
-            "allocated_qty", new BigDecimal("1.50"),
-            "allocated_price", new BigDecimal("66000.25"),
-            "allocated_fee", new BigDecimal("0.01"),
-            "allocated_fee_asset", "USDT",
-            "realized_pnl", BigDecimal.ZERO);
+        Map<String, Object> winner = Map.ofEntries(
+            Map.entry("strategy_id", 10L),
+            Map.entry("strategy_instance_id", 11L),
+            Map.entry("fill_role", "OPEN"),
+            Map.entry("position_side", "LONG"),
+            Map.entry("position_cycle_key", "cycle-11"),
+            Map.entry("exchange_order_id", 99L),
+            Map.entry("side", "BUY"),
+            Map.entry("trade_time", "2026-10-14 02:00:00"),
+            Map.entry("allocated_qty", new BigDecimal("1.50")),
+            Map.entry("allocated_price", new BigDecimal("66000.25")),
+            Map.entry("allocated_fee", new BigDecimal("0.01")),
+            Map.entry("allocated_fee_asset", "USDT"),
+            Map.entry("realized_pnl", BigDecimal.ZERO));
         when(mapper.getAllocation(2L, "BTCUSDT", 9007199254740993L)).thenReturn(null, winner);
         doThrow(new DuplicateKeyException("concurrent allocation insert")).when(mapper).insertAllocation(
             anyLong(), anyString(), anyLong(), anyLong(), anyLong(), anyLong(), anyString(), anyString(),
