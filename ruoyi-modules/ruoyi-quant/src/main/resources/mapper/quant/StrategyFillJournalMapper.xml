@@ -24,6 +24,9 @@
     </resultMap>
     <select id="selectByKey" timeout="3" resultMap="strategyFillJournal"><![CDATA[SELECT * FROM quant_strategy_fill_journal
 WHERE credential_id=#{credentialId} AND symbol=#{symbol} AND exchange_trade_id=#{tradeId}]]></select>
+    <select id="selectByKeyForUpdate" timeout="3" resultMap="strategyFillJournal"><![CDATA[SELECT * FROM quant_strategy_fill_journal
+WHERE credential_id=#{credentialId} AND symbol=#{symbol} AND exchange_trade_id=#{tradeId}
+FOR UPDATE]]></select>
     <insert id="insertRaw" timeout="3"><![CDATA[INSERT INTO quant_strategy_fill_journal
   (id,credential_id,symbol,exchange_trade_id,exchange_order_id,side,position_side,quantity,price,commission,commission_asset,realized_pnl,trade_time,attribution_status,attempt_count,created_at,updated_at)
 VALUES
