@@ -101,14 +101,10 @@ jobs:
           CREATE TABLE quant_credential (
               id BIGINT NOT NULL PRIMARY KEY, user_id BIGINT NOT NULL, del_flag CHAR(1) NOT NULL DEFAULT '0'
           ) ENGINE=InnoDB;
-          awk '/^CREATE TABLE `quant_strategy_order_intent`/ { copying=1 } copying { print } copying && /ROW_FORMAT = DYNAMIC;/ { found=1; exit } END { if (!found) exit 1 }' script/sql/quant/quant_db_表结构.sql | mysql --host=127.0.0.1 --user=root quantdb
           INSERT INTO quant_strategy_fill_allocation
               (id,credential_id,symbol,exchange_trade_id,exchange_order_id,strategy_id,strategy_instance_id,
                side,allocated_qty,allocated_price,allocated_fee,allocated_fee_asset,realized_pnl,trade_time)
           VALUES (1,2,'BTCUSDT',101,202,3,4,'BUY',1,100,0.01,'USDT',0,'2026-12-06 00:00:00');
-          INSERT INTO quant_strategy_order_intent
-              (credential_id,symbol,exchange_order_id,strategy_id,strategy_instance_id,position_side,fill_role,exchange_side,client_order_id,position_cycle_key)
-          VALUES (2,'BTCUSDT',202,3,4,'LONG','OPEN','BUY','client-ci-202','cycle-ci-1');
           INSERT INTO quant_trade
               (id,credential_id,strategy_id,strategy_instance_id,symbol,exchange_trade_id,exchange_order_id,
                side,position_side,quantity,price,commission,funding_fee,realized_pnl,trade_time,commission_asset)
@@ -120,6 +116,12 @@ jobs:
           VALUES
               (1,2,'BTCUSDT',101,202,'BUY','BOTH',1,100,0.01,'USDT',0,'2026-12-06 00:00:00.000',
                'ATTRIBUTED',0,'2026-12-06 00:00:01.000','2026-12-06 00:00:01.000');
+          SQL
+          awk '/^CREATE TABLE `quant_strategy_order_intent`/ { copying=1 } copying { print } copying && /ROW_FORMAT = DYNAMIC;/ { found=1; exit } END { if (!found) exit 1 }' script/sql/quant/quant_db_表结构.sql | mysql --host=127.0.0.1 --user=root quantdb
+          mysql --host=127.0.0.1 --user=root quantdb <<'SQL'
+          INSERT INTO quant_strategy_order_intent
+              (credential_id,symbol,exchange_order_id,strategy_id,strategy_instance_id,position_side,fill_role,exchange_side,client_order_id,position_cycle_key)
+          VALUES (2,'BTCUSDT',202,3,4,'LONG','OPEN','BUY','client-ci-202','cycle-ci-1');
           SQL
           mysql --host=127.0.0.1 --user=root quantdb < script/sql/quant/V20261207_01__strategy_fill_financial_precision.sql
           test "$(mysql --host=127.0.0.1 --user=root --batch --skip-column-names quantdb -e "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='quantdb' AND ((table_name='quant_strategy_fill_journal' AND column_name IN ('quantity','price','commission','realized_pnl')) OR (table_name='quant_strategy_fill_allocation' AND column_name IN ('allocated_qty','allocated_price','allocated_fee','realized_pnl'))) AND LOWER(column_type)='decimal(20,10)'")" = "8"
