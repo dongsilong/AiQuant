@@ -123,7 +123,8 @@ CREATE TABLE `quant_financial_event`  (
   PRIMARY KEY (`id`) USING BTREE,
   UNIQUE INDEX `uk_quant_financial_event_identity`(`credential_id` ASC, `event_identity_key` ASC) USING BTREE,
   INDEX `idx_quant_financial_event_time`(`credential_id` ASC, `event_time` ASC) USING BTREE,
-  INDEX `idx_quant_financial_event_strategy`(`strategy_instance_id` ASC, `event_time` ASC) USING BTREE
+  INDEX `idx_quant_financial_event_strategy`(`strategy_instance_id` ASC, `event_time` ASC) USING BTREE,
+  INDEX `idx_quant_financial_event_trade`(`credential_id` ASC, `exchange_trade_id` ASC, `symbol` ASC) USING BTREE
 ) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci COMMENT = '交易财务事件账本' ROW_FORMAT = DYNAMIC;
 
 -- ----------------------------
