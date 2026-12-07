@@ -133,21 +133,7 @@ public class StrategyFillJournalService {
         String symbol = fill.symbol().trim().toUpperCase(Locale.ROOT);
         StrategyFillJournalRecord existing = journal.selectByKey(credentialId, symbol, fill.tradeId());
         if (existing != null) {
-            List<String> conflicts = conflictingFields(existing, fill, credentialId, symbol);
-            if (!conflicts.isEmpty()) {
-                updateStatus(existing, CONFLICT, "同一成交 ID 对应的 Binance 原始成交字段发生冲突，保留首次事实; conflictingFields=" + String.join(",", conflicts));
-                existing.setAttributionStatus(CONFLICT);
-                return existing;
-            }
-            // Early WebSocket/history snapshots can omit commission, realized PnL, or other
-            // money facts. A later authenticated REST replay may fill those unknown fields,
-            // but may never overwrite a previously persisted non-null exchange fact.
-            StrategyFillJournalRecord incoming = fromSnapshot(fill, credentialId, symbol);
-            incoming.setId(existing.getId());
-            if (journal.enrichMissingFacts(incoming) > 0) {
-                existing = journal.selectByKey(credentialId, symbol, fill.tradeId());
-            }
-            return existing;
+            return enrichExisting(existing, fill, credentialId, symbol);
         }
         StrategyFillJournalRecord record = fromSnapshot(fill, credentialId, symbol);
         record.setId(IdWorker.getId());
@@ -162,13 +148,35 @@ public class StrategyFillJournalService {
             if (existing == null) {
                 throw race;
             }
-            List<String> conflicts = conflictingFields(existing, fill, credentialId, symbol);
-            if (!conflicts.isEmpty()) {
-                updateStatus(existing, CONFLICT, "同一成交 ID 对应的 Binance 原始成交字段发生冲突，保留首次事实; conflictingFields=" + String.join(",", conflicts));
-                existing.setAttributionStatus(CONFLICT);
-            }
+            return enrichExisting(existing, fill, credentialId, symbol);
+        }
+    }
+
+    /**
+     * Fill only previously unknown raw facts and re-read after the guarded update.
+     * The same path is used for an ordinary replay and a duplicate-insert race.
+     */
+    private StrategyFillJournalRecord enrichExisting(StrategyFillJournalRecord existing, ExchangeGateway.TradeSnapshot fill,
+                                                      Long credentialId, String symbol) {
+        List<String> conflicts = conflictingFields(existing, fill, credentialId, symbol);
+        if (!conflicts.isEmpty()) {
+            updateStatus(existing, CONFLICT, "同一成交 ID 对应的 Binance 原始成交字段发生冲突，保留首次事实; conflictingFields=" + String.join(",", conflicts));
+            existing.setAttributionStatus(CONFLICT);
             return existing;
         }
+        StrategyFillJournalRecord incoming = fromSnapshot(fill, credentialId, symbol);
+        incoming.setId(existing.getId());
+        journal.enrichMissingFacts(incoming);
+        existing = journal.selectByKey(credentialId, symbol, fill.tradeId());
+        if (existing == null) {
+            throw new IllegalStateException("成交原始事实在补齐期间消失，等待重新对账");
+        }
+        conflicts = conflictingFields(existing, fill, credentialId, symbol);
+        if (!conflicts.isEmpty()) {
+            updateStatus(existing, CONFLICT, "同一成交 ID 对应的 Binance 原始成交字段发生冲突，保留首次事实; conflictingFields=" + String.join(",", conflicts));
+            existing.setAttributionStatus(CONFLICT);
+        }
+        return existing;
     }
 
     private String updateStatus(StrategyFillJournalRecord record, String status, String reason) {
