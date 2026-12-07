@@ -160,6 +160,42 @@ jobs:
             exit 1
           fi
 
+          mysql --host=127.0.0.1 --user=root -e "DROP DATABASE IF EXISTS quant_cycle_full_chain_test; CREATE DATABASE quant_cycle_full_chain_test"
+          mysql --host=127.0.0.1 --user=root quant_cycle_full_chain_test <<'SQL'
+          CREATE TABLE quant_trade (
+              id BIGINT NOT NULL PRIMARY KEY,
+              credential_id BIGINT NOT NULL,
+              symbol VARCHAR(32) NOT NULL,
+              exchange_trade_id BIGINT NOT NULL,
+              trade_time DATETIME NOT NULL,
+              commission_asset VARCHAR(32) NULL
+          ) ENGINE=InnoDB;
+          CREATE TABLE quant_order (
+              credential_id BIGINT NOT NULL,
+              symbol VARCHAR(32) NOT NULL,
+              exchange_order_id BIGINT NOT NULL,
+              PRIMARY KEY (credential_id,symbol,exchange_order_id)
+          ) ENGINE=InnoDB;
+          CREATE TABLE quant_execution_record (
+              credential_id BIGINT NOT NULL,
+              symbol VARCHAR(32) NOT NULL,
+              exchange_order_id BIGINT NOT NULL,
+              operation_type VARCHAR(16) NOT NULL
+          ) ENGINE=InnoDB;
+          INSERT INTO quant_trade (id,credential_id,symbol,exchange_trade_id,trade_time)
+          VALUES (1,7,'BTCUSDT',901,'2026-12-07 00:00:00');
+          SQL
+          mysql --host=127.0.0.1 --user=root quant_cycle_full_chain_test < script/sql/quant/V20261104_01__account_trade_cycle_projection.sql
+          mysql --host=127.0.0.1 --user=root quant_cycle_full_chain_test < script/sql/quant/V20261104_02__quant_utc_timestamp_normalization.sql
+          mysql --host=127.0.0.1 --user=root quant_cycle_full_chain_test < script/sql/quant/V20261114_01__recent_close_equity_recovery_index.sql
+          mysql --host=127.0.0.1 --user=root quant_cycle_full_chain_test < script/sql/quant/V20261207_02__trade_cycle_projection_generation.sql
+          test "$(mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_cycle_full_chain_test -e "SELECT CONCAT(active_projection_generation,'|',next_projection_generation,'|',dirty_version,'|',projected_version,'|',projection_status) FROM quant_trade_cycle_scope WHERE credential_id=7 AND symbol='BTCUSDT'")" = "0|1|1|0|PENDING"
+          test "$(mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_cycle_full_chain_test -e "SELECT COUNT(*) FROM information_schema.statistics WHERE table_schema='quant_cycle_full_chain_test' AND ((table_name='quant_trade_cycle' AND index_name='idx_quant_trade_cycle_recent_closed') OR (table_name='quant_trade_cycle' AND index_name='uk_quant_trade_cycle_generation_key') OR (table_name='quant_trade_cycle_fill' AND index_name='uk_quant_trade_cycle_fill_generation'))")" = "3"
+          test "$(mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_cycle_full_chain_test -e "SELECT CONCAT((SELECT column_type FROM information_schema.columns WHERE table_schema='quant_cycle_full_chain_test' AND table_name='quant_trade_cycle' AND column_name='opening_notional'),'|',(SELECT column_type FROM information_schema.columns WHERE table_schema='quant_cycle_full_chain_test' AND table_name='quant_trade_cycle_fill' AND column_name='price'))")" = "decimal(38,16)|decimal(28,16)"
+          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_cycle_full_chain_test < script/sql/quant/quant_trade_cycle_precision_compatibility_preflight.sql > /tmp/quant-cycle-full-chain-precision.out
+          test "$(grep -c 'WIDER_DECIMAL_REQUIRES_DATA_CHECK' /tmp/quant-cycle-full-chain-precision.out)" = "12"
+          test "$(awk 'NF==4 {rows++; if ($3+0 != 0) bad++} END {if (rows != 12 || bad != 0) exit 1; print bad+0}' /tmp/quant-cycle-full-chain-precision.out)" = "0"
+
           mysql --host=127.0.0.1 --user=root -e "DROP DATABASE IF EXISTS quant_cycle_generation_migration_test; CREATE DATABASE quant_cycle_generation_migration_test"
           mysql --host=127.0.0.1 --user=root quant_cycle_generation_migration_test <<'SQL'
           CREATE TABLE quant_trade_cycle_scope (
