@@ -72,6 +72,28 @@ public class TradeCycleProjectionService {
         }
     }
 
+    /** Remove retired and abandoned generations without touching the active or current build generation. */
+    @Scheduled(fixedDelay = 60000, initialDelay = 60000)
+    public void cleanupInactiveGenerations() {
+        List<Map<String, Object>> scopes = mapper.selectScopesWithInactiveGenerations(SCOPE_BATCH_SIZE);
+        for (Map<String, Object> scope : scopes) {
+            Long credentialId = number(scope.get("credentialId"));
+            String symbol = String.valueOf(scope.get("symbol"));
+            try {
+                transaction.executeWithoutResult(status -> {
+                    if (mapper.lockScope(credentialId, symbol) == null) {
+                        return;
+                    }
+                    mapper.deleteInactiveCycleFillsBatch(credentialId, symbol, 1000);
+                    mapper.deleteInactiveCyclesBatch(credentialId, symbol, 1000);
+                });
+            } catch (RuntimeException failure) {
+                log.error("交易周期旧投影代清理失败 credentialId={} symbol={} errorType={}",
+                    credentialId, symbol, failure.getClass().getSimpleName(), failure);
+            }
+        }
+    }
+
     private void rebuild(Long credentialId, String symbol) {
         BuildLease lease = claimBuild(credentialId, symbol);
         if (lease == null) {
