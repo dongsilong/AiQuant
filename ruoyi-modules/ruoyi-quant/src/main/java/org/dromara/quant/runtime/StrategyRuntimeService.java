@@ -2379,6 +2379,36 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         return true;
     }
 
+    static boolean matchesReservedManualClosePositionFacts(QuantPosition reservedPosition,
+            QuantStrategyPositionState state, QuantExecutionRecord record, QuantPosition exchangePosition) {
+        if (reservedPosition == null || state == null || record == null || exchangePosition == null
+            || reservedPosition.getId() == null || !Objects.equals(reservedPosition.getId(), exchangePosition.getId())
+            || !Objects.equals(state.getPositionId(), reservedPosition.getId())
+            || !Objects.equals(record.getPositionId(), state.getPositionId())
+            || !Objects.equals(record.getPositionCycleKey(), state.getPositionCycleKey())
+            || !"EXIT_PENDING".equalsIgnoreCase(state.getStatus())
+            || !"MANUAL_CLOSE_RESERVED".equalsIgnoreCase(state.getPendingAction())
+            || !"RESERVED".equalsIgnoreCase(record.getExecutionStatus())
+            || !Objects.equals(state.getPendingIdempotencyKey(), record.getIdempotencyKey())
+            || !Objects.equals(state.getPendingClientOrderId(), record.getClientOrderId())
+            || record.getTargetQuantity() == null || record.getTargetQuantity().signum() <= 0
+            || state.getPositionQty() == null || state.getPositionQty().signum() <= 0
+            || reservedPosition.getQuantity() == null || exchangePosition.getQuantity() == null
+            || reservedPosition.getQuantity().compareTo(state.getPositionQty()) != 0
+            || exchangePosition.getQuantity().compareTo(state.getPositionQty()) != 0
+            || record.getTargetQuantity().compareTo(exchangePosition.getQuantity()) > 0
+            || state.getDirection() == null || reservedPosition.getPositionSide() == null
+            || exchangePosition.getPositionSide() == null
+            || !state.getDirection().equalsIgnoreCase(reservedPosition.getPositionSide())
+            || !state.getDirection().equalsIgnoreCase(exchangePosition.getPositionSide())
+            || reservedPosition.getSymbol() == null || exchangePosition.getSymbol() == null
+            || !reservedPosition.getSymbol().equalsIgnoreCase(exchangePosition.getSymbol())
+            || !reservedPosition.getSymbol().equalsIgnoreCase(record.getSymbol())) {
+            return false;
+        }
+        return true;
+    }
+
     private void executeReservedManualClose(ActiveRuntime runtime, QuantExecutionRecord record, String claimToken) {
         AtomicBoolean renewing = new AtomicBoolean(true);
         AtomicBoolean leaseHeld = new AtomicBoolean(true);
@@ -2406,6 +2436,8 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             }
             String direction;
             BigDecimal entryPrice;
+            QuantPosition reservedPosition;
+            QuantStrategyPositionState reservedState;
             synchronized (runtime) {
                 if (runtime.closed || runtime.state == null || runtime.position == null
                     || !Objects.equals(runtime.state.getPositionCycleKey(), record.getPositionCycleKey())
@@ -2416,6 +2448,15 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                 }
                 direction = runtime.state.getDirection();
                 entryPrice = runtime.position.getEntryPrice();
+                reservedPosition = runtime.position;
+                reservedState = runtime.state;
+            }
+            if (!"PAPER".equalsIgnoreCase(runtime.credential.getRunMode())) {
+                QuantPosition exchangePosition = loadPosition(runtime.credential, runtime.symbol.getSymbol(),
+                    executionService.toCredential(runtime.credential));
+                if (!matchesReservedManualClosePositionFacts(reservedPosition, reservedState, record, exchangePosition)) {
+                    throw new IllegalStateException("人工平仓派发前交易所持仓身份或数量已变化，原预留数量不再安全，命令未发送");
+                }
             }
             BigDecimal paperClosePrice = null;
             if ("PAPER".equalsIgnoreCase(runtime.credential.getRunMode())) {
@@ -2463,19 +2504,27 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                 runtime.instance.getId(), record.getId(), runtime.symbol.getSymbol(), result.status(), result.orderId());
         } catch (RuntimeException ex) {
             QuantExecutionRecord latest = executionRecordService.findById(record.getId());
+            boolean failedBeforeDispatch = latest != null && "RESERVED".equalsIgnoreCase(latest.getExecutionStatus())
+                && executionRecordService.failReservedManualClose(latest, claimToken,
+                    "人工平仓派发前核验失败，命令未发送: " + ex.getClass().getSimpleName());
             synchronized (runtime) {
                 if (!runtime.closed && runtime.state != null
                     && Objects.equals(runtime.state.getPositionCycleKey(), record.getPositionCycleKey())
                     && Objects.equals(runtime.state.getPendingIdempotencyKey(), record.getIdempotencyKey())) {
                     if (latest != null && "FAILED".equalsIgnoreCase(latest.getExecutionStatus())) {
+                        boolean requirePositionReconciliation = failedBeforeDispatch
+                            && !"PAPER".equalsIgnoreCase(runtime.credential.getRunMode());
                         runtime.state.setStatus("OPEN");
                         clearPending(runtime.state);
-                        runtime.state.setOtherRecoveryRequired(false);
-                        runtime.state.setOtherUnsafeRecovery(false);
-                        runtime.state.setRecoveryRequired(Boolean.TRUE.equals(runtime.state.getProtectionRecoveryRequired()));
-                        runtime.state.setUnsafeRecovery(Boolean.TRUE.equals(runtime.state.getProtectionUnsafeRecovery()));
+                        runtime.state.setOtherRecoveryRequired(requirePositionReconciliation);
+                        runtime.state.setOtherUnsafeRecovery(requirePositionReconciliation);
+                        runtime.state.setRecoveryRequired(requirePositionReconciliation
+                            || Boolean.TRUE.equals(runtime.state.getProtectionRecoveryRequired()));
+                        runtime.state.setUnsafeRecovery(requirePositionReconciliation
+                            || Boolean.TRUE.equals(runtime.state.getProtectionUnsafeRecovery()));
                         stateService.save(runtime.state);
-                        stateService.updateOtherRecoveryState(runtime.state.getId(), false, false);
+                        stateService.updateOtherRecoveryState(runtime.state.getId(), requirePositionReconciliation,
+                            requirePositionReconciliation);
                     } else if (latest != null && !"RESERVED".equalsIgnoreCase(latest.getExecutionStatus())) {
                         runtime.state.setStatus("EXIT_PENDING");
                         runtime.state.setPendingAction("MANUAL_CLOSE");
