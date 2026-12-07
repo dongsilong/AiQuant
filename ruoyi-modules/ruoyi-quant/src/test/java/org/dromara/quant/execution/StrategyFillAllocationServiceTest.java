@@ -187,20 +187,20 @@ class StrategyFillAllocationServiceTest {
     }
 
     @Test
-    void preservesEightDecimalExchangePriceFeeAndPnlAtSchemaPrecision() throws Exception {
+    void preservesTenDecimalExchangeAmountsAtSchemaPrecision() throws Exception {
         var f = fixture();
         var precise = new ExchangeGateway.TradeSnapshot("BTCUSDT", 9007199254740993L, 99L, "BUY",
-            new BigDecimal("0.0001"), new BigDecimal("0.00000001"), new BigDecimal("0.00000001"),
-            new BigDecimal("-0.00000001"), Instant.parse("2026-10-14T02:00:00Z"), "USDT");
+            new BigDecimal("0.0000000123"), new BigDecimal("0.0000000123"), new BigDecimal("0.0000000123"),
+            new BigDecimal("-0.0000000123"), Instant.parse("2026-10-14T02:00:00Z"), "USDT");
 
         f.service().allocate(precise, order(11L), 2L);
         f.service().allocate(precise, order(11L), 2L);
 
         Map<String, Object> stored = f.mapper().getAllocationForUpdate(2L, "BTCUSDT", precise.tradeId());
-        assertEquals(0, new BigDecimal("0.0001").compareTo((BigDecimal) stored.get("allocated_qty")));
+        assertEquals(0, new BigDecimal("0.0000000123").compareTo((BigDecimal) stored.get("allocated_qty")));
         assertEquals(0, new BigDecimal("0.00000001").compareTo((BigDecimal) stored.get("allocated_price")));
         assertEquals(0, new BigDecimal("0.00000001").compareTo((BigDecimal) stored.get("allocated_fee")));
-        assertEquals(0, new BigDecimal("-0.00000001").compareTo((BigDecimal) stored.get("realized_pnl")));
+        assertEquals(0, new BigDecimal("-0.0000000123").compareTo((BigDecimal) stored.get("realized_pnl")));
         assertEquals(1L, f.jdbc().queryForObject("SELECT COUNT(*) FROM quant_strategy_fill_allocation", Long.class));
     }
 
@@ -212,8 +212,10 @@ class StrategyFillAllocationServiceTest {
             baseline.commission(), baseline.realizedPnl(), Instant.parse("2026-10-14T02:00:00.789Z"), baseline.commissionAsset());
 
         f.service().allocate(subSecond, order(11L), 2L);
+        java.time.LocalDateTime persistedTime = java.time.LocalDateTime.ofInstant(subSecond.time(), java.time.ZoneOffset.UTC)
+            .truncatedTo(java.time.temporal.ChronoUnit.SECONDS).plusSeconds(1);
         f.jdbc().update("UPDATE quant_strategy_fill_allocation SET trade_time=? WHERE exchange_trade_id=?",
-            java.sql.Timestamp.valueOf(java.time.LocalDateTime.ofInstant(subSecond.time(), java.time.ZoneOffset.UTC).withNano(0)), subSecond.tradeId());
+            java.sql.Timestamp.valueOf(persistedTime), subSecond.tradeId());
         assertDoesNotThrow(() -> f.service().allocate(subSecond, order(11L), 2L));
         assertEquals(1L, f.jdbc().queryForObject("SELECT COUNT(*) FROM quant_strategy_fill_allocation", Long.class));
     }
