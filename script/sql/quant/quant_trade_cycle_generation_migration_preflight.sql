@@ -175,10 +175,65 @@ LEFT JOIN information_schema.COLUMNS actual
    AND actual.COLUMN_NAME = expected.COLUMN_NAME
 ORDER BY expected.TABLE_NAME, expected.COLUMN_NAME;
 
+-- 7. 已存在的 generation 索引必须符合 migration 契约。
+-- 仅按索引名存在不足以证明安全；唯一性、列组成/顺序、索引类型和可见性都必须匹配。
+SELECT
+    expected.TABLE_NAME,
+    expected.INDEX_NAME,
+    expected.EXPECTED_NON_UNIQUE,
+    COALESCE(actual.NON_UNIQUE, -1) AS ACTUAL_NON_UNIQUE,
+    expected.EXPECTED_INDEX_COLUMNS,
+    COALESCE(actual.INDEX_COLUMNS, 'MISSING') AS ACTUAL_INDEX_COLUMNS,
+    expected.EXPECTED_INDEX_TYPE,
+    COALESCE(actual.INDEX_TYPE, 'MISSING') AS ACTUAL_INDEX_TYPE,
+    CASE
+        WHEN actual.INDEX_NAME IS NULL THEN 'MISSING_WILL_BE_ADDED'
+        WHEN actual.NON_UNIQUE <> expected.EXPECTED_NON_UNIQUE
+          OR actual.INDEX_COLUMNS <> expected.EXPECTED_INDEX_COLUMNS
+          OR actual.INDEX_TYPE <> expected.EXPECTED_INDEX_TYPE
+          OR actual.IS_VISIBLE <> 'YES'
+            THEN 'BLOCK_INDEX_MISMATCH'
+        ELSE 'OK'
+    END AS INDEX_COMPATIBILITY_STATUS
+FROM (
+    SELECT 'quant_trade_cycle' AS TABLE_NAME, 'uk_quant_trade_cycle_generation_key' AS INDEX_NAME,
+           0 AS EXPECTED_NON_UNIQUE, 'credential_id,symbol,projection_generation,cycle_key' AS EXPECTED_INDEX_COLUMNS,
+           'BTREE' AS EXPECTED_INDEX_TYPE
+    UNION ALL
+    SELECT 'quant_trade_cycle', 'idx_quant_trade_cycle_active_opened', 1,
+           'credential_id,symbol,projection_generation,opened_at,id', 'BTREE'
+    UNION ALL
+    SELECT 'quant_trade_cycle', 'idx_quant_trade_cycle_active_status', 1,
+           'credential_id,symbol,projection_generation,status,opened_at,id', 'BTREE'
+    UNION ALL
+    SELECT 'quant_trade_cycle_fill', 'uk_quant_trade_cycle_fill_generation', 0,
+           'credential_id,symbol,projection_generation,exchange_trade_id,allocation_seq', 'BTREE'
+    UNION ALL
+    SELECT 'quant_trade_cycle_fill', 'idx_quant_trade_cycle_fill_generation_cycle', 1,
+           'cycle_id,projection_generation,fill_role,trade_time,id', 'BTREE'
+) expected
+LEFT JOIN (
+    SELECT
+        TABLE_NAME,
+        INDEX_NAME,
+        NON_UNIQUE,
+        GROUP_CONCAT(COLUMN_NAME ORDER BY SEQ_IN_INDEX SEPARATOR ',') AS INDEX_COLUMNS,
+        MAX(INDEX_TYPE) AS INDEX_TYPE,
+        MAX(IS_VISIBLE) AS IS_VISIBLE
+    FROM information_schema.STATISTICS
+    WHERE TABLE_SCHEMA = DATABASE()
+      AND TABLE_NAME IN ('quant_trade_cycle', 'quant_trade_cycle_fill')
+    GROUP BY TABLE_NAME, INDEX_NAME, NON_UNIQUE
+) actual
+    ON actual.TABLE_NAME = expected.TABLE_NAME
+   AND actual.INDEX_NAME = expected.INDEX_NAME
+ORDER BY expected.TABLE_NAME, expected.INDEX_NAME;
+
 -- 执行门禁：
 -- 1) 第一组 PREFLIGHT_STATUS 不得出现 BLOCK 或 CHECK_TABLE_ENGINE_OR_PRIVILEGE。
 -- 2) 第六组 SCHEMA_COMPATIBILITY_STATUS 不得出现 BLOCK_SCHEMA_MISMATCH；MISSING_WILL_BE_ADDED 合法。
--- 3) 确认三张表均为 InnoDB，并记录估算行数、数据/索引体量及可用磁盘空间。
--- 4) 排查目标表 PENDING metadata locks 和持有目标表锁的长事务。
--- 5) 确认现有旧唯一索引/新 generation 索引状态与当前 migration 执行阶段一致。
--- 6) 维护窗口、备份和旧版 projection worker 停止确认后，再运行 V20261207_02。
+-- 3) 第七组 INDEX_COMPATIBILITY_STATUS 不得出现 BLOCK_INDEX_MISMATCH；MISSING_WILL_BE_ADDED 合法。
+-- 4) 确认三张表均为 InnoDB，并记录估算行数、数据/索引体量及可用磁盘空间。
+-- 5) 排查目标表 PENDING metadata locks 和持有目标表锁的长事务。
+-- 6) 确认现有旧唯一索引/新 generation 索引状态与当前 migration 执行阶段一致。
+-- 7) 维护窗口、备份和旧版 projection worker 停止确认后，再运行 V20261207_02。
