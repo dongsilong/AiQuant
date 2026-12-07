@@ -261,12 +261,12 @@ jobs:
           if grep -Eq 'BLOCK|CHECK_TABLE_ENGINE_OR_PRIVILEGE' /tmp/quant-trade-cycle-generation-preflight.out; then
             cat /tmp/quant-trade-cycle-generation-preflight.out
             echo "Trade-cycle generation migration preflight did not pass"
-            exit 1
+            exit 41
           fi
           if [ "$(grep -c 'OK' /tmp/quant-trade-cycle-generation-preflight.out)" -ne 3 ]; then
             cat /tmp/quant-trade-cycle-generation-preflight.out
             echo "Preflight did not report all three InnoDB projection tables as OK"
-            exit 1
+            exit 42
           fi
 
           mysql --host=127.0.0.1 --user=root quant_cycle_generation_migration_test < script/sql/quant/V20261207_02__trade_cycle_projection_generation.sql
