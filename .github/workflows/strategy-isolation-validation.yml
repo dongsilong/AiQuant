@@ -250,6 +250,58 @@ jobs:
             exit 1
           fi
 
+          mysql --host=127.0.0.1 --user=root -e "DROP DATABASE IF EXISTS quant_cycle_precision_preflight_test; CREATE DATABASE quant_cycle_precision_preflight_test"
+          mysql --host=127.0.0.1 --user=root quant_cycle_precision_preflight_test <<'SQL'
+          CREATE TABLE quant_trade_cycle (
+              id BIGINT NOT NULL PRIMARY KEY,
+              opening_quantity DECIMAL(28,10) NOT NULL DEFAULT 0,
+              opening_notional DECIMAL(38,16) NOT NULL DEFAULT 0,
+              entry_price DECIMAL(28,16) NULL,
+              closing_quantity DECIMAL(28,10) NOT NULL DEFAULT 0,
+              closing_notional DECIMAL(38,16) NOT NULL DEFAULT 0,
+              close_price DECIMAL(28,16) NULL,
+              remaining_quantity DECIMAL(28,10) NOT NULL DEFAULT 0,
+              realized_pnl DECIMAL(28,10) NULL
+          ) ENGINE=InnoDB;
+          CREATE TABLE quant_trade_cycle_fill (
+              id BIGINT NOT NULL PRIMARY KEY,
+              allocated_quantity DECIMAL(28,10) NOT NULL,
+              price DECIMAL(28,16) NOT NULL,
+              commission DECIMAL(28,10) NULL,
+              realized_pnl DECIMAL(28,10) NULL
+          ) ENGINE=InnoDB;
+          INSERT INTO quant_trade_cycle
+              (id,opening_quantity,opening_notional,entry_price,closing_quantity,closing_notional,
+               close_price,remaining_quantity,realized_pnl)
+          VALUES
+              (1,1.0000000000,123456.1234567890000000,100.1234567890000000,0,0,NULL,1,NULL);
+          INSERT INTO quant_trade_cycle_fill
+              (id,allocated_quantity,price,commission,realized_pnl)
+          VALUES (1,1.0000000000,100.1234567890000000,0.0100000000,0);
+          SQL
+          if grep -Eq '^[[:space:]]*(INSERT|UPDATE|DELETE|ALTER|CREATE|DROP|REPLACE|TRUNCATE|CALL)[[:space:]]' script/sql/quant/quant_trade_cycle_precision_compatibility_preflight.sql; then
+            echo "Trade-cycle numeric precision preflight must remain SELECT-only"
+            exit 1
+          fi
+          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_cycle_precision_preflight_test < script/sql/quant/quant_trade_cycle_precision_compatibility_preflight.sql > /tmp/quant-cycle-precision-preflight-safe.out
+          test "$(grep -c 'WIDER_DECIMAL_REQUIRES_DATA_CHECK' /tmp/quant-cycle-precision-preflight-safe.out)" = "12"
+          test "$(awk 'NF==4 {rows++; if ($3+0 != 0) bad++} END {if (rows != 12) exit 1; print bad+0}' /tmp/quant-cycle-precision-preflight-safe.out)" = "0"
+
+          mysql --host=127.0.0.1 --user=root quant_cycle_precision_preflight_test -e "UPDATE quant_trade_cycle SET opening_notional=10000000000.0000000000000000 WHERE id=1; UPDATE quant_trade_cycle_fill SET price=100.1234567890123000 WHERE id=1"
+          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_cycle_precision_preflight_test < script/sql/quant/quant_trade_cycle_precision_compatibility_preflight.sql > /tmp/quant-cycle-precision-preflight-unsafe.out
+          if ! grep -Eq '^quant_trade_cycle[[:space:]]+opening_notional[[:space:]]+1([[:space:]]|$)' /tmp/quant-cycle-precision-preflight-unsafe.out; then
+            cat /tmp/quant-cycle-precision-preflight-unsafe.out
+            echo "Precision preflight did not detect DECIMAL(20,10) range overflow"
+            exit 1
+          fi
+          if ! grep -Eq '^quant_trade_cycle_fill[[:space:]]+price[[:space:]]+1([[:space:]]|$)' /tmp/quant-cycle-precision-preflight-unsafe.out; then
+            cat /tmp/quant-cycle-precision-preflight-unsafe.out
+            echo "Precision preflight did not detect fractional precision loss"
+            exit 1
+          fi
+          test "$(awk 'NF==4 {rows++; if ($3+0 > 0) bad++} END {if (rows != 12 || bad != 2) exit 1; print bad+0}' /tmp/quant-cycle-precision-preflight-unsafe.out)" = "2"
+          test "$(mysql --host=127.0.0.1 --user=root --batch --skip-column-names quant_cycle_precision_preflight_test -e "SELECT CONCAT(opening_notional=10000000000.0000000000000000,'|',(SELECT price=100.1234567890123000 FROM quant_trade_cycle_fill WHERE id=1)) FROM quant_trade_cycle WHERE id=1")" = "1|1"
+
       - name: Compile and run strategy market-data tests
         env:
           QUANT_MYSQL_URL: jdbc:mysql://127.0.0.1:3306/quantdb?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC
