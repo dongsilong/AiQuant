@@ -25,6 +25,7 @@ WHERE NOT (t.quantity <=> a.allocated_qty)
    OR NOT (t.exchange_order_id <=> a.exchange_order_id)
    OR NOT (UPPER(t.side) <=> UPPER(a.side))
    OR NOT (UPPER(t.position_side) <=> UPPER(a.position_side))
+   OR NOT (a.trade_time <=> t.trade_time)
 ORDER BY t.credential_id, t.symbol, t.exchange_trade_id;
 
 -- B. ATTRIBUTED raw facts that differ from, or have no matching, main-ledger facts.
@@ -50,7 +51,12 @@ WHERE j.attribution_status = 'ATTRIBUTED'
        OR NOT (j.commission <=> t.commission)
        OR NOT (UPPER(j.commission_asset) <=> UPPER(t.commission_asset))
        OR NOT (j.realized_pnl <=> t.realized_pnl)
-       OR NOT (j.trade_time <=> t.trade_time)
+       OR NOT (
+           DATE_ADD(
+               CAST(DATE_FORMAT(j.trade_time, '%Y-%m-%d %H:%i:%s') AS DATETIME),
+               INTERVAL IF(MICROSECOND(j.trade_time) >= 500000, 1, 0) SECOND
+           ) <=> t.trade_time
+       )
   )
 ORDER BY j.credential_id, j.symbol, j.exchange_trade_id;
 
