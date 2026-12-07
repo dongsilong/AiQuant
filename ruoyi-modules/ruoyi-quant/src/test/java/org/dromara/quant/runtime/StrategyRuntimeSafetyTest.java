@@ -1881,6 +1881,134 @@ class StrategyRuntimeSafetyTest {
     }
 
     @Test
+    void filledManualCloseAttributesConcurrentProtectionFillSeparately() throws Exception {
+        Fixture f = fixture();
+        try {
+            var state = (QuantStrategyPositionState) ReflectionTestUtils.getField(f.runtime, "state");
+            state.setStatus("EXIT_PENDING");
+            state.setDirection("LONG");
+            state.setPendingAction("MANUAL_CLOSE");
+            state.setPendingOrderId(55L);
+            state.setPendingClientOrderId("manual-close-client");
+            state.setPendingIdempotencyKey("manual-close-key");
+            state.setPositionQty(BigDecimal.ONE);
+            state.setEntryPrice(new BigDecimal("100"));
+            var execution = new QuantExecutionRecord();
+            execution.setCreatedAt(java.time.LocalDateTime.now(java.time.ZoneOffset.UTC).minusSeconds(2));
+            configureFreshPosition(f, new BigDecimal("0.2"));
+            var credential = (QuantCredential) ReflectionTestUtils.getField(f.runtime, "credential");
+            var executionService = (org.dromara.quant.execution.TradeExecutionApplicationService)
+                ReflectionTestUtils.getField(f.service, "executionService");
+            when(executionService.toCredential(any())).thenReturn(new ExchangeGateway.Credential("", "", "", "LIVE"));
+            var protectionFill = new org.dromara.quant.protection.ProtectionOrderJournalService.ConfirmedProtectionFill(
+                new BigDecimal("0.3"), new BigDecimal("99"), Instant.now(), List.of(901L));
+            when(f.protection.confirmedFillSince(eq(credential.getId()), any(QuantPosition.class),
+                eq(execution.getCreatedAt()), eq(new BigDecimal("0.3")))).thenReturn(protectionFill);
+            var notifications = (org.dromara.quant.notification.QuantTradeNotificationService)
+                ReflectionTestUtils.getField(f.service, "notificationService");
+            var order = new ExchangeGateway.OrderSnapshot("BTCUSDT", 55L, "manual-close-client", "SELL", "MARKET", "FILLED",
+                new BigDecimal("100"), new BigDecimal("0.5"), new BigDecimal("0.5"), Instant.now());
+
+            ReflectionTestUtils.invokeMethod(f.service, "applyPendingExecution", f.runtime, execution, order, List.of());
+
+            assertEquals("OPEN", state.getStatus());
+            assertNull(state.getPendingAction());
+            assertEquals(new BigDecimal("0.2"), state.getPositionQty());
+            verify(notifications).notifyCloseByOrder(any(), any(), eq("BTCUSDT"), eq("LONG"), eq(new BigDecimal("0.5")),
+                eq(new BigDecimal("100")), eq(55L), any(), any(), any(), any(), eq("MANUAL_CLOSE"), any(), any());
+            verify(notifications).notifyCloseByProtectionOrders(any(), any(), eq(1L), eq("cycle"), eq("BTCUSDT"),
+                eq("LONG"), eq(new BigDecimal("0.3")), eq(new BigDecimal("100")), eq(List.of(901L)),
+                any(), any(), any(), any(), eq("EXCHANGE_PROTECTION"), any(), any());
+            verify(f.protection).confirmedFillSince(eq(credential.getId()), argThat(position ->
+                Long.valueOf(4L).equals(position.getId()) && "cycle".equals(position.getProtectionCycleKey())
+                    && "BTCUSDT".equals(position.getSymbol()) && "LONG".equals(position.getPositionSide())),
+                eq(execution.getCreatedAt()), eq(new BigDecimal("0.3")));
+        } finally {
+            f.service.destroy();
+        }
+    }
+
+    @Test
+    void filledManualCloseKeepsRecoveryGateWhenConcurrentProtectionFillIsUnattributed() throws Exception {
+        Fixture f = fixture();
+        try {
+            var state = (QuantStrategyPositionState) ReflectionTestUtils.getField(f.runtime, "state");
+            state.setStatus("EXIT_PENDING");
+            state.setDirection("LONG");
+            state.setPendingAction("MANUAL_CLOSE");
+            state.setPendingOrderId(55L);
+            state.setPendingClientOrderId("manual-close-client");
+            state.setPendingIdempotencyKey("manual-close-key");
+            state.setPositionQty(BigDecimal.ONE);
+            configureFreshPosition(f, new BigDecimal("0.2"));
+            var execution = new QuantExecutionRecord();
+            execution.setCreatedAt(java.time.LocalDateTime.now(java.time.ZoneOffset.UTC).minusSeconds(2));
+            var executionService = (org.dromara.quant.execution.TradeExecutionApplicationService)
+                ReflectionTestUtils.getField(f.service, "executionService");
+            when(executionService.toCredential(any())).thenReturn(new ExchangeGateway.Credential("", "", "", "LIVE"));
+            var order = new ExchangeGateway.OrderSnapshot("BTCUSDT", 55L, "manual-close-client", "SELL", "MARKET", "FILLED",
+                new BigDecimal("100"), new BigDecimal("0.5"), new BigDecimal("0.5"), Instant.now());
+
+            ReflectionTestUtils.invokeMethod(f.service, "applyPendingExecution", f.runtime, execution, order, List.of());
+
+            assertEquals("EXIT_PENDING", state.getStatus());
+            assertEquals("MANUAL_CLOSE", state.getPendingAction());
+            assertEquals(BigDecimal.ONE, state.getPositionQty());
+            assertTrue(state.getOtherRecoveryRequired());
+            assertTrue(state.getOtherUnsafeRecovery());
+            verify((org.dromara.quant.notification.QuantTradeNotificationService)
+                ReflectionTestUtils.getField(f.service, "notificationService"), never())
+                .notifyCloseByOrder(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any());
+        } finally {
+            f.service.destroy();
+        }
+    }
+
+    @Test
+    void canceledManualCloseWithZeroFillCanRecoverExactProtectionFill() throws Exception {
+        Fixture f = fixture();
+        try {
+            var state = (QuantStrategyPositionState) ReflectionTestUtils.getField(f.runtime, "state");
+            state.setStatus("EXIT_PENDING");
+            state.setDirection("LONG");
+            state.setPendingAction("MANUAL_CLOSE");
+            state.setPendingOrderId(55L);
+            state.setPendingClientOrderId("manual-close-client");
+            state.setPendingIdempotencyKey("manual-close-key");
+            state.setPositionQty(BigDecimal.ONE);
+            state.setEntryPrice(new BigDecimal("100"));
+            configureFreshPosition(f, new BigDecimal("0.7"));
+            var credential = (QuantCredential) ReflectionTestUtils.getField(f.runtime, "credential");
+            var execution = new QuantExecutionRecord();
+            execution.setCreatedAt(java.time.LocalDateTime.now(java.time.ZoneOffset.UTC).minusSeconds(2));
+            var executionService = (org.dromara.quant.execution.TradeExecutionApplicationService)
+                ReflectionTestUtils.getField(f.service, "executionService");
+            when(executionService.toCredential(any())).thenReturn(new ExchangeGateway.Credential("", "", "", "LIVE"));
+            var protectionFill = new org.dromara.quant.protection.ProtectionOrderJournalService.ConfirmedProtectionFill(
+                new BigDecimal("0.3"), new BigDecimal("99"), Instant.now(), List.of(902L));
+            when(f.protection.confirmedFillSince(eq(credential.getId()), any(QuantPosition.class),
+                eq(execution.getCreatedAt()), eq(new BigDecimal("0.3")))).thenReturn(protectionFill);
+            var notifications = (org.dromara.quant.notification.QuantTradeNotificationService)
+                ReflectionTestUtils.getField(f.service, "notificationService");
+            var order = new ExchangeGateway.OrderSnapshot("BTCUSDT", 55L, "manual-close-client", "SELL", "MARKET", "CANCELED",
+                new BigDecimal("100"), new BigDecimal("0.5"), BigDecimal.ZERO, Instant.now());
+
+            ReflectionTestUtils.invokeMethod(f.service, "applyPendingExecution", f.runtime, execution, order, List.of());
+
+            assertEquals("OPEN", state.getStatus());
+            assertNull(state.getPendingAction());
+            assertEquals(new BigDecimal("0.7"), state.getPositionQty());
+            verify(notifications, never()).notifyCloseByOrder(any(), any(), any(), any(), any(), any(), any(), any(),
+                any(), any(), any(), any(), any(), any());
+            verify(notifications).notifyCloseByProtectionOrders(any(), any(), eq(1L), eq("cycle"), eq("BTCUSDT"),
+                eq("LONG"), eq(new BigDecimal("0.3")), eq(new BigDecimal("100")), eq(List.of(902L)),
+                any(), any(), any(), any(), eq("EXCHANGE_PROTECTION"), any(), any());
+        } finally {
+            f.service.destroy();
+        }
+    }
+
+    @Test
     void reservedManualCloseDefersWhileProtectionSynchronizationIsInFlight() throws Exception {
         Fixture f = fixture();
         try {
