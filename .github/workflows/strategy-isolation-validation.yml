@@ -101,21 +101,14 @@ jobs:
           CREATE TABLE quant_credential (
               id BIGINT NOT NULL PRIMARY KEY, user_id BIGINT NOT NULL, del_flag CHAR(1) NOT NULL DEFAULT '0'
           ) ENGINE=InnoDB;
-          CREATE TABLE quant_strategy_order_intent (
-              credential_id BIGINT NOT NULL, symbol VARCHAR(32) NOT NULL,
-              exchange_order_id BIGINT NOT NULL, strategy_id BIGINT NOT NULL,
-              strategy_instance_id BIGINT NOT NULL, position_side VARCHAR(8) NOT NULL,
-              fill_role VARCHAR(8) NOT NULL, position_cycle_key VARCHAR(64) NOT NULL,
-              exchange_side VARCHAR(8) NOT NULL, client_order_id VARCHAR(64) NULL,
-              PRIMARY KEY (credential_id,symbol,exchange_order_id)
-          ) ENGINE=InnoDB;
+          awk '/^CREATE TABLE `quant_strategy_order_intent`/ { copying=1 } copying { print } copying && /ROW_FORMAT = DYNAMIC;/ { found=1; exit } END { if (!found) exit 1 }' script/sql/quant/quant_db_表结构.sql | mysql --host=127.0.0.1 --user=root quantdb
           INSERT INTO quant_strategy_fill_allocation
               (id,credential_id,symbol,exchange_trade_id,exchange_order_id,strategy_id,strategy_instance_id,
                side,allocated_qty,allocated_price,allocated_fee,allocated_fee_asset,realized_pnl,trade_time)
           VALUES (1,2,'BTCUSDT',101,202,3,4,'BUY',1,100,0.01,'USDT',0,'2026-12-06 00:00:00');
           INSERT INTO quant_strategy_order_intent
-              (credential_id,symbol,exchange_order_id,strategy_id,strategy_instance_id,position_side,fill_role,position_cycle_key,exchange_side)
-          VALUES (2,'BTCUSDT',202,3,4,'LONG','OPEN','cycle-ci-1','BUY');
+              (credential_id,symbol,exchange_order_id,strategy_id,strategy_instance_id,position_side,fill_role,exchange_side,client_order_id,position_cycle_key)
+          VALUES (2,'BTCUSDT',202,3,4,'LONG','OPEN','BUY','client-ci-202','cycle-ci-1');
           INSERT INTO quant_trade
               (id,credential_id,strategy_id,strategy_instance_id,symbol,exchange_trade_id,exchange_order_id,
                side,position_side,quantity,price,commission,funding_fee,realized_pnl,trade_time,commission_asset)
