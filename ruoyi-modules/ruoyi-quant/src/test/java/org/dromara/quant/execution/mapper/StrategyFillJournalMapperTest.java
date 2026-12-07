@@ -37,8 +37,8 @@ class StrategyFillJournalMapperTest {
             CREATE TABLE quant_strategy_fill_journal (
               id BIGINT PRIMARY KEY, credential_id BIGINT NOT NULL, symbol VARCHAR(32) NOT NULL,
               exchange_trade_id BIGINT NOT NULL, exchange_order_id BIGINT NULL, side VARCHAR(10) NULL, position_side VARCHAR(20) NULL,
-              quantity DECIMAL(20,8) NULL, price DECIMAL(20,8) NULL, commission DECIMAL(20,8) NULL,
-              commission_asset VARCHAR(32) NULL, realized_pnl DECIMAL(20,8) NULL, trade_time DATETIME(3) NULL,
+              quantity DECIMAL(20,10) NULL, price DECIMAL(20,10) NULL, commission DECIMAL(20,10) NULL,
+              commission_asset VARCHAR(32) NULL, realized_pnl DECIMAL(20,10) NULL, trade_time DATETIME(3) NULL,
               attribution_status VARCHAR(24) NOT NULL, status_reason VARCHAR(500) NULL,
               attempt_count INT NOT NULL DEFAULT 0, last_attempt_at DATETIME(3) NULL,
               created_at DATETIME(3) NOT NULL, updated_at DATETIME(3) NOT NULL,
@@ -62,7 +62,7 @@ class StrategyFillJournalMapperTest {
         raw.setSide("BUY");
         raw.setPositionSide("SHORT");
         raw.setQuantity(new BigDecimal("0.0000000123"));
-        raw.setPrice(new BigDecimal("0.00000001"));
+        raw.setPrice(new BigDecimal("0.0000000123"));
         raw.setCommission(null);
         raw.setCommissionAsset(null);
         raw.setRealizedPnl(null);
@@ -75,8 +75,8 @@ class StrategyFillJournalMapperTest {
         assertNull(stored.getRealizedPnl());
         assertEquals("SHORT", stored.getPositionSide());
         assertEquals("CAPTURED", stored.getAttributionStatus());
-        assertEquals(0, new BigDecimal("0.0001").compareTo(stored.getQuantity()));
-        assertEquals(0, new BigDecimal("0.00000001").compareTo(stored.getPrice()));
+        assertEquals(0, new BigDecimal("0.0000000123").compareTo(stored.getQuantity()));
+        assertEquals(0, new BigDecimal("0.0000000123").compareTo(stored.getPrice()));
 
         var complete = new StrategyFillJournalRecord();
         complete.setId(1L);
@@ -86,17 +86,17 @@ class StrategyFillJournalMapperTest {
         complete.setExchangeOrderId(4L);
         complete.setSide("BUY");
         complete.setPositionSide("SHORT");
-        complete.setQuantity(new BigDecimal("0.0001"));
-        complete.setPrice(new BigDecimal("0.00000001"));
-        complete.setCommission(new BigDecimal("0.00000001"));
+        complete.setQuantity(new BigDecimal("0.0000000123"));
+        complete.setPrice(new BigDecimal("0.0000000123"));
+        complete.setCommission(new BigDecimal("0.0000000123"));
         complete.setCommissionAsset("USDT");
         complete.setRealizedPnl(new BigDecimal("-0.0000000123"));
         complete.setTradeTime(LocalDateTime.of(2026, 10, 17, 0, 0));
         assertEquals(1, mapper.enrichMissingFacts(complete));
         var current = mapper.selectByKeyForUpdate(2L, "BTCUSDT", 3L);
-        assertEquals(0, new BigDecimal("0.00000001").compareTo(current.getCommission()));
+        assertEquals(0, new BigDecimal("0.0000000123").compareTo(current.getCommission()));
         assertEquals("USDT", current.getCommissionAsset());
-        assertEquals(0, new BigDecimal("-0.00000001").compareTo(current.getRealizedPnl()));
+        assertEquals(0, new BigDecimal("-0.0000000123").compareTo(current.getRealizedPnl()));
 
         assertEquals(1, mapper.selectPending(2L, 100).size());
         assertEquals(1, mapper.updateStatus(1L, "WAITING_ORDER", "missing local order"));
