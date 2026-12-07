@@ -198,6 +198,8 @@
                                 <testInclude>**/RecoverySourceSchemaContractTest.java</testInclude>
                                 <testInclude>**/StrategyPositionStateServiceTest.java</testInclude>
                                 <testInclude>**/ProtectionOrderJournalServiceTest.java</testInclude>
+                                <testInclude>**/ProtectionOrderOwnershipMapperTest.java</testInclude>
+                                <testInclude>**/ProtectionTargetCoordinatorTest.java</testInclude>
                                 <testInclude>**/ProtectionOrderServiceTest.java</testInclude>
                             </testIncludes>
                         </configuration>
