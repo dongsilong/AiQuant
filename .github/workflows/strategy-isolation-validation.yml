@@ -87,6 +87,17 @@ jobs:
               created_at DATETIME(3) NOT NULL, updated_at DATETIME(3) NOT NULL,
               UNIQUE KEY uk_strategy_fill_journal (credential_id,symbol,exchange_trade_id)
           ) ENGINE=InnoDB;
+          CREATE TABLE quant_trade (
+              id BIGINT NOT NULL PRIMARY KEY, credential_id BIGINT NOT NULL,
+              strategy_id BIGINT NULL, strategy_instance_id BIGINT NULL,
+              symbol VARCHAR(32) NOT NULL, exchange_trade_id BIGINT NOT NULL,
+              exchange_order_id BIGINT NOT NULL, side VARCHAR(10) NOT NULL, position_side VARCHAR(20) NULL,
+              quantity DECIMAL(20,10) NOT NULL, price DECIMAL(20,10) NOT NULL,
+              commission DECIMAL(20,10) NOT NULL, funding_fee DECIMAL(20,10) NOT NULL DEFAULT 0,
+              realized_pnl DECIMAL(20,10) NOT NULL, trade_time DATETIME NOT NULL,
+              commission_asset VARCHAR(32) NULL,
+              UNIQUE KEY uk_quant_trade (credential_id,exchange_trade_id)
+          ) ENGINE=InnoDB;
           CREATE TABLE quant_credential (
               id BIGINT NOT NULL PRIMARY KEY, user_id BIGINT NOT NULL, del_flag CHAR(1) NOT NULL DEFAULT '0'
           ) ENGINE=InnoDB;
@@ -105,6 +116,17 @@ jobs:
           INSERT INTO quant_strategy_order_intent
               (credential_id,symbol,exchange_order_id,strategy_id,strategy_instance_id,position_side,fill_role,position_cycle_key,exchange_side)
           VALUES (2,'BTCUSDT',202,3,4,'LONG','OPEN','cycle-ci-1','BUY');
+          INSERT INTO quant_trade
+              (id,credential_id,strategy_id,strategy_instance_id,symbol,exchange_trade_id,exchange_order_id,
+               side,position_side,quantity,price,commission,funding_fee,realized_pnl,trade_time,commission_asset)
+          VALUES
+              (1,2,3,4,'BTCUSDT',101,202,'BUY','LONG',1,100,0.01,0,0,'2026-12-06 00:00:00','USDT');
+          INSERT INTO quant_strategy_fill_journal
+              (id,credential_id,symbol,exchange_trade_id,exchange_order_id,side,position_side,quantity,price,
+               commission,commission_asset,realized_pnl,trade_time,attribution_status,attempt_count,created_at,updated_at)
+          VALUES
+              (1,2,'BTCUSDT',101,202,'BUY','LONG',1,100,0.01,'USDT',0,'2026-12-06 00:00:00.000',
+               'ATTRIBUTED',0,'2026-12-06 00:00:01.000','2026-12-06 00:00:01.000');
           SQL
           mysql --host=127.0.0.1 --user=root quantdb < script/sql/quant/V20261207_01__strategy_fill_financial_precision.sql
           test "$(mysql --host=127.0.0.1 --user=root --batch --skip-column-names quantdb -e "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='quantdb' AND ((table_name='quant_strategy_fill_journal' AND column_name IN ('quantity','price','commission','realized_pnl')) OR (table_name='quant_strategy_fill_allocation' AND column_name IN ('allocated_qty','allocated_price','allocated_fee','realized_pnl'))) AND LOWER(column_type)='decimal(20,10)'")" = "8"
@@ -116,6 +138,7 @@ jobs:
           test "$(mysql --host=127.0.0.1 --user=root --batch --skip-column-names quantdb -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='quantdb' AND table_name IN ('quant_strategy_position_review_case','quant_strategy_position_review_audit')")" = "2"
 
           awk '/^CREATE TABLE `quant_protection_target`/ { copying=1 } copying { print } copying && /ROW_FORMAT = DYNAMIC;/ { found=1; exit } END { if (!found) exit 1 }' script/sql/quant/quant_db_表结构.sql | mysql --host=127.0.0.1 --user=root quantdb
+          mysql --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_fill_ledger_read_only_audit.sql
 
       - name: Compile and run strategy market-data tests
         env:
