@@ -1,0 +1,112 @@
+-- Read-only preflight for V20261207_01__strategy_fill_financial_precision.sql.
+-- The authoritative quant_db_表结构.sql expects DECIMAL(20,10) for all eight fields.
+-- The migration changes legacy DECIMAL(20,8) to DECIMAL(20,10): scale increases,
+-- but integer capacity shrinks from 12 to 10 digits. Values outside the target range
+-- would overflow and must block deployment. NULL journal facts remain NULL; never coerce
+-- unknown commissions or PnL to zero.
+-- This script performs SELECT only.
+
+-- 1. Compare the deployed source columns with the migration target contract.
+SELECT
+    expected.TABLE_NAME,
+    expected.COLUMN_NAME,
+    expected.EXPECTED_COLUMN_TYPE,
+    COALESCE(LOWER(actual.COLUMN_TYPE), 'MISSING') AS ACTUAL_COLUMN_TYPE,
+    expected.EXPECTED_IS_NULLABLE,
+    COALESCE(actual.IS_NULLABLE, 'MISSING') AS ACTUAL_IS_NULLABLE,
+    CASE
+        WHEN actual.COLUMN_NAME IS NULL THEN 'BLOCK_MISSING_COLUMN'
+        WHEN LOWER(actual.DATA_TYPE) <> 'decimal'
+          OR LOWER(actual.COLUMN_TYPE) LIKE '%unsigned%' THEN 'BLOCK_TYPE_MISMATCH'
+        WHEN actual.IS_NULLABLE <> expected.EXPECTED_IS_NULLABLE THEN 'BLOCK_NULLABILITY_MISMATCH'
+        WHEN LOWER(actual.COLUMN_TYPE) = expected.EXPECTED_COLUMN_TYPE THEN 'MATCH'
+        ELSE 'DECIMAL_CONVERSION_REQUIRES_DATA_CHECK'
+    END AS COMPATIBILITY_STATUS
+FROM (
+    SELECT 'quant_strategy_fill_journal' AS TABLE_NAME, 'quantity' AS COLUMN_NAME,
+           'decimal(20,10)' AS EXPECTED_COLUMN_TYPE, 'YES' AS EXPECTED_IS_NULLABLE
+    UNION ALL SELECT 'quant_strategy_fill_journal', 'price', 'decimal(20,10)', 'YES'
+    UNION ALL SELECT 'quant_strategy_fill_journal', 'commission', 'decimal(20,10)', 'YES'
+    UNION ALL SELECT 'quant_strategy_fill_journal', 'realized_pnl', 'decimal(20,10)', 'YES'
+    UNION ALL SELECT 'quant_strategy_fill_allocation', 'allocated_qty', 'decimal(20,10)', 'NO'
+    UNION ALL SELECT 'quant_strategy_fill_allocation', 'allocated_price', 'decimal(20,10)', 'NO'
+    UNION ALL SELECT 'quant_strategy_fill_allocation', 'allocated_fee', 'decimal(20,10)', 'NO'
+    UNION ALL SELECT 'quant_strategy_fill_allocation', 'realized_pnl', 'decimal(20,10)', 'NO'
+) expected
+LEFT JOIN information_schema.COLUMNS actual
+    ON actual.TABLE_SCHEMA = DATABASE()
+   AND actual.TABLE_NAME = expected.TABLE_NAME
+   AND actual.COLUMN_NAME = expected.COLUMN_NAME
+ORDER BY expected.TABLE_NAME, expected.COLUMN_NAME;
+
+-- 2. Count rows that cannot be represented losslessly as DECIMAL(20,10).
+-- Signed target range is (-10^10, 10^10); journal NULLs are allowed and preserved.
+-- Allocation targets are NOT NULL; a NULL in a nullable legacy column is a blocking fact.
+SELECT 'quant_strategy_fill_journal' AS TABLE_NAME, 'quantity' AS COLUMN_NAME,
+       COUNT(*) AS ROWS_REQUIRING_LOSSY_CONVERSION, MAX(ABS(quantity)) AS MAX_ABSOLUTE_VALUE
+FROM quant_strategy_fill_journal
+WHERE quantity IS NOT NULL
+  AND (ABS(quantity) >= 10000000000 OR quantity <> TRUNCATE(quantity, 10))
+UNION ALL
+SELECT 'quant_strategy_fill_journal', 'price', COUNT(*), MAX(ABS(price))
+FROM quant_strategy_fill_journal
+WHERE price IS NOT NULL
+  AND (ABS(price) >= 10000000000 OR price <> TRUNCATE(price, 10))
+UNION ALL
+SELECT 'quant_strategy_fill_journal', 'commission', COUNT(*), MAX(ABS(commission))
+FROM quant_strategy_fill_journal
+WHERE commission IS NOT NULL
+  AND (ABS(commission) >= 10000000000 OR commission <> TRUNCATE(commission, 10))
+UNION ALL
+SELECT 'quant_strategy_fill_journal', 'realized_pnl', COUNT(*), MAX(ABS(realized_pnl))
+FROM quant_strategy_fill_journal
+WHERE realized_pnl IS NOT NULL
+  AND (ABS(realized_pnl) >= 10000000000 OR realized_pnl <> TRUNCATE(realized_pnl, 10))
+UNION ALL
+SELECT 'quant_strategy_fill_allocation', 'allocated_qty', COUNT(*), MAX(ABS(allocated_qty))
+FROM quant_strategy_fill_allocation
+WHERE allocated_qty IS NULL
+   OR ABS(allocated_qty) >= 10000000000
+   OR allocated_qty <> TRUNCATE(allocated_qty, 10)
+UNION ALL
+SELECT 'quant_strategy_fill_allocation', 'allocated_price', COUNT(*), MAX(ABS(allocated_price))
+FROM quant_strategy_fill_allocation
+WHERE allocated_price IS NULL
+   OR ABS(allocated_price) >= 10000000000
+   OR allocated_price <> TRUNCATE(allocated_price, 10)
+UNION ALL
+SELECT 'quant_strategy_fill_allocation', 'allocated_fee', COUNT(*), MAX(ABS(allocated_fee))
+FROM quant_strategy_fill_allocation
+WHERE allocated_fee IS NULL
+   OR ABS(allocated_fee) >= 10000000000
+   OR allocated_fee <> TRUNCATE(allocated_fee, 10)
+UNION ALL
+SELECT 'quant_strategy_fill_allocation', 'realized_pnl', COUNT(*), MAX(ABS(realized_pnl))
+FROM quant_strategy_fill_allocation
+WHERE realized_pnl IS NULL
+   OR ABS(realized_pnl) >= 10000000000
+   OR realized_pnl <> TRUNCATE(realized_pnl, 10)
+ORDER BY TABLE_NAME, COLUMN_NAME;
+
+-- 3. Table size estimates. TABLE_ROWS is an InnoDB estimate, not an exact count.
+-- MODIFY COLUMN type changes may require table-copy DDL; capture size before scheduling.
+SELECT
+    TABLE_NAME,
+    ENGINE,
+    TABLE_ROWS AS ESTIMATED_ROWS,
+    DATA_LENGTH AS DATA_BYTES,
+    INDEX_LENGTH AS INDEX_BYTES,
+    DATA_FREE AS FREE_BYTES,
+    UPDATE_TIME
+FROM information_schema.TABLES
+WHERE TABLE_SCHEMA = DATABASE()
+  AND TABLE_NAME IN ('quant_strategy_fill_journal', 'quant_strategy_fill_allocation')
+ORDER BY TABLE_NAME;
+
+-- Execution gate:
+-- * BLOCK_MISSING_COLUMN / BLOCK_TYPE_MISMATCH / BLOCK_NULLABILITY_MISMATCH blocks the migration.
+-- * DECIMAL_CONVERSION_REQUIRES_DATA_CHECK is not approval; inspect every loss-count row.
+-- * All ROWS_REQUIRING_LOSSY_CONVERSION counts must be zero before V20261207_01.
+-- * Preserve journal NULLs; do not replace unknown financial facts with zero.
+-- * Record table sizes, available disk, MDL/long transactions, backup and execution window.
+-- * The subsequent cross-ledger audit quant_fill_ledger_read_only_audit.sql runs after V20261207_01.
