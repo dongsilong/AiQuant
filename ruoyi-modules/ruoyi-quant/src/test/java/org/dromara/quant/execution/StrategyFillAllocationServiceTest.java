@@ -249,6 +249,13 @@ class StrategyFillAllocationServiceTest {
             () -> f.service().allocate(changedAsset, order(11L), 2L));
         assertTrue(assetConflict.getMessage().contains("allocated_fee_asset"));
 
+        var changedCommission = new ExchangeGateway.TradeSnapshot(baseline.symbol(), baseline.tradeId(), baseline.orderId(),
+            baseline.side(), baseline.quantity(), baseline.price(), new BigDecimal("0.02"), baseline.realizedPnl(),
+            baseline.time(), baseline.commissionAsset());
+        var feeConflict = assertThrows(IllegalStateException.class,
+            () -> f.service().allocate(changedCommission, order(11L), 2L));
+        assertTrue(feeConflict.getMessage().contains("allocated_fee"));
+
         var changedPnl = new ExchangeGateway.TradeSnapshot(baseline.symbol(), baseline.tradeId(), baseline.orderId(),
             baseline.side(), baseline.quantity(), baseline.price(), baseline.commission(), new BigDecimal("0.01"),
             baseline.time(), baseline.commissionAsset());
