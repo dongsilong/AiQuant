@@ -204,6 +204,9 @@ public final class TradeCycleAssembler {
                                    List<Cycle> cycles, Map<String, Cycle> explicitCycles,
                                    boolean hedgeMode, String reconstructionSource) {
         Cycle target = cycleKey == null ? null : explicitCycles.get(cycleKey);
+        if (target != null && (!direction.equals(target.positionSide) || target.oneWay != !hedgeMode)) {
+            throw new IllegalStateException("开仓成交与已登记持仓周期的方向或持仓模式冲突");
+        }
         if (target != null && !target.active()) {
             throw new IllegalStateException("已结束的持仓周期标识被再次用于开仓");
         }
