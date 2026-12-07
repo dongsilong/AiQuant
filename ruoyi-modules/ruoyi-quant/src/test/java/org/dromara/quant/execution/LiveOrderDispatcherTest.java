@@ -71,6 +71,8 @@ class LiveOrderDispatcherTest {
         var bean = new SqlSessionFactoryBean();
         bean.setConfiguration(config);
         bean.setDataSource(source);
+        bean.setMapperLocations(new org.springframework.core.io.support.PathMatchingResourcePatternResolver()
+            .getResources("classpath*:mapper/quant/LiveOrderDispatchMapper.xml"));
         var mapper = new SqlSessionTemplate(Objects.requireNonNull(bean.getObject())).getMapper(LiveOrderDispatchMapper.class);
         var manager = new DataSourceTransactionManager(source);
         return new Fixture(new LiveOrderDispatcher(mapper, manager), new LiveOrderDispatcher(mapper, manager), mapper, jdbc);
