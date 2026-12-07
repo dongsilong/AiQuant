@@ -21,8 +21,15 @@ import java.io.InputStream;
 import java.sql.Connection;
 import java.sql.Statement;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @Tag("dev")
@@ -116,6 +123,56 @@ class TradeCycleProjectionMySqlIntegrationTest {
 
         service.projectNow(10L, "BTCUSDT");
         assertEquals(2, jdbc.queryForObject("SELECT COUNT(*) FROM quant_trade_cycle_fill", Integer.class));
+    }
+
+    @Test
+    void concurrentDirtyMarkDuringProjectionIsPreservedForNextRebuild() throws Exception {
+        JdbcTemplate jdbc = new JdbcTemplate(dataSource);
+        var mapper = sqlSession.getMapper(TradeCycleMapper.class);
+        var transaction = new org.springframework.transaction.support.TransactionTemplate(
+            new DataSourceTransactionManager(dataSource));
+        var service = new TradeCycleProjectionService(mapper, new DataSourceTransactionManager(dataSource));
+        mapper.markDirty(10L, "BTCUSDT");
+
+        try (var executor = Executors.newSingleThreadExecutor()) {
+            var started = new CountDownLatch(1);
+            var concurrentUpdate = new AtomicReference<Future<Integer>>();
+            transaction.executeWithoutResult(status -> {
+                var scope = mapper.lockScope(10L, "BTCUSDT");
+                assertEquals(1L, ((Number) scope.get("dirtyVersion")).longValue());
+
+                concurrentUpdate.set(executor.submit(() -> {
+                    started.countDown();
+                    return mapper.markDirty(10L, "BTCUSDT");
+                }));
+                try {
+                    assertTrue(started.await(5, TimeUnit.SECONDS));
+                    assertThrows(TimeoutException.class,
+                        () -> concurrentUpdate.get().get(200, TimeUnit.MILLISECONDS));
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException("等待并发 dirty 标记线程中断", interrupted);
+                }
+
+                assertEquals(1, mapper.completeProjection(10L, "BTCUSDT", 1L, 0, 0));
+            });
+
+            concurrentUpdate.get().get(5, TimeUnit.SECONDS);
+            assertEquals(2L, jdbc.queryForObject(
+                "SELECT dirty_version FROM quant_trade_cycle_scope WHERE credential_id=10 AND symbol='BTCUSDT'",
+                Long.class));
+            assertEquals(1L, jdbc.queryForObject(
+                "SELECT projected_version FROM quant_trade_cycle_scope WHERE credential_id=10 AND symbol='BTCUSDT'",
+                Long.class));
+
+            service.projectNow(10L, "BTCUSDT");
+            assertEquals(2L, jdbc.queryForObject(
+                "SELECT projected_version FROM quant_trade_cycle_scope WHERE credential_id=10 AND symbol='BTCUSDT'",
+                Long.class));
+            assertEquals("READY", jdbc.queryForObject(
+                "SELECT projection_status FROM quant_trade_cycle_scope WHERE credential_id=10 AND symbol='BTCUSDT'",
+                String.class));
+        }
     }
 
     private void insertFill(JdbcTemplate jdbc, long id, long tradeId, long orderId,
