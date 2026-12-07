@@ -4146,7 +4146,7 @@ CI 链接：https://github.com/dongsilong/AiQuant/actions/runs/47783743040
 - 阶段 6：实施 49.2%，验收 45.0%。
 - 12 阶段整体实施进度：54.1%（按 12 阶段等权）。
 - 12 阶段整体验收进度：53.8%（按 12 阶段等权）。
-- 下一步并行推进 6C/6D：6C 仍需在实际数据库运行只读审计；6D 已修复周期键方向/模式串用和历史游标跳过问题，新增投影事务单测及隔离 MySQL 端到端重建测试。Run #47824308820 已确认周期事务/算法/SQL 合同测试通过；Run #47825984654 的失败已定位为新增游标 Mapper 测试源码语法错误并在后续提交修复。Run #47828039449 因测试源码错误未进入用例执行；已在 b2ef1ccc 修正 import。Run #47829342437 正在执行；含新增真实 MySQL 并发 dirty 版本用例的 Run #47829949762 使用了随后发现的无效数据源构造函数，尚未作为有效验收结果；已在 6accb5c 修复。该修复对应的新 workflow run 仍待触发/执行，阶段 6D 验收进度维持 15%，不提前计入未完成测试。Trade ID 唯一范围和生产历史数据未证明前，不做猜测性索引调整。
+- 下一步并行推进 6C/6D：6C 仍需在实际数据库运行只读审计；6D 已修复周期键方向/模式串用和历史游标跳过问题，新增投影事务单测及隔离 MySQL 端到端重建测试。Run #47824308820 已确认周期事务/算法/SQL 合同测试通过；Run #47825984654 的失败已定位为新增游标 Mapper 测试源码语法错误并在后续提交修复。Run #47828039449 因测试源码错误未进入用例执行；已在 b2ef1ccc 修正 import。Run #47829342437 正在执行；含新增真实 MySQL 并发 dirty 版本用例的 Run #47829949762 已因测试源码的数据源构造函数错误失败，未执行测试；已在 6accb5c 修复。最新 Run #47830790503 正在执行修复后的 Maven 编译/测试，阶段 6D 验收进度维持 15%，不提前计入未完成测试。Trade ID 唯一范围和生产历史数据未证明前，不做猜测性索引调整。
 
 
 ### 6C 本轮核查与实施记录（2026-12-07）
@@ -4227,9 +4227,9 @@ CI 验证记录：Run #47820683721，head SHA `87a00343bf26f0118b466d46912bbe411
    - 已在提交 `b2ef1ccc12f8b5781ef92125556981a04695b6d0` 修正 import，使用 `org.mybatis.spring.transaction.SpringManagedTransactionFactory`。
    - CI Run #47829342437（head SHA `b2ef1ccc12f8b5781ef92125556981a04695b6d0`）已结束失败：测试源码中三处 `DriverManagerDataSource` 使用不存在的四参数构造函数，Maven 在 `testCompile` 阶段停止，尚未执行 MySQL 投影用例。
    - 在提交 `519f2d4552b88f29d0cacb79c4e50fc5a22fbf3d` 中，MySQL 集成测试新增 `concurrentDirtyMarkDuringProjectionIsPreservedForNextRebuild`：两个线程分别持有范围行锁和并发执行 `markDirty`，验证首次投影提交后 `dirty_version=2/projected_version=1`，第二次投影再将版本追平。
-   - CI Run #47829949762（head SHA `519f2d4552b88f29d0cacb79c4e50fc5a22fbf3d`）仍使用上述旧构造方式；截至本次核查 GitHub 仍显示运行中，不能将其作为新修复的验收结果。
+   - CI Run #47829949762（head SHA `519f2d4552b88f29d0cacb79c4e50fc5a22fbf3d`）已结束失败，确认同一组三处 `DriverManagerDataSource` 四参数构造函数编译错误；该 run 同样未进入测试执行阶段。
    - 已在提交 `6accb5c847900376cabe35d7d9d5649b55dd25ec` 修复：通过 `DriverManagerDataSource` 无参构造与 `setDriverClassName/setUrl/setUsername/setPassword` 完成配置，并由同一个测试 helper 供建库、业务测试连接和清理连接复用。
-   - 最新代码 CI 需以提交 `6accb5c847900376cabe35d7d9d5649b55dd25ec` 对应的后续 workflow run 为准；触发和测试结果取得前，6D 验收进度维持 15%。
+   - 包含该修复的 CI Run #47830790503（head SHA `6accb5c847900376cabe35d7d9d5649b55dd25ec`）已启动，当前 Maven 编译/测试步骤执行中；最终报告尚未取得，6D 验收进度维持 15%。
 
 4. **6D 尚未完成。**
    - 仍需最新 CI 验证本轮新增测试，并补足真实 MySQL 周期投影的重建/版本并发集成验证。
