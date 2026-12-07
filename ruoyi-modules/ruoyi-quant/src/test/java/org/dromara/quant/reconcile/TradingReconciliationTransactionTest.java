@@ -218,6 +218,87 @@ class TradingReconciliationTransactionTest {
     }
 
     @Test
+    void financialEventUsesOnlyExactBinanceTradeIdForStrategyAttribution() {
+        stubCommonFacts();
+        Instant eventTime = Instant.now().minusSeconds(3600).truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
+        when(incomeCursors.selectLastCompleteTo(1L)).thenReturn(
+            java.time.LocalDateTime.ofInstant(eventTime.minusSeconds(7200), java.time.ZoneOffset.UTC));
+        var income = new ExchangeGateway.IncomeSnapshot("BTCUSDT", "COMMISSION",
+            new BigDecimal("-0.025"), "USDT", 8805L, "commission", eventTime, 12345L);
+        when(gateway.queryIncomeHistory(any(), isNull(), isNull(), any(), anyLong())).thenReturn(List.of(income));
+        var sourceTrade = new org.dromara.quant.account.domain.QuantTrade();
+        sourceTrade.setCredentialId(1L);
+        sourceTrade.setSymbol("BTCUSDT");
+        sourceTrade.setExchangeTradeId(12345L);
+        sourceTrade.setStrategyId(30L);
+        sourceTrade.setStrategyInstanceId(40L);
+        when(trades.selectOne(any())).thenReturn(sourceTrade);
+        when(finance.selectVoOne(any())).thenReturn(null);
+        when(finance.insert(any(QuantFinancialEvent.class))).thenReturn(1);
+
+        service().reconcileCredential(credential(), 24);
+
+        var event = org.mockito.ArgumentCaptor.forClass(QuantFinancialEvent.class);
+        verify(finance).insert(event.capture());
+        assertEquals(12345L, event.getValue().getExchangeTradeId());
+        assertEquals(30L, event.getValue().getStrategyId());
+        assertEquals(40L, event.getValue().getStrategyInstanceId());
+        verify(trades).selectOne(any());
+    }
+
+    @Test
+    void financialEventDoesNotOverwriteConflictingExactTradeAttribution() {
+        stubCommonFacts();
+        Instant eventTime = Instant.now().minusSeconds(3600).truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
+        when(incomeCursors.selectLastCompleteTo(1L)).thenReturn(
+            java.time.LocalDateTime.ofInstant(eventTime.minusSeconds(7200), java.time.ZoneOffset.UTC));
+        var income = new ExchangeGateway.IncomeSnapshot("BTCUSDT", "COMMISSION",
+            new BigDecimal("-0.025"), "USDT", 8806L, "commission", eventTime, 12346L);
+        when(gateway.queryIncomeHistory(any(), isNull(), isNull(), any(), anyLong())).thenReturn(List.of(income));
+        var sourceTrade = new org.dromara.quant.account.domain.QuantTrade();
+        sourceTrade.setCredentialId(1L);
+        sourceTrade.setSymbol("BTCUSDT");
+        sourceTrade.setExchangeTradeId(12346L);
+        sourceTrade.setStrategyId(30L);
+        sourceTrade.setStrategyInstanceId(40L);
+        when(trades.selectOne(any())).thenReturn(sourceTrade);
+        var existing = new QuantFinancialEventVo();
+        existing.setId(100L);
+        existing.setCredentialId(1L);
+        existing.setSymbol("BTCUSDT");
+        existing.setEventType("COMMISSION");
+        existing.setAmount(new BigDecimal("-0.025"));
+        existing.setAsset("USDT");
+        existing.setExchangeTransactionId(8806L);
+        existing.setExchangeTradeId(12346L);
+        existing.setInfo("commission");
+        existing.setEventTime(java.time.LocalDateTime.ofInstant(eventTime, java.time.ZoneOffset.UTC));
+        existing.setStrategyId(99L);
+        existing.setStrategyInstanceId(40L);
+        when(finance.selectVoOne(any())).thenReturn(existing);
+
+        assertDoesNotThrow(() -> service().reconcileCredential(credential(), 24));
+
+        var reconcile = org.mockito.ArgumentCaptor.forClass(org.dromara.quant.reconcile.domain.QuantReconcileRecord.class);
+        verify(records).insert(reconcile.capture());
+        assertEquals("DEGRADED", reconcile.getValue().getResult());
+        assertTrue(reconcile.getValue().getDetailJson().contains("\\"financialLedgerConflict\\":true"));
+        verify(finance, never()).updateById(any(QuantFinancialEvent.class));
+        verify(incomeCursorService, never()).advance(eq(1L), any(java.time.LocalDateTime.class));
+    }
+
+    @Test
+    void incomeHistoryBootstrapUsesBinanceThreeMonthRetentionAndKeepsStoredCursor() {
+        Instant now = Instant.parse("2026-12-08T00:00:00Z");
+        assertEquals(now.atZone(java.time.ZoneOffset.UTC).minusMonths(3).toInstant(),
+            TradingReconciliationService.initialRetainedHistoryStart(now, null));
+
+        java.time.LocalDateTime cursor = java.time.LocalDateTime.parse("2026-11-01T12:34:56");
+        assertEquals(cursor.toInstant(java.time.ZoneOffset.UTC),
+            TradingReconciliationService.initialRetainedHistoryStart(now, cursor));
+    }
+
+    @Test
     void sameTransactionIdAcrossIncomeTypesPersistsAsSeparateFinancialEvents() {
         stubCommonFacts();
         Instant eventTime = Instant.now().minusSeconds(3600).truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
