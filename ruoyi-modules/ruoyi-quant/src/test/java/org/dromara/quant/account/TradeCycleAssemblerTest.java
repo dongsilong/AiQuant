@@ -215,6 +215,20 @@ class TradeCycleAssemblerTest {
         TradeCycleAssembler.Session missingMarker = TradeCycleAssembler.newSessionAfterOrderFillPreflight(951L);
         missingMarker.acceptBatch(List.of(fill(96L, 196L, "BUY", "LONG", "BOTH", false, "1")));
         assertThrows(IllegalStateException.class, missingMarker::finish);
+
+        TradeCycleAssembler.Session noMarker = TradeCycleAssembler.newSessionAfterOrderFillPreflight();
+        TradeCycleSourceFill legacyFillWithoutId = fill(97L, 197L, "BUY", "LONG", "BOTH", false, "1");
+        noMarker.acceptBatch(List.of(legacyFillWithoutId));
+        assertFalse(legacyFillWithoutId.getSourceConflict());
+        assertEquals(0, noMarker.finish().incompleteCount());
+
+        TradeCycleAssembler.Session duplicateMarker = TradeCycleAssembler.newSessionAfterOrderFillPreflight(952L);
+        TradeCycleSourceFill duplicateFirst = fill(98L, 198L, "BUY", "LONG", "BOTH", false, "1");
+        TradeCycleSourceFill duplicateSecond = fill(99L, 199L, "BUY", "LONG", "BOTH", false, "1");
+        duplicateFirst.setId(952L);
+        duplicateSecond.setId(952L);
+        assertThrows(IllegalArgumentException.class,
+            () -> duplicateMarker.acceptBatch(List.of(duplicateFirst, duplicateSecond)));
     }
 
     @Test
