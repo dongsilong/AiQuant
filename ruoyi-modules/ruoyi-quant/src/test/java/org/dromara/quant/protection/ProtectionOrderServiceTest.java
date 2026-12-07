@@ -2143,6 +2143,10 @@ class ProtectionOrderServiceTest {
 
         assertFalse(service.recheckProtectionDispatch(1L, "BTCUSDT", "create-key", local.getClientOrderId()));
 
+        assertEquals("FINISHED", local.getStatus());
+        assertEquals(0, local.getExecutedQuantity().compareTo(new BigDecimal("0.2")));
+        assertEquals(0, local.getActualFillPrice().compareTo(new BigDecimal("99")));
+        verify(mapper).updateById(local);
         verify(dispatcher, never()).recoveredFromExchange(any(), any(), any(), any(), any());
     }
 

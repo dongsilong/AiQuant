@@ -278,6 +278,11 @@ public class ProtectionOrderService {
                 ExchangeGateway.Credential credential = executionApplicationService.toCredential(
                     executionApplicationService.requireCredential(active.credentialId()));
                 Long terminalAlgoId = persistVerifiedTriggeredProtection(active.credentialId(), local, credential);
+                if (terminalAlgoId == null) {
+                    log.warn("保护单触发子订单仅部分成交，成交事实已保存但派发门禁继续阻断 accountId={} symbol={} dispatchKey={} clientAlgoId={}",
+                        active.credentialId(), active.symbol(), active.dispatchKey(), active.clientOrderId());
+                    return false;
+                }
                 boolean recovered = requireLiveDispatcher().recoveredFromExchange(active.credentialId(), active.symbol(),
                     active.dispatchKey(), active.clientOrderId(), terminalAlgoId);
                 if (!recovered) {
