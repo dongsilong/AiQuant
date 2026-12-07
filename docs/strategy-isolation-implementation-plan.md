@@ -4146,7 +4146,7 @@ CI 链接：https://github.com/dongsilong/AiQuant/actions/runs/47783743040
 - 阶段 6：实施 49.2%，验收 45.0%。
 - 12 阶段整体实施进度：54.1%（按 12 阶段等权）。
 - 12 阶段整体验收进度：53.8%（按 12 阶段等权）。
-- 下一步并行推进 6C/6D：6C 仍需在实际数据库运行只读审计；6D 已修复周期键方向/模式串用和历史游标跳过问题，新增投影事务单测及隔离 MySQL 端到端重建测试。Run #47824308820 已确认周期事务/算法/SQL 合同测试通过，游标 Mapper 缺 XML 的测试配置问题已修复；最新完整 CI Run #47825984654 尚未完成，结果取得前不提高 6D 验收进度。Trade ID 唯一范围和生产历史数据未证明前，不做猜测性索引调整。
+- 下一步并行推进 6C/6D：6C 仍需在实际数据库运行只读审计；6D 已修复周期键方向/模式串用和历史游标跳过问题，新增投影事务单测及隔离 MySQL 端到端重建测试。Run #47824308820 已确认周期事务/算法/SQL 合同测试通过；Run #47825984654 的失败已定位为新增游标 Mapper 测试源码语法错误并在后续提交修复。最新候选 Run #47828039449 正在执行，当前阶段 6D 验收进度维持 15%，不提前计入未完成测试。Trade ID 唯一范围和生产历史数据未证明前，不做猜测性索引调整。
 
 
 ### 6C 本轮核查与实施记录（2026-12-07）
@@ -4220,7 +4220,10 @@ CI 验证记录：Run #47820683721，head SHA `87a00343bf26f0118b466d46912bbe411
    - 新增 `TradeCycleProjectionMySqlIntegrationTest`：使用独立随机命名的 MySQL 测试数据库，加载正式 `TradeCycleMapper.xml`，插入两笔真实格式的 `quant_trade` / `quant_strategy_order_intent` 成交，调用生产 `TradeCycleProjectionService`，核验周期聚合、两笔 fill 分配、dirty/projected version 推进、重建替换及版本已追平后的幂等行为。测试结束删除独立测试数据库，不读写 `quantdb` 业务夹具。
    - 将 MySQL 集成测试加入 Maven `testIncludes` 和 GitHub Actions `-Dtest` 清单；启用依赖 CI 提供的 `QUANT_MYSQL_URL`。
    - 失败记录：Run #47824308820 共 582 项中 1 项错误，唯一错误为游标 Mapper XML 未加载；同一运行的 `TradeCycleProjectionServiceTest` 3/3、`TradeCycleMapperSqlContractTest` 1/1、`TradeCycleAssemblerTest` 7/7 通过。Run #47823621238 / #47823469701 的失败也已定位为旧测试 XML 断言与 Mapper 配置未加载，不是生产账本逻辑测试失败。
-   - 最新合并上述改动的 CI Run #47825984654（head SHA `3e65819607e6f7077cc2e8d9845cef4a75f82430`）仍在执行；MySQL 集成测试代码已提交但尚未计入验收通过数量。
+   - CI Run #47825984654（head SHA `3e65819607e6f7077cc2e8d9845cef4a75f82430`）已结束并失败：Maven `testCompile` 在 `StrategyFillSyncCursorMapperTest.java:32` 报 Java 字符串语法错误；该次运行没有进入测试执行阶段，因此不能据此判定 MySQL 投影 SQL 失败。
+   - 提交 `44bd0187952b3dd0e8f3dded332800ee1dd9aa34` 已把 H2 `UTC_TIMESTAMP` alias DDL 改为 Java text block，修复该编译错误。
+   - 提交 `38289103829adc41e5b134ed8cac5e33c9a1ac51` 将 MySQL 投影测试库的周期/成交金额列精度对齐正式 `quant_db_表结构.sql` 的 `DECIMAL(20,10)`，并验证聚合开仓名义金额；提交 `84d098eb0a35737bbf2bae589ecbe0e4091a3fb4` 将 `markDirty` 检查改为读取持久化 `dirty_version`，不依赖 upsert affected-row count。
+   - 最新候选 CI Run #47828039449（head SHA `84d098eb0a35737bbf2bae589ecbe0e4091a3fb4`）尚在 Maven 编译/测试阶段；其结果取得前不提高 6D 验收进度。
 
 4. **6D 尚未完成。**
    - 仍需最新 CI 验证本轮新增测试，并补足真实 MySQL 周期投影的重建/版本并发集成验证。
