@@ -2147,8 +2147,7 @@ class StrategyRuntimeSafetyTest {
                     any(), any(), any(), any(), eq("EXCHANGE_PROTECTION"), any(), any());
                 verify(f.protection).cancelActiveProtectionOrders(3L, 4L, true);
                 verify(stateService).markClosed(state);
-                assertNull(ReflectionTestUtils.getField(f.service, "activeRuntimes") instanceof java.util.Map<?, ?> runtimes
-                    ? ((java.util.Map<?, ?>) runtimes).get(999L) : null);
+                assertNull(ReflectionTestUtils.getField(f.runtime, "state"));
             } else {
                 assertEquals("EXIT_PENDING", state.getStatus());
                 assertEquals("MANUAL_CLOSE", state.getPendingAction());
