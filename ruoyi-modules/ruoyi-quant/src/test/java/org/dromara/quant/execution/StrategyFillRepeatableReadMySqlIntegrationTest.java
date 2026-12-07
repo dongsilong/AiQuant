@@ -45,9 +45,12 @@ class StrategyFillRepeatableReadMySqlIntegrationTest {
 
     @BeforeEach
     void setUp() throws Exception {
-        dataSource = new DriverManagerDataSource("com.mysql.cj.jdbc.Driver",
-            System.getenv("QUANT_MYSQL_URL"), System.getenv("QUANT_MYSQL_USER"),
-            System.getenv("QUANT_MYSQL_PASSWORD"));
+        var mysql = new DriverManagerDataSource();
+        mysql.setDriverClassName("com.mysql.cj.jdbc.Driver");
+        mysql.setUrl(System.getenv("QUANT_MYSQL_URL"));
+        mysql.setUsername(System.getenv("QUANT_MYSQL_USER"));
+        mysql.setPassword(System.getenv("QUANT_MYSQL_PASSWORD"));
+        dataSource = mysql;
         jdbc = new JdbcTemplate(dataSource);
         var configuration = new Configuration();
         configuration.addMapper(StrategyFillJournalMapper.class);
@@ -55,9 +58,10 @@ class StrategyFillRepeatableReadMySqlIntegrationTest {
         var factory = new SqlSessionFactoryBean();
         factory.setDataSource(dataSource);
         factory.setConfiguration(configuration);
-        factory.setMapperLocations(new PathMatchingResourcePatternResolver().getResources(
-            "classpath*:mapper/quant/StrategyFillJournalMapper.xml",
-            "classpath*:mapper/quant/StrategyFillAllocationMapper.xml"));
+        var resources = new PathMatchingResourcePatternResolver();
+        factory.setMapperLocations(
+            resources.getResource("classpath:mapper/quant/StrategyFillJournalMapper.xml"),
+            resources.getResource("classpath:mapper/quant/StrategyFillAllocationMapper.xml"));
         var session = new SqlSessionTemplate(Objects.requireNonNull(factory.getObject()));
         journal = session.getMapper(StrategyFillJournalMapper.class);
         allocations = session.getMapper(StrategyFillAllocationMapper.class);
@@ -148,7 +152,7 @@ class StrategyFillRepeatableReadMySqlIntegrationTest {
 
     private StrategyFillJournalRecord journalRecord(long id) {
         var record = new StrategyFillJournalRecord();
-        record.setId(id);
+        record.setId(CREDENTIAL_ID + 10L + id);
         record.setCredentialId(CREDENTIAL_ID);
         record.setSymbol(SYMBOL);
         record.setExchangeTradeId(JOURNAL_TRADE_ID);
