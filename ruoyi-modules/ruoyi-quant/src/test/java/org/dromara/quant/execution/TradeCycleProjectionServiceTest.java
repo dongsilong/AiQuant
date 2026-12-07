@@ -100,6 +100,31 @@ class TradeCycleProjectionServiceTest {
     }
 
     @Test
+    void rejectsOversizedProjectionBeforeDeletingExistingProjection() {
+        stubPendingScope();
+        when(mapper.countSourceFills(1L, "BTCUSDT")).thenAnswer(call -> {
+            assertTrue(TransactionSynchronizationManager.isActualTransactionActive());
+            return 100_001L;
+        });
+        when(mapper.markFailed(eq(1L), eq("BTCUSDT"), anyString())).thenAnswer(call -> {
+            assertFalse(TransactionSynchronizationManager.isActualTransactionActive());
+            assertTrue(((String) call.getArgument(2)).contains("100000"));
+            return 1;
+        });
+
+        service().projectPendingScopes();
+
+        verify(mapper).countSourceFills(1L, "BTCUSDT");
+        verify(mapper, never()).selectSourceFills(anyLong(), anyString());
+        verify(mapper, never()).deleteCycleFills(anyLong(), anyString());
+        verify(mapper, never()).deleteCycles(anyLong(), anyString());
+        verify(mapper, never()).insertCycle(any());
+        verify(mapper, never()).insertCycleFill(any());
+        verify(mapper, never()).completeProjection(anyLong(), anyString(), anyLong(), anyInt(), anyInt());
+        verify(mapper).markFailed(eq(1L), eq("BTCUSDT"), argThat(reason -> reason.contains("100000")));
+    }
+
+    @Test
     void skipsRebuildWhenDirtyVersionIsAlreadyProjected() {
         when(mapper.selectPendingScopes(20)).thenReturn(List.of(Map.of("credentialId", 1L, "symbol", "BTCUSDT")));
         when(mapper.lockScope(1L, "BTCUSDT")).thenReturn(Map.of("dirtyVersion", 3L, "projectedVersion", 3L));
