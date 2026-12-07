@@ -306,6 +306,23 @@ class ProtectionOrderJournalServiceTest {
     }
 
     @Test
+    void reducedAlgoQuantityAcceptsExactTerminalPartialChildAfterPriorProtectionFill() {
+        var parent = local();
+        parent.setQuantity(new BigDecimal("2"));
+        var algo = new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 81L, "QFTP_test", "FINISHED", "SELL", "BOTH",
+            "TAKE_PROFIT_MARKET", new BigDecimal("1.5"), BigDecimal.TEN, Instant.now(), new BigDecimal("0.4"),
+            true, false, 91L, BigDecimal.TEN);
+        var partialTerminalChild = new ExchangeGateway.OrderSnapshot("BTCUSDT", 91L, "child-client", "SELL", "MARKET", "EXPIRED",
+            BigDecimal.ZERO, new BigDecimal("1.5"), new BigDecimal("0.4"), Instant.now(), BigDecimal.TEN);
+        when(orders.insert(any(QuantOrder.class))).thenReturn(1);
+
+        assertTrue(journal.bindChild(credential, parent, algo, partialTerminalChild, new BigDecimal("0.5")));
+
+        verify(orders).insert(argThat(order -> order.getExecutedQuantity().compareTo(new BigDecimal("0.4")) == 0
+            && "PROTECTION_CHILD:71:91".equals(order.getIdempotencyKey())));
+    }
+
+    @Test
     void reducedAlgoQuantityIsRejectedWhenPriorCycleFillsDoNotExplainTheRemainder() {
         var parent = local();
         parent.setQuantity(new BigDecimal("2"));
