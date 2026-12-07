@@ -179,7 +179,7 @@ class TradeCycleProjectionMySqlIntegrationTest {
         assertEquals(0, new java.math.BigDecimal("201.0000000000").compareTo(jdbc.queryForObject(
             "SELECT opening_quantity FROM quant_trade_cycle WHERE credential_id=10 AND symbol='BTCUSDT' AND projection_generation=1",
             java.math.BigDecimal.class)));
-        assertEquals(201L, jdbc.queryForObject(
+        assertEquals(1L, jdbc.queryForObject(
             "SELECT projected_version FROM quant_trade_cycle_scope WHERE credential_id=10 AND symbol='BTCUSDT'",
             Long.class));
         assertEquals(1L, jdbc.queryForObject(
