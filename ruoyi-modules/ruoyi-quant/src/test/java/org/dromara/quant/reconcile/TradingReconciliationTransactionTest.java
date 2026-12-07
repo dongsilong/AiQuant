@@ -185,6 +185,8 @@ class TradingReconciliationTransactionTest {
     void financialEventInsertCommitsBeforeIncomeCursorAdvancesAndLeavesUnknownStrategyAttributionNull() {
         stubCommonFacts();
         Instant eventTime = Instant.now().minusSeconds(3600).truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
+        when(incomeCursors.selectLastCompleteTo(1L)).thenReturn(
+            java.time.LocalDateTime.ofInstant(eventTime.minusSeconds(7200), java.time.ZoneOffset.UTC));
         var income = new ExchangeGateway.IncomeSnapshot("BTCUSDT", "FUNDING_FEE",
             new BigDecimal("-0.125"), "USDT", 8801L, "funding", eventTime);
         when(gateway.queryIncomeHistory(any(), isNull(), isNull(), any(), anyLong())).thenReturn(List.of(income));
@@ -218,6 +220,8 @@ class TradingReconciliationTransactionTest {
     void conflictingFinancialEventIsRecordedAsDegradedAndDoesNotAdvanceIncomeCursor() {
         stubCommonFacts();
         Instant eventTime = Instant.now().minusSeconds(3600).truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
+        when(incomeCursors.selectLastCompleteTo(1L)).thenReturn(
+            java.time.LocalDateTime.ofInstant(eventTime.minusSeconds(7200), java.time.ZoneOffset.UTC));
         var income = new ExchangeGateway.IncomeSnapshot("BTCUSDT", "COMMISSION",
             new BigDecimal("-0.125"), "USDT", 8802L, "commission", eventTime);
         var existing = new QuantFinancialEventVo();
