@@ -225,6 +225,10 @@ WHERE credential_id=#{credentialId} AND symbol=#{symbol}
     <select id="countCycles" resultType="long" timeout="5">
         SELECT COUNT(*)
         FROM quant_trade_cycle c
+        INNER JOIN quant_trade_cycle_scope s
+            ON s.credential_id=c.credential_id
+            AND s.symbol=c.symbol
+            AND s.active_projection_generation=c.projection_generation
         WHERE c.credential_id IN
         <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
         <if test="symbol != null">AND c.symbol=#{symbol}</if>
@@ -272,12 +276,17 @@ WHERE credential_id=#{credentialId} AND symbol=#{symbol}
             DATE_FORMAT(c.closed_at, '%Y-%m-%dT%H:%i:%sZ') AS closedAt,
             c.fill_count AS fillCount
         FROM quant_trade_cycle c
+        INNER JOIN quant_trade_cycle_scope s
+            ON s.credential_id=c.credential_id
+            AND s.symbol=c.symbol
+            AND s.active_projection_generation=c.projection_generation
         INNER JOIN quant_credential q ON q.id=c.credential_id
         LEFT JOIN quant_trade_cycle_fill last_close_fill
             ON last_close_fill.id=(
                 SELECT f.id
                 FROM quant_trade_cycle_fill f
                 WHERE f.cycle_id=c.id
+                  AND f.projection_generation=c.projection_generation
                   AND f.fill_role='CLOSE'
                 ORDER BY f.trade_time DESC,f.id DESC
                 LIMIT 1
@@ -318,6 +327,10 @@ WHERE credential_id=#{credentialId} AND symbol=#{symbol}
     <select id="countInferredCycles" resultType="int" timeout="5">
         SELECT COUNT(*)
         FROM quant_trade_cycle c
+        INNER JOIN quant_trade_cycle_scope s
+            ON s.credential_id=c.credential_id
+            AND s.symbol=c.symbol
+            AND s.active_projection_generation=c.projection_generation
         WHERE c.credential_id IN
         <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
         AND c.reconstruction_source='INFERRED'
