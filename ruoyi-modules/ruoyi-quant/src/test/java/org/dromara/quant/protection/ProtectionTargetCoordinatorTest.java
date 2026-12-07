@@ -77,6 +77,84 @@ class ProtectionTargetCoordinatorTest {
     }
 
     @Test
+    void concurrentNodesCompeteForOneProtectionTargetLease() throws Exception {
+        var f = fixture();
+        var ready = new java.util.concurrent.CountDownLatch(2);
+        var start = new java.util.concurrent.CountDownLatch(1);
+        var winner = new java.util.concurrent.atomic.AtomicReference<ProtectionTargetCoordinator.Lease>();
+        var acquired = new java.util.concurrent.atomic.AtomicInteger();
+        var executor = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            java.util.concurrent.Callable<Void> claim = () -> {
+                ready.countDown();
+                assertTrue(start.await(3, java.util.concurrent.TimeUnit.SECONDS));
+                try {
+                    var lease = f.first.acquire(1L, f.position, "STEP_TP");
+                    if (winner.compareAndSet(null, lease)) {
+                        acquired.incrementAndGet();
+                    } else {
+                        lease.close();
+                    }
+                } catch (IllegalStateException rejected) {
+                    assertEquals("保护目标正在同步，等待原目标恢复", rejected.getMessage());
+                }
+                return null;
+            };
+            var first = executor.submit(claim);
+            var second = executor.submit(claim);
+            assertTrue(ready.await(3, java.util.concurrent.TimeUnit.SECONDS));
+            start.countDown();
+            first.get(5, java.util.concurrent.TimeUnit.SECONDS);
+            second.get(5, java.util.concurrent.TimeUnit.SECONDS);
+
+            assertEquals(1, acquired.get(), "同一持仓周期/保护类型只能由一个节点取得写租约");
+            assertNotNull(winner.get());
+            winner.get().check();
+        } finally {
+            start.countDown();
+            var lease = winner.get();
+            if (lease != null) {
+                lease.close();
+            }
+            executor.shutdownNow();
+        }
+        try (var recovered = f.second.acquire(1L, f.position, "STEP_TP")) {
+            recovered.check();
+        }
+    }
+
+    @Test
+    void expiredLeaseCanBeTakenOverAndNewNodeRecoversPendingIntent() {
+        var f = fixture();
+        var oldOwner = f.first.acquire(1L, f.position, "STEP_TP");
+        try {
+            var pending = order(1);
+            oldOwner.prepare(pending, 2, null,
+                row -> f.jdbc.update("INSERT INTO test_order VALUES (?,?)", row.getId(), row.getClientOrderId()));
+            assertEquals(1L, oldOwner.state().pendingOrderId());
+
+            f.jdbc.update("UPDATE quant_protection_target SET lease_until=DATEADD('SECOND', -1, CURRENT_TIMESTAMP)");
+            try (var newOwner = f.second.acquire(1L, f.position, "STEP_TP")) {
+                assertThrows(IllegalStateException.class, oldOwner::check);
+                oldOwner.close();
+
+                newOwner.check();
+                assertEquals(1L, newOwner.state().pendingOrderId(),
+                    "租约接管后必须恢复旧节点持久化的待确认保护意图");
+                assertThrows(ProtectionTargetCoordinator.PendingTargetException.class,
+                    () -> newOwner.prepare(order(2), 3, null, row -> fail("不得为旧 pending 意图创建第二张保护单")));
+
+                newOwner.confirmed(pending, 2);
+                assertEquals(1L, newOwner.state().currentOrderId());
+                assertNull(newOwner.state().pendingOrderId());
+                assertEquals(2, newOwner.state().confirmedStep());
+            }
+        } finally {
+            oldOwner.close();
+        }
+    }
+
+    @Test
     void definitelyNotSentRetryReusesTheSameTargetVersionAndIntent() {
         var f = fixture();
         try (var lease = f.first.acquire(1L, f.position, "STEP_TP")) {
