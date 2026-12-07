@@ -80,7 +80,10 @@ class TradeCycleProjectionMySqlIntegrationTest {
         var mapper = sqlSession.getMapper(TradeCycleMapper.class);
         var service = new TradeCycleProjectionService(mapper, new DataSourceTransactionManager(dataSource));
 
-        assertEquals(1, mapper.markDirty(10L, "BTCUSDT"));
+        mapper.markDirty(10L, "BTCUSDT");
+        assertEquals(1, jdbc.queryForObject(
+            "SELECT dirty_version FROM quant_trade_cycle_scope WHERE credential_id=10 AND symbol='BTCUSDT'",
+            Long.class));
         service.projectNow(10L, "BTCUSDT");
 
         assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM quant_trade_cycle", Integer.class));
@@ -94,7 +97,10 @@ class TradeCycleProjectionMySqlIntegrationTest {
         assertEquals("OPEN", jdbc.queryForObject("SELECT status FROM quant_trade_cycle", String.class));
 
         insertFill(jdbc, 2L, 102L, 202L, "0.5000000000", "120.0000000000", cycleKey);
-        assertEquals(1, mapper.markDirty(10L, "BTCUSDT"));
+        mapper.markDirty(10L, "BTCUSDT");
+        assertEquals(2, jdbc.queryForObject(
+            "SELECT dirty_version FROM quant_trade_cycle_scope WHERE credential_id=10 AND symbol='BTCUSDT'",
+            Long.class));
         service.projectNow(10L, "BTCUSDT");
 
         assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM quant_trade_cycle", Integer.class));
