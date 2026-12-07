@@ -164,6 +164,31 @@ class TradeCycleProjectionServiceTest {
     }
 
     @Test
+    void cleansInactiveGenerationsUnderScopeLockInBoundedBatches() {
+        when(mapper.selectScopesWithInactiveGenerations(20))
+            .thenReturn(List.of(Map.of("credentialId", 1L, "symbol", "BTCUSDT")));
+        when(mapper.lockScope(1L, "BTCUSDT")).thenAnswer(call -> {
+            assertTrue(TransactionSynchronizationManager.isActualTransactionActive());
+            return Map.of("activeGeneration", 3L, "buildGeneration", 4L);
+        });
+        when(mapper.deleteInactiveCycleFillsBatch(1L, "BTCUSDT", 1000)).thenAnswer(call -> {
+            assertTrue(TransactionSynchronizationManager.isActualTransactionActive());
+            return 1000;
+        });
+        when(mapper.deleteInactiveCyclesBatch(1L, "BTCUSDT", 1000)).thenAnswer(call -> {
+            assertTrue(TransactionSynchronizationManager.isActualTransactionActive());
+            return 1000;
+        });
+
+        service().cleanupInactiveGenerations();
+
+        verify(mapper).selectScopesWithInactiveGenerations(20);
+        verify(mapper).lockScope(1L, "BTCUSDT");
+        verify(mapper).deleteInactiveCycleFillsBatch(1L, "BTCUSDT", 1000);
+        verify(mapper).deleteInactiveCyclesBatch(1L, "BTCUSDT", 1000);
+    }
+
+    @Test
     void skipsBuildWhenDirtyVersionIsAlreadyProjected() {
         when(mapper.selectPendingScopes(20))
             .thenReturn(List.of(Map.of("credentialId", 1L, "symbol", "BTCUSDT")));
