@@ -21,6 +21,8 @@ public interface TradeCycleMapper {
 
     long countSourceFills(@Param("credentialId") Long credentialId, @Param("symbol") String symbol);
 
+    Long selectFirstInconsistentOrderFillId(@Param("credentialId") Long credentialId, @Param("symbol") String symbol);
+
     List<TradeCycleSourceFill> selectSourceFills(@Param("credentialId") Long credentialId, @Param("symbol") String symbol);
 
     int deleteCycleFills(@Param("credentialId") Long credentialId, @Param("symbol") String symbol);
