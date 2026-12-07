@@ -19,8 +19,6 @@ class ProtectionTargetCoordinatorTest {
     private Fixture fixture() {
         var source = new DriverManagerDataSource("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE", "sa", "");
         var jdbc = new JdbcTemplate(source);
-        String mapperXml = new String(new ClassPathResource("mapper/quant/ProtectionTargetMapper.xml").getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8)
-            .replace("UTC_TIMESTAMP()", "CURRENT_TIMESTAMP");
         jdbc.execute("CREATE TABLE quant_protection_target (target_key VARCHAR(64) PRIMARY KEY, credential_id BIGINT NOT NULL, position_id BIGINT NOT NULL, position_cycle_key " +
             "VARCHAR(36) NOT NULL, position_side VARCHAR(8) NOT NULL, protection_type VARCHAR(24) NOT NULL, target_version BIGINT DEFAULT 0 NOT NULL, step_index INT DEFAULT 0 " +
             "NOT NULL, confirmed_step INT DEFAULT 0 NOT NULL, quantity DECIMAL(32,16), trigger_price DECIMAL(32,16), order_type VARCHAR(32), current_order_id BIGINT, " +
@@ -31,6 +29,8 @@ class ProtectionTargetCoordinatorTest {
         position.setPositionSide("LONG");
         position.setProtectionCycleKey(UUID.randomUUID().toString());
         try {
+            String mapperXml = new String(new ClassPathResource("mapper/quant/ProtectionTargetMapper.xml").getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8)
+                .replace("UTC_TIMESTAMP()", "CURRENT_TIMESTAMP");
             var configuration = new org.apache.ibatis.session.Configuration();
             configuration.addMapper(org.dromara.quant.protection.mapper.ProtectionTargetMapper.class);
             var factoryBean = new org.mybatis.spring.SqlSessionFactoryBean();
