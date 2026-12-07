@@ -90,6 +90,59 @@ class ProtectionOrderJournalServiceTest {
     }
 
     @Test
+    void confirmedFillReturnsEveryExactChildOrderForAnAggregatedPositionDecrease() {
+        var first = local();
+        first.setStatus("FINISHED");
+        first.setExecutedQuantity(new BigDecimal("0.6"));
+        first.setTriggerTimeEpochMillis(Instant.parse("2026-12-06T01:00:00Z").toEpochMilli());
+
+        var second = local();
+        second.setId(72L);
+        second.setExchangeOrderId(82L);
+        second.setClientOrderId("QSTEP_test");
+        second.setStatus("FINISHED");
+        second.setExecutedQuantity(new BigDecimal("0.4"));
+        second.setTriggerTimeEpochMillis(Instant.parse("2026-12-06T01:01:00Z").toEpochMilli());
+
+        var firstChild = new QuantOrder();
+        firstChild.setExchangeOrderId(91L);
+        firstChild.setIdempotencyKey("PROTECTION_CHILD:71:91");
+        firstChild.setStatus("FILLED");
+        firstChild.setOriginalQuantity(new BigDecimal("0.6"));
+        firstChild.setExecutedQuantity(new BigDecimal("0.6"));
+        firstChild.setAveragePrice(new BigDecimal("100"));
+        firstChild.setSide("SELL");
+        firstChild.setPositionSide("BOTH");
+        firstChild.setReduceOnly(true);
+        firstChild.setClosePosition(false);
+        firstChild.setExchangeCreatedAt(java.time.LocalDateTime.of(2026, 12, 6, 1, 0));
+
+        var secondChild = new QuantOrder();
+        secondChild.setExchangeOrderId(92L);
+        secondChild.setIdempotencyKey("PROTECTION_CHILD:72:92");
+        secondChild.setStatus("FILLED");
+        secondChild.setOriginalQuantity(new BigDecimal("0.4"));
+        secondChild.setExecutedQuantity(new BigDecimal("0.4"));
+        secondChild.setAveragePrice(new BigDecimal("102"));
+        secondChild.setSide("SELL");
+        secondChild.setPositionSide("BOTH");
+        secondChild.setReduceOnly(true);
+        secondChild.setClosePosition(false);
+        secondChild.setExchangeCreatedAt(java.time.LocalDateTime.of(2026, 12, 6, 1, 1));
+
+        when(protections.selectList(any())).thenReturn(List.of(first, second));
+        when(orders.selectList(any())).thenReturn(List.of(firstChild), List.of(secondChild));
+
+        var fill = journal.confirmedFillSince(1L, 51L, "cycle-a", "BTCUSDT", "LONG",
+            java.time.LocalDateTime.of(2026, 12, 6, 0, 59), BigDecimal.ONE);
+
+        assertNotNull(fill);
+        assertEquals(BigDecimal.ONE, fill.quantity());
+        assertEquals(new BigDecimal("100.8000000000000000"), fill.averagePrice());
+        assertEquals(List.of(91L, 92L), fill.orderIds());
+    }
+
+    @Test
     void confirmedFillDoesNotAttributeQuantityMismatchOrOldFill() {
         var protection = local();
         protection.setStatus("FINISHED");
