@@ -3960,3 +3960,86 @@ CI 链接：https://github.com/dongsilong/AiQuant/actions/runs/47783743040
 - 12 阶段整体实施进度：53.2%（按 12 阶段等权）。
 - 12 阶段整体验收进度：53.1%（按 12 阶段等权）。
 - 下一步继续 6C：核对 `quant_trade`、原始成交日志和分配账本间的财务字段补齐规则与冲突处理；Binance tradeId 唯一范围没有证据前不修改现有唯一索引，也不把未连接生产数据库的历史数据核验计作完成。
+
+
+## 5BQ. 阶段 6C MySQL REPEATABLE READ 竞争读回修复（2026-12-07）
+
+### 问题与原因
+
+阶段 6C 已有的原始成交日志与策略成交分配代码都捕获了 `DuplicateKeyException`，随后再普通查询唯一键胜出行。但线上 MySQL 常见默认隔离级别为 REPEATABLE READ：事务先前的普通 SELECT 可能已经建立一致性读快照；若另一节点随后插入并提交同一成交，当前事务的 INSERT 会因唯一键冲突而失败，但 catch 分支再次普通 SELECT 仍可能读取旧快照，看不到刚提交的胜出行，从而错误地将已存在的唯一键记录判断成“未找到”。
+
+此外，原始成交日志在执行 `enrichMissingFacts` 后普通读回，也不能保证观察到另一个事务刚补齐的最新字段；若不读取最新事实，归属逻辑可能基于旧快照继续执行。
+
+### 已实施的最小修复
+
+**原始成交日志**
+
+- `StrategyFillJournalMapper` 新增 `selectByKeyForUpdate(credentialId, symbol, tradeId)`。
+- Mapper XML 按现有原始日志唯一键 `credential_id + symbol + exchange_trade_id` 执行精确 `SELECT ... FOR UPDATE`。
+- `StrategyFillJournalService.capture()` 遇到原始成交 INSERT 唯一键竞争时，改用该当前读获取胜出行。
+- `enrichExisting()` 执行 NULL 字段补齐 SQL 后，也使用该当前读重新读取最新记录，再次比对不可变字段；若并发期间出现冲突则保留原始事实并标记 CONFLICT。
+- 首次普通查询仍保持无锁；仅在已有事实补齐/竞争恢复路径加锁，避免扩大正常路径锁范围。
+
+**策略成交分配账本**
+
+- `StrategyFillAllocationMapper` 新增 `getAllocationForUpdate(credentialId, symbol, tradeId)`。
+- Mapper XML 按现有分配唯一键 `credential_id + symbol + exchange_trade_id` 执行精确 `SELECT ... FOR UPDATE`。
+- `StrategyFillAllocationService.allocate()` 在 INSERT 遇到 DuplicateKeyException 后，改用该当前读读取胜出分配，再核验策略、实例、订单、持仓方向、开平仓角色、周期、方向、时间、数量、价格、手续费、手续费资产及已实现盈亏。
+- 普通首次读取继续使用原有 `getAllocation()`，竞争后才执行当前读。
+
+### 新增及调整的测试
+
+- `StrategyFillJournalServiceTest`：既有“重复插入竞争后补齐原始事实”用例改为模拟胜出行由 `selectByKeyForUpdate` 返回；新增 Mapper SQL 契约，检查读取键含 credentialId、symbol、tradeId 且 SQL 包含 `FOR UPDATE`。
+- `StrategyFillAllocationServiceTest`：两条 DuplicateKeyException 竞争用例分别 stub `getAllocationForUpdate`；新增 Mapper SQL 契约，检查账户、symbol、tradeId 三个键和 `FOR UPDATE`。
+- 这组单测模拟唯一键竞争后的读取返回和不可变事实核验，并检查真实 Mapper XML；尚未通过两个独立 MySQL 事务执行端到端并发压力测试。Run 使用 MySQL 8.4 初始化集成环境，但本次两个新锁读分支的并发模拟本身仍是 Mockito + SQL 契约测试，不能夸大成实际双事务竞态已实测。
+
+### 最终验收
+
+- Run #890：ID `47800268478`，SHA `7cd052d3b9fb5f465ceabe2ba17f443396abe786`，GitHub Actions `SUCCESS`。
+- 定向 Maven 回归：554/554 通过；Failures=0、Errors=0、Skipped=0；`BUILD SUCCESS`。
+- `StrategyFillJournalServiceTest`：9/9。
+- `StrategyFillAllocationServiceTest`：10/10（原 7 项，加两项唯一键竞争用例及一个 Mapper 当前读 SQL 契约）。
+- 跨交易对账户级成交唯一键冲突用例：1/1。
+- 同批 6B 订单回归继续全部通过：`OrderLedgerMonotonicTest` 11/11、`LiveOrderDispatcherTest` 22/22、`StrategyOrderAcceptanceJournalTest` 4/4、`StrategyOrderIntentServiceTest` 8/8、`StrategyOrderCrashRecoveryServiceTest` 4/4、`ExecutionStatusTransitionTest` 5/5。
+- `StrategyFillReplayServiceTest` 5/5、`ProtectionOrderServiceTest` 143/143、`KlineSlopeRateStrategyTest` 33/33。
+- CI：https://github.com/dongsilong/AiQuant/actions/runs/47800268478
+
+### 6C 当前范围和未完成项
+
+- 原始成交日志重复插入补齐、主成交账户级唯一键跨 symbol 冲突隔离、策略分配唯一键竞争以及 MySQL RR 下重复键当前读恢复均已有定向测试。
+- Binance tradeId 是否账户全局唯一仍未获得官方明确保证；生产历史成交数据未连接核验。因此当前 `quant_trade` 账户级唯一索引继续保留，冲突按 LIVE 原始事实隔离处理。
+- 尚未完成真实双连接 MySQL RR 并发集成压力测试、生产历史重复 tradeId/冲突积压查询，以及更完整的主成交/原始日志/策略分配跨账本财务对账。
+
+### 更新后的阶段 6 子任务
+
+| 子任务 | 工作内容 | 实施进度 | 验收进度 | 状态 |
+|---|---|---:|---:|---|
+| 6A | 订单、成交、执行记录、周期和日志数据模型/调用链盘点 | 100% | 100% | 已完成 |
+| 6B | 订单身份、幂等、受理/UNKNOWN、状态单调性及部分成交 | 100% | 100% | 已完成（Run #862） |
+| 6C | 原始成交、不可变成交、重复去重与策略归属 | 35% | 30% | 重复写入补齐、跨 symbol 冲突隔离、分配幂等及 RR 当前读已定向验收 |
+| 6D | 交易周期投影、重建、历史对账和游标恢复 | 0% | 0% | 未开始 |
+| 6E | 财务事件、决策日志、执行事实日志职责边界 | 0% | 0% | 未开始 |
+| 6F | 阶段 6 数据兼容、集成回归及最终验收 | 0% | 0% | 未开始 |
+
+### 最新全部 12 阶段进度
+
+| 阶段 | 工作内容 | 实施进度 | 验收进度 | 状态 |
+|---|---|---:|---:|---|
+| 0 | 基线盘点 | 100% | 100% | 已完成 |
+| 1 | 分支与回归保护 | 100% | 100% | 已完成 |
+| 2 | 策略边界与最小契约 | 100% | 100% | 已完成 |
+| 3 | 统一开仓生命周期 | 100% | 100% | 已完成 |
+| 4 | 统一平仓生命周期 | 100% | 100% | 已完成 |
+| 5 | 保护单执行与管理 | 100% | 100% | 已完成（Run #845） |
+| 6 | 订单、成交、账本和日志 | 39.2% | 38.3% | 进行中；6A、6B 完成，6C 部分完成 |
+| 7 | 统一通知 | 0% | 0% | 未开始 |
+| 8 | 公共恢复与策略恢复 | 0% | 0% | 未开始 |
+| 9 | 后端策略隔离收口 | 0% | 0% | 未开始 |
+| 10 | UI 适配 | 0% | 0% | 未开始 |
+| 11 | 全量测试与上线验收 | 0% | 0% | 未开始 |
+
+- 阶段 5：实施 100.0%，验收 100.0%。
+- 阶段 6：实施 39.2%，验收 38.3%。
+- 12 阶段整体实施进度：53.3%（按 12 阶段等权）。
+- 12 阶段整体验收进度：53.2%（按 12 阶段等权）。
+- 下一步继续 6C：核对 `quant_trade` 主成交记录与原始日志/策略分配的财务字段一致性、手续费资产和已实现盈亏补齐，再推进 6D；tradeId 唯一范围未证实前不修改现有唯一索引。
