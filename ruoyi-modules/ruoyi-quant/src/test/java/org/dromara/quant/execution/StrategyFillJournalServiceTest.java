@@ -94,7 +94,8 @@ class StrategyFillJournalServiceTest {
         stored.setPrice(BigDecimal.TEN);
         stored.setTradeTime(java.time.LocalDateTime.ofInstant(incoming.time(), java.time.ZoneOffset.UTC));
         stored.setAttributionStatus("WAITING_ORDER");
-        when(journal.selectByKey(1L, "BTCUSDT", 101L)).thenReturn(stored, stored);
+        when(journal.selectByKey(1L, "BTCUSDT", 101L)).thenReturn(stored);
+        when(journal.selectByKeyForUpdate(1L, "BTCUSDT", 101L)).thenReturn(stored);
         when(journal.enrichMissingFacts(any())).thenReturn(1);
         when(journal.updateStatus(77L, "WAITING_ORDER", "未找到具有明确策略实例归属的本地订单")).thenReturn(1);
 
@@ -143,7 +144,8 @@ class StrategyFillJournalServiceTest {
         enriched.setRealizedPnl(BigDecimal.ZERO);
         enriched.setTradeTime(java.time.LocalDateTime.ofInstant(incoming.time(), java.time.ZoneOffset.UTC));
         enriched.setAttributionStatus("CAPTURED");
-        when(journal.selectByKey(1L, "BTCUSDT", 101L)).thenReturn(null, stored, enriched);
+        when(journal.selectByKey(1L, "BTCUSDT", 101L)).thenReturn(null);
+        when(journal.selectByKeyForUpdate(1L, "BTCUSDT", 101L)).thenReturn(stored, enriched);
         when(journal.insertRaw(any())).thenThrow(new DuplicateKeyException("concurrent raw fill insert"));
         when(journal.enrichMissingFacts(any())).thenReturn(1);
         when(journal.updateStatus(77L, "WAITING_ORDER", "未找到具有明确策略实例归属的本地订单")).thenReturn(1);
@@ -156,7 +158,8 @@ class StrategyFillJournalServiceTest {
         assertEquals(new BigDecimal("0.01"), facts.getValue().getCommission());
         assertEquals("USDT", facts.getValue().getCommissionAsset());
         assertEquals(BigDecimal.ZERO, facts.getValue().getRealizedPnl());
-        verify(journal, times(3)).selectByKey(1L, "BTCUSDT", 101L);
+        verify(journal).selectByKey(1L, "BTCUSDT", 101L);
+        verify(journal, times(2)).selectByKeyForUpdate(1L, "BTCUSDT", 101L);
         verify(journal, never()).updateStatus(eq(77L), eq("CONFLICT"), anyString());
         verifyNoInteractions(allocations);
     }
@@ -223,6 +226,7 @@ class StrategyFillJournalServiceTest {
         stored.setAttributionStatus("WAITING_ORDER");
         when(journal.selectPending(1L, 100)).thenReturn(java.util.List.of(stored));
         when(journal.selectByKey(1L, "BTCUSDT", fill.tradeId())).thenReturn(stored);
+        when(journal.selectByKeyForUpdate(1L, "BTCUSDT", fill.tradeId())).thenReturn(stored);
         when(journal.updateStatus(77L, "ATTRIBUTED", null)).thenReturn(1);
         var order = new QuantOrder();
         order.setCredentialId(1L);
