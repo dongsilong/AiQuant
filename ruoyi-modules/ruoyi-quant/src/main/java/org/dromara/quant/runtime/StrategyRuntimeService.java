@@ -260,8 +260,17 @@ public class StrategyRuntimeService {
                                             BigDecimal entryPrice, BigDecimal closePrice, BigDecimal profitAmount, BigDecimal profitRate,
                                             String closeType, String reason, boolean markFirstTakeProfitTriggered,
                                             BigDecimal firstTakeProfitQuantity) {
+        return completeConfirmedClose(runtime, klineOpenTime, direction, closedQuantity, entryPrice, closePrice, profitAmount, profitRate,
+            closeType, reason, markFirstTakeProfitTriggered, firstTakeProfitQuantity, null);
+    }
+
+    private boolean completeConfirmedClose(ActiveRuntime runtime, Instant klineOpenTime, String direction, BigDecimal closedQuantity,
+                                            BigDecimal entryPrice, BigDecimal closePrice, BigDecimal profitAmount, BigDecimal profitRate,
+                                            String closeType, String reason, boolean markFirstTakeProfitTriggered,
+                                            BigDecimal firstTakeProfitQuantity, List<Long> confirmedProtectionOrderIds) {
         if (closedQuantity != null && closedQuantity.signum() > 0) {
-            notifyCloseSafely(runtime, direction, closedQuantity, entryPrice, closePrice, profitAmount, profitRate, closeType, reason);
+            notifyCloseSafely(runtime, direction, closedQuantity, entryPrice, closePrice, profitAmount, profitRate, closeType, reason,
+                confirmedProtectionOrderIds);
         }
         blockCloseCandle(runtime, klineOpenTime);
         if (runtime.position == null) {
@@ -314,6 +323,12 @@ public class StrategyRuntimeService {
 
     private void notifyCloseSafely(ActiveRuntime runtime, String direction, BigDecimal quantity, BigDecimal entryPrice, BigDecimal closePrice,
                                    BigDecimal profitAmount, BigDecimal profitRate, String closeType, String reason) {
+        notifyCloseSafely(runtime, direction, quantity, entryPrice, closePrice, profitAmount, profitRate, closeType, reason, null);
+    }
+
+    private void notifyCloseSafely(ActiveRuntime runtime, String direction, BigDecimal quantity, BigDecimal entryPrice, BigDecimal closePrice,
+                                   BigDecimal profitAmount, BigDecimal profitRate, String closeType, String reason,
+                                   List<Long> confirmedProtectionOrderIds) {
         try {
             BigDecimal maximumReturnRate = runtime.state == null ? null : runtime.state.getMaximumReturnRate();
             String eventKey = runtime.state == null ? null : runtime.state.getPendingIdempotencyKey();
@@ -335,6 +350,11 @@ public class StrategyRuntimeService {
                 if (orderId != null) {
                     notificationService.notifyCloseByOrder(runtime.strategy, runtime.credential, runtime.symbol.getSymbol(), direction, quantity,
                         entryPrice, orderId, runtime.symbol.getQuoteAsset(), maximumReturnRate, openTime, profitRate, closeType, reason, eventKey);
+                } else if (confirmedProtectionOrderIds != null && !confirmedProtectionOrderIds.isEmpty()) {
+                    notificationService.notifyCloseByProtectionOrders(runtime.strategy, runtime.credential, runtime.instance.getId(),
+                        runtime.state == null ? null : runtime.state.getPositionCycleKey(), runtime.symbol.getSymbol(), direction, quantity,
+                        entryPrice, confirmedProtectionOrderIds, runtime.symbol.getQuoteAsset(), maximumReturnRate, openTime, profitRate,
+                        closeType, reason, eventKey);
                 } else {
                     notificationService.notifyCloseByStrategyOrder(runtime.strategy, runtime.credential, runtime.instance.getId(),
                         runtime.state == null ? null : runtime.state.getPositionCycleKey(), runtime.symbol.getSymbol(), direction, quantity,
@@ -1384,7 +1404,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                             Instant closeKlineOpenTime = klineOpenAt(fill.eventTime(), runtime.strategySymbol.getIntervalCode());
                             if (!completeConfirmedClose(runtime, closeKlineOpenTime, previousPosition.getPositionSide(), fill.quantity(),
                                 previousPosition.getEntryPrice(), closePrice, profitAmount, profitRate, "EXCHANGE_PROTECTION",
-                                "保护单实际子订单完整成交并与本次持仓减仓数量一致", false, BigDecimal.ZERO)) {
+                                "保护单实际子订单完整成交并与本次持仓减仓数量一致", false, BigDecimal.ZERO, fill.orderIds())) {
                                 return;
                             }
                         } else {
@@ -1436,7 +1456,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                             Instant closeKlineOpenTime = klineOpenAt(fill.eventTime(), runtime.strategySymbol.getIntervalCode());
                             closeLifecycleCompleted = completeConfirmedClose(runtime, closeKlineOpenTime, previousPosition.getPositionSide(),
                                 fill.quantity(), previousPosition.getEntryPrice(), closePrice, profitAmount, profitRate,
-                                "EXCHANGE_PROTECTION", "保护单实际子订单完整成交并与本次全部平仓数量一致", false, BigDecimal.ZERO);
+                                "EXCHANGE_PROTECTION", "保护单实际子订单完整成交并与本次全部平仓数量一致", false, BigDecimal.ZERO, fill.orderIds());
                         } else {
                             notifyPositionReconciliationSafely(runtime, previousPosition, closedQty, BigDecimal.ZERO,
                                 "交易所快照确认持仓已全部关闭，但未找到数量完全匹配的成交明细");
@@ -4476,7 +4496,7 @@ KlineSlopeRateStrategy.priceForReturn(context.entryPrice(), context.direction(),
                 Instant closeKlineOpenTime = klineOpenAt(fill.eventTime(), runtime.strategySymbol.getIntervalCode());
                 if (!completeConfirmedClose(runtime, closeKlineOpenTime, before.getPositionSide(), fill.quantity(),
                     before.getEntryPrice(), closePrice, profitAmount, profitRate, "EXCHANGE_" + exit.type(),
-                    "保护子订单实际成交事实已与全部平仓数量匹配：" + exit.reason(), false, BigDecimal.ZERO)) {
+                    "保护子订单实际成交事实已与全部平仓数量匹配：" + exit.reason(), false, BigDecimal.ZERO, fill.orderIds())) {
                     return true;
                 }
             } else {
@@ -4527,7 +4547,7 @@ runtime.state.getFirstTakeProfitLocalExecutedQty());
                 runtime.position = refreshed;
                 if (!completeConfirmedClose(runtime, closeKlineOpenTime, before.getPositionSide(), fill.quantity(),
                     before.getEntryPrice(), closePrice, profitAmount, profitRate, "EXCHANGE_" + exit.type(),
-                    "保护子订单实际成交事实已与本次减仓数量匹配：" + exit.reason(), false, BigDecimal.ZERO)) {
+                    "保护子订单实际成交事实已与本次减仓数量匹配：" + exit.reason(), false, BigDecimal.ZERO, fill.orderIds())) {
                     return true;
                 }
             }
