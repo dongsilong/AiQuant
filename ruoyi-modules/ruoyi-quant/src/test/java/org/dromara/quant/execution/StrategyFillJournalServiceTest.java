@@ -259,6 +259,16 @@ class StrategyFillJournalServiceTest {
             int pendingTo = xml.indexOf("</select>", pendingFrom);
             org.junit.jupiter.api.Assertions.assertTrue(pendingFrom >= 0 && pendingTo > pendingFrom, "selectPending SQL must exist");
             org.junit.jupiter.api.Assertions.assertTrue(xml.substring(pendingFrom, pendingTo).contains("'PENDING_FACTS'"), "recoverable incomplete facts must be retried");
+
+            int lockingReadFrom = xml.indexOf("<select id=\"selectByKeyForUpdate\"");
+            int lockingReadTo = xml.indexOf("</select>", lockingReadFrom);
+            org.junit.jupiter.api.Assertions.assertTrue(lockingReadFrom >= 0 && lockingReadTo > lockingReadFrom,
+                "duplicate-key recovery current read must exist");
+            String lockingReadSql = xml.substring(lockingReadFrom, lockingReadTo);
+            org.junit.jupiter.api.Assertions.assertTrue(lockingReadSql.contains("credential_id=#{credentialId}"), lockingReadSql);
+            org.junit.jupiter.api.Assertions.assertTrue(lockingReadSql.contains("symbol=#{symbol}"), lockingReadSql);
+            org.junit.jupiter.api.Assertions.assertTrue(lockingReadSql.contains("exchange_trade_id=#{tradeId}"), lockingReadSql);
+            org.junit.jupiter.api.Assertions.assertTrue(lockingReadSql.contains("FOR UPDATE"), lockingReadSql);
         }
     }
 }
