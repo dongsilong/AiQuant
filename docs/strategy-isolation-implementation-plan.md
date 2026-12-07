@@ -4170,63 +4170,23 @@ CI 链接：https://github.com/dongsilong/AiQuant/actions/runs/47783743040
 
 CI 验证记录：Run #47819211026，head SHA `0bf5986429c26e8e28ffd0e842cd3bde6afa65e4`，MySQL 8.4 schema/migration step SUCCESS，Maven `BUILD SUCCESS`，564 tests、0 failures、0 errors；覆盖原始日志、策略分配、RR 双连接、主成交账本及 `kline_slope_rate` 回归。
 
-4. **生产数据验收仍未执行。** 当前连接仅能读取 GitHub 仓库与 CI，未连接用户的 MySQL 实例。因此尚未给出真实账户的跨表差异行数、历史 `CONFLICT` / `PENDING_FACTS` 数量，也未修改任何生产数据。完成迁移后，可在生产数据库执行以下只读核查：
+4. **生产数据验收仍未执行。** 当前连接仅能读取 GitHub 仓库与 CI，未连接用户的 MySQL 实例。因此尚未给出真实账户的跨表差异行数、历史 `CONFLICT` / `PENDING_FACTS` 数量，也未修改任何生产数据。
 
-```sql
--- A. 主成交账本与已归属策略成交分配的金额/方向差异
-SELECT t.credential_id, t.symbol, t.exchange_trade_id,
-       t.quantity, a.allocated_qty,
-       t.price, a.allocated_price,
-       t.commission, a.allocated_fee,
-       t.commission_asset, a.allocated_fee_asset,
-       t.realized_pnl, a.realized_pnl,
-       t.exchange_order_id, a.exchange_order_id,
-       t.side, a.side, t.position_side, a.position_side
-FROM quant_trade t
-JOIN quant_strategy_fill_allocation a
-  ON a.credential_id = t.credential_id
- AND a.symbol = t.symbol
- AND a.exchange_trade_id = t.exchange_trade_id
-WHERE NOT (t.quantity <=> a.allocated_qty)
-   OR NOT (t.price <=> a.allocated_price)
-   OR NOT (t.commission <=> a.allocated_fee)
-   OR NOT (UPPER(t.commission_asset) <=> UPPER(a.allocated_fee_asset))
-   OR NOT (t.realized_pnl <=> a.realized_pnl)
-   OR NOT (t.exchange_order_id <=> a.exchange_order_id)
-   OR NOT (UPPER(t.side) <=> UPPER(a.side))
-   OR NOT (UPPER(t.position_side) <=> UPPER(a.position_side));
+   本轮已增加可直接在目标 MySQL 8.4 数据库执行的纯只读审计脚本：
 
--- B. 已标记 ATTRIBUTED 的原始成交与主成交账本差异
-SELECT j.credential_id, j.symbol, j.exchange_trade_id,
-       j.quantity AS journal_qty, t.quantity AS trade_qty,
-       j.price AS journal_price, t.price AS trade_price,
-       j.commission AS journal_fee, t.commission AS trade_fee,
-       j.commission_asset AS journal_fee_asset, t.commission_asset AS trade_fee_asset,
-       j.realized_pnl AS journal_pnl, t.realized_pnl AS trade_pnl
-FROM quant_strategy_fill_journal j
-LEFT JOIN quant_trade t
-  ON t.credential_id = j.credential_id
- AND t.symbol = j.symbol
- AND t.exchange_trade_id = j.exchange_trade_id
-WHERE j.attribution_status = 'ATTRIBUTED'
-  AND (
-       t.id IS NULL
-       OR NOT (j.quantity <=> t.quantity)
-       OR NOT (j.price <=> t.price)
-       OR NOT (j.commission <=> t.commission)
-       OR NOT (UPPER(j.commission_asset) <=> UPPER(t.commission_asset))
-       OR NOT (j.realized_pnl <=> t.realized_pnl)
-  );
+   `script/sql/quant/quant_fill_ledger_read_only_audit.sql`
 
--- C. 原始成交归属积压分布（NULL 金额仍属于待补齐，不视为 0）
-SELECT attribution_status, COUNT(*) AS fill_count,
-       SUM(commission IS NULL) AS missing_commission,
-       SUM(commission_asset IS NULL) AS missing_commission_asset,
-       SUM(realized_pnl IS NULL) AS missing_realized_pnl
-FROM quant_strategy_fill_journal
-GROUP BY attribution_status
-ORDER BY attribution_status;
-```
+   脚本包含六类结果集：
+   - 主成交账本与策略分配逐笔金额、手续费资产、方向、时间差异；
+   - `ATTRIBUTED` 原始成交日志与主成交事实差异；
+   - 有策略归属但缺少策略分配的主成交（同时识别部分归属字段）；
+   - 找不到主成交的孤立策略分配；
+   - 同一账户同一 Trade ID 跨交易对重复/冲突；
+   - 各归属状态的数量及手续费、手续费资产、已实现盈亏缺失数量。
 
-以上查询只检查同一成交的逐笔金额和资产，不跨手续费资产求和；执行前应先确认新迁移已应用。此处尚未执行生产库查询。
+   审计是 SELECT-only，不创建临时表、不更新任何状态；手续费只在同一资产内比较，不跨资产合计。它允许 Binance 原始持仓方向 `BOTH` 对应策略逻辑方向 `LONG/SHORT`，并将日志 `DATETIME(3)` 按主账 `DATETIME(0)` 的四舍五入规则对齐。生产执行前先应用 `V20261207_01__strategy_fill_financial_precision.sql`。
+
+   GitHub Actions 已把该审计脚本加入 MySQL 8.4 测试夹具：构造一笔三本账完全一致、Binance `positionSide=BOTH`、策略方向 `LONG` 的样本，并要求审计明细无异常。**该 CI 夹具只能验证 SQL 语法和已知样本，不替代生产数据库核查。**
+
+   目标数据库查询结果仍需在实际账户环境取得。本轮没有生产 MySQL 连接，因此不能把 6C 标记完成，也不能开始 6D 的最终验收。
 
