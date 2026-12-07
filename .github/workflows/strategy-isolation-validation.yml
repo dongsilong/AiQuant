@@ -189,12 +189,12 @@ jobs:
           mysql --host=127.0.0.1 --user=root quant_cycle_full_chain_test < script/sql/quant/V20261104_02__quant_utc_timestamp_normalization.sql
           mysql --host=127.0.0.1 --user=root quant_cycle_full_chain_test < script/sql/quant/V20261114_01__recent_close_equity_recovery_index.sql
           mysql --host=127.0.0.1 --user=root quant_cycle_full_chain_test < script/sql/quant/V20261207_02__trade_cycle_projection_generation.sql
-          test "$(mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_cycle_full_chain_test -e "SELECT CONCAT(active_projection_generation,'|',next_projection_generation,'|',dirty_version,'|',projected_version,'|',projection_status) FROM quant_trade_cycle_scope WHERE credential_id=7 AND symbol='BTCUSDT'")" = "0|1|1|0|PENDING"
-          test "$(mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_cycle_full_chain_test -e "SELECT COUNT(*) FROM information_schema.statistics WHERE table_schema='quant_cycle_full_chain_test' AND ((table_name='quant_trade_cycle' AND index_name='idx_quant_trade_cycle_recent_closed') OR (table_name='quant_trade_cycle' AND index_name='uk_quant_trade_cycle_generation_key') OR (table_name='quant_trade_cycle_fill' AND index_name='uk_quant_trade_cycle_fill_generation'))")" = "3"
-          test "$(mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_cycle_full_chain_test -e "SELECT CONCAT((SELECT column_type FROM information_schema.columns WHERE table_schema='quant_cycle_full_chain_test' AND table_name='quant_trade_cycle' AND column_name='opening_notional'),'|',(SELECT column_type FROM information_schema.columns WHERE table_schema='quant_cycle_full_chain_test' AND table_name='quant_trade_cycle_fill' AND column_name='price'))")" = "decimal(38,16)|decimal(28,16)"
-          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_cycle_full_chain_test < script/sql/quant/quant_trade_cycle_precision_compatibility_preflight.sql > /tmp/quant-cycle-full-chain-precision.out
-          test "$(grep -c 'WIDER_DECIMAL_REQUIRES_DATA_CHECK' /tmp/quant-cycle-full-chain-precision.out)" = "12"
-          test "$(awk 'NF==4 {rows++; if ($3+0 != 0) bad++} END {if (rows != 12 || bad != 0) exit 1; print bad+0}' /tmp/quant-cycle-full-chain-precision.out)" = "0"
+          test "$(mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_cycle_full_chain_test -e "SELECT CONCAT(active_projection_generation,'|',next_projection_generation,'|',dirty_version,'|',projected_version,'|',projection_status) FROM quant_trade_cycle_scope WHERE credential_id=7 AND symbol='BTCUSDT'")" = "0|1|1|0|PENDING" || { echo "Full-chain generation scope state mismatch"; exit 51; }
+          test "$(mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_cycle_full_chain_test -e "SELECT COUNT(*) FROM information_schema.statistics WHERE table_schema='quant_cycle_full_chain_test' AND ((table_name='quant_trade_cycle' AND index_name='idx_quant_trade_cycle_recent_closed') OR (table_name='quant_trade_cycle' AND index_name='uk_quant_trade_cycle_generation_key') OR (table_name='quant_trade_cycle_fill' AND index_name='uk_quant_trade_cycle_fill_generation'))")" = "3" || { echo "Full-chain expected indexes missing"; exit 52; }
+          test "$(mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_cycle_full_chain_test -e "SELECT CONCAT((SELECT column_type FROM information_schema.columns WHERE table_schema='quant_cycle_full_chain_test' AND table_name='quant_trade_cycle' AND column_name='opening_notional'),'|',(SELECT column_type FROM information_schema.columns WHERE table_schema='quant_cycle_full_chain_test' AND table_name='quant_trade_cycle_fill' AND column_name='price'))")" = "decimal(38,16)|decimal(28,16)" || { echo "Full-chain legacy DECIMAL column types changed"; exit 53; }
+          if ! mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_cycle_full_chain_test < script/sql/quant/quant_trade_cycle_precision_compatibility_preflight.sql > /tmp/quant-cycle-full-chain-precision.out; then echo "Full-chain precision preflight SQL failed"; exit 54; fi
+          test "$(grep -c 'WIDER_DECIMAL_REQUIRES_DATA_CHECK' /tmp/quant-cycle-full-chain-precision.out)" = "12" || { echo "Full-chain preflight expected 12 widened columns"; cat /tmp/quant-cycle-full-chain-precision.out; exit 55; }
+          test "$(awk 'NF==4 {rows++; if ($3+0 != 0) bad++} END {if (rows != 12 || bad != 0) exit 1; print bad+0}' /tmp/quant-cycle-full-chain-precision.out)" = "0" || { echo "Full-chain precision sample contains lossy rows or unexpected result shape"; cat /tmp/quant-cycle-full-chain-precision.out; exit 56; }
 
           mysql --host=127.0.0.1 --user=root -e "DROP DATABASE IF EXISTS quant_cycle_generation_migration_test; CREATE DATABASE quant_cycle_generation_migration_test"
           mysql --host=127.0.0.1 --user=root quant_cycle_generation_migration_test <<'SQL'
@@ -352,23 +352,23 @@ jobs:
             echo "Trade-cycle numeric precision preflight must remain SELECT-only"
             exit 1
           fi
-          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_cycle_precision_preflight_test < script/sql/quant/quant_trade_cycle_precision_compatibility_preflight.sql > /tmp/quant-cycle-precision-preflight-safe.out
-          test "$(grep -c 'WIDER_DECIMAL_REQUIRES_DATA_CHECK' /tmp/quant-cycle-precision-preflight-safe.out)" = "12"
-          test "$(awk 'NF==4 {rows++; if ($3+0 != 0) bad++} END {if (rows != 12) exit 1; print bad+0}' /tmp/quant-cycle-precision-preflight-safe.out)" = "0"
+          if ! mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_cycle_precision_preflight_test < script/sql/quant/quant_trade_cycle_precision_compatibility_preflight.sql > /tmp/quant-cycle-precision-preflight-safe.out; then echo "Safe precision preflight SQL failed"; exit 57; fi
+          test "$(grep -c 'WIDER_DECIMAL_REQUIRES_DATA_CHECK' /tmp/quant-cycle-precision-preflight-safe.out)" = "12" || { echo "Safe precision preflight expected 12 wider columns"; cat /tmp/quant-cycle-precision-preflight-safe.out; exit 58; }
+          test "$(awk 'NF==4 {rows++; if ($3+0 != 0) bad++} END {if (rows != 12) exit 1; print bad+0}' /tmp/quant-cycle-precision-preflight-safe.out)" = "0" || { echo "Safe precision preflight expected 12 rows and zero lossy rows"; cat /tmp/quant-cycle-precision-preflight-safe.out; exit 59; }
 
           mysql --host=127.0.0.1 --user=root quant_cycle_precision_preflight_test -e "UPDATE quant_trade_cycle SET opening_notional=10000000000.0000000000000000 WHERE id=1; UPDATE quant_trade_cycle_fill SET price=100.1234567890123000 WHERE id=1"
-          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_cycle_precision_preflight_test < script/sql/quant/quant_trade_cycle_precision_compatibility_preflight.sql > /tmp/quant-cycle-precision-preflight-unsafe.out
+          if ! mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_cycle_precision_preflight_test < script/sql/quant/quant_trade_cycle_precision_compatibility_preflight.sql > /tmp/quant-cycle-precision-preflight-unsafe.out; then echo "Unsafe precision preflight SQL failed"; exit 60; fi
           if ! grep -Eq '^quant_trade_cycle[[:space:]]+opening_notional[[:space:]]+1([[:space:]]|$)' /tmp/quant-cycle-precision-preflight-unsafe.out; then
             cat /tmp/quant-cycle-precision-preflight-unsafe.out
             echo "Precision preflight did not detect DECIMAL(20,10) range overflow"
-            exit 1
+            exit 61
           fi
           if ! grep -Eq '^quant_trade_cycle_fill[[:space:]]+price[[:space:]]+1([[:space:]]|$)' /tmp/quant-cycle-precision-preflight-unsafe.out; then
             cat /tmp/quant-cycle-precision-preflight-unsafe.out
             echo "Precision preflight did not detect fractional precision loss"
-            exit 1
+            exit 62
           fi
-          test "$(awk 'NF==4 {rows++} END {print rows+0}' /tmp/quant-cycle-precision-preflight-unsafe.out)" = "12"
+          test "$(awk 'NF==4 {rows++} END {print rows+0}' /tmp/quant-cycle-precision-preflight-unsafe.out)" = "12" || { echo "Unsafe precision preflight expected 12 output rows"; cat /tmp/quant-cycle-precision-preflight-unsafe.out; exit 63; }
 
       - name: Compile and run strategy market-data tests
         env:
