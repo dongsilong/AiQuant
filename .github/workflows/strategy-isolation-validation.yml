@@ -147,7 +147,19 @@ jobs:
 
           mysql --host=127.0.0.1 --user=root quantdb -e "UPDATE quant_trade SET strategy_id=99 WHERE id=1"
           mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_fill_ledger_read_only_audit.sql > /tmp/quant-fill-ledger-strategy-mismatch.out
-          if ! grep -q 
+          if ! grep -Eq '^2[[:space:]]+BTCUSDT[[:space:]]+101[[:space:]]+99[[:space:]]+3[[:space:]]+4[[:space:]]+4([[:space:]]|$)' /tmp/quant-fill-ledger-strategy-mismatch.out; then
+            cat /tmp/quant-fill-ledger-strategy-mismatch.out
+            echo "Strategy ID mismatch was not detected by cross-ledger audit"
+            exit 1
+          fi
+
+          mysql --host=127.0.0.1 --user=root quantdb -e "UPDATE quant_trade SET strategy_id=3, strategy_instance_id=99 WHERE id=1"
+          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_fill_ledger_read_only_audit.sql > /tmp/quant-fill-ledger-instance-mismatch.out
+          if ! grep -Eq '^2[[:space:]]+BTCUSDT[[:space:]]+101[[:space:]]+3[[:space:]]+3[[:space:]]+99[[:space:]]+4([[:space:]]|$)' /tmp/quant-fill-ledger-instance-mismatch.out; then
+            cat /tmp/quant-fill-ledger-instance-mismatch.out
+            echo "Strategy instance ID mismatch was not detected by cross-ledger audit"
+            exit 1
+          fi
 
       - name: Compile and run strategy market-data tests
         env:
