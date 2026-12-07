@@ -289,7 +289,13 @@ public interface ExchangeGateway extends ExchangeMarketPort, ExchangeAccountPort
      * @param info          交易所财务流水补充信息
      * @param time          交易所事实发生时间
      */
-    record IncomeSnapshot(String symbol, String incomeType, BigDecimal amount, String asset, Long transactionId, String info, Instant time) {
+    record IncomeSnapshot(String symbol, String incomeType, BigDecimal amount, String asset, Long transactionId,
+                          String info, Instant time, Long tradeId) {
+        /** Legacy callers and non-trade income events have no direct trade identifier. */
+        public IncomeSnapshot(String symbol, String incomeType, BigDecimal amount, String asset, Long transactionId,
+                              String info, Instant time) {
+            this(symbol, incomeType, amount, asset, transactionId, info, time, null);
+        }
     }
 
     /**
