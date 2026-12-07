@@ -28,9 +28,9 @@ class StrictBinanceIncomeCollectorTest {
 
     @Test
     void splitsSaturatedIncomePagesAndSortsDistinctFinancialFacts() {
-        when(gateway.queryIncomeHistory(any(), isNull(), isNull(), argThat(range -> range.from().equals(start) && range.to().equals(end)), anyLong()))
+        when(gateway.queryIncomeHistory(any(), isNull(), isNull(), argThat(range -> range != null && range.from().equals(start) && range.to().equals(end)), anyLong()))
             .thenReturn(java.util.Collections.nCopies(1000, income(1)));
-        when(gateway.queryIncomeHistory(any(), isNull(), isNull(), argThat(range -> !range.from().equals(start) || !range.to().equals(end)), anyLong()))
+        when(gateway.queryIncomeHistory(any(), isNull(), isNull(), argThat(range -> range != null && (!range.from().equals(start) || !range.to().equals(end))), anyLong()))
             .thenAnswer(call -> {
                 ExchangeGateway.TimeRange range = call.getArgument(3);
                 return List.of(income(3), income(1)).stream()
