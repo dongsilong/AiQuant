@@ -3893,3 +3893,70 @@ CI 链接：https://github.com/dongsilong/AiQuant/actions/runs/47783743040
 - 12 阶段整体实施进度：53.1%（按 12 阶段等权）。
 - 12 阶段整体验收进度：53.1%（按 12 阶段等权）。
 - 下一步：继续阶段 6C，核对原始成交/主成交/策略分配的完整不可变字段与并发补齐边界，再决定是否需要生产数据核验方案；不凭猜测修改成交唯一索引。
+
+
+## 5BP. 阶段 6C 成交分配唯一键竞争回归补齐（2026-12-07）
+
+### 本轮增加的回归覆盖
+
+审查 `StrategyFillAllocationService.allocate()` 后确认，生产代码已有 DuplicateKeyException 处理：第二个对账节点插入同一策略成交分配发生唯一键冲突后，会按 `(credential_id, symbol, exchange_trade_id)` 读取胜出分配，并核验策略 ID、实例 ID、订单 ID、持仓方向、开平仓角色、持仓周期、成交方向、成交时间、数量、价格、手续费、手续费资产和已实现盈亏。完全一致时幂等返回，任何不可变事实不同都抛出冲突，不重写胜出分配。
+
+原测试覆盖了普通已有记录重放和冲突，但未实际触发唯一键竞争的 catch 分支。本轮只补测试，不改生产方法或表结构：
+
+- 文件：`ruoyi-modules/ruoyi-quant/src/test/java/org/dromara/quant/execution/StrategyFillAllocationServiceTest.java`
+- 新增 `duplicateInsertRaceWithExactWinningAllocationIsIdempotent`：模拟首次读不到分配、INSERT 发生 DuplicateKeyException、随后读到完全相同的胜出行，验证服务幂等成功。
+- 新增 `duplicateInsertRaceWithConflictingWinningAllocationFailsClosed`：模拟唯一键竞争后读到数量不同的胜出行，验证以 `allocated_qty` 冲突拒绝继续，不覆盖已有分配。
+- 这两项通过 Mockito 模拟数据库唯一键竞争异常并控制读回行；它们验证 catch 分支和不可变事实核验，不等同于真实多线程/多连接 MySQL 并发压测。
+
+### 同一回归中的账户级成交锁读断言
+
+- 文件：`ruoyi-modules/ruoyi-quant/src/test/java/org/dromara/quant/reconcile/TradingReconciliationTransactionTest.java`
+- 跨交易对成交 ID 冲突测试进一步断言 DuplicateKeyException 后第二次查询只按账户和 exchangeTradeId 读取，不带 symbol 条件，并以 `FOR UPDATE` 结束。
+- 该断言按照当前 MyBatis-Plus 测试元数据暴露的 Java 属性名检查 `credentialId`、`exchangeTradeId`；排除 `symbol`。SQL 尾部做 trim 后再核对 `FOR UPDATE`。
+- 当前 CI 只执行该类新加的目标方法，不执行整个旧测试类。Run #872 的整类历史测试仍存在先前记录的 6 failures、4 errors，尚未逐项完成修复和验收。
+
+### 最终验收
+
+- Run #879：ID `47797992458`，SHA `91fc0fa6b00856848c465653513c28e1dfb67e8d`，GitHub Actions `SUCCESS`。
+- Maven 定向回归：553/553 通过；Failures=0、Errors=0、Skipped=0；`BUILD SUCCESS`。
+- `StrategyFillAllocationServiceTest`：9/9（原 7 项 + 本轮 2 项竞争分支）。
+- `TradingReconciliationTransactionTest.accountWideTradeIdCollisionAcrossSymbolsQuarantinesLiveFillWithoutOverwritingWinner`：1/1。
+- 同一轮中 6B 关键回归持续通过：订单账本 11/11、LIVE 派发 22/22、订单受理 4/4、策略订单来源 8/8、崩溃恢复 4/4、执行状态转换 5/5。
+- 同一轮中原始成交日志 9/9、严格成交回放 5/5，保护单核心回归 143/143，`KlineSlopeRateStrategyTest` 33/33。
+- CI：https://github.com/dongsilong/AiQuant/actions/runs/47797992458
+
+### 阶段 6C 进度调整
+
+本轮只新增两个分配账本唯一键竞争回归，没有新增生产逻辑或 DDL。它们把既有 catch 分支从静态审查推进到可执行验收，因此 6C 综合进度保守调整为实施 30%、验收 25%；仍未完成 tradeId 唯一范围证据、真实生产历史重复数据核验和完整跨账本财务一致性核查。
+
+| 子任务 | 工作内容 | 实施进度 | 验收进度 | 状态 |
+|---|---|---:|---:|---|
+| 6A | 订单、成交、执行记录、周期和日志数据模型/调用链盘点 | 100% | 100% | 已完成 |
+| 6B | 订单身份、幂等、受理/UNKNOWN、状态单调性及部分成交 | 100% | 100% | 已完成（Run #862） |
+| 6C | 原始成交、不可变成交、重复去重与策略归属 | 30% | 25% | 原始日志补齐、跨 symbol 主账本冲突隔离、分配唯一键竞争均有定向回归 |
+| 6D | 交易周期投影、重建、历史对账和游标恢复 | 0% | 0% | 未开始 |
+| 6E | 财务事件、决策日志、执行事实日志职责边界 | 0% | 0% | 未开始 |
+| 6F | 阶段 6 数据兼容、集成回归及最终验收 | 0% | 0% | 未开始 |
+
+### 最新全部 12 阶段进度
+
+| 阶段 | 工作内容 | 实施进度 | 验收进度 | 状态 |
+|---|---|---:|---:|---|
+| 0 | 基线盘点 | 100% | 100% | 已完成 |
+| 1 | 分支与回归保护 | 100% | 100% | 已完成 |
+| 2 | 策略边界与最小契约 | 100% | 100% | 已完成 |
+| 3 | 统一开仓生命周期 | 100% | 100% | 已完成 |
+| 4 | 统一平仓生命周期 | 100% | 100% | 已完成 |
+| 5 | 保护单执行与管理 | 100% | 100% | 已完成（Run #845） |
+| 6 | 订单、成交、账本和日志 | 38.3% | 37.5% | 进行中；6A、6B 完成，6C 部分完成 |
+| 7 | 统一通知 | 0% | 0% | 未开始 |
+| 8 | 公共恢复与策略恢复 | 0% | 0% | 未开始 |
+| 9 | 后端策略隔离收口 | 0% | 0% | 未开始 |
+| 10 | UI 适配 | 0% | 0% | 未开始 |
+| 11 | 全量测试与上线验收 | 0% | 0% | 未开始 |
+
+- 阶段 5：实施 100.0%，验收 100.0%。
+- 阶段 6：实施 38.3%，验收 37.5%。
+- 12 阶段整体实施进度：53.2%（按 12 阶段等权）。
+- 12 阶段整体验收进度：53.1%（按 12 阶段等权）。
+- 下一步继续 6C：核对 `quant_trade`、原始成交日志和分配账本间的财务字段补齐规则与冲突处理；Binance tradeId 唯一范围没有证据前不修改现有唯一索引，也不把未连接生产数据库的历史数据核验计作完成。
