@@ -237,6 +237,32 @@ class StrategyFillAllocationServiceTest {
     }
 
     @Test
+    void mismatchedCommissionAssetOrRealizedPnlCannotRewriteExistingAllocation() throws Exception {
+        var f = fixture();
+        var baseline = fill("1.25");
+        f.service().allocate(baseline, order(11L), 2L);
+
+        var changedAsset = new ExchangeGateway.TradeSnapshot(baseline.symbol(), baseline.tradeId(), baseline.orderId(),
+            baseline.side(), baseline.quantity(), baseline.price(), baseline.commission(), baseline.realizedPnl(),
+            baseline.time(), "BNB");
+        var assetConflict = assertThrows(IllegalStateException.class,
+            () -> f.service().allocate(changedAsset, order(11L), 2L));
+        assertTrue(assetConflict.getMessage().contains("allocated_fee_asset"));
+
+        var changedPnl = new ExchangeGateway.TradeSnapshot(baseline.symbol(), baseline.tradeId(), baseline.orderId(),
+            baseline.side(), baseline.quantity(), baseline.price(), baseline.commission(), new BigDecimal("0.01"),
+            baseline.time(), baseline.commissionAsset());
+        var pnlConflict = assertThrows(IllegalStateException.class,
+            () -> f.service().allocate(changedPnl, order(11L), 2L));
+        assertTrue(pnlConflict.getMessage().contains("realized_pnl"));
+
+        Map<String, Object> stored = f.mapper().getAllocationForUpdate(2L, "BTCUSDT", baseline.tradeId());
+        assertEquals("USDT", stored.get("allocated_fee_asset"));
+        assertEquals(0, BigDecimal.ZERO.compareTo((BigDecimal) stored.get("realized_pnl")));
+        assertEquals(1L, f.jdbc().queryForObject("SELECT COUNT(*) FROM quant_strategy_fill_allocation", Long.class));
+    }
+
+    @Test
     void missingFinancialFactsAndInvalidDirectionCannotBecomeImmutableZeroes() throws Exception {
         var f = fixture();
         var baseline = fill("1.25");
