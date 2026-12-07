@@ -1,6 +1,13 @@
 -- Read-only cross-ledger audit for quant_trade, raw exchange fill journal and strategy allocation.
 -- Run after V20261207_01__strategy_fill_financial_precision.sql.
 -- Every comparison is per fill and keeps commission assets separate. This script performs no writes.
+-- All nine sections share one REPEATABLE READ consistent snapshot to avoid cross-query drift.
+-- Run through one MySQL connection and do not execute DDL concurrently with this audit.
+SET TRANSACTION ISOLATION LEVEL REPEATABLE READ;
+START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY;
+
+
+SELECT 'A: MAIN_LEDGER_ALLOCATION_MISMATCH' AS audit_section;
 
 -- A. Matching main-ledger and strategy-allocation rows with immutable fact differences.
 -- quant_trade.position_side is the raw Binance side (LONG/SHORT/BOTH); allocation.position_side
@@ -35,6 +42,8 @@ WHERE NOT (t.strategy_id <=> a.strategy_id)
    OR NOT (a.trade_time <=> t.trade_time)
 ORDER BY t.credential_id, t.symbol, t.exchange_trade_id;
 
+SELECT 'B: ATTRIBUTED_JOURNAL_MAIN_LEDGER_MISMATCH' AS audit_section;
+
 -- B. ATTRIBUTED raw facts that differ from, or have no matching, main-ledger facts.
 SELECT j.credential_id, j.symbol, j.exchange_trade_id,
        j.quantity AS journal_qty, t.quantity AS trade_qty,
@@ -67,6 +76,8 @@ WHERE j.attribution_status = 'ATTRIBUTED'
   )
 ORDER BY j.credential_id, j.symbol, j.exchange_trade_id;
 
+SELECT 'C: MAIN_LEDGER_WITHOUT_EXACT_ALLOCATION' AS audit_section;
+
 -- C. Strategy-owned main-ledger fills without an exact strategy allocation.
 -- Rows with only one ownership field populated are included for review, not silently ignored.
 SELECT t.credential_id, t.strategy_id, t.strategy_instance_id,
@@ -85,6 +96,8 @@ WHERE (t.strategy_id IS NOT NULL OR t.strategy_instance_id IS NOT NULL)
   AND a.id IS NULL
 ORDER BY t.credential_id, t.symbol, t.exchange_trade_id;
 
+SELECT 'D: ALLOCATION_WITHOUT_MAIN_LEDGER_FILL' AS audit_section;
+
 -- D. Strategy allocations without an exact main-ledger fill.
 SELECT a.credential_id, a.strategy_id, a.strategy_instance_id,
        a.symbol, a.exchange_trade_id, a.exchange_order_id,
@@ -98,6 +111,8 @@ LEFT JOIN quant_trade t
   AND t.exchange_trade_id = a.exchange_trade_id
 WHERE t.id IS NULL
 ORDER BY a.credential_id, a.symbol, a.exchange_trade_id;
+
+SELECT 'E: RAW_TRADE_ID_CROSS_SYMBOL_COLLISION' AS audit_section;
 
 -- E. Raw-journal TradeId collisions across symbols within one credential.
 -- Binance TradeId scope must not be assumed; any result needs exchange-fact review.
@@ -115,6 +130,8 @@ HAVING COUNT(DISTINCT j.symbol) > 1
         AND COUNT(DISTINCT CASE WHEN j.symbol <> t.symbol THEN j.symbol END) > 0)
 ORDER BY j.credential_id, j.exchange_trade_id;
 
+SELECT 'F: RAW_FILL_FACT_BACKLOG' AS audit_section;
+
 -- F. Raw fill status backlog and missing financial-fact counts.
 -- NULL is UNKNOWN, never an implicit zero; fee totals must remain grouped by asset.
 SELECT attribution_status, COUNT(*) AS fill_count,
@@ -129,6 +146,8 @@ FROM quant_strategy_fill_journal
 GROUP BY attribution_status
 ORDER BY attribution_status;
 
+
+SELECT 'G: ALLOCATION_ORDER_INTENT_MISMATCH' AS audit_section;
 
 -- G. Existing strategy allocations that disagree with their immutable exact-order intent.
 -- Only rows WITH an intent are compared here. Legacy allocations without an order-intent
@@ -153,6 +172,8 @@ WHERE NOT (a.strategy_id <=> i.strategy_id)
    OR NOT (a.position_cycle_key <=> i.position_cycle_key)
 ORDER BY a.credential_id, a.symbol, a.exchange_trade_id;
 
+SELECT 'H: ATTRIBUTED_JOURNAL_WITHOUT_ALLOCATION' AS audit_section;
+
 -- H. ATTRIBUTED raw exchange facts must have an exact immutable strategy allocation.
 -- Allocation and journal status are committed in the same reconciliation transaction.
 SELECT j.credential_id, j.symbol, j.exchange_trade_id, j.exchange_order_id,
@@ -167,6 +188,8 @@ WHERE j.attribution_status = 'ATTRIBUTED'
   AND a.id IS NULL
 ORDER BY j.credential_id, j.symbol, j.exchange_trade_id;
 
+SELECT 'I: LEGACY_ALLOCATION_WITHOUT_INTENT_REVIEW_ONLY' AS audit_section;
+
 -- I. Legacy allocations without an exact order-intent row are review-only, not automatic failures.
 -- Older fills can predate immutable order-intent persistence, so the absence alone is not
 -- proof of incorrect attribution. Use source order/history facts to resolve these rows.
@@ -180,3 +203,5 @@ LEFT JOIN quant_strategy_order_intent i
   AND i.exchange_order_id = a.exchange_order_id
 WHERE i.exchange_order_id IS NULL
 ORDER BY a.credential_id, a.symbol, a.exchange_trade_id;
+
+COMMIT;
