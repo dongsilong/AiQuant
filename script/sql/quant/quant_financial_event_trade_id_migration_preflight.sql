@@ -42,6 +42,38 @@ LEFT JOIN (
 ) i ON i.index_name = expected.index_name;
 
 SELECT
+    'MIGRATION_STATE' AS check_name,
+    CONCAT(
+        'engine=', COALESCE(t.engine, 'MISSING'),
+        ';column=', COALESCE(c.column_type, 'MISSING'),
+        ';nullable=', COALESCE(c.is_nullable, 'MISSING'),
+        ';index=', COALESCE(i.columns_in_order, 'MISSING')
+    ) AS current_value,
+    CASE
+        WHEN t.engine IS NULL OR t.engine <> 'InnoDB' THEN 'BLOCK_TABLE_ENGINE'
+        WHEN c.column_name IS NULL AND i.index_name IS NULL THEN 'READY_TO_MIGRATE'
+        WHEN c.data_type = 'bigint' AND c.is_nullable = 'YES' AND c.column_type NOT LIKE '%unsigned%'
+             AND i.columns_in_order = 'credential_id,exchange_trade_id,symbol' THEN 'ALREADY_MIGRATED'
+        ELSE 'BLOCK_PARTIAL_OR_INVALID_STATE'
+    END AS status
+FROM (SELECT 'quant_financial_event' AS table_name) expected
+LEFT JOIN information_schema.tables t
+    ON t.table_schema = DATABASE()
+   AND t.table_name = expected.table_name
+LEFT JOIN information_schema.columns c
+    ON c.table_schema = DATABASE()
+   AND c.table_name = expected.table_name
+   AND c.column_name = 'exchange_trade_id'
+LEFT JOIN (
+    SELECT index_name, GROUP_CONCAT(column_name ORDER BY seq_in_index SEPARATOR ',') AS columns_in_order
+    FROM information_schema.statistics
+    WHERE table_schema = DATABASE()
+      AND table_name = 'quant_financial_event'
+      AND index_name = 'idx_quant_financial_event_trade'
+    GROUP BY index_name
+) i ON i.index_name = 'idx_quant_financial_event_trade';
+
+SELECT
     'TABLE_SIZE' AS check_name,
     CONCAT(
         'estimated_rows=', COALESCE(t.table_rows, 0),
