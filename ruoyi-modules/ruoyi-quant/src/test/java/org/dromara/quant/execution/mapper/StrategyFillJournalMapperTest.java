@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Test;
 import org.mybatis.spring.SqlSessionFactoryBean;
 import org.mybatis.spring.SqlSessionTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 import java.math.BigDecimal;
@@ -19,16 +20,25 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 
 @Tag("dev")
 class StrategyFillJournalMapperTest {
+    public static class H2Functions {
+        public static java.sql.Timestamp utcTimestamp(int precision) {
+            var now = java.time.LocalDateTime.now(java.time.ZoneOffset.UTC);
+            int factor = (int) Math.pow(10, 9 - precision);
+            return java.sql.Timestamp.valueOf(now.withNano((now.getNano() / factor) * factor));
+        }
+    }
+
     @Test
     void storesNullableRawFactsAndExposesRetryAndUnresolvedQueries() throws Exception {
         var source = new DriverManagerDataSource("jdbc:h2:mem:fill_journal_" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE", "sa", "");
         var jdbc = new JdbcTemplate(source);
+        jdbc.execute("CREATE ALIAS UTC_TIMESTAMP FOR \"org.dromara.quant.execution.mapper.StrategyFillJournalMapperTest$H2Functions.utcTimestamp\"");
         jdbc.execute("""
             CREATE TABLE quant_strategy_fill_journal (
               id BIGINT PRIMARY KEY, credential_id BIGINT NOT NULL, symbol VARCHAR(32) NOT NULL,
               exchange_trade_id BIGINT NOT NULL, exchange_order_id BIGINT NULL, side VARCHAR(10) NULL, position_side VARCHAR(20) NULL,
-              quantity DECIMAL(32,16) NULL, price DECIMAL(32,16) NULL, commission DECIMAL(32,16) NULL,
-              commission_asset VARCHAR(20) NULL, realized_pnl DECIMAL(32,16) NULL, trade_time DATETIME(3) NULL,
+              quantity DECIMAL(20,8) NULL, price DECIMAL(20,8) NULL, commission DECIMAL(20,8) NULL,
+              commission_asset VARCHAR(32) NULL, realized_pnl DECIMAL(20,8) NULL, trade_time DATETIME(3) NULL,
               attribution_status VARCHAR(24) NOT NULL, status_reason VARCHAR(500) NULL,
               attempt_count INT NOT NULL DEFAULT 0, last_attempt_at DATETIME(3) NULL,
               created_at DATETIME(3) NOT NULL, updated_at DATETIME(3) NOT NULL,
@@ -39,6 +49,8 @@ class StrategyFillJournalMapperTest {
         var factory = new SqlSessionFactoryBean();
         factory.setDataSource(source);
         factory.setConfiguration(configuration);
+        factory.setMapperLocations(new PathMatchingResourcePatternResolver()
+            .getResources("classpath*:mapper/quant/StrategyFillJournalMapper.xml"));
         var mapper = new SqlSessionTemplate(Objects.requireNonNull(factory.getObject())).getMapper(StrategyFillJournalMapper.class);
 
         var raw = new StrategyFillJournalRecord();
@@ -49,8 +61,8 @@ class StrategyFillJournalMapperTest {
         raw.setExchangeOrderId(4L);
         raw.setSide("BUY");
         raw.setPositionSide("SHORT");
-        raw.setQuantity(BigDecimal.ONE);
-        raw.setPrice(BigDecimal.TEN);
+        raw.setQuantity(new BigDecimal("0.0001"));
+        raw.setPrice(new BigDecimal("0.00000001"));
         raw.setCommission(null);
         raw.setCommissionAsset(null);
         raw.setRealizedPnl(null);
@@ -63,6 +75,29 @@ class StrategyFillJournalMapperTest {
         assertNull(stored.getRealizedPnl());
         assertEquals("SHORT", stored.getPositionSide());
         assertEquals("CAPTURED", stored.getAttributionStatus());
+        assertEquals(new BigDecimal("0.0001"), stored.getQuantity());
+        assertEquals(new BigDecimal("0.00000001"), stored.getPrice());
+
+        var complete = new StrategyFillJournalRecord();
+        complete.setId(1L);
+        complete.setCredentialId(2L);
+        complete.setSymbol("BTCUSDT");
+        complete.setExchangeTradeId(3L);
+        complete.setExchangeOrderId(4L);
+        complete.setSide("BUY");
+        complete.setPositionSide("SHORT");
+        complete.setQuantity(new BigDecimal("0.0001"));
+        complete.setPrice(new BigDecimal("0.00000001"));
+        complete.setCommission(new BigDecimal("0.00000001"));
+        complete.setCommissionAsset("USDT");
+        complete.setRealizedPnl(new BigDecimal("-0.00000001"));
+        complete.setTradeTime(LocalDateTime.of(2026, 10, 17, 0, 0));
+        assertEquals(1, mapper.enrichMissingFacts(complete));
+        var current = mapper.selectByKeyForUpdate(2L, "BTCUSDT", 3L);
+        assertEquals(new BigDecimal("0.00000001"), current.getCommission());
+        assertEquals("USDT", current.getCommissionAsset());
+        assertEquals(new BigDecimal("-0.00000001"), current.getRealizedPnl());
+
         assertEquals(1, mapper.selectPending(2L, 100).size());
         assertEquals(1, mapper.updateStatus(1L, "WAITING_ORDER", "missing local order"));
         assertEquals(1, mapper.countUnresolved(2L));
