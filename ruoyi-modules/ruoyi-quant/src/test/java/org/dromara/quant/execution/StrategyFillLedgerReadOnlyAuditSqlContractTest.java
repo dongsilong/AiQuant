@@ -53,14 +53,23 @@ class StrategyFillLedgerReadOnlyAuditSqlContractTest {
             }
         }
 
-        assertEquals(9, statements.size(), "audit must keep its nine independently reviewable result sets");
+        long auditResultSets = statements.stream()
+            .filter(statement -> statement.matches("(?is)^SELECT\\b[\\s\\S]*"))
+            .filter(statement -> !statement.matches("(?is)^SELECT\\s+'[A-I]:[\\s\\S]*"))
+            .count();
+        assertEquals(9, auditResultSets, "audit must keep its nine independently reviewable result sets");
+        assertTrue(statements.contains("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"));
+        assertTrue(statements.contains("START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY"));
+        assertTrue(statements.contains("COMMIT"));
         for (String statement : statements) {
-            assertTrue(statement.matches("(?is)^SELECT\\b[\\s\\S]*"), "non-read-only SQL statement: " + statement);
+            assertTrue(statement.matches("(?is)^(?:SELECT\\b[\\s\\S]*|SET TRANSACTION ISOLATION LEVEL REPEATABLE READ|START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY|COMMIT)$"),
+                "unexpected audit statement: " + statement);
             assertFalse(statement.matches("(?is).*\\b(?:INSERT|UPDATE|DELETE|REPLACE|ALTER|CREATE|DROP|TRUNCATE|CALL)\\b.*"),
                 "audit must not mutate production data");
         }
         for (char section = 'A'; section <= 'I'; section++) {
             assertTrue(sql.contains("-- " + section + "."), "missing audit result section " + section);
+            assertTrue(sql.contains("SELECT '" + section + ":"), "missing visible audit section label " + section);
         }
     }
 
@@ -111,6 +120,8 @@ class StrategyFillLedgerReadOnlyAuditSqlContractTest {
     void unresolvedRawFactsKeepNullMoneyFieldsVisibleAndFeesAreNotCombinedAcrossAssets() throws IOException {
         String sql = sql();
         String summary = sql.substring(sql.indexOf("-- F."), sql.indexOf("-- G."));
+        assertTrue(summary.contains("SUM(quantity IS NULL)"));
+        assertTrue(summary.contains("SUM(price IS NULL)"));
         assertTrue(summary.contains("SUM(commission IS NULL)"));
         assertTrue(summary.contains("SUM(commission_asset IS NULL)"));
         assertTrue(summary.contains("SUM(realized_pnl IS NULL)"));
