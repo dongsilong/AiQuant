@@ -5694,8 +5694,7 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
                         && Objects.equals(execution.getIdempotencyKey(), runtime.state.getPendingIdempotencyKey())
                         && Objects.equals(execution.getClientOrderId(), runtime.state.getPendingClientOrderId());
                     if (!manualCloseIdentityMatches
-                        || !closeAbsenceAlreadyVerified && !historicalOrderAbsenceConfirmed
-                            && !executionRecordService.hasVerifiedAbsencePending(execution)) {
+                        || !closeAbsenceAlreadyVerified && !historicalOrderAbsenceConfirmed) {
                         updateOtherRecoveryState(runtime.state, true, true);
                         stateService.save(runtime.state);
                         log.warn("未知人工平仓订单未取得完整缺失证明，禁止仅凭空仓成交总量清除人工恢复门禁 instanceId={} symbol={} executionId={} historicalOrderAbsent={}",
