@@ -1813,3 +1813,66 @@ migration preflight 现可区分：
 - 12 阶段整体实施进度：56.0%（按 12 阶段等权）。
 - 12 阶段整体验收进度：55.6%（按 12 阶段等权）。
 - 下一步：优先完成目标生产 MySQL 的只读预检和 A-I 账本审计，按本节顺序归档真实结果；随后评估并执行 generation migration 维护窗口与大账户压力验收。生产门槛完成前不启动阶段七至十一。
+
+
+## 5CY. 阶段六C 成交账本 A-I 审计覆盖补强（2026-12-08）
+
+### 本轮发现并修正
+
+- F 组原先统计 raw journal 的 commission、commission_asset、realized_pnl 缺失量，但漏掉成交核心事实 quantity 和 price。现已增加 `missing_quantity`、`missing_price` 两列，仍然按 `attribution_status` 统计缺失数量，不做财务金额求和。
+- 手续费比较继续按单笔成交进行，比较 commission 数值时同时比较 commission_asset；不把不同资产手续费相加或互相抵销。
+- NULL 仍按未知值处理；journal 的 PENDING_FACTS 缺失字段不会被默认补 0。
+
+### 新增 MySQL 8.4 负向夹具
+
+- A：同一笔成交 commission 数值相同但 asset 从 USDT 改成 BNB，必须识别资产不一致。
+- B：ATTRIBUTED raw journal 的成交价格与 quant_trade 不一致，必须输出 immutable fact mismatch。
+- C：分别验证 partial strategy ownership（strategy_id 有值、strategy_instance_id 为 NULL）和完整策略归属但缺少 allocation 的成交。
+- D：strategy allocation 找不到精确 quant_trade 主成交时必须输出 orphan allocation。
+- E：同一 credential 的同一 TradeId 出现在两个 symbol 时必须报告跨 symbol collision。
+- F：PENDING_FACTS 夹具同时缺失 quantity、price、commission、commission_asset、realized_pnl，必须逐项计数。
+- G：已有 allocation 与 immutable order intent 的周期归属冲突，原测试继续覆盖。
+- H：ATTRIBUTED journal 缺少 allocation，原测试继续覆盖。
+- I：legacy allocation 缺少 order intent 只进入 review 输出，不能自动判错，原测试继续覆盖。
+- 先前 #47935577488 的失败是 MySQL CLI 将 NULL 输出为字面量 `NULL)，测试错误期待空字符串；实际 C 组 SQL 输出的两类 ownership 分类均正确。已修正测试断言，未改变审计 SQL 归属逻辑。
+
+### CI 验收
+
+- Run #47935154512 SUCCESS，SHA：`dabaf36bc40d337cdf66771fafed8dd928aed14e`，审计 SQL 增加 quantity/price 缺失计数后 MySQL 8.4 与 Maven 626/626 通过。
+- Run #47935203267 SUCCESS，SHA：`b746245e845ba7046d3608cc79e54b092a0d2d45`，手续费资产 mismatch 和 PENDING_FACTS 五类缺失事实夹具通过，Maven 626/626。
+- Run #47935819936 SUCCESS，SHA：`096804dd3904bd3d419c546c8c9d25a058c48214`，B-E 新增负向夹具全部通过，Maven 626/626，0 failures、0 errors、0 skipped，`BUILD SUCCESS)。
+- CI：https://github.com/dongsilong/AiQuant/actions/runs/47935819936
+
+### 当前阶段六和全部阶段进度
+
+本轮补强的是审计 SQL 的字段覆盖和 MySQL 自动化负向验证。生产 A-I 九组实际结果尚未采集，策略归属和财务账本真实数据仍未验收，因此 6C/6F 百分比及总体百分比均不变。
+
+| 子任务 | 工作内容 | 实施进度 | 验收进度 | 状态 |
+|---|---|---:|---:|---|
+| 6A | 数据模型和调用链盘点 | 100% | 100% | 已完成 |
+| 6B | 订单身份、幂等和状态单调性 | 100% | 100% | 已完成 |
+| 6C | 成交事实、去重和策略归属 | 70% | 65% | A-I 审计 SQL 的 CI 负向覆盖已补齐；目标生产跨账本结果、归属冲突处置待执行 |
+| 6D | 周期投影、重建和恢复 | 96% | 86% | 分代分页、恢复和部分迁移续跑 CI 通过；生产迁移、真实大账户压力验收待执行 |
+| 6E | 财务事件与日志职责边界 | 45% | 40% | income identity/cursor 与日志故障隔离代码级回归已通过；生产财务审计待执行 |
+| 6F | 数据兼容和集成验收 | 18% | 13% | DECIMAL、字段/索引契约、迁移恢复、迁移前只读门禁与负向样例已覆盖 CI；生产 schema/账本/锁/磁盘/耗时验收待执行 |
+
+阶段 6 实施进度：71.5%；验收进度：67.3%。
+
+| 阶段 | 工作内容 | 实施进度 | 验收进度 | 状态 |
+|---|---|---:|---:|---|
+| 0 | 基线盘点 | 100% | 100% | 已完成 |
+| 1 | 分支与回归保护 | 100% | 100% | 已完成 |
+| 2 | 策略边界与最小契约 | 100% | 100% | 已完成 |
+| 3 | 统一开仓生命周期 | 100% | 100% | 已完成 |
+| 4 | 统一平仓生命周期 | 100% | 100% | 已完成 |
+| 5 | 保护单执行与管理 | 100% | 100% | 已完成 |
+| 6 | 订单、成交、账本和日志 | 71.5% | 67.3% | 进行中；生产账本审计、generation 迁移/压力验收和目标 schema 验收待执行 |
+| 7 | 统一通知 | 0% | 0% | 未开始 |
+| 8 | 公共恢复与策略恢复 | 0% | 0% | 未开始 |
+| 9 | 后端策略隔离收口 | 0% | 0% | 未开始 |
+| 10 | UI 适配 | 0% | 0% | 未开始 |
+| 11 | 全量测试与上线验收 | 0% | 0% | 未开始 |
+
+- 12 阶段整体实施进度：56.0%（按 12 阶段等权）。
+- 12 阶段整体验收进度：55.6%（按 12 阶段等权）。
+- 下一步：以目标生产只读执行结果为准，完成 A-I 九组真实数据审计和分类处置；CI 的 A-I 负向夹具通过不代表生产账本已一致。随后继续 generation migration 的生产锁/规模评估和大账户压力验收。
