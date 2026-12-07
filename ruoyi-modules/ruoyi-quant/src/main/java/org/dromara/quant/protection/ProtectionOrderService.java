@@ -1974,12 +1974,11 @@ public class ProtectionOrderService {
         if (!live || position == null || position.getId() == null || protectionType == null || protectionType.isBlank()) {
             return false;
         }
-        QuantProtectionOrder local = findActive(credentialId, position, protectionType);
-        if (local == null) {
-            return false;
-        }
         try {
-            return confirmOnExchange(credentialId, local, false);
+            return coordinated(credentialId, position, protectionType, () -> {
+                QuantProtectionOrder local = findActive(credentialId, position, protectionType);
+                return local != null && confirmOnExchange(credentialId, local, false);
+            });
         } catch (ProtectionExecutionPendingException ex) {
             throw ex;
         } catch (RuntimeException ex) {

@@ -594,12 +594,16 @@ class ProtectionOrderServiceTest {
         var coordinatedService = new ProtectionOrderService(gateway, mapper, execution, coordinator);
         coordinatedService.setLiveOrderDispatcher(dispatcher);
         when(mapper.selectList(any())).thenReturn(List.of(local));
-        when(gateway.queryProtectionOrder(any(), any(), any(), any(), org.mockito.ArgumentMatchers.<Long>nullable(Long.class))).thenReturn(
-            new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 55L, "QHARD_test", "TRIGGERED", "BUY", "SHORT", "STOP_MARKET",
-                BigDecimal.ONE, new BigDecimal("99"), Instant.now(), null, true, false, 91L, new BigDecimal("98")));
-        when(gateway.queryOrder(any(), eq("BTCUSDT"), eq(91L), isNull())).thenReturn(
-            new ExchangeGateway.OrderSnapshot("BTCUSDT", 91L, "QHARD_test", "BUY", "MARKET", "FILLED",
-                BigDecimal.ZERO, BigDecimal.ONE, BigDecimal.ONE, Instant.now(), new BigDecimal("98"), "SHORT", true, Instant.now(), false));
+        Instant createdAt = Instant.now();
+        var triggered = new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 55L, "QHARD_test", "TRIGGERED", "BUY", "SHORT", "STOP_MARKET",
+            BigDecimal.ONE, new BigDecimal("99"), createdAt, null, true, false, 91L, new BigDecimal("98"), createdAt, createdAt);
+        var finished = new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 55L, "QHARD_test", "FINISHED", "BUY", "SHORT", "STOP_MARKET",
+            BigDecimal.ONE, new BigDecimal("99"), createdAt, BigDecimal.ONE, true, false, 91L, new BigDecimal("98"), createdAt, createdAt);
+        when(gateway.queryProtectionOrder(any(), any(), eq("QHARD_test"), eq("BTCUSDT"),
+            org.mockito.ArgumentMatchers.<Long>nullable(Long.class))).thenReturn(triggered, finished);
+        var child = new ExchangeGateway.OrderSnapshot("BTCUSDT", 91L, "QHARD_test", "BUY", "MARKET", "FILLED",
+            BigDecimal.ZERO, BigDecimal.ONE, BigDecimal.ONE, Instant.now(), new BigDecimal("98"), "SHORT", true, Instant.now(), false);
+        when(gateway.queryOrder(any(), eq("BTCUSDT"), eq(91L), isNull())).thenReturn(child, child);
 
         assertThrows(ProtectionOrderService.ProtectionExecutionPendingException.class,
             () -> coordinatedService.isStrategyProtectionWorking(1L, position, "HARD_STOP", true));
