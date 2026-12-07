@@ -108,7 +108,7 @@ class TradeCycleProjectionServiceTest {
         });
         when(mapper.markFailed(eq(1L), eq("BTCUSDT"), anyString())).thenAnswer(call -> {
             assertFalse(TransactionSynchronizationManager.isActualTransactionActive());
-            assertTrue(((String) call.getArgument(2)).contains("100000"));
+            assertTrue(((String) call.getArgument(2)).contains("单次重建上限"));
             return 1;
         });
 
@@ -121,7 +121,7 @@ class TradeCycleProjectionServiceTest {
         verify(mapper, never()).insertCycle(any());
         verify(mapper, never()).insertCycleFill(any());
         verify(mapper, never()).completeProjection(anyLong(), anyString(), anyLong(), anyInt(), anyInt());
-        verify(mapper).markFailed(eq(1L), eq("BTCUSDT"), argThat(reason -> reason.contains("100000")));
+        verify(mapper).markFailed(eq(1L), eq("BTCUSDT"), argThat(reason -> reason.contains("单次重建上限")));
     }
 
     @Test
