@@ -298,7 +298,7 @@ public class ProtectionOrderJournalService {
         order.setStrategyInstanceId(local.getStrategyInstanceId());
         order.setPositionSide(actual.positionSide());
         order.setReduceOnly(Boolean.TRUE.equals(child.reduceOnly()));
-        order.setClosePosition(Boolean.FALSE.equals(child.closePosition()));
+        order.setClosePosition(Boolean.TRUE.equals(child.closePosition()));
         order.setSide(child.side());
         order.setOrderType(child.type());
         // 延迟的子订单查询不能把已落库的成交终态退回 NEW/PARTIALLY_FILLED。

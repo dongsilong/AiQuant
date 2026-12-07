@@ -815,13 +815,13 @@ class ProtectionOrderServiceTest {
         when(mapper.selectList(any())).thenReturn(List.of(local));
         Instant createdAt = Instant.now();
         var triggered = new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 55L, "QHARD_test", "TRIGGERED", "BUY", "SHORT", "STOP_MARKET",
-            BigDecimal.ONE, new BigDecimal("99"), createdAt, null, true, false, 91L, new BigDecimal("98"), createdAt, createdAt);
+            BigDecimal.ONE, new BigDecimal("99"), createdAt, null, false, false, 91L, new BigDecimal("98"), createdAt, createdAt);
         var finished = new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 55L, "QHARD_test", "FINISHED", "BUY", "SHORT", "STOP_MARKET",
-            BigDecimal.ONE, new BigDecimal("99"), createdAt, BigDecimal.ONE, true, false, 91L, new BigDecimal("98"), createdAt, createdAt);
+            BigDecimal.ONE, new BigDecimal("99"), createdAt, BigDecimal.ONE, false, false, 91L, new BigDecimal("98"), createdAt, createdAt);
         when(gateway.queryProtectionOrder(any(), any(), eq("QHARD_test"), eq("BTCUSDT"),
             org.mockito.ArgumentMatchers.<Long>nullable(Long.class))).thenReturn(triggered, finished);
         var child = new ExchangeGateway.OrderSnapshot("BTCUSDT", 91L, "QHARD_test", "BUY", "MARKET", "FILLED",
-            BigDecimal.ZERO, BigDecimal.ONE, BigDecimal.ONE, Instant.now(), new BigDecimal("98"), "SHORT", true, Instant.now(), false);
+            BigDecimal.ZERO, BigDecimal.ONE, BigDecimal.ONE, Instant.now(), new BigDecimal("98"), "SHORT", false, Instant.now(), false);
         when(gateway.queryOrder(any(), eq("BTCUSDT"), eq(91L), isNull())).thenReturn(child, child);
 
         assertThrows(ProtectionOrderService.ProtectionExecutionPendingException.class,
@@ -877,11 +877,11 @@ class ProtectionOrderServiceTest {
         BigDecimal algoQty = new BigDecimal(algoQuantity);
         var algo = new ExchangeGateway.ProtectionOrderSnapshot("JCTUSDT", 1000000282028535L, clientId, "FINISHED",
             "BUY", "SHORT", "STOP_MARKET", algoQty, new BigDecimal("0.0051900"), Instant.now(),
-            algoQty, true, false, 271997586L, new BigDecimal("0.0052680"), algoCreatedAt);
+            algoQty, false, false, 271997586L, new BigDecimal("0.0052680"), algoCreatedAt);
         when(gateway.queryProtectionOrder(any(), org.mockito.ArgumentMatchers.nullable(Long.class), eq(clientId), eq("JCTUSDT"), org.mockito.ArgumentMatchers.nullable(Long.class))).thenReturn(algo, algo);
         var child = new ExchangeGateway.OrderSnapshot("JCTUSDT", 271997586L, childClientOrderId, "BUY", "MARKET", childStatus,
             BigDecimal.ZERO, algoQty, new BigDecimal(childExecutedQuantity), Instant.now(), new BigDecimal("0.0052680"),
-            "SHORT", true, Instant.now(), false);
+            "SHORT", false, Instant.now(), false);
         when(gateway.queryOrder(any(), eq("JCTUSDT"), eq(271997586L), isNull())).thenReturn(child);
 
         ProtectionTargetCoordinator coordinator = mock(ProtectionTargetCoordinator.class);
@@ -927,7 +927,7 @@ class ProtectionOrderServiceTest {
         childOrder.setStatus("FILLED");
         childOrder.setOriginalQuantity(new BigDecimal("118565"));
         childOrder.setExecutedQuantity(new BigDecimal("118565"));
-        childOrder.setReduceOnly(true);
+        childOrder.setReduceOnly(false);
         childOrder.setClosePosition(false);
         childOrder.setSide("BUY");
         childOrder.setPositionSide("SHORT");
@@ -968,7 +968,7 @@ class ProtectionOrderServiceTest {
         childOrder.setStatus("FILLED");
         childOrder.setOriginalQuantity(new BigDecimal("300684"));
         childOrder.setExecutedQuantity(new BigDecimal("300684"));
-        childOrder.setReduceOnly(true);
+        childOrder.setReduceOnly(false);
         childOrder.setClosePosition(false);
         childOrder.setSide("BUY");
         childOrder.setPositionSide("SHORT");
@@ -1002,11 +1002,11 @@ class ProtectionOrderServiceTest {
         ExchangeGateway.ProtectionOrderSnapshot actual = new ExchangeGateway.ProtectionOrderSnapshot(
             "PIPPINUSDT", 33L, "QSTEP_test", "FINISHED", "BUY", "SHORT", "STOP_MARKET",
             new BigDecimal("118565"), new BigDecimal("0.005"), Instant.now(), new BigDecimal("118565"),
-            true, false, 44L, new BigDecimal("0.0049"), Instant.parse("2026-11-20T10:31:13.115Z"));
+            false, false, 44L, new BigDecimal("0.0049"), Instant.parse("2026-11-20T10:31:13.115Z"));
         ExchangeGateway.OrderSnapshot child = new ExchangeGateway.OrderSnapshot(
             "PIPPINUSDT", 44L, "QSTEP_test", "BUY", "MARKET", "FILLED", BigDecimal.ZERO,
             new BigDecimal("118565"), new BigDecimal("118565"), Instant.now(), new BigDecimal("0.0049"),
-            "SHORT", true, Instant.now(), false);
+            "SHORT", false, Instant.now(), false);
         when(quantOrders.selectOne(any())).thenReturn(null);
         when(quantOrders.insert(any(org.dromara.quant.order.domain.QuantOrder.class))).thenReturn(1);
 
