@@ -184,6 +184,9 @@ public class LiveOrderDispatcher {
                     if (slotOccupied) {
                         throw new DispatchBlockedException(DispatchFailureReason.DISPATCH_SLOT_OCCUPIED, "同账户交易对存在未完成交易所操作，订单未发送");
                     }
+                    if (instanceId != null && mapper.validStrategyLeaseCount(credentialId, normalized, instanceId, epoch) != 1L) {
+                        throw new DispatchBlockedException(DispatchFailureReason.DISPATCH_GUARD_CLAIM_FAILED, "策略租约已过期或转移，LIVE 订单未发送");
+                    }
                     throw new DispatchBlockedException(DispatchFailureReason.DISPATCH_GUARD_CLAIM_FAILED, "LIVE 交易对派发槽未能取得，订单未发送");
                 }
                 if (marginMode != null) {
