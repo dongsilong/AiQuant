@@ -4040,7 +4040,7 @@ CI 链接：https://github.com/dongsilong/AiQuant/actions/runs/47783743040
 
 - 阶段 5：实施 100.0%，验收 100.0%。
 - 阶段 6：实施 39.2%，验收 38.3%。
-- 12 阶段整体实施进度：54.0%（按 12 阶段等权）。
+- 12 阶段整体实施进度：54.1%（按 12 阶段等权）。
 - 12 阶段整体验收进度：53.2%（按 12 阶段等权）。
 - 下一步继续 6C：核对 `quant_trade` 主成交记录与原始日志/策略分配的财务字段一致性、手续费资产和已实现盈亏补齐，再推进 6D；tradeId 唯一范围未证实前不修改现有唯一索引。
 
@@ -4121,7 +4121,7 @@ CI 链接：https://github.com/dongsilong/AiQuant/actions/runs/47783743040
 | 6A | 订单、成交、执行记录、周期和日志数据模型/调用链盘点 | 100% | 100% | 已完成 |
 | 6B | 订单身份、幂等、受理/UNKNOWN、状态单调性及部分成交 | 100% | 100% | 已完成（Run #862） |
 | 6C | 原始成交、不可变成交、重复去重与策略归属 | 60% | 55% | Run #47820683721：只读审计脚本及 564 项测试通过；生产数据核验待完成 |
-| 6D | 交易周期投影、重建、历史对账和游标恢复 | 30% | 15% | 周期键方向/模式保护、游标连续补采已实施；游标回归已通过；投影事务测试待最新 CI 验证 |
+| 6D | 交易周期投影、重建、历史对账和游标恢复 | 35% | 15% | 周期键方向/模式保护、游标连续补采已实施；新增事务单测及 MySQL 投影集成测试；最终 CI 待验证 |
 | 6E | 财务事件、决策日志、执行事实日志职责边界 | 0% | 0% | 未开始 |
 | 6F | 阶段 6 数据兼容、集成回归及最终验收 | 0% | 0% | 未开始 |
 
@@ -4135,7 +4135,7 @@ CI 链接：https://github.com/dongsilong/AiQuant/actions/runs/47783743040
 | 3 | 统一开仓生命周期 | 100% | 100% | 已完成 |
 | 4 | 统一平仓生命周期 | 100% | 100% | 已完成 |
 | 5 | 保护单执行与管理 | 100% | 100% | 已完成（Run #845） |
-| 6 | 订单、成交、账本和日志 | 48.3% | 45.0% | 进行中；6A、6B 完成，6C 部分完成，6D 部分实施 |
+| 6 | 订单、成交、账本和日志 | 49.2% | 45.0% | 进行中；6A、6B 完成，6C 部分完成，6D 部分实施 |
 | 7 | 统一通知 | 0% | 0% | 未开始 |
 | 8 | 公共恢复与策略恢复 | 0% | 0% | 未开始 |
 | 9 | 后端策略隔离收口 | 0% | 0% | 未开始 |
@@ -4143,10 +4143,10 @@ CI 链接：https://github.com/dongsilong/AiQuant/actions/runs/47783743040
 | 11 | 全量测试与上线验收 | 0% | 0% | 未开始 |
 
 - 阶段 5：实施 100.0%，验收 100.0%。
-- 阶段 6：实施 48.3%，验收 45.0%。
+- 阶段 6：实施 49.2%，验收 45.0%。
 - 12 阶段整体实施进度：54.0%（按 12 阶段等权）。
 - 12 阶段整体验收进度：53.8%（按 12 阶段等权）。
-- 下一步并行推进 6C/6D：6C 仍需在实际数据库运行只读审计，核对历史精度损失、跨账本差异和待处理/冲突积压；6D 已修复周期键方向/模式串用和历史游标跳过问题，新增投影事务测试，最新 CI Run #47824308820 尚在执行，必须取得结果后才能提高 6D 验收进度。Trade ID 唯一范围和生产历史数据未证明前，不做猜测性索引调整。
+- 下一步并行推进 6C/6D：6C 仍需在实际数据库运行只读审计；6D 已修复周期键方向/模式串用和历史游标跳过问题，新增投影事务单测及隔离 MySQL 端到端重建测试。Run #47824308820 已确认周期事务/算法/SQL 合同测试通过，游标 Mapper 缺 XML 的测试配置问题已修复；最新完整 CI Run #47825984654 尚未完成，结果取得前不提高 6D 验收进度。Trade ID 唯一范围和生产历史数据未证明前，不做猜测性索引调整。
 
 
 ### 6C 本轮核查与实施记录（2026-12-07）
@@ -4212,6 +4212,15 @@ CI 验证记录：Run #47820683721，head SHA `87a00343bf26f0118b466d46912bbe411
    - 将 `TradeCycleAssemblerTest`、`TradeCycleMapperSqlContractTest`、`StrategyFillSyncCursorServiceTest`、`StrategyFillSyncCursorMapperTest` 和新投影服务测试加入 Maven profile 的 `testIncludes` 及 CI `-Dtest` 清单，避免只传入 Surefire 选择器却没有编译对应测试源码。
    - 修正 `TradeCycleMapperSqlContractTest` 中过时的平仓时间断言：当前 `closeEventTime` 来自最后一笔平仓成交的 `trade_time`，不是关闭账户权益快照的时间字段。
    - 最新完整 CI Run #47824308820（head SHA `900d314a3cfec88ec98c26f439295b62b275f2bc`）仍在执行中；未取得日志前不把新增投影/周期测试记为通过。
+
+
+5. **补足游标 Mapper 和 MySQL 周期投影集成验证。**
+   - 修复 `StrategyFillSyncCursorMapperTest`：独立 MyBatis 测试工厂原先只注册 Mapper 接口，没有加载 `StrategyFillSyncCursorMapper.xml`，导致 `insertCursor` 出现 Invalid bound statement；现已用 `PathMatchingResourcePatternResolver` 加载正式 XML，并在 H2 MySQL 模式下注册 `UTC_TIMESTAMP(3)` 测试函数。
+   - 修正 `TradeCycleMapperSqlContractTest` 中 closeEventTime 的断言，不要求特定 DATE_FORMAT 表达式，只要求来源确实为最后一笔平仓成交时间。
+   - 新增 `TradeCycleProjectionMySqlIntegrationTest`：使用独立随机命名的 MySQL 测试数据库，加载正式 `TradeCycleMapper.xml`，插入两笔真实格式的 `quant_trade` / `quant_strategy_order_intent` 成交，调用生产 `TradeCycleProjectionService`，核验周期聚合、两笔 fill 分配、dirty/projected version 推进、重建替换及版本已追平后的幂等行为。测试结束删除独立测试数据库，不读写 `quantdb` 业务夹具。
+   - 将 MySQL 集成测试加入 Maven `testIncludes` 和 GitHub Actions `-Dtest` 清单；启用依赖 CI 提供的 `QUANT_MYSQL_URL`。
+   - 失败记录：Run #47824308820 共 582 项中 1 项错误，唯一错误为游标 Mapper XML 未加载；同一运行的 `TradeCycleProjectionServiceTest` 3/3、`TradeCycleMapperSqlContractTest` 1/1、`TradeCycleAssemblerTest` 7/7 通过。Run #47823621238 / #47823469701 的失败也已定位为旧测试 XML 断言与 Mapper 配置未加载，不是生产账本逻辑测试失败。
+   - 最新合并上述改动的 CI Run #47825984654（head SHA `3e65819607e6f7077cc2e8d9845cef4a75f82430`）仍在执行；MySQL 集成测试代码已提交但尚未计入验收通过数量。
 
 4. **6D 尚未完成。**
    - 仍需最新 CI 验证本轮新增测试，并补足真实 MySQL 周期投影的重建/版本并发集成验证。
