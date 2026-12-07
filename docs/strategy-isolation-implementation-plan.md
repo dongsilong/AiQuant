@@ -528,3 +528,75 @@
 - 12 阶段整体验收进度：54.9%（按 12 阶段等权）。
 - 下一步：增加 6E 边界回归测试，重点验证决策日志异步写入失败不改变执行/恢复结果，以及财务事件 identity 重放冲突阻止 cursor 推进；随后核对所有财务展示/汇总读路径是否对 quant_trade 与 quant_financial_event 重复计数。生产跨账本审计、generation migration 和真实规模压力验收继续作为阶段 6 的独立门槛。
 
+
+
+## 5CC. 阶段六E收入事件回放一致性与决策日志故障隔离验收（2026-12-08）
+
+### 本轮修正
+
+- `StrictBinanceIncomeCollector.collectWindow()` 原先在 identity key 相同时使用 record 的 `equals()` 判断财务事实是否相同。该比较会把数值相等但 scale 不同的金额（例如 `-5.00` 与 `-5.0`）误判为冲突，而 `identityKey` 和财务事件持久化语义均按数值金额处理。
+- 新增 `sameImmutableFacts()`，复用财务事件账本的事实精度规则：symbol、incomeType、asset、transactionId、info 必须相同；amount 使用 `BigDecimal.compareTo()`；eventTime 按数据库保存的秒级精度比较。完全相同的零 transactionId 回放正常去重；金额、资产、事件类型、补充信息或有效事件时间不同仍失败关闭。
+- `StrictBinanceIncomeCollectorTest.splitsSaturatedIncomePagesAndSortsDistinctFinancialFacts` 的 Mockito `argThat` 增加 NULL guard，防止 stub 安装/匹配阶段的 null 占位参数触发测试自身 NPE；没有放宽分页行为断言。
+- `TradeDecisionLogTest` 与 `StrictBinanceIncomeCollectorTest` 均已加入 `strategy-market-data-contract-tests` profile 的 compiler `testIncludes` 白名单，并加入 workflow 的 Surefire `-Dtest` 选择器。此前仅修改 `-Dtest` 而未加入 compiler whitelist 不会编译/执行这两个类，现已用类级 Surefire 结果确认覆盖实际生效。
+
+### 6E 边界验收结果
+
+- 决策日志仍是有界异步、允许丢失的观察链；数据库写入失败不回传至已确认交易执行结果。
+- `UnifiedTradeExecutionServiceTest.decisionLogDatabaseFailureDoesNotChangeConfirmedExecutionResult` 使用 TESTNET 已确认开仓和真实 `TradeDecisionLogService`，模拟后台 repository 数据库故障；确认返回仍为 FILLED，执行记录 ACCEPTED 和订单账本写入完成，日志 writer 增加 dropped 计数。
+- `TradeDecisionLogTest` 8 项全部通过，覆盖队列满不阻塞 producer、不在 producer 线程执行 DB 写入、后台写入线程隔离、数据库失败重试/丢弃/告警、关闭行为及事件快照语义。
+- `StrictBinanceIncomeCollectorTest` 9 项全部通过，覆盖收入窗口饱和递归分段、排序、同 tranId 不同 incomeType 区分、零 tranId 不同事实指纹并存、完全相同回放去重、负 tranId 和财务字段缺失失败关闭。
+- `TradingReconciliationTransactionTest` 7/7 通过；其中财务事件写入成功后才推进 income cursor、identity 冲突时记录降级且不推进 cursor 两条边界均纳入本次执行。
+- `StrictBinanceIncomeCollector.identityKey()` 是采集端和 `TradingReconciliationService.syncFinancialEvents()` 共用的身份算法入口；未增加第二套身份算法或数据库字段。
+- 对现有读路径复核：账户成交分页读取 `quant_trade`，交易周期页读取由原始成交重建的周期 projection；`QuantFinancialEventMapper` 当前仅为基础 Mapper，没有将账户收入事件再合并进成交手续费/已实现盈亏的聚合 SQL。现阶段未发现这两条既有读路径重复累计同一财务金额的实现；没有改写任何账户盈亏/手续费公式。
+- 财务事件仍是账户级独立资金流水，未经精确身份关联不得自动写入策略/实例归属；未知归属保持 NULL。尚未实现独立财务报表/展示消费，本轮不新增 API 或表。
+
+### CI 验收
+
+- Run #47874559053（Run #1043）SUCCESS：执行服务端日志数据库故障隔离 e2e 2/2，Maven 601/601。
+- Run #47875038161（Run #1044）SUCCESS：`TradeDecisionLogTest` 当时尚未加入 compiler whitelist，故该次 601/601 不包含该类；不能作为 Writer 8 项验收。
+- Run #47875647325（Run #1045）SUCCESS：加入 compiler whitelist 后 `TradeDecisionLogTest` 8/8，`UnifiedTradeExecutionServiceTest` 2/2，Maven 609/609。
+- Run #47877223776（Run #1046）失败并暴露两个原先未执行的 collector 测试问题：零 tranId 回放金额 scale 被误判冲突，以及 Mockito matcher 未处理 null。该失败不是忽略项，已在本轮按账本语义修正。
+- Run #47878060296（Run #1048）SUCCESS：`StrictBinanceIncomeCollectorTest` 9/9、`TradeDecisionLogTest` 8/8、`TradingReconciliationTransactionTest` 7/7、`UnifiedTradeExecutionServiceTest` 2/2、`TradeCycleProjectionMySqlIntegrationTest` 10/10；Java 25 + MySQL 8.4 定向 Maven 618/618，0 failures、0 errors、0 skipped，BUILD SUCCESS。
+- CI：https://github.com/dongsilong/AiQuant/actions/runs/47878060296
+
+### 尚未完成的 6E/阶段六门槛
+
+- 尚未在目标生产数据库执行财务事件完整历史 identity 冲突审计；当前结果只证明代码和 MySQL 8.4 CI fixture。
+- 当前没有独立财务事件展示/报表入口。若后续增加账户净收入/费用汇总，必须显式区分成交级 `quant_trade` 字段与账户级 `quant_financial_event`，不能直接相加；需要先定义 funding、commission、realized PnL 等 incomeType 与成交记录之间的去重口径。
+- 6C 目标生产 MySQL 跨账本只读审计仍待执行；6D generation migration、真实数据索引/DDL 锁评估和大账户压力测试仍待执行。
+- 阶段 6F 兼容和全量验收尚未开始；本轮不能据此将阶段 6 标记为完成。
+
+### 最新阶段 6 子任务进度
+
+| 子任务 | 工作内容 | 实施进度 | 验收进度 | 状态 |
+|---|---|---:|---:|---|
+| 6A | 订单、成交、执行记录、周期和日志数据模型/调用链盘点 | 100% | 100% | 已完成 |
+| 6B | 订单身份、幂等、受理/UNKNOWN、状态单调性及部分成交 | 100% | 100% | 已完成 |
+| 6C | 原始成交、不可变事实、重复去重与策略归属 | 60% | 55% | CI 通过；目标生产 MySQL 跨账本只读审计待执行 |
+| 6D | 交易周期投影、重建、历史对账和游标恢复 | 90% | 80% | generation 分页、租约 fencing、原子切换、旧代清理、Hedge/开平跨页、2,001 笔多页、EXPLAIN 和崩溃接管恢复均通过 CI；生产迁移/压力验收待执行 |
+| 6E | 财务事件、决策日志、执行事实日志职责边界 | 45% | 40% | 职责隔离、收入 identity/cursor、日志故障隔离和对应 CI 回归已通过；生产财务审计及报表汇总口径待明确 |
+| 6F | 阶段 6 数据兼容、集成回归及最终验收 | 0% | 0% | 未开始 |
+
+阶段 6 实施进度：65.8%；验收进度：62.5%。
+
+### 最新全部 12 阶段进度
+
+| 阶段 | 工作内容 | 实施进度 | 验收进度 | 状态 |
+|---|---|---:|---:|---|
+| 0 | 基线盘点 | 100% | 100% | 已完成 |
+| 1 | 分支与回归保护 | 100% | 100% | 已完成 |
+| 2 | 策略边界与最小契约 | 100% | 100% | 已完成 |
+| 3 | 统一开仓生命周期 | 100% | 100% | 已完成 |
+| 4 | 统一平仓生命周期 | 100% | 100% | 已完成 |
+| 5 | 保护单执行与管理 | 100% | 100% | 已完成 |
+| 6 | 订单、成交、账本和日志 | 65.8% | 62.5% | 进行中；6C 生产审计待执行，6D 生产迁移/压力验收未完成，6E 代码级回归已通过但生产财务审计/汇总口径待完成 |
+| 7 | 统一通知 | 0% | 0% | 未开始 |
+| 8 | 公共恢复与策略恢复 | 0% | 0% | 未开始 |
+| 9 | 后端策略隔离收口 | 0% | 0% | 未开始 |
+| 10 | UI 适配 | 0% | 0% | 未开始 |
+| 11 | 全量测试与上线验收 | 0% | 0% | 未开始 |
+
+- 12 阶段整体实施进度：55.5%（按 12 阶段等权）。
+- 12 阶段整体验收进度：55.2%（按 12 阶段等权）。
+- 下一步：完成目标生产 MySQL 的 6C 财务/成交跨账本只读审计与 6D generation migration/索引锁影响评估；随后完成阶段 6F 的兼容和全量回归。若需要新增财务展示，先定义账户收入与成交级财务字段的业务去重口径，不直接把两张账本金额相加。
+
