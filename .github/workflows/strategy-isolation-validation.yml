@@ -463,6 +463,21 @@ jobs:
           mysql --host=127.0.0.1 --user=root quant_cycle_generation_migration_test < script/sql/quant/V20261207_02__trade_cycle_projection_generation.sql
           mysql --host=127.0.0.1 --user=root quant_cycle_generation_migration_test < script/sql/quant/V20261207_02__trade_cycle_projection_generation.sql
 
+          if ! mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_cycle_generation_migration_test < script/sql/quant/quant_trade_cycle_generation_migration_preflight.sql > /tmp/quant-trade-cycle-generation-preflight-after-migration.out; then
+            echo "Post-migration generation schema preflight SQL failed"
+            exit 54
+          fi
+          if grep -Eq 'BLOCK|CHECK_TABLE_ENGINE_OR_PRIVILEGE|MISSING_WILL_BE_ADDED' /tmp/quant-trade-cycle-generation-preflight-after-migration.out; then
+            cat /tmp/quant-trade-cycle-generation-preflight-after-migration.out
+            echo "Post-migration generation preflight reported an incompatible or missing object"
+            exit 55
+          fi
+          if ! test "$(awk -F '\\t' '$NF == "OK" { rows++ } END { print rows+0 }' /tmp/quant-trade-cycle-generation-preflight-after-migration.out)" = "16"; then
+            cat /tmp/quant-trade-cycle-generation-preflight-after-migration.out
+            echo "Post-migration preflight expected 3 row-version, 8 column-contract and 5 index-contract OK rows"
+            exit 56
+          fi
+
           # Simulate another interruption after the old fill unique index is removed,
           # while the generation-scoped fill-cycle lookup index is still missing.
           mysql --host=127.0.0.1 --user=root quant_cycle_generation_migration_test -e "DROP INDEX idx_quant_trade_cycle_fill_generation_cycle ON quant_trade_cycle_fill"
