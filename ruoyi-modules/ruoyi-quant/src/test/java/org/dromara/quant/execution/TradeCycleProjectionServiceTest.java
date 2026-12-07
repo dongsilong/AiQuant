@@ -2,6 +2,8 @@ package org.dromara.quant.execution;
 
 import org.dromara.quant.account.domain.vo.TradeCycleSourceFill;
 import org.dromara.quant.account.mapper.TradeCycleMapper;
+import org.dromara.quant.account.domain.vo.TradeCycleRecord;
+import org.dromara.quant.account.domain.vo.TradeCycleFillRecord;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
@@ -13,7 +15,9 @@ import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.*;
@@ -30,114 +34,9 @@ class TradeCycleProjectionServiceTest {
         return new TradeCycleProjectionService(mapper, new DataSourceTransactionManager(source));
     }
 
-    private void stubPendingScope() {
-        when(mapper.selectPendingScopes(20)).thenReturn(List.of(Map.of("credentialId", 1L, "symbol", "BTCUSDT")));
-        when(mapper.lockScope(1L, "BTCUSDT")).thenAnswer(call -> {
-            assertTrue(TransactionSynchronizationManager.isActualTransactionActive());
-            return Map.of("dirtyVersion", 2L, "projectedVersion", 1L);
-        });
-        when(mapper.countSourceFills(1L, "BTCUSDT")).thenAnswer(call -> {
-            assertTrue(TransactionSynchronizationManager.isActualTransactionActive());
-            return 1L;
-        });
-        when(mapper.selectSourceFills(1L, "BTCUSDT")).thenAnswer(call -> {
-            assertTrue(TransactionSynchronizationManager.isActualTransactionActive());
-            return List.of(sourceFill());
-        });
-        when(mapper.deleteCycleFills(1L, "BTCUSDT")).thenAnswer(call -> {
-            assertTrue(TransactionSynchronizationManager.isActualTransactionActive());
-            return 1;
-        });
-        when(mapper.deleteCycles(1L, "BTCUSDT")).thenAnswer(call -> {
-            assertTrue(TransactionSynchronizationManager.isActualTransactionActive());
-            return 1;
-        });
-    }
-
-    @Test
-    void replacesCycleAndFillProjectionAndAdvancesVersionInOneTransaction() {
-        stubPendingScope();
-        when(mapper.insertCycle(any())).thenAnswer(call -> {
-            assertTrue(TransactionSynchronizationManager.isActualTransactionActive());
-            return 1;
-        });
-        when(mapper.insertCycleFill(any())).thenAnswer(call -> {
-            assertTrue(TransactionSynchronizationManager.isActualTransactionActive());
-            return 1;
-        });
-        when(mapper.completeProjection(eq(1L), eq("BTCUSDT"), eq(2L), eq(0), eq(0))).thenAnswer(call -> {
-            assertTrue(TransactionSynchronizationManager.isActualTransactionActive());
-            return 1;
-        });
-
-        service().projectPendingScopes();
-
-        verify(mapper).deleteCycleFills(1L, "BTCUSDT");
-        verify(mapper).deleteCycles(1L, "BTCUSDT");
-        verify(mapper).insertCycle(any());
-        verify(mapper).insertCycleFill(any());
-        verify(mapper).completeProjection(1L, "BTCUSDT", 2L, 0, 0);
-        verify(mapper, never()).markFailed(anyLong(), anyString(), anyString());
-    }
-
-    @Test
-    void failedProjectionDoesNotAdvanceVersionAndMarksScopeFailedAfterRollback() {
-        stubPendingScope();
-        when(mapper.insertCycle(any())).thenAnswer(call -> {
-            assertTrue(TransactionSynchronizationManager.isActualTransactionActive());
-            return 0;
-        });
-        when(mapper.markFailed(eq(1L), eq("BTCUSDT"), anyString())).thenAnswer(call -> {
-            assertFalse(TransactionSynchronizationManager.isActualTransactionActive());
-            return 1;
-        });
-
-        service().projectPendingScopes();
-
-        verify(mapper, never()).insertCycleFill(any());
-        verify(mapper, never()).completeProjection(anyLong(), anyString(), anyLong(), anyInt(), anyInt());
-        verify(mapper).markFailed(eq(1L), eq("BTCUSDT"), anyString());
-    }
-
-    @Test
-    void rejectsOversizedProjectionBeforeDeletingExistingProjection() {
-        stubPendingScope();
-        doAnswer(call -> {
-            assertTrue(TransactionSynchronizationManager.isActualTransactionActive());
-            return 100_001L;
-        }).when(mapper).countSourceFills(1L, "BTCUSDT");
-        when(mapper.markFailed(eq(1L), eq("BTCUSDT"), anyString())).thenAnswer(call -> {
-            assertFalse(TransactionSynchronizationManager.isActualTransactionActive());
-            assertTrue(((String) call.getArgument(2)).contains("单次重建上限"));
-            return 1;
-        });
-
-        service().projectPendingScopes();
-
-        verify(mapper).countSourceFills(1L, "BTCUSDT");
-        verify(mapper, never()).selectSourceFills(anyLong(), anyString());
-        verify(mapper, never()).deleteCycleFills(anyLong(), anyString());
-        verify(mapper, never()).deleteCycles(anyLong(), anyString());
-        verify(mapper, never()).insertCycle(any());
-        verify(mapper, never()).insertCycleFill(any());
-        verify(mapper, never()).completeProjection(anyLong(), anyString(), anyLong(), anyInt(), anyInt());
-        verify(mapper).markFailed(eq(1L), eq("BTCUSDT"), argThat(reason -> reason.contains("单次重建上限")));
-    }
-
-    @Test
-    void skipsRebuildWhenDirtyVersionIsAlreadyProjected() {
-        when(mapper.selectPendingScopes(20)).thenReturn(List.of(Map.of("credentialId", 1L, "symbol", "BTCUSDT")));
-        when(mapper.lockScope(1L, "BTCUSDT")).thenReturn(Map.of("dirtyVersion", 3L, "projectedVersion", 3L));
-
-        service().projectPendingScopes();
-
-        verify(mapper, never()).countSourceFills(anyLong(), anyString());
-        verify(mapper, never()).deleteCycleFills(anyLong(), anyString());
-        verify(mapper, never()).deleteCycles(anyLong(), anyString());
-    }
-
-    private static TradeCycleSourceFill sourceFill() {
+    private TradeCycleSourceFill sourceFill() {
         var fill = new TradeCycleSourceFill();
+        fill.setId(1L);
         fill.setCredentialId(1L);
         fill.setSymbol("BTCUSDT");
         fill.setExchangeTradeId(101L);
@@ -157,5 +56,123 @@ class TradeCycleProjectionServiceTest {
         fill.setTradeTime(LocalDateTime.of(2026, 12, 7, 12, 0));
         fill.setSourceConflict(false);
         return fill;
+    }
+
+    private void stubClaimedScope() {
+        when(mapper.selectPendingScopes(20))
+            .thenReturn(List.of(Map.of("credentialId", 1L, "symbol", "BTCUSDT")));
+        when(mapper.lockScope(1L, "BTCUSDT")).thenAnswer(call -> {
+            assertTrue(TransactionSynchronizationManager.isActualTransactionActive());
+            return Map.of("dirtyVersion", 2L, "projectedVersion", 1L, "nextGeneration", 1L);
+        });
+        when(mapper.claimProjectionBuild(eq(1L), eq("BTCUSDT"), anyString(), eq(180))).thenAnswer(call -> {
+            assertTrue(TransactionSynchronizationManager.isActualTransactionActive());
+            return 1;
+        });
+        when(mapper.selectFirstInconsistentOrderFillId(1L, "BTCUSDT")).thenReturn(null);
+    }
+
+    private void stubTwoSourcePages(TradeCycleSourceFill fill) {
+        var calls = new AtomicInteger();
+        when(mapper.selectSourceFillsPage(eq(1L), eq("BTCUSDT"), any(), any(), any(), eq(200)))
+            .thenAnswer(call -> {
+                assertFalse(TransactionSynchronizationManager.isActualTransactionActive());
+                return calls.getAndIncrement() == 0 ? List.of(fill) : List.of();
+            });
+    }
+
+    @Test
+    void writesKeysetPagesToStagingGenerationAndSwitchesAfterFinalPage() {
+        stubClaimedScope();
+        TradeCycleSourceFill fill = sourceFill();
+        stubTwoSourcePages(fill);
+        when(mapper.renewProjectionBuild(1L, "BTCUSDT", 1L, 2L, anyString(), 180)).thenAnswer(call -> {
+            assertTrue(TransactionSynchronizationManager.isActualTransactionActive());
+            return 1;
+        });
+        when(mapper.upsertGenerationCycle(any(TradeCycleRecord.class), eq(1L))).thenAnswer(call -> {
+            assertTrue(TransactionSynchronizationManager.isActualTransactionActive());
+            return 1;
+        });
+        when(mapper.upsertGenerationCycleFill(any(TradeCycleFillRecord.class), eq(1L))).thenAnswer(call -> {
+            assertTrue(TransactionSynchronizationManager.isActualTransactionActive());
+            return 1;
+        });
+        when(mapper.completeGenerationProjection(1L, "BTCUSDT", 1L, 2L, anyString(), 0, 0))
+            .thenAnswer(call -> {
+                assertTrue(TransactionSynchronizationManager.isActualTransactionActive());
+                return 1;
+            });
+
+        service().projectPendingScopes();
+
+        verify(mapper, times(2)).selectSourceFillsPage(eq(1L), eq("BTCUSDT"), any(), any(), any(), eq(200));
+        verify(mapper).selectSourceFillsPage(1L, "BTCUSDT", null, null, null, 200);
+        verify(mapper).selectSourceFillsPage(1L, "BTCUSDT", fill.getTradeTime(), 101L, 1L, 200);
+        verify(mapper).renewProjectionBuild(1L, "BTCUSDT", 1L, 2L, anyString(), 180);
+        verify(mapper).upsertGenerationCycle(any(TradeCycleRecord.class), 1L);
+        verify(mapper).upsertGenerationCycleFill(any(TradeCycleFillRecord.class), 1L);
+        verify(mapper).completeGenerationProjection(1L, "BTCUSDT", 1L, 2L, anyString(), 0, 0);
+        verify(mapper, never()).deleteCycleFills(anyLong(), anyString());
+        verify(mapper, never()).deleteCycles(anyLong(), anyString());
+        verify(mapper, never()).insertCycle(any());
+        verify(mapper, never()).insertCycleFill(any());
+        verify(mapper, never()).markFailed(anyLong(), anyString(), anyString());
+        verify(mapper, never()).releaseProjectionBuild(anyLong(), anyString(), anyLong(), anyString(), anyString());
+    }
+
+    @Test
+    void lostLeaseStopsBeforeWritingPageAndReleasesOnlyItsOwnToken() {
+        stubClaimedScope();
+        stubTwoSourcePages(sourceFill());
+        when(mapper.renewProjectionBuild(1L, "BTCUSDT", 1L, 2L, anyString(), 180))
+            .thenReturn(0);
+        when(mapper.releaseProjectionBuild(eq(1L), eq("BTCUSDT"), eq(1L), anyString(), anyString()))
+            .thenAnswer(call -> {
+                assertTrue(TransactionSynchronizationManager.isActualTransactionActive());
+                return 0;
+            });
+
+        service().projectPendingScopes();
+
+        verify(mapper, never()).upsertGenerationCycle(any(TradeCycleRecord.class), anyLong());
+        verify(mapper, never()).upsertGenerationCycleFill(any(TradeCycleFillRecord.class), anyLong());
+        verify(mapper, never()).completeGenerationProjection(anyLong(), anyString(), anyLong(), anyLong(),
+            anyString(), anyInt(), anyInt());
+        verify(mapper).releaseProjectionBuild(eq(1L), eq("BTCUSDT"), eq(1L), anyString(), anyString());
+        verify(mapper, never()).markFailed(anyLong(), anyString(), anyString());
+    }
+
+    @Test
+    void stagingWriteFailureDoesNotSwitchActiveGeneration() {
+        stubClaimedScope();
+        stubTwoSourcePages(sourceFill());
+        when(mapper.renewProjectionBuild(1L, "BTCUSDT", 1L, 2L, anyString(), 180)).thenReturn(1);
+        when(mapper.upsertGenerationCycle(any(TradeCycleRecord.class), eq(1L))).thenReturn(0);
+        when(mapper.releaseProjectionBuild(eq(1L), eq("BTCUSDT"), eq(1L), anyString(), anyString()))
+            .thenReturn(1);
+
+        service().projectPendingScopes();
+
+        verify(mapper).releaseProjectionBuild(eq(1L), eq("BTCUSDT"), eq(1L), anyString(),
+            argThat(reason -> reason.contains("staging 汇总记录")));
+        verify(mapper, never()).upsertGenerationCycleFill(any(TradeCycleFillRecord.class), anyLong());
+        verify(mapper, never()).completeGenerationProjection(anyLong(), anyString(), anyLong(), anyLong(),
+            anyString(), anyInt(), anyInt());
+        verify(mapper, never()).markFailed(anyLong(), anyString(), anyString());
+    }
+
+    @Test
+    void skipsBuildWhenDirtyVersionIsAlreadyProjected() {
+        when(mapper.selectPendingScopes(20))
+            .thenReturn(List.of(Map.of("credentialId", 1L, "symbol", "BTCUSDT")));
+        when(mapper.lockScope(1L, "BTCUSDT"))
+            .thenReturn(Map.of("dirtyVersion", 3L, "projectedVersion", 3L));
+
+        service().projectPendingScopes();
+
+        verify(mapper, never()).claimProjectionBuild(anyLong(), anyString(), anyString(), anyInt());
+        verify(mapper, never()).selectFirstInconsistentOrderFillId(anyLong(), anyString());
+        verify(mapper, never()).selectSourceFillsPage(anyLong(), anyString(), any(), any(), any(), anyInt());
     }
 }
