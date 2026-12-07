@@ -29,7 +29,9 @@ class StrategyFillSyncCursorMapperTest {
     void cursorAdvancesMonotonicallyAndListsKnownSymbols() throws Exception {
         var source = new DriverManagerDataSource("jdbc:h2:mem:fill_cursor_" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE", "sa", "");
         var jdbc = new JdbcTemplate(source);
-        jdbc.execute("CREATE ALIAS UTC_TIMESTAMP FOR \\"org.dromara.quant.reconcile.mapper.StrategyFillSyncCursorMapperTest$H2Functions.utcTimestamp\\"");
+        jdbc.execute("""
+            CREATE ALIAS UTC_TIMESTAMP FOR "org.dromara.quant.reconcile.mapper.StrategyFillSyncCursorMapperTest$H2Functions.utcTimestamp"
+            """);
         jdbc.execute("""
             CREATE TABLE quant_strategy_fill_sync_cursor (
               credential_id BIGINT NOT NULL, symbol VARCHAR(32) NOT NULL,
