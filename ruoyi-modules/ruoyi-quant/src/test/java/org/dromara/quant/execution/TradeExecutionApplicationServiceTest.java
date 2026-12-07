@@ -1,0 +1,91 @@
+package org.dromara.quant.execution;
+
+import org.dromara.quant.config.QuantProperties;
+import org.dromara.quant.credential.domain.QuantCredential;
+import org.dromara.quant.credential.mapper.QuantCredentialMapper;
+import org.dromara.quant.exchange.ExchangeGateway;
+import org.dromara.quant.execution.domain.QuantExecutionRecord;
+import org.dromara.quant.market.domain.QuantSymbol;
+import org.dromara.quant.market.mapper.QuantSymbolMapper;
+import org.dromara.quant.risk.domain.QuantRiskConfig;
+import org.dromara.quant.risk.mapper.QuantRiskConfigMapper;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.springframework.test.util.ReflectionTestUtils;
+
+import java.math.BigDecimal;
+import java.util.Arrays;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+@Tag("dev")
+class TradeExecutionApplicationServiceTest {
+
+    @ParameterizedTest
+    @CsvSource({"LONG,SELL", "SHORT,BUY"})
+    void reservedHedgeCloseMapsDirectionToMatchingOrderSideAndPositionSide(String direction, String expectedSide) throws Exception {
+        var constructor = TradeExecutionApplicationService.class.getConstructors()[0];
+        Object[] arguments = Arrays.stream(constructor.getParameterTypes())
+            .map(type -> type == QuantProperties.class ? new QuantProperties() : mock(type))
+            .toArray();
+        var service = (TradeExecutionApplicationService) constructor.newInstance(arguments);
+
+        var credentialMapper = (QuantCredentialMapper) ReflectionTestUtils.getField(service, "credentialMapper");
+        var symbolMapper = (QuantSymbolMapper) ReflectionTestUtils.getField(service, "symbolMapper");
+        var riskMapper = (QuantRiskConfigMapper) ReflectionTestUtils.getField(service, "riskMapper");
+        var gateway = (ExchangeGateway) ReflectionTestUtils.getField(service, "gateway");
+        var executionPort = (TradeExecutionPort) ReflectionTestUtils.getField(service, "executionPort");
+
+        var credential = new QuantCredential();
+        credential.setId(3L);
+        credential.setRunMode("TESTNET");
+        credential.setCredentialRuntimeVersion(7L);
+        credential.setStatus("0");
+        credential.setTradePermission(true);
+        credential.setWithdrawalDisabled(true);
+        credential.setConnectionStatus("NORMAL");
+        when(credentialMapper.selectById(3L)).thenReturn(credential);
+
+        var symbol = new QuantSymbol();
+        symbol.setSymbol("BTCUSDT");
+        symbol.setStatus("0");
+        when(symbolMapper.selectOne(any())).thenReturn(symbol);
+        when(riskMapper.selectOne(any())).thenReturn(new QuantRiskConfig());
+        when(gateway.queryPositionMode(any())).thenReturn(new ExchangeGateway.PositionMode(true));
+        when(executionPort.close(any())).thenReturn(new ExecutionResult(true, "NEW", 123L, "manual-close-client"));
+
+        var reservation = new QuantExecutionRecord();
+        reservation.setId(91L);
+        reservation.setCredentialId(3L);
+        reservation.setStrategyId(2L);
+        reservation.setStrategyInstanceId(1L);
+        reservation.setPositionId(44L);
+        reservation.setPositionCycleKey("hedge-cycle");
+        reservation.setTargetQuantity(new BigDecimal("0.25"));
+        reservation.setOperationType("CLOSE");
+        reservation.setSymbol("BTCUSDT");
+        reservation.setIdempotencyKey("hedge-manual-close");
+        reservation.setClientOrderId("manual-close-client");
+        reservation.setExecutionStatus("RESERVED");
+        reservation.setClaimToken("claim-token");
+
+        service.closeReservedByRuntime(reservation, direction, "claim-token", 7L);
+
+        var captor = org.mockito.ArgumentCaptor.forClass(ClosePositionCommand.class);
+        verify(executionPort).close(captor.capture());
+        ClosePositionCommand command = captor.getValue();
+        assertEquals(expectedSide, command.side());
+        assertEquals(direction, command.positionSide());
+        assertEquals(new BigDecimal("0.25"), command.quantity());
+        assertEquals("hedge-manual-close", command.idempotencyKey());
+        assertEquals(91L, command.reservedExecutionRecordId());
+        assertEquals("claim-token", command.reservationClaimToken());
+        assertEquals(7L, command.credentialRuntimeVersion());
+        verify(gateway).queryPositionMode(any());
+    }
+}
