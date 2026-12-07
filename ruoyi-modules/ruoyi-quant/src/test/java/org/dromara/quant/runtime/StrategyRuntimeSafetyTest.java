@@ -2262,7 +2262,7 @@ class StrategyRuntimeSafetyTest {
             verify(f.protection, never()).cancelActiveProtectionOrders(any(), any(), anyBoolean());
 
             ReflectionTestUtils.invokeMethod(f.service, "applyPendingExecution", f.runtime, execution, null,
-                flat, false, true, false, false);
+                flat, false, true, false, true);
 
             assertTrue(absenceVerified.get());
             assertEquals("FAILED", execution.getExecutionStatus());
