@@ -279,7 +279,7 @@ jobs:
           test "$(mysql --host=127.0.0.1 --user=root --batch --skip-column-names quantdb -e "SELECT COUNT(*) FROM quant_trade_cycle WHERE id=1 AND projection_generation=0 AND cycle_key='legacy-cycle-key'")" = "1"
           test "$(mysql --host=127.0.0.1 --user=root --batch --skip-column-names quantdb -e "SELECT COUNT(*) FROM quant_trade_cycle_fill WHERE id=11 AND projection_generation=0 AND exchange_trade_id=101")" = "1"
           test "$(mysql --host=127.0.0.1 --user=root --batch --skip-column-names quantdb -e "SELECT COUNT(*) FROM information_schema.statistics WHERE table_schema='quantdb' AND ((table_name='quant_trade_cycle' AND index_name='uk_quant_trade_cycle_key') OR (table_name='quant_trade_cycle_fill' AND index_name='uk_quant_trade_cycle_fill'))")" = "0"
-          test "$(mysql --host=127.0.0.1 --user=root --batch --skip-column-names quantdb -e "SELECT COUNT(*) FROM information_schema.statistics WHERE table_schema='quantdb' AND index_name IN ('uk_quant_trade_cycle_generation_key','idx_quant_trade_cycle_active_opened','idx_quant_trade_cycle_active_status','uk_quant_trade_cycle_fill_generation','idx_quant_trade_cycle_fill_generation_cycle')")" = "5"
+          test "$(mysql --host=127.0.0.1 --user=root --batch --skip-column-names quantdb -e "SELECT COUNT(DISTINCT CONCAT(table_name,':',index_name)) FROM information_schema.statistics WHERE table_schema='quantdb' AND index_name IN ('uk_quant_trade_cycle_generation_key','idx_quant_trade_cycle_active_opened','idx_quant_trade_cycle_active_status','uk_quant_trade_cycle_fill_generation','idx_quant_trade_cycle_fill_generation_cycle')")" = "5"
 
           mysql --host=127.0.0.1 --user=root quantdb <<'SQL'
           INSERT INTO quant_trade_cycle
