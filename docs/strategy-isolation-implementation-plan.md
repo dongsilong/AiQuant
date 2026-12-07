@@ -4121,7 +4121,7 @@ CI 链接：https://github.com/dongsilong/AiQuant/actions/runs/47783743040
 | 6A | 订单、成交、执行记录、周期和日志数据模型/调用链盘点 | 100% | 100% | 已完成 |
 | 6B | 订单身份、幂等、受理/UNKNOWN、状态单调性及部分成交 | 100% | 100% | 已完成（Run #862） |
 | 6C | 原始成交、不可变成交、重复去重与策略归属 | 60% | 55% | Run #47820683721：只读审计脚本及 564 项测试通过；生产数据核验待完成 |
-| 6D | 交易周期投影、重建、历史对账和游标恢复 | 40% | 30% | 周期键方向/模式保护、游标连续补采已实施；MySQL 8.4 正式 DDL 列宽版本顺序重建及并发测试 2/2、Maven 584/584 通过；超限保护测试待 CI；大历史分页恢复未实现 |
+| 6D | 交易周期投影、重建、历史对账和游标恢复 | 40% | 30% | 周期键方向/模式保护、游标连续补采已实施；MySQL 8.4 正式 DDL 列宽版本顺序重建及并发测试 2/2；超限失败关闭测试通过，Maven 585/585；generation 分段重建方案与读写影响范围已盘点，尚未实施 |
 | 6E | 财务事件、决策日志、执行事实日志职责边界 | 0% | 0% | 未开始 |
 | 6F | 阶段 6 数据兼容、集成回归及最终验收 | 0% | 0% | 未开始 |
 
@@ -4135,7 +4135,7 @@ CI 链接：https://github.com/dongsilong/AiQuant/actions/runs/47783743040
 | 3 | 统一开仓生命周期 | 100% | 100% | 已完成 |
 | 4 | 统一平仓生命周期 | 100% | 100% | 已完成 |
 | 5 | 保护单执行与管理 | 100% | 100% | 已完成（Run #845） |
-| 6 | 订单、成交、账本和日志 | 50.0% | 47.5% | 进行中；6A、6B 完成，6C 部分完成，6D 已通过基础 MySQL 集成验收 |
+| 6 | 订单、成交、账本和日志 | 50.0% | 47.5% | 进行中；6A、6B 完成，6C 部分完成，6D 基础投影/并发/超限保护测试已通过，分页重建未实施 |
 | 7 | 统一通知 | 0% | 0% | 未开始 |
 | 8 | 公共恢复与策略恢复 | 0% | 0% | 未开始 |
 | 9 | 后端策略隔离收口 | 0% | 0% | 未开始 |
@@ -4146,7 +4146,7 @@ CI 链接：https://github.com/dongsilong/AiQuant/actions/runs/47783743040
 - 阶段 6：实施 50.0%，验收 47.5%。
 - 12 阶段整体实施进度：54.2%（按 12 阶段等权）。
 - 12 阶段整体验收进度：54.0%（按 12 阶段等权）。
-- 下一步并行推进 6C/6D：6C 仍需在实际数据库运行只读审计；6D 已修复周期键方向/模式串用和历史游标跳过问题，新增投影事务单测及隔离 MySQL 端到端重建测试。Run #47824308820 已确认周期事务/算法/SQL 合同测试通过；Run #47825984654 的失败已定位为新增游标 Mapper 测试源码语法错误并在后续提交修复。Run #47828039449 因测试源码错误未进入用例执行；已在 b2ef1ccc 修正 import。Run #47829342437 正在执行；含新增真实 MySQL 并发 dirty 版本用例的 Run #47829949762 已因测试源码的数据源构造函数错误失败，未执行测试；已在 6accb5c 修复。Run #47830790503（head SHA `6accb5c847900376cabe35d7d9d5649b55dd25ec`）已 SUCCESS：Maven 584 tests、0 failures、0 errors、0 skipped、BUILD SUCCESS；`TradeCycleProjectionMySqlIntegrationTest` 2/2、`TradeCycleProjectionServiceTest` 3/3、`TradeCycleAssemblerTest` 7/7、`TradeCycleMapperSqlContractTest` 1/1、`StrategyFillSyncCursorMapperTest` 1/1 均通过。新增并发 dirty 版本用例已实际运行。提交 `129b28b` 将测试夹具相关列宽与正式 DDL 对齐，Run #47831855588 已 SUCCESS（Maven 584/584，MySQL 集成测试 2/2）。Run #47833373539（head SHA `dbc20e94397e1d95cf554dd41a390e2f4aba5779`）已 SUCCESS：Maven 585 tests、0 failures、0 errors、0 skipped、BUILD SUCCESS；`TradeCycleProjectionServiceTest` 4/4（新增超限失败关闭测试通过），`TradeCycleProjectionMySqlIntegrationTest` 2/2，真实 MySQL 8.4 顺序重建及并发 dirty 版本测试通过。超限保护验证了源成交 100,001 笔时不会读取全量成交、删除旧周期/成交投影或推进版本，并在事务外标记 FAILED。基于这些验证，6D 验收进度仍为 30%；这只证明安全失败关闭，不代表已实现大历史账户分页重建，真实生产数据也仍未验收。Trade ID 唯一范围和生产历史数据未证明前，不做猜测性索引调整。
+- 下一步并行推进 6C/6D：6C 仍需在实际数据库运行只读审计；6D 已修复周期键方向/模式串用和历史游标跳过问题，新增投影事务单测及隔离 MySQL 端到端重建测试。Run #47824308820 已确认周期事务/算法/SQL 合同测试通过；Run #47825984654 的失败已定位为新增游标 Mapper 测试源码语法错误并在后续提交修复。Run #47828039449 因测试源码错误未进入用例执行；已在 b2ef1ccc 修正 import。Run #47829342437 正在执行；含新增真实 MySQL 并发 dirty 版本用例的 Run #47829949762 已因测试源码的数据源构造函数错误失败，未执行测试；已在 6accb5c 修复。Run #47830790503（head SHA `6accb5c847900376cabe35d7d9d5649b55dd25ec`）已 SUCCESS：Maven 584 tests、0 failures、0 errors、0 skipped、BUILD SUCCESS；`TradeCycleProjectionMySqlIntegrationTest` 2/2、`TradeCycleProjectionServiceTest` 3/3、`TradeCycleAssemblerTest` 7/7、`TradeCycleMapperSqlContractTest` 1/1、`StrategyFillSyncCursorMapperTest` 1/1 均通过。新增并发 dirty 版本用例已实际运行。提交 `129b28b` 将测试夹具相关列宽与正式 DDL 对齐，Run #47831855588 已 SUCCESS（Maven 584/584，MySQL 集成测试 2/2）。Run #47833373539（head SHA `dbc20e94397e1d95cf554dd41a390e2f4aba5779`）已 SUCCESS：Maven 585 tests、0 failures、0 errors、0 skipped、BUILD SUCCESS；`TradeCycleProjectionServiceTest` 4/4（新增超限失败关闭测试通过），`TradeCycleProjectionMySqlIntegrationTest` 2/2，真实 MySQL 8.4 顺序重建及并发 dirty 版本测试通过。超限保护验证了源成交 100,001 笔时不会读取全量成交、删除旧周期/成交投影或推进版本，并在事务外标记 FAILED。基于这些验证，6D 验收进度仍为 30%；这只证明安全失败关闭，不代表已实现大历史账户分页重建；已完成 generation staging 方案设计和现有读写路径盘点，真实生产数据也仍未验收。Trade ID 唯一范围和生产历史数据未证明前，不做猜测性索引调整。
 
 
 ### 6C 本轮核查与实施记录（2026-12-07）
@@ -4236,7 +4236,7 @@ CI 验证记录：Run #47820683721，head SHA `87a00343bf26f0118b466d46912bbe411
    - Run #47832733496 与 Run #47832944157 均在超限测试的 Mockito stub 配置阶段失败：使用 `when(mapper.countSourceFills(...))` 覆盖旧 stub 时，Mockito 会先调用旧 Answer，旧 Answer 的“必须处于事务中”断言因此在测试事务启动前失败；未进入超限服务逻辑，也未触发生产代码缺陷。
    - 提交 `802183277f04d6327616ca0fdc525f879166b1c6` 已将错误文本断言改为匹配生产代码现有的“单次重建上限”消息；提交 `dbc20e94397e1d95cf554dd41a390e2f4aba5779` 改用 `doAnswer().when(mapper)` 覆盖 stub，避免设置阶段执行旧 Answer。Run #47833373539（head SHA `dbc20e94397e1d95cf554dd41a390e2f4aba5779`）已 SUCCESS：Maven 585 tests、0 failures、0 errors、0 skipped、BUILD SUCCESS；`TradeCycleProjectionServiceTest` 4/4（含新增超限保护）、`TradeCycleProjectionMySqlIntegrationTest` 2/2。超限 100,001 笔时不读取全量成交、不删除旧投影、不写部分投影、不推进版本，并在事务外标记 FAILED。
    - Run #47831855588（head SHA `129b28b3c14a470acabe0a1117c40a6e498f2314`）已 SUCCESS：正式 DDL 列宽对齐后的 MySQL 集成测试 2/2，Maven 584/584，0 failures、0 errors、0 skipped，BUILD SUCCESS。
-   - 基于 MySQL 8.4 真实 Mapper/事务与正式 DDL 列宽版本已通过，6D 验收进度为 30%；超限失败关闭测试尚在 CI 验证，大历史分页重建和生产数据仍未验收。
+   - 基于 MySQL 8.4 真实 Mapper/事务、正式 DDL 列宽、并发 dirty 版本和超限失败关闭测试均通过，6D 验收进度为 30%；generation staging 分段重建方案及读写影响范围已盘点但尚未实施，大历史账户和生产数据仍未验收。
 
 5. **超过 100,000 笔成交的安全分段重建方案（设计基线，尚未实施）。**
 
