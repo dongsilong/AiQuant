@@ -128,6 +128,16 @@ jobs:
           mysql --host=127.0.0.1 --user=root quantdb < script/sql/quant/V20261208_01__financial_event_exchange_trade_id.sql
           test "$(mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb -e "SELECT CONCAT(LOWER(data_type),'|',is_nullable) FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='quant_financial_event' AND column_name='exchange_trade_id'")" = "bigint|YES"
           test "$(mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb -e "SELECT CONCAT(index_name,'|',GROUP_CONCAT(column_name ORDER BY seq_in_index SEPARATOR ',')) FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name='quant_financial_event' AND index_name='idx_quant_financial_event_trade' GROUP BY index_name")" = "idx_quant_financial_event_trade|credential_id,exchange_trade_id,symbol"
+          if grep -Eq '^[[:space:]]*(INSERT|UPDATE|DELETE|ALTER|CREATE|DROP|REPLACE|TRUNCATE|CALL)[[:space:]]' script/sql/quant/quant_financial_event_trade_id_migration_preflight.sql; then
+            echo "Financial event trade-ID migration preflight must remain SELECT-only"
+            exit 94
+          fi
+          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_financial_event_trade_id_migration_preflight.sql > /tmp/quant-financial-event-trade-id-preflight.out
+          if ! awk -F '\\t' '$1 == "TABLE_ENGINE" && $3 == "OK" { engine=1 } $1 == "EXCHANGE_TRADE_ID_COLUMN" && $3 == "OK" { column=1 } $1 == "TRADE_ID_INDEX" && $3 == "OK" { index=1 } $1 == "PENDING_METADATA_LOCKS" && $3 == "OK" { mdl=1 } $1 == "LONG_RUNNING_TRANSACTIONS" && $3 == "OK" { trx=1 } END { exit !(engine && column && index && mdl && trx) }' /tmp/quant-financial-event-trade-id-preflight.out; then
+            cat /tmp/quant-financial-event-trade-id-preflight.out
+            echo "Financial event trade-ID migration preflight fixture did not pass"
+            exit 95
+          fi
           mysql --host=127.0.0.1 --user=root quantdb <<'SQL'
           INSERT INTO quant_financial_event
               (id,credential_id,strategy_id,strategy_instance_id,symbol,event_type,amount,asset,
