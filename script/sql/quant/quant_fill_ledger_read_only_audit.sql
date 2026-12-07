@@ -6,6 +6,8 @@
 -- quant_trade.position_side is the raw Binance side (LONG/SHORT/BOTH); allocation.position_side
 -- is the strategy's logical direction. BOTH is valid for one-way mode and is not compared to LONG/SHORT.
 SELECT t.credential_id, t.symbol, t.exchange_trade_id,
+       t.strategy_id AS trade_strategy_id, a.strategy_id AS allocated_strategy_id,
+       t.strategy_instance_id AS trade_instance_id, a.strategy_instance_id AS allocated_instance_id,
        t.quantity AS trade_qty, a.allocated_qty,
        t.price AS trade_price, a.allocated_price,
        t.commission AS trade_fee, a.allocated_fee,
@@ -19,7 +21,9 @@ INNER JOIN quant_strategy_fill_allocation a
    ON a.credential_id = t.credential_id
   AND a.symbol = t.symbol
   AND a.exchange_trade_id = t.exchange_trade_id
-WHERE NOT (t.quantity <=> a.allocated_qty)
+WHERE NOT (t.strategy_id <=> a.strategy_id)
+   OR NOT (t.strategy_instance_id <=> a.strategy_instance_id)
+   OR NOT (t.quantity <=> a.allocated_qty)
    OR NOT (t.price <=> a.allocated_price)
    OR NOT (t.commission <=> a.allocated_fee)
    OR NOT (UPPER(t.commission_asset) <=> UPPER(a.allocated_fee_asset))
