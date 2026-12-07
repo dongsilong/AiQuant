@@ -2913,6 +2913,44 @@ class StrategyRuntimeSafetyTest {
     }
 
     @Test
+    void recoveredProtectionSyncClearsOnlyProtectionRecoverySource() throws Exception {
+        Fixture f = fixture();
+        try {
+            var state = (QuantStrategyPositionState) ReflectionTestUtils.getField(f.runtime, "state");
+            state.setProtectionRecoveryRequired(true);
+            state.setProtectionUnsafeRecovery(true);
+            state.setOtherRecoveryRequired(true);
+            state.setOtherUnsafeRecovery(true);
+            state.setRecoveryRequired(true);
+            state.setUnsafeRecovery(true);
+            ((java.util.concurrent.atomic.AtomicBoolean) ReflectionTestUtils.getField(f.runtime, "reconciling")).set(true);
+
+            ReflectionTestUtils.invokeMethod(f.service, "resumeRecoveryIfNeeded", f.runtime);
+            assertTrue((boolean) ReflectionTestUtils.getField(f.runtime, "protectionDegraded"));
+
+            ReflectionTestUtils.setField(f.runtime, "latestTradePrice", new BigDecimal("100"));
+            ReflectionTestUtils.setField(f.runtime, "latestTradeEventAt", Instant.now());
+            ((QuantPosition) ReflectionTestUtils.getField(f.runtime, "position")).setMarkPrice(new BigDecimal("100"));
+            when(f.protection.ensureMarginHardStop(any(), any(), any(), anyBoolean()))
+                .thenReturn(new org.dromara.quant.protection.domain.QuantProtectionOrder());
+
+            ReflectionTestUtils.invokeMethod(f.service, "requestProtectionSync", f.runtime, true);
+            ((java.util.concurrent.Future<?>) ReflectionTestUtils.getField(f.runtime, "protectionTask"))
+                .get(3, java.util.concurrent.TimeUnit.SECONDS);
+
+            assertFalse(state.getProtectionRecoveryRequired());
+            assertFalse(state.getProtectionUnsafeRecovery());
+            assertTrue(state.getOtherRecoveryRequired());
+            assertTrue(state.getOtherUnsafeRecovery());
+            assertTrue(state.getRecoveryRequired());
+            assertTrue(state.getUnsafeRecovery());
+            assertFalse((boolean) ReflectionTestUtils.getField(f.runtime, "protectionDegraded"));
+        } finally {
+            f.service.destroy();
+        }
+    }
+
+    @Test
     void protectionSignalComputationFailureStillConfirmsHardStopAndPreservesOldTargets() throws Exception {
         Fixture f = fixture();
         try {
