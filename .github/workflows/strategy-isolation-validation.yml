@@ -408,6 +408,14 @@ jobs:
           fi
           test "$(awk 'NF==4 {rows++} END {print rows+0}' /tmp/quant-cycle-precision-preflight-unsafe.out)" = "12" || { echo "Unsafe precision preflight expected 12 output rows"; cat /tmp/quant-cycle-precision-preflight-unsafe.out; exit 63; }
 
+          mysql --host=127.0.0.1 --user=root quant_cycle_precision_preflight_test -e "ALTER TABLE quant_trade_cycle MODIFY entry_price VARCHAR(40) NULL"
+          if ! mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_cycle_precision_preflight_test < script/sql/quant/quant_trade_cycle_precision_compatibility_preflight.sql > /tmp/quant-cycle-precision-preflight-type-mismatch.out; then echo "Type-mismatch precision preflight SQL failed"; exit 64; fi
+          if ! grep -Eq '^quant_trade_cycle[[:space:]]+entry_price[[:space:]]+varchar\(40\)[[:space:]]+decimal\(20,10\)[[:space:]]+BLOCK_TYPE_MISMATCH([[:space:]]|$)' /tmp/quant-cycle-precision-preflight-type-mismatch.out; then
+            cat /tmp/quant-cycle-precision-preflight-type-mismatch.out
+            echo "Precision preflight did not block an incompatible non-DECIMAL column type"
+            exit 65
+          fi
+
       - name: Compile and run strategy market-data tests
         env:
           QUANT_MYSQL_URL: jdbc:mysql://127.0.0.1:3306/quantdb?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC
