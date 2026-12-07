@@ -86,7 +86,7 @@ class TradeCycleProjectionServiceTest {
         stubClaimedScope();
         TradeCycleSourceFill fill = sourceFill();
         stubTwoSourcePages(fill);
-        when(mapper.renewProjectionBuild(1L, "BTCUSDT", 1L, 2L, anyString(), 180)).thenAnswer(call -> {
+        when(mapper.renewProjectionBuild(eq(1L), eq("BTCUSDT"), eq(1L), eq(2L), anyString(), eq(180))).thenAnswer(call -> {
             assertTrue(TransactionSynchronizationManager.isActualTransactionActive());
             return 1;
         });
@@ -98,7 +98,7 @@ class TradeCycleProjectionServiceTest {
             assertTrue(TransactionSynchronizationManager.isActualTransactionActive());
             return 1;
         });
-        when(mapper.completeGenerationProjection(1L, "BTCUSDT", 1L, 2L, anyString(), 0, 0))
+        when(mapper.completeGenerationProjection(eq(1L), eq("BTCUSDT"), eq(1L), eq(2L), anyString(), eq(0), eq(0)))
             .thenAnswer(call -> {
                 assertTrue(TransactionSynchronizationManager.isActualTransactionActive());
                 return 1;
@@ -109,10 +109,10 @@ class TradeCycleProjectionServiceTest {
         verify(mapper, times(2)).selectSourceFillsPage(eq(1L), eq("BTCUSDT"), any(), any(), any(), eq(200));
         verify(mapper).selectSourceFillsPage(1L, "BTCUSDT", null, null, null, 200);
         verify(mapper).selectSourceFillsPage(1L, "BTCUSDT", fill.getTradeTime(), 101L, 1L, 200);
-        verify(mapper).renewProjectionBuild(1L, "BTCUSDT", 1L, 2L, anyString(), 180);
-        verify(mapper).upsertGenerationCycle(any(TradeCycleRecord.class), 1L);
-        verify(mapper).upsertGenerationCycleFill(any(TradeCycleFillRecord.class), 1L);
-        verify(mapper).completeGenerationProjection(1L, "BTCUSDT", 1L, 2L, anyString(), 0, 0);
+        verify(mapper).renewProjectionBuild(eq(1L), eq("BTCUSDT"), eq(1L), eq(2L), anyString(), eq(180));
+        verify(mapper).upsertGenerationCycle(any(TradeCycleRecord.class), eq(1L));
+        verify(mapper).upsertGenerationCycleFill(any(TradeCycleFillRecord.class), eq(1L));
+        verify(mapper).completeGenerationProjection(eq(1L), eq("BTCUSDT"), eq(1L), eq(2L), anyString(), eq(0), eq(0));
         verify(mapper, never()).deleteCycleFills(anyLong(), anyString());
         verify(mapper, never()).deleteCycles(anyLong(), anyString());
         verify(mapper, never()).insertCycle(any());
@@ -125,7 +125,7 @@ class TradeCycleProjectionServiceTest {
     void lostLeaseStopsBeforeWritingPageAndReleasesOnlyItsOwnToken() {
         stubClaimedScope();
         stubTwoSourcePages(sourceFill());
-        when(mapper.renewProjectionBuild(1L, "BTCUSDT", 1L, 2L, anyString(), 180))
+        when(mapper.renewProjectionBuild(eq(1L), eq("BTCUSDT"), eq(1L), eq(2L), anyString(), eq(180)))
             .thenReturn(0);
         when(mapper.releaseProjectionBuild(eq(1L), eq("BTCUSDT"), eq(1L), anyString(), anyString()))
             .thenAnswer(call -> {
@@ -147,7 +147,7 @@ class TradeCycleProjectionServiceTest {
     void stagingWriteFailureDoesNotSwitchActiveGeneration() {
         stubClaimedScope();
         stubTwoSourcePages(sourceFill());
-        when(mapper.renewProjectionBuild(1L, "BTCUSDT", 1L, 2L, anyString(), 180)).thenReturn(1);
+        when(mapper.renewProjectionBuild(eq(1L), eq("BTCUSDT"), eq(1L), eq(2L), anyString(), eq(180))).thenReturn(1);
         when(mapper.upsertGenerationCycle(any(TradeCycleRecord.class), eq(1L))).thenReturn(0);
         when(mapper.releaseProjectionBuild(eq(1L), eq("BTCUSDT"), eq(1L), anyString(), anyString()))
             .thenReturn(1);
