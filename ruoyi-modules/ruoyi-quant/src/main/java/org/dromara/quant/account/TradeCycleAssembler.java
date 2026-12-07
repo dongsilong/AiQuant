@@ -477,8 +477,7 @@ public final class TradeCycleAssembler {
     }
 
     private static String hedgeFlowKey(TradeCycleSourceFill fill) {
-        if (fill == null || Boolean.TRUE.equals(fill.getSourceConflict())
-            || fill.getCredentialId() == null || fill.getExchangeTradeId() == null
+        if (fill == null || fill.getCredentialId() == null || fill.getExchangeTradeId() == null
             || fill.getSymbol() == null || fill.getSymbol().isBlank()) {
             return null;
         }
