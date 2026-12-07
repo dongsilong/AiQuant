@@ -1,18 +1,3 @@
-function content(value) {
-    const iterate =
-      typeof value === "string" ? undefined : value?.[iteratorKey];
-    if (typeof iterate !== "function") {
-      return emitBlock(value);
-    }
-
-    // Reuse the method from a potentially stateful getter, with its original
-    // receiver. The for-of loop closes the iterator if the host rejects a block.
-    const blocks = { [iteratorKey]: () => apply(iterate, value, []) };
-    for (const block of blocks) {
-      emitBlock(block);
-    }
-  }
-
 ## 5BT. 阶段六D预检冲突接入跨批次 Session（2026-12-07）
 
 ### 本轮实施
@@ -188,11 +173,11 @@ function content(value) {
 | 6A | 订单、成交、执行记录、周期和日志数据模型/调用链盘点 | 100% | 100% | 已完成 |
 | 6B | 订单身份、幂等、受理/UNKNOWN、状态单调性及部分成交 | 100% | 100% | 已完成 |
 | 6C | 原始成交、不可变事实、重复去重与策略归属 | 60% | 55% | CI 通过；生产历史跨账本审计待执行 |
-| 6D | 交易周期投影、重建、历史对账和游标恢复 | 80% | 70% | 分代 keyset 写入、lease/token fencing、原子活动代切换、查询隔离和旧代回收已通过 CI；生产迁移/压测待执行 |
+| 6D | 交易周期投影、重建、历史对账和游标恢复 | 85% | 75% | 分代 keyset 写入、lease/token fencing、原子切换、旧代回收、跨页开平仓与 Hedge 方向门禁均通过 MySQL 8.4 CI；生产迁移/压测待执行 |
 | 6E | 财务事件、决策日志、执行事实日志职责边界 | 0% | 0% | 未开始 |
 | 6F | 阶段 6 数据兼容、集成回归及最终验收 | 0% | 0% | 未开始 |
 
-阶段 6 实施进度：56.7%；验收进度：54.2%。
+阶段 6 实施进度：57.5%；验收进度：55.0%。
 
 ### 最新全部 12 阶段进度
 
@@ -204,14 +189,69 @@ function content(value) {
 | 3 | 统一开仓生命周期 | 100% | 100% | 已完成 |
 | 4 | 统一平仓生命周期 | 100% | 100% | 已完成 |
 | 5 | 保护单执行与管理 | 100% | 100% | 已完成 |
-| 6 | 订单、成交、账本和日志 | 56.7% | 54.2% | 进行中；6C 生产审计待执行，6D 分代分页重建和旧代回收已通过 CI，生产迁移/压测未完成 |
+| 6 | 订单、成交、账本和日志 | 57.5% | 55.0% | 进行中；6C 生产审计待执行，6D 分代分页重建、旧代回收和跨页 Hedge 门禁已通过 CI，生产迁移/压测未完成 |
 | 7 | 统一通知 | 0% | 0% | 未开始 |
 | 8 | 公共恢复与策略恢复 | 0% | 0% | 未开始 |
 | 9 | 后端策略隔离收口 | 0% | 0% | 未开始 |
 | 10 | UI 适配 | 0% | 0% | 未开始 |
 | 11 | 全量测试与上线验收 | 0% | 0% | 未开始 |
 
-- 12 阶段整体实施进度：54.7%（按 12 阶段等权）。
-- 12 阶段整体验收进度：54.5%（按 12 阶段等权）。
+- 12 阶段整体实施进度：54.8%（按 12 阶段等权）。
+- 12 阶段整体验收进度：54.6%（按 12 阶段等权）。
 - 下一步：核对新版迁移对现有索引创建锁及线上数据量的影响，并补足跨页 Hedge 双腿/同方向门禁的 MySQL 集成覆盖；随后进入 6D 大账户压测与 6C 生产跨账本审计。部署顺序必须满足“先停旧投影 worker → 执行迁移 → 部署新 writer/reader → 验证活动代 → 开放定时投影”。
+
+
+
+## 5BW. 阶段六D Hedge 方向冲突门禁跨页验证（2026-12-07）
+
+### 实施与修正
+
+- 新增 MySQL 8.4 集成用例 `generationProjectionKeepsHedgeDirectionGateAcrossKeysetPageBoundary`：
+  - 第一页包含一笔 LONG 方向来源冲突成交，以及 199 笔 SHORT 开仓成交。
+  - 第二页包含一笔 LONG 开仓成交和一笔 SHORT 平仓成交。
+  - 断言 LONG 冲突门禁跨页持续生效，第二页 LONG 成交不产生分配；SHORT 不被错误阻断，能使用第一页累积的 199 单位持仓在第二页正常平仓。
+- Run #1019 暴露 `hedgeFlowKey()` 对所有 `sourceConflict=true` 成交直接返回 NULL，导致 LONG 订单 side 冲突退化为全局门禁，误阻断 SHORT。原始成交、订单及策略意图的 position side 均一致为 LONG，冲突仅来自 side 不一致，因此应仍按 LONG 方向隔离。
+- 修正 `TradeCycleAssembler.hedgeFlowKey()`：不再仅因 `sourceConflict=true` 放弃方向识别；仍要求账户、成交、交易对有效，且 `exchangePositionSide` 必须是 LONG/SHORT 并与逻辑 `positionSide` 一致。缺失或不一致时继续返回 NULL，保留全局失败关闭。
+- 测试数据的 position_cycle_key 最初超过 schema 的 VARCHAR(36) 限制，已缩短为 31 字符；未改变正式 schema。
+
+### CI 验收
+
+- Run #47859805606（Run #1019）失败：新增 Hedge 样例的周期键长度超过 36，测试在插入 `quant_strategy_order_intent` 阶段失败，尚未进入分页组装逻辑。
+- Run #47860336732（Run #1020）周期键修复后，分页集成测试进入状态断言；发现冲突成交将 Hedge 方向 gate 错误升级为全局 gate。
+- Run #47860868838（Run #1021）SUCCESS：方向识别修正后，`TradeCycleProjectionMySqlIntegrationTest` 8/8，`TradeCycleAssemblerTest` 11/11，`TradeCycleProjectionServiceTest` 5/5；Java 25 + MySQL 8.4 定向 Maven 596/596，0 failures、0 errors、0 skipped，BUILD SUCCESS。
+- CI：https://github.com/dongsilong/AiQuant/actions/runs/47860868838
+
+### 最新阶段 6 子任务进度
+
+| 子任务 | 工作内容 | 实施进度 | 验收进度 | 状态 |
+|---|---|---:|---:|---|
+| 6A | 订单、成交、执行记录、周期和日志数据模型/调用链盘点 | 100% | 100% | 已完成 |
+| 6B | 订单身份、幂等、受理/UNKNOWN、状态单调性及部分成交 | 100% | 100% | 已完成 |
+| 6C | 原始成交、不可变事实、重复去重与策略归属 | 60% | 55% | CI 通过；生产历史跨账本审计待执行 |
+| 6D | 交易周期投影、重建、历史对账和游标恢复 | 85% | 75% | 跨批次 Session、全范围订单预检、分代 keyset 写入、原子切换、旧代回收、跨页开平仓和 Hedge 方向门禁已通过 CI；生产迁移/压测待执行 |
+| 6E | 财务事件、决策日志、执行事实日志职责边界 | 0% | 0% | 未开始 |
+| 6F | 阶段 6 数据兼容、集成回归及最终验收 | 0% | 0% | 未开始 |
+
+阶段 6 实施进度：57.5%；验收进度：55.0%。
+
+### 最新全部 12 阶段进度
+
+| 阶段 | 工作内容 | 实施进度 | 验收进度 | 状态 |
+|---|---|---:|---:|---|
+| 0 | 基线盘点 | 100% | 100% | 已完成 |
+| 1 | 分支与回归保护 | 100% | 100% | 已完成 |
+| 2 | 策略边界与最小契约 | 100% | 100% | 已完成 |
+| 3 | 统一开仓生命周期 | 100% | 100% | 已完成 |
+| 4 | 统一平仓生命周期 | 100% | 100% | 已完成 |
+| 5 | 保护单执行与管理 | 100% | 100% | 已完成 |
+| 6 | 订单、成交、账本和日志 | 57.5% | 55.0% | 进行中；6C 生产审计待执行，6D 分代分页重建、旧代回收和跨页 Hedge 门禁已通过 CI，生产迁移/压测未完成 |
+| 7 | 统一通知 | 0% | 0% | 未开始 |
+| 8 | 公共恢复与策略恢复 | 0% | 0% | 未开始 |
+| 9 | 后端策略隔离收口 | 0% | 0% | 未开始 |
+| 10 | UI 适配 | 0% | 0% | 未开始 |
+| 11 | 全量测试与上线验收 | 0% | 0% | 未开始 |
+
+- 12 阶段整体实施进度：54.8%（按 12 阶段等权）。
+- 12 阶段整体验收进度：54.6%（按 12 阶段等权）。
+- 下一步：对大账户执行 MySQL 8.4 分代投影压力测试，并使用 EXPLAIN 核对 keyset 查询、旧代回收和唯一索引成本；同时保持 6C 生产跨账本审计为独立待办。生产部署仍须先停旧投影 worker，再执行迁移、部署新 writer/reader 并验证活动代，禁止新旧投影 worker 混跑。
 
