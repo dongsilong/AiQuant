@@ -3496,3 +3496,73 @@ GitHub Actions：
 - 12 阶段整体实施进度：51.4%（按 12 阶段等权）。
 - 12 阶段整体验收进度：51.4%（按 12 阶段等权）。
 - 下一步：6B 先核对 `quant_trade` 唯一键范围、订单身份映射和执行/派发双账本状态转换，再补有依据的测试；确认真实缺口前不更改表结构。
+
+
+## 5BJ. 阶段 6B 订单身份与幂等回归范围扩展（2026-12-07）
+
+### 初步审查结果
+
+- LIVE 订单链路分为三个不同事实域：`quant_order_dispatch_ticket` 管理远程请求是否已发送/是否仍 UNKNOWN；`quant_execution_record` 管理应用级 OPEN/CLOSE/CANCEL 幂等与恢复；`quant_order` 保存交易所订单快照和累计成交量。三者不是重复表，状态不能互相替代。
+- `LiveOrderDispatcher.beginStrategy` 在远程请求前通过账户-交易对 guard 原子写入 dispatch ticket 与 `quant_strategy_pre_dispatch_intent`；交易所受理后，`StrategyOrderAcceptanceJournal.persist` 在一个事务内写入 `quant_order` 和 `quant_strategy_order_intent`，随后才确认 dispatch ticket 并释放 guard。
+- `QuantOrderMapper.mergeExchangeFactIfMonotonic` 通过 SQL 条件限制 executedQuantity 单调增加、终态不回退、已绑定策略身份不能被重分配；`ExecutionRecordService` 的状态更新同样使用条件更新，已 RECOVERED/CONFIRMED 的执行记录不会被迟到 UNKNOWN/FAILED 覆盖。
+- 订单身份约束：`quant_order` 有 (credential_id,idempotency_key) 唯一键及 (credential_id,symbol,exchange_order_id) 唯一键；`quant_order_dispatch_ticket` 和 `quant_execution_record` 分别以 (credential_id,idempotency_key) 唯一；策略订单意图再以账户、symbol、exchangeOrderId/clientOrderId 固定策略来源。
+- Binance 官方 USDⓈ-M `GET /fapi/v1/userTrades` 文档将接口定义为按账户与 symbol 查询，symbol 为必填，响应包含 trade `id` 和 `symbol`；文档没有明确说明 trade id 是账户全局唯一还是 symbol 内唯一。因此 `quant_trade` 目前 (credential_id,exchange_trade_id) 的唯一键与对账代码/原始成交表/策略分配表采用的 (credential_id,symbol,exchange_trade_id) 查询粒度存在差异，但不能仅凭接口请求必须传 symbol 就断定索引错误。
+- Binance 官方文档链接：https://developers.binance.com/docs/derivatives/usds-margined-futures/trade/rest-api/Account-Trade-List 。在取得明确唯一性保证或可核验历史数据前，不修改 `quant_trade` 唯一索引，也不更改重复键处理。
+- `quant_execution_record.execution_status` 的 DDL 注释列出 PENDING/CONFIRMED/UNKNOWN/FAILED/RECOVERED，人工平仓消费链还使用 RESERVED；该字段为 varchar 且没有 CHECK 约束。现阶段记作 DDL 状态注释未覆盖运行态枚举，不将其误报成数据库约束冲突。
+
+### 6B 测试范围扩展
+
+以下测试类原先存在于源码，但没有纳入阶段 5 的 CI 回归执行列表；本轮把它们加入阶段 6 专项验证范围：
+
+- `OrderLedgerMonotonicTest`：8 项，订单 exchangeOrderId/clientOrderId 身份分离、创建时间补齐、部分成交数量单调性、终态不可回退、策略归属不可重分配及成交后余额快照节流。
+- `LiveOrderDispatcherTest`：22 项，账户-交易对单槽并发、配置意图、未知结果不自动过期/接管、精确恢复、重复票据事务回滚和无订单 ID 不释放 guard。
+- `StrategyOrderAcceptanceJournalTest`：4 项，已受理订单与不可变策略来源在事务中共同持久化；账本或来源写入失败不允许孤立成功。
+- `StrategyOrderIntentServiceTest`：8 项，Hedge/One-way 方向推导、持仓周期身份、重复来源冲突和保护子订单方向校验。
+- `StrategyOrderCrashRecoveryServiceTest`：4 项，发送前意图恢复、精确订单幂等恢复、缺失预派发来源拒绝归属、clientOrderId 冲突 fail-closed。
+- `ExecutionStatusTransitionTest` 已在既有定向 profile/CI 清单中，继续覆盖 UNKNOWN/CONFIRMED/FAILED/RECOVERED 的条件状态转换。
+
+### 本轮文件变更
+
+- `ruoyi-modules/ruoyi-quant/pom.xml)：新增上述五个测试类的 testIncludes。
+- `.github/workflows/strategy-isolation-validation.yml)：将上述五个测试类加入 `-Dtest` 执行清单。
+- 未修改生产 Java、Mapper SQL、DDL 或真实数据库；未新增表、字段、索引。
+
+### 当前 CI 状态
+
+- Run #846：ID `47780516931`，SHA `b7f5d322cf1e9fb6ff70c2d9394080b8a4d08c42`，只包含 Maven testIncludes 扩展，当前仍在执行。
+- Run #847：ID `47780542978`，SHA `d96ae3514812adfa70063310ab3a53a8c2192ac4`，包含 testIncludes 与实际 `-Dtest` 清单扩展，是本轮完整 6B 验证候选；截至本次台账更新仍在执行。
+- 因 CI 尚未返回最终 Surefire 结果，6B 当前实施进度记为 20%，验收进度 0%；不能把静态审查或已触发 CI 计作通过。
+
+### 当前 6 阶段子任务
+
+| 子任务 | 工作内容 | 实施进度 | 验收进度 | 状态 |
+|---|---|---:|---:|---|
+| 6A | 订单、成交、执行记录、周期和日志数据模型/调用链盘点 | 100% | 100% | 已完成 |
+| 6B | 订单身份、幂等、受理/UNKNOWN、状态单调性及部分成交 | 20% | 0% | 测试范围已纳入；Run #847 验证中 |
+| 6C | 原始成交、不可变成交、重复去重与策略归属 | 0% | 0% | 未开始 |
+| 6D | 交易周期投影、重建、历史对账和游标恢复 | 0% | 0% | 未开始 |
+| 6E | 财务事件、决策日志、执行事实日志职责边界 | 0% | 0% | 未开始 |
+| 6F | 阶段 6 数据兼容、集成回归及最终验收 | 0% | 0% | 未开始 |
+
+### 当前全部 12 阶段进度
+
+| 阶段 | 工作内容 | 实施进度 | 验收进度 | 状态 |
+|---|---|---:|---:|---|
+| 0 | 基线盘点 | 100% | 100% | 已完成 |
+| 1 | 分支与回归保护 | 100% | 100% | 已完成 |
+| 2 | 策略边界与最小契约 | 100% | 100% | 已完成 |
+| 3 | 统一开仓生命周期 | 100% | 100% | 已完成 |
+| 4 | 统一平仓生命周期 | 100% | 100% | 已完成 |
+| 5 | 保护单执行与管理 | 100% | 100% | 已完成（Run #845） |
+| 6 | 订单、成交、账本和日志 | 20.0% | 16.7% | 进行中；6A 完成，6B CI 验证中 |
+| 7 | 统一通知 | 0% | 0% | 未开始 |
+| 8 | 公共恢复与策略恢复 | 0% | 0% | 未开始 |
+| 9 | 后端策略隔离收口 | 0% | 0% | 未开始 |
+| 10 | UI 适配 | 0% | 0% | 未开始 |
+| 11 | 全量测试与上线验收 | 0% | 0% | 未开始 |
+
+- 阶段 5：实施 100.0%，验收 100.0%。
+- 阶段 6：实施 20.0%，验收 16.7%。
+- 12 阶段整体实施进度：51.7%（按 12 阶段等权）。
+- 12 阶段整体验收进度：51.4%（按 12 阶段等权）。
+- 下一步：读取 Run #847 的完整测试报告；若五个新增测试类有失败，先定位到状态机/身份映射/事务边界再作最小修复；通过后继续 6B 的成交 ID 唯一性和订单事实回放核查。
