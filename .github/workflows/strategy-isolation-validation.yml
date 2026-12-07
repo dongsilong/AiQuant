@@ -160,6 +160,75 @@ jobs:
             exit 1
           fi
 
+          mysql --host=127.0.0.1 --user=root -e "DROP DATABASE IF EXISTS quant_cycle_generation_migration_test; CREATE DATABASE quant_cycle_generation_migration_test"
+          mysql --host=127.0.0.1 --user=root quant_cycle_generation_migration_test <<'SQL'
+          CREATE TABLE quant_trade_cycle_scope (
+              credential_id BIGINT NOT NULL, symbol VARCHAR(32) NOT NULL,
+              dirty_version BIGINT NOT NULL DEFAULT 0, projected_version BIGINT NOT NULL DEFAULT 0,
+              projection_status VARCHAR(16) NOT NULL DEFAULT 'PENDING',
+              incomplete_count INT NOT NULL DEFAULT 0, inferred_count INT NOT NULL DEFAULT 0,
+              last_error VARCHAR(1000) NULL, last_projected_at DATETIME(3) NULL,
+              updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+              PRIMARY KEY (credential_id,symbol), KEY idx_quant_trade_cycle_pending (projection_status,updated_at)
+          ) ENGINE=InnoDB;
+          CREATE TABLE quant_trade_cycle (
+              id BIGINT NOT NULL PRIMARY KEY, cycle_key VARCHAR(64) NOT NULL,
+              credential_id BIGINT NOT NULL, symbol VARCHAR(32) NOT NULL,
+              position_side VARCHAR(8) NOT NULL, status VARCHAR(24) NOT NULL,
+              reconstruction_source VARCHAR(16) NOT NULL, reconciliation_status VARCHAR(24) NOT NULL,
+              reconciliation_reason VARCHAR(500) NULL, opened_at DATETIME(3) NULL, closed_at DATETIME(3) NULL,
+              UNIQUE KEY uk_quant_trade_cycle_key (cycle_key),
+              KEY idx_quant_trade_cycle_account_time (credential_id,opened_at,id),
+              KEY idx_quant_trade_cycle_symbol_time (symbol,opened_at,id),
+              KEY idx_quant_trade_cycle_status (credential_id,status,opened_at),
+              KEY idx_quant_trade_cycle_recent_closed (credential_id,status,closed_at,id)
+          ) ENGINE=InnoDB;
+          CREATE TABLE quant_trade_cycle_fill (
+              id BIGINT NOT NULL PRIMARY KEY, cycle_id BIGINT NOT NULL,
+              credential_id BIGINT NOT NULL, symbol VARCHAR(32) NOT NULL,
+              exchange_trade_id BIGINT NOT NULL, exchange_order_id BIGINT NOT NULL,
+              allocation_seq INT NOT NULL DEFAULT 0, fill_role VARCHAR(8) NOT NULL,
+              position_side VARCHAR(8) NOT NULL, allocated_quantity DECIMAL(20,10) NOT NULL,
+              price DECIMAL(20,10) NOT NULL, commission DECIMAL(20,10) NULL,
+              commission_asset VARCHAR(32) NULL, realized_pnl DECIMAL(20,10) NULL,
+              trade_time DATETIME(3) NOT NULL,
+              UNIQUE KEY uk_quant_trade_cycle_fill (credential_id,symbol,exchange_trade_id,allocation_seq),
+              KEY idx_quant_trade_cycle_fill_cycle (cycle_id,trade_time,id),
+              KEY idx_quant_trade_cycle_fill_order (credential_id,symbol,exchange_order_id)
+          ) ENGINE=InnoDB;
+          INSERT INTO quant_trade_cycle_scope (credential_id,symbol,dirty_version,projected_version,projection_status)
+          VALUES (7,'BTCUSDT',4,4,'READY');
+          INSERT INTO quant_trade_cycle
+              (id,cycle_key,credential_id,symbol,position_side,status,reconstruction_source,reconciliation_status,opened_at)
+          VALUES (71,'legacy-cycle-key',7,'BTCUSDT','LONG','OPEN','EXCHANGE','VERIFIED','2026-12-07 00:00:00.000');
+          INSERT INTO quant_trade_cycle_fill
+              (id,cycle_id,credential_id,symbol,exchange_trade_id,exchange_order_id,allocation_seq,
+               fill_role,position_side,allocated_quantity,price,trade_time)
+          VALUES (81,71,7,'BTCUSDT',901,1001,0,'OPEN','LONG',1,100,'2026-12-07 00:00:00.000');
+          SQL
+          mysql --host=127.0.0.1 --user=root quant_cycle_generation_migration_test < script/sql/quant/V20261207_02__trade_cycle_projection_generation.sql
+          mysql --host=127.0.0.1 --user=root quant_cycle_generation_migration_test < script/sql/quant/V20261207_02__trade_cycle_projection_generation.sql
+
+          test "$(mysql --host=127.0.0.1 --user=root --batch --skip-column-names quant_cycle_generation_migration_test -e "SELECT CONCAT(active_projection_generation,'|',next_projection_generation,'|',COALESCE(build_generation,'NULL'),'|',dirty_version,'|',projected_version,'|',projection_status) FROM quant_trade_cycle_scope WHERE credential_id=7 AND symbol='BTCUSDT'")" = "0|1|NULL|4|4|READY"
+          test "$(mysql --host=127.0.0.1 --user=root --batch --skip-column-names quant_cycle_generation_migration_test -e "SELECT CONCAT(projection_generation,'|',cycle_key) FROM quant_trade_cycle WHERE id=71")" = "0|legacy-cycle-key"
+          test "$(mysql --host=127.0.0.1 --user=root --batch --skip-column-names quant_cycle_generation_migration_test -e "SELECT CONCAT(projection_generation,'|',exchange_trade_id) FROM quant_trade_cycle_fill WHERE id=81")" = "0|901"
+          test "$(mysql --host=127.0.0.1 --user=root --batch --skip-column-names quant_cycle_generation_migration_test -e "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='quant_cycle_generation_migration_test' AND ((table_name='quant_trade_cycle_scope' AND column_name IN ('active_projection_generation','next_projection_generation','build_generation','build_dirty_version','build_token','build_lease_until')) OR (table_name IN ('quant_trade_cycle','quant_trade_cycle_fill') AND column_name='projection_generation'))")" = "8"
+          test "$(mysql --host=127.0.0.1 --user=root --batch --skip-column-names quant_cycle_generation_migration_test -e "SELECT COUNT(*) FROM information_schema.statistics WHERE table_schema='quant_cycle_generation_migration_test' AND index_name IN ('uk_quant_trade_cycle_generation_key','uk_quant_trade_cycle_fill_generation')")" = "2"
+          test "$(mysql --host=127.0.0.1 --user=root --batch --skip-column-names quant_cycle_generation_migration_test -e "SELECT COUNT(*) FROM information_schema.statistics WHERE table_schema='quant_cycle_generation_migration_test' AND index_name IN ('uk_quant_trade_cycle_key','uk_quant_trade_cycle_fill')")" = "0"
+
+          mysql --host=127.0.0.1 --user=root quant_cycle_generation_migration_test -e "INSERT INTO quant_trade_cycle (id,cycle_key,credential_id,symbol,projection_generation,position_side,status,reconstruction_source,reconciliation_status,opened_at) VALUES (72,'legacy-cycle-key',7,'BTCUSDT',1,'LONG','OPEN','EXCHANGE','VERIFIED','2026-12-07 00:00:00.000')"
+          mysql --host=127.0.0.1 --user=root quant_cycle_generation_migration_test -e "INSERT INTO quant_trade_cycle_fill (id,cycle_id,credential_id,symbol,projection_generation,exchange_trade_id,exchange_order_id,allocation_seq,fill_role,position_side,allocated_quantity,price,trade_time) VALUES (82,72,7,'BTCUSDT',1,901,1001,0,'OPEN','LONG',1,100,'2026-12-07 00:00:00.000')"
+          if mysql --host=127.0.0.1 --user=root quant_cycle_generation_migration_test -e "INSERT INTO quant_trade_cycle (id,cycle_key,credential_id,symbol,projection_generation,position_side,status,reconstruction_source,reconciliation_status) VALUES (73,'legacy-cycle-key',7,'BTCUSDT',1,'LONG','OPEN','EXCHANGE','VERIFIED')" >/dev/null 2>&1; then
+            echo "Generation-scoped cycle uniqueness did not reject a duplicate key in the same generation"
+            exit 1
+          fi
+          if mysql --host=127.0.0.1 --user=root quant_cycle_generation_migration_test -e "INSERT INTO quant_trade_cycle_fill (id,cycle_id,credential_id,symbol,projection_generation,exchange_trade_id,exchange_order_id,allocation_seq,fill_role,position_side,allocated_quantity,price,trade_time) VALUES (83,72,7,'BTCUSDT',1,901,1001,0,'OPEN','LONG',1,100,'2026-12-07 00:00:00.000')" >/dev/null 2>&1; then
+            echo "Generation-scoped fill uniqueness did not reject a duplicate key in the same generation"
+            exit 1
+          fi
+          mysql --host=127.0.0.1 --user=root -e "DROP DATABASE quant_cycle_generation_migration_test"
+
+
       - name: Compile and run strategy market-data tests
         env:
           QUANT_MYSQL_URL: jdbc:mysql://127.0.0.1:3306/quantdb?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC
