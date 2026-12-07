@@ -70,6 +70,13 @@ public interface TradeCycleMapper {
     int upsertGenerationCycleFill(@Param("fill") TradeCycleFillRecord fill,
                                   @Param("generation") long generation);
 
+    int upsertGenerationCyclesBatch(@Param("cycles") List<TradeCycleRecord> cycles,
+                                    @Param("generation") long generation);
+
+    int upsertGenerationCycleFillsBatch(@Param("fills") List<TradeCycleFillRecord> fills,
+                                        @Param("generation") long generation);
+
+
     int completeProjection(@Param("credentialId") Long credentialId, @Param("symbol") String symbol,
                            @Param("version") long version, @Param("incompleteCount") int incompleteCount,
                            @Param("inferredCount") int inferredCount);
