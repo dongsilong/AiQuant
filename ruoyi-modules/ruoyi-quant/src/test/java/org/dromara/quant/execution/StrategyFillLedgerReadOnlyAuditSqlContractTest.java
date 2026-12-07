@@ -15,14 +15,18 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @Tag("dev")
 class StrategyFillLedgerReadOnlyAuditSqlContractTest {
-    private static final Path AUDIT_SQL = Path.of("..", "..", "script", "sql", "quant", "quant_fill_ledger_read_only_audit.sql");
+    private static final Path AUDIT_SQL = Path.of("script", "sql", "quant", "quant_fill_ledger_read_only_audit.sql");
 
     private static String sql() throws IOException {
-        Path path = AUDIT_SQL.toAbsolutePath().normalize();
-        if (!Files.isRegularFile(path)) {
-            throw new IOException("Missing fill ledger audit SQL: " + path);
+        Path directory = Path.of("").toAbsolutePath().normalize();
+        while (directory != null) {
+            Path candidate = directory.resolve(AUDIT_SQL);
+            if (Files.isRegularFile(candidate)) {
+                return Files.readString(candidate);
+            }
+            directory = directory.getParent();
         }
-        return Files.readString(path);
+        throw new IOException("Missing repository SQL file: " + AUDIT_SQL);
     }
 
     private static String section(String sql, char current, char next) {
