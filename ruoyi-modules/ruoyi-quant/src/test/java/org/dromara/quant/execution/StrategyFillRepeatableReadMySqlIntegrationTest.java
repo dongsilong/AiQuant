@@ -110,7 +110,7 @@ class StrategyFillRepeatableReadMySqlIntegrationTest {
             assertNotNull(winner, "FOR UPDATE must see the committed winner despite T1's earlier RR snapshot");
             assertEquals(CREDENTIAL_ID + 11L, winner.getId());
             assertEquals(0, new BigDecimal("0.0001").compareTo(winner.getQuantity()));
-            assertEquals(new BigDecimal("0.00000001"), winner.getPrice());
+            assertEquals(0, new BigDecimal("0.00000001").compareTo(winner.getPrice()));
         } finally {
             winnerCommitted.countDown();
             executor.shutdownNow();
@@ -143,7 +143,7 @@ class StrategyFillRepeatableReadMySqlIntegrationTest {
             assertNotNull(winner, "FOR UPDATE must see the committed winner despite T1's earlier RR snapshot");
             assertEquals(1L, ((Number) winner.get("exchange_order_id")).longValue());
             assertEquals("cycle-current-read", winner.get("position_cycle_key"));
-            assertEquals(new BigDecimal("0.00000001"), winner.get("allocated_price"));
+            assertEquals(0, new BigDecimal("0.00000001").compareTo((BigDecimal) winner.get("allocated_price")));
         } finally {
             winnerCommitted.countDown();
             executor.shutdownNow();
