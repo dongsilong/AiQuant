@@ -1069,6 +1069,7 @@ public class TradingReconciliationService {
                 }
                 try {
                     syncFinancialEvents(credential, income);
+                    financialEventMapper.backfillStrategyAttributionFromExactTrades(credential.getId());
                     incomeSyncCursorService.advance(credential.getId(), incomeCursorEnd);
                 } catch (IllegalStateException ex) {
                     // Preserve already persisted symbol facts and do not advance a conflicting income cursor.
