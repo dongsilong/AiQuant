@@ -23,6 +23,25 @@ class StrategyFillJournalServiceTest {
     private final QuantOrderMapper orders = mock(QuantOrderMapper.class);
     private final StrategyFillJournalService service = new StrategyFillJournalService(journal, allocations, orders);
 
+    private StrategyFillJournalRecord rawRecord(long id, ExchangeGateway.TradeSnapshot fill) {
+        var record = new StrategyFillJournalRecord();
+        record.setId(id);
+        record.setCredentialId(1L);
+        record.setSymbol(fill.symbol());
+        record.setExchangeTradeId(fill.tradeId());
+        record.setExchangeOrderId(fill.orderId());
+        record.setSide(fill.side());
+        record.setPositionSide(fill.positionSide());
+        record.setQuantity(fill.quantity());
+        record.setPrice(fill.price());
+        record.setCommission(fill.commission());
+        record.setCommissionAsset(fill.commissionAsset());
+        record.setRealizedPnl(fill.realizedPnl());
+        record.setTradeTime(java.time.LocalDateTime.ofInstant(fill.time(), java.time.ZoneOffset.UTC));
+        record.setAttributionStatus("WAITING_ORDER");
+        return record;
+    }
+
     private ExchangeGateway.TradeSnapshot fill() {
         return new ExchangeGateway.TradeSnapshot("BTCUSDT", 101L, 202L, "BUY", BigDecimal.ONE, BigDecimal.TEN, null, null, Instant.parse("2026-10-17T00:00:00.123Z"), null, "LONG");
     }
@@ -235,6 +254,36 @@ class StrategyFillJournalServiceTest {
         assertEquals("CONFLICT", stored.getAttributionStatus());
         verify(journal).updateStatus(77L, "CONFLICT", "local ledger mismatch");
         verify(journal, never()).insertRaw(any());
+    }
+
+    @Test
+    void financialFactChangesAreQuarantinedWithoutOverwritingRawCommissionAssetOrPnl() {
+        var baseline = new ExchangeGateway.TradeSnapshot("BTCUSDT", 301L, 202L, "BUY", BigDecimal.ONE,
+            BigDecimal.TEN, new BigDecimal("0.01"), BigDecimal.ZERO,
+            Instant.parse("2026-10-17T00:00:00.123Z"), "USDT", "LONG");
+        var storedAsset = rawRecord(77L, baseline);
+        var storedPnl = rawRecord(78L, new ExchangeGateway.TradeSnapshot("BTCUSDT", 302L, 202L, "BUY",
+            BigDecimal.ONE, BigDecimal.TEN, new BigDecimal("0.01"), BigDecimal.ZERO,
+            baseline.time(), "USDT", "LONG"));
+        when(journal.selectByKey(1L, "BTCUSDT", 301L)).thenReturn(storedAsset);
+        when(journal.selectByKey(1L, "BTCUSDT", 302L)).thenReturn(storedPnl);
+        when(journal.updateStatus(anyLong(), eq("CONFLICT"), anyString())).thenReturn(1);
+
+        var changedAsset = new ExchangeGateway.TradeSnapshot("BTCUSDT", 301L, 202L, "BUY", BigDecimal.ONE,
+            BigDecimal.TEN, new BigDecimal("0.01"), BigDecimal.ZERO, baseline.time(), "BNB", "LONG");
+        var changedPnl = new ExchangeGateway.TradeSnapshot("BTCUSDT", 302L, 202L, "BUY", BigDecimal.ONE,
+            BigDecimal.TEN, new BigDecimal("0.01"), new BigDecimal("0.25"), baseline.time(), "USDT", "LONG");
+
+        assertEquals("CONFLICT", service.attribute(changedAsset, null, 1L));
+        assertEquals("CONFLICT", service.attribute(changedPnl, null, 1L));
+
+        verify(journal).updateStatus(77L, "CONFLICT", contains("commissionAsset"));
+        verify(journal).updateStatus(78L, "CONFLICT", contains("realizedPnl"));
+        assertEquals("USDT", storedAsset.getCommissionAsset());
+        assertEquals(BigDecimal.ZERO, storedAsset.getRealizedPnl());
+        assertEquals("USDT", storedPnl.getCommissionAsset());
+        assertEquals(BigDecimal.ZERO, storedPnl.getRealizedPnl());
+        verifyNoInteractions(allocations);
     }
 
     @Test
