@@ -41,12 +41,12 @@ class TradeCycleMapperSqlContractTest {
         assertTrue(sql.contains("s.active_projection_generation=c.projection_generation"));
         assertTrue(sql.contains("f.projection_generation=c.projection_generation"));
 
-        int countCyclesStart = mapperXml.indexOf("<select id=\\\"countCycles\\\"");
+        int countCyclesStart = mapperXml.indexOf("<select id=\\"countCycles\\"");
         int countCyclesEnd = mapperXml.indexOf("</select>", countCyclesStart);
         String countCyclesSql = mapperXml.substring(countCyclesStart, countCyclesEnd);
         assertTrue(countCyclesSql.contains("s.active_projection_generation=c.projection_generation"));
 
-        int countInferredStart = mapperXml.indexOf("<select id=\\\"countInferredCycles\\\"");
+        int countInferredStart = mapperXml.indexOf("<select id=\\"countInferredCycles\\"");
         int countInferredEnd = mapperXml.indexOf("</select>", countInferredStart);
         String countInferredSql = mapperXml.substring(countInferredStart, countInferredEnd);
         assertTrue(countInferredSql.contains("s.active_projection_generation=c.projection_generation"));
