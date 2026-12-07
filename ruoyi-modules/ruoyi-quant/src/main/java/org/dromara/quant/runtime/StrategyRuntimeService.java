@@ -5805,6 +5805,13 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
                         return true;
                     }
                 }
+            } else if (runtime.position == null && !"OPEN".equalsIgnoreCase(runtime.state.getPendingAction())
+                && runtime.state.getPositionQty() != null && order.executedQuantity() != null
+                && order.executedQuantity().signum() > 0
+                && order.executedQuantity().compareTo(runtime.state.getPositionQty()) < 0 && !closedCloseProven) {
+                updateOtherRecoveryState(runtime.state, true, true);
+                stateService.save(runtime.state);
+                return true;
             }
             if (!"OPEN".equalsIgnoreCase(runtime.state.getPendingAction())) {
                 blockCloseCandleAtExchangeTime(runtime, order.updateTime());
@@ -5890,6 +5897,12 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
                                 runtime.instance.getId(), runtime.symbol.getSymbol(), order.orderId(), executedQty, additionalProtectedClose);
                             return true;
                         }
+                    } else if (additionalProtectedClose.signum() > 0) {
+                        updateOtherRecoveryState(runtime.state, true, true);
+                        stateService.save(runtime.state);
+                        log.warn("非人工退出订单成交量与实际持仓减少量不一致，拒绝吞并未归属减仓 instanceId={} symbol={} orderId={} action={} executed={} additionalClosed={}",
+                            runtime.instance.getId(), runtime.symbol.getSymbol(), order.orderId(), completedAction, executedQty, additionalProtectedClose);
+                        return true;
                     }
                     if (runtime.state.getPendingOrderId() == null) {
                         runtime.state.setPendingOrderId(order.orderId());
@@ -6023,6 +6036,12 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
                                 runtime.instance.getId(), runtime.symbol.getSymbol(), order.orderId(), executed, additionalProtectedClose);
                             return true;
                         }
+                    } else if (additionalProtectedClose.signum() > 0) {
+                        updateOtherRecoveryState(runtime.state, true, true);
+                        stateService.save(runtime.state);
+                        log.warn("非人工退出订单终态部分成交后持仓额外减少，拒绝吞并未归属减仓 instanceId={} symbol={} orderId={} action={} manualExecuted={} additionalClosed={}",
+                            runtime.instance.getId(), runtime.symbol.getSymbol(), order.orderId(), runtime.state.getPendingAction(), executed, additionalProtectedClose);
+                        return true;
                     }
                     if ("FIRST_TAKE_PROFIT".equalsIgnoreCase(runtime.state.getPendingAction())) {
                         PositionProtectionState.confirmLocalFirstProfit(runtime.state, executed);
