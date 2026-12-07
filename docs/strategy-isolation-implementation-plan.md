@@ -718,11 +718,11 @@
 | 6A | 订单、成交、执行记录、周期和日志数据模型/调用链盘点 | 100% | 100% | 已完成 |
 | 6B | 订单身份、幂等、受理/UNKNOWN、状态单调性及部分成交 | 100% | 100% | 已完成 |
 | 6C | 原始成交、不可变事实、重复去重与策略归属 | 60% | 55% | CI 通过；目标生产 MySQL 跨账本只读审计待执行 |
-| 6D | 交易周期投影、重建、历史对账和游标恢复 | 92% | 82% | generation 分页、lease/token fencing、原子切换、旧代回收、Hedge/开平跨页、2,001 笔多页、EXPLAIN 和崩溃接管恢复均通过 CI；生产迁移/压力验收待执行 |
+| 6D | 交易周期投影、重建、历史对账和游标恢复 | 95% | 85% | generation 分页、批量 upsert、lease/token fencing、原子切换、旧代回收、Hedge/开平跨页、2,001 与 100,001 笔多页、真实 Mapper EXPLAIN 和崩溃接管恢复均通过 CI；生产迁移/压力验收待执行 |
 | 6E | 财务事件、决策日志、执行事实日志职责边界 | 45% | 40% | 职责隔离、收入 identity/cursor、日志故障隔离和代码级回归已通过；生产财务审计及报表汇总口径待明确 |
 | 6F | 阶段 6 数据兼容、集成回归及最终验收 | 18% | 13% | 完整 MySQL 迁移链、generation/DECIMAL 只读预检及正负向 CI 样例通过；目标生产 schema 审计和最终全量上线验收待执行 |
 
-阶段 6 实施进度：69.2%；验收进度：65.0%。
+阶段 6 实施进度：69.7%；验收进度：65.5%。
 
 ### 最新全部 12 阶段进度
 
@@ -734,7 +734,7 @@
 | 3 | 统一开仓生命周期 | 100% | 100% | 已完成 |
 | 4 | 统一平仓生命周期 | 100% | 100% | 已完成 |
 | 5 | 保护单执行与管理 | 100% | 100% | 已完成 |
-| 6 | 订单、成交、账本和日志 | 69.2% | 65.0% | 进行中；6C 生产跨账本审计待执行，6D generation 生产迁移/压力验收待执行，6E 生产财务审计/报表口径待完成，6F 目标生产 schema 审计和最终上线验收待完成 |
+| 6 | 订单、成交、账本和日志 | 69.7% | 65.5% | 进行中；6C 生产跨账本审计待执行，6D generation 生产迁移/真实大账户压力验收待执行，6E 生产财务审计/报表口径待完成，6F 目标生产 schema 审计和最终上线验收待完成 |
 | 7 | 统一通知 | 0% | 0% | 未开始 |
 | 8 | 公共恢复与策略恢复 | 0% | 0% | 未开始 |
 | 9 | 后端策略隔离收口 | 0% | 0% | 未开始 |
@@ -742,6 +742,75 @@
 | 11 | 全量测试与上线验收 | 0% | 0% | 未开始 |
 
 - 12 阶段整体实施进度：55.8%（按 12 阶段等权）。
-- 12 阶段整体验收进度：55.4%（按 12 阶段等权）。
+- 12 阶段整体验收进度：55.5%（按 12 阶段等权）。
 - 下一步：执行目标生产 MySQL 的 6C 成交/分配跨账本只读审计、6D generation migration 前置评估与大账户压力测试、6F DECIMAL/schema 兼容只读预检；保存真实结果后再决定是否需要 table-copy 精度收敛迁移。生产部署仍须先停旧投影 worker，再迁移和部署新 writer/reader，禁止新旧投影 worker 并行混跑。CI fixture 结果不得替代生产数据验收。
+
+
+
+## 5CF. 阶段六D批量 upsert 与超过十万笔成交分页投影验收（2026-12-08）
+
+### 本轮实施
+
+- 将分页 staging 写入从逐条 Mapper 调用改为批量 upsert：
+  - `upsertGenerationCyclesBatch(cycles, generation)`
+  - `upsertGenerationCycleFillsBatch(fills, generation)`
+  - 每页最多 200 笔成交，单批 SQL 只处理本页发生变化的周期快照和分配记录；空集合跳过，不生成空 VALUES SQL。
+  - `ON DUPLICATE KEY UPDATE` 只更新可变投影字段，保留账户、交易对、generation、逻辑 cycle key 和成交唯一 identity。
+- 保持固定页大小 200，不因压测扩大单次事务或 JDBC batch 的行数。
+- 新增 MySQL 8.4 集成测试 `generationProjectionStreamsMoreThanOneHundredThousandFillsAcrossKeysetPages`：
+  - 通过 JDBC batch insert 分批写入 100,001 笔成交，避免测试自身一次性构造巨大 SQL。
+  - 生产重建入口按 200 笔/page keyset 读取 501 页，并通过批量 Cycle / Fill upsert 写入 staging generation。
+  - 验证一个 Cycle、100,001 条 Fill allocation、fill_count、opening_quantity、remaining_quantity、active_generation 和 projected_version 均正确。
+- 2,001 笔多页用例通过 MyBatis `MappedStatement.getBoundSql()` 获取真实 `selectSourceFillsPage` SQL，再执行 MySQL `EXPLAIN`；断言源表使用 `idx_quant_trade_cycle_scope` 且成交主表访问没有退化为 filesort。
+
+### CI 验收与失败修正记录
+
+- Run #47913150375（Run #1073）失败：批量 upsert Mapper 已改，但当时旧版 Service 单测仍验证逐条 `upsertGenerationCycle / upsertGenerationCycleFill`，造成 2 个 mock interaction 断言失败；MySQL 投影集成测试 10/10 已通过，问题不在批量 SQL。
+- Run #47913154644（Run #1074）SUCCESS：Service 单测改为验证批量 upsert、空页跳过及 staging 失败不切换活动代；定向 Maven 618/618，0 failures、0 errors、0 skipped。
+- Run #47913165577（Run #1075）SUCCESS：`TradeCycleProjectionMySqlIntegrationTest` 11/11；新增 100,001 笔、501 页投影用例通过；Java 25 + MySQL 8.4 定向 Maven 619/619，0 failures、0 errors、0 skipped，BUILD SUCCESS。
+- CI：
+  - https://github.com/dongsilong/AiQuant/actions/runs/47913154644
+  - https://github.com/dongsilong/AiQuant/actions/runs/47913165577
+
+### 当前 6D 生产边界
+
+- 本轮证明 CI MySQL 8.4 环境中超过原有 100,000 笔失败关闭门槛的输入，可通过 generation staging 完整分页投影；这不等同于真实生产库的吞吐、DDL 锁时间或资源占用验收。
+- 进程恢复仍采用租约过期后分配更高 generation，并从原始成交头部完整重放；未增加不完整的游标 checkpoint。
+- 批量 upsert 每页受 200 条上限约束；未增加新表，也未放宽旧版 worker 与新版 generation worker 禁止混跑的部署约束。
+- 当前仍需评估 `sourceFillProjectionJoins` 中 pre-dispatch / execution 子查询在多订单、高历史量 scope 下的重复聚合成本；本轮 100,001 笔样例主要验证分页与批写，订单基数较低，不能代表高订单基数场景。
+- 目标生产数据库迁移、真实账户索引计划、并发 DML/DDL 锁影响、CPU/IO、buffer pool 与旧代回收吞吐仍待实际评估；6C、6E 生产账本审计也未完成。
+
+### 最新阶段 6 子任务进度
+
+| 子任务 | 工作内容 | 实施进度 | 验收进度 | 状态 |
+|---|---|---:|---:|---|
+| 6A | 订单、成交、执行记录、周期和日志数据模型/调用链盘点 | 100% | 100% | 已完成 |
+| 6B | 订单身份、幂等、受理/UNKNOWN、状态单调性及部分成交 | 100% | 100% | 已完成 |
+| 6C | 原始成交、不可变事实、重复去重与策略归属 | 60% | 55% | CI 通过；目标生产 MySQL 跨账本只读审计待执行 |
+| 6D | 交易周期投影、重建、历史对账和游标恢复 | 95% | 85% | 分代分页/批量写入、崩溃接管、旧代回收、跨页 Hedge/开平和 100,001 笔多页验证均通过；生产数据库验收待执行 |
+| 6E | 财务事件、决策日志、执行事实日志职责边界 | 45% | 40% | 职责隔离、收入 identity/cursor、日志故障隔离和代码级回归已通过；生产财务审计及报表口径待明确 |
+| 6F | 阶段 6 数据兼容、集成回归及最终验收 | 18% | 13% | 完整迁移链与 DECIMAL 只读兼容预检已通过 CI；目标生产 schema 审计和全量验收待执行 |
+
+阶段 6 实施进度：69.7%；验收进度：65.5%。
+
+### 最新全部 12 阶段进度
+
+| 阶段 | 工作内容 | 实施进度 | 验收进度 | 状态 |
+|---|---|---:|---:|---|
+| 0 | 基线盘点 | 100% | 100% | 已完成 |
+| 1 | 分支与回归保护 | 100% | 100% | 已完成 |
+| 2 | 策略边界与最小契约 | 100% | 100% | 已完成 |
+| 3 | 统一开仓生命周期 | 100% | 100% | 已完成 |
+| 4 | 统一平仓生命周期 | 100% | 100% | 已完成 |
+| 5 | 保护单执行与管理 | 100% | 100% | 已完成 |
+| 6 | 订单、成交、账本和日志 | 69.7% | 65.5% | 进行中；6C/6E 生产账本审计待执行，6D generation 生产迁移/压力评估待执行，6F 真实生产 schema 兼容验收待执行 |
+| 7 | 统一通知 | 0% | 0% | 未开始 |
+| 8 | 公共恢复与策略恢复 | 0% | 0% | 未开始 |
+| 9 | 后端策略隔离收口 | 0% | 0% | 未开始 |
+| 10 | UI 适配 | 0% | 0% | 未开始 |
+| 11 | 全量测试与上线验收 | 0% | 0% | 未开始 |
+
+- 12 阶段整体实施进度：55.8%（按 12 阶段等权）。
+- 12 阶段整体验收进度：55.5%（按 12 阶段等权）。
+- 下一步：验证 source-fill page 查询在大量 `quant_strategy_pre_dispatch_intent` 与 `quant_execution_record` 数据下的 join / derived-table 聚合成本，构造多订单基数的 MySQL 8.4 集成样例，并仅依据 EXPLAIN 与实际测试决定是否调整 joins。随后再做目标生产 MySQL 的 6C/6E 只读账本审计和 6D/6F schema/性能评估；不得将 CI fixture 结果当成生产结论。
 
