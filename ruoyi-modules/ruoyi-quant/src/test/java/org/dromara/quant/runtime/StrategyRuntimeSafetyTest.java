@@ -2234,6 +2234,17 @@ class StrategyRuntimeSafetyTest {
                 ReflectionTestUtils.getField(f.service, "notificationService");
             var stateService = (org.dromara.quant.runtime.service.StrategyPositionStateService)
                 ReflectionTestUtils.getField(f.service, "stateService");
+            doAnswer(invocation -> {
+                state.setStatus("CLOSED");
+                state.setPositionQty(BigDecimal.ZERO);
+                state.setPendingAction(null);
+                state.setPendingOrderId(null);
+                state.setPendingClientOrderId(null);
+                state.setPendingOrderTime(null);
+                state.setPendingIdempotencyKey(null);
+                return null;
+            }).when(stateService).markClosed(state);
+            when(stateService.findByInstance(1L)).thenReturn(null);
             var flat = List.of(new ExchangeGateway.PositionSnapshot("BTCUSDT", "LONG", BigDecimal.ZERO,
                 new BigDecimal("100"), new BigDecimal("100"), BigDecimal.ZERO, BigDecimal.ZERO,
                 BigDecimal.ZERO, 10, null, null));
