@@ -433,10 +433,8 @@ public class QuantTradeNotificationService {
             throw new IllegalArgumentException("已核实的保护子订单 ID 无效，拒绝生成平仓通知");
         }
         for (Long orderId : exactOrderIds) {
-            String orderEventKey = eventKey;
-            if (exactOrderIds.size() > 1 && eventKey != null && !eventKey.isBlank()) {
-                orderEventKey = eventKey + ":PROTECTION_ORDER:" + orderId;
-            }
+            String orderEventKey = eventKey == null || eventKey.isBlank()
+                ? null : eventKey + ":PROTECTION_ORDER:" + orderId;
             notifyCloseByOrder(strategy, credential, symbol, direction, requestedQuantity, entryPrice, orderId, quoteAsset,
                 maximumReturnRate, openTime, triggerReturnRate, closeType, reason, orderEventKey);
         }
