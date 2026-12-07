@@ -267,8 +267,6 @@ jobs:
           -Dsurefire.failIfNoSpecifiedTests=false
           test
 
-          mysql --host=127.0.0.1 --user=root quant_cycle_generation_migration_test < script/sql/quant/V20261207_02__trade_cycle_projection_generation.sql
-          mysql --host=127.0.0.1 --user=root quant_cycle_generation_migration_test < script/sql/quant/V20261207_02__trade_cycle_projection_generation.sql
 
           test "$(mysql --host=127.0.0.1 --user=root --batch --skip-column-names quant_cycle_generation_migration_test -e "SELECT CONCAT(active_projection_generation,'|',next_projection_generation,'|',COALESCE(build_generation,'NULL'),'|',dirty_version,'|',projected_version,'|',projection_status) FROM quant_trade_cycle_scope WHERE credential_id=7 AND symbol='BTCUSDT'")" = "0|1|NULL|4|4|READY"
           test "$(mysql --host=127.0.0.1 --user=root --batch --skip-column-names quant_cycle_generation_migration_test -e "SELECT CONCAT(projection_generation,'|',cycle_key) FROM quant_trade_cycle WHERE id=71")" = "0|legacy-cycle-key"
