@@ -308,6 +308,101 @@ class TradeCycleProjectionMySqlIntegrationTest {
     }
 
     @Test
+    void generationProjectionResolvesManyOrderIntentsAndExecutionFactsPerPage() {
+        JdbcTemplate jdbc = new JdbcTemplate(dataSource);
+        var mapper = sqlSession.getMapper(TradeCycleMapper.class);
+        int orderCount = 400;
+        int fillsPerOrder = 5;
+        int fillCount = orderCount * fillsPerOrder;
+
+        List<Object[]> orders = new ArrayList<>(orderCount);
+        List<Object[]> intents = new ArrayList<>(orderCount);
+        List<Object[]> preDispatch = new ArrayList<>(orderCount);
+        List<Object[]> executions = new ArrayList<>(orderCount);
+        for (int orderNo = 1; orderNo <= orderCount; orderNo++) {
+            long orderId = 20_000L + orderNo;
+            String clientOrderId = "many-order-" + orderNo;
+            String cycleKey = "many-" + String.format("%04d", orderNo) + "-20261208";
+            orders.add(new Object[]{orderId, clientOrderId, 5001L, fillsPerOrder});
+            intents.add(new Object[]{orderId, 5000L, 5001L, "LONG", "OPEN", cycleKey, "BUY"});
+            preDispatch.add(new Object[]{clientOrderId, "OPEN", "LONG", cycleKey, "BUY", 5001L});
+            executions.add(new Object[]{orderId, "OPEN"});
+        }
+        jdbc.batchUpdate("""
+            INSERT INTO quant_order
+                (credential_id,symbol,exchange_order_id,client_order_id,strategy_instance_id,side,position_side,
+                 executed_quantity)
+            VALUES (10,'BTCUSDT',?,?,?,'BUY','BOTH',?)
+            """, orders);
+        jdbc.batchUpdate("""
+            INSERT INTO quant_strategy_order_intent
+                (credential_id,symbol,exchange_order_id,strategy_id,strategy_instance_id,
+                 position_side,fill_role,position_cycle_key,exchange_side)
+            VALUES (10,'BTCUSDT',?,?,?,? ,?,?,?)
+            """, intents);
+        jdbc.batchUpdate("""
+            INSERT INTO quant_strategy_pre_dispatch_intent
+                (credential_id,symbol,client_order_id,operation_type,position_side,position_cycle_key,
+                 exchange_side,strategy_instance_id)
+            VALUES (10,'BTCUSDT',?,?,?,?,?,?)
+            """, preDispatch);
+        jdbc.batchUpdate("""
+            INSERT INTO quant_execution_record (credential_id,symbol,exchange_order_id,operation_type)
+            VALUES (10,'BTCUSDT',?,?)
+            """, executions);
+
+        String insertFill = """
+            INSERT INTO quant_trade
+                (id,credential_id,symbol,exchange_trade_id,exchange_order_id,side,position_side,
+                 strategy_instance_id,quantity,price,commission,commission_asset,realized_pnl,trade_time)
+            VALUES (?,10,'BTCUSDT',?,?,'BUY','BOTH',5001,1,100,0.01,'USDT',0,
+                    DATE_ADD('2026-12-07 02:00:00', INTERVAL ? SECOND))
+            """;
+        List<Object[]> fills = new ArrayList<>(fillCount);
+        for (int orderNo = 1; orderNo <= orderCount; orderNo++) {
+            long orderId = 20_000L + orderNo;
+            for (int fillNo = 1; fillNo <= fillsPerOrder; fillNo++) {
+                long sequence = (long) (orderNo - 1) * fillsPerOrder + fillNo;
+                fills.add(new Object[]{500_000L + sequence, 600_000L + sequence, orderId, sequence});
+            }
+        }
+        jdbc.batchUpdate(insertFill, fills);
+
+        var firstPage = mapper.selectSourceFillsPage(10L, "BTCUSDT", null, null, null, 200);
+        assertEquals(200, firstPage.size());
+        assertEquals("OPEN", firstPage.getFirst().getFillRole());
+        assertEquals("LONG", firstPage.getFirst().getPositionSide());
+        assertEquals(Boolean.FALSE, firstPage.getFirst().getSourceConflict());
+
+        mapper.markDirty(10L, "BTCUSDT");
+        new TradeCycleProjectionService(mapper, new DataSourceTransactionManager(dataSource))
+            .projectNow(10L, "BTCUSDT");
+
+        assertEquals(orderCount, jdbc.queryForObject("""
+            SELECT COUNT(*) FROM quant_trade_cycle
+            WHERE credential_id=10 AND symbol='BTCUSDT' AND projection_generation=1
+            """, Integer.class));
+        assertEquals(fillCount, jdbc.queryForObject("""
+            SELECT COUNT(*) FROM quant_trade_cycle_fill
+            WHERE credential_id=10 AND symbol='BTCUSDT' AND projection_generation=1
+            """, Integer.class));
+        assertEquals(orderCount, jdbc.queryForObject("""
+            SELECT COUNT(*) FROM quant_trade_cycle
+            WHERE credential_id=10 AND symbol='BTCUSDT' AND projection_generation=1
+              AND status='OPEN' AND reconciliation_status='VERIFIED'
+            """, Integer.class));
+        assertEquals(fillCount, jdbc.queryForObject("""
+            SELECT COUNT(*) FROM quant_trade_cycle_fill
+            WHERE credential_id=10 AND symbol='BTCUSDT' AND projection_generation=1
+              AND fill_role='OPEN' AND position_side='LONG'
+            """, Integer.class));
+        assertEquals(0, jdbc.queryForObject("""
+            SELECT incomplete_count FROM quant_trade_cycle_scope
+            WHERE credential_id=10 AND symbol='BTCUSDT'
+            """, Integer.class));
+    }
+
+    @Test
     void generationProjectionStreamsMoreThanOneHundredThousandFillsAcrossKeysetPages() {
         JdbcTemplate jdbc = new JdbcTemplate(dataSource);
         var mapper = sqlSession.getMapper(TradeCycleMapper.class);
@@ -964,13 +1059,15 @@ class TradeCycleProjectionMySqlIntegrationTest {
                 credential_id BIGINT NOT NULL, symbol VARCHAR(32) NOT NULL,
                 client_order_id VARCHAR(80) NOT NULL, operation_type VARCHAR(5) NOT NULL,
                 position_side VARCHAR(5) NOT NULL, position_cycle_key VARCHAR(36) NULL,
-                exchange_side VARCHAR(4) NOT NULL, strategy_instance_id BIGINT NOT NULL
+                exchange_side VARCHAR(4) NOT NULL, strategy_instance_id BIGINT NOT NULL,
+                UNIQUE KEY uq_pre_dispatch_client (credential_id,symbol,client_order_id)
             ) ENGINE=InnoDB
             """);
         jdbc.execute("""
             CREATE TABLE quant_execution_record (
                 credential_id BIGINT NOT NULL, symbol VARCHAR(32) NOT NULL,
-                exchange_order_id BIGINT NOT NULL, operation_type VARCHAR(8) NOT NULL
+                exchange_order_id BIGINT NOT NULL, operation_type VARCHAR(8) NOT NULL,
+                KEY idx_quant_execution_cycle_lookup (credential_id,symbol,exchange_order_id,operation_type)
             ) ENGINE=InnoDB
             """);
         jdbc.execute("""
