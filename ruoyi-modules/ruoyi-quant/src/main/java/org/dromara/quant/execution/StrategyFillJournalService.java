@@ -164,6 +164,9 @@ public class StrategyFillJournalService {
             existing.setAttributionStatus(CONFLICT);
             return existing;
         }
+        if (!hasMissingFacts(existing, fill)) {
+            return existing;
+        }
         StrategyFillJournalRecord incoming = fromSnapshot(fill, credentialId, symbol);
         incoming.setId(existing.getId());
         journal.enrichMissingFacts(incoming);
@@ -177,6 +180,18 @@ public class StrategyFillJournalService {
             existing.setAttributionStatus(CONFLICT);
         }
         return existing;
+    }
+
+    private static boolean hasMissingFacts(StrategyFillJournalRecord record, ExchangeGateway.TradeSnapshot fill) {
+        return record.getExchangeOrderId() == null && fill.orderId() != null
+            || record.getSide() == null && fill.side() != null
+            || record.getPositionSide() == null && fill.positionSide() != null
+            || record.getQuantity() == null && fill.quantity() != null
+            || record.getPrice() == null && fill.price() != null
+            || record.getCommission() == null && fill.commission() != null
+            || record.getCommissionAsset() == null && fill.commissionAsset() != null
+            || record.getRealizedPnl() == null && fill.realizedPnl() != null
+            || record.getTradeTime() == null && fill.time() != null;
     }
 
     private String updateStatus(StrategyFillJournalRecord record, String status, String reason) {
