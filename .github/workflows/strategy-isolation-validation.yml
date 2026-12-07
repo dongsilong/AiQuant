@@ -325,6 +325,27 @@ jobs:
             exit 42
           fi
 
+          mysql --host=127.0.0.1 --user=root quant_cycle_generation_migration_test -e "ALTER TABLE quant_trade_cycle_fill ENGINE=MyISAM"
+          if ! mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_cycle_generation_migration_test < script/sql/quant/quant_trade_cycle_generation_migration_preflight.sql > /tmp/quant-trade-cycle-generation-preflight-non-innodb.out; then
+            echo "Non-InnoDB migration preflight SQL failed to execute"
+            exit 43
+          fi
+          if ! grep -Eq '^quant_trade_cycle_fill[[:space:]]+[0-9]+[[:space:]]+1[[:space:]]+0[[:space:]]+1[[:space:]]+[0-9]+[[:space:]]+CHECK_TABLE_ENGINE_OR_PRIVILEGE([[:space:]]|$)' /tmp/quant-trade-cycle-generation-preflight-non-innodb.out; then
+            cat /tmp/quant-trade-cycle-generation-preflight-non-innodb.out
+            echo "Generation preflight did not block a non-InnoDB projection table"
+            exit 44
+          fi
+          mysql --host=127.0.0.1 --user=root quant_cycle_generation_migration_test -e "ALTER TABLE quant_trade_cycle_fill ENGINE=InnoDB"
+          if ! mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_cycle_generation_migration_test < script/sql/quant/quant_trade_cycle_generation_migration_preflight.sql > /tmp/quant-trade-cycle-generation-preflight-restored.out; then
+            echo "Restored InnoDB migration preflight SQL failed to execute"
+            exit 45
+          fi
+          if grep -Eq 'BLOCK|CHECK_TABLE_ENGINE_OR_PRIVILEGE' /tmp/quant-trade-cycle-generation-preflight-restored.out || [ "$(grep -c 'OK' /tmp/quant-trade-cycle-generation-preflight-restored.out)" -ne 3 ]; then
+            cat /tmp/quant-trade-cycle-generation-preflight-restored.out
+            echo "Generation preflight did not recover after restoring InnoDB"
+            exit 46
+          fi
+
           mysql --host=127.0.0.1 --user=root quant_cycle_generation_migration_test < script/sql/quant/V20261207_02__trade_cycle_projection_generation.sql
           mysql --host=127.0.0.1 --user=root quant_cycle_generation_migration_test < script/sql/quant/V20261207_02__trade_cycle_projection_generation.sql
 
