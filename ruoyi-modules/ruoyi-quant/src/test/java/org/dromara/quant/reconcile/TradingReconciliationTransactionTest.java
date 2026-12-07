@@ -19,6 +19,7 @@ import org.dromara.quant.reconcile.mapper.FinancialEventSyncCursorMapper;
 import org.dromara.quant.runtime.service.StrategyPositionStateService;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -994,6 +995,40 @@ class TradingReconciliationTransactionTest {
         verify(fillJournal).attribute(incomplete, null, 1L);
         verify(fillJournal).attributeIfPresent(complete, null, 1L);
         verify(trades).insert(any(org.dromara.quant.account.domain.QuantTrade.class));
+        verify(trades, never()).updateById(any(org.dromara.quant.account.domain.QuantTrade.class));
+    }
+
+    @Test
+    void accountWideTradeIdCollisionAcrossSymbolsQuarantinesLiveFillWithoutOverwritingWinner() {
+        initializeManualSyncMapperMetadata();
+        var fill = new ExchangeGateway.TradeSnapshot("ETHUSDT", 9001L, 902L, "BUY", BigDecimal.ONE, BigDecimal.TEN,
+            new BigDecimal("0.01"), BigDecimal.ZERO, Instant.parse("2026-10-17T00:00:00Z"), "USDT");
+        var winner = new org.dromara.quant.account.domain.QuantTrade();
+        winner.setId(77L);
+        winner.setCredentialId(1L);
+        winner.setSymbol("BTCUSDT");
+        winner.setExchangeTradeId(9001L);
+        winner.setExchangeOrderId(901L);
+        winner.setSide("BUY");
+        winner.setQuantity(BigDecimal.ONE);
+        winner.setPrice(BigDecimal.TEN);
+        winner.setCommission(new BigDecimal("0.01"));
+        winner.setRealizedPnl(BigDecimal.ZERO);
+        winner.setTradeTime(java.time.LocalDateTime.ofInstant(fill.time(), java.time.ZoneOffset.UTC));
+        when(orders.selectOne(any())).thenReturn(null);
+        when(trades.selectOne(any())).thenReturn(null, winner);
+        when(trades.insert(any(org.dromara.quant.account.domain.QuantTrade.class)))
+            .thenThrow(new DuplicateKeyException("uk_quant_trade"));
+        when(fillJournal.attribute(fill, null, 1L)).thenReturn("CAPTURED");
+
+        Integer accepted = org.springframework.test.util.ReflectionTestUtils.invokeMethod(
+            service(), "syncTrades", credential(), List.of(fill));
+
+        assertEquals(0, accepted);
+        verify(fillJournal).attribute(fill, null, 1L);
+        verify(fillJournal).quarantineConflict(1L, "ETHUSDT", 9001L,
+            contains("同一账户的 Binance 成交 ID 已绑定其他交易对"));
+        verify(trades, times(2)).selectOne(any());
         verify(trades, never()).updateById(any(org.dromara.quant.account.domain.QuantTrade.class));
     }
 
