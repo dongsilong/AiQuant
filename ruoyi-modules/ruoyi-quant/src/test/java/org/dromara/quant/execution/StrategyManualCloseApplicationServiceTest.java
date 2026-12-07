@@ -5,6 +5,7 @@ import org.dromara.common.core.exception.ServiceException;
 import org.dromara.common.satoken.utils.LoginHelper;
 import org.dromara.quant.credential.domain.QuantCredential;
 import org.dromara.quant.credential.mapper.QuantCredentialMapper;
+import org.dromara.quant.execution.domain.QuantExecutionRecord;
 import org.dromara.quant.market.domain.QuantSymbol;
 import org.dromara.quant.market.mapper.QuantSymbolMapper;
 import org.dromara.quant.strategy.domain.QuantStrategy;
@@ -50,13 +51,12 @@ class StrategyManualCloseApplicationServiceTest {
     void rejectsIncompleteRequestBeforeReadingDatabase() {
         assertThrows(ServiceException.class, () -> service.reserve(null));
 
-        StrategyManualCloseRequest request = request();
-        request.setQuantity(BigDecimal.ZERO);
-        assertThrows(ServiceException.class, () -> service.reserve(request));
+        StrategyManualCloseRequest zeroQuantityRequest = request();
+        zeroQuantityRequest.setQuantity(BigDecimal.ZERO);
+        assertThrows(ServiceException.class, () -> service.reserve(zeroQuantityRequest));
 
-        request = request();
-        request.setIdempotencyKey(" ");
-        StrategyManualCloseRequest blankKeyRequest = request;
+        StrategyManualCloseRequest blankKeyRequest = request();
+        blankKeyRequest.setIdempotencyKey(" ");
         assertThrows(ServiceException.class, () -> service.reserve(blankKeyRequest));
 
         verifyNoInteractions(instanceMapper, strategySymbolMapper, strategyAccountMapper,
