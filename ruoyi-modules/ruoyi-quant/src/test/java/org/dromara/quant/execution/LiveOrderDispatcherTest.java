@@ -21,6 +21,13 @@ class LiveOrderDispatcherTest {
         var source = new DriverManagerDataSource("jdbc:h2:mem:live_dispatch_" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", "");
         var jdbc = new JdbcTemplate(source);
         jdbc.execute("""
+            CREATE ALIAS UTC_TIMESTAMP AS $
+            java.sql.Timestamp utcTimestamp() {
+                return new java.sql.Timestamp(System.currentTimeMillis());
+            }
+            $
+            """);
+        jdbc.execute("""
             CREATE TABLE quant_live_dispatch_guard (
               credential_id BIGINT NOT NULL, symbol VARCHAR(32) NOT NULL,
               active_dispatch_key VARCHAR(160), updated_at TIMESTAMP,
