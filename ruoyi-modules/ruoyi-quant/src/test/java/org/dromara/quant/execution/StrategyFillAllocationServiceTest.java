@@ -21,6 +21,9 @@ import java.util.Objects;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
+import org.springframework.dao.DuplicateKeyException;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
 
 @Tag("dev")
 class StrategyFillAllocationServiceTest {
@@ -90,6 +93,81 @@ class StrategyFillAllocationServiceTest {
         assertEquals(9007199254740993L, f.jdbc().queryForObject("SELECT exchange_trade_id FROM quant_strategy_fill_allocation", Long.class));
         assertEquals("cycle-11", f.jdbc().queryForObject("SELECT position_cycle_key FROM quant_strategy_fill_allocation", String.class));
         assertEquals("OPEN", f.jdbc().queryForObject("SELECT fill_role FROM quant_strategy_fill_allocation", String.class));
+    }
+
+    @Test
+    void duplicateInsertRaceWithExactWinningAllocationIsIdempotent() {
+        var mapper = mock(StrategyFillAllocationMapper.class);
+        var intents = mock(StrategyOrderIntentMapper.class);
+        Mockito.when(intents.find(2L, "BTCUSDT", 99L)).thenReturn(Map.of(
+            "strategy_id", 10L, "strategy_instance_id", 11L, "position_side", "LONG",
+            "fill_role", "OPEN", "position_cycle_key", "cycle-11",
+            "exchange_side", "BUY", "client_order_id", "client-99"));
+        Map<String, Object> winner = Map.of(
+            "strategy_id", 10L,
+            "strategy_instance_id", 11L,
+            "fill_role", "OPEN",
+            "position_side", "LONG",
+            "position_cycle_key", "cycle-11",
+            "exchange_order_id", 99L,
+            "side", "BUY",
+            "trade_time", "2026-10-14 02:00:00",
+            "allocated_qty", new BigDecimal("1.25"),
+            "allocated_price", new BigDecimal("66000.25"),
+            "allocated_fee", new BigDecimal("0.01"),
+            "allocated_fee_asset", "USDT",
+            "realized_pnl", BigDecimal.ZERO);
+        when(mapper.getAllocation(2L, "BTCUSDT", 9007199254740993L)).thenReturn(null, winner);
+        doThrow(new DuplicateKeyException("concurrent allocation insert")).when(mapper).insertAllocation(
+            anyLong(), anyString(), anyLong(), anyLong(), anyLong(), anyLong(), anyString(), anyString(),
+            anyString(), anyString(), any(BigDecimal.class), any(BigDecimal.class), any(BigDecimal.class),
+            anyString(), any(BigDecimal.class), any(java.time.LocalDateTime.class));
+
+        var service = new StrategyFillAllocationService(mapper, intents);
+
+        assertDoesNotThrow(() -> service.allocate(fill("1.2500"), order(11L), 2L));
+
+        verify(mapper, times(2)).getAllocation(2L, "BTCUSDT", 9007199254740993L);
+        verify(mapper).insertAllocation(anyLong(), anyString(), anyLong(), anyLong(), anyLong(), anyLong(),
+            anyString(), anyString(), anyString(), anyString(), any(BigDecimal.class), any(BigDecimal.class),
+            any(BigDecimal.class), anyString(), any(BigDecimal.class), any(java.time.LocalDateTime.class));
+    }
+
+    @Test
+    void duplicateInsertRaceWithConflictingWinningAllocationFailsClosed() {
+        var mapper = mock(StrategyFillAllocationMapper.class);
+        var intents = mock(StrategyOrderIntentMapper.class);
+        Mockito.when(intents.find(2L, "BTCUSDT", 99L)).thenReturn(Map.of(
+            "strategy_id", 10L, "strategy_instance_id", 11L, "position_side", "LONG",
+            "fill_role", "OPEN", "position_cycle_key", "cycle-11",
+            "exchange_side", "BUY", "client_order_id", "client-99"));
+        Map<String, Object> winner = Map.of(
+            "strategy_id", 10L,
+            "strategy_instance_id", 11L,
+            "fill_role", "OPEN",
+            "position_side", "LONG",
+            "position_cycle_key", "cycle-11",
+            "exchange_order_id", 99L,
+            "side", "BUY",
+            "trade_time", "2026-10-14 02:00:00",
+            "allocated_qty", new BigDecimal("1.50"),
+            "allocated_price", new BigDecimal("66000.25"),
+            "allocated_fee", new BigDecimal("0.01"),
+            "allocated_fee_asset", "USDT",
+            "realized_pnl", BigDecimal.ZERO);
+        when(mapper.getAllocation(2L, "BTCUSDT", 9007199254740993L)).thenReturn(null, winner);
+        doThrow(new DuplicateKeyException("concurrent allocation insert")).when(mapper).insertAllocation(
+            anyLong(), anyString(), anyLong(), anyLong(), anyLong(), anyLong(), anyString(), anyString(),
+            anyString(), anyString(), any(BigDecimal.class), any(BigDecimal.class), any(BigDecimal.class),
+            anyString(), any(BigDecimal.class), any(java.time.LocalDateTime.class));
+
+        var service = new StrategyFillAllocationService(mapper, intents);
+
+        var conflict = assertThrows(IllegalStateException.class,
+            () -> service.allocate(fill("1.25"), order(11L), 2L));
+
+        assertTrue(conflict.getMessage().contains("allocated_qty"));
+        verify(mapper, never()).updateById(any());
     }
 
     @Test
