@@ -426,7 +426,7 @@ jobs:
 
           mysql --host=127.0.0.1 --user=root quant_cycle_precision_preflight_test -e "ALTER TABLE quant_trade_cycle MODIFY entry_price DECIMAL(30,10) UNSIGNED NULL"
           if ! mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_cycle_precision_preflight_test < script/sql/quant/quant_trade_cycle_precision_compatibility_preflight.sql > /tmp/quant-cycle-precision-preflight-unsigned.out; then echo "Unsigned-decimal precision preflight SQL failed"; exit 68; fi
-          if ! grep -Eq '^quant_trade_cycle[[:space:]]+entry_price[[:space:]]+decimal\\(30,10\\) unsigned[[:space:]]+decimal\\(20,10\\)[[:space:]]+BLOCK_TYPE_MISMATCH([[:space:]]|$)' /tmp/quant-cycle-precision-preflight-unsigned.out; then
+          if ! awk -F '\t' '$1 == "quant_trade_cycle" && $2 == "entry_price" && $3 == "decimal(30,10) unsigned" && $4 == "decimal(20,10)" && $5 == "BLOCK_TYPE_MISMATCH" { found=1 } END { exit !found }' /tmp/quant-cycle-precision-preflight-unsigned.out; then
             cat /tmp/quant-cycle-precision-preflight-unsigned.out
             echo "Precision preflight incorrectly accepted UNSIGNED DECIMAL for a signed target column"
             exit 69
