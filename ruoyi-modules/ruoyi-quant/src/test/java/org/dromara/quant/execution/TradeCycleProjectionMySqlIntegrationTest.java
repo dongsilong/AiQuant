@@ -222,7 +222,7 @@ class TradeCycleProjectionMySqlIntegrationTest {
         jdbc.execute("""
             CREATE TABLE quant_order (
                 credential_id BIGINT NOT NULL, symbol VARCHAR(32) NOT NULL,
-                exchange_order_id BIGINT NOT NULL, client_order_id VARCHAR(80) NULL,
+                exchange_order_id BIGINT NOT NULL, client_order_id VARCHAR(128) NULL,
                 strategy_instance_id BIGINT NULL, side VARCHAR(10) NULL, position_side VARCHAR(20) NULL,
                 reduce_only_source VARCHAR(24) NULL, reduce_only CHAR(1) NULL,
                 close_position CHAR(1) NULL, executed_quantity DECIMAL(20,8) NULL,
@@ -233,18 +233,18 @@ class TradeCycleProjectionMySqlIntegrationTest {
             CREATE TABLE quant_strategy_order_intent (
                 credential_id BIGINT NOT NULL, symbol VARCHAR(32) NOT NULL,
                 exchange_order_id BIGINT NOT NULL, strategy_id BIGINT NOT NULL,
-                strategy_instance_id BIGINT NOT NULL, position_side VARCHAR(8) NOT NULL,
-                fill_role VARCHAR(8) NOT NULL, exchange_side VARCHAR(8) NOT NULL,
-                position_cycle_key VARCHAR(64) NULL,
+                strategy_instance_id BIGINT NOT NULL, position_side VARCHAR(5) NOT NULL,
+                fill_role VARCHAR(5) NOT NULL, exchange_side VARCHAR(4) NOT NULL,
+                position_cycle_key VARCHAR(36) NULL,
                 PRIMARY KEY (credential_id,symbol,exchange_order_id)
             ) ENGINE=InnoDB
             """);
         jdbc.execute("""
             CREATE TABLE quant_strategy_pre_dispatch_intent (
                 credential_id BIGINT NOT NULL, symbol VARCHAR(32) NOT NULL,
-                client_order_id VARCHAR(80) NOT NULL, operation_type VARCHAR(8) NOT NULL,
-                position_side VARCHAR(8) NOT NULL, position_cycle_key VARCHAR(64) NULL,
-                exchange_side VARCHAR(8) NOT NULL, strategy_instance_id BIGINT NOT NULL
+                client_order_id VARCHAR(80) NOT NULL, operation_type VARCHAR(5) NOT NULL,
+                position_side VARCHAR(5) NOT NULL, position_cycle_key VARCHAR(36) NULL,
+                exchange_side VARCHAR(4) NOT NULL, strategy_instance_id BIGINT NOT NULL
             ) ENGINE=InnoDB
             """);
         jdbc.execute("""
