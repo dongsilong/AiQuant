@@ -19,6 +19,16 @@ WHERE id=#{id} AND credential_id=#{credentialId} AND strategy_id=#{strategyId}
   AND idempotency_key=#{idempotencyKey} AND client_order_id=#{clientOrderId}
   AND execution_status='RESERVED' AND claim_token=#{claimToken}
   AND claim_until > #{now} AND exchange_order_id IS NULL]]></update>
+    <update id="failReservedManualClose" timeout="3"><![CDATA[UPDATE quant_execution_record
+SET execution_status='FAILED', error_message=#{message}, claim_token=NULL, claim_until=NULL, updated_at=#{now}
+WHERE id=#{id} AND credential_id=#{credentialId} AND strategy_id=#{strategyId}
+  AND strategy_instance_id=#{instanceId} AND operation_type='CLOSE'
+  AND symbol=#{symbol} AND position_id=#{positionId}
+  AND position_cycle_key=#{positionCycleKey} AND target_quantity=#{targetQuantity}
+  AND idempotency_key=#{idempotencyKey} AND client_order_id=#{clientOrderId}
+  AND execution_status='RESERVED' AND claim_token=#{claimToken}
+  AND claim_until > #{now} AND exchange_order_id IS NULL
+  AND (exchange_order_status IS NULL OR exchange_order_status='')]]></update>
     <update id="markPaperCloseAccepted" timeout="3"><![CDATA[UPDATE quant_execution_record
 SET execution_status='CONFIRMED', exchange_order_status='FILLED',
     position_id=COALESCE(position_id,#{positionId}),
