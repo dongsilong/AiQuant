@@ -1150,14 +1150,18 @@ public class TradingReconciliationService {
             try (lease) {
                 LocalDateTime storedCursor = fillSyncCursors.selectLastCompleteTo(credential.getId(), symbol);
                 Instant from = storedCursor == null ? range.from() : storedCursor.toInstant(ZoneOffset.UTC);
-                if (from.isBefore(range.from())) {
-                    from = range.from();
-                }
                 Instant to = range.to();
                 LocalDateTime futureCursor = null;
                 if (from.isAfter(to)) {
                     futureCursor = storedCursor;
                     from = range.from().minus(Duration.between(to, from));
+                }
+                Instant earliestRetainedFillTime = range.to().atZone(ZoneOffset.UTC).minusMonths(3).toInstant();
+                if (from.isBefore(earliestRetainedFillTime)) {
+                    fillHistoryBacklogSymbols++;
+                    log.error("成交历史游标超出 Binance 最近三个月可查询范围；保留原游标并标记对账降级 credentialId={} symbol={} cursor={} earliestRetainedTime={}",
+                        credential.getId(), symbol, from, earliestRetainedFillTime);
+                    continue;
                 }
                 if (Duration.between(from, to).compareTo(FILL_HISTORY_RECONCILE_WINDOW) > 0) {
                     to = from.plus(FILL_HISTORY_RECONCILE_WINDOW);
