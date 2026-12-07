@@ -2300,7 +2300,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         QuantExecutionRecord record;
         synchronized (runtime) {
             if (runtime.closed || runtime.protectionOnly || runtime.stateRefreshRequired || runtime.positionReconciling
-                || !runtime.positionFactsReady || runtime.position == null || runtime.state == null
+                || runtime.protectionSyncing.get() || !runtime.positionFactsReady || runtime.position == null || runtime.state == null
                 || !runtime.exitCoordinating.compareAndSet(false, true)) {
                 return false;
             }
