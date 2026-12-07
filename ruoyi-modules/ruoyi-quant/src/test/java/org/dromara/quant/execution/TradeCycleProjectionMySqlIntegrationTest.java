@@ -378,13 +378,13 @@ class TradeCycleProjectionMySqlIntegrationTest {
             long firstSequence = (long) (cycleNo - 1) * fillsPerCycle + 1;
             fills.add(new Object[]{500_000L + firstSequence, 600_000L + firstSequence,
                 openOrderId, "BUY", java.math.BigDecimal.ONE, firstSequence});
-            fills.add(new Object[]{501_000L + firstSequence, 601_000L + firstSequence,
-                openOrderId, "BUY", java.math.BigDecimal.ONE, firstSequence + 1});
-            fills.add(new Object[]{502_000L + firstSequence, 602_000L + firstSequence,
-                closeOrderId, "SELL", java.math.BigDecimal.ONE, firstSequence + 2});
             fills.add(new Object[]{503_000L + firstSequence, 603_000L + firstSequence,
+                openOrderId, "BUY", java.math.BigDecimal.ONE, firstSequence + 1});
+            fills.add(new Object[]{506_000L + firstSequence, 606_000L + firstSequence,
+                closeOrderId, "SELL", java.math.BigDecimal.ONE, firstSequence + 2});
+            fills.add(new Object[]{509_000L + firstSequence, 609_000L + firstSequence,
                 closeOrderId, "SELL", new java.math.BigDecimal("0.5"), firstSequence + 3});
-            fills.add(new Object[]{504_000L + firstSequence, 604_000L + firstSequence,
+            fills.add(new Object[]{512_000L + firstSequence, 612_000L + firstSequence,
                 closeOrderId, "SELL", new java.math.BigDecimal("0.5"), firstSequence + 4});
         }
         jdbc.batchUpdate(insertFill, fills);
