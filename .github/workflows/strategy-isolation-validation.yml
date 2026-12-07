@@ -372,6 +372,25 @@ jobs:
             exit 48
           fi
 
+          # Simulate a process interruption after part of the schema migration committed.
+          mysql --host=127.0.0.1 --user=root quant_cycle_generation_migration_test <<'SQL'
+          ALTER TABLE quant_trade_cycle_scope
+              ADD COLUMN active_projection_generation BIGINT NOT NULL DEFAULT 0
+                  COMMENT '当前对查询端可见的交易周期投影代', ALGORITHM=INSTANT;
+          ALTER TABLE quant_trade_cycle
+              ADD COLUMN projection_generation BIGINT NOT NULL DEFAULT 0
+                  COMMENT '交易周期所属投影代；0 为历史当前投影', ALGORITHM=INSTANT;
+          ALTER TABLE quant_trade_cycle_fill
+              ADD COLUMN projection_generation BIGINT NOT NULL DEFAULT 0
+                  COMMENT '成交分配所属投影代；0 为历史当前投影', ALGORITHM=INSTANT;
+          ALTER TABLE quant_trade_cycle
+              ADD UNIQUE INDEX uk_quant_trade_cycle_generation_key
+                  (credential_id,symbol,projection_generation,cycle_key),
+              ALGORITHM=INPLACE, LOCK=NONE;
+          SQL
+          test "$(mysql --host=127.0.0.1 --user=root --batch --skip-column-names quant_cycle_generation_migration_test -e "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND ((table_name='quant_trade_cycle_scope' AND column_name='active_projection_generation') OR (table_name IN ('quant_trade_cycle','quant_trade_cycle_fill') AND column_name='projection_generation'))")" = "3"
+          test "$(mysql --host=127.0.0.1 --user=root --batch --skip-column-names quant_cycle_generation_migration_test -e "SELECT COUNT(*) FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name='quant_trade_cycle' AND index_name='uk_quant_trade_cycle_generation_key'")" = "1"
+
           mysql --host=127.0.0.1 --user=root quant_cycle_generation_migration_test < script/sql/quant/V20261207_02__trade_cycle_projection_generation.sql
           mysql --host=127.0.0.1 --user=root quant_cycle_generation_migration_test < script/sql/quant/V20261207_02__trade_cycle_projection_generation.sql
 
