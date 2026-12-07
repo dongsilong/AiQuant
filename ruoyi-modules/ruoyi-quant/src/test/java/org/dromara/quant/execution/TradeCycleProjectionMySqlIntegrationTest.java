@@ -220,8 +220,8 @@ class TradeCycleProjectionMySqlIntegrationTest {
     void generationProjectionKeepsHedgeDirectionGateAcrossKeysetPageBoundary() {
         JdbcTemplate jdbc = new JdbcTemplate(dataSource);
         var mapper = sqlSession.getMapper(TradeCycleMapper.class);
-        String longCycleKey = "page-long-cycle-20261207-000000000001";
-        String shortCycleKey = "page-short-cycle-20261207-00000000001";
+        String longCycleKey = "page-long-20261207-000000000001";
+        String shortCycleKey = "page-short-20261207-00000000001";
         jdbc.update("""
             INSERT INTO quant_order
                 (credential_id,symbol,exchange_order_id,client_order_id,strategy_instance_id,side,position_side,
