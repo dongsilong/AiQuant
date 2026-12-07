@@ -3638,3 +3638,97 @@ GitHub Actions：
 - 12 阶段整体实施进度：51.8%（按 12 阶段等权）。
 - 12 阶段整体验收进度：51.4%（按 12 阶段等权）。
 - 下一步：等 Run #848 进入最终 Maven 报告后完成订单幂等测试验收；随后继续检查订单回执和成交快照的重复/迟到合并，最后回到成交 ID 唯一键证据，不作猜测性 DDL 修改。
+
+
+## 5BL. 阶段 6B 订单身份与幂等回归完成（2026-12-07）
+
+> 本节为当前最新实施/验收状态；此前 5BJ、5BK 中“CI 验证中”的进度是历史记录，现由本节结果更新。
+
+### 最终验收结果
+
+- Run #862：ID `47783743040`，SHA `1a3bd497edd518880b8c9db5840fbdd6d1cd7918`，GitHub Actions `SUCCESS`。
+- Maven 定向回归：549/549 通过；Failures=0、Errors=0、Skipped=0；`BUILD SUCCESS`。
+- Java 25、Maven Wrapper 校验、MySQL 8.4 schema 初始化和定向 Maven 测试步骤全部通过。
+- 阶段 5 核心保护回归仍在本次集合中：`ProtectionOrderServiceTest` 143/143、`KlineSlopeRateStrategyTest` 33/33、`ProtectionTargetCoordinatorMySqlIntegrationTest` 2/2。
+- 本次 6B 订单测试分项全部通过：
+
+| 测试类 | 通过数 | 结果 |
+|---|---:|---|
+| `OrderLedgerMonotonicTest` | 11/11 | 通过 |
+| `LiveOrderDispatcherTest` | 22/22 | 通过 |
+| `StrategyOrderAcceptanceJournalTest` | 4/4 | 通过 |
+| `StrategyOrderIntentServiceTest` | 8/8 | 通过 |
+| `StrategyOrderCrashRecoveryServiceTest` | 4/4 | 通过 |
+| `ExecutionStatusTransitionTest` | 5/5 | 通过 |
+
+CI 链接：https://github.com/dongsilong/AiQuant/actions/runs/47783743040
+
+### 已实施并通过验证的修复
+
+1. **订单账本并发唯一键竞争**：`OrderLedgerService.persistMonotonic` 在首次插入遇到唯一键竞争时，按精确的账户+symbol+exchangeOrderId 查找竞争胜出的行；必要时再按账户+idempotencyKey 查找本地未绑定订单。找到后验证账户、交易对、exchangeOrderId、clientOrderId、买卖方向、策略/实例归属、持仓方向、reduceOnly 和 closePosition 身份，再使用原有单条 SQL 单调合并。未找到或身份冲突则不吞掉异常、不覆盖原记录。
+2. **并发插入边界测试**：增加两个用例，分别验证相同 exchangeOrderId 的并发插入能合并到唯一账本行，以及不同 clientOrderId 的冲突会 fail-closed。
+3. **策略派发租约诊断**：`LiveOrderDispatcher.reserve` 在策略 lease guard 领取失败、且账户交易对派发槽并未被占用时，额外只读核验当前 instanceId+leaseEpoch 是否仍有效；过期/已转移时报告“策略租约已过期或转移”，与真实的账户交易对派发槽占用区分。领取操作仍使用原有原子 UPDATE，不改变 dispatch guard 事务边界，不引入 TTL takeover。
+4. **执行状态字典**：`quant_execution_record.execution_status` 的规范 SQL 注释已经补充 `RESERVED`。没有添加 CHECK 约束或变更执行状态机；该注释修改不等于已更新部署数据库中的 COMMENT。
+5. **测试装配**：将 `LiveOrderDispatchMapper.xml` 和 `QuantOrderMapper.xml` 加载到 H2 测试工厂；受理日志测试改为 stub 实际调用的 7 参数 `upsert` 重载；H2 测试使用公开静态 Java 方法注册 `UTC_TIMESTAMP()` 别名；Mock 服务测试不再读取未初始化的 MyBatis-Plus Lambda 内部缓存。
+
+### 当前文件变更
+
+| 文件 | 变更内容 |
+|---|---|
+| `ruoyi-modules/ruoyi-quant/src/main/java/org/dromara/quant/execution/OrderLedgerService.java` | 处理唯一键并发竞争、验证竞争行身份后继续单调合并 |
+| `ruoyi-modules/ruoyi-quant/src/main/java/org/dromara/quant/execution/LiveOrderDispatcher.java` | 区分策略 lease 失效与账户交易对 dispatch slot 占用 |
+| `ruoyi-modules/ruoyi-quant/src/main/java/org/dromara/quant/execution/mapper/LiveOrderDispatchMapper.java` | 增加只读有效租约计数查询 |
+| `ruoyi-modules/ruoyi-quant/src/main/resources/mapper/quant/LiveOrderDispatchMapper.xml` | 增加对应只读 SQL |
+| `ruoyi-modules/ruoyi-quant/src/test/java/org/dromara/quant/execution/OrderLedgerMonotonicTest.java` | 增加并发唯一键竞争/身份冲突测试并修正 H2 fixture |
+| `ruoyi-modules/ruoyi-quant/src/test/java/org/dromara/quant/execution/LiveOrderDispatcherTest.java` | 加载 Mapper XML、补 H2 UTC 时间函数并覆盖租约失效诊断 |
+| `ruoyi-modules/ruoyi-quant/src/test/java/org/dromara/quant/execution/StrategyOrderAcceptanceJournalTest.java` | 修正实际 7 参数 upsert 的测试 stub |
+| `ruoyi-modules/ruoyi-quant/pom.xml` | 将五个订单/策略来源测试类纳入 profile 编译 |
+| `.github/workflows/strategy-isolation-validation.yml` | 将五个订单/策略来源测试类纳入定向 CI 执行 |
+| `script/sql/quant/quant_db_表结构.sql` | 补充 RESERVED 状态注释 |
+| `docs/strategy-isolation-implementation-plan.md` | 更新实施和验收台账 |
+
+- 以上变更均位于当前分支 `refactor/strategy-isolation-kline-20261205`。
+- 未增加数据库表、字段、索引或 CHECK 约束；没有删除现有表或字段。
+- 未修改 `KlineSlopeRateStrategy` 的生产算法、斜率/MA 入场规则、止盈止损阈值或下单数量。
+- 订单并发修复只处理重复插入竞争后的精确身份读回；若无法唯一确认原行，仍失败关闭。
+
+### 6B 范围结论与移交
+
+- 订单身份、幂等键、LIVE dispatch guard、受理事务、UNKNOWN/RECOVERED 状态转换、部分成交单调合并及崩溃恢复回归均已完成验收。
+- 因此 6B 实施进度 100%，验收进度 100%，正式关闭。
+- `quant_trade` 的 Binance `tradeId` 是账户全局唯一还是 symbol 内唯一，属于成交账本去重范围，移交 6C；官方文档未明确承诺全局唯一，历史数据也尚未从真实数据库核验。不得把它误判为已解决，不修改现有 `quant_trade` 唯一索引。
+- 生产数据库未连接核查：本轮验证是代码、DDL 和 CI 测试结果，不代表已经核验线上历史重复数据，也不表示规范 SQL 注释变更已部署到线上。
+
+### 当前 6 阶段子任务进度
+
+| 子任务 | 工作内容 | 实施进度 | 验收进度 | 状态 |
+|---|---|---:|---:|---|
+| 6A | 订单、成交、执行记录、周期和日志数据模型/调用链盘点 | 100% | 100% | 已完成 |
+| 6B | 订单身份、幂等、受理/UNKNOWN、状态单调性及部分成交 | 100% | 100% | 已完成（Run #862） |
+| 6C | 原始成交、不可变成交、重复去重与策略归属 | 0% | 0% | 下一步；包括 Binance tradeId 唯一范围核实 |
+| 6D | 交易周期投影、重建、历史对账和游标恢复 | 0% | 0% | 未开始 |
+| 6E | 财务事件、决策日志、执行事实日志职责边界 | 0% | 0% | 未开始 |
+| 6F | 阶段 6 数据兼容、集成回归及最终验收 | 0% | 0% | 未开始 |
+
+### 最新全部 12 阶段进度
+
+| 阶段 | 工作内容 | 实施进度 | 验收进度 | 状态 |
+|---|---|---:|---:|---|
+| 0 | 基线盘点 | 100% | 100% | 已完成 |
+| 1 | 分支与回归保护 | 100% | 100% | 已完成 |
+| 2 | 策略边界与最小契约 | 100% | 100% | 已完成 |
+| 3 | 统一开仓生命周期 | 100% | 100% | 已完成 |
+| 4 | 统一平仓生命周期 | 100% | 100% | 已完成 |
+| 5 | 保护单执行与管理 | 100% | 100% | 已完成（Run #845） |
+| 6 | 订单、成交、账本和日志 | 33.3% | 33.3% | 进行中；6A、6B 完成 |
+| 7 | 统一通知 | 0% | 0% | 未开始 |
+| 8 | 公共恢复与策略恢复 | 0% | 0% | 未开始 |
+| 9 | 后端策略隔离收口 | 0% | 0% | 未开始 |
+| 10 | UI 适配 | 0% | 0% | 未开始 |
+| 11 | 全量测试与上线验收 | 0% | 0% | 未开始 |
+
+- 阶段 5：实施 100.0%，验收 100.0%。
+- 阶段 6：实施 33.3%，验收 33.3%（6A、6B 已完成）。
+- 12 阶段整体实施进度：52.8%（按 12 阶段等权）。
+- 12 阶段整体验收进度：52.8%（按 12 阶段等权）。
+- 下一步进入 6C：先检查原始成交日志、`quant_trade`、策略成交分配与重复事实冲突处理，再核实 Binance tradeId 唯一范围。没有充分唯一性证据前，继续复用现有唯一索引，不做猜测性 DDL 修改。
