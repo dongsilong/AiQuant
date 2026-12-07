@@ -387,12 +387,28 @@ jobs:
               ADD UNIQUE INDEX uk_quant_trade_cycle_generation_key
                   (credential_id,symbol,projection_generation,cycle_key),
               ALGORITHM=INPLACE, LOCK=NONE;
+          ALTER TABLE quant_trade_cycle
+              ADD INDEX idx_quant_trade_cycle_active_opened
+                  (credential_id,symbol,projection_generation,opened_at,id),
+              ADD INDEX idx_quant_trade_cycle_active_status
+                  (credential_id,symbol,projection_generation,status,opened_at,id),
+              ALGORITHM=INPLACE, LOCK=NONE;
+          ALTER TABLE quant_trade_cycle
+              DROP INDEX uk_quant_trade_cycle_key, ALGORITHM=INPLACE, LOCK=NONE;
           SQL
           test "$(mysql --host=127.0.0.1 --user=root --batch --skip-column-names quant_cycle_generation_migration_test -e "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND ((table_name='quant_trade_cycle_scope' AND column_name='active_projection_generation') OR (table_name IN ('quant_trade_cycle','quant_trade_cycle_fill') AND column_name='projection_generation'))")" = "3"
-          test "$(mysql --host=127.0.0.1 --user=root --batch --skip-column-names quant_cycle_generation_migration_test -e "SELECT COUNT(DISTINCT index_name) FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name='quant_trade_cycle' AND index_name='uk_quant_trade_cycle_generation_key'")" = "1"
+          test "$(mysql --host=127.0.0.1 --user=root --batch --skip-column-names quant_cycle_generation_migration_test -e "SELECT COUNT(DISTINCT index_name) FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name='quant_trade_cycle' AND index_name IN ('uk_quant_trade_cycle_generation_key','idx_quant_trade_cycle_active_opened','idx_quant_trade_cycle_active_status')")" = "3"
+          test "$(mysql --host=127.0.0.1 --user=root --batch --skip-column-names quant_cycle_generation_migration_test -e "SELECT COUNT(DISTINCT index_name) FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name='quant_trade_cycle' AND index_name='uk_quant_trade_cycle_key'")" = "0"
 
           mysql --host=127.0.0.1 --user=root quant_cycle_generation_migration_test < script/sql/quant/V20261207_02__trade_cycle_projection_generation.sql
           mysql --host=127.0.0.1 --user=root quant_cycle_generation_migration_test < script/sql/quant/V20261207_02__trade_cycle_projection_generation.sql
+
+          # Simulate another interruption after the old fill unique index is removed,
+          # while the generation-scoped fill-cycle lookup index is still missing.
+          mysql --host=127.0.0.1 --user=root quant_cycle_generation_migration_test -e "DROP INDEX idx_quant_trade_cycle_fill_generation_cycle ON quant_trade_cycle_fill"
+          test "$(mysql --host=127.0.0.1 --user=root --batch --skip-column-names quant_cycle_generation_migration_test -e "SELECT COUNT(DISTINCT index_name) FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name='quant_trade_cycle_fill' AND index_name='uk_quant_trade_cycle_fill'")" = "0"
+          mysql --host=127.0.0.1 --user=root quant_cycle_generation_migration_test < script/sql/quant/V20261207_02__trade_cycle_projection_generation.sql
+          test "$(mysql --host=127.0.0.1 --user=root --batch --skip-column-names quant_cycle_generation_migration_test -e "SELECT COUNT(DISTINCT index_name) FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name='quant_trade_cycle_fill' AND index_name='idx_quant_trade_cycle_fill_generation_cycle'")" = "1"
 
           test "$(mysql --host=127.0.0.1 --user=root --batch --skip-column-names quant_cycle_generation_migration_test -e "SELECT CONCAT(active_projection_generation,'|',next_projection_generation,'|',COALESCE(build_generation,'NULL'),'|',dirty_version,'|',projected_version,'|',projection_status) FROM quant_trade_cycle_scope WHERE credential_id=7 AND symbol='BTCUSDT'")" = "0|1|NULL|4|4|READY"
           test "$(mysql --host=127.0.0.1 --user=root --batch --skip-column-names quant_cycle_generation_migration_test -e "SELECT CONCAT(projection_generation,'|',cycle_key) FROM quant_trade_cycle WHERE id=71")" = "0|legacy-cycle-key"
