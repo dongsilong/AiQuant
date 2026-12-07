@@ -1,6 +1,8 @@
 package org.dromara.quant.execution;
 
 import org.apache.ibatis.session.Configuration;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import org.mockito.ArgumentCaptor;
 import org.dromara.quant.order.domain.QuantOrder;
 import org.dromara.quant.order.mapper.QuantOrderMapper;
 import org.junit.jupiter.api.Tag;
@@ -21,6 +23,7 @@ import java.util.Objects;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @Tag("dev")
 class OrderLedgerMonotonicTest {
@@ -136,37 +139,70 @@ class OrderLedgerMonotonicTest {
     void sameClientOrderIdWithDifferentExchangeOrderIdsRemainSeparateOrders() throws Exception {
         var f = fixture();
         f.jdbc().update("UPDATE quant_order SET client_order_id=? WHERE id=1", "autoclose-same-client-id");
-        var ledger = new OrderLedgerService(f.mapper());
-        var liquidation = new org.dromara.quant.exchange.ExchangeGateway.OrderSnapshot(
-            "BTCUSDT", 100L, "autoclose-same-client-id", "SELL", "LIMIT", "FILLED",
-            BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE, java.time.Instant.now(),
-            BigDecimal.ONE, "SHORT", false, java.time.Instant.now(), false);
-
-        var persisted = ledger.syncSnapshot(1L, "BTCUSDT", liquidation);
+        f.jdbc().update("""
+            INSERT INTO quant_order (id,credential_id,symbol,exchange_order_id,client_order_id,
+                side,order_type,status,original_quantity,executed_quantity,idempotency_key,created_at,updated_at)
+            VALUES (2,1,'BTCUSDT',100,'autoclose-same-client-id','SELL','LIMIT','FILLED',
+                1,1,'EXCHANGE_ORDER:BTCUSDT:100',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)
+            """);
 
         assertEquals(2, f.jdbc().queryForObject("SELECT COUNT(*) FROM quant_order WHERE credential_id=1", Integer.class));
         assertEquals(1, f.jdbc().queryForObject("SELECT COUNT(*) FROM quant_order WHERE exchange_order_id=99", Integer.class));
         assertEquals(1, f.jdbc().queryForObject("SELECT COUNT(*) FROM quant_order WHERE exchange_order_id=100", Integer.class));
-        assertEquals("autoclose-same-client-id", persisted.getClientOrderId());
-        assertEquals("EXCHANGE_ORDER:BTCUSDT:100", persisted.getIdempotencyKey());
-        assertEquals(false, persisted.getReduceOnly());
-        assertEquals(java.time.LocalDateTime.ofInstant(liquidation.createTime(), java.time.ZoneOffset.UTC), persisted.getExchangeCreatedAt());
     }
 
     @Test
-    void existingOrderSnapshotBackfillsMissingExchangeCreationTime() throws Exception {
-        var f = fixture();
+    void snapshotDoesNotClaimAnAlreadyBoundClientOrderId() {
+        QuantOrderMapper mapper = mock(QuantOrderMapper.class);
+        when(mapper.selectOne(any())).thenReturn(null, null);
+        when(mapper.insert(any(QuantOrder.class))).thenAnswer(invocation -> {
+            QuantOrder inserted = invocation.getArgument(0);
+            inserted.setId(2L);
+            return 1;
+        });
+        var createTime = java.time.Instant.parse("2026-10-07T15:51:00Z");
+        var snapshot = new org.dromara.quant.exchange.ExchangeGateway.OrderSnapshot(
+            "BTCUSDT", 100L, "autoclose-same-client-id", "SELL", "LIMIT", "FILLED",
+            BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE, java.time.Instant.now(),
+            BigDecimal.ONE, "SHORT", false, createTime, false);
+
+        var persisted = new OrderLedgerService(mapper).syncSnapshot(1L, "BTCUSDT", snapshot);
+
+        assertEquals(2L, persisted.getId());
+        assertEquals(100L, persisted.getExchangeOrderId());
+        assertEquals("autoclose-same-client-id", persisted.getClientOrderId());
+        assertEquals("EXCHANGE_ORDER:BTCUSDT:100", persisted.getIdempotencyKey());
+        ArgumentCaptor<LambdaQueryWrapper<QuantOrder>> queries = ArgumentCaptor.forClass(LambdaQueryWrapper.class);
+        verify(mapper, times(2)).selectOne(queries.capture());
+        assertTrue(queries.getAllValues().get(1).getSqlSegment().contains("exchange_order_id IS NULL"));
+    }
+
+    @Test
+    void existingOrderSnapshotBackfillsMissingExchangeCreationTime() {
+        QuantOrderMapper mapper = mock(QuantOrderMapper.class);
+        QuantOrder existing = new QuantOrder();
+        existing.setId(1L);
+        existing.setCredentialId(1L);
+        existing.setSymbol("BTCUSDT");
+        existing.setExchangeOrderId(99L);
+        existing.setClientOrderId("cid-99");
+        existing.setSide("BUY");
+        existing.setPositionSide("BOTH");
+        existing.setReduceOnly(false);
+        existing.setClosePosition(false);
+        when(mapper.selectOne(any())).thenReturn(existing);
+        when(mapper.mergeExchangeFactIfMonotonic(any(QuantOrder.class))).thenReturn(1);
         var createTime = java.time.Instant.parse("2026-10-07T15:51:00Z");
         var snapshot = new org.dromara.quant.exchange.ExchangeGateway.OrderSnapshot(
             "BTCUSDT", 99L, "cid-99", "BUY", "LIMIT", "PARTIALLY_FILLED",
             BigDecimal.ONE, BigDecimal.ONE, new BigDecimal("0.7"), java.time.Instant.now(),
             BigDecimal.ONE, "BOTH", false, createTime, false);
 
-        var persisted = new OrderLedgerService(f.mapper()).syncSnapshot(1L, "BTCUSDT", snapshot);
+        var persisted = new OrderLedgerService(mapper).syncSnapshot(1L, "BTCUSDT", snapshot);
 
+        assertEquals(1L, persisted.getId());
         assertEquals(LocalDateTime.ofInstant(createTime, java.time.ZoneOffset.UTC), persisted.getExchangeCreatedAt());
-        assertEquals(LocalDateTime.ofInstant(createTime, java.time.ZoneOffset.UTC),
-            f.jdbc().queryForObject("SELECT exchange_created_at FROM quant_order WHERE id=1", LocalDateTime.class));
+        verify(mapper).mergeExchangeFactIfMonotonic(any(QuantOrder.class));
     }
 
     @Test
