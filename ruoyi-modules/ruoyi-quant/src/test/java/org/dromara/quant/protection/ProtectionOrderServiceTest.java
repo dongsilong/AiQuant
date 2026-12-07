@@ -581,8 +581,9 @@ class ProtectionOrderServiceTest {
         QuantProtectionOrder local = order();
         local.setProtectionType("HARD_STOP");
         local.setClientOrderId("QHARD_test");
-        local.setPositionSide("LONG");
+        local.setPositionSide("SHORT");
         local.setPositionCycleKey("cycle-test");
+        position.setPositionSide("SHORT");
         position.setProtectionCycleKey("cycle-test");
         local.setQuantity(BigDecimal.ONE);
         ProtectionTargetCoordinator coordinator = mock(ProtectionTargetCoordinator.class);
@@ -1617,10 +1618,9 @@ class ProtectionOrderServiceTest {
         first.setExchangeOrderId(56L);
         when(mapper.selectList(any())).thenReturn(List.of(hard, first));
         when(gateway.queryProtectionOrder(any(), any(), eq(hard.getClientOrderId()), any(), any())).thenReturn(
-            snapshot(55L, hard.getClientOrderId(), BigDecimal.ONE, "NEW", BigDecimal.ZERO),
-            snapshot(55L, hard.getClientOrderId(), BigDecimal.ONE, "CANCELED", BigDecimal.ZERO));
+            snapshot(hard, 55L, "NEW", BigDecimal.ZERO), snapshot(hard, 55L, "CANCELED", BigDecimal.ZERO));
         when(gateway.queryProtectionOrder(any(), any(), eq(first.getClientOrderId()), any(), any())).thenReturn(
-            snapshot(56L, first.getClientOrderId(), BigDecimal.ONE, "NEW", BigDecimal.ZERO));
+            snapshot(first, 56L, "NEW", BigDecimal.ZERO));
 
         assertTrue(service.prepareLocalExit(1L, position, "HARD_STOP"));
 
@@ -1636,10 +1636,9 @@ class ProtectionOrderServiceTest {
         step.setExchangeOrderId(56L);
         when(mapper.selectList(any())).thenReturn(List.of(hard, step));
         when(gateway.queryProtectionOrder(any(), any(), eq(hard.getClientOrderId()), any(), any())).thenReturn(
-            snapshot(55L, hard.getClientOrderId(), BigDecimal.ONE, "NEW", BigDecimal.ZERO));
+            snapshot(hard, 55L, "NEW", BigDecimal.ZERO));
         when(gateway.queryProtectionOrder(any(), any(), eq(step.getClientOrderId()), any(), any())).thenReturn(
-            snapshot(56L, step.getClientOrderId(), BigDecimal.ONE, "NEW", BigDecimal.ZERO),
-            snapshot(56L, step.getClientOrderId(), BigDecimal.ONE, "CANCELED", BigDecimal.ZERO));
+            snapshot(step, 56L, "NEW", BigDecimal.ZERO), snapshot(step, 56L, "CANCELED", BigDecimal.ZERO));
 
         assertTrue(service.prepareLocalExit(1L, position, "STEP_TP"));
 
@@ -1791,19 +1790,17 @@ class ProtectionOrderServiceTest {
         when(gateway.queryProtectionOrder(any(), eq(55L), any(), any(), any())).thenReturn(new ExchangeGateway.ProtectionOrderSnapshot(
             "BTCUSDT", 55L, old.getClientOrderId(), "FINISHED", "SELL", "BOTH", "TAKE_PROFIT_MARKET", old.getQuantity(),
             new BigDecimal("101"), Instant.now(), new BigDecimal(exchangeFilled), true, false));
-        var firstProfitIntent = new java.util.concurrent.atomic.AtomicReference<QuantProtectionOrder>();
-        doAnswer(call -> {
-            QuantProtectionOrder intent = call.getArgument(0);
-            intent.setId(9L);
-            firstProfitIntent.set(intent);
-            return 1;
-        }).when(mapper).insert(any(QuantProtectionOrder.class));
-        when(gateway.placeProtectionOrder(any())).thenAnswer(call -> new ExchangeGateway.ProtectionOrderResult(66L,
-            call.<ExchangeGateway.ProtectionOrderRequest>getArgument(0).clientOrderId(), "NEW"));
+        var firstProfitRequest = new java.util.concurrent.atomic.AtomicReference<ExchangeGateway.ProtectionOrderRequest>();
+        when(gateway.placeProtectionOrder(any())).thenAnswer(call -> {
+            ExchangeGateway.ProtectionOrderRequest request = call.getArgument(0);
+            firstProfitRequest.set(request);
+            return new ExchangeGateway.ProtectionOrderResult(66L, request.clientOrderId(), "NEW");
+        });
         when(gateway.queryProtectionOrder(any(), eq(66L), any(), any(), any())).thenAnswer(call -> {
-            QuantProtectionOrder intent = firstProfitIntent.get();
-            return new ExchangeGateway.ProtectionOrderSnapshot(intent.getSymbol(), 66L, intent.getClientOrderId(), "NEW",
-                "SELL", "BOTH", intent.getOrderType(), intent.getQuantity(), intent.getStopPrice(), Instant.now(), BigDecimal.ZERO, true, false);
+            ExchangeGateway.ProtectionOrderRequest request = firstProfitRequest.get();
+            return new ExchangeGateway.ProtectionOrderSnapshot(request.symbol(), 66L, request.clientOrderId(), "NEW",
+                request.side(), request.positionSide(), request.orderType(), request.quantity(), request.stopPrice(),
+                Instant.now(), BigDecimal.ZERO, true, false);
         });
         var first = new org.dromara.quant.strategy.ProtectionSignal("FIRST_TP", "TAKE_PROFIT_MARKET", new BigDecimal("0.5"),
             org.dromara.quant.strategy.ProtectionSignal.QuantityBase.INITIAL, new BigDecimal("101"), "first profit");
@@ -2270,6 +2267,12 @@ class ProtectionOrderServiceTest {
     private org.dromara.quant.strategy.ProtectionSignal stopSignal(String type, String price) {
         return new org.dromara.quant.strategy.ProtectionSignal(type, "STOP_MARKET", BigDecimal.ONE,
             org.dromara.quant.strategy.ProtectionSignal.QuantityBase.CURRENT, new BigDecimal(price), "test", "STEP_TP".equals(type) ? 1 : 0);
+    }
+
+    private ExchangeGateway.ProtectionOrderSnapshot snapshot(QuantProtectionOrder local, Long id, String status, BigDecimal filled) {
+        String side = "SHORT".equalsIgnoreCase(local.getPositionSide()) ? "BUY" : "SELL";
+        return new ExchangeGateway.ProtectionOrderSnapshot(local.getSymbol(), id, local.getClientOrderId(), status, side, "BOTH",
+            local.getOrderType(), local.getQuantity(), local.getStopPrice(), Instant.now(), filled, true, false);
     }
 
     private ExchangeGateway.ProtectionOrderSnapshot snapshot(Long id, String clientId, BigDecimal qty, String status, BigDecimal filled) {
