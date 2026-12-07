@@ -1521,12 +1521,26 @@ public class TradingReconciliationService {
                     }
                     projectionDirty = true;
                 } catch (DuplicateKeyException concurrentInsert) {
+                    // The deployed ledger's unique key is (credential_id, exchange_trade_id).
+                    // Use that exact key with a locking/current read so a concurrent winner
+                    // remains visible even under MySQL REPEATABLE READ.
                     QuantTrade raced = tradeMapper.selectOne(new LambdaQueryWrapper<QuantTrade>()
                         .eq(QuantTrade::getCredentialId, credential.getId())
-                        .eq(QuantTrade::getSymbol, s.symbol())
-                        .eq(QuantTrade::getExchangeTradeId, s.tradeId()));
+                        .eq(QuantTrade::getExchangeTradeId, s.tradeId())
+                        .last("FOR UPDATE"));
                     if (raced == null) {
                         throw concurrentInsert;
+                    }
+                    if (!sameText(raced.getSymbol(), s.symbol())) {
+                        String conflict = "同一账户的 Binance 成交 ID 已绑定其他交易对；保留已有成交账本，隔离当前原始成交：exchangeTradeId="
+                            + s.tradeId() + ", storedSymbol=" + raced.getSymbol() + ", incomingSymbol=" + s.symbol();
+                        if (!live) {
+                            throw new IllegalStateException(conflict, concurrentInsert);
+                        }
+                        fillJournal.quarantineConflict(credential.getId(), s.symbol(), s.tradeId(), conflict);
+                        log.error("Binance 成交 ID 与账户级唯一键中的已有交易对冲突；当前原始成交已隔离 credentialId={} exchangeTradeId={} storedSymbol={} incomingSymbol={}",
+                            credential.getId(), s.tradeId(), raced.getSymbol(), s.symbol());
+                        continue;
                     }
                     boolean attributionChanged;
                     boolean commissionAssetChanged;
