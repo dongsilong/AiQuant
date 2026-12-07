@@ -78,7 +78,7 @@ class StrategyManualCloseReservationServiceTest {
         assertSame(existing, service.reserve(10L, 20L, 30L, "BTCUSDT",
             new BigDecimal("0.4"), "manual-key", 50L));
         verifyNoInteractions(stateMapper);
-        verify(executionMapper, never()).insert(any());
+        verify(executionMapper, never()).insert(org.mockito.ArgumentMatchers.<QuantExecutionRecord>any());
     }
 
     private static QuantStrategyPositionState openState() {
