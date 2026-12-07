@@ -85,14 +85,13 @@ class ProtectionTargetCoordinatorTest {
         var acquired = new java.util.concurrent.atomic.AtomicInteger();
         var executor = java.util.concurrent.Executors.newFixedThreadPool(2);
         try {
-            java.util.concurrent.Callable<Void> claim = () -> {
+            java.util.function.Function<ProtectionTargetCoordinator, java.util.concurrent.Callable<Void>> claimNode = node -> () -> {
                 ready.countDown();
                 assertTrue(start.await(3, java.util.concurrent.TimeUnit.SECONDS));
                 try {
-                    var lease = f.first.acquire(1L, f.position, "STEP_TP");
-                    if (winner.compareAndSet(null, lease)) {
-                        acquired.incrementAndGet();
-                    } else {
+                    var lease = node.acquire(1L, f.position, "STEP_TP");
+                    acquired.incrementAndGet();
+                    if (!winner.compareAndSet(null, lease)) {
                         lease.close();
                     }
                 } catch (IllegalStateException rejected) {
@@ -100,8 +99,8 @@ class ProtectionTargetCoordinatorTest {
                 }
                 return null;
             };
-            var first = executor.submit(claim);
-            var second = executor.submit(claim);
+            var first = executor.submit(claimNode.apply(f.first));
+            var second = executor.submit(claimNode.apply(f.second));
             assertTrue(ready.await(3, java.util.concurrent.TimeUnit.SECONDS));
             start.countDown();
             first.get(5, java.util.concurrent.TimeUnit.SECONDS);
