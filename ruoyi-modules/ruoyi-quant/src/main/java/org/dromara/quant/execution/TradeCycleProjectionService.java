@@ -101,14 +101,10 @@ public class TradeCycleProjectionService {
                         return false;
                     }
                     for (TradeCycleRecord cycle : batch.changedCycles()) {
-                        if (mapper.upsertGenerationCycle(cycle, lease.generation()) != 1) {
-                            throw new IllegalStateException("交易周期 staging 汇总记录未能持久化");
-                        }
+                        mapper.upsertGenerationCycle(cycle, lease.generation());
                     }
                     for (TradeCycleFillRecord fill : batch.allocations()) {
-                        if (mapper.upsertGenerationCycleFill(fill, lease.generation()) != 1) {
-                            throw new IllegalStateException("交易周期 staging 成交分配未能持久化");
-                        }
+                        mapper.upsertGenerationCycleFill(fill, lease.generation());
                     }
                     return true;
                 }));
