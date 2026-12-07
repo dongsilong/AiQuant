@@ -5843,13 +5843,38 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
                 } else {
                     BigDecimal beforeQty = runtime.state.getPositionQty();
                     BigDecimal executedQty = order.executedQuantity();
-                    if (beforeQty == null || executedQty == null || executedQty.signum() <= 0 || runtime.state.getDirection() == null || !runtime.state.getDirection().equalsIgnoreCase(runtime.position.getPositionSide()) || runtime.position.getQuantity().compareTo(beforeQty.subtract(executedQty).max(BigDecimal.ZERO)) > 0) {
-                        // FILLED 是订单事实，持仓快照必须同时反映全部成交数量，才能解除退出保护。
+                    if (beforeQty == null || executedQty == null || executedQty.signum() <= 0
+                        || executedQty.compareTo(beforeQty) > 0 || runtime.state.getDirection() == null
+                        || runtime.position == null && !closedCloseProven
+                        || runtime.position != null && !runtime.state.getDirection().equalsIgnoreCase(runtime.position.getPositionSide())) {
                         updateOtherRecoveryState(runtime.state, true, true);
                         stateService.save(runtime.state);
                         return true;
                     }
+                    BigDecimal expectedRemaining = beforeQty.subtract(executedQty);
+                    BigDecimal actualRemaining = runtime.position == null ? BigDecimal.ZERO : runtime.position.getQuantity();
+                    if (actualRemaining.compareTo(expectedRemaining) > 0) {
+                        updateOtherRecoveryState(runtime.state, true, true);
+                        stateService.save(runtime.state);
+                        return true;
+                    }
+                    ProtectionOrderJournalService.ConfirmedProtectionFill concurrentProtectionFill = null;
+                    BigDecimal additionalProtectedClose = expectedRemaining.subtract(actualRemaining);
                     String completedAction = runtime.state.getPendingAction();
+                    if (additionalProtectedClose.signum() > 0 && "MANUAL_CLOSE".equalsIgnoreCase(completedAction)) {
+                        concurrentProtectionFill = confirmedManualCloseProtectionFill(runtime, execution, additionalProtectedClose);
+                        if (concurrentProtectionFill == null) {
+                            updateOtherRecoveryState(runtime.state, true, true);
+                            stateService.save(runtime.state);
+                            log.warn("人工平仓订单成交量与实际持仓减少量不一致，未找到数量完全匹配的保护子订单事实，继续保留恢复门禁 instanceId={} symbol={} orderId={} manualExecuted={} additionalClosed={}",
+                                runtime.instance.getId(), runtime.symbol.getSymbol(), order.orderId(), executedQty, additionalProtectedClose);
+                            return true;
+                        }
+                    } else if (additionalProtectedClose.signum() > 0) {
+                        updateOtherRecoveryState(runtime.state, true, true);
+                        stateService.save(runtime.state);
+                        return true;
+                    }
                     if (runtime.state.getPendingOrderId() == null) {
                         runtime.state.setPendingOrderId(order.orderId());
                     }
@@ -5865,11 +5890,16 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
                         "FIRST_TAKE_PROFIT".equalsIgnoreCase(completedAction), executedQty)) {
                         return true;
                     }
-                    ensureHardStop(runtime);
-                    BigDecimal current = runtime.currentPrice() != null ? runtime.currentPrice() : runtime.position.getMarkPrice();
-                    if (current != null && current.signum() > 0) {
-                        syncPluginProtections(runtime, buildContext(runtime, current, new ExchangeGateway.MarketEvent("RECOVERY", runtime.symbol.getSymbol(),
-                         runtime.strategySymbol.getIntervalCode(), current, null, Instant.now())));
+                    if (concurrentProtectionFill != null) {
+                        notifyConcurrentProtectionFillSafely(runtime, concurrentProtectionFill);
+                    }
+                    if (runtime.position != null) {
+                        ensureHardStop(runtime);
+                        BigDecimal current = runtime.currentPrice() != null ? runtime.currentPrice() : runtime.position.getMarkPrice();
+                        if (current != null && current.signum() > 0) {
+                            syncPluginProtections(runtime, buildContext(runtime, current, new ExchangeGateway.MarketEvent("RECOVERY", runtime.symbol.getSymbol(),
+                             runtime.strategySymbol.getIntervalCode(), current, null, Instant.now())));
+                        }
                     }
                 }
                 return true;
@@ -5919,9 +5949,10 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
                 stateService.save(runtime.state);
                 return true;
             }
+            BigDecimal beforeQty = runtime.state.getPositionQty();
+            runtime.position = loadPosition(runtime.credential, runtime.symbol.getSymbol(), credential, snapshots);
+            ProtectionOrderJournalService.ConfirmedProtectionFill concurrentProtectionFill = null;
             if (executed.signum() > 0) {
-                BigDecimal beforeQty = runtime.state.getPositionQty();
-                runtime.position = loadPosition(runtime.credential, runtime.symbol.getSymbol(), credential, snapshots);
                 if (!"OPEN".equalsIgnoreCase(runtime.state.getPendingAction())) {
                     blockCloseCandleAtExchangeTime(runtime, order.updateTime());
                 }
@@ -5949,26 +5980,76 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
                     if (runtime.state.getOpenedAt() == null) {
                         runtime.state.setOpenedAt(LocalDateTime.ofInstant(openTime, ZoneId.of("Asia/Shanghai")));
                     }
-                } else if (runtime.position != null && (beforeQty == null || runtime.state.getDirection() == null
-                    || !runtime.state.getDirection().equalsIgnoreCase(runtime.position.getPositionSide())
-                    || runtime.position.getQuantity().compareTo(beforeQty.subtract(executed).max(BigDecimal.ZERO)) > 0)) {
-                    updateOtherRecoveryState(runtime.state, true, true);
-                    stateService.save(runtime.state);
-                    return true;
-                } else if ("FIRST_TAKE_PROFIT".equalsIgnoreCase(runtime.state.getPendingAction())) {
-                    PositionProtectionState.confirmLocalFirstProfit(runtime.state, executed);
+                } else {
+                    if (beforeQty == null || runtime.state.getDirection() == null || executed.compareTo(beforeQty) > 0
+                        || runtime.position != null && !runtime.state.getDirection().equalsIgnoreCase(runtime.position.getPositionSide())) {
+                        updateOtherRecoveryState(runtime.state, true, true);
+                        stateService.save(runtime.state);
+                        return true;
+                    }
+                    BigDecimal expectedRemaining = beforeQty.subtract(executed);
+                    BigDecimal actualRemaining = runtime.position == null ? BigDecimal.ZERO : runtime.position.getQuantity();
+                    if (actualRemaining.compareTo(expectedRemaining) > 0) {
+                        updateOtherRecoveryState(runtime.state, true, true);
+                        stateService.save(runtime.state);
+                        return true;
+                    }
+                    BigDecimal additionalProtectedClose = expectedRemaining.subtract(actualRemaining);
+                    if (additionalProtectedClose.signum() > 0 && "MANUAL_CLOSE".equalsIgnoreCase(runtime.state.getPendingAction())) {
+                        concurrentProtectionFill = confirmedManualCloseProtectionFill(runtime, execution, additionalProtectedClose);
+                        if (concurrentProtectionFill == null) {
+                            updateOtherRecoveryState(runtime.state, true, true);
+                            stateService.save(runtime.state);
+                            log.warn("人工平仓订单部分成交后持仓额外减少，但缺少精确保护子订单事实，继续保留恢复门禁 instanceId={} symbol={} orderId={} manualExecuted={} additionalClosed={}",
+                                runtime.instance.getId(), runtime.symbol.getSymbol(), order.orderId(), executed, additionalProtectedClose);
+                            return true;
+                        }
+                    } else if (additionalProtectedClose.signum() > 0) {
+                        updateOtherRecoveryState(runtime.state, true, true);
+                        stateService.save(runtime.state);
+                        return true;
+                    }
+                    if ("FIRST_TAKE_PROFIT".equalsIgnoreCase(runtime.state.getPendingAction())) {
+                        PositionProtectionState.confirmLocalFirstProfit(runtime.state, executed);
+                    }
                 }
                 if (runtime.position == null && !"OPEN".equalsIgnoreCase(runtime.state.getPendingAction())) {
                     blockCloseCandle(runtime, runtime.lastEvaluatedKlineOpenTime);
                 }
             } else {
-                runtime.position = loadPosition(runtime.credential, runtime.symbol.getSymbol(), credential, snapshots);
-                if (runtime.position != null && ("OPEN".equalsIgnoreCase(runtime.state.getPendingAction())
-                    || runtime.state.getDirection() == null || !runtime.state.getDirection().equalsIgnoreCase(runtime.position.getPositionSide())
-                    || runtime.state.getPositionQty() == null || runtime.position.getQuantity().compareTo(runtime.state.getPositionQty()) != 0)) {
-                    updateOtherRecoveryState(runtime.state, true, true);
-                    stateService.save(runtime.state);
-                    return true;
+                if ("OPEN".equalsIgnoreCase(runtime.state.getPendingAction())) {
+                    if (runtime.position != null) {
+                        updateOtherRecoveryState(runtime.state, true, true);
+                        stateService.save(runtime.state);
+                        return true;
+                    }
+                } else {
+                    if (beforeQty == null || runtime.state.getDirection() == null) {
+                        updateOtherRecoveryState(runtime.state, true, true);
+                        stateService.save(runtime.state);
+                        return true;
+                    }
+                    BigDecimal actualRemaining = runtime.position == null ? BigDecimal.ZERO : runtime.position.getQuantity();
+                    if (actualRemaining.compareTo(beforeQty) > 0) {
+                        updateOtherRecoveryState(runtime.state, true, true);
+                        stateService.save(runtime.state);
+                        return true;
+                    }
+                    BigDecimal additionalProtectedClose = beforeQty.subtract(actualRemaining);
+                    if (additionalProtectedClose.signum() > 0 && "MANUAL_CLOSE".equalsIgnoreCase(runtime.state.getPendingAction())) {
+                        concurrentProtectionFill = confirmedManualCloseProtectionFill(runtime, execution, additionalProtectedClose);
+                        if (concurrentProtectionFill == null) {
+                            updateOtherRecoveryState(runtime.state, true, true);
+                            stateService.save(runtime.state);
+                            log.warn("人工平仓订单未成交但持仓已减少，缺少精确保护子订单事实，继续保留恢复门禁 instanceId={} symbol={} additionalClosed={}",
+                                runtime.instance.getId(), runtime.symbol.getSymbol(), additionalProtectedClose);
+                            return true;
+                        }
+                    } else if (additionalProtectedClose.signum() > 0) {
+                        updateOtherRecoveryState(runtime.state, true, true);
+                        stateService.save(runtime.state);
+                        return true;
+                    }
                 }
             }
             if (!"OPEN".equalsIgnoreCase(runtime.state.getPendingAction()) && runtime.position == null && !closedCloseProven) {
@@ -5988,7 +6069,7 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
             boolean recoveredOpenFill = "OPEN".equalsIgnoreCase(runtime.state.getPendingAction())
                 && executed.signum() > 0 && runtime.position != null;
             boolean recoveredCloseFill = !"OPEN".equalsIgnoreCase(runtime.state.getPendingAction())
-                && executed.signum() > 0 && runtime.position != null;
+                && (executed.signum() > 0 || concurrentProtectionFill != null) && runtime.position != null;
             if (recoveredOpenFill) {
                 freezeOrderEntryPrice(runtime.state, order, true);
                 updateOtherRecoveryState(runtime.state, true, false);
@@ -6001,7 +6082,7 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
                 if (!recoveredOpenFill) {
                     // 退出订单终态部分成交后，以已核实的最新持仓数量覆盖旧数量，
                     // 否则人工部分平仓会留下过期 positionQty，后续保护同步也会沿用旧目标。
-                    if (executed.signum() > 0) {
+                    if (executed.signum() > 0 || concurrentProtectionFill != null) {
                         syncRecoveredClosePositionQuantity(runtime.state, runtime.position);
                     }
                     updateOtherRecoveryState(runtime.state, false, false);
@@ -6042,9 +6123,46 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
                 }
                 stateService.markClosed(runtime.state);
             }
+            if (concurrentProtectionFill != null) {
+                notifyConcurrentProtectionFillSafely(runtime, concurrentProtectionFill);
+            }
             return true;
         }
         return true;
+    }
+
+    private ProtectionOrderJournalService.ConfirmedProtectionFill confirmedManualCloseProtectionFill(
+            ActiveRuntime runtime, QuantExecutionRecord execution, BigDecimal expectedAdditionalQuantity) {
+        if (runtime == null || runtime.state == null || execution == null || execution.getCreatedAt() == null
+            || expectedAdditionalQuantity == null || expectedAdditionalQuantity.signum() <= 0
+            || runtime.state.getPositionId() == null || runtime.state.getPositionCycleKey() == null
+            || runtime.state.getPositionCycleKey().isBlank() || runtime.state.getDirection() == null) {
+            return null;
+        }
+        QuantPosition positionIdentity = new QuantPosition();
+        positionIdentity.setId(runtime.state.getPositionId());
+        positionIdentity.setProtectionCycleKey(runtime.state.getPositionCycleKey());
+        positionIdentity.setSymbol(runtime.symbol.getSymbol());
+        positionIdentity.setPositionSide(runtime.state.getDirection());
+        return protectionOrderService.confirmedFillSince(runtime.credential.getId(), positionIdentity,
+            execution.getCreatedAt(), expectedAdditionalQuantity);
+    }
+
+    private void notifyConcurrentProtectionFillSafely(ActiveRuntime runtime,
+            ProtectionOrderJournalService.ConfirmedProtectionFill fill) {
+        if (runtime == null || runtime.state == null || fill == null || fill.orderIds() == null || fill.orderIds().isEmpty()) {
+            return;
+        }
+        Instant closeKlineOpenTime = klineOpenAt(fill.eventTime(), runtime.strategySymbol.getIntervalCode());
+        blockCloseCandle(runtime, closeKlineOpenTime);
+        BigDecimal entryPrice = runtime.state.getEntryPrice();
+        BigDecimal closePrice = fill.averagePrice();
+        BigDecimal profitAmount = calculateProfitAmount(runtime.state.getDirection(), closePrice, entryPrice, fill.quantity());
+        BigDecimal profitRate = closePrice == null || entryPrice == null ? null
+            : leveragedReturnRate(runtime, runtime.state.getDirection(), closePrice, entryPrice);
+        notifyCloseSafely(runtime, runtime.state.getDirection(), fill.quantity(), entryPrice, closePrice,
+            profitAmount, profitRate, "EXCHANGE_PROTECTION",
+            "人工平仓执行期间同一持仓周期的保护子订单独立成交", fill.orderIds());
     }
 
     /**
