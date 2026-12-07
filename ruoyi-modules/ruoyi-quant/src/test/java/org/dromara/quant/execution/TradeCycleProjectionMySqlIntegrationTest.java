@@ -217,6 +217,107 @@ class TradeCycleProjectionMySqlIntegrationTest {
     }
 
     @Test
+    void generationProjectionKeepsHedgeDirectionGateAcrossKeysetPageBoundary() {
+        JdbcTemplate jdbc = new JdbcTemplate(dataSource);
+        var mapper = sqlSession.getMapper(TradeCycleMapper.class);
+        String longCycleKey = "page-long-cycle-20261207-000000000001";
+        String shortCycleKey = "page-short-cycle-20261207-00000000001";
+        jdbc.update("""
+            INSERT INTO quant_order
+                (credential_id,symbol,exchange_order_id,client_order_id,strategy_instance_id,side,position_side,
+                 executed_quantity)
+            VALUES
+                (10,'BTCUSDT',3001,'long-conflict',5001,'SELL','LONG',1),
+                (10,'BTCUSDT',3002,'short-open',5001,'SELL','SHORT',199),
+                (10,'BTCUSDT',3003,'long-open',5001,'BUY','LONG',1),
+                (10,'BTCUSDT',3004,'short-close',5001,'BUY','SHORT',199)
+            """);
+        jdbc.update("""
+            INSERT INTO quant_strategy_order_intent
+                (credential_id,symbol,exchange_order_id,strategy_id,strategy_instance_id,
+                 position_side,fill_role,exchange_side,position_cycle_key)
+            VALUES
+                (10,'BTCUSDT',3001,5000,5001,'LONG','OPEN','BUY',?),
+                (10,'BTCUSDT',3002,5000,5001,'SHORT','OPEN','SELL',?),
+                (10,'BTCUSDT',3003,5000,5001,'LONG','OPEN','BUY',?),
+                (10,'BTCUSDT',3004,5000,5001,'SHORT','CLOSE','BUY',?)
+            """, longCycleKey, shortCycleKey, longCycleKey, shortCycleKey);
+        jdbc.update("""
+            INSERT INTO quant_trade
+                (id,credential_id,symbol,exchange_trade_id,exchange_order_id,side,position_side,
+                 strategy_instance_id,quantity,price,commission,commission_asset,realized_pnl,trade_time)
+            VALUES (30001,10,'BTCUSDT',40001,3001,'BUY','LONG',5001,1,100,0.01,'USDT',0,
+                    '2026-12-07 00:00:01')
+            """);
+        for (int i = 1; i <= 199; i++) {
+            jdbc.update("""
+                INSERT INTO quant_trade
+                    (id,credential_id,symbol,exchange_trade_id,exchange_order_id,side,position_side,
+                     strategy_instance_id,quantity,price,commission,commission_asset,realized_pnl,trade_time)
+                VALUES (?,10,'BTCUSDT',?,3002,'SELL','SHORT',5001,1,100,0.01,'USDT',0,
+                        DATE_ADD('2026-12-07 00:00:00', INTERVAL ? SECOND))
+                """, 50000L + i, 41000L + i, i + 1L);
+        }
+        jdbc.update("""
+            INSERT INTO quant_trade
+                (id,credential_id,symbol,exchange_trade_id,exchange_order_id,side,position_side,
+                 strategy_instance_id,quantity,price,commission,commission_asset,realized_pnl,trade_time)
+            VALUES
+                (60001,10,'BTCUSDT',42001,3003,'BUY','LONG',5001,1,100,0.01,'USDT',0,'2026-12-07 00:03:21'),
+                (60002,10,'BTCUSDT',42002,3004,'BUY','SHORT',5001,199,90,0.02,'USDT',1990,'2026-12-07 00:03:22')
+            """);
+
+        mapper.markDirty(10L, "BTCUSDT");
+        new TradeCycleProjectionService(mapper, new DataSourceTransactionManager(dataSource))
+            .projectNow(10L, "BTCUSDT");
+
+        assertEquals(2, jdbc.queryForObject("""
+            SELECT COUNT(*) FROM quant_trade_cycle
+            WHERE credential_id=10 AND symbol='BTCUSDT' AND projection_generation=1
+            """, Integer.class));
+        assertEquals(1, jdbc.queryForObject("""
+            SELECT COUNT(*) FROM quant_trade_cycle
+            WHERE credential_id=10 AND symbol='BTCUSDT' AND projection_generation=1
+              AND position_side='LONG' AND status='RECONCILE_REQUIRED'
+            """, Integer.class));
+        assertEquals(1, jdbc.queryForObject("""
+            SELECT COUNT(*) FROM quant_trade_cycle
+            WHERE credential_id=10 AND symbol='BTCUSDT' AND projection_generation=1
+              AND position_side='SHORT' AND status='CLOSED'
+            """, Integer.class));
+        assertEquals(201, jdbc.queryForObject("""
+            SELECT COUNT(*) FROM quant_trade_cycle_fill
+            WHERE credential_id=10 AND symbol='BTCUSDT' AND projection_generation=1
+            """, Integer.class));
+        assertEquals(1, jdbc.queryForObject("""
+            SELECT COUNT(*) FROM quant_trade_cycle_fill
+            WHERE credential_id=10 AND symbol='BTCUSDT' AND projection_generation=1 AND fill_role='UNKNOWN'
+            """, Integer.class));
+        assertEquals(199, jdbc.queryForObject("""
+            SELECT COUNT(*) FROM quant_trade_cycle_fill
+            WHERE credential_id=10 AND symbol='BTCUSDT' AND projection_generation=1
+              AND position_side='SHORT' AND fill_role='OPEN'
+            """, Integer.class));
+        assertEquals(1, jdbc.queryForObject("""
+            SELECT COUNT(*) FROM quant_trade_cycle_fill
+            WHERE credential_id=10 AND symbol='BTCUSDT' AND projection_generation=1
+              AND position_side='SHORT' AND fill_role='CLOSE'
+            """, Integer.class));
+        assertEquals(0, jdbc.queryForObject("""
+            SELECT COUNT(*) FROM quant_trade_cycle_fill
+            WHERE credential_id=10 AND symbol='BTCUSDT' AND exchange_trade_id=42001
+            """, Integer.class));
+        assertEquals(1, jdbc.queryForObject("""
+            SELECT incomplete_count FROM quant_trade_cycle_scope
+            WHERE credential_id=10 AND symbol='BTCUSDT'
+            """, Integer.class));
+        assertEquals(1, jdbc.queryForObject("""
+            SELECT inferred_count FROM quant_trade_cycle_scope
+            WHERE credential_id=10 AND symbol='BTCUSDT'
+            """, Integer.class));
+    }
+
+    @Test
     void orderFillPreflightUsesWholeOrderTotalsAndReturnsEarliestConflictingFill() {
         JdbcTemplate jdbc = new JdbcTemplate(dataSource);
         var mapper = sqlSession.getMapper(TradeCycleMapper.class);
