@@ -318,8 +318,10 @@ class ProtectionOrderJournalServiceTest {
 
         assertTrue(journal.bindChild(credential, parent, algo, partialTerminalChild, new BigDecimal("0.5")));
 
-        verify(orders).insert(argThat(order -> order.getExecutedQuantity().compareTo(new BigDecimal("0.4")) == 0
-            && "PROTECTION_CHILD:71:91".equals(order.getIdempotencyKey())));
+        var saved = org.mockito.ArgumentCaptor.forClass(QuantOrder.class);
+        verify(orders).insert(saved.capture());
+        assertEquals(0, saved.getValue().getExecutedQuantity().compareTo(new BigDecimal("0.4")));
+        assertEquals("PROTECTION_CHILD:71:91", saved.getValue().getIdempotencyKey());
     }
 
     @Test
