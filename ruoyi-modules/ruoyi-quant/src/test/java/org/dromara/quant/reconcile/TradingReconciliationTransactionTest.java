@@ -286,6 +286,57 @@ class TradingReconciliationTransactionTest {
     }
 
     @Test
+    void periodicFillHistoryBackfillsFromLastCompleteCursorInSixDayWindows() {
+        stubCommonFacts();
+        var cursor = java.time.LocalDateTime.now(java.time.ZoneOffset.UTC).minusDays(9).withNano(0);
+        when(fillCursors.selectSymbols(1L)).thenReturn(List.of("BTCUSDT"));
+        when(fillCursors.selectLastCompleteTo(1L, "BTCUSDT")).thenReturn(cursor);
+        when(gateway.queryTrades(any(), eq("BTCUSDT"), any())).thenAnswer(call -> {
+            ExchangeGateway.TimeRange window = call.getArgument(2);
+            assertEquals(cursor.toInstant(java.time.ZoneOffset.UTC), window.from());
+            assertEquals(window.from().plus(java.time.Duration.ofDays(6)), window.to());
+            return List.of();
+        });
+        when(gateway.queryProtectionOrders(any(), isNull())).thenReturn(List.of());
+
+        TradingReconciliationService reconciliation = service();
+        try {
+            reconciliation.reconcileCredential(credential(), 24);
+
+            var advancedTo = org.mockito.ArgumentCaptor.forClass(java.time.LocalDateTime.class);
+            verify(fillCursorService).advance(eq(1L), eq("BTCUSDT"), advancedTo.capture());
+            assertEquals(cursor.plusDays(6), advancedTo.getValue());
+            var record = org.mockito.ArgumentCaptor.forClass(org.dromara.quant.reconcile.domain.QuantReconcileRecord.class);
+            verify(records).insert(record.capture());
+            assertTrue(record.getValue().getDetailJson().contains("\"fillHistoryBacklogSymbols\":1"));
+        } finally {
+            reconciliation.shutdownPositionSnapshotRetries();
+        }
+    }
+
+    @Test
+    void fillCursorOlderThanExchangeRetentionIsNotAdvancedOrQueried() {
+        stubCommonFacts();
+        var cursor = java.time.LocalDateTime.now(java.time.ZoneOffset.UTC).minusMonths(4).withNano(0);
+        when(fillCursors.selectSymbols(1L)).thenReturn(List.of("BTCUSDT"));
+        when(fillCursors.selectLastCompleteTo(1L, "BTCUSDT")).thenReturn(cursor);
+        when(gateway.queryProtectionOrders(any(), isNull())).thenReturn(List.of());
+
+        TradingReconciliationService reconciliation = service();
+        try {
+            reconciliation.reconcileCredential(credential(), 24);
+
+            verify(gateway, never()).queryTrades(any(), eq("BTCUSDT"), any());
+            verify(fillCursorService, never()).advance(eq(1L), eq("BTCUSDT"), any());
+            var record = org.mockito.ArgumentCaptor.forClass(org.dromara.quant.reconcile.domain.QuantReconcileRecord.class);
+            verify(records).insert(record.capture());
+            assertTrue(record.getValue().getDetailJson().contains("\"fillHistoryBacklogSymbols\":1"));
+        } finally {
+            reconciliation.shutdownPositionSnapshotRetries();
+        }
+    }
+
+    @Test
     void failedBackfillCannotRepairFutureCursor() {
         stubCommonFacts();
         when(fillCursors.selectSymbols(1L)).thenReturn(List.of("BTCUSDT"));
