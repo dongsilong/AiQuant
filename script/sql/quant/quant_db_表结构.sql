@@ -115,6 +115,7 @@ CREATE TABLE `quant_financial_event`  (
   `amount` decimal(20, 8) NOT NULL DEFAULT 0.00000000 COMMENT '金额，收入为正、支出为负',
   `asset` varchar(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NULL DEFAULT NULL COMMENT '资产',
   `exchange_transaction_id` bigint NOT NULL COMMENT '交易所资金流水ID',
+  `exchange_trade_id` bigint NULL DEFAULT NULL COMMENT 'Binance Income 直接关联的交易所成交ID，未知时为空',
   `info` varchar(500) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NULL DEFAULT NULL COMMENT '交易所附加信息',
   `event_time` datetime NOT NULL COMMENT '事件时间',
   `created_at` datetime NOT NULL COMMENT '创建时间',
