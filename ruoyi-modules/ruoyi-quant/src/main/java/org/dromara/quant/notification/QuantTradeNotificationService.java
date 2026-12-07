@@ -414,6 +414,34 @@ public class QuantTradeNotificationService {
             positionCycleKey, quoteAsset, maximumReturnRate, openTime, triggerReturnRate, closeType, reason, eventKey);
     }
 
+    /**
+     * 对账已精确归属到本次持仓减少的多个保护子订单时，逐订单核验成交并使用独立幂等键通知。
+     * 不把多笔订单压成一个虚构的交易所订单，也不再通过数量猜测订单归属。
+     */
+    public void notifyCloseByProtectionOrders(QuantStrategy strategy, QuantCredential credential, Long strategyInstanceId,
+                                              String positionCycleKey, String symbol, String direction,
+                                              BigDecimal requestedQuantity, BigDecimal entryPrice, List<Long> exchangeOrderIds,
+                                              String quoteAsset, BigDecimal maximumReturnRate, Instant openTime,
+                                              BigDecimal triggerReturnRate, String closeType, String reason, String eventKey) {
+        List<Long> exactOrderIds = exchangeOrderIds == null ? List.of() : exchangeOrderIds.stream().distinct().toList();
+        if (exactOrderIds.isEmpty()) {
+            notifyCloseByStrategyOrder(strategy, credential, strategyInstanceId, positionCycleKey, symbol, direction,
+                requestedQuantity, entryPrice, quoteAsset, maximumReturnRate, openTime, triggerReturnRate, closeType, reason, eventKey);
+            return;
+        }
+        if (exactOrderIds.stream().anyMatch(orderId -> orderId == null || orderId <= 0)) {
+            throw new IllegalArgumentException("已核实的保护子订单 ID 无效，拒绝生成平仓通知");
+        }
+        for (Long orderId : exactOrderIds) {
+            String orderEventKey = eventKey;
+            if (exactOrderIds.size() > 1 && eventKey != null && !eventKey.isBlank()) {
+                orderEventKey = eventKey + ":PROTECTION_ORDER:" + orderId;
+            }
+            notifyCloseByOrder(strategy, credential, symbol, direction, requestedQuantity, entryPrice, orderId, quoteAsset,
+                maximumReturnRate, openTime, triggerReturnRate, closeType, reason, orderEventKey);
+        }
+    }
+
     private Long resolveStrategyCloseOrderId(Long credentialId, Long strategyInstanceId, String positionCycleKey,
                                              String symbol, String direction, BigDecimal quantity) {
         if (strategyOrderIntentMapper == null || credentialId == null || strategyInstanceId == null
