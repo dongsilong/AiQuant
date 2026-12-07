@@ -351,7 +351,7 @@ class QuantTradeNotificationServiceTest {
         verify(mapper, times(2)).insert(rows.capture());
         assertTrue(rows.getAllValues().stream().anyMatch(row -> "SYSTEM".equals(row.getChannel())));
         assertTrue(rows.getAllValues().stream().anyMatch(row -> "EMAIL".equals(row.getChannel())));
-        verify(mapper).updateById(argThat((QuantNotification updated) -> "SENT".equals(updated.getStatus())));
+        verify(mapper).updateById(argThat(updated -> "SENT".equals(updated.getStatus())));
     }
 
     @Test
@@ -1182,7 +1182,7 @@ class QuantTradeNotificationServiceTest {
         var row = ArgumentCaptor.forClass(QuantNotification.class);
         verify(mapper).insert(row.capture());
         assertEquals("SYSTEM", row.getValue().getChannel());
-        verify(mapper, never()).insert(argThat((QuantNotification notification) -> "EMAIL".equals(notification.getChannel())));
+        verify(mapper, never()).insert(argThat(notification -> "EMAIL".equals(notification.getChannel())));
     }
     @Test
     void paperOpenNotificationPersistsOneTaskByExecutionIdempotencyKey() {
