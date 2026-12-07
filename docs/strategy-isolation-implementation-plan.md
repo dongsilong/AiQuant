@@ -4146,7 +4146,7 @@ CI 链接：https://github.com/dongsilong/AiQuant/actions/runs/47783743040
 - 阶段 6：实施 49.2%，验收 45.0%。
 - 12 阶段整体实施进度：54.1%（按 12 阶段等权）。
 - 12 阶段整体验收进度：53.8%（按 12 阶段等权）。
-- 下一步并行推进 6C/6D：6C 仍需在实际数据库运行只读审计；6D 已修复周期键方向/模式串用和历史游标跳过问题，新增投影事务单测及隔离 MySQL 端到端重建测试。Run #47824308820 已确认周期事务/算法/SQL 合同测试通过；Run #47825984654 的失败已定位为新增游标 Mapper 测试源码语法错误并在后续提交修复。最新候选 Run #47828039449 正在执行，当前阶段 6D 验收进度维持 15%，不提前计入未完成测试。Trade ID 唯一范围和生产历史数据未证明前，不做猜测性索引调整。
+- 下一步并行推进 6C/6D：6C 仍需在实际数据库运行只读审计；6D 已修复周期键方向/模式串用和历史游标跳过问题，新增投影事务单测及隔离 MySQL 端到端重建测试。Run #47824308820 已确认周期事务/算法/SQL 合同测试通过；Run #47825984654 的失败已定位为新增游标 Mapper 测试源码语法错误并在后续提交修复。Run #47828039449 因测试源码错误未进入用例执行；已在 b2ef1ccc 修正 import。最新候选 Run #47829342437 正在执行，阶段 6D 验收进度维持 15%，不提前计入未完成测试。Trade ID 唯一范围和生产历史数据未证明前，不做猜测性索引调整。
 
 
 ### 6C 本轮核查与实施记录（2026-12-07）
@@ -4211,7 +4211,7 @@ CI 验证记录：Run #47820683721，head SHA `87a00343bf26f0118b466d46912bbe411
    - 新增 `ruoyi-modules/ruoyi-quant/src/test/java/org/dromara/quant/execution/TradeCycleProjectionServiceTest.java`，覆盖正常重建的范围锁、源成交读取、旧投影删除、新周期/成交明细写入和版本推进均位于同一事务；写入失败时不推进版本，回滚后记录 FAILED；已追平的 dirtyVersion 不重复重建。
    - 将 `TradeCycleAssemblerTest`、`TradeCycleMapperSqlContractTest`、`StrategyFillSyncCursorServiceTest`、`StrategyFillSyncCursorMapperTest` 和新投影服务测试加入 Maven profile 的 `testIncludes` 及 CI `-Dtest` 清单，避免只传入 Surefire 选择器却没有编译对应测试源码。
    - 修正 `TradeCycleMapperSqlContractTest` 中过时的平仓时间断言：当前 `closeEventTime` 来自最后一笔平仓成交的 `trade_time`，不是关闭账户权益快照的时间字段。
-   - 最新完整 CI Run #47824308820（head SHA `900d314a3cfec88ec98c26f439295b62b275f2bc`）仍在执行中；未取得日志前不把新增投影/周期测试记为通过。
+   - CI Run #47824308820（head SHA `900d314a3cfec88ec98c26f439295b62b275f2bc`）已结束失败：唯一错误为 `StrategyFillSyncCursorMapperTest` 未加载 Mapper XML；同一运行中的 `TradeCycleProjectionServiceTest` 3/3、`TradeCycleMapperSqlContractTest` 1/1、`TradeCycleAssemblerTest` 7/7 通过。该 Mapper XML 加载问题已在后续提交修复。
 
 
 5. **补足游标 Mapper 和 MySQL 周期投影集成验证。**
@@ -4223,7 +4223,9 @@ CI 验证记录：Run #47820683721，head SHA `87a00343bf26f0118b466d46912bbe411
    - CI Run #47825984654（head SHA `3e65819607e6f7077cc2e8d9845cef4a75f82430`）已结束并失败：Maven `testCompile` 在 `StrategyFillSyncCursorMapperTest.java:32` 报 Java 字符串语法错误；该次运行没有进入测试执行阶段，因此不能据此判定 MySQL 投影 SQL 失败。
    - 提交 `44bd0187952b3dd0e8f3dded332800ee1dd9aa34` 已把 H2 `UTC_TIMESTAMP` alias DDL 改为 Java text block，修复该编译错误。
    - 提交 `38289103829adc41e5b134ed8cac5e33c9a1ac51` 将 MySQL 投影测试库的周期/成交金额列精度对齐正式 `quant_db_表结构.sql` 的 `DECIMAL(20,10)`，并验证聚合开仓名义金额；提交 `84d098eb0a35737bbf2bae589ecbe0e4091a3fb4` 将 `markDirty` 检查改为读取持久化 `dirty_version`，不依赖 upsert affected-row count。
-   - 最新候选 CI Run #47828039449（head SHA `84d098eb0a35737bbf2bae589ecbe0e4091a3fb4`）尚在 Maven 编译/测试阶段；其结果取得前不提高 6D 验收进度。
+   - CI Run #47828039449（head SHA `84d098eb0a35737bbf2bae589ecbe0e4091a3fb4`）已结束失败：Maven `testCompile` 报 `TradeCycleProjectionMySqlIntegrationTest.java:7` 找不到 `org.apache.ibatis.transaction.managed.SpringManagedTransactionFactory`；此次尚未执行任何 MySQL 投影用例。
+   - 已在提交 `b2ef1ccc12f8b5781ef92125556981a04695b6d0` 修正 import，使用 `org.mybatis.spring.transaction.SpringManagedTransactionFactory`。
+   - 最新 CI Run #47829342437（head SHA `b2ef1ccc12f8b5781ef92125556981a04695b6d0`）目前正在执行 Maven 编译/测试；取得最终结果前，6D 验收进度继续保持 15%。
 
 4. **6D 尚未完成。**
    - 仍需最新 CI 验证本轮新增测试，并补足真实 MySQL 周期投影的重建/版本并发集成验证。
