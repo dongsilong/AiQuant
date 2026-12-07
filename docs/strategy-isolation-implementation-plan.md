@@ -137,3 +137,81 @@ function content(value) {
 - 12 阶段整体实施进度：54.5%（按 12 阶段等权）。
 - 12 阶段整体验收进度：54.2%（按 12 阶段等权）。
 - 下一步：实现 scope build lease/token 的 claim、heartbeat、release 和 fencing 测试；随后实现 source fill keyset 分页读取和 generation-aware cycle upsert/fill insert。进程租约过期后将丢弃未完成 staging generation、使用更高的新 generation 从头重建，不复用旧代；避免在 Session 的活动周期状态尚未持久化前伪造“从游标继续”的恢复能力。
+
+
+## 5BV. 阶段六D分代分页重建、原子切换与旧代回收（2026-12-07）
+
+### 本轮实施
+
+- `TradeCycleProjectionService.rebuild()` 已切换为 generation staging：
+  - 先锁 scope 并 claim 单调递增的 `build_generation`，绑定 `dirty_version` 和随机 `build_token`，设置 180 秒构建租约。
+  - 先运行账户/交易对全范围订单成交数量预检，再以 `trade_time + exchange_trade_id + id` keyset 游标按 200 笔/页读取原始成交。
+  - 每页先通过 `renewProjectionBuild` 校验 generation、dirtyVersion、token 和租约仍有效，再在同一事务内 upsert 本页已变更的周期及成交分配。
+  - 所有页处理完毕后，`Session.finish()` 再核对预检指定的冲突成交确已在完整分页流中出现，最终通过单条带 fencing 条件的 UPDATE 原子切换 `active_projection_generation` 和 `projected_version`。
+  - 任一页写入失败、租约丢失、dirtyVersion 改变或预检标记缺失，均不会切换活动代；释放当前 token 后等待下一轮分配更高 generation，旧 staging 数据由回收任务清理。
+- 历史查询 `countCycles / countInferredCycles / selectCycles` 均通过 scope 的 `active_projection_generation` 过滤；最后平仓成交也限定同代。查询服务使用只读 `REPEATABLE_READ`，确保总数、诊断计数和分页内容读取同一快照。
+- 新增每 60 秒运行的旧代回收任务：每个 scope 先行锁保护，再按批次删除非活动且非当前构建代的 Fill，最后删除已无 Fill 的 Cycle；每条 SQL 都再次排除活动代和构建代。无需新增表或字段。
+- 崩溃恢复采用“租约过期后分配更高代，从不可变原始成交头部完整重放”的策略；不把一个 keyset 游标伪装成完整 Session checkpoint。原因是活动周期、显式 cycle key 和 Hedge 方向阻断状态尚未持久化，单独恢复游标会丢失组装状态。
+- 生产服务当前代码已使用分代重建；旧的全量投影删除/插入方法仅保留为兼容 Mapper 方法，重建入口不再调用它们。
+
+### 关键测试
+
+- MySQL 8.4 验证迁移可重复运行；旧三张投影表数据保留为 generation 0；活动代、下一代、build generation 和 fencing 字段初始化正确。
+- Cycle / Fill 唯一键按账户、交易对和 generation 隔离：不同代允许同一 cycle key / exchange trade allocation 并存，同一代重复仍必须由 MySQL `ERROR 1062` 拒绝。
+- MySQL 集成测试验证 generation 0/2/3 多代并存时，只统计和读取 scope 指定的活动代；关闭时间只取活动代最终平仓成交。
+- MySQL 构建租约测试验证同一 scope 排他 claim、dirtyVersion 变化后续租失败、过期 token 不能完成、重新 claim 使用更高 generation。
+- MySQL 201 笔分页测试验证前 200 笔开仓、后一页第 201 笔平仓仍归并到同一周期；最终状态 CLOSED，开仓量 200、平仓量 200、剩余量 0，分配角色分别为 OPEN 200 笔、CLOSE 1 笔。
+- MySQL 旧代回收测试验证 generation 0/3 被清理，活动 generation 2 和 build generation 4 保留；build generation 释放后 generation 4 才可清理。
+- Service 单测验证分页 staging 写入、租约失效停止写入、数据库写入异常不切换活动代、旧代回收在 scope 行锁事务内执行。
+
+### CI 验收
+
+- Run #47856063666（Run #1010）SUCCESS：Java 25 + MySQL 8.4 定向 Maven 593/593；分代迁移、活动代读和分页 staging 首轮验证通过。
+- Run #47857203124（Run #1011）SUCCESS：修复成交分配重复键 SQL 后，定向 Maven 593/593；迁移 MySQL 负向插入真实触发唯一约束。
+- Run #47858024792（Run #1016）SUCCESS：新增旧代回收后，Java 25 + MySQL 8.4 定向 Maven 595/595；`TradeCycleProjectionServiceTest` 5/5、`TradeCycleProjectionMySqlIntegrationTest` 7/7。
+- Run #47858616328（Run #1017）SUCCESS：重复 Cycle / Fill 测试进一步要求错误码必须为 MySQL 1062，而非任意 SQL 失败；Maven 595/595。
+- Run #47858825175（Run #1018）SUCCESS：跨页开仓/平仓集成用例通过；`TradeCycleProjectionMySqlIntegrationTest` 7/7，定向 Maven 595/595，0 failures、0 errors、0 skipped，BUILD SUCCESS。
+- CI：https://github.com/dongsilong/AiQuant/actions/runs/47858825175
+
+### 部署与剩余风险
+
+- 必须先在目标 MySQL 执行 `V20261207_02__trade_cycle_projection_generation.sql`，再部署使用新 Mapper / 查询 SQL 的应用版本；本轮没有连接或修改生产数据库。
+- 不允许旧版应用节点与新版 generation writer 并行运行：旧版 writer 的全量 DELETE 不识别 generation，可能删除新版活动代或 staging 代。部署时应先停止/排空旧版投影 worker，再切换到新版本，不能按普通多节点滚动方式混跑。
+- 当前没有持久化 Session checkpoint；进程中断后会等待租约过期，再从原始成交头部完整重建到一个更高 generation。该行为正确但对超大账户会重复读取和计算，尚未做大规模性能压测。
+- 尚未在目标生产 MySQL 验证迁移耗时、索引创建锁影响、清理吞吐、查询计划及真实大账户数据；也没有执行生产跨账本审计。上线前需在备份和维护窗口下完成这些验收。
+- 活动代切换和旧代回收依赖 scope 行锁及 InnoDB MVCC；保留活动代和构建代的过滤是硬性保护，不能改成不带 scope 条件的无界 DELETE。
+
+### 最新阶段 6 子任务进度
+
+| 子任务 | 工作内容 | 实施进度 | 验收进度 | 状态 |
+|---|---|---:|---:|---|
+| 6A | 订单、成交、执行记录、周期和日志数据模型/调用链盘点 | 100% | 100% | 已完成 |
+| 6B | 订单身份、幂等、受理/UNKNOWN、状态单调性及部分成交 | 100% | 100% | 已完成 |
+| 6C | 原始成交、不可变事实、重复去重与策略归属 | 60% | 55% | CI 通过；生产历史跨账本审计待执行 |
+| 6D | 交易周期投影、重建、历史对账和游标恢复 | 80% | 70% | 分代 keyset 写入、lease/token fencing、原子活动代切换、查询隔离和旧代回收已通过 CI；生产迁移/压测待执行 |
+| 6E | 财务事件、决策日志、执行事实日志职责边界 | 0% | 0% | 未开始 |
+| 6F | 阶段 6 数据兼容、集成回归及最终验收 | 0% | 0% | 未开始 |
+
+阶段 6 实施进度：56.7%；验收进度：54.2%。
+
+### 最新全部 12 阶段进度
+
+| 阶段 | 工作内容 | 实施进度 | 验收进度 | 状态 |
+|---|---|---:|---:|---|
+| 0 | 基线盘点 | 100% | 100% | 已完成 |
+| 1 | 分支与回归保护 | 100% | 100% | 已完成 |
+| 2 | 策略边界与最小契约 | 100% | 100% | 已完成 |
+| 3 | 统一开仓生命周期 | 100% | 100% | 已完成 |
+| 4 | 统一平仓生命周期 | 100% | 100% | 已完成 |
+| 5 | 保护单执行与管理 | 100% | 100% | 已完成 |
+| 6 | 订单、成交、账本和日志 | 56.7% | 54.2% | 进行中；6C 生产审计待执行，6D 分代分页重建和旧代回收已通过 CI，生产迁移/压测未完成 |
+| 7 | 统一通知 | 0% | 0% | 未开始 |
+| 8 | 公共恢复与策略恢复 | 0% | 0% | 未开始 |
+| 9 | 后端策略隔离收口 | 0% | 0% | 未开始 |
+| 10 | UI 适配 | 0% | 0% | 未开始 |
+| 11 | 全量测试与上线验收 | 0% | 0% | 未开始 |
+
+- 12 阶段整体实施进度：54.7%（按 12 阶段等权）。
+- 12 阶段整体验收进度：54.5%（按 12 阶段等权）。
+- 下一步：核对新版迁移对现有索引创建锁及线上数据量的影响，并补足跨页 Hedge 双腿/同方向门禁的 MySQL 集成覆盖；随后进入 6D 大账户压测与 6C 生产跨账本审计。部署顺序必须满足“先停旧投影 worker → 执行迁移 → 部署新 writer/reader → 验证活动代 → 开放定时投影”。
+
