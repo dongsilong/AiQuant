@@ -814,3 +814,70 @@
 - 12 阶段整体验收进度：55.5%（按 12 阶段等权）。
 - 下一步：验证 source-fill page 查询在大量 `quant_strategy_pre_dispatch_intent` 与 `quant_execution_record` 数据下的 join / derived-table 聚合成本，构造多订单基数的 MySQL 8.4 集成样例，并仅依据 EXPLAIN 与实际测试决定是否调整 joins。随后再做目标生产 MySQL 的 6C/6E 只读账本审计和 6D/6F schema/性能评估；不得将 CI fixture 结果当成生产结论。
 
+
+
+## 5CG. 阶段六D分页关联 LATERAL 优化与 MySQL EXPLAIN 验收（2026-12-08）
+
+### 本轮实施
+
+- 修正 `sourceFillProjectionJoins` 中两个每页重复执行的全范围聚合：
+  - 原 `quant_strategy_pre_dispatch_intent` 按整个 credential/symbol 范围 GROUP BY client_order_id；现改为基于当前页成交关联到的 order.client_order_id 做 `LEFT JOIN LATERAL` 聚合。
+  - 原 `quant_execution_record` 按整个 credential/symbol 范围 GROUP BY exchange_order_id；现改为按当前页成交的 exchange_order_id 做 `LEFT JOIN LATERAL` 聚合。
+- LATERAL 仍保留原有来源事实语义：operation_type / position_side / position_cycle_key / exchange_side / strategy_instance_id 的 MIN 和 DISTINCT 冲突判断不变；无来源行仍表示无冲突，不会被聚合子查询制造一条虚假 UNKNOWN。
+- 关联依赖权威表现有索引：pre-dispatch 的 `uq_pre_dispatch_client(credential_id,symbol,client_order_id)`，execution 的 `idx_quant_execution_cycle_lookup(credential_id,symbol,exchange_order_id,operation_type)`；没有新增生产索引或表。
+- 新增 SQL contract：要求两个关联使用 LATERAL，禁止恢复为每个页面重新 GROUP BY 整个 credential/symbol 历史。
+- 新增 MySQL 8.4 高订单基数集成测试：400 个完整 one-way 周期，每周期两笔不同订单（OPEN/CLOSE）、800 条 order/intent/pre-dispatch/execution 事实和 2,000 笔成交；每个周期严格先完成开仓再平仓，遵守账户范围 one-way 只有一个活动周期的既有规则；分页完成后断言 400 个 CLOSED/VERIFIED Cycle、800 条 OPEN allocation、1,200 条 CLOSE allocation、incomplete_count=0。
+- 对 MyBatis 真实 `selectSourceFillsPage` BoundSql 运行 `EXPLAIN FORMAT=JSON`，明确断言 pre-dispatch LATERAL 使用 `uq_pre_dispatch_client`，execution LATERAL 使用 `idx_quant_execution_cycle_lookup`。不是只对简化 SELECT 做 explain。
+
+### CI 验收与失败修正记录
+
+- Run #47914698943（Run #1078）失败：第一版高订单样例错误地假设 one-way 模式能同时存在 400 个活动周期；实际组装器将同一账户/交易对同方向开仓归并到唯一活动 Cycle。其余 11 个周期集成测试及 SQL contract 2/2 通过。
+- Run #47915807255（Run #1079）失败：改为 400 个完整周期后，测试夹具为不同 Fill 角色分配的主键段间隔不足，产生重复 quant_trade.id；不是 LATERAL SQL 或投影逻辑故障。
+- Run #47916302219（Run #1080）SUCCESS：修正 one-way 样例语义和 Fill / tradeId 主键段后，MySQL 8.4 集成测试 11/11，定向 Maven 620/620，0 failures、0 errors、0 skipped，BUILD SUCCESS。
+- Run #47916832047（Run #1081）SUCCESS：新增真实 MyBatis BoundSql 的 EXPLAIN JSON，两个 LATERAL 均命中指定现有索引；MySQL 集成测试 11/11、SQL contract 2/2，定向 Maven 620/620，0 failures、0 errors、0 skipped，BUILD SUCCESS。
+- 前序大账户压力仍保持通过：Run #47913165577（Run #1075）100,001 笔成交、501 页、Maven 619/619；Run #1081 的周期集成类再次 11/11。
+- CI：
+  - https://github.com/dongsilong/AiQuant/actions/runs/47916302219
+  - https://github.com/dongsilong/AiQuant/actions/runs/47916832047
+
+### 本轮结论与生产边界
+
+- 两类全范围衍生表聚合已改为当前页关联键的 LATERAL 读取；真实 EXPLAIN 证明对应索引实际命中。
+- MySQL 8.4 CI 中 400 个完整周期 / 800 个订单关联事实 / 2,000 笔成交通过；既有 100,001 笔、501 页大账户用例也通过。
+- 没有修改持仓周期 one-way / Hedge 归并语义，没有新增生产表或索引，没有改变分页页大小 200。
+- 该证据仍是 CI fixture，不替代目标生产 MySQL 的 EXPLAIN、CPU/IO、buffer pool、锁等待、实际订单基数和回收吞吐评估；6C/6E 生产账本审计仍未连接目标数据库。
+
+### 最新阶段 6 子任务进度
+
+| 子任务 | 工作内容 | 实施进度 | 验收进度 | 状态 |
+|---|---|---:|---:|---|
+| 6A | 订单、成交、执行记录、周期和日志数据模型/调用链盘点 | 100% | 100% | 已完成 |
+| 6B | 订单身份、幂等、受理/UNKNOWN、状态单调性及部分成交 | 100% | 100% | 已完成 |
+| 6C | 原始成交、不可变事实、重复去重与策略归属 | 60% | 55% | CI 通过；目标生产 MySQL 跨账本只读审计待执行 |
+| 6D | 交易周期投影、重建、历史对账和游标恢复 | 96% | 86% | 分代分页/批写、崩溃接管、旧代回收、跨页 Hedge/开平、100,001 笔压力、高订单基数 LATERAL 和真实索引 EXPLAIN 均通过 CI；生产迁移/实库压力验收待执行 |
+| 6E | 财务事件、决策日志、执行事实日志职责边界 | 45% | 40% | 职责隔离、收入 identity/cursor、日志故障隔离和代码级回归已通过；生产财务审计及报表汇总口径待明确 |
+| 6F | 阶段 6 数据兼容、集成回归及最终验收 | 18% | 13% | 完整 MySQL 迁移链、generation/DECIMAL 只读预检正负样例通过 CI；目标生产 schema 审计和最终上线验收待执行 |
+
+阶段 6 实施进度：69.8%；验收进度：65.7%。
+
+### 最新全部 12 阶段进度
+
+| 阶段 | 工作内容 | 实施进度 | 验收进度 | 状态 |
+|---|---|---:|---:|---|
+| 0 | 基线盘点 | 100% | 100% | 已完成 |
+| 1 | 分支与回归保护 | 100% | 100% | 已完成 |
+| 2 | 策略边界与最小契约 | 100% | 100% | 已完成 |
+| 3 | 统一开仓生命周期 | 100% | 100% | 已完成 |
+| 4 | 统一平仓生命周期 | 100% | 100% | 已完成 |
+| 5 | 保护单执行与管理 | 100% | 100% | 已完成 |
+| 6 | 订单、成交、账本和日志 | 69.8% | 65.7% | 进行中；6C/6E 生产账本审计待执行，6D generation 生产迁移/真实大账户压力评估待执行，6F 目标生产 schema 兼容验收待执行 |
+| 7 | 统一通知 | 0% | 0% | 未开始 |
+| 8 | 公共恢复与策略恢复 | 0% | 0% | 未开始 |
+| 9 | 后端策略隔离收口 | 0% | 0% | 未开始 |
+| 10 | UI 适配 | 0% | 0% | 未开始 |
+| 11 | 全量测试与上线验收 | 0% | 0% | 未开始 |
+
+- 12 阶段整体实施进度：55.8%（按 12 阶段等权）。
+- 12 阶段整体验收进度：55.5%（按 12 阶段等权）。
+- 下一步：对 6E 收入/手续费事件和财务报表查询路径进行最后一轮代码核对，明确 `income_event_key` 去重范围、cursor 推进原子性、unknown strategy attribution 和 reporting aggregation 是否复用同一权威账本；目标生产财务审计待连接目标 MySQL 后执行。6D/6F 真实库迁移、索引与压力验收仍保持独立待办，禁止用 CI fixture 替代生产事实。
+
