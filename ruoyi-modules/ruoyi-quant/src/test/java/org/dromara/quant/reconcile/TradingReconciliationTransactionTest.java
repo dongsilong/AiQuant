@@ -1034,7 +1034,8 @@ class TradingReconciliationTransactionTest {
             com.baomidou.mybatisplus.core.conditions.Wrapper.class);
         verify(trades, times(2)).selectOne(tradeQueries.capture());
         String duplicateKeyReadSql = tradeQueries.getAllValues().get(1).getSqlSegment().toUpperCase(java.util.Locale.ROOT);
-        assertTrue(duplicateKeyReadSql.contains("EXCHANGE_TRADE_ID"), duplicateKeyReadSql);
+        assertTrue(duplicateKeyReadSql.contains("EXCHANGETRADEID"), duplicateKeyReadSql);
+        assertTrue(duplicateKeyReadSql.contains("CREDENTIALID"), duplicateKeyReadSql);
         assertFalse(duplicateKeyReadSql.contains("SYMBOL"), duplicateKeyReadSql);
         assertTrue(duplicateKeyReadSql.trim().endsWith("FOR UPDATE"), duplicateKeyReadSql);
         verify(trades, never()).updateById(any(org.dromara.quant.account.domain.QuantTrade.class));
