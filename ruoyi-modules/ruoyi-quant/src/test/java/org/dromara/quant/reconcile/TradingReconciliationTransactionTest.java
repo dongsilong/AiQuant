@@ -1036,7 +1036,7 @@ class TradingReconciliationTransactionTest {
         String duplicateKeyReadSql = tradeQueries.getAllValues().get(1).getSqlSegment().toUpperCase(java.util.Locale.ROOT);
         assertTrue(duplicateKeyReadSql.contains("EXCHANGE_TRADE_ID"), duplicateKeyReadSql);
         assertFalse(duplicateKeyReadSql.contains("SYMBOL"), duplicateKeyReadSql);
-        assertTrue(duplicateKeyReadSql.endsWith("FOR UPDATE"), duplicateKeyReadSql);
+        assertTrue(duplicateKeyReadSql.trim().endsWith("FOR UPDATE"), duplicateKeyReadSql);
         verify(trades, never()).updateById(any(org.dromara.quant.account.domain.QuantTrade.class));
     }
 
