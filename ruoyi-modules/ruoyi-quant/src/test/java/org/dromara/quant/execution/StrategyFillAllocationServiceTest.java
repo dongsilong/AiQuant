@@ -242,6 +242,22 @@ class StrategyFillAllocationServiceTest {
         assertEquals(0L, f.jdbc().queryForObject("SELECT COUNT(*) FROM quant_strategy_fill_allocation", Long.class));
     }
 
+    @Test
+    void allocationDuplicateRecoveryCurrentReadUsesFullUniqueKeyAndRowLock() throws Exception {
+        try (var stream = getClass().getClassLoader().getResourceAsStream("mapper/quant/StrategyFillAllocationMapper.xml")) {
+            assertNotNull(stream, "fill allocation mapper XML must be available");
+            String xml = new String(stream.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+            int from = xml.indexOf("<select id=\"getAllocationForUpdate\"");
+            int to = xml.indexOf("</select>", from);
+            assertTrue(from >= 0 && to > from, "allocation duplicate-key current read must exist");
+            String sql = xml.substring(from, to);
+            assertTrue(sql.contains("credential_id=#{credentialId}"), sql);
+            assertTrue(sql.contains("symbol=#{symbol}"), sql);
+            assertTrue(sql.contains("exchange_trade_id=#{tradeId}"), sql);
+            assertTrue(sql.contains("FOR UPDATE"), sql);
+        }
+    }
+
     private record Fixture(StrategyFillAllocationService service, JdbcTemplate jdbc, StrategyFillAllocationMapper mapper, StrategyOrderIntentMapper intents) {
     }
 }
