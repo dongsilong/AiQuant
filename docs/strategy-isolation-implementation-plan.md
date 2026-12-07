@@ -4040,7 +4040,7 @@ CI 链接：https://github.com/dongsilong/AiQuant/actions/runs/47783743040
 
 - 阶段 5：实施 100.0%，验收 100.0%。
 - 阶段 6：实施 39.2%，验收 38.3%。
-- 12 阶段整体实施进度：53.6%（按 12 阶段等权）。
+- 12 阶段整体实施进度：54.0%（按 12 阶段等权）。
 - 12 阶段整体验收进度：53.2%（按 12 阶段等权）。
 - 下一步继续 6C：核对 `quant_trade` 主成交记录与原始日志/策略分配的财务字段一致性、手续费资产和已实现盈亏补齐，再推进 6D；tradeId 唯一范围未证实前不修改现有唯一索引。
 
@@ -4121,7 +4121,7 @@ CI 链接：https://github.com/dongsilong/AiQuant/actions/runs/47783743040
 | 6A | 订单、成交、执行记录、周期和日志数据模型/调用链盘点 | 100% | 100% | 已完成 |
 | 6B | 订单身份、幂等、受理/UNKNOWN、状态单调性及部分成交 | 100% | 100% | 已完成（Run #862） |
 | 6C | 原始成交、不可变成交、重复去重与策略归属 | 60% | 55% | Run #47820683721：只读审计脚本及 564 项测试通过；生产数据核验待完成 |
-| 6D | 交易周期投影、重建、历史对账和游标恢复 | 0% | 0% | 未开始 |
+| 6D | 交易周期投影、重建、历史对账和游标恢复 | 30% | 15% | 周期键方向/模式保护、游标连续补采已实施；游标回归已通过；投影事务测试待最新 CI 验证 |
 | 6E | 财务事件、决策日志、执行事实日志职责边界 | 0% | 0% | 未开始 |
 | 6F | 阶段 6 数据兼容、集成回归及最终验收 | 0% | 0% | 未开始 |
 
@@ -4135,7 +4135,7 @@ CI 链接：https://github.com/dongsilong/AiQuant/actions/runs/47783743040
 | 3 | 统一开仓生命周期 | 100% | 100% | 已完成 |
 | 4 | 统一平仓生命周期 | 100% | 100% | 已完成 |
 | 5 | 保护单执行与管理 | 100% | 100% | 已完成（Run #845） |
-| 6 | 订单、成交、账本和日志 | 43.3% | 42.5% | 进行中；6A、6B 完成，6C 部分完成 |
+| 6 | 订单、成交、账本和日志 | 48.3% | 45.0% | 进行中；6A、6B 完成，6C 部分完成，6D 部分实施 |
 | 7 | 统一通知 | 0% | 0% | 未开始 |
 | 8 | 公共恢复与策略恢复 | 0% | 0% | 未开始 |
 | 9 | 后端策略隔离收口 | 0% | 0% | 未开始 |
@@ -4143,10 +4143,10 @@ CI 链接：https://github.com/dongsilong/AiQuant/actions/runs/47783743040
 | 11 | 全量测试与上线验收 | 0% | 0% | 未开始 |
 
 - 阶段 5：实施 100.0%，验收 100.0%。
-- 阶段 6：实施 43.3%，验收 42.5%。
+- 阶段 6：实施 48.3%，验收 45.0%。
 - 12 阶段整体实施进度：53.6%（按 12 阶段等权）。
-- 12 阶段整体验收进度：53.5%（按 12 阶段等权）。
-- 下一步继续 6C：CI 已通过（Run #47820683721，564/564，含六类只读 SQL 审计及 BOTH/LONG 方向语义夹具）；仍需在实际数据库运行审计脚本，核对历史精度损失、跨账本差异和待处理/冲突积压。该生产数据验收完成后进入 6D。Trade ID 唯一范围和生产历史数据未证明前，不做猜测性索引调整。
+- 12 阶段整体验收进度：53.8%（按 12 阶段等权）。
+- 下一步并行推进 6C/6D：6C 仍需在实际数据库运行只读审计，核对历史精度损失、跨账本差异和待处理/冲突积压；6D 已修复周期键方向/模式串用和历史游标跳过问题，新增投影事务测试，最新 CI Run #47824308820 尚在执行，必须取得结果后才能提高 6D 验收进度。Trade ID 唯一范围和生产历史数据未证明前，不做猜测性索引调整。
 
 
 ### 6C 本轮核查与实施记录（2026-12-07）
@@ -4190,3 +4190,30 @@ CI 验证记录：Run #47820683721，head SHA `87a00343bf26f0118b466d46912bbe411
 
    目标数据库查询结果仍需在实际账户环境取得。本轮没有生产 MySQL 连接，因此不能把 6C 标记完成，也不能开始 6D 的最终验收。
 
+
+
+### 6D 本轮核查与实施记录（2026-12-07）
+
+1. **修复账户交易周期键被错误复用的问题。**
+   - 文件：`ruoyi-modules/ruoyi-quant/src/main/java/org/dromara/quant/account/TradeCycleAssembler.java`。
+   - `openCycle()` 找到已存在的 `positionCycleKey` 后，过去只检查目标周期是否已关闭，没有验证新成交方向和持仓模式。
+   - 现已要求目标周期的逻辑方向一致，且 one-way/hedge 模式一致；不一致时将当前成交标记为不可归属并进入 `RECONCILE_REQUIRED`，不再把数量累加到错误周期。
+   - 测试：`explicitCycleKeyCannotMergeOppositeHedgeDirection`、`explicitCycleKeyCannotMergeDifferentPositionModes`。
+
+2. **修复历史成交游标落后时跳过未采集区间的问题。**
+   - 文件：`ruoyi-modules/ruoyi-quant/src/main/java/org/dromara/quant/reconcile/TradingReconciliationService.java`。
+   - 旧逻辑会将落后于本轮查询范围的游标强制裁剪到 `range.from()`，随后推进游标，可能永久跳过两次对账之间未采集的成交历史。
+   - 现保留已持久化的 `last_complete_to`，按最多 6 天的窗口连续补采，每次只在订单/成交事实提交后推进游标。
+   - 若游标已早于 Binance 最近三个月可查询范围，则不伪造历史完整性、不查询不可恢复区间、不推进游标；仍继续同步当期订单事实，并将该账户本轮对账标记为降级/有历史积压。
+   - 新增 `periodicFillHistoryBackfillsFromLastCompleteCursorInSixDayWindows` 和 `fillCursorOlderThanExchangeRetentionIsNotAdvancedOrQueried`。Run #47823242677：Maven 566 项测试通过，包含这两项游标恢复用例。
+
+3. **补足周期投影服务事务边界测试。**
+   - 新增 `ruoyi-modules/ruoyi-quant/src/test/java/org/dromara/quant/execution/TradeCycleProjectionServiceTest.java`，覆盖正常重建的范围锁、源成交读取、旧投影删除、新周期/成交明细写入和版本推进均位于同一事务；写入失败时不推进版本，回滚后记录 FAILED；已追平的 dirtyVersion 不重复重建。
+   - 将 `TradeCycleAssemblerTest`、`TradeCycleMapperSqlContractTest`、`StrategyFillSyncCursorServiceTest`、`StrategyFillSyncCursorMapperTest` 和新投影服务测试加入 Maven profile 的 `testIncludes` 及 CI `-Dtest` 清单，避免只传入 Surefire 选择器却没有编译对应测试源码。
+   - 修正 `TradeCycleMapperSqlContractTest` 中过时的平仓时间断言：当前 `closeEventTime` 来自最后一笔平仓成交的 `trade_time`，不是关闭账户权益快照的时间字段。
+   - 最新完整 CI Run #47824308820（head SHA `900d314a3cfec88ec98c26f439295b62b275f2bc`）仍在执行中；未取得日志前不把新增投影/周期测试记为通过。
+
+4. **6D 尚未完成。**
+   - 仍需最新 CI 验证本轮新增测试，并补足真实 MySQL 周期投影的重建/版本并发集成验证。
+   - 仍需核查大历史账户在超过单次投影上限时的可操作恢复路径；当前实现失败关闭，不截断或部分覆盖投影。
+   - 6C 的生产跨账本只读审计仍未执行；没有真实查询结果，不把生产历史数据标记为一致。
