@@ -61,7 +61,7 @@ class StrategyFillJournalMapperTest {
         raw.setExchangeOrderId(4L);
         raw.setSide("BUY");
         raw.setPositionSide("SHORT");
-        raw.setQuantity(new BigDecimal("0.0001"));
+        raw.setQuantity(new BigDecimal("0.0000000123"));
         raw.setPrice(new BigDecimal("0.00000001"));
         raw.setCommission(null);
         raw.setCommissionAsset(null);
@@ -90,7 +90,7 @@ class StrategyFillJournalMapperTest {
         complete.setPrice(new BigDecimal("0.00000001"));
         complete.setCommission(new BigDecimal("0.00000001"));
         complete.setCommissionAsset("USDT");
-        complete.setRealizedPnl(new BigDecimal("-0.00000001"));
+        complete.setRealizedPnl(new BigDecimal("-0.0000000123"));
         complete.setTradeTime(LocalDateTime.of(2026, 10, 17, 0, 0));
         assertEquals(1, mapper.enrichMissingFacts(complete));
         var current = mapper.selectByKeyForUpdate(2L, "BTCUSDT", 3L);
