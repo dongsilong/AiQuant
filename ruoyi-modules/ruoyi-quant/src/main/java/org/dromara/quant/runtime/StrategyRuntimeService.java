@@ -5870,10 +5870,6 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
                                 runtime.instance.getId(), runtime.symbol.getSymbol(), order.orderId(), executedQty, additionalProtectedClose);
                             return true;
                         }
-                    } else if (additionalProtectedClose.signum() > 0) {
-                        updateOtherRecoveryState(runtime.state, true, true);
-                        stateService.save(runtime.state);
-                        return true;
                     }
                     if (runtime.state.getPendingOrderId() == null) {
                         runtime.state.setPendingOrderId(order.orderId());
@@ -6004,10 +6000,6 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
                                 runtime.instance.getId(), runtime.symbol.getSymbol(), order.orderId(), executed, additionalProtectedClose);
                             return true;
                         }
-                    } else if (additionalProtectedClose.signum() > 0) {
-                        updateOtherRecoveryState(runtime.state, true, true);
-                        stateService.save(runtime.state);
-                        return true;
                     }
                     if ("FIRST_TAKE_PROFIT".equalsIgnoreCase(runtime.state.getPendingAction())) {
                         PositionProtectionState.confirmLocalFirstProfit(runtime.state, executed);
