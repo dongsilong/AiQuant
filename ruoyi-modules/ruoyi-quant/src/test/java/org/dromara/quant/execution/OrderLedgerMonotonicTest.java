@@ -57,6 +57,8 @@ class OrderLedgerMonotonicTest {
         config.addMapper(QuantOrderMapper.class);
         var factory = new SqlSessionFactoryBean();
         factory.setDataSource(ds);
+        factory.setMapperLocations(new org.springframework.core.io.support.PathMatchingResourcePatternResolver()
+            .getResources("classpath*:mapper/quant/QuantOrderMapper.xml"));
         factory.setConfiguration(config);
         var mapper = new SqlSessionTemplate(Objects.requireNonNull(factory.getObject())).getMapper(QuantOrderMapper.class);
         return new Fixture(mapper, jdbc);
