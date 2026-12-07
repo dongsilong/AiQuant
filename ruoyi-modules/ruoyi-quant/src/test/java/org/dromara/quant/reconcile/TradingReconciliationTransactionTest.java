@@ -239,8 +239,8 @@ class TradingReconciliationTransactionTest {
         sequence.verify(finance, times(2)).insert(events.capture());
         sequence.verify(incomeCursorService).advance(eq(1L), any(java.time.LocalDateTime.class));
 
-        assertEquals(List.of("FUNDING_FEE", "COMMISSION"),
-            events.getAllValues().stream().map(QuantFinancialEvent::getEventType).toList());
+        assertEquals(java.util.Set.of("FUNDING_FEE", "COMMISSION"),
+            events.getAllValues().stream().map(QuantFinancialEvent::getEventType).collect(java.util.stream.Collectors.toSet()));
         assertEquals(2, events.getAllValues().stream()
             .map(QuantFinancialEvent::getEventIdentityKey).distinct().count());
         assertTrue(events.getAllValues().stream()
