@@ -3396,3 +3396,103 @@ GitHub Actions：
 - 阶段 5 实施进度：100.0%；验收进度：83.3%。
 - 12 阶段整体实施进度：50.0%；整体验收进度：48.6%（均按阶段等权）。
 - 下一步：读取 Run #845 全部测试结果；修复实际失败后重跑，全部通过才进入阶段 6。
+
+
+## 5BI. 阶段 5F 最终验收与阶段 6A 数据模型盘点（2026-12-07）
+
+### 阶段 5F 最终验收
+
+- Run #845：ID `47777836839`，测试代码 SHA `c1c405a16ed75855e1f033ee73c2a6b0f772efc3`，GitHub Actions `SUCCESS`。
+- Maven 定向完整回归：500/500 项通过；Failures=0、Errors=0、Skipped=0；`BUILD SUCCESS`。
+- 完整 `KlineSlopeRateStrategyTest`：33/33 通过。
+- `ProtectionTargetCoordinatorMySqlIntegrationTest`：MySQL 8.4 两项集成测试均通过。
+- `ProtectionOrderServiceTest`：143/143；`ProtectionTargetCoordinatorTest`：7/7；新增保护测试和其他本轮范围内测试均通过。
+- 两项旧 Kline 测试只修正了测试前提/过期诊断文案，没有修改 `KlineSlopeRateStrategy` 生产算法、斜率阈值、MA 过滤规则、止盈止损阈值或下单数量。
+- 因此阶段 5F 实施与验收均为 100%；阶段 5 的 5A–5F 全部完成，阶段 5 正式关闭。
+- 验证链接：https://github.com/dongsilong/AiQuant/actions/runs/47777836839
+
+### 阶段 6A：订单、成交、账本与日志数据模型盘点
+
+盘点依据：本分支 `script/sql/quant/quant_db_表结构.sql`、量化模块实体/Mapper/Service、订单执行入口、成交对账调用链和现有测试。没有执行真实账户数据查询；以下结论来自仓库结构及代码静态检查。
+
+#### 现有数据职责
+
+| 数据对象/表 | 当前职责 | 事实属性与边界 |
+|---|---|---|
+| `quant_order` | 本地订单账本 | 交易所订单快照及本地请求元数据；状态和累计成交量通过单条 SQL 单调合并，不能作为逐笔成交明细 |
+| `quant_order_dispatch_ticket` | LIVE 外发订单持久化票据 | 记录幂等键、clientOrderId、派发状态和 exchangeOrderId；UNKNOWN 不自动重发 |
+| `quant_execution_record` | 统一交易执行幂等账本 | 记录 OPEN/CLOSE/CANCEL 执行状态、恢复状态、目标数量和 PAPER 结算状态；与交易所订单状态分离 |
+| `quant_strategy_pre_dispatch_intent` | 发单前冻结策略来源 | 在远程发单前保存策略/实例、开平仓角色、方向、leaseEpoch 和 positionCycleKey |
+| `quant_strategy_order_intent` | 交易所已受理订单的不可变来源 | 将精确 exchangeOrderId 关联到策略实例、开平仓角色和持仓周期 |
+| `quant_trade` | 交易所逐笔成交事实账本 | 每笔实际成交一条；保存 exchangeTradeId、exchangeOrderId、实际数量/价格、手续费资产和已实现盈亏 |
+| `quant_strategy_fill_journal` | 原始成交事实及归属处理状态 | 可保留不完整交易所原始事实；未知金额字段保持 NULL，冲突隔离，允许只补齐原先缺失字段 |
+| `quant_strategy_fill_allocation` | 策略/实例/持仓周期成交归属 | 对已验证成交做不可变、幂等分配；重复成交必须与既有所有权、方向、角色、数量、价格、费用和盈亏一致 |
+| `quant_trade_cycle` / `quant_trade_cycle_fill` | 交易周期投影及周期-成交明细 | 从真实成交和可证明来源重建账户-交易对持仓生命周期；不是订单或原始成交来源表 |
+| `quant_trade_cycle_scope` | 交易周期投影版本/恢复状态 | 通过 dirtyVersion/projectedVersion 支持重建和失败重试 |
+| `quant_financial_event` | 资金/财务事件账本 | 资金费、佣金等财务事件与逐笔成交记录分开；资金费完整事实不能依赖 `quant_trade.funding_fee` 单列 |
+| `quant_trade_decision_log` | 决策和执行观察日志 | 异步写入、事件幂等和 FILL 子记录；是审计展示数据，不替代订单、成交或执行事实 |
+| `quant_trade_close_equity` | 平仓后的账户权益快照 | 按账户、交易对和最终平仓订单关联；不是成交账本 |
+
+#### 已确认的写入与恢复链路
+
+1. **LIVE 发单前**：`LiveOrderDispatcher.beginStrategy` 在短事务内取得账户-交易对 dispatch guard，写入 `quant_order_dispatch_ticket`，并从当前持仓状态冻结 `quant_strategy_pre_dispatch_intent`；该事务提交后才执行远程 Binance 请求。
+2. **交易所受理后**：`UnifiedTradeExecutionService` 先推进执行记录状态，再由 `StrategyOrderAcceptanceJournal` 在单个本地事务中写入 `quant_order` 和 `quant_strategy_order_intent`；完成后才确认并释放 LIVE dispatch ticket。若交易所已受理但本地持久化失败，dispatch 状态保留为 UNKNOWN/阻断，交由恢复处理。
+3. **订单快照对账**：`OrderLedgerService` 与 `QuantOrderMapper.mergeExchangeFactIfMonotonic` 合并订单事实；过期快照不能降低 executedQuantity、覆盖终态或改变已确认订单/策略身份。
+4. **成交历史采集**：`StrictBinanceTradeCollector` 对历史请求分窗/分页，校验 symbol、orderId、tradeId 和时间范围，拒绝静默截断；`TradingReconciliationService.syncTradingData` 在账户-交易对采集租约内采集，并在数据库短事务中写入订单/成交事实、推进完整成交游标和标记交易周期投影 dirty。
+5. **成交事实处理**：不完整成交先进入原始成交日志，未知金额/手续费不伪造成零；完整成交按 credential + 交易对 + exchangeTradeId 查重并写入 `quant_trade`，已有不可变字段冲突时禁止覆盖。LIVE 成交必须用精确订单意图校验策略归属后，才写入 `quant_strategy_fill_allocation`。
+6. **交易周期投影**：`TradeCycleProjectionService` 锁定账户-交易对 scope，在同一事务中从 `quant_trade` 及可信订单/意图来源重建 `quant_trade_cycle` 和 `quant_trade_cycle_fill`；投影失败保留 dirty 状态供调度器重试。
+7. **决策日志**：`TradeDecisionLogService/TradeDecisionWriter` 异步批量写入决策/订单/成交观察事实，日志队列或数据库故障不应阻塞交易主线程；`TradeDecisionLogRepository` 的事件键用于去重和父订单/成交聚合。
+
+#### 已有回归测试资产
+
+- 订单单调性：`OrderLedgerMonotonicTest` 覆盖过期快照、部分成交数量单调增加、终态不可回退、策略归属不可重分配、同 clientOrderId 不误合并不同 exchangeOrderId。
+- 执行状态：`ExecutionRecordServiceTest`、`ExecutionStatusTransitionTest` 覆盖 UNKNOWN/CONFIRMED/FAILED/RECOVERED、人工平仓预留和双重完整核验。
+- 成交原始事实及归属：`StrategyFillJournalServiceTest`、`StrategyFillAllocationServiceTest`、`StrategyFillReplayServiceTest` 覆盖原始事实保留、迟到补齐、冲突隔离、重复成交幂等和精确策略来源。
+- 交易周期：`TradeCycleAssemblerTest`、`TradeCycleMapperSqlContractTest` 覆盖双向持仓冲突隔离、单向流冲突及部分投影 SQL 合同。
+- 决策日志：`TradeDecisionLogTest`、`TradeDecisionRepositoryTest` 覆盖异步队列、写入失败隔离、REST/WebSocket 重复 FILL 去重、迟到订单回执不得覆盖成交事实。
+
+#### 6A 遗留核实项（不作为已确认缺陷）
+
+1. **成交唯一键范围需确认**：权威 DDL 中 `quant_trade` 的唯一键为 `(credential_id, exchange_trade_id)`，但对账代码查询和原始成交日志/策略归属表使用 `(credential_id, symbol, exchange_trade_id)`。在确认 Binance tradeId 的账户级/交易对级唯一语义及历史数据前，不更改唯一索引，也不删除 symbol 条件。
+2. **执行状态注释需核对**：`quant_execution_record.execution_status` 的 SQL 注释列出 PENDING/CONFIRMED/UNKNOWN/FAILED/RECOVERED，而人工平仓预留代码还使用 RESERVED；字段没有对应 CHECK 约束。暂记为结构注释与运行态枚举不一致，后续检查历史行、查询条件和所有状态转换后再决定是否只修正注释。
+3. 尚未核对生产环境各表实际数据分布、重复键历史和游标积压；不能从 DDL/源码推断线上数据一定无冲突。
+
+#### 6A 结论
+
+- 已完成订单、执行记录、逐笔成交、成交归属、交易周期投影和决策日志的数据职责/调用链盘点。
+- 本轮不修改生产 Java、Mapper SQL 或数据库结构；没有新增表/字段/索引，也没有删除数据结构。
+- 6A 盘点交付完成，可进入 6B 订单身份、幂等和状态单调性逐项验收。
+
+### 阶段 6 子任务拆分
+
+| 子任务 | 工作内容 | 实施进度 | 验收进度 | 状态 |
+|---|---|---:|---:|---|
+| 6A | 订单、成交、执行记录、周期和日志数据模型/调用链盘点 | 100% | 100% | 已完成 |
+| 6B | 订单身份、幂等、受理/UNKNOWN、状态单调性及部分成交 | 0% | 0% | 下一步 |
+| 6C | 原始成交、不可变成交、重复去重与策略归属 | 0% | 0% | 未开始 |
+| 6D | 交易周期投影、重建、历史对账和游标恢复 | 0% | 0% | 未开始 |
+| 6E | 财务事件、决策日志、执行事实日志职责边界 | 0% | 0% | 未开始 |
+| 6F | 阶段 6 数据兼容、集成回归及最终验收 | 0% | 0% | 未开始 |
+
+### 当前全部 12 阶段进度
+
+| 阶段 | 工作内容 | 实施进度 | 验收进度 | 状态 |
+|---|---|---:|---:|---|
+| 0 | 基线盘点 | 100% | 100% | 已完成 |
+| 1 | 分支与回归保护 | 100% | 100% | 已完成 |
+| 2 | 策略边界与最小契约 | 100% | 100% | 已完成 |
+| 3 | 统一开仓生命周期 | 100% | 100% | 已完成 |
+| 4 | 统一平仓生命周期 | 100% | 100% | 已完成 |
+| 5 | 保护单执行与管理 | 100% | 100% | 已完成（Run #845 最终回归通过） |
+| 6 | 订单、成交、账本和日志 | 16.7% | 16.7% | 进行中；6A 已完成 |
+| 7 | 统一通知 | 0% | 0% | 未开始 |
+| 8 | 公共恢复与策略恢复 | 0% | 0% | 未开始 |
+| 9 | 后端策略隔离收口 | 0% | 0% | 未开始 |
+| 10 | UI 适配 | 0% | 0% | 未开始 |
+| 11 | 全量测试与上线验收 | 0% | 0% | 未开始 |
+
+- 阶段 5：实施 100.0%，验收 100.0%。
+- 阶段 6：实施 16.7%，验收 16.7%（仅 6A 完成）。
+- 12 阶段整体实施进度：51.4%（按 12 阶段等权）。
+- 12 阶段整体验收进度：51.4%（按 12 阶段等权）。
+- 下一步：6B 先核对 `quant_trade` 唯一键范围、订单身份映射和执行/派发双账本状态转换，再补有依据的测试；确认真实缺口前不更改表结构。
