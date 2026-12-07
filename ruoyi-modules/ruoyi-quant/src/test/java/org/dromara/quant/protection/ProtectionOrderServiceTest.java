@@ -2287,6 +2287,47 @@ class ProtectionOrderServiceTest {
         verify(dispatcher).acknowledged(any(LiveOrderDispatcher.Ticket.class), eq(55L));
     }
 
+    @Test
+    void publicHardStopPlacementUsesTheCoordinatedTargetLifecycle() {
+        ProtectionTargetCoordinator targets = mock(ProtectionTargetCoordinator.class);
+        ProtectionTargetCoordinator.Lease lease = mock(ProtectionTargetCoordinator.Lease.class);
+        java.util.concurrent.atomic.AtomicBoolean targetLeaseAcquired = new java.util.concurrent.atomic.AtomicBoolean();
+        when(targets.acquire(eq(1L), any(QuantPosition.class), eq("HARD_STOP"))).thenAnswer(call -> {
+            targetLeaseAcquired.set(true);
+            return lease;
+        });
+        when(lease.state()).thenReturn(new ProtectionTargetCoordinator.State(0, 0, 0, null, null, null, null, null, null));
+        doAnswer(call -> {
+            QuantProtectionOrder candidate = call.getArgument(0);
+            java.util.function.Consumer<QuantProtectionOrder> persist = call.getArgument(3);
+            persist.accept(candidate);
+            return null;
+        }).when(lease).prepare(any(QuantProtectionOrder.class), anyInt(),
+            org.mockito.ArgumentMatchers.<QuantProtectionOrder>nullable(QuantProtectionOrder.class), any());
+        when(gateway.placeProtectionOrder(any())).thenAnswer(call -> {
+            assertTrue(targetLeaseAcquired.get(), "必须先取得保护目标租约，再发送保护单");
+            ExchangeGateway.ProtectionOrderRequest request = call.getArgument(0);
+            return new ExchangeGateway.ProtectionOrderResult(55L, request.clientOrderId(), "NEW");
+        });
+        when(gateway.queryProtectionOrder(any(), eq(55L), any(), eq("BTCUSDT"), any())).thenAnswer(call ->
+            snapshot(55L, call.getArgument(2), BigDecimal.ONE, "NEW", null));
+
+        ProtectionOrderService coordinatedService = new ProtectionOrderService(gateway, mapper, execution, targets);
+        coordinatedService.setLiveOrderDispatcher(dispatcher);
+        coordinatedService.setExchangeTradingRuleCache(new org.dromara.quant.exchange.ExchangeTradingRuleCache(gateway));
+
+        QuantProtectionOrder created = coordinatedService.placeMarginHardStop(1L, position, new BigDecimal("0.1"), true);
+
+        assertEquals("WORKING", created.getStatus());
+        assertEquals(55L, created.getExchangeOrderId());
+        verify(targets).acquire(eq(1L), any(QuantPosition.class), eq("HARD_STOP"));
+        verify(lease).prepare(any(QuantProtectionOrder.class), eq(0),
+            org.mockito.ArgumentMatchers.<QuantProtectionOrder>nullable(QuantProtectionOrder.class), any());
+        verify(lease).confirmed(created, 0);
+        verify(lease).close();
+        verify(dispatcher).acknowledged(any(LiveOrderDispatcher.Ticket.class), eq(55L));
+    }
+
     private List<QuantProtectionOrder> selectedStops(org.mockito.invocation.InvocationOnMock call, List<QuantProtectionOrder> rows) {
         var query = call.<com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<QuantProtectionOrder>>getArgument(0);
         String sql = query.getSqlSegment();

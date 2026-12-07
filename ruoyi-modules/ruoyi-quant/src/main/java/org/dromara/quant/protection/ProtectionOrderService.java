@@ -699,11 +699,7 @@ public class ProtectionOrderService {
      * 创建或替换固定硬止损条件单。
      */
     public QuantProtectionOrder placeMarginHardStop(Long credentialId, QuantPosition position, BigDecimal marginLossRatio, boolean live) {
-        if (!validPosition(position)) {
-            return null;
-        }
-        return placeProtection(credentialId, position, "HARD_STOP", "STOP_MARKET", normalizeQuantity(credentialId, position.getSymbol(), position.getQuantity(), live),
-            normalizeProtectionPrice(credentialId, position, hardStopPrice(position, marginLossRatio), "STOP_MARKET", live), live);
+        return ensureMarginHardStop(credentialId, position, marginLossRatio, live);
     }
 
     private static boolean isUnifiedProtection(QuantPosition position) {
