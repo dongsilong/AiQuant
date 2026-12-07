@@ -599,7 +599,7 @@ class ProtectionOrderServiceTest {
                 BigDecimal.ONE, new BigDecimal("99"), Instant.now(), null, true, false, 91L, new BigDecimal("98")));
         when(gateway.queryOrder(any(), eq("BTCUSDT"), eq(91L), isNull())).thenReturn(
             new ExchangeGateway.OrderSnapshot("BTCUSDT", 91L, "QHARD_test", "BUY", "MARKET", "FILLED",
-                BigDecimal.ZERO, BigDecimal.ONE, BigDecimal.ONE, Instant.now(), new BigDecimal("98")));
+                BigDecimal.ZERO, BigDecimal.ONE, BigDecimal.ONE, Instant.now(), new BigDecimal("98"), "SHORT", true, Instant.now(), false));
 
         assertThrows(ProtectionOrderService.ProtectionExecutionPendingException.class,
             () -> coordinatedService.isStrategyProtectionWorking(1L, position, "HARD_STOP", true));
