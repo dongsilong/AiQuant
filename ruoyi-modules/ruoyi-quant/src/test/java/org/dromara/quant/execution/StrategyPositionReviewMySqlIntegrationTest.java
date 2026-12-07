@@ -75,8 +75,8 @@ class StrategyPositionReviewMySqlIntegrationTest {
             statement.executeUpdate("""
                 INSERT INTO quant_strategy_order_intent
                     (credential_id,symbol,exchange_order_id,strategy_id,strategy_instance_id,
-                     position_side,fill_role,position_cycle_key,exchange_side)
-                VALUES (990003,'BTCUSDT',990007,990009,990002,'LONG','CLOSE','mysql-cycle-1','SELL')
+                     position_side,fill_role,position_cycle_key,exchange_side,client_order_id)
+                VALUES (990003,'BTCUSDT',990007,990009,990002,'LONG','CLOSE','mysql-cycle-1','SELL','mysql-review-client-990007')
                 """);
             statement.executeUpdate("""
                 INSERT INTO quant_strategy_position_review_case
