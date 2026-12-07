@@ -800,6 +800,43 @@ class QuantTradeNotificationServiceTest {
     }
 
     @Test
+    void verifiedProtectionChildOrdersCreateIndependentIdempotentCloseFacts() {
+        com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
+            new org.apache.ibatis.builder.MapperBuilderAssistant(new com.baomidou.mybatisplus.core.MybatisConfiguration(),
+                "notification-protection-child-close-facts-test"), QuantNotification.class);
+        var mapper = mock(QuantNotificationMapper.class);
+        var gateway = mock(ExchangeGateway.class);
+        var service = new QuantTradeNotificationService(mock(QuantRiskConfigMapper.class), mapper, new QuantProperties(),
+            mock(MessageService.class), mock(QuantTradeNotificationQueryMapper.class), gateway, mock(TaskExecutor.class));
+        var nextId = new java.util.concurrent.atomic.AtomicLong(100L);
+        when(mapper.insert(any(QuantNotification.class))).thenAnswer(invocation -> {
+            ((QuantNotification) invocation.getArgument(0)).setId(nextId.getAndIncrement());
+            return 1;
+        });
+
+        var credential = new QuantCredential();
+        credential.setId(10L);
+        credential.setApiKey("test-key");
+        credential.setSecretKey("test-secret");
+        credential.setSignatureType("HMAC");
+        credential.setRunMode("LIVE");
+
+        service.notifyCloseByProtectionOrders(null, credential, 21L, "cycle-abc", "BTCUSDT", "LONG",
+            BigDecimal.ONE, BigDecimal.valueOf(100), List.of(91L, 92L), "USDT", null,
+            Instant.parse("2026-12-07T01:00:00Z"), null, "EXCHANGE_PROTECTION", "two verified protection fills",
+            "POSITION:10:51:0");
+
+        var rows = ArgumentCaptor.forClass(QuantNotification.class);
+        verify(mapper, times(2)).insert(rows.capture());
+        assertEquals(List.of("91", "92"), rows.getAllValues().stream().map(QuantNotification::getRecipient).toList());
+        assertTrue(rows.getAllValues().stream().allMatch(row -> "FACT_PENDING".equals(row.getChannel())));
+        assertEquals(List.of("POSITION:10:51:0:PROTECTION_ORDER:91", "POSITION:10:51:0:PROTECTION_ORDER:92"),
+            rows.getAllValues().stream().map(QuantNotification::getEventKey).toList());
+        verify(gateway).queryOrder(any(), eq("BTCUSDT"), eq(91L), isNull());
+        verify(gateway).queryOrder(any(), eq("BTCUSDT"), eq(92L), isNull());
+    }
+
+    @Test
     void manualOrderTradeSyncSuccessQueuesOnlyTerminalSystemMessageWithResultCounts() {
         com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
             new org.apache.ibatis.builder.MapperBuilderAssistant(new com.baomidou.mybatisplus.core.MybatisConfiguration(), "notification-manual-sync-success-test"), QuantNotification.class);
