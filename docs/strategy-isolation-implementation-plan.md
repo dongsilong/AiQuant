@@ -255,3 +255,57 @@
 - 12 阶段整体验收进度：54.6%（按 12 阶段等权）。
 - 下一步：对大账户执行 MySQL 8.4 分代投影压力测试，并使用 EXPLAIN 核对 keyset 查询、旧代回收和唯一索引成本；同时保持 6C 生产跨账本审计为独立待办。生产部署仍须先停旧投影 worker，再执行迁移、部署新 writer/reader 并验证活动代，禁止新旧投影 worker 混跑。
 
+
+
+## 5BX. 阶段六D多页大账户投影与 keyset 执行计划验证（2026-12-07）
+
+### 本轮实施与验证
+
+- `TradeCycleProjectionMySqlIntegrationTest` 新增 `generationProjectionStreamsLargeAccountAcrossManyKeysetPages`：
+  - 通过 JDBC batch insert 写入同一账户/交易对、同一订单和同一显式周期键的 2,001 笔不可变成交。
+  - 订单 `executed_quantity` 与全量成交数量严格相等，投影通过 200 笔/page 的 keyset 循环完整读取 11 页。
+  - 验证最终仅有一个 Cycle、2,001 条 Fill allocation、`fill_count=2001`、开仓量和剩余量均为 2,001，`active_projection_generation=1` 且 `projected_version=1`。
+- MySQL EXPLAIN 对带 `(trade_time, exchange_trade_id, id)` 游标条件的查询执行计划进行断言：使用 `idx_quant_trade_cycle_scope`，且 `Extra` 不包含 `Using filesort`。
+- MySQL 测试 schema 补齐权威表结构中已有的 `idx_quant_trade_cycle_scope(credential_id,symbol,trade_time,exchange_trade_id)`，避免此前简化测试表缺失生产索引、无法证明真实访问路径。
+- 本轮没有改生产 DDL 或新增索引：InnoDB 二级索引包含主键后缀，当前索引已通过 MySQL 8.4 的真实 EXPLAIN 验证满足排序路径。
+
+### CI 验收
+
+- Run #47862138325（Run #1022）SUCCESS：`TradeCycleProjectionMySqlIntegrationTest` 9/9；Java 25 + MySQL 8.4 定向 Maven 597/597，0 failures、0 errors、0 skipped，BUILD SUCCESS。
+- 2,001 笔跨 11 页投影和 EXPLAIN index/no-filesort 断言均通过。
+- CI：https://github.com/dongsilong/AiQuant/actions/runs/47862138325
+
+### 最新阶段 6 子任务进度
+
+| 子任务 | 工作内容 | 实施进度 | 验收进度 | 状态 |
+|---|---|---:|---:|---|
+| 6A | 订单、成交、执行记录、周期和日志数据模型/调用链盘点 | 100% | 100% | 已完成 |
+| 6B | 订单身份、幂等、受理/UNKNOWN、状态单调性及部分成交 | 100% | 100% | 已完成 |
+| 6C | 原始成交、不可变事实、重复去重与策略归属 | 60% | 55% | CI 通过；生产历史跨账本审计待执行 |
+| 6D | 交易周期投影、重建、历史对账和游标恢复 | 87% | 77% | 分代分页重建、原子切换、旧代回收、跨页开平仓/Hedge 门禁、2,001 笔多页和 EXPLAIN 均通过 CI；生产迁移/全量压测待执行 |
+| 6E | 财务事件、决策日志、执行事实日志职责边界 | 0% | 0% | 未开始 |
+| 6F | 阶段 6 数据兼容、集成回归及最终验收 | 0% | 0% | 未开始 |
+
+阶段 6 实施进度：57.8%；验收进度：55.3%。
+
+### 最新全部 12 阶段进度
+
+| 阶段 | 工作内容 | 实施进度 | 验收进度 | 状态 |
+|---|---|---:|---:|---|
+| 0 | 基线盘点 | 100% | 100% | 已完成 |
+| 1 | 分支与回归保护 | 100% | 100% | 已完成 |
+| 2 | 策略边界与最小契约 | 100% | 100% | 已完成 |
+| 3 | 统一开仓生命周期 | 100% | 100% | 已完成 |
+| 4 | 统一平仓生命周期 | 100% | 100% | 已完成 |
+| 5 | 保护单执行与管理 | 100% | 100% | 已完成 |
+| 6 | 订单、成交、账本和日志 | 57.8% | 55.3% | 进行中；6C 生产审计待执行，6D 分代分页重建、旧代回收、跨页 Hedge 门禁和多页执行计划验证已通过 CI，生产迁移/压力验收未完成 |
+| 7 | 统一通知 | 0% | 0% | 未开始 |
+| 8 | 公共恢复与策略恢复 | 0% | 0% | 未开始 |
+| 9 | 后端策略隔离收口 | 0% | 0% | 未开始 |
+| 10 | UI 适配 | 0% | 0% | 未开始 |
+| 11 | 全量测试与上线验收 | 0% | 0% | 未开始 |
+
+- 12 阶段整体实施进度：54.8%（按 12 阶段等权）。
+- 12 阶段整体验收进度：54.6%（按 12 阶段等权）。
+- 下一步：在目标生产 MySQL 备份和维护窗口下评估 generation migration 的 DDL 锁影响、真实大账户执行计划与回收吞吐；保持 6C 生产跨账本审计为独立待办。代码层面继续补充 interrupted build / lease expiry 后 staging 代回收与重新 claim 的端到端 MySQL 测试，再进入 6E。
+
