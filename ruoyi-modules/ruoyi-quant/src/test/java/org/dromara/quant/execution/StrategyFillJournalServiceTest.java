@@ -6,6 +6,7 @@ import org.dromara.quant.order.domain.QuantOrder;
 import org.dromara.quant.order.mapper.QuantOrderMapper;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.springframework.dao.DuplicateKeyException;
 
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -109,6 +110,55 @@ class StrategyFillJournalServiceTest {
         assertEquals("SHORT", enriched.getValue().getPositionSide());
         verify(journal, never()).insertRaw(any());
         verify(journal, never()).updateStatus(eq(77L), eq("CONFLICT"), anyString());
+    }
+
+    @Test
+    void duplicateInsertRaceEnrichesUnknownFactsFromTheWinningRawRow() {
+        var incoming = new ExchangeGateway.TradeSnapshot("BTCUSDT", 101L, 202L, "BUY", BigDecimal.ONE,
+            BigDecimal.TEN, new BigDecimal("0.01"), BigDecimal.ZERO,
+            Instant.parse("2026-10-17T00:00:00.123Z"), "USDT", "LONG");
+        var stored = new StrategyFillJournalRecord();
+        stored.setId(77L);
+        stored.setCredentialId(1L);
+        stored.setSymbol("BTCUSDT");
+        stored.setExchangeTradeId(101L);
+        stored.setExchangeOrderId(202L);
+        stored.setSide("BUY");
+        stored.setQuantity(BigDecimal.ONE);
+        stored.setPrice(BigDecimal.TEN);
+        stored.setTradeTime(java.time.LocalDateTime.ofInstant(incoming.time(), java.time.ZoneOffset.UTC));
+        stored.setAttributionStatus("CAPTURED");
+        var enriched = new StrategyFillJournalRecord();
+        enriched.setId(77L);
+        enriched.setCredentialId(1L);
+        enriched.setSymbol("BTCUSDT");
+        enriched.setExchangeTradeId(101L);
+        enriched.setExchangeOrderId(202L);
+        enriched.setSide("BUY");
+        enriched.setPositionSide("LONG");
+        enriched.setQuantity(BigDecimal.ONE);
+        enriched.setPrice(BigDecimal.TEN);
+        enriched.setCommission(new BigDecimal("0.01"));
+        enriched.setCommissionAsset("USDT");
+        enriched.setRealizedPnl(BigDecimal.ZERO);
+        enriched.setTradeTime(java.time.LocalDateTime.ofInstant(incoming.time(), java.time.ZoneOffset.UTC));
+        enriched.setAttributionStatus("CAPTURED");
+        when(journal.selectByKey(1L, "BTCUSDT", 101L)).thenReturn(null, stored, enriched);
+        when(journal.insertRaw(any())).thenThrow(new DuplicateKeyException("concurrent raw fill insert"));
+        when(journal.enrichMissingFacts(any())).thenReturn(1);
+        when(journal.updateStatus(77L, "WAITING_ORDER", "未找到具有明确策略实例归属的本地订单")).thenReturn(1);
+
+        String status = service.attribute(incoming, null, 1L);
+
+        assertEquals("WAITING_ORDER", status);
+        var facts = org.mockito.ArgumentCaptor.forClass(StrategyFillJournalRecord.class);
+        verify(journal).enrichMissingFacts(facts.capture());
+        assertEquals(new BigDecimal("0.01"), facts.getValue().getCommission());
+        assertEquals("USDT", facts.getValue().getCommissionAsset());
+        assertEquals(BigDecimal.ZERO, facts.getValue().getRealizedPnl());
+        verify(journal, times(3)).selectByKey(1L, "BTCUSDT", 101L);
+        verify(journal, never()).updateStatus(eq(77L), eq("CONFLICT"), anyString());
+        verifyNoInteractions(allocations);
     }
 
     @Test
