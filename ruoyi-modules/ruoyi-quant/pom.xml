@@ -191,6 +191,8 @@
                                 <testInclude>**/ExecutionRecoveryServiceTest.java</testInclude>
                                 <testInclude>**/TestnetOpenNotExecutedRecoveryServiceTest.java</testInclude>
                                 <testInclude>**/UnifiedTradeExecutionServiceTest.java</testInclude>
+                                <testInclude>**/TradeDecisionLogTest.java</testInclude>
+                                <testInclude>**/StrictBinanceIncomeCollectorTest.java</testInclude>
                                 <testInclude>**/ConfirmedOpenOrderValidationTest.java</testInclude>
                                 <testInclude>**/PaperTradingServiceTest.java</testInclude>
                                 <testInclude>**/ConfirmedCloseExecutionTest.java</testInclude>
