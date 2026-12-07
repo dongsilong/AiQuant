@@ -10,6 +10,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -219,7 +220,7 @@ class TradeCycleAssemblerTest {
         TradeCycleAssembler.Session noMarker = TradeCycleAssembler.newSessionAfterOrderFillPreflight();
         TradeCycleSourceFill legacyFillWithoutId = fill(97L, 197L, "BUY", "LONG", "BOTH", false, "1");
         noMarker.acceptBatch(List.of(legacyFillWithoutId));
-        assertFalse(legacyFillWithoutId.getSourceConflict());
+        assertNull(legacyFillWithoutId.getSourceConflict());
         assertEquals(0, noMarker.finish().incompleteCount());
 
         TradeCycleAssembler.Session duplicateMarker = TradeCycleAssembler.newSessionAfterOrderFillPreflight(952L);
