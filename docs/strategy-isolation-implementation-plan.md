@@ -4238,6 +4238,32 @@ CI 验证记录：Run #47820683721，head SHA `87a00343bf26f0118b466d46912bbe411
    - Run #47831855588（head SHA `129b28b3c14a470acabe0a1117c40a6e498f2314`）已 SUCCESS：正式 DDL 列宽对齐后的 MySQL 集成测试 2/2，Maven 584/584，0 failures、0 errors、0 skipped，BUILD SUCCESS。
    - 基于 MySQL 8.4 真实 Mapper/事务与正式 DDL 列宽版本已通过，6D 验收进度为 30%；超限失败关闭测试尚在 CI 验证，大历史分页重建和生产数据仍未验收。
 
+5. **超过 100,000 笔成交的安全分段重建方案（设计基线，尚未实施）。**
+
+   **不采用以下简化做法：**
+   - 单纯给 `selectSourceFills` 加 LIMIT/OFFSET，再把每页独立传给 `TradeCycleAssembler.assemble(List)`。组装器需要跨页保留活动持仓、hedge 分方向阻断状态、显式 `positionCycleKey` 关联和订单级完整成交量校验；独立组装每页会把跨页开平仓误分。
+   - 只提高 `MAX_SCOPE_FILLS`。当前实现会同时保留源成交、所有周期和所有成交分配，提高阈值只是把内存峰值、GC 和 30 秒事务超时风险向后推移。
+   - 分批删除当前正式投影、再逐批写入。中途失败或进程重启会让 UI 读到空账本或不完整账本，不能接受。
+
+   **推荐方案：复用现有三张表，采用 generation staging，不新增表。**
+   1. `quant_trade_cycle_scope` 增加当前可读的 `active_projection_generation`、构建中的 generation、构建绑定的 `dirty_version`、构建 owner/token/lease 和 keyset checkpoint。现有 `dirty_version/projected_version` 继续表达源事实版本，不与 generation ID 混用。
+   2. `quant_trade_cycle`、`quant_trade_cycle_fill` 增加 `projection_generation`。调整 cycle key、fill 唯一索引为 generation-scoped，使新旧两代可以同时存在；仍使用原三张表，不引入 staging 新表。
+   3. 页面/API 的 count、列表、未完成统计、推断统计、关闭时间排序全部按 scope 的 active generation 过滤。新 generation 在切换前对读端不可见，旧 generation 在构建期间保持完整可读。
+   4. 源成交按 keyset 游标读取，固定排序键为 `(trade_time, exchange_trade_id, id)`，每批独立短事务；不使用 OFFSET。批次同时写入该代的周期/成交分配和 checkpoint。
+   5. 将 `TradeCycleAssembler` 改为有状态 Session。Session 跨页保留活动周期、one-way/hedge 活动方向、分方向阻断状态、显式周期键的活动映射，以及手续费/PnL 分摊余数；每批只输出该批确定的 fill allocation 和发生变化的 cycle，不把全历史 allocations 留在内存。
+   6. 现有 `inconsistentOrderFill()` 会在组装前检查订单累计成交量是否与交易所订单 `executed_quantity` 一致。分批模式必须先通过全范围 SQL 聚合预检（或等价的有序订单校验）定位最早冲突订单，再开始写新 generation；不能等订单最后一笔成交读到后才发现前面批次已经分配错误。
+   7. 构建开始时锁定 scope 并捕获 `dirty_version`。每批写入校验 owner/token 仍有效。所有源成交处理完成后，在最终切换事务中再次锁定 scope；只有当前 `dirty_version` 仍等于构建开始版本，才原子切换 `active_projection_generation` 并推进 `projected_version`。若构建期间有新成交或归属事实变更，则不得发布该代，重新构建。
+   8. 多节点通过 scope 的构建租约/token 防止同时写同一 generation。节点崩溃后，旧 active generation 继续可读；租约过期后新 worker 使用新的 generation 从头构建，未激活的旧 build generation 留待安全清理。
+   9. 原子切换成功后，再分批删除非 active 的旧 generation 和废弃 build generation。清理失败只造成暂时冗余，不能影响 active generation。
+
+   **实施前需要核实的兼容约束：**
+   - 当前 `quant_trade_cycle_fill` 的基线 DDL 没有 cycle_id 外键；仍需核对实际部署 schema。若实际环境存在外键，批次写入必须先 upsert 对应 cycle 再写 fill。
+   - 所有读查询必须绑定同一个 active generation，尤其 count 与 select 不能在切换前后各自读取不同代。
+   - 迁移需覆盖旧表的 generation 默认值、唯一索引变更和回滚策略；不允许在没有回填 active generation 的情况下直接上线过滤条件。
+   - 大历史账户支持必须先通过 MySQL 8.4 的跨批次开平仓、跨页反向成交、订单量冲突、进程中断重启、dirtyVersion 并发变化、代切换和旧代清理测试。完成这些验收前保留当前 100,000 上限和失败关闭行为。
+
+   **实施拆分：** 先审查三张表的现有读写路径并确定最小 DDL；再实现 assembler Session 与订单级全范围预检；之后实现 build lease、批次 staging 写入和原子 active-generation 切换；最后实现崩溃恢复/旧代清理和 MySQL 压力测试。每一步独立回归，不一次性改完。
+
 4. **6D 尚未完成。**
    - MySQL 顺序重建、并发版本集成、周期组装、游标 Mapper，以及超限失败关闭测试均已通过 CI；仍需设计并实现大历史账户的可恢复分段重建。
    - 仍需实现/核查大历史账户超过 100,000 笔时的可操作恢复路径；当前实现失败关闭，不截断或部分覆盖投影。已增加测试证明超限不会删除旧周期与成交投影，但分页重建/恢复机制仍未实现。
