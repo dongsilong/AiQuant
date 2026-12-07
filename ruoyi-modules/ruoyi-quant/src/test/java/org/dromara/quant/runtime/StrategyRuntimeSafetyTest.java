@@ -1838,6 +1838,9 @@ class StrategyRuntimeSafetyTest {
             var execution = (org.dromara.quant.execution.TradeExecutionApplicationService)
                 ReflectionTestUtils.getField(f.service, "executionService");
             when(execution.toCredential(any())).thenReturn(new ExchangeGateway.Credential("", "", "", "LIVE"));
+            var lease = (org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService)
+                ReflectionTestUtils.getField(f.service, "leaseService");
+            when(lease.acquireOrRenew(eq(1L), eq(3L), eq("BTCUSDT"), eq(1L))).thenReturn(true);
 
             var reconciliation = (org.dromara.quant.reconcile.TradingReconciliationService)
                 ReflectionTestUtils.getField(f.service, "reconciliationService");
