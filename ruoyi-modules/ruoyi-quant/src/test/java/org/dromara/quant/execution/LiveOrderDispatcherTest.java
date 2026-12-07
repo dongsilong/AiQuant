@@ -16,17 +16,12 @@ import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.*;
 
 @Tag("dev")
-class LiveOrderDispatcherTest {
+public class LiveOrderDispatcherTest {
+    public static java.sql.Timestamp utcTimestamp() { return new java.sql.Timestamp(System.currentTimeMillis()); }
     private Fixture fixture() throws Exception {
         var source = new DriverManagerDataSource("jdbc:h2:mem:live_dispatch_" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", "");
         var jdbc = new JdbcTemplate(source);
-        jdbc.execute("""
-            CREATE ALIAS UTC_TIMESTAMP AS $
-            java.sql.Timestamp utcTimestamp() {
-                return new java.sql.Timestamp(System.currentTimeMillis());
-            }
-            $
-            """);
+        jdbc.execute("CREATE ALIAS UTC_TIMESTAMP FOR \"org.dromara.quant.execution.LiveOrderDispatcherTest.utcTimestamp\"");
         jdbc.execute("""
             CREATE TABLE quant_live_dispatch_guard (
               credential_id BIGINT NOT NULL, symbol VARCHAR(32) NOT NULL,
