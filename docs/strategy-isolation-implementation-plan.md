@@ -3157,3 +3157,73 @@ GitHub Actions：
 - 提交：`b1b1c972d2195163d55ed8b1a4488bb1fcc12daf`（部分成交数量和保护同步）；`1c4cc393f0c3117a126e229d9a63bf02d9f5ceb3`（提取数量同步规则）；`3ff20399c409e2e0eed9ac00371c1fefe4458b66`（新增数量恢复测试）。
 - CI Run 446（ID 47614501705，SHA `3ff20399c409e2e0eed9ac00371c1fefe4458b66`）运行中；完成前不计为通过。
 - 仍需增加 ActiveRuntime 端到端恢复测试，尤其是 partial fill + canceled/expired/rejected + 保护单同步失败时保持恢复门禁的场景。
+
+
+## 5BE. 阶段 5D 验收与 5E 保护目标竞争测试（2026-12-07）
+
+### 5D 最终验收
+
+- 依据 Run #830（ID `47770027553`，SHA `13c20c97d19539a7f95fa7dd59a63c5d664e5ff9`）完成阶段 5D 验收。
+- `QuantityNormalizerTest` 17/17、`KlineSlopeRateStrategyTest` 3/3；本轮定向测试总计 446 项，0 failures、0 errors、0 skipped，Maven `BUILD SUCCESS`。
+- `QuantityNormalizerTest` 在 Surefire 日志中有独立运行记录，不是仅编译。
+- 阶段 5D 实施和验收均为 100%。
+
+### 5E 实施内容
+
+静态审查确认现有 `ProtectionTargetCoordinator` 使用 `quant_protection_target` 行级原子租约和 owner token 条件更新；租约有效期 30 秒、心跳周期 10 秒，目标意图通过短事务持久化，失去租约后必须 fail-closed。
+
+现有顺序测试只能证明租约释放后可重新取得、pending 意图可在新协调器读取；不能证明两个节点同时竞争，也未覆盖租约自然过期后的旧 owner fencing。为补足这两类覆盖，本轮只增加测试与 CI，不改生产交易逻辑：
+
+- `ProtectionTargetCoordinatorTest` 新增 `concurrentNodesCompeteForOneProtectionTargetLease`：两个独立协调器、两个并发线程同时竞争同一持仓周期/保护类型，断言只能有一个节点获得租约；获胜者释放后另一协调器可接管。
+- 新增 `expiredLeaseCanBeTakenOverAndNewNodeRecoversPendingIntent`：持久化 pending 意图后使租约过期，验证新节点能接管并恢复原意图；旧节点无法继续校验或覆盖目标，旧 owner 的 close 不会释放新 owner 的租约；新节点不得创建第二份保护意图。
+- 新增 `ProtectionTargetCoordinatorMySqlIntegrationTest`，针对 MySQL 8.4 重复验证双节点并发抢占，以及过期租约接管、pending 意图恢复和旧 owner fencing。
+- Maven 定向测试 profile 纳入新的 MySQL 集成测试；CI 从权威结构文件 `script/sql/quant/quant_db_表结构.sql` 提取现有 `quant_protection_target` 建表语句，在临时 MySQL 8.4 服务中执行。
+- 未新增表、字段、索引或迁移；复用现有 `quant_protection_target`。未修改生产 Java 代码、保护规则、交易参数或 UI。
+
+### 修改文件
+
+- `ruoyi-modules/ruoyi-quant/src/test/java/org/dromara/quant/protection/ProtectionTargetCoordinatorTest.java`
+- `ruoyi-modules/ruoyi-quant/src/test/java/org/dromara/quant/protection/ProtectionTargetCoordinatorMySqlIntegrationTest.java`（新增）
+- `ruoyi-modules/ruoyi-quant/pom.xml`
+- `.github/workflows/strategy-isolation-validation.yml`
+- 本实施计划文档
+
+### 验证状态
+
+- Run #837（ID `47774029660`，SHA `7a04206b41a2809ce2796b4ae62243d2d01fbe42`）SUCCESS；`ProtectionTargetCoordinatorTest` 7/7 通过，定向测试总计 448 项，0 failures、0 errors、0 skipped，Maven `BUILD SUCCESS`。
+- Run #840（ID `47774373213`，SHA `9a55735f690cca5517e2d39fdcf65f32c23d119a`）已完成 MySQL 8.4 容器启动、Java 25、Maven Wrapper 和权威 `quant_protection_target` DDL 准备；截至本次台账更新，Maven 测试步骤仍为 `in_progress`，没有最终结果，运行日志暂不可读取。
+- 因此 5E 的测试代码实施为 100%，H2 验证通过；MySQL 8.4 集成验收待 Run #840 最终结果。不得将 5E 标记为验收完成，也不得开始 5F 的最终回归。
+
+### 当前 12 阶段进度（以 2026-12-07 最新会话截图为基准）
+
+| 阶段 | 工作内容 | 实施进度 | 验收进度 | 状态 |
+|---|---|---:|---:|---|
+| 0 | 基线盘点 | 100% | 100% | 已完成 |
+| 1 | 分支与回归保护 | 100% | 100% | 已完成 |
+| 2 | 策略边界与最小契约 | 100% | 100% | 已完成 |
+| 3 | 统一开仓生命周期 | 100% | 100% | 已完成 |
+| 4 | 统一平仓生命周期 | 100% | 100% | 已完成 |
+| 5 | 保护单执行与管理 | 83.3% | 75.0% | 进行中；5E 等待 MySQL 集成验收 |
+| 6 | 订单、成交、账本和日志 | 0% | 0% | 未开始 |
+| 7 | 统一通知 | 0% | 0% | 未开始 |
+| 8 | 公共恢复与策略恢复 | 0% | 0% | 未开始 |
+| 9 | 后端策略隔离收口 | 0% | 0% | 未开始 |
+| 10 | UI 适配 | 0% | 0% | 未开始 |
+| 11 | 全量测试与上线验收 | 0% | 0% | 未开始 |
+
+阶段 5 子任务进度：
+
+| 子任务 | 实施进度 | 验收进度 | 状态 |
+|---|---:|---:|---|
+| 5A 全平前逐单撤销与保护目标租约协调 | 100% | 100% | 已完成 |
+| 5B 保护单创建、替换与目标版本生命周期 | 100% | 100% | 已完成 |
+| 5C 保护单撤销、触发、部分成交与终态管理 | 100% | 100% | 已完成 |
+| 5D 数量、价格、方向及交易所参数一致性 | 100% | 100% | 已完成（Run #830） |
+| 5E 保护目标竞争、租约过期及多节点恢复测试 | 100% | 50% | 实施完成；H2 通过，MySQL 8.4 待验收 |
+| 5F 阶段 5 完整回归与验收 | 0% | 0% | 未开始 |
+
+- 阶段 5 实施进度：83.3%。
+- 阶段 5 验收进度：75.0%。
+- 12 阶段整体实施进度：48.6%（按阶段等权）。
+- 12 阶段整体验收进度：47.9%（按阶段等权）。
+- 下一步：确认 Run #840 的 MySQL 8.4 集成结果；若失败，先修复并重新验证 5E；只有 MySQL 测试通过，才将 5E 验收更新为 100% 并开始 5F。
