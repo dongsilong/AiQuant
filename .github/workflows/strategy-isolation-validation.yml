@@ -243,6 +243,8 @@ jobs:
           VALUES (81,71,7,'BTCUSDT',901,1001,0,'OPEN','LONG',1,100,'2026-12-07 00:00:00.000');
           SQL
           mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_cycle_generation_migration_test < script/sql/quant/quant_trade_cycle_generation_migration_preflight.sql > /tmp/quant-trade-cycle-generation-preflight.out
+          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_cycle_generation_migration_test -e "SELECT TABLE_NAME,ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN ('quant_trade_cycle_scope','quant_trade_cycle','quant_trade_cycle_fill') ORDER BY TABLE_NAME"
+          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_cycle_generation_migration_test -e "SELECT NAME,TOTAL_ROW_VERSIONS FROM information_schema.INNODB_TABLES WHERE NAME LIKE CONCAT(DATABASE(),'/%') AND NAME LIKE '%quant_trade_cycle%' ORDER BY NAME"
           if grep -Eq 'BLOCK|CHECK_TABLE_ENGINE_OR_PRIVILEGE' /tmp/quant-trade-cycle-generation-preflight.out; then
             cat /tmp/quant-trade-cycle-generation-preflight.out
             echo "Trade-cycle generation migration preflight did not pass"
