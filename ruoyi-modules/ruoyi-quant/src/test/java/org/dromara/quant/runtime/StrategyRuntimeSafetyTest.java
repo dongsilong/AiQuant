@@ -1749,6 +1749,50 @@ class StrategyRuntimeSafetyTest {
     }
 
     @Test
+    void reservedManualCloseRequiresFreshPositionIdentityAndExactQuantityBeforeDispatch() {
+        QuantPosition cached = new QuantPosition();
+        cached.setId(4L);
+        cached.setSymbol("BTCUSDT");
+        cached.setPositionSide("LONG");
+        cached.setQuantity(BigDecimal.ONE);
+
+        QuantPosition refreshed = new QuantPosition();
+        refreshed.setId(4L);
+        refreshed.setSymbol("BTCUSDT");
+        refreshed.setPositionSide("LONG");
+        refreshed.setQuantity(BigDecimal.ONE);
+
+        QuantStrategyPositionState state = new QuantStrategyPositionState();
+        state.setPositionId(4L);
+        state.setPositionCycleKey("cycle");
+        state.setDirection("LONG");
+        state.setStatus("EXIT_PENDING");
+        state.setPendingAction("MANUAL_CLOSE_RESERVED");
+        state.setPendingIdempotencyKey("manual-close-key");
+        state.setPendingClientOrderId("manual-close-client");
+        state.setPositionQty(BigDecimal.ONE);
+
+        QuantExecutionRecord record = new QuantExecutionRecord();
+        record.setPositionId(4L);
+        record.setPositionCycleKey("cycle");
+        record.setSymbol("BTCUSDT");
+        record.setTargetQuantity(new BigDecimal("0.5"));
+        record.setIdempotencyKey("manual-close-key");
+        record.setClientOrderId("manual-close-client");
+        record.setExecutionStatus("RESERVED");
+
+        assertTrue(StrategyRuntimeService.matchesReservedManualClosePositionFacts(cached, state, record, refreshed));
+
+        refreshed.setQuantity(new BigDecimal("0.7"));
+        assertFalse(StrategyRuntimeService.matchesReservedManualClosePositionFacts(cached, state, record, refreshed),
+            "保护单/外部操作已改变仓位数量时，不能按预留时的旧数量派发");
+        refreshed.setQuantity(BigDecimal.ONE);
+        refreshed.setId(5L);
+        assertFalse(StrategyRuntimeService.matchesReservedManualClosePositionFacts(cached, state, record, refreshed),
+            "必须保持同一 positionId");
+    }
+
+    @Test
     void reservedManualCloseDefersWhileProtectionSynchronizationIsInFlight() throws Exception {
         Fixture f = fixture();
         try {
