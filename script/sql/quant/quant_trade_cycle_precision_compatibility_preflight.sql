@@ -15,7 +15,7 @@ SELECT
         WHEN c.column_name IS NULL THEN 'BLOCK_MISSING_COLUMN'
         WHEN LOWER(c.column_type) = expected.target_type THEN 'MATCH'
         WHEN LOWER(c.data_type) = 'decimal'
-             AND c.numeric_precision >= 20
+             AND c.numeric_precision - c.numeric_scale >= 10
              AND c.numeric_scale >= 10 THEN 'WIDER_DECIMAL_REQUIRES_DATA_CHECK'
         ELSE 'BLOCK_TYPE_MISMATCH'
     END AS COMPATIBILITY_STATUS
