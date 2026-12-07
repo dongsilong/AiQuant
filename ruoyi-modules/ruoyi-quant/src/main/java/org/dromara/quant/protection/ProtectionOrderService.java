@@ -1300,7 +1300,7 @@ public class ProtectionOrderService {
             || !("BOTH".equalsIgnoreCase(actual.positionSide()) || local.getPositionSide().equalsIgnoreCase(actual.positionSide()))
             || local.getOrderType() == null || !local.getOrderType().equalsIgnoreCase(actual.type())
             || local.getStopPrice() == null || actual.triggerPrice() == null || local.getStopPrice().compareTo(actual.triggerPrice()) != 0
-            || !Boolean.TRUE.equals(actual.reduceOnly()) || !Boolean.FALSE.equals(actual.closePosition())
+            || !matchesReduceOnly(actual.positionSide(), actual.reduceOnly()) || !Boolean.FALSE.equals(actual.closePosition())
             || actual.quantity() == null || actual.quantity().signum() <= 0) {
             throw new IllegalStateException("Algo 触发终态与本地保护单身份或参数不一致");
         }
@@ -1336,8 +1336,9 @@ public class ProtectionOrderService {
             || !terminalChildFill
             || childOriginal.compareTo(actual.quantity()) != 0
             || actual.executedQuantity() == null || actual.executedQuantity().compareTo(childExecuted) != 0
+            || !Objects.equals(actual.positionSide(), child.positionSide())
             || child.averagePrice() == null || child.averagePrice().signum() <= 0
-            || !Boolean.TRUE.equals(child.reduceOnly()) || !Boolean.FALSE.equals(child.closePosition())) {
+            || !matchesReduceOnly(child.positionSide(), child.reduceOnly()) || !Boolean.FALSE.equals(child.closePosition())) {
             throw new IllegalStateException("Algo 实际子订单未能证明身份一致且成交子单已终结");
         }
         if (protectionJournal != null) {
@@ -1501,6 +1502,14 @@ public class ProtectionOrderService {
     /**
      * Persist exact exchange cancellation/trigger result before freeing any dispatch guard.
      */
+    private static boolean matchesReduceOnly(String exchangePositionSide, Boolean reduceOnly) {
+        if ("BOTH".equalsIgnoreCase(exchangePositionSide)) {
+            return Boolean.TRUE.equals(reduceOnly);
+        }
+        return ("LONG".equalsIgnoreCase(exchangePositionSide) || "SHORT".equalsIgnoreCase(exchangePositionSide))
+            && !Boolean.TRUE.equals(reduceOnly);
+    }
+
     private static boolean matchesProtectionIdentity(QuantProtectionOrder local, ExchangeGateway.ProtectionOrderSnapshot actual) {
         if (local == null || actual == null || local.getPositionSide() == null) {
             return false;
@@ -1522,7 +1531,7 @@ public class ProtectionOrderService {
             && local.getStopPrice() != null && actual.triggerPrice() != null && local.getStopPrice().compareTo(actual.triggerPrice()) == 0
             && expectedSide.equalsIgnoreCase(actual.side())
             && ("BOTH".equalsIgnoreCase(actual.positionSide()) || local.getPositionSide().equalsIgnoreCase(actual.positionSide()))
-            && Boolean.TRUE.equals(actual.reduceOnly())
+            && matchesReduceOnly(actual.positionSide(), actual.reduceOnly())
             && Boolean.FALSE.equals(actual.closePosition());
     }
 
@@ -1919,7 +1928,8 @@ public class ProtectionOrderService {
             || !Objects.equals(local.getSymbol(), actual.symbol())
             || !sameTarget(local, actual.type(), actual.quantity(), actual.triggerPrice())
             || !("SHORT".equalsIgnoreCase(local.getPositionSide()) ? "BUY" : "SELL").equalsIgnoreCase(actual.side())
-            || !("BOTH".equalsIgnoreCase(actual.positionSide()) || local.getPositionSide().equalsIgnoreCase(actual.positionSide()))) {
+            || !("BOTH".equalsIgnoreCase(actual.positionSide()) || local.getPositionSide().equalsIgnoreCase(actual.positionSide()))
+            || !matchesReduceOnly(actual.positionSide(), actual.reduceOnly()) || !Boolean.FALSE.equals(actual.closePosition())) {
             throw new IllegalStateException("复用的首止盈交易所快照与本地保护单身份或参数不一致");
         }
         if (decisionLogs != null) {

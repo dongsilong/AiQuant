@@ -45,13 +45,18 @@ class ProtectionOrderJournalServiceTest {
     }
 
     private ExchangeGateway.ProtectionOrderSnapshot actual(String positionSide) {
+        boolean oneWay = "BOTH".equalsIgnoreCase(positionSide);
         return new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 81L, "QFTP_test", "FINISHED", "SELL", positionSide,
-            "TAKE_PROFIT_MARKET", BigDecimal.ONE, BigDecimal.TEN, Instant.now(), BigDecimal.ONE, true, false, 91L, BigDecimal.TEN);
+            "TAKE_PROFIT_MARKET", BigDecimal.ONE, BigDecimal.TEN, Instant.now(), BigDecimal.ONE, oneWay, false, 91L, BigDecimal.TEN);
     }
 
     private ExchangeGateway.OrderSnapshot child(Long id) {
+        return child(id, "BOTH", true);
+    }
+
+    private ExchangeGateway.OrderSnapshot child(Long id, String positionSide, Boolean reduceOnly) {
         return new ExchangeGateway.OrderSnapshot("BTCUSDT", id, "child-client", "SELL", "MARKET", "FILLED", BigDecimal.ZERO,
-            BigDecimal.ONE, BigDecimal.ONE, Instant.now(), BigDecimal.TEN);
+            BigDecimal.ONE, BigDecimal.ONE, Instant.now(), BigDecimal.TEN, positionSide, reduceOnly, Instant.now(), false);
     }
 
     @Test
@@ -90,6 +95,39 @@ class ProtectionOrderJournalServiceTest {
     }
 
     @Test
+    void confirmedFillAcceptsHedgeModeChildWithoutReduceOnlyFlag() {
+        var protection = local();
+        protection.setStatus("FINISHED");
+        protection.setExecutedQuantity(BigDecimal.ONE);
+        protection.setTriggerTimeEpochMillis(Instant.parse("2026-12-06T01:00:00Z").toEpochMilli());
+        var child = new QuantOrder();
+        child.setCredentialId(1L);
+        child.setSymbol("BTCUSDT");
+        child.setExchangeOrderId(91L);
+        child.setClientOrderId("child-client");
+        child.setIdempotencyKey("PROTECTION_CHILD:71:91");
+        child.setStatus("FILLED");
+        child.setSide("SELL");
+        child.setPositionSide("LONG");
+        child.setReduceOnly(false);
+        child.setClosePosition(false);
+        child.setOriginalQuantity(BigDecimal.ONE);
+        child.setExecutedQuantity(BigDecimal.ONE);
+        child.setAveragePrice(new BigDecimal("101.25"));
+        child.setExchangeCreatedAt(java.time.LocalDateTime.of(2026, 12, 6, 1, 1));
+
+        when(protections.selectList(any())).thenReturn(List.of(protection));
+        when(orders.selectList(any())).thenReturn(List.of(child));
+
+        var fill = journal.confirmedFillSince(1L, 51L, "cycle-a", "BTCUSDT", "LONG",
+            java.time.LocalDateTime.of(2026, 12, 6, 0, 59), BigDecimal.ONE);
+
+        assertNotNull(fill);
+        assertEquals(BigDecimal.ONE, fill.quantity());
+        assertEquals(List.of(91L), fill.orderIds());
+    }
+
+    @Test
     void confirmedFillIncludesTerminalPartialChildExecutionButNotAnActivePartialChild() {
         var protection = local();
         protection.setStatus("FINISHED");
@@ -103,8 +141,8 @@ class ProtectionOrderJournalServiceTest {
         child.setIdempotencyKey("PROTECTION_CHILD:71:91");
         child.setStatus("EXPIRED");
         child.setSide("SELL");
-        child.setPositionSide("BOTH");
-        child.setReduceOnly(true);
+        child.setPositionSide("LONG");
+        child.setReduceOnly(false);
         child.setClosePosition(false);
         child.setOriginalQuantity(BigDecimal.ONE);
         child.setExecutedQuantity(new BigDecimal("0.4"));
@@ -142,13 +180,13 @@ class ProtectionOrderJournalServiceTest {
         child.setClientOrderId("child-client");
         child.setIdempotencyKey("PROTECTION_CHILD:71:91");
         child.setStatus("CANCELED");
+        child.setPositionSide("LONG");
+        child.setReduceOnly(false);
+        child.setClosePosition(false);
         child.setOriginalQuantity(BigDecimal.ONE);
         child.setExecutedQuantity(new BigDecimal("0.4"));
         child.setAveragePrice(new BigDecimal("101.25"));
         child.setSide("SELL");
-        child.setPositionSide("BOTH");
-        child.setReduceOnly(true);
-        child.setClosePosition(false);
         child.setExchangeCreatedAt(java.time.LocalDateTime.of(2026, 12, 6, 1, 1));
         when(orders.selectList(any())).thenReturn(List.of(child));
 
@@ -258,7 +296,11 @@ class ProtectionOrderJournalServiceTest {
     @Test
     void hedgeChildAlsoRecordsImmutableCloseRole() {
         when(orders.insert(any(QuantOrder.class))).thenReturn(1);
-        assertTrue(journal.bindChild(credential, local(), actual("LONG"), child(91L), BigDecimal.ZERO));
+        assertTrue(journal.bindChild(credential, local(), actual("LONG"), child(91L, "LONG", false), BigDecimal.ZERO));
+        var saved = org.mockito.ArgumentCaptor.forClass(QuantOrder.class);
+        verify(orders).insert(saved.capture());
+        assertFalse(saved.getValue().getReduceOnly());
+        assertFalse(saved.getValue().getClosePosition());
         verify(intents).recordVerifiedProtectionChild(1L, 2L, 3L, "BTCUSDT", "cycle-a", "LONG", "SELL", 91L, "child-client");
     }
 
@@ -282,7 +324,8 @@ class ProtectionOrderJournalServiceTest {
             "TAKE_PROFIT_MARKET", new BigDecimal("118316"), BigDecimal.TEN, Instant.now(), new BigDecimal("118316"),
             true, false, 91L, BigDecimal.TEN);
         var filledChild = new ExchangeGateway.OrderSnapshot("BTCUSDT", 91L, "child-client", "SELL", "MARKET", "FILLED",
-            BigDecimal.ZERO, new BigDecimal("118316"), new BigDecimal("118316"), Instant.now(), BigDecimal.TEN);
+            BigDecimal.ZERO, new BigDecimal("118316"), new BigDecimal("118316"), Instant.now(), BigDecimal.TEN,
+            "BOTH", true, Instant.now(), false);
         when(orders.insert(any(QuantOrder.class))).thenReturn(1);
 
         assertTrue(journal.bindChild(credential, parent, algo, filledChild, new BigDecimal("118315")));
@@ -313,7 +356,8 @@ class ProtectionOrderJournalServiceTest {
             "TAKE_PROFIT_MARKET", new BigDecimal("1.5"), BigDecimal.TEN, Instant.now(), new BigDecimal("0.4"),
             true, false, 91L, BigDecimal.TEN);
         var partialTerminalChild = new ExchangeGateway.OrderSnapshot("BTCUSDT", 91L, "child-client", "SELL", "MARKET", "EXPIRED",
-            BigDecimal.ZERO, new BigDecimal("1.5"), new BigDecimal("0.4"), Instant.now(), BigDecimal.TEN);
+            BigDecimal.ZERO, new BigDecimal("1.5"), new BigDecimal("0.4"), Instant.now(), BigDecimal.TEN,
+            "BOTH", true, Instant.now(), false);
         when(orders.insert(any(QuantOrder.class))).thenReturn(1);
 
         assertTrue(journal.bindChild(credential, parent, algo, partialTerminalChild, new BigDecimal("0.5")));

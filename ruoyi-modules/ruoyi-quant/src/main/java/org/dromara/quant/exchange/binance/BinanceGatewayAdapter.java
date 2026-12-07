@@ -511,8 +511,12 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
                     continue;
                 }
                 BigDecimal priceTick = BigDecimal.ZERO;
+                BigDecimal minPrice = BigDecimal.ZERO;
+                BigDecimal maxPrice = BigDecimal.ZERO;
                 BigDecimal step = BigDecimal.ZERO;
+                BigDecimal minQuantity = BigDecimal.ZERO;
                 BigDecimal marketStep = BigDecimal.ZERO;
+                BigDecimal marketMinQuantity = BigDecimal.ZERO;
                 BigDecimal maxQuantity = BigDecimal.ZERO;
                 BigDecimal marketMaxQuantity = BigDecimal.ZERO;
                 BigDecimal minNotional = BigDecimal.ZERO;
@@ -522,27 +526,29 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
                 for (var filter : symbol.getFilters()) {
                     if ("PRICE_FILTER".equals(filter.getFilterType())) {
                         priceTick = decimal(filter.getTickSize());
+                        minPrice = decimal(filter.getMinPrice());
+                        maxPrice = decimal(filter.getMaxPrice());
                     }
                     if ("LOT_SIZE".equals(filter.getFilterType())) {
                         step = decimal(filter.getStepSize());
+                        minQuantity = decimal(filter.getMinQty());
                         maxQuantity = decimal(filter.getMaxQty());
                     }
                     if ("MARKET_LOT_SIZE".equals(filter.getFilterType())) {
                         marketStep = decimal(filter.getStepSize());
+                        marketMinQuantity = decimal(filter.getMinQty());
                         marketMaxQuantity = decimal(filter.getMaxQty());
                     }
                     if ("MIN_NOTIONAL".equals(filter.getFilterType()) || "NOTIONAL".equals(filter.getFilterType())) {
                         minNotional = decimal(filter.getNotional());
                     }
                 }
-                if (marketStep.signum() <= 0) {
-                    marketStep = step;
-                }
-                if (priceTick.signum() <= 0 || step.signum() <= 0 || marketStep.signum() <= 0 || minNotional.signum() <= 0) {
+                if (priceTick.signum() <= 0 || step.signum() <= 0 || minNotional.signum() <= 0) {
                     continue;
                 }
-                rules.add(new SymbolRule(symbol.getSymbol(), symbol.getQuoteAsset(), symbol.getPricePrecision().intValue(), symbol.getQuantityPrecision().intValue(), priceTick,
-                    step, marketStep, maxQuantity, marketMaxQuantity, minNotional, symbol.getStatus()));
+                rules.add(new SymbolRule(symbol.getSymbol(), symbol.getQuoteAsset(), symbol.getPricePrecision().intValue(), symbol.getQuantityPrecision().intValue(),
+                    priceTick, step, marketStep, maxQuantity, marketMaxQuantity, minNotional, symbol.getStatus(),
+                    minPrice, maxPrice, minQuantity, marketMinQuantity));
             }
             return new ExchangeInfo(rules);
         } catch (RuntimeException ex) {

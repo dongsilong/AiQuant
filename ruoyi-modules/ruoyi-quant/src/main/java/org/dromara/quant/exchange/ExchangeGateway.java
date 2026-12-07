@@ -59,10 +59,18 @@ public interface ExchangeGateway extends ExchangeMarketPort, ExchangeAccountPort
      * @param status            当前状态
      */
     record SymbolRule(String symbol, String quoteAsset, int pricePrecision, int quantityPrecision, BigDecimal priceTickSize, BigDecimal stepSize, BigDecimal marketStepSize,
-                      BigDecimal maxQuantity, BigDecimal marketMaxQuantity, BigDecimal minNotional, String status) {
+                      BigDecimal maxQuantity, BigDecimal marketMaxQuantity, BigDecimal minNotional, String status,
+                      BigDecimal minPrice, BigDecimal maxPrice, BigDecimal minQuantity, BigDecimal marketMinQuantity) {
+        public SymbolRule(String symbol, String quoteAsset, int pricePrecision, int quantityPrecision, BigDecimal priceTickSize, BigDecimal stepSize,
+                          BigDecimal marketStepSize, BigDecimal maxQuantity, BigDecimal marketMaxQuantity, BigDecimal minNotional, String status) {
+            this(symbol, quoteAsset, pricePrecision, quantityPrecision, priceTickSize, stepSize, marketStepSize, maxQuantity, marketMaxQuantity,
+                minNotional, status, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO);
+        }
+
         public SymbolRule(String symbol, String quoteAsset, int pricePrecision, int quantityPrecision, BigDecimal priceTickSize, BigDecimal stepSize,
                           BigDecimal marketStepSize, BigDecimal minNotional, String status) {
-            this(symbol, quoteAsset, pricePrecision, quantityPrecision, priceTickSize, stepSize, marketStepSize, BigDecimal.ZERO, BigDecimal.ZERO, minNotional, status);
+            this(symbol, quoteAsset, pricePrecision, quantityPrecision, priceTickSize, stepSize, marketStepSize, BigDecimal.ZERO, BigDecimal.ZERO,
+                minNotional, status, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO);
         }
     }
 

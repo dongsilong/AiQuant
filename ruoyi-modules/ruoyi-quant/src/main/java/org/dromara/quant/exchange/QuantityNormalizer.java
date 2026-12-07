@@ -1,24 +1,26 @@
 package org.dromara.quant.exchange;
 
 import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.math.RoundingMode;
 
 /**
- * 按交易所 PRICE_FILTER/LOT_SIZE 归一化，缺少正过滤器时直接拒绝。
+ * 按交易所 PRICE_FILTER/LOT_SIZE 归一化，缺少正过滤器或无法满足过滤器时直接拒绝。
  */
 public final class QuantityNormalizer {
-    // 纯静态工具类，禁止实例化。
     private QuantityNormalizer() {
     }
 
-    /**
-     * 根据交易规则规范化价格。
-     */
+    /** 根据 PRICE_FILTER 的 minPrice 锚点向下规范化价格。 */
     public static BigDecimal price(BigDecimal value, ExchangeGateway.SymbolRule rule) {
-        if (value == null || rule == null || rule.priceTickSize() == null || rule.priceTickSize().signum() <= 0) {
-            throw new IllegalArgumentException("交易对缺少有效价格精度");
+        validatePriceInput(value, rule);
+        validatePriceRange(value, rule);
+        BigDecimal normalized = align(value, rule.priceTickSize(), positiveOrZero(rule.minPrice()), RoundingMode.FLOOR);
+        validatePriceRange(normalized, rule);
+        if (normalized.signum() <= 0) {
+            throw new IllegalArgumentException("价格按交易所步进归一化后不大于零");
         }
-        return floor(value, rule.priceTickSize());
+        return normalized;
     }
 
     /**
@@ -30,7 +32,8 @@ public final class QuantityNormalizer {
     }
 
     public static BigDecimal protectionPrice(BigDecimal value, ExchangeGateway.SymbolRule rule, String direction, String orderType) {
-        price(value, rule);
+        validatePriceInput(value, rule);
+        validatePriceRange(value, rule);
         boolean isLong = "LONG".equalsIgnoreCase(direction);
         boolean isShort = "SHORT".equalsIgnoreCase(direction);
         if (!isLong && !isShort) {
@@ -42,13 +45,18 @@ public final class QuantityNormalizer {
             throw new IllegalArgumentException("不支持的保护订单类型: " + orderType);
         }
         boolean roundUp = stopMarket == isLong;
-        return value.divide(rule.priceTickSize(), 0, roundUp ? RoundingMode.CEILING : RoundingMode.FLOOR)
-            .multiply(rule.priceTickSize()).stripTrailingZeros();
+        BigDecimal normalized = align(value, rule.priceTickSize(), positiveOrZero(rule.minPrice()),
+            roundUp ? RoundingMode.CEILING : RoundingMode.FLOOR);
+        validatePriceRange(normalized, rule);
+        if (normalized.signum() <= 0) {
+            throw new IllegalArgumentException("保护触发价按交易所步进归一化后不大于零");
+        }
+        return normalized;
     }
 
     /**
-     * 市价单必须同时满足 LOT_SIZE 与 MARKET_LOT_SIZE。
-     * 两个步长采用最小公倍数合并，不能仅选其中一个，否则可能被交易所拒单。
+     * 市价子订单必须同时满足 LOT_SIZE 与 MARKET_LOT_SIZE。
+     * 按两个过滤器各自的 minQty/stepSize 求交集；没有共同合法数量时失败关闭。
      */
     public static BigDecimal quantity(BigDecimal value, ExchangeGateway.SymbolRule rule, String orderType) {
         if (rule == null || !"MARKET".equalsIgnoreCase(orderType)) {
@@ -56,29 +64,74 @@ public final class QuantityNormalizer {
         }
         BigDecimal lot = rule.stepSize();
         BigDecimal market = rule.marketStepSize();
-        if (lot == null || lot.signum() <= 0 || market == null || market.signum() <= 0) {
-            throw new IllegalArgumentException("交易对缺少有效市价数量步长");
+        if (lot == null || lot.signum() <= 0) {
+            throw new IllegalArgumentException("交易对缺少有效市价 LOT_SIZE 步长");
         }
-        int scale = Math.max(0, Math.max(lot.scale(), market.scale()));
-        var a = lot.movePointRight(scale).toBigIntegerExact();
-        var b = market.movePointRight(scale).toBigIntegerExact();
-        BigDecimal step = new BigDecimal(a.divide(a.gcd(b)).multiply(b), scale);
+        BigDecimal marketMinimum = positiveOrZero(rule.marketMinQuantity());
+        BigDecimal marketMaximum = positiveOrZero(rule.marketMaxQuantity());
+        if (market == null || market.signum() <= 0) {
+            BigDecimal normalized = quantity(value, rule);
+            if (marketMinimum.signum() > 0 && normalized.compareTo(marketMinimum) < 0
+                || marketMaximum.signum() > 0 && normalized.compareTo(marketMaximum) > 0) {
+                throw new IllegalArgumentException("订单数量不满足 MARKET_LOT_SIZE 最小/最大数量限制");
+            }
+            return normalized;
+        }
+        BigDecimal lotMinimum = positiveOrZero(rule.minQuantity());
+        int scale = Math.max(0, Math.max(Math.max(lot.scale(), market.scale()),
+            Math.max(lotMinimum.scale(), marketMinimum.scale())));
+        BigInteger lotStep = lot.movePointRight(scale).toBigIntegerExact();
+        BigInteger marketStep = market.movePointRight(scale).toBigIntegerExact();
+        BigInteger lotAnchor = lotMinimum.movePointRight(scale).toBigIntegerExact();
+        BigInteger marketAnchor = marketMinimum.movePointRight(scale).toBigIntegerExact();
+        BigInteger gcd = lotStep.gcd(marketStep);
+        BigInteger difference = marketAnchor.subtract(lotAnchor);
+        if (difference.remainder(gcd).signum() != 0) {
+            throw new IllegalArgumentException("交易对 " + rule.symbol() + " 的 LOT_SIZE 与 MARKET_LOT_SIZE 没有共同有效数量步进");
+        }
+        BigInteger marketModulus = marketStep.divide(gcd);
+        BigInteger offset = marketModulus.equals(BigInteger.ONE) ? BigInteger.ZERO
+            : difference.divide(gcd).multiply(lotStep.divide(gcd).modInverse(marketModulus)).mod(marketModulus);
+        BigInteger commonStep = lotStep.divide(gcd).multiply(marketStep);
+        BigInteger firstCommon = lotAnchor.add(lotStep.multiply(offset));
+        BigInteger minAnchor = lotAnchor.max(marketAnchor);
+        if (firstCommon.compareTo(minAnchor) < 0) {
+            BigInteger distance = minAnchor.subtract(firstCommon);
+            firstCommon = firstCommon.add(distance.add(commonStep).subtract(BigInteger.ONE).divide(commonStep).multiply(commonStep));
+        }
+        BigDecimal minQuantity = new BigDecimal(minAnchor, scale);
         BigDecimal maxQuantity = minPositive(rule.maxQuantity(), rule.marketMaxQuantity());
-        return quantity(value, new ExchangeGateway.SymbolRule(rule.symbol(), rule.quoteAsset(), rule.pricePrecision(), rule.quantityPrecision(), rule.priceTickSize(), step,
-            market, maxQuantity, maxQuantity, rule.minNotional(), rule.status()));
+        if (value == null || value.compareTo(minQuantity) < 0) {
+            throw new IllegalArgumentException("订单数量低于交易所最小允许数量 " + minQuantity.toPlainString());
+        }
+        BigInteger input = value.movePointRight(scale).toBigInteger();
+        if (input.compareTo(firstCommon) < 0) {
+            throw new IllegalArgumentException("订单数量无法满足 LOT_SIZE 与 MARKET_LOT_SIZE 的共同步进");
+        }
+        BigInteger normalizedUnits = firstCommon.add(input.subtract(firstCommon).divide(commonStep).multiply(commonStep));
+        BigDecimal normalized = new BigDecimal(normalizedUnits, scale).stripTrailingZeros();
+        if (normalized.signum() <= 0 || normalized.compareTo(minQuantity) < 0 || rule.minNotional() == null || rule.minNotional().signum() <= 0) {
+            throw new IllegalArgumentException("交易对缺少有效最小数量或最小名义价值规则");
+        }
+        if (maxQuantity != null && maxQuantity.signum() > 0 && normalized.compareTo(maxQuantity) > 0) {
+            throw new IllegalArgumentException("交易对 " + rule.symbol() + " 数量 " + normalized.toPlainString()
+                + " 超过最大允许数量 " + maxQuantity.toPlainString());
+        }
+        return normalized;
     }
 
-    /**
-     * 按 LOT_SIZE 步长向零方向截断；此处仅检查最小名义价值规则是否存在，
-     * 实际订单金额校验由 requireNotional 在确定价格后执行。
-     */
+    /** 按 LOT_SIZE 的 minQty 锚点向下截断，并校验最小/最大数量。 */
     public static BigDecimal quantity(BigDecimal value, ExchangeGateway.SymbolRule rule) {
         if (value == null || rule == null || rule.stepSize() == null || rule.stepSize().signum() <= 0) {
             throw new IllegalArgumentException("交易对缺少有效数量步长");
         }
-        BigDecimal normalized = floor(value, rule.stepSize());
-        if (normalized.signum() <= 0 || rule.minNotional() == null || rule.minNotional().signum() <= 0) {
-            throw new IllegalArgumentException("交易对缺少有效最小名义价值");
+        BigDecimal minQuantity = positiveOrZero(rule.minQuantity());
+        if (value.signum() <= 0 || minQuantity.signum() > 0 && value.compareTo(minQuantity) < 0) {
+            throw new IllegalArgumentException("订单数量低于交易所最小允许数量 " + minQuantity.toPlainString());
+        }
+        BigDecimal normalized = align(value, rule.stepSize(), minQuantity, RoundingMode.FLOOR);
+        if (normalized.signum() <= 0 || normalized.compareTo(minQuantity) < 0 || rule.minNotional() == null || rule.minNotional().signum() <= 0) {
+            throw new IllegalArgumentException("交易对缺少有效最小数量或最小名义价值规则");
         }
         if (rule.maxQuantity() != null && rule.maxQuantity().signum() > 0 && normalized.compareTo(rule.maxQuantity()) > 0) {
             throw new IllegalArgumentException("交易对 " + rule.symbol() + " 数量 " + normalized.toPlainString()
@@ -87,28 +140,41 @@ public final class QuantityNormalizer {
         return normalized;
     }
 
-    private static BigDecimal minPositive(BigDecimal first, BigDecimal second) {
-        boolean firstValid = first != null && first.signum() > 0;
-        boolean secondValid = second != null && second.signum() > 0;
-        if (!firstValid) {
-            return secondValid ? second : BigDecimal.ZERO;
-        }
-        return !secondValid || first.compareTo(second) <= 0 ? first : second;
-    }
-
-    /**
-     * 校验订单名义价值是否满足最小要求。
-     */
+    /** 校验订单名义价值是否满足最小要求。 */
     public static void requireNotional(BigDecimal price, BigDecimal quantity, ExchangeGateway.SymbolRule rule) {
-        if (price == null || quantity == null || rule == null || rule.minNotional() == null || price.multiply(quantity).compareTo(rule.minNotional()) < 0) {
+        if (price == null || quantity == null || rule == null || rule.minNotional() == null
+            || price.multiply(quantity).compareTo(rule.minNotional()) < 0) {
             throw new IllegalArgumentException("订单名义价值低于交易所最小限制");
         }
     }
 
-    /**
-     * 按指定步进向下取整。
-     */
-    private static BigDecimal floor(BigDecimal value, BigDecimal step) {
-        return value.divide(step, 0, RoundingMode.DOWN).multiply(step).stripTrailingZeros();
+    private static void validatePriceInput(BigDecimal value, ExchangeGateway.SymbolRule rule) {
+        if (value == null || value.signum() <= 0 || rule == null || rule.priceTickSize() == null || rule.priceTickSize().signum() <= 0) {
+            throw new IllegalArgumentException("交易对缺少有效价格精度或价格");
+        }
+    }
+
+    private static void validatePriceRange(BigDecimal price, ExchangeGateway.SymbolRule rule) {
+        BigDecimal minPrice = positiveOrZero(rule.minPrice());
+        BigDecimal maxPrice = positiveOrZero(rule.maxPrice());
+        if (minPrice.signum() > 0 && price.compareTo(minPrice) < 0
+            || maxPrice.signum() > 0 && price.compareTo(maxPrice) > 0) {
+            throw new IllegalArgumentException("交易对 " + rule.symbol() + " 价格 " + price.toPlainString() + " 超出 PRICE_FILTER 范围");
+        }
+    }
+
+    private static BigDecimal align(BigDecimal value, BigDecimal step, BigDecimal anchor, RoundingMode roundingMode) {
+        return value.subtract(anchor).divide(step, 0, roundingMode).multiply(step).add(anchor).stripTrailingZeros();
+    }
+
+    private static BigDecimal positiveOrZero(BigDecimal value) {
+        return value != null && value.signum() > 0 ? value : BigDecimal.ZERO;
+    }
+
+    private static BigDecimal minPositive(BigDecimal first, BigDecimal second) {
+        boolean firstValid = first != null && first.signum() > 0;
+        boolean secondValid = second != null && second.signum() > 0;
+        if (!firstValid) return secondValid ? second : BigDecimal.ZERO;
+        return !secondValid || first.compareTo(second) <= 0 ? first : second;
     }
 }

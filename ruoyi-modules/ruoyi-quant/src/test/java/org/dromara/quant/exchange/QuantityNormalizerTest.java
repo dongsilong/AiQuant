@@ -26,6 +26,76 @@ class QuantityNormalizerTest {
     }
 
     @Test
+    void priceAndProtectionPriceUseTheExchangeMinPriceAnchorAndBounds() {
+        var rule = new ExchangeGateway.SymbolRule("TACUSDT", "USDT", 8, 8, new BigDecimal("0.10"),
+            BigDecimal.ONE, BigDecimal.ONE, new BigDecimal("1000"), new BigDecimal("1000"), new BigDecimal("5"), "TRADING",
+            new BigDecimal("0.05"), new BigDecimal("10"), BigDecimal.ONE, BigDecimal.ONE);
+
+        assertEquals(new BigDecimal("1.15"), QuantityNormalizer.price(new BigDecimal("1.19"), rule));
+        assertEquals(new BigDecimal("1.15"), QuantityNormalizer.protectionPrice(new BigDecimal("1.11"), rule, "LONG", "STOP_MARKET"));
+        assertEquals(new BigDecimal("1.05"), QuantityNormalizer.protectionPrice(new BigDecimal("1.11"), rule, "SHORT", "STOP_MARKET"));
+        assertThrows(IllegalArgumentException.class, () -> QuantityNormalizer.price(new BigDecimal("10.01"), rule));
+        assertThrows(IllegalArgumentException.class, () -> QuantityNormalizer.protectionPrice(new BigDecimal("0.04"), rule, "LONG", "STOP_MARKET"));
+    }
+
+    @Test
+    void quantityMustMeetLotAndMarketMinimumQuantityFilters() {
+        var rule = new ExchangeGateway.SymbolRule("TACUSDT", "USDT", 8, 8, new BigDecimal("0.01"),
+            new BigDecimal("0.01"), new BigDecimal("0.02"), new BigDecimal("1000"), new BigDecimal("500"),
+            new BigDecimal("5"), "TRADING", BigDecimal.ZERO, BigDecimal.ZERO,
+            new BigDecimal("0.05"), new BigDecimal("0.09"));
+
+        assertEquals(0, new BigDecimal("0.15").compareTo(QuantityNormalizer.quantity(new BigDecimal("0.159"), rule, "MARKET")));
+        assertThrows(IllegalArgumentException.class, () -> QuantityNormalizer.quantity(new BigDecimal("0.08"), rule, "MARKET"));
+        assertThrows(IllegalArgumentException.class, () -> QuantityNormalizer.quantity(new BigDecimal("0.04"), rule));
+    }
+
+    @Test
+    void marketQuantityFindsIntersectionForDifferentlyAnchoredFilters() {
+        var rule = new ExchangeGateway.SymbolRule("TACUSDT", "USDT", 8, 8, new BigDecimal("0.01"),
+            new BigDecimal("0.02"), new BigDecimal("0.03"), new BigDecimal("1000"), new BigDecimal("500"),
+            new BigDecimal("5"), "TRADING", BigDecimal.ZERO, BigDecimal.ZERO,
+            new BigDecimal("0.03"), new BigDecimal("0.04"));
+
+        assertEquals(0, new BigDecimal("0.13").compareTo(
+            QuantityNormalizer.quantity(new BigDecimal("0.159"), rule, "MARKET")));
+    }
+
+    @Test
+    void disabledMarketLotStepUsesLotGridButKeepsMarketQuantityBounds() {
+        var rule = new ExchangeGateway.SymbolRule("TACUSDT", "USDT", 8, 8, new BigDecimal("0.01"),
+            new BigDecimal("0.02"), BigDecimal.ZERO, new BigDecimal("1000"), new BigDecimal("0.14"),
+            new BigDecimal("5"), "TRADING", BigDecimal.ZERO, BigDecimal.ZERO,
+            new BigDecimal("0.05"), new BigDecimal("0.09"));
+
+        assertEquals(0, new BigDecimal("0.13").compareTo(
+            QuantityNormalizer.quantity(new BigDecimal("0.139"), rule, "MARKET")));
+        assertThrows(IllegalArgumentException.class,
+            () -> QuantityNormalizer.quantity(new BigDecimal("0.159"), rule, "MARKET"));
+    }
+
+    @Test
+    void marketLotFilterWithDisabledMinimumKeepsZeroGridAnchor() {
+        var rule = new ExchangeGateway.SymbolRule("TACUSDT", "USDT", 8, 8, new BigDecimal("0.01"),
+            new BigDecimal("0.01"), new BigDecimal("0.02"), new BigDecimal("1000"), new BigDecimal("500"),
+            new BigDecimal("5"), "TRADING", BigDecimal.ZERO, BigDecimal.ZERO,
+            new BigDecimal("0.05"), BigDecimal.ZERO);
+
+        assertEquals(0, new BigDecimal("0.14").compareTo(
+            QuantityNormalizer.quantity(new BigDecimal("0.159"), rule, "MARKET")));
+    }
+
+    @Test
+    void rejectsMarketLotFiltersWithoutACommonStepAlignedQuantity() {
+        var rule = new ExchangeGateway.SymbolRule("TACUSDT", "USDT", 8, 8, new BigDecimal("0.01"),
+            new BigDecimal("0.02"), new BigDecimal("0.04"), new BigDecimal("1000"), new BigDecimal("500"),
+            new BigDecimal("5"), "TRADING", BigDecimal.ZERO, BigDecimal.ZERO,
+            new BigDecimal("0.05"), new BigDecimal("0.06"));
+
+        assertThrows(IllegalArgumentException.class, () -> QuantityNormalizer.quantity(new BigDecimal("1"), rule, "MARKET"));
+    }
+
+    @Test
     void rejectsUnknownProtectionOrderType() {
         var rule = rule("1000", "500");
         assertThrows(IllegalArgumentException.class,

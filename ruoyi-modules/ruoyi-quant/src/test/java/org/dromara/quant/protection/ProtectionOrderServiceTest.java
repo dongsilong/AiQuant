@@ -107,6 +107,75 @@ class ProtectionOrderServiceTest {
     }
 
     @Test
+    void activeHedgeProtectionIdentityAllowsOmittedReduceOnlyButRejectsContradictoryFlags() {
+        QuantProtectionOrder local = order();
+        local.setPositionSide("LONG");
+        var hedgeActual = new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 55L, local.getClientOrderId(), "NEW",
+            "SELL", "LONG", "STOP_MARKET", BigDecimal.ONE, new BigDecimal("99"), Instant.now(),
+            BigDecimal.ZERO, false, false);
+
+        boolean matches = org.springframework.test.util.ReflectionTestUtils.invokeMethod(
+            service, "matchesProtectionIdentity", local, hedgeActual);
+        var contradictory = new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 55L, local.getClientOrderId(), "NEW",
+            "SELL", "LONG", "STOP_MARKET", BigDecimal.ONE, new BigDecimal("99"), Instant.now(),
+            BigDecimal.ZERO, true, false);
+        boolean rejects = org.springframework.test.util.ReflectionTestUtils.invokeMethod(
+            service, "matchesProtectionIdentity", local, contradictory);
+
+        assertTrue(matches);
+        assertFalse(rejects);
+    }
+
+    @Test
+    void oneWayProtectionIdentityRequiresReduceOnly() {
+        QuantProtectionOrder local = order();
+        var missingReduceOnly = new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 55L, local.getClientOrderId(), "NEW",
+            "SELL", "BOTH", "STOP_MARKET", BigDecimal.ONE, new BigDecimal("99"), Instant.now(),
+            BigDecimal.ZERO, false, false);
+
+        assertFalse((Boolean) org.springframework.test.util.ReflectionTestUtils.invokeMethod(
+            service, "matchesProtectionIdentity", local, missingReduceOnly));
+    }
+
+    @Test
+    void hedgeTriggeredProtectionPersistsExactChildWithoutReduceOnlyFlag() {
+        QuantProtectionOrder local = order();
+        local.setCredentialId(1L);
+        local.setPositionCycleKey("cycle-a");
+        local.setPositionSide("LONG");
+        local.setProtectionType("HARD_STOP");
+        local.setOrderType("STOP_MARKET");
+        local.setStopPrice(new BigDecimal("99"));
+        local.setQuantity(BigDecimal.ONE);
+        local.setExchangeOrderId(55L);
+        local.setStatus("WORKING");
+        Instant createdAt = Instant.parse("2026-12-07T04:00:00Z");
+        Instant triggerTime = createdAt.plusSeconds(5);
+        Instant childCreatedAt = triggerTime.plusSeconds(1);
+        local.setCreatedAtEpochMillis(createdAt.toEpochMilli());
+
+        var actual = new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 55L, local.getClientOrderId(), "FINISHED",
+            "SELL", "LONG", "STOP_MARKET", BigDecimal.ONE, new BigDecimal("99"), childCreatedAt,
+            BigDecimal.ONE, false, false, 777L, new BigDecimal("98.5"), createdAt, triggerTime);
+        var child = new ExchangeGateway.OrderSnapshot("BTCUSDT", 777L, local.getClientOrderId(), "SELL", "MARKET", "FILLED",
+            BigDecimal.ZERO, BigDecimal.ONE, BigDecimal.ONE, childCreatedAt, new BigDecimal("98.5"),
+            "LONG", false, childCreatedAt, false);
+        var journal = mock(ProtectionOrderJournalService.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "protectionJournal", journal);
+        when(journal.priorProtectionExecutedAfter(eq(1L), eq(local), anyList(), eq(createdAt))).thenReturn(BigDecimal.ZERO);
+        when(gateway.queryProtectionOrder(any(), eq(55L), eq(local.getClientOrderId()), eq("BTCUSDT"), any())).thenReturn(actual);
+        when(gateway.queryOrder(any(), eq("BTCUSDT"), eq(777L), isNull())).thenReturn(child);
+
+        Long algoId = org.springframework.test.util.ReflectionTestUtils.invokeMethod(service,
+            "persistVerifiedTriggeredProtection", 1L, local, new ExchangeGateway.Credential("test", "test", "HMAC", "LIVE"));
+
+        assertEquals(55L, algoId);
+        assertEquals("FINISHED", local.getStatus());
+        assertEquals(BigDecimal.ONE, local.getExecutedQuantity());
+        verify(journal).bindChild(any(), eq(local), eq(actual), eq(child), eq(BigDecimal.ZERO));
+    }
+
+    @Test
     void triggeredAlgoQuantityCannotIgnoreEarlierConfirmedProtectionFills() {
         var local = order();
         local.setCredentialId(1L);
