@@ -32,7 +32,8 @@ WHERE table_schema=DATABASE() AND data_type='varchar' AND character_maximum_leng
     <select id="financialEventTradeIdColumns" resultType="java.lang.String" timeout="3">
         <![CDATA[SELECT CONCAT(table_name,'|',column_name) FROM information_schema.columns
 WHERE table_schema=DATABASE() AND table_name='quant_financial_event'
-  AND column_name='exchange_trade_id' AND data_type='bigint' AND is_nullable='YES']]></select>
+  AND column_name='exchange_trade_id' AND data_type='bigint' AND is_nullable='YES'
+  AND column_type NOT LIKE '%unsigned%']]></select>
     <select id="financialEventTradeIdIndexes" resultType="java.lang.String" timeout="3">
         <![CDATA[SELECT CONCAT(table_name,'|',GROUP_CONCAT(column_name ORDER BY seq_in_index SEPARATOR ','))
 FROM information_schema.statistics
