@@ -324,6 +324,38 @@ jobs:
             echo "Preflight did not report all three InnoDB projection tables as OK"
             exit 42
           fi
+          if grep -q 'BLOCK_SCHEMA_MISMATCH' /tmp/quant-trade-cycle-generation-preflight.out || [ "$(grep -c 'MISSING_WILL_BE_ADDED' /tmp/quant-trade-cycle-generation-preflight.out)" -ne 8 ]; then
+            cat /tmp/quant-trade-cycle-generation-preflight.out
+            echo "Fresh legacy schema should permit all eight generation columns to be added"
+            exit 49
+          fi
+          if grep -Eq '^[[:space:]]*(INSERT|UPDATE|DELETE|ALTER|CREATE|DROP|REPLACE|TRUNCATE|CALL)[[:space:]]' script/sql/quant/quant_trade_cycle_generation_migration_preflight.sql; then
+            echo "Generation migration preflight must remain SELECT-only"
+            exit 50
+          fi
+
+          mysql --host=127.0.0.1 --user=root -e "DROP DATABASE IF EXISTS quant_cycle_generation_schema_preflight_test; CREATE DATABASE quant_cycle_generation_schema_preflight_test"
+          mysql --host=127.0.0.1 --user=root quant_cycle_generation_schema_preflight_test <<'SQL'
+          CREATE TABLE quant_trade_cycle_scope (
+              credential_id BIGINT NOT NULL,
+              symbol VARCHAR(32) NOT NULL,
+              active_projection_generation VARCHAR(64) NOT NULL DEFAULT '0',
+              next_projection_generation BIGINT NOT NULL DEFAULT 0,
+              PRIMARY KEY (credential_id,symbol)
+          ) ENGINE=InnoDB;
+          CREATE TABLE quant_trade_cycle (id BIGINT NOT NULL PRIMARY KEY) ENGINE=InnoDB;
+          CREATE TABLE quant_trade_cycle_fill (id BIGINT NOT NULL PRIMARY KEY) ENGINE=InnoDB;
+          SQL
+          if ! mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_cycle_generation_schema_preflight_test < script/sql/quant/quant_trade_cycle_generation_migration_preflight.sql > /tmp/quant-trade-cycle-generation-preflight-schema-mismatch.out; then
+            echo "Generation schema compatibility preflight SQL failed"
+            exit 51
+          fi
+          if ! awk -F '\\t' '$1 == "quant_trade_cycle_scope" && $2 == "active_projection_generation" && $3 == "bigint" && $4 == "varchar(64)" && $9 == "BLOCK_SCHEMA_MISMATCH" { bad_type=1 } $1 == "quant_trade_cycle_scope" && $2 == "next_projection_generation" && $7 == "1" && $8 == "0" && $9 == "BLOCK_SCHEMA_MISMATCH" { bad_default=1 } END { exit !(bad_type && bad_default) }' /tmp/quant-trade-cycle-generation-preflight-schema-mismatch.out; then
+            cat /tmp/quant-trade-cycle-generation-preflight-schema-mismatch.out
+            echo "Generation schema preflight did not block wrong column type and default"
+            exit 52
+          fi
+          test "$(grep -c 'BLOCK_SCHEMA_MISMATCH' /tmp/quant-trade-cycle-generation-preflight-schema-mismatch.out)" = "2"
 
           mysql --host=127.0.0.1 --user=root quant_cycle_generation_migration_test -e "ALTER TABLE quant_trade_cycle_fill ENGINE=MyISAM"
           if ! mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_cycle_generation_migration_test < script/sql/quant/quant_trade_cycle_generation_migration_preflight.sql > /tmp/quant-trade-cycle-generation-preflight-non-innodb.out; then
