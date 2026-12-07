@@ -60,9 +60,9 @@ class StrategyPositionReviewMySqlIntegrationTest {
             statement.executeUpdate("""
                 INSERT INTO quant_strategy_fill_journal
                     (id,credential_id,symbol,exchange_trade_id,exchange_order_id,side,quantity,price,
-                     commission,commission_asset,realized_pnl,attribution_status)
+                     commission,commission_asset,realized_pnl,attribution_status,created_at,updated_at)
                 VALUES (990005,990003,'BTCUSDT',990006,990007,'SELL',1.00000000,100.00000000,
-                        0.01000000,'USDT',2.00000000,'ATTRIBUTED')
+                        0.01000000,'USDT',2.00000000,'ATTRIBUTED',UTC_TIMESTAMP(3),UTC_TIMESTAMP(3))
                 """);
             statement.executeUpdate("""
                 INSERT INTO quant_strategy_fill_allocation
