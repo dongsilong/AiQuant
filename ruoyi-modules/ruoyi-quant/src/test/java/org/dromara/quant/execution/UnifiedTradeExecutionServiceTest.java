@@ -8,6 +8,8 @@ import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.math.BigDecimal;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -75,6 +77,55 @@ class UnifiedTradeExecutionServiceTest {
         verify(lease).requireCurrentEpoch(1L, 17L);
         verify(dispatcher).notSent(any(LiveOrderDispatcher.Ticket.class));
         verify(gateway, never()).placeOrder(any());
+    }
+
+    @Test
+    void decisionLogDatabaseFailureDoesNotChangeConfirmedExecutionResult() throws Exception {
+        var gateway = mock(ExchangeGateway.class);
+        var records = mock(ExecutionRecordService.class);
+        var record = new QuantExecutionRecord();
+        when(records.tryCreatePending(any(), any(), any(), any(), any(), any(), any())).thenReturn(record);
+        when(gateway.placeOrder(any())).thenReturn(new ExchangeGateway.OrderResult(901L, "decision-log-failure", "FILLED"));
+        var rule = new ExchangeGateway.SymbolRule("BTCUSDT", "USDT", 2, 0, new BigDecimal("0.01"),
+            BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE, "TRADING");
+        when(gateway.queryTradingRule(any(), any())).thenReturn(rule);
+
+        var repository = mock(org.dromara.quant.decision.TradeDecisionLogRepository.class);
+        var writeAttempted = new CountDownLatch(1);
+        doAnswer(invocation -> {
+            writeAttempted.countDown();
+            throw new IllegalStateException("database unavailable");
+        }).when(repository).writeBatch(anyList());
+        var decisionLogs = new org.dromara.quant.decision.TradeDecisionLogService(repository,
+            mock(org.dromara.quant.notification.QuantTradeNotificationService.class));
+        decisionLogs.start();
+
+        var orderLedger = mock(OrderLedgerService.class);
+        var service = new UnifiedTradeExecutionService(gateway, new LiveTradingGate(), records, orderLedger,
+            mock(org.dromara.quant.risk.OpenCapacityService.class), mock(org.dromara.quant.market.AccountPositionCache.class),
+            balanceCache(), preparation(gateway));
+        ReflectionTestUtils.setField(service, "decisionLogs", decisionLogs);
+
+        try {
+            ExecutionResult result = service.open(new OpenPositionCommand(1L, null, null,
+                new ExchangeGateway.Credential("test", "test", "HMAC", "TESTNET"),
+                "BTCUSDT", "BUY", "MARKET", BigDecimal.ONE, BigDecimal.TEN, null, "decision-log-failure",
+                "TESTNET", rule, 1, "ISOLATED", new ExecutionSafetyContext(true, true, true, true, true, true, true, true)));
+
+            assertTrue(result.accepted());
+            assertEquals("FILLED", result.status());
+            assertEquals(901L, result.orderId());
+            assertTrue(writeAttempted.await(2, TimeUnit.SECONDS),
+                "decision log persistence must run on its background writer");
+            verify(records).accepted(record, 901L, "FILLED");
+            verify(orderLedger).upsert(eq(1L), isNull(), isNull(), any(), any(), any(), any());
+        } finally {
+            decisionLogs.close();
+        }
+
+        var writer = (org.dromara.quant.decision.TradeDecisionWriter) ReflectionTestUtils.getField(decisionLogs, "writer");
+        assertTrue(writer.dropped() > 0, "failed decision-log batch must be counted as lost");
+        verify(gateway).placeOrder(any());
     }
 
     private static LiveOrderDispatcher validDispatcher() {
