@@ -9,6 +9,11 @@ import org.mybatis.spring.SqlSessionFactoryBean;
 import org.mybatis.spring.SqlSessionTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.dao.DuplicateKeyException;
+
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.Mockito.*;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
@@ -73,6 +78,56 @@ class OrderLedgerMonotonicTest {
         x.setOriginalQuantity(BigDecimal.ONE);
         x.setUpdatedAt(LocalDateTime.now());
         return x;
+    }
+
+    @Test
+    void concurrentInsertOfSameExchangeOrderMergesIntoTheWinningLedgerRow() {
+        QuantOrderMapper mapper = mock(QuantOrderMapper.class);
+        QuantOrder existing = new QuantOrder();
+        existing.setId(77L);
+        existing.setCredentialId(1L);
+        existing.setSymbol("BTCUSDT");
+        existing.setExchangeOrderId(99L);
+        existing.setClientOrderId("cid-99");
+        existing.setSide("BUY");
+        existing.setPositionSide("BOTH");
+        existing.setReduceOnly(false);
+        existing.setClosePosition(false);
+        when(mapper.selectOne(any())).thenReturn(null, null, existing);
+        when(mapper.insert(any(QuantOrder.class))).thenThrow(new DuplicateKeyException("concurrent order insert"));
+        when(mapper.mergeExchangeFactIfMonotonic(any(QuantOrder.class))).thenReturn(1);
+
+        var snapshot = new org.dromara.quant.exchange.ExchangeGateway.OrderSnapshot(
+            "BTCUSDT", 99L, "cid-99", "BUY", "LIMIT", "FILLED",
+            BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE, java.time.Instant.now(),
+            BigDecimal.ONE, "BOTH", false, java.time.Instant.now(), false);
+        var persisted = new OrderLedgerService(mapper).syncSnapshot(1L, "BTCUSDT", snapshot);
+
+        assertEquals(77L, persisted.getId());
+        verify(mapper).mergeExchangeFactIfMonotonic(argThat(order -> order.getId().equals(77L)));
+    }
+
+    @Test
+    void concurrentInsertWithConflictingClientOrderIdFailsClosed() {
+        QuantOrderMapper mapper = mock(QuantOrderMapper.class);
+        QuantOrder existing = new QuantOrder();
+        existing.setId(77L);
+        existing.setCredentialId(1L);
+        existing.setSymbol("BTCUSDT");
+        existing.setExchangeOrderId(99L);
+        existing.setClientOrderId("different-client-id");
+        existing.setSide("BUY");
+        when(mapper.selectOne(any())).thenReturn(null, null, existing);
+        when(mapper.insert(any(QuantOrder.class))).thenThrow(new DuplicateKeyException("concurrent order insert"));
+
+        var snapshot = new org.dromara.quant.exchange.ExchangeGateway.OrderSnapshot(
+            "BTCUSDT", 99L, "cid-99", "BUY", "LIMIT", "FILLED",
+            BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE, java.time.Instant.now(),
+            BigDecimal.ONE, "BOTH", false, java.time.Instant.now(), false);
+
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
+            () -> new OrderLedgerService(mapper).syncSnapshot(1L, "BTCUSDT", snapshot));
+        verify(mapper, never()).mergeExchangeFactIfMonotonic(any(QuantOrder.class));
     }
 
     @Test
