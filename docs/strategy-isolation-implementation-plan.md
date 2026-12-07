@@ -4192,6 +4192,14 @@ CI 验证记录：Run #47820683721，head SHA `87a00343bf26f0118b466d46912bbe411
 
 
 
+### 6C 补充记录（2026-12-07）：补齐策略归属一致性审计
+
+- 复核 `quant_fill_ledger_read_only_audit.sql` 时发现结果集 A 原先仅比较主成交与策略分配的数量、价格、手续费/资产、已实现盈亏、订单、方向和时间，没有比较策略归属字段；若一笔成交存在分配记录但被错误关联到其他策略或实例，原审计会漏报。
+- 已在结果集 A 增加 `quant_trade.strategy_id / strategy_instance_id` 与 `quant_strategy_fill_allocation.strategy_id / strategy_instance_id` 的输出和 NULL-safe 相等比较。只修改只读审计 SQL，不修改表结构或业务数据。
+- 回读核验：脚本共 6 条 SELECT，没有 CREATE/ALTER/INSERT/UPDATE/DELETE 等写语句；两组归属字段均纳入明细和差异条件。
+- 提交：`2c13ad6d47e15cf0a1ca8594ddf53c046172383b`。GitHub Actions Run #960（ID `47839345128`）已触发；MySQL 8.4 schema 初始化步骤通过，Java 25 Maven 定向步骤执行中，尚无最终结果。
+- 生产审计仍未执行：当前没有目标 MySQL 连接。CI 样本只验证 SQL 和已知记录，不能替代真实账户的历史重复 Trade ID、CONFLICT/PENDING_FACTS 积压和跨账本差异核验。
+
 ### 6D 本轮核查与实施记录（2026-12-07）
 
 1. **修复账户交易周期键被错误复用的问题。**
