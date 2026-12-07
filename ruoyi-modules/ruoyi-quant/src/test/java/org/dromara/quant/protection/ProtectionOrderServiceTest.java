@@ -2248,6 +2248,45 @@ class ProtectionOrderServiceTest {
         verify(dispatcher, times(2)).activeDispatch(1L, "BTCUSDT");
     }
 
+    @Test
+    void fullExitQuiescenceOwnsTargetLeaseBeforeSendingProtectionCancel() {
+        position.setProtectionCycleKey("cycle");
+        QuantProtectionOrder local = order();
+        local.setProtectionType("FIRST_TP");
+        local.setPositionCycleKey("cycle");
+        local.setStatus("WORKING");
+
+        ProtectionTargetCoordinator targets = mock(ProtectionTargetCoordinator.class);
+        ProtectionTargetCoordinator.Lease lease = mock(ProtectionTargetCoordinator.Lease.class);
+        java.util.concurrent.atomic.AtomicBoolean targetLeaseAcquired = new java.util.concurrent.atomic.AtomicBoolean();
+        java.util.concurrent.atomic.AtomicBoolean cancelStartedWithoutTargetLease = new java.util.concurrent.atomic.AtomicBoolean();
+        when(targets.acquire(eq(1L), any(QuantPosition.class), eq("FIRST_TP"))).thenAnswer(call -> {
+            targetLeaseAcquired.set(true);
+            return lease;
+        });
+        when(lease.state()).thenReturn(new ProtectionTargetCoordinator.State(0, 0, 0, null, null, null, null, null, null));
+        doAnswer(call -> {
+            if (!targetLeaseAcquired.get()) {
+                cancelStartedWithoutTargetLease.set(true);
+            }
+            return null;
+        }).when(gateway).cancelProtectionOrder(any());
+        when(mapper.selectList(any())).thenReturn(List.of(local));
+        when(gateway.queryProtectionOrder(any(), eq(55L), eq(local.getClientOrderId()), eq("BTCUSDT"), any()))
+            .thenReturn(snapshot(local, 55L, "CANCELED", BigDecimal.ZERO));
+
+        ProtectionOrderService coordinatedService = new ProtectionOrderService(gateway, mapper, execution, targets);
+        coordinatedService.setLiveOrderDispatcher(dispatcher);
+        coordinatedService.setExchangeTradingRuleCache(new org.dromara.quant.exchange.ExchangeTradingRuleCache(gateway));
+
+        assertTrue(coordinatedService.quiesceCycleProtections(1L, position));
+
+        assertFalse(cancelStartedWithoutTargetLease.get(), "必须先取得保护目标租约，再向交易所发送撤单");
+        verify(targets).acquire(eq(1L), any(QuantPosition.class), eq("FIRST_TP"));
+        verify(lease).close();
+        verify(dispatcher).acknowledged(any(LiveOrderDispatcher.Ticket.class), eq(55L));
+    }
+
     private List<QuantProtectionOrder> selectedStops(org.mockito.invocation.InvocationOnMock call, List<QuantProtectionOrder> rows) {
         var query = call.<com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<QuantProtectionOrder>>getArgument(0);
         String sql = query.getSqlSegment();

@@ -2164,7 +2164,7 @@ public class ProtectionOrderService {
                 position.getId()).eq(QuantProtectionOrder::getPositionCycleKey, position.getProtectionCycleKey()).in(QuantProtectionOrder::getProtectionType, "HARD_STOP",
                 "LOCAL_STOP", "SYMBOL_STOP", "FIRST_TP", "STEP_TP").in(QuantProtectionOrder::getStatus, statuses));
         for (QuantProtectionOrder order : orders) {
-            if (!cancelProtected(credentialId, order, true, Set.of("CANCELED", "EXPIRED", "REJECTED", "FINISHED"), false)) {
+            if (!cancelOne(credentialId, order, true)) {
                 return false;
             }
         }
