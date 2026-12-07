@@ -2008,6 +2008,71 @@ class StrategyRuntimeSafetyTest {
         }
     }
 
+    @Test
+    void unknownManualCloseReconcilesExactConcurrentProtectionFillWithoutClearingManualGate() throws Exception {
+        Fixture f = fixture();
+        try {
+            var state = (QuantStrategyPositionState) ReflectionTestUtils.getField(f.runtime, "state");
+            state.setStatus("EXIT_PENDING");
+            state.setDirection("LONG");
+            state.setPositionId(4L);
+            state.setPositionCycleKey("cycle");
+            state.setPositionQty(BigDecimal.ONE);
+            state.setEntryPrice(new BigDecimal("100"));
+            state.setPendingAction("MANUAL_CLOSE");
+            state.setPendingOrderId(55L);
+            state.setPendingClientOrderId("manual-close-client");
+            state.setPendingIdempotencyKey("manual-close-key");
+            state.setOtherRecoveryRequired(true);
+            state.setOtherUnsafeRecovery(true);
+            state.setRecoveryRequired(true);
+            state.setUnsafeRecovery(true);
+            configureFreshPosition(f, new BigDecimal("0.7"));
+
+            var credential = (QuantCredential) ReflectionTestUtils.getField(f.runtime, "credential");
+            var execution = new QuantExecutionRecord();
+            execution.setId(91L);
+            execution.setExecutionStatus("UNKNOWN");
+            execution.setCreatedAt(java.time.LocalDateTime.now(java.time.ZoneOffset.UTC).minusSeconds(2));
+            var executionService = (org.dromara.quant.execution.TradeExecutionApplicationService)
+                ReflectionTestUtils.getField(f.service, "executionService");
+            when(executionService.toCredential(any())).thenReturn(new ExchangeGateway.Credential("", "", "", "LIVE"));
+            var fill = new org.dromara.quant.protection.ProtectionOrderJournalService.ConfirmedProtectionFill(
+                new BigDecimal("0.3"), new BigDecimal("99"), Instant.now(), List.of(903L));
+            when(f.protection.confirmedFillSince(eq(credential.getId()), any(QuantPosition.class),
+                eq(execution.getCreatedAt()), eq(new BigDecimal("0.3")))).thenReturn(fill);
+            var notifications = (org.dromara.quant.notification.QuantTradeNotificationService)
+                ReflectionTestUtils.getField(f.service, "notificationService");
+
+            ReflectionTestUtils.invokeMethod(f.service, "applyPendingExecution", f.runtime, execution, null,
+                List.of(new ExchangeGateway.PositionSnapshot("BTCUSDT", "LONG", new BigDecimal("0.7"),
+                    new BigDecimal("100"), new BigDecimal("100"), BigDecimal.ZERO, BigDecimal.ZERO,
+                    BigDecimal.TEN, 10, null, null)));
+
+            assertEquals("EXIT_PENDING", state.getStatus());
+            assertEquals("MANUAL_CLOSE", state.getPendingAction());
+            assertEquals(55L, state.getPendingOrderId());
+            assertEquals("manual-close-client", state.getPendingClientOrderId());
+            assertEquals(new BigDecimal("0.7"), state.getPositionQty());
+            assertEquals(new BigDecimal("0.7"), ((QuantPosition) ReflectionTestUtils.getField(f.runtime, "position")).getQuantity());
+            assertTrue(state.getOtherRecoveryRequired());
+            assertTrue(state.getOtherUnsafeRecovery());
+            assertTrue(state.getRecoveryRequired());
+            assertTrue(state.getUnsafeRecovery());
+            verify(f.protection).confirmedFillSince(eq(credential.getId()), argThat(position ->
+                Long.valueOf(4L).equals(position.getId()) && "cycle".equals(position.getProtectionCycleKey())
+                    && "BTCUSDT".equals(position.getSymbol()) && "LONG".equals(position.getPositionSide())),
+                eq(execution.getCreatedAt()), eq(new BigDecimal("0.3")));
+            verify(notifications).notifyCloseByProtectionOrders(any(), any(), eq(1L), eq("cycle"), eq("BTCUSDT"),
+                eq("LONG"), eq(new BigDecimal("0.3")), eq(new BigDecimal("100")), eq(List.of(903L)),
+                any(), any(), any(), any(), eq("EXCHANGE_PROTECTION"), any(), any());
+            verify(notifications, never()).notifyCloseByOrder(any(), any(), any(), any(), any(), any(), any(), any(),
+                any(), any(), any(), any(), any(), any());
+        } finally {
+            f.service.destroy();
+        }
+    }
+
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(strings = {"FILLED", "CANCELED"})
     void nonManualExitCannotAbsorbConcurrentProtectionDecrease(String status) throws Exception {
