@@ -10,6 +10,8 @@ import org.dromara.quant.execution.StrictBinanceTradeCollector;
 import org.dromara.quant.execution.StrictBinanceIncomeCollector;
 import org.dromara.quant.execution.StrategyFillJournalService;
 import org.dromara.quant.finance.mapper.QuantFinancialEventMapper;
+import org.dromara.quant.finance.domain.QuantFinancialEvent;
+import org.dromara.quant.finance.domain.vo.QuantFinancialEventVo;
 import org.dromara.quant.order.mapper.QuantOrderMapper;
 import org.dromara.quant.position.mapper.QuantPositionMapper;
 import org.dromara.quant.protection.mapper.QuantProtectionOrderMapper;
@@ -177,6 +179,69 @@ class TradingReconciliationTransactionTest {
         service().reconcileCredential(credential(), 24);
 
         verify(incomeCursorService).advance(eq(1L), any(java.time.LocalDateTime.class));
+    }
+
+    @Test
+    void financialEventInsertCommitsBeforeIncomeCursorAdvancesAndLeavesUnknownStrategyAttributionNull() {
+        stubCommonFacts();
+        Instant eventTime = Instant.now().minusSeconds(3600).truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
+        var income = new ExchangeGateway.IncomeSnapshot("BTCUSDT", "FUNDING_FEE",
+            new BigDecimal("-0.125"), "USDT", 8801L, "funding", eventTime);
+        when(gateway.queryIncomeHistory(any(), isNull(), isNull(), any(), anyLong())).thenReturn(List.of(income));
+        doAnswer(invocation -> {
+            assertTrue(TransactionSynchronizationManager.isActualTransactionActive());
+            return 1;
+        }).when(finance).insert(any(QuantFinancialEvent.class));
+        doAnswer(invocation -> {
+            assertTrue(TransactionSynchronizationManager.isActualTransactionActive());
+            return null;
+        }).when(incomeCursorService).advance(eq(1L), any(java.time.LocalDateTime.class));
+
+        service().reconcileCredential(credential(), 24);
+
+        var event = org.mockito.ArgumentCaptor.forClass(QuantFinancialEvent.class);
+        var sequence = inOrder(finance, incomeCursorService);
+        sequence.verify(finance).insert(event.capture());
+        sequence.verify(incomeCursorService).advance(eq(1L), any(java.time.LocalDateTime.class));
+        assertEquals(1L, event.getValue().getCredentialId());
+        assertEquals("BTCUSDT", event.getValue().getSymbol());
+        assertEquals("FUNDING_FEE", event.getValue().getEventType());
+        assertEquals(0, new BigDecimal("-0.125").compareTo(event.getValue().getAmount()));
+        assertEquals("USDT", event.getValue().getAsset());
+        assertEquals(8801L, event.getValue().getExchangeTransactionId());
+        assertEquals(StrictBinanceIncomeCollector.identityKey(income), event.getValue().getEventIdentityKey());
+        assertNull(event.getValue().getStrategyId());
+        assertNull(event.getValue().getStrategyInstanceId());
+    }
+
+    @Test
+    void conflictingFinancialEventIsRecordedAsDegradedAndDoesNotAdvanceIncomeCursor() {
+        stubCommonFacts();
+        Instant eventTime = Instant.now().minusSeconds(3600).truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
+        var income = new ExchangeGateway.IncomeSnapshot("BTCUSDT", "COMMISSION",
+            new BigDecimal("-0.125"), "USDT", 8802L, "commission", eventTime);
+        var existing = new QuantFinancialEventVo();
+        existing.setId(99L);
+        existing.setCredentialId(1L);
+        existing.setSymbol("BTCUSDT");
+        existing.setEventType("COMMISSION");
+        existing.setAmount(new BigDecimal("-0.100"));
+        existing.setAsset("USDT");
+        existing.setExchangeTransactionId(8802L);
+        existing.setInfo("commission");
+        existing.setEventTime(java.time.LocalDateTime.ofInstant(eventTime, java.time.ZoneOffset.UTC));
+        when(gateway.queryIncomeHistory(any(), isNull(), isNull(), any(), anyLong())).thenReturn(List.of(income));
+        when(finance.selectVoOne(any())).thenReturn(existing);
+
+        assertDoesNotThrow(() -> service().reconcileCredential(credential(), 24));
+
+        var reconcile = org.mockito.ArgumentCaptor.forClass(org.dromara.quant.reconcile.domain.QuantReconcileRecord.class);
+        verify(records).insert(reconcile.capture());
+        assertEquals("DEGRADED", reconcile.getValue().getResult());
+        assertTrue(reconcile.getValue().getDetailJson().contains("\"financialLedgerConflict\":true"));
+        verify(finance, never()).insert(any(QuantFinancialEvent.class));
+        verify(finance, never()).updateById(any(QuantFinancialEvent.class));
+        verifyNoInteractions(incomeCursorService);
     }
 
     @Test
