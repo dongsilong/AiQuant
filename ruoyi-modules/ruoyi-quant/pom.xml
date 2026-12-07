@@ -197,6 +197,7 @@
                                 <testInclude>**/StrategyFillAuditServiceTest.java</testInclude>
                                 <testInclude>**/StrategyFillJournalServiceTest.java</testInclude>
                                 <testInclude>**/StrategyFillReplayServiceTest.java</testInclude>
+                                <testInclude>**/TradingReconciliationTransactionTest.java</testInclude>
                                 <testInclude>**/StrategyPositionReviewServiceTest.java</testInclude>
                                 <testInclude>**/StrategyPositionReviewExecutionServiceTest.java</testInclude>
                                 <testInclude>**/StrategyPositionReviewMySqlIntegrationTest.java</testInclude>
