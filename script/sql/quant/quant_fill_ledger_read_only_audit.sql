@@ -118,6 +118,8 @@ ORDER BY j.credential_id, j.exchange_trade_id;
 -- F. Raw fill status backlog and missing financial-fact counts.
 -- NULL is UNKNOWN, never an implicit zero; fee totals must remain grouped by asset.
 SELECT attribution_status, COUNT(*) AS fill_count,
+       SUM(quantity IS NULL) AS missing_quantity,
+       SUM(price IS NULL) AS missing_price,
        SUM(commission IS NULL) AS missing_commission,
        SUM(commission_asset IS NULL) AS missing_commission_asset,
        SUM(realized_pnl IS NULL) AS missing_realized_pnl,
