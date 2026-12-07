@@ -129,7 +129,7 @@ public class TradeCycleProjectionService {
             int completed = transaction.execute(status -> mapper.completeGenerationProjection(
                 lease.credentialId(), lease.symbol(), lease.generation(), lease.dirtyVersion(), lease.token(),
                 summary.incompleteCount(), summary.inferredCount()));
-            if (completed == null || completed != 1) {
+            if (completed != 1) {
                 throw new IllegalStateException("交易周期 staging 代未能通过版本和租约 fencing，活动代保持不变");
             }
         } catch (RuntimeException failure) {
