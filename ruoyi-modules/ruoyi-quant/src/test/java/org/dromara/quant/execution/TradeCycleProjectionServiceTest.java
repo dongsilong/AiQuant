@@ -92,11 +92,11 @@ class TradeCycleProjectionServiceTest {
         });
         when(mapper.upsertGenerationCycle(any(TradeCycleRecord.class), eq(1L))).thenAnswer(call -> {
             assertTrue(TransactionSynchronizationManager.isActualTransactionActive());
-            return 1;
+            return 2;
         });
         when(mapper.upsertGenerationCycleFill(any(TradeCycleFillRecord.class), eq(1L))).thenAnswer(call -> {
             assertTrue(TransactionSynchronizationManager.isActualTransactionActive());
-            return 1;
+            return 2;
         });
         when(mapper.completeGenerationProjection(eq(1L), eq("BTCUSDT"), eq(1L), eq(2L), anyString(), eq(0), eq(0)))
             .thenAnswer(call -> {
@@ -148,14 +148,15 @@ class TradeCycleProjectionServiceTest {
         stubClaimedScope();
         stubTwoSourcePages(sourceFill());
         when(mapper.renewProjectionBuild(eq(1L), eq("BTCUSDT"), eq(1L), eq(2L), anyString(), eq(180))).thenReturn(1);
-        when(mapper.upsertGenerationCycle(any(TradeCycleRecord.class), eq(1L))).thenReturn(0);
+        when(mapper.upsertGenerationCycle(any(TradeCycleRecord.class), eq(1L)))
+            .thenThrow(new IllegalStateException("staging database write failed"));
         when(mapper.releaseProjectionBuild(eq(1L), eq("BTCUSDT"), eq(1L), anyString(), anyString()))
             .thenReturn(1);
 
         service().projectPendingScopes();
 
         verify(mapper).releaseProjectionBuild(eq(1L), eq("BTCUSDT"), eq(1L), anyString(),
-            argThat(reason -> reason.contains("staging 汇总记录")));
+            argThat(reason -> reason.contains("staging database write failed")));
         verify(mapper, never()).upsertGenerationCycleFill(any(TradeCycleFillRecord.class), anyLong());
         verify(mapper, never()).completeGenerationProjection(anyLong(), anyString(), anyLong(), anyLong(),
             anyString(), anyInt(), anyInt());
