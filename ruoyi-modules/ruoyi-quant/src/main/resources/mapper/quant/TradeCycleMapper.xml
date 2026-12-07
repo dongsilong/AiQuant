@@ -195,7 +195,7 @@ LIMIT 1
 ]]></select>
 
 
-    <sql id="sourceFillProjectionBody"><![CDATA[ SELECT
+    <sql id="sourceFillProjectionColumns"><![CDATA[ SELECT
             t.id,
             t.credential_id AS credentialId,
             t.symbol,
@@ -248,7 +248,9 @@ LIMIT 1
                     AND o.position_side<>soi.position_side)
                 THEN 1 ELSE 0 END AS sourceConflict,
             COALESCE(t.strategy_instance_id,soi.strategy_instance_id,pre.strategy_instance_id,o.strategy_instance_id) AS strategyInstanceId
-        FROM quant_trade t
+]]></sql>
+
+    <sql id="sourceFillProjectionJoins"><![CDATA[
         LEFT JOIN quant_order o
             ON o.credential_id=t.credential_id
             AND o.symbol=t.symbol
@@ -296,6 +298,14 @@ LIMIT 1
             AND j.exchange_trade_id=t.exchange_trade_id
     ]]></sql>
 
+    <sql id="sourceFillProjectionBody">
+        <include refid="sourceFillProjectionColumns"/>
+        <![CDATA[
+        FROM quant_trade t
+        ]]>
+        <include refid="sourceFillProjectionJoins"/>
+    </sql>
+
     <select id="selectSourceFills" resultType="org.dromara.quant.account.domain.vo.TradeCycleSourceFill" timeout="15">
         <include refid="sourceFillProjectionBody"/>
         <![CDATA[
@@ -306,17 +316,27 @@ LIMIT 1
     </select>
 
     <select id="selectSourceFillsPage" resultType="org.dromara.quant.account.domain.vo.TradeCycleSourceFill" timeout="15">
-        <include refid="sourceFillProjectionBody"/>
+        <include refid="sourceFillProjectionColumns"/>
         <![CDATA[
-        WHERE t.credential_id=#{credentialId}
-          AND t.symbol=#{symbol}
+        FROM (
+            SELECT t.*
+            FROM quant_trade t
+            WHERE t.credential_id=#{credentialId}
+              AND t.symbol=#{symbol}
         ]]>
         <if test="lastTradeTime != null">
             AND (t.trade_time,t.exchange_trade_id,t.id)
                 > (#{lastTradeTime},#{lastExchangeTradeId},#{lastId})
         </if>
+        <![CDATA[
+            ORDER BY t.trade_time,t.exchange_trade_id,t.id
+            LIMIT #{limit}
+        ) t
+        ]]>
+        <include refid="sourceFillProjectionJoins"/>
+        <![CDATA[
         ORDER BY t.trade_time,t.exchange_trade_id,t.id
-        LIMIT #{limit}
+        ]]>
     </select>
 
     <delete id="deleteCycleFills" timeout="5"><![CDATA[
