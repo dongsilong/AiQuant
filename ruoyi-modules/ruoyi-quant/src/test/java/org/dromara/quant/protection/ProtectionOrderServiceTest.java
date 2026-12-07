@@ -594,7 +594,7 @@ class ProtectionOrderServiceTest {
         var coordinatedService = new ProtectionOrderService(gateway, mapper, execution, coordinator);
         coordinatedService.setLiveOrderDispatcher(dispatcher);
         when(mapper.selectList(any())).thenReturn(List.of(local));
-        when(gateway.queryProtectionOrder(any(), any(), any(), any(), any())).thenReturn(
+        when(gateway.queryProtectionOrder(any(), any(), any(), any(), org.mockito.ArgumentMatchers.<Long>nullable(Long.class))).thenReturn(
             new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 55L, "QHARD_test", "TRIGGERED", "BUY", "SHORT", "STOP_MARKET",
                 BigDecimal.ONE, new BigDecimal("99"), Instant.now(), null, true, false, 91L, new BigDecimal("98")));
         when(gateway.queryOrder(any(), eq("BTCUSDT"), eq(91L), isNull())).thenReturn(
@@ -1617,9 +1617,9 @@ class ProtectionOrderServiceTest {
         first.setClientOrderId("QFTP_first");
         first.setExchangeOrderId(56L);
         when(mapper.selectList(any())).thenReturn(List.of(hard, first));
-        when(gateway.queryProtectionOrder(any(), any(), eq(hard.getClientOrderId()), any(), any())).thenReturn(
+        when(gateway.queryProtectionOrder(any(), any(), eq(hard.getClientOrderId()), any(), org.mockito.ArgumentMatchers.<Long>nullable(Long.class))).thenReturn(
             snapshot(hard, 55L, "NEW", BigDecimal.ZERO), snapshot(hard, 55L, "CANCELED", BigDecimal.ZERO));
-        when(gateway.queryProtectionOrder(any(), any(), eq(first.getClientOrderId()), any(), any())).thenReturn(
+        when(gateway.queryProtectionOrder(any(), any(), eq(first.getClientOrderId()), any(), org.mockito.ArgumentMatchers.<Long>nullable(Long.class))).thenReturn(
             snapshot(first, 56L, "NEW", BigDecimal.ZERO));
 
         assertTrue(service.prepareLocalExit(1L, position, "HARD_STOP"));
@@ -1635,9 +1635,9 @@ class ProtectionOrderServiceTest {
         step.setClientOrderId("QFTP_step");
         step.setExchangeOrderId(56L);
         when(mapper.selectList(any())).thenReturn(List.of(hard, step));
-        when(gateway.queryProtectionOrder(any(), any(), eq(hard.getClientOrderId()), any(), any())).thenReturn(
+        when(gateway.queryProtectionOrder(any(), any(), eq(hard.getClientOrderId()), any(), org.mockito.ArgumentMatchers.<Long>nullable(Long.class))).thenReturn(
             snapshot(hard, 55L, "NEW", BigDecimal.ZERO));
-        when(gateway.queryProtectionOrder(any(), any(), eq(step.getClientOrderId()), any(), any())).thenReturn(
+        when(gateway.queryProtectionOrder(any(), any(), eq(step.getClientOrderId()), any(), org.mockito.ArgumentMatchers.<Long>nullable(Long.class))).thenReturn(
             snapshot(step, 56L, "NEW", BigDecimal.ZERO), snapshot(step, 56L, "CANCELED", BigDecimal.ZERO));
 
         assertTrue(service.prepareLocalExit(1L, position, "STEP_TP"));
@@ -1787,7 +1787,7 @@ class ProtectionOrderServiceTest {
         old.setQuantity(new BigDecimal(exchangeFilled));
         old.setExecutedQuantity(new BigDecimal(exchangeFilled));
         when(mapper.selectList(any())).thenAnswer(call -> selectedStops(call, List.of(old)));
-        when(gateway.queryProtectionOrder(any(), eq(55L), any(), any(), any())).thenReturn(new ExchangeGateway.ProtectionOrderSnapshot(
+        when(gateway.queryProtectionOrder(any(), eq(55L), any(), any(), org.mockito.ArgumentMatchers.<Long>nullable(Long.class))).thenReturn(new ExchangeGateway.ProtectionOrderSnapshot(
             "BTCUSDT", 55L, old.getClientOrderId(), "FINISHED", "SELL", "BOTH", "TAKE_PROFIT_MARKET", old.getQuantity(),
             new BigDecimal("101"), Instant.now(), new BigDecimal(exchangeFilled), true, false));
         var firstProfitRequest = new java.util.concurrent.atomic.AtomicReference<ExchangeGateway.ProtectionOrderRequest>();
@@ -1796,7 +1796,7 @@ class ProtectionOrderServiceTest {
             firstProfitRequest.set(request);
             return new ExchangeGateway.ProtectionOrderResult(66L, request.clientOrderId(), "NEW");
         });
-        when(gateway.queryProtectionOrder(any(), eq(66L), any(), any(), any())).thenAnswer(call -> {
+        when(gateway.queryProtectionOrder(any(), eq(66L), any(), any(), org.mockito.ArgumentMatchers.<Long>nullable(Long.class))).thenAnswer(call -> {
             ExchangeGateway.ProtectionOrderRequest request = firstProfitRequest.get();
             return new ExchangeGateway.ProtectionOrderSnapshot(request.symbol(), 66L, request.clientOrderId(), "NEW",
                 request.side(), request.positionSide(), request.orderType(), request.quantity(), request.stopPrice(),
@@ -2249,7 +2249,7 @@ class ProtectionOrderServiceTest {
         String sql = query.getSqlSegment();
         var values = query.getParamNameValuePairs().values();
         return rows.stream().filter(row -> values.contains(row.getProtectionType()))
-            .filter(row -> !sql.contains("status IN") || values.contains(row.getStatus()))
+            .filter(row -> !sql.contains("status IN") && !sql.contains("status =") || values.contains(row.getStatus()))
             .filter(row -> !sql.contains("id <>") || !values.contains(row.getId())).toList();
     }
 
