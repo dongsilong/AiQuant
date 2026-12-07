@@ -185,6 +185,13 @@ jobs:
           test "$(mysql --host=127.0.0.1 --user=root --batch --skip-column-names quantdb -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='quantdb' AND table_name IN ('quant_strategy_position_review_case','quant_strategy_position_review_audit')")" = "2"
 
           awk '/^CREATE TABLE `quant_protection_target`/ { copying=1 } copying { print } copying && /ROW_FORMAT = DYNAMIC;/ { found=1; exit } END { if (!found) exit 1 }' script/sql/quant/quant_db_表结构.sql | mysql --host=127.0.0.1 --user=root quantdb
+          if grep -Eq '^[[:space:]]*(INSERT|UPDATE|DELETE|ALTER|CREATE|DROP|REPLACE|TRUNCATE|CALL)[[:space:]]' script/sql/quant/quant_fill_ledger_read_only_audit.sql; then
+            echo "Cross-ledger audit must remain read-only"
+            exit 88
+          fi
+          test "$(grep -c "^SELECT '[A-I]:" script/sql/quant/quant_fill_ledger_read_only_audit.sql)" = "9"
+          grep -q "START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY" script/sql/quant/quant_fill_ledger_read_only_audit.sql
+          grep -q "^COMMIT;" script/sql/quant/quant_fill_ledger_read_only_audit.sql
           mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_fill_ledger_read_only_audit.sql > /tmp/quant-fill-ledger-audit.out
           if grep -q 'BTCUSDT' /tmp/quant-fill-ledger-audit.out; then
             cat /tmp/quant-fill-ledger-audit.out
