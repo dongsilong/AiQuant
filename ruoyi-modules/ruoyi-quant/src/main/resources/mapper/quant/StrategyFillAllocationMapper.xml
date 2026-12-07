@@ -7,6 +7,13 @@
 FROM quant_strategy_fill_allocation
 WHERE credential_id=#{credentialId} AND symbol=#{symbol}
   AND exchange_trade_id=#{tradeId}]]></select>
+    <select id="getAllocationForUpdate" resultType="map" timeout="3"><![CDATA[SELECT strategy_id, strategy_instance_id, exchange_order_id,
+       allocated_qty, allocated_price, allocated_fee, allocated_fee_asset, realized_pnl, side,
+       position_side, fill_role, position_cycle_key, CAST(trade_time AS CHAR(19)) AS trade_time
+FROM quant_strategy_fill_allocation
+WHERE credential_id=#{credentialId} AND symbol=#{symbol}
+  AND exchange_trade_id=#{tradeId}
+FOR UPDATE]]></select>
     <insert id="insertAllocation" timeout="3"><![CDATA[INSERT INTO quant_strategy_fill_allocation
   (credential_id,symbol,exchange_trade_id,exchange_order_id,strategy_id,
    strategy_instance_id,side,position_side,fill_role,position_cycle_key,
