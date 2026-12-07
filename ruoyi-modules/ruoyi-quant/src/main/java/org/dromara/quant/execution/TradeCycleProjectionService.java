@@ -122,11 +122,11 @@ public class TradeCycleProjectionService {
                         lease.dirtyVersion(), lease.token(), BUILD_LEASE_SECONDS) != 1) {
                         return false;
                     }
-                    for (TradeCycleRecord cycle : batch.changedCycles()) {
-                        mapper.upsertGenerationCycle(cycle, lease.generation());
+                    if (!batch.changedCycles().isEmpty()) {
+                        mapper.upsertGenerationCyclesBatch(batch.changedCycles(), lease.generation());
                     }
-                    for (TradeCycleFillRecord fill : batch.allocations()) {
-                        mapper.upsertGenerationCycleFill(fill, lease.generation());
+                    if (!batch.allocations().isEmpty()) {
+                        mapper.upsertGenerationCycleFillsBatch(batch.allocations(), lease.generation());
                     }
                     return true;
                 }));
