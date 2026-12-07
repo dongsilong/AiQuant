@@ -2261,6 +2261,17 @@ class StrategyRuntimeSafetyTest {
             verify(stateService, never()).markClosed(any());
             verify(f.protection, never()).cancelActiveProtectionOrders(any(), any(), anyBoolean());
 
+            // 仅有首轮 VERIFIED_ABSENCE_PENDING 标记，不代表第二轮完整历史核验已经完成。
+            ReflectionTestUtils.invokeMethod(f.service, "applyPendingExecution", f.runtime, execution, null,
+                flat, false, true, false, false);
+
+            assertFalse(absenceVerified.get());
+            assertEquals("EXIT_PENDING", state.getStatus());
+            assertEquals("MANUAL_CLOSE", state.getPendingAction());
+            verify(records, times(1)).recordVerifiedCloseAbsence(eq(execution), anyString(), any());
+            verify(stateService, never()).markClosed(any());
+
+            // 第二轮也必须明确确认历史订单不存在，服务层再依据至少一分钟的时间间隔执行 FAILED CAS。
             ReflectionTestUtils.invokeMethod(f.service, "applyPendingExecution", f.runtime, execution, null,
                 flat, false, true, false, true);
 
