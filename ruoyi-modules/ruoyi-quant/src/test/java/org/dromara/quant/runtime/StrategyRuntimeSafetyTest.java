@@ -2695,6 +2695,49 @@ class StrategyRuntimeSafetyTest {
     }
 
     @Test
+    void restartedUnknownManualClosePreservesOrderIdentityAndBothRecoverySources() throws Exception {
+        Fixture f = fixture();
+        try {
+            var state = (QuantStrategyPositionState) ReflectionTestUtils.getField(f.runtime, "state");
+            state.setStatus("EXIT_PENDING");
+            state.setPositionId(4L);
+            state.setPositionCycleKey("cycle");
+            state.setDirection("LONG");
+            state.setPositionQty(BigDecimal.ONE);
+            state.setPendingAction("MANUAL_CLOSE");
+            state.setPendingOrderId(55L);
+            state.setPendingClientOrderId("manual-close-client");
+            state.setPendingIdempotencyKey("manual-close-key");
+            state.setOtherRecoveryRequired(true);
+            state.setOtherUnsafeRecovery(true);
+            state.setProtectionRecoveryRequired(true);
+            state.setProtectionUnsafeRecovery(true);
+            state.setRecoveryRequired(true);
+            state.setUnsafeRecovery(true);
+            ((java.util.concurrent.atomic.AtomicBoolean) ReflectionTestUtils.getField(f.runtime, "reconciling")).set(true);
+
+            ReflectionTestUtils.invokeMethod(f.service, "resumeRecoveryIfNeeded", f.runtime);
+
+            assertEquals("EXIT_PENDING", state.getStatus());
+            assertEquals("MANUAL_CLOSE", state.getPendingAction());
+            assertEquals(55L, state.getPendingOrderId());
+            assertEquals("manual-close-client", state.getPendingClientOrderId());
+            assertEquals("manual-close-key", state.getPendingIdempotencyKey());
+            assertTrue(state.getOtherRecoveryRequired());
+            assertTrue(state.getOtherUnsafeRecovery());
+            assertTrue(state.getProtectionRecoveryRequired());
+            assertTrue(state.getProtectionUnsafeRecovery());
+            assertTrue(state.getRecoveryRequired());
+            assertTrue(state.getUnsafeRecovery());
+            assertTrue((boolean) ReflectionTestUtils.getField(f.runtime, "protectionDegraded"));
+            assertTrue(((java.util.concurrent.atomic.AtomicBoolean) ReflectionTestUtils.getField(f.runtime, "reconcileRequested")).get());
+        } finally {
+            ((java.util.concurrent.atomic.AtomicBoolean) ReflectionTestUtils.getField(f.runtime, "reconciling")).set(false);
+            f.service.destroy();
+        }
+    }
+
+    @Test
     void persistedPendingActionWithoutTimestampStartsFailClosedRecovery() throws Exception {
         Fixture f = fixture();
         try {
