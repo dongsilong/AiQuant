@@ -166,6 +166,22 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
         }
     }
 
+    private static Long tradeId(Object bean) {
+        String value = string(bean, "getTradeId");
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        try {
+            long tradeId = Long.parseLong(value);
+            if (tradeId <= 0) {
+                throw new IllegalStateException("Binance income response contains a non-positive tradeId");
+            }
+            return tradeId;
+        } catch (NumberFormatException ex) {
+            throw new IllegalStateException("Binance income response contains an invalid tradeId", ex);
+        }
+    }
+
     /**
      * 按主参数名、兼容别名和默认值读取 BigDecimal 参数。
      */
@@ -935,7 +951,7 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
             BigDecimal amount = item.getIncome() == null ? null : decimal(item.getIncome());
             Instant eventTime = item.getTime() == null ? null : Instant.ofEpochMilli(item.getTime());
             result.add(new IncomeSnapshot(item.getSymbol(), string(item, "getIncomeType"), amount, item.getAsset(), item.getTranId(), item.getInfo(),
-                eventTime, number(item, "getTradeId")));
+                eventTime, tradeId(item)));
         }
         return result;
     }
