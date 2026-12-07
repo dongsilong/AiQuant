@@ -98,6 +98,18 @@ public class StrictBinanceIncomeCollector {
         }
     }
 
+    private static boolean sameImmutableFacts(ExchangeGateway.IncomeSnapshot left,
+                                               ExchangeGateway.IncomeSnapshot right) {
+        return Objects.equals(left.symbol(), right.symbol())
+            && Objects.equals(left.incomeType(), right.incomeType())
+            && left.amount() != null && right.amount() != null && left.amount().compareTo(right.amount()) == 0
+            && Objects.equals(left.asset(), right.asset())
+            && Objects.equals(left.transactionId(), right.transactionId())
+            && Objects.equals(left.info(), right.info())
+            && left.time() != null && right.time() != null
+            && left.time().truncatedTo(ChronoUnit.SECONDS).equals(right.time().truncatedTo(ChronoUnit.SECONDS));
+    }
+
     private static String safeToken(String value) {
         if (value == null || value.isBlank()) return "<missing>";
         return value.replaceAll("[^A-Za-z0-9_.-]", "_");
@@ -138,7 +150,7 @@ public class StrictBinanceIncomeCollector {
             }
             String key = identityKey(item);
             ExchangeGateway.IncomeSnapshot previous = unique.putIfAbsent(key, item);
-            if (previous != null && !previous.equals(item)) {
+            if (previous != null && !sameImmutableFacts(previous, item)) {
                 throw new IllegalStateException("Conflicting Binance income fact across history windows: incomeType="
                     + item.incomeType() + ", transactionId=" + item.transactionId());
             }
