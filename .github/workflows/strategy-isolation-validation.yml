@@ -253,7 +253,7 @@ jobs:
             exit 1
           fi
           if [ "$generation_dictionary_count" != "3" ]; then
-            echo "InnoDB dictionary visibility does not match the three projection tables"
+            echo "InnoDB dictionary mismatch: user=$generation_current_user engine_count=$generation_engine_count dictionary_count=$generation_dictionary_count dictionary_names=$generation_dictionary_names"
             exit 1
           fi
           mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_cycle_generation_migration_test < script/sql/quant/quant_trade_cycle_generation_migration_preflight.sql > /tmp/quant-trade-cycle-generation-preflight.out
