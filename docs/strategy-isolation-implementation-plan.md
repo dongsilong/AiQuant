@@ -4043,3 +4043,107 @@ CI 链接：https://github.com/dongsilong/AiQuant/actions/runs/47783743040
 - 12 阶段整体实施进度：53.3%（按 12 阶段等权）。
 - 12 阶段整体验收进度：53.2%（按 12 阶段等权）。
 - 下一步继续 6C：核对 `quant_trade` 主成交记录与原始日志/策略分配的财务字段一致性、手续费资产和已实现盈亏补齐，再推进 6D；tradeId 唯一范围未证实前不修改现有唯一索引。
+
+
+## 5BR. 阶段 6C MySQL REPEATABLE READ 双连接验收与成交重放写放大修复（2026-12-07）
+
+### 一、最终 CI 验收
+
+- Run #906：ID `47808776430`，SHA `f70c8b95c11170b28b64939993538dfd51001776`，GitHub Actions `SUCCESS`。
+- 定向 Maven 回归：560/560 通过；Failures=0、Errors=0、Skipped=0；`BUILD SUCCESS`。
+- Java 25、Maven Wrapper、MySQL 8.4 schema 初始化、完整定向 Maven 步骤全部通过。
+- 本轮新增/修正的成交相关测试：
+
+| 测试类 | 通过数 | 重点覆盖 |
+|---|---:|---|
+| `StrategyFillRepeatableReadMySqlIntegrationTest` | 2/2 | 真实 MySQL 8.4、两个独立事务连接、REPEATABLE READ 快照后的唯一键竞争和 FOR UPDATE 当前读 |
+| `StrategyFillJournalMapperTest` | 1/1 | 原始日志完整 Mapper SQL、NULL 字段保留/补齐、FOR UPDATE 锁读和正式 DECIMAL(20,8) 精度 |
+| `StrategyFillJournalServiceTest` | 10/10 | 原始事实并发插入补齐、冲突隔离、完整重复成交不产生多余原始事实更新/行锁 |
+| `StrategyFillAllocationServiceTest` | 12/12 | 分配唯一键竞争、冲突胜出行校验、当前读 SQL 和 8 位价格/手续费/盈亏保真 |
+| `TradingReconciliationTransactionTest`（指定跨交易对用例） | 1/1 | 账户级 trade ID 唯一键跨 symbol 冲突隔离 |
+
+- 同一回归中，订单/保护和策略回归继续通过：`OrderLedgerMonotonicTest` 11/11、`LiveOrderDispatcherTest` 22/22、`StrategyOrderAcceptanceJournalTest` 4/4、`StrategyOrderIntentServiceTest` 8/8、`StrategyOrderCrashRecoveryServiceTest` 4/4、`ExecutionStatusTransitionTest` 5/5、`ProtectionOrderServiceTest` 143/143、`KlineSlopeRateStrategyTest` 33/33。
+- CI 链接：https://github.com/dongsilong/AiQuant/actions/runs/47808776430
+
+### 二、MySQL REPEATABLE READ 真实双连接验证
+
+新增文件：`ruoyi-modules/ruoyi-quant/src/test/java/org/dromara/quant/execution/StrategyFillRepeatableReadMySqlIntegrationTest.java`。
+
+测试使用 CI 的 MySQL 8.4 服务、两个独立线程/连接，并显式设置 `TransactionDefinition.ISOLATION_REPEATABLE_READ`：
+
+1. 成交原始日志：事务 T1 先按唯一键查询为空，建立一致性读快照；T2 插入并提交同一个 `credential_id + symbol + exchange_trade_id`；T1 再执行相同唯一键 INSERT，收到 DuplicateKeyException，之后使用 `selectByKeyForUpdate` 必须读取到 T2 已提交的胜出行。
+2. 策略分配账本：T1 先执行普通分配查询建立空快照；T2 插入并提交同一分配唯一键；T1 再 INSERT 收到 DuplicateKeyException，之后通过 `getAllocationForUpdate` 必须读到 T2 的胜出分配及原始周期/金额字段。
+
+本次两项真实 MySQL 测试均通过（2/2）。这验证的是 MySQL RR 下当前读可以看到一致性读快照之后提交的唯一键胜出行；它不是生产库历史数据核验，也不是高并发压力测试。
+
+### 三、正式 DDL 精度与测试夹具对齐
+
+- `StrategyFillJournalMapperTest` 的 H2 表由宽松的 `DECIMAL(32,16)` 改为正式脚本中的 `DECIMAL(20,8)`；现在加载真正的 `StrategyFillJournalMapper.xml`，实测原始插入、`enrichMissingFacts` 和 `selectByKeyForUpdate`。
+- `StrategyFillAllocationServiceTest` 的 H2 表由 `DECIMAL(38,16)` 改为正式脚本中的 `DECIMAL(20,8)`，并增加八位小数的数量、价格、手续费、已实现盈亏精度回放测试。
+- BigDecimal 数值比较使用 `compareTo`，不再因数据库 DECIMAL 返回 scale=8、而测试预期 scale 较短产生伪失败。
+- GitHub Actions MySQL 测试 schema 中，allocation 主键改为 AUTO_INCREMENT，journal 表补齐正式 Mapper 插入所需字段、精度、状态和 `created_at/updated_at`；对应集成测试的原始成交 seed 也写入必填时间。
+- 未修改正式 `quant_db_表结构.sql`，未新增或删除生产表、字段、索引、约束。
+
+### 四、完整重复成交的热路径优化
+
+文件：`ruoyi-modules/ruoyi-quant/src/main/java/org/dromara/quant/execution/StrategyFillJournalService.java`。
+
+- 之前的 `enrichExisting` 对每次完整、相同的重复成交都执行一次 `UPDATE ... SET updated_at=UTC_TIMESTAMP(3)`，随后再执行 `SELECT ... FOR UPDATE`；即使没有任何 NULL 字段需要补齐，也会把幂等只读重复核对变成写操作和行锁竞争。
+- 现在增加 `hasMissingFacts`：先比对已有字段冲突；若所有可用字段都已持久化，直接返回现有原始事实，不执行空补齐 UPDATE，也不执行额外的 FOR UPDATE 当前读。
+- 仅当数据库存在 NULL 字段且本次快照能提供对应值时，才执行受字段一致性条件保护的 `COALESCE` 补齐，并通过 FOR UPDATE 读回最新事实后再次核对。
+- 新增 `exactDuplicateReplayDoesNotRewriteRawFactsOrAcquireLock`，验证完整重复成交不会触发原始事实更新、锁读或重复插入。
+- 此优化不改变 `WAITING_ORDER/PENDING_FACTS/ATTRIBUTED/CONFLICT` 的状态转换，也不允许已有非空事实被覆盖。
+
+### 五、当前文件变更
+
+| 文件 | 变更 |
+|---|---|
+| `ruoyi-modules/ruoyi-quant/src/main/java/org/dromara/quant/execution/StrategyFillJournalService.java` | 完整重复原始成交跳过空补齐写和多余锁读；真实缺失字段时仍锁读核验 |
+| `ruoyi-modules/ruoyi-quant/src/test/java/org/dromara/quant/execution/StrategyFillRepeatableReadMySqlIntegrationTest.java` | 新增真实 MySQL RR 双连接竞争集成测试 |
+| `ruoyi-modules/ruoyi-quant/src/test/java/org/dromara/quant/execution/mapper/StrategyFillJournalMapperTest.java` | 加载真实 Mapper XML，按正式 DDL 精度验证原始事实锁读和补齐 |
+| `ruoyi-modules/ruoyi-quant/src/test/java/org/dromara/quant/execution/StrategyFillJournalServiceTest.java` | 验证完整重复事实不产生多余写锁 |
+| `ruoyi-modules/ruoyi-quant/src/test/java/org/dromara/quant/execution/StrategyFillAllocationServiceTest.java` | 按正式 DDL 精度验证分配金额保真 |
+| `ruoyi-modules/ruoyi-quant/src/test/java/org/dromara/quant/execution/StrategyPositionReviewMySqlIntegrationTest.java` | 适配原始成交日志表必填 created_at/updated_at |
+| `ruoyi-modules/ruoyi-quant/pom.xml` | 把新的 MySQL RR 集成测试加入 profile |
+| `.github/workflows/strategy-isolation-validation.yml` | 把新的 MySQL RR 集成测试加入定向执行清单，并补齐 MySQL 测试表结构 |
+
+### 六、仍未关闭的 6C 风险
+
+1. `quant_trade` 目前账户级唯一键仍为 `(credential_id, exchange_trade_id)`；Binance 官方 USDⓈ-M Account Trade List 文档没有明确承诺 trade ID 的账户全局唯一范围。现有跨 symbol 冲突隔离保留，不修改唯一索引。
+2. 尚未连接用户生产数据库，未核验历史数据中相同账户相同 tradeId 跨 symbol 的实际数量、原始日志 CONFLICT 积压、主成交与分配金额差异。
+3. 本轮 8 位精度测试验证了正式 DDL 可保留 8 位小数，但不是 Binance commission/realizedPnl 最大 scale 的官方契约证明；超过现有列精度的实际交易样本仍需核验，不能仅凭价格 tick / 数量 step 推断所有财务字段精度。
+4. 已验证 MySQL RR 两种唯一键竞争当前读的代表性双连接竞态，但不是高并发压力测试；生产多节点压力和跨账本真实数据对账仍需在后续验收中覆盖。
+
+### 七、更新后的阶段 6 子任务进度
+
+| 子任务 | 工作内容 | 实施进度 | 验收进度 | 状态 |
+|---|---|---:|---:|---|
+| 6A | 订单、成交、执行记录、周期和日志数据模型/调用链盘点 | 100% | 100% | 已完成 |
+| 6B | 订单身份、幂等、受理/UNKNOWN、状态单调性及部分成交 | 100% | 100% | 已完成（Run #862） |
+| 6C | 原始成交、不可变成交、重复去重与策略归属 | 40% | 40% | 完成本轮真实 MySQL RR 当前读与 DDL 精度验收；历史/跨账本核验继续 |
+| 6D | 交易周期投影、重建、历史对账和游标恢复 | 0% | 0% | 未开始 |
+| 6E | 财务事件、决策日志、执行事实日志职责边界 | 0% | 0% | 未开始 |
+| 6F | 阶段 6 数据兼容、集成回归及最终验收 | 0% | 0% | 未开始 |
+
+### 最新全部 12 阶段进度
+
+| 阶段 | 工作内容 | 实施进度 | 验收进度 | 状态 |
+|---|---|---:|---:|---|
+| 0 | 基线盘点 | 100% | 100% | 已完成 |
+| 1 | 分支与回归保护 | 100% | 100% | 已完成 |
+| 2 | 策略边界与最小契约 | 100% | 100% | 已完成 |
+| 3 | 统一开仓生命周期 | 100% | 100% | 已完成 |
+| 4 | 统一平仓生命周期 | 100% | 100% | 已完成 |
+| 5 | 保护单执行与管理 | 100% | 100% | 已完成（Run #845） |
+| 6 | 订单、成交、账本和日志 | 40.0% | 40.0% | 进行中；6A、6B 完成，6C 部分完成 |
+| 7 | 统一通知 | 0% | 0% | 未开始 |
+| 8 | 公共恢复与策略恢复 | 0% | 0% | 未开始 |
+| 9 | 后端策略隔离收口 | 0% | 0% | 未开始 |
+| 10 | UI 适配 | 0% | 0% | 未开始 |
+| 11 | 全量测试与上线验收 | 0% | 0% | 未开始 |
+
+- 阶段 5：实施 100.0%，验收 100.0%。
+- 阶段 6：实施 40.0%，验收 40.0%。
+- 12 阶段整体实施进度：53.3%（按 12 阶段等权）。
+- 12 阶段整体验收进度：53.3%（按 12 阶段等权）。
+- 下一步继续 6C：核验 `quant_trade`、原始成交日志和策略分配账本之间的金额/手续费资产/已实现盈亏跨表一致性，以及未知财务字段补齐的历史路径；之后再推进 6D。Trade ID 唯一范围和生产历史数据未证明前，不做猜测性索引调整。
