@@ -206,6 +206,66 @@ jobs:
                fill_role,position_side,allocated_quantity,price,trade_time)
           VALUES (81,71,7,'BTCUSDT',901,1001,0,'OPEN','LONG',1,100,'2026-12-07 00:00:00.000');
           SQL
+
+          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_cycle_generation_migration_test \
+            < script/sql/quant/quant_trade_cycle_generation_migration_preflight.sql \
+            > /tmp/quant-trade-cycle-generation-preflight.out
+          if grep -Eq 'BLOCK|CHECK_TABLE_ENGINE_OR_PRIVILEGE' /tmp/quant-trade-cycle-generation-preflight.out; then
+            cat /tmp/quant-trade-cycle-generation-preflight.out
+            echo "Trade-cycle generation migration preflight did not pass"
+            exit 1
+          fi
+          if [ "$(grep -c '[[:space:]]OK          mysql --host=127.0.0.1 --user=root quant_cycle_generation_migration_test < script/sql/quant/V20261207_02__trade_cycle_projection_generation.sql
+
+          test "$(mysql --host=127.0.0.1 --user=root --batch --skip-column-names quant_cycle_generation_migration_test -e "SELECT CONCAT(active_projection_generation,'|',next_projection_generation,'|',COALESCE(build_generation,'NULL'),'|',dirty_version,'|',projected_version,'|',projection_status) FROM quant_trade_cycle_scope WHERE credential_id=7 AND symbol='BTCUSDT'")" = "0|1|NULL|4|4|READY"
+          test "$(mysql --host=127.0.0.1 --user=root --batch --skip-column-names quant_cycle_generation_migration_test -e "SELECT CONCAT(projection_generation,'|',cycle_key) FROM quant_trade_cycle WHERE id=71")" = "0|legacy-cycle-key"
+          test "$(mysql --host=127.0.0.1 --user=root --batch --skip-column-names quant_cycle_generation_migration_test -e "SELECT CONCAT(projection_generation,'|',exchange_trade_id) FROM quant_trade_cycle_fill WHERE id=81")" = "0|901"
+          test "$(mysql --host=127.0.0.1 --user=root --batch --skip-column-names quant_cycle_generation_migration_test -e "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='quant_cycle_generation_migration_test' AND ((table_name='quant_trade_cycle_scope' AND column_name IN ('active_projection_generation','next_projection_generation','build_generation','build_dirty_version','build_token','build_lease_until')) OR (table_name IN ('quant_trade_cycle','quant_trade_cycle_fill') AND column_name='projection_generation'))")" = "8"
+          test "$(mysql --host=127.0.0.1 --user=root --batch --skip-column-names quant_cycle_generation_migration_test -e "SELECT COUNT(DISTINCT index_name) FROM information_schema.statistics WHERE table_schema='quant_cycle_generation_migration_test' AND index_name IN ('uk_quant_trade_cycle_generation_key','uk_quant_trade_cycle_fill_generation')")" = "2"
+          test "$(mysql --host=127.0.0.1 --user=root --batch --skip-column-names quant_cycle_generation_migration_test -e "SELECT COUNT(*) FROM information_schema.statistics WHERE table_schema='quant_cycle_generation_migration_test' AND index_name IN ('uk_quant_trade_cycle_key','uk_quant_trade_cycle_fill')")" = "0"
+
+          mysql --host=127.0.0.1 --user=root quant_cycle_generation_migration_test -e "INSERT INTO quant_trade_cycle (id,cycle_key,credential_id,symbol,projection_generation,position_side,status,reconstruction_source,reconciliation_status,opened_at) VALUES (72,'legacy-cycle-key',7,'BTCUSDT',1,'LONG','OPEN','EXCHANGE','VERIFIED','2026-12-07 00:00:00.000')"
+          mysql --host=127.0.0.1 --user=root quant_cycle_generation_migration_test -e "INSERT INTO quant_trade_cycle (id,cycle_key,credential_id,symbol,projection_generation,position_side,status,reconstruction_source,reconciliation_status,opened_at) VALUES (74,'legacy-cycle-key',8,'ETHUSDT',0,'LONG','OPEN','EXCHANGE','VERIFIED','2026-12-07 00:00:00.000')"
+          mysql --host=127.0.0.1 --user=root quant_cycle_generation_migration_test -e "INSERT INTO quant_trade_cycle_fill (id,cycle_id,credential_id,symbol,projection_generation,exchange_trade_id,exchange_order_id,allocation_seq,fill_role,position_side,allocated_quantity,price,trade_time) VALUES (82,72,7,'BTCUSDT',1,901,1001,0,'OPEN','LONG',1,100,'2026-12-07 00:00:00.000')"
+          if mysql --host=127.0.0.1 --user=root quant_cycle_generation_migration_test -e "INSERT INTO quant_trade_cycle (id,cycle_key,credential_id,symbol,projection_generation,position_side,status,reconstruction_source,reconciliation_status) VALUES (73,'legacy-cycle-key',7,'BTCUSDT',1,'LONG','OPEN','EXCHANGE','VERIFIED')" >/tmp/quant-cycle-generation-duplicate.out 2>&1; then
+            echo "Generation-scoped cycle uniqueness did not reject a duplicate key in the same generation"
+            exit 1
+          fi
+          if ! grep -q "ERROR 1062" /tmp/quant-cycle-generation-duplicate.out; then
+            cat /tmp/quant-cycle-generation-duplicate.out
+            echo "Cycle duplicate was rejected for a reason other than the generation-scoped unique key"
+            exit 1
+          fi
+          if mysql --host=127.0.0.1 --user=root quant_cycle_generation_migration_test -e "INSERT INTO quant_trade_cycle_fill (id,cycle_id,credential_id,symbol,projection_generation,exchange_trade_id,exchange_order_id,allocation_seq,fill_role,position_side,allocated_quantity,price,trade_time) VALUES (83,72,7,'BTCUSDT',1,901,1001,0,'OPEN','LONG',1,100,'2026-12-07 00:00:00.000')" >/tmp/quant-cycle-fill-generation-duplicate.out 2>&1; then
+            echo "Duplicate trade allocation inside one generation unexpectedly succeeded"
+            exit 1
+          fi
+          if ! grep -q "ERROR 1062" /tmp/quant-cycle-fill-generation-duplicate.out; then
+            cat /tmp/quant-cycle-fill-generation-duplicate.out
+            echo "Fill duplicate was rejected for a reason other than the generation-scoped unique key"
+            exit 1
+          fi
+
+      - name: Compile and run strategy market-data tests
+        env:
+          QUANT_MYSQL_URL: jdbc:mysql://127.0.0.1:3306/quantdb?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC
+          QUANT_MYSQL_USER: root
+          QUANT_MYSQL_PASSWORD: root
+        run: >
+          bash ./mvnw -B
+          -pl ruoyi-modules/ruoyi-quant -am
+          -Pstrategy-market-data-contract-tests
+          -Dmaven.test.skip=false
+          -DskipTests=false
+          -Dtest=TradeCycleProjectionMySqlIntegrationTest,TradeCycleProjectionServiceTest,TradeCycleAssemblerTest,TradeCycleMapperSqlContractTest,StrategyFillSyncCursorServiceTest,StrategyFillSyncCursorMapperTest,ManualCloseReservationMySqlIntegrationTest,TradeExecutionApplicationServiceTest,UnifiedTradeExecutionServiceTest#testnetReservedCloseRechecksRuntimeLeaseAtFinalDispatchBoundary,BinanceGatewayAdapterTest,QuantityNormalizerTest,StrategyPositionReviewExecutionServiceTest,StrategyPositionReviewMySqlIntegrationTest,StrategyFillAllocationServiceTest,StrategyFillAuditServiceTest,StrategyFillJournalServiceTest,StrategyFillJournalMapperTest,StrategyFillRepeatableReadMySqlIntegrationTest,StrategyFillReplayServiceTest,TradingReconciliationTransactionTest#accountWideTradeIdCollisionAcrossSymbolsQuarantinesLiveFillWithoutOverwritingWinner+commissionAssetAndRealizedPnlConflictsAreQuarantinedWithoutUpdatingMainTradeLedger+persistsTenDecimalFinancialFactsInMainTradeLedgerWithoutRounding+periodicFillHistoryBackfillsFromLastCompleteCursorInSixDayWindows+fillCursorOlderThanExchangeRetentionIsNotAdvancedOrQueried,StrategyPositionReviewServiceTest,RecoverySourceMapperTest,RecoverySourceMySqlIntegrationTest,RecoverySourceSchemaContractTest,StrategyPositionStateServiceTest,PaperCloseSettlementTransactionTest,PaperCloseRecoveryClaimMapperTest,ManualCloseDispatchBoundaryTest,ConfirmedOpenExecutionTest,ConfirmedOpenNotificationTest,OneMinuteMovingAverageTest,StrategyMarketDataContractTest,ExecutionRecordServiceTest,StrategyManualCloseReservationServiceTest,ExecutionRecoveryValidationTest,OrderLedgerMonotonicTest,LiveOrderDispatcherTest,StrategyOrderAcceptanceJournalTest,StrategyOrderIntentServiceTest,StrategyOrderCrashRecoveryServiceTest,ExecutionStatusTransitionTest,ExecutionRecoveryServiceTest,TestnetOpenNotExecutedRecoveryServiceTest,ConfirmedOpenOrderValidationTest,PaperTradingServiceTest,ConfirmedCloseExecutionTest,CloseNotificationEventTest,QuantTradeNotificationServiceTest#protectionCloseWithoutJournaledChildOrderIsPersistedForResolution+failedSystemMessageIsPersistedForRetryInsteadOfMarkedSent+positionReconciliationNotificationContainsNoEstimatedClosePriceOrPnl+positionReconciliationNotificationUsesOutboxUniqueKeyOnReplay+positionReconciliationNotificationOutboxFailureDoesNotEscapeToReconciliationCaller+verifiedProtectionChildOrdersCreateIndependentIdempotentCloseFacts+singleProtectionChildCloseUsesChildScopedEventKey,StrategyRuntimeSafetyTest#confirmedPartialCloseUsesSharedPostCloseStateTransition+protectionCleanupRetryKeepsGateWhenExchangeAlgoQueryFails+partialPositionReconciliationUpdatesRemainingQuantityWithoutChangingInitialQuantity+externalPartialDecreasePersistsIdempotentPositionFactWithoutInventingFillPrice+staleProtectionSyncRepeatsWithLatestPartialPositionQuantity+unverifiedPositionReconciliationPersistsUnsafeRecoveryGate+persistedOpenPositionRecoveryFlagBlocksEntryWithoutRuntimeDegradedFlag+persistedProtectionRecoveryFlagsRestoreRuntimeDegradedAfterRestart+restartedUnknownManualClosePreservesOrderIdentityAndBothRecoverySources+recoveredProtectionSyncClearsOnlyProtectionRecoverySource+confirmedFullCloseCleansProtectionBeforeMarkingStateClosed+failedFullCloseProtectionCleanupKeepsRecoveryBlockAfterConfirmedFlat+closedProtectionCleanupRequiresProtectionRecoverySourceNotOrdinaryRecovery+closingRuntimeCannotReleaseLeaseBeforeManualCloseTaskFinishes+reservedManualCloseRequiresFreshPositionIdentityAndExactQuantityBeforeDispatch+reservedManualCloseRejectsStaleExchangeQuantityBeforeOrderSubmission+filledManualCloseAttributesConcurrentProtectionFillSeparately+filledManualCloseKeepsRecoveryGateWhenConcurrentProtectionFillIsUnattributed+canceledManualCloseWithZeroFillCanRecoverExactProtectionFill+unknownManualCloseReconcilesExactConcurrentProtectionFillWithoutClearingManualGate+unknownManualCloseRequiresVerifiedAbsenceAndExactFullProtectionFillBeforeClosing+unknownManualCloseRequiresTwoRuntimeAbsenceChecksBeforeClosingAfterFullProtectionFill+nonManualExitCannotAbsorbConcurrentProtectionDecrease+reservedManualCloseDefersWhileProtectionSynchronizationIsInFlight+fullCloseKeepsRecoveryGateWhenExchangeStillHasProtectionOrders+exactCloseOrderQueryFailureKeepsUnknownAndNeverResubmitsClose,ProtectionOrderServiceTest,ProtectionOrderOwnershipMapperTest,BinanceGatewayProtectionOrderTest,PositionProtectionStateTest,StepProtectionPersistenceTest,UnifiedProtectionPolicyTest,ProtectionTargetCoordinatorTest,ProtectionTargetCoordinatorMySqlIntegrationTest,ProtectionOrderJournalServiceTest,KlineSlopeRateStrategyTest
+          -Dsurefire.failIfNoSpecifiedTests=false
+          test
+ /tmp/quant-trade-cycle-generation-preflight.out)" -ne 3 ]; then
+            cat /tmp/quant-trade-cycle-generation-preflight.out
+            echo "Preflight did not report all three InnoDB projection tables as OK"
+            exit 1
+          fi
+
           mysql --host=127.0.0.1 --user=root quant_cycle_generation_migration_test < script/sql/quant/V20261207_02__trade_cycle_projection_generation.sql
           mysql --host=127.0.0.1 --user=root quant_cycle_generation_migration_test < script/sql/quant/V20261207_02__trade_cycle_projection_generation.sql
 
