@@ -120,12 +120,12 @@ jobs:
               (id,credential_id,strategy_id,strategy_instance_id,symbol,exchange_trade_id,exchange_order_id,
                side,position_side,quantity,price,commission,funding_fee,realized_pnl,trade_time,commission_asset)
           VALUES
-              (1,2,3,4,'BTCUSDT',101,202,'BUY','LONG',1,100,0.01,0,0,'2026-12-06 00:00:00','USDT');
+              (1,2,3,4,'BTCUSDT',101,202,'BUY','BOTH',1,100,0.01,0,0,'2026-12-06 00:00:00','USDT');
           INSERT INTO quant_strategy_fill_journal
               (id,credential_id,symbol,exchange_trade_id,exchange_order_id,side,position_side,quantity,price,
                commission,commission_asset,realized_pnl,trade_time,attribution_status,attempt_count,created_at,updated_at)
           VALUES
-              (1,2,'BTCUSDT',101,202,'BUY','LONG',1,100,0.01,'USDT',0,'2026-12-06 00:00:00.000',
+              (1,2,'BTCUSDT',101,202,'BUY','BOTH',1,100,0.01,'USDT',0,'2026-12-06 00:00:00.000',
                'ATTRIBUTED',0,'2026-12-06 00:00:01.000','2026-12-06 00:00:01.000');
           SQL
           mysql --host=127.0.0.1 --user=root quantdb < script/sql/quant/V20261207_01__strategy_fill_financial_precision.sql
@@ -138,7 +138,12 @@ jobs:
           test "$(mysql --host=127.0.0.1 --user=root --batch --skip-column-names quantdb -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='quantdb' AND table_name IN ('quant_strategy_position_review_case','quant_strategy_position_review_audit')")" = "2"
 
           awk '/^CREATE TABLE `quant_protection_target`/ { copying=1 } copying { print } copying && /ROW_FORMAT = DYNAMIC;/ { found=1; exit } END { if (!found) exit 1 }' script/sql/quant/quant_db_表结构.sql | mysql --host=127.0.0.1 --user=root quantdb
-          mysql --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_fill_ledger_read_only_audit.sql
+          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_fill_ledger_read_only_audit.sql > /tmp/quant-fill-ledger-audit.out
+          if grep -q 'BTCUSDT' /tmp/quant-fill-ledger-audit.out; then
+            cat /tmp/quant-fill-ledger-audit.out
+            echo "Unexpected cross-ledger audit findings in MySQL fixture"
+            exit 1
+          fi
 
       - name: Compile and run strategy market-data tests
         env:
