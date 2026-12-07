@@ -312,12 +312,8 @@ LIMIT 1
           AND t.symbol=#{symbol}
         ]]>
         <if test="lastTradeTime != null">
-            AND (
-                t.trade_time > #{lastTradeTime}
-                OR (t.trade_time = #{lastTradeTime} AND t.exchange_trade_id > #{lastExchangeTradeId})
-                OR (t.trade_time = #{lastTradeTime} AND t.exchange_trade_id = #{lastExchangeTradeId}
-                    AND t.id > #{lastId})
-            )
+            AND (t.trade_time,t.exchange_trade_id,t.id)
+                > (#{lastTradeTime},#{lastExchangeTradeId},#{lastId})
         </if>
         ORDER BY t.trade_time,t.exchange_trade_id,t.id
         LIMIT #{limit}
