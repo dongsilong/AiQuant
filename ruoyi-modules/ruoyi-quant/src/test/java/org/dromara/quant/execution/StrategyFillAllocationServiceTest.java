@@ -174,6 +174,19 @@ class StrategyFillAllocationServiceTest {
     }
 
     @Test
+    void allocationCurrentReadMapperExecutesAgainstMysqlModeDatabase() throws Exception {
+        var f = fixture();
+        var fill = fill("1.25");
+        f.service().allocate(fill, order(11L), 2L);
+
+        Map<String, Object> allocation = f.mapper().getAllocationForUpdate(2L, "BTCUSDT", fill.tradeId());
+
+        assertNotNull(allocation);
+        assertEquals(11L, ((Number) allocation.get("strategy_instance_id")).longValue());
+        assertEquals("cycle-11", allocation.get("position_cycle_key"));
+    }
+
+    @Test
     void exactReplayWithSubSecondExchangeTimeMatchesSecondPrecisionStorage() throws Exception {
         var f = fixture();
         var baseline = fill("1.25");
