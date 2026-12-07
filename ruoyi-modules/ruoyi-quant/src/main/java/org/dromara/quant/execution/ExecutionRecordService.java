@@ -105,6 +105,37 @@ public class ExecutionRecordService {
     }
 
     /**
+     * 在外部派发边界之前终止当前领取者持有的 RESERVED 命令。
+     * RESERVED 尚未进入任何交易所副作用，CAS 成功后才允许 Runtime 清除对应 pending。
+     */
+    public boolean failReservedManualClose(QuantExecutionRecord record, String claimToken, String message) {
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
+        if (record == null || record.getId() == null || record.getCredentialId() == null
+            || record.getStrategyId() == null || record.getStrategyInstanceId() == null
+            || record.getSymbol() == null || record.getPositionId() == null
+            || record.getPositionCycleKey() == null || record.getTargetQuantity() == null
+            || record.getIdempotencyKey() == null || record.getClientOrderId() == null
+            || !"CLOSE".equalsIgnoreCase(record.getOperationType())
+            || !"RESERVED".equalsIgnoreCase(record.getExecutionStatus())
+            || claimToken == null || !claimToken.equals(record.getClaimToken())
+            || record.getClaimUntil() == null || !record.getClaimUntil().isAfter(now)) {
+            return false;
+        }
+        String reason = message == null || message.isBlank() ? "人工平仓派发前核验失败，命令未发送" : message;
+        if (mapper.failReservedManualClose(record.getId(), record.getCredentialId(), record.getStrategyId(),
+            record.getStrategyInstanceId(), record.getSymbol(), record.getPositionId(), record.getPositionCycleKey(),
+            record.getTargetQuantity(), record.getIdempotencyKey(), record.getClientOrderId(), claimToken, reason, now) != 1) {
+            return false;
+        }
+        record.setExecutionStatus("FAILED");
+        record.setErrorMessage(reason);
+        record.setClaimToken(null);
+        record.setClaimUntil(null);
+        record.setUpdatedAt(now);
+        return true;
+    }
+
+    /**
      * 在首次外部派发之前，将已领取的策略人工平仓命令原子升级为 PENDING。
      * 只有 claim token 仍有效且完整命令上下文完全匹配时，才允许进入订单恢复生命周期。
      */
