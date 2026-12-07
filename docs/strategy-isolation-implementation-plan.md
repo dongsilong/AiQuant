@@ -4199,6 +4199,8 @@ CI 验证记录：Run #47820683721，head SHA `87a00343bf26f0118b466d46912bbe411
 - 回读核验：脚本共 6 条 SELECT，没有 CREATE/ALTER/INSERT/UPDATE/DELETE 等写语句；两组归属字段均纳入明细和差异条件。
 - 提交：`2c13ad6d47e15cf0a1ca8594ddf53c046172383b`。GitHub Actions Run #960（ID `47839345128`）已触发；MySQL 8.4 schema 初始化步骤通过，Java 25 Maven 定向步骤执行中，尚无最终结果。
 - 生产审计仍未执行：当前没有目标 MySQL 连接。CI 样本只验证 SQL 和已知记录，不能替代真实账户的历史重复 Trade ID、CONFLICT/PENDING_FACTS 积压和跨账本差异核验。
+- 另在 `.github/workflows/strategy-isolation-validation.yml` 增加 MySQL 8.4 负向夹具：分别只制造主账 `strategy_id` 不一致、只制造 `strategy_instance_id` 不一致，要求审计结果集 A 输出对应成交，避免仅验证“正常样本无异常”。
+- 工作流修复后当前 HEAD 对应 Run #963（ID `47840275434`）正在执行；MySQL 容器初始化尚未完成，最终结论待 CI 返回。
 
 ### 6D 本轮核查与实施记录（2026-12-07）
 
