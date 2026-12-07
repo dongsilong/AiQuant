@@ -93,7 +93,7 @@ public final class TradeCycleAssembler {
                 }
                 validateScope(fill);
                 validateOrder(fill);
-                if (Objects.equals(firstInconsistentOrderFillId, fill.getId())) {
+                if (firstInconsistentOrderFillId != null && firstInconsistentOrderFillId.equals(fill.getId())) {
                     if (firstInconsistentOrderFillSeen) {
                         throw new IllegalArgumentException("订单成交预检指定的冲突成交在分页结果中重复出现");
                     }
