@@ -144,7 +144,7 @@ public class StrategyFillJournalService {
             record.setAttributionStatus("CAPTURED");
             return record;
         } catch (DuplicateKeyException race) {
-            existing = journal.selectByKey(credentialId, symbol, fill.tradeId());
+            existing = journal.selectByKeyForUpdate(credentialId, symbol, fill.tradeId());
             if (existing == null) {
                 throw race;
             }
@@ -167,7 +167,7 @@ public class StrategyFillJournalService {
         StrategyFillJournalRecord incoming = fromSnapshot(fill, credentialId, symbol);
         incoming.setId(existing.getId());
         journal.enrichMissingFacts(incoming);
-        existing = journal.selectByKey(credentialId, symbol, fill.tradeId());
+        existing = journal.selectByKeyForUpdate(credentialId, symbol, fill.tradeId());
         if (existing == null) {
             throw new IllegalStateException("成交原始事实在补齐期间消失，等待重新对账");
         }
