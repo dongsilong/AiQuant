@@ -205,6 +205,7 @@ class TradingReconciliationTransactionTest {
         var event = org.mockito.ArgumentCaptor.forClass(QuantFinancialEvent.class);
         var sequence = inOrder(finance, incomeCursorService);
         sequence.verify(finance).insert(event.capture());
+        sequence.verify(finance).backfillStrategyAttributionFromExactTrades(1L);
         sequence.verify(incomeCursorService).advance(eq(1L), any(java.time.LocalDateTime.class));
         assertEquals(1L, event.getValue().getCredentialId());
         assertEquals("BTCUSDT", event.getValue().getSymbol());
@@ -212,6 +213,7 @@ class TradingReconciliationTransactionTest {
         assertEquals(0, new BigDecimal("-0.125").compareTo(event.getValue().getAmount()));
         assertEquals("USDT", event.getValue().getAsset());
         assertEquals(8801L, event.getValue().getExchangeTransactionId());
+        assertNull(event.getValue().getExchangeTradeId());
         assertEquals(StrictBinanceIncomeCollector.identityKey(income), event.getValue().getEventIdentityKey());
         assertNull(event.getValue().getStrategyId());
         assertNull(event.getValue().getStrategyInstanceId());
