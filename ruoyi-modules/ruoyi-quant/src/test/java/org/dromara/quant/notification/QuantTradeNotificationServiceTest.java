@@ -837,6 +837,40 @@ class QuantTradeNotificationServiceTest {
     }
 
     @Test
+    void singleProtectionChildCloseUsesChildScopedEventKey() {
+        com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
+            new org.apache.ibatis.builder.MapperBuilderAssistant(new com.baomidou.mybatisplus.core.MybatisConfiguration(),
+                "notification-single-protection-child-close-fact-test"), QuantNotification.class);
+        var mapper = mock(QuantNotificationMapper.class);
+        var gateway = mock(ExchangeGateway.class);
+        var service = new QuantTradeNotificationService(mock(QuantRiskConfigMapper.class), mapper, new QuantProperties(),
+            mock(MessageService.class), mock(QuantTradeNotificationQueryMapper.class), gateway, mock(TaskExecutor.class));
+        when(mapper.insert(any(QuantNotification.class))).thenAnswer(invocation -> {
+            ((QuantNotification) invocation.getArgument(0)).setId(110L);
+            return 1;
+        });
+
+        var credential = new QuantCredential();
+        credential.setId(10L);
+        credential.setApiKey("test-key");
+        credential.setSecretKey("test-secret");
+        credential.setSignatureType("HMAC");
+        credential.setRunMode("LIVE");
+
+        service.notifyCloseByProtectionOrders(null, credential, 21L, "cycle-abc", "BTCUSDT", "LONG",
+            BigDecimal.ONE, BigDecimal.valueOf(100), List.of(91L), "USDT", null,
+            Instant.parse("2026-12-07T01:00:00Z"), null, "EXCHANGE_PROTECTION", "one verified protection fill",
+            "POSITION:10:51:0");
+
+        var row = ArgumentCaptor.forClass(QuantNotification.class);
+        verify(mapper).insert(row.capture());
+        assertEquals("91", row.getValue().getRecipient());
+        assertEquals("POSITION:10:51:0:PROTECTION_ORDER:91", row.getValue().getEventKey());
+        assertEquals("FACT_PENDING", row.getValue().getChannel());
+        verify(gateway).queryOrder(any(), eq("BTCUSDT"), eq(91L), isNull());
+    }
+
+    @Test
     void manualOrderTradeSyncSuccessQueuesOnlyTerminalSystemMessageWithResultCounts() {
         com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
             new org.apache.ibatis.builder.MapperBuilderAssistant(new com.baomidou.mybatisplus.core.MybatisConfiguration(), "notification-manual-sync-success-test"), QuantNotification.class);
