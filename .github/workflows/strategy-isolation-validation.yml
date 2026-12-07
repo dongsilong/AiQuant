@@ -160,6 +160,49 @@ jobs:
             exit 1
           fi
 
+          mysql --host=127.0.0.1 --user=root quantdb -e "UPDATE quant_trade SET strategy_id=3, strategy_instance_id=4 WHERE id=1"
+          mysql --host=127.0.0.1 --user=root quantdb -e "UPDATE quant_strategy_order_intent SET position_cycle_key='cycle-ci-conflict' WHERE credential_id=2 AND symbol='BTCUSDT' AND exchange_order_id=202"
+          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_fill_ledger_read_only_audit.sql > /tmp/quant-fill-ledger-intent-mismatch.out
+          if ! grep -Eq '^2[[:space:]]+BTCUSDT[[:space:]]+101[[:space:]]+202[[:space:]]+3[[:space:]]+3[[:space:]]+4[[:space:]]+4([[:space:]]|$)' /tmp/quant-fill-ledger-intent-mismatch.out; then
+            cat /tmp/quant-fill-ledger-intent-mismatch.out
+            echo "Strategy order-intent cycle mismatch was not detected by cross-ledger audit"
+            exit 1
+          fi
+          mysql --host=127.0.0.1 --user=root quantdb -e "UPDATE quant_strategy_order_intent SET position_cycle_key='cycle-ci-1' WHERE credential_id=2 AND symbol='BTCUSDT' AND exchange_order_id=202"
+
+          mysql --host=127.0.0.1 --user=root quantdb -e "DELETE FROM quant_strategy_fill_allocation WHERE credential_id=2 AND symbol='BTCUSDT' AND exchange_trade_id=101"
+          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_fill_ledger_read_only_audit.sql > /tmp/quant-fill-ledger-attributed-without-allocation.out
+          if ! grep -Eq '^2[[:space:]]+BTCUSDT[[:space:]]+101[[:space:]]+202[[:space:]]+ATTRIBUTED([[:space:]]|$)' /tmp/quant-fill-ledger-attributed-without-allocation.out; then
+            cat /tmp/quant-fill-ledger-attributed-without-allocation.out
+            echo "ATTRIBUTED raw fill without an exact allocation was not detected"
+            exit 1
+          fi
+          mysql --host=127.0.0.1 --user=root quantdb <<'SQL'
+          INSERT INTO quant_strategy_fill_allocation
+              (id,credential_id,symbol,exchange_trade_id,exchange_order_id,strategy_id,strategy_instance_id,
+               side,position_side,fill_role,position_cycle_key,allocated_qty,allocated_price,allocated_fee,
+               allocated_fee_asset,realized_pnl,trade_time)
+          VALUES
+              (1,2,'BTCUSDT',101,202,3,4,'BUY','LONG','OPEN','cycle-ci-1',1,100,0.01,'USDT',0,'2026-12-06 00:00:00');
+          INSERT INTO quant_trade
+              (id,credential_id,strategy_id,strategy_instance_id,symbol,exchange_trade_id,exchange_order_id,
+               side,position_side,quantity,price,commission,funding_fee,realized_pnl,trade_time,commission_asset)
+          VALUES
+              (2,2,3,4,'BTCUSDT',102,303,'SELL','BOTH',1,101,0.01,0,0,'2026-12-06 00:01:00','USDT');
+          INSERT INTO quant_strategy_fill_allocation
+              (id,credential_id,symbol,exchange_trade_id,exchange_order_id,strategy_id,strategy_instance_id,
+               side,position_side,fill_role,position_cycle_key,allocated_qty,allocated_price,allocated_fee,
+               allocated_fee_asset,realized_pnl,trade_time)
+          VALUES
+              (2,2,'BTCUSDT',102,303,3,4,'SELL','SHORT','CLOSE','legacy-cycle-without-intent',1,101,0.01,'USDT',0,'2026-12-06 00:01:00');
+          SQL
+          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_fill_ledger_read_only_audit.sql > /tmp/quant-fill-ledger-legacy-without-intent.out
+          if ! grep -Eq '^2[[:space:]]+BTCUSDT[[:space:]]+102[[:space:]]+303[[:space:]]+3[[:space:]]+4[[:space:]]+SELL[[:space:]]+SHORT[[:space:]]+CLOSE([[:space:]]|$)' /tmp/quant-fill-ledger-legacy-without-intent.out; then
+            cat /tmp/quant-fill-ledger-legacy-without-intent.out
+            echo "Legacy allocation without an order intent was not surfaced for review"
+            exit 1
+          fi
+
           mysql --host=127.0.0.1 --user=root -e "DROP DATABASE IF EXISTS quant_cycle_full_chain_test; CREATE DATABASE quant_cycle_full_chain_test"
           mysql --host=127.0.0.1 --user=root quant_cycle_full_chain_test <<'SQL'
           CREATE TABLE quant_trade (
