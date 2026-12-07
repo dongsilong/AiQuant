@@ -219,12 +219,22 @@ jobs:
           mysql --host=127.0.0.1 --user=root quant_cycle_generation_migration_test -e "INSERT INTO quant_trade_cycle (id,cycle_key,credential_id,symbol,projection_generation,position_side,status,reconstruction_source,reconciliation_status,opened_at) VALUES (72,'legacy-cycle-key',7,'BTCUSDT',1,'LONG','OPEN','EXCHANGE','VERIFIED','2026-12-07 00:00:00.000')"
           mysql --host=127.0.0.1 --user=root quant_cycle_generation_migration_test -e "INSERT INTO quant_trade_cycle (id,cycle_key,credential_id,symbol,projection_generation,position_side,status,reconstruction_source,reconciliation_status,opened_at) VALUES (74,'legacy-cycle-key',8,'ETHUSDT',0,'LONG','OPEN','EXCHANGE','VERIFIED','2026-12-07 00:00:00.000')"
           mysql --host=127.0.0.1 --user=root quant_cycle_generation_migration_test -e "INSERT INTO quant_trade_cycle_fill (id,cycle_id,credential_id,symbol,projection_generation,exchange_trade_id,exchange_order_id,allocation_seq,fill_role,position_side,allocated_quantity,price,trade_time) VALUES (82,72,7,'BTCUSDT',1,901,1001,0,'OPEN','LONG',1,100,'2026-12-07 00:00:00.000')"
-          if mysql --host=127.0.0.1 --user=root quant_cycle_generation_migration_test -e "INSERT INTO quant_trade_cycle (id,cycle_key,credential_id,symbol,projection_generation,position_side,status,reconstruction_source,reconciliation_status) VALUES (73,'legacy-cycle-key',7,'BTCUSDT',1,'LONG','OPEN','EXCHANGE','VERIFIED')" >/dev/null 2>&1; then
+          if mysql --host=127.0.0.1 --user=root quant_cycle_generation_migration_test -e "INSERT INTO quant_trade_cycle (id,cycle_key,credential_id,symbol,projection_generation,position_side,status,reconstruction_source,reconciliation_status) VALUES (73,'legacy-cycle-key',7,'BTCUSDT',1,'LONG','OPEN','EXCHANGE','VERIFIED')" >/tmp/quant-cycle-generation-duplicate.out 2>&1; then
             echo "Generation-scoped cycle uniqueness did not reject a duplicate key in the same generation"
+            exit 1
+          fi
+          if ! grep -q "ERROR 1062" /tmp/quant-cycle-generation-duplicate.out; then
+            cat /tmp/quant-cycle-generation-duplicate.out
+            echo "Cycle duplicate was rejected for a reason other than the generation-scoped unique key"
             exit 1
           fi
           if mysql --host=127.0.0.1 --user=root quant_cycle_generation_migration_test -e "INSERT INTO quant_trade_cycle_fill (id,cycle_id,credential_id,symbol,projection_generation,exchange_trade_id,exchange_order_id,allocation_seq,fill_role,position_side,allocated_quantity,price,trade_time) VALUES (83,72,7,'BTCUSDT',1,901,1001,0,'OPEN','LONG',1,100,'2026-12-07 00:00:00.000')" >/tmp/quant-cycle-fill-generation-duplicate.out 2>&1; then
             echo "Duplicate trade allocation inside one generation unexpectedly succeeded"
+            exit 1
+          fi
+          if ! grep -q "ERROR 1062" /tmp/quant-cycle-fill-generation-duplicate.out; then
+            cat /tmp/quant-cycle-fill-generation-duplicate.out
+            echo "Fill duplicate was rejected for a reason other than the generation-scoped unique key"
             exit 1
           fi
 
