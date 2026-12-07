@@ -1,5 +1,6 @@
 package org.dromara.quant.account;
 
+import org.dromara.quant.account.domain.vo.TradeCycleFillRecord;
 import org.dromara.quant.account.domain.vo.TradeCycleSourceFill;
 import org.junit.jupiter.api.Test;
 
@@ -9,6 +10,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class TradeCycleAssemblerTest {
@@ -119,7 +121,100 @@ class TradeCycleAssemblerTest {
         assertEquals("UNKNOWN", result.allocations().getLast().getFillRole());
     }
 
-        private static TradeCycleSourceFill fill(long tradeId, long orderId, String side,
+        @Test
+    void sessionCarriesOneWayCycleAndReturnsOnlyCurrentBatchAllocations() {
+        TradeCycleSourceFill open = fill(71L, 171L, "BUY", "LONG", "BOTH", false, "1");
+        open.setId(71L);
+        open.setFillRole("OPEN");
+        open.setPositionCycleKey("stream-cycle");
+        open.setCommission(new BigDecimal("0.01"));
+
+        TradeCycleSourceFill partialClose = fill(72L, 172L, "SELL", "LONG", "BOTH", true, "0.4");
+        partialClose.setId(72L);
+        partialClose.setFillRole("CLOSE");
+        partialClose.setPositionCycleKey("stream-cycle");
+        partialClose.setCommission(new BigDecimal("0.02"));
+        partialClose.setRealizedPnl(new BigDecimal("0.4"));
+
+        TradeCycleSourceFill finalClose = fill(73L, 173L, "SELL", "LONG", "BOTH", true, "0.6");
+        finalClose.setId(73L);
+        finalClose.setFillRole("CLOSE");
+        finalClose.setPositionCycleKey("stream-cycle");
+        finalClose.setCommission(new BigDecimal("0.03"));
+        finalClose.setRealizedPnl(new BigDecimal("0.6"));
+
+        TradeCycleAssembler.Result expected = TradeCycleAssembler.assemble(List.of(open, partialClose, finalClose));
+        TradeCycleAssembler.Session session = TradeCycleAssembler.newSessionAfterOrderFillPreflight();
+
+        TradeCycleAssembler.BatchResult first = session.acceptBatch(List.of(open));
+        TradeCycleAssembler.BatchResult second = session.acceptBatch(List.of(partialClose, finalClose));
+        TradeCycleAssembler.Summary actual = session.finish();
+
+        assertEquals(1, first.allocations().size());
+        assertEquals(2, second.allocations().size());
+        assertEquals("OPEN", first.changedCycles().getFirst().getStatus());
+        assertEquals("CLOSED", second.changedCycles().getFirst().getStatus());
+        assertEquals(1, actual.cycles().size());
+        assertEquals(expected.incompleteCount(), actual.incompleteCount());
+        assertEquals(expected.inferredCount(), actual.inferredCount());
+
+        var expectedCycle = expected.cycles().getFirst();
+        var actualCycle = actual.cycles().getFirst();
+        assertEquals(expectedCycle.getOpeningQuantity().compareTo(actualCycle.getOpeningQuantity()), 0);
+        assertEquals(expectedCycle.getClosingQuantity().compareTo(actualCycle.getClosingQuantity()), 0);
+        assertEquals(expectedCycle.getRemainingQuantity().compareTo(actualCycle.getRemainingQuantity()), 0);
+        assertEquals(expectedCycle.getRealizedPnl().compareTo(actualCycle.getRealizedPnl()), 0);
+        assertEquals(expectedCycle.getCommissionByAssetJson(), actualCycle.getCommissionByAssetJson());
+        assertEquals(expectedCycle.getFillCount(), actualCycle.getFillCount());
+        assertEquals(expected.allocations().stream().map(TradeCycleFillRecord::getExchangeTradeId).toList(),
+            java.util.stream.Stream.concat(first.allocations().stream(), second.allocations().stream())
+                .map(TradeCycleFillRecord::getExchangeTradeId).toList());
+    }
+
+    @Test
+    void sessionKeepsHedgeDirectionConflictGateAcrossBatches() {
+        TradeCycleSourceFill longConflict = fill(81L, 181L, "SELL", "LONG", "LONG", false, "1");
+        longConflict.setId(81L);
+        TradeCycleSourceFill blockedLongOpen = fill(82L, 182L, "BUY", "LONG", "LONG", false, "1");
+        blockedLongOpen.setId(82L);
+        TradeCycleSourceFill shortOpen = fill(83L, 183L, "SELL", "SHORT", "SHORT", false, "1");
+        shortOpen.setId(83L);
+        TradeCycleSourceFill shortClose = fill(84L, 184L, "BUY", "SHORT", "SHORT", true, "1");
+        shortClose.setId(84L);
+
+        TradeCycleAssembler.Session session = TradeCycleAssembler.newSessionAfterOrderFillPreflight();
+        TradeCycleAssembler.BatchResult first = session.acceptBatch(List.of(longConflict));
+        TradeCycleAssembler.BatchResult second = session.acceptBatch(List.of(blockedLongOpen, shortOpen, shortClose));
+        TradeCycleAssembler.Summary summary = session.finish();
+
+        assertEquals(1, first.allocations().size());
+        assertEquals("UNKNOWN", first.allocations().getFirst().getFillRole());
+        assertFalse(second.allocations().stream().anyMatch(allocation ->
+            allocation.getExchangeTradeId().equals(82L)));
+        assertTrue(summary.cycles().stream().anyMatch(cycle ->
+            "SHORT".equals(cycle.getPositionSide()) && "CLOSED".equals(cycle.getStatus())));
+        assertEquals(1, summary.incompleteCount());
+    }
+
+    @Test
+    void sessionRejectsOutOfOrderOrMixedScopeBatches() {
+        TradeCycleAssembler.Session outOfOrder = TradeCycleAssembler.newSessionAfterOrderFillPreflight();
+        TradeCycleSourceFill later = fill(92L, 192L, "BUY", "LONG", "BOTH", false, "1");
+        TradeCycleSourceFill earlier = fill(91L, 191L, "BUY", "LONG", "BOTH", false, "1");
+        later.setId(92L);
+        earlier.setId(91L);
+        outOfOrder.acceptBatch(List.of(later));
+        assertThrows(IllegalArgumentException.class, () -> outOfOrder.acceptBatch(List.of(earlier)));
+
+        TradeCycleAssembler.Session mixedScope = TradeCycleAssembler.newSessionAfterOrderFillPreflight();
+        mixedScope.acceptBatch(List.of(fill(93L, 193L, "BUY", "LONG", "BOTH", false, "1")));
+        TradeCycleSourceFill otherSymbol = fill(94L, 194L, "BUY", "LONG", "BOTH", false, "1");
+        otherSymbol.setId(94L);
+        otherSymbol.setSymbol("ETHUSDT");
+        assertThrows(IllegalArgumentException.class, () -> mixedScope.acceptBatch(List.of(otherSymbol)));
+    }
+
+    private static TradeCycleSourceFill fill(long tradeId, long orderId, String side,
                                              String positionSide, String exchangePositionSide,
                                              boolean reduceOnly, String quantity) {
         TradeCycleSourceFill fill = new TradeCycleSourceFill();
