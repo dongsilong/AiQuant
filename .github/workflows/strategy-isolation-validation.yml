@@ -123,6 +123,60 @@ jobs:
               (credential_id,symbol,exchange_order_id,strategy_id,strategy_instance_id,position_side,fill_role,exchange_side,client_order_id,position_cycle_key)
           VALUES (2,'BTCUSDT',202,3,4,'LONG','OPEN','BUY','client-ci-202','cycle-ci-1');
           SQL
+
+          if grep -Eq '^[[:space:]]*(INSERT|UPDATE|DELETE|ALTER|CREATE|DROP|REPLACE|TRUNCATE|CALL)[[:space:]]' script/sql/quant/quant_strategy_fill_financial_precision_preflight.sql; then
+            echo "Strategy fill financial precision preflight must remain SELECT-only"
+            exit 71
+          fi
+          if ! mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_strategy_fill_financial_precision_preflight.sql > /tmp/quant-strategy-fill-precision-safe.out; then
+            echo "Strategy fill financial precision preflight failed"
+            exit 72
+          fi
+          test "$(grep -c 'DECIMAL_CONVERSION_REQUIRES_DATA_CHECK' /tmp/quant-strategy-fill-precision-safe.out)" = "8" || { cat /tmp/quant-strategy-fill-precision-safe.out; echo "Expected eight DECIMAL(20,8) to DECIMAL(20,10) conversion checks"; exit 73; }
+          test "$(awk -F '\\t' 'NF == 4 { rows++; if ($3+0 != 0) bad++ } END { if (rows != 8 || bad != 0) exit 1; print bad+0 }' /tmp/quant-strategy-fill-precision-safe.out)" = "0" || { cat /tmp/quant-strategy-fill-precision-safe.out; echo "Safe financial precision fixture must have eight zero-loss rows"; exit 74; }
+
+          mysql --host=127.0.0.1 --user=root quantdb -e "UPDATE quant_strategy_fill_journal SET quantity=10000000000.00000000 WHERE id=1"
+          if ! mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_strategy_fill_financial_precision_preflight.sql > /tmp/quant-strategy-fill-precision-overflow.out; then
+            echo "Strategy fill financial precision overflow preflight failed"
+            exit 75
+          fi
+          if ! awk -F '\\t' '$1 == "quant_strategy_fill_journal" && $2 == "quantity" && $3+0 == 1 { found=1 } END { exit !found }' /tmp/quant-strategy-fill-precision-overflow.out; then
+            cat /tmp/quant-strategy-fill-precision-overflow.out
+            echo "Financial precision preflight did not detect DECIMAL(20,8) integer overflow when narrowing to DECIMAL(20,10)"
+            exit 76
+          fi
+          mysql --host=127.0.0.1 --user=root quantdb -e "UPDATE quant_strategy_fill_journal SET quantity=1.00000000 WHERE id=1"
+
+          mysql --host=127.0.0.1 --user=root quantdb -e "ALTER TABLE quant_strategy_fill_journal MODIFY COLUMN quantity VARCHAR(40) NULL DEFAULT NULL"
+          if ! mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_strategy_fill_financial_precision_preflight.sql > /tmp/quant-strategy-fill-precision-type-mismatch.out; then
+            echo "Strategy fill financial precision type-mismatch preflight failed"
+            exit 77
+          fi
+          if ! grep -Eq '^quant_strategy_fill_journal[[:space:]]+quantity[[:space:]]+decimal\\(20,10\\)[[:space:]]+varchar\\(40\\)[[:space:]]+YES[[:space:]]+YES[[:space:]]+BLOCK_TYPE_MISMATCH([[:space:]]|$)' /tmp/quant-strategy-fill-precision-type-mismatch.out; then
+            cat /tmp/quant-strategy-fill-precision-type-mismatch.out
+            echo "Financial precision preflight did not block a non-DECIMAL source column"
+            exit 78
+          fi
+          mysql --host=127.0.0.1 --user=root quantdb -e "ALTER TABLE quant_strategy_fill_journal MODIFY COLUMN quantity DECIMAL(20,8) NULL DEFAULT NULL"
+
+          mysql --host=127.0.0.1 --user=root quantdb -e "ALTER TABLE quant_strategy_fill_allocation MODIFY COLUMN allocated_fee DECIMAL(20,8) NULL DEFAULT NULL"
+          if ! mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_strategy_fill_financial_precision_preflight.sql > /tmp/quant-strategy-fill-precision-nullability.out; then
+            echo "Strategy fill financial precision nullability preflight failed"
+            exit 79
+          fi
+          if ! grep -Eq '^quant_strategy_fill_allocation[[:space:]]+allocated_fee[[:space:]]+decimal\\(20,10\\)[[:space:]]+decimal\\(20,8\\)[[:space:]]+NO[[:space:]]+YES[[:space:]]+BLOCK_NULLABILITY_MISMATCH([[:space:]]|$)' /tmp/quant-strategy-fill-precision-nullability.out; then
+            cat /tmp/quant-strategy-fill-precision-nullability.out
+            echo "Financial precision preflight did not block a nullable source column for a NOT NULL target"
+            exit 80
+          fi
+          mysql --host=127.0.0.1 --user=root quantdb -e "ALTER TABLE quant_strategy_fill_allocation MODIFY COLUMN allocated_fee DECIMAL(20,8) NOT NULL"
+
+          if ! mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_strategy_fill_financial_precision_preflight.sql > /tmp/quant-strategy-fill-precision-restored.out; then
+            echo "Restored strategy fill financial precision preflight failed"
+            exit 81
+          fi
+          test "$(awk -F '\\t' 'NF == 4 { rows++; if ($3+0 != 0) bad++ } END { if (rows != 8 || bad != 0) exit 1; print bad+0 }' /tmp/quant-strategy-fill-precision-restored.out)" = "0" || { cat /tmp/quant-strategy-fill-precision-restored.out; echo "Restored financial precision fixture should return zero lossy rows"; exit 82; }
+
           mysql --host=127.0.0.1 --user=root quantdb < script/sql/quant/V20261207_01__strategy_fill_financial_precision.sql
           test "$(mysql --host=127.0.0.1 --user=root --batch --skip-column-names quantdb -e "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='quantdb' AND ((table_name='quant_strategy_fill_journal' AND column_name IN ('quantity','price','commission','realized_pnl')) OR (table_name='quant_strategy_fill_allocation' AND column_name IN ('allocated_qty','allocated_price','allocated_fee','realized_pnl'))) AND LOWER(column_type)='decimal(20,10)'")" = "8"
           mysql --host=127.0.0.1 --user=root quantdb < script/sql/quant/V20261206_03__strategy_position_recovery_sources.sql
