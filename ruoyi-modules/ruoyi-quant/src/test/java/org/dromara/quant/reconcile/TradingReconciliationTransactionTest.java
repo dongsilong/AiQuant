@@ -217,6 +217,75 @@ class TradingReconciliationTransactionTest {
     }
 
     @Test
+    void sameTransactionIdAcrossIncomeTypesPersistsAsSeparateFinancialEvents() {
+        stubCommonFacts();
+        Instant eventTime = Instant.now().minusSeconds(3600).truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
+        when(incomeCursors.selectLastCompleteTo(1L)).thenReturn(
+            java.time.LocalDateTime.ofInstant(eventTime.minusSeconds(7200), java.time.ZoneOffset.UTC));
+        var funding = new ExchangeGateway.IncomeSnapshot("BTCUSDT", "FUNDING_FEE",
+            new BigDecimal("-0.125"), "USDT", 8803L, "funding", eventTime);
+        var commission = new ExchangeGateway.IncomeSnapshot("BTCUSDT", "COMMISSION",
+            new BigDecimal("-0.025"), "USDT", 8803L, "commission", eventTime);
+        when(gateway.queryIncomeHistory(any(), isNull(), isNull(), any(), anyLong()))
+            .thenReturn(List.of(funding, commission));
+        when(finance.selectVoOne(any())).thenReturn(null, null);
+        when(finance.insert(any(QuantFinancialEvent.class))).thenReturn(1);
+
+        service().reconcileCredential(credential(), 24);
+
+        var events = org.mockito.ArgumentCaptor.forClass(QuantFinancialEvent.class);
+        var sequence = inOrder(finance, incomeCursorService);
+        sequence.verify(finance, times(2)).insert(events.capture());
+        sequence.verify(incomeCursorService).advance(eq(1L), any(java.time.LocalDateTime.class));
+
+        assertEquals(List.of("FUNDING_FEE", "COMMISSION"),
+            events.getAllValues().stream().map(QuantFinancialEvent::getEventType).toList());
+        assertEquals(2, events.getAllValues().stream()
+            .map(QuantFinancialEvent::getEventIdentityKey).distinct().count());
+        assertTrue(events.getAllValues().stream()
+            .allMatch(event -> event.getExchangeTransactionId().equals(8803L)));
+        assertTrue(events.getAllValues().stream().allMatch(event ->
+            event.getStrategyId() == null && event.getStrategyInstanceId() == null));
+    }
+
+    @Test
+    void cursorPersistenceFailureRollsBackFinancialEventTransaction() {
+        stubCommonFacts();
+        Instant eventTime = Instant.now().minusSeconds(3600).truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
+        when(incomeCursors.selectLastCompleteTo(1L)).thenReturn(
+            java.time.LocalDateTime.ofInstant(eventTime.minusSeconds(7200), java.time.ZoneOffset.UTC));
+        var income = new ExchangeGateway.IncomeSnapshot("BTCUSDT", "FUNDING_FEE",
+            new BigDecimal("-0.125"), "USDT", 8804L, "funding", eventTime);
+        when(gateway.queryIncomeHistory(any(), isNull(), isNull(), any(), anyLong())).thenReturn(List.of(income));
+        var transactionCompletion = new java.util.concurrent.atomic.AtomicInteger(-1);
+        doAnswer(invocation -> {
+            assertTrue(TransactionSynchronizationManager.isActualTransactionActive());
+            TransactionSynchronizationManager.registerSynchronization(new org.springframework.transaction.support.TransactionSynchronization() {
+                @Override
+                public void afterCompletion(int status) {
+                    transactionCompletion.set(status);
+                }
+            });
+            return 1;
+        }).when(finance).insert(any(QuantFinancialEvent.class));
+        doAnswer(invocation -> {
+            assertTrue(TransactionSynchronizationManager.isActualTransactionActive());
+            throw new IllegalStateException("test cursor persistence failure");
+        }).when(incomeCursorService).advance(eq(1L), any(java.time.LocalDateTime.class));
+
+        TradingReconciliationService reconciliation = service();
+        try {
+            assertThrows(IllegalStateException.class, () -> reconciliation.reconcileCredential(credential(), 24));
+            assertEquals(TransactionSynchronization.STATUS_ROLLED_BACK, transactionCompletion.get());
+            verify(finance).insert(any(QuantFinancialEvent.class));
+            verify(incomeCursorService).advance(eq(1L), any(java.time.LocalDateTime.class));
+            verify(records, never()).insert(any(org.dromara.quant.reconcile.domain.QuantReconcileRecord.class));
+        } finally {
+            reconciliation.shutdownPositionSnapshotRetries();
+        }
+    }
+
+    @Test
     void conflictingFinancialEventIsRecordedAsDegradedAndDoesNotAdvanceIncomeCursor() {
         stubCommonFacts();
         Instant eventTime = Instant.now().minusSeconds(3600).truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
