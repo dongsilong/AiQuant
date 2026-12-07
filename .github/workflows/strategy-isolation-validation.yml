@@ -242,11 +242,26 @@ jobs:
                fill_role,position_side,allocated_quantity,price,trade_time)
           VALUES (81,71,7,'BTCUSDT',901,1001,0,'OPEN','LONG',1,100,'2026-12-07 00:00:00.000');
           SQL
-          mysql --host=127.0.0.1 --user=root quant_cycle_generation_migration_test -e "GRANT PROCESS ON *.* TO CURRENT_USER()"
-          generation_current_user="$(mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_cycle_generation_migration_test -e "SELECT CURRENT_USER()")"
-          generation_engine_count="$(mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_cycle_generation_migration_test -e "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN ('quant_trade_cycle_scope','quant_trade_cycle','quant_trade_cycle_fill') AND ENGINE='InnoDB'")"
-          generation_dictionary_count="$(mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_cycle_generation_migration_test -e "SELECT COUNT(*) FROM information_schema.INNODB_TABLES WHERE NAME IN (CONCAT(DATABASE(),'/quant_trade_cycle_scope'),CONCAT(DATABASE(),'/quant_trade_cycle'),CONCAT(DATABASE(),'/quant_trade_cycle_fill'))")"
-          generation_dictionary_names="$(mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_cycle_generation_migration_test -e "SELECT NAME FROM information_schema.INNODB_TABLES WHERE NAME LIKE CONCAT(DATABASE(),'/%') ORDER BY NAME" | paste -sd ';' -)"
+          if ! mysql --host=127.0.0.1 --user=root quant_cycle_generation_migration_test -e "GRANT PROCESS ON *.* TO CURRENT_USER()"; then
+            echo "Could not grant PROCESS privilege to generation preflight account"
+            exit 21
+          fi
+          if ! generation_current_user="$(mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_cycle_generation_migration_test -e "SELECT CURRENT_USER()")"; then
+            echo "Could not read MySQL CURRENT_USER"
+            exit 22
+          fi
+          if ! generation_engine_count="$(mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_cycle_generation_migration_test -e "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN ('quant_trade_cycle_scope','quant_trade_cycle','quant_trade_cycle_fill') AND ENGINE='InnoDB')"; then
+            echo "Could not read projection table engines"
+            exit 23
+          fi
+          if ! generation_dictionary_count="$(mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_cycle_generation_migration_test -e "SELECT COUNT(*) FROM information_schema.INNODB_TABLES WHERE NAME IN (CONCAT(DATABASE(),'/quant_trade_cycle_scope'),CONCAT(DATABASE(),'/quant_trade_cycle'),CONCAT(DATABASE(),'/quant_trade_cycle_fill'))")"; then
+            echo "Could not read INNODB_TABLES"
+            exit 24
+          fi
+          if ! generation_dictionary_names="$(mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_cycle_generation_migration_test -e "SELECT NAME FROM information_schema.INNODB_TABLES WHERE NAME LIKE CONCAT(DATABASE(),'/%') ORDER BY NAME" | paste -sd ';' -)"; then
+            echo "Could not list INNODB_TABLES names"
+            exit 25
+          fi
           echo "GENERATION_PREFLIGHT_DIAG|user=$generation_current_user|engine_count=$generation_engine_count|dictionary_count=$generation_dictionary_count|dictionary_names=$generation_dictionary_names"
           if [ "$generation_engine_count" != "3" ]; then
             echo "Migration preflight fixture must contain exactly three InnoDB projection tables"
@@ -256,7 +271,10 @@ jobs:
             echo "InnoDB dictionary mismatch: user=$generation_current_user engine_count=$generation_engine_count dictionary_count=$generation_dictionary_count dictionary_names=$generation_dictionary_names"
             exit 32
           fi
-          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_cycle_generation_migration_test < script/sql/quant/quant_trade_cycle_generation_migration_preflight.sql > /tmp/quant-trade-cycle-generation-preflight.out
+          if ! mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_cycle_generation_migration_test < script/sql/quant/quant_trade_cycle_generation_migration_preflight.sql > /tmp/quant-trade-cycle-generation-preflight.out; then
+            echo "Generation migration preflight SELECT script failed to execute"
+            exit 26
+          fi
           cat /tmp/quant-trade-cycle-generation-preflight.out
           if grep -Eq 'BLOCK|CHECK_TABLE_ENGINE_OR_PRIVILEGE' /tmp/quant-trade-cycle-generation-preflight.out; then
             cat /tmp/quant-trade-cycle-generation-preflight.out
