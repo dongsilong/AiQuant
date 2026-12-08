@@ -2388,3 +2388,76 @@ migration preflight 现可区分：
 - 12 阶段整体实施进度：56.7%（按 12 阶段等权）。
 - 12 阶段整体验收进度：56.3%（按 12 阶段等权）。
 - 下一步：继续检查成交主账本与原始成交日志的状态联动、策略归属冲突的隔离边界，以及异常值与缺失值的区分；生产环境仍需执行 A-I 账本审计、A-C 财务事件审计、迁移预检和 generation 真实规模验收。生产数据验收完成前不启动阶段七至十一。
+
+
+## 5DH. 阶段六C LIVE 主成交账本仅在策略分配确认后写入策略归属（2026-12-08）
+
+### 发现与修正
+
+原 `syncTrades` 在 LIVE 成交写入 `quant_trade` 时，先从本地订单合并 `strategy_id/strategy_instance_id`，随后才执行原始成交与不可变策略订单意图校验。若后续分配结果为 `CONFLICT`，可能出现原始成交已隔离、但主成交账本仍显示未确认策略归属的问题。
+
+现在 LIVE 路径按以下顺序执行：
+
+1. 先捕获并核验交易所原始成交事实。
+2. 插入或核验 `quant_trade` 账户级成交事实，但不提前写入缺乏分配确认的策略归属。
+3. 执行精确订单意图校验与策略成交分配。
+4. 只有 `StrategyFillJournalService` 返回 `ATTRIBUTED` 后，才将本地订单的策略 ID 和实例 ID 回填到主成交账本。
+5. `CONFLICT` 或 `PENDING_FACTS` 不回填策略归属；已有主账本非空所有权不清空、不覆盖，发生矛盾时保留原事实并隔离原始成交。
+
+并发重复插入分支使用账户成交唯一键的 `FOR UPDATE` 当前读，并先校验已有策略归属兼容性；LIVE 不在分配确认前补写策略归属。TESTNET 路径维持原有行为。
+
+### 自动化验证
+
+增加两条 `TradingReconciliationTransactionTest`：
+
+- `liveMainTradeKeepsStrategyAttributionNullWhenStrategyFillAllocationConflicts`：原始成交进入主账本，但策略分配冲突时策略 ID/实例 ID 保持 NULL，且不执行主账本归属更新。
+- `liveMainTradeBackfillsStrategyAttributionOnlyAfterAllocationIsConfirmed`：策略分配返回 ATTRIBUTED 后才执行主账本策略归属更新。
+
+两条测试已加入 CI Maven `-Dtest` 白名单，并在日志中确认实际执行。
+
+- CI Run #47977027328（#1191）SUCCESS，提交 SHA：`fd24e841869497b1c9f3e0f976564c9a9d132598`。
+- Java 25 / MySQL 8.4；Maven 638/638，0 failures、0 errors、0 skipped，`BUILD SUCCESS`。
+- `TradingReconciliationTransactionTest`：15/15 通过；两条新增测试已执行。
+- CI：https://github.com/dongsilong/AiQuant/actions/runs/47977027328
+
+### 本轮修改文件
+
+- `ruoyi-modules/ruoyi-quant/src/main/java/org/dromara/quant/reconcile/TradingReconciliationService.java`
+- `ruoyi-modules/ruoyi-quant/src/test/java/org/dromara/quant/reconcile/TradingReconciliationTransactionTest.java`
+- `.github/workflows/strategy-isolation-validation.yml`
+
+未修改生产数据库表结构或交易数据；未清理历史主账本的非空策略归属，因为没有生产审计证据能证明这些旧归属全部错误。历史数据是否存在过早写入造成的错误归属，仍需通过生产账本审计识别，不能批量清空或猜测修复。
+
+### 阶段六子任务及全部 12 阶段进度
+
+本轮关闭 LIVE 主成交账本策略归属早于策略分配确认写入的问题，并由两条进入 CI 白名单且实际执行的测试验证，因此将 6C 实施/验收由 80%/75% 调整为 85%/80%。生产真实成交账本 A-I 审计尚未执行，不计入生产验收。
+
+| 子任务 | 工作内容 | 实施进度 | 验收进度 | 状态 |
+|---|---|---:|---:|---|
+| 6A | 数据模型和调用链盘点 | 100% | 100% | 已完成 |
+| 6B | 订单身份、幂等和状态单调性 | 100% | 100% | 已完成 |
+| 6C | 成交事实、去重和策略归属 | 85% | 80% | 原始事实并发保护、冲突分类、LIVE 主账本归属确认时序 CI 通过；生产 A-I 审计待执行 |
+| 6D | 周期投影、重建和恢复 | 96% | 86% | 分代分页/续跑 CI 通过；生产迁移和真实规模验收待执行 |
+| 6E | 财务事件与日志职责边界 | 70% | 65% | tradeId 精确归属、三个月过期保护、NULL/正数语义及财务审计 CI 完成；生产财务审计待执行 |
+| 6F | 数据兼容和集成验收 | 35% | 30% | DECIMAL、字段/索引定义、BTREE/可见性、NULL 默认值、迁移部分状态及 MySQL 负向 fixture 已覆盖 CI；生产 schema/DDL 验收待执行 |
+
+阶段 6 实施进度：81.0%；验收进度：76.8%。
+
+| 阶段 | 工作内容 | 实施进度 | 验收进度 | 状态 |
+|---|---|---:|---:|---|
+| 0 | 基线盘点 | 100% | 100% | 已完成 |
+| 1 | 分支与回归保护 | 100% | 100% | 已完成 |
+| 2 | 策略边界与最小契约 | 100% | 100% | 已完成 |
+| 3 | 统一开仓生命周期 | 100% | 100% | 已完成 |
+| 4 | 统一平仓生命周期 | 100% | 100% | 已完成 |
+| 5 | 保护单执行与管理 | 100% | 100% | 已完成 |
+| 6 | 订单、成交、账本和日志 | 81.0% | 76.8% | 进行中；生产成交账本审计、财务审计、generation 迁移/压力验收和目标 schema 验收待执行 |
+| 7 | 统一通知 | 0% | 0% | 未开始 |
+| 8 | 公共恢复与策略恢复 | 0% | 0% | 未开始 |
+| 9 | 后端策略隔离收口 | 0% | 0% | 未开始 |
+| 10 | UI 适配 | 0% | 0% | 未开始 |
+| 11 | 全量测试与上线验收 | 0% | 0% | 未开始 |
+
+- 12 阶段整体实施进度：56.8%（按 12 阶段等权）。
+- 12 阶段整体验收进度：56.4%（按 12 阶段等权）。
+- 下一步：核查 LIVE 主成交账本已有非空策略归属与成交原始日志/分配账本不一致时的隔离行为，以及失败事务是否会同时回滚主成交归属和策略分配；历史已有非空归属不做推断式清理。生产数据验收完成前不启动阶段七至十一。
