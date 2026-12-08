@@ -25,7 +25,7 @@ SELECT
                  AND c.numeric_scale >= 10
              ) THEN 'BLOCK_TYPE_MISMATCH'
         WHEN c.is_nullable <> expected.expected_is_nullable THEN 'BLOCK_NULLABILITY_MISMATCH'
-        WHEN NOT (CAST(c.column_default AS CHAR) <=> expected.expected_column_default) THEN 'BLOCK_DEFAULT_MISMATCH'
+        WHEN NOT (CAST(c.column_default AS DECIMAL(65,30)) <=> CAST(expected.expected_column_default AS DECIMAL(65,30))) THEN 'BLOCK_DEFAULT_MISMATCH'
         WHEN LOWER(c.column_type) = expected.target_type THEN 'MATCH'
         ELSE 'WIDER_DECIMAL_REQUIRES_DATA_CHECK'
     END AS COMPATIBILITY_STATUS
