@@ -35,7 +35,7 @@ class LiveSchemaStartupGuardTest {
         when(mapper.innodbTables()).thenReturn(List.of("quant_credential"));
         when(mapper.uniqueContracts()).thenReturn(List.of());
         when(mapper.leaseEpochColumns()).thenReturn(List.of());
-        when(mapper.entryGuardColumns()).thenReturn(List.of("quant_strategy_entry_guard|guard_type"));
+        when(mapper.entryGuardColumns()).thenReturn(List.of("quant_strategy_entry_guard|guard_type|varchar(16)|NO|ENTRY"));
         when(mapper.positionReturnRateColumns()).thenReturn(List.of());
         when(mapper.orderBalanceSnapshotColumns()).thenReturn(List.of());
         when(mapper.positionCycleKeyColumns()).thenReturn(List.of());
@@ -82,7 +82,7 @@ class LiveSchemaStartupGuardTest {
         when(mapper.uniqueContracts()).thenReturn(List.of("quant_strategy_runtime_lease|credential_id,symbol"));
         when(mapper.leaseEpochColumns()).thenReturn(List.of());
         when(mapper.entryGuardColumns()).thenReturn(List.of());
-        when(mapper.positionReturnRateColumns()).thenReturn(List.of("maximum_return_rate"));
+        when(mapper.positionReturnRateColumns()).thenReturn(List.of("maximum_return_rate|decimal(32,16)|YES|<NULL>"));
         when(mapper.orderBalanceSnapshotColumns()).thenReturn(List.of("leverage_snapshot", "price_tick_size_snapshot", "post_fill_wallet_balance",
             "post_fill_balance_at", "post_fill_balance_requested_at"));
         when(mapper.positionCycleKeyColumns()).thenReturn(List.of(
@@ -100,9 +100,9 @@ class LiveSchemaStartupGuardTest {
         var mapper = mock(LiveSchemaContractMapper.class);
         when(mapper.innodbTables()).thenReturn(List.of());
         when(mapper.uniqueContracts()).thenReturn(List.of());
-        when(mapper.leaseEpochColumns()).thenReturn(List.of("quant_strategy_runtime_lease|lease_epoch"));
+        when(mapper.leaseEpochColumns()).thenReturn(List.of("quant_strategy_runtime_lease|lease_epoch|bigint|NO|1"));
         when(mapper.entryGuardColumns()).thenReturn(List.of());
-        when(mapper.positionReturnRateColumns()).thenReturn(List.of("maximum_return_rate"));
+        when(mapper.positionReturnRateColumns()).thenReturn(List.of("maximum_return_rate|decimal(32,16)|YES|<NULL>"));
         when(mapper.orderBalanceSnapshotColumns()).thenReturn(List.of("leverage_snapshot", "price_tick_size_snapshot", "post_fill_wallet_balance",
             "post_fill_balance_at", "post_fill_balance_requested_at"));
         when(mapper.positionCycleKeyColumns()).thenReturn(List.of(
@@ -121,10 +121,10 @@ class LiveSchemaStartupGuardTest {
         var mapper = mock(LiveSchemaContractMapper.class);
         when(mapper.innodbTables()).thenReturn(List.of("quant_trade_cycle_scope", "quant_trade_cycle", "quant_trade_cycle_fill"));
         when(mapper.uniqueContracts()).thenReturn(List.of());
-        when(mapper.leaseEpochColumns()).thenReturn(List.of("quant_strategy_runtime_lease|lease_epoch"));
-        when(mapper.entryGuardColumns()).thenReturn(List.of("quant_strategy_entry_guard|guard_type"));
+        when(mapper.leaseEpochColumns()).thenReturn(List.of("quant_strategy_runtime_lease|lease_epoch|bigint|NO|1"));
+        when(mapper.entryGuardColumns()).thenReturn(List.of("quant_strategy_entry_guard|guard_type|varchar(16)|NO|ENTRY"));
         when(mapper.protectionOwnerColumns()).thenReturn(List.of("strategy_id", "strategy_instance_id"));
-        when(mapper.positionReturnRateColumns()).thenReturn(List.of("maximum_return_rate"));
+        when(mapper.positionReturnRateColumns()).thenReturn(List.of("maximum_return_rate|decimal(32,16)|YES|<NULL>"));
         when(mapper.orderBalanceSnapshotColumns()).thenReturn(List.of(
             "leverage_snapshot", "price_tick_size_snapshot", "post_fill_wallet_balance",
             "post_fill_balance_at", "post_fill_balance_requested_at"));
@@ -147,10 +147,10 @@ class LiveSchemaStartupGuardTest {
         var mapper = mock(LiveSchemaContractMapper.class);
         when(mapper.innodbTables()).thenReturn(List.of());
         when(mapper.uniqueContracts()).thenReturn(List.of());
-        when(mapper.leaseEpochColumns()).thenReturn(List.of("quant_strategy_runtime_lease|lease_epoch"));
-        when(mapper.entryGuardColumns()).thenReturn(List.of("quant_strategy_entry_guard|guard_type"));
+        when(mapper.leaseEpochColumns()).thenReturn(List.of("quant_strategy_runtime_lease|lease_epoch|bigint|NO|1"));
+        when(mapper.entryGuardColumns()).thenReturn(List.of("quant_strategy_entry_guard|guard_type|varchar(16)|NO|ENTRY"));
         when(mapper.protectionOwnerColumns()).thenReturn(List.of("strategy_id", "strategy_instance_id"));
-        when(mapper.positionReturnRateColumns()).thenReturn(List.of("maximum_return_rate"));
+        when(mapper.positionReturnRateColumns()).thenReturn(List.of("maximum_return_rate|decimal(32,16)|YES|<NULL>"));
         when(mapper.orderBalanceSnapshotColumns()).thenReturn(List.of(
             "leverage_snapshot", "price_tick_size_snapshot", "post_fill_wallet_balance",
             "post_fill_balance_at", "post_fill_balance_requested_at"));
@@ -173,10 +173,10 @@ class LiveSchemaStartupGuardTest {
         var mapper = mock(LiveSchemaContractMapper.class);
         when(mapper.innodbTables()).thenReturn(List.of());
         when(mapper.uniqueContracts()).thenReturn(List.of());
-        when(mapper.leaseEpochColumns()).thenReturn(List.of("quant_strategy_runtime_lease|lease_epoch"));
-        when(mapper.entryGuardColumns()).thenReturn(List.of("quant_strategy_entry_guard|guard_type"));
+        when(mapper.leaseEpochColumns()).thenReturn(List.of("quant_strategy_runtime_lease|lease_epoch|bigint|NO|1"));
+        when(mapper.entryGuardColumns()).thenReturn(List.of("quant_strategy_entry_guard|guard_type|varchar(16)|NO|ENTRY"));
         when(mapper.protectionOwnerColumns()).thenReturn(List.of("strategy_id", "strategy_instance_id"));
-        when(mapper.positionReturnRateColumns()).thenReturn(List.of("maximum_return_rate"));
+        when(mapper.positionReturnRateColumns()).thenReturn(List.of("maximum_return_rate|decimal(32,16)|YES|<NULL>"));
         when(mapper.orderBalanceSnapshotColumns()).thenReturn(List.of(
             "leverage_snapshot", "price_tick_size_snapshot", "post_fill_wallet_balance",
             "post_fill_balance_at", "post_fill_balance_requested_at"));
