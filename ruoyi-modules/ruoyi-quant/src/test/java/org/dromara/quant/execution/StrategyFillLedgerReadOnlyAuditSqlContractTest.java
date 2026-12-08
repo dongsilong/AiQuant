@@ -55,7 +55,7 @@ class StrategyFillLedgerReadOnlyAuditSqlContractTest {
 
         long auditResultSets = statements.stream()
             .filter(statement -> statement.matches("(?is)^SELECT\\b[\\s\\S]*"))
-            .filter(statement -> !statement.matches("(?is)^SELECT\\s+'[A-J]:[\\s\\S]*"))
+            .filter(statement -> !statement.matches("(?is)^SELECT\\s+'[A-J]:[^']+'\\s+AS\\s+audit_section$"))
             .count();
         assertEquals(10, auditResultSets, "audit must keep its ten independently reviewable result sets");
         assertTrue(statements.contains("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"));
