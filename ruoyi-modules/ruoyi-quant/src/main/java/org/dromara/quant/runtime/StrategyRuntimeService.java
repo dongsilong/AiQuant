@@ -4631,7 +4631,7 @@ runtime.state.getFirstTakeProfitLocalExecutedQty());
          runtime.strategy.getDefaultLeverage() : runtime.strategySymbol.getLeverage();
         return new StrategyContext(runtime.symbol.getSymbol(), position == null ? null : position.getPositionSide(), position == null ? null :
  runtime.state != null && runtime.state.getEntryPrice() != null ? runtime.state.getEntryPrice() : position.getEntryPrice(), price, runtime.market.referencePrice(),
-runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runtime.market.currentKlineClosed(), event.eventTime() == null ? Instant.now() :
+runtime.market.previousKlineOpenPrice(runtime.plugin.referenceKlineLookbackBars(runtime.params)), runtime.market.currentKlineOpen(), runtime.market.currentKlineClosed(), event.eventTime() == null ? Instant.now() :
            event.eventTime(), position == null ? BigDecimal.ZERO : position.getQuantity(), runtime.state == null || runtime.state.getInitialPositionQty() == null ?
             (position == null ? BigDecimal.ZERO : position.getQuantity()) : runtime.state.getInitialPositionQty(), position == null ? BigDecimal.ZERO : position.getMargin(),
              leverage, runtime.state == null ? null : runtime.state.getHighestPriceSinceEntry(), runtime.state == null ? null : runtime.state.getLowestPriceSinceEntry(),
@@ -7294,12 +7294,13 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
     /**
      * 加载 Runtime 启动所需的初始 K 线和价格快照。
      */
-    private MarketRuntime loadInitialMarket(String runMode, String symbol, String interval, Map<String, Object> params, boolean requireSlopeReference) {
-        int minimumHistoryBars = requireSlopeReference && "1m".equalsIgnoreCase(interval) ? 8 : KlineSlopeRateStrategy.SLOPE_LOOKBACK_BARS + 1;
+    private MarketRuntime loadInitialMarket(String runMode, String symbol, String interval, Map<String, Object> params, int referenceKlineLookbackBars) {
+        boolean requireSlopeReference = referenceKlineLookbackBars > 0;
+        int minimumHistoryBars = requireSlopeReference && "1m".equalsIgnoreCase(interval) ? 8 : referenceKlineLookbackBars + 1;
         int limit = Math.max(minimumHistoryBars, positiveInt(params.get("historyLimit"), 50));
         List<ExchangeGateway.Kline> history = "TESTNET".equalsIgnoreCase(runMode) ? gateway.queryKlines(runMode, symbol, interval, limit) : gateway.queryKlines(symbol, interval,
             limit);
-        if (requireSlopeReference && (history == null || history.size() < KlineSlopeRateStrategy.SLOPE_LOOKBACK_BARS + 1)) {
+        if (requireSlopeReference && (history == null || history.size() < referenceKlineLookbackBars + 1)) {
             throw new IllegalStateException("策略参考K线不足，等待历史预热: symbol=" + symbol + " interval=" + interval);
         }
         history = history.stream().sorted(java.util.Comparator.comparing(ExchangeGateway.Kline::openTime)).toList();
@@ -7313,11 +7314,11 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
         }
         runtime.previousClosedClose = previousClosed == null ? null : previousClosed.close();
         if (requireSlopeReference) {
-            BigDecimal reference = runtime.previousKlineOpenPrice();
+            BigDecimal reference = runtime.previousKlineOpenPrice(referenceKlineLookbackBars);
             if (reference == null || reference.signum() <= 0) {
                 throw new IllegalStateException("策略参考K线价格无效，等待历史预热: symbol=" + symbol);
             }
-            for (int i = history.size() - KlineSlopeRateStrategy.SLOPE_LOOKBACK_BARS; i < history.size(); i++) {
+            for (int i = history.size() - referenceKlineLookbackBars; i < history.size(); i++) {
                 if (!history.get(i - 1).closeTime().plusMillis(1).equals(history.get(i).openTime())) {
                     throw new IllegalStateException("策略参考K线不连续，等待历史补偿: symbol=" + symbol);
                 }
@@ -7936,8 +7937,8 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
         /**
          * 返回斜率计算使用的上一根参考 K 线开盘价。
          */
-        private BigDecimal previousKlineOpenPrice() {
-            return switch (KlineSlopeRateStrategy.SLOPE_LOOKBACK_BARS) {
+        private BigDecimal previousKlineOpenPrice(int lookbackBars) {
+            return previousKlineOpenPrice(lookbackBars);
                 case 2 -> secondPreviousKlineOpen;
                 case 3 -> thirdPreviousKlineOpen;
                 default -> previousKlineOpen;
@@ -8143,7 +8144,7 @@ StrategyPlugin plugin, Map<String, Object> params) {
             this.plugin = plugin;
             this.params = params;
             MarketRuntime initial = loadInitialMarket(credential.getRunMode(), symbol.getSymbol(), strategySymbol.getIntervalCode(), params,
-             plugin instanceof KlineSlopeRateStrategy);
+             plugin.referenceKlineLookbackBars(params));
             this.market.previousClosedClose = initial.previousClosedClose;
             this.market.previousKlineOpen = initial.previousKlineOpen;
             this.market.secondPreviousKlineOpen = initial.secondPreviousKlineOpen;
