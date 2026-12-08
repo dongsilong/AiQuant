@@ -12,6 +12,22 @@ import static org.mockito.Mockito.when;
 
 @Tag("dev")
 class LiveSchemaStartupGuardTest {
+    private static final List<String> TRADE_CYCLE_GENERATION_COLUMNS = List.of(
+        "quant_trade_cycle_scope|active_projection_generation|bigint|NO|0",
+        "quant_trade_cycle_scope|next_projection_generation|bigint|NO|1",
+        "quant_trade_cycle_scope|build_generation|bigint|YES|<NULL>",
+        "quant_trade_cycle_scope|build_dirty_version|bigint|YES|<NULL>",
+        "quant_trade_cycle_scope|build_token|varchar(64)|YES|<NULL>",
+        "quant_trade_cycle_scope|build_lease_until|datetime(3)|YES|<NULL>",
+        "quant_trade_cycle|projection_generation|bigint|NO|0",
+        "quant_trade_cycle_fill|projection_generation|bigint|NO|0");
+    private static final List<String> TRADE_CYCLE_GENERATION_INDEXES = List.of(
+        "quant_trade_cycle|uk_quant_trade_cycle_generation_key|0|credential_id,symbol,projection_generation,cycle_key|BTREE|YES",
+        "quant_trade_cycle|idx_quant_trade_cycle_active_opened|1|credential_id,symbol,projection_generation,opened_at,id|BTREE|YES",
+        "quant_trade_cycle|idx_quant_trade_cycle_active_status|1|credential_id,symbol,projection_generation,status,opened_at,id|BTREE|YES",
+        "quant_trade_cycle_fill|uk_quant_trade_cycle_fill_generation|0|credential_id,symbol,projection_generation,exchange_trade_id,allocation_seq|BTREE|YES",
+        "quant_trade_cycle_fill|idx_quant_trade_cycle_fill_generation_cycle|1|cycle_id,projection_generation,fill_role,trade_time,id|BTREE|YES");
+
     @Test
     void refusesStartupWhenARequiredTradingTableOrUniqueIndexIsMissing() {
         var mapper = mock(LiveSchemaContractMapper.class);
@@ -25,6 +41,8 @@ class LiveSchemaStartupGuardTest {
         when(mapper.positionCycleKeyColumns()).thenReturn(List.of());
         when(mapper.financialEventTradeIdColumns()).thenReturn(List.of());
         when(mapper.financialEventTradeIdIndexes()).thenReturn(List.of());
+        when(mapper.tradeCycleGenerationColumns()).thenReturn(List.of());
+        when(mapper.tradeCycleGenerationIndexes()).thenReturn(List.of());
         var error = assertThrows(IllegalStateException.class, guard::verify);
         assertTrue(error.getMessage().contains("quant_strategy_runtime_lease"));
         assertTrue(error.getMessage().contains("quant_execution_record|credential_id,idempotency_key"));
@@ -71,6 +89,8 @@ class LiveSchemaStartupGuardTest {
             "quant_strategy_pre_dispatch_intent|position_cycle_key", "quant_strategy_order_intent|position_cycle_key"));
         when(mapper.financialEventTradeIdColumns()).thenReturn(List.of("quant_financial_event|exchange_trade_id"));
         when(mapper.financialEventTradeIdIndexes()).thenReturn(List.of("quant_financial_event|credential_id,exchange_trade_id,symbol"));
+        when(mapper.tradeCycleGenerationColumns()).thenReturn(TRADE_CYCLE_GENERATION_COLUMNS);
+        when(mapper.tradeCycleGenerationIndexes()).thenReturn(TRADE_CYCLE_GENERATION_INDEXES);
         var ex = assertThrows(IllegalStateException.class, new LiveSchemaStartupGuard(mapper)::verify);
         assertTrue(ex.getMessage().contains("leaseEpochMissing=true"));
     }
@@ -89,9 +109,36 @@ class LiveSchemaStartupGuardTest {
             "quant_strategy_pre_dispatch_intent|position_cycle_key", "quant_strategy_order_intent|position_cycle_key"));
         when(mapper.financialEventTradeIdColumns()).thenReturn(List.of("quant_financial_event|exchange_trade_id"));
         when(mapper.financialEventTradeIdIndexes()).thenReturn(List.of("quant_financial_event|credential_id,exchange_trade_id,symbol"));
+        when(mapper.tradeCycleGenerationColumns()).thenReturn(TRADE_CYCLE_GENERATION_COLUMNS);
+        when(mapper.tradeCycleGenerationIndexes()).thenReturn(TRADE_CYCLE_GENERATION_INDEXES);
         var ex = assertThrows(IllegalStateException.class, new LiveSchemaStartupGuard(mapper)::verify);
         assertTrue(ex.getMessage().contains("entryGuardTypeMissing=true"));
         assertTrue(ex.getMessage().contains("V20261016_01__close_candle_entry_guard.sql"));
+    }
+
+    @Test
+    void refusesStartupWhenTradeCycleGenerationMigrationIsMissingOrIncomplete() {
+        var mapper = mock(LiveSchemaContractMapper.class);
+        when(mapper.innodbTables()).thenReturn(List.of("quant_trade_cycle_scope", "quant_trade_cycle", "quant_trade_cycle_fill"));
+        when(mapper.uniqueContracts()).thenReturn(List.of());
+        when(mapper.leaseEpochColumns()).thenReturn(List.of("quant_strategy_runtime_lease|lease_epoch"));
+        when(mapper.entryGuardColumns()).thenReturn(List.of("quant_strategy_entry_guard|guard_type"));
+        when(mapper.protectionOwnerColumns()).thenReturn(List.of("strategy_id", "strategy_instance_id"));
+        when(mapper.positionReturnRateColumns()).thenReturn(List.of("maximum_return_rate"));
+        when(mapper.orderBalanceSnapshotColumns()).thenReturn(List.of(
+            "leverage_snapshot", "price_tick_size_snapshot", "post_fill_wallet_balance",
+            "post_fill_balance_at", "post_fill_balance_requested_at"));
+        when(mapper.positionCycleKeyColumns()).thenReturn(List.of(
+            "quant_strategy_pre_dispatch_intent|position_cycle_key", "quant_strategy_order_intent|position_cycle_key"));
+        when(mapper.financialEventTradeIdColumns()).thenReturn(List.of("quant_financial_event|exchange_trade_id"));
+        when(mapper.financialEventTradeIdIndexes()).thenReturn(List.of("quant_financial_event|credential_id,exchange_trade_id,symbol"));
+        when(mapper.tradeCycleGenerationColumns()).thenReturn(List.of());
+        when(mapper.tradeCycleGenerationIndexes()).thenReturn(List.of());
+
+        var error = assertThrows(IllegalStateException.class, new LiveSchemaStartupGuard(mapper)::verify);
+        assertTrue(error.getMessage().contains("tradeCycleGenerationColumnsMissing=true"));
+        assertTrue(error.getMessage().contains("tradeCycleGenerationIndexesMissing=true"));
+        assertTrue(error.getMessage().contains("V20261207_02__trade_cycle_projection_generation.sql"));
     }
 
     @Test
