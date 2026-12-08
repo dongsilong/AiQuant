@@ -448,6 +448,56 @@ class TradingReconciliationTransactionTest {
     }
 
     @Test
+    void earlierFinancialFactsCommitWhenLaterFactConflictsButIncomeCursorStaysBehind() {
+        stubCommonFacts();
+        Instant eventTime = Instant.now().minusSeconds(3600).truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
+        when(incomeCursors.selectLastCompleteTo(1L)).thenReturn(
+            java.time.LocalDateTime.ofInstant(eventTime.minusSeconds(7200), java.time.ZoneOffset.UTC));
+        var accepted = new ExchangeGateway.IncomeSnapshot("BTCUSDT", "FUNDING_FEE",
+            new BigDecimal("-0.125"), "USDT", 8810L, "funding", eventTime);
+        var conflicting = new ExchangeGateway.IncomeSnapshot("ETHUSDT", "COMMISSION",
+            new BigDecimal("-0.025"), "USDT", 8811L, "commission", eventTime);
+        var existing = new QuantFinancialEventVo();
+        existing.setId(991L);
+        existing.setCredentialId(1L);
+        existing.setSymbol("ETHUSDT");
+        existing.setEventType("COMMISSION");
+        existing.setAmount(new BigDecimal("-0.010"));
+        existing.setAsset("USDT");
+        existing.setExchangeTransactionId(8811L);
+        existing.setInfo("commission");
+        existing.setEventTime(java.time.LocalDateTime.ofInstant(eventTime, java.time.ZoneOffset.UTC));
+        when(gateway.queryIncomeHistory(any(), isNull(), isNull(), any(), anyLong()))
+            .thenReturn(List.of(accepted, conflicting));
+        when(finance.selectVoOne(any())).thenReturn(null, existing);
+        var transactionCompletion = new java.util.concurrent.atomic.AtomicInteger(-1);
+        doAnswer(invocation -> {
+            TransactionSynchronizationManager.registerSynchronization(new org.springframework.transaction.support.TransactionSynchronization() {
+                @Override
+                public void afterCompletion(int status) {
+                    transactionCompletion.set(status);
+                }
+            });
+            return 1;
+        }).when(finance).insert(any(QuantFinancialEvent.class));
+
+        TradingReconciliationService reconciliation = service();
+        try {
+            assertDoesNotThrow(() -> reconciliation.reconcileCredential(credential(), 24));
+            assertEquals(TransactionSynchronization.STATUS_COMMITTED, transactionCompletion.get());
+            verify(finance, times(1)).insert(any(QuantFinancialEvent.class));
+            verify(finance, never()).backfillStrategyAttributionFromExactTrades(1L);
+            verifyNoInteractions(incomeCursorService);
+            var reconcile = org.mockito.ArgumentCaptor.forClass(org.dromara.quant.reconcile.domain.QuantReconcileRecord.class);
+            verify(records).insert(reconcile.capture());
+            assertEquals("DEGRADED", reconcile.getValue().getResult());
+            assertTrue(reconcile.getValue().getDetailJson().contains("\\"financialLedgerConflict\\":true"));
+        } finally {
+            reconciliation.shutdownPositionSnapshotRetries();
+        }
+    }
+
+    @Test
     void incompleteIncomeHistoryDoesNotAdvanceItsCursor() {
         stubCommonFacts();
         when(gateway.queryIncomeHistory(any(), isNull(), isNull(), any(), anyLong())).thenAnswer(call -> {
