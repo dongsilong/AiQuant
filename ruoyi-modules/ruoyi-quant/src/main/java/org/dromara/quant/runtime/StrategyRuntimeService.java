@@ -7939,8 +7939,8 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
          */
         private BigDecimal previousKlineOpenPrice(int lookbackBars) {
             return switch (lookbackBars) {
-                case 1 -> secondPreviousKlineOpen;
-                case 2 -> thirdPreviousKlineOpen;
+                case 2 -> secondPreviousKlineOpen;
+                case 3 -> thirdPreviousKlineOpen;
                 default -> previousKlineOpen;
             };
         }
