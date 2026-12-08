@@ -202,6 +202,7 @@ class QuantTradeNotificationServiceTest {
         var systemNotice = rows.getAllValues().stream().filter(row -> "SYSTEM".equals(row.getChannel())).findFirst().orElseThrow();
         assertTrue(systemNotice.getContent().contains("开仓时间: 2026-11-10 10:00:00"));
         verify(mapper).updateClaimedFactPendingTask(eq(47L), anyString(), eq("SENT"), any(), any(), any(), any());
+        verify(jdbc).clearNotificationLastError(47L);
     }
 
     @Test
