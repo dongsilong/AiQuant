@@ -50,6 +50,8 @@ class LiveSchemaStartupGuardTest {
         assertTrue(error.getMessage().contains("quant_symbol"));
         assertTrue(error.getMessage().contains("quant_trade_history_collection_lease"));
         assertTrue(error.getMessage().contains("quant_trade_ledger_recovery"));
+        assertTrue(error.getMessage().contains("V20261118_01__quant_trade_history_collection_lease.sql"));
+        assertTrue(error.getMessage().contains("V20261113_01__quant_trade_ledger_recovery.sql"));
         assertTrue(error.getMessage().contains("quant_execution_record|credential_id,idempotency_key"));
         assertTrue(error.getMessage().contains("quant_strategy_fill_journal"));
         assertTrue(error.getMessage().contains("quant_strategy_fill_sync_cursor"));
