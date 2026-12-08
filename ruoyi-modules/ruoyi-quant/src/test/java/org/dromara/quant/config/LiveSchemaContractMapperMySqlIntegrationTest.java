@@ -168,11 +168,21 @@ class LiveSchemaContractMapperMySqlIntegrationTest {
             assertEquals(new HashSet<>(EXPECTED_INDEXES), new HashSet<>(mapper.coreDependencyIndexes()));
             assertTrue(mapper.uniqueContracts().contains("quant_trade|credential_id,symbol,exchange_trade_id"));
             assertEquals(List.of("quant_financial_event|exchange_trade_id"), mapper.financialEventTradeIdColumns());
-            assertEquals(List.of("quant_financial_event|1|credential_id,exchange_trade_id,symbol|BTREE|YES"),
+            assertEquals(List.of("quant_financial_event|1|credential_id,exchange_trade_id,symbol|BTREE|YES|0"),
                 mapper.financialEventTradeIdIndexes());
         }
 
         JdbcTemplate jdbc = new JdbcTemplate(dataSource);
+        jdbc.execute("ALTER TABLE quant_financial_event DROP INDEX idx_quant_financial_event_trade, "
+            + "ADD INDEX idx_quant_financial_event_trade (credential_id, exchange_trade_id, symbol(8))");
+        try (var session = sessionFactory.openSession()) {
+            var mapper = session.getMapper(LiveSchemaContractMapper.class);
+            assertTrue(mapper.financialEventTradeIdIndexes().contains(
+                "quant_financial_event|1|credential_id,exchange_trade_id,symbol|BTREE|YES|1"));
+        }
+        jdbc.execute("ALTER TABLE quant_financial_event DROP INDEX idx_quant_financial_event_trade, "
+            + "ADD INDEX idx_quant_financial_event_trade (credential_id, exchange_trade_id, symbol)");
+
         jdbc.execute("ALTER TABLE quant_risk_config MODIFY max_open_positions BIGINT NOT NULL DEFAULT 1");
         jdbc.execute("ALTER TABLE quant_trade_history_collection_lease "
             + "ALTER INDEX idx_quant_trade_history_collection_lease_until INVISIBLE");
