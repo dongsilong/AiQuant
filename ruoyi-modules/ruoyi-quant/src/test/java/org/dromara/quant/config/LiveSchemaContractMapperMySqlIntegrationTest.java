@@ -1,0 +1,165 @@
+package org.dromara.quant.config;
+
+import org.apache.ibatis.builder.xml.XMLMapperBuilder;
+import org.apache.ibatis.mapping.Environment;
+import org.apache.ibatis.session.SqlSessionFactory;
+import org.apache.ibatis.session.SqlSessionFactoryBuilder;
+import org.apache.ibatis.transaction.jdbc.JdbcTransactionFactory;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+
+import javax.sql.DataSource;
+import java.io.InputStream;
+import java.sql.Connection;
+import java.sql.Statement;
+import java.util.HashSet;
+import java.util.List;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+@Tag("dev")
+@EnabledIfEnvironmentVariable(named = "QUANT_MYSQL_URL", matches = ".+")
+class LiveSchemaContractMapperMySqlIntegrationTest {
+    private static final List<String> EXPECTED_COLUMNS = List.of(
+        "quant_risk_config|credential_id|bigint|NO|<NULL>",
+        "quant_risk_config|max_open_positions|int|NO|1",
+        "quant_strategy_symbol|strategy_id|bigint|NO|<NULL>",
+        "quant_strategy_symbol|symbol_id|bigint|NO|<NULL>",
+        "quant_symbol|symbol|varchar(32)|NO|<NULL>",
+        "quant_symbol|price_tick_size|decimal(20,10)|NO|<NULL>",
+        "quant_symbol|quantity_step|decimal(20,10)|NO|<NULL>",
+        "quant_symbol|market_quantity_step|decimal(20,10)|NO|<NULL>",
+        "quant_symbol|min_notional|decimal(20,10)|NO|<NULL>",
+        "quant_trade_history_collection_lease|credential_id|bigint|NO|<NULL>",
+        "quant_trade_history_collection_lease|symbol|varchar(32)|NO|<NULL>",
+        "quant_trade_history_collection_lease|owner_token|varchar(36)|NO|",
+        "quant_trade_history_collection_lease|lease_epoch|bigint|NO|0",
+        "quant_trade_history_collection_lease|lease_until|datetime(6)|NO|<NULL>",
+        "quant_trade_ledger_recovery|credential_id|bigint|NO|<NULL>",
+        "quant_trade_ledger_recovery|status|varchar(16)|NO|READY",
+        "quant_trade_ledger_recovery|lease_until|datetime(3)|NO|<NULL>",
+        "quant_trade_ledger_recovery|updated_at|datetime(3)|NO|<NULL>");
+    private static final List<String> EXPECTED_INDEXES = List.of(
+        "quant_risk_config|uk_quant_risk_credential|0|credential_id|BTREE|YES",
+        "quant_strategy_symbol|uk_quant_strategy_symbol|0|strategy_id,symbol_id|BTREE|YES",
+        "quant_symbol|uk_quant_symbol|0|symbol|BTREE|YES",
+        "quant_trade_history_collection_lease|PRIMARY|0|credential_id,symbol|BTREE|YES",
+        "quant_trade_history_collection_lease|idx_quant_trade_history_collection_lease_until|1|lease_until|BTREE|YES",
+        "quant_trade_ledger_recovery|PRIMARY|0|credential_id|BTREE|YES",
+        "quant_trade_ledger_recovery|idx_quant_trade_ledger_recovery_lease|1|status,lease_until|BTREE|YES");
+
+    private DataSource dataSource;
+    private String databaseName;
+    private SqlSessionFactory sessionFactory;
+
+    @BeforeEach
+    void setUp() throws Exception {
+        String sourceUrl = System.getenv("QUANT_MYSQL_URL");
+        databaseName = "quant_live_schema_it_" + UUID.randomUUID().toString().replace("-", "");
+        int query = sourceUrl.indexOf('?');
+        int slash = sourceUrl.lastIndexOf('/', query < 0 ? sourceUrl.length() : query);
+        String testUrl = sourceUrl.substring(0, slash + 1) + databaseName
+            + (query < 0 ? "" : sourceUrl.substring(query));
+        var admin = mysqlDataSource(sourceUrl);
+        try (Connection connection = admin.getConnection(); Statement statement = connection.createStatement()) {
+            statement.execute("CREATE DATABASE " + databaseName);
+        }
+
+        dataSource = mysqlDataSource(testUrl);
+        JdbcTemplate jdbc = new JdbcTemplate(dataSource);
+        jdbc.execute("""
+            CREATE TABLE quant_risk_config (
+                credential_id BIGINT NOT NULL,
+                max_open_positions INT NOT NULL DEFAULT 1,
+                UNIQUE KEY uk_quant_risk_credential (credential_id)
+            ) ENGINE=InnoDB
+            """);
+        jdbc.execute("""
+            CREATE TABLE quant_strategy_symbol (
+                strategy_id BIGINT NOT NULL,
+                symbol_id BIGINT NOT NULL,
+                UNIQUE KEY uk_quant_strategy_symbol (strategy_id, symbol_id)
+            ) ENGINE=InnoDB
+            """);
+        jdbc.execute("""
+            CREATE TABLE quant_symbol (
+                symbol VARCHAR(32) NOT NULL,
+                price_tick_size DECIMAL(20,10) NOT NULL,
+                quantity_step DECIMAL(20,10) NOT NULL,
+                market_quantity_step DECIMAL(20,10) NOT NULL,
+                min_notional DECIMAL(20,10) NOT NULL,
+                UNIQUE KEY uk_quant_symbol (symbol)
+            ) ENGINE=InnoDB
+            """);
+        jdbc.execute("""
+            CREATE TABLE quant_trade_history_collection_lease (
+                credential_id BIGINT NOT NULL,
+                symbol VARCHAR(32) NOT NULL,
+                owner_token VARCHAR(36) NOT NULL DEFAULT '',
+                lease_epoch BIGINT NOT NULL DEFAULT 0,
+                lease_until DATETIME(6) NOT NULL,
+                PRIMARY KEY (credential_id, symbol),
+                KEY idx_quant_trade_history_collection_lease_until (lease_until)
+            ) ENGINE=InnoDB
+            """);
+        jdbc.execute("""
+            CREATE TABLE quant_trade_ledger_recovery (
+                credential_id BIGINT NOT NULL,
+                status VARCHAR(16) NOT NULL DEFAULT 'READY',
+                lease_until DATETIME(3) NOT NULL,
+                updated_at DATETIME(3) NOT NULL,
+                PRIMARY KEY (credential_id),
+                KEY idx_quant_trade_ledger_recovery_lease (status, lease_until)
+            ) ENGINE=InnoDB
+            """);
+
+        var configuration = new org.apache.ibatis.session.Configuration(
+            new Environment("live-schema-contract-mysql-test", new JdbcTransactionFactory(), dataSource));
+        try (InputStream mapperXml = getClass().getClassLoader()
+            .getResourceAsStream("mapper/quant/LiveSchemaContractMapper.xml")) {
+            if (mapperXml == null) throw new IllegalStateException("未找到 LiveSchemaContractMapper.xml");
+            new XMLMapperBuilder(mapperXml, configuration, "mapper/quant/LiveSchemaContractMapper.xml",
+                configuration.getSqlFragments()).parse();
+        }
+        sessionFactory = new SqlSessionFactoryBuilder().build(configuration);
+    }
+
+    @AfterEach
+    void tearDown() throws Exception {
+        if (databaseName == null) return;
+        var admin = mysqlDataSource(System.getenv("QUANT_MYSQL_URL"));
+        try (Connection connection = admin.getConnection(); Statement statement = connection.createStatement()) {
+            statement.execute("DROP DATABASE IF EXISTS " + databaseName);
+        }
+    }
+
+    @Test
+    void readsExactCoreDependencyColumnsAndIndexContractsFromMysqlMetadata() {
+        try (var session = sessionFactory.openSession()) {
+            var mapper = session.getMapper(LiveSchemaContractMapper.class);
+            assertEquals(new HashSet<>(EXPECTED_COLUMNS), new HashSet<>(mapper.coreDependencyColumns()));
+            assertEquals(new HashSet<>(EXPECTED_INDEXES), new HashSet<>(mapper.coreDependencyIndexes()));
+
+            JdbcTemplate jdbc = new JdbcTemplate(dataSource);
+            jdbc.execute("ALTER TABLE quant_risk_config MODIFY max_open_positions BIGINT NOT NULL DEFAULT 1");
+            jdbc.execute("ALTER TABLE quant_trade_history_collection_lease "
+                + "ALTER INDEX idx_quant_trade_history_collection_lease_until INVISIBLE");
+            assertTrue(mapper.coreDependencyColumns().contains(
+                "quant_risk_config|max_open_positions|bigint|NO|1"));
+            assertTrue(mapper.coreDependencyIndexes().contains(
+                "quant_trade_history_collection_lease|idx_quant_trade_history_collection_lease_until|1|lease_until|BTREE|NO"));
+        }
+    }
+
+    private static DataSource mysqlDataSource(String url) {
+        return new DriverManagerDataSource(url, System.getenv("QUANT_MYSQL_USER"),
+            System.getenv("QUANT_MYSQL_PASSWORD"));
+    }
+}
