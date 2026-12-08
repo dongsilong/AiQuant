@@ -1226,23 +1226,6 @@ public class QuantTradeNotificationService {
                 .or().eq(QuantNotification::getStatus, "SENDING").lt(QuantNotification::getLeaseUntil, now))
             .orderByAsc(QuantNotification::getCreatedAt).last("LIMIT 50"));
         for (QuantNotification task : pending) {
-            if (task.getRecipient() != null && task.getRecipient().startsWith(SNAPSHOT_TASK_PREFIX)
-                && task.getCreatedAt() != null && task.getCreatedAt().isBefore(now.minus(CLOSE_SNAPSHOT_RETRY_WINDOW))) {
-                task.setStatus("FAILED");
-                task.setNextRetryAt(null);
-                task.setLastError("超过平仓后即时资金快照窗口，不使用当前账户余额冒充历史平仓余额");
-                notificationMapper.updateById(task);
-                log.warn("平仓资金快照超过即时采集窗口，停止重试 notificationId={} recipient={}", task.getId(), task.getRecipient());
-                continue;
-            }
-            if (task.getCreatedAt() != null && task.getCreatedAt().isBefore(now.minusDays(5))) {
-                task.setStatus("FAILED");
-                task.setNextRetryAt(null);
-                task.setLastError("超过 Binance 成交明细可查询窗口，无法继续自动核验");
-                notificationMapper.updateById(task);
-                log.error("交易通知待核验任务超过可查询窗口，停止自动重试 notificationId={} recipient={}", task.getId(), task.getRecipient());
-                continue;
-            }
             String ownerToken = UUID.randomUUID().toString();
             LocalDateTime leaseUntil = LocalDateTime.now().plusMinutes(2);
             if (notificationMapper.claim(task.getId(), ownerToken, leaseUntil) != 1) {
@@ -1251,6 +1234,23 @@ public class QuantTradeNotificationService {
             task.setStatus("SENDING");
             task.setOwnerToken(ownerToken);
             task.setLeaseUntil(leaseUntil);
+            if (task.getRecipient() != null && task.getRecipient().startsWith(SNAPSHOT_TASK_PREFIX)
+                && task.getCreatedAt() != null && task.getCreatedAt().isBefore(now.minus(CLOSE_SNAPSHOT_RETRY_WINDOW))) {
+                task.setStatus("FAILED");
+                task.setNextRetryAt(null);
+                task.setLastError("超过平仓后即时资金快照窗口，不使用当前账户余额冒充历史平仓余额");
+                updateClaimedFactPendingTask(task, ownerToken);
+                log.warn("平仓资金快照超过即时采集窗口，停止重试 notificationId={} recipient={}", task.getId(), task.getRecipient());
+                continue;
+            }
+            if (task.getCreatedAt() != null && task.getCreatedAt().isBefore(now.minusDays(5))) {
+                task.setStatus("FAILED");
+                task.setNextRetryAt(null);
+                task.setLastError("超过 Binance 成交明细可查询窗口，无法继续自动核验");
+                updateClaimedFactPendingTask(task, ownerToken);
+                log.error("交易通知待核验任务超过可查询窗口，停止自动重试 notificationId={} recipient={}", task.getId(), task.getRecipient());
+                continue;
+            }
             try {
                 Map<String, Object> data = QuantJsonMapper.readMap(task.getContent());
                 Long credentialId = Long.valueOf(String.valueOf(data.get("credentialId")));
