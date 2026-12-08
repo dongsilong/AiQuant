@@ -89,6 +89,9 @@ jobs:
           ) ENGINE=InnoDB;
           SQL
           awk '/^CREATE TABLE `quant_trade`/ { copying=1 } copying { print } copying && /ROW_FORMAT = DYNAMIC;/ { found=1; exit } END { if (!found) exit 1 }' script/sql/quant/quant_db_表结构.sql | mysql --host=127.0.0.1 --user=root quantdb
+          mysql --host=127.0.0.1 --user=root quantdb -e "ALTER TABLE quant_trade DROP INDEX uk_quant_trade, ADD UNIQUE INDEX uk_quant_trade (credential_id, exchange_trade_id)"
+          mysql --host=127.0.0.1 --user=root quantdb < script/sql/quant/V20261208_02__quant_trade_symbol_scoped_identity.sql
+          test "$(mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb -e "SELECT GROUP_CONCAT(column_name ORDER BY seq_in_index SEPARATOR ',') FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name='quant_trade' AND index_name='uk_quant_trade' AND non_unique=0")" = "credential_id,symbol,exchange_trade_id"
           mysql --host=127.0.0.1 --user=root quantdb <<'SQL'
           CREATE TABLE quant_credential (
               id BIGINT NOT NULL PRIMARY KEY, user_id BIGINT NOT NULL, del_flag CHAR(1) NOT NULL DEFAULT '0'
@@ -109,7 +112,8 @@ jobs:
               (id,credential_id,strategy_id,strategy_instance_id,symbol,exchange_trade_id,exchange_order_id,
                side,position_side,quantity,price,commission,funding_fee,realized_pnl,trade_time,commission_asset)
           VALUES
-              (1,2,3,4,'BTCUSDT',101,202,'BUY','BOTH',1,100,0.01,0,0,'2026-12-06 00:00:00','USDT');
+              (1,2,3,4,'BTCUSDT',101,202,'BUY','BOTH',1,100,0.01,0,0,'2026-12-06 00:00:00','USDT'),
+              (5,2,NULL,NULL,'ETHUSDT',101,505,'BUY','BOTH',1,100,0.01,0,0,'2026-12-06 00:00:00','USDT');
           INSERT INTO quant_strategy_fill_journal
               (id,credential_id,symbol,exchange_trade_id,exchange_order_id,side,position_side,quantity,price,
                commission,commission_asset,realized_pnl,trade_time,attribution_status,attempt_count,created_at,updated_at)
@@ -482,9 +486,9 @@ jobs:
               (4,2,'ETHUSDT',101,'CAPTURED','2026-12-06 00:06:00.000','2026-12-06 00:06:00.000');
           SQL
           mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_fill_ledger_read_only_audit.sql > /tmp/quant-fill-ledger-orphan-and-collision.out
-          if ! awk -F '\\t' '$1 == "2" && $2 == "3" && $3 == "4" && $4 == "BTCUSDT" && $5 == "106" && $6 == "406" { orphan=1 } $1 == "2" && $2 == "101" && $3 == "2" && $4 == "BTCUSDT,ETHUSDT" && $5 == "BTCUSDT" { collision=1 } END { exit !(orphan && collision) }' /tmp/quant-fill-ledger-orphan-and-collision.out; then
+          if ! awk -F '\\t' '$1 == "2" && $2 == "3" && $3 == "4" && $4 == "BTCUSDT" && $5 == "106" && $6 == "406" { orphan=1 } $1 == "E:MAIN_LEDGER_FILL_IDENTITY_INDEX" && $3 == "OK_SYMBOL_SCOPED_UNIQUE_INDEX" { identity=1 } END { exit !(orphan && identity) }' /tmp/quant-fill-ledger-orphan-and-collision.out; then
             cat /tmp/quant-fill-ledger-orphan-and-collision.out
-            echo "Allocation without a main fill or raw TradeId cross-symbol collision was not detected"
+            echo "Allocation orphan audit or symbol-scoped main-ledger identity check failed"
             exit 87
           fi
 
