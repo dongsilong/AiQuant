@@ -39,7 +39,7 @@ import java.util.function.Predicate;
 @Slf4j
 @Component
 @RequiredArgsConstructor
-public class StrategySlopeMonitorService {
+public class KlineSlopeMonitorService {
     private final StrategySlopeTelemetryHub telemetryHub;
     private final MarketStreamHub marketStreamHub;
     private final QuantStrategySymbolMapper strategySymbolMapper;
