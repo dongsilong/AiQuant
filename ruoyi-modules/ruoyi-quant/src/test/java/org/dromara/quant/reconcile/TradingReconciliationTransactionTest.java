@@ -1355,6 +1355,49 @@ class TradingReconciliationTransactionTest {
     }
 
     @Test
+    void conflictingExistingMainTradeStrategyOwnershipIsQuarantinedWithoutClearingHistoricalOwner() {
+        var fill = new ExchangeGateway.TradeSnapshot("BTCUSDT", 807L, 808L, "BUY", BigDecimal.ONE, BigDecimal.TEN,
+            new BigDecimal("0.01"), BigDecimal.ZERO, Instant.parse("2026-10-17T00:00:00Z"), "USDT");
+        var sourceOrder = new org.dromara.quant.order.domain.QuantOrder();
+        sourceOrder.setId(809L);
+        sourceOrder.setCredentialId(1L);
+        sourceOrder.setSymbol("BTCUSDT");
+        sourceOrder.setExchangeOrderId(808L);
+        sourceOrder.setStrategyId(30L);
+        sourceOrder.setStrategyInstanceId(40L);
+        var existing = new org.dromara.quant.account.domain.QuantTrade();
+        existing.setId(810L);
+        existing.setCredentialId(1L);
+        existing.setStrategyId(99L);
+        existing.setStrategyInstanceId(98L);
+        existing.setSymbol("BTCUSDT");
+        existing.setExchangeTradeId(807L);
+        existing.setExchangeOrderId(808L);
+        existing.setSide("BUY");
+        existing.setPositionSide("BOTH");
+        existing.setQuantity(BigDecimal.ONE);
+        existing.setPrice(BigDecimal.TEN);
+        existing.setCommission(new BigDecimal("0.01"));
+        existing.setCommissionAsset("USDT");
+        existing.setRealizedPnl(BigDecimal.ZERO);
+        existing.setTradeTime(java.time.LocalDateTime.ofInstant(fill.time(), java.time.ZoneOffset.UTC));
+        when(orders.selectOne(any())).thenReturn(sourceOrder);
+        when(trades.selectOne(any())).thenReturn(existing);
+        when(fillJournal.attribute(fill, null, 1L)).thenReturn("CAPTURED");
+
+        Integer accepted = org.springframework.test.util.ReflectionTestUtils.invokeMethod(
+            service(), "syncTrades", credential(), List.of(fill));
+
+        assertEquals(0, accepted);
+        assertEquals(99L, existing.getStrategyId());
+        assertEquals(98L, existing.getStrategyInstanceId());
+        verify(fillJournal).quarantineConflict(eq(1L), eq("BTCUSDT"), eq(807L),
+            contains("策略归属与已持久化的所有权信息冲突"));
+        verify(fillJournal, never()).attribute(fill, sourceOrder, 1L);
+        verify(trades, never()).updateById(any(org.dromara.quant.account.domain.QuantTrade.class));
+    }
+
+    @Test
     void incompleteLiveFillIsJournaledAndNeverWrittenAsZeroValuedTrade() {
         var fill = new ExchangeGateway.TradeSnapshot("BTCUSDT", 501L, 202L, "BUY", BigDecimal.ONE, BigDecimal.TEN,
             null, null, Instant.parse("2026-10-17T00:00:00Z"), null);
