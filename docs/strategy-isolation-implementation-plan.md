@@ -3016,3 +3016,35 @@ CI Run #47984309776（#1208）SUCCESS，提交 SHA：`aabdc2ad2ff3bfd0ff25fc8d9a
 - 未发现足以支持修改业务代码的明确缺陷，本轮不扩大代码改动范围。
 - 阶段六生产验收仍待真实生产结果，阶段进度不变。
 - CI 链接：`https://github.com/dongsilong/AiQuant/actions/runs/47988805283`。
+
+
+## 5DU. LIVE 财务成交 ID 默认值契约补强及 CI 验收（2026-12-08）
+
+- 复核 LIVE schema startup guard 时发现，quant_financial_event.exchange_trade_id 原先仅校验 BIGINT、可 NULL、非 UNSIGNED，未校验迁移契约要求的 DEFAULT NULL。半迁移 schema 可能因此通过 LIVE 启动门禁。
+- LiveSchemaContractMapper.xml 增加 column_default IS NULL 条件；LiveSchemaStartupGuardTest 增加字段默认值不符合契约时拒绝启动的负向测试。
+- 提交：c70ffe30c463fdfd80f9ccc74e91c3ad5fe95c1b。
+- CI Run 47994220124 SUCCESS；Java 25 + MySQL 8.4；Maven 648 tests，0 failures、0 errors、0 skipped，BUILD SUCCESS；KlineSlopeRateStrategyTest 33/33 通过。链接：https://github.com/dongsilong/AiQuant/actions/runs/47994220124
+- 上一提交 2a4650009130701e3002142a852316bb503f674e 的 CI Run 47994182061 亦 SUCCESS；648 项测试。该提交是本次修复的中间状态，不替代最新提交验收。
+- 本轮只修改 LIVE schema 元数据查询和负向测试；未修改业务交易逻辑、未执行生产 SQL/DDL/DML。CI 使用临时 MySQL 8.4，不代表生产验收。
+- 阶段六 6F 实施/验收仍为 50%/45%；没有生产证据，不调整阶段六或 12 阶段总体进度。
+
+### 本轮全部阶段进度
+
+| 阶段 | 工作内容 | 实施进度 | 验收进度 | 状态 |
+|---|---|---:|---:|---|
+| 0 | 基线盘点 | 100% | 100% | 完成 |
+| 1 | 分支与回归保护 | 100% | 100% | 完成 |
+| 2 | 策略边界与最小契约 | 100% | 100% | 完成 |
+| 3 | 统一开仓生命周期 | 100% | 100% | 完成 |
+| 4 | 统一平仓生命周期 | 100% | 100% | 完成 |
+| 5 | 保护单执行与管理 | 100% | 100% | 完成 |
+| 6 | 订单、成交、账本和日志 | 85.5% | 81.5% | 生产审计、迁移和真实规模验收待完成 |
+| 7 | 统一通知 | 0% | 0% | 未开始 |
+| 8 | 公共恢复与策略恢复 | 0% | 0% | 未开始 |
+| 9 | 后端策略隔离收口 | 0% | 0% | 未开始 |
+| 10 | UI 适配 | 0% | 0% | 未开始 |
+| 11 | 全量测试与上线验收 | 0% | 0% | 未开始 |
+
+- 12 阶段等权整体实施：57.1%；整体验收：56.8%。
+- 阶段六子阶段：6A 100/100，6B 100/100，6C 95/90，6D 98/89，6E 70/65，6F 50/45（实施/验收）。
+- 下一步：继续对照 LIVE schema 启动门禁中其他迁移字段的精确类型、精度、NULL 和默认值约束；只修复能由迁移 DDL 证实的缺口。生产 A-J/A-C 审计和迁移验收前不启动阶段七至十一。
