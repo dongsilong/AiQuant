@@ -333,7 +333,7 @@ jobs:
             echo "Cross-ledger audit must remain read-only"
             exit 88
           fi
-          test "$(grep -c "^SELECT '[A-I]:" script/sql/quant/quant_fill_ledger_read_only_audit.sql)" = "9"
+          test "$(grep -c "^SELECT '[A-J]:" script/sql/quant/quant_fill_ledger_read_only_audit.sql)" = "10"
           grep -q "START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY" script/sql/quant/quant_fill_ledger_read_only_audit.sql
           grep -q "^COMMIT;" script/sql/quant/quant_fill_ledger_read_only_audit.sql
           mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_fill_ledger_read_only_audit.sql > /tmp/quant-fill-ledger-audit.out
@@ -342,6 +342,14 @@ jobs:
             echo "Unexpected cross-ledger audit findings in MySQL fixture"
             exit 1
           fi
+          mysql --host=127.0.0.1 --user=root quantdb -e "UPDATE quant_strategy_fill_journal SET attribution_status='CONFLICT', status_reason='CI conflict with existing allocation' WHERE id=1"
+          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_fill_ledger_read_only_audit.sql > /tmp/quant-fill-ledger-conflict-with-existing-allocation.out
+          if ! awk -F '\\t' '$1 == "2" && $2 == "BTCUSDT" && $3 == "101" && $4 == "202" && $5 == "CONFLICT" && $7 == "3" && $8 == "4" && $9 == "3" && $10 == "4" && $11 == "CONFLICT_WITH_EXISTING_STRATEGY_ALLOCATION" { found=1 } END { exit !found }' /tmp/quant-fill-ledger-conflict-with-existing-allocation.out; then
+            cat /tmp/quant-fill-ledger-conflict-with-existing-allocation.out
+            echo "Conflict journal with an existing main-ledger strategy owner/allocation was not surfaced"
+            exit 103
+          fi
+          mysql --host=127.0.0.1 --user=root quantdb -e "UPDATE quant_strategy_fill_journal SET attribution_status='ATTRIBUTED', status_reason=NULL WHERE id=1"
           mysql --host=127.0.0.1 --user=root quantdb -e "UPDATE quant_strategy_fill_allocation SET allocated_fee_asset='BNB' WHERE credential_id=2 AND symbol='BTCUSDT' AND exchange_trade_id=101"
           mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_fill_ledger_read_only_audit.sql > /tmp/quant-fill-ledger-fee-asset-mismatch.out
           if ! awk -F '\\t' '$1 == "2" && $2 == "BTCUSDT" && $3 == "101" && $14 == "USDT" && $15 == "BNB" { found=1 } END { exit !found }' /tmp/quant-fill-ledger-fee-asset-mismatch.out; then
