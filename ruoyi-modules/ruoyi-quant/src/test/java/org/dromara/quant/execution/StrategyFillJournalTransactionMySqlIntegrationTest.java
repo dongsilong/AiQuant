@@ -142,10 +142,17 @@ class StrategyFillJournalTransactionMySqlIntegrationTest {
 
     @Test
     void allocationAndJournalAttributionCommitWhenMainTradeOwnershipCasSucceeds() {
-        when(trades.selectOne(any(LambdaQueryWrapper.class))).thenReturn(mainTrade(null, null));
-        when(trades.update(isNull(), any())).thenReturn(1);
-
-        int attributed = transaction.execute(status -> service.retryPending(CREDENTIAL_ID));
+        jdbc.update("""
+            INSERT INTO quant_trade
+                (id,credential_id,strategy_id,strategy_instance_id,symbol,exchange_trade_id,exchange_order_id,
+                 side,position_side,quantity,price,commission,funding_fee,realized_pnl,trade_time,commission_asset)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+            """, 998877665544332816L, CREDENTIAL_ID, null, null, SYMBOL, TRADE_ID, ORDER_ID,
+            "BUY", "LONG", new BigDecimal("0.0100000000"), new BigDecimal("100.0000000000"),
+            new BigDecimal("0.0100000000"), BigDecimal.ZERO, BigDecimal.ZERO,
+            LocalDateTime.of(2026, 12, 7, 10, 0, 0), "USDT");
+        var realService = new StrategyFillJournalService(journal, allocationService, orders, realTrades);
+        int attributed = transaction.execute(status -> realService.retryPending(CREDENTIAL_ID));
 
         assertEquals(1, attributed);
         assertEquals(1, jdbc.queryForObject("""
@@ -176,7 +183,12 @@ class StrategyFillJournalTransactionMySqlIntegrationTest {
             SELECT attribution_status FROM quant_strategy_fill_journal
             WHERE credential_id=? AND symbol=? AND exchange_trade_id=?
             """, String.class, CREDENTIAL_ID, SYMBOL, TRADE_ID));
-        verify(trades).update(isNull(), any());
+        QuantTrade persistedTrade = realTrades.selectOne(new LambdaQueryWrapper<QuantTrade>()
+            .eq(QuantTrade::getCredentialId, CREDENTIAL_ID)
+            .eq(QuantTrade::getSymbol, SYMBOL)
+            .eq(QuantTrade::getExchangeTradeId, TRADE_ID));
+        assertEquals(STRATEGY_ID, persistedTrade.getStrategyId());
+        assertEquals(INSTANCE_ID, persistedTrade.getStrategyInstanceId());
     }
 
     private QuantTrade mainTrade(Long strategyId, Long instanceId) {
