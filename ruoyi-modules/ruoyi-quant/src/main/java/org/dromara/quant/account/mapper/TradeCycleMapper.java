@@ -56,13 +56,9 @@ public interface TradeCycleMapper {
                                                      @Param("lastId") Long lastId,
                                                      @Param("limit") int limit);
 
-    int deleteCycleFills(@Param("credentialId") Long credentialId, @Param("symbol") String symbol);
 
-    int deleteCycles(@Param("credentialId") Long credentialId, @Param("symbol") String symbol);
 
-    int insertCycle(TradeCycleRecord cycle);
 
-    int insertCycleFill(TradeCycleFillRecord fill);
 
     int upsertGenerationCycle(@Param("cycle") TradeCycleRecord cycle,
                               @Param("generation") long generation);
@@ -77,9 +73,6 @@ public interface TradeCycleMapper {
                                         @Param("generation") long generation);
 
 
-    int completeProjection(@Param("credentialId") Long credentialId, @Param("symbol") String symbol,
-                           @Param("version") long version, @Param("incompleteCount") int incompleteCount,
-                           @Param("inferredCount") int inferredCount);
 
     int markFailed(@Param("credentialId") Long credentialId, @Param("symbol") String symbol, @Param("reason") String reason);
 

@@ -1,5 +1,6 @@
 package org.dromara.quant.account;
 
+import org.dromara.quant.account.mapper.TradeCycleMapper;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -12,6 +13,28 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @Tag("dev")
 class TradeCycleMapperSqlContractTest {
+
+    @Test
+    void generationUnsafeLegacyMapperOperationsAreAbsent() throws IOException {
+        String mapperXml;
+        try (InputStream input = getClass().getResourceAsStream("/mapper/quant/TradeCycleMapper.xml")) {
+            if (input == null) {
+                throw new IllegalStateException("TradeCycleMapper.xml is not on the test classpath");
+            }
+            mapperXml = new String(input.readAllBytes(), StandardCharsets.UTF_8);
+        }
+
+        for (String statementId : java.util.List.of(
+            "deleteCycleFills", "deleteCycles", "insertCycle", "insertCycleFill", "completeProjection")) {
+            assertFalse(mapperXml.contains("id=\"" + statementId + "\""),
+                statementId + " must not bypass projection generations");
+        }
+        assertFalse(java.util.Arrays.stream(TradeCycleMapper.class.getDeclaredMethods())
+            .anyMatch(method -> java.util.Set.of(
+                "deleteCycleFills", "deleteCycles", "insertCycle", "insertCycleFill", "completeProjection")
+                .contains(method.getName())),
+            "generation-unsafe mapper methods must not be exposed");
+    }
 
     @Test
     void sourceFillProjectionUsesPageScopedIndexedIntentAndExecutionLookups() throws IOException {

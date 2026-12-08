@@ -333,30 +333,8 @@ LIMIT 1
         ]]>
     </select>
 
-    <delete id="deleteCycleFills" timeout="5"><![CDATA[
-DELETE FROM quant_trade_cycle_fill
-WHERE credential_id=#{credentialId} AND symbol=#{symbol}
-]]></delete>
 
-    <delete id="deleteCycles" timeout="5"><![CDATA[
-DELETE FROM quant_trade_cycle
-WHERE credential_id=#{credentialId} AND symbol=#{symbol}
-]]></delete>
 
-    <insert id="insertCycle" timeout="3"><![CDATA[
-INSERT INTO quant_trade_cycle
-    (id,cycle_key,credential_id,symbol,position_side,status,reconstruction_source,
-     reconciliation_status,reconciliation_reason,opened_at,closed_at,
-     opening_quantity,opening_notional,entry_price,closing_quantity,closing_notional,
-     close_price,remaining_quantity,realized_pnl,commission_display,commission_by_asset,
-     fill_count,created_at,updated_at)
-VALUES
-    (#{id},#{cycleKey},#{credentialId},#{symbol},#{positionSide},#{status},#{reconstructionSource},
-     #{reconciliationStatus},#{reconciliationReason},#{openedAt},#{closedAt},
-     #{openingQuantity},#{openingNotional},#{entryPrice},#{closingQuantity},#{closingNotional},
-     #{closePrice},#{remainingQuantity},#{realizedPnl},#{commissionDisplay},
-     CAST(#{commissionByAssetJson} AS JSON),#{fillCount},UTC_TIMESTAMP(3),UTC_TIMESTAMP(3))
-]]></insert>
 
     <insert id="upsertGenerationCycle" timeout="5"><![CDATA[
 INSERT INTO quant_trade_cycle
@@ -474,29 +452,7 @@ ON DUPLICATE KEY UPDATE
     trade_time=VALUES(trade_time)
     </insert>
 
-    <insert id="insertCycleFill" timeout="3"><![CDATA[
-INSERT INTO quant_trade_cycle_fill
-    (id,cycle_id,credential_id,symbol,exchange_trade_id,exchange_order_id,
-     allocation_seq,fill_role,position_side,allocated_quantity,price,
-     commission,commission_asset,realized_pnl,trade_time,created_at)
-VALUES
-    (#{id},#{cycleId},#{credentialId},#{symbol},#{exchangeTradeId},#{exchangeOrderId},
-     #{allocationSeq},#{fillRole},#{positionSide},#{allocatedQuantity},#{price},
-     #{commission},#{commissionAsset},#{realizedPnl},#{tradeTime},UTC_TIMESTAMP(3))
-]]></insert>
 
-    <update id="completeProjection" timeout="3"><![CDATA[
-UPDATE quant_trade_cycle_scope
-SET projected_version=#{version},
-    projection_status='READY',
-    incomplete_count=#{incompleteCount},
-    inferred_count=#{inferredCount},
-    last_error=NULL,
-    last_projected_at=UTC_TIMESTAMP(3),
-    updated_at=UTC_TIMESTAMP(3)
-WHERE credential_id=#{credentialId} AND symbol=#{symbol}
-  AND dirty_version=#{version}
-]]></update>
 
     <update id="markFailed" timeout="3"><![CDATA[
 UPDATE quant_trade_cycle_scope

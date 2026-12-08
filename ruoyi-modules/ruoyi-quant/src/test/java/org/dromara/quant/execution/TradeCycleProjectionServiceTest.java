@@ -115,10 +115,6 @@ class TradeCycleProjectionServiceTest {
         verify(mapper, never()).upsertGenerationCycle(any(TradeCycleRecord.class), anyLong());
         verify(mapper, never()).upsertGenerationCycleFill(any(TradeCycleFillRecord.class), anyLong());
         verify(mapper).completeGenerationProjection(eq(1L), eq("BTCUSDT"), eq(1L), eq(2L), anyString(), eq(0), eq(0));
-        verify(mapper, never()).deleteCycleFills(anyLong(), anyString());
-        verify(mapper, never()).deleteCycles(anyLong(), anyString());
-        verify(mapper, never()).insertCycle(any());
-        verify(mapper, never()).insertCycleFill(any());
         verify(mapper, never()).markFailed(anyLong(), anyString(), anyString());
         verify(mapper, never()).releaseProjectionBuild(anyLong(), anyString(), anyLong(), anyString(), anyString());
     }

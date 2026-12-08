@@ -966,7 +966,12 @@ class TradeCycleProjectionMySqlIntegrationTest {
                     throw new IllegalStateException("等待并发 dirty 标记线程中断", interrupted);
                 }
 
-                assertEquals(1, mapper.completeProjection(10L, "BTCUSDT", 1L, 0, 0));
+                String buildToken = UUID.randomUUID().toString();
+                assertEquals(1, mapper.claimProjectionBuild(10L, "BTCUSDT", buildToken, 60));
+                Map<String, Object> building = mapper.lockScope(10L, "BTCUSDT");
+                assertEquals(1L, ((Number) building.get("buildDirtyVersion")).longValue());
+                assertEquals(1, mapper.completeGenerationProjection(10L, "BTCUSDT",
+                    ((Number) building.get("buildGeneration")).longValue(), 1L, buildToken, 0, 0));
             });
 
             concurrentUpdate.get().get(5, TimeUnit.SECONDS);
