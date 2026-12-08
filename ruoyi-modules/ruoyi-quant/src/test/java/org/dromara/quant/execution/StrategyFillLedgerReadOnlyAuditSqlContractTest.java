@@ -91,9 +91,11 @@ class StrategyFillLedgerReadOnlyAuditSqlContractTest {
         assertTrue(allocationWithoutMainFill.contains("LEFT JOIN quant_trade t"));
         assertTrue(allocationWithoutMainFill.contains("WHERE t.id IS NULL"));
 
-        String tradeIdCollision = section(sql, 'E', 'F');
-        assertTrue(tradeIdCollision.contains("GROUP BY j.credential_id, j.exchange_trade_id"));
-        assertTrue(tradeIdCollision.contains("COUNT(DISTINCT j.symbol) > 1"));
+        String tradeIdentity = section(sql, 'E', 'F');
+        assertTrue(tradeIdentity.contains("uk_quant_trade"));
+        assertTrue(tradeIdentity.contains("credential_id,symbol,exchange_trade_id"));
+        assertTrue(tradeIdentity.contains("OK_SYMBOL_SCOPED_UNIQUE_INDEX"));
+        assertTrue(tradeIdentity.contains("BLOCK_GLOBAL_TRADE_ID_UNIQUENESS"));
     }
 
     @Test
