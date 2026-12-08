@@ -99,6 +99,28 @@ class StrategyFillJournalServiceTest {
     }
 
     @Test
+    void attributedStatusPersistenceFailureIsNotReclassifiedAsMissingFacts() {
+        when(journal.selectByKey(1L, "BTCUSDT", 101L)).thenReturn(null);
+        when(journal.insertRaw(any())).thenReturn(1);
+        when(journal.updateStatus(anyLong(), eq("ATTRIBUTED"), isNull())).thenReturn(0);
+        var order = new QuantOrder();
+        order.setCredentialId(1L);
+        order.setSymbol("BTCUSDT");
+        order.setExchangeOrderId(202L);
+        order.setStrategyId(3L);
+        order.setStrategyInstanceId(4L);
+
+        var failure = org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
+            () -> service.attribute(fill(), order, 1L));
+
+        assertEquals("Binance 成交归属处理状态未能持久化", failure.getMessage());
+        verify(allocations).allocate(fill(), order, 1L);
+        verify(journal).updateStatus(anyLong(), eq("ATTRIBUTED"), isNull());
+        verify(journal, never()).updateStatus(anyLong(), eq("PENDING_FACTS"), anyString());
+        verify(journal, never()).updateStatus(anyLong(), eq("CONFLICT"), anyString());
+    }
+
+    @Test
     void quarantinesProvenStrategyIntentConflictInsteadOfRetryingAsMissingFacts() {
         var stored = rawRecord(77L, fill());
         stored.setAttributionStatus("WAITING_ORDER");
