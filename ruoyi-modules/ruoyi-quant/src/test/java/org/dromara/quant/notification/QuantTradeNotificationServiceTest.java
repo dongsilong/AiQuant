@@ -85,8 +85,17 @@ class QuantTradeNotificationServiceTest {
         var mapper = mock(QuantNotificationMapper.class);
         var properties = new QuantProperties();
         properties.getNotification().setDefaultEmails("test@example.invalid");
+        var executor = mock(TaskExecutor.class);
+        var dispatched = new java.util.concurrent.atomic.AtomicInteger();
+        org.mockito.Mockito.doAnswer(invocation -> {
+            Runnable task = invocation.getArgument(0);
+            if (dispatched.getAndIncrement() == 0) {
+                task.run();
+            }
+            return null;
+        }).when(executor).execute(any(Runnable.class));
         var service = new QuantTradeNotificationService(mock(QuantRiskConfigMapper.class), mapper, properties,
-            mock(MessageService.class), mock(QuantTradeNotificationQueryMapper.class), mock(ExchangeGateway.class), new org.springframework.core.task.SyncTaskExecutor());
+            mock(MessageService.class), mock(QuantTradeNotificationQueryMapper.class), mock(ExchangeGateway.class), executor);
         var insertedNotifications = new java.util.HashMap<Long, QuantNotification>();
         when(mapper.insert(any(QuantNotification.class))).thenAnswer(invocation -> {
             QuantNotification notification = invocation.getArgument(0);
@@ -96,6 +105,7 @@ class QuantTradeNotificationServiceTest {
         });
         when(mapper.selectById(anyLong())).thenAnswer(invocation -> insertedNotifications.get(invocation.getArgument(0)));
         when(mapper.claim(anyLong(), anyString(), any())).thenReturn(1);
+        when(mapper.claim(eq((long) "EMAIL".hashCode()), anyString(), any())).thenReturn(0);
 
         service.notifyOpen(null, null, "BTCUSDT", "LONG", BigDecimal.ONE, BigDecimal.TEN, 5, BigDecimal.ONE, "test");
 
@@ -305,12 +315,12 @@ class QuantTradeNotificationServiceTest {
         verify(jdbc).updateIncompleteCloseEquity(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any());
         assertTrue(content.contains("实际平仓均价: 102"));
         assertTrue(content.contains("最大回报率: 5.86351456%"));
-        assertTrue(content.contains("交易所已实现盈亏（未扣手续费）: 3 USDT"));
-        assertTrue(content.contains("手续费: 0.03 USDT"));
-        assertTrue(content.contains("钱包余额: 1000 USDT"));
+        assertTrue(content.contains("交易所已实现盈亏（未扣手续费）: 3.00 USDT"));
+        assertTrue(content.contains("手续费: 0.0300 USDT"));
+        assertTrue(content.contains("钱包余额: 1000.00 USDT"));
         verify(gateway, times(1)).queryAccountFresh(any());
-        assertTrue(content.contains("账户权益: 1003 USDT"));
-        assertTrue(content.contains("可用余额: 900 USDT"));
+        assertTrue(content.contains("账户权益: 1003.00 USDT"));
+        assertTrue(content.contains("可用余额: 900.00 USDT"));
     }
 
 
@@ -359,9 +369,9 @@ class QuantTradeNotificationServiceTest {
         String content = notifications.getAllValues().stream()
             .filter(row -> "SYSTEM".equals(row.getChannel()))
             .map(QuantNotification::getContent).findFirst().orElseThrow();
-        assertTrue(content.contains("钱包余额: 1000 USDT"), content);
-        assertTrue(content.contains("账户权益: 1003 USDT"), content);
-        assertTrue(content.contains("可用余额: 900 USDT"), content);
+        assertTrue(content.contains("钱包余额: 1000.00 USDT"), content);
+        assertTrue(content.contains("账户权益: 1003.00 USDT"), content);
+        assertTrue(content.contains("可用余额: 900.00 USDT"), content);
     }
 
     @Test
