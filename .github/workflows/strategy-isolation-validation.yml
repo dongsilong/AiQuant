@@ -246,6 +246,20 @@ jobs:
             echo "Financial event audit did not detect missing exact main fill"
             exit 92
           fi
+          mysql --host=127.0.0.1 --user=root quantdb <<'SQL'
+          INSERT INTO quant_financial_event
+              (id,credential_id,strategy_id,strategy_instance_id,symbol,event_type,amount,asset,
+               exchange_transaction_id,exchange_trade_id,info,event_time,created_at,event_identity_key)
+          VALUES
+              (5,2,NULL,NULL,'BTCUSDT','COMMISSION',-0.01,'USDT',9005,0,'invalid trade ID','2026-12-06 00:04:00','2026-12-06 00:04:01','T:COMMISSION:9005'),
+              (6,2,NULL,NULL,'BTCUSDT','REALIZED_PNL',0.05,'USDT',9006,-1,'invalid trade ID','2026-12-06 00:05:00','2026-12-06 00:05:01','T:REALIZED_PNL:9006');
+          SQL
+          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_financial_event_trade_attribution_audit.sql > /tmp/quant-financial-event-attribution-invalid-trade-id.out
+          if ! awk -F '\\t' '$1 == "C:NON_POSITIVE_EXCHANGE_TRADE_ID" { count++; if ($5+0 > 0) invalid=1 } END { exit !(count == 2 && !invalid) }' /tmp/quant-financial-event-attribution-invalid-trade-id.out; then
+            cat /tmp/quant-financial-event-attribution-invalid-trade-id.out
+            echo "Financial event audit failed to identify zero/negative exchange trade IDs"
+            exit 102
+          fi
 
           awk '/^CREATE TABLE `quant_strategy_order_intent`/ { copying=1 } copying { print } copying && /ROW_FORMAT = DYNAMIC;/ { found=1; exit } END { if (!found) exit 1 }' script/sql/quant/quant_db_表结构.sql | mysql --host=127.0.0.1 --user=root quantdb
           mysql --host=127.0.0.1 --user=root quantdb <<'SQL'
