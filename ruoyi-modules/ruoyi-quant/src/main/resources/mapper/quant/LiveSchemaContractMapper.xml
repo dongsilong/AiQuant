@@ -35,10 +35,12 @@ WHERE table_schema=DATABASE() AND table_name='quant_financial_event'
   AND column_name='exchange_trade_id' AND data_type='bigint' AND is_nullable='YES'
   AND column_type NOT LIKE '%unsigned%']]></select>
     <select id="financialEventTradeIdIndexes" resultType="java.lang.String" timeout="3">
-        <![CDATA[SELECT CONCAT(table_name,'|',GROUP_CONCAT(column_name ORDER BY seq_in_index SEPARATOR ','))
+        <![CDATA[SELECT CONCAT(table_name,'|',MAX(non_unique),'|',
+              GROUP_CONCAT(column_name ORDER BY seq_in_index SEPARATOR ','),
+              '|',MAX(index_type),'|',MAX(is_visible))
 FROM information_schema.statistics
 WHERE table_schema=DATABASE() AND table_name='quant_financial_event'
-  AND index_name='idx_quant_financial_event_trade' AND non_unique=1
+  AND index_name='idx_quant_financial_event_trade'
 GROUP BY table_name,index_name]]></select>
     <select id="tradeCycleGenerationColumns" resultType="java.lang.String" timeout="3"><![CDATA[
 SELECT CONCAT(table_name,'|',column_name,'|',LOWER(column_type),'|',is_nullable,'|',COALESCE(CAST(column_default AS CHAR),'<NULL>'))
