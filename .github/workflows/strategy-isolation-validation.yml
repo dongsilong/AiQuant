@@ -1031,6 +1031,24 @@ jobs:
           fi
           test "$(grep -c 'GUARDED_BY_GENERATION_UNIQUE' /tmp/quant-trade-cycle-generation-preflight-after-migration.out)" = "2" || { cat /tmp/quant-trade-cycle-generation-preflight-after-migration.out; echo "Generation-scoped unique indexes must protect both tables after migration"; exit 74; }
 
+          # Custom-named unique indexes must not silently preserve generation-agnostic constraints.
+          mysql --host=127.0.0.1 --user=root quant_cycle_generation_migration_test -e "
+            ALTER TABLE quant_trade_cycle ADD UNIQUE INDEX uq_ci_custom_cycle_key (cycle_key);
+            ALTER TABLE quant_trade_cycle_fill ADD UNIQUE INDEX uq_ci_custom_fill_key
+                (credential_id,symbol,exchange_trade_id,allocation_seq)"
+          if ! mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_cycle_generation_migration_test < script/sql/quant/quant_trade_cycle_generation_migration_preflight.sql > /tmp/quant-trade-cycle-generation-preflight-custom-unique.out; then
+            echo "Custom unique-index generation preflight SQL failed"
+            exit 81
+          fi
+          if [ "$(grep -c 'BLOCK_UNEXPECTED_UNIQUE_INDEX' /tmp/quant-trade-cycle-generation-preflight-custom-unique.out)" -ne 2 ]; then
+            cat /tmp/quant-trade-cycle-generation-preflight-custom-unique.out
+            echo "Generation preflight must block custom-named generation-agnostic unique indexes"
+            exit 82
+          fi
+          mysql --host=127.0.0.1 --user=root quant_cycle_generation_migration_test -e "
+            ALTER TABLE quant_trade_cycle DROP INDEX uq_ci_custom_cycle_key;
+            ALTER TABLE quant_trade_cycle_fill DROP INDEX uq_ci_custom_fill_key"
+
           # Simulate another interruption after the old fill unique index is removed,
           # while the generation-scoped fill-cycle lookup index is still missing.
           mysql --host=127.0.0.1 --user=root quant_cycle_generation_migration_test -e "DROP INDEX idx_quant_trade_cycle_fill_generation_cycle ON quant_trade_cycle_fill"
