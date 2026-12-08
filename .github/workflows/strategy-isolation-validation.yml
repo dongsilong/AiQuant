@@ -121,6 +121,19 @@ jobs:
               (1,2,'BTCUSDT',101,202,'BUY','BOTH',1,100,0.01,'USDT',0,'2026-12-06 00:00:00.000',
                'ATTRIBUTED',0,'2026-12-06 00:00:01.000','2026-12-06 00:00:01.000');
           SQL
+          if mysql --host=127.0.0.1 --user=root quantdb -e "INSERT INTO quant_trade (id,credential_id,symbol,exchange_trade_id,exchange_order_id,side,quantity,price,trade_time) VALUES (6,2,'BTCUSDT',101,606,'BUY',1,100,'2026-12-06 00:00:00')" >/tmp/quant-trade-same-symbol-duplicate.out 2>&1; then
+            echo "Symbol-scoped trade identity unexpectedly accepted a duplicate fill"
+            exit 104
+          fi
+          if ! grep -q "ERROR 1062" /tmp/quant-trade-same-symbol-duplicate.out; then
+            cat /tmp/quant-trade-same-symbol-duplicate.out
+            echo "Same-symbol duplicate was rejected for a reason other than the unique trade identity"
+            exit 105
+          fi
+          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb -e "SELECT COUNT(*) FROM quant_trade WHERE credential_id=2 AND exchange_trade_id=101" | grep -qx "2" || {
+            echo "Cross-symbol same-ID fixture did not preserve both valid fills"
+            exit 106
+          }
           mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_financial_event_trade_id_migration_preflight.sql > /tmp/quant-financial-event-trade-id-preflight-before.out
           if ! awk -F '\\t' '$1 == "MIGRATION_STATE" && $3 == "READY_TO_MIGRATE" { ready=1 } END { exit !ready }' /tmp/quant-financial-event-trade-id-preflight-before.out; then
             cat /tmp/quant-financial-event-trade-id-preflight-before.out
