@@ -218,7 +218,7 @@ class LiveSchemaStartupGuardTest {
         var error = assertThrows(IllegalStateException.class, new LiveSchemaStartupGuard(mapper)::verify);
         assertTrue(error.getMessage().contains("leaseEpochMissing=true"));
         assertTrue(error.getMessage().contains("entryGuardTypeMissing=true"));
-        assertTrue(error.getMessage().contains("maximum_return_rate"));
+        assertTrue(error.getMessage().contains("V20261021_01__strategy_position_maximum_return_rate.sql"));
     }
 
     @Test
