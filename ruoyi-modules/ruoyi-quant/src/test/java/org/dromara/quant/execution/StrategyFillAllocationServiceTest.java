@@ -295,6 +295,19 @@ class StrategyFillAllocationServiceTest {
     }
 
     @Test
+    void allowsLegacyIntentWhenBothClientOrderIdsAreNull() throws Exception {
+        var f = fixture();
+        Mockito.when(f.intents().find(2L, "BTCUSDT", 99L)).thenReturn(Map.of(
+            "strategy_id", 10L, "strategy_instance_id", 11L, "position_side", "LONG",
+            "fill_role", "OPEN", "position_cycle_key", "cycle-11", "exchange_side", "BUY"));
+        var order = order(11L);
+        order.setClientOrderId(null);
+
+        assertDoesNotThrow(() -> f.service().allocate(fill("1.25"), order, 2L));
+        assertEquals(1L, f.jdbc().queryForObject("SELECT COUNT(*) FROM quant_strategy_fill_allocation", Long.class));
+    }
+
+    @Test
     void refusesFillWhenImmutableCycleIntentIsMissingOrDirectionConflicts() throws Exception {
         var f = fixture();
         Mockito.when(f.intents().find(2L, "BTCUSDT", 99L)).thenReturn(null);
