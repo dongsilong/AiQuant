@@ -127,7 +127,7 @@ BEGIN
         WHERE table_schema=DATABASE() AND table_name='quant_trade_cycle'
           AND index_name='uk_quant_trade_cycle_generation_key'
         GROUP BY table_schema, table_name, index_name, non_unique
-        HAVING non_unique=0
+        HAVING MAX(non_unique)=0
            AND MAX(index_type)='BTREE'
            AND MAX(is_visible)='YES'
            AND GROUP_CONCAT(column_name ORDER BY seq_in_index SEPARATOR ',')
@@ -147,7 +147,7 @@ BEGIN
             WHERE table_schema=DATABASE() AND table_name='quant_trade_cycle'
               AND index_name='uk_quant_trade_cycle_key'
             GROUP BY table_schema, table_name, index_name, non_unique
-            HAVING non_unique=0
+            HAVING MAX(non_unique)=0
                AND MAX(index_type)='BTREE'
                AND MAX(is_visible)='YES'
                AND GROUP_CONCAT(column_name ORDER BY seq_in_index SEPARATOR ',')='cycle_key'
@@ -188,7 +188,7 @@ BEGIN
         WHERE table_schema=DATABASE() AND table_name='quant_trade_cycle_fill'
           AND index_name='uk_quant_trade_cycle_fill_generation'
         GROUP BY table_schema, table_name, index_name, non_unique
-        HAVING non_unique=0
+        HAVING MAX(non_unique)=0
            AND MAX(index_type)='BTREE'
            AND MAX(is_visible)='YES'
            AND GROUP_CONCAT(column_name ORDER BY seq_in_index SEPARATOR ',')
@@ -208,7 +208,7 @@ BEGIN
             WHERE table_schema=DATABASE() AND table_name='quant_trade_cycle_fill'
               AND index_name='uk_quant_trade_cycle_fill'
             GROUP BY table_schema, table_name, index_name, non_unique
-            HAVING non_unique=0
+            HAVING MAX(non_unique)=0
                AND MAX(index_type)='BTREE'
                AND MAX(is_visible)='YES'
                AND GROUP_CONCAT(column_name ORDER BY seq_in_index SEPARATOR ',')
