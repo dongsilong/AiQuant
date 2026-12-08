@@ -97,14 +97,8 @@ jobs:
               id BIGINT NOT NULL PRIMARY KEY
           ) ENGINE=InnoDB;
           INSERT INTO quant_unrelated_long_transaction_fixture (id) VALUES (1);
-          CREATE TABLE quant_financial_event (
-              id BIGINT NOT NULL PRIMARY KEY, credential_id BIGINT NOT NULL,
-              strategy_id BIGINT NULL, strategy_instance_id BIGINT NULL, symbol VARCHAR(32) NULL,
-              event_type VARCHAR(40) NOT NULL, amount DECIMAL(20,8) NOT NULL, asset VARCHAR(20) NULL,
-              exchange_transaction_id BIGINT NOT NULL, info VARCHAR(500) NULL, event_time DATETIME NOT NULL,
-              created_at DATETIME NOT NULL, event_identity_key VARCHAR(160) NOT NULL,
-              UNIQUE KEY uk_quant_financial_event_identity (credential_id,event_identity_key)
-          ) ENGINE=InnoDB;
+          awk '/^CREATE TABLE `quant_financial_event`/ { copying=1 } copying { print } copying && /ROW_FORMAT = DYNAMIC;/ { found=1; exit } END { if (!found) exit 1 }' script/sql/quant/quant_db_表结构.sql | mysql --host=127.0.0.1 --user=root quantdb
+          mysql --host=127.0.0.1 --user=root quantdb -e "ALTER TABLE quant_financial_event DROP INDEX idx_quant_financial_event_trade, DROP COLUMN exchange_trade_id"
           INSERT INTO quant_strategy_fill_allocation
               (id,credential_id,symbol,exchange_trade_id,exchange_order_id,strategy_id,strategy_instance_id,
                side,allocated_qty,allocated_price,allocated_fee,allocated_fee_asset,realized_pnl,trade_time)
