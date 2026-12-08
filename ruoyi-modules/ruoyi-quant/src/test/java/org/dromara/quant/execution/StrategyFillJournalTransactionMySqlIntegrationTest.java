@@ -134,6 +134,26 @@ class StrategyFillJournalTransactionMySqlIntegrationTest {
             SELECT COUNT(*) FROM quant_strategy_fill_allocation
             WHERE credential_id=? AND symbol=? AND exchange_trade_id=?
             """, Integer.class, CREDENTIAL_ID, SYMBOL, TRADE_ID));
+        assertEquals(STRATEGY_ID, jdbc.queryForObject("""
+            SELECT strategy_id FROM quant_strategy_fill_allocation
+            WHERE credential_id=? AND symbol=? AND exchange_trade_id=?
+            """, Long.class, CREDENTIAL_ID, SYMBOL, TRADE_ID));
+        assertEquals(INSTANCE_ID, jdbc.queryForObject("""
+            SELECT strategy_instance_id FROM quant_strategy_fill_allocation
+            WHERE credential_id=? AND symbol=? AND exchange_trade_id=?
+            """, Long.class, CREDENTIAL_ID, SYMBOL, TRADE_ID));
+        assertEquals("LONG", jdbc.queryForObject("""
+            SELECT position_side FROM quant_strategy_fill_allocation
+            WHERE credential_id=? AND symbol=? AND exchange_trade_id=?
+            """, String.class, CREDENTIAL_ID, SYMBOL, TRADE_ID));
+        assertEquals("OPEN", jdbc.queryForObject("""
+            SELECT fill_role FROM quant_strategy_fill_allocation
+            WHERE credential_id=? AND symbol=? AND exchange_trade_id=?
+            """, String.class, CREDENTIAL_ID, SYMBOL, TRADE_ID));
+        assertEquals("cycle-fill-transaction-rollback", jdbc.queryForObject("""
+            SELECT position_cycle_key FROM quant_strategy_fill_allocation
+            WHERE credential_id=? AND symbol=? AND exchange_trade_id=?
+            """, String.class, CREDENTIAL_ID, SYMBOL, TRADE_ID));
         assertEquals("ATTRIBUTED", jdbc.queryForObject("""
             SELECT attribution_status FROM quant_strategy_fill_journal
             WHERE credential_id=? AND symbol=? AND exchange_trade_id=?
