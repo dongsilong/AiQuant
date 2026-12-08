@@ -2,7 +2,8 @@ package org.dromara.quant.execution;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
-import com.baomidou.mybatisplus.extension.spring.MybatisSqlSessionFactoryBean;
+import com.baomidou.mybatisplus.core.MybatisSqlSessionFactoryBuilder;
+import org.apache.ibatis.mapping.Environment;
 import org.apache.ibatis.session.Configuration;
 import org.dromara.quant.account.domain.QuantTrade;
 import org.dromara.quant.exchange.ExchangeGateway;
@@ -16,6 +17,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.mybatis.spring.transaction.SpringManagedTransactionFactory;
 import org.mybatis.spring.SqlSessionFactoryBean;
 import org.mybatis.spring.SqlSessionTemplate;
 import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
@@ -112,13 +114,11 @@ class StrategyFillJournalTransactionMySqlIntegrationTest {
         when(orders.selectOne(any(LambdaQueryWrapper.class))).thenReturn(order);
 
         allocationService = new StrategyFillAllocationService(allocations, intents);
-        var tradeFactory = new MybatisSqlSessionFactoryBean();
-        tradeFactory.setDataSource(dataSource);
-        var tradeConfiguration = new MybatisConfiguration();
+        var tradeConfiguration = new MybatisConfiguration(
+            new Environment("quant-trade-mysql-test", new SpringManagedTransactionFactory(), dataSource));
         tradeConfiguration.addMapper(QuantTradeMapper.class);
-        tradeFactory.setConfiguration(tradeConfiguration);
-        realTrades = new SqlSessionTemplate(Objects.requireNonNull(tradeFactory.getObject()))
-            .getMapper(QuantTradeMapper.class);
+        var tradeFactory = new MybatisSqlSessionFactoryBuilder().build(tradeConfiguration);
+        realTrades = new SqlSessionTemplate(tradeFactory).getMapper(QuantTradeMapper.class);
         transaction = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
     }
 
