@@ -625,6 +625,7 @@ jobs:
               cycle_key VARCHAR(64) NOT NULL,
               opened_at DATETIME(3) NULL,
               status VARCHAR(24) NOT NULL,
+              UNIQUE KEY uk_quant_trade_cycle_key (cycle_key),
               KEY uk_quant_trade_cycle_generation_key (credential_id,symbol,cycle_key),
               UNIQUE KEY idx_quant_trade_cycle_active_opened (credential_id,symbol,opened_at)
           ) ENGINE=InnoDB;
@@ -638,6 +639,7 @@ jobs:
               allocation_seq INT NOT NULL DEFAULT 0,
               fill_role VARCHAR(8) NOT NULL,
               trade_time DATETIME(3) NOT NULL,
+              UNIQUE KEY uk_quant_trade_cycle_fill (credential_id,symbol,exchange_trade_id,allocation_seq),
               KEY uk_quant_trade_cycle_fill_generation (credential_id,symbol,exchange_trade_id,allocation_seq),
               KEY idx_quant_trade_cycle_fill_generation_cycle (cycle_id,trade_time,id)
           ) ENGINE=InnoDB;
@@ -657,6 +659,32 @@ jobs:
             cat /tmp/quant-trade-cycle-generation-preflight-schema-mismatch.out
             echo "Generation schema preflight did not detect same-name index uniqueness or column mismatches"
             exit 53
+          fi
+
+          # Removing both the legacy and generation-scoped unique guards must block migration,
+          # even when duplicate projection keys are already present in this partial state.
+          mysql --host=127.0.0.1 --user=root quant_cycle_generation_schema_preflight_test -e "
+            ALTER TABLE quant_trade_cycle DROP INDEX uk_quant_trade_cycle_key, DROP INDEX uk_quant_trade_cycle_generation_key;
+            ALTER TABLE quant_trade_cycle_fill DROP INDEX uk_quant_trade_cycle_fill, DROP INDEX uk_quant_trade_cycle_fill_generation"
+          mysql --host=127.0.0.1 --user=root quant_cycle_generation_schema_preflight_test <<'SQL'
+          INSERT INTO quant_trade_cycle (id,credential_id,symbol,projection_generation,cycle_key,opened_at,status)
+          VALUES
+              (1,7,'BTCUSDT',0,'duplicate-cycle','2026-12-07 00:00:00.001','OPEN'),
+              (2,7,'BTCUSDT',0,'duplicate-cycle','2026-12-07 00:00:00.002','OPEN');
+          INSERT INTO quant_trade_cycle_fill
+              (id,cycle_id,credential_id,symbol,projection_generation,exchange_trade_id,allocation_seq,fill_role,trade_time)
+          VALUES
+              (1,1,7,'BTCUSDT',0,901,0,'OPEN','2026-12-07 00:00:00.001'),
+              (2,2,7,'BTCUSDT',0,901,0,'OPEN','2026-12-07 00:00:00.002');
+          SQL
+          if ! mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_cycle_generation_schema_preflight_test < script/sql/quant/quant_trade_cycle_generation_migration_preflight.sql > /tmp/quant-trade-cycle-generation-preflight-uniqueness-gap.out; then
+            echo "Generation uniqueness-guard preflight SQL failed"
+            exit 70
+          fi
+          if [ "$(grep -c 'BLOCK_UNIQUENESS_GUARD' /tmp/quant-trade-cycle-generation-preflight-uniqueness-gap.out)" -ne 2 ]; then
+            cat /tmp/quant-trade-cycle-generation-preflight-uniqueness-gap.out
+            echo "Generation preflight did not block loss of legacy and generation unique guards"
+            exit 71
           fi
 
           mysql --host=127.0.0.1 --user=root quant_cycle_generation_migration_test -e "ALTER TABLE quant_trade_cycle_fill ENGINE=MyISAM"
