@@ -78,11 +78,6 @@ proc: BEGIN
         END IF;
     END IF;
 
-    IF v_target_index_valid = 1 THEN
-        -- The target definition is already installed. Do not alter it.
-        LEAVE proc;
-    END IF;
-
     SELECT COUNT(*) INTO v_other_global_index_count
     FROM (
         SELECT INDEX_NAME,
@@ -120,6 +115,11 @@ proc: BEGIN
     IF v_other_symbol_index_count > 0 THEN
         SIGNAL SQLSTATE '45000'
             SET MESSAGE_TEXT = 'Additional symbol-scoped trade identity index exists; manual review required';
+    END IF;
+
+    IF v_target_index_valid = 1 THEN
+        -- The target definition is already installed and no conflicting global index remains.
+        LEAVE proc;
     END IF;
 
     IF v_legacy_index_valid = 0 THEN
