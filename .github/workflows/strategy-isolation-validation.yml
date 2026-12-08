@@ -1207,10 +1207,10 @@ jobs:
           CREATE TABLE quant_order (strategy_id BIGINT NULL, strategy_instance_id BIGINT NULL, created_at DATETIME, KEY idx_quant_order_strategy_instance (strategy_instance_id,created_at)) ENGINE=InnoDB;
           CREATE TABLE quant_trade (strategy_id BIGINT NULL, strategy_instance_id BIGINT NULL, trade_time DATETIME, KEY idx_quant_trade_strategy_instance (strategy_instance_id,trade_time)) ENGINE=InnoDB;
           CREATE TABLE quant_execution_record (strategy_id BIGINT NULL, strategy_instance_id BIGINT NULL, execution_status VARCHAR(20) NOT NULL, exchange_order_status VARCHAR(30) NULL, updated_at DATETIME, created_at DATETIME, KEY idx_quant_execution_strategy_instance (strategy_instance_id,created_at), KEY idx_quant_execution_status (execution_status,updated_at), KEY idx_quant_execution_pending (execution_status,created_at)) ENGINE=InnoDB;
-          CREATE TABLE quant_financial_event (credential_id BIGINT, strategy_id BIGINT NULL, strategy_instance_id BIGINT NULL, symbol VARCHAR(32), event_type VARCHAR(32), amount DECIMAL(20,8), asset VARCHAR(20), exchange_transaction_id BIGINT, event_time DATETIME, created_at DATETIME, UNIQUE KEY uk_financial_event_fixture (credential_id,exchange_transaction_id)) ENGINE=InnoDB;
+          CREATE TABLE quant_financial_event (id BIGINT NOT NULL, credential_id BIGINT NOT NULL, strategy_id BIGINT NULL, strategy_instance_id BIGINT NULL, symbol VARCHAR(32) NULL, event_type VARCHAR(40) NOT NULL, amount DECIMAL(32,16) NOT NULL DEFAULT 0, asset VARCHAR(20) NULL, exchange_transaction_id BIGINT NOT NULL, info VARCHAR(500) NULL, event_time DATETIME NOT NULL, created_at DATETIME NOT NULL, PRIMARY KEY (id), UNIQUE KEY uk_quant_financial_event (credential_id,exchange_transaction_id,event_type)) ENGINE=InnoDB;
           SQL
           mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_v6_preflight_test < script/sql/quant/quant_v6_legacy_migration_compatibility_preflight.sql > /tmp/quant-v6-preflight-valid.out
-          if [ "$(awk -F '\\t' '$2 == "PASS" { n++ } END { print n+0 }' /tmp/quant-v6-preflight-valid.out)" -ne 11 ] || ! grep -q 'REVIEW_PRESENT' /tmp/quant-v6-preflight-valid.out; then
+          if [ "$(awk -F '\\t' '$2 == "PASS" { n++ } END { print n+0 }' /tmp/quant-v6-preflight-valid.out)" -ne 11 ] || ! grep -q 'REVIEW_PRESENT' /tmp/quant-v6-preflight-valid.out || ! awk -F '\\t' '$1 == "quant_financial_event schema classification" && $2 == "LEGACY_V6" { found=1 } END { exit !found }' /tmp/quant-v6-preflight-valid.out; then
             cat /tmp/quant-v6-preflight-valid.out
             echo "V6 compatibility preflight did not accept the valid legacy-schema fixture"
             exit 131
@@ -1222,7 +1222,30 @@ jobs:
             echo "V6 compatibility preflight did not detect a reordered execution pending index"
             exit 132
           fi
-          mysql --host=127.0.0.1 --user=root -e "DROP DATABASE quant_v6_preflight_test"
+          mysql --host=127.0.0.1 --user=root -e "CREATE DATABASE quant_v6_current_test; CREATE DATABASE quant_v6_absent_test"
+          mysql --host=127.0.0.1 --user=root quant_v6_current_test <<'SQL'
+          CREATE TABLE quant_financial_event (id BIGINT NOT NULL, credential_id BIGINT NOT NULL, strategy_id BIGINT NULL, strategy_instance_id BIGINT NULL, symbol VARCHAR(32) NULL, event_type VARCHAR(40) NOT NULL, amount DECIMAL(20,8) NOT NULL DEFAULT 0, asset VARCHAR(20) NULL, exchange_transaction_id BIGINT NOT NULL, exchange_trade_id BIGINT NULL DEFAULT NULL, info VARCHAR(500) NULL, event_time DATETIME NOT NULL, created_at DATETIME NOT NULL, event_identity_key VARCHAR(160) NOT NULL, PRIMARY KEY (id), UNIQUE KEY uk_quant_financial_event_identity (credential_id,event_identity_key)) ENGINE=InnoDB;
+          SQL
+          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_v6_current_test < script/sql/quant/quant_v6_legacy_migration_compatibility_preflight.sql > /tmp/quant-v6-current.out
+          if ! awk -F '\\t' '$1 == "quant_financial_event schema classification" && $2 == "CURRENT_SCHEMA" { found=1 } END { exit !found }' /tmp/quant-v6-current.out; then
+            cat /tmp/quant-v6-current.out
+            echo "V6 preflight did not recognize the current financial-event schema"
+            exit 134
+          fi
+          mysql --host=127.0.0.1 --user=root quant_v6_current_test -e "ALTER TABLE quant_financial_event MODIFY amount DECIMAL(18,6) NOT NULL"
+          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_v6_current_test < script/sql/quant/quant_v6_legacy_migration_compatibility_preflight.sql > /tmp/quant-v6-intermediate.out
+          if ! awk -F '\\t' '$1 == "quant_financial_event schema classification" && $2 == "INTERMEDIATE_OR_INCOMPATIBLE" { found=1 } END { exit !found }' /tmp/quant-v6-intermediate.out; then
+            cat /tmp/quant-v6-intermediate.out
+            echo "V6 preflight did not reject an intermediate financial-event schema"
+            exit 135
+          fi
+          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_v6_absent_test < script/sql/quant/quant_v6_legacy_migration_compatibility_preflight.sql > /tmp/quant-v6-absent.out
+          if ! awk -F '\\t' '$1 == "quant_financial_event schema classification" && $2 == "TABLE_ABSENT" { found=1 } END { exit !found }' /tmp/quant-v6-absent.out; then
+            cat /tmp/quant-v6-absent.out
+            echo "V6 preflight did not recognize an absent financial-event table"
+            exit 136
+          fi
+          mysql --host=127.0.0.1 --user=root -e "DROP DATABASE quant_v6_preflight_test; DROP DATABASE quant_v6_current_test; DROP DATABASE quant_v6_absent_test"
           if grep -Eq '^[[:space:]]*(INSERT|UPDATE|DELETE|ALTER|CREATE|DROP|REPLACE|TRUNCATE|CALL)[[:space:]]' script/sql/quant/quant_v6_legacy_migration_compatibility_preflight.sql; then
             echo "V6 compatibility preflight must remain read-only"
             exit 133
