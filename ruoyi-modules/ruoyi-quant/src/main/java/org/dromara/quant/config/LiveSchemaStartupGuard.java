@@ -69,7 +69,7 @@ public class LiveSchemaStartupGuard implements ApplicationRunner {
         "quant_protection_target|target_key", "quant_live_dispatch_guard|credential_id,symbol", "quant_order_dispatch_ticket|credential_id,idempotency_key",
         "quant_strategy_fill_allocation|credential_id,symbol,exchange_trade_id", "quant_strategy_fill_journal|credential_id,symbol,exchange_trade_id",
         "quant_strategy_fill_sync_cursor|credential_id,symbol", "quant_financial_event|credential_id,event_identity_key", "quant_financial_event_sync_cursor|credential_id",
-        "quant_live_recovery_case|credential_id,symbol,active_case_key",
+        "quant_trade|credential_id,symbol,exchange_trade_id", "quant_live_recovery_case|credential_id,symbol,active_case_key",
         "quant_live_account_settings_intent|credential_id,symbol", "quant_strategy_order_intent|credential_id,symbol,client_order_id",
         "quant_strategy_pre_dispatch_intent|credential_id,idempotency_key", "quant_position_sync_fence|credential_id",
         "quant_risk_config|credential_id", "quant_strategy_symbol|strategy_id,symbol_id", "quant_symbol|symbol",
@@ -187,6 +187,9 @@ public class LiveSchemaStartupGuard implements ApplicationRunner {
             }
             if (missingTables.contains("quant_trade_ledger_recovery")) {
                 requiredMigrations.add("script/sql/quant/V20261113_01__quant_trade_ledger_recovery.sql");
+            }
+            if (missingUnique.contains("quant_trade|credential_id,symbol,exchange_trade_id")) {
+                requiredMigrations.add("script/sql/quant/V20261208_02__quant_trade_symbol_scoped_identity.sql");
             }
             if (missingCoreDependencyIndexes.contains(
                 "quant_trade_history_collection_lease|idx_quant_trade_history_collection_lease_until|1|lease_until|BTREE|YES")) {
