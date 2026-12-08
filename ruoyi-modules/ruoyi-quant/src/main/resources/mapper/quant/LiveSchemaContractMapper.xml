@@ -80,4 +80,38 @@ WHERE table_schema=DATABASE()
   )
 GROUP BY table_name,index_name,non_unique
 ]]></select>
+    <select id="coreDependencyColumns" resultType="java.lang.String" timeout="3"><![CDATA[
+SELECT CONCAT(table_name,'|',column_name,'|',LOWER(column_type),'|',is_nullable,'|',
+              COALESCE(CAST(column_default AS CHAR),'<NULL>'))
+FROM information_schema.columns
+WHERE table_schema=DATABASE()
+  AND (
+    (table_name='quant_risk_config' AND column_name IN ('credential_id','max_open_positions'))
+    OR (table_name='quant_strategy_symbol' AND column_name IN ('strategy_id','symbol_id'))
+    OR (table_name='quant_symbol' AND column_name IN (
+      'symbol','price_tick_size','quantity_step','market_quantity_step','min_notional'
+    ))
+    OR (table_name='quant_trade_history_collection_lease' AND column_name IN (
+      'credential_id','symbol','owner_token','lease_epoch','lease_until'
+    ))
+    OR (table_name='quant_trade_ledger_recovery' AND column_name IN (
+      'credential_id','status','lease_until','updated_at'
+    ))
+  )
+]]></select>
+    <select id="coreDependencyIndexes" resultType="java.lang.String" timeout="3"><![CDATA[
+SELECT CONCAT(table_name,'|',index_name,'|',non_unique,'|',
+              GROUP_CONCAT(column_name ORDER BY seq_in_index SEPARATOR ','),
+              '|',MAX(index_type),'|',MAX(is_visible))
+FROM information_schema.statistics
+WHERE table_schema=DATABASE()
+  AND (
+    table_name='quant_risk_config'
+    OR table_name='quant_strategy_symbol'
+    OR table_name='quant_symbol'
+    OR table_name='quant_trade_history_collection_lease'
+    OR table_name='quant_trade_ledger_recovery'
+  )
+GROUP BY table_name,index_name,non_unique
+]]></select>
 </mapper>
