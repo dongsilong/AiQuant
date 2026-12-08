@@ -1536,7 +1536,9 @@ public class TradingReconciliationService {
                 // an initial display default; a replay must never erase a previously stored value.
                 entity.setFundingFee(BigDecimal.ZERO);
                 entity.setTradeTime(LocalDateTime.ofInstant(s.time(), ZoneOffset.UTC));
-                mergeStrategyAttribution(entity, sourceOrder);
+                if (!live) {
+                    mergeStrategyAttribution(entity, sourceOrder);
+                }
                 try {
                     if (tradeMapper.insert(entity) != 1) {
                         throw new IllegalStateException("Binance成交事实未写入本地成交账本");
@@ -1569,7 +1571,12 @@ public class TradingReconciliationService {
                     boolean positionSideChanged;
                     try {
                         assertImmutableTradeFacts(raced, s);
-                        attributionChanged = mergeStrategyAttribution(raced, sourceOrder);
+                        if (live) {
+                            assertStrategyAttributionCompatible(raced, sourceOrder);
+                            attributionChanged = false;
+                        } else {
+                            attributionChanged = mergeStrategyAttribution(raced, sourceOrder);
+                        }
                         commissionAssetChanged = mergeCommissionAsset(raced, s);
                         positionSideChanged = mergePositionSide(raced, s);
                     } catch (IllegalStateException conflict) {
@@ -1584,6 +1591,7 @@ public class TradingReconciliationService {
                     if ((attributionChanged || commissionAssetChanged || positionSideChanged) && tradeMapper.updateById(raced) != 1) {
                         throw new IllegalStateException("无法安全补充并发 Binance 成交的归属信息", concurrentInsert);
                     }
+                    entity = raced;
                     projectionDirty |= attributionChanged || commissionAssetChanged || positionSideChanged;
                     log.debug("并发对账已写入相同成交事实，跳过重复插入 credentialId={} symbol={} exchangeTradeId={}",
                         credential.getId(), s.symbol(), s.tradeId());
@@ -1594,7 +1602,12 @@ public class TradingReconciliationService {
                 boolean positionSideChanged;
                 try {
                     assertImmutableTradeFacts(entity, s);
-                    attributionChanged = mergeStrategyAttribution(entity, sourceOrder);
+                    if (live) {
+                        assertStrategyAttributionCompatible(entity, sourceOrder);
+                        attributionChanged = false;
+                    } else {
+                        attributionChanged = mergeStrategyAttribution(entity, sourceOrder);
+                    }
                     commissionAssetChanged = mergeCommissionAsset(entity, s);
                     positionSideChanged = mergePositionSide(entity, s);
                 } catch (IllegalStateException conflict) {
@@ -1615,8 +1628,16 @@ public class TradingReconciliationService {
 
             if (live && sourceOrder != null && sourceOrder.getStrategyId() != null && sourceOrder.getStrategyInstanceId() != null) {
                 String status = fillJournal.attribute(s, sourceOrder, credential.getId());
-                if ("CONFLICT".equals(status)) {
-                    log.error("本地事实核验后，LIVE 成交归属出现冲突 credentialId={} symbol={} exchangeTradeId={}",
+                if ("ATTRIBUTED".equals(status)) {
+                    if (mergeStrategyAttribution(entity, sourceOrder)) {
+                        if (tradeMapper.updateById(entity) != 1) {
+                            throw new IllegalStateException("策略成交归属已确认，但主成交账本归属写入失败：credentialId="
+                                + credential.getId() + ", symbol=" + s.symbol() + ", exchangeTradeId=" + s.tradeId());
+                        }
+                        projectionDirty = true;
+                    }
+                } else if ("CONFLICT".equals(status)) {
+                    log.error("本地事实核验后，LIVE 成交归属出现冲突；主成交账本保留未确认的策略归属 credentialId={} symbol={} exchangeTradeId={}",
                         credential.getId(), s.symbol(), s.tradeId());
                 }
             }
@@ -1678,6 +1699,20 @@ public class TradingReconciliationService {
             throw new IllegalStateException("已持久化的本地成交与 Binance 不可变成交事实冲突，拒绝覆盖：symbol="
                 + incoming.symbol() + ", exchangeTradeId=" + incoming.tradeId() + ", exchangeOrderId=" + incoming.orderId()
                 + ", conflictingFields=" + String.join(",", conflictingFields) + timeDetails);
+        }
+    }
+
+    /**
+     * Validate existing ownership without writing it before strategy fill allocation is confirmed.
+     */
+    private static void assertStrategyAttributionCompatible(QuantTrade trade, QuantOrder sourceOrder) {
+        if (sourceOrder == null || sourceOrder.getStrategyId() == null || sourceOrder.getStrategyInstanceId() == null) {
+            return;
+        }
+        if (trade.getStrategyId() != null && !trade.getStrategyId().equals(sourceOrder.getStrategyId())
+            || trade.getStrategyInstanceId() != null && !trade.getStrategyInstanceId().equals(sourceOrder.getStrategyInstanceId())) {
+            throw new IllegalStateException("Binance 成交的策略归属与已持久化的所有权信息冲突：exchangeOrderId="
+                + sourceOrder.getExchangeOrderId());
         }
     }
 
