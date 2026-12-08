@@ -6,7 +6,7 @@
 DELIMITER $$
 DROP PROCEDURE IF EXISTS migrate_quant_trade_symbol_scoped_identity_v1$$
 CREATE PROCEDURE migrate_quant_trade_symbol_scoped_identity_v1()
-proc: BEGIN
+BEGIN
     DECLARE v_engine VARCHAR(32);
     DECLARE v_named_index_count INT DEFAULT 0;
     DECLARE v_legacy_index_valid INT DEFAULT 0;
@@ -117,12 +117,8 @@ proc: BEGIN
             SET MESSAGE_TEXT = 'Additional symbol-scoped trade identity index exists; manual review required';
     END IF;
 
-    IF v_target_index_valid = 1 THEN
-        -- The target definition is already installed and no conflicting global index remains.
-        LEAVE proc;
-    END IF;
-
-    IF v_legacy_index_valid = 0 THEN
+    IF v_target_index_valid = 0 THEN
+      IF v_legacy_index_valid = 0 THEN
         SELECT COUNT(*) INTO v_duplicate_count
         FROM (
             SELECT credential_id, symbol, exchange_trade_id
@@ -144,7 +140,9 @@ proc: BEGIN
     ALTER TABLE quant_trade
         DROP INDEX uk_quant_trade,
         ADD UNIQUE INDEX uk_quant_trade (credential_id, symbol, exchange_trade_id);
-END proc$$
+      END IF;
+    END IF;
+END$
 CALL migrate_quant_trade_symbol_scoped_identity_v1()$$
 DROP PROCEDURE migrate_quant_trade_symbol_scoped_identity_v1$$
 DELIMITER ;
