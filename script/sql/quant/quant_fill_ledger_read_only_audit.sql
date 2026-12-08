@@ -128,7 +128,8 @@ SELECT
             SELECT index_name,
                    GROUP_CONCAT(column_name ORDER BY seq_in_index SEPARATOR ',') AS index_columns,
                    MAX(index_type) AS index_type,
-                   MAX(is_visible) AS is_visible
+                   MAX(is_visible) AS is_visible,
+                   MAX(sub_part IS NOT NULL) AS has_prefix_columns
             FROM information_schema.statistics
             WHERE table_schema = DATABASE()
               AND table_name = 'quant_trade'
