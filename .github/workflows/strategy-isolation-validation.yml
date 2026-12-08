@@ -674,7 +674,7 @@ jobs:
             exit 78
           fi
           test "$(mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_cycle_generation_schema_preflight_test -e "SELECT COUNT(*) FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name='quant_trade_cycle' AND index_name='uk_quant_trade_cycle_key' AND non_unique=0")" = "1" || { echo "Migration removed the legacy cycle uniqueness guard before replacement validation"; exit 79; }
-          test "$(mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_cycle_generation_schema_preflight_test -e "SELECT COUNT(*) FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name='quant_trade_cycle_fill' AND index_name='uk_quant_trade_cycle_fill' AND non_unique=0")" = "1" || { echo "Migration unexpectedly removed the legacy fill uniqueness guard"; exit 80; }
+          test "$(mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_cycle_generation_schema_preflight_test -e "SELECT COUNT(DISTINCT index_name) FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name='quant_trade_cycle_fill' AND index_name='uk_quant_trade_cycle_fill' AND non_unique=0")" = "1" || { echo "Migration unexpectedly removed the legacy fill uniqueness guard"; exit 80; }
 
           # Removing both the legacy and generation-scoped unique guards must block migration,
           # even when duplicate projection keys are already present in this partial state.
