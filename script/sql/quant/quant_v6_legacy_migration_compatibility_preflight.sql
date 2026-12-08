@@ -229,6 +229,9 @@ SELECT
             GROUP BY index_name
             HAVING GROUP_CONCAT(column_name ORDER BY seq_in_index) =
                    'credential_id,exchange_transaction_id,event_type'
+               AND MAX(index_type) = 'BTREE'
+               AND MAX(is_visible) = 'YES'
+               AND SUM(sub_part IS NOT NULL) = 0
         ) THEN 'LEGACY_V6'
         WHEN (
             SELECT COUNT(*) FROM information_schema.columns
@@ -259,6 +262,9 @@ SELECT
             GROUP BY index_name
             HAVING GROUP_CONCAT(column_name ORDER BY seq_in_index) =
                    'credential_id,event_identity_key'
+               AND MAX(index_type) = 'BTREE'
+               AND MAX(is_visible) = 'YES'
+               AND SUM(sub_part IS NOT NULL) = 0
         ) THEN 'CURRENT_SCHEMA'
         ELSE 'INTERMEDIATE_OR_INCOMPATIBLE'
     END,
