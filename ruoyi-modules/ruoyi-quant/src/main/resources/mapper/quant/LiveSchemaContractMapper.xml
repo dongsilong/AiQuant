@@ -7,19 +7,23 @@ WHERE table_schema=DATABASE() AND engine='InnoDB']]></select>
 FROM information_schema.statistics
 WHERE table_schema=DATABASE() AND non_unique=0
 GROUP BY table_name,index_name]]></select>
-    <select id="leaseEpochColumns" resultType="java.lang.String" timeout="3"><![CDATA[SELECT CONCAT(table_name,'|',column_name)
+    <select id="leaseEpochColumns" resultType="java.lang.String" timeout="3"><![CDATA[SELECT CONCAT(table_name,'|',column_name,'|',LOWER(column_type),'|',is_nullable,'|',COALESCE(CAST(column_default AS CHAR),'<NULL>'))
 FROM information_schema.columns
 WHERE table_schema=DATABASE() AND table_name='quant_strategy_runtime_lease'
-  AND column_name='lease_epoch' AND data_type='bigint' AND is_nullable='NO']]></select>
-    <select id="entryGuardColumns" resultType="java.lang.String" timeout="3"><![CDATA[SELECT CONCAT(table_name,'|',column_name)
+  AND column_name='lease_epoch' AND data_type='bigint' AND is_nullable='NO' AND column_default=1]]></select>
+    <select id="entryGuardColumns" resultType="java.lang.String" timeout="3"><![CDATA[SELECT CONCAT(table_name,'|',column_name,'|',LOWER(column_type),'|',is_nullable,'|',COALESCE(CAST(column_default AS CHAR),'<NULL>'))
 FROM information_schema.columns
 WHERE table_schema=DATABASE() AND table_name='quant_strategy_entry_guard'
-  AND column_name='guard_type' AND data_type='varchar' AND is_nullable='NO']]></select>
+  AND column_name='guard_type' AND data_type='varchar' AND character_maximum_length=16
+  AND is_nullable='NO' AND column_default='ENTRY']]></select>
     <select id="protectionOwnerColumns" resultType="java.lang.String" timeout="3"><![CDATA[SELECT column_name FROM information_schema.columns
 WHERE table_schema=DATABASE() AND table_name='quant_protection_order'
   AND column_name IN ('strategy_id','strategy_instance_id') AND data_type='bigint']]></select>
     <select id="positionReturnRateColumns" resultType="java.lang.String" timeout="3">
-        <![CDATA[SELECT column_name FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='quant_strategy_position_state' AND column_name='maximum_return_rate' AND data_type='decimal']]></select>
+        <![CDATA[SELECT CONCAT(column_name,'|',LOWER(column_type),'|',is_nullable,'|',COALESCE(CAST(column_default AS CHAR),'<NULL>'))
+FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='quant_strategy_position_state'
+  AND column_name='maximum_return_rate' AND data_type='decimal' AND numeric_precision=32 AND numeric_scale=16
+  AND is_nullable='YES' AND column_default IS NULL]]></select>
     <select id="orderBalanceSnapshotColumns" resultType="java.lang.String" timeout="3">
         <![CDATA[SELECT column_name FROM information_schema.columns
 WHERE table_schema=DATABASE() AND table_name='quant_order'
