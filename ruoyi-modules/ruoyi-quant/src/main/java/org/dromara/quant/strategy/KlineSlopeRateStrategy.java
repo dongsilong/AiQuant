@@ -35,6 +35,11 @@ public final class KlineSlopeRateStrategy implements StrategyPlugin {
      * 斜率参考 K 线根数：1 表示往前第 1 根，2 表示往前第 2 根，3 表示往前第 3 根，最大是3。
      */
     public static final int SLOPE_LOOKBACK_BARS = 1;
+
+    @Override
+    public int referenceKlineLookbackBars(Map<String, Object> params) {
+        return SLOPE_LOOKBACK_BARS;
+    }
     /**
      * 策略插件唯一编码。
      */
