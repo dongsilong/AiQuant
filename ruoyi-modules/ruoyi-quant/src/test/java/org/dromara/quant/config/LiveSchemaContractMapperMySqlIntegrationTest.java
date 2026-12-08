@@ -203,7 +203,7 @@ class LiveSchemaContractMapperMySqlIntegrationTest {
             assertTrue(mapper.coreDependencyColumns().contains(
                 "quant_risk_config|max_open_positions|bigint|NO|1"));
             assertTrue(mapper.coreDependencyIndexes().contains(
-                "quant_trade_history_collection_lease|idx_quant_trade_history_collection_lease_until|1|lease_until|BTREE|NO"));
+                "quant_trade_history_collection_lease|idx_quant_trade_history_collection_lease_until|1|lease_until|BTREE|NO|0"));
         }
 
         jdbc.execute("ALTER TABLE quant_trade DROP INDEX uk_quant_trade, "
@@ -220,7 +220,7 @@ class LiveSchemaContractMapperMySqlIntegrationTest {
             var mapper = session.getMapper(LiveSchemaContractMapper.class);
             assertTrue(mapper.financialEventTradeIdColumns().isEmpty());
             assertTrue(mapper.financialEventTradeIdIndexes().contains(
-                "quant_financial_event|1|credential_id,exchange_trade_id,symbol|BTREE|NO"));
+                "quant_financial_event|1|credential_id,exchange_trade_id,symbol|BTREE|NO|0"));
         }
     }
 
