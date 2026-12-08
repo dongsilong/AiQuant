@@ -1077,9 +1077,11 @@ public class TradingReconciliationService {
                 try {
                     if (!incomeHistoryUnavailable) {
                         syncFinancialEvents(credential, income);
-                        incomeSyncCursorService.advance(credential.getId(), incomeCursorEnd);
                     }
                     financialEventMapper.backfillStrategyAttributionFromExactTrades(credential.getId());
+                    if (!incomeHistoryUnavailable) {
+                        incomeSyncCursorService.advance(credential.getId(), incomeCursorEnd);
+                    }
                 } catch (IllegalStateException ex) {
                     // Preserve already persisted symbol facts and do not advance a conflicting income cursor.
                     if (ex.getMessage() == null || !ex.getMessage().startsWith("Binance 财务事件与已持久化账本冲突：")) {
