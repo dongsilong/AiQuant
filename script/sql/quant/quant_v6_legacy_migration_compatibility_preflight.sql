@@ -250,7 +250,7 @@ SELECT
                OR (column_name = 'created_at' AND data_type = 'datetime' AND is_nullable = 'NO')
                OR (column_name = 'event_identity_key' AND data_type = 'varchar' AND character_maximum_length = 160 AND is_nullable = 'NO')
               )
-        ) = 13
+        ) = 14
         AND EXISTS (
             SELECT 1 FROM information_schema.statistics
             WHERE table_schema = DATABASE()
