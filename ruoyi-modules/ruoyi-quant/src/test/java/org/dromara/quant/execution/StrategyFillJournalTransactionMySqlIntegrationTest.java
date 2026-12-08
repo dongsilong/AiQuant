@@ -122,6 +122,25 @@ class StrategyFillJournalTransactionMySqlIntegrationTest {
             """, String.class, CREDENTIAL_ID, SYMBOL, TRADE_ID));
     }
 
+    @Test
+    void allocationAndJournalAttributionCommitWhenMainTradeOwnershipCasSucceeds() {
+        when(trades.selectOne(any(LambdaQueryWrapper.class))).thenReturn(mainTrade(null, null));
+        when(trades.update(isNull(), any())).thenReturn(1);
+
+        int attributed = transaction.execute(status -> service.retryPending(CREDENTIAL_ID));
+
+        assertEquals(1, attributed);
+        assertEquals(1, jdbc.queryForObject("""
+            SELECT COUNT(*) FROM quant_strategy_fill_allocation
+            WHERE credential_id=? AND symbol=? AND exchange_trade_id=?
+            """, Integer.class, CREDENTIAL_ID, SYMBOL, TRADE_ID));
+        assertEquals("ATTRIBUTED", jdbc.queryForObject("""
+            SELECT attribution_status FROM quant_strategy_fill_journal
+            WHERE credential_id=? AND symbol=? AND exchange_trade_id=?
+            """, String.class, CREDENTIAL_ID, SYMBOL, TRADE_ID));
+        verify(trades).update(isNull(), any());
+    }
+
     private QuantTrade mainTrade(Long strategyId, Long instanceId) {
         var trade = new QuantTrade();
         trade.setCredentialId(CREDENTIAL_ID);
