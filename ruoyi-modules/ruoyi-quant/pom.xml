@@ -170,6 +170,7 @@
                                 <testInclude>**/LiveSchemaStartupGuardTest.java</testInclude>
                                 <testInclude>**/LiveSchemaContractMapperMySqlIntegrationTest.java</testInclude>
                                 <testInclude>**/QuantNotificationMapperMySqlIntegrationTest.java</testInclude>
+                                <testInclude>**/FinancialEventSyncCursorServiceTest.java</testInclude>
                                 <testInclude>**/StrategyFillSyncCursorServiceTest.java</testInclude>
                                 <testInclude>**/StrategyFillSyncCursorMapperTest.java</testInclude>
                                 <testInclude>**/ConfirmedOpenExecutionTest.java</testInclude>
