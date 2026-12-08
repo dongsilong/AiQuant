@@ -53,13 +53,18 @@ public class StrategyFillJournalService {
         try {
             allocations.allocate(fill, order, credentialId);
             return updateStatus(record, ATTRIBUTED, null);
+        } catch (StrategyFillConflictException conflict) {
+            String message = safeReason(conflict.getMessage());
+            if (message == null) {
+                message = "成交事实或策略订单意图冲突，需要人工核验";
+            }
+            return updateStatus(record, CONFLICT, message);
         } catch (IllegalStateException incomplete) {
             String message = safeReason(incomplete.getMessage());
             if (message == null) {
-                message = "成交归属校验未通过";
+                message = "成交归属事实尚不完整";
             }
-            String status = message.contains("与新事实冲突") ? CONFLICT : PENDING_FACTS;
-            return updateStatus(record, status, message);
+            return updateStatus(record, PENDING_FACTS, message);
         }
     }
 
