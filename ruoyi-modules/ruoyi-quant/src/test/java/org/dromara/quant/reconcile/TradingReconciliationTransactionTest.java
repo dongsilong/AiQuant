@@ -1450,20 +1450,21 @@ class TradingReconciliationTransactionTest {
     }
 
     @Test
-    void accountWideTradeIdCollisionAcrossSymbolsQuarantinesLiveFillWithoutOverwritingWinner() {
+    void duplicateTradeRecoveryUsesSymbolScopedIdentityForLiveFill() {
         initializeManualSyncMapperMetadata();
         var fill = new ExchangeGateway.TradeSnapshot("ETHUSDT", 9001L, 902L, "BUY", BigDecimal.ONE, BigDecimal.TEN,
             new BigDecimal("0.01"), BigDecimal.ZERO, Instant.parse("2026-10-17T00:00:00Z"), "USDT");
         var winner = new org.dromara.quant.account.domain.QuantTrade();
         winner.setId(77L);
         winner.setCredentialId(1L);
-        winner.setSymbol("BTCUSDT");
+        winner.setSymbol("ETHUSDT");
         winner.setExchangeTradeId(9001L);
-        winner.setExchangeOrderId(901L);
+        winner.setExchangeOrderId(902L);
         winner.setSide("BUY");
         winner.setQuantity(BigDecimal.ONE);
         winner.setPrice(BigDecimal.TEN);
         winner.setCommission(new BigDecimal("0.01"));
+        winner.setCommissionAsset("USDT");
         winner.setRealizedPnl(BigDecimal.ZERO);
         winner.setTradeTime(java.time.LocalDateTime.ofInstant(fill.time(), java.time.ZoneOffset.UTC));
         when(orders.selectOne(any())).thenReturn(null);
@@ -1475,17 +1476,16 @@ class TradingReconciliationTransactionTest {
         Integer accepted = org.springframework.test.util.ReflectionTestUtils.invokeMethod(
             service(), "syncTrades", credential(), List.of(fill));
 
-        assertEquals(0, accepted);
+        assertEquals(1, accepted);
         verify(fillJournal).attribute(fill, null, 1L);
-        verify(fillJournal).quarantineConflict(eq(1L), eq("ETHUSDT"), eq(9001L),
-            contains("同一账户的 Binance 成交 ID 已绑定其他交易对"));
+        verify(fillJournal, never()).quarantineConflict(any(), any(), any(), any());
         var tradeQueries = org.mockito.ArgumentCaptor.forClass(
             com.baomidou.mybatisplus.core.conditions.Wrapper.class);
         verify(trades, times(2)).selectOne(tradeQueries.capture());
         String duplicateKeyReadSql = tradeQueries.getAllValues().get(1).getSqlSegment().toUpperCase(java.util.Locale.ROOT);
         assertTrue(duplicateKeyReadSql.contains("EXCHANGETRADEID"), duplicateKeyReadSql);
         assertTrue(duplicateKeyReadSql.contains("CREDENTIALID"), duplicateKeyReadSql);
-        assertFalse(duplicateKeyReadSql.contains("SYMBOL"), duplicateKeyReadSql);
+        assertTrue(duplicateKeyReadSql.contains("SYMBOL"), duplicateKeyReadSql);
         assertTrue(duplicateKeyReadSql.trim().endsWith("FOR UPDATE"), duplicateKeyReadSql);
         verify(trades, never()).updateById(any(org.dromara.quant.account.domain.QuantTrade.class));
     }
