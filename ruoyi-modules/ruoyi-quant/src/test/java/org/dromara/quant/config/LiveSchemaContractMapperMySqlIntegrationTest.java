@@ -48,13 +48,13 @@ class LiveSchemaContractMapperMySqlIntegrationTest {
         "quant_trade_ledger_recovery|lease_until|datetime(3)|NO|<NULL>",
         "quant_trade_ledger_recovery|updated_at|datetime(3)|NO|<NULL>");
     private static final List<String> EXPECTED_INDEXES = List.of(
-        "quant_risk_config|uk_quant_risk_credential|0|credential_id|BTREE|YES",
-        "quant_strategy_symbol|uk_quant_strategy_symbol|0|strategy_id,symbol_id|BTREE|YES",
-        "quant_symbol|uk_quant_symbol|0|symbol|BTREE|YES",
-        "quant_trade_history_collection_lease|PRIMARY|0|credential_id,symbol|BTREE|YES",
-        "quant_trade_history_collection_lease|idx_quant_trade_history_collection_lease_until|1|lease_until|BTREE|YES",
-        "quant_trade_ledger_recovery|PRIMARY|0|credential_id|BTREE|YES",
-        "quant_trade_ledger_recovery|idx_quant_trade_ledger_recovery_lease|1|status,lease_until|BTREE|YES");
+        "quant_risk_config|uk_quant_risk_credential|0|credential_id|BTREE|YES|0",
+        "quant_strategy_symbol|uk_quant_strategy_symbol|0|strategy_id,symbol_id|BTREE|YES|0",
+        "quant_symbol|uk_quant_symbol|0|symbol|BTREE|YES|0",
+        "quant_trade_history_collection_lease|PRIMARY|0|credential_id,symbol|BTREE|YES|0",
+        "quant_trade_history_collection_lease|idx_quant_trade_history_collection_lease_until|1|lease_until|BTREE|YES|0",
+        "quant_trade_ledger_recovery|PRIMARY|0|credential_id|BTREE|YES|0",
+        "quant_trade_ledger_recovery|idx_quant_trade_ledger_recovery_lease|1|status,lease_until|BTREE|YES|0");
 
     private DataSource dataSource;
     private String databaseName;
@@ -166,7 +166,7 @@ class LiveSchemaContractMapperMySqlIntegrationTest {
             var mapper = session.getMapper(LiveSchemaContractMapper.class);
             assertEquals(new HashSet<>(EXPECTED_COLUMNS), new HashSet<>(mapper.coreDependencyColumns()));
             assertEquals(new HashSet<>(EXPECTED_INDEXES), new HashSet<>(mapper.coreDependencyIndexes()));
-            assertTrue(mapper.uniqueContracts().contains("quant_trade|credential_id,symbol,exchange_trade_id"));
+            assertTrue(mapper.uniqueContracts().contains("quant_trade|credential_id,symbol,exchange_trade_id|0"));
             assertEquals(List.of("quant_financial_event|exchange_trade_id"), mapper.financialEventTradeIdColumns());
             assertEquals(List.of("quant_financial_event|1|credential_id,exchange_trade_id,symbol|BTREE|YES|0"),
                 mapper.financialEventTradeIdIndexes());
@@ -182,6 +182,18 @@ class LiveSchemaContractMapperMySqlIntegrationTest {
         }
         jdbc.execute("ALTER TABLE quant_financial_event DROP INDEX idx_quant_financial_event_trade, "
             + "ADD INDEX idx_quant_financial_event_trade (credential_id, exchange_trade_id, symbol)");
+
+        jdbc.execute("ALTER TABLE quant_trade DROP INDEX uk_quant_trade, "
+            + "ADD UNIQUE INDEX uk_quant_trade (credential_id, symbol(8), exchange_trade_id)");
+        try (var session = sessionFactory.openSession()) {
+            var mapper = session.getMapper(LiveSchemaContractMapper.class);
+            assertTrue(mapper.uniqueContracts().contains(
+                "quant_trade|credential_id,symbol,exchange_trade_id|1"));
+            assertFalse(mapper.uniqueContracts().contains(
+                "quant_trade|credential_id,symbol,exchange_trade_id|0"));
+        }
+        jdbc.execute("ALTER TABLE quant_trade DROP INDEX uk_quant_trade, "
+            + "ADD UNIQUE INDEX uk_quant_trade (credential_id, symbol, exchange_trade_id)");
 
         jdbc.execute("ALTER TABLE quant_risk_config MODIFY max_open_positions BIGINT NOT NULL DEFAULT 1");
         jdbc.execute("ALTER TABLE quant_trade_history_collection_lease "
@@ -199,7 +211,7 @@ class LiveSchemaContractMapperMySqlIntegrationTest {
         try (var session = sessionFactory.openSession()) {
             var mapper = session.getMapper(LiveSchemaContractMapper.class);
             assertFalse(mapper.uniqueContracts().contains("quant_trade|credential_id,symbol,exchange_trade_id"));
-            assertTrue(mapper.uniqueContracts().contains("quant_trade|credential_id,exchange_trade_id"));
+            assertTrue(mapper.uniqueContracts().contains("quant_trade|credential_id,exchange_trade_id|0"));
         }
 
         jdbc.execute("ALTER TABLE quant_financial_event MODIFY exchange_trade_id BIGINT UNSIGNED NULL DEFAULT NULL");
