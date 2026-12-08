@@ -121,7 +121,7 @@ SELECT
     'E:MAIN_LEDGER_FILL_IDENTITY_INDEX' AS audit_section,
     COALESCE((
         SELECT GROUP_CONCAT(
-            CONCAT(index_name, '=', index_columns, ';type=', index_type, ';visible=', is_visible)
+            CONCAT(index_name, '=', index_columns, ',type=', index_type, ',visible=', is_visible)
             ORDER BY index_name SEPARATOR '|'
         )
         FROM (
