@@ -112,23 +112,70 @@ LEFT JOIN quant_trade t
 WHERE t.id IS NULL
 ORDER BY a.credential_id, a.symbol, a.exchange_trade_id;
 
-SELECT 'E: RAW_TRADE_ID_CROSS_SYMBOL_COLLISION' AS audit_section;
+SELECT 'E: MAIN_LEDGER_FILL_IDENTITY_INDEX' AS audit_section;
 
--- E. Raw-journal TradeId collisions across symbols within one credential.
--- Binance TradeId scope must not be assumed; any result needs exchange-fact review.
-SELECT j.credential_id, j.exchange_trade_id,
-       COUNT(DISTINCT j.symbol) AS journal_symbol_count,
-       GROUP_CONCAT(DISTINCT j.symbol ORDER BY j.symbol SEPARATOR ',') AS journal_symbols,
-       MAX(t.symbol) AS main_ledger_symbol
-FROM quant_strategy_fill_journal j
-LEFT JOIN quant_trade t
-   ON t.credential_id = j.credential_id
-  AND t.exchange_trade_id = j.exchange_trade_id
-GROUP BY j.credential_id, j.exchange_trade_id
-HAVING COUNT(DISTINCT j.symbol) > 1
-    OR (MAX(t.symbol) IS NOT NULL
-        AND COUNT(DISTINCT CASE WHEN j.symbol <> t.symbol THEN j.symbol END) > 0)
-ORDER BY j.credential_id, j.exchange_trade_id;
+-- E. The main ledger must use the same symbol-scoped exchange fill identity as
+-- the raw journal and strategy allocation. A credential-wide TradeId unique key
+-- can reject valid fills when two symbols use the same numeric TradeId.
+SELECT
+    'E:MAIN_LEDGER_FILL_IDENTITY_INDEX' AS audit_section,
+    COALESCE((
+        SELECT CONCAT(
+            index_columns,
+            ';unique=', IF(non_unique = 0, 'YES', 'NO'),
+            ';type=', index_type,
+            ';visible=', is_visible
+        )
+        FROM (
+            SELECT index_name,
+                   GROUP_CONCAT(column_name ORDER BY seq_in_index SEPARATOR ',') AS index_columns,
+                   MAX(non_unique) AS non_unique,
+                   MAX(index_type) AS index_type,
+                   MAX(is_visible) AS is_visible
+            FROM information_schema.statistics
+            WHERE table_schema = DATABASE()
+              AND table_name = 'quant_trade'
+              AND index_name = 'uk_quant_trade'
+            GROUP BY index_name
+        ) current_index
+    ), 'MISSING') AS current_definition,
+    CASE
+        WHEN EXISTS (
+            SELECT 1
+            FROM (
+                SELECT index_name,
+                       GROUP_CONCAT(column_name ORDER BY seq_in_index SEPARATOR ',') AS index_columns,
+                       MAX(non_unique) AS non_unique,
+                       MAX(index_type) AS index_type,
+                       MAX(is_visible) AS is_visible
+                FROM information_schema.statistics
+                WHERE table_schema = DATABASE()
+                  AND table_name = 'quant_trade'
+                  AND index_name = 'uk_quant_trade'
+                GROUP BY index_name
+            ) current_index
+            WHERE index_columns = 'credential_id,symbol,exchange_trade_id'
+              AND non_unique = 0
+              AND index_type = 'BTREE'
+              AND is_visible = 'YES'
+        ) THEN 'OK_SYMBOL_SCOPED_UNIQUE_INDEX'
+        WHEN EXISTS (
+            SELECT 1
+            FROM (
+                SELECT index_name,
+                       GROUP_CONCAT(column_name ORDER BY seq_in_index SEPARATOR ',') AS index_columns,
+                       MAX(non_unique) AS non_unique
+                FROM information_schema.statistics
+                WHERE table_schema = DATABASE()
+                  AND table_name = 'quant_trade'
+                  AND index_name = 'uk_quant_trade'
+                GROUP BY index_name
+            ) current_index
+            WHERE index_columns = 'credential_id,exchange_trade_id'
+              AND non_unique = 0
+        ) THEN 'BLOCK_GLOBAL_TRADE_ID_UNIQUENESS'
+        ELSE 'BLOCK_MISSING_OR_INVALID_TRADE_ID_UNIQUENESS'
+    END AS finding;
 
 SELECT 'F: RAW_FILL_FACT_BACKLOG' AS audit_section;
 
