@@ -99,6 +99,27 @@ class StrategyFillJournalServiceTest {
     }
 
     @Test
+    void quarantinesProvenStrategyIntentConflictInsteadOfRetryingAsMissingFacts() {
+        var stored = rawRecord(77L, fill());
+        stored.setAttributionStatus("WAITING_ORDER");
+        when(journal.selectByKey(1L, "BTCUSDT", 101L)).thenReturn(stored);
+        when(journal.updateStatus(77L, "CONFLICT", "strategy order intent mismatch")).thenReturn(1);
+        var order = new QuantOrder();
+        order.setCredentialId(1L);
+        order.setSymbol("BTCUSDT");
+        order.setExchangeOrderId(202L);
+        order.setStrategyId(3L);
+        order.setStrategyInstanceId(4L);
+        doThrow(new StrategyFillConflictException("strategy order intent mismatch"))
+            .when(allocations).allocate(fill(), order, 1L);
+
+        assertEquals("CONFLICT", service.attribute(fill(), order, 1L));
+
+        verify(journal).updateStatus(77L, "CONFLICT", "strategy order intent mismatch");
+        verify(journal, never()).updateStatus(77L, "PENDING_FACTS", anyString());
+    }
+
+    @Test
     void exactDuplicateReplayDoesNotRewriteRawFactsOrAcquireLock() {
         var complete = new ExchangeGateway.TradeSnapshot("BTCUSDT", 101L, 202L, "BUY", BigDecimal.ONE,
             BigDecimal.TEN, new BigDecimal("0.01"), BigDecimal.ZERO,
