@@ -1,0 +1,105 @@
+-- Read-only compatibility preflight for quant_financial_event.amount and event_identity_key.
+-- The authoritative script/sql/quant/quant_db_表结构.sql expects:
+--   amount DECIMAL(20,8) NOT NULL DEFAULT 0.00000000
+--   event_identity_key VARCHAR(160) NOT NULL
+-- Older V5 schema uses DECIMAL(32,16) and VARCHAR(128).
+-- This script never alters data. Run only after confirming the table exists.
+--
+-- DECIMAL(20,8) has 12 integer digits. Conversion is lossless only when
+-- ABS(amount) < 10^12 and no non-zero fractional digits exist beyond scale 8.
+-- VARCHAR(128) -> VARCHAR(160) is widening; reducing a wider column to 160
+-- requires every stored identity to fit.
+
+SELECT
+    'TABLE_ENGINE' AS check_name,
+    COALESCE(t.engine, 'MISSING') AS current_value,
+    CASE WHEN t.engine = 'InnoDB' THEN 'OK' ELSE 'BLOCK_TABLE_ENGINE' END AS status
+FROM (SELECT 'quant_financial_event' AS table_name) expected
+LEFT JOIN information_schema.tables t
+    ON t.table_schema = DATABASE()
+   AND t.table_name = expected.table_name;
+
+SELECT
+    'AMOUNT_COLUMN' AS check_name,
+    CONCAT(
+        COALESCE(c.column_type, 'MISSING'),
+        ';nullable=', COALESCE(c.is_nullable, 'MISSING'),
+        ';default=', COALESCE(CAST(c.column_default AS CHAR), 'NULL')
+    ) AS current_value,
+    CASE
+        WHEN c.column_name IS NULL THEN 'BLOCK_MISSING_COLUMN'
+        WHEN c.data_type <> 'decimal' OR c.column_type LIKE '%unsigned%' THEN 'BLOCK_TYPE_MISMATCH'
+        WHEN c.is_nullable <> 'NO' THEN 'BLOCK_NULLABILITY_MISMATCH'
+        WHEN c.column_default IS NULL OR CAST(c.column_default AS DECIMAL(20,8)) <> 0 THEN 'BLOCK_DEFAULT_MISMATCH'
+        WHEN c.column_type = 'decimal(20,8)' THEN 'MATCH'
+        ELSE 'DECIMAL_CONVERSION_REQUIRES_DATA_CHECK'
+    END AS status
+FROM (SELECT 'amount' AS column_name) expected
+LEFT JOIN information_schema.columns c
+    ON c.table_schema = DATABASE()
+   AND c.table_name = 'quant_financial_event'
+   AND c.column_name = expected.column_name;
+
+SELECT
+    'EVENT_IDENTITY_KEY_COLUMN' AS check_name,
+    CONCAT(
+        COALESCE(c.column_type, 'MISSING'),
+        ';nullable=', COALESCE(c.is_nullable, 'MISSING')
+    ) AS current_value,
+    CASE
+        WHEN c.column_name IS NULL THEN 'BLOCK_MISSING_COLUMN'
+        WHEN c.data_type <> 'varchar' THEN 'BLOCK_TYPE_MISMATCH'
+        WHEN c.is_nullable <> 'NO' THEN 'BLOCK_NULLABILITY_MISMATCH'
+        WHEN c.character_maximum_length = 160 THEN 'MATCH'
+        WHEN c.character_maximum_length < 160 THEN 'WIDENING_REQUIRED'
+        ELSE 'LENGTH_REDUCTION_REQUIRES_DATA_CHECK'
+    END AS status
+FROM (SELECT 'event_identity_key' AS column_name) expected
+LEFT JOIN information_schema.columns c
+    ON c.table_schema = DATABASE()
+   AND c.table_name = 'quant_financial_event'
+   AND c.column_name = expected.column_name;
+
+SELECT
+    'AMOUNT_LOSSLESS_CONVERSION' AS check_name,
+    COUNT(*) AS rows_requiring_lossy_conversion,
+    MAX(ABS(amount)) AS max_absolute_value
+FROM quant_financial_event
+WHERE ABS(amount) >= 1000000000000
+   OR amount <> TRUNCATE(amount, 8);
+
+SELECT
+    'EVENT_IDENTITY_KEY_LENGTH' AS check_name,
+    COUNT(*) AS rows_exceeding_target_length,
+    MAX(CHAR_LENGTH(event_identity_key)) AS max_character_length
+FROM quant_financial_event
+WHERE CHAR_LENGTH(event_identity_key) > 160;
+
+SELECT
+    'TABLE_SIZE' AS check_name,
+    COALESCE(t.table_rows, 0) AS estimated_rows,
+    ROUND(COALESCE(t.data_length, 0) / 1024 / 1024, 2) AS data_mb,
+    ROUND(COALESCE(t.index_length, 0) / 1024 / 1024, 2) AS index_mb,
+    'REVIEW' AS status
+FROM (SELECT 'quant_financial_event' AS table_name) expected
+LEFT JOIN information_schema.tables t
+    ON t.table_schema = DATABASE()
+   AND t.table_name = expected.table_name;
+
+SELECT
+    'PENDING_METADATA_LOCKS' AS check_name,
+    COUNT(*) AS current_value,
+    CASE WHEN COUNT(*) = 0 THEN 'OK' ELSE 'BLOCK_PENDING_METADATA_LOCKS' END AS status
+FROM performance_schema.metadata_locks
+WHERE object_type = 'TABLE'
+  AND object_schema = DATABASE()
+  AND object_name = 'quant_financial_event'
+  AND lock_status = 'PENDING';
+
+-- Execution gate:
+-- * AMOUNT_COLUMN must be MATCH, or DECIMAL_CONVERSION_REQUIRES_DATA_CHECK with
+--   zero rows in AMOUNT_LOSSLESS_CONVERSION.
+-- * EVENT_IDENTITY_KEY_COLUMN must be MATCH or WIDENING_REQUIRED.
+--   LENGTH_REDUCTION_REQUIRES_DATA_CHECK requires zero rows in EVENT_IDENTITY_KEY_LENGTH.
+-- * BLOCK_* statuses stop deployment. No automatic rounding, truncation, or identity rewriting.
+-- * Record table size, backup, disk capacity, and migration window before any DDL.
