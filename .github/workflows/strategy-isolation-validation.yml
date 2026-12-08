@@ -1316,7 +1316,7 @@ jobs:
           CREATE TABLE quant_financial_event (
             id BIGINT NOT NULL PRIMARY KEY,
             amount DECIMAL(32,16) NOT NULL DEFAULT 0,
-            event_identity_key VARCHAR(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL
+            event_identity_key VARCHAR(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL
           ) ENGINE=InnoDB;
           INSERT INTO quant_financial_event VALUES (1, 12.1234567800000000, 'legacy-identity');
           SQL
