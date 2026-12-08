@@ -760,6 +760,15 @@ jobs:
           ALTER TABLE quant_trade_cycle
               DROP INDEX uk_quant_trade_cycle_key, ALGORITHM=INPLACE, LOCK=NONE;
           SQL
+          if ! mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_cycle_generation_migration_test < script/sql/quant/quant_trade_cycle_generation_migration_preflight.sql > /tmp/quant-trade-cycle-generation-preflight-interrupted.out; then
+            echo "Interrupted generation preflight SQL failed"
+            exit 75
+          fi
+          if ! awk -F '\\t' '$1 == "quant_trade_cycle" && $NF == "GUARDED_BY_GENERATION_UNIQUE" { cycle=1 } $1 == "quant_trade_cycle_fill" && $NF == "GUARDED_BY_LEGACY_UNIQUE" { fill=1 } END { exit !(cycle && fill) }' /tmp/quant-trade-cycle-generation-preflight-interrupted.out; then
+            cat /tmp/quant-trade-cycle-generation-preflight-interrupted.out
+            echo "Interrupted migration did not retain a valid unique guard on both projection tables"
+            exit 76
+          fi
           test "$(mysql --host=127.0.0.1 --user=root --batch --skip-column-names quant_cycle_generation_migration_test -e "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND ((table_name='quant_trade_cycle_scope' AND column_name='active_projection_generation') OR (table_name IN ('quant_trade_cycle','quant_trade_cycle_fill') AND column_name='projection_generation'))")" = "3"
           test "$(mysql --host=127.0.0.1 --user=root --batch --skip-column-names quant_cycle_generation_migration_test -e "SELECT COUNT(DISTINCT index_name) FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name='quant_trade_cycle' AND index_name IN ('uk_quant_trade_cycle_generation_key','idx_quant_trade_cycle_active_opened','idx_quant_trade_cycle_active_status')")" = "3"
           test "$(mysql --host=127.0.0.1 --user=root --batch --skip-column-names quant_cycle_generation_migration_test -e "SELECT COUNT(DISTINCT index_name) FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name='quant_trade_cycle' AND index_name='uk_quant_trade_cycle_key'")" = "0"
