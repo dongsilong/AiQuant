@@ -14,24 +14,27 @@ SELECT
     COALESCE(LOWER(actual.COLUMN_TYPE), 'MISSING') AS ACTUAL_COLUMN_TYPE,
     expected.EXPECTED_IS_NULLABLE,
     COALESCE(actual.IS_NULLABLE, 'MISSING') AS ACTUAL_IS_NULLABLE,
+    COALESCE(expected.EXPECTED_COLUMN_DEFAULT, '<NULL>') AS EXPECTED_COLUMN_DEFAULT,
+    COALESCE(CAST(actual.COLUMN_DEFAULT AS CHAR), '<NULL>') AS ACTUAL_COLUMN_DEFAULT,
     CASE
         WHEN actual.COLUMN_NAME IS NULL THEN 'BLOCK_MISSING_COLUMN'
         WHEN LOWER(actual.DATA_TYPE) <> 'decimal'
           OR LOWER(actual.COLUMN_TYPE) LIKE '%unsigned%' THEN 'BLOCK_TYPE_MISMATCH'
         WHEN actual.IS_NULLABLE <> expected.EXPECTED_IS_NULLABLE THEN 'BLOCK_NULLABILITY_MISMATCH'
+        WHEN NOT (actual.COLUMN_DEFAULT <=> expected.EXPECTED_COLUMN_DEFAULT) THEN 'BLOCK_DEFAULT_MISMATCH'
         WHEN LOWER(actual.COLUMN_TYPE) = expected.EXPECTED_COLUMN_TYPE THEN 'MATCH'
         ELSE 'DECIMAL_CONVERSION_REQUIRES_DATA_CHECK'
     END AS COMPATIBILITY_STATUS
 FROM (
     SELECT 'quant_strategy_fill_journal' AS TABLE_NAME, 'quantity' AS COLUMN_NAME,
-           'decimal(20,10)' AS EXPECTED_COLUMN_TYPE, 'YES' AS EXPECTED_IS_NULLABLE
-    UNION ALL SELECT 'quant_strategy_fill_journal', 'price', 'decimal(20,10)', 'YES'
-    UNION ALL SELECT 'quant_strategy_fill_journal', 'commission', 'decimal(20,10)', 'YES'
-    UNION ALL SELECT 'quant_strategy_fill_journal', 'realized_pnl', 'decimal(20,10)', 'YES'
-    UNION ALL SELECT 'quant_strategy_fill_allocation', 'allocated_qty', 'decimal(20,10)', 'NO'
-    UNION ALL SELECT 'quant_strategy_fill_allocation', 'allocated_price', 'decimal(20,10)', 'NO'
-    UNION ALL SELECT 'quant_strategy_fill_allocation', 'allocated_fee', 'decimal(20,10)', 'NO'
-    UNION ALL SELECT 'quant_strategy_fill_allocation', 'realized_pnl', 'decimal(20,10)', 'NO'
+           'decimal(20,10)' AS EXPECTED_COLUMN_TYPE, 'YES' AS EXPECTED_IS_NULLABLE, NULL AS EXPECTED_COLUMN_DEFAULT
+    UNION ALL SELECT 'quant_strategy_fill_journal', 'price', 'decimal(20,10)', 'YES', NULL
+    UNION ALL SELECT 'quant_strategy_fill_journal', 'commission', 'decimal(20,10)', 'YES', NULL
+    UNION ALL SELECT 'quant_strategy_fill_journal', 'realized_pnl', 'decimal(20,10)', 'YES', NULL
+    UNION ALL SELECT 'quant_strategy_fill_allocation', 'allocated_qty', 'decimal(20,10)', 'NO', NULL
+    UNION ALL SELECT 'quant_strategy_fill_allocation', 'allocated_price', 'decimal(20,10)', 'NO', NULL
+    UNION ALL SELECT 'quant_strategy_fill_allocation', 'allocated_fee', 'decimal(20,10)', 'NO', NULL
+    UNION ALL SELECT 'quant_strategy_fill_allocation', 'realized_pnl', 'decimal(20,10)', 'NO', NULL
 ) expected
 LEFT JOIN information_schema.COLUMNS actual
     ON actual.TABLE_SCHEMA = DATABASE()
@@ -138,7 +141,7 @@ WHERE trx_started < CURRENT_TIMESTAMP - INTERVAL 30 SECOND
 ORDER BY trx_started;
 
 -- Execution gate:
--- * BLOCK_MISSING_COLUMN / BLOCK_TYPE_MISMATCH / BLOCK_NULLABILITY_MISMATCH blocks the migration.
+-- * BLOCK_MISSING_COLUMN / BLOCK_TYPE_MISMATCH / BLOCK_NULLABILITY_MISMATCH / BLOCK_DEFAULT_MISMATCH blocks the migration.
 -- * DECIMAL_CONVERSION_REQUIRES_DATA_CHECK is not approval; inspect every loss-count row.
 -- * All ROWS_REQUIRING_LOSSY_CONVERSION counts must be zero before V20261207_01.
 -- * Preserve journal NULLs; do not replace unknown financial facts with zero.
