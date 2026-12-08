@@ -8,6 +8,7 @@ DROP PROCEDURE IF EXISTS migrate_quant_trade_symbol_scoped_identity_v1$$
 CREATE PROCEDURE migrate_quant_trade_symbol_scoped_identity_v1()
 BEGIN
     DECLARE v_engine VARCHAR(32);
+    DECLARE v_identity_columns_valid INT DEFAULT 0;
     DECLARE v_named_index_count INT DEFAULT 0;
     DECLARE v_legacy_index_valid INT DEFAULT 0;
     DECLARE v_target_index_valid INT DEFAULT 0;
@@ -23,6 +24,32 @@ BEGIN
     IF v_engine IS NULL OR v_engine <> 'InnoDB' THEN
         SIGNAL SQLSTATE '45000'
             SET MESSAGE_TEXT = 'quant_trade must exist and use InnoDB';
+    END IF;
+
+    SELECT COUNT(*) INTO v_identity_columns_valid
+    FROM (
+        SELECT COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, COLUMN_DEFAULT
+        FROM information_schema.COLUMNS
+        WHERE TABLE_SCHEMA = DATABASE()
+          AND TABLE_NAME = 'quant_trade'
+          AND COLUMN_NAME IN ('credential_id', 'symbol', 'exchange_trade_id')
+    ) identity_columns
+    WHERE (COLUMN_NAME = 'credential_id'
+           AND COLUMN_TYPE = 'bigint'
+           AND IS_NULLABLE = 'NO'
+           AND COLUMN_DEFAULT IS NULL)
+       OR (COLUMN_NAME = 'symbol'
+           AND COLUMN_TYPE = 'varchar(32)'
+           AND IS_NULLABLE = 'NO'
+           AND COLUMN_DEFAULT IS NULL)
+       OR (COLUMN_NAME = 'exchange_trade_id'
+           AND COLUMN_TYPE = 'bigint'
+           AND IS_NULLABLE = 'NO'
+           AND COLUMN_DEFAULT IS NULL);
+
+    IF v_identity_columns_valid <> 3 THEN
+        SIGNAL SQLSTATE '45000'
+            SET MESSAGE_TEXT = 'quant_trade identity columns do not match the authoritative NOT NULL type/default contract';
     END IF;
 
     SELECT COUNT(*) INTO v_named_index_count
