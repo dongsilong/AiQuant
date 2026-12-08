@@ -412,8 +412,10 @@ class StrategyFillJournalServiceTest {
         when(trades.selectOne(any())).thenReturn(mainTrade);
         when(trades.update(isNull(), any())).thenReturn(1);
 
-        assertEquals(1, service.retryPending(1L));
+        StrategyFillJournalService.RetryResult retryResult = service.retryPendingWithChanges(1L);
 
+        assertEquals(1, retryResult.attributedCount());
+        assertEquals(java.util.Set.of("BTCUSDT"), retryResult.dirtySymbols());
         verify(allocations).allocate(fill, order, 1L);
         verify(journal).updateStatus(77L, "ATTRIBUTED", null);
         verify(trades).update(isNull(), any());
