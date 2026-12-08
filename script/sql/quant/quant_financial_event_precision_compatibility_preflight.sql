@@ -147,6 +147,32 @@ WHERE object_type = 'TABLE'
   AND object_name = 'quant_financial_event'
   AND lock_status = 'PENDING';
 
+SELECT
+    'FINANCIAL_EVENT_IDENTITY_UNIQUE_INDEX' AS check_name,
+    CONCAT('rows=', COUNT(*), ';valid_rows=', COALESCE(SUM(
+        non_unique = 0
+        AND index_type = 'BTREE'
+        AND ((seq_in_index = 1 AND column_name = 'credential_id')
+          OR (seq_in_index = 2 AND column_name = 'event_identity_key'))
+        AND sub_part IS NULL
+        AND collation = 'A'
+    ), 0)) AS current_value,
+    CASE
+        WHEN COUNT(*) = 2 AND COALESCE(SUM(
+            non_unique = 0
+            AND index_type = 'BTREE'
+            AND ((seq_in_index = 1 AND column_name = 'credential_id')
+              OR (seq_in_index = 2 AND column_name = 'event_identity_key'))
+            AND sub_part IS NULL
+            AND collation = 'A'
+        ), 0) = 2 THEN 'MATCH'
+        ELSE 'BLOCK_IDENTITY_UNIQUE_INDEX_MISMATCH'
+    END AS status
+FROM information_schema.statistics
+WHERE table_schema = DATABASE()
+  AND table_name = 'quant_financial_event'
+  AND index_name = 'uk_quant_financial_event_identity';
+
 -- Execution gate:
 -- * METADATA_LOCK_INSTRUMENTATION must be READY; otherwise lock checks are not trustworthy.
 -- * AMOUNT_COLUMN must be MATCH, or DECIMAL_CONVERSION_REQUIRES_DATA_CHECK with
@@ -154,6 +180,7 @@ WHERE object_type = 'TABLE'
 -- * EVENT_IDENTITY_KEY_COLUMN must be MATCH or WIDENING_REQUIRED; unsupported charset/collation blocks.
 -- * LENGTH_REDUCTION_REQUIRES_DATA_CHECK and COLLATION_CHANGE_REQUIRES_DATA_CHECK require zero incompatible rows.
 --   LENGTH_REDUCTION_REQUIRES_DATA_CHECK requires zero rows in EVENT_IDENTITY_KEY_LENGTH.
+-- * FINANCIAL_EVENT_IDENTITY_UNIQUE_INDEX must be MATCH; exact unique BTREE key order is required.
 -- * EVENT_IDENTITY_KEY_TARGET_COLLISIONS must report zero groups before collation conversion.
 -- * PENDING_METADATA_LOCKS must be zero and LONG_RUNNING_TABLE_TRANSACTIONS must be zero.
 -- * BLOCK_* statuses stop deployment. No automatic rounding, truncation, or identity rewriting.
