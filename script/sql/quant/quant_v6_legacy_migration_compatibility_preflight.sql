@@ -122,7 +122,10 @@ SELECT 'quant_execution_record.strategy attribution and status split',
            SELECT COUNT(*) FROM information_schema.columns
            WHERE table_schema = DATABASE()
              AND table_name = 'quant_execution_record'
-             AND column_name IN ('strategy_id','strategy_instance_id','execution_status','exchange_order_status')
+             AND ((column_name = 'strategy_id' AND data_type = 'bigint' AND is_nullable = 'YES' AND column_default IS NULL)
+               OR (column_name = 'strategy_instance_id' AND data_type = 'bigint' AND is_nullable = 'YES' AND column_default IS NULL)
+               OR (column_name = 'execution_status' AND data_type = 'varchar' AND character_maximum_length = 20 AND is_nullable = 'NO')
+               OR (column_name = 'exchange_order_status' AND data_type = 'varchar' AND character_maximum_length = 30 AND is_nullable = 'YES' AND column_default IS NULL))
        ) = 4 AND NOT EXISTS (
            SELECT 1 FROM information_schema.columns
            WHERE table_schema = DATABASE()
