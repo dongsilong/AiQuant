@@ -1147,6 +1147,9 @@ public class QuantTradeNotificationService {
             log.warn("待核验任务租约已失效，拒绝写入过期 worker 结果 notificationId={}", task.getId());
             return false;
         }
+        if (task.getId() != null && "SENT".equalsIgnoreCase(task.getStatus())) {
+            tradeNotificationQueryMapper.clearNotificationLastError(task.getId());
+        }
         return true;
     }
 
