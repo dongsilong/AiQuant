@@ -177,7 +177,7 @@ class LiveSchemaStartupGuardTest {
             "quant_strategy_pre_dispatch_intent|position_cycle_key|varchar(36)|YES|<NULL>",
             "quant_strategy_order_intent|position_cycle_key|varchar(36)|YES|<NULL>"));
         when(mapper.financialEventTradeIdColumns()).thenReturn(List.of("quant_financial_event|exchange_trade_id"));
-        when(mapper.financialEventTradeIdIndexes()).thenReturn(List.of("quant_financial_event|1|credential_id,exchange_trade_id,symbol|BTREE|YES"));
+        when(mapper.financialEventTradeIdIndexes()).thenReturn(List.of("quant_financial_event|1|credential_id,exchange_trade_id,symbol|BTREE|YES|0"));
         when(mapper.tradeCycleGenerationColumns()).thenReturn(TRADE_CYCLE_GENERATION_COLUMNS);
         when(mapper.tradeCycleGenerationIndexes()).thenReturn(TRADE_CYCLE_GENERATION_INDEXES);
         var ex = assertThrows(IllegalStateException.class, new LiveSchemaStartupGuard(mapper)::verify);
@@ -200,7 +200,7 @@ class LiveSchemaStartupGuardTest {
             "quant_strategy_pre_dispatch_intent|position_cycle_key|varchar(36)|YES|<NULL>",
             "quant_strategy_order_intent|position_cycle_key|varchar(36)|YES|<NULL>"));
         when(mapper.financialEventTradeIdColumns()).thenReturn(List.of("quant_financial_event|exchange_trade_id"));
-        when(mapper.financialEventTradeIdIndexes()).thenReturn(List.of("quant_financial_event|1|credential_id,exchange_trade_id,symbol|BTREE|YES"));
+        when(mapper.financialEventTradeIdIndexes()).thenReturn(List.of("quant_financial_event|1|credential_id,exchange_trade_id,symbol|BTREE|YES|0"));
         when(mapper.tradeCycleGenerationColumns()).thenReturn(TRADE_CYCLE_GENERATION_COLUMNS);
         when(mapper.tradeCycleGenerationIndexes()).thenReturn(TRADE_CYCLE_GENERATION_INDEXES);
         var ex = assertThrows(IllegalStateException.class, new LiveSchemaStartupGuard(mapper)::verify);
@@ -226,7 +226,7 @@ class LiveSchemaStartupGuardTest {
             "quant_strategy_pre_dispatch_intent|position_cycle_key|varchar(36)|YES|<NULL>",
             "quant_strategy_order_intent|position_cycle_key|varchar(36)|YES|<NULL>"));
         when(mapper.financialEventTradeIdColumns()).thenReturn(List.of("quant_financial_event|exchange_trade_id"));
-        when(mapper.financialEventTradeIdIndexes()).thenReturn(List.of("quant_financial_event|1|credential_id,exchange_trade_id,symbol|BTREE|YES"));
+        when(mapper.financialEventTradeIdIndexes()).thenReturn(List.of("quant_financial_event|1|credential_id,exchange_trade_id,symbol|BTREE|YES|0"));
         when(mapper.tradeCycleGenerationColumns()).thenReturn(List.of());
         when(mapper.tradeCycleGenerationIndexes()).thenReturn(List.of());
 
@@ -256,7 +256,7 @@ class LiveSchemaStartupGuardTest {
             "quant_strategy_order_intent|position_cycle_key|varchar(36)|YES|<NULL>"));
         when(mapper.financialEventTradeIdColumns()).thenReturn(List.of("quant_financial_event|exchange_trade_id"));
         when(mapper.financialEventTradeIdIndexes()).thenReturn(List.of(
-            "quant_financial_event|1|credential_id,exchange_trade_id,symbol|BTREE|NO"));
+            "quant_financial_event|1|credential_id,exchange_trade_id,symbol|BTREE|NO|0"));
         when(mapper.tradeCycleGenerationColumns()).thenReturn(TRADE_CYCLE_GENERATION_COLUMNS);
         when(mapper.tradeCycleGenerationIndexes()).thenReturn(TRADE_CYCLE_GENERATION_INDEXES);
 
@@ -286,7 +286,7 @@ class LiveSchemaStartupGuardTest {
         // A BIGINT column with a non-NULL default is filtered out by the mapper contract query.
         when(mapper.financialEventTradeIdColumns()).thenReturn(List.of());
         when(mapper.financialEventTradeIdIndexes()).thenReturn(List.of(
-            "quant_financial_event|1|credential_id,exchange_trade_id,symbol|BTREE|YES"));
+            "quant_financial_event|1|credential_id,exchange_trade_id,symbol|BTREE|YES|0"));
         when(mapper.tradeCycleGenerationColumns()).thenReturn(TRADE_CYCLE_GENERATION_COLUMNS);
         when(mapper.tradeCycleGenerationIndexes()).thenReturn(TRADE_CYCLE_GENERATION_INDEXES);
 
@@ -315,7 +315,7 @@ class LiveSchemaStartupGuardTest {
             "quant_strategy_order_intent|position_cycle_key|varchar(36)|YES|<NULL>"));
         when(mapper.financialEventTradeIdColumns()).thenReturn(List.of("quant_financial_event|exchange_trade_id"));
         when(mapper.financialEventTradeIdIndexes()).thenReturn(List.of(
-            "quant_financial_event|1|credential_id,exchange_trade_id,symbol|BTREE|YES"));
+            "quant_financial_event|1|credential_id,exchange_trade_id,symbol|BTREE|YES|0"));
         when(mapper.tradeCycleGenerationColumns()).thenReturn(TRADE_CYCLE_GENERATION_COLUMNS);
         when(mapper.tradeCycleGenerationIndexes()).thenReturn(TRADE_CYCLE_GENERATION_INDEXES);
 
@@ -346,7 +346,7 @@ class LiveSchemaStartupGuardTest {
             "quant_strategy_order_intent|position_cycle_key|varchar(64)|YES|<NULL>"));
         when(mapper.financialEventTradeIdColumns()).thenReturn(List.of("quant_financial_event|exchange_trade_id"));
         when(mapper.financialEventTradeIdIndexes()).thenReturn(List.of(
-            "quant_financial_event|1|credential_id,exchange_trade_id,symbol|BTREE|YES"));
+            "quant_financial_event|1|credential_id,exchange_trade_id,symbol|BTREE|YES|0"));
         when(mapper.tradeCycleGenerationColumns()).thenReturn(TRADE_CYCLE_GENERATION_COLUMNS);
         when(mapper.tradeCycleGenerationIndexes()).thenReturn(TRADE_CYCLE_GENERATION_INDEXES);
 
@@ -379,4 +379,33 @@ class LiveSchemaStartupGuardTest {
         var error = assertThrows(IllegalStateException.class, new LiveSchemaStartupGuard(mapper)::verify);
         assertTrue(error.getMessage().contains("无法获取 LIVE 数据库元数据"));
     }
+
+    @Test
+    void refusesStartupWhenFinancialEventTradeIndexUsesPrefixColumn() {
+        var mapper = mock(LiveSchemaContractMapper.class);
+        stubBaselineMetadata(mapper);
+        when(mapper.innodbTables()).thenReturn(List.of());
+        when(mapper.uniqueContracts()).thenReturn(List.of());
+        when(mapper.leaseEpochColumns()).thenReturn(List.of("quant_strategy_runtime_lease|lease_epoch|bigint|NO|1"));
+        when(mapper.entryGuardColumns()).thenReturn(List.of("quant_strategy_entry_guard|guard_type|varchar(16)|NO|ENTRY"));
+        when(mapper.protectionOwnerColumns()).thenReturn(List.of("strategy_id|bigint|YES|<NULL>", "strategy_instance_id|bigint|YES|<NULL>"));
+        when(mapper.positionReturnRateColumns()).thenReturn(List.of("maximum_return_rate|decimal(32,16)|YES|<NULL>"));
+        when(mapper.orderBalanceSnapshotColumns()).thenReturn(List.of(
+            "leverage_snapshot|int|YES|<NULL>", "price_tick_size_snapshot|decimal(20,8)|YES|<NULL>",
+            "post_fill_wallet_balance|decimal(20,8)|YES|<NULL>", "post_fill_balance_at|datetime|YES|<NULL>",
+            "post_fill_balance_requested_at|datetime|YES|<NULL>"));
+        when(mapper.positionCycleKeyColumns()).thenReturn(List.of(
+            "quant_strategy_pre_dispatch_intent|position_cycle_key|varchar(36)|YES|<NULL>",
+            "quant_strategy_order_intent|position_cycle_key|varchar(36)|YES|<NULL>"));
+        when(mapper.financialEventTradeIdColumns()).thenReturn(List.of("quant_financial_event|exchange_trade_id"));
+        when(mapper.financialEventTradeIdIndexes()).thenReturn(List.of(
+            "quant_financial_event|1|credential_id,exchange_trade_id,symbol|BTREE|YES|1"));
+        when(mapper.tradeCycleGenerationColumns()).thenReturn(TRADE_CYCLE_GENERATION_COLUMNS);
+        when(mapper.tradeCycleGenerationIndexes()).thenReturn(TRADE_CYCLE_GENERATION_INDEXES);
+
+        var error = assertThrows(IllegalStateException.class, new LiveSchemaStartupGuard(mapper)::verify);
+        assertTrue(error.getMessage().contains("financialEventTradeIdIndexMissing=true"));
+        assertTrue(error.getMessage().contains("V20261208_01__financial_event_exchange_trade_id.sql"));
+    }
+
 }
