@@ -28,6 +28,58 @@ class LiveSchemaStartupGuardTest {
         "quant_trade_cycle_fill|uk_quant_trade_cycle_fill_generation|0|credential_id,symbol,projection_generation,exchange_trade_id,allocation_seq|BTREE|YES",
         "quant_trade_cycle_fill|idx_quant_trade_cycle_fill_generation_cycle|1|cycle_id,projection_generation,fill_role,trade_time,id|BTREE|YES");
 
+    private static final List<String> CORE_DEPENDENCY_COLUMNS = List.of(
+        "quant_risk_config|credential_id|bigint|NO|<NULL>",
+        "quant_risk_config|max_open_positions|int|NO|1",
+        "quant_strategy_symbol|strategy_id|bigint|NO|<NULL>",
+        "quant_strategy_symbol|symbol_id|bigint|NO|<NULL>",
+        "quant_symbol|symbol|varchar(32)|NO|<NULL>",
+        "quant_symbol|price_tick_size|decimal(20,10)|NO|<NULL>",
+        "quant_symbol|quantity_step|decimal(20,10)|NO|<NULL>",
+        "quant_symbol|market_quantity_step|decimal(20,10)|NO|<NULL>",
+        "quant_symbol|min_notional|decimal(20,10)|NO|<NULL>",
+        "quant_trade_history_collection_lease|credential_id|bigint|NO|<NULL>",
+        "quant_trade_history_collection_lease|symbol|varchar(32)|NO|<NULL>",
+        "quant_trade_history_collection_lease|owner_token|varchar(36)|NO|",
+        "quant_trade_history_collection_lease|lease_epoch|bigint|NO|0",
+        "quant_trade_history_collection_lease|lease_until|datetime(6)|NO|<NULL>",
+        "quant_trade_ledger_recovery|credential_id|bigint|NO|<NULL>",
+        "quant_trade_ledger_recovery|status|varchar(16)|NO|READY",
+        "quant_trade_ledger_recovery|lease_until|datetime(3)|NO|<NULL>",
+        "quant_trade_ledger_recovery|updated_at|datetime(3)|NO|<NULL>");
+    private static final List<String> CORE_DEPENDENCY_INDEXES = List.of(
+        "quant_risk_config|uk_quant_risk_credential|0|credential_id|BTREE|YES",
+        "quant_strategy_symbol|uk_quant_strategy_symbol|0|strategy_id,symbol_id|BTREE|YES",
+        "quant_symbol|uk_quant_symbol|0|symbol|BTREE|YES",
+        "quant_trade_history_collection_lease|PRIMARY|0|credential_id,symbol|BTREE|YES",
+        "quant_trade_history_collection_lease|idx_quant_trade_history_collection_lease_until|1|lease_until|BTREE|YES",
+        "quant_trade_ledger_recovery|PRIMARY|0|credential_id|BTREE|YES",
+        "quant_trade_ledger_recovery|idx_quant_trade_ledger_recovery_lease|1|status,lease_until|BTREE|YES");
+
+    @Test
+    void refusesStartupWhenCoreTradingDependencyColumnContractDoesNotMatch() {
+        var mapper = mock(LiveSchemaContractMapper.class);
+        when(mapper.coreDependencyColumns()).thenReturn(List.of(
+            "quant_risk_config|credential_id|bigint|NO|<NULL>",
+            "quant_risk_config|max_open_positions|bigint|NO|1"));
+        when(mapper.coreDependencyIndexes()).thenReturn(CORE_DEPENDENCY_INDEXES);
+        var error = assertThrows(IllegalStateException.class, new LiveSchemaStartupGuard(mapper)::verify);
+        assertTrue(error.getMessage().contains("coreDependencyColumnsMissing=true"));
+        assertTrue(error.getMessage().contains("quant_risk_config|max_open_positions|int|NO|1"));
+    }
+
+    @Test
+    void refusesStartupWhenCoreTradingDependencyIndexDefinitionDoesNotMatch() {
+        var mapper = mock(LiveSchemaContractMapper.class);
+        when(mapper.coreDependencyColumns()).thenReturn(CORE_DEPENDENCY_COLUMNS);
+        when(mapper.coreDependencyIndexes()).thenReturn(List.of(
+            "quant_trade_history_collection_lease|idx_quant_trade_history_collection_lease_until|1|lease_until|HASH|YES"));
+        var error = assertThrows(IllegalStateException.class, new LiveSchemaStartupGuard(mapper)::verify);
+        assertTrue(error.getMessage().contains("coreDependencyIndexesMissing=true"));
+        assertTrue(error.getMessage().contains(
+            "quant_trade_history_collection_lease|idx_quant_trade_history_collection_lease_until|1|lease_until|BTREE|YES"));
+    }
+
     @Test
     void refusesStartupWhenARequiredTradingTableOrUniqueIndexIsMissing() {
         var mapper = mock(LiveSchemaContractMapper.class);
