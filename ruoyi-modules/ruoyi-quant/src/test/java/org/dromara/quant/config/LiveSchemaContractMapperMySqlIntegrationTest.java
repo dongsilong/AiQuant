@@ -210,7 +210,7 @@ class LiveSchemaContractMapperMySqlIntegrationTest {
             + "ADD UNIQUE INDEX uk_quant_trade (credential_id, exchange_trade_id)");
         try (var session = sessionFactory.openSession()) {
             var mapper = session.getMapper(LiveSchemaContractMapper.class);
-            assertFalse(mapper.uniqueContracts().contains("quant_trade|credential_id,symbol,exchange_trade_id"));
+            assertFalse(mapper.uniqueContracts().contains("quant_trade|credential_id,symbol,exchange_trade_id|0"));
             assertTrue(mapper.uniqueContracts().contains("quant_trade|credential_id,exchange_trade_id|0"));
         }
 
