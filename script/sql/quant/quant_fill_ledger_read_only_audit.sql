@@ -173,6 +173,26 @@ SELECT
                         'exchange_trade_id,credential_id'
                     )
               )
+              AND NOT EXISTS (
+                  SELECT 1
+                  FROM (
+                      SELECT index_name,
+                             GROUP_CONCAT(column_name ORDER BY seq_in_index SEPARATOR ',') AS index_columns
+                      FROM information_schema.statistics
+                      WHERE table_schema = DATABASE()
+                        AND table_name = 'quant_trade'
+                        AND non_unique = 0
+                      GROUP BY index_name
+                  ) symbol_scoped_indexes
+                  WHERE symbol_scoped_indexes.index_columns IN (
+                      'credential_id,symbol,exchange_trade_id',
+                      'credential_id,exchange_trade_id,symbol',
+                      'symbol,credential_id,exchange_trade_id',
+                      'symbol,exchange_trade_id,credential_id',
+                      'exchange_trade_id,credential_id,symbol',
+                      'exchange_trade_id,symbol,credential_id'
+                  )
+              )
         ) THEN 'READY_TO_MIGRATE_EXPECTED_LEGACY_INDEX'
         WHEN EXISTS (
             SELECT 1
