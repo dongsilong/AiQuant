@@ -57,6 +57,18 @@ SELECT 'quant_strategy_entry_guard.uk_quant_strategy_entry',
        ) THEN 'PASS' ELSE 'BLOCK_MISSING_OR_INCOMPATIBLE' END,
        'Unique index (credential_id,symbol,kline_open_time)'
 UNION ALL
+SELECT 'quant_strategy_entry_guard.id auto_increment',
+       CASE WHEN EXISTS (
+           SELECT 1 FROM information_schema.columns
+           WHERE table_schema = DATABASE()
+             AND table_name = 'quant_strategy_entry_guard'
+             AND column_name = 'id'
+             AND data_type = 'bigint'
+             AND is_nullable = 'NO'
+             AND extra LIKE '%auto_increment%'
+       ) THEN 'PASS' ELSE 'BLOCK_MISSING_OR_INCOMPATIBLE' END,
+       'BIGINT NOT NULL AUTO_INCREMENT'
+UNION ALL
 SELECT 'quant_order.strategy attribution',
        CASE WHEN (
            SELECT COUNT(*) FROM information_schema.columns
