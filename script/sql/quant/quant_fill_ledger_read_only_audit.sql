@@ -121,7 +121,7 @@ SELECT
     'E:MAIN_LEDGER_FILL_IDENTITY_INDEX' AS audit_section,
     COALESCE((
         SELECT GROUP_CONCAT(
-            CONCAT(index_name, '=', index_columns, ',type=', index_type, ',visible=', is_visible)
+            CONCAT(index_name, '=', index_columns, ',type=', index_type, ',visible=', is_visible, ',prefix_columns=', has_prefix_columns)
             ORDER BY index_name SEPARATOR '|'
         )
         FROM (
@@ -145,7 +145,8 @@ SELECT
                        GROUP_CONCAT(column_name ORDER BY seq_in_index SEPARATOR ',') AS index_columns,
                        MAX(non_unique) AS non_unique,
                        MAX(index_type) AS index_type,
-                       MAX(is_visible) AS is_visible
+                       MAX(is_visible) AS is_visible,
+                       MAX(sub_part IS NOT NULL) AS has_prefix_columns
                 FROM information_schema.statistics
                 WHERE table_schema = DATABASE()
                   AND table_name = 'quant_trade'
@@ -157,6 +158,7 @@ SELECT
               AND non_unique = 0
               AND index_type = 'BTREE'
               AND is_visible = 'YES'
+              AND has_prefix_columns = 0
               AND NOT EXISTS (
                   SELECT 1
                   FROM (
