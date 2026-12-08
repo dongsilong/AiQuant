@@ -33,4 +33,8 @@ public interface LiveSchemaContractMapper {
 
     List<String> tradeCycleGenerationIndexes();
 
+    List<String> coreDependencyColumns();
+
+    List<String> coreDependencyIndexes();
+
 }
