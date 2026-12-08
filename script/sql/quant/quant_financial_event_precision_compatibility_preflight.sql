@@ -70,7 +70,10 @@ SELECT
         WHEN c.character_maximum_length = 160
           AND c.collation_name = 'utf8mb4_0900_ai_ci' THEN 'MATCH'
         WHEN c.character_maximum_length < 160 THEN 'WIDENING_REQUIRED'
-        ELSE 'LENGTH_OR_COLLATION_CHANGE_REQUIRES_DATA_CHECK'
+        WHEN c.character_maximum_length > 160
+          AND c.collation_name = 'utf8mb4_0900_ai_ci'
+            THEN 'LENGTH_REDUCTION_REQUIRES_DATA_CHECK'
+        ELSE 'COLLATION_CHANGE_REQUIRES_DATA_CHECK'
     END AS status
 FROM (SELECT 'event_identity_key' AS column_name) expected
 LEFT JOIN information_schema.columns c
@@ -149,6 +152,7 @@ WHERE object_type = 'TABLE'
 -- * AMOUNT_COLUMN must be MATCH, or DECIMAL_CONVERSION_REQUIRES_DATA_CHECK with
 --   zero rows in AMOUNT_LOSSLESS_CONVERSION.
 -- * EVENT_IDENTITY_KEY_COLUMN must be MATCH or WIDENING_REQUIRED; unsupported charset/collation blocks.
+-- * LENGTH_REDUCTION_REQUIRES_DATA_CHECK and COLLATION_CHANGE_REQUIRES_DATA_CHECK require zero incompatible rows.
 --   LENGTH_REDUCTION_REQUIRES_DATA_CHECK requires zero rows in EVENT_IDENTITY_KEY_LENGTH.
 -- * EVENT_IDENTITY_KEY_TARGET_COLLISIONS must report zero groups before collation conversion.
 -- * PENDING_METADATA_LOCKS must be zero and LONG_RUNNING_TABLE_TRANSACTIONS must be zero.
