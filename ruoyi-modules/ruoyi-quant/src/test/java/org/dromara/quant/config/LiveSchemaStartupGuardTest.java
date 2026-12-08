@@ -96,7 +96,7 @@ class LiveSchemaStartupGuardTest {
         var error = assertThrows(IllegalStateException.class, new LiveSchemaStartupGuard(mapper)::verify);
         assertTrue(error.getMessage().contains("coreDependencyIndexesMissing=true"));
         assertTrue(error.getMessage().contains(
-            "quant_trade_history_collection_lease|idx_quant_trade_history_collection_lease_until|1|lease_until|BTREE|YES"));
+            "quant_trade_history_collection_lease|idx_quant_trade_history_collection_lease_until|1|lease_until|BTREE|YES|0"));
     }
 
     @Test
