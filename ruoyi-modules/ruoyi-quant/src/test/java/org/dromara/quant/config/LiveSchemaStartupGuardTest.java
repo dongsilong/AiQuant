@@ -267,8 +267,21 @@ class LiveSchemaStartupGuardTest {
     }
 
     @Test
-    void refusesStartupWhenMetadataCannotBeRead() {
+    void refusesStartupWhenProtectionOwnerMetadataCannotBeRead() {
         var mapper = mock(LiveSchemaContractMapper.class);
-        assertThrows(IllegalStateException.class, new LiveSchemaStartupGuard(mapper)::verify);
+        when(mapper.innodbTables()).thenReturn(List.of());
+        when(mapper.uniqueContracts()).thenReturn(List.of());
+        when(mapper.leaseEpochColumns()).thenReturn(List.of());
+        when(mapper.entryGuardColumns()).thenReturn(List.of());
+        when(mapper.positionReturnRateColumns()).thenReturn(List.of());
+        when(mapper.orderBalanceSnapshotColumns()).thenReturn(List.of());
+        when(mapper.positionCycleKeyColumns()).thenReturn(List.of());
+        when(mapper.financialEventTradeIdColumns()).thenReturn(List.of());
+        when(mapper.financialEventTradeIdIndexes()).thenReturn(List.of());
+        when(mapper.tradeCycleGenerationColumns()).thenReturn(List.of());
+        when(mapper.tradeCycleGenerationIndexes()).thenReturn(List.of());
+
+        var error = assertThrows(IllegalStateException.class, new LiveSchemaStartupGuard(mapper)::verify);
+        assertTrue(error.getMessage().contains("无法获取 LIVE 数据库元数据"));
     }
 }
