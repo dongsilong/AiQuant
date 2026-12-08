@@ -204,4 +204,30 @@ LEFT JOIN quant_strategy_order_intent i
 WHERE i.exchange_order_id IS NULL
 ORDER BY a.credential_id, a.symbol, a.exchange_trade_id;
 
+SELECT 'J: CONFLICT_JOURNAL_WITH_EXISTING_STRATEGY_OWNERSHIP' AS audit_section;
+
+-- J. A conflicted raw exchange fill must not silently coexist with a strategy-owned main
+-- ledger row or an existing strategy allocation. This is review-only: keep both ledgers
+-- untouched because the first immutable exchange fact may still be the correct allocation.
+SELECT j.credential_id, j.symbol, j.exchange_trade_id, j.exchange_order_id,
+       j.attribution_status, j.status_reason,
+       t.strategy_id AS main_strategy_id, t.strategy_instance_id AS main_strategy_instance_id,
+       a.strategy_id AS allocated_strategy_id, a.strategy_instance_id AS allocated_instance_id,
+       CASE
+           WHEN a.id IS NOT NULL THEN 'CONFLICT_WITH_EXISTING_STRATEGY_ALLOCATION'
+           ELSE 'CONFLICT_WITH_MAIN_LEDGER_STRATEGY_OWNERSHIP'
+       END AS audit_reason
+FROM quant_strategy_fill_journal j
+LEFT JOIN quant_trade t
+   ON t.credential_id = j.credential_id
+  AND t.symbol = j.symbol
+  AND t.exchange_trade_id = j.exchange_trade_id
+LEFT JOIN quant_strategy_fill_allocation a
+   ON a.credential_id = j.credential_id
+  AND a.symbol = j.symbol
+  AND a.exchange_trade_id = j.exchange_trade_id
+WHERE j.attribution_status = 'CONFLICT'
+  AND (a.id IS NOT NULL OR t.strategy_id IS NOT NULL OR t.strategy_instance_id IS NOT NULL)
+ORDER BY j.credential_id, j.symbol, j.exchange_trade_id;
+
 COMMIT;
