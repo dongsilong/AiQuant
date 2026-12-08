@@ -141,7 +141,7 @@ jobs:
           mysql --host=127.0.0.1 --user=root quantdb -e "ALTER TABLE quant_trade DROP INDEX uk_quant_trade_duplicate_legacy"
           mysql --host=127.0.0.1 --user=root -e "CREATE DATABASE quant_trade_missing_table_preflight"
           mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_trade_missing_table_preflight < script/sql/quant/quant_trade_symbol_scoped_identity_preflight.sql > /tmp/quant-trade-symbol-identity-preflight-missing-table.out
-          if ! awk -F '\\t' '$1 == "QUANT_TRADE_ENGINE" && $3 == "BLOCK_TABLE_ENGINE" { engine=1 } $1 == "credential_id" && $7 == "BLOCK_MISSING_COLUMN" { missing_columns++ } END { exit !(engine && missing_columns == 3) }' /tmp/quant-trade-symbol-identity-preflight-missing-table.out; then
+          if ! awk -F '\t' '$1 == "QUANT_TRADE_ENGINE" && $3 == "BLOCK_TABLE_ENGINE" { engine=1 } $7 == "BLOCK_MISSING_COLUMN" { missing_columns++ } END { exit !(engine && missing_columns == 3) }' /tmp/quant-trade-symbol-identity-preflight-missing-table.out; then
             cat /tmp/quant-trade-symbol-identity-preflight-missing-table.out
             echo "Trade identity preflight must report a missing quant_trade table without aborting"
             exit 118
@@ -149,7 +149,7 @@ jobs:
           mysql --host=127.0.0.1 --user=root -e "DROP DATABASE quant_trade_missing_table_preflight"
           mysql --host=127.0.0.1 --user=root quantdb -e "ALTER TABLE quant_trade MODIFY credential_id BIGINT UNSIGNED NOT NULL"
           mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_trade_symbol_scoped_identity_preflight.sql > /tmp/quant-trade-symbol-identity-preflight-credential-type.out
-          if ! awk -F '\\t' '$1 == "credential_id" && $7 == "BLOCK_IDENTITY_COLUMN_CONTRACT" { blocked=1 } END { exit !blocked }' /tmp/quant-trade-symbol-identity-preflight-credential-type.out; then
+          if ! awk -F '\t' '$1 == "credential_id" && $7 == "BLOCK_IDENTITY_COLUMN_CONTRACT" { blocked=1 } END { exit !blocked }' /tmp/quant-trade-symbol-identity-preflight-credential-type.out; then
             cat /tmp/quant-trade-symbol-identity-preflight-credential-type.out
             echo "Trade identity preflight did not block an UNSIGNED credential_id"
             exit 119
@@ -161,7 +161,7 @@ jobs:
           mysql --host=127.0.0.1 --user=root quantdb -e "ALTER TABLE quant_trade MODIFY credential_id BIGINT NOT NULL"
           mysql --host=127.0.0.1 --user=root quantdb -e "ALTER TABLE quant_trade MODIFY symbol VARCHAR(64) NOT NULL"
           mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_trade_symbol_scoped_identity_preflight.sql > /tmp/quant-trade-symbol-identity-preflight-symbol-type.out
-          if ! awk -F '\\t' '$1 == "symbol" && $7 == "BLOCK_IDENTITY_COLUMN_CONTRACT" { blocked=1 } END { exit !blocked }' /tmp/quant-trade-symbol-identity-preflight-symbol-type.out; then
+          if ! awk -F '\t' '$1 == "symbol" && $7 == "BLOCK_IDENTITY_COLUMN_CONTRACT" { blocked=1 } END { exit !blocked }' /tmp/quant-trade-symbol-identity-preflight-symbol-type.out; then
             cat /tmp/quant-trade-symbol-identity-preflight-symbol-type.out
             echo "Trade identity preflight did not block an incompatible symbol width"
             exit 121
@@ -172,7 +172,7 @@ jobs:
           fi
           mysql --host=127.0.0.1 --user=root quantdb -e "ALTER TABLE quant_trade MODIFY symbol VARCHAR(32) NULL"
           mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_trade_symbol_scoped_identity_preflight.sql > /tmp/quant-trade-symbol-identity-preflight-symbol-nullable.out
-          if ! awk -F '\\t' '$1 == "symbol" && $7 == "BLOCK_IDENTITY_COLUMN_CONTRACT" { blocked=1 } END { exit !blocked }' /tmp/quant-trade-symbol-identity-preflight-symbol-nullable.out; then
+          if ! awk -F '\t' '$1 == "symbol" && $7 == "BLOCK_IDENTITY_COLUMN_CONTRACT" { blocked=1 } END { exit !blocked }' /tmp/quant-trade-symbol-identity-preflight-symbol-nullable.out; then
             cat /tmp/quant-trade-symbol-identity-preflight-symbol-nullable.out
             echo "Trade identity preflight did not block a nullable symbol column"
             exit 123
@@ -184,7 +184,7 @@ jobs:
           mysql --host=127.0.0.1 --user=root quantdb -e "ALTER TABLE quant_trade MODIFY symbol VARCHAR(32) NOT NULL"
           mysql --host=127.0.0.1 --user=root quantdb -e "ALTER TABLE quant_trade MODIFY exchange_trade_id BIGINT NOT NULL DEFAULT 0"
           mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_trade_symbol_scoped_identity_preflight.sql > /tmp/quant-trade-symbol-identity-preflight-trade-default.out
-          if ! awk -F '\\t' '$1 == "exchange_trade_id" && $7 == "BLOCK_IDENTITY_COLUMN_CONTRACT" { blocked=1 } END { exit !blocked }' /tmp/quant-trade-symbol-identity-preflight-trade-default.out; then
+          if ! awk -F '\t' '$1 == "exchange_trade_id" && $7 == "BLOCK_IDENTITY_COLUMN_CONTRACT" { blocked=1 } END { exit !blocked }' /tmp/quant-trade-symbol-identity-preflight-trade-default.out; then
             cat /tmp/quant-trade-symbol-identity-preflight-trade-default.out
             echo "Trade identity preflight did not block a non-NULL exchange_trade_id default"
             exit 125
