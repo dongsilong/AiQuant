@@ -7,12 +7,14 @@ on:
     paths:
       - "pom.xml"
       - "ruoyi-modules/ruoyi-quant/**"
+      - "ruoyi-admin/src/main/resources/application-*.yml"
       - "script/sql/quant/**"
       - ".github/workflows/strategy-isolation-validation.yml"
   pull_request:
     paths:
       - "pom.xml"
       - "ruoyi-modules/ruoyi-quant/**"
+      - "ruoyi-admin/src/main/resources/application-*.yml"
       - "script/sql/quant/**"
       - ".github/workflows/strategy-isolation-validation.yml"
   workflow_dispatch:
