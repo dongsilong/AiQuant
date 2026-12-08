@@ -30,7 +30,7 @@ class QuantTradeNotificationServiceTest {
             new org.apache.ibatis.builder.MapperBuilderAssistant(new com.baomidou.mybatisplus.core.MybatisConfiguration(), "notification-close-idempotency-test"), QuantNotification.class);
         var mapper = mock(QuantNotificationMapper.class);
         var service = new QuantTradeNotificationService(mock(QuantRiskConfigMapper.class), mapper, new QuantProperties(),
-            mock(MessageService.class), mock(QuantTradeNotificationQueryMapper.class), mock(ExchangeGateway.class), mock(TaskExecutor.class));
+            mock(MessageService.class), mock(QuantTradeNotificationQueryMapper.class), mock(ExchangeGateway.class), new org.springframework.scheduling.concurrent.SyncTaskExecutor());
         var credential = new QuantCredential();
         credential.setId(10L);
         var persisted = new java.util.concurrent.atomic.AtomicReference<QuantNotification>();
@@ -277,6 +277,8 @@ class QuantTradeNotificationServiceTest {
                 new BigDecimal("0.02"), BigDecimal.valueOf(2), Instant.now(), "USDT", "LONG")));
         when(gateway.queryAccountFresh(any())).thenReturn(
             new ExchangeGateway.AccountSnapshot(new BigDecimal("1000"), new BigDecimal("900"), new BigDecimal("1003"), new BigDecimal("3")));
+        when(jdbc.updateIncompleteCloseEquity(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())).thenReturn(1);
+        when(jdbc.existsCompleteCloseEquity(any(), any(), any())).thenReturn(1);
 
         service.notifyCloseByOrder(null, credential, "BTCUSDT", "LONG", BigDecimal.valueOf(2), BigDecimal.valueOf(100),
             99L, "USDT", new BigDecimal("5.86351456"), null, null, "MANUAL", "test close", "manual-close-99");
@@ -500,6 +502,7 @@ class QuantTradeNotificationServiceTest {
         when(jdbc.existsVerifiedCloseOrder(any(), any(), any(), any()))
             .thenReturn(1, 0, 1);
         when(jdbc.updateIncompleteCloseEquity(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())).thenReturn(1);
+        when(jdbc.existsCompleteCloseEquity(any(), any(), any())).thenReturn(0, 1);
         when(gateway.queryAccountFresh(exchangeCredential)).thenReturn(
             new ExchangeGateway.AccountSnapshot(new BigDecimal("1000"), new BigDecimal("900"),
                 new BigDecimal("1003"), new BigDecimal("3")));
@@ -744,7 +747,8 @@ class QuantTradeNotificationServiceTest {
         when(jdbc.existsVerifiedCloseOrder(any(), any(), any(), any()))
             .thenReturn(1, 0, 1);
         when(jdbc.updateIncompleteCloseEquity(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())).thenReturn(1);
-        when(mapper.updateClaimedFactPendingTask(any(), any(), any(), any(), any(), any(), any())).thenReturn(0);
+        when(jdbc.existsCompleteCloseEquity(any(), any(), any())).thenReturn(0, 1);
+        when(mapper.updateClaimedFactPendingTask(any(), any(), any(), any(), any(), any(), any())).thenReturn(1);
         when(gateway.queryAccountFresh(any())).thenReturn(
             new ExchangeGateway.AccountSnapshot(new BigDecimal("1000"), new BigDecimal("900"),
                 new BigDecimal("1003"), new BigDecimal("3")));
