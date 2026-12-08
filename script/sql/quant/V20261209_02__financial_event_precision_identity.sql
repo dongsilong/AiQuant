@@ -21,6 +21,7 @@ BEGIN
     DECLARE v_identity_needs_change BOOLEAN DEFAULT FALSE;
     DECLARE v_lossy_amount_rows BIGINT DEFAULT 0;
     DECLARE v_long_identity_rows BIGINT DEFAULT 0;
+    DECLARE v_colliding_identity_groups BIGINT DEFAULT 0;
 
     SELECT COUNT(*), MAX(engine)
       INTO v_table_count, v_engine
@@ -94,6 +95,19 @@ BEGIN
         IF v_long_identity_rows <> 0 THEN
             SIGNAL SQLSTATE '45000'
                 SET MESSAGE_TEXT = 'quant_financial_event.event_identity_key contains values longer than 160 characters';
+        END IF;
+
+        SELECT COUNT(*) INTO v_colliding_identity_groups
+        FROM (
+            SELECT credential_id, event_identity_key COLLATE utf8mb4_0900_ai_ci AS target_identity
+            FROM quant_financial_event
+            GROUP BY credential_id, event_identity_key COLLATE utf8mb4_0900_ai_ci
+            HAVING COUNT(*) > 1
+        ) AS target_collisions;
+
+        IF v_colliding_identity_groups <> 0 THEN
+            SIGNAL SQLSTATE '45000'
+                SET MESSAGE_TEXT = 'quant_financial_event.event_identity_key contains collisions under the target collation';
         END IF;
     END IF;
 
