@@ -54,6 +54,12 @@ LEFT JOIN information_schema.COLUMNS actual
    AND actual.COLUMN_NAME = expected.COLUMN_NAME
 ORDER BY expected.TABLE_NAME, expected.COLUMN_NAME;
 
+-- Operator gate: review result set 1 before running section 2.
+-- If any row reports BLOCK_MISSING_COLUMN, BLOCK_TYPE_MISMATCH,
+-- BLOCK_NULLABILITY_MISMATCH or BLOCK_DEFAULT_MISMATCH, STOP; do not run section 2.
+-- Its static table/column references require all expected columns to exist with supported DECIMAL types.
+-- Resolve the schema discrepancy and rerun this preflight from section 1.
+
 -- 2. Count rows that cannot be represented losslessly as DECIMAL(20,10).
 -- Signed target range is (-10^10, 10^10); journal NULLs are allowed and preserved.
 -- Allocation targets are NOT NULL; a NULL in a nullable legacy column is a blocking fact.
