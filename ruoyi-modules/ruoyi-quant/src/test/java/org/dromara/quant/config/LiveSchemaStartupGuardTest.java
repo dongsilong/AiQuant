@@ -45,6 +45,11 @@ class LiveSchemaStartupGuardTest {
         when(mapper.tradeCycleGenerationIndexes()).thenReturn(List.of());
         var error = assertThrows(IllegalStateException.class, guard::verify);
         assertTrue(error.getMessage().contains("quant_strategy_runtime_lease"));
+        assertTrue(error.getMessage().contains("quant_risk_config"));
+        assertTrue(error.getMessage().contains("quant_strategy_symbol"));
+        assertTrue(error.getMessage().contains("quant_symbol"));
+        assertTrue(error.getMessage().contains("quant_trade_history_collection_lease"));
+        assertTrue(error.getMessage().contains("quant_trade_ledger_recovery"));
         assertTrue(error.getMessage().contains("quant_execution_record|credential_id,idempotency_key"));
         assertTrue(error.getMessage().contains("quant_strategy_fill_journal"));
         assertTrue(error.getMessage().contains("quant_strategy_fill_sync_cursor"));
