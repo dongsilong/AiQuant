@@ -2808,3 +2808,66 @@ CI Run #47984309776（#1208）SUCCESS，提交 SHA：`aabdc2ad2ff3bfd0ff25fc8d9a
 - 12 阶段整体实施进度：57.1%（按 12 阶段等权）。
 - 12 阶段整体验收进度：56.7%（按 12 阶段等权）。
 - 下一步：准备并核对目标生产 MySQL 的 A-J 成交账本、A-C 财务事件、generation migration/schema 只读预检执行顺序和结果判读说明；生产审计及迁移验收完成前，不启动阶段七至十一。
+
+
+
+## 5DN. 阶段六生产只读审计脚本安全复核与执行顺序准备（2026-12-08）
+
+### 本轮复核范围
+
+逐份检查以下 5 个生产预检/审计脚本的实际 SQL 内容：
+
+1. `script/sql/quant/quant_fill_ledger_read_only_audit.sql`
+2. `script/sql/quant/quant_financial_event_trade_attribution_audit.sql`
+3. `script/sql/quant/quant_financial_event_trade_id_migration_preflight.sql`
+4. `script/sql/quant/quant_trade_cycle_generation_migration_preflight.sql`
+5. `script/sql/quant/quant_trade_cycle_precision_compatibility_preflight.sql`
+
+### 复核结果
+
+- 五份脚本均未发现 INSERT、UPDATE、DELETE、REPLACE、ALTER、CREATE、DROP、TRUNCATE、CALL 或 LOAD 等写入/DDL 语句。
+- 成交账本 A-J 审计与财务事件 A-C 审计均显式设置 `REPEATABLE READ`，使用 `START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY`，最后 COMMIT；应在同一个 MySQL 连接中完整执行，避免分段换连接导致快照语义丢失。
+- 财务事件 tradeId 迁移预检只查询 `information_schema`、`performance_schema` 和 `information_schema.innodb_trx`，检查表引擎、字段/索引契约、表规模、待处理 MDL 和长事务，不修改 schema/data。
+- generation 迁移预检只读取表/列/索引元数据、InnoDB row-version、表规模、metadata locks 和事务信息，并检查旧/新唯一索引连续保护状态；它不会执行迁移。
+- DECIMAL 精度兼容预检只读取两张投影表和 `information_schema.columns`，输出 12 个字段定义及无法无损转换的行数；脚本本身不收窄字段。
+- 未发现上述脚本存在写入语句或通过动态 SQL 隐式执行 DDL/DML 的路径。
+
+### 执行顺序与限制
+
+生产环境实际执行仍需由具备目标库只读权限的连接完成，建议顺序：
+
+1. 确认目标 schema、MySQL 版本和当前应用分支/版本；不要在错误数据库或测试库结果上签署生产验收。
+2. 执行成交账本 A-J 审计，保存全部结果集和执行时间；任何冲突均先分类，禁止按 symbol/time/amount 猜测归属或自动清理。
+3. 执行财务事件 A-C 审计；缺少 exchangeTradeId 的事件只计入覆盖率，不从时间/金额推造 tradeId。
+4. 执行 financial-event tradeId migration preflight、generation migration preflight 和 DECIMAL precision preflight，保存所有结果集。
+5. 对 BLOCK、CHECK、非零精度损失、唯一索引保护缺失、schema 不匹配、待处理 MDL 或长事务逐项调查；未解释前不执行任何 DDL。
+6. 生产 generation 迁移另需备份、维护窗口、停止旧 projection worker、确认磁盘空间与 DDL 锁风险；迁移后部署新 writer/reader 并核验活动代。
+7. 只读审计脚本虽然没有写入语句，仍会扫描业务表并消耗 IO/CPU；应避开交易高峰并记录扫描耗时。generation preflight 中的长事务统计可能包含目标表以外的事务，出现非零结果时需结合 MDL/连接信息判断，不应直接当作目标表锁冲突。
+
+### 验收边界
+
+- 本轮是静态 SQL 安全复核，不是生产 SQL 执行。
+- 当前没有目标生产 MySQL 连接；没有取得真实 A-J/A-C 审计结果、schema 现状、表规模、MDL、长事务、精度损失计数或迁移耗时。
+- 未运行任何生产 DDL/DML，未修改任何生产数据。
+- 阶段六生产验收门槛保持未通过；阶段七至十一继续保持未开始。
+
+### 阶段六及全部 12 阶段进度
+
+本轮只复核既有只读 SQL 的安全性和执行顺序，没有新增生产验收证据，因此不调整 6A-6F 进度；整体仍为阶段六实施 84.7%、验收 80.7%，12 阶段整体实施 57.1%、验收 56.7%。
+
+| 阶段 | 工作内容 | 实施进度 | 验收进度 | 状态 |
+|---|---|---:|---:|---|
+| 0 | 基线盘点 | 100% | 100% | 已完成 |
+| 1 | 分支与回归保护 | 100% | 100% | 已完成 |
+| 2 | 策略边界与最小契约 | 100% | 100% | 已完成 |
+| 3 | 统一开仓生命周期 | 100% | 100% | 已完成 |
+| 4 | 统一平仓生命周期 | 100% | 100% | 已完成 |
+| 5 | 保护单执行与管理 | 100% | 100% | 已完成 |
+| 6 | 订单、成交、账本和日志 | 84.7% | 80.7% | 进行中；生产 A-J/A-C 审计、schema/迁移预检及真实规模验收待执行 |
+| 7 | 统一通知 | 0% | 0% | 未开始 |
+| 8 | 公共恢复与策略恢复 | 0% | 0% | 未开始 |
+| 9 | 后端策略隔离收口 | 0% | 0% | 未开始 |
+| 10 | UI 适配 | 0% | 0% | 未开始 |
+| 11 | 全量测试与上线验收 | 0% | 0% | 未开始 |
+
+- 下一步：继续检查五份脚本的 schema 前置假设与当前权威 `quant_db_表结构.sql` 是否一致，并整理生产执行结果核对模板；仍不执行生产 DDL/DML。
