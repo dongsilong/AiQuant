@@ -14,6 +14,13 @@ class KlineSlopeRateStrategyTest {
     private final KlineSlopeRateStrategy strategy = new KlineSlopeRateStrategy();
 
     @Test
+    void exposesSlopeEvaluationThroughStrategyCapability() {
+        assertTrue(strategy.supportsSlopeTelemetry());
+        StrategyContext context = context(null, null, new BigDecimal("100"), new BigDecimal("102"), false, null, null);
+        assertTrue(strategy.evaluateSlope(context, Map.of()).entryApproved());
+    }
+
+    @Test
     void declaresOneReferenceKlineForSlopeCalculation() {
         assertEquals(1, strategy.referenceKlineLookbackBars(Map.of()));
     }
