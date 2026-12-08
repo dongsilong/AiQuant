@@ -1225,6 +1225,25 @@ jobs:
             echo "V6 compatibility preflight must remain read-only"
             exit 133
           fi
+      - name: Validate V8 protection intent migration on MySQL 8.4
+        env:
+          MYSQL_PWD: root
+        run: |
+          mysql --host=127.0.0.1 --user=root quantdb -e "CREATE TABLE quant_protection_order (id BIGINT NOT NULL PRIMARY KEY, client_order_id VARCHAR(128) NULL) ENGINE=InnoDB"
+          mysql --host=127.0.0.1 --user=root quantdb < script/sql/quant/V20261209_01__quant_protection_intent_created_at_epoch_ms.sql
+          mysql --host=127.0.0.1 --user=root quantdb < script/sql/quant/V20261209_01__quant_protection_intent_created_at_epoch_ms.sql
+          test "$(mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb -e "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='quant_protection_order' AND column_name='created_at_epoch_ms' AND column_type='bigint' AND is_nullable='YES' AND column_default IS NULL")" = "1"
+          mysql --host=127.0.0.1 --user=root -e "CREATE DATABASE quant_v8_incompatible_test; CREATE TABLE quant_v8_incompatible_test.quant_protection_order (id BIGINT NOT NULL PRIMARY KEY, client_order_id VARCHAR(128) NULL, created_at_epoch_ms VARCHAR(32) NULL) ENGINE=InnoDB"
+          if mysql --host=127.0.0.1 --user=root quant_v8_incompatible_test < script/sql/quant/V20261209_01__quant_protection_intent_created_at_epoch_ms.sql >/tmp/quant-v8-incompatible.out 2>&1; then
+            echo "V8 migration unexpectedly accepted an incompatible created_at_epoch_ms column"
+            exit 141
+          fi
+          if ! grep -q 'incompatible definition' /tmp/quant-v8-incompatible.out; then
+            cat /tmp/quant-v8-incompatible.out
+            echo "V8 migration failed for an unexpected reason"
+            exit 142
+          fi
+          mysql --host=127.0.0.1 --user=root -e "DROP DATABASE quant_v8_incompatible_test"
       - name: Compile and run strategy market-data tests
         env:
           QUANT_MYSQL_URL: jdbc:mysql://127.0.0.1:3306/quantdb?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC
