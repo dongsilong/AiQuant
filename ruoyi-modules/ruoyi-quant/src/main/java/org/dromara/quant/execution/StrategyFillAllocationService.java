@@ -143,7 +143,7 @@ public class StrategyFillAllocationService {
             || !(intent.get("position_side") instanceof String positionSide) || positionSide.isBlank()
             || !(intent.get("fill_role") instanceof String role) || role.isBlank()
             || !(intent.get("exchange_side") instanceof String intentSide) || intentSide.isBlank()
-            || order.getClientOrderId() == null || intent.get("client_order_id") == null) {
+            || (order.getClientOrderId() == null) != (intent.get("client_order_id") == null)) {
             throw new IllegalStateException("缺少与策略订单一致的持仓周期及开平仓意图，不得分配成交");
         }
         if (!Set.of("LONG", "SHORT").contains(positionSide) || !Set.of("OPEN", "CLOSE").contains(role)
