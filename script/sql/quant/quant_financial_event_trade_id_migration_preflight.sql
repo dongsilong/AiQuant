@@ -11,10 +11,17 @@ LEFT JOIN information_schema.tables t
 
 SELECT
     'EXCHANGE_TRADE_ID_COLUMN' AS check_name,
-    COALESCE(c.column_type, 'MISSING') AS current_value,
+    CONCAT(
+        COALESCE(c.column_type, 'MISSING'),
+        ';nullable=', COALESCE(c.is_nullable, 'MISSING'),
+        ';default=', COALESCE(CAST(c.column_default AS CHAR), 'NULL')
+    ) AS current_value,
     CASE
         WHEN c.column_name IS NULL THEN 'WILL_BE_ADDED'
-        WHEN c.data_type = 'bigint' AND c.is_nullable = 'YES' AND c.column_type NOT LIKE '%unsigned%' THEN 'OK'
+        WHEN c.data_type = 'bigint'
+             AND c.is_nullable = 'YES'
+             AND c.column_type NOT LIKE '%unsigned%'
+             AND c.column_default IS NULL THEN 'OK'
         ELSE 'BLOCK_COLUMN_DEFINITION'
     END AS status
 FROM (SELECT 'exchange_trade_id' AS column_name) expected
@@ -56,6 +63,7 @@ SELECT
         'engine=', COALESCE(t.engine, 'MISSING'),
         ';column=', COALESCE(c.column_type, 'MISSING'),
         ';nullable=', COALESCE(c.is_nullable, 'MISSING'),
+        ';column_default=', COALESCE(CAST(c.column_default AS CHAR), 'NULL'),
         ';index=', COALESCE(i.columns_in_order, 'MISSING'),
         ';index_type=', COALESCE(i.index_type, 'MISSING'),
         ';index_visible=', COALESCE(i.is_visible, 'MISSING')
@@ -64,6 +72,7 @@ SELECT
         WHEN t.engine IS NULL OR t.engine <> 'InnoDB' THEN 'BLOCK_TABLE_ENGINE'
         WHEN c.column_name IS NULL AND i.index_name IS NULL THEN 'READY_TO_MIGRATE'
         WHEN c.data_type = 'bigint' AND c.is_nullable = 'YES' AND c.column_type NOT LIKE '%unsigned%'
+             AND c.column_default IS NULL
              AND i.columns_in_order = 'credential_id,exchange_trade_id,symbol'
              AND i.non_unique = 1
              AND i.index_type = 'BTREE'
