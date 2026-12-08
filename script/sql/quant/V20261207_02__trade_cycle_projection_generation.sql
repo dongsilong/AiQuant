@@ -15,6 +15,27 @@ DELIMITER $$
 DROP PROCEDURE IF EXISTS migrate_trade_cycle_projection_generation_v1$$
 CREATE PROCEDURE migrate_trade_cycle_projection_generation_v1()
 BEGIN
+    -- The migration owns only the named legacy and generation unique keys.
+    -- An additional custom-named unique key can still constrain rows across generations;
+    -- refuse the migration rather than silently leaving that constraint in place.
+    IF EXISTS (
+        SELECT 1
+        FROM information_schema.statistics
+        WHERE table_schema = DATABASE()
+          AND table_name IN ('quant_trade_cycle', 'quant_trade_cycle_fill')
+          AND non_unique = 0
+          AND index_name <> 'PRIMARY'
+          AND index_name NOT IN (
+              'uk_quant_trade_cycle_key',
+              'uk_quant_trade_cycle_generation_key',
+              'uk_quant_trade_cycle_fill',
+              'uk_quant_trade_cycle_fill_generation'
+          )
+    ) THEN
+        SIGNAL SQLSTATE '45000'
+            SET MESSAGE_TEXT='Unexpected unique index prevents trade-cycle generation migration';
+    END IF;
+
     IF NOT EXISTS (
         SELECT 1 FROM information_schema.columns
         WHERE table_schema=DATABASE() AND table_name='quant_trade_cycle_scope'
