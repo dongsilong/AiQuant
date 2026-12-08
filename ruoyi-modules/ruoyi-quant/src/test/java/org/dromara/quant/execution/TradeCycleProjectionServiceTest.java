@@ -2,8 +2,6 @@ package org.dromara.quant.execution;
 
 import org.dromara.quant.account.domain.vo.TradeCycleSourceFill;
 import org.dromara.quant.account.mapper.TradeCycleMapper;
-import org.dromara.quant.account.domain.vo.TradeCycleRecord;
-import org.dromara.quant.account.domain.vo.TradeCycleFillRecord;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
@@ -112,10 +110,7 @@ class TradeCycleProjectionServiceTest {
         verify(mapper).renewProjectionBuild(eq(1L), eq("BTCUSDT"), eq(1L), eq(2L), anyString(), eq(180));
         verify(mapper).upsertGenerationCyclesBatch(anyList(), eq(1L));
         verify(mapper).upsertGenerationCycleFillsBatch(anyList(), eq(1L));
-        verify(mapper, never()).upsertGenerationCycle(any(TradeCycleRecord.class), anyLong());
-        verify(mapper, never()).upsertGenerationCycleFill(any(TradeCycleFillRecord.class), anyLong());
         verify(mapper).completeGenerationProjection(eq(1L), eq("BTCUSDT"), eq(1L), eq(2L), anyString(), eq(0), eq(0));
-        verify(mapper, never()).markFailed(anyLong(), anyString(), anyString());
         verify(mapper, never()).releaseProjectionBuild(anyLong(), anyString(), anyLong(), anyString(), anyString());
     }
 
@@ -133,12 +128,9 @@ class TradeCycleProjectionServiceTest {
 
         service().projectPendingScopes();
 
-        verify(mapper, never()).upsertGenerationCycle(any(TradeCycleRecord.class), anyLong());
-        verify(mapper, never()).upsertGenerationCycleFill(any(TradeCycleFillRecord.class), anyLong());
         verify(mapper, never()).completeGenerationProjection(anyLong(), anyString(), anyLong(), anyLong(),
             anyString(), anyInt(), anyInt());
         verify(mapper).releaseProjectionBuild(eq(1L), eq("BTCUSDT"), eq(1L), anyString(), anyString());
-        verify(mapper, never()).markFailed(anyLong(), anyString(), anyString());
     }
 
     @Test
@@ -156,10 +148,8 @@ class TradeCycleProjectionServiceTest {
         verify(mapper).releaseProjectionBuild(eq(1L), eq("BTCUSDT"), eq(1L), anyString(),
             argThat(reason -> reason.contains("staging database write failed")));
         verify(mapper, never()).upsertGenerationCycleFillsBatch(anyList(), anyLong());
-        verify(mapper, never()).upsertGenerationCycleFill(any(TradeCycleFillRecord.class), anyLong());
         verify(mapper, never()).completeGenerationProjection(anyLong(), anyString(), anyLong(), anyLong(),
             anyString(), anyInt(), anyInt());
-        verify(mapper, never()).markFailed(anyLong(), anyString(), anyString());
     }
 
     @Test

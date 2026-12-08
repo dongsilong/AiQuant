@@ -15,7 +15,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class TradeCycleMapperSqlContractTest {
 
     @Test
-    void generationUnsafeLegacyMapperOperationsAreAbsent() throws IOException {
+    void obsoleteAndGenerationUnsafeMapperOperationsAreAbsent() throws IOException {
         String mapperXml;
         try (InputStream input = getClass().getResourceAsStream("/mapper/quant/TradeCycleMapper.xml")) {
             if (input == null) {
@@ -25,15 +25,19 @@ class TradeCycleMapperSqlContractTest {
         }
 
         for (String statementId : java.util.List.of(
-            "deleteCycleFills", "deleteCycles", "insertCycle", "insertCycleFill", "completeProjection")) {
+            "deleteCycleFills", "deleteCycles", "insertCycle", "insertCycleFill", "completeProjection",
+            "countSourceFills", "selectSourceFills", "upsertGenerationCycle",
+            "upsertGenerationCycleFill", "markFailed")) {
             assertFalse(mapperXml.contains("id=\"" + statementId + "\""),
-                statementId + " must not bypass projection generations");
+                statementId + " must not expose obsolete or generation-unsafe operations");
         }
         assertFalse(java.util.Arrays.stream(TradeCycleMapper.class.getDeclaredMethods())
             .anyMatch(method -> java.util.Set.of(
-                "deleteCycleFills", "deleteCycles", "insertCycle", "insertCycleFill", "completeProjection")
+                "deleteCycleFills", "deleteCycles", "insertCycle", "insertCycleFill", "completeProjection",
+                "countSourceFills", "selectSourceFills", "upsertGenerationCycle",
+                "upsertGenerationCycleFill", "markFailed")
                 .contains(method.getName())),
-            "generation-unsafe mapper methods must not be exposed");
+            "obsolete or generation-unsafe mapper methods must not be exposed");
     }
 
     @Test

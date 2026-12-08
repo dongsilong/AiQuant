@@ -43,11 +43,7 @@ public interface TradeCycleMapper {
                               @Param("generation") long generation, @Param("buildToken") String buildToken,
                               @Param("reason") String reason);
 
-    long countSourceFills(@Param("credentialId") Long credentialId, @Param("symbol") String symbol);
-
     Long selectFirstInconsistentOrderFillId(@Param("credentialId") Long credentialId, @Param("symbol") String symbol);
-
-    List<TradeCycleSourceFill> selectSourceFills(@Param("credentialId") Long credentialId, @Param("symbol") String symbol);
 
     List<TradeCycleSourceFill> selectSourceFillsPage(@Param("credentialId") Long credentialId,
                                                      @Param("symbol") String symbol,
@@ -56,25 +52,11 @@ public interface TradeCycleMapper {
                                                      @Param("lastId") Long lastId,
                                                      @Param("limit") int limit);
 
-
-
-
-
-    int upsertGenerationCycle(@Param("cycle") TradeCycleRecord cycle,
-                              @Param("generation") long generation);
-
-    int upsertGenerationCycleFill(@Param("fill") TradeCycleFillRecord fill,
-                                  @Param("generation") long generation);
-
     int upsertGenerationCyclesBatch(@Param("cycles") List<TradeCycleRecord> cycles,
                                     @Param("generation") long generation);
 
     int upsertGenerationCycleFillsBatch(@Param("fills") List<TradeCycleFillRecord> fills,
                                         @Param("generation") long generation);
-
-
-
-    int markFailed(@Param("credentialId") Long credentialId, @Param("symbol") String symbol, @Param("reason") String reason);
 
     long countCycles(@Param("ids") List<Long> ids, @Param("symbol") String symbol,
                      @Param("from") LocalDateTime from, @Param("to") LocalDateTime to);

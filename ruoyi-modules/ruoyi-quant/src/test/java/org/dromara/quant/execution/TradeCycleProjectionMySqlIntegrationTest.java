@@ -636,7 +636,7 @@ class TradeCycleProjectionMySqlIntegrationTest {
         Long firstConflictFillId = mapper.selectFirstInconsistentOrderFillId(10L, "BTCUSDT");
         assertEquals(1L, firstConflictFillId);
 
-        var sourceFills = mapper.selectSourceFills(10L, "BTCUSDT");
+        var sourceFills = mapper.selectSourceFillsPage(10L, "BTCUSDT", null, null, null, 200);
         var session = TradeCycleAssembler.newSessionAfterOrderFillPreflight(firstConflictFillId);
         var firstBatch = session.acceptBatch(sourceFills.subList(0, 1));
         session.acceptBatch(sourceFills.subList(1, sourceFills.size()));
