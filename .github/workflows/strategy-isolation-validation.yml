@@ -87,17 +87,7 @@ jobs:
               created_at DATETIME(3) NOT NULL, updated_at DATETIME(3) NOT NULL,
               UNIQUE KEY uk_strategy_fill_journal (credential_id,symbol,exchange_trade_id)
           ) ENGINE=InnoDB;
-          CREATE TABLE quant_trade (
-              id BIGINT NOT NULL PRIMARY KEY, credential_id BIGINT NOT NULL,
-              strategy_id BIGINT NULL, strategy_instance_id BIGINT NULL,
-              symbol VARCHAR(32) NOT NULL, exchange_trade_id BIGINT NOT NULL,
-              exchange_order_id BIGINT NOT NULL, side VARCHAR(10) NOT NULL, position_side VARCHAR(20) NULL,
-              quantity DECIMAL(20,10) NOT NULL, price DECIMAL(20,10) NOT NULL,
-              commission DECIMAL(20,10) NOT NULL, funding_fee DECIMAL(20,10) NOT NULL DEFAULT 0,
-              realized_pnl DECIMAL(20,10) NOT NULL, trade_time DATETIME NOT NULL,
-              commission_asset VARCHAR(32) NULL,
-              UNIQUE KEY uk_quant_trade (credential_id,exchange_trade_id)
-          ) ENGINE=InnoDB;
+          awk '/^CREATE TABLE `quant_trade`/ { copying=1 } copying { print } copying && /ROW_FORMAT = DYNAMIC;/ { found=1; exit } END { if (!found) exit 1 }' script/sql/quant/quant_db_表结构.sql | mysql --host=127.0.0.1 --user=root quantdb
           CREATE TABLE quant_credential (
               id BIGINT NOT NULL PRIMARY KEY, user_id BIGINT NOT NULL, del_flag CHAR(1) NOT NULL DEFAULT '0'
           ) ENGINE=InnoDB;
