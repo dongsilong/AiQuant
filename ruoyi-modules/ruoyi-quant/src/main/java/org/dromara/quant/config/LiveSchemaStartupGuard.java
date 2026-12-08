@@ -43,7 +43,9 @@ public class LiveSchemaStartupGuard implements ApplicationRunner {
         "quant_strategy_fill_sync_cursor|credential_id,symbol", "quant_financial_event|credential_id,event_identity_key", "quant_financial_event_sync_cursor|credential_id",
         "quant_live_recovery_case|credential_id,symbol,active_case_key",
         "quant_live_account_settings_intent|credential_id,symbol", "quant_strategy_order_intent|credential_id,symbol,client_order_id",
-        "quant_strategy_pre_dispatch_intent|credential_id,idempotency_key", "quant_position_sync_fence|credential_id");
+        "quant_strategy_pre_dispatch_intent|credential_id,idempotency_key", "quant_position_sync_fence|credential_id",
+        "quant_risk_config|credential_id", "quant_strategy_symbol|strategy_id,symbol_id", "quant_symbol|symbol",
+        "quant_trade_history_collection_lease|credential_id,symbol", "quant_trade_ledger_recovery|credential_id");
 
     private static final Set<String> TRADE_CYCLE_GENERATION_COLUMNS = Set.of(
         "quant_trade_cycle_scope|active_projection_generation|bigint|NO|0",
