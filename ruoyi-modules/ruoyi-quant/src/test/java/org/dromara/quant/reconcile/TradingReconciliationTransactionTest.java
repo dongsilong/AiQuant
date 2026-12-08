@@ -298,6 +298,36 @@ class TradingReconciliationTransactionTest {
         java.time.LocalDateTime cursor = java.time.LocalDateTime.parse("2026-11-01T12:34:56");
         assertEquals(cursor.toInstant(java.time.ZoneOffset.UTC),
             TradingReconciliationService.initialRetainedHistoryStart(now, cursor));
+
+        Instant retentionStart = now.atZone(java.time.ZoneOffset.UTC).minusMonths(3).toInstant();
+        assertFalse(TradingReconciliationService.incomeHistoryCursorOutOfRetention(now, null));
+        assertFalse(TradingReconciliationService.incomeHistoryCursorOutOfRetention(now,
+            java.time.LocalDateTime.ofInstant(retentionStart, java.time.ZoneOffset.UTC)));
+        assertTrue(TradingReconciliationService.incomeHistoryCursorOutOfRetention(now,
+            java.time.LocalDateTime.ofInstant(retentionStart.minusMillis(1), java.time.ZoneOffset.UTC)));
+    }
+
+    @Test
+    void incomeCursorOlderThanExchangeRetentionIsNotQueriedOrAdvanced() {
+        stubCommonFacts();
+        var cursor = java.time.LocalDateTime.now(java.time.ZoneOffset.UTC).minusMonths(4).withNano(0);
+        when(incomeCursors.selectLastCompleteTo(1L)).thenReturn(cursor);
+
+        TradingReconciliationService reconciliation = service();
+        try {
+            reconciliation.reconcileCredential(credential(), 24);
+
+            verify(gateway, never()).queryIncomeHistory(any(), isNull(), isNull(), any(), anyLong());
+            verify(incomeCursorService, never()).advance(eq(1L), any(java.time.LocalDateTime.class));
+            verify(finance).backfillStrategyAttributionFromExactTrades(1L);
+
+            var record = org.mockito.ArgumentCaptor.forClass(org.dromara.quant.reconcile.domain.QuantReconcileRecord.class);
+            verify(records).insert(record.capture());
+            assertEquals("DEGRADED", record.getValue().getResult());
+            assertTrue(record.getValue().getDetailJson().contains("\\"incomeHistoryUnavailable\\":true"));
+        } finally {
+            reconciliation.shutdownPositionSnapshotRetries();
+        }
     }
 
     @Test
