@@ -144,6 +144,12 @@ public class LiveSchemaStartupGuard implements ApplicationRunner {
             if (missingTradeCycleGenerationColumnContract || missingTradeCycleGenerationIndexContract) {
                 requiredMigrations.add("script/sql/quant/V20261207_02__trade_cycle_projection_generation.sql");
             }
+            if (missingTables.contains("quant_trade_history_collection_lease")) {
+                requiredMigrations.add("script/sql/quant/V20261118_01__quant_trade_history_collection_lease.sql");
+            }
+            if (missingTables.contains("quant_trade_ledger_recovery")) {
+                requiredMigrations.add("script/sql/quant/V20261113_01__quant_trade_ledger_recovery.sql");
+            }
             if (missingTables.contains("quant_live_recovery_case") || missingTables.contains("quant_live_recovery_audit")
                 || missingUnique.contains("quant_live_recovery_case|credential_id,symbol,active_case_key")) {
                 requiredMigrations.add("script/sql/quant/V20261014_05__recovery_case_audit.sql");
