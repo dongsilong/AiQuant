@@ -2532,3 +2532,75 @@ migration preflight 现可区分：
 - 12 阶段整体实施进度：56.8%（按 12 阶段等权）。
 - 12 阶段整体验收进度：56.5%（按 12 阶段等权）。
 - 下一步：继续准备目标生产 MySQL 只读 A-J 成交审计、财务事件 A-C 审计和 schema/迁移预检；对 J 组命中的历史冲突只提交证据和分类，不自动修改已有非空策略归属或 allocation。生产数据验收完成前不启动阶段七至十一。
+
+
+## 5DJ. 阶段六C 状态持久化失败不得降级为 PENDING_FACTS（2026-12-08）
+
+### 发现与修正
+
+`StrategyFillJournalService.attribute` 原先把策略成交分配和最终 `ATTRIBUTED` 状态写入放在同一个 `try` 中。若 allocation 已成功而 journal 状态更新返回 0，`updateStatus(ATTRIBUTED)` 抛出的 `IllegalStateException` 会被同一个 catch 当成“成交事实缺失”，随后再尝试写入 `PENDING_FACTS`。
+
+这种异常边界混淆会掩盖状态持久化故障，且可能让调用方误以为这是普通可重试的数据缺失。
+
+现在将 `allocations.allocate(...)` 单独放在分类 `try/catch` 内：
+
+- `StrategyFillConflictException` 仍映射为 `CONFLICT`。
+- allocation 内普通 `IllegalStateException` 仍映射为 `PENDING_FACTS`。
+- allocation 正常返回后，`updateStatus(ATTRIBUTED)` 在 catch 块外单独执行；若状态写入失败，异常直接向外传播，不会再被错误改写为 `PENDING_FACTS`。
+
+两个生产 `syncTrades` 调用点均处于 `TransactionTemplate` 回调内；状态持久化异常因此会使对应外层事务失败，而不是提交一笔 allocation 成功、journal 状态却被误标记为待补事实的部分结果。
+
+### 自动化验证
+
+新增 `attributedStatusPersistenceFailureIsNotReclassifiedAsMissingFacts`：
+
+- 模拟策略分配成功。
+- 模拟 `updateStatus(ATTRIBUTED)` 返回 0。
+- 断言抛出“Binance 成交归属处理状态未能持久化”。
+- 断言不会再尝试更新 `PENDING_FACTS` 或 `CONFLICT`。
+
+CI Run #47981235791（#1200）SUCCESS，提交 SHA：`df6f8de1ecbb4dd53a61f6a9705ba8f9a5531951`。
+- Java 25 / MySQL 8.4；Maven 641/641，0 failures、0 errors、0 skipped，`BUILD SUCCESS`。
+- `StrategyFillJournalServiceTest`：14/14 通过。
+- CI：https://github.com/dongsilong/AiQuant/actions/runs/47981235791
+
+### 本轮修改文件
+
+- `ruoyi-modules/ruoyi-quant/src/main/java/org/dromara/quant/execution/StrategyFillJournalService.java`
+- `ruoyi-modules/ruoyi-quant/src/test/java/org/dromara/quant/execution/StrategyFillJournalServiceTest.java`
+
+没有修改数据库 schema 或生产数据。
+
+### 阶段六子任务及全部 12 阶段进度
+
+本轮修复归属状态持久化失败被错误分类的问题，并通过状态写入失败回归测试和 Java 25 CI，因此将 6C 实施/验收由 90%/85% 调整为 95%/90%。生产真实成交账本 A-J 审计尚未执行，不计入生产验收。
+
+| 子任务 | 工作内容 | 实施进度 | 验收进度 | 状态 |
+|---|---|---:|---:|---|
+| 6A | 数据模型和调用链盘点 | 100% | 100% | 已完成 |
+| 6B | 订单身份、幂等和状态单调性 | 100% | 100% | 已完成 |
+| 6C | 成交事实、去重和策略归属 | 95% | 90% | 并发补全、冲突分类、LIVE 归属时序、A-J 审计、历史所有权保护及状态持久化失败路径 CI 通过；生产 A-J 审计待执行 |
+| 6D | 周期投影、重建和恢复 | 96% | 86% | 分代分页/续跑 CI 通过；生产迁移和真实规模验收待执行 |
+| 6E | 财务事件与日志职责边界 | 70% | 65% | tradeId 精确归属、三个月过期保护、NULL/正数语义及财务审计 CI 完成；生产财务审计待执行 |
+| 6F | 数据兼容和集成验收 | 35% | 30% | DECIMAL、字段/索引定义、BTREE/可见性、NULL 默认值、迁移部分状态及 MySQL 负向 fixture 已覆盖 CI；生产 schema/DDL 验收待执行 |
+
+阶段 6 实施进度：82.7%；验收进度：78.5%。
+
+| 阶段 | 工作内容 | 实施进度 | 验收进度 | 状态 |
+|---|---|---:|---:|---|
+| 0 | 基线盘点 | 100% | 100% | 已完成 |
+| 1 | 分支与回归保护 | 100% | 100% | 已完成 |
+| 2 | 策略边界与最小契约 | 100% | 100% | 已完成 |
+| 3 | 统一开仓生命周期 | 100% | 100% | 已完成 |
+| 4 | 统一平仓生命周期 | 100% | 100% | 已完成 |
+| 5 | 保护单执行与管理 | 100% | 100% | 已完成 |
+| 6 | 订单、成交、账本和日志 | 82.7% | 78.5% | 进行中；生产 A-J 成交账本审计、财务审计、generation 迁移/压力验收和目标 schema 验收待执行 |
+| 7 | 统一通知 | 0% | 0% | 未开始 |
+| 8 | 公共恢复与策略恢复 | 0% | 0% | 未开始 |
+| 9 | 后端策略隔离收口 | 0% | 0% | 未开始 |
+| 10 | UI 适配 | 0% | 0% | 未开始 |
+| 11 | 全量测试与上线验收 | 0% | 0% | 未开始 |
+
+- 12 阶段整体实施进度：56.9%（按 12 阶段等权）。
+- 12 阶段整体验收进度：56.5%（按 12 阶段等权）。
+- 下一步：完成阶段六目标生产 MySQL 只读 A-J 成交账本审计、A-C 财务事件审计与迁移/schema 预检；之后评估 generation migration 真实维护窗口及大账户压力测试。生产数据验收完成前不启动阶段七至十一。
