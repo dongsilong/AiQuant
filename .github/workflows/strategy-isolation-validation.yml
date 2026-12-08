@@ -135,10 +135,10 @@ jobs:
             exit 94
           fi
           (
-            mysql --batch --host=127.0.0.1 --user=root quantdb -e "START TRANSACTION; SELECT * FROM quant_unrelated_long_transaction_fixture WHERE id=1; DO SLEEP(32); COMMIT" >/tmp/quant-unrelated-long-transaction.out 2>&1
+            mysql --batch --host=127.0.0.1 --user=root quantdb -e "START TRANSACTION; SELECT * FROM quant_unrelated_long_transaction_fixture WHERE id=1; DO SLEEP(40); COMMIT" >/tmp/quant-unrelated-long-transaction.out 2>&1
           ) &
           unrelated_transaction_pid=$!
-          sleep 31
+          sleep 35
           mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_financial_event_trade_id_migration_preflight.sql > /tmp/quant-financial-event-trade-id-preflight-unrelated-transaction.out
           wait "$unrelated_transaction_pid"
           if ! awk -F '\\t' '$1 == "LONG_RUNNING_TABLE_TRANSACTIONS" && $3 == "OK" { ok=1 } END { exit !ok }' /tmp/quant-financial-event-trade-id-preflight-unrelated-transaction.out; then
@@ -147,10 +147,10 @@ jobs:
             exit 102
           fi
           (
-            mysql --batch --host=127.0.0.1 --user=root quantdb -e "START TRANSACTION; SELECT * FROM quant_financial_event WHERE id=1; DO SLEEP(32); COMMIT" >/tmp/quant-target-long-transaction.out 2>&1
+            mysql --batch --host=127.0.0.1 --user=root quantdb -e "START TRANSACTION; SELECT * FROM quant_financial_event WHERE id=1; DO SLEEP(40); COMMIT" >/tmp/quant-target-long-transaction.out 2>&1
           ) &
           target_transaction_pid=$!
-          sleep 31
+          sleep 35
           mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_financial_event_trade_id_migration_preflight.sql > /tmp/quant-financial-event-trade-id-preflight-target-transaction.out
           wait "$target_transaction_pid"
           if ! awk -F '\\t' '$1 == "LONG_RUNNING_TABLE_TRANSACTIONS" && $3 == "BLOCK_LONG_RUNNING_TABLE_TRANSACTIONS" { blocked=1 } END { exit !blocked }' /tmp/quant-financial-event-trade-id-preflight-target-transaction.out; then
