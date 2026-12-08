@@ -1,3 +1,15 @@
+-- Metadata-lock queries are only trustworthy when Performance Schema and its MDL instrument are enabled.
+SELECT
+    'METADATA_LOCK_INSTRUMENTATION' AS check_name,
+    CONCAT('performance_schema=', @@performance_schema,
+           ';mdl=', COALESCE(MAX(enabled), 'MISSING')) AS current_value,
+    CASE
+        WHEN @@performance_schema = 1 AND COALESCE(MAX(enabled), 'NO') = 'YES' THEN 'READY'
+        ELSE 'BLOCK_METADATA_LOCK_INSTRUMENTATION'
+    END AS status
+FROM performance_schema.setup_instruments
+WHERE name = 'wait/lock/metadata/sql/mdl';
+
 -- Read-only preflight for V20261208_01.
 -- The migration adds one nullable BIGINT and one secondary index; it does not create a new table.
 SELECT
