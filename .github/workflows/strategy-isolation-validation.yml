@@ -93,6 +93,10 @@ jobs:
           CREATE TABLE quant_credential (
               id BIGINT NOT NULL PRIMARY KEY, user_id BIGINT NOT NULL, del_flag CHAR(1) NOT NULL DEFAULT '0'
           ) ENGINE=InnoDB;
+          CREATE TABLE quant_unrelated_long_transaction_fixture (
+              id BIGINT NOT NULL PRIMARY KEY
+          ) ENGINE=InnoDB;
+          INSERT INTO quant_unrelated_long_transaction_fixture (id) VALUES (1);
           CREATE TABLE quant_financial_event (
               id BIGINT NOT NULL PRIMARY KEY, credential_id BIGINT NOT NULL,
               strategy_id BIGINT NULL, strategy_instance_id BIGINT NULL, symbol VARCHAR(32) NULL,
@@ -129,6 +133,30 @@ jobs:
           if grep -Eq '^[[:space:]]*(INSERT|UPDATE|DELETE|ALTER|CREATE|DROP|REPLACE|TRUNCATE|CALL)[[:space:]]' script/sql/quant/quant_financial_event_trade_id_migration_preflight.sql; then
             echo "Financial event trade-ID migration preflight must remain SELECT-only"
             exit 94
+          fi
+          (
+            mysql --batch --host=127.0.0.1 --user=root quantdb -e "START TRANSACTION; SELECT * FROM quant_unrelated_long_transaction_fixture WHERE id=1; DO SLEEP(32); COMMIT" >/tmp/quant-unrelated-long-transaction.out 2>&1
+          ) &
+          unrelated_transaction_pid=$!
+          sleep 31
+          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_financial_event_trade_id_migration_preflight.sql > /tmp/quant-financial-event-trade-id-preflight-unrelated-transaction.out
+          wait "$unrelated_transaction_pid"
+          if ! awk -F '\\t' '$1 == "LONG_RUNNING_TABLE_TRANSACTIONS" && $3 == "OK" { ok=1 } END { exit !ok }' /tmp/quant-financial-event-trade-id-preflight-unrelated-transaction.out; then
+            cat /tmp/quant-financial-event-trade-id-preflight-unrelated-transaction.out
+            echo "Unrelated long-running transaction must not block financial event migration"
+            exit 102
+          fi
+          (
+            mysql --batch --host=127.0.0.1 --user=root quantdb -e "START TRANSACTION; SELECT * FROM quant_financial_event WHERE id=1; DO SLEEP(32); COMMIT" >/tmp/quant-target-long-transaction.out 2>&1
+          ) &
+          target_transaction_pid=$!
+          sleep 31
+          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_financial_event_trade_id_migration_preflight.sql > /tmp/quant-financial-event-trade-id-preflight-target-transaction.out
+          wait "$target_transaction_pid"
+          if ! awk -F '\\t' '$1 == "LONG_RUNNING_TABLE_TRANSACTIONS" && $3 == "BLOCK_LONG_RUNNING_TABLE_TRANSACTIONS" { blocked=1 } END { exit !blocked }' /tmp/quant-financial-event-trade-id-preflight-target-transaction.out; then
+            cat /tmp/quant-financial-event-trade-id-preflight-target-transaction.out
+            echo "Long-running transaction holding financial event metadata lock must block migration"
+            exit 103
           fi
           mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_financial_event_trade_id_migration_preflight.sql > /tmp/quant-financial-event-trade-id-preflight.out
           if ! awk -F '\\t' '$1 == "TABLE_ENGINE" && $3 == "OK" { engine=1 } $1 == "EXCHANGE_TRADE_ID_COLUMN" && $3 == "OK" { column=1 } $1 == "TRADE_ID_INDEX" && $3 == "OK" { idx=1 } $1 == "MIGRATION_STATE" && $3 == "ALREADY_MIGRATED" { state=1 } $1 == "PENDING_METADATA_LOCKS" && $3 == "OK" { mdl=1 } $1 == "LONG_RUNNING_TABLE_TRANSACTIONS" && $3 == "OK" { trx=1 } END { exit !(engine && column && idx && state && mdl && trx) }' /tmp/quant-financial-event-trade-id-preflight.out; then
