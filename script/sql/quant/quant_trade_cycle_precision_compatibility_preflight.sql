@@ -57,6 +57,11 @@ LEFT JOIN information_schema.columns c
    AND c.column_name = expected.column_name
 ORDER BY expected.table_name, expected.column_name;
 
+-- Operator gate: review result set 1 before running section 2.
+-- If any row reports BLOCK_MISSING_COLUMN or BLOCK_TYPE_MISMATCH, STOP and do not run section 2;
+-- its static column references require all expected columns to exist with a supported DECIMAL type.
+-- Correct the schema discrepancy and rerun this preflight from section 1.
+
 -- 2. Count rows that cannot be represented losslessly as DECIMAL(20,10).
 -- The absolute value must be below 10^10 and no non-zero fractional digits may exist after scale 10.
 SELECT 'quant_trade_cycle' AS TABLE_NAME, 'opening_quantity' AS COLUMN_NAME,
