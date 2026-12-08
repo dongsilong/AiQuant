@@ -141,7 +141,7 @@ jobs:
           mysql --host=127.0.0.1 --user=root quantdb -e "ALTER TABLE quant_trade DROP INDEX uk_quant_trade_duplicate_legacy"
           mysql --host=127.0.0.1 --user=root -e "CREATE DATABASE quant_trade_missing_table_preflight"
           mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_trade_missing_table_preflight < script/sql/quant/quant_trade_symbol_scoped_identity_preflight.sql > /tmp/quant-trade-symbol-identity-preflight-missing-table.out
-          if ! awk -F '\t' '$1 == "QUANT_TRADE_ENGINE" && $3 == "BLOCK_TABLE_ENGINE" { engine=1 } $7 == "BLOCK_MISSING_COLUMN" { missing_columns++ } END { exit !(engine && missing_columns == 3) }' /tmp/quant-trade-symbol-identity-preflight-missing-table.out; then
+          if ! grep -Fq "$(printf 'QUANT_TRADE_ENGINE\tMISSING\tBLOCK_TABLE_ENGINE')" /tmp/quant-trade-symbol-identity-preflight-missing-table.out || [ "$(grep -Fc 'BLOCK_MISSING_COLUMN' /tmp/quant-trade-symbol-identity-preflight-missing-table.out)" -ne 3 ]; then
             cat /tmp/quant-trade-symbol-identity-preflight-missing-table.out
             echo "Trade identity preflight must report a missing quant_trade table without aborting"
             exit 118
