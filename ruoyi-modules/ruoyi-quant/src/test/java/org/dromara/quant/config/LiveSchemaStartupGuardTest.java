@@ -167,6 +167,33 @@ class LiveSchemaStartupGuardTest {
         assertTrue(error.getMessage().contains("V20261208_01__financial_event_exchange_trade_id.sql"));
     }
 
+
+    @Test
+    void refusesStartupWhenFinancialEventTradeIdColumnDoesNotMatchNullableDefaultContract() {
+        var mapper = mock(LiveSchemaContractMapper.class);
+        when(mapper.innodbTables()).thenReturn(List.of());
+        when(mapper.uniqueContracts()).thenReturn(List.of());
+        when(mapper.leaseEpochColumns()).thenReturn(List.of("quant_strategy_runtime_lease|lease_epoch"));
+        when(mapper.entryGuardColumns()).thenReturn(List.of("quant_strategy_entry_guard|guard_type"));
+        when(mapper.protectionOwnerColumns()).thenReturn(List.of("strategy_id", "strategy_instance_id"));
+        when(mapper.positionReturnRateColumns()).thenReturn(List.of("maximum_return_rate"));
+        when(mapper.orderBalanceSnapshotColumns()).thenReturn(List.of(
+            "leverage_snapshot", "price_tick_size_snapshot", "post_fill_wallet_balance",
+            "post_fill_balance_at", "post_fill_balance_requested_at"));
+        when(mapper.positionCycleKeyColumns()).thenReturn(List.of(
+            "quant_strategy_pre_dispatch_intent|position_cycle_key", "quant_strategy_order_intent|position_cycle_key"));
+        // A BIGINT column with a non-NULL default is filtered out by the mapper contract query.
+        when(mapper.financialEventTradeIdColumns()).thenReturn(List.of());
+        when(mapper.financialEventTradeIdIndexes()).thenReturn(List.of(
+            "quant_financial_event|1|credential_id,exchange_trade_id,symbol|BTREE|YES"));
+        when(mapper.tradeCycleGenerationColumns()).thenReturn(TRADE_CYCLE_GENERATION_COLUMNS);
+        when(mapper.tradeCycleGenerationIndexes()).thenReturn(TRADE_CYCLE_GENERATION_INDEXES);
+
+        var error = assertThrows(IllegalStateException.class, new LiveSchemaStartupGuard(mapper)::verify);
+        assertTrue(error.getMessage().contains("financialEventTradeIdMissing=true"));
+        assertTrue(error.getMessage().contains("V20261208_01__financial_event_exchange_trade_id.sql"));
+    }
+
     @Test
     void refusesStartupWhenMetadataCannotBeRead() {
         var mapper = mock(LiveSchemaContractMapper.class);
