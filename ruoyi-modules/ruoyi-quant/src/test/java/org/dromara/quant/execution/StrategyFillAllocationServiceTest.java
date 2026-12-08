@@ -235,7 +235,7 @@ class StrategyFillAllocationServiceTest {
         f.service().allocate(fill("1.25"), order(11L), 2L);
         var conflict = assertThrows(IllegalStateException.class, () -> f.service().allocate(fill("1.50"), order(11L), 2L));
         assertTrue(conflict.getMessage().contains("allocated_qty"));
-        assertThrows(IllegalStateException.class, () -> f.service().allocate(fill("1.25"), order(12L), 2L));
+        assertThrows(StrategyFillConflictException.class, () -> f.service().allocate(fill("1.25"), order(12L), 2L));
     }
 
     @Test
