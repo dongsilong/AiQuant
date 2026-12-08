@@ -1,0 +1,143 @@
+package org.dromara.quant.execution;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import org.apache.ibatis.session.Configuration;
+import org.dromara.quant.account.domain.QuantTrade;
+import org.dromara.quant.account.mapper.QuantTradeMapper;
+import org.dromara.quant.execution.mapper.StrategyFillAllocationMapper;
+import org.dromara.quant.execution.mapper.StrategyFillJournalMapper;
+import org.dromara.quant.order.domain.QuantOrder;
+import org.dromara.quant.order.mapper.QuantOrderMapper;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.mybatis.spring.SqlSessionFactoryBean;
+import org.mybatis.spring.SqlSessionTemplate;
+import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
+import java.util.Objects;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.*;
+
+@Tag("dev")
+@EnabledIfEnvironmentVariable(named = "QUANT_MYSQL_URL", matches = ".+")
+class StrategyFillJournalTransactionMySqlIntegrationTest {
+    private static final long CREDENTIAL_ID = 998877665544332810L;
+    private static final long TRADE_ID = 998877665544332811L;
+    private static final long ORDER_ID = 998877665544332812L;
+    private static final long STRATEGY_ID = 998877665544332813L;
+    private static final long INSTANCE_ID = 998877665544332814L;
+    private static final String SYMBOL = "BTCUSDT";
+    private static final String CLIENT_ORDER_ID = "fill-tx-rollback-998877665544332812";
+
+    private JdbcTemplate jdbc;
+    private StrategyFillJournalService service;
+    private TransactionTemplate transaction;
+    private QuantTradeMapper trades;
+
+    @BeforeEach
+    void setUp() throws Exception {
+        var dataSource = new DriverManagerDataSource();
+        dataSource.setDriverClassName("com.mysql.cj.jdbc.Driver");
+        dataSource.setUrl(System.getenv("QUANT_MYSQL_URL"));
+        dataSource.setUsername(System.getenv("QUANT_MYSQL_USER"));
+        dataSource.setPassword(System.getenv("QUANT_MYSQL_PASSWORD"));
+        jdbc = new JdbcTemplate(dataSource);
+
+        var configuration = new Configuration();
+        configuration.addMapper(StrategyFillJournalMapper.class);
+        configuration.addMapper(StrategyFillAllocationMapper.class);
+        configuration.addMapper(StrategyOrderIntentMapper.class);
+        var factory = new SqlSessionFactoryBean();
+        factory.setDataSource(dataSource);
+        factory.setConfiguration(configuration);
+        var resources = new PathMatchingResourcePatternResolver();
+        factory.setMapperLocations(
+            resources.getResource("classpath:mapper/quant/StrategyFillJournalMapper.xml"),
+            resources.getResource("classpath:mapper/quant/StrategyFillAllocationMapper.xml"),
+            resources.getResource("classpath:mapper/quant/StrategyOrderIntentMapper.xml"));
+        var session = new SqlSessionTemplate(Objects.requireNonNull(factory.getObject()));
+        var journal = session.getMapper(StrategyFillJournalMapper.class);
+        var allocations = session.getMapper(StrategyFillAllocationMapper.class);
+        var intents = session.getMapper(StrategyOrderIntentMapper.class);
+
+        jdbc.update("DELETE FROM quant_strategy_fill_journal WHERE credential_id=? AND symbol=? AND exchange_trade_id=?",
+            CREDENTIAL_ID, SYMBOL, TRADE_ID);
+        jdbc.update("DELETE FROM quant_strategy_fill_allocation WHERE credential_id=? AND symbol=? AND exchange_trade_id=?",
+            CREDENTIAL_ID, SYMBOL, TRADE_ID);
+        jdbc.update("DELETE FROM quant_strategy_order_intent WHERE credential_id=? AND symbol=? AND exchange_order_id=?",
+            CREDENTIAL_ID, SYMBOL, ORDER_ID);
+        jdbc.update("""
+            INSERT INTO quant_strategy_fill_journal
+                (id,credential_id,symbol,exchange_trade_id,exchange_order_id,side,position_side,quantity,price,
+                 commission,commission_asset,realized_pnl,trade_time,attribution_status,attempt_count,created_at,updated_at)
+            VALUES (998877665544332815,?,?,?,?,?,?,?,?,?,?,?,?,'CAPTURED',0,UTC_TIMESTAMP(3),UTC_TIMESTAMP(3))
+            """, CREDENTIAL_ID, SYMBOL, TRADE_ID, ORDER_ID, "BUY", "LONG",
+            new BigDecimal("0.0100000000"), new BigDecimal("100.0000000000"),
+            new BigDecimal("0.0100000000"), "USDT", BigDecimal.ZERO,
+            LocalDateTime.of(2026, 12, 7, 10, 0, 0));
+        intents.insert(CREDENTIAL_ID, SYMBOL, ORDER_ID, STRATEGY_ID, INSTANCE_ID,
+            "LONG", "OPEN", "cycle-fill-transaction-rollback", "BUY", CLIENT_ORDER_ID);
+
+        QuantOrder order = new QuantOrder();
+        order.setCredentialId(CREDENTIAL_ID);
+        order.setStrategyId(STRATEGY_ID);
+        order.setStrategyInstanceId(INSTANCE_ID);
+        order.setExchangeOrderId(ORDER_ID);
+        order.setSymbol(SYMBOL);
+        order.setClientOrderId(CLIENT_ORDER_ID);
+        QuantOrderMapper orders = mock(QuantOrderMapper.class);
+        when(orders.selectOne(any(LambdaQueryWrapper.class))).thenReturn(order);
+
+        trades = mock(QuantTradeMapper.class);
+        when(trades.selectOne(any(LambdaQueryWrapper.class)))
+            .thenReturn(mainTrade(null, null), mainTrade(STRATEGY_ID + 1, INSTANCE_ID + 1));
+
+        var allocationService = new StrategyFillAllocationService(allocations, intents);
+        service = new StrategyFillJournalService(journal, allocationService, orders, trades);
+        transaction = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
+    }
+
+    @Test
+    void allocationAndJournalAttributionRollbackWhenMainTradeOwnershipCasCannotBeConfirmed() {
+        assertThrows(IllegalStateException.class,
+            () -> transaction.executeWithoutResult(status -> service.retryPending(CREDENTIAL_ID)));
+
+        assertEquals(0, jdbc.queryForObject("""
+            SELECT COUNT(*) FROM quant_strategy_fill_allocation
+            WHERE credential_id=? AND symbol=? AND exchange_trade_id=?
+            """, Integer.class, CREDENTIAL_ID, SYMBOL, TRADE_ID));
+        assertEquals("CAPTURED", jdbc.queryForObject("""
+            SELECT attribution_status FROM quant_strategy_fill_journal
+            WHERE credential_id=? AND symbol=? AND exchange_trade_id=?
+            """, String.class, CREDENTIAL_ID, SYMBOL, TRADE_ID));
+    }
+
+    private QuantTrade mainTrade(Long strategyId, Long instanceId) {
+        var trade = new QuantTrade();
+        trade.setCredentialId(CREDENTIAL_ID);
+        trade.setStrategyId(strategyId);
+        trade.setStrategyInstanceId(instanceId);
+        trade.setSymbol(SYMBOL);
+        trade.setExchangeTradeId(TRADE_ID);
+        trade.setExchangeOrderId(ORDER_ID);
+        trade.setSide("BUY");
+        trade.setPositionSide("LONG");
+        trade.setQuantity(new BigDecimal("0.0100000000"));
+        trade.setPrice(new BigDecimal("100.0000000000"));
+        trade.setCommission(new BigDecimal("0.0100000000"));
+        trade.setCommissionAsset("USDT");
+        trade.setRealizedPnl(BigDecimal.ZERO);
+        trade.setTradeTime(LocalDateTime.of(2026, 12, 7, 10, 0, 0));
+        return trade;
+    }
+}
