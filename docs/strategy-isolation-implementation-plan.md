@@ -2198,3 +2198,63 @@ migration preflight 现可区分：
 - 12 阶段整体实施进度：56.5%（按 12 阶段等权）。
 - 12 阶段整体验收进度：56.1%（按 12 阶段等权）。
 - 下一步：目标生产 MySQL 的只读预检与成交 A-I 账本审计、财务事件迁移预检和精确归属审计；之后评估 generation migration 的真实维护窗口及大账户压力验收。目标生产数据验收完成前不启动阶段七至十一。
+
+
+## 5DE. 阶段六E 财务事件审计增加非正成交 ID 检查（2026-12-08）
+
+### 发现与修正
+
+- 上一轮已把财务事件 `exchange_trade_id` 的 schema 默认值固定为 NULL，但有符号 BIGINT 本身仍允许存储 0 和负数。
+- Binance Income 的直接 tradeId 在适配层按正 Long 解析；因此 `exchange_trade_id IS NOT NULL AND exchange_trade_id <= 0` 属于不符合来源契约的脏数据，不能把 0 当作一个可精确匹配的成交 ID。
+- `quant_financial_event_trade_attribution_audit.sql` 新增 C 组 `NON_POSITIVE_EXCHANGE_TRADE_ID`，只输出非空且小于等于零的 ID；NULL 仍然表示交易所没有提供直接成交关联，不作为异常。
+- A 组仍精确匹配 `credential_id + symbol + exchange_trade_id)，并核对策略归属；B 组仍按 event_type 统计有/无精确 ID 的覆盖率。C 组补充的是 ID 值域，不用近似条件生成或回填成交关联。
+- 审计脚本继续使用同一 REPEATABLE READ / READ ONLY 一致性快照，所有查询均为 SELECT，结尾 COMMIT；没有新增表、字段或生产写入。
+
+### MySQL 8.4 负向验证
+
+- 在 MySQL 8.4 fixture 中插入两条异常财务事件：`exchange_trade_id=0` 与 `exchange_trade_id=-1`。
+- 执行完整财务归属审计，断言 C 组精确返回两行且两行 ID 均非正；同时检查脚本保持只读。
+- 最新 CI Run #47967821623（#1177）SUCCESS，SHA：`8e4426aa7d078cb8a532f823ceed61993c2963f0`。
+- MySQL 8.4 audit/migration fixture 通过；Java 25 / Maven 633/633，0 failures、0 errors、0 skipped，`BUILD SUCCESS`。
+- CI：https://github.com/dongsilong/AiQuant/actions/runs/47967821623
+
+### 本轮修改文件
+
+- `script/sql/quant/quant_financial_event_trade_attribution_audit.sql`
+- `.github/workflows/strategy-isolation-validation.yml`
+
+未修改生产 schema、生产财务事件或交易数据。
+
+### 阶段六子任务及全部 12 阶段进度
+
+本轮补足财务事件审计对不合法成交 ID 值域的检查，并由 MySQL 8.4 负向 fixture 验证。因此将 6E 实施/验收由 65%/60% 调整为 70%/65%。真实生产财务事件记录仍待审计，不计入完成。
+
+| 子任务 | 工作内容 | 实施进度 | 验收进度 | 状态 |
+|---|---|---:|---:|---|
+| 6A | 数据模型和调用链盘点 | 100% | 100% | 已完成 |
+| 6B | 订单身份、幂等和状态单调性 | 100% | 100% | 已完成 |
+| 6C | 成交事实、去重和策略归属 | 70% | 65% | A-I 审计及 CI 负向覆盖完成；生产真实账本审计待执行 |
+| 6D | 周期投影、重建和恢复 | 96% | 86% | 分代分页/续跑 CI 通过；生产迁移和真实规模验收待执行 |
+| 6E | 财务事件与日志职责边界 | 70% | 65% | tradeId 精确归属、三个月过期保护、NULL/正数语义及财务审计 CI 完成；生产财务审计待执行 |
+| 6F | 数据兼容和集成验收 | 35% | 30% | DECIMAL、字段/索引定义、BTREE/可见性、NULL 默认值、迁移部分状态及 MySQL 负向 fixture 已覆盖 CI；生产 schema/DDL 验收待执行 |
+
+阶段 6 实施进度：78.5%；验收进度：74.3%。
+
+| 阶段 | 工作内容 | 实施进度 | 验收进度 | 状态 |
+|---|---|---:|---:|---|
+| 0 | 基线盘点 | 100% | 100% | 已完成 |
+| 1 | 分支与回归保护 | 100% | 100% | 已完成 |
+| 2 | 策略边界与最小契约 | 100% | 100% | 已完成 |
+| 3 | 统一开仓生命周期 | 100% | 100% | 已完成 |
+| 4 | 统一平仓生命周期 | 100% | 100% | 已完成 |
+| 5 | 保护单执行与管理 | 100% | 100% | 已完成 |
+| 6 | 订单、成交、账本和日志 | 78.5% | 74.3% | 进行中；生产成交账本审计、财务审计、generation 迁移/压力验收和目标 schema 验收待执行 |
+| 7 | 统一通知 | 0% | 0% | 未开始 |
+| 8 | 公共恢复与策略恢复 | 0% | 0% | 未开始 |
+| 9 | 后端策略隔离收口 | 0% | 0% | 未开始 |
+| 10 | UI 适配 | 0% | 0% | 未开始 |
+| 11 | 全量测试与上线验收 | 0% | 0% | 未开始 |
+
+- 12 阶段整体实施进度：56.5%（按 12 阶段等权）。
+- 12 阶段整体验收进度：56.2%（按 12 阶段等权）。
+- 下一步：目标生产 MySQL 的成交精度预检与 A-I 账本审计；财务事件迁移预检及 A-C 精确归属/值域审计；随后完成 generation migration 的生产维护窗口评估和真实规模压力验收。生产数据验收完成前不启动阶段七至十一。
