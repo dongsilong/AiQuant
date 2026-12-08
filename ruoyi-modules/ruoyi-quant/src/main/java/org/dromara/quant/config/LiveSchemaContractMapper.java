@@ -29,4 +29,8 @@ public interface LiveSchemaContractMapper {
 
     List<String> financialEventTradeIdIndexes();
 
+    List<String> tradeCycleGenerationColumns();
+
+    List<String> tradeCycleGenerationIndexes();
+
 }
