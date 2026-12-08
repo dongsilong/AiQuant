@@ -188,7 +188,7 @@ LEFT JOIN information_schema.COLUMNS actual
 ORDER BY expected.TABLE_NAME, expected.COLUMN_NAME;
 
 -- 7. 已存在的 generation 索引必须符合 migration 契约。
--- 仅按索引名存在不足以证明安全；唯一性、列组成/顺序、索引类型和可见性都必须匹配。
+-- 仅按索引名存在不足以证明安全；唯一性、列组成/顺序、索引类型、可见性和非前缀列都必须匹配。
 SELECT
     expected.TABLE_NAME,
     expected.INDEX_NAME,
@@ -256,7 +256,7 @@ ORDER BY expected.TABLE_NAME, expected.INDEX_NAME;
 
 -- 8. 旧唯一索引到 generation 唯一索引的连续性保护。
 -- 迁移先创建并验证 generation 唯一索引，再删除旧唯一索引。
--- 因而每张投影表至少必须保有一条定义正确、可见的唯一索引作为去重保护。
+-- 因而每张投影表至少必须保有一条定义正确、可见且不含前缀列的唯一索引作为去重保护。
 -- 旧索引或新索引若同名但定义错误，均阻断；不能只按索引名推断安全。
 SELECT
     expected.TABLE_NAME,
