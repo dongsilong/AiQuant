@@ -1053,11 +1053,18 @@ public class TradingReconciliationService {
                 throw new IllegalStateException("Binance 收入历史游标位于未来时间，拒绝跳过财务事件：credentialId="
                     + credential.getId() + ", cursor=" + storedIncomeCursor);
             }
-            boolean incomeHistoryBacklog = Duration.between(incomeFrom, incomeTo).compareTo(INCOME_HISTORY_RECONCILE_WINDOW) > 0;
+            boolean incomeHistoryUnavailable = incomeHistoryCursorOutOfRetention(incomeTo, storedIncomeCursor);
+            if (incomeHistoryUnavailable) {
+                Instant earliestRetainedIncomeTime = incomeTo.atZone(ZoneOffset.UTC).minusMonths(3).toInstant();
+                log.error("Binance 收入历史游标超出最近三个月可查询范围；保留原游标且不查询/推进财务事件 credentialId={} cursor={} earliestRetainedTime={}",
+                    credential.getId(), storedIncomeCursor, earliestRetainedIncomeTime);
+            }
+            boolean incomeHistoryBacklog = !incomeHistoryUnavailable
+                && Duration.between(incomeFrom, incomeTo).compareTo(INCOME_HISTORY_RECONCILE_WINDOW) > 0;
             if (incomeHistoryBacklog) {
                 incomeTo = incomeFrom.plus(INCOME_HISTORY_RECONCILE_WINDOW);
             }
-            List<ExchangeGateway.IncomeSnapshot> income = incomeFrom.isBefore(incomeTo)
+            List<ExchangeGateway.IncomeSnapshot> income = !incomeHistoryUnavailable && incomeFrom.isBefore(incomeTo)
                 ? incomeCollector.collect(exchangeCredential, new ExchangeGateway.TimeRange(incomeFrom, incomeTo))
                 : List.of();
             LocalDateTime incomeCursorEnd = LocalDateTime.ofInstant(incomeTo, ZoneOffset.UTC);
@@ -1068,9 +1075,11 @@ public class TradingReconciliationService {
                     fillJournal.retryPending(credential.getId());
                 }
                 try {
-                    syncFinancialEvents(credential, income);
+                    if (!incomeHistoryUnavailable) {
+                        syncFinancialEvents(credential, income);
+                        incomeSyncCursorService.advance(credential.getId(), incomeCursorEnd);
+                    }
                     financialEventMapper.backfillStrategyAttributionFromExactTrades(credential.getId());
-                    incomeSyncCursorService.advance(credential.getId(), incomeCursorEnd);
                 } catch (IllegalStateException ex) {
                     // Preserve already persisted symbol facts and do not advance a conflicting income cursor.
                     if (ex.getMessage() == null || !ex.getMessage().startsWith("Binance 财务事件与已持久化账本冲突：")) {
@@ -1084,12 +1093,13 @@ public class TradingReconciliationService {
                 long unattributedFills = "LIVE".equalsIgnoreCase(credential.getRunMode())
                     ? fillJournal.countUnresolved(credential.getId()) : 0L;
                 boolean degraded = unmatchedProtectionCount > 0 || unattributedFills > 0 || fillHistoryBacklogSymbols > 0
-                    || incomeHistoryBacklog || financialLedgerConflict[0] || accountOrdersDeferred
+                    || incomeHistoryBacklog || incomeHistoryUnavailable || financialLedgerConflict[0] || accountOrdersDeferred
                     || historyOrdersDeferred || accountProtectionsDeferred;
                 if (degraded) {
                     reconcileMapper.insert(record(credential.getId(), "DEGRADED",
                         "{\"unmatchedLiveProtections\":" + unmatchedProtectionCount + ",\"unattributedFills\":" + unattributedFills
                             + ",\"fillHistoryBacklogSymbols\":" + fillHistoryBacklogSymbols + ",\"incomeHistoryBacklog\":" + incomeHistoryBacklog
+                            + ",\"incomeHistoryUnavailable\":" + incomeHistoryUnavailable
                             + ",\"financialLedgerConflict\":" + financialLedgerConflict[0]
                             + ",\"openOrdersSyncDeferred\":" + accountOrdersDeferred
                             + ",\"historyOrdersSyncDeferred\":" + historyOrdersDeferred
@@ -1120,6 +1130,14 @@ public class TradingReconciliationService {
             throw new IllegalArgumentException("必须提供交易所对账时间");
         }
         return storedCursor == null ? now.atZone(ZoneOffset.UTC).minusMonths(3).toInstant() : storedCursor.toInstant(ZoneOffset.UTC);
+    }
+
+    static boolean incomeHistoryCursorOutOfRetention(Instant now, LocalDateTime storedCursor) {
+        if (now == null) {
+            throw new IllegalArgumentException("必须提供交易所对账时间");
+        }
+        return storedCursor != null
+            && storedCursor.toInstant(ZoneOffset.UTC).isBefore(now.atZone(ZoneOffset.UTC).minusMonths(3).toInstant());
     }
 
     /**
