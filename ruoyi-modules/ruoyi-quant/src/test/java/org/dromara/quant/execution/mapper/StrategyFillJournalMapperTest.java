@@ -98,6 +98,24 @@ class StrategyFillJournalMapperTest {
         assertEquals("USDT", current.getCommissionAsset());
         assertEquals(0, new BigDecimal("-0.0000000123").compareTo(current.getRealizedPnl()));
 
+        var conflictingReplay = new StrategyFillJournalRecord();
+        conflictingReplay.setId(1L);
+        conflictingReplay.setCredentialId(2L);
+        conflictingReplay.setSymbol("BTCUSDT");
+        conflictingReplay.setExchangeTradeId(3L);
+        conflictingReplay.setQuantity(new BigDecimal("2"));
+        conflictingReplay.setPrice(new BigDecimal("2"));
+        conflictingReplay.setCommission(new BigDecimal("2"));
+        conflictingReplay.setCommissionAsset("BNB");
+        conflictingReplay.setRealizedPnl(new BigDecimal("0.5"));
+        assertEquals(0, mapper.enrichMissingFacts(conflictingReplay));
+        var unchanged = mapper.selectByKey(2L, "BTCUSDT", 3L);
+        assertEquals(0, new BigDecimal("0.0000000123").compareTo(unchanged.getQuantity()));
+        assertEquals(0, new BigDecimal("0.0000000123").compareTo(unchanged.getPrice()));
+        assertEquals(0, new BigDecimal("0.0000000123").compareTo(unchanged.getCommission()));
+        assertEquals("USDT", unchanged.getCommissionAsset());
+        assertEquals(0, new BigDecimal("-0.0000000123").compareTo(unchanged.getRealizedPnl()));
+
         assertEquals(1, mapper.selectPending(2L, 100).size());
         assertEquals(1, mapper.updateStatus(1L, "WAITING_ORDER", "missing local order"));
         assertEquals(1, mapper.countUnresolved(2L));
