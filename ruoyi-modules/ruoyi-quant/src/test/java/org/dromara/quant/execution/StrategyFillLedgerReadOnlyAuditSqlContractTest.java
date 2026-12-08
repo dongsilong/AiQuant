@@ -41,7 +41,7 @@ class StrategyFillLedgerReadOnlyAuditSqlContractTest {
     }
 
     @Test
-    void everyAuditStatementIsReadOnlyAndAllNineSectionsArePresent() throws IOException {
+    void everyAuditStatementIsReadOnlyAndAllTenSectionsArePresent() throws IOException {
         String sql = sql();
         String executable = sql.replaceAll("(?s)/\\*.*?\\*/", "")
             .replaceAll("(?m)^\\s*--.*$", "")
@@ -55,9 +55,9 @@ class StrategyFillLedgerReadOnlyAuditSqlContractTest {
 
         long auditResultSets = statements.stream()
             .filter(statement -> statement.matches("(?is)^SELECT\\b[\\s\\S]*"))
-            .filter(statement -> !statement.matches("(?is)^SELECT\\s+'[A-I]:[\\s\\S]*"))
+            .filter(statement -> !statement.matches("(?is)^SELECT\\s+'[A-J]:[\\s\\S]*"))
             .count();
-        assertEquals(9, auditResultSets, "audit must keep its nine independently reviewable result sets");
+        assertEquals(10, auditResultSets, "audit must keep its ten independently reviewable result sets");
         assertTrue(statements.contains("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"));
         assertTrue(statements.contains("START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY"));
         assertTrue(statements.contains("COMMIT"));
@@ -67,7 +67,7 @@ class StrategyFillLedgerReadOnlyAuditSqlContractTest {
             assertFalse(statement.matches("(?is).*\\b(?:INSERT|UPDATE|DELETE|REPLACE|ALTER|CREATE|DROP|TRUNCATE|CALL)\\b.*"),
                 "audit must not mutate production data");
         }
-        for (char section = 'A'; section <= 'I'; section++) {
+        for (char section = 'A'; section <= 'J'; section++) {
             assertTrue(sql.contains("-- " + section + "."), "missing audit result section " + section);
             assertTrue(sql.contains("SELECT '" + section + ":"), "missing visible audit section label " + section);
         }
@@ -110,10 +110,24 @@ class StrategyFillLedgerReadOnlyAuditSqlContractTest {
         assertTrue(attributedWithoutAllocation.contains("AND a.exchange_trade_id = j.exchange_trade_id"));
         assertTrue(attributedWithoutAllocation.contains("AND a.id IS NULL"));
 
-        String legacyWithoutIntent = sql.substring(sql.indexOf("-- I."));
+        String legacyWithoutIntent = section(sql, 'I', 'J');
         assertTrue(legacyWithoutIntent.contains("LEFT JOIN quant_strategy_order_intent i"));
         assertTrue(legacyWithoutIntent.contains("WHERE i.exchange_order_id IS NULL"));
         assertTrue(legacyWithoutIntent.contains("review-only, not automatic failures"));
+    }
+
+    @Test
+    void conflictJournalWithExistingStrategyOwnershipOrAllocationIsExplicitlySurfaced() throws IOException {
+        String sql = sql();
+        String conflictJournal = sql.substring(sql.indexOf("-- J."));
+        assertTrue(conflictJournal.contains("CONFLICT_JOURNAL_WITH_EXISTING_STRATEGY_OWNERSHIP"));
+        assertTrue(conflictJournal.contains("LEFT JOIN quant_trade t"));
+        assertTrue(conflictJournal.contains("LEFT JOIN quant_strategy_fill_allocation a"));
+        assertTrue(conflictJournal.contains("j.attribution_status = 'CONFLICT'"));
+        assertTrue(conflictJournal.contains("a.id IS NOT NULL OR t.strategy_id IS NOT NULL OR t.strategy_instance_id IS NOT NULL"));
+        assertTrue(conflictJournal.contains("CONFLICT_WITH_EXISTING_STRATEGY_ALLOCATION"));
+        assertTrue(conflictJournal.contains("CONFLICT_WITH_MAIN_LEDGER_STRATEGY_OWNERSHIP"));
+        assertTrue(conflictJournal.contains("review-only: keep both ledgers"));
     }
 
     @Test
