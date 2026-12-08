@@ -95,6 +95,8 @@ class StrategyFillLedgerReadOnlyAuditSqlContractTest {
         assertTrue(tradeIdentity.contains("quant_trade"));
         assertTrue(tradeIdentity.contains("credential_id,symbol,exchange_trade_id"));
         assertTrue(tradeIdentity.contains("OK_SYMBOL_SCOPED_UNIQUE_INDEX"));
+        assertTrue(tradeIdentity.contains("READY_TO_MIGRATE_EXPECTED_LEGACY_INDEX"));
+        assertTrue(tradeIdentity.contains("index_name = 'uk_quant_trade'"));
         assertTrue(tradeIdentity.contains("BLOCK_GLOBAL_TRADE_ID_UNIQUENESS"));
         assertFalse(tradeIdentity.contains("AND index_name = 'uk_quant_trade'"));
     }
