@@ -2985,3 +2985,15 @@ CI Run #47984309776（#1208）SUCCESS，提交 SHA：`aabdc2ad2ff3bfd0ff25fc8d9a
 - 更新文件：`script/sql/quant/阶段六生产审计结果记录模板.md`。
 - 提交：`fac2cc82b9d94499dba6c4c8815f5d13d5b4efae`。
 - 本轮仅文档修改；未执行生产 SQL/DDL/DML，未运行 CI。无生产结果输入，不调整阶段进度。
+
+
+## 5DS. Generation 生产迁移失败恢复流程复核（2026-12-08）
+
+- 检查 `V20261207_02__trade_cycle_projection_generation.sql`：迁移通过存储过程依次执行多次 `ALTER TABLE`，并非单一事务；MySQL DDL 隐式提交，CALL 中途失败不能依赖事务回滚恢复此前 DDL。
+- 迁移脚本对部分字段/索引按名称判断是否存在；生产执行前必须运行 generation preflight 验证定义，不能仅凭名称存在认定兼容。新旧唯一索引保护必须逐表核验。
+- 生产失败时停止应用部署和 worker 启动，检查实际字段/索引定义、唯一性保护、存储过程残留及迁移执行日志；预检无 BLOCK 后再决定修复或重跑。禁止盲目重跑、手工删除唯一索引或将失败当作自动回滚。
+- 补充生产记录模板中的迁移前冻结、旧 worker 停止、逐条 DDL 记录、失败恢复、迁移后校验、generation-aware 应用部署、worker 启动、投影一致性验收及回滚原则。
+- 同时明确 tradeId 迁移是独立 ALTER 批次，不与 Generation 迁移混合执行。
+- 更新文件：`script/sql/quant/阶段六生产审计结果记录模板.md`。
+- 提交：`1821425ac8eac9f246ab5a66cc6546d646d0d7a2`。
+- 本轮仅文档修改；未连接生产 MySQL、未执行生产 SQL/DDL/DML，未运行 CI。阶段六进度不变。
