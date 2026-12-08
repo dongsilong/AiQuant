@@ -66,7 +66,7 @@ SELECT
     TABLE_ROWS AS ESTIMATED_ROWS,
     DATA_LENGTH AS DATA_BYTES,
     INDEX_LENGTH AS INDEX_BYTES,
-    DATA_FREE AS FREE_BYTES,
+    DATA_FREE AS TABLESPACE_FREE_BYTES,
     UPDATE_TIME
 FROM information_schema.TABLES
 WHERE TABLE_SCHEMA = DATABASE()
@@ -237,3 +237,82 @@ ORDER BY expected.TABLE_NAME, expected.INDEX_NAME;
 -- 5) 排查目标表 PENDING metadata locks 和持有目标表锁的长事务。
 -- 6) 确认现有旧唯一索引/新 generation 索引状态与当前 migration 执行阶段一致。
 -- 7) 维护窗口、备份和旧版 projection worker 停止确认后，再运行 V20261207_02。
+
+
+-- 8. 旧唯一索引到 generation 唯一索引的连续性保护。
+-- 迁移先创建并验证 generation 唯一索引，再删除旧唯一索引。
+-- 因而每张投影表至少必须保有一条定义正确、可见的唯一索引作为去重保护。
+-- 旧索引或新索引若同名但定义错误，均阻断；不能只按索引名推断安全。
+SELECT
+    expected.TABLE_NAME,
+    expected.LEGACY_INDEX_NAME,
+    COALESCE(legacy.INDEX_COLUMNS, 'MISSING') AS LEGACY_INDEX_COLUMNS,
+    COALESCE(legacy.NON_UNIQUE, -1) AS LEGACY_NON_UNIQUE,
+    COALESCE(legacy.INDEX_TYPE, 'MISSING') AS LEGACY_INDEX_TYPE,
+    COALESCE(legacy.IS_VISIBLE, 'MISSING') AS LEGACY_IS_VISIBLE,
+    expected.GENERATION_INDEX_NAME,
+    COALESCE(generation.INDEX_COLUMNS, 'MISSING') AS GENERATION_INDEX_COLUMNS,
+    COALESCE(generation.NON_UNIQUE, -1) AS GENERATION_NON_UNIQUE,
+    COALESCE(generation.INDEX_TYPE, 'MISSING') AS GENERATION_INDEX_TYPE,
+    COALESCE(generation.IS_VISIBLE, 'MISSING') AS GENERATION_IS_VISIBLE,
+    CASE
+        WHEN legacy.INDEX_NAME IS NOT NULL
+         AND (legacy.NON_UNIQUE <> 0
+           OR legacy.INDEX_COLUMNS <> expected.LEGACY_INDEX_COLUMNS
+           OR legacy.INDEX_TYPE <> 'BTREE'
+           OR legacy.IS_VISIBLE <> 'YES')
+            THEN 'BLOCK_UNIQUENESS_GUARD'
+        WHEN generation.INDEX_NAME IS NOT NULL
+         AND (generation.NON_UNIQUE <> 0
+           OR generation.INDEX_COLUMNS <> expected.GENERATION_INDEX_COLUMNS
+           OR generation.INDEX_TYPE <> 'BTREE'
+           OR generation.IS_VISIBLE <> 'YES')
+            THEN 'BLOCK_UNIQUENESS_GUARD'
+        WHEN legacy.INDEX_NAME IS NOT NULL THEN 'GUARDED_BY_LEGACY_UNIQUE'
+        WHEN generation.INDEX_NAME IS NOT NULL THEN 'GUARDED_BY_GENERATION_UNIQUE'
+        ELSE 'BLOCK_UNIQUENESS_GUARD'
+    END AS UNIQUENESS_GUARD_STATUS
+FROM (
+    SELECT 'quant_trade_cycle' AS TABLE_NAME,
+           'uk_quant_trade_cycle_key' AS LEGACY_INDEX_NAME,
+           'cycle_key' AS LEGACY_INDEX_COLUMNS,
+           'uk_quant_trade_cycle_generation_key' AS GENERATION_INDEX_NAME,
+           'credential_id,symbol,projection_generation,cycle_key' AS GENERATION_INDEX_COLUMNS
+    UNION ALL
+    SELECT 'quant_trade_cycle_fill',
+           'uk_quant_trade_cycle_fill',
+           'credential_id,symbol,exchange_trade_id,allocation_seq',
+           'uk_quant_trade_cycle_fill_generation',
+           'credential_id,symbol,projection_generation,exchange_trade_id,allocation_seq'
+) expected
+LEFT JOIN (
+    SELECT TABLE_NAME, INDEX_NAME, NON_UNIQUE,
+           GROUP_CONCAT(COLUMN_NAME ORDER BY SEQ_IN_INDEX SEPARATOR ',') AS INDEX_COLUMNS,
+           MAX(INDEX_TYPE) AS INDEX_TYPE,
+           MAX(IS_VISIBLE) AS IS_VISIBLE
+    FROM information_schema.STATISTICS
+    WHERE TABLE_SCHEMA = DATABASE()
+      AND TABLE_NAME IN ('quant_trade_cycle', 'quant_trade_cycle_fill')
+    GROUP BY TABLE_NAME, INDEX_NAME, NON_UNIQUE
+) legacy
+    ON legacy.TABLE_NAME = expected.TABLE_NAME
+   AND legacy.INDEX_NAME = expected.LEGACY_INDEX_NAME
+LEFT JOIN (
+    SELECT TABLE_NAME, INDEX_NAME, NON_UNIQUE,
+           GROUP_CONCAT(COLUMN_NAME ORDER BY SEQ_IN_INDEX SEPARATOR ',') AS INDEX_COLUMNS,
+           MAX(INDEX_TYPE) AS INDEX_TYPE,
+           MAX(IS_VISIBLE) AS IS_VISIBLE
+    FROM information_schema.STATISTICS
+    WHERE TABLE_SCHEMA = DATABASE()
+      AND TABLE_NAME IN ('quant_trade_cycle', 'quant_trade_cycle_fill')
+    GROUP BY TABLE_NAME, INDEX_NAME, NON_UNIQUE
+) generation
+    ON generation.TABLE_NAME = expected.TABLE_NAME
+   AND generation.INDEX_NAME = expected.GENERATION_INDEX_NAME
+ORDER BY expected.TABLE_NAME;
+
+-- 存储空间说明：
+-- TABLESPACE_FREE_BYTES 是 InnoDB 表空间内可复用空间，不是主机文件系统可用磁盘空间。
+-- 执行 INPLACE/LOCK=NONE 索引构建仍可能需要临时空间、redo/undo 空间和短暂 MDL。
+-- 主机/云盘剩余容量必须由运维侧监控或云盘指标确认，本 SQL 无法可靠读取操作系统可用空间。
+-- 新旧唯一索引同时存在会增加索引构建期间的临时空间；不得用 DATA_FREE 代替磁盘容量门禁。
