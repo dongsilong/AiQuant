@@ -118,32 +118,30 @@ BEGIN
     END IF;
 
     IF v_target_index_valid = 0 THEN
-      IF v_legacy_index_valid = 0 THEN
-        SELECT COUNT(*) INTO v_duplicate_count
-        FROM (
-            SELECT credential_id, symbol, exchange_trade_id
-            FROM quant_trade
-            GROUP BY credential_id, symbol, exchange_trade_id
-            HAVING COUNT(*) > 1
-            LIMIT 1
-        ) duplicates_found;
+        IF v_legacy_index_valid = 0 THEN
+            SELECT COUNT(*) INTO v_duplicate_count
+            FROM (
+                SELECT credential_id, symbol, exchange_trade_id
+                FROM quant_trade
+                GROUP BY credential_id, symbol, exchange_trade_id
+                HAVING COUNT(*) > 1
+                LIMIT 1
+            ) duplicates_found;
 
-        IF v_duplicate_count > 0 THEN
+            IF v_duplicate_count > 0 THEN
+                SIGNAL SQLSTATE '45000'
+                    SET MESSAGE_TEXT = 'Duplicate symbol-scoped trade identities exist; migration blocked';
+            END IF;
+
             SIGNAL SQLSTATE '45000'
-                SET MESSAGE_TEXT = 'Duplicate symbol-scoped trade identities exist; migration blocked';
+                SET MESSAGE_TEXT = 'Exact legacy uk_quant_trade index is missing; migration blocked';
         END IF;
 
-        SIGNAL SQLSTATE '45000'
-            SET MESSAGE_TEXT = 'Exact legacy uk_quant_trade index is missing; migration blocked';
-        END IF;
+        ALTER TABLE quant_trade
+            DROP INDEX uk_quant_trade,
+            ADD UNIQUE INDEX uk_quant_trade (credential_id, symbol, exchange_trade_id);
     END IF;
-
-    IF v_target_index_valid = 0 THEN
-      ALTER TABLE quant_trade
-        DROP INDEX uk_quant_trade,
-        ADD UNIQUE INDEX uk_quant_trade (credential_id, symbol, exchange_trade_id);
-    END IF;
-END$$
+END$
 CALL migrate_quant_trade_symbol_scoped_identity_v1()$$
 DROP PROCEDURE migrate_quant_trade_symbol_scoped_identity_v1$$
 DELIMITER ;
