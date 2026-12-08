@@ -1207,7 +1207,7 @@ jobs:
           CREATE TABLE quant_order (strategy_id BIGINT NULL, strategy_instance_id BIGINT NULL, created_at DATETIME, KEY idx_quant_order_strategy_instance (strategy_instance_id,created_at)) ENGINE=InnoDB;
           CREATE TABLE quant_trade (strategy_id BIGINT NULL, strategy_instance_id BIGINT NULL, trade_time DATETIME, KEY idx_quant_trade_strategy_instance (strategy_instance_id,trade_time)) ENGINE=InnoDB;
           CREATE TABLE quant_execution_record (strategy_id BIGINT NULL, strategy_instance_id BIGINT NULL, execution_status VARCHAR(20) NOT NULL, exchange_order_status VARCHAR(30) NULL, updated_at DATETIME, created_at DATETIME, KEY idx_quant_execution_strategy_instance (strategy_instance_id,created_at), KEY idx_quant_execution_status (execution_status,updated_at), KEY idx_quant_execution_pending (execution_status,created_at)) ENGINE=InnoDB;
-          CREATE TABLE quant_financial_event (id BIGINT NOT NULL, credential_id BIGINT NOT NULL, strategy_id BIGINT NULL, strategy_instance_id BIGINT NULL, symbol VARCHAR(32) NULL, event_type VARCHAR(40) NOT NULL, amount DECIMAL(32,16) NOT NULL DEFAULT 0, asset VARCHAR(20) NULL, exchange_transaction_id BIGINT NOT NULL, info VARCHAR(500) NULL, event_time DATETIME NOT NULL, created_at DATETIME NOT NULL, PRIMARY KEY (id), UNIQUE KEY uk_quant_financial_event (credential_id,exchange_transaction_id,event_type)) ENGINE=InnoDB;
+          CREATE TABLE quant_financial_event (id BIGINT NOT NULL, credential_id BIGINT NOT NULL, strategy_id BIGINT NULL, strategy_instance_id BIGINT NULL, symbol VARCHAR(32) NULL, event_type VARCHAR(40) NOT NULL, amount DECIMAL(32,16) NOT NULL DEFAULT 0, asset VARCHAR(20) NULL, exchange_transaction_id BIGINT NOT NULL, info VARCHAR(500) NULL, event_time DATETIME NOT NULL, created_at DATETIME NOT NULL, PRIMARY KEY (id), UNIQUE KEY uk_quant_financial_event (credential_id,exchange_transaction_id,event_type), UNIQUE KEY uk_quant_financial_event_identity (credential_id,event_identity_key)) ENGINE=InnoDB;
           SQL
           mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_v6_preflight_test < script/sql/quant/quant_v6_legacy_migration_compatibility_preflight.sql > /tmp/quant-v6-preflight-valid.out
           if [ "$(awk -F '\\t' '$2 == "PASS" { n++ } END { print n+0 }' /tmp/quant-v6-preflight-valid.out)" -ne 11 ] || ! grep -q 'REVIEW_PRESENT' /tmp/quant-v6-preflight-valid.out || ! awk -F '\\t' '$1 == "quant_financial_event schema classification" && $2 == "LEGACY_V6" { found=1 } END { exit !found }' /tmp/quant-v6-preflight-valid.out; then
@@ -1256,7 +1256,7 @@ jobs:
         run: |
           mysql --host=127.0.0.1 --user=root -e "CREATE DATABASE quant_financial_event_precision_legacy; CREATE DATABASE quant_financial_event_precision_current; CREATE DATABASE quant_financial_event_precision_wide; CREATE DATABASE quant_financial_event_precision_bad_default"
           mysql --host=127.0.0.1 --user=root quant_financial_event_precision_legacy <<'SQL'
-          CREATE TABLE quant_financial_event (id BIGINT NOT NULL PRIMARY KEY, credential_id BIGINT NOT NULL, amount DECIMAL(32,16) NOT NULL DEFAULT 0, event_identity_key VARCHAR(128) NOT NULL) ENGINE=InnoDB;
+          CREATE TABLE quant_financial_event (id BIGINT NOT NULL PRIMARY KEY, credential_id BIGINT NOT NULL, amount DECIMAL(32,16) NOT NULL DEFAULT 0, event_identity_key VARCHAR(128) NOT NULL, UNIQUE KEY uk_quant_financial_event_identity (credential_id,event_identity_key)) ENGINE=InnoDB;
           INSERT INTO quant_financial_event VALUES
             (1, 7, 12.1234567800000000, 'safe-identity'),
             (2, 7, 1.1234567890123456, 'fractional-loss'),
@@ -1286,7 +1286,7 @@ jobs:
           fi
 
           mysql --host=127.0.0.1 --user=root quant_financial_event_precision_current <<'SQL'
-          CREATE TABLE quant_financial_event (id BIGINT NOT NULL PRIMARY KEY, credential_id BIGINT NOT NULL, amount DECIMAL(20,8) NOT NULL DEFAULT 0.00000000, event_identity_key VARCHAR(160) NOT NULL) ENGINE=InnoDB;
+          CREATE TABLE quant_financial_event (id BIGINT NOT NULL PRIMARY KEY, credential_id BIGINT NOT NULL, amount DECIMAL(20,8) NOT NULL DEFAULT 0.00000000, event_identity_key VARCHAR(160) NOT NULL, UNIQUE KEY uk_quant_financial_event_identity (credential_id,event_identity_key)) ENGINE=InnoDB;
           INSERT INTO quant_financial_event VALUES (1, 7, 12.12345678, 'current-identity');
           SQL
           mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_financial_event_precision_current < script/sql/quant/quant_financial_event_precision_compatibility_preflight.sql > /tmp/quant-financial-event-precision-current.out
@@ -1297,7 +1297,7 @@ jobs:
           fi
 
           mysql --host=127.0.0.1 --user=root quant_financial_event_precision_wide <<'SQL'
-          CREATE TABLE quant_financial_event (id BIGINT NOT NULL PRIMARY KEY, credential_id BIGINT NOT NULL, amount DECIMAL(20,8) NOT NULL DEFAULT 0.00000000, event_identity_key VARCHAR(200) NOT NULL) ENGINE=InnoDB;
+          CREATE TABLE quant_financial_event (id BIGINT NOT NULL PRIMARY KEY, credential_id BIGINT NOT NULL, amount DECIMAL(20,8) NOT NULL DEFAULT 0.00000000, event_identity_key VARCHAR(200) NOT NULL, UNIQUE KEY uk_quant_financial_event_identity (credential_id,event_identity_key)) ENGINE=InnoDB;
           INSERT INTO quant_financial_event VALUES (1, 7, 1, REPEAT('x', 161));
           SQL
           mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_financial_event_precision_wide < script/sql/quant/quant_financial_event_precision_compatibility_preflight.sql > /tmp/quant-financial-event-precision-wide.out
@@ -1307,7 +1307,7 @@ jobs:
             exit 155
           fi
 
-          mysql --host=127.0.0.1 --user=root quant_financial_event_precision_bad_default -e "CREATE TABLE quant_financial_event (id BIGINT NOT NULL PRIMARY KEY, credential_id BIGINT NOT NULL, amount DECIMAL(32,16) NOT NULL DEFAULT 0.0000000001, event_identity_key VARCHAR(128) NOT NULL) ENGINE=InnoDB"
+          mysql --host=127.0.0.1 --user=root quant_financial_event_precision_bad_default -e "CREATE TABLE quant_financial_event (id BIGINT NOT NULL PRIMARY KEY, credential_id BIGINT NOT NULL, amount DECIMAL(32,16) NOT NULL DEFAULT 0.0000000001, event_identity_key VARCHAR(128) NOT NULL, UNIQUE KEY uk_quant_financial_event_identity (credential_id,event_identity_key)) ENGINE=InnoDB"
           mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_financial_event_precision_bad_default < script/sql/quant/quant_financial_event_precision_compatibility_preflight.sql > /tmp/quant-financial-event-precision-bad-default.out
           if ! awk -F '\t' '$1 == "AMOUNT_COLUMN" && $3 == "BLOCK_DEFAULT_MISMATCH" { found=1 } END { exit !found }' /tmp/quant-financial-event-precision-bad-default.out; then
             cat /tmp/quant-financial-event-precision-bad-default.out
@@ -1323,7 +1323,7 @@ jobs:
         env:
           MYSQL_PWD: root
         run: |
-          mysql --host=127.0.0.1 --user=root -e "CREATE DATABASE quant_financial_event_migration_legacy; CREATE DATABASE quant_financial_event_migration_current; CREATE DATABASE quant_financial_event_migration_unsafe_amount; CREATE DATABASE quant_financial_event_migration_long_identity; CREATE DATABASE quant_financial_event_migration_bad_default; CREATE DATABASE quant_financial_event_migration_colliding_identity"
+          mysql --host=127.0.0.1 --user=root -e "CREATE DATABASE quant_financial_event_migration_legacy; CREATE DATABASE quant_financial_event_migration_current; CREATE DATABASE quant_financial_event_migration_unsafe_amount; CREATE DATABASE quant_financial_event_migration_long_identity; CREATE DATABASE quant_financial_event_migration_bad_default; CREATE DATABASE quant_financial_event_migration_colliding_identity; CREATE DATABASE quant_financial_event_migration_bad_index"
 
           mysql --host=127.0.0.1 --user=root quant_financial_event_migration_legacy <<'SQL'
           CREATE TABLE quant_financial_event (
@@ -1331,7 +1331,7 @@ jobs:
             credential_id BIGINT NOT NULL,
             amount DECIMAL(32,16) NOT NULL DEFAULT 0,
             event_identity_key VARCHAR(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL
-          ) ENGINE=InnoDB;
+          , UNIQUE KEY uk_quant_financial_event_identity (credential_id,event_identity_key)) ENGINE=InnoDB;
           INSERT INTO quant_financial_event VALUES (1, 7, 12.1234567800000000, 'legacy-identity');
           SQL
           mysql --host=127.0.0.1 --user=root quant_financial_event_migration_legacy < script/sql/quant/V20261209_02__financial_event_precision_identity.sql
@@ -1345,7 +1345,7 @@ jobs:
             credential_id BIGINT NOT NULL,
             amount DECIMAL(20,8) NOT NULL DEFAULT 0,
             event_identity_key VARCHAR(160) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL
-          ) ENGINE=InnoDB;
+          , UNIQUE KEY uk_quant_financial_event_identity (credential_id,event_identity_key)) ENGINE=InnoDB;
           INSERT INTO quant_financial_event VALUES (1, 7, 3.25, 'current-identity');
           SQL
           mysql --host=127.0.0.1 --user=root quant_financial_event_migration_current < script/sql/quant/V20261209_02__financial_event_precision_identity.sql
@@ -1357,7 +1357,7 @@ jobs:
             credential_id BIGINT NOT NULL,
             amount DECIMAL(32,16) NOT NULL DEFAULT 0,
             event_identity_key VARCHAR(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL
-          ) ENGINE=InnoDB;
+          , UNIQUE KEY uk_quant_financial_event_identity (credential_id,event_identity_key)) ENGINE=InnoDB;
           INSERT INTO quant_financial_event VALUES (1, 7, 1.1234567890123456, 'unsafe-amount');
           SQL
           if mysql --host=127.0.0.1 --user=root quant_financial_event_migration_unsafe_amount < script/sql/quant/V20261209_02__financial_event_precision_identity.sql >/tmp/quant-financial-event-unsafe-amount.out 2>&1; then
@@ -1371,7 +1371,7 @@ jobs:
           fi
           test "$(mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_financial_event_migration_unsafe_amount -e "SELECT column_type FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='quant_financial_event' AND column_name='amount'")" = "decimal(32,16)"
 
-          mysql --host=127.0.0.1 --user=root quant_financial_event_migration_bad_default -e "CREATE TABLE quant_financial_event (id BIGINT NOT NULL PRIMARY KEY, credential_id BIGINT NOT NULL, amount DECIMAL(32,16) NOT NULL DEFAULT 0.0000000001, event_identity_key VARCHAR(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL) ENGINE=InnoDB"
+          mysql --host=127.0.0.1 --user=root quant_financial_event_migration_bad_default -e "CREATE TABLE quant_financial_event (id BIGINT NOT NULL PRIMARY KEY, credential_id BIGINT NOT NULL, amount DECIMAL(32,16) NOT NULL DEFAULT 0.0000000001, event_identity_key VARCHAR(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL, UNIQUE KEY uk_quant_financial_event_identity (credential_id,event_identity_key)) ENGINE=InnoDB"
           if mysql --host=127.0.0.1 --user=root quant_financial_event_migration_bad_default < script/sql/quant/V20261209_02__financial_event_precision_identity.sql >/tmp/quant-financial-event-bad-default.out 2>&1; then
             echo "Financial-event migration unexpectedly accepted a non-zero high-precision default"
             exit 167
@@ -1389,7 +1389,7 @@ jobs:
             credential_id BIGINT NOT NULL,
             amount DECIMAL(20,8) NOT NULL DEFAULT 0,
             event_identity_key VARCHAR(200) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL
-          ) ENGINE=InnoDB;
+          , UNIQUE KEY uk_quant_financial_event_identity (credential_id,event_identity_key)) ENGINE=InnoDB;
           INSERT INTO quant_financial_event VALUES (1, 7, 1, REPEAT('x', 161));
           SQL
           if mysql --host=127.0.0.1 --user=root quant_financial_event_migration_long_identity < script/sql/quant/V20261209_02__financial_event_precision_identity.sql >/tmp/quant-financial-event-long-identity.out 2>&1; then
@@ -1403,13 +1403,30 @@ jobs:
           fi
           test "$(mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_financial_event_migration_long_identity -e "SELECT column_type FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='quant_financial_event' AND column_name='event_identity_key'")" = "varchar(200)"
 
+          mysql --host=127.0.0.1 --user=root quant_financial_event_migration_bad_index -e "CREATE TABLE quant_financial_event (id BIGINT NOT NULL PRIMARY KEY, credential_id BIGINT NOT NULL, amount DECIMAL(20,8) NOT NULL DEFAULT 0, event_identity_key VARCHAR(160) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL, UNIQUE KEY uk_quant_financial_event_identity (event_identity_key,credential_id)) ENGINE=InnoDB"
+          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_financial_event_migration_bad_index < script/sql/quant/quant_financial_event_precision_compatibility_preflight.sql > /tmp/quant-financial-event-bad-index-preflight.out
+          if ! awk -F '\t' '$1 == "FINANCIAL_EVENT_IDENTITY_UNIQUE_INDEX" && $3 == "BLOCK_IDENTITY_UNIQUE_INDEX_MISMATCH" { blocked=1 } END { exit !blocked }' /tmp/quant-financial-event-bad-index-preflight.out; then
+            cat /tmp/quant-financial-event-bad-index-preflight.out
+            echo "Financial-event preflight did not block reversed identity-index columns"
+            exit 169
+          fi
+          if mysql --host=127.0.0.1 --user=root quant_financial_event_migration_bad_index < script/sql/quant/V20261209_02__financial_event_precision_identity.sql >/tmp/quant-financial-event-bad-index-migration.out 2>&1; then
+            echo "Financial-event migration unexpectedly accepted reversed identity-index columns"
+            exit 170
+          fi
+          if ! grep -q 'uk_quant_financial_event_identity has an unsupported definition' /tmp/quant-financial-event-bad-index-migration.out; then
+            cat /tmp/quant-financial-event-bad-index-migration.out
+            echo "Financial-event migration rejected the invalid identity index for an unexpected reason"
+            exit 171
+          fi
+
           mysql --host=127.0.0.1 --user=root quant_financial_event_migration_colliding_identity <<'SQL'
           CREATE TABLE quant_financial_event (
             id BIGINT NOT NULL PRIMARY KEY,
             credential_id BIGINT NOT NULL,
             amount DECIMAL(32,16) NOT NULL DEFAULT 0,
             event_identity_key VARCHAR(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL
-          ) ENGINE=InnoDB;
+          , UNIQUE KEY uk_quant_financial_event_identity (credential_id,event_identity_key)) ENGINE=InnoDB;
           INSERT INTO quant_financial_event VALUES
             (1, 7, 1.25, 'duplicate-identity'),
             (2, 7, 2.50, 'duplicate-identity');
@@ -1424,7 +1441,7 @@ jobs:
             exit 166
           fi
           test "$(mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_financial_event_migration_colliding_identity -e "SELECT column_type FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='quant_financial_event' AND column_name='event_identity_key'")" = "varchar(128)"
-          mysql --host=127.0.0.1 --user=root -e "DROP DATABASE quant_financial_event_migration_legacy; DROP DATABASE quant_financial_event_migration_current; DROP DATABASE quant_financial_event_migration_unsafe_amount; DROP DATABASE quant_financial_event_migration_bad_default; DROP DATABASE quant_financial_event_migration_long_identity; DROP DATABASE quant_financial_event_migration_colliding_identity"
+          mysql --host=127.0.0.1 --user=root -e "DROP DATABASE quant_financial_event_migration_legacy; DROP DATABASE quant_financial_event_migration_current; DROP DATABASE quant_financial_event_migration_unsafe_amount; DROP DATABASE quant_financial_event_migration_bad_default; DROP DATABASE quant_financial_event_migration_long_identity; DROP DATABASE quant_financial_event_migration_colliding_identity; DROP DATABASE quant_financial_event_migration_bad_index"
       - name: Validate V8 protection intent migration on MySQL 8.4
         env:
           MYSQL_PWD: root
