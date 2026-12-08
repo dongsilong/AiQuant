@@ -987,6 +987,22 @@ jobs:
           fi
 
           mysql --host=127.0.0.1 --user=root quant_cycle_precision_preflight_test -e "ALTER TABLE quant_trade_cycle MODIFY entry_price DECIMAL(30,10) UNSIGNED NULL"
+          mysql --host=127.0.0.1 --user=root quant_cycle_precision_preflight_test -e "ALTER TABLE quant_trade_cycle MODIFY opening_quantity DECIMAL(28,10) NULL DEFAULT 0"
+          if ! mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_cycle_precision_preflight_test < script/sql/quant/quant_trade_cycle_precision_compatibility_preflight.sql > /tmp/quant-cycle-precision-preflight-nullability.out; then echo "Nullability precision preflight SQL failed"; exit 70; fi
+          if ! awk -F '\t' '$1 == "quant_trade_cycle" && $2 == "opening_quantity" && $9 == "BLOCK_NULLABILITY_MISMATCH" { found=1 } END { exit !found }' /tmp/quant-cycle-precision-preflight-nullability.out; then
+            cat /tmp/quant-cycle-precision-preflight-nullability.out
+            echo "Precision preflight did not block a nullable column where NOT NULL is required"
+            exit 71
+          fi
+
+          mysql --host=127.0.0.1 --user=root quant_cycle_precision_preflight_test -e "ALTER TABLE quant_trade_cycle MODIFY opening_quantity DECIMAL(28,10) NOT NULL DEFAULT 0; ALTER TABLE quant_trade_cycle MODIFY closing_quantity DECIMAL(28,10) NOT NULL DEFAULT 1"
+          if ! mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_cycle_precision_preflight_test < script/sql/quant/quant_trade_cycle_precision_compatibility_preflight.sql > /tmp/quant-cycle-precision-preflight-default.out; then echo "Default precision preflight SQL failed"; exit 72; fi
+          if ! awk -F '\t' '$1 == "quant_trade_cycle" && $2 == "closing_quantity" && $9 == "BLOCK_DEFAULT_MISMATCH" { found=1 } END { exit !found }' /tmp/quant-cycle-precision-preflight-default.out; then
+            cat /tmp/quant-cycle-precision-preflight-default.out
+            echo "Precision preflight did not block an incompatible non-zero default"
+            exit 73
+          fi
+
           if ! mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_cycle_precision_preflight_test < script/sql/quant/quant_trade_cycle_precision_compatibility_preflight.sql > /tmp/quant-cycle-precision-preflight-unsigned.out; then echo "Unsigned-decimal precision preflight SQL failed"; exit 68; fi
           if ! awk -F '\t' '$1 == "quant_trade_cycle" && $2 == "entry_price" && $3 == "decimal(30,10) unsigned" && $4 == "decimal(20,10)" && $9 == "BLOCK_TYPE_MISMATCH" { found=1 } END { exit !found }' /tmp/quant-cycle-precision-preflight-unsigned.out; then
             cat /tmp/quant-cycle-precision-preflight-unsigned.out
