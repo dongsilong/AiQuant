@@ -40,4 +40,17 @@ FROM quant_financial_event
 GROUP BY event_type
 ORDER BY event_type;
 
+SELECT
+    'C:NON_POSITIVE_EXCHANGE_TRADE_ID' AS audit_group,
+    id AS financial_event_id,
+    credential_id,
+    symbol,
+    exchange_trade_id,
+    event_type,
+    'TRADE_ID_MUST_BE_POSITIVE' AS finding
+FROM quant_financial_event
+WHERE exchange_trade_id IS NOT NULL
+  AND exchange_trade_id <= 0
+ORDER BY credential_id, id;
+
 COMMIT;
