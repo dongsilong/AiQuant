@@ -2871,3 +2871,71 @@ CI Run #47984309776（#1208）SUCCESS，提交 SHA：`aabdc2ad2ff3bfd0ff25fc8d9a
 | 11 | 全量测试与上线验收 | 0% | 0% | 未开始 |
 
 - 下一步：继续检查五份脚本的 schema 前置假设与当前权威 `quant_db_表结构.sql` 是否一致，并整理生产执行结果核对模板；仍不执行生产 DDL/DML。
+
+
+
+## 5DO. 阶段六审计脚本与权威量化表结构逐项对照（2026-12-08）
+
+### 对照基线
+
+以分支当前 `script/sql/quant/quant_db_表结构.sql`（MySQL 8.4，2026-12-05 导出）作为用户指定的权威量化表结构基线。逐项核查成交账本审计、财务事件审计/预检、generation 预检及 DECIMAL 兼容预检引用的表、字段、类型和索引。
+
+### 对照结果
+
+1. **成交账本 A-J**
+   - `quant_trade`：审计引用的 credential/strategy/instance/symbol/tradeId/orderId/side/positionSide/quantity/price/commission/commissionAsset/realizedPnl/tradeTime 均存在。
+   - `quant_strategy_fill_allocation`：审计引用的策略归属、成交身份、订单身份、side/positionSide/fillRole/cycleKey、数量/价格/手续费资产/PnL/时间字段均存在。
+   - `quant_strategy_fill_journal`：A-J 所用的原始成交事实、归属状态和状态原因字段均存在；审计脚本实际表名正确。
+   - `quant_strategy_order_intent`：G/I 所用订单意图字段及主键范围匹配，包含 strategy、instance、exchange side、position side、fill role、cycle key。
+   - 三张成交事实/分配表的成交唯一键和脚本的精确匹配键一致；审计不以时间/金额近似关联。
+
+2. **财务事件 A-C 与 tradeId 预检**
+   - `quant_financial_event` 存在 `exchange_trade_id BIGINT NULL DEFAULT NULL`。
+   - `idx_quant_financial_event_trade` 为 `(credential_id, exchange_trade_id, symbol)` 普通 BTREE 索引。
+   - 表为 InnoDB；预检脚本检查的字段 nullable/default、索引列顺序/唯一性/类型/可见性均与权威 DDL 一致。
+   - 当前权威 DDL 已包含 tradeId 字段和索引，因此在与该快照完全一致的库上，预检应判定 `ALREADY_MIGRATED`，不应重复执行迁移。此结论仅针对该 DDL 快照，不代表生产库实际状态。
+
+3. **generation migration 预检**
+   - `quant_trade_cycle_scope` 的 6 个 generation/build 字段类型、NULL 属性、默认值与预检期望一致。
+   - `quant_trade_cycle.projection_generation` 和 `quant_trade_cycle_fill.projection_generation` 均为 BIGINT NOT NULL DEFAULT 0。
+   - 5 个 generation 索引的唯一性、BTREE 类型、可见性和完整列顺序均与预检及迁移定义一致。
+   - 权威 DDL 中 generation 唯一索引已经存在，旧唯一索引未出现在目标表定义中；因此与该快照一致的库应由连续性检查识别为 `GUARDED_BY_GENERATION_UNIQUE`。不得仅按索引名称判断，仍需在目标库读取实际 metadata。
+
+4. **DECIMAL 精度兼容预检**
+   - 预检覆盖的 12 个周期/成交分配数值字段均为权威 DDL 的 `DECIMAL(20,10)`。
+   - 精度边界 `ABS(value) < 10^10` 且小数位可无损表示至 10 位，与 DECIMAL(20,10) 的整数位/小数位容量相符。
+   - 预检仅统计数据，不执行字段收窄；即使结果为零，也不能跳过维护窗口、备份及 DDL 方式评估。
+
+5. **一致性快照与运行成本**
+   - A-J、A-C 均在同一只读一致性快照事务中运行并最终 COMMIT。
+   - 其余预检读取元数据及目标投影表的精度检查数据，不包含业务数据写入。
+   - 长事务统计不是目标表关联过滤结果；非零时必须进一步核对 MDL/连接，不能直接认定目标表被锁。
+   - 权威 DDL 是结构基线快照，不包含生产运行时行数、索引实际可见性、MDL、长事务、磁盘余量或历史数据精度分布。
+
+### 发现与处理
+
+- 本轮没有发现脚本引用不存在的权威表/字段，或目标字段类型、索引列顺序与权威 DDL 不一致。
+- 没有修改 SQL 或业务代码，避免对已一致的脚本进行无必要改动。
+- 发现的“权威 DDL 已包含 tradeId/generation 结构”作为预检预期状态记录：生产预检若报告 READY_TO_MIGRATE/MISSING_WILL_BE_ADDED，与该快照存在差异，必须先确认目标 schema/版本，而不能直接执行迁移。
+- 本轮为静态结构对照，未执行生产 SQL、DDL 或 DML，也未连接生产 MySQL。
+
+### 进度
+
+本轮没有新增生产验收证据，不调整阶段六 6A-6F 数值。阶段六实施 84.7%、验收 80.7%；12 阶段整体实施 57.1%、验收 56.7%。
+
+| 阶段 | 工作内容 | 实施进度 | 验收进度 | 状态 |
+|---|---|---:|---:|---|
+| 0 | 基线盘点 | 100% | 100% | 已完成 |
+| 1 | 分支与回归保护 | 100% | 100% | 已完成 |
+| 2 | 策略边界与最小契约 | 100% | 100% | 已完成 |
+| 3 | 统一开仓生命周期 | 100% | 100% | 已完成 |
+| 4 | 统一平仓生命周期 | 100% | 100% | 已完成 |
+| 5 | 保护单执行与管理 | 100% | 100% | 已完成 |
+| 6 | 订单、成交、账本和日志 | 84.7% | 80.7% | 进行中；生产 A-J/A-C 审计及迁移/数据规模验收待执行 |
+| 7 | 统一通知 | 0% | 0% | 未开始 |
+| 8 | 公共恢复与策略恢复 | 0% | 0% | 未开始 |
+| 9 | 后端策略隔离收口 | 0% | 0% | 未开始 |
+| 10 | UI 适配 | 0% | 0% | 未开始 |
+| 11 | 全量测试与上线验收 | 0% | 0% | 未开始 |
+
+下一步：整理生产只读审计的结果记录模板和阻断项分类标准，明确每组查询的空结果/非空结果含义；在取得真实目标库输出前，阶段六生产验收不签字，阶段七至十一不启动。
