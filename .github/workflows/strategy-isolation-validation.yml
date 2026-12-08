@@ -176,6 +176,14 @@ jobs:
             exit 99
           fi
           mysql --host=127.0.0.1 --user=root quantdb -e "ALTER TABLE quant_financial_event MODIFY COLUMN exchange_trade_id BIGINT NULL DEFAULT NULL"
+          mysql --host=127.0.0.1 --user=root quantdb -e "ALTER TABLE quant_financial_event ALTER COLUMN exchange_trade_id SET DEFAULT 0"
+          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_financial_event_trade_id_migration_preflight.sql > /tmp/quant-financial-event-trade-id-preflight-default-zero.out
+          if ! awk -F '\\t' '$1 == "EXCHANGE_TRADE_ID_COLUMN" && $3 == "BLOCK_COLUMN_DEFINITION" { blocked=1 } $1 == "MIGRATION_STATE" && $3 == "BLOCK_PARTIAL_OR_INVALID_STATE" { state=1 } END { exit !(blocked && state) }' /tmp/quant-financial-event-trade-id-preflight-default-zero.out; then
+            cat /tmp/quant-financial-event-trade-id-preflight-default-zero.out
+            echo "Financial event preflight failed to block a nullable trade-ID column with DEFAULT 0"
+            exit 101
+          fi
+          mysql --host=127.0.0.1 --user=root quantdb -e "ALTER TABLE quant_financial_event ALTER COLUMN exchange_trade_id SET DEFAULT NULL"
           mysql --host=127.0.0.1 --user=root quantdb <<'SQL'
           INSERT INTO quant_financial_event
               (id,credential_id,strategy_id,strategy_instance_id,symbol,event_type,amount,asset,
