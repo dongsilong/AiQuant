@@ -491,7 +491,7 @@ class TradingReconciliationTransactionTest {
             var reconcile = org.mockito.ArgumentCaptor.forClass(org.dromara.quant.reconcile.domain.QuantReconcileRecord.class);
             verify(records).insert(reconcile.capture());
             assertEquals("DEGRADED", reconcile.getValue().getResult());
-            assertTrue(reconcile.getValue().getDetailJson().contains("\\"financialLedgerConflict\\":true"));
+            assertTrue(reconcile.getValue().getDetailJson().contains("\"financialLedgerConflict\":true"));
         } finally {
             reconciliation.shutdownPositionSnapshotRetries();
         }
