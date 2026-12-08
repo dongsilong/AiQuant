@@ -2674,7 +2674,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         }
         StrategyContext context = buildContext(runtime, price, event);
         EntryMaSnapshot decisionMaSnapshot = runtime.entryMa.snapshot();
-        StrategySlopeEvaluation decisionSlope = runtime.plugin instanceof KlineSlopeRateStrategy
+        StrategySlopeEvaluation decisionSlope = runtime.plugin.supportsSlopeTelemetry()
             ? runtime.plugin.evaluateSlope(context, runtime.params) : null;
         if (decisionLogs != null && runtime.plugin.supportsSlopeTelemetry()) {
             if (decisionSlope == null || !decisionSlope.entryApproved()) {
