@@ -16,6 +16,7 @@ BEGIN
     DECLARE v_identity_nullable VARCHAR(3);
     DECLARE v_identity_charset VARCHAR(64);
     DECLARE v_identity_collation VARCHAR(64);
+    DECLARE v_identity_length INT DEFAULT 0;
     DECLARE v_amount_needs_change BOOLEAN DEFAULT FALSE;
     DECLARE v_identity_needs_change BOOLEAN DEFAULT FALSE;
     DECLARE v_lossy_amount_rows BIGINT DEFAULT 0;
@@ -74,13 +75,15 @@ BEGIN
 
     IF v_identity_nullable <> 'NO'
        OR v_identity_charset <> 'utf8mb4'
-       OR v_identity_collation <> 'utf8mb4_0900_ai_ci'
+       OR v_identity_collation NOT IN ('utf8mb4_general_ci', 'utf8mb4_0900_ai_ci')
        OR v_identity_type NOT LIKE 'varchar(%)' THEN
         SIGNAL SQLSTATE '45000'
             SET MESSAGE_TEXT = 'quant_financial_event.event_identity_key has an unsupported definition';
     END IF;
 
-    IF CAST(SUBSTRING(v_identity_type, 9, CHAR_LENGTH(v_identity_type) - 9) AS UNSIGNED) = 160 THEN
+    SET v_identity_length = CAST(SUBSTRING(v_identity_type, 9, CHAR_LENGTH(v_identity_type) - 9) AS UNSIGNED);
+
+    IF v_identity_length = 160 AND v_identity_collation = 'utf8mb4_0900_ai_ci' THEN
         SET v_identity_needs_change = FALSE;
     ELSE
         SET v_identity_needs_change = TRUE;
