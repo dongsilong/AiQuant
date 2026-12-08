@@ -150,7 +150,7 @@ jobs:
             exit 106
           }
           mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_financial_event_trade_id_migration_preflight.sql > /tmp/quant-financial-event-trade-id-preflight-before.out
-          if ! awk -F '\\t' '$1 == "MIGRATION_STATE" && $3 == "READY_TO_MIGRATE" { ready=1 } END { exit !ready }' /tmp/quant-financial-event-trade-id-preflight-before.out; then
+          if ! awk -F '\t' '$1 == "MIGRATION_STATE" && $3 == "READY_TO_MIGRATE" { ready=1 } END { exit !ready }' /tmp/quant-financial-event-trade-id-preflight-before.out; then
             cat /tmp/quant-financial-event-trade-id-preflight-before.out
             echo "Financial event trade-ID preflight did not classify the clean old schema as ready"
             exit 96
@@ -169,7 +169,7 @@ jobs:
           sleep 35
           mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_financial_event_trade_id_migration_preflight.sql > /tmp/quant-financial-event-trade-id-preflight-unrelated-transaction.out
           wait "$unrelated_transaction_pid"
-          if ! awk -F '\\t' '$1 == "LONG_RUNNING_TABLE_TRANSACTIONS" && $3 == "OK" { ok=1 } END { exit !ok }' /tmp/quant-financial-event-trade-id-preflight-unrelated-transaction.out; then
+          if ! awk -F '\t' '$1 == "LONG_RUNNING_TABLE_TRANSACTIONS" && $3 == "OK" { ok=1 } END { exit !ok }' /tmp/quant-financial-event-trade-id-preflight-unrelated-transaction.out; then
             cat /tmp/quant-financial-event-trade-id-preflight-unrelated-transaction.out
             echo "Unrelated long-running transaction must not block financial event migration"
             exit 102
@@ -181,20 +181,20 @@ jobs:
           sleep 35
           mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_financial_event_trade_id_migration_preflight.sql > /tmp/quant-financial-event-trade-id-preflight-target-transaction.out
           wait "$target_transaction_pid"
-          if ! awk -F '\\t' '$1 == "LONG_RUNNING_TABLE_TRANSACTIONS" && $3 == "BLOCK_LONG_RUNNING_TABLE_TRANSACTIONS" { blocked=1 } END { exit !blocked }' /tmp/quant-financial-event-trade-id-preflight-target-transaction.out; then
+          if ! awk -F '\t' '$1 == "LONG_RUNNING_TABLE_TRANSACTIONS" && $3 == "BLOCK_LONG_RUNNING_TABLE_TRANSACTIONS" { blocked=1 } END { exit !blocked }' /tmp/quant-financial-event-trade-id-preflight-target-transaction.out; then
             cat /tmp/quant-financial-event-trade-id-preflight-target-transaction.out
             echo "Long-running transaction holding financial event metadata lock must block migration"
             exit 103
           fi
           mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_financial_event_trade_id_migration_preflight.sql > /tmp/quant-financial-event-trade-id-preflight.out
-          if ! awk -F '\\t' '$1 == "TABLE_ENGINE" && $3 == "OK" { engine=1 } $1 == "EXCHANGE_TRADE_ID_COLUMN" && $3 == "OK" { column=1 } $1 == "TRADE_ID_INDEX" && $3 == "OK" { idx=1 } $1 == "MIGRATION_STATE" && $3 == "ALREADY_MIGRATED" { state=1 } $1 == "PENDING_METADATA_LOCKS" && $3 == "OK" { mdl=1 } $1 == "LONG_RUNNING_TABLE_TRANSACTIONS" && $3 == "OK" { trx=1 } END { exit !(engine && column && idx && state && mdl && trx) }' /tmp/quant-financial-event-trade-id-preflight.out; then
+          if ! awk -F '\t' '$1 == "TABLE_ENGINE" && $3 == "OK" { engine=1 } $1 == "EXCHANGE_TRADE_ID_COLUMN" && $3 == "OK" { column=1 } $1 == "TRADE_ID_INDEX" && $3 == "OK" { idx=1 } $1 == "MIGRATION_STATE" && $3 == "ALREADY_MIGRATED" { state=1 } $1 == "PENDING_METADATA_LOCKS" && $3 == "OK" { mdl=1 } $1 == "LONG_RUNNING_TABLE_TRANSACTIONS" && $3 == "OK" { trx=1 } END { exit !(engine && column && idx && state && mdl && trx) }' /tmp/quant-financial-event-trade-id-preflight.out; then
             cat /tmp/quant-financial-event-trade-id-preflight.out
             echo "Financial event trade-ID migration preflight fixture did not pass"
             exit 95
           fi
           mysql --host=127.0.0.1 --user=root quantdb -e "ALTER TABLE quant_financial_event DROP INDEX idx_quant_financial_event_trade"
           mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_financial_event_trade_id_migration_preflight.sql > /tmp/quant-financial-event-trade-id-preflight-partial.out
-          if ! awk -F '\\t' '$1 == "MIGRATION_STATE" && $3 == "BLOCK_PARTIAL_OR_INVALID_STATE" { blocked=1 } END { exit !blocked }' /tmp/quant-financial-event-trade-id-preflight-partial.out; then
+          if ! awk -F '\t' '$1 == "MIGRATION_STATE" && $3 == "BLOCK_PARTIAL_OR_INVALID_STATE" { blocked=1 } END { exit !blocked }' /tmp/quant-financial-event-trade-id-preflight-partial.out; then
             cat /tmp/quant-financial-event-trade-id-preflight-partial.out
             echo "Financial event trade-ID preflight failed to block a partial migration state"
             exit 97
@@ -202,7 +202,7 @@ jobs:
           mysql --host=127.0.0.1 --user=root quantdb -e "ALTER TABLE quant_financial_event ADD INDEX idx_quant_financial_event_trade (credential_id,exchange_trade_id,symbol)"
           mysql --host=127.0.0.1 --user=root quantdb -e "ALTER TABLE quant_financial_event DROP INDEX idx_quant_financial_event_trade, ADD UNIQUE INDEX idx_quant_financial_event_trade (credential_id,exchange_trade_id,symbol)"
           mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_financial_event_trade_id_migration_preflight.sql > /tmp/quant-financial-event-trade-id-preflight-unique.out
-          if ! awk -F '\\t' '$1 == "TRADE_ID_INDEX" && $3 == "BLOCK_INDEX_DEFINITION" { blocked=1 } $1 == "MIGRATION_STATE" && $3 == "BLOCK_PARTIAL_OR_INVALID_STATE" { state=1 } END { exit !(blocked && state) }' /tmp/quant-financial-event-trade-id-preflight-unique.out; then
+          if ! awk -F '\t' '$1 == "TRADE_ID_INDEX" && $3 == "BLOCK_INDEX_DEFINITION" { blocked=1 } $1 == "MIGRATION_STATE" && $3 == "BLOCK_PARTIAL_OR_INVALID_STATE" { state=1 } END { exit !(blocked && state) }' /tmp/quant-financial-event-trade-id-preflight-unique.out; then
             cat /tmp/quant-financial-event-trade-id-preflight-unique.out
             echo "Financial event preflight failed to block a unique index with the required name"
             exit 98
@@ -210,7 +210,7 @@ jobs:
           mysql --host=127.0.0.1 --user=root quantdb -e "ALTER TABLE quant_financial_event DROP INDEX idx_quant_financial_event_trade, ADD INDEX idx_quant_financial_event_trade (credential_id,exchange_trade_id,symbol)"
           mysql --host=127.0.0.1 --user=root quantdb -e "ALTER TABLE quant_financial_event ALTER INDEX idx_quant_financial_event_trade INVISIBLE"
           mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_financial_event_trade_id_migration_preflight.sql > /tmp/quant-financial-event-trade-id-preflight-invisible.out
-          if ! awk -F '\\t' '$1 == "TRADE_ID_INDEX" && $3 == "BLOCK_INDEX_DEFINITION" { blocked=1 } $1 == "MIGRATION_STATE" && $3 == "BLOCK_PARTIAL_OR_INVALID_STATE" { state=1 } END { exit !(blocked && state) }' /tmp/quant-financial-event-trade-id-preflight-invisible.out; then
+          if ! awk -F '\t' '$1 == "TRADE_ID_INDEX" && $3 == "BLOCK_INDEX_DEFINITION" { blocked=1 } $1 == "MIGRATION_STATE" && $3 == "BLOCK_PARTIAL_OR_INVALID_STATE" { state=1 } END { exit !(blocked && state) }' /tmp/quant-financial-event-trade-id-preflight-invisible.out; then
             cat /tmp/quant-financial-event-trade-id-preflight-invisible.out
             echo "Financial event preflight failed to block an INVISIBLE trade-ID index"
             exit 100
@@ -218,7 +218,7 @@ jobs:
           mysql --host=127.0.0.1 --user=root quantdb -e "ALTER TABLE quant_financial_event ALTER INDEX idx_quant_financial_event_trade VISIBLE"
           mysql --host=127.0.0.1 --user=root quantdb -e "ALTER TABLE quant_financial_event MODIFY COLUMN exchange_trade_id BIGINT UNSIGNED NULL DEFAULT NULL"
           mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_financial_event_trade_id_migration_preflight.sql > /tmp/quant-financial-event-trade-id-preflight-unsigned.out
-          if ! awk -F '\\t' '$1 == "EXCHANGE_TRADE_ID_COLUMN" && $3 == "BLOCK_COLUMN_DEFINITION" { blocked=1 } $1 == "MIGRATION_STATE" && $3 == "BLOCK_PARTIAL_OR_INVALID_STATE" { state=1 } END { exit !(blocked && state) }' /tmp/quant-financial-event-trade-id-preflight-unsigned.out; then
+          if ! awk -F '\t' '$1 == "EXCHANGE_TRADE_ID_COLUMN" && $3 == "BLOCK_COLUMN_DEFINITION" { blocked=1 } $1 == "MIGRATION_STATE" && $3 == "BLOCK_PARTIAL_OR_INVALID_STATE" { state=1 } END { exit !(blocked && state) }' /tmp/quant-financial-event-trade-id-preflight-unsigned.out; then
             cat /tmp/quant-financial-event-trade-id-preflight-unsigned.out
             echo "Financial event preflight failed to block an UNSIGNED trade-ID column"
             exit 99
@@ -226,7 +226,7 @@ jobs:
           mysql --host=127.0.0.1 --user=root quantdb -e "ALTER TABLE quant_financial_event MODIFY COLUMN exchange_trade_id BIGINT NULL DEFAULT NULL"
           mysql --host=127.0.0.1 --user=root quantdb -e "ALTER TABLE quant_financial_event ALTER COLUMN exchange_trade_id SET DEFAULT 0"
           mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_financial_event_trade_id_migration_preflight.sql > /tmp/quant-financial-event-trade-id-preflight-default-zero.out
-          if ! awk -F '\\t' '$1 == "EXCHANGE_TRADE_ID_COLUMN" && $3 == "BLOCK_COLUMN_DEFINITION" { blocked=1 } $1 == "MIGRATION_STATE" && $3 == "BLOCK_PARTIAL_OR_INVALID_STATE" { state=1 } END { exit !(blocked && state) }' /tmp/quant-financial-event-trade-id-preflight-default-zero.out; then
+          if ! awk -F '\t' '$1 == "EXCHANGE_TRADE_ID_COLUMN" && $3 == "BLOCK_COLUMN_DEFINITION" { blocked=1 } $1 == "MIGRATION_STATE" && $3 == "BLOCK_PARTIAL_OR_INVALID_STATE" { state=1 } END { exit !(blocked && state) }' /tmp/quant-financial-event-trade-id-preflight-default-zero.out; then
             cat /tmp/quant-financial-event-trade-id-preflight-default-zero.out
             echo "Financial event preflight failed to block a nullable trade-ID column with DEFAULT 0"
             exit 101
@@ -303,7 +303,7 @@ jobs:
               (6,2,NULL,NULL,'BTCUSDT','REALIZED_PNL',0.05,'USDT',9006,-1,'invalid trade ID','2026-12-06 00:05:00','2026-12-06 00:05:01','T:REALIZED_PNL:9006');
           SQL
           mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_financial_event_trade_attribution_audit.sql > /tmp/quant-financial-event-attribution-invalid-trade-id.out
-          if ! awk -F '\\t' '$1 == "C:NON_POSITIVE_EXCHANGE_TRADE_ID" { count++; if ($5+0 > 0) invalid=1 } END { exit !(count == 2 && !invalid) }' /tmp/quant-financial-event-attribution-invalid-trade-id.out; then
+          if ! awk -F '\t' '$1 == "C:NON_POSITIVE_EXCHANGE_TRADE_ID" { count++; if ($5+0 > 0) invalid=1 } END { exit !(count == 2 && !invalid) }' /tmp/quant-financial-event-attribution-invalid-trade-id.out; then
             cat /tmp/quant-financial-event-attribution-invalid-trade-id.out
             echo "Financial event audit failed to identify zero/negative exchange trade IDs"
             exit 102
@@ -325,14 +325,14 @@ jobs:
             exit 72
           fi
           test "$(grep -c 'DECIMAL_CONVERSION_REQUIRES_DATA_CHECK' /tmp/quant-strategy-fill-precision-safe.out)" = "8" || { cat /tmp/quant-strategy-fill-precision-safe.out; echo "Expected eight DECIMAL(20,8) to DECIMAL(20,10) conversion checks"; exit 73; }
-          test "$(awk -F '\\t' 'NF == 4 { rows++; if ($3+0 != 0) bad++ } END { if (rows != 8 || bad != 0) exit 1; print bad+0 }' /tmp/quant-strategy-fill-precision-safe.out)" = "0" || { cat /tmp/quant-strategy-fill-precision-safe.out; echo "Safe financial precision fixture must have eight zero-loss rows"; exit 74; }
+          test "$(awk -F '\t' 'NF == 4 { rows++; if ($3+0 != 0) bad++ } END { if (rows != 8 || bad != 0) exit 1; print bad+0 }' /tmp/quant-strategy-fill-precision-safe.out)" = "0" || { cat /tmp/quant-strategy-fill-precision-safe.out; echo "Safe financial precision fixture must have eight zero-loss rows"; exit 74; }
 
           mysql --host=127.0.0.1 --user=root quantdb -e "UPDATE quant_strategy_fill_journal SET quantity=10000000000.00000000 WHERE id=1"
           if ! mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_strategy_fill_financial_precision_preflight.sql > /tmp/quant-strategy-fill-precision-overflow.out; then
             echo "Strategy fill financial precision overflow preflight failed"
             exit 75
           fi
-          if ! awk -F '\\t' '$1 == "quant_strategy_fill_journal" && $2 == "quantity" && $3+0 == 1 { found=1 } END { exit !found }' /tmp/quant-strategy-fill-precision-overflow.out; then
+          if ! awk -F '\t' '$1 == "quant_strategy_fill_journal" && $2 == "quantity" && $3+0 == 1 { found=1 } END { exit !found }' /tmp/quant-strategy-fill-precision-overflow.out; then
             cat /tmp/quant-strategy-fill-precision-overflow.out
             echo "Financial precision preflight did not detect DECIMAL(20,8) integer overflow when narrowing to DECIMAL(20,10)"
             exit 76
@@ -365,7 +365,7 @@ jobs:
             echo "Restored strategy fill financial precision preflight failed"
             exit 81
           fi
-          test "$(awk -F '\\t' 'NF == 4 { rows++; if ($3+0 != 0) bad++ } END { if (rows != 8 || bad != 0) exit 1; print bad+0 }' /tmp/quant-strategy-fill-precision-restored.out)" = "0" || { cat /tmp/quant-strategy-fill-precision-restored.out; echo "Restored financial precision fixture should return zero lossy rows"; exit 82; }
+          test "$(awk -F '\t' 'NF == 4 { rows++; if ($3+0 != 0) bad++ } END { if (rows != 8 || bad != 0) exit 1; print bad+0 }' /tmp/quant-strategy-fill-precision-restored.out)" = "0" || { cat /tmp/quant-strategy-fill-precision-restored.out; echo "Restored financial precision fixture should return zero lossy rows"; exit 82; }
 
           mysql --host=127.0.0.1 --user=root quantdb < script/sql/quant/V20261207_01__strategy_fill_financial_precision.sql
           test "$(mysql --host=127.0.0.1 --user=root --batch --skip-column-names quantdb -e "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='quantdb' AND ((table_name='quant_strategy_fill_journal' AND column_name IN ('quantity','price','commission','realized_pnl')) OR (table_name='quant_strategy_fill_allocation' AND column_name IN ('allocated_qty','allocated_price','allocated_fee','realized_pnl'))) AND LOWER(column_type)='decimal(20,10)'")" = "8"
@@ -392,7 +392,7 @@ jobs:
           fi
           mysql --host=127.0.0.1 --user=root quantdb -e "UPDATE quant_strategy_fill_journal SET attribution_status='CONFLICT', status_reason='CI conflict with existing allocation' WHERE id=1"
           mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_fill_ledger_read_only_audit.sql > /tmp/quant-fill-ledger-conflict-with-existing-allocation.out
-          if ! awk -F '\\t' '$1 == "2" && $2 == "BTCUSDT" && $3 == "101" && $4 == "202" && $5 == "CONFLICT" && $7 == "3" && $8 == "4" && $9 == "3" && $10 == "4" && $11 == "CONFLICT_WITH_EXISTING_STRATEGY_ALLOCATION" { found=1 } END { exit !found }' /tmp/quant-fill-ledger-conflict-with-existing-allocation.out; then
+          if ! awk -F '\t' '$1 == "2" && $2 == "BTCUSDT" && $3 == "101" && $4 == "202" && $5 == "CONFLICT" && $7 == "3" && $8 == "4" && $9 == "3" && $10 == "4" && $11 == "CONFLICT_WITH_EXISTING_STRATEGY_ALLOCATION" { found=1 } END { exit !found }' /tmp/quant-fill-ledger-conflict-with-existing-allocation.out; then
             cat /tmp/quant-fill-ledger-conflict-with-existing-allocation.out
             echo "Conflict journal with an existing main-ledger strategy owner/allocation was not surfaced"
             exit 103
@@ -400,7 +400,7 @@ jobs:
           mysql --host=127.0.0.1 --user=root quantdb -e "UPDATE quant_strategy_fill_journal SET attribution_status='ATTRIBUTED', status_reason=NULL WHERE id=1"
           mysql --host=127.0.0.1 --user=root quantdb -e "UPDATE quant_strategy_fill_allocation SET allocated_fee_asset='BNB' WHERE credential_id=2 AND symbol='BTCUSDT' AND exchange_trade_id=101"
           mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_fill_ledger_read_only_audit.sql > /tmp/quant-fill-ledger-fee-asset-mismatch.out
-          if ! awk -F '\\t' '$1 == "2" && $2 == "BTCUSDT" && $3 == "101" && $14 == "USDT" && $15 == "BNB" { found=1 } END { exit !found }' /tmp/quant-fill-ledger-fee-asset-mismatch.out; then
+          if ! awk -F '\t' '$1 == "2" && $2 == "BTCUSDT" && $3 == "101" && $14 == "USDT" && $15 == "BNB" { found=1 } END { exit !found }' /tmp/quant-fill-ledger-fee-asset-mismatch.out; then
             cat /tmp/quant-fill-ledger-fee-asset-mismatch.out
             echo "Per-fill audit did not detect a commission-asset mismatch"
             exit 83
@@ -471,7 +471,7 @@ jobs:
               (2,2,'BTCUSDT',103,'PENDING_FACTS','2026-12-06 00:02:00.000','2026-12-06 00:02:00.000');
           SQL
           mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_fill_ledger_read_only_audit.sql > /tmp/quant-fill-ledger-missing-facts.out
-          if ! awk -F '\\t' '$1 == "PENDING_FACTS" && $2 == 1 && $3 == 1 && $4 == 1 && $5 == 1 && $6 == 1 && $7 == 1 { found=1 } END { exit !found }' /tmp/quant-fill-ledger-missing-facts.out; then
+          if ! awk -F '\t' '$1 == "PENDING_FACTS" && $2 == 1 && $3 == 1 && $4 == 1 && $5 == 1 && $6 == 1 && $7 == 1 { found=1 } END { exit !found }' /tmp/quant-fill-ledger-missing-facts.out; then
             cat /tmp/quant-fill-ledger-missing-facts.out
             echo "Raw fill backlog audit did not count missing quantity, price, commission, commission asset and realized PnL"
             exit 84
@@ -479,7 +479,7 @@ jobs:
 
           mysql --host=127.0.0.1 --user=root quantdb -e "UPDATE quant_strategy_fill_journal SET price=101 WHERE id=1"
           mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_fill_ledger_read_only_audit.sql > /tmp/quant-fill-ledger-journal-fact-mismatch.out
-          if ! awk -F '\\t' '$1 == "2" && $2 == "BTCUSDT" && $3 == "101" && $6+0 == 101 && $7+0 == 100 { found=1 } END { exit !found }' /tmp/quant-fill-ledger-journal-fact-mismatch.out; then
+          if ! awk -F '\t' '$1 == "2" && $2 == "BTCUSDT" && $3 == "101" && $6+0 == 101 && $7+0 == 100 { found=1 } END { exit !found }' /tmp/quant-fill-ledger-journal-fact-mismatch.out; then
             cat /tmp/quant-fill-ledger-journal-fact-mismatch.out
             echo "ATTRIBUTED journal/main-ledger price mismatch was not detected"
             exit 85
@@ -495,7 +495,7 @@ jobs:
               (4,2,3,4,'BTCUSDT',105,405,'BUY','BOTH',1,103,0,0,0,'2026-12-06 00:04:00','USDT');
           SQL
           mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_fill_ledger_read_only_audit.sql > /tmp/quant-fill-ledger-owned-without-allocation.out
-          if ! awk -F '\\t' '$1 == "2" && $2 == "3" && $3 == "NULL" && $4 == "BTCUSDT" && $5 == "104" && $12 == "PARTIAL_STRATEGY_OWNERSHIP" { partial=1 } $1 == "2" && $2 == "3" && $3 == "4" && $4 == "BTCUSDT" && $5 == "105" && $12 == "MISSING_STRATEGY_ALLOCATION" { missing=1 } END { exit !(partial && missing) }' /tmp/quant-fill-ledger-owned-without-allocation.out; then
+          if ! awk -F '\t' '$1 == "2" && $2 == "3" && $3 == "NULL" && $4 == "BTCUSDT" && $5 == "104" && $12 == "PARTIAL_STRATEGY_OWNERSHIP" { partial=1 } $1 == "2" && $2 == "3" && $3 == "4" && $4 == "BTCUSDT" && $5 == "105" && $12 == "MISSING_STRATEGY_ALLOCATION" { missing=1 } END { exit !(partial && missing) }' /tmp/quant-fill-ledger-owned-without-allocation.out; then
             cat /tmp/quant-fill-ledger-owned-without-allocation.out
             echo "Main-ledger strategy fills without exact allocation were not correctly classified"
             exit 86
@@ -514,7 +514,7 @@ jobs:
               (4,2,'ETHUSDT',101,'CAPTURED','2026-12-06 00:06:00.000','2026-12-06 00:06:00.000');
           SQL
           mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_fill_ledger_read_only_audit.sql > /tmp/quant-fill-ledger-orphan-and-collision.out
-          if ! awk -F '\\t' '$1 == "2" && $2 == "3" && $3 == "4" && $4 == "BTCUSDT" && $5 == "106" && $6 == "406" { orphan=1 } $1 == "E:MAIN_LEDGER_FILL_IDENTITY_INDEX" && $3 == "OK_SYMBOL_SCOPED_UNIQUE_INDEX" { identity=1 } END { exit !(orphan && identity) }' /tmp/quant-fill-ledger-orphan-and-collision.out; then
+          if ! awk -F '\t' '$1 == "2" && $2 == "3" && $3 == "4" && $4 == "BTCUSDT" && $5 == "106" && $6 == "406" { orphan=1 } $1 == "E:MAIN_LEDGER_FILL_IDENTITY_INDEX" && $3 == "OK_SYMBOL_SCOPED_UNIQUE_INDEX" { identity=1 } END { exit !(orphan && identity) }' /tmp/quant-fill-ledger-orphan-and-collision.out; then
             cat /tmp/quant-fill-ledger-orphan-and-collision.out
             echo "Allocation orphan audit or symbol-scoped main-ledger identity check failed"
             exit 87
@@ -697,7 +697,7 @@ jobs:
             echo "Generation schema compatibility preflight SQL failed"
             exit 51
           fi
-          if ! awk -F '\\t' '$1 == "quant_trade_cycle_scope" && $2 == "active_projection_generation" && $3 == "bigint" && $4 == "varchar(64)" && $9 == "BLOCK_SCHEMA_MISMATCH" { bad_type=1 } $1 == "quant_trade_cycle_scope" && $2 == "next_projection_generation" && $7 == "1" && $8 == "0" && $9 == "BLOCK_SCHEMA_MISMATCH" { bad_default=1 } END { exit !(bad_type && bad_default) }' /tmp/quant-trade-cycle-generation-preflight-schema-mismatch.out; then
+          if ! awk -F '\t' '$1 == "quant_trade_cycle_scope" && $2 == "active_projection_generation" && $3 == "bigint" && $4 == "varchar(64)" && $9 == "BLOCK_SCHEMA_MISMATCH" { bad_type=1 } $1 == "quant_trade_cycle_scope" && $2 == "next_projection_generation" && $7 == "1" && $8 == "0" && $9 == "BLOCK_SCHEMA_MISMATCH" { bad_default=1 } END { exit !(bad_type && bad_default) }' /tmp/quant-trade-cycle-generation-preflight-schema-mismatch.out; then
             cat /tmp/quant-trade-cycle-generation-preflight-schema-mismatch.out
             echo "Generation schema preflight did not block wrong column type and default"
             exit 52
@@ -705,7 +705,7 @@ jobs:
           test "$(grep -c 'BLOCK_SCHEMA_MISMATCH' /tmp/quant-trade-cycle-generation-preflight-schema-mismatch.out)" = "2"
           test "$(grep -c 'BLOCK_INDEX_MISMATCH' /tmp/quant-trade-cycle-generation-preflight-schema-mismatch.out)" = "4"
           test "$(grep -c 'BLOCK_UNIQUENESS_GUARD' /tmp/quant-trade-cycle-generation-preflight-schema-mismatch.out)" = "2" || { cat /tmp/quant-trade-cycle-generation-preflight-schema-mismatch.out; echo "Malformed same-name generation unique indexes must block migration even while legacy indexes exist"; exit 73; }
-          if ! awk -F '\\t' '$1 == "quant_trade_cycle" && $2 == "uk_quant_trade_cycle_generation_key" && $3 == "0" && $4 == "1" && $9 == "BLOCK_INDEX_MISMATCH" { cycle_unique=1 } $1 == "quant_trade_cycle" && $2 == "idx_quant_trade_cycle_active_opened" && $3 == "1" && $4 == "0" && $9 == "BLOCK_INDEX_MISMATCH" { cycle_lookup=1 } $1 == "quant_trade_cycle_fill" && $2 == "uk_quant_trade_cycle_fill_generation" && $3 == "0" && $4 == "1" && $9 == "BLOCK_INDEX_MISMATCH" { fill_unique=1 } $1 == "quant_trade_cycle_fill" && $2 == "idx_quant_trade_cycle_fill_generation_cycle" && $6 == "cycle_id,trade_time,id" && $9 == "BLOCK_INDEX_MISMATCH" { fill_lookup=1 } END { exit !(cycle_unique && cycle_lookup && fill_unique && fill_lookup) }' /tmp/quant-trade-cycle-generation-preflight-schema-mismatch.out; then
+          if ! awk -F '\t' '$1 == "quant_trade_cycle" && $2 == "uk_quant_trade_cycle_generation_key" && $3 == "0" && $4 == "1" && $9 == "BLOCK_INDEX_MISMATCH" { cycle_unique=1 } $1 == "quant_trade_cycle" && $2 == "idx_quant_trade_cycle_active_opened" && $3 == "1" && $4 == "0" && $9 == "BLOCK_INDEX_MISMATCH" { cycle_lookup=1 } $1 == "quant_trade_cycle_fill" && $2 == "uk_quant_trade_cycle_fill_generation" && $3 == "0" && $4 == "1" && $9 == "BLOCK_INDEX_MISMATCH" { fill_unique=1 } $1 == "quant_trade_cycle_fill" && $2 == "idx_quant_trade_cycle_fill_generation_cycle" && $6 == "cycle_id,trade_time,id" && $9 == "BLOCK_INDEX_MISMATCH" { fill_lookup=1 } END { exit !(cycle_unique && cycle_lookup && fill_unique && fill_lookup) }' /tmp/quant-trade-cycle-generation-preflight-schema-mismatch.out; then
             cat /tmp/quant-trade-cycle-generation-preflight-schema-mismatch.out
             echo "Generation schema preflight did not detect same-name index uniqueness or column mismatches"
             exit 53
@@ -791,7 +791,7 @@ jobs:
             echo "Row-version-limit migration preflight SQL failed to execute"
             exit 47
           fi
-          if ! awk -F '\\t' '$1 == "quant_trade_cycle_scope" && $2 == "64" && $3 == "6" && $4 == "0" && $5 == "6" && $6 == "70" && $7 == "BLOCK" { found=1 } END { exit !found }' /tmp/quant-trade-cycle-generation-preflight-row-version-limit.out; then
+          if ! awk -F '\t' '$1 == "quant_trade_cycle_scope" && $2 == "64" && $3 == "6" && $4 == "0" && $5 == "6" && $6 == "70" && $7 == "BLOCK" { found=1 } END { exit !found }' /tmp/quant-trade-cycle-generation-preflight-row-version-limit.out; then
             cat /tmp/quant-trade-cycle-generation-preflight-row-version-limit.out
             echo "Generation preflight did not block 64 existing INSTANT row versions plus six required columns"
             exit 48
@@ -825,7 +825,7 @@ jobs:
             echo "Interrupted generation preflight SQL failed"
             exit 75
           fi
-          if ! awk -F '\\t' '$1 == "quant_trade_cycle" && $NF == "GUARDED_BY_GENERATION_UNIQUE" { cycle=1 } $1 == "quant_trade_cycle_fill" && $NF == "GUARDED_BY_LEGACY_UNIQUE" { fill=1 } END { exit !(cycle && fill) }' /tmp/quant-trade-cycle-generation-preflight-interrupted.out; then
+          if ! awk -F '\t' '$1 == "quant_trade_cycle" && $NF == "GUARDED_BY_GENERATION_UNIQUE" { cycle=1 } $1 == "quant_trade_cycle_fill" && $NF == "GUARDED_BY_LEGACY_UNIQUE" { fill=1 } END { exit !(cycle && fill) }' /tmp/quant-trade-cycle-generation-preflight-interrupted.out; then
             cat /tmp/quant-trade-cycle-generation-preflight-interrupted.out
             echo "Interrupted migration did not retain a valid unique guard on both projection tables"
             exit 76
@@ -846,7 +846,7 @@ jobs:
             echo "Post-migration generation preflight reported an incompatible or missing object"
             exit 55
           fi
-          if ! test "$(awk -F '\\t' '$NF == "OK" { rows++ } END { print rows+0 }' /tmp/quant-trade-cycle-generation-preflight-after-migration.out)" = "16"; then
+          if ! test "$(awk -F '\t' '$NF == "OK" { rows++ } END { print rows+0 }' /tmp/quant-trade-cycle-generation-preflight-after-migration.out)" = "16"; then
             cat /tmp/quant-trade-cycle-generation-preflight-after-migration.out
             echo "Post-migration preflight expected 3 row-version, 8 column-contract and 5 index-contract OK rows"
             exit 56
