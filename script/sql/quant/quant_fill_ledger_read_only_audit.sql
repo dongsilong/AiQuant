@@ -166,6 +166,26 @@ SELECT
                   AND non_unique = 0
                 GROUP BY index_name
             ) current_indexes
+            WHERE index_name = 'uk_quant_trade'
+              AND index_columns = 'credential_id,exchange_trade_id'
+              AND non_unique = 0
+              AND index_type = 'BTREE'
+              AND is_visible = 'YES'
+        ) THEN 'READY_TO_MIGRATE_EXPECTED_LEGACY_INDEX'
+        WHEN EXISTS (
+            SELECT 1
+            FROM (
+                SELECT index_name,
+                       GROUP_CONCAT(column_name ORDER BY seq_in_index SEPARATOR ',') AS index_columns,
+                       MAX(non_unique) AS non_unique,
+                       MAX(index_type) AS index_type,
+                       MAX(is_visible) AS is_visible
+                FROM information_schema.statistics
+                WHERE table_schema = DATABASE()
+                  AND table_name = 'quant_trade'
+                  AND non_unique = 0
+                GROUP BY index_name
+            ) current_indexes
             WHERE index_columns = 'credential_id,symbol,exchange_trade_id'
               AND non_unique = 0
               AND index_type = 'BTREE'
