@@ -2,6 +2,14 @@
 -- Existing rows are generation 0; the first staging attempt uses generation 1.
 -- This migration only prepares schema. Readers/writers must not use non-active generations
 -- until the generation-aware query and projection services have been deployed.
+--
+-- Deployment must be a coordinated stop-and-replace, not a rolling mixed-version rollout:
+-- 1. Stop every old application instance, including trade-cycle readers and projection workers.
+-- 2. Apply this migration while no old-version reader/writer can access these tables.
+-- 3. Deploy the generation-aware application to every instance, then start the new version.
+-- 4. Verify all instances run the new version before enabling normal traffic/schedulers.
+-- Legacy writers delete whole account-symbol scopes without generation filters and insert
+-- generation 0 by default; a legacy worker can therefore delete a newer active generation.
 
 DELIMITER $$
 DROP PROCEDURE IF EXISTS migrate_trade_cycle_projection_generation_v1$$
