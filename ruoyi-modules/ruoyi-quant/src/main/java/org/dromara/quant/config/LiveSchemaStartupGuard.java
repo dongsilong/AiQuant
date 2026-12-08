@@ -91,10 +91,10 @@ public class LiveSchemaStartupGuard implements ApplicationRunner {
         missingTables.removeAll(actualTables);
         var missingUnique = new java.util.TreeSet<>(UNIQUE);
         missingUnique.removeAll(actualUnique);
-        boolean missingEpoch = !leaseEpoch.contains("quant_strategy_runtime_lease|lease_epoch");
-        boolean missingEntryGuardType = !entryGuardColumns.contains("quant_strategy_entry_guard|guard_type");
+        boolean missingEpoch = !leaseEpoch.contains("quant_strategy_runtime_lease|lease_epoch|bigint|NO|1");
+        boolean missingEntryGuardType = !entryGuardColumns.contains("quant_strategy_entry_guard|guard_type|varchar(16)|NO|ENTRY");
         boolean missingProtectionOwner = protectionOwnerColumns == null || !protectionOwnerColumns.containsAll(List.of("strategy_id", "strategy_instance_id"));
-        boolean missingPositionReturnRate = !positionReturnRateColumns.contains("maximum_return_rate");
+        boolean missingPositionReturnRate = !positionReturnRateColumns.contains("maximum_return_rate|decimal(32,16)|YES|<NULL>");
         var missingOrderBalanceSnapshotColumns = new java.util.TreeSet<>(ORDER_BALANCE_SNAPSHOT_COLUMNS);
         missingOrderBalanceSnapshotColumns.removeAll(orderBalanceSnapshotColumns);
         var missingPositionCycleKeyColumns = new java.util.TreeSet<>(POSITION_CYCLE_KEY_COLUMNS);
