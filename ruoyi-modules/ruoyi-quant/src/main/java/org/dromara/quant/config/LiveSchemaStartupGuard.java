@@ -139,7 +139,7 @@ public class LiveSchemaStartupGuard implements ApplicationRunner {
         missingPositionCycleKeyColumns.removeAll(positionCycleKeyColumns);
         boolean missingFinancialEventTradeId = !financialEventTradeIdColumns.contains("quant_financial_event|exchange_trade_id");
         boolean missingFinancialEventTradeIndex = !financialEventTradeIdIndexes.contains(
-            "quant_financial_event|1|credential_id,exchange_trade_id,symbol|BTREE|YES");
+            "quant_financial_event|1|credential_id,exchange_trade_id,symbol|BTREE|YES|0");
         var missingTradeCycleGenerationColumns = new java.util.TreeSet<>(TRADE_CYCLE_GENERATION_COLUMNS);
         missingTradeCycleGenerationColumns.removeAll(tradeCycleGenerationColumns);
         var missingTradeCycleGenerationIndexes = new java.util.TreeSet<>(TRADE_CYCLE_GENERATION_INDEXES);
