@@ -22,6 +22,7 @@ import java.util.List;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @Tag("dev")
@@ -130,6 +131,14 @@ class LiveSchemaContractMapperMySqlIntegrationTest {
                 KEY idx_quant_financial_event_trade (credential_id, exchange_trade_id, symbol)
             ) ENGINE=InnoDB
             """);
+        jdbc.execute("""
+            CREATE TABLE quant_trade (
+                credential_id BIGINT NOT NULL,
+                symbol VARCHAR(32) NOT NULL,
+                exchange_trade_id BIGINT NOT NULL,
+                UNIQUE KEY uk_quant_trade (credential_id, symbol, exchange_trade_id)
+            ) ENGINE=InnoDB
+            """);
 
         var configuration = new org.apache.ibatis.session.Configuration(
             new Environment("live-schema-contract-mysql-test", new JdbcTransactionFactory(), dataSource));
@@ -157,6 +166,7 @@ class LiveSchemaContractMapperMySqlIntegrationTest {
             var mapper = session.getMapper(LiveSchemaContractMapper.class);
             assertEquals(new HashSet<>(EXPECTED_COLUMNS), new HashSet<>(mapper.coreDependencyColumns()));
             assertEquals(new HashSet<>(EXPECTED_INDEXES), new HashSet<>(mapper.coreDependencyIndexes()));
+            assertTrue(mapper.uniqueContracts().contains("quant_trade|credential_id,symbol,exchange_trade_id"));
             assertEquals(List.of("quant_financial_event|exchange_trade_id"), mapper.financialEventTradeIdColumns());
             assertEquals(List.of("quant_financial_event|1|credential_id,exchange_trade_id,symbol|BTREE|YES"),
                 mapper.financialEventTradeIdIndexes());
@@ -172,6 +182,14 @@ class LiveSchemaContractMapperMySqlIntegrationTest {
                 "quant_risk_config|max_open_positions|bigint|NO|1"));
             assertTrue(mapper.coreDependencyIndexes().contains(
                 "quant_trade_history_collection_lease|idx_quant_trade_history_collection_lease_until|1|lease_until|BTREE|NO"));
+        }
+
+        jdbc.execute("ALTER TABLE quant_trade DROP INDEX uk_quant_trade, "
+            + "ADD UNIQUE INDEX uk_quant_trade (credential_id, exchange_trade_id)");
+        try (var session = sessionFactory.openSession()) {
+            var mapper = session.getMapper(LiveSchemaContractMapper.class);
+            assertFalse(mapper.uniqueContracts().contains("quant_trade|credential_id,symbol,exchange_trade_id"));
+            assertTrue(mapper.uniqueContracts().contains("quant_trade|credential_id,exchange_trade_id"));
         }
 
         jdbc.execute("ALTER TABLE quant_financial_event MODIFY exchange_trade_id BIGINT UNSIGNED NULL DEFAULT NULL");
