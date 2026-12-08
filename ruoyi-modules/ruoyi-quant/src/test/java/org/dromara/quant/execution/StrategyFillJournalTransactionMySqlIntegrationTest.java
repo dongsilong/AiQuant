@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.extension.spring.MybatisSqlSessionFactoryBean;
 import org.apache.ibatis.session.Configuration;
 import org.dromara.quant.account.domain.QuantTrade;
+import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.account.mapper.QuantTradeMapper;
 import org.dromara.quant.execution.mapper.StrategyFillAllocationMapper;
 import org.dromara.quant.execution.mapper.StrategyFillJournalMapper;
@@ -24,11 +25,13 @@ import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
+import java.sql.DriverManager;
 import java.time.LocalDateTime;
 import java.util.Objects;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
 @Tag("dev")
@@ -44,9 +47,7 @@ class StrategyFillJournalTransactionMySqlIntegrationTest {
 
     private javax.sql.DataSource dataSource;
     private JdbcTemplate jdbc;
-    private StrategyFillJournalService service;
     private TransactionTemplate transaction;
-    private QuantTradeMapper trades;
     private QuantTradeMapper realTrades;
     private QuantOrder order;
     private QuantOrderMapper orders;
@@ -110,12 +111,7 @@ class StrategyFillJournalTransactionMySqlIntegrationTest {
         orders = mock(QuantOrderMapper.class);
         when(orders.selectOne(any(LambdaQueryWrapper.class))).thenReturn(order);
 
-        trades = mock(QuantTradeMapper.class);
-        when(trades.selectOne(any(LambdaQueryWrapper.class)))
-            .thenReturn(mainTrade(null, null), mainTrade(STRATEGY_ID + 1, INSTANCE_ID + 1));
-
         allocationService = new StrategyFillAllocationService(allocations, intents);
-        service = new StrategyFillJournalService(journal, allocationService, orders, trades);
         var tradeFactory = new MybatisSqlSessionFactoryBean();
         tradeFactory.setDataSource(dataSource);
         var tradeConfiguration = new MybatisConfiguration();
@@ -139,9 +135,30 @@ class StrategyFillJournalTransactionMySqlIntegrationTest {
     }
 
     @Test
-    void allocationAndJournalAttributionRollbackWhenMainTradeOwnershipCasCannotBeConfirmed() {
+    void allocationAndJournalAttributionRollbackWhenMainTradeOwnershipCasCannotBeConfirmed() throws Exception {
+        insertMainTrade();
+        StrategyFillAllocationService racingAllocations = spy(allocationService);
+        doAnswer(invocation -> {
+            invocation.callRealMethod();
+            try (var connection = DriverManager.getConnection(System.getenv("QUANT_MYSQL_URL"),
+                    System.getenv("QUANT_MYSQL_USER"), System.getenv("QUANT_MYSQL_PASSWORD"));
+                 var statement = connection.prepareStatement("""
+                    UPDATE quant_trade SET strategy_id=?, strategy_instance_id=?
+                    WHERE credential_id=? AND symbol=? AND exchange_trade_id=?
+                    """)) {
+                statement.setLong(1, STRATEGY_ID + 1);
+                statement.setLong(2, INSTANCE_ID + 1);
+                statement.setLong(3, CREDENTIAL_ID);
+                statement.setString(4, SYMBOL);
+                statement.setLong(5, TRADE_ID);
+                assertEquals(1, statement.executeUpdate());
+            }
+            return null;
+        }).when(racingAllocations).allocate(any(ExchangeGateway.TradeSnapshot.class),
+            any(QuantOrder.class), eq(CREDENTIAL_ID));
+        var rollbackService = new StrategyFillJournalService(journal, racingAllocations, orders, realTrades);
         assertThrows(IllegalStateException.class,
-            () -> transaction.executeWithoutResult(status -> service.retryPending(CREDENTIAL_ID)));
+            () -> transaction.executeWithoutResult(status -> rollbackService.retryPending(CREDENTIAL_ID)));
 
         assertEquals(0, jdbc.queryForObject("""
             SELECT COUNT(*) FROM quant_strategy_fill_allocation
@@ -151,19 +168,19 @@ class StrategyFillJournalTransactionMySqlIntegrationTest {
             SELECT attribution_status FROM quant_strategy_fill_journal
             WHERE credential_id=? AND symbol=? AND exchange_trade_id=?
             """, String.class, CREDENTIAL_ID, SYMBOL, TRADE_ID));
+        assertEquals(STRATEGY_ID + 1, jdbc.queryForObject("""
+            SELECT strategy_id FROM quant_trade
+            WHERE credential_id=? AND symbol=? AND exchange_trade_id=?
+            """, Long.class, CREDENTIAL_ID, SYMBOL, TRADE_ID));
+        assertEquals(INSTANCE_ID + 1, jdbc.queryForObject("""
+            SELECT strategy_instance_id FROM quant_trade
+            WHERE credential_id=? AND symbol=? AND exchange_trade_id=?
+            """, Long.class, CREDENTIAL_ID, SYMBOL, TRADE_ID));
     }
 
     @Test
     void allocationAndJournalAttributionCommitWhenMainTradeOwnershipCasSucceeds() {
-        jdbc.update("""
-            INSERT INTO quant_trade
-                (id,credential_id,strategy_id,strategy_instance_id,symbol,exchange_trade_id,exchange_order_id,
-                 side,position_side,quantity,price,commission,funding_fee,realized_pnl,trade_time,commission_asset)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-            """, 998877665544332816L, CREDENTIAL_ID, null, null, SYMBOL, TRADE_ID, ORDER_ID,
-            "BUY", "LONG", new BigDecimal("0.0100000000"), new BigDecimal("100.0000000000"),
-            new BigDecimal("0.0100000000"), BigDecimal.ZERO, BigDecimal.ZERO,
-            LocalDateTime.of(2026, 12, 7, 10, 0, 0), "USDT");
+        insertMainTrade();
         var realService = new StrategyFillJournalService(journal, allocationService, orders, realTrades);
         int attributed = transaction.execute(status -> realService.retryPending(CREDENTIAL_ID));
 
@@ -204,22 +221,15 @@ class StrategyFillJournalTransactionMySqlIntegrationTest {
         assertEquals(INSTANCE_ID, persistedTrade.getStrategyInstanceId());
     }
 
-    private QuantTrade mainTrade(Long strategyId, Long instanceId) {
-        var trade = new QuantTrade();
-        trade.setCredentialId(CREDENTIAL_ID);
-        trade.setStrategyId(strategyId);
-        trade.setStrategyInstanceId(instanceId);
-        trade.setSymbol(SYMBOL);
-        trade.setExchangeTradeId(TRADE_ID);
-        trade.setExchangeOrderId(ORDER_ID);
-        trade.setSide("BUY");
-        trade.setPositionSide("LONG");
-        trade.setQuantity(new BigDecimal("0.0100000000"));
-        trade.setPrice(new BigDecimal("100.0000000000"));
-        trade.setCommission(new BigDecimal("0.0100000000"));
-        trade.setCommissionAsset("USDT");
-        trade.setRealizedPnl(BigDecimal.ZERO);
-        trade.setTradeTime(LocalDateTime.of(2026, 12, 7, 10, 0, 0));
-        return trade;
+    private void insertMainTrade() {
+        jdbc.update("""
+            INSERT INTO quant_trade
+                (id,credential_id,strategy_id,strategy_instance_id,symbol,exchange_trade_id,exchange_order_id,
+                 side,position_side,quantity,price,commission,funding_fee,realized_pnl,trade_time,commission_asset)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+            """, 998877665544332816L, CREDENTIAL_ID, null, null, SYMBOL, TRADE_ID, ORDER_ID,
+            "BUY", "LONG", new BigDecimal("0.0100000000"), new BigDecimal("100.0000000000"),
+            new BigDecimal("0.0100000000"), BigDecimal.ZERO, BigDecimal.ZERO,
+            LocalDateTime.of(2026, 12, 7, 10, 0, 0), "USDT");
     }
 }
