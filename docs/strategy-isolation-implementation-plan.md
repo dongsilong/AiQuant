@@ -2461,3 +2461,74 @@ migration preflight 现可区分：
 - 12 阶段整体实施进度：56.8%（按 12 阶段等权）。
 - 12 阶段整体验收进度：56.4%（按 12 阶段等权）。
 - 下一步：核查 LIVE 主成交账本已有非空策略归属与成交原始日志/分配账本不一致时的隔离行为，以及失败事务是否会同时回滚主成交归属和策略分配；历史已有非空归属不做推断式清理。生产数据验收完成前不启动阶段七至十一。
+
+
+## 5DI. 阶段六C 增加 CONFLICT 原始成交与主账本/分配账本交叉审计（2026-12-08）
+
+### 发现与补足
+
+原有成交账本 A-I 审计能分别识别主账本缺少 allocation、ATTRIBUTED 原始流水缺少 allocation、以及 allocation 与主账本/订单意图事实不一致，但没有单独输出“原始成交日志已进入 CONFLICT，同时同一精确成交仍存在主账本策略归属或 allocation”的联合状态。
+
+本轮增加 J 组只读审计：
+
+- 按精确 `credential_id + symbol + exchange_trade_id` 关联 `quant_strategy_fill_journal`、`quant_trade` 和 `quant_strategy_fill_allocation`。
+- 只检查 `attribution_status='CONFLICT'` 且主账本有策略 ID/实例 ID或 allocation 仍存在的记录。
+- 输出主账本与 allocation 的策略 ID、实例 ID、冲突原因及原始状态原因。
+- 结果仅用于人工复核，不推断原始事实或历史归属哪一侧正确；不清空主账本归属、不删除 allocation、不执行回填。
+- 保持单次 REPEATABLE READ / READ ONLY 一致性快照，仍为纯 SELECT 审计。
+
+### 历史主账本所有权保护
+
+增加 `conflictingExistingMainTradeStrategyOwnershipIsQuarantinedWithoutClearingHistoricalOwner` 回归测试：当已存在的 `quant_trade` 非空策略归属与当前精确订单不一致时，保留原有 strategyId/strategyInstanceId、隔离当前成交、不继续执行策略分配、不更新主账本。
+
+### 自动化验证
+
+- MySQL 8.4 fixture 将一条具有主账本和 allocation 的已 ATTRIBUTED 成交临时置为 CONFLICT，断言 J 组输出其主账本/分配账本所有权和 `CONFLICT_WITH_EXISTING_STRATEGY_ALLOCATION)，随后恢复 fixture 状态。
+- SQL 契约测试覆盖 A-J 十个结果集、只读语义和 J 组关联条件。
+- CI Run #47980657431（#1199）SUCCESS，提交 SHA：`834e982f3a5dba7a43d23c738b85031184d05e00`。
+- Java 25 / MySQL 8.4；Maven 640/640，0 failures、0 errors、0 skipped，`BUILD SUCCESS`。
+- `TradingReconciliationTransactionTest`：16/16；`StrategyFillLedgerReadOnlyAuditSqlContractTest`：5/5。
+- CI：https://github.com/dongsilong/AiQuant/actions/runs/47980657431
+
+### 本轮修改文件
+
+- `script/sql/quant/quant_fill_ledger_read_only_audit.sql`
+- `.github/workflows/strategy-isolation-validation.yml`
+- `ruoyi-modules/ruoyi-quant/src/test/java/org/dromara/quant/execution/StrategyFillLedgerReadOnlyAuditSqlContractTest.java`
+- `ruoyi-modules/ruoyi-quant/src/test/java/org/dromara/quant/reconcile/TradingReconciliationTransactionTest.java`
+
+没有执行任何生产数据清理或归属回填。J 组只读审计尚未在目标生产 MySQL 上执行，生产历史记录是否存在这类状态仍待真实数据确认。
+
+### 阶段六子任务及全部 12 阶段进度
+
+本轮补足冲突原始成交与主账本/分配账本的联合审计，并增加历史非空策略归属冲突的保留与隔离测试；MySQL 8.4 负向 fixture 和 Java CI 均通过。因此将 6C 实施/验收由 85%/80% 调整为 90%/85%。该进度仅代表审计逻辑和自动化测试覆盖完成，生产 A-J 真实数据审计仍未执行。
+
+| 子任务 | 工作内容 | 实施进度 | 验收进度 | 状态 |
+|---|---|---:|---:|---|
+| 6A | 数据模型和调用链盘点 | 100% | 100% | 已完成 |
+| 6B | 订单身份、幂等和状态单调性 | 100% | 100% | 已完成 |
+| 6C | 成交事实、去重和策略归属 | 90% | 85% | 并发补全、冲突分类、LIVE 归属时序、历史所有权保护及 A-J 审计 CI 通过；生产 A-J 审计待执行 |
+| 6D | 周期投影、重建和恢复 | 96% | 86% | 分代分页/续跑 CI 通过；生产迁移和真实规模验收待执行 |
+| 6E | 财务事件与日志职责边界 | 70% | 65% | tradeId 精确归属、三个月过期保护、NULL/正数语义及财务审计 CI 完成；生产财务审计待执行 |
+| 6F | 数据兼容和集成验收 | 35% | 30% | DECIMAL、字段/索引定义、BTREE/可见性、NULL 默认值、迁移部分状态及 MySQL 负向 fixture 已覆盖 CI；生产 schema/DDL 验收待执行 |
+
+阶段 6 实施进度：81.8%；验收进度：77.7%。
+
+| 阶段 | 工作内容 | 实施进度 | 验收进度 | 状态 |
+|---|---|---:|---:|---|
+| 0 | 基线盘点 | 100% | 100% | 已完成 |
+| 1 | 分支与回归保护 | 100% | 100% | 已完成 |
+| 2 | 策略边界与最小契约 | 100% | 100% | 已完成 |
+| 3 | 统一开仓生命周期 | 100% | 100% | 已完成 |
+| 4 | 统一平仓生命周期 | 100% | 100% | 已完成 |
+| 5 | 保护单执行与管理 | 100% | 100% | 已完成 |
+| 6 | 订单、成交、账本和日志 | 81.8% | 77.7% | 进行中；生产 A-J 成交账本审计、财务审计、generation 迁移/压力验收和目标 schema 验收待执行 |
+| 7 | 统一通知 | 0% | 0% | 未开始 |
+| 8 | 公共恢复与策略恢复 | 0% | 0% | 未开始 |
+| 9 | 后端策略隔离收口 | 0% | 0% | 未开始 |
+| 10 | UI 适配 | 0% | 0% | 未开始 |
+| 11 | 全量测试与上线验收 | 0% | 0% | 未开始 |
+
+- 12 阶段整体实施进度：56.8%（按 12 阶段等权）。
+- 12 阶段整体验收进度：56.5%（按 12 阶段等权）。
+- 下一步：继续准备目标生产 MySQL 只读 A-J 成交审计、财务事件 A-C 审计和 schema/迁移预检；对 J 组命中的历史冲突只提交证据和分类，不自动修改已有非空策略归属或 allocation。生产数据验收完成前不启动阶段七至十一。
