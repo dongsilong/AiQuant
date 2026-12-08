@@ -235,6 +235,44 @@ SELECT
               AND index_type = 'BTREE'
               AND is_visible = 'YES'
               AND has_prefix_columns = 0
+              AND NOT EXISTS (
+                  SELECT 1
+                  FROM (
+                      SELECT index_name,
+                             GROUP_CONCAT(column_name ORDER BY seq_in_index SEPARATOR ',') AS index_columns
+                      FROM information_schema.statistics
+                      WHERE table_schema = DATABASE()
+                        AND table_name = 'quant_trade'
+                        AND non_unique = 0
+                      GROUP BY index_name
+                  ) other_global_indexes
+                  WHERE other_global_indexes.index_name <> current_indexes.index_name
+                    AND other_global_indexes.index_columns IN (
+                        'credential_id,exchange_trade_id',
+                        'exchange_trade_id,credential_id'
+                    )
+              )
+              AND NOT EXISTS (
+                  SELECT 1
+                  FROM (
+                      SELECT index_name,
+                             GROUP_CONCAT(column_name ORDER BY seq_in_index SEPARATOR ',') AS index_columns
+                      FROM information_schema.statistics
+                      WHERE table_schema = DATABASE()
+                        AND table_name = 'quant_trade'
+                        AND non_unique = 0
+                      GROUP BY index_name
+                  ) other_symbol_indexes
+                  WHERE other_symbol_indexes.index_name <> current_indexes.index_name
+                    AND other_symbol_indexes.index_columns IN (
+                        'credential_id,symbol,exchange_trade_id',
+                        'credential_id,exchange_trade_id,symbol',
+                        'symbol,credential_id,exchange_trade_id',
+                        'symbol,exchange_trade_id,credential_id',
+                        'exchange_trade_id,credential_id,symbol',
+                        'exchange_trade_id,symbol,credential_id'
+                    )
+              )
         ) THEN 'OK_SYMBOL_SCOPED_UNIQUE_INDEX'
         ELSE 'BLOCK_MISSING_OR_INVALID_TRADE_ID_UNIQUENESS'
     END AS finding;
