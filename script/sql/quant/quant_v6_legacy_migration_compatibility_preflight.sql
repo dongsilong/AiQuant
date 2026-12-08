@@ -109,15 +109,33 @@ SELECT 'quant_execution_record.strategy attribution and status split',
        ) THEN 'PASS' ELSE 'BLOCK_MISSING_OR_INCOMPATIBLE' END,
        'Strategy attribution, execution_status, exchange_order_status, no legacy status column, strategy index'
 UNION ALL
-SELECT 'quant_execution_record status indexes',
-       CASE WHEN (
-           SELECT COUNT(*) FROM information_schema.statistics
+SELECT 'quant_execution_record.idx_quant_execution_status',
+       CASE WHEN EXISTS (
+           SELECT 1 FROM information_schema.statistics
            WHERE table_schema = DATABASE()
              AND table_name = 'quant_execution_record'
-             AND index_name IN ('idx_quant_execution_status','idx_quant_execution_pending')
-           GROUP BY table_name
-       ) = 2 THEN 'REVIEW_PRESENT' ELSE 'REVIEW_MISSING_OR_PARTIAL' END,
-       'Review exact ordered columns: execution_status,updated_at and execution_status,created_at'
+             AND index_name = 'idx_quant_execution_status'
+             AND non_unique = 1
+             AND index_type = 'BTREE'
+             AND is_visible = 'YES'
+           GROUP BY index_name
+           HAVING GROUP_CONCAT(column_name ORDER BY seq_in_index) = 'execution_status,updated_at'
+       ) THEN 'PASS' ELSE 'REVIEW_MISSING_OR_INCOMPATIBLE' END,
+       'Non-unique visible BTREE index (execution_status,updated_at)'
+UNION ALL
+SELECT 'quant_execution_record.idx_quant_execution_pending',
+       CASE WHEN EXISTS (
+           SELECT 1 FROM information_schema.statistics
+           WHERE table_schema = DATABASE()
+             AND table_name = 'quant_execution_record'
+             AND index_name = 'idx_quant_execution_pending'
+             AND non_unique = 1
+             AND index_type = 'BTREE'
+             AND is_visible = 'YES'
+           GROUP BY index_name
+           HAVING GROUP_CONCAT(column_name ORDER BY seq_in_index) = 'execution_status,created_at'
+       ) THEN 'PASS' ELSE 'REVIEW_MISSING_OR_INCOMPATIBLE' END,
+       'Non-unique visible BTREE index (execution_status,created_at)'
 UNION ALL
 SELECT 'quant_financial_event core structure',
        CASE WHEN (
