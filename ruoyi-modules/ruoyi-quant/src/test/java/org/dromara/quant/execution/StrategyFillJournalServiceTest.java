@@ -215,6 +215,32 @@ class StrategyFillJournalServiceTest {
     }
 
     @Test
+    void quarantinesConflictWhenGuardedEnrichmentLosesConcurrentUpdateRace() {
+        var observed = new ExchangeGateway.TradeSnapshot("BTCUSDT", 101L, 202L, "BUY", BigDecimal.ONE,
+            BigDecimal.TEN, null, null, Instant.parse("2026-10-17T00:00:00.123Z"), null, "LONG");
+        var incoming = new ExchangeGateway.TradeSnapshot("BTCUSDT", 101L, 202L, "BUY", BigDecimal.ONE,
+            BigDecimal.TEN, new BigDecimal("0.01"), BigDecimal.ZERO,
+            Instant.parse("2026-10-17T00:00:00.123Z"), "USDT", "LONG");
+        var concurrent = new ExchangeGateway.TradeSnapshot("BTCUSDT", 101L, 202L, "BUY", BigDecimal.ONE,
+            BigDecimal.TEN, new BigDecimal("0.02"), BigDecimal.ZERO,
+            Instant.parse("2026-10-17T00:00:00.123Z"), "USDT", "LONG");
+        var staleRecord = rawRecord(77L, observed);
+        var committedRecord = rawRecord(77L, concurrent);
+        when(journal.selectByKey(1L, "BTCUSDT", 101L)).thenReturn(staleRecord);
+        when(journal.enrichMissingFacts(any())).thenReturn(0);
+        when(journal.selectByKeyForUpdate(1L, "BTCUSDT", 101L)).thenReturn(committedRecord);
+        when(journal.updateStatus(eq(77L), eq("CONFLICT"), contains("commission"))).thenReturn(1);
+
+        assertEquals("CONFLICT", service.attribute(incoming, null, 1L));
+
+        verify(journal).enrichMissingFacts(any());
+        verify(journal).selectByKeyForUpdate(1L, "BTCUSDT", 101L);
+        verify(journal).updateStatus(eq(77L), eq("CONFLICT"), contains("commission"));
+        verify(journal, never()).insertRaw(any());
+        verifyNoInteractions(allocations);
+    }
+
+    @Test
     void conflictingDuplicateIsQuarantinedWithoutOverwritingFirstRawFact() {
         var stored = new StrategyFillJournalRecord();
         stored.setId(77L);
