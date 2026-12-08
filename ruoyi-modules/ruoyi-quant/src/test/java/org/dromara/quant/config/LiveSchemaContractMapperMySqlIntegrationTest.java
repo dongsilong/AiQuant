@@ -146,11 +146,14 @@ class LiveSchemaContractMapperMySqlIntegrationTest {
             var mapper = session.getMapper(LiveSchemaContractMapper.class);
             assertEquals(new HashSet<>(EXPECTED_COLUMNS), new HashSet<>(mapper.coreDependencyColumns()));
             assertEquals(new HashSet<>(EXPECTED_INDEXES), new HashSet<>(mapper.coreDependencyIndexes()));
+        }
 
-            JdbcTemplate jdbc = new JdbcTemplate(dataSource);
-            jdbc.execute("ALTER TABLE quant_risk_config MODIFY max_open_positions BIGINT NOT NULL DEFAULT 1");
-            jdbc.execute("ALTER TABLE quant_trade_history_collection_lease "
-                + "ALTER INDEX idx_quant_trade_history_collection_lease_until INVISIBLE");
+        JdbcTemplate jdbc = new JdbcTemplate(dataSource);
+        jdbc.execute("ALTER TABLE quant_risk_config MODIFY max_open_positions BIGINT NOT NULL DEFAULT 1");
+        jdbc.execute("ALTER TABLE quant_trade_history_collection_lease "
+            + "ALTER INDEX idx_quant_trade_history_collection_lease_until INVISIBLE");
+        try (var session = sessionFactory.openSession()) {
+            var mapper = session.getMapper(LiveSchemaContractMapper.class);
             assertTrue(mapper.coreDependencyColumns().contains(
                 "quant_risk_config|max_open_positions|bigint|NO|1"));
             assertTrue(mapper.coreDependencyIndexes().contains(
