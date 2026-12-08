@@ -27,10 +27,13 @@ public class LiveSchemaStartupGuard implements ApplicationRunner {
         "quant_strategy_order_intent", "quant_strategy_pre_dispatch_intent", "quant_live_recovery_case", "quant_live_recovery_audit",
         "quant_trade_cycle_scope", "quant_trade_cycle", "quant_trade_cycle_fill");
 
-    private static final Set<String> ORDER_BALANCE_SNAPSHOT_COLUMNS = Set.of("leverage_snapshot", "price_tick_size_snapshot",
-        "post_fill_wallet_balance", "post_fill_balance_at", "post_fill_balance_requested_at");
+    private static final Set<String> ORDER_BALANCE_SNAPSHOT_COLUMNS = Set.of(
+        "leverage_snapshot|int|YES|<NULL>", "price_tick_size_snapshot|decimal(20,8)|YES|<NULL>",
+        "post_fill_wallet_balance|decimal(20,8)|YES|<NULL>", "post_fill_balance_at|datetime|YES|<NULL>",
+        "post_fill_balance_requested_at|datetime|YES|<NULL>");
     private static final Set<String> POSITION_CYCLE_KEY_COLUMNS = Set.of(
-        "quant_strategy_pre_dispatch_intent|position_cycle_key", "quant_strategy_order_intent|position_cycle_key");
+        "quant_strategy_pre_dispatch_intent|position_cycle_key|varchar(36)|YES|<NULL>",
+        "quant_strategy_order_intent|position_cycle_key|varchar(36)|YES|<NULL>");
 
     private static final Set<String> UNIQUE = Set.of("quant_strategy_runtime_lease|credential_id,symbol", "quant_strategy_entry_guard|credential_id,symbol,kline_open_time",
         "quant_execution_record|credential_id,idempotency_key", "quant_open_capacity|credential_id,idempotency_key", "quant_strategy_position_state|instance_id",
@@ -93,7 +96,8 @@ public class LiveSchemaStartupGuard implements ApplicationRunner {
         missingUnique.removeAll(actualUnique);
         boolean missingEpoch = !leaseEpoch.contains("quant_strategy_runtime_lease|lease_epoch|bigint|NO|1");
         boolean missingEntryGuardType = !entryGuardColumns.contains("quant_strategy_entry_guard|guard_type|varchar(16)|NO|ENTRY");
-        boolean missingProtectionOwner = protectionOwnerColumns == null || !protectionOwnerColumns.containsAll(List.of("strategy_id", "strategy_instance_id"));
+        boolean missingProtectionOwner = !protectionOwnerColumns.containsAll(List.of(
+            "strategy_id|bigint|YES|<NULL>", "strategy_instance_id|bigint|YES|<NULL>"));
         boolean missingPositionReturnRate = !positionReturnRateColumns.contains("maximum_return_rate|decimal(32,16)|YES|<NULL>");
         var missingOrderBalanceSnapshotColumns = new java.util.TreeSet<>(ORDER_BALANCE_SNAPSHOT_COLUMNS);
         missingOrderBalanceSnapshotColumns.removeAll(orderBalanceSnapshotColumns);
