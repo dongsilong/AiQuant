@@ -45,13 +45,14 @@ LEFT JOIN information_schema.columns c
 SELECT
     'TRADE_ID_INDEX' AS check_name,
     COALESCE(
-        CONCAT(i.columns_in_order, ';type=', i.index_type, ';visible=', i.is_visible),
+        CONCAT(i.columns_in_order, ';prefix_columns=', i.prefix_columns, ';type=', i.index_type, ';visible=', i.is_visible),
         'MISSING'
     ) AS current_value,
     CASE
         WHEN i.index_name IS NULL THEN 'WILL_BE_ADDED'
         WHEN i.columns_in_order = 'credential_id,exchange_trade_id,symbol'
              AND i.non_unique = 1
+             AND i.prefix_columns = 0
              AND i.index_type = 'BTREE'
              AND i.is_visible = 'YES' THEN 'OK'
         ELSE 'BLOCK_INDEX_DEFINITION'
@@ -59,6 +60,7 @@ SELECT
 FROM (SELECT 'idx_quant_financial_event_trade' AS index_name) expected
 LEFT JOIN (
     SELECT index_name, GROUP_CONCAT(column_name ORDER BY seq_in_index SEPARATOR ',') AS columns_in_order,
+           SUM(sub_part IS NOT NULL) AS prefix_columns,
            MAX(non_unique) AS non_unique,
            MAX(index_type) AS index_type,
            MAX(is_visible) AS is_visible
@@ -77,6 +79,7 @@ SELECT
         ';nullable=', COALESCE(c.is_nullable, 'MISSING'),
         ';column_default=', COALESCE(CAST(c.column_default AS CHAR), 'NULL'),
         ';index=', COALESCE(i.columns_in_order, 'MISSING'),
+        ';index_prefix_columns=', COALESCE(CAST(i.prefix_columns AS CHAR), 'MISSING'),
         ';index_type=', COALESCE(i.index_type, 'MISSING'),
         ';index_visible=', COALESCE(i.is_visible, 'MISSING')
     ) AS current_value,
@@ -87,6 +90,7 @@ SELECT
              AND c.column_default IS NULL
              AND i.columns_in_order = 'credential_id,exchange_trade_id,symbol'
              AND i.non_unique = 1
+             AND i.prefix_columns = 0
              AND i.index_type = 'BTREE'
              AND i.is_visible = 'YES' THEN 'ALREADY_MIGRATED'
         ELSE 'BLOCK_PARTIAL_OR_INVALID_STATE'
@@ -101,6 +105,7 @@ LEFT JOIN information_schema.columns c
    AND c.column_name = 'exchange_trade_id'
 LEFT JOIN (
     SELECT index_name, GROUP_CONCAT(column_name ORDER BY seq_in_index SEPARATOR ',') AS columns_in_order,
+           SUM(sub_part IS NOT NULL) AS prefix_columns,
            MAX(non_unique) AS non_unique,
            MAX(index_type) AS index_type,
            MAX(is_visible) AS is_visible
