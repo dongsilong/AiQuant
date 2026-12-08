@@ -105,5 +105,18 @@ class StrategyFillJournalMapperTest {
         assertEquals(1, jdbc.queryForObject("SELECT attempt_count FROM quant_strategy_fill_journal WHERE id=1", Integer.class));
         assertEquals(1, mapper.updateStatus(1L, "ATTRIBUTED", null));
         assertEquals(0, mapper.countUnresolved(2L));
+
+        assertEquals(0, mapper.updateStatus(1L, "WAITING_ORDER", "late retry must not regress attributed fill"));
+        assertEquals("ATTRIBUTED", mapper.selectByKey(2L, "BTCUSDT", 3L).getAttributionStatus());
+
+        assertEquals(1, mapper.updateStatus(1L, "CONFLICT", "cross-ledger mismatch"));
+        assertEquals(0, mapper.updateStatus(1L, "ATTRIBUTED", null));
+        assertEquals(0, mapper.updateStatus(1L, "PENDING_FACTS", "retry must not clear conflict"));
+        var quarantined = mapper.selectByKey(2L, "BTCUSDT", 3L);
+        assertEquals("CONFLICT", quarantined.getAttributionStatus());
+        assertEquals("cross-ledger mismatch", quarantined.getStatusReason());
+        assertEquals(1, mapper.updateStatus(1L, "CONFLICT", "conflict details refreshed"));
+        assertEquals("conflict details refreshed", mapper.selectByKey(2L, "BTCUSDT", 3L).getStatusReason());
+        assertEquals(1, mapper.countUnresolved(2L));
     }
 }
