@@ -1250,6 +1250,62 @@ jobs:
             echo "V6 compatibility preflight must remain read-only"
             exit 133
           fi
+      - name: Validate financial event precision compatibility preflight on MySQL 8.4
+        env:
+          MYSQL_PWD: root
+        run: |
+          mysql --host=127.0.0.1 --user=root -e "CREATE DATABASE quant_financial_event_precision_legacy; CREATE DATABASE quant_financial_event_precision_current; CREATE DATABASE quant_financial_event_precision_wide"
+          mysql --host=127.0.0.1 --user=root quant_financial_event_precision_legacy <<'SQL'
+          CREATE TABLE quant_financial_event (id BIGINT NOT NULL PRIMARY KEY, amount DECIMAL(32,16) NOT NULL DEFAULT 0, event_identity_key VARCHAR(128) NOT NULL) ENGINE=InnoDB;
+          INSERT INTO quant_financial_event VALUES
+            (1, 12.1234567800000000, 'safe-identity'),
+            (2, 1.1234567890123456, 'fractional-loss'),
+            (3, 1000000000000, 'integer-overflow');
+          SQL
+          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_financial_event_precision_legacy < script/sql/quant/quant_financial_event_precision_compatibility_preflight.sql > /tmp/quant-financial-event-precision-legacy.out
+          if ! awk -F '\t' '$1 == "AMOUNT_COLUMN" && $3 == "DECIMAL_CONVERSION_REQUIRES_DATA_CHECK" { found=1 } END { exit !found }' /tmp/quant-financial-event-precision-legacy.out; then
+            cat /tmp/quant-financial-event-precision-legacy.out
+            echo "Financial-event precision preflight did not identify the legacy DECIMAL conversion"
+            exit 151
+          fi
+          if ! awk -F '\t' '$1 == "AMOUNT_LOSSLESS_CONVERSION" && $2 == 2 { found=1 } END { exit !found }' /tmp/quant-financial-event-precision-legacy.out; then
+            cat /tmp/quant-financial-event-precision-legacy.out
+            echo "Financial-event precision preflight did not detect scale loss and integer overflow"
+            exit 152
+          fi
+          if ! awk -F '\t' '$1 == "EVENT_IDENTITY_KEY_COLUMN" && $3 == "WIDENING_REQUIRED" { found=1 } END { exit !found }' /tmp/quant-financial-event-precision-legacy.out; then
+            cat /tmp/quant-financial-event-precision-legacy.out
+            echo "Financial-event identity preflight did not recognize safe widening"
+            exit 153
+          fi
+
+          mysql --host=127.0.0.1 --user=root quant_financial_event_precision_current <<'SQL'
+          CREATE TABLE quant_financial_event (id BIGINT NOT NULL PRIMARY KEY, amount DECIMAL(20,8) NOT NULL DEFAULT 0.00000000, event_identity_key VARCHAR(160) NOT NULL) ENGINE=InnoDB;
+          INSERT INTO quant_financial_event VALUES (1, 12.12345678, 'current-identity');
+          SQL
+          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_financial_event_precision_current < script/sql/quant/quant_financial_event_precision_compatibility_preflight.sql > /tmp/quant-financial-event-precision-current.out
+          if ! awk -F '\t' '$1 == "AMOUNT_COLUMN" && $3 == "MATCH" { amount=1 } $1 == "EVENT_IDENTITY_KEY_COLUMN" && $3 == "MATCH" { identity=1 } $1 == "AMOUNT_LOSSLESS_CONVERSION" && $2 == 0 { loss=1 } $1 == "EVENT_IDENTITY_KEY_LENGTH" && $2 == 0 { length=1 } END { exit !(amount && identity && loss && length) }' /tmp/quant-financial-event-precision-current.out; then
+            cat /tmp/quant-financial-event-precision-current.out
+            echo "Financial-event precision preflight did not accept the current schema"
+            exit 154
+          fi
+
+          mysql --host=127.0.0.1 --user=root quant_financial_event_precision_wide <<'SQL'
+          CREATE TABLE quant_financial_event (id BIGINT NOT NULL PRIMARY KEY, amount DECIMAL(20,8) NOT NULL DEFAULT 0.00000000, event_identity_key VARCHAR(200) NOT NULL) ENGINE=InnoDB;
+          INSERT INTO quant_financial_event VALUES (1, 1, REPEAT('x', 161));
+          SQL
+          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_financial_event_precision_wide < script/sql/quant/quant_financial_event_precision_compatibility_preflight.sql > /tmp/quant-financial-event-precision-wide.out
+          if ! awk -F '\t' '$1 == "EVENT_IDENTITY_KEY_COLUMN" && $3 == "LENGTH_REDUCTION_REQUIRES_DATA_CHECK" { status=1 } $1 == "EVENT_IDENTITY_KEY_LENGTH" && $2 == 1 { rows=1 } END { exit !(status && rows) }' /tmp/quant-financial-event-precision-wide.out; then
+            cat /tmp/quant-financial-event-precision-wide.out
+            echo "Financial-event identity preflight did not detect values longer than 160 characters"
+            exit 155
+          fi
+
+          mysql --host=127.0.0.1 --user=root -e "DROP DATABASE quant_financial_event_precision_legacy; DROP DATABASE quant_financial_event_precision_current; DROP DATABASE quant_financial_event_precision_wide"
+          if grep -Eq '^[[:space:]]*(INSERT|UPDATE|DELETE|ALTER|CREATE|DROP|REPLACE|TRUNCATE|CALL)[[:space:]]' script/sql/quant/quant_financial_event_precision_compatibility_preflight.sql; then
+            echo "Financial-event precision compatibility preflight must remain read-only"
+            exit 156
+          fi
       - name: Validate V8 protection intent migration on MySQL 8.4
         env:
           MYSQL_PWD: root
