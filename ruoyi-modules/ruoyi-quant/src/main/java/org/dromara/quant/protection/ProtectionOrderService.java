@@ -19,6 +19,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.Instant;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -715,6 +716,24 @@ public class ProtectionOrderService {
         return Integer.valueOf(3).equals(position.getProtectionPolicyVersion()) ? "MARK_PRICE" : "CONTRACT_PRICE";
     }
 
+    private static BigDecimal priceForReturn(BigDecimal entryPrice, String direction, BigDecimal returnRate, int leverage) {
+        BigDecimal priceRate = returnRate.divide(BigDecimal.valueOf(Math.max(1, leverage)), 12, RoundingMode.HALF_UP);
+        return "SHORT".equalsIgnoreCase(direction) ? entryPrice.multiply(BigDecimal.ONE.subtract(priceRate))
+            : entryPrice.multiply(BigDecimal.ONE.add(priceRate));
+    }
+
+    private static BigDecimal priceForMarkReturn(BigDecimal entryPrice, String direction, BigDecimal returnRate, int leverage) {
+        if (entryPrice == null || entryPrice.signum() <= 0 || returnRate == null) {
+            throw new IllegalArgumentException("MARK_PRICE 回报率换算缺少有效开仓价或目标回报率");
+        }
+        BigDecimal priceRate = returnRate.divide(BigDecimal.valueOf(Math.max(1, leverage)), 16, RoundingMode.HALF_UP);
+        BigDecimal denominator = "SHORT".equalsIgnoreCase(direction) ? BigDecimal.ONE.add(priceRate) : BigDecimal.ONE.subtract(priceRate);
+        if (denominator.signum() <= 0) {
+            throw new IllegalArgumentException("MARK_PRICE 回报率目标超出可换算价格范围");
+        }
+        return entryPrice.divide(denominator, 16, RoundingMode.HALF_UP);
+    }
+
     /**
      * 将保证金损失率换算为符合方向的止损触发价格。
      */
@@ -727,9 +746,9 @@ public class ProtectionOrderService {
             return position.getProtectionStopLossPrice();
         }
         BigDecimal price = Integer.valueOf(3).equals(position.getProtectionPolicyVersion())
-            ? org.dromara.quant.strategy.KlineSlopeRateStrategy.priceForMarkReturn(position.getEntryPrice(), position.getPositionSide(), marginLossRatio.negate(),
+            ? priceForMarkReturn(position.getEntryPrice(), position.getPositionSide(), marginLossRatio.negate(),
                 position.getLeverage() == null ? 1 : position.getLeverage())
-            : org.dromara.quant.strategy.KlineSlopeRateStrategy.priceForReturn(position.getEntryPrice(), position.getPositionSide(), marginLossRatio.negate(),
+            : priceForReturn(position.getEntryPrice(), position.getPositionSide(), marginLossRatio.negate(),
                 position.getLeverage() == null ? 1 : position.getLeverage());
         if (price.signum() <= 0) {
             throw new IllegalArgumentException("计算出的硬止损价格无效");
