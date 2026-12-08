@@ -121,6 +121,35 @@ jobs:
             exit 110
           fi
           mysql --host=127.0.0.1 --user=root quantdb -e "ALTER TABLE quant_trade DROP INDEX uk_quant_trade_symbol_existing"
+          mysql --host=127.0.0.1 --user=root quantdb -e "ALTER TABLE quant_trade DROP INDEX uk_quant_trade, ADD UNIQUE INDEX uk_quant_trade (exchange_trade_id, credential_id)"
+          if mysql --host=127.0.0.1 --user=root quantdb < script/sql/quant/V20261208_02__quant_trade_symbol_scoped_identity.sql; then
+            echo "Migration must reject a same-name index with reversed legacy columns"
+            exit 113
+          fi
+          mysql --host=127.0.0.1 --user=root quantdb -e "ALTER TABLE quant_trade DROP INDEX uk_quant_trade, ADD UNIQUE INDEX uk_quant_trade (credential_id, exchange_trade_id)"
+          mysql --host=127.0.0.1 --user=root quantdb -e "ALTER TABLE quant_trade DROP INDEX uk_quant_trade, ADD UNIQUE INDEX uk_quant_trade (credential_id, symbol(8), exchange_trade_id)"
+          if mysql --host=127.0.0.1 --user=root quantdb < script/sql/quant/V20261208_02__quant_trade_symbol_scoped_identity.sql; then
+            echo "Migration must reject a prefix-column legacy index"
+            exit 114
+          fi
+          mysql --host=127.0.0.1 --user=root quantdb -e "ALTER TABLE quant_trade DROP INDEX uk_quant_trade, ADD UNIQUE INDEX uk_quant_trade (credential_id, exchange_trade_id)"
+          mysql --host=127.0.0.1 --user=root quantdb -e "ALTER TABLE quant_trade ADD UNIQUE INDEX uk_quant_trade_duplicate_legacy (credential_id, exchange_trade_id)"
+          if mysql --host=127.0.0.1 --user=root quantdb < script/sql/quant/V20261208_02__quant_trade_symbol_scoped_identity.sql; then
+            echo "Migration must reject an additional credential-wide unique index"
+            exit 115
+          fi
+          mysql --host=127.0.0.1 --user=root quantdb -e "ALTER TABLE quant_trade DROP INDEX uk_quant_trade_duplicate_legacy"
+          if grep -Eq '^[[:space:]]*(INSERT|UPDATE|DELETE|ALTER|CREATE|DROP|REPLACE|TRUNCATE|CALL)[[:space:]]' script/sql/quant/quant_trade_symbol_scoped_identity_preflight.sql; then
+            echo "Trade identity migration preflight must remain SELECT-only"
+            exit 116
+          fi
+          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_trade_symbol_scoped_identity_preflight.sql > /tmp/quant-trade-symbol-identity-preflight.out
+          if ! grep -q "READY_TO_MIGRATE" /tmp/quant-trade-symbol-identity-preflight.out; then
+            cat /tmp/quant-trade-symbol-identity-preflight.out
+            echo "Trade identity migration preflight did not approve the exact legacy fixture"
+            exit 117
+          fi
+          mysql --host=127.0.0.1 --user=root quantdb < script/sql/quant/V20261208_02__quant_trade_symbol_scoped_identity.sql
           mysql --host=127.0.0.1 --user=root quantdb < script/sql/quant/V20261208_02__quant_trade_symbol_scoped_identity.sql
           test "$(mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb -e "SELECT GROUP_CONCAT(column_name ORDER BY seq_in_index SEPARATOR ',') FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name='quant_trade' AND index_name='uk_quant_trade' AND non_unique=0")" = "credential_id,symbol,exchange_trade_id"
           mysql --host=127.0.0.1 --user=root quantdb -e "ALTER TABLE quant_trade DROP INDEX uk_quant_trade, ADD UNIQUE INDEX uk_quant_trade_prefix (credential_id, symbol(8), exchange_trade_id)"
