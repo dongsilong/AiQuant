@@ -76,6 +76,17 @@ FROM quant_financial_event
 WHERE CHAR_LENGTH(event_identity_key) > 160;
 
 SELECT
+    'EVENT_IDENTITY_KEY_TARGET_COLLISIONS' AS check_name,
+    COUNT(*) AS collision_groups,
+    CASE WHEN COUNT(*) = 0 THEN 'OK' ELSE 'BLOCK_TARGET_COLLATION_COLLISIONS' END AS status
+FROM (
+    SELECT credential_id, event_identity_key COLLATE utf8mb4_0900_ai_ci AS target_identity
+    FROM quant_financial_event
+    GROUP BY credential_id, event_identity_key COLLATE utf8mb4_0900_ai_ci
+    HAVING COUNT(*) > 1
+) AS target_collisions;
+
+SELECT
     'TABLE_SIZE' AS check_name,
     COALESCE(t.table_rows, 0) AS estimated_rows,
     ROUND(COALESCE(t.data_length, 0) / 1024 / 1024, 2) AS data_mb,
@@ -101,5 +112,6 @@ WHERE object_type = 'TABLE'
 --   zero rows in AMOUNT_LOSSLESS_CONVERSION.
 -- * EVENT_IDENTITY_KEY_COLUMN must be MATCH or WIDENING_REQUIRED.
 --   LENGTH_REDUCTION_REQUIRES_DATA_CHECK requires zero rows in EVENT_IDENTITY_KEY_LENGTH.
+-- * EVENT_IDENTITY_KEY_TARGET_COLLISIONS must report zero groups before collation conversion.
 -- * BLOCK_* statuses stop deployment. No automatic rounding, truncation, or identity rewriting.
 -- * Record table size, backup, disk capacity, and migration window before any DDL.
