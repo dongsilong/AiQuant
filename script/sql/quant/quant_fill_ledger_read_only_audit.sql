@@ -115,31 +115,43 @@ ORDER BY a.credential_id, a.symbol, a.exchange_trade_id;
 SELECT 'E: MAIN_LEDGER_FILL_IDENTITY_INDEX' AS audit_section;
 
 -- E. The main ledger must use the same symbol-scoped exchange fill identity as
--- the raw journal and strategy allocation. A credential-wide TradeId unique key
--- can reject valid fills when two symbols use the same numeric TradeId.
+-- the raw journal and strategy allocation. Any credential-wide TradeId unique
+-- key can reject valid fills when two symbols use the same numeric TradeId.
 SELECT
     'E:MAIN_LEDGER_FILL_IDENTITY_INDEX' AS audit_section,
     COALESCE((
-        SELECT CONCAT(
-            index_columns,
-            ';unique=', IF(non_unique = 0, 'YES', 'NO'),
-            ';type=', index_type,
-            ';visible=', is_visible
+        SELECT GROUP_CONCAT(
+            CONCAT(index_name, '=', index_columns, ';type=', index_type, ';visible=', is_visible)
+            ORDER BY index_name SEPARATOR '|'
         )
         FROM (
             SELECT index_name,
                    GROUP_CONCAT(column_name ORDER BY seq_in_index SEPARATOR ',') AS index_columns,
-                   MAX(non_unique) AS non_unique,
                    MAX(index_type) AS index_type,
                    MAX(is_visible) AS is_visible
             FROM information_schema.statistics
             WHERE table_schema = DATABASE()
               AND table_name = 'quant_trade'
-              AND index_name = 'uk_quant_trade'
+              AND non_unique = 0
             GROUP BY index_name
-        ) current_index
+        ) current_indexes
     ), 'MISSING') AS current_definition,
     CASE
+        WHEN EXISTS (
+            SELECT 1
+            FROM (
+                SELECT index_name,
+                       GROUP_CONCAT(column_name ORDER BY seq_in_index SEPARATOR ',') AS index_columns,
+                       MAX(non_unique) AS non_unique
+                FROM information_schema.statistics
+                WHERE table_schema = DATABASE()
+                  AND table_name = 'quant_trade'
+                  AND non_unique = 0
+                GROUP BY index_name
+            ) current_indexes
+            WHERE index_columns = 'credential_id,exchange_trade_id'
+              AND non_unique = 0
+        ) THEN 'BLOCK_GLOBAL_TRADE_ID_UNIQUENESS'
         WHEN EXISTS (
             SELECT 1
             FROM (
@@ -151,29 +163,14 @@ SELECT
                 FROM information_schema.statistics
                 WHERE table_schema = DATABASE()
                   AND table_name = 'quant_trade'
-                  AND index_name = 'uk_quant_trade'
+                  AND non_unique = 0
                 GROUP BY index_name
-            ) current_index
+            ) current_indexes
             WHERE index_columns = 'credential_id,symbol,exchange_trade_id'
               AND non_unique = 0
               AND index_type = 'BTREE'
               AND is_visible = 'YES'
         ) THEN 'OK_SYMBOL_SCOPED_UNIQUE_INDEX'
-        WHEN EXISTS (
-            SELECT 1
-            FROM (
-                SELECT index_name,
-                       GROUP_CONCAT(column_name ORDER BY seq_in_index SEPARATOR ',') AS index_columns,
-                       MAX(non_unique) AS non_unique
-                FROM information_schema.statistics
-                WHERE table_schema = DATABASE()
-                  AND table_name = 'quant_trade'
-                  AND index_name = 'uk_quant_trade'
-                GROUP BY index_name
-            ) current_index
-            WHERE index_columns = 'credential_id,exchange_trade_id'
-              AND non_unique = 0
-        ) THEN 'BLOCK_GLOBAL_TRADE_ID_UNIQUENESS'
         ELSE 'BLOCK_MISSING_OR_INVALID_TRADE_ID_UNIQUENESS'
     END AS finding;
 
