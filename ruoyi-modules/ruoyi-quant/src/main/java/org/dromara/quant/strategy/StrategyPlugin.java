@@ -31,6 +31,13 @@ public interface StrategyPlugin {
     }
 
     /**
+     * 声明策略启动时需要预热的参考 K 线回看根数；不依赖历史参考 K 线的策略返回 0。
+     */
+    default int referenceKlineLookbackBars(Map<String, Object> params) {
+        return 0;
+    }
+
+    /**
      * 声明策略评估所需的附加行情数据；无需附加数据的插件保持默认实现。
      */
     default StrategyMarketDataRequirement marketDataRequirement(Map<String, Object> params) {
