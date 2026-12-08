@@ -3,7 +3,7 @@
 <mapper namespace="org.dromara.quant.config.LiveSchemaContractMapper">
     <select id="innodbTables" resultType="java.lang.String" timeout="3"><![CDATA[SELECT table_name FROM information_schema.tables
 WHERE table_schema=DATABASE() AND engine='InnoDB']]></select>
-    <select id="uniqueContracts" resultType="java.lang.String" timeout="3"><![CDATA[SELECT CONCAT(table_name,'|',GROUP_CONCAT(column_name ORDER BY seq_in_index SEPARATOR ',')) AS contract_key
+    <select id="uniqueContracts" resultType="java.lang.String" timeout="3"><![CDATA[SELECT CONCAT(table_name,'|',GROUP_CONCAT(column_name ORDER BY seq_in_index SEPARATOR ','),'|',SUM(sub_part IS NOT NULL)) AS contract_key
 FROM information_schema.statistics
 WHERE table_schema=DATABASE() AND non_unique=0
 GROUP BY table_name,index_name]]></select>
@@ -67,7 +67,7 @@ WHERE table_schema=DATABASE()
     <select id="tradeCycleGenerationIndexes" resultType="java.lang.String" timeout="3"><![CDATA[
 SELECT CONCAT(table_name,'|',index_name,'|',non_unique,'|',
               GROUP_CONCAT(column_name ORDER BY seq_in_index SEPARATOR ','),
-              '|',MAX(index_type),'|',MAX(is_visible))
+              '|',MAX(index_type),'|',MAX(is_visible),'|',SUM(sub_part IS NOT NULL))
 FROM information_schema.statistics
 WHERE table_schema=DATABASE()
   AND (
@@ -102,7 +102,7 @@ WHERE table_schema=DATABASE()
     <select id="coreDependencyIndexes" resultType="java.lang.String" timeout="3"><![CDATA[
 SELECT CONCAT(table_name,'|',index_name,'|',non_unique,'|',
               GROUP_CONCAT(column_name ORDER BY seq_in_index SEPARATOR ','),
-              '|',MAX(index_type),'|',MAX(is_visible))
+              '|',MAX(index_type),'|',MAX(is_visible),'|',SUM(sub_part IS NOT NULL))
 FROM information_schema.statistics
 WHERE table_schema=DATABASE()
   AND (
