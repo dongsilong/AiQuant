@@ -77,15 +77,6 @@ jobs:
               trade_time DATETIME NOT NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
               UNIQUE KEY uk_strategy_exchange_fill (credential_id,symbol,exchange_trade_id)
           ) ENGINE=InnoDB;
-          CREATE TABLE quant_strategy_order_intent (
-              credential_id BIGINT NOT NULL, symbol VARCHAR(32) NOT NULL, exchange_order_id BIGINT NOT NULL,
-              strategy_id BIGINT NOT NULL, strategy_instance_id BIGINT NOT NULL,
-              position_side VARCHAR(5) NOT NULL, fill_role VARCHAR(5) NOT NULL,
-              position_cycle_key VARCHAR(36) NULL, exchange_side VARCHAR(4) NOT NULL,
-              client_order_id VARCHAR(80) NOT NULL, created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
-              PRIMARY KEY (credential_id,symbol,exchange_order_id),
-              UNIQUE KEY uq_strategy_intent_client (credential_id,symbol,client_order_id)
-          ) ENGINE=InnoDB;
           CREATE TABLE quant_strategy_fill_journal (
               id BIGINT NOT NULL PRIMARY KEY, credential_id BIGINT NOT NULL,
               symbol VARCHAR(32) NOT NULL, exchange_trade_id BIGINT NOT NULL,
