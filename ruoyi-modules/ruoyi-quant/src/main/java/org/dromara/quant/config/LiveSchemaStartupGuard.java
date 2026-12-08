@@ -25,7 +25,8 @@ public class LiveSchemaStartupGuard implements ApplicationRunner {
         "quant_protection_target", "quant_trade", "quant_financial_event", "quant_financial_event_sync_cursor", "quant_trade_decision_log", "quant_live_dispatch_guard", "quant_order_dispatch_ticket", "quant_strategy_fill_allocation",
         "quant_strategy_fill_journal", "quant_strategy_fill_sync_cursor", "quant_live_account_settings_intent", "quant_position_sync_fence", "quant_live_user_stream_lease",
         "quant_strategy_order_intent", "quant_strategy_pre_dispatch_intent", "quant_live_recovery_case", "quant_live_recovery_audit",
-        "quant_trade_cycle_scope", "quant_trade_cycle", "quant_trade_cycle_fill");
+        "quant_trade_cycle_scope", "quant_trade_cycle", "quant_trade_cycle_fill",
+        "quant_risk_config", "quant_strategy_symbol", "quant_symbol", "quant_trade_history_collection_lease", "quant_trade_ledger_recovery");
 
     private static final Set<String> ORDER_BALANCE_SNAPSHOT_COLUMNS = Set.of(
         "leverage_snapshot|int|YES|<NULL>", "price_tick_size_snapshot|decimal(20,8)|YES|<NULL>",
