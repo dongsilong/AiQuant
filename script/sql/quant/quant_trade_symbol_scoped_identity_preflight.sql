@@ -135,7 +135,14 @@ LEFT JOIN (
         GROUP BY INDEX_NAME
     ) indexes_found
     WHERE INDEX_NAME <> 'uk_quant_trade'
-      AND INDEX_COLUMNS = 'credential_id,symbol,exchange_trade_id'
+      AND INDEX_COLUMNS IN (
+          'credential_id,symbol,exchange_trade_id',
+          'credential_id,exchange_trade_id,symbol',
+          'symbol,credential_id,exchange_trade_id',
+          'symbol,exchange_trade_id,credential_id',
+          'exchange_trade_id,credential_id,symbol',
+          'exchange_trade_id,symbol,credential_id'
+      )
 ) other_symbol ON TRUE;
 
 -- 5. Metadata-lock instrumentation must be enabled for reliable lock inspection.
