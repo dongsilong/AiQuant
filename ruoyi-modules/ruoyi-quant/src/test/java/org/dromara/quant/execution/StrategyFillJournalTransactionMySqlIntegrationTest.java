@@ -10,6 +10,7 @@ import org.dromara.quant.execution.mapper.StrategyFillAllocationMapper;
 import org.dromara.quant.execution.mapper.StrategyFillJournalMapper;
 import org.dromara.quant.order.domain.QuantOrder;
 import org.dromara.quant.order.mapper.QuantOrderMapper;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -123,6 +124,18 @@ class StrategyFillJournalTransactionMySqlIntegrationTest {
         realTrades = new SqlSessionTemplate(Objects.requireNonNull(tradeFactory.getObject()))
             .getMapper(QuantTradeMapper.class);
         transaction = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
+    }
+
+    @AfterEach
+    void tearDown() {
+        jdbc.update("DELETE FROM quant_trade WHERE credential_id=? AND symbol=? AND exchange_trade_id=?",
+            CREDENTIAL_ID, SYMBOL, TRADE_ID);
+        jdbc.update("DELETE FROM quant_strategy_fill_journal WHERE credential_id=? AND symbol=? AND exchange_trade_id=?",
+            CREDENTIAL_ID, SYMBOL, TRADE_ID);
+        jdbc.update("DELETE FROM quant_strategy_fill_allocation WHERE credential_id=? AND symbol=? AND exchange_trade_id=?",
+            CREDENTIAL_ID, SYMBOL, TRADE_ID);
+        jdbc.update("DELETE FROM quant_strategy_order_intent WHERE credential_id=? AND symbol=? AND exchange_order_id=?",
+            CREDENTIAL_ID, SYMBOL, ORDER_ID);
     }
 
     @Test
