@@ -69,6 +69,8 @@ class LiveSchemaStartupGuardTest {
         assertTrue(error.getMessage().contains("V20261021_01__strategy_position_maximum_return_rate.sql"));
         assertTrue(error.getMessage().contains("post_fill_wallet_balance"));
         assertTrue(error.getMessage().contains("V20261027_02__quant_order_balance_snapshot.sql"));
+        assertTrue(error.getMessage().contains("quant_strategy_order_intent|position_cycle_key"));
+        assertTrue(error.getMessage().contains("V20261103_01__trade_history_position_cycle_key.sql"));
         assertTrue(error.getMessage().contains("position_cycle_key"));
         assertTrue(error.getMessage().contains("V20261103_01__trade_history_position_cycle_key.sql"));
         assertTrue(!error.getMessage().contains("V20261016_01__close_candle_entry_guard.sql"));
@@ -88,7 +90,7 @@ class LiveSchemaStartupGuardTest {
             "post_fill_balance_requested_at|datetime|YES|<NULL>"));
         when(mapper.positionCycleKeyColumns()).thenReturn(List.of(
             "quant_strategy_pre_dispatch_intent|position_cycle_key|varchar(36)|YES|<NULL>",
-            "quant_strategy_order_intent|position_cycle_key|varchar(36)|YES|<NULL>"));
+            "quant_strategy_order_intent|position_cycle_key|varchar(64)|YES|<NULL>"));
         when(mapper.financialEventTradeIdColumns()).thenReturn(List.of("quant_financial_event|exchange_trade_id"));
         when(mapper.financialEventTradeIdIndexes()).thenReturn(List.of("quant_financial_event|1|credential_id,exchange_trade_id,symbol|BTREE|YES"));
         when(mapper.tradeCycleGenerationColumns()).thenReturn(TRADE_CYCLE_GENERATION_COLUMNS);
