@@ -100,7 +100,9 @@ SELECT 'quant_trade.strategy attribution',
            WHERE table_schema = DATABASE()
              AND table_name = 'quant_trade'
              AND column_name IN ('strategy_id','strategy_instance_id')
+             AND data_type = 'bigint'
              AND is_nullable = 'YES'
+             AND column_default IS NULL
        ) = 2 AND EXISTS (
            SELECT 1 FROM information_schema.statistics
            WHERE table_schema = DATABASE()
