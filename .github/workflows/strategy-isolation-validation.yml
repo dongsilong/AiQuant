@@ -1045,6 +1045,16 @@ jobs:
             echo "Generation preflight must block custom-named generation-agnostic unique indexes"
             exit 82
           fi
+          if mysql --host=127.0.0.1 --user=root quant_cycle_generation_migration_test < script/sql/quant/V20261207_02__trade_cycle_projection_generation.sql > /tmp/quant-trade-cycle-generation-migration-custom-unique.out 2>&1; then
+            echo "Generation migration must reject custom-named generation-agnostic unique indexes"
+            exit 83
+          fi
+          if ! grep -q "Unexpected unique index prevents trade-cycle generation migration" /tmp/quant-trade-cycle-generation-migration-custom-unique.out; then
+            cat /tmp/quant-trade-cycle-generation-migration-custom-unique.out
+            echo "Migration rejected custom unique indexes for an unexpected reason"
+            exit 84
+          fi
+          test "$(mysql --host=127.0.0.1 --user=root --batch --skip-column-names quant_cycle_generation_migration_test -e "SELECT COUNT(DISTINCT index_name) FROM information_schema.statistics WHERE table_schema=DATABASE() AND index_name IN ('uq_ci_custom_cycle_key','uq_ci_custom_fill_key')")" = "2"
           mysql --host=127.0.0.1 --user=root quant_cycle_generation_migration_test -e "
             ALTER TABLE quant_trade_cycle DROP INDEX uq_ci_custom_cycle_key;
             ALTER TABLE quant_trade_cycle_fill DROP INDEX uq_ci_custom_fill_key"
