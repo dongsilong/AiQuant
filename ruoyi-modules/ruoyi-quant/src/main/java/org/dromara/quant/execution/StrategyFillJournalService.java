@@ -19,8 +19,10 @@ import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.Objects;
 
 /**
@@ -104,13 +106,26 @@ public class StrategyFillJournalService {
 
     /** Retry durable unresolved fills after their exact local order may have become available. */
     public int retryPending(Long credentialId) {
+        return retryPendingWithChanges(credentialId).attributedCount();
+    }
+
+    /**
+     * Retry pending fills and return the exact symbols whose projection source facts changed.
+     * Callers must persist the dirty markers in the same transaction as this method.
+     */
+    public RetryResult retryPendingWithChanges(Long credentialId) {
         List<StrategyFillJournalRecord> pending = journal.selectPending(credentialId, RETRY_BATCH_SIZE);
         int attributed = 0;
+        Set<String> dirtySymbols = new LinkedHashSet<>();
         for (StrategyFillJournalRecord record : pending) {
             QuantOrder order = record.getExchangeOrderId() == null ? null : orders.selectOne(new LambdaQueryWrapper<QuantOrder>().eq(QuantOrder::getCredentialId, credentialId)
                 .eq(QuantOrder::getSymbol, record.getSymbol()).eq(QuantOrder::getExchangeOrderId, record.getExchangeOrderId()));
             if (order == null || order.getStrategyId() == null || order.getStrategyInstanceId() == null) {
-                attribute(toSnapshot(record), order, credentialId);
+                String status = attribute(toSnapshot(record), order, credentialId);
+                StrategyFillJournalRecord current = journal.selectByKey(credentialId, record.getSymbol(), record.getExchangeTradeId());
+                if (CONFLICT.equals(status) || projectionFactsChanged(record, current)) {
+                    dirtySymbols.add(record.getSymbol());
+                }
                 continue;
             }
             QuantTrade trade = trades.selectOne(new LambdaQueryWrapper<QuantTrade>().eq(QuantTrade::getCredentialId, credentialId)
@@ -120,12 +135,14 @@ public class StrategyFillJournalService {
             }
             if (!mainTradeFactsMatch(trade, record)) {
                 updateStatus(record, CONFLICT, "主成交账本与待归属原始成交事实不一致，禁止补写策略归属");
+                dirtySymbols.add(record.getSymbol());
                 continue;
             }
             if ((trade.getStrategyId() != null || trade.getStrategyInstanceId() != null)
                 && (!Objects.equals(trade.getStrategyId(), order.getStrategyId())
                     || !Objects.equals(trade.getStrategyInstanceId(), order.getStrategyInstanceId()))) {
                 updateStatus(record, CONFLICT, "主成交账本已有不同或不完整的策略归属，禁止覆盖");
+                dirtySymbols.add(record.getSymbol());
                 continue;
             }
             String status = attribute(toSnapshot(record), order, credentialId);
@@ -146,9 +163,27 @@ public class StrategyFillJournalService {
                     }
                 }
                 attributed++;
+                dirtySymbols.add(record.getSymbol());
+            } else if (CONFLICT.equals(status)) {
+                dirtySymbols.add(record.getSymbol());
+            } else {
+                StrategyFillJournalRecord current = journal.selectByKey(credentialId, record.getSymbol(), record.getExchangeTradeId());
+                if (projectionFactsChanged(record, current)) {
+                    dirtySymbols.add(record.getSymbol());
+                }
             }
         }
-        return attributed;
+        return new RetryResult(attributed, Set.copyOf(dirtySymbols));
+    }
+
+    private static boolean projectionFactsChanged(StrategyFillJournalRecord before, StrategyFillJournalRecord after) {
+        return after != null && (!Objects.equals(before.getPositionSide(), after.getPositionSide())
+            || !Objects.equals(before.getCommission(), after.getCommission())
+            || !Objects.equals(before.getCommissionAsset(), after.getCommissionAsset())
+            || !Objects.equals(before.getRealizedPnl(), after.getRealizedPnl()));
+    }
+
+    public record RetryResult(int attributedCount, Set<String> dirtySymbols) {
     }
 
     private static boolean mainTradeFactsMatch(QuantTrade trade, StrategyFillJournalRecord record) {
