@@ -3,6 +3,18 @@
 -- 先确认 INSTANT row-version 余量、表规模、metadata lock / 长事务和现有索引。
 -- 预检结果为 BLOCK 或 CHECK 时，不要直接执行 V20261207_02。
 
+-- Metadata-lock queries are only trustworthy when Performance Schema and its MDL instrument are enabled.
+SELECT
+    'METADATA_LOCK_INSTRUMENTATION' AS check_name,
+    CONCAT('performance_schema=', @@performance_schema,
+           ';mdl=', COALESCE(MAX(enabled), 'MISSING')) AS current_value,
+    CASE
+        WHEN @@performance_schema = 1 AND COALESCE(MAX(enabled), 'NO') = 'YES' THEN 'READY'
+        ELSE 'BLOCK_METADATA_LOCK_INSTRUMENTATION'
+    END AS status
+FROM performance_schema.setup_instruments
+WHERE name = 'wait/lock/metadata/sql/mdl';
+
 -- 1. INSTANT ADD COLUMN row-version 余量。
 -- MySQL 8.4 每张 InnoDB 表最多 64 个 instant row versions。
 -- 本迁移最多为 scope/cycle/fill 分别新增 6/1/1 列；已存在的列不重复计入。
