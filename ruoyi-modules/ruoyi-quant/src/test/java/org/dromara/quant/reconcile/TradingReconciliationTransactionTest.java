@@ -324,7 +324,7 @@ class TradingReconciliationTransactionTest {
             var record = org.mockito.ArgumentCaptor.forClass(org.dromara.quant.reconcile.domain.QuantReconcileRecord.class);
             verify(records).insert(record.capture());
             assertEquals("DEGRADED", record.getValue().getResult());
-            assertTrue(record.getValue().getDetailJson().contains("\\"incomeHistoryUnavailable\\":true"));
+            assertTrue(record.getValue().getDetailJson().contains("\"incomeHistoryUnavailable\":true"));
         } finally {
             reconciliation.shutdownPositionSnapshotRetries();
         }
