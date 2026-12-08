@@ -42,7 +42,7 @@ SELECT
         WHEN c.column_name IS NULL THEN 'BLOCK_MISSING_COLUMN'
         WHEN c.data_type <> 'decimal' OR c.column_type LIKE '%unsigned%' THEN 'BLOCK_TYPE_MISMATCH'
         WHEN c.is_nullable <> 'NO' THEN 'BLOCK_NULLABILITY_MISMATCH'
-        WHEN c.column_default IS NULL OR CAST(c.column_default AS DECIMAL(20,8)) <> 0 THEN 'BLOCK_DEFAULT_MISMATCH'
+        WHEN c.column_default IS NULL OR CAST(c.column_default AS DECIMAL(65,30)) <> 0 THEN 'BLOCK_DEFAULT_MISMATCH'
         WHEN c.column_type = 'decimal(20,8)' THEN 'MATCH'
         ELSE 'DECIMAL_CONVERSION_REQUIRES_DATA_CHECK'
     END AS status
