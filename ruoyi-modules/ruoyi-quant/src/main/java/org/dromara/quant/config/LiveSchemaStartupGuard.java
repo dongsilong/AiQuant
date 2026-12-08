@@ -157,23 +157,23 @@ public class LiveSchemaStartupGuard implements ApplicationRunner {
             || !missingCoreDependencyColumns.isEmpty() || !missingCoreDependencyIndexes.isEmpty()) {
             List<String> requiredMigrations = new java.util.ArrayList<>();
             if (missingTables.contains("quant_strategy_fill_journal") || missingTables.contains("quant_strategy_fill_sync_cursor")
-                || missingUnique.contains("quant_strategy_fill_journal|credential_id,symbol,exchange_trade_id")
-                || missingUnique.contains("quant_strategy_fill_sync_cursor|credential_id,symbol")) {
+                || missingUnique.contains("quant_strategy_fill_journal|credential_id,symbol,exchange_trade_id|0")
+                || missingUnique.contains("quant_strategy_fill_sync_cursor|credential_id,symbol|0")) {
                 requiredMigrations.add("script/sql/quant/V20261025_01__strategy_fill_journal.sql");
             }
-            if (missingTables.contains("quant_strategy_order_intent") || missingUnique.contains("quant_strategy_order_intent|credential_id,symbol,client_order_id")) {
+            if (missingTables.contains("quant_strategy_order_intent") || missingUnique.contains("quant_strategy_order_intent|credential_id,symbol,client_order_id|0")) {
                 requiredMigrations.add("script/sql/quant/V20261014_09__strategy_order_intent.sql");
             }
-            if (missingTables.contains("quant_strategy_pre_dispatch_intent") || missingUnique.contains("quant_strategy_pre_dispatch_intent|credential_id,idempotency_key")) {
+            if (missingTables.contains("quant_strategy_pre_dispatch_intent") || missingUnique.contains("quant_strategy_pre_dispatch_intent|credential_id,idempotency_key|0")) {
                 requiredMigrations.add("script/sql/quant/V20261014_10__pre_dispatch_strategy_intent.sql");
             }
-            if (missingTables.contains("quant_position_sync_fence") || missingUnique.contains("quant_position_sync_fence|credential_id")) {
+            if (missingTables.contains("quant_position_sync_fence") || missingUnique.contains("quant_position_sync_fence|credential_id|0")) {
                 requiredMigrations.add("script/sql/quant/V20261014_12__position_sync_fence.sql");
             }
-            if (missingTables.contains("quant_financial_event_sync_cursor") || missingUnique.contains("quant_financial_event_sync_cursor|credential_id")) {
+            if (missingTables.contains("quant_financial_event_sync_cursor") || missingUnique.contains("quant_financial_event_sync_cursor|credential_id|0")) {
                 requiredMigrations.add("script/sql/quant/V20261025_02__financial_event_sync_cursor.sql");
             }
-            if (missingTables.contains("quant_financial_event") || missingUnique.contains("quant_financial_event|credential_id,event_identity_key")) {
+            if (missingTables.contains("quant_financial_event") || missingUnique.contains("quant_financial_event|credential_id,event_identity_key|0")) {
                 requiredMigrations.add("script/sql/quant/V20261026_01__financial_event_identity_key.sql");
             }
             if (missingFinancialEventTradeId || missingFinancialEventTradeIndex) {
@@ -188,7 +188,7 @@ public class LiveSchemaStartupGuard implements ApplicationRunner {
             if (missingTables.contains("quant_trade_ledger_recovery")) {
                 requiredMigrations.add("script/sql/quant/V20261113_01__quant_trade_ledger_recovery.sql");
             }
-            if (missingUnique.contains("quant_trade|credential_id,symbol,exchange_trade_id")) {
+            if (missingUnique.contains("quant_trade|credential_id,symbol,exchange_trade_id|0")) {
                 requiredMigrations.add("script/sql/quant/V20261208_02__quant_trade_symbol_scoped_identity.sql");
             }
             if (missingCoreDependencyIndexes.contains(
@@ -200,7 +200,7 @@ public class LiveSchemaStartupGuard implements ApplicationRunner {
                 requiredMigrations.add("script/sql/quant/V20261113_01__quant_trade_ledger_recovery.sql");
             }
             if (missingTables.contains("quant_live_recovery_case") || missingTables.contains("quant_live_recovery_audit")
-                || missingUnique.contains("quant_live_recovery_case|credential_id,symbol,active_case_key")) {
+                || missingUnique.contains("quant_live_recovery_case|credential_id,symbol,active_case_key|0")) {
                 requiredMigrations.add("script/sql/quant/V20261014_05__recovery_case_audit.sql");
             }
             if (missingEntryGuardType) {
