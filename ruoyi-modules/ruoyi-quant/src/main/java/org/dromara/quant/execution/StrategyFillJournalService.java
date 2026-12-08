@@ -177,10 +177,6 @@ public class StrategyFillJournalService {
         return left == null || right == null ? left == null && right == null : left.equalsIgnoreCase(right);
     }
 
-    private static boolean equalDecimal(BigDecimal left, BigDecimal right) {
-        return left == null || right == null ? left == null && right == null : left.compareTo(right) == 0;
-    }
-
     /** List persisted fills that still need attribution review. */
     public List<UnresolvedFill> unresolved(Long credentialId, String symbol, int limit) {
         if (credentialId == null || credentialId <= 0) {
