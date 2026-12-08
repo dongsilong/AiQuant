@@ -52,7 +52,6 @@ public class StrategyFillJournalService {
         }
         try {
             allocations.allocate(fill, order, credentialId);
-            return updateStatus(record, ATTRIBUTED, null);
         } catch (StrategyFillConflictException conflict) {
             String message = safeReason(conflict.getMessage());
             if (message == null) {
@@ -66,6 +65,7 @@ public class StrategyFillJournalService {
             }
             return updateStatus(record, PENDING_FACTS, message);
         }
+        return updateStatus(record, ATTRIBUTED, null);
     }
 
     /**
