@@ -22,6 +22,8 @@ BEGIN
     DECLARE v_lossy_amount_rows BIGINT DEFAULT 0;
     DECLARE v_long_identity_rows BIGINT DEFAULT 0;
     DECLARE v_colliding_identity_groups BIGINT DEFAULT 0;
+    DECLARE v_identity_index_rows INT DEFAULT 0;
+    DECLARE v_identity_index_valid_rows INT DEFAULT 0;
 
     SELECT COUNT(*), MAX(engine)
       INTO v_table_count, v_engine
@@ -65,6 +67,26 @@ BEGIN
     ELSE
         SIGNAL SQLSTATE '45000'
             SET MESSAGE_TEXT = 'quant_financial_event.amount has an unsupported definition';
+    END IF;
+
+    SELECT COUNT(*),
+           COALESCE(SUM(
+               non_unique = 0
+               AND index_type = 'BTREE'
+               AND ((seq_in_index = 1 AND column_name = 'credential_id')
+                 OR (seq_in_index = 2 AND column_name = 'event_identity_key'))
+               AND sub_part IS NULL
+               AND collation = 'A'
+           ), 0)
+      INTO v_identity_index_rows, v_identity_index_valid_rows
+    FROM information_schema.statistics
+    WHERE table_schema = DATABASE()
+      AND table_name = 'quant_financial_event'
+      AND index_name = 'uk_quant_financial_event_identity';
+
+    IF v_identity_index_rows <> 2 OR v_identity_index_valid_rows <> 2 THEN
+        SIGNAL SQLSTATE '45000'
+            SET MESSAGE_TEXT = 'quant_financial_event.uk_quant_financial_event_identity has an unsupported definition';
     END IF;
 
     SELECT column_type, is_nullable, character_set_name, collation_name
