@@ -87,10 +87,15 @@ class QuantTradeNotificationServiceTest {
         properties.getNotification().setDefaultEmails("test@example.invalid");
         var service = new QuantTradeNotificationService(mock(QuantRiskConfigMapper.class), mapper, properties,
             mock(MessageService.class), mock(QuantTradeNotificationQueryMapper.class), mock(ExchangeGateway.class), new org.springframework.core.task.SyncTaskExecutor());
+        var insertedNotifications = new java.util.HashMap<Long, QuantNotification>();
         when(mapper.insert(any(QuantNotification.class))).thenAnswer(invocation -> {
-            ((QuantNotification) invocation.getArgument(0)).setId((long) invocation.getArgument(0, QuantNotification.class).getChannel().hashCode());
+            QuantNotification notification = invocation.getArgument(0);
+            notification.setId((long) notification.getChannel().hashCode());
+            insertedNotifications.put(notification.getId(), notification);
             return 1;
         });
+        when(mapper.selectById(anyLong())).thenAnswer(invocation -> insertedNotifications.get(invocation.getArgument(0)));
+        when(mapper.claim(anyLong(), anyString(), any())).thenReturn(1);
 
         service.notifyOpen(null, null, "BTCUSDT", "LONG", BigDecimal.ONE, BigDecimal.TEN, 5, BigDecimal.ONE, "test");
 
@@ -187,6 +192,7 @@ class QuantTradeNotificationServiceTest {
             "reason", "test open")));
         when(mapper.selectList(any())).thenReturn(List.of(task));
         when(mapper.claim(eq(47L), any(), any())).thenReturn(1);
+        when(mapper.updateClaimedFactPendingTask(eq(47L), anyString(), eq("SENT"), any(), any(), any(), any())).thenReturn(1);
         when(mapper.insert(any(QuantNotification.class))).thenAnswer(invocation -> {
             ((QuantNotification) invocation.getArgument(0)).setId(48L);
             return 1;
@@ -295,7 +301,7 @@ class QuantTradeNotificationServiceTest {
         assertEquals("manual-close-99", factTask.getEventKey());
         assertEquals("manual-close-99", notifications.stream().filter(row -> "SYSTEM".equals(row.getChannel())).findFirst().orElseThrow().getEventKey());
         assertEquals("SENT", snapshotTask.getStatus());
-        verify(mapper, atLeastOnce()).updateById(Collections.singleton(argThat(updated -> "SENT".equals(updated.getStatus()) && "FACT_PENDING".equals(updated.getChannel()))));
+        verify(mapper).updateById(argThat(updated -> "SENT".equals(updated.getStatus()) && "FACT_PENDING".equals(updated.getChannel())));
         verify(jdbc).updateIncompleteCloseEquity(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any());
         assertTrue(content.contains("实际平仓均价: 102"));
         assertTrue(content.contains("最大回报率: 5.86351456%"));
@@ -353,9 +359,9 @@ class QuantTradeNotificationServiceTest {
         String content = notifications.getAllValues().stream()
             .filter(row -> "SYSTEM".equals(row.getChannel()))
             .map(QuantNotification::getContent).findFirst().orElseThrow();
-        assertTrue(content.contains("钱包余额: 1000 USDT"));
-        assertTrue(content.contains("账户权益: 1003 USDT"));
-        assertTrue(content.contains("可用余额: 900 USDT"));
+        assertTrue(content.contains("钱包余额: 1000 USDT"), content);
+        assertTrue(content.contains("账户权益: 1003 USDT"), content);
+        assertTrue(content.contains("可用余额: 900 USDT"), content);
     }
 
     @Test
