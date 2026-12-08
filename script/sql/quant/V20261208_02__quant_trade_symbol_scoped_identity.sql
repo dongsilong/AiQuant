@@ -135,13 +135,15 @@ BEGIN
 
         SIGNAL SQLSTATE '45000'
             SET MESSAGE_TEXT = 'Exact legacy uk_quant_trade index is missing; migration blocked';
+        END IF;
     END IF;
 
-    ALTER TABLE quant_trade
+    IF v_target_index_valid = 0 THEN
+      ALTER TABLE quant_trade
         DROP INDEX uk_quant_trade,
         ADD UNIQUE INDEX uk_quant_trade (credential_id, symbol, exchange_trade_id);
     END IF;
-END$$
+END$
 CALL migrate_quant_trade_symbol_scoped_identity_v1()$$
 DROP PROCEDURE migrate_quant_trade_symbol_scoped_identity_v1$$
 DELIMITER ;
