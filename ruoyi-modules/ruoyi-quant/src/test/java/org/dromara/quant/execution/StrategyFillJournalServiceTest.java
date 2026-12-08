@@ -116,7 +116,7 @@ class StrategyFillJournalServiceTest {
         assertEquals("CONFLICT", service.attribute(fill(), order, 1L));
 
         verify(journal).updateStatus(77L, "CONFLICT", "strategy order intent mismatch");
-        verify(journal, never()).updateStatus(77L, "PENDING_FACTS", anyString());
+        verify(journal, never()).updateStatus(eq(77L), eq("PENDING_FACTS"), anyString());
     }
 
     @Test
