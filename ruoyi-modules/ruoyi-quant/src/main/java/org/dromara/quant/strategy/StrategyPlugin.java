@@ -30,6 +30,12 @@ public interface StrategyPlugin {
         return evaluateEntry(context);
     }
 
+    /** 当前策略是否提供斜率遥测数据。 */
+    default boolean supportsSlopeTelemetry() { return false; }
+
+    /** 计算本轮策略斜率；不提供斜率遥测的策略返回 null。 */
+    default StrategySlopeEvaluation evaluateSlope(StrategyContext context, Map<String, Object> params) { return null; }
+
     /**
      * 声明策略启动时需要预热的参考 K 线回看根数；不依赖历史参考 K 线的策略返回 0。
      */
