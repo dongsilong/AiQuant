@@ -5,6 +5,18 @@
 -- Older V5 schema uses DECIMAL(32,16) and VARCHAR(128).
 -- This script never alters data. Run only after confirming the table exists.
 --
+-- Metadata-lock queries are trustworthy only when Performance Schema and its MDL instrument are enabled.
+SELECT
+    'METADATA_LOCK_INSTRUMENTATION' AS check_name,
+    CONCAT('performance_schema=', @@performance_schema,
+           ';mdl=', COALESCE(MAX(enabled), 'MISSING')) AS current_value,
+    CASE
+        WHEN @@performance_schema = 1 AND COALESCE(MAX(enabled), 'NO') = 'YES' THEN 'READY'
+        ELSE 'BLOCK_METADATA_LOCK_INSTRUMENTATION'
+    END AS status
+FROM performance_schema.setup_instruments
+WHERE name = 'wait/lock/metadata/sql/mdl';
+
 -- DECIMAL(20,8) has 12 integer digits. Conversion is lossless only when
 -- ABS(amount) < 10^12 and no non-zero fractional digits exist beyond scale 8.
 -- VARCHAR(128) -> VARCHAR(160) is widening; reducing a wider column to 160
@@ -44,15 +56,21 @@ SELECT
     'EVENT_IDENTITY_KEY_COLUMN' AS check_name,
     CONCAT(
         COALESCE(c.column_type, 'MISSING'),
-        ';nullable=', COALESCE(c.is_nullable, 'MISSING')
+        ';nullable=', COALESCE(c.is_nullable, 'MISSING'),
+        ';charset=', COALESCE(c.character_set_name, 'MISSING'),
+        ';collation=', COALESCE(c.collation_name, 'MISSING')
     ) AS current_value,
     CASE
         WHEN c.column_name IS NULL THEN 'BLOCK_MISSING_COLUMN'
         WHEN c.data_type <> 'varchar' THEN 'BLOCK_TYPE_MISMATCH'
         WHEN c.is_nullable <> 'NO' THEN 'BLOCK_NULLABILITY_MISMATCH'
-        WHEN c.character_maximum_length = 160 THEN 'MATCH'
+        WHEN c.character_set_name <> 'utf8mb4'
+          OR c.collation_name NOT IN ('utf8mb4_general_ci', 'utf8mb4_0900_ai_ci')
+            THEN 'BLOCK_CHARSET_OR_COLLATION_MISMATCH'
+        WHEN c.character_maximum_length = 160
+          AND c.collation_name = 'utf8mb4_0900_ai_ci' THEN 'MATCH'
         WHEN c.character_maximum_length < 160 THEN 'WIDENING_REQUIRED'
-        ELSE 'LENGTH_REDUCTION_REQUIRES_DATA_CHECK'
+        ELSE 'LENGTH_OR_COLLATION_CHANGE_REQUIRES_DATA_CHECK'
     END AS status
 FROM (SELECT 'event_identity_key' AS column_name) expected
 LEFT JOIN information_schema.columns c
@@ -87,6 +105,25 @@ FROM (
 ) AS target_collisions;
 
 SELECT
+    'LONG_RUNNING_TABLE_TRANSACTIONS' AS check_name,
+    CAST(COUNT(DISTINCT trx.trx_id) AS CHAR) AS current_value,
+    CASE
+        WHEN COUNT(DISTINCT trx.trx_id) = 0 THEN 'OK'
+        ELSE 'BLOCK_LONG_RUNNING_TABLE_TRANSACTIONS'
+    END AS status
+FROM performance_schema.metadata_locks lock_info
+JOIN performance_schema.threads thread_info
+    ON thread_info.thread_id = lock_info.owner_thread_id
+JOIN information_schema.innodb_trx trx
+    ON trx.trx_mysql_thread_id = thread_info.processlist_id
+WHERE lock_info.object_type = 'TABLE'
+  AND lock_info.object_schema = DATABASE()
+  AND lock_info.object_name = 'quant_financial_event'
+  AND lock_info.lock_status = 'GRANTED'
+  AND trx.trx_started < NOW() - INTERVAL 30 SECOND
+  AND trx.trx_mysql_thread_id <> CONNECTION_ID();
+
+SELECT
     'TABLE_SIZE' AS check_name,
     COALESCE(t.table_rows, 0) AS estimated_rows,
     ROUND(COALESCE(t.data_length, 0) / 1024 / 1024, 2) AS data_mb,
@@ -108,10 +145,12 @@ WHERE object_type = 'TABLE'
   AND lock_status = 'PENDING';
 
 -- Execution gate:
+-- * METADATA_LOCK_INSTRUMENTATION must be READY; otherwise lock checks are not trustworthy.
 -- * AMOUNT_COLUMN must be MATCH, or DECIMAL_CONVERSION_REQUIRES_DATA_CHECK with
 --   zero rows in AMOUNT_LOSSLESS_CONVERSION.
--- * EVENT_IDENTITY_KEY_COLUMN must be MATCH or WIDENING_REQUIRED.
+-- * EVENT_IDENTITY_KEY_COLUMN must be MATCH or WIDENING_REQUIRED; unsupported charset/collation blocks.
 --   LENGTH_REDUCTION_REQUIRES_DATA_CHECK requires zero rows in EVENT_IDENTITY_KEY_LENGTH.
 -- * EVENT_IDENTITY_KEY_TARGET_COLLISIONS must report zero groups before collation conversion.
+-- * PENDING_METADATA_LOCKS must be zero and LONG_RUNNING_TABLE_TRANSACTIONS must be zero.
 -- * BLOCK_* statuses stop deployment. No automatic rounding, truncation, or identity rewriting.
 -- * Record table size, backup, disk capacity, and migration window before any DDL.
