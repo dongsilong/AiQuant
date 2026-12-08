@@ -374,7 +374,7 @@ jobs:
             echo "Strategy fill financial precision type-mismatch preflight failed"
             exit 77
           fi
-          if ! awk -F '\t' '$1 == "quant_strategy_fill_journal" && $2 == "quantity" && $3 == "decimal(20,10)" && $4 == "varchar(40)" && $5 == "YES" && $6 == "YES" && $7 == "BLOCK_TYPE_MISMATCH" { found=1 } END { exit !found }' /tmp/quant-strategy-fill-precision-type-mismatch.out; then
+          if ! awk -F '\t' '$1 == "quant_strategy_fill_journal" && $2 == "quantity" && $3 == "decimal(20,10)" && $4 == "varchar(40)" && $5 == "YES" && $6 == "YES" && $9 == "BLOCK_TYPE_MISMATCH" { found=1 } END { exit !found }' /tmp/quant-strategy-fill-precision-type-mismatch.out; then
             echo "Financial precision preflight did not block a non-DECIMAL source column"
             exit 78
           fi
@@ -385,9 +385,19 @@ jobs:
             echo "Strategy fill financial precision nullability preflight failed"
             exit 79
           fi
-          if ! awk -F '\t' '$1 == "quant_strategy_fill_allocation" && $2 == "allocated_fee" && $3 == "decimal(20,10)" && $4 == "decimal(20,8)" && $5 == "NO" && $6 == "YES" && $7 == "BLOCK_NULLABILITY_MISMATCH" { found=1 } END { exit !found }' /tmp/quant-strategy-fill-precision-nullability.out; then
+          if ! awk -F '\t' '$1 == "quant_strategy_fill_allocation" && $2 == "allocated_fee" && $3 == "decimal(20,10)" && $4 == "decimal(20,8)" && $5 == "NO" && $6 == "YES" && $9 == "BLOCK_NULLABILITY_MISMATCH" { found=1 } END { exit !found }' /tmp/quant-strategy-fill-precision-nullability.out; then
             echo "Financial precision preflight did not block a nullable source column for a NOT NULL target"
             exit 80
+          fi
+          mysql --host=127.0.0.1 --user=root quantdb -e "ALTER TABLE quant_strategy_fill_allocation MODIFY COLUMN allocated_fee DECIMAL(20,8) NOT NULL DEFAULT 0"
+          if ! mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_strategy_fill_financial_precision_preflight.sql > /tmp/quant-strategy-fill-precision-default.out; then
+            echo "Strategy fill financial precision default preflight failed"
+            exit 83
+          fi
+          if ! awk -F '\t' '$1 == "quant_strategy_fill_allocation" && $2 == "allocated_fee" && $7 == "<NULL>" && $8 != "<NULL>" && $9 == "BLOCK_DEFAULT_MISMATCH" { found=1 } END { exit !found }' /tmp/quant-strategy-fill-precision-default.out; then
+            cat /tmp/quant-strategy-fill-precision-default.out
+            echo "Financial precision preflight did not block an unexpected allocation default"
+            exit 84
           fi
           mysql --host=127.0.0.1 --user=root quantdb -e "ALTER TABLE quant_strategy_fill_allocation MODIFY COLUMN allocated_fee DECIMAL(20,8) NOT NULL"
 
