@@ -168,7 +168,10 @@ SELECT
                       GROUP BY index_name
                   ) other_indexes
                   WHERE other_indexes.index_name <> 'uk_quant_trade'
-                    AND other_indexes.index_columns = 'credential_id,exchange_trade_id'
+                    AND other_indexes.index_columns IN (
+                        'credential_id,exchange_trade_id',
+                        'exchange_trade_id,credential_id'
+                    )
               )
         ) THEN 'READY_TO_MIGRATE_EXPECTED_LEGACY_INDEX'
         WHEN EXISTS (
@@ -183,7 +186,10 @@ SELECT
                   AND non_unique = 0
                 GROUP BY index_name
             ) current_indexes
-            WHERE index_columns = 'credential_id,exchange_trade_id'
+            WHERE index_columns IN (
+                  'credential_id,exchange_trade_id',
+                  'exchange_trade_id,credential_id'
+              )
               AND non_unique = 0
         ) THEN 'BLOCK_GLOBAL_TRADE_ID_UNIQUENESS'
         WHEN EXISTS (
