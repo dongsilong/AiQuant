@@ -85,7 +85,7 @@ public class LiveSchemaStartupGuard implements ApplicationRunner {
         List<String> tradeCycleGenerationColumns = mapper.tradeCycleGenerationColumns();
         List<String> tradeCycleGenerationIndexes = mapper.tradeCycleGenerationIndexes();
         if (actualTables == null || actualUnique == null || leaseEpoch == null || entryGuardColumns == null
-            || positionReturnRateColumns == null || orderBalanceSnapshotColumns == null || positionCycleKeyColumns == null
+            || protectionOwnerColumns == null || positionReturnRateColumns == null || orderBalanceSnapshotColumns == null || positionCycleKeyColumns == null
             || financialEventTradeIdColumns == null || financialEventTradeIdIndexes == null
             || tradeCycleGenerationColumns == null || tradeCycleGenerationIndexes == null) {
             throw new IllegalStateException("无法获取 LIVE 数据库元数据，拒绝启用实盘交易");
