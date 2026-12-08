@@ -71,7 +71,7 @@ public class StrategyFillAllocationService {
             conflicts.add("realized_pnl");
         }
         if (!conflicts.isEmpty()) {
-            throw new IllegalStateException("已分配的 Binance 成交归属与新事实冲突，禁止覆盖原始持仓份额" + " [exchangeTradeId=" + fill.tradeId() + ", symbol=" + fill.symbol() + ", exchangeOrderId=" + fill.orderId() + ", storedStrategyInstanceId=" + row.get("strategy_instance_id") + ", incomingStrategyInstanceId=" + order.getStrategyInstanceId() + ", conflictingFields=" + String.join(",", conflicts) + "]");
+            throw new StrategyFillConflictException("已分配的 Binance 成交归属与新事实冲突，禁止覆盖原始持仓份额" + " [exchangeTradeId=" + fill.tradeId() + ", symbol=" + fill.symbol() + ", exchangeOrderId=" + fill.orderId() + ", storedStrategyInstanceId=" + row.get("strategy_instance_id") + ", incomingStrategyInstanceId=" + order.getStrategyInstanceId() + ", conflictingFields=" + String.join(",", conflicts) + "]");
         }
     }
 
@@ -110,8 +110,16 @@ public class StrategyFillAllocationService {
      * 将已确认成交归属到产生它的策略订单和持仓周期。
      */
     public void allocate(ExchangeGateway.TradeSnapshot fill, QuantOrder order, Long credentialId) {
-        if (fill == null || order == null || credentialId == null || fill.tradeId() == null || fill.tradeId() <= 0 || fill.orderId() == null || fill.orderId() <= 0 || fill.quantity() == null || fill.quantity().signum() <= 0 || fill.price() == null || fill.price().signum() <= 0 || order.getStrategyId() == null || order.getStrategyInstanceId() == null || !credentialId.equals(order.getCredentialId()) || !fill.orderId().equals(order.getExchangeOrderId()) || fill.symbol() == null || !fill.symbol().equalsIgnoreCase(order.getSymbol())) {
+        if (fill == null || order == null || credentialId == null || fill.tradeId() == null || fill.tradeId() <= 0
+            || fill.orderId() == null || fill.orderId() <= 0 || fill.quantity() == null || fill.quantity().signum() <= 0
+            || fill.price() == null || fill.price().signum() <= 0 || fill.symbol() == null || fill.symbol().isBlank()
+            || order.getStrategyId() == null || order.getStrategyInstanceId() == null || order.getCredentialId() == null
+            || order.getExchangeOrderId() == null || order.getSymbol() == null || order.getSymbol().isBlank()) {
             throw new IllegalStateException("缺少交易所成交或可证明的策略订单归属，不得分配成交");
+        }
+        if (!credentialId.equals(order.getCredentialId()) || !fill.orderId().equals(order.getExchangeOrderId())
+            || !fill.symbol().equalsIgnoreCase(order.getSymbol())) {
+            throw new StrategyFillConflictException("交易所成交与本地策略订单的账户、交易对或交易所订单 ID 冲突，不得分配成交");
         }
         String symbol = fill.symbol().toUpperCase(Locale.ROOT);
         // A missing commission/PnL is UNKNOWN, not zero: silent coercion
@@ -130,21 +138,28 @@ public class StrategyFillAllocationService {
             throw new IllegalStateException("交易所成交缺少方向或成交时间");
         }
         Map<String, Object> intent = orderIntents.find(credentialId, symbol, fill.orderId());
-        if (intent == null || !sameLong(intent.get("strategy_id"), order.getStrategyId())
-            || !sameLong(intent.get("strategy_instance_id"), order.getStrategyInstanceId())
+        if (intent == null || intent.get("strategy_id") == null || intent.get("strategy_instance_id") == null
             || !(intent.get("position_cycle_key") instanceof String cycleKey) || cycleKey.isBlank()
-            || !(intent.get("position_side") instanceof String positionSide)
-            || !Set.of("LONG", "SHORT").contains(positionSide)
-            || !Set.of("OPEN", "CLOSE").contains(String.valueOf(intent.get("fill_role")))
-            || !Objects.equals(order.getClientOrderId(), intent.get("client_order_id"))
-            || !Objects.equals(fill.side().toUpperCase(Locale.ROOT), intent.get("exchange_side"))
-            || fill.positionSide() != null && !Set.of(positionSide, "BOTH").contains(fill.positionSide().toUpperCase(Locale.ROOT))) {
+            || !(intent.get("position_side") instanceof String positionSide) || positionSide.isBlank()
+            || !(intent.get("fill_role") instanceof String role) || role.isBlank()
+            || !(intent.get("exchange_side") instanceof String intentSide) || intentSide.isBlank()
+            || order.getClientOrderId() == null || intent.get("client_order_id") == null) {
             throw new IllegalStateException("缺少与策略订单一致的持仓周期及开平仓意图，不得分配成交");
         }
-        String role = String.valueOf(intent.get("fill_role"));
+        if (!Set.of("LONG", "SHORT").contains(positionSide) || !Set.of("OPEN", "CLOSE").contains(role)
+            || !Set.of("BUY", "SELL").contains(intentSide)) {
+            throw new StrategyFillConflictException("策略订单意图包含非法持仓方向、开平仓角色或交易方向");
+        }
+        if (!sameLong(intent.get("strategy_id"), order.getStrategyId())
+            || !sameLong(intent.get("strategy_instance_id"), order.getStrategyInstanceId())
+            || !Objects.equals(order.getClientOrderId(), intent.get("client_order_id"))
+            || !Objects.equals(fill.side().toUpperCase(Locale.ROOT), intentSide)
+            || fill.positionSide() != null && !Set.of(positionSide, "BOTH").contains(fill.positionSide().toUpperCase(Locale.ROOT))) {
+            throw new StrategyFillConflictException("成交与不可变策略订单意图的策略实例、方向或订单身份冲突");
+        }
         String expectedSide = ("LONG".equals(positionSide) == "OPEN".equals(role)) ? "BUY" : "SELL";
         if (!expectedSide.equals(fill.side().toUpperCase(Locale.ROOT))) {
-            throw new IllegalStateException("成交方向与不可变策略订单意图冲突，不得分配成交");
+            throw new StrategyFillConflictException("成交方向与不可变策略订单意图冲突，不得分配成交");
         }
         Map<String, Object> existing = mapper.getAllocation(credentialId, symbol, fill.tradeId());
         if (existing != null) {
