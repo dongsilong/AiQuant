@@ -246,6 +246,14 @@ jobs:
             exit 100
           fi
           mysql --host=127.0.0.1 --user=root quantdb -e "ALTER TABLE quant_financial_event ALTER INDEX idx_quant_financial_event_trade VISIBLE"
+          mysql --host=127.0.0.1 --user=root quantdb -e "ALTER TABLE quant_financial_event DROP INDEX idx_quant_financial_event_trade, ADD INDEX idx_quant_financial_event_trade (credential_id,exchange_trade_id,symbol(8))"
+          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_financial_event_trade_id_migration_preflight.sql > /tmp/quant-financial-event-trade-id-preflight-prefix.out
+          if ! awk -F '\t' '$1 == "TRADE_ID_INDEX" && $3 == "BLOCK_INDEX_DEFINITION" { blocked=1 } $1 == "MIGRATION_STATE" && $3 == "BLOCK_PARTIAL_OR_INVALID_STATE" { state=1 } END { exit !(blocked && state) }' /tmp/quant-financial-event-trade-id-preflight-prefix.out; then
+            cat /tmp/quant-financial-event-trade-id-preflight-prefix.out
+            echo "Financial event preflight failed to block a prefix-column trade-ID index"
+            exit 107
+          fi
+          mysql --host=127.0.0.1 --user=root quantdb -e "ALTER TABLE quant_financial_event DROP INDEX idx_quant_financial_event_trade, ADD INDEX idx_quant_financial_event_trade (credential_id,exchange_trade_id,symbol)"
           mysql --host=127.0.0.1 --user=root quantdb -e "ALTER TABLE quant_financial_event MODIFY COLUMN exchange_trade_id BIGINT UNSIGNED NULL DEFAULT NULL"
           mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_financial_event_trade_id_migration_preflight.sql > /tmp/quant-financial-event-trade-id-preflight-unsigned.out
           if ! awk -F '\t' '$1 == "EXCHANGE_TRADE_ID_COLUMN" && $3 == "BLOCK_COLUMN_DEFINITION" { blocked=1 } $1 == "MIGRATION_STATE" && $3 == "BLOCK_PARTIAL_OR_INVALID_STATE" { state=1 } END { exit !(blocked && state) }' /tmp/quant-financial-event-trade-id-preflight-unsigned.out; then
