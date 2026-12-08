@@ -301,7 +301,7 @@ class QuantTradeNotificationServiceTest {
         assertEquals("manual-close-99", factTask.getEventKey());
         assertEquals("manual-close-99", notifications.stream().filter(row -> "SYSTEM".equals(row.getChannel())).findFirst().orElseThrow().getEventKey());
         assertEquals("SENT", snapshotTask.getStatus());
-        verify(mapper).updateById(argThat(updated -> "SENT".equals(updated.getStatus()) && "FACT_PENDING".equals(updated.getChannel())));
+        verify(mapper).updateById(argThat((QuantNotification updated) -> "SENT".equals(updated.getStatus()) && "FACT_PENDING".equals(updated.getChannel())));
         verify(jdbc).updateIncompleteCloseEquity(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any());
         assertTrue(content.contains("实际平仓均价: 102"));
         assertTrue(content.contains("最大回报率: 5.86351456%"));
