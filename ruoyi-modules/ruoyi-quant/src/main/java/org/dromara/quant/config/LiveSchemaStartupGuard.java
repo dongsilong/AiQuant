@@ -56,24 +56,24 @@ public class LiveSchemaStartupGuard implements ApplicationRunner {
         "quant_trade_ledger_recovery|lease_until|datetime(3)|NO|<NULL>",
         "quant_trade_ledger_recovery|updated_at|datetime(3)|NO|<NULL>");
     private static final Set<String> CORE_DEPENDENCY_INDEXES = Set.of(
-        "quant_risk_config|uk_quant_risk_credential|0|credential_id|BTREE|YES",
-        "quant_strategy_symbol|uk_quant_strategy_symbol|0|strategy_id,symbol_id|BTREE|YES",
-        "quant_symbol|uk_quant_symbol|0|symbol|BTREE|YES",
-        "quant_trade_history_collection_lease|PRIMARY|0|credential_id,symbol|BTREE|YES",
-        "quant_trade_history_collection_lease|idx_quant_trade_history_collection_lease_until|1|lease_until|BTREE|YES",
-        "quant_trade_ledger_recovery|PRIMARY|0|credential_id|BTREE|YES",
+        "quant_risk_config|uk_quant_risk_credential|0|credential_id|BTREE|YES|0",
+        "quant_strategy_symbol|uk_quant_strategy_symbol|0|strategy_id,symbol_id|BTREE|YES|0",
+        "quant_symbol|uk_quant_symbol|0|symbol|BTREE|YES|0",
+        "quant_trade_history_collection_lease|PRIMARY|0|credential_id,symbol|BTREE|YES|0",
+        "quant_trade_history_collection_lease|idx_quant_trade_history_collection_lease_until|1|lease_until|BTREE|YES|0",
+        "quant_trade_ledger_recovery|PRIMARY|0|credential_id|BTREE|YES|0",
         "quant_trade_ledger_recovery|idx_quant_trade_ledger_recovery_lease|1|status,lease_until|BTREE|YES");
 
-    private static final Set<String> UNIQUE = Set.of("quant_strategy_runtime_lease|credential_id,symbol", "quant_strategy_entry_guard|credential_id,symbol,kline_open_time",
-        "quant_execution_record|credential_id,idempotency_key", "quant_open_capacity|credential_id,idempotency_key", "quant_strategy_position_state|instance_id",
-        "quant_protection_target|target_key", "quant_live_dispatch_guard|credential_id,symbol", "quant_order_dispatch_ticket|credential_id,idempotency_key",
-        "quant_strategy_fill_allocation|credential_id,symbol,exchange_trade_id", "quant_strategy_fill_journal|credential_id,symbol,exchange_trade_id",
-        "quant_strategy_fill_sync_cursor|credential_id,symbol", "quant_financial_event|credential_id,event_identity_key", "quant_financial_event_sync_cursor|credential_id",
-        "quant_trade|credential_id,symbol,exchange_trade_id", "quant_live_recovery_case|credential_id,symbol,active_case_key",
-        "quant_live_account_settings_intent|credential_id,symbol", "quant_strategy_order_intent|credential_id,symbol,client_order_id",
-        "quant_strategy_pre_dispatch_intent|credential_id,idempotency_key", "quant_position_sync_fence|credential_id",
-        "quant_risk_config|credential_id", "quant_strategy_symbol|strategy_id,symbol_id", "quant_symbol|symbol",
-        "quant_trade_history_collection_lease|credential_id,symbol", "quant_trade_ledger_recovery|credential_id");
+    private static final Set<String> UNIQUE = Set.of("quant_strategy_runtime_lease|credential_id,symbol|0", "quant_strategy_entry_guard|credential_id,symbol,kline_open_time|0",
+        "quant_execution_record|credential_id,idempotency_key|0", "quant_open_capacity|credential_id,idempotency_key|0", "quant_strategy_position_state|instance_id|0",
+        "quant_protection_target|target_key|0", "quant_live_dispatch_guard|credential_id,symbol|0", "quant_order_dispatch_ticket|credential_id,idempotency_key|0",
+        "quant_strategy_fill_allocation|credential_id,symbol,exchange_trade_id|0", "quant_strategy_fill_journal|credential_id,symbol,exchange_trade_id|0",
+        "quant_strategy_fill_sync_cursor|credential_id,symbol|0", "quant_financial_event|credential_id,event_identity_key|0", "quant_financial_event_sync_cursor|credential_id|0",
+        "quant_trade|credential_id,symbol,exchange_trade_id|0", "quant_live_recovery_case|credential_id,symbol,active_case_key|0",
+        "quant_live_account_settings_intent|credential_id,symbol|0", "quant_strategy_order_intent|credential_id,symbol,client_order_id|0",
+        "quant_strategy_pre_dispatch_intent|credential_id,idempotency_key|0", "quant_position_sync_fence|credential_id|0",
+        "quant_risk_config|credential_id|0", "quant_strategy_symbol|strategy_id,symbol_id|0", "quant_symbol|symbol|0",
+        "quant_trade_history_collection_lease|credential_id,symbol|0", "quant_trade_ledger_recovery|credential_id");
 
     private static final Set<String> TRADE_CYCLE_GENERATION_COLUMNS = Set.of(
         "quant_trade_cycle_scope|active_projection_generation|bigint|NO|0",
@@ -86,10 +86,10 @@ public class LiveSchemaStartupGuard implements ApplicationRunner {
         "quant_trade_cycle_fill|projection_generation|bigint|NO|0");
 
     private static final Set<String> TRADE_CYCLE_GENERATION_INDEXES = Set.of(
-        "quant_trade_cycle|uk_quant_trade_cycle_generation_key|0|credential_id,symbol,projection_generation,cycle_key|BTREE|YES",
-        "quant_trade_cycle|idx_quant_trade_cycle_active_opened|1|credential_id,symbol,projection_generation,opened_at,id|BTREE|YES",
-        "quant_trade_cycle|idx_quant_trade_cycle_active_status|1|credential_id,symbol,projection_generation,status,opened_at,id|BTREE|YES",
-        "quant_trade_cycle_fill|uk_quant_trade_cycle_fill_generation|0|credential_id,symbol,projection_generation,exchange_trade_id,allocation_seq|BTREE|YES",
+        "quant_trade_cycle|uk_quant_trade_cycle_generation_key|0|credential_id,symbol,projection_generation,cycle_key|BTREE|YES|0",
+        "quant_trade_cycle|idx_quant_trade_cycle_active_opened|1|credential_id,symbol,projection_generation,opened_at,id|BTREE|YES|0",
+        "quant_trade_cycle|idx_quant_trade_cycle_active_status|1|credential_id,symbol,projection_generation,status,opened_at,id|BTREE|YES|0",
+        "quant_trade_cycle_fill|uk_quant_trade_cycle_fill_generation|0|credential_id,symbol,projection_generation,exchange_trade_id,allocation_seq|BTREE|YES|0",
         "quant_trade_cycle_fill|idx_quant_trade_cycle_fill_generation_cycle|1|cycle_id,projection_generation,fill_role,trade_time,id|BTREE|YES");
 
     private final LiveSchemaContractMapper mapper;
