@@ -193,4 +193,74 @@ SELECT 'quant_financial_event uniqueness contract',
              AND index_name <> 'PRIMARY'
        ) THEN 'REVIEW_PRESENT' ELSE 'REVIEW_MISSING' END,
        'Inspect the actual unique identity; do not recreate the historical V6 unique key blindly'
+UNION ALL
+SELECT
+    'quant_financial_event schema classification',
+    CASE
+        WHEN NOT EXISTS (
+            SELECT 1 FROM information_schema.tables
+            WHERE table_schema = DATABASE()
+              AND table_name = 'quant_financial_event'
+        ) THEN 'TABLE_ABSENT'
+        WHEN (
+            SELECT COUNT(*) FROM information_schema.columns
+            WHERE table_schema = DATABASE()
+              AND table_name = 'quant_financial_event'
+              AND (
+                  (column_name = 'id' AND data_type = 'bigint' AND is_nullable = 'NO')
+               OR (column_name = 'credential_id' AND data_type = 'bigint' AND is_nullable = 'NO')
+               OR (column_name = 'strategy_id' AND data_type = 'bigint' AND is_nullable = 'YES')
+               OR (column_name = 'strategy_instance_id' AND data_type = 'bigint' AND is_nullable = 'YES')
+               OR (column_name = 'symbol' AND data_type = 'varchar' AND character_maximum_length = 32 AND is_nullable = 'YES')
+               OR (column_name = 'event_type' AND data_type = 'varchar' AND character_maximum_length = 40 AND is_nullable = 'NO')
+               OR (column_name = 'amount' AND data_type = 'decimal' AND numeric_precision = 32 AND numeric_scale = 16 AND is_nullable = 'NO')
+               OR (column_name = 'asset' AND data_type = 'varchar' AND character_maximum_length = 20 AND is_nullable = 'YES')
+               OR (column_name = 'exchange_transaction_id' AND data_type = 'bigint' AND is_nullable = 'NO')
+               OR (column_name = 'info' AND data_type = 'varchar' AND character_maximum_length = 500 AND is_nullable = 'YES')
+               OR (column_name = 'event_time' AND data_type = 'datetime' AND is_nullable = 'NO')
+               OR (column_name = 'created_at' AND data_type = 'datetime' AND is_nullable = 'NO')
+              )
+        ) = 12
+        AND EXISTS (
+            SELECT 1 FROM information_schema.statistics
+            WHERE table_schema = DATABASE()
+              AND table_name = 'quant_financial_event'
+              AND non_unique = 0
+            GROUP BY index_name
+            HAVING GROUP_CONCAT(column_name ORDER BY seq_in_index) =
+                   'credential_id,exchange_transaction_id,event_type'
+        ) THEN 'LEGACY_V6'
+        WHEN (
+            SELECT COUNT(*) FROM information_schema.columns
+            WHERE table_schema = DATABASE()
+              AND table_name = 'quant_financial_event'
+              AND (
+                  (column_name = 'id' AND data_type = 'bigint' AND is_nullable = 'NO')
+               OR (column_name = 'credential_id' AND data_type = 'bigint' AND is_nullable = 'NO')
+               OR (column_name = 'strategy_id' AND data_type = 'bigint' AND is_nullable = 'YES')
+               OR (column_name = 'strategy_instance_id' AND data_type = 'bigint' AND is_nullable = 'YES')
+               OR (column_name = 'symbol' AND data_type = 'varchar' AND character_maximum_length = 32 AND is_nullable = 'YES')
+               OR (column_name = 'event_type' AND data_type = 'varchar' AND character_maximum_length = 40 AND is_nullable = 'NO')
+               OR (column_name = 'amount' AND data_type = 'decimal' AND numeric_precision = 20 AND numeric_scale = 8 AND is_nullable = 'NO')
+               OR (column_name = 'asset' AND data_type = 'varchar' AND character_maximum_length = 20 AND is_nullable = 'YES')
+               OR (column_name = 'exchange_transaction_id' AND data_type = 'bigint' AND is_nullable = 'NO')
+               OR (column_name = 'exchange_trade_id' AND data_type = 'bigint' AND is_nullable = 'YES' AND column_default IS NULL)
+               OR (column_name = 'info' AND data_type = 'varchar' AND character_maximum_length = 500 AND is_nullable = 'YES')
+               OR (column_name = 'event_time' AND data_type = 'datetime' AND is_nullable = 'NO')
+               OR (column_name = 'created_at' AND data_type = 'datetime' AND is_nullable = 'NO')
+               OR (column_name = 'event_identity_key' AND data_type = 'varchar' AND character_maximum_length = 160 AND is_nullable = 'NO')
+              )
+        ) = 13
+        AND EXISTS (
+            SELECT 1 FROM information_schema.statistics
+            WHERE table_schema = DATABASE()
+              AND table_name = 'quant_financial_event'
+              AND non_unique = 0
+            GROUP BY index_name
+            HAVING GROUP_CONCAT(column_name ORDER BY seq_in_index) =
+                   'credential_id,event_identity_key'
+        ) THEN 'CURRENT_SCHEMA'
+        ELSE 'INTERMEDIATE_OR_INCOMPATIBLE'
+    END,
+    'Classifies exact V6 legacy/current structures; absence and all mixed or incompatible states require separate handling'
 ORDER BY check_item;
