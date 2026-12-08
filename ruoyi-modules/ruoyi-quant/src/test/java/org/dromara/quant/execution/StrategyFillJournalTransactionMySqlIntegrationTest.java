@@ -1,6 +1,8 @@
 package org.dromara.quant.execution;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.extension.spring.MybatisSqlSessionFactoryBean;
 import org.apache.ibatis.session.Configuration;
 import org.dromara.quant.account.domain.QuantTrade;
 import org.dromara.quant.account.mapper.QuantTradeMapper;
@@ -39,19 +41,25 @@ class StrategyFillJournalTransactionMySqlIntegrationTest {
     private static final String SYMBOL = "BTCUSDT";
     private static final String CLIENT_ORDER_ID = "fill-tx-rollback-998877665544332812";
 
+    private javax.sql.DataSource dataSource;
     private JdbcTemplate jdbc;
     private StrategyFillJournalService service;
     private TransactionTemplate transaction;
     private QuantTradeMapper trades;
+    private QuantTradeMapper realTrades;
+    private QuantOrder order;
+    private QuantOrderMapper orders;
+    private StrategyFillAllocationService allocationService;
     private StrategyFillJournalMapper journal;
 
     @BeforeEach
     void setUp() throws Exception {
-        var dataSource = new DriverManagerDataSource();
-        dataSource.setDriverClassName("com.mysql.cj.jdbc.Driver");
-        dataSource.setUrl(System.getenv("QUANT_MYSQL_URL"));
-        dataSource.setUsername(System.getenv("QUANT_MYSQL_USER"));
-        dataSource.setPassword(System.getenv("QUANT_MYSQL_PASSWORD"));
+        var mysql = new DriverManagerDataSource();
+        mysql.setDriverClassName("com.mysql.cj.jdbc.Driver");
+        mysql.setUrl(System.getenv("QUANT_MYSQL_URL"));
+        mysql.setUsername(System.getenv("QUANT_MYSQL_USER"));
+        mysql.setPassword(System.getenv("QUANT_MYSQL_PASSWORD"));
+        dataSource = mysql;
         jdbc = new JdbcTemplate(dataSource);
 
         var configuration = new Configuration();
@@ -71,6 +79,8 @@ class StrategyFillJournalTransactionMySqlIntegrationTest {
         var allocations = session.getMapper(StrategyFillAllocationMapper.class);
         var intents = session.getMapper(StrategyOrderIntentMapper.class);
 
+        jdbc.update("DELETE FROM quant_trade WHERE credential_id=? AND symbol=? AND exchange_trade_id=?",
+            CREDENTIAL_ID, SYMBOL, TRADE_ID);
         jdbc.update("DELETE FROM quant_strategy_fill_journal WHERE credential_id=? AND symbol=? AND exchange_trade_id=?",
             CREDENTIAL_ID, SYMBOL, TRADE_ID);
         jdbc.update("DELETE FROM quant_strategy_fill_allocation WHERE credential_id=? AND symbol=? AND exchange_trade_id=?",
@@ -89,22 +99,29 @@ class StrategyFillJournalTransactionMySqlIntegrationTest {
         intents.insert(CREDENTIAL_ID, SYMBOL, ORDER_ID, STRATEGY_ID, INSTANCE_ID,
             "LONG", "OPEN", "cycle-fill-transaction-rollback", "BUY", CLIENT_ORDER_ID);
 
-        QuantOrder order = new QuantOrder();
+        order = new QuantOrder();
         order.setCredentialId(CREDENTIAL_ID);
         order.setStrategyId(STRATEGY_ID);
         order.setStrategyInstanceId(INSTANCE_ID);
         order.setExchangeOrderId(ORDER_ID);
         order.setSymbol(SYMBOL);
         order.setClientOrderId(CLIENT_ORDER_ID);
-        QuantOrderMapper orders = mock(QuantOrderMapper.class);
+        orders = mock(QuantOrderMapper.class);
         when(orders.selectOne(any(LambdaQueryWrapper.class))).thenReturn(order);
 
         trades = mock(QuantTradeMapper.class);
         when(trades.selectOne(any(LambdaQueryWrapper.class)))
             .thenReturn(mainTrade(null, null), mainTrade(STRATEGY_ID + 1, INSTANCE_ID + 1));
 
-        var allocationService = new StrategyFillAllocationService(allocations, intents);
+        allocationService = new StrategyFillAllocationService(allocations, intents);
         service = new StrategyFillJournalService(journal, allocationService, orders, trades);
+        var tradeFactory = new MybatisSqlSessionFactoryBean();
+        tradeFactory.setDataSource(dataSource);
+        var tradeConfiguration = new MybatisConfiguration();
+        tradeConfiguration.addMapper(QuantTradeMapper.class);
+        tradeFactory.setConfiguration(tradeConfiguration);
+        realTrades = new SqlSessionTemplate(Objects.requireNonNull(tradeFactory.getObject()))
+            .getMapper(QuantTradeMapper.class);
         transaction = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
     }
 
