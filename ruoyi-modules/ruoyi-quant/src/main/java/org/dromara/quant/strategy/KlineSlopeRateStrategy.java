@@ -40,6 +40,14 @@ public final class KlineSlopeRateStrategy implements StrategyPlugin {
     public int referenceKlineLookbackBars(Map<String, Object> params) {
         return SLOPE_LOOKBACK_BARS;
     }
+
+    @Override
+    public boolean supportsSlopeTelemetry() { return true; }
+
+    @Override
+    public StrategySlopeEvaluation evaluateSlope(StrategyContext context, Map<String, Object> params) {
+        return calculateSlope(context, params);
+    }
     /**
      * 策略插件唯一编码。
      */
@@ -528,6 +536,6 @@ public final class KlineSlopeRateStrategy implements StrategyPlugin {
      * 斜率计算结果，供运行时交易决策和终端 SSE 共用。
      */
     public record SlopeEvaluation(BigDecimal currentPrice, BigDecimal referenceOpenPrice, BigDecimal slopePercent, BigDecimal degrees, double rawDegrees, BigDecimal entryThreshold,
-                                  boolean entryApproved) {
+                                  boolean entryApproved) implements StrategySlopeEvaluation {
     }
 }
