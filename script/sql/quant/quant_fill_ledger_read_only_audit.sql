@@ -219,7 +219,8 @@ SELECT
                        GROUP_CONCAT(column_name ORDER BY seq_in_index SEPARATOR ',') AS index_columns,
                        MAX(non_unique) AS non_unique,
                        MAX(index_type) AS index_type,
-                       MAX(is_visible) AS is_visible
+                       MAX(is_visible) AS is_visible,
+                       MAX(sub_part IS NOT NULL) AS has_prefix_columns
                 FROM information_schema.statistics
                 WHERE table_schema = DATABASE()
                   AND table_name = 'quant_trade'
@@ -230,6 +231,7 @@ SELECT
               AND non_unique = 0
               AND index_type = 'BTREE'
               AND is_visible = 'YES'
+              AND has_prefix_columns = 0
         ) THEN 'OK_SYMBOL_SCOPED_UNIQUE_INDEX'
         ELSE 'BLOCK_MISSING_OR_INVALID_TRADE_ID_UNIQUENESS'
     END AS finding;
