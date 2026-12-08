@@ -40,4 +40,33 @@ FROM information_schema.statistics
 WHERE table_schema=DATABASE() AND table_name='quant_financial_event'
   AND index_name='idx_quant_financial_event_trade' AND non_unique=1
 GROUP BY table_name,index_name]]></select>
+    <select id="tradeCycleGenerationColumns" resultType="java.lang.String" timeout="3"><![CDATA[
+SELECT CONCAT(table_name,'|',column_name,'|',LOWER(column_type),'|',is_nullable,'|',COALESCE(CAST(column_default AS CHAR),'<NULL>'))
+FROM information_schema.columns
+WHERE table_schema=DATABASE()
+  AND (
+    (table_name='quant_trade_cycle_scope' AND column_name IN (
+      'active_projection_generation','next_projection_generation','build_generation',
+      'build_dirty_version','build_token','build_lease_until'
+    ))
+    OR (table_name='quant_trade_cycle' AND column_name='projection_generation')
+    OR (table_name='quant_trade_cycle_fill' AND column_name='projection_generation')
+  )
+]]></select>
+    <select id="tradeCycleGenerationIndexes" resultType="java.lang.String" timeout="3"><![CDATA[
+SELECT CONCAT(table_name,'|',index_name,'|',non_unique,'|',
+              GROUP_CONCAT(column_name ORDER BY seq_in_index SEPARATOR ','),
+              '|',MAX(index_type),'|',MAX(is_visible))
+FROM information_schema.statistics
+WHERE table_schema=DATABASE()
+  AND (
+    (table_name='quant_trade_cycle' AND index_name IN (
+      'uk_quant_trade_cycle_generation_key','idx_quant_trade_cycle_active_opened','idx_quant_trade_cycle_active_status'
+    ))
+    OR (table_name='quant_trade_cycle_fill' AND index_name IN (
+      'uk_quant_trade_cycle_fill_generation','idx_quant_trade_cycle_fill_generation_cycle'
+    ))
+  )
+GROUP BY table_name,index_name,non_unique
+]]></select>
 </mapper>
