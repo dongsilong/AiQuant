@@ -1254,7 +1254,7 @@ jobs:
         env:
           MYSQL_PWD: root
         run: |
-          mysql --host=127.0.0.1 --user=root -e "CREATE DATABASE quant_financial_event_precision_legacy; CREATE DATABASE quant_financial_event_precision_current; CREATE DATABASE quant_financial_event_precision_wide"
+          mysql --host=127.0.0.1 --user=root -e "CREATE DATABASE quant_financial_event_precision_legacy; CREATE DATABASE quant_financial_event_precision_current; CREATE DATABASE quant_financial_event_precision_wide; CREATE DATABASE quant_financial_event_precision_bad_default"
           mysql --host=127.0.0.1 --user=root quant_financial_event_precision_legacy <<'SQL'
           CREATE TABLE quant_financial_event (id BIGINT NOT NULL PRIMARY KEY, credential_id BIGINT NOT NULL, amount DECIMAL(32,16) NOT NULL DEFAULT 0, event_identity_key VARCHAR(128) NOT NULL) ENGINE=InnoDB;
           INSERT INTO quant_financial_event VALUES
@@ -1307,7 +1307,14 @@ jobs:
             exit 155
           fi
 
-          mysql --host=127.0.0.1 --user=root -e "DROP DATABASE quant_financial_event_precision_legacy; DROP DATABASE quant_financial_event_precision_current; DROP DATABASE quant_financial_event_precision_wide"
+          mysql --host=127.0.0.1 --user=root quant_financial_event_precision_bad_default -e "CREATE TABLE quant_financial_event (id BIGINT NOT NULL PRIMARY KEY, credential_id BIGINT NOT NULL, amount DECIMAL(32,16) NOT NULL DEFAULT 0.0000000001, event_identity_key VARCHAR(128) NOT NULL) ENGINE=InnoDB"
+          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_financial_event_precision_bad_default < script/sql/quant/quant_financial_event_precision_compatibility_preflight.sql > /tmp/quant-financial-event-precision-bad-default.out
+          if ! awk -F '\t' '$1 == "AMOUNT_COLUMN" && $3 == "BLOCK_DEFAULT_MISMATCH" { found=1 } END { exit !found }' /tmp/quant-financial-event-precision-bad-default.out; then
+            cat /tmp/quant-financial-event-precision-bad-default.out
+            echo "Financial-event precision preflight accepted a non-zero high-precision default"
+            exit 158
+          fi
+          mysql --host=127.0.0.1 --user=root -e "DROP DATABASE quant_financial_event_precision_legacy; DROP DATABASE quant_financial_event_precision_current; DROP DATABASE quant_financial_event_precision_wide; DROP DATABASE quant_financial_event_precision_bad_default"
           if grep -Eq '^[[:space:]]*(INSERT|UPDATE|DELETE|ALTER|CREATE|DROP|REPLACE|TRUNCATE|CALL)[[:space:]]' script/sql/quant/quant_financial_event_precision_compatibility_preflight.sql; then
             echo "Financial-event precision compatibility preflight must remain read-only"
             exit 156
@@ -1316,7 +1323,7 @@ jobs:
         env:
           MYSQL_PWD: root
         run: |
-          mysql --host=127.0.0.1 --user=root -e "CREATE DATABASE quant_financial_event_migration_legacy; CREATE DATABASE quant_financial_event_migration_current; CREATE DATABASE quant_financial_event_migration_unsafe_amount; CREATE DATABASE quant_financial_event_migration_long_identity; CREATE DATABASE quant_financial_event_migration_colliding_identity"
+          mysql --host=127.0.0.1 --user=root -e "CREATE DATABASE quant_financial_event_migration_legacy; CREATE DATABASE quant_financial_event_migration_current; CREATE DATABASE quant_financial_event_migration_unsafe_amount; CREATE DATABASE quant_financial_event_migration_long_identity; CREATE DATABASE quant_financial_event_migration_bad_default; CREATE DATABASE quant_financial_event_migration_colliding_identity"
 
           mysql --host=127.0.0.1 --user=root quant_financial_event_migration_legacy <<'SQL'
           CREATE TABLE quant_financial_event (
@@ -1364,6 +1371,18 @@ jobs:
           fi
           test "$(mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_financial_event_migration_unsafe_amount -e "SELECT column_type FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='quant_financial_event' AND column_name='amount'")" = "decimal(32,16)"
 
+          mysql --host=127.0.0.1 --user=root quant_financial_event_migration_bad_default -e "CREATE TABLE quant_financial_event (id BIGINT NOT NULL PRIMARY KEY, credential_id BIGINT NOT NULL, amount DECIMAL(32,16) NOT NULL DEFAULT 0.0000000001, event_identity_key VARCHAR(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL) ENGINE=InnoDB"
+          if mysql --host=127.0.0.1 --user=root quant_financial_event_migration_bad_default < script/sql/quant/V20261209_02__financial_event_precision_identity.sql >/tmp/quant-financial-event-bad-default.out 2>&1; then
+            echo "Financial-event migration unexpectedly accepted a non-zero high-precision default"
+            exit 167
+          fi
+          if ! grep -q 'incompatible nullability or default' /tmp/quant-financial-event-bad-default.out; then
+            cat /tmp/quant-financial-event-bad-default.out
+            echo "Financial-event migration rejected the high-precision default for an unexpected reason"
+            exit 168
+          fi
+          test "$(mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_financial_event_migration_bad_default -e "SELECT column_type FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='quant_financial_event' AND column_name='amount'")" = "decimal(32,16)"
+
           mysql --host=127.0.0.1 --user=root quant_financial_event_migration_long_identity <<'SQL'
           CREATE TABLE quant_financial_event (
             id BIGINT NOT NULL PRIMARY KEY,
@@ -1405,7 +1424,7 @@ jobs:
             exit 166
           fi
           test "$(mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_financial_event_migration_colliding_identity -e "SELECT column_type FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='quant_financial_event' AND column_name='event_identity_key'")" = "varchar(128)"
-          mysql --host=127.0.0.1 --user=root -e "DROP DATABASE quant_financial_event_migration_legacy; DROP DATABASE quant_financial_event_migration_current; DROP DATABASE quant_financial_event_migration_unsafe_amount; DROP DATABASE quant_financial_event_migration_long_identity; DROP DATABASE quant_financial_event_migration_colliding_identity"
+          mysql --host=127.0.0.1 --user=root -e "DROP DATABASE quant_financial_event_migration_legacy; DROP DATABASE quant_financial_event_migration_current; DROP DATABASE quant_financial_event_migration_unsafe_amount; DROP DATABASE quant_financial_event_migration_bad_default; DROP DATABASE quant_financial_event_migration_long_identity; DROP DATABASE quant_financial_event_migration_colliding_identity"
       - name: Validate V8 protection intent migration on MySQL 8.4
         env:
           MYSQL_PWD: root
