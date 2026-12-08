@@ -43,6 +43,7 @@ class StrategyFillJournalTransactionMySqlIntegrationTest {
     private StrategyFillJournalService service;
     private TransactionTemplate transaction;
     private QuantTradeMapper trades;
+    private StrategyFillJournalMapper journal;
 
     @BeforeEach
     void setUp() throws Exception {
@@ -66,7 +67,7 @@ class StrategyFillJournalTransactionMySqlIntegrationTest {
             resources.getResource("classpath:mapper/quant/StrategyFillAllocationMapper.xml"),
             resources.getResource("classpath:mapper/quant/StrategyOrderIntentMapper.xml"));
         var session = new SqlSessionTemplate(Objects.requireNonNull(factory.getObject()));
-        var journal = session.getMapper(StrategyFillJournalMapper.class);
+        journal = session.getMapper(StrategyFillJournalMapper.class);
         var allocations = session.getMapper(StrategyFillAllocationMapper.class);
         var intents = session.getMapper(StrategyOrderIntentMapper.class);
 
