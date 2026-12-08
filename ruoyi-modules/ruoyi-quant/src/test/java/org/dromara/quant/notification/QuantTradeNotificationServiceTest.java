@@ -748,6 +748,7 @@ class QuantTradeNotificationServiceTest {
         when(jdbc.existsVerifiedCloseOrder(any(), any(), any(), any()))
             .thenReturn(1, 0, 1);
         when(jdbc.updateIncompleteCloseEquity(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())).thenReturn(1);
+        when(mapper.updateClaimedFactPendingTask(any(), any(), any(), any(), any(), any(), any())).thenReturn(0);
         when(gateway.queryAccountFresh(any())).thenReturn(
             new ExchangeGateway.AccountSnapshot(new BigDecimal("1000"), new BigDecimal("900"),
                 new BigDecimal("1003"), new BigDecimal("3")));
@@ -758,7 +759,9 @@ class QuantTradeNotificationServiceTest {
         verify(jdbc).updateIncompleteCloseEquity(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any());
         assertEquals("SENT", task.getStatus());
         assertNull(task.getNextRetryAt());
-        verify(mapper).updateById(task);
+        verify(mapper).updateClaimedFactPendingTask(eq(940L), anyString(), eq("SENT"), eq(1),
+            any(), isNull(), isNull());
+        verify(mapper, never()).updateById(task);
     }
 
     @Test
