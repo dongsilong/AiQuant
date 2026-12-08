@@ -46,7 +46,7 @@ WHERE table_schema=DATABASE() AND table_name='quant_financial_event'
     <select id="financialEventTradeIdIndexes" resultType="java.lang.String" timeout="3">
         <![CDATA[SELECT CONCAT(table_name,'|',MAX(non_unique),'|',
               GROUP_CONCAT(column_name ORDER BY seq_in_index SEPARATOR ','),
-              '|',MAX(index_type),'|',MAX(is_visible))
+              '|',MAX(index_type),'|',MAX(is_visible),'|',SUM(sub_part IS NOT NULL))
 FROM information_schema.statistics
 WHERE table_schema=DATABASE() AND table_name='quant_financial_event'
   AND index_name='idx_quant_financial_event_trade'
