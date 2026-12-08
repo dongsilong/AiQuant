@@ -134,7 +134,8 @@ SELECT 'quant_execution_record.idx_quant_execution_status',
              AND index_type = 'BTREE'
              AND is_visible = 'YES'
            GROUP BY index_name
-           HAVING GROUP_CONCAT(column_name ORDER BY seq_in_index) = 'execution_status,updated_at'
+           HAVING SUM(sub_part IS NOT NULL) = 0
+              AND GROUP_CONCAT(column_name ORDER BY seq_in_index) = 'execution_status,updated_at'
        ) THEN 'PASS' ELSE 'REVIEW_MISSING_OR_INCOMPATIBLE' END,
        'Non-unique visible BTREE index (execution_status,updated_at)'
 UNION ALL
@@ -148,7 +149,8 @@ SELECT 'quant_execution_record.idx_quant_execution_pending',
              AND index_type = 'BTREE'
              AND is_visible = 'YES'
            GROUP BY index_name
-           HAVING GROUP_CONCAT(column_name ORDER BY seq_in_index) = 'execution_status,created_at'
+           HAVING SUM(sub_part IS NOT NULL) = 0
+              AND GROUP_CONCAT(column_name ORDER BY seq_in_index) = 'execution_status,created_at'
        ) THEN 'PASS' ELSE 'REVIEW_MISSING_OR_INCOMPATIBLE' END,
        'Non-unique visible BTREE index (execution_status,created_at)'
 UNION ALL
