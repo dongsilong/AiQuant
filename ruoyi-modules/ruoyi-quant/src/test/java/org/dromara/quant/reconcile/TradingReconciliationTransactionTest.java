@@ -173,14 +173,28 @@ class TradingReconciliationTransactionTest {
     @Test
     void completeIncomeHistoryAdvancesItsCursorInsideThePersistenceTransaction() {
         stubCommonFacts();
+        when(fillJournal.retryPendingWithChanges(1L)).thenReturn(
+            new StrategyFillJournalService.RetryResult(1, Set.of("ETHUSDT")));
         doAnswer(invocation -> {
             assertTrue(TransactionSynchronizationManager.isActualTransactionActive(), "income watermark must share the financial-event transaction");
             return null;
         }).when(incomeCursorService).advance(eq(1L), any(java.time.LocalDateTime.class));
+        doAnswer(invocation -> {
+            assertTrue(TransactionSynchronizationManager.isActualTransactionActive(),
+                "retry dirty marker must share the fill-attribution transaction");
+            return null;
+        }).when(tradeCycleProjection).markDirty(1L, "ETHUSDT");
+        doAnswer(invocation -> {
+            assertFalse(TransactionSynchronizationManager.isActualTransactionActive(),
+                "projection must run after the retry transaction commits");
+            return null;
+        }).when(tradeCycleProjection).projectNow(1L, "ETHUSDT");
 
         service().reconcileCredential(credential(), 24);
 
         verify(incomeCursorService).advance(eq(1L), any(java.time.LocalDateTime.class));
+        verify(tradeCycleProjection).markDirty(1L, "ETHUSDT");
+        verify(tradeCycleProjection).projectNow(1L, "ETHUSDT");
     }
 
     @Test
