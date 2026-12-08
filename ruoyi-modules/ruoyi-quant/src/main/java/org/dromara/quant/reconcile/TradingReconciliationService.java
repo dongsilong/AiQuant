@@ -1092,11 +1092,8 @@ public class TradingReconciliationService {
                     if (!incomeHistoryUnavailable) {
                         incomeSyncCursorService.advance(credential.getId(), incomeCursorEnd);
                     }
-                } catch (IllegalStateException ex) {
+                } catch (FinancialLedgerConflictException ex) {
                     // Preserve already persisted symbol facts and do not advance a conflicting income cursor.
-                    if (ex.getMessage() == null || !ex.getMessage().startsWith("Binance 财务事件与已持久化账本冲突：")) {
-                        throw ex;
-                    }
                     financialLedgerConflict[0] = true;
                     log.error("Binance 财务事件账本冲突；已保留本轮成交同步结果且不推进财务游标 credentialId={} cursorEnd={}",
                         credential.getId(), incomeCursorEnd, ex);
@@ -1853,6 +1850,12 @@ public class TradingReconciliationService {
             .eq(QuantTrade::getExchangeTradeId, exchangeTradeId));
     }
 
+    private static final class FinancialLedgerConflictException extends IllegalStateException {
+        private FinancialLedgerConflictException(String message) {
+            super(message);
+        }
+    }
+
     /**
      * 同步交易所财务流水到独立账本；只使用 Binance 明确提供的 tradeId 关联成交和策略归属。
      */
@@ -1948,7 +1951,7 @@ public class TradingReconciliationService {
                         continue;
                     }
                     // Any other mismatch remains a hard reconciliation failure; do not advance the cursor.
-                    throw new IllegalStateException("Binance 财务事件与已持久化账本冲突：credentialId="
+                    throw new FinancialLedgerConflictException("Binance 财务事件与已持久化账本冲突：credentialId="
                         + credential.getId() + ", transactionId=" + s.transactionId() + ", fields=" + String.join(",", conflictingFields));
                 }
                 if (updateRequired && entity.getId() != null && financialEventMapper.updateById(entity) != 1) {
