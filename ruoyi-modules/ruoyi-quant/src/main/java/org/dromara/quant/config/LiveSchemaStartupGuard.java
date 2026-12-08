@@ -24,7 +24,8 @@ public class LiveSchemaStartupGuard implements ApplicationRunner {
         "quant_strategy_runtime_lease", "quant_strategy_entry_guard", "quant_execution_record", "quant_open_capacity", "quant_order", "quant_position", "quant_protection_order",
         "quant_protection_target", "quant_trade", "quant_financial_event", "quant_financial_event_sync_cursor", "quant_trade_decision_log", "quant_live_dispatch_guard", "quant_order_dispatch_ticket", "quant_strategy_fill_allocation",
         "quant_strategy_fill_journal", "quant_strategy_fill_sync_cursor", "quant_live_account_settings_intent", "quant_position_sync_fence", "quant_live_user_stream_lease",
-        "quant_strategy_order_intent", "quant_strategy_pre_dispatch_intent", "quant_live_recovery_case", "quant_live_recovery_audit");
+        "quant_strategy_order_intent", "quant_strategy_pre_dispatch_intent", "quant_live_recovery_case", "quant_live_recovery_audit",
+        "quant_trade_cycle_scope", "quant_trade_cycle", "quant_trade_cycle_fill");
 
     private static final Set<String> ORDER_BALANCE_SNAPSHOT_COLUMNS = Set.of("leverage_snapshot", "price_tick_size_snapshot",
         "post_fill_wallet_balance", "post_fill_balance_at", "post_fill_balance_requested_at");
@@ -39,6 +40,23 @@ public class LiveSchemaStartupGuard implements ApplicationRunner {
         "quant_live_recovery_case|credential_id,symbol,active_case_key",
         "quant_live_account_settings_intent|credential_id,symbol", "quant_strategy_order_intent|credential_id,symbol,client_order_id",
         "quant_strategy_pre_dispatch_intent|credential_id,idempotency_key", "quant_position_sync_fence|credential_id");
+
+    private static final Set<String> TRADE_CYCLE_GENERATION_COLUMNS = Set.of(
+        "quant_trade_cycle_scope|active_projection_generation|bigint|NO|0",
+        "quant_trade_cycle_scope|next_projection_generation|bigint|NO|1",
+        "quant_trade_cycle_scope|build_generation|bigint|YES|<NULL>",
+        "quant_trade_cycle_scope|build_dirty_version|bigint|YES|<NULL>",
+        "quant_trade_cycle_scope|build_token|varchar(64)|YES|<NULL>",
+        "quant_trade_cycle_scope|build_lease_until|datetime(3)|YES|<NULL>",
+        "quant_trade_cycle|projection_generation|bigint|NO|0",
+        "quant_trade_cycle_fill|projection_generation|bigint|NO|0");
+
+    private static final Set<String> TRADE_CYCLE_GENERATION_INDEXES = Set.of(
+        "quant_trade_cycle|uk_quant_trade_cycle_generation_key|0|credential_id,symbol,projection_generation,cycle_key|BTREE|YES",
+        "quant_trade_cycle|idx_quant_trade_cycle_active_opened|1|credential_id,symbol,projection_generation,opened_at,id|BTREE|YES",
+        "quant_trade_cycle|idx_quant_trade_cycle_active_status|1|credential_id,symbol,projection_generation,status,opened_at,id|BTREE|YES",
+        "quant_trade_cycle_fill|uk_quant_trade_cycle_fill_generation|0|credential_id,symbol,projection_generation,exchange_trade_id,allocation_seq|BTREE|YES",
+        "quant_trade_cycle_fill|idx_quant_trade_cycle_fill_generation_cycle|1|cycle_id,projection_generation,fill_role,trade_time,id|BTREE|YES");
 
     private final LiveSchemaContractMapper mapper;
 
@@ -61,9 +79,12 @@ public class LiveSchemaStartupGuard implements ApplicationRunner {
         List<String> positionCycleKeyColumns = mapper.positionCycleKeyColumns();
         List<String> financialEventTradeIdColumns = mapper.financialEventTradeIdColumns();
         List<String> financialEventTradeIdIndexes = mapper.financialEventTradeIdIndexes();
+        List<String> tradeCycleGenerationColumns = mapper.tradeCycleGenerationColumns();
+        List<String> tradeCycleGenerationIndexes = mapper.tradeCycleGenerationIndexes();
         if (actualTables == null || actualUnique == null || leaseEpoch == null || entryGuardColumns == null
             || positionReturnRateColumns == null || orderBalanceSnapshotColumns == null || positionCycleKeyColumns == null
-            || financialEventTradeIdColumns == null || financialEventTradeIdIndexes == null) {
+            || financialEventTradeIdColumns == null || financialEventTradeIdIndexes == null
+            || tradeCycleGenerationColumns == null || tradeCycleGenerationIndexes == null) {
             throw new IllegalStateException("无法获取 LIVE 数据库元数据，拒绝启用实盘交易");
         }
         var missingTables = new java.util.TreeSet<>(TABLES);
@@ -81,9 +102,16 @@ public class LiveSchemaStartupGuard implements ApplicationRunner {
         boolean missingFinancialEventTradeId = !financialEventTradeIdColumns.contains("quant_financial_event|exchange_trade_id");
         boolean missingFinancialEventTradeIndex = !financialEventTradeIdIndexes.contains(
             "quant_financial_event|credential_id,exchange_trade_id,symbol");
+        var missingTradeCycleGenerationColumns = new java.util.TreeSet<>(TRADE_CYCLE_GENERATION_COLUMNS);
+        missingTradeCycleGenerationColumns.removeAll(tradeCycleGenerationColumns);
+        var missingTradeCycleGenerationIndexes = new java.util.TreeSet<>(TRADE_CYCLE_GENERATION_INDEXES);
+        missingTradeCycleGenerationIndexes.removeAll(tradeCycleGenerationIndexes);
+        boolean missingTradeCycleGenerationColumnContract = !missingTradeCycleGenerationColumns.isEmpty();
+        boolean missingTradeCycleGenerationIndexContract = !missingTradeCycleGenerationIndexes.isEmpty();
         if (!missingTables.isEmpty() || !missingUnique.isEmpty() || missingEpoch || missingEntryGuardType || missingProtectionOwner
             || missingPositionReturnRate || !missingOrderBalanceSnapshotColumns.isEmpty() || !missingPositionCycleKeyColumns.isEmpty()
-            || missingFinancialEventTradeId || missingFinancialEventTradeIndex) {
+            || missingFinancialEventTradeId || missingFinancialEventTradeIndex
+            || missingTradeCycleGenerationColumnContract || missingTradeCycleGenerationIndexContract) {
             List<String> requiredMigrations = new java.util.ArrayList<>();
             if (missingTables.contains("quant_strategy_fill_journal") || missingTables.contains("quant_strategy_fill_sync_cursor")
                 || missingUnique.contains("quant_strategy_fill_journal|credential_id,symbol,exchange_trade_id")
@@ -107,6 +135,9 @@ public class LiveSchemaStartupGuard implements ApplicationRunner {
             }
             if (missingFinancialEventTradeId || missingFinancialEventTradeIndex) {
                 requiredMigrations.add("script/sql/quant/V20261208_01__financial_event_exchange_trade_id.sql");
+            }
+            if (missingTradeCycleGenerationColumnContract || missingTradeCycleGenerationIndexContract) {
+                requiredMigrations.add("script/sql/quant/V20261207_02__trade_cycle_projection_generation.sql");
             }
             if (missingTables.contains("quant_live_recovery_case") || missingTables.contains("quant_live_recovery_audit")
                 || missingUnique.contains("quant_live_recovery_case|credential_id,symbol,active_case_key")) {
@@ -136,6 +167,10 @@ public class LiveSchemaStartupGuard implements ApplicationRunner {
                 + ", missingPositionCycleKeyColumns=" + missingPositionCycleKeyColumns
                 + ", financialEventTradeIdMissing=" + missingFinancialEventTradeId
                 + ", financialEventTradeIdIndexMissing=" + missingFinancialEventTradeIndex
+                + ", tradeCycleGenerationColumnsMissing=" + missingTradeCycleGenerationColumnContract
+                + ", tradeCycleGenerationIndexesMissing=" + missingTradeCycleGenerationIndexContract
+                + ", missingTradeCycleGenerationColumns=" + missingTradeCycleGenerationColumns
+                + ", missingTradeCycleGenerationIndexes=" + missingTradeCycleGenerationIndexes
                 + ". On the application's configured MySQL database, " + migrationHint + ", then restart; LIVE schema preflight does not auto-create trading tables.");
         }
     }
