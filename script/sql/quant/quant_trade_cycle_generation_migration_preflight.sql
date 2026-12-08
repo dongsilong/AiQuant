@@ -252,6 +252,8 @@ ORDER BY expected.TABLE_NAME, expected.INDEX_NAME;
 -- 5) 排查目标表 PENDING metadata locks 和持有目标表锁的长事务。
 -- 6) 确认现有旧唯一索引/新 generation 索引状态与当前 migration 执行阶段一致。
 -- 7) 维护窗口、备份和旧版 projection worker 停止确认后，再运行 V20261207_02。
+-- 8) 第九组 UNIQUE_INDEX_COMPATIBILITY_STATUS 不得出现 BLOCK_UNEXPECTED_UNIQUE_INDEX；
+--    迁移存储过程入口也会执行相同的未知唯一索引阻断。
 
 
 -- 8. 旧唯一索引到 generation 唯一索引的连续性保护。
