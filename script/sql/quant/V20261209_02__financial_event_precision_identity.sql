@@ -44,7 +44,7 @@ BEGIN
 
     IF v_amount_nullable <> 'NO'
        OR v_amount_default IS NULL
-       OR CAST(v_amount_default AS DECIMAL(20,8)) <> 0 THEN
+       OR CAST(v_amount_default AS DECIMAL(65,30)) <> 0 THEN
         SIGNAL SQLSTATE '45000'
             SET MESSAGE_TEXT = 'quant_financial_event.amount has incompatible nullability or default';
     END IF;
