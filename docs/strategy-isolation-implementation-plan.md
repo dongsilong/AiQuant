@@ -2973,3 +2973,15 @@ CI Run #47984309776（#1208）SUCCESS，提交 SHA：`aabdc2ad2ff3bfd0ff25fc8d9a
 - 更新文件：`script/sql/quant/阶段六生产审计结果记录模板.md`。
 - 提交：`75e720b700e861c8761966644d3fcc9a257e7066`。
 - 本轮仅修改文档；未运行生产 SQL、DDL/DML 或 Maven/CI。生产验收证据仍缺失，不调整阶段进度。
+
+
+
+## 5DR. 五份生产预检 SQL 状态矩阵复核（2026-12-08）
+
+- 重新读取并逐项对照财务事件 A-C、financial-event tradeId migration preflight、trade-cycle generation preflight、DECIMAL precision preflight。
+- 明确财务 A-C 是三个独立结果集，audit_group 是结果列而非额外 marker；B 是 event_type 覆盖率汇总。
+- 明确 financial-event 迁移只有“列与索引均缺失”才允许进入 READY_TO_MIGRATE；两者均满足契约才是 ALREADY_MIGRATED；部分存在或定义不符属于 BLOCK_PARTIAL_OR_INVALID_STATE / BLOCK_*。TABLE_SIZE 的 REVIEW 仅表示需要评估规模。
+- 明确 generation 迁移预检包含 8 项字段契约、5 项索引契约，以及两张投影表的新旧唯一索引连续保护结果；三张表还须确认 InnoDB。长事务计数是当前 schema 全局范围，不可直接归因目标表。
+- 更新文件：`script/sql/quant/阶段六生产审计结果记录模板.md`。
+- 提交：`fac2cc82b9d94499dba6c4c8815f5d13d5b4efae`。
+- 本轮仅文档修改；未执行生产 SQL/DDL/DML，未运行 CI。无生产结果输入，不调整阶段进度。
