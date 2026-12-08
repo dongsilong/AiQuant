@@ -7,7 +7,7 @@ import org.dromara.common.satoken.utils.LoginHelper;
 import org.dromara.quant.credential.domain.QuantCredential;
 import org.dromara.quant.credential.mapper.QuantCredentialMapper;
 import org.dromara.quant.runtime.StrategySlopeTelemetryHub;
-import org.dromara.quant.runtime.StrategySlopeMonitorService;
+import org.dromara.quant.strategy.KlineSlopeMonitorService;
 import org.dromara.quant.strategy.domain.QuantStrategy;
 import org.dromara.quant.strategy.mapper.QuantStrategyMapper;
 import org.dromara.quant.strategy.service.QuantStrategyService;
@@ -31,7 +31,7 @@ import java.util.concurrent.atomic.AtomicReference;
 @RequestMapping("/quant/strategy")
 public class StrategySlopeTelemetryController {
     private final StrategySlopeTelemetryHub hub;
-    private final StrategySlopeMonitorService monitorService;
+    private final KlineSlopeMonitorService monitorService;
     private final QuantStrategyMapper strategyMapper;
     private final QuantCredentialMapper credentialMapper;
     private final QuantStrategyService strategyService;
