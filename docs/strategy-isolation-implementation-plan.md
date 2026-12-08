@@ -2078,3 +2078,64 @@ migration preflight 现可区分：
 - 12 阶段整体实施进度：56.3%（按 12 阶段等权）。
 - 12 阶段整体验收进度：56.0%（按 12 阶段等权）。
 - 下一步：目标生产 MySQL 只读预检与成交 A-I 账本审计；生产财务事件迁移预检和精确归属审计；随后完成 generation migration 的生产维护窗口评估与真实规模压力验收。生产验收完成前不启动阶段七至十一。
+
+
+## 5DC. 阶段六F 财务事件成交索引可见性契约补强（2026-12-08）
+
+### 发现与修正
+
+- 复核 `quant_financial_event_trade_id_migration_preflight.sql` 时发现：原检查只验证索引名、列顺序及 `NON_UNIQUE`，没有验证 `INDEX_TYPE` 和 `IS_VISIBLE`。
+- MySQL 允许普通索引设置为 `INVISIBLE`。此时索引仍存在且继续维护，但优化器不会使用它；仅检查索引名和列定义会把不完整迁移误判为成功。
+- 预检现在在两个位置同时检查完整契约：
+  - `TRADE_ID_INDEX`：必须是 `credential_id,exchange_trade_id,symbol` 顺序、非唯一、`BTREE`、`IS_VISIBLE='YES'`。
+  - `MIGRATION_STATE`：只有字段定义正确且上述索引完整可见时，才返回 `ALREADY_MIGRATED`。
+- 结果集 current_value 同时输出索引类型和可见状态，便于 DBA 定位；错误状态统一返回 `BLOCK_INDEX_DEFINITION` / `BLOCK_PARTIAL_OR_INVALID_STATE`。
+
+### MySQL 8.4 负向验证
+
+- 在现有迁移后 fixture 中，先保留之前的错误唯一索引测试，再将目标索引改为 `INVISIBLE`。
+- 重新执行只读预检，必须同时出现 `TRADE_ID_INDEX=BLOCK_INDEX_DEFINITION` 和 `MIGRATION_STATE=BLOCK_PARTIAL_OR_INVALID_STATE`；然后恢复索引为 `VISIBLE`，继续执行 UNSIGNED BIGINT 负向测试及财务事件精确归属审计。
+- 最新 CI Run #47963916013（#1173）SUCCESS，SHA：`0d8023b7c053d092528fb2811b518f488fff68f8`。
+- MySQL 8.4 migration/preflight fixture 全部通过；Java 25 / Maven 633/633，0 failures、0 errors、0 skipped，`BUILD SUCCESS`。
+- CI：https://github.com/dongsilong/AiQuant/actions/runs/47963916013
+
+### 本轮修改文件
+
+- `script/sql/quant/quant_financial_event_trade_id_migration_preflight.sql`
+- `.github/workflows/strategy-isolation-validation.yml`
+
+未修改业务表、生产 schema 或交易数据；未连接目标生产 MySQL。
+
+### 阶段六子任务及全部 12 阶段进度
+
+本轮补齐了 6F 财务事件迁移的索引可用性检查及负向集成覆盖，故将 6F 实施/验收由 25%/20% 调整为 30%/25%。生产迁移和目标库审计仍不计入完成。
+
+| 子任务 | 工作内容 | 实施进度 | 验收进度 | 状态 |
+|---|---|---:|---:|---|
+| 6A | 数据模型和调用链盘点 | 100% | 100% | 已完成 |
+| 6B | 订单身份、幂等和状态单调性 | 100% | 100% | 已完成 |
+| 6C | 成交事实、去重和策略归属 | 70% | 65% | A-I 审计及 CI 负向覆盖完成；生产真实账本审计待执行 |
+| 6D | 周期投影、重建和恢复 | 96% | 86% | 分代分页/续跑 CI 通过；生产迁移和真实规模验收待执行 |
+| 6E | 财务事件与日志职责边界 | 65% | 60% | tradeId 精确归属、迟到成交补齐、cursor 顺序、三个月过期保护和 CI 完成；生产财务审计待执行 |
+| 6F | 数据兼容和集成验收 | 30% | 25% | DECIMAL、字段/索引定义、BTREE/可见性、迁移部分状态和负向 fixture 已覆盖 CI；生产 schema/DDL 验收待执行 |
+
+阶段 6 实施进度：76.8%；验收进度：72.7%。
+
+| 阶段 | 工作内容 | 实施进度 | 验收进度 | 状态 |
+|---|---|---:|---:|---|
+| 0 | 基线盘点 | 100% | 100% | 已完成 |
+| 1 | 分支与回归保护 | 100% | 100% | 已完成 |
+| 2 | 策略边界与最小契约 | 100% | 100% | 已完成 |
+| 3 | 统一开仓生命周期 | 100% | 100% | 已完成 |
+| 4 | 统一平仓生命周期 | 100% | 100% | 已完成 |
+| 5 | 保护单执行与管理 | 100% | 100% | 已完成 |
+| 6 | 订单、成交、账本和日志 | 76.8% | 72.7% | 进行中；生产账本审计、generation 迁移/压力验收、财务审计和目标 schema 验收待执行 |
+| 7 | 统一通知 | 0% | 0% | 未开始 |
+| 8 | 公共恢复与策略恢复 | 0% | 0% | 未开始 |
+| 9 | 后端策略隔离收口 | 0% | 0% | 未开始 |
+| 10 | UI 适配 | 0% | 0% | 未开始 |
+| 11 | 全量测试与上线验收 | 0% | 0% | 未开始 |
+
+- 12 阶段整体实施进度：56.4%（按 12 阶段等权）。
+- 12 阶段整体验收进度：56.1%（按 12 阶段等权）。
+- 下一步：执行目标生产 MySQL 的只读预检与成交 A-I 账本审计、财务事件迁移预检和精确归属审计；之后评估 generation migration 的真实维护窗口及大账户压力验收。目标生产数据验收完成前不启动阶段七至十一。
