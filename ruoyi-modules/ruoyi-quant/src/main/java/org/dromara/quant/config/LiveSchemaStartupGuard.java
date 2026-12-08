@@ -36,6 +36,34 @@ public class LiveSchemaStartupGuard implements ApplicationRunner {
         "quant_strategy_pre_dispatch_intent|position_cycle_key|varchar(36)|YES|<NULL>",
         "quant_strategy_order_intent|position_cycle_key|varchar(36)|YES|<NULL>");
 
+    private static final Set<String> CORE_DEPENDENCY_COLUMNS = Set.of(
+        "quant_risk_config|credential_id|bigint|NO|<NULL>",
+        "quant_risk_config|max_open_positions|int|NO|1",
+        "quant_strategy_symbol|strategy_id|bigint|NO|<NULL>",
+        "quant_strategy_symbol|symbol_id|bigint|NO|<NULL>",
+        "quant_symbol|symbol|varchar(32)|NO|<NULL>",
+        "quant_symbol|price_tick_size|decimal(20,10)|NO|<NULL>",
+        "quant_symbol|quantity_step|decimal(20,10)|NO|<NULL>",
+        "quant_symbol|market_quantity_step|decimal(20,10)|NO|<NULL>",
+        "quant_symbol|min_notional|decimal(20,10)|NO|<NULL>",
+        "quant_trade_history_collection_lease|credential_id|bigint|NO|<NULL>",
+        "quant_trade_history_collection_lease|symbol|varchar(32)|NO|<NULL>",
+        "quant_trade_history_collection_lease|owner_token|varchar(36)|NO|",
+        "quant_trade_history_collection_lease|lease_epoch|bigint|NO|0",
+        "quant_trade_history_collection_lease|lease_until|datetime(6)|NO|<NULL>",
+        "quant_trade_ledger_recovery|credential_id|bigint|NO|<NULL>",
+        "quant_trade_ledger_recovery|status|varchar(16)|NO|READY",
+        "quant_trade_ledger_recovery|lease_until|datetime(3)|NO|<NULL>",
+        "quant_trade_ledger_recovery|updated_at|datetime(3)|NO|<NULL>");
+    private static final Set<String> CORE_DEPENDENCY_INDEXES = Set.of(
+        "quant_risk_config|uk_quant_risk_credential|0|credential_id|BTREE|YES",
+        "quant_strategy_symbol|uk_quant_strategy_symbol|0|strategy_id,symbol_id|BTREE|YES",
+        "quant_symbol|uk_quant_symbol|0|symbol|BTREE|YES",
+        "quant_trade_history_collection_lease|PRIMARY|0|credential_id,symbol|BTREE|YES",
+        "quant_trade_history_collection_lease|idx_quant_trade_history_collection_lease_until|1|lease_until|BTREE|YES",
+        "quant_trade_ledger_recovery|PRIMARY|0|credential_id|BTREE|YES",
+        "quant_trade_ledger_recovery|idx_quant_trade_ledger_recovery_lease|1|status,lease_until|BTREE|YES");
+
     private static final Set<String> UNIQUE = Set.of("quant_strategy_runtime_lease|credential_id,symbol", "quant_strategy_entry_guard|credential_id,symbol,kline_open_time",
         "quant_execution_record|credential_id,idempotency_key", "quant_open_capacity|credential_id,idempotency_key", "quant_strategy_position_state|instance_id",
         "quant_protection_target|target_key", "quant_live_dispatch_guard|credential_id,symbol", "quant_order_dispatch_ticket|credential_id,idempotency_key",
@@ -87,10 +115,13 @@ public class LiveSchemaStartupGuard implements ApplicationRunner {
         List<String> financialEventTradeIdIndexes = mapper.financialEventTradeIdIndexes();
         List<String> tradeCycleGenerationColumns = mapper.tradeCycleGenerationColumns();
         List<String> tradeCycleGenerationIndexes = mapper.tradeCycleGenerationIndexes();
+        List<String> coreDependencyColumns = mapper.coreDependencyColumns();
+        List<String> coreDependencyIndexes = mapper.coreDependencyIndexes();
         if (actualTables == null || actualUnique == null || leaseEpoch == null || entryGuardColumns == null
             || protectionOwnerColumns == null || positionReturnRateColumns == null || orderBalanceSnapshotColumns == null || positionCycleKeyColumns == null
             || financialEventTradeIdColumns == null || financialEventTradeIdIndexes == null
-            || tradeCycleGenerationColumns == null || tradeCycleGenerationIndexes == null) {
+            || tradeCycleGenerationColumns == null || tradeCycleGenerationIndexes == null
+            || coreDependencyColumns == null || coreDependencyIndexes == null) {
             throw new IllegalStateException("无法获取 LIVE 数据库元数据，拒绝启用实盘交易");
         }
         var missingTables = new java.util.TreeSet<>(TABLES);
@@ -113,12 +144,17 @@ public class LiveSchemaStartupGuard implements ApplicationRunner {
         missingTradeCycleGenerationColumns.removeAll(tradeCycleGenerationColumns);
         var missingTradeCycleGenerationIndexes = new java.util.TreeSet<>(TRADE_CYCLE_GENERATION_INDEXES);
         missingTradeCycleGenerationIndexes.removeAll(tradeCycleGenerationIndexes);
+        var missingCoreDependencyColumns = new java.util.TreeSet<>(CORE_DEPENDENCY_COLUMNS);
+        missingCoreDependencyColumns.removeAll(coreDependencyColumns);
+        var missingCoreDependencyIndexes = new java.util.TreeSet<>(CORE_DEPENDENCY_INDEXES);
+        missingCoreDependencyIndexes.removeAll(coreDependencyIndexes);
         boolean missingTradeCycleGenerationColumnContract = !missingTradeCycleGenerationColumns.isEmpty();
         boolean missingTradeCycleGenerationIndexContract = !missingTradeCycleGenerationIndexes.isEmpty();
         if (!missingTables.isEmpty() || !missingUnique.isEmpty() || missingEpoch || missingEntryGuardType || missingProtectionOwner
             || missingPositionReturnRate || !missingOrderBalanceSnapshotColumns.isEmpty() || !missingPositionCycleKeyColumns.isEmpty()
             || missingFinancialEventTradeId || missingFinancialEventTradeIndex
-            || missingTradeCycleGenerationColumnContract || missingTradeCycleGenerationIndexContract) {
+            || missingTradeCycleGenerationColumnContract || missingTradeCycleGenerationIndexContract
+            || !missingCoreDependencyColumns.isEmpty() || !missingCoreDependencyIndexes.isEmpty()) {
             List<String> requiredMigrations = new java.util.ArrayList<>();
             if (missingTables.contains("quant_strategy_fill_journal") || missingTables.contains("quant_strategy_fill_sync_cursor")
                 || missingUnique.contains("quant_strategy_fill_journal|credential_id,symbol,exchange_trade_id")
@@ -150,6 +186,14 @@ public class LiveSchemaStartupGuard implements ApplicationRunner {
                 requiredMigrations.add("script/sql/quant/V20261118_01__quant_trade_history_collection_lease.sql");
             }
             if (missingTables.contains("quant_trade_ledger_recovery")) {
+                requiredMigrations.add("script/sql/quant/V20261113_01__quant_trade_ledger_recovery.sql");
+            }
+            if (missingCoreDependencyIndexes.contains(
+                "quant_trade_history_collection_lease|idx_quant_trade_history_collection_lease_until|1|lease_until|BTREE|YES")) {
+                requiredMigrations.add("script/sql/quant/V20261118_01__quant_trade_history_collection_lease.sql");
+            }
+            if (missingCoreDependencyIndexes.contains(
+                "quant_trade_ledger_recovery|idx_quant_trade_ledger_recovery_lease|1|status,lease_until|BTREE|YES")) {
                 requiredMigrations.add("script/sql/quant/V20261113_01__quant_trade_ledger_recovery.sql");
             }
             if (missingTables.contains("quant_live_recovery_case") || missingTables.contains("quant_live_recovery_audit")
@@ -185,6 +229,10 @@ public class LiveSchemaStartupGuard implements ApplicationRunner {
                 + ", tradeCycleGenerationIndexesMissing=" + missingTradeCycleGenerationIndexContract
                 + ", missingTradeCycleGenerationColumns=" + missingTradeCycleGenerationColumns
                 + ", missingTradeCycleGenerationIndexes=" + missingTradeCycleGenerationIndexes
+                + ", coreDependencyColumnsMissing=" + !missingCoreDependencyColumns.isEmpty()
+                + ", coreDependencyIndexesMissing=" + !missingCoreDependencyIndexes.isEmpty()
+                + ", missingCoreDependencyColumns=" + missingCoreDependencyColumns
+                + ", missingCoreDependencyIndexes=" + missingCoreDependencyIndexes
                 + ". On the application's configured MySQL database, " + migrationHint + ", then restart; LIVE schema preflight does not auto-create trading tables.");
         }
     }
