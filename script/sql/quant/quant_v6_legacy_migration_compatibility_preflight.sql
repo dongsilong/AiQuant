@@ -11,8 +11,11 @@ SELECT 'quant_notification.idx_quant_notification_retry' AS check_item,
              AND table_name = 'quant_notification'
              AND index_name = 'idx_quant_notification_retry'
              AND non_unique = 1
+             AND index_type = 'BTREE'
+             AND is_visible = 'YES'
            GROUP BY index_name
-           HAVING GROUP_CONCAT(column_name ORDER BY seq_in_index) = 'channel,status,next_retry_at'
+           HAVING SUM(sub_part IS NOT NULL) = 0
+              AND GROUP_CONCAT(column_name ORDER BY seq_in_index) = 'channel,status,next_retry_at'
        ) THEN 'PASS' ELSE 'BLOCK_MISSING_OR_INCOMPATIBLE' END AS result,
        'Expected non-unique BTREE index (channel,status,next_retry_at)' AS expected
 UNION ALL
@@ -46,8 +49,11 @@ SELECT 'quant_strategy_entry_guard.uk_quant_strategy_entry',
              AND table_name = 'quant_strategy_entry_guard'
              AND index_name = 'uk_quant_strategy_entry'
              AND non_unique = 0
+             AND index_type = 'BTREE'
+             AND is_visible = 'YES'
            GROUP BY index_name
-           HAVING GROUP_CONCAT(column_name ORDER BY seq_in_index) = 'credential_id,symbol,kline_open_time'
+           HAVING SUM(sub_part IS NOT NULL) = 0
+              AND GROUP_CONCAT(column_name ORDER BY seq_in_index) = 'credential_id,symbol,kline_open_time'
        ) THEN 'PASS' ELSE 'BLOCK_MISSING_OR_INCOMPATIBLE' END,
        'Unique index (credential_id,symbol,kline_open_time)'
 UNION ALL
@@ -64,8 +70,11 @@ SELECT 'quant_order.strategy attribution',
              AND table_name = 'quant_order'
              AND index_name = 'idx_quant_order_strategy_instance'
              AND non_unique = 1
+             AND index_type = 'BTREE'
+             AND is_visible = 'YES'
            GROUP BY index_name
-           HAVING GROUP_CONCAT(column_name ORDER BY seq_in_index) = 'strategy_instance_id,created_at'
+           HAVING SUM(sub_part IS NOT NULL) = 0
+              AND GROUP_CONCAT(column_name ORDER BY seq_in_index) = 'strategy_instance_id,created_at'
        ) THEN 'PASS' ELSE 'BLOCK_MISSING_OR_INCOMPATIBLE' END,
        'Nullable strategy_id/strategy_instance_id and index (strategy_instance_id,created_at)'
 UNION ALL
@@ -82,8 +91,11 @@ SELECT 'quant_trade.strategy attribution',
              AND table_name = 'quant_trade'
              AND index_name = 'idx_quant_trade_strategy_instance'
              AND non_unique = 1
+             AND index_type = 'BTREE'
+             AND is_visible = 'YES'
            GROUP BY index_name
-           HAVING GROUP_CONCAT(column_name ORDER BY seq_in_index) = 'strategy_instance_id,trade_time'
+           HAVING SUM(sub_part IS NOT NULL) = 0
+              AND GROUP_CONCAT(column_name ORDER BY seq_in_index) = 'strategy_instance_id,trade_time'
        ) THEN 'PASS' ELSE 'BLOCK_MISSING_OR_INCOMPATIBLE' END,
        'Nullable strategy_id/strategy_instance_id and index (strategy_instance_id,trade_time)'
 UNION ALL
@@ -104,8 +116,11 @@ SELECT 'quant_execution_record.strategy attribution and status split',
              AND table_name = 'quant_execution_record'
              AND index_name = 'idx_quant_execution_strategy_instance'
              AND non_unique = 1
+             AND index_type = 'BTREE'
+             AND is_visible = 'YES'
            GROUP BY index_name
-           HAVING GROUP_CONCAT(column_name ORDER BY seq_in_index) = 'strategy_instance_id,created_at'
+           HAVING SUM(sub_part IS NOT NULL) = 0
+              AND GROUP_CONCAT(column_name ORDER BY seq_in_index) = 'strategy_instance_id,created_at'
        ) THEN 'PASS' ELSE 'BLOCK_MISSING_OR_INCOMPATIBLE' END,
        'Strategy attribution, execution_status, exchange_order_status, no legacy status column, strategy index'
 UNION ALL
