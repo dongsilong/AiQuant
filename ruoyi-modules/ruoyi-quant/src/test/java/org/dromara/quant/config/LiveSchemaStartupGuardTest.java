@@ -233,6 +233,37 @@ class LiveSchemaStartupGuardTest {
         assertTrue(error.getMessage().contains("V20261021_01__strategy_position_maximum_return_rate.sql"));
     }
 
+
+    @Test
+    void refusesStartupWhenProtectionOrderAndOrderSnapshotFieldContractsDiffer() {
+        var mapper = mock(LiveSchemaContractMapper.class);
+        when(mapper.innodbTables()).thenReturn(List.of("quant_trade_cycle_scope", "quant_trade_cycle", "quant_trade_cycle_fill"));
+        when(mapper.uniqueContracts()).thenReturn(List.of());
+        when(mapper.leaseEpochColumns()).thenReturn(List.of("quant_strategy_runtime_lease|lease_epoch|bigint|NO|1"));
+        when(mapper.entryGuardColumns()).thenReturn(List.of("quant_strategy_entry_guard|guard_type|varchar(16)|NO|ENTRY"));
+        when(mapper.protectionOwnerColumns()).thenReturn(List.of(
+            "strategy_id|bigint|NO|0", "strategy_instance_id|bigint|YES|<NULL>"));
+        when(mapper.positionReturnRateColumns()).thenReturn(List.of("maximum_return_rate|decimal(32,16)|YES|<NULL>"));
+        when(mapper.orderBalanceSnapshotColumns()).thenReturn(List.of(
+            "leverage_snapshot|int|YES|<NULL>", "price_tick_size_snapshot|decimal(20,8)|YES|<NULL>",
+            "post_fill_wallet_balance|decimal(20,8)|YES|0.00000000", "post_fill_balance_at|datetime|YES|<NULL>",
+            "post_fill_balance_requested_at|datetime|YES|<NULL>"));
+        when(mapper.positionCycleKeyColumns()).thenReturn(List.of(
+            "quant_strategy_pre_dispatch_intent|position_cycle_key|varchar(36)|YES|<NULL>",
+            "quant_strategy_order_intent|position_cycle_key|varchar(36)|YES|<NULL>"));
+        when(mapper.financialEventTradeIdColumns()).thenReturn(List.of("quant_financial_event|exchange_trade_id"));
+        when(mapper.financialEventTradeIdIndexes()).thenReturn(List.of(
+            "quant_financial_event|1|credential_id,exchange_trade_id,symbol|BTREE|YES"));
+        when(mapper.tradeCycleGenerationColumns()).thenReturn(TRADE_CYCLE_GENERATION_COLUMNS);
+        when(mapper.tradeCycleGenerationIndexes()).thenReturn(TRADE_CYCLE_GENERATION_INDEXES);
+
+        var error = assertThrows(IllegalStateException.class, new LiveSchemaStartupGuard(mapper)::verify);
+        assertTrue(error.getMessage().contains("protectionOwnerMissing=true"));
+        assertTrue(error.getMessage().contains("post_fill_wallet_balance"));
+        assertTrue(error.getMessage().contains("V20261020_01__protection_strategy_owner.sql"));
+        assertTrue(error.getMessage().contains("V20261027_02__quant_order_balance_snapshot.sql"));
+    }
+
     @Test
     void refusesStartupWhenMetadataCannotBeRead() {
         var mapper = mock(LiveSchemaContractMapper.class);
