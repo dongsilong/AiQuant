@@ -24,8 +24,9 @@ SELECT 'quant_credential.api_key/secret_key/signature_type nullable',
            SELECT COUNT(*) FROM information_schema.columns
            WHERE table_schema = DATABASE()
              AND table_name = 'quant_credential'
-             AND column_name IN ('api_key','secret_key','signature_type')
-             AND is_nullable = 'YES'
+             AND ((column_name = 'api_key' AND data_type = 'varchar' AND character_maximum_length = 128 AND is_nullable = 'YES' AND column_default IS NULL)
+               OR (column_name = 'secret_key' AND data_type = 'varchar' AND character_maximum_length = 512 AND is_nullable = 'YES' AND column_default IS NULL)
+               OR (column_name = 'signature_type' AND data_type = 'varchar' AND character_maximum_length = 20 AND is_nullable = 'YES' AND column_default IS NULL))
        ) = 3 THEN 'PASS' ELSE 'BLOCK_MISSING_OR_NOT_NULLABLE' END,
        'All three credential columns must exist and be nullable'
 UNION ALL
@@ -39,8 +40,9 @@ SELECT 'quant_strategy.stop_loss_ratio',
              AND numeric_precision = 12
              AND numeric_scale = 6
              AND is_nullable = 'NO'
+             AND CAST(column_default AS DECIMAL(12,6)) = 0.100000
        ) THEN 'PASS' ELSE 'BLOCK_MISSING_OR_INCOMPATIBLE' END,
-       'DECIMAL(12,6) NOT NULL'
+       'DECIMAL(12,6) NOT NULL DEFAULT 0.100000'
 UNION ALL
 SELECT 'quant_strategy_entry_guard.uk_quant_strategy_entry',
        CASE WHEN EXISTS (
@@ -75,7 +77,9 @@ SELECT 'quant_order.strategy attribution',
            WHERE table_schema = DATABASE()
              AND table_name = 'quant_order'
              AND column_name IN ('strategy_id','strategy_instance_id')
+             AND data_type = 'bigint'
              AND is_nullable = 'YES'
+             AND column_default IS NULL
        ) = 2 AND EXISTS (
            SELECT 1 FROM information_schema.statistics
            WHERE table_schema = DATABASE()
