@@ -663,6 +663,19 @@ jobs:
             exit 53
           fi
 
+          # The migration procedure itself must also fail closed if invoked without preflight.
+          if mysql --host=127.0.0.1 --user=root quant_cycle_generation_schema_preflight_test < script/sql/quant/V20261207_02__trade_cycle_projection_generation.sql > /tmp/quant-trade-cycle-generation-migration-guard.out 2>&1; then
+            echo "Generation migration unexpectedly continued with a malformed same-name unique index"
+            exit 77
+          fi
+          if ! grep -q "Trade-cycle generation unique index is missing or incompatible" /tmp/quant-trade-cycle-generation-migration-guard.out; then
+            cat /tmp/quant-trade-cycle-generation-migration-guard.out
+            echo "Generation migration failed for an unexpected reason instead of its uniqueness guard"
+            exit 78
+          fi
+          test "$(mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_cycle_generation_schema_preflight_test -e "SELECT COUNT(*) FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name='quant_trade_cycle' AND index_name='uk_quant_trade_cycle_key' AND non_unique=0")" = "1" || { echo "Migration removed the legacy cycle uniqueness guard before replacement validation"; exit 79; }
+          test "$(mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_cycle_generation_schema_preflight_test -e "SELECT COUNT(*) FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name='quant_trade_cycle_fill' AND index_name='uk_quant_trade_cycle_fill' AND non_unique=0")" = "1" || { echo "Migration unexpectedly removed the legacy fill uniqueness guard"; exit 80; }
+
           # Removing both the legacy and generation-scoped unique guards must block migration,
           # even when duplicate projection keys are already present in this partial state.
           mysql --host=127.0.0.1 --user=root quant_cycle_generation_schema_preflight_test -e "
