@@ -123,9 +123,20 @@ WHERE object_type = 'TABLE'
   AND lock_status = 'PENDING';
 
 SELECT
-    'LONG_RUNNING_TRANSACTIONS' AS check_name,
-    CAST(COUNT(*) AS CHAR) AS current_value,
-    CASE WHEN COUNT(*) = 0 THEN 'OK' ELSE 'BLOCK_LONG_RUNNING_TRANSACTIONS' END AS status
-FROM information_schema.innodb_trx
-WHERE trx_started < NOW() - INTERVAL 30 SECOND
-  AND trx_mysql_thread_id <> CONNECTION_ID();
+    'LONG_RUNNING_TABLE_TRANSACTIONS' AS check_name,
+    CAST(COUNT(DISTINCT trx.trx_id) AS CHAR) AS current_value,
+    CASE
+        WHEN COUNT(DISTINCT trx.trx_id) = 0 THEN 'OK'
+        ELSE 'BLOCK_LONG_RUNNING_TABLE_TRANSACTIONS'
+    END AS status
+FROM performance_schema.metadata_locks lock_info
+JOIN performance_schema.threads thread_info
+    ON thread_info.thread_id = lock_info.owner_thread_id
+JOIN information_schema.innodb_trx trx
+    ON trx.trx_mysql_thread_id = thread_info.processlist_id
+WHERE lock_info.object_type = 'TABLE'
+  AND lock_info.object_schema = DATABASE()
+  AND lock_info.object_name = 'quant_financial_event'
+  AND lock_info.lock_status = 'GRANTED'
+  AND trx.trx_started < NOW() - INTERVAL 30 SECOND
+  AND trx.trx_mysql_thread_id <> CONNECTION_ID();
