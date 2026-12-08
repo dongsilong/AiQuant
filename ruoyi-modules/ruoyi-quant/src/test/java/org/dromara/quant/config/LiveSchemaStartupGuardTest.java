@@ -194,6 +194,33 @@ class LiveSchemaStartupGuardTest {
         assertTrue(error.getMessage().contains("V20261208_01__financial_event_exchange_trade_id.sql"));
     }
 
+
+    @Test
+    void refusesStartupWhenLegacyFieldTypesOrDefaultsDifferFromSchemaContract() {
+        var mapper = mock(LiveSchemaContractMapper.class);
+        when(mapper.innodbTables()).thenReturn(List.of());
+        when(mapper.uniqueContracts()).thenReturn(List.of());
+        when(mapper.leaseEpochColumns()).thenReturn(List.of("quant_strategy_runtime_lease|lease_epoch|bigint|NO|2"));
+        when(mapper.entryGuardColumns()).thenReturn(List.of("quant_strategy_entry_guard|guard_type|varchar(32)|NO|ENTRY"));
+        when(mapper.protectionOwnerColumns()).thenReturn(List.of("strategy_id", "strategy_instance_id"));
+        when(mapper.positionReturnRateColumns()).thenReturn(List.of("maximum_return_rate|decimal(20,8)|YES|<NULL>"));
+        when(mapper.orderBalanceSnapshotColumns()).thenReturn(List.of(
+            "leverage_snapshot", "price_tick_size_snapshot", "post_fill_wallet_balance",
+            "post_fill_balance_at", "post_fill_balance_requested_at"));
+        when(mapper.positionCycleKeyColumns()).thenReturn(List.of(
+            "quant_strategy_pre_dispatch_intent|position_cycle_key", "quant_strategy_order_intent|position_cycle_key"));
+        when(mapper.financialEventTradeIdColumns()).thenReturn(List.of("quant_financial_event|exchange_trade_id"));
+        when(mapper.financialEventTradeIdIndexes()).thenReturn(List.of(
+            "quant_financial_event|1|credential_id,exchange_trade_id,symbol|BTREE|YES"));
+        when(mapper.tradeCycleGenerationColumns()).thenReturn(TRADE_CYCLE_GENERATION_COLUMNS);
+        when(mapper.tradeCycleGenerationIndexes()).thenReturn(TRADE_CYCLE_GENERATION_INDEXES);
+
+        var error = assertThrows(IllegalStateException.class, new LiveSchemaStartupGuard(mapper)::verify);
+        assertTrue(error.getMessage().contains("leaseEpochMissing=true"));
+        assertTrue(error.getMessage().contains("entryGuardTypeMissing=true"));
+        assertTrue(error.getMessage().contains("maximum_return_rate"));
+    }
+
     @Test
     void refusesStartupWhenMetadataCannotBeRead() {
         var mapper = mock(LiveSchemaContractMapper.class);
