@@ -963,7 +963,7 @@ CREATE TABLE `quant_trade`  (
   `trade_time` datetime NOT NULL COMMENT '成交时间',
   `commission_asset` varchar(32) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NULL DEFAULT NULL COMMENT '交易所成交手续费资产；未知时保留NULL',
   PRIMARY KEY (`id`) USING BTREE,
-  UNIQUE INDEX `uk_quant_trade`(`credential_id` ASC, `exchange_trade_id` ASC) USING BTREE,
+  UNIQUE INDEX `uk_quant_trade`(`credential_id` ASC, `symbol` ASC, `exchange_trade_id` ASC) USING BTREE,
   INDEX `idx_quant_trade_strategy_instance`(`strategy_instance_id` ASC, `trade_time` ASC) USING BTREE,
   INDEX `idx_quant_trade_cycle_scope`(`credential_id` ASC, `symbol` ASC, `trade_time` ASC, `exchange_trade_id` ASC) USING BTREE
 ) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci COMMENT = '量化成交记录表' ROW_FORMAT = DYNAMIC;
