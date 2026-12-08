@@ -1284,7 +1284,7 @@ jobs:
           INSERT INTO quant_financial_event VALUES (1, 12.12345678, 'current-identity');
           SQL
           mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_financial_event_precision_current < script/sql/quant/quant_financial_event_precision_compatibility_preflight.sql > /tmp/quant-financial-event-precision-current.out
-          if ! awk -F '\t' '$1 == "AMOUNT_COLUMN" && $3 == "MATCH" { amount=1 } $1 == "EVENT_IDENTITY_KEY_COLUMN" && $3 == "MATCH" { identity=1 } $1 == "AMOUNT_LOSSLESS_CONVERSION" && $2 == 0 { loss=1 } $1 == "EVENT_IDENTITY_KEY_LENGTH" && $2 == 0 { length=1 } END { exit !(amount && identity && loss && length) }' /tmp/quant-financial-event-precision-current.out; then
+          if ! awk -F '\t' '$1 == "AMOUNT_COLUMN" && $3 == "MATCH" { amount=1 } $1 == "EVENT_IDENTITY_KEY_COLUMN" && $3 == "MATCH" { identity=1 } $1 == "AMOUNT_LOSSLESS_CONVERSION" && $2 == 0 { loss=1 } $1 == "EVENT_IDENTITY_KEY_LENGTH" && $2 == 0 { keylen=1 } END { exit !(amount && identity && loss && keylen) }' /tmp/quant-financial-event-precision-current.out; then
             cat /tmp/quant-financial-event-precision-current.out
             echo "Financial-event precision preflight did not accept the current schema"
             exit 154
