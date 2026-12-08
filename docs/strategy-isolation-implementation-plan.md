@@ -2737,3 +2737,74 @@ CI Run #47984309776（#1208）SUCCESS，提交 SHA：`aabdc2ad2ff3bfd0ff25fc8d9a
 - 12 阶段整体实施进度：57.0%（按 12 阶段等权）。
 - 12 阶段整体验收进度：56.6%（按 12 阶段等权）。
 - 下一步：完成 LIVE generation schema 启动门禁测试的真实 CI 执行，再准备目标生产 MySQL 的 A-J 成交账本、A-C 财务事件及 generation/schema 只读审计。生产数据验收完成前不启动阶段七至十一。
+
+
+
+## 5DM. 阶段六D/6F LIVE generation schema 启动门禁及实际 CI 验收（2026-12-08）
+
+### 本轮实施
+
+- 扩展现有 `LiveSchemaStartupGuard`，LIVE 启动时检查交易周期投影相关三张表均为 InnoDB。
+- 对 generation 投影所需 8 个字段检查实际类型、NULL 属性及默认值。
+- 对 5 个 generation 索引检查唯一性、完整列顺序、BTREE 类型和可见性。
+- schema 缺失或契约不符时，LIVE 启动失败关闭，并提示执行迁移 `V20261207_02__trade_cycle_projection_generation.sql`。
+- 将 `LiveSchemaStartupGuardTest` 加入 Maven profile `strategy-market-data-contract-tests` 的 testIncludes 白名单，修复此前 Maven 命令虽然指定测试类、但 profile 未编译/执行该测试的覆盖遗漏。
+- 逐项对照 generation 迁移 DDL、Mapper SQL、启动门禁和测试，8 个字段及 5 个索引名称/契约一致。
+
+### 自动化验收
+
+- CI Run #47985204901（#1213）SUCCESS，目标代码提交 SHA：`4a415ac84d103f754435e544b5d3fad72c5b8d4c`。
+- Java 25 + MySQL 8.4；Maven 汇总 **646/646**，0 failures、0 errors、0 skipped，`BUILD SUCCESS`。
+- 日志明确显示 `Running org.dromara.quant.config.LiveSchemaStartupGuardTest`，随后 `Tests run: 5, Failures: 0, Errors: 0, Skipped: 0`；确认测试真实执行。
+- `KlineSlopeRateStrategyTest`：33/33 通过。
+- CI：https://github.com/dongsilong/AiQuant/actions/runs/47985204901
+
+### 本轮修改文件
+
+- `ruoyi-modules/ruoyi-quant/src/main/java/org/dromara/quant/config/LiveSchemaContractMapper.java`
+- `ruoyi-modules/ruoyi-quant/src/main/resources/mapper/quant/LiveSchemaContractMapper.xml`
+- `ruoyi-modules/ruoyi-quant/src/main/java/org/dromara/quant/config/LiveSchemaStartupGuard.java`
+- `ruoyi-modules/ruoyi-quant/src/test/java/org/dromara/quant/config/LiveSchemaStartupGuardTest.java`
+- `ruoyi-modules/ruoyi-quant/pom.xml`
+
+相关代码提交：`76776b1b3b322f21ba570bf1cbb9e149112f3969`；测试白名单修复提交：`4a415ac84d103f754435e544b5d3fad72c5b8d4c`。当前分支 HEAD 为 `b9aec0d7bdfde7dac7bf416ee91c70906dfc343f`（包含后续阶段计划记录提交）。
+
+### 本轮边界
+
+- 仅完成代码级 LIVE schema 启动门禁和 CI MySQL 8.4 验证。
+- 未连接目标生产 MySQL，未执行生产只读审计、DDL 或 DML。
+- 启动门禁可在部署时阻止 schema 不兼容的 LIVE 节点启动，但不能替代生产迁移前预检、备份、停旧 worker、迁移耗时/MDL评估及迁移后数据核验。
+
+### 阶段六子任务及全部 12 阶段进度
+
+本轮 LIVE generation schema 启动契约检查已由 5 项实际执行的单测和完整定向 CI 验证，因此 6D 实施/验收从 97%/87% 调整为 98%/89%；启动门禁测试进入真实 Maven profile 白名单，补足 schema 兼容回归覆盖，因此 6F 从 40%/35% 调整为 45%/40%。这些进度仅代表代码与 CI 覆盖，不代表生产 schema 已验收。
+
+| 子任务 | 工作内容 | 实施进度 | 验收进度 | 状态 |
+|---|---|---:|---:|---|
+| 6A | 数据模型和调用链盘点 | 100% | 100% | 已完成 |
+| 6B | 订单身份、幂等和状态单调性 | 100% | 100% | 已完成 |
+| 6C | 成交事实、去重和策略归属 | 95% | 90% | A-J 审计及冲突归属 CI 通过；生产 A-J 审计待执行 |
+| 6D | 周期投影、重建和恢复 | 98% | 89% | 分代分页、唯一性连续保护、租约恢复及 LIVE schema 启动门禁通过 CI；生产迁移/压力验收待执行 |
+| 6E | 财务事件与日志职责边界 | 70% | 65% | tradeId 精确归属、三个月过期保护及 A-C 审计 CI 完成；生产财务审计待执行 |
+| 6F | 数据兼容和集成验收 | 45% | 40% | DECIMAL 预检、迁移负向 fixture、LIVE schema 启动契约测试已通过 CI；生产 schema/DDL 验收待执行 |
+
+阶段 6 实施进度：84.7%；验收进度：80.7%。
+
+| 阶段 | 工作内容 | 实施进度 | 验收进度 | 状态 |
+|---|---|---:|---:|---|
+| 0 | 基线盘点 | 100% | 100% | 已完成 |
+| 1 | 分支与回归保护 | 100% | 100% | 已完成 |
+| 2 | 策略边界与最小契约 | 100% | 100% | 已完成 |
+| 3 | 统一开仓生命周期 | 100% | 100% | 已完成 |
+| 4 | 统一平仓生命周期 | 100% | 100% | 已完成 |
+| 5 | 保护单执行与管理 | 100% | 100% | 已完成 |
+| 6 | 订单、成交、账本和日志 | 84.7% | 80.7% | 进行中；生产 A-J 成交账本审计、财务 A-C 审计、generation 迁移/压力验收及目标 schema 验收待执行 |
+| 7 | 统一通知 | 0% | 0% | 未开始 |
+| 8 | 公共恢复与策略恢复 | 0% | 0% | 未开始 |
+| 9 | 后端策略隔离收口 | 0% | 0% | 未开始 |
+| 10 | UI 适配 | 0% | 0% | 未开始 |
+| 11 | 全量测试与上线验收 | 0% | 0% | 未开始 |
+
+- 12 阶段整体实施进度：57.1%（按 12 阶段等权）。
+- 12 阶段整体验收进度：56.7%（按 12 阶段等权）。
+- 下一步：准备并核对目标生产 MySQL 的 A-J 成交账本、A-C 财务事件、generation migration/schema 只读预检执行顺序和结果判读说明；生产审计及迁移验收完成前，不启动阶段七至十一。
