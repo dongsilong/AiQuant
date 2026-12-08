@@ -1432,8 +1432,8 @@ jobs:
             event_identity_key VARCHAR(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL
           , UNIQUE KEY uk_quant_financial_event_identity (credential_id,event_identity_key)) ENGINE=InnoDB;
           INSERT INTO quant_financial_event VALUES
-            (1, 7, 1.25, 'duplicate-identity'),
-            (2, 7, 2.50, 'duplicate-identity');
+            (1, 7, 1.25, 'straße'),
+            (2, 7, 2.50, 'strasse');
           SQL
           if mysql --host=127.0.0.1 --user=root quant_financial_event_migration_colliding_identity < script/sql/quant/V20261209_02__financial_event_precision_identity.sql >/tmp/quant-financial-event-colliding-identity.out 2>&1; then
             echo "Financial-event migration unexpectedly accepted duplicate target identity keys"
