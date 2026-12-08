@@ -1773,7 +1773,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         try {
             synchronized (runtime) {
                 activeRuntimes.put(instance.getId(), runtime);
-                if (runtime.plugin instanceof KlineSlopeRateStrategy) {
+                if (runtime.plugin.supportsSlopeTelemetry()) {
                     slopeTelemetryHub.registerRuntime(runtime.strategy.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(),
                         runtime.strategySymbol.getIntervalCode(), runtime.instance.getId());
                 }
@@ -7630,7 +7630,7 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
         java.util.concurrent.Future<?> manualCloseTask;
         synchronized (runtime) {
             runtime.closed = true;
-            if (runtime.plugin instanceof KlineSlopeRateStrategy) {
+            if (runtime.plugin.supportsSlopeTelemetry()) {
                 slopeTelemetryHub.unregisterRuntime(runtime.strategy.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(),
                     runtime.strategySymbol.getIntervalCode(), runtime.instance.getId());
             }
