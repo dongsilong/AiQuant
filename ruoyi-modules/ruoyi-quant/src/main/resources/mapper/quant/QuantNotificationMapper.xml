@@ -9,7 +9,7 @@
             SET status = #{status}, retry_count = #{retryCount}, sent_at = #{sentAt},
                 next_retry_at = #{nextRetryAt}, last_error = #{lastError},
                 owner_token = NULL, lease_until = NULL
-            WHERE id = #{id} AND owner_token = #{ownerToken} AND status = 'SENDING'
+            WHERE id = #{id} AND owner_token = #{ownerToken} AND status = 'SENDING' AND lease_until >= NOW()
         ]]>
     </update>
 </mapper>
