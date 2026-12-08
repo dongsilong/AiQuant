@@ -61,7 +61,7 @@ class QuantTradeNotificationServiceTest {
         var properties = new QuantProperties();
         properties.getNotification().setDefaultEmails("test@example.invalid");
         var service = new QuantTradeNotificationService(mock(QuantRiskConfigMapper.class), mapper, properties,
-            mock(MessageService.class), mock(QuantTradeNotificationQueryMapper.class), mock(ExchangeGateway.class), mock(TaskExecutor.class));
+            mock(MessageService.class), mock(QuantTradeNotificationQueryMapper.class), mock(ExchangeGateway.class), new org.springframework.scheduling.concurrent.SyncTaskExecutor());
         when(mapper.insert(any(QuantNotification.class))).thenAnswer(invocation -> {
             ((QuantNotification) invocation.getArgument(0)).setId(89L);
             return 1;
@@ -614,6 +614,7 @@ class QuantTradeNotificationServiceTest {
         when(jdbc.existsVerifiedCloseOrder(any(), any(), any(), any()))
             .thenReturn(0, 0, 1);
         when(jdbc.updateIncompleteCloseEquity(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())).thenReturn(1);
+        when(jdbc.existsCompleteCloseEquity(any(), any(), any())).thenReturn(0, 1);
         when(gateway.queryOrder(exchangeCredential, "BTCUSDT", 99L, null)).thenReturn(
             new ExchangeGateway.OrderSnapshot("BTCUSDT", 99L, "close-99", "SELL", "MARKET", "FILLED",
                 BigDecimal.ZERO, BigDecimal.valueOf(2), BigDecimal.valueOf(2), Instant.ofEpochMilli(closeMillis),
