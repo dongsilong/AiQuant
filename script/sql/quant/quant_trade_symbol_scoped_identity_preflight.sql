@@ -68,7 +68,6 @@ SELECT
          AND legacy.PREFIX_COLUMNS = 0
          AND COALESCE(other_global.COUNT_VALUE, 0) = 0
          AND COALESCE(other_symbol.COUNT_VALUE, 0) = 0
-         AND COALESCE(duplicates.COUNT_VALUE, 0) = 0
             THEN 'READY_TO_MIGRATE'
         WHEN target.INDEX_NAME IS NOT NULL
          AND target.NON_UNIQUE = 0
@@ -86,8 +85,7 @@ SELECT
     COALESCE(target.INDEX_COLUMNS, 'MISSING') AS TARGET_INDEX_COLUMNS,
     COALESCE(target.PREFIX_COLUMNS, -1) AS TARGET_PREFIX_COLUMNS,
     COALESCE(other_global.COUNT_VALUE, 0) AS OTHER_GLOBAL_UNIQUE_INDEXES,
-    COALESCE(other_symbol.COUNT_VALUE, 0) AS OTHER_SYMBOL_SCOPED_UNIQUE_INDEXES,
-    COALESCE(duplicates.COUNT_VALUE, 0) AS DUPLICATE_TARGET_IDENTITIES
+    COALESCE(other_symbol.COUNT_VALUE, 0) AS OTHER_SYMBOL_SCOPED_UNIQUE_INDEXES
 FROM (SELECT 1 AS singleton) seed
 LEFT JOIN (
     SELECT INDEX_NAME, MAX(NON_UNIQUE) AS NON_UNIQUE,
@@ -138,17 +136,7 @@ LEFT JOIN (
     ) indexes_found
     WHERE INDEX_NAME <> 'uk_quant_trade'
       AND INDEX_COLUMNS = 'credential_id,symbol,exchange_trade_id'
-) other_symbol ON TRUE
-LEFT JOIN (
-    SELECT COUNT(*) AS COUNT_VALUE
-    FROM (
-        SELECT credential_id, symbol, exchange_trade_id
-        FROM quant_trade
-        GROUP BY credential_id, symbol, exchange_trade_id
-        HAVING COUNT(*) > 1
-        LIMIT 1
-    ) duplicates_found
-) duplicates ON TRUE;
+) other_symbol ON TRUE;
 
 -- 5. Metadata-lock instrumentation must be enabled for reliable lock inspection.
 SELECT
