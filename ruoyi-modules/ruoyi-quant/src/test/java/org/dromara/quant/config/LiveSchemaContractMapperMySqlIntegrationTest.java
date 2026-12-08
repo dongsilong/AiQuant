@@ -120,6 +120,17 @@ class LiveSchemaContractMapperMySqlIntegrationTest {
             ) ENGINE=InnoDB
             """);
 
+        jdbc.execute("""
+            CREATE TABLE quant_financial_event (
+                id BIGINT NOT NULL,
+                credential_id BIGINT NOT NULL,
+                symbol VARCHAR(32) NOT NULL,
+                exchange_trade_id BIGINT NULL DEFAULT NULL,
+                PRIMARY KEY (id),
+                KEY idx_quant_financial_event_trade (credential_id, exchange_trade_id, symbol)
+            ) ENGINE=InnoDB
+            """);
+
         var configuration = new org.apache.ibatis.session.Configuration(
             new Environment("live-schema-contract-mysql-test", new JdbcTransactionFactory(), dataSource));
         try (InputStream mapperXml = getClass().getClassLoader()
@@ -146,6 +157,9 @@ class LiveSchemaContractMapperMySqlIntegrationTest {
             var mapper = session.getMapper(LiveSchemaContractMapper.class);
             assertEquals(new HashSet<>(EXPECTED_COLUMNS), new HashSet<>(mapper.coreDependencyColumns()));
             assertEquals(new HashSet<>(EXPECTED_INDEXES), new HashSet<>(mapper.coreDependencyIndexes()));
+            assertEquals(List.of("quant_financial_event|exchange_trade_id"), mapper.financialEventTradeIdColumns());
+            assertEquals(List.of("quant_financial_event|1|credential_id,exchange_trade_id,symbol|BTREE|YES"),
+                mapper.financialEventTradeIdIndexes());
         }
 
         JdbcTemplate jdbc = new JdbcTemplate(dataSource);
@@ -158,6 +172,15 @@ class LiveSchemaContractMapperMySqlIntegrationTest {
                 "quant_risk_config|max_open_positions|bigint|NO|1"));
             assertTrue(mapper.coreDependencyIndexes().contains(
                 "quant_trade_history_collection_lease|idx_quant_trade_history_collection_lease_until|1|lease_until|BTREE|NO"));
+        }
+
+        jdbc.execute("ALTER TABLE quant_financial_event MODIFY exchange_trade_id BIGINT UNSIGNED NULL DEFAULT NULL");
+        jdbc.execute("ALTER TABLE quant_financial_event ALTER INDEX idx_quant_financial_event_trade INVISIBLE");
+        try (var session = sessionFactory.openSession()) {
+            var mapper = session.getMapper(LiveSchemaContractMapper.class);
+            assertTrue(mapper.financialEventTradeIdColumns().isEmpty());
+            assertTrue(mapper.financialEventTradeIdIndexes().contains(
+                "quant_financial_event|1|credential_id,exchange_trade_id,symbol|BTREE|NO"));
         }
     }
 
