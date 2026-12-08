@@ -167,6 +167,7 @@ public class LiveSchemaStartupGuard implements ApplicationRunner {
                 : "apply required migration(s): " + String.join(", ", requiredMigrations);
             throw new IllegalStateException("LIVE 数据库结构预检查未通过，缺少 InnoDB 表：" + missingTables + ", missing unique-index contracts=" + missingUnique
                 + ", leaseEpochMissing=" + missingEpoch + ", entryGuardTypeMissing=" + missingEntryGuardType
+                + ", protectionOwnerMissing=" + missingProtectionOwner
                 + ", missingOrderBalanceSnapshotColumns=" + missingOrderBalanceSnapshotColumns
                 + ", missingPositionCycleKeyColumns=" + missingPositionCycleKeyColumns
                 + ", financialEventTradeIdMissing=" + missingFinancialEventTradeId
