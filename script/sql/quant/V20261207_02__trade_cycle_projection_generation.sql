@@ -120,11 +120,42 @@ BEGIN
             ALGORITHM=INPLACE, LOCK=NONE;
     END IF;
 
+    -- Never remove the legacy uniqueness guard unless the exact generation-scoped
+    -- unique index is present, visible, and protecting the replacement key.
+    IF NOT EXISTS (
+        SELECT 1 FROM information_schema.statistics
+        WHERE table_schema=DATABASE() AND table_name='quant_trade_cycle'
+          AND index_name='uk_quant_trade_cycle_generation_key'
+        GROUP BY table_schema, table_name, index_name, non_unique
+        HAVING non_unique=0
+           AND MAX(index_type)='BTREE'
+           AND MAX(is_visible)='YES'
+           AND GROUP_CONCAT(column_name ORDER BY seq_in_index SEPARATOR ',')
+               ='credential_id,symbol,projection_generation,cycle_key'
+    ) THEN
+        SIGNAL SQLSTATE '45000'
+            SET MESSAGE_TEXT='Trade-cycle generation unique index is missing or incompatible';
+    END IF;
+
     IF EXISTS (
         SELECT 1 FROM information_schema.statistics
         WHERE table_schema=DATABASE() AND table_name='quant_trade_cycle'
           AND index_name='uk_quant_trade_cycle_key'
     ) THEN
+        IF NOT EXISTS (
+            SELECT 1 FROM information_schema.statistics
+            WHERE table_schema=DATABASE() AND table_name='quant_trade_cycle'
+              AND index_name='uk_quant_trade_cycle_key'
+            GROUP BY table_schema, table_name, index_name, non_unique
+            HAVING non_unique=0
+               AND MAX(index_type)='BTREE'
+               AND MAX(is_visible)='YES'
+               AND GROUP_CONCAT(column_name ORDER BY seq_in_index SEPARATOR ',')='cycle_key'
+        ) THEN
+            SIGNAL SQLSTATE '45000'
+                SET MESSAGE_TEXT='Legacy trade-cycle unique index is incompatible';
+        END IF;
+
         ALTER TABLE quant_trade_cycle DROP INDEX uk_quant_trade_cycle_key,
             ALGORITHM=INPLACE, LOCK=NONE;
     END IF;
@@ -151,11 +182,42 @@ BEGIN
             ALGORITHM=INPLACE, LOCK=NONE;
     END IF;
 
+    -- Keep the legacy fill key until its exact generation-scoped replacement is ready.
+    IF NOT EXISTS (
+        SELECT 1 FROM information_schema.statistics
+        WHERE table_schema=DATABASE() AND table_name='quant_trade_cycle_fill'
+          AND index_name='uk_quant_trade_cycle_fill_generation'
+        GROUP BY table_schema, table_name, index_name, non_unique
+        HAVING non_unique=0
+           AND MAX(index_type)='BTREE'
+           AND MAX(is_visible)='YES'
+           AND GROUP_CONCAT(column_name ORDER BY seq_in_index SEPARATOR ',')
+               ='credential_id,symbol,projection_generation,exchange_trade_id,allocation_seq'
+    ) THEN
+        SIGNAL SQLSTATE '45000'
+            SET MESSAGE_TEXT='Trade-cycle-fill generation unique index is missing or incompatible';
+    END IF;
+
     IF EXISTS (
         SELECT 1 FROM information_schema.statistics
         WHERE table_schema=DATABASE() AND table_name='quant_trade_cycle_fill'
           AND index_name='uk_quant_trade_cycle_fill'
     ) THEN
+        IF NOT EXISTS (
+            SELECT 1 FROM information_schema.statistics
+            WHERE table_schema=DATABASE() AND table_name='quant_trade_cycle_fill'
+              AND index_name='uk_quant_trade_cycle_fill'
+            GROUP BY table_schema, table_name, index_name, non_unique
+            HAVING non_unique=0
+               AND MAX(index_type)='BTREE'
+               AND MAX(is_visible)='YES'
+               AND GROUP_CONCAT(column_name ORDER BY seq_in_index SEPARATOR ',')
+                   ='credential_id,symbol,exchange_trade_id,allocation_seq'
+        ) THEN
+            SIGNAL SQLSTATE '45000'
+                SET MESSAGE_TEXT='Legacy trade-cycle-fill unique index is incompatible';
+        END IF;
+
         ALTER TABLE quant_trade_cycle_fill DROP INDEX uk_quant_trade_cycle_fill,
             ALGORITHM=INPLACE, LOCK=NONE;
     END IF;
