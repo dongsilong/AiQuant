@@ -603,6 +603,7 @@ jobs:
             echo "Fresh legacy schema should permit all eight generation columns and five generation indexes to be added"
             exit 49
           fi
+          test "$(grep -c 'GUARDED_BY_LEGACY_UNIQUE' /tmp/quant-trade-cycle-generation-preflight.out)" = "2" || { cat /tmp/quant-trade-cycle-generation-preflight.out; echo "Legacy unique indexes must protect both projection tables before migration"; exit 72; }
           if grep -Eq '^[[:space:]]*(INSERT|UPDATE|DELETE|ALTER|CREATE|DROP|REPLACE|TRUNCATE|CALL)[[:space:]]' script/sql/quant/quant_trade_cycle_generation_migration_preflight.sql; then
             echo "Generation migration preflight must remain SELECT-only"
             exit 50
@@ -655,6 +656,7 @@ jobs:
           fi
           test "$(grep -c 'BLOCK_SCHEMA_MISMATCH' /tmp/quant-trade-cycle-generation-preflight-schema-mismatch.out)" = "2"
           test "$(grep -c 'BLOCK_INDEX_MISMATCH' /tmp/quant-trade-cycle-generation-preflight-schema-mismatch.out)" = "4"
+          test "$(grep -c 'BLOCK_UNIQUENESS_GUARD' /tmp/quant-trade-cycle-generation-preflight-schema-mismatch.out)" = "2" || { cat /tmp/quant-trade-cycle-generation-preflight-schema-mismatch.out; echo "Malformed same-name generation unique indexes must block migration even while legacy indexes exist"; exit 73; }
           if ! awk -F '\\t' '$1 == "quant_trade_cycle" && $2 == "uk_quant_trade_cycle_generation_key" && $3 == "0" && $4 == "1" && $9 == "BLOCK_INDEX_MISMATCH" { cycle_unique=1 } $1 == "quant_trade_cycle" && $2 == "idx_quant_trade_cycle_active_opened" && $3 == "1" && $4 == "0" && $9 == "BLOCK_INDEX_MISMATCH" { cycle_lookup=1 } $1 == "quant_trade_cycle_fill" && $2 == "uk_quant_trade_cycle_fill_generation" && $3 == "0" && $4 == "1" && $9 == "BLOCK_INDEX_MISMATCH" { fill_unique=1 } $1 == "quant_trade_cycle_fill" && $2 == "idx_quant_trade_cycle_fill_generation_cycle" && $6 == "cycle_id,trade_time,id" && $9 == "BLOCK_INDEX_MISMATCH" { fill_lookup=1 } END { exit !(cycle_unique && cycle_lookup && fill_unique && fill_lookup) }' /tmp/quant-trade-cycle-generation-preflight-schema-mismatch.out; then
             cat /tmp/quant-trade-cycle-generation-preflight-schema-mismatch.out
             echo "Generation schema preflight did not detect same-name index uniqueness or column mismatches"
@@ -779,6 +781,7 @@ jobs:
             echo "Post-migration preflight expected 3 row-version, 8 column-contract and 5 index-contract OK rows"
             exit 56
           fi
+          test "$(grep -c 'GUARDED_BY_GENERATION_UNIQUE' /tmp/quant-trade-cycle-generation-preflight-after-migration.out)" = "2" || { cat /tmp/quant-trade-cycle-generation-preflight-after-migration.out; echo "Generation-scoped unique indexes must protect both tables after migration"; exit 74; }
 
           # Simulate another interruption after the old fill unique index is removed,
           # while the generation-scoped fill-cycle lookup index is still missing.
