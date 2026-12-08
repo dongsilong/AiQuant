@@ -314,7 +314,7 @@ class QuantTradeNotificationServiceTest {
         verify(mapper).updateById(argThat((QuantNotification updated) -> "SENT".equals(updated.getStatus()) && "FACT_PENDING".equals(updated.getChannel())));
         verify(jdbc).updateIncompleteCloseEquity(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any());
         assertTrue(content.contains("实际平仓均价: 102"));
-        assertTrue(content.contains("最大回报率: 5.86351456%"));
+        assertTrue(content.contains("最大回报率: 5.86%"));
         assertTrue(content.contains("交易所已实现盈亏（未扣手续费）: 3.00 USDT"));
         assertTrue(content.contains("手续费: 0.0300 USDT"));
         assertTrue(content.contains("钱包余额: 1000.00 USDT"));
