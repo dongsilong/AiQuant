@@ -87,7 +87,9 @@ jobs:
               created_at DATETIME(3) NOT NULL, updated_at DATETIME(3) NOT NULL,
               UNIQUE KEY uk_strategy_fill_journal (credential_id,symbol,exchange_trade_id)
           ) ENGINE=InnoDB;
+          SQL
           awk '/^CREATE TABLE `quant_trade`/ { copying=1 } copying { print } copying && /ROW_FORMAT = DYNAMIC;/ { found=1; exit } END { if (!found) exit 1 }' script/sql/quant/quant_db_表结构.sql | mysql --host=127.0.0.1 --user=root quantdb
+          mysql --host=127.0.0.1 --user=root quantdb <<'SQL'
           CREATE TABLE quant_credential (
               id BIGINT NOT NULL PRIMARY KEY, user_id BIGINT NOT NULL, del_flag CHAR(1) NOT NULL DEFAULT '0'
           ) ENGINE=InnoDB;
