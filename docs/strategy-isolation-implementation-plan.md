@@ -2997,3 +2997,22 @@ CI Run #47984309776（#1208）SUCCESS，提交 SHA：`aabdc2ad2ff3bfd0ff25fc8d9a
 - 更新文件：`script/sql/quant/阶段六生产审计结果记录模板.md`。
 - 提交：`1821425ac8eac9f246ab5a66cc6546d646d0d7a2`。
 - 本轮仅文档修改；未连接生产 MySQL、未执行生产 SQL/DDL/DML，未运行 CI。阶段六进度不变。
+
+
+## 5DT. 阶段六 Generation / 账本链路 CI 复核（2026-12-08）
+
+- 检查最新相关 GitHub Actions：Run `47988805283`，push commit `1821425ac8eac9f246ab5a66cc6546d646d0d7a2`，Java 25 + MySQL 8.4，job `strategy-market-data-contract` 成功。
+- Maven 结果：646 tests，0 failures、0 errors、0 skipped，BUILD SUCCESS。
+- 重点测试结果：
+  - `TradeCycleProjectionMySqlIntegrationTest`：11/11；包含 MySQL 真实引擎 fixture 下的多页投影、generation lease 排他、dirtyVersion 变化 fencing、过期租约接管和 active generation 切换。
+  - `TradeCycleProjectionServiceTest`：5/5。
+  - `TradeCycleMapperSqlContractTest`：2/2；检查 cycle 查询/count 查询绑定 active generation。
+  - `LiveSchemaStartupGuardTest`：5/5。
+  - `StrictBinanceIncomeCollectorTest`：11/11。
+  - `TradingReconciliationTransactionTest`：16/16。
+  - `KlineSlopeRateStrategyTest`：33/33。
+- 该 CI 使用临时 MySQL 8.4 测试 schema，不是生产数据库；不构成生产 A-J/A-C 审计、真实 schema 迁移或生产规模压力验收。
+- 本轮进一步静态复核 `TradeCycleProjectionService` 与 `TradeCycleMapper.xml`：分页写入 staging generation；每页写入前 renew lease 并校验 dirtyVersion/token；完成时原子更新 active generation；查询和 count 通过 scope.active_projection_generation 过滤；清理旧代在 scope 行锁下分批执行，排除 active/build generation。
+- 未发现足以支持修改业务代码的明确缺陷，本轮不扩大代码改动范围。
+- 阶段六生产验收仍待真实生产结果，阶段进度不变。
+- CI 链接：`https://github.com/dongsilong/AiQuant/actions/runs/47988805283`。
