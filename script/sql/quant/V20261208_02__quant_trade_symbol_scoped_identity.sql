@@ -140,9 +140,8 @@ BEGIN
     ALTER TABLE quant_trade
         DROP INDEX uk_quant_trade,
         ADD UNIQUE INDEX uk_quant_trade (credential_id, symbol, exchange_trade_id);
-      END IF;
     END IF;
-END$$
+END$
 CALL migrate_quant_trade_symbol_scoped_identity_v1()$$
 DROP PROCEDURE migrate_quant_trade_symbol_scoped_identity_v1$$
 DELIMITER ;
