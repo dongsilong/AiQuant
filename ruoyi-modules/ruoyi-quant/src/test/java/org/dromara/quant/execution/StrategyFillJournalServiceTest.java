@@ -423,6 +423,26 @@ class StrategyFillJournalServiceTest {
 
 
     @Test
+    void retryDoesNotDirtyProjectionWhenWaitingFillFactsRemainUnchanged() {
+        var fill = new ExchangeGateway.TradeSnapshot("BTCUSDT", 101L, 202L, "BUY", BigDecimal.ONE,
+            BigDecimal.TEN, new BigDecimal("0.01"), BigDecimal.ZERO,
+            Instant.parse("2026-10-17T00:00:00.123Z"), "USDT");
+        var stored = rawRecord(77L, fill);
+        stored.setAttributionStatus("WAITING_ORDER");
+        when(journal.selectPending(1L, 100)).thenReturn(java.util.List.of(stored));
+        when(orders.selectOne(any())).thenReturn(null);
+        when(journal.selectByKey(1L, "BTCUSDT", 101L)).thenReturn(stored);
+        when(journal.updateStatus(77L, "WAITING_ORDER", "未找到具有明确策略实例归属的本地订单")).thenReturn(1);
+
+        StrategyFillJournalService.RetryResult retryResult = service.retryPendingWithChanges(1L);
+
+        assertEquals(0, retryResult.attributedCount());
+        assertEquals(java.util.Set.of(), retryResult.dirtySymbols());
+        verify(journal).updateStatus(77L, "WAITING_ORDER", "未找到具有明确策略实例归属的本地订单");
+        verifyNoInteractions(allocations, trades);
+    }
+
+    @Test
     void retryDoesNotAttributeWhenExactMainLedgerFactConflicts() {
         var fill = new ExchangeGateway.TradeSnapshot("BTCUSDT", 101L, 202L, "BUY", BigDecimal.ONE, BigDecimal.TEN,
             new BigDecimal("0.01"), BigDecimal.ZERO, Instant.parse("2026-10-17T00:00:00.123Z"), "USDT");
