@@ -2961,3 +2961,15 @@ CI Run #47984309776（#1208）SUCCESS，提交 SHA：`aabdc2ad2ff3bfd0ff25fc8d9a
 ### 进度
 
 本轮完成生产审计结果模板和判读门禁，但没有取得任何生产执行结果，因此不调整 6A-6F 数值。阶段六实施 84.7%、验收 80.7%；12 阶段整体实施 57.1%、验收 56.7%。阶段七至十一保持未开始。
+
+
+
+## 5DQ. 审计结果集结构复核与执行顺序补充（2026-12-08）
+
+- 对照实际 `quant_fill_ledger_read_only_audit.sql` 逐项复核 A-J。发现每个 section 前有独立 marker SELECT，固定返回一行；该行只是结果集标签，不是审计明细。已在模板中明确 marker 行不得计入异常数。
+- 明确成交账本 F 是按 `attribution_status` 分组的汇总结果，返回行数代表状态分组，不代表异常条数；必须逐状态解释数量和 NULL 财务事实。
+- 对照 `quant_financial_event_trade_attribution_audit.sql` 明确 A/C 是异常明细，B 是按 event_type 汇总的覆盖率结果，不适用“结果集必须为空”判断。
+- 补充五份只读 SQL 的推荐执行顺序及逐份保存完整结果集的要求；迁移 DDL 不得混入审计批次。
+- 更新文件：`script/sql/quant/阶段六生产审计结果记录模板.md`。
+- 提交：`75e720b700e861c8761966644d3fcc9a257e7066`。
+- 本轮仅修改文档；未运行生产 SQL、DDL/DML 或 Maven/CI。生产验收证据仍缺失，不调整阶段进度。
