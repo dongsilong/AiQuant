@@ -137,7 +137,14 @@ BEGIN
         GROUP BY INDEX_NAME
     ) current_indexes
     WHERE INDEX_NAME <> 'uk_quant_trade'
-      AND INDEX_COLUMNS = 'credential_id,symbol,exchange_trade_id';
+      AND INDEX_COLUMNS IN (
+          'credential_id,symbol,exchange_trade_id',
+          'credential_id,exchange_trade_id,symbol',
+          'symbol,credential_id,exchange_trade_id',
+          'symbol,exchange_trade_id,credential_id',
+          'exchange_trade_id,credential_id,symbol',
+          'exchange_trade_id,symbol,credential_id'
+      );
 
     IF v_other_symbol_index_count > 0 THEN
         SIGNAL SQLSTATE '45000'
