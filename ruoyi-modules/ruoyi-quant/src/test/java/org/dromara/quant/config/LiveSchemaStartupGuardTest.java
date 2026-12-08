@@ -56,9 +56,27 @@ class LiveSchemaStartupGuardTest {
         "quant_trade_ledger_recovery|PRIMARY|0|credential_id|BTREE|YES",
         "quant_trade_ledger_recovery|idx_quant_trade_ledger_recovery_lease|1|status,lease_until|BTREE|YES");
 
+    private static void stubBaselineMetadata(LiveSchemaContractMapper mapper) {
+        when(mapper.innodbTables()).thenReturn(List.of());
+        when(mapper.uniqueContracts()).thenReturn(List.of());
+        when(mapper.leaseEpochColumns()).thenReturn(List.of());
+        when(mapper.entryGuardColumns()).thenReturn(List.of());
+        when(mapper.protectionOwnerColumns()).thenReturn(List.of());
+        when(mapper.positionReturnRateColumns()).thenReturn(List.of());
+        when(mapper.orderBalanceSnapshotColumns()).thenReturn(List.of());
+        when(mapper.positionCycleKeyColumns()).thenReturn(List.of());
+        when(mapper.financialEventTradeIdColumns()).thenReturn(List.of());
+        when(mapper.financialEventTradeIdIndexes()).thenReturn(List.of());
+        when(mapper.tradeCycleGenerationColumns()).thenReturn(List.of());
+        when(mapper.tradeCycleGenerationIndexes()).thenReturn(List.of());
+        when(mapper.coreDependencyColumns()).thenReturn(CORE_DEPENDENCY_COLUMNS);
+        when(mapper.coreDependencyIndexes()).thenReturn(CORE_DEPENDENCY_INDEXES);
+    }
+
     @Test
     void refusesStartupWhenCoreTradingDependencyColumnContractDoesNotMatch() {
         var mapper = mock(LiveSchemaContractMapper.class);
+        stubBaselineMetadata(mapper);
         when(mapper.coreDependencyColumns()).thenReturn(List.of(
             "quant_risk_config|credential_id|bigint|NO|<NULL>",
             "quant_risk_config|max_open_positions|bigint|NO|1"));
@@ -71,6 +89,7 @@ class LiveSchemaStartupGuardTest {
     @Test
     void refusesStartupWhenCoreTradingDependencyIndexDefinitionDoesNotMatch() {
         var mapper = mock(LiveSchemaContractMapper.class);
+        stubBaselineMetadata(mapper);
         when(mapper.coreDependencyColumns()).thenReturn(CORE_DEPENDENCY_COLUMNS);
         when(mapper.coreDependencyIndexes()).thenReturn(List.of(
             "quant_trade_history_collection_lease|idx_quant_trade_history_collection_lease_until|1|lease_until|HASH|YES"));
@@ -83,6 +102,7 @@ class LiveSchemaStartupGuardTest {
     @Test
     void refusesStartupWhenARequiredTradingTableOrUniqueIndexIsMissing() {
         var mapper = mock(LiveSchemaContractMapper.class);
+        stubBaselineMetadata(mapper);
         var guard = new LiveSchemaStartupGuard(mapper);
         when(mapper.innodbTables()).thenReturn(List.of("quant_credential"));
         when(mapper.uniqueContracts()).thenReturn(List.of());
@@ -141,6 +161,7 @@ class LiveSchemaStartupGuardTest {
     @Test
     void refusesStartupWhenFencingEpochColumnHasNotBeenMigrated() {
         var mapper = mock(LiveSchemaContractMapper.class);
+        stubBaselineMetadata(mapper);
         // Other metadata is non-null but may be incomplete; epoch is a mandatory release gate.
         when(mapper.innodbTables()).thenReturn(List.of("quant_strategy_runtime_lease"));
         when(mapper.uniqueContracts()).thenReturn(List.of("quant_strategy_runtime_lease|credential_id,symbol"));
@@ -164,6 +185,7 @@ class LiveSchemaStartupGuardTest {
     @Test
     void refusesStartupWhenCloseCandleGuardMigrationHasNotBeenApplied() {
         var mapper = mock(LiveSchemaContractMapper.class);
+        stubBaselineMetadata(mapper);
         when(mapper.innodbTables()).thenReturn(List.of());
         when(mapper.uniqueContracts()).thenReturn(List.of());
         when(mapper.leaseEpochColumns()).thenReturn(List.of("quant_strategy_runtime_lease|lease_epoch|bigint|NO|1"));
@@ -187,6 +209,7 @@ class LiveSchemaStartupGuardTest {
     @Test
     void refusesStartupWhenTradeCycleGenerationMigrationIsMissingOrIncomplete() {
         var mapper = mock(LiveSchemaContractMapper.class);
+        stubBaselineMetadata(mapper);
         when(mapper.innodbTables()).thenReturn(List.of("quant_trade_cycle_scope", "quant_trade_cycle", "quant_trade_cycle_fill"));
         when(mapper.uniqueContracts()).thenReturn(List.of());
         when(mapper.leaseEpochColumns()).thenReturn(List.of("quant_strategy_runtime_lease|lease_epoch|bigint|NO|1"));
@@ -215,6 +238,7 @@ class LiveSchemaStartupGuardTest {
     @Test
     void refusesStartupWhenFinancialEventTradeIndexIsInvisibleOrNotBtree() {
         var mapper = mock(LiveSchemaContractMapper.class);
+        stubBaselineMetadata(mapper);
         when(mapper.innodbTables()).thenReturn(List.of());
         when(mapper.uniqueContracts()).thenReturn(List.of());
         when(mapper.leaseEpochColumns()).thenReturn(List.of("quant_strategy_runtime_lease|lease_epoch|bigint|NO|1"));
@@ -243,6 +267,7 @@ class LiveSchemaStartupGuardTest {
     @Test
     void refusesStartupWhenFinancialEventTradeIdColumnDoesNotMatchNullableDefaultContract() {
         var mapper = mock(LiveSchemaContractMapper.class);
+        stubBaselineMetadata(mapper);
         when(mapper.innodbTables()).thenReturn(List.of());
         when(mapper.uniqueContracts()).thenReturn(List.of());
         when(mapper.leaseEpochColumns()).thenReturn(List.of("quant_strategy_runtime_lease|lease_epoch|bigint|NO|1"));
@@ -272,6 +297,7 @@ class LiveSchemaStartupGuardTest {
     @Test
     void refusesStartupWhenLegacyFieldTypesOrDefaultsDifferFromSchemaContract() {
         var mapper = mock(LiveSchemaContractMapper.class);
+        stubBaselineMetadata(mapper);
         when(mapper.innodbTables()).thenReturn(List.of());
         when(mapper.uniqueContracts()).thenReturn(List.of());
         when(mapper.leaseEpochColumns()).thenReturn(List.of("quant_strategy_runtime_lease|lease_epoch|bigint|NO|2"));
@@ -301,6 +327,7 @@ class LiveSchemaStartupGuardTest {
     @Test
     void refusesStartupWhenProtectionOrderAndOrderSnapshotFieldContractsDiffer() {
         var mapper = mock(LiveSchemaContractMapper.class);
+        stubBaselineMetadata(mapper);
         when(mapper.innodbTables()).thenReturn(List.of("quant_trade_cycle_scope", "quant_trade_cycle", "quant_trade_cycle_fill"));
         when(mapper.uniqueContracts()).thenReturn(List.of());
         when(mapper.leaseEpochColumns()).thenReturn(List.of("quant_strategy_runtime_lease|lease_epoch|bigint|NO|1"));
@@ -333,6 +360,7 @@ class LiveSchemaStartupGuardTest {
     @Test
     void refusesStartupWhenProtectionOwnerMetadataCannotBeRead() {
         var mapper = mock(LiveSchemaContractMapper.class);
+        stubBaselineMetadata(mapper);
         when(mapper.innodbTables()).thenReturn(List.of());
         when(mapper.uniqueContracts()).thenReturn(List.of());
         when(mapper.leaseEpochColumns()).thenReturn(List.of());
