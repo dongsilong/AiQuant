@@ -201,7 +201,7 @@ class QuantTradeNotificationServiceTest {
         verify(mapper, atLeastOnce()).insert(rows.capture());
         var systemNotice = rows.getAllValues().stream().filter(row -> "SYSTEM".equals(row.getChannel())).findFirst().orElseThrow();
         assertTrue(systemNotice.getContent().contains("开仓时间: 2026-11-10 10:00:00"));
-        verify(mapper).updateById(Collections.singleton(argThat(updated -> "SENT".equals(updated.getStatus()))));
+        verify(mapper).updateClaimedFactPendingTask(eq(47L), anyString(), eq("SENT"), any(), any(), any(), any());
     }
 
     @Test
@@ -509,8 +509,7 @@ class QuantTradeNotificationServiceTest {
         verify(gateway, timeout(3000)).queryAccountFresh(exchangeCredential);
         verify(jdbc, timeout(3000)).updateIncompleteCloseEquity(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any());
         var taskUpdate = ArgumentCaptor.forClass(QuantNotification.class);
-        verify(mapper, timeout(3000)).updateById(taskUpdate.capture());
-        assertEquals("SENT", taskUpdate.getValue().getStatus());
+        verify(mapper, timeout(3000)).updateClaimedFactPendingTask(eq(901L), anyString(), eq("SENT"), any(), any(), any(), any());
     }
 
     @Test
@@ -585,8 +584,7 @@ class QuantTradeNotificationServiceTest {
         verify(gateway, timeout(3000)).queryAccountFresh(exchangeCredential);
         verify(jdbc, timeout(3000)).insertCloseEquityIfAbsent(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any());
         var taskUpdate = ArgumentCaptor.forClass(QuantNotification.class);
-        verify(mapper, timeout(3000)).updateById(taskUpdate.capture());
-        assertEquals("RETRY", taskUpdate.getValue().getStatus());
+        verify(mapper, timeout(3000)).updateClaimedFactPendingTask(eq(920L), anyString(), eq("RETRY"), any(), any(), any(), any());
     }
 
     @Test
@@ -627,8 +625,7 @@ class QuantTradeNotificationServiceTest {
         verify(gateway, timeout(3000)).queryAccountFresh(exchangeCredential);
         verify(jdbc, timeout(3000)).updateIncompleteCloseEquity(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any());
         var taskUpdate = ArgumentCaptor.forClass(QuantNotification.class);
-        verify(mapper, timeout(3000)).updateById(taskUpdate.capture());
-        assertEquals("SENT", taskUpdate.getValue().getStatus());
+        verify(mapper, timeout(3000)).updateClaimedFactPendingTask(eq(931L), anyString(), eq("SENT"), any(), any(), any(), any());
     }
 
     @Test
@@ -664,8 +661,7 @@ class QuantTradeNotificationServiceTest {
         verify(gateway, never()).queryAccountFresh(any());
         verify(jdbc, never()).updateIncompleteCloseEquity(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any());
         var taskUpdate = ArgumentCaptor.forClass(QuantNotification.class);
-        verify(mapper, timeout(3000)).updateById(taskUpdate.capture());
-        assertEquals("RETRY", taskUpdate.getValue().getStatus());
+        verify(mapper, timeout(3000)).updateClaimedFactPendingTask(eq(932L), anyString(), eq("RETRY"), any(), any(), any(), any());
     }
 
     @Test
@@ -694,8 +690,7 @@ class QuantTradeNotificationServiceTest {
             new ExchangeGateway.UserDataEvent("ORDER_TRADE_UPDATE", Instant.ofEpochMilli(closeMillis + 2), payload));
 
         var taskUpdate = ArgumentCaptor.forClass(QuantNotification.class);
-        verify(mapper, timeout(3000)).updateById(taskUpdate.capture());
-        assertEquals("RETRY", taskUpdate.getValue().getStatus());
+        verify(mapper, timeout(3000)).updateClaimedFactPendingTask(eq(930L), anyString(), eq("RETRY"), any(), any(), any(), any());
         verify(gateway, never()).queryAccountFresh(any());
         verify(jdbc, never()).updateIncompleteCloseEquity(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any());
     }
