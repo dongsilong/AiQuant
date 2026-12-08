@@ -11,28 +11,37 @@ SELECT
     expected.column_name AS COLUMN_NAME,
     COALESCE(c.column_type, 'MISSING') AS CURRENT_COLUMN_TYPE,
     expected.target_type AS TARGET_COLUMN_TYPE,
+    expected.expected_is_nullable AS EXPECTED_IS_NULLABLE,
+    COALESCE(c.is_nullable, 'MISSING') AS CURRENT_IS_NULLABLE,
+    expected.expected_column_default AS EXPECTED_COLUMN_DEFAULT,
+    COALESCE(CAST(c.column_default AS CHAR), '<NULL>') AS CURRENT_COLUMN_DEFAULT,
     CASE
         WHEN c.column_name IS NULL THEN 'BLOCK_MISSING_COLUMN'
+        WHEN LOWER(c.column_type) <> expected.target_type
+             AND NOT (
+                 LOWER(c.data_type) = 'decimal'
+                 AND LOWER(c.column_type) NOT LIKE '%unsigned%'
+                 AND c.numeric_precision - c.numeric_scale >= 10
+                 AND c.numeric_scale >= 10
+             ) THEN 'BLOCK_TYPE_MISMATCH'
+        WHEN c.is_nullable <> expected.expected_is_nullable THEN 'BLOCK_NULLABILITY_MISMATCH'
+        WHEN NOT (CAST(c.column_default AS CHAR) <=> expected.expected_column_default) THEN 'BLOCK_DEFAULT_MISMATCH'
         WHEN LOWER(c.column_type) = expected.target_type THEN 'MATCH'
-        WHEN LOWER(c.data_type) = 'decimal'
-             AND LOWER(c.column_type) NOT LIKE '%unsigned%'
-             AND c.numeric_precision - c.numeric_scale >= 10
-             AND c.numeric_scale >= 10 THEN 'WIDER_DECIMAL_REQUIRES_DATA_CHECK'
-        ELSE 'BLOCK_TYPE_MISMATCH'
+        ELSE 'WIDER_DECIMAL_REQUIRES_DATA_CHECK'
     END AS COMPATIBILITY_STATUS
 FROM (
-    SELECT 'quant_trade_cycle' AS table_name, 'opening_quantity' AS column_name, 'decimal(20,10)' AS target_type
-    UNION ALL SELECT 'quant_trade_cycle', 'opening_notional', 'decimal(20,10)'
-    UNION ALL SELECT 'quant_trade_cycle', 'entry_price', 'decimal(20,10)'
-    UNION ALL SELECT 'quant_trade_cycle', 'closing_quantity', 'decimal(20,10)'
-    UNION ALL SELECT 'quant_trade_cycle', 'closing_notional', 'decimal(20,10)'
-    UNION ALL SELECT 'quant_trade_cycle', 'close_price', 'decimal(20,10)'
-    UNION ALL SELECT 'quant_trade_cycle', 'remaining_quantity', 'decimal(20,10)'
-    UNION ALL SELECT 'quant_trade_cycle', 'realized_pnl', 'decimal(20,10)'
-    UNION ALL SELECT 'quant_trade_cycle_fill', 'allocated_quantity', 'decimal(20,10)'
-    UNION ALL SELECT 'quant_trade_cycle_fill', 'price', 'decimal(20,10)'
-    UNION ALL SELECT 'quant_trade_cycle_fill', 'commission', 'decimal(20,10)'
-    UNION ALL SELECT 'quant_trade_cycle_fill', 'realized_pnl', 'decimal(20,10)'
+    SELECT 'quant_trade_cycle' AS table_name, 'opening_quantity' AS column_name, 'decimal(20,10)' AS target_type, 'NO' AS expected_is_nullable, '0.0000000000' AS expected_column_default
+    UNION ALL SELECT 'quant_trade_cycle', 'opening_notional', 'decimal(20,10)', 'NO', '0.0000000000'
+    UNION ALL SELECT 'quant_trade_cycle', 'entry_price', 'decimal(20,10)', 'YES', NULL
+    UNION ALL SELECT 'quant_trade_cycle', 'closing_quantity', 'decimal(20,10)', 'NO', '0.0000000000'
+    UNION ALL SELECT 'quant_trade_cycle', 'closing_notional', 'decimal(20,10)', 'NO', '0.0000000000'
+    UNION ALL SELECT 'quant_trade_cycle', 'close_price', 'decimal(20,10)', 'YES', NULL
+    UNION ALL SELECT 'quant_trade_cycle', 'remaining_quantity', 'decimal(20,10)', 'NO', '0.0000000000'
+    UNION ALL SELECT 'quant_trade_cycle', 'realized_pnl', 'decimal(20,10)', 'YES', NULL
+    UNION ALL SELECT 'quant_trade_cycle_fill', 'allocated_quantity', 'decimal(20,10)', 'NO', NULL
+    UNION ALL SELECT 'quant_trade_cycle_fill', 'price', 'decimal(20,10)', 'NO', NULL
+    UNION ALL SELECT 'quant_trade_cycle_fill', 'commission', 'decimal(20,10)', 'YES', NULL
+    UNION ALL SELECT 'quant_trade_cycle_fill', 'realized_pnl', 'decimal(20,10)', 'YES', NULL
 ) expected
 LEFT JOIN information_schema.columns c
     ON c.table_schema = DATABASE()
@@ -105,7 +114,7 @@ WHERE realized_pnl IS NOT NULL
 ORDER BY TABLE_NAME, COLUMN_NAME;
 
 -- Execution gate:
--- * MISSING/BLOCK_TYPE_MISMATCH means the schema is not compatible with this DDL baseline.
+-- * MISSING/BLOCK_TYPE_MISMATCH/BLOCK_NULLABILITY_MISMATCH/BLOCK_DEFAULT_MISMATCH means the schema is not compatible with this DDL baseline.
 -- * WIDER_DECIMAL_REQUIRES_DATA_CHECK is a legacy superset, not proof that narrowing is safe.
 -- * All ROWS_REQUIRING_LOSSY_CONVERSION counts must be zero before considering a precision reduction.
 -- * MySQL 8.4 requires table-copy DDL for changing a column data type; do not treat narrowing as online.
