@@ -1254,14 +1254,13 @@ jobs:
         env:
           MYSQL_PWD: root
         run: |
-          mysql --host=127.0.0.1 --user=root -e "CREATE DATABASE quant_financial_event_precision_legacy; CREATE DATABASE quant_financial_event_precision_current; CREATE DATABASE quant_financial_event_precision_wide; CREATE DATABASE quant_financial_event_precision_bad_default"
+          mysql --host=127.0.0.1 --user=root -e "CREATE DATABASE quant_financial_event_precision_legacy; CREATE DATABASE quant_financial_event_precision_current; CREATE DATABASE quant_financial_event_precision_wide; CREATE DATABASE quant_financial_event_precision_bad_default; CREATE DATABASE quant_financial_event_precision_collision"
           mysql --host=127.0.0.1 --user=root quant_financial_event_precision_legacy <<'SQL'
           CREATE TABLE quant_financial_event (id BIGINT NOT NULL PRIMARY KEY, credential_id BIGINT NOT NULL, amount DECIMAL(32,16) NOT NULL DEFAULT 0, event_identity_key VARCHAR(128) NOT NULL, UNIQUE KEY uk_quant_financial_event_identity (credential_id,event_identity_key)) ENGINE=InnoDB;
           INSERT INTO quant_financial_event VALUES
             (1, 7, 12.1234567800000000, 'safe-identity'),
             (2, 7, 1.1234567890123456, 'fractional-loss'),
-            (3, 7, 1000000000000, 'integer-overflow'),
-            (4, 7, 1, 'safe-identity');
+            (3, 7, 1000000000000, 'integer-overflow');
           SQL
           mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_financial_event_precision_legacy < script/sql/quant/quant_financial_event_precision_compatibility_preflight.sql > /tmp/quant-financial-event-precision-legacy.out
           if ! awk -F '\t' '$1 == "AMOUNT_COLUMN" && $3 == "DECIMAL_CONVERSION_REQUIRES_DATA_CHECK" { found=1 } END { exit !found }' /tmp/quant-financial-event-precision-legacy.out; then
@@ -1279,8 +1278,13 @@ jobs:
             echo "Financial-event identity preflight did not recognize safe widening"
             exit 153
           fi
-          if ! awk -F '\t' '$1 == "EVENT_IDENTITY_KEY_TARGET_COLLISIONS" && $2 == 1 && $3 == "BLOCK_TARGET_COLLATION_COLLISIONS" { found=1 } END { exit !found }' /tmp/quant-financial-event-precision-legacy.out; then
-            cat /tmp/quant-financial-event-precision-legacy.out
+          mysql --host=127.0.0.1 --user=root quant_financial_event_precision_collision <<'SQL'
+          CREATE TABLE quant_financial_event (id BIGINT NOT NULL PRIMARY KEY, credential_id BIGINT NOT NULL, amount DECIMAL(32,16) NOT NULL DEFAULT 0, event_identity_key VARCHAR(128) NOT NULL) ENGINE=InnoDB;
+          INSERT INTO quant_financial_event VALUES (1, 7, 1, 'duplicate-identity'), (2, 7, 2, 'duplicate-identity');
+          SQL
+          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_financial_event_precision_collision < script/sql/quant/quant_financial_event_precision_compatibility_preflight.sql > /tmp/quant-financial-event-precision-collision.out
+          if ! awk -F '\t' '$1 == "EVENT_IDENTITY_KEY_TARGET_COLLISIONS" && $2 == 1 && $3 == "BLOCK_TARGET_COLLATION_COLLISIONS" { found=1 } END { exit !found }' /tmp/quant-financial-event-precision-collision.out; then
+            cat /tmp/quant-financial-event-precision-collision.out
             echo "Financial-event precision preflight did not detect duplicate identity keys"
             exit 157
           fi
@@ -1314,7 +1318,7 @@ jobs:
             echo "Financial-event precision preflight accepted a non-zero high-precision default"
             exit 158
           fi
-          mysql --host=127.0.0.1 --user=root -e "DROP DATABASE quant_financial_event_precision_legacy; DROP DATABASE quant_financial_event_precision_current; DROP DATABASE quant_financial_event_precision_wide; DROP DATABASE quant_financial_event_precision_bad_default"
+          mysql --host=127.0.0.1 --user=root -e "DROP DATABASE quant_financial_event_precision_legacy; DROP DATABASE quant_financial_event_precision_current; DROP DATABASE quant_financial_event_precision_wide; DROP DATABASE quant_financial_event_precision_bad_default; DROP DATABASE quant_financial_event_precision_collision"
           if grep -Eq '^[[:space:]]*(INSERT|UPDATE|DELETE|ALTER|CREATE|DROP|REPLACE|TRUNCATE|CALL)[[:space:]]' script/sql/quant/quant_financial_event_precision_compatibility_preflight.sql; then
             echo "Financial-event precision compatibility preflight must remain read-only"
             exit 156
