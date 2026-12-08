@@ -17,4 +17,12 @@ public interface QuantNotificationMapper extends BaseMapperPlus<QuantNotificatio
      */
 
     int claim(@Param("id") Long id, @Param("ownerToken") String ownerToken, @Param("leaseUntil") LocalDateTime leaseUntil);
+
+    /**
+     * 仅允许当前租约持有者完成待核验任务，阻止过期 worker 覆盖接管者的结果。
+     */
+    int updateClaimedFactPendingTask(@Param("id") Long id, @Param("ownerToken") String ownerToken,
+                                     @Param("status") String status, @Param("retryCount") Integer retryCount,
+                                     @Param("sentAt") LocalDateTime sentAt, @Param("nextRetryAt") LocalDateTime nextRetryAt,
+                                     @Param("lastError") String lastError);
 }
