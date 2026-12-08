@@ -332,6 +332,68 @@ LEFT JOIN (
    AND generation.INDEX_NAME = expected.GENERATION_INDEX_NAME
 ORDER BY expected.TABLE_NAME;
 
+
+-- 9. 检查所有非主键唯一索引，避免自定义名称的旧唯一约束残留。
+-- 自定义的 generation-agnostic unique index 可能在新旧 generation 之外继续约束同一业务键，
+-- 使后续重建 generation 插入相同 cycle_key / exchange_trade_id 时发生冲突。
+-- 仅允许权威结构中定义的旧唯一索引（迁移中间态）和 generation 唯一索引；其他唯一索引必须人工核对。
+SELECT
+    indexes.TABLE_NAME,
+    indexes.INDEX_NAME,
+    indexes.INDEX_COLUMNS,
+    indexes.NON_UNIQUE,
+    indexes.INDEX_TYPE,
+    indexes.PREFIX_COLUMNS,
+    indexes.IS_VISIBLE,
+    CASE
+        WHEN indexes.TABLE_NAME = 'quant_trade_cycle'
+         AND indexes.INDEX_NAME = 'uk_quant_trade_cycle_key'
+         AND indexes.INDEX_COLUMNS = 'cycle_key'
+         AND indexes.INDEX_TYPE = 'BTREE'
+         AND indexes.PREFIX_COLUMNS = 0
+         AND indexes.IS_VISIBLE = 'YES'
+            THEN 'EXPECTED_LEGACY_UNIQUE'
+        WHEN indexes.TABLE_NAME = 'quant_trade_cycle'
+         AND indexes.INDEX_NAME = 'uk_quant_trade_cycle_generation_key'
+         AND indexes.INDEX_COLUMNS = 'credential_id,symbol,projection_generation,cycle_key'
+         AND indexes.INDEX_TYPE = 'BTREE'
+         AND indexes.PREFIX_COLUMNS = 0
+         AND indexes.IS_VISIBLE = 'YES'
+            THEN 'EXPECTED_GENERATION_UNIQUE'
+        WHEN indexes.TABLE_NAME = 'quant_trade_cycle_fill'
+         AND indexes.INDEX_NAME = 'uk_quant_trade_cycle_fill'
+         AND indexes.INDEX_COLUMNS = 'credential_id,symbol,exchange_trade_id,allocation_seq'
+         AND indexes.INDEX_TYPE = 'BTREE'
+         AND indexes.PREFIX_COLUMNS = 0
+         AND indexes.IS_VISIBLE = 'YES'
+            THEN 'EXPECTED_LEGACY_UNIQUE'
+        WHEN indexes.TABLE_NAME = 'quant_trade_cycle_fill'
+         AND indexes.INDEX_NAME = 'uk_quant_trade_cycle_fill_generation'
+         AND indexes.INDEX_COLUMNS = 'credential_id,symbol,projection_generation,exchange_trade_id,allocation_seq'
+         AND indexes.INDEX_TYPE = 'BTREE'
+         AND indexes.PREFIX_COLUMNS = 0
+         AND indexes.IS_VISIBLE = 'YES'
+            THEN 'EXPECTED_GENERATION_UNIQUE'
+        ELSE 'BLOCK_UNEXPECTED_UNIQUE_INDEX'
+    END AS UNIQUE_INDEX_COMPATIBILITY_STATUS
+FROM (
+    SELECT
+        TABLE_NAME,
+        INDEX_NAME,
+        NON_UNIQUE,
+        GROUP_CONCAT(COLUMN_NAME ORDER BY SEQ_IN_INDEX SEPARATOR ',') AS INDEX_COLUMNS,
+        MAX(INDEX_TYPE) AS INDEX_TYPE,
+        SUM(SUB_PART IS NOT NULL) AS PREFIX_COLUMNS,
+        MAX(IS_VISIBLE) AS IS_VISIBLE
+    FROM information_schema.STATISTICS
+    WHERE TABLE_SCHEMA = DATABASE()
+      AND TABLE_NAME IN ('quant_trade_cycle', 'quant_trade_cycle_fill')
+      AND NON_UNIQUE = 0
+      AND INDEX_NAME <> 'PRIMARY'
+    GROUP BY TABLE_NAME, INDEX_NAME, NON_UNIQUE
+) indexes
+ORDER BY indexes.TABLE_NAME, indexes.INDEX_NAME;
+
 -- 存储空间说明：
 -- TABLESPACE_FREE_BYTES 是 InnoDB 表空间内可复用空间，不是主机文件系统可用磁盘空间。
 -- 执行 INPLACE/LOCK=NONE 索引构建仍可能需要临时空间、redo/undo 空间和短暂 MDL。
