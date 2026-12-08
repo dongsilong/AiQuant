@@ -854,7 +854,7 @@ jobs:
               status VARCHAR(24) NOT NULL,
               UNIQUE KEY uk_quant_trade_cycle_key (cycle_key),
               UNIQUE KEY uk_quant_trade_cycle_generation_key (credential_id,symbol,projection_generation,cycle_key(16)),
-              UNIQUE KEY idx_quant_trade_cycle_active_opened (credential_id,symbol,opened_at)
+              KEY idx_quant_trade_cycle_active_opened (credential_id,symbol,opened_at)
           ) ENGINE=InnoDB;
           CREATE TABLE quant_trade_cycle_fill (
               id BIGINT NOT NULL PRIMARY KEY,
