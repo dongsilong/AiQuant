@@ -273,6 +273,7 @@ class LiveSchemaStartupGuardTest {
         when(mapper.uniqueContracts()).thenReturn(List.of());
         when(mapper.leaseEpochColumns()).thenReturn(List.of());
         when(mapper.entryGuardColumns()).thenReturn(List.of());
+        when(mapper.protectionOwnerColumns()).thenReturn(null);
         when(mapper.positionReturnRateColumns()).thenReturn(List.of());
         when(mapper.orderBalanceSnapshotColumns()).thenReturn(List.of());
         when(mapper.positionCycleKeyColumns()).thenReturn(List.of());
