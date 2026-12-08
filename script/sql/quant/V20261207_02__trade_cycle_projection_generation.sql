@@ -128,6 +128,7 @@ BEGIN
           AND index_name='uk_quant_trade_cycle_generation_key'
         GROUP BY table_schema, table_name, index_name, non_unique
         HAVING MAX(non_unique)=0
+           AND SUM(sub_part IS NOT NULL)=0
            AND MAX(index_type)='BTREE'
            AND MAX(is_visible)='YES'
            AND GROUP_CONCAT(column_name ORDER BY seq_in_index SEPARATOR ',')
@@ -148,6 +149,7 @@ BEGIN
               AND index_name='uk_quant_trade_cycle_key'
             GROUP BY table_schema, table_name, index_name, non_unique
             HAVING MAX(non_unique)=0
+           AND SUM(sub_part IS NOT NULL)=0
                AND MAX(index_type)='BTREE'
                AND MAX(is_visible)='YES'
                AND GROUP_CONCAT(column_name ORDER BY seq_in_index SEPARATOR ',')='cycle_key'
@@ -189,6 +191,7 @@ BEGIN
           AND index_name='uk_quant_trade_cycle_fill_generation'
         GROUP BY table_schema, table_name, index_name, non_unique
         HAVING MAX(non_unique)=0
+           AND SUM(sub_part IS NOT NULL)=0
            AND MAX(index_type)='BTREE'
            AND MAX(is_visible)='YES'
            AND GROUP_CONCAT(column_name ORDER BY seq_in_index SEPARATOR ',')
@@ -209,6 +212,7 @@ BEGIN
               AND index_name='uk_quant_trade_cycle_fill'
             GROUP BY table_schema, table_name, index_name, non_unique
             HAVING MAX(non_unique)=0
+           AND SUM(sub_part IS NOT NULL)=0
                AND MAX(index_type)='BTREE'
                AND MAX(is_visible)='YES'
                AND GROUP_CONCAT(column_name ORDER BY seq_in_index SEPARATOR ',')
