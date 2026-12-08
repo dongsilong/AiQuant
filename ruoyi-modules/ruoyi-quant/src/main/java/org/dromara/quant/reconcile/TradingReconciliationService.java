@@ -384,10 +384,15 @@ public class TradingReconciliationService {
         }
 
         if ("LIVE".equalsIgnoreCase(credential.getRunMode())) {
-            int retried = transaction.execute(status -> fillJournal.retryPending(credential.getId()));
-            if (retried > 0 && tradeCycleProjectionService != null) {
-                for (String symbol : ordersBySymbol.keySet()) {
-                    tradeCycleProjectionService.markDirty(credential.getId(), symbol);
+            StrategyFillJournalService.RetryResult retryResult = transaction.execute(status -> {
+                StrategyFillJournalService.RetryResult result = fillJournal.retryPendingWithChanges(credential.getId());
+                if (tradeCycleProjectionService != null) {
+                    result.dirtySymbols().forEach(symbol -> tradeCycleProjectionService.markDirty(credential.getId(), symbol));
+                }
+                return result;
+            });
+            if (tradeCycleProjectionService != null) {
+                for (String symbol : retryResult.dirtySymbols()) {
                     tradeCycleProjectionService.projectNow(credential.getId(), symbol);
                 }
             }
@@ -1070,9 +1075,14 @@ public class TradingReconciliationService {
             LocalDateTime incomeCursorEnd = LocalDateTime.ofInstant(incomeTo, ZoneOffset.UTC);
 
             boolean[] financialLedgerConflict = {false};
+            Set<String> retryDirtySymbols = new LinkedHashSet<>();
             transaction.executeWithoutResult(status -> {
                 if ("LIVE".equalsIgnoreCase(credential.getRunMode())) {
-                    fillJournal.retryPending(credential.getId());
+                    StrategyFillJournalService.RetryResult retryResult = fillJournal.retryPendingWithChanges(credential.getId());
+                    retryDirtySymbols.addAll(retryResult.dirtySymbols());
+                    if (tradeCycleProjectionService != null) {
+                        retryResult.dirtySymbols().forEach(symbol -> tradeCycleProjectionService.markDirty(credential.getId(), symbol));
+                    }
                 }
                 try {
                     if (!incomeHistoryUnavailable) {
@@ -1110,6 +1120,12 @@ public class TradingReconciliationService {
                     reconcileMapper.insert(record(credential.getId(), "SUCCESS", "{}"));
                 }
             });
+
+            if (tradeCycleProjectionService != null) {
+                for (String symbol : retryDirtySymbols) {
+                    tradeCycleProjectionService.projectNow(credential.getId(), symbol);
+                }
+            }
 
             if (deferredToRetry != null) {
                 throw deferredToRetry;
