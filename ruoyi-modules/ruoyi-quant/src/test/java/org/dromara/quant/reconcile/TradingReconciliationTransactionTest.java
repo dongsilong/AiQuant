@@ -72,6 +72,7 @@ class TradingReconciliationTransactionTest {
             new StrictBinanceIncomeCollector(gateway), fillJournal,
             fillCursors, fillCursorService, incomeCursors, incomeCursorService, tradeLedgerRecovery, historyLeases);
         when(historyLeases.acquire(anyLong(), anyString())).thenReturn(historyLease);
+        when(fillJournal.retryPendingWithChanges(anyLong())).thenReturn(new StrategyFillJournalService.RetryResult(0, Set.of()));
         org.springframework.test.util.ReflectionTestUtils.setField(reconciliation, "tradeHistoryMapper", tradeHistory);
         org.springframework.test.util.ReflectionTestUtils.setField(reconciliation, "tradeCycleProjectionService", tradeCycleProjection);
         return reconciliation;
@@ -1662,6 +1663,31 @@ class TradingReconciliationTransactionTest {
         verify(fillJournal).attributeIfPresent(fill, null, 1L);
         verify(trades, never()).updateById(any(org.dromara.quant.account.domain.QuantTrade.class));
         verifyNoInteractions(fillCursors, fillCursorService);
+    }
+
+    @Test
+    void manualSyncPersistsRetryDirtyMarkerInsideTransactionAndProjectsAfterCommit() {
+        when(gateway.queryOrderHistory(any(), eq("BTCUSDT"), any(), anyLong())).thenReturn(List.of());
+        when(fillJournal.retryPendingWithChanges(1L)).thenReturn(
+            new StrategyFillJournalService.RetryResult(1, Set.of("BTCUSDT", "ETHUSDT")));
+        doAnswer(invocation -> {
+            assertTrue(TransactionSynchronizationManager.isActualTransactionActive(),
+                "retry dirty marker must commit atomically with attribution facts");
+            return null;
+        }).when(tradeCycleProjection).markDirty(eq(1L), anyString());
+        doAnswer(invocation -> {
+            assertFalse(TransactionSynchronizationManager.isActualTransactionActive(),
+                "projection must run after retry source transaction commits");
+            return null;
+        }).when(tradeCycleProjection).projectNow(eq(1L), anyString());
+
+        TradingReconciliationService.TradingDataSyncResult result = service().syncTradingData(credential(), "BTCUSDT");
+
+        assertEquals(1, result.symbolCount());
+        verify(tradeCycleProjection).markDirty(1L, "ETHUSDT");
+        verify(tradeCycleProjection, atLeast(2)).markDirty(1L, "BTCUSDT");
+        verify(tradeCycleProjection).projectNow(1L, "ETHUSDT");
+        verify(tradeCycleProjection, atLeast(1)).projectNow(1L, "BTCUSDT");
     }
 
     @Test
