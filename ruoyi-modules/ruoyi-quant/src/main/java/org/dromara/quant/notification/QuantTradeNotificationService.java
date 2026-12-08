@@ -599,10 +599,8 @@ public class QuantTradeNotificationService {
                     retryCloseFactTask(snapshotTask, "平仓后账户资金快照获取或持久化失败: " + ex.getClass().getSimpleName());
                     log.warn("平仓后账户资金快照获取或持久化失败 credentialId={} orderId={}", credential.getId(), orderId, ex);
                 } finally {
-                    snapshotTask.setOwnerToken(null);
-                    snapshotTask.setLeaseUntil(null);
                     try {
-                        updateFactPendingTask(snapshotTask);
+                        updateClaimedFactPendingTask(snapshotTask, ownerToken);
                     } catch (RuntimeException ex) {
                         log.error("更新平仓账户资金快照任务状态失败 notificationId={}", snapshotTask.getId(), ex);
                     }
@@ -798,10 +796,8 @@ public class QuantTradeNotificationService {
                     credentialId, symbol, orderId, ex);
             } finally {
                 if (claimed) {
-                    task.setOwnerToken(null);
-                    task.setLeaseUntil(null);
                     try {
-                        updateFactPendingTask(task);
+                        updateClaimedFactPendingTask(task, ownerToken);
                     } catch (RuntimeException ex) {
                         log.error("更新平仓账户资金快照任务状态失败 notificationId={}", task.getId(), ex);
                     }
@@ -1144,6 +1140,16 @@ public class QuantTradeNotificationService {
         }
     }
 
+    private boolean updateClaimedFactPendingTask(QuantNotification task, String ownerToken) {
+        int updated = notificationMapper.updateClaimedFactPendingTask(task.getId(), ownerToken, task.getStatus(),
+            task.getRetryCount(), task.getSentAt(), task.getNextRetryAt(), task.getLastError());
+        if (updated != 1) {
+            log.warn("待核验任务租约已失效，拒绝写入过期 worker 结果 notificationId={}", task.getId());
+            return false;
+        }
+        return true;
+    }
+
     private void markCloseFactSent(QuantNotification task) {
         if (task == null) {
             return;
@@ -1341,9 +1347,7 @@ public class QuantTradeNotificationService {
                 retryCloseFactTask(task, ex.getClass().getSimpleName() + ": " + ex.getMessage());
                 log.warn("交易通知待核验任务执行失败 notificationId={} taskKey={}", task.getId(), task.getRecipient(), ex);
             }
-            task.setOwnerToken(null);
-            task.setLeaseUntil(null);
-            updateFactPendingTask(task);
+            updateClaimedFactPendingTask(task, ownerToken);
         }
     }
 
@@ -1587,9 +1591,7 @@ public class QuantTradeNotificationService {
                     retryCloseFactTask(task, ex.getClass().getSimpleName() + ": " + ex.getMessage());
                     log.warn("开仓通知即时核验失败，保留后台补偿任务 notificationId={}", task.getId(), ex);
                 }
-                task.setOwnerToken(null);
-                task.setLeaseUntil(null);
-                updateFactPendingTask(task);
+                updateClaimedFactPendingTask(task, ownerToken);
             });
         } catch (RuntimeException ex) {
             log.warn("开仓通知即时核验任务提交失败，等待后台补偿 notificationId={}", notificationId, ex);
