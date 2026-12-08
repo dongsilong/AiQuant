@@ -123,6 +123,20 @@ jobs:
           mysql --host=127.0.0.1 --user=root quantdb -e "ALTER TABLE quant_trade DROP INDEX uk_quant_trade_symbol_existing"
           mysql --host=127.0.0.1 --user=root quantdb < script/sql/quant/V20261208_02__quant_trade_symbol_scoped_identity.sql
           test "$(mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb -e "SELECT GROUP_CONCAT(column_name ORDER BY seq_in_index SEPARATOR ',') FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name='quant_trade' AND index_name='uk_quant_trade' AND non_unique=0")" = "credential_id,symbol,exchange_trade_id"
+          mysql --host=127.0.0.1 --user=root quantdb -e "ALTER TABLE quant_trade DROP INDEX uk_quant_trade, ADD UNIQUE INDEX uk_quant_trade_prefix (credential_id, symbol(8), exchange_trade_id)"
+          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < /tmp/quant-trade-identity-audit-e.sql > /tmp/quant-trade-identity-prefix-index.out
+          if ! awk -F '\\t' '$1 == "E:MAIN_LEDGER_FILL_IDENTITY_INDEX" && $3 == "BLOCK_MISSING_OR_INVALID_TRADE_ID_UNIQUENESS" { blocked=1 } END { exit !blocked }' /tmp/quant-trade-identity-prefix-index.out; then
+            cat /tmp/quant-trade-identity-prefix-index.out
+            echo "Prefix symbol index must not satisfy exact symbol-scoped trade identity"
+            exit 111
+          fi
+          mysql --host=127.0.0.1 --user=root quantdb -e "ALTER TABLE quant_trade DROP INDEX uk_quant_trade_prefix, ADD UNIQUE INDEX uk_quant_trade (credential_id, symbol, exchange_trade_id)"
+          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < /tmp/quant-trade-identity-audit-e.sql > /tmp/quant-trade-identity-symbol-scoped-ready.out
+          if ! awk -F '\\t' '$1 == "E:MAIN_LEDGER_FILL_IDENTITY_INDEX" && $3 == "OK_SYMBOL_SCOPED_UNIQUE_INDEX" { ok=1 } END { exit !ok }' /tmp/quant-trade-identity-symbol-scoped-ready.out; then
+            cat /tmp/quant-trade-identity-symbol-scoped-ready.out
+            echo "Exact symbol-scoped trade identity index was not accepted"
+            exit 112
+          fi
           mysql --host=127.0.0.1 --user=root quantdb <<'SQL'
           CREATE TABLE quant_credential (
               id BIGINT NOT NULL PRIMARY KEY, user_id BIGINT NOT NULL, del_flag CHAR(1) NOT NULL DEFAULT '0'
