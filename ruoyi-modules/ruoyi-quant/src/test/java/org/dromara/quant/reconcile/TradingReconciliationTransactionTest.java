@@ -1292,6 +1292,69 @@ class TradingReconciliationTransactionTest {
     }
 
     @Test
+    void liveMainTradeKeepsStrategyAttributionNullWhenStrategyFillAllocationConflicts() {
+        var fill = new ExchangeGateway.TradeSnapshot("BTCUSDT", 801L, 802L, "BUY", BigDecimal.ONE, BigDecimal.TEN,
+            new BigDecimal("0.01"), BigDecimal.ZERO, Instant.parse("2026-10-17T00:00:00Z"), "USDT");
+        var sourceOrder = new org.dromara.quant.order.domain.QuantOrder();
+        sourceOrder.setId(803L);
+        sourceOrder.setCredentialId(1L);
+        sourceOrder.setSymbol("BTCUSDT");
+        sourceOrder.setExchangeOrderId(802L);
+        sourceOrder.setStrategyId(30L);
+        sourceOrder.setStrategyInstanceId(40L);
+        when(orders.selectOne(any())).thenReturn(sourceOrder);
+        when(trades.selectOne(any())).thenReturn(null);
+        when(trades.insert(any(org.dromara.quant.account.domain.QuantTrade.class))).thenReturn(1);
+        when(fillJournal.attribute(fill, null, 1L)).thenReturn("WAITING_ORDER");
+        when(fillJournal.attribute(fill, sourceOrder, 1L)).thenReturn("CONFLICT");
+
+        Integer accepted = org.springframework.test.util.ReflectionTestUtils.invokeMethod(
+            service(), "syncTrades", credential(), List.of(fill));
+
+        assertEquals(1, accepted);
+        var inserted = org.mockito.ArgumentCaptor.forClass(org.dromara.quant.account.domain.QuantTrade.class);
+        verify(trades).insert(inserted.capture());
+        assertNull(inserted.getValue().getStrategyId());
+        assertNull(inserted.getValue().getStrategyInstanceId());
+        verify(trades, never()).updateById(any(org.dromara.quant.account.domain.QuantTrade.class));
+        verify(fillJournal).attribute(fill, sourceOrder, 1L);
+    }
+
+    @Test
+    void liveMainTradeBackfillsStrategyAttributionOnlyAfterAllocationIsConfirmed() {
+        var fill = new ExchangeGateway.TradeSnapshot("BTCUSDT", 804L, 805L, "BUY", BigDecimal.ONE, BigDecimal.TEN,
+            new BigDecimal("0.01"), BigDecimal.ZERO, Instant.parse("2026-10-17T00:00:00Z"), "USDT");
+        var sourceOrder = new org.dromara.quant.order.domain.QuantOrder();
+        sourceOrder.setId(806L);
+        sourceOrder.setCredentialId(1L);
+        sourceOrder.setSymbol("BTCUSDT");
+        sourceOrder.setExchangeOrderId(805L);
+        sourceOrder.setStrategyId(30L);
+        sourceOrder.setStrategyInstanceId(40L);
+        when(orders.selectOne(any())).thenReturn(sourceOrder);
+        when(trades.selectOne(any())).thenReturn(null);
+        when(trades.insert(any(org.dromara.quant.account.domain.QuantTrade.class))).thenReturn(1);
+        when(trades.updateById(any(org.dromara.quant.account.domain.QuantTrade.class))).thenAnswer(invocation -> {
+            var updated = invocation.getArgument(0, org.dromara.quant.account.domain.QuantTrade.class);
+            assertEquals(30L, updated.getStrategyId());
+            assertEquals(40L, updated.getStrategyInstanceId());
+            return 1;
+        });
+        when(fillJournal.attribute(fill, null, 1L)).thenReturn("WAITING_ORDER");
+        when(fillJournal.attribute(fill, sourceOrder, 1L)).thenReturn("ATTRIBUTED");
+
+        Integer accepted = org.springframework.test.util.ReflectionTestUtils.invokeMethod(
+            service(), "syncTrades", credential(), List.of(fill));
+
+        assertEquals(1, accepted);
+        var inserted = org.mockito.ArgumentCaptor.forClass(org.dromara.quant.account.domain.QuantTrade.class);
+        verify(trades).insert(inserted.capture());
+        assertEquals(30L, inserted.getValue().getStrategyId());
+        assertEquals(40L, inserted.getValue().getStrategyInstanceId());
+        verify(trades).updateById(inserted.getValue());
+    }
+
+    @Test
     void incompleteLiveFillIsJournaledAndNeverWrittenAsZeroValuedTrade() {
         var fill = new ExchangeGateway.TradeSnapshot("BTCUSDT", 501L, 202L, "BUY", BigDecimal.ONE, BigDecimal.TEN,
             null, null, Instant.parse("2026-10-17T00:00:00Z"), null);
