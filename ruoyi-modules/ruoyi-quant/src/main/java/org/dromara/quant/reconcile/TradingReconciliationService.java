@@ -1561,11 +1561,12 @@ public class TradingReconciliationService {
                     }
                     projectionDirty = true;
                 } catch (DuplicateKeyException concurrentInsert) {
-                    // The deployed ledger's unique key is (credential_id, exchange_trade_id).
-                    // Use that exact key with a locking/current read so a concurrent winner
-                    // remains visible even under MySQL REPEATABLE READ.
+                    // Binance trade IDs are scoped by symbol; use the exact ledger identity
+                    // with a locking/current read so a concurrent winner remains visible
+                    // even under MySQL REPEATABLE READ.
                     QuantTrade raced = tradeMapper.selectOne(new LambdaQueryWrapper<QuantTrade>()
                         .eq(QuantTrade::getCredentialId, credential.getId())
+                        .eq(QuantTrade::getSymbol, s.symbol())
                         .eq(QuantTrade::getExchangeTradeId, s.tradeId())
                         .last("FOR UPDATE"));
                     if (raced == null) {
