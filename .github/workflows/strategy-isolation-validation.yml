@@ -1210,7 +1210,7 @@ jobs:
           CREATE TABLE quant_financial_event (credential_id BIGINT, strategy_id BIGINT NULL, strategy_instance_id BIGINT NULL, symbol VARCHAR(32), event_type VARCHAR(32), amount DECIMAL(20,8), asset VARCHAR(20), exchange_transaction_id BIGINT, event_time DATETIME, created_at DATETIME, UNIQUE KEY uk_financial_event_fixture (credential_id,exchange_transaction_id)) ENGINE=InnoDB;
           SQL
           mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_v6_preflight_test < script/sql/quant/quant_v6_legacy_migration_compatibility_preflight.sql > /tmp/quant-v6-preflight-valid.out
-          if [ "$(awk '$2 == "PASS" { n++ } END { print n+0 }' /tmp/quant-v6-preflight-valid.out)" -ne 10 ] || ! grep -q 'REVIEW_PRESENT' /tmp/quant-v6-preflight-valid.out; then
+          if [ "$(awk '$2 == "PASS" { n++ } END { print n+0 }' /tmp/quant-v6-preflight-valid.out)" -ne 11 ] || ! grep -q 'REVIEW_PRESENT' /tmp/quant-v6-preflight-valid.out; then
             cat /tmp/quant-v6-preflight-valid.out
             echo "V6 compatibility preflight did not accept the valid legacy-schema fixture"
             exit 131
