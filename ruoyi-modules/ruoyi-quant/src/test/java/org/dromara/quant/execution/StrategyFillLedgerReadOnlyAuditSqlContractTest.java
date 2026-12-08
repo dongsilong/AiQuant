@@ -119,7 +119,7 @@ class StrategyFillLedgerReadOnlyAuditSqlContractTest {
     @Test
     void conflictJournalWithExistingStrategyOwnershipOrAllocationIsExplicitlySurfaced() throws IOException {
         String sql = sql();
-        String conflictJournal = sql.substring(sql.indexOf("-- J."));
+        String conflictJournal = sql.substring(sql.indexOf("SELECT 'J: CONFLICT_JOURNAL_WITH_EXISTING_STRATEGY_OWNERSHIP'"));
         assertTrue(conflictJournal.contains("CONFLICT_JOURNAL_WITH_EXISTING_STRATEGY_OWNERSHIP"));
         assertTrue(conflictJournal.contains("LEFT JOIN quant_trade t"));
         assertTrue(conflictJournal.contains("LEFT JOIN quant_strategy_fill_allocation a"));
