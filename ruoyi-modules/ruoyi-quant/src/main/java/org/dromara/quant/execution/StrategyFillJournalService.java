@@ -1,8 +1,11 @@
 package org.dromara.quant.execution;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import lombok.RequiredArgsConstructor;
+import org.dromara.quant.account.domain.QuantTrade;
+import org.dromara.quant.account.mapper.QuantTradeMapper;
 import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.execution.mapper.StrategyFillJournalMapper;
 import org.dromara.quant.order.domain.QuantOrder;
@@ -36,6 +39,7 @@ public class StrategyFillJournalService {
     private final StrategyFillJournalMapper journal;
     private final StrategyFillAllocationService allocations;
     private final QuantOrderMapper orders;
+    private final QuantTradeMapper trades;
 
     /** Persist the immutable exchange fact, then attempt exact strategy attribution. */
     public String attribute(ExchangeGateway.TradeSnapshot fill, QuantOrder order, Long credentialId) {
@@ -105,12 +109,76 @@ public class StrategyFillJournalService {
         for (StrategyFillJournalRecord record : pending) {
             QuantOrder order = record.getExchangeOrderId() == null ? null : orders.selectOne(new LambdaQueryWrapper<QuantOrder>().eq(QuantOrder::getCredentialId, credentialId)
                 .eq(QuantOrder::getSymbol, record.getSymbol()).eq(QuantOrder::getExchangeOrderId, record.getExchangeOrderId()));
+            if (order == null || order.getStrategyId() == null || order.getStrategyInstanceId() == null) {
+                attribute(toSnapshot(record), order, credentialId);
+                continue;
+            }
+            QuantTrade trade = trades.selectOne(new LambdaQueryWrapper<QuantTrade>().eq(QuantTrade::getCredentialId, credentialId)
+                .eq(QuantTrade::getSymbol, record.getSymbol()).eq(QuantTrade::getExchangeTradeId, record.getExchangeTradeId()));
+            if (trade == null) {
+                continue;
+            }
+            if (!mainTradeFactsMatch(trade, record)) {
+                updateStatus(record, CONFLICT, "主成交账本与待归属原始成交事实不一致，禁止补写策略归属");
+                continue;
+            }
+            if ((trade.getStrategyId() != null || trade.getStrategyInstanceId() != null)
+                && (!Objects.equals(trade.getStrategyId(), order.getStrategyId())
+                    || !Objects.equals(trade.getStrategyInstanceId(), order.getStrategyInstanceId()))) {
+                updateStatus(record, CONFLICT, "主成交账本已有不同或不完整的策略归属，禁止覆盖");
+                continue;
+            }
             String status = attribute(toSnapshot(record), order, credentialId);
             if (ATTRIBUTED.equals(status)) {
+                if (trade.getStrategyId() == null && trades.update(null, new LambdaUpdateWrapper<QuantTrade>()
+                    .eq(QuantTrade::getCredentialId, credentialId)
+                    .eq(QuantTrade::getSymbol, record.getSymbol())
+                    .eq(QuantTrade::getExchangeTradeId, record.getExchangeTradeId())
+                    .isNull(QuantTrade::getStrategyId)
+                    .isNull(QuantTrade::getStrategyInstanceId)
+                    .set(QuantTrade::getStrategyId, order.getStrategyId())
+                    .set(QuantTrade::getStrategyInstanceId, order.getStrategyInstanceId())) != 1) {
+                    QuantTrade current = trades.selectOne(new LambdaQueryWrapper<QuantTrade>().eq(QuantTrade::getCredentialId, credentialId)
+                        .eq(QuantTrade::getSymbol, record.getSymbol()).eq(QuantTrade::getExchangeTradeId, record.getExchangeTradeId()));
+                    if (current == null || !Objects.equals(current.getStrategyId(), order.getStrategyId())
+                        || !Objects.equals(current.getStrategyInstanceId(), order.getStrategyInstanceId())) {
+                        throw new IllegalStateException("策略成交分配已确认，但主成交账本归属 CAS 回填失败");
+                    }
+                }
                 attributed++;
             }
         }
         return attributed;
+    }
+
+    private static boolean mainTradeFactsMatch(QuantTrade trade, StrategyFillJournalRecord record) {
+        if (!Objects.equals(trade.getCredentialId(), record.getCredentialId())
+            || !Objects.equals(trade.getExchangeTradeId(), record.getExchangeTradeId())
+            || !Objects.equals(trade.getExchangeOrderId(), record.getExchangeOrderId())
+            || !equalText(trade.getSymbol(), record.getSymbol())
+            || !equalText(trade.getSide(), record.getSide())
+            || !equalText(trade.getPositionSide(), record.getPositionSide())
+            || !equalDecimal(trade.getQuantity(), record.getQuantity())
+            || !equalDecimal(trade.getPrice(), record.getPrice())
+            || !equalDecimal(trade.getCommission(), record.getCommission())
+            || !equalText(trade.getCommissionAsset(), record.getCommissionAsset())
+            || !equalDecimal(trade.getRealizedPnl(), record.getRealizedPnl())
+            || trade.getTradeTime() == null || record.getTradeTime() == null) {
+            return false;
+        }
+        LocalDateTime persistedTime = record.getTradeTime().truncatedTo(ChronoUnit.SECONDS);
+        if (record.getTradeTime().getNano() >= 500_000_000) {
+            persistedTime = persistedTime.plusSeconds(1);
+        }
+        return trade.getTradeTime().truncatedTo(ChronoUnit.SECONDS).equals(persistedTime);
+    }
+
+    private static boolean equalText(String left, String right) {
+        return left == null || right == null ? left == null && right == null : left.equalsIgnoreCase(right);
+    }
+
+    private static boolean equalDecimal(BigDecimal left, BigDecimal right) {
+        return left == null || right == null ? left == null && right == null : left.compareTo(right) == 0;
     }
 
     /** List persisted fills that still need attribution review. */
