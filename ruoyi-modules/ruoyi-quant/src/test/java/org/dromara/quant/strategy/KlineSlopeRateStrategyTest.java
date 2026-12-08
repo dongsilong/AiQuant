@@ -14,6 +14,11 @@ class KlineSlopeRateStrategyTest {
     private final KlineSlopeRateStrategy strategy = new KlineSlopeRateStrategy();
 
     @Test
+    void declaresOneReferenceKlineForSlopeCalculation() {
+        assertEquals(1, strategy.referenceKlineLookbackBars(Map.of()));
+    }
+
+    @Test
     void slopeDiagnosticLogIsRateLimitedPerSymbol() {
         String symbol = "TEST-" + java.util.UUID.randomUUID();
         assertTrue(KlineSlopeRateStrategy.shouldLogSlope(symbol, 1_000));
