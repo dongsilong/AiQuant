@@ -457,6 +457,84 @@ class StrategyFillJournalServiceTest {
     }
 
     @Test
+    void retryAcceptsCasRaceOnlyWhenAnotherWorkerWroteTheSameStrategyOwner() {
+        var fill = new ExchangeGateway.TradeSnapshot("BTCUSDT", 101L, 202L, "BUY", BigDecimal.ONE,
+            BigDecimal.TEN, new BigDecimal("0.01"), BigDecimal.ZERO,
+            Instant.parse("2026-10-17T00:00:00.123Z"), "USDT");
+        var stored = rawRecord(77L, fill);
+        var order = new QuantOrder();
+        order.setCredentialId(1L);
+        order.setSymbol("BTCUSDT");
+        order.setExchangeOrderId(202L);
+        order.setStrategyId(3L);
+        order.setStrategyInstanceId(4L);
+        var unownedTrade = mainTradeFor(fill);
+        var concurrentlyAttributedTrade = mainTradeFor(fill);
+        concurrentlyAttributedTrade.setStrategyId(3L);
+        concurrentlyAttributedTrade.setStrategyInstanceId(4L);
+        when(journal.selectPending(1L, 100)).thenReturn(java.util.List.of(stored));
+        when(orders.selectOne(any())).thenReturn(order);
+        when(trades.selectOne(any())).thenReturn(unownedTrade, concurrentlyAttributedTrade);
+        when(journal.selectByKey(1L, "BTCUSDT", 101L)).thenReturn(stored);
+        when(journal.updateStatus(77L, "ATTRIBUTED", null)).thenReturn(1);
+        when(trades.update(isNull(), any())).thenReturn(0);
+
+        assertEquals(1, service.retryPending(1L));
+
+        verify(trades, times(2)).selectOne(any());
+        verify(trades).update(isNull(), any());
+        verify(journal).updateStatus(77L, "ATTRIBUTED", null);
+    }
+
+    @Test
+    void retryFailsClosedWhenCasRaceWritesADifferentStrategyOwner() {
+        var fill = new ExchangeGateway.TradeSnapshot("BTCUSDT", 101L, 202L, "BUY", BigDecimal.ONE,
+            BigDecimal.TEN, new BigDecimal("0.01"), BigDecimal.ZERO,
+            Instant.parse("2026-10-17T00:00:00.123Z"), "USDT");
+        var stored = rawRecord(77L, fill);
+        var order = new QuantOrder();
+        order.setCredentialId(1L);
+        order.setSymbol("BTCUSDT");
+        order.setExchangeOrderId(202L);
+        order.setStrategyId(3L);
+        order.setStrategyInstanceId(4L);
+        var unownedTrade = mainTradeFor(fill);
+        var conflictingOwner = mainTradeFor(fill);
+        conflictingOwner.setStrategyId(9L);
+        conflictingOwner.setStrategyInstanceId(10L);
+        when(journal.selectPending(1L, 100)).thenReturn(java.util.List.of(stored));
+        when(orders.selectOne(any())).thenReturn(order);
+        when(trades.selectOne(any())).thenReturn(unownedTrade, conflictingOwner);
+        when(journal.selectByKey(1L, "BTCUSDT", 101L)).thenReturn(stored);
+        when(journal.updateStatus(77L, "ATTRIBUTED", null)).thenReturn(1);
+        when(trades.update(isNull(), any())).thenReturn(0);
+
+        var failure = org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
+            () -> service.retryPending(1L));
+
+        assertEquals("策略成交分配已确认，但主成交账本归属 CAS 回填失败", failure.getMessage());
+        verify(trades, times(2)).selectOne(any());
+        verify(journal).updateStatus(77L, "ATTRIBUTED", null);
+    }
+
+    private static QuantTrade mainTradeFor(ExchangeGateway.TradeSnapshot fill) {
+        var trade = new QuantTrade();
+        trade.setCredentialId(1L);
+        trade.setSymbol(fill.symbol());
+        trade.setExchangeTradeId(fill.tradeId());
+        trade.setExchangeOrderId(fill.orderId());
+        trade.setSide(fill.side());
+        trade.setPositionSide(fill.positionSide());
+        trade.setQuantity(fill.quantity());
+        trade.setPrice(fill.price());
+        trade.setCommission(fill.commission());
+        trade.setCommissionAsset(fill.commissionAsset());
+        trade.setRealizedPnl(fill.realizedPnl());
+        trade.setTradeTime(java.time.LocalDateTime.ofInstant(fill.time(), java.time.ZoneOffset.UTC));
+        return trade;
+    }
+
+    @Test
     void fillJournalSqlPreventsStaleWorkersFromRegressingAttributedOrConflictStates() throws Exception {
         try (var stream = getClass().getClassLoader().getResourceAsStream("mapper/quant/StrategyFillJournalMapper.xml")) {
             org.junit.jupiter.api.Assertions.assertNotNull(stream, "fill journal mapper XML must be available");
