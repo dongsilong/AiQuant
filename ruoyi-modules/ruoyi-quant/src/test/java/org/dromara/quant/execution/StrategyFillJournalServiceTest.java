@@ -1,5 +1,7 @@
 package org.dromara.quant.execution;
 
+import org.dromara.quant.account.domain.QuantTrade;
+import org.dromara.quant.account.mapper.QuantTradeMapper;
 import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.execution.mapper.StrategyFillJournalMapper;
 import org.dromara.quant.order.domain.QuantOrder;
@@ -21,7 +23,8 @@ class StrategyFillJournalServiceTest {
     private final StrategyFillJournalMapper journal = mock(StrategyFillJournalMapper.class);
     private final StrategyFillAllocationService allocations = mock(StrategyFillAllocationService.class);
     private final QuantOrderMapper orders = mock(QuantOrderMapper.class);
-    private final StrategyFillJournalService service = new StrategyFillJournalService(journal, allocations, orders);
+    private final QuantTradeMapper trades = mock(QuantTradeMapper.class);
+    private final StrategyFillJournalService service = new StrategyFillJournalService(journal, allocations, orders, trades);
 
     private StrategyFillJournalRecord rawRecord(long id, ExchangeGateway.TradeSnapshot fill) {
         var record = new StrategyFillJournalRecord();
@@ -393,11 +396,64 @@ class StrategyFillJournalServiceTest {
         order.setStrategyId(3L);
         order.setStrategyInstanceId(4L);
         when(orders.selectOne(any())).thenReturn(order);
+        var mainTrade = new QuantTrade();
+        mainTrade.setId(88L);
+        mainTrade.setCredentialId(1L);
+        mainTrade.setSymbol("BTCUSDT");
+        mainTrade.setExchangeTradeId(fill.tradeId());
+        mainTrade.setExchangeOrderId(fill.orderId());
+        mainTrade.setSide(fill.side());
+        mainTrade.setQuantity(fill.quantity());
+        mainTrade.setPrice(fill.price());
+        mainTrade.setCommission(fill.commission());
+        mainTrade.setCommissionAsset(fill.commissionAsset());
+        mainTrade.setRealizedPnl(fill.realizedPnl());
+        mainTrade.setTradeTime(java.time.LocalDateTime.ofInstant(fill.time(), java.time.ZoneOffset.UTC));
+        when(trades.selectOne(any())).thenReturn(mainTrade);
+        when(trades.update(isNull(), any())).thenReturn(1);
 
         assertEquals(1, service.retryPending(1L));
 
         verify(allocations).allocate(fill, order, 1L);
         verify(journal).updateStatus(77L, "ATTRIBUTED", null);
+        verify(trades).update(isNull(), any());
+    }
+
+
+    @Test
+    void retryDoesNotAttributeWhenExactMainLedgerFactConflicts() {
+        var fill = new ExchangeGateway.TradeSnapshot("BTCUSDT", 101L, 202L, "BUY", BigDecimal.ONE, BigDecimal.TEN,
+            new BigDecimal("0.01"), BigDecimal.ZERO, Instant.parse("2026-10-17T00:00:00.123Z"), "USDT");
+        var stored = rawRecord(77L, fill);
+        stored.setAttributionStatus("WAITING_ORDER");
+        when(journal.selectPending(1L, 100)).thenReturn(java.util.List.of(stored));
+        var order = new QuantOrder();
+        order.setCredentialId(1L);
+        order.setSymbol("BTCUSDT");
+        order.setExchangeOrderId(202L);
+        order.setStrategyId(3L);
+        order.setStrategyInstanceId(4L);
+        when(orders.selectOne(any())).thenReturn(order);
+        var mainTrade = new QuantTrade();
+        mainTrade.setCredentialId(1L);
+        mainTrade.setSymbol("BTCUSDT");
+        mainTrade.setExchangeTradeId(101L);
+        mainTrade.setExchangeOrderId(202L);
+        mainTrade.setSide("BUY");
+        mainTrade.setQuantity(BigDecimal.ONE);
+        mainTrade.setPrice(new BigDecimal("11"));
+        mainTrade.setCommission(new BigDecimal("0.01"));
+        mainTrade.setCommissionAsset("USDT");
+        mainTrade.setRealizedPnl(BigDecimal.ZERO);
+        mainTrade.setTradeTime(stored.getTradeTime());
+        when(trades.selectOne(any())).thenReturn(mainTrade);
+        when(journal.updateStatus(77L, "CONFLICT", "主成交账本与待归属原始成交事实不一致，禁止补写策略归属")).thenReturn(1);
+
+        assertEquals(0, service.retryPending(1L));
+
+        verify(journal).updateStatus(77L, "CONFLICT", "主成交账本与待归属原始成交事实不一致，禁止补写策略归属");
+        verifyNoInteractions(allocations);
+        verify(trades, never()).update(any(), any());
     }
 
     @Test
