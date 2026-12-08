@@ -2320,3 +2320,71 @@ migration preflight 现可区分：
 - 12 阶段整体实施进度：56.6%（按 12 阶段等权）。
 - 12 阶段整体验收进度：56.3%（按 12 阶段等权）。
 - 下一步：继续核查成交分配异常的可判定分类，避免将已证明的事实/订单意图冲突误归为可重试的事实缺失；同时准备目标生产 MySQL 的只读 A-I 账本审计、财务事件 A-C 精确归属审计及迁移预检。生产数据验收完成前不启动阶段七至十一。
+
+
+## 5DG. 阶段六C 成交归属冲突与待补事实使用明确异常类型（2026-12-08）
+
+### 发现与修正
+
+此前成交分配服务抛出普通 `IllegalStateException` 后，原始成交服务通过异常消息是否包含特定文本来决定 `CONFLICT` 或 `PENDING_FACTS`。该方式容易遗漏策略实例、账户/订单身份、开平仓意图等确定性冲突，并把它们误判为可重试的事实缺失。
+
+本轮改为明确类型：
+
+- 新增 `StrategyFillConflictException`，表示已证明的不可变事实或策略订单意图矛盾。
+- `StrategyFillAllocationService` 中账户、交易对、交易所订单 ID、策略 ID/实例 ID、方向、开平仓意图及既有分配事实不一致时，抛出明确冲突类型。
+- `StrategyFillJournalService` 优先捕获该类型并隔离到 `CONFLICT`；其余普通 `IllegalStateException` 仍按事实尚不完整处理为 `PENDING_FACTS`。
+- 保留历史兼容语义：订单与意图两边的 `clientOrderId` 同时为空仍允许继续按精确交易所订单身份关联；仅一边缺失仍作为待补事实；双方均存在但不一致时视为明确冲突。
+
+### 自动化验证
+
+- 增加服务层测试，确认明确策略意图冲突写入 `CONFLICT`，不会进入 `PENDING_FACTS`。
+- 更新分配服务测试，确认策略实例归属不一致抛出 `StrategyFillConflictException`。
+- 增加旧数据兼容测试，确认两侧 `clientOrderId` 均为空仍可按现有精确订单身份完成分配。
+- CI Run #47973770064（#1182）SUCCESS，提交 SHA：`aeb148077d727083d81e1681257f1e35a570fcae`。
+- Java 25 / MySQL 8.4；Maven 636/636，0 failures、0 errors、0 skipped，`BUILD SUCCESS`。
+- `StrategyFillJournalServiceTest` 13/13；`StrategyFillAllocationServiceTest` 14/14。
+- CI：https://github.com/dongsilong/AiQuant/actions/runs/47973770064
+
+### 本轮修改文件
+
+- `ruoyi-modules/ruoyi-quant/src/main/java/org/dromara/quant/execution/StrategyFillConflictException.java`
+- `ruoyi-modules/ruoyi-quant/src/main/java/org/dromara/quant/execution/StrategyFillAllocationService.java`
+- `ruoyi-modules/ruoyi-quant/src/main/java/org/dromara/quant/execution/StrategyFillJournalService.java`
+- `ruoyi-modules/ruoyi-quant/src/test/java/org/dromara/quant/execution/StrategyFillAllocationServiceTest.java`
+- `ruoyi-modules/ruoyi-quant/src/test/java/org/dromara/quant/execution/StrategyFillJournalServiceTest.java`
+
+没有修改数据表结构，也没有修改生产交易记录。该修改只证明代码级冲突分类与测试覆盖已通过；生产真实账本 A-I 审计仍未执行。
+
+### 阶段六子任务及全部 12 阶段进度
+
+本轮明确区分“确定性冲突”与“事实尚不完整”，并通过兼容性及异常分类测试，因此将 6C 实施/验收由 75%/70% 调整为 80%/75%。
+
+| 子任务 | 工作内容 | 实施进度 | 验收进度 | 状态 |
+|---|---|---:|---:|---|
+| 6A | 数据模型和调用链盘点 | 100% | 100% | 已完成 |
+| 6B | 订单身份、幂等和状态单调性 | 100% | 100% | 已完成 |
+| 6C | 成交事实、去重和策略归属 | 80% | 75% | 并发补全冲突、终态单调性、冲突/缺失分类及兼容性 CI 已通过；生产真实账本 A-I 审计待执行 |
+| 6D | 周期投影、重建和恢复 | 96% | 86% | 分代分页/续跑 CI 通过；生产迁移和真实规模验收待执行 |
+| 6E | 财务事件与日志职责边界 | 70% | 65% | tradeId 精确归属、三个月过期保护、NULL/正数语义及财务审计 CI 完成；生产财务审计待执行 |
+| 6F | 数据兼容和集成验收 | 35% | 30% | DECIMAL、字段/索引定义、BTREE/可见性、NULL 默认值、迁移部分状态及 MySQL 负向 fixture 已覆盖 CI；生产 schema/DDL 验收待执行 |
+
+阶段 6 实施进度：80.2%；验收进度：76.0%。
+
+| 阶段 | 工作内容 | 实施进度 | 验收进度 | 状态 |
+|---|---|---:|---:|---|
+| 0 | 基线盘点 | 100% | 100% | 已完成 |
+| 1 | 分支与回归保护 | 100% | 100% | 已完成 |
+| 2 | 策略边界与最小契约 | 100% | 100% | 已完成 |
+| 3 | 统一开仓生命周期 | 100% | 100% | 已完成 |
+| 4 | 统一平仓生命周期 | 100% | 100% | 已完成 |
+| 5 | 保护单执行与管理 | 100% | 100% | 已完成 |
+| 6 | 订单、成交、账本和日志 | 80.2% | 76.0% | 进行中；生产成交账本审计、财务审计、generation 迁移/压力验收和目标 schema 验收待执行 |
+| 7 | 统一通知 | 0% | 0% | 未开始 |
+| 8 | 公共恢复与策略恢复 | 0% | 0% | 未开始 |
+| 9 | 后端策略隔离收口 | 0% | 0% | 未开始 |
+| 10 | UI 适配 | 0% | 0% | 未开始 |
+| 11 | 全量测试与上线验收 | 0% | 0% | 未开始 |
+
+- 12 阶段整体实施进度：56.7%（按 12 阶段等权）。
+- 12 阶段整体验收进度：56.3%（按 12 阶段等权）。
+- 下一步：继续检查成交主账本与原始成交日志的状态联动、策略归属冲突的隔离边界，以及异常值与缺失值的区分；生产环境仍需执行 A-I 账本审计、A-C 财务事件审计、迁移预检和 generation 真实规模验收。生产数据验收完成前不启动阶段七至十一。
