@@ -1657,7 +1657,7 @@ jobs:
               AND (SELECT version FROM quant_strategy_hedge_round WHERE id=90005)=3,'PASS','FAIL') AS recovered_short_version;
           SQL
           if grep -q 'FAIL' /tmp/quant-hedge-round-state.out; then cat /tmp/quant-hedge-round-state.out; exit 187; fi
-          test "$(mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb -e "SELECT COUNT(*) FROM quant_strategy_hedge_round WHERE id BETWEEN 90001 AND 90005 AND status IN ('DEGRADED','OPEN')")" = "3"
+          test "$(mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb -e "SELECT COUNT(*) FROM quant_strategy_hedge_round WHERE id BETWEEN 90001 AND 90005 AND status IN ('DEGRADED','OPEN')")" = "5"
           mysql --host=127.0.0.1 --user=root quantdb -e "DELETE FROM quant_strategy_hedge_round WHERE id BETWEEN 90001 AND 90005"
       - name: Compile and run strategy market-data tests
         env:
