@@ -613,6 +613,8 @@ class MarketStreamHubIsolationTest {
             org.junit.jupiter.api.Assertions.assertTrue(subscriptionCount.await(3, TimeUnit.SECONDS),
                 "initial upstream subscription was not created");
             var firstCallback = callbacks.get(0);
+            firstCallback.accept(new ExchangeGateway.MarketEvent("MARK", "BTCUSDT", "1m", BigDecimal.ONE, null,
+                Instant.now(), null, Instant.now(), false));
             org.junit.jupiter.api.Assertions.assertTrue(initialHealthy.await(3, TimeUnit.SECONDS),
                 "initial stream did not become healthy after fresh MARK");
             firstCallback.accept(new ExchangeGateway.MarketEvent("DISCONNECTED", "BTCUSDT", "1m", null, null, Instant.now()));
