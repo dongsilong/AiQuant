@@ -3,6 +3,7 @@ package org.dromara.quant.strategy;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -35,6 +36,7 @@ class StrategyPluginRegistryTest {
         IllegalStateException error = assertThrows(IllegalStateException.class,
             () -> new StrategyPluginRegistry(List.of(new KlineSlopeRateStrategy(), new KlineSlopeRateStrategy())));
     }
+
     @Test
     void remainsIndependentWhenAnotherStrategyIsRemoved() {
         StrategyPlugin momentum = new RealtimeKlineMomentumStrategy();
