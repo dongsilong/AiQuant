@@ -17,6 +17,18 @@ class ExecutionRecordServiceTest {
     private final ExecutionRecordService service = new ExecutionRecordService(mapper);
 
     @Test
+    void findsUnresolvedExecutionIntentsForTheRequestedStrategyInstance() {
+        var expected = java.util.List.of(closeRecord());
+        when(mapper.findUnresolvedByStrategyInstance(3L)).thenReturn(expected);
+
+        assertSame(expected, service.findUnresolvedByStrategyInstance(3L));
+        assertTrue(service.findUnresolvedByStrategyInstance(null).isEmpty());
+
+        verify(mapper).findUnresolvedByStrategyInstance(3L);
+        verifyNoMoreInteractions(mapper);
+    }
+
+    @Test
     void atomicallyPersistsPaperClosePriceWithConfirmedFilledState() {
         QuantExecutionRecord record = closeRecord();
         record.setExecutionStatus("PENDING");
