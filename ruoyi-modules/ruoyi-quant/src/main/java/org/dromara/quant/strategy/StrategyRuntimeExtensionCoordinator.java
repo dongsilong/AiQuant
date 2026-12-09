@@ -45,6 +45,7 @@ public class StrategyRuntimeExtensionCoordinator {
                                  QuantStrategy strategy, Map<String, Object> params,
                                  StrategyRuntimeExtension.RuntimeAdmission admission) {
         StrategyRuntimeExtension extension = requireExtension(plugin);
+        validateRuntimeAdmission(extension, admission);
         if (instance == null || instance.getId() == null) {
             throw new IllegalArgumentException("独立策略 Runtime 必须提供有效实例 ID");
         }
@@ -68,6 +69,20 @@ public class StrategyRuntimeExtensionCoordinator {
         } catch (RuntimeException ex) {
             cleanupRejectedStart(extension, instance.getId(), key, context, ex);
             throw ex;
+        }
+    }
+
+    private void validateRuntimeAdmission(StrategyRuntimeExtension extension,
+                                          StrategyRuntimeExtension.RuntimeAdmission admission) {
+        if (admission == null || !admission.allowPositionManagement()) {
+            throw new IllegalStateException("独立策略 Runtime 未获持仓管理准入，拒绝接管实例");
+        }
+        if (admission.allowNewEntries() && !admission.allowPositionManagement()) {
+            throw new IllegalStateException("独立策略 Runtime 不允许在未获持仓管理准入时开放新开仓");
+        }
+        if (!extension.supportsPositionManagement()) {
+            throw new IllegalStateException("独立策略扩展未声明完整持仓管理能力，拒绝接管实例 pluginCode="
+                + extension.descriptor().code());
         }
     }
 
