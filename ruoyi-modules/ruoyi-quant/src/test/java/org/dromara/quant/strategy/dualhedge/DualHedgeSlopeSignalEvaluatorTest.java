@@ -56,6 +56,39 @@ class DualHedgeSlopeSignalEvaluatorTest {
     }
 
     @Test
+    void immutableMarketSnapshotDrivesBothLegsFromOneMarkPrice() {
+        var snapshot = new DualHedgeSlopeSignalEvaluator.MarketSnapshot(
+            "BTCUSDT", "15m", OPEN_TIME, new BigDecimal("100"),
+            new BigDecimal("102"), OPEN_TIME.plusSeconds(60), OPEN_TIME.plusSeconds(60),
+            false, false);
+
+        var evaluation = DualHedgeSlopeSignalEvaluator.evaluateLive(snapshot, Map.of()).orElseThrow();
+        var signal = evaluation.toSignal();
+
+        assertEquals(new BigDecimal("102"), signal.decisionPrice());
+        assertEquals(new BigDecimal("100"), signal.referenceOpenPrice());
+        assertTrue(signal.openLong());
+        assertTrue(signal.openShort());
+    }
+
+    @Test
+    void immutableMarketSnapshotRejectsReplayStaleAndPreKlineMark() {
+        var replay = new DualHedgeSlopeSignalEvaluator.MarketSnapshot(
+            "BTCUSDT", "15m", OPEN_TIME, new BigDecimal("100"), new BigDecimal("102"),
+            OPEN_TIME.plusSeconds(60), OPEN_TIME.plusSeconds(60), true, false);
+        var stale = new DualHedgeSlopeSignalEvaluator.MarketSnapshot(
+            "BTCUSDT", "15m", OPEN_TIME, new BigDecimal("100"), new BigDecimal("102"),
+            OPEN_TIME.plusSeconds(60), OPEN_TIME.plusSeconds(60), false, true);
+        var markBeforeKline = new DualHedgeSlopeSignalEvaluator.MarketSnapshot(
+            "BTCUSDT", "15m", OPEN_TIME, new BigDecimal("100"), new BigDecimal("102"),
+            OPEN_TIME.minusSeconds(1), OPEN_TIME, false, false);
+
+        assertTrue(DualHedgeSlopeSignalEvaluator.evaluateLive(replay, Map.of()).isEmpty());
+        assertTrue(DualHedgeSlopeSignalEvaluator.evaluateLive(stale, Map.of()).isEmpty());
+        assertTrue(DualHedgeSlopeSignalEvaluator.evaluateLive(markBeforeKline, Map.of()).isEmpty());
+    }
+
+    @Test
     void rejectsNonFifteenMinuteOrInvalidMarketInputs() {
         assertTrue(DualHedgeSlopeSignalEvaluator.evaluateLive("1m", OPEN_TIME,
             new BigDecimal("102"), new BigDecimal("100"), Map.of()).isEmpty());
