@@ -1,12 +1,53 @@
 package org.dromara.quant.strategy.hedge.mapper;
 
+import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import org.apache.ibatis.annotations.Mapper;
-import org.dromara.common.mybatis.core.mapper.BaseMapperPlus;
+import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Update;
 import org.dromara.quant.strategy.hedge.domain.QuantStrategyHedgeRound;
+
+import java.time.LocalDateTime;
 
 /**
  * 双向策略开仓轮次持久化 Mapper。
  */
 @Mapper
-public interface QuantStrategyHedgeRoundMapper extends BaseMapperPlus<QuantStrategyHedgeRound, QuantStrategyHedgeRound> {
+public interface QuantStrategyHedgeRoundMapper extends BaseMapper<QuantStrategyHedgeRound> {
+
+    @Update("""
+        UPDATE quant_strategy_hedge_round
+        SET status = #{newStatus}, version = version + 1, updated_at = #{updatedAt}
+        WHERE id = #{id} AND status = #{expectedStatus} AND version = #{expectedVersion}
+        """)
+    int transitionStatus(@Param("id") Long id, @Param("expectedStatus") String expectedStatus,
+                         @Param("newStatus") String newStatus, @Param("expectedVersion") Integer expectedVersion,
+                         @Param("updatedAt") LocalDateTime updatedAt);
+
+    @Update("""
+        UPDATE quant_strategy_hedge_round
+        SET long_leg_status = #{legStatus},
+            status = CASE
+                WHEN #{legStatus} = 'OPEN' AND short_leg_status = 'OPEN' THEN 'OPEN'
+                WHEN #{legStatus} IN ('OPEN', 'FAILED', 'UNKNOWN') OR short_leg_status IN ('OPEN', 'FAILED', 'UNKNOWN') THEN 'DEGRADED'
+                ELSE 'OPENING'
+            END,
+            version = version + 1, updated_at = #{updatedAt}
+        WHERE id = #{id} AND version = #{expectedVersion} AND status IN ('OPENING', 'DEGRADED')
+        """)
+    int updateLongLegStatus(@Param("id") Long id, @Param("legStatus") String legStatus,
+                            @Param("expectedVersion") Integer expectedVersion, @Param("updatedAt") LocalDateTime updatedAt);
+
+    @Update("""
+        UPDATE quant_strategy_hedge_round
+        SET short_leg_status = #{legStatus},
+            status = CASE
+                WHEN #{legStatus} = 'OPEN' AND long_leg_status = 'OPEN' THEN 'OPEN'
+                WHEN #{legStatus} IN ('OPEN', 'FAILED', 'UNKNOWN') OR long_leg_status IN ('OPEN', 'FAILED', 'UNKNOWN') THEN 'DEGRADED'
+                ELSE 'OPENING'
+            END,
+            version = version + 1, updated_at = #{updatedAt}
+        WHERE id = #{id} AND version = #{expectedVersion} AND status IN ('OPENING', 'DEGRADED')
+        """)
+    int updateShortLegStatus(@Param("id") Long id, @Param("legStatus") String legStatus,
+                             @Param("expectedVersion") Integer expectedVersion, @Param("updatedAt") LocalDateTime updatedAt);
 }
