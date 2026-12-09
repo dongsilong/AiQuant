@@ -7326,7 +7326,7 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
             changed = true;
             priceExtremaChanged = true;
         }
-        if (hasFrozenProtectionFacts(runtime) && runtime.plugin.supportsStepProtection(runtime.params)) {
+        if (hasFrozenProtectionFacts(runtime) && runtime.plugin.supportsStepProtection(frozenParams(runtime))) {
             int reached = runtime.plugin.reachedProtectionStep(buildContext(runtime, price, new ExchangeGateway.MarketEvent("EXTREMA", runtime.symbol.getSymbol(),
              runtime.strategySymbol.getIntervalCode(), price, null, Instant.now())), frozenParams(runtime));
             if (runtime.state.getHighestStep() == null || reached > runtime.state.getHighestStep()) {
