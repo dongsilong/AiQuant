@@ -39,6 +39,7 @@ import org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService;
 import org.dromara.quant.runtime.coordination.mapper.StrategyRuntimeLedgerMapper;
 import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
 import org.dromara.quant.runtime.service.StrategyPositionStateService;
+import org.dromara.quant.runtime.service.DualHedgeRuntimeAdmissionFactsService;
 import org.dromara.quant.strategy.*;
 import org.dromara.quant.strategy.domain.QuantStrategy;
 import org.dromara.quant.strategy.domain.QuantStrategyInstance;
@@ -161,6 +162,8 @@ public class StrategyRuntimeService {
      * 策略持仓状态服务。
      */
     private final StrategyPositionStateService stateService;
+    /** 双向策略接管前的持仓、轮次和未决执行事实检查。 */
+    private final DualHedgeRuntimeAdmissionFactsService dualHedgeAdmissionFactsService;
     /**
      * 交易执行应用服务。
      */
@@ -1691,8 +1694,24 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         if (runtimeExtensionCoordinator.isRuntimeExtension(plugin)) {
             Map<String, Object> params = mergedParams(strategy, strategySymbol);
             runtimeExtensionCoordinator.validateRuntimeExtension(plugin, params);
+            boolean allowNewEntries = tradingAllowed;
+            if (plugin instanceof org.dromara.quant.strategy.dualhedge.DualHedgeStrategyPlugin) {
+                DualHedgeRuntimeAdmissionFactsService.Inspection inspection =
+                    dualHedgeAdmissionFactsService.inspect(instance.getId());
+                if (inspection.classification() == DualHedgeRuntimeAdmissionFactsService.Classification.CONFLICT
+                    || inspection.classification() == DualHedgeRuntimeAdmissionFactsService.Classification.RECOVERY_REQUIRED) {
+                    log.warn("双向策略实例存在冲突或未完成恢复事实，拒绝创建 Runtime 上下文 instanceId={} classification={}",
+                        instance.getId(), inspection.classification());
+                    stopInactiveRuntime(instance.getId());
+                    return false;
+                }
+                if (inspection.classification()
+                    == DualHedgeRuntimeAdmissionFactsService.Classification.POSITION_MANAGEMENT_REQUIRED) {
+                    allowNewEntries = false;
+                }
+            }
             return runtimeExtensionCoordinator.ensureRuntime(plugin, instance, strategy, params,
-                new StrategyRuntimeExtension.RuntimeAdmission(tradingAllowed, true));
+                new StrategyRuntimeExtension.RuntimeAdmission(allowNewEntries, true));
         }
 
         QuantStrategyPositionState existingState = stateService.findByInstance(instance.getId());
