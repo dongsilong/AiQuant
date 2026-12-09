@@ -35,4 +35,22 @@ class StrategyPluginRegistryTest {
         IllegalStateException error = assertThrows(IllegalStateException.class,
             () -> new StrategyPluginRegistry(List.of(new KlineSlopeRateStrategy(), new KlineSlopeRateStrategy())));
     }
+    @Test
+    void remainsIndependentWhenAnotherStrategyIsRemoved() {
+        StrategyPlugin momentum = new RealtimeKlineMomentumStrategy();
+        StrategyPluginRegistry registry = new StrategyPluginRegistry(List.of(momentum));
+
+        assertEquals(momentum, registry.require(RealtimeKlineMomentumStrategy.CODE));
+        assertEquals(List.of(RealtimeKlineMomentumStrategy.CODE),
+            registry.descriptors().stream().map(StrategyDescriptor::code).toList());
+        assertThrows(IllegalArgumentException.class,
+            () -> registry.require(KlineSlopeRateStrategy.CODE));
+        assertTrue(!momentum.supportsSlopeTelemetry());
+        assertTrue(!momentum.requiresFrozenProtectionFacts());
+        assertTrue(!momentum.supportsStepProtection(Map.of()));
+        assertTrue(!momentum.requiresEntryProtectionCleanup());
+        assertTrue(!momentum.evaluateExitAfterOpen());
+        assertTrue(!momentum.requiresEntryMarketData(Map.of()));
+    }
+
 }
