@@ -577,6 +577,65 @@ class MarketStreamHubIsolationTest {
         }
     }
 
+    @Test
+    void upstreamDisconnectReconnectsAndRestoresHealthOnlyAfterFreshMark() throws Exception {
+        ExchangeGateway gateway = mock(ExchangeGateway.class);
+        when(gateway.queryKlines(any(), any(), anyInt())).thenAnswer(i -> history(i.getArgument(1)));
+        when(gateway.queryKlinesFrom(any(), any(), any(), anyInt())).thenAnswer(i -> history(i.getArgument(1)));
+        var scheduler = Executors.newScheduledThreadPool(2);
+        var properties = new QuantProperties();
+        properties.getMarket().setReconnectDelaySeconds(1);
+        var callbacks = new java.util.concurrent.CopyOnWriteArrayList<Consumer<ExchangeGateway.MarketEvent>>();
+        var subscriptionCount = new CountDownLatch(2);
+        when(gateway.subscribeMarket(any(), any(), any())).thenAnswer(invocation -> {
+            callbacks.add(invocation.getArgument(2));
+            subscriptionCount.countDown();
+            return mock(ExchangeGateway.MarketStreamSession.class);
+        });
+        var initialHealthy = new CountDownLatch(1);
+        var unhealthyAfterDisconnect = new CountDownLatch(1);
+        var healthyAfterReconnect = new CountDownLatch(1);
+        var healthyCount = new AtomicInteger();
+        var hub = new MarketStreamHub(gateway, scheduler, properties);
+        try {
+            hub.subscribe("BTCUSDT", "1m", ignored -> { }, healthy -> {
+                if (healthy) {
+                    if (healthyCount.incrementAndGet() == 1) {
+                        initialHealthy.countDown();
+                    } else {
+                        healthyAfterReconnect.countDown();
+                    }
+                } else if (healthyCount.get() > 0) {
+                    unhealthyAfterDisconnect.countDown();
+                }
+            });
+
+            org.junit.jupiter.api.Assertions.assertTrue(subscriptionCount.await(3, TimeUnit.SECONDS),
+                "initial upstream subscription was not created");
+            var firstCallback = callbacks.get(0);
+            org.junit.jupiter.api.Assertions.assertTrue(initialHealthy.await(3, TimeUnit.SECONDS),
+                "initial stream did not become healthy after fresh MARK");
+            firstCallback.accept(new ExchangeGateway.MarketEvent("DISCONNECTED", "BTCUSDT", "1m", null, null, Instant.now()));
+
+            org.junit.jupiter.api.Assertions.assertTrue(unhealthyAfterDisconnect.await(2, TimeUnit.SECONDS),
+                "upstream disconnect did not close the health gate");
+            org.junit.jupiter.api.Assertions.assertTrue(subscriptionCount.await(4, TimeUnit.SECONDS),
+                "upstream was not resubscribed after disconnect");
+
+            var reconnectedCallback = callbacks.get(1);
+            org.junit.jupiter.api.Assertions.assertTrue(healthyAfterReconnect.getCount() == 1,
+                "health must remain closed until the reconnected stream supplies fresh MARK");
+            reconnectedCallback.accept(new ExchangeGateway.MarketEvent("MARK", "BTCUSDT", "1m", BigDecimal.ONE, null,
+                Instant.now(), null, Instant.now(), false));
+            org.junit.jupiter.api.Assertions.assertTrue(healthyAfterReconnect.await(3, TimeUnit.SECONDS),
+                "reconnected stream did not restore health after fresh MARK");
+            verify(gateway, times(2)).subscribeMarket(any(), any(), any());
+        } finally {
+            hub.close();
+            scheduler.shutdownNow();
+        }
+    }
+
     private java.util.List<ExchangeGateway.Kline> history(String interval) {
         long seconds = interval.equals("15m") ? 900 : 60;
         var open = Instant.ofEpochSecond(Instant.now().getEpochSecond() / seconds * seconds);
