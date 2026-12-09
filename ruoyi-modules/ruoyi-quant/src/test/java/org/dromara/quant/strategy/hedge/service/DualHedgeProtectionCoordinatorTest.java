@@ -1,0 +1,83 @@
+package org.dromara.quant.strategy.hedge.service;
+
+import org.dromara.quant.position.domain.QuantPosition;
+import org.dromara.quant.protection.ProtectionOrderService;
+import org.junit.jupiter.api.Test;
+
+import java.math.BigDecimal;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
+
+class DualHedgeProtectionCoordinatorTest {
+
+    private final DualHedgeProtectionPositionResolver resolver = mock(DualHedgeProtectionPositionResolver.class);
+    private final ProtectionOrderService protectionService = mock(ProtectionOrderService.class);
+    private final DualHedgeProtectionCoordinator coordinator =
+        new DualHedgeProtectionCoordinator(resolver, protectionService);
+
+    @Test
+    void reportsReadyOnlyAfterBothLegsAreConfirmed() {
+        var longPosition = position(11L, "LONG");
+        var shortPosition = position(12L, "SHORT");
+        when(resolver.requirePosition(1L, "LONG")).thenReturn(longPosition);
+        when(resolver.requirePosition(1L, "SHORT")).thenReturn(shortPosition);
+        when(protectionService.isHardStopWorking(3L, longPosition)).thenReturn(true);
+        when(protectionService.isHardStopWorking(3L, shortPosition)).thenReturn(true);
+
+        var result = coordinator.ensureBothHardStops(1L, new BigDecimal("0.03"), true);
+
+        assertTrue(result.ready());
+        assertTrue(result.longProtected());
+        assertTrue(result.shortProtected());
+        verify(protectionService).ensureMarginHardStop(3L, longPosition, new BigDecimal("0.03"), true);
+        verify(protectionService).ensureMarginHardStop(3L, shortPosition, new BigDecimal("0.03"), true);
+    }
+
+    @Test
+    void keepsRoundBlockedWhenLongProtectionIsNotConfirmed() {
+        var longPosition = position(11L, "LONG");
+        when(resolver.requirePosition(1L, "LONG")).thenReturn(longPosition);
+        when(protectionService.isHardStopWorking(3L, longPosition)).thenReturn(false);
+
+        assertThrows(IllegalStateException.class,
+            () -> coordinator.ensureBothHardStops(1L, new BigDecimal("0.03"), true));
+
+        verify(resolver, never()).requirePosition(1L, "SHORT");
+        verify(protectionService, never()).ensureMarginHardStop(3L, position(12L, "SHORT"), new BigDecimal("0.03"), true);
+    }
+
+    @Test
+    void keepsRoundBlockedWhenShortProtectionIsNotConfirmed() {
+        var longPosition = position(11L, "LONG");
+        var shortPosition = position(12L, "SHORT");
+        when(resolver.requirePosition(1L, "LONG")).thenReturn(longPosition);
+        when(resolver.requirePosition(1L, "SHORT")).thenReturn(shortPosition);
+        when(protectionService.isHardStopWorking(3L, longPosition)).thenReturn(true);
+        when(protectionService.isHardStopWorking(3L, shortPosition)).thenReturn(false);
+
+        assertThrows(IllegalStateException.class,
+            () -> coordinator.ensureBothHardStops(1L, new BigDecimal("0.03"), true));
+    }
+
+    @Test
+    void rejectsPaperModeAndInvalidStopRatioBeforeResolvingPositions() {
+        assertThrows(IllegalArgumentException.class,
+            () -> coordinator.ensureBothHardStops(1L, new BigDecimal("0.03"), false));
+        assertThrows(IllegalArgumentException.class,
+            () -> coordinator.ensureBothHardStops(1L, BigDecimal.ONE, true));
+        verifyNoInteractions(resolver, protectionService);
+    }
+
+    private QuantPosition position(Long id, String side) {
+        var position = new QuantPosition();
+        position.setId(id);
+        position.setCredentialId(3L);
+        position.setSymbol("BTCUSDT");
+        position.setPositionSide(side);
+        position.setQuantity(BigDecimal.ONE);
+        position.setEntryPrice(new BigDecimal("60000"));
+        position.setProtectionCycleKey(side.toLowerCase() + "-cycle");
+        return position;
+    }
+}
