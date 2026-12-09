@@ -136,6 +136,8 @@ class StrategyRuntimeLeaseServiceTest {
         var service = new StrategyRuntimeLeaseService(mapper, new QuantProperties());
         when(mapper.acquireOrRenew(eq(1L), eq(2L), eq("BTCUSDT"), eq("COMPUTE"), eq(99L), anyString(), anyInt(),
             eq(CREDENTIAL_RUNTIME_VERSION))).thenReturn(1);
+        when(mapper.currentEpoch(eq(1L), eq(2L), eq("BTCUSDT"), eq("COMPUTE"), eq(99L), anyString(),
+            eq(CREDENTIAL_RUNTIME_VERSION))).thenReturn(7L);
 
         assertTrue(service.acquireOrRenewCompute(1L, 99L, 2L, "btcusdt", CREDENTIAL_RUNTIME_VERSION));
         service.requireCurrentComputeOwner(1L, 99L, 2L, "BTCUSDT", CREDENTIAL_RUNTIME_VERSION);
