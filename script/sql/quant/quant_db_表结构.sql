@@ -606,6 +606,7 @@ CREATE TABLE `quant_strategy_entry_guard`  (
   `credential_id` bigint NOT NULL COMMENT '量化凭证ID',
   `symbol` varchar(32) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL COMMENT '交易对',
   `instance_id` bigint NOT NULL COMMENT '策略实例ID',
+  `leg_key` varchar(8) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL DEFAULT 'SINGLE' COMMENT '持仓腿身份：SINGLE/LONG/SHORT',
   `kline_open_time` datetime NOT NULL COMMENT 'K线开盘时间',
   `order_id` bigint NULL DEFAULT NULL COMMENT '订单ID',
   `created_at` datetime NOT NULL COMMENT '创建时间',
@@ -816,7 +817,7 @@ CREATE TABLE `quant_strategy_position_state`  (
   `first_take_profit_local_executed_qty` decimal(20, 8) NULL DEFAULT NULL COMMENT '本地首止盈已确认成交量，与条件单成交分开防重复累计',
   `confirmed_protection_step` int NOT NULL DEFAULT 0 COMMENT '已精确确认生效的最高阶梯保护台阶，未知提交不推进',
   PRIMARY KEY (`id`) USING BTREE,
-  UNIQUE INDEX `uk_quant_strategy_position_state_instance`(`instance_id` ASC) USING BTREE,
+  UNIQUE INDEX `uk_quant_strategy_position_state_instance_leg`(`instance_id` ASC, `leg_key` ASC) USING BTREE,
   INDEX `idx_quant_strategy_position_state_position`(`position_id` ASC) USING BTREE,
   INDEX `idx_quant_strategy_state_recovery`(`status` ASC, `recovery_required` ASC, `unsafe_recovery` ASC) USING BTREE
 ) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci COMMENT = '策略持仓运行状态事实表' ROW_FORMAT = DYNAMIC;
