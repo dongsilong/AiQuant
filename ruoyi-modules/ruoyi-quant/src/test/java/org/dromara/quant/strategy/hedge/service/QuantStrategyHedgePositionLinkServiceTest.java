@@ -1,6 +1,8 @@
 package org.dromara.quant.strategy.hedge.service;
 
 import org.dromara.quant.execution.mapper.StrategyFillAllocationMapper;
+import org.dromara.quant.order.domain.QuantOrder;
+import org.dromara.quant.order.mapper.QuantOrderMapper;
 import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
 import org.dromara.quant.runtime.service.StrategyPositionStateService;
 import org.dromara.quant.strategy.hedge.domain.QuantStrategyHedgeRound;
@@ -22,8 +24,14 @@ class QuantStrategyHedgePositionLinkServiceTest {
     private final QuantStrategyHedgeRoundMapper roundMapper = mock(QuantStrategyHedgeRoundMapper.class);
     private final StrategyPositionStateService stateService = mock(StrategyPositionStateService.class);
     private final StrategyFillAllocationMapper allocationMapper = mock(StrategyFillAllocationMapper.class);
+    private final QuantOrderMapper orderMapper = mock(QuantOrderMapper.class);
     private final QuantStrategyHedgePositionLinkService service =
-        new QuantStrategyHedgePositionLinkService(roundMapper, stateService, allocationMapper);
+        new QuantStrategyHedgePositionLinkService(roundMapper, stateService, allocationMapper, orderMapper);
+
+    @org.junit.jupiter.api.BeforeEach
+    void prepareExecutedOrderQuantity() {
+        when(orderMapper.selectOne(any())).thenReturn(order("1.25"));
+    }
 
     @Test
     void attachesLongPositionOnlyAfterExactOpenFillAndCycleVerification() {
@@ -123,6 +131,28 @@ class QuantStrategyHedgePositionLinkServiceTest {
     }
 
     @Test
+    void acceptsMultiplePartialFillsOnlyWhenTheirSumMatchesExchangeOrderExecutedQuantity() {
+        var round = round();
+        when(roundMapper.selectById(1L)).thenReturn(round);
+        when(stateService.findByInstanceForUpdate(2L, "LONG")).thenReturn(state("LONG", 101L, "cycle-long"));
+        var first = new java.util.HashMap<String, Object>(allocation("LONG", "cycle-long", 201L));
+        first.put("allocated_qty", new BigDecimal("0.50"));
+        var second = new java.util.HashMap<String, Object>(allocation("LONG", "cycle-long", 201L));
+        second.put("exchange_trade_id", 202L);
+        second.put("allocated_qty", new BigDecimal("0.75"));
+        when(allocationMapper.findAllocationsByOrder(3L, "BTCUSDT", 201L)).thenReturn(List.of(first, second));
+        when(orderMapper.selectOne(any())).thenReturn(order("1.25"));
+        when(roundMapper.attachLongPosition(eq(1L), eq(101L), eq(201L), eq(4), any())).thenReturn(1);
+
+        assertDoesNotThrow(() -> service.attachConfirmedPosition(1L, "LONG", 4));
+        verify(roundMapper).attachLongPosition(eq(1L), eq(101L), eq(201L), eq(4), any());
+
+        when(orderMapper.selectOne(any())).thenReturn(order("1.30"));
+        assertThrows(QuantStrategyHedgePositionLinkService.PositionLinkConflictException.class,
+            () -> service.attachConfirmedPosition(1L, "LONG", 4));
+    }
+
+    @Test
     void rejectsMissingOpenFillOrNonOpenPositionState() {
         var round = round();
         when(roundMapper.selectById(1L)).thenReturn(round);
@@ -174,6 +204,17 @@ class QuantStrategyHedgePositionLinkServiceTest {
             () -> service.attachConfirmedPosition(1L, "LONG", 4));
     }
 
+    private QuantOrder order(String executedQuantity) {
+        var order = new QuantOrder();
+        order.setCredentialId(3L);
+        order.setStrategyId(10L);
+        order.setStrategyInstanceId(2L);
+        order.setSymbol("BTCUSDT");
+        order.setExchangeOrderId(201L);
+        order.setExecutedQuantity(new BigDecimal(executedQuantity));
+        return order;
+    }
+
     private QuantStrategyHedgeRound round() {
         var round = new QuantStrategyHedgeRound();
         round.setId(1L);
@@ -208,6 +249,7 @@ class QuantStrategyHedgePositionLinkServiceTest {
             "strategy_instance_id", 2L,
             "position_side", leg,
             "fill_role", "OPEN",
-            "position_cycle_key", cycleKey);
+            "position_cycle_key", cycleKey,
+            "allocated_qty", new BigDecimal("1.25"));
     }
 }
