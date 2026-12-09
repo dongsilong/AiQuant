@@ -4,6 +4,7 @@ import org.dromara.quant.execution.ExecutionRecordService;
 import org.dromara.quant.execution.domain.QuantExecutionRecord;
 import org.dromara.quant.strategy.hedge.domain.QuantStrategyHedgeRound;
 import org.dromara.quant.strategy.hedge.mapper.QuantStrategyHedgeRoundMapper;
+import org.apache.ibatis.annotations.Update;
 import org.junit.jupiter.api.Test;
 
 import java.time.LocalDateTime;
@@ -20,6 +21,24 @@ class QuantStrategyHedgeExecutionLinkServiceTest {
     private final QuantStrategyHedgeExecutionLinkService service =
         new QuantStrategyHedgeExecutionLinkService(roundMapper, executionRecordService);
 
+    @Test
+    void mapperOrderLinksRequireExactLegIdentityAndExpectedVersion() throws Exception {
+        String longSql = String.join(" ", QuantStrategyHedgeRoundMapper.class
+            .getDeclaredMethod("attachLongExecutionOrder", Long.class, Long.class, String.class, String.class,
+                Integer.class, LocalDateTime.class).getAnnotation(Update.class).value());
+        String shortSql = String.join(" ", QuantStrategyHedgeRoundMapper.class
+            .getDeclaredMethod("attachShortExecutionOrder", Long.class, Long.class, String.class, String.class,
+                Integer.class, LocalDateTime.class).getAnnotation(Update.class).value());
+
+        assertTrue(longSql.contains("version = #{expectedVersion}"));
+        assertTrue(longSql.contains("long_idempotency_key = #{idempotencyKey}"));
+        assertTrue(longSql.contains("long_client_order_id = #{clientOrderId}"));
+        assertTrue(longSql.contains("long_order_id IS NULL"));
+        assertTrue(shortSql.contains("version = #{expectedVersion}"));
+        assertTrue(shortSql.contains("short_idempotency_key = #{idempotencyKey}"));
+        assertTrue(shortSql.contains("short_client_order_id = #{clientOrderId}"));
+        assertTrue(shortSql.contains("short_order_id IS NULL"));
+    }
     @Test
     void attachesOnlyExactConfirmedLongExecutionOrder() {
         QuantStrategyHedgeRound round = round();
