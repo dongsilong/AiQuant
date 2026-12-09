@@ -4,8 +4,11 @@ import lombok.extern.slf4j.Slf4j;
 import org.dromara.quant.strategy.StrategyRuntimeInstanceContext;
 import org.springframework.stereotype.Component;
 
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
@@ -18,6 +21,8 @@ import java.util.function.Consumer;
 @Component
 public final class DualHedgeSignalSession {
     private final DualHedgeMarketDataSubscription marketDataSubscription;
+    private final Set<StrategyRuntimeInstanceContext> activeContexts =
+        Collections.newSetFromMap(new IdentityHashMap<>());
 
     public DualHedgeSignalSession(DualHedgeMarketDataSubscription marketDataSubscription) {
         this.marketDataSubscription = marketDataSubscription;
@@ -39,8 +44,28 @@ public final class DualHedgeSignalSession {
                 + context.instanceId());
         }
 
+        synchronized (activeContexts) {
+            if (!activeContexts.add(context)) {
+                throw new IllegalStateException("双向策略信号会话已启动，拒绝重复订阅 instanceId="
+                    + context.instanceId());
+            }
+        }
+        try {
+            context.register((AutoCloseable) () -> {
+                synchronized (activeContexts) {
+                    activeContexts.remove(context);
+                }
+            });
+        } catch (RuntimeException ex) {
+            synchronized (activeContexts) {
+                activeContexts.remove(context);
+            }
+            throw ex;
+        }
+
         AtomicBoolean streamHealthy = new AtomicBoolean();
-        marketDataSubscription.subscribeSnapshots(context, runMode, symbol, snapshot -> {
+        try {
+            marketDataSubscription.subscribeSnapshots(context, runMode, symbol, snapshot -> {
             if (!streamHealthy.get() || !context.canOpenEntries()) {
                 return;
             }
@@ -55,10 +80,16 @@ public final class DualHedgeSignalSession {
                         context.instanceId(), snapshot.symbol(), ex);
                 }
             });
-        }, healthy -> {
-            streamHealthy.set(healthy);
-            health.accept(healthy);
-        });
+            }, healthy -> {
+                streamHealthy.set(healthy);
+                health.accept(healthy);
+            });
+        } catch (RuntimeException ex) {
+            synchronized (activeContexts) {
+                activeContexts.remove(context);
+            }
+            throw ex;
+        }
     }
 
     public record EvaluatedSnapshot(DualHedgeSlopeSignalEvaluator.MarketSnapshot snapshot,

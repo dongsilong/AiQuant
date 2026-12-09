@@ -419,6 +419,10 @@ class DualHedgeStrategyPluginContractTest {
         List<DualHedgeSignalSession.EvaluatedSnapshot> received = new java.util.ArrayList<>();
         List<Boolean> healthStates = new java.util.ArrayList<>();
         session.start(plugin, context, "TESTNET", "BTCUSDT", Map.of(), received::add, healthStates::add);
+        int registeredResources = context.resourceCount();
+        assertThrows(IllegalStateException.class, () -> session.start(plugin, context,
+            "TESTNET", "BTCUSDT", Map.of(), received::add, healthStates::add));
+        assertEquals(registeredResources, context.resourceCount());
         ExchangeGateway.Kline kline = new ExchangeGateway.Kline(KLINE_OPEN_TIME,
             KLINE_OPEN_TIME.plusSeconds(15 * 60L), new BigDecimal("100"),
             new BigDecimal("103"), new BigDecimal("99"), new BigDecimal("102"),
