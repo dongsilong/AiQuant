@@ -232,6 +232,7 @@
                                 <testInclude>**/StepProtectionPersistenceTest.java</testInclude>
                                 <testInclude>**/UnifiedProtectionPolicyTest.java</testInclude>
                                 <testInclude>**/ProtectionOrderServiceTest.java</testInclude>
+                                <testInclude>**/QuantStrategyHedgeRoundServiceTest.java</testInclude>
                             </testIncludes>
                         </configuration>
                     </plugin>
