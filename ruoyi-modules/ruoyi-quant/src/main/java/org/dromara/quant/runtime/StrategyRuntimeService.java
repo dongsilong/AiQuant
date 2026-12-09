@@ -1775,6 +1775,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         }
         try {
             synchronized (runtime) {
+                preparationService.retain(runtime.credential.getId(), runtime.symbol.getSymbol(), runtime);
                 activeRuntimes.put(instance.getId(), runtime);
                 if (runtime.plugin.supportsSlopeTelemetry()) {
                     slopeTelemetryHub.registerRuntime(runtime.strategy.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(),
@@ -7611,7 +7612,7 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
         if (runtime == null) {
             return;
         }
-        preparationService.release(runtime.credential.getId(), runtime.symbol.getSymbol());
+        preparationService.release(runtime.credential.getId(), runtime.symbol.getSymbol(), runtime);
         java.util.concurrent.Future<?> protectionTask;
         java.util.concurrent.Future<?> exitTask;
         java.util.concurrent.Future<?> manualCloseTask;
