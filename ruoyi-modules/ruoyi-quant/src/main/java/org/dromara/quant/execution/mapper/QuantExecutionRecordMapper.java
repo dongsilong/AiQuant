@@ -14,6 +14,20 @@ import java.time.LocalDateTime;
 @Mapper
 public interface QuantExecutionRecordMapper extends BaseMapperPlus<QuantExecutionRecord, QuantExecutionRecord> {
 
+    /** 查询指定策略实例尚未完成确认的执行意图；UNKNOWN 不得被当作失败重发。 */
+    @org.apache.ibatis.annotations.Select("""
+        SELECT * FROM quant_execution_record
+        WHERE strategy_instance_id = #{instanceId}
+          AND (
+              execution_status IN ('RESERVED', 'PENDING', 'UNKNOWN')
+              OR (execution_status = 'CONFIRMED'
+                  AND (exchange_order_status IS NULL
+                       OR exchange_order_status IN ('NEW', 'ACCEPTED', 'PARTIALLY_FILLED')))
+          )
+        ORDER BY created_at ASC, id ASC
+        """)
+    java.util.List<QuantExecutionRecord> findUnresolvedByStrategyInstance(@Param("instanceId") Long instanceId);
+
     int claimReservedManualClose(@Param("id") Long id, @Param("credentialId") Long credentialId, @Param("strategyId") Long strategyId,
                                  @Param("instanceId") Long instanceId, @Param("symbol") String symbol,
                                  @Param("positionId") Long positionId, @Param("positionCycleKey") String positionCycleKey,
