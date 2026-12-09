@@ -66,6 +66,18 @@ public class StrategyPositionStateService {
             .eq(QuantStrategyPositionState::getLegKey, normalizedLegKey));
     }
 
+    /** 在当前事务中锁定明确的实例持仓腿，供跨表身份绑定使用。 */
+    public QuantStrategyPositionState findByInstanceForUpdate(Long instanceId, String legKey) {
+        if (instanceId == null) {
+            return null;
+        }
+        String normalizedLegKey = normalizeLegKey(legKey);
+        return mapper.selectOne(new LambdaQueryWrapper<QuantStrategyPositionState>()
+            .eq(QuantStrategyPositionState::getInstanceId, instanceId)
+            .eq(QuantStrategyPositionState::getLegKey, normalizedLegKey)
+            .last("FOR UPDATE"));
+    }
+
     /** Update the cycle's return-rate peak atomically without advancing the strategy-state optimistic-lock version. */
     @Transactional(rollbackFor = Exception.class)
     public int updateMaximumReturnRate(Long instanceId, Long positionId, String cycleKey, BigDecimal rate) {
