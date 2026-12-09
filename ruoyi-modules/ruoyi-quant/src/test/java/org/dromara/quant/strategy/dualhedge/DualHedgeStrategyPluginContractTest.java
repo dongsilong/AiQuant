@@ -309,6 +309,11 @@ class DualHedgeStrategyPluginContractTest {
             new BigDecimal("102"), null, KLINE_OPEN_TIME.plusSeconds(60), null,
             KLINE_OPEN_TIME.plusSeconds(60), false));
         assertEquals(1, snapshots.size());
+        events[0].accept(new ExchangeGateway.MarketEvent("MARK", "BTCUSDT", "15m",
+            new BigDecimal("101"), null, KLINE_OPEN_TIME.plusSeconds(30), null,
+            KLINE_OPEN_TIME.plusSeconds(61), false));
+        assertEquals(1, snapshots.size());
+        assertEquals(new BigDecimal("102"), snapshots.get(0).markPrice());
         var evaluation = DualHedgeSlopeSignalEvaluator.evaluateLive(snapshots.get(0), Map.of()).orElseThrow();
         var signal = evaluation.toSignal();
         assertTrue(signal.openLong());
