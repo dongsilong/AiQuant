@@ -67,6 +67,36 @@ public interface QuantStrategyHedgeRoundMapper extends BaseMapper<QuantStrategyH
                             @Param("orderId") Long orderId, @Param("expectedVersion") Integer expectedVersion,
                             @Param("updatedAt") LocalDateTime updatedAt);
 
+    /** 仅供已核实的交易所恢复事实将 UNKNOWN LONG 腿推进为 OPEN。 */
+    @Update("""
+        UPDATE quant_strategy_hedge_round
+        SET long_leg_status = 'OPEN',
+            status = CASE WHEN short_leg_status = 'OPEN' THEN 'OPEN' ELSE 'DEGRADED' END,
+            version = version + 1, updated_at = #{updatedAt}
+        WHERE id = #{id} AND version = #{expectedVersion}
+          AND status IN ('OPENING', 'DEGRADED')
+          AND long_leg_status = 'UNKNOWN'
+          AND long_order_id = #{orderId}
+        """)
+    int recoverLongLegOpen(@Param("id") Long id, @Param("orderId") Long orderId,
+                           @Param("expectedVersion") Integer expectedVersion,
+                           @Param("updatedAt") LocalDateTime updatedAt);
+
+    /** 仅供已核实的交易所恢复事实将 UNKNOWN SHORT 腿推进为 OPEN。 */
+    @Update("""
+        UPDATE quant_strategy_hedge_round
+        SET short_leg_status = 'OPEN',
+            status = CASE WHEN long_leg_status = 'OPEN' THEN 'OPEN' ELSE 'DEGRADED' END,
+            version = version + 1, updated_at = #{updatedAt}
+        WHERE id = #{id} AND version = #{expectedVersion}
+          AND status IN ('OPENING', 'DEGRADED')
+          AND short_leg_status = 'UNKNOWN'
+          AND short_order_id = #{orderId}
+        """)
+    int recoverShortLegOpen(@Param("id") Long id, @Param("orderId") Long orderId,
+                            @Param("expectedVersion") Integer expectedVersion,
+                            @Param("updatedAt") LocalDateTime updatedAt);
+
     @Select("""
         SELECT * FROM quant_strategy_hedge_round WHERE hedge_round_key = #{hedgeRoundKey}
         """)
