@@ -78,11 +78,23 @@ jobs:
               credential_id BIGINT NOT NULL, symbol VARCHAR(32) NOT NULL,
               exchange_trade_id BIGINT NOT NULL, exchange_order_id BIGINT NOT NULL,
               strategy_id BIGINT NOT NULL, strategy_instance_id BIGINT NOT NULL,
-              side VARCHAR(8) NOT NULL, allocated_qty DECIMAL(20,8) NOT NULL,
+              side VARCHAR(8) NOT NULL, position_side VARCHAR(8) NULL,
+              fill_role VARCHAR(8) NULL, position_cycle_key VARCHAR(64) NULL,
+              allocated_qty DECIMAL(20,8) NOT NULL,
               allocated_price DECIMAL(20,8) NOT NULL, allocated_fee DECIMAL(20,8) NOT NULL,
               allocated_fee_asset VARCHAR(20) NOT NULL, realized_pnl DECIMAL(20,8) NOT NULL,
               trade_time DATETIME NOT NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
               UNIQUE KEY uk_strategy_exchange_fill (credential_id,symbol,exchange_trade_id)
+          ) ENGINE=InnoDB;
+          CREATE TABLE quant_order (
+              id BIGINT NOT NULL PRIMARY KEY,
+              credential_id BIGINT NOT NULL,
+              strategy_id BIGINT NOT NULL,
+              strategy_instance_id BIGINT NOT NULL,
+              symbol VARCHAR(32) NOT NULL,
+              exchange_order_id BIGINT NOT NULL,
+              executed_quantity DECIMAL(20,8) NOT NULL DEFAULT 0,
+              UNIQUE KEY uk_quant_order_exchange (credential_id,symbol,exchange_order_id)
           ) ENGINE=InnoDB;
           CREATE TABLE quant_strategy_fill_journal (
               id BIGINT NOT NULL PRIMARY KEY, credential_id BIGINT NOT NULL,
