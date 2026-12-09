@@ -92,6 +92,23 @@ class TradingPreparationServiceTest {
     }
 
     @Test
+    void removingAccountPreparationClearsStaleRuntimeOwners() throws Exception {
+        ready();
+        Object staleRuntime = new Object();
+        Object currentRuntime = new Object();
+        service.retain(1L, "BTCUSDT", staleRuntime);
+        service.remove(1L);
+
+        service.retain(1L, "BTCUSDT", currentRuntime);
+        service.request(1L, testnet, "BTCUSDT", 10, "ISOLATED", null).get(2, TimeUnit.SECONDS);
+        service.requireReady(1L, "BTCUSDT", 10, "ISOLATED");
+
+        service.release(1L, "BTCUSDT", currentRuntime);
+        assertThrows(OpenCapacityService.CapacityBlockedException.class,
+            () -> service.requireReady(1L, "BTCUSDT", 10, "ISOLATED"));
+    }
+
+    @Test
     void preparationRetryHonorsExchangeDeferredWindow() {
         var deferred = new org.dromara.quant.exchange.ExchangeMarketPort.RequestDeferredException(
             "BLOCKED_UNTIL", "ACCOUNT", 0, new int[4], 0L, 18_000L);
