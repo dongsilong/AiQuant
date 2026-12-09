@@ -2256,7 +2256,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                             return;
                         }
                         int currentHighestStep = runtime.state == null || runtime.state.getHighestStep() == null ? 0 : runtime.state.getHighestStep();
-                        if (runtime.plugin.supportsStepProtection(runtime.params) && currentHighestStep > previousHighestStep) {
+                        if (runtime.plugin.supportsStepProtection(frozenParams(runtime)) && currentHighestStep > previousHighestStep) {
                             syncPluginProtections(runtime, buildContext(runtime, event.price(), event));
                         }
                     }
