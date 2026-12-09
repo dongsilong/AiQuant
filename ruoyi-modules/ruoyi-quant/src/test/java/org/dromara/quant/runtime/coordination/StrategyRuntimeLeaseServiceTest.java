@@ -16,50 +16,58 @@ class StrategyRuntimeLeaseServiceTest {
     private static final Long CREDENTIAL_RUNTIME_VERSION = 11L;
 
     @Test
-    void leaseStatementsAreAtomicAndTimeoutBounded() throws Exception {
+    void leaseStatementsSeparateTradeAndComputeScopes() throws Exception {
         try (var input = getClass().getResourceAsStream("/mapper/quant/StrategyRuntimeLeaseMapper.xml")) {
             assertNotNull(input);
             String mapperXml = new String(input.readAllBytes(), StandardCharsets.UTF_8);
             assertTrue(mapperXml.contains("INSERT IGNORE"));
+            assertTrue(mapperXml.contains("lease_type=#{leaseType} AND scope_strategy_id=#{scopeStrategyId}"));
+            assertTrue(mapperXml.contains("i.strategy_id=#{scopeStrategyId}"));
+            assertTrue(mapperXml.contains("lease_type='TRADE' AND scope_strategy_id=0"));
             assertTrue(mapperXml.contains("lease_until=DATE_ADD(NOW(), INTERVAL #{leaseSeconds} SECOND)"));
             assertTrue(mapperXml.contains("lease_epoch=CASE WHEN owner_token<>#{ownerToken} OR lease_until<=NOW()"));
             assertTrue(mapperXml.contains("lease_epoch+1"));
             assertTrue(mapperXml.contains("lease_until=DATE_SUB"));
-            assertTrue(mapperXml.contains("c.credential_runtime_version = #{credentialRuntimeVersion}"));
+            assertTrue(mapperXml.contains("c.credential_runtime_version=#{credentialRuntimeVersion}"));
             assertTrue(mapperXml.contains("timeout=\"3\""));
         }
         var type = StrategyRuntimeLeaseMapper.class;
-        assertEquals(Long.class, type.getMethod("acquireOrRenew", Long.class, Long.class, String.class, String.class, int.class, Long.class)
-            .getParameterTypes()[5]);
-        assertEquals(Long.class, type.getMethod("currentEpoch", Long.class, Long.class, String.class, String.class, Long.class)
-            .getParameterTypes()[4]);
+        assertEquals(Long.class, type.getMethod("acquireOrRenew", Long.class, Long.class, String.class, String.class,
+            Long.class, String.class, int.class, Long.class).getParameterTypes()[7]);
+        assertEquals(Long.class, type.getMethod("currentEpoch", Long.class, Long.class, String.class, String.class,
+            Long.class, String.class, Long.class).getParameterTypes()[6]);
     }
 
     @Test
     void acquireOnlySucceedsWhenConditionalUpdateSucceeds() {
         StrategyRuntimeLeaseMapper mapper = mock(StrategyRuntimeLeaseMapper.class);
         var service = new StrategyRuntimeLeaseService(mapper, new QuantProperties());
-        when(mapper.acquireOrRenew(eq(1L), eq(2L), eq("BTCUSDT"), anyString(), anyInt(), eq(CREDENTIAL_RUNTIME_VERSION))).thenReturn(1, 0);
+        when(mapper.acquireOrRenew(eq(1L), eq(2L), eq("BTCUSDT"), eq("TRADE"), eq(0L), anyString(), anyInt(),
+            eq(CREDENTIAL_RUNTIME_VERSION))).thenReturn(1, 0);
         assertTrue(service.acquireOrRenew(1L, 2L, "btcusdt", CREDENTIAL_RUNTIME_VERSION));
         assertFalse(service.acquireOrRenew(1L, 2L, "BTCUSDT", CREDENTIAL_RUNTIME_VERSION));
-        verify(mapper, times(2)).ensureRow(eq(1L), eq(2L), eq("BTCUSDT"), anyString(), anyInt());
+        verify(mapper, times(2)).ensureRow(eq(1L), eq(2L), eq("BTCUSDT"), eq("TRADE"), eq(0L), anyString(), anyInt());
     }
 
     @Test
     void databaseErrorFailsClosed() {
         StrategyRuntimeLeaseMapper mapper = mock(StrategyRuntimeLeaseMapper.class);
-        doThrow(new IllegalStateException("database timeout")).when(mapper).ensureRow(anyLong(), anyLong(), anyString(), anyString(), anyInt());
+        doThrow(new IllegalStateException("database timeout")).when(mapper).ensureRow(anyLong(), anyLong(), anyString(),
+            anyString(), anyLong(), anyString(), anyInt());
         var service = new StrategyRuntimeLeaseService(mapper, new QuantProperties());
         assertFalse(service.acquireOrRenew(1L, 2L, "BTCUSDT", CREDENTIAL_RUNTIME_VERSION));
-        verify(mapper, never()).acquireOrRenew(anyLong(), anyLong(), anyString(), anyString(), anyInt(), anyLong());
+        verify(mapper, never()).acquireOrRenew(anyLong(), anyLong(), anyString(), anyString(), anyLong(), anyString(),
+            anyInt(), anyLong());
     }
 
     @Test
     void acquireOrRenewSnapshotReturnsVerifiedEpochWithConservativeExpiry() {
         StrategyRuntimeLeaseMapper mapper = mock(StrategyRuntimeLeaseMapper.class);
         var service = new StrategyRuntimeLeaseService(mapper, new QuantProperties());
-        when(mapper.acquireOrRenew(eq(1L), eq(2L), eq("BTCUSDT"), anyString(), anyInt(), eq(CREDENTIAL_RUNTIME_VERSION))).thenReturn(1);
-        when(mapper.currentEpoch(eq(1L), eq(2L), eq("BTCUSDT"), anyString(), eq(CREDENTIAL_RUNTIME_VERSION))).thenReturn(9L);
+        when(mapper.acquireOrRenew(eq(1L), eq(2L), eq("BTCUSDT"), eq("TRADE"), eq(0L), anyString(), anyInt(),
+            eq(CREDENTIAL_RUNTIME_VERSION))).thenReturn(1);
+        when(mapper.currentEpoch(eq(1L), eq(2L), eq("BTCUSDT"), eq("TRADE"), eq(0L), anyString(),
+            eq(CREDENTIAL_RUNTIME_VERSION))).thenReturn(9L);
 
         long before = System.nanoTime();
         var snapshot = service.acquireOrRenewSnapshot(1L, 2L, "btcusdt", CREDENTIAL_RUNTIME_VERSION);
@@ -70,15 +78,18 @@ class StrategyRuntimeLeaseServiceTest {
         assertTrue(snapshot.validUntilNanos() > before);
         assertTrue(remainingNanos > 0L);
         assertTrue(remainingNanos <= java.util.concurrent.TimeUnit.SECONDS.toNanos(28));
-        verify(mapper).currentEpoch(eq(1L), eq(2L), eq("BTCUSDT"), anyString(), eq(CREDENTIAL_RUNTIME_VERSION));
+        verify(mapper).currentEpoch(eq(1L), eq(2L), eq("BTCUSDT"), eq("TRADE"), eq(0L), anyString(),
+            eq(CREDENTIAL_RUNTIME_VERSION));
     }
 
     @Test
     void acquireOrRenewSnapshotFailsClosedWhenEpochCannotBeVerified() {
         StrategyRuntimeLeaseMapper mapper = mock(StrategyRuntimeLeaseMapper.class);
         var service = new StrategyRuntimeLeaseService(mapper, new QuantProperties());
-        when(mapper.acquireOrRenew(eq(1L), eq(2L), eq("BTCUSDT"), anyString(), anyInt(), eq(CREDENTIAL_RUNTIME_VERSION))).thenReturn(1);
-        when(mapper.currentEpoch(eq(1L), eq(2L), eq("BTCUSDT"), anyString(), eq(CREDENTIAL_RUNTIME_VERSION))).thenReturn(null);
+        when(mapper.acquireOrRenew(eq(1L), eq(2L), eq("BTCUSDT"), eq("TRADE"), eq(0L), anyString(), anyInt(),
+            eq(CREDENTIAL_RUNTIME_VERSION))).thenReturn(1);
+        when(mapper.currentEpoch(eq(1L), eq(2L), eq("BTCUSDT"), eq("TRADE"), eq(0L), anyString(),
+            eq(CREDENTIAL_RUNTIME_VERSION))).thenReturn(null);
 
         assertNull(service.acquireOrRenewSnapshot(1L, 2L, "BTCUSDT", CREDENTIAL_RUNTIME_VERSION));
     }
@@ -87,20 +98,25 @@ class StrategyRuntimeLeaseServiceTest {
     void finalOwnerCheckUsesSameTokenAndRejectsExpiredOrStolenLease() {
         var mapper = mock(StrategyRuntimeLeaseMapper.class);
         var service = new StrategyRuntimeLeaseService(mapper, new QuantProperties());
-        when(mapper.currentEpoch(eq(1L), eq(2L), eq("BTCUSDT"), anyString(), eq(CREDENTIAL_RUNTIME_VERSION))).thenReturn(1L, 0L);
+        when(mapper.currentEpoch(eq(1L), eq(2L), eq("BTCUSDT"), eq("TRADE"), eq(0L), anyString(),
+            eq(CREDENTIAL_RUNTIME_VERSION))).thenReturn(1L, 0L);
         service.requireCurrentOwner(1L, 2L, "btcusdt", CREDENTIAL_RUNTIME_VERSION);
-        assertThrows(IllegalStateException.class, () -> service.requireCurrentOwner(1L, 2L, "BTCUSDT", CREDENTIAL_RUNTIME_VERSION));
+        assertThrows(IllegalStateException.class,
+            () -> service.requireCurrentOwner(1L, 2L, "BTCUSDT", CREDENTIAL_RUNTIME_VERSION));
         var captor = org.mockito.ArgumentCaptor.forClass(String.class);
-        verify(mapper, times(2)).currentEpoch(eq(1L), eq(2L), eq("BTCUSDT"), captor.capture(), eq(CREDENTIAL_RUNTIME_VERSION));
+        verify(mapper, times(2)).currentEpoch(eq(1L), eq(2L), eq("BTCUSDT"), eq("TRADE"), eq(0L),
+            captor.capture(), eq(CREDENTIAL_RUNTIME_VERSION));
         assertEquals(captor.getAllValues().get(0), captor.getAllValues().get(1));
     }
 
     @Test
     void finalOwnerCheckFailsClosedOnDatabaseTimeout() {
         var mapper = mock(StrategyRuntimeLeaseMapper.class);
-        doThrow(new IllegalStateException("db unavailable")).when(mapper).currentEpoch(anyLong(), anyLong(), anyString(), anyString(), anyLong());
+        doThrow(new IllegalStateException("db unavailable")).when(mapper).currentEpoch(anyLong(), anyLong(),
+            anyString(), anyString(), anyLong(), anyString(), anyLong());
         var service = new StrategyRuntimeLeaseService(mapper, new QuantProperties());
-        assertThrows(IllegalStateException.class, () -> service.requireCurrentOwner(1L, 2L, "BTCUSDT", CREDENTIAL_RUNTIME_VERSION));
+        assertThrows(IllegalStateException.class,
+            () -> service.requireCurrentOwner(1L, 2L, "BTCUSDT", CREDENTIAL_RUNTIME_VERSION));
     }
 
     @Test
@@ -110,7 +126,38 @@ class StrategyRuntimeLeaseServiceTest {
         service.acquireOrRenew(1L, 2L, "btcusdt", CREDENTIAL_RUNTIME_VERSION);
         service.release(1L, 2L, "btcusdt");
         var token = org.mockito.ArgumentCaptor.forClass(String.class);
-        verify(mapper).ensureRow(eq(1L), eq(2L), eq("BTCUSDT"), token.capture(), anyInt());
-        verify(mapper).release(2L, "BTCUSDT", token.getValue());
+        verify(mapper).ensureRow(eq(1L), eq(2L), eq("BTCUSDT"), eq("TRADE"), eq(0L), token.capture(), anyInt());
+        verify(mapper).release(2L, "BTCUSDT", "TRADE", 0L, token.getValue());
+    }
+
+    @Test
+    void computeLeaseIsScopedToStrategyAndCannotBeUsedAsTradeLease() {
+        StrategyRuntimeLeaseMapper mapper = mock(StrategyRuntimeLeaseMapper.class);
+        var service = new StrategyRuntimeLeaseService(mapper, new QuantProperties());
+        when(mapper.acquireOrRenew(eq(1L), eq(2L), eq("BTCUSDT"), eq("COMPUTE"), eq(99L), anyString(), anyInt(),
+            eq(CREDENTIAL_RUNTIME_VERSION))).thenReturn(1);
+
+        assertTrue(service.acquireOrRenewCompute(1L, 99L, 2L, "btcusdt", CREDENTIAL_RUNTIME_VERSION));
+        service.requireCurrentComputeOwner(1L, 99L, 2L, "BTCUSDT", CREDENTIAL_RUNTIME_VERSION);
+        service.releaseCompute(1L, 99L, 2L, "BTCUSDT");
+
+        verify(mapper).ensureRow(eq(1L), eq(2L), eq("BTCUSDT"), eq("COMPUTE"), eq(99L), anyString(), anyInt());
+        verify(mapper).currentEpoch(eq(1L), eq(2L), eq("BTCUSDT"), eq("COMPUTE"), eq(99L), anyString(),
+            eq(CREDENTIAL_RUNTIME_VERSION));
+        verify(mapper).release(2L, "BTCUSDT", "COMPUTE", 99L, anyString());
+        verify(mapper, never()).currentEpoch(eq(1L), eq(2L), eq("BTCUSDT"), eq("TRADE"), eq(0L), anyString(),
+            eq(CREDENTIAL_RUNTIME_VERSION));
+    }
+
+    @Test
+    void computeLeaseRequiresPositiveStrategyId() {
+        StrategyRuntimeLeaseMapper mapper = mock(StrategyRuntimeLeaseMapper.class);
+        var service = new StrategyRuntimeLeaseService(mapper, new QuantProperties());
+
+        assertThrows(IllegalArgumentException.class,
+            () -> service.acquireOrRenewCompute(1L, null, 2L, "BTCUSDT", CREDENTIAL_RUNTIME_VERSION));
+        assertThrows(IllegalArgumentException.class,
+            () -> service.acquireOrRenewCompute(1L, 0L, 2L, "BTCUSDT", CREDENTIAL_RUNTIME_VERSION));
+        verifyNoInteractions(mapper);
     }
 }
