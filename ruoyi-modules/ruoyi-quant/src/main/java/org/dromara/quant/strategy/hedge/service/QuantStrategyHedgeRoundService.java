@@ -3,10 +3,13 @@ package org.dromara.quant.strategy.hedge.service;
 import lombok.RequiredArgsConstructor;
 import org.dromara.quant.strategy.hedge.domain.QuantStrategyHedgeRound;
 import org.dromara.quant.strategy.hedge.mapper.QuantStrategyHedgeRoundMapper;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.Objects;
 import java.util.Map;
 import java.util.Set;
 
@@ -20,6 +23,12 @@ public class QuantStrategyHedgeRoundService {
     public static final class RoundConflictException extends IllegalStateException {
         public RoundConflictException(Long roundId) {
             super("双向策略轮次已被其他执行推进，拒绝覆盖: roundId=" + roundId);
+        }
+    }
+
+    public static final class RoundCreationConflictException extends IllegalStateException {
+        public RoundCreationConflictException(String hedgeRoundKey) {
+            super("双向策略轮次唯一约束冲突，且无法确认是相同请求重试: hedgeRoundKey=" + hedgeRoundKey);
         }
     }
 
@@ -58,8 +67,37 @@ public class QuantStrategyHedgeRoundService {
         LocalDateTime now = LocalDateTime.now();
         round.setCreatedAt(now);
         round.setUpdatedAt(now);
-        mapper.insert(round);
-        return round;
+        try {
+            mapper.insert(round);
+            return round;
+        } catch (DuplicateKeyException exception) {
+            QuantStrategyHedgeRound existing = mapper.selectByHedgeRoundKey(round.getHedgeRoundKey());
+            if (existing != null && sameCreationRequest(existing, round)) {
+                return existing;
+            }
+            throw new RoundCreationConflictException(round.getHedgeRoundKey());
+        }
+    }
+
+    private boolean sameCreationRequest(QuantStrategyHedgeRound existing, QuantStrategyHedgeRound requested) {
+        return Objects.equals(existing.getStrategyId(), requested.getStrategyId())
+            && Objects.equals(existing.getInstanceId(), requested.getInstanceId())
+            && Objects.equals(existing.getCredentialId(), requested.getCredentialId())
+            && Objects.equals(existing.getSymbol(), requested.getSymbol())
+            && Objects.equals(existing.getEntryKlineOpenTime(), requested.getEntryKlineOpenTime())
+            && sameDecimal(existing.getEntryEquitySnapshot(), requested.getEntryEquitySnapshot())
+            && sameDecimal(existing.getEntryAngleDegrees(), requested.getEntryAngleDegrees())
+            && sameDecimal(existing.getMarginRatio(), requested.getMarginRatio())
+            && Objects.equals(existing.getLeverage(), requested.getLeverage())
+            && sameDecimal(existing.getTargetMarginPerLeg(), requested.getTargetMarginPerLeg())
+            && sameDecimal(existing.getTargetNotionalPerLeg(), requested.getTargetNotionalPerLeg())
+            && Objects.equals(existing.getStrategyParamsSnapshot(), requested.getStrategyParamsSnapshot())
+            && sameDecimal(existing.getReferencePrice(), requested.getReferencePrice())
+            && Objects.equals(existing.getSignalEventTime(), requested.getSignalEventTime());
+    }
+
+    private boolean sameDecimal(BigDecimal left, BigDecimal right) {
+        return left == null ? right == null : right != null && left.compareTo(right) == 0;
     }
 
     @Transactional(rollbackFor = Exception.class)
