@@ -41,9 +41,8 @@ public class QuantStrategyHedgePositionLinkService {
 
         QuantStrategyHedgeRound round = roundMapper.selectById(roundId);
         if (round == null || round.getInstanceId() == null || round.getStrategyId() == null
-            || round.getCredentialId() == null || round.getSymbol() == null || round.getSymbol().isBlank()
-            ) {
-            throw new PositionLinkConflictException(roundId, legKey, "轮次不存在、身份不完整或版本已变化");
+            || round.getCredentialId() == null || round.getSymbol() == null || round.getSymbol().isBlank()) {
+            throw new PositionLinkConflictException(roundId, legKey, "轮次不存在或身份不完整");
         }
 
         boolean isLong = "LONG".equals(legKey);
