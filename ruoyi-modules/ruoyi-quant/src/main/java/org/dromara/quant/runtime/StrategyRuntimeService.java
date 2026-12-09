@@ -1748,7 +1748,6 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             if (leaseSnapshot == null) return false;
         }
 
-        StrategyPlugin plugin = pluginRegistry.require(strategy.getPluginCode());
         Map<String, Object> params = mergedParams(strategy, strategySymbol);
         plugin.validateConfig(params);
         validateProtectionRatios(strategy, strategySymbol);
