@@ -1,0 +1,52 @@
+package org.dromara.quant.strategy.hedge.service;
+
+import lombok.RequiredArgsConstructor;
+import org.dromara.quant.position.domain.QuantPosition;
+import org.dromara.quant.protection.ProtectionOrderService;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.math.BigDecimal;
+
+/**
+ * 双向轮次两条持仓腿的硬止损协调入口。
+ * 每条腿仍由公共 ProtectionOrderService 独立创建、恢复和核实。
+ */
+@Service
+@RequiredArgsConstructor
+public class DualHedgeProtectionCoordinator {
+
+    public record ProtectionResult(Long roundId, boolean longProtected, boolean shortProtected) {
+        public boolean ready() {
+            return longProtected && shortProtected;
+        }
+    }
+
+    private final DualHedgeProtectionPositionResolver positionResolver;
+    private final ProtectionOrderService protectionOrderService;
+
+    @Transactional(rollbackFor = Exception.class)
+    public ProtectionResult ensureBothHardStops(Long roundId, BigDecimal marginLossRatio, boolean live) {
+        if (roundId == null || marginLossRatio == null
+            || marginLossRatio.signum() <= 0 || marginLossRatio.compareTo(BigDecimal.ONE) >= 0) {
+            throw new IllegalArgumentException("双向保护缺少有效轮次或保证金止损比例");
+        }
+        if (!live) {
+            throw new IllegalArgumentException("双向交易所硬止损协调仅接受 TESTNET/LIVE 交易所模式");
+        }
+
+        QuantPosition longPosition = positionResolver.requirePosition(roundId, "LONG");
+        protectionOrderService.ensureMarginHardStop(longPosition.getCredentialId(), longPosition, marginLossRatio, true);
+        if (!protectionOrderService.isHardStopWorking(longPosition.getCredentialId(), longPosition)) {
+            throw new IllegalStateException("双向策略 LONG 腿硬止损尚未确认，轮次保持保护阻断");
+        }
+
+        QuantPosition shortPosition = positionResolver.requirePosition(roundId, "SHORT");
+        protectionOrderService.ensureMarginHardStop(shortPosition.getCredentialId(), shortPosition, marginLossRatio, true);
+        if (!protectionOrderService.isHardStopWorking(shortPosition.getCredentialId(), shortPosition)) {
+            throw new IllegalStateException("双向策略 SHORT 腿硬止损尚未确认，轮次保持保护阻断");
+        }
+
+        return new ProtectionResult(roundId, true, true);
+    }
+}
