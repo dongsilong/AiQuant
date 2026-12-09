@@ -14,6 +14,7 @@ import org.dromara.quant.exchange.ExchangeGateway;
 import java.util.function.Consumer;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -205,14 +206,13 @@ class DualHedgeStrategyPluginContractTest {
         AutoCloseable firstHandle = mock(AutoCloseable.class);
         AutoCloseable secondHandle = mock(AutoCloseable.class);
         java.util.concurrent.atomic.AtomicInteger index = new java.util.concurrent.atomic.AtomicInteger();
-        when(hub.subscribe(eq("TESTNET"), eq("BTCUSDT"), eq("15m"), any(), any()))
-            .thenAnswer(invocation -> {
-                int current = index.getAndIncrement();
-                listeners[current] = invocation.getArgument(3);
-                healthCallbacks[current] = invocation.getArgument(4);
-                healthCallbacks[current].accept(false);
-                return current == 0 ? firstHandle : secondHandle;
-            });
+        doAnswer(invocation -> {
+            int current = index.getAndIncrement();
+            listeners[current] = invocation.getArgument(3);
+            healthCallbacks[current] = invocation.getArgument(4);
+            healthCallbacks[current].accept(false);
+            return current == 0 ? firstHandle : secondHandle;
+        }).when(hub).subscribe(eq("TESTNET"), eq("BTCUSDT"), eq("15m"), any(), any());
         DualHedgeMarketDataSubscription marketData = new DualHedgeMarketDataSubscription(hub);
         StrategyRuntimeInstanceContext first = new StrategyRuntimeInstanceContext(112L, 212L, 312L);
         StrategyRuntimeInstanceContext second = new StrategyRuntimeInstanceContext(113L, 213L, 313L);
