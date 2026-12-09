@@ -45,6 +45,28 @@ public interface QuantStrategyHedgeRoundMapper extends BaseMapper<QuantStrategyH
                                   @Param("updatedAt") LocalDateTime updatedAt);
 
 
+    @Update("""
+        UPDATE quant_strategy_hedge_round
+        SET long_position_id = #{positionId}, version = version + 1, updated_at = #{updatedAt}
+        WHERE id = #{id} AND version = #{expectedVersion}
+          AND long_order_id = #{orderId} AND long_leg_status = 'OPEN'
+          AND long_position_id IS NULL
+        """)
+    int attachLongPosition(@Param("id") Long id, @Param("positionId") Long positionId,
+                           @Param("orderId") Long orderId, @Param("expectedVersion") Integer expectedVersion,
+                           @Param("updatedAt") LocalDateTime updatedAt);
+
+    @Update("""
+        UPDATE quant_strategy_hedge_round
+        SET short_position_id = #{positionId}, version = version + 1, updated_at = #{updatedAt}
+        WHERE id = #{id} AND version = #{expectedVersion}
+          AND short_order_id = #{orderId} AND short_leg_status = 'OPEN'
+          AND short_position_id IS NULL
+        """)
+    int attachShortPosition(@Param("id") Long id, @Param("positionId") Long positionId,
+                            @Param("orderId") Long orderId, @Param("expectedVersion") Integer expectedVersion,
+                            @Param("updatedAt") LocalDateTime updatedAt);
+
     @Select("""
         SELECT * FROM quant_strategy_hedge_round WHERE hedge_round_key = #{hedgeRoundKey}
         """)
