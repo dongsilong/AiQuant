@@ -39,9 +39,9 @@ public interface StrategyRuntimeExtension extends StrategyPlugin {
     default void retainOnly(Set<Long> discoveredInstanceIds) {
     }
 
-    /** 判断该策略是否仍有必须由本插件负责恢复的未完成持久化事实。 */
-    default boolean hasUnresolvedRuntimeState(Long strategyId) {
-        return false;
+    /** 返回本插件仍有未完成持久化事实、必须继续恢复保护的实例 ID。 */
+    default Set<Long> unresolvedInstanceIds() {
+        return Set.of();
     }
 
     /** 核对运行中凭证的生命周期版本。 */
