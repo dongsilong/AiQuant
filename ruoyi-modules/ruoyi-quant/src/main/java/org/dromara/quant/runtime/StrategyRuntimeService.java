@@ -118,6 +118,7 @@ public class StrategyRuntimeService {
      * 策略插件注册表。
      */
     private final StrategyPluginRegistry pluginRegistry;
+    private final StrategyRuntimeExtensionCoordinator runtimeExtensionCoordinator;
     /**
      * 交易所统一网关。
      */
@@ -562,6 +563,7 @@ public class StrategyRuntimeService {
             if (stateChanged && strategySymbolMapper.updateById(binding) != 1) {
                 throw new org.dromara.common.core.exception.ServiceException("保存策略交易对运行状态失败");
             }
+            runtimeExtensionCoordinator.setStrategySymbolRuntimeEnabled(strategySymbolId, enabled);
             activeRuntimes.values().stream()
                 .filter(runtime -> runtime.strategySymbol != null && strategySymbolId.equals(runtime.strategySymbol.getId()))
                 .forEach(runtime -> {
@@ -753,6 +755,7 @@ public class StrategyRuntimeService {
         log.debug("策略运行时监督任务开始 runtimeEnabled={}", properties.getRuntime().isEnabled());
         if (!properties.getRuntime().isEnabled()) {
             stopAll();
+            runtimeExtensionCoordinator.stopAll();
             recoverClosedProtectionCleanup();
             return;
         }
@@ -795,6 +798,7 @@ public class StrategyRuntimeService {
             }
             return false;
         });
+        runtimeExtensionCoordinator.retainOnly(activeIds);
         recoverClosedProtectionCleanup();
     }
 
@@ -806,6 +810,7 @@ public class StrategyRuntimeService {
         if (credentialId == null) {
             return;
         }
+        runtimeExtensionCoordinator.invalidateCredential(credentialId);
         for (Map.Entry<Long, ActiveRuntime> entry : activeRuntimes.entrySet()) {
             ActiveRuntime runtime = entry.getValue();
             if (runtime != null && Objects.equals(runtime.credential.getId(), credentialId)
@@ -826,6 +831,7 @@ public class StrategyRuntimeService {
         if (credentialId == null) {
             return;
         }
+        runtimeExtensionCoordinator.disableCredential(credentialId);
         QuantCredential latestCredential = credentialMapper.selectById(credentialId);
         for (Map.Entry<Long, ActiveRuntime> entry : activeRuntimes.entrySet()) {
             ActiveRuntime runtime = entry.getValue();
@@ -857,6 +863,7 @@ public class StrategyRuntimeService {
         if (instanceId == null) {
             return;
         }
+        runtimeExtensionCoordinator.stopInstance(instanceId);
         QuantStrategyInstance instance = instanceMapper.selectById(instanceId);
         if (instance == null || instance.getStrategySymbolId() == null) {
             invalidateInstanceRuntime(instanceId);
@@ -1089,6 +1096,7 @@ public class StrategyRuntimeService {
      * 续期失败或结果不明确时不延长有效期，到期后行情决策自动 fail closed。
      */
     public void renewActiveRuntimeLeases() {
+        runtimeExtensionCoordinator.renewActiveRuntimeLeases();
         for (ActiveRuntime runtime : activeRuntimes.values()) {
             if (runtime == null || runtime.closed || "PAPER".equalsIgnoreCase(runtime.credential.getRunMode())
                 || !runtime.leaseRenewing.compareAndSet(false, true)) {
@@ -1660,6 +1668,13 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         if (symbol == null) {
             stopInactiveRuntime(instance.getId());
             return false;
+        }
+
+        StrategyPlugin plugin = pluginRegistry.require(strategy.getPluginCode());
+        if (runtimeExtensionCoordinator.isRuntimeExtension(plugin)) {
+            Map<String, Object> params = mergedParams(strategy, strategySymbol);
+            runtimeExtensionCoordinator.validateRuntimeExtension(plugin, params);
+            return runtimeExtensionCoordinator.ensureRuntime(plugin, instance, strategy, params);
         }
 
         QuantStrategyPositionState existingState = stateService.findByInstance(instance.getId());
@@ -7600,6 +7615,7 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
         }
         manualCloseReservationRecoveryScheduler.shutdownNow();
         stopAll();
+        runtimeExtensionCoordinator.stopAll();
         recoveryExecutor.shutdownNow();
         leaseRenewalExecutor.shutdownNow();
     }
