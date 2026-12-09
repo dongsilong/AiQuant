@@ -107,8 +107,8 @@ jobs:
               UNIQUE KEY uk_strategy_fill_journal (credential_id,symbol,exchange_trade_id)
           ) ENGINE=InnoDB;
           SQL
-          mysql --host=127.0.0.1 --user=root quantdb < script/sql/quant/V20261209_01__strategy_fill_order_lookup_index.sql
-          mysql --host=127.0.0.1 --user=root quantdb < script/sql/quant/V20261209_01__strategy_fill_order_lookup_index.sql
+          mysql --host=127.0.0.1 --user=root quantdb < script/sql/quant/V20261209_05__strategy_fill_order_lookup_index.sql
+          mysql --host=127.0.0.1 --user=root quantdb < script/sql/quant/V20261209_05__strategy_fill_order_lookup_index.sql
           awk '/^CREATE TABLE `quant_trade`/ { copying=1 } copying { print } copying && /ROW_FORMAT = DYNAMIC;/ { found=1; exit } END { if (!found) exit 1 }' script/sql/quant/quant_db_表结构.sql | mysql --host=127.0.0.1 --user=root quantdb
           mysql --host=127.0.0.1 --user=root quantdb -e "ALTER TABLE quant_trade DROP INDEX uk_quant_trade, ADD UNIQUE INDEX uk_quant_trade (credential_id, exchange_trade_id)"
           awk "/^SELECT 'E: MAIN_LEDGER_FILL_IDENTITY_INDEX' AS audit_section;/ { capture=1 } /^SELECT 'F: RAW_FILL_FACT_BACKLOG' AS audit_section;/ { capture=0 } capture { print }" script/sql/quant/quant_fill_ledger_read_only_audit.sql > /tmp/quant-trade-identity-audit-e.sql
