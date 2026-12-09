@@ -282,6 +282,69 @@ class UserDataStreamHubTest {
     }
 
     @Test
+    void expiredLiveStreamReleasesAccountCachesBeforeReplacementCanSubscribe() throws Exception {
+        var gateway = mock(ExchangeGateway.class);
+        var execution = mock(TradeExecutionApplicationService.class);
+        var positions = mock(AccountPositionCache.class);
+        var balances = mock(AccountBalanceCache.class);
+        var preparation = mock(org.dromara.quant.execution.TradingPreparationService.class);
+        var credential = new QuantCredential();
+        credential.setId(77L);
+        credential.setRunMode("LIVE");
+        var exchange = new ExchangeGateway.Credential("test", "test", "HMAC", "LIVE");
+        when(execution.toCredential(credential)).thenReturn(exchange);
+        var firstSession = mock(ExchangeGateway.UserDataStreamSession.class);
+        var secondSession = mock(ExchangeGateway.UserDataStreamSession.class);
+        when(firstSession.isConnected()).thenReturn(true);
+        when(secondSession.isConnected()).thenReturn(true);
+        when(gateway.subscribeUserData(eq(exchange), any())).thenReturn(firstSession, secondSession);
+
+        var ownerChecks = new java.util.concurrent.atomic.AtomicInteger();
+        var lease = mock(org.dromara.quant.reconcile.LiveUserStreamLeaseService.class);
+        when(lease.owns(77L, 1L)).thenAnswer(invocation -> ownerChecks.incrementAndGet() != 3);
+        var hub = new UserDataStreamHub(gateway, execution, positions, balances, preparation);
+        org.springframework.test.util.ReflectionTestUtils.setField(hub, "streamLease", lease);
+        var cleanupStarted = new java.util.concurrent.CountDownLatch(1);
+        var allowCleanup = new java.util.concurrent.CountDownLatch(1);
+        doAnswer(invocation -> {
+            cleanupStarted.countDown();
+            if (!allowCleanup.await(2, java.util.concurrent.TimeUnit.SECONDS)) {
+                throw new IllegalStateException("timed out waiting to finish old stream cleanup");
+            }
+            return null;
+        }).when(positions).remove(77L);
+        var executor = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            hub.registerLeaseOwner(77L, 1L);
+            hub.subscribe(credential, ignored -> { });
+
+            var healthCheck = executor.submit(hub::healthCheck);
+            assertTrue(cleanupStarted.await(2, java.util.concurrent.TimeUnit.SECONDS));
+            var replacementSubscription = executor.submit(() -> hub.subscribe(credential, ignored -> { }));
+            Thread.sleep(100);
+            assertFalse(replacementSubscription.isDone(),
+                "replacement subscription must wait until the expired stream finishes account-cache cleanup");
+
+            allowCleanup.countDown();
+            healthCheck.get(2, java.util.concurrent.TimeUnit.SECONDS);
+            replacementSubscription.get(2, java.util.concurrent.TimeUnit.SECONDS);
+
+            var ordered = inOrder(positions, gateway);
+            ordered.verify(positions).begin(eq(77L), eq(exchange), any());
+            ordered.verify(gateway).subscribeUserData(eq(exchange), any());
+            ordered.verify(positions).remove(77L);
+            ordered.verify(positions).begin(eq(77L), eq(exchange), any());
+            ordered.verify(gateway, times(2)).subscribeUserData(eq(exchange), any());
+            verify(firstSession).close();
+            verify(secondSession, never()).close();
+        } finally {
+            allowCleanup.countDown();
+            executor.shutdownNow();
+            hub.destroy();
+        }
+    }
+
+    @Test
     void testnetHealthCheckRecoversRecentCloseSnapshots() {
         var gateway = mock(ExchangeGateway.class);
         var execution = mock(TradeExecutionApplicationService.class);
