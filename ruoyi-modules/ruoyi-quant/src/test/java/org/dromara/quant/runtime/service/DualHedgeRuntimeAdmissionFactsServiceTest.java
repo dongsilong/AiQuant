@@ -95,6 +95,41 @@ class DualHedgeRuntimeAdmissionFactsServiceTest {
     }
 
     @Test
+    void mapsClearFactsToEntryAdmissionOnlyWhenTradingIsAllowed() {
+        var clear = new DualHedgeRuntimeAdmissionFactsService.Inspection(
+            6L, DualHedgeRuntimeAdmissionFactsService.Classification.CLEAR,
+            null, null, List.of(), List.of());
+
+        assertTrue(clear.runtimeAdmission(true).orElseThrow().allowNewEntries());
+        assertTrue(clear.runtimeAdmission(true).orElseThrow().allowPositionManagement());
+        assertTrue(clear.runtimeAdmission(false).isEmpty());
+    }
+
+    @Test
+    void mapsOpenPositionFactsToManagementOnlyAdmission() {
+        var position = new DualHedgeRuntimeAdmissionFactsService.Inspection(
+            7L, DualHedgeRuntimeAdmissionFactsService.Classification.POSITION_MANAGEMENT_REQUIRED,
+            position("OPEN", "1"), null, List.of(), List.of());
+
+        var admission = position.runtimeAdmission(true).orElseThrow();
+
+        assertFalse(admission.allowNewEntries());
+        assertTrue(admission.allowPositionManagement());
+    }
+
+    @Test
+    void recoveryAndConflictFactsNeverProduceRuntimeAdmission() {
+        for (var classification : List.of(
+            DualHedgeRuntimeAdmissionFactsService.Classification.RECOVERY_REQUIRED,
+            DualHedgeRuntimeAdmissionFactsService.Classification.CONFLICT)) {
+            var inspection = new DualHedgeRuntimeAdmissionFactsService.Inspection(
+                8L, classification, null, null, List.of(), List.of());
+
+            assertTrue(inspection.runtimeAdmission(true).isEmpty());
+        }
+    }
+
+    @Test
     void nullInstanceIdIsRejectedBeforeReadingAnyFacts() {
         assertThrows(IllegalArgumentException.class, () -> service.inspect(null));
         verifyNoInteractions(positions, rounds, executions);
