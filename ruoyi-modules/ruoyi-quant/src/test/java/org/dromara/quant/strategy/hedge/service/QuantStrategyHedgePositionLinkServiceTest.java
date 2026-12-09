@@ -154,6 +154,25 @@ class QuantStrategyHedgePositionLinkServiceTest {
     }
 
     @Test
+    void locksTheSameLocalOrderBeforeCheckingAllocatedFillQuantity() {
+        var round = round();
+        when(roundMapper.selectById(1L)).thenReturn(round);
+        when(stateService.findByInstanceForUpdate(2L, "LONG")).thenReturn(state("LONG", 101L, "cycle-long"));
+        when(allocationMapper.findAllocationsByOrder(3L, "BTCUSDT", 201L))
+            .thenReturn(List.of(allocation("LONG", "cycle-long", 201L)));
+        when(roundMapper.attachLongPosition(eq(1L), eq(101L), eq(201L), eq(4), any())).thenReturn(1);
+
+        service.attachConfirmedPosition(1L, "LONG", 4);
+
+        var query = org.mockito.ArgumentCaptor.forClass(com.baomidou.mybatisplus.core.conditions.Wrapper.class);
+        verify(orderMapper).selectOne(query.capture());
+        var wrapper = (com.baomidou.mybatisplus.core.conditions.AbstractWrapper<?, ?, ?>) query.getValue();
+        assertTrue(wrapper.getSqlSegment().endsWith("FOR UPDATE"));
+        assertTrue(wrapper.getParamNameValuePairs().containsValue(201L));
+        assertTrue(wrapper.getParamNameValuePairs().containsValue(3L));
+    }
+
+    @Test
     void rejectsMissingOpenFillOrNonOpenPositionState() {
         var round = round();
         when(roundMapper.selectById(1L)).thenReturn(round);
