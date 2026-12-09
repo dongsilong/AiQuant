@@ -104,6 +104,7 @@ class StrategyPluginRegistryTest {
     void runtimeExtensionCoordinatorDelegatesIndependentLifecycle() {
         java.util.concurrent.atomic.AtomicInteger stopped = new java.util.concurrent.atomic.AtomicInteger();
         java.util.concurrent.atomic.AtomicInteger renewed = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.concurrent.atomic.AtomicReference<java.util.Set<Long>> retained = new java.util.concurrent.atomic.AtomicReference<>();
         StrategyRuntimeExtension extension = new StrategyRuntimeExtension() {
             @Override
             public StrategyDescriptor descriptor() {
@@ -140,6 +141,11 @@ class StrategyPluginRegistryTest {
             public void renewActiveRuntimeLeases() {
                 renewed.incrementAndGet();
             }
+
+            @Override
+            public void retainOnly(java.util.Set<Long> discoveredInstanceIds) {
+                retained.set(discoveredInstanceIds);
+            }
         };
         StrategyRuntimeExtensionCoordinator coordinator =
             new StrategyRuntimeExtensionCoordinator(new StrategyPluginRegistry(List.of(extension)));
@@ -148,9 +154,12 @@ class StrategyPluginRegistryTest {
         assertTrue(coordinator.ensureRuntime(extension, null, null, Map.of("enabled", true)));
         assertTrue(coordinator.stopInstance(1L));
         coordinator.renewActiveRuntimeLeases();
+        java.util.Set<Long> discovered = java.util.Set.of(10L, 20L);
+        coordinator.retainOnly(discovered);
 
         assertEquals(1, stopped.get());
         assertEquals(1, renewed.get());
+        assertEquals(discovered, retained.get());
     }
 
 }
