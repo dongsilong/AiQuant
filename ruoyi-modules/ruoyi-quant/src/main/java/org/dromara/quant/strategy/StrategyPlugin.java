@@ -90,6 +90,22 @@ public interface StrategyPlugin {
         return null;
     }
 
+    /** 创建新持仓周期时由策略生成需要冻结的参数快照。 */
+    default Map<String, Object> snapshotPositionParams(Map<String, Object> params) {
+        return new java.util.LinkedHashMap<>(params);
+    }
+
+    /** 恢复缺少冻结快照的历史持仓时，由策略清理仅适用于新周期的参数。 */
+    default Map<String, Object> legacyPositionParams(Map<String, Object> params) {
+        return new java.util.LinkedHashMap<>(params);
+    }
+
+    /** 返回冻结保护规则版本；null 表示历史默认规则。 */
+    default Integer protectionPolicyVersion(Map<String, Object> params) { return null; }
+
+    /** 返回新周期冻结的策略硬止损比例；null 表示使用 Runtime 通用硬止损配置。 */
+    default java.math.BigDecimal frozenStopLossRatio(Map<String, Object> params) { return null; }
+
     /** 是否启用与历史策略周期兼容的统一保护规则。 */
     default boolean usesUnifiedProtection(Map<String, Object> params) { return false; }
 
