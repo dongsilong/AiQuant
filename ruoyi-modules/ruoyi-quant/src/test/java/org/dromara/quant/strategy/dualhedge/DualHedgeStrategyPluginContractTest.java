@@ -190,9 +190,58 @@ class DualHedgeStrategyPluginContractTest {
         marketData.subscribe(context, "TESTNET", "btcusdt", listener, health);
 
         verify(hub).subscribe(eq("TESTNET"), eq("BTCUSDT"), eq("15m"),
-            eq(listener), eq(health));
+            any(), any());
         context.close();
         verify(subscription).close();
+    }
+
+    @Test
+    void marketSubscriptionsKeepInstanceCallbacksAndHandlesIndependent() throws Exception {
+        MarketStreamHub hub = mock(MarketStreamHub.class);
+        @SuppressWarnings("unchecked")
+        Consumer<ExchangeGateway.MarketEvent>[] listeners = new Consumer[2];
+        @SuppressWarnings("unchecked")
+        Consumer<Boolean>[] healthCallbacks = new Consumer[2];
+        AutoCloseable firstHandle = mock(AutoCloseable.class);
+        AutoCloseable secondHandle = mock(AutoCloseable.class);
+        java.util.concurrent.atomic.AtomicInteger index = new java.util.concurrent.atomic.AtomicInteger();
+        when(hub.subscribe(eq("TESTNET"), eq("BTCUSDT"), eq("15m"), any(), any()))
+            .thenAnswer(invocation -> {
+                int current = index.getAndIncrement();
+                listeners[current] = invocation.getArgument(3);
+                healthCallbacks[current] = invocation.getArgument(4);
+                return current == 0 ? firstHandle : secondHandle;
+            });
+        DualHedgeMarketDataSubscription marketData = new DualHedgeMarketDataSubscription(hub);
+        StrategyRuntimeInstanceContext first = new StrategyRuntimeInstanceContext(112L, 212L, 312L);
+        StrategyRuntimeInstanceContext second = new StrategyRuntimeInstanceContext(113L, 213L, 313L);
+        List<ExchangeGateway.MarketEvent> firstEvents = new java.util.ArrayList<>();
+        List<ExchangeGateway.MarketEvent> secondEvents = new java.util.ArrayList<>();
+        List<Boolean> firstHealth = new java.util.ArrayList<>();
+        List<Boolean> secondHealth = new java.util.ArrayList<>();
+
+        marketData.subscribe(first, "TESTNET", "BTCUSDT", firstEvents::add, firstHealth::add);
+        marketData.subscribe(second, "TESTNET", "BTCUSDT", secondEvents::add, secondHealth::add);
+        healthCallbacks[0].accept(true);
+        healthCallbacks[1].accept(true);
+        ExchangeGateway.MarketEvent event = new ExchangeGateway.MarketEvent(
+            "KLINE", "BTCUSDT", "15m", BigDecimal.TEN, null, KLINE_OPEN_TIME, 3L,
+            KLINE_OPEN_TIME, false);
+        listeners[0].accept(event);
+        listeners[1].accept(event);
+        assertEquals(List.of(event), firstEvents);
+        assertEquals(List.of(event), secondEvents);
+        assertEquals(List.of(false, true), firstHealth);
+        assertEquals(List.of(false, true), secondHealth);
+
+        first.close();
+        verify(firstHandle).close();
+        listeners[0].accept(event);
+        listeners[1].accept(event);
+        assertEquals(List.of(event), firstEvents);
+        assertEquals(List.of(event, event), secondEvents);
+        second.close();
+        verify(secondHandle).close();
     }
 
     @Test
