@@ -51,6 +51,20 @@ class StrategyPositionStateServiceTest {
     }
 
     @Test
+    void legacyLookupDefaultsToSingleAndInvalidLegIsRejectedBeforeDatabaseAccess() {
+        when(mapper.selectOne(any())).thenReturn(null);
+        service.findByInstance(2L);
+        var query = org.mockito.ArgumentCaptor.forClass(com.baomidou.mybatisplus.core.conditions.Wrapper.class);
+        verify(mapper).selectOne(query.capture());
+        assertEquals(true, query.getValue().getParamNameValuePairs().containsValue("SINGLE"));
+
+        reset(mapper);
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+            () -> service.findByInstance(2L, "BOTH"));
+        verifyNoInteractions(mapper);
+    }
+
+    @Test
     void saveDefaultsLegacyStatesToSingleAndKeepsLongAndShortDistinct() {
         var longState = state("OPEN", null, false, false);
         longState.setId(null);
