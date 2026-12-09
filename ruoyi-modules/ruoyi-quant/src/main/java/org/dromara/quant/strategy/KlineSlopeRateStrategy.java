@@ -50,6 +50,33 @@ public final class KlineSlopeRateStrategy implements StrategyPlugin {
     }
 
     @Override
+    public boolean usesUnifiedProtection(Map<String, Object> params) { return unifiedProtection(params); }
+
+    @Override
+    public boolean usesMarkPriceProtection(Map<String, Object> params) { return markPriceProtection(params); }
+
+    @Override
+    public BigDecimal protectionPrice(BigDecimal entryPrice, String direction, BigDecimal returnRate, int leverage,
+                                      Map<String, Object> params) {
+        return markPriceProtection(params)
+            ? priceForMarkReturn(entryPrice, direction, returnRate, leverage)
+            : priceForReturn(entryPrice, direction, returnRate, leverage);
+    }
+
+    @Override
+    public boolean supportsSymbolStopLossProtection(Map<String, Object> params) { return !unifiedProtection(params); }
+
+    @Override
+    public String protectionExitType(String protectionType) {
+        return switch (protectionType) {
+            case PROTECTION_LOCAL_STOP -> EXIT_LOCAL_STOP;
+            case PROTECTION_FIRST_TP -> EXIT_FIRST_TP;
+            case PROTECTION_STEP_TP -> EXIT_STEP_TP;
+            default -> protectionType + "_LOSS";
+        };
+    }
+
+    @Override
     public boolean supportsSlopeTelemetry() { return true; }
 
     @Override
