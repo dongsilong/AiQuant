@@ -8,6 +8,7 @@ import org.apache.ibatis.annotations.Update;
 import org.junit.jupiter.api.Test;
 
 import java.time.LocalDateTime;
+import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
@@ -39,12 +40,12 @@ class QuantStrategyHedgeExecutionLinkServiceTest {
         assertTrue(shortSql.contains("short_client_order_id = #{clientOrderId}"));
         assertTrue(shortSql.contains("short_order_id IS NULL"));
     }
+
     @Test
     void attachesOnlyExactConfirmedLongExecutionOrder() {
         QuantStrategyHedgeRound round = round();
-        QuantExecutionRecord execution = execution();
         when(roundMapper.selectById(10L)).thenReturn(round);
-        when(executionRecordService.find(3L, "long-key")).thenReturn(execution);
+        when(executionRecordService.find(3L, "long-key")).thenReturn(execution());
         when(roundMapper.attachLongExecutionOrder(eq(10L), eq(88L), eq("long-key"), eq("client-long"), eq(4), any()))
             .thenReturn(1);
 
@@ -54,16 +55,22 @@ class QuantStrategyHedgeExecutionLinkServiceTest {
     }
 
     @Test
-    void rejectsExecutionRecordWithDifferentStrategyInstance() {
-        QuantStrategyHedgeRound round = round();
-        QuantExecutionRecord execution = execution();
-        execution.setStrategyInstanceId(999L);
-        when(roundMapper.selectById(10L)).thenReturn(round);
-        when(executionRecordService.find(3L, "long-key")).thenReturn(execution);
+    void rejectsEveryMismatchedExecutionIdentity() {
+        assertRejected(execution -> execution.setCredentialId(999L));
+        assertRejected(execution -> execution.setStrategyId(999L));
+        assertRejected(execution -> execution.setStrategyInstanceId(999L));
+        assertRejected(execution -> execution.setSymbol("ETHUSDT"));
+        assertRejected(execution -> execution.setOperationType("CLOSE"));
+        assertRejected(execution -> execution.setIdempotencyKey("other-key"));
+        assertRejected(execution -> execution.setClientOrderId("other-client"));
+    }
 
-        assertThrows(QuantStrategyHedgeExecutionLinkService.ExecutionLinkConflictException.class,
-            () -> service.attachConfirmedOrder(10L, "LONG", 4));
-        verify(roundMapper, never()).attachLongExecutionOrder(any(), any(), any(), any(), any(), any());
+    @Test
+    void rejectsUnknownOrUnconfirmedExecutionWithoutLinking() {
+        assertRejected(execution -> execution.setExecutionStatus("UNKNOWN"));
+        assertRejected(execution -> execution.setExecutionStatus("PENDING"));
+        assertRejected(execution -> execution.setExecutionStatus("FAILED"));
+        assertRejected(execution -> execution.setExchangeOrderId(null));
     }
 
     @Test
@@ -75,6 +82,31 @@ class QuantStrategyHedgeExecutionLinkServiceTest {
 
         assertDoesNotThrow(() -> service.attachConfirmedOrder(10L, "LONG", 4));
         verify(roundMapper, never()).attachLongExecutionOrder(any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void rejectsDifferentOrderWhenLegAlreadyLinked() {
+        QuantStrategyHedgeRound round = round();
+        round.setLongOrderId(89L);
+        when(roundMapper.selectById(10L)).thenReturn(round);
+        when(executionRecordService.find(3L, "long-key")).thenReturn(execution());
+
+        assertThrows(QuantStrategyHedgeExecutionLinkService.ExecutionLinkConflictException.class,
+            () -> service.attachConfirmedOrder(10L, "LONG", 4));
+        verify(roundMapper, never()).attachLongExecutionOrder(any(), any(), any(), any(), any(), any());
+    }
+
+    private void assertRejected(Consumer<QuantExecutionRecord> mutation) {
+        QuantStrategyHedgeRound round = round();
+        QuantExecutionRecord execution = execution();
+        mutation.accept(execution);
+        when(roundMapper.selectById(10L)).thenReturn(round);
+        when(executionRecordService.find(3L, "long-key")).thenReturn(execution);
+
+        assertThrows(QuantStrategyHedgeExecutionLinkService.ExecutionLinkConflictException.class,
+            () -> service.attachConfirmedOrder(10L, "LONG", 4));
+        verify(roundMapper, never()).attachLongExecutionOrder(any(), any(), any(), any(), any(), any());
+        reset(roundMapper, executionRecordService);
     }
 
     private QuantStrategyHedgeRound round() {
