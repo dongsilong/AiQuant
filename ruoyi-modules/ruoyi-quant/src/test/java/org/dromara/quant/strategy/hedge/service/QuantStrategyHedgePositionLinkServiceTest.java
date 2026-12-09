@@ -1,5 +1,8 @@
 package org.dromara.quant.strategy.hedge.service;
 
+import org.apache.ibatis.builder.MapperBuilderAssistant;
+import org.apache.ibatis.session.Configuration;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import org.dromara.quant.execution.mapper.StrategyFillAllocationMapper;
 import org.dromara.quant.order.domain.QuantOrder;
 import org.dromara.quant.order.mapper.QuantOrderMapper;
@@ -30,6 +33,7 @@ class QuantStrategyHedgePositionLinkServiceTest {
 
     @org.junit.jupiter.api.BeforeEach
     void prepareExecutedOrderQuantity() {
+        TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new Configuration(), ""), QuantOrder.class);
         when(orderMapper.selectOne(any())).thenReturn(order("1.25"));
     }
 
