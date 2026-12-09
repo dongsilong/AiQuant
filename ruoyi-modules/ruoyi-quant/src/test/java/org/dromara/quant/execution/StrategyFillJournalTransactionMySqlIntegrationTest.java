@@ -113,7 +113,7 @@ class StrategyFillJournalTransactionMySqlIntegrationTest {
         orders = mock(QuantOrderMapper.class);
         when(orders.selectOne(any(LambdaQueryWrapper.class))).thenReturn(order);
 
-        allocationService = new StrategyFillAllocationService(allocations, intents);
+        allocationService = new StrategyFillAllocationService(allocations, intents, orders);
         var tradeConfiguration = new MybatisConfiguration(
             new Environment("quant-trade-mysql-test", new SpringManagedTransactionFactory(), dataSource));
         tradeConfiguration.addMapper(QuantTradeMapper.class);
