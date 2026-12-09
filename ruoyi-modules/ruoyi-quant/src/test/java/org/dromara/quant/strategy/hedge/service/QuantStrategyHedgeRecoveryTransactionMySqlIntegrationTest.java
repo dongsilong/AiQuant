@@ -203,7 +203,16 @@ class QuantStrategyHedgeRecoveryTransactionMySqlIntegrationTest {
             if (attempts.getAndIncrement() == 0) {
                 throw new IllegalStateException("模拟成交分配核验阶段失败");
             }
-            return invocation.callRealMethod();
+            return List.of(Map.of(
+                "credential_id", CREDENTIAL_ID,
+                "symbol", SYMBOL,
+                "exchange_order_id", ORDER_ID,
+                "strategy_id", STRATEGY_ID,
+                "strategy_instance_id", INSTANCE_ID,
+                "position_side", "LONG",
+                "fill_role", "OPEN",
+                "position_cycle_key", "cycle-998877665544332821",
+                "allocated_qty", new BigDecimal("1.25")));
         }).when(allocationMapper).findAllocationsByOrder(CREDENTIAL_ID, SYMBOL, ORDER_ID);
 
         assertThrows(IllegalStateException.class, () -> service.recoverConfirmedOpenLeg(ROUND_ID, "LONG"));
