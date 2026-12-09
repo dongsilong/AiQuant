@@ -16,10 +16,6 @@ public interface StrategyRuntimeExtension extends StrategyPlugin {
     boolean ensureRuntime(QuantStrategyInstance instance, QuantStrategy strategy, Map<String, Object> params);
 
     /**
-     * 公共 Runtime 已完成账户、策略、交易对和实例准入判断后，将权限边界传递给扩展。
-     * 禁止新开仓时，扩展必须显式实现保护模式；默认拒绝，不能回退到普通开仓路径。
-     */
-    /**
      * 是否具备持续管理已有持仓的完整能力，包括保护、对账和恢复。
      * 默认不具备；只有完整实现该链路的生产扩展才能显式声明支持。
      */
@@ -27,6 +23,10 @@ public interface StrategyRuntimeExtension extends StrategyPlugin {
         return false;
     }
 
+    /**
+     * 公共 Runtime 已完成账户、策略、交易对和实例准入判断后，将权限边界传递给扩展。
+     * 禁止新开仓时，扩展必须显式实现保护模式；默认拒绝，不能回退到普通开仓路径。
+     */
     default boolean ensureRuntime(QuantStrategyInstance instance, QuantStrategy strategy,
                                   Map<String, Object> params, RuntimeAdmission admission) {
         if (admission == null || !admission.allowPositionManagement() || !supportsPositionManagement()) {
