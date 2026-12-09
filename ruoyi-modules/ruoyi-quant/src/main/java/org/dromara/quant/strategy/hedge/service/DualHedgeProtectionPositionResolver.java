@@ -39,6 +39,15 @@ public class DualHedgeProtectionPositionResolver {
 
     @Transactional(rollbackFor = Exception.class)
     public ProtectionPosition requireProtectionPosition(Long roundId, String legKey) {
+        return resolve(roundId, legKey, false);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public ProtectionPosition requireProtectionPositionForRecovery(Long roundId, String legKey) {
+        return resolve(roundId, legKey, true);
+    }
+
+    private ProtectionPosition resolve(Long roundId, String legKey, boolean allowProtectionRecovery) {
         if (roundId == null || !("LONG".equals(legKey) || "SHORT".equals(legKey))) {
             throw new IllegalArgumentException("双向策略保护缺少有效轮次或持仓腿");
         }
@@ -63,8 +72,13 @@ public class DualHedgeProtectionPositionResolver {
             || state.getPositionQty() == null || state.getPositionQty().signum() <= 0
             || state.getFrozenStopLossRatio() == null || state.getFrozenStopLossRatio().signum() <= 0
             || state.getFrozenStopLossRatio().compareTo(BigDecimal.ONE) >= 0
-            || Boolean.TRUE.equals(state.getRecoveryRequired()) || Boolean.TRUE.equals(state.getUnsafeRecovery())
-            || Boolean.TRUE.equals(state.getProtectionRecoveryRequired()) || Boolean.TRUE.equals(state.getProtectionUnsafeRecovery())) {
+            || Boolean.TRUE.equals(state.getOtherRecoveryRequired()) || Boolean.TRUE.equals(state.getOtherUnsafeRecovery())
+            || Boolean.TRUE.equals(state.getUnsafeRecovery())
+            || Boolean.TRUE.equals(state.getProtectionUnsafeRecovery())
+            || (!allowProtectionRecovery && Boolean.TRUE.equals(state.getRecoveryRequired()))
+            || (allowProtectionRecovery && Boolean.TRUE.equals(state.getRecoveryRequired())
+                && !Boolean.TRUE.equals(state.getProtectionRecoveryRequired()))
+            || (!allowProtectionRecovery && Boolean.TRUE.equals(state.getProtectionRecoveryRequired()))) {
             throw new PositionConflictException(roundId, legKey, "策略持仓状态身份、周期、数量或恢复门禁不满足保护条件");
         }
 
