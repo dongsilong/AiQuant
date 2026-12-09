@@ -721,6 +721,7 @@ public class StrategyRuntimeService {
      * 只查询 ID、Runtime 版本和状态，不读取或加载 API Key/Secret。
      */
     public void refreshActiveRuntimeCredentialVersions() {
+        runtimeExtensionCoordinator.refreshCredentialVersions();
         Map<Long, Set<Long>> runtimeVersions = new HashMap<>();
         for (ActiveRuntime runtime : activeRuntimes.values()) {
             if (runtime != null && !runtime.closed && runtime.credential.getId() != null) {
