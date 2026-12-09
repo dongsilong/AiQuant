@@ -61,6 +61,21 @@ class StrategyPositionStateServiceTest {
     }
 
     @Test
+    void findByInstanceForUpdateUsesExplicitLegAndCurrentRowLock() {
+        when(mapper.selectOne(any())).thenReturn(null);
+
+        service.findByInstanceForUpdate(2L, "SHORT");
+
+        var query = org.mockito.ArgumentCaptor.forClass(com.baomidou.mybatisplus.core.conditions.Wrapper.class);
+        verify(mapper).selectOne(query.capture());
+        var wrapper = (com.baomidou.mybatisplus.core.conditions.AbstractWrapper<?, ?, ?>) query.getValue();
+        assertEquals(true, wrapper.getSqlSegment().contains("instance_id"));
+        assertEquals(true, wrapper.getSqlSegment().contains("leg_key"));
+        assertEquals(true, wrapper.getSqlSegment().endsWith("FOR UPDATE"));
+        assertEquals(true, wrapper.getParamNameValuePairs().containsValue("SHORT"));
+    }
+
+    @Test
     void legacyLookupDefaultsToSingleAndInvalidLegIsRejectedBeforeDatabaseAccess() {
         when(mapper.selectOne(any())).thenReturn(null);
         service.findByInstance(2L);
