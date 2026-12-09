@@ -31,6 +31,12 @@ public class StrategyRuntimeExtensionCoordinator {
         return plugin instanceof StrategyRuntimeExtension;
     }
 
+    /** 判断指定扩展实例是否已经拥有上下文；已接管实例不能被启动前事实门禁误停。 */
+    public boolean hasRuntimeContext(StrategyPlugin plugin, Long instanceId) {
+        return plugin instanceof StrategyRuntimeExtension extension && instanceId != null
+            && instanceContexts.containsKey(new RuntimeKey(extension, instanceId));
+    }
+
     public void validateRuntimeExtension(StrategyPlugin plugin, Map<String, Object> params) {
         requireExtension(plugin);
         plugin.validateConfig(params);
