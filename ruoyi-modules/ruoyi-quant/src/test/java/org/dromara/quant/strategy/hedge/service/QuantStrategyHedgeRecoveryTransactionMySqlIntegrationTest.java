@@ -1,6 +1,15 @@
 package org.dromara.quant.strategy.hedge.service;
 
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
+import org.apache.ibatis.session.Configuration;
+import org.dromara.quant.execution.ExecutionRecordService;
 import org.dromara.quant.execution.domain.QuantExecutionRecord;
+import org.dromara.quant.execution.mapper.StrategyFillAllocationMapper;
+import org.dromara.quant.order.domain.QuantOrder;
+import org.dromara.quant.order.mapper.QuantOrderMapper;
+import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
+import org.dromara.quant.runtime.service.StrategyPositionStateService;
 import org.dromara.quant.strategy.hedge.domain.QuantStrategyHedgeRound;
 import org.dromara.quant.strategy.hedge.mapper.QuantStrategyHedgeRoundMapper;
 import org.junit.jupiter.api.AfterEach;
@@ -16,7 +25,10 @@ import org.springframework.transaction.annotation.AnnotationTransactionAttribute
 import org.springframework.transaction.interceptor.TransactionInterceptor;
 
 import javax.sql.DataSource;
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -111,6 +123,15 @@ class QuantStrategyHedgeRecoveryTransactionMySqlIntegrationTest {
                 """, invocation.getArgument(3), invocation.getArgument(0),
                 invocation.getArgument(2), invocation.getArgument(1)));
 
+        when(roundMapper.attachLongPosition(anyLong(), anyLong(), anyLong(), anyInt(), any()))
+            .thenAnswer(invocation -> jdbc.update("""
+                UPDATE quant_strategy_hedge_round
+                SET long_position_id=?, version=version+1, updated_at=?
+                WHERE id=? AND version=? AND long_order_id=? AND long_leg_status='OPEN'
+                  AND long_position_id IS NULL
+                """, invocation.getArgument(1), invocation.getArgument(4), invocation.getArgument(0),
+                invocation.getArgument(3), invocation.getArgument(2)));
+
         execution = new QuantExecutionRecord();
         execution.setCredentialId(CREDENTIAL_ID);
         execution.setStrategyId(STRATEGY_ID);
@@ -123,19 +144,47 @@ class QuantStrategyHedgeRecoveryTransactionMySqlIntegrationTest {
         execution.setExecutionStatus("RECOVERED");
         execution.setExchangeOrderStatus("FILLED");
 
-        executionLink = mock(QuantStrategyHedgeExecutionLinkService.class);
-        when(executionLink.attachConfirmedOrder(eq(ROUND_ID), eq("LONG"), anyInt())).thenAnswer(invocation -> {
-            assertEquals(IDEMPOTENCY_KEY, jdbc.queryForObject(
-                "SELECT long_idempotency_key FROM quant_strategy_hedge_round WHERE id=?", String.class, ROUND_ID));
-            assertEquals(CLIENT_ORDER_ID, jdbc.queryForObject(
-                "SELECT long_client_order_id FROM quant_strategy_hedge_round WHERE id=?", String.class, ROUND_ID));
-            assertEquals(1, roundMapper.attachLongExecutionOrder(ROUND_ID, ORDER_ID, IDEMPOTENCY_KEY,
-                CLIENT_ORDER_ID, invocation.getArgument(2), LocalDateTime.now()));
-            return execution;
-        });
+        var executionRecordService = mock(ExecutionRecordService.class);
+        when(executionRecordService.find(CREDENTIAL_ID, IDEMPOTENCY_KEY)).thenReturn(execution);
+        executionLink = new QuantStrategyHedgeExecutionLinkService(roundMapper, executionRecordService);
+
+        TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new Configuration(), ""), QuantOrder.class);
+        var orderMapper = mock(QuantOrderMapper.class);
+        var order = new QuantOrder();
+        order.setCredentialId(CREDENTIAL_ID);
+        order.setStrategyId(STRATEGY_ID);
+        order.setStrategyInstanceId(INSTANCE_ID);
+        order.setSymbol(SYMBOL);
+        order.setExchangeOrderId(ORDER_ID);
+        order.setExecutedQuantity(new BigDecimal("1.25"));
+        when(orderMapper.selectOne(any())).thenReturn(order);
+
+        var positionStateService = mock(StrategyPositionStateService.class);
+        var positionState = new QuantStrategyPositionState();
+        positionState.setInstanceId(INSTANCE_ID);
+        positionState.setLegKey("LONG");
+        positionState.setPositionId(POSITION_ID);
+        positionState.setPositionCycleKey("cycle-998877665544332821");
+        positionState.setDirection("LONG");
+        positionState.setStatus("OPEN");
+        positionState.setPositionQty(new BigDecimal("1.25"));
+        when(positionStateService.findByInstanceForUpdate(INSTANCE_ID, "LONG")).thenReturn(positionState);
+
+        var allocationMapper = mock(StrategyFillAllocationMapper.class);
+        when(allocationMapper.findAllocationsByOrder(CREDENTIAL_ID, SYMBOL, ORDER_ID)).thenReturn(List.of(Map.of(
+            "credential_id", CREDENTIAL_ID,
+            "symbol", SYMBOL,
+            "exchange_order_id", ORDER_ID,
+            "strategy_id", STRATEGY_ID,
+            "strategy_instance_id", INSTANCE_ID,
+            "position_side", "LONG",
+            "fill_role", "OPEN",
+            "position_cycle_key", "cycle-998877665544332821",
+            "allocated_qty", new BigDecimal("1.25"))));
+        positionLink = new QuantStrategyHedgePositionLinkService(
+            roundMapper, positionStateService, allocationMapper, orderMapper);
 
         roundService = mock(QuantStrategyHedgeRoundService.class);
-        positionLink = mock(QuantStrategyHedgePositionLinkService.class);
         service = transactionalProxy(new QuantStrategyHedgeRecoveryService(
             roundMapper, executionLink, roundService, positionLink));
     }
