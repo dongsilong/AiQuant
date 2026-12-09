@@ -20,6 +20,14 @@ import java.util.Optional;
 public interface DualHedgeStrategyPlugin extends StrategyRuntimeExtension {
 
     /**
+     * 双向策略必须在首次接管前核对双腿持仓、未结束轮次和未决执行事实。
+     * 不提供默认放行实现，避免双向插件绕过恢复准入。
+     */
+    @Override
+    Optional<RuntimeAdmission> inspectRuntimeAdmission(Long instanceId, boolean tradingAllowed);
+
+
+    /**
      * 基于同一份实时行情快照计算双腿开仓信号。
      */
     Optional<DualHedgeSlopeSignalEvaluator.LiveEvaluation> evaluateDualEntry(
