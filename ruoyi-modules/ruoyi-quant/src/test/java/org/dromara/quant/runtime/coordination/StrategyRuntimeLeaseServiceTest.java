@@ -156,13 +156,15 @@ class StrategyRuntimeLeaseServiceTest {
         StrategyRuntimeLeaseMapper mapper = mock(StrategyRuntimeLeaseMapper.class);
         var service = new StrategyRuntimeLeaseService(mapper, new QuantProperties());
         when(mapper.acquireOrRenew(eq(1L), eq(99L), eq("BTCUSDT"), eq("COMPUTE"), eq(77L),
-            anyString(), anyInt(), eq(CREDENTIAL_RUNTIME_VERSION))).thenReturn(1, 0);
+            anyString(), anyInt(), eq(CREDENTIAL_RUNTIME_VERSION))).thenReturn(1, 1, 0);
         when(mapper.currentEpoch(eq(1L), eq(99L), eq("BTCUSDT"), eq("COMPUTE"), eq(77L),
-            anyString(), eq(CREDENTIAL_RUNTIME_VERSION))).thenReturn(5L);
+            anyString(), eq(CREDENTIAL_RUNTIME_VERSION))).thenReturn(5L, 6L);
 
         var lease = service.acquireComputeLease(1L, 77L, 99L, "btcusdt", CREDENTIAL_RUNTIME_VERSION);
         assertNotNull(lease);
         assertTrue(lease.isValid());
+        lease.requireCurrent();
+        assertTrue(lease.renew());
         lease.requireCurrent();
         assertFalse(lease.renew());
         assertFalse(lease.isValid());
@@ -180,14 +182,16 @@ class StrategyRuntimeLeaseServiceTest {
         StrategyRuntimeLeaseMapper mapper = mock(StrategyRuntimeLeaseMapper.class);
         var service = new StrategyRuntimeLeaseService(mapper, new QuantProperties());
         when(mapper.acquireOrRenew(eq(1L), eq(99L), eq("BTCUSDT"), eq("COMPUTE"), eq(77L),
-            anyString(), anyInt(), eq(CREDENTIAL_RUNTIME_VERSION))).thenReturn(1, 0);
+            anyString(), anyInt(), eq(CREDENTIAL_RUNTIME_VERSION))).thenReturn(1, 1, 0);
         when(mapper.currentEpoch(eq(1L), eq(99L), eq("BTCUSDT"), eq("COMPUTE"), eq(77L),
-            anyString(), eq(CREDENTIAL_RUNTIME_VERSION))).thenReturn(5L);
+            anyString(), eq(CREDENTIAL_RUNTIME_VERSION))).thenReturn(5L, 6L);
         var context = new org.dromara.quant.strategy.StrategyRuntimeInstanceContext(1L, 99L, 10L);
         var lease = service.acquireComputeLease(1L, 77L, 99L, "BTCUSDT", CREDENTIAL_RUNTIME_VERSION);
         assertNotNull(lease);
         context.registerEntryLease(lease);
 
+        assertTrue(context.canOpenEntries());
+        assertTrue(context.renewEntryLeases());
         assertTrue(context.canOpenEntries());
         assertFalse(context.renewEntryLeases());
         assertFalse(context.canOpenEntries());
