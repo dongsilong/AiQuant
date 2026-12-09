@@ -212,11 +212,6 @@ public final class KlineSlopeRateStrategy implements StrategyPlugin {
         return entryPrice.divide(denominator, 16, RoundingMode.HALF_UP);
     }
 
-    private static BigDecimal protectionPrice(BigDecimal entryPrice, String direction, BigDecimal returnRate, int leverage, Map<String, Object> params) {
-        return markPriceProtection(params) ? priceForMarkReturn(entryPrice, direction, returnRate, leverage)
-            : priceForReturn(entryPrice, direction, returnRate, leverage);
-    }
-
     /**
      * 本地退出与交易所保护共享单调台阶，历史高水位不因回撤降低。
      */
