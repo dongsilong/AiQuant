@@ -252,12 +252,11 @@ class DualHedgeStrategyPluginContractTest {
         Consumer<ExchangeGateway.MarketEvent>[] eventConsumer = new Consumer[1];
         @SuppressWarnings("unchecked")
         Consumer<Boolean>[] healthConsumer = new Consumer[1];
-        when(hub.subscribe(eq("TESTNET"), eq("BTCUSDT"), eq("15m"), any(), any()))
-            .thenAnswer(invocation -> {
-                eventConsumer[0] = invocation.getArgument(3);
-                healthConsumer[0] = invocation.getArgument(4);
-                return () -> { };
-            });
+        doAnswer(invocation -> {
+            eventConsumer[0] = invocation.getArgument(3);
+            healthConsumer[0] = invocation.getArgument(4);
+            return () -> { };
+        }).when(hub).subscribe(eq("TESTNET"), eq("BTCUSDT"), eq("15m"), any(), any());
         DualHedgeMarketDataSubscription marketData = new DualHedgeMarketDataSubscription(hub);
         StrategyRuntimeInstanceContext context = new StrategyRuntimeInstanceContext(111L, 211L, 311L);
         List<ExchangeGateway.MarketEvent> received = new java.util.ArrayList<>();
