@@ -255,7 +255,7 @@ class DualHedgeStrategyPluginContractTest {
         doAnswer(invocation -> {
             eventConsumer[0] = invocation.getArgument(3);
             healthConsumer[0] = invocation.getArgument(4);
-            return () -> { };
+            return (AutoCloseable) () -> { };
         }).when(hub).subscribe(eq("TESTNET"), eq("BTCUSDT"), eq("15m"), any(), any());
         DualHedgeMarketDataSubscription marketData = new DualHedgeMarketDataSubscription(hub);
         StrategyRuntimeInstanceContext context = new StrategyRuntimeInstanceContext(111L, 211L, 311L);
