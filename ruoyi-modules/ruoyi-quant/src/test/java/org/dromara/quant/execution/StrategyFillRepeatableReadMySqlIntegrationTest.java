@@ -36,6 +36,11 @@ class StrategyFillRepeatableReadMySqlIntegrationTest {
     private static final String SYMBOL = "BTCUSDT";
     private static final long JOURNAL_TRADE_ID = 998877665544332801L;
     private static final long ALLOCATION_TRADE_ID = 998877665544332802L;
+    private static final long LOCK_TEST_CREDENTIAL_ID = 998877665544332810L;
+    private static final long LOCK_TEST_ORDER_ID = 998877665544332811L;
+    private static final long LOCK_TEST_TRADE_ID = 998877665544332812L;
+    private static final long LOCK_TEST_STRATEGY_ID = 998877665544332813L;
+    private static final long LOCK_TEST_INSTANCE_ID = 998877665544332814L;
 
     private DataSource dataSource;
     private JdbcTemplate jdbc;
@@ -81,6 +86,10 @@ class StrategyFillRepeatableReadMySqlIntegrationTest {
                 CREDENTIAL_ID, SYMBOL, JOURNAL_TRADE_ID);
             jdbc.update("DELETE FROM quant_strategy_fill_allocation WHERE credential_id=? AND symbol=? AND exchange_trade_id=?",
                 CREDENTIAL_ID, SYMBOL, ALLOCATION_TRADE_ID);
+            jdbc.update("DELETE FROM quant_strategy_fill_allocation WHERE credential_id=? AND symbol=? AND exchange_trade_id=?",
+                LOCK_TEST_CREDENTIAL_ID, SYMBOL, LOCK_TEST_TRADE_ID);
+            jdbc.update("DELETE FROM quant_order WHERE credential_id=? AND symbol=? AND exchange_order_id=?",
+                LOCK_TEST_CREDENTIAL_ID, SYMBOL, LOCK_TEST_ORDER_ID);
         }
     }
 
@@ -148,6 +157,84 @@ class StrategyFillRepeatableReadMySqlIntegrationTest {
             winnerCommitted.countDown();
             executor.shutdownNow();
         }
+    }
+
+    @Test
+    void positionBindingWaitsForFillAllocationAndReadsCommittedQuantityUnderRepeatableRead() throws Exception {
+        jdbc.update("DELETE FROM quant_strategy_fill_allocation WHERE credential_id=? AND symbol=? AND exchange_trade_id=?",
+            LOCK_TEST_CREDENTIAL_ID, SYMBOL, LOCK_TEST_TRADE_ID);
+        jdbc.update("DELETE FROM quant_order WHERE credential_id=? AND symbol=? AND exchange_order_id=?",
+            LOCK_TEST_CREDENTIAL_ID, SYMBOL, LOCK_TEST_ORDER_ID);
+        jdbc.update("""
+            INSERT INTO quant_order
+              (id, credential_id, strategy_id, strategy_instance_id, symbol, exchange_order_id, executed_quantity)
+            VALUES (?, ?, ?, ?, ?, ?, 0)
+            """, LOCK_TEST_ORDER_ID, LOCK_TEST_CREDENTIAL_ID, LOCK_TEST_STRATEGY_ID,
+            LOCK_TEST_INSTANCE_ID, SYMBOL, LOCK_TEST_ORDER_ID);
+
+        var allocationLocked = new CountDownLatch(1);
+        var releaseAllocation = new CountDownLatch(1);
+        var snapshotEstablished = new CountDownLatch(1);
+        var bindingAttempted = new CountDownLatch(1);
+        var executor = Executors.newFixedThreadPool(2);
+        try {
+            var allocation = executor.submit(() -> repeatableRead.execute(status -> {
+                jdbc.queryForObject("""
+                    SELECT id FROM quant_order
+                    WHERE credential_id=? AND symbol=? AND exchange_order_id=? FOR UPDATE
+                    """, Long.class, LOCK_TEST_CREDENTIAL_ID, SYMBOL, LOCK_TEST_ORDER_ID);
+                allocationLocked.countDown();
+                await(releaseAllocation);
+                jdbc.update("UPDATE quant_order SET executed_quantity=? WHERE id=?",
+                    new BigDecimal("1.25000000"), LOCK_TEST_ORDER_ID);
+                insertLockTestAllocation();
+                return null;
+            }));
+
+            assertTrue(allocationLocked.await(10, TimeUnit.SECONDS));
+            var positionBinding = executor.submit(() -> repeatableRead.execute(status -> {
+                assertEquals(0L, jdbc.queryForObject("""
+                    SELECT COUNT(*) FROM quant_strategy_fill_allocation
+                    WHERE credential_id=? AND symbol=? AND exchange_order_id=?
+                    """, Long.class, LOCK_TEST_CREDENTIAL_ID, SYMBOL, LOCK_TEST_ORDER_ID));
+                snapshotEstablished.countDown();
+                bindingAttempted.countDown();
+                BigDecimal executedQuantity = jdbc.queryForObject("""
+                    SELECT executed_quantity FROM quant_order
+                    WHERE credential_id=? AND symbol=? AND exchange_order_id=? FOR UPDATE
+                    """, BigDecimal.class, LOCK_TEST_CREDENTIAL_ID, SYMBOL, LOCK_TEST_ORDER_ID);
+                var fills = allocations.findAllocationsByOrder(LOCK_TEST_CREDENTIAL_ID, SYMBOL, LOCK_TEST_ORDER_ID);
+                BigDecimal allocatedQuantity = fills.stream()
+                    .map(row -> (BigDecimal) row.get("allocated_qty"))
+                    .reduce(BigDecimal.ZERO, BigDecimal::add);
+                assertEquals(0, executedQuantity.compareTo(allocatedQuantity),
+                    "position binding must see all committed fill allocations after the order lock is released");
+                return fills.size();
+            }));
+
+            assertTrue(snapshotEstablished.await(10, TimeUnit.SECONDS));
+            assertTrue(bindingAttempted.await(10, TimeUnit.SECONDS));
+            Thread.sleep(200);
+            assertFalse(positionBinding.isDone(),
+                "position binding must wait while the fill allocation transaction owns the quant_order row");
+            releaseAllocation.countDown();
+            allocation.get(10, TimeUnit.SECONDS);
+            assertEquals(1, positionBinding.get(10, TimeUnit.SECONDS));
+        } finally {
+            releaseAllocation.countDown();
+            executor.shutdownNow();
+            jdbc.update("DELETE FROM quant_strategy_fill_allocation WHERE credential_id=? AND symbol=? AND exchange_trade_id=?",
+                LOCK_TEST_CREDENTIAL_ID, SYMBOL, LOCK_TEST_TRADE_ID);
+            jdbc.update("DELETE FROM quant_order WHERE credential_id=? AND symbol=? AND exchange_order_id=?",
+                LOCK_TEST_CREDENTIAL_ID, SYMBOL, LOCK_TEST_ORDER_ID);
+        }
+    }
+
+    private void insertLockTestAllocation() {
+        allocations.insertAllocation(LOCK_TEST_CREDENTIAL_ID, SYMBOL, LOCK_TEST_TRADE_ID, LOCK_TEST_ORDER_ID,
+            LOCK_TEST_STRATEGY_ID, LOCK_TEST_INSTANCE_ID, "BUY", "LONG", "OPEN", "cycle-lock-test",
+            new BigDecimal("1.25000000"), new BigDecimal("100.00000000"), BigDecimal.ZERO,
+            "USDT", BigDecimal.ZERO, LocalDateTime.of(2026, 12, 9, 0, 0));
     }
 
     private StrategyFillJournalRecord journalRecord(long id) {
