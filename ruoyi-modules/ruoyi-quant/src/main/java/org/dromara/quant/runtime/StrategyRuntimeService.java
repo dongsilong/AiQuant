@@ -1682,18 +1682,23 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         }
 
         StrategyPlugin plugin = pluginRegistry.require(strategy.getPluginCode());
+        boolean tradingAllowed =
+            "RUNNING".equals(instance.getStatus()) && "1".equals(strategy.getStatus())
+                && "0".equals(strategySymbol.getStatus()) && !Boolean.FALSE.equals(strategySymbol.getRuntimeEnabled())
+                && "0".equals(credential.getStatus()) && "0".equals(symbol.getStatus())
+                && (!"PAPER".equalsIgnoreCase(credential.getRunMode()) || properties.getPaper().isEnabled());
+
         if (runtimeExtensionCoordinator.isRuntimeExtension(plugin)) {
             Map<String, Object> params = mergedParams(strategy, strategySymbol);
             runtimeExtensionCoordinator.validateRuntimeExtension(plugin, params);
-            return runtimeExtensionCoordinator.ensureRuntime(plugin, instance, strategy, params);
+            return runtimeExtensionCoordinator.ensureRuntime(plugin, instance, strategy, params,
+                new StrategyRuntimeExtension.RuntimeAdmission(tradingAllowed, true));
         }
 
         QuantStrategyPositionState existingState = stateService.findByInstance(instance.getId());
         boolean hasOpenPosition =
                             existingState != null && !"CLOSED".equals(existingState.getStatus()) && ((existingState.getPositionQty() != null && existingState.getPositionQty().signum() > 0) || existingState.getPendingAction() != null || "PROTECTION_CLEANUP".equals(existingState.getStatus()));
 
-        boolean tradingAllowed =
-         "RUNNING".equals(instance.getStatus()) && "1".equals(strategy.getStatus()) && "0".equals(strategySymbol.getStatus()) && !Boolean.FALSE.equals(strategySymbol.getRuntimeEnabled()) && "0".equals(credential.getStatus()) && "0".equals(symbol.getStatus()) && (!"PAPER".equalsIgnoreCase(credential.getRunMode()) || properties.getPaper().isEnabled());
 
         if (!hasOpenPosition && !tradingAllowed) {
             stopInactiveRuntime(instance.getId());
