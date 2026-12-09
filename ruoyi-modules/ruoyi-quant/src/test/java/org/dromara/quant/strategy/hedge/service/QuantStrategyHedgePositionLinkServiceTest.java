@@ -125,6 +125,8 @@ class QuantStrategyHedgePositionLinkServiceTest {
             .thenReturn(List.of(allocation("LONG", "cycle-long", 201L)));
 
         assertDoesNotThrow(() -> service.attachConfirmedPosition(1L, "LONG", 4));
+        round.setVersion(5);
+        assertDoesNotThrow(() -> service.attachConfirmedPosition(1L, "LONG", 4));
         verify(roundMapper, never()).attachLongPosition(anyLong(), anyLong(), anyLong(), anyInt(), any());
 
         round.setLongPositionId(999L);
