@@ -21,6 +21,13 @@ class KlineSlopeRateStrategyTest {
     }
 
     @Test
+    void exposesFrozenProtectionRequirementsAndInitialTakeProfitQuantity() {
+        assertTrue(strategy.requiresFrozenProtectionFacts());
+        assertEquals(0, new BigDecimal("1.00").compareTo(
+            strategy.initialTakeProfitTargetQuantity(new BigDecimal("2.00"), Map.of())));
+    }
+
+    @Test
     void declaresOneReferenceKlineForSlopeCalculation() {
         assertEquals(1, strategy.referenceKlineLookbackBars(Map.of()));
     }
