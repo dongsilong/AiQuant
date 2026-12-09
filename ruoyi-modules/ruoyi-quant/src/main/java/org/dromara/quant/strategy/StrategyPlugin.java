@@ -106,6 +106,12 @@ public interface StrategyPlugin {
     /** 返回新周期冻结的策略硬止损比例；null 表示使用 Runtime 通用硬止损配置。 */
     default java.math.BigDecimal frozenStopLossRatio(Map<String, Object> params) { return null; }
 
+    /** 开仓前是否必须完成交易所遗留保护单清理证明。 */
+    default boolean requiresEntryProtectionCleanup() { return false; }
+
+    /** 确认开仓后是否立即执行一次本地退出评估。 */
+    default boolean evaluateExitAfterOpen() { return false; }
+
     /** 当前策略是否维护单调递增的持仓保护阶梯。 */
     default boolean supportsStepProtection(Map<String, Object> params) { return false; }
 
