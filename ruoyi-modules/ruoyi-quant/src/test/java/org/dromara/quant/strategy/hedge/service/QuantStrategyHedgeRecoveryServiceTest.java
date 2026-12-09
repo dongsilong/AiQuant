@@ -43,7 +43,9 @@ class QuantStrategyHedgeRecoveryServiceTest {
         var linked = round(5, "SHORT", "ACCEPTED", 89L);
         var opened = round(6, "SHORT", "OPEN", 89L);
         when(roundMapper.selectById(10L)).thenReturn(before, linked, opened);
-        when(executionLink.attachConfirmedOrder(10L, "SHORT", 4)).thenReturn(execution("RECOVERED", "CANCELED"));
+        var shortExecution = execution("RECOVERED", "CANCELED");
+        shortExecution.setExchangeOrderId(89L);
+        when(executionLink.attachConfirmedOrder(10L, "SHORT", 4)).thenReturn(shortExecution);
 
         service.recoverConfirmedOpenLeg(10L, "SHORT");
 
