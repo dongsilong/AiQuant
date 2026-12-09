@@ -7,6 +7,7 @@ import org.springframework.stereotype.Component;
 
 import java.util.Locale;
 import java.util.Objects;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
 /**
@@ -39,8 +40,15 @@ public final class DualHedgeMarketDataSubscription {
             default -> throw new IllegalArgumentException("双向策略行情订阅运行环境不受支持: " + runMode);
         };
         String normalizedSymbol = symbol.trim().toUpperCase(Locale.ROOT);
+        AtomicBoolean streamHealthy = new AtomicBoolean();
         AutoCloseable subscription = marketStreamHub.subscribe(
-            normalizedMode, normalizedSymbol, INTERVAL, listener, health);
+            normalizedMode, normalizedSymbol, INTERVAL,
+            event -> {
+                if (streamHealthy.get() && event != null && !event.replay() && !event.stale()) {
+                    listener.accept(event);
+                }
+            },
+            streamHealthy::set);
         try {
             context.register(subscription);
         } catch (RuntimeException ex) {
