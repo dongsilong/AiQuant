@@ -28,11 +28,19 @@ public interface QuantStrategyHedgeRoundMapper extends BaseMapper<QuantStrategyH
         SET long_leg_status = #{legStatus},
             status = CASE
                 WHEN #{legStatus} = 'OPEN' AND short_leg_status = 'OPEN' THEN 'OPEN'
-                WHEN #{legStatus} IN ('OPEN', 'FAILED', 'UNKNOWN') OR short_leg_status IN ('OPEN', 'FAILED', 'UNKNOWN') THEN 'DEGRADED'
+                WHEN status = 'DEGRADED'
+                    OR #{legStatus} IN ('OPEN', 'FAILED', 'UNKNOWN')
+                    OR short_leg_status IN ('OPEN', 'FAILED', 'UNKNOWN') THEN 'DEGRADED'
                 ELSE 'OPENING'
             END,
             version = version + 1, updated_at = #{updatedAt}
         WHERE id = #{id} AND version = #{expectedVersion} AND status IN ('OPENING', 'DEGRADED')
+          AND (
+              (long_leg_status = 'NOT_STARTED' AND #{legStatus} = 'DISPATCHING')
+              OR (long_leg_status = 'DISPATCHING' AND #{legStatus} IN ('ACCEPTED', 'PARTIALLY_FILLED', 'OPEN', 'FAILED', 'UNKNOWN'))
+              OR (long_leg_status = 'ACCEPTED' AND #{legStatus} IN ('PARTIALLY_FILLED', 'OPEN', 'FAILED', 'UNKNOWN'))
+              OR (long_leg_status = 'PARTIALLY_FILLED' AND #{legStatus} IN ('OPEN', 'FAILED', 'UNKNOWN'))
+          )
         """)
     int updateLongLegStatus(@Param("id") Long id, @Param("legStatus") String legStatus,
                             @Param("expectedVersion") Integer expectedVersion, @Param("updatedAt") LocalDateTime updatedAt);
@@ -42,11 +50,19 @@ public interface QuantStrategyHedgeRoundMapper extends BaseMapper<QuantStrategyH
         SET short_leg_status = #{legStatus},
             status = CASE
                 WHEN #{legStatus} = 'OPEN' AND long_leg_status = 'OPEN' THEN 'OPEN'
-                WHEN #{legStatus} IN ('OPEN', 'FAILED', 'UNKNOWN') OR long_leg_status IN ('OPEN', 'FAILED', 'UNKNOWN') THEN 'DEGRADED'
+                WHEN status = 'DEGRADED'
+                    OR #{legStatus} IN ('OPEN', 'FAILED', 'UNKNOWN')
+                    OR long_leg_status IN ('OPEN', 'FAILED', 'UNKNOWN') THEN 'DEGRADED'
                 ELSE 'OPENING'
             END,
             version = version + 1, updated_at = #{updatedAt}
         WHERE id = #{id} AND version = #{expectedVersion} AND status IN ('OPENING', 'DEGRADED')
+          AND (
+              (short_leg_status = 'NOT_STARTED' AND #{legStatus} = 'DISPATCHING')
+              OR (short_leg_status = 'DISPATCHING' AND #{legStatus} IN ('ACCEPTED', 'PARTIALLY_FILLED', 'OPEN', 'FAILED', 'UNKNOWN'))
+              OR (short_leg_status = 'ACCEPTED' AND #{legStatus} IN ('PARTIALLY_FILLED', 'OPEN', 'FAILED', 'UNKNOWN'))
+              OR (short_leg_status = 'PARTIALLY_FILLED' AND #{legStatus} IN ('OPEN', 'FAILED', 'UNKNOWN'))
+          )
         """)
     int updateShortLegStatus(@Param("id") Long id, @Param("legStatus") String legStatus,
                              @Param("expectedVersion") Integer expectedVersion, @Param("updatedAt") LocalDateTime updatedAt);
