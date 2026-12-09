@@ -771,6 +771,15 @@ public class StrategyRuntimeService {
                 }
             }
         }
+        // 独立策略使用自己的持仓/执行事实，不一定在公共 PositionState 中留下记录。
+        for (Long instanceId : runtimeExtensionCoordinator.unresolvedInstanceIds()) {
+            if (discovered.add(instanceId)) {
+                QuantStrategyInstance instance = instanceMapper.selectById(instanceId);
+                if (instance != null) {
+                    instances.add(instance);
+                }
+            }
+        }
         log.debug("策略运行时监督任务发现运行/持仓保护实例数量={}", instances.size());
         Set<Long> activeIds = new HashSet<>();
         for (QuantStrategyInstance instance : instances) {
