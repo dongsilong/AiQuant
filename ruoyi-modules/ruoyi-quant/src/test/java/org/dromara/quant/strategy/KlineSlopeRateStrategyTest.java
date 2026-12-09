@@ -46,6 +46,27 @@ class KlineSlopeRateStrategyTest {
     }
 
     @Test
+    void freezesAndRestoresVersionedProtectionPolicyThroughPluginContract() {
+        Map<String, Object> configured = Map.of("localStopLossRate", 0.08d);
+        Map<String, Object> snapshot = strategy.snapshotPositionParams(configured);
+        assertEquals(3, strategy.protectionPolicyVersion(snapshot));
+        assertEquals(0, new BigDecimal("0.08").compareTo(strategy.frozenStopLossRatio(snapshot)));
+        assertTrue(strategy.usesUnifiedProtection(snapshot));
+        assertTrue(strategy.usesMarkPriceProtection(snapshot));
+
+        Map<String, Object> legacy = strategy.legacyPositionParams(snapshot);
+        assertTrue(!legacy.containsKey(KlineSlopeRateStrategy.PROTECTION_POLICY_VERSION_KEY));
+        assertEquals(null, strategy.protectionPolicyVersion(legacy));
+        assertTrue(!strategy.usesUnifiedProtection(legacy));
+    }
+
+    @Test
+    void rejectsUnknownFrozenProtectionPolicyVersion() {
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
+            () -> strategy.protectionPolicyVersion(Map.of(KlineSlopeRateStrategy.PROTECTION_POLICY_VERSION_KEY, 4)));
+    }
+
+    @Test
     void declaresOneReferenceKlineForSlopeCalculation() {
         assertEquals(1, strategy.referenceKlineLookbackBars(Map.of()));
     }
