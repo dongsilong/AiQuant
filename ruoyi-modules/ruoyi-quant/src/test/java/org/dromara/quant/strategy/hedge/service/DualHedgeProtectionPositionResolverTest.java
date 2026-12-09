@@ -81,6 +81,23 @@ class DualHedgeProtectionPositionResolverTest {
     }
 
     @Test
+    void recoveryResolverAllowsProtectionRecoveryButRejectsUnsafeRecovery() {
+        when(roundMapper.selectById(1L)).thenReturn(round());
+        var state = state("LONG", 101L, "long-cycle");
+        state.setProtectionRecoveryRequired(true);
+        state.setRecoveryRequired(true);
+        when(stateService.findByInstanceForUpdate(2L, "LONG")).thenReturn(state);
+        when(positionMapper.selectById(101L)).thenReturn(position("LONG"));
+
+        assertNotNull(resolver.requireProtectionPositionForRecovery(1L, "LONG"));
+
+        state.setProtectionUnsafeRecovery(true);
+        state.setUnsafeRecovery(true);
+        assertThrows(DualHedgeProtectionPositionResolver.PositionConflictException.class,
+            () -> resolver.requireProtectionPositionForRecovery(1L, "LONG"));
+    }
+
+    @Test
     void rejectsMissingFrozenMarginLossRatio() {
         when(roundMapper.selectById(1L)).thenReturn(round());
         var state = state("LONG", 101L, "long-cycle");
