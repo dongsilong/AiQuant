@@ -281,6 +281,69 @@ class DualHedgeStrategyPluginContractTest {
     }
 
     @Test
+    void snapshotSubscriptionCombinesSamePeriodKlineAndFreshMarkForBothLegs() {
+        MarketStreamHub hub = mock(MarketStreamHub.class);
+        @SuppressWarnings("unchecked")
+        Consumer<ExchangeGateway.MarketEvent>[] events = new Consumer[1];
+        @SuppressWarnings("unchecked")
+        Consumer<Boolean>[] health = new Consumer[1];
+        doAnswer(invocation -> {
+            events[0] = invocation.getArgument(3);
+            health[0] = invocation.getArgument(4);
+            return (AutoCloseable) () -> { };
+        }).when(hub).subscribe(eq("TESTNET"), eq("BTCUSDT"), eq("15m"), any(), any());
+        DualHedgeMarketDataSubscription subscription = new DualHedgeMarketDataSubscription(hub);
+        StrategyRuntimeInstanceContext context = new StrategyRuntimeInstanceContext(114L, 214L, 314L);
+        List<DualHedgeSlopeSignalEvaluator.MarketSnapshot> snapshots = new java.util.ArrayList<>();
+        subscription.subscribeSnapshots(context, "TESTNET", "BTCUSDT", snapshots::add, ignored -> { });
+        health[0].accept(true);
+
+        ExchangeGateway.Kline kline = new ExchangeGateway.Kline(KLINE_OPEN_TIME,
+            KLINE_OPEN_TIME.plusSeconds(15 * 60L), new BigDecimal("100"),
+            new BigDecimal("103"), new BigDecimal("99"), new BigDecimal("102"),
+            BigDecimal.ONE, false);
+        events[0].accept(new ExchangeGateway.MarketEvent("KLINE", "BTCUSDT", "15m",
+            null, kline, KLINE_OPEN_TIME, null, KLINE_OPEN_TIME, false));
+        assertTrue(snapshots.isEmpty());
+        events[0].accept(new ExchangeGateway.MarketEvent("MARK", "BTCUSDT", "15m",
+            new BigDecimal("102"), null, KLINE_OPEN_TIME.plusSeconds(60), null,
+            KLINE_OPEN_TIME.plusSeconds(60), false));
+        assertEquals(1, snapshots.size());
+        var evaluation = DualHedgeSlopeSignalEvaluator.evaluateLive(snapshots.get(0), Map.of()).orElseThrow();
+        var signal = evaluation.toSignal();
+        assertTrue(signal.openLong());
+        assertTrue(signal.openShort());
+        assertEquals(new BigDecimal("102"), signal.decisionPrice());
+        assertEquals(new BigDecimal("100"), signal.referenceOpenPrice());
+
+        ExchangeGateway.Kline nextKline = new ExchangeGateway.Kline(
+            KLINE_OPEN_TIME.plusSeconds(15 * 60L), KLINE_OPEN_TIME.plusSeconds(30 * 60L),
+            new BigDecimal("105"), new BigDecimal("106"), new BigDecimal("104"),
+            new BigDecimal("105"), BigDecimal.ONE, false);
+        events[0].accept(new ExchangeGateway.MarketEvent("KLINE", "BTCUSDT", "15m",
+            null, nextKline, nextKline.openTime(), null, nextKline.openTime(), false));
+        assertEquals(1, snapshots.size());
+        events[0].accept(new ExchangeGateway.MarketEvent("MARK", "BTCUSDT", "15m",
+            new BigDecimal("106"), null, nextKline.openTime().plusSeconds(1), null,
+            nextKline.openTime().plusSeconds(1), false));
+        assertEquals(2, snapshots.size());
+        assertEquals(new BigDecimal("105"), snapshots.get(1).klineOpenPrice());
+        assertEquals(new BigDecimal("106"), snapshots.get(1).markPrice());
+
+        health[0].accept(false);
+        events[0].accept(new ExchangeGateway.MarketEvent("MARK", "BTCUSDT", "15m",
+            new BigDecimal("107"), null, nextKline.openTime().plusSeconds(2), null,
+            nextKline.openTime().plusSeconds(2), false));
+        assertEquals(2, snapshots.size());
+        health[0].accept(true);
+        events[0].accept(new ExchangeGateway.MarketEvent("MARK", "BTCUSDT", "15m",
+            new BigDecimal("108"), null, nextKline.openTime().plusSeconds(3), null,
+            nextKline.openTime().plusSeconds(3), false));
+        assertEquals(3, snapshots.size());
+        context.close();
+    }
+
+    @Test
     void marketSubscriptionMapsPaperToLiveAndRejectsUnknownRunModes() throws Exception {
         MarketStreamHub hub = mock(MarketStreamHub.class);
         AutoCloseable subscription = mock(AutoCloseable.class);
