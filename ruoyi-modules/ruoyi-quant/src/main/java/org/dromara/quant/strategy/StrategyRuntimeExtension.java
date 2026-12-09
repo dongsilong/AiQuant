@@ -4,6 +4,7 @@ import org.dromara.quant.strategy.domain.QuantStrategy;
 import org.dromara.quant.strategy.domain.QuantStrategyInstance;
 
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 
 /**
@@ -42,6 +43,14 @@ public interface StrategyRuntimeExtension extends StrategyPlugin {
                                   Map<String, Object> params, RuntimeAdmission admission,
                                   StrategyRuntimeInstanceContext context) {
         return ensureRuntime(instance, strategy, params, admission);
+    }
+
+    /**
+     * 在首次创建实例上下文前，由扩展提供自己的只读事实准入决策。
+     * 默认扩展沿用公共交易开关；有策略专属恢复事实的扩展必须覆盖该方法。
+     */
+    default Optional<RuntimeAdmission> inspectRuntimeAdmission(Long instanceId, boolean tradingAllowed) {
+        return Optional.of(new RuntimeAdmission(tradingAllowed, true));
     }
 
     record RuntimeAdmission(boolean allowNewEntries, boolean allowPositionManagement) {
