@@ -62,7 +62,7 @@ public final class StrategyRuntimeInstanceContext implements AutoCloseable {
             leases = resources.stream().filter(EntryLease.class::isInstance)
                 .map(EntryLease.class::cast).collect(java.util.stream.Collectors.toCollection(ArrayList::new));
         }
-        boolean valid = !leases.isEmpty();
+        boolean valid = !entryLeaseRequired;
         for (EntryLease lease : leases) {
             try {
                 valid &= lease.renew();
