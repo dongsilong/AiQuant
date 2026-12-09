@@ -82,6 +82,18 @@ class DualHedgeProtectionPositionResolverTest {
     }
 
     @Test
+    void rejectsMissingFrozenMarginLossRatio() {
+        when(roundMapper.selectById(1L)).thenReturn(round());
+        var state = state("LONG", 101L, "long-cycle");
+        state.setFrozenStopLossRatio(null);
+        when(stateService.findByInstanceForUpdate(2L, "LONG")).thenReturn(state);
+
+        assertThrows(DualHedgeProtectionPositionResolver.PositionConflictException.class,
+            () -> resolver.requireProtectionPosition(1L, "LONG"));
+        verifyNoInteractions(positionMapper);
+    }
+
+    @Test
     void rejectsMismatchedCredentialSymbolOrPositionSide() {
         when(roundMapper.selectById(1L)).thenReturn(round());
         when(stateService.findByInstanceForUpdate(2L, "LONG")).thenReturn(state("LONG", 101L, "long-cycle"));
