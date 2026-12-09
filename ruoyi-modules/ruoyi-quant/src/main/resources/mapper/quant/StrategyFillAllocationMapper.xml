@@ -2,7 +2,8 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="org.dromara.quant.execution.mapper.StrategyFillAllocationMapper">
     <select id="findAllocationsByOrder" resultType="map" timeout="3"><![CDATA[SELECT credential_id, symbol, exchange_trade_id, exchange_order_id,
-       strategy_id, strategy_instance_id, position_side, fill_role, position_cycle_key
+       strategy_id, strategy_instance_id, position_side, fill_role, position_cycle_key,
+       allocated_qty
 FROM quant_strategy_fill_allocation
 WHERE credential_id=#{credentialId} AND symbol=#{symbol}
   AND exchange_order_id=#{orderId}
