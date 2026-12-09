@@ -6,10 +6,12 @@ import org.dromara.quant.execution.domain.QuantExecutionRecord;
 import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
 import org.dromara.quant.strategy.hedge.domain.QuantStrategyHedgeRound;
 import org.dromara.quant.strategy.hedge.service.QuantStrategyHedgeRoundService;
+import org.dromara.quant.strategy.StrategyRuntimeExtension;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.Optional;
 
 /**
  * 双向策略 Runtime 接管前的持仓、轮次和执行事实只读检查。
@@ -36,6 +38,18 @@ public class DualHedgeRuntimeAdmissionFactsService {
     ) {
         public boolean mayStartSignalCalculation() {
             return classification == Classification.CLEAR;
+        }
+
+        /** 将只读事实分类转换为最小Runtime权限；恢复和冲突状态不产生准入。 */
+        public Optional<StrategyRuntimeExtension.RuntimeAdmission> runtimeAdmission(boolean tradingAllowed) {
+            return switch (classification) {
+                case CLEAR -> tradingAllowed
+                    ? Optional.of(new StrategyRuntimeExtension.RuntimeAdmission(true, true))
+                    : Optional.empty();
+                case POSITION_MANAGEMENT_REQUIRED ->
+                    Optional.of(new StrategyRuntimeExtension.RuntimeAdmission(false, true));
+                case RECOVERY_REQUIRED, CONFLICT -> Optional.empty();
+            };
         }
     }
 
