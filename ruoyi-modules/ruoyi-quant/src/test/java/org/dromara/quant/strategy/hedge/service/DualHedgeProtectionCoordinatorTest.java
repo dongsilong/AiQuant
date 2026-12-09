@@ -37,11 +37,11 @@ class DualHedgeProtectionCoordinatorTest {
     @Test
     void keepsRoundBlockedWhenLongProtectionIsNotConfirmed() {
         var longPosition = position(11L, "LONG");
-        when(resolver.requirePosition(1L, "LONG")).thenReturn(longPosition);
+        when(resolver.requireProtectionPosition(1L, "LONG")).thenReturn(new DualHedgeProtectionPositionResolver.ProtectionPosition(longPosition, new BigDecimal("0.03")));
         when(protectionService.isHardStopWorking(3L, longPosition)).thenReturn(false);
 
         assertThrows(IllegalStateException.class,
-            () -> coordinator.ensureBothHardStops(1L, new BigDecimal("0.03"), true));
+            () -> coordinator.ensureBothHardStops(1L, true));
 
         verify(resolver, never()).requireProtectionPosition(1L, "SHORT");
         verify(protectionService, never()).ensureMarginHardStop(eq(3L), any(QuantPosition.class), any(BigDecimal.class), eq(true));
@@ -52,7 +52,7 @@ class DualHedgeProtectionCoordinatorTest {
         var longPosition = position(11L, "LONG");
         var shortPosition = position(12L, "SHORT");
         when(resolver.requirePosition(1L, "LONG")).thenReturn(longPosition);
-        when(resolver.requirePosition(1L, "SHORT")).thenReturn(shortPosition);
+        when(resolver.requireProtectionPosition(1L, "SHORT")).thenReturn(new DualHedgeProtectionPositionResolver.ProtectionPosition(shortPosition, new BigDecimal("0.03")));
         when(protectionService.isHardStopWorking(3L, longPosition)).thenReturn(true);
         when(protectionService.isHardStopWorking(3L, shortPosition)).thenReturn(false);
 
@@ -65,7 +65,7 @@ class DualHedgeProtectionCoordinatorTest {
         assertThrows(IllegalArgumentException.class,
             () -> coordinator.ensureBothHardStops(1L, new BigDecimal("0.03"), false));
         assertThrows(IllegalArgumentException.class,
-            () -> coordinator.ensureBothHardStops(1L, true));
+            () -> coordinator.ensureBothHardStops(null, true));
         verifyNoInteractions(resolver, protectionService);
     }
 
