@@ -536,6 +536,9 @@ public class TradingPreparationService {
      */
     public void remove(Long id) {
         invalidate(id);
+        String ownerKeyPrefix = id + ":";
+        runtimeOwners.keySet().stream().filter(key -> key.startsWith(ownerKeyPrefix))
+            .forEach(key -> runtimeOwners.computeIfPresent(key, (ignored, owners) -> null));
         states.entrySet().removeIf(entry -> entry.getValue().id.equals(id));
     }
 
