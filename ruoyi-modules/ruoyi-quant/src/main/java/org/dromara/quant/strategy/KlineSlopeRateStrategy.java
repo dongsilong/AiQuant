@@ -50,6 +50,37 @@ public final class KlineSlopeRateStrategy implements StrategyPlugin {
     }
 
     @Override
+    public Map<String, Object> snapshotPositionParams(Map<String, Object> params) {
+        Map<String, Object> snapshot = new java.util.LinkedHashMap<>(params);
+        snapshot.remove(PROTECTION_POLICY_VERSION_KEY);
+        snapshot.put(PROTECTION_POLICY_VERSION_KEY, 3);
+        return snapshot;
+    }
+
+    @Override
+    public Map<String, Object> legacyPositionParams(Map<String, Object> params) {
+        Map<String, Object> legacy = new java.util.LinkedHashMap<>(params);
+        legacy.remove(PROTECTION_POLICY_VERSION_KEY);
+        return legacy;
+    }
+
+    @Override
+    public Integer protectionPolicyVersion(Map<String, Object> params) {
+        if (params == null || !params.containsKey(PROTECTION_POLICY_VERSION_KEY)) {
+            return null;
+        }
+        String version = String.valueOf(params.get(PROTECTION_POLICY_VERSION_KEY));
+        if ("2".equals(version)) return 2;
+        if ("3".equals(version)) return 3;
+        throw new IllegalStateException("不支持的持仓保护规则版本，保留已有保护并等待核实");
+    }
+
+    @Override
+    public BigDecimal frozenStopLossRatio(Map<String, Object> params) {
+        return localStopLossRate(params);
+    }
+
+    @Override
     public boolean usesUnifiedProtection(Map<String, Object> params) { return unifiedProtection(params); }
 
     @Override
