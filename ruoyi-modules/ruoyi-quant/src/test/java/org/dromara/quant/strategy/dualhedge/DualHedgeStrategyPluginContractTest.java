@@ -70,8 +70,45 @@ class DualHedgeStrategyPluginContractTest {
         assertThrows(IllegalStateException.class, () -> plugin.ensureRuntime(
             new QuantStrategyInstance(), new QuantStrategy(), Map.of(),
             new StrategyRuntimeExtension.RuntimeAdmission(false, true)));
+        assertThrows(IllegalStateException.class, () -> plugin.ensureRuntime(
+            new QuantStrategyInstance(), new QuantStrategy(), Map.of(),
+            new StrategyRuntimeExtension.RuntimeAdmission(true, false)));
         assertTrue(plugin.ensureRuntime(new QuantStrategyInstance(), new QuantStrategy(), Map.of(),
             new StrategyRuntimeExtension.RuntimeAdmission(true, true)));
+    }
+
+    @Test
+    void coordinatorRejectsExtensionWithoutDeclaredPositionManagementCapability() {
+        TestDualHedgeStrategyPlugin plugin = new TestDualHedgeStrategyPlugin();
+        plugin.positionManagementSupported = false;
+        StrategyRuntimeExtensionCoordinator coordinator =
+            new StrategyRuntimeExtensionCoordinator(new StrategyPluginRegistry(List.of(plugin)));
+        QuantStrategyInstance instance = new QuantStrategyInstance();
+        instance.setId(100L);
+        instance.setCredentialId(200L);
+        instance.setStrategySymbolId(300L);
+
+        assertThrows(IllegalStateException.class, () -> coordinator.ensureRuntime(plugin, instance,
+            new QuantStrategy(), Map.of(), new StrategyRuntimeExtension.RuntimeAdmission(true, true)));
+        assertTrue(plugin.contexts.isEmpty());
+        assertEquals(0, plugin.closedResources.get());
+    }
+
+    @Test
+    void coordinatorAllowsProtectionOnlyRuntimeWhenManagementCapabilityIsDeclared() {
+        TestDualHedgeStrategyPlugin plugin = new TestDualHedgeStrategyPlugin();
+        plugin.registerComputeLease = false;
+        StrategyRuntimeExtensionCoordinator coordinator =
+            new StrategyRuntimeExtensionCoordinator(new StrategyPluginRegistry(List.of(plugin)));
+        QuantStrategyInstance instance = new QuantStrategyInstance();
+        instance.setId(99L);
+        instance.setCredentialId(199L);
+        instance.setStrategySymbolId(299L);
+
+        assertTrue(coordinator.ensureRuntime(plugin, instance, new QuantStrategy(), Map.of(),
+            new StrategyRuntimeExtension.RuntimeAdmission(false, true)));
+        assertFalse(plugin.contexts.get(instance.getId()).canOpenEntries());
+        coordinator.stopAll();
     }
 
     @Test
@@ -534,7 +571,13 @@ class DualHedgeStrategyPluginContractTest {
         private final java.util.concurrent.atomic.AtomicInteger closedResources = new java.util.concurrent.atomic.AtomicInteger();
         private volatile boolean failStart;
         private volatile boolean registerComputeLease = true;
+        private volatile boolean positionManagementSupported = true;
         private final java.util.Set<Long> lostComputeLeaseInstances = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+        @Override
+        public boolean supportsPositionManagement() {
+            return positionManagementSupported;
+        }
 
         @Override
         public boolean ensureRuntime(QuantStrategyInstance instance, QuantStrategy strategy,
