@@ -90,6 +90,29 @@ public interface StrategyPlugin {
         return null;
     }
 
+    /** 是否启用与历史策略周期兼容的统一保护规则。 */
+    default boolean usesUnifiedProtection(Map<String, Object> params) { return false; }
+
+    /** 保护条件单是否使用 MARK_PRICE 口径；默认使用 CONTRACT_PRICE。 */
+    default boolean usesMarkPriceProtection(Map<String, Object> params) { return false; }
+
+    /** 按策略保护口径计算止损触发价格。 */
+    default java.math.BigDecimal protectionPrice(java.math.BigDecimal entryPrice, String direction,
+                                                  java.math.BigDecimal returnRate, int leverage,
+                                                  Map<String, Object> params) {
+        java.math.BigDecimal priceRate = returnRate.divide(java.math.BigDecimal.valueOf(Math.max(1, leverage)), 12,
+            java.math.RoundingMode.HALF_UP);
+        return "SHORT".equalsIgnoreCase(direction)
+            ? entryPrice.multiply(java.math.BigDecimal.ONE.subtract(priceRate))
+            : entryPrice.multiply(java.math.BigDecimal.ONE.add(priceRate));
+    }
+
+    /** 交易对绑定止损是否由策略保护规则额外提供。 */
+    default boolean supportsSymbolStopLossProtection(Map<String, Object> params) { return false; }
+
+    /** 将策略保护意图映射为本地退出类型。 */
+    default String protectionExitType(String protectionType) { return protectionType + "_LOSS"; }
+
     /**
      * 交易所侧保护意图；默认无保护单，由 Runtime 统一同步。
      */
