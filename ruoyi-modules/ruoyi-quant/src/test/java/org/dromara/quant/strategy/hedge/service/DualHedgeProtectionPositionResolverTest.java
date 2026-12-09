@@ -118,6 +118,7 @@ class DualHedgeProtectionPositionResolverTest {
         state.setDirection(leg);
         state.setStatus("OPEN");
         state.setPositionQty(new BigDecimal("1.25"));
+        state.setFrozenStopLossRatio(new BigDecimal("0.03"));
         return state;
     }
 
