@@ -6803,14 +6803,16 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                                     failure.addSuppressed(ex);
                                 }
                             }
-                            // 阶梯保护单逐类型同步；首次止盈失败不能阻止核实已独立生效的 STEP_TP。
-                            try {
-                                confirmedStep = protectionOrderService.confirmedStep(work.credentialId(), work.position());
-                            } catch (RuntimeException ex) {
-                                if (failure == null) {
-                                    failure = ex;
-                                } else if (failure != ex) {
-                                    failure.addSuppressed(ex);
+                            // 仅支持阶梯保护的策略才核实 STEP_TP，避免读取其他策略持仓周期中的遗留阶梯状态。
+                            if (runtime.plugin.supportsStepProtection(frozenParams(runtime))) {
+                                try {
+                                    confirmedStep = protectionOrderService.confirmedStep(work.credentialId(), work.position());
+                                } catch (RuntimeException ex) {
+                                    if (failure == null) {
+                                        failure = ex;
+                                    } else if (failure != ex) {
+                                        failure.addSuppressed(ex);
+                                    }
                                 }
                             }
                         }
@@ -6837,13 +6839,15 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                                         scheduleHardStopFailureExit(runtime, work.position(), work.state());
                                     }
                                 }
-                                int previousStep = runtime.state.getConfirmedProtectionStep() == null ? 0 : runtime.state.getConfirmedProtectionStep();
-                                int highestStep = runtime.state.getHighestStep() == null ? 0 : runtime.state.getHighestStep();
-                                if (confirmedStep > previousStep || confirmedStep > highestStep) {
-                                    runtime.state.setConfirmedProtectionStep(Math.max(previousStep, confirmedStep));
-                                    runtime.state.setHighestStep(Math.max(highestStep, confirmedStep));
-                                    stateService.save(runtime.state);
-                                    publishPositionPerformance(runtime);
+                                if (runtime.plugin.supportsStepProtection(frozenParams(runtime))) {
+                                    int previousStep = runtime.state.getConfirmedProtectionStep() == null ? 0 : runtime.state.getConfirmedProtectionStep();
+                                    int highestStep = runtime.state.getHighestStep() == null ? 0 : runtime.state.getHighestStep();
+                                    if (confirmedStep > previousStep || confirmedStep > highestStep) {
+                                        runtime.state.setConfirmedProtectionStep(Math.max(previousStep, confirmedStep));
+                                        runtime.state.setHighestStep(Math.max(highestStep, confirmedStep));
+                                        stateService.save(runtime.state);
+                                        publishPositionPerformance(runtime);
+                                    }
                                 }
                                 if (failure != null) {
                                     protectionSyncFailed.set(true);
