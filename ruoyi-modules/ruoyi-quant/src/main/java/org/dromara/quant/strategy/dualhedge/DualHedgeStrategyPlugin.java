@@ -24,7 +24,7 @@ public interface DualHedgeStrategyPlugin extends StrategyRuntimeExtension {
      * 不提供默认放行实现，避免双向插件绕过恢复准入。
      */
     @Override
-    Optional<RuntimeAdmission> inspectRuntimeAdmission(Long instanceId, boolean tradingAllowed);
+    Optional<StrategyRuntimeExtension.RuntimeAdmission> inspectRuntimeAdmission(Long instanceId, boolean tradingAllowed);
 
 
     /**
