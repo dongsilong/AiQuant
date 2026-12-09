@@ -82,10 +82,14 @@ class DualHedgeSlopeSignalEvaluatorTest {
         var markBeforeKline = new DualHedgeSlopeSignalEvaluator.MarketSnapshot(
             "BTCUSDT", "15m", OPEN_TIME, new BigDecimal("100"), new BigDecimal("102"),
             OPEN_TIME.minusSeconds(1), OPEN_TIME, false, false);
+        var markAtNextPeriod = new DualHedgeSlopeSignalEvaluator.MarketSnapshot(
+            "BTCUSDT", "15m", OPEN_TIME, new BigDecimal("100"), new BigDecimal("102"),
+            OPEN_TIME.plusSeconds(15 * 60L), OPEN_TIME.plusSeconds(15 * 60L), false, false);
 
         assertTrue(DualHedgeSlopeSignalEvaluator.evaluateLive(replay, Map.of()).isEmpty());
         assertTrue(DualHedgeSlopeSignalEvaluator.evaluateLive(stale, Map.of()).isEmpty());
         assertTrue(DualHedgeSlopeSignalEvaluator.evaluateLive(markBeforeKline, Map.of()).isEmpty());
+        assertTrue(DualHedgeSlopeSignalEvaluator.evaluateLive(markAtNextPeriod, Map.of()).isEmpty());
     }
 
     @Test
