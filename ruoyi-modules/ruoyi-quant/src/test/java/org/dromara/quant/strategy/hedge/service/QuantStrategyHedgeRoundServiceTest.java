@@ -3,6 +3,7 @@ package org.dromara.quant.strategy.hedge.service;
 import org.dromara.quant.strategy.hedge.domain.QuantStrategyHedgeRound;
 import org.dromara.quant.strategy.hedge.mapper.QuantStrategyHedgeRoundMapper;
 import org.apache.ibatis.annotations.Update;
+import org.springframework.dao.DuplicateKeyException;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
@@ -114,5 +115,55 @@ class QuantStrategyHedgeRoundServiceTest {
         assertTrue(shortSql.contains("short_leg_status = 'PARTIALLY_FILLED'"));
         assertFalse(shortSql.contains("short_leg_status = 'UNKNOWN'"));
         assertTrue(shortSql.contains("WHEN status = 'DEGRADED'"));
+    }
+    @Test
+    void duplicateRoundKeyWithIdenticalRequestReturnsExistingRound() {
+        var requested = validRound();
+        var existing = validRound();
+        existing.setId(99L);
+        existing.setStatus("OPENING");
+        existing.setLongLegStatus("DISPATCHING");
+        existing.setVersion(1);
+
+        doThrow(new DuplicateKeyException("duplicate" )).when(mapper).insert(requested);
+        when(mapper.selectByHedgeRoundKey("round-key")).thenReturn(existing);
+
+        assertSame(existing, service.create(requested));
+        verify(mapper).selectByHedgeRoundKey("round-key");
+    }
+
+    @Test
+    void duplicateRoundKeyWithDifferentSnapshotFailsClosed() {
+        var requested = validRound();
+        var existing = validRound();
+        existing.setEntryEquitySnapshot(new BigDecimal("9000"));
+
+        doThrow(new DuplicateKeyException("duplicate" )).when(mapper).insert(requested);
+        when(mapper.selectByHedgeRoundKey("round-key")).thenReturn(existing);
+
+        assertThrows(QuantStrategyHedgeRoundService.RoundCreationConflictException.class,
+            () -> service.create(requested));
+    }
+
+    @Test
+    void activeScopeConflictWithoutMatchingRoundKeyFailsClosed() {
+        var requested = validRound();
+        doThrow(new DuplicateKeyException("duplicate" )).when(mapper).insert(requested);
+        when(mapper.selectByHedgeRoundKey("round-key")).thenReturn(null);
+
+        assertThrows(QuantStrategyHedgeRoundService.RoundCreationConflictException.class,
+            () -> service.create(requested));
+    }
+
+    private QuantStrategyHedgeRound validRound() {
+        var round = new QuantStrategyHedgeRound();
+        round.setHedgeRoundKey("round-key");
+        round.setStrategyId(1L);
+        round.setInstanceId(2L);
+        round.setCredentialId(3L);
+        round.setSymbol("BTCUSDT");
+        round.setEntryKlineOpenTime(java.time.LocalDateTime.of(2026, 12, 9, 8, 0));
+        round.setEntryEquitySnapshot(new BigDecimal("10000"));
+        return round;
     }
 }
