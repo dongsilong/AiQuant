@@ -857,13 +857,15 @@ CREATE TABLE `quant_strategy_runtime_lease`  (
   `instance_id` bigint NOT NULL COMMENT '策略实例ID',
   `credential_id` bigint NOT NULL COMMENT '凭证ID',
   `symbol` varchar(32) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL COMMENT '交易对',
+  `lease_type` varchar(16) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL DEFAULT 'TRADE' COMMENT '租约类型：TRADE/COMPUTE',
+  `scope_strategy_id` bigint NOT NULL DEFAULT 0 COMMENT '租约策略作用域；TRADE 固定为 0，COMPUTE 使用 strategy_id',
   `owner_token` varchar(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL COMMENT '运行实例标识',
   `lease_until` datetime NOT NULL COMMENT '租约截止时间',
   `create_time` datetime NOT NULL COMMENT '创建时间',
   `update_time` datetime NOT NULL COMMENT '更新时间',
   `lease_epoch` bigint NOT NULL DEFAULT 1 COMMENT 'Monotonic owner epoch; increment on lease takeover or expiry',
   PRIMARY KEY (`id`) USING BTREE,
-  UNIQUE INDEX `uk_quant_runtime_lease`(`credential_id` ASC, `symbol` ASC) USING BTREE,
+  UNIQUE INDEX `uk_quant_runtime_lease_scope`(`credential_id` ASC, `symbol` ASC, `lease_type` ASC, `scope_strategy_id` ASC) USING BTREE,
   INDEX `idx_quant_runtime_lease_until`(`lease_until` ASC) USING BTREE
 ) ENGINE = InnoDB AUTO_INCREMENT = 9985704 CHARACTER SET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci COMMENT = '策略运行分布式租约' ROW_FORMAT = DYNAMIC;
 
