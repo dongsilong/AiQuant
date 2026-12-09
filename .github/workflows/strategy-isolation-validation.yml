@@ -1552,6 +1552,66 @@ jobs:
             exit 186
           fi
           mysql --host=127.0.0.1 --user=root -e "DROP DATABASE quant_position_state_leg_test; DROP DATABASE quant_position_state_leg_bad_index"
+      - name: Validate hedge-round state transitions on MySQL 8.4
+        env:
+          MYSQL_PWD: root
+        run: |
+          awk '/^-- Table structure for quant_strategy_hedge_round/ { copying=1 } copying { print } copying && /ROW_FORMAT = DYNAMIC;/ { found=1; exit } END { if (!found) exit 1 }' script/sql/quant/quant_db_表结构.sql | mysql --host=127.0.0.1 --user=root quantdb
+          mysql --host=127.0.0.1 --user=root quantdb <<'SQL'
+          INSERT INTO quant_strategy_hedge_round
+              (id,hedge_round_key,strategy_id,instance_id,credential_id,symbol,entry_kline_open_time,status,entry_equity_snapshot,long_leg_status,short_leg_status,created_at,updated_at,version)
+          VALUES
+              (90001,'ci-round-unknown',1,90001,1,'BTCUSDT','2026-12-09 08:00:00','OPENING',10000,'DISPATCHING','NOT_STARTED',NOW(),NOW(),1),
+              (90002,'ci-round-degraded',1,90002,1,'ETHUSDT','2026-12-09 08:00:00','DEGRADED',10000,'OPEN','NOT_STARTED',NOW(),NOW(),5),
+              (90003,'ci-round-open',1,90003,1,'XRPUSDT','2026-12-09 08:00:00','OPENING',10000,'OPEN','PARTIALLY_FILLED',NOW(),NOW(),10);
+          UPDATE quant_strategy_hedge_round
+          SET long_leg_status='UNKNOWN',
+              status=CASE WHEN 'UNKNOWN'='OPEN' AND short_leg_status='OPEN' THEN 'OPEN'
+                  WHEN status='DEGRADED' OR 'UNKNOWN' IN ('OPEN','FAILED','UNKNOWN')
+                    OR short_leg_status IN ('OPEN','FAILED','UNKNOWN') THEN 'DEGRADED' ELSE 'OPENING' END,
+              version=version+1,updated_at=NOW()
+          WHERE id=90001 AND version=1 AND status IN ('OPENING','DEGRADED')
+            AND ((long_leg_status='NOT_STARTED' AND 'UNKNOWN'='DISPATCHING')
+              OR (long_leg_status='DISPATCHING' AND 'UNKNOWN' IN ('ACCEPTED','PARTIALLY_FILLED','OPEN','FAILED','UNKNOWN'))
+              OR (long_leg_status='ACCEPTED' AND 'UNKNOWN' IN ('PARTIALLY_FILLED','OPEN','FAILED','UNKNOWN'))
+              OR (long_leg_status='PARTIALLY_FILLED' AND 'UNKNOWN' IN ('OPEN','FAILED','UNKNOWN')));
+          SELECT IF(ROW_COUNT()=1,'PASS','FAIL') AS unknown_transition;
+          UPDATE quant_strategy_hedge_round SET long_leg_status='OPEN',version=version+1,updated_at=NOW()
+          WHERE id=90001 AND version=2 AND long_leg_status IN ('NOT_STARTED','DISPATCHING','ACCEPTED','PARTIALLY_FILLED');
+          SELECT IF(ROW_COUNT()=0,'PASS','FAIL') AS unknown_cannot_revert;
+          SELECT IF((SELECT long_leg_status FROM quant_strategy_hedge_round WHERE id=90001)='UNKNOWN','PASS','FAIL') AS unknown_preserved;
+          UPDATE quant_strategy_hedge_round
+          SET short_leg_status='DISPATCHING',
+              status=CASE WHEN 'DISPATCHING'='OPEN' AND long_leg_status='OPEN' THEN 'OPEN'
+                  WHEN status='DEGRADED' OR 'DISPATCHING' IN ('OPEN','FAILED','UNKNOWN')
+                    OR long_leg_status IN ('OPEN','FAILED','UNKNOWN') THEN 'DEGRADED' ELSE 'OPENING' END,
+              version=version+1,updated_at=NOW()
+          WHERE id=90002 AND version=5 AND status IN ('OPENING','DEGRADED')
+            AND ((short_leg_status='NOT_STARTED' AND 'DISPATCHING'='DISPATCHING')
+              OR (short_leg_status='DISPATCHING' AND 'DISPATCHING' IN ('ACCEPTED','PARTIALLY_FILLED','OPEN','FAILED','UNKNOWN'))
+              OR (short_leg_status='ACCEPTED' AND 'DISPATCHING' IN ('PARTIALLY_FILLED','OPEN','FAILED','UNKNOWN'))
+              OR (short_leg_status='PARTIALLY_FILLED' AND 'DISPATCHING' IN ('OPEN','FAILED','UNKNOWN')));
+          SELECT IF(ROW_COUNT()=1,'PASS','FAIL') AS degraded_leg_update;
+          SELECT IF((SELECT status FROM quant_strategy_hedge_round WHERE id=90002)='DEGRADED','PASS','FAIL') AS degraded_status_preserved;
+          UPDATE quant_strategy_hedge_round
+          SET short_leg_status='OPEN',
+              status=CASE WHEN 'OPEN'='OPEN' AND long_leg_status='OPEN' THEN 'OPEN'
+                  WHEN status='DEGRADED' OR 'OPEN' IN ('OPEN','FAILED','UNKNOWN')
+                    OR long_leg_status IN ('OPEN','FAILED','UNKNOWN') THEN 'DEGRADED' ELSE 'OPENING' END,
+              version=version+1,updated_at=NOW()
+          WHERE id=90003 AND version=10 AND status IN ('OPENING','DEGRADED')
+            AND ((short_leg_status='NOT_STARTED' AND 'OPEN'='DISPATCHING')
+              OR (short_leg_status='DISPATCHING' AND 'OPEN' IN ('ACCEPTED','PARTIALLY_FILLED','OPEN','FAILED','UNKNOWN'))
+              OR (short_leg_status='ACCEPTED' AND 'OPEN' IN ('PARTIALLY_FILLED','OPEN','FAILED','UNKNOWN'))
+              OR (short_leg_status='PARTIALLY_FILLED' AND 'OPEN' IN ('OPEN','FAILED','UNKNOWN')));
+          SELECT IF(ROW_COUNT()=1,'PASS','FAIL') AS second_leg_open;
+          SELECT IF((SELECT status FROM quant_strategy_hedge_round WHERE id=90003)='OPEN','PASS','FAIL') AS both_legs_open_round;
+          UPDATE quant_strategy_hedge_round SET status='DEGRADED',version=version+1
+          WHERE id=90003 AND version=10;
+          SELECT IF(ROW_COUNT()=0,'PASS','FAIL') AS stale_version_rejected;
+          SQL
+          test "$(mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb -e "SELECT COUNT(*) FROM quant_strategy_hedge_round WHERE id BETWEEN 90001 AND 90003 AND status IN ('DEGRADED','OPEN')")" = "3"
+          mysql --host=127.0.0.1 --user=root quantdb -e "DELETE FROM quant_strategy_hedge_round WHERE id BETWEEN 90001 AND 90003"
       - name: Compile and run strategy market-data tests
         env:
           QUANT_MYSQL_URL: jdbc:mysql://127.0.0.1:3306/quantdb?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC
