@@ -19,6 +19,18 @@ class QuantStrategyHedgeRoundServiceTest {
     private final QuantStrategyHedgeRoundService service = new QuantStrategyHedgeRoundService(mapper);
 
     @Test
+    void findsOnlyUnfinishedRoundsForTheRequestedInstance() {
+        var expected = java.util.List.of(validRound());
+        when(mapper.findUnfinishedByInstance(2L)).thenReturn(expected);
+
+        assertSame(expected, service.findUnfinishedByInstance(2L));
+        assertTrue(service.findUnfinishedByInstance(null).isEmpty());
+
+        verify(mapper).findUnfinishedByInstance(2L);
+        verifyNoMoreInteractions(mapper);
+    }
+
+    @Test
     void createInitializesRoundAndBothLegsWithoutInventingExecutionFacts() {
         var round = new QuantStrategyHedgeRound();
         round.setHedgeRoundKey("round-key");
