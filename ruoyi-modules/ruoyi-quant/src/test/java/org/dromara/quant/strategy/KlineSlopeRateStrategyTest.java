@@ -28,6 +28,24 @@ class KlineSlopeRateStrategyTest {
     }
 
     @Test
+    void exposesVersionedProtectionPricingAndExitCapabilities() {
+        Map<String, Object> legacy = Map.of();
+        Map<String, Object> v2 = Map.of(KlineSlopeRateStrategy.PROTECTION_POLICY_VERSION_KEY, 2);
+        Map<String, Object> v3 = Map.of(KlineSlopeRateStrategy.PROTECTION_POLICY_VERSION_KEY, 3);
+
+        assertTrue(!strategy.usesUnifiedProtection(legacy));
+        assertTrue(strategy.usesUnifiedProtection(v2));
+        assertTrue(strategy.usesMarkPriceProtection(v3));
+        assertTrue(!strategy.usesMarkPriceProtection(v2));
+        assertEquals(0, new BigDecimal("102.0408163265306122").compareTo(
+            strategy.protectionPrice(new BigDecimal("100"), "LONG", new BigDecimal("0.20"), 10, v3)));
+        assertEquals(KlineSlopeRateStrategy.EXIT_FIRST_TP,
+            strategy.protectionExitType(KlineSlopeRateStrategy.PROTECTION_FIRST_TP));
+        assertTrue(strategy.supportsSymbolStopLossProtection(legacy));
+        assertTrue(!strategy.supportsSymbolStopLossProtection(v2));
+    }
+
+    @Test
     void declaresOneReferenceKlineForSlopeCalculation() {
         assertEquals(1, strategy.referenceKlineLookbackBars(Map.of()));
     }
