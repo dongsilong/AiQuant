@@ -72,6 +72,33 @@ class QuantStrategyHedgePositionLinkServiceTest {
     }
 
     @Test
+    void rejectsEveryMismatchedAllocationIdentityDimension() {
+        var keys = List.of("credential_id", "symbol", "exchange_order_id", "strategy_id",
+            "strategy_instance_id", "position_side", "fill_role", "position_cycle_key");
+        for (String key : keys) {
+            var round = round();
+            when(roundMapper.selectById(1L)).thenReturn(round);
+            when(stateService.findByInstance(2L, "LONG")).thenReturn(state("LONG", 101L, "cycle-long"));
+            var row = new java.util.HashMap<String, Object>(allocation("LONG", "cycle-long", 201L));
+            row.put(key, switch (key) {
+                case "credential_id" -> 999L;
+                case "symbol" -> "ETHUSDT";
+                case "exchange_order_id" -> 999L;
+                case "strategy_id" -> 999L;
+                case "strategy_instance_id" -> 999L;
+                case "position_side" -> "SHORT";
+                case "fill_role" -> "CLOSE";
+                default -> "foreign-cycle";
+            });
+            when(allocationMapper.findAllocationsByOrder(3L, "BTCUSDT", 201L)).thenReturn(List.of(row));
+
+            assertThrows(QuantStrategyHedgePositionLinkService.PositionLinkConflictException.class,
+                () -> service.attachConfirmedPosition(1L, "LONG", 4), key);
+        }
+        verify(roundMapper, never()).attachLongPosition(anyLong(), anyLong(), anyLong(), anyInt(), any());
+    }
+
+    @Test
     void rejectsMissingOpenFillOrNonOpenPositionState() {
         var round = round();
         when(roundMapper.selectById(1L)).thenReturn(round);
