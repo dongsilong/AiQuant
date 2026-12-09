@@ -196,6 +196,44 @@ class DualHedgeStrategyPluginContractTest {
     }
 
     @Test
+    void marketSubscriptionSuppressesEventsUntilHealthyAndRejectsReplayOrStaleData() throws Exception {
+        MarketStreamHub hub = mock(MarketStreamHub.class);
+        @SuppressWarnings("unchecked")
+        Consumer<ExchangeGateway.MarketEvent>[] eventConsumer = new Consumer[1];
+        @SuppressWarnings("unchecked")
+        Consumer<Boolean>[] healthConsumer = new Consumer[1];
+        when(hub.subscribe(eq("TESTNET"), eq("BTCUSDT"), eq("15m"), any(), any()))
+            .thenAnswer(invocation -> {
+                eventConsumer[0] = invocation.getArgument(3);
+                healthConsumer[0] = invocation.getArgument(4);
+                return () -> { };
+            });
+        DualHedgeMarketDataSubscription marketData = new DualHedgeMarketDataSubscription(hub);
+        StrategyRuntimeInstanceContext context = new StrategyRuntimeInstanceContext(111L, 211L, 311L);
+        List<ExchangeGateway.MarketEvent> received = new java.util.ArrayList<>();
+
+        marketData.subscribe(context, "TESTNET", "BTCUSDT", received::add, ignored -> { });
+        ExchangeGateway.MarketEvent live = new ExchangeGateway.MarketEvent(
+            "KLINE", "BTCUSDT", "15m", BigDecimal.TEN, null, KLINE_OPEN_TIME, 1L,
+            KLINE_OPEN_TIME, false);
+        eventConsumer[0].accept(live);
+        assertTrue(received.isEmpty());
+
+        healthConsumer[0].accept(true);
+        eventConsumer[0].accept(live);
+        eventConsumer[0].accept(live.withStale(true));
+        eventConsumer[0].accept(new ExchangeGateway.MarketEvent(
+            "KLINE", "BTCUSDT", "15m", BigDecimal.TEN, null, KLINE_OPEN_TIME, 2L,
+            KLINE_OPEN_TIME, true));
+        assertEquals(List.of(live), received);
+
+        healthConsumer[0].accept(false);
+        eventConsumer[0].accept(live);
+        assertEquals(List.of(live), received);
+        context.close();
+    }
+
+    @Test
     void marketSubscriptionMapsPaperToLiveAndRejectsUnknownRunModes() throws Exception {
         MarketStreamHub hub = mock(MarketStreamHub.class);
         AutoCloseable subscription = mock(AutoCloseable.class);
