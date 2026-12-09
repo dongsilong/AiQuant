@@ -78,6 +78,17 @@ class DualHedgeStrategyPluginContractTest {
     }
 
     @Test
+    void coordinatorRejectsLegacyRuntimeEntryWithoutAdmission() {
+        TestDualHedgeStrategyPlugin plugin = new TestDualHedgeStrategyPlugin();
+        StrategyRuntimeExtensionCoordinator coordinator =
+            new StrategyRuntimeExtensionCoordinator(new StrategyPluginRegistry(List.of(plugin)));
+
+        assertThrows(IllegalStateException.class, () -> coordinator.ensureRuntime(plugin,
+            new QuantStrategyInstance(), new QuantStrategy(), Map.of()));
+        assertTrue(plugin.contexts.isEmpty());
+    }
+
+    @Test
     void coordinatorRejectsExtensionWithoutDeclaredPositionManagementCapability() {
         TestDualHedgeStrategyPlugin plugin = new TestDualHedgeStrategyPlugin();
         plugin.positionManagementSupported = false;
