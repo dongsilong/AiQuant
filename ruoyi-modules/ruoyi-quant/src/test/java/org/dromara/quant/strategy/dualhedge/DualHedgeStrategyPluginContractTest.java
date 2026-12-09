@@ -9,6 +9,15 @@ import org.dromara.quant.strategy.StrategyRuntimeExtensionCoordinator;
 import org.dromara.quant.strategy.StrategyRuntimeInstanceContext;
 import org.dromara.quant.strategy.domain.QuantStrategy;
 import org.dromara.quant.strategy.domain.QuantStrategyInstance;
+import org.dromara.quant.market.MarketStreamHub;
+import org.dromara.quant.exchange.ExchangeGateway;
+import org.mockito.ArgumentCaptor;
+import java.util.function.Consumer;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
@@ -166,6 +175,42 @@ class DualHedgeStrategyPluginContractTest {
             new QuantStrategy(), Map.of(), new StrategyRuntimeExtension.RuntimeAdmission(true, true)));
         assertTrue(plugin.contexts.isEmpty());
         assertEquals(1, plugin.closedResources.get());
+    }
+
+    @Test
+    void marketSubscriptionUsesSharedFifteenMinuteStreamAndRegistersItsLifecycle() throws Exception {
+        MarketStreamHub hub = mock(MarketStreamHub.class);
+        AutoCloseable subscription = mock(AutoCloseable.class);
+        when(hub.subscribe(eq("TESTNET"), eq("BTCUSDT"), eq("15m"),
+            any(), any())).thenReturn(subscription);
+        DualHedgeMarketDataSubscription marketData = new DualHedgeMarketDataSubscription(hub);
+        StrategyRuntimeInstanceContext context = new StrategyRuntimeInstanceContext(107L, 207L, 307L);
+        Consumer<ExchangeGateway.MarketEvent> listener = ignored -> { };
+        Consumer<Boolean> health = ignored -> { };
+
+        marketData.subscribe(context, "TESTNET", "btcusdt", listener, health);
+
+        ArgumentCaptor<Consumer<ExchangeGateway.MarketEvent>> listenerCaptor =
+            ArgumentCaptor.forClass(Consumer.class);
+        verify(hub).subscribe(eq("TESTNET"), eq("BTCUSDT"), eq("15m"),
+            listenerCaptor.capture(), eq(health));
+        context.close();
+        verify(subscription).close();
+    }
+
+    @Test
+    void marketSubscriptionClosesHandleWhenInstanceContextAlreadyClosed() throws Exception {
+        MarketStreamHub hub = mock(MarketStreamHub.class);
+        AutoCloseable subscription = mock(AutoCloseable.class);
+        when(hub.subscribe(eq("LIVE"), eq("ETHUSDT"), eq("15m"),
+            any(), any())).thenReturn(subscription);
+        DualHedgeMarketDataSubscription marketData = new DualHedgeMarketDataSubscription(hub);
+        StrategyRuntimeInstanceContext context = new StrategyRuntimeInstanceContext(108L, 208L, 308L);
+        context.close();
+
+        assertThrows(IllegalStateException.class,
+            () -> marketData.subscribe(context, "LIVE", "ETHUSDT", ignored -> { }, ignored -> { }));
+        verify(subscription).close();
     }
 
     @Test
