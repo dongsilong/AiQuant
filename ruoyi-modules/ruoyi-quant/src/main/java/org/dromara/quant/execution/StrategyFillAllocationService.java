@@ -1,11 +1,14 @@
 package org.dromara.quant.execution;
 
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import lombok.RequiredArgsConstructor;
 import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.execution.mapper.StrategyFillAllocationMapper;
 import org.dromara.quant.order.domain.QuantOrder;
+import org.dromara.quant.order.mapper.QuantOrderMapper;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
@@ -25,6 +28,7 @@ import java.util.*;
 public class StrategyFillAllocationService {
     private final StrategyFillAllocationMapper mapper;
     private final StrategyOrderIntentMapper orderIntents;
+    private final QuantOrderMapper orders;
 
     /**
      * 检查已分配成交的关键字段未被后续事实覆盖或改写。
@@ -109,6 +113,7 @@ public class StrategyFillAllocationService {
     /**
      * 将已确认成交归属到产生它的策略订单和持仓周期。
      */
+    @Transactional(rollbackFor = Exception.class)
     public void allocate(ExchangeGateway.TradeSnapshot fill, QuantOrder order, Long credentialId) {
         if (fill == null || order == null || credentialId == null || fill.tradeId() == null || fill.tradeId() <= 0
             || fill.orderId() == null || fill.orderId() <= 0 || fill.quantity() == null || fill.quantity().signum() <= 0
@@ -122,6 +127,16 @@ public class StrategyFillAllocationService {
             throw new StrategyFillConflictException("交易所成交与本地策略订单的账户、交易对或交易所订单 ID 冲突，不得分配成交");
         }
         String symbol = fill.symbol().toUpperCase(Locale.ROOT);
+        QuantOrder lockedOrder = orders.selectOne(new LambdaQueryWrapper<QuantOrder>()
+            .eq(QuantOrder::getCredentialId, credentialId)
+            .eq(QuantOrder::getSymbol, symbol)
+            .eq(QuantOrder::getExchangeOrderId, fill.orderId())
+            .eq(QuantOrder::getStrategyId, order.getStrategyId())
+            .eq(QuantOrder::getStrategyInstanceId, order.getStrategyInstanceId())
+            .last("FOR UPDATE"));
+        if (lockedOrder == null || !Objects.equals(lockedOrder.getClientOrderId(), order.getClientOrderId())) {
+            throw new StrategyFillConflictException("成交分配无法锁定并确认对应的本地策略订单");
+        }
         // A missing commission/PnL is UNKNOWN, not zero: silent coercion
         // corrupts the immutable per-strategy financial allocation.
         if (fill.commission() == null || fill.realizedPnl() == null || !java.util.Set.of("BUY", "SELL").contains(fill.side() == null ? "" : fill.side().toUpperCase(Locale.ROOT))) {
