@@ -8,6 +8,8 @@ import lombok.extern.slf4j.Slf4j;
 
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.BiPredicate;
 import java.util.function.Consumer;
 
 /**
@@ -19,6 +21,7 @@ import java.util.function.Consumer;
 @Component
 public class StrategyRuntimeExtensionCoordinator {
     private final StrategyPluginRegistry pluginRegistry;
+    private final Map<RuntimeKey, StrategyRuntimeInstanceContext> instanceContexts = new ConcurrentHashMap<>();
 
     public StrategyRuntimeExtensionCoordinator(StrategyPluginRegistry pluginRegistry) {
         this.pluginRegistry = pluginRegistry;
@@ -41,7 +44,31 @@ public class StrategyRuntimeExtensionCoordinator {
     public boolean ensureRuntime(StrategyPlugin plugin, QuantStrategyInstance instance,
                                  QuantStrategy strategy, Map<String, Object> params,
                                  StrategyRuntimeExtension.RuntimeAdmission admission) {
-        return requireExtension(plugin).ensureRuntime(instance, strategy, params, admission);
+        StrategyRuntimeExtension extension = requireExtension(plugin);
+        if (instance == null || instance.getId() == null) {
+            throw new IllegalArgumentException("独立策略 Runtime 必须提供有效实例 ID");
+        }
+        RuntimeKey key = new RuntimeKey(extension, instance.getId());
+        closeContexts((existing, context) -> existing.extension() == extension
+            && existing.instanceId().equals(instance.getId())
+            && (!java.util.Objects.equals(context.credentialId(), instance.getCredentialId())
+                || !java.util.Objects.equals(context.strategySymbolId(), instance.getStrategySymbolId())));
+        StrategyRuntimeInstanceContext context = instanceContexts.computeIfAbsent(key,
+            ignored -> new StrategyRuntimeInstanceContext(instance.getId(), instance.getCredentialId(), instance.getStrategySymbolId()));
+        try {
+            boolean accepted = extension.ensureRuntime(instance, strategy, params, admission, context);
+            if (!accepted) {
+                closeContext(key, context);
+            }
+            return accepted;
+        } catch (RuntimeException ex) {
+            try {
+                closeContext(key, context);
+            } catch (RuntimeException cleanupFailure) {
+                ex.addSuppressed(cleanupFailure);
+            }
+            throw ex;
+        }
     }
 
     public Set<Long> unresolvedInstanceIds() {
@@ -56,16 +83,27 @@ public class StrategyRuntimeExtensionCoordinator {
     public boolean stopOtherExtensions(Long instanceId, StrategyPlugin owner) {
         return forEach(extension -> {
             if (extension != owner) {
-                extension.stopInstance(instanceId);
+                try {
+                    extension.stopInstance(instanceId);
+                } finally {
+                    closeContexts((key, context) -> key.extension() == extension && key.instanceId().equals(instanceId));
+                }
             }
         });
     }
 
     public boolean stopInstance(Long instanceId) {
-        return forEach(extension -> extension.stopInstance(instanceId));
+        return forEach(extension -> {
+            try {
+                extension.stopInstance(instanceId);
+            } finally {
+                closeContexts((key, context) -> key.extension() == extension && key.instanceId().equals(instanceId));
+            }
+        });
     }
 
     public void setStrategySymbolRuntimeEnabled(Long strategySymbolId, boolean enabled) {
+        // 关闭开仓开关时保留实例资源，扩展仍需管理已有持仓和保护单。
         forEach(extension -> extension.setStrategySymbolRuntimeEnabled(strategySymbolId, enabled));
     }
 
@@ -74,14 +112,28 @@ public class StrategyRuntimeExtensionCoordinator {
     }
 
     public void retainOnly(Set<Long> discoveredInstanceIds) {
-        forEach(extension -> extension.retainOnly(discoveredInstanceIds));
+        forEach(extension -> {
+            try {
+                extension.retainOnly(discoveredInstanceIds);
+            } finally {
+                closeContexts((key, context) -> key.extension() == extension && !discoveredInstanceIds.contains(key.instanceId()));
+            }
+        });
     }
 
     public void invalidateCredential(Long credentialId) {
-        forEach(extension -> extension.invalidateCredential(credentialId));
+        forEach(extension -> {
+            try {
+                extension.invalidateCredential(credentialId);
+            } finally {
+                closeContexts((key, context) -> key.extension() == extension
+                    && java.util.Objects.equals(context.credentialId(), credentialId));
+            }
+        });
     }
 
     public void disableCredential(Long credentialId) {
+        // 凭证禁用不等于可以丢弃持仓保护资源；由扩展切换为禁止开仓的管理模式。
         forEach(extension -> extension.disableCredential(credentialId));
     }
 
@@ -90,7 +142,27 @@ public class StrategyRuntimeExtensionCoordinator {
     }
 
     public void stopAll() {
-        forEach(StrategyRuntimeExtension::stopAll);
+        forEach(extension -> {
+            try {
+                extension.stopAll();
+            } finally {
+                closeContexts((key, context) -> key.extension() == extension);
+            }
+        });
+    }
+
+    private void closeContext(RuntimeKey key, StrategyRuntimeInstanceContext context) {
+        if (instanceContexts.remove(key, context)) {
+            context.close();
+        }
+    }
+
+    private void closeContexts(BiPredicate<RuntimeKey, StrategyRuntimeInstanceContext> predicate) {
+        instanceContexts.forEach((key, context) -> {
+            if (predicate.test(key, context)) {
+                closeContext(key, context);
+            }
+        });
     }
 
     private StrategyRuntimeExtension requireExtension(StrategyPlugin plugin) {
@@ -114,5 +186,8 @@ public class StrategyRuntimeExtensionCoordinator {
             }
         }
         return successful;
+    }
+
+    private record RuntimeKey(StrategyRuntimeExtension extension, Long instanceId) {
     }
 }

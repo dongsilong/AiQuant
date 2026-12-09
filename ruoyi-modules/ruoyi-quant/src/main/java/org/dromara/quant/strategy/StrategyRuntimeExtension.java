@@ -27,6 +27,12 @@ public interface StrategyRuntimeExtension extends StrategyPlugin {
         return ensureRuntime(instance, strategy, params);
     }
 
+    default boolean ensureRuntime(QuantStrategyInstance instance, QuantStrategy strategy,
+                                  Map<String, Object> params, RuntimeAdmission admission,
+                                  StrategyRuntimeInstanceContext context) {
+        return ensureRuntime(instance, strategy, params, admission);
+    }
+
     record RuntimeAdmission(boolean allowNewEntries, boolean allowPositionManagement) {
     }
 

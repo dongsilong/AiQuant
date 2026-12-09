@@ -5,6 +5,8 @@ import org.dromara.quant.strategy.StrategyContext;
 import org.dromara.quant.strategy.StrategyDescriptor;
 import org.dromara.quant.strategy.StrategyPluginRegistry;
 import org.dromara.quant.strategy.StrategyRuntimeExtension;
+import org.dromara.quant.strategy.StrategyRuntimeExtensionCoordinator;
+import org.dromara.quant.strategy.StrategyRuntimeInstanceContext;
 import org.dromara.quant.strategy.domain.QuantStrategy;
 import org.dromara.quant.strategy.domain.QuantStrategyInstance;
 import org.junit.jupiter.api.Test;
@@ -18,6 +20,7 @@ import java.util.Optional;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 
 class DualHedgeStrategyPluginContractTest {
     private static final Instant KLINE_OPEN_TIME = Instant.parse("2026-11-25T00:00:00Z");
@@ -53,6 +56,71 @@ class DualHedgeStrategyPluginContractTest {
     }
 
     @Test
+    void instanceContextsReleaseOnlyTheirOwnResourcesAndCloseIdempotently() {
+        TestDualHedgeStrategyPlugin plugin = new TestDualHedgeStrategyPlugin();
+        StrategyRuntimeExtensionCoordinator coordinator =
+            new StrategyRuntimeExtensionCoordinator(new StrategyPluginRegistry(List.of(plugin)));
+        QuantStrategyInstance first = new QuantStrategyInstance();
+        first.setId(101L);
+        first.setCredentialId(201L);
+        first.setStrategySymbolId(301L);
+        QuantStrategyInstance second = new QuantStrategyInstance();
+        second.setId(102L);
+        second.setCredentialId(201L);
+        second.setStrategySymbolId(302L);
+
+        assertTrue(coordinator.ensureRuntime(plugin, first, new QuantStrategy(), Map.of(),
+            new StrategyRuntimeExtension.RuntimeAdmission(true, true)));
+        assertTrue(coordinator.ensureRuntime(plugin, second, new QuantStrategy(), Map.of(),
+            new StrategyRuntimeExtension.RuntimeAdmission(true, true)));
+        assertEquals(2, plugin.contexts.size());
+
+        assertTrue(coordinator.stopInstance(first.getId()));
+        assertEquals(1, plugin.closedResources.get());
+        assertEquals(1, plugin.contexts.size());
+        assertTrue(coordinator.stopInstance(first.getId()));
+        assertEquals(1, plugin.closedResources.get());
+
+        coordinator.stopAll();
+        assertEquals(2, plugin.closedResources.get());
+        assertTrue(plugin.contexts.isEmpty());
+    }
+
+    @Test
+    void failedRuntimeStartClosesResourcesRegisteredDuringInitialization() {
+        TestDualHedgeStrategyPlugin plugin = new TestDualHedgeStrategyPlugin();
+        StrategyRuntimeExtensionCoordinator coordinator =
+            new StrategyRuntimeExtensionCoordinator(new StrategyPluginRegistry(List.of(plugin)));
+        QuantStrategyInstance instance = new QuantStrategyInstance();
+        instance.setId(103L);
+        instance.setCredentialId(203L);
+        instance.setStrategySymbolId(303L);
+        plugin.failStart = true;
+
+        assertThrows(IllegalStateException.class, () -> coordinator.ensureRuntime(plugin, instance,
+            new QuantStrategy(), Map.of(), new StrategyRuntimeExtension.RuntimeAdmission(true, true)));
+        assertEquals(1, plugin.closedResources.get());
+        assertTrue(plugin.contexts.isEmpty());
+    }
+
+    @Test
+    void instanceContextRejectsResourcesAfterCloseAndClosesInReverseOrder() {
+        StrategyRuntimeInstanceContext context = new StrategyRuntimeInstanceContext(104L, 204L, 304L);
+        java.util.List<Integer> closed = new java.util.ArrayList<>();
+        context.register(() -> closed.add(1));
+        context.register(() -> closed.add(2));
+
+        context.close();
+        context.close();
+
+        assertEquals(List.of(2, 1), closed);
+        assertTrue(context.isClosed());
+        assertEquals(0, context.resourceCount());
+        assertThrows(IllegalStateException.class, () -> context.register(() -> closed.add(3)));
+        assertFalse(closed.contains(3));
+    }
+
+    @Test
     void dualHedgePluginRejectsPublicSingleDirectionEntryAndExitPaths() {
         DualHedgeStrategyPlugin plugin = new TestDualHedgeStrategyPlugin();
         StrategyContext context = new StrategyContext("BTCUSDT", "LONG", BigDecimal.ONE,
@@ -85,10 +153,36 @@ class DualHedgeStrategyPluginContractTest {
                 currentPrice, referenceOpenPrice, params);
         }
 
+        private final Map<Long, StrategyRuntimeInstanceContext> contexts = new java.util.concurrent.ConcurrentHashMap<>();
+        private final java.util.concurrent.atomic.AtomicInteger closedResources = new java.util.concurrent.atomic.AtomicInteger();
+        private volatile boolean failStart;
+
         @Override
         public boolean ensureRuntime(QuantStrategyInstance instance, QuantStrategy strategy,
                                      Map<String, Object> params) {
             return true;
+        }
+
+        @Override
+        public boolean ensureRuntime(QuantStrategyInstance instance, QuantStrategy strategy,
+                                     Map<String, Object> params, RuntimeAdmission admission,
+                                     StrategyRuntimeInstanceContext context) {
+            contexts.put(instance.getId(), context);
+            context.register(closedResources::incrementAndGet);
+            if (failStart) {
+                throw new IllegalStateException("启动失败");
+            }
+            return true;
+        }
+
+        @Override
+        public void stopInstance(Long instanceId) {
+            contexts.remove(instanceId);
+        }
+
+        @Override
+        public void stopAll() {
+            contexts.clear();
         }
     }
 }
