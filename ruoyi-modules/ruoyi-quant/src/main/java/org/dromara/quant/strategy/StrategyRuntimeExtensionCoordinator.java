@@ -41,12 +41,8 @@ public class StrategyRuntimeExtensionCoordinator {
     public Set<Long> unresolvedInstanceIds() {
         Set<Long> instanceIds = new java.util.HashSet<>();
         for (StrategyRuntimeExtension extension : pluginRegistry.runtimeExtensions()) {
-            try {
-                instanceIds.addAll(extension.unresolvedInstanceIds());
-            } catch (RuntimeException ex) {
-                log.error("读取策略未完成运行时实例失败 pluginCode={} pluginVersion={}",
-                    extension.descriptor().code(), extension.descriptor().version(), ex);
-            }
+            // 未完成事实发现失败时必须中止监督周期，不能使用不完整集合清理其他实例。
+            instanceIds.addAll(extension.unresolvedInstanceIds());
         }
         return Set.copyOf(instanceIds);
     }
