@@ -7,6 +7,7 @@ import org.mockito.Mockito;
 
 import java.util.Map;
 import org.dromara.quant.order.domain.QuantOrder;
+import org.dromara.quant.order.mapper.QuantOrderMapper;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.mybatis.spring.SqlSessionFactoryBean;
@@ -61,11 +62,24 @@ class StrategyFillAllocationServiceTest {
             .getResources("classpath*:mapper/quant/StrategyFillAllocationMapper.xml"));
         var mapper = new SqlSessionTemplate(Objects.requireNonNull(bean.getObject())).getMapper(StrategyFillAllocationMapper.class);
         var intents = Mockito.mock(StrategyOrderIntentMapper.class);
+        var orders = Mockito.mock(QuantOrderMapper.class);
+        Mockito.when(orders.selectOne(any())).thenReturn(orderForLock(11L));
         Mockito.when(intents.find(2L, "BTCUSDT", 99L)).thenReturn(Map.of(
             "strategy_id", 10L, "strategy_instance_id", 11L, "position_side", "LONG",
             "fill_role", "OPEN", "position_cycle_key", "cycle-11",
             "exchange_side", "BUY", "client_order_id", "client-99"));
-        return new Fixture(new StrategyFillAllocationService(mapper, intents), jdbc, mapper, intents);
+        return new Fixture(new StrategyFillAllocationService(mapper, intents, orders), jdbc, mapper, intents);
+    }
+
+    private static QuantOrder orderForLock(Long instance) {
+        var order = new QuantOrder();
+        order.setCredentialId(2L);
+        order.setSymbol("BTCUSDT");
+        order.setExchangeOrderId(99L);
+        order.setClientOrderId("client-99");
+        order.setStrategyId(10L);
+        order.setStrategyInstanceId(instance);
+        return order;
     }
 
     private QuantOrder order(Long instance) {
@@ -136,6 +150,8 @@ class StrategyFillAllocationServiceTest {
     void duplicateInsertRaceWithExactWinningAllocationIsIdempotent() {
         var mapper = mock(StrategyFillAllocationMapper.class);
         var intents = mock(StrategyOrderIntentMapper.class);
+        var orders = mock(QuantOrderMapper.class);
+        when(orders.selectOne(any())).thenReturn(orderForLock(11L));
         Mockito.when(intents.find(2L, "BTCUSDT", 99L)).thenReturn(Map.of(
             "strategy_id", 10L, "strategy_instance_id", 11L, "position_side", "LONG",
             "fill_role", "OPEN", "position_cycle_key", "cycle-11",
@@ -161,7 +177,7 @@ class StrategyFillAllocationServiceTest {
             anyString(), anyString(), any(BigDecimal.class), any(BigDecimal.class), any(BigDecimal.class),
             anyString(), any(BigDecimal.class), any(java.time.LocalDateTime.class));
 
-        var service = new StrategyFillAllocationService(mapper, intents);
+        var service = new StrategyFillAllocationService(mapper, intents, orders);
 
         assertDoesNotThrow(() -> service.allocate(fill("1.2500"), order(11L), 2L));
 
@@ -374,6 +390,6 @@ class StrategyFillAllocationServiceTest {
         }
     }
 
-    private record Fixture(StrategyFillAllocationService service, JdbcTemplate jdbc, StrategyFillAllocationMapper mapper, StrategyOrderIntentMapper intents) {
+    private record Fixture(StrategyFillAllocationService service, JdbcTemplate jdbc, StrategyFillAllocationMapper mapper, StrategyOrderIntentMapper intents, QuantOrderMapper orders) {
     }
 }
