@@ -13,7 +13,6 @@ import java.math.BigDecimal;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
-@org.junit.jupiter.api.Tag("dev")
 class DualHedgeProtectionPositionResolverTest {
 
     private final QuantStrategyHedgeRoundMapper roundMapper = mock(QuantStrategyHedgeRoundMapper.class);
