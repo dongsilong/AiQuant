@@ -57,6 +57,10 @@ public final class StrategyRuntimeInstanceContext implements AutoCloseable {
                 .allMatch(EntryLease::isValid);
     }
 
+    public synchronized boolean hasEntryLease() {
+        return entryLeaseRequired && resources.stream().anyMatch(EntryLease.class::isInstance);
+    }
+
     public boolean renewEntryLeases() {
         ArrayList<EntryLease> leases;
         boolean required;

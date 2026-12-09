@@ -152,6 +152,23 @@ class DualHedgeStrategyPluginContractTest {
     }
 
     @Test
+    void coordinatorRejectsEntryRuntimeWithoutComputeLease() {
+        TestDualHedgeStrategyPlugin plugin = new TestDualHedgeStrategyPlugin();
+        plugin.registerComputeLease = false;
+        StrategyRuntimeExtensionCoordinator coordinator =
+            new StrategyRuntimeExtensionCoordinator(new StrategyPluginRegistry(List.of(plugin)));
+        QuantStrategyInstance instance = new QuantStrategyInstance();
+        instance.setId(106L);
+        instance.setCredentialId(206L);
+        instance.setStrategySymbolId(306L);
+
+        assertThrows(IllegalStateException.class, () -> coordinator.ensureRuntime(plugin, instance,
+            new QuantStrategy(), Map.of(), new StrategyRuntimeExtension.RuntimeAdmission(true, true)));
+        assertTrue(plugin.contexts.isEmpty());
+        assertEquals(1, plugin.closedResources.get());
+    }
+
+    @Test
     void dualHedgePluginRejectsPublicSingleDirectionEntryAndExitPaths() {
         DualHedgeStrategyPlugin plugin = new TestDualHedgeStrategyPlugin();
         StrategyContext context = new StrategyContext("BTCUSDT", "LONG", BigDecimal.ONE,
@@ -214,6 +231,7 @@ class DualHedgeStrategyPluginContractTest {
         private final Map<Long, StrategyRuntimeInstanceContext> contexts = new java.util.concurrent.ConcurrentHashMap<>();
         private final java.util.concurrent.atomic.AtomicInteger closedResources = new java.util.concurrent.atomic.AtomicInteger();
         private volatile boolean failStart;
+        private volatile boolean registerComputeLease = true;
         private final java.util.Set<Long> lostComputeLeaseInstances = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
         @Override
@@ -228,6 +246,9 @@ class DualHedgeStrategyPluginContractTest {
                                      StrategyRuntimeInstanceContext context) {
             contexts.put(instance.getId(), context);
             context.register(closedResources::incrementAndGet);
+            if (registerComputeLease && admission.allowNewEntries()) {
+                context.registerEntryLease(new TestEntryLease());
+            }
             if (failStart) {
                 throw new IllegalStateException("启动失败");
             }

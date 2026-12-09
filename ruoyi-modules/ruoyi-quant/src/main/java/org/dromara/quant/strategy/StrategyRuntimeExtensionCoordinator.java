@@ -57,6 +57,10 @@ public class StrategyRuntimeExtensionCoordinator {
             ignored -> new StrategyRuntimeInstanceContext(instance.getId(), instance.getCredentialId(), instance.getStrategySymbolId()));
         try {
             boolean accepted = extension.ensureRuntime(instance, strategy, params, admission, context);
+            if (accepted && admission != null && admission.allowNewEntries() && !context.canOpenEntries()) {
+                throw new IllegalStateException("独立策略扩展接管开仓实例时必须注册有效的 COMPUTE 租约 instanceId="
+                    + instance.getId());
+            }
             if (!accepted) {
                 cleanupRejectedStart(extension, instance.getId(), key, context, null);
             }
