@@ -74,11 +74,14 @@ public class StrategyRuntimeExtensionCoordinator {
 
     private void validateRuntimeAdmission(StrategyRuntimeExtension extension,
                                           StrategyRuntimeExtension.RuntimeAdmission admission) {
-        if (admission == null || !admission.allowPositionManagement()) {
-            throw new IllegalStateException("独立策略 Runtime 未获持仓管理准入，拒绝接管实例");
+        if (admission == null) {
+            throw new IllegalArgumentException("独立策略 Runtime 必须提供准入信息");
         }
         if (admission.allowNewEntries() && !admission.allowPositionManagement()) {
             throw new IllegalStateException("独立策略 Runtime 不允许在未获持仓管理准入时开放新开仓");
+        }
+        if (!admission.allowPositionManagement()) {
+            throw new IllegalStateException("独立策略 Runtime 未获持仓管理准入，拒绝接管实例");
         }
         if (!extension.supportsPositionManagement()) {
             throw new IllegalStateException("独立策略扩展未声明完整持仓管理能力，拒绝接管实例 pluginCode="
