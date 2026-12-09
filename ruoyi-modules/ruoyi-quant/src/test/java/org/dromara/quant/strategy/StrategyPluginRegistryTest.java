@@ -100,4 +100,57 @@ class StrategyPluginRegistryTest {
         assertTrue(registry.runtimeExtensions().isEmpty());
     }
 
+    @Test
+    void runtimeExtensionCoordinatorDelegatesIndependentLifecycle() {
+        java.util.concurrent.atomic.AtomicInteger stopped = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.concurrent.atomic.AtomicInteger renewed = new java.util.concurrent.atomic.AtomicInteger();
+        StrategyRuntimeExtension extension = new StrategyRuntimeExtension() {
+            @Override
+            public StrategyDescriptor descriptor() {
+                return new StrategyDescriptor("independent_runtime_lifecycle_test", "1", "独立运行时生命周期测试");
+            }
+
+            @Override
+            public void validateConfig(Map<String, Object> params) {
+            }
+
+            @Override
+            public java.util.Optional<EntrySignal> evaluateEntry(StrategyContext context) {
+                return java.util.Optional.empty();
+            }
+
+            @Override
+            public List<ExitSignal> evaluateExit(StrategyContext context) {
+                return List.of();
+            }
+
+            @Override
+            public boolean ensureRuntime(org.dromara.quant.strategy.domain.QuantStrategyInstance instance,
+                                         org.dromara.quant.strategy.domain.QuantStrategy strategy,
+                                         Map<String, Object> params) {
+                return params.containsKey("enabled");
+            }
+
+            @Override
+            public void stopInstance(Long instanceId) {
+                stopped.incrementAndGet();
+            }
+
+            @Override
+            public void renewActiveRuntimeLeases() {
+                renewed.incrementAndGet();
+            }
+        };
+        StrategyRuntimeExtensionCoordinator coordinator =
+            new StrategyRuntimeExtensionCoordinator(new StrategyPluginRegistry(List.of(extension)));
+
+        coordinator.validateRuntimeExtension(extension, Map.of("enabled", true));
+        assertTrue(coordinator.ensureRuntime(extension, null, null, Map.of("enabled", true)));
+        assertTrue(coordinator.stopInstance(1L));
+        coordinator.renewActiveRuntimeLeases();
+
+        assertEquals(1, stopped.get());
+        assertEquals(1, renewed.get());
+    }
+
 }
