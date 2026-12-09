@@ -5,6 +5,7 @@ import org.dromara.quant.runtime.mapper.QuantStrategyPositionStateMapper;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
@@ -19,6 +20,15 @@ class StrategyPositionStateServiceTest {
     private final QuantStrategyPositionStateMapper mapper = mock(QuantStrategyPositionStateMapper.class);
     private final StrategyPositionStateService service = new StrategyPositionStateService(mapper);
 
+    @BeforeEach
+    void initializePositionStateLambdaMetadata() {
+        if (TableInfoHelper.getTableInfo(QuantStrategyPositionState.class) == null) {
+            var configuration = new MybatisConfiguration();
+            var assistant = new MapperBuilderAssistant(configuration, "strategy-position-state-test");
+            assistant.setCurrentNamespace(QuantStrategyPositionStateMapper.class.getName());
+            TableInfoHelper.initTableInfo(assistant, QuantStrategyPositionState.class);
+        }
+    }
     @Test
     void ordinarySaveCannotOverwriteRecoverySourcesOrAggregatedGates() throws Exception {
         for (String fieldName : List.of("recoveryRequired", "unsafeRecovery",
@@ -56,6 +66,7 @@ class StrategyPositionStateServiceTest {
         service.findByInstance(2L);
         var query = org.mockito.ArgumentCaptor.forClass(com.baomidou.mybatisplus.core.conditions.Wrapper.class);
         verify(mapper).selectOne(query.capture());
+        query.getValue().getSqlSegment();
         assertEquals(true, ((com.baomidou.mybatisplus.core.conditions.AbstractWrapper<?, ?, ?>) query.getValue()).getParamNameValuePairs().containsValue("SINGLE"));
 
         reset(mapper);
