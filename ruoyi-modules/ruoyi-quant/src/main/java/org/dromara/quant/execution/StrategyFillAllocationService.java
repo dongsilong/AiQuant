@@ -134,7 +134,12 @@ public class StrategyFillAllocationService {
             .eq(QuantOrder::getStrategyId, order.getStrategyId())
             .eq(QuantOrder::getStrategyInstanceId, order.getStrategyInstanceId())
             .last("FOR UPDATE"));
-        if (lockedOrder == null || !Objects.equals(lockedOrder.getClientOrderId(), order.getClientOrderId())) {
+        if (lockedOrder == null || !credentialId.equals(lockedOrder.getCredentialId())
+            || !symbol.equalsIgnoreCase(lockedOrder.getSymbol())
+            || !Objects.equals(fill.orderId(), lockedOrder.getExchangeOrderId())
+            || !Objects.equals(order.getStrategyId(), lockedOrder.getStrategyId())
+            || !Objects.equals(order.getStrategyInstanceId(), lockedOrder.getStrategyInstanceId())
+            || !Objects.equals(lockedOrder.getClientOrderId(), order.getClientOrderId())) {
             throw new StrategyFillConflictException("成交分配无法锁定并确认对应的本地策略订单");
         }
         // A missing commission/PnL is UNKNOWN, not zero: silent coercion
