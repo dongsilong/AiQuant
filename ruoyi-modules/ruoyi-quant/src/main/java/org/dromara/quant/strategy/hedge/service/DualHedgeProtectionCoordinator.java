@@ -5,7 +5,6 @@ import org.dromara.quant.position.domain.QuantPosition;
 import org.dromara.quant.protection.ProtectionOrderService;
 import org.dromara.quant.runtime.service.StrategyPositionStateService;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 /**
  * 双向轮次两条持仓腿的硬止损协调入口。
@@ -25,7 +24,6 @@ public class DualHedgeProtectionCoordinator {
     private final ProtectionOrderService protectionOrderService;
     private final StrategyPositionStateService positionStateService;
 
-    @Transactional(rollbackFor = Exception.class)
     public ProtectionResult ensureBothHardStops(Long roundId, boolean live) {
         if (roundId == null) {
             throw new IllegalArgumentException("双向保护缺少有效轮次");
