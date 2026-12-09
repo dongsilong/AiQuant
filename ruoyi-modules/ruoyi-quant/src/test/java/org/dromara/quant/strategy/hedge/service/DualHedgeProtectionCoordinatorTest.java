@@ -36,14 +36,14 @@ class DualHedgeProtectionCoordinatorTest {
         assertTrue(result.shortProtected());
         verify(protectionService).ensureMarginHardStop(3L, longPosition, new BigDecimal("0.03"), true);
         verify(protectionService).ensureMarginHardStop(3L, shortPosition, new BigDecimal("0.04"), true);
-        verify(stateService).updateProtectionRecoveryState(22L, true, false);
+        verifyNoInteractions(stateService);
     }
 
     @Test
     void keepsRoundBlockedWhenLongProtectionIsNotConfirmed() {
         var longPosition = position(11L, "LONG");
         when(resolver.requireProtectionPosition(1L, "LONG")).thenReturn(
-            new DualHedgeProtectionPositionResolver.ProtectionPosition(longPosition, new BigDecimal("0.03")));
+            new DualHedgeProtectionPositionResolver.ProtectionPosition(21L, longPosition, new BigDecimal("0.03")));
         when(protectionService.isHardStopWorking(3L, longPosition)).thenReturn(false);
 
         assertThrows(IllegalStateException.class, () -> coordinator.ensureBothHardStops(1L, true));
@@ -58,9 +58,9 @@ class DualHedgeProtectionCoordinatorTest {
         var longPosition = position(11L, "LONG");
         var shortPosition = position(12L, "SHORT");
         when(resolver.requireProtectionPosition(1L, "LONG")).thenReturn(
-            new DualHedgeProtectionPositionResolver.ProtectionPosition(longPosition, new BigDecimal("0.03")));
+            new DualHedgeProtectionPositionResolver.ProtectionPosition(21L, longPosition, new BigDecimal("0.03")));
         when(resolver.requireProtectionPosition(1L, "SHORT")).thenReturn(
-            new DualHedgeProtectionPositionResolver.ProtectionPosition(shortPosition, new BigDecimal("0.04")));
+            new DualHedgeProtectionPositionResolver.ProtectionPosition(22L, shortPosition, new BigDecimal("0.04")));
         when(protectionService.isHardStopWorking(3L, longPosition)).thenReturn(true);
         when(protectionService.isHardStopWorking(3L, shortPosition)).thenReturn(false);
 
@@ -68,13 +68,14 @@ class DualHedgeProtectionCoordinatorTest {
 
         verify(protectionService).ensureMarginHardStop(3L, longPosition, new BigDecimal("0.03"), true);
         verify(protectionService).ensureMarginHardStop(3L, shortPosition, new BigDecimal("0.04"), true);
+        verify(stateService).updateProtectionRecoveryState(22L, true, false);
     }
 
     @Test
     void rejectsPaperModeAndMissingRoundBeforeResolvingPositions() {
         assertThrows(IllegalArgumentException.class, () -> coordinator.ensureBothHardStops(1L, false));
         assertThrows(IllegalArgumentException.class, () -> coordinator.ensureBothHardStops(null, true));
-        verifyNoInteractions(resolver, protectionService);
+        verifyNoInteractions(resolver, protectionService, stateService);
     }
 
     private QuantPosition position(Long id, String side) {
