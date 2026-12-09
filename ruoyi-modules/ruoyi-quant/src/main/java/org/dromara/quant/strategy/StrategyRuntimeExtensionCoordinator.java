@@ -38,6 +38,12 @@ public class StrategyRuntimeExtensionCoordinator {
         return requireExtension(plugin).ensureRuntime(instance, strategy, params);
     }
 
+    public boolean ensureRuntime(StrategyPlugin plugin, QuantStrategyInstance instance,
+                                 QuantStrategy strategy, Map<String, Object> params,
+                                 StrategyRuntimeExtension.RuntimeAdmission admission) {
+        return requireExtension(plugin).ensureRuntime(instance, strategy, params, admission);
+    }
+
     public Set<Long> unresolvedInstanceIds() {
         Set<Long> instanceIds = new java.util.HashSet<>();
         for (StrategyRuntimeExtension extension : pluginRegistry.runtimeExtensions()) {
