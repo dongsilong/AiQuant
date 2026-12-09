@@ -69,7 +69,7 @@ public class QuantStrategyHedgePositionLinkService {
         }
         for (Map<String, Object> allocation : allocations) {
             if (!sameLong(allocation.get("credential_id"), round.getCredentialId())
-                || !Objects.equals(round.getSymbol(), stringValue(allocation.get("symbol")), String.CASE_INSENSITIVE_ORDER)
+                || !round.getSymbol().equalsIgnoreCase(stringValue(allocation.get("symbol")))
                 || !sameLong(allocation.get("exchange_order_id"), orderId)
                 || !sameLong(allocation.get("strategy_id"), round.getStrategyId())
                 || !sameLong(allocation.get("strategy_instance_id"), round.getInstanceId())
