@@ -14,6 +14,15 @@ import java.time.LocalDateTime;
  */
 @Mapper
 public interface QuantStrategyHedgeRoundMapper extends BaseMapper<QuantStrategyHedgeRound> {
+    /** 查询指定实例尚未结束的轮次；只读，不推进轮次或订单状态。 */
+    @Select("""
+        SELECT * FROM quant_strategy_hedge_round
+        WHERE instance_id = #{instanceId}
+          AND status IN ('SIGNAL_READY', 'OPENING', 'DEGRADED', 'OPEN', 'CLOSING')
+        ORDER BY created_at ASC, id ASC
+        """)
+    java.util.List<QuantStrategyHedgeRound> findUnfinishedByInstance(@Param("instanceId") Long instanceId);
+
     @Update("""
         UPDATE quant_strategy_hedge_round
         SET long_order_id = #{orderId}, version = version + 1, updated_at = #{updatedAt}
