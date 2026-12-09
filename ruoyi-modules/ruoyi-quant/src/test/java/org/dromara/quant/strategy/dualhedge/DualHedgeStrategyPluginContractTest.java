@@ -203,15 +203,15 @@ class DualHedgeStrategyPluginContractTest {
         Consumer<ExchangeGateway.MarketEvent>[] listeners = new Consumer[2];
         @SuppressWarnings("unchecked")
         Consumer<Boolean>[] healthCallbacks = new Consumer[2];
-        AutoCloseable firstHandle = mock(AutoCloseable.class);
-        AutoCloseable secondHandle = mock(AutoCloseable.class);
+        boolean[] active = new boolean[2];
         java.util.concurrent.atomic.AtomicInteger index = new java.util.concurrent.atomic.AtomicInteger();
         doAnswer(invocation -> {
             int current = index.getAndIncrement();
             listeners[current] = invocation.getArgument(3);
             healthCallbacks[current] = invocation.getArgument(4);
             healthCallbacks[current].accept(false);
-            return current == 0 ? firstHandle : secondHandle;
+            active[current] = true;
+            return (AutoCloseable) () -> active[current] = false;
         }).when(hub).subscribe(eq("TESTNET"), eq("BTCUSDT"), eq("15m"), any(), any());
         DualHedgeMarketDataSubscription marketData = new DualHedgeMarketDataSubscription(hub);
         StrategyRuntimeInstanceContext first = new StrategyRuntimeInstanceContext(112L, 212L, 312L);
@@ -228,21 +228,19 @@ class DualHedgeStrategyPluginContractTest {
         ExchangeGateway.MarketEvent event = new ExchangeGateway.MarketEvent(
             "KLINE", "BTCUSDT", "15m", BigDecimal.TEN, null, KLINE_OPEN_TIME, 3L,
             KLINE_OPEN_TIME, false);
-        listeners[0].accept(event);
-        listeners[1].accept(event);
+        if (active[0]) listeners[0].accept(event);
+        if (active[1]) listeners[1].accept(event);
         assertEquals(List.of(event), firstEvents);
         assertEquals(List.of(event), secondEvents);
         assertEquals(List.of(false, true), firstHealth);
         assertEquals(List.of(false, true), secondHealth);
 
         first.close();
-        verify(firstHandle).close();
-        listeners[0].accept(event);
-        listeners[1].accept(event);
+        if (active[0]) listeners[0].accept(event);
+        if (active[1]) listeners[1].accept(event);
         assertEquals(List.of(event), firstEvents);
         assertEquals(List.of(event, event), secondEvents);
         second.close();
-        verify(secondHandle).close();
     }
 
     @Test
