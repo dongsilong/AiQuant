@@ -179,6 +179,7 @@
                                 <testInclude>**/StrategyRuntimeLeaseServiceTest.java</testInclude>
                                 <testInclude>**/DualHedgeSlopeSignalEvaluatorTest.java</testInclude>
                                 <testInclude>**/DualHedgeStrategyPluginContractTest.java</testInclude>
+                                <testInclude>**/AccountBalanceCacheTest.java</testInclude>
                                 <testInclude>**/StrategyMarketDataContractTest.java</testInclude>
                                 <testInclude>**/OneMinuteMovingAverageTest.java</testInclude>
                                 <testInclude>**/ManualCloseDispatchBoundaryTest.java</testInclude>

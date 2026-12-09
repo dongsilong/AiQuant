@@ -4,7 +4,7 @@ import java.math.BigDecimal;
 import java.util.Set;
 
 /**
- * 可用保证金完整快照；coverage 仅含查询开始前已确认 FILLED 的本地开仓。
+ * 账户可用余额与权益快照；equityBalance 对应交易所 totalMarginBalance；coverage 仅含查询开始前已确认 FILLED 的本地开仓。
  */
 public record AccountBalanceSnapshot(Long credentialId, BigDecimal availableBalance, BigDecimal equityBalance,
                                      Set<String> coveredExecutions, long expiresAtNanos) {
