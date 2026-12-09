@@ -48,7 +48,10 @@ public final class DualHedgeMarketDataSubscription {
                     listener.accept(event);
                 }
             },
-            streamHealthy::set);
+            healthy -> {
+                streamHealthy.set(healthy);
+                health.accept(healthy);
+            });
         try {
             context.register(subscription);
         } catch (RuntimeException ex) {
