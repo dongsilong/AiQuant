@@ -465,6 +465,8 @@ class UserDataStreamHubTest {
         var disconnectStarted = new java.util.concurrent.CountDownLatch(1);
         var allowDisconnectFinish = new java.util.concurrent.CountDownLatch(1);
         doAnswer(invocation -> {
+            ExchangeGateway.UserDataEvent event = invocation.getArgument(1);
+            sequence.add(event.eventType());
             disconnectStarted.countDown();
             if (!allowDisconnectFinish.await(2, java.util.concurrent.TimeUnit.SECONDS)) {
                 throw new IllegalStateException("timed out waiting to finish lease disconnect event");
