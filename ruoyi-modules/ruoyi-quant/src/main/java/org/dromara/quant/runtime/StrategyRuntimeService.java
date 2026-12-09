@@ -1694,26 +1694,22 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         if (runtimeExtensionCoordinator.isRuntimeExtension(plugin)) {
             Map<String, Object> params = mergedParams(strategy, strategySymbol);
             runtimeExtensionCoordinator.validateRuntimeExtension(plugin, params);
-            boolean allowNewEntries = tradingAllowed;
+            StrategyRuntimeExtension.RuntimeAdmission admission =
+                new StrategyRuntimeExtension.RuntimeAdmission(tradingAllowed, true);
             if (plugin instanceof org.dromara.quant.strategy.dualhedge.DualHedgeStrategyPlugin
                 && !runtimeExtensionCoordinator.hasRuntimeContext(plugin, instance.getId())) {
                 DualHedgeRuntimeAdmissionFactsService.Inspection inspection =
                     dualHedgeAdmissionFactsService.inspect(instance.getId());
-                if (inspection.classification() == DualHedgeRuntimeAdmissionFactsService.Classification.CONFLICT
-                    || inspection.classification() == DualHedgeRuntimeAdmissionFactsService.Classification.RECOVERY_REQUIRED) {
-                    log.warn("双向策略实例存在冲突或未完成恢复事实，拒绝创建 Runtime 上下文 instanceId={} classification={}",
+                Optional<StrategyRuntimeExtension.RuntimeAdmission> inspectedAdmission =
+                    inspection.runtimeAdmission(tradingAllowed);
+                if (inspectedAdmission.isEmpty()) {
+                    log.warn("双向策略实例事实不满足Runtime启动准入，拒绝创建上下文 instanceId={} classification={}",
                         instance.getId(), inspection.classification());
                     return false;
                 }
-                if (inspection.classification()
-                    == DualHedgeRuntimeAdmissionFactsService.Classification.POSITION_MANAGEMENT_REQUIRED) {
-                    allowNewEntries = false;
-                } else if (!tradingAllowed) {
-                    return false;
-                }
+                admission = inspectedAdmission.get();
             }
-            return runtimeExtensionCoordinator.ensureRuntime(plugin, instance, strategy, params,
-                new StrategyRuntimeExtension.RuntimeAdmission(allowNewEntries, true));
+            return runtimeExtensionCoordinator.ensureRuntime(plugin, instance, strategy, params, admission);
         }
 
         QuantStrategyPositionState existingState = stateService.findByInstance(instance.getId());
