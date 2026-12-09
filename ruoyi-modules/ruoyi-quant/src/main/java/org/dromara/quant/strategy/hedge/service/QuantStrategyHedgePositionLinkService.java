@@ -66,6 +66,17 @@ public class QuantStrategyHedgePositionLinkService {
             throw new PositionLinkConflictException(roundId, legKey, "持仓状态缺少匹配的腿、周期键、持仓ID或有效持仓数量");
         }
 
+        QuantOrder order = orderMapper.selectOne(new LambdaQueryWrapper<QuantOrder>()
+            .eq(QuantOrder::getCredentialId, round.getCredentialId())
+            .eq(QuantOrder::getSymbol, round.getSymbol())
+            .eq(QuantOrder::getExchangeOrderId, orderId)
+            .eq(QuantOrder::getStrategyId, round.getStrategyId())
+            .eq(QuantOrder::getStrategyInstanceId, round.getInstanceId())
+            .last("FOR UPDATE"));
+        if (order == null || order.getExecutedQuantity() == null || order.getExecutedQuantity().signum() <= 0) {
+            throw new PositionLinkConflictException(roundId, legKey, "无法锁定具有有效累计成交数量的本地订单");
+        }
+
         List<Map<String, Object>> allocations = fillAllocationMapper.findAllocationsByOrder(
             round.getCredentialId(), round.getSymbol().toUpperCase(Locale.ROOT), orderId);
         if (allocations == null || allocations.isEmpty()) {
@@ -88,15 +99,7 @@ public class QuantStrategyHedgePositionLinkService {
             allocatedQuantity = allocatedQuantity.add(quantity);
         }
 
-        QuantOrder order = orderMapper.selectOne(new LambdaQueryWrapper<QuantOrder>()
-            .eq(QuantOrder::getCredentialId, round.getCredentialId())
-            .eq(QuantOrder::getSymbol, round.getSymbol())
-            .eq(QuantOrder::getExchangeOrderId, orderId)
-            .eq(QuantOrder::getStrategyId, round.getStrategyId())
-            .eq(QuantOrder::getStrategyInstanceId, round.getInstanceId()));
-        if (order == null || order.getExecutedQuantity() == null
-            || order.getExecutedQuantity().signum() <= 0
-            || allocatedQuantity.compareTo(order.getExecutedQuantity()) != 0) {
+        if (allocatedQuantity.compareTo(order.getExecutedQuantity()) != 0) {
             throw new PositionLinkConflictException(roundId, legKey, "订单累计成交数量与已归属成交分配数量不一致");
         }
 
