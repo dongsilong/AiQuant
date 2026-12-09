@@ -81,6 +81,23 @@ public final class KlineSlopeRateStrategy implements StrategyPlugin {
     }
 
     @Override
+    public boolean supportsStepProtection(Map<String, Object> params) { return true; }
+
+    @Override
+    public int reachedProtectionStep(StrategyContext context, Map<String, Object> params) {
+        return reachedStep(context, params);
+    }
+
+    @Override
+    public BigDecimal positionPerformanceReturnRate(String direction, BigDecimal favorablePrice,
+                                                     BigDecimal entryPrice, int leverage) {
+        if (favorablePrice == null || entryPrice == null || entryPrice.signum() <= 0) {
+            return null;
+        }
+        return leveragedReturn(direction, favorablePrice, entryPrice, leverage);
+    }
+
+    @Override
     public boolean usesUnifiedProtection(Map<String, Object> params) { return unifiedProtection(params); }
 
     @Override
