@@ -56,7 +56,7 @@ class KlineSlopeRateStrategyTest {
 
         Map<String, Object> legacy = strategy.legacyPositionParams(snapshot);
         assertTrue(!legacy.containsKey(KlineSlopeRateStrategy.PROTECTION_POLICY_VERSION_KEY));
-        assertEquals(null, strategy.protectionPolicyVersion(legacy));
+        assertTrue(strategy.protectionPolicyVersion(legacy) == null);
         assertTrue(!strategy.usesUnifiedProtection(legacy));
     }
 
