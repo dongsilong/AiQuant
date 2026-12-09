@@ -21,6 +21,8 @@ public class QuantStrategyPositionState {
      * 策略运行实例主键。
      */
     private Long instanceId;
+    /** 持仓腿身份：单向策略为 SINGLE，双向策略为 LONG/SHORT。 */
+    private String legKey;
     /**
      * 本地持仓主键。
      */
