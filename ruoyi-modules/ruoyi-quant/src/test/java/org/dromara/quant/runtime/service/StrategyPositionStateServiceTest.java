@@ -34,6 +34,44 @@ class StrategyPositionStateServiceTest {
     }
 
     @Test
+    void findByInstanceScopesStateByExplicitLegKey() {
+        when(mapper.selectOne(any())).thenReturn(null);
+        service.findByInstance(2L, "SHORT");
+        var query = org.mockito.ArgumentCaptor.forClass(com.baomidou.mybatisplus.core.conditions.Wrapper.class);
+        verify(mapper).selectOne(query.capture());
+        if (TableInfoHelper.getTableInfo(QuantStrategyPositionState.class) == null) {
+            var configuration = new MybatisConfiguration();
+            var assistant = new MapperBuilderAssistant(configuration, "strategy-position-state-leg-test");
+            assistant.setCurrentNamespace(QuantStrategyPositionStateMapper.class.getName());
+            TableInfoHelper.initTableInfo(assistant, QuantStrategyPositionState.class);
+        }
+        String sqlSegment = query.getValue().getSqlSegment();
+        org.junit.jupiter.api.Assertions.assertTrue(sqlSegment.contains("instance_id"));
+        org.junit.jupiter.api.Assertions.assertTrue(sqlSegment.contains("leg_key"));
+    }
+
+    @Test
+    void saveDefaultsLegacyStatesToSingleAndKeepsLongAndShortDistinct() {
+        var longState = state("OPEN", null, false, false);
+        longState.setLegKey("LONG");
+        var shortState = state("OPEN", null, false, false);
+        shortState.setLegKey("SHORT");
+        when(mapper.selectOne(any())).thenReturn(null);
+        when(mapper.insert(any(QuantStrategyPositionState.class))).thenReturn(1);
+
+        service.save(longState);
+        service.save(shortState);
+        var legacyState = state("OPEN", null, false, false);
+        legacyState.setLegKey(null);
+        service.save(legacyState);
+
+        assertEquals("LONG", longState.getLegKey());
+        assertEquals("SHORT", shortState.getLegKey());
+        assertEquals("SINGLE", legacyState.getLegKey());
+        verify(mapper, times(3)).insert(any(QuantStrategyPositionState.class));
+    }
+
+    @Test
     void newStateInitializesAllRecoverySourcesAndAggregateGatesToFalse() {
         var state = new QuantStrategyPositionState();
         state.setInstanceId(2L);
