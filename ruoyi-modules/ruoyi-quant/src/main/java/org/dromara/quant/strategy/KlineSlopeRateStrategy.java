@@ -81,6 +81,12 @@ public final class KlineSlopeRateStrategy implements StrategyPlugin {
     }
 
     @Override
+    public boolean requiresEntryProtectionCleanup() { return true; }
+
+    @Override
+    public boolean evaluateExitAfterOpen() { return true; }
+
+    @Override
     public boolean supportsStepProtection(Map<String, Object> params) { return true; }
 
     @Override
