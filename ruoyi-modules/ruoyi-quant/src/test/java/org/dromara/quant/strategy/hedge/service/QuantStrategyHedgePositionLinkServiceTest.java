@@ -99,6 +99,30 @@ class QuantStrategyHedgePositionLinkServiceTest {
     }
 
     @Test
+    void rejectsOrderWhenAnyPartialFillHasCloseRoleOrDifferentCycle() {
+        var round = round();
+        when(roundMapper.selectById(1L)).thenReturn(round);
+        when(stateService.findByInstanceForUpdate(2L, "LONG")).thenReturn(state("LONG", 101L, "cycle-long"));
+        var validPartialFill = allocation("LONG", "cycle-long", 201L);
+        var closePartialFill = new java.util.HashMap<String, Object>(allocation("LONG", "cycle-long", 201L));
+        closePartialFill.put("fill_role", "CLOSE");
+        when(allocationMapper.findAllocationsByOrder(3L, "BTCUSDT", 201L))
+            .thenReturn(List.of(validPartialFill, closePartialFill));
+
+        assertThrows(QuantStrategyHedgePositionLinkService.PositionLinkConflictException.class,
+            () -> service.attachConfirmedPosition(1L, "LONG", 4), "one CLOSE allocation must invalidate the whole order");
+        verify(roundMapper, never()).attachLongPosition(anyLong(), anyLong(), anyLong(), anyInt(), any());
+
+        var foreignCyclePartialFill = new java.util.HashMap<String, Object>(allocation("LONG", "cycle-long", 201L));
+        foreignCyclePartialFill.put("position_cycle_key", "another-cycle");
+        when(allocationMapper.findAllocationsByOrder(3L, "BTCUSDT", 201L))
+            .thenReturn(List.of(validPartialFill, foreignCyclePartialFill));
+        assertThrows(QuantStrategyHedgePositionLinkService.PositionLinkConflictException.class,
+            () -> service.attachConfirmedPosition(1L, "LONG", 4), "one foreign-cycle allocation must invalidate the whole order");
+        verify(roundMapper, never()).attachLongPosition(anyLong(), anyLong(), anyLong(), anyInt(), any());
+    }
+
+    @Test
     void rejectsMissingOpenFillOrNonOpenPositionState() {
         var round = round();
         when(roundMapper.selectById(1L)).thenReturn(round);
