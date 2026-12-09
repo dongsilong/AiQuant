@@ -136,6 +136,21 @@ class StrategyFillAllocationServiceTest {
     }
 
     @Test
+    void allocationLocksTheExactLocalOrderBeforeWritingFillAttribution() throws Exception {
+        var f = fixture();
+
+        f.service().allocate(fill("1.25"), order(11L), 2L);
+
+        var query = org.mockito.ArgumentCaptor.forClass(com.baomidou.mybatisplus.core.conditions.Wrapper.class);
+        verify(f.orders()).selectOne(query.capture());
+        var wrapper = (com.baomidou.mybatisplus.core.conditions.AbstractWrapper<?, ?, ?>) query.getValue();
+        assertTrue(wrapper.getSqlSegment().endsWith("FOR UPDATE"));
+        assertTrue(wrapper.getParamNameValuePairs().containsValue(99L));
+        assertTrue(wrapper.getParamNameValuePairs().containsValue(2L));
+        assertTrue(wrapper.getParamNameValuePairs().containsValue(11L));
+    }
+
+    @Test
     void exactReplayDoesNotDuplicateFillOrRoundLongTradeId() throws Exception {
         var f = fixture();
         f.service().allocate(fill("1.25"), order(11L), 2L);
