@@ -73,6 +73,25 @@ class TradingPreparationServiceTest {
     }
 
     @Test
+    void stoppingOneRuntimeKeepsSharedAccountSymbolPreparationUntilLastRuntimeStops() throws Exception {
+        ready();
+        Object firstRuntime = new Object();
+        Object secondRuntime = new Object();
+        service.retain(1L, "BTCUSDT", firstRuntime);
+        service.retain(1L, "BTCUSDT", secondRuntime);
+
+        service.request(1L, testnet, "BTCUSDT", 10, "ISOLATED", null).get(2, TimeUnit.SECONDS);
+        var prepared = service.requireReady(1L, "BTCUSDT", 10, "ISOLATED");
+
+        service.release(1L, "BTCUSDT", firstRuntime);
+        assertSame(prepared, service.requireReady(1L, "BTCUSDT", 10, "ISOLATED"));
+
+        service.release(1L, "BTCUSDT", secondRuntime);
+        assertThrows(OpenCapacityService.CapacityBlockedException.class,
+            () -> service.requireReady(1L, "BTCUSDT", 10, "ISOLATED"));
+    }
+
+    @Test
     void preparationRetryHonorsExchangeDeferredWindow() {
         var deferred = new org.dromara.quant.exchange.ExchangeMarketPort.RequestDeferredException(
             "BLOCKED_UNTIL", "ACCOUNT", 0, new int[4], 0L, 18_000L);
