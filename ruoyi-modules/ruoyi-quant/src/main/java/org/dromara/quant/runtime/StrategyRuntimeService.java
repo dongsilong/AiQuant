@@ -39,7 +39,6 @@ import org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService;
 import org.dromara.quant.runtime.coordination.mapper.StrategyRuntimeLedgerMapper;
 import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
 import org.dromara.quant.runtime.service.StrategyPositionStateService;
-import org.dromara.quant.runtime.service.DualHedgeRuntimeAdmissionFactsService;
 import org.dromara.quant.strategy.*;
 import org.dromara.quant.strategy.domain.QuantStrategy;
 import org.dromara.quant.strategy.domain.QuantStrategyInstance;
@@ -162,8 +161,6 @@ public class StrategyRuntimeService {
      * 策略持仓状态服务。
      */
     private final StrategyPositionStateService stateService;
-    /** 双向策略接管前的持仓、轮次和未决执行事实检查。 */
-    private final DualHedgeRuntimeAdmissionFactsService dualHedgeAdmissionFactsService;
     /**
      * 交易执行应用服务。
      */
@@ -1696,15 +1693,12 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             runtimeExtensionCoordinator.validateRuntimeExtension(plugin, params);
             StrategyRuntimeExtension.RuntimeAdmission admission =
                 new StrategyRuntimeExtension.RuntimeAdmission(tradingAllowed, true);
-            if (plugin instanceof org.dromara.quant.strategy.dualhedge.DualHedgeStrategyPlugin
-                && !runtimeExtensionCoordinator.hasRuntimeContext(plugin, instance.getId())) {
-                DualHedgeRuntimeAdmissionFactsService.Inspection inspection =
-                    dualHedgeAdmissionFactsService.inspect(instance.getId());
+            if (!runtimeExtensionCoordinator.hasRuntimeContext(plugin, instance.getId())) {
                 Optional<StrategyRuntimeExtension.RuntimeAdmission> inspectedAdmission =
-                    inspection.runtimeAdmission(tradingAllowed);
+                    ((StrategyRuntimeExtension) plugin).inspectRuntimeAdmission(instance.getId(), tradingAllowed);
                 if (inspectedAdmission.isEmpty()) {
-                    log.warn("双向策略实例事实不满足Runtime启动准入，拒绝创建上下文 instanceId={} classification={}",
-                        instance.getId(), inspection.classification());
+                    log.warn("策略扩展实例事实不满足Runtime启动准入，拒绝创建上下文 instanceId={} pluginCode={}",
+                        instance.getId(), plugin.descriptor().code());
                     return false;
                 }
                 admission = inspectedAdmission.get();
