@@ -1,0 +1,60 @@
+package org.dromara.quant.strategy.dualhedge;
+
+import org.dromara.quant.strategy.EntrySignal;
+import org.dromara.quant.strategy.ExitSignal;
+import org.dromara.quant.strategy.StrategyContext;
+import org.dromara.quant.strategy.StrategyRuntimeExtension;
+
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+
+/**
+ * 双向策略专属插件契约。
+ *
+ * <p>双向策略必须由独立 Runtime 扩展接管，开仓决策通过双向信号表达，
+ * 不允许退化为公共单持仓 Runtime 的单方向 EntrySignal。</p>
+ */
+public interface DualHedgeStrategyPlugin extends StrategyRuntimeExtension {
+
+    /**
+     * 基于同一份实时行情快照计算双腿开仓信号。
+     */
+    Optional<DualHedgeSlopeSignalEvaluator.LiveEvaluation> evaluateDualEntry(
+        String interval, Instant klineOpenTime, BigDecimal currentPrice,
+        BigDecimal referenceOpenPrice, Map<String, Object> params);
+
+    /**
+     * 双向插件不得进入公共单方向开仓路径。
+     */
+    @Override
+    default Optional<EntrySignal> evaluateEntry(StrategyContext context) {
+        throw new UnsupportedOperationException("双向策略必须通过 evaluateDualEntry 计算双腿开仓信号");
+    }
+
+    /**
+     * 双向插件不得进入公共单方向开仓路径。
+     */
+    @Override
+    default Optional<EntrySignal> evaluateEntry(StrategyContext context, Map<String, Object> params) {
+        throw new UnsupportedOperationException("双向策略必须通过 evaluateDualEntry 计算双腿开仓信号");
+    }
+
+    /**
+     * 双向策略退出由独立 Runtime 按 LONG/SHORT 腿分别管理。
+     */
+    @Override
+    default List<ExitSignal> evaluateExit(StrategyContext context) {
+        throw new UnsupportedOperationException("双向策略退出必须由独立 Runtime 按腿处理");
+    }
+
+    /**
+     * 双向策略退出由独立 Runtime 按 LONG/SHORT 腿分别管理。
+     */
+    @Override
+    default List<ExitSignal> evaluateExit(StrategyContext context, Map<String, Object> params) {
+        throw new UnsupportedOperationException("双向策略退出必须由独立 Runtime 按腿处理");
+    }
+}
