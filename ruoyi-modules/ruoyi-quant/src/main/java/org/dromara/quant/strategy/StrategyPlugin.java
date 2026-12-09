@@ -106,6 +106,18 @@ public interface StrategyPlugin {
     /** 返回新周期冻结的策略硬止损比例；null 表示使用 Runtime 通用硬止损配置。 */
     default java.math.BigDecimal frozenStopLossRatio(Map<String, Object> params) { return null; }
 
+    /** 当前策略是否维护单调递增的持仓保护阶梯。 */
+    default boolean supportsStepProtection(Map<String, Object> params) { return false; }
+
+    /** 根据持仓极值计算已达到的保护阶梯；默认策略不使用阶梯止盈。 */
+    default int reachedProtectionStep(StrategyContext context, Map<String, Object> params) { return 0; }
+
+    /** 计算用于持仓表现展示的最高有利杠杆回报率；不支持时返回 null。 */
+    default java.math.BigDecimal positionPerformanceReturnRate(String direction, java.math.BigDecimal favorablePrice,
+                                                                java.math.BigDecimal entryPrice, int leverage) {
+        return null;
+    }
+
     /** 是否启用与历史策略周期兼容的统一保护规则。 */
     default boolean usesUnifiedProtection(Map<String, Object> params) { return false; }
 
