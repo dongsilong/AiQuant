@@ -236,6 +236,7 @@
                                 <testInclude>**/QuantStrategyHedgeExecutionLinkServiceTest.java</testInclude>
                                 <testInclude>**/QuantStrategyHedgePositionLinkServiceTest.java</testInclude>
                                 <testInclude>**/QuantStrategyHedgeRecoveryServiceTest.java</testInclude>
+                                <testInclude>**/QuantStrategyHedgeRecoveryTransactionMySqlIntegrationTest.java</testInclude>
                             </testIncludes>
                         </configuration>
                     </plugin>
