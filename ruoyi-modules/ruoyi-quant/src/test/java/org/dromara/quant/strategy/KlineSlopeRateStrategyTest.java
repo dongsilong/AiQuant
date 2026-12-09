@@ -67,6 +67,22 @@ class KlineSlopeRateStrategyTest {
     }
 
     @Test
+    void exposesMonotonicStepProtectionAndPerformanceReturnCapabilities() {
+        assertTrue(strategy.supportsStepProtection(Map.of("stepRatio", "0.10")));
+        StrategyContext context = context("LONG", new BigDecimal("100"), new BigDecimal("100"), new BigDecimal("102"), false, null, null);
+        assertEquals(2, strategy.reachedProtectionStep(context, Map.of("stepRatio", "0.10")));
+        StrategyContext priorStep = new StrategyContext(
+            context.symbol(), context.direction(), context.entryPrice(), context.currentPrice(), context.referencePrice(),
+            context.previousKlineOpenPrice(), context.klineOpenTime(), context.klineClosed(), context.eventTime(),
+            context.quantity(), context.initialPositionQuantity(), context.initialMargin(), context.leverage(),
+            context.highestPriceSinceEntry(), context.lowestPriceSinceEntry(), context.firstTakeProfitTriggered(),
+            context.highestStep() + 4, context.markPrice());
+        assertEquals(priorStep.highestStep(), strategy.reachedProtectionStep(priorStep, Map.of("stepRatio", "0.10")));
+        assertEquals(0, new BigDecimal("0.20").compareTo(strategy.positionPerformanceReturnRate(
+            "LONG", new BigDecimal("120"), new BigDecimal("100"), 1)));
+    }
+
+    @Test
     void declaresOneReferenceKlineForSlopeCalculation() {
         assertEquals(1, strategy.referenceKlineLookbackBars(Map.of()));
     }
