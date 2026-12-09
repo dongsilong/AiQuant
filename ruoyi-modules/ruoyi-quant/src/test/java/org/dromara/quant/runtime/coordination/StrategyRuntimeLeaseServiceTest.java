@@ -146,7 +146,7 @@ class StrategyRuntimeLeaseServiceTest {
         verify(mapper).ensureRow(eq(1L), eq(2L), eq("BTCUSDT"), eq("COMPUTE"), eq(99L), anyString(), anyInt());
         verify(mapper).currentEpoch(eq(1L), eq(2L), eq("BTCUSDT"), eq("COMPUTE"), eq(99L), anyString(),
             eq(CREDENTIAL_RUNTIME_VERSION));
-        verify(mapper).release(2L, "BTCUSDT", "COMPUTE", 99L, anyString());
+        verify(mapper).release(eq(2L), eq("BTCUSDT"), eq("COMPUTE"), eq(99L), anyString());
         verify(mapper, never()).currentEpoch(eq(1L), eq(2L), eq("BTCUSDT"), eq("TRADE"), eq(0L), anyString(),
             eq(CREDENTIAL_RUNTIME_VERSION));
     }
