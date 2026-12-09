@@ -146,6 +146,11 @@ class StrategyPluginRegistryTest {
             public void retainOnly(java.util.Set<Long> discoveredInstanceIds) {
                 retained.set(discoveredInstanceIds);
             }
+
+            @Override
+            public java.util.Set<Long> unresolvedInstanceIds() {
+                return java.util.Set.of(30L);
+            }
         };
         StrategyRuntimeExtensionCoordinator coordinator =
             new StrategyRuntimeExtensionCoordinator(new StrategyPluginRegistry(List.of(extension)));
@@ -160,6 +165,7 @@ class StrategyPluginRegistryTest {
         assertEquals(1, stopped.get());
         assertEquals(1, renewed.get());
         assertEquals(discovered, retained.get());
+        assertEquals(java.util.Set.of(30L), coordinator.unresolvedInstanceIds());
     }
 
 }
