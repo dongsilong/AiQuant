@@ -53,6 +53,8 @@ class StrategyPluginRegistryTest {
         assertTrue(!momentum.requiresEntryProtectionCleanup());
         assertTrue(!momentum.evaluateExitAfterOpen());
         assertTrue(!momentum.requiresEntryMarketData(Map.of()));
+        assertTrue(!momentum.isFirstTakeProfitProtection(new ProtectionSignal("FIRST_TP", "TAKE_PROFIT_MARKET",
+            java.math.BigDecimal.ONE, ProtectionSignal.QuantityBase.CURRENT, new java.math.BigDecimal("101"), "全仓止盈")));
     }
 
 }
