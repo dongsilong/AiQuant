@@ -200,20 +200,18 @@ class QuantStrategyHedgeRecoveryTransactionMySqlIntegrationTest {
     void rollsBackOrderAndLegWritesWhenPositionBindingFailsThenRetriesWithSameIdentity() {
         var attempts = new AtomicInteger();
         doAnswer(invocation -> {
+            int updated = jdbc.update("""
+                UPDATE quant_strategy_hedge_round
+                SET long_position_id=?, version=version+1, updated_at=?
+                WHERE id=? AND version=? AND long_order_id=? AND long_leg_status='OPEN'
+                  AND long_position_id IS NULL
+                """, invocation.getArgument(1), invocation.getArgument(4), invocation.getArgument(0),
+                invocation.getArgument(3), invocation.getArgument(2));
             if (attempts.getAndIncrement() == 0) {
-                throw new IllegalStateException("模拟成交分配核验阶段失败");
+                throw new IllegalStateException("模拟持仓绑定写入后事务失败");
             }
-            return List.of(Map.of(
-                "credential_id", CREDENTIAL_ID,
-                "symbol", SYMBOL,
-                "exchange_order_id", ORDER_ID,
-                "strategy_id", STRATEGY_ID,
-                "strategy_instance_id", INSTANCE_ID,
-                "position_side", "LONG",
-                "fill_role", "OPEN",
-                "position_cycle_key", "cycle-998877665544332821",
-                "allocated_qty", new BigDecimal("1.25")));
-        }).when(allocationMapper).findAllocationsByOrder(CREDENTIAL_ID, SYMBOL, ORDER_ID);
+            return updated;
+        }).when(roundMapper).attachLongPosition(anyLong(), anyLong(), anyLong(), anyInt(), any());
 
         assertThrows(IllegalStateException.class, () -> service.recoverConfirmedOpenLeg(ROUND_ID, "LONG"));
         assertRoundState(null, "UNKNOWN", null, 0);
@@ -224,7 +222,7 @@ class QuantStrategyHedgeRecoveryTransactionMySqlIntegrationTest {
         verify(executionRecordService, times(2)).find(CREDENTIAL_ID, IDEMPOTENCY_KEY);
         verify(roundMapper, times(2)).attachLongExecutionOrder(eq(ROUND_ID), eq(ORDER_ID),
             eq(IDEMPOTENCY_KEY), eq(CLIENT_ORDER_ID), eq(0), any());
-        verify(roundMapper).attachLongPosition(eq(ROUND_ID), eq(POSITION_ID), eq(ORDER_ID), eq(2), any());
+        verify(roundMapper, times(2)).attachLongPosition(eq(ROUND_ID), eq(POSITION_ID), eq(ORDER_ID), eq(2), any());
     }
 
     @Test
