@@ -10,12 +10,17 @@ import org.dromara.quant.strategy.hedge.mapper.QuantStrategyHedgeRoundMapper;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
+
 /**
  * 双向策略保护单操作前，将轮次持仓腿解析为经过身份验证的本地持仓事实。
  */
 @Service
 @RequiredArgsConstructor
 public class DualHedgeProtectionPositionResolver {
+
+    public record ProtectionPosition(QuantPosition position, BigDecimal marginLossRatio) {
+    }
 
     public static final class PositionConflictException extends IllegalStateException {
         public PositionConflictException(Long roundId, String legKey, String reason) {
@@ -29,6 +34,11 @@ public class DualHedgeProtectionPositionResolver {
 
     @Transactional(rollbackFor = Exception.class)
     public QuantPosition requirePosition(Long roundId, String legKey) {
+        return requireProtectionPosition(roundId, legKey).position();
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public ProtectionPosition requireProtectionPosition(Long roundId, String legKey) {
         if (roundId == null || !("LONG".equals(legKey) || "SHORT".equals(legKey))) {
             throw new IllegalArgumentException("双向策略保护缺少有效轮次或持仓腿");
         }
@@ -51,6 +61,8 @@ public class DualHedgeProtectionPositionResolver {
             || !legKey.equals(state.getDirection()) || !"OPEN".equals(state.getStatus())
             || state.getPositionCycleKey() == null || state.getPositionCycleKey().isBlank()
             || state.getPositionQty() == null || state.getPositionQty().signum() <= 0
+            || state.getFrozenStopLossRatio() == null || state.getFrozenStopLossRatio().signum() <= 0
+            || state.getFrozenStopLossRatio().compareTo(BigDecimal.ONE) >= 0
             || Boolean.TRUE.equals(state.getRecoveryRequired()) || Boolean.TRUE.equals(state.getUnsafeRecovery())
             || Boolean.TRUE.equals(state.getProtectionRecoveryRequired()) || Boolean.TRUE.equals(state.getProtectionUnsafeRecovery())) {
             throw new PositionConflictException(roundId, legKey, "策略持仓状态身份、周期、数量或恢复门禁不满足保护条件");
@@ -66,6 +78,6 @@ public class DualHedgeProtectionPositionResolver {
         }
 
         position.setProtectionCycleKey(state.getPositionCycleKey());
-        return position;
+        return new ProtectionPosition(position, state.getFrozenStopLossRatio());
     }
 }
