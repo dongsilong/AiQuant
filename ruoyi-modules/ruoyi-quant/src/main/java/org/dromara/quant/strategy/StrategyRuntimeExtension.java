@@ -19,9 +19,20 @@ public interface StrategyRuntimeExtension extends StrategyPlugin {
      * 公共 Runtime 已完成账户、策略、交易对和实例准入判断后，将权限边界传递给扩展。
      * 禁止新开仓时，扩展必须显式实现保护模式；默认拒绝，不能回退到普通开仓路径。
      */
+    /**
+     * 是否具备持续管理已有持仓的完整能力，包括保护、对账和恢复。
+     * 默认不具备；只有完整实现该链路的生产扩展才能显式声明支持。
+     */
+    default boolean supportsPositionManagement() {
+        return false;
+    }
+
     default boolean ensureRuntime(QuantStrategyInstance instance, QuantStrategy strategy,
                                   Map<String, Object> params, RuntimeAdmission admission) {
-        if (admission == null || !admission.allowNewEntries()) {
+        if (admission == null || !admission.allowPositionManagement() || !supportsPositionManagement()) {
+            throw new IllegalStateException("独立策略扩展未声明持仓管理能力或未获持仓管理准入");
+        }
+        if (!admission.allowNewEntries()) {
             throw new IllegalStateException("独立策略扩展未实现禁止新开仓时的持仓管理模式");
         }
         return ensureRuntime(instance, strategy, params);
