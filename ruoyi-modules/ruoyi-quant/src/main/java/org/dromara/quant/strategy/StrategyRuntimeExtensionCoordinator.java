@@ -145,7 +145,8 @@ public class StrategyRuntimeExtensionCoordinator {
 
     private void renewEntryLeaseContexts(StrategyRuntimeExtension extension) {
         for (Map.Entry<RuntimeKey, StrategyRuntimeInstanceContext> entry : instanceContexts.entrySet()) {
-            if (entry.getKey().extension() == extension && !entry.getValue().renewEntryLeases()) {
+            if (entry.getKey().extension() == extension && !entry.getValue().renewEntryLeases()
+                && entry.getValue().markComputeLeaseLossNotified()) {
                 log.error("独立策略 COMPUTE 租约续期失败或已失效，实例必须停止新信号计算 instanceId={} pluginCode={}",
                     entry.getKey().instanceId(), extension.descriptor().code());
                 try {

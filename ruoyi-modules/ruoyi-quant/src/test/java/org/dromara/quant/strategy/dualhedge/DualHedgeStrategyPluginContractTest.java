@@ -146,6 +146,8 @@ class DualHedgeStrategyPluginContractTest {
         assertFalse(context.canOpenEntries());
         assertFalse(context.isClosed());
         assertTrue(plugin.lostComputeLeaseInstances.contains(instance.getId()));
+        coordinator.renewActiveRuntimeLeases();
+        assertEquals(1, plugin.lostComputeLeaseInstances.size());
         coordinator.stopAll();
     }
 

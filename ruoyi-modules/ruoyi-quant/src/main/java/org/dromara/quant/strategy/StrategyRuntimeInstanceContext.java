@@ -17,6 +17,7 @@ public final class StrategyRuntimeInstanceContext implements AutoCloseable {
     private final Set<AutoCloseable> resources = new LinkedHashSet<>();
     private boolean closed;
     private boolean entryLeaseRequired;
+    private boolean computeLeaseLossNotified;
 
     public StrategyRuntimeInstanceContext(Long instanceId, Long credentialId, Long strategySymbolId) {
         this.instanceId = java.util.Objects.requireNonNull(instanceId, "instanceId");
@@ -58,11 +59,13 @@ public final class StrategyRuntimeInstanceContext implements AutoCloseable {
 
     public boolean renewEntryLeases() {
         ArrayList<EntryLease> leases;
+        boolean required;
         synchronized (this) {
+            required = entryLeaseRequired;
             leases = resources.stream().filter(EntryLease.class::isInstance)
                 .map(EntryLease.class::cast).collect(java.util.stream.Collectors.toCollection(ArrayList::new));
         }
-        boolean valid = !entryLeaseRequired || !leases.isEmpty();
+        boolean valid = !required || !leases.isEmpty();
         for (EntryLease lease : leases) {
             try {
                 valid &= lease.renew();
@@ -94,6 +97,15 @@ public final class StrategyRuntimeInstanceContext implements AutoCloseable {
         boolean renew();
         boolean isValid();
         void requireCurrent();
+    }
+
+    /** 仅允许一个监督周期处理租约失效的首次通知。 */
+    public synchronized boolean markComputeLeaseLossNotified() {
+        if (computeLeaseLossNotified) {
+            return false;
+        }
+        computeLeaseLossNotified = true;
+        return true;
     }
 
     public synchronized boolean isClosed() {
