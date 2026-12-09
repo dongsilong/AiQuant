@@ -4176,8 +4176,11 @@ runtime.plugin.protectionPrice(context.entryPrice(), context.direction(), runtim
                 continue;
             }
             String type = runtime.plugin.protectionExitType(signal.type());
-            return List.of(new ExitSignal(type, signal.quantityRate(), "本地镜像保护触发，规范化价格=" + trigger, "FIRST_TP".equals(signal.type()), signal.type(),
-                "FIRST_TP".equals(signal.type()) ? ExitSignal.QuantityBase.INITIAL : ExitSignal.QuantityBase.CURRENT));
+            boolean firstTakeProfit = runtime.plugin.isFirstTakeProfitProtection(signal);
+            ExitSignal.QuantityBase quantityBase = signal.quantityBase() == ProtectionSignal.QuantityBase.INITIAL
+                ? ExitSignal.QuantityBase.INITIAL : ExitSignal.QuantityBase.CURRENT;
+            return List.of(new ExitSignal(type, signal.quantityRate(), "本地镜像保护触发，规范化价格=" + trigger,
+                firstTakeProfit, signal.type(), quantityBase));
         }
         return List.of();
     }
