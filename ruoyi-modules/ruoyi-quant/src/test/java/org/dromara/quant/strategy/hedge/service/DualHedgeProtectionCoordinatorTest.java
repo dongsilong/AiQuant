@@ -2,6 +2,7 @@ package org.dromara.quant.strategy.hedge.service;
 
 import org.dromara.quant.position.domain.QuantPosition;
 import org.dromara.quant.protection.ProtectionOrderService;
+import org.dromara.quant.runtime.service.StrategyPositionStateService;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
@@ -13,17 +14,18 @@ class DualHedgeProtectionCoordinatorTest {
 
     private final DualHedgeProtectionPositionResolver resolver = mock(DualHedgeProtectionPositionResolver.class);
     private final ProtectionOrderService protectionService = mock(ProtectionOrderService.class);
+    private final StrategyPositionStateService stateService = mock(StrategyPositionStateService.class);
     private final DualHedgeProtectionCoordinator coordinator =
-        new DualHedgeProtectionCoordinator(resolver, protectionService);
+        new DualHedgeProtectionCoordinator(resolver, protectionService, stateService);
 
     @Test
     void reportsReadyOnlyAfterBothLegsAreConfirmedUsingTheirFrozenRatios() {
         var longPosition = position(11L, "LONG");
         var shortPosition = position(12L, "SHORT");
         when(resolver.requireProtectionPosition(1L, "LONG")).thenReturn(
-            new DualHedgeProtectionPositionResolver.ProtectionPosition(longPosition, new BigDecimal("0.03")));
+            new DualHedgeProtectionPositionResolver.ProtectionPosition(21L, longPosition, new BigDecimal("0.03")));
         when(resolver.requireProtectionPosition(1L, "SHORT")).thenReturn(
-            new DualHedgeProtectionPositionResolver.ProtectionPosition(shortPosition, new BigDecimal("0.04")));
+            new DualHedgeProtectionPositionResolver.ProtectionPosition(22L, shortPosition, new BigDecimal("0.04")));
         when(protectionService.isHardStopWorking(3L, longPosition)).thenReturn(true);
         when(protectionService.isHardStopWorking(3L, shortPosition)).thenReturn(true);
 
@@ -34,6 +36,7 @@ class DualHedgeProtectionCoordinatorTest {
         assertTrue(result.shortProtected());
         verify(protectionService).ensureMarginHardStop(3L, longPosition, new BigDecimal("0.03"), true);
         verify(protectionService).ensureMarginHardStop(3L, shortPosition, new BigDecimal("0.04"), true);
+        verify(stateService).updateProtectionRecoveryState(22L, true, false);
     }
 
     @Test
@@ -46,6 +49,7 @@ class DualHedgeProtectionCoordinatorTest {
         assertThrows(IllegalStateException.class, () -> coordinator.ensureBothHardStops(1L, true));
 
         verify(protectionService).ensureMarginHardStop(3L, longPosition, new BigDecimal("0.03"), true);
+        verify(stateService).updateProtectionRecoveryState(21L, true, false);
         verify(resolver, never()).requireProtectionPosition(1L, "SHORT");
     }
 
