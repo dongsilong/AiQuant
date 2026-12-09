@@ -2046,6 +2046,46 @@ public class ProtectionOrderService {
     }
 
     /**
+     * 恢复阶段只接受同一持仓周期唯一一张活动硬止损，并核验其交易所身份。
+     * 多张活动硬止损必须先走独立清理流程，不能仅凭其中一张有效就解除恢复门禁。
+     */
+    public boolean isSingleHardStopWorking(Long credentialId, QuantPosition position) {
+        if (credentialId == null || position == null || position.getId() == null
+            || position.getProtectionCycleKey() == null || position.getProtectionCycleKey().isBlank()
+            || position.getSymbol() == null || position.getPositionSide() == null) {
+            return false;
+        }
+        try {
+            return coordinated(credentialId, position, "HARD_STOP", () -> {
+                List<QuantProtectionOrder> candidates = mapper.selectList(new LambdaQueryWrapper<QuantProtectionOrder>()
+                    .eq(QuantProtectionOrder::getCredentialId, credentialId)
+                    .eq(QuantProtectionOrder::getPositionId, position.getId())
+                    .eq(QuantProtectionOrder::getPositionCycleKey, position.getProtectionCycleKey())
+                    .eq(QuantProtectionOrder::getSymbol, position.getSymbol())
+                    .eq(QuantProtectionOrder::getPositionSide, position.getPositionSide())
+                    .eq(QuantProtectionOrder::getProtectionType, "HARD_STOP")
+                    .in(QuantProtectionOrder::getStatus, ACTIVE_STATUSES));
+                if (candidates == null || candidates.size() != 1) {
+                    return false;
+                }
+                QuantProtectionOrder local = candidates.getFirst();
+                return credentialId.equals(local.getCredentialId())
+                    && position.getId().equals(local.getPositionId())
+                    && position.getProtectionCycleKey().equals(local.getPositionCycleKey())
+                    && position.getSymbol().equalsIgnoreCase(local.getSymbol())
+                    && position.getPositionSide().equalsIgnoreCase(local.getPositionSide())
+                    && "HARD_STOP".equals(local.getProtectionType())
+                    && ACTIVE_STATUSES.contains(local.getStatus())
+                    && confirmOnExchange(credentialId, local, false);
+            });
+        } catch (ProtectionExecutionPendingException ex) {
+            throw ex;
+        } catch (RuntimeException ex) {
+            return false;
+        }
+    }
+
+    /**
      * 部分减仓 fallback 前必须确认对应条件单已撤销，避免双重首止盈。
      */
     public boolean cancelStrategyProtection(Long credentialId, QuantPosition position, String type) {
