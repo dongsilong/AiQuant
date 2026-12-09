@@ -118,6 +118,7 @@ class StrategyFillAllocationServiceTest {
         assertEquals("LONG", allocation.get("position_side"));
         assertEquals("OPEN", allocation.get("fill_role"));
         assertEquals("cycle-11", allocation.get("position_cycle_key"));
+        assertEquals(new BigDecimal("1"), allocation.get("allocated_qty"));
     }
 
     @Test
