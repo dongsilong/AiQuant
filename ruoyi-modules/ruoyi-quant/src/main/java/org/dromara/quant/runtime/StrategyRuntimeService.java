@@ -2983,7 +2983,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
 
     /** Runtime 启动或确认平仓后提前准备清理证明，避免等到开仓信号出现才启动交易所核验。 */
     private void warmEntryProtectionCleanupIfReady(ActiveRuntime runtime) {
-        if (!(runtime.plugin instanceof KlineSlopeRateStrategy)) {
+        if (!runtime.plugin.requiresEntryProtectionCleanup()) {
             return;
         }
         synchronized (runtime) {
@@ -3006,7 +3006,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
 
     /** 清理只在恢复线程执行；证明绑定旧周期、私有事件代次和租约代次，不把清理前的信号重放成开仓。 */
     private boolean entryProtectionReady(ActiveRuntime runtime) {
-        if (!(runtime.plugin instanceof KlineSlopeRateStrategy)) {
+        if (!runtime.plugin.requiresEntryProtectionCleanup()) {
             return true;
         }
         synchronized (runtime) {
@@ -3117,7 +3117,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
 
     /** 清理期间排队的行情不能作为清理完成后的新信号；时间口径与既有行情新鲜度门禁一致。 */
     private boolean entryProtectionReadyForEvent(ActiveRuntime runtime, StrategyContext context) {
-        if (!(runtime.plugin instanceof KlineSlopeRateStrategy)) {
+        if (!runtime.plugin.requiresEntryProtectionCleanup()) {
             return true;
         }
         if (!entryProtectionReady(runtime) || runtime.entryProtectionCleanupConfirmedAt == null
@@ -3557,7 +3557,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             log.info("实时策略开仓 instanceId={} symbol={} direction={} price={} quantity={} reason={}", runtime.instance.getId(), runtime.symbol.getSymbol(), direction,
              context.currentPrice(), quantity, signal.get().reason());
             // kline_slope_rate 开仓成交后先检查本地镜像保护，避免提交已穿价的 Binance 条件单。
-            if (runtime.plugin instanceof KlineSlopeRateStrategy) {
+            if (runtime.plugin.evaluateExitAfterOpen()) {
                 evaluateExit(runtime, openedContext);
             }
             if (!runtime.exitCoordinating.get()) {
@@ -6438,7 +6438,7 @@ runtime.market.previousKlineOpenPrice(runtime.plugin.referenceKlineLookbackBars(
                     : position.getMarkPrice() != null ? position.getMarkPrice() : position.getEntryPrice();
                 StrategyContext openedContext = buildContext(runtime, current, new ExchangeGateway.MarketEvent("RECOVERY",
                     runtime.symbol.getSymbol(), runtime.strategySymbol.getIntervalCode(), current, null, confirmedAt));
-                if (runtime.plugin instanceof KlineSlopeRateStrategy) {
+                if (runtime.plugin.evaluateExitAfterOpen()) {
                     evaluateExit(runtime, openedContext);
                 }
                 if (!runtime.exitCoordinating.get()) {
