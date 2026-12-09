@@ -19,7 +19,7 @@ import java.math.BigDecimal;
 @RequiredArgsConstructor
 public class DualHedgeProtectionPositionResolver {
 
-    public record ProtectionPosition(QuantPosition position, BigDecimal marginLossRatio) {
+    public record ProtectionPosition(Long stateId, QuantPosition position, BigDecimal marginLossRatio) {
     }
 
     public static final class PositionConflictException extends IllegalStateException {
@@ -78,6 +78,6 @@ public class DualHedgeProtectionPositionResolver {
         }
 
         position.setProtectionCycleKey(state.getPositionCycleKey());
-        return new ProtectionPosition(position, state.getFrozenStopLossRatio());
+        return new ProtectionPosition(state.getId(), position, state.getFrozenStopLossRatio());
     }
 }
