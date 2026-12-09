@@ -58,15 +58,11 @@ public class StrategyRuntimeExtensionCoordinator {
         try {
             boolean accepted = extension.ensureRuntime(instance, strategy, params, admission, context);
             if (!accepted) {
-                closeContext(key, context);
+                cleanupRejectedStart(extension, instance.getId(), key, context, null);
             }
             return accepted;
         } catch (RuntimeException ex) {
-            try {
-                closeContext(key, context);
-            } catch (RuntimeException cleanupFailure) {
-                ex.addSuppressed(cleanupFailure);
-            }
+            cleanupRejectedStart(extension, instance.getId(), key, context, ex);
             throw ex;
         }
     }
@@ -149,6 +145,34 @@ public class StrategyRuntimeExtensionCoordinator {
                 closeContexts((key, context) -> key.extension() == extension);
             }
         });
+    }
+
+    private void cleanupRejectedStart(StrategyRuntimeExtension extension, Long instanceId,
+                                      RuntimeKey key, StrategyRuntimeInstanceContext context,
+                                      RuntimeException originalFailure) {
+        RuntimeException cleanupFailure = null;
+        try {
+            extension.stopInstance(instanceId);
+        } catch (RuntimeException ex) {
+            cleanupFailure = ex;
+        }
+        try {
+            closeContext(key, context);
+        } catch (RuntimeException ex) {
+            if (cleanupFailure == null) {
+                cleanupFailure = ex;
+            } else {
+                cleanupFailure.addSuppressed(ex);
+            }
+        }
+        if (cleanupFailure != null) {
+            if (originalFailure != null) {
+                originalFailure.addSuppressed(cleanupFailure);
+            } else {
+                throw new IllegalStateException("独立策略 Runtime 启动未接管，清理失败 instanceId=" + instanceId,
+                    cleanupFailure);
+            }
+        }
     }
 
     private void closeContext(RuntimeKey key, StrategyRuntimeInstanceContext context) {
