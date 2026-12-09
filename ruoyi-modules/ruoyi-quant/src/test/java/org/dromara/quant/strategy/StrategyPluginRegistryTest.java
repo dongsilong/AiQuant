@@ -168,4 +168,44 @@ class StrategyPluginRegistryTest {
         assertEquals(java.util.Set.of(30L), coordinator.unresolvedInstanceIds());
     }
 
+    @Test
+    void unresolvedInstanceDiscoveryFailurePropagatesAndPreventsUnsafeCleanup() {
+        StrategyRuntimeExtension extension = new StrategyRuntimeExtension() {
+            @Override
+            public StrategyDescriptor descriptor() {
+                return new StrategyDescriptor("failing_runtime_discovery_test", "1", "失败恢复发现测试");
+            }
+
+            @Override
+            public void validateConfig(Map<String, Object> params) {
+            }
+
+            @Override
+            public java.util.Optional<EntrySignal> evaluateEntry(StrategyContext context) {
+                return java.util.Optional.empty();
+            }
+
+            @Override
+            public List<ExitSignal> evaluateExit(StrategyContext context) {
+                return List.of();
+            }
+
+            @Override
+            public boolean ensureRuntime(org.dromara.quant.strategy.domain.QuantStrategyInstance instance,
+                                         org.dromara.quant.strategy.domain.QuantStrategy strategy,
+                                         Map<String, Object> params) {
+                return true;
+            }
+
+            @Override
+            public java.util.Set<Long> unresolvedInstanceIds() {
+                throw new IllegalStateException("恢复事实暂时不可读取");
+            }
+        };
+        StrategyRuntimeExtensionCoordinator coordinator =
+            new StrategyRuntimeExtensionCoordinator(new StrategyPluginRegistry(List.of(extension)));
+
+        assertThrows(IllegalStateException.class, coordinator::unresolvedInstanceIds);
+    }
+
 }
