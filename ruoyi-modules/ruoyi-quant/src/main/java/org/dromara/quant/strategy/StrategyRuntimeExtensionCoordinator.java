@@ -158,11 +158,24 @@ public class StrategyRuntimeExtensionCoordinator {
     }
 
     private void closeContexts(BiPredicate<RuntimeKey, StrategyRuntimeInstanceContext> predicate) {
-        instanceContexts.forEach((key, context) -> {
-            if (predicate.test(key, context)) {
-                closeContext(key, context);
+        RuntimeException failure = null;
+        for (Map.Entry<RuntimeKey, StrategyRuntimeInstanceContext> entry : instanceContexts.entrySet()) {
+            if (!predicate.test(entry.getKey(), entry.getValue())) {
+                continue;
             }
-        });
+            try {
+                closeContext(entry.getKey(), entry.getValue());
+            } catch (RuntimeException ex) {
+                if (failure == null) {
+                    failure = ex;
+                } else {
+                    failure.addSuppressed(ex);
+                }
+            }
+        }
+        if (failure != null) {
+            throw failure;
+        }
     }
 
     private StrategyRuntimeExtension requireExtension(StrategyPlugin plugin) {
