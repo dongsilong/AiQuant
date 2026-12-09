@@ -35,16 +35,35 @@ public class StrategyPositionStateService {
      * FIXED: 不再在 finally 中移除锁对象，避免 A、B、C 三线程并发时互相穿越临界区。
      * 实例数量有限，长期持有锁对象的代价可以接受。
      */
-    private final Map<Long, Object> locks = new ConcurrentHashMap<>();
+    private final Map<PositionStateKey, Object> locks = new ConcurrentHashMap<>();
+
+    private record PositionStateKey(Long instanceId, String legKey) {
+    }
+
+    private static String normalizeLegKey(String legKey) {
+        String value = legKey == null ? "SINGLE" : legKey;
+        if (!"SINGLE".equals(value) && !"LONG".equals(value) && !"SHORT".equals(value)) {
+            throw new IllegalArgumentException("不支持的持仓腿身份: " + value);
+        }
+        return value;
+    }
 
     /**
      * 查询策略实例对应的运行状态。
      */
     public QuantStrategyPositionState findByInstance(Long instanceId) {
+        return findByInstance(instanceId, "SINGLE");
+    }
+
+    /** 按实例和明确的持仓腿查询运行状态。 */
+    public QuantStrategyPositionState findByInstance(Long instanceId, String legKey) {
         if (instanceId == null) {
             return null;
         }
-        return mapper.selectOne(new LambdaQueryWrapper<QuantStrategyPositionState>().eq(QuantStrategyPositionState::getInstanceId, instanceId));
+        String normalizedLegKey = normalizeLegKey(legKey);
+        return mapper.selectOne(new LambdaQueryWrapper<QuantStrategyPositionState>()
+            .eq(QuantStrategyPositionState::getInstanceId, instanceId)
+            .eq(QuantStrategyPositionState::getLegKey, normalizedLegKey));
     }
 
     /** Update the cycle's return-rate peak atomically without advancing the strategy-state optimistic-lock version. */
@@ -94,6 +113,7 @@ public class StrategyPositionStateService {
      */
     public java.util.List<QuantStrategyPositionState> findClosedProtectionCleanupPending() {
         return mapper.selectList(new LambdaQueryWrapper<QuantStrategyPositionState>()
+            .eq(QuantStrategyPositionState::getLegKey, "SINGLE")
             .eq(QuantStrategyPositionState::getStatus, "CLOSED")
             .eq(QuantStrategyPositionState::getPositionQty, BigDecimal.ZERO)
             .isNotNull(QuantStrategyPositionState::getPositionId)
@@ -107,7 +127,12 @@ public class StrategyPositionStateService {
      * 返回仍需监管的持仓或待确认执行，支持应用重启恢复。
      */
     public java.util.List<QuantStrategyPositionState> findUnclosed() {
-        return mapper.selectList(new LambdaQueryWrapper<QuantStrategyPositionState>().ne(QuantStrategyPositionState::getStatus, "CLOSED").and(query -> query.gt(QuantStrategyPositionState::getPositionQty, BigDecimal.ZERO).or().isNotNull(QuantStrategyPositionState::getPendingAction).or().eq(QuantStrategyPositionState::getStatus, "PROTECTION_CLEANUP")));
+        return mapper.selectList(new LambdaQueryWrapper<QuantStrategyPositionState>()
+            .eq(QuantStrategyPositionState::getLegKey, "SINGLE")
+            .ne(QuantStrategyPositionState::getStatus, "CLOSED")
+            .and(query -> query.gt(QuantStrategyPositionState::getPositionQty, BigDecimal.ZERO)
+                .or().isNotNull(QuantStrategyPositionState::getPendingAction)
+                .or().eq(QuantStrategyPositionState::getStatus, "PROTECTION_CLEANUP")));
     }
 
     /**
@@ -119,7 +144,9 @@ public class StrategyPositionStateService {
             return;
         }
         // FIXED: 锁对象仅创建不删除，防止多线程下锁被替换后并发穿越。
-        Object lock = locks.computeIfAbsent(state.getInstanceId(), ignored -> new Object());
+        state.setLegKey(normalizeLegKey(state.getLegKey()));
+        PositionStateKey key = new PositionStateKey(state.getInstanceId(), state.getLegKey());
+        Object lock = locks.computeIfAbsent(key, ignored -> new Object());
         synchronized (lock) {
             // updated_at 在数据库中是 NOT NULL 且没有默认值，插入和更新都由服务统一维护。
             state.setUpdatedAt(LocalDateTime.now(ZoneId.of("Asia/Shanghai")));
@@ -157,7 +184,7 @@ public class StrategyPositionStateService {
                 state.setProtectionUnsafeRecovery(false);
             }
             if (state.getId() == null) {
-                QuantStrategyPositionState existing = findByInstance(state.getInstanceId());
+                QuantStrategyPositionState existing = findByInstance(state.getInstanceId(), state.getLegKey());
                 if (existing == null) {
                     mapper.insert(state);
                 } else {
@@ -270,8 +297,10 @@ public class StrategyPositionStateService {
         if (positionId == null) {
             return;
         }
-        mapper.selectList(new LambdaQueryWrapper<QuantStrategyPositionState>().eq(QuantStrategyPositionState::getPositionId, positionId).ne(QuantStrategyPositionState::getStatus
-            , "CLOSED")).stream().filter(this::isClosableFromFlatPositionSnapshot).forEach(this::markClosedAwaitingCandleFence);
+        mapper.selectList(new LambdaQueryWrapper<QuantStrategyPositionState>()
+            .eq(QuantStrategyPositionState::getLegKey, "SINGLE")
+            .eq(QuantStrategyPositionState::getPositionId, positionId)
+            .ne(QuantStrategyPositionState::getStatus, "CLOSED")).stream().filter(this::isClosableFromFlatPositionSnapshot).forEach(this::markClosedAwaitingCandleFence);
     }
 
     private boolean isClosableFromFlatPositionSnapshot(QuantStrategyPositionState state) {
