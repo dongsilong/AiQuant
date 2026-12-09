@@ -11,7 +11,6 @@ import org.dromara.quant.strategy.domain.QuantStrategy;
 import org.dromara.quant.strategy.domain.QuantStrategyInstance;
 import org.dromara.quant.market.MarketStreamHub;
 import org.dromara.quant.exchange.ExchangeGateway;
-import org.mockito.ArgumentCaptor;
 import java.util.function.Consumer;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -190,10 +189,8 @@ class DualHedgeStrategyPluginContractTest {
 
         marketData.subscribe(context, "TESTNET", "btcusdt", listener, health);
 
-        ArgumentCaptor<Consumer<ExchangeGateway.MarketEvent>> listenerCaptor =
-            ArgumentCaptor.forClass(Consumer.class);
         verify(hub).subscribe(eq("TESTNET"), eq("BTCUSDT"), eq("15m"),
-            listenerCaptor.capture(), eq(health));
+            eq(listener), eq(health));
         context.close();
         verify(subscription).close();
     }
