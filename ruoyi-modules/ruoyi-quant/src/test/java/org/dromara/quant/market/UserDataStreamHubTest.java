@@ -371,4 +371,67 @@ class UserDataStreamHubTest {
             hub.destroy();
         }
     }
+
+    @Test
+    void oldLeaseEpochCallbackCannotPublishAfterNewEpochTakesOwnership() throws Exception {
+        var gateway = mock(ExchangeGateway.class);
+        var execution = mock(TradeExecutionApplicationService.class);
+        var positions = mock(AccountPositionCache.class);
+        var balances = mock(AccountBalanceCache.class);
+        var preparation = mock(org.dromara.quant.execution.TradingPreparationService.class);
+        var lease = mock(org.dromara.quant.reconcile.LiveUserStreamLeaseService.class);
+        when(lease.owns(78L, 1L)).thenReturn(true);
+        when(lease.owns(78L, 2L)).thenReturn(true);
+        var credential = new QuantCredential();
+        credential.setId(78L);
+        credential.setRunMode("LIVE");
+        var exchange = new ExchangeGateway.Credential("test", "test", "HMAC", "LIVE");
+        when(execution.toCredential(credential)).thenReturn(exchange);
+        var oldCallback = new AtomicReference<Consumer<ExchangeGateway.UserDataEvent>>();
+        var newCallback = new AtomicReference<Consumer<ExchangeGateway.UserDataEvent>>();
+        var oldSession = mock(ExchangeGateway.UserDataStreamSession.class);
+        var newSession = mock(ExchangeGateway.UserDataStreamSession.class);
+        when(oldSession.isConnected()).thenReturn(true);
+        when(newSession.isConnected()).thenReturn(true);
+        when(gateway.subscribeUserData(eq(exchange), any())).thenAnswer(invocation -> {
+            Consumer<ExchangeGateway.UserDataEvent> callback = invocation.getArgument(1);
+            if (oldCallback.get() == null) {
+                oldCallback.set(callback);
+                return oldSession;
+            }
+            newCallback.set(callback);
+            return newSession;
+        });
+        var hub = new UserDataStreamHub(gateway, execution, positions, balances, preparation);
+        org.springframework.test.util.ReflectionTestUtils.setField(hub, "streamLease", lease);
+        var oldEvents = new java.util.concurrent.atomic.AtomicInteger();
+        var newEvents = new java.util.concurrent.atomic.AtomicInteger();
+        try {
+            hub.registerLeaseOwner(78L, 1L);
+            hub.subscribe(credential, ignored -> oldEvents.incrementAndGet());
+
+            hub.unregisterLeaseOwner(78L, 1L);
+            hub.registerLeaseOwner(78L, 2L);
+            hub.subscribe(credential, ignored -> newEvents.incrementAndGet());
+
+            var staleEvent = new ExchangeGateway.UserDataEvent("ACCOUNT_UPDATE", Instant.now(), "{\"old\":true}");
+            oldCallback.get().accept(staleEvent);
+            assertEquals(0, oldEvents.get());
+            verify(positions, never()).onEvent(78L, staleEvent);
+            verify(balances, never()).onEvent(78L, staleEvent);
+            verify(preparation, never()).onEvent(78L, staleEvent);
+
+            var currentEvent = new ExchangeGateway.UserDataEvent("ACCOUNT_UPDATE", Instant.now(), "{\"new\":true}");
+            newCallback.get().accept(currentEvent);
+            assertEquals(1, newEvents.get());
+            verify(positions).onEvent(78L, currentEvent);
+            verify(balances).onEvent(78L, currentEvent);
+            verify(preparation).onEvent(78L, currentEvent);
+            verify(oldSession).close();
+            verify(newSession, never()).close();
+        } finally {
+            hub.destroy();
+        }
+    }
+
 }
