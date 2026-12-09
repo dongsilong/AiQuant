@@ -4133,9 +4133,9 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
      */
     private List<ProtectionSignal> protectionSignals(ActiveRuntime runtime, StrategyContext context, Map<String, Object> params) {
         List<ProtectionSignal> signals = new ArrayList<>(runtime.plugin.evaluateProtection(context, params));
-        if (runtime.plugin instanceof KlineSlopeRateStrategy && runtime.state != null && runtime.state.getFrozenSymbolStopLossRatio() != null && !KlineSlopeRateStrategy.unifiedProtection(params)) {
+        if (runtime.plugin.supportsSymbolStopLossProtection(params) && runtime.state != null && runtime.state.getFrozenSymbolStopLossRatio() != null) {
             signals.add(new ProtectionSignal("SYMBOL_STOP", "STOP_MARKET", BigDecimal.ONE, ProtectionSignal.QuantityBase.CURRENT,
-KlineSlopeRateStrategy.priceForReturn(context.entryPrice(), context.direction(), runtime.state.getFrozenSymbolStopLossRatio().negate(), context.leverage()),
+runtime.plugin.protectionPrice(context.entryPrice(), context.direction(), runtime.state.getFrozenSymbolStopLossRatio().negate(), context.leverage(), params),
 "交易对绑定止损"));
         }
         return signals;
@@ -4145,7 +4145,7 @@ KlineSlopeRateStrategy.priceForReturn(context.entryPrice(), context.direction(),
      * 本地按与 Binance 相同的规范化触发价格判断，方向和杠杆均来自开仓冻结事实。
      */
     private List<ExitSignal> protectionExits(ActiveRuntime runtime, StrategyContext context) {
-        if (!(runtime.plugin instanceof KlineSlopeRateStrategy)) {
+        if (!runtime.plugin.requiresFrozenProtectionFacts()) {
             return runtime.plugin.evaluateExit(context, frozenParams(runtime));
         }
         if (!hasFrozenProtectionFacts(runtime)) {
@@ -4155,17 +4155,15 @@ KlineSlopeRateStrategy.priceForReturn(context.entryPrice(), context.direction(),
         BigDecimal hard = resolveHardStopRatio(runtime);
         if (hard != null) {
             signals.addFirst(new ProtectionSignal("HARD_STOP", "STOP_MARKET", BigDecimal.ONE, ProtectionSignal.QuantityBase.CURRENT,
-             KlineSlopeRateStrategy.unifiedProtection(frozenParams(runtime)) && runtime.state.getStopLossPrice() != null ? runtime.state.getStopLossPrice()
-                : (KlineSlopeRateStrategy.markPriceProtection(frozenParams(runtime))
-                    ? KlineSlopeRateStrategy.priceForMarkReturn(context.entryPrice(), context.direction(), hard.negate(), context.leverage())
-                    : KlineSlopeRateStrategy.priceForReturn(context.entryPrice(), context.direction(), hard.negate(), context.leverage())), "固定硬止损"));
+             runtime.plugin.usesUnifiedProtection(frozenParams(runtime)) && runtime.state.getStopLossPrice() != null ? runtime.state.getStopLossPrice()
+                : runtime.plugin.protectionPrice(context.entryPrice(), context.direction(), hard.negate(), context.leverage(), frozenParams(runtime)), "固定硬止损"));
         }
         for (ProtectionSignal signal : signals) {
             BigDecimal trigger = runtime.protectionRule == null ? signal.triggerPrice()
                 : org.dromara.quant.exchange.QuantityNormalizer.protectionPrice(signal.triggerPrice(), runtime.protectionRule, context.direction(), signal.orderType());
             boolean shortPosition = "SHORT".equalsIgnoreCase(context.direction());
             boolean profit = "TAKE_PROFIT_MARKET".equals(signal.orderType());
-            BigDecimal triggerPrice = KlineSlopeRateStrategy.markPriceProtection(frozenParams(runtime)) ? context.markPrice() : context.currentPrice();
+            BigDecimal triggerPrice = runtime.plugin.usesMarkPriceProtection(frozenParams(runtime)) ? context.markPrice() : context.currentPrice();
             if (triggerPrice == null) {
                 continue;
             }
@@ -4173,12 +4171,7 @@ KlineSlopeRateStrategy.priceForReturn(context.entryPrice(), context.direction(),
             if (!triggered) {
                 continue;
             }
-            String type = switch (signal.type()) {
-                case "LOCAL_STOP" -> KlineSlopeRateStrategy.EXIT_LOCAL_STOP;
-                case "FIRST_TP" -> KlineSlopeRateStrategy.EXIT_FIRST_TP;
-                case "STEP_TP" -> KlineSlopeRateStrategy.EXIT_STEP_TP;
-                default -> signal.type() + "_LOSS";
-            };
+            String type = runtime.plugin.protectionExitType(signal.type());
             return List.of(new ExitSignal(type, signal.quantityRate(), "本地镜像保护触发，规范化价格=" + trigger, "FIRST_TP".equals(signal.type()), signal.type(),
                 "FIRST_TP".equals(signal.type()) ? ExitSignal.QuantityBase.INITIAL : ExitSignal.QuantityBase.CURRENT));
         }
