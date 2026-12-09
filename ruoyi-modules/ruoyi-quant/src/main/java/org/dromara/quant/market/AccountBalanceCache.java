@@ -134,7 +134,7 @@ public class AccountBalanceCache {
                     }
                     synchronized (account) {
                         if (accounts.get(id) == account && account.connected && account.healthy.getAsBoolean() && revision == account.revision && System.nanoTime() - started < MAX_AGE) {
-                            account.snapshot = new AccountBalanceSnapshot(id, balance.availableBalance(), covered, started + MAX_AGE);
+                            account.snapshot = new AccountBalanceSnapshot(id, balance.availableBalance(), balance.marginBalance(), covered, started + MAX_AGE);
                             account.snapshotAt = started;
                         }
                         account.failures = 0;

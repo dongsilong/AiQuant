@@ -158,6 +158,33 @@ class AccountBalanceCacheTest {
     }
 
     @Test
+    void accountSnapshotExposesExchangeEquitySeparatelyFromAvailableBalance() throws Exception {
+        when(capacity.balanceCoverage(1L)).thenReturn(Set.of());
+        when(gateway.queryAccountFresh(credential)).thenReturn(account());
+        var cache = new AccountBalanceCache(gateway, capacity);
+        cache.begin(1L, credential, () -> true);
+        cache.refresh(1L).get(2, TimeUnit.SECONDS);
+
+        var snapshot = cache.requireSnapshot(1L);
+        assertEquals(new BigDecimal("100"), snapshot.availableBalance());
+        assertEquals(new BigDecimal("200"), snapshot.equityBalance());
+    }
+
+    @Test
+    void missingExchangeEquityIsNotReplacedWithWalletBalance() throws Exception {
+        when(capacity.balanceCoverage(1L)).thenReturn(Set.of());
+        when(gateway.queryAccountFresh(credential)).thenReturn(
+            new ExchangeGateway.AccountSnapshot(new BigDecimal("200"), new BigDecimal("100"), null, BigDecimal.ZERO));
+        var cache = new AccountBalanceCache(gateway, capacity);
+        cache.begin(1L, credential, () -> true);
+        cache.refresh(1L).get(2, TimeUnit.SECONDS);
+
+        var snapshot = cache.requireSnapshot(1L);
+        assertEquals(new BigDecimal("100"), snapshot.availableBalance());
+        assertNull(snapshot.equityBalance());
+    }
+
+    @Test
     void missingAvailableBalanceIsNeverReplacedWithWalletBalance() throws Exception {
         when(capacity.balanceCoverage(1L)).thenReturn(Set.of());
         when(gateway.queryAccountFresh(credential)).thenReturn(new ExchangeGateway.AccountSnapshot(BigDecimal.TEN, null, BigDecimal.TEN, BigDecimal.ZERO));
