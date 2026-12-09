@@ -90,6 +90,9 @@ class DualHedgeStrategyPluginContractTest {
 
         assertThrows(IllegalStateException.class, () -> coordinator.ensureRuntime(plugin, instance,
             new QuantStrategy(), Map.of(), new StrategyRuntimeExtension.RuntimeAdmission(true, true)));
+        plugin.positionManagementSupported = true;
+        assertThrows(IllegalStateException.class, () -> coordinator.ensureRuntime(plugin, instance,
+            new QuantStrategy(), Map.of(), new StrategyRuntimeExtension.RuntimeAdmission(true, false)));
         assertTrue(plugin.contexts.isEmpty());
         assertEquals(0, plugin.closedResources.get());
     }
