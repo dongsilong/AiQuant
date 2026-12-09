@@ -36,9 +36,13 @@ public class StrategyRuntimeExtensionCoordinator {
         plugin.validateConfig(params);
     }
 
+    /**
+     * 独立 Runtime 必须经过显式准入校验；禁止使用不带 RuntimeAdmission 的旧入口。
+     */
+    @Deprecated
     public boolean ensureRuntime(StrategyPlugin plugin, QuantStrategyInstance instance,
                                  QuantStrategy strategy, Map<String, Object> params) {
-        return requireExtension(plugin).ensureRuntime(instance, strategy, params);
+        throw new IllegalStateException("独立策略 Runtime 必须通过带 RuntimeAdmission 的入口接管实例");
     }
 
     public boolean ensureRuntime(StrategyPlugin plugin, QuantStrategyInstance instance,
