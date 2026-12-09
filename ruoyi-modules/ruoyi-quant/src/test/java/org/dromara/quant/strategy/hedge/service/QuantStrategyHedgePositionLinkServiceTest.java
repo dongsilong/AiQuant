@@ -1,0 +1,160 @@
+package org.dromara.quant.strategy.hedge.service;
+
+import org.dromara.quant.execution.mapper.StrategyFillAllocationMapper;
+import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
+import org.dromara.quant.runtime.service.StrategyPositionStateService;
+import org.dromara.quant.strategy.hedge.domain.QuantStrategyHedgeRound;
+import org.dromara.quant.strategy.hedge.mapper.QuantStrategyHedgeRoundMapper;
+import org.junit.jupiter.api.Test;
+
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+
+@org.junit.jupiter.api.Tag("dev")
+class QuantStrategyHedgePositionLinkServiceTest {
+
+    private final QuantStrategyHedgeRoundMapper roundMapper = mock(QuantStrategyHedgeRoundMapper.class);
+    private final StrategyPositionStateService stateService = mock(StrategyPositionStateService.class);
+    private final StrategyFillAllocationMapper allocationMapper = mock(StrategyFillAllocationMapper.class);
+    private final QuantStrategyHedgePositionLinkService service =
+        new QuantStrategyHedgePositionLinkService(roundMapper, stateService, allocationMapper);
+
+    @Test
+    void attachesLongPositionOnlyAfterExactOpenFillAndCycleVerification() {
+        var round = round();
+        var state = state("LONG", 101L, "cycle-long");
+        when(roundMapper.selectById(1L)).thenReturn(round);
+        when(stateService.findByInstance(2L, "LONG")).thenReturn(state);
+        when(allocationMapper.findAllocationsByOrder(3L, "BTCUSDT", 201L))
+            .thenReturn(List.of(allocation("LONG", "cycle-long", 201L)));
+        when(roundMapper.attachLongPosition(eq(1L), eq(101L), eq(201L), eq(4), any())).thenReturn(1);
+
+        service.attachConfirmedPosition(1L, "LONG", 4);
+
+        verify(roundMapper).attachLongPosition(eq(1L), eq(101L), eq(201L), eq(4), any());
+        verify(roundMapper, never()).attachShortPosition(anyLong(), anyLong(), anyLong(), anyInt(), any());
+    }
+
+    @Test
+    void attachesShortPositionThroughItsIndependentRoundColumn() {
+        var round = round();
+        round.setShortLegStatus("OPEN");
+        round.setShortOrderId(202L);
+        var state = state("SHORT", 102L, "cycle-short");
+        when(roundMapper.selectById(1L)).thenReturn(round);
+        when(stateService.findByInstance(2L, "SHORT")).thenReturn(state);
+        when(allocationMapper.findAllocationsByOrder(3L, "BTCUSDT", 202L))
+            .thenReturn(List.of(allocation("SHORT", "cycle-short", 202L)));
+        when(roundMapper.attachShortPosition(eq(1L), eq(102L), eq(202L), eq(4), any())).thenReturn(1);
+
+        service.attachConfirmedPosition(1L, "SHORT", 4);
+
+        verify(roundMapper).attachShortPosition(eq(1L), eq(102L), eq(202L), eq(4), any());
+    }
+
+    @Test
+    void rejectsAllocationWithDifferentCycleOrOwnership() {
+        var round = round();
+        when(roundMapper.selectById(1L)).thenReturn(round);
+        when(stateService.findByInstance(2L, "LONG")).thenReturn(state("LONG", 101L, "cycle-long"));
+        when(allocationMapper.findAllocationsByOrder(3L, "BTCUSDT", 201L))
+            .thenReturn(List.of(allocation("LONG", "another-cycle", 201L)));
+
+        assertThrows(QuantStrategyHedgePositionLinkService.PositionLinkConflictException.class,
+            () -> service.attachConfirmedPosition(1L, "LONG", 4));
+        verify(roundMapper, never()).attachLongPosition(anyLong(), anyLong(), anyLong(), anyInt(), any());
+    }
+
+    @Test
+    void rejectsMissingOpenFillOrNonOpenPositionState() {
+        var round = round();
+        when(roundMapper.selectById(1L)).thenReturn(round);
+        when(stateService.findByInstance(2L, "LONG")).thenReturn(state("LONG", 101L, "cycle-long"));
+        when(allocationMapper.findAllocationsByOrder(3L, "BTCUSDT", 201L)).thenReturn(List.of());
+
+        assertThrows(QuantStrategyHedgePositionLinkService.PositionLinkConflictException.class,
+            () -> service.attachConfirmedPosition(1L, "LONG", 4));
+
+        var closed = state("LONG", 101L, "cycle-long");
+        closed.setStatus("CLOSED");
+        when(stateService.findByInstance(2L, "LONG")).thenReturn(closed);
+        assertThrows(QuantStrategyHedgePositionLinkService.PositionLinkConflictException.class,
+            () -> service.attachConfirmedPosition(1L, "LONG", 4));
+    }
+
+    @Test
+    void sameExistingPositionBindingIsIdempotentButDifferentPositionIsRejected() {
+        var round = round();
+        round.setLongPositionId(101L);
+        when(roundMapper.selectById(1L)).thenReturn(round);
+        when(stateService.findByInstance(2L, "LONG")).thenReturn(state("LONG", 101L, "cycle-long"));
+        when(allocationMapper.findAllocationsByOrder(3L, "BTCUSDT", 201L))
+            .thenReturn(List.of(allocation("LONG", "cycle-long", 201L)));
+
+        assertDoesNotThrow(() -> service.attachConfirmedPosition(1L, "LONG", 4));
+        verify(roundMapper, never()).attachLongPosition(anyLong(), anyLong(), anyLong(), anyInt(), any());
+
+        round.setLongPositionId(999L);
+        assertThrows(QuantStrategyHedgePositionLinkService.PositionLinkConflictException.class,
+            () -> service.attachConfirmedPosition(1L, "LONG", 4));
+    }
+
+    @Test
+    void staleVersionAndConcurrentCasFailureFailClosed() {
+        var round = round();
+        when(roundMapper.selectById(1L)).thenReturn(round);
+        assertThrows(QuantStrategyHedgePositionLinkService.PositionLinkConflictException.class,
+            () -> service.attachConfirmedPosition(1L, "LONG", 3));
+
+        when(stateService.findByInstance(2L, "LONG")).thenReturn(state("LONG", 101L, "cycle-long"));
+        when(allocationMapper.findAllocationsByOrder(3L, "BTCUSDT", 201L))
+            .thenReturn(List.of(allocation("LONG", "cycle-long", 201L)));
+        when(roundMapper.attachLongPosition(eq(1L), eq(101L), eq(201L), eq(4), any())).thenReturn(0);
+
+        assertThrows(QuantStrategyHedgeRoundService.RoundConflictException.class,
+            () -> service.attachConfirmedPosition(1L, "LONG", 4));
+    }
+
+    private QuantStrategyHedgeRound round() {
+        var round = new QuantStrategyHedgeRound();
+        round.setId(1L);
+        round.setStrategyId(10L);
+        round.setInstanceId(2L);
+        round.setCredentialId(3L);
+        round.setSymbol("BTCUSDT");
+        round.setLongLegStatus("OPEN");
+        round.setLongOrderId(201L);
+        round.setVersion(4);
+        return round;
+    }
+
+    private QuantStrategyPositionState state(String leg, Long positionId, String cycleKey) {
+        var state = new QuantStrategyPositionState();
+        state.setInstanceId(2L);
+        state.setLegKey(leg);
+        state.setPositionId(positionId);
+        state.setPositionCycleKey(cycleKey);
+        state.setStatus("OPEN");
+        state.setDirection(leg);
+        state.setPositionQty(new BigDecimal("1.25"));
+        return state;
+    }
+
+    private Map<String, Object> allocation(String leg, String cycleKey, Long orderId) {
+        return Map.of(
+            "credential_id", 3L,
+            "symbol", "BTCUSDT",
+            "exchange_order_id", orderId,
+            "strategy_id", 10L,
+            "strategy_instance_id", 2L,
+            "position_side", leg,
+            "fill_role", "OPEN",
+            "position_cycle_key", cycleKey);
+    }
+}
