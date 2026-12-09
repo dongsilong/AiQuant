@@ -38,9 +38,17 @@ public class StrategyRuntimeExtensionCoordinator {
         return requireExtension(plugin).ensureRuntime(instance, strategy, params);
     }
 
-    public boolean hasUnresolvedRuntimeState(StrategyPlugin plugin, Long strategyId) {
-        return plugin instanceof StrategyRuntimeExtension extension
-            && extension.hasUnresolvedRuntimeState(strategyId);
+    public Set<Long> unresolvedInstanceIds() {
+        Set<Long> instanceIds = new java.util.HashSet<>();
+        for (StrategyRuntimeExtension extension : pluginRegistry.runtimeExtensions()) {
+            try {
+                instanceIds.addAll(extension.unresolvedInstanceIds());
+            } catch (RuntimeException ex) {
+                log.error("读取策略未完成运行时实例失败 pluginCode={} pluginVersion={}",
+                    extension.descriptor().code(), extension.descriptor().version(), ex);
+            }
+        }
+        return Set.copyOf(instanceIds);
     }
 
     public boolean stopOtherExtensions(Long instanceId, StrategyPlugin owner) {
