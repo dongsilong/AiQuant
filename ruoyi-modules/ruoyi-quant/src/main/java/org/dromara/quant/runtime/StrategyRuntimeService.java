@@ -3363,8 +3363,8 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             BigDecimal firstCloseQuantity = null;
             try {
                 quantity = org.dromara.quant.exchange.QuantityNormalizer.quantity(quantity, runtime.protectionRule, "MARKET");
-                if (runtime.plugin instanceof KlineSlopeRateStrategy) {
-                    firstCloseQuantity = quantity.multiply(KlineSlopeRateStrategy.firstClosePositionRate(runtime.params));
+                firstCloseQuantity = runtime.plugin.initialTakeProfitTargetQuantity(quantity, runtime.params);
+                if (firstCloseQuantity != null) {
                     org.dromara.quant.exchange.QuantityNormalizer.quantity(firstCloseQuantity, runtime.protectionRule, "MARKET");
                 }
             } catch (IllegalArgumentException ex) {
@@ -4109,8 +4109,8 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         state.setLowestPriceSinceEntry(runtime.partialOpenProtectionVerified && state.getLowestPriceSinceEntry() != null
             ? state.getLowestPriceSinceEntry().min(state.getEntryPrice()) : state.getEntryPrice());
         runtime.position.setProtectionCycleKey(state.getPositionCycleKey());
-        if (runtime.plugin instanceof KlineSlopeRateStrategy) {
-            BigDecimal target = state.getInitialPositionQty().multiply(KlineSlopeRateStrategy.firstClosePositionRate(frozenParams(runtime)));
+        BigDecimal target = runtime.plugin.initialTakeProfitTargetQuantity(state.getInitialPositionQty(), frozenParams(runtime));
+        if (target != null) {
             if (runtime.protectionRule != null) {
                 target = org.dromara.quant.exchange.QuantityNormalizer.quantity(target, runtime.protectionRule, "MARKET");
             }
@@ -4125,7 +4125,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
      * 判断保护状态是否已有不可逆成交事实，避免再按旧周期覆盖。
      */
     private boolean hasFrozenProtectionFacts(ActiveRuntime runtime) {
-        return !(runtime.plugin instanceof KlineSlopeRateStrategy) || runtime.state != null && runtime.state.getPositionCycleKey() != null && runtime.state.getFrozenLeverage() != null && runtime.state.getEntryPrice() != null && runtime.state.getFirstTakeProfitTargetQty() != null;
+        return !runtime.plugin.requiresFrozenProtectionFacts() || runtime.state != null && runtime.state.getPositionCycleKey() != null && runtime.state.getFrozenLeverage() != null && runtime.state.getEntryPrice() != null && runtime.state.getFirstTakeProfitTargetQty() != null;
     }
 
     /**
