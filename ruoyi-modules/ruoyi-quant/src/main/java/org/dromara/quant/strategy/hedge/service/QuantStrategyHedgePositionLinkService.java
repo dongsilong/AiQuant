@@ -54,7 +54,7 @@ public class QuantStrategyHedgePositionLinkService {
             throw new PositionLinkConflictException(roundId, legKey, "该腿尚无已确认开仓成交及订单身份");
         }
 
-        QuantStrategyPositionState state = positionStateService.findByInstance(round.getInstanceId(), legKey);
+        QuantStrategyPositionState state = positionStateService.findByInstanceForUpdate(round.getInstanceId(), legKey);
         if (state == null || state.getPositionId() == null || state.getPositionCycleKey() == null
             || state.getPositionCycleKey().isBlank() || !"OPEN".equals(state.getStatus())
             || state.getPositionQty() == null || state.getPositionQty().signum() <= 0
