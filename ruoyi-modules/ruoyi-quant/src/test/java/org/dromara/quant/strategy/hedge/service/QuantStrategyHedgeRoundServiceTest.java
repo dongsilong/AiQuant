@@ -53,6 +53,15 @@ class QuantStrategyHedgeRoundServiceTest {
     }
 
     @Test
+    void uncertainOpeningRoundCannotBeAbortedByGenericTransition() {
+        assertThrows(IllegalArgumentException.class,
+            () -> service.transition(1L, "OPENING", "ABORTED", 2));
+        assertThrows(IllegalArgumentException.class,
+            () -> service.transition(1L, "DEGRADED", "ABORTED", 2));
+        verifyNoInteractions(mapper);
+    }
+
+    @Test
     void statusTransitionUsesExpectedStateAndVersion() {
         when(mapper.transitionStatus(eq(1L), eq("SIGNAL_READY"), eq("OPENING"), eq(4), any()))
             .thenReturn(1);
