@@ -26,7 +26,7 @@ public class QuantStrategyHedgeRoundService {
     private static final Set<String> ROUND_STATUSES = Set.of(
         "SIGNAL_READY", "OPENING", "DEGRADED", "OPEN", "CLOSING", "CLOSED", "ABORTED");
     private static final Set<String> LEG_STATUSES = Set.of(
-        "NOT_STARTED", "DISPATCHING", "ACCEPTED", "PARTIALLY_FILLED", "OPEN", "FAILED", "UNKNOWN", "CLOSED");
+        "NOT_STARTED", "DISPATCHING", "ACCEPTED", "PARTIALLY_FILLED", "OPEN", "FAILED", "UNKNOWN");
     private static final Map<String, Set<String>> TRANSITIONS = Map.of(
         "SIGNAL_READY", Set.of("OPENING", "ABORTED"),
         "OPENING", Set.of("DEGRADED"),
