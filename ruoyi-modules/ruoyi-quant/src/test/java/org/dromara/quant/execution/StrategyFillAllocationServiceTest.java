@@ -85,6 +85,42 @@ class StrategyFillAllocationServiceTest {
     }
 
     @Test
+    void orderAllocationLookupReturnsEveryFillWithExactSnakeCaseIdentityKeys() throws Exception {
+        var f = fixture();
+        for (Object[] row : new Object[][]{
+            {2L, "BTCUSDT", 901L, 99L, 10L, 11L, "BUY", "LONG", "OPEN", "cycle-11"},
+            {2L, "BTCUSDT", 902L, 99L, 10L, 11L, "BUY", "LONG", "OPEN", "cycle-11"},
+            {2L, "BTCUSDT", 903L, 100L, 10L, 11L, "BUY", "LONG", "OPEN", "cycle-11"},
+            {3L, "BTCUSDT", 904L, 99L, 10L, 11L, "BUY", "LONG", "OPEN", "cycle-11"}
+        }) {
+            f.jdbc().update("""
+                INSERT INTO quant_strategy_fill_allocation
+                  (credential_id,symbol,exchange_trade_id,exchange_order_id,strategy_id,
+                   strategy_instance_id,side,position_side,fill_role,position_cycle_key,
+                   allocated_qty,allocated_price,allocated_fee,allocated_fee_asset,realized_pnl,trade_time,created_at)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,CURRENT_TIMESTAMP)
+                """, row[0], row[1], row[2], row[3], row[4], row[5], row[6], row[7], row[8], row[9],
+                new BigDecimal("1"), new BigDecimal("100"), BigDecimal.ZERO, "USDT", BigDecimal.ZERO,
+                java.sql.Timestamp.valueOf("2026-10-14 02:00:00"));
+        }
+
+        var allocations = f.mapper().findAllocationsByOrder(2L, "BTCUSDT", 99L);
+
+        assertEquals(2, allocations.size());
+        assertEquals(901L, ((Number) allocations.get(0).get("exchange_trade_id")).longValue());
+        assertEquals(902L, ((Number) allocations.get(1).get("exchange_trade_id")).longValue());
+        var allocation = allocations.get(0);
+        assertEquals(2L, ((Number) allocation.get("credential_id")).longValue());
+        assertEquals("BTCUSDT", allocation.get("symbol"));
+        assertEquals(99L, ((Number) allocation.get("exchange_order_id")).longValue());
+        assertEquals(10L, ((Number) allocation.get("strategy_id")).longValue());
+        assertEquals(11L, ((Number) allocation.get("strategy_instance_id")).longValue());
+        assertEquals("LONG", allocation.get("position_side"));
+        assertEquals("OPEN", allocation.get("fill_role"));
+        assertEquals("cycle-11", allocation.get("position_cycle_key"));
+    }
+
+    @Test
     void exactReplayDoesNotDuplicateFillOrRoundLongTradeId() throws Exception {
         var f = fixture();
         f.service().allocate(fill("1.25"), order(11L), 2L);
