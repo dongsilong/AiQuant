@@ -20,18 +20,18 @@ class DualHedgeProtectionCoordinatorTest {
     void reportsReadyOnlyAfterBothLegsAreConfirmed() {
         var longPosition = position(11L, "LONG");
         var shortPosition = position(12L, "SHORT");
-        when(resolver.requirePosition(1L, "LONG")).thenReturn(longPosition);
-        when(resolver.requirePosition(1L, "SHORT")).thenReturn(shortPosition);
+        when(resolver.requireProtectionPosition(1L, "LONG")).thenReturn(new DualHedgeProtectionPositionResolver.ProtectionPosition(longPosition, new BigDecimal("0.03")));
+        when(resolver.requireProtectionPosition(1L, "SHORT")).thenReturn(new DualHedgeProtectionPositionResolver.ProtectionPosition(shortPosition, new BigDecimal("0.04")));
         when(protectionService.isHardStopWorking(3L, longPosition)).thenReturn(true);
         when(protectionService.isHardStopWorking(3L, shortPosition)).thenReturn(true);
 
-        var result = coordinator.ensureBothHardStops(1L, new BigDecimal("0.03"), true);
+        var result = coordinator.ensureBothHardStops(1L, true);
 
         assertTrue(result.ready());
         assertTrue(result.longProtected());
         assertTrue(result.shortProtected());
         verify(protectionService).ensureMarginHardStop(3L, longPosition, new BigDecimal("0.03"), true);
-        verify(protectionService).ensureMarginHardStop(3L, shortPosition, new BigDecimal("0.03"), true);
+        verify(protectionService).ensureMarginHardStop(3L, shortPosition, new BigDecimal("0.04"), true);
     }
 
     @Test
@@ -43,8 +43,8 @@ class DualHedgeProtectionCoordinatorTest {
         assertThrows(IllegalStateException.class,
             () -> coordinator.ensureBothHardStops(1L, new BigDecimal("0.03"), true));
 
-        verify(resolver, never()).requirePosition(1L, "SHORT");
-        verify(protectionService, never()).ensureMarginHardStop(3L, position(12L, "SHORT"), new BigDecimal("0.03"), true);
+        verify(resolver, never()).requireProtectionPosition(1L, "SHORT");
+        verify(protectionService, never()).ensureMarginHardStop(eq(3L), any(QuantPosition.class), any(BigDecimal.class), eq(true));
     }
 
     @Test
@@ -65,7 +65,7 @@ class DualHedgeProtectionCoordinatorTest {
         assertThrows(IllegalArgumentException.class,
             () -> coordinator.ensureBothHardStops(1L, new BigDecimal("0.03"), false));
         assertThrows(IllegalArgumentException.class,
-            () -> coordinator.ensureBothHardStops(1L, BigDecimal.ONE, true));
+            () -> coordinator.ensureBothHardStops(1L, true));
         verifyNoInteractions(resolver, protectionService);
     }
 
