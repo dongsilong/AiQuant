@@ -61,6 +61,21 @@ class KlineSlopeRateStrategyTest {
     }
 
     @Test
+    void refreshedConfigurationDoesNotMutateExistingPositionSnapshot() {
+        Map<String, Object> configured = new java.util.HashMap<>();
+        configured.put("localStopLossRate", 0.08d);
+        configured.put("entryAngleDegrees", 60);
+
+        Map<String, Object> snapshot = strategy.snapshotPositionParams(configured);
+        configured.put("localStopLossRate", 0.12d);
+        configured.put("entryAngleDegrees", 70);
+
+        assertEquals(0, new BigDecimal("0.08").compareTo(strategy.frozenStopLossRatio(snapshot)));
+        assertEquals(60, snapshot.get("entryAngleDegrees"));
+        assertEquals(3, strategy.protectionPolicyVersion(snapshot));
+    }
+
+    @Test
     void rejectsUnknownFrozenProtectionPolicyVersion() {
         org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
             () -> strategy.protectionPolicyVersion(Map.of(KlineSlopeRateStrategy.PROTECTION_POLICY_VERSION_KEY, 4)));
