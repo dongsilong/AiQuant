@@ -90,7 +90,7 @@ public final class DualHedgeSlopeSignalEvaluator {
                                  boolean entryApproved) {
         public Signal toSignal() {
             return new Signal(klineOpenTime, referenceOpenPrice, currentPrice, slopePercent,
-                angleDegrees, entryThresholdDegrees, true, true);
+                angleDegrees, entryThresholdDegrees, entryApproved, entryApproved);
         }
     }
 
