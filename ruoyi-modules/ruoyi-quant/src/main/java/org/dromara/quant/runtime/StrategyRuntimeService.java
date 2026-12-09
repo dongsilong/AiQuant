@@ -1695,19 +1695,21 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             Map<String, Object> params = mergedParams(strategy, strategySymbol);
             runtimeExtensionCoordinator.validateRuntimeExtension(plugin, params);
             boolean allowNewEntries = tradingAllowed;
-            if (plugin instanceof org.dromara.quant.strategy.dualhedge.DualHedgeStrategyPlugin) {
+            if (plugin instanceof org.dromara.quant.strategy.dualhedge.DualHedgeStrategyPlugin
+                && !runtimeExtensionCoordinator.hasRuntimeContext(plugin, instance.getId())) {
                 DualHedgeRuntimeAdmissionFactsService.Inspection inspection =
                     dualHedgeAdmissionFactsService.inspect(instance.getId());
                 if (inspection.classification() == DualHedgeRuntimeAdmissionFactsService.Classification.CONFLICT
                     || inspection.classification() == DualHedgeRuntimeAdmissionFactsService.Classification.RECOVERY_REQUIRED) {
                     log.warn("双向策略实例存在冲突或未完成恢复事实，拒绝创建 Runtime 上下文 instanceId={} classification={}",
                         instance.getId(), inspection.classification());
-                    stopInactiveRuntime(instance.getId());
                     return false;
                 }
                 if (inspection.classification()
                     == DualHedgeRuntimeAdmissionFactsService.Classification.POSITION_MANAGEMENT_REQUIRED) {
                     allowNewEntries = false;
+                } else if (!tradingAllowed) {
+                    return false;
                 }
             }
             return runtimeExtensionCoordinator.ensureRuntime(plugin, instance, strategy, params,
