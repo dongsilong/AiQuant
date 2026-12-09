@@ -1,6 +1,8 @@
 package org.dromara.quant.execution;
 
+import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.apache.ibatis.session.Configuration;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.execution.mapper.StrategyFillAllocationMapper;
 import org.mockito.Mockito;
@@ -54,6 +56,7 @@ class StrategyFillAllocationServiceTest {
               UNIQUE(credential_id,symbol,exchange_trade_id))
             """);
         var config = new Configuration();
+        TableInfoHelper.initTableInfo(new MapperBuilderAssistant(config, ""), QuantOrder.class);
         config.addMapper(StrategyFillAllocationMapper.class);
         var bean = new SqlSessionFactoryBean();
         bean.setDataSource(ds);
@@ -132,7 +135,7 @@ class StrategyFillAllocationServiceTest {
         assertEquals("LONG", allocation.get("position_side"));
         assertEquals("OPEN", allocation.get("fill_role"));
         assertEquals("cycle-11", allocation.get("position_cycle_key"));
-        assertEquals(new BigDecimal("1"), allocation.get("allocated_qty"));
+        assertEquals(0, new BigDecimal("1").compareTo((BigDecimal) allocation.get("allocated_qty")));
     }
 
     @Test
@@ -372,6 +375,9 @@ class StrategyFillAllocationServiceTest {
             "fill_role", "OPEN", "position_cycle_key", "cycle-11", "exchange_side", "BUY"));
         var order = order(11L);
         order.setClientOrderId(null);
+        var lockedOrder = orderForLock(11L);
+        lockedOrder.setClientOrderId(null);
+        when(f.orders().selectOne(any())).thenReturn(lockedOrder);
 
         assertDoesNotThrow(() -> f.service().allocate(fill("1.25"), order, 2L));
         assertEquals(1L, f.jdbc().queryForObject("SELECT COUNT(*) FROM quant_strategy_fill_allocation", Long.class));
