@@ -58,6 +58,9 @@ public final class DualHedgeMarketDataSubscription {
                     }
                 } else if ("MARK".equals(event.type()) && event.price() != null
                     && event.price().signum() > 0 && event.eventTime() != null && event.receivedAt() != null) {
+                    if (mark != null && !event.eventTime().isAfter(mark.eventTime())) {
+                        return;
+                    }
                     mark = event;
                 } else {
                     return;
