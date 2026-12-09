@@ -2631,6 +2631,31 @@ class ProtectionOrderServiceTest {
             request.orderType(), request.quantity(), request.stopPrice(), Instant.now(), filled, true, false);
     }
 
+    @Test
+    void recoveryRejectsDuplicateActiveHardStopsWithinTheSameCycle() {
+        position.setProtectionCycleKey("cycle-a");
+        QuantProtectionOrder first = order();
+        first.setProtectionType("HARD_STOP");
+        first.setPositionCycleKey("cycle-a");
+        QuantProtectionOrder second = order();
+        second.setId(9L);
+        second.setProtectionType("HARD_STOP");
+        second.setPositionCycleKey("cycle-a");
+        when(mapper.selectList(any())).thenReturn(List.of(first, second));
+
+        assertFalse(service.isSingleHardStopWorking(1L, position));
+        verify(gateway, never()).queryProtectionOrder(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void recoveryRejectsMissingHardStopWithinTheSameCycle() {
+        position.setProtectionCycleKey("cycle-a");
+        when(mapper.selectList(any())).thenReturn(List.of());
+
+        assertFalse(service.isSingleHardStopWorking(1L, position));
+        verify(gateway, never()).queryProtectionOrder(any(), any(), any(), any(), any());
+    }
+
     private QuantProtectionOrder order() {
         QuantProtectionOrder order = new QuantProtectionOrder();
         order.setId(7L);
