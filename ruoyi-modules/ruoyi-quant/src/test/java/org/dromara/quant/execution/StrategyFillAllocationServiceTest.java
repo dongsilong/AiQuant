@@ -192,6 +192,8 @@ class StrategyFillAllocationServiceTest {
     void duplicateInsertRaceWithConflictingWinningAllocationFailsClosed() {
         var mapper = mock(StrategyFillAllocationMapper.class);
         var intents = mock(StrategyOrderIntentMapper.class);
+        var orders = mock(QuantOrderMapper.class);
+        when(orders.selectOne(any())).thenReturn(orderForLock(11L));
         Mockito.when(intents.find(2L, "BTCUSDT", 99L)).thenReturn(Map.of(
             "strategy_id", 10L, "strategy_instance_id", 11L, "position_side", "LONG",
             "fill_role", "OPEN", "position_cycle_key", "cycle-11",
@@ -217,7 +219,7 @@ class StrategyFillAllocationServiceTest {
             anyString(), anyString(), any(BigDecimal.class), any(BigDecimal.class), any(BigDecimal.class),
             anyString(), any(BigDecimal.class), any(java.time.LocalDateTime.class));
 
-        var service = new StrategyFillAllocationService(mapper, intents);
+        var service = new StrategyFillAllocationService(mapper, intents, orders);
 
         var conflict = assertThrows(IllegalStateException.class,
             () -> service.allocate(fill("1.25"), order(11L), 2L));
