@@ -57,7 +57,7 @@ public class DualHedgeProtectionPositionResolver {
         }
 
         QuantStrategyPositionState state = positionStateService.findByInstanceForUpdate(round.getInstanceId(), legKey);
-        if (state == null || !legKey.equals(state.getLegKey()) || !roundPositionId.equals(state.getPositionId())
+        if (state == null || state.getId() == null || !legKey.equals(state.getLegKey()) || !roundPositionId.equals(state.getPositionId())
             || !legKey.equals(state.getDirection()) || !"OPEN".equals(state.getStatus())
             || state.getPositionCycleKey() == null || state.getPositionCycleKey().isBlank()
             || state.getPositionQty() == null || state.getPositionQty().signum() <= 0
@@ -69,10 +69,11 @@ public class DualHedgeProtectionPositionResolver {
         }
 
         QuantPosition position = positionMapper.selectById(roundPositionId);
-        if (position == null || !round.getCredentialId().equals(position.getCredentialId())
+        if (position == null || !roundPositionId.equals(position.getId()) || !round.getCredentialId().equals(position.getCredentialId())
             || !round.getSymbol().equalsIgnoreCase(position.getSymbol())
             || !legKey.equals(position.getPositionSide())
             || position.getQuantity() == null || position.getQuantity().signum() <= 0
+            || state.getPositionQty().compareTo(position.getQuantity()) != 0
             || position.getEntryPrice() == null || position.getEntryPrice().signum() <= 0) {
             throw new PositionConflictException(roundId, legKey, "本地持仓与轮次凭证、交易对、方向或有效数量不匹配");
         }
