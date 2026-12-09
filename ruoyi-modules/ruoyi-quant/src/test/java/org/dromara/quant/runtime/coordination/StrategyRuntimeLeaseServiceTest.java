@@ -152,6 +152,51 @@ class StrategyRuntimeLeaseServiceTest {
     }
 
     @Test
+    void computeLeaseHandleRenewsAndFailsClosedWhenOwnershipIsLost() {
+        StrategyRuntimeLeaseMapper mapper = mock(StrategyRuntimeLeaseMapper.class);
+        var service = new StrategyRuntimeLeaseService(mapper, new QuantProperties());
+        when(mapper.acquireOrRenew(eq(1L), eq(99L), eq("BTCUSDT"), eq("COMPUTE"), eq(77L),
+            anyString(), anyInt(), eq(CREDENTIAL_RUNTIME_VERSION))).thenReturn(1, 0);
+        when(mapper.currentEpoch(eq(1L), eq(99L), eq("BTCUSDT"), eq("COMPUTE"), eq(77L),
+            anyString(), eq(CREDENTIAL_RUNTIME_VERSION))).thenReturn(5L);
+
+        var lease = service.acquireComputeLease(1L, 77L, 99L, "btcusdt", CREDENTIAL_RUNTIME_VERSION);
+        assertNotNull(lease);
+        assertTrue(lease.isValid());
+        lease.requireCurrent();
+        assertFalse(lease.renew());
+        assertFalse(lease.isValid());
+        assertThrows(IllegalStateException.class, lease::requireCurrent);
+        lease.close();
+        lease.close();
+
+        verify(mapper).release(eq(99L), eq("BTCUSDT"), eq("COMPUTE"), eq(77L), anyString());
+        verify(mapper, never()).currentEpoch(eq(1L), eq(99L), eq("BTCUSDT"), eq("TRADE"), eq(0L),
+            anyString(), eq(CREDENTIAL_RUNTIME_VERSION));
+    }
+
+    @Test
+    void instanceContextRenewsComputeLeaseAndStopsEntryAdmissionOnLeaseLoss() {
+        StrategyRuntimeLeaseMapper mapper = mock(StrategyRuntimeLeaseMapper.class);
+        var service = new StrategyRuntimeLeaseService(mapper, new QuantProperties());
+        when(mapper.acquireOrRenew(eq(1L), eq(99L), eq("BTCUSDT"), eq("COMPUTE"), eq(77L),
+            anyString(), anyInt(), eq(CREDENTIAL_RUNTIME_VERSION))).thenReturn(1, 0);
+        when(mapper.currentEpoch(eq(1L), eq(99L), eq("BTCUSDT"), eq("COMPUTE"), eq(77L),
+            anyString(), eq(CREDENTIAL_RUNTIME_VERSION))).thenReturn(5L);
+        var context = new org.dromara.quant.strategy.StrategyRuntimeInstanceContext(1L, 99L, 10L);
+        var lease = service.acquireComputeLease(1L, 77L, 99L, "BTCUSDT", CREDENTIAL_RUNTIME_VERSION);
+        assertNotNull(lease);
+        context.registerEntryLease(lease);
+
+        assertTrue(context.canOpenEntries());
+        assertFalse(context.renewEntryLeases());
+        assertFalse(context.canOpenEntries());
+        assertThrows(IllegalStateException.class, context::requireCurrentEntryLease);
+        context.close();
+        verify(mapper).release(eq(99L), eq("BTCUSDT"), eq("COMPUTE"), eq(77L), anyString());
+    }
+
+    @Test
     void computeLeaseRequiresPositiveStrategyId() {
         StrategyRuntimeLeaseMapper mapper = mock(StrategyRuntimeLeaseMapper.class);
         var service = new StrategyRuntimeLeaseService(mapper, new QuantProperties());

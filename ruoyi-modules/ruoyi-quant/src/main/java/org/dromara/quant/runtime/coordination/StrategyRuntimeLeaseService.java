@@ -99,6 +99,78 @@ public class StrategyRuntimeLeaseService {
         }
     }
 
+    /** 创建绑定到单个实例上下文的 COMPUTE 租约；失败时不返回可用句柄。 */
+    public ComputeLease acquireComputeLease(Long instanceId, Long strategyId, Long credentialId,
+                                            String symbol, Long credentialRuntimeVersion) {
+        LeaseSnapshot snapshot = acquireOrRenewComputeSnapshot(instanceId, strategyId, credentialId,
+            symbol, credentialRuntimeVersion);
+        return snapshot == null ? null : new ComputeLease(instanceId, strategyId, credentialId,
+            symbol.toUpperCase(Locale.ROOT), credentialRuntimeVersion, snapshot);
+    }
+
+    public final class ComputeLease implements org.dromara.quant.strategy.StrategyRuntimeInstanceContext.EntryLease {
+        private final Long instanceId;
+        private final Long strategyId;
+        private final Long credentialId;
+        private final String symbol;
+        private final Long credentialRuntimeVersion;
+        private LeaseSnapshot snapshot;
+        private boolean lost;
+        private boolean closed;
+
+        private ComputeLease(Long instanceId, Long strategyId, Long credentialId, String symbol,
+                             Long credentialRuntimeVersion, LeaseSnapshot snapshot) {
+            this.instanceId = instanceId;
+            this.strategyId = strategyId;
+            this.credentialId = credentialId;
+            this.symbol = symbol;
+            this.credentialRuntimeVersion = credentialRuntimeVersion;
+            this.snapshot = snapshot;
+        }
+
+        @Override
+        public synchronized boolean renew() {
+            if (closed || lost) {
+                return false;
+            }
+            LeaseSnapshot renewed = acquireOrRenewComputeSnapshot(instanceId, strategyId, credentialId,
+                symbol, credentialRuntimeVersion);
+            if (renewed == null) {
+                lost = true;
+                return false;
+            }
+            snapshot = renewed;
+            return true;
+        }
+
+        @Override
+        public synchronized boolean isValid() {
+            return !closed && !lost && snapshot.validUntilNanos() > System.nanoTime();
+        }
+
+        @Override
+        public synchronized void requireCurrent() {
+            if (!isValid()) {
+                throw new IllegalStateException("策略计算租约已失效，禁止继续计算或开仓 instanceId=" + instanceId);
+            }
+            try {
+                requireCurrentComputeOwner(instanceId, strategyId, credentialId, symbol, credentialRuntimeVersion);
+            } catch (RuntimeException ex) {
+                lost = true;
+                throw ex;
+            }
+        }
+
+        @Override
+        public synchronized void close() {
+            if (closed) {
+                return;
+            }
+            closed = true;
+            releaseCompute(instanceId, strategyId, credentialId, symbol);
+        }
+    }
+
     public record LeaseSnapshot(long epoch, long validUntilNanos) {
     }
 

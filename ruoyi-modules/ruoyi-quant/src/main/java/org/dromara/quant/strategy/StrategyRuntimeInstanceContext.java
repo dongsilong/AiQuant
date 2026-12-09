@@ -16,6 +16,7 @@ public final class StrategyRuntimeInstanceContext implements AutoCloseable {
     private final Long strategySymbolId;
     private final Set<AutoCloseable> resources = new LinkedHashSet<>();
     private boolean closed;
+    private boolean entryLeaseRequired;
 
     public StrategyRuntimeInstanceContext(Long instanceId, Long credentialId, Long strategySymbolId) {
         this.instanceId = java.util.Objects.requireNonNull(instanceId, "instanceId");
@@ -42,6 +43,57 @@ public final class StrategyRuntimeInstanceContext implements AutoCloseable {
         }
         resources.add(resource);
         return resource;
+    }
+
+    public synchronized <T extends EntryLease> T registerEntryLease(T lease) {
+        entryLeaseRequired = true;
+        return register(lease);
+    }
+
+    public synchronized boolean canOpenEntries() {
+        return !closed && entryLeaseRequired
+            && resources.stream().filter(EntryLease.class::isInstance).map(EntryLease.class::cast)
+                .allMatch(EntryLease::isValid);
+    }
+
+    public boolean renewEntryLeases() {
+        ArrayList<EntryLease> leases;
+        synchronized (this) {
+            leases = resources.stream().filter(EntryLease.class::isInstance)
+                .map(EntryLease.class::cast).collect(java.util.stream.Collectors.toCollection(ArrayList::new));
+        }
+        boolean valid = !leases.isEmpty();
+        for (EntryLease lease : leases) {
+            try {
+                valid &= lease.renew();
+            } catch (RuntimeException ex) {
+                valid = false;
+            }
+        }
+        return valid;
+    }
+
+    public void requireCurrentEntryLease() {
+        ArrayList<EntryLease> leases;
+        synchronized (this) {
+            if (closed || !entryLeaseRequired) {
+                throw new IllegalStateException("策略实例缺少有效的计算租约 instanceId=" + instanceId);
+            }
+            leases = resources.stream().filter(EntryLease.class::isInstance)
+                .map(EntryLease.class::cast).collect(java.util.stream.Collectors.toCollection(ArrayList::new));
+        }
+        if (leases.isEmpty()) {
+            throw new IllegalStateException("策略实例缺少有效的计算租约 instanceId=" + instanceId);
+        }
+        for (EntryLease lease : leases) {
+            lease.requireCurrent();
+        }
+    }
+
+    public interface EntryLease extends AutoCloseable {
+        boolean renew();
+        boolean isValid();
+        void requireCurrent();
     }
 
     public synchronized boolean isClosed() {

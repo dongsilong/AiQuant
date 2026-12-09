@@ -134,7 +134,22 @@ public class StrategyRuntimeExtensionCoordinator {
     }
 
     public void renewActiveRuntimeLeases() {
-        forEach(StrategyRuntimeExtension::renewActiveRuntimeLeases);
+        forEach(extension -> {
+            try {
+                extension.renewActiveRuntimeLeases();
+            } finally {
+                renewEntryLeaseContexts(extension);
+            }
+        });
+    }
+
+    private void renewEntryLeaseContexts(StrategyRuntimeExtension extension) {
+        for (Map.Entry<RuntimeKey, StrategyRuntimeInstanceContext> entry : instanceContexts.entrySet()) {
+            if (entry.getKey().extension() == extension && !entry.getValue().renewEntryLeases()) {
+                log.error("独立策略 COMPUTE 租约续期失败或已失效，实例必须停止新开仓 instanceId={} pluginCode={}",
+                    entry.getKey().instanceId(), extension.descriptor().code());
+            }
+        }
     }
 
     public void stopAll() {
