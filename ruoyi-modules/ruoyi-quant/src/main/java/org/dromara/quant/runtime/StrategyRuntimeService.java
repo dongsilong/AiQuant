@@ -2253,7 +2253,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                             return;
                         }
                         int currentHighestStep = runtime.state == null || runtime.state.getHighestStep() == null ? 0 : runtime.state.getHighestStep();
-                        if (runtime.plugin instanceof KlineSlopeRateStrategy && currentHighestStep > previousHighestStep) {
+                        if (runtime.plugin.supportsStepProtection(frozenParams(runtime)) && currentHighestStep > previousHighestStep) {
                             syncPluginProtections(runtime, buildContext(runtime, event.price(), event));
                         }
                     }
@@ -7323,8 +7323,8 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
             changed = true;
             priceExtremaChanged = true;
         }
-        if (runtime.plugin instanceof KlineSlopeRateStrategy && hasFrozenProtectionFacts(runtime)) {
-            int reached = KlineSlopeRateStrategy.reachedStep(buildContext(runtime, price, new ExchangeGateway.MarketEvent("EXTREMA", runtime.symbol.getSymbol(),
+        if (runtime.plugin.supportsStepProtection(frozenParams(runtime)) && hasFrozenProtectionFacts(runtime)) {
+            int reached = runtime.plugin.reachedProtectionStep(buildContext(runtime, price, new ExchangeGateway.MarketEvent("EXTREMA", runtime.symbol.getSymbol(),
              runtime.strategySymbol.getIntervalCode(), price, null, Instant.now())), frozenParams(runtime));
             if (runtime.state.getHighestStep() == null || reached > runtime.state.getHighestStep()) {
                 runtime.state.setHighestStep(reached);
@@ -7443,9 +7443,10 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
         BigDecimal ladderMaximumReturnRate = null;
         if (state.getEntryPrice() != null && state.getEntryPrice().signum() > 0 && favorablePrice != null
             && state.getFrozenLeverage() != null && state.getFrozenLeverage() > 0) {
-            ladderMaximumReturnRate = KlineSlopeRateStrategy.leveragedReturn(
-                state.getDirection(), favorablePrice, state.getEntryPrice(), state.getFrozenLeverage())
-                .max(BigDecimal.ZERO).multiply(BigDecimal.valueOf(100));
+            BigDecimal performanceReturnRate = runtime.plugin.positionPerformanceReturnRate(
+                state.getDirection(), favorablePrice, state.getEntryPrice(), state.getFrozenLeverage());
+            ladderMaximumReturnRate = performanceReturnRate == null ? null
+                : performanceReturnRate.max(BigDecimal.ZERO).multiply(BigDecimal.valueOf(100));
         }
         positionPerformanceHub.publish(new StrategyPositionPerformanceEvent(
             runtime.credential.getId(),
