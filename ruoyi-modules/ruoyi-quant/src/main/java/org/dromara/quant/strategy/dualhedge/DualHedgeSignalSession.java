@@ -66,20 +66,20 @@ public final class DualHedgeSignalSession {
         AtomicBoolean streamHealthy = new AtomicBoolean();
         try {
             marketDataSubscription.subscribeSnapshots(context, runMode, symbol, snapshot -> {
-            if (!streamHealthy.get() || !context.canOpenEntries()) {
-                return;
-            }
-            plugin.evaluateDualEntry(snapshot, params).ifPresent(evaluation -> {
                 if (!streamHealthy.get() || !context.canOpenEntries()) {
                     return;
                 }
-                try {
-                    listener.accept(new EvaluatedSnapshot(snapshot, evaluation));
-                } catch (RuntimeException ex) {
-                    log.error("双向策略信号回调执行失败，已隔离本次快照 instanceId={} symbol={}",
-                        context.instanceId(), snapshot.symbol(), ex);
-                }
-            });
+                plugin.evaluateDualEntry(snapshot, params).ifPresent(evaluation -> {
+                    if (!streamHealthy.get() || !context.canOpenEntries()) {
+                        return;
+                    }
+                    try {
+                        listener.accept(new EvaluatedSnapshot(snapshot, evaluation));
+                    } catch (RuntimeException ex) {
+                        log.error("双向策略信号回调执行失败，已隔离本次快照 instanceId={} symbol={}",
+                            context.instanceId(), snapshot.symbol(), ex);
+                    }
+                });
             }, healthy -> {
                 streamHealthy.set(healthy);
                 health.accept(healthy);
