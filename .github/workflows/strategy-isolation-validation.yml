@@ -1674,12 +1674,7 @@ jobs:
           -Dsurefire.failIfNoSpecifiedTests=false
           test
       - name: Verify hedge execution and recovery unit tests
-        run: >
-          bash ./mvnw -B
-          -pl ruoyi-modules/ruoyi-quant -am
-          -Pstrategy-market-data-contract-tests
-          -Dmaven.test.skip=false
-          -DskipTests=false
-          -Dtest=QuantStrategyHedgeExecutionLinkServiceTest,QuantStrategyHedgeRecoveryServiceTest
-          -Dsurefire.failIfNoSpecifiedTests=false
-          test
+        run: |
+          bash ./mvnw -B -pl ruoyi-modules/ruoyi-quant -am -Pstrategy-market-data-contract-tests -Dmaven.test.skip=false -DskipTests=false -Dtest=QuantStrategyHedgeExecutionLinkServiceTest,QuantStrategyHedgeRecoveryServiceTest -Dsurefire.failIfNoSpecifiedTests=false test
+          test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.hedge.service.QuantStrategyHedgeExecutionLinkServiceTest.xml
+          test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.hedge.service.QuantStrategyHedgeRecoveryServiceTest.xml
