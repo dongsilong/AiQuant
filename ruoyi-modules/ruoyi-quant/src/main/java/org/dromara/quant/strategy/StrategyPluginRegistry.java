@@ -36,6 +36,16 @@ public class StrategyPluginRegistry {
     }
 
     /**
+     * 返回声明独立运行时生命周期的策略插件。
+     */
+    public List<StrategyRuntimeExtension> runtimeExtensions() {
+        return plugins.values().stream()
+            .filter(StrategyRuntimeExtension.class::isInstance)
+            .map(StrategyRuntimeExtension.class::cast)
+            .toList();
+    }
+
+    /**
      * 返回当前已注册策略插件的描述信息。
      */
     public List<StrategyDescriptor> descriptors() {
