@@ -63,8 +63,8 @@ public class StrategyRuntimeExtensionCoordinator {
         forEach(StrategyRuntimeExtension::refreshCredentialVersions);
     }
 
-    public void retainOnly(Set<Long> activeInstanceIds) {
-        forEach(extension -> extension.retainOnly(activeInstanceIds));
+    public void retainOnly(Set<Long> discoveredInstanceIds) {
+        forEach(extension -> extension.retainOnly(discoveredInstanceIds));
     }
 
     public void invalidateCredential(Long credentialId) {
