@@ -2,7 +2,13 @@ package org.dromara.quant.strategy.hedge.service;
 
 import lombok.RequiredArgsConstructor;
 import org.dromara.quant.execution.mapper.StrategyFillAllocationMapper;
+import org.dromara.quant.order.domain.QuantOrder;
+import org.dromara.quant.order.mapper.QuantOrderMapper;
 import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+
+import java.math.BigDecimal;
 import org.dromara.quant.runtime.service.StrategyPositionStateService;
 import org.dromara.quant.strategy.hedge.domain.QuantStrategyHedgeRound;
 import org.dromara.quant.strategy.hedge.mapper.QuantStrategyHedgeRoundMapper;
@@ -31,6 +37,7 @@ public class QuantStrategyHedgePositionLinkService {
     private final QuantStrategyHedgeRoundMapper roundMapper;
     private final StrategyPositionStateService positionStateService;
     private final StrategyFillAllocationMapper fillAllocationMapper;
+    private final QuantOrderMapper orderMapper;
 
     @Transactional(rollbackFor = Exception.class)
     public void attachConfirmedPosition(Long roundId, String legKey, Integer expectedVersion) {
@@ -66,6 +73,7 @@ public class QuantStrategyHedgePositionLinkService {
         if (allocations == null || allocations.isEmpty()) {
             throw new PositionLinkConflictException(roundId, legKey, "该订单没有可验证的成交分配事实");
         }
+        BigDecimal allocatedQuantity = BigDecimal.ZERO;
         for (Map<String, Object> allocation : allocations) {
             if (!sameLong(allocation.get("credential_id"), round.getCredentialId())
                 || !round.getSymbol().equalsIgnoreCase(stringValue(allocation.get("symbol")))
@@ -74,9 +82,24 @@ public class QuantStrategyHedgePositionLinkService {
                 || !sameLong(allocation.get("strategy_instance_id"), round.getInstanceId())
                 || !Objects.equals(allocation.get("position_side"), legKey)
                 || !Objects.equals(allocation.get("fill_role"), "OPEN")
-                || !Objects.equals(allocation.get("position_cycle_key"), state.getPositionCycleKey())) {
-                throw new PositionLinkConflictException(roundId, legKey, "成交分配与凭证、策略、实例、订单、方向、开仓角色或周期键冲突");
+                || !Objects.equals(allocation.get("position_cycle_key"), state.getPositionCycleKey())
+                || !(allocation.get("allocated_qty") instanceof BigDecimal quantity)
+                || quantity.signum() <= 0) {
+                throw new PositionLinkConflictException(roundId, legKey, "成交分配与凭证、策略、实例、订单、方向、开仓角色、周期键或成交数量冲突");
             }
+            allocatedQuantity = allocatedQuantity.add(quantity);
+        }
+
+        QuantOrder order = orderMapper.selectOne(new LambdaQueryWrapper<QuantOrder>()
+            .eq(QuantOrder::getCredentialId, round.getCredentialId())
+            .eq(QuantOrder::getSymbol, round.getSymbol())
+            .eq(QuantOrder::getExchangeOrderId, orderId)
+            .eq(QuantOrder::getStrategyId, round.getStrategyId())
+            .eq(QuantOrder::getStrategyInstanceId, round.getInstanceId()));
+        if (order == null || order.getExecutedQuantity() == null
+            || order.getExecutedQuantity().signum() <= 0
+            || allocatedQuantity.compareTo(order.getExecutedQuantity()) != 0) {
+            throw new PositionLinkConflictException(roundId, legKey, "订单累计成交数量与已归属成交分配数量不一致");
         }
 
         if (linkedPositionId != null) {
