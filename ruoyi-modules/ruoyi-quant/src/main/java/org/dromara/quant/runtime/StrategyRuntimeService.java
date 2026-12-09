@@ -7505,6 +7505,13 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
         if (runtime.position != null && runtime.state != null && runtime.state.getFrozenStopLossRatio() != null && runtime.state.getFrozenStopLossRatio().signum() > 0) {
             return runtime.state.getFrozenStopLossRatio();
         }
+        // 2. 冻结字段缺失时，优先从本持仓周期的参数快照恢复，不能使用修改后的当前策略参数覆盖。
+        if (runtime.position != null && runtime.state != null) {
+            BigDecimal snapshotStopLossRatio = runtime.plugin.frozenStopLossRatio(frozenParams(runtime));
+            if (snapshotStopLossRatio != null && snapshotStopLossRatio.signum() > 0) {
+                return snapshotStopLossRatio;
+            }
+        }
         // 3. 策略默认止损比例
         if (runtime.strategy.getDefaultStopLossRatio() != null && runtime.strategy.getDefaultStopLossRatio().signum() > 0) {
             return runtime.strategy.getDefaultStopLossRatio();
