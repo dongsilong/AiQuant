@@ -23,9 +23,9 @@ class QuantStrategyHedgeRecoveryServiceTest {
 
     @Test
     void recoveredUnknownLongLegMustPassExactTerminalExecutionAndPositionBinding() {
-        var before = round(4, "UNKNOWN", null);
-        var linked = round(5, "UNKNOWN", 88L);
-        var opened = round(6, "OPEN", 88L);
+        var before = round(4, "LONG", "UNKNOWN", null);
+        var linked = round(5, "LONG", "UNKNOWN", 88L);
+        var opened = round(6, "LONG", "OPEN", 88L);
         when(roundMapper.selectById(10L)).thenReturn(before, linked, opened);
         when(executionLink.attachConfirmedOrder(10L, "LONG", 4)).thenReturn(execution("RECOVERED", "FILLED"));
         when(roundMapper.recoverLongLegOpen(eq(10L), eq(88L), eq(5), any(LocalDateTime.class))).thenReturn(1);
@@ -39,11 +39,9 @@ class QuantStrategyHedgeRecoveryServiceTest {
 
     @Test
     void recoveredAcceptedShortLegUsesNormalMonotonicTransitionBeforeBinding() {
-        var before = round(4, "ACCEPTED", null);
-        var linked = round(5, "ACCEPTED", 89L);
-        linked.setShortOrderId(89L);
-        var opened = round(6, "OPEN", 89L);
-        opened.setShortOrderId(89L);
+        var before = round(4, "SHORT", "ACCEPTED", null);
+        var linked = round(5, "SHORT", "ACCEPTED", 89L);
+        var opened = round(6, "SHORT", "OPEN", 89L);
         when(roundMapper.selectById(10L)).thenReturn(before, linked, opened);
         when(executionLink.attachConfirmedOrder(10L, "SHORT", 4)).thenReturn(execution("RECOVERED", "CANCELED"));
 
@@ -56,7 +54,7 @@ class QuantStrategyHedgeRecoveryServiceTest {
 
     @Test
     void alreadyOpenLegStillRunsIdempotentPositionBinding() {
-        var opened = round(4, "OPEN", 88L);
+        var opened = round(4, "LONG", "OPEN", 88L);
         when(roundMapper.selectById(10L)).thenReturn(opened, opened);
         when(executionLink.attachConfirmedOrder(10L, "LONG", 4)).thenReturn(execution("RECOVERED", "EXPIRED"));
 
@@ -69,7 +67,7 @@ class QuantStrategyHedgeRecoveryServiceTest {
 
     @Test
     void rejectsNonRecoveredOrNonTerminalExecutionWithoutAdvancingLeg() {
-        var before = round(4, "UNKNOWN", null);
+        var before = round(4, "LONG", "UNKNOWN", null);
         when(roundMapper.selectById(10L)).thenReturn(before);
         when(executionLink.attachConfirmedOrder(10L, "LONG", 4)).thenReturn(execution("CONFIRMED", "NEW"));
 
@@ -81,7 +79,7 @@ class QuantStrategyHedgeRecoveryServiceTest {
         verify(positionLink, never()).attachConfirmedPosition(anyLong(), anyString(), anyInt());
     }
 
-    private QuantStrategyHedgeRound round(int version, String legStatus, Long orderId) {
+    private QuantStrategyHedgeRound round(int version, String legKey, String legStatus, Long orderId) {
         var round = new QuantStrategyHedgeRound();
         round.setId(10L);
         round.setCredentialId(3L);
@@ -90,9 +88,10 @@ class QuantStrategyHedgeRecoveryServiceTest {
         round.setSymbol("BTCUSDT");
         round.setVersion(version);
         round.setStatus("DEGRADED");
-        round.setLongLegStatus(legStatus);
-        round.setLongOrderId(orderId);
-        round.setShortLegStatus("FAILED");
+        round.setLongLegStatus("LONG".equals(legKey) ? legStatus : "FAILED");
+        round.setLongOrderId("LONG".equals(legKey) ? orderId : null);
+        round.setShortLegStatus("SHORT".equals(legKey) ? legStatus : "FAILED");
+        round.setShortOrderId("SHORT".equals(legKey) ? orderId : null);
         return round;
     }
 
