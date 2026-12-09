@@ -434,4 +434,65 @@ class UserDataStreamHubTest {
         }
     }
 
+
+    @Test
+    void leaseDisconnectEventCompletesBeforeReplacementStreamCanSubscribe() throws Exception {
+        var gateway = mock(ExchangeGateway.class);
+        var execution = mock(TradeExecutionApplicationService.class);
+        var lease = mock(org.dromara.quant.reconcile.LiveUserStreamLeaseService.class);
+        when(lease.owns(79L, 1L)).thenReturn(true);
+        when(lease.owns(79L, 2L)).thenReturn(true);
+        var credential = new QuantCredential();
+        credential.setId(79L);
+        credential.setRunMode("LIVE");
+        var exchange = new ExchangeGateway.Credential("test", "test", "HMAC", "LIVE");
+        when(execution.toCredential(credential)).thenReturn(exchange);
+        var firstSession = mock(ExchangeGateway.UserDataStreamSession.class);
+        var secondSession = mock(ExchangeGateway.UserDataStreamSession.class);
+        when(firstSession.isConnected()).thenReturn(true);
+        when(secondSession.isConnected()).thenReturn(true);
+        when(gateway.subscribeUserData(eq(exchange), any())).thenReturn(firstSession, secondSession);
+        var positionEvents = mock(org.dromara.quant.reconcile.LivePositionEventCoordinator.class);
+        var disconnectStarted = new java.util.concurrent.CountDownLatch(1);
+        var allowDisconnectFinish = new java.util.concurrent.CountDownLatch(1);
+        doAnswer(invocation -> {
+            disconnectStarted.countDown();
+            if (!allowDisconnectFinish.await(2, java.util.concurrent.TimeUnit.SECONDS)) {
+                throw new IllegalStateException("timed out waiting to finish lease disconnect event");
+            }
+            return null;
+        }).when(positionEvents).onUserDataEvent(eq(79L), argThat(event -> "DISCONNECTED".equals(event.eventType())));
+        var hub = new UserDataStreamHub(gateway, execution, mock(AccountPositionCache.class),
+            mock(AccountBalanceCache.class), mock(org.dromara.quant.execution.TradingPreparationService.class));
+        org.springframework.test.util.ReflectionTestUtils.setField(hub, "streamLease", lease);
+        org.springframework.test.util.ReflectionTestUtils.setField(hub, "positionEvents", positionEvents);
+        var executor = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            hub.registerLeaseOwner(79L, 1L);
+            hub.subscribe(credential, ignored -> { });
+
+            var unregister = executor.submit(() -> hub.unregisterLeaseOwner(79L, 1L));
+            assertTrue(disconnectStarted.await(2, java.util.concurrent.TimeUnit.SECONDS));
+            hub.registerLeaseOwner(79L, 2L);
+            var replacement = executor.submit(() -> hub.subscribe(credential, ignored -> { }));
+            Thread.sleep(100);
+            assertFalse(replacement.isDone(),
+                "replacement stream must wait until the old lease disconnect event has been published");
+
+            allowDisconnectFinish.countDown();
+            unregister.get(2, java.util.concurrent.TimeUnit.SECONDS);
+            replacement.get(2, java.util.concurrent.TimeUnit.SECONDS);
+
+            var ordered = inOrder(positionEvents, gateway);
+            ordered.verify(positionEvents).onUserDataEvent(eq(79L), argThat(event -> "DISCONNECTED".equals(event.eventType())));
+            ordered.verify(gateway, times(2)).subscribeUserData(eq(exchange), any());
+            verify(firstSession).close();
+            verify(secondSession, never()).close();
+        } finally {
+            allowDisconnectFinish.countDown();
+            executor.shutdownNow();
+            hub.destroy();
+        }
+    }
+
 }
