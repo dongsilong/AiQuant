@@ -75,6 +75,49 @@ class StrategyPositionStateServiceTest {
     }
 
     @Test
+    void recoveryQueriesAreScopedToRequestedLeg() {
+        when(mapper.selectList(any())).thenReturn(List.of());
+        service.findUnclosed("LONG");
+        var query = org.mockito.ArgumentCaptor.forClass(com.baomidou.mybatisplus.core.conditions.Wrapper.class);
+        verify(mapper).selectList(query.capture());
+        assertEquals(true, query.getValue().getSqlSegment().contains("leg_key"));
+        assertEquals(true, query.getValue().getParamNameValuePairs().containsValue("LONG"));
+
+        reset(mapper);
+        when(mapper.selectList(any())).thenReturn(List.of());
+        service.findClosedProtectionCleanupPending("SHORT");
+        verify(mapper).selectList(query.capture());
+        assertEquals(true, query.getValue().getSqlSegment().contains("leg_key"));
+        assertEquals(true, query.getValue().getParamNameValuePairs().containsValue("SHORT"));
+    }
+
+    @Test
+    void maximumReturnRateAndResetAreScopedToRequestedLeg() {
+        when(mapper.updateMaximumReturnRateByLeg(2L, "SHORT", 7L, "cycle", BigDecimal.TEN)).thenReturn(1);
+        service.updateMaximumReturnRate(2L, "SHORT", 7L, "cycle", BigDecimal.TEN);
+        service.resetClosedMaximumReturnRate(2L, "LONG");
+        verify(mapper).updateMaximumReturnRateByLeg(2L, "SHORT", 7L, "cycle", BigDecimal.TEN);
+        verify(mapper).resetClosedMaximumReturnRateByLeg(2L, "LONG");
+    }
+
+    @Test
+    void flatSnapshotClosureSelectsOnlyTheRequestedLeg() {
+        var shortState = state("OPEN", null, false, false);
+        shortState.setLegKey("SHORT");
+        when(mapper.selectList(any())).thenReturn(List.of(shortState));
+        when(mapper.updateById(any(QuantStrategyPositionState.class))).thenReturn(1);
+        when(mapper.updateOtherRecoveryState(1L, true, true)).thenReturn(1);
+
+        service.markClosedByPositionId(7L, "SHORT");
+
+        var query = org.mockito.ArgumentCaptor.forClass(com.baomidou.mybatisplus.core.conditions.Wrapper.class);
+        verify(mapper).selectList(query.capture());
+        assertEquals(true, query.getValue().getSqlSegment().contains("leg_key"));
+        assertEquals(true, query.getValue().getParamNameValuePairs().containsValue("SHORT"));
+        assertEquals("CLOSED", shortState.getStatus());
+    }
+
+    @Test
     void newStateInitializesAllRecoverySourcesAndAggregateGatesToFalse() {
         var state = new QuantStrategyPositionState();
         state.setInstanceId(2L);
