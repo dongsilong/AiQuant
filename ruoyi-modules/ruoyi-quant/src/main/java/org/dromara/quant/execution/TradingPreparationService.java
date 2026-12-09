@@ -13,7 +13,10 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
 import java.time.Instant;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.Map;
+import java.util.Set;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -32,6 +35,7 @@ public class TradingPreparationService {
     private final AccountBalanceCache balances;
     private static final long POSITION_MODE_CACHE_TTL_NANOS = TimeUnit.SECONDS.toNanos(30);
     private final Map<String, State> states = new ConcurrentHashMap<>();
+    private final Map<String, Set<Object>> runtimeOwners = new ConcurrentHashMap<>();
     private final Map<String, Object> locks = new ConcurrentHashMap<>();
     private final Map<Long, PositionModeCache> positionModes = new ConcurrentHashMap<>();
     private volatile LiveOrderDispatcher liveOrderDispatcher;
@@ -473,10 +477,47 @@ public class TradingPreparationService {
     }
 
     /**
-     * 策略停止后不继续预热该交易对；在释放运行租约前等待已开始的配置请求结束。
+     * 登记使用账户交易准备状态的 Runtime；同一账户交易对由多个策略共享。
+     */
+    public void retain(Long id, String symbol, Object runtimeOwner) {
+        Objects.requireNonNull(runtimeOwner, "runtimeOwner");
+        String key = key(id, symbol);
+        runtimeOwners.compute(key, (ignored, owners) -> {
+            Set<Object> current = owners == null ? Collections.newSetFromMap(new IdentityHashMap<>()) : owners;
+            current.add(runtimeOwner);
+            return current;
+        });
+    }
+
+    /**
+     * 释放单个 Runtime 的使用权；只有最后一个 Runtime 退出时才清除准备状态。
+     */
+    public void release(Long id, String symbol, Object runtimeOwner) {
+        Objects.requireNonNull(runtimeOwner, "runtimeOwner");
+        String key = key(id, symbol);
+        runtimeOwners.compute(key, (ignored, owners) -> {
+            if (owners == null || !owners.remove(runtimeOwner)) {
+                return owners;
+            }
+            if (!owners.isEmpty()) {
+                return owners;
+            }
+            releaseState(key);
+            return null;
+        });
+    }
+
+    /**
+     * 兼容无 Runtime 所有权上下文的显式清理。
      */
     public void release(Long id, String symbol) {
-        State state = states.remove(key(id, symbol));
+        String key = key(id, symbol);
+        runtimeOwners.remove(key);
+        releaseState(key);
+    }
+
+    private void releaseState(String key) {
+        State state = states.remove(key);
         if (state != null) {
             CompletableFuture<Void> loading;
             synchronized (state) {
