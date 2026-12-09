@@ -30,7 +30,7 @@ public class StrategyRuntimeExtensionCoordinator {
 
     public void validateRuntimeExtension(StrategyPlugin plugin, Map<String, Object> params) {
         requireExtension(plugin);
-        StrategyParameterValidator.validate(plugin, params);
+        plugin.validateConfig(params);
     }
 
     public boolean ensureRuntime(StrategyPlugin plugin, QuantStrategyInstance instance,
