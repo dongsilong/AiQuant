@@ -18,6 +18,10 @@ public interface StrategyFillAllocationMapper {
     /** Current/locking read for duplicate-key recovery under MySQL REPEATABLE READ. */
     Map<String, Object> getAllocationForUpdate(@Param("credentialId") Long credentialId, @Param("symbol") String symbol, @Param("tradeId") Long tradeId);
 
+    List<Map<String, Object>> findAllocationsByOrder(@Param("credentialId") Long credentialId,
+                                                       @Param("symbol") String symbol,
+                                                       @Param("orderId") Long orderId);
+
     int insertAllocation(@Param("credentialId") Long credentialId, @Param("symbol") String symbol, @Param("tradeId") Long tradeId, @Param("orderId") Long orderId, @Param(
         "strategyId") Long strategyId, @Param("instanceId") Long instanceId, @Param("side") String side, @Param("positionSide") String positionSide, @Param("fillRole") String fillRole,
         @Param("positionCycleKey") String positionCycleKey, @Param("quantity") BigDecimal quantity, @Param("price") BigDecimal price
