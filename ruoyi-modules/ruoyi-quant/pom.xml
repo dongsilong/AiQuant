@@ -233,7 +233,9 @@
                                 <testInclude>**/UnifiedProtectionPolicyTest.java</testInclude>
                                 <testInclude>**/ProtectionOrderServiceTest.java</testInclude>
                                 <testInclude>**/QuantStrategyHedgeRoundServiceTest.java</testInclude>
+                                <testInclude>**/QuantStrategyHedgeExecutionLinkServiceTest.java</testInclude>
                                 <testInclude>**/QuantStrategyHedgePositionLinkServiceTest.java</testInclude>
+                                <testInclude>**/QuantStrategyHedgeRecoveryServiceTest.java</testInclude>
                             </testIncludes>
                         </configuration>
                     </plugin>
