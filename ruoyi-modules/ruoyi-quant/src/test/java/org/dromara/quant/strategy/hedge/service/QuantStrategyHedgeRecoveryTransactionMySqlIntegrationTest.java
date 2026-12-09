@@ -52,6 +52,8 @@ class QuantStrategyHedgeRecoveryTransactionMySqlIntegrationTest {
     private JdbcTemplate jdbc;
     private QuantStrategyHedgeRoundMapper roundMapper;
     private QuantStrategyHedgeExecutionLinkService executionLink;
+    private ExecutionRecordService executionRecordService;
+    private StrategyFillAllocationMapper allocationMapper;
     private QuantStrategyHedgeRoundService roundService;
     private QuantStrategyHedgePositionLinkService positionLink;
     private QuantExecutionRecord execution;
@@ -144,7 +146,7 @@ class QuantStrategyHedgeRecoveryTransactionMySqlIntegrationTest {
         execution.setExecutionStatus("RECOVERED");
         execution.setExchangeOrderStatus("FILLED");
 
-        var executionRecordService = mock(ExecutionRecordService.class);
+        executionRecordService = mock(ExecutionRecordService.class);
         when(executionRecordService.find(CREDENTIAL_ID, IDEMPOTENCY_KEY)).thenReturn(execution);
         executionLink = new QuantStrategyHedgeExecutionLinkService(roundMapper, executionRecordService);
 
@@ -170,7 +172,7 @@ class QuantStrategyHedgeRecoveryTransactionMySqlIntegrationTest {
         positionState.setPositionQty(new BigDecimal("1.25"));
         when(positionStateService.findByInstanceForUpdate(INSTANCE_ID, "LONG")).thenReturn(positionState);
 
-        var allocationMapper = mock(StrategyFillAllocationMapper.class);
+        allocationMapper = mock(StrategyFillAllocationMapper.class);
         when(allocationMapper.findAllocationsByOrder(CREDENTIAL_ID, SYMBOL, ORDER_ID)).thenReturn(List.of(Map.of(
             "credential_id", CREDENTIAL_ID,
             "symbol", SYMBOL,
@@ -198,17 +200,11 @@ class QuantStrategyHedgeRecoveryTransactionMySqlIntegrationTest {
     void rollsBackOrderAndLegWritesWhenPositionBindingFailsThenRetriesWithSameIdentity() {
         var attempts = new AtomicInteger();
         doAnswer(invocation -> {
-            assertEquals(1, jdbc.update("""
-                UPDATE quant_strategy_hedge_round
-                SET long_position_id=?, version=version+1, updated_at=?
-                WHERE id=? AND version=? AND long_order_id=? AND long_leg_status='OPEN'
-                  AND long_position_id IS NULL
-                """, POSITION_ID, LocalDateTime.now(), ROUND_ID, invocation.getArgument(2), ORDER_ID));
             if (attempts.getAndIncrement() == 0) {
-                throw new IllegalStateException("模拟持仓绑定阶段失败");
+                throw new IllegalStateException("模拟成交分配核验阶段失败");
             }
-            return null;
-        }).when(positionLink).attachConfirmedPosition(eq(ROUND_ID), eq("LONG"), anyInt());
+            return invocation.callRealMethod();
+        }).when(allocationMapper).findAllocationsByOrder(CREDENTIAL_ID, SYMBOL, ORDER_ID);
 
         assertThrows(IllegalStateException.class, () -> service.recoverConfirmedOpenLeg(ROUND_ID, "LONG"));
         assertRoundState(null, "UNKNOWN", null, 0);
@@ -216,25 +212,18 @@ class QuantStrategyHedgeRecoveryTransactionMySqlIntegrationTest {
         service.recoverConfirmedOpenLeg(ROUND_ID, "LONG");
 
         assertRoundState(ORDER_ID, "OPEN", POSITION_ID, 3);
-        verify(executionLink, times(2)).attachConfirmedOrder(ROUND_ID, "LONG", 0);
-        verify(positionLink, times(2)).attachConfirmedPosition(eq(ROUND_ID), eq("LONG"), anyInt());
+        verify(executionRecordService, times(2)).find(CREDENTIAL_ID, IDEMPOTENCY_KEY);
+        verify(roundMapper, times(2)).attachLongExecutionOrder(eq(ROUND_ID), eq(ORDER_ID),
+            eq(IDEMPOTENCY_KEY), eq(CLIENT_ORDER_ID), eq(0), any());
+        verify(roundMapper).attachLongPosition(eq(ROUND_ID), eq(POSITION_ID), eq(ORDER_ID), eq(2), any());
     }
 
     @Test
     void commitsOrderLegAndPositionAsOneTransaction() {
-        doAnswer(invocation -> {
-            assertEquals(1, jdbc.update("""
-                UPDATE quant_strategy_hedge_round
-                SET long_position_id=?, version=version+1, updated_at=?
-                WHERE id=? AND version=? AND long_order_id=? AND long_leg_status='OPEN'
-                  AND long_position_id IS NULL
-                """, POSITION_ID, LocalDateTime.now(), ROUND_ID, invocation.getArgument(2), ORDER_ID));
-            return null;
-        }).when(positionLink).attachConfirmedPosition(eq(ROUND_ID), eq("LONG"), anyInt());
-
         service.recoverConfirmedOpenLeg(ROUND_ID, "LONG");
 
         assertRoundState(ORDER_ID, "OPEN", POSITION_ID, 3);
+        verify(roundMapper).attachLongPosition(eq(ROUND_ID), eq(POSITION_ID), eq(ORDER_ID), eq(2), any());
     }
 
     private QuantStrategyHedgeRecoveryService transactionalProxy(QuantStrategyHedgeRecoveryService target) {
