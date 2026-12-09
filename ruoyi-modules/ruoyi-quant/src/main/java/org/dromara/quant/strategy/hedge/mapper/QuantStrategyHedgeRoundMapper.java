@@ -14,6 +14,36 @@ import java.time.LocalDateTime;
  */
 @Mapper
 public interface QuantStrategyHedgeRoundMapper extends BaseMapper<QuantStrategyHedgeRound> {
+    @Update("""
+        UPDATE quant_strategy_hedge_round
+        SET long_order_id = #{orderId}, version = version + 1, updated_at = #{updatedAt}
+        WHERE id = #{id} AND version = #{expectedVersion}
+          AND long_idempotency_key = #{idempotencyKey}
+          AND long_client_order_id = #{clientOrderId}
+          AND long_order_id IS NULL
+          AND long_leg_status IN ('DISPATCHING', 'ACCEPTED', 'PARTIALLY_FILLED', 'OPEN', 'UNKNOWN')
+        """)
+    int attachLongExecutionOrder(@Param("id") Long id, @Param("orderId") Long orderId,
+                                 @Param("idempotencyKey") String idempotencyKey,
+                                 @Param("clientOrderId") String clientOrderId,
+                                 @Param("expectedVersion") Integer expectedVersion,
+                                 @Param("updatedAt") LocalDateTime updatedAt);
+
+    @Update("""
+        UPDATE quant_strategy_hedge_round
+        SET short_order_id = #{orderId}, version = version + 1, updated_at = #{updatedAt}
+        WHERE id = #{id} AND version = #{expectedVersion}
+          AND short_idempotency_key = #{idempotencyKey}
+          AND short_client_order_id = #{clientOrderId}
+          AND short_order_id IS NULL
+          AND short_leg_status IN ('DISPATCHING', 'ACCEPTED', 'PARTIALLY_FILLED', 'OPEN', 'UNKNOWN')
+        """)
+    int attachShortExecutionOrder(@Param("id") Long id, @Param("orderId") Long orderId,
+                                  @Param("idempotencyKey") String idempotencyKey,
+                                  @Param("clientOrderId") String clientOrderId,
+                                  @Param("expectedVersion") Integer expectedVersion,
+                                  @Param("updatedAt") LocalDateTime updatedAt);
+
 
     @Select("""
         SELECT * FROM quant_strategy_hedge_round WHERE hedge_round_key = #{hedgeRoundKey}
