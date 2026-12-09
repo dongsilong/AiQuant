@@ -42,6 +42,14 @@ public final class KlineSlopeRateStrategy implements StrategyPlugin {
     }
 
     @Override
+    public boolean requiresFrozenProtectionFacts() { return true; }
+
+    @Override
+    public BigDecimal initialTakeProfitTargetQuantity(BigDecimal initialPositionQty, Map<String, Object> params) {
+        return initialPositionQty.multiply(firstClosePositionRate(params));
+    }
+
+    @Override
     public boolean supportsSlopeTelemetry() { return true; }
 
     @Override
