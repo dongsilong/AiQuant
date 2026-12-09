@@ -46,6 +46,16 @@ class DualHedgeSlopeSignalEvaluatorTest {
     }
 
     @Test
+    void belowThresholdSignalCannotOpenEitherLeg() {
+        var evaluation = DualHedgeSlopeSignalEvaluator.evaluateLive("15m", OPEN_TIME,
+            new BigDecimal("100.5"), new BigDecimal("100"), Map.of()).orElseThrow();
+
+        assertFalse(evaluation.entryApproved());
+        assertFalse(evaluation.toSignal().openLong());
+        assertFalse(evaluation.toSignal().openShort());
+    }
+
+    @Test
     void rejectsNonFifteenMinuteOrInvalidMarketInputs() {
         assertTrue(DualHedgeSlopeSignalEvaluator.evaluateLive("1m", OPEN_TIME,
             new BigDecimal("102"), new BigDecimal("100"), Map.of()).isEmpty());
