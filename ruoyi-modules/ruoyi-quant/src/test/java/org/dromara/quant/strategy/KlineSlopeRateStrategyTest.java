@@ -211,8 +211,14 @@ class KlineSlopeRateStrategyTest {
         StrategyContext c = context("LONG", new BigDecimal("100"), null, new BigDecimal("100.5"), false, new BigDecimal("100.5"), null);
         var protections = strategy.evaluateProtection(c, Map.of());
         assertEquals(2, protections.size());
-        assertTrue(protections.stream().anyMatch(p -> p.type().equals(KlineSlopeRateStrategy.PROTECTION_FIRST_TP) && p.orderType().equals("TAKE_PROFIT_MARKET")));
-        assertTrue(protections.stream().anyMatch(p -> p.type().equals(KlineSlopeRateStrategy.PROTECTION_LOCAL_STOP) && p.orderType().equals("STOP_MARKET")));
+        var firstTakeProfit = protections.stream().filter(p -> p.type().equals(KlineSlopeRateStrategy.PROTECTION_FIRST_TP)).findFirst().orElseThrow();
+        var localStop = protections.stream().filter(p -> p.type().equals(KlineSlopeRateStrategy.PROTECTION_LOCAL_STOP)).findFirst().orElseThrow();
+        assertEquals("TAKE_PROFIT_MARKET", firstTakeProfit.orderType());
+        assertEquals(ProtectionSignal.QuantityBase.INITIAL, firstTakeProfit.quantityBase());
+        assertTrue(strategy.isFirstTakeProfitProtection(firstTakeProfit));
+        assertEquals("STOP_MARKET", localStop.orderType());
+        assertEquals(ProtectionSignal.QuantityBase.CURRENT, localStop.quantityBase());
+        assertTrue(!strategy.isFirstTakeProfitProtection(localStop));
     }
 
 
