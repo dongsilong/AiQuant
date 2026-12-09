@@ -161,7 +161,11 @@ public class UserDataStreamHub {
                         // released its account-scoped caches and published disconnection.
                         current.close();
                         if (positionEvents != null) {
-                            positionEvents.onUserDataEvent(id, new ExchangeGateway.UserDataEvent("DISCONNECTED", Instant.now(), null));
+                            try {
+                                positionEvents.onUserDataEvent(id, new ExchangeGateway.UserDataEvent("DISCONNECTED", Instant.now(), null));
+                            } catch (RuntimeException ex) {
+                                log.warn("过期用户数据流断开事件处理失败 credentialId={}", id, ex);
+                            }
                         }
                         removed.set(true);
                         return null;
