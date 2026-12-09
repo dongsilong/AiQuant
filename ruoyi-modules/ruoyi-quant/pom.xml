@@ -176,6 +176,7 @@
                                 <testInclude>**/ConfirmedOpenExecutionTest.java</testInclude>
                                 <testInclude>**/ConfirmedOpenNotificationTest.java</testInclude>
                                 <testInclude>**/KlineSlopeRateStrategyTest.java</testInclude>
+                                <testInclude>**/StrategyRuntimeLeaseServiceTest.java</testInclude>
                                 <testInclude>**/StrategyMarketDataContractTest.java</testInclude>
                                 <testInclude>**/OneMinuteMovingAverageTest.java</testInclude>
                                 <testInclude>**/ManualCloseDispatchBoundaryTest.java</testInclude>
