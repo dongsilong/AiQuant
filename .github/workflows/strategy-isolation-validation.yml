@@ -1557,7 +1557,7 @@ jobs:
           MYSQL_PWD: root
         run: |
           awk '/^-- Table structure for quant_strategy_hedge_round/ { copying=1 } copying { print } copying && /ROW_FORMAT = DYNAMIC;/ { found=1; exit } END { if (!found) exit 1 }' script/sql/quant/quant_db_表结构.sql | mysql --host=127.0.0.1 --user=root quantdb
-          mysql --host=127.0.0.1 --user=root quantdb <<'SQL'
+          mysql --host=127.0.0.1 --user=root quantdb <<'SQL' > /tmp/quant-hedge-round-state.out
           INSERT INTO quant_strategy_hedge_round
               (id,hedge_round_key,strategy_id,instance_id,credential_id,symbol,entry_kline_open_time,status,entry_equity_snapshot,long_leg_status,short_leg_status,created_at,updated_at,version)
           VALUES
@@ -1610,6 +1610,7 @@ jobs:
           WHERE id=90003 AND version=10;
           SELECT IF(ROW_COUNT()=0,'PASS','FAIL') AS stale_version_rejected;
           SQL
+          if grep -q 'FAIL' /tmp/quant-hedge-round-state.out; then cat /tmp/quant-hedge-round-state.out; exit 187; fi
           test "$(mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb -e "SELECT COUNT(*) FROM quant_strategy_hedge_round WHERE id BETWEEN 90001 AND 90003 AND status IN ('DEGRADED','OPEN')")" = "3"
           mysql --host=127.0.0.1 --user=root quantdb -e "DELETE FROM quant_strategy_hedge_round WHERE id BETWEEN 90001 AND 90003"
       - name: Compile and run strategy market-data tests
