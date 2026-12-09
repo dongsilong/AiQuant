@@ -25,6 +25,50 @@ public final class DualHedgeMarketDataSubscription {
         this.marketStreamHub = marketStreamHub;
     }
 
+    /**
+     * 将共享流中的KLINE与MARK事件组合成同周期快照。
+     * 新K线到达时丢弃旧MARK，避免跨周期拼接；MARK到达后只发布当前K线对应的快照。
+     */
+    public void subscribeSnapshots(StrategyRuntimeInstanceContext context, String runMode, String symbol,
+                                   Consumer<DualHedgeSlopeSignalEvaluator.MarketSnapshot> listener,
+                                   Consumer<Boolean> health) {
+        Objects.requireNonNull(listener, "listener");
+        final class SnapshotState {
+            private ExchangeGateway.Kline kline;
+            private ExchangeGateway.MarketEvent mark;
+
+            synchronized void accept(ExchangeGateway.MarketEvent event) {
+                if (event == null || !symbol.trim().equalsIgnoreCase(event.symbol())
+                    || !INTERVAL.equalsIgnoreCase(event.interval())) {
+                    return;
+                }
+                if ("KLINE".equals(event.type()) && event.kline() != null) {
+                    ExchangeGateway.Kline next = event.kline();
+                    if (kline == null || !kline.openTime().equals(next.openTime())) {
+                        kline = next;
+                        mark = null;
+                    } else {
+                        kline = next;
+                    }
+                } else if ("MARK".equals(event.type()) && event.price() != null
+                    && event.price().signum() > 0 && event.eventTime() != null && event.receivedAt() != null) {
+                    mark = event;
+                } else {
+                    return;
+                }
+                if (kline == null || mark == null || mark.eventTime().isBefore(kline.openTime())
+                    || !mark.eventTime().isBefore(kline.openTime().plusSeconds(15 * 60L))) {
+                    return;
+                }
+                listener.accept(new DualHedgeSlopeSignalEvaluator.MarketSnapshot(
+                    symbol.trim().toUpperCase(Locale.ROOT), INTERVAL, kline.openTime(), kline.open(),
+                    mark.price(), mark.eventTime(), mark.receivedAt(), false, false));
+            }
+        }
+        SnapshotState state = new SnapshotState();
+        subscribe(context, runMode, symbol, state::accept, health);
+    }
+
     public void subscribe(StrategyRuntimeInstanceContext context, String runMode, String symbol,
                           Consumer<ExchangeGateway.MarketEvent> listener, Consumer<Boolean> health) {
         Objects.requireNonNull(context, "context");
