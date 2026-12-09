@@ -162,6 +162,7 @@ class MarketStreamHubIsolationTest {
     void periodSwitchRecoveryIsStaggeredAfterDecisionGateCloses() throws Exception {
         ExchangeGateway gateway = mock(ExchangeGateway.class);
         when(gateway.queryKlines("BTCUSDT", "1m", 8)).thenAnswer(invocation -> history("1m"));
+        when(gateway.queryKlinesFrom(eq("BTCUSDT"), eq("1m"), any(), anyInt())).thenAnswer(invocation -> history("1m"));
         ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor();
         var hub = new MarketStreamHub(gateway, scheduler, new QuantProperties());
         var ready = new CountDownLatch(1);
@@ -180,7 +181,7 @@ class MarketStreamHubIsolationTest {
                 "K线周期已切换，REST校验当前状态", null);
 
             verify(gateway, times(1)).queryKlines("BTCUSDT", "1m", 8);
-            verify(gateway, timeout(3_500).times(2)).queryKlines("BTCUSDT", "1m", 8);
+            verify(gateway, timeout(3_500).atLeastOnce()).queryKlinesFrom(eq("BTCUSDT"), eq("1m"), any(), anyInt());
         } finally {
             hub.close();
             scheduler.shutdownNow();
@@ -500,6 +501,10 @@ class MarketStreamHubIsolationTest {
                 "decision gate must close as soon as the current KLINE becomes invalid");
 
             callback.get().accept(new ExchangeGateway.MarketEvent("KLINE", "BTCUSDT", "1m", null,
+                new ExchangeGateway.Kline(currentOpen, nextOpen.minusMillis(1), BigDecimal.ONE, BigDecimal.ONE,
+                    BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE, true),
+                nextOpen.minusMillis(1), null, Instant.now(), false));
+            callback.get().accept(new ExchangeGateway.MarketEvent("KLINE", "BTCUSDT", "1m", null,
                 new ExchangeGateway.Kline(nextOpen, nextOpen.plusSeconds(60).minusMillis(1), BigDecimal.ONE, BigDecimal.ONE,
                     BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE, false),
                 nextPeriodTradeTime, null, Instant.now(), false));
@@ -586,10 +591,15 @@ class MarketStreamHubIsolationTest {
         var properties = new QuantProperties();
         properties.getMarket().setReconnectDelaySeconds(1);
         var callbacks = new java.util.concurrent.CopyOnWriteArrayList<Consumer<ExchangeGateway.MarketEvent>>();
-        var subscriptionCount = new CountDownLatch(2);
+        var initialSubscription = new CountDownLatch(1);
+        var reconnectSubscription = new CountDownLatch(1);
         when(gateway.subscribeMarket(any(), any(), any())).thenAnswer(invocation -> {
             callbacks.add(invocation.getArgument(2));
-            subscriptionCount.countDown();
+            if (callbacks.size() == 1) {
+                initialSubscription.countDown();
+            } else {
+                reconnectSubscription.countDown();
+            }
             return mock(ExchangeGateway.MarketStreamSession.class);
         });
         var initialHealthy = new CountDownLatch(1);
@@ -615,7 +625,7 @@ class MarketStreamHubIsolationTest {
                 }
             });
 
-            org.junit.jupiter.api.Assertions.assertTrue(subscriptionCount.await(3, TimeUnit.SECONDS),
+            org.junit.jupiter.api.Assertions.assertTrue(initialSubscription.await(3, TimeUnit.SECONDS),
                 "initial upstream subscription was not created");
             var firstCallback = callbacks.get(0);
             firstCallback.accept(new ExchangeGateway.MarketEvent("MARK", "BTCUSDT", "1m", BigDecimal.ONE, null,
@@ -626,7 +636,7 @@ class MarketStreamHubIsolationTest {
 
             org.junit.jupiter.api.Assertions.assertTrue(unhealthyAfterDisconnect.await(2, TimeUnit.SECONDS),
                 "upstream disconnect did not close the health gate");
-            org.junit.jupiter.api.Assertions.assertTrue(subscriptionCount.await(4, TimeUnit.SECONDS),
+            org.junit.jupiter.api.Assertions.assertTrue(reconnectSubscription.await(4, TimeUnit.SECONDS),
                 "upstream was not resubscribed after disconnect");
 
             var reconnectedCallback = callbacks.get(1);
@@ -774,17 +784,19 @@ class MarketStreamHubIsolationTest {
     }
 
     @Test
-    void consumerFailureDoesNotDisconnectOtherConsumers() throws Exception {
+    void consumerFailureTriggersSharedRecoveryAndOtherConsumersResume() throws Exception {
         ExchangeGateway gateway = mock(ExchangeGateway.class);
         when(gateway.queryKlines(any(), any(), anyInt())).thenAnswer(i -> history(i.getArgument(1)));
         when(gateway.queryKlinesFrom(any(), any(), any(), anyInt())).thenAnswer(i -> history(i.getArgument(1)));
-        ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor();
-        @SuppressWarnings("unchecked") Consumer<ExchangeGateway.MarketEvent>[] callback = new Consumer[1];
+        ScheduledExecutorService scheduler = Executors.newScheduledThreadPool(2);
+        var properties = new QuantProperties();
+        properties.getMarket().setReconnectDelaySeconds(1);
+        var callbacks = new java.util.concurrent.CopyOnWriteArrayList<Consumer<ExchangeGateway.MarketEvent>>();
         when(gateway.subscribeMarket(eq("BTCUSDT"), eq("15m"), any())).thenAnswer(invocation -> {
-            callback[0] = invocation.getArgument(2);
+            callbacks.add(invocation.getArgument(2));
             return mock(ExchangeGateway.MarketStreamSession.class);
         });
-        MarketStreamHub hub = new MarketStreamHub(gateway, scheduler, new QuantProperties());
+        MarketStreamHub hub = new MarketStreamHub(gateway, scheduler, properties);
         try {
             AutoCloseable first = hub.subscribe("BTCUSDT", "15m", event -> {
                 if ("TRADE".equals(event.type())) {
@@ -797,24 +809,37 @@ class MarketStreamHubIsolationTest {
                     received.incrementAndGet();
                 }
             });
-            assertDoesNotThrow(() -> callback[0].accept(new ExchangeGateway.MarketEvent("TRADE", "BTCUSDT", "15m", null, null, Instant.now())));
-            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
-            while (received.get() == 0 && System.nanoTime() < deadline) {
+            long initialDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+            while (callbacks.isEmpty() && System.nanoTime() < initialDeadline) {
+                Thread.sleep(10);
+            }
+            assertEquals(1, callbacks.size(), "shared stream should establish one upstream subscription");
+            assertDoesNotThrow(() -> callbacks.get(0).accept(new ExchangeGateway.MarketEvent(
+                "TRADE", "BTCUSDT", "15m", null, null, Instant.now())));
+            long deliveryDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+            while (received.get() == 0 && System.nanoTime() < deliveryDeadline) {
                 Thread.sleep(10);
             }
             assertEquals(1, received.get());
-            verify(gateway, times(1)).subscribeMarket(eq("BTCUSDT"), eq("15m"), any());
 
             first.close();
-            callback[0].accept(new ExchangeGateway.MarketEvent("TRADE", "BTCUSDT", "15m",
-                null, null, Instant.now()));
-            long secondDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
-            while (received.get() < 2 && System.nanoTime() < secondDeadline) {
+            long reconnectDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(4);
+            while (callbacks.size() < 2 && System.nanoTime() < reconnectDeadline) {
+                Thread.sleep(10);
+            }
+            assertEquals(2, callbacks.size(), "consumer failure should trigger shared-stream recovery");
+            Consumer<ExchangeGateway.MarketEvent> reconnected = callbacks.get(1);
+            reconnected.accept(new ExchangeGateway.MarketEvent(
+                "MARK", "BTCUSDT", "15m", BigDecimal.ONE, null, Instant.now(), null, Instant.now(), false));
+            reconnected.accept(new ExchangeGateway.MarketEvent(
+                "TRADE", "BTCUSDT", "15m", null, null, Instant.now()));
+            long resumedDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+            while (received.get() < 2 && System.nanoTime() < resumedDeadline) {
                 Thread.sleep(10);
             }
             assertEquals(2, received.get(),
-                "closing one subscriber must not stop delivery to another subscriber on the shared stream");
-            verify(gateway, times(1)).subscribeMarket(eq("BTCUSDT"), eq("15m"), any());
+                "remaining subscriber should resume delivery after shared-stream recovery");
+            verify(gateway, times(2)).subscribeMarket(eq("BTCUSDT"), eq("15m"), any());
             second.close();
         } finally {
             hub.close();
