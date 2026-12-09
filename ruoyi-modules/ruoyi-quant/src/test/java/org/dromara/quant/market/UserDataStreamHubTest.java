@@ -451,8 +451,17 @@ class UserDataStreamHubTest {
         var secondSession = mock(ExchangeGateway.UserDataStreamSession.class);
         when(firstSession.isConnected()).thenReturn(true);
         when(secondSession.isConnected()).thenReturn(true);
-        when(gateway.subscribeUserData(eq(exchange), any())).thenReturn(firstSession, secondSession);
+        var sequence = new java.util.concurrent.CopyOnWriteArrayList<String>();
+        when(gateway.subscribeUserData(eq(exchange), any())).thenAnswer(invocation -> {
+            sequence.add("SUBSCRIBE");
+            return sequence.stream().filter("SUBSCRIBE"::equals).count() == 1 ? firstSession : secondSession;
+        });
         var positionEvents = mock(org.dromara.quant.reconcile.LivePositionEventCoordinator.class);
+        doAnswer(invocation -> {
+            ExchangeGateway.UserDataEvent event = invocation.getArgument(1);
+            sequence.add(event.eventType());
+            return null;
+        }).when(positionEvents).onUserDataEvent(eq(79L), any());
         var disconnectStarted = new java.util.concurrent.CountDownLatch(1);
         var allowDisconnectFinish = new java.util.concurrent.CountDownLatch(1);
         doAnswer(invocation -> {
@@ -461,7 +470,8 @@ class UserDataStreamHubTest {
                 throw new IllegalStateException("timed out waiting to finish lease disconnect event");
             }
             return null;
-        }).when(positionEvents).onUserDataEvent(eq(79L), argThat(event -> "DISCONNECTED".equals(event.eventType())));
+        }).when(positionEvents).onUserDataEvent(eq(79L),
+            argThat(event -> "DISCONNECTED".equals(event.eventType())));
         var hub = new UserDataStreamHub(gateway, execution, mock(AccountPositionCache.class),
             mock(AccountBalanceCache.class), mock(org.dromara.quant.execution.TradingPreparationService.class));
         org.springframework.test.util.ReflectionTestUtils.setField(hub, "streamLease", lease);
@@ -483,9 +493,7 @@ class UserDataStreamHubTest {
             unregister.get(2, java.util.concurrent.TimeUnit.SECONDS);
             replacement.get(2, java.util.concurrent.TimeUnit.SECONDS);
 
-            var ordered = inOrder(positionEvents, gateway);
-            ordered.verify(positionEvents).onUserDataEvent(eq(79L), argThat(event -> "DISCONNECTED".equals(event.eventType())));
-            ordered.verify(gateway, times(2)).subscribeUserData(eq(exchange), any());
+            assertEquals(java.util.List.of("SUBSCRIBE", "CONNECTED", "DISCONNECTED", "SUBSCRIBE", "CONNECTED"), sequence);
             verify(firstSession).close();
             verify(secondSession, never()).close();
         } finally {
@@ -494,5 +502,4 @@ class UserDataStreamHubTest {
             hub.destroy();
         }
     }
-
 }
