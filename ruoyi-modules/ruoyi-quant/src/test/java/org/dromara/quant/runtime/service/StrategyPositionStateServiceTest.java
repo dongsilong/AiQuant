@@ -56,7 +56,7 @@ class StrategyPositionStateServiceTest {
         service.findByInstance(2L);
         var query = org.mockito.ArgumentCaptor.forClass(com.baomidou.mybatisplus.core.conditions.Wrapper.class);
         verify(mapper).selectOne(query.capture());
-        assertEquals(true, query.getValue().getParamNameValuePairs().containsValue("SINGLE"));
+        assertEquals(true, ((com.baomidou.mybatisplus.core.conditions.AbstractWrapper<?, ?, ?>) query.getValue()).getParamNameValuePairs().containsValue("SINGLE"));
 
         reset(mapper);
         org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
@@ -95,14 +95,14 @@ class StrategyPositionStateServiceTest {
         var query = org.mockito.ArgumentCaptor.forClass(com.baomidou.mybatisplus.core.conditions.Wrapper.class);
         verify(mapper).selectList(query.capture());
         assertEquals(true, query.getValue().getSqlSegment().contains("leg_key"));
-        assertEquals(true, query.getValue().getParamNameValuePairs().containsValue("LONG"));
+        assertEquals(true, ((com.baomidou.mybatisplus.core.conditions.AbstractWrapper<?, ?, ?>) query.getValue()).getParamNameValuePairs().containsValue("LONG"));
 
         reset(mapper);
         when(mapper.selectList(any())).thenReturn(List.of());
         service.findClosedProtectionCleanupPending("SHORT");
         verify(mapper).selectList(query.capture());
         assertEquals(true, query.getValue().getSqlSegment().contains("leg_key"));
-        assertEquals(true, query.getValue().getParamNameValuePairs().containsValue("SHORT"));
+        assertEquals(true, ((com.baomidou.mybatisplus.core.conditions.AbstractWrapper<?, ?, ?>) query.getValue()).getParamNameValuePairs().containsValue("SHORT"));
     }
 
     @Test
@@ -127,7 +127,7 @@ class StrategyPositionStateServiceTest {
         var query = org.mockito.ArgumentCaptor.forClass(com.baomidou.mybatisplus.core.conditions.Wrapper.class);
         verify(mapper).selectList(query.capture());
         assertEquals(true, query.getValue().getSqlSegment().contains("leg_key"));
-        assertEquals(true, query.getValue().getParamNameValuePairs().containsValue("SHORT"));
+        assertEquals(true, ((com.baomidou.mybatisplus.core.conditions.AbstractWrapper<?, ?, ?>) query.getValue()).getParamNameValuePairs().containsValue("SHORT"));
         assertEquals("CLOSED", shortState.getStatus());
     }
 
