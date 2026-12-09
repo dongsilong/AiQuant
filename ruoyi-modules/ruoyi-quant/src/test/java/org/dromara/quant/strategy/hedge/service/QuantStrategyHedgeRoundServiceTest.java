@@ -73,10 +73,10 @@ class QuantStrategyHedgeRoundServiceTest {
 
     @Test
     void rejectedConcurrentTransitionFailsClosed() {
-        when(mapper.transitionStatus(eq(1L), eq("OPENING"), eq("ABORTED"), eq(4), any()))
+        when(mapper.transitionStatus(eq(1L), eq("OPENING"), eq("DEGRADED"), eq(4), any()))
             .thenReturn(0);
         assertThrows(QuantStrategyHedgeRoundService.RoundConflictException.class,
-            () -> service.transition(1L, "OPENING", "ABORTED", 4));
+            () -> service.transition(1L, "OPENING", "DEGRADED", 4));
     }
 
     @Test
