@@ -1,0 +1,40 @@
+package org.dromara.quant.strategy;
+
+import org.junit.jupiter.api.Test;
+
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class StrategyPluginRegistryTest {
+    @Test
+    void registersIndependentPluginsByDescriptorCode() {
+        StrategyPlugin kline = new KlineSlopeRateStrategy();
+        StrategyPlugin momentum = new RealtimeKlineMomentumStrategy();
+        StrategyPluginRegistry registry = new StrategyPluginRegistry(List.of(kline, momentum));
+
+        assertEquals(kline, registry.require(KlineSlopeRateStrategy.CODE));
+        assertEquals(momentum, registry.require(RealtimeKlineMomentumStrategy.CODE));
+        assertEquals(List.of(KlineSlopeRateStrategy.CODE, RealtimeKlineMomentumStrategy.CODE),
+            registry.descriptors().stream().map(StrategyDescriptor::code).toList());
+    }
+
+    @Test
+    void rejectsUnknownPluginCodeWithoutFallback() {
+        StrategyPluginRegistry registry = new StrategyPluginRegistry(List.of(new KlineSlopeRateStrategy()));
+
+        IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
+            () -> registry.require("missing_strategy"));
+        assertTrue(error.getMessage().contains("missing_strategy"));
+    }
+
+    @Test
+    void rejectsDuplicatePluginCodesAtRegistration() {
+        IllegalStateException error = assertThrows(IllegalStateException.class,
+            () -> new StrategyPluginRegistry(List.of(new KlineSlopeRateStrategy(), new KlineSlopeRateStrategy())));
+        assertInstanceOf(IllegalStateException.class, error);
+    }
+}
