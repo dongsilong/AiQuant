@@ -3,6 +3,7 @@ package org.dromara.quant.strategy.hedge.mapper;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
 import org.dromara.quant.strategy.hedge.domain.QuantStrategyHedgeRound;
 
@@ -13,6 +14,12 @@ import java.time.LocalDateTime;
  */
 @Mapper
 public interface QuantStrategyHedgeRoundMapper extends BaseMapper<QuantStrategyHedgeRound> {
+
+    @Select("""
+        SELECT * FROM quant_strategy_hedge_round WHERE hedge_round_key = #{hedgeRoundKey}
+        """)
+    QuantStrategyHedgeRound selectByHedgeRoundKey(@Param("hedgeRoundKey") String hedgeRoundKey);
+
 
     @Update("""
         UPDATE quant_strategy_hedge_round
