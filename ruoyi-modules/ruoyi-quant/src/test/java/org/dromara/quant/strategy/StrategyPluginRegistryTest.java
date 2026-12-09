@@ -57,4 +57,47 @@ class StrategyPluginRegistryTest {
             java.math.BigDecimal.ONE, ProtectionSignal.QuantityBase.CURRENT, new java.math.BigDecimal("101"), "全仓止盈")));
     }
 
+    @Test
+    void exposesOnlyPluginsThatDeclareAnIndependentRuntime() {
+        StrategyRuntimeExtension extension = new StrategyRuntimeExtension() {
+            @Override
+            public StrategyDescriptor descriptor() {
+                return new StrategyDescriptor("independent_runtime_test", "1", "独立运行时测试");
+            }
+
+            @Override
+            public void validateConfig(Map<String, Object> params) {
+            }
+
+            @Override
+            public java.util.Optional<EntrySignal> evaluateEntry(StrategyContext context) {
+                return java.util.Optional.empty();
+            }
+
+            @Override
+            public List<ExitSignal> evaluateExit(StrategyContext context) {
+                return List.of();
+            }
+
+            @Override
+            public boolean ensureRuntime(org.dromara.quant.strategy.domain.QuantStrategyInstance instance,
+                                         org.dromara.quant.strategy.domain.QuantStrategy strategy,
+                                         Map<String, Object> params) {
+                return true;
+            }
+        };
+        StrategyPlugin ordinary = new RealtimeKlineMomentumStrategy();
+        StrategyPluginRegistry registry = new StrategyPluginRegistry(List.of(extension, ordinary));
+
+        assertEquals(List.of(extension), registry.runtimeExtensions());
+        assertEquals(2, registry.descriptors().size());
+    }
+
+    @Test
+    void ordinaryPluginsDoNotDeclareIndependentRuntimeByDefault() {
+        StrategyPluginRegistry registry = new StrategyPluginRegistry(List.of(new RealtimeKlineMomentumStrategy()));
+
+        assertTrue(registry.runtimeExtensions().isEmpty());
+    }
+
 }
