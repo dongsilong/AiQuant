@@ -798,7 +798,8 @@ public class StrategyRuntimeService {
             }
             return false;
         });
-        runtimeExtensionCoordinator.retainOnly(activeIds);
+        // 扩展 Runtime 仅清理本轮数据库发现集合之外的实例；初始化暂时失败不代表实例已失效。
+        runtimeExtensionCoordinator.retainOnly(discovered);
         recoverClosedProtectionCleanup();
     }
 
