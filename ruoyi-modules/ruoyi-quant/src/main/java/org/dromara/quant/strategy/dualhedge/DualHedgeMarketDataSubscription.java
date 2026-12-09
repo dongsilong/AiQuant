@@ -33,7 +33,11 @@ public final class DualHedgeMarketDataSubscription {
         Objects.requireNonNull(listener, "listener");
         Objects.requireNonNull(health, "health");
 
-        String normalizedMode = "TESTNET".equalsIgnoreCase(runMode) ? "TESTNET" : "LIVE";
+        String normalizedMode = switch (runMode.trim().toUpperCase(Locale.ROOT)) {
+            case "TESTNET" -> "TESTNET";
+            case "LIVE", "PAPER" -> "LIVE";
+            default -> throw new IllegalArgumentException("双向策略行情订阅运行环境不受支持: " + runMode);
+        };
         String normalizedSymbol = symbol.trim().toUpperCase(Locale.ROOT);
         AutoCloseable subscription = marketStreamHub.subscribe(
             normalizedMode, normalizedSymbol, INTERVAL, listener, health);
