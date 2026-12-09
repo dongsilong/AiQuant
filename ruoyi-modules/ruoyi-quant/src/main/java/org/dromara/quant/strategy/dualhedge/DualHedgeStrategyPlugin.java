@@ -27,6 +27,14 @@ public interface DualHedgeStrategyPlugin extends StrategyRuntimeExtension {
         BigDecimal referenceOpenPrice, Map<String, Object> params);
 
     /**
+     * 基于统一的不可变行情快照计算双腿信号，禁止调用方分别为两腿读取行情。
+     */
+    default Optional<DualHedgeSlopeSignalEvaluator.LiveEvaluation> evaluateDualEntry(
+        DualHedgeSlopeSignalEvaluator.MarketSnapshot snapshot, Map<String, Object> params) {
+        return DualHedgeSlopeSignalEvaluator.evaluateLive(snapshot, params);
+    }
+
+    /**
      * 双向插件不得进入公共单方向开仓路径。
      */
     @Override
