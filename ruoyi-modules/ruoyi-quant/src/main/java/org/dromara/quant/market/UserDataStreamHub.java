@@ -152,11 +152,21 @@ public class UserDataStreamHub {
                     log.warn("LIVE 用户数据流租约健康状态校验失败 credentialId={}", id, ex);
                 }
                 if (!currentOwner) {
-                    if (streams.remove(id, stream)) {
-                        stream.close();
+                    java.util.concurrent.atomic.AtomicBoolean removed = new java.util.concurrent.atomic.AtomicBoolean();
+                    streams.computeIfPresent(id, (ignored, current) -> {
+                        if (current != stream) {
+                            return current;
+                        }
+                        // Keep replacement subscriptions out until the old stream has
+                        // released its account-scoped caches and published disconnection.
+                        current.close();
                         if (positionEvents != null) {
                             positionEvents.onUserDataEvent(id, new ExchangeGateway.UserDataEvent("DISCONNECTED", Instant.now(), null));
                         }
+                        removed.set(true);
+                        return null;
+                    });
+                    if (removed.get()) {
                         log.warn("租约丢失后已关闭过期的 LIVE 私有数据流 credentialId={}", id);
                     }
                     return;
