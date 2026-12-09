@@ -55,6 +55,7 @@ public class DualHedgeRuntimeAdmissionFactsService {
 
         boolean conflict = hasPositionConflict(longPosition) || hasPositionConflict(shortPosition)
             || hasRoundPositionConflict(rounds, longPosition, shortPosition)
+            || hasOpenRoundLegConflict(rounds)
             || hasExecutionIdentityConflict(rounds, executions);
         Classification classification;
         if (conflict) {
@@ -111,6 +112,11 @@ public class DualHedgeRuntimeAdmissionFactsService {
         return rounds.stream().anyMatch(round -> !"OPEN".equals(round.getStatus()));
     }
 
+    private boolean hasOpenRoundLegConflict(List<QuantStrategyHedgeRound> rounds) {
+        return rounds.stream().anyMatch(round -> "OPEN".equals(round.getStatus())
+            && (!"OPEN".equals(round.getLongLegStatus()) || !"OPEN".equals(round.getShortLegStatus())));
+    }
+
     private boolean hasRoundPositionConflict(List<QuantStrategyHedgeRound> rounds,
                                              QuantStrategyPositionState longPosition,
                                              QuantStrategyPositionState shortPosition) {
@@ -152,7 +158,7 @@ public class DualHedgeRuntimeAdmissionFactsService {
         return executions.stream().anyMatch(record ->
             (idempotencyKey != null && idempotencyKey.equals(record.getIdempotencyKey())
                 || clientOrderId != null && clientOrderId.equals(record.getClientOrderId()))
-                && (!java.util.Objects.equals(idempotencyKey, record.getIdempotencyKey())
-                    || !java.util.Objects.equals(clientOrderId, record.getClientOrderId())));
+                && ((idempotencyKey != null && !idempotencyKey.equals(record.getIdempotencyKey()))
+                    || (clientOrderId != null && !clientOrderId.equals(record.getClientOrderId()))));
     }
 }
