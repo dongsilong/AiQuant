@@ -48,11 +48,13 @@ public final class DualHedgeMarketDataSubscription {
                 }
                 if ("KLINE".equals(event.type()) && event.kline() != null) {
                     ExchangeGateway.Kline next = event.kline();
-                    if (kline == null || !kline.openTime().equals(next.openTime())) {
+                    if (kline == null || next.openTime().isAfter(kline.openTime())) {
                         kline = next;
                         mark = null;
-                    } else {
+                    } else if (kline.openTime().equals(next.openTime())) {
                         kline = next;
+                    } else {
+                        return;
                     }
                 } else if ("MARK".equals(event.type()) && event.price() != null
                     && event.price().signum() > 0 && event.eventTime() != null && event.receivedAt() != null) {
