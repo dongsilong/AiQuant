@@ -2,6 +2,7 @@ package org.dromara.quant.strategy.hedge.service;
 
 import org.dromara.quant.strategy.hedge.domain.QuantStrategyHedgeRound;
 import org.dromara.quant.strategy.hedge.mapper.QuantStrategyHedgeRoundMapper;
+import org.apache.ibatis.annotations.Update;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
@@ -89,6 +90,29 @@ class QuantStrategyHedgeRoundServiceTest {
     void invalidLegAndUnknownStatusesAreRejectedBeforeDatabaseAccess() {
         assertThrows(IllegalArgumentException.class, () -> service.updateLegStatus(1L, "BOTH", "OPEN", 1));
         assertThrows(IllegalArgumentException.class, () -> service.updateLegStatus(1L, "LONG", "RETRY", 1));
+        assertThrows(IllegalArgumentException.class, () -> service.updateLegStatus(1L, "LONG", "CLOSED", 1));
         verifyNoInteractions(mapper);
+    }
+    @Test
+    void mapperEnforcesMonotonicLegTransitionsAndKeepsDegradedRoundsDegraded() throws Exception {
+        var longSql = String.join(" ", QuantStrategyHedgeRoundMapper.class
+            .getDeclaredMethod("updateLongLegStatus", Long.class, String.class, Integer.class,
+                java.time.LocalDateTime.class).getAnnotation(Update.class).value());
+        var shortSql = String.join(" ", QuantStrategyHedgeRoundMapper.class
+            .getDeclaredMethod("updateShortLegStatus", Long.class, String.class, Integer.class,
+                java.time.LocalDateTime.class).getAnnotation(Update.class).value());
+
+        assertTrue(longSql.contains("long_leg_status = 'NOT_STARTED'"));
+        assertTrue(longSql.contains("long_leg_status = 'DISPATCHING'"));
+        assertTrue(longSql.contains("long_leg_status = 'ACCEPTED'"));
+        assertTrue(longSql.contains("long_leg_status = 'PARTIALLY_FILLED'"));
+        assertFalse(longSql.contains("long_leg_status = 'UNKNOWN'"));
+        assertTrue(longSql.contains("WHEN status = 'DEGRADED'"));
+        assertTrue(shortSql.contains("short_leg_status = 'NOT_STARTED'"));
+        assertTrue(shortSql.contains("short_leg_status = 'DISPATCHING'"));
+        assertTrue(shortSql.contains("short_leg_status = 'ACCEPTED'"));
+        assertTrue(shortSql.contains("short_leg_status = 'PARTIALLY_FILLED'"));
+        assertFalse(shortSql.contains("short_leg_status = 'UNKNOWN'"));
+        assertTrue(shortSql.contains("WHEN status = 'DEGRADED'"));
     }
 }
