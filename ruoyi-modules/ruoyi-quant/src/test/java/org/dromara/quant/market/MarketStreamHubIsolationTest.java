@@ -596,9 +596,14 @@ class MarketStreamHubIsolationTest {
         var unhealthyAfterDisconnect = new CountDownLatch(1);
         var healthyAfterReconnect = new CountDownLatch(1);
         var healthyCount = new AtomicInteger();
+        var deliveredMarks = new AtomicInteger();
         var hub = new MarketStreamHub(gateway, scheduler, properties);
         try {
-            hub.subscribe("BTCUSDT", "1m", ignored -> { }, healthy -> {
+            hub.subscribe("BTCUSDT", "1m", event -> {
+                if ("MARK".equals(event.type())) {
+                    deliveredMarks.incrementAndGet();
+                }
+            }, healthy -> {
                 if (healthy) {
                     if (healthyCount.incrementAndGet() == 1) {
                         initialHealthy.countDown();
@@ -631,6 +636,12 @@ class MarketStreamHubIsolationTest {
                 Instant.now(), null, Instant.now(), false));
             org.junit.jupiter.api.Assertions.assertTrue(healthyAfterReconnect.await(3, TimeUnit.SECONDS),
                 "reconnected stream did not restore health after fresh MARK");
+            assertEquals(2, deliveredMarks.get());
+            firstCallback.accept(new ExchangeGateway.MarketEvent("MARK", "BTCUSDT", "1m", BigDecimal.TEN, null,
+                Instant.now(), null, Instant.now(), false));
+            Thread.sleep(150);
+            assertEquals(2, deliveredMarks.get(),
+                "events from the previous upstream generation must not reach current subscribers");
             verify(gateway, times(2)).subscribeMarket(any(), any(), any());
         } finally {
             hub.close();
