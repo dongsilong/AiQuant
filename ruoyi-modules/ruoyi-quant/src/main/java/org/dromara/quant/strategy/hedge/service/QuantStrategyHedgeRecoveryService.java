@@ -1,0 +1,97 @@
+package org.dromara.quant.strategy.hedge.service;
+
+import lombok.RequiredArgsConstructor;
+import org.dromara.quant.execution.domain.QuantExecutionRecord;
+import org.dromara.quant.strategy.hedge.domain.QuantStrategyHedgeRound;
+import org.dromara.quant.strategy.hedge.mapper.QuantStrategyHedgeRoundMapper;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.util.Objects;
+import java.util.Set;
+
+/**
+ * 双向开仓恢复编排：只接受已精确恢复且交易所订单已终结的 OPEN 执行事实。
+ * 订单身份、腿状态和持仓身份在同一事务中推进；任一成交或持仓事实不完整时整体回滚。
+ */
+@Service
+@RequiredArgsConstructor
+public class QuantStrategyHedgeRecoveryService {
+
+    public static final class RecoveryConflictException extends IllegalStateException {
+        public RecoveryConflictException(Long roundId, String legKey, String reason) {
+            super("双向开仓恢复未能完成: roundId=" + roundId + ", legKey=" + legKey + ", reason=" + reason);
+        }
+    }
+
+    private static final Set<String> TERMINAL_OPEN_ORDER_STATUSES = Set.of("FILLED", "CANCELED", "EXPIRED");
+
+    private final QuantStrategyHedgeRoundMapper roundMapper;
+    private final QuantStrategyHedgeExecutionLinkService executionLinkService;
+    private final QuantStrategyHedgeRoundService roundService;
+    private final QuantStrategyHedgePositionLinkService positionLinkService;
+
+    /**
+     * 恢复一条已由交易所精确确认的开仓腿，并绑定该腿的真实持仓。
+     * 此方法不发送交易请求；成交归属、数量或持仓状态尚未就绪时会失败并回滚，供后续恢复重试。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void recoverConfirmedOpenLeg(Long roundId, String legKey) {
+        if (roundId == null || !("LONG".equals(legKey) || "SHORT".equals(legKey))) {
+            throw new IllegalArgumentException("双向开仓恢复缺少有效轮次或持仓腿");
+        }
+
+        QuantStrategyHedgeRound round = roundMapper.selectById(roundId);
+        if (round == null || round.getVersion() == null) {
+            throw new RecoveryConflictException(roundId, legKey, "轮次不存在或缺少版本");
+        }
+
+        QuantExecutionRecord execution = executionLinkService.attachConfirmedOrder(roundId, legKey, round.getVersion());
+        if (execution == null || !"RECOVERED".equalsIgnoreCase(execution.getExecutionStatus())
+            || execution.getExchangeOrderId() == null
+            || !TERMINAL_OPEN_ORDER_STATUSES.contains(execution.getExchangeOrderStatus() == null
+                ? "" : execution.getExchangeOrderStatus().toUpperCase(java.util.Locale.ROOT))) {
+            throw new RecoveryConflictException(roundId, legKey, "执行记录不是精确恢复的终结开仓订单");
+        }
+
+        round = roundMapper.selectById(roundId);
+        if (round == null || round.getVersion() == null) {
+            throw new RecoveryConflictException(roundId, legKey, "订单关联后无法重新读取轮次");
+        }
+        String legStatus = "LONG".equals(legKey) ? round.getLongLegStatus() : round.getShortLegStatus();
+        Long linkedOrderId = "LONG".equals(legKey) ? round.getLongOrderId() : round.getShortOrderId();
+        if (!Objects.equals(linkedOrderId, execution.getExchangeOrderId())) {
+            throw new RecoveryConflictException(roundId, legKey, "轮次订单ID与恢复执行记录不一致");
+        }
+
+        if (!"OPEN".equals(legStatus)) {
+            int updated;
+            if ("UNKNOWN".equals(legStatus)) {
+                LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
+                updated = "LONG".equals(legKey)
+                    ? roundMapper.recoverLongLegOpen(roundId, linkedOrderId, round.getVersion(), now)
+                    : roundMapper.recoverShortLegOpen(roundId, linkedOrderId, round.getVersion(), now);
+                if (updated != 1) {
+                    throw new RecoveryConflictException(roundId, legKey, "UNKNOWN 持仓腿恢复 CAS 冲突");
+                }
+            } else if (Set.of("DISPATCHING", "ACCEPTED", "PARTIALLY_FILLED").contains(legStatus)) {
+                roundService.updateLegStatus(roundId, legKey, "OPEN", round.getVersion());
+            } else {
+                throw new RecoveryConflictException(roundId, legKey, "当前持仓腿状态不允许恢复为 OPEN: " + legStatus);
+            }
+
+            round = roundMapper.selectById(roundId);
+            if (round == null || round.getVersion() == null) {
+                throw new RecoveryConflictException(roundId, legKey, "持仓腿状态推进后无法重新读取轮次");
+            }
+        }
+
+        String confirmedLegStatus = "LONG".equals(legKey) ? round.getLongLegStatus() : round.getShortLegStatus();
+        if (!"OPEN".equals(confirmedLegStatus)) {
+            throw new RecoveryConflictException(roundId, legKey, "持仓腿未进入 OPEN 状态");
+        }
+        positionLinkService.attachConfirmedPosition(roundId, legKey, round.getVersion());
+    }
+}
