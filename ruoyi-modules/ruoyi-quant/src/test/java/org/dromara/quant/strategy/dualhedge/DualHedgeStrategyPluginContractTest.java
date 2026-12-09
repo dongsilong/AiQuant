@@ -424,14 +424,14 @@ class DualHedgeStrategyPluginContractTest {
             new BigDecimal("103"), new BigDecimal("99"), new BigDecimal("102"),
             BigDecimal.ONE, false);
 
-        events[0].accept(new ExchangeGateway.MarketEvent("KLINE", "BTCUSDT", "15m",
-            null, kline, KLINE_OPEN_TIME, null, KLINE_OPEN_TIME, false));
         events[0].accept(new ExchangeGateway.MarketEvent("MARK", "BTCUSDT", "15m",
             new BigDecimal("102"), null, KLINE_OPEN_TIME.plusSeconds(1), null,
             KLINE_OPEN_TIME.plusSeconds(1), false));
         assertTrue(received.isEmpty());
 
         health[0].accept(true);
+        events[0].accept(new ExchangeGateway.MarketEvent("KLINE", "BTCUSDT", "15m",
+            null, kline, KLINE_OPEN_TIME, null, KLINE_OPEN_TIME, false));
         events[0].accept(new ExchangeGateway.MarketEvent("MARK", "BTCUSDT", "15m",
             new BigDecimal("102"), null, KLINE_OPEN_TIME.plusSeconds(2), null,
             KLINE_OPEN_TIME.plusSeconds(2), false));
