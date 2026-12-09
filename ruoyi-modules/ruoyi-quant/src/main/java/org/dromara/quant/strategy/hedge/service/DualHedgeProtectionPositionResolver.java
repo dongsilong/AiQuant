@@ -47,7 +47,7 @@ public class DualHedgeProtectionPositionResolver {
         }
 
         QuantStrategyPositionState state = positionStateService.findByInstanceForUpdate(round.getInstanceId(), legKey);
-        if (state == null || !roundPositionId.equals(state.getPositionId())
+        if (state == null || !legKey.equals(state.getLegKey()) || !roundPositionId.equals(state.getPositionId())
             || !legKey.equals(state.getDirection()) || !"OPEN".equals(state.getStatus())
             || state.getPositionCycleKey() == null || state.getPositionCycleKey().isBlank()
             || state.getPositionQty() == null || state.getPositionQty().signum() <= 0
