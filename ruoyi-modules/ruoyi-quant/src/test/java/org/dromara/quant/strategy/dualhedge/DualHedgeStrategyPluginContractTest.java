@@ -210,6 +210,7 @@ class DualHedgeStrategyPluginContractTest {
                 int current = index.getAndIncrement();
                 listeners[current] = invocation.getArgument(3);
                 healthCallbacks[current] = invocation.getArgument(4);
+                healthCallbacks[current].accept(false);
                 return current == 0 ? firstHandle : secondHandle;
             });
         DualHedgeMarketDataSubscription marketData = new DualHedgeMarketDataSubscription(hub);
