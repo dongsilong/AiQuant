@@ -574,6 +574,12 @@ class DualHedgeStrategyPluginContractTest {
         }
 
         @Override
+        public Optional<StrategyRuntimeExtension.RuntimeAdmission> inspectRuntimeAdmission(
+            Long instanceId, boolean tradingAllowed) {
+            return Optional.of(new StrategyRuntimeExtension.RuntimeAdmission(tradingAllowed, true));
+        }
+
+        @Override
         public Optional<DualHedgeSlopeSignalEvaluator.LiveEvaluation> evaluateDualEntry(
             String interval, Instant klineOpenTime, BigDecimal currentPrice,
             BigDecimal referenceOpenPrice, Map<String, Object> params) {
