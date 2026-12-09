@@ -24,6 +24,12 @@ public class ExecutionRecordService {
      */
     private final QuantExecutionRecordMapper mapper;
 
+    /** 查询指定实例未完成确认的执行意图；该查询只读，不会重发或改变任何订单状态。 */
+    public java.util.List<QuantExecutionRecord> findUnresolvedByStrategyInstance(Long strategyInstanceId) {
+        return strategyInstanceId == null ? java.util.List.of()
+            : mapper.findUnresolvedByStrategyInstance(strategyInstanceId);
+    }
+
     /** 根据主键读取已有执行记录，不创建或改变任何执行状态。 */
     public QuantExecutionRecord findById(Long id) {
         return id == null ? null : mapper.selectById(id);
