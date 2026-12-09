@@ -82,16 +82,20 @@ public class UserDataStreamHub {
         // Closing only the supervisor's subscription is insufficient when an
         // SSE browser still has a listener: the Binance socket would survive.
         // A revoked LIVE lease invalidates every local consumer of this stream.
-        streams.computeIfPresent(credentialId, (id, stream) -> {
-            if ("LIVE".equalsIgnoreCase(stream.credential.getRunMode())) {
+        streams.compute(credentialId, (id, stream) -> {
+            if (stream != null && "LIVE".equalsIgnoreCase(stream.credential.getRunMode())) {
                 stream.close();
-                return null;
+                stream = null;
+            }
+            if (positionEvents != null) {
+                try {
+                    positionEvents.onUserDataEvent(credentialId, new ExchangeGateway.UserDataEvent("DISCONNECTED", Instant.now(), null));
+                } catch (RuntimeException ex) {
+                    log.warn("LIVE 用户数据流租约注销事件处理失败 credentialId={}", credentialId, ex);
+                }
             }
             return stream;
         });
-        if (positionEvents != null) {
-            positionEvents.onUserDataEvent(credentialId, new ExchangeGateway.UserDataEvent("DISCONNECTED", Instant.now(), null));
-        }
     }
 
     /**
