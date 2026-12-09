@@ -69,10 +69,15 @@ public class StrategyPositionStateService {
     /** Update the cycle's return-rate peak atomically without advancing the strategy-state optimistic-lock version. */
     @Transactional(rollbackFor = Exception.class)
     public int updateMaximumReturnRate(Long instanceId, Long positionId, String cycleKey, BigDecimal rate) {
+        return updateMaximumReturnRate(instanceId, "SINGLE", positionId, cycleKey, rate);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public int updateMaximumReturnRate(Long instanceId, String legKey, Long positionId, String cycleKey, BigDecimal rate) {
         if (instanceId == null || positionId == null || cycleKey == null || rate == null) {
             return 0;
         }
-        return mapper.updateMaximumReturnRate(instanceId, positionId, cycleKey, rate);
+        return mapper.updateMaximumReturnRateByLeg(instanceId, normalizeLegKey(legKey), positionId, cycleKey, rate);
     }
 
     /** 更新非保护类恢复来源，并由数据库原子重算聚合门禁字段。 */
@@ -112,8 +117,13 @@ public class StrategyPositionStateService {
      * 返回已关闭但保护单清理尚未完成的周期，供独立恢复任务处理。
      */
     public java.util.List<QuantStrategyPositionState> findClosedProtectionCleanupPending() {
+        return findClosedProtectionCleanupPending("SINGLE");
+    }
+
+    public java.util.List<QuantStrategyPositionState> findClosedProtectionCleanupPending(String legKey) {
+        String normalizedLegKey = normalizeLegKey(legKey);
         return mapper.selectList(new LambdaQueryWrapper<QuantStrategyPositionState>()
-            .eq(QuantStrategyPositionState::getLegKey, "SINGLE")
+            .eq(QuantStrategyPositionState::getLegKey, normalizedLegKey)
             .eq(QuantStrategyPositionState::getStatus, "CLOSED")
             .eq(QuantStrategyPositionState::getPositionQty, BigDecimal.ZERO)
             .isNotNull(QuantStrategyPositionState::getPositionId)
@@ -127,8 +137,13 @@ public class StrategyPositionStateService {
      * 返回仍需监管的持仓或待确认执行，支持应用重启恢复。
      */
     public java.util.List<QuantStrategyPositionState> findUnclosed() {
+        return findUnclosed("SINGLE");
+    }
+
+    public java.util.List<QuantStrategyPositionState> findUnclosed(String legKey) {
+        String normalizedLegKey = normalizeLegKey(legKey);
         return mapper.selectList(new LambdaQueryWrapper<QuantStrategyPositionState>()
-            .eq(QuantStrategyPositionState::getLegKey, "SINGLE")
+            .eq(QuantStrategyPositionState::getLegKey, normalizedLegKey)
             .ne(QuantStrategyPositionState::getStatus, "CLOSED")
             .and(query -> query.gt(QuantStrategyPositionState::getPositionQty, BigDecimal.ZERO)
                 .or().isNotNull(QuantStrategyPositionState::getPendingAction)
