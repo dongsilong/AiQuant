@@ -68,7 +68,7 @@ class StrategyFillAllocationServiceTest {
             "strategy_id", 10L, "strategy_instance_id", 11L, "position_side", "LONG",
             "fill_role", "OPEN", "position_cycle_key", "cycle-11",
             "exchange_side", "BUY", "client_order_id", "client-99"));
-        return new Fixture(new StrategyFillAllocationService(mapper, intents, orders), jdbc, mapper, intents);
+        return new Fixture(new StrategyFillAllocationService(mapper, intents, orders), jdbc, mapper, intents, orders);
     }
 
     private static QuantOrder orderForLock(Long instance) {
