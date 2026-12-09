@@ -42,7 +42,7 @@ public class QuantStrategyHedgePositionLinkService {
         QuantStrategyHedgeRound round = roundMapper.selectById(roundId);
         if (round == null || round.getInstanceId() == null || round.getStrategyId() == null
             || round.getCredentialId() == null || round.getSymbol() == null || round.getSymbol().isBlank()
-            || !Objects.equals(round.getVersion(), expectedVersion)) {
+            ) {
             throw new PositionLinkConflictException(roundId, legKey, "轮次不存在、身份不完整或版本已变化");
         }
 
@@ -85,6 +85,9 @@ public class QuantStrategyHedgePositionLinkService {
                 throw new PositionLinkConflictException(roundId, legKey, "轮次已绑定不同的持仓ID");
             }
             return;
+        }
+        if (!Objects.equals(round.getVersion(), expectedVersion)) {
+            throw new PositionLinkConflictException(roundId, legKey, "轮次版本已变化且该腿尚未绑定持仓");
         }
 
         LocalDateTime now = LocalDateTime.now();
