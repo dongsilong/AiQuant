@@ -53,8 +53,10 @@ class StrategyPositionStateServiceTest {
     @Test
     void saveDefaultsLegacyStatesToSingleAndKeepsLongAndShortDistinct() {
         var longState = state("OPEN", null, false, false);
+        longState.setId(null);
         longState.setLegKey("LONG");
         var shortState = state("OPEN", null, false, false);
+        shortState.setId(null);
         shortState.setLegKey("SHORT");
         when(mapper.selectOne(any())).thenReturn(null);
         when(mapper.insert(any(QuantStrategyPositionState.class))).thenReturn(1);
@@ -62,6 +64,7 @@ class StrategyPositionStateServiceTest {
         service.save(longState);
         service.save(shortState);
         var legacyState = state("OPEN", null, false, false);
+        legacyState.setId(null);
         legacyState.setLegKey(null);
         service.save(legacyState);
 
