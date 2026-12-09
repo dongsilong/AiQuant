@@ -496,7 +496,10 @@ public class StrategyRuntimeService {
         }
         Set<String> targets = new HashSet<>();
         if (hardStopRatio != null && hardStopRatio.signum() > 0 && hardStopRatio.compareTo(BigDecimal.ONE) < 0 && position.getEntryPrice() != null && position.getEntryPrice().signum() > 0) {
-            BigDecimal stop = KlineSlopeRateStrategy.priceForReturn(position.getEntryPrice(), position.getPositionSide(), hardStopRatio.negate(), leverage);
+            BigDecimal priceRate = hardStopRatio.negate().divide(BigDecimal.valueOf(Math.max(1, leverage)), 12, RoundingMode.HALF_UP);
+            BigDecimal stop = "SHORT".equalsIgnoreCase(position.getPositionSide())
+                ? position.getEntryPrice().multiply(BigDecimal.ONE.subtract(priceRate))
+                : position.getEntryPrice().multiply(BigDecimal.ONE.add(priceRate));
             addProtectionTarget(targets, "STOP_MARKET", position.getQuantity(), stop, rule);
         }
         List<ProtectionSignal> result = new ArrayList<>();
