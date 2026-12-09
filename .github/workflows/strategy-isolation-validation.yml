@@ -1515,6 +1515,43 @@ jobs:
             exit 183
           fi
           mysql --host=127.0.0.1 --user=root -e "DROP DATABASE quant_runtime_lease_scope_test; DROP DATABASE quant_runtime_lease_scope_bad_index"
+      - name: Validate strategy position-state leg migration on MySQL 8.4
+        env:
+          MYSQL_PWD: root
+        run: |
+          mysql --host=127.0.0.1 --user=root -e "CREATE DATABASE quant_position_state_leg_test; CREATE DATABASE quant_position_state_leg_bad_index"
+          mysql --host=127.0.0.1 --user=root quant_position_state_leg_test <<'SQL'
+          CREATE TABLE quant_strategy_position_state (
+              id BIGINT NOT NULL PRIMARY KEY,
+              instance_id BIGINT NOT NULL,
+              position_id BIGINT NULL,
+              status VARCHAR(20) NOT NULL DEFAULT 'OPEN',
+              UNIQUE KEY uk_quant_strategy_position_state_instance (instance_id)
+          ) ENGINE=InnoDB;
+          INSERT INTO quant_strategy_position_state (id, instance_id, position_id, status)
+          VALUES (1, 99, 501, 'OPEN');
+          SQL
+          mysql --host=127.0.0.1 --user=root quant_position_state_leg_test < script/sql/quant/V20261209_04__strategy_position_state_leg_key.sql
+          mysql --host=127.0.0.1 --user=root quant_position_state_leg_test < script/sql/quant/V20261209_04__strategy_position_state_leg_key.sql
+          test "$(mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_position_state_leg_test -e "SELECT leg_key FROM quant_strategy_position_state WHERE id=1")" = "SINGLE"
+          test "$(mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_position_state_leg_test -e "SELECT GROUP_CONCAT(column_name ORDER BY seq_in_index SEPARATOR ',') FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name='quant_strategy_position_state' AND index_name='uk_quant_strategy_position_state_instance_leg' AND non_unique=0")" = "instance_id,leg_key"
+          mysql --host=127.0.0.1 --user=root quant_position_state_leg_test -e "INSERT INTO quant_strategy_position_state (id,instance_id,position_id,status,leg_key) VALUES (2,99,502,'OPEN','LONG'),(3,99,503,'OPEN','SHORT')"
+          test "$(mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_position_state_leg_test -e "SELECT COUNT(*) FROM quant_strategy_position_state WHERE instance_id=99")" = "3"
+          if mysql --host=127.0.0.1 --user=root quant_position_state_leg_test -e "INSERT INTO quant_strategy_position_state (id,instance_id,leg_key) VALUES (4,99,'LONG')" >/tmp/quant-position-state-leg-duplicate.out 2>&1; then
+            echo "Position-state leg unique key unexpectedly accepted a duplicate instance/leg pair"
+            exit 184
+          fi
+          mysql --host=127.0.0.1 --user=root quant_position_state_leg_bad_index -e "CREATE TABLE quant_strategy_position_state (id BIGINT NOT NULL PRIMARY KEY, instance_id BIGINT NOT NULL, position_id BIGINT NULL, status VARCHAR(20) NOT NULL DEFAULT 'OPEN', leg_key VARCHAR(8) NOT NULL DEFAULT 'SINGLE', UNIQUE KEY uk_quant_strategy_position_state_instance_leg (leg_key,instance_id)) ENGINE=InnoDB"
+          if mysql --host=127.0.0.1 --user=root quant_position_state_leg_bad_index < script/sql/quant/V20261209_04__strategy_position_state_leg_key.sql >/tmp/quant-position-state-leg-bad-index.out 2>&1; then
+            echo "Position-state leg migration unexpectedly accepted a reversed same-name unique index"
+            exit 185
+          fi
+          if ! grep -q 'unexpected definition for uk_quant_strategy_position_state_instance_leg' /tmp/quant-position-state-leg-bad-index.out; then
+            cat /tmp/quant-position-state-leg-bad-index.out
+            echo "Position-state leg migration rejected the invalid index for an unexpected reason"
+            exit 186
+          fi
+          mysql --host=127.0.0.1 --user=root -e "DROP DATABASE quant_position_state_leg_test; DROP DATABASE quant_position_state_leg_bad_index"
       - name: Compile and run strategy market-data tests
         env:
           QUANT_MYSQL_URL: jdbc:mysql://127.0.0.1:3306/quantdb?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC
