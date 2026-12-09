@@ -82,6 +82,28 @@ class StrategySlopeTelemetryHubTest {
     }
 
     @Test
+    void staleRuntimeCannotUnregisterOrPublishOverNewRuntimeOwner() throws Exception {
+        var hub = new StrategySlopeTelemetryHub();
+        var events = new ArrayList<StrategySlopeTelemetry>();
+        hub.registerRuntime(2L, 3L, "BTCUSDT", "15m", 42L);
+        hub.registerRuntime(2L, 3L, "BTCUSDT", "15m", 43L);
+        try (var subscription = hub.subscribe(2L, 3L, events::add)) {
+            hub.unregisterRuntime(2L, 3L, "BTCUSDT", "15m", 42L);
+            hub.publish(copyWithSource(
+                telemetry(1L, new BigDecimal("100"), Instant.now(), Instant.now(), true, "UP"),
+                42L, 1L, Instant.now()));
+            assertEquals(1, events.size());
+            assertEquals(43L, events.getFirst().instanceId());
+            hub.publish(copyWithSource(
+                telemetry(1L, new BigDecimal("101"), Instant.now(), Instant.now(), true, "DOWN"),
+                43L, 1L, Instant.now()));
+            assertEquals(2, events.size());
+            assertEquals(43L, events.getLast().instanceId());
+            assertEquals(new BigDecimal("101"), events.getLast().currentPrice());
+        }
+    }
+
+    @Test
     void replayExpiresOldSlopeAndMaValuesInsteadOfRefreshingTheirAge() throws Exception {
         var hub = new StrategySlopeTelemetryHub();
         var replayed = new ArrayList<StrategySlopeTelemetry>();
