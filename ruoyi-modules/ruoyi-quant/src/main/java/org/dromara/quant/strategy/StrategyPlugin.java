@@ -78,6 +78,19 @@ public interface StrategyPlugin {
     }
 
     /**
+     * 当前策略是否要求持久化完整的冻结保护事实；默认策略不依赖策略专属冻结字段。
+     */
+    default boolean requiresFrozenProtectionFacts() { return false; }
+
+    /**
+     * 根据初始成交数量计算策略专属首次止盈目标数量；无首次止盈的策略返回 null。
+     */
+    default java.math.BigDecimal initialTakeProfitTargetQuantity(java.math.BigDecimal initialPositionQty,
+                                                                  Map<String, Object> params) {
+        return null;
+    }
+
+    /**
      * 交易所侧保护意图；默认无保护单，由 Runtime 统一同步。
      */
     default List<ProtectionSignal> evaluateProtection(StrategyContext context, Map<String, Object> params) {
