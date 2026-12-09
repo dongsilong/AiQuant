@@ -1,0 +1,85 @@
+package org.dromara.quant.strategy.hedge.service;
+
+import org.dromara.quant.strategy.hedge.domain.QuantStrategyHedgeRound;
+import org.dromara.quant.strategy.hedge.mapper.QuantStrategyHedgeRoundMapper;
+import org.junit.jupiter.api.Test;
+
+import java.math.BigDecimal;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+
+@org.junit.jupiter.api.Tag("dev")
+class QuantStrategyHedgeRoundServiceTest {
+
+    private final QuantStrategyHedgeRoundMapper mapper = mock(QuantStrategyHedgeRoundMapper.class);
+    private final QuantStrategyHedgeRoundService service = new QuantStrategyHedgeRoundService(mapper);
+
+    @Test
+    void createInitializesRoundAndBothLegsWithoutInventingExecutionFacts() {
+        var round = new QuantStrategyHedgeRound();
+        round.setHedgeRoundKey("round-key");
+        round.setStrategyId(1L);
+        round.setInstanceId(2L);
+        round.setCredentialId(3L);
+        round.setSymbol("BTCUSDT");
+        round.setEntryKlineOpenTime(java.time.LocalDateTime.of(2026, 12, 9, 8, 0));
+        round.setEntryEquitySnapshot(new BigDecimal("10000"));
+
+        when(mapper.insert(round)).thenReturn(1);
+        assertSame(round, service.create(round));
+
+        assertEquals("SIGNAL_READY", round.getStatus());
+        assertEquals("NOT_STARTED", round.getLongLegStatus());
+        assertEquals("NOT_STARTED", round.getShortLegStatus());
+        assertEquals(0, round.getVersion());
+        assertNotNull(round.getCreatedAt());
+        assertEquals(round.getCreatedAt(), round.getUpdatedAt());
+        verify(mapper).insert(round);
+    }
+
+    @Test
+    void createRejectsIncompleteIdentityBeforeDatabaseAccess() {
+        assertThrows(IllegalArgumentException.class, () -> service.create(new QuantStrategyHedgeRound()));
+        verifyNoInteractions(mapper);
+    }
+
+    @Test
+    void fullOpenCannotBeSetByGenericRoundTransition() {
+        assertThrows(IllegalArgumentException.class,
+            () -> service.transition(1L, "OPENING", "OPEN", 2));
+        verifyNoInteractions(mapper);
+    }
+
+    @Test
+    void statusTransitionUsesExpectedStateAndVersion() {
+        when(mapper.transitionStatus(eq(1L), eq("SIGNAL_READY"), eq("OPENING"), eq(4), any()))
+            .thenReturn(1);
+        assertDoesNotThrow(() -> service.transition(1L, "SIGNAL_READY", "OPENING", 4));
+        verify(mapper).transitionStatus(eq(1L), eq("SIGNAL_READY"), eq("OPENING"), eq(4), any());
+    }
+
+    @Test
+    void rejectedConcurrentTransitionFailsClosed() {
+        when(mapper.transitionStatus(eq(1L), eq("OPENING"), eq("ABORTED"), eq(4), any()))
+            .thenReturn(0);
+        assertThrows(QuantStrategyHedgeRoundService.RoundConflictException.class,
+            () -> service.transition(1L, "OPENING", "ABORTED", 4));
+    }
+
+    @Test
+    void legStatusUpdateIsScopedToExplicitLegAndVersion() {
+        when(mapper.updateLongLegStatus(eq(1L), eq("OPEN"), eq(5), any())).thenReturn(1);
+        service.updateLegStatus(1L, "LONG", "OPEN", 5);
+        verify(mapper).updateLongLegStatus(eq(1L), eq("OPEN"), eq(5), any());
+        verify(mapper, never()).updateShortLegStatus(anyLong(), anyString(), anyInt(), any());
+    }
+
+    @Test
+    void invalidLegAndUnknownStatusesAreRejectedBeforeDatabaseAccess() {
+        assertThrows(IllegalArgumentException.class, () -> service.updateLegStatus(1L, "BOTH", "OPEN", 1));
+        assertThrows(IllegalArgumentException.class, () -> service.updateLegStatus(1L, "LONG", "RETRY", 1));
+        verifyNoInteractions(mapper);
+    }
+}
