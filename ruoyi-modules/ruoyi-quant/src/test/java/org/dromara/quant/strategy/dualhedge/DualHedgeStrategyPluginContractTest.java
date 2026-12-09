@@ -51,6 +51,16 @@ class DualHedgeStrategyPluginContractTest {
         assertTrue(evaluation.entryApproved());
         assertTrue(evaluation.toSignal().openLong());
         assertTrue(evaluation.toSignal().openShort());
+
+        var snapshot = new DualHedgeSlopeSignalEvaluator.MarketSnapshot(
+            "BTCUSDT", "15m", KLINE_OPEN_TIME, new BigDecimal("100"),
+            new BigDecimal("102"), KLINE_OPEN_TIME.plusSeconds(60),
+            KLINE_OPEN_TIME.plusSeconds(60), false, false);
+        var snapshotEvaluation = ((DualHedgeStrategyPlugin) registry.require("dual_hedge_slope"))
+            .evaluateDualEntry(snapshot, Map.of()).orElseThrow();
+        assertEquals(new BigDecimal("102"), snapshotEvaluation.currentPrice());
+        assertTrue(snapshotEvaluation.toSignal().openLong());
+        assertTrue(snapshotEvaluation.toSignal().openShort());
     }
 
     @Test
