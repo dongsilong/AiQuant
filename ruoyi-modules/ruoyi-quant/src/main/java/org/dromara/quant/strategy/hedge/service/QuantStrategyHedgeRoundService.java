@@ -48,6 +48,11 @@ public class QuantStrategyHedgeRoundService {
 
     private final QuantStrategyHedgeRoundMapper mapper;
 
+    /** 查询指定实例尚未结束的轮次，供Runtime接管前核对两条腿的持仓事实。 */
+    public java.util.List<QuantStrategyHedgeRound> findUnfinishedByInstance(Long instanceId) {
+        return instanceId == null ? java.util.List.of() : mapper.findUnfinishedByInstance(instanceId);
+    }
+
     @Transactional(rollbackFor = Exception.class)
     public QuantStrategyHedgeRound create(QuantStrategyHedgeRound round) {
         if (round == null || round.getHedgeRoundKey() == null || round.getHedgeRoundKey().isBlank()
