@@ -72,4 +72,8 @@ public interface StrategyRuntimeExtension extends StrategyPlugin {
     /** 续期扩展运行时持有的租约。 */
     default void renewActiveRuntimeLeases() {
     }
+
+    /** COMPUTE 租约失效时停止该实例的新信号计算，但保留持仓保护管理。 */
+    default void onComputeLeaseLost(Long instanceId) {
+    }
 }

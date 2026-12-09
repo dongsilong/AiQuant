@@ -121,6 +121,35 @@ class DualHedgeStrategyPluginContractTest {
     }
 
     @Test
+    void coordinatorNotifiesExtensionWhenComputeLeaseIsLostWithoutClosingPositionResources() {
+        TestDualHedgeStrategyPlugin plugin = new TestDualHedgeStrategyPlugin();
+        StrategyRuntimeExtensionCoordinator coordinator =
+            new StrategyRuntimeExtensionCoordinator(new StrategyPluginRegistry(List.of(plugin)));
+        QuantStrategyInstance instance = new QuantStrategyInstance();
+        instance.setId(105L);
+        instance.setCredentialId(205L);
+        instance.setStrategySymbolId(305L);
+
+        assertTrue(coordinator.ensureRuntime(plugin, instance, new QuantStrategy(), Map.of(),
+            new StrategyRuntimeExtension.RuntimeAdmission(true, true)));
+        StrategyRuntimeInstanceContext context = plugin.contexts.get(instance.getId());
+        TestEntryLease lease = new TestEntryLease();
+        context.registerEntryLease(lease);
+
+        coordinator.renewActiveRuntimeLeases();
+        assertTrue(context.canOpenEntries());
+        assertTrue(plugin.lostComputeLeaseInstances.isEmpty());
+
+        lease.renewalSucceeds = false;
+        coordinator.renewActiveRuntimeLeases();
+
+        assertFalse(context.canOpenEntries());
+        assertFalse(context.isClosed());
+        assertTrue(plugin.lostComputeLeaseInstances.contains(instance.getId()));
+        coordinator.stopAll();
+    }
+
+    @Test
     void dualHedgePluginRejectsPublicSingleDirectionEntryAndExitPaths() {
         DualHedgeStrategyPlugin plugin = new TestDualHedgeStrategyPlugin();
         StrategyContext context = new StrategyContext("BTCUSDT", "LONG", BigDecimal.ONE,
@@ -131,6 +160,33 @@ class DualHedgeStrategyPluginContractTest {
         assertThrows(UnsupportedOperationException.class, () -> plugin.evaluateEntry(context, Map.of()));
         assertThrows(UnsupportedOperationException.class, () -> plugin.evaluateExit(context));
         assertThrows(UnsupportedOperationException.class, () -> plugin.evaluateExit(context, Map.of()));
+    }
+
+    private static final class TestEntryLease implements StrategyRuntimeInstanceContext.EntryLease {
+        private volatile boolean renewalSucceeds = true;
+        private volatile boolean closed;
+
+        @Override
+        public boolean renew() {
+            return renewalSucceeds && !closed;
+        }
+
+        @Override
+        public boolean isValid() {
+            return renewalSucceeds && !closed;
+        }
+
+        @Override
+        public void requireCurrent() {
+            if (!isValid()) {
+                throw new IllegalStateException("计算租约失效");
+            }
+        }
+
+        @Override
+        public void close() {
+            closed = true;
+        }
     }
 
     private static final class TestDualHedgeStrategyPlugin implements DualHedgeStrategyPlugin {
@@ -156,6 +212,7 @@ class DualHedgeStrategyPluginContractTest {
         private final Map<Long, StrategyRuntimeInstanceContext> contexts = new java.util.concurrent.ConcurrentHashMap<>();
         private final java.util.concurrent.atomic.AtomicInteger closedResources = new java.util.concurrent.atomic.AtomicInteger();
         private volatile boolean failStart;
+        private final java.util.Set<Long> lostComputeLeaseInstances = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
         @Override
         public boolean ensureRuntime(QuantStrategyInstance instance, QuantStrategy strategy,
@@ -183,6 +240,11 @@ class DualHedgeStrategyPluginContractTest {
         @Override
         public void stopAll() {
             contexts.clear();
+        }
+
+        @Override
+        public void onComputeLeaseLost(Long instanceId) {
+            lostComputeLeaseInstances.add(instanceId);
         }
     }
 }
