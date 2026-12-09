@@ -108,8 +108,13 @@ public class StrategyPositionStateService {
 
     @Transactional(rollbackFor = Exception.class)
     public void resetClosedMaximumReturnRate(Long instanceId) {
+        resetClosedMaximumReturnRate(instanceId, "SINGLE");
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public void resetClosedMaximumReturnRate(Long instanceId, String legKey) {
         if (instanceId != null) {
-            mapper.resetClosedMaximumReturnRate(instanceId);
+            mapper.resetClosedMaximumReturnRateByLeg(instanceId, normalizeLegKey(legKey));
         }
     }
 
@@ -309,13 +314,19 @@ public class StrategyPositionStateService {
      */
     @Transactional(rollbackFor = Exception.class)
     public void markClosedByPositionId(Long positionId) {
+        markClosedByPositionId(positionId, "SINGLE");
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public void markClosedByPositionId(Long positionId, String legKey) {
         if (positionId == null) {
             return;
         }
         mapper.selectList(new LambdaQueryWrapper<QuantStrategyPositionState>()
-            .eq(QuantStrategyPositionState::getLegKey, "SINGLE")
+            .eq(QuantStrategyPositionState::getLegKey, normalizeLegKey(legKey))
             .eq(QuantStrategyPositionState::getPositionId, positionId)
-            .ne(QuantStrategyPositionState::getStatus, "CLOSED")).stream().filter(this::isClosableFromFlatPositionSnapshot).forEach(this::markClosedAwaitingCandleFence);
+            .ne(QuantStrategyPositionState::getStatus, "CLOSED"))
+            .stream().filter(this::isClosableFromFlatPositionSnapshot).forEach(this::markClosedAwaitingCandleFence);
     }
 
     private boolean isClosableFromFlatPositionSnapshot(QuantStrategyPositionState state) {
