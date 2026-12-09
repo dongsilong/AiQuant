@@ -1577,6 +1577,14 @@ jobs:
               (90001,'ci-round-unknown',1,90001,1,'BTCUSDT','2026-12-09 08:00:00','OPENING',10000,'DISPATCHING','NOT_STARTED',NOW(),NOW(),1),
               (90002,'ci-round-degraded',1,90002,1,'ETHUSDT','2026-12-09 08:00:00','DEGRADED',10000,'OPEN','NOT_STARTED',NOW(),NOW(),5),
               (90003,'ci-round-open',1,90003,1,'XRPUSDT','2026-12-09 08:00:00','OPENING',10000,'OPEN','PARTIALLY_FILLED',NOW(),NOW(),10);
+          INSERT INTO quant_strategy_hedge_round
+              (id,hedge_round_key,strategy_id,instance_id,credential_id,symbol,entry_kline_open_time,status,entry_equity_snapshot,long_leg_status,short_leg_status,long_order_id,created_at,updated_at,version)
+          VALUES
+              (90004,'ci-round-recover-long',1,90004,1,'SOLUSDT','2026-12-09 08:00:00','DEGRADED',10000,'UNKNOWN','FAILED',88004,NOW(),NOW(),1);
+          INSERT INTO quant_strategy_hedge_round
+              (id,hedge_round_key,strategy_id,instance_id,credential_id,symbol,entry_kline_open_time,status,entry_equity_snapshot,long_leg_status,short_leg_status,short_order_id,created_at,updated_at,version)
+          VALUES
+              (90005,'ci-round-recover-short',1,90005,1,'ADAUSDT','2026-12-09 08:00:00','DEGRADED',10000,'FAILED','UNKNOWN',88005,NOW(),NOW(),2);
           UPDATE quant_strategy_hedge_round
           SET long_leg_status='UNKNOWN',
               status=CASE WHEN 'UNKNOWN'='OPEN' AND short_leg_status='OPEN' THEN 'OPEN'
@@ -1622,10 +1630,35 @@ jobs:
           UPDATE quant_strategy_hedge_round SET status='DEGRADED',version=version+1
           WHERE id=90003 AND version=10;
           SELECT IF(ROW_COUNT()=0,'PASS','FAIL') AS stale_version_rejected;
+          UPDATE quant_strategy_hedge_round
+          SET long_leg_status='OPEN',
+              status=CASE WHEN short_leg_status='OPEN' THEN 'OPEN' ELSE 'DEGRADED' END,
+              version=version+1,updated_at=NOW()
+          WHERE id=90004 AND version=1 AND status IN ('OPENING','DEGRADED')
+            AND long_leg_status='UNKNOWN' AND long_order_id=99999;
+          SELECT IF(ROW_COUNT()=0,'PASS','FAIL') AS recovered_long_wrong_order_rejected;
+          UPDATE quant_strategy_hedge_round
+          SET long_leg_status='OPEN',
+              status=CASE WHEN short_leg_status='OPEN' THEN 'OPEN' ELSE 'DEGRADED' END,
+              version=version+1,updated_at=NOW()
+          WHERE id=90004 AND version=1 AND status IN ('OPENING','DEGRADED')
+            AND long_leg_status='UNKNOWN' AND long_order_id=88004;
+          SELECT IF(ROW_COUNT()=1,'PASS','FAIL') AS recovered_unknown_long;
+          SELECT IF((SELECT long_leg_status FROM quant_strategy_hedge_round WHERE id=90004)='OPEN'
+              AND (SELECT version FROM quant_strategy_hedge_round WHERE id=90004)=2,'PASS','FAIL') AS recovered_long_version;
+          UPDATE quant_strategy_hedge_round
+          SET short_leg_status='OPEN',
+              status=CASE WHEN long_leg_status='OPEN' THEN 'OPEN' ELSE 'DEGRADED' END,
+              version=version+1,updated_at=NOW()
+          WHERE id=90005 AND version=2 AND status IN ('OPENING','DEGRADED')
+            AND short_leg_status='UNKNOWN' AND short_order_id=88005;
+          SELECT IF(ROW_COUNT()=1,'PASS','FAIL') AS recovered_unknown_short;
+          SELECT IF((SELECT short_leg_status FROM quant_strategy_hedge_round WHERE id=90005)='OPEN'
+              AND (SELECT version FROM quant_strategy_hedge_round WHERE id=90005)=3,'PASS','FAIL') AS recovered_short_version;
           SQL
           if grep -q 'FAIL' /tmp/quant-hedge-round-state.out; then cat /tmp/quant-hedge-round-state.out; exit 187; fi
-          test "$(mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb -e "SELECT COUNT(*) FROM quant_strategy_hedge_round WHERE id BETWEEN 90001 AND 90003 AND status IN ('DEGRADED','OPEN')")" = "3"
-          mysql --host=127.0.0.1 --user=root quantdb -e "DELETE FROM quant_strategy_hedge_round WHERE id BETWEEN 90001 AND 90003"
+          test "$(mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb -e "SELECT COUNT(*) FROM quant_strategy_hedge_round WHERE id BETWEEN 90001 AND 90005 AND status IN ('DEGRADED','OPEN')")" = "3"
+          mysql --host=127.0.0.1 --user=root quantdb -e "DELETE FROM quant_strategy_hedge_round WHERE id BETWEEN 90001 AND 90005"
       - name: Compile and run strategy market-data tests
         env:
           QUANT_MYSQL_URL: jdbc:mysql://127.0.0.1:3306/quantdb?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC
