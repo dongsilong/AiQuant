@@ -45,7 +45,7 @@ public class QuantStrategyHedgeExecutionLinkService {
             throw new ExecutionLinkConflictException(roundId, legKey);
         }
         QuantExecutionRecord execution = executionRecordService.find(round.getCredentialId(), idempotencyKey);
-        if (!matchesRound(round, execution, clientOrderId)) {
+        if (!matchesRound(round, execution, idempotencyKey, clientOrderId)) {
             throw new ExecutionLinkConflictException(roundId, legKey);
         }
         Long exchangeOrderId = execution.getExchangeOrderId();
@@ -68,12 +68,13 @@ public class QuantStrategyHedgeExecutionLinkService {
         }
     }
 
-    private boolean matchesRound(QuantStrategyHedgeRound round, QuantExecutionRecord execution, String clientOrderId) {
+    private boolean matchesRound(QuantStrategyHedgeRound round, QuantExecutionRecord execution, String idempotencyKey, String clientOrderId) {
         return execution != null
             && Objects.equals(execution.getCredentialId(), round.getCredentialId())
             && Objects.equals(execution.getStrategyId(), round.getStrategyId())
             && Objects.equals(execution.getStrategyInstanceId(), round.getInstanceId())
             && Objects.equals(execution.getSymbol(), round.getSymbol())
+            && Objects.equals(execution.getIdempotencyKey(), idempotencyKey)
             && "OPEN".equalsIgnoreCase(execution.getOperationType())
             && Objects.equals(execution.getClientOrderId(), clientOrderId);
     }
