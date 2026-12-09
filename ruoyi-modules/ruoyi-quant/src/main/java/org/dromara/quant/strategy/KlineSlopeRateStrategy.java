@@ -131,6 +131,11 @@ public final class KlineSlopeRateStrategy implements StrategyPlugin {
     }
 
     @Override
+    public boolean isFirstTakeProfitProtection(ProtectionSignal signal) {
+        return signal != null && PROTECTION_FIRST_TP.equals(signal.type());
+    }
+
+    @Override
     public boolean supportsSlopeTelemetry() { return true; }
 
     @Override
