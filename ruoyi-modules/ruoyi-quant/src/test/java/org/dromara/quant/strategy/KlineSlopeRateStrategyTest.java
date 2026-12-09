@@ -67,6 +67,12 @@ class KlineSlopeRateStrategyTest {
     }
 
     @Test
+    void declaresRuntimeLifecycleCapabilities() {
+        assertTrue(strategy.requiresEntryProtectionCleanup());
+        assertTrue(strategy.evaluateExitAfterOpen());
+    }
+
+    @Test
     void exposesMonotonicStepProtectionAndPerformanceReturnCapabilities() {
         assertTrue(strategy.supportsStepProtection(Map.of("stepRatio", "0.10")));
         StrategyContext context = context("LONG", new BigDecimal("100"), new BigDecimal("100"), new BigDecimal("102"), false, null, null);
