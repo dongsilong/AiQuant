@@ -35,8 +35,8 @@ public interface StrategyRuntimeExtension extends StrategyPlugin {
     default void setStrategySymbolRuntimeEnabled(Long strategySymbolId, boolean enabled) {
     }
 
-    /** 监督周期结束后清理本轮不再有效的实例运行时。 */
-    default void retainOnly(Set<Long> activeInstanceIds) {
+    /** 监督周期结束后，仅清理不在数据库发现集合中的实例；集合内初始化失败的实例仍需保留以等待重试。 */
+    default void retainOnly(Set<Long> discoveredInstanceIds) {
     }
 
     /** 判断该策略是否仍有必须由本插件负责恢复的未完成持久化事实。 */
