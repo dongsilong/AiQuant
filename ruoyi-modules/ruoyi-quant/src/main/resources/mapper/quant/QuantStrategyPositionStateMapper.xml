@@ -63,4 +63,6 @@ WHERE id=#{id}
     ]]></update>
     <update id="resetClosedMaximumReturnRate">
         <![CDATA[UPDATE quant_strategy_position_state SET maximum_return_rate = 0 WHERE instance_id = #{instanceId} AND leg_key = 'SINGLE' AND status = 'CLOSED']]></update>
+    <update id="resetClosedMaximumReturnRateByLeg">
+        <![CDATA[UPDATE quant_strategy_position_state SET maximum_return_rate = 0 WHERE instance_id = #{instanceId} AND leg_key = #{legKey} AND status = 'CLOSED']]></update>
 </mapper>
