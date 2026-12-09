@@ -24,6 +24,38 @@ public class DualHedgeProtectionCoordinator {
     private final ProtectionOrderService protectionOrderService;
     private final StrategyPositionStateService positionStateService;
 
+    /**
+     * 只核实已有交易所硬止损，不创建、不替换、不重发任何订单。
+     * 仅在两条腿各自通过交易所确认后，才清除对应保护恢复来源。
+     */
+    public ProtectionResult reconcileExistingHardStops(Long roundId) {
+        if (roundId == null) {
+            throw new IllegalArgumentException("双向保护恢复缺少有效轮次");
+        }
+
+        DualHedgeProtectionPositionResolver.ProtectionPosition longFacts =
+            positionResolver.requireProtectionPositionForRecovery(roundId, "LONG");
+        boolean longProtected = isExistingHardStopConfirmed(longFacts);
+
+        DualHedgeProtectionPositionResolver.ProtectionPosition shortFacts =
+            positionResolver.requireProtectionPositionForRecovery(roundId, "SHORT");
+        boolean shortProtected = isExistingHardStopConfirmed(shortFacts);
+
+        return new ProtectionResult(roundId, longProtected, shortProtected);
+    }
+
+    private boolean isExistingHardStopConfirmed(DualHedgeProtectionPositionResolver.ProtectionPosition facts) {
+        boolean confirmed;
+        try {
+            QuantPosition position = facts.position();
+            confirmed = protectionOrderService.isHardStopWorking(position.getCredentialId(), position);
+        } catch (RuntimeException ex) {
+            confirmed = false;
+        }
+        positionStateService.updateProtectionRecoveryState(facts.stateId(), !confirmed, false);
+        return confirmed;
+    }
+
     public ProtectionResult ensureBothHardStops(Long roundId, boolean live) {
         if (roundId == null) {
             throw new IllegalArgumentException("双向保护缺少有效轮次");
