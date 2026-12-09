@@ -3,6 +3,7 @@ package org.dromara.quant.strategy.hedge.service;
 import lombok.RequiredArgsConstructor;
 import org.dromara.quant.position.domain.QuantPosition;
 import org.dromara.quant.protection.ProtectionOrderService;
+import org.dromara.quant.runtime.service.StrategyPositionStateService;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -22,6 +23,7 @@ public class DualHedgeProtectionCoordinator {
 
     private final DualHedgeProtectionPositionResolver positionResolver;
     private final ProtectionOrderService protectionOrderService;
+    private final StrategyPositionStateService positionStateService;
 
     @Transactional(rollbackFor = Exception.class)
     public ProtectionResult ensureBothHardStops(Long roundId, boolean live) {
@@ -34,16 +36,26 @@ public class DualHedgeProtectionCoordinator {
 
         DualHedgeProtectionPositionResolver.ProtectionPosition longFacts = positionResolver.requireProtectionPosition(roundId, "LONG");
         QuantPosition longPosition = longFacts.position();
-        protectionOrderService.ensureMarginHardStop(longPosition.getCredentialId(), longPosition, longFacts.marginLossRatio(), true);
-        if (!protectionOrderService.isHardStopWorking(longPosition.getCredentialId(), longPosition)) {
-            throw new IllegalStateException("双向策略 LONG 腿硬止损尚未确认，轮次保持保护阻断");
+        try {
+            protectionOrderService.ensureMarginHardStop(longPosition.getCredentialId(), longPosition, longFacts.marginLossRatio(), true);
+            if (!protectionOrderService.isHardStopWorking(longPosition.getCredentialId(), longPosition)) {
+                throw new IllegalStateException("双向策略 LONG 腿硬止损尚未确认，轮次保持保护阻断");
+            }
+        } catch (RuntimeException ex) {
+            positionStateService.updateProtectionRecoveryState(longFacts.stateId(), true, false);
+            throw ex;
         }
 
         DualHedgeProtectionPositionResolver.ProtectionPosition shortFacts = positionResolver.requireProtectionPosition(roundId, "SHORT");
         QuantPosition shortPosition = shortFacts.position();
-        protectionOrderService.ensureMarginHardStop(shortPosition.getCredentialId(), shortPosition, shortFacts.marginLossRatio(), true);
-        if (!protectionOrderService.isHardStopWorking(shortPosition.getCredentialId(), shortPosition)) {
-            throw new IllegalStateException("双向策略 SHORT 腿硬止损尚未确认，轮次保持保护阻断");
+        try {
+            protectionOrderService.ensureMarginHardStop(shortPosition.getCredentialId(), shortPosition, shortFacts.marginLossRatio(), true);
+            if (!protectionOrderService.isHardStopWorking(shortPosition.getCredentialId(), shortPosition)) {
+                throw new IllegalStateException("双向策略 SHORT 腿硬止损尚未确认，轮次保持保护阻断");
+            }
+        } catch (RuntimeException ex) {
+            positionStateService.updateProtectionRecoveryState(shortFacts.stateId(), true, false);
+            throw ex;
         }
 
         return new ProtectionResult(roundId, true, true);
