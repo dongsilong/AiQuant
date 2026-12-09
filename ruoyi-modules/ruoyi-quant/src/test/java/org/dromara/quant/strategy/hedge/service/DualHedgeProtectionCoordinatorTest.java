@@ -72,6 +72,48 @@ class DualHedgeProtectionCoordinatorTest {
     }
 
     @Test
+    void recoveryOnlyConfirmsExistingOrdersAndClearsFlagsAfterExchangeConfirmation() {
+        var longPosition = position(11L, "LONG");
+        var shortPosition = position(12L, "SHORT");
+        when(resolver.requireProtectionPositionForRecovery(1L, "LONG")).thenReturn(
+            new DualHedgeProtectionPositionResolver.ProtectionPosition(21L, longPosition, new BigDecimal("0.03")));
+        when(resolver.requireProtectionPositionForRecovery(1L, "SHORT")).thenReturn(
+            new DualHedgeProtectionPositionResolver.ProtectionPosition(22L, shortPosition, new BigDecimal("0.04")));
+        when(protectionService.isHardStopWorking(3L, longPosition)).thenReturn(true);
+        when(protectionService.isHardStopWorking(3L, shortPosition)).thenReturn(true);
+
+        var result = coordinator.reconcileExistingHardStops(1L);
+
+        assertTrue(result.ready());
+        verify(stateService).updateProtectionRecoveryState(21L, false, false);
+        verify(stateService).updateProtectionRecoveryState(22L, false, false);
+        verify(protectionService, never()).ensureMarginHardStop(
+            anyLong(), any(QuantPosition.class), any(BigDecimal.class), anyBoolean());
+    }
+
+    @Test
+    void recoveryKeepsOnlyUnconfirmedLegBlockedAndNeverResubmits() {
+        var longPosition = position(11L, "LONG");
+        var shortPosition = position(12L, "SHORT");
+        when(resolver.requireProtectionPositionForRecovery(1L, "LONG")).thenReturn(
+            new DualHedgeProtectionPositionResolver.ProtectionPosition(21L, longPosition, new BigDecimal("0.03")));
+        when(resolver.requireProtectionPositionForRecovery(1L, "SHORT")).thenReturn(
+            new DualHedgeProtectionPositionResolver.ProtectionPosition(22L, shortPosition, new BigDecimal("0.04")));
+        when(protectionService.isHardStopWorking(3L, longPosition)).thenReturn(true);
+        when(protectionService.isHardStopWorking(3L, shortPosition)).thenReturn(false);
+
+        var result = coordinator.reconcileExistingHardStops(1L);
+
+        assertFalse(result.ready());
+        assertTrue(result.longProtected());
+        assertFalse(result.shortProtected());
+        verify(stateService).updateProtectionRecoveryState(21L, false, false);
+        verify(stateService).updateProtectionRecoveryState(22L, true, false);
+        verify(protectionService, never()).ensureMarginHardStop(
+            anyLong(), any(QuantPosition.class), any(BigDecimal.class), anyBoolean());
+    }
+
+    @Test
     void rejectsPaperModeAndMissingRoundBeforeResolvingPositions() {
         assertThrows(IllegalArgumentException.class, () -> coordinator.ensureBothHardStops(1L, false));
         assertThrows(IllegalArgumentException.class, () -> coordinator.ensureBothHardStops(null, true));
