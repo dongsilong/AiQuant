@@ -2253,7 +2253,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                             return;
                         }
                         int currentHighestStep = runtime.state == null || runtime.state.getHighestStep() == null ? 0 : runtime.state.getHighestStep();
-                        if (runtime.plugin.supportsStepProtection(frozenParams(runtime)) && currentHighestStep > previousHighestStep) {
+                        if (runtime.plugin.supportsStepProtection(runtime.params) && currentHighestStep > previousHighestStep) {
                             syncPluginProtections(runtime, buildContext(runtime, event.price(), event));
                         }
                     }
@@ -7323,7 +7323,7 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
             changed = true;
             priceExtremaChanged = true;
         }
-        if (runtime.plugin.supportsStepProtection(frozenParams(runtime)) && hasFrozenProtectionFacts(runtime)) {
+        if (hasFrozenProtectionFacts(runtime) && runtime.plugin.supportsStepProtection(runtime.params)) {
             int reached = runtime.plugin.reachedProtectionStep(buildContext(runtime, price, new ExchangeGateway.MarketEvent("EXTREMA", runtime.symbol.getSymbol(),
              runtime.strategySymbol.getIntervalCode(), price, null, Instant.now())), frozenParams(runtime));
             if (runtime.state.getHighestStep() == null || reached > runtime.state.getHighestStep()) {
