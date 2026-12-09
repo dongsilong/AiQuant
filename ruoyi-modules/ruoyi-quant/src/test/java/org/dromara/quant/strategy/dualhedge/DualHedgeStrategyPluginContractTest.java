@@ -196,6 +196,26 @@ class DualHedgeStrategyPluginContractTest {
     }
 
     @Test
+    void marketSubscriptionMapsPaperToLiveAndRejectsUnknownRunModes() throws Exception {
+        MarketStreamHub hub = mock(MarketStreamHub.class);
+        AutoCloseable subscription = mock(AutoCloseable.class);
+        when(hub.subscribe(eq("LIVE"), eq("BTCUSDT"), eq("15m"), any(), any()))
+            .thenReturn(subscription);
+        DualHedgeMarketDataSubscription marketData = new DualHedgeMarketDataSubscription(hub);
+        StrategyRuntimeInstanceContext context = new StrategyRuntimeInstanceContext(109L, 209L, 309L);
+
+        marketData.subscribe(context, "PAPER", "btcusdt", ignored -> { }, ignored -> { });
+        verify(hub).subscribe(eq("LIVE"), eq("BTCUSDT"), eq("15m"), any(), any());
+        context.close();
+        verify(subscription).close();
+
+        StrategyRuntimeInstanceContext invalidContext = new StrategyRuntimeInstanceContext(110L, 210L, 310L);
+        assertThrows(IllegalArgumentException.class,
+            () -> marketData.subscribe(invalidContext, "UNKNOWN", "BTCUSDT", ignored -> { }, ignored -> { }));
+        assertEquals(0, invalidContext.resourceCount());
+    }
+
+    @Test
     void marketSubscriptionClosesHandleWhenInstanceContextAlreadyClosed() throws Exception {
         MarketStreamHub hub = mock(MarketStreamHub.class);
         AutoCloseable subscription = mock(AutoCloseable.class);
