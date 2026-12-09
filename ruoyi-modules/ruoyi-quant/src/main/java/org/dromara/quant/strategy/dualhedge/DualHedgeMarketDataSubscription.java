@@ -37,6 +37,10 @@ public final class DualHedgeMarketDataSubscription {
             private ExchangeGateway.Kline kline;
             private ExchangeGateway.MarketEvent mark;
 
+            synchronized void invalidate() {
+                mark = null;
+            }
+
             synchronized void accept(ExchangeGateway.MarketEvent event) {
                 if (event == null || !symbol.trim().equalsIgnoreCase(event.symbol())
                     || !INTERVAL.equalsIgnoreCase(event.interval())) {
@@ -66,7 +70,12 @@ public final class DualHedgeMarketDataSubscription {
             }
         }
         SnapshotState state = new SnapshotState();
-        subscribe(context, runMode, symbol, state::accept, health);
+        subscribe(context, runMode, symbol, state::accept, healthy -> {
+            if (!healthy) {
+                state.invalidate();
+            }
+            health.accept(healthy);
+        });
     }
 
     public void subscribe(StrategyRuntimeInstanceContext context, String runMode, String symbol,
