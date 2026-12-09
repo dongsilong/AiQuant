@@ -641,7 +641,8 @@ CREATE TABLE `quant_strategy_fill_allocation`  (
   PRIMARY KEY (`id`) USING BTREE,
   UNIQUE INDEX `uk_strategy_exchange_fill`(`credential_id` ASC, `symbol` ASC, `exchange_trade_id` ASC) USING BTREE,
   INDEX `ix_strategy_instance_fills`(`strategy_instance_id` ASC, `trade_time` ASC) USING BTREE,
-  INDEX `ix_strategy_fill_cycle`(`credential_id` ASC, `strategy_instance_id` ASC, `position_cycle_key` ASC, `fill_role` ASC) USING BTREE
+  INDEX `ix_strategy_fill_cycle`(`credential_id` ASC, `strategy_instance_id` ASC, `position_cycle_key` ASC, `fill_role` ASC) USING BTREE,
+  INDEX `ix_strategy_fill_order`(`credential_id` ASC, `symbol` ASC, `exchange_order_id` ASC) USING BTREE
 ) ENGINE = InnoDB AUTO_INCREMENT = 191 CHARACTER SET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci COMMENT = 'Immutable, idempotent attribution of individual Binance fills' ROW_FORMAT = DYNAMIC;
 
 -- ----------------------------
