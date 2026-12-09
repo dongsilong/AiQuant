@@ -40,6 +40,22 @@ public final class DualHedgeSlopeSignalEvaluator {
             slopePercent, degrees, threshold, entryApproved));
     }
 
+    /**
+     * 使用同一份不可变的15m K线与MARK价格快照计算双腿信号。
+     * 快照由行情订阅侧组合；评估器不自行读取行情或拼接不同时间点的数据。
+     */
+    public static Optional<LiveEvaluation> evaluateLive(MarketSnapshot snapshot, Map<String, Object> params) {
+        if (snapshot == null || snapshot.symbol() == null || snapshot.symbol().isBlank()
+            || !"15m".equalsIgnoreCase(snapshot.interval())
+            || snapshot.klineOpenTime() == null || snapshot.markEventTime() == null
+            || snapshot.markReceivedAt() == null || snapshot.markEventTime().isBefore(snapshot.klineOpenTime())
+            || snapshot.replay() || snapshot.stale()) {
+            return Optional.empty();
+        }
+        return evaluateLive(snapshot.interval(), snapshot.klineOpenTime(),
+            snapshot.markPrice(), snapshot.klineOpenPrice(), params);
+    }
+
     public static Optional<DisplayEvaluation> evaluateDisplay(BigDecimal currentPrice,
                                                                BigDecimal referenceOpenPrice,
                                                                Map<String, Object> params) {
@@ -92,6 +108,12 @@ public final class DualHedgeSlopeSignalEvaluator {
             return new Signal(klineOpenTime, referenceOpenPrice, currentPrice, slopePercent,
                 angleDegrees, entryThresholdDegrees, entryApproved, entryApproved);
         }
+    }
+
+    public record MarketSnapshot(String symbol, String interval, Instant klineOpenTime,
+                                 BigDecimal klineOpenPrice, BigDecimal markPrice,
+                                 Instant markEventTime, Instant markReceivedAt,
+                                 boolean replay, boolean stale) {
     }
 
     public record DisplayEvaluation(BigDecimal currentPrice, BigDecimal referenceOpenPrice,
