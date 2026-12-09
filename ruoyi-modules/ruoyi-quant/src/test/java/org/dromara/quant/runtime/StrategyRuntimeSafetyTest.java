@@ -1194,6 +1194,7 @@ class StrategyRuntimeSafetyTest {
     void confirmedStepOnlyAdvancesAfterSuccessfulCurrentCycleProtection() throws Exception {
         Fixture f = fixture();
         try {
+            when(f.plugin.supportsStepProtection(anyMap())).thenReturn(true);
             var state = (QuantStrategyPositionState) ReflectionTestUtils.getField(f.runtime, "state");
             state.setHighestStep(5);
             state.setConfirmedProtectionStep(2);
@@ -1207,6 +1208,29 @@ class StrategyRuntimeSafetyTest {
             }
             assertEquals(5, state.getConfirmedProtectionStep());
             assertEquals(5, state.getHighestStep());
+        } finally {
+            f.service.destroy();
+        }
+    }
+
+    @Test
+    void strategyWithoutStepProtectionDoesNotReadOrPersistConfirmedStep() throws Exception {
+        Fixture f = fixture();
+        try {
+            var state = (QuantStrategyPositionState) ReflectionTestUtils.getField(f.runtime, "state");
+            state.setHighestStep(4);
+            state.setConfirmedProtectionStep(1);
+            ((QuantPosition) ReflectionTestUtils.getField(f.runtime, "position")).setMarkPrice(new BigDecimal("100"));
+            when(f.protection.ensureMarginHardStop(any(), any(), any(), anyBoolean())).thenReturn(new org.dromara.quant.protection.domain.QuantProtectionOrder());
+
+            ReflectionTestUtils.invokeMethod(f.service, "ensureHardStop", f.runtime);
+            for (int i = 0; i < 100 && ((java.util.concurrent.atomic.AtomicBoolean) ReflectionTestUtils.getField(f.runtime, "protectionSyncing")).get(); i++) {
+                Thread.sleep(20);
+            }
+
+            verify(f.protection, never()).confirmedStep(any(), any());
+            assertEquals(1, state.getConfirmedProtectionStep());
+            assertEquals(4, state.getHighestStep());
         } finally {
             f.service.destroy();
         }
