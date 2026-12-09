@@ -793,7 +793,17 @@ class MarketStreamHubIsolationTest {
             }
             assertEquals(1, received.get());
             verify(gateway, times(1)).subscribeMarket(eq("BTCUSDT"), eq("15m"), any());
+
             first.close();
+            callback[0].accept(new ExchangeGateway.MarketEvent("TRADE", "BTCUSDT", "15m",
+                null, null, Instant.now()));
+            long secondDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+            while (received.get() < 2 && System.nanoTime() < secondDeadline) {
+                Thread.sleep(10);
+            }
+            assertEquals(2, received.get(),
+                "closing one subscriber must not stop delivery to another subscriber on the shared stream");
+            verify(gateway, times(1)).subscribeMarket(eq("BTCUSDT"), eq("15m"), any());
             second.close();
         } finally {
             hub.close();
