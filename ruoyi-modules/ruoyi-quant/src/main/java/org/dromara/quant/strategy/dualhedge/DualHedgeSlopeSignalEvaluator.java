@@ -49,6 +49,7 @@ public final class DualHedgeSlopeSignalEvaluator {
             || !"15m".equalsIgnoreCase(snapshot.interval())
             || snapshot.klineOpenTime() == null || snapshot.markEventTime() == null
             || snapshot.markReceivedAt() == null || snapshot.markEventTime().isBefore(snapshot.klineOpenTime())
+            || !snapshot.markEventTime().isBefore(snapshot.klineOpenTime().plusSeconds(15 * 60L))
             || snapshot.replay() || snapshot.stale()) {
             return Optional.empty();
         }
