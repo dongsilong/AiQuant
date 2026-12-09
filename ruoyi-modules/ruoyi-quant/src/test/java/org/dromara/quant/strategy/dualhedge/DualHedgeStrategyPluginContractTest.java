@@ -42,6 +42,17 @@ class DualHedgeStrategyPluginContractTest {
     }
 
     @Test
+    void extensionFailsClosedWhenNewEntriesAreNotAllowedWithoutExplicitManagementMode() {
+        DualHedgeStrategyPlugin plugin = new TestDualHedgeStrategyPlugin();
+
+        assertThrows(IllegalStateException.class, () -> plugin.ensureRuntime(
+            new QuantStrategyInstance(), new QuantStrategy(), Map.of(),
+            new StrategyRuntimeExtension.RuntimeAdmission(false, true)));
+        assertTrue(plugin.ensureRuntime(new QuantStrategyInstance(), new QuantStrategy(), Map.of(),
+            new StrategyRuntimeExtension.RuntimeAdmission(true, true)));
+    }
+
+    @Test
     void dualHedgePluginRejectsPublicSingleDirectionEntryAndExitPaths() {
         DualHedgeStrategyPlugin plugin = new TestDualHedgeStrategyPlugin();
         StrategyContext context = new StrategyContext("BTCUSDT", "LONG", BigDecimal.ONE,
