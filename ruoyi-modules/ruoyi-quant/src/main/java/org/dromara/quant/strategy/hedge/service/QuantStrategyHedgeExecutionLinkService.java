@@ -29,7 +29,7 @@ public class QuantStrategyHedgeExecutionLinkService {
     private final ExecutionRecordService executionRecordService;
 
     @Transactional(rollbackFor = Exception.class)
-    public void attachConfirmedOrder(Long roundId, String legKey, Integer expectedVersion) {
+    public QuantExecutionRecord attachConfirmedOrder(Long roundId, String legKey, Integer expectedVersion) {
         if (roundId == null || expectedVersion == null || !("LONG".equals(legKey) || "SHORT".equals(legKey))) {
             throw new IllegalArgumentException("双向轮次订单关联参数无效");
         }
@@ -55,7 +55,7 @@ public class QuantStrategyHedgeExecutionLinkService {
         }
         if (linkedOrderId != null) {
             if (linkedOrderId.equals(exchangeOrderId)) {
-                return;
+                return execution;
             }
             throw new ExecutionLinkConflictException(roundId, legKey);
         }
@@ -66,6 +66,7 @@ public class QuantStrategyHedgeExecutionLinkService {
         if (updated != 1) {
             throw new ExecutionLinkConflictException(roundId, legKey);
         }
+        return execution;
     }
 
     private boolean matchesRound(QuantStrategyHedgeRound round, QuantExecutionRecord execution, String idempotencyKey, String clientOrderId) {
