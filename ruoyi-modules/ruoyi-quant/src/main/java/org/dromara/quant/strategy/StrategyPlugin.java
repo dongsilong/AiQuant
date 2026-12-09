@@ -147,6 +147,9 @@ public interface StrategyPlugin {
     /** 将策略保护意图映射为本地退出类型。 */
     default String protectionExitType(String protectionType) { return protectionType + "_LOSS"; }
 
+    /** 当前保护意图是否代表首次止盈；默认不改变首次止盈持久化状态。 */
+    default boolean isFirstTakeProfitProtection(ProtectionSignal signal) { return false; }
+
     /**
      * 交易所侧保护意图；默认无保护单，由 Runtime 统一同步。
      */
