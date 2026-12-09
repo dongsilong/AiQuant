@@ -26,7 +26,7 @@ class DualHedgeProtectionCoordinatorTest {
             new DualHedgeProtectionPositionResolver.ProtectionPosition(21L, longPosition, new BigDecimal("0.03")));
         when(resolver.requireProtectionPosition(1L, "SHORT")).thenReturn(
             new DualHedgeProtectionPositionResolver.ProtectionPosition(22L, shortPosition, new BigDecimal("0.04")));
-        when(protectionService.isHardStopWorking(3L, longPosition)).thenReturn(true);
+        when(protectionService.isSingleHardStopWorking(3L, longPosition)).thenReturn(true);
         when(protectionService.isHardStopWorking(3L, shortPosition)).thenReturn(true);
 
         var result = coordinator.ensureBothHardStops(1L, true);
