@@ -121,6 +121,30 @@ public interface QuantStrategyHedgeRoundMapper extends BaseMapper<QuantStrategyH
                          @Param("newStatus") String newStatus, @Param("expectedVersion") Integer expectedVersion,
                          @Param("updatedAt") LocalDateTime updatedAt);
 
+    /** 将已确认持仓的 LONG 腿原子推进为 CLOSING，并把轮次置为 CLOSING。 */
+    @Update("""
+        UPDATE quant_strategy_hedge_round
+        SET long_leg_status = 'CLOSING', status = 'CLOSING',
+            version = version + 1, updated_at = #{updatedAt}
+        WHERE id = #{id} AND version = #{expectedVersion}
+          AND status IN ('OPEN', 'CLOSING')
+          AND long_leg_status = 'OPEN' AND long_position_id = #{positionId}
+        """)
+    int beginLongLegClose(@Param("id") Long id, @Param("positionId") Long positionId,
+                          @Param("expectedVersion") Integer expectedVersion, @Param("updatedAt") LocalDateTime updatedAt);
+
+    /** 将已确认持仓的 SHORT 腿原子推进为 CLOSING，并把轮次置为 CLOSING。 */
+    @Update("""
+        UPDATE quant_strategy_hedge_round
+        SET short_leg_status = 'CLOSING', status = 'CLOSING',
+            version = version + 1, updated_at = #{updatedAt}
+        WHERE id = #{id} AND version = #{expectedVersion}
+          AND status IN ('OPEN', 'CLOSING')
+          AND short_leg_status = 'OPEN' AND short_position_id = #{positionId}
+        """)
+    int beginShortLegClose(@Param("id") Long id, @Param("positionId") Long positionId,
+                           @Param("expectedVersion") Integer expectedVersion, @Param("updatedAt") LocalDateTime updatedAt);
+
     @Update("""
         UPDATE quant_strategy_hedge_round
         SET long_leg_status = #{legStatus},
