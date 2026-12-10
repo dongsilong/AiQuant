@@ -328,6 +328,22 @@ class BinanceGatewayAdapterTest {
     }
 
     @Test
+    void rejectsTradeHistoryOutsideRequestedSymbolAndTimeRangeOrWithoutOrderIdentity() {
+        var valid = trade(10L, "SELL");
+        assertTrue(BinanceGatewayAdapter.isTradeHistoryWithinQuery(List.of(valid), "JCTUSDT", 10L, 10L));
+        assertFalse(BinanceGatewayAdapter.isTradeHistoryWithinQuery(List.of(valid), "BTCUSDT", 10L, 10L));
+        assertFalse(BinanceGatewayAdapter.isTradeHistoryWithinQuery(List.of(trade(11L, "SELL")), "JCTUSDT", 10L, 10L));
+        assertFalse(BinanceGatewayAdapter.isTradeHistoryWithinQuery(List.of(
+            new ExchangeGateway.TradeSnapshot("JCTUSDT", 10L, null, "SELL",
+                java.math.BigDecimal.ONE, java.math.BigDecimal.ONE, java.math.BigDecimal.ZERO,
+                java.math.BigDecimal.ZERO, Instant.ofEpochMilli(10L), "USDT", "BOTH")), "JCTUSDT", 10L, 10L));
+        assertFalse(BinanceGatewayAdapter.isTradeHistoryWithinQuery(List.of(
+            new ExchangeGateway.TradeSnapshot("JCTUSDT", 10L, 20L, "SELL",
+                java.math.BigDecimal.ONE, java.math.BigDecimal.ONE, java.math.BigDecimal.ZERO,
+                java.math.BigDecimal.ZERO, null, "USDT", "BOTH")), "JCTUSDT", 10L, 10L));
+    }
+
+    @Test
     void splitsSaturatedOrderFillHistoryAndRejectsMismatchedOrDuplicateTrades() {
         var queried = new java.util.ArrayList<String>();
         var complete = BinanceGatewayAdapter.collectCompleteOrderTradeHistory(0L, 3L, 77L, (from, to) -> {
