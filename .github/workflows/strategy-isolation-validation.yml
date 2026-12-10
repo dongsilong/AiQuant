@@ -624,7 +624,9 @@ jobs:
           VALUES (2,4,'LONG','cycle-ci-1','OPEN','LONG',1,'0','0',NULL,CURRENT_TIMESTAMP(6));
           INSERT INTO quant_position
               (id,credential_id,symbol,position_side,quantity,entry_price,mark_price,unrealized_pnl,updated_at)
-          VALUES (1,2,'BTCUSDT','LONG',1,100,100,0,CURRENT_TIMESTAMP);
+          VALUES
+              (1,2,'BTCUSDT','LONG',1,100,100,0,CURRENT_TIMESTAMP),
+              (2,2,'ETHUSDT','BOTH',-1,100,100,0,CURRENT_TIMESTAMP);
           INSERT INTO quant_position_sync_fence (credential_id,snapshot_started_at,updated_at)
           VALUES (2,NULL,CURRENT_TIMESTAMP(6));
           SQL
@@ -645,8 +647,9 @@ jobs:
               found=1
               if ($18+0 != 0 || $19+0 != 0 || $17+0 != 0) invalid=1
             }
-            section == "L" && NF > 1 { blockers++ }
-            END { exit !(legacy_findings == 0 && found && !invalid && blockers == 0) }
+            section == "L" && $1 == "TRADE_WITHOUT_VERIFIED_ALLOCATION" && $3 == "ETHUSDT" && $9 == "TRADE_OWNERSHIP_UNRESOLVED_NO_EXACT_ALLOCATION" { unknown_trade=1 }
+            section == "L" && $1 == "ONE_WAY_BOTH_POSITION_NOT_SIDE_COMPARABLE" && $3 == "ETHUSDT" && $4 == "BOTH" && $8+0 == -1 { both_position=1 }
+            END { exit !(legacy_findings == 0 && found && !invalid && unknown_trade && both_position) }
           ' /tmp/quant-fill-ledger-audit.out; then
             cat /tmp/quant-fill-ledger-audit.out
             echo "Cross-ledger A-L audit did not reconcile the clean LONG position fixture"
