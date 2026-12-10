@@ -56,6 +56,9 @@ class OpenCapacityServiceTest {
         f.first.reserveBoth(longCommand(1L, 10L, 100L, "BTCUSDT", "dual-long", "TESTNET"), new BigDecimal("400"),
             shortCommand(1L, 10L, 100L, "BTCUSDT", "dual-short", "TESTNET"), new BigDecimal("400"),
             List.of(), balance(1L, "1000", Set.of()), true);
+        f.first.reserveBoth(longCommand(1L, 10L, 100L, "BTCUSDT", "dual-long", "TESTNET"), new BigDecimal("400"),
+            shortCommand(1L, 10L, 100L, "BTCUSDT", "dual-short", "TESTNET"), new BigDecimal("400"),
+            List.of(), balance(1L, "1000", Set.of()), true);
 
         assertEquals(2, f.jdbc.queryForObject("SELECT COUNT(*) FROM quant_open_capacity WHERE status='RESERVED'", Integer.class));
         assertEquals(new BigDecimal("800.0000000000000000"),
