@@ -37,6 +37,14 @@ public interface QuantStrategyPositionStateMapper extends BaseMapperPlus<QuantSt
                              @Param("clientOrderId") String clientOrderId, @Param("targetQuantity") BigDecimal targetQuantity,
                              @Param("now") java.time.LocalDateTime now);
 
+    int settleConfirmedHedgeLegClose(@Param("id") Long id, @Param("instanceId") Long instanceId,
+                                     @Param("legKey") String legKey, @Param("positionId") Long positionId,
+                                     @Param("cycleKey") String cycleKey, @Param("version") Integer version,
+                                     @Param("idempotencyKey") String idempotencyKey,
+                                     @Param("clientOrderId") String clientOrderId,
+                                     @Param("remainingQuantity") BigDecimal remainingQuantity,
+                                     @Param("now") java.time.LocalDateTime now);
+
     int reserveManualClose(@Param("instanceId") Long instanceId, @Param("positionId") Long positionId,
                            @Param("cycleKey") String cycleKey, @Param("version") Integer version,
                            @Param("key") String key, @Param("clientOrderId") String clientOrderId,
