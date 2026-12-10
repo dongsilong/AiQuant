@@ -139,6 +139,7 @@ class DualHedgeProtectionPositionResolverTest {
 
     private QuantStrategyPositionState state(String leg, Long positionId, String cycleKey) {
         var state = new QuantStrategyPositionState();
+        state.setId(leg.equals("LONG") ? 21L : 22L);
         state.setInstanceId(2L);
         state.setLegKey(leg);
         state.setPositionId(positionId);
