@@ -21,6 +21,9 @@ public interface QuantOrderMapper extends BaseMapperPlus<QuantOrder, QuantOrder>
                                             @Param("symbol") String symbol,
                                             @Param("exchangeOrderId") Long exchangeOrderId);
 
+    /** Read-only comparison of order fill quantities with the exact credential/symbol history coverage interval. */
+    java.util.Map<String, Object> auditExecutedFillCoverage(@Param("credentialId") Long credentialId);
+
     /** Distinct symbols already known to this credential, including symbols whose positions are now closed. */
     java.util.List<String> selectHistoricalSymbolsByCredential(@Param("credentialId") Long credentialId);
 
