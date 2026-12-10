@@ -55,14 +55,14 @@ class StrategyFillLedgerReadOnlyAuditSqlContractTest {
 
         long auditResultSets = statements.stream()
             .filter(statement -> statement.matches("(?is)^(?:SELECT|WITH)\\b[\\s\\S]*"))
-            .filter(statement -> !statement.matches("(?is)^SELECT\\s+'[A-J]:[^']+'\\s+AS\\s+audit_section$"))
+            .filter(statement -> !statement.matches("(?is)^SELECT\\s+'[A-L]:[^']+'\\s+AS\\s+audit_section$"))
             .count();
         assertEquals(12, auditResultSets, "audit must keep its twelve independently reviewable result sets");
         assertTrue(statements.contains("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"));
         assertTrue(statements.contains("START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY"));
         assertTrue(statements.contains("COMMIT"));
         for (String statement : statements) {
-            assertTrue(statement.matches("(?is)^(?:SELECT\\b[\\s\\S]*|SET TRANSACTION ISOLATION LEVEL REPEATABLE READ|START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY|COMMIT)$"),
+            assertTrue(statement.matches("(?is)^(?:(?:SELECT|WITH)\\b[\\s\\S]*|SET TRANSACTION ISOLATION LEVEL REPEATABLE READ|START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY|COMMIT)$"),
                 "unexpected audit statement: " + statement);
             assertFalse(statement.matches("(?is).*\\b(?:INSERT|UPDATE|DELETE|REPLACE|ALTER|CREATE|DROP|TRUNCATE|CALL)\\b.*"),
                 "audit must not mutate production data");
