@@ -417,8 +417,9 @@ SELECT scopes.credential_id, scopes.symbol, scopes.position_side,
        END AS state_vs_allocation_delta,
        CASE
            WHEN st.state_row_count > 0 AND ex.exchange_position_row_count > 0
-            AND st.null_state_quantity_count=0 AND st.pending_state_count=0
-            AND st.recovery_blocker_count=0 AND fence.snapshot_started_at IS NULL
+            AND st.null_state_quantity_count=0 AND st.missing_state_cycle_count=0
+            AND st.pending_state_count=0 AND st.recovery_blocker_count=0
+            AND fence.snapshot_started_at IS NULL
            THEN st.state_position_qty-ex.exchange_position_qty
            ELSE NULL
        END AS state_vs_exchange_snapshot_delta
@@ -450,7 +451,7 @@ SELECT 'ACTIVE_STATE_IDENTITY_OR_LIFECYCLE_BLOCKER' AS issue_type,
            IF(si.id IS NULL,'INSTANCE_MISSING',NULL),
            IF(sym.symbol IS NULL,'SYMBOL_MAPPING_MISSING',NULL),
            IF(ps.leg_key NOT IN ('SINGLE','LONG','SHORT') OR ps.leg_key IS NULL,'INVALID_LEG_KEY',NULL),
-           IF(ps.leg_key='SINGLE' AND UPPER(ps.direction) NOT IN ('LONG','SHORT'),'INVALID_DIRECTION',NULL),
+           IF(ps.leg_key='SINGLE' AND (ps.direction IS NULL OR UPPER(ps.direction) NOT IN ('LONG','SHORT')),'INVALID_DIRECTION',NULL),
            IF(ps.position_qty IS NULL,'POSITION_QUANTITY_UNKNOWN',NULL),
            IF(ps.position_cycle_key IS NULL OR TRIM(ps.position_cycle_key)='','POSITION_CYCLE_UNKNOWN',NULL),
            IF(ps.pending_action IS NOT NULL OR ps.status IN ('OPEN_PENDING','EXIT_PENDING'),'PENDING_EXECUTION',NULL),
@@ -463,7 +464,7 @@ LEFT JOIN quant_symbol sym ON sym.id=ss.symbol_id
 WHERE ps.status <> 'CLOSED'
   AND (si.id IS NULL OR sym.symbol IS NULL
        OR ps.leg_key NOT IN ('SINGLE','LONG','SHORT') OR ps.leg_key IS NULL
-       OR (ps.leg_key='SINGLE' AND UPPER(ps.direction) NOT IN ('LONG','SHORT'))
+       OR (ps.leg_key='SINGLE' AND (ps.direction IS NULL OR UPPER(ps.direction) NOT IN ('LONG','SHORT')))
        OR ps.position_qty IS NULL
        OR ps.position_cycle_key IS NULL OR TRIM(ps.position_cycle_key)=''
        OR ps.pending_action IS NOT NULL OR ps.status IN ('OPEN_PENDING','EXIT_PENDING')
