@@ -58,7 +58,6 @@ WHERE credential_id=#{credentialId}
   AND (
       position_side IS NULL OR position_side NOT IN ('LONG','SHORT')
       OR position_cycle_key IS NULL OR TRIM(position_cycle_key)=''
-      OR fill_role IS NULL OR fill_role NOT IN ('OPEN','CLOSE')
   )
 ]]></select>
     <select id="summarizeHedgePositionCycleFills" resultType="map" timeout="3"><![CDATA[
