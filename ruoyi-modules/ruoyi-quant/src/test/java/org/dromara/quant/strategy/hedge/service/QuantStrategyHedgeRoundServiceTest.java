@@ -31,6 +31,19 @@ class QuantStrategyHedgeRoundServiceTest {
     }
 
     @Test
+    void locksExactRoundForSettlementWithinCallerTransaction() {
+        var expected = validRound();
+        expected.setId(9L);
+        when(mapper.findByIdForUpdate(9L)).thenReturn(expected);
+
+        assertSame(expected, service.findByIdForUpdate(9L));
+        assertNull(service.findByIdForUpdate(null));
+
+        verify(mapper).findByIdForUpdate(9L);
+        verifyNoMoreInteractions(mapper);
+    }
+
+    @Test
     void createInitializesRoundAndBothLegsWithoutInventingExecutionFacts() {
         var round = new QuantStrategyHedgeRound();
         round.setHedgeRoundKey("round-key");
