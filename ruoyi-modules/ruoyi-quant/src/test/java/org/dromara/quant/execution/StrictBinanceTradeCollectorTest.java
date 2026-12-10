@@ -29,7 +29,7 @@ class StrictBinanceTradeCollectorTest {
     @Test
     void splitsSaturatedPerOrderFillWindowAndCollectsEveryFill() {
         var order = new ExchangeGateway.OrderSnapshot("BTCUSDT", 11L, "client-11", "BUY", "MARKET", "FILLED",
-            BigDecimal.ZERO, BigDecimal.ONE, BigDecimal.ONE, end, BigDecimal.TEN, "BOTH", false, start);
+            BigDecimal.ZERO, new BigDecimal("1000"), new BigDecimal("1000"), end, BigDecimal.TEN, "BOTH", false, start);
         var fullPage = java.util.stream.LongStream.rangeClosed(1, 1000).mapToObj(this::trade).toList();
         when(gateway.queryTradesByOrder(eq(credential), eq("BTCUSDT"), eq(11L), any(), eq(1000L))).thenAnswer(call -> {
             var range = call.<ExchangeGateway.TimeRange>getArgument(3);
@@ -49,6 +49,37 @@ class StrictBinanceTradeCollectorTest {
             BigDecimal.TEN, BigDecimal.ONE, BigDecimal.ZERO, end);
         assertEquals(List.of(), collector.collectByOrders(credential, "BTCUSDT", List.of(order), start, end));
         org.mockito.Mockito.verifyNoInteractions(gateway);
+    }
+
+    @Test
+    void rejectsFilledOrderWhenReturnedFillQuantityDoesNotMatchExecutedQuantity() {
+        var order = new ExchangeGateway.OrderSnapshot("BTCUSDT", 11L, "client-11", "BUY", "MARKET", "FILLED",
+            BigDecimal.ZERO, new BigDecimal("2"), new BigDecimal("2"), end, BigDecimal.TEN, "BOTH", false, start);
+        when(gateway.queryTradesByOrder(eq(credential), eq("BTCUSDT"), eq(11L), any(), eq(1000L)))
+            .thenReturn(List.of(trade(1L)));
+
+        assertThrows(IllegalStateException.class, () -> collector.collectByOrders(credential, "BTCUSDT", List.of(order), start, end));
+    }
+
+    @Test
+    void rejectsFilledOrderWithoutExecutedQuantity() {
+        var order = new ExchangeGateway.OrderSnapshot("BTCUSDT", 11L, "client-11", "BUY", "MARKET", "FILLED",
+            BigDecimal.ZERO, BigDecimal.ONE, null, end, BigDecimal.TEN, "BOTH", false, start);
+
+        assertThrows(IllegalStateException.class, () -> collector.collectByOrders(credential, "BTCUSDT", List.of(order), start, end));
+        org.mockito.Mockito.verifyNoInteractions(gateway);
+    }
+
+    @Test
+    void doesNotCompareLifetimeExecutedQuantityWhenHistoryRangeStartsMidOrder() {
+        var order = new ExchangeGateway.OrderSnapshot("BTCUSDT", 11L, "client-11", "BUY", "MARKET", "FILLED",
+            BigDecimal.ZERO, new BigDecimal("2"), new BigDecimal("2"), end, BigDecimal.TEN, "BOTH", false, start.minusSeconds(60));
+        when(gateway.queryTradesByOrder(eq(credential), eq("BTCUSDT"), eq(11L), any(), eq(1000L)))
+            .thenReturn(List.of(trade(1L)));
+
+        var result = collector.collectByOrders(credential, "BTCUSDT", List.of(order), start, end);
+
+        assertEquals(1, result.size());
     }
 
     @Test
