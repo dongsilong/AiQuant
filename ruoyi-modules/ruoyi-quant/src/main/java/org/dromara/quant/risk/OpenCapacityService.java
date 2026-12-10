@@ -2,6 +2,7 @@ package org.dromara.quant.risk;
 
 import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.execution.OpenPositionCommand;
+import org.dromara.quant.execution.TradingPreparationService;
 import org.dromara.quant.market.AccountBalanceSnapshot;
 import org.dromara.quant.risk.mapper.OpenCapacityMapper;
 import org.springframework.stereotype.Service;
@@ -130,8 +131,8 @@ public class OpenCapacityService {
     public void reserveBoth(OpenPositionCommand longCommand, BigDecimal longNotional,
                             OpenPositionCommand shortCommand, BigDecimal shortNotional,
                             List<ExchangeGateway.PositionSnapshot> freshPositions, AccountBalanceSnapshot balance,
-                            boolean hedgeModeConfirmed) {
-        if (!hedgeModeConfirmed || longCommand == null || shortCommand == null
+                            TradingPreparationService.Prepared preparation) {
+        if (longCommand == null || shortCommand == null
             || longCommand.credentialId() == null || !Objects.equals(longCommand.credentialId(), shortCommand.credentialId())
             || longCommand.strategyId() == null || longCommand.strategyInstanceId() == null
             || !Objects.equals(longCommand.strategyId(), shortCommand.strategyId())
@@ -140,6 +141,9 @@ public class OpenCapacityService {
             || !Objects.equals(longCommand.runMode(), shortCommand.runMode())
             || !Objects.equals(longCommand.leverage(), shortCommand.leverage())
             || !Objects.equals(longCommand.marginMode(), shortCommand.marginMode())
+            || preparation == null || preparation.positionMode() == null || !preparation.positionMode().hedgeMode()
+            || preparation.rule() == null || !longCommand.symbol().equalsIgnoreCase(preparation.rule().symbol())
+            || System.nanoTime() >= preparation.expiresAtNanos()
             || !"LONG".equalsIgnoreCase(longCommand.positionSide()) || !"SHORT".equalsIgnoreCase(shortCommand.positionSide())
             || !"BUY".equalsIgnoreCase(longCommand.side()) || !"SELL".equalsIgnoreCase(shortCommand.side())
             || longCommand.idempotencyKey() == null || shortCommand.idempotencyKey() == null
