@@ -160,6 +160,7 @@ class QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest {
         assertEquals(new BigDecimal("4"), facts.remainingQuantity());
         assertShortPositionState("OPEN", new BigDecimal("4"));
         assertRoundState("OPEN", "OPEN", 5);
+        assertShortLegStatus("OPEN");
     }
 
     @Test
@@ -180,6 +181,12 @@ class QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest {
         assertEquals(BigDecimal.ZERO, facts.remainingQuantity());
         assertPositionState("CLOSED", BigDecimal.ZERO);
         assertRoundState("CLOSED", "CLOSED", 5);
+        assertShortLegStatus("CLOSED");
+    }
+
+    private void assertShortLegStatus(String expectedStatus) {
+        assertEquals(expectedStatus, jdbc.queryForObject(
+            "SELECT short_leg_status FROM quant_strategy_hedge_round WHERE id=?", String.class, ROUND_ID));
     }
 
     private void assertShortPositionState(String status, BigDecimal quantity) {
