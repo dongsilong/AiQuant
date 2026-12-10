@@ -81,6 +81,33 @@ class UnifiedTradeExecutionServiceTest {
     }
 
     @Test
+    void closeIdempotencyRejectsDifferentPositionCycleIdentity() {
+        var gateway = mock(ExchangeGateway.class);
+        var records = mock(ExecutionRecordService.class);
+        var existing = new QuantExecutionRecord();
+        existing.setCredentialId(1L);
+        existing.setPositionId(21L);
+        existing.setPositionCycleKey("cycle-old");
+        existing.setOperationType("CLOSE");
+        existing.setExecutionStatus("CONFIRMED");
+        when(records.find(1L, "same-close-key")).thenReturn(existing);
+        var service = new UnifiedTradeExecutionService(gateway, mock(LiveTradingGate.class), records, mock(OrderLedgerService.class),
+            mock(org.dromara.quant.risk.OpenCapacityService.class), mock(org.dromara.quant.market.AccountPositionCache.class),
+            balanceCache(), mock(TradingPreparationService.class));
+        var command = new ClosePositionCommand(1L, 2L, 3L,
+            new ExchangeGateway.Credential("test", "test", "HMAC", "TESTNET"), "BTCUSDT", "SELL", "MARKET",
+            BigDecimal.ONE, null, "LONG", "same-close-key", "TESTNET", null,
+            new ExecutionSafetyContext(true, true, true, true, true, true, true, true),
+            null, null, null, null, null, 22L, "cycle-new");
+
+        assertThrows(IllegalStateException.class, () -> service.close(command));
+
+        verify(records).find(1L, "same-close-key");
+        verify(records, never()).tryCreatePending(any(), any(), any(), any(), any(), any(), any());
+        verify(gateway, never()).placeOrder(any());
+    }
+
+    @Test
     void decisionLogDatabaseFailureDoesNotChangeConfirmedExecutionResult() throws Exception {
         var gateway = mock(ExchangeGateway.class);
         var records = mock(ExecutionRecordService.class);
