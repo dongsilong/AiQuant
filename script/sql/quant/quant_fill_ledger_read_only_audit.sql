@@ -394,6 +394,31 @@ exchange_scope AS (
     WHERE UPPER(position_side) IN ('LONG','SHORT')
     GROUP BY credential_id, UPPER(symbol), UPPER(position_side)
 ),
+scope_blockers AS (
+    SELECT credential_id, symbol, SUM(blocker_count) AS unresolved_source_count
+    FROM (
+        SELECT t.credential_id, UPPER(t.symbol) AS symbol, COUNT(*) AS blocker_count
+        FROM quant_trade t
+        LEFT JOIN quant_strategy_fill_allocation a
+          ON a.credential_id=t.credential_id AND a.symbol=t.symbol
+         AND a.exchange_trade_id=t.exchange_trade_id
+        WHERE a.id IS NULL
+        GROUP BY t.credential_id, UPPER(t.symbol)
+        UNION ALL
+        SELECT j.credential_id, UPPER(j.symbol) AS symbol, COUNT(*) AS blocker_count
+        FROM quant_strategy_fill_journal j
+        WHERE j.attribution_status <> 'ATTRIBUTED'
+        GROUP BY j.credential_id, UPPER(j.symbol)
+        UNION ALL
+        SELECT a.credential_id, UPPER(a.symbol) AS symbol, COUNT(*) AS blocker_count
+        FROM quant_strategy_fill_allocation a
+        WHERE a.position_side NOT IN ('LONG','SHORT') OR a.position_side IS NULL
+           OR a.fill_role NOT IN ('OPEN','CLOSE') OR a.fill_role IS NULL
+           OR a.position_cycle_key IS NULL OR TRIM(a.position_cycle_key)=''
+        GROUP BY a.credential_id, UPPER(a.symbol)
+    ) blockers
+    GROUP BY credential_id, symbol
+),
 scopes AS (
     SELECT credential_id, symbol, position_side FROM state_scope
     UNION
@@ -407,11 +432,13 @@ SELECT scopes.credential_id, scopes.symbol, scopes.position_side,
        al.allocation_row_count, al.allocated_net_qty, al.invalid_allocation_count,
        ex.exchange_position_row_count, ex.exchange_position_qty, ex.exchange_position_updated_at,
        fence.snapshot_started_at AS position_snapshot_started_at,
+       COALESCE(sb.unresolved_source_count,0) AS unresolved_source_count,
        CASE
            WHEN st.state_row_count > 0 AND al.allocation_row_count > 0
             AND st.null_state_quantity_count=0 AND st.missing_state_cycle_count=0
             AND st.pending_state_count=0 AND st.recovery_blocker_count=0
             AND al.invalid_allocation_count=0
+            AND COALESCE(sb.unresolved_source_count,0)=0
            THEN st.state_position_qty-al.allocated_net_qty
            ELSE NULL
        END AS state_vs_allocation_delta,
@@ -419,6 +446,7 @@ SELECT scopes.credential_id, scopes.symbol, scopes.position_side,
            WHEN st.state_row_count > 0 AND ex.exchange_position_row_count > 0
             AND st.null_state_quantity_count=0 AND st.missing_state_cycle_count=0
             AND st.pending_state_count=0 AND st.recovery_blocker_count=0
+            AND COALESCE(sb.unresolved_source_count,0)=0
             AND fence.snapshot_started_at IS NULL
            THEN st.state_position_qty-ex.exchange_position_qty
            ELSE NULL
@@ -433,6 +461,8 @@ LEFT JOIN allocation_scope al
 LEFT JOIN exchange_scope ex
   ON ex.credential_id=scopes.credential_id AND ex.symbol=scopes.symbol
  AND ex.position_side=scopes.position_side
+LEFT JOIN scope_blockers sb
+  ON sb.credential_id=scopes.credential_id AND sb.symbol=scopes.symbol
 LEFT JOIN quant_position_sync_fence fence
   ON fence.credential_id=scopes.credential_id
 ORDER BY scopes.credential_id, scopes.symbol, scopes.position_side;
@@ -484,10 +514,13 @@ WHERE a.position_side NOT IN ('LONG','SHORT') OR a.position_side IS NULL
    OR a.fill_role NOT IN ('OPEN','CLOSE') OR a.fill_role IS NULL
    OR a.position_cycle_key IS NULL OR TRIM(a.position_cycle_key)=''
 UNION ALL
-SELECT 'STRATEGY_OWNED_TRADE_WITHOUT_ALLOCATION',
+SELECT 'TRADE_WITHOUT_VERIFIED_ALLOCATION',
        t.credential_id, t.symbol, t.position_side,
        t.strategy_instance_id, NULL, CAST(t.exchange_trade_id AS CHAR),
-       t.quantity, 'STRATEGY_OWNERSHIP_NOT_BACKED_BY_EXACT_ALLOCATION'
+       t.quantity,
+       CASE WHEN t.strategy_id IS NOT NULL OR t.strategy_instance_id IS NOT NULL
+            THEN 'STRATEGY_OWNED_OR_PARTIAL_TRADE_WITHOUT_EXACT_ALLOCATION'
+            ELSE 'TRADE_OWNERSHIP_UNRESOLVED_NO_EXACT_ALLOCATION' END
 FROM quant_trade t
 LEFT JOIN quant_strategy_fill_allocation a
   ON a.credential_id=t.credential_id AND a.symbol=t.symbol
