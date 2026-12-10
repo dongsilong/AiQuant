@@ -366,6 +366,71 @@ class StrategyPositionStateServiceTest {
         verify(mapper, times(1)).updateById(cleanOpen);
     }
 
+    @Test
+    void settlesConfirmedHedgeCloseToOpenWhenResidualQuantityRemains() {
+        var state = state("EXIT_PENDING", "CLOSE", true, false);
+        state.setLegKey("LONG");
+        state.setPositionId(77L);
+        state.setPositionCycleKey("long-cycle");
+        state.setPositionQty(new BigDecimal("10"));
+        state.setPendingIdempotencyKey("close-long");
+        state.setPendingClientOrderId("client-long");
+        state.setVersion(8);
+        when(mapper.selectOne(any())).thenReturn(state);
+        when(mapper.settleConfirmedHedgeLegClose(eq(1L), eq(2L), eq("LONG"), eq(77L), eq("long-cycle"),
+            eq(8), eq("close-long"), eq("client-long"), eq(new BigDecimal("6")), any())).thenReturn(1);
+
+        var settled = service.settleConfirmedHedgeLegClose(2L, "LONG", 77L, "long-cycle",
+            "close-long", "client-long", new BigDecimal("6"));
+
+        assertSame(state, settled);
+        assertEquals("OPEN", state.getStatus());
+        assertEquals(new BigDecimal("6"), state.getPositionQty());
+        assertEquals(null, state.getPendingAction());
+        assertEquals(null, state.getPendingIdempotencyKey());
+        assertEquals(9, state.getVersion());
+        assertEquals(true, state.getRecoveryRequired(), "settlement must preserve independent recovery gates");
+    }
+
+    @Test
+    void settlesConfirmedHedgeCloseToClosedWhenNoQuantityRemains() {
+        var state = state("EXIT_PENDING", "CLOSE", false, false);
+        state.setLegKey("SHORT");
+        state.setPositionId(78L);
+        state.setPositionCycleKey("short-cycle");
+        state.setPositionQty(new BigDecimal("3"));
+        state.setPendingIdempotencyKey("close-short");
+        state.setPendingClientOrderId("client-short");
+        state.setVersion(2);
+        when(mapper.selectOne(any())).thenReturn(state);
+        when(mapper.settleConfirmedHedgeLegClose(eq(1L), eq(2L), eq("SHORT"), eq(78L), eq("short-cycle"),
+            eq(2), eq("close-short"), eq("client-short"), BigDecimal.ZERO, any())).thenReturn(1);
+
+        service.settleConfirmedHedgeLegClose(2L, "SHORT", 78L, "short-cycle",
+            "close-short", "client-short", BigDecimal.ZERO);
+
+        assertEquals("CLOSED", state.getStatus());
+        assertEquals(BigDecimal.ZERO, state.getPositionQty());
+        assertEquals(3, state.getVersion());
+    }
+
+    @Test
+    void rejectsResidualQuantityGreaterThanCurrentPositionBeforeCas() {
+        var state = state("EXIT_PENDING", "CLOSE", false, false);
+        state.setLegKey("LONG");
+        state.setPositionId(77L);
+        state.setPositionCycleKey("long-cycle");
+        state.setPositionQty(BigDecimal.ONE);
+        state.setPendingIdempotencyKey("close-long");
+        state.setPendingClientOrderId("client-long");
+        when(mapper.selectOne(any())).thenReturn(state);
+
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
+            () -> service.settleConfirmedHedgeLegClose(2L, "LONG", 77L, "long-cycle",
+                "close-long", "client-long", new BigDecimal("2")));
+        verify(mapper, never()).settleConfirmedHedgeLegClose(any(), any(), any(), any(), any(), any(), any(), any(), any(), any());
+    }
+
     private QuantStrategyPositionState state(String status, String pendingAction, boolean recoveryRequired, boolean unsafeRecovery) {
         var state = new QuantStrategyPositionState();
         state.setId(1L);
