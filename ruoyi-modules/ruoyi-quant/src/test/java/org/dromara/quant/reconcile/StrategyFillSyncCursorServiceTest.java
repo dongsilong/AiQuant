@@ -17,6 +17,19 @@ class StrategyFillSyncCursorServiceTest {
     private final LocalDateTime cursor = LocalDateTime.of(2026, 10, 17, 0, 0);
 
     @Test
+    void completeHistoryBoundaryMustCoverRequiredExchangeTime() {
+        when(mapper.selectLastCompleteTo(1L, "BTCUSDT")).thenReturn(cursor);
+        org.junit.jupiter.api.Assertions.assertTrue(service.isCompleteThrough(1L, " btcusdt ", cursor));
+        org.junit.jupiter.api.Assertions.assertFalse(service.isCompleteThrough(1L, "BTCUSDT", cursor.plusNanos(1)));
+    }
+
+    @Test
+    void missingHistoryBoundaryCannotProveCompleteness() {
+        when(mapper.selectLastCompleteTo(1L, "BTCUSDT")).thenReturn(null);
+        org.junit.jupiter.api.Assertions.assertFalse(service.isCompleteThrough(1L, "BTCUSDT", cursor));
+    }
+
+    @Test
     void insertsFirstCursorWhenNoRowExists() {
         when(mapper.selectLastCompleteTo(1L, "BTCUSDT")).thenReturn(null);
         when(mapper.insertCursor(1L, "BTCUSDT", cursor)).thenReturn(1);
