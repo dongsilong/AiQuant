@@ -61,6 +61,7 @@ jobs:
           CREATE TABLE quant_strategy_position_state (
               id BIGINT NOT NULL PRIMARY KEY,
               instance_id BIGINT NULL,
+              leg_key VARCHAR(8) NULL,
               position_id BIGINT NULL,
               position_cycle_key VARCHAR(100) NULL,
               frozen_leverage INT NULL,
