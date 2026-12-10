@@ -92,6 +92,25 @@ class OpenCapacityServiceTest {
     }
 
     @Test
+    void dualHedgeRepeatedReservationMustMatchPersistedIdentityAndMargin() {
+        Fixture f = fixture(2, 2);
+        f.first.reserveBoth(longCommand(1L, 10L, 100L, "BTCUSDT", "dual-long", "TESTNET"), new BigDecimal("400"),
+            shortCommand(1L, 10L, 100L, "BTCUSDT", "dual-short", "TESTNET"), new BigDecimal("400"),
+            List.of(), balance(1L, "1000", Set.of()), true);
+
+        assertThrows(OpenCapacityService.CapacityBlockedException.class, () -> f.second.reserveBoth(
+            longCommand(1L, 10L, 100L, "ETHUSDT", "dual-long", "TESTNET"), new BigDecimal("400"),
+            shortCommand(1L, 10L, 100L, "ETHUSDT", "dual-short", "TESTNET"), new BigDecimal("400"),
+            List.of(), balance(1L, "1000", Set.of()), true));
+        assertThrows(OpenCapacityService.CapacityBlockedException.class, () -> f.second.reserveBoth(
+            longCommand(1L, 10L, 100L, "BTCUSDT", "dual-long", "TESTNET"), new BigDecimal("500"),
+            shortCommand(1L, 10L, 100L, "BTCUSDT", "dual-short", "TESTNET"), new BigDecimal("400"),
+            List.of(), balance(1L, "1000", Set.of()), true));
+
+        assertEquals(2, f.jdbc.queryForObject("SELECT COUNT(*) FROM quant_open_capacity WHERE status='RESERVED'", Integer.class));
+    }
+
+    @Test
     void dualHedgeRejectsPartialExistingReservationAndUnconfirmedHedgeMode() {
         Fixture f = fixture(2, 2);
         reserve(f.first, longCommand(1L, 10L, 100L, "BTCUSDT", "dual-long", "TESTNET"), BigDecimal.TEN, List.of());
