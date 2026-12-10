@@ -550,6 +550,85 @@ class StrategyFillJournalServiceTest {
         verify(journal).updateStatus(77L, "ATTRIBUTED", null);
     }
 
+    @Test
+    void attributeWritesMainTradeOwnershipBeforeMarkingRawFillAttributed() {
+        var completeFill = new ExchangeGateway.TradeSnapshot("BTCUSDT", 101L, 202L, "BUY", BigDecimal.ONE,
+            BigDecimal.TEN, new BigDecimal("0.01"), BigDecimal.ZERO,
+            Instant.parse("2026-10-17T00:00:00.123Z"), "USDT", "LONG");
+        when(journal.selectByKey(1L, "BTCUSDT", 101L)).thenReturn(null);
+        when(journal.insertRaw(any())).thenReturn(1);
+        when(journal.updateStatus(anyLong(), eq("ATTRIBUTED"), isNull())).thenReturn(1);
+        var order = new QuantOrder();
+        order.setCredentialId(1L);
+        order.setSymbol("BTCUSDT");
+        order.setExchangeOrderId(202L);
+        order.setStrategyId(3L);
+        order.setStrategyInstanceId(4L);
+        var mainTrade = mainTradeFor(completeFill);
+        when(trades.selectOne(any())).thenReturn(mainTrade);
+        when(trades.update(isNull(), any())).thenReturn(1);
+
+        assertEquals("ATTRIBUTED", service.attribute(completeFill, order, 1L));
+
+        var orderOfWrites = inOrder(allocations, trades, journal);
+        orderOfWrites.verify(allocations).allocate(completeFill, order, 1L);
+        orderOfWrites.verify(trades).update(isNull(), any());
+        orderOfWrites.verify(journal).updateStatus(anyLong(), eq("ATTRIBUTED"), isNull());
+    }
+
+    @Test
+    void attributeDoesNotAllocateWhenMainTradeFactsConflictWithRawFill() {
+        var completeFill = new ExchangeGateway.TradeSnapshot("BTCUSDT", 101L, 202L, "BUY", BigDecimal.ONE,
+            BigDecimal.TEN, new BigDecimal("0.01"), BigDecimal.ZERO,
+            Instant.parse("2026-10-17T00:00:00.123Z"), "USDT", "LONG");
+        when(journal.selectByKey(1L, "BTCUSDT", 101L)).thenReturn(null);
+        when(journal.insertRaw(any())).thenReturn(1);
+        when(journal.updateStatus(anyLong(), eq("CONFLICT"), anyString())).thenReturn(1);
+        var order = new QuantOrder();
+        order.setCredentialId(1L);
+        order.setSymbol("BTCUSDT");
+        order.setExchangeOrderId(202L);
+        order.setStrategyId(3L);
+        order.setStrategyInstanceId(4L);
+        var mainTrade = mainTradeFor(completeFill);
+        mainTrade.setQuantity(new BigDecimal("2"));
+        when(trades.selectOne(any())).thenReturn(mainTrade);
+
+        assertEquals("CONFLICT", service.attribute(completeFill, order, 1L));
+
+        verifyNoInteractions(allocations);
+        verify(trades, never()).update(any(), any());
+        verify(journal).updateStatus(anyLong(), eq("CONFLICT"), contains("主成交账本"));
+    }
+
+    @Test
+    void attributeFailsClosedWhenMainTradeOwnershipCasFindsAnotherOwner() {
+        var completeFill = new ExchangeGateway.TradeSnapshot("BTCUSDT", 101L, 202L, "BUY", BigDecimal.ONE,
+            BigDecimal.TEN, new BigDecimal("0.01"), BigDecimal.ZERO,
+            Instant.parse("2026-10-17T00:00:00.123Z"), "USDT", "LONG");
+        when(journal.selectByKey(1L, "BTCUSDT", 101L)).thenReturn(null);
+        when(journal.insertRaw(any())).thenReturn(1);
+        when(journal.updateStatus(anyLong(), eq("ATTRIBUTED"), isNull())).thenReturn(1);
+        var order = new QuantOrder();
+        order.setCredentialId(1L);
+        order.setSymbol("BTCUSDT");
+        order.setExchangeOrderId(202L);
+        order.setStrategyId(3L);
+        order.setStrategyInstanceId(4L);
+        var unownedTrade = mainTradeFor(completeFill);
+        var conflictingTrade = mainTradeFor(completeFill);
+        conflictingTrade.setStrategyId(9L);
+        conflictingTrade.setStrategyInstanceId(10L);
+        when(trades.selectOne(any())).thenReturn(unownedTrade, conflictingTrade);
+        when(trades.update(isNull(), any())).thenReturn(0);
+
+        var failure = org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
+            () -> service.attribute(completeFill, order, 1L));
+
+        assertEquals("策略成交分配已确认，但主成交账本归属 CAS 回填失败", failure.getMessage());
+        verify(journal, never()).updateStatus(anyLong(), eq("ATTRIBUTED"), isNull());
+    }
+
     private static QuantTrade mainTradeFor(ExchangeGateway.TradeSnapshot fill) {
         var trade = new QuantTrade();
         trade.setCredentialId(1L);
