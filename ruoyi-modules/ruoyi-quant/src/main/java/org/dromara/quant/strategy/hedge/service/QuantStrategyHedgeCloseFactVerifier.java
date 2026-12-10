@@ -101,7 +101,7 @@ public class QuantStrategyHedgeCloseFactVerifier {
             || !Objects.equals(order.getClientOrderId(), clientOrderId)
             || !expectedExchangeSide.equals(upper(order.getSide()))
             || !legKey.equals(upper(order.getPositionSide()))
-            || !Boolean.TRUE.equals(order.getReduceOnly())
+            || Boolean.TRUE.equals(order.getClosePosition())
             || !upper(execution.getExchangeOrderStatus()).equals(upper(order.getStatus()))
             || order.getOriginalQuantity() == null || order.getOriginalQuantity().signum() <= 0
             || order.getExecutedQuantity() == null || order.getExecutedQuantity().signum() < 0
