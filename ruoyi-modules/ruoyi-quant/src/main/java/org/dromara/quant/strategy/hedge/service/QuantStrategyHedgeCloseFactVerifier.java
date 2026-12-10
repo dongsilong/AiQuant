@@ -54,7 +54,6 @@ public class QuantStrategyHedgeCloseFactVerifier {
         String legStatus = isLong ? round.getLongLegStatus() : round.getShortLegStatus();
         String idempotencyKey = isLong ? round.getLongIdempotencyKey() : round.getShortIdempotencyKey();
         String clientOrderId = isLong ? round.getLongClientOrderId() : round.getShortClientOrderId();
-        Long linkedOrderId = isLong ? round.getLongOrderId() : round.getShortOrderId();
         if (!"CLOSING".equals(legStatus) || positionId == null
             || idempotencyKey == null || idempotencyKey.isBlank()
             || clientOrderId == null || clientOrderId.isBlank()) {
@@ -92,9 +91,6 @@ public class QuantStrategyHedgeCloseFactVerifier {
         }
 
         Long exchangeOrderId = execution.getExchangeOrderId();
-        if (linkedOrderId != null && !linkedOrderId.equals(exchangeOrderId)) {
-            throw conflict("轮次绑定订单与执行账本订单不一致");
-        }
         QuantOrder order = orderMapper.findByExchangeOrderForUpdate(
             round.getCredentialId(), round.getSymbol(), exchangeOrderId);
         String expectedExchangeSide = isLong ? "SELL" : "BUY";
@@ -106,6 +102,8 @@ public class QuantStrategyHedgeCloseFactVerifier {
             || !Objects.equals(order.getStrategyInstanceId(), round.getInstanceId())
             || !Objects.equals(order.getClientOrderId(), clientOrderId)
             || !expectedExchangeSide.equals(upper(order.getSide()))
+            || order.getPositionSide() != null
+                && !Set.of(legKey, "BOTH").contains(upper(order.getPositionSide()))
             || !Boolean.TRUE.equals(order.getReduceOnly())
             || !upper(execution.getExchangeOrderStatus()).equals(upper(order.getStatus()))
             || order.getOriginalQuantity() == null || order.getOriginalQuantity().signum() <= 0
