@@ -1,13 +1,18 @@
 package org.dromara.quant.strategy.hedge.service;
 
-import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
+import org.dromara.quant.runtime.mapper.QuantStrategyPositionStateMapper;
 import org.dromara.quant.runtime.service.StrategyPositionStateService;
+import org.dromara.quant.strategy.hedge.mapper.QuantStrategyHedgeRoundMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.aop.framework.ProxyFactory;
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.extension.spring.MybatisSqlSessionFactoryBean;
+import org.mybatis.spring.SqlSessionTemplate;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
@@ -42,7 +47,7 @@ class QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest {
     private QuantStrategyHedgeCloseSettlementCoordinator coordinator;
 
     @BeforeEach
-    void setUp() {
+    void setUp() throws Exception {
         var mysql = new DriverManagerDataSource();
         mysql.setDriverClassName("com.mysql.cj.jdbc.Driver");
         mysql.setUrl(System.getenv("QUANT_MYSQL_URL"));
@@ -55,8 +60,10 @@ class QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest {
         jdbc.update("""
             INSERT INTO quant_strategy_position_state
                 (id, instance_id, leg_key, position_id, position_cycle_key, status,
-                 position_qty, recovery_required, unsafe_recovery, updated_at)
-            VALUES (?, ?, 'LONG', ?, ?, 'EXIT_PENDING', 10, '0', '0', UTC_TIMESTAMP(3))
+                 position_qty, pending_action, pending_idempotency_key, pending_client_order_id,
+                 recovery_required, unsafe_recovery, version, updated_at)
+            VALUES (?, ?, 'LONG', ?, ?, 'EXIT_PENDING', 10, 'CLOSE',
+                    'close-key-transaction', 'close-client-transaction', '0', '0', 4, UTC_TIMESTAMP(3))
             """, POSITION_STATE_ID, INSTANCE_ID, POSITION_ID, "cycle-close-transaction");
         jdbc.update("""
             INSERT INTO quant_strategy_hedge_round
@@ -69,48 +76,27 @@ class QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest {
             INSTANCE_ID, CREDENTIAL_ID, SYMBOL, LocalDateTime.of(2026, 12, 10, 8, 0), POSITION_ID);
 
         verifier = mock(QuantStrategyHedgeCloseFactVerifier.class);
-        when(verifier.verify(ROUND_ID, "LONG")).thenReturn(new QuantStrategyHedgeCloseFactVerifier.VerifiedCloseFacts(
-            ROUND_ID, INSTANCE_ID, "LONG", POSITION_ID, "cycle-close-transaction",
-            "close-key-transaction", "close-client-transaction", 4, 700L,
-            new BigDecimal("6"), new BigDecimal("4")));
+        when(verifier.verify(ROUND_ID, "LONG")).thenReturn(
+            new QuantStrategyHedgeCloseFactVerifier.VerifiedCloseFacts(
+                ROUND_ID, INSTANCE_ID, "LONG", POSITION_ID, "cycle-close-transaction",
+                "close-key-transaction", "close-client-transaction", 3, 700L,
+                new BigDecimal("6"), new BigDecimal("4")),
+            new QuantStrategyHedgeCloseFactVerifier.VerifiedCloseFacts(
+                ROUND_ID, INSTANCE_ID, "LONG", POSITION_ID, "cycle-close-transaction",
+                "close-key-transaction", "close-client-transaction", 4, 700L,
+                new BigDecimal("6"), new BigDecimal("4")));
 
-        positions = mock(StrategyPositionStateService.class);
-        doAnswer(invocation -> {
-            BigDecimal remaining = invocation.getArgument(6);
-            int updated = jdbc.update("""
-                UPDATE quant_strategy_position_state
-                SET status=?, position_qty=?, updated_at=UTC_TIMESTAMP(3)
-                WHERE id=? AND instance_id=? AND position_id=? AND position_cycle_key=?
-                  AND leg_key='LONG' AND status='EXIT_PENDING'
-                """, remaining.signum() == 0 ? "CLOSED" : "OPEN", remaining,
-                POSITION_STATE_ID, invocation.getArgument(0), invocation.getArgument(2), invocation.getArgument(3));
-            assertEquals(1, updated, "LONG 持仓腿必须恰好更新一行");
-            return new QuantStrategyPositionState();
-        }).when(positions).settleConfirmedHedgeLegClose(
-            anyLong(), anyString(), anyLong(), anyString(), anyString(), anyString(), any(BigDecimal.class));
-
-        rounds = mock(QuantStrategyHedgeRoundService.class);
-        AtomicBoolean failAfterRoundWrite = new AtomicBoolean(true);
-        doAnswer(invocation -> {
-            int updated = jdbc.update("""
-                UPDATE quant_strategy_hedge_round
-                SET long_leg_status=?, status=CASE
-                    WHEN ?='CLOSED' AND short_leg_status='CLOSED' THEN 'CLOSED'
-                    WHEN ?='OPEN' AND short_leg_status='OPEN' THEN 'OPEN'
-                    ELSE 'CLOSING' END,
-                    version=version+1, updated_at=UTC_TIMESTAMP(3)
-                WHERE id=? AND version=? AND status='CLOSING'
-                  AND long_leg_status='CLOSING' AND long_position_id=?
-                """, invocation.getArgument(3), invocation.getArgument(3), invocation.getArgument(3),
-                invocation.getArgument(0), invocation.getArgument(4), invocation.getArgument(2));
-            if (updated != 1) {
-                throw new QuantStrategyHedgeRoundService.RoundConflictException(ROUND_ID);
-            }
-            if (failAfterRoundWrite.getAndSet(false)) {
-                throw new IllegalStateException("模拟轮次CAS更新后事务失败");
-            }
-            return null;
-        }).when(rounds).settleLegClose(anyLong(), anyString(), anyLong(), anyString(), anyInt());
+        var mybatisConfiguration = new MybatisConfiguration();
+        mybatisConfiguration.addMapper(QuantStrategyPositionStateMapper.class);
+        mybatisConfiguration.addMapper(QuantStrategyHedgeRoundMapper.class);
+        var factoryBean = new MybatisSqlSessionFactoryBean();
+        factoryBean.setDataSource(dataSource);
+        factoryBean.setConfiguration(mybatisConfiguration);
+        factoryBean.setMapperLocations(new ClassPathResource("mapper/quant/QuantStrategyPositionStateMapper.xml"));
+        var sessionFactory = factoryBean.getObject();
+        var sqlSessionTemplate = new SqlSessionTemplate(sessionFactory);
+        positions = new StrategyPositionStateService(sqlSessionTemplate.getMapper(QuantStrategyPositionStateMapper.class));
+        rounds = new QuantStrategyHedgeRoundService(sqlSessionTemplate.getMapper(QuantStrategyHedgeRoundMapper.class));
 
         var target = new QuantStrategyHedgeCloseSettlementCoordinator(verifier, positions, rounds);
         var proxyFactory = new ProxyFactory(target);
@@ -142,10 +128,13 @@ class QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest {
 
     private void assertPositionState(String status, BigDecimal quantity) {
         var row = jdbc.queryForMap("""
-            SELECT status, position_qty FROM quant_strategy_position_state WHERE id=?
+            SELECT status, position_qty, version, pending_action
+            FROM quant_strategy_position_state WHERE id=?
             """, POSITION_STATE_ID);
         assertEquals(status, row.get("status"));
         assertEquals(0, quantity.compareTo((BigDecimal) row.get("position_qty")));
+        assertEquals("EXIT_PENDING".equals(status) ? 4 : 5, ((Number) row.get("version")).intValue());
+        assertEquals("EXIT_PENDING".equals(status) ? "CLOSE" : null, row.get("pending_action"));
     }
 
     private void assertRoundState(String status, String legStatus, int version) {
