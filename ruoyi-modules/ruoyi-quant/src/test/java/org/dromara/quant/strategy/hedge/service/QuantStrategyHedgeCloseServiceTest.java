@@ -45,6 +45,7 @@ class QuantStrategyHedgeCloseServiceTest {
         round.setLongLegStatus("CLOSING");
         round.setVersion(5);
         var closing = round();
+        closing.setStatus("CLOSING");
         closing.setShortLegStatus("CLOSING");
         closing.setVersion(6);
         when(roundMapper.selectById(1L)).thenReturn(round, closing);
