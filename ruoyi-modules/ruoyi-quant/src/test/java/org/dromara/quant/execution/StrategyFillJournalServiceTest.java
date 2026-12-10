@@ -568,6 +568,22 @@ class StrategyFillJournalServiceTest {
     }
 
     @Test
+    void countsUnresolvedFillsWithinNormalizedAccountSymbolScope() {
+        when(journal.countUnresolvedBySymbol(1L, "BTCUSDT")).thenReturn(2L);
+
+        assertEquals(2L, service.countUnresolved(1L, " btcusdt "));
+
+        verify(journal).countUnresolvedBySymbol(1L, "BTCUSDT");
+    }
+
+    @Test
+    void rejectsUnresolvedFillCountWithoutAccountOrSymbol() {
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+            () -> service.countUnresolved(1L, " "));
+        verifyNoInteractions(journal);
+    }
+
+    @Test
     void fillJournalSqlPreventsStaleWorkersFromRegressingAttributedOrConflictStates() throws Exception {
         try (var stream = getClass().getClassLoader().getResourceAsStream("mapper/quant/StrategyFillJournalMapper.xml")) {
             org.junit.jupiter.api.Assertions.assertNotNull(stream, "fill journal mapper XML must be available");
