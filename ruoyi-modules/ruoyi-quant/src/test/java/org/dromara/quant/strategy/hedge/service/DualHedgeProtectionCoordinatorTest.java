@@ -159,7 +159,7 @@ class DualHedgeProtectionCoordinatorTest {
         assertFalse(result.longProtected());
         assertTrue(result.shortProtected());
         verify(stateService).updateProtectionRecoveryState(22L, false, false);
-        verify(protectionService).reconcileDuplicateHardStops(3L, shortPosition, true);
+        verify(protectionService).isSingleHardStopWorking(3L, shortPosition);
     }
 
     @Test
@@ -178,7 +178,7 @@ class DualHedgeProtectionCoordinatorTest {
         assertTrue(result.longProtected());
         assertFalse(result.shortProtected());
         verify(stateService).updateProtectionRecoveryState(21L, false, false);
-        verify(protectionService).reconcileDuplicateHardStops(3L, longPosition, true);
+        verify(protectionService).isSingleHardStopWorking(3L, longPosition);
     }
 
     @Test
