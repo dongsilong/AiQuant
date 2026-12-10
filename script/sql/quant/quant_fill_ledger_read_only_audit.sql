@@ -537,7 +537,7 @@ UNION ALL
 SELECT 'ONE_WAY_BOTH_POSITION_NOT_SIDE_COMPARABLE',
        p.credential_id, p.symbol, 'BOTH',
        NULL, NULL, CAST(p.id AS CHAR),
-       p.quantity, 'BOTH is not compared with strategy LONG/SHORT; preserve signed account quantity for separate net-position review'
+       p.quantity, 'BOTH is not compared with strategy LONG/SHORT, preserve signed account quantity for separate net-position review'
 FROM quant_position p
 WHERE UPPER(p.position_side)='BOTH'
 ORDER BY issue_type, credential_id, symbol, reference_id;
