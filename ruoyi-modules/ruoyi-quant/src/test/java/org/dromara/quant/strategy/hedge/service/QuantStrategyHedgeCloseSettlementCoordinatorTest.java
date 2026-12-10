@@ -19,7 +19,7 @@ class QuantStrategyHedgeCloseSettlementCoordinatorTest {
 
     @Test
     void partialCloseReturnsLegToOpenAndUsesVerifiedCloseIdentity() {
-        var facts = facts(new BigDecimal("3"));
+        var facts = facts("LONG", new BigDecimal("3"));
         when(verifier.verify(7L, "LONG")).thenReturn(facts);
 
         assertSame(facts, coordinator.settle(7L, "LONG"));
@@ -34,7 +34,7 @@ class QuantStrategyHedgeCloseSettlementCoordinatorTest {
 
     @Test
     void fullyClosedLegUsesClosedState() {
-        var facts = facts(BigDecimal.ZERO);
+        var facts = facts("SHORT", BigDecimal.ZERO);
         when(verifier.verify(7L, "SHORT")).thenReturn(facts);
 
         coordinator.settle(7L, "SHORT");
@@ -56,7 +56,7 @@ class QuantStrategyHedgeCloseSettlementCoordinatorTest {
 
     @Test
     void roundSettlementFailurePropagatesAfterPositionUpdateAttempt() {
-        var facts = facts(BigDecimal.ZERO);
+        var facts = facts("LONG", BigDecimal.ZERO);
         when(verifier.verify(7L, "LONG")).thenReturn(facts);
         doThrow(new QuantStrategyHedgeRoundService.RoundConflictException(7L))
             .when(rounds).settleLegClose(7L, "LONG", 101L, "CLOSED", 12);
@@ -68,9 +68,9 @@ class QuantStrategyHedgeCloseSettlementCoordinatorTest {
             30L, "LONG", 101L, "cycle-a", "close-key", "client-close", BigDecimal.ZERO);
     }
 
-    private QuantStrategyHedgeCloseFactVerifier.VerifiedCloseFacts facts(BigDecimal remaining) {
+    private QuantStrategyHedgeCloseFactVerifier.VerifiedCloseFacts facts(String legKey, BigDecimal remaining) {
         return new QuantStrategyHedgeCloseFactVerifier.VerifiedCloseFacts(
-            7L, 30L, "LONG", 101L, "cycle-a", "close-key", "client-close", 12,
+            7L, 30L, legKey, 101L, "cycle-a", "close-key", "client-close", 12,
             500L, new BigDecimal("10").subtract(remaining), remaining);
     }
 }
