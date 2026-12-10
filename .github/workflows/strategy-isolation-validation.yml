@@ -696,7 +696,7 @@ jobs:
           mysql --host=127.0.0.1 --user=root quantdb -e "UPDATE quant_strategy_fill_allocation SET allocated_fee_asset='USDT' WHERE credential_id=2 AND symbol='BTCUSDT' AND exchange_trade_id=101"
           mysql --host=127.0.0.1 --user=root quantdb -e "UPDATE quant_strategy_fill_allocation SET allocated_qty=2 WHERE credential_id=2 AND symbol='BTCUSDT' AND exchange_trade_id=101"
           mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_fill_ledger_read_only_audit.sql > /tmp/quant-fill-ledger-quantity-mismatch.out
-          if ! awk -F '\\t' '$1 == "2" && $2 == "BTCUSDT" && $3 == "LONG" && $17+0 > 0 && $18 == "NULL" && $19 == "NULL" { found=1 } END { exit !found }' /tmp/quant-fill-ledger-quantity-mismatch.out; then
+          if ! awk -F '\t' '$1 == "2" && $2 == "BTCUSDT" && $3 == "LONG' && $17+0 > 0 && $18 == "NULL" && $19 == "NULL" { found=1 } END { exit !found }' /tmp/quant-fill-ledger-quantity-mismatch.out; then
             cat /tmp/quant-fill-ledger-quantity-mismatch.out
             echo "Cross-ledger quantity mismatch must block both strategy-position quantity comparisons"
             exit 104
