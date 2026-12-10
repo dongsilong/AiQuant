@@ -404,7 +404,7 @@ class StrategyPositionStateServiceTest {
         state.setVersion(2);
         when(mapper.selectOne(any())).thenReturn(state);
         when(mapper.settleConfirmedHedgeLegClose(eq(1L), eq(2L), eq("SHORT"), eq(78L), eq("short-cycle"),
-            eq(2), eq("close-short"), eq("client-short"), BigDecimal.ZERO, any())).thenReturn(1);
+            eq(2), eq("close-short"), eq("client-short"), eq(BigDecimal.ZERO), any())).thenReturn(1);
 
         service.settleConfirmedHedgeLegClose(2L, "SHORT", 78L, "short-cycle",
             "close-short", "client-short", BigDecimal.ZERO);
