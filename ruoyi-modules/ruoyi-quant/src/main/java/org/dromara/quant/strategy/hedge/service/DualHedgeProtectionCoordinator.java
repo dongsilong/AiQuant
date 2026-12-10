@@ -33,18 +33,20 @@ public class DualHedgeProtectionCoordinator {
             throw new IllegalArgumentException("双向保护恢复缺少有效轮次");
         }
 
-        DualHedgeProtectionPositionResolver.ProtectionPosition longFacts =
-            positionResolver.requireProtectionPositionForRecovery(roundId, "LONG");
-        boolean longProtected = isExistingHardStopConfirmed(longFacts);
-
-        DualHedgeProtectionPositionResolver.ProtectionPosition shortFacts =
-            positionResolver.requireProtectionPositionForRecovery(roundId, "SHORT");
-        boolean shortProtected = isExistingHardStopConfirmed(shortFacts);
+        boolean longProtected = reconcileExistingHardStop(roundId, "LONG");
+        boolean shortProtected = reconcileExistingHardStop(roundId, "SHORT");
 
         return new ProtectionResult(roundId, longProtected, shortProtected);
     }
 
-    private boolean isExistingHardStopConfirmed(DualHedgeProtectionPositionResolver.ProtectionPosition facts) {
+    private boolean reconcileExistingHardStop(Long roundId, String legKey) {
+        DualHedgeProtectionPositionResolver.ProtectionPosition facts;
+        try {
+            facts = positionResolver.requireProtectionPositionForRecovery(roundId, legKey);
+        } catch (RuntimeException ex) {
+            return false;
+        }
+
         boolean confirmed;
         try {
             QuantPosition position = facts.position();
