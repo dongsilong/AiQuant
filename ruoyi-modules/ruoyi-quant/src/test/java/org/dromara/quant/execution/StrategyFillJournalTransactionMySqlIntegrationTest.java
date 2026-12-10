@@ -54,6 +54,7 @@ class StrategyFillJournalTransactionMySqlIntegrationTest {
     private JdbcTemplate jdbc;
     private TransactionTemplate transaction;
     private QuantTradeMapper realTrades;
+    private StrategyFillAllocationMapper allocations;
     private QuantOrder order;
     private QuantOrderMapper orders;
     private StrategyFillAllocationService allocationService;
@@ -83,11 +84,11 @@ class StrategyFillJournalTransactionMySqlIntegrationTest {
             resources.getResource("classpath:mapper/quant/StrategyOrderIntentMapper.xml"));
         var session = new SqlSessionTemplate(Objects.requireNonNull(factory.getObject()));
         journal = session.getMapper(StrategyFillJournalMapper.class);
-        var allocations = session.getMapper(StrategyFillAllocationMapper.class);
+        allocations = session.getMapper(StrategyFillAllocationMapper.class);
         var intents = session.getMapper(StrategyOrderIntentMapper.class);
 
-        jdbc.update("DELETE FROM quant_trade WHERE credential_id=? AND symbol=? AND exchange_trade_id=?",
-            CREDENTIAL_ID, SYMBOL, TRADE_ID);
+        jdbc.update("DELETE FROM quant_trade WHERE credential_id=? AND symbol=? AND exchange_trade_id IN (?,?)",
+            CREDENTIAL_ID, SYMBOL, TRADE_ID, TRADE_ID + 1);
         jdbc.update("DELETE FROM quant_strategy_fill_journal WHERE credential_id=? AND symbol=? AND exchange_trade_id=?",
             CREDENTIAL_ID, SYMBOL, TRADE_ID);
         jdbc.update("DELETE FROM quant_strategy_fill_allocation WHERE credential_id=? AND symbol=? AND exchange_trade_id=?",
@@ -127,8 +128,8 @@ class StrategyFillJournalTransactionMySqlIntegrationTest {
 
     @AfterEach
     void tearDown() {
-        jdbc.update("DELETE FROM quant_trade WHERE credential_id=? AND symbol=? AND exchange_trade_id=?",
-            CREDENTIAL_ID, SYMBOL, TRADE_ID);
+        jdbc.update("DELETE FROM quant_trade WHERE credential_id=? AND symbol=? AND exchange_trade_id IN (?,?)",
+            CREDENTIAL_ID, SYMBOL, TRADE_ID, TRADE_ID + 1);
         jdbc.update("DELETE FROM quant_strategy_fill_journal WHERE credential_id=? AND symbol=? AND exchange_trade_id=?",
             CREDENTIAL_ID, SYMBOL, TRADE_ID);
         jdbc.update("DELETE FROM quant_strategy_fill_allocation WHERE credential_id=? AND symbol=? AND exchange_trade_id=?",
@@ -222,6 +223,39 @@ class StrategyFillJournalTransactionMySqlIntegrationTest {
             .eq(QuantTrade::getExchangeTradeId, TRADE_ID));
         assertEquals(STRATEGY_ID, persistedTrade.getStrategyId());
         assertEquals(INSTANCE_ID, persistedTrade.getStrategyInstanceId());
+    }
+
+    @Test
+    void auditsAccountFillLedgersAndReportsMissingAllocationWithoutExternalClassification() {
+        insertMainTrade();
+        var service = new StrategyFillJournalService(journal, allocationService, orders, realTrades);
+        assertEquals(1, transaction.execute(status -> service.retryPending(CREDENTIAL_ID)));
+
+        jdbc.update("""
+            INSERT INTO quant_trade
+                (id,credential_id,strategy_id,strategy_instance_id,symbol,exchange_trade_id,exchange_order_id,
+                 side,position_side,quantity,price,commission,funding_fee,realized_pnl,trade_time,commission_asset)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+            """, 998877665544332817L, CREDENTIAL_ID, STRATEGY_ID, INSTANCE_ID, SYMBOL, TRADE_ID + 1, ORDER_ID,
+            "BUY", "LONG", new BigDecimal("0.0200000000"), new BigDecimal("100.0000000000"),
+            new BigDecimal("0.0200000000"), BigDecimal.ZERO, BigDecimal.ZERO,
+            LocalDateTime.of(2026, 12, 7, 10, 0, 1), "USDT");
+        jdbc.update("""
+            UPDATE quant_trade SET price=?
+            WHERE credential_id=? AND symbol=? AND exchange_trade_id=?
+            """, new BigDecimal("101.0000000000"), CREDENTIAL_ID, SYMBOL, TRADE_ID);
+
+        var audit = allocations.auditAccountFillLedger(CREDENTIAL_ID);
+
+        assertEquals(0L, ((Number) audit.get("allocation_without_trade_count")).longValue());
+        assertEquals(1L, ((Number) audit.get("allocation_trade_mismatch_count")).longValue());
+        assertEquals(1L, ((Number) audit.get("strategy_trade_missing_allocation_count")).longValue());
+        assertEquals(0L, ((Number) audit.get("attributed_journal_missing_allocation_count")).longValue());
+        assertEquals(0L, ((Number) audit.get("allocation_with_unattributed_journal_count")).longValue());
+        assertEquals(1L, ((Number) audit.get("journal_trade_mismatch_count")).longValue());
+        assertEquals(0L, ((Number) audit.get("unresolved_journal_missing_facts_count")).longValue());
+        assertEquals(0L, ((Number) audit.get("unresolved_journal_count")).longValue());
+        assertEquals(0L, ((Number) audit.get("partial_strategy_identity_count")).longValue());
     }
 
     @Test
