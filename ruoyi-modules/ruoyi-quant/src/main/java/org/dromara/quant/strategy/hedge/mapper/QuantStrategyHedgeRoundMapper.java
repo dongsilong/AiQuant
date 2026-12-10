@@ -22,6 +22,32 @@ public interface QuantStrategyHedgeRoundMapper extends BaseMapper<QuantStrategyH
         """)
     QuantStrategyHedgeRound findByIdForUpdate(@Param("roundId") Long roundId);
 
+    /**
+     * 在任何一条腿派单前，以单条 CAS 同时持久化轮次和两腿的派发状态。
+     * 只有两腿执行身份完整、彼此独立且均未派发时才允许推进。
+     */
+    @Update("""
+        UPDATE quant_strategy_hedge_round
+        SET status = 'OPENING',
+            long_leg_status = 'DISPATCHING',
+            short_leg_status = 'DISPATCHING',
+            version = version + 1, updated_at = #{updatedAt}
+        WHERE id = #{id} AND version = #{expectedVersion}
+          AND status = 'SIGNAL_READY'
+          AND long_leg_status = 'NOT_STARTED'
+          AND short_leg_status = 'NOT_STARTED'
+          AND long_idempotency_key IS NOT NULL AND TRIM(long_idempotency_key) <> ''
+          AND short_idempotency_key IS NOT NULL AND TRIM(short_idempotency_key) <> ''
+          AND long_idempotency_key <> short_idempotency_key
+          AND long_client_order_id IS NOT NULL AND TRIM(long_client_order_id) <> ''
+          AND short_client_order_id IS NOT NULL AND TRIM(short_client_order_id) <> ''
+          AND long_client_order_id <> short_client_order_id
+          AND long_order_id IS NULL AND short_order_id IS NULL
+          AND long_position_id IS NULL AND short_position_id IS NULL
+        """)
+    int beginOpeningDispatch(@Param("id") Long id, @Param("expectedVersion") Integer expectedVersion,
+                             @Param("updatedAt") LocalDateTime updatedAt);
+
     /** 查询指定实例尚未结束的轮次；只读，不推进轮次或订单状态。 */
     @Select("""
         SELECT * FROM quant_strategy_hedge_round
