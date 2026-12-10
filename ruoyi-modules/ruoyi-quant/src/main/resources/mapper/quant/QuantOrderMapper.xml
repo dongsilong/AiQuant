@@ -32,7 +32,7 @@ SELECT
     AND t.symbol=o.symbol
     AND t.exchange_order_id=o.exchange_order_id
    WHERE o.credential_id=#{credentialId}
-     AND t.trade_quantity > o.executed_quantity
+     AND COALESCE(t.trade_quantity,0) > o.executed_quantity
   ) AS trade_quantity_exceeds_order_count,
   (SELECT COUNT(*)
    FROM quant_order o
@@ -66,16 +66,16 @@ SELECT
     AND t.symbol=o.symbol
     AND t.exchange_order_id=o.exchange_order_id
    WHERE o.credential_id=#{credentialId}
-     AND t.trade_quantity = o.executed_quantity
+     AND COALESCE(t.trade_quantity,0) = o.executed_quantity
   ) AS exact_order_trade_quantity_count
 ]]></select>
     <select id="auditExecutedFillCoverage" resultType="map" timeout="3"><![CDATA[
 SELECT
   COALESCE(SUM(CASE
-    WHEN t.trade_quantity > o.executed_quantity THEN 1 ELSE 0 END), 0)
+    WHEN COALESCE(t.trade_quantity,0) > o.executed_quantity THEN 1 ELSE 0 END), 0)
       AS trade_quantity_exceeds_order_count,
   COALESCE(SUM(CASE
-    WHEN t.trade_quantity = o.executed_quantity THEN 1 ELSE 0 END), 0)
+    WHEN COALESCE(t.trade_quantity,0) = o.executed_quantity THEN 1 ELSE 0 END), 0)
       AS exact_order_trade_quantity_count,
   COALESCE(SUM(CASE
     WHEN o.status IN ('FILLED','CANCELED','EXPIRED','EXPIRED_IN_MATCH','REJECTED')
@@ -83,7 +83,7 @@ SELECT
      AND o.exchange_created_at IS NOT NULL
      AND c.last_complete_from <= o.exchange_created_at
      AND c.last_complete_to >= o.updated_at
-     AND t.trade_quantity < o.executed_quantity
+     AND COALESCE(t.trade_quantity,0) < o.executed_quantity
     THEN 1 ELSE 0 END), 0)
       AS confirmed_missing_trade_quantity_count,
   COALESCE(SUM(CASE
@@ -93,12 +93,12 @@ SELECT
      AND (c.credential_id IS NULL
        OR c.last_complete_from > o.exchange_created_at
        OR c.last_complete_to < o.updated_at)
-     AND t.trade_quantity < o.executed_quantity
+     AND COALESCE(t.trade_quantity,0) < o.executed_quantity
     THEN 1 ELSE 0 END), 0)
       AS incomplete_history_count,
   COALESCE(SUM(CASE
     WHEN o.status NOT IN ('FILLED','CANCELED','EXPIRED','EXPIRED_IN_MATCH','REJECTED')
-     AND t.trade_quantity < o.executed_quantity
+     AND COALESCE(t.trade_quantity,0) < o.executed_quantity
     THEN 1 ELSE 0 END), 0)
       AS nonterminal_order_count,
   COALESCE(SUM(CASE
