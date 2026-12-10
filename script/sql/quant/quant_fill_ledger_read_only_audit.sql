@@ -416,6 +416,81 @@ scope_blockers AS (
            OR a.fill_role NOT IN ('OPEN','CLOSE') OR a.fill_role IS NULL
            OR a.position_cycle_key IS NULL OR TRIM(a.position_cycle_key)=''
         GROUP BY a.credential_id, UPPER(a.symbol)
+        UNION ALL
+        -- An orphan allocation cannot be treated as a verified source of position quantity.
+        SELECT a.credential_id, UPPER(a.symbol) AS symbol, COUNT(*) AS blocker_count
+        FROM quant_strategy_fill_allocation a
+        LEFT JOIN quant_trade t
+          ON t.credential_id=a.credential_id AND t.symbol=a.symbol
+         AND t.exchange_trade_id=a.exchange_trade_id
+        WHERE t.id IS NULL
+        GROUP BY a.credential_id, UPPER(a.symbol)
+        UNION ALL
+        -- Any immutable fill fact or ownership mismatch invalidates the quantity comparison.
+        SELECT t.credential_id, UPPER(t.symbol) AS symbol, COUNT(*) AS blocker_count
+        FROM quant_trade t
+        JOIN quant_strategy_fill_allocation a
+          ON a.credential_id=t.credential_id AND a.symbol=t.symbol
+         AND a.exchange_trade_id=t.exchange_trade_id
+        WHERE NOT (a.exchange_order_id <=> t.exchange_order_id)
+           OR NOT (a.strategy_id <=> t.strategy_id)
+           OR NOT (a.strategy_instance_id <=> t.strategy_instance_id)
+           OR NOT (UPPER(a.side) <=> UPPER(t.side))
+           OR (UPPER(t.position_side) IN ('LONG','SHORT')
+               AND NOT (UPPER(t.position_side) <=> UPPER(a.position_side)))
+           OR NOT (a.allocated_qty <=> t.quantity)
+           OR NOT (a.allocated_price <=> t.price)
+           OR NOT (a.allocated_fee <=> t.commission)
+           OR NOT (UPPER(a.allocated_fee_asset) <=> UPPER(t.commission_asset))
+           OR NOT (a.realized_pnl <=> t.realized_pnl)
+           OR NOT (a.trade_time <=> t.trade_time)
+        GROUP BY t.credential_id, UPPER(t.symbol)
+        UNION ALL
+        -- ATTRIBUTED journal facts must still have an exact allocation and matching main-ledger facts.
+        SELECT j.credential_id, UPPER(j.symbol) AS symbol, COUNT(*) AS blocker_count
+        FROM quant_strategy_fill_journal j
+        LEFT JOIN quant_strategy_fill_allocation a
+          ON a.credential_id=j.credential_id AND a.symbol=j.symbol
+         AND a.exchange_trade_id=j.exchange_trade_id
+        WHERE j.attribution_status='ATTRIBUTED' AND a.id IS NULL
+        GROUP BY j.credential_id, UPPER(j.symbol)
+        UNION ALL
+        SELECT j.credential_id, UPPER(j.symbol) AS symbol, COUNT(*) AS blocker_count
+        FROM quant_strategy_fill_journal j
+        LEFT JOIN quant_trade t
+          ON t.credential_id=j.credential_id AND t.symbol=j.symbol
+         AND t.exchange_trade_id=j.exchange_trade_id
+        WHERE j.attribution_status='ATTRIBUTED'
+          AND (t.id IS NULL
+            OR NOT (j.exchange_order_id <=> t.exchange_order_id)
+            OR NOT (UPPER(j.side) <=> UPPER(t.side))
+            OR NOT (UPPER(j.position_side) <=> UPPER(t.position_side))
+            OR NOT (j.quantity <=> t.quantity)
+            OR NOT (j.price <=> t.price)
+            OR NOT (j.commission <=> t.commission)
+            OR NOT (UPPER(j.commission_asset) <=> UPPER(t.commission_asset))
+            OR NOT (j.realized_pnl <=> t.realized_pnl)
+            OR NOT (
+                DATE_ADD(
+                    CAST(DATE_FORMAT(j.trade_time, '%Y-%m-%d %H:%i:%s') AS DATETIME),
+                    INTERVAL IF(MICROSECOND(j.trade_time) >= 500000, 1, 0) SECOND
+                ) <=> t.trade_time
+            ))
+        GROUP BY j.credential_id, UPPER(j.symbol)
+        UNION ALL
+        -- A present immutable order intent that disagrees with an allocation blocks attribution confidence.
+        SELECT a.credential_id, UPPER(a.symbol) AS symbol, COUNT(*) AS blocker_count
+        FROM quant_strategy_fill_allocation a
+        JOIN quant_strategy_order_intent i
+          ON i.credential_id=a.credential_id AND i.symbol=a.symbol
+         AND i.exchange_order_id=a.exchange_order_id
+        WHERE NOT (a.strategy_id <=> i.strategy_id)
+           OR NOT (a.strategy_instance_id <=> i.strategy_instance_id)
+           OR NOT (UPPER(a.side) <=> UPPER(i.exchange_side))
+           OR NOT (UPPER(a.position_side) <=> UPPER(i.position_side))
+           OR NOT (UPPER(a.fill_role) <=> UPPER(i.fill_role))
+           OR NOT (a.position_cycle_key <=> i.position_cycle_key)
+        GROUP BY a.credential_id, UPPER(a.symbol)
     ) blockers
     GROUP BY credential_id, symbol
 ),
