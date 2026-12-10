@@ -89,6 +89,43 @@ class QuantStrategyHedgeRoundServiceTest {
     }
 
     @Test
+    void beginOpeningDispatchAtomicallyPreparesBothLegsUsingExpectedVersion() {
+        when(mapper.beginOpeningDispatch(eq(9L), eq(4), any())).thenReturn(1);
+
+        assertDoesNotThrow(() -> service.beginOpeningDispatch(9L, 4));
+
+        verify(mapper).beginOpeningDispatch(eq(9L), eq(4), any());
+        verifyNoMoreInteractions(mapper);
+    }
+
+    @Test
+    void beginOpeningDispatchRejectsInvalidIdentityBeforeDatabaseAccess() {
+        assertThrows(IllegalArgumentException.class, () -> service.beginOpeningDispatch(null, 1));
+        assertThrows(IllegalArgumentException.class, () -> service.beginOpeningDispatch(9L, null));
+        assertThrows(IllegalArgumentException.class, () -> service.beginOpeningDispatch(9L, -1));
+        verifyNoInteractions(mapper);
+    }
+
+    @Test
+    void beginOpeningDispatchUsesOneCasAndRequiresDistinctCompleteLegIdentities() throws Exception {
+        var sql = String.join(" ", QuantStrategyHedgeRoundMapper.class
+            .getDeclaredMethod("beginOpeningDispatch", Long.class, Integer.class,
+                java.time.LocalDateTime.class).getAnnotation(Update.class).value());
+
+        assertTrue(sql.contains("status = 'OPENING'"));
+        assertTrue(sql.contains("long_leg_status = 'DISPATCHING'"));
+        assertTrue(sql.contains("short_leg_status = 'DISPATCHING'"));
+        assertTrue(sql.contains("version = version + 1"));
+        assertTrue(sql.contains("status = 'SIGNAL_READY'"));
+        assertTrue(sql.contains("long_leg_status = 'NOT_STARTED'"));
+        assertTrue(sql.contains("short_leg_status = 'NOT_STARTED'"));
+        assertTrue(sql.contains("long_idempotency_key <> short_idempotency_key"));
+        assertTrue(sql.contains("long_client_order_id <> short_client_order_id"));
+        assertTrue(sql.contains("long_order_id IS NULL AND short_order_id IS NULL"));
+        assertTrue(sql.contains("long_position_id IS NULL AND short_position_id IS NULL"));
+    }
+
+    @Test
     void statusTransitionUsesExpectedStateAndVersion() {
         when(mapper.transitionStatus(eq(1L), eq("SIGNAL_READY"), eq("OPENING"), eq(4), any()))
             .thenReturn(1);
