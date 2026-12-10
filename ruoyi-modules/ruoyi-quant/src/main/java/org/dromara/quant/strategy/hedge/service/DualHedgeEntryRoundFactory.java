@@ -88,9 +88,17 @@ public class DualHedgeEntryRoundFactory {
         LocalDateTime klineOpenTime = LocalDateTime.ofInstant(snapshot.klineOpenTime(), ZoneOffset.UTC);
         String identity = instance.getId() + ":" + instance.getCredentialId() + ":" + symbol + ":" + snapshot.klineOpenTime();
         String roundKey = UUID.nameUUIDFromBytes(identity.getBytes(StandardCharsets.UTF_8)).toString();
+        String longIdempotencyKey = "DHL" + UUID.nameUUIDFromBytes(
+            (roundKey + ":LONG:OPEN").getBytes(StandardCharsets.UTF_8)).toString().replace("-", "");
+        String shortIdempotencyKey = "DHS" + UUID.nameUUIDFromBytes(
+            (roundKey + ":SHORT:OPEN").getBytes(StandardCharsets.UTF_8)).toString().replace("-", "");
 
         QuantStrategyHedgeRound round = new QuantStrategyHedgeRound();
         round.setHedgeRoundKey(roundKey);
+        round.setLongIdempotencyKey(longIdempotencyKey);
+        round.setShortIdempotencyKey(shortIdempotencyKey);
+        round.setLongClientOrderId(longIdempotencyKey);
+        round.setShortClientOrderId(shortIdempotencyKey);
         round.setStrategyId(strategy.getId());
         round.setInstanceId(instance.getId());
         round.setCredentialId(instance.getCredentialId());
