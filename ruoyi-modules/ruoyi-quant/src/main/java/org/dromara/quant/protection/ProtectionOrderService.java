@@ -2086,9 +2086,10 @@ public class ProtectionOrderService {
                         || !ACTIVE_STATUSES.contains(candidate.getStatus())) {
                         return false;
                     }
-                    if (confirmOnExchange(credentialId, candidate, false)) {
-                        verified.add(candidate);
+                    if (!confirmOnExchange(credentialId, candidate, false)) {
+                        return false;
                     }
+                    verified.add(candidate);
                 }
                 if (verified.isEmpty()) {
                     return false;
