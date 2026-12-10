@@ -2813,6 +2813,32 @@ class ProtectionOrderServiceTest {
         verify(dispatcher, never()).acknowledged(any(LiveOrderDispatcher.Ticket.class), anyLong());
     }
 
+    @Test
+    void duplicateHardStopCleanupStopsWhenAnyCandidateIsConfirmedNotSent() {
+        position.setProtectionCycleKey("cycle-a");
+        QuantProtectionOrder prepared = order();
+        prepared.setProtectionType("HARD_STOP");
+        prepared.setPositionCycleKey("cycle-a");
+        prepared.setStatus("PREPARED");
+        prepared.setExchangeOrderId(null);
+        prepared.setClientOrderId("QHARD_prepared");
+        QuantProtectionOrder working = order();
+        working.setProtectionType("HARD_STOP");
+        working.setPositionCycleKey("cycle-a");
+        working.setStopPrice(new BigDecimal("99"));
+        when(mapper.selectList(any())).thenReturn(List.of(prepared, working));
+        when(dispatcher.activeProtectionTicket(1L, "BTCUSDT", "QHARD_prepared", "PROTECT_CREATE")).thenReturn(null);
+
+        assertFalse(service.reconcileDuplicateHardStops(1L, position, true));
+
+        assertEquals("NOT_SENT", prepared.getStatus());
+        verify(gateway, never()).cancelProtectionOrder(any());
+        verify(gateway, never()).queryProtectionOrder(any(), any(), any(), any(), any());
+        verify(dispatcher, never()).begin(any(), any(), any(), any(), any(),
+            org.mockito.ArgumentMatchers.<Long>nullable(Long.class),
+            org.mockito.ArgumentMatchers.<Long>nullable(Long.class));
+    }
+
     private QuantProtectionOrder order() {
         QuantProtectionOrder order = new QuantProtectionOrder();
         order.setId(7L);
