@@ -68,7 +68,7 @@ public class ExecutionRecordService {
     public QuantExecutionRecord tryCreatePending(Long credentialId, Long strategyId, Long strategyInstanceId, String operationType, String symbol, String idempotencyKey,
                                                  String clientOrderId, Long positionId, String positionCycleKey) {
         if ((positionId == null) != (positionCycleKey == null)
-            || positionId != null && (positionId <= 0 || positionCycleKey.isBlank())) {
+            || positionId != null && (positionId <= 0 || positionCycleKey.isBlank() || positionCycleKey.length() > 36)) {
             throw new IllegalArgumentException("执行记录持仓身份必须同时包含有效持仓ID和周期键");
         }
         QuantExecutionRecord entity = new QuantExecutionRecord();
