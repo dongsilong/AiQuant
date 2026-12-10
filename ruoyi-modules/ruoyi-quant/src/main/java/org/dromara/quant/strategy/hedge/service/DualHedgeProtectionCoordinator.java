@@ -78,7 +78,13 @@ public class DualHedgeProtectionCoordinator {
             throw ex;
         }
 
-        DualHedgeProtectionPositionResolver.ProtectionPosition shortFacts = positionResolver.requireProtectionPosition(roundId, "SHORT");
+        DualHedgeProtectionPositionResolver.ProtectionPosition shortFacts;
+        try {
+            shortFacts = positionResolver.requireProtectionPosition(roundId, "SHORT");
+        } catch (RuntimeException ex) {
+            positionStateService.updateProtectionRecoveryState(longFacts.stateId(), true, false);
+            throw ex;
+        }
         QuantPosition shortPosition = shortFacts.position();
         try {
             protectionOrderService.ensureMarginHardStop(shortPosition.getCredentialId(), shortPosition, shortFacts.marginLossRatio(), true);
