@@ -39,6 +39,10 @@ class QuantStrategyHedgeCloseFactVerifierTest {
         assertEquals(new BigDecimal("2"), result.executedQuantity());
         assertEquals(new BigDecimal("8"), result.remainingQuantity());
         assertEquals(500L, result.exchangeOrderId());
+        assertEquals(30L, result.instanceId());
+        assertEquals("close-key", result.pendingIdempotencyKey());
+        assertEquals("client-close", result.pendingClientOrderId());
+        assertEquals(12, result.roundVersion());
         verify(rounds).findByIdForUpdate(1L);
         verify(positions).findByInstanceForUpdate(30L, "LONG");
         verify(executions).findForUpdate(10L, "close-key");
@@ -72,6 +76,7 @@ class QuantStrategyHedgeCloseFactVerifierTest {
         round.setInstanceId(30L);
         round.setSymbol("BTCUSDT");
         round.setStatus("CLOSING");
+        round.setVersion(12);
         round.setLongLegStatus("CLOSING");
         round.setLongPositionId(101L);
         round.setLongIdempotencyKey("open-key");
