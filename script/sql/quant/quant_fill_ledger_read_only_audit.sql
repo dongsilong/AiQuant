@@ -1,7 +1,7 @@
 -- Read-only cross-ledger audit for quant_trade, raw exchange fill journal and strategy allocation.
 -- Run after V20261207_01__strategy_fill_financial_precision.sql.
 -- Every comparison is per fill and keeps commission assets separate. This script performs no writes.
--- All ten sections share one REPEATABLE READ consistent snapshot to avoid cross-query drift.
+-- All twelve sections share one REPEATABLE READ consistent snapshot to avoid cross-query drift.
 -- Run through one MySQL connection and do not execute DDL concurrently with this audit.
 SET TRANSACTION ISOLATION LEVEL REPEATABLE READ;
 START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY;
