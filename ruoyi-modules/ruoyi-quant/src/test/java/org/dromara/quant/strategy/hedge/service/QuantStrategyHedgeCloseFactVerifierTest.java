@@ -80,6 +80,7 @@ class QuantStrategyHedgeCloseFactVerifierTest {
             order.setOriginalQuantity(new BigDecimal("4"));
             order.setExecutedQuantity(new BigDecimal("2"));
         order.setUpdatedAt(java.time.LocalDateTime.of(2026, 12, 10, 12, 0));
+        order.setUpdatedAt(java.time.LocalDateTime.of(2026, 12, 10, 12, 0));
             return order;
         });
 
