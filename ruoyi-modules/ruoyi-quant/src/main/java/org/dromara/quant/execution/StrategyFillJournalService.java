@@ -12,6 +12,7 @@ import org.dromara.quant.order.domain.QuantOrder;
 import org.dromara.quant.order.mapper.QuantOrderMapper;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -43,7 +44,8 @@ public class StrategyFillJournalService {
     private final QuantOrderMapper orders;
     private final QuantTradeMapper trades;
 
-    /** Persist the immutable exchange fact, then attempt exact strategy attribution. */
+    /** Persist the immutable exchange fact, then atomically complete all three attribution ledgers. */
+    @Transactional(rollbackFor = Exception.class)
     public String attribute(ExchangeGateway.TradeSnapshot fill, QuantOrder order, Long credentialId) {
         StrategyFillJournalRecord record = capture(fill, credentialId);
         if (record.getAttributionStatus() != null && CONFLICT.equals(record.getAttributionStatus())) {
@@ -55,6 +57,18 @@ public class StrategyFillJournalService {
                 return ATTRIBUTED;
             }
             return updateStatus(record, WAITING_ORDER, "未找到具有明确策略实例归属的本地订单");
+        }
+        QuantTrade trade = trades.selectOne(new LambdaQueryWrapper<QuantTrade>()
+            .eq(QuantTrade::getCredentialId, credentialId)
+            .eq(QuantTrade::getSymbol, record.getSymbol())
+            .eq(QuantTrade::getExchangeTradeId, record.getExchangeTradeId()));
+        if (trade != null && !mainTradeFactsMatch(trade, record)) {
+            return updateStatus(record, CONFLICT, "主成交账本与原始成交事实不一致，禁止写入策略分配");
+        }
+        if (trade != null && (trade.getStrategyId() != null || trade.getStrategyInstanceId() != null)
+            && (!Objects.equals(trade.getStrategyId(), order.getStrategyId())
+                || !Objects.equals(trade.getStrategyInstanceId(), order.getStrategyInstanceId()))) {
+            return updateStatus(record, CONFLICT, "主成交账本已有不同或不完整的策略归属，禁止覆盖");
         }
         try {
             allocations.allocate(fill, order, credentialId);
@@ -71,6 +85,26 @@ public class StrategyFillJournalService {
             }
             return updateStatus(record, PENDING_FACTS, message);
         }
+        if (trade != null && trade.getStrategyId() == null) {
+            int updated = trades.update(null, new LambdaUpdateWrapper<QuantTrade>()
+                .eq(QuantTrade::getCredentialId, credentialId)
+                .eq(QuantTrade::getSymbol, record.getSymbol())
+                .eq(QuantTrade::getExchangeTradeId, record.getExchangeTradeId())
+                .isNull(QuantTrade::getStrategyId)
+                .isNull(QuantTrade::getStrategyInstanceId)
+                .set(QuantTrade::getStrategyId, order.getStrategyId())
+                .set(QuantTrade::getStrategyInstanceId, order.getStrategyInstanceId()));
+            if (updated != 1) {
+                QuantTrade current = trades.selectOne(new LambdaQueryWrapper<QuantTrade>()
+                    .eq(QuantTrade::getCredentialId, credentialId)
+                    .eq(QuantTrade::getSymbol, record.getSymbol())
+                    .eq(QuantTrade::getExchangeTradeId, record.getExchangeTradeId()));
+                if (current == null || !Objects.equals(current.getStrategyId(), order.getStrategyId())
+                    || !Objects.equals(current.getStrategyInstanceId(), order.getStrategyInstanceId())) {
+                    throw new IllegalStateException("策略成交分配已写入，但主成交账本归属 CAS 回填失败");
+                }
+            }
+        }
         return updateStatus(record, ATTRIBUTED, null);
     }
 
@@ -79,6 +113,7 @@ public class StrategyFillJournalService {
      * rows for every complete TESTNET fill while allowing a later complete replay to
      * resolve an earlier incomplete observation.
      */
+    @Transactional(rollbackFor = Exception.class)
     public String attributeIfPresent(ExchangeGateway.TradeSnapshot fill, QuantOrder order, Long credentialId) {
         if (fill == null || fill.symbol() == null || fill.symbol().isBlank() || fill.tradeId() == null || fill.tradeId() <= 0
             || credentialId == null || credentialId <= 0) {
@@ -105,6 +140,7 @@ public class StrategyFillJournalService {
     }
 
     /** Retry durable unresolved fills after their exact local order may have become available. */
+    @Transactional(rollbackFor = Exception.class)
     public int retryPending(Long credentialId) {
         return retryPendingWithChanges(credentialId).attributedCount();
     }
@@ -113,6 +149,7 @@ public class StrategyFillJournalService {
      * Retry pending fills and return the exact symbols whose projection source facts changed.
      * Callers must persist the dirty markers in the same transaction as this method.
      */
+    @Transactional(rollbackFor = Exception.class)
     public RetryResult retryPendingWithChanges(Long credentialId) {
         List<StrategyFillJournalRecord> pending = journal.selectPending(credentialId, RETRY_BATCH_SIZE);
         int attributed = 0;
