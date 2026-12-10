@@ -36,6 +36,11 @@ public interface StrategyFillAllocationMapper {
     Map<String, Object> summarizeVerifiedFills(@Param("credentialId") Long credentialId, @Param("strategyId") Long strategyId, @Param("instanceId") Long instanceId, @Param(
         "symbol") String symbol);
 
+    /** Aggregate immutable fills for one exact hedge position cycle; invalid role facts remain visible to the caller. */
+    Map<String, Object> summarizeHedgePositionCycleFills(@Param("credentialId") Long credentialId,
+        @Param("strategyId") Long strategyId, @Param("instanceId") Long instanceId, @Param("symbol") String symbol,
+        @Param("positionSide") String positionSide, @Param("positionCycleKey") String positionCycleKey);
+
     List<Map<String, Object>> summarizeFeesByAsset(@Param("credentialId") Long credentialId, @Param("strategyId") Long strategyId, @Param("instanceId") Long instanceId, @Param(
         "symbol") String symbol);
 
