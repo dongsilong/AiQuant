@@ -224,6 +224,30 @@ class DualHedgeProtectionCoordinatorTest {
         verify(stateService).updateProtectionRecoveryState(21L, true, false);
     }
 
+
+    @Test
+    void paperRecoveryBlocksBothConfirmedLegsWithoutExchangeProtectionCalls() {
+        var longPosition = position(11L, "LONG");
+        var shortPosition = position(12L, "SHORT");
+        when(resolver.requireProtectionPositionForRecovery(1L, "LONG")).thenReturn(
+            new DualHedgeProtectionPositionResolver.ProtectionPosition(21L, longPosition, new BigDecimal("0.03")));
+        when(resolver.requireProtectionPositionForRecovery(1L, "SHORT")).thenReturn(
+            new DualHedgeProtectionPositionResolver.ProtectionPosition(22L, shortPosition, new BigDecimal("0.04")));
+        when(executionService.requireCredential(3L)).thenReturn(credential("PAPER"));
+
+        var result = coordinator.reconcileExistingHardStops(1L);
+
+        assertFalse(result.ready());
+        assertFalse(result.longProtected());
+        assertFalse(result.shortProtected());
+        verify(executionService, times(2)).requireCredential(3L);
+        verify(protectionService, never()).isSingleHardStopWorking(anyLong(), any(QuantPosition.class));
+        verify(protectionService, never()).reconcileDuplicateHardStops(anyLong(), any(QuantPosition.class), anyBoolean());
+        verify(protectionService, never()).ensureMarginHardStop(anyLong(), any(QuantPosition.class), any(BigDecimal.class), anyBoolean());
+        verify(stateService).updateProtectionRecoveryState(21L, true, false);
+        verify(stateService).updateProtectionRecoveryState(22L, true, false);
+    }
+
     private QuantCredential credential(String runMode) {
         var credential = new QuantCredential();
         credential.setRunMode(runMode);
