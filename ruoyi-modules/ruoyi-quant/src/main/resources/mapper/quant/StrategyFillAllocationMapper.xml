@@ -52,7 +52,7 @@ ORDER BY fee_asset]]></select>
 SELECT COUNT(*) AS fill_count,
        COALESCE(SUM(CASE WHEN fill_role='OPEN' THEN allocated_qty ELSE 0 END),0) AS open_qty,
        COALESCE(SUM(CASE WHEN fill_role='CLOSE' THEN allocated_qty ELSE 0 END),0) AS close_qty,
-       SUM(CASE WHEN fill_role IS NULL OR fill_role NOT IN ('OPEN','CLOSE') THEN 1 ELSE 0 END) AS invalid_role_count
+       COALESCE(SUM(CASE WHEN fill_role IS NULL OR fill_role NOT IN ('OPEN','CLOSE') THEN 1 ELSE 0 END),0) AS invalid_role_count
 FROM quant_strategy_fill_allocation
 WHERE credential_id=#{credentialId}
   AND strategy_id=#{strategyId}
