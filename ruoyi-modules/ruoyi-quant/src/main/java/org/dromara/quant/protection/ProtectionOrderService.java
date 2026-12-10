@@ -2046,6 +2046,75 @@ public class ProtectionOrderService {
     }
 
     /**
+     * 清理同一持仓周期的重复硬止损。先逐张核验交易所事实，再保留最严格的一张；
+     * 其余订单必须确认未成交并取得撤单终态，任何未知或触发状态均保持阻断。
+     */
+    public boolean reconcileDuplicateHardStops(Long credentialId, QuantPosition position, boolean live) {
+        if (credentialId == null || position == null || position.getId() == null
+            || position.getProtectionCycleKey() == null || position.getProtectionCycleKey().isBlank()
+            || position.getSymbol() == null || position.getSymbol().isBlank()
+            || position.getPositionSide() == null
+            || !Set.of("LONG", "SHORT").contains(position.getPositionSide().toUpperCase(Locale.ROOT))) {
+            return false;
+        }
+        try {
+            return coordinated(credentialId, position, "HARD_STOP", () -> {
+                var scope = new LambdaQueryWrapper<QuantProtectionOrder>()
+                    .eq(QuantProtectionOrder::getCredentialId, credentialId)
+                    .eq(QuantProtectionOrder::getPositionId, position.getId())
+                    .eq(QuantProtectionOrder::getPositionCycleKey, position.getProtectionCycleKey())
+                    .eq(QuantProtectionOrder::getSymbol, position.getSymbol())
+                    .eq(QuantProtectionOrder::getPositionSide, position.getPositionSide())
+                    .eq(QuantProtectionOrder::getProtectionType, "HARD_STOP")
+                    .in(QuantProtectionOrder::getStatus, ACTIVE_STATUSES);
+                List<QuantProtectionOrder> candidates = mapper.selectList(scope);
+                if (candidates == null || candidates.isEmpty()) {
+                    return false;
+                }
+                List<QuantProtectionOrder> verified = new java.util.ArrayList<>();
+                for (QuantProtectionOrder candidate : candidates) {
+                    if (candidate.getId() == null || candidate.getClientOrderId() == null || candidate.getClientOrderId().isBlank()
+                        || candidate.getStopPrice() == null || candidate.getStopPrice().signum() <= 0
+                        || !credentialId.equals(candidate.getCredentialId())
+                        || !position.getId().equals(candidate.getPositionId())
+                        || !position.getProtectionCycleKey().equals(candidate.getPositionCycleKey())
+                        || !position.getSymbol().equalsIgnoreCase(Objects.toString(candidate.getSymbol(), ""))
+                        || !position.getPositionSide().equalsIgnoreCase(Objects.toString(candidate.getPositionSide(), ""))
+                        || !"HARD_STOP".equals(candidate.getProtectionType())
+                        || !ACTIVE_STATUSES.contains(candidate.getStatus())) {
+                        return false;
+                    }
+                    if (confirmOnExchange(credentialId, candidate, false)) {
+                        verified.add(candidate);
+                    }
+                }
+                if (verified.isEmpty()) {
+                    return false;
+                }
+                QuantProtectionOrder keep = verified.stream().max((left, right) -> {
+                    int price = "SHORT".equalsIgnoreCase(position.getPositionSide())
+                        ? right.getStopPrice().compareTo(left.getStopPrice())
+                        : left.getStopPrice().compareTo(right.getStopPrice());
+                    return price != 0 ? price : Long.compare(left.getId(), right.getId());
+                }).orElseThrow();
+                for (QuantProtectionOrder candidate : verified) {
+                    if (!candidate.getId().equals(keep.getId()) && !cancelOne(credentialId, candidate, live, true)) {
+                        return false;
+                    }
+                }
+                List<QuantProtectionOrder> remaining = mapper.selectList(scope);
+                return remaining != null && remaining.size() == 1
+                    && keep.getId().equals(remaining.getFirst().getId())
+                    && confirmOnExchange(credentialId, remaining.getFirst(), false);
+            });
+        } catch (ProtectionExecutionPendingException ex) {
+            throw ex;
+        } catch (RuntimeException ex) {
+            return false;
+        }
+    }
+
+    /**
      * 恢复阶段只接受同一持仓周期唯一一张活动硬止损，并核验其交易所身份。
      * 多张活动硬止损必须先走独立清理流程，不能仅凭其中一张有效就解除恢复门禁。
      */
