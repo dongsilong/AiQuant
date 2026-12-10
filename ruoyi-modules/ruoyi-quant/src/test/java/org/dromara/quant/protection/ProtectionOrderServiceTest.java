@@ -2721,6 +2721,98 @@ class ProtectionOrderServiceTest {
         verify(gateway, never()).cancelProtectionOrder(any());
     }
 
+    @Test
+    void duplicateHardStopCleanupKeepsDominatingOrderAfterVerifiedCancellation() {
+        position.setProtectionCycleKey("cycle-a");
+        QuantProtectionOrder keep = order();
+        keep.setProtectionType("HARD_STOP");
+        keep.setPositionCycleKey("cycle-a");
+        keep.setStopPrice(new BigDecimal("100"));
+        QuantProtectionOrder duplicate = order();
+        duplicate.setId(9L);
+        duplicate.setClientOrderId("QHARD_duplicate");
+        duplicate.setProtectionType("HARD_STOP");
+        duplicate.setPositionCycleKey("cycle-a");
+        duplicate.setStopPrice(new BigDecimal("99"));
+        when(mapper.selectList(any())).thenReturn(List.of(keep, duplicate), List.of(keep));
+        when(gateway.queryProtectionOrder(any(), any(), any(), any(), any())).thenAnswer(call -> {
+            String clientOrderId = call.getArgument(2);
+            QuantProtectionOrder local = clientOrderId.equals(keep.getClientOrderId()) ? keep : duplicate;
+            int queryCount = mockingDetails(gateway).getInvocations().stream()
+                .filter(invocation -> invocation.getMethod().getName().equals("queryProtectionOrder")
+                    && clientOrderId.equals(invocation.getArgument(2))).toList().size();
+            String status = local == duplicate && queryCount > 1 ? "CANCELED" : "NEW";
+            return snapshot(local, local.getExchangeOrderId(), status, BigDecimal.ZERO);
+        });
+
+        assertTrue(service.reconcileDuplicateHardStops(1L, position, true));
+
+        assertEquals("CANCELED", duplicate.getStatus());
+        verify(gateway, times(1)).cancelProtectionOrder(any());
+        verify(dispatcher).acknowledged(any(LiveOrderDispatcher.Ticket.class), eq(55L));
+        verify(dispatcher, never()).unknown(any(LiveOrderDispatcher.Ticket.class));
+    }
+
+    @Test
+    void duplicateHardStopCleanupKeepsDispatchBlockedWhenCancellationRemainsUnknown() {
+        position.setProtectionCycleKey("cycle-a");
+        QuantProtectionOrder keep = order();
+        keep.setProtectionType("HARD_STOP");
+        keep.setPositionCycleKey("cycle-a");
+        keep.setStopPrice(new BigDecimal("100"));
+        QuantProtectionOrder duplicate = order();
+        duplicate.setId(9L);
+        duplicate.setClientOrderId("QHARD_duplicate");
+        duplicate.setProtectionType("HARD_STOP");
+        duplicate.setPositionCycleKey("cycle-a");
+        duplicate.setStopPrice(new BigDecimal("99"));
+        when(mapper.selectList(any())).thenReturn(List.of(keep, duplicate));
+        when(gateway.queryProtectionOrder(any(), any(), any(), any(), any())).thenAnswer(call -> {
+            String clientOrderId = call.getArgument(2);
+            QuantProtectionOrder local = clientOrderId.equals(keep.getClientOrderId()) ? keep : duplicate;
+            return snapshot(local, local.getExchangeOrderId(), "NEW", BigDecimal.ZERO);
+        });
+        doThrow(new IllegalStateException("cancel response timeout")).when(gateway).cancelProtectionOrder(any());
+
+        assertFalse(service.reconcileDuplicateHardStops(1L, position, true));
+
+        verify(gateway).cancelProtectionOrder(any());
+        verify(dispatcher).unknown(any(LiveOrderDispatcher.Ticket.class));
+        verify(mapper, never()).updateById(argThat(order -> "CANCELED".equals(order.getStatus())));
+    }
+
+    @Test
+    void duplicateHardStopCleanupRejectsCancellationThatRacedWithPartialFill() {
+        position.setProtectionCycleKey("cycle-a");
+        QuantProtectionOrder keep = order();
+        keep.setProtectionType("HARD_STOP");
+        keep.setPositionCycleKey("cycle-a");
+        keep.setStopPrice(new BigDecimal("100"));
+        QuantProtectionOrder duplicate = order();
+        duplicate.setId(9L);
+        duplicate.setClientOrderId("QHARD_duplicate");
+        duplicate.setProtectionType("HARD_STOP");
+        duplicate.setPositionCycleKey("cycle-a");
+        duplicate.setStopPrice(new BigDecimal("99"));
+        when(mapper.selectList(any())).thenReturn(List.of(keep, duplicate));
+        when(gateway.queryProtectionOrder(any(), any(), any(), any(), any())).thenAnswer(call -> {
+            String clientOrderId = call.getArgument(2);
+            QuantProtectionOrder local = clientOrderId.equals(keep.getClientOrderId()) ? keep : duplicate;
+            int queryCount = mockingDetails(gateway).getInvocations().stream()
+                .filter(invocation -> invocation.getMethod().getName().equals("queryProtectionOrder")
+                    && clientOrderId.equals(invocation.getArgument(2))).toList().size();
+            String status = local == duplicate && queryCount > 1 ? "CANCELED" : "NEW";
+            return snapshot(local, local.getExchangeOrderId(), status,
+                local == duplicate && queryCount > 1 ? new BigDecimal("0.2") : BigDecimal.ZERO);
+        });
+
+        assertFalse(service.reconcileDuplicateHardStops(1L, position, true));
+
+        verify(gateway).cancelProtectionOrder(any());
+        verify(dispatcher).unknown(any(LiveOrderDispatcher.Ticket.class));
+        verify(dispatcher, never()).acknowledged(any(LiveOrderDispatcher.Ticket.class), anyLong());
+    }
+
     private QuantProtectionOrder order() {
         QuantProtectionOrder order = new QuantProtectionOrder();
         order.setId(7L);
