@@ -20,17 +20,22 @@ class QuantOrderFillCoverageMySqlIntegrationTest {
 
     @Test
     void classifiesFillCoverageUsingMySqlDecimalAndExactCredentialSymbolIntervals() throws Exception {
-        String serverUrl = System.getenv("QUANT_ORDER_AUDIT_MYSQL_URL");
-        Assumptions.assumeTrue(serverUrl != null && !serverUrl.isBlank(),
+        String configuredUrl = System.getenv("QUANT_MYSQL_URL");
+        Assumptions.assumeTrue(configuredUrl != null && !configuredUrl.isBlank(),
             "MySQL integration URL is provided by the strategy-isolation CI workflow");
+        String username = System.getenv("QUANT_MYSQL_USER");
+        String password = System.getenv("QUANT_MYSQL_PASSWORD");
+        int databasePath = configuredUrl.indexOf("/quantdb");
+        Assumptions.assumeTrue(databasePath > 0, "MySQL integration URL must target the isolated quantdb service");
 
+        String serverUrl = configuredUrl.substring(0, databasePath);
         String database = "quant_order_fill_" + UUID.randomUUID().toString().replace("-", "");
-        var admin = new DriverManagerDataSource(serverUrl + "/", "root", "root");
+        var admin = new DriverManagerDataSource(serverUrl + "/", username, password);
         var adminJdbc = new JdbcTemplate(admin);
         adminJdbc.execute("CREATE DATABASE " + database);
 
         try {
-            var source = new DriverManagerDataSource(serverUrl + "/" + database, "root", "root");
+            var source = new DriverManagerDataSource(serverUrl + "/" + database, username, password);
             var jdbc = new JdbcTemplate(source);
             jdbc.execute("""
                 CREATE TABLE quant_order (
