@@ -35,7 +35,7 @@ class StrategyFillSyncCursorMapperTest {
         jdbc.execute("""
             CREATE TABLE quant_strategy_fill_sync_cursor (
               credential_id BIGINT NOT NULL, symbol VARCHAR(32) NOT NULL,
-              last_complete_to DATETIME(3) NOT NULL, updated_at DATETIME(3) NOT NULL,
+              last_complete_from DATETIME(3) NOT NULL, last_complete_to DATETIME(3) NOT NULL, updated_at DATETIME(3) NOT NULL,
               PRIMARY KEY(credential_id,symbol))
             """);
         var configuration = new Configuration();
@@ -49,15 +49,17 @@ class StrategyFillSyncCursorMapperTest {
         var first = LocalDateTime.of(2026, 10, 17, 0, 0);
         var later = first.plusHours(1);
 
-        assertEquals(1, mapper.insertCursor(9L, "BTCUSDT", first));
-        assertEquals(1, mapper.advanceIfBehind(9L, "BTCUSDT", later));
-        assertEquals(0, mapper.advanceIfBehind(9L, "BTCUSDT", first.minusHours(1)));
+        assertEquals(1, mapper.insertCursor(9L, "BTCUSDT", first, later));
+        assertEquals(1, mapper.advanceIfContinuous(9L, "BTCUSDT", later, later.plusHours(1)));
+        assertEquals(0, mapper.advanceIfContinuous(9L, "BTCUSDT", later.plusHours(2), later.plusDays(1)));
 
-        assertEquals(later, mapper.selectLastCompleteTo(9L, "BTCUSDT"));
+        assertEquals(first, mapper.selectLastCompleteFrom(9L, "BTCUSDT"));
+        assertEquals(later.plusHours(1), mapper.selectLastCompleteTo(9L, "BTCUSDT"));
         assertEquals(java.util.List.of("BTCUSDT"), mapper.selectSymbols(9L));
-        assertEquals(1, mapper.repairFuture(9L, "BTCUSDT", later, first));
-        assertEquals(0, mapper.repairFuture(9L, "BTCUSDT", later, first.minusHours(1)));
-        assertEquals(0, mapper.repairFuture(9L, "BTCUSDT", first, later));
-        assertEquals(first, mapper.selectLastCompleteTo(9L, "BTCUSDT"));
+        assertEquals(1, mapper.repairFuture(9L, "BTCUSDT", later.plusHours(1), later.plusHours(1), later.plusHours(2)));
+        assertEquals(0, mapper.repairFuture(9L, "BTCUSDT", later.plusHours(1), later.plusHours(1), later.plusHours(3)));
+        assertEquals(0, mapper.repairFuture(9L, "BTCUSDT", first, later, later.plusHours(2)));
+        assertEquals(later.plusHours(1), mapper.selectLastCompleteFrom(9L, "BTCUSDT"));
+        assertEquals(later.plusHours(2), mapper.selectLastCompleteTo(9L, "BTCUSDT"));
     }
 }
