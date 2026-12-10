@@ -2,6 +2,11 @@ package org.dromara.quant.strategy.hedge.service;
 
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import org.dromara.quant.runtime.mapper.QuantStrategyPositionStateMapper;
+import org.dromara.quant.execution.ExecutionRecordService;
+import org.dromara.quant.execution.StrategyOrderIntentMapper;
+import org.dromara.quant.execution.mapper.QuantExecutionRecordMapper;
+import org.dromara.quant.execution.mapper.StrategyFillAllocationMapper;
+import org.dromara.quant.order.mapper.QuantOrderMapper;
 import org.dromara.quant.runtime.service.StrategyPositionStateService;
 import org.dromara.quant.strategy.hedge.mapper.QuantStrategyHedgeRoundMapper;
 import org.junit.jupiter.api.AfterEach;
@@ -41,6 +46,8 @@ class QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest {
     private static final long STRATEGY_ID = 998877665544333004L;
     private static final long INSTANCE_ID = 998877665544333005L;
     private static final long CREDENTIAL_ID = 998877665544333006L;
+    private static final long EXECUTION_ID = 998877665544333009L;
+    private static final long ORDER_ID = 998877665544333010L;
     private static final String SYMBOL = "TXCLOSEBTC";
 
     private JdbcTemplate jdbc;
@@ -49,6 +56,7 @@ class QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest {
     private StrategyPositionStateService positions;
     private QuantStrategyHedgeRoundService rounds;
     private QuantStrategyHedgeCloseSettlementCoordinator coordinator;
+    private QuantStrategyHedgeCloseSettlementCoordinator realVerifierCoordinator;
 
     @BeforeEach
     void setUp() throws Exception {
@@ -59,6 +67,7 @@ class QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest {
         mysql.setPassword(System.getenv("QUANT_MYSQL_PASSWORD"));
         dataSource = mysql;
         jdbc = new JdbcTemplate(dataSource);
+        deleteVerifierFacts();
         jdbc.update("DELETE FROM quant_strategy_position_state WHERE id IN (?, ?)", POSITION_STATE_ID, SHORT_POSITION_STATE_ID);
         jdbc.update("DELETE FROM quant_strategy_hedge_round WHERE id=?", ROUND_ID);
         jdbc.update("""
@@ -107,17 +116,35 @@ class QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest {
         var mybatisConfiguration = new MybatisConfiguration();
         mybatisConfiguration.addMapper(QuantStrategyPositionStateMapper.class);
         mybatisConfiguration.addMapper(QuantStrategyHedgeRoundMapper.class);
+        mybatisConfiguration.addMapper(QuantExecutionRecordMapper.class);
+        mybatisConfiguration.addMapper(QuantOrderMapper.class);
+        mybatisConfiguration.addMapper(StrategyOrderIntentMapper.class);
+        mybatisConfiguration.addMapper(StrategyFillAllocationMapper.class);
         mybatisConfiguration.setEnvironment(
             new Environment("mysql-test", new SpringManagedTransactionFactory(), dataSource));
-        var mapperResource = new ClassPathResource("mapper/quant/QuantStrategyPositionStateMapper.xml");
-        try (var mapperInput = mapperResource.getInputStream()) {
-            new XMLMapperBuilder(mapperInput, mybatisConfiguration, mapperResource.toString(),
-                mybatisConfiguration.getSqlFragments()).parse();
+        for (String mapperPath : new String[] {
+            "mapper/quant/QuantStrategyPositionStateMapper.xml",
+            "mapper/quant/QuantExecutionRecordMapper.xml",
+            "mapper/quant/StrategyOrderIntentMapper.xml",
+            "mapper/quant/StrategyFillAllocationMapper.xml"
+        }) {
+            var mapperResource = new ClassPathResource(mapperPath);
+            try (var mapperInput = mapperResource.getInputStream()) {
+                new XMLMapperBuilder(mapperInput, mybatisConfiguration, mapperResource.toString(),
+                    mybatisConfiguration.getSqlFragments()).parse();
+            }
         }
         var sessionFactory = new SqlSessionFactoryBuilder().build(mybatisConfiguration);
         var sqlSessionTemplate = new SqlSessionTemplate(sessionFactory);
         positions = new StrategyPositionStateService(sqlSessionTemplate.getMapper(QuantStrategyPositionStateMapper.class));
-        rounds = new QuantStrategyHedgeRoundService(sqlSessionTemplate.getMapper(QuantStrategyHedgeRoundMapper.class));
+        var roundMapper = sqlSessionTemplate.getMapper(QuantStrategyHedgeRoundMapper.class);
+        rounds = new QuantStrategyHedgeRoundService(roundMapper);
+        var realVerifier = new QuantStrategyHedgeCloseFactVerifier(
+            roundMapper, positions,
+            new ExecutionRecordService(sqlSessionTemplate.getMapper(QuantExecutionRecordMapper.class)),
+            sqlSessionTemplate.getMapper(QuantOrderMapper.class),
+            sqlSessionTemplate.getMapper(StrategyOrderIntentMapper.class),
+            sqlSessionTemplate.getMapper(StrategyFillAllocationMapper.class));
 
         var target = new QuantStrategyHedgeCloseSettlementCoordinator(verifier, positions, rounds);
         var proxyFactory = new ProxyFactory(target);
@@ -125,12 +152,89 @@ class QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest {
         proxyFactory.addAdvice(new TransactionInterceptor(
             new DataSourceTransactionManager(dataSource), new AnnotationTransactionAttributeSource()));
         coordinator = (QuantStrategyHedgeCloseSettlementCoordinator) proxyFactory.getProxy();
+
+        var realTarget = new QuantStrategyHedgeCloseSettlementCoordinator(realVerifier, positions, rounds);
+        var realProxyFactory = new ProxyFactory(realTarget);
+        realProxyFactory.setProxyTargetClass(true);
+        realProxyFactory.addAdvice(new TransactionInterceptor(
+            new DataSourceTransactionManager(dataSource), new AnnotationTransactionAttributeSource()));
+        realVerifierCoordinator = (QuantStrategyHedgeCloseSettlementCoordinator) realProxyFactory.getProxy();
     }
 
     @AfterEach
     void tearDown() {
+        deleteVerifierFacts();
         jdbc.update("DELETE FROM quant_strategy_position_state WHERE id IN (?, ?)", POSITION_STATE_ID, SHORT_POSITION_STATE_ID);
         jdbc.update("DELETE FROM quant_strategy_hedge_round WHERE id=?", ROUND_ID);
+    }
+
+    @Test
+    void realVerifierSettlesPartialCloseFromMySqlExecutionOrderIntentAndFillFacts() {
+        insertVerifierFacts("CONFIRMED");
+
+        var facts = realVerifierCoordinator.settle(ROUND_ID, "LONG");
+
+        assertEquals(new BigDecimal("2"), facts.executedQuantity());
+        assertEquals(new BigDecimal("8"), facts.remainingQuantity());
+        assertPositionState("OPEN", new BigDecimal("8"));
+        assertRoundState("OPEN", "OPEN", 5);
+    }
+
+    @Test
+    void realVerifierRejectsUnknownExecutionWithoutSettlingPosition() {
+        insertVerifierFacts("UNKNOWN");
+
+        assertThrows(IllegalStateException.class, () -> realVerifierCoordinator.settle(ROUND_ID, "LONG"));
+
+        assertPositionState("EXIT_PENDING", new BigDecimal("10"));
+        assertRoundState("CLOSING", "CLOSING", 4);
+    }
+
+    private void insertVerifierFacts(String executionStatus) {
+        jdbc.update("""
+            INSERT INTO quant_execution_record
+                (id, credential_id, strategy_id, strategy_instance_id, position_id,
+                 position_cycle_key, operation_type, symbol, idempotency_key, client_order_id,
+                 exchange_order_id, execution_status, exchange_order_status, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, 'CLOSE', ?, 'close-key-transaction',
+                    'close-client-transaction', ?, ?, 'CANCELED', UTC_TIMESTAMP(3), UTC_TIMESTAMP(3))
+            """, EXECUTION_ID, CREDENTIAL_ID, STRATEGY_ID, INSTANCE_ID, POSITION_ID,
+            "cycle-close-transaction", SYMBOL, ORDER_ID, executionStatus);
+        jdbc.update("""
+            INSERT INTO quant_order
+                (id, credential_id, strategy_id, strategy_instance_id, symbol, exchange_order_id,
+                 client_order_id, side, order_type, status, position_side, original_quantity,
+                 executed_quantity, close_position, idempotency_key, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, 'close-client-transaction', 'SELL', 'MARKET', 'CANCELED',
+                    'LONG', 4, 2, '0', 'close-order-key-transaction',
+                    UTC_TIMESTAMP(3), UTC_TIMESTAMP(3))
+            """, ORDER_ID, CREDENTIAL_ID, STRATEGY_ID, INSTANCE_ID, SYMBOL, ORDER_ID);
+        jdbc.update("""
+            INSERT INTO quant_strategy_order_intent
+                (credential_id, symbol, exchange_order_id, strategy_id, strategy_instance_id,
+                 position_side, fill_role, exchange_side, client_order_id, position_cycle_key)
+            VALUES (?, ?, ?, ?, ?, 'LONG', 'CLOSE', 'SELL',
+                    'close-client-transaction', 'cycle-close-transaction')
+            """, CREDENTIAL_ID, SYMBOL, ORDER_ID, STRATEGY_ID, INSTANCE_ID);
+        jdbc.update("""
+            INSERT INTO quant_strategy_fill_allocation
+                (credential_id, symbol, exchange_trade_id, exchange_order_id, strategy_id,
+                 strategy_instance_id, side, position_side, fill_role, position_cycle_key,
+                 allocated_qty, allocated_price, allocated_fee, allocated_fee_asset,
+                 realized_pnl, trade_time)
+            VALUES (?, ?, 998877665544333011, 998877665544333012, ?, ?, 'BUY',
+                    'LONG', 'OPEN', 'cycle-close-transaction', 10, 50000, 0, 'USDT', 0, UTC_TIMESTAMP(3)),
+                   (?, ?, 998877665544333013, ?, ?, ?, 'SELL',
+                    'LONG', 'CLOSE', 'cycle-close-transaction', 2, 50100, 0, 'USDT', 0, UTC_TIMESTAMP(3))
+            """, CREDENTIAL_ID, SYMBOL, STRATEGY_ID, INSTANCE_ID,
+            CREDENTIAL_ID, SYMBOL, ORDER_ID, STRATEGY_ID, INSTANCE_ID);
+    }
+
+    private void deleteVerifierFacts() {
+        jdbc.update("DELETE FROM quant_strategy_fill_allocation WHERE credential_id=? AND symbol=? AND exchange_trade_id IN (998877665544333011, 998877665544333013)", CREDENTIAL_ID, SYMBOL);
+        jdbc.update("DELETE FROM quant_strategy_order_intent WHERE credential_id=? AND symbol=? AND exchange_order_id=?", CREDENTIAL_ID, SYMBOL, ORDER_ID);
+        jdbc.update("DELETE FROM quant_order WHERE id=?", ORDER_ID);
+        jdbc.update("DELETE FROM quant_execution_record WHERE id=?", EXECUTION_ID);
     }
 
     @Test
