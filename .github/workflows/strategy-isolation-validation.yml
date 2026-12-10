@@ -110,6 +110,9 @@ jobs:
               exchange_trade_id BIGINT NOT NULL, exchange_order_id BIGINT NOT NULL,
               strategy_id BIGINT NOT NULL, strategy_instance_id BIGINT NOT NULL,
               side VARCHAR(8) NOT NULL,
+              position_side VARCHAR(8) NULL,
+              fill_role VARCHAR(8) NULL,
+              position_cycle_key VARCHAR(64) NULL,
               allocated_qty DECIMAL(20,8) NOT NULL,
               allocated_price DECIMAL(20,8) NOT NULL, allocated_fee DECIMAL(20,8) NOT NULL,
               allocated_fee_asset VARCHAR(20) NOT NULL, realized_pnl DECIMAL(20,8) NOT NULL,
@@ -123,7 +126,18 @@ jobs:
               strategy_instance_id BIGINT NOT NULL,
               symbol VARCHAR(32) NOT NULL,
               exchange_order_id BIGINT NOT NULL,
+              client_order_id VARCHAR(128) NOT NULL DEFAULT '',
+              side VARCHAR(10) NOT NULL DEFAULT 'BUY',
+              order_type VARCHAR(30) NOT NULL DEFAULT 'MARKET',
+              status VARCHAR(30) NOT NULL DEFAULT 'NEW',
+              position_side VARCHAR(20) NULL,
+              original_quantity DECIMAL(20,8) NOT NULL DEFAULT 0,
               executed_quantity DECIMAL(20,8) NOT NULL DEFAULT 0,
+              reduce_only CHAR(1) NULL,
+              close_position CHAR(1) NULL,
+              idempotency_key VARCHAR(128) NOT NULL DEFAULT '',
+              created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+              updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
               UNIQUE KEY uk_quant_order_exchange (credential_id,symbol,exchange_order_id)
           ) ENGINE=InnoDB;
           CREATE TABLE quant_strategy_fill_journal (
@@ -137,24 +151,6 @@ jobs:
               created_at DATETIME(3) NOT NULL, updated_at DATETIME(3) NOT NULL,
               UNIQUE KEY uk_strategy_fill_journal (credential_id,symbol,exchange_trade_id)
           ) ENGINE=InnoDB;
-          SQL
-          mysql --host=127.0.0.1 --user=root quantdb <<'SQL'
-          ALTER TABLE quant_strategy_fill_allocation
-              ADD COLUMN position_side VARCHAR(8) NULL,
-              ADD COLUMN fill_role VARCHAR(8) NULL,
-              ADD COLUMN position_cycle_key VARCHAR(64) NULL;
-          ALTER TABLE quant_order
-              ADD COLUMN client_order_id VARCHAR(128) NOT NULL DEFAULT '',
-              ADD COLUMN side VARCHAR(10) NOT NULL DEFAULT 'BUY',
-              ADD COLUMN order_type VARCHAR(30) NOT NULL DEFAULT 'MARKET',
-              ADD COLUMN status VARCHAR(30) NOT NULL DEFAULT 'NEW',
-              ADD COLUMN position_side VARCHAR(20) NULL,
-              ADD COLUMN original_quantity DECIMAL(20,8) NOT NULL DEFAULT 0,
-              ADD COLUMN reduce_only CHAR(1) NULL,
-              ADD COLUMN close_position CHAR(1) NULL,
-              ADD COLUMN idempotency_key VARCHAR(128) NOT NULL DEFAULT '',
-              ADD COLUMN created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-              ADD COLUMN updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP;
           SQL
           awk '/^CREATE TABLE `quant_execution_record`/ { copying=1 } copying { print } copying && /ROW_FORMAT = DYNAMIC;/ { found=1; exit } END { if (!found) exit 1 }' script/sql/quant/quant_db_表结构.sql | mysql --host=127.0.0.1 --user=root quantdb
           mysql --host=127.0.0.1 --user=root quantdb < script/sql/quant/V20261209_04__strategy_position_state_leg_key.sql
