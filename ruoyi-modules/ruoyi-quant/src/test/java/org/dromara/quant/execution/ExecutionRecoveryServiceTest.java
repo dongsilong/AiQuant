@@ -543,13 +543,14 @@ class ExecutionRecoveryServiceTest {
         credential.setRunMode("TESTNET");
         when(credentials.selectById(1L)).thenReturn(credential);
         when(gateway.queryOrder(any(), eq("BTCUSDT"), isNull(), eq("client-close-absence"))).thenReturn(null);
-        when(gateway.queryOrderHistory(any(), eq("BTCUSDT"), any(), eq(1000L))).thenReturn(List.of());
+        when(gateway.queryOrderHistoryComplete(any(), eq("BTCUSDT"), any(), eq(1000L))).thenReturn(List.of());
         when(gateway.queryOrders(any(), eq("BTCUSDT"))).thenReturn(List.of());
 
         var service = new ExecutionRecoveryService(records, credentials, gateway, recordService, ledger, new QuantProperties());
         service.recover();
 
-        verify(gateway).queryOrderHistory(any(), eq("BTCUSDT"), any(), eq(1000L));
+        verify(gateway).queryOrderHistoryComplete(any(), eq("BTCUSDT"), any(), eq(1000L));
+        verify(gateway, never()).queryOrderHistory(any(), any(), any(), any());
         verify(recordService, never()).recordVerifiedCloseAbsence(any(), anyString(), any());
         verify(recordService).markUnknown(eq(record), contains("90 秒"));
         verify(gateway, never()).placeOrder(any());
