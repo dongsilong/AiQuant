@@ -18,6 +18,9 @@ public interface StrategyFillAllocationMapper {
     /** Current/locking read for duplicate-key recovery under MySQL REPEATABLE READ. */
     Map<String, Object> getAllocationForUpdate(@Param("credentialId") Long credentialId, @Param("symbol") String symbol, @Param("tradeId") Long tradeId);
 
+    /** Read-only account-level cross-ledger integrity counts; does not classify unknown fills as external. */
+    Map<String, Object> auditAccountFillLedger(@Param("credentialId") Long credentialId);
+
     List<Map<String, Object>> findAllocationsByOrder(@Param("credentialId") Long credentialId,
                                                        @Param("symbol") String symbol,
                                                        @Param("orderId") Long orderId);
