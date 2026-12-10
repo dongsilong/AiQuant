@@ -1678,3 +1678,5 @@ jobs:
           test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.hedge.service.QuantStrategyHedgeRecoveryTransactionMySqlIntegrationTest.xml
           && test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.dualhedge.DualHedgeStrategyPluginContractTest.xml
           && test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.market.MarketStreamHubIsolationTest.xml
+          && test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.hedge.service.DualHedgeProtectionCoordinatorTest.xml
+          && test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.hedge.service.DualHedgeProtectionPositionResolverTest.xml
