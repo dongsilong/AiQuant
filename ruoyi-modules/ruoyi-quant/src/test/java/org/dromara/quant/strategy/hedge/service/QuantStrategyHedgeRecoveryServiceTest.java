@@ -3,6 +3,7 @@ package org.dromara.quant.strategy.hedge.service;
 import org.dromara.quant.execution.domain.QuantExecutionRecord;
 import org.dromara.quant.strategy.hedge.domain.QuantStrategyHedgeRound;
 import org.dromara.quant.strategy.hedge.mapper.QuantStrategyHedgeRoundMapper;
+import org.apache.ibatis.annotations.Select;
 import org.junit.jupiter.api.Test;
 
 import java.time.LocalDateTime;
@@ -20,6 +21,29 @@ class QuantStrategyHedgeRecoveryServiceTest {
     private final QuantStrategyHedgePositionLinkService positionLink = mock(QuantStrategyHedgePositionLinkService.class);
     private final QuantStrategyHedgeRecoveryService service =
         new QuantStrategyHedgeRecoveryService(roundMapper, executionLink, roundService, positionLink);
+
+    @Test
+    void recoveryRoundLookupMustUseTransactionalRowLock() throws Exception {
+        String sql = String.join(" ", QuantStrategyHedgeRoundMapper.class
+            .getDeclaredMethod("findByIdForUpdate", Long.class).getAnnotation(Select.class).value());
+
+        assertTrue(sql.toUpperCase(java.util.Locale.ROOT).contains("FOR UPDATE"));
+    }
+
+    @Test
+    void rejectsPartiallyFilledExchangeOrderWithoutAdvancingLegOrBindingPosition() {
+        var before = round(4, "LONG", "UNKNOWN", null);
+        when(roundMapper.findByIdForUpdate(10L)).thenReturn(before);
+        when(executionLink.attachConfirmedOrder(10L, "LONG", 4))
+            .thenReturn(execution("RECOVERED", "PARTIALLY_FILLED"));
+
+        assertThrows(QuantStrategyHedgeRecoveryService.RecoveryConflictException.class,
+            () -> service.recoverConfirmedOpenLeg(10L, "LONG"));
+
+        verify(roundService, never()).updateLegStatus(anyLong(), anyString(), anyString(), anyInt());
+        verify(roundMapper, never()).recoverLongLegOpen(anyLong(), anyLong(), anyInt(), any());
+        verify(positionLink, never()).attachConfirmedPosition(anyLong(), anyString(), anyInt());
+    }
 
     @Test
     void recoveredUnknownLongLegMustPassExactTerminalExecutionAndPositionBinding() {
