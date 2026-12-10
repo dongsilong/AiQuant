@@ -88,6 +88,8 @@ class TradeExecutionApplicationServiceTest {
         assertEquals(91L, command.reservedExecutionRecordId());
         assertEquals("claim-token", command.reservationClaimToken());
         assertEquals(7L, command.credentialRuntimeVersion());
+        assertEquals(44L, command.positionId());
+        assertEquals("hedge-cycle", command.positionCycleKey());
         verify(gateway).queryPositionMode(any());
     }
 }
