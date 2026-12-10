@@ -52,12 +52,8 @@ public class QuantStrategyHedgeCloseFactVerifier {
         boolean isLong = "LONG".equals(legKey);
         Long positionId = isLong ? round.getLongPositionId() : round.getShortPositionId();
         String legStatus = isLong ? round.getLongLegStatus() : round.getShortLegStatus();
-        String idempotencyKey = isLong ? round.getLongIdempotencyKey() : round.getShortIdempotencyKey();
-        String clientOrderId = isLong ? round.getLongClientOrderId() : round.getShortClientOrderId();
-        if (!"CLOSING".equals(legStatus) || positionId == null
-            || idempotencyKey == null || idempotencyKey.isBlank()
-            || clientOrderId == null || clientOrderId.isBlank()) {
-            throw conflict("轮次持仓腿缺少完整平仓身份");
+        if (!"CLOSING".equals(legStatus) || positionId == null) {
+            throw conflict("轮次持仓腿缺少有效平仓身份");
         }
 
         QuantStrategyPositionState position = positionStateService.findByInstanceForUpdate(round.getInstanceId(), legKey);
@@ -65,14 +61,16 @@ public class QuantStrategyHedgeCloseFactVerifier {
             || position.getPositionCycleKey() == null
             || !"EXIT_PENDING".equals(position.getStatus())
             || !"CLOSE".equals(position.getPendingAction())
-            || !idempotencyKey.equals(position.getPendingIdempotencyKey())
-            || !clientOrderId.equals(position.getPendingClientOrderId())
+            || position.getPendingIdempotencyKey() == null || position.getPendingIdempotencyKey().isBlank()
+            || position.getPendingClientOrderId() == null || position.getPendingClientOrderId().isBlank()
             || position.getPositionQty() == null || position.getPositionQty().signum() <= 0
             || Boolean.TRUE.equals(position.getRecoveryRequired())
             || Boolean.TRUE.equals(position.getUnsafeRecovery())) {
             throw conflict("持仓腿与待执行平仓意图不匹配或仍需恢复");
         }
 
+        String idempotencyKey = position.getPendingIdempotencyKey();
+        String clientOrderId = position.getPendingClientOrderId();
         QuantExecutionRecord execution = executionRecordService.findForUpdate(round.getCredentialId(), idempotencyKey);
         if (execution == null
             || !Objects.equals(execution.getCredentialId(), round.getCredentialId())
