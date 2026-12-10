@@ -672,7 +672,7 @@ jobs:
           fi
           mysql --host=127.0.0.1 --user=root quantdb -e "UPDATE quant_position_sync_fence SET snapshot_started_at=CURRENT_TIMESTAMP(6) WHERE credential_id=2"
           mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_fill_ledger_read_only_audit.sql > /tmp/quant-fill-ledger-audit-snapshot-in-progress.out
-          if ! awk -F '\\t' '$1 == "2" && $2 == "BTCUSDT" && $3 == "LONG" && $18+0 == 0 && $19 == "NULL" { found=1 } END { exit !found }' /tmp/quant-fill-ledger-audit-snapshot-in-progress.out; then
+          if ! awk -F '\t' '$1 == "2" && $2 == "BTCUSDT" && $3 == "LONG" && $18+0 == 0 && $19 == "NULL" { found=1 } END { exit !found }' /tmp/quant-fill-ledger-audit-snapshot-in-progress.out; then
             cat /tmp/quant-fill-ledger-audit-snapshot-in-progress.out
             echo "In-progress position snapshot must block the exchange-snapshot quantity delta"
             exit 2
