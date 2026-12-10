@@ -43,7 +43,7 @@ public class DualHedgeProtectionCoordinator {
         DualHedgeProtectionPositionResolver.ProtectionPosition facts;
         try {
             facts = positionResolver.requireProtectionPositionForRecovery(roundId, legKey);
-        } catch (RuntimeException ex) {
+        } catch (DualHedgeProtectionPositionResolver.PositionConflictException ex) {
             return false;
         }
 
