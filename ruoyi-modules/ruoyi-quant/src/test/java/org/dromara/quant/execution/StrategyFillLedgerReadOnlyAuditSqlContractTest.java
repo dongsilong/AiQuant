@@ -184,6 +184,9 @@ class StrategyFillLedgerReadOnlyAuditSqlContractTest {
         assertTrue(blockers.contains("ACTIVE_STATE_IDENTITY_OR_LIFECYCLE_BLOCKER"));
         assertTrue(blockers.contains("ALLOCATION_IDENTITY_OR_ROLE_BLOCKER"));
         assertTrue(blockers.contains("TRADE_WITHOUT_VERIFIED_ALLOCATION"));
+        assertTrue(blockers.contains("TRADE_OWNERSHIP_UNRESOLVED_NO_EXACT_ALLOCATION"));
+        assertTrue(blockers.contains("WHERE a.id IS NULL"));
+        assertFalse(blockers.contains("WHERE (t.strategy_id IS NOT NULL OR t.strategy_instance_id IS NOT NULL)"));
         assertTrue(blockers.contains("UNRESOLVED_RAW_FILL_JOURNAL"));
         assertTrue(blockers.contains("ONE_WAY_BOTH_POSITION_NOT_SIDE_COMPARABLE"));
         assertTrue(blockers.contains("WHERE UPPER(p.position_side)='BOTH'"));
