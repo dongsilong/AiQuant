@@ -73,6 +73,87 @@ class QuantOrderMapperTest {
     }
 
     @Test
+    void classifiesOrderFillDifferencesOnlyWhenTheExactSymbolHistoryIntervalCoversTheOrder() throws Exception {
+        var source = new DriverManagerDataSource(
+            "jdbc:h2:mem:quant_order_fill_coverage_" + UUID.randomUUID()
+                + ";MODE=MySQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE", "sa", "");
+        var jdbc = new JdbcTemplate(source);
+        jdbc.execute("""
+            CREATE TABLE quant_order (
+              id BIGINT PRIMARY KEY, credential_id BIGINT NOT NULL, symbol VARCHAR(32) NOT NULL,
+              exchange_order_id BIGINT, status VARCHAR(32) NOT NULL,
+              executed_quantity DECIMAL(20,8) NOT NULL,
+              exchange_created_at TIMESTAMP, updated_at TIMESTAMP NOT NULL
+            )
+            """);
+        jdbc.execute("""
+            CREATE TABLE quant_trade (
+              credential_id BIGINT NOT NULL, symbol VARCHAR(32) NOT NULL,
+              exchange_order_id BIGINT NOT NULL, quantity DECIMAL(20,8) NOT NULL
+            )
+            """);
+        jdbc.execute("""
+            CREATE TABLE quant_strategy_fill_sync_cursor (
+              credential_id BIGINT NOT NULL, symbol VARCHAR(32) NOT NULL,
+              last_complete_from TIMESTAMP NOT NULL, last_complete_to TIMESTAMP NOT NULL,
+              PRIMARY KEY (credential_id,symbol)
+            )
+            """);
+        jdbc.update("""
+            INSERT INTO quant_order
+              (id,credential_id,symbol,exchange_order_id,status,executed_quantity,exchange_created_at,updated_at)
+            VALUES
+              (1,10,'BTCUSDT',101,'FILLED',1.00000000,'2026-12-01 10:00:00','2026-12-01 10:05:00'),
+              (2,10,'ETHUSDT',102,'CANCELED',1.00000000,'2026-12-01 10:00:00','2026-12-01 10:05:00'),
+              (3,10,'SOLUSDT',103,'EXPIRED',1.00000000,'2026-12-01 10:00:00','2026-12-01 10:05:00'),
+              (4,10,'BNBUSDT',104,'PARTIALLY_FILLED',1.00000000,'2026-12-01 10:00:00','2026-12-01 10:05:00'),
+              (5,10,'XRPUSDT',NULL,'FILLED',1.00000000,'2026-12-01 10:00:00','2026-12-01 10:05:00'),
+              (6,10,'ADAUSDT',106,'FILLED',1.00000000,NULL,'2026-12-01 10:05:00'),
+              (7,10,'DOGEUSDT',107,'FILLED',1.00000000,'2026-12-01 10:00:00','2026-12-01 10:05:00'),
+              (8,11,'BTCUSDT',101,'FILLED',1.00000000,'2026-12-01 10:00:00','2026-12-01 10:05:00')
+            """);
+        jdbc.update("""
+            INSERT INTO quant_trade (credential_id,symbol,exchange_order_id,quantity)
+            VALUES
+              (10,'BTCUSDT',101,0.60000000),
+              (10,'ETHUSDT',102,0.60000000),
+              (10,'SOLUSDT',103,1.10000000),
+              (10,'BNBUSDT',104,0.60000000),
+              (10,'DOGEUSDT',107,1.00000000),
+              (11,'BTCUSDT',101,0.10000000)
+            """);
+        jdbc.update("""
+            INSERT INTO quant_strategy_fill_sync_cursor
+              (credential_id,symbol,last_complete_from,last_complete_to)
+            VALUES
+              (10,'BTCUSDT','2026-12-01 09:00:00','2026-12-01 11:00:00'),
+              (10,'ETHUSDT','2026-12-01 10:01:00','2026-12-01 11:00:00'),
+              (10,'SOLUSDT','2026-12-01 09:00:00','2026-12-01 11:00:00'),
+              (10,'BNBUSDT','2026-12-01 09:00:00','2026-12-01 11:00:00'),
+              (10,'DOGEUSDT','2026-12-01 09:00:00','2026-12-01 11:00:00')
+            """);
+
+        var configuration = new Configuration();
+        configuration.addMapper(QuantOrderMapper.class);
+        var factory = new SqlSessionFactoryBean();
+        factory.setDataSource(source);
+        factory.setConfiguration(configuration);
+        factory.setMapperLocations(new org.springframework.core.io.support.PathMatchingResourcePatternResolver()
+            .getResource("classpath:mapper/quant/QuantOrderMapper.xml"));
+        var mapper = new SqlSessionTemplate(Objects.requireNonNull(factory.getObject()))
+            .getMapper(QuantOrderMapper.class);
+
+        var audit = mapper.auditExecutedFillCoverage(10L);
+
+        assertEquals(1L, ((Number) audit.get("confirmed_missing_trade_quantity_count")).longValue());
+        assertEquals(1L, ((Number) audit.get("incomplete_history_count")).longValue());
+        assertEquals(1L, ((Number) audit.get("trade_quantity_exceeds_order_count")).longValue());
+        assertEquals(1L, ((Number) audit.get("nonterminal_order_count")).longValue());
+        assertEquals(2L, ((Number) audit.get("identity_incomplete_count")).longValue());
+        assertEquals(1L, ((Number) audit.get("exact_order_trade_quantity_count")).longValue());
+    }
+
+    @Test
     void locksOnlyTheExactCredentialSymbolAndExchangeOrder() throws Exception {
         var source = new DriverManagerDataSource(
             "jdbc:h2:mem:quant_order_lock_" + UUID.randomUUID()
