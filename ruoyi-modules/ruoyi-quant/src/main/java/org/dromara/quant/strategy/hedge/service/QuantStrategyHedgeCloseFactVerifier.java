@@ -1,0 +1,189 @@
+package org.dromara.quant.strategy.hedge.service;
+
+import lombok.RequiredArgsConstructor;
+import org.dromara.quant.execution.ExecutionRecordService;
+import org.dromara.quant.execution.StrategyOrderIntentMapper;
+import org.dromara.quant.execution.domain.QuantExecutionRecord;
+import org.dromara.quant.execution.mapper.StrategyFillAllocationMapper;
+import org.dromara.quant.order.domain.QuantOrder;
+import org.dromara.quant.order.mapper.QuantOrderMapper;
+import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
+import org.dromara.quant.runtime.service.StrategyPositionStateService;
+import org.dromara.quant.strategy.hedge.domain.QuantStrategyHedgeRound;
+import org.dromara.quant.strategy.hedge.mapper.QuantStrategyHedgeRoundMapper;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.math.BigDecimal;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+
+/**
+ * 双向策略平仓结算前的只读事实核验。任何事实不完整或互相冲突时均拒绝返回可结算数量。
+ */
+@Service
+@RequiredArgsConstructor
+public class QuantStrategyHedgeCloseFactVerifier {
+
+    private static final Set<String> TERMINAL_ORDER_STATUSES =
+        Set.of("FILLED", "CANCELED", "EXPIRED", "EXPIRED_IN_MATCH", "REJECTED");
+
+    private final QuantStrategyHedgeRoundMapper roundMapper;
+    private final StrategyPositionStateService positionStateService;
+    private final ExecutionRecordService executionRecordService;
+    private final QuantOrderMapper orderMapper;
+    private final StrategyOrderIntentMapper orderIntentMapper;
+    private final StrategyFillAllocationMapper fillAllocationMapper;
+
+    @Transactional(rollbackFor = Exception.class)
+    public VerifiedCloseFacts verify(Long roundId, String legKey) {
+        if (roundId == null || !("LONG".equals(legKey) || "SHORT".equals(legKey))) {
+            throw new IllegalArgumentException("双向策略平仓事实核验参数无效");
+        }
+
+        QuantStrategyHedgeRound round = roundMapper.findByIdForUpdate(roundId);
+        if (round == null || !"CLOSING".equals(round.getStatus())) {
+            throw conflict("轮次不存在或未处于平仓状态");
+        }
+
+        boolean isLong = "LONG".equals(legKey);
+        Long positionId = isLong ? round.getLongPositionId() : round.getShortPositionId();
+        String legStatus = isLong ? round.getLongLegStatus() : round.getShortLegStatus();
+        String idempotencyKey = isLong ? round.getLongIdempotencyKey() : round.getShortIdempotencyKey();
+        String clientOrderId = isLong ? round.getLongClientOrderId() : round.getShortClientOrderId();
+        Long linkedOrderId = isLong ? round.getLongOrderId() : round.getShortOrderId();
+        if (!"CLOSING".equals(legStatus) || positionId == null
+            || idempotencyKey == null || idempotencyKey.isBlank()
+            || clientOrderId == null || clientOrderId.isBlank()) {
+            throw conflict("轮次持仓腿缺少完整平仓身份");
+        }
+
+        QuantStrategyPositionState position = positionStateService.findByInstanceForUpdate(round.getInstanceId(), legKey);
+        if (position == null || !Objects.equals(positionId, position.getPositionId())
+            || position.getPositionCycleKey() == null
+            || !"EXIT_PENDING".equals(position.getStatus())
+            || !"CLOSE".equals(position.getPendingAction())
+            || !idempotencyKey.equals(position.getPendingIdempotencyKey())
+            || !clientOrderId.equals(position.getPendingClientOrderId())
+            || position.getPositionQty() == null || position.getPositionQty().signum() <= 0
+            || Boolean.TRUE.equals(position.getRecoveryRequired())
+            || Boolean.TRUE.equals(position.getUnsafeRecovery())) {
+            throw conflict("持仓腿与待执行平仓意图不匹配或仍需恢复");
+        }
+
+        QuantExecutionRecord execution = executionRecordService.findForUpdate(round.getCredentialId(), idempotencyKey);
+        if (execution == null
+            || !Objects.equals(execution.getCredentialId(), round.getCredentialId())
+            || !Objects.equals(execution.getStrategyId(), round.getStrategyId())
+            || !Objects.equals(execution.getStrategyInstanceId(), round.getInstanceId())
+            || !Objects.equals(execution.getSymbol(), round.getSymbol())
+            || !"CLOSE".equalsIgnoreCase(execution.getOperationType())
+            || !Objects.equals(execution.getPositionId(), positionId)
+            || !Objects.equals(execution.getPositionCycleKey(), position.getPositionCycleKey())
+            || !Objects.equals(execution.getIdempotencyKey(), idempotencyKey)
+            || !Objects.equals(execution.getClientOrderId(), clientOrderId)
+            || !Set.of("CONFIRMED", "RECOVERED").contains(upper(execution.getExecutionStatus()))
+            || !TERMINAL_ORDER_STATUSES.contains(upper(execution.getExchangeOrderStatus()))
+            || execution.getExchangeOrderId() == null || execution.getExchangeOrderId() <= 0) {
+            throw conflict("执行账本尚未终结或与持仓周期身份不一致");
+        }
+
+        Long exchangeOrderId = execution.getExchangeOrderId();
+        if (linkedOrderId != null && !linkedOrderId.equals(exchangeOrderId)) {
+            throw conflict("轮次绑定订单与执行账本订单不一致");
+        }
+        QuantOrder order = orderMapper.findByExchangeOrderForUpdate(
+            round.getCredentialId(), round.getSymbol(), exchangeOrderId);
+        String expectedExchangeSide = isLong ? "SELL" : "BUY";
+        if (order == null
+            || !Objects.equals(order.getCredentialId(), round.getCredentialId())
+            || !Objects.equals(order.getSymbol(), round.getSymbol())
+            || !Objects.equals(order.getExchangeOrderId(), exchangeOrderId)
+            || !Objects.equals(order.getStrategyId(), round.getStrategyId())
+            || !Objects.equals(order.getStrategyInstanceId(), round.getInstanceId())
+            || !Objects.equals(order.getClientOrderId(), clientOrderId)
+            || !expectedExchangeSide.equals(upper(order.getSide()))
+            || !Boolean.TRUE.equals(order.getReduceOnly())
+            || !upper(execution.getExchangeOrderStatus()).equals(upper(order.getStatus()))
+            || order.getOriginalQuantity() == null || order.getOriginalQuantity().signum() <= 0
+            || order.getExecutedQuantity() == null || order.getExecutedQuantity().signum() < 0
+            || order.getExecutedQuantity().compareTo(order.getOriginalQuantity()) > 0
+            || order.getExecutedQuantity().compareTo(position.getPositionQty()) > 0) {
+            throw conflict("本地订单事实与执行账本、持仓腿不一致");
+        }
+
+        Map<String, Object> intent = orderIntentMapper.find(round.getCredentialId(), round.getSymbol(), exchangeOrderId);
+        if (intent == null
+            || !sameId(intent.get("strategy_id"), round.getStrategyId())
+            || !sameId(intent.get("strategy_instance_id"), round.getInstanceId())
+            || !legKey.equals(intent.get("position_side"))
+            || !"CLOSE".equals(intent.get("fill_role"))
+            || !position.getPositionCycleKey().equals(intent.get("position_cycle_key"))
+            || !expectedExchangeSide.equals(intent.get("exchange_side"))
+            || !clientOrderId.equals(intent.get("client_order_id"))) {
+            throw conflict("不可变订单意图无法证明该订单属于当前持仓腿和周期");
+        }
+
+        List<Map<String, Object>> allocations = fillAllocationMapper.findAllocationsByOrder(
+            round.getCredentialId(), round.getSymbol(), exchangeOrderId);
+        BigDecimal allocatedQuantity = BigDecimal.ZERO;
+        for (Map<String, Object> allocation : allocations) {
+            if (!sameId(allocation.get("strategy_id"), round.getStrategyId())
+                || !sameId(allocation.get("strategy_instance_id"), round.getInstanceId())
+                || !Objects.equals(allocation.get("exchange_order_id"), exchangeOrderId)
+                || !legKey.equals(allocation.get("position_side"))
+                || !"CLOSE".equals(allocation.get("fill_role"))
+                || !position.getPositionCycleKey().equals(allocation.get("position_cycle_key"))
+                || !(allocation.get("allocated_qty") instanceof BigDecimal quantity)
+                || quantity.signum() <= 0) {
+                throw conflict("订单成交分配存在身份冲突或非法数量");
+            }
+            allocatedQuantity = allocatedQuantity.add((BigDecimal) allocation.get("allocated_qty"));
+        }
+        if (allocatedQuantity.compareTo(order.getExecutedQuantity()) != 0) {
+            throw conflict("订单累计成交量与不可变成交分配数量不一致");
+        }
+
+        Map<String, Object> cycle = fillAllocationMapper.summarizeHedgePositionCycleFills(
+            round.getCredentialId(), round.getStrategyId(), round.getInstanceId(), round.getSymbol(),
+            legKey, position.getPositionCycleKey());
+        if (cycle == null || number(cycle.get("invalid_role_count")) != 0
+            || !(cycle.get("open_qty") instanceof BigDecimal openQuantity)
+            || !(cycle.get("close_qty") instanceof BigDecimal closeQuantity)) {
+            throw conflict("持仓周期成交汇总缺失或包含非法开平仓角色");
+        }
+        BigDecimal remainingQuantity = openQuantity.subtract(closeQuantity);
+        BigDecimal expectedRemaining = position.getPositionQty().subtract(order.getExecutedQuantity());
+        if (remainingQuantity.signum() < 0 || expectedRemaining.signum() < 0
+            || remainingQuantity.compareTo(expectedRemaining) != 0) {
+            throw conflict("持仓周期成交净数量与当前持仓及本次平仓成交不一致");
+        }
+
+        return new VerifiedCloseFacts(roundId, legKey, positionId, position.getPositionCycleKey(),
+            exchangeOrderId, order.getExecutedQuantity(), remainingQuantity);
+    }
+
+    private static String upper(String value) {
+        return value == null ? "" : value.toUpperCase(Locale.ROOT);
+    }
+
+    private static boolean sameId(Object value, Long expected) {
+        return value instanceof Number number && Objects.equals(number.longValue(), expected);
+    }
+
+    private static long number(Object value) {
+        return value instanceof Number number ? number.longValue() : -1;
+    }
+
+    private static IllegalStateException conflict(String message) {
+        return new IllegalStateException("双向策略平仓事实核验失败，禁止结算：" + message);
+    }
+
+    public record VerifiedCloseFacts(Long roundId, String legKey, Long positionId, String positionCycleKey,
+                                     Long exchangeOrderId, BigDecimal executedQuantity,
+                                     BigDecimal remainingQuantity) {
+    }
+}
