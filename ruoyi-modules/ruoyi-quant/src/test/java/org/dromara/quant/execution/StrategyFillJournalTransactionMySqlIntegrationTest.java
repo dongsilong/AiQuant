@@ -24,6 +24,9 @@ import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.aop.framework.ProxyFactory;
+import org.springframework.transaction.annotation.AnnotationTransactionAttributeSource;
+import org.springframework.transaction.interceptor.TransactionInterceptor;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
@@ -219,6 +222,45 @@ class StrategyFillJournalTransactionMySqlIntegrationTest {
             .eq(QuantTrade::getExchangeTradeId, TRADE_ID));
         assertEquals(STRATEGY_ID, persistedTrade.getStrategyId());
         assertEquals(INSTANCE_ID, persistedTrade.getStrategyInstanceId());
+    }
+
+    @Test
+    void incompleteAllocationFactsCommitPendingJournalStatusInsideOuterTransaction() {
+        long pendingTradeId = TRADE_ID + 20;
+        long pendingOrderId = ORDER_ID + 20;
+        String pendingSymbol = "ETHUSDT";
+        jdbc.update("DELETE FROM quant_strategy_fill_journal WHERE credential_id=? AND symbol=? AND exchange_trade_id=?",
+            CREDENTIAL_ID, pendingSymbol, pendingTradeId);
+        var pendingOrder = new QuantOrder();
+        pendingOrder.setCredentialId(CREDENTIAL_ID);
+        pendingOrder.setStrategyId(STRATEGY_ID);
+        pendingOrder.setStrategyInstanceId(INSTANCE_ID);
+        pendingOrder.setExchangeOrderId(pendingOrderId);
+        pendingOrder.setSymbol(pendingSymbol);
+        pendingOrder.setClientOrderId(CLIENT_ORDER_ID + "-pending");
+        when(orders.selectOne(any())).thenReturn(pendingOrder);
+        var proxyFactory = new ProxyFactory(allocationService);
+        proxyFactory.addAdvice(new TransactionInterceptor(new DataSourceTransactionManager(dataSource),
+            new AnnotationTransactionAttributeSource()));
+        var proxiedAllocations = (StrategyFillAllocationService) proxyFactory.getProxy();
+        var service = new StrategyFillJournalService(journal, proxiedAllocations, orders, realTrades);
+        var incompleteFill = new ExchangeGateway.TradeSnapshot(pendingSymbol, pendingTradeId, pendingOrderId, "BUY",
+            new BigDecimal("0.0100000000"), new BigDecimal("100.0000000000"), null, null,
+            java.time.Instant.parse("2026-12-07T10:00:00Z"), null, "LONG");
+
+        String status = transaction.execute(tx -> service.attribute(incompleteFill, pendingOrder, CREDENTIAL_ID));
+
+        assertEquals("PENDING_FACTS", status);
+        assertEquals("PENDING_FACTS", jdbc.queryForObject("""
+            SELECT attribution_status FROM quant_strategy_fill_journal
+            WHERE credential_id=? AND symbol=? AND exchange_trade_id=?
+            """, String.class, CREDENTIAL_ID, pendingSymbol, pendingTradeId));
+        assertEquals(0, jdbc.queryForObject("""
+            SELECT COUNT(*) FROM quant_strategy_fill_allocation
+            WHERE credential_id=? AND symbol=? AND exchange_trade_id=?
+            """, Integer.class, CREDENTIAL_ID, pendingSymbol, pendingTradeId));
+        jdbc.update("DELETE FROM quant_strategy_fill_journal WHERE credential_id=? AND symbol=? AND exchange_trade_id=?",
+            CREDENTIAL_ID, pendingSymbol, pendingTradeId);
     }
 
     private void insertMainTrade() {
