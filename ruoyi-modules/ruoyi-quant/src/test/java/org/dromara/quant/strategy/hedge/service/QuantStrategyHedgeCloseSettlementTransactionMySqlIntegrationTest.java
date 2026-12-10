@@ -313,7 +313,7 @@ class QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest {
             """, POSITION_STATE_ID);
         jdbc.update("""
             UPDATE quant_strategy_hedge_round
-            SET long_leg_status='CLOSED'
+            SET long_leg_status='CLOSED', short_leg_status='CLOSING'
             WHERE id=?
             """, ROUND_ID);
         assertPositionState("CLOSED", BigDecimal.ZERO);
