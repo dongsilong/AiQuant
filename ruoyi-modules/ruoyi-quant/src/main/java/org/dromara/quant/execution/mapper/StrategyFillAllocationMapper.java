@@ -36,6 +36,10 @@ public interface StrategyFillAllocationMapper {
     Map<String, Object> summarizeVerifiedFills(@Param("credentialId") Long credentialId, @Param("strategyId") Long strategyId, @Param("instanceId") Long instanceId, @Param(
         "symbol") String symbol);
 
+    /** Count hedge allocations whose direction or cycle identity is missing/invalid for this strategy instance and symbol. */
+    long countUnattributedHedgeFills(@Param("credentialId") Long credentialId,
+        @Param("strategyId") Long strategyId, @Param("instanceId") Long instanceId, @Param("symbol") String symbol);
+
     /** Aggregate immutable fills for one exact hedge position cycle; invalid role facts remain visible to the caller. */
     Map<String, Object> summarizeHedgePositionCycleFills(@Param("credentialId") Long credentialId,
         @Param("strategyId") Long strategyId, @Param("instanceId") Long instanceId, @Param("symbol") String symbol,
