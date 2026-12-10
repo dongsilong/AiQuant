@@ -61,10 +61,10 @@ class OpenCapacityServiceTest {
 
         f.first.reserveBoth(longCommand(1L, 10L, 100L, "BTCUSDT", "dual-long", "TESTNET"), new BigDecimal("400"),
             shortCommand(1L, 10L, 100L, "BTCUSDT", "dual-short", "TESTNET"), new BigDecimal("400"),
-            List.of(), balance(1L, "1000", Set.of()), true);
+            List.of(), balance(1L, "1000", Set.of()), prepared(true));
         f.first.reserveBoth(longCommand(1L, 10L, 100L, "BTCUSDT", "dual-long", "TESTNET"), new BigDecimal("400"),
             shortCommand(1L, 10L, 100L, "BTCUSDT", "dual-short", "TESTNET"), new BigDecimal("400"),
-            List.of(), balance(1L, "1000", Set.of()), true);
+            List.of(), balance(1L, "1000", Set.of()), prepared(true));
 
         assertEquals(2, f.jdbc.queryForObject("SELECT COUNT(*) FROM quant_open_capacity WHERE status='RESERVED'", Integer.class));
         assertEquals(new BigDecimal("800.0000000000000000"),
@@ -80,7 +80,7 @@ class OpenCapacityServiceTest {
         assertThrows(OpenCapacityService.CapacityBlockedException.class, () -> f.first.reserveBoth(
             longCommand(1L, 10L, 100L, "BTCUSDT", "dual-long", "TESTNET"), BigDecimal.TEN,
             shortCommand(1L, 10L, 100L, "BTCUSDT", "dual-short", "TESTNET"), BigDecimal.TEN,
-            List.of(), balance(1L, "1000", Set.of()), true));
+            List.of(), balance(1L, "1000", Set.of()), prepared(true)));
 
         assertEquals(0, f.jdbc.queryForObject("SELECT COUNT(*) FROM quant_open_capacity", Integer.class));
     }
@@ -92,7 +92,7 @@ class OpenCapacityServiceTest {
         assertThrows(OpenCapacityService.CapacityBlockedException.class, () -> f.first.reserveBoth(
             longCommand(1L, 10L, 100L, "BTCUSDT", "dual-long", "TESTNET"), new BigDecimal("400"),
             shortCommand(1L, 10L, 100L, "BTCUSDT", "dual-short", "TESTNET"), new BigDecimal("400"),
-            List.of(), balance(1L, "700", Set.of()), true));
+            List.of(), balance(1L, "700", Set.of()), prepared(true)));
 
         assertEquals(0, f.jdbc.queryForObject("SELECT COUNT(*) FROM quant_open_capacity", Integer.class));
     }
@@ -102,16 +102,16 @@ class OpenCapacityServiceTest {
         Fixture f = fixture(2, 2);
         f.first.reserveBoth(longCommand(1L, 10L, 100L, "BTCUSDT", "dual-long", "TESTNET"), new BigDecimal("400"),
             shortCommand(1L, 10L, 100L, "BTCUSDT", "dual-short", "TESTNET"), new BigDecimal("400"),
-            List.of(), balance(1L, "1000", Set.of()), true);
+            List.of(), balance(1L, "1000", Set.of()), prepared(true));
 
         assertThrows(OpenCapacityService.CapacityBlockedException.class, () -> f.second.reserveBoth(
             longCommand(1L, 10L, 100L, "ETHUSDT", "dual-long", "TESTNET"), new BigDecimal("400"),
             shortCommand(1L, 10L, 100L, "ETHUSDT", "dual-short", "TESTNET"), new BigDecimal("400"),
-            List.of(), balance(1L, "1000", Set.of()), true));
+            List.of(), balance(1L, "1000", Set.of()), prepared(true)));
         assertThrows(OpenCapacityService.CapacityBlockedException.class, () -> f.second.reserveBoth(
             longCommand(1L, 10L, 100L, "BTCUSDT", "dual-long", "TESTNET"), new BigDecimal("500"),
             shortCommand(1L, 10L, 100L, "BTCUSDT", "dual-short", "TESTNET"), new BigDecimal("400"),
-            List.of(), balance(1L, "1000", Set.of()), true));
+            List.of(), balance(1L, "1000", Set.of()), prepared(true)));
 
         assertEquals(2, f.jdbc.queryForObject("SELECT COUNT(*) FROM quant_open_capacity WHERE status='RESERVED'", Integer.class));
     }
@@ -124,7 +124,7 @@ class OpenCapacityServiceTest {
         assertThrows(OpenCapacityService.CapacityBlockedException.class, () -> f.second.reserveBoth(
             longCommand(1L, 10L, 100L, "BTCUSDT", "dual-long", "TESTNET"), BigDecimal.TEN,
             shortCommand(1L, 10L, 100L, "BTCUSDT", "dual-short", "TESTNET"), BigDecimal.TEN,
-            List.of(), balance(1L, "1000", Set.of()), true));
+            List.of(), balance(1L, "1000", Set.of()), prepared(true)));
         assertEquals(1, f.jdbc.queryForObject("SELECT COUNT(*) FROM quant_open_capacity WHERE status='RESERVED'", Integer.class));
 
         assertThrows(OpenCapacityService.CapacityBlockedException.class, () -> f.second.reserveBoth(
