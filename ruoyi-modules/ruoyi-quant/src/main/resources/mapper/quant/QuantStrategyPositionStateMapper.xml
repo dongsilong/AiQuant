@@ -29,6 +29,22 @@ WHERE id=#{id} AND instance_id=#{instanceId} AND leg_key=#{legKey}
   AND version=#{version} AND status='OPEN' AND position_qty >= #{targetQuantity}
   AND pending_action IS NULL
   AND recovery_required='0' AND unsafe_recovery='0']]></update>
+    <update id="settleConfirmedHedgeLegClose" timeout="3"><![CDATA[
+UPDATE quant_strategy_position_state
+SET status=CASE WHEN #{remainingQuantity}=0 THEN 'CLOSED' ELSE 'OPEN' END,
+    position_qty=#{remainingQuantity},
+    pending_action=NULL, pending_idempotency_key=NULL,
+    pending_client_order_id=NULL, pending_order_id=NULL, pending_order_time=NULL,
+    updated_at=#{now}, version=version+1
+WHERE id=#{id} AND instance_id=#{instanceId} AND leg_key=#{legKey}
+  AND position_id=#{positionId} AND position_cycle_key=#{cycleKey}
+  AND version=#{version} AND status='EXIT_PENDING'
+  AND pending_action='CLOSE'
+  AND pending_idempotency_key=#{idempotencyKey}
+  AND pending_client_order_id=#{clientOrderId}
+  AND position_qty >= #{remainingQuantity}
+  AND #{remainingQuantity} >= 0
+]]></update>
     <update id="reserveManualClose" timeout="3"><![CDATA[UPDATE quant_strategy_position_state
 SET status='EXIT_PENDING', pending_action='MANUAL_CLOSE_RESERVED',
     pending_idempotency_key=#{key}, pending_client_order_id=#{clientOrderId},
