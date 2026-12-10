@@ -2093,16 +2093,19 @@ public class ProtectionOrderService {
                 if (verified.isEmpty()) {
                     return false;
                 }
-                QuantProtectionOrder keep = verified.stream().max((left, right) -> {
-                    int price = "SHORT".equalsIgnoreCase(position.getPositionSide())
-                        ? right.getStopPrice().compareTo(left.getStopPrice())
-                        : left.getStopPrice().compareTo(right.getStopPrice());
-                    if (price != 0) {
-                        return price;
-                    }
-                    int quantity = left.getQuantity().compareTo(right.getQuantity());
-                    return quantity != 0 ? quantity : Long.compare(left.getId(), right.getId());
-                }).orElseThrow();
+                boolean longSide = "LONG".equalsIgnoreCase(position.getPositionSide());
+                QuantProtectionOrder keep = verified.stream()
+                    .filter(candidate -> verified.stream().allMatch(other ->
+                        (longSide
+                            ? candidate.getStopPrice().compareTo(other.getStopPrice()) >= 0
+                            : candidate.getStopPrice().compareTo(other.getStopPrice()) <= 0)
+                            && candidate.getQuantity().compareTo(other.getQuantity()) >= 0))
+                    .min(java.util.Comparator.comparing(QuantProtectionOrder::getId))
+                    .orElse(null);
+                // 若止损价和覆盖数量互相冲突，不能安全推断应保留哪一张，必须人工/专门恢复流程处理。
+                if (keep == null) {
+                    return false;
+                }
                 for (QuantProtectionOrder candidate : verified) {
                     if (!candidate.getId().equals(keep.getId()) && !cancelOne(credentialId, candidate, live, true)) {
                         return false;
