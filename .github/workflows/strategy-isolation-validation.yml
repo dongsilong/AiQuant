@@ -138,6 +138,23 @@ jobs:
               UNIQUE KEY uk_strategy_fill_journal (credential_id,symbol,exchange_trade_id)
           ) ENGINE=InnoDB;
           SQL
+          ALTER TABLE quant_strategy_fill_allocation
+              ADD COLUMN position_side VARCHAR(8) NULL,
+              ADD COLUMN fill_role VARCHAR(8) NULL,
+              ADD COLUMN position_cycle_key VARCHAR(64) NULL;
+          ALTER TABLE quant_order
+              ADD COLUMN client_order_id VARCHAR(128) NOT NULL DEFAULT '',
+              ADD COLUMN side VARCHAR(10) NOT NULL DEFAULT 'BUY',
+              ADD COLUMN order_type VARCHAR(30) NOT NULL DEFAULT 'MARKET',
+              ADD COLUMN status VARCHAR(30) NOT NULL DEFAULT 'NEW',
+              ADD COLUMN position_side VARCHAR(20) NULL,
+              ADD COLUMN original_quantity DECIMAL(20,8) NOT NULL DEFAULT 0,
+              ADD COLUMN reduce_only CHAR(1) NULL,
+              ADD COLUMN close_position CHAR(1) NULL,
+              ADD COLUMN idempotency_key VARCHAR(128) NOT NULL DEFAULT '',
+              ADD COLUMN created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+              ADD COLUMN updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP;
+          awk '/^CREATE TABLE `quant_execution_record`/ { copying=1 } copying { print } copying && /ROW_FORMAT = DYNAMIC;/ { found=1; exit } END { if (!found) exit 1 }' script/sql/quant/quant_db_表结构.sql | mysql --host=127.0.0.1 --user=root quantdb
           mysql --host=127.0.0.1 --user=root quantdb < script/sql/quant/V20261209_04__strategy_position_state_leg_key.sql
           mysql --host=127.0.0.1 --user=root quantdb < script/sql/quant/V20261209_05__strategy_fill_order_lookup_index.sql
           mysql --host=127.0.0.1 --user=root quantdb < script/sql/quant/V20261209_05__strategy_fill_order_lookup_index.sql
