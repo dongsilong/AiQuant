@@ -180,8 +180,8 @@ class QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest {
 
         var facts = realVerifierCoordinator.settle(ROUND_ID, "LONG");
 
-        assertEquals(new BigDecimal("2"), facts.executedQuantity());
-        assertEquals(new BigDecimal("8"), facts.remainingQuantity());
+        assertEquals(0, new BigDecimal("2").compareTo(facts.executedQuantity()));
+        assertEquals(0, new BigDecimal("8").compareTo(facts.remainingQuantity()));
         assertPositionState("OPEN", new BigDecimal("8"));
         assertRoundState("OPEN", "OPEN", 5);
     }
