@@ -1,0 +1,112 @@
+package org.dromara.quant.strategy.hedge.service;
+
+import org.dromara.quant.runtime.service.StrategyPositionStateService;
+import org.dromara.quant.strategy.hedge.domain.QuantStrategyHedgeRound;
+import org.dromara.quant.strategy.hedge.mapper.QuantStrategyHedgeRoundMapper;
+import org.junit.jupiter.api.Test;
+
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
+
+class QuantStrategyHedgeCloseServiceTest {
+
+    private final QuantStrategyHedgeRoundMapper roundMapper = mock(QuantStrategyHedgeRoundMapper.class);
+    private final StrategyPositionStateService stateService = mock(StrategyPositionStateService.class);
+    private final QuantStrategyHedgeCloseService service = new QuantStrategyHedgeCloseService(roundMapper, stateService);
+
+    @Test
+    void beginsLongCloseWithoutChangingShortLeg() {
+        var round = round();
+        var closing = round();
+        closing.setStatus("CLOSING");
+        closing.setLongLegStatus("CLOSING");
+        closing.setVersion(5);
+        when(roundMapper.selectById(1L)).thenReturn(round, closing);
+        when(roundMapper.beginLongLegClose(eq(1L), eq(101L), eq(4), any())).thenReturn(1);
+
+        var result = service.beginLegClose(1L, "LONG", 101L, "long-cycle", new BigDecimal("0.5"),
+            "close-long", "client-long");
+
+        assertSame(closing, result);
+        verify(stateService).reserveHedgeLegClose(2L, "LONG", 101L, "long-cycle", new BigDecimal("0.5"),
+            "close-long", "client-long");
+        verify(roundMapper).beginLongLegClose(eq(1L), eq(101L), eq(4), any());
+        verify(roundMapper, never()).beginShortLegClose(anyLong(), anyLong(), anyInt(), any());
+    }
+
+    @Test
+    void beginsShortCloseWhenRoundIsAlreadyClosingForLongLeg() {
+        var round = round();
+        round.setStatus("CLOSING");
+        round.setLongLegStatus("CLOSING");
+        round.setVersion(5);
+        var closing = round();
+        closing.setShortLegStatus("CLOSING");
+        closing.setVersion(6);
+        when(roundMapper.selectById(1L)).thenReturn(round, closing);
+        when(roundMapper.beginShortLegClose(eq(1L), eq(102L), eq(5), any())).thenReturn(1);
+
+        var result = service.beginLegClose(1L, "SHORT", 102L, "short-cycle", BigDecimal.ONE,
+            "close-short", "client-short");
+
+        assertSame(closing, result);
+        verify(stateService).reserveHedgeLegClose(2L, "SHORT", 102L, "short-cycle", BigDecimal.ONE,
+            "close-short", "client-short");
+        verify(roundMapper).beginShortLegClose(eq(1L), eq(102L), eq(5), any());
+        verify(roundMapper, never()).beginLongLegClose(anyLong(), anyLong(), anyInt(), any());
+    }
+
+    @Test
+    void sameLegCloseRetryReusesPendingIntentWithoutAdvancingRoundAgain() {
+        var round = round();
+        round.setStatus("CLOSING");
+        round.setLongLegStatus("CLOSING");
+        when(roundMapper.selectById(1L)).thenReturn(round);
+
+        assertSame(round, service.beginLegClose(1L, "LONG", 101L, "long-cycle", BigDecimal.ONE,
+            "close-long", "client-long"));
+
+        verify(stateService).reserveHedgeLegClose(2L, "LONG", 101L, "long-cycle", BigDecimal.ONE,
+            "close-long", "client-long");
+        verify(roundMapper, never()).beginLongLegClose(anyLong(), anyLong(), anyInt(), any());
+        verify(roundMapper, never()).beginShortLegClose(anyLong(), anyLong(), anyInt(), any());
+    }
+
+    @Test
+    void rejectsMismatchedPositionBeforeReservingClose() {
+        when(roundMapper.selectById(1L)).thenReturn(round());
+
+        assertThrows(IllegalStateException.class, () -> service.beginLegClose(1L, "SHORT", 101L, "long-cycle",
+            BigDecimal.ONE, "close-short", "client-short"));
+
+        verifyNoInteractions(stateService);
+        verify(roundMapper, never()).beginLongLegClose(anyLong(), anyLong(), anyInt(), any());
+        verify(roundMapper, never()).beginShortLegClose(anyLong(), anyLong(), anyInt(), any());
+    }
+
+    @Test
+    void rejectsInvalidIdentityBeforeDatabaseAccess() {
+        assertThrows(IllegalArgumentException.class, () -> service.beginLegClose(1L, "BOTH", 101L, "cycle",
+            BigDecimal.ONE, "key", "client"));
+        verifyNoInteractions(roundMapper, stateService);
+    }
+
+    private QuantStrategyHedgeRound round() {
+        var round = new QuantStrategyHedgeRound();
+        round.setId(1L);
+        round.setInstanceId(2L);
+        round.setCredentialId(3L);
+        round.setSymbol("BTCUSDT");
+        round.setStatus("OPEN");
+        round.setLongLegStatus("OPEN");
+        round.setShortLegStatus("OPEN");
+        round.setLongPositionId(101L);
+        round.setShortPositionId(102L);
+        round.setVersion(4);
+        round.setUpdatedAt(LocalDateTime.now());
+        return round;
+    }
+}
