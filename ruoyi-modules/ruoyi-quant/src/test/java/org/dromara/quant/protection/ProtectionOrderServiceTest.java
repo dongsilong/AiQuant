@@ -2680,6 +2680,34 @@ class ProtectionOrderServiceTest {
     }
 
     @Test
+    void duplicateHardStopsWithConflictingCoverageAreNotAutomaticallyPruned() {
+        position.setProtectionCycleKey("cycle-a");
+        QuantProtectionOrder tighterButSmaller = order();
+        tighterButSmaller.setProtectionType("HARD_STOP");
+        tighterButSmaller.setPositionCycleKey("cycle-a");
+        tighterButSmaller.setQuantity(new BigDecimal("0.5"));
+        tighterButSmaller.setStopPrice(new BigDecimal("100"));
+        QuantProtectionOrder widerButLooser = order();
+        widerButLooser.setId(9L);
+        widerButLooser.setClientOrderId("QHARD_second");
+        widerButLooser.setProtectionType("HARD_STOP");
+        widerButLooser.setPositionCycleKey("cycle-a");
+        widerButLooser.setQuantity(BigDecimal.ONE);
+        widerButLooser.setStopPrice(new BigDecimal("99"));
+        when(mapper.selectList(any())).thenReturn(List.of(tighterButSmaller, widerButLooser));
+        when(gateway.queryProtectionOrder(any(), any(), any(), any(), any())).thenAnswer(call -> {
+            String clientOrderId = call.getArgument(2);
+            return clientOrderId.equals(tighterButSmaller.getClientOrderId())
+                ? snapshot(tighterButSmaller, 55L, "NEW", BigDecimal.ZERO)
+                : snapshot(widerButLooser, 56L, "NEW", BigDecimal.ZERO);
+        });
+
+        assertFalse(service.reconcileDuplicateHardStops(1L, position, true));
+
+        verify(gateway, never()).cancelProtectionOrder(any());
+    }
+
+    @Test
     void duplicateHardStopCleanupRejectsCrossCycleOrderBeforeExchangeAccess() {
         position.setProtectionCycleKey("cycle-a");
         QuantProtectionOrder wrongCycle = order();
