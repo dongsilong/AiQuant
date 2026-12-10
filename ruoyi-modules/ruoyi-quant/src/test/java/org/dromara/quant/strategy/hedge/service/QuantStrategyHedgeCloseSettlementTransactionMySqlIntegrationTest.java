@@ -77,13 +77,14 @@ class QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest {
         positions = mock(StrategyPositionStateService.class);
         doAnswer(invocation -> {
             BigDecimal remaining = invocation.getArgument(6);
-            jdbc.update("""
+            int updated = jdbc.update("""
                 UPDATE quant_strategy_position_state
                 SET status=?, position_qty=?, updated_at=UTC_TIMESTAMP(3)
                 WHERE id=? AND instance_id=? AND position_id=? AND position_cycle_key=?
-                  AND status='EXIT_PENDING' AND direction='LONG'
+                  AND leg_key='LONG' AND status='EXIT_PENDING'
                 """, remaining.signum() == 0 ? "CLOSED" : "OPEN", remaining,
                 POSITION_STATE_ID, invocation.getArgument(0), invocation.getArgument(2), invocation.getArgument(3));
+            assertEquals(1, updated, "LONG 持仓腿必须恰好更新一行");
             return new QuantStrategyPositionState();
         }).when(positions).settleConfirmedHedgeLegClose(
             anyLong(), anyString(), anyLong(), anyString(), anyString(), anyString(), any(BigDecimal.class));
