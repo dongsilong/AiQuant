@@ -297,7 +297,7 @@ class BinanceGatewayAdapterTest {
         var queried = new java.util.ArrayList<String>();
         var result = BinanceGatewayAdapter.collectCompleteTradeHistory(0L, sevenDays, (start, end) -> {
             queried.add(start + ":" + end);
-            return List.of(trade(start + 1, "BUY"));
+            return List.of(trade(end, "BUY"));
         });
 
         assertTrue(result.complete());
