@@ -622,7 +622,7 @@ class TradingReconciliationTransactionTest {
             reconciliation.reconcileCredential(credential(), 24);
 
             var advancedTo = org.mockito.ArgumentCaptor.forClass(java.time.LocalDateTime.class);
-            verify(fillCursorService).advanceInterval(eq(1L), eq("BTCUSDT"), advancedTo.capture());
+            verify(fillCursorService).advanceInterval(eq(1L), eq("BTCUSDT"), any(java.time.LocalDateTime.class), advancedTo.capture());
             assertEquals(cursor.plusDays(6), advancedTo.getValue());
             var record = org.mockito.ArgumentCaptor.forClass(org.dromara.quant.reconcile.domain.QuantReconcileRecord.class);
             verify(records).insert(record.capture());
@@ -1089,8 +1089,8 @@ class TradingReconciliationTransactionTest {
 
         assertThrows(IllegalStateException.class, () -> service().reconcileCredential(credential(), 24));
 
-        verify(fillCursorService).advanceInterval(eq(1L), eq("BTCUSDT"), any(java.time.LocalDateTime.class));
-        verify(fillCursorService, never()).advanceInterval(eq(1L), eq("ETHUSDT"), any(java.time.LocalDateTime.class));
+        verify(fillCursorService).advanceInterval(eq(1L), eq("BTCUSDT"), any(java.time.LocalDateTime.class), any(java.time.LocalDateTime.class));
+        verify(fillCursorService, never()).advanceInterval(eq(1L), eq("ETHUSDT"), any(java.time.LocalDateTime.class), any(java.time.LocalDateTime.class));
         var persistedOrder = org.mockito.ArgumentCaptor.forClass(org.dromara.quant.order.domain.QuantOrder.class);
         verify(orders, times(1)).insert(persistedOrder.capture());
         assertEquals("BTCUSDT", persistedOrder.getValue().getSymbol());
@@ -1110,7 +1110,7 @@ class TradingReconciliationTransactionTest {
         assertThrows(org.dromara.quant.exchange.ExchangeMarketPort.RequestDeferredException.class,
             () -> service().reconcileCredential(credential(), 24));
 
-        verify(fillCursorService).advanceInterval(eq(1L), eq("BTCUSDT"), any(java.time.LocalDateTime.class));
+        verify(fillCursorService).advanceInterval(eq(1L), eq("BTCUSDT"), any(java.time.LocalDateTime.class), any(java.time.LocalDateTime.class));
         var record = org.mockito.ArgumentCaptor.forClass(org.dromara.quant.reconcile.domain.QuantReconcileRecord.class);
         verify(records).insert(record.capture());
         assertTrue(record.getValue().getDetailJson().contains("\"historyOrdersSyncDeferred\":true"));
@@ -1219,7 +1219,7 @@ class TradingReconciliationTransactionTest {
             assertTrue(TransactionSynchronizationManager.isActualTransactionActive(),
                 "manual fill cursor must advance in the same transaction as persisted fills");
             return null;
-        }).when(fillCursorService).advanceInterval(eq(1L), eq("BTCUSDT"), any(java.time.LocalDateTime.class));
+        }).when(fillCursorService).advanceInterval(eq(1L), eq("BTCUSDT"), any(java.time.LocalDateTime.class), any(java.time.LocalDateTime.class));
         when(orders.selectOne(any())).thenReturn(null);
         when(orders.insert(any(org.dromara.quant.order.domain.QuantOrder.class))).thenReturn(1);
 
@@ -1235,7 +1235,7 @@ class TradingReconciliationTransactionTest {
         verify(historyLease).assertOwnedForCommit();
         verify(gateway, atLeast(13)).queryTrades(any(), eq("BTCUSDT"), any());
         verify(gateway, never()).queryTradesByOrder(any(), any(), any(), any(), any());
-        verify(fillCursorService).advanceInterval(eq(1L), eq("BTCUSDT"), any(java.time.LocalDateTime.class));
+        verify(fillCursorService).advanceInterval(eq(1L), eq("BTCUSDT"), any(java.time.LocalDateTime.class), any(java.time.LocalDateTime.class));
     }
 
     @Test
@@ -1289,7 +1289,7 @@ class TradingReconciliationTransactionTest {
 
         service().syncTradingData(credential(), "BTCUSDT");
 
-        verify(fillCursorService, never()).advanceInterval(eq(1L), eq("BTCUSDT"), any(java.time.LocalDateTime.class));
+        verify(fillCursorService, never()).advanceInterval(eq(1L), eq("BTCUSDT"), any(java.time.LocalDateTime.class), any(java.time.LocalDateTime.class));
     }
 
     @Test
