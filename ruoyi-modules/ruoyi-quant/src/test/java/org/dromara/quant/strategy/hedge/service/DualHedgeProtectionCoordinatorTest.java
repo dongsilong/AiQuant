@@ -187,8 +187,6 @@ class DualHedgeProtectionCoordinatorTest {
 
         verify(protectionService).ensureMarginHardStop(3L, longPosition, new BigDecimal("0.03"), true);
         verify(stateService).updateProtectionRecoveryState(21L, true, false);
-        verify(protectionService, never()).ensureMarginHardStop(
-            anyLong(), any(QuantPosition.class), any(BigDecimal.class), anyBoolean());
     }
 
     @Test
