@@ -24,6 +24,9 @@ public interface QuantOrderMapper extends BaseMapperPlus<QuantOrder, QuantOrder>
     /** Distinct symbols already known to this credential, including symbols whose positions are now closed. */
     java.util.List<String> selectHistoricalSymbolsByCredential(@Param("credentialId") Long credentialId);
 
+    /** Read-only comparison of persisted cumulative order fills against account trade rows. */
+    java.util.Map<String, Object> auditExecutedFillQuantities(@Param("credentialId") Long credentialId);
+
     int claimPostFillBalanceSnapshot(@Param("id") Long id, @Param("requestedAt") java.time.LocalDateTime requestedAt, @Param("fillTime") java.time.LocalDateTime fillTime);
 
     int savePostFillBalanceSnapshot(@Param("id") Long id, @Param("balance") java.math.BigDecimal balance, @Param("observedAt") java.time.LocalDateTime observedAt);
