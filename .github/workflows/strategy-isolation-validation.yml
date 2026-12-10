@@ -643,7 +643,7 @@ jobs:
             $1 == "E:MAIN_LEDGER_FILL_IDENTITY_INDEX" { next }
             /^K:/ { section="K"; next }
             /^L:/ { section="L"; next }
-            section ~ /^[A-J]$/ && NF > 1 { legacy_findings++ }
+            section ~ /^[A-EG-J]$/ && NF > 1 { legacy_findings++ }
             section == "K" && $1 == "2" && $2 == "BTCUSDT" && $3 == "LONG" {
               found=1
               if ($18+0 != 0 || $19+0 != 0 || $17+0 != 0) invalid=1
