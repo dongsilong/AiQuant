@@ -59,6 +59,31 @@ class QuantStrategyHedgeCloseFactVerifierTest {
     }
 
     @Test
+    void blocksOrderWithoutExactHedgePositionSide() {
+        stubBase("CONFIRMED", new BigDecimal("2"));
+        when(orders.findByExchangeOrderForUpdate(10L, "BTCUSDT", 500L)).thenAnswer(invocation -> {
+            QuantOrder order = new QuantOrder();
+            order.setCredentialId(10L);
+            order.setSymbol("BTCUSDT");
+            order.setExchangeOrderId(500L);
+            order.setStrategyId(20L);
+            order.setStrategyInstanceId(30L);
+            order.setClientOrderId("client-close");
+            order.setSide("SELL");
+            order.setPositionSide("BOTH");
+            order.setReduceOnly(true);
+            order.setStatus("CANCELED");
+            order.setOriginalQuantity(new BigDecimal("4"));
+            order.setExecutedQuantity(new BigDecimal("2"));
+            return order;
+        });
+
+        assertThrows(IllegalStateException.class, () -> verifier.verify(1L, "LONG"));
+
+        verifyNoInteractions(intents, allocations);
+    }
+
+    @Test
     void blocksWhenOrderExecutedQuantityDiffersFromAllocatedFills() {
         stubBase("CONFIRMED", new BigDecimal("1"));
 
