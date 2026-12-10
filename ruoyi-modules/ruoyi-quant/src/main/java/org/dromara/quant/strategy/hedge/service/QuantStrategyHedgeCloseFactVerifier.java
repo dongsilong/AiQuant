@@ -3,6 +3,7 @@ package org.dromara.quant.strategy.hedge.service;
 import lombok.RequiredArgsConstructor;
 import org.dromara.quant.execution.ExecutionRecordService;
 import org.dromara.quant.execution.StrategyOrderIntentMapper;
+import org.dromara.quant.execution.StrategyFillJournalService;
 import org.dromara.quant.execution.domain.QuantExecutionRecord;
 import org.dromara.quant.execution.mapper.StrategyFillAllocationMapper;
 import org.dromara.quant.order.domain.QuantOrder;
@@ -37,6 +38,7 @@ public class QuantStrategyHedgeCloseFactVerifier {
     private final QuantOrderMapper orderMapper;
     private final StrategyOrderIntentMapper orderIntentMapper;
     private final StrategyFillAllocationMapper fillAllocationMapper;
+    private final StrategyFillJournalService fillJournal;
 
     @Transactional(rollbackFor = Exception.class)
     public VerifiedCloseFacts verify(Long roundId, String legKey) {
@@ -120,6 +122,10 @@ public class QuantStrategyHedgeCloseFactVerifier {
             || !expectedExchangeSide.equals(intent.get("exchange_side"))
             || !clientOrderId.equals(intent.get("client_order_id"))) {
             throw conflict("不可变订单意图无法证明该订单属于当前持仓腿和周期");
+        }
+
+        if (fillJournal.countUnresolved(round.getCredentialId(), round.getSymbol()) > 0) {
+            throw conflict("账户交易对仍存在未完成归属核验的原始成交，不能证明当前持仓周期成交汇总完整");
         }
 
         List<Map<String, Object>> allocations = fillAllocationMapper.findAllocationsByOrder(
