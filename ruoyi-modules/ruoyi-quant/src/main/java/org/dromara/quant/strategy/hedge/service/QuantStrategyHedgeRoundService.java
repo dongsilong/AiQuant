@@ -110,6 +110,20 @@ public class QuantStrategyHedgeRoundService {
         return left == null ? right == null : right != null && left.compareTo(right) == 0;
     }
 
+    /**
+     * 第一条腿发送前，原子地将轮次及 LONG/SHORT 两腿推进为 OPENING/DISPATCHING。
+     * 更新条件同时核验两腿身份完整且互相独立；CAS 失败时不允许开始派单。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void beginOpeningDispatch(Long roundId, Integer expectedVersion) {
+        if (roundId == null || expectedVersion == null || expectedVersion < 0) {
+            throw new IllegalArgumentException("双向开仓共同派发准备参数无效");
+        }
+        if (mapper.beginOpeningDispatch(roundId, expectedVersion, LocalDateTime.now()) != 1) {
+            throw new RoundConflictException(roundId);
+        }
+    }
+
     @Transactional(rollbackFor = Exception.class)
     public void transition(Long roundId, String expectedStatus, String newStatus, Integer expectedVersion) {
         if (roundId == null || expectedVersion == null || !ROUND_STATUSES.contains(expectedStatus)
