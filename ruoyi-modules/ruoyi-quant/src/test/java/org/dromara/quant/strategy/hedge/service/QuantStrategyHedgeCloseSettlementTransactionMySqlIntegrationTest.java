@@ -55,8 +55,8 @@ class QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest {
         jdbc.update("""
             INSERT INTO quant_strategy_position_state
                 (id, instance_id, position_id, position_cycle_key, direction, status,
-                 position_qty, recovery_required, unsafe_recovery, updated_at, leg_key)
-            VALUES (?, ?, ?, ?, 'LONG', 'EXIT_PENDING', 10, '0', '0', UTC_TIMESTAMP(3), 'LONG')
+                 position_qty, recovery_required, unsafe_recovery, updated_at)
+            VALUES (?, ?, ?, ?, 'LONG', 'EXIT_PENDING', 10, '0', '0', UTC_TIMESTAMP(3))
             """, POSITION_STATE_ID, INSTANCE_ID, POSITION_ID, "cycle-close-transaction");
         jdbc.update("""
             INSERT INTO quant_strategy_hedge_round
@@ -81,7 +81,7 @@ class QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest {
                 UPDATE quant_strategy_position_state
                 SET status=?, position_qty=?, updated_at=UTC_TIMESTAMP(3)
                 WHERE id=? AND instance_id=? AND position_id=? AND position_cycle_key=?
-                  AND status='EXIT_PENDING' AND leg_key='LONG'
+                  AND status='EXIT_PENDING' AND direction='LONG'
                 """, remaining.signum() == 0 ? "CLOSED" : "OPEN", remaining,
                 POSITION_STATE_ID, invocation.getArgument(0), invocation.getArgument(2), invocation.getArgument(3));
             return new QuantStrategyPositionState();
