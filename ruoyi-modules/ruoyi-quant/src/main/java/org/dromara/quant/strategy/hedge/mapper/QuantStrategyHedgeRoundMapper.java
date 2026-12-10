@@ -14,6 +14,14 @@ import java.time.LocalDateTime;
  */
 @Mapper
 public interface QuantStrategyHedgeRoundMapper extends BaseMapper<QuantStrategyHedgeRound> {
+    /** 在调用方事务内锁定指定轮次，供双腿平仓结算协调使用。 */
+    @Select("""
+        SELECT * FROM quant_strategy_hedge_round
+        WHERE id = #{roundId}
+        FOR UPDATE
+        """)
+    QuantStrategyHedgeRound findByIdForUpdate(@Param("roundId") Long roundId);
+
     /** 查询指定实例尚未结束的轮次；只读，不推进轮次或订单状态。 */
     @Select("""
         SELECT * FROM quant_strategy_hedge_round
