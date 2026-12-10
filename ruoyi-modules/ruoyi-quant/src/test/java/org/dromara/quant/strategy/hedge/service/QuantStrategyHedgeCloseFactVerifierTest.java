@@ -181,6 +181,7 @@ class QuantStrategyHedgeCloseFactVerifierTest {
         order.setStatus("CANCELED");
         order.setOriginalQuantity(new BigDecimal("4"));
         order.setExecutedQuantity(new BigDecimal("2"));
+        order.setUpdatedAt(java.time.LocalDateTime.of(2026, 12, 10, 12, 0));
         when(orders.findByExchangeOrderForUpdate(10L, "BTCUSDT", 500L)).thenReturn(order);
 
         when(intents.find(10L, "BTCUSDT", 500L)).thenReturn(Map.of(
