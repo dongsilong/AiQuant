@@ -25,7 +25,8 @@ class QuantStrategyHedgeCloseServiceTest {
         closing.setStatus("CLOSING");
         closing.setLongLegStatus("CLOSING");
         closing.setVersion(5);
-        when(roundMapper.findByIdForUpdate(1L)).thenReturn(round);\n        when(roundMapper.selectById(1L)).thenReturn(closing);
+        when(roundMapper.findByIdForUpdate(1L)).thenReturn(round);
+        when(roundMapper.selectById(1L)).thenReturn(closing);
         when(roundMapper.beginLongLegClose(eq(1L), eq(101L), eq(4), any())).thenReturn(1);
 
         var result = service.beginLegClose(1L, "LONG", 101L, "long-cycle", new BigDecimal("0.5"),
@@ -48,7 +49,8 @@ class QuantStrategyHedgeCloseServiceTest {
         closing.setStatus("CLOSING");
         closing.setShortLegStatus("CLOSING");
         closing.setVersion(6);
-        when(roundMapper.findByIdForUpdate(1L)).thenReturn(round);\n        when(roundMapper.selectById(1L)).thenReturn(closing);
+        when(roundMapper.findByIdForUpdate(1L)).thenReturn(round);
+        when(roundMapper.selectById(1L)).thenReturn(closing);
         when(roundMapper.beginShortLegClose(eq(1L), eq(102L), eq(5), any())).thenReturn(1);
 
         var result = service.beginLegClose(1L, "SHORT", 102L, "short-cycle", BigDecimal.ONE,
