@@ -54,7 +54,7 @@ class StrategyFillLedgerReadOnlyAuditSqlContractTest {
         }
 
         long auditResultSets = statements.stream()
-            .filter(statement -> statement.matches("(?is)^SELECT\\b[\\s\\S]*"))
+            .filter(statement -> statement.matches("(?is)^(?:SELECT|WITH)\\b[\\s\\S]*"))
             .filter(statement -> !statement.matches("(?is)^SELECT\\s+'[A-J]:[^']+'\\s+AS\\s+audit_section$"))
             .count();
         assertEquals(12, auditResultSets, "audit must keep its twelve independently reviewable result sets");
