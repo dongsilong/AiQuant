@@ -1,6 +1,101 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="org.dromara.quant.execution.mapper.StrategyFillAllocationMapper">
+    <select id="auditAccountFillLedger" resultType="map" timeout="3"><![CDATA[
+SELECT
+  (SELECT COUNT(*)
+   FROM quant_strategy_fill_allocation a
+   LEFT JOIN quant_trade t
+     ON t.credential_id=a.credential_id
+    AND t.symbol=a.symbol
+    AND t.exchange_trade_id=a.exchange_trade_id
+   WHERE a.credential_id=#{credentialId}
+     AND t.id IS NULL) AS allocation_without_trade_count,
+  (SELECT COUNT(*)
+   FROM quant_strategy_fill_allocation a
+   JOIN quant_trade t
+     ON t.credential_id=a.credential_id
+    AND t.symbol=a.symbol
+    AND t.exchange_trade_id=a.exchange_trade_id
+   WHERE a.credential_id=#{credentialId}
+     AND (
+       NOT (a.exchange_order_id <=> t.exchange_order_id)
+       OR NOT (a.strategy_id <=> t.strategy_id)
+       OR NOT (a.strategy_instance_id <=> t.strategy_instance_id)
+       OR NOT (UPPER(a.side) <=> UPPER(t.side))
+       OR NOT (a.allocated_qty <=> t.quantity)
+       OR NOT (a.allocated_price <=> t.price)
+       OR NOT (a.allocated_fee <=> t.commission)
+       OR NOT (UPPER(a.allocated_fee_asset) <=> UPPER(t.commission_asset))
+       OR NOT (a.realized_pnl <=> t.realized_pnl)
+     )) AS allocation_trade_mismatch_count,
+  (SELECT COUNT(*)
+   FROM quant_trade t
+   JOIN quant_strategy_order_intent i
+     ON i.credential_id=t.credential_id
+    AND i.symbol=t.symbol
+    AND i.exchange_order_id=t.exchange_order_id
+   LEFT JOIN quant_strategy_fill_allocation a
+     ON a.credential_id=t.credential_id
+    AND a.symbol=t.symbol
+    AND a.exchange_trade_id=t.exchange_trade_id
+   WHERE t.credential_id=#{credentialId}
+     AND t.strategy_id IS NOT NULL
+     AND t.strategy_instance_id IS NOT NULL
+     AND a.id IS NULL) AS strategy_trade_missing_allocation_count,
+  (SELECT COUNT(*)
+   FROM quant_strategy_fill_journal j
+   LEFT JOIN quant_strategy_fill_allocation a
+     ON a.credential_id=j.credential_id
+    AND a.symbol=j.symbol
+    AND a.exchange_trade_id=j.exchange_trade_id
+   WHERE j.credential_id=#{credentialId}
+     AND j.attribution_status='ATTRIBUTED'
+     AND a.id IS NULL) AS attributed_journal_missing_allocation_count,
+  (SELECT COUNT(*)
+   FROM quant_strategy_fill_journal j
+   JOIN quant_strategy_fill_allocation a
+     ON a.credential_id=j.credential_id
+    AND a.symbol=j.symbol
+    AND a.exchange_trade_id=j.exchange_trade_id
+   WHERE j.credential_id=#{credentialId}
+     AND j.attribution_status<>'ATTRIBUTED') AS allocation_with_unattributed_journal_count,
+  (SELECT COUNT(*)
+   FROM quant_strategy_fill_journal j
+   JOIN quant_trade t
+     ON t.credential_id=j.credential_id
+    AND t.symbol=j.symbol
+    AND t.exchange_trade_id=j.exchange_trade_id
+   WHERE j.credential_id=#{credentialId}
+     AND (
+       NOT (j.exchange_order_id <=> t.exchange_order_id)
+       OR NOT (UPPER(j.side) <=> UPPER(t.side))
+       OR NOT (UPPER(j.position_side) <=> UPPER(t.position_side))
+       OR NOT (j.quantity <=> t.quantity)
+       OR NOT (j.price <=> t.price)
+       OR NOT (j.commission <=> t.commission)
+       OR NOT (UPPER(j.commission_asset) <=> UPPER(t.commission_asset))
+       OR NOT (j.realized_pnl <=> t.realized_pnl)
+     )) AS journal_trade_mismatch_count,
+  (SELECT COUNT(*)
+   FROM quant_strategy_fill_journal j
+   WHERE j.credential_id=#{credentialId}
+     AND j.attribution_status<>'ATTRIBUTED'
+     AND (
+       j.exchange_order_id IS NULL OR j.side IS NULL OR j.position_side IS NULL
+       OR j.quantity IS NULL OR j.price IS NULL OR j.commission IS NULL
+       OR j.commission_asset IS NULL OR j.realized_pnl IS NULL OR j.trade_time IS NULL
+     )) AS unresolved_journal_missing_facts_count,
+  (SELECT COUNT(*)
+   FROM quant_strategy_fill_journal j
+   WHERE j.credential_id=#{credentialId}
+     AND j.attribution_status<>'ATTRIBUTED') AS unresolved_journal_count,
+  (SELECT COUNT(*)
+   FROM quant_trade t
+   WHERE t.credential_id=#{credentialId}
+     AND ((t.strategy_id IS NULL AND t.strategy_instance_id IS NOT NULL)
+       OR (t.strategy_id IS NOT NULL AND t.strategy_instance_id IS NULL))) AS partial_strategy_identity_count
+]]></select>
     <select id="findAllocationsByOrder" resultType="map" timeout="3"><![CDATA[SELECT credential_id, symbol, exchange_trade_id, exchange_order_id,
        strategy_id, strategy_instance_id, position_side, fill_role, position_cycle_key,
        allocated_qty
