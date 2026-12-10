@@ -1361,6 +1361,9 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
                 symbol.trim(), from, to, result.queryCount());
             throw new IllegalStateException("Binance 历史成交查询无法证明完整：时间窗口分页达到查询上限或单毫秒窗口仍被截断");
         }
+        if (!isTradeHistoryWithinQuery(result.trades(), symbol, from, to)) {
+            throw new IllegalStateException("Binance 历史成交包含交易对、订单身份或时间范围不匹配的记录，无法证明查询完整");
+        }
         if (result.trades().isEmpty()) {
             log.warn("Binance 账户成交历史查询完整但结果为空 symbol={} startTime={} endTime={} queryCount={}",
                 symbol.trim(), from, to, result.queryCount());
@@ -1411,6 +1414,19 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
         long middle = startTime + (endTime - startTime) / 2;
         return collectTradeHistoryRange(startTime, middle, query, trades, queryCount)
             && collectTradeHistoryRange(middle + 1, endTime, query, trades, queryCount);
+    }
+
+    static boolean isTradeHistoryWithinQuery(List<TradeSnapshot> trades, String symbol, long startTime, long endTime) {
+        if (trades == null || symbol == null || symbol.isBlank() || startTime < 0 || endTime < startTime) {
+            return false;
+        }
+        return trades.stream().allMatch(trade -> trade != null
+            && symbol.trim().equalsIgnoreCase(trade.symbol())
+            && trade.tradeId() != null && trade.tradeId() > 0
+            && trade.orderId() != null && trade.orderId() > 0
+            && trade.time() != null
+            && trade.time().toEpochMilli() >= startTime
+            && trade.time().toEpochMilli() <= endTime);
     }
 
     record TradeHistoryResult(List<TradeSnapshot> trades, boolean complete, int queryCount) {
