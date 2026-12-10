@@ -682,7 +682,8 @@ DROP TABLE IF EXISTS `quant_strategy_fill_sync_cursor`;
 CREATE TABLE `quant_strategy_fill_sync_cursor`  (
   `credential_id` bigint NOT NULL COMMENT '量化凭证ID',
   `symbol` varchar(32) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL COMMENT '交易对',
-  `last_complete_to` datetime(3) NOT NULL COMMENT '已完整采集到的UTC时间边界',
+  `last_complete_from` datetime(3) NOT NULL COMMENT '连续完整采集区间UTC起点（旧游标保守回填为原结束时间）',
+  `last_complete_to` datetime(3) NOT NULL COMMENT '连续完整采集区间UTC终点',
   `updated_at` datetime(3) NOT NULL COMMENT '游标更新时间',
   PRIMARY KEY (`credential_id`, `symbol`) USING BTREE,
   INDEX `idx_strategy_fill_cursor_updated`(`credential_id` ASC, `updated_at` ASC) USING BTREE
