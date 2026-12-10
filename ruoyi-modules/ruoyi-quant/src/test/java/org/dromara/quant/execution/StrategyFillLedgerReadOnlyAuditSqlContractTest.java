@@ -171,6 +171,10 @@ class StrategyFillLedgerReadOnlyAuditSqlContractTest {
         assertTrue(reconciliation.contains("scope_blockers"));
         assertTrue(reconciliation.contains("unresolved_source_count"));
         assertTrue(reconciliation.contains("COALESCE(sb.unresolved_source_count,0)=0"));
+        assertTrue(reconciliation.contains("a.allocated_qty <=> t.quantity"));
+        assertTrue(reconciliation.contains("j.attribution_status='ATTRIBUTED' AND a.id IS NULL"));
+        assertTrue(reconciliation.contains("a.position_cycle_key <=> i.position_cycle_key"));
+        assertTrue(reconciliation.contains("t.id IS NULL"));
         assertTrue(reconciliation.contains("fence.snapshot_started_at IS NULL"));
         assertFalse(reconciliation.contains("COALESCE(ps.position_qty"));
         assertFalse(reconciliation.contains("COALESCE(a.allocated_qty"));
