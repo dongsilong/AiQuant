@@ -56,10 +56,10 @@ class StrategyFillSyncCursorMapperTest {
         assertEquals(first.minusHours(1), mapper.selectLastCompleteFrom(9L, "BTCUSDT"));
         assertEquals(later.plusHours(1), mapper.selectLastCompleteTo(9L, "BTCUSDT"));
         assertEquals(java.util.List.of("BTCUSDT"), mapper.selectSymbols(9L));
-        assertEquals(1, mapper.repairFuture(9L, "BTCUSDT", later.plusHours(1), later.plusHours(1), later.plusHours(2)));
-        assertEquals(0, mapper.repairFuture(9L, "BTCUSDT", later.plusHours(1), later.plusHours(1), later.plusHours(3)));
-        assertEquals(0, mapper.repairFuture(9L, "BTCUSDT", first, later, later.plusHours(2)));
-        assertEquals(later.plusHours(1), mapper.selectLastCompleteFrom(9L, "BTCUSDT"));
-        assertEquals(later.plusHours(2), mapper.selectLastCompleteTo(9L, "BTCUSDT"));
+        assertEquals(1, mapper.repairFuture(9L, "BTCUSDT", later.plusHours(1), first, later));
+        assertEquals(0, mapper.repairFuture(9L, "BTCUSDT", later.plusHours(1), first, later.plusHours(1)));
+        assertEquals(0, mapper.repairFuture(9L, "BTCUSDT", first, first, later));
+        assertEquals(first, mapper.selectLastCompleteFrom(9L, "BTCUSDT"));
+        assertEquals(later, mapper.selectLastCompleteTo(9L, "BTCUSDT"));
     }
 }
