@@ -340,6 +340,12 @@ public class TradeExecutionApplicationService {
             || shortNotional.compareTo(prepared.rule().minNotional()) < 0) {
             throw new OpenCapacityService.CapacityBlockedException("双腿开仓名义金额低于交易所最小下单金额");
         }
+        BigDecimal maxMarginPerLeg = balance.equityBalance().multiply(new BigDecimal("0.10"));
+        BigDecimal longMargin = longNotional.divide(BigDecimal.valueOf(leverage), 16, java.math.RoundingMode.UP);
+        BigDecimal shortMargin = shortNotional.divide(BigDecimal.valueOf(leverage), 16, java.math.RoundingMode.UP);
+        if (longMargin.compareTo(maxMarginPerLeg) > 0 || shortMargin.compareTo(maxMarginPerLeg) > 0) {
+            throw new OpenCapacityService.CapacityBlockedException("双腿单腿保证金超过账户权益的10%，暂停开仓");
+        }
         var positions = positionCache.requirePositions(credentialId);
         var longCommand = new OpenPositionCommand(credentialId, strategyId, instanceId, null, symbol, "BUY", "MARKET",
             longQuantity, null, "LONG", longIdempotencyKey, runMode, prepared.rule(), leverage, marginMode, null,
