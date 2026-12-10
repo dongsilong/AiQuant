@@ -167,6 +167,30 @@ class QuantStrategyHedgeRoundServiceTest {
             () -> service.create(requested));
     }
 
+    @Test
+    void settlesLongCloseToOpenAndUsesExpectedVersionAndPositionIdentity() {
+        when(mapper.settleLongLegClose(eq(9L), eq(77L), eq("OPEN"), eq(4), any())).thenReturn(1);
+        assertDoesNotThrow(() -> service.settleLegClose(9L, "LONG", 77L, "OPEN", 4));
+        verify(mapper).settleLongLegClose(eq(9L), eq(77L), eq("OPEN"), eq(4), any());
+        verify(mapper, never()).settleShortLegClose(anyLong(), anyLong(), anyString(), anyInt(), any());
+    }
+
+    @Test
+    void settlesShortCloseToClosedAndRejectsInvalidTransitionArguments() {
+        when(mapper.settleShortLegClose(eq(9L), eq(78L), eq("CLOSED"), eq(5), any())).thenReturn(1);
+        assertDoesNotThrow(() -> service.settleLegClose(9L, "SHORT", 78L, "CLOSED", 5));
+        assertThrows(IllegalArgumentException.class,
+            () -> service.settleLegClose(9L, "SHORT", 78L, "UNKNOWN", 5));
+        verify(mapper).settleShortLegClose(eq(9L), eq(78L), eq("CLOSED"), eq(5), any());
+    }
+
+    @Test
+    void concurrentCloseSettlementFailsClosed() {
+        when(mapper.settleLongLegClose(eq(9L), eq(77L), eq("CLOSED"), eq(4), any())).thenReturn(0);
+        assertThrows(QuantStrategyHedgeRoundService.RoundConflictException.class,
+            () -> service.settleLegClose(9L, "LONG", 77L, "CLOSED", 4));
+    }
+
     private QuantStrategyHedgeRound validRound() {
         var round = new QuantStrategyHedgeRound();
         round.setHedgeRoundKey("round-key");
