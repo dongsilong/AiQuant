@@ -3,6 +3,7 @@ package org.dromara.quant.strategy.hedge.service;
 import org.dromara.quant.execution.ExecutionRecordService;
 import org.dromara.quant.execution.StrategyOrderIntentMapper;
 import org.dromara.quant.execution.StrategyFillJournalService;
+import org.dromara.quant.reconcile.StrategyFillSyncCursorService;
 import org.dromara.quant.execution.domain.QuantExecutionRecord;
 import org.dromara.quant.execution.mapper.StrategyFillAllocationMapper;
 import org.dromara.quant.order.domain.QuantOrder;
@@ -29,8 +30,9 @@ class QuantStrategyHedgeCloseFactVerifierTest {
     private final StrategyOrderIntentMapper intents = mock(StrategyOrderIntentMapper.class);
     private final StrategyFillAllocationMapper allocations = mock(StrategyFillAllocationMapper.class);
     private final StrategyFillJournalService fillJournal = mock(StrategyFillJournalService.class);
+    private final StrategyFillSyncCursorService fillSyncCursor = mock(StrategyFillSyncCursorService.class);
     private final QuantStrategyHedgeCloseFactVerifier verifier =
-        new QuantStrategyHedgeCloseFactVerifier(rounds, positions, executions, orders, intents, allocations, fillJournal);
+        new QuantStrategyHedgeCloseFactVerifier(rounds, positions, executions, orders, intents, allocations, fillJournal, fillSyncCursor);
 
     @Test
     void verifiesTerminalPartialCloseFromExactFillFacts() {
@@ -77,12 +79,24 @@ class QuantStrategyHedgeCloseFactVerifierTest {
             order.setStatus("CANCELED");
             order.setOriginalQuantity(new BigDecimal("4"));
             order.setExecutedQuantity(new BigDecimal("2"));
+        order.setUpdatedAt(java.time.LocalDateTime.of(2026, 12, 10, 12, 0));
             return order;
         });
 
         assertThrows(IllegalStateException.class, () -> verifier.verify(1L, "LONG"));
 
         verifyNoInteractions(intents, allocations);
+    }
+
+    @Test
+    void blocksSettlementWhenCompleteHistoryCursorDoesNotCoverCloseOrderUpdateTime() {
+        stubBase("CONFIRMED", new BigDecimal("2"));
+        when(fillSyncCursor.isCompleteThrough(eq(10L), eq("BTCUSDT"), any())).thenReturn(false);
+
+        assertThrows(IllegalStateException.class, () -> verifier.verify(1L, "LONG"));
+
+        verify(fillSyncCursor).isCompleteThrough(eq(10L), eq("BTCUSDT"), any());
+        verifyNoInteractions(fillJournal, allocations);
     }
 
     @Test
@@ -149,6 +163,7 @@ class QuantStrategyHedgeCloseFactVerifierTest {
         execution.setExchangeOrderStatus("CANCELED");
         execution.setExchangeOrderId(500L);
         when(executions.findForUpdate(10L, "close-key")).thenReturn(execution);
+        when(fillSyncCursor.isCompleteThrough(eq(10L), eq("BTCUSDT"), any())).thenReturn(true);
         when(fillJournal.countUnresolved(10L, "BTCUSDT")).thenReturn(0L);
 
         var order = new QuantOrder();
