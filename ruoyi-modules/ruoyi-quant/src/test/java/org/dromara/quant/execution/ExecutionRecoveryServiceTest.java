@@ -557,6 +557,47 @@ class ExecutionRecoveryServiceTest {
     }
 
     @Test
+    void closeOrderRecoveryKeepsUnknownWhenCompleteHistoryQueryFails() {
+        var records = mock(QuantExecutionRecordMapper.class);
+        var credentials = mock(QuantCredentialMapper.class);
+        var gateway = mock(ExchangeGateway.class);
+        var recordService = mock(ExecutionRecordService.class);
+        var ledger = mock(OrderLedgerService.class);
+        var record = new QuantExecutionRecord();
+        record.setId(16L);
+        record.setCredentialId(1L);
+        record.setStrategyId(2L);
+        record.setStrategyInstanceId(3L);
+        record.setPositionId(4L);
+        record.setPositionCycleKey("cycle-16");
+        record.setSymbol("BTCUSDT");
+        record.setIdempotencyKey("strategy-close-history-error");
+        record.setClientOrderId("client-close-history-error");
+        record.setOperationType("CLOSE");
+        record.setExecutionStatus("UNKNOWN");
+        record.setCreatedAt(LocalDateTime.now(ZoneOffset.UTC).minusMinutes(5));
+        record.setRecoveryAttempts(5);
+        when(records.selectList(any())).thenReturn(List.of(record));
+        var credential = new QuantCredential();
+        credential.setApiKey("test");
+        credential.setSecretKey("test");
+        credential.setRunMode("TESTNET");
+        when(credentials.selectById(1L)).thenReturn(credential);
+        when(gateway.queryOrder(any(), eq("BTCUSDT"), isNull(), eq("client-close-history-error"))).thenReturn(null);
+        when(gateway.queryOrderHistoryComplete(any(), eq("BTCUSDT"), any(), eq(1000L)))
+            .thenThrow(new IllegalStateException("history pagination incomplete"));
+        when(gateway.queryOrders(any(), eq("BTCUSDT"))).thenReturn(List.of());
+
+        var service = new ExecutionRecoveryService(records, credentials, gateway, recordService, ledger, new QuantProperties());
+        service.recover();
+
+        verify(gateway).queryOrderHistoryComplete(any(), eq("BTCUSDT"), any(), eq(1000L));
+        verify(recordService, never()).recordVerifiedCloseAbsence(any(), anyString(), any());
+        verify(recordService).markUnknown(eq(record), contains("90 秒"));
+        verify(gateway, never()).placeOrder(any());
+    }
+
+    @Test
     void nullUnresolvedScanDoesNotAttemptToReleaseStrandedDispatches() {
         var records = mock(QuantExecutionRecordMapper.class);
         when(records.selectList(any())).thenReturn(null);
