@@ -6,6 +6,10 @@ import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.execution.mapper.StrategyFillJournalMapper;
 import org.dromara.quant.order.domain.QuantOrder;
 import org.dromara.quant.order.mapper.QuantOrderMapper;
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.dao.DuplicateKeyException;
@@ -20,6 +24,13 @@ import static org.mockito.Mockito.*;
 
 @Tag("dev")
 class StrategyFillJournalServiceTest {
+    @BeforeAll
+    static void initializeLambdaMetadata() {
+        MapperBuilderAssistant assistant = new MapperBuilderAssistant(new MybatisConfiguration(), "");
+        TableInfoHelper.initTableInfo(assistant, QuantOrder.class);
+        TableInfoHelper.initTableInfo(assistant, QuantTrade.class);
+    }
+
     private final StrategyFillJournalMapper journal = mock(StrategyFillJournalMapper.class);
     private final StrategyFillAllocationService allocations = mock(StrategyFillAllocationService.class);
     private final QuantOrderMapper orders = mock(QuantOrderMapper.class);
