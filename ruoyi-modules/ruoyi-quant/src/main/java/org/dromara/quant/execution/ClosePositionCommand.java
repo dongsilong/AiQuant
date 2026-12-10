@@ -24,13 +24,21 @@ import java.math.BigDecimal;
  */
 public record ClosePositionCommand(Long credentialId, Long strategyId, Long strategyInstanceId, ExchangeGateway.Credential credential, String symbol, String side, String type,
                                    BigDecimal quantity, BigDecimal price, String positionSide, String idempotencyKey, String runMode, ExchangeGateway.SymbolRule symbolRule,
-                                   ExecutionSafetyContext safety, Long credentialRuntimeVersion, Long reservedExecutionRecordId, String reservationClaimToken, BigDecimal paperClosePrice, Long paperPositionId) {
+                                   ExecutionSafetyContext safety, Long credentialRuntimeVersion, Long reservedExecutionRecordId, String reservationClaimToken, BigDecimal paperClosePrice, Long paperPositionId,
+                                   Long positionId, String positionCycleKey) {
+    public ClosePositionCommand(Long credentialId, Long strategyId, Long strategyInstanceId, ExchangeGateway.Credential credential, String symbol, String side, String type,
+                                BigDecimal quantity, BigDecimal price, String positionSide, String idempotencyKey, String runMode, ExchangeGateway.SymbolRule symbolRule,
+                                ExecutionSafetyContext safety, Long credentialRuntimeVersion, Long reservedExecutionRecordId, String reservationClaimToken,
+                                BigDecimal paperClosePrice, Long paperPositionId) {
+        this(credentialId, strategyId, strategyInstanceId, credential, symbol, side, type, quantity, price, positionSide, idempotencyKey, runMode,
+            symbolRule, safety, credentialRuntimeVersion, reservedExecutionRecordId, reservationClaimToken, paperClosePrice, paperPositionId, null, null);
+    }
     public ClosePositionCommand(Long credentialId, Long strategyId, Long strategyInstanceId, ExchangeGateway.Credential credential, String symbol, String side,
                                 String type, BigDecimal quantity, BigDecimal price, String positionSide, String idempotencyKey, String runMode,
                                 ExchangeGateway.SymbolRule symbolRule, ExecutionSafetyContext safety, Long credentialRuntimeVersion,
                                 Long reservedExecutionRecordId, String reservationClaimToken, BigDecimal paperClosePrice) {
         this(credentialId, strategyId, strategyInstanceId, credential, symbol, side, type, quantity, price, positionSide, idempotencyKey,
-            runMode, symbolRule, safety, credentialRuntimeVersion, reservedExecutionRecordId, reservationClaimToken, paperClosePrice, null);
+            runMode, symbolRule, safety, credentialRuntimeVersion, reservedExecutionRecordId, reservationClaimToken, paperClosePrice, null, null, null);
     }
 
     public ClosePositionCommand(Long credentialId, Long strategyId, Long strategyInstanceId, ExchangeGateway.Credential credential, String symbol, String side,
@@ -44,13 +52,13 @@ public record ClosePositionCommand(Long credentialId, Long strategyId, Long stra
                                 String type, BigDecimal quantity, BigDecimal price, String positionSide, String idempotencyKey, String runMode,
                                 ExchangeGateway.SymbolRule symbolRule, ExecutionSafetyContext safety) {
         this(credentialId, strategyId, strategyInstanceId, credential, symbol, side, type, quantity, price, positionSide, idempotencyKey, runMode,
-            symbolRule, safety, null, null, null, null, null);
+            symbolRule, safety, null, null, null, null, null, null, null);
     }
     public ClosePositionCommand(Long credentialId, Long strategyId, Long strategyInstanceId, ExchangeGateway.Credential credential, String symbol, String side,
                                 String type, BigDecimal quantity, BigDecimal price, String positionSide, String idempotencyKey, String runMode,
                                 ExchangeGateway.SymbolRule symbolRule, ExecutionSafetyContext safety, Long credentialRuntimeVersion,
                                 Long reservedExecutionRecordId, String reservationClaimToken) {
         this(credentialId, strategyId, strategyInstanceId, credential, symbol, side, type, quantity, price, positionSide, idempotencyKey,
-            runMode, symbolRule, safety, credentialRuntimeVersion, reservedExecutionRecordId, reservationClaimToken, null);
+            runMode, symbolRule, safety, credentialRuntimeVersion, reservedExecutionRecordId, reservationClaimToken, null, null, null, null);
     }
 }
