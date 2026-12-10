@@ -399,6 +399,138 @@ class QuantStrategyHedgeRecoveryTransactionMySqlIntegrationTest {
     }
 
     @Test
+    void serializesConcurrentLongAndShortRecoveryOnSameRoundWithoutLostVersionUpdates() throws Exception {
+        jdbc.update("""
+            UPDATE quant_strategy_hedge_round
+            SET short_leg_status='UNKNOWN'
+            WHERE id=?
+            """, ROUND_ID);
+
+        var shortExecution = new QuantExecutionRecord();
+        shortExecution.setCredentialId(CREDENTIAL_ID);
+        shortExecution.setStrategyId(STRATEGY_ID);
+        shortExecution.setStrategyInstanceId(INSTANCE_ID);
+        shortExecution.setSymbol(SYMBOL);
+        shortExecution.setIdempotencyKey(SHORT_IDEMPOTENCY_KEY);
+        shortExecution.setOperationType("OPEN");
+        shortExecution.setClientOrderId(SHORT_CLIENT_ORDER_ID);
+        shortExecution.setExchangeOrderId(SHORT_ORDER_ID);
+        shortExecution.setExecutionStatus("RECOVERED");
+        shortExecution.setExchangeOrderStatus("FILLED");
+        when(executionRecordService.find(CREDENTIAL_ID, SHORT_IDEMPOTENCY_KEY)).thenReturn(shortExecution);
+
+        var shortPositionState = new QuantStrategyPositionState();
+        shortPositionState.setInstanceId(INSTANCE_ID);
+        shortPositionState.setLegKey("SHORT");
+        shortPositionState.setPositionId(SHORT_POSITION_ID);
+        shortPositionState.setPositionCycleKey("cycle-short-998877665544332821");
+        shortPositionState.setDirection("SHORT");
+        shortPositionState.setStatus("OPEN");
+        shortPositionState.setPositionQty(new BigDecimal("1.25"));
+        when(positionStateService.findByInstanceForUpdate(INSTANCE_ID, "SHORT")).thenReturn(shortPositionState);
+
+        var shortOrder = new QuantOrder();
+        shortOrder.setCredentialId(CREDENTIAL_ID);
+        shortOrder.setStrategyId(STRATEGY_ID);
+        shortOrder.setStrategyInstanceId(INSTANCE_ID);
+        shortOrder.setSymbol(SYMBOL);
+        shortOrder.setExchangeOrderId(SHORT_ORDER_ID);
+        shortOrder.setExecutedQuantity(new BigDecimal("1.25"));
+        var orderLookups = new AtomicInteger();
+        when(orderMapper.selectOne(any())).thenAnswer(invocation ->
+            orderLookups.getAndIncrement() == 0 ? order : shortOrder);
+
+        when(allocationMapper.findAllocationsByOrder(CREDENTIAL_ID, SYMBOL, SHORT_ORDER_ID)).thenReturn(List.of(Map.of(
+            "credential_id", CREDENTIAL_ID,
+            "symbol", SYMBOL,
+            "exchange_order_id", SHORT_ORDER_ID,
+            "strategy_id", STRATEGY_ID,
+            "strategy_instance_id", INSTANCE_ID,
+            "position_side", "SHORT",
+            "fill_role", "OPEN",
+            "position_cycle_key", "cycle-short-998877665544332821",
+            "allocated_qty", new BigDecimal("1.25"))));
+
+        var firstExecutionLookup = new java.util.concurrent.CountDownLatch(1);
+        var releaseFirstExecutionLookup = new java.util.concurrent.CountDownLatch(1);
+        var secondLockAttempt = new java.util.concurrent.CountDownLatch(1);
+        var lockAttempts = new AtomicInteger();
+        doAnswer(invocation -> {
+            if (lockAttempts.incrementAndGet() == 2) {
+                secondLockAttempt.countDown();
+            }
+            return selectRound("FOR UPDATE");
+        }).when(roundMapper).findByIdForUpdate(ROUND_ID);
+        doAnswer(invocation -> {
+            if (IDEMPOTENCY_KEY.equals(invocation.getArgument(1))
+                && firstExecutionLookup.getCount() == 1) {
+                firstExecutionLookup.countDown();
+                assertTrue(releaseFirstExecutionLookup.await(10, java.util.concurrent.TimeUnit.SECONDS));
+            }
+            return SHORT_IDEMPOTENCY_KEY.equals(invocation.getArgument(1)) ? shortExecution : execution;
+        }).when(executionRecordService).find(eq(CREDENTIAL_ID), anyString());
+
+        var executor = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            var longRecovery = executor.submit(() -> service.recoverConfirmedOpenLeg(ROUND_ID, "LONG"));
+            assertTrue(firstExecutionLookup.await(5, java.util.concurrent.TimeUnit.SECONDS));
+            var shortRecovery = executor.submit(() -> service.recoverConfirmedOpenLeg(ROUND_ID, "SHORT"));
+            assertTrue(secondLockAttempt.await(5, java.util.concurrent.TimeUnit.SECONDS));
+
+            long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5);
+            while (System.nanoTime() < deadline
+                && jdbc.queryForObject("""
+                    SELECT COUNT(*)
+                    FROM performance_schema.data_lock_waits waits
+                    JOIN performance_schema.data_locks requesting
+                      ON requesting.ENGINE_LOCK_ID = waits.REQUESTING_ENGINE_LOCK_ID
+                     AND requesting.ENGINE_TRANSACTION_ID = waits.REQUESTING_ENGINE_TRANSACTION_ID
+                    WHERE requesting.OBJECT_SCHEMA = DATABASE()
+                      AND requesting.OBJECT_NAME = 'quant_strategy_hedge_round'
+                    """, Integer.class) == 0) {
+                Thread.sleep(10);
+            }
+            assertTrue(jdbc.queryForObject("""
+                SELECT COUNT(*)
+                FROM performance_schema.data_lock_waits waits
+                JOIN performance_schema.data_locks requesting
+                  ON requesting.ENGINE_LOCK_ID = waits.REQUESTING_ENGINE_LOCK_ID
+                 AND requesting.ENGINE_TRANSACTION_ID = waits.REQUESTING_ENGINE_TRANSACTION_ID
+                WHERE requesting.OBJECT_SCHEMA = DATABASE()
+                  AND requesting.OBJECT_NAME = 'quant_strategy_hedge_round'
+                """, Integer.class) > 0, "SHORT recovery must wait for LONG recovery on the same round row");
+
+            releaseFirstExecutionLookup.countDown();
+            longRecovery.get(10, java.util.concurrent.TimeUnit.SECONDS);
+            shortRecovery.get(10, java.util.concurrent.TimeUnit.SECONDS);
+        } finally {
+            releaseFirstExecutionLookup.countDown();
+            executor.shutdownNow();
+        }
+
+        var row = jdbc.queryForMap("""
+            SELECT long_order_id, long_leg_status, long_position_id,
+                   short_order_id, short_leg_status, short_position_id, version
+            FROM quant_strategy_hedge_round WHERE id=?
+            """, ROUND_ID);
+        assertEquals(ORDER_ID, row.get("long_order_id"));
+        assertEquals("OPEN", row.get("long_leg_status"));
+        assertEquals(POSITION_ID, row.get("long_position_id"));
+        assertEquals(SHORT_ORDER_ID, row.get("short_order_id"));
+        assertEquals("OPEN", row.get("short_leg_status"));
+        assertEquals(SHORT_POSITION_ID, row.get("short_position_id"));
+        assertEquals(6, ((Number) row.get("version")).intValue());
+        verify(roundMapper, times(1)).attachLongExecutionOrder(eq(ROUND_ID), eq(ORDER_ID),
+            eq(IDEMPOTENCY_KEY), eq(CLIENT_ORDER_ID), eq(0), any());
+        verify(roundMapper, times(1)).recoverLongLegOpen(eq(ROUND_ID), eq(ORDER_ID), eq(1), any());
+        verify(roundMapper, times(1)).attachLongPosition(eq(ROUND_ID), eq(POSITION_ID), eq(ORDER_ID), eq(2), any());
+        verify(roundMapper, times(1)).attachShortExecutionOrder(eq(ROUND_ID), eq(SHORT_ORDER_ID),
+            eq(SHORT_IDEMPOTENCY_KEY), eq(SHORT_CLIENT_ORDER_ID), eq(3), any());
+        verify(roundMapper, times(1)).recoverShortLegOpen(eq(ROUND_ID), eq(SHORT_ORDER_ID), eq(4), any());
+        verify(roundMapper, times(1)).attachShortPosition(eq(ROUND_ID), eq(SHORT_POSITION_ID), eq(SHORT_ORDER_ID), eq(5), any());
+    }
+
+    @Test
     void commitsOrderLegAndPositionAsOneTransaction() {
         service.recoverConfirmedOpenLeg(ROUND_ID, "LONG");
 
