@@ -2656,6 +2656,43 @@ class ProtectionOrderServiceTest {
         verify(gateway, never()).queryProtectionOrder(any(), any(), any(), any(), any());
     }
 
+    @Test
+    void duplicateHardStopsRemainBlockedWhenExchangeIdentityCannotBeConfirmed() {
+        position.setProtectionCycleKey("cycle-a");
+        QuantProtectionOrder first = order();
+        first.setProtectionType("HARD_STOP");
+        first.setPositionCycleKey("cycle-a");
+        QuantProtectionOrder second = order();
+        second.setId(9L);
+        second.setClientOrderId("QHARD_second");
+        second.setProtectionType("HARD_STOP");
+        second.setPositionCycleKey("cycle-a");
+        when(mapper.selectList(any())).thenReturn(List.of(first, second));
+        doThrow(new IllegalStateException("exchange query timeout"))
+            .when(gateway).queryProtectionOrder(any(), any(), any(), any(), any());
+
+        assertFalse(service.reconcileDuplicateHardStops(1L, position, true));
+
+        verify(gateway, never()).cancelProtectionOrder(any());
+        verify(dispatcher, never()).begin(any(), any(), any(), any(), any(),
+            org.mockito.ArgumentMatchers.<Long>nullable(Long.class),
+            org.mockito.ArgumentMatchers.<Long>nullable(Long.class));
+    }
+
+    @Test
+    void duplicateHardStopCleanupRejectsCrossCycleOrderBeforeExchangeAccess() {
+        position.setProtectionCycleKey("cycle-a");
+        QuantProtectionOrder wrongCycle = order();
+        wrongCycle.setProtectionType("HARD_STOP");
+        wrongCycle.setPositionCycleKey("cycle-b");
+        when(mapper.selectList(any())).thenReturn(List.of(wrongCycle));
+
+        assertFalse(service.reconcileDuplicateHardStops(1L, position, true));
+
+        verify(gateway, never()).queryProtectionOrder(any(), any(), any(), any(), any());
+        verify(gateway, never()).cancelProtectionOrder(any());
+    }
+
     private QuantProtectionOrder order() {
         QuantProtectionOrder order = new QuantProtectionOrder();
         order.setId(7L);
