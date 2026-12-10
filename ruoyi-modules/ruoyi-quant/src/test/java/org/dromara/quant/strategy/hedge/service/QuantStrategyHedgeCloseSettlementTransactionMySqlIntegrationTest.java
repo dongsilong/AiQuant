@@ -196,6 +196,36 @@ class QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest {
         assertRoundState("CLOSING", "CLOSING", 4);
     }
 
+    @Test
+    void realVerifierRejectsAllocationQuantityMismatchWithoutSettlingPosition() {
+        insertVerifierFacts("CONFIRMED");
+        jdbc.update("""
+            UPDATE quant_strategy_fill_allocation
+            SET allocated_qty=3
+            WHERE credential_id=? AND symbol=? AND exchange_trade_id=998877665544333013
+            """, CREDENTIAL_ID, SYMBOL);
+
+        assertThrows(IllegalStateException.class, () -> realVerifierCoordinator.settle(ROUND_ID, "LONG"));
+
+        assertPositionState("EXIT_PENDING", new BigDecimal("10"));
+        assertRoundState("CLOSING", "CLOSING", 4);
+    }
+
+    @Test
+    void realVerifierRejectsPositionCycleNetQuantityMismatchWithoutSettlingPosition() {
+        insertVerifierFacts("CONFIRMED");
+        jdbc.update("""
+            UPDATE quant_strategy_fill_allocation
+            SET allocated_qty=11
+            WHERE credential_id=? AND symbol=? AND exchange_trade_id=998877665544333011
+            """, CREDENTIAL_ID, SYMBOL);
+
+        assertThrows(IllegalStateException.class, () -> realVerifierCoordinator.settle(ROUND_ID, "LONG"));
+
+        assertPositionState("EXIT_PENDING", new BigDecimal("10"));
+        assertRoundState("CLOSING", "CLOSING", 4);
+    }
+
     private void insertVerifierFacts(String executionStatus) {
         jdbc.update("""
             INSERT INTO quant_execution_record
