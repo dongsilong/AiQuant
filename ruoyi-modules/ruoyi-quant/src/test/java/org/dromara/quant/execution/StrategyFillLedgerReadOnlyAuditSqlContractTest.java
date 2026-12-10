@@ -57,7 +57,7 @@ class StrategyFillLedgerReadOnlyAuditSqlContractTest {
             .filter(statement -> statement.matches("(?is)^SELECT\\b[\\s\\S]*"))
             .filter(statement -> !statement.matches("(?is)^SELECT\\s+'[A-J]:[^']+'\\s+AS\\s+audit_section$"))
             .count();
-        assertEquals(10, auditResultSets, "audit must keep its ten independently reviewable result sets");
+        assertEquals(12, auditResultSets, "audit must keep its twelve independently reviewable result sets");
         assertTrue(statements.contains("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"));
         assertTrue(statements.contains("START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY"));
         assertTrue(statements.contains("COMMIT"));
@@ -67,7 +67,7 @@ class StrategyFillLedgerReadOnlyAuditSqlContractTest {
             assertFalse(statement.matches("(?is).*\\b(?:INSERT|UPDATE|DELETE|REPLACE|ALTER|CREATE|DROP|TRUNCATE|CALL)\\b.*"),
                 "audit must not mutate production data");
         }
-        for (char section = 'A'; section <= 'J'; section++) {
+        for (char section = 'A'; section <= 'L'; section++) {
             assertTrue(sql.contains("-- " + section + "."), "missing audit result section " + section);
             assertTrue(sql.contains("SELECT '" + section + ":"), "missing visible audit section label " + section);
         }
@@ -151,4 +151,40 @@ class StrategyFillLedgerReadOnlyAuditSqlContractTest {
         assertTrue(sql.contains("keeps commission assets separate"));
         assertTrue(sql.contains("NULL is UNKNOWN, never an implicit zero"));
     }
+
+    @Test
+    void strategyPositionQuantityAuditUsesExactAccountSymbolSideAndKeepsUnknownsBlocked() throws IOException {
+        String sql = sql();
+        String reconciliation = section(sql, 'K', 'L');
+        assertTrue(reconciliation.contains("quant_strategy_instance"));
+        assertTrue(reconciliation.contains("quant_strategy_symbol"));
+        assertTrue(reconciliation.contains("quant_symbol"));
+        assertTrue(reconciliation.contains("quant_strategy_position_state"));
+        assertTrue(reconciliation.contains("quant_strategy_fill_allocation"));
+        assertTrue(reconciliation.contains("quant_position"));
+        assertTrue(reconciliation.contains("quant_position_sync_fence"));
+        assertTrue(reconciliation.contains("credential_id, symbol, position_side"));
+        assertTrue(reconciliation.contains("state_vs_allocation_delta"));
+        assertTrue(reconciliation.contains("state_vs_exchange_snapshot_delta"));
+        assertTrue(reconciliation.contains("st.null_state_quantity_count=0"));
+        assertTrue(reconciliation.contains("al.invalid_allocation_count=0"));
+        assertTrue(reconciliation.contains("fence.snapshot_started_at IS NULL"));
+        assertFalse(reconciliation.contains("COALESCE(ps.position_qty"));
+        assertFalse(reconciliation.contains("COALESCE(a.allocated_qty"));
+        assertFalse(reconciliation.contains("COALESCE(p.quantity"));
+    }
+
+    @Test
+    void strategyPositionAuditSurfacesUnresolvedOwnershipAndDoesNotCompareBothToLogicalSides() throws IOException {
+        String sql = sql();
+        String blockers = sql.substring(sql.indexOf("SELECT 'L:"));
+        assertTrue(blockers.contains("ACTIVE_STATE_IDENTITY_OR_LIFECYCLE_BLOCKER"));
+        assertTrue(blockers.contains("ALLOCATION_IDENTITY_OR_ROLE_BLOCKER"));
+        assertTrue(blockers.contains("STRATEGY_OWNED_TRADE_WITHOUT_ALLOCATION"));
+        assertTrue(blockers.contains("UNRESOLVED_RAW_FILL_JOURNAL"));
+        assertTrue(blockers.contains("ONE_WAY_BOTH_POSITION_NOT_SIDE_COMPARABLE"));
+        assertTrue(blockers.contains("WHERE UPPER(p.position_side)='BOTH'"));
+        assertTrue(blockers.contains("WHERE a.position_side NOT IN ('LONG','SHORT') OR a.position_side IS NULL"));
+    }
+
 }
