@@ -74,8 +74,8 @@ class QuantStrategyHedgeCloseFactVerifierTest {
         round.setStatus("CLOSING");
         round.setLongLegStatus("CLOSING");
         round.setLongPositionId(101L);
-        round.setLongIdempotencyKey("close-key");
-        round.setLongClientOrderId("client-close");
+        round.setLongIdempotencyKey("open-key");
+        round.setLongClientOrderId("open-client");
         // The round's longOrderId is the opening order, not this close order.
         round.setLongOrderId(400L);
         when(rounds.findByIdForUpdate(1L)).thenReturn(round);
