@@ -146,7 +146,8 @@ class QuantStrategyHedgeCloseFactVerifierTest {
         order.setClientOrderId("client-close");
         order.setSide("SELL");
         order.setPositionSide("LONG");
-        order.setReduceOnly(true);
+        order.setReduceOnly(false);
+        order.setClosePosition(false);
         order.setStatus("CANCELED");
         order.setOriginalQuantity(new BigDecimal("4"));
         order.setExecutedQuantity(new BigDecimal("2"));
