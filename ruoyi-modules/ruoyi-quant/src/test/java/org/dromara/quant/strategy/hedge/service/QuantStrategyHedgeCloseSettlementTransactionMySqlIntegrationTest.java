@@ -81,8 +81,8 @@ class QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest {
             INSERT INTO quant_strategy_hedge_round
                 (id, hedge_round_key, strategy_id, instance_id, credential_id, symbol,
                  entry_kline_open_time, status, entry_equity_snapshot, long_leg_status,
-                 short_leg_status, long_position_id, created_at, updated_at, version)
-            VALUES (?, ?, ?, ?, ?, ?, ?, 'CLOSING', 1000, 'CLOSING', 'OPEN', ?,
+                 short_leg_status, long_position_id, short_position_id, created_at, updated_at, version)
+            VALUES (?, ?, ?, ?, ?, ?, ?, 'CLOSING', 1000, 'CLOSING', 'OPEN', ?, ?,
                     UTC_TIMESTAMP(3), UTC_TIMESTAMP(3), 4)
             """, ROUND_ID, "99887766-5544-3328-2182-000000000002", STRATEGY_ID,
             INSTANCE_ID, CREDENTIAL_ID, SYMBOL, LocalDateTime.of(2026, 12, 10, 8, 0), POSITION_ID, SHORT_POSITION_ID);
