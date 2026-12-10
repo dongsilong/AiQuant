@@ -1,7 +1,6 @@
 package org.dromara.quant.strategy.hedge.service;
 
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
-import com.baomidou.mybatisplus.extension.spring.MybatisSqlSessionFactoryBean;
 import org.dromara.quant.runtime.mapper.QuantStrategyPositionStateMapper;
 import org.dromara.quant.runtime.service.StrategyPositionStateService;
 import org.dromara.quant.strategy.hedge.mapper.QuantStrategyHedgeRoundMapper;
@@ -11,7 +10,11 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.aop.framework.ProxyFactory;
+import org.apache.ibatis.builder.xml.XMLMapperBuilder;
+import org.apache.ibatis.mapping.Environment;
+import org.apache.ibatis.session.SqlSessionFactoryBuilder;
 import org.mybatis.spring.SqlSessionTemplate;
+import org.mybatis.spring.transaction.SpringManagedTransactionFactory;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
@@ -88,11 +91,14 @@ class QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest {
         var mybatisConfiguration = new MybatisConfiguration();
         mybatisConfiguration.addMapper(QuantStrategyPositionStateMapper.class);
         mybatisConfiguration.addMapper(QuantStrategyHedgeRoundMapper.class);
-        var factoryBean = new MybatisSqlSessionFactoryBean();
-        factoryBean.setDataSource(dataSource);
-        factoryBean.setConfiguration(mybatisConfiguration);
-        factoryBean.setMapperLocations(new ClassPathResource("mapper/quant/QuantStrategyPositionStateMapper.xml"));
-        var sessionFactory = factoryBean.getObject();
+        mybatisConfiguration.setEnvironment(
+            new Environment("mysql-test", new SpringManagedTransactionFactory(), dataSource));
+        var mapperResource = new ClassPathResource("mapper/quant/QuantStrategyPositionStateMapper.xml");
+        try (var mapperInput = mapperResource.getInputStream()) {
+            new XMLMapperBuilder(mapperInput, mybatisConfiguration, mapperResource.toString(),
+                mybatisConfiguration.getSqlFragments()).parse();
+        }
+        var sessionFactory = new SqlSessionFactoryBuilder().build(mybatisConfiguration);
         var sqlSessionTemplate = new SqlSessionTemplate(sessionFactory);
         positions = new StrategyPositionStateService(sqlSessionTemplate.getMapper(QuantStrategyPositionStateMapper.class));
         rounds = new QuantStrategyHedgeRoundService(sqlSessionTemplate.getMapper(QuantStrategyHedgeRoundMapper.class));
