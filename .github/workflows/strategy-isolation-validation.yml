@@ -603,17 +603,53 @@ jobs:
           test "$(mysql --host=127.0.0.1 --user=root --batch --skip-column-names quantdb -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='quantdb' AND table_name IN ('quant_strategy_position_review_case','quant_strategy_position_review_audit')")" = "2"
 
           awk '/^CREATE TABLE `quant_protection_target`/ { copying=1 } copying { print } copying && /ROW_FORMAT = DYNAMIC;/ { found=1; exit } END { if (!found) exit 1 }' script/sql/quant/quant_db_表结构.sql | mysql --host=127.0.0.1 --user=root quantdb
+          awk '/^CREATE TABLE `quant_strategy_instance`/ { copying=1 } copying { print } copying && /ROW_FORMAT = DYNAMIC;/ { found=1; exit } END { if (!found) exit 1 }' script/sql/quant/quant_db_表结构.sql | mysql --host=127.0.0.1 --user=root quantdb
+          awk '/^CREATE TABLE `quant_strategy_symbol`/ { copying=1 } copying { print } copying && /ROW_FORMAT = DYNAMIC;/ { found=1; exit } END { if (!found) exit 1 }' script/sql/quant/quant_db_表结构.sql | mysql --host=127.0.0.1 --user=root quantdb
+          awk '/^CREATE TABLE `quant_symbol`/ { copying=1 } copying { print } copying && /ROW_FORMAT = DYNAMIC;/ { found=1; exit } END { if (!found) exit 1 }' script/sql/quant/quant_db_表结构.sql | mysql --host=127.0.0.1 --user=root quantdb
+          awk '/^CREATE TABLE `quant_position`/ { copying=1 } copying { print } copying && /ROW_FORMAT = DYNAMIC;/ { found=1; exit } END { if (!found) exit 1 }' script/sql/quant/quant_db_表结构.sql | mysql --host=127.0.0.1 --user=root quantdb
+          awk '/^CREATE TABLE `quant_position_sync_fence`/ { copying=1 } copying { print } copying && /ROW_FORMAT = DYNAMIC;/ { found=1; exit } END { if (!found) exit 1 }' script/sql/quant/quant_db_表结构.sql | mysql --host=127.0.0.1 --user=root quantdb
+          mysql --host=127.0.0.1 --user=root quantdb <<'SQL'
+          INSERT INTO quant_symbol
+              (id,symbol,quote_asset,price_precision,quantity_precision,price_tick_size,quantity_step,
+               market_quantity_step,min_notional,exchange_status)
+          VALUES (6,'BTCUSDT','USDT',2,3,0.01,0.001,0.001,5,'TRADING');
+          INSERT INTO quant_strategy_symbol
+              (id,strategy_id,symbol_id,interval_code,open_ratio,stop_loss_ratio,leverage,params_json)
+          VALUES (5,3,6,'15m',0.1,0.05,10,'{}');
+          INSERT INTO quant_strategy_instance (id,strategy_id,strategy_symbol_id,credential_id,status)
+          VALUES (4,3,5,2,'RUNNING');
+          INSERT INTO quant_strategy_position_state
+              (id,instance_id,leg_key,position_cycle_key,status,direction,position_qty,
+               recovery_required,unsafe_recovery,pending_action,updated_at)
+          VALUES (2,4,'LONG','cycle-ci-1','OPEN','LONG',1,'0','0',NULL,CURRENT_TIMESTAMP(6));
+          INSERT INTO quant_position
+              (id,credential_id,symbol,position_side,quantity,entry_price,mark_price,unrealized_pnl,updated_at)
+          VALUES (1,2,'BTCUSDT','LONG',1,100,100,0,CURRENT_TIMESTAMP);
+          INSERT INTO quant_position_sync_fence (credential_id,snapshot_started_at,updated_at)
+          VALUES (2,NULL,CURRENT_TIMESTAMP(6));
+          SQL
           if grep -Eq '^[[:space:]]*(INSERT|UPDATE|DELETE|ALTER|CREATE|DROP|REPLACE|TRUNCATE|CALL)[[:space:]]' script/sql/quant/quant_fill_ledger_read_only_audit.sql; then
             echo "Cross-ledger audit must remain read-only"
             exit 88
           fi
-          test "$(grep -c "^SELECT '[A-J]:" script/sql/quant/quant_fill_ledger_read_only_audit.sql)" = "10"
+          test "$(grep -c "^SELECT '[A-L]:" script/sql/quant/quant_fill_ledger_read_only_audit.sql)" = "12"
           grep -q "START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY" script/sql/quant/quant_fill_ledger_read_only_audit.sql
           grep -q "^COMMIT;" script/sql/quant/quant_fill_ledger_read_only_audit.sql
           mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_fill_ledger_read_only_audit.sql > /tmp/quant-fill-ledger-audit.out
-          if grep -q 'BTCUSDT' /tmp/quant-fill-ledger-audit.out; then
+          if ! awk -F '\\t' '
+            /^A:/ || /^B:/ || /^C:/ || /^D:/ || /^E:/ || /^F:/ || /^G:/ || /^H:/ || /^I:/ || /^J:/ { section=substr($1,1,1); next }
+            /^K:/ { section="K"; next }
+            /^L:/ { section="L"; next }
+            section ~ /^[A-J]$/ && NF > 1 { legacy_findings++ }
+            section == "K" && $1 == "2" && $2 == "BTCUSDT" && $3 == "LONG" {
+              found=1
+              if ($18+0 != 0 || $19+0 != 0 || $17+0 != 0) invalid=1
+            }
+            section == "L" && NF > 1 { blockers++ }
+            END { exit !(legacy_findings == 0 && found && !invalid && blockers == 0) }
+          ' /tmp/quant-fill-ledger-audit.out; then
             cat /tmp/quant-fill-ledger-audit.out
-            echo "Unexpected cross-ledger audit findings in MySQL fixture"
+            echo "Cross-ledger A-L audit did not reconcile the clean LONG position fixture"
             exit 1
           fi
           mysql --host=127.0.0.1 --user=root quantdb -e "UPDATE quant_strategy_fill_journal SET attribution_status='CONFLICT', status_reason='CI conflict with existing allocation' WHERE id=1"
