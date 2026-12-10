@@ -133,10 +133,14 @@ public class OpenCapacityService {
                             boolean hedgeModeConfirmed) {
         if (!hedgeModeConfirmed || longCommand == null || shortCommand == null
             || longCommand.credentialId() == null || !Objects.equals(longCommand.credentialId(), shortCommand.credentialId())
+            || longCommand.strategyId() == null || longCommand.strategyInstanceId() == null
             || !Objects.equals(longCommand.strategyId(), shortCommand.strategyId())
             || !Objects.equals(longCommand.strategyInstanceId(), shortCommand.strategyInstanceId())
             || !Objects.equals(longCommand.symbol(), shortCommand.symbol())
             || !Objects.equals(longCommand.runMode(), shortCommand.runMode())
+            || !Objects.equals(longCommand.leverage(), shortCommand.leverage())
+            || !Objects.equals(longCommand.marginMode(), shortCommand.marginMode())
+            || !"LONG".equalsIgnoreCase(longCommand.positionSide()) || !"SHORT".equalsIgnoreCase(shortCommand.positionSide())
             || !"BUY".equalsIgnoreCase(longCommand.side()) || !"SELL".equalsIgnoreCase(shortCommand.side())
             || longCommand.idempotencyKey() == null || shortCommand.idempotencyKey() == null
             || longCommand.idempotencyKey().isBlank() || shortCommand.idempotencyKey().isBlank()
