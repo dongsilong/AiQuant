@@ -2054,7 +2054,7 @@ public class ProtectionOrderService {
             || position.getProtectionCycleKey() == null || position.getProtectionCycleKey().isBlank()
             || position.getSymbol() == null || position.getSymbol().isBlank()
             || position.getPositionSide() == null
-            || !Set.of("LONG", "SHORT").contains(position.getPositionSide().toUpperCase(Locale.ROOT))) {
+            || !("LONG".equalsIgnoreCase(position.getPositionSide()) || "SHORT".equalsIgnoreCase(position.getPositionSide()))) {
             return false;
         }
         try {
