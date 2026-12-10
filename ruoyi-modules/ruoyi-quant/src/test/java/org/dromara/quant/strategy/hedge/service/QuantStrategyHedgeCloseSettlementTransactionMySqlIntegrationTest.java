@@ -192,6 +192,35 @@ class QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest {
         assertShortLegStatus("CLOSED");
     }
 
+    @Test
+    void closesRoundWhenShortLegIsTheFinalOpenLeg() {
+        jdbc.update("""
+            UPDATE quant_strategy_position_state
+            SET status='CLOSED', position_qty=0, pending_action=NULL,
+                pending_idempotency_key=NULL, pending_client_order_id=NULL,
+                pending_order_id=NULL, pending_order_time=NULL, version=5
+            WHERE id=?
+            """, POSITION_STATE_ID);
+        jdbc.update("""
+            UPDATE quant_strategy_hedge_round
+            SET long_leg_status='CLOSED'
+            WHERE id=?
+            """, ROUND_ID);
+        assertPositionState("CLOSED", BigDecimal.ZERO);
+        when(verifier.verify(ROUND_ID, "SHORT")).thenReturn(
+            new QuantStrategyHedgeCloseFactVerifier.VerifiedCloseFacts(
+                ROUND_ID, INSTANCE_ID, "SHORT", SHORT_POSITION_ID, "cycle-short-close-transaction",
+                "short-close-key-transaction", "short-close-client-transaction", 4, 701L,
+                new BigDecimal("10"), BigDecimal.ZERO));
+
+        var facts = coordinator.settle(ROUND_ID, "SHORT");
+
+        assertEquals(BigDecimal.ZERO, facts.remainingQuantity());
+        assertShortPositionState("CLOSED", BigDecimal.ZERO);
+        assertRoundState("CLOSED", "CLOSED", 5);
+        assertShortLegStatus("CLOSED");
+    }
+
     private void assertShortLegStatus(String expectedStatus) {
         assertEquals(expectedStatus, jdbc.queryForObject(
             "SELECT short_leg_status FROM quant_strategy_hedge_round WHERE id=?", String.class, ROUND_ID));
