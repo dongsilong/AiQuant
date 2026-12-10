@@ -26,7 +26,8 @@ class QuantStrategyHedgeRecoveryServiceTest {
         var before = round(4, "LONG", "UNKNOWN", null);
         var linked = round(5, "LONG", "UNKNOWN", 88L);
         var opened = round(6, "LONG", "OPEN", 88L);
-        when(roundMapper.selectById(10L)).thenReturn(before, linked, opened);
+        when(roundMapper.findByIdForUpdate(10L)).thenReturn(before);
+        when(roundMapper.selectById(10L)).thenReturn(linked, opened);
         when(executionLink.attachConfirmedOrder(10L, "LONG", 4)).thenReturn(execution("RECOVERED", "FILLED"));
         when(roundMapper.recoverLongLegOpen(eq(10L), eq(88L), eq(5), any(LocalDateTime.class))).thenReturn(1);
 
@@ -34,6 +35,7 @@ class QuantStrategyHedgeRecoveryServiceTest {
 
         verify(roundMapper).recoverLongLegOpen(eq(10L), eq(88L), eq(5), any(LocalDateTime.class));
         verify(roundService, never()).updateLegStatus(anyLong(), anyString(), anyString(), anyInt());
+        verify(roundMapper).findByIdForUpdate(10L);
         verify(positionLink).attachConfirmedPosition(10L, "LONG", 6);
     }
 
@@ -42,7 +44,8 @@ class QuantStrategyHedgeRecoveryServiceTest {
         var before = round(4, "SHORT", "ACCEPTED", null);
         var linked = round(5, "SHORT", "ACCEPTED", 89L);
         var opened = round(6, "SHORT", "OPEN", 89L);
-        when(roundMapper.selectById(10L)).thenReturn(before, linked, opened);
+        when(roundMapper.findByIdForUpdate(10L)).thenReturn(before);
+        when(roundMapper.selectById(10L)).thenReturn(linked, opened);
         var shortExecution = execution("RECOVERED", "CANCELED");
         shortExecution.setExchangeOrderId(89L);
         when(executionLink.attachConfirmedOrder(10L, "SHORT", 4)).thenReturn(shortExecution);
@@ -51,26 +54,29 @@ class QuantStrategyHedgeRecoveryServiceTest {
 
         verify(roundService).updateLegStatus(10L, "SHORT", "OPEN", 5);
         verify(roundMapper, never()).recoverShortLegOpen(anyLong(), anyLong(), anyInt(), any());
+        verify(roundMapper).findByIdForUpdate(10L);
         verify(positionLink).attachConfirmedPosition(10L, "SHORT", 6);
     }
 
     @Test
     void alreadyOpenLegStillRunsIdempotentPositionBinding() {
         var opened = round(4, "LONG", "OPEN", 88L);
-        when(roundMapper.selectById(10L)).thenReturn(opened, opened);
+        when(roundMapper.findByIdForUpdate(10L)).thenReturn(opened);
+        when(roundMapper.selectById(10L)).thenReturn(opened);
         when(executionLink.attachConfirmedOrder(10L, "LONG", 4)).thenReturn(execution("RECOVERED", "EXPIRED"));
 
         service.recoverConfirmedOpenLeg(10L, "LONG");
 
         verify(roundService, never()).updateLegStatus(anyLong(), anyString(), anyString(), anyInt());
         verify(roundMapper, never()).recoverLongLegOpen(anyLong(), anyLong(), anyInt(), any());
+        verify(roundMapper).findByIdForUpdate(10L);
         verify(positionLink).attachConfirmedPosition(10L, "LONG", 4);
     }
 
     @Test
     void rejectsNonRecoveredOrNonTerminalExecutionWithoutAdvancingLeg() {
         var before = round(4, "LONG", "UNKNOWN", null);
-        when(roundMapper.selectById(10L)).thenReturn(before);
+        when(roundMapper.findByIdForUpdate(10L)).thenReturn(before);
         when(executionLink.attachConfirmedOrder(10L, "LONG", 4)).thenReturn(execution("CONFIRMED", "NEW"));
 
         assertThrows(QuantStrategyHedgeRecoveryService.RecoveryConflictException.class,
