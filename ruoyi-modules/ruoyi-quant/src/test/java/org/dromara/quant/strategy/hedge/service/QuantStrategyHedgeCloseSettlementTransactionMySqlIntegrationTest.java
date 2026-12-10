@@ -166,10 +166,18 @@ class QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest {
     @Test
     void closesRoundWhenFinalOpenLegIsFullySettled() {
         jdbc.update("""
+            UPDATE quant_strategy_position_state
+            SET status='CLOSED', position_qty=0, pending_action=NULL,
+                pending_idempotency_key=NULL, pending_client_order_id=NULL,
+                pending_order_id=NULL, pending_order_time=NULL, version=5
+            WHERE id=?
+            """, SHORT_POSITION_STATE_ID);
+        jdbc.update("""
             UPDATE quant_strategy_hedge_round
             SET short_leg_status='CLOSED'
             WHERE id=?
             """, ROUND_ID);
+        assertShortPositionState("CLOSED", BigDecimal.ZERO);
         when(verifier.verify(ROUND_ID, "LONG")).thenReturn(
             new QuantStrategyHedgeCloseFactVerifier.VerifiedCloseFacts(
                 ROUND_ID, INSTANCE_ID, "LONG", POSITION_ID, "cycle-close-transaction",
