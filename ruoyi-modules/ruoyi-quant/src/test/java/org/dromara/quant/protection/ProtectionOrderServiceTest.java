@@ -2778,7 +2778,7 @@ class ProtectionOrderServiceTest {
 
         verify(gateway).cancelProtectionOrder(any());
         verify(dispatcher).unknown(any(LiveOrderDispatcher.Ticket.class));
-        verify(mapper, never()).updateById(argThat(order -> "CANCELED".equals(order.getStatus())));
+        verify(mapper, never()).updateById(org.mockito.ArgumentMatchers.<QuantProtectionOrder>argThat(order -> "CANCELED".equals(order.getStatus())));
     }
 
     @Test
