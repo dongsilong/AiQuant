@@ -32,7 +32,7 @@ public class QuantStrategyHedgeCloseService {
             throw new IllegalArgumentException("双向策略单腿平仓缺少有效身份、数量或幂等信息");
         }
 
-        QuantStrategyHedgeRound round = roundMapper.selectById(roundId);
+        QuantStrategyHedgeRound round = roundMapper.findByIdForUpdate(roundId);
         if (round == null || round.getVersion() == null || round.getInstanceId() == null
             || !("OPEN".equals(round.getStatus()) || "CLOSING".equals(round.getStatus()))) {
             throw new QuantStrategyHedgeRoundService.RoundConflictException(roundId);
