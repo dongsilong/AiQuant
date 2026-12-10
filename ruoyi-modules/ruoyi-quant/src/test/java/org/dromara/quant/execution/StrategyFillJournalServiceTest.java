@@ -515,7 +515,7 @@ class StrategyFillJournalServiceTest {
         assertEquals(1, service.retryPending(1L));
 
         verify(trades, times(2)).selectOne(any());
-        verify(trades).update(isNull(), any());
+        verify(trades, never()).update(any(), any());
         verify(journal).updateStatus(77L, "ATTRIBUTED", null);
     }
 
@@ -624,7 +624,7 @@ class StrategyFillJournalServiceTest {
         var failure = org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
             () -> service.attribute(completeFill, order, 1L));
 
-        assertEquals("策略成交分配已确认，但主成交账本归属 CAS 回填失败", failure.getMessage());
+        assertEquals("策略成交分配已写入，但主成交账本归属 CAS 回填失败", failure.getMessage());
         verify(journal, never()).updateStatus(anyLong(), eq("ATTRIBUTED"), isNull());
     }
 
