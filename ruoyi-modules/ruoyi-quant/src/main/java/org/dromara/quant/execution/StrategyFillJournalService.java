@@ -230,6 +230,14 @@ public class StrategyFillJournalService {
         return journal.countUnresolved(credentialId);
     }
 
+    /** Count unresolved raw fills in one account-symbol scope without loading or mutating journal rows. */
+    public long countUnresolved(Long credentialId, String symbol) {
+        if (credentialId == null || credentialId <= 0 || symbol == null || symbol.isBlank()) {
+            throw new IllegalArgumentException("统计未归属成交必须指定有效账户和交易对");
+        }
+        return journal.countUnresolvedBySymbol(credentialId, symbol.trim().toUpperCase(Locale.ROOT));
+    }
+
     private StrategyFillJournalRecord capture(ExchangeGateway.TradeSnapshot fill, Long credentialId) {
         if (fill == null || credentialId == null || credentialId <= 0 || fill.symbol() == null || fill.symbol().isBlank() || fill.tradeId() == null || fill.tradeId() <= 0) {
             throw new IllegalStateException("缺少账户、交易对或交易所成交 ID，无法持久化原始成交");
