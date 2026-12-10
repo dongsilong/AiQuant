@@ -292,6 +292,21 @@ class BinanceGatewayAdapterTest {
     }
 
     @Test
+    void splitsAccountTradeHistoryIntoSevenDayApiWindows() {
+        long sevenDays = java.time.Duration.ofDays(7).toMillis();
+        var queried = new java.util.ArrayList<String>();
+        var result = BinanceGatewayAdapter.collectCompleteTradeHistory(0L, sevenDays, (start, end) -> {
+            queried.add(start + ":" + end);
+            return List.of(trade(start + 1, "BUY"));
+        });
+
+        assertTrue(result.complete());
+        assertEquals(2, queried.size());
+        assertEquals(List.of("0:" + (sevenDays - 1), sevenDays + ":" + sevenDays), queried);
+        assertEquals(2, result.trades().size());
+    }
+
+    @Test
     void splitsSaturatedTradeHistoryWindowsUntilEachWindowIsBelowLimit() {
         var queried = new java.util.ArrayList<String>();
         var result = BinanceGatewayAdapter.collectCompleteTradeHistory(0L, 3L, (start, end) -> {
