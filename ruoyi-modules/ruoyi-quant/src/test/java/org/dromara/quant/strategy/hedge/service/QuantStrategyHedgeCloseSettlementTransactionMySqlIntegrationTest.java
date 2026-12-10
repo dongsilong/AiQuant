@@ -57,6 +57,7 @@ class QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest {
     private QuantStrategyHedgeRoundService rounds;
     private QuantStrategyHedgeCloseSettlementCoordinator coordinator;
     private QuantStrategyHedgeCloseSettlementCoordinator realVerifierCoordinator;
+    private StrategyOrderIntentMapper orderIntents;
 
     @BeforeEach
     void setUp() throws Exception {
@@ -145,6 +146,7 @@ class QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest {
             sqlSessionTemplate.getMapper(QuantOrderMapper.class),
             sqlSessionTemplate.getMapper(StrategyOrderIntentMapper.class),
             sqlSessionTemplate.getMapper(StrategyFillAllocationMapper.class));
+        orderIntents = sqlSessionTemplate.getMapper(StrategyOrderIntentMapper.class);
 
         var target = new QuantStrategyHedgeCloseSettlementCoordinator(verifier, positions, rounds);
         var proxyFactory = new ProxyFactory(target);
@@ -171,6 +173,9 @@ class QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest {
     @Test
     void realVerifierSettlesPartialCloseFromMySqlExecutionOrderIntentAndFillFacts() {
         insertVerifierFacts("CONFIRMED");
+        assertEquals(List.of(ORDER_ID), orderIntents.findCloseOrderIdsByCycle(
+            CREDENTIAL_ID, SYMBOL, INSTANCE_ID, "cycle-close-transaction", "LONG", "SELL",
+            new BigDecimal("10")));
 
         var facts = realVerifierCoordinator.settle(ROUND_ID, "LONG");
 
@@ -204,9 +209,9 @@ class QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest {
             INSERT INTO quant_order
                 (id, credential_id, strategy_id, strategy_instance_id, symbol, exchange_order_id,
                  client_order_id, side, order_type, status, position_side, original_quantity,
-                 executed_quantity, close_position, idempotency_key, created_at, updated_at)
+                 executed_quantity, reduce_only, close_position, idempotency_key, created_at, updated_at)
             VALUES (?, ?, ?, ?, ?, ?, 'close-client-transaction', 'SELL', 'MARKET', 'CANCELED',
-                    'LONG', 4, 2, '0', 'close-order-key-transaction',
+                    'LONG', 4, 2, '0', '0', 'close-order-key-transaction',
                     UTC_TIMESTAMP(3), UTC_TIMESTAMP(3))
             """, ORDER_ID, CREDENTIAL_ID, STRATEGY_ID, INSTANCE_ID, SYMBOL, ORDER_ID);
         jdbc.update("""
