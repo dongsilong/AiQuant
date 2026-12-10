@@ -2,6 +2,7 @@ package org.dromara.quant.strategy.hedge.service;
 
 import org.dromara.quant.execution.ExecutionRecordService;
 import org.dromara.quant.execution.StrategyOrderIntentMapper;
+import org.dromara.quant.execution.StrategyFillJournalService;
 import org.dromara.quant.execution.domain.QuantExecutionRecord;
 import org.dromara.quant.execution.mapper.StrategyFillAllocationMapper;
 import org.dromara.quant.order.domain.QuantOrder;
@@ -27,8 +28,9 @@ class QuantStrategyHedgeCloseFactVerifierTest {
     private final QuantOrderMapper orders = mock(QuantOrderMapper.class);
     private final StrategyOrderIntentMapper intents = mock(StrategyOrderIntentMapper.class);
     private final StrategyFillAllocationMapper allocations = mock(StrategyFillAllocationMapper.class);
+    private final StrategyFillJournalService fillJournal = mock(StrategyFillJournalService.class);
     private final QuantStrategyHedgeCloseFactVerifier verifier =
-        new QuantStrategyHedgeCloseFactVerifier(rounds, positions, executions, orders, intents, allocations);
+        new QuantStrategyHedgeCloseFactVerifier(rounds, positions, executions, orders, intents, allocations, fillJournal);
 
     @Test
     void verifiesTerminalPartialCloseFromExactFillFacts() {
@@ -84,6 +86,17 @@ class QuantStrategyHedgeCloseFactVerifierTest {
     }
 
     @Test
+    void blocksSettlementWhenAccountSymbolHasUnresolvedRawFills() {
+        stubBase("CONFIRMED", new BigDecimal("2"));
+        when(fillJournal.countUnresolved(10L, "BTCUSDT")).thenReturn(1L);
+
+        assertThrows(IllegalStateException.class, () -> verifier.verify(1L, "LONG"));
+
+        verify(fillJournal).countUnresolved(10L, "BTCUSDT");
+        verifyNoInteractions(allocations);
+    }
+
+    @Test
     void blocksWhenOrderExecutedQuantityDiffersFromAllocatedFills() {
         stubBase("CONFIRMED", new BigDecimal("1"));
 
@@ -136,6 +149,7 @@ class QuantStrategyHedgeCloseFactVerifierTest {
         execution.setExchangeOrderStatus("CANCELED");
         execution.setExchangeOrderId(500L);
         when(executions.findForUpdate(10L, "close-key")).thenReturn(execution);
+        when(fillJournal.countUnresolved(10L, "BTCUSDT")).thenReturn(0L);
 
         var order = new QuantOrder();
         order.setCredentialId(10L);
