@@ -509,6 +509,7 @@ jobs:
           fi
 
           awk '/^CREATE TABLE `quant_order_dispatch_ticket`/ { copying=1 } copying { print } copying && /ROW_FORMAT = DYNAMIC;/ { found=1; exit } END { if (!found) exit 1 }' script/sql/quant/quant_db_表结构.sql | mysql --host=127.0.0.1 --user=root quantdb
+          awk '/^CREATE TABLE `quant_protection_order`/ { copying=1 } copying { print } copying && /ROW_FORMAT = DYNAMIC;/ { found=1; exit } END { if (!found) exit 1 }' script/sql/quant/quant_db_表结构.sql | mysql --host=127.0.0.1 --user=root quantdb
           awk '/^CREATE TABLE `quant_strategy_pre_dispatch_intent`/ { copying=1 } copying { print } copying && /ROW_FORMAT = DYNAMIC;/ { found=1; exit } END { if (!found) exit 1 }' script/sql/quant/quant_db_表结构.sql | mysql --host=127.0.0.1 --user=root quantdb
           awk '/^CREATE TABLE `quant_strategy_order_intent`/ { copying=1 } copying { print } copying && /ROW_FORMAT = DYNAMIC;/ { found=1; exit } END { if (!found) exit 1 }' script/sql/quant/quant_db_表结构.sql | mysql --host=127.0.0.1 --user=root quantdb
           mysql --host=127.0.0.1 --user=root quantdb <<'SQL'
