@@ -10,6 +10,7 @@ import org.dromara.quant.market.mapper.QuantSymbolMapper;
 import org.dromara.quant.risk.domain.QuantRiskConfig;
 import org.dromara.quant.risk.mapper.QuantRiskConfigMapper;
 import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -18,6 +19,7 @@ import java.math.BigDecimal;
 import java.util.Arrays;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -25,6 +27,68 @@ import static org.mockito.Mockito.when;
 
 @Tag("dev")
 class TradeExecutionApplicationServiceTest {
+
+    @Test
+    void dualHedgeCapacityPreparationUsesOneFreshEquityAndPositionSnapshotForBothLegs() throws Exception {
+        var constructor = TradeExecutionApplicationService.class.getConstructors()[0];
+        Object[] arguments = Arrays.stream(constructor.getParameterTypes())
+            .map(type -> type == QuantProperties.class ? new QuantProperties() : mock(type))
+            .toArray();
+        var service = (TradeExecutionApplicationService) constructor.newInstance(arguments);
+        var credentialMapper = (QuantCredentialMapper) ReflectionTestUtils.getField(service, "credentialMapper");
+        var preparation = (TradingPreparationService) ReflectionTestUtils.getField(service, "preparationService");
+        var positionCache = mock(org.dromara.quant.market.AccountPositionCache.class);
+        var capacity = mock(org.dromara.quant.risk.OpenCapacityService.class);
+        ReflectionTestUtils.setField(service, "positionCache", positionCache);
+        ReflectionTestUtils.setField(service, "openCapacityService", capacity);
+
+        var credential = new QuantCredential();
+        credential.setId(3L);
+        credential.setRunMode("TESTNET");
+        credential.setCredentialRuntimeVersion(7L);
+        when(credentialMapper.selectById(3L)).thenReturn(credential);
+        var rule = new ExchangeGateway.SymbolRule("BTCUSDT", "USDT", 2, 3, new BigDecimal("0.01"),
+            new BigDecimal("0.001"), new BigDecimal("0.001"), BigDecimal.ONE, "TRADING");
+        var prepared = new TradingPreparationService.Prepared(new ExchangeGateway.PositionMode(true), rule,
+            System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(30));
+        when(preparation.requireReady(3L, "BTCUSDT", 10, "ISOLATED")).thenReturn(prepared);
+        var positions = java.util.List.<ExchangeGateway.PositionSnapshot>of();
+        when(positionCache.requirePositions(3L)).thenReturn(positions);
+        var balance = new org.dromara.quant.market.AccountBalanceSnapshot(3L, new BigDecimal("900"),
+            new BigDecimal("1000"), java.util.Set.of(), System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(30));
+
+        service.reserveDualHedgeOpenCapacityForRuntime(3L, 10L, 100L, "BTCUSDT",
+            new BigDecimal("0.5"), new BigDecimal("0.5"), new BigDecimal("100"), 10, "ISOLATED",
+            "dual-long-key", "dual-short-key", balance);
+
+        var captor = org.mockito.ArgumentCaptor.forClass(OpenPositionCommand.class);
+        verify(capacity).reserveBoth(captor.capture(), org.mockito.ArgumentMatchers.eq(new BigDecimal("50.0")),
+            captor.capture(), org.mockito.ArgumentMatchers.eq(new BigDecimal("50.0")),
+            org.mockito.ArgumentMatchers.same(positions), org.mockito.ArgumentMatchers.same(balance),
+            org.mockito.ArgumentMatchers.same(prepared));
+        assertEquals("LONG", captor.getAllValues().get(0).positionSide());
+        assertEquals("SHORT", captor.getAllValues().get(1).positionSide());
+        assertEquals("dual-long-key", captor.getAllValues().get(0).idempotencyKey());
+        assertEquals("dual-short-key", captor.getAllValues().get(1).idempotencyKey());
+        assertEquals(7L, captor.getAllValues().get(0).credentialRuntimeVersion());
+        verify(positionCache).requirePositions(3L);
+    }
+
+    @Test
+    void dualHedgeCapacityPreparationRejectsInsufficientEquityBeforeReservation() throws Exception {
+        var constructor = TradeExecutionApplicationService.class.getConstructors()[0];
+        Object[] arguments = Arrays.stream(constructor.getParameterTypes())
+            .map(type -> type == QuantProperties.class ? new QuantProperties() : mock(type))
+            .toArray();
+        var service = (TradeExecutionApplicationService) constructor.newInstance(arguments);
+        var balance = new org.dromara.quant.market.AccountBalanceSnapshot(3L, new BigDecimal("900"),
+            null, java.util.Set.of(), System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(30));
+
+        assertThrows(org.dromara.quant.risk.OpenCapacityService.CapacityBlockedException.class, () ->
+            service.reserveDualHedgeOpenCapacityForRuntime(3L, 10L, 100L, "BTCUSDT",
+                BigDecimal.ONE, BigDecimal.ONE, new BigDecimal("100"), 10, "ISOLATED",
+                "dual-long-key", "dual-short-key", balance));
+    }
 
     @ParameterizedTest
     @CsvSource({"LONG,SELL", "SHORT,BUY"})
