@@ -61,6 +61,16 @@ public class ExecutionRecordService {
      */
     public QuantExecutionRecord tryCreatePending(Long credentialId, Long strategyId, Long strategyInstanceId, String operationType, String symbol, String idempotencyKey,
                                                  String clientOrderId) {
+        return tryCreatePending(credentialId, strategyId, strategyInstanceId, operationType, symbol, idempotencyKey, clientOrderId, null, null);
+    }
+
+    /** 创建带精确持仓周期身份的平仓执行记录；普通执行继续使用无持仓身份的兼容入口。 */
+    public QuantExecutionRecord tryCreatePending(Long credentialId, Long strategyId, Long strategyInstanceId, String operationType, String symbol, String idempotencyKey,
+                                                 String clientOrderId, Long positionId, String positionCycleKey) {
+        if ((positionId == null) != (positionCycleKey == null)
+            || positionId != null && (positionId <= 0 || positionCycleKey.isBlank())) {
+            throw new IllegalArgumentException("执行记录持仓身份必须同时包含有效持仓ID和周期键");
+        }
         QuantExecutionRecord entity = new QuantExecutionRecord();
         entity.setCredentialId(credentialId);
         entity.setStrategyId(strategyId);
@@ -69,6 +79,8 @@ public class ExecutionRecordService {
         entity.setSymbol(symbol);
         entity.setIdempotencyKey(idempotencyKey);
         entity.setClientOrderId(clientOrderId == null || clientOrderId.isBlank() ? idempotencyKey : clientOrderId);
+        entity.setPositionId(positionId);
+        entity.setPositionCycleKey(positionCycleKey);
         entity.setExecutionStatus("PENDING");
         entity.setCreatedAt(LocalDateTime.now(ZoneOffset.UTC));
         entity.setRecoveryAttempts(0);
