@@ -48,7 +48,7 @@ class StrategyPositionReviewMySqlIntegrationTest {
             statement.executeUpdate("DELETE FROM quant_strategy_position_state WHERE id=" + INSTANCE_ID);
             statement.executeUpdate("DELETE FROM quant_credential WHERE id=" + CREDENTIAL_ID);
             statement.executeUpdate("""
-                INSERT INTO quant_credential (id,user_id,del_flag) VALUES (990003,77,'0')
+                INSERT INTO quant_credential (id,user_id,account_name,run_mode,del_flag) VALUES (990003,77,'position-review-mysql-test','TESTNET','0')
                 """);
             statement.executeUpdate("""
                 INSERT INTO quant_strategy_position_state
