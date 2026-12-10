@@ -29,6 +29,19 @@ class ExecutionRecordServiceTest {
     }
 
     @Test
+    void locksExactExecutionRecordForSettlementWithinCallerTransaction() {
+        QuantExecutionRecord expected = closeRecord();
+        when(mapper.findForUpdate(2L, "key")).thenReturn(expected);
+
+        assertSame(expected, service.findForUpdate(2L, "key"));
+        assertNull(service.findForUpdate(null, "key"));
+        assertNull(service.findForUpdate(2L, " "));
+
+        verify(mapper).findForUpdate(2L, "key");
+        verifyNoMoreInteractions(mapper);
+    }
+
+    @Test
     void persistsExactPositionAndCycleIdentityOnStrategyCloseIntent() {
         when(mapper.insert(any(QuantExecutionRecord.class))).thenReturn(1);
 
