@@ -525,8 +525,7 @@ FROM quant_trade t
 LEFT JOIN quant_strategy_fill_allocation a
   ON a.credential_id=t.credential_id AND a.symbol=t.symbol
  AND a.exchange_trade_id=t.exchange_trade_id
-WHERE (t.strategy_id IS NOT NULL OR t.strategy_instance_id IS NOT NULL)
-  AND a.id IS NULL
+WHERE a.id IS NULL
 UNION ALL
 SELECT 'UNRESOLVED_RAW_FILL_JOURNAL',
        j.credential_id, j.symbol, j.position_side,
