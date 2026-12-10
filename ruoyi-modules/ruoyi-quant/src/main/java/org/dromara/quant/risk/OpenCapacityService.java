@@ -121,8 +121,46 @@ public class OpenCapacityService {
 
     private void checkCapacity(OpenPositionCommand command, BigDecimal notional, List<ExchangeGateway.PositionSnapshot> freshPositions, AccountBalanceSnapshot balance,
                                boolean reserve, boolean hedgeModeConfirmed) {
-        if (command.credentialId() == null || command.idempotencyKey() == null || command.symbol() == null || notional == null || notional.signum() <= 0 || (!"PAPER".equalsIgnoreCase(command.runMode()) && freshPositions == null)) {
+        checkCapacity(List.of(new CapacityRequest(command, notional)), freshPositions, balance, reserve, hedgeModeConfirmed);
+    }
+
+    /**
+     * 两腿共同容量校验与占位必须在同一账户行锁和同一事务内完成。
+     */
+    public void reserveBoth(OpenPositionCommand longCommand, BigDecimal longNotional,
+                            OpenPositionCommand shortCommand, BigDecimal shortNotional,
+                            List<ExchangeGateway.PositionSnapshot> freshPositions, AccountBalanceSnapshot balance,
+                            boolean hedgeModeConfirmed) {
+        if (!hedgeModeConfirmed || longCommand == null || shortCommand == null
+            || longCommand.credentialId() == null || !Objects.equals(longCommand.credentialId(), shortCommand.credentialId())
+            || !Objects.equals(longCommand.strategyId(), shortCommand.strategyId())
+            || !Objects.equals(longCommand.strategyInstanceId(), shortCommand.strategyInstanceId())
+            || !Objects.equals(longCommand.symbol(), shortCommand.symbol())
+            || !Objects.equals(longCommand.runMode(), shortCommand.runMode())
+            || !"BUY".equalsIgnoreCase(longCommand.side()) || !"SELL".equalsIgnoreCase(shortCommand.side())
+            || longCommand.idempotencyKey() == null || shortCommand.idempotencyKey() == null
+            || longCommand.idempotencyKey().isBlank() || shortCommand.idempotencyKey().isBlank()
+            || longCommand.idempotencyKey().equals(shortCommand.idempotencyKey())
+            || longNotional == null || longNotional.signum() <= 0
+            || shortNotional == null || shortNotional.signum() <= 0) {
+            throw new CapacityBlockedException("双腿开仓共同容量准备参数无效或 Hedge Mode 未确认");
+        }
+        checkCapacity(List.of(new CapacityRequest(longCommand, longNotional), new CapacityRequest(shortCommand, shortNotional)),
+            freshPositions, balance, true, true);
+    }
+
+    private void checkCapacity(List<CapacityRequest> requests, List<ExchangeGateway.PositionSnapshot> freshPositions,
+                               AccountBalanceSnapshot balance, boolean reserve, boolean hedgeModeConfirmed) {
+        OpenPositionCommand command = requests.getFirst().command();
+        if (requests.isEmpty() || requests.stream().anyMatch(request -> request.command() == null
+            || request.command().credentialId() == null || !command.credentialId().equals(request.command().credentialId())
+            || request.command().idempotencyKey() == null || request.command().idempotencyKey().isBlank()
+            || request.command().symbol() == null || request.notional() == null || request.notional().signum() <= 0)
+            || (!"PAPER".equalsIgnoreCase(command.runMode()) && freshPositions == null)) {
             throw new CapacityBlockedException("开仓容量检查缺少有效账户、金额或持仓事实");
+        }
+        if (requests.stream().map(request -> request.command().idempotencyKey()).distinct().count() != requests.size()) {
+            throw new CapacityBlockedException("开仓容量检查存在重复幂等身份");
         }
         transaction.executeWithoutResult(status -> {
             List<Long> credentials = mapper.lockCredential(command.credentialId());
@@ -178,7 +216,7 @@ public class OpenCapacityService {
                 }
             }
             List<Map<String, Object>> slots = mapper.reservedSlots(command.credentialId());
-            boolean alreadyReserved = false;
+            Set<String> existingRequestKeys = new HashSet<>();
             Set<String> releasable = new HashSet<>();
             for (var slot : slots) {
                 String positionKey = key(slot.get("symbol"), slot.get("position_side"));
@@ -203,48 +241,64 @@ public class OpenCapacityService {
                 if (sameId(slot.get("strategy_id"), command.strategyId())) {
                     strategyKeys.add(positionKey);
                 }
-                if (command.idempotencyKey().equals(slot.get("idempotency_key"))) {
-                    alreadyReserved = true;
+                for (CapacityRequest request : requests) {
+                    if (request.command().idempotencyKey().equals(slot.get("idempotency_key"))) {
+                        existingRequestKeys.add(request.command().idempotencyKey());
+                    }
                 }
             }
-            if (alreadyReserved) {
-                return;
+            if (!existingRequestKeys.isEmpty()) {
+                if (existingRequestKeys.size() == requests.size()) {
+                    return;
+                }
+                throw new CapacityBlockedException("双腿开仓容量占位不完整，必须先恢复核验，禁止继续派单");
             }
-            // One-way mode aggregates both sides into BOTH, so the whole symbol stays exclusive.
-            // A confirmed Hedge Mode may hold opposite directions independently; the exact-side
-            // check below still prevents same-direction strategies from sharing or adding size.
             if ("LIVE".equalsIgnoreCase(command.runMode()) && command.strategyInstanceId() != null && !hedgeModeConfirmed) {
                 String symbolPrefix = command.symbol().toUpperCase(Locale.ROOT) + ":";
                 if (accountKeys.stream().anyMatch(positionKey -> positionKey.startsWith(symbolPrefix))) {
                     throw new CapacityBlockedException("LIVE 单向持仓模式下同交易对已有仓位或待确认订单: " + command.symbol(), true);
                 }
             }
-            if (command.strategyId() != null && strategyKeys.size() >= strategyLimit) {
-                throw new CapacityBlockedException("策略最大持仓数已达到: 已持仓及待确认=" + strategyKeys.size() + ", 上限=" + strategyLimit, true);
+            int requestedSlots = requests.size();
+            if (command.strategyId() != null && strategyKeys.size() + requestedSlots > strategyLimit) {
+                throw new CapacityBlockedException("策略最大持仓数已达到: 已持仓及待确认=" + strategyKeys.size() + ", 本次申请=" + requestedSlots + ", 上限=" + strategyLimit, true);
             }
-            if (accountKeys.size() >= accountLimit) {
-                throw new CapacityBlockedException("账户最大持仓数已达到: 已持仓及待确认=" + accountKeys.size() + ", 上限=" + accountLimit, true);
+            if (accountKeys.size() + requestedSlots > accountLimit) {
+                throw new CapacityBlockedException("账户最大持仓数已达到: 已持仓及待确认=" + accountKeys.size() + ", 本次申请=" + requestedSlots + ", 上限=" + accountLimit, true);
             }
-            String direction = "SELL".equalsIgnoreCase(command.side()) ? "SHORT" : "LONG";
-            if (accountKeys.contains(key(command.symbol(), direction))) {
-                throw new CapacityBlockedException("同账户同交易对方向已有持仓或待确认开仓，禁止重复扩仓: " + command.symbol(), true);
+            BigDecimal totalMargin = BigDecimal.ZERO;
+            for (CapacityRequest request : requests) {
+                OpenPositionCommand requested = request.command();
+                String direction = "SELL".equalsIgnoreCase(requested.side()) ? "SHORT" : "LONG";
+                if (accountKeys.contains(key(requested.symbol(), direction))) {
+                    throw new CapacityBlockedException("同账户同交易对方向已有持仓或待确认开仓，禁止重复扩仓: " + requested.symbol(), true);
+                }
+                int leverage = requested.leverage() == null ? 1 : Math.max(1, requested.leverage());
+                totalMargin = totalMargin.add(request.notional().divide(BigDecimal.valueOf(leverage), 16, java.math.RoundingMode.UP));
+                try {
+                    // 两腿分别执行原有风险判据，但共享同一账户行锁、持仓事实和总保证金预算。
+                    risk.requireOpenApproved(requested.credentialId(), requested.symbol(), request.notional(), requested.runMode(), requested.idempotencyKey());
+                } catch (org.dromara.common.core.exception.ServiceException ex) {
+                    throw new CapacityBlockedException(ex.getMessage());
+                }
             }
-            BigDecimal margin = notional.divide(BigDecimal.valueOf(command.leverage() == null ? 1 : Math.max(1, command.leverage())), 16, java.math.RoundingMode.UP);
-            if (!"PAPER".equalsIgnoreCase(command.runMode()) && margin.compareTo(availableBalance(command.credentialId(), balance, releasable)) > 0) {
-                throw new CapacityBlockedException("账户剩余可用保证金不足，已计入并发及待确认开仓预留", true);
+            if (!"PAPER".equalsIgnoreCase(command.runMode()) && totalMargin.compareTo(availableBalance(command.credentialId(), balance, releasable)) > 0) {
+                throw new CapacityBlockedException("双腿开仓总保证金超过账户剩余可用保证金，暂停两腿派单", true);
             }
-            // 用最新配置再次执行其余风险规则，TESTNET/PAPER 也不能绕过。
-            try {
-                risk.requireOpenApproved(command.credentialId(), command.symbol(), notional, command.runMode(), command.idempotencyKey());
-            } catch (org.dromara.common.core.exception.ServiceException ex) {
-                throw new CapacityBlockedException(ex.getMessage());
+            if (reserve) {
+                for (CapacityRequest request : requests) {
+                    OpenPositionCommand requested = request.command();
+                    String direction = "SELL".equalsIgnoreCase(requested.side()) ? "SHORT" : "LONG";
+                    int leverage = requested.leverage() == null ? 1 : Math.max(1, requested.leverage());
+                    BigDecimal margin = request.notional().divide(BigDecimal.valueOf(leverage), 16, java.math.RoundingMode.UP);
+                    mapper.insertReservation(requested.credentialId(), requested.idempotencyKey(), requested.strategyId(), requested.strategyInstanceId(),
+                        requested.symbol().toUpperCase(Locale.ROOT), direction, margin);
+                }
             }
-            if (!reserve) {
-                return;
-            }
-            mapper.insertReservation(command.credentialId(), command.idempotencyKey(), command.strategyId(), command.strategyInstanceId(),
-                command.symbol().toUpperCase(Locale.ROOT), direction, margin);
         });
+    }
+
+    private record CapacityRequest(OpenPositionCommand command, BigDecimal notional) {
     }
 
     /**
