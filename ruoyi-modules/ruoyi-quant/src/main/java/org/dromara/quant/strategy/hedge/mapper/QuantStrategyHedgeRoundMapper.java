@@ -145,6 +145,44 @@ public interface QuantStrategyHedgeRoundMapper extends BaseMapper<QuantStrategyH
     int beginShortLegClose(@Param("id") Long id, @Param("positionId") Long positionId,
                            @Param("expectedVersion") Integer expectedVersion, @Param("updatedAt") LocalDateTime updatedAt);
 
+    /** 仅在精确平仓执行和成交已核实后，推进 LONG 腿；剩余数量大于零时回到 OPEN。 */
+    @Update("""
+        UPDATE quant_strategy_hedge_round
+        SET long_leg_status = #{legStatus},
+            status = CASE
+                WHEN #{legStatus} = 'CLOSED' AND short_leg_status = 'CLOSED' THEN 'CLOSED'
+                WHEN #{legStatus} = 'OPEN' AND short_leg_status = 'OPEN' THEN 'OPEN'
+                ELSE 'CLOSING'
+            END,
+            version = version + 1, updated_at = #{updatedAt}
+        WHERE id = #{id} AND version = #{expectedVersion}
+          AND status = 'CLOSING' AND long_leg_status = 'CLOSING'
+          AND long_position_id = #{positionId}
+          AND #{legStatus} IN ('OPEN', 'CLOSED')
+        """)
+    int settleLongLegClose(@Param("id") Long id, @Param("positionId") Long positionId,
+                           @Param("legStatus") String legStatus, @Param("expectedVersion") Integer expectedVersion,
+                           @Param("updatedAt") LocalDateTime updatedAt);
+
+    /** 仅在精确平仓执行和成交已核实后，推进 SHORT 腿；剩余数量大于零时回到 OPEN。 */
+    @Update("""
+        UPDATE quant_strategy_hedge_round
+        SET short_leg_status = #{legStatus},
+            status = CASE
+                WHEN #{legStatus} = 'CLOSED' AND long_leg_status = 'CLOSED' THEN 'CLOSED'
+                WHEN #{legStatus} = 'OPEN' AND long_leg_status = 'OPEN' THEN 'OPEN'
+                ELSE 'CLOSING'
+            END,
+            version = version + 1, updated_at = #{updatedAt}
+        WHERE id = #{id} AND version = #{expectedVersion}
+          AND status = 'CLOSING' AND short_leg_status = 'CLOSING'
+          AND short_position_id = #{positionId}
+          AND #{legStatus} IN ('OPEN', 'CLOSED')
+        """)
+    int settleShortLegClose(@Param("id") Long id, @Param("positionId") Long positionId,
+                            @Param("legStatus") String legStatus, @Param("expectedVersion") Integer expectedVersion,
+                            @Param("updatedAt") LocalDateTime updatedAt);
+
     @Update("""
         UPDATE quant_strategy_hedge_round
         SET long_leg_status = #{legStatus},
