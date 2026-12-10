@@ -47,6 +47,10 @@ class QuantStrategyHedgeRecoveryTransactionMySqlIntegrationTest {
     private static final String SYMBOL = "TXROLLBACKBTC";
     private static final String IDEMPOTENCY_KEY = "hedge-recovery-tx-998877665544332821";
     private static final String CLIENT_ORDER_ID = "hedge-recovery-client-998877665544332821";
+    private static final long SHORT_ORDER_ID = 998877665544332827L;
+    private static final long SHORT_POSITION_ID = 998877665544332828L;
+    private static final String SHORT_IDEMPOTENCY_KEY = "hedge-recovery-short-998877665544332821";
+    private static final String SHORT_CLIENT_ORDER_ID = "hedge-recovery-short-client-998877665544332821";
 
     private DataSource dataSource;
     private JdbcTemplate jdbc;
@@ -54,6 +58,10 @@ class QuantStrategyHedgeRecoveryTransactionMySqlIntegrationTest {
     private QuantStrategyHedgeExecutionLinkService executionLink;
     private ExecutionRecordService executionRecordService;
     private StrategyFillAllocationMapper allocationMapper;
+    private StrategyPositionStateService positionStateService;
+    private QuantOrderMapper orderMapper;
+    private QuantOrder order;
+    private QuantStrategyPositionState positionState;
     private QuantStrategyHedgeRoundService roundService;
     private QuantStrategyHedgePositionLinkService positionLink;
     private QuantExecutionRecord execution;
@@ -73,12 +81,14 @@ class QuantStrategyHedgeRecoveryTransactionMySqlIntegrationTest {
             INSERT INTO quant_strategy_hedge_round
                 (id, hedge_round_key, strategy_id, instance_id, credential_id, symbol,
                  entry_kline_open_time, status, entry_equity_snapshot, long_leg_status,
-                 short_leg_status, long_idempotency_key, long_client_order_id,
+                 short_leg_status, long_idempotency_key, short_idempotency_key,
+                 long_client_order_id, short_client_order_id,
                  created_at, updated_at, version)
-            VALUES (?, ?, ?, ?, ?, ?, ?, 'DEGRADED', 1000, 'UNKNOWN', 'FAILED', ?, ?,
+            VALUES (?, ?, ?, ?, ?, ?, ?, 'DEGRADED', 1000, 'UNKNOWN', 'FAILED', ?, ?, ?, ?,
                     UTC_TIMESTAMP(3), UTC_TIMESTAMP(3), 0)
             """, ROUND_ID, "99887766-5544-3328-2182-000000000001", STRATEGY_ID, INSTANCE_ID,
-            CREDENTIAL_ID, SYMBOL, LocalDateTime.of(2026, 12, 9, 10, 0), IDEMPOTENCY_KEY, CLIENT_ORDER_ID);
+            CREDENTIAL_ID, SYMBOL, LocalDateTime.of(2026, 12, 9, 10, 0), IDEMPOTENCY_KEY,
+            SHORT_IDEMPOTENCY_KEY, CLIENT_ORDER_ID, SHORT_CLIENT_ORDER_ID);
 
         roundMapper = mock(QuantStrategyHedgeRoundMapper.class);
         when(roundMapper.selectById(eq(ROUND_ID))).thenAnswer(invocation -> selectRound(""));
@@ -113,6 +123,33 @@ class QuantStrategyHedgeRecoveryTransactionMySqlIntegrationTest {
                   AND long_position_id IS NULL
                 """, invocation.getArgument(1), invocation.getArgument(4), invocation.getArgument(0),
                 invocation.getArgument(3), invocation.getArgument(2)));
+        when(roundMapper.attachShortExecutionOrder(anyLong(), anyLong(), anyString(), anyString(), anyInt(), any()))
+            .thenAnswer(invocation -> jdbc.update("""
+                UPDATE quant_strategy_hedge_round
+                SET short_order_id=?, version=version+1, updated_at=?
+                WHERE id=? AND version=? AND short_idempotency_key=? AND short_client_order_id=?
+                  AND short_order_id IS NULL
+                  AND short_leg_status IN ('DISPATCHING', 'ACCEPTED', 'PARTIALLY_FILLED', 'OPEN', 'UNKNOWN')
+                """, invocation.getArgument(1), invocation.getArgument(5), invocation.getArgument(0),
+                invocation.getArgument(4), invocation.getArgument(2), invocation.getArgument(3)));
+        when(roundMapper.recoverShortLegOpen(anyLong(), anyLong(), anyInt(), any()))
+            .thenAnswer(invocation -> jdbc.update("""
+                UPDATE quant_strategy_hedge_round
+                SET short_leg_status='OPEN',
+                    status=CASE WHEN long_leg_status='OPEN' THEN 'OPEN' ELSE 'DEGRADED' END,
+                    version=version+1, updated_at=?
+                WHERE id=? AND version=? AND status IN ('OPENING', 'DEGRADED')
+                  AND short_leg_status='UNKNOWN' AND short_order_id=?
+                """, invocation.getArgument(3), invocation.getArgument(0),
+                invocation.getArgument(2), invocation.getArgument(1)));
+        when(roundMapper.attachShortPosition(anyLong(), anyLong(), anyLong(), anyInt(), any()))
+            .thenAnswer(invocation -> jdbc.update("""
+                UPDATE quant_strategy_hedge_round
+                SET short_position_id=?, version=version+1, updated_at=?
+                WHERE id=? AND version=? AND short_order_id=? AND short_leg_status='OPEN'
+                  AND short_position_id IS NULL
+                """, invocation.getArgument(1), invocation.getArgument(4), invocation.getArgument(0),
+                invocation.getArgument(3), invocation.getArgument(2)));
 
         execution = new QuantExecutionRecord();
         execution.setCredentialId(CREDENTIAL_ID);
@@ -131,8 +168,8 @@ class QuantStrategyHedgeRecoveryTransactionMySqlIntegrationTest {
         executionLink = new QuantStrategyHedgeExecutionLinkService(roundMapper, executionRecordService);
 
         TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new Configuration(), ""), QuantOrder.class);
-        var orderMapper = mock(QuantOrderMapper.class);
-        var order = new QuantOrder();
+        orderMapper = mock(QuantOrderMapper.class);
+        order = new QuantOrder();
         order.setCredentialId(CREDENTIAL_ID);
         order.setStrategyId(STRATEGY_ID);
         order.setStrategyInstanceId(INSTANCE_ID);
@@ -141,8 +178,8 @@ class QuantStrategyHedgeRecoveryTransactionMySqlIntegrationTest {
         order.setExecutedQuantity(new BigDecimal("1.25"));
         when(orderMapper.selectOne(any())).thenReturn(order);
 
-        var positionStateService = mock(StrategyPositionStateService.class);
-        var positionState = new QuantStrategyPositionState();
+        positionStateService = mock(StrategyPositionStateService.class);
+        positionState = new QuantStrategyPositionState();
         positionState.setInstanceId(INSTANCE_ID);
         positionState.setLegKey("LONG");
         positionState.setPositionId(POSITION_ID);
@@ -271,6 +308,96 @@ class QuantStrategyHedgeRecoveryTransactionMySqlIntegrationTest {
     }
 
     @Test
+    void serializesConcurrentShortRecoveryForSameRoundWithoutDuplicateOrderOrPositionBinding() throws Exception {
+        jdbc.update("""
+            UPDATE quant_strategy_hedge_round
+            SET short_leg_status='UNKNOWN'
+            WHERE id=?
+            """, ROUND_ID);
+        execution.setIdempotencyKey(SHORT_IDEMPOTENCY_KEY);
+        execution.setClientOrderId(SHORT_CLIENT_ORDER_ID);
+        execution.setExchangeOrderId(SHORT_ORDER_ID);
+        positionState.setLegKey("SHORT");
+        positionState.setPositionId(SHORT_POSITION_ID);
+        positionState.setPositionCycleKey("cycle-short-998877665544332821");
+        positionState.setDirection("SHORT");
+        when(positionStateService.findByInstanceForUpdate(INSTANCE_ID, "SHORT")).thenReturn(positionState);
+        when(executionRecordService.find(CREDENTIAL_ID, SHORT_IDEMPOTENCY_KEY)).thenReturn(execution);
+        when(allocationMapper.findAllocationsByOrder(CREDENTIAL_ID, SYMBOL, SHORT_ORDER_ID)).thenReturn(List.of(Map.of(
+            "credential_id", CREDENTIAL_ID,
+            "symbol", SYMBOL,
+            "exchange_order_id", SHORT_ORDER_ID,
+            "strategy_id", STRATEGY_ID,
+            "strategy_instance_id", INSTANCE_ID,
+            "position_side", "SHORT",
+            "fill_role", "OPEN",
+            "position_cycle_key", "cycle-short-998877665544332821",
+            "allocated_qty", new BigDecimal("1.25"))));
+
+        var firstExecutionLookup = new java.util.concurrent.CountDownLatch(1);
+        var releaseFirstExecutionLookup = new java.util.concurrent.CountDownLatch(1);
+        var secondLockAttempt = new java.util.concurrent.CountDownLatch(1);
+        var lockAttempts = new AtomicInteger();
+        doAnswer(invocation -> {
+            if (lockAttempts.incrementAndGet() == 2) {
+                secondLockAttempt.countDown();
+            }
+            return selectRound("FOR UPDATE");
+        }).when(roundMapper).findByIdForUpdate(ROUND_ID);
+        doAnswer(invocation -> {
+            if (firstExecutionLookup.getCount() == 1) {
+                firstExecutionLookup.countDown();
+                assertTrue(releaseFirstExecutionLookup.await(10, java.util.concurrent.TimeUnit.SECONDS));
+            }
+            return execution;
+        }).when(executionRecordService).find(CREDENTIAL_ID, SHORT_IDEMPOTENCY_KEY);
+
+        var executor = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            var first = executor.submit(() -> service.recoverConfirmedOpenLeg(ROUND_ID, "SHORT"));
+            assertTrue(firstExecutionLookup.await(5, java.util.concurrent.TimeUnit.SECONDS));
+            var second = executor.submit(() -> service.recoverConfirmedOpenLeg(ROUND_ID, "SHORT"));
+            assertTrue(secondLockAttempt.await(5, java.util.concurrent.TimeUnit.SECONDS));
+
+            long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5);
+            while (System.nanoTime() < deadline
+                && jdbc.queryForObject("""
+                    SELECT COUNT(*)
+                    FROM performance_schema.data_lock_waits waits
+                    JOIN performance_schema.data_locks requesting
+                      ON requesting.ENGINE_LOCK_ID = waits.REQUESTING_ENGINE_LOCK_ID
+                     AND requesting.ENGINE_TRANSACTION_ID = waits.REQUESTING_ENGINE_TRANSACTION_ID
+                    WHERE requesting.OBJECT_SCHEMA = DATABASE()
+                      AND requesting.OBJECT_NAME = 'quant_strategy_hedge_round'
+                    """, Integer.class) == 0) {
+                Thread.sleep(10);
+            }
+            assertTrue(jdbc.queryForObject("""
+                SELECT COUNT(*)
+                FROM performance_schema.data_lock_waits waits
+                JOIN performance_schema.data_locks requesting
+                  ON requesting.ENGINE_LOCK_ID = waits.REQUESTING_ENGINE_LOCK_ID
+                 AND requesting.ENGINE_TRANSACTION_ID = waits.REQUESTING_ENGINE_TRANSACTION_ID
+                WHERE requesting.OBJECT_SCHEMA = DATABASE()
+                  AND requesting.OBJECT_NAME = 'quant_strategy_hedge_round'
+                """, Integer.class) > 0, "second SHORT recovery must wait on the same round row lock");
+
+            releaseFirstExecutionLookup.countDown();
+            first.get(10, java.util.concurrent.TimeUnit.SECONDS);
+            second.get(10, java.util.concurrent.TimeUnit.SECONDS);
+        } finally {
+            releaseFirstExecutionLookup.countDown();
+            executor.shutdownNow();
+        }
+
+        assertShortRoundState(SHORT_ORDER_ID, "OPEN", SHORT_POSITION_ID, 3);
+        verify(roundMapper, times(1)).attachShortExecutionOrder(eq(ROUND_ID), eq(SHORT_ORDER_ID),
+            eq(SHORT_IDEMPOTENCY_KEY), eq(SHORT_CLIENT_ORDER_ID), eq(0), any());
+        verify(roundMapper, times(1)).recoverShortLegOpen(eq(ROUND_ID), eq(SHORT_ORDER_ID), eq(1), any());
+        verify(roundMapper, times(1)).attachShortPosition(eq(ROUND_ID), eq(SHORT_POSITION_ID), eq(SHORT_ORDER_ID), eq(2), any());
+    }
+
+    @Test
     void commitsOrderLegAndPositionAsOneTransaction() {
         service.recoverConfirmedOpenLeg(ROUND_ID, "LONG");
 
@@ -281,8 +408,10 @@ class QuantStrategyHedgeRecoveryTransactionMySqlIntegrationTest {
     private QuantStrategyHedgeRound selectRound(String lockClause) {
         return jdbc.queryForObject("""
             SELECT id, strategy_id, instance_id, credential_id, symbol, status, version,
-                   long_leg_status, long_order_id, long_position_id,
-                   long_idempotency_key, long_client_order_id
+                   long_leg_status, short_leg_status, long_order_id, short_order_id,
+                   long_position_id, short_position_id,
+                   long_idempotency_key, short_idempotency_key,
+                   long_client_order_id, short_client_order_id
             FROM quant_strategy_hedge_round WHERE id=?
             """ + lockClause, (rs, rowNum) -> {
             var round = new QuantStrategyHedgeRound();
@@ -294,12 +423,26 @@ class QuantStrategyHedgeRecoveryTransactionMySqlIntegrationTest {
             round.setStatus(rs.getString("status"));
             round.setVersion(rs.getInt("version"));
             round.setLongLegStatus(rs.getString("long_leg_status"));
+            round.setShortLegStatus(rs.getString("short_leg_status"));
             round.setLongOrderId((Long) rs.getObject("long_order_id"));
+            round.setShortOrderId((Long) rs.getObject("short_order_id"));
             round.setLongPositionId((Long) rs.getObject("long_position_id"));
+            round.setShortPositionId((Long) rs.getObject("short_position_id"));
             round.setLongIdempotencyKey(rs.getString("long_idempotency_key"));
+            round.setShortIdempotencyKey(rs.getString("short_idempotency_key"));
             round.setLongClientOrderId(rs.getString("long_client_order_id"));
+            round.setShortClientOrderId(rs.getString("short_client_order_id"));
             return round;
         }, ROUND_ID);
+    }
+
+    private void assertShortRoundState(Long orderId, String legStatus, Long positionId, int version) {
+        var row = jdbc.queryForMap("SELECT short_order_id, short_leg_status, short_position_id, version "
+            + "FROM quant_strategy_hedge_round WHERE id=?", ROUND_ID);
+        assertEquals(orderId, row.get("short_order_id"));
+        assertEquals(legStatus, row.get("short_leg_status"));
+        assertEquals(positionId, row.get("short_position_id"));
+        assertEquals(version, ((Number) row.get("version")).intValue());
     }
 
     private QuantStrategyHedgeRecoveryService transactionalProxy(QuantStrategyHedgeRecoveryService target) {
