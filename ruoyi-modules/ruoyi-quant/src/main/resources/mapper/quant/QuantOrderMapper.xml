@@ -1,6 +1,74 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="org.dromara.quant.order.mapper.QuantOrderMapper">
+    <select id="auditExecutedFillQuantities" resultType="map" timeout="3"><![CDATA[
+SELECT
+  (SELECT COUNT(*)
+   FROM quant_order o
+   LEFT JOIN (
+     SELECT credential_id, symbol, exchange_order_id,
+            SUM(quantity) AS trade_quantity, COUNT(*) AS trade_count
+     FROM quant_trade
+     WHERE credential_id=#{credentialId}
+     GROUP BY credential_id, symbol, exchange_order_id
+   ) t
+     ON t.credential_id=o.credential_id
+    AND t.symbol=o.symbol
+    AND t.exchange_order_id=o.exchange_order_id
+   WHERE o.credential_id=#{credentialId}
+     AND o.exchange_order_id IS NOT NULL
+     AND o.executed_quantity > COALESCE(t.trade_quantity, 0)
+  ) AS order_quantity_exceeds_trade_rows_count,
+  (SELECT COUNT(*)
+   FROM quant_order o
+   JOIN (
+     SELECT credential_id, symbol, exchange_order_id,
+            SUM(quantity) AS trade_quantity
+     FROM quant_trade
+     WHERE credential_id=#{credentialId}
+     GROUP BY credential_id, symbol, exchange_order_id
+   ) t
+     ON t.credential_id=o.credential_id
+    AND t.symbol=o.symbol
+    AND t.exchange_order_id=o.exchange_order_id
+   WHERE o.credential_id=#{credentialId}
+     AND t.trade_quantity > o.executed_quantity
+  ) AS trade_quantity_exceeds_order_count,
+  (SELECT COUNT(*)
+   FROM quant_order o
+   WHERE o.credential_id=#{credentialId}
+     AND o.executed_quantity > 0
+     AND o.exchange_order_id IS NULL
+  ) AS executed_order_missing_exchange_identity_count,
+  (SELECT COUNT(*)
+   FROM (
+     SELECT credential_id, symbol, exchange_order_id
+     FROM quant_trade
+     WHERE credential_id=#{credentialId}
+     GROUP BY credential_id, symbol, exchange_order_id
+   ) t
+   LEFT JOIN quant_order o
+     ON o.credential_id=t.credential_id
+    AND o.symbol=t.symbol
+    AND o.exchange_order_id=t.exchange_order_id
+   WHERE o.id IS NULL
+  ) AS trade_group_missing_order_count,
+  (SELECT COUNT(*)
+   FROM quant_order o
+   JOIN (
+     SELECT credential_id, symbol, exchange_order_id,
+            SUM(quantity) AS trade_quantity
+     FROM quant_trade
+     WHERE credential_id=#{credentialId}
+     GROUP BY credential_id, symbol, exchange_order_id
+   ) t
+     ON t.credential_id=o.credential_id
+    AND t.symbol=o.symbol
+    AND t.exchange_order_id=o.exchange_order_id
+   WHERE o.credential_id=#{credentialId}
+     AND t.trade_quantity = o.executed_quantity
+  ) AS exact_order_trade_quantity_count
+]]></select>
     <select id="selectHistoricalSymbolsByCredential" resultType="java.lang.String" timeout="3"><![CDATA[
 SELECT DISTINCT UPPER(TRIM(symbol))
 FROM quant_order
