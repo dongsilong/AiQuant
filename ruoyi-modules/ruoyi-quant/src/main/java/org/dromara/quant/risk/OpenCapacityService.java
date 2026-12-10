@@ -155,8 +155,11 @@ public class OpenCapacityService {
 
     private void checkCapacity(List<CapacityRequest> requests, List<ExchangeGateway.PositionSnapshot> freshPositions,
                                AccountBalanceSnapshot balance, boolean reserve, boolean hedgeModeConfirmed) {
+        if (requests.isEmpty() || requests.getFirst().command() == null) {
+            throw new CapacityBlockedException("开仓容量检查缺少有效申请");
+        }
         OpenPositionCommand command = requests.getFirst().command();
-        if (requests.isEmpty() || requests.stream().anyMatch(request -> request.command() == null
+        if (requests.stream().anyMatch(request -> request.command() == null
             || request.command().credentialId() == null || !command.credentialId().equals(request.command().credentialId())
             || request.command().idempotencyKey() == null || request.command().idempotencyKey().isBlank()
             || request.command().symbol() == null || request.notional() == null || request.notional().signum() <= 0)
