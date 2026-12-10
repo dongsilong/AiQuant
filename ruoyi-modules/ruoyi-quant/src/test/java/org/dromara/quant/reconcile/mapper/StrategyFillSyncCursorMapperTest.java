@@ -50,10 +50,10 @@ class StrategyFillSyncCursorMapperTest {
         var later = first.plusHours(1);
 
         assertEquals(1, mapper.insertCursor(9L, "BTCUSDT", first, later));
-        assertEquals(1, mapper.advanceIfContinuous(9L, "BTCUSDT", later, later.plusHours(1)));
+        assertEquals(1, mapper.advanceIfContinuous(9L, "BTCUSDT", first.minusHours(1), later.plusHours(1)));
         assertEquals(0, mapper.advanceIfContinuous(9L, "BTCUSDT", later.plusHours(2), later.plusDays(1)));
 
-        assertEquals(first, mapper.selectLastCompleteFrom(9L, "BTCUSDT"));
+        assertEquals(first.minusHours(1), mapper.selectLastCompleteFrom(9L, "BTCUSDT"));
         assertEquals(later.plusHours(1), mapper.selectLastCompleteTo(9L, "BTCUSDT"));
         assertEquals(java.util.List.of("BTCUSDT"), mapper.selectSymbols(9L));
         assertEquals(1, mapper.repairFuture(9L, "BTCUSDT", later.plusHours(1), later.plusHours(1), later.plusHours(2)));
