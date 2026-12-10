@@ -44,6 +44,13 @@ class ExecutionRecordServiceTest {
     }
 
     @Test
+    void rejectsPositionCycleKeyLongerThanExecutionLedgerColumn() {
+        assertThrows(IllegalArgumentException.class, () -> service.tryCreatePending(1L, 2L, 3L, "CLOSE", "BTCUSDT",
+            "close-long", "close-client", 88L, "1234567890123456789012345678901234567"));
+        verifyNoInteractions(mapper);
+    }
+
+    @Test
     void rejectsIncompletePositionIdentityBeforePersistingCloseIntent() {
         assertThrows(IllegalArgumentException.class, () -> service.tryCreatePending(1L, 2L, 3L, "CLOSE", "BTCUSDT",
             "close-long", "close-client", 88L, null));
