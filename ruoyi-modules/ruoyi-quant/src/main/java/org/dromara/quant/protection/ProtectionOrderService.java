@@ -2075,6 +2075,8 @@ public class ProtectionOrderService {
                 for (QuantProtectionOrder candidate : candidates) {
                     if (candidate.getId() == null || candidate.getClientOrderId() == null || candidate.getClientOrderId().isBlank()
                         || candidate.getStopPrice() == null || candidate.getStopPrice().signum() <= 0
+                        || candidate.getQuantity() == null || candidate.getQuantity().signum() <= 0
+                        || !"STOP_MARKET".equalsIgnoreCase(Objects.toString(candidate.getOrderType(), ""))
                         || !credentialId.equals(candidate.getCredentialId())
                         || !position.getId().equals(candidate.getPositionId())
                         || !position.getProtectionCycleKey().equals(candidate.getPositionCycleKey())
@@ -2095,7 +2097,11 @@ public class ProtectionOrderService {
                     int price = "SHORT".equalsIgnoreCase(position.getPositionSide())
                         ? right.getStopPrice().compareTo(left.getStopPrice())
                         : left.getStopPrice().compareTo(right.getStopPrice());
-                    return price != 0 ? price : Long.compare(left.getId(), right.getId());
+                    if (price != 0) {
+                        return price;
+                    }
+                    int quantity = left.getQuantity().compareTo(right.getQuantity());
+                    return quantity != 0 ? quantity : Long.compare(left.getId(), right.getId());
                 }).orElseThrow();
                 for (QuantProtectionOrder candidate : verified) {
                     if (!candidate.getId().equals(keep.getId()) && !cancelOne(credentialId, candidate, live, true)) {
