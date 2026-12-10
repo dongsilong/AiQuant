@@ -66,8 +66,18 @@ jobs:
               direction VARCHAR(8) NULL,
               status VARCHAR(20) NULL,
               position_qty DECIMAL(30,8) NULL,
+              pending_action VARCHAR(30) NULL,
+              pending_idempotency_key VARCHAR(128) NULL,
+              pending_client_order_id VARCHAR(128) NULL,
+              pending_order_id BIGINT NULL,
+              pending_order_time BIGINT NULL,
               recovery_required CHAR(1) NOT NULL DEFAULT '0',
               unsafe_recovery CHAR(1) NOT NULL DEFAULT '0',
+              other_recovery_required CHAR(1) NOT NULL DEFAULT '0',
+              other_unsafe_recovery CHAR(1) NOT NULL DEFAULT '0',
+              protection_recovery_required CHAR(1) NOT NULL DEFAULT '0',
+              protection_unsafe_recovery CHAR(1) NOT NULL DEFAULT '0',
+              version INT NOT NULL DEFAULT 0,
               updated_at DATETIME(6) NULL
           ) ENGINE=InnoDB;
           INSERT INTO quant_strategy_position_state
