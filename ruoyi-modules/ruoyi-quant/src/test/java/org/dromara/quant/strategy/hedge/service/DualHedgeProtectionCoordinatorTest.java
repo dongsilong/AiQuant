@@ -174,6 +174,24 @@ class DualHedgeProtectionCoordinatorTest {
     }
 
     @Test
+    void keepsLongLegRecoveryBlockedWhenShortPositionResolutionFails() {
+        var longPosition = position(11L, "LONG");
+        when(resolver.requireProtectionPosition(1L, "LONG")).thenReturn(
+            new DualHedgeProtectionPositionResolver.ProtectionPosition(21L, longPosition, new BigDecimal("0.03")));
+        when(protectionService.isHardStopWorking(3L, longPosition)).thenReturn(true);
+        when(resolver.requireProtectionPosition(1L, "SHORT"))
+            .thenThrow(new DualHedgeProtectionPositionResolver.PositionConflictException(1L, "SHORT", "identity conflict"));
+
+        assertThrows(DualHedgeProtectionPositionResolver.PositionConflictException.class,
+            () -> coordinator.ensureBothHardStops(1L, true));
+
+        verify(protectionService).ensureMarginHardStop(3L, longPosition, new BigDecimal("0.03"), true);
+        verify(stateService).updateProtectionRecoveryState(21L, true, false);
+        verify(protectionService, never()).ensureMarginHardStop(
+            anyLong(), any(QuantPosition.class), any(BigDecimal.class), anyBoolean());
+    }
+
+    @Test
     void rejectsPaperModeAndMissingRoundBeforeResolvingPositions() {
         assertThrows(IllegalArgumentException.class, () -> coordinator.ensureBothHardStops(1L, false));
         assertThrows(IllegalArgumentException.class, () -> coordinator.ensureBothHardStops(null, true));
