@@ -43,6 +43,14 @@ public class ExecutionRecordService {
             , idempotencyKey));
     }
 
+    /** 在调用方事务内锁定精确执行记录；不创建记录，也不改变执行状态。 */
+    public QuantExecutionRecord findForUpdate(Long credentialId, String idempotencyKey) {
+        if (credentialId == null || idempotencyKey == null || idempotencyKey.isBlank()) {
+            return null;
+        }
+        return mapper.findForUpdate(credentialId, idempotencyKey);
+    }
+
     /** 查询待消费的策略人工平仓预留命令；限制批量，避免恢复扫描占用过多数据库资源。 */
     public java.util.List<QuantExecutionRecord> findReservedManualCloses(java.util.List<Long> instanceIds, LocalDateTime now, int limit) {
         if (instanceIds == null || instanceIds.isEmpty() || now == null) {
