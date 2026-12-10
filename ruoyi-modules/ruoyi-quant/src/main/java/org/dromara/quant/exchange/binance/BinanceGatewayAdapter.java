@@ -1381,9 +1381,17 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
         }
         List<TradeSnapshot> trades = new ArrayList<>();
         int[] queryCount = {0};
-        boolean complete = collectTradeHistoryRange(startTime, endTime, query, trades, queryCount);
-        if (!complete) {
-            return new TradeHistoryResult(List.of(), false, queryCount[0]);
+        long chunkStart = startTime;
+        long maxInterval = java.time.Duration.ofDays(7).toMillis() - 1L;
+        while (chunkStart <= endTime) {
+            long chunkEnd = Math.min(endTime, chunkStart + Math.min(maxInterval, Long.MAX_VALUE - chunkStart));
+            if (!collectTradeHistoryRange(chunkStart, chunkEnd, query, trades, queryCount)) {
+                return new TradeHistoryResult(List.of(), false, queryCount[0]);
+            }
+            if (chunkEnd == endTime) {
+                break;
+            }
+            chunkStart = chunkEnd + 1L;
         }
         Map<Long, TradeSnapshot> unique = new LinkedHashMap<>();
         for (TradeSnapshot trade : trades) {
