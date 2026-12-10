@@ -12,9 +12,11 @@ ORDER BY symbol]]></select>
   (credential_id,symbol,last_complete_from,last_complete_to,updated_at)
 VALUES (#{credentialId},#{symbol},#{lastCompleteFrom},#{lastCompleteTo},UTC_TIMESTAMP(3))]]></insert>
     <update id="advanceIfContinuous" timeout="3"><![CDATA[UPDATE quant_strategy_fill_sync_cursor
-SET last_complete_to=#{completeTo}, updated_at=UTC_TIMESTAMP(3)
+SET last_complete_from=LEAST(last_complete_from,#{completeFrom}),
+    last_complete_to=GREATEST(last_complete_to,#{completeTo}), updated_at=UTC_TIMESTAMP(3)
 WHERE credential_id=#{credentialId} AND symbol=#{symbol}
-  AND last_complete_to>=#{completeFrom} AND last_complete_to<#{completeTo}]]></update>
+  AND last_complete_to>=#{completeFrom} AND last_complete_from<=#{completeTo}
+  AND (last_complete_from>#{completeFrom} OR last_complete_to<#{completeTo})]]></update>
     <update id="repairFuture" timeout="3"><![CDATA[UPDATE quant_strategy_fill_sync_cursor
 SET last_complete_from=#{completeFrom}, last_complete_to=#{completeTo}, updated_at=UTC_TIMESTAMP(3)
 WHERE credential_id=#{credentialId} AND symbol=#{symbol}
