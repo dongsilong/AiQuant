@@ -72,6 +72,11 @@ class TradeExecutionApplicationServiceTest {
         assertEquals("dual-short-key", captor.getAllValues().get(1).idempotencyKey());
         assertEquals(7L, captor.getAllValues().get(0).credentialRuntimeVersion());
         verify(positionCache).requirePositions(3L);
+
+        assertThrows(org.dromara.quant.risk.OpenCapacityService.CapacityBlockedException.class, () ->
+            service.reserveDualHedgeOpenCapacityForRuntime(3L, 10L, 100L, "BTCUSDT",
+                new BigDecimal("11"), new BigDecimal("0.5"), new BigDecimal("100"), 10, "ISOLATED",
+                "oversized-long", "oversized-short", balance));
     }
 
     @Test
