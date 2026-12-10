@@ -92,6 +92,46 @@ public class StrategyPositionStateService {
         return mapper.updateMaximumReturnRateByLeg(instanceId, normalizeLegKey(legKey), positionId, cycleKey, rate);
     }
 
+    /** 为双腿中的单条持仓腿原子预留平仓意图；相同幂等键重试只复用既有意图，不重新预留。 */
+    @Transactional(rollbackFor = Exception.class)
+    public QuantStrategyPositionState reserveHedgeLegClose(Long instanceId, String legKey, Long positionId, String cycleKey,
+                                                           BigDecimal targetQuantity, String idempotencyKey, String clientOrderId) {
+        String normalizedLegKey = normalizeLegKey(legKey);
+        if (instanceId == null || !("LONG".equals(normalizedLegKey) || "SHORT".equals(normalizedLegKey))
+            || positionId == null || positionId <= 0 || cycleKey == null || cycleKey.isBlank() || cycleKey.length() > 36
+            || targetQuantity == null || targetQuantity.signum() <= 0
+            || idempotencyKey == null || idempotencyKey.isBlank() || idempotencyKey.length() > 128
+            || clientOrderId == null || clientOrderId.isBlank() || clientOrderId.length() > 128) {
+            throw new IllegalArgumentException("双腿平仓预留缺少有效的持仓身份、数量或订单幂等信息");
+        }
+        QuantStrategyPositionState state = findByInstanceForUpdate(instanceId, normalizedLegKey);
+        if (state == null || !positionId.equals(state.getPositionId()) || !cycleKey.equals(state.getPositionCycleKey())) {
+            throw new IllegalStateException("双腿平仓持仓身份与当前持仓状态不匹配");
+        }
+        if ("EXIT_PENDING".equals(state.getStatus()) && "CLOSE".equals(state.getPendingAction())
+            && idempotencyKey.equals(state.getPendingIdempotencyKey()) && clientOrderId.equals(state.getPendingClientOrderId())) {
+            return state;
+        }
+        if (!"OPEN".equals(state.getStatus()) || state.getPositionQty() == null
+            || state.getPositionQty().compareTo(targetQuantity) < 0 || state.getPendingAction() != null
+            || Boolean.TRUE.equals(state.getRecoveryRequired()) || Boolean.TRUE.equals(state.getUnsafeRecovery())) {
+            throw new IllegalStateException("双腿持仓当前状态不允许发起新的平仓意图");
+        }
+        Integer version = state.getVersion();
+        if (version == null || mapper.reserveHedgeLegClose(state.getId(), instanceId, normalizedLegKey, positionId, cycleKey,
+            version, idempotencyKey, clientOrderId, targetQuantity, LocalDateTime.now(ZoneId.of("Asia/Shanghai"))) != 1) {
+            throw new StateConflictException(instanceId);
+        }
+        state.setStatus("EXIT_PENDING");
+        state.setPendingAction("CLOSE");
+        state.setPendingIdempotencyKey(idempotencyKey);
+        state.setPendingClientOrderId(clientOrderId);
+        state.setPendingOrderId(null);
+        state.setPendingOrderTime(System.currentTimeMillis());
+        state.setVersion(version + 1);
+        return state;
+    }
+
     /** 更新非保护类恢复来源，并由数据库原子重算聚合门禁字段。 */
     @Transactional(rollbackFor = Exception.class)
     public void updateOtherRecoveryState(Long stateId, boolean recoveryRequired, boolean unsafeRecovery) {
