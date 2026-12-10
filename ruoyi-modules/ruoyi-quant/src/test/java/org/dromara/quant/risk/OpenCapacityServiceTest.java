@@ -39,6 +39,72 @@ class OpenCapacityServiceTest {
             null);
     }
 
+    private static OpenPositionCommand shortCommand(Long credential, Long strategy, Long instance, String symbol, String id, String mode) {
+        return new OpenPositionCommand(credential, strategy, instance, null, symbol, "SELL", "MARKET", BigDecimal.ONE, BigDecimal.TEN, "SHORT", id, mode, null, 1,
+            "ISOLATED", null);
+    }
+
+    private static OpenPositionCommand longCommand(Long credential, Long strategy, Long instance, String symbol, String id, String mode) {
+        return new OpenPositionCommand(credential, strategy, instance, null, symbol, "BUY", "MARKET", BigDecimal.ONE, BigDecimal.TEN, "LONG", id, mode, null, 1,
+            "ISOLATED", null);
+    }
+
+    @Test
+    void dualHedgeReservesBothLegsAndTheirCombinedMarginInOneTransaction() {
+        Fixture f = fixture(2, 2);
+
+        f.first.reserveBoth(longCommand(1L, 10L, 100L, "BTCUSDT", "dual-long", "TESTNET"), new BigDecimal("400"),
+            shortCommand(1L, 10L, 100L, "BTCUSDT", "dual-short", "TESTNET"), new BigDecimal("400"),
+            List.of(), balance(1L, "1000", Set.of()), true);
+
+        assertEquals(2, f.jdbc.queryForObject("SELECT COUNT(*) FROM quant_open_capacity WHERE status='RESERVED'", Integer.class));
+        assertEquals(new BigDecimal("800.0000000000000000"),
+            f.jdbc.queryForObject("SELECT SUM(reserved_margin) FROM quant_open_capacity WHERE status='RESERVED'", BigDecimal.class));
+        assertEquals("LONG", f.jdbc.queryForObject("SELECT position_side FROM quant_open_capacity WHERE idempotency_key='dual-long'", String.class));
+        assertEquals("SHORT", f.jdbc.queryForObject("SELECT position_side FROM quant_open_capacity WHERE idempotency_key='dual-short'", String.class));
+    }
+
+    @Test
+    void dualHedgeRejectsInsufficientCombinedAccountSlotsWithoutPartialReservation() {
+        Fixture f = fixture(1, 2);
+
+        assertThrows(OpenCapacityService.CapacityBlockedException.class, () -> f.first.reserveBoth(
+            longCommand(1L, 10L, 100L, "BTCUSDT", "dual-long", "TESTNET"), BigDecimal.TEN,
+            shortCommand(1L, 10L, 100L, "BTCUSDT", "dual-short", "TESTNET"), BigDecimal.TEN,
+            List.of(), balance(1L, "1000", Set.of()), true));
+
+        assertEquals(0, f.jdbc.queryForObject("SELECT COUNT(*) FROM quant_open_capacity", Integer.class));
+    }
+
+    @Test
+    void dualHedgeRejectsInsufficientCombinedMarginWithoutPartialReservation() {
+        Fixture f = fixture(2, 2);
+
+        assertThrows(OpenCapacityService.CapacityBlockedException.class, () -> f.first.reserveBoth(
+            longCommand(1L, 10L, 100L, "BTCUSDT", "dual-long", "TESTNET"), new BigDecimal("400"),
+            shortCommand(1L, 10L, 100L, "BTCUSDT", "dual-short", "TESTNET"), new BigDecimal("400"),
+            List.of(), balance(1L, "700", Set.of()), true));
+
+        assertEquals(0, f.jdbc.queryForObject("SELECT COUNT(*) FROM quant_open_capacity", Integer.class));
+    }
+
+    @Test
+    void dualHedgeRejectsPartialExistingReservationAndUnconfirmedHedgeMode() {
+        Fixture f = fixture(2, 2);
+        reserve(f.first, longCommand(1L, 10L, 100L, "BTCUSDT", "dual-long", "TESTNET"), BigDecimal.TEN, List.of());
+
+        assertThrows(OpenCapacityService.CapacityBlockedException.class, () -> f.second.reserveBoth(
+            longCommand(1L, 10L, 100L, "BTCUSDT", "dual-long", "TESTNET"), BigDecimal.TEN,
+            shortCommand(1L, 10L, 100L, "BTCUSDT", "dual-short", "TESTNET"), BigDecimal.TEN,
+            List.of(), balance(1L, "1000", Set.of()), true));
+        assertEquals(1, f.jdbc.queryForObject("SELECT COUNT(*) FROM quant_open_capacity WHERE status='RESERVED'", Integer.class));
+
+        assertThrows(OpenCapacityService.CapacityBlockedException.class, () -> f.second.reserveBoth(
+            longCommand(1L, 10L, 100L, "BTCUSDT", "other-long", "TESTNET"), BigDecimal.TEN,
+            shortCommand(1L, 10L, 100L, "BTCUSDT", "other-short", "TESTNET"), BigDecimal.TEN,
+            List.of(), balance(1L, "1000", Set.of()), false));
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"LIVE", "TESTNET"})
     void fiveConcurrentSymbolsAcrossTwoNodesOnlyAdmitOneForStrategy(String mode) throws Exception {
