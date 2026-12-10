@@ -5,6 +5,7 @@ import org.dromara.quant.runtime.mapper.QuantStrategyPositionStateMapper;
 import org.dromara.quant.execution.ExecutionRecordService;
 import org.dromara.quant.execution.StrategyOrderIntentMapper;
 import org.dromara.quant.execution.StrategyFillJournalService;
+import org.dromara.quant.reconcile.StrategyFillSyncCursorService;
 import org.dromara.quant.execution.mapper.QuantExecutionRecordMapper;
 import org.dromara.quant.execution.mapper.StrategyFillAllocationMapper;
 import org.dromara.quant.order.mapper.QuantOrderMapper;
@@ -148,7 +149,8 @@ class QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest {
             sqlSessionTemplate.getMapper(QuantOrderMapper.class),
             sqlSessionTemplate.getMapper(StrategyOrderIntentMapper.class),
             sqlSessionTemplate.getMapper(StrategyFillAllocationMapper.class),
-            mock(StrategyFillJournalService.class));
+            mock(StrategyFillJournalService.class),
+            mock(StrategyFillSyncCursorService.class));
         orderIntents = sqlSessionTemplate.getMapper(StrategyOrderIntentMapper.class);
 
         var target = new QuantStrategyHedgeCloseSettlementCoordinator(verifier, positions, rounds);
