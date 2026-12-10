@@ -229,7 +229,8 @@ class StrategyFillJournalTransactionMySqlIntegrationTest {
     void auditsAccountFillLedgersAndReportsMissingAllocationWithoutExternalClassification() {
         insertMainTrade();
         var service = new StrategyFillJournalService(journal, allocationService, orders, realTrades);
-        assertEquals(1, transaction.execute(status -> service.retryPending(CREDENTIAL_ID)));
+        Integer retriedCount = transaction.execute(status -> service.retryPending(CREDENTIAL_ID));
+        assertEquals(Integer.valueOf(1), retriedCount);
 
         jdbc.update("""
             INSERT INTO quant_trade
