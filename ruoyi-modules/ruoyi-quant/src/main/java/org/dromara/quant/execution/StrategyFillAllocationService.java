@@ -113,7 +113,7 @@ public class StrategyFillAllocationService {
     /**
      * 将已确认成交归属到产生它的策略订单和持仓周期。
      */
-    @Transactional(rollbackFor = Exception.class)
+    @Transactional(rollbackFor = Exception.class, noRollbackFor = {StrategyFillConflictException.class, IllegalStateException.class})
     public void allocate(ExchangeGateway.TradeSnapshot fill, QuantOrder order, Long credentialId) {
         if (fill == null || order == null || credentialId == null || fill.tradeId() == null || fill.tradeId() <= 0
             || fill.orderId() == null || fill.orderId() <= 0 || fill.quantity() == null || fill.quantity().signum() <= 0
