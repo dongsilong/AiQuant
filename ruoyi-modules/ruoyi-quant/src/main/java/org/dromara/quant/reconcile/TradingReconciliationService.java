@@ -347,7 +347,7 @@ public class TradingReconciliationService {
                         LocalDateTime historyStartCursor = LocalDateTime.ofInstant(historyStart, ZoneOffset.UTC);
                         LocalDateTime historyEndCursor = LocalDateTime.ofInstant(historyEnd, ZoneOffset.UTC);
                         if (currentCursor == null || !currentCursor.isBefore(historyStartCursor) && !currentCursor.isAfter(historyEndCursor)) {
-                            fillSyncCursorService.advance(credential.getId(), symbol, historyEndCursor);
+                            fillSyncCursorService.advanceInterval(credential.getId(), symbol, historyStartCursor, historyEndCursor);
                             log.info("手动完整成交历史同步推进周期成交游标 credentialId={} symbol={} previousCursor={} completedTo={}",
                                 credential.getId(), symbol, currentCursor, historyEndCursor);
                         }
@@ -1218,9 +1218,11 @@ public class TradingReconciliationService {
                     if (!fillHistoryUnavailable && collectedFrom.isBefore(collectedTo)) {
                         LocalDateTime cursorEnd = LocalDateTime.ofInstant(collectedTo, ZoneOffset.UTC);
                         if (expectedFutureCursor == null) {
-                            fillSyncCursorService.advance(credential.getId(), symbol, cursorEnd);
+                            fillSyncCursorService.advanceInterval(credential.getId(), symbol,
+                                LocalDateTime.ofInstant(collectedFrom, ZoneOffset.UTC), cursorEnd);
                         } else {
-                            fillSyncCursorService.repairFutureAfterCollection(credential.getId(), symbol, expectedFutureCursor, cursorEnd);
+                            fillSyncCursorService.repairFutureAfterCollection(credential.getId(), symbol, expectedFutureCursor,
+                                LocalDateTime.ofInstant(collectedFrom, ZoneOffset.UTC), cursorEnd);
                         }
                     }
                 });
