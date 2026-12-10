@@ -9,14 +9,20 @@ import java.util.List;
 @Mapper
 public interface StrategyFillSyncCursorMapper {
 
+    LocalDateTime selectLastCompleteFrom(@Param("credentialId") Long credentialId, @Param("symbol") String symbol);
+
     LocalDateTime selectLastCompleteTo(@Param("credentialId") Long credentialId, @Param("symbol") String symbol);
 
     List<String> selectSymbols(@Param("credentialId") Long credentialId);
 
-    int insertCursor(@Param("credentialId") Long credentialId, @Param("symbol") String symbol, @Param("lastCompleteTo") LocalDateTime lastCompleteTo);
-    int advanceIfBehind(@Param("credentialId") Long credentialId, @Param("symbol") String symbol, @Param("lastCompleteTo") LocalDateTime lastCompleteTo);
+    int insertCursor(@Param("credentialId") Long credentialId, @Param("symbol") String symbol,
+                     @Param("lastCompleteFrom") LocalDateTime lastCompleteFrom, @Param("lastCompleteTo") LocalDateTime lastCompleteTo);
+
+    int advanceIfContinuous(@Param("credentialId") Long credentialId, @Param("symbol") String symbol,
+                            @Param("completeFrom") LocalDateTime completeFrom, @Param("completeTo") LocalDateTime completeTo);
 
     /** 完整补采后只修复采集开始时读到的未来游标；并发变更不能被回退覆盖。 */
-    int repairFuture(@Param("credentialId") Long credentialId, @Param("symbol") String symbol, @Param("expected") LocalDateTime expected,
-                     @Param("lastCompleteTo") LocalDateTime lastCompleteTo);
+    int repairFuture(@Param("credentialId") Long credentialId, @Param("symbol") String symbol,
+                     @Param("expected") LocalDateTime expected, @Param("completeFrom") LocalDateTime completeFrom,
+                     @Param("completeTo") LocalDateTime completeTo);
 }
