@@ -176,6 +176,46 @@ class StrategyPositionStateServiceTest {
     }
 
     @Test
+    void reservesHedgeCloseForExactLegAndReusesSameIdempotencyIntent() {
+        var state = state("OPEN", null, false, false);
+        state.setLegKey("SHORT");
+        state.setPositionId(77L);
+        state.setPositionCycleKey("short-cycle");
+        state.setVersion(4);
+        when(mapper.selectOne(any())).thenReturn(state);
+        when(mapper.reserveHedgeLegClose(eq(1L), eq(2L), eq("SHORT"), eq(77L), eq("short-cycle"), eq(4),
+            eq("close-short"), eq("client-short"), eq(new BigDecimal("0.5")), any())).thenReturn(1);
+
+        var reserved = service.reserveHedgeLegClose(2L, "SHORT", 77L, "short-cycle", new BigDecimal("0.5"),
+            "close-short", "client-short");
+        assertSame(state, reserved);
+        assertEquals("EXIT_PENDING", state.getStatus());
+        assertEquals("CLOSE", state.getPendingAction());
+        assertEquals("close-short", state.getPendingIdempotencyKey());
+        assertEquals(5, state.getVersion());
+
+        assertSame(state, service.reserveHedgeLegClose(2L, "SHORT", 77L, "short-cycle", new BigDecimal("0.5"),
+            "close-short", "client-short"));
+        verify(mapper, times(2)).selectOne(any());
+        verify(mapper, times(1)).reserveHedgeLegClose(any(), any(), any(), any(), any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void rejectsDifferentCloseIdempotencyKeyForAlreadyPendingLeg() {
+        var state = state("EXIT_PENDING", "CLOSE", false, false);
+        state.setLegKey("LONG");
+        state.setPositionId(77L);
+        state.setPositionCycleKey("long-cycle");
+        state.setPendingIdempotencyKey("original-close");
+        state.setPendingClientOrderId("original-client");
+        when(mapper.selectOne(any())).thenReturn(state);
+
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
+            () -> service.reserveHedgeLegClose(2L, "LONG", 77L, "long-cycle", BigDecimal.ONE, "different-close", "different-client"));
+        verify(mapper, never()).reserveHedgeLegClose(any(), any(), any(), any(), any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
     void recoverySourcesAreUpdatedIndependentlyThroughAtomicMapperMethods() {
         when(mapper.updateOtherRecoveryState(1L, false, false)).thenReturn(1);
         when(mapper.updateProtectionRecoveryState(1L, true, true)).thenReturn(1);
