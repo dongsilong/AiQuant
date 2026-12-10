@@ -203,6 +203,18 @@ public class TradeExecutionApplicationService {
 
     public ExecutionResult closeByRuntime(Long credentialId, Long strategyId, Long strategyInstanceId, String symbol, String side, String positionSide, BigDecimal quantity,
                                           String idempotencyKey, Long credentialRuntimeVersion, BigDecimal paperClosePrice, Long paperPositionId) {
+        return closeByRuntime(credentialId, strategyId, strategyInstanceId, symbol, side, positionSide, quantity,
+            idempotencyKey, credentialRuntimeVersion, paperClosePrice, paperPositionId, null, null);
+    }
+
+    /** 双腿策略平仓必须显式携带本地持仓ID和持仓周期键，禁止按交易对或时间推断归属。 */
+    public ExecutionResult closeByRuntime(Long credentialId, Long strategyId, Long strategyInstanceId, String symbol, String side, String positionSide, BigDecimal quantity,
+                                          String idempotencyKey, Long credentialRuntimeVersion, BigDecimal paperClosePrice, Long paperPositionId,
+                                          Long positionId, String positionCycleKey) {
+        if ((positionId == null) != (positionCycleKey == null)
+            || positionId != null && (positionId <= 0 || positionCycleKey.isBlank())) {
+            throw new IllegalArgumentException("策略平仓持仓身份必须同时包含有效持仓ID和周期键");
+        }
         QuantCredential credential = requireCredential(credentialId);
         QuantSymbol symbolEntity = requireSymbol(symbol);
         ExchangeGateway.Credential exchangeCredential = toCredential(credential);
@@ -210,7 +222,7 @@ public class TradeExecutionApplicationService {
         QuantRiskConfig risk = riskMapper.selectOne(new LambdaQueryWrapper<QuantRiskConfig>().eq(QuantRiskConfig::getCredentialId, credentialId));
         return executionPort.close(new ClosePositionCommand(credentialId, strategyId, strategyInstanceId, exchangeCredential, symbol, side, "MARKET", quantity, null,
             resolvedPositionSide, idempotencyKey, credential.getRunMode(), symbolRule(symbolEntity), safety(credential, risk, true),
-            credentialRuntimeVersion, null, null, paperClosePrice, paperPositionId));
+            credentialRuntimeVersion, null, null, paperClosePrice, paperPositionId, positionId, positionCycleKey));
     }
 
     /**
@@ -244,7 +256,8 @@ public class TradeExecutionApplicationService {
             reservation.getStrategyInstanceId(), exchangeCredential, reservation.getSymbol(), side, "MARKET",
             reservation.getTargetQuantity(), null, resolvedPositionSide, reservation.getIdempotencyKey(),
             credential.getRunMode(), symbolRule(symbolEntity), safety(credential, risk, true),
-            credentialRuntimeVersion, reservation.getId(), claimToken, paperClosePrice));
+            credentialRuntimeVersion, reservation.getId(), claimToken, paperClosePrice, null,
+            reservation.getPositionId(), reservation.getPositionCycleKey()));
     }
 
     /**
