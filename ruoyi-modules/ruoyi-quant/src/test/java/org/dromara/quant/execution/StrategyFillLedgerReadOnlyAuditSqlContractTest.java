@@ -41,7 +41,7 @@ class StrategyFillLedgerReadOnlyAuditSqlContractTest {
     }
 
     @Test
-    void everyAuditStatementIsReadOnlyAndAllTenSectionsArePresent() throws IOException {
+    void everyAuditStatementIsReadOnlyAndAllTwelveSectionsArePresent() throws IOException {
         String sql = sql();
         String executable = sql.replaceAll("(?s)/\\*.*?\\*/", "")
             .replaceAll("(?m)^\\s*--.*$", "")
