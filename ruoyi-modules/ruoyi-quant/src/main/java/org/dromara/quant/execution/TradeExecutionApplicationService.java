@@ -212,7 +212,7 @@ public class TradeExecutionApplicationService {
                                           String idempotencyKey, Long credentialRuntimeVersion, BigDecimal paperClosePrice, Long paperPositionId,
                                           Long positionId, String positionCycleKey) {
         if ((positionId == null) != (positionCycleKey == null)
-            || positionId != null && (positionId <= 0 || positionCycleKey.isBlank())) {
+            || positionId != null && (positionId <= 0 || positionCycleKey.isBlank() || positionCycleKey.length() > 36)) {
             throw new IllegalArgumentException("策略平仓持仓身份必须同时包含有效持仓ID和周期键");
         }
         QuantCredential credential = requireCredential(credentialId);
