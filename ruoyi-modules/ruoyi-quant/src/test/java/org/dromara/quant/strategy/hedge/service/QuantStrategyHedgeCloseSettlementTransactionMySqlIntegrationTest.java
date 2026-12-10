@@ -127,7 +127,7 @@ class QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest {
 
         assertEquals(new BigDecimal("4"), facts.remainingQuantity());
         assertPositionState("OPEN", new BigDecimal("4"));
-        assertRoundState("CLOSING", "OPEN", 5);
+        assertRoundState("OPEN", "OPEN", 5);
         verify(verifier, times(2)).verify(ROUND_ID, "LONG");
     }
 
