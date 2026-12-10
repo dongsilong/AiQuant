@@ -168,6 +168,9 @@ class StrategyFillLedgerReadOnlyAuditSqlContractTest {
         assertTrue(reconciliation.contains("state_vs_exchange_snapshot_delta"));
         assertTrue(reconciliation.contains("st.null_state_quantity_count=0"));
         assertTrue(reconciliation.contains("al.invalid_allocation_count=0"));
+        assertTrue(reconciliation.contains("scope_blockers"));
+        assertTrue(reconciliation.contains("unresolved_source_count"));
+        assertTrue(reconciliation.contains("COALESCE(sb.unresolved_source_count,0)=0"));
         assertTrue(reconciliation.contains("fence.snapshot_started_at IS NULL"));
         assertFalse(reconciliation.contains("COALESCE(ps.position_qty"));
         assertFalse(reconciliation.contains("COALESCE(a.allocated_qty"));
@@ -180,7 +183,7 @@ class StrategyFillLedgerReadOnlyAuditSqlContractTest {
         String blockers = sql.substring(sql.indexOf("SELECT 'L:"));
         assertTrue(blockers.contains("ACTIVE_STATE_IDENTITY_OR_LIFECYCLE_BLOCKER"));
         assertTrue(blockers.contains("ALLOCATION_IDENTITY_OR_ROLE_BLOCKER"));
-        assertTrue(blockers.contains("STRATEGY_OWNED_TRADE_WITHOUT_ALLOCATION"));
+        assertTrue(blockers.contains("TRADE_WITHOUT_VERIFIED_ALLOCATION"));
         assertTrue(blockers.contains("UNRESOLVED_RAW_FILL_JOURNAL"));
         assertTrue(blockers.contains("ONE_WAY_BOTH_POSITION_NOT_SIDE_COMPARABLE"));
         assertTrue(blockers.contains("WHERE UPPER(p.position_side)='BOTH'"));
