@@ -726,6 +726,11 @@ jobs:
             echo "Strategy order-intent cycle mismatch was not detected by cross-ledger audit"
             exit 1
           fi
+          if ! awk -F '\t' '/^K:/ { section=1; next } /^[A-L]:/ { section=0 } section && $1 == "2" && $2 == "BTCUSDT" && $3 == "LONG" && $17+0 > 0 && $18 == "NULL" && $19 == "NULL" { found=1 } END { exit !found }' /tmp/quant-fill-ledger-intent-mismatch.out; then
+            cat /tmp/quant-fill-ledger-intent-mismatch.out
+            echo "Order-intent mismatch must block both strategy-position quantity comparisons"
+            exit 105
+          fi
           mysql --host=127.0.0.1 --user=root quantdb -e "UPDATE quant_strategy_order_intent SET position_cycle_key='cycle-ci-1' WHERE credential_id=2 AND symbol='BTCUSDT' AND exchange_order_id=202"
 
           mysql --host=127.0.0.1 --user=root quantdb -e "DELETE FROM quant_strategy_fill_allocation WHERE credential_id=2 AND symbol='BTCUSDT' AND exchange_trade_id=101"
@@ -780,6 +785,11 @@ jobs:
             echo "ATTRIBUTED journal/main-ledger price mismatch was not detected"
             exit 85
           fi
+          if ! awk -F '\t' '/^K:/ { section=1; next } /^[A-L]:/ { section=0 } section && $1 == "2" && $2 == "BTCUSDT" && $3 == "LONG" && $17+0 > 0 && $18 == "NULL" && $19 == "NULL" { found=1 } END { exit !found }' /tmp/quant-fill-ledger-journal-fact-mismatch.out; then
+            cat /tmp/quant-fill-ledger-journal-fact-mismatch.out
+            echo "ATTRIBUTED journal/main-ledger mismatch must block both strategy-position quantity comparisons"
+            exit 106
+          fi
           mysql --host=127.0.0.1 --user=root quantdb -e "UPDATE quant_strategy_fill_journal SET price=100 WHERE id=1"
 
           mysql --host=127.0.0.1 --user=root quantdb <<'SQL'
@@ -814,6 +824,11 @@ jobs:
             cat /tmp/quant-fill-ledger-orphan-and-collision.out
             echo "Allocation orphan audit or symbol-scoped main-ledger identity check failed"
             exit 87
+          fi
+          if ! awk -F '\t' '/^K:/ { section=1; next } /^[A-L]:/ { section=0 } section && $1 == "2" && $2 == "BTCUSDT" && $3 == "LONG" && $17+0 > 0 && $18 == "NULL" && $19 == "NULL" { found=1 } END { exit !found }' /tmp/quant-fill-ledger-orphan-and-collision.out; then
+            cat /tmp/quant-fill-ledger-orphan-and-collision.out
+            echo "Orphan allocation must block both strategy-position quantity comparisons"
+            exit 107
           fi
 
           mysql --host=127.0.0.1 --user=root -e "DROP DATABASE IF EXISTS quant_cycle_full_chain_test; CREATE DATABASE quant_cycle_full_chain_test"
