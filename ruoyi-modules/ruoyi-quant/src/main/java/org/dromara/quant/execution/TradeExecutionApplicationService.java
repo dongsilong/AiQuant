@@ -305,6 +305,52 @@ public class TradeExecutionApplicationService {
     }
 
     /**
+     * 双腿开仓前共同校验交易准备、持仓快照、权益快照和账户容量。
+     * 两腿共用同一标记价格、持仓快照及账户权益快照；这里只预留额度，不发送订单。
+     */
+    public void reserveDualHedgeOpenCapacityForRuntime(Long credentialId, Long strategyId, Long instanceId,
+                                                       String symbol, BigDecimal longQuantity, BigDecimal shortQuantity,
+                                                       BigDecimal markPrice, int leverage, String marginMode,
+                                                       String longIdempotencyKey, String shortIdempotencyKey,
+                                                       org.dromara.quant.market.AccountBalanceSnapshot balance) {
+        if (credentialId == null || strategyId == null || instanceId == null || symbol == null || symbol.isBlank()
+            || longQuantity == null || longQuantity.signum() <= 0 || shortQuantity == null || shortQuantity.signum() <= 0
+            || markPrice == null || markPrice.signum() <= 0 || leverage <= 0 || marginMode == null || marginMode.isBlank()
+            || longIdempotencyKey == null || longIdempotencyKey.isBlank()
+            || shortIdempotencyKey == null || shortIdempotencyKey.isBlank()
+            || longIdempotencyKey.equals(shortIdempotencyKey)
+            || balance == null || !credentialId.equals(balance.credentialId()) || !balance.fresh()
+            || balance.equityBalance() == null || balance.equityBalance().signum() <= 0) {
+            throw new OpenCapacityService.CapacityBlockedException("双腿开仓缺少有效数量、价格、幂等身份或账户权益快照");
+        }
+        QuantCredential credential = requireCredential(credentialId);
+        String runMode = credential.getRunMode();
+        if (!"LIVE".equalsIgnoreCase(runMode) && !"TESTNET".equalsIgnoreCase(runMode)) {
+            throw new OpenCapacityService.CapacityBlockedException("双向策略只允许在已核验的 LIVE/TESTNET Hedge Mode 下准备开仓");
+        }
+        TradingPreparationService.Prepared prepared = preparationService.requireReady(credentialId, symbol, leverage, marginMode);
+        if (prepared.rule() == null || !symbol.equalsIgnoreCase(prepared.rule().symbol())
+            || !"TRADING".equalsIgnoreCase(prepared.rule().status())
+            || prepared.rule().minNotional() == null || prepared.rule().minNotional().signum() <= 0) {
+            throw new OpenCapacityService.CapacityBlockedException("双腿开仓交易对规则缺失、停用或无效");
+        }
+        BigDecimal longNotional = longQuantity.multiply(markPrice);
+        BigDecimal shortNotional = shortQuantity.multiply(markPrice);
+        if (longNotional.compareTo(prepared.rule().minNotional()) < 0
+            || shortNotional.compareTo(prepared.rule().minNotional()) < 0) {
+            throw new OpenCapacityService.CapacityBlockedException("双腿开仓名义金额低于交易所最小下单金额");
+        }
+        var positions = positionCache.requirePositions(credentialId);
+        var longCommand = new OpenPositionCommand(credentialId, strategyId, instanceId, null, symbol, "BUY", "MARKET",
+            longQuantity, null, "LONG", longIdempotencyKey, runMode, prepared.rule(), leverage, marginMode, null,
+            longNotional, null, null, credential.getCredentialRuntimeVersion());
+        var shortCommand = new OpenPositionCommand(credentialId, strategyId, instanceId, null, symbol, "SELL", "MARKET",
+            shortQuantity, null, "SHORT", shortIdempotencyKey, runMode, prepared.rule(), leverage, marginMode, null,
+            shortNotional, null, null, credential.getCredentialRuntimeVersion());
+        openCapacityService.reserveBoth(longCommand, longNotional, shortCommand, shortNotional, positions, balance, prepared);
+    }
+
+    /**
      * 只读重试准入校验，复用可信缓存及容量规则，不产生交易请求或账本记录。
      */
     public void requireOpenCapacityForRuntime(Long credentialId, Long strategyId, Long instanceId, String symbol, String side, BigDecimal quantity, BigDecimal price,
