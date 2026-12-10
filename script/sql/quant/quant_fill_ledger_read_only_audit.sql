@@ -339,4 +339,176 @@ WHERE j.attribution_status = 'CONFLICT'
   AND (a.id IS NOT NULL OR t.strategy_id IS NOT NULL OR t.strategy_instance_id IS NOT NULL)
 ORDER BY j.credential_id, j.symbol, j.exchange_trade_id;
 
+
+SELECT 'K: STRATEGY_POSITION_QUANTITY_RECONCILIATION' AS audit_section;
+
+-- K. Compare active strategy state, immutable cycle allocations and the latest stored
+-- account position snapshot by exact credential/symbol/logical side.
+-- Missing rows and NULL quantities remain UNKNOWN, never implicit zero.
+-- A non-NULL snapshot_started_at means position synchronization is in progress.
+-- This query does not certify snapshot freshness; inspect exchange_position_updated_at.
+WITH state_scope AS (
+    SELECT si.credential_id, UPPER(sym.symbol) AS symbol,
+           CASE
+               WHEN ps.leg_key IN ('LONG','SHORT') THEN ps.leg_key
+               WHEN ps.leg_key='SINGLE' THEN UPPER(ps.direction)
+               ELSE NULL
+           END AS position_side,
+           COUNT(*) AS state_row_count,
+           SUM(ps.position_qty) AS state_position_qty,
+           SUM(ps.position_qty IS NULL) AS null_state_quantity_count,
+           SUM(ps.position_cycle_key IS NULL OR TRIM(ps.position_cycle_key)='') AS missing_state_cycle_count,
+           SUM(ps.pending_action IS NOT NULL OR ps.status IN ('OPEN_PENDING','EXIT_PENDING')) AS pending_state_count,
+           SUM(ps.recovery_required='1' OR ps.unsafe_recovery='1') AS recovery_blocker_count
+    FROM quant_strategy_position_state ps
+    LEFT JOIN quant_strategy_instance si ON si.id=ps.instance_id
+    LEFT JOIN quant_strategy_symbol ss ON ss.id=si.strategy_symbol_id
+    LEFT JOIN quant_symbol sym ON sym.id=ss.symbol_id
+    WHERE ps.status <> 'CLOSED'
+      AND si.id IS NOT NULL
+      AND sym.symbol IS NOT NULL
+    GROUP BY si.credential_id, UPPER(sym.symbol),
+             CASE
+                 WHEN ps.leg_key IN ('LONG','SHORT') THEN ps.leg_key
+                 WHEN ps.leg_key='SINGLE' THEN UPPER(ps.direction)
+                 ELSE NULL
+             END
+),
+allocation_scope AS (
+    SELECT credential_id, UPPER(symbol) AS symbol, UPPER(position_side) AS position_side,
+           COUNT(*) AS allocation_row_count,
+           SUM(CASE WHEN fill_role='OPEN' THEN allocated_qty
+                    WHEN fill_role='CLOSE' THEN -allocated_qty END) AS allocated_net_qty,
+           SUM(position_cycle_key IS NULL OR TRIM(position_cycle_key)=''
+               OR fill_role IS NULL OR fill_role NOT IN ('OPEN','CLOSE')) AS invalid_allocation_count
+    FROM quant_strategy_fill_allocation
+    WHERE UPPER(position_side) IN ('LONG','SHORT')
+    GROUP BY credential_id, UPPER(symbol), UPPER(position_side)
+),
+exchange_scope AS (
+    SELECT credential_id, UPPER(symbol) AS symbol, UPPER(position_side) AS position_side,
+           COUNT(*) AS exchange_position_row_count,
+           SUM(quantity) AS exchange_position_qty,
+           MAX(updated_at) AS exchange_position_updated_at
+    FROM quant_position
+    WHERE UPPER(position_side) IN ('LONG','SHORT')
+    GROUP BY credential_id, UPPER(symbol), UPPER(position_side)
+),
+scopes AS (
+    SELECT credential_id, symbol, position_side FROM state_scope
+    UNION
+    SELECT credential_id, symbol, position_side FROM allocation_scope
+    UNION
+    SELECT credential_id, symbol, position_side FROM exchange_scope
+)
+SELECT scopes.credential_id, scopes.symbol, scopes.position_side,
+       st.state_row_count, st.state_position_qty, st.null_state_quantity_count,
+       st.missing_state_cycle_count, st.pending_state_count, st.recovery_blocker_count,
+       al.allocation_row_count, al.allocated_net_qty, al.invalid_allocation_count,
+       ex.exchange_position_row_count, ex.exchange_position_qty, ex.exchange_position_updated_at,
+       fence.snapshot_started_at AS position_snapshot_started_at,
+       CASE
+           WHEN st.state_row_count > 0 AND al.allocation_row_count > 0
+            AND st.null_state_quantity_count=0 AND st.missing_state_cycle_count=0
+            AND st.pending_state_count=0 AND st.recovery_blocker_count=0
+            AND al.invalid_allocation_count=0
+           THEN st.state_position_qty-al.allocated_net_qty
+           ELSE NULL
+       END AS state_vs_allocation_delta,
+       CASE
+           WHEN st.state_row_count > 0 AND ex.exchange_position_row_count > 0
+            AND st.null_state_quantity_count=0 AND st.pending_state_count=0
+            AND st.recovery_blocker_count=0 AND fence.snapshot_started_at IS NULL
+           THEN st.state_position_qty-ex.exchange_position_qty
+           ELSE NULL
+       END AS state_vs_exchange_snapshot_delta
+FROM scopes
+LEFT JOIN state_scope st
+  ON st.credential_id=scopes.credential_id AND st.symbol=scopes.symbol
+ AND st.position_side=scopes.position_side
+LEFT JOIN allocation_scope al
+  ON al.credential_id=scopes.credential_id AND al.symbol=scopes.symbol
+ AND al.position_side=scopes.position_side
+LEFT JOIN exchange_scope ex
+  ON ex.credential_id=scopes.credential_id AND ex.symbol=scopes.symbol
+ AND ex.position_side=scopes.position_side
+LEFT JOIN quant_position_sync_fence fence
+  ON fence.credential_id=scopes.credential_id
+ORDER BY scopes.credential_id, scopes.symbol, scopes.position_side;
+
+SELECT 'L: STRATEGY_POSITION_RECONCILIATION_BLOCKERS' AS audit_section;
+
+-- L. Explicit blockers omitted from K's comparable LONG/SHORT groups.
+-- BOTH account positions are shown separately and are never equated to LONG or SHORT.
+SELECT 'ACTIVE_STATE_IDENTITY_OR_LIFECYCLE_BLOCKER' AS issue_type,
+       si.credential_id, sym.symbol,
+       CASE WHEN ps.leg_key IN ('LONG','SHORT') THEN ps.leg_key
+            WHEN ps.leg_key='SINGLE' THEN UPPER(ps.direction) END AS position_side,
+       ps.instance_id, ps.position_cycle_key, CAST(ps.id AS CHAR) AS reference_id,
+       ps.position_qty AS quantity,
+       CONCAT_WS(',',
+           IF(si.id IS NULL,'INSTANCE_MISSING',NULL),
+           IF(sym.symbol IS NULL,'SYMBOL_MAPPING_MISSING',NULL),
+           IF(ps.leg_key NOT IN ('SINGLE','LONG','SHORT') OR ps.leg_key IS NULL,'INVALID_LEG_KEY',NULL),
+           IF(ps.leg_key='SINGLE' AND UPPER(ps.direction) NOT IN ('LONG','SHORT'),'INVALID_DIRECTION',NULL),
+           IF(ps.position_qty IS NULL,'POSITION_QUANTITY_UNKNOWN',NULL),
+           IF(ps.position_cycle_key IS NULL OR TRIM(ps.position_cycle_key)='','POSITION_CYCLE_UNKNOWN',NULL),
+           IF(ps.pending_action IS NOT NULL OR ps.status IN ('OPEN_PENDING','EXIT_PENDING'),'PENDING_EXECUTION',NULL),
+           IF(ps.recovery_required='1' OR ps.unsafe_recovery='1','RECOVERY_BLOCKED',NULL)
+       ) AS detail
+FROM quant_strategy_position_state ps
+LEFT JOIN quant_strategy_instance si ON si.id=ps.instance_id
+LEFT JOIN quant_strategy_symbol ss ON ss.id=si.strategy_symbol_id
+LEFT JOIN quant_symbol sym ON sym.id=ss.symbol_id
+WHERE ps.status <> 'CLOSED'
+  AND (si.id IS NULL OR sym.symbol IS NULL
+       OR ps.leg_key NOT IN ('SINGLE','LONG','SHORT') OR ps.leg_key IS NULL
+       OR (ps.leg_key='SINGLE' AND UPPER(ps.direction) NOT IN ('LONG','SHORT'))
+       OR ps.position_qty IS NULL
+       OR ps.position_cycle_key IS NULL OR TRIM(ps.position_cycle_key)=''
+       OR ps.pending_action IS NOT NULL OR ps.status IN ('OPEN_PENDING','EXIT_PENDING')
+       OR ps.recovery_required='1' OR ps.unsafe_recovery='1')
+UNION ALL
+SELECT 'ALLOCATION_IDENTITY_OR_ROLE_BLOCKER',
+       a.credential_id, a.symbol, a.position_side,
+       a.strategy_instance_id, a.position_cycle_key, CAST(a.exchange_trade_id AS CHAR),
+       a.allocated_qty,
+       CONCAT_WS(',',
+           IF(a.position_side NOT IN ('LONG','SHORT') OR a.position_side IS NULL,'INVALID_POSITION_SIDE',NULL),
+           IF(a.fill_role NOT IN ('OPEN','CLOSE') OR a.fill_role IS NULL,'INVALID_FILL_ROLE',NULL),
+           IF(a.position_cycle_key IS NULL OR TRIM(a.position_cycle_key)='','POSITION_CYCLE_UNKNOWN',NULL)
+       )
+FROM quant_strategy_fill_allocation a
+WHERE a.position_side NOT IN ('LONG','SHORT') OR a.position_side IS NULL
+   OR a.fill_role NOT IN ('OPEN','CLOSE') OR a.fill_role IS NULL
+   OR a.position_cycle_key IS NULL OR TRIM(a.position_cycle_key)=''
+UNION ALL
+SELECT 'STRATEGY_OWNED_TRADE_WITHOUT_ALLOCATION',
+       t.credential_id, t.symbol, t.position_side,
+       t.strategy_instance_id, NULL, CAST(t.exchange_trade_id AS CHAR),
+       t.quantity, 'STRATEGY_OWNERSHIP_NOT_BACKED_BY_EXACT_ALLOCATION'
+FROM quant_trade t
+LEFT JOIN quant_strategy_fill_allocation a
+  ON a.credential_id=t.credential_id AND a.symbol=t.symbol
+ AND a.exchange_trade_id=t.exchange_trade_id
+WHERE (t.strategy_id IS NOT NULL OR t.strategy_instance_id IS NOT NULL)
+  AND a.id IS NULL
+UNION ALL
+SELECT 'UNRESOLVED_RAW_FILL_JOURNAL',
+       j.credential_id, j.symbol, j.position_side,
+       NULL, NULL, CAST(j.exchange_trade_id AS CHAR),
+       j.quantity, CONCAT(j.attribution_status,':',COALESCE(j.status_reason,''))
+FROM quant_strategy_fill_journal j
+WHERE j.attribution_status <> 'ATTRIBUTED'
+UNION ALL
+SELECT 'ONE_WAY_BOTH_POSITION_NOT_SIDE_COMPARABLE',
+       p.credential_id, p.symbol, 'BOTH',
+       NULL, NULL, CAST(p.id AS CHAR),
+       p.quantity, 'BOTH is not compared with strategy LONG/SHORT; preserve signed account quantity for separate net-position review'
+FROM quant_position p
+WHERE UPPER(p.position_side)='BOTH'
+ORDER BY issue_type, credential_id, symbol, reference_id;
+
+COMMIT;
+
 COMMIT;
