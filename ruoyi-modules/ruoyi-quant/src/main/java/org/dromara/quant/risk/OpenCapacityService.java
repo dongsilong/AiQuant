@@ -223,7 +223,7 @@ public class OpenCapacityService {
                 }
             }
             List<Map<String, Object>> slots = mapper.reservedSlots(command.credentialId());
-            Set<String> existingRequestKeys = new HashSet<>();
+            Map<String, Map<String, Object>> existingRequestSlots = new HashMap<>();
             Set<String> releasable = new HashSet<>();
             for (var slot : slots) {
                 String positionKey = key(slot.get("symbol"), slot.get("position_side"));
@@ -250,15 +250,31 @@ public class OpenCapacityService {
                 }
                 for (CapacityRequest request : requests) {
                     if (request.command().idempotencyKey().equals(slot.get("idempotency_key"))) {
-                        existingRequestKeys.add(request.command().idempotencyKey());
+                        existingRequestSlots.put(request.command().idempotencyKey(), slot);
                     }
                 }
             }
-            if (!existingRequestKeys.isEmpty()) {
-                if (existingRequestKeys.size() == requests.size()) {
-                    return;
+            if (!existingRequestSlots.isEmpty()) {
+                if (existingRequestSlots.size() != requests.size()) {
+                    throw new CapacityBlockedException("双腿开仓容量占位不完整，必须先恢复核验，禁止继续派单");
                 }
-                throw new CapacityBlockedException("双腿开仓容量占位不完整，必须先恢复核验，禁止继续派单");
+                for (CapacityRequest request : requests) {
+                    OpenPositionCommand requested = request.command();
+                    Map<String, Object> existing = existingRequestSlots.get(requested.idempotencyKey());
+                    String direction = "SELL".equalsIgnoreCase(requested.side()) ? "SHORT" : "LONG";
+                    int leverage = requested.leverage() == null ? 1 : Math.max(1, requested.leverage());
+                    BigDecimal expectedMargin = request.notional().divide(BigDecimal.valueOf(leverage), 16, java.math.RoundingMode.UP);
+                    Object existingMargin = existing == null ? null : existing.get("reserved_margin");
+                    if (existing == null
+                        || !sameId(existing.get("strategy_id"), requested.strategyId())
+                        || !sameId(existing.get("instance_id"), requested.strategyInstanceId())
+                        || !requested.symbol().equalsIgnoreCase(Objects.toString(existing.get("symbol"), ""))
+                        || !direction.equalsIgnoreCase(Objects.toString(existing.get("position_side"), ""))
+                        || !(existingMargin instanceof BigDecimal margin) || margin.compareTo(expectedMargin) != 0) {
+                        throw new CapacityBlockedException("已有双腿容量占位与当前请求身份或金额不一致，必须先恢复核验");
+                    }
+                }
+                return;
             }
             if ("LIVE".equalsIgnoreCase(command.runMode()) && command.strategyInstanceId() != null && !hedgeModeConfirmed) {
                 String symbolPrefix = command.symbol().toUpperCase(Locale.ROOT) + ":";
