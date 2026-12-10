@@ -612,16 +612,24 @@ jobs:
           INSERT INTO quant_symbol
               (id,symbol,quote_asset,price_precision,quantity_precision,price_tick_size,quantity_step,
                market_quantity_step,min_notional,exchange_status)
-          VALUES (6,'BTCUSDT','USDT',2,3,0.01,0.001,0.001,5,'TRADING');
+          VALUES
+              (6,'BTCUSDT','USDT',2,3,0.01,0.001,0.001,5,'TRADING'),
+              (7,'ETHUSDT','USDT',2,3,0.01,0.001,0.001,5,'TRADING');
           INSERT INTO quant_strategy_symbol
               (id,strategy_id,symbol_id,interval_code,open_ratio,stop_loss_ratio,leverage,params_json)
-          VALUES (5,3,6,'15m',0.1,0.05,10,'{}');
+          VALUES
+              (5,3,6,'15m',0.1,0.05,10,'{}'),
+              (8,3,7,'15m',0.1,0.05,10,'{}');
           INSERT INTO quant_strategy_instance (id,strategy_id,strategy_symbol_id,credential_id,status)
-          VALUES (4,3,5,2,'RUNNING');
+          VALUES
+              (4,3,5,2,'RUNNING'),
+              (9,3,8,2,'RUNNING');
           INSERT INTO quant_strategy_position_state
               (id,instance_id,leg_key,position_cycle_key,status,direction,position_qty,
                recovery_required,unsafe_recovery,pending_action,updated_at)
-          VALUES (2,4,'LONG','cycle-ci-1','OPEN','LONG',1,'0','0',NULL,CURRENT_TIMESTAMP(6));
+          VALUES
+              (2,4,'LONG','cycle-ci-1','OPEN','LONG',1,'0','0',NULL,CURRENT_TIMESTAMP(6)),
+              (3,9,'LONG',NULL,'OPEN','LONG',NULL,'1','1','CLOSE',CURRENT_TIMESTAMP(6));
           INSERT INTO quant_position
               (id,credential_id,symbol,position_side,quantity,entry_price,mark_price,unrealized_pnl,updated_at)
           VALUES
@@ -648,14 +656,28 @@ jobs:
               found=1
               if ($18+0 != 0 || $19+0 != 0 || $17+0 != 0) invalid=1
             }
+            section == "K" && $1 == "2" && $2 == "ETHUSDT" && $3 == "LONG" {
+              null_state=($5 == "NULL" && $6+0 == 1 && $7+0 == 1 && $8+0 == 1 && $9+0 == 1 && $17+0 == 1 && $18 == "NULL" && $19 == "NULL")
+            }
+            section == "L" && $1 == "ACTIVE_STATE_IDENTITY_OR_LIFECYCLE_BLOCKER" && $3 == "ETHUSDT" {
+              state_blocker=(index($9,"POSITION_QUANTITY_UNKNOWN") > 0 && index($9,"POSITION_CYCLE_UNKNOWN") > 0 && index($9,"PENDING_EXECUTION") > 0 && index($9,"RECOVERY_BLOCKED") > 0)
+            }
             section == "L" && $1 == "TRADE_WITHOUT_VERIFIED_ALLOCATION" && $3 == "ETHUSDT" && $9 == "TRADE_OWNERSHIP_UNRESOLVED_NO_EXACT_ALLOCATION" { unknown_trade=1 }
             section == "L" && $1 == "ONE_WAY_BOTH_POSITION_NOT_SIDE_COMPARABLE" && $3 == "ETHUSDT" && $4 == "BOTH" && $8+0 == -1 { both_position=1 }
-            END { exit !(legacy_findings == 0 && found && !invalid && unknown_trade && both_position) }
+            END { exit !(legacy_findings == 0 && found && !invalid && null_state && state_blocker && unknown_trade && both_position) }
           ' /tmp/quant-fill-ledger-audit.out; then
             cat /tmp/quant-fill-ledger-audit.out
-            echo "Cross-ledger A-L audit did not reconcile the clean LONG position fixture"
+            echo "Cross-ledger A-L audit did not reconcile the LONG position or preserve the unknown-state blockers"
             exit 1
           fi
+          mysql --host=127.0.0.1 --user=root quantdb -e "UPDATE quant_position_sync_fence SET snapshot_started_at=CURRENT_TIMESTAMP(6) WHERE credential_id=2"
+          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_fill_ledger_read_only_audit.sql > /tmp/quant-fill-ledger-audit-snapshot-in-progress.out
+          if ! awk -F '\\t' '$1 == "2" && $2 == "BTCUSDT" && $3 == "LONG" && $18+0 == 0 && $19 == "NULL" { found=1 } END { exit !found }' /tmp/quant-fill-ledger-audit-snapshot-in-progress.out; then
+            cat /tmp/quant-fill-ledger-audit-snapshot-in-progress.out
+            echo "In-progress position snapshot must block the exchange-snapshot quantity delta"
+            exit 2
+          fi
+          mysql --host=127.0.0.1 --user=root quantdb -e "UPDATE quant_position_sync_fence SET snapshot_started_at=NULL WHERE credential_id=2"
           mysql --host=127.0.0.1 --user=root quantdb -e "UPDATE quant_strategy_fill_journal SET attribution_status='CONFLICT', status_reason='CI conflict with existing allocation' WHERE id=1"
           mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_fill_ledger_read_only_audit.sql > /tmp/quant-fill-ledger-conflict-with-existing-allocation.out
           if ! awk -F '\t' '$1 == "2" && $2 == "BTCUSDT" && $3 == "101" && $4 == "202" && $5 == "CONFLICT" && $7 == "3" && $8 == "4" && $9 == "3" && $10 == "4" && $11 == "CONFLICT_WITH_EXISTING_STRATEGY_ALLOCATION" { found=1 } END { exit !found }' /tmp/quant-fill-ledger-conflict-with-existing-allocation.out; then
