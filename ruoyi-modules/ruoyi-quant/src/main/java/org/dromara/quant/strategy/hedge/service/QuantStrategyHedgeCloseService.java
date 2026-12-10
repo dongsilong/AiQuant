@@ -33,7 +33,7 @@ public class QuantStrategyHedgeCloseService {
         }
 
         QuantStrategyHedgeRound round = roundMapper.selectById(roundId);
-        if (round == null || round.getVersion() == null
+        if (round == null || round.getVersion() == null || round.getInstanceId() == null
             || !("OPEN".equals(round.getStatus()) || "CLOSING".equals(round.getStatus()))) {
             throw new QuantStrategyHedgeRoundService.RoundConflictException(roundId);
         }
@@ -45,14 +45,19 @@ public class QuantStrategyHedgeCloseService {
             throw new IllegalStateException("平仓持仓ID与轮次对应持仓腿不匹配");
         }
 
-        positionStateService.reserveHedgeLegClose(round.getInstanceId(), legKey, positionId, positionCycleKey,
-            targetQuantity, idempotencyKey, clientOrderId);
         if ("CLOSING".equals(legStatus)) {
+            if (!"CLOSING".equals(round.getStatus())) {
+                throw new QuantStrategyHedgeRoundService.RoundConflictException(roundId);
+            }
+            positionStateService.reserveHedgeLegClose(round.getInstanceId(), legKey, positionId, positionCycleKey,
+                targetQuantity, idempotencyKey, clientOrderId);
             return round;
         }
         if (!"OPEN".equals(legStatus)) {
             throw new IllegalStateException("当前持仓腿状态不允许发起平仓: " + legStatus);
         }
+        positionStateService.reserveHedgeLegClose(round.getInstanceId(), legKey, positionId, positionCycleKey,
+            targetQuantity, idempotencyKey, clientOrderId);
 
         LocalDateTime now = LocalDateTime.now();
         int updated = isLong
