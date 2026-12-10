@@ -48,6 +48,19 @@ WHERE credential_id=#{credentialId} AND strategy_id=#{strategyId}
   AND strategy_instance_id=#{instanceId} AND symbol=#{symbol}
 GROUP BY COALESCE(NULLIF(UPPER(TRIM(allocated_fee_asset)),''),'UNKNOWN')
 ORDER BY fee_asset]]></select>
+    <select id="countUnattributedHedgeFills" resultType="long" timeout="3"><![CDATA[
+SELECT COUNT(*)
+FROM quant_strategy_fill_allocation
+WHERE credential_id=#{credentialId}
+  AND strategy_id=#{strategyId}
+  AND strategy_instance_id=#{instanceId}
+  AND symbol=#{symbol}
+  AND (
+      position_side IS NULL OR position_side NOT IN ('LONG','SHORT')
+      OR position_cycle_key IS NULL OR TRIM(position_cycle_key)=''
+      OR fill_role IS NULL OR fill_role NOT IN ('OPEN','CLOSE')
+  )
+]]></select>
     <select id="summarizeHedgePositionCycleFills" resultType="map" timeout="3"><![CDATA[
 SELECT COUNT(*) AS fill_count,
        COALESCE(SUM(CASE WHEN fill_role='OPEN' THEN allocated_qty ELSE 0 END),0) AS open_qty,
