@@ -54,9 +54,9 @@ class QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest {
         jdbc.update("DELETE FROM quant_strategy_hedge_round WHERE id=?", ROUND_ID);
         jdbc.update("""
             INSERT INTO quant_strategy_position_state
-                (id, instance_id, position_id, position_cycle_key, direction, status,
+                (id, instance_id, leg_key, position_id, position_cycle_key, status,
                  position_qty, recovery_required, unsafe_recovery, updated_at)
-            VALUES (?, ?, ?, ?, 'LONG', 'EXIT_PENDING', 10, '0', '0', UTC_TIMESTAMP(3))
+            VALUES (?, ?, 'LONG', ?, ?, 'EXIT_PENDING', 10, '0', '0', UTC_TIMESTAMP(3))
             """, POSITION_STATE_ID, INSTANCE_ID, POSITION_ID, "cycle-close-transaction");
         jdbc.update("""
             INSERT INTO quant_strategy_hedge_round
