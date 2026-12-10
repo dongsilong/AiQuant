@@ -14,6 +14,15 @@ import java.time.LocalDateTime;
 @Mapper
 public interface QuantExecutionRecordMapper extends BaseMapperPlus<QuantExecutionRecord, QuantExecutionRecord> {
 
+    /** 在调用方事务内锁定精确执行意图，供策略恢复核验使用。 */
+    @org.apache.ibatis.annotations.Select("""
+        SELECT * FROM quant_execution_record
+        WHERE credential_id = #{credentialId} AND idempotency_key = #{idempotencyKey}
+        FOR UPDATE
+        """)
+    QuantExecutionRecord findForUpdate(@Param("credentialId") Long credentialId,
+                                       @Param("idempotencyKey") String idempotencyKey);
+
     /** 查询指定策略实例尚未完成确认的执行意图；UNKNOWN 不得被当作失败重发。 */
     @org.apache.ibatis.annotations.Select("""
         SELECT * FROM quant_execution_record
