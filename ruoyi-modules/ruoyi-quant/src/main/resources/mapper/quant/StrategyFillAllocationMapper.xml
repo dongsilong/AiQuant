@@ -28,6 +28,7 @@ SELECT
        OR NOT (a.allocated_fee <=> t.commission)
        OR NOT (UPPER(a.allocated_fee_asset) <=> UPPER(t.commission_asset))
        OR NOT (a.realized_pnl <=> t.realized_pnl)
+       OR NOT (a.trade_time <=> t.trade_time)
      )) AS allocation_trade_mismatch_count,
   (SELECT COUNT(*)
    FROM quant_trade t
@@ -42,7 +43,11 @@ SELECT
    WHERE t.credential_id=#{credentialId}
      AND t.strategy_id IS NOT NULL
      AND t.strategy_instance_id IS NOT NULL
-     AND a.id IS NULL) AS strategy_trade_missing_allocation_count,
+     AND a.id IS NULL
+     AND EXISTS (
+       SELECT 1 FROM quant_credential c
+       WHERE c.id=t.credential_id AND c.run_mode='LIVE'
+     )) AS strategy_trade_missing_allocation_count,
   (SELECT COUNT(*)
    FROM quant_strategy_fill_journal j
    LEFT JOIN quant_strategy_fill_allocation a
@@ -76,6 +81,7 @@ SELECT
        OR NOT (j.commission <=> t.commission)
        OR NOT (UPPER(j.commission_asset) <=> UPPER(t.commission_asset))
        OR NOT (j.realized_pnl <=> t.realized_pnl)
+       OR NOT (j.trade_time <=> t.trade_time)
      )) AS journal_trade_mismatch_count,
   (SELECT COUNT(*)
    FROM quant_strategy_fill_journal j
