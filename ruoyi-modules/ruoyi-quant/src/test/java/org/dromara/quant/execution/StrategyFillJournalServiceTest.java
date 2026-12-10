@@ -539,15 +539,14 @@ class StrategyFillJournalServiceTest {
         when(orders.selectOne(any())).thenReturn(order);
         when(trades.selectOne(any())).thenReturn(unownedTrade, conflictingOwner);
         when(journal.selectByKey(1L, "BTCUSDT", 101L)).thenReturn(stored);
-        when(journal.updateStatus(77L, "ATTRIBUTED", null)).thenReturn(1);
-        when(trades.update(isNull(), any())).thenReturn(0);
+        when(journal.updateStatus(77L, "CONFLICT", "主成交账本已有不同或不完整的策略归属，禁止覆盖")).thenReturn(1);
 
-        var failure = org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
-            () -> service.retryPending(1L));
+        assertEquals(0, service.retryPending(1L));
 
-        assertEquals("策略成交分配已确认，但主成交账本归属 CAS 回填失败", failure.getMessage());
         verify(trades, times(2)).selectOne(any());
-        verify(journal).updateStatus(77L, "ATTRIBUTED", null);
+        verify(trades, never()).update(any(), any());
+        verifyNoInteractions(allocations);
+        verify(journal).updateStatus(77L, "CONFLICT", "主成交账本已有不同或不完整的策略归属，禁止覆盖");
     }
 
     @Test
