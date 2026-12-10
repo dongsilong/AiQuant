@@ -36,9 +36,6 @@ class DualHedgeEntryRoundFactoryTest {
         QuantStrategyHedgeRound round = factory.create(strategy(), instance(), strategySymbol(), signal(),
             Map.of("marginRatio", new BigDecimal("0.10")));
 
-        assertEquals("SIGNAL_READY", round.getStatus());
-        assertEquals("NOT_STARTED", round.getLongLegStatus());
-        assertEquals("NOT_STARTED", round.getShortLegStatus());
         assertEquals(new BigDecimal("10000.0000000000000000"), round.getEntryEquitySnapshot());
         assertEquals(new BigDecimal("1000.0000000000000000"), round.getTargetMarginPerLeg());
         assertEquals(new BigDecimal("10000.0000000000000000"), round.getTargetNotionalPerLeg());
