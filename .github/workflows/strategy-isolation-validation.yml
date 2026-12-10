@@ -300,7 +300,9 @@ jobs:
           fi
           mysql --host=127.0.0.1 --user=root quantdb <<'SQL'
           CREATE TABLE quant_credential (
-              id BIGINT NOT NULL PRIMARY KEY, user_id BIGINT NOT NULL, del_flag CHAR(1) NOT NULL DEFAULT '0'
+              id BIGINT NOT NULL PRIMARY KEY, user_id BIGINT NOT NULL,
+              account_name VARCHAR(100) NOT NULL, run_mode VARCHAR(16) NOT NULL DEFAULT 'PAPER',
+              del_flag CHAR(1) NOT NULL DEFAULT '0'
           ) ENGINE=InnoDB;
           CREATE TABLE quant_unrelated_long_transaction_fixture (
               id BIGINT NOT NULL PRIMARY KEY
