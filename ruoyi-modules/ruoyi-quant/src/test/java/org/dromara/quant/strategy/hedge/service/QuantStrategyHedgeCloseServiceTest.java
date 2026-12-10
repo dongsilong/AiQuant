@@ -4,6 +4,7 @@ import org.dromara.quant.runtime.service.StrategyPositionStateService;
 import org.dromara.quant.strategy.hedge.domain.QuantStrategyHedgeRound;
 import org.dromara.quant.strategy.hedge.mapper.QuantStrategyHedgeRoundMapper;
 import org.junit.jupiter.api.Test;
+import org.apache.ibatis.annotations.Update;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
@@ -92,6 +93,25 @@ class QuantStrategyHedgeCloseServiceTest {
         assertThrows(IllegalArgumentException.class, () -> service.beginLegClose(1L, "BOTH", 101L, "cycle",
             BigDecimal.ONE, "key", "client"));
         verifyNoInteractions(roundMapper, stateService);
+    }
+
+    @Test
+    void mapperCloseTransitionsAreScopedToTheExactLegAndPosition() throws Exception {
+        var longSql = String.join(" ", QuantStrategyHedgeRoundMapper.class
+            .getDeclaredMethod("beginLongLegClose", Long.class, Long.class, Integer.class, LocalDateTime.class)
+            .getAnnotation(Update.class).value());
+        var shortSql = String.join(" ", QuantStrategyHedgeRoundMapper.class
+            .getDeclaredMethod("beginShortLegClose", Long.class, Long.class, Integer.class, LocalDateTime.class)
+            .getAnnotation(Update.class).value());
+
+        assertTrue(longSql.contains("long_leg_status = 'CLOSING'"));
+        assertTrue(longSql.contains("long_position_id = #{positionId}"));
+        assertTrue(longSql.contains("long_leg_status = 'OPEN'"));
+        assertTrue(longSql.contains("version = #{expectedVersion}"));
+        assertTrue(shortSql.contains("short_leg_status = 'CLOSING'"));
+        assertTrue(shortSql.contains("short_position_id = #{positionId}"));
+        assertTrue(shortSql.contains("short_leg_status = 'OPEN'"));
+        assertTrue(shortSql.contains("version = #{expectedVersion}"));
     }
 
     private QuantStrategyHedgeRound round() {
