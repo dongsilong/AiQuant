@@ -44,6 +44,12 @@ class OpenCapacityServiceTest {
             "ISOLATED", null);
     }
 
+    private static org.dromara.quant.execution.TradingPreparationService.Prepared prepared(boolean hedgeMode) {
+        return new org.dromara.quant.execution.TradingPreparationService.Prepared(new ExchangeGateway.PositionMode(hedgeMode),
+            new ExchangeGateway.SymbolRule("BTCUSDT", "USDT", 2, 3, new BigDecimal("0.01"), new BigDecimal("0.001"), new BigDecimal("0.001"),
+                BigDecimal.ONE, "TRADING"), System.nanoTime() + TimeUnit.SECONDS.toNanos(30));
+    }
+
     private static OpenPositionCommand longCommand(Long credential, Long strategy, Long instance, String symbol, String id, String mode) {
         return new OpenPositionCommand(credential, strategy, instance, null, symbol, "BUY", "MARKET", BigDecimal.ONE, BigDecimal.TEN, "LONG", id, mode, null, 1,
             "ISOLATED", null);
@@ -124,7 +130,7 @@ class OpenCapacityServiceTest {
         assertThrows(OpenCapacityService.CapacityBlockedException.class, () -> f.second.reserveBoth(
             longCommand(1L, 10L, 100L, "BTCUSDT", "other-long", "TESTNET"), BigDecimal.TEN,
             shortCommand(1L, 10L, 100L, "BTCUSDT", "other-short", "TESTNET"), BigDecimal.TEN,
-            List.of(), balance(1L, "1000", Set.of()), false));
+            List.of(), balance(1L, "1000", Set.of()), prepared(false)));
     }
 
     @ParameterizedTest
