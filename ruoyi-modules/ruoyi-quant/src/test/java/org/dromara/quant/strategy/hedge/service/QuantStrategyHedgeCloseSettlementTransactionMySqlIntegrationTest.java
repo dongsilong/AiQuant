@@ -143,6 +143,8 @@ class QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest {
         positions = new StrategyPositionStateService(sqlSessionTemplate.getMapper(QuantStrategyPositionStateMapper.class));
         var roundMapper = sqlSessionTemplate.getMapper(QuantStrategyHedgeRoundMapper.class);
         rounds = new QuantStrategyHedgeRoundService(roundMapper);
+        var fillSyncCursor = mock(StrategyFillSyncCursorService.class);
+        when(fillSyncCursor.isCompleteThrough(anyLong(), anyString(), any())).thenReturn(true);
         var realVerifier = new QuantStrategyHedgeCloseFactVerifier(
             roundMapper, positions,
             new ExecutionRecordService(sqlSessionTemplate.getMapper(QuantExecutionRecordMapper.class)),
@@ -150,7 +152,7 @@ class QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest {
             sqlSessionTemplate.getMapper(StrategyOrderIntentMapper.class),
             sqlSessionTemplate.getMapper(StrategyFillAllocationMapper.class),
             mock(StrategyFillJournalService.class),
-            mock(StrategyFillSyncCursorService.class));
+            fillSyncCursor);
         orderIntents = sqlSessionTemplate.getMapper(StrategyOrderIntentMapper.class);
 
         var target = new QuantStrategyHedgeCloseSettlementCoordinator(verifier, positions, rounds);
