@@ -1706,6 +1706,47 @@ jobs:
           if grep -q 'FAIL' /tmp/quant-hedge-round-state.out; then cat /tmp/quant-hedge-round-state.out; exit 187; fi
           test "$(mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb -e "SELECT COUNT(*) FROM quant_strategy_hedge_round WHERE id BETWEEN 90001 AND 90005 AND status IN ('DEGRADED','OPEN')")" = "5"
           mysql --host=127.0.0.1 --user=root quantdb -e "DELETE FROM quant_strategy_hedge_round WHERE id BETWEEN 90001 AND 90005"
+      - name: Validate fill-history cursor interval migration and continuity on MySQL 8.4
+        env:
+          MYSQL_PWD: root
+        run: |
+          mysql --host=127.0.0.1 --user=root -e "CREATE DATABASE quant_fill_cursor_interval_test"
+          mysql --host=127.0.0.1 --user=root quant_fill_cursor_interval_test <<'SQL'
+          CREATE TABLE quant_strategy_fill_sync_cursor (
+              credential_id BIGINT NOT NULL,
+              symbol VARCHAR(32) NOT NULL,
+              last_complete_to DATETIME(3) NOT NULL,
+              updated_at DATETIME(3) NOT NULL,
+              PRIMARY KEY (credential_id, symbol)
+          ) ENGINE=InnoDB;
+          INSERT INTO quant_strategy_fill_sync_cursor
+              (credential_id, symbol, last_complete_to, updated_at)
+          VALUES (1, 'BTCUSDT', '2026-10-17 00:00:00.000', '2026-10-17 00:00:00.000');
+          SQL
+          mysql --host=127.0.0.1 --user=root quant_fill_cursor_interval_test < script/sql/quant/V20261210_01__strategy_fill_sync_cursor_interval.sql
+          mysql --host=127.0.0.1 --user=root quant_fill_cursor_interval_test < script/sql/quant/V20261210_01__strategy_fill_sync_cursor_interval.sql
+          test "$(mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_fill_cursor_interval_test -e "SELECT CONCAT(DATE_FORMAT(last_complete_from,'%Y-%m-%d %H:%i:%s.%f'),'|',DATE_FORMAT(last_complete_to,'%Y-%m-%d %H:%i:%s.%f')) FROM quant_strategy_fill_sync_cursor WHERE credential_id=1")" = "2026-10-17 00:00:00.000000|2026-10-17 00:00:00.000000"
+          mysql --host=127.0.0.1 --user=root quant_fill_cursor_interval_test <<'SQL'
+          INSERT INTO quant_strategy_fill_sync_cursor
+              (credential_id, symbol, last_complete_from, last_complete_to, updated_at)
+          VALUES (2, 'BTCUSDT', '2026-10-01 00:00:00.000', '2026-10-07 00:00:00.000', UTC_TIMESTAMP(3));
+          UPDATE quant_strategy_fill_sync_cursor
+          SET last_complete_to='2026-10-13 00:00:00.000'
+          WHERE credential_id=2 AND symbol='BTCUSDT'
+            AND last_complete_to>='2026-10-07 00:00:00.000'
+            AND last_complete_to<'2026-10-13 00:00:00.000';
+          SELECT IF(ROW_COUNT()=1,'PASS','FAIL') AS contiguous_interval_advanced;
+          UPDATE quant_strategy_fill_sync_cursor
+          SET last_complete_to='2026-10-20 00:00:00.000'
+          WHERE credential_id=2 AND symbol='BTCUSDT'
+            AND last_complete_to>='2026-10-14 00:00:00.000'
+            AND last_complete_to<'2026-10-20 00:00:00.000';
+          SELECT IF(ROW_COUNT()=0,'PASS','FAIL') AS gap_interval_rejected;
+          SQL
+          test "$(mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_fill_cursor_interval_test -e "SELECT DATE_FORMAT(last_complete_to,'%Y-%m-%d %H:%i:%s') FROM quant_strategy_fill_sync_cursor WHERE credential_id=2")" = "2026-10-13 00:00:00"
+          test "$(mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_fill_cursor_interval_test -e "SELECT COUNT(*) FROM quant_strategy_fill_sync_cursor WHERE credential_id=1 AND last_complete_from<='2026-10-16 00:00:00' AND last_complete_to>='2026-10-16 00:00:00'")" = "0"
+          test "$(mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_fill_cursor_interval_test -e "SELECT COUNT(*) FROM quant_strategy_fill_sync_cursor WHERE credential_id=2 AND last_complete_from<='2026-10-10 00:00:00' AND last_complete_to>='2026-10-10 00:00:00'")" = "1"
+          mysql --host=127.0.0.1 --user=root -e "DROP DATABASE quant_fill_cursor_interval_test"
       - name: Compile and run strategy market-data tests
         env:
           QUANT_MYSQL_URL: jdbc:mysql://127.0.0.1:3306/quantdb?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC
