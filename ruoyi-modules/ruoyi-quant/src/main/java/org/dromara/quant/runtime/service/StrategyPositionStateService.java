@@ -132,6 +132,47 @@ public class StrategyPositionStateService {
         return state;
     }
 
+    /**
+     * 应在调用方事务中先核实执行账本已终结且成交事实完整后调用。
+     * 只按绝对剩余数量推进当前持仓腿，并通过版本及平仓幂等身份防止覆盖并发状态。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public QuantStrategyPositionState settleConfirmedHedgeLegClose(Long instanceId, String legKey, Long positionId,
+            String cycleKey, String idempotencyKey, String clientOrderId, BigDecimal remainingQuantity) {
+        String normalizedLegKey = normalizeLegKey(legKey);
+        if (instanceId == null || !("LONG".equals(normalizedLegKey) || "SHORT".equals(normalizedLegKey))
+            || positionId == null || cycleKey == null || cycleKey.isBlank() || cycleKey.length() > 36
+            || idempotencyKey == null || idempotencyKey.isBlank()
+            || clientOrderId == null || clientOrderId.isBlank()
+            || remainingQuantity == null || remainingQuantity.signum() < 0) {
+            throw new IllegalArgumentException("已确认双腿平仓结算参数无效");
+        }
+        QuantStrategyPositionState state = findByInstanceForUpdate(instanceId, normalizedLegKey);
+        if (state == null || !positionId.equals(state.getPositionId())
+            || !cycleKey.equals(state.getPositionCycleKey())
+            || !"EXIT_PENDING".equals(state.getStatus()) || !"CLOSE".equals(state.getPendingAction())
+            || !idempotencyKey.equals(state.getPendingIdempotencyKey())
+            || !clientOrderId.equals(state.getPendingClientOrderId())
+            || state.getPositionQty() == null || remainingQuantity.compareTo(state.getPositionQty()) > 0) {
+            throw new IllegalStateException("平仓结算事实与当前持仓腿或待执行意图不匹配");
+        }
+        Integer version = state.getVersion();
+        if (version == null || mapper.settleConfirmedHedgeLegClose(state.getId(), instanceId, normalizedLegKey,
+            positionId, cycleKey, version, idempotencyKey, clientOrderId, remainingQuantity,
+            LocalDateTime.now(ZoneId.of("Asia/Shanghai"))) != 1) {
+            throw new StateConflictException(instanceId);
+        }
+        state.setStatus(remainingQuantity.signum() == 0 ? "CLOSED" : "OPEN");
+        state.setPositionQty(remainingQuantity);
+        state.setPendingAction(null);
+        state.setPendingIdempotencyKey(null);
+        state.setPendingClientOrderId(null);
+        state.setPendingOrderId(null);
+        state.setPendingOrderTime(null);
+        state.setVersion(version + 1);
+        return state;
+    }
+
     /** 更新非保护类恢复来源，并由数据库原子重算聚合门禁字段。 */
     @Transactional(rollbackFor = Exception.class)
     public void updateOtherRecoveryState(Long stateId, boolean recoveryRequired, boolean unsafeRecovery) {
