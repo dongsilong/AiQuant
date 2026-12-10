@@ -1,5 +1,7 @@
 package org.dromara.quant.strategy.hedge.service;
 
+import org.dromara.quant.credential.domain.QuantCredential;
+import org.dromara.quant.execution.TradeExecutionApplicationService;
 import org.dromara.quant.position.domain.QuantPosition;
 import org.dromara.quant.protection.ProtectionOrderService;
 import org.dromara.quant.runtime.service.StrategyPositionStateService;
@@ -15,8 +17,9 @@ class DualHedgeProtectionCoordinatorTest {
     private final DualHedgeProtectionPositionResolver resolver = mock(DualHedgeProtectionPositionResolver.class);
     private final ProtectionOrderService protectionService = mock(ProtectionOrderService.class);
     private final StrategyPositionStateService stateService = mock(StrategyPositionStateService.class);
+    private final TradeExecutionApplicationService executionService = mock(TradeExecutionApplicationService.class);
     private final DualHedgeProtectionCoordinator coordinator =
-        new DualHedgeProtectionCoordinator(resolver, protectionService, stateService);
+        new DualHedgeProtectionCoordinator(resolver, protectionService, stateService, executionService);
 
     @Test
     void reportsReadyOnlyAfterBothLegsAreConfirmedUsingTheirFrozenRatios() {
@@ -79,8 +82,9 @@ class DualHedgeProtectionCoordinatorTest {
             new DualHedgeProtectionPositionResolver.ProtectionPosition(21L, longPosition, new BigDecimal("0.03")));
         when(resolver.requireProtectionPositionForRecovery(1L, "SHORT")).thenReturn(
             new DualHedgeProtectionPositionResolver.ProtectionPosition(22L, shortPosition, new BigDecimal("0.04")));
-        when(protectionService.reconcileDuplicateHardStops(3L, longPosition, true)).thenReturn(true);
-        when(protectionService.reconcileDuplicateHardStops(3L, shortPosition, true)).thenReturn(true);
+        when(executionService.requireCredential(3L)).thenReturn(credential("TESTNET"));
+        when(protectionService.isSingleHardStopWorking(3L, longPosition)).thenReturn(true);
+        when(protectionService.isSingleHardStopWorking(3L, shortPosition)).thenReturn(true);
 
         var result = coordinator.reconcileExistingHardStops(1L);
 
@@ -99,8 +103,9 @@ class DualHedgeProtectionCoordinatorTest {
             new DualHedgeProtectionPositionResolver.ProtectionPosition(21L, longPosition, new BigDecimal("0.03")));
         when(resolver.requireProtectionPositionForRecovery(1L, "SHORT")).thenReturn(
             new DualHedgeProtectionPositionResolver.ProtectionPosition(22L, shortPosition, new BigDecimal("0.04")));
-        when(protectionService.reconcileDuplicateHardStops(3L, longPosition, true)).thenReturn(true);
-        when(protectionService.reconcileDuplicateHardStops(3L, shortPosition, true)).thenReturn(false);
+        when(executionService.requireCredential(3L)).thenReturn(credential("TESTNET"));
+        when(protectionService.isSingleHardStopWorking(3L, longPosition)).thenReturn(true);
+        when(protectionService.isSingleHardStopWorking(3L, shortPosition)).thenReturn(false);
 
         var result = coordinator.reconcileExistingHardStops(1L);
 
@@ -121,8 +126,9 @@ class DualHedgeProtectionCoordinatorTest {
             new DualHedgeProtectionPositionResolver.ProtectionPosition(21L, longPosition, new BigDecimal("0.03")));
         when(resolver.requireProtectionPositionForRecovery(1L, "SHORT")).thenReturn(
             new DualHedgeProtectionPositionResolver.ProtectionPosition(22L, shortPosition, new BigDecimal("0.04")));
-        when(protectionService.reconcileDuplicateHardStops(3L, longPosition, true)).thenReturn(false);
-        when(protectionService.reconcileDuplicateHardStops(3L, shortPosition, true)).thenReturn(true);
+        when(executionService.requireCredential(3L)).thenReturn(credential("LIVE"));
+        when(protectionService.isSingleHardStopWorking(3L, longPosition)).thenReturn(false);
+        when(protectionService.isSingleHardStopWorking(3L, shortPosition)).thenReturn(true);
 
         var result = coordinator.reconcileExistingHardStops(1L);
 
@@ -131,8 +137,8 @@ class DualHedgeProtectionCoordinatorTest {
         assertTrue(result.shortProtected());
         verify(stateService).updateProtectionRecoveryState(21L, true, false);
         verify(stateService).updateProtectionRecoveryState(22L, false, false);
-        verify(protectionService).reconcileDuplicateHardStops(3L, longPosition, true);
-        verify(protectionService).reconcileDuplicateHardStops(3L, shortPosition, true);
+        verify(protectionService).isSingleHardStopWorking(3L, longPosition);
+        verify(protectionService).isSingleHardStopWorking(3L, shortPosition);
         verify(protectionService, never()).ensureMarginHardStop(
             anyLong(), any(QuantPosition.class), any(BigDecimal.class), anyBoolean());
     }
@@ -144,7 +150,8 @@ class DualHedgeProtectionCoordinatorTest {
             .thenThrow(new DualHedgeProtectionPositionResolver.PositionConflictException(1L, "LONG", "identity conflict"));
         when(resolver.requireProtectionPositionForRecovery(1L, "SHORT")).thenReturn(
             new DualHedgeProtectionPositionResolver.ProtectionPosition(22L, shortPosition, new BigDecimal("0.04")));
-        when(protectionService.reconcileDuplicateHardStops(3L, shortPosition, true)).thenReturn(true);
+        when(executionService.requireCredential(3L)).thenReturn(credential("TESTNET"));
+        when(protectionService.isSingleHardStopWorking(3L, shortPosition)).thenReturn(true);
 
         var result = coordinator.reconcileExistingHardStops(1L);
 
@@ -162,7 +169,8 @@ class DualHedgeProtectionCoordinatorTest {
             new DualHedgeProtectionPositionResolver.ProtectionPosition(21L, longPosition, new BigDecimal("0.03")));
         when(resolver.requireProtectionPositionForRecovery(1L, "SHORT"))
             .thenThrow(new DualHedgeProtectionPositionResolver.PositionConflictException(1L, "SHORT", "identity conflict"));
-        when(protectionService.reconcileDuplicateHardStops(3L, longPosition, true)).thenReturn(true);
+        when(executionService.requireCredential(3L)).thenReturn(credential("TESTNET"));
+        when(protectionService.isSingleHardStopWorking(3L, longPosition)).thenReturn(true);
 
         var result = coordinator.reconcileExistingHardStops(1L);
 
@@ -194,6 +202,32 @@ class DualHedgeProtectionCoordinatorTest {
         assertThrows(IllegalArgumentException.class, () -> coordinator.ensureBothHardStops(1L, false));
         assertThrows(IllegalArgumentException.class, () -> coordinator.ensureBothHardStops(null, true));
         verifyNoInteractions(resolver, protectionService, stateService);
+    }
+
+
+    @Test
+    void paperRecoveryNeverQueriesOrCancelsExchangeProtectionOrders() {
+        var longPosition = position(11L, "LONG");
+        when(resolver.requireProtectionPositionForRecovery(1L, "LONG")).thenReturn(
+            new DualHedgeProtectionPositionResolver.ProtectionPosition(21L, longPosition, new BigDecimal("0.03")));
+        when(resolver.requireProtectionPositionForRecovery(1L, "SHORT"))
+            .thenThrow(new DualHedgeProtectionPositionResolver.PositionConflictException(1L, "SHORT", "not open"));
+        when(executionService.requireCredential(3L)).thenReturn(credential("PAPER"));
+
+        var result = coordinator.reconcileExistingHardStops(1L);
+
+        assertFalse(result.ready());
+        assertFalse(result.longProtected());
+        verify(protectionService, never()).isSingleHardStopWorking(anyLong(), any(QuantPosition.class));
+        verify(protectionService, never()).reconcileDuplicateHardStops(anyLong(), any(QuantPosition.class), anyBoolean());
+        verify(protectionService, never()).ensureMarginHardStop(anyLong(), any(QuantPosition.class), any(BigDecimal.class), anyBoolean());
+        verify(stateService).updateProtectionRecoveryState(21L, true, false);
+    }
+
+    private QuantCredential credential(String runMode) {
+        var credential = new QuantCredential();
+        credential.setRunMode(runMode);
+        return credential;
     }
 
     private QuantPosition position(Long id, String side) {
