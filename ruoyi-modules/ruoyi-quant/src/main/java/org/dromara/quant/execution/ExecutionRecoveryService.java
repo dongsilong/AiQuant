@@ -7,7 +7,6 @@ import org.dromara.quant.config.QuantProperties;
 import org.dromara.quant.credential.domain.QuantCredential;
 import org.dromara.quant.credential.mapper.QuantCredentialMapper;
 import org.dromara.quant.exchange.ExchangeGateway;
-import org.dromara.quant.exchange.ExchangeHistoryCollector;
 import org.dromara.quant.execution.domain.QuantExecutionRecord;
 import org.dromara.quant.execution.mapper.QuantExecutionRecordMapper;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -165,17 +164,21 @@ public class ExecutionRecoveryService {
                         && record.getStrategyId() != null && record.getStrategyInstanceId() != null
                         && record.getExchangeOrderId() == null
                         && record.getClientOrderId() != null && !record.getClientOrderId().isBlank();
+                    boolean verifyCloseOrderHistory = "CLOSE".equalsIgnoreCase(record.getOperationType())
+                        && record.getStrategyId() != null && record.getStrategyInstanceId() != null
+                        && record.getClientOrderId() != null && !record.getClientOrderId().isBlank();
+                    boolean verifyCompleteHistory = verifyOpenAbsence || verifyCloseOrderHistory;
                     Instant historyTo = verifyOpenAbsence ? exchangeNow : createdAt.plus(Duration.ofMinutes(15));
                     if (historyTo.isAfter(exchangeNow)) {
                         historyTo = exchangeNow;
                     }
                     // Binance may remove canceled/expired orders without fills after 3 days;
-                    // older absence cannot be proven from allOrders and must remain UNKNOWN.
+                    // older OPEN absence cannot be proven from allOrders and must remain UNKNOWN.
                     Instant historyRetentionStart = exchangeNow.minus(Duration.ofDays(3)).plus(Duration.ofMinutes(1));
                     if (!historyFrom.isAfter(historyTo) && (!verifyOpenAbsence || !historyFrom.isBefore(historyRetentionStart))) {
                         try {
                             List<ExchangeGateway.OrderSnapshot> history;
-                            if (verifyOpenAbsence) {
+                            if (verifyCompleteHistory) {
                                 history = gateway.queryOrderHistoryComplete(c, record.getSymbol(),
                                     new ExchangeGateway.TimeRange(historyFrom, historyTo), 1000L);
                                 if (history == null || history.stream().anyMatch(order -> order == null
@@ -183,11 +186,11 @@ public class ExecutionRecoveryService {
                                     || order.symbol() == null || order.symbol().isBlank()
                                     || order.clientOrderId() == null || order.clientOrderId().isBlank()
                                     || order.createTime() == null)) {
-                                    throw new IllegalStateException("Binance 完整历史订单结果缺少身份字段，不能证明订单不存在");
+                                    throw new IllegalStateException("Binance 完整历史订单结果缺少身份字段，不能核验订单身份");
                                 }
                             } else {
-                                history = ExchangeHistoryCollector.collect(historyFrom, historyTo, range ->
-                                    gateway.queryOrderHistory(c, record.getSymbol(), range, 1000L));
+                                history = gateway.queryOrderHistory(c, record.getSymbol(),
+                                    new ExchangeGateway.TimeRange(historyFrom, historyTo), 1000L);
                             }
                             List<ExchangeGateway.OrderSnapshot> matches = history.stream().filter(order ->
                                 record.getSymbol().equalsIgnoreCase(order.symbol())
