@@ -20,6 +20,45 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 class StrategyFillAllocationMapperTest {
 
     @Test
+    void countsAllocationsWithoutProvableHedgeDirectionOrCycle() throws Exception {
+        var source = new DriverManagerDataSource(
+            "jdbc:h2:mem:fill_allocation_unattributed_" + UUID.randomUUID()
+                + ";MODE=MySQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE", "sa", "");
+        var jdbc = new JdbcTemplate(source);
+        jdbc.execute("""
+            CREATE TABLE quant_strategy_fill_allocation (
+              credential_id BIGINT NOT NULL, symbol VARCHAR(32) NOT NULL,
+              strategy_id BIGINT NOT NULL, strategy_instance_id BIGINT NOT NULL,
+              position_side VARCHAR(8), fill_role VARCHAR(8), position_cycle_key VARCHAR(64),
+              allocated_qty DECIMAL(20,10) NOT NULL
+            )
+            """);
+        jdbc.update("""
+            INSERT INTO quant_strategy_fill_allocation
+              (credential_id,symbol,strategy_id,strategy_instance_id,position_side,fill_role,position_cycle_key,allocated_qty)
+            VALUES
+              (1,'BTCUSDT',2,3,'LONG','OPEN','cycle-a',10),
+              (1,'BTCUSDT',2,3,'SHORT','OPEN','cycle-b',8),
+              (1,'BTCUSDT',2,3,NULL,'OPEN',NULL,1),
+              (1,'BTCUSDT',2,3,'LONG',NULL,'cycle-c',2),
+              (1,'ETHUSDT',2,3,NULL,'OPEN',NULL,3),
+              (1,'BTCUSDT',2,4,NULL,'OPEN',NULL,4)
+            """);
+
+        var configuration = new Configuration();
+        configuration.addMapper(StrategyFillAllocationMapper.class);
+        var factory = new SqlSessionFactoryBean();
+        factory.setDataSource(source);
+        factory.setConfiguration(configuration);
+        factory.setMapperLocations(new PathMatchingResourcePatternResolver()
+            .getResources("classpath*:mapper/quant/StrategyFillAllocationMapper.xml"));
+        var mapper = new SqlSessionTemplate(Objects.requireNonNull(factory.getObject()))
+            .getMapper(StrategyFillAllocationMapper.class);
+
+        assertEquals(2L, mapper.countUnattributedHedgeFills(1L, 2L, 3L, "BTCUSDT"));
+    }
+
+    @Test
     void summarizesOnlyExactHedgePositionCycleAndExposesInvalidRoles() throws Exception {
         var source = new DriverManagerDataSource(
             "jdbc:h2:mem:fill_allocation_" + UUID.randomUUID()
