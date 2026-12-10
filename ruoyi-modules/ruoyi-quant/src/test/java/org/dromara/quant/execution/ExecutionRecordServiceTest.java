@@ -29,6 +29,28 @@ class ExecutionRecordServiceTest {
     }
 
     @Test
+    void persistsExactPositionAndCycleIdentityOnStrategyCloseIntent() {
+        when(mapper.insert(any(QuantExecutionRecord.class))).thenReturn(1);
+
+        QuantExecutionRecord record = service.tryCreatePending(1L, 2L, 3L, "CLOSE", "BTCUSDT", "close-long",
+            "close-client", 88L, "cycle-long");
+
+        assertEquals(88L, record.getPositionId());
+        assertEquals("cycle-long", record.getPositionCycleKey());
+        var captor = org.mockito.ArgumentCaptor.forClass(QuantExecutionRecord.class);
+        verify(mapper).insert(captor.capture());
+        assertEquals(88L, captor.getValue().getPositionId());
+        assertEquals("cycle-long", captor.getValue().getPositionCycleKey());
+    }
+
+    @Test
+    void rejectsIncompletePositionIdentityBeforePersistingCloseIntent() {
+        assertThrows(IllegalArgumentException.class, () -> service.tryCreatePending(1L, 2L, 3L, "CLOSE", "BTCUSDT",
+            "close-long", "close-client", 88L, null));
+        verifyNoInteractions(mapper);
+    }
+
+    @Test
     void atomicallyPersistsPaperClosePriceWithConfirmedFilledState() {
         QuantExecutionRecord record = closeRecord();
         record.setExecutionStatus("PENDING");
