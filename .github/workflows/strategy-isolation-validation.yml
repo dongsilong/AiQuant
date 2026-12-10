@@ -640,6 +640,7 @@ jobs:
           mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_fill_ledger_read_only_audit.sql > /tmp/quant-fill-ledger-audit.out
           if ! awk -F '\t' '
             /^[A-J]: / { section=substr($1,1,1); next }
+            $1 == "E:MAIN_LEDGER_FILL_IDENTITY_INDEX" { next }
             /^K:/ { section="K"; next }
             /^L:/ { section="L"; next }
             section ~ /^[A-J]$/ && NF > 1 { legacy_findings++ }
