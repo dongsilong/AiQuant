@@ -117,6 +117,23 @@ public class QuantStrategyHedgeRoundService {
         }
     }
 
+    /** 应与持仓结算处于同一事务；只允许已确认平仓腿回到 OPEN 或进入 CLOSED。 */
+    @Transactional(rollbackFor = Exception.class)
+    public void settleLegClose(Long roundId, String legKey, Long positionId, String legStatus, Integer expectedVersion) {
+        if (roundId == null || positionId == null || expectedVersion == null
+            || !("LONG".equals(legKey) || "SHORT".equals(legKey))
+            || !("OPEN".equals(legStatus) || "CLOSED".equals(legStatus))) {
+            throw new IllegalArgumentException("双向策略平仓腿结算参数无效");
+        }
+        LocalDateTime now = LocalDateTime.now();
+        int updated = "LONG".equals(legKey)
+            ? mapper.settleLongLegClose(roundId, positionId, legStatus, expectedVersion, now)
+            : mapper.settleShortLegClose(roundId, positionId, legStatus, expectedVersion, now);
+        if (updated != 1) {
+            throw new RoundConflictException(roundId);
+        }
+    }
+
     @Transactional(rollbackFor = Exception.class)
     public void updateLegStatus(Long roundId, String legKey, String legStatus, Integer expectedVersion) {
         if (roundId == null || expectedVersion == null || !LEG_STATUSES.contains(legStatus)
