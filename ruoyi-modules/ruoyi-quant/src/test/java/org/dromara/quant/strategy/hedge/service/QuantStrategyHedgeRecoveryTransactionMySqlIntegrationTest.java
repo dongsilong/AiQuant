@@ -235,14 +235,24 @@ class QuantStrategyHedgeRecoveryTransactionMySqlIntegrationTest {
             long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5);
             while (System.nanoTime() < deadline
                 && jdbc.queryForObject("""
-                    SELECT COUNT(*) FROM performance_schema.data_lock_waits
-                    WHERE OBJECT_NAME = 'quant_strategy_hedge_round'
+                    SELECT COUNT(*)
+                    FROM performance_schema.data_lock_waits waits
+                    JOIN performance_schema.data_locks requesting
+                      ON requesting.ENGINE_LOCK_ID = waits.REQUESTING_ENGINE_LOCK_ID
+                     AND requesting.ENGINE_TRANSACTION_ID = waits.REQUESTING_ENGINE_TRANSACTION_ID
+                    WHERE requesting.OBJECT_SCHEMA = DATABASE()
+                      AND requesting.OBJECT_NAME = 'quant_strategy_hedge_round'
                     """, Integer.class) == 0) {
                 Thread.sleep(10);
             }
             assertTrue(jdbc.queryForObject("""
-                SELECT COUNT(*) FROM performance_schema.data_lock_waits
-                WHERE OBJECT_NAME = 'quant_strategy_hedge_round'
+                SELECT COUNT(*)
+                    FROM performance_schema.data_lock_waits waits
+                    JOIN performance_schema.data_locks requesting
+                      ON requesting.ENGINE_LOCK_ID = waits.REQUESTING_ENGINE_LOCK_ID
+                     AND requesting.ENGINE_TRANSACTION_ID = waits.REQUESTING_ENGINE_TRANSACTION_ID
+                    WHERE requesting.OBJECT_SCHEMA = DATABASE()
+                      AND requesting.OBJECT_NAME = 'quant_strategy_hedge_round'
                 """, Integer.class) > 0, "second recovery must wait on the same round row lock");
 
             releaseFirstExecutionLookup.countDown();
