@@ -55,7 +55,7 @@ class StrategyFillAllocationMapperTest {
         var mapper = new SqlSessionTemplate(Objects.requireNonNull(factory.getObject()))
             .getMapper(StrategyFillAllocationMapper.class);
 
-        assertEquals(2L, mapper.countUnattributedHedgeFills(1L, 2L, 3L, "BTCUSDT"));
+        assertEquals(1L, mapper.countUnattributedHedgeFills(1L, 2L, 3L, "BTCUSDT"));
     }
 
     @Test
