@@ -43,7 +43,7 @@ public class QuantStrategyHedgeRecoveryService {
             throw new IllegalArgumentException("双向开仓恢复缺少有效轮次或持仓腿");
         }
 
-        QuantStrategyHedgeRound round = roundMapper.selectById(roundId);
+        QuantStrategyHedgeRound round = roundMapper.findByIdForUpdate(roundId);
         if (round == null || round.getVersion() == null) {
             throw new RecoveryConflictException(roundId, legKey, "轮次不存在或缺少版本");
         }
