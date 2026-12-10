@@ -36,6 +36,8 @@ class QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest {
     private static final long ROUND_ID = 998877665544333001L;
     private static final long POSITION_STATE_ID = 998877665544333002L;
     private static final long POSITION_ID = 998877665544333003L;
+    private static final long SHORT_POSITION_STATE_ID = 998877665544333007L;
+    private static final long SHORT_POSITION_ID = 998877665544333008L;
     private static final long STRATEGY_ID = 998877665544333004L;
     private static final long INSTANCE_ID = 998877665544333005L;
     private static final long CREDENTIAL_ID = 998877665544333006L;
@@ -57,7 +59,7 @@ class QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest {
         mysql.setPassword(System.getenv("QUANT_MYSQL_PASSWORD"));
         dataSource = mysql;
         jdbc = new JdbcTemplate(dataSource);
-        jdbc.update("DELETE FROM quant_strategy_position_state WHERE id=?", POSITION_STATE_ID);
+        jdbc.update("DELETE FROM quant_strategy_position_state WHERE id IN (?, ?)", POSITION_STATE_ID, SHORT_POSITION_STATE_ID);
         jdbc.update("DELETE FROM quant_strategy_hedge_round WHERE id=?", ROUND_ID);
         jdbc.update("""
             INSERT INTO quant_strategy_position_state
@@ -68,6 +70,14 @@ class QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest {
                     'close-key-transaction', 'close-client-transaction', '0', '0', 4, UTC_TIMESTAMP(3))
             """, POSITION_STATE_ID, INSTANCE_ID, POSITION_ID, "cycle-close-transaction");
         jdbc.update("""
+            INSERT INTO quant_strategy_position_state
+                (id, instance_id, leg_key, position_id, position_cycle_key, status,
+                 position_qty, pending_action, pending_idempotency_key, pending_client_order_id,
+                 recovery_required, unsafe_recovery, version, updated_at)
+            VALUES (?, ?, 'SHORT', ?, ?, 'EXIT_PENDING', 10, 'CLOSE',
+                    'short-close-key-transaction', 'short-close-client-transaction', '0', '0', 4, UTC_TIMESTAMP(3))
+            """, SHORT_POSITION_STATE_ID, INSTANCE_ID, SHORT_POSITION_ID, "cycle-short-close-transaction");
+        jdbc.update("""
             INSERT INTO quant_strategy_hedge_round
                 (id, hedge_round_key, strategy_id, instance_id, credential_id, symbol,
                  entry_kline_open_time, status, entry_equity_snapshot, long_leg_status,
@@ -75,7 +85,7 @@ class QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest {
             VALUES (?, ?, ?, ?, ?, ?, ?, 'CLOSING', 1000, 'CLOSING', 'OPEN', ?,
                     UTC_TIMESTAMP(3), UTC_TIMESTAMP(3), 4)
             """, ROUND_ID, "99887766-5544-3328-2182-000000000002", STRATEGY_ID,
-            INSTANCE_ID, CREDENTIAL_ID, SYMBOL, LocalDateTime.of(2026, 12, 10, 8, 0), POSITION_ID);
+            INSTANCE_ID, CREDENTIAL_ID, SYMBOL, LocalDateTime.of(2026, 12, 10, 8, 0), POSITION_ID, SHORT_POSITION_ID);
 
         verifier = mock(QuantStrategyHedgeCloseFactVerifier.class);
         when(verifier.verify(ROUND_ID, "LONG")).thenReturn(
@@ -86,6 +96,12 @@ class QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest {
             new QuantStrategyHedgeCloseFactVerifier.VerifiedCloseFacts(
                 ROUND_ID, INSTANCE_ID, "LONG", POSITION_ID, "cycle-close-transaction",
                 "close-key-transaction", "close-client-transaction", 4, 700L,
+                new BigDecimal("6"), new BigDecimal("4")));
+
+        when(verifier.verify(ROUND_ID, "SHORT")).thenReturn(
+            new QuantStrategyHedgeCloseFactVerifier.VerifiedCloseFacts(
+                ROUND_ID, INSTANCE_ID, "SHORT", SHORT_POSITION_ID, "cycle-short-close-transaction",
+                "short-close-key-transaction", "short-close-client-transaction", 4, 701L,
                 new BigDecimal("6"), new BigDecimal("4")));
 
         var mybatisConfiguration = new MybatisConfiguration();
@@ -113,7 +129,7 @@ class QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest {
 
     @AfterEach
     void tearDown() {
-        jdbc.update("DELETE FROM quant_strategy_position_state WHERE id=?", POSITION_STATE_ID);
+        jdbc.update("DELETE FROM quant_strategy_position_state WHERE id IN (?, ?)", POSITION_STATE_ID, SHORT_POSITION_STATE_ID);
         jdbc.update("DELETE FROM quant_strategy_hedge_round WHERE id=?", ROUND_ID);
     }
 
@@ -129,6 +145,52 @@ class QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest {
         assertPositionState("OPEN", new BigDecimal("4"));
         assertRoundState("OPEN", "OPEN", 5);
         verify(verifier, times(2)).verify(ROUND_ID, "LONG");
+    }
+
+    @Test
+    void settlesShortLegPartialCloseAndReopensRoundWhenLongLegIsOpen() {
+        jdbc.update("""
+            UPDATE quant_strategy_hedge_round
+            SET status='CLOSING', long_leg_status='OPEN', short_leg_status='CLOSING'
+            WHERE id=?
+            """, ROUND_ID);
+
+        var facts = coordinator.settle(ROUND_ID, "SHORT");
+
+        assertEquals(new BigDecimal("4"), facts.remainingQuantity());
+        assertShortPositionState("OPEN", new BigDecimal("4"));
+        assertRoundState("OPEN", "OPEN", 5);
+    }
+
+    @Test
+    void closesRoundWhenFinalOpenLegIsFullySettled() {
+        jdbc.update("""
+            UPDATE quant_strategy_hedge_round
+            SET short_leg_status='CLOSED'
+            WHERE id=?
+            """, ROUND_ID);
+        when(verifier.verify(ROUND_ID, "LONG")).thenReturn(
+            new QuantStrategyHedgeCloseFactVerifier.VerifiedCloseFacts(
+                ROUND_ID, INSTANCE_ID, "LONG", POSITION_ID, "cycle-close-transaction",
+                "close-key-transaction", "close-client-transaction", 4, 700L,
+                new BigDecimal("10"), BigDecimal.ZERO));
+
+        var facts = coordinator.settle(ROUND_ID, "LONG");
+
+        assertEquals(BigDecimal.ZERO, facts.remainingQuantity());
+        assertPositionState("CLOSED", BigDecimal.ZERO);
+        assertRoundState("CLOSED", "CLOSED", 5);
+    }
+
+    private void assertShortPositionState(String status, BigDecimal quantity) {
+        var row = jdbc.queryForMap("""
+            SELECT status, position_qty, version, pending_action
+            FROM quant_strategy_position_state WHERE id=?
+            """, SHORT_POSITION_STATE_ID);
+        assertEquals(status, row.get("status"));
+        assertEquals(0, quantity.compareTo((BigDecimal) row.get("position_qty")));
+        assertEquals("EXIT_PENDING".equals(status) ? 4 : 5, ((Number) row.get("version")).intValue());
+        assertEquals("EXIT_PENDING".equals(status) ? "CLOSE" : null, row.get("pending_action"));
     }
 
     private void assertPositionState(String status, BigDecimal quantity) {
