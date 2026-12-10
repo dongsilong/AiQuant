@@ -45,6 +45,15 @@ class DualHedgeEntryRoundFactoryTest {
         assertEquals("2026-12-10T00:05", round.getSignalEventTime().toString());
         assertNotNull(round.getHedgeRoundKey());
         assertEquals(36, round.getHedgeRoundKey().length());
+        assertNotNull(round.getLongIdempotencyKey());
+        assertNotNull(round.getShortIdempotencyKey());
+        assertNotEquals(round.getLongIdempotencyKey(), round.getShortIdempotencyKey());
+        assertEquals(round.getLongIdempotencyKey(), round.getLongClientOrderId());
+        assertEquals(round.getShortIdempotencyKey(), round.getShortClientOrderId());
+        assertEquals(35, round.getLongClientOrderId().length());
+        assertEquals(35, round.getShortClientOrderId().length());
+        assertTrue(round.getLongClientOrderId().matches("DHL[0-9a-f]{32}"));
+        assertTrue(round.getShortClientOrderId().matches("DHS[0-9a-f]{32}"));
         verify(balances).requireSnapshot(3L);
         verify(rounds).create(any());
     }
@@ -59,6 +68,10 @@ class DualHedgeEntryRoundFactoryTest {
         var second = factory.create(strategy(), instance(), strategySymbol(), signal(), Map.of());
 
         assertEquals(first.getHedgeRoundKey(), second.getHedgeRoundKey());
+        assertEquals(first.getLongIdempotencyKey(), second.getLongIdempotencyKey());
+        assertEquals(first.getShortIdempotencyKey(), second.getShortIdempotencyKey());
+        assertEquals(first.getLongClientOrderId(), second.getLongClientOrderId());
+        assertEquals(first.getShortClientOrderId(), second.getShortClientOrderId());
         verify(rounds, times(2)).create(any());
     }
 
