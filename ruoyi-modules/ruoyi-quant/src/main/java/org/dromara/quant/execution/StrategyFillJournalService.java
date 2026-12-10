@@ -184,21 +184,7 @@ public class StrategyFillJournalService {
             }
             String status = attribute(toSnapshot(record), order, credentialId);
             if (ATTRIBUTED.equals(status)) {
-                if (trade.getStrategyId() == null && trades.update(null, new LambdaUpdateWrapper<QuantTrade>()
-                    .eq(QuantTrade::getCredentialId, credentialId)
-                    .eq(QuantTrade::getSymbol, record.getSymbol())
-                    .eq(QuantTrade::getExchangeTradeId, record.getExchangeTradeId())
-                    .isNull(QuantTrade::getStrategyId)
-                    .isNull(QuantTrade::getStrategyInstanceId)
-                    .set(QuantTrade::getStrategyId, order.getStrategyId())
-                    .set(QuantTrade::getStrategyInstanceId, order.getStrategyInstanceId())) != 1) {
-                    QuantTrade current = trades.selectOne(new LambdaQueryWrapper<QuantTrade>().eq(QuantTrade::getCredentialId, credentialId)
-                        .eq(QuantTrade::getSymbol, record.getSymbol()).eq(QuantTrade::getExchangeTradeId, record.getExchangeTradeId()));
-                    if (current == null || !Objects.equals(current.getStrategyId(), order.getStrategyId())
-                        || !Objects.equals(current.getStrategyInstanceId(), order.getStrategyInstanceId())) {
-                        throw new IllegalStateException("策略成交分配已确认，但主成交账本归属 CAS 回填失败");
-                    }
-                }
+                // attribute() commits allocation, main-ledger ownership and journal status atomically.
                 attributed++;
                 dirtySymbols.add(record.getSymbol());
             } else if (CONFLICT.equals(status)) {
