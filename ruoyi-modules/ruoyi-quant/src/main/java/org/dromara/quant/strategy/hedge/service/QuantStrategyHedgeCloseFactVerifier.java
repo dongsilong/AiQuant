@@ -45,7 +45,7 @@ public class QuantStrategyHedgeCloseFactVerifier {
         }
 
         QuantStrategyHedgeRound round = roundMapper.findByIdForUpdate(roundId);
-        if (round == null || !"CLOSING".equals(round.getStatus())) {
+        if (round == null || !"CLOSING".equals(round.getStatus()) || round.getVersion() == null) {
             throw conflict("轮次不存在或未处于平仓状态");
         }
 
@@ -158,7 +158,8 @@ public class QuantStrategyHedgeCloseFactVerifier {
             throw conflict("持仓周期成交净数量与当前持仓及本次平仓成交不一致");
         }
 
-        return new VerifiedCloseFacts(roundId, legKey, positionId, position.getPositionCycleKey(),
+        return new VerifiedCloseFacts(roundId, round.getInstanceId(), legKey, positionId,
+            position.getPositionCycleKey(), idempotencyKey, clientOrderId, round.getVersion(),
             exchangeOrderId, order.getExecutedQuantity(), remainingQuantity);
     }
 
@@ -178,7 +179,9 @@ public class QuantStrategyHedgeCloseFactVerifier {
         return new IllegalStateException("双向策略平仓事实核验失败，禁止结算：" + message);
     }
 
-    public record VerifiedCloseFacts(Long roundId, String legKey, Long positionId, String positionCycleKey,
+    public record VerifiedCloseFacts(Long roundId, Long instanceId, String legKey, Long positionId,
+                                     String positionCycleKey, String pendingIdempotencyKey,
+                                     String pendingClientOrderId, Integer roundVersion,
                                      Long exchangeOrderId, BigDecimal executedQuantity,
                                      BigDecimal remainingQuantity) {
     }
