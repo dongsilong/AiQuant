@@ -48,7 +48,7 @@ public class DualHedgeProtectionCoordinator {
         boolean confirmed;
         try {
             QuantPosition position = facts.position();
-            confirmed = protectionOrderService.isSingleHardStopWorking(position.getCredentialId(), position);
+            confirmed = protectionOrderService.reconcileDuplicateHardStops(position.getCredentialId(), position, true);
         } catch (RuntimeException ex) {
             confirmed = false;
         }
