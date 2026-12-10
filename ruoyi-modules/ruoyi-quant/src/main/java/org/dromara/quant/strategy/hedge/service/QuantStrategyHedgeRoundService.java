@@ -48,6 +48,11 @@ public class QuantStrategyHedgeRoundService {
 
     private final QuantStrategyHedgeRoundMapper mapper;
 
+    /** 在调用方事务内锁定指定轮次；不创建轮次，也不推进任何状态。 */
+    public QuantStrategyHedgeRound findByIdForUpdate(Long roundId) {
+        return roundId == null ? null : mapper.findByIdForUpdate(roundId);
+    }
+
     /** 查询指定实例尚未结束的轮次，供Runtime接管前核对两条腿的持仓事实。 */
     public java.util.List<QuantStrategyHedgeRound> findUnfinishedByInstance(Long instanceId) {
         return instanceId == null ? java.util.List.of() : mapper.findUnfinishedByInstance(instanceId);
