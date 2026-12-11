@@ -9,6 +9,8 @@ import org.dromara.quant.execution.TradingPreparationService;
 import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.risk.OpenCapacityService;
 import org.dromara.quant.risk.RiskDecisionService;
+import org.dromara.quant.runtime.mapper.QuantStrategyPositionStateMapper;
+import org.dromara.quant.runtime.service.StrategyPositionStateService;
 import org.dromara.quant.risk.mapper.OpenCapacityMapper;
 import org.dromara.quant.strategy.hedge.mapper.QuantStrategyHedgeRoundMapper;
 import org.junit.jupiter.api.AfterEach;
@@ -122,6 +124,7 @@ class QuantStrategyHedgeOpeningTransactionMySqlIntegrationTest {
         configuration.setMapUnderscoreToCamelCase(true);
         configuration.addMapper(OpenCapacityMapper.class);
         configuration.addMapper(QuantStrategyHedgeRoundMapper.class);
+        configuration.addMapper(QuantStrategyPositionStateMapper.class);
         configuration.setEnvironment(new Environment("mysql-test", new SpringManagedTransactionFactory(), dataSource));
         for (String mapperPath : new String[] {
             "mapper/quant/OpenCapacityMapper.xml"
@@ -136,11 +139,13 @@ class QuantStrategyHedgeOpeningTransactionMySqlIntegrationTest {
         var session = new SqlSessionTemplate(sessionFactory);
         var capacityMapper = session.getMapper(OpenCapacityMapper.class);
         var roundMapper = session.getMapper(QuantStrategyHedgeRoundMapper.class);
+        var positionStateMapper = session.getMapper(QuantStrategyPositionStateMapper.class);
         var risk = mock(RiskDecisionService.class);
         var transactionManager = new DataSourceTransactionManager(dataSource);
         var capacity = new OpenCapacityService(capacityMapper, transactionManager, risk);
         var rounds = new QuantStrategyHedgeRoundService(roundMapper);
-        var target = new QuantStrategyHedgeOpeningCoordinator(capacity, rounds);
+        var positionStates = new StrategyPositionStateService(positionStateMapper);
+        var target = new QuantStrategyHedgeOpeningCoordinator(capacity, rounds, positionStates);
         var proxyFactory = new ProxyFactory(target);
         proxyFactory.setProxyTargetClass(true);
         proxyFactory.addAdvice(new TransactionInterceptor(transactionManager, new AnnotationTransactionAttributeSource()));
@@ -163,6 +168,9 @@ class QuantStrategyHedgeOpeningTransactionMySqlIntegrationTest {
         assertEquals(0, jdbc.queryForObject(
             "SELECT COUNT(*) FROM quant_open_capacity WHERE credential_id=? AND idempotency_key IN (?, ?)",
             Integer.class, CREDENTIAL_ID, LONG_KEY, SHORT_KEY));
+        assertEquals(0, jdbc.queryForObject(
+            "SELECT COUNT(*) FROM quant_strategy_position_state WHERE instance_id=? AND leg_key IN ('LONG', 'SHORT')",
+            Integer.class, INSTANCE_ID));
         assertEquals("SIGNAL_READY", jdbc.queryForObject(
             "SELECT status FROM quant_strategy_hedge_round WHERE id=?", String.class, ROUND_ID));
         assertEquals(998877665544334099L, jdbc.queryForObject(
