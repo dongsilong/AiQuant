@@ -455,7 +455,7 @@ class StrategyPositionStateServiceTest {
         assertEquals("open-long", longState.getPendingIdempotencyKey());
         assertEquals("client-long", longState.getPendingClientOrderId());
         assertEquals(null, longState.getPositionId());
-        assertEquals(null, longState.getInitialPositionQty(), "the requested quantity is not a confirmed fill");
+        assertEquals(BigDecimal.ZERO, longState.getInitialPositionQty(), "zero marks that no confirmed initial fill has been recorded");
         assertEquals(new BigDecimal("1.25"), longState.getPositionQty());
         assertEquals(10, longState.getFrozenLeverage());
         assertEquals(new BigDecimal("10"), longState.getInitialMargin());
@@ -530,6 +530,7 @@ class StrategyPositionStateServiceTest {
         assertEquals("OPEN_PENDING", result.getStatus());
         assertEquals("open-short", result.getPendingIdempotencyKey());
         verify(mapper).updateById(existing);
+        verify(mapper).resetClosedMaximumReturnRateByLeg(2L, "SHORT");
     }
 
     private QuantStrategyPositionState state(String status, String pendingAction, boolean recoveryRequired, boolean unsafeRecovery) {
