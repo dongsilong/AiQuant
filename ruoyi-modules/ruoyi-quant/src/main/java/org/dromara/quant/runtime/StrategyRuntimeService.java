@@ -6621,6 +6621,14 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                     do {
                         runtime.protectionRequested.set(false);
                         ProtectionWork work;
+                        StrategyPlugin protectionPlugin;
+                        Map<String, Object> protectionParams;
+                        StrategyContext protectionContext = null;
+                        QuantStrategyPositionState protectionState;
+                        BigDecimal initialQuantity;
+                        boolean includeDynamic;
+                        BigDecimal hardStopRatio;
+                        boolean live;
                         synchronized (runtime) {
                             if (runtime.closed || runtime.position == null) {
                                 break;
@@ -6628,29 +6636,31 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                             QuantPosition snapshot = new QuantPosition();
                             BeanUtils.copyProperties(runtime.position, snapshot);
                             snapshot.setProtectionCycleKey(runtime.state == null ? null : runtime.state.getPositionCycleKey());
-                            Map<String, Object> positionParams = frozenParams(runtime);
-                            snapshot.setProtectionPolicyVersion(runtime.plugin.protectionPolicyVersion(positionParams));
-                            if (runtime.state != null && runtime.state.getFrozenLeverage() != null) {
-                                snapshot.setLeverage(runtime.state.getFrozenLeverage());
-                                snapshot.setEntryPrice(runtime.state.getEntryPrice());
+                            protectionParams = java.util.Collections.unmodifiableMap(new HashMap<>(frozenParams(runtime)));
+                            protectionPlugin = runtime.plugin;
+                            snapshot.setProtectionPolicyVersion(protectionPlugin.protectionPolicyVersion(protectionParams));
+                            protectionState = runtime.state;
+                            if (protectionState != null && protectionState.getFrozenLeverage() != null) {
+                                snapshot.setLeverage(protectionState.getFrozenLeverage());
+                                snapshot.setEntryPrice(protectionState.getEntryPrice());
                             }
-                            boolean includeDynamic = runtime.dynamicProtectionRequested.getAndSet(false) && !runtime.hasPendingAction();
-                            BigDecimal hardStopRatio = resolveHardStopRatio(runtime);
+                            includeDynamic = runtime.dynamicProtectionRequested.getAndSet(false) && !runtime.hasPendingAction();
+                            hardStopRatio = resolveHardStopRatio(runtime);
                             if (snapshot.getProtectionPolicyVersion() != null && snapshot.getProtectionPolicyVersion() >= 2 && hardStopRatio != null
                                 && hardStopRatio.signum() > 0 && hardStopRatio.compareTo(BigDecimal.ONE) < 0) {
-                                if (runtime.state.getStopLossPrice() == null) {
-                                    BigDecimal stop = runtime.plugin.protectionStopPrice(snapshot.getEntryPrice(),
-                                        snapshot.getPositionSide(), hardStopRatio, snapshot.getLeverage(), positionParams);
+                                if (protectionState.getStopLossPrice() == null) {
+                                    BigDecimal stop = protectionPlugin.protectionStopPrice(snapshot.getEntryPrice(),
+                                        snapshot.getPositionSide(), hardStopRatio, snapshot.getLeverage(), protectionParams);
                                     if (stop == null) {
                                         throw new IllegalStateException("策略未提供冻结保护规则对应的硬止损价格");
                                     }
-                                    runtime.state.setStopLossPrice(runtime.protectionRule == null ? stop
+                                    protectionState.setStopLossPrice(runtime.protectionRule == null ? stop
                                         : org.dromara.quant.exchange.QuantityNormalizer.protectionPrice(stop, runtime.protectionRule, snapshot.getPositionSide(), "STOP_MARKET"));
                                     try {
-                                        stateService.save(runtime.state);
+                                        stateService.save(protectionState);
                                     } catch (RuntimeException ex) {
                                         // 冻结落库未确认时不能派发，也不能把内存值当成已持久化；先重载以处理提交结果不明。
-                                        runtime.state.setStopLossPrice(null);
+                                        protectionState.setStopLossPrice(null);
                                         runtime.stateRefreshRequired = true;
                                         invalidatePositionFacts(runtime);
                                         runtime.nextReconcileAt = 0L;
@@ -6658,25 +6668,50 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                                         throw ex;
                                     }
                                 }
-                                snapshot.setProtectionStopLossPrice(runtime.state.getStopLossPrice());
+                                snapshot.setProtectionStopLossPrice(protectionState.getStopLossPrice());
                             }
                             BigDecimal current = runtime.currentPrice() != null ? runtime.currentPrice() : snapshot.getMarkPrice();
-                            List<ProtectionSignal> signals = List.of();
-                            RuntimeException signalFailure = null;
-                            try {
-                                if (includeDynamic) {
-                                    if (current == null || current.signum() <= 0) {
-                                        throw new IllegalStateException("缺少有效行情价格，不能确认策略止盈止损目标");
-                                    }
-                                    signals = protectionSignals(runtime, buildContext(runtime, current, new ExchangeGateway.MarketEvent("PROTECTION_SYNC",
-                                     runtime.symbol.getSymbol(), runtime.strategySymbol.getIntervalCode(), current, null, Instant.now())), frozenParams(runtime));
+                            if (includeDynamic) {
+                                if (current == null || current.signum() <= 0) {
+                                    throw new IllegalStateException("缺少有效行情价格，不能确认策略止盈止损目标");
                                 }
-                            } catch (RuntimeException ex) {
-                                // 目标计算失败不能阻断硬止损，也不能以空目标撤掉已有动态保护。
-                                signalFailure = ex;
+                                protectionContext = buildContext(runtime, current, new ExchangeGateway.MarketEvent("PROTECTION_SYNC",
+                                    runtime.symbol.getSymbol(), runtime.strategySymbol.getIntervalCode(), current, null, Instant.now()));
                             }
-                            work = new ProtectionWork(runtime.credential.getId(), snapshot, runtime.state, hardStopRatio, runtime.state == null ? snapshot.getQuantity() :
-                             runtime.state.getInitialPositionQty(), signals, includeDynamic, !"PAPER".equalsIgnoreCase(runtime.credential.getRunMode()), signalFailure);
+                            initialQuantity = protectionState == null ? snapshot.getQuantity() : protectionState.getInitialPositionQty();
+                            live = !"PAPER".equalsIgnoreCase(runtime.credential.getRunMode());
+                            work = null;
+                        }
+                        List<ProtectionSignal> signals = List.of();
+                        RuntimeException signalFailure = null;
+                        try {
+                            if (includeDynamic) {
+                                signals = protectionPlugin.evaluateProtection(protectionContext, protectionParams, null, null,
+                                    protectionState == null ? null : protectionState.getFrozenSymbolStopLossRatio());
+                            }
+                        } catch (RuntimeException ex) {
+                            // 目标计算失败不能阻断硬止损，也不能以空目标撤掉已有动态保护。
+                            signalFailure = ex;
+                        }
+                        synchronized (runtime) {
+                            if (runtime.closed || runtime.state != protectionState || runtime.plugin != protectionPlugin
+                                || runtime.position == null || !Objects.equals(runtime.position.getId(), failedWork == null
+                                    ? runtime.position.getId() : failedWork.position().getId())
+                                || !Objects.equals(runtime.state == null ? null : runtime.state.getPositionCycleKey(),
+                                    protectionState == null ? null : protectionState.getPositionCycleKey())) {
+                                runtime.protectionRequested.set(true);
+                                runtime.dynamicProtectionRequested.set(true);
+                                continue;
+                            }
+                            QuantPosition currentPosition = new QuantPosition();
+                            BeanUtils.copyProperties(runtime.position, currentPosition);
+                            currentPosition.setProtectionCycleKey(runtime.state == null ? null : runtime.state.getPositionCycleKey());
+                            currentPosition.setProtectionPolicyVersion(protectionPlugin.protectionPolicyVersion(protectionParams));
+                            if (protectionState != null && protectionState.getStopLossPrice() != null) {
+                                currentPosition.setProtectionStopLossPrice(protectionState.getStopLossPrice());
+                            }
+                            work = new ProtectionWork(runtime.credential.getId(), currentPosition, protectionState, hardStopRatio,
+                                initialQuantity, signals, includeDynamic, live, signalFailure);
                         }
                         failedWork = work;
                         if (runtime.closed || !leaseHeld.get()) {
