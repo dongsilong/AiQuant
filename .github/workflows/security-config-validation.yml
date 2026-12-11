@@ -104,3 +104,13 @@ jobs:
             echo "Privileged containers are not allowed in the Compose definitions"
             exit 1
           fi
+          if grep -nF 'network_mode: "host"' script/docker/database.yml; then
+            echo "Auxiliary database containers must not use host networking"
+            exit 1
+          fi
+          for binding in '127.0.0.1:1521:1521' '127.0.0.1:1433:1433' '127.0.0.1:5432:5432' '127.0.0.1:5433:5432'; do
+            if ! grep -Fq -- "- \"$binding\"" script/docker/database.yml; then
+              echo "Auxiliary database port must be bound to loopback: $binding"
+              exit 1
+            fi
+          done
