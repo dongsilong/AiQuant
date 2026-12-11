@@ -175,6 +175,11 @@ public class StrategyRuntimeExtensionCoordinator {
         forEach(extension -> extension.disableCredential(credentialId));
     }
 
+    /** 周期性委托各独立策略核验已有持仓；单个扩展故障不影响其他策略。 */
+    public void reconcileManagedPositions() {
+        forEach(StrategyRuntimeExtension::reconcileManagedPositions);
+    }
+
     public void renewActiveRuntimeLeases() {
         forEach(extension -> {
             try {
