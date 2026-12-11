@@ -10,6 +10,7 @@ on:
       - "script/docker/docker-compose.yml"
       - "script/docker/redis/conf/redis.conf"
       - "script/docker/database.yml"
+      - "docs/SECURITY-SECRET-CONFIGURATION.md"
       - ".github/workflows/security-config-validation.yml"
   workflow_dispatch:
 
@@ -74,6 +75,22 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Validate deployment security documentation
+        run: |
+          set -euo pipefail
+          doc=docs/SECURITY-SECRET-CONFIGURATION.md
+          for variable in DB_USERNAME DB_PASSWORD REDIS_PASSWORD MYBATIS_ENCRYPTOR_PASSWORD QUANT_SECURITY_SECRET_KEY SA_TOKEN_JWT_SECRET_KEY MONITOR_USERNAME MONITOR_PASSWORD SNAILAI_DB_USERNAME SNAILAI_DB_PASSWORD SNAILJOB_DB_USERNAME SNAILJOB_DB_PASSWORD SNAIL_AI_CRYPTO_KEY SNAIL_AI_CRYPTO_IV SNAIL_AI_MINIO_ACCESS_KEY SNAIL_AI_MINIO_SECRET_KEY MYSQL_ROOT_PASSWORD MINIO_ROOT_USER MINIO_ROOT_PASSWORD SQLSERVER_SA_PASSWORD POSTGRES_PASSWORD POSTGRES13_PASSWORD; do
+            grep -Fq "\`$variable\`" "$doc"
+          done
+          grep -Fq 'storage-type: LOCAL' "$doc"
+          grep -Fq '127.0.0.1:9001' "$doc"
+          grep -Fq '127.0.0.1:1521' "$doc"
+          grep -Fq 'API_DECRYPT_RESPONSE_ENABLED' "$doc"
+          if grep -Fq 'API_DECRYPT_RESPONSE_PUBLIC_KEY' "$doc"; then
+            echo "Obsolete static response public-key configuration must not be documented"
+            exit 1
+          fi
 
       - name: Validate required Compose configuration
         env:
