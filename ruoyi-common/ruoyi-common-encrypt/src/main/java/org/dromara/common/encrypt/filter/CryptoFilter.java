@@ -42,8 +42,10 @@ public class CryptoFilter implements Filter {
         this.properties = properties;
         this.requestMappingHandlerMapping = requestMappingHandlerMapping;
         this.handlerExceptionResolver = handlerExceptionResolver;
-        EncryptUtils.validateRsaPublicKey(properties.getPublicKey());
         EncryptUtils.validateRsaPrivateKey(properties.getPrivateKey());
+        if (properties.isResponseEnabled()) {
+            EncryptUtils.validateRsaPublicKey(properties.getPublicKey());
+        }
     }
 
     /**
@@ -61,7 +63,7 @@ public class CryptoFilter implements Filter {
         HttpServletResponse servletResponse = (HttpServletResponse) response;
         // 获取加密注解
         ApiEncrypt apiEncrypt = this.getApiEncryptAnnotation(servletRequest);
-        boolean responseFlag = apiEncrypt != null && apiEncrypt.response();
+        boolean responseFlag = properties.isResponseEnabled() && apiEncrypt != null && apiEncrypt.response();
         ServletRequest requestWrapper = null;
         ServletResponse responseWrapper = null;
         EncryptResponseBodyWrapper responseBodyWrapper = null;
