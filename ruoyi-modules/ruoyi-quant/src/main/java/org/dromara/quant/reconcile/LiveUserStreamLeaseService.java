@@ -78,7 +78,8 @@ public class LiveUserStreamLeaseService {
             throw new IllegalStateException("LIVE 用户数据流租约必须在持仓写入事务内锁定");
         }
         Long lockedEpoch = mapper.lockOwnedEpoch(credentialId, ownerToken, epoch);
-        if (lockedEpoch == null || !epoch.equals(lockedEpoch)) {
+        if (lockedEpoch == null || !epoch.equals(lockedEpoch)
+            || mapper.ownsEpoch(credentialId, ownerToken, epoch) != 1) {
             throw new IllegalStateException("当前节点已不再持有该 LIVE 用户数据流租约版本");
         }
     }
