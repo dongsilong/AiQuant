@@ -184,6 +184,8 @@ class QuantStrategyHedgeRecoveryServiceTest {
         round.setStatus("CLOSING");
         round.setShortLegStatus("OPEN");
         when(rounds.findUnfinishedByInstance(1L)).thenReturn(java.util.List.of(round));
+        doThrow(new IllegalStateException("平仓成交事实尚未完整"))
+            .when(closeSettlement).settle(10L, "LONG");
         var expected = new DualHedgeRuntimeAdmissionFactsService.Inspection(
             1L, DualHedgeRuntimeAdmissionFactsService.Classification.POSITION_MANAGEMENT_REQUIRED,
             null, null, java.util.List.of(round), java.util.List.of());
