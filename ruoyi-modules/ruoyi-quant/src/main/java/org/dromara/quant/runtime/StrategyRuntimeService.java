@@ -6998,8 +6998,8 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                                     log.error("迟到保护未清理，禁止下一次开仓 instanceId={} positionId={}",
                                         runtime.instance.getId(), cleanupPositionId);
                                 }
-                                requestReconciliation(runtime);
                             }
+                            requestReconciliation(runtime);
                         }
                     } while (!runtime.closed && !runtime.exitCoordinating.get() && runtime.protectionRequested.get());
                 } catch (RuntimeException ex) {
