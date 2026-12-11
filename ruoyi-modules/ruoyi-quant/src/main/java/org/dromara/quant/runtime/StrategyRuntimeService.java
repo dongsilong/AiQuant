@@ -7818,8 +7818,10 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                 drained = runtime.protectionTask == awaitedProtectionTask
                     && runtime.exitTask == awaitedExitTask
                     && runtime.entryProtectionCleanupTask == awaitedEntryProtectionCleanupTask
-                    && !runtime.protectionSyncing.get() && !runtime.protectionRequested.get()
-                    && !runtime.dynamicProtectionRequested.get() && !runtime.exitCoordinating.get()
+                    && !runtime.protectionSyncing.get()
+                    && (runtime.position == null
+                        || !runtime.protectionRequested.get() && !runtime.dynamicProtectionRequested.get())
+                    && !runtime.exitCoordinating.get()
                     && !runtime.entryProtectionCleanupRunning && !runtime.reconciling.get()
                     && !positionStatePersistenceRunning && !positionStatePersistencePending;
                 if (!positionStatePersistenceRunning && positionStatePersistencePending) {
