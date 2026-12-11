@@ -3576,7 +3576,9 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         }
 
         synchronized (runtime) {
-            runtime.state = latest;
+            if (runtime.state == dispatch.previousState()) {
+                runtime.state = latest;
+            }
             runtime.positionFactsReady = false;
             runtime.positionReconciliationBlockReason = "PENDING_STATE_CONFLICT";
             runtime.openDispatchInProgress = false;
