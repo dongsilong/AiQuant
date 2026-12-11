@@ -7059,15 +7059,22 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
      */
     private void markProtectionDegraded(ActiveRuntime runtime, String reason, RuntimeException ex) {
         QuantStrategyPositionState state;
+        Long positionId;
+        String cycleKey;
+        String legKey;
         synchronized (runtime) {
             state = runtime.state;
+            positionId = state == null ? null : state.getPositionId();
+            cycleKey = state == null ? null : state.getPositionCycleKey();
+            legKey = state == null ? null : state.getLegKey();
             runtime.protectionDegraded = true;
         }
-        if (state != null && state.getPositionId() != null && state.getPositionCycleKey() != null) {
+        if (state != null && positionId != null && cycleKey != null) {
             QuantStrategyPositionState persisted = stateService.updateRecoveryRequired(runtime.instance.getId(),
-                state.getLegKey(), state.getPositionId(), state.getPositionCycleKey(), true);
+                legKey, positionId, cycleKey, true);
             synchronized (runtime) {
-                if (runtime.state == state) {
+                if (runtime.state == state && Objects.equals(state.getPositionId(), positionId)
+                    && Objects.equals(state.getPositionCycleKey(), cycleKey)) {
                     state.setRecoveryRequired(persisted.getRecoveryRequired());
                     state.setUpdatedAt(persisted.getUpdatedAt());
                 }
