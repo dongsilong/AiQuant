@@ -96,6 +96,18 @@ class HedgeProtectionCleanupRecoveryServiceTest {
     }
 
     @Test
+    void keepsRecoveryGateWhenClosedPositionCycleIdentityIsMissing() {
+        closedLong.setPositionCycleKey(null);
+        when(stateService.findClosedProtectionCleanupPending("LONG")).thenReturn(List.of(closedLong));
+        when(stateService.findClosedProtectionCleanupPending("SHORT")).thenReturn(List.of());
+
+        service.recoverPending();
+
+        verifyNoInteractions(protectionOrderService);
+        verify(stateService, never()).clearProtectionRecoveryStateIfUnchanged(any());
+    }
+
+    @Test
     void keepsRecoveryGateWhenTargetLongPositionStillExists() {
         when(stateService.findClosedProtectionCleanupPending("LONG")).thenReturn(List.of(closedLong));
         when(stateService.findClosedProtectionCleanupPending("SHORT")).thenReturn(List.of());
