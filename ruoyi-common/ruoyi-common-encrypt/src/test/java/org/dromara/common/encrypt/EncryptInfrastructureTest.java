@@ -223,7 +223,7 @@ class EncryptInfrastructureTest {
         request.setMethod("GET");
         request.addHeader("encrypt-public-key", rsaKeys.get(EncryptUtils.PUBLIC_KEY));
         MockHttpServletResponse response = new MockHttpServletResponse();
-        String body = "{\\"message\\":\\"filter-encrypted\\"}";
+        String body = "{\"message\":\"filter-encrypted\"}";
 
         filter.doFilter(request, response, (servletRequest, servletResponse) ->
             ((HttpServletResponse) servletResponse).getWriter().write(body));
