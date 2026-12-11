@@ -516,6 +516,72 @@ class ExecutionRecoveryServiceTest {
     }
 
     @Test
+    void closeAbsenceRequiresCompleteFillHistoryAndUnchangedExactHedgeLeg() {
+        var records = mock(QuantExecutionRecordMapper.class);
+        var credentials = mock(QuantCredentialMapper.class);
+        var gateway = mock(ExchangeGateway.class);
+        var recordService = mock(ExecutionRecordService.class);
+        var ledger = mock(OrderLedgerService.class);
+        var intents = mock(StrategyOrderIntentMapper.class);
+        var positions = mock(org.dromara.quant.runtime.mapper.QuantStrategyPositionStateMapper.class);
+        var record = new QuantExecutionRecord();
+        record.setId(17L);
+        record.setCredentialId(1L);
+        record.setStrategyId(2L);
+        record.setStrategyInstanceId(3L);
+        record.setPositionId(4L);
+        record.setPositionCycleKey("cycle-17");
+        record.setSymbol("BTCUSDT");
+        record.setIdempotencyKey("strategy-close-verified");
+        record.setClientOrderId("client-close-verified");
+        record.setOperationType("CLOSE");
+        record.setExecutionStatus("UNKNOWN");
+        record.setCreatedAt(LocalDateTime.now(ZoneOffset.UTC).minusMinutes(5));
+        record.setRecoveryAttempts(5);
+        record.setTargetQuantity(new BigDecimal("0.4"));
+        when(records.selectList(any())).thenReturn(List.of(record));
+        var credential = new QuantCredential();
+        credential.setApiKey("test");
+        credential.setSecretKey("test");
+        credential.setRunMode("TESTNET");
+        when(credentials.selectById(1L)).thenReturn(credential);
+        when(gateway.queryOrder(any(), eq("BTCUSDT"), isNull(), eq("client-close-verified"))).thenReturn(null);
+        when(gateway.queryOrderHistoryComplete(any(), eq("BTCUSDT"), any(), eq(1000L))).thenReturn(List.of());
+        when(gateway.queryOrders(any(), eq("BTCUSDT"))).thenReturn(List.of());
+        when(gateway.queryTrades(any(), eq("BTCUSDT"), any())).thenReturn(List.of());
+        when(gateway.queryPositions(any(), eq("BTCUSDT"))).thenReturn(List.of(
+            new ExchangeGateway.PositionSnapshot("BTCUSDT", "LONG", BigDecimal.ONE, BigDecimal.ONE,
+                BigDecimal.ONE, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ONE, 10, null, null)));
+        when(intents.pending(1L, "strategy-close-verified")).thenReturn(java.util.Map.of(
+            "symbol", "BTCUSDT", "operation_type", "CLOSE", "strategy_id", 2L,
+            "strategy_instance_id", 3L, "position_side", "LONG",
+            "client_order_id", "client-close-verified", "position_cycle_key", "cycle-17"));
+        var state = new org.dromara.quant.runtime.domain.QuantStrategyPositionState();
+        state.setInstanceId(3L);
+        state.setLegKey("LONG");
+        state.setPositionId(4L);
+        state.setPositionCycleKey("cycle-17");
+        state.setStatus("EXIT_PENDING");
+        state.setPendingAction("CLOSE");
+        state.setPendingIdempotencyKey("strategy-close-verified");
+        state.setPendingClientOrderId("client-close-verified");
+        state.setPositionQty(BigDecimal.ONE);
+        when(positions.selectList(any())).thenReturn(List.of(state));
+        when(recordService.hasVerifiedAbsenceMatured(eq(record), any())).thenReturn(false);
+        when(recordService.recordVerifiedCloseAbsence(eq(record), anyString(), any())).thenReturn(false);
+
+        var service = new ExecutionRecoveryService(records, credentials, gateway, recordService, ledger, new QuantProperties());
+        service.setStrategyOrderIntentMapper(intents);
+        service.setPositionStateMapper(positions);
+        service.recover();
+
+        verify(gateway).queryTrades(any(), eq("BTCUSDT"), any());
+        verify(gateway).queryPositions(any(), eq("BTCUSDT"));
+        verify(recordService).recordVerifiedCloseAbsence(eq(record), contains("成交历史及原持仓腿数量"), any());
+        verify(gateway, never()).placeOrder(any());
+    }
+
+    @Test
     void closeOrderAbsenceWithoutCompleteFillAndPositionProofRemainsUnknown() {
         var records = mock(QuantExecutionRecordMapper.class);
         var credentials = mock(QuantCredentialMapper.class);
