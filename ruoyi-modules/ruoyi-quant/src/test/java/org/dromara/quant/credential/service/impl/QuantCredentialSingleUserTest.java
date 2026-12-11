@@ -64,14 +64,10 @@ class QuantCredentialSingleUserTest {
         bo.setRunMode("PAPER");
         when(mapper.selectById(1L)).thenReturn(current);
 
-        var converter = org.mockito.Mockito.mock(io.github.linpeilie.Converter.class);
         try (var context = new org.springframework.context.annotation.AnnotationConfigApplicationContext()) {
-            context.registerBean(io.github.linpeilie.Converter.class, () -> converter);
-            context.registerBean(org.dromara.common.core.utils.SpringUtils.class);
+            context.register(io.github.linpeilie.mapstruct.MapstructAutoConfiguration.class,
+                org.dromara.common.core.utils.SpringUtils.class);
             context.refresh();
-            when(converter.convert(bo, org.dromara.quant.credential.domain.QuantCredential.class)).thenReturn(requestEntity);
-            when(converter.convert(requestEntity, org.dromara.quant.credential.domain.vo.QuantCredentialVo.class))
-                .thenReturn(new org.dromara.quant.credential.domain.vo.QuantCredentialVo());
 
             try (var login = org.mockito.Mockito.mockStatic(org.dromara.common.satoken.utils.LoginHelper.class)) {
                 login.when(org.dromara.common.satoken.utils.LoginHelper::getUserId).thenReturn(123L);
