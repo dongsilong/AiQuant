@@ -419,6 +419,11 @@ public class LiveOrderDispatcherTest {
     @Test
     void verifiedCloseNotExecutedRequiresExactPendingLegAndAtomicallyReleasesLiveGuard() throws Exception {
         var f = fixture();
+        f.jdbc().update("""
+            INSERT INTO quant_strategy_runtime_lease
+            (instance_id,credential_id,symbol,owner_token,lease_epoch,lease_until)
+            VALUES (7,1,'BTCUSDT','owner',3,TIMESTAMPADD(MINUTE,5,CURRENT_TIMESTAMP))
+            """);
         var ticket = f.first().begin(1L, "BTCUSDT", "close-unknown", "CLOSE", "cid-close", 7L, 3L);
         f.first().unknown(ticket);
         f.jdbc().update("""
@@ -450,6 +455,11 @@ public class LiveOrderDispatcherTest {
     @Test
     void verifiedCloseNotExecutedRollsBackTicketAndGuardWhenExecutionFinalizeFails() throws Exception {
         var f = fixture();
+        f.jdbc().update("""
+            INSERT INTO quant_strategy_runtime_lease
+            (instance_id,credential_id,symbol,owner_token,lease_epoch,lease_until)
+            VALUES (7,1,'BTCUSDT','owner',3,TIMESTAMPADD(MINUTE,5,CURRENT_TIMESTAMP))
+            """);
         var ticket = f.first().begin(1L, "BTCUSDT", "close-finalize-fail", "CLOSE", "cid-close-fail", 7L, 3L);
         f.first().unknown(ticket);
         f.jdbc().update("""
