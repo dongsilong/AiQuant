@@ -6654,6 +6654,9 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                             hardStopRatio = resolveHardStopRatio(runtime);
                             if (snapshot.getProtectionPolicyVersion() != null && snapshot.getProtectionPolicyVersion() >= 2 && hardStopRatio != null
                                 && hardStopRatio.signum() > 0 && hardStopRatio.compareTo(BigDecimal.ONE) < 0) {
+                                if (protectionState == null) {
+                                    throw new IllegalStateException("缺少持仓状态，不能冻结硬止损价格");
+                                }
                                 if (protectionState.getStopLossPrice() == null) {
                                     shouldFreezeStopPrice = true;
                                 }
