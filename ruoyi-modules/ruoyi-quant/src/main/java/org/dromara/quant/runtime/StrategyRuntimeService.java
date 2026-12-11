@@ -6980,11 +6980,11 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                     } while (!runtime.closed && !runtime.exitCoordinating.get() && runtime.protectionRequested.get());
                 } catch (RuntimeException ex) {
                     protectionSyncFailed.set(true);
-                    synchronized (runtime) {
-                        // 异步任务可能在旧持仓周期执行期间观察到新周期；异常只能降级其所属的当前周期。
-                        if (failedWork != null && isCurrentProtectionWork(runtime, failedWork)) {
-                            markProtectionDegraded(runtime, "异步保护恢复失败", ex);
-                        } else {
+                    boolean failedWorkIsCurrent = failedWork != null && isCurrentProtectionWork(runtime, failedWork);
+                    if (failedWorkIsCurrent) {
+                        markProtectionDegraded(runtime, "异步保护恢复失败", ex);
+                    } else {
+                        synchronized (runtime) {
                             log.warn("过期保护任务异常不修改当前持仓周期状态 instanceId={} symbol={} failedPositionId={} failedCycle={} currentPositionId={} currentCycle={}",
                                 runtime.instance.getId(), runtime.symbol.getSymbol(),
                                 failedWork == null ? null : failedWork.position().getId(),
