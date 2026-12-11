@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Test;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.Map;
@@ -52,6 +53,15 @@ class QuantDecimalJsonContractTest {
         assertTrue(order.contains("\"price\":\"9007199254740993.123456789\""));
         assertTrue(order.contains("\"originalQuantity\":\"0.00000000000000000001\""));
         assertTrue(order.contains("\"orderId\":\"9007199254740993\""));
+    }
+
+    @Test
+    @DisplayName("超出 long 范围且回绕后落入安全范围的 BigInteger 仍输出字符串")
+    void shouldSerializeBigIntegerWithoutLongOverflow() {
+        String json = MAPPER.writeValueAsString(Map.of(
+            "value", new BigInteger("18446744073709551617")));
+
+        assertTrue(json.contains("\"value\":\"18446744073709551617\""));
     }
 
     @Test
