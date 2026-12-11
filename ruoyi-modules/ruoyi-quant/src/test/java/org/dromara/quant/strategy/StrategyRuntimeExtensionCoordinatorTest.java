@@ -31,6 +31,22 @@ class StrategyRuntimeExtensionCoordinatorTest {
     }
 
     @Test
+    void managedPositionReconciliationDelegatesAndIsolatesExtensionFailures() {
+        StrategyRuntimeExtension failing = mock(StrategyRuntimeExtension.class);
+        StrategyRuntimeExtension healthy = mock(StrategyRuntimeExtension.class);
+        when(failing.descriptor()).thenReturn(new StrategyDescriptor("failing_extension", "1", "test"));
+        when(healthy.descriptor()).thenReturn(new StrategyDescriptor("healthy_extension", "1", "test"));
+        doThrow(new IllegalStateException("test failure")).when(failing).reconcileManagedPositions();
+        StrategyRuntimeExtensionCoordinator coordinator =
+            new StrategyRuntimeExtensionCoordinator(new StrategyPluginRegistry(List.of(failing, healthy)));
+
+        coordinator.reconcileManagedPositions();
+
+        verify(failing).reconcileManagedPositions();
+        verify(healthy).reconcileManagedPositions();
+    }
+
+    @Test
     void recoveryHookRejectsInvalidInstanceBeforeCallingExtension() {
         StrategyRuntimeExtension extension = mock(StrategyRuntimeExtension.class);
         when(extension.descriptor()).thenReturn(new StrategyDescriptor("test_extension", "1", "test"));
