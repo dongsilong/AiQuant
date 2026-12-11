@@ -1295,6 +1295,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             if (cleanupExpectedState != null) {
                 boolean protectionCleaned = cancelStaleProtection(
                     runtime, cleanupExpectedState, cleanupExpectedPositionId, cleanupExpectedCycleKey);
+                final QuantStrategyPositionState closedCandidate;
                 synchronized (runtime) {
                     if (runtime.closed || runtime.state != cleanupExpectedState || runtime.position != null
                         || runtime.hasPendingAction()
@@ -1303,15 +1304,28 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                         runtime.reconcileRequested.set(true);
                         return;
                     }
-                    // 账户快照已确认空仓；公共状态迁移按保护单清理结果保留或解除恢复阻断。
+                    // 账户快照已确认空仓；先冻结待保存实体，避免锁外事务直接操作 Runtime 持有的可变对象。
                     QuantStrategyPositionState closedState = runtime.state;
                     closedState.setPendingTargetQuantity(null);
                     closedState.setStatus("CLOSED");
                     closedState.setPositionQty(BigDecimal.ZERO);
-                    stateService.updateClosedProtectionCleanup(closedState, protectionCleaned);
-                    // 正常情况下可从持久层重载关闭状态；若并发删除/测试替身返回 null，保留已标记关闭的对象。
-                    QuantStrategyPositionState reloadedClosedState = stateService.findByInstance(runtime.instance.getId());
-                    runtime.state = reloadedClosedState != null ? reloadedClosedState : closedState;
+                    closedCandidate = new QuantStrategyPositionState();
+                    BeanUtils.copyProperties(closedState, closedCandidate);
+                }
+                // 乐观锁保存与持久层重读都在 Runtime 状态锁外执行。
+                stateService.updateClosedProtectionCleanup(closedCandidate, protectionCleaned);
+                QuantStrategyPositionState reloadedClosedState = stateService.findByInstance(runtime.instance.getId());
+                synchronized (runtime) {
+                    if (runtime.closed || runtime.state != cleanupExpectedState || runtime.position != null
+                        || runtime.hasPendingAction()
+                        || !isSameProtectionCycleState(runtime.state, cleanupExpectedPositionId, cleanupExpectedCycleKey)) {
+                        runtime.stateRefreshRequired = true;
+                        invalidatePositionFacts(runtime);
+                        runtime.positionReconciliationBlockReason = "RUNTIME_STATE_CHANGED_AFTER_PROTECTION_CLEANUP";
+                        runtime.reconcileRequested.set(true);
+                        return;
+                    }
+                    runtime.state = reloadedClosedState != null ? reloadedClosedState : closedCandidate;
                     runtime.protectionCleanupPending = !protectionCleaned;
                     if (!protectionCleaned) {
                         log.warn("交易所持仓快照已确认空仓，但保护单终态尚未确认；已将策略持仓归零并继续阻断开仓 instanceId={} positionId={} symbol={}",
