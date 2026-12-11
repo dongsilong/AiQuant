@@ -400,7 +400,8 @@ public class ExecutionRecoveryService {
         if (identity == null) {
             return false;
         }
-        Instant from = record.getCreatedAt().toInstant(ZoneOffset.UTC).minus(Duration.ofMinutes(1));
+        Instant from = record.getCreatedAt().toInstant(ZoneOffset.UTC)
+            .plusMillis(gateway.exchangeTimeOffsetMillis(credential.runMode())).minus(Duration.ofMinutes(1));
         if (from.isAfter(exchangeNow)) {
             return false;
         }
