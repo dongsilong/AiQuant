@@ -68,8 +68,7 @@ public class DualHedgeEntryRoundFactory {
             || snapshot.replay() || snapshot.stale()
             || snapshot.markEventTime().isBefore(snapshot.klineOpenTime())
             || !snapshot.markEventTime().isBefore(snapshot.klineOpenTime().plusSeconds(15 * 60L))
-            || !MarketEventFreshness.isFresh(snapshot.markEventTime(), snapshot.markReceivedAt(),
-                java.time.Instant.now(), java.time.Instant.now(), properties.getMarket().getMaxEventAgeMillis())
+            || !isMarketSnapshotFresh(snapshot)
             || evaluation.currentPrice() == null || evaluation.referenceOpenPrice() == null
             || !evaluation.entryApproved()
             || !Objects.equals(snapshot.klineOpenTime(), evaluation.klineOpenTime())
@@ -165,7 +164,16 @@ public class DualHedgeEntryRoundFactory {
             || latestPositions.snapshotAtNanos() != entryContext.positionView().snapshotAtNanos()) {
             throw new IllegalStateException("双向策略创建入场轮次期间账户余额或持仓快照发生变化，拒绝保存轮次");
         }
+        if (!isMarketSnapshotFresh(snapshot)) {
+            throw new IllegalStateException("双向策略创建入场轮次期间MARK行情超过允许年龄，拒绝保存轮次");
+        }
         return roundService.create(round);
+    }
+
+    private boolean isMarketSnapshotFresh(DualHedgeSlopeSignalEvaluator.MarketSnapshot snapshot) {
+        java.time.Instant now = java.time.Instant.now();
+        return MarketEventFreshness.isFresh(snapshot.markEventTime(), snapshot.markReceivedAt(),
+            now, now, properties.getMarket().getMaxEventAgeMillis());
     }
 
     private static boolean symbolMatches(String first, String second) {
