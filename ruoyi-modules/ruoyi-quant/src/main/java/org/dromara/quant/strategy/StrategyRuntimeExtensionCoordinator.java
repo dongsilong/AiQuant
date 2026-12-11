@@ -121,23 +121,34 @@ public class StrategyRuntimeExtensionCoordinator {
     public boolean stopOtherExtensions(Long instanceId, StrategyPlugin owner) {
         return forEach(extension -> {
             if (extension != owner) {
-                try {
-                    extension.stopInstance(instanceId);
-                } finally {
-                    closeContexts((key, context) -> key.extension() == extension && key.instanceId().equals(instanceId));
-                }
+                extension.stopInstance(instanceId);
+                closeStoppedContextIfResolved(extension, instanceId);
             }
         });
     }
 
     public boolean stopInstance(Long instanceId) {
         return forEach(extension -> {
-            try {
-                extension.stopInstance(instanceId);
-            } finally {
-                closeContexts((key, context) -> key.extension() == extension && key.instanceId().equals(instanceId));
-            }
+            extension.stopInstance(instanceId);
+            closeStoppedContextIfResolved(extension, instanceId);
         });
+    }
+
+    /**
+     * 停止开仓/计算后，只有持久化未完成事实已清空才能释放实例上下文。
+     * 发现查询异常时保留上下文，避免误释放仍需保护的持仓责任。
+     */
+    private void closeStoppedContextIfResolved(StrategyRuntimeExtension extension, Long instanceId) {
+        try {
+            if (extension.unresolvedInstanceIds().contains(instanceId)) {
+                return;
+            }
+        } catch (RuntimeException ex) {
+            log.error("无法确认独立策略实例是否仍有未完成持仓事实，保留Runtime上下文 instanceId={} pluginCode={}",
+                instanceId, extension.descriptor().code(), ex);
+            return;
+        }
+        closeContexts((key, context) -> key.extension() == extension && key.instanceId().equals(instanceId));
     }
 
     public void setStrategySymbolRuntimeEnabled(Long strategySymbolId, boolean enabled) {
