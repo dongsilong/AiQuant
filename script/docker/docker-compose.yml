@@ -146,7 +146,6 @@ services:
     image: ruoyi/ruoyi-monitor-admin:6.0.0
     container_name: ruoyi-monitor-admin
     environment:
-      SERVER_ADDRESS: 127.0.0.1
       # 时区上海
       TZ: Asia/Shanghai
       MONITOR_USERNAME: ${MONITOR_USERNAME:?MONITOR_USERNAME must be set}
