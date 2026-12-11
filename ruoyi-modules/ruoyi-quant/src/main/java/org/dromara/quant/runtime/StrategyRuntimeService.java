@@ -131,6 +131,8 @@ public class StrategyRuntimeService {
     private final org.dromara.quant.execution.TradingPreparationService preparationService;
     private final TradingReconciliationService reconciliationService;
     private final ExecutorService recoveryExecutor = Executors.newVirtualThreadPerTaskExecutor();
+    /** 插件开仓信号计算专用执行器；避免在 Runtime 行情锁内运行插件代码。 */
+    private final ExecutorService entryEvaluationExecutor = Executors.newVirtualThreadPerTaskExecutor();
     /** Dedicated executor prevents slow account renewals from serializing unrelated strategy leases. */
     private final ExecutorService leaseRenewalExecutor = Executors.newVirtualThreadPerTaskExecutor();
     /**
@@ -2918,44 +2920,77 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         }
     }
 
-    /** 在原有准入门禁后核实历史保护清理证明，再使用当前有效行情开仓。 */
+    /** 捕获不可变决策输入并异步计算插件信号；行情回调不等待派单锁或插件执行。 */
     private void evaluateEntry(ActiveRuntime runtime, StrategyContext context, EntryMaSnapshot decisionMaSnapshot, StrategyMarketTelemetry decisionTelemetry) {
-        Long strategySymbolId = runtime.strategySymbol == null ? null : runtime.strategySymbol.getId();
-        if (strategySymbolId == null) {
-            // 未持久化的测试/构造上下文不应发起分布式锁请求；生产实例始终有绑定 ID。
-            // 此方法由 Runtime 行情临界区调用，不能在持有 Runtime 监视器时等待本地派单锁。
-            if (!runtime.entryDispatchLock.tryLock()) {
-                return;
-            }
-            try {
-                evaluateEntryLocked(runtime, context, decisionMaSnapshot, decisionTelemetry);
-            } finally {
-                runtime.entryDispatchLock.unlock();
-            }
+        if (!runtime.entryEvaluationPending.compareAndSet(false, true)) {
             return;
         }
-        RLock distributedLock = redissonClient.getLock(strategySymbolRuntimeLockKey(strategySymbolId));
-        // tryLock 非阻塞：分布式派单锁繁忙时放弃本次信号，等待后续新鲜行情重新评估，
-        // 避免在 synchronized(runtime) 内无限等待其他节点释放锁。
-        if (!distributedLock.tryLock()) {
-            return;
-        }
+        StrategyPlugin plugin = runtime.plugin;
+        Map<String, Object> params = runtime.params;
+        ExchangeGateway.MarketEvent event = runtime.latestDecisionMarketEvent;
+        long strategyEvaluationStartedAt = System.nanoTime();
+        boolean entryMarketDataRequired = plugin.requiresEntryMarketData(params);
+        String entryMarketDataBlockReason = entryMarketDataRequired
+            ? entryMaMarketBlockReason(runtime, decisionMaSnapshot) : null;
+        EntryMarketData entryMarketData = !entryMarketDataRequired
+            ? EntryMarketData.ready(Map.of()).withTelemetry(decisionTelemetry)
+            : entryMarketDataBlockReason == null
+                ? EntryMarketData.ready(Map.of("ma5", decisionMaSnapshot.ma5(), "ma7", decisionMaSnapshot.ma7())).withTelemetry(decisionTelemetry)
+                : EntryMarketData.unavailable(entryMarketDataBlockReason).withTelemetry(decisionTelemetry);
         try {
-            if (!runtime.entryDispatchLock.tryLock()) {
-                return;
-            }
-            try {
-                evaluateEntryLocked(runtime, context, decisionMaSnapshot, decisionTelemetry);
-            } finally {
-                runtime.entryDispatchLock.unlock();
-            }
-        } finally {
-            if (distributedLock.isHeldByCurrentThread()) distributedLock.unlock();
+            entryEvaluationExecutor.execute(() -> {
+                RLock distributedLock = null;
+                boolean distributedLockAcquired = false;
+                boolean dispatchLockAcquired = false;
+                try {
+                    Long strategySymbolId = runtime.strategySymbol == null ? null : runtime.strategySymbol.getId();
+                    if (strategySymbolId != null) {
+                        distributedLock = redissonClient.getLock(strategySymbolRuntimeLockKey(strategySymbolId));
+                        distributedLockAcquired = distributedLock.tryLock();
+                        if (!distributedLockAcquired) {
+                            return;
+                        }
+                    }
+                    dispatchLockAcquired = runtime.entryDispatchLock.tryLock();
+                    if (!dispatchLockAcquired) {
+                        return;
+                    }
+                    // 插件只接收事件、参数和行情快照；此处不持有 Runtime 状态锁。
+                    EntryEvaluation evaluation = plugin.evaluateEntry(context, params, entryMarketData);
+                    synchronized (runtime) {
+                        if (runtime.closed || runtime.latestDecisionMarketEvent != event || runtime.params != params
+                            || runtime.plugin != plugin) {
+                            return;
+                        }
+                        evaluateEntryLocked(runtime, context, decisionMaSnapshot, evaluation, strategyEvaluationStartedAt);
+                    }
+                } catch (RuntimeException ex) {
+                    log.warn("策略插件开仓信号计算或派单任务失败 instanceId={} symbol={} errorType={}",
+                        runtime.instance.getId(), runtime.symbol.getSymbol(), ex.getClass().getSimpleName(), ex);
+                } finally {
+                    if (dispatchLockAcquired) {
+                        runtime.entryDispatchLock.unlock();
+                    }
+                    if (distributedLockAcquired && distributedLock != null && distributedLock.isHeldByCurrentThread()) {
+                        distributedLock.unlock();
+                    }
+                    runtime.entryEvaluationPending.set(false);
+                    ExchangeGateway.MarketEvent latestEvent = runtime.latestDecisionMarketEvent;
+                    if (!runtime.closed && latestEvent != null && latestEvent != event) {
+                        onMarketEvent(runtime, latestEvent);
+                    }
+                }
+            });
+        } catch (RuntimeException ex) {
+            runtime.entryEvaluationPending.set(false);
+            log.warn("策略插件开仓信号计算任务无法提交 instanceId={} symbol={} errorType={}",
+                runtime.instance.getId(), runtime.symbol.getSymbol(), ex.getClass().getSimpleName(), ex);
         }
     }
 
-    /** 开仓决策与实际派单共用同一临界区，避免暂停请求与开仓请求交错。 */
-    private void evaluateEntryLocked(ActiveRuntime runtime, StrategyContext context, EntryMaSnapshot decisionMaSnapshot, StrategyMarketTelemetry decisionTelemetry) {
+    /** 开仓准入与派单仍由 Runtime 锁和派单锁保护；插件信号已在锁外计算。 */
+    private void evaluateEntryLocked(ActiveRuntime runtime, StrategyContext context, EntryMaSnapshot decisionMaSnapshot,
+                                     EntryEvaluation evaluation, long strategyEvaluationStartedAt) {
         if (runtime.closed) {
             return;
         }
@@ -2983,16 +3018,6 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             logEntryDecision(runtime, context, "PROTECTION_UNCONFIRMED", "当前持仓保护单未全部确认，禁止开仓");
             return;
         }
-        long strategyEvaluationStartedAt = System.nanoTime();
-        boolean entryMarketDataRequired = runtime.plugin.requiresEntryMarketData(runtime.params);
-        String entryMarketDataBlockReason = entryMarketDataRequired
-            ? entryMaMarketBlockReason(runtime, decisionMaSnapshot) : null;
-        EntryMarketData entryMarketData = !entryMarketDataRequired
-            ? EntryMarketData.ready(Map.of()).withTelemetry(decisionTelemetry)
-            : entryMarketDataBlockReason == null
-                ? EntryMarketData.ready(Map.of("ma5", decisionMaSnapshot.ma5(), "ma7", decisionMaSnapshot.ma7())).withTelemetry(decisionTelemetry)
-                : EntryMarketData.unavailable(entryMarketDataBlockReason).withTelemetry(decisionTelemetry);
-        EntryEvaluation evaluation = runtime.plugin.evaluateEntry(context, runtime.params, entryMarketData);
         if (evaluation.status() == EntryEvaluation.Status.WAITING_MARKET_DATA) {
             runtime.latestMaBlockedEntryEvent = runtime.latestDecisionMarketEvent;
             logEntryDecision(runtime, context, "ENTRY_MA_" + evaluation.reason(),
@@ -7402,6 +7427,8 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
         private volatile ExchangeGateway.MarketEvent latestMaBlockedEntryEvent;
         private volatile ExchangeGateway.MarketEvent lastEntryMaRecoveryEvaluationEvent;
         private final AtomicBoolean entryMaRecoveryEvaluationPending = new AtomicBoolean();
+        /** 合并同一 Runtime 的插件开仓信号计算任务，避免行情高频事件堆积。 */
+        private final AtomicBoolean entryEvaluationPending = new AtomicBoolean();
         private volatile String lastEntryMaDiagnosticReason;
         private volatile long nextEntryMaDiagnosticLogAt;
         private final AtomicBoolean protectionSyncing = new AtomicBoolean();
