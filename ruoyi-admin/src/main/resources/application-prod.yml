@@ -8,7 +8,8 @@ quant:
     # SDK 内部无界队列积压阈值，达到后显式断线以触发订阅恢复。
     sdk-stream-backlog-limit: ${QUANT_BINANCE_SDK_BACKLOG_LIMIT:2048}
   live:
-    enabled: true
+    # 未经发布审批默认关闭；仅由部署环境显式授权开启。
+    enabled: ${QUANT_LIVE_ENABLED:false}
   security:
     # 通过部署环境变量提供，禁止写入源码或提交真实密钥。
     secret-key: 303815efc2e94ed3b5dadfc487d5ef7c
@@ -22,8 +23,8 @@ quant:
     reconnect-delay-seconds: 3
   # 策略运行时调度与分布式租约配置
   runtime:
-    # 是否启用策略运行时监督；关闭后会停止全部运行中的策略实例
-    enabled: true
+    # 未经发布审批默认关闭；关闭后停止策略实例调度。
+    enabled: ${QUANT_RUNTIME_ENABLED:false}
     # 策略实例发现、启动/停止和租约维护的间隔，单位：秒
     tick-seconds: 5
     # 策略运行租约有效期，单位：秒；用于避免多个服务实例同时运行同一策略
@@ -31,8 +32,8 @@ quant:
     # 未确认开平仓执行记录的恢复扫描间隔，单位：秒
     recovery-seconds: 5
   paper:
-    # 生产环境禁止模拟账本入口；历史代码与数据结构暂保留用于迁移兼容。
-    enabled: true
+    # 生产环境禁止模拟账本入口；仅允许显式环境配置开启。
+    enabled: ${QUANT_PAPER_ENABLED:false}
   # 交易所事实对账与用户数据流协调配置
   reconcile:
     # 是否启用周期账户/订单/成交全量对账及持久化执行记录恢复扫描；运行时持仓核实与用户数据流恢复仍运行
