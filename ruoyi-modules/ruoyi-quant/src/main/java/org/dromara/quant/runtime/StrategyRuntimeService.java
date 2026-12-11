@@ -3539,10 +3539,15 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         OpenRequestOutcome outcome = dispatchOpenRequest(dispatch);
         outcome = bindOpenRequestAndUpdateInstance(dispatch, outcome);
         OpenFillFacts fillFacts = collectOpenFillFacts(dispatch, outcome);
-        OpenNotification notification;
+        OpenCompletion completion;
         synchronized (runtime) {
-            notification = completePendingOpenDispatchLocked(dispatch, outcome, fillFacts);
+            completion = completePendingOpenDispatchLocked(dispatch, outcome, fillFacts);
         }
+        if (completion != null && completion.exitCheck() != null) {
+            ExitCheck exitCheck = completion.exitCheck();
+            evaluateExit(runtime, exitCheck.context(), false, exitCheck.state(), exitCheck.positionId(), exitCheck.cycleKey());
+        }
+        OpenNotification notification = completion == null ? null : completion.notification();
         if (notification != null) {
             try {
                 if (notification.paper()) {
@@ -3798,7 +3803,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
     }
 
     /** 调用方必须持有 Runtime monitor 和当前 Runtime 的派单锁。 */
-    private OpenNotification completePendingOpenDispatchLocked(PendingOpenDispatch dispatch, OpenRequestOutcome outcome, OpenFillFacts fillFacts) {
+    private OpenCompletion completePendingOpenDispatchLocked(PendingOpenDispatch dispatch, OpenRequestOutcome outcome, OpenFillFacts fillFacts) {
         ActiveRuntime runtime = dispatch.runtime();
         StrategyContext context = dispatch.context();
         StrategyMarketTelemetry decisionTelemetry = dispatch.decisionTelemetry();
@@ -3870,21 +3875,19 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             stateService.clearPendingOrderFacts(state);
             stateService.save(state);
             runtime.state = state;
-            StrategyContext openedContext = buildContext(runtime, context.currentPrice(), new ExchangeGateway.MarketEvent("TRADE", runtime.symbol.getSymbol(),
-            runtime.strategySymbol.getIntervalCode(), context.currentPrice(), null, context.eventTime()));
+            StrategyContext openedContext = buildContext(runtime, context.currentPrice(), new ExchangeGateway.MarketEvent("TRADE",
+                runtime.symbol.getSymbol(), runtime.strategySymbol.getIntervalCode(), context.currentPrice(), null, context.eventTime()));
             OpenNotification notification = new OpenNotification(paper, runtime.strategy, runtime.credential, runtime.symbol.getSymbol(),
                 direction, runtime.position.getQuantity(), runtime.position.getEntryPrice(), leverage, openRatio, openTime,
                 idempotencyKey, signal.reason(), filledOpen == null ? null : filledOpen.orderId());
+            ExitCheck exitCheck = runtime.plugin.requiresPostOpenLocalProtectionCheck()
+                ? new ExitCheck(openedContext, state, runtime.position.getId(), state.getPositionCycleKey()) : null;
             log.info("实时策略开仓 instanceId={} symbol={} direction={} price={} quantity={} reason={}", runtime.instance.getId(), runtime.symbol.getSymbol(), direction,
              context.currentPrice(), quantity, signal.reason());
-            // 按插件声明执行开仓成交后的本地保护检查，避免提交已穿价的 Binance 条件单。
-            if (runtime.plugin.requiresPostOpenLocalProtectionCheck()) {
-                evaluateExit(runtime, openedContext);
-            }
             if (!runtime.exitCoordinating.get()) {
                 syncPluginProtections(runtime, openedContext);   // 内部会 requestProtectionSync(runtime, true)
             }
-            return notification;
+            return new OpenCompletion(notification, exitCheck);
         } catch (RuntimeException ex) {
             QuantExecutionRecordStatus status = findExecutionStatus(runtime.credential.getId(), idempotencyKey);
             if (executionResult != null && executionResult.accepted()) {
@@ -7994,6 +7997,12 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
     private record OpenNotification(boolean paper, QuantStrategy strategy, QuantCredential credential, String symbol,
                                     String direction, BigDecimal quantity, BigDecimal entryPrice, int leverage,
                                     BigDecimal openRatio, Instant openTime, String idempotencyKey, String reason, Long orderId) {
+    }
+
+    private record ExitCheck(StrategyContext context, QuantStrategyPositionState state, Long positionId, String cycleKey) {
+    }
+
+    private record OpenCompletion(OpenNotification notification, ExitCheck exitCheck) {
     }
 
     private record OpenFillFacts(QuantPosition position, ExchangeGateway.OrderSnapshot filledOpen,
