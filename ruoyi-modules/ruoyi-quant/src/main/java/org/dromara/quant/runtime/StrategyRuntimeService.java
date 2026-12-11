@@ -2932,6 +2932,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         try {
             StrategyPlugin plugin = runtime.plugin;
             Map<String, Object> params = runtime.params;
+            Map<String, Object> paramsSnapshot = java.util.Collections.unmodifiableMap(new HashMap<>(params));
             QuantStrategy strategy = runtime.strategy;
             QuantCredential credential = runtime.credential;
             QuantStrategySymbol strategySymbol = runtime.strategySymbol;
@@ -2954,7 +2955,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                         return;
                     }
                     long strategyEvaluationStartedAt = System.nanoTime();
-                    boolean entryMarketDataRequired = plugin.requiresEntryMarketData(params);
+                    boolean entryMarketDataRequired = plugin.requiresEntryMarketData(paramsSnapshot);
                     String entryMarketDataBlockReason = entryMarketDataRequired
                         ? entryMaMarketBlockReason(runtime, decisionMaSnapshot) : null;
                     EntryMarketData entryMarketData = !entryMarketDataRequired
@@ -2963,7 +2964,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                             ? EntryMarketData.ready(Map.of("ma5", decisionMaSnapshot.ma5(), "ma7", decisionMaSnapshot.ma7())).withTelemetry(decisionTelemetry)
                             : EntryMarketData.unavailable(entryMarketDataBlockReason).withTelemetry(decisionTelemetry);
                     // 插件只接收事件、参数和行情快照；此处不持有 Runtime 状态锁。
-                    EntryEvaluation evaluation = plugin.evaluateEntry(context, params, entryMarketData);
+                    EntryEvaluation evaluation = plugin.evaluateEntry(context, paramsSnapshot, entryMarketData);
                     boolean fillProjectionReady = runtime.fillProjectionReady;
                     if (evaluation.signal().isPresent() && fillAudit != null) {
                         try {
