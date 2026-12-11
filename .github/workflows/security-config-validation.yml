@@ -112,6 +112,7 @@ jobs:
           fi
           grep -Fxq 'bind 127.0.0.1' script/docker/redis/conf/redis.conf
           grep -Fxq 'protected-mode yes' script/docker/redis/conf/redis.conf
+          grep -Fq -- '--bind-address=127.0.0.1' script/docker/docker-compose.yml
           grep -Fq -- '${REDIS_PASSWORD:?REDIS_PASSWORD must be set}' script/docker/docker-compose.yml
           grep -Fq -- '${MINIO_ROOT_USER:?MINIO_ROOT_USER must be set}' script/docker/docker-compose.yml
           grep -Fq -- "--console-address '127.0.0.1:9001'" script/docker/docker-compose.yml
