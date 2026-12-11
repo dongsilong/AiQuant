@@ -10,9 +10,11 @@ import org.dromara.quant.market.mapper.QuantSymbolMapper;
 import org.dromara.quant.protection.ProtectionOrderService;
 import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
 import org.dromara.quant.runtime.service.StrategyPositionStateService;
+import org.dromara.quant.strategy.domain.QuantStrategy;
 import org.dromara.quant.strategy.domain.QuantStrategyInstance;
 import org.dromara.quant.strategy.domain.QuantStrategySymbol;
 import org.dromara.quant.strategy.mapper.QuantStrategyInstanceMapper;
+import org.dromara.quant.strategy.mapper.QuantStrategyMapper;
 import org.dromara.quant.strategy.mapper.QuantStrategySymbolMapper;
 import org.springframework.stereotype.Service;
 
@@ -31,6 +33,7 @@ public class HedgeProtectionCleanupRecoveryService {
 
     private final StrategyPositionStateService stateService;
     private final QuantStrategyInstanceMapper instanceMapper;
+    private final QuantStrategyMapper strategyMapper;
     private final QuantCredentialMapper credentialMapper;
     private final QuantStrategySymbolMapper strategySymbolMapper;
     private final QuantSymbolMapper symbolMapper;
@@ -68,7 +71,11 @@ public class HedgeProtectionCleanupRecoveryService {
         }
 
         QuantStrategyInstance instance = instanceMapper.selectById(latest.getInstanceId());
-        if (instance == null || instance.getCredentialId() == null || instance.getStrategySymbolId() == null) {
+        if (instance == null || instance.getStrategyId() == null || instance.getCredentialId() == null || instance.getStrategySymbolId() == null) {
+            return;
+        }
+        QuantStrategy strategy = strategyMapper.selectById(instance.getStrategyId());
+        if (strategy == null || !"dual_hedge_slope".equals(strategy.getPluginCode())) {
             return;
         }
         QuantCredential credential = credentialMapper.selectById(instance.getCredentialId());
