@@ -2,7 +2,6 @@ package org.dromara.quant.strategy.hedge.service;
 
 import lombok.RequiredArgsConstructor;
 import org.dromara.quant.market.AccountBalanceCache;
-import org.dromara.quant.market.AccountBalanceSnapshot;
 import org.dromara.quant.strategy.domain.QuantStrategy;
 import org.dromara.quant.strategy.domain.QuantStrategyInstance;
 import org.dromara.quant.strategy.domain.QuantStrategySymbol;
@@ -68,7 +67,8 @@ public class DualHedgeEntryRoundFactory {
             throw new IllegalArgumentException("双向策略入场信号未通过同一份有效15m行情快照核验");
         }
 
-        AccountBalanceSnapshot balance = balanceCache.requireSnapshot(instance.getCredentialId());
+        AccountBalanceCache.SnapshotView balanceView = balanceCache.requireSnapshotView(instance.getCredentialId());
+        var balance = balanceView.snapshot();
         if (balance == null || !Objects.equals(balance.credentialId(), instance.getCredentialId())
             || !balance.fresh() || balance.equityBalance() == null || balance.equityBalance().signum() <= 0) {
             throw new IllegalStateException("双向策略缺少当前账户可信总权益快照，拒绝创建入场轮次");
@@ -117,6 +117,14 @@ public class DualHedgeEntryRoundFactory {
         }
         round.setReferencePrice(snapshot.markPrice());
         round.setSignalEventTime(LocalDateTime.ofInstant(snapshot.markEventTime(), ZoneOffset.UTC));
+
+        AccountBalanceCache.SnapshotView latestBalance = balanceCache.requireSnapshotView(instance.getCredentialId());
+        if (latestBalance.snapshot() != balanceView.snapshot()
+            || latestBalance.revision() != balanceView.revision()
+            || latestBalance.generation() != balanceView.generation()
+            || latestBalance.snapshotAtNanos() != balanceView.snapshotAtNanos()) {
+            throw new IllegalStateException("双向策略创建入场轮次期间账户余额快照发生变化，拒绝保存轮次");
+        }
         return roundService.create(round);
     }
 }
