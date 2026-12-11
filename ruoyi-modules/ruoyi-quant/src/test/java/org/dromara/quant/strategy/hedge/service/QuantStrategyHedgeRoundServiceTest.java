@@ -31,6 +31,19 @@ class QuantStrategyHedgeRoundServiceTest {
     }
 
     @Test
+    void readsLatestRoundStateByExactIdWithoutTakingSettlementLock() {
+        var expected = validRound();
+        expected.setId(9L);
+        when(mapper.selectById(9L)).thenReturn(expected);
+
+        assertSame(expected, service.findById(9L));
+        assertNull(service.findById(null));
+
+        verify(mapper).selectById(9L);
+        verifyNoMoreInteractions(mapper);
+    }
+
+    @Test
     void locksExactRoundForSettlementWithinCallerTransaction() {
         var expected = validRound();
         expected.setId(9L);
