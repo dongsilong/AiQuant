@@ -3,6 +3,8 @@ package org.dromara.quant.strategy.hedge.service;
 import lombok.RequiredArgsConstructor;
 import org.dromara.quant.market.AccountBalanceCache;
 import org.dromara.quant.market.AccountPositionCache;
+import org.dromara.quant.market.MarketEventFreshness;
+import org.dromara.quant.config.QuantProperties;
 import org.dromara.quant.execution.TradingPreparationService;
 import org.dromara.quant.strategy.domain.QuantStrategy;
 import org.dromara.quant.strategy.domain.QuantStrategyInstance;
@@ -33,6 +35,7 @@ import java.util.concurrent.TimeUnit;
 public class DualHedgeEntryRoundFactory {
     private static final int SNAPSHOT_SCALE = 16;
 
+    private final QuantProperties properties;
     private final AccountBalanceCache balanceCache;
     private final AccountPositionCache positionCache;
     private final TradingPreparationService tradingPreparationService;
@@ -65,6 +68,8 @@ public class DualHedgeEntryRoundFactory {
             || snapshot.replay() || snapshot.stale()
             || snapshot.markEventTime().isBefore(snapshot.klineOpenTime())
             || !snapshot.markEventTime().isBefore(snapshot.klineOpenTime().plusSeconds(15 * 60L))
+            || !MarketEventFreshness.isFresh(snapshot.markEventTime(), snapshot.markReceivedAt(),
+                java.time.Instant.now(), java.time.Instant.now(), properties.getMarket().getMaxEventAgeMillis())
             || evaluation.currentPrice() == null || evaluation.referenceOpenPrice() == null
             || !evaluation.entryApproved()
             || !Objects.equals(snapshot.klineOpenTime(), evaluation.klineOpenTime())
