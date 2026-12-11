@@ -4409,13 +4409,18 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
         QuantStrategyPositionState state;
         synchronized (runtime) {
             StrategyRuntimeLeaseService.LeaseSnapshot leaseSnapshot = runtime.leaseSnapshot;
-            if (runtime.closed || runtime.position != null || runtime.hasPendingAction()
+            if (runtime.closed || !runtime.runtimeEnabled || Boolean.FALSE.equals(runtime.strategySymbol.getRuntimeEnabled())
+                || runtime.protectionOnly || runtime.position != null || runtime.hasPendingAction()
+                || !runtime.positionFactsReady || runtime.protectionSyncing.get() || runtime.protectionCleanupPending
+                || runtime.protectionDegraded
+                || runtime.state != null && (Boolean.TRUE.equals(runtime.state.getRecoveryRequired())
+                    || Boolean.TRUE.equals(runtime.state.getUnsafeRecovery()))
                 || runtime.plugin.requiresEntryProtectionCleanup() && (runtime.entryProtectionCleanupGeneration.get() != expectedCleanupGeneration
-                    || !runtime.positionFactsReady || !runtime.entryProtectionCleanupReady
+                    || !runtime.entryProtectionCleanupReady
                     || runtime.entryProtectionCleanupProofGeneration != expectedCleanupGeneration
                     || runtime.entryProtectionCleanupEpoch != expectedCleanupEpoch
                     || !isLeaseSnapshotValid(leaseSnapshot) || leaseSnapshot.epoch() != expectedCleanupEpoch)) {
-                throw new IllegalStateException("开仓前保护清理证明在待开仓状态创建前已失效");
+                throw new IllegalStateException("开仓前 Runtime 状态、持仓事实或保护清理证明已失效");
             }
             state = runtime.state == null ? new QuantStrategyPositionState() : runtime.state;
             state.setInstanceId(runtime.instance.getId());
