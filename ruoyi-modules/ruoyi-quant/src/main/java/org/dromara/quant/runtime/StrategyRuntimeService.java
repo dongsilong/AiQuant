@@ -2724,7 +2724,8 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             return true;
         }
         synchronized (runtime) {
-            if (runtime.closed || runtime.position != null || runtime.hasPendingAction() || !runtime.positionFactsReady) {
+            if (runtime.closed || runtime.position != null || runtime.hasPendingAction() || runtime.openDispatchInProgress
+                || !runtime.positionFactsReady) {
                 return false;
             }
             StrategyRuntimeLeaseService.LeaseSnapshot leaseSnapshot = runtime.leaseSnapshot;
