@@ -110,11 +110,18 @@ public class AccountPositionCache {
      * 只读取本地可信快照，不等待网络，也不把未知账户当成空仓。
      */
     public List<ExchangeGateway.PositionSnapshot> requirePositions(Long credentialId) {
+        return requireSnapshotView(credentialId).positions();
+    }
+
+    /**
+     * 在账户锁内同时读取持仓列表、采样时间和版本，避免分开读取产生竞态。
+     */
+    public SnapshotView requireSnapshotView(Long credentialId) {
         Account account = accounts.get(credentialId);
         if (account != null) {
             synchronized (account) {
                 if (account.connected && account.healthy.getAsBoolean() && account.ready && System.nanoTime() - account.snapshotAt <= MAX_SNAPSHOT_AGE) {
-                    return List.copyOf(account.positions.values());
+                    return new SnapshotView(List.copyOf(account.positions.values()), account.snapshotAt, account.revision, account.generation);
                 }
                 if (account.ready) {
                     invalidate(account);
@@ -122,6 +129,12 @@ public class AccountPositionCache {
             }
         }
         throw new OpenCapacityService.CapacityBlockedException("账户持仓流未就绪、断线或对账过期，暂停新开仓，等待完整持仓校准");
+    }
+
+    public record SnapshotView(List<ExchangeGateway.PositionSnapshot> positions, long snapshotAtNanos, long revision, long generation) {
+        public SnapshotView {
+            positions = List.copyOf(positions);
+        }
     }
 
     /**
