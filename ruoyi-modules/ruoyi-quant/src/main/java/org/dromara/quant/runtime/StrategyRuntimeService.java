@@ -7530,6 +7530,12 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
     }
 
     private record EntryExposureSnapshot(Integer maxOpenCount, Long openCount, List<Map<String, Object>> exposures, boolean unavailable) {
+        private EntryExposureSnapshot {
+            exposures = exposures == null ? null : exposures.stream()
+                .map(exposure -> java.util.Collections.unmodifiableMap(new java.util.LinkedHashMap<>(exposure)))
+                .toList();
+        }
+
         private static EntryExposureSnapshot notRequired(Integer maxOpenCount) {
             return new EntryExposureSnapshot(maxOpenCount, null, null, false);
         }
