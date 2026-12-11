@@ -175,9 +175,23 @@ public class StrategyRuntimeExtensionCoordinator {
         forEach(extension -> extension.disableCredential(credentialId));
     }
 
-    /** 周期性委托各独立策略核验已有持仓；单个扩展故障不影响其他策略。 */
+    /**
+     * 按已接管的实例上下文逐个委托持仓监督；不依赖 COMPUTE 租约是否仍有效。
+     * 单个实例失败不影响同一插件的其他实例或其他策略。
+     */
     public void reconcileManagedPositions() {
-        forEach(StrategyRuntimeExtension::reconcileManagedPositions);
+        for (Map.Entry<RuntimeKey, StrategyRuntimeInstanceContext> entry : instanceContexts.entrySet()) {
+            RuntimeKey key = entry.getKey();
+            if (entry.getValue().isClosed()) {
+                continue;
+            }
+            try {
+                key.extension().reconcileManagedPositions(key.instanceId());
+            } catch (RuntimeException ex) {
+                log.error("独立策略实例持仓监督失败 instanceId={} pluginCode={}",
+                    key.instanceId(), key.extension().descriptor().code(), ex);
+            }
+        }
     }
 
     public void renewActiveRuntimeLeases() {
