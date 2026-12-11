@@ -53,13 +53,13 @@ jobs:
           for module in ruoyi-extend/ruoyi-snailai-server ruoyi-extend/ruoyi-snailjob-server; do
             test -f "$module/target/classes/application-dev.yml"
             test -f "$module/target/classes/application-prod.yml"
-            if grep -nE '@monitor\\.(username|password)@|username: root|password: root|access-key: minioadmin|secret-key: minioadmin|0123456789abcdef|fedcba9876543210' "$module"/target/classes/application*.yml; then
+            if grep -nF -e '@monitor.username@' -e '@monitor.password@' -e 'username: root' -e 'password: root' -e 'access-key: minioadmin' -e 'secret-key: minioadmin' -e '0123456789abcdef' -e 'fedcba9876543210' "$module"/target/classes/application*.yml; then
               echo "Unsafe default or unresolved Maven credential placeholder found in $module"
               exit 1
             fi
             grep -Fq '${MONITOR_USERNAME}' "$module/target/classes/application-dev.yml"
             grep -Fq '${MONITOR_PASSWORD}' "$module/target/classes/application-dev.yml"
-            if grep -nE "include: ['\"]?\\*|show-details: ALWAYS" "$module/target/classes/application.yml"; then
+            if grep -nF -e "include: '*'" -e 'include: *' -e 'show-details: ALWAYS' "$module/target/classes/application.yml"; then
               echo "Unsafe Actuator exposure found in $module"
               exit 1
             fi
