@@ -3794,14 +3794,16 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             if (outcome.failure() != null) {
                 throw outcome.failure();
             }
-            if (runtime.position == null && fillFacts.position() != null) {
+            if ((runtime.position == null || runtime.position.getQuantity() == null || runtime.position.getQuantity().signum() <= 0)
+                && fillFacts.position() != null) {
                 runtime.position = fillFacts.position();
             }
             if (paper && fillFacts.failure() == null) {
                 recordTradeDecision(runtime, context, "OPEN", direction, quantity, margin, idempotencyKey, "FILLED", "EXECUTION_RESULT",
                     signal.reason(), executionResult, true, decisionTelemetry, true);
             }
-            if (runtime.position == null) {
+            if (runtime.position == null || runtime.position.getQuantity() == null || runtime.position.getQuantity().signum() <= 0) {
+                runtime.position = null;
                 if (fillFacts.failure() != null) {
                     throw fillFacts.failure();
                 }
