@@ -3462,7 +3462,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             throw ex;
         }
         return new PendingOpenDispatch(runtime, context, decisionTelemetry, direction, side, quantity, margin,
-            idempotencyKey, signal.get(), leverage, openRatio, paper, context.klineOpenTime(), previousState, state,
+            idempotencyKey, signal.get(), leverage, openRatio, paper, accountSnapshot, context.klineOpenTime(), previousState, state,
             runtime.latestDecisionMarketEvent, runtime.plugin, runtime.params, runtime.strategy, runtime.credential, runtime.strategySymbol);
     }
 
@@ -3614,6 +3614,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         int leverage = dispatch.leverage();
         BigDecimal openRatio = dispatch.openRatio();
         boolean paper = dispatch.paper();
+        EntryAccountSnapshot accountSnapshot = dispatch.accountSnapshot();
         QuantStrategyPositionState state = dispatch.state();
         Instant klineOpenTime = dispatch.klineOpenTime();
         boolean marginReserved = false;
@@ -4829,10 +4830,6 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
         state.setStrategyParamsSnapshot(writeParams(StrategyPositionSnapshot.withPluginVersion(runtime.plugin, snapshotParams)));
         BigDecimal frozenStopLossRatio = runtime.plugin.frozenStopLossRatio(snapshotParams);
         state.setFrozenStopLossRatio(frozenStopLossRatio != null ? frozenStopLossRatio : resolveHardStopRatio(runtime));
-        stateService.save(state);
-        synchronized (runtime) {
-            runtime.state = state;
-        }
         return state;
     }
 
@@ -7741,7 +7738,7 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
     private record PendingOpenDispatch(ActiveRuntime runtime, StrategyContext context,
                                        StrategyMarketTelemetry decisionTelemetry, String direction, String side,
                                        BigDecimal quantity, BigDecimal margin, String idempotencyKey, EntrySignal signal,
-                                       int leverage, BigDecimal openRatio, boolean paper, Instant klineOpenTime,
+                                       int leverage, BigDecimal openRatio, boolean paper, EntryAccountSnapshot accountSnapshot, Instant klineOpenTime,
                                        QuantStrategyPositionState previousState, QuantStrategyPositionState state,
                                        ExchangeGateway.MarketEvent decisionEvent, StrategyPlugin plugin,
                                        Map<String, Object> params, QuantStrategy strategy, QuantCredential credential,
