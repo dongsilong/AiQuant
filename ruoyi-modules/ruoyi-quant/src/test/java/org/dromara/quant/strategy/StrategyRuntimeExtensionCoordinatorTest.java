@@ -45,6 +45,8 @@ class StrategyRuntimeExtensionCoordinatorTest {
             new StrategyRuntimeExtensionCoordinator(new StrategyPluginRegistry(List.of(failing, healthy)));
         QuantStrategyInstance failedInstance = new QuantStrategyInstance();
         failedInstance.setId(10L);
+        QuantStrategyInstance secondFailedExtensionInstance = new QuantStrategyInstance();
+        secondFailedExtensionInstance.setId(11L);
         QuantStrategyInstance healthyInstance = new QuantStrategyInstance();
         healthyInstance.setId(20L);
         QuantStrategy strategy = new QuantStrategy();
@@ -52,10 +54,12 @@ class StrategyRuntimeExtensionCoordinatorTest {
             new StrategyRuntimeExtension.RuntimeAdmission(false, true);
 
         coordinator.ensureRuntime(failing, failedInstance, strategy, Map.of(), managementOnly);
+        coordinator.ensureRuntime(failing, secondFailedExtensionInstance, strategy, Map.of(), managementOnly);
         coordinator.ensureRuntime(healthy, healthyInstance, strategy, Map.of(), managementOnly);
         coordinator.reconcileManagedPositions();
 
         verify(failing).reconcileManagedPositions(10L);
+        verify(failing).reconcileManagedPositions(11L);
         verify(healthy).reconcileManagedPositions(20L);
     }
 
