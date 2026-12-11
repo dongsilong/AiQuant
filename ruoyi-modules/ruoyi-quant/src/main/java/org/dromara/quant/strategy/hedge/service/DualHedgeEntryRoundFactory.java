@@ -146,7 +146,7 @@ public class DualHedgeEntryRoundFactory {
             || latestBalance.revision() != entryContext.balanceView().revision()
             || latestBalance.generation() != entryContext.balanceView().generation()
             || latestBalance.snapshotAtNanos() != entryContext.balanceView().snapshotAtNanos()
-            || latestPositions.positions() != entryContext.positionView().positions()
+            || !latestPositions.positions().equals(entryContext.positionView().positions())
             || latestPositions.revision() != entryContext.positionView().revision()
             || latestPositions.generation() != entryContext.positionView().generation()
             || latestPositions.snapshotAtNanos() != entryContext.positionView().snapshotAtNanos()) {
