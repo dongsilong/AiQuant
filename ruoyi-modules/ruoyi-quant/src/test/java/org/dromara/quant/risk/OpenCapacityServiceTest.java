@@ -90,6 +90,41 @@ class OpenCapacityServiceTest {
     }
 
     @Test
+    void openingCoordinatorRollsBackBothReservationsWhenRoundCasFails() {
+        Fixture f = fixture(2, 2);
+        var round = new org.dromara.quant.strategy.hedge.domain.QuantStrategyHedgeRound();
+        round.setId(9L);
+        round.setCredentialId(1L);
+        round.setStrategyId(10L);
+        round.setInstanceId(100L);
+        round.setSymbol("BTCUSDT");
+        round.setStatus("SIGNAL_READY");
+        round.setLongLegStatus("NOT_STARTED");
+        round.setShortLegStatus("NOT_STARTED");
+        round.setLongIdempotencyKey("dual-long");
+        round.setShortIdempotencyKey("dual-short");
+        round.setLongClientOrderId("dual-long");
+        round.setShortClientOrderId("dual-short");
+        round.setVersion(4);
+
+        var roundService = mock(org.dromara.quant.strategy.hedge.service.QuantStrategyHedgeRoundService.class);
+        org.mockito.Mockito.when(roundService.findByIdForUpdate(9L)).thenReturn(round);
+        org.mockito.Mockito.doThrow(new org.dromara.quant.strategy.hedge.service.QuantStrategyHedgeRoundService.RoundConflictException(9L))
+            .when(roundService).beginOpeningDispatch(9L, 4);
+        var coordinator = new org.dromara.quant.strategy.hedge.service.QuantStrategyHedgeOpeningCoordinator(f.first, roundService);
+        var outer = new org.springframework.transaction.support.TransactionTemplate(
+            new DataSourceTransactionManager(Objects.requireNonNull(f.jdbc.getDataSource())));
+
+        assertThrows(org.dromara.quant.strategy.hedge.service.QuantStrategyHedgeRoundService.RoundConflictException.class,
+            () -> outer.executeWithoutResult(status -> coordinator.reserveAndBeginDispatch(9L, 4,
+                longCommand(1L, 10L, 100L, "BTCUSDT", "dual-long", "TESTNET"), BigDecimal.TEN,
+                shortCommand(1L, 10L, 100L, "BTCUSDT", "dual-short", "TESTNET"), BigDecimal.TEN,
+                List.of(), balance(1L, "1000", Set.of()), prepared(true))));
+
+        assertEquals(0, f.jdbc.queryForObject("SELECT COUNT(*) FROM quant_open_capacity", Integer.class));
+    }
+
+    @Test
     void dualHedgeRejectsInsufficientCombinedAccountSlotsWithoutPartialReservation() {
         Fixture f = fixture(1, 2);
 
