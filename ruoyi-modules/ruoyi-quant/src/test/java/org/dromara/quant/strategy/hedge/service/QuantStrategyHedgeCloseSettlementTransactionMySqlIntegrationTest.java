@@ -383,7 +383,7 @@ class QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest {
             SELECT status, long_leg_status, short_leg_status, version
             FROM quant_strategy_hedge_round WHERE id=?
             """, ROUND_ID);
-        assertEquals("CLOSING", afterLongClose.get("status"));
+        assertEquals("DEGRADED", afterLongClose.get("status"));
         assertEquals("CLOSED", afterLongClose.get("long_leg_status"));
         assertEquals("OPEN", afterLongClose.get("short_leg_status"));
         assertEquals(5, ((Number) afterLongClose.get("version")).intValue());
@@ -392,7 +392,7 @@ class QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest {
             UPDATE quant_strategy_hedge_round
             SET status='CLOSING', short_leg_status='CLOSING',
                 version=version+1, updated_at=UTC_TIMESTAMP(3)
-            WHERE id=? AND status='CLOSING' AND short_leg_status='OPEN'
+            WHERE id=? AND status='DEGRADED' AND short_leg_status='OPEN'
             """, ROUND_ID));
         when(verifier.verify(ROUND_ID, "SHORT")).thenReturn(
             new QuantStrategyHedgeCloseFactVerifier.VerifiedCloseFacts(
