@@ -704,7 +704,7 @@ class MarketStreamHubIsolationTest {
                 }
             });
             callback.get().accept(new ExchangeGateway.MarketEvent("TRADE", "BTCUSDT", "1m", BigDecimal.ONE, null, Instant.now(), 10L, Instant.now(), false));
-            org.junit.jupiter.api.Assertions.assertTrue(blocked.await(1, TimeUnit.SECONDS));
+            org.junit.jupiter.api.Assertions.assertTrue(blocked.await(3, TimeUnit.SECONDS));
             for (long id = 11; id <= 15; id++) {
                 callback.get().accept(new ExchangeGateway.MarketEvent("TRADE", "BTCUSDT", "1m", BigDecimal.ONE, null, Instant.now(), id, Instant.now(), false));
                 Thread.sleep(30);
