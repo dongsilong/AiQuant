@@ -3060,6 +3060,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                             closedReservationCleanupFailure = ex;
                         }
                     }
+                    PendingOpenDispatch pendingOpenDispatch;
                     synchronized (runtime) {
                         if (runtime.closed || runtime.latestDecisionMarketEvent != event || runtime.params != params
                             || runtime.plugin != plugin || runtime.strategy != strategy || runtime.credential != credential
@@ -3078,8 +3079,11 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                             || !Objects.equals(effectiveMarginMode(runtime), accountSnapshot.marginMode())) {
                             return;
                         }
-                        evaluateEntryLocked(runtime, context, decisionMaSnapshot, decisionTelemetry, evaluation, strategyEvaluationStartedAt,
+                        pendingOpenDispatch = evaluateEntryLocked(runtime, context, decisionMaSnapshot, decisionTelemetry, evaluation, strategyEvaluationStartedAt,
                             fillProjectionReady, exposureSnapshot, accountSnapshot, bindingSnapshot, exchangeOffsetMillis);
+                    }
+                    if (pendingOpenDispatch != null) {
+                        persistPendingOpenAndDispatch(pendingOpenDispatch);
                     }
                 } catch (RuntimeException ex) {
                     log.warn("策略插件开仓信号计算或派单任务失败 instanceId={} symbol={} errorType={}",
@@ -3158,6 +3162,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                     }
                     runtime.entryDispatchLock.lock();
                     dispatchLockAcquired = true;
+                    PendingOpenDispatch pendingOpenDispatch;
                     synchronized (runtime) {
                         if (runtime.closed || runtime.latestDecisionMarketEvent != event || runtime.params != params
                             || runtime.plugin != plugin || runtime.strategy != strategy || runtime.credential != credential
@@ -3173,8 +3178,11 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                             return;
                         }
                         runtime.entryRetryGate.capacityCheckSucceeded();
-                        evaluateEntryLocked(runtime, context, decisionMaSnapshot, decisionTelemetry, evaluation, strategyEvaluationStartedAt,
+                        pendingOpenDispatch = evaluateEntryLocked(runtime, context, decisionMaSnapshot, decisionTelemetry, evaluation, strategyEvaluationStartedAt,
                             fillProjectionReady, exposureSnapshot, accountSnapshot, bindingSnapshot, exchangeOffsetMillis);
+                    }
+                    if (pendingOpenDispatch != null) {
+                        persistPendingOpenAndDispatch(pendingOpenDispatch);
                     }
                 } catch (RuntimeException ex) {
                     runtime.entryRetryGate.capacityCheckFailed();
@@ -3197,42 +3205,43 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
     }
 
     /** 开仓准入与派单仍由 Runtime 锁和派单锁保护；插件信号已在锁外计算。 */
-    private void evaluateEntryLocked(ActiveRuntime runtime, StrategyContext context, EntryMaSnapshot decisionMaSnapshot,
+    private PendingOpenDispatch evaluateEntryLocked(ActiveRuntime runtime, StrategyContext context, EntryMaSnapshot decisionMaSnapshot,
                                      StrategyMarketTelemetry decisionTelemetry, EntryEvaluation evaluation, long strategyEvaluationStartedAt, boolean fillProjectionReady,
                                      EntryExposureSnapshot exposureSnapshot, EntryAccountSnapshot accountSnapshot,
                                      EntryBindingSnapshot bindingSnapshot, long exchangeOffsetMillis) {
         if (runtime.closed) {
-            return;
+            return null;
         }
         // FIXED: 策略/凭证/交易对被停用后仅保留保护，不再允许开仓。
         if (!runtime.runtimeEnabled || Boolean.FALSE.equals(runtime.strategySymbol.getRuntimeEnabled())) {
             logEntryDecision(runtime, context, "SYMBOL_RUNTIME_DISABLED", "该策略交易对已单独暂停开仓", decisionTelemetry, true);
-            return;
+            return null;
         }
         if (runtime.protectionOnly) {
             logEntryDecision(runtime, context, "PROTECTION_ONLY", "策略已停止开仓，仅保留持仓保护", decisionTelemetry, true);
-            return;
+            return null;
         }
-        if (runtime.hasPendingAction() || runtime.state != null && (Boolean.TRUE.equals(runtime.state.getRecoveryRequired()) || Boolean.TRUE.equals(runtime.state.getUnsafeRecovery()))) {
-            return;
+        if (runtime.openDispatchInProgress || runtime.hasPendingAction()
+            || runtime.state != null && (Boolean.TRUE.equals(runtime.state.getRecoveryRequired()) || Boolean.TRUE.equals(runtime.state.getUnsafeRecovery()))) {
+            return null;
         }
         if (context.klineOpenTime() == null) {
             logEntryDecision(runtime, context, "KLINE_TIME_MISSING", "缺少当前 K 线时间", decisionTelemetry, true);
-            return;
+            return null;
         }
         if (runtime.protectionSyncing.get() || runtime.protectionCleanupPending) {
             logEntryDecision(runtime, context, "PROTECTION_PENDING", "保护单同步或清理尚未完成", decisionTelemetry, true);
-            return;
+            return null;
         }
         if (runtime.protectionDegraded) {
             logEntryDecision(runtime, context, "PROTECTION_UNCONFIRMED", "当前持仓保护单未全部确认，禁止开仓", decisionTelemetry, true);
-            return;
+            return null;
         }
         if (evaluation.status() == EntryEvaluation.Status.WAITING_MARKET_DATA) {
             runtime.latestMaBlockedEntryEvent = runtime.latestDecisionMarketEvent;
             logEntryDecision(runtime, context, "ENTRY_MA_" + evaluation.reason(),
                 entryMaMarketDiagnostic(runtime, decisionMaSnapshot, evaluation.reason()), decisionTelemetry, true);
-            return;
+            return null;
         }
         Optional<EntrySignal> signal = evaluation.signal();
         long strategyEvaluationMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - strategyEvaluationStartedAt);
@@ -3246,24 +3255,24 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                 runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), context.eventTime(), strategyEvaluationMs, signal.isPresent());
         }
         if (signal.isEmpty()) {
-            return;
+            return null;
         }
         if (fillAudit != null) {
             if (!fillProjectionReady) {
                 logEntryDecision(runtime, context, "STRATEGY_FILL_PROJECTION_NOT_READY", "策略成交投影水位落后或账本身份不一致，拒绝开仓派单", decisionTelemetry, true);
-                return;
+                return null;
             }
         }
 
         if (!runtime.entryRetryGate.due(System.currentTimeMillis())) {
-            return;
+            return null;
         }
         BigDecimal openRatio = runtime.strategySymbol.getOpenRatio() == null ? runtime.strategy.getDefaultOpenRatio() : runtime.strategySymbol.getOpenRatio();
         int leverage = runtime.strategySymbol.getLeverage() == null ? runtime.strategy.getDefaultLeverage() : runtime.strategySymbol.getLeverage();
         if (openRatio == null || openRatio.signum() <= 0 || openRatio.compareTo(BigDecimal.ONE) > 0 || leverage <= 0) {
             logEntryDecision(runtime, context, "INVALID_OPEN_CONFIG", "开仓比例或杠杆无效", decisionTelemetry, true);
             log.warn("策略开仓跳过：开仓比例或杠杆无效 instanceId={} symbol={}", runtime.instance.getId(), runtime.symbol.getSymbol());
-            return;
+            return null;
         }
 
         Integer maxOpenCount = exposureSnapshot.maxOpenCount();
@@ -3272,7 +3281,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                 // 持仓事实不可读时必须停止本次开仓，不能因数据库暂时不可读而放行交易。
                 logEntryDecision(runtime, context, "POSITION_COUNT_UNAVAILABLE", "最大持仓数查询失败，禁止放行", decisionTelemetry, true);
                 log.warn("策略开仓跳过：最大持仓数查询失败 instanceId={} symbol={}", runtime.instance.getId(), runtime.symbol.getSymbol());
-                return;
+                return null;
             }
             Long openCount = exposureSnapshot.openCount();
             if (openCount != null && openCount >= maxOpenCount) {
@@ -3281,7 +3290,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                 logEntryDecision(runtime, context, "MAX_POSITIONS", reason, decisionTelemetry, true);
                 log.warn("策略开仓跳过：达到最大持仓数 instanceId={} symbol={} openCount={} maxOpenCount={} reason={}", runtime.instance.getId(), runtime.symbol.getSymbol(), openCount, maxOpenCount, reason);
                 logExposureDiagnostic(runtime, openCount, maxOpenCount, exposures);
-                return;
+                return null;
             }
         }
 
@@ -3295,12 +3304,12 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             if (ex instanceof LiveTradingGate.LiveTradingBlockedException) {
                 notifyPreparationBlocked(runtime, ex.getMessage());
             }
-            return;
+            return null;
         }
         if (availableBalance == null || availableBalance.signum() <= 0) {
             logEntryDecision(runtime, context, "INSUFFICIENT_BALANCE", "可用余额不足", decisionTelemetry, true);
             log.debug("策略开仓跳过：可用余额不足 instanceId={} symbol={}", runtime.instance.getId(), runtime.symbol.getSymbol());
-            return;
+            return null;
         }
 
         BigDecimal targetMargin = availableBalance.multiply(openRatio);
@@ -3309,7 +3318,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         if (quantity.signum() <= 0) {
             logEntryDecision(runtime, context, "ZERO_QUANTITY", "下单数量为零", decisionTelemetry, true);
             log.debug("策略开仓跳过：下单数量为零 instanceId={} symbol={}", runtime.instance.getId(), runtime.symbol.getSymbol());
-            return;
+            return null;
         }
         if (runtime.protectionRule != null) {
             BigDecimal firstCloseQuantity = null;
@@ -3327,7 +3336,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                 log.warn("策略开仓数量不符合交易所过滤器 instanceId={} symbol={} plannedQuantity={} firstCloseQuantity={} lotMaxQty={} marketMaxQty={} reason={}",
                     runtime.instance.getId(), runtime.symbol.getSymbol(), quantity, firstCloseQuantity, runtime.protectionRule.maxQuantity(),
                     runtime.protectionRule.marketMaxQuantity(), ex.getMessage());
-                return;
+                return null;
             }
         }
         BigDecimal margin = quantity.multiply(context.currentPrice()).divide(BigDecimal.valueOf(leverage), 16, RoundingMode.HALF_UP);
@@ -3335,24 +3344,24 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             logEntryDecision(runtime, context, "INVALID_MARGIN", "计算保证金非正数", decisionTelemetry, true);
             log.warn("策略开仓跳过：计算保证金非正数 instanceId={} symbol={} margin={} quantity={} currentPrice={} leverage={}", runtime.instance.getId(), runtime.symbol.getSymbol(), margin,
              quantity, context.currentPrice(), leverage);
-            return;
+            return null;
         }
         BigDecimal retryQuantity = quantity;
         long retryCheckAt = System.currentTimeMillis();
         if (runtime.entryRetryGate.beginCapacityCheck(retryCheckAt)) {
             scheduleEntryCapacityRecheck(runtime, context, decisionMaSnapshot, decisionTelemetry, evaluation, strategyEvaluationStartedAt, fillProjectionReady,
                 exposureSnapshot, accountSnapshot, bindingSnapshot, exchangeOffsetMillis, retryQuantity, leverage, signal.get());
-            return;
+            return null;
         }
         try {
             if (!runtime.entryRetryGate.allow(retryCheckAt, () -> executionService.requireOpenCapacityForRuntime(runtime.credential.getId(),
              runtime.strategy.getId(), runtime.instance.getId(), runtime.symbol.getSymbol(), signal.get().direction() == EntrySignal.Direction.LONG ? "BUY" : "SELL",
         retryQuantity, context.currentPrice(), leverage, accountSnapshot.marginMode(), runtime.credential.getRunMode(), balanceSnapshot))) {
-                return;
+                return null;
             }
         } catch (RuntimeException ex) {
             logEntryDecision(runtime, context, "RETRY_STATE_UNAVAILABLE", org.dromara.quant.decision.TradeDecisionLogService.safeReason(ex), decisionTelemetry, true);
-            return;
+            return null;
         }
 
         // 资金与风控准入后再次验证原始行情时间，禁止按过期点位追单。
@@ -3362,7 +3371,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             logEntryDecision(runtime, context, "STALE_AFTER_ADMISSION", "资金准入后行情不可用或事件已过期", decisionTelemetry, true);
             log.warn("策略开仓跳过：资金准入后行情不可用或事件已过期 instanceId={} symbol={} marketHealthy={} marketStreamReady={} eventTime={} maxEventAgeMillis={}", runtime.instance.getId(),
              runtime.symbol.getSymbol(), runtime.marketHealthy, runtime.marketStreamReady, context.eventTime(), Math.max(1, properties.getMarket().getMaxEventAgeMillis()));
-            return;
+            return null;
         }
         // 准备期间的私有事件或租约转移会使清理证明失效，不能沿用旧证明开仓。
         if (!entryProtectionReadyForEvent(runtime, context)) {
@@ -3383,7 +3392,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                     leaseSnapshot == null ? null : leaseSnapshot.epoch(), isLeaseSnapshotValid(leaseSnapshot), runtime.entryProtectionCleanupConfirmedAt,
                     context.eventTime(), runtime.positionFactsReady, runtime.hasPendingAction());
             }
-            return;
+            return null;
         }
         entryProtectionGateDecisionLogged.remove(runtime.instance.getId());
         long expectedEntryProtectionGeneration;
@@ -3402,23 +3411,23 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         }
         if (!entryProtectionProofValid) {
             logEntryDecision(runtime, context, "ENTRY_PROTECTION_PROOF_CHANGED", "开仓前保护清理证明已失效", decisionTelemetry, true);
-            return;
+            return null;
         }
         // 持久化交易对开关已在 Runtime 锁外读取；这里仅应用同一绑定 ID 的查询结果。
         if (bindingSnapshot.checked()) {
             if (bindingSnapshot.failure() != null) {
                 log.warn("开仓暂停：无法核实交易对运行开关 instanceId={} strategySymbolId={} errorType={}",
                     runtime.instance.getId(), bindingSnapshot.bindingId(), bindingSnapshot.failure().getClass().getSimpleName());
-                return;
+                return null;
             }
             if (!Objects.equals(runtime.strategySymbol.getId(), bindingSnapshot.bindingId())) {
-                return;
+                return null;
             }
             if (!bindingSnapshot.exists() || !bindingSnapshot.runtimeEnabled()) {
                 runtime.runtimeEnabled = false;
                 runtime.strategySymbol.setRuntimeEnabled(false);
                 logEntryDecision(runtime, context, "SYMBOL_RUNTIME_DISABLED", "数据库中的交易对运行开关已关闭或绑定已不存在", decisionTelemetry, true);
-                return;
+                return null;
             }
             runtime.runtimeEnabled = true;
             runtime.strategySymbol.setRuntimeEnabled(true);
@@ -3428,7 +3437,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         if (!entryGuardService.tryClaim(runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), context.klineOpenTime())) {
             logEntryDecision(runtime, context, "KLINE_ALREADY_CLAIMED", "本根 K 线已占用开仓保护记录", decisionTelemetry, true);
             log.debug("策略开仓跳过：本根K线已占用开仓保护记录 instanceId={} symbol={} klineOpenTime={}", runtime.instance.getId(), runtime.symbol.getSymbol(), context.klineOpenTime());
-            return;
+            return null;
         }
 
         String direction = signal.get().direction().name();
@@ -3438,6 +3447,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         if (previousAttempt != null && "FAILED".equals(previousAttempt.getExecutionStatus())) {
             idempotencyKey += ":" + UUID.randomUUID();
         }
+        QuantStrategyPositionState previousState = runtime.state;
         QuantStrategyPositionState state;
         try {
             state = preparePendingStateForOpen(runtime, direction, quantity, context.currentPrice(), context.klineOpenTime(), idempotencyKey,
@@ -3451,6 +3461,161 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             entryGuardService.release(runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), context.klineOpenTime());
             throw ex;
         }
+        return new PendingOpenDispatch(runtime, context, decisionTelemetry, direction, side, quantity, margin,
+            idempotencyKey, signal.get(), leverage, openRatio, paper, context.klineOpenTime(), previousState, state,
+            runtime.latestDecisionMarketEvent, runtime.plugin, runtime.params, runtime.strategy, runtime.credential, runtime.strategySymbol);
+    }
+
+    /**
+     * OPEN_PENDING 的数据库事务在 Runtime monitor 外执行；派单锁仍由当前异步任务持有。
+     * 成功后重新验证状态身份和决策快照，再进入原有派单临界区。
+     */
+    private void persistPendingOpenAndDispatch(PendingOpenDispatch dispatch) {
+        ActiveRuntime runtime = dispatch.runtime();
+        QuantStrategyPositionState state = dispatch.state();
+        try {
+            stateService.save(state);
+        } catch (RuntimeException ex) {
+            resolvePendingOpenPersistenceFailure(dispatch, ex);
+            throw ex;
+        }
+
+        boolean planCurrent;
+        synchronized (runtime) {
+            planCurrent = runtime.openDispatchInProgress
+                && runtime.state == dispatch.previousState()
+                && runtime.latestDecisionMarketEvent == dispatch.decisionEvent()
+                && runtime.plugin == dispatch.plugin()
+                && runtime.params == dispatch.params()
+                && runtime.strategy == dispatch.strategy()
+                && runtime.credential == dispatch.credential()
+                && runtime.strategySymbol == dispatch.strategySymbol()
+                && !runtime.closed && runtime.runtimeEnabled && !runtime.protectionOnly
+                && !Boolean.FALSE.equals(runtime.strategySymbol.getRuntimeEnabled());
+            if (planCurrent) {
+                runtime.state = state;
+                executePendingOpenDispatchLocked(dispatch);
+            }
+        }
+        if (!planCurrent) {
+            retirePersistedOpenWithoutDispatch(dispatch, state, "OPEN_DISPATCH_SNAPSHOT_CHANGED");
+        }
+    }
+
+    /**
+     * 保存异常后先读取数据库事实。只有确认候选未落库，才释放本根 K 线认领；
+     * 若候选已落库则关闭未发送的 OPEN_PENDING；无法确认时保留派单门禁。
+     */
+    private void resolvePendingOpenPersistenceFailure(PendingOpenDispatch dispatch, RuntimeException failure) {
+        ActiveRuntime runtime = dispatch.runtime();
+        QuantStrategyPositionState latest;
+        try {
+            latest = stateService.findByInstance(runtime.instance.getId());
+        } catch (RuntimeException readFailure) {
+            failure.addSuppressed(readFailure);
+            log.error("OPEN_PENDING 保存结果无法核实，保留 Runtime 派单门禁 instanceId={} idempotencyKey={}",
+                runtime.instance.getId(), dispatch.idempotencyKey(), failure);
+            recordTradeDecision(runtime, dispatch.context(), "OPEN", dispatch.direction(), dispatch.quantity(), dispatch.margin(),
+                dispatch.idempotencyKey(), "UNKNOWN", "PENDING_STATE_RESULT_UNKNOWN",
+                org.dromara.quant.decision.TradeDecisionLogService.safeReason(failure), null, false, dispatch.decisionTelemetry(), true);
+            return;
+        }
+
+        if (isPendingOpenState(latest, dispatch)) {
+            retirePersistedOpenWithoutDispatch(dispatch, latest, "PENDING_STATE_SAVE_RESULT_UNKNOWN");
+            return;
+        }
+        if (samePersistedState(latest, dispatch.previousState())) {
+            synchronized (runtime) {
+                if (runtime.state == dispatch.previousState()) {
+                    runtime.openDispatchInProgress = false;
+                }
+            }
+            entryGuardService.release(runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), dispatch.klineOpenTime());
+            recordTradeDecision(runtime, dispatch.context(), "OPEN", dispatch.direction(), dispatch.quantity(), dispatch.margin(),
+                dispatch.idempotencyKey(), "FAILED", "PENDING_STATE_FAILED",
+                org.dromara.quant.decision.TradeDecisionLogService.safeReason(failure), null, false, dispatch.decisionTelemetry(), true);
+            return;
+        }
+
+        synchronized (runtime) {
+            runtime.state = latest;
+            runtime.openDispatchInProgress = false;
+        }
+        recordTradeDecision(runtime, dispatch.context(), "OPEN", dispatch.direction(), dispatch.quantity(), dispatch.margin(),
+            dispatch.idempotencyKey(), "UNKNOWN", "PENDING_STATE_CONFLICT",
+            "OPEN_PENDING 保存期间状态身份发生变化，已停止派单并交由恢复流程核验", null, false, dispatch.decisionTelemetry(), true);
+        requestReconciliation(runtime);
+    }
+
+    private void retirePersistedOpenWithoutDispatch(PendingOpenDispatch dispatch, QuantStrategyPositionState persistedState, String reason) {
+        ActiveRuntime runtime = dispatch.runtime();
+        try {
+            stateService.markClosed(persistedState);
+        } catch (RuntimeException ex) {
+            QuantStrategyPositionState latest = persistedState;
+            try {
+                QuantStrategyPositionState refreshed = stateService.findByInstance(runtime.instance.getId());
+                if (refreshed != null) {
+                    latest = refreshed;
+                }
+            } catch (RuntimeException readFailure) {
+                ex.addSuppressed(readFailure);
+            }
+            synchronized (runtime) {
+                runtime.state = latest;
+                runtime.openDispatchInProgress = false;
+            }
+            log.error("未发送订单的 OPEN_PENDING 无法正常关闭，已保留最新状态供恢复流程核验 instanceId={} idempotencyKey={}",
+                runtime.instance.getId(), dispatch.idempotencyKey(), ex);
+            requestReconciliation(runtime);
+            return;
+        }
+
+        synchronized (runtime) {
+            runtime.state = persistedState;
+            runtime.openDispatchInProgress = false;
+        }
+        entryGuardService.release(runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), dispatch.klineOpenTime());
+        recordTradeDecision(runtime, dispatch.context(), "OPEN", dispatch.direction(), dispatch.quantity(), dispatch.margin(),
+            dispatch.idempotencyKey(), "FAILED", reason, "开仓派单前 Runtime 状态或行情快照已变化，未发送订单",
+            null, false, dispatch.decisionTelemetry(), true);
+        log.info("策略开仓在持久化后、派单前被取消 instanceId={} symbol={} idempotencyKey={} reason={}",
+            runtime.instance.getId(), runtime.symbol.getSymbol(), dispatch.idempotencyKey(), reason);
+        warmEntryProtectionCleanupIfReady(runtime);
+    }
+
+    private static boolean isPendingOpenState(QuantStrategyPositionState state, PendingOpenDispatch dispatch) {
+        return state != null && "OPEN_PENDING".equals(state.getStatus()) && "OPEN".equals(state.getPendingAction())
+            && Objects.equals(state.getPendingIdempotencyKey(), dispatch.idempotencyKey())
+            && Objects.equals(state.getPositionCycleKey(), dispatch.state().getPositionCycleKey());
+    }
+
+    private static boolean samePersistedState(QuantStrategyPositionState persisted, QuantStrategyPositionState previous) {
+        if (persisted == null || previous == null) {
+            return persisted == previous;
+        }
+        return Objects.equals(persisted.getId(), previous.getId())
+            && Objects.equals(persisted.getVersion(), previous.getVersion())
+            && Objects.equals(persisted.getPositionCycleKey(), previous.getPositionCycleKey());
+    }
+
+    /** 调用方必须持有 Runtime monitor 和当前 Runtime 的派单锁。 */
+    private void executePendingOpenDispatchLocked(PendingOpenDispatch dispatch) {
+        ActiveRuntime runtime = dispatch.runtime();
+        StrategyContext context = dispatch.context();
+        StrategyMarketTelemetry decisionTelemetry = dispatch.decisionTelemetry();
+        String direction = dispatch.direction();
+        String side = dispatch.side();
+        BigDecimal quantity = dispatch.quantity();
+        BigDecimal margin = dispatch.margin();
+        String idempotencyKey = dispatch.idempotencyKey();
+        EntrySignal signal = dispatch.signal();
+        int leverage = dispatch.leverage();
+        BigDecimal openRatio = dispatch.openRatio();
+        boolean paper = dispatch.paper();
+        QuantStrategyPositionState state = dispatch.state();
+        Instant klineOpenTime = dispatch.klineOpenTime();
         boolean marginReserved = false;
         ExecutionResult executionResult = null;
         try {
@@ -3582,8 +3747,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             synchronized (runtime) {
                 runtime.openDispatchInProgress = false;
             }
-        }
-    }
+        }    }
 
     static String formatStrategyExposureDetails(List<Map<String, Object>> exposures) {
         if (exposures == null) {
@@ -7572,6 +7736,16 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                 throw ex;
             }
         }
+    }
+
+    private record PendingOpenDispatch(ActiveRuntime runtime, StrategyContext context,
+                                       StrategyMarketTelemetry decisionTelemetry, String direction, String side,
+                                       BigDecimal quantity, BigDecimal margin, String idempotencyKey, EntrySignal signal,
+                                       int leverage, BigDecimal openRatio, boolean paper, Instant klineOpenTime,
+                                       QuantStrategyPositionState previousState, QuantStrategyPositionState state,
+                                       ExchangeGateway.MarketEvent decisionEvent, StrategyPlugin plugin,
+                                       Map<String, Object> params, QuantStrategy strategy, QuantCredential credential,
+                                       QuantStrategySymbol strategySymbol) {
     }
 
     private record EntryExposureSnapshot(Integer maxOpenCount, Long openCount, List<Map<String, Object>> exposures, boolean unavailable) {
