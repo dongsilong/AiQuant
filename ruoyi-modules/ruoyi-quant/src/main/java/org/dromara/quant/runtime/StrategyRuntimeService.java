@@ -1659,7 +1659,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                     runtime.strategySymbol.getIntervalCode(), runtime.instance.getId());
                 telemetryRegistered = true;
                 synchronized (runtime) {
-                    if (!runtime.closed) {
+                    if (!runtime.closed && !runtime.closing) {
                         runtime.telemetryRegistered = true;
                         telemetryRegistered = false;
                     }
@@ -1670,8 +1670,10 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                     throw new IllegalStateException("策略 Runtime 已关闭，取消遥测注册");
                 }
             }
-            if (runtime.position != null) {
-                ensureHardStop(runtime);
+            synchronized (runtime) {
+                if (!runtime.closed && !runtime.closing && runtime.position != null) {
+                    ensureHardStop(runtime);
+                }
             }
             marketSubscription = marketStreamHub.subscribe(credential.getRunMode(), symbol.getSymbol(), strategySymbol.getIntervalCode(),
                 event -> onMarketEvent(runtime, event), ready -> {
@@ -1681,7 +1683,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                     }
                 });
             synchronized (runtime) {
-                if (!runtime.closed) {
+                if (!runtime.closed && !runtime.closing) {
                     runtime.subscription = marketSubscription;
                     marketSubscription = null;
                 }
@@ -1704,7 +1706,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                     }
                 });
                 synchronized (runtime) {
-                    if (!runtime.closed) {
+                    if (!runtime.closed && !runtime.closing) {
                         runtime.userSubscription = userSubscription;
                         userSubscription = null;
                     }
@@ -1718,7 +1720,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             // 与关闭流程共用派单栅栏，确保交易准备不会越过 Runtime 租约释放。
             runtime.entryDispatchLock.lock();
             try {
-                if (!runtime.closed) {
+                if (!runtime.closed && !runtime.closing) {
                     prepareTrading(runtime);
                 }
             } finally {
@@ -1871,6 +1873,9 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         boolean required;
         AutoCloseable staleSubscription = null;
         synchronized (runtime) {
+            if (runtime.closed || runtime.closing) {
+                return;
+            }
             required = runtime.plugin.requiredAdditionalMarketIntervals(runtime.params).contains("1m");
             runtime.entryMaEnabled = required;
             if (!required) {
@@ -1903,7 +1908,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                 || "CONNECTING".equals(event.type()) || "DISCONNECTED".equals(event.type())
                 || "ERROR".equals(event.type())));
         synchronized (runtime) {
-            if (!runtime.closed && runtime.entryMaEnabled && runtime.entryMaSubscription == null) {
+            if (!runtime.closed && !runtime.closing && runtime.entryMaEnabled && runtime.entryMaSubscription == null) {
                 runtime.entryMaSubscription = subscription;
                 return;
             }
@@ -1916,7 +1921,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
 
     /** 只更新 1 分钟均线行情，不驱动策略开平仓。 */
     private void onEntryMaMarketEvent(ActiveRuntime runtime, ExchangeGateway.MarketEvent event) {
-        if (runtime == null || event == null || runtime.closed || !runtime.entryMaEnabled) return;
+        if (runtime == null || event == null || runtime.closed || runtime.closing || !runtime.entryMaEnabled) return;
         if (marketEventFreshnessFailure(runtime, event) != null) {
             return;
         }
@@ -2680,7 +2685,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             return;
         }
         synchronized (runtime) {
-            if (runtime.closed || runtime.protectionOnly || runtime.position != null || runtime.hasPendingAction() || runtime.openDispatchInProgress
+            if (runtime.closed || runtime.closing || runtime.protectionOnly || runtime.position != null || runtime.hasPendingAction() || runtime.openDispatchInProgress
                 || !runtime.positionFactsReady || runtime.protectionCleanupPending || runtime.protectionDegraded
                 || runtime.state != null && (!"CLOSED".equals(runtime.state.getStatus())
                     || Boolean.TRUE.equals(runtime.state.getRecoveryRequired()) || Boolean.TRUE.equals(runtime.state.getUnsafeRecovery()))) {
@@ -2702,14 +2707,14 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
     private StrategyRuntimeLeaseService.LeaseSnapshot acquireEntryProtectionCleanupLeaseSnapshot(ActiveRuntime runtime) {
         runtime.leaseOperationLock.lock();
         try {
-            if (runtime.closed) {
+            if (runtime.closed || runtime.closing) {
                 return null;
             }
             StrategyRuntimeLeaseService.LeaseSnapshot snapshot = leaseService.acquireOrRenewSnapshot(
                 runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(),
                 runtime.credential.getCredentialRuntimeVersion());
             synchronized (runtime) {
-                if (runtime.closed || snapshot == null) {
+                if (runtime.closed || runtime.closing || snapshot == null) {
                     return null;
                 }
                 updateLeaseSnapshot(runtime, snapshot);
@@ -7051,7 +7056,7 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
         final Long positionId;
         final String positionCycleKey;
         synchronized (runtime) {
-            if (runtime.closed || !runtime.protectionCleanupPending || runtime.position != null || runtime.state == null || runtime.state.getPositionId() == null || runtime.hasPendingAction()) {
+            if (runtime.closed || runtime.closing || !runtime.protectionCleanupPending || runtime.position != null || runtime.state == null || runtime.state.getPositionId() == null || runtime.hasPendingAction()) {
                 return false;
             }
             expectedState = runtime.state;
@@ -7857,7 +7862,7 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
     }
 
     /**
-     * 等待同步开仓决策/派单临界区退出；Runtime已关闭，必须由关闭线程维持租约直至在途请求结束。
+     * 等待同步开仓决策/派单临界区退出；Runtime正在关闭，必须由关闭线程维持租约直至在途请求结束。
      */
     private boolean awaitEntryDispatchWithLeaseRenewal(ActiveRuntime runtime) {
         boolean interrupted = false;
