@@ -52,7 +52,9 @@ public class QuantStrategyHedgeOpeningCoordinator {
             || !round.getSymbol().equalsIgnoreCase(longCommand.symbol())
             || !round.getSymbol().equalsIgnoreCase(shortCommand.symbol())
             || !Objects.equals(round.getLongIdempotencyKey(), longCommand.idempotencyKey())
-            || !Objects.equals(round.getShortIdempotencyKey(), shortCommand.idempotencyKey())) {
+            || !Objects.equals(round.getShortIdempotencyKey(), shortCommand.idempotencyKey())
+            || !Objects.equals(round.getLongClientOrderId(), longCommand.idempotencyKey())
+            || !Objects.equals(round.getShortClientOrderId(), shortCommand.idempotencyKey())) {
             throw new QuantStrategyHedgeRoundService.RoundConflictException(roundId);
         }
 
