@@ -1,8 +1,9 @@
 package org.dromara.quant.account;
 
 import org.dromara.common.json.config.JacksonConfig;
-import org.dromara.quant.account.controller.QuantAccountQueryController;
+import org.dromara.quant.account.domain.vo.QuantAccountSnapshotVo;
 import org.dromara.quant.account.domain.vo.QuantTradeVo;
+import org.dromara.quant.finance.domain.vo.QuantFinancialEventVo;
 import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.runtime.StrategyPositionPerformanceEvent;
 import org.junit.jupiter.api.DisplayName;
@@ -93,12 +94,25 @@ class QuantDecimalJsonContractTest {
     }
 
     @Test
-    @DisplayName("账户当日权益基线 BigDecimal 输出为字符串")
-    void shouldSerializeDailyEquityBaselineAsExactDecimalString() {
-        String json = MAPPER.writeValueAsString(new QuantAccountQueryController.DailyAccountBaseline(
-            new BigDecimal("9007199254740993.123456789"),
-            java.time.OffsetDateTime.parse("2026-12-12T00:00:00Z")));
+    @DisplayName("数据库账户快照和财务事件 BigDecimal 输出为字符串")
+    void shouldSerializePersistedAccountAndFinancialAmountsAsExactStrings() {
+        QuantAccountSnapshotVo account = new QuantAccountSnapshotVo();
+        account.setWalletBalance(new BigDecimal("9007199254740993.123456789"));
+        account.setAvailableBalance(new BigDecimal("0.00000000000000000001"));
+        account.setMarginBalance(new BigDecimal("1000.00000000"));
+        account.setUnrealizedPnl(new BigDecimal("-0.00000000000000000003"));
+        account.setRealizedPnl(new BigDecimal("12345678901234567890.123456789"));
+        account.setFundingFee(new BigDecimal("-0.00000000000000000004"));
 
-        assertTrue(json.contains("\"equity\":\"9007199254740993.123456789\""));
+        QuantFinancialEventVo financial = new QuantFinancialEventVo();
+        financial.setAmount(new BigDecimal("-12345678901234567890.123456789"));
+
+        String accountJson = MAPPER.writeValueAsString(account);
+        String financialJson = MAPPER.writeValueAsString(financial);
+
+        assertTrue(accountJson.contains("\"walletBalance\":\"9007199254740993.123456789\""));
+        assertTrue(accountJson.contains("\"availableBalance\":\"0.00000000000000000001\""));
+        assertTrue(accountJson.contains("\"fundingFee\":\"-0.00000000000000000004\""));
+        assertTrue(financialJson.contains("\"amount\":\"-12345678901234567890.123456789\""));
     }
 }
