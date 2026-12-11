@@ -74,9 +74,10 @@ public class DualHedgeRuntimeRecoveryCoordinator {
             settleCloseIfConfirmed(round, "LONG");
             settleCloseIfConfirmed(round, "SHORT");
 
-            QuantStrategyHedgeRound current = roundService.findUnfinishedByInstance(instanceId).stream()
-                .filter(candidate -> round.getId().equals(candidate.getId()))
-                .findFirst().orElse(null);
+            QuantStrategyHedgeRound current = roundService.findById(round.getId());
+            if (current != null && !instanceId.equals(current.getInstanceId())) {
+                current = null;
+            }
             if (current == null) {
                 continue;
             }
