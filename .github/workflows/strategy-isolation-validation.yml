@@ -5,10 +5,12 @@ on:
     branches:
       - refactor/strategy-isolation-implementation-20261203
       - refactor/strategy-isolation-20261129
+      - fix/runtime-concurrency-decimal-contract-20261211
   pull_request:
     branches:
       - refactor/strategy-isolation-implementation-20261203
       - refactor/strategy-isolation-20261129
+      - fix/runtime-concurrency-decimal-contract-20261211
   workflow_dispatch:
 
 concurrency:
