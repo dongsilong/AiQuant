@@ -31,19 +31,32 @@ class StrategyRuntimeExtensionCoordinatorTest {
     }
 
     @Test
-    void managedPositionReconciliationDelegatesAndIsolatesExtensionFailures() {
+    void managedPositionReconciliationIsScopedToActiveInstancesAndIsolatesFailures() {
         StrategyRuntimeExtension failing = mock(StrategyRuntimeExtension.class);
         StrategyRuntimeExtension healthy = mock(StrategyRuntimeExtension.class);
         when(failing.descriptor()).thenReturn(new StrategyDescriptor("failing_extension", "1", "test"));
         when(healthy.descriptor()).thenReturn(new StrategyDescriptor("healthy_extension", "1", "test"));
-        doThrow(new IllegalStateException("test failure")).when(failing).reconcileManagedPositions();
+        when(failing.supportsPositionManagement()).thenReturn(true);
+        when(healthy.supportsPositionManagement()).thenReturn(true);
+        when(failing.ensureRuntime(any(), any(), anyMap(), any(), any())).thenReturn(true);
+        when(healthy.ensureRuntime(any(), any(), anyMap(), any(), any())).thenReturn(true);
+        doThrow(new IllegalStateException("test failure")).when(failing).reconcileManagedPositions(10L);
         StrategyRuntimeExtensionCoordinator coordinator =
             new StrategyRuntimeExtensionCoordinator(new StrategyPluginRegistry(List.of(failing, healthy)));
+        QuantStrategyInstance failedInstance = new QuantStrategyInstance();
+        failedInstance.setId(10L);
+        QuantStrategyInstance healthyInstance = new QuantStrategyInstance();
+        healthyInstance.setId(20L);
+        QuantStrategy strategy = new QuantStrategy();
+        StrategyRuntimeExtension.RuntimeAdmission managementOnly =
+            new StrategyRuntimeExtension.RuntimeAdmission(false, true);
 
+        coordinator.ensureRuntime(failing, failedInstance, strategy, Map.of(), managementOnly);
+        coordinator.ensureRuntime(healthy, healthyInstance, strategy, Map.of(), managementOnly);
         coordinator.reconcileManagedPositions();
 
-        verify(failing).reconcileManagedPositions();
-        verify(healthy).reconcileManagedPositions();
+        verify(failing).reconcileManagedPositions(10L);
+        verify(healthy).reconcileManagedPositions(20L);
     }
 
     @Test
