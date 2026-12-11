@@ -997,6 +997,7 @@ public class StrategyRuntimeService {
      * 按配置间隔恢复运行实例的持仓事实；同一凭证的实例共享账户级快照。
      */
     public void reconcileRunningPositions() {
+        runtimeExtensionCoordinator.reconcileManagedPositions();
         activeRuntimes.values().forEach(this::requestReconciliation);
     }
     /**
