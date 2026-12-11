@@ -6,6 +6,7 @@ import org.dromara.quant.execution.TradingPreparationService;
 import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.market.AccountBalanceSnapshot;
 import org.dromara.quant.risk.OpenCapacityService;
+import org.dromara.quant.runtime.service.StrategyPositionStateService;
 import org.dromara.quant.strategy.hedge.domain.QuantStrategyHedgeRound;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -24,6 +25,7 @@ public class QuantStrategyHedgeOpeningCoordinator {
 
     private final OpenCapacityService openCapacityService;
     private final QuantStrategyHedgeRoundService roundService;
+    private final StrategyPositionStateService positionStateService;
 
     @Transactional(rollbackFor = Exception.class)
     public void reserveAndBeginDispatch(Long roundId, Integer expectedVersion,
@@ -54,9 +56,31 @@ public class QuantStrategyHedgeOpeningCoordinator {
             || !Objects.equals(round.getLongIdempotencyKey(), longCommand.idempotencyKey())
             || !Objects.equals(round.getShortIdempotencyKey(), shortCommand.idempotencyKey())
             || !Objects.equals(round.getLongClientOrderId(), longCommand.idempotencyKey())
-            || !Objects.equals(round.getShortClientOrderId(), shortCommand.idempotencyKey())) {
+            || !Objects.equals(round.getShortClientOrderId(), shortCommand.idempotencyKey())
+            || !"LONG".equals(longCommand.positionSide())
+            || !"SHORT".equals(shortCommand.positionSide())
+            || longCommand.quantity() == null || longCommand.quantity().signum() <= 0
+            || shortCommand.quantity() == null || shortCommand.quantity().signum() <= 0
+            || longCommand.price() == null || longCommand.price().signum() <= 0
+            || shortCommand.price() == null || shortCommand.price().signum() <= 0
+            || round.getReferencePrice() == null || round.getReferencePrice().signum() <= 0
+            || longCommand.price().compareTo(round.getReferencePrice()) != 0
+            || shortCommand.price().compareTo(round.getReferencePrice()) != 0
+            || round.getLeverage() == null || !round.getLeverage().equals(longCommand.leverage())
+            || !round.getLeverage().equals(shortCommand.leverage())
+            || round.getTargetMarginPerLeg() == null || round.getTargetMarginPerLeg().signum() <= 0
+            || round.getStrategyParamsSnapshot() == null || round.getStrategyParamsSnapshot().isBlank()) {
             throw new QuantStrategyHedgeRoundService.RoundConflictException(roundId);
         }
+
+        positionStateService.prepareHedgeLegOpen(round.getInstanceId(), "LONG",
+            longCommand.idempotencyKey(), round.getLongClientOrderId(), longCommand.quantity(),
+            round.getReferencePrice(), round.getLeverage(), round.getTargetMarginPerLeg(),
+            round.getStrategyParamsSnapshot());
+        positionStateService.prepareHedgeLegOpen(round.getInstanceId(), "SHORT",
+            shortCommand.idempotencyKey(), round.getShortClientOrderId(), shortCommand.quantity(),
+            round.getReferencePrice(), round.getLeverage(), round.getTargetMarginPerLeg(),
+            round.getStrategyParamsSnapshot());
 
         openCapacityService.reserveBoth(longCommand, longNotional, shortCommand, shortNotional,
             freshPositions, balance, preparation);
