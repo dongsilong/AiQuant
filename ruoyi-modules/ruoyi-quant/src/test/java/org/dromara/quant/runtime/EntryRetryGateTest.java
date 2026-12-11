@@ -54,4 +54,36 @@ class EntryRetryGateTest {
             throw new IllegalStateException("occupied");
         }));
     }
+    @Test
+    void capacityCheckReservationPreventsDuplicateChecksAndPreservesBackoff() {
+        var gate = new EntryRetryGate();
+        gate.failed(0, true);
+
+        assertFalse(gate.beginCapacityCheck(4999));
+        assertTrue(gate.beginCapacityCheck(5000));
+        assertFalse(gate.due(5000));
+        assertFalse(gate.beginCapacityCheck(5000));
+
+        gate.capacityCheckFailed();
+        assertFalse(gate.due(9999));
+        assertTrue(gate.beginCapacityCheck(10000));
+        gate.capacityCheckSucceeded();
+
+        assertTrue(gate.due(10000));
+        assertFalse(gate.beginCapacityCheck(10000));
+    }
+
+    @Test
+    void capacityCheckFailureCanBeRetriedOnlyAfterCooldown() {
+        var gate = new EntryRetryGate();
+        gate.failed(0, true);
+
+        assertTrue(gate.beginCapacityCheck(5000));
+        gate.capacityCheckFailed();
+        assertFalse(gate.beginCapacityCheck(9999));
+        assertTrue(gate.beginCapacityCheck(10000));
+        gate.capacityCheckSucceeded();
+        assertTrue(gate.due(10000));
+    }
+
 }
