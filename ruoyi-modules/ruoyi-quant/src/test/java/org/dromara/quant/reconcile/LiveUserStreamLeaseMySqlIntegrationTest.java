@@ -139,6 +139,42 @@ class LiveUserStreamLeaseMySqlIntegrationTest {
         blocker.get(10, TimeUnit.SECONDS);
         assertFalse(Boolean.TRUE.equals(staleWriter.get(10, TimeUnit.SECONDS)),
             "an epoch that expired while waiting for the row lock must fail the post-lock validity check");
+
+        jdbc.update("INSERT INTO quant_live_user_stream_lease (credential_id, owner_token, lease_epoch, lease_until) " +
+            "VALUES (993, 'node-d', 3, DATE_ADD(NOW(6), INTERVAL 60 SECOND))");
+        var releaseLocked = new CountDownLatch(1);
+        var releaseWriter = new CountDownLatch(1);
+        var releaseStarted = new CountDownLatch(1);
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            var writer = pool.submit(() -> transaction.execute(status -> {
+                assertEquals(3L, mapper.lockOwnedEpoch(993L, "node-d", 3L));
+                releaseLocked.countDown();
+                try {
+                    if (!releaseWriter.await(10, TimeUnit.SECONDS)) {
+                        throw new IllegalStateException("release writer timed out");
+                    }
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(ex);
+                }
+                return null;
+            }));
+            assertTrue(releaseLocked.await(5, TimeUnit.SECONDS));
+            var release = pool.submit(() -> {
+                releaseStarted.countDown();
+                return mapper.release(993L, "node-d");
+            });
+            assertTrue(releaseStarted.await(5, TimeUnit.SECONDS));
+            Thread.sleep(250L);
+            assertFalse(release.isDone(), "lease release must wait for an active position writer transaction");
+            releaseWriter.countDown();
+            writer.get(10, TimeUnit.SECONDS);
+            assertEquals(1, release.get(10, TimeUnit.SECONDS));
+            assertFalse(transaction.execute(status -> {
+                Long lockedEpoch = mapper.lockOwnedEpoch(993L, "node-d", 3L);
+                return lockedEpoch != null && mapper.ownsEpochAfterLock(993L, "node-d", 3L) == 1;
+            }), "a released lease must reject the former owner's subsequent position snapshot write");
+        }
         }
     }
 }
