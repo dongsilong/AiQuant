@@ -1,6 +1,7 @@
 package org.dromara.common.encrypt;
 
 import org.dromara.common.core.constant.Constants;
+import org.dromara.common.encrypt.annotation.ApiEncrypt;
 import org.dromara.common.encrypt.annotation.EncryptField;
 import org.dromara.common.encrypt.core.EncryptContext;
 import org.dromara.common.encrypt.core.EncryptContextFactory;
@@ -9,6 +10,7 @@ import org.dromara.common.encrypt.core.EncryptorManager;
 import org.dromara.common.encrypt.core.IEncryptor;
 import org.dromara.common.encrypt.enums.AlgorithmType;
 import org.dromara.common.encrypt.enums.EncodeType;
+import org.dromara.common.encrypt.filter.CryptoFilter;
 import org.dromara.common.encrypt.filter.DecryptRequestBodyWrapper;
 import org.dromara.common.encrypt.filter.EncryptResponseBodyWrapper;
 import org.dromara.common.encrypt.properties.ApiDecryptProperties;
@@ -16,8 +18,13 @@ import org.dromara.common.encrypt.properties.EncryptorProperties;
 import org.dromara.common.encrypt.utils.EncryptUtils;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.web.method.HandlerMethod;
+import org.springframework.web.servlet.HandlerExecutionChain;
+import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -29,6 +36,9 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 @DisplayName("common-encrypt 基础设施单元测试")
 class EncryptInfrastructureTest {
@@ -144,6 +154,63 @@ class EncryptInfrastructureTest {
         assertEquals(StandardCharsets.UTF_8.name(), response.getCharacterEncoding());
         assertEquals(encryptedBody.getBytes(StandardCharsets.UTF_8).length, response.getContentLength());
         assertEquals(headerName, response.getHeader("Access-Control-Expose-Headers"));
+    }
+
+    @Test
+    @DisplayName("响应加密关闭时不要求客户端提供 RSA 公钥")
+    void shouldNotRequireResponsePublicKeyWhenResponseEncryptionIsDisabled() throws Exception {
+        Map<String, String> rsaKeys = EncryptUtils.generateRsaKey();
+        ApiDecryptProperties properties = new ApiDecryptProperties();
+        properties.setPrivateKey(rsaKeys.get(EncryptUtils.PRIVATE_KEY));
+        properties.setResponseEnabled(false);
+        RequestMappingHandlerMapping mapping = mock(RequestMappingHandlerMapping.class);
+        HandlerMethod handler = new HandlerMethod(new ResponseEncryptionTestController(),
+            ResponseEncryptionTestController.class.getDeclaredMethod("encryptedEndpoint"));
+        when(mapping.getHandler(any(HttpServletRequest.class))).thenReturn(new HandlerExecutionChain(handler));
+        CryptoFilter filter = new CryptoFilter(properties, mapping, (request, response, method, exception) -> null);
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.setMethod("GET");
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        String body = "{\"message\":\"plain\"}";
+
+        filter.doFilter(request, response, (servletRequest, servletResponse) ->
+            ((HttpServletResponse) servletResponse).getWriter().write(body));
+
+        assertEquals(body, response.getContentAsString());
+        assertEquals(null, response.getHeader("encrypt-key"));
+    }
+
+    @Test
+    @DisplayName("响应加密开启但 RSA 公钥无效时拒绝请求")
+    void shouldRejectInvalidResponsePublicKeyBeforeCallingEndpoint() throws Exception {
+        Map<String, String> rsaKeys = EncryptUtils.generateRsaKey();
+        ApiDecryptProperties properties = new ApiDecryptProperties();
+        properties.setPrivateKey(rsaKeys.get(EncryptUtils.PRIVATE_KEY));
+        properties.setResponseEnabled(true);
+        RequestMappingHandlerMapping mapping = mock(RequestMappingHandlerMapping.class);
+        HandlerMethod handler = new HandlerMethod(new ResponseEncryptionTestController(),
+            ResponseEncryptionTestController.class.getDeclaredMethod("encryptedEndpoint"));
+        when(mapping.getHandler(any(HttpServletRequest.class))).thenReturn(new HandlerExecutionChain(handler));
+        CryptoFilter filter = new CryptoFilter(properties, mapping, (request, response, method, exception) -> {
+            ((HttpServletResponse) response).setStatus(403);
+            return null;
+        });
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.setMethod("GET");
+        request.addHeader("encrypt-public-key", "invalid-public-key");
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        java.util.concurrent.atomic.AtomicBoolean endpointCalled = new java.util.concurrent.atomic.AtomicBoolean();
+
+        filter.doFilter(request, response, (servletRequest, servletResponse) -> endpointCalled.set(true));
+
+        assertFalse(endpointCalled.get());
+        assertEquals(403, response.getStatus());
+    }
+
+    private static class ResponseEncryptionTestController {
+        @ApiEncrypt(response = true)
+        public void encryptedEndpoint() {
+        }
     }
 
 }
