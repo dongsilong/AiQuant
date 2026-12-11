@@ -12,6 +12,10 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 import java.util.Objects;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -480,6 +484,66 @@ public class LiveOrderDispatcherTest {
         assertEquals("UNKNOWN", f.mapper().ticketStatus(1L, "close-finalize-fail"));
         assertEquals("close-finalize-fail", f.jdbc().queryForObject(
             "SELECT active_dispatch_key FROM quant_live_dispatch_guard WHERE credential_id=1 AND symbol='BTCUSDT'", String.class));
+    }
+
+    @Test
+    void concurrentVerifiedCloseRecoveryFinalizesExecutionOnlyOnce() throws Exception {
+        var f = fixture();
+        f.jdbc().update("""
+            INSERT INTO quant_strategy_runtime_lease
+            (instance_id,credential_id,symbol,owner_token,lease_epoch,lease_until)
+            VALUES (7,1,'BTCUSDT','owner',3,TIMESTAMPADD(MINUTE,5,CURRENT_TIMESTAMP))
+            """);
+        var ticket = f.first().begin(1L, "BTCUSDT", "close-concurrent", "CLOSE", "cid-close-concurrent", 7L, 3L);
+        f.first().unknown(ticket);
+        f.jdbc().update("""
+            INSERT INTO quant_strategy_pre_dispatch_intent
+            (credential_id,symbol,idempotency_key,client_order_id,strategy_id,strategy_instance_id,
+             operation_type,position_side,exchange_side,position_cycle_key,lease_epoch,created_at)
+            VALUES (1,'BTCUSDT','close-concurrent','cid-close-concurrent',9,7,'CLOSE','LONG','SELL','cycle-concurrent',3,CURRENT_TIMESTAMP)
+            """);
+        f.jdbc().update("""
+            INSERT INTO quant_strategy_position_state
+            (instance_id,leg_key,position_id,position_cycle_key,direction,status,pending_action,
+             pending_idempotency_key,pending_client_order_id)
+            VALUES (7,'LONG',11,'cycle-concurrent','LONG','EXIT_PENDING','CLOSE','close-concurrent','cid-close-concurrent')
+            """);
+
+        var ready = new CountDownLatch(2);
+        var start = new CountDownLatch(1);
+        var finalized = new AtomicBoolean();
+        var pool = Executors.newFixedThreadPool(2);
+        try {
+            var first = pool.submit(() -> {
+                ready.countDown();
+                if (!start.await(5, TimeUnit.SECONDS)) {
+                    throw new IllegalStateException("并发测试启动信号超时");
+                }
+                return f.first().verifiedCloseNotExecuted(1L, "BTCUSDT", "close-concurrent",
+                    "cid-close-concurrent", 7L, 11L, "LONG", "cycle-concurrent", () -> finalized.compareAndSet(false, true));
+            });
+            var second = pool.submit(() -> {
+                ready.countDown();
+                if (!start.await(5, TimeUnit.SECONDS)) {
+                    throw new IllegalStateException("并发测试启动信号超时");
+                }
+                return f.other().verifiedCloseNotExecuted(1L, "BTCUSDT", "close-concurrent",
+                    "cid-close-concurrent", 7L, 11L, "LONG", "cycle-concurrent", () -> finalized.compareAndSet(false, true));
+            });
+
+            assertTrue(ready.await(5, TimeUnit.SECONDS));
+            start.countDown();
+            boolean firstResult = first.get(10, TimeUnit.SECONDS);
+            boolean secondResult = second.get(10, TimeUnit.SECONDS);
+
+            assertNotEquals(firstResult, secondResult, "同一执行记录只能由一个恢复任务完成终结");
+            assertTrue(finalized.get());
+            assertEquals("VERIFIED_NOT_EXECUTED", f.mapper().ticketStatus(1L, "close-concurrent"));
+            assertNull(f.jdbc().queryForObject(
+                "SELECT active_dispatch_key FROM quant_live_dispatch_guard WHERE credential_id=1 AND symbol='BTCUSDT'", String.class));
+        } finally {
+            pool.shutdownNow();
+        }
     }
 
     private record Fixture(LiveOrderDispatcher first, LiveOrderDispatcher other, LiveOrderDispatchMapper mapper, JdbcTemplate jdbc) {
