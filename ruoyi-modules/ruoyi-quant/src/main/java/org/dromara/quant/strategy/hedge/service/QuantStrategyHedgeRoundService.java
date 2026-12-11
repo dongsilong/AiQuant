@@ -48,6 +48,11 @@ public class QuantStrategyHedgeRoundService {
 
     private final QuantStrategyHedgeRoundMapper mapper;
 
+    /** 读取轮次最新持久化状态；供非事务性监督周期在结算后刷新单轮事实。 */
+    public QuantStrategyHedgeRound findById(Long roundId) {
+        return roundId == null ? null : mapper.selectById(roundId);
+    }
+
     /** 在调用方事务内锁定指定轮次；不创建轮次，也不推进任何状态。 */
     public QuantStrategyHedgeRound findByIdForUpdate(Long roundId) {
         return roundId == null ? null : mapper.findByIdForUpdate(roundId);
