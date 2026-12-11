@@ -388,16 +388,16 @@ class QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest {
         assertEquals("OPEN", afterLongClose.get("short_leg_status"));
         assertEquals(5, ((Number) afterLongClose.get("version")).intValue());
 
-        jdbc.update("""
+        assertEquals(1, jdbc.update("""
             UPDATE quant_strategy_hedge_round
             SET status='CLOSING', short_leg_status='CLOSING',
                 version=version+1, updated_at=UTC_TIMESTAMP(3)
             WHERE id=? AND status='CLOSING' AND short_leg_status='OPEN'
-            """, ROUND_ID);
+            """, ROUND_ID));
         when(verifier.verify(ROUND_ID, "SHORT")).thenReturn(
             new QuantStrategyHedgeCloseFactVerifier.VerifiedCloseFacts(
                 ROUND_ID, INSTANCE_ID, "SHORT", SHORT_POSITION_ID, "cycle-short-close-transaction",
-                "short-close-key-transaction", "short-close-client-transaction", 5, 701L,
+                "short-close-key-transaction", "short-close-client-transaction", 6, 701L,
                 new BigDecimal("10"), BigDecimal.ZERO));
 
         var shortFacts = coordinator.settle(ROUND_ID, "SHORT");
