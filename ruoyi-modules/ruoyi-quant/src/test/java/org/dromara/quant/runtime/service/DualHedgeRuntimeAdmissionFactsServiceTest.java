@@ -48,6 +48,34 @@ class DualHedgeRuntimeAdmissionFactsServiceTest {
     }
 
     @Test
+    void confirmedOpenLegKeepsManagementAdmissionWhileOtherLegExecutionIsUnknown() {
+        QuantStrategyPositionState longState = position("OPEN", "0.25");
+        longState.setPositionId(21L);
+        QuantStrategyHedgeRound round = new QuantStrategyHedgeRound();
+        round.setStatus("DEGRADED");
+        round.setLongLegStatus("OPEN");
+        round.setLongPositionId(21L);
+        round.setShortLegStatus("UNKNOWN");
+        round.setShortIdempotencyKey("short-key");
+        round.setShortClientOrderId("short-client");
+        QuantExecutionRecord unknown = new QuantExecutionRecord();
+        unknown.setIdempotencyKey("short-key");
+        unknown.setClientOrderId("short-client");
+        unknown.setExecutionStatus("UNKNOWN");
+        when(positions.findByInstance(31L, "LONG")).thenReturn(longState);
+        when(rounds.findUnfinishedByInstance(31L)).thenReturn(List.of(round));
+        when(executions.findUnresolvedByStrategyInstance(31L)).thenReturn(List.of(unknown));
+
+        var result = service.inspect(31L);
+
+        assertEquals(DualHedgeRuntimeAdmissionFactsService.Classification.POSITION_MANAGEMENT_REQUIRED,
+            result.classification());
+        var admission = result.runtimeAdmission(true).orElseThrow();
+        assertFalse(admission.allowNewEntries());
+        assertTrue(admission.allowPositionManagement());
+    }
+
+    @Test
     void closedPositionWithProtectionRecoveryStillRequiresRecovery() {
         QuantStrategyPositionState state = position("CLOSED", "0");
         state.setProtectionRecoveryRequired(true);
