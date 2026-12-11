@@ -2928,6 +2928,8 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         try {
             StrategyPlugin plugin = runtime.plugin;
             Map<String, Object> params = runtime.params;
+            QuantStrategy strategy = runtime.strategy;
+            QuantCredential credential = runtime.credential;
             ExchangeGateway.MarketEvent event = runtime.latestDecisionMarketEvent;
             entryEvaluationExecutor.execute(() -> {
                 RLock distributedLock = null;
@@ -2967,12 +2969,35 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                                 runtime.instance.getId(), runtime.symbol.getSymbol(), ex);
                         }
                     }
+                    EntryExposureSnapshot exposureSnapshot = EntryExposureSnapshot.notRequired();
+                    Integer maxOpenCount = strategy.getMaxOpenCount();
+                    if (evaluation.signal().isPresent() && maxOpenCount != null && maxOpenCount > 0) {
+                        try {
+                            Long openCount = runtimeLedgerMapper.countStrategyExposures(strategy.getId(), credential.getId());
+                            if (openCount == null) {
+                                throw new org.springframework.dao.DataRetrievalFailureException("无法获取策略敞口数量");
+                            }
+                            List<Map<String, Object>> exposures = null;
+                            if (openCount >= maxOpenCount) {
+                                try {
+                                    exposures = runtimeLedgerMapper.findStrategyExposures(strategy.getId(), credential.getId());
+                                } catch (RuntimeException ex) {
+                                    log.warn("策略最大持仓占用明细查询失败 instanceId={} strategyId={} credentialId={} error={}",
+                                        runtime.instance.getId(), strategy.getId(), credential.getId(), ex.getMessage());
+                                }
+                            }
+                            exposureSnapshot = new EntryExposureSnapshot(openCount, exposures, false);
+                        } catch (org.springframework.dao.DataAccessException ex) {
+                            exposureSnapshot = new EntryExposureSnapshot(null, null, true);
+                        }
+                    }
                     synchronized (runtime) {
                         if (runtime.closed || runtime.latestDecisionMarketEvent != event || runtime.params != params
-                            || runtime.plugin != plugin) {
+                            || runtime.plugin != plugin || runtime.strategy != strategy || runtime.credential != credential) {
                             return;
                         }
-                        evaluateEntryLocked(runtime, context, decisionMaSnapshot, evaluation, strategyEvaluationStartedAt, fillProjectionReady);
+                        evaluateEntryLocked(runtime, context, decisionMaSnapshot, evaluation, strategyEvaluationStartedAt,
+                            fillProjectionReady, exposureSnapshot);
                     }
                 } catch (RuntimeException ex) {
                     log.warn("策略插件开仓信号计算或派单任务失败 instanceId={} symbol={} errorType={}",
@@ -3009,7 +3034,8 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
 
     /** 开仓准入与派单仍由 Runtime 锁和派单锁保护；插件信号已在锁外计算。 */
     private void evaluateEntryLocked(ActiveRuntime runtime, StrategyContext context, EntryMaSnapshot decisionMaSnapshot,
-                                     EntryEvaluation evaluation, long strategyEvaluationStartedAt, boolean fillProjectionReady) {
+                                     EntryEvaluation evaluation, long strategyEvaluationStartedAt, boolean fillProjectionReady,
+                                     EntryExposureSnapshot exposureSnapshot) {
         if (runtime.closed) {
             return;
         }
@@ -3077,30 +3103,16 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
 
         Integer maxOpenCount = runtime.strategy.getMaxOpenCount();
         if (maxOpenCount != null && maxOpenCount > 0) {
-            Long openCount;
-            try {
-                // FIXED: 统计状态包含 OPEN_PENDING，避免并发下突破最大开仓数。
-                openCount = runtimeLedgerMapper.countStrategyExposures(runtime.strategy.getId(), runtime.credential.getId());
-                if (openCount == null) {
-                    throw new org.springframework.dao.DataRetrievalFailureException("无法获取策略敞口数量");
-                }
-            } catch (org.springframework.dao.DataAccessException ex) {
-                // 持仓事实不可读时必须停止本次开仓，不能在数据库连接异常期间放行交易。
+            if (exposureSnapshot.unavailable()) {
+                // 持仓事实不可读时必须停止本次开仓，不能因数据库暂时不可读而放行交易。
                 logEntryDecision(runtime, context, "POSITION_COUNT_UNAVAILABLE", "最大持仓数查询失败，禁止放行");
-                log.warn("策略开仓跳过：最大持仓数查询失败 instanceId={} symbol={} error={}", runtime.instance.getId(), runtime.symbol.getSymbol(), ex.getMessage());
+                log.warn("策略开仓跳过：最大持仓数查询失败 instanceId={} symbol={}", runtime.instance.getId(), runtime.symbol.getSymbol());
                 return;
             }
+            Long openCount = exposureSnapshot.openCount();
             if (openCount != null && openCount >= maxOpenCount) {
-                List<Map<String, Object>> exposures = null;
-                String reason = "达到策略最大持仓数";
-                try {
-                    exposures = runtimeLedgerMapper.findStrategyExposures(runtime.strategy.getId(), runtime.credential.getId());
-                    reason += formatStrategyExposureDetails(exposures);
-                } catch (RuntimeException ex) {
-                    reason += "；占用持仓明细查询失败";
-                    log.warn("策略最大持仓占用明细查询失败 instanceId={} strategyId={} credentialId={} error={}", runtime.instance.getId(),
-                        runtime.strategy.getId(), runtime.credential.getId(), ex.getMessage());
-                }
+                List<Map<String, Object>> exposures = exposureSnapshot.exposures();
+                String reason = "达到策略最大持仓数" + (exposures == null ? "；占用持仓明细查询失败" : formatStrategyExposureDetails(exposures));
                 logEntryDecision(runtime, context, "MAX_POSITIONS", reason);
                 log.warn("策略开仓跳过：达到最大持仓数 instanceId={} symbol={} openCount={} maxOpenCount={} reason={}", runtime.instance.getId(), runtime.symbol.getSymbol(), openCount, maxOpenCount, reason);
                 logExposureDiagnostic(runtime, openCount, maxOpenCount, exposures);
@@ -7394,6 +7406,12 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
             } catch (java.util.concurrent.CancellationException ex) {
                 throw ex;
             }
+        }
+    }
+
+    private record EntryExposureSnapshot(Long openCount, List<Map<String, Object>> exposures, boolean unavailable) {
+        private static EntryExposureSnapshot notRequired() {
+            return new EntryExposureSnapshot(null, null, false);
         }
     }
 
