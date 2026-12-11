@@ -46,6 +46,15 @@ public interface StrategyRuntimeExtension extends StrategyPlugin {
     }
 
     /**
+     * 在首次创建实例上下文前执行策略专属持久化事实恢复。实现必须幂等、不得重发 UNKNOWN 订单；
+     * 恢复无法确认时应保留阻断事实，由后续 inspectRuntimeAdmission 只读拒绝接管。
+     * 默认空实现，普通策略行为不变。
+     */
+    default void recoverBeforeAdmission(QuantStrategyInstance instance, QuantStrategy strategy,
+                                        Map<String, Object> params) {
+    }
+
+    /**
      * 在首次创建实例上下文前，由扩展提供自己的只读事实准入决策。
      * 默认扩展沿用公共交易开关；有策略专属恢复事实的扩展必须覆盖该方法。
      */
