@@ -74,6 +74,12 @@ class TradingReconciliationTransactionTest {
             fillCursors, fillCursorService, incomeCursors, incomeCursorService, tradeLedgerRecovery, historyLeases);
         when(historyLeases.acquire(anyLong(), anyString())).thenReturn(historyLease);
         when(fillJournal.retryPendingWithChanges(anyLong())).thenReturn(new StrategyFillJournalService.RetryResult(0, Set.of()));
+        var liveLease = mock(LiveUserStreamLeaseService.class);
+        doAnswer(invocation -> {
+            assertTrue(TransactionSynchronizationManager.isActualTransactionActive(), "LIVE lease row must be locked inside the position write transaction");
+            return null;
+        }).when(liveLease).lockCurrentEpoch(1L);
+        org.springframework.test.util.ReflectionTestUtils.setField(reconciliation, "liveUserStreamLeaseService", liveLease);
         org.springframework.test.util.ReflectionTestUtils.setField(reconciliation, "tradeHistoryMapper", tradeHistory);
         org.springframework.test.util.ReflectionTestUtils.setField(reconciliation, "tradeCycleProjectionService", tradeCycleProjection);
         return reconciliation;
@@ -105,6 +111,23 @@ class TradingReconciliationTransactionTest {
             assertTrue(TransactionSynchronizationManager.isActualTransactionActive(), "DB write not inside short transaction");
             return 1;
         }).when(accounts).insert(any(org.dromara.quant.account.domain.QuantAccountSnapshot.class));
+    }
+
+
+    @Test
+    void testnetPositionSnapshotDoesNotRequireLiveStreamLease() {
+        TradingReconciliationService reconciliation = service();
+        try {
+            var testnet = credential();
+            testnet.setRunMode("TESTNET");
+            assertDoesNotThrow(() -> org.springframework.test.util.ReflectionTestUtils.invokeMethod(
+                reconciliation, "lockLivePositionWriter", testnet));
+            var lease = (LiveUserStreamLeaseService) org.springframework.test.util.ReflectionTestUtils.getField(
+                reconciliation, "liveUserStreamLeaseService");
+            verifyNoInteractions(lease);
+        } finally {
+            reconciliation.shutdownPositionSnapshotRetries();
+        }
     }
 
     @Test
