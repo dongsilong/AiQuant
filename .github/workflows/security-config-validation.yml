@@ -8,6 +8,7 @@ on:
       - "ruoyi-extend/ruoyi-snailjob-server/**"
       - "pom.xml"
       - "script/docker/docker-compose.yml"
+      - "script/docker/redis/conf/redis.conf"
       - "script/docker/database.yml"
       - ".github/workflows/security-config-validation.yml"
   workflow_dispatch:
@@ -77,6 +78,7 @@ jobs:
       - name: Validate required Compose configuration
         env:
           MYSQL_ROOT_PASSWORD: ci-only-not-a-secret
+          MINIO_ROOT_USER: ci-minio-root
           MINIO_ROOT_PASSWORD: ci-only-not-a-secret
           SQLSERVER_SA_PASSWORD: ci-only-not-a-secret
           POSTGRES_PASSWORD: ci-only-not-a-secret
@@ -102,6 +104,16 @@ jobs:
           docker compose -f script/docker/database.yml config --quiet
           if grep -nE '^[[:space:]]*privileged:[[:space:]]*true' script/docker/docker-compose.yml script/docker/database.yml; then
             echo "Privileged containers are not allowed in the Compose definitions"
+            exit 1
+          fi
+          if grep -nE '^[[:space:]]*requirepass[[:space:]]+' script/docker/redis/conf/redis.conf; then
+            echo "Redis credentials must not be stored in the tracked configuration file"
+            exit 1
+          fi
+          grep -Fq -- '${REDIS_PASSWORD:?REDIS_PASSWORD must be set}' script/docker/docker-compose.yml
+          grep -Fq -- '${MINIO_ROOT_USER:?MINIO_ROOT_USER must be set}' script/docker/docker-compose.yml
+          if grep -nF 'MINIO_ROOT_USER: ruoyi' script/docker/docker-compose.yml; then
+            echo "MinIO root username must be supplied by deployment configuration"
             exit 1
           fi
           if grep -nF 'network_mode: "host"' script/docker/database.yml; then
