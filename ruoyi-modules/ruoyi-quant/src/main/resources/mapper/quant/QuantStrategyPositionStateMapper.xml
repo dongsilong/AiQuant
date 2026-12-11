@@ -3,6 +3,11 @@
 <mapper namespace="org.dromara.quant.runtime.mapper.QuantStrategyPositionStateMapper">
     <update id="updateMaximumReturnRate">
         <![CDATA[UPDATE quant_strategy_position_state SET maximum_return_rate = GREATEST(COALESCE(maximum_return_rate, 0), #{rate}), updated_at = CURRENT_TIMESTAMP(6) WHERE instance_id = #{instanceId} AND leg_key = #{legKey} AND position_id = #{positionId} AND position_cycle_key = #{cycleKey} AND status <> 'CLOSED']]></update>
+    <update id="freezeStopLossPrice" timeout="3"><![CDATA[UPDATE quant_strategy_position_state
+SET stop_loss_price=#{price}, updated_at=UTC_TIMESTAMP(6)
+WHERE instance_id=#{instanceId} AND leg_key=#{legKey}
+  AND position_id=#{positionId} AND position_cycle_key=#{cycleKey}
+  AND stop_loss_price IS NULL AND status <> 'CLOSED']]></update>
     <update id="updateExtrema" timeout="3"><![CDATA[UPDATE quant_strategy_position_state
 SET highest_price_since_entry = CASE
         WHEN #{highestPrice} IS NULL THEN highest_price_since_entry
