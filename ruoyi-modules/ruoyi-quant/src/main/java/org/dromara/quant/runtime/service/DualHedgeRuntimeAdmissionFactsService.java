@@ -74,11 +74,13 @@ public class DualHedgeRuntimeAdmissionFactsService {
         Classification classification;
         if (conflict) {
             classification = Classification.CONFLICT;
+        } else if (hasOpenPosition(longPosition) || hasOpenPosition(shortPosition)) {
+            // 已确认持仓必须继续进入保护管理；另一腿的 UNKNOWN/未完成事实仍阻止新开仓。
+            classification = Classification.POSITION_MANAGEMENT_REQUIRED;
         } else if (requiresRecovery(longPosition) || requiresRecovery(shortPosition)
             || !executions.isEmpty() || hasUnresolvedRound(rounds)) {
             classification = Classification.RECOVERY_REQUIRED;
-        } else if (hasOpenPosition(longPosition) || hasOpenPosition(shortPosition)
-            || !rounds.isEmpty()) {
+        } else if (!rounds.isEmpty()) {
             classification = Classification.POSITION_MANAGEMENT_REQUIRED;
         } else {
             classification = Classification.CLEAR;
