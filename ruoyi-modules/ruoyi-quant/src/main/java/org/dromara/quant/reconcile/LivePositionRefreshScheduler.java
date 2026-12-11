@@ -32,11 +32,11 @@ public class LivePositionRefreshScheduler {
             if (!"LIVE".equalsIgnoreCase(credential.getRunMode())) {
                 continue;
             }
-            if (!leaseService.ownsCurrentLease(credential.getId())) {
-                log.debug("当前节点未持有 LIVE 用户数据流租约，跳过持仓心跳 credentialId={}", credential.getId());
-                continue;
-            }
             try {
+                if (!leaseService.ownsCurrentLease(credential.getId())) {
+                    log.debug("当前节点未持有 LIVE 用户数据流租约，跳过持仓心跳 credentialId={}", credential.getId());
+                    continue;
+                }
                 reconciliation.refreshPositionsOnly(credential);
             } catch (TradingReconciliationService.SnapshotSupersededException ex) {
                 // 新事件已使旧 REST 结果失效；事件刷新器和下一轮心跳会重新取证，不放宽新鲜度门禁。
