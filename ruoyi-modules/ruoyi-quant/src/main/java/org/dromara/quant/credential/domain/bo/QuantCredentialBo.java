@@ -4,6 +4,7 @@ import io.github.linpeilie.annotations.AutoMapper;
 
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Null;
 
 import lombok.Data;
 
@@ -36,6 +37,7 @@ public class QuantCredentialBo implements Serializable {
      * 用户主键。
      */
     @NotNull(message = "所属用户不能为空", groups = AddGroup.class)
+    @Null(message = "普通编辑不能修改凭证所属用户", groups = EditGroup.class)
     private Long userId;
 
     /**
