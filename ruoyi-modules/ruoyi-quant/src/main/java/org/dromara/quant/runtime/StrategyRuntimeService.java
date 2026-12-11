@@ -1782,33 +1782,49 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
      * 为斜率面板持续采集 1 分钟均线行情；开仓是否使用均线过滤仍由 entryMaDirectionFilterEnabled 单独控制。
      */
     private void configureEntryMaMarket(ActiveRuntime runtime) {
+        boolean required;
+        AutoCloseable staleSubscription = null;
         synchronized (runtime) {
-            boolean required = runtime.plugin.requiredAdditionalMarketIntervals(runtime.params).contains("1m");
+            required = runtime.plugin.requiredAdditionalMarketIntervals(runtime.params).contains("1m");
             runtime.entryMaEnabled = required;
             if (!required) {
-                if (runtime.entryMaSubscription != null) {
-                    try {
-                        runtime.entryMaSubscription.close();
-                    } catch (Exception ignored) {
-                    }
-                    runtime.entryMaSubscription = null;
-                }
+                staleSubscription = runtime.entryMaSubscription;
+                runtime.entryMaSubscription = null;
                 runtime.entryMa.clear();
+            } else if (runtime.entryMaSubscription != null) {
                 return;
             }
-            if (runtime.entryMaSubscription == null) {
-                runtime.entryMaSubscription = marketStreamHub.subscribe(runtime.credential.getRunMode(), runtime.symbol.getSymbol(), "1m",
-                    event -> onEntryMaMarketEvent(runtime, event), ready -> {
-                        // Hub 仅在历史恢复完成且当前K线与MARK通过新鲜度校验后才报告健康；
-                        // 该握手也可补足订阅队列中被旧连接代次丢弃的KLINE_READY通知。
-                        if (ready) {
-                            runtime.entryMa.setHistoryReady(true);
-                        }
-                    }, event -> event != null && ("KLINE".equalsIgnoreCase(event.type()) || "MARK".equalsIgnoreCase(event.type())
-                        || "KLINE_READY".equals(event.type()) || "CONNECTED".equals(event.type())
-                        || "CONNECTING".equals(event.type()) || "DISCONNECTED".equals(event.type())
-                        || "ERROR".equals(event.type())));
+        }
+        if (staleSubscription != null) {
+            try {
+                staleSubscription.close();
+            } catch (Exception ignored) {
             }
+        }
+        if (!required) {
+            return;
+        }
+
+        AutoCloseable subscription = marketStreamHub.subscribe(runtime.credential.getRunMode(), runtime.symbol.getSymbol(), "1m",
+            event -> onEntryMaMarketEvent(runtime, event), ready -> {
+                // Hub 仅在历史恢复完成且当前K线与MARK通过新鲜度校验后才报告健康；
+                // 该握手也可补足订阅队列中被旧连接代次丢弃的KLINE_READY通知。
+                if (ready) {
+                    runtime.entryMa.setHistoryReady(true);
+                }
+            }, event -> event != null && ("KLINE".equalsIgnoreCase(event.type()) || "MARK".equalsIgnoreCase(event.type())
+                || "KLINE_READY".equals(event.type()) || "CONNECTED".equals(event.type())
+                || "CONNECTING".equals(event.type()) || "DISCONNECTED".equals(event.type())
+                || "ERROR".equals(event.type())));
+        synchronized (runtime) {
+            if (!runtime.closed && runtime.entryMaEnabled && runtime.entryMaSubscription == null) {
+                runtime.entryMaSubscription = subscription;
+                return;
+            }
+        }
+        try {
+            subscription.close();
+        } catch (Exception ignored) {
         }
     }
 
