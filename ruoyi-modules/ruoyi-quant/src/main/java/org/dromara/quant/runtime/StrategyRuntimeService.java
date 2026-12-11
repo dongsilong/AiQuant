@@ -4197,7 +4197,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                 decisionLogs.record(snapshot.event());
             } catch (RuntimeException ex) {
                 log.warn("持仓减少事实已确认，但决策日志提交失败 instanceId={} eventKey={}",
-                    runtime.instance.getId(), snapshot.event().getEventKey(), ex);
+                    runtime.instance.getId(), snapshot.event().eventKey(), ex);
             }
         }
     }
