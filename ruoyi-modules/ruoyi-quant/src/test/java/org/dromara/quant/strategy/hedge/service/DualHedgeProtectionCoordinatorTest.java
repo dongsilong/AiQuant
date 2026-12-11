@@ -42,6 +42,34 @@ class DualHedgeProtectionCoordinatorTest {
         verifyNoInteractions(stateService);
     }
 
+
+    @Test
+    void managesOnlyTheRemainingOpenLegOfADegradedRound() {
+        var shortPosition = position(12L, "SHORT");
+        when(resolver.requireProtectionPosition(1L, "SHORT")).thenReturn(
+            new DualHedgeProtectionPositionResolver.ProtectionPosition(22L, shortPosition, new BigDecimal("0.04")));
+        when(protectionService.isHardStopWorking(3L, shortPosition)).thenReturn(true);
+
+        assertTrue(coordinator.ensureHardStop(1L, "SHORT", true));
+
+        verify(protectionService).ensureMarginHardStop(3L, shortPosition, new BigDecimal("0.04"), true);
+        verify(stateService).updateProtectionRecoveryState(22L, false, false);
+        verify(resolver, never()).requireProtectionPosition(1L, "LONG");
+    }
+
+    @Test
+    void keepsOnlyTheManagedLegBlockedWhenItsHardStopCannotBeConfirmed() {
+        var shortPosition = position(12L, "SHORT");
+        when(resolver.requireProtectionPosition(1L, "SHORT")).thenReturn(
+            new DualHedgeProtectionPositionResolver.ProtectionPosition(22L, shortPosition, new BigDecimal("0.04")));
+        when(protectionService.isHardStopWorking(3L, shortPosition)).thenReturn(false);
+
+        assertThrows(IllegalStateException.class, () -> coordinator.ensureHardStop(1L, "SHORT", true));
+
+        verify(stateService).updateProtectionRecoveryState(22L, true, false);
+        verify(resolver, never()).requireProtectionPosition(1L, "LONG");
+    }
+
     @Test
     void keepsRoundBlockedWhenLongProtectionIsNotConfirmed() {
         var longPosition = position(11L, "LONG");
