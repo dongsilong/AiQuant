@@ -2,6 +2,9 @@ package org.dromara.quant.strategy.hedge.service;
 
 import org.dromara.quant.market.AccountBalanceCache;
 import org.dromara.quant.market.AccountBalanceSnapshot;
+import org.dromara.quant.market.AccountPositionCache;
+import org.dromara.quant.execution.TradingPreparationService;
+import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.strategy.domain.QuantStrategy;
 import org.dromara.quant.strategy.domain.QuantStrategyInstance;
 import org.dromara.quant.strategy.domain.QuantStrategySymbol;
@@ -24,15 +27,17 @@ import static org.mockito.Mockito.*;
 @Tag("dev")
 class DualHedgeEntryRoundFactoryTest {
     private final AccountBalanceCache balances = mock(AccountBalanceCache.class);
+    private final AccountPositionCache positions = mock(AccountPositionCache.class);
     private final QuantStrategyHedgeRoundService rounds = mock(QuantStrategyHedgeRoundService.class);
-    private final DualHedgeEntryRoundFactory factory = new DualHedgeEntryRoundFactory(balances, rounds);
+    private final DualHedgeEntryRoundFactory factory = new DualHedgeEntryRoundFactory(balances, positions, rounds);
 
     @Test
     void createsBothLegTargetsFromOneFreshEquityAndMarketSnapshot() {
         when(balances.requireSnapshotView(3L)).thenReturn(balanceView(new BigDecimal("10000"), 1L));
+        when(positions.requireSnapshotView(3L)).thenReturn(positionView(1L));
         when(rounds.create(any())).thenAnswer(call -> call.getArgument(0));
 
-        QuantStrategyHedgeRound round = factory.create(strategy(), instance(), strategySymbol(), signal(),
+        QuantStrategyHedgeRound round = factory.create(strategy(), instance(), strategySymbol(), prepared(), signal(),
             Map.of("marginRatio", new BigDecimal("0.10")));
 
         assertEquals(new BigDecimal("10000.0000000000000000"), round.getEntryEquitySnapshot());
@@ -93,7 +98,7 @@ class DualHedgeEntryRoundFactoryTest {
             stale.evaluation());
 
         assertThrows(IllegalArgumentException.class,
-            () -> factory.create(strategy(), instance(), strategySymbol(), invalid, Map.of()));
+            () -> factory.create(strategy(), instance(), strategySymbol(), prepared(), invalid, Map.of()));
         verifyNoInteractions(balances, rounds);
     }
 
@@ -103,10 +108,23 @@ class DualHedgeEntryRoundFactoryTest {
         var original = balanceView(new BigDecimal("10000"), 1L);
         var changed = balanceView(new BigDecimal("9000"), 2L);
         when(balances.requireSnapshotView(3L)).thenReturn(original, changed);
+        when(positions.requireSnapshotView(3L)).thenReturn(positionView(1L));
 
         assertThrows(IllegalStateException.class,
             () -> factory.create(strategy(), instance(), strategySymbol(), signal(), Map.of()));
         verifyNoInteractions(rounds);
+    }
+
+    private AccountPositionCache.SnapshotView positionView(long revision) {
+        return new AccountPositionCache.SnapshotView(java.util.List.of(), System.nanoTime(), revision, 0L);
+    }
+
+    private TradingPreparationService.Prepared prepared() {
+        var rule = new ExchangeGateway.SymbolRule("BTCUSDT", "USDT", 2, 3,
+            new BigDecimal("0.01"), new BigDecimal("0.001"), new BigDecimal("0.001"),
+            new BigDecimal("5"), "TRADING");
+        return new TradingPreparationService.Prepared(new ExchangeGateway.PositionMode(true), rule,
+            System.nanoTime() + TimeUnit.SECONDS.toNanos(60));
     }
 
     private AccountBalanceCache.SnapshotView balanceView(BigDecimal equity, long revision) {
