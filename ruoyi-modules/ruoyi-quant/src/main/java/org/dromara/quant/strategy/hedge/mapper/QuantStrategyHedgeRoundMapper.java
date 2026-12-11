@@ -57,6 +57,14 @@ public interface QuantStrategyHedgeRoundMapper extends BaseMapper<QuantStrategyH
         """)
     java.util.List<QuantStrategyHedgeRound> findUnfinishedByInstance(@Param("instanceId") Long instanceId);
 
+    /** 查询仍有未完成双腿轮次的实例；供Runtime进程重启后重新发现持仓管理责任。 */
+    @Select("""
+        SELECT DISTINCT instance_id FROM quant_strategy_hedge_round
+        WHERE status IN ('SIGNAL_READY', 'OPENING', 'DEGRADED', 'OPEN', 'CLOSING')
+          AND instance_id IS NOT NULL
+        """)
+    java.util.Set<Long> findUnresolvedInstanceIds();
+
     @Update("""
         UPDATE quant_strategy_hedge_round
         SET long_order_id = #{orderId}, version = version + 1, updated_at = #{updatedAt}
