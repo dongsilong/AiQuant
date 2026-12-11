@@ -29,8 +29,7 @@ class DualHedgeEntryRoundFactoryTest {
 
     @Test
     void createsBothLegTargetsFromOneFreshEquityAndMarketSnapshot() {
-        when(balances.requireSnapshot(3L)).thenReturn(new AccountBalanceSnapshot(
-            3L, new BigDecimal("5000"), new BigDecimal("10000"), Set.of(), System.nanoTime() + TimeUnit.SECONDS.toNanos(30)));
+        when(balances.requireSnapshotView(3L)).thenReturn(balanceView(new BigDecimal("10000"), 1L));
         when(rounds.create(any())).thenAnswer(call -> call.getArgument(0));
 
         QuantStrategyHedgeRound round = factory.create(strategy(), instance(), strategySymbol(), signal(),
@@ -54,14 +53,13 @@ class DualHedgeEntryRoundFactoryTest {
         assertEquals(35, round.getShortClientOrderId().length());
         assertTrue(round.getLongClientOrderId().matches("DHL[0-9a-f]{32}"));
         assertTrue(round.getShortClientOrderId().matches("DHS[0-9a-f]{32}"));
-        verify(balances).requireSnapshot(3L);
+        verify(balances, times(2)).requireSnapshotView(3L);
         verify(rounds).create(any());
     }
 
     @Test
     void sameInstanceSymbolAndKlineProduceStableRoundIdentity() {
-        when(balances.requireSnapshot(3L)).thenReturn(new AccountBalanceSnapshot(
-            3L, new BigDecimal("5000"), new BigDecimal("10000"), Set.of(), System.nanoTime() + TimeUnit.SECONDS.toNanos(30)));
+        when(balances.requireSnapshotView(3L)).thenReturn(balanceView(new BigDecimal("10000"), 1L));
         when(rounds.create(any())).thenAnswer(call -> call.getArgument(0));
 
         var first = factory.create(strategy(), instance(), strategySymbol(), signal(), Map.of());
@@ -77,8 +75,7 @@ class DualHedgeEntryRoundFactoryTest {
 
     @Test
     void missingEquityDoesNotFallBackToWalletOrAvailableBalance() {
-        when(balances.requireSnapshot(3L)).thenReturn(new AccountBalanceSnapshot(
-            3L, new BigDecimal("5000"), null, Set.of(), System.nanoTime() + TimeUnit.SECONDS.toNanos(30)));
+        when(balances.requireSnapshotView(3L)).thenReturn(balanceView(null, 1L));
 
         assertThrows(IllegalStateException.class,
             () -> factory.create(strategy(), instance(), strategySymbol(), signal(), Map.of()));
@@ -98,6 +95,24 @@ class DualHedgeEntryRoundFactoryTest {
         assertThrows(IllegalArgumentException.class,
             () -> factory.create(strategy(), instance(), strategySymbol(), invalid, Map.of()));
         verifyNoInteractions(balances, rounds);
+    }
+
+
+    @Test
+    void changedBalanceSnapshotDuringRoundConstructionRejectsPersistence() {
+        var original = balanceView(new BigDecimal("10000"), 1L);
+        var changed = balanceView(new BigDecimal("9000"), 2L);
+        when(balances.requireSnapshotView(3L)).thenReturn(original, changed);
+
+        assertThrows(IllegalStateException.class,
+            () -> factory.create(strategy(), instance(), strategySymbol(), signal(), Map.of()));
+        verifyNoInteractions(rounds);
+    }
+
+    private AccountBalanceCache.SnapshotView balanceView(BigDecimal equity, long revision) {
+        var snapshot = new AccountBalanceSnapshot(3L, new BigDecimal("5000"), equity, Set.of(),
+            System.nanoTime() + TimeUnit.SECONDS.toNanos(30));
+        return new AccountBalanceCache.SnapshotView(snapshot, revision, 0L, System.nanoTime());
     }
 
     private QuantStrategy strategy() {
