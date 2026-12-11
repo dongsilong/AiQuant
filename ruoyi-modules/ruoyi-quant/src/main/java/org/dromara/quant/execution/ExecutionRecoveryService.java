@@ -10,6 +10,8 @@ import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.exchange.ExchangeHistoryCollector;
 import org.dromara.quant.execution.domain.QuantExecutionRecord;
 import org.dromara.quant.execution.mapper.QuantExecutionRecordMapper;
+import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
+import org.dromara.quant.runtime.mapper.QuantStrategyPositionStateMapper;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
@@ -54,6 +56,8 @@ public class ExecutionRecoveryService {
     private volatile LiveOrderDispatcher liveOrderDispatcher;
     private volatile StrategyOrderCrashRecoveryService crashRecovery;
     private volatile org.dromara.quant.paper.PaperTradingService paperTradingService;
+    private volatile StrategyOrderIntentMapper strategyOrderIntentMapper;
+    private volatile QuantStrategyPositionStateMapper positionStateMapper;
 
     @Autowired
     public void setCrashRecovery(StrategyOrderCrashRecoveryService recovery) {
@@ -63,6 +67,16 @@ public class ExecutionRecoveryService {
     @Autowired
     public void setPaperTradingService(org.dromara.quant.paper.PaperTradingService service) {
         this.paperTradingService = java.util.Objects.requireNonNull(service);
+    }
+
+    @Autowired
+    public void setStrategyOrderIntentMapper(StrategyOrderIntentMapper mapper) {
+        this.strategyOrderIntentMapper = java.util.Objects.requireNonNull(mapper);
+    }
+
+    @Autowired
+    public void setPositionStateMapper(QuantStrategyPositionStateMapper mapper) {
+        this.positionStateMapper = java.util.Objects.requireNonNull(mapper);
     }
 
     /**
@@ -155,6 +169,7 @@ public class ExecutionRecoveryService {
                 }
                 // 每 5 次恢复尝试补查一次历史订单。策略 OPEN 的未执行判定必须使用可证明分页完整的历史接口。
                 boolean historyAbsenceVerified = false;
+                boolean closeHistoryAbsenceVerified = false;
                 if (exact == null && !exactLookupFailed && record.getCreatedAt() != null
                     && record.getRecoveryAttempts() != null && record.getRecoveryAttempts() % 5 == 0
                     && (record.getClientOrderId() != null || record.getExchangeOrderId() != null)) {
@@ -207,6 +222,8 @@ public class ExecutionRecoveryService {
                                     record.getId(), record.getCredentialId(), record.getSymbol(), exact.orderId(), exact.status());
                             } else if (verifyOpenAbsence) {
                                 historyAbsenceVerified = true;
+                            } else if (verifyCloseOrderHistory) {
+                                closeHistoryAbsenceVerified = true;
                             }
                         } catch (RuntimeException historyFailure) {
                             log.warn("Binance 历史订单恢复查询未能证明完整，继续保持未确认状态 executionId={} credentialId={} symbol={} errorType={}",
@@ -273,7 +290,32 @@ public class ExecutionRecoveryService {
                     releaseRecoveredTicket(credential, record, matched);
                 } else if (record.getCreatedAt() != null
                     && Duration.between(record.getCreatedAt(), LocalDateTime.now(ZoneOffset.UTC)).getSeconds() >= 90) {
-                    if (historyAbsenceVerified && "OPEN".equalsIgnoreCase(record.getOperationType())
+                    if (closeHistoryAbsenceVerified && "CLOSE".equalsIgnoreCase(record.getOperationType())
+                        && record.getStrategyId() != null && record.getStrategyInstanceId() != null
+                        && record.getPositionId() != null && record.getPositionCycleKey() != null
+                        && record.getExchangeOrderId() == null && record.getClientOrderId() != null
+                        && verifyCloseAbsenceFacts(record, c, exchangeNowFor(record, credential))) {
+                        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
+                        String absenceReason = "交易所精确订单、活动订单、完整历史、成交历史及原持仓腿数量均确认 CLOSE 未执行";
+                        boolean finalized;
+                        if (recordService.hasVerifiedAbsenceMatured(record, now) && "LIVE".equalsIgnoreCase(credential.getRunMode())) {
+                            MapCloseIdentity identity = closeIdentity(record);
+                            finalized = identity != null && liveOrderDispatcher != null && liveOrderDispatcher.verifiedCloseNotExecuted(
+                                record.getCredentialId(), record.getSymbol(), record.getIdempotencyKey(),
+                                record.getClientOrderId(), record.getStrategyInstanceId(), record.getPositionId(),
+                                identity.legKey(), record.getPositionCycleKey(),
+                                () -> recordService.recordVerifiedCloseAbsence(record, absenceReason, now));
+                            if (!finalized) {
+                                throw new IllegalStateException("已核实 CLOSE 未执行，但 LIVE 派发票据、持仓腿或执行状态无法原子终结");
+                            }
+                        } else {
+                            finalized = recordService.recordVerifiedCloseAbsence(record, absenceReason, now);
+                        }
+                        if (finalized) {
+                            log.info("CLOSE 执行已通过两次完整交易所核验确认未执行 executionId={} credentialId={} symbol={} positionId={}",
+                                record.getId(), record.getCredentialId(), record.getSymbol(), record.getPositionId());
+                        }
+                    } else if (historyAbsenceVerified && "OPEN".equalsIgnoreCase(record.getOperationType())
                         && record.getStrategyId() != null && record.getStrategyInstanceId() != null
                         && record.getExchangeOrderId() == null && record.getClientOrderId() != null) {
                         LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
@@ -306,6 +348,111 @@ public class ExecutionRecoveryService {
             }
         }
         recoverStrandedFinalizedDispatches();
+    }
+
+    private Instant exchangeNowFor(QuantExecutionRecord record, QuantCredential credential) {
+        return Instant.now().plusMillis(gateway.exchangeTimeOffsetMillis(credential.getRunMode()));
+    }
+
+    private MapCloseIdentity closeIdentity(QuantExecutionRecord record) {
+        if (strategyOrderIntentMapper == null || positionStateMapper == null) {
+            return null;
+        }
+        java.util.Map<String, Object> intent = strategyOrderIntentMapper.pending(record.getCredentialId(), record.getIdempotencyKey());
+        if (intent == null
+            || !record.getSymbol().equalsIgnoreCase(String.valueOf(intentValue(intent, "symbol")))
+            || !"CLOSE".equalsIgnoreCase(String.valueOf(intentValue(intent, "operation_type")))
+            || !record.getStrategyId().equals(longValue(intentValue(intent, "strategy_id")))
+            || !record.getStrategyInstanceId().equals(longValue(intentValue(intent, "strategy_instance_id")))
+            || !record.getClientOrderId().equals(String.valueOf(intentValue(intent, "client_order_id")))
+            || !record.getPositionCycleKey().equals(String.valueOf(intentValue(intent, "position_cycle_key")))) {
+            return null;
+        }
+        Object sideValue = intentValue(intent, "position_side");
+        String legKey = sideValue == null ? null : sideValue.toString().toUpperCase(java.util.Locale.ROOT);
+        if (!java.util.Set.of("LONG", "SHORT").contains(legKey)) {
+            return null;
+        }
+        List<QuantStrategyPositionState> states = positionStateMapper.selectList(
+            new LambdaQueryWrapper<QuantStrategyPositionState>()
+                .eq(QuantStrategyPositionState::getInstanceId, record.getStrategyInstanceId())
+                .eq(QuantStrategyPositionState::getLegKey, legKey)
+                .eq(QuantStrategyPositionState::getPositionId, record.getPositionId())
+                .eq(QuantStrategyPositionState::getPositionCycleKey, record.getPositionCycleKey())
+                .eq(QuantStrategyPositionState::getStatus, "EXIT_PENDING")
+                .eq(QuantStrategyPositionState::getPendingAction, "CLOSE")
+                .eq(QuantStrategyPositionState::getPendingIdempotencyKey, record.getIdempotencyKey())
+                .eq(QuantStrategyPositionState::getPendingClientOrderId, record.getClientOrderId()));
+        if (states == null || states.size() != 1) {
+            return null;
+        }
+        QuantStrategyPositionState state = states.getFirst();
+        if (state.getPositionQty() == null || state.getPositionQty().signum() <= 0
+            || record.getTargetQuantity() == null || record.getTargetQuantity().signum() <= 0
+            || record.getTargetQuantity().compareTo(state.getPositionQty()) > 0) {
+            return null;
+        }
+        return new MapCloseIdentity(legKey, state.getPositionQty());
+    }
+
+    private boolean verifyCloseAbsenceFacts(QuantExecutionRecord record, ExchangeGateway.Credential credential, Instant exchangeNow) {
+        MapCloseIdentity identity = closeIdentity(record);
+        if (identity == null) {
+            return false;
+        }
+        Instant from = record.getCreatedAt().toInstant(ZoneOffset.UTC).minus(Duration.ofMinutes(1));
+        if (from.isAfter(exchangeNow)) {
+            return false;
+        }
+        List<ExchangeGateway.TradeSnapshot> trades = gateway.queryTrades(credential, record.getSymbol(),
+            new ExchangeGateway.TimeRange(from, exchangeNow));
+        if (trades == null || trades.stream().anyMatch(trade -> trade == null
+            || trade.tradeId() == null || trade.tradeId() <= 0
+            || trade.orderId() == null || trade.orderId() <= 0
+            || trade.symbol() == null || !record.getSymbol().equalsIgnoreCase(trade.symbol())
+            || trade.quantity() == null || trade.quantity().signum() <= 0
+            || trade.time() == null || trade.time().isBefore(from) || trade.time().isAfter(exchangeNow)
+            || trade.positionSide() == null
+            || !java.util.Set.of("LONG", "SHORT").contains(trade.positionSide().toUpperCase(java.util.Locale.ROOT)))) {
+            return false;
+        }
+        if (trades.stream().anyMatch(trade -> identity.legKey().equalsIgnoreCase(trade.positionSide()))) {
+            return false;
+        }
+        List<ExchangeGateway.PositionSnapshot> positions = gateway.queryPositions(credential, record.getSymbol());
+        if (positions == null || positions.stream().anyMatch(position -> position == null
+            || position.symbol() == null || !record.getSymbol().equalsIgnoreCase(position.symbol())
+            || position.side() == null || position.quantity() == null)) {
+            return false;
+        }
+        List<ExchangeGateway.PositionSnapshot> legPositions = positions.stream()
+            .filter(position -> identity.legKey().equalsIgnoreCase(position.side())).toList();
+        return legPositions.size() == 1
+            && legPositions.getFirst().quantity().abs().compareTo(identity.originalQuantity()) == 0;
+    }
+
+    private static Object intentValue(java.util.Map<String, Object> values, String name) {
+        String normalized = name.replace("_", "");
+        return values.entrySet().stream()
+            .filter(entry -> entry.getKey().replace("_", "").equalsIgnoreCase(normalized))
+            .map(java.util.Map.Entry::getValue).findFirst().orElse(null);
+    }
+
+    private static Long longValue(Object value) {
+        if (value instanceof Number number) {
+            return number.longValue();
+        }
+        if (value == null) {
+            return null;
+        }
+        try {
+            return Long.valueOf(value.toString());
+        } catch (NumberFormatException ex) {
+            return null;
+        }
+    }
+
+    private record MapCloseIdentity(String legKey, java.math.BigDecimal originalQuantity) {
     }
 
     /**
