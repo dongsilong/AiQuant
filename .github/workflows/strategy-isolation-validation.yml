@@ -151,6 +151,7 @@ jobs:
           SQL
           awk '/^CREATE TABLE `quant_execution_record`/ { copying=1 } copying { print } copying && /ROW_FORMAT = DYNAMIC;/ { found=1; exit } END { if (!found) exit 1 }' script/sql/quant/quant_db_表结构.sql | mysql --host=127.0.0.1 --user=root quantdb
           awk '/^CREATE TABLE `quant_open_capacity`/ { copying=1 } copying { print } copying && /ROW_FORMAT = DYNAMIC;/ { found=1; exit } END { if (!found) exit 1 }' script/sql/quant/quant_db_表结构.sql | mysql --host=127.0.0.1 --user=root quantdb
+          awk '/^CREATE TABLE `quant_risk_config`/ { copying=1 } copying { print } copying && /ROW_FORMAT = DYNAMIC;/ { found=1; exit } END { if (!found) exit 1 }' script/sql/quant/quant_db_表结构.sql | mysql --host=127.0.0.1 --user=root quantdb
           awk '/^CREATE TABLE `quant_strategy`/ { copying=1 } copying { print } copying && /ROW_FORMAT = DYNAMIC;/ { found=1; exit } END { if (!found) exit 1 }' script/sql/quant/quant_db_表结构.sql | mysql --host=127.0.0.1 --user=root quantdb
           mysql --host=127.0.0.1 --user=root quantdb < script/sql/quant/V20261209_04__strategy_position_state_leg_key.sql
           mysql --host=127.0.0.1 --user=root quantdb < script/sql/quant/V20261209_05__strategy_fill_order_lookup_index.sql
