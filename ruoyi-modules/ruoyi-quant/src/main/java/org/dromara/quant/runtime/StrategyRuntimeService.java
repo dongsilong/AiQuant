@@ -7323,7 +7323,8 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                     return false;
                 }
                 boolean exchangeFlat = snapshots != null && !snapshots.isEmpty() && snapshots.stream()
-                    .allMatch(snapshot -> snapshot != null && snapshot.quantity() != null && snapshot.quantity().signum() == 0);
+                    .allMatch(snapshot -> snapshot != null && runtime.symbol.getSymbol().equalsIgnoreCase(snapshot.symbol())
+                        && snapshot.quantity() != null && snapshot.quantity().signum() == 0);
                 if (!exchangeFlat) {
                     synchronized (runtime) {
                         if (runtime.state == state && runtime.position == null
