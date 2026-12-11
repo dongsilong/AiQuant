@@ -100,3 +100,8 @@ jobs:
         run: |
           docker compose -f script/docker/docker-compose.yml config --quiet
           docker compose -f script/docker/database.yml config --quiet
+          if grep -nE '^[[:space:]]*privileged:[[:space:]]*true([[:space:]]*(#.*)?)?
+ script/docker/docker-compose.yml script/docker/database.yml; then
+            echo "Privileged containers are not allowed in the Compose definitions"
+            exit 1
+          fi
