@@ -7598,7 +7598,7 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
     private void syncPluginProtections(ActiveRuntime runtime, StrategyContext context, QuantStrategyPositionState expectedState,
                                        Long expectedPositionId, String expectedCycleKey) {
         synchronized (runtime) {
-            if (runtime.closed || runtime.position == null || runtime.state == null || runtime.hasPendingAction()
+            if (runtime.closed || runtime.closing || runtime.position == null || runtime.state == null || runtime.hasPendingAction()
                 || expectedState != null && (runtime.state != expectedState || !Objects.equals(runtime.position.getId(), expectedPositionId)
                     || !Objects.equals(runtime.state.getPositionCycleKey(), expectedCycleKey))
                 || runtime.position.getQuantity() == null || runtime.position.getQuantity().signum() <= 0) {
@@ -7619,7 +7619,7 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
     }
 
     private void drainProtectionEvaluations(ActiveRuntime runtime) {
-        while (!runtime.closed) {
+        while (!runtime.closed && !runtime.closing) {
             ProtectionEvaluationRequest request = runtime.latestProtectionEvaluation.getAndSet(null);
             if (request == null) {
                 runtime.protectionEvaluationPending.set(false);
@@ -7643,7 +7643,7 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
     private void evaluateProtectionRequest(ActiveRuntime runtime, ProtectionEvaluationRequest request) {
         ProtectionEvaluationSnapshot snapshot;
         synchronized (runtime) {
-            if (runtime.closed || runtime.position == null || runtime.state == null || runtime.hasPendingAction()
+            if (runtime.closed || runtime.closing || runtime.position == null || runtime.state == null || runtime.hasPendingAction()
                 || request.expectedState() != null && (runtime.state != request.expectedState()
                     || !Objects.equals(runtime.position.getId(), request.expectedPositionId())
                     || !Objects.equals(runtime.state.getPositionCycleKey(), request.expectedCycleKey()))
@@ -7667,7 +7667,7 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                 .sorted().collect(java.util.stream.Collectors.joining("|"));
         long now = System.nanoTime();
         synchronized (runtime) {
-            if (runtime.closed || runtime.state != snapshot.state() || runtime.plugin != snapshot.plugin()
+            if (runtime.closed || runtime.closing || runtime.state != snapshot.state() || runtime.plugin != snapshot.plugin()
                 || runtime.position == null || !Objects.equals(runtime.position.getId(), snapshot.positionId())
                 || !Objects.equals(runtime.state.getPositionCycleKey(), snapshot.cycleKey()) || runtime.hasPendingAction()) {
                 return;
