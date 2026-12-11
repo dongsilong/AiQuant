@@ -3530,8 +3530,9 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         }
 
         OpenRequestOutcome outcome = dispatchOpenRequest(dispatch);
+        OpenFillFacts fillFacts = collectOpenFillFacts(dispatch, outcome);
         synchronized (runtime) {
-            completePendingOpenDispatchLocked(dispatch, outcome);
+            completePendingOpenDispatchLocked(dispatch, outcome, fillFacts);
         }
     }
 
@@ -3712,8 +3713,45 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         }
     }
 
+    /**
+     * 查询新开仓持仓及成交事实；REST、数据库和订单查询均不持有 Runtime monitor。
+     */
+    private OpenFillFacts collectOpenFillFacts(PendingOpenDispatch dispatch, OpenRequestOutcome outcome) {
+        if (outcome.failure() != null) {
+            return new OpenFillFacts(null, null, false, outcome.failure());
+        }
+        ActiveRuntime runtime = dispatch.runtime();
+        ExecutionResult executionResult = outcome.executionResult();
+        boolean orderBound = false;
+        QuantPosition position = null;
+        ExchangeGateway.OrderSnapshot filledOpen = null;
+        try {
+            entryGuardService.bindOrder(runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(),
+                dispatch.klineOpenTime(), executionResult.orderId());
+            orderBound = true;
+            if (dispatch.paper()) {
+                position = paperTradingService.recordOpenFill(runtime.credential.getId(), dispatch.idempotencyKey(),
+                    runtime.symbol.getSymbol(), dispatch.direction(), dispatch.quantity(), dispatch.context().currentPrice(),
+                    dispatch.leverage());
+            } else {
+                position = loadPosition(runtime.credential, runtime.symbol.getSymbol(), executionService.toCredential(runtime.credential));
+                if (position != null) {
+                    filledOpen = gateway.queryOrder(executionService.toCredential(runtime.credential), runtime.symbol.getSymbol(),
+                        executionResult.orderId(), executionResult.clientOrderId());
+                    // 主动查询取得的订单事实也必须入日志，不能只依赖私有流或异常恢复补记成交。
+                    if (decisionLogs != null && filledOpen != null) {
+                        decisionLogs.order(runtime.credential.getId(), filledOpen);
+                    }
+                }
+            }
+            return new OpenFillFacts(position, filledOpen, orderBound, null);
+        } catch (RuntimeException ex) {
+            return new OpenFillFacts(position, filledOpen, orderBound, ex);
+        }
+    }
+
     /** 调用方必须持有 Runtime monitor 和当前 Runtime 的派单锁。 */
-    private void completePendingOpenDispatchLocked(PendingOpenDispatch dispatch, OpenRequestOutcome outcome) {
+    private void completePendingOpenDispatchLocked(PendingOpenDispatch dispatch, OpenRequestOutcome outcome, OpenFillFacts fillFacts) {
         ActiveRuntime runtime = dispatch.runtime();
         StrategyContext context = dispatch.context();
         StrategyMarketTelemetry decisionTelemetry = dispatch.decisionTelemetry();
@@ -3733,21 +3771,24 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                 throw outcome.failure();
             }
             runtime.entryRetryGate.reset();
-            entryGuardService.bindOrder(runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), context.klineOpenTime(), executionResult.orderId());
-            state.setPendingOrderId(executionResult.orderId());
-            state.setPendingClientOrderId(executionResult.clientOrderId());
+            if (fillFacts.orderBound()) {
+                state.setPendingOrderId(executionResult.orderId());
+                state.setPendingClientOrderId(executionResult.clientOrderId());
+            }
             runtime.state = state;
             runtime.instance.setLastSignalAt(LocalDateTime.now());
             instanceMapper.updateById(runtime.instance);
-            if (paper) {
-                runtime.position = paperTradingService.recordOpenFill(runtime.credential.getId(), idempotencyKey, runtime.symbol.getSymbol(), direction, quantity,
-                 context.currentPrice(), leverage);
-                recordTradeDecision(runtime, context, "OPEN", direction, quantity, margin, idempotencyKey, "FILLED", "EXECUTION_RESULT", signal.reason(), executionResult,
-                 true, decisionTelemetry, true);
-            } else {
-                runtime.position = loadPosition(runtime.credential, runtime.symbol.getSymbol(), executionService.toCredential(runtime.credential));
+            if (runtime.position == null && fillFacts.position() != null) {
+                runtime.position = fillFacts.position();
+            }
+            if (paper && fillFacts.failure() == null) {
+                recordTradeDecision(runtime, context, "OPEN", direction, quantity, margin, idempotencyKey, "FILLED", "EXECUTION_RESULT",
+                    signal.reason(), executionResult, true, decisionTelemetry, true);
             }
             if (runtime.position == null) {
+                if (fillFacts.failure() != null) {
+                    throw fillFacts.failure();
+                }
                 state.setRecoveryRequired(true);
                 state.setUnsafeRecovery(!paper);
                 stateService.save(state);
@@ -3757,14 +3798,11 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             state.setPositionQty(runtime.position.getQuantity());
             state.setEntryPrice(runtime.position.getEntryPrice());
             state.setInitialPositionQty(runtime.position.getQuantity());
-            ExchangeGateway.OrderSnapshot filledOpen = null;
+            if (fillFacts.failure() != null) {
+                throw fillFacts.failure();
+            }
+            ExchangeGateway.OrderSnapshot filledOpen = fillFacts.filledOpen();
             if (!paper) {
-                filledOpen = gateway.queryOrder(executionService.toCredential(runtime.credential), runtime.symbol.getSymbol(), executionResult.orderId(),
-                 executionResult.clientOrderId());
-                // 主动查询取得的订单事实也必须入日志，不能只依赖私有流或异常恢复补记成交。
-                if (decisionLogs != null && filledOpen != null) {
-                    decisionLogs.order(runtime.credential.getId(), filledOpen);
-                }
                 if (filledOpen == null || !"FILLED".equalsIgnoreCase(filledOpen.status()) || filledOpen.executedQuantity() == null || filledOpen.executedQuantity().signum() <= 0 || runtime.position.getQuantity().compareTo(filledOpen.executedQuantity()) > 0 || !direction.equalsIgnoreCase(runtime.position.getPositionSide())) {
                     state.setRecoveryRequired(true);
                     state.setUnsafeRecovery(true);
@@ -7836,6 +7874,10 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
     }
 
     private record OpenRequestOutcome(ExecutionResult executionResult, boolean marginReserved, RuntimeException failure) {
+    }
+
+    private record OpenFillFacts(QuantPosition position, ExchangeGateway.OrderSnapshot filledOpen,
+                                 boolean orderBound, RuntimeException failure) {
     }
 
     private record PendingOpenDispatch(ActiveRuntime runtime, StrategyContext context,
