@@ -411,6 +411,12 @@ class StrategyPositionStateServiceTest {
 
         assertEquals("CLOSED", state.getStatus());
         assertEquals(BigDecimal.ZERO, state.getPositionQty());
+        assertEquals(true, state.getProtectionRecoveryRequired(),
+            "a fully closed hedge leg must atomically enter protection cleanup recovery");
+        assertEquals(true, state.getRecoveryRequired(),
+            "the aggregate recovery gate must remain closed until protection cleanup is confirmed");
+        assertEquals(false, state.getProtectionUnsafeRecovery(),
+            "a confirmed close does not invent an unsafe-recovery condition");
         assertEquals(3, state.getVersion());
     }
 
