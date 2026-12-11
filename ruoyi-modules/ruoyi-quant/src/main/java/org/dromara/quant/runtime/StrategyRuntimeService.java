@@ -1210,6 +1210,9 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             phaseStartedAt = System.nanoTime();
             boolean leaseHeld = leaseService.acquireOrRenew(runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), runtime.credential.getCredentialRuntimeVersion());
             finalLeaseCheckMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - phaseStartedAt);
+            QuantStrategyPositionState cleanupExpectedState = null;
+            Long cleanupExpectedPositionId = null;
+            String cleanupExpectedCycleKey = null;
             synchronized (runtime) {
                 if (runtime.exitCoordinating.get() || runtime.state != expectedState || runtime.hasPendingAction() != expectedPending || !Objects.equals(expectedPendingIdentity, runtime.state == null ?
 List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosition || runtime.position != null && !Objects.equals(runtime.position.getQuantity(), expectedQuantity)) {
@@ -1283,11 +1286,13 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                         notifyCloseSafely(runtime, runtime.state.getDirection(), qty, runtime.state.getEntryPrice(), closePrice, profitAmount, null,
                             "EXCHANGE_PROTECTION_OR_EXTERNAL", "策略恢复时经账户快照确认持仓已关闭");
                     }
-                    QuantStrategyPositionState cleanupExpectedState = runtime.state;
-                    Long cleanupExpectedPositionId = cleanupExpectedState.getPositionId();
-                    String cleanupExpectedCycleKey = cleanupExpectedState.getPositionCycleKey();
+                    cleanupExpectedState = runtime.state;
+                    cleanupExpectedPositionId = cleanupExpectedState.getPositionId();
+                    cleanupExpectedCycleKey = cleanupExpectedState.getPositionCycleKey();
                 }
-                // 保护单撤销、交易所查询必须在 Runtime 状态锁外执行。
+            }
+            // 保护单撤销、交易所查询必须在 Runtime 状态锁外执行。
+            if (cleanupExpectedState != null) {
                 boolean protectionCleaned = cancelStaleProtection(
                     runtime, cleanupExpectedState, cleanupExpectedPositionId, cleanupExpectedCycleKey);
                 synchronized (runtime) {
@@ -1316,8 +1321,8 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                         runtime.protectionDegraded = false;
                     }
                 }
-                synchronized (runtime) {
-                }
+            }
+            synchronized (runtime) {
                 if (runtime.position != null && runtime.state == null) {
                     runtime.state = recoverState(runtime);
                 }
