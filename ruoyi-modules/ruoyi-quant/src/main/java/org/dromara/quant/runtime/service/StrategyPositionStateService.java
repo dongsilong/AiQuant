@@ -167,9 +167,10 @@ public class StrategyPositionStateService {
         state.setPositionQty(remainingQuantity);
         if (fullyClosed) {
             state.setProtectionRecoveryRequired(true);
+            state.setProtectionUnsafeRecovery(Boolean.TRUE.equals(state.getProtectionUnsafeRecovery()));
             state.setRecoveryRequired(true);
             state.setUnsafeRecovery(Boolean.TRUE.equals(state.getOtherUnsafeRecovery())
-                || Boolean.TRUE.equals(state.getProtectionUnsafeRecovery()));
+                || state.getProtectionUnsafeRecovery());
         }
         state.setPendingAction(null);
         state.setPendingIdempotencyKey(null);
