@@ -7629,7 +7629,12 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                 }
                 continue;
             }
-            evaluateProtectionRequest(runtime, request);
+            try {
+                evaluateProtectionRequest(runtime, request);
+            } catch (RuntimeException ex) {
+                log.warn("异步保护信号计算失败，等待后续行情或对账重试 instanceId={} credentialId={} symbol={}",
+                    runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), ex);
+            }
         }
         runtime.latestProtectionEvaluation.set(null);
         runtime.protectionEvaluationPending.set(false);
