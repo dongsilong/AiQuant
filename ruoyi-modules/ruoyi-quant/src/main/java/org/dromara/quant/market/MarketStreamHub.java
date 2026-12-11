@@ -1048,13 +1048,18 @@ public class MarketStreamHub {
                     lastTradeId = event.sequenceId();
                 }
                 recordProtectionPriceSample(key.runMode(), key.symbol(), event);
-                if (!connected && currentKlineValid(exchangeNow) && lastMarkFreshAtProcessing && lastEventTime.get("MARK") != null
-                    && !lastEventTime.get("MARK").isBefore(exchangeNow.minusMillis(Math.max(1, properties.getMarket().getMaxEventAgeMillis())))) {
+                boolean becameConnected = !connected && currentKlineValid(exchangeNow) && lastMarkFreshAtProcessing
+                    && lastEventTime.get("MARK") != null
+                    && !lastEventTime.get("MARK").isBefore(exchangeNow.minusMillis(Math.max(1, properties.getMarket().getMaxEventAgeMillis())));
+                if (becameConnected) {
                     connected = true;
                     log.info("行情已就绪: symbol={}, interval={}, klineOpen={}, networkLagMs={}, queueLagMs={}", key.symbol(), key.interval(), lastKlineOpen, networkLag, queueLag);
+                }
+                // 先按序交付建立健康状态的实时行情，再通知下游打开健康门禁。
+                publish(event);
+                if (becameConnected) {
                     publish(status("CONNECTED", lastEventTime.get("MARK"), lastReceived.get("MARK")));
                 }
-                publish(event);
             }
         }
 
