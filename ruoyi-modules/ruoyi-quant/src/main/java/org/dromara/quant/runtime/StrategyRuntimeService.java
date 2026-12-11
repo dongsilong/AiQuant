@@ -4606,7 +4606,11 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
                     || !isLeaseSnapshotValid(leaseSnapshot) || leaseSnapshot.epoch() != expectedCleanupEpoch)) {
                 throw new IllegalStateException("开仓前 Runtime 状态、持仓事实或保护清理证明已失效");
             }
-            state = runtime.state == null ? new QuantStrategyPositionState() : runtime.state;
+            state = new QuantStrategyPositionState();
+            if (runtime.state != null) {
+                // OPEN_PENDING 持久化成功前不修改 Runtime 正在使用的状态实体。
+                BeanUtils.copyProperties(runtime.state, state);
+            }
             state.setInstanceId(runtime.instance.getId());
             // 该临界区是准入证明与 OPEN_PENDING 周期转换的线性化边界。
             invalidateEntryProtectionCleanup(runtime);
@@ -4626,7 +4630,6 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
             state.setRecoveryRequired(false);
             state.setUnsafeRecovery(false);
             runtime.openDispatchInProgress = true;
-            runtime.state = state;
         }
         stateService.resetClosedMaximumReturnRate(runtime.instance.getId());
         runtime.lastProtectionTarget = null;
@@ -4639,6 +4642,9 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
         BigDecimal frozenStopLossRatio = runtime.plugin.frozenStopLossRatio(snapshotParams);
         state.setFrozenStopLossRatio(frozenStopLossRatio != null ? frozenStopLossRatio : resolveHardStopRatio(runtime));
         stateService.save(state);
+        synchronized (runtime) {
+            runtime.state = state;
+        }
         return state;
     }
 
