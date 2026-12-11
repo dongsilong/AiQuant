@@ -138,7 +138,7 @@ public class QuantProperties {
         /**
          * 是否启用。
          */
-        private boolean enabled = true;
+        private boolean enabled = false;
     }
 
     /**
@@ -149,7 +149,7 @@ public class QuantProperties {
         /**
          * 是否启用。
          */
-        private boolean enabled = true;
+        private boolean enabled = false;
         /**
          * 运行监督调度周期，单位秒。
          */
@@ -172,7 +172,7 @@ public class QuantProperties {
         /**
          * PAPER 默认值用于兼容开发配置；生产配置必须显式设置为 false。
          */
-        private boolean enabled = true;
+        private boolean enabled = false;
         /**
          * PAPER 模式初始余额。
          */
