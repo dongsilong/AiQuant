@@ -78,10 +78,12 @@ class RiskDecisionServiceTest {
         var tradeQuery = org.mockito.ArgumentCaptor.forClass(LambdaQueryWrapper.class);
         verify(trades).selectList(tradeQuery.capture());
 
-        var financeBounds = financeQuery.getValue().getParamNameValuePairs().values().stream()
-            .filter(java.time.LocalDateTime.class::isInstance).map(java.time.LocalDateTime.class::cast).sorted().toList();
-        var tradeBounds = tradeQuery.getValue().getParamNameValuePairs().values().stream()
-            .filter(java.time.LocalDateTime.class::isInstance).map(java.time.LocalDateTime.class::cast).sorted().toList();
+        java.util.List<java.time.LocalDateTime> financeBounds = financeQuery.getValue().getParamNameValuePairs().values().stream()
+            .filter(java.time.LocalDateTime.class::isInstance)
+            .map(value -> (java.time.LocalDateTime) value).sorted().toList();
+        java.util.List<java.time.LocalDateTime> tradeBounds = tradeQuery.getValue().getParamNameValuePairs().values().stream()
+            .filter(java.time.LocalDateTime.class::isInstance)
+            .map(value -> (java.time.LocalDateTime) value).sorted().toList();
         assertEquals(2, financeBounds.size());
         assertEquals(2, tradeBounds.size());
         assertEquals(java.time.LocalTime.of(16, 0), financeBounds.get(0).toLocalTime(),
