@@ -28,6 +28,7 @@ import org.dromara.quant.market.domain.QuantSymbol;
 import org.dromara.quant.market.mapper.QuantSymbolMapper;
 import org.dromara.quant.notification.QuantTradeNotificationService;
 import org.dromara.quant.paper.PaperTradingService;
+import org.dromara.quant.paper.domain.QuantPaperAccount;
 import org.dromara.quant.position.domain.QuantPosition;
 import org.dromara.quant.position.mapper.QuantPositionMapper;
 import org.dromara.quant.protection.ProtectionOrderService;
@@ -268,40 +269,62 @@ public class StrategyRuntimeService {
     /**
      * 持仓减仓或平仓事实已确认后再入队通知；通知设施异常不能回滚或阻断交易状态恢复。
      */
-    private void notifyCloseSafely(ActiveRuntime runtime, String direction, BigDecimal quantity, BigDecimal entryPrice, BigDecimal closePrice,
-                                   BigDecimal profitAmount, BigDecimal profitRate, String closeType, String reason) {
+    private CloseNotification snapshotCloseNotification(ActiveRuntime runtime, String direction, BigDecimal quantity,
+                                                          BigDecimal entryPrice, BigDecimal closePrice, BigDecimal profitAmount,
+                                                          BigDecimal profitRate, String closeType, String reason) {
+        QuantStrategyPositionState state = runtime.state;
+        String executionKey = state == null ? null : state.getPendingIdempotencyKey();
+        Long orderId = state == null ? null : state.getPendingOrderId();
+        if ((executionKey == null || executionKey.isBlank()) && orderId != null) {
+            executionKey = "ORDER:" + orderId;
+        }
+        Instant openTime = state == null || state.getOpenedAt() == null ? null
+            : state.getOpenedAt().atZone(ZoneId.of("Asia/Shanghai")).toInstant();
+        return new CloseNotification(runtime.strategy, runtime.credential, runtime.instance.getId(),
+            state == null ? null : state.getPositionCycleKey(), runtime.symbol.getSymbol(), runtime.symbol.getQuoteAsset(),
+            direction, quantity, entryPrice, closePrice, profitAmount,
+            state == null ? null : state.getMaximumReturnRate(), openTime, profitRate, closeType, reason,
+            executionKey, orderId, Instant.now());
+    }
+
+    private void publishCloseNotification(CloseNotification notification) {
         try {
-            BigDecimal maximumReturnRate = runtime.state == null ? null : runtime.state.getMaximumReturnRate();
-            Instant openTime = runtime.state == null || runtime.state.getOpenedAt() == null ? null
-                : runtime.state.getOpenedAt().atZone(ZoneId.of("Asia/Shanghai")).toInstant();
-            if ("PAPER".equalsIgnoreCase(runtime.credential.getRunMode())) {
-                String executionKey = runtime.state == null ? null : runtime.state.getPendingIdempotencyKey();
-                if ((executionKey == null || executionKey.isBlank())
-                    && runtime.state != null && runtime.state.getPendingOrderId() != null) {
-                    executionKey = "ORDER:" + runtime.state.getPendingOrderId();
-                }
-                if (executionKey == null || executionKey.isBlank()) {
+            if ("PAPER".equalsIgnoreCase(notification.credential().getRunMode())) {
+                if (notification.executionKey() == null || notification.executionKey().isBlank()) {
                     log.error("PAPER 平仓已确认，但缺少持久化执行幂等键，通知无法安全入队 instanceId={} symbol={} closeType={}",
-                        runtime.instance.getId(), runtime.symbol.getSymbol(), closeType);
+                        notification.instanceId(), notification.symbol(), notification.closeType());
                     return;
                 }
-                var account = paperTradingService.find(runtime.credential.getId());
-                closeLifecycleService.notifyPaperClose(runtime.strategy, runtime.credential, runtime.symbol.getSymbol(),
-                    direction, quantity, entryPrice, closePrice, profitAmount, runtime.symbol.getQuoteAsset(),
-                    account == null ? null : account.getBalance(), account == null ? null : account.getAvailableBalance(),
-                    account == null ? null : account.getUnrealizedPnl(), maximumReturnRate, openTime,
-                    Instant.now(), profitRate, closeType, reason, executionKey);
+                QuantPaperAccount account = paperTradingService.find(notification.credential().getId());
+                closeLifecycleService.notifyPaperClose(notification.strategy(), notification.credential(), notification.symbol(),
+                    notification.direction(), notification.quantity(), notification.entryPrice(), notification.closePrice(),
+                    notification.profitAmount(), notification.quoteAsset(), account == null ? null : account.getBalance(),
+                    account == null ? null : account.getAvailableBalance(), account == null ? null : account.getUnrealizedPnl(),
+                    notification.maximumReturnRate(), notification.openTime(), notification.closeTime(), notification.profitRate(),
+                    notification.closeType(), notification.reason(), notification.executionKey());
             } else {
-                Long orderId = runtime.state == null ? null : runtime.state.getPendingOrderId();
-                closeLifecycleService.notifyLiveClose(runtime.strategy, runtime.credential, runtime.instance.getId(),
-                    runtime.state == null ? null : runtime.state.getPositionCycleKey(), runtime.symbol.getSymbol(),
-                    direction, quantity, entryPrice, orderId, runtime.symbol.getQuoteAsset(), maximumReturnRate,
-                    openTime, profitRate, closeType, reason);
+                closeLifecycleService.notifyLiveClose(notification.strategy(), notification.credential(), notification.instanceId(),
+                    notification.positionCycleKey(), notification.symbol(), notification.direction(), notification.quantity(),
+                    notification.entryPrice(), notification.orderId(), notification.quoteAsset(), notification.maximumReturnRate(),
+                    notification.openTime(), notification.profitRate(), notification.closeType(), notification.reason());
             }
         } catch (RuntimeException ex) {
-            log.error("已确认平仓通知处理失败 instanceId={} symbol={} closeType={}", runtime.instance.getId(), runtime.symbol.getSymbol(), closeType, ex);
+            log.error("已确认平仓通知处理失败 instanceId={} symbol={} closeType={}",
+                notification.instanceId(), notification.symbol(), notification.closeType(), ex);
         }
     }
+
+    private void notifyCloseSafely(ActiveRuntime runtime, String direction, BigDecimal quantity, BigDecimal entryPrice, BigDecimal closePrice,
+                                   BigDecimal profitAmount, BigDecimal profitRate, String closeType, String reason) {
+        publishCloseNotification(snapshotCloseNotification(runtime, direction, quantity, entryPrice, closePrice,
+            profitAmount, profitRate, closeType, reason));
+    }
+
+    private record CloseNotification(QuantStrategy strategy, QuantCredential credential, Long instanceId,
+                                     String positionCycleKey, String symbol, String quoteAsset, String direction,
+                                     BigDecimal quantity, BigDecimal entryPrice, BigDecimal closePrice, BigDecimal profitAmount,
+                                     BigDecimal maximumReturnRate, Instant openTime, BigDecimal profitRate, String closeType,
+                                     String reason, String executionKey, Long orderId, Instant closeTime) { }
 
     /**
      * 清理已确认完成的待执行动作。
@@ -1217,6 +1240,8 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             QuantStrategyPositionState reconciledExpectedState = null;
             QuantPosition reconciledExpectedPosition = null;
             PositionDecreaseSnapshot partialDecreaseSnapshot = null;
+            CloseNotification partialCloseNotification = null;
+            CloseNotification fullCloseNotification = null;
             synchronized (runtime) {
                 if (runtime.exitCoordinating.get() || runtime.state != expectedState || runtime.hasPendingAction() != expectedPending || !Objects.equals(expectedPendingIdentity, runtime.state == null ?
 List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosition || runtime.position != null && !Objects.equals(runtime.position.getQuantity(), expectedQuantity)) {
@@ -1246,8 +1271,9 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                         BigDecimal closePrice = runtime.currentPrice() != null ? runtime.currentPrice() : runtime.position.getMarkPrice();
                         BigDecimal profitRate = leveragedReturnRate(runtime, previousPosition.getPositionSide(), closePrice, previousPosition.getEntryPrice());
                         BigDecimal profitAmount = calculateProfitAmount(previousPosition.getPositionSide(), closePrice, previousPosition.getEntryPrice(), closedQty);
-                        notifyCloseSafely(runtime, previousPosition.getPositionSide(), closedQty, previousPosition.getEntryPrice(), closePrice, profitAmount, null,
-                            "EXCHANGE_PARTIAL_CLOSE", "交易所保护单/外部操作导致部分减仓，经 REST 对账确认");
+                        partialCloseNotification = snapshotCloseNotification(runtime, previousPosition.getPositionSide(), closedQty,
+                            previousPosition.getEntryPrice(), closePrice, profitAmount, null, "EXCHANGE_PARTIAL_CLOSE",
+                            "交易所保护单/外部操作导致部分减仓，经 REST 对账确认");
                     }
                     if (firstExecuted != null) {
                         PositionProtectionState.confirmExchangeFirstProfit(runtime.state, firstExecuted);
@@ -1293,16 +1319,18 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                         BigDecimal profitRate = leveragedReturnRate(runtime, previousPosition.getPositionSide(), closePrice, previousPosition.getEntryPrice());
                         BigDecimal profitAmount = calculateProfitAmount(previousPosition.getPositionSide(), closePrice, previousPosition.getEntryPrice(),
                          previousPosition.getQuantity());
-                        notifyCloseSafely(runtime, previousPosition.getPositionSide(), previousPosition.getQuantity(), previousPosition.getEntryPrice(), closePrice,
-                            profitAmount, null, "EXCHANGE_PROTECTION_OR_EXTERNAL", "交易所保护单/外部操作导致持仓关闭，经 REST 对账确认");
+                        fullCloseNotification = snapshotCloseNotification(runtime, previousPosition.getPositionSide(), previousPosition.getQuantity(),
+                            previousPosition.getEntryPrice(), closePrice, profitAmount, null, "EXCHANGE_PROTECTION_OR_EXTERNAL",
+                            "交易所保护单/外部操作导致持仓关闭，经 REST 对账确认");
                     } else if (runtime.state.getPositionQty() != null && runtime.state.getPositionQty().signum() > 0
                         && runtime.state.getEntryPrice() != null && runtime.state.getDirection() != null) {
                         BigDecimal closePrice = runtime.currentPrice() != null ? runtime.currentPrice() : runtime.state.getEntryPrice();
                         BigDecimal qty = runtime.state.getPositionQty();
                         BigDecimal profitRate = leveragedReturnRate(runtime, runtime.state.getDirection(), closePrice, runtime.state.getEntryPrice());
                         BigDecimal profitAmount = calculateProfitAmount(runtime.state.getDirection(), closePrice, runtime.state.getEntryPrice(), qty);
-                        notifyCloseSafely(runtime, runtime.state.getDirection(), qty, runtime.state.getEntryPrice(), closePrice, profitAmount, null,
-                            "EXCHANGE_PROTECTION_OR_EXTERNAL", "策略恢复时经账户快照确认持仓已关闭");
+                        fullCloseNotification = snapshotCloseNotification(runtime, runtime.state.getDirection(), qty,
+                            runtime.state.getEntryPrice(), closePrice, profitAmount, null, "EXCHANGE_PROTECTION_OR_EXTERNAL",
+                            "策略恢复时经账户快照确认持仓已关闭");
                     }
                     cleanupExpectedState = runtime.state;
                     cleanupExpectedPositionId = cleanupExpectedState.getPositionId();
@@ -1311,6 +1339,12 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             }
             if (partialDecreaseSnapshot != null) {
                 publishPositionDecrease(runtime, partialDecreaseSnapshot);
+            }
+            if (partialCloseNotification != null) {
+                publishCloseNotification(partialCloseNotification);
+            }
+            if (fullCloseNotification != null) {
+                publishCloseNotification(fullCloseNotification);
             }
             if (reconciledExpectedPosition != null) {
                 // 缺少历史状态时，在锁外恢复；已有状态则保存脱离 Runtime 的候选实体。
