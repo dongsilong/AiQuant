@@ -2821,7 +2821,10 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         Long strategySymbolId = runtime.strategySymbol == null ? null : runtime.strategySymbol.getId();
         if (strategySymbolId == null) {
             // 未持久化的测试/构造上下文不应发起分布式锁请求；生产实例始终有绑定 ID。
-            runtime.entryDispatchLock.lock();
+            // 此方法由 Runtime 行情临界区调用，不能在持有 Runtime 监视器时等待本地派单锁。
+            if (!runtime.entryDispatchLock.tryLock()) {
+                return;
+            }
             try {
                 evaluateEntryLocked(runtime, context, decisionMaSnapshot, decisionTelemetry);
             } finally {
@@ -2830,9 +2833,15 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             return;
         }
         RLock distributedLock = redissonClient.getLock(strategySymbolRuntimeLockKey(strategySymbolId));
-        distributedLock.lock();
+        // tryLock 非阻塞：分布式派单锁繁忙时放弃本次信号，等待后续新鲜行情重新评估，
+        // 避免在 synchronized(runtime) 内无限等待其他节点释放锁。
+        if (!distributedLock.tryLock()) {
+            return;
+        }
         try {
-            runtime.entryDispatchLock.lock();
+            if (!runtime.entryDispatchLock.tryLock()) {
+                return;
+            }
             try {
                 evaluateEntryLocked(runtime, context, decisionMaSnapshot, decisionTelemetry);
             } finally {
