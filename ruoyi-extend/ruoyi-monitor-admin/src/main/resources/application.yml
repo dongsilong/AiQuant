@@ -13,8 +13,8 @@ logging:
 spring:
   security:
     user:
-      name: @monitor.username@
-      password: @monitor.password@
+      name: ${MONITOR_USERNAME}
+      password: ${MONITOR_PASSWORD}
   boot:
     admin:
       ui:
@@ -29,10 +29,10 @@ management:
   endpoints:
     web:
       exposure:
-        include: '*'
+        include: health,info
   endpoint:
     health:
-      show-details: ALWAYS
+      show-details: never
     logfile:
       external-file: ./logs/ruoyi-monitor-admin.log
 
@@ -47,5 +47,5 @@ spring.boot.admin.client:
     metadata:
       username: ${spring.boot.admin.client.username}
       userpassword: ${spring.boot.admin.client.password}
-  username: @monitor.username@
-  password: @monitor.password@
+  username: ${MONITOR_USERNAME}
+  password: ${MONITOR_PASSWORD}
