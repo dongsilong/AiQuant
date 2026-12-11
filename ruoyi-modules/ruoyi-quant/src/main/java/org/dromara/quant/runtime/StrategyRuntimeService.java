@@ -3527,9 +3527,8 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         }
         if (samePersistedState(latest, dispatch.previousState())) {
             synchronized (runtime) {
-                if (runtime.state == dispatch.previousState()) {
-                    runtime.openDispatchInProgress = false;
-                }
+                runtime.state = latest;
+                runtime.openDispatchInProgress = false;
             }
             entryGuardService.release(runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), dispatch.klineOpenTime());
             recordTradeDecision(runtime, dispatch.context(), "OPEN", dispatch.direction(), dispatch.quantity(), dispatch.margin(),
@@ -3540,6 +3539,8 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
 
         synchronized (runtime) {
             runtime.state = latest;
+            runtime.positionFactsReady = false;
+            runtime.positionReconciliationBlockReason = "PENDING_STATE_CONFLICT";
             runtime.openDispatchInProgress = false;
         }
         recordTradeDecision(runtime, dispatch.context(), "OPEN", dispatch.direction(), dispatch.quantity(), dispatch.margin(),
@@ -3564,6 +3565,8 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             }
             synchronized (runtime) {
                 runtime.state = latest;
+                runtime.positionFactsReady = false;
+                runtime.positionReconciliationBlockReason = "PENDING_OPEN_RETIRE_FAILED";
                 runtime.openDispatchInProgress = false;
             }
             log.error("未发送订单的 OPEN_PENDING 无法正常关闭，已保留最新状态供恢复流程核验 instanceId={} idempotencyKey={}",
@@ -3616,7 +3619,6 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         boolean paper = dispatch.paper();
         EntryAccountSnapshot accountSnapshot = dispatch.accountSnapshot();
         QuantStrategyPositionState state = dispatch.state();
-        Instant klineOpenTime = dispatch.klineOpenTime();
         boolean marginReserved = false;
         ExecutionResult executionResult = null;
         try {
@@ -3748,7 +3750,8 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             synchronized (runtime) {
                 runtime.openDispatchInProgress = false;
             }
-        }    }
+        }
+    }
 
     static String formatStrategyExposureDetails(List<Map<String, Object>> exposures) {
         if (exposures == null) {
