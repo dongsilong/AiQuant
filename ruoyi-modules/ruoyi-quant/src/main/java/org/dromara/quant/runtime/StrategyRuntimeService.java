@@ -7647,28 +7647,51 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
 
     /** 仅在极值状态成功持久化后推送，避免终端显示未落库的峰值。 */
     private void publishPositionPerformance(ActiveRuntime runtime) {
-        if (positionPerformanceHub == null || runtime.state == null || runtime.credential == null || runtime.symbol == null) {
+        if (positionPerformanceHub == null) {
             return;
         }
-        QuantStrategyPositionState state = runtime.state;
-        BigDecimal favorablePrice = "SHORT".equalsIgnoreCase(state.getDirection())
-            ? state.getLowestPriceSinceEntry() : state.getHighestPriceSinceEntry();
+        QuantStrategyPositionState state;
+        StrategyPlugin plugin;
+        Map<String, Object> params;
+        StrategyContext context;
+        Long credentialId;
+        Long instanceId;
+        String symbol;
+        String interval;
+        String pluginCode;
+        synchronized (runtime) {
+            if (runtime.state == null || runtime.credential == null || runtime.symbol == null || runtime.strategySymbol == null
+                || runtime.plugin == null || runtime.strategy == null) {
+                return;
+            }
+            state = new QuantStrategyPositionState();
+            BeanUtils.copyProperties(runtime.state, state);
+            plugin = runtime.plugin;
+            params = java.util.Collections.unmodifiableMap(new HashMap<>(frozenParams(runtime)));
+            credentialId = runtime.credential.getId();
+            instanceId = runtime.instance.getId();
+            symbol = runtime.symbol.getSymbol();
+            interval = runtime.strategySymbol.getIntervalCode();
+            pluginCode = runtime.strategy.getPluginCode();
+            BigDecimal favorablePrice = "SHORT".equalsIgnoreCase(state.getDirection())
+                ? state.getLowestPriceSinceEntry() : state.getHighestPriceSinceEntry();
+            context = favorablePrice == null ? null : buildContext(runtime, favorablePrice,
+                new ExchangeGateway.MarketEvent("PERFORMANCE", symbol, interval, favorablePrice, null, Instant.now()));
+        }
         BigDecimal ladderMaximumReturnRate = null;
-        if (favorablePrice != null) {
-            StrategyContext context = buildContext(runtime, favorablePrice, new ExchangeGateway.MarketEvent("PERFORMANCE",
-                runtime.symbol.getSymbol(), runtime.strategySymbol.getIntervalCode(), favorablePrice, null, Instant.now()));
-            BigDecimal maximumReturnRate = runtime.plugin.maximumFavorableReturnRate(context, frozenParams(runtime));
+        if (context != null) {
+            BigDecimal maximumReturnRate = plugin.maximumFavorableReturnRate(context, params);
             if (maximumReturnRate != null) {
                 ladderMaximumReturnRate = maximumReturnRate.max(BigDecimal.ZERO).multiply(BigDecimal.valueOf(100));
             }
         }
         positionPerformanceHub.publish(new StrategyPositionPerformanceEvent(
-            runtime.credential.getId(),
-            runtime.instance.getId(),
+            credentialId,
+            instanceId,
             state.getPositionId(),
             state.getPositionCycleKey(),
-            runtime.symbol.getSymbol(),
-            runtime.strategy.getPluginCode(),
+            symbol,
+            pluginCode,
             state.getDirection(),
             state.getEntryPrice(),
             state.getInitialPositionQty(),
@@ -7676,15 +7699,12 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
             state.getHighestPriceSinceEntry(),
             state.getLowestPriceSinceEntry(),
             state.getMaximumReturnRate(),
-            state.getHighestStep(),                    // 14 highestStep
-            state.getConfirmedProtectionStep(),        // 15 confirmedProtectionStep
-            state.getFrozenLeverage(),                 // 16 frozenLeverage
-            ladderMaximumReturnRate, // 17 ladderMaximumReturnRate
-            state.getUpdatedAt()                       // 18 updatedAt
+            state.getHighestStep(),
+            state.getConfirmedProtectionStep(),
+            state.getFrozenLeverage(),
+            ladderMaximumReturnRate,
+            state.getUpdatedAt()
         ));
-//        positionPerformanceHub.publish(new StrategyPositionPerformanceEvent(runtime.credential.getId(), runtime.instance.getId(), state.getPositionId(), state.getPositionCycleKey(),
-//            runtime.symbol.getSymbol(), runtime.strategy.getPluginCode(), state.getDirection(), state.getEntryPrice(), state.getInitialPositionQty(), state.getInitialMargin(), state.getHighestPriceSinceEntry(),
-//            state.getLowestPriceSinceEntry(), state.getMaximumReturnRate()));
     }
 
     /**
