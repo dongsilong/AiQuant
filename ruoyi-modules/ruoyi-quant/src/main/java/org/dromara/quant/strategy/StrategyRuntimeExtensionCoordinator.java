@@ -42,6 +42,16 @@ public class StrategyRuntimeExtensionCoordinator {
         plugin.validateConfig(params);
     }
 
+    /** 在只读准入检查前委托策略扩展恢复持久化事实；默认扩展实现为空操作。 */
+    public void recoverBeforeAdmission(StrategyPlugin plugin, QuantStrategyInstance instance,
+                                       QuantStrategy strategy, Map<String, Object> params) {
+        StrategyRuntimeExtension extension = requireExtension(plugin);
+        if (instance == null || instance.getId() == null) {
+            throw new IllegalArgumentException("策略恢复必须提供有效实例 ID");
+        }
+        extension.recoverBeforeAdmission(instance, strategy, params);
+    }
+
     /**
      * 独立 Runtime 必须经过显式准入校验；禁止使用不带 RuntimeAdmission 的旧入口。
      */
