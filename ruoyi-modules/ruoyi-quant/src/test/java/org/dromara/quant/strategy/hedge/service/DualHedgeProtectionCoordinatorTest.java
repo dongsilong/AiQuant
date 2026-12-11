@@ -144,6 +144,30 @@ class DualHedgeProtectionCoordinatorTest {
     }
 
     @Test
+    void recoveryContinuesWithShortWhenLongRecoveryStatePersistenceFails() {
+        var longPosition = position(11L, "LONG");
+        var shortPosition = position(12L, "SHORT");
+        when(resolver.requireProtectionPositionForRecovery(1L, "LONG")).thenReturn(
+            new DualHedgeProtectionPositionResolver.ProtectionPosition(21L, longPosition, new BigDecimal("0.03")));
+        when(resolver.requireProtectionPositionForRecovery(1L, "SHORT")).thenReturn(
+            new DualHedgeProtectionPositionResolver.ProtectionPosition(22L, shortPosition, new BigDecimal("0.04")));
+        when(executionService.requireCredential(3L)).thenReturn(credential("TESTNET"));
+        when(protectionService.isSingleHardStopWorking(3L, longPosition)).thenReturn(true);
+        when(protectionService.isSingleHardStopWorking(3L, shortPosition)).thenReturn(true);
+        doThrow(new IllegalStateException("LONG保护状态持久化失败"))
+            .when(stateService).updateProtectionRecoveryState(21L, false, false);
+
+        var result = coordinator.reconcileExistingHardStops(1L);
+
+        assertFalse(result.ready());
+        assertFalse(result.longProtected());
+        assertTrue(result.shortProtected());
+        verify(protectionService).isSingleHardStopWorking(3L, longPosition);
+        verify(protectionService).isSingleHardStopWorking(3L, shortPosition);
+        verify(stateService).updateProtectionRecoveryState(22L, false, false);
+    }
+
+    @Test
     void recoveryContinuesWithShortWhenLongPositionResolutionFails() {
         var shortPosition = position(12L, "SHORT");
         when(resolver.requireProtectionPositionForRecovery(1L, "LONG"))
