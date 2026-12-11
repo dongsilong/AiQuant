@@ -59,6 +59,12 @@ jobs:
             fi
             grep -Fq '${MONITOR_USERNAME}' "$module/target/classes/application-dev.yml"
             grep -Fq '${MONITOR_PASSWORD}' "$module/target/classes/application-dev.yml"
+            if grep -nE "include: ['\"]?\\*|show-details: ALWAYS" "$module/target/classes/application.yml"; then
+              echo "Unsafe Actuator exposure found in $module"
+              exit 1
+            fi
+            grep -Fq 'include: health,info' "$module/target/classes/application.yml"
+            grep -Fq 'show-details: never' "$module/target/classes/application.yml"
           done
 
   docker-compose-config:
