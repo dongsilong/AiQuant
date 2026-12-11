@@ -3833,7 +3833,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                 state.setRecoveryRequired(true);
                 state.setUnsafeRecovery(!paper);
                 stateService.save(state);
-                return;
+                return null;
             }
             state.setPositionId(runtime.position.getId());
             state.setPositionQty(runtime.position.getQuantity());
@@ -3848,7 +3848,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                     state.setRecoveryRequired(true);
                     state.setUnsafeRecovery(true);
                     stateService.save(state);
-                    return;
+                return null;
                 }
                 state.setInitialPositionQty(filledOpen.executedQuantity());
             }
