@@ -3066,7 +3066,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                             || !Objects.equals(effectiveMarginMode(runtime), accountSnapshot.marginMode())) {
                             return;
                         }
-                        evaluateEntryLocked(runtime, context, decisionMaSnapshot, evaluation, strategyEvaluationStartedAt,
+                        evaluateEntryLocked(runtime, context, decisionMaSnapshot, decisionTelemetry, evaluation, strategyEvaluationStartedAt,
                             fillProjectionReady, exposureSnapshot, accountSnapshot, bindingSnapshot, exchangeOffsetMillis);
                     }
                 } catch (RuntimeException ex) {
@@ -3117,7 +3117,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
      * 完成后重新取得与常规派单相同顺序的分布式锁和本地派单锁，并复核原始决策输入。
      */
     private void scheduleEntryCapacityRecheck(ActiveRuntime runtime, StrategyContext context, EntryMaSnapshot decisionMaSnapshot,
-                                              EntryEvaluation evaluation, long strategyEvaluationStartedAt, boolean fillProjectionReady,
+                                              StrategyMarketTelemetry decisionTelemetry, EntryEvaluation evaluation, long strategyEvaluationStartedAt, boolean fillProjectionReady,
                                               EntryExposureSnapshot exposureSnapshot, EntryAccountSnapshot accountSnapshot,
                                               EntryBindingSnapshot bindingSnapshot, long exchangeOffsetMillis,
                                               BigDecimal quantity, int leverage, EntrySignal signal) {
@@ -3161,7 +3161,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                             return;
                         }
                         runtime.entryRetryGate.capacityCheckSucceeded();
-                        evaluateEntryLocked(runtime, context, decisionMaSnapshot, evaluation, strategyEvaluationStartedAt,
+                        evaluateEntryLocked(runtime, context, decisionMaSnapshot, decisionTelemetry, evaluation, strategyEvaluationStartedAt,
                             fillProjectionReady, exposureSnapshot, accountSnapshot, bindingSnapshot, exchangeOffsetMillis);
                     }
                 } catch (RuntimeException ex) {
@@ -3186,7 +3186,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
 
     /** 开仓准入与派单仍由 Runtime 锁和派单锁保护；插件信号已在锁外计算。 */
     private void evaluateEntryLocked(ActiveRuntime runtime, StrategyContext context, EntryMaSnapshot decisionMaSnapshot,
-                                     EntryEvaluation evaluation, long strategyEvaluationStartedAt, boolean fillProjectionReady,
+                                     StrategyMarketTelemetry decisionTelemetry, EntryEvaluation evaluation, long strategyEvaluationStartedAt, boolean fillProjectionReady,
                                      EntryExposureSnapshot exposureSnapshot, EntryAccountSnapshot accountSnapshot,
                                      EntryBindingSnapshot bindingSnapshot, long exchangeOffsetMillis) {
         if (runtime.closed) {
@@ -3328,7 +3328,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         BigDecimal retryQuantity = quantity;
         long retryCheckAt = System.currentTimeMillis();
         if (runtime.entryRetryGate.beginCapacityCheck(retryCheckAt)) {
-            scheduleEntryCapacityRecheck(runtime, context, decisionMaSnapshot, evaluation, strategyEvaluationStartedAt, fillProjectionReady,
+            scheduleEntryCapacityRecheck(runtime, context, decisionMaSnapshot, decisionTelemetry, evaluation, strategyEvaluationStartedAt, fillProjectionReady,
                 exposureSnapshot, accountSnapshot, bindingSnapshot, exchangeOffsetMillis, retryQuantity, leverage, signal.get());
             return;
         }
@@ -3435,7 +3435,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                 runtime.openDispatchInProgress = false;
             }
             recordTradeDecision(runtime, context, "OPEN", signal.get().direction().name(), quantity, margin, idempotencyKey, "FAILED", "PENDING_STATE_FAILED",
-                org.dromara.quant.decision.TradeDecisionLogService.safeReason(ex), null, false);
+                org.dromara.quant.decision.TradeDecisionLogService.safeReason(ex), null, false, decisionTelemetry, true);
             entryGuardService.release(runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), context.klineOpenTime());
             throw ex;
         }
@@ -3443,7 +3443,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         ExecutionResult executionResult = null;
         try {
             runtime.state = state;
-            recordTradeDecision(runtime, context, "OPEN", direction, quantity, margin, idempotencyKey, "REQUESTED", "SLOPE_ENTRY", signal.get().reason(), null, false);
+            recordTradeDecision(runtime, context, "OPEN", direction, quantity, margin, idempotencyKey, "REQUESTED", "SLOPE_ENTRY", signal.get().reason(), null, false, decisionTelemetry, true);
             runtime.lastEntryAttemptEventTime = context.eventTime();
             runtime.lastEntryAttemptPrice = context.currentPrice();
             if (paper) {
@@ -3454,7 +3454,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
              null, quantity, context.currentPrice(), leverage, accountSnapshot.marginMode(), idempotencyKey, context.eventTime(),
              runtime.credential.getCredentialRuntimeVersion(), state.getPositionCycleKey());
             recordTradeDecision(runtime, context, "OPEN", direction, quantity, margin, idempotencyKey, "ACCEPTED", "EXECUTION_RESULT", signal.get().reason(), executionResult,
-             false);
+             false, decisionTelemetry, true);
             runtime.entryRetryGate.reset();
             entryGuardService.bindOrder(runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), context.klineOpenTime(), executionResult.orderId());
             state.setPendingOrderId(executionResult.orderId());
@@ -3466,7 +3466,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                 runtime.position = paperTradingService.recordOpenFill(runtime.credential.getId(), idempotencyKey, runtime.symbol.getSymbol(), direction, quantity,
                  context.currentPrice(), leverage);
                 recordTradeDecision(runtime, context, "OPEN", direction, quantity, margin, idempotencyKey, "FILLED", "EXECUTION_RESULT", signal.get().reason(), executionResult,
-                 true);
+                 true, decisionTelemetry, true);
             } else {
                 runtime.position = loadPosition(runtime.credential, runtime.symbol.getSymbol(), executionService.toCredential(runtime.credential));
             }
@@ -3561,7 +3561,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             runtime.instance.setLastError(reason);
             instanceMapper.updateById(runtime.instance);
             recordTradeDecision(runtime, context, "OPEN", direction, quantity, margin, idempotencyKey, "FAILED".equals(status.value()) ? "FAILED" : "UNKNOWN", "EXECUTION_FAILURE"
- , org.dromara.quant.decision.TradeDecisionLogService.safeReason(ex), executionResult, false);
+ , org.dromara.quant.decision.TradeDecisionLogService.safeReason(ex), executionResult, false, decisionTelemetry, true);
             log.warn("策略开仓执行未完成，保留行情连接 instanceId={} symbol={} executionStatus={} reason={}", runtime.instance.getId(), runtime.symbol.getSymbol(), status.value(), reason);
             if (!"FAILED".equals(status.value())) {
                 requestReconciliation(runtime);
@@ -3788,6 +3788,12 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
      */
     private void recordTradeDecision(ActiveRuntime runtime, StrategyContext context, String operation, String direction, BigDecimal quantity, BigDecimal margin,
     String executionKey, String status, String reasonCode, String reason, ExecutionResult result, boolean paperFill) {
+        recordTradeDecision(runtime, context, operation, direction, quantity, margin, executionKey, status, reasonCode, reason, result, paperFill, null, false);
+    }
+
+    private void recordTradeDecision(ActiveRuntime runtime, StrategyContext context, String operation, String direction, BigDecimal quantity, BigDecimal margin,
+    String executionKey, String status, String reasonCode, String reason, ExecutionResult result, boolean paperFill,
+    StrategyMarketTelemetry decisionTelemetry, boolean telemetryCaptured) {
         if (decisionLogs == null) {
             return;
         }
@@ -3804,7 +3810,9 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             marketIndicators.put("lastClosedKlineOpenTime", maSnapshot.lastClosedKlineOpenTime() == null ? null : maSnapshot.lastClosedKlineOpenTime().toString());
             marketIndicators.put("closedKlines", maSnapshot.closedKlines());
             Map<String, Object> strategyContext = runtime.plugin.decisionContext(context, runtime.params, marketIndicators);
-            decisionLogs.record(decisionSnapshot(runtime, context, context == null ? null : runtime.plugin.evaluateMarketTelemetry(context, runtime.params))
+            StrategyMarketTelemetry telemetry = telemetryCaptured ? decisionTelemetry
+                : context == null ? null : runtime.plugin.evaluateMarketTelemetry(context, runtime.params);
+            decisionLogs.record(decisionSnapshot(runtime, context, telemetry)
                 .strategyContext(strategyContext)
                 .eventKey(org.dromara.quant.decision.TradeDecisionLogRepository.executionKey(runtime.credential.getId(), executionKey))
                 .recordType("EXECUTION").operation(operation).direction(direction).quantity(quantity).margin(margin)
