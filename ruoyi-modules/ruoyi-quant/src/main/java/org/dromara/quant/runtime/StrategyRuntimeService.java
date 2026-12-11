@@ -1347,7 +1347,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                 // 历史持仓状态创建涉及数据库写入和重读，必须在 Runtime monitor 外执行。
                 QuantStrategyPositionState recoveredState = recoverState(runtime);
                 synchronized (runtime) {
-                    if (runtime.closed || runtime.position == null || runtime.state != null
+                    if (runtime.closed || runtime.position == null || runtime.state != null || recoveredState == null
                         || !Objects.equals(runtime.position.getId(), recoveredState.getPositionId())) {
                         runtime.stateRefreshRequired = true;
                         invalidatePositionFacts(runtime);
