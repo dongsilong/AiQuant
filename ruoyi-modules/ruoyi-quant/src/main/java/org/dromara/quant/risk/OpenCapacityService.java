@@ -22,6 +22,7 @@ import java.util.*;
 public class OpenCapacityService {
     private final OpenCapacityMapper mapper;
     private final TransactionTemplate transaction;
+    private final TransactionTemplate joinedTransaction;
     private final RiskDecisionService risk;
 
     public OpenCapacityService(OpenCapacityMapper mapper, PlatformTransactionManager manager, RiskDecisionService risk) {
@@ -30,6 +31,10 @@ public class OpenCapacityService {
         this.transaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
         this.transaction.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
         this.transaction.setTimeout(5);
+        this.joinedTransaction = new TransactionTemplate(manager);
+        this.joinedTransaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRED);
+        this.joinedTransaction.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
+        this.joinedTransaction.setTimeout(5);
         this.risk = risk;
     }
 
@@ -154,11 +159,16 @@ public class OpenCapacityService {
             throw new CapacityBlockedException("双腿开仓共同容量准备参数无效或 Hedge Mode 未确认");
         }
         checkCapacity(List.of(new CapacityRequest(longCommand, longNotional), new CapacityRequest(shortCommand, shortNotional)),
-            freshPositions, balance, true, true);
+            freshPositions, balance, true, true, true);
     }
 
     private void checkCapacity(List<CapacityRequest> requests, List<ExchangeGateway.PositionSnapshot> freshPositions,
                                AccountBalanceSnapshot balance, boolean reserve, boolean hedgeModeConfirmed) {
+        checkCapacity(requests, freshPositions, balance, reserve, hedgeModeConfirmed, false);
+    }
+
+    private void checkCapacity(List<CapacityRequest> requests, List<ExchangeGateway.PositionSnapshot> freshPositions,
+                               AccountBalanceSnapshot balance, boolean reserve, boolean hedgeModeConfirmed, boolean joinExistingTransaction) {
         if (requests.isEmpty() || requests.getFirst().command() == null) {
             throw new CapacityBlockedException("开仓容量检查缺少有效申请");
         }
@@ -173,7 +183,7 @@ public class OpenCapacityService {
         if (requests.stream().map(request -> request.command().idempotencyKey()).distinct().count() != requests.size()) {
             throw new CapacityBlockedException("开仓容量检查存在重复幂等身份");
         }
-        transaction.executeWithoutResult(status -> {
+        (joinExistingTransaction ? joinedTransaction : transaction).executeWithoutResult(status -> {
             List<Long> credentials = mapper.lockCredential(command.credentialId());
             if (credentials.isEmpty()) {
                 throw new CapacityBlockedException("开仓账户不存在");
