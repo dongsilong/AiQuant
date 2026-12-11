@@ -6796,6 +6796,7 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
         }
         try {
             recoveryExecutor.execute(() -> {
+                boolean persistenceFailed = false;
                 try {
                     while (!runtime.closed) {
                         final long generation;
@@ -6823,6 +6824,7 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                                 break;
                             }
                             if (updated != 1) {
+                                persistenceFailed = true;
                                 log.warn("持仓最大回报率未写入当前持仓周期，等待后续标记价重试 instanceId={} positionId={} symbol={}",
                                     runtime.instance.getId(), positionId, runtime.symbol.getSymbol());
                                 break;
@@ -6836,11 +6838,19 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                         }
                     }
                 } catch (RuntimeException ex) {
+                    persistenceFailed = true;
                     log.warn("持仓最大回报率持久化失败，等待后续标记价重试 instanceId={} positionId={} errorType={}",
                         runtime.instance.getId(), runtime.state == null ? null : runtime.state.getPositionId(),
                         ex.getClass().getSimpleName());
                 } finally {
                     runtime.maximumReturnRatePersistenceRunning.set(false);
+                    if (!persistenceFailed && !runtime.closed && runtime.maximumReturnRatePersistencePending && !runtime.stateRefreshRequired) {
+                        synchronized (runtime) {
+                            if (runtime.maximumReturnRatePersistencePending && !runtime.stateRefreshRequired) {
+                                scheduleMaximumReturnRatePersistence(runtime);
+                            }
+                        }
+                    }
                 }
             });
         } catch (RuntimeException ex) {
