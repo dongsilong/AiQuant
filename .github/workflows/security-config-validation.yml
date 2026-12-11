@@ -112,6 +112,16 @@ jobs:
           fi
           grep -Fq -- '${REDIS_PASSWORD:?REDIS_PASSWORD must be set}' script/docker/docker-compose.yml
           grep -Fq -- '${MINIO_ROOT_USER:?MINIO_ROOT_USER must be set}' script/docker/docker-compose.yml
+          for mount in '/docker/mysql/conf/:/etc/mysql/conf.d/:ro' '/docker/nginx/cert:/etc/nginx/cert:ro' '/docker/nginx/conf/nginx.conf:/etc/nginx/nginx.conf:ro' '/docker/nginx/html:/usr/share/nginx/html:ro' '/docker/redis/conf:/redis/config:ro'; do
+            if ! grep -Fq -- "$mount" script/docker/docker-compose.yml; then
+              echo "Read-only bind mount is required: $mount"
+              exit 1
+            fi
+          done
+          if grep -nF 'docker.sock' script/docker/docker-compose.yml script/docker/database.yml; then
+            echo "Docker socket mounts are not allowed in application Compose files"
+            exit 1
+          fi
           if grep -nF 'MINIO_ROOT_USER: ruoyi' script/docker/docker-compose.yml; then
             echo "MinIO root username must be supplied by deployment configuration"
             exit 1
