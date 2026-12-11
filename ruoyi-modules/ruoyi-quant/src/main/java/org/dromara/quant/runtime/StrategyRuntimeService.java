@@ -7219,41 +7219,34 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
             log.warn("残留保护单重试清理失败，继续阻止开仓 instanceId={} positionId={} error={}", runtime.instance.getId(), positionId, ex.getMessage());
             return false;
         }
+        final QuantStrategyPositionState closedState;
+        try {
+            closedState = stateService.closeProtectionCleanupCycle(runtime.instance.getId(), expectedState.getLegKey(),
+                positionId, positionCycleKey, cleaned);
+        } catch (org.dromara.quant.runtime.service.StrategyPositionStateService.StateConflictException ex) {
+            synchronized (runtime) {
+                if (runtime.state == expectedState && isSameProtectionCycleState(runtime.state, positionId, positionCycleKey)) {
+                    runtime.stateRefreshRequired = true;
+                    invalidatePositionFacts(runtime);
+                    runtime.protectionCleanupPending = true;
+                    runtime.nextReconcileAt = System.currentTimeMillis() + 1_000L;
+                    runtime.reconcileRequested.set(true);
+                }
+            }
+            requestReconciliation(runtime);
+            log.warn("残留保护清理状态遇到并发更新，保留开仓阻断并重新核实 instanceId={} positionId={}",
+                runtime.instance.getId(), positionId);
+            return true;
+        }
         synchronized (runtime) {
             if (runtime.state == expectedState && isSameProtectionCycleState(runtime.state, positionId, positionCycleKey)
                 && runtime.position == null && !runtime.closed && !runtime.hasPendingAction()) {
+                runtime.state = closedState;
                 runtime.protectionCleanupPending = !cleaned;
                 if (cleaned) {
-                    runtime.state.setRecoveryRequired(false);
-                    runtime.state.setUnsafeRecovery(false);
-                    try {
-                        stateService.save(runtime.state);
-                    } catch (org.dromara.quant.runtime.service.StrategyPositionStateService.StateConflictException ex) {
-                        QuantStrategyPositionState latestState = stateService.findByInstance(runtime.instance.getId());
-                        if (latestState != null && Objects.equals(latestState.getPositionId(), positionId)
-                            && Objects.equals(latestState.getPositionCycleKey(), positionCycleKey)
-                            && "CLOSED".equals(latestState.getStatus())
-                            && (latestState.getPositionQty() == null || latestState.getPositionQty().signum() == 0)
-                            && latestState.getPendingAction() == null) {
-                            runtime.state = latestState;
-                            if (!Boolean.TRUE.equals(latestState.getRecoveryRequired()) && !Boolean.TRUE.equals(latestState.getUnsafeRecovery())) {
-                                runtime.protectionCleanupPending = false;
-                                log.info("残留保护清理期间状态已被并发核实更新，采用最新状态 instanceId={} positionId={}", runtime.instance.getId(), positionId);
-                                return false;
-                            }
-                        } else if (latestState != null) {
-                            replaceRuntimeStatePreservingExtrema(runtime, latestState);
-                        }
-                        runtime.stateRefreshRequired = true;
-                        invalidatePositionFacts(runtime);
-                        runtime.protectionCleanupPending = true;
-                        runtime.nextReconcileAt = System.currentTimeMillis() + 1_000L;
-                        runtime.reconcileRequested.set(true);
-                        log.warn("残留保护清理状态遇到并发更新，保留开仓阻断并重新核实 instanceId={} positionId={} latestVersion={}",
-                            runtime.instance.getId(), positionId, latestState == null ? null : latestState.getVersion());
-                        return true;
-                    }
                     log.info("残留保护单重试清理成功，解除开仓阻断 instanceId={} positionId={}", runtime.instance.getId(), positionId);
+                } else {
+                    log.warn("残留保护单仍未全部清理，保留开仓阻断 instanceId={} positionId={}", runtime.instance.getId(), positionId);
                 }
             }
         }
@@ -7350,29 +7343,14 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                 runtime.credential.getId(), runtime.symbol.getSymbol(), live);
         }
 
-        synchronized (runtime) {
-            // 交易所撤单期间可能切换持仓周期；旧任务不能更新新周期状态或清理门禁。
-            if (runtime.state != state || runtime.position != null
-                || (state != null && !isSameProtectionCycleState(state, positionId, positionCycleKey))) {
-                return false;
-            }
-            runtime.protectionCleanupPending = !success;
-            if (state != null) {
-                // 普通策略由本层负责清理单持仓执行目标；公共服务只处理跨策略通用事实。
-                state.setPendingTargetQuantity(null);
-                state.setStatus("CLOSED");
-                state.setPositionQty(BigDecimal.ZERO);
-                stateService.updateClosedProtectionCleanup(state, success);
-            }
-        }
         if (!success) {
             log.warn("持仓保护单清理未确认，已保留恢复阻断 instanceId={} positionId={} symbol={}",
                 runtime.instance.getId(), positionId, runtime.symbol.getSymbol());
-            return false;
+        } else {
+            log.info("持仓保护单已确认清理 instanceId={} positionId={} symbol={} live={}",
+                runtime.instance.getId(), positionId, runtime.symbol.getSymbol(), live);
         }
-        log.info("持仓保护单已确认清理 instanceId={} positionId={} symbol={} live={}",
-            runtime.instance.getId(), positionId, runtime.symbol.getSymbol(), live);
-        return true;
+        return success;
     }
 
     private void markProtectionCleanupUnresolved(ActiveRuntime runtime, QuantStrategyPositionState state, String reason) {
