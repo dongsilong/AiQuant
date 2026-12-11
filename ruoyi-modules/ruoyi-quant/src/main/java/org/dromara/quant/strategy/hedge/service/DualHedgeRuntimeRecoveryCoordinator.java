@@ -91,7 +91,7 @@ public class DualHedgeRuntimeRecoveryCoordinator {
             return;
         }
         try {
-            protectionCoordinator.ensureHardStop(round.getId(), legKey, true);
+            protectionCoordinator.ensureHardStop(round.getId(), legKey);
         } catch (RuntimeException ex) {
             log.warn("双向策略持仓监督未能确认单腿硬止损，保留保护阻断并继续管理另一腿 roundId={} legKey={}",
                 round.getId(), legKey, ex);
