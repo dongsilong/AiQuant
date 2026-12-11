@@ -3058,8 +3058,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             return;
         }
         if (fillAudit != null) {
-            runtime.fillProjectionReady = fillProjectionReady;
-            if (!runtime.fillProjectionReady) {
+            if (!fillProjectionReady) {
                 logEntryDecision(runtime, context, "STRATEGY_FILL_PROJECTION_NOT_READY", "策略成交投影水位落后或账本身份不一致，拒绝开仓派单");
                 return;
             }
