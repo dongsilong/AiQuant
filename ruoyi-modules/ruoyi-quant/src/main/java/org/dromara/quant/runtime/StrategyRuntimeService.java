@@ -7436,6 +7436,7 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                         }
                         int updated = stateService.updateExtrema(instanceId, legKey, positionId, cycleKey,
                             highestPrice, lowestPrice, highestStep);
+                        boolean publishPerformance = false;
                         synchronized (runtime) {
                             if (runtime.closed || runtime.state == null
                                 || !Objects.equals(positionId, runtime.state.getPositionId())
@@ -7456,15 +7457,18 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                             }
                             runtime.extremaPersistencePending = false;
                             if (runtime.extremaPriceEventPending) {
-                                publishPositionPerformance(runtime);
+                                publishPerformance = true;
                                 runtime.extremaPriceEventPending = false;
                             }
                             if (runtime.protectionSyncDeferred) {
                                 runtime.protectionSyncDeferred = false;
                                 requestProtectionSync(runtime, true);
                             }
-                            break;
                         }
+                        if (publishPerformance) {
+                            publishPositionPerformance(runtime);
+                        }
+                        break;
                     }
                 } catch (RuntimeException ex) {
                     synchronized (runtime) {
@@ -7555,6 +7559,7 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                             peak = runtime.state.getMaximumReturnRate();
                         }
                         int updated = stateService.updateMaximumReturnRate(instanceId, legKey, positionId, cycleKey, peak);
+                        boolean publishPerformance = false;
                         synchronized (runtime) {
                             if (runtime.closed || runtime.state == null
                                 || !Objects.equals(positionId, runtime.state.getPositionId())
@@ -7571,9 +7576,12 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                                 continue;
                             }
                             runtime.maximumReturnRatePersistencePending = false;
-                            publishPositionPerformance(runtime);
-                            break;
+                            publishPerformance = true;
                         }
+                        if (publishPerformance) {
+                            publishPositionPerformance(runtime);
+                        }
+                        break;
                     }
                 } catch (RuntimeException ex) {
                     persistenceFailed = true;
