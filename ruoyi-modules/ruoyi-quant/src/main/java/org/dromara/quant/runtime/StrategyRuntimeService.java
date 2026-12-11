@@ -4189,7 +4189,12 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
     private void publishPositionDecrease(ActiveRuntime runtime, PositionDecreaseSnapshot snapshot) {
         blockCloseCandle(runtime, snapshot.klineOpenTime());
         if (snapshot.event() != null) {
-            decisionLogs.record(snapshot.event());
+            try {
+                decisionLogs.record(snapshot.event());
+            } catch (RuntimeException ex) {
+                log.warn("持仓减少事实已确认，但决策日志提交失败 instanceId={} eventKey={}",
+                    runtime.instance.getId(), snapshot.event().getEventKey(), ex);
+            }
         }
     }
 
