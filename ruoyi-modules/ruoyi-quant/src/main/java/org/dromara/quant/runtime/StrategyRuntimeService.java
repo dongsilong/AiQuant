@@ -3097,6 +3097,78 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         }
     }
 
+    /**
+     * 容量等待状态下，将只读容量事务移出 Runtime 监视器。
+     * 完成后重新取得与常规派单相同顺序的分布式锁和本地派单锁，并复核原始决策输入。
+     */
+    private void scheduleEntryCapacityRecheck(ActiveRuntime runtime, StrategyContext context, EntryMaSnapshot decisionMaSnapshot,
+                                              EntryEvaluation evaluation, long strategyEvaluationStartedAt, boolean fillProjectionReady,
+                                              EntryExposureSnapshot exposureSnapshot, EntryAccountSnapshot accountSnapshot,
+                                              EntryBindingSnapshot bindingSnapshot, long exchangeOffsetMillis,
+                                              BigDecimal quantity, int leverage, EntrySignal signal) {
+        ExchangeGateway.MarketEvent event = runtime.latestDecisionMarketEvent;
+        StrategyPlugin plugin = runtime.plugin;
+        Map<String, Object> params = runtime.params;
+        QuantStrategy strategy = runtime.strategy;
+        QuantCredential credential = runtime.credential;
+        QuantStrategySymbol strategySymbol = runtime.strategySymbol;
+        try {
+            entryEvaluationExecutor.execute(() -> {
+                RLock distributedLock = null;
+                boolean distributedLockAcquired = false;
+                boolean dispatchLockAcquired = false;
+                try {
+                    executionService.requireOpenCapacityForRuntime(credential.getId(), strategy.getId(), runtime.instance.getId(),
+                        runtime.symbol.getSymbol(), signal.direction() == EntrySignal.Direction.LONG ? "BUY" : "SELL",
+                        quantity, context.currentPrice(), leverage, accountSnapshot.marginMode(), credential.getRunMode(),
+                        accountSnapshot.balanceSnapshot());
+
+                    Long strategySymbolId = strategySymbol == null ? null : strategySymbol.getId();
+                    if (strategySymbolId != null) {
+                        distributedLock = redissonClient.getLock(strategySymbolRuntimeLockKey(strategySymbolId));
+                        distributedLock.lock();
+                        distributedLockAcquired = true;
+                    }
+                    runtime.entryDispatchLock.lock();
+                    dispatchLockAcquired = true;
+                    synchronized (runtime) {
+                        if (runtime.closed || runtime.latestDecisionMarketEvent != event || runtime.params != params
+                            || runtime.plugin != plugin || runtime.strategy != strategy || runtime.credential != credential
+                            || runtime.strategySymbol != strategySymbol) {
+                            runtime.entryRetryGate.capacityCheckFailed();
+                            return;
+                        }
+                        if (!Objects.equals(runtime.strategy.getMaxOpenCount(), exposureSnapshot.maxOpenCount())
+                            || !Objects.equals(runtime.strategySymbol.getLeverage() == null ? runtime.strategy.getDefaultLeverage() : runtime.strategySymbol.getLeverage(),
+                                accountSnapshot.leverage())
+                            || !Objects.equals(effectiveMarginMode(runtime), accountSnapshot.marginMode())) {
+                            runtime.entryRetryGate.capacityCheckFailed();
+                            return;
+                        }
+                        runtime.entryRetryGate.capacityCheckSucceeded();
+                        evaluateEntryLocked(runtime, context, decisionMaSnapshot, evaluation, strategyEvaluationStartedAt,
+                            fillProjectionReady, exposureSnapshot, accountSnapshot, bindingSnapshot, exchangeOffsetMillis);
+                    }
+                } catch (RuntimeException ex) {
+                    runtime.entryRetryGate.capacityCheckFailed();
+                    log.warn("开仓容量锁外复核失败 instanceId={} symbol={} errorType={}",
+                        runtime.instance.getId(), runtime.symbol.getSymbol(), ex.getClass().getSimpleName(), ex);
+                } finally {
+                    if (dispatchLockAcquired) {
+                        runtime.entryDispatchLock.unlock();
+                    }
+                    if (distributedLockAcquired && distributedLock != null && distributedLock.isHeldByCurrentThread()) {
+                        distributedLock.unlock();
+                    }
+                }
+            });
+        } catch (RuntimeException ex) {
+            runtime.entryRetryGate.capacityCheckFailed();
+            log.warn("开仓容量复核任务无法提交 instanceId={} symbol={} errorType={}",
+                runtime.instance.getId(), runtime.symbol.getSymbol(), ex.getClass().getSimpleName(), ex);
+        }
+    }
+
     /** 开仓准入与派单仍由 Runtime 锁和派单锁保护；插件信号已在锁外计算。 */
     private void evaluateEntryLocked(ActiveRuntime runtime, StrategyContext context, EntryMaSnapshot decisionMaSnapshot,
                                      EntryEvaluation evaluation, long strategyEvaluationStartedAt, boolean fillProjectionReady,
@@ -3239,8 +3311,14 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             return;
         }
         BigDecimal retryQuantity = quantity;
+        long retryCheckAt = System.currentTimeMillis();
+        if (runtime.entryRetryGate.beginCapacityCheck(retryCheckAt)) {
+            scheduleEntryCapacityRecheck(runtime, context, decisionMaSnapshot, evaluation, strategyEvaluationStartedAt, fillProjectionReady,
+                exposureSnapshot, accountSnapshot, bindingSnapshot, exchangeOffsetMillis, retryQuantity, leverage, signal.get());
+            return;
+        }
         try {
-            if (!runtime.entryRetryGate.allow(System.currentTimeMillis(), () -> executionService.requireOpenCapacityForRuntime(runtime.credential.getId(),
+            if (!runtime.entryRetryGate.allow(retryCheckAt, () -> executionService.requireOpenCapacityForRuntime(runtime.credential.getId(),
              runtime.strategy.getId(), runtime.instance.getId(), runtime.symbol.getSymbol(), signal.get().direction() == EntrySignal.Direction.LONG ? "BUY" : "SELL",
         retryQuantity, context.currentPrice(), leverage, accountSnapshot.marginMode(), runtime.credential.getRunMode(), balanceSnapshot))) {
                 return;
