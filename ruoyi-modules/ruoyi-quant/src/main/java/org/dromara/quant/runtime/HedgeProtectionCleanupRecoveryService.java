@@ -30,6 +30,8 @@ import java.util.Set;
 public class HedgeProtectionCleanupRecoveryService {
     private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(HedgeProtectionCleanupRecoveryService.class);
     private static final Set<String> TERMINAL_PROTECTION_STATUSES = Set.of("CANCELED", "EXPIRED", "REJECTED", "FINISHED");
+    private static final Set<String> LEGACY_PROTECTION_ORDER_TYPES =
+        Set.of("STOP", "STOP_MARKET", "TAKE_PROFIT", "TAKE_PROFIT_MARKET", "TRAILING_STOP_MARKET");
 
     private final StrategyPositionStateService stateService;
     private final QuantStrategyInstanceMapper instanceMapper;
@@ -137,8 +139,41 @@ public class HedgeProtectionCleanupRecoveryService {
             return true;
         }
         for (ExchangeGateway.ProtectionOrderSnapshot order : orders) {
-            if (order == null || order.symbol() == null || !symbol.equalsIgnoreCase(order.symbol())
-                || order.positionSide() == null) {
+            if (order == null || order.symbol() == null) {
+                return true;
+            }
+            if (!symbol.equalsIgnoreCase(order.symbol())) {
+                continue;
+            }
+            if (order.positionSide() == null) {
+                return true;
+            }
+            String side = order.positionSide().toUpperCase(java.util.Locale.ROOT);
+            if (!"LONG".equals(side) && !"SHORT".equals(side)) {
+                return true;
+            }
+            if (legKey.equals(side) && !TERMINAL_PROTECTION_STATUSES.contains(
+                order.status() == null ? "" : order.status().toUpperCase(java.util.Locale.ROOT))) {
+                return true;
+            }
+        }
+
+        // 兼容迁移前通过普通 openOrders 创建的 STOP/TAKE_PROFIT 条件单。
+        List<ExchangeGateway.OrderSnapshot> legacyOrders = gateway.queryOrders(
+            executionService.toCredential(credential), symbol);
+        if (legacyOrders == null) {
+            return true;
+        }
+        for (ExchangeGateway.OrderSnapshot order : legacyOrders) {
+            if (order == null || order.symbol() == null) {
+                return true;
+            }
+            if (!symbol.equalsIgnoreCase(order.symbol())
+                || !LEGACY_PROTECTION_ORDER_TYPES.contains(
+                    order.type() == null ? "" : order.type().toUpperCase(java.util.Locale.ROOT))) {
+                continue;
+            }
+            if (order.positionSide() == null) {
                 return true;
             }
             String side = order.positionSide().toUpperCase(java.util.Locale.ROOT);
