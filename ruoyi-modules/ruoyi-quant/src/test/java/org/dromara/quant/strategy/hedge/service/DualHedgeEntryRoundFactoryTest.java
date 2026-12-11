@@ -40,7 +40,8 @@ class DualHedgeEntryRoundFactoryTest {
         when(positions.requireSnapshotView(3L)).thenReturn(positionView(1L));
         when(rounds.create(any())).thenAnswer(call -> call.getArgument(0));
 
-        QuantStrategyHedgeRound round = factory.create(strategy(), instance(), strategySymbol(), prepared(), signal(),
+        var evaluatedSnapshot = signal();
+        QuantStrategyHedgeRound round = factory.create(strategy(), instance(), strategySymbol(), prepared(), evaluatedSnapshot,
             Map.of("marginRatio", new BigDecimal("0.10")));
 
         assertEquals(new BigDecimal("10000.0000000000000000"), round.getEntryEquitySnapshot());
@@ -48,8 +49,8 @@ class DualHedgeEntryRoundFactoryTest {
         assertEquals(new BigDecimal("10000.0000000000000000"), round.getTargetNotionalPerLeg());
         assertEquals(10, round.getLeverage());
         assertEquals(new BigDecimal("110"), round.getReferencePrice());
-        assertEquals(java.time.LocalDateTime.ofInstant(signal().snapshot().klineOpenTime(), java.time.ZoneOffset.UTC), round.getEntryKlineOpenTime());
-        assertEquals(java.time.LocalDateTime.ofInstant(signal().snapshot().markEventTime(), java.time.ZoneOffset.UTC), round.getSignalEventTime());
+        assertEquals(java.time.LocalDateTime.ofInstant(evaluatedSnapshot.snapshot().klineOpenTime(), java.time.ZoneOffset.UTC), round.getEntryKlineOpenTime());
+        assertEquals(java.time.LocalDateTime.ofInstant(evaluatedSnapshot.snapshot().markEventTime(), java.time.ZoneOffset.UTC), round.getSignalEventTime());
         assertNotNull(round.getHedgeRoundKey());
         assertEquals(36, round.getHedgeRoundKey().length());
         assertNotNull(round.getLongIdempotencyKey());
