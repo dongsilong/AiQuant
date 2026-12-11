@@ -8,6 +8,8 @@ import org.dromara.quant.execution.domain.QuantExecutionRecord;
 import org.dromara.quant.execution.mapper.StrategyFillAllocationMapper;
 import org.dromara.quant.order.domain.QuantOrder;
 import org.dromara.quant.order.mapper.QuantOrderMapper;
+import org.dromara.quant.position.domain.QuantPosition;
+import org.dromara.quant.position.mapper.QuantPositionMapper;
 import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
 import org.dromara.quant.runtime.service.StrategyPositionStateService;
 import org.dromara.quant.strategy.hedge.domain.QuantStrategyHedgeRound;
@@ -60,6 +62,7 @@ class QuantStrategyHedgeRecoveryTransactionMySqlIntegrationTest {
     private StrategyFillAllocationMapper allocationMapper;
     private StrategyPositionStateService positionStateService;
     private QuantOrderMapper orderMapper;
+    private QuantPositionMapper positionMapper;
     private QuantOrder order;
     private QuantStrategyPositionState positionState;
     private QuantStrategyHedgeRoundService roundService;
@@ -168,6 +171,14 @@ class QuantStrategyHedgeRecoveryTransactionMySqlIntegrationTest {
         executionLink = new QuantStrategyHedgeExecutionLinkService(roundMapper, executionRecordService);
 
         TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new Configuration(), ""), QuantOrder.class);
+        TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new Configuration(), ""), QuantPosition.class);
+        positionMapper = mock(QuantPositionMapper.class);
+        var longSnapshot = positionSnapshot(POSITION_ID, "LONG");
+        var shortSnapshot = positionSnapshot(SHORT_POSITION_ID, "SHORT");
+        when(positionMapper.selectOne(any())).thenAnswer(invocation -> {
+            var wrapper = (com.baomidou.mybatisplus.core.conditions.AbstractWrapper<?, ?, ?>) invocation.getArgument(0);
+            return wrapper.getParamNameValuePairs().containsValue("SHORT") ? shortSnapshot : longSnapshot;
+        });
         orderMapper = mock(QuantOrderMapper.class);
         order = new QuantOrder();
         order.setCredentialId(CREDENTIAL_ID);
@@ -187,6 +198,7 @@ class QuantStrategyHedgeRecoveryTransactionMySqlIntegrationTest {
         positionState.setDirection("LONG");
         positionState.setStatus("OPEN");
         positionState.setPositionQty(new BigDecimal("1.25"));
+        positionState.setEntryPrice(new BigDecimal("100"));
         when(positionStateService.findByInstanceForUpdate(INSTANCE_ID, "LONG")).thenReturn(positionState);
 
         allocationMapper = mock(StrategyFillAllocationMapper.class);
@@ -201,7 +213,7 @@ class QuantStrategyHedgeRecoveryTransactionMySqlIntegrationTest {
             "position_cycle_key", "cycle-998877665544332821",
             "allocated_qty", new BigDecimal("1.25"))));
         positionLink = new QuantStrategyHedgePositionLinkService(
-            roundMapper, positionStateService, allocationMapper, orderMapper);
+            roundMapper, positionStateService, allocationMapper, orderMapper, positionMapper);
 
         roundService = mock(QuantStrategyHedgeRoundService.class);
         service = transactionalProxy(new QuantStrategyHedgeRecoveryService(
@@ -427,6 +439,7 @@ class QuantStrategyHedgeRecoveryTransactionMySqlIntegrationTest {
         shortPositionState.setDirection("SHORT");
         shortPositionState.setStatus("OPEN");
         shortPositionState.setPositionQty(new BigDecimal("1.25"));
+        shortPositionState.setEntryPrice(new BigDecimal("100"));
         when(positionStateService.findByInstanceForUpdate(INSTANCE_ID, "SHORT")).thenReturn(shortPositionState);
 
         var shortOrder = new QuantOrder();
@@ -536,6 +549,17 @@ class QuantStrategyHedgeRecoveryTransactionMySqlIntegrationTest {
 
         assertRoundState(ORDER_ID, "OPEN", POSITION_ID, 3);
         verify(roundMapper).attachLongPosition(eq(ROUND_ID), eq(POSITION_ID), eq(ORDER_ID), eq(2), any());
+    }
+
+    private QuantPosition positionSnapshot(Long id, String side) {
+        var position = new QuantPosition();
+        position.setId(id);
+        position.setCredentialId(CREDENTIAL_ID);
+        position.setSymbol(SYMBOL);
+        position.setPositionSide(side);
+        position.setQuantity(new BigDecimal("1.25"));
+        position.setEntryPrice(new BigDecimal("100"));
+        return position;
     }
 
     private QuantStrategyHedgeRound selectRound(String lockClause) {

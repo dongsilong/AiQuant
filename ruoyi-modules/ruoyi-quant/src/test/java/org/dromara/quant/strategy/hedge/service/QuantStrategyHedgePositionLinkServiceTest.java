@@ -6,6 +6,8 @@ import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import org.dromara.quant.execution.mapper.StrategyFillAllocationMapper;
 import org.dromara.quant.order.domain.QuantOrder;
 import org.dromara.quant.order.mapper.QuantOrderMapper;
+import org.dromara.quant.position.domain.QuantPosition;
+import org.dromara.quant.position.mapper.QuantPositionMapper;
 import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
 import org.dromara.quant.runtime.service.StrategyPositionStateService;
 import org.dromara.quant.strategy.hedge.domain.QuantStrategyHedgeRound;
@@ -28,13 +30,16 @@ class QuantStrategyHedgePositionLinkServiceTest {
     private final StrategyPositionStateService stateService = mock(StrategyPositionStateService.class);
     private final StrategyFillAllocationMapper allocationMapper = mock(StrategyFillAllocationMapper.class);
     private final QuantOrderMapper orderMapper = mock(QuantOrderMapper.class);
+    private final QuantPositionMapper positionMapper = mock(QuantPositionMapper.class);
     private final QuantStrategyHedgePositionLinkService service =
-        new QuantStrategyHedgePositionLinkService(roundMapper, stateService, allocationMapper, orderMapper);
+        new QuantStrategyHedgePositionLinkService(roundMapper, stateService, allocationMapper, orderMapper, positionMapper);
 
     @org.junit.jupiter.api.BeforeEach
     void prepareExecutedOrderQuantity() {
         TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new Configuration(), ""), QuantOrder.class);
+        TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new Configuration(), ""), QuantPosition.class);
         when(orderMapper.selectOne(any())).thenReturn(order("1.25"));
+        when(positionMapper.selectOne(any())).thenReturn(position("LONG", 101L));
     }
 
     @Test
@@ -58,12 +63,15 @@ class QuantStrategyHedgePositionLinkServiceTest {
         var round = round();
         round.setShortLegStatus("OPEN");
         round.setShortOrderId(202L);
+        round.setShortIdempotencyKey("open-short-key");
+        round.setShortClientOrderId("open-short-client");
         var state = state("SHORT", 102L, "cycle-short");
         when(roundMapper.selectById(1L)).thenReturn(round);
         when(stateService.findByInstanceForUpdate(2L, "SHORT")).thenReturn(state);
         when(allocationMapper.findAllocationsByOrder(3L, "BTCUSDT", 202L))
             .thenReturn(List.of(allocation("SHORT", "cycle-short", 202L)));
         when(orderMapper.selectOne(any())).thenReturn(order("1.25"));
+        when(positionMapper.selectOne(any())).thenReturn(position("SHORT", 102L));
         when(roundMapper.attachShortPosition(eq(1L), eq(102L), eq(202L), eq(4), any())).thenReturn(1);
 
         service.attachConfirmedPosition(1L, "SHORT", 4);
@@ -228,6 +236,61 @@ class QuantStrategyHedgePositionLinkServiceTest {
             () -> service.attachConfirmedPosition(1L, "LONG", 4));
     }
 
+    @Test
+    void confirmsPendingLegOnlyAfterMatchingAccountPositionSnapshotIsAvailable() {
+        var round = round();
+        var state = state("LONG", null, "cycle-long");
+        state.setStatus("OPEN_PENDING");
+        state.setPendingAction("OPEN");
+        state.setPendingIdempotencyKey("open-long-key");
+        state.setPendingClientOrderId("open-long-client");
+        state.setVersion(3);
+        when(roundMapper.selectById(1L)).thenReturn(round);
+        when(stateService.findByInstanceForUpdate(2L, "LONG")).thenReturn(state);
+        when(allocationMapper.findAllocationsByOrder(3L, "BTCUSDT", 201L))
+            .thenReturn(List.of(allocation("LONG", "cycle-long", 201L)));
+        when(positionMapper.selectOne(any())).thenReturn(position("LONG", 101L));
+        when(roundMapper.attachLongPosition(eq(1L), eq(101L), eq(201L), eq(4), any())).thenReturn(1);
+
+        service.attachConfirmedPosition(1L, "LONG", 4);
+
+        verify(stateService).confirmHedgeLegOpen(state, "LONG", "open-long-key", "open-long-client",
+            201L, 101L, new BigDecimal("1.25"), new BigDecimal("100"));
+        verify(roundMapper).attachLongPosition(eq(1L), eq(101L), eq(201L), eq(4), any());
+    }
+
+    @Test
+    void waitsForAccountPositionSnapshotInsteadOfBindingAnUnverifiedPositionId() {
+        var round = round();
+        var state = state("LONG", null, "cycle-long");
+        state.setStatus("OPEN_PENDING");
+        state.setPendingAction("OPEN");
+        state.setPendingIdempotencyKey("open-long-key");
+        state.setPendingClientOrderId("open-long-client");
+        when(roundMapper.selectById(1L)).thenReturn(round);
+        when(stateService.findByInstanceForUpdate(2L, "LONG")).thenReturn(state);
+        when(allocationMapper.findAllocationsByOrder(3L, "BTCUSDT", 201L))
+            .thenReturn(List.of(allocation("LONG", "cycle-long", 201L)));
+        when(positionMapper.selectOne(any())).thenReturn(null);
+
+        assertThrows(QuantStrategyHedgePositionLinkService.PositionLinkConflictException.class,
+            () -> service.attachConfirmedPosition(1L, "LONG", 4));
+        verify(stateService, never()).confirmHedgeLegOpen(any(), anyString(), anyString(), anyString(),
+            anyLong(), anyLong(), any(), any());
+        verify(roundMapper, never()).attachLongPosition(anyLong(), anyLong(), anyLong(), anyInt(), any());
+    }
+
+    private QuantPosition position(String side, Long id) {
+        var position = new QuantPosition();
+        position.setId(id);
+        position.setCredentialId(3L);
+        position.setSymbol("BTCUSDT");
+        position.setPositionSide(side);
+        position.setQuantity(new BigDecimal("1.25"));
+        position.setEntryPrice(new BigDecimal("100"));
+        return position;
+    }
+
     private QuantOrder order(String executedQuantity) {
         var order = new QuantOrder();
         order.setCredentialId(3L);
@@ -248,6 +311,8 @@ class QuantStrategyHedgePositionLinkServiceTest {
         round.setSymbol("BTCUSDT");
         round.setLongLegStatus("OPEN");
         round.setLongOrderId(201L);
+        round.setLongIdempotencyKey("open-long-key");
+        round.setLongClientOrderId("open-long-client");
         round.setVersion(4);
         return round;
     }
@@ -261,6 +326,7 @@ class QuantStrategyHedgePositionLinkServiceTest {
         state.setStatus("OPEN");
         state.setDirection(leg);
         state.setPositionQty(new BigDecimal("1.25"));
+        state.setEntryPrice(new BigDecimal("100"));
         return state;
     }
 

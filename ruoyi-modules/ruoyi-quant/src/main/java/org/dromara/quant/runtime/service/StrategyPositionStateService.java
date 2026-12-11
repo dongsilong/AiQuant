@@ -10,6 +10,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -90,6 +91,62 @@ public class StrategyPositionStateService {
             return 0;
         }
         return mapper.updateMaximumReturnRateByLeg(instanceId, normalizeLegKey(legKey), positionId, cycleKey, rate);
+    }
+
+    /**
+     * 仅在交易所账户持仓快照和完整开仓成交分配已核实后，将双腿开仓状态绑定为真实持仓。
+     * 调用方必须在同一事务中完成轮次订单/持仓关联；乐观锁版本阻止并发覆盖。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public QuantStrategyPositionState confirmHedgeLegOpen(QuantStrategyPositionState state,
+            String legKey, String idempotencyKey, String clientOrderId, Long exchangeOrderId,
+            Long positionId, BigDecimal actualQuantity, BigDecimal entryPrice) {
+        String normalizedLegKey = normalizeLegKey(legKey);
+        if (state == null || state.getId() == null || state.getInstanceId() == null
+            || !("LONG".equals(normalizedLegKey) || "SHORT".equals(normalizedLegKey))
+            || !normalizedLegKey.equals(state.getLegKey()) || !normalizedLegKey.equals(state.getDirection())
+            || state.getPositionCycleKey() == null || state.getPositionCycleKey().isBlank()
+            || idempotencyKey == null || idempotencyKey.isBlank()
+            || clientOrderId == null || clientOrderId.isBlank()
+            || exchangeOrderId == null || exchangeOrderId <= 0
+            || positionId == null || positionId <= 0
+            || actualQuantity == null || actualQuantity.signum() <= 0
+            || entryPrice == null || entryPrice.signum() <= 0) {
+            throw new IllegalArgumentException("双腿开仓成交确认缺少有效的持仓、周期或订单事实");
+        }
+
+        if ("OPEN".equals(state.getStatus())) {
+            if (positionId.equals(state.getPositionId()) && state.getPendingAction() == null
+                && state.getPositionQty() != null && state.getPositionQty().compareTo(actualQuantity) == 0
+                && state.getEntryPrice() != null && state.getEntryPrice().compareTo(entryPrice) == 0) {
+                return state;
+            }
+            throw new IllegalStateException("双腿开仓状态已确认但持仓身份或成交数量不一致");
+        }
+        if (!"OPEN_PENDING".equals(state.getStatus()) || !"OPEN".equals(state.getPendingAction())
+            || state.getPositionId() != null
+            || !idempotencyKey.equals(state.getPendingIdempotencyKey())
+            || !clientOrderId.equals(state.getPendingClientOrderId())
+            || (state.getPendingOrderId() != null && !exchangeOrderId.equals(state.getPendingOrderId()))
+            || state.getVersion() == null) {
+            throw new IllegalStateException("双腿开仓待确认状态与订单幂等身份不匹配");
+        }
+
+        state.setPositionId(positionId);
+        state.setStatus("OPEN");
+        state.setEntryPrice(entryPrice);
+        state.setPositionQty(actualQuantity);
+        state.setInitialPositionQty(actualQuantity);
+        state.setHighestPriceSinceEntry(entryPrice);
+        state.setLowestPriceSinceEntry(entryPrice);
+        state.setPendingAction(null);
+        state.setPendingIdempotencyKey(null);
+        state.setPendingClientOrderId(null);
+        state.setPendingOrderId(null);
+        state.setPendingOrderTime(null);
+        state.setOpenedAt(LocalDateTime.now(ZoneOffset.UTC));
+        save(state);
+        return state;
     }
 
     /** 为双腿中的单条持仓腿原子预留平仓意图；相同幂等键重试只复用既有意图，不重新预留。 */

@@ -177,6 +177,55 @@ class StrategyPositionStateServiceTest {
     }
 
     @Test
+    void confirmsHedgeOpenFromPendingOnlyWithExactCycleAndOrderIdentity() {
+        var state = state("OPEN_PENDING", "OPEN", false, false);
+        state.setLegKey("LONG");
+        state.setDirection("LONG");
+        state.setPositionId(null);
+        state.setPositionCycleKey("long-cycle");
+        state.setPendingIdempotencyKey("open-long");
+        state.setPendingClientOrderId("client-long");
+        state.setVersion(4);
+        when(mapper.updateById(state)).thenReturn(1);
+
+        var confirmed = service.confirmHedgeLegOpen(state, "LONG", "open-long", "client-long",
+            88L, 77L, new BigDecimal("1.25"), new BigDecimal("101.5"));
+
+        assertSame(state, confirmed);
+        assertEquals("OPEN", state.getStatus());
+        assertEquals(77L, state.getPositionId());
+        assertEquals(new BigDecimal("1.25"), state.getPositionQty());
+        assertEquals(new BigDecimal("1.25"), state.getInitialPositionQty());
+        assertEquals(new BigDecimal("101.5"), state.getEntryPrice());
+        assertEquals(null, state.getPendingAction());
+        assertEquals(null, state.getPendingIdempotencyKey());
+        assertEquals(null, state.getPendingClientOrderId());
+        assertEquals(null, state.getPendingOrderId());
+        org.junit.jupiter.api.Assertions.assertNotNull(state.getOpenedAt());
+        verify(mapper).updateById(state);
+
+        assertSame(state, service.confirmHedgeLegOpen(state, "LONG", "open-long", "client-long",
+            88L, 77L, new BigDecimal("1.25"), new BigDecimal("101.5")));
+        verify(mapper, times(1)).updateById(state);
+    }
+
+    @Test
+    void rejectsHedgeOpenConfirmationWhenCycleOrOrderIdentityDoesNotMatch() {
+        var state = state("OPEN_PENDING", "OPEN", false, false);
+        state.setLegKey("SHORT");
+        state.setDirection("SHORT");
+        state.setPositionCycleKey("short-cycle");
+        state.setPendingIdempotencyKey("open-short");
+        state.setPendingClientOrderId("client-short");
+        state.setVersion(2);
+
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
+            () -> service.confirmHedgeLegOpen(state, "SHORT", "foreign-key", "client-short",
+                89L, 78L, BigDecimal.ONE, BigDecimal.TEN));
+        verify(mapper, never()).updateById(any(QuantStrategyPositionState.class));
+    }
+
+    @Test
     void reservesHedgeCloseForExactLegAndReusesSameIdempotencyIntent() {
         var state = state("OPEN", null, false, false);
         state.setLegKey("SHORT");
