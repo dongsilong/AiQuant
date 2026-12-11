@@ -2189,7 +2189,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                             publishSlopeTelemetry(runtime, runtime.latestSlopeContext, runtime.entryMa.snapshot(), displaySnapshot);
                         }
                     }
-                    if (runtime.position != null && !runtime.exitCoordinating.get()
+                    if (runtime.position != null && !runtime.openDispatchInProgress && !runtime.exitCoordinating.get()
                         && !updateRuntimeMaximumReturnRate(runtime, event.price())) {
                         return;
                     }
@@ -2207,7 +2207,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                 if (event.price() != null && "TRADE".equals(event.type())) {
                     runtime.latestTradePrice = event.price();
                     runtime.latestTradeEventAt = event.eventTime();
-                    if (runtime.position != null && !runtime.exitCoordinating.get()) {
+                    if (runtime.position != null && !runtime.openDispatchInProgress && !runtime.exitCoordinating.get()) {
                         int previousHighestStep = runtime.state == null || runtime.state.getHighestStep() == null ? 0 : runtime.state.getHighestStep();
                         if (!updateRuntimeExtrema(runtime, event.price())) {
                             return;
@@ -2223,7 +2223,8 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                     }
                 }
                 if (event.price() != null || event.kline() != null) {
-                    if (runtime.position != null && !runtime.exitCoordinating.get() && "PAPER".equalsIgnoreCase(runtime.credential.getRunMode()) && event.price() != null
+                    if (runtime.position != null && !runtime.openDispatchInProgress && !runtime.exitCoordinating.get()
+                        && "PAPER".equalsIgnoreCase(runtime.credential.getRunMode()) && event.price() != null
                         && runtime.paperMarkPriceLock.tryLock()) {
                         paperMarkLockAcquired = true;
                         paperMarkPositionId = runtime.position.getId();
@@ -2355,7 +2356,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             publishSlopeUnavailable(runtime, "CURRENT_PRICE_MISSING", event.eventTime(), event.receivedAt());
             return;
         }
-        if (runtime.position != null && !runtime.exitCoordinating.get()) {
+        if (runtime.position != null && !runtime.openDispatchInProgress && !runtime.exitCoordinating.get()) {
             if (!updateRuntimeExtrema(runtime, price)) {
                 return;
             }
@@ -2380,7 +2381,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         fenceSnapshotClosedCandle(runtime, context);
         clearProtectionDegradedAfterConfirmedFlat(runtime);
         // 待确认交易或退出协调会暂停本轮开仓、退出和保护同步；实时斜率仍随有效行情更新。
-        if (runtime.hasPendingAction() || runtime.exitCoordinating.get()) {
+        if (runtime.openDispatchInProgress || runtime.hasPendingAction() || runtime.exitCoordinating.get()) {
             logEntryDecision(runtime, context, "PENDING_ACTION", "存在待确认交易或退出协调尚未完成，等待状态恢复");
             long now = System.currentTimeMillis();
             if (now >= runtime.nextPendingActionWarnAt) {
