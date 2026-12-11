@@ -1,6 +1,7 @@
 package org.dromara.quant.strategy.hedge.service;
 
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.dromara.quant.execution.ExecutionRecordService;
 import org.dromara.quant.execution.domain.QuantExecutionRecord;
 import org.dromara.quant.runtime.service.DualHedgeRuntimeAdmissionFactsService;
@@ -15,6 +16,7 @@ import java.util.Set;
  *
  * <p>只消费公共执行恢复已经确认的事实，不执行交易所订单查询或发送交易请求。</p>
  */
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class DualHedgeRuntimeRecoveryCoordinator {
@@ -26,6 +28,7 @@ public class DualHedgeRuntimeRecoveryCoordinator {
     private final ExecutionRecordService executionRecordService;
     private final QuantStrategyHedgeRoundService roundService;
     private final QuantStrategyHedgeRecoveryService recoveryService;
+    private final QuantStrategyHedgeCloseSettlementCoordinator closeSettlementCoordinator;
     private final DualHedgeProtectionCoordinator protectionCoordinator;
     private final DualHedgeRuntimeAdmissionFactsService admissionFactsService;
 
@@ -42,6 +45,8 @@ public class DualHedgeRuntimeRecoveryCoordinator {
         for (QuantStrategyHedgeRound round : rounds) {
             recoverLegIfConfirmed(round, "LONG");
             recoverLegIfConfirmed(round, "SHORT");
+            settleCloseIfConfirmed(round, "LONG");
+            settleCloseIfConfirmed(round, "SHORT");
         }
 
         for (QuantStrategyHedgeRound round : roundService.findUnfinishedByInstance(instanceId)) {
@@ -50,6 +55,26 @@ public class DualHedgeRuntimeRecoveryCoordinator {
             }
         }
         return admissionFactsService.inspect(instanceId);
+    }
+
+    /**
+     * 只尝试结算已进入 CLOSING 的腿；成交事实、归属和剩余数量由结算核验器完整证明。
+     * 未达到核验条件时保留原状态，不能影响另一条已确认持仓腿的保护核验。
+     */
+    private void settleCloseIfConfirmed(QuantStrategyHedgeRound round, String legKey) {
+        if (round == null || round.getId() == null || !"CLOSING".equals(round.getStatus())) {
+            return;
+        }
+        String legStatus = "LONG".equals(legKey) ? round.getLongLegStatus() : round.getShortLegStatus();
+        if (!"CLOSING".equals(legStatus)) {
+            return;
+        }
+        try {
+            closeSettlementCoordinator.settle(round.getId(), legKey);
+        } catch (RuntimeException ex) {
+            log.warn("双向策略平仓事实尚未满足自动结算条件，保留待恢复状态 roundId={} legKey={}",
+                round.getId(), legKey, ex);
+        }
     }
 
     private void recoverLegIfConfirmed(QuantStrategyHedgeRound round, String legKey) {
