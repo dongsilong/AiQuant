@@ -83,6 +83,9 @@ public class AccountBalanceCache {
         throw new OpenCapacityService.CapacityBlockedException("账户可用余额未就绪、过期或断线，等待后台校准及新的行情");
     }
 
+    /**
+     * snapshotAtNanos 是快照在本机完成接收并发布时的单调时钟时间，不代表交易所统一采样序列。
+     */
     public record SnapshotView(AccountBalanceSnapshot snapshot, long revision, long generation, long snapshotAtNanos) {
     }
 
