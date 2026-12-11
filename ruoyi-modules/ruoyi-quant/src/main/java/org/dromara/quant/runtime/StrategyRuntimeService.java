@@ -1630,48 +1630,109 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             instanceMapper.updateById(runtime.instance);
             log.error("既有持仓保护事实不完整，保留现有委托，需人工核查 instanceId={}", instance.getId());
         }
+        AutoCloseable marketSubscription = null;
+        AutoCloseable userSubscription = null;
+        boolean telemetryRegistered = false;
         try {
             synchronized (runtime) {
                 activeRuntimes.put(instance.getId(), runtime);
-                if (runtime.plugin.supportsMarketTelemetry()) {
-                    slopeTelemetryHub.registerRuntime(runtime.strategy.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(),
+            }
+            if (runtime.plugin.supportsMarketTelemetry()) {
+                slopeTelemetryHub.registerRuntime(runtime.strategy.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(),
+                    runtime.strategySymbol.getIntervalCode(), runtime.instance.getId());
+                telemetryRegistered = true;
+                synchronized (runtime) {
+                    if (!runtime.closed) {
+                        runtime.telemetryRegistered = true;
+                        telemetryRegistered = false;
+                    }
+                }
+                if (telemetryRegistered) {
+                    slopeTelemetryHub.unregisterRuntime(runtime.strategy.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(),
                         runtime.strategySymbol.getIntervalCode(), runtime.instance.getId());
+                    throw new IllegalStateException("策略 Runtime 已关闭，取消遥测注册");
                 }
-                if (runtime.position != null) {
-                    ensureHardStop(runtime);
+            }
+            if (runtime.position != null) {
+                ensureHardStop(runtime);
+            }
+            marketSubscription = marketStreamHub.subscribe(credential.getRunMode(), symbol.getSymbol(), strategySymbol.getIntervalCode(),
+                event -> onMarketEvent(runtime, event), ready -> {
+                    runtime.marketStreamReady = ready;
+                    if (!ready && "CONNECTED".equals(runtime.marketStreamStatus)) {
+                        runtime.marketStreamStatus = "CONNECTING";
+                    }
+                });
+            synchronized (runtime) {
+                if (!runtime.closed) {
+                    runtime.subscription = marketSubscription;
+                    marketSubscription = null;
                 }
-                runtime.subscription = marketStreamHub.subscribe(credential.getRunMode(), symbol.getSymbol(), strategySymbol.getIntervalCode(), event -> onMarketEvent(runtime,
-            event), ready -> {
-                runtime.marketStreamReady = ready;
-                if (!ready && "CONNECTED".equals(runtime.marketStreamStatus)) {
-                    runtime.marketStreamStatus = "CONNECTING";
-                }
-            });
-                configureEntryMaMarket(runtime);
-                if (!"PAPER".equalsIgnoreCase(credential.getRunMode())) {
-                    runtime.userSubscription = userDataStreamHub.subscribe(credential, event -> {
-                        if (event != null && affectsRuntimePositionFacts(runtime, event)) {
-                            synchronized (runtime) {
-                                invalidatePositionFacts(runtime);
-                                invalidateEntryProtectionCleanup(runtime);
-                            }
-                            reconciliationService.invalidateRuntimePositionSnapshot(credential.getId());
-                            requestReconciliation(runtime, "ORDER_TRADE_UPDATE".equalsIgnoreCase(event.eventType()));
+            }
+            if (marketSubscription != null) {
+                marketSubscription.close();
+                marketSubscription = null;
+                throw new IllegalStateException("策略 Runtime 已关闭，取消主行情订阅");
+            }
+            configureEntryMaMarket(runtime);
+            if (!"PAPER".equalsIgnoreCase(credential.getRunMode())) {
+                userSubscription = userDataStreamHub.subscribe(credential, event -> {
+                    if (event != null && affectsRuntimePositionFacts(runtime, event)) {
+                        synchronized (runtime) {
+                            invalidatePositionFacts(runtime);
+                            invalidateEntryProtectionCleanup(runtime);
                         }
-                    });
+                        reconciliationService.invalidateRuntimePositionSnapshot(credential.getId());
+                        requestReconciliation(runtime, "ORDER_TRADE_UPDATE".equalsIgnoreCase(event.eventType()));
+                    }
+                });
+                synchronized (runtime) {
+                    if (!runtime.closed) {
+                        runtime.userSubscription = userSubscription;
+                        userSubscription = null;
+                    }
+                }
+                if (userSubscription != null) {
+                    userSubscription.close();
+                    userSubscription = null;
+                    throw new IllegalStateException("策略 Runtime 已关闭，取消用户数据订阅");
                 }
             }
             prepareTrading(runtime);
-        } catch (RuntimeException ex) {
-            // A failed private-stream subscription or trading preparation must
-            // not leave a half-initialized runtime with a live market socket.
+        } catch (Exception ex) {
+            // 初始化尚未安装到 Runtime 字段的订阅由当前线程负责释放；已安装的资源由 closeRuntime 统一回收。
+            if (marketSubscription != null) {
+                try {
+                    marketSubscription.close();
+                } catch (Exception cleanupError) {
+                    ex.addSuppressed(cleanupError);
+                }
+            }
+            if (userSubscription != null) {
+                try {
+                    userSubscription.close();
+                } catch (Exception cleanupError) {
+                    ex.addSuppressed(cleanupError);
+                }
+            }
+            if (telemetryRegistered) {
+                try {
+                    slopeTelemetryHub.unregisterRuntime(runtime.strategy.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(),
+                        runtime.strategySymbol.getIntervalCode(), runtime.instance.getId());
+                } catch (RuntimeException cleanupError) {
+                    ex.addSuppressed(cleanupError);
+                }
+            }
             activeRuntimes.remove(instance.getId(), runtime);
             try {
                 closeRuntime(runtime);
             } catch (RuntimeException cleanupError) {
                 ex.addSuppressed(cleanupError);
             }
-            throw ex;
+            if (ex instanceof RuntimeException runtimeException) {
+                throw runtimeException;
+            }
+            throw new IllegalStateException("策略 Runtime 初始化失败", ex);
         }
         resumeRecoveryIfNeeded(runtime);
         warmEntryProtectionCleanupIfReady(runtime);
@@ -7092,7 +7153,8 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
         boolean unregisterTelemetry;
         synchronized (runtime) {
             runtime.closed = true;
-            unregisterTelemetry = runtime.plugin.supportsMarketTelemetry();
+            unregisterTelemetry = runtime.telemetryRegistered;
+            runtime.telemetryRegistered = false;
             protectionTask = runtime.protectionTask;
             exitTask = runtime.exitTask;
             entryProtectionCleanupTask = runtime.entryProtectionCleanupTask;
@@ -7395,6 +7457,8 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
         private volatile AutoCloseable subscription;
         private volatile AutoCloseable entryMaSubscription;
         private volatile AutoCloseable userSubscription;
+        /** 遥测注册成功且尚未注销；与 Runtime 关闭竞态通过状态锁配对。 */
+        private boolean telemetryRegistered;
         private volatile java.util.concurrent.Future<?> protectionTask;
         private long nextPreparationNoticeAt;
         private volatile java.util.concurrent.Future<?> exitTask;
