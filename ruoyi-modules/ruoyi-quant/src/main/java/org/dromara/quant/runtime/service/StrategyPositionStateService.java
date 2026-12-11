@@ -87,6 +87,44 @@ public class StrategyPositionStateService {
         return persisted.getStopLossPrice();
     }
 
+    /** Persist monotonic protection progress for the exact open-position cycle. */
+    @Transactional(rollbackFor = Exception.class)
+    public QuantStrategyPositionState updateConfirmedProtectionStep(Long instanceId, String legKey, Long positionId,
+                                                                    String cycleKey, int step) {
+        if (instanceId == null || positionId == null || cycleKey == null || step < 0) {
+            throw new IllegalArgumentException("保护阶梯进度缺少有效持仓周期或阶梯值");
+        }
+        String resolvedLegKey = legKey == null || legKey.isBlank() ? "SINGLE" : legKey;
+        mapper.updateConfirmedProtectionStep(instanceId, resolvedLegKey, positionId, cycleKey, step);
+        QuantStrategyPositionState persisted = findByInstanceAndLeg(instanceId, resolvedLegKey);
+        if (!isSameOpenPositionCycle(persisted, positionId, cycleKey)) {
+            throw new StateConflictException(instanceId);
+        }
+        return persisted;
+    }
+
+    /** Update the recovery gate without rewriting the rest of the mutable position-state entity. */
+    @Transactional(rollbackFor = Exception.class)
+    public QuantStrategyPositionState updateRecoveryRequired(Long instanceId, String legKey, Long positionId,
+                                                             String cycleKey, boolean required) {
+        if (instanceId == null || positionId == null || cycleKey == null) {
+            throw new IllegalArgumentException("保护恢复标记缺少有效持仓周期");
+        }
+        String resolvedLegKey = legKey == null || legKey.isBlank() ? "SINGLE" : legKey;
+        mapper.updateRecoveryRequired(instanceId, resolvedLegKey, positionId, cycleKey, required);
+        QuantStrategyPositionState persisted = findByInstanceAndLeg(instanceId, resolvedLegKey);
+        if (!isSameOpenPositionCycle(persisted, positionId, cycleKey)) {
+            throw new StateConflictException(instanceId);
+        }
+        return persisted;
+    }
+
+    private boolean isSameOpenPositionCycle(QuantStrategyPositionState state, Long positionId, String cycleKey) {
+        return state != null && ! "CLOSED".equals(state.getStatus())
+            && java.util.Objects.equals(state.getPositionId(), positionId)
+            && java.util.Objects.equals(state.getPositionCycleKey(), cycleKey);
+    }
+
     /** Merge favorable price extrema and protection step without rewriting unrelated state fields. */
     @Transactional(rollbackFor = Exception.class)
     public int updateExtrema(Long instanceId, String legKey, Long positionId, String cycleKey,
