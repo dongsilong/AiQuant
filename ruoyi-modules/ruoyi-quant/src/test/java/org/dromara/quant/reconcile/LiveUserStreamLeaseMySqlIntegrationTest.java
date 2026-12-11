@@ -130,7 +130,7 @@ class LiveUserStreamLeaseMySqlIntegrationTest {
         var staleWriter = pool.submit(() -> transaction.execute(status -> {
             writerStarted.countDown();
             Long lockedEpoch = mapper.lockOwnedEpoch(992L, "node-c", 8L);
-            return lockedEpoch != null && mapper.ownsEpoch(992L, "node-c", 8L) == 1;
+            return lockedEpoch != null && mapper.ownsEpochAfterLock(992L, "node-c", 8L) == 1;
         }));
         assertTrue(writerStarted.await(5, TimeUnit.SECONDS));
         Thread.sleep(250L);
