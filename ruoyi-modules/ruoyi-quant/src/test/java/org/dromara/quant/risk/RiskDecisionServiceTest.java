@@ -92,10 +92,24 @@ class RiskDecisionServiceTest {
         }
         financeBounds.sort(java.time.LocalDateTime::compareTo);
         tradeBounds.sort(java.time.LocalDateTime::compareTo);
+        StringBuilder financeParamTypes = new StringBuilder();
+        for (Object entryObject : financeQuery.getValue().getParamNameValuePairs().entrySet()) {
+            java.util.Map.Entry<?, ?> entry = (java.util.Map.Entry<?, ?>) entryObject;
+            Object value = entry.getValue();
+            financeParamTypes.append(entry.getKey()).append('=').append(value)
+                .append(" (").append(value == null ? "null" : value.getClass().getName()).append("); ");
+        }
+        StringBuilder tradeParamTypes = new StringBuilder();
+        for (Object entryObject : tradeQuery.getValue().getParamNameValuePairs().entrySet()) {
+            java.util.Map.Entry<?, ?> entry = (java.util.Map.Entry<?, ?>) entryObject;
+            Object value = entry.getValue();
+            tradeParamTypes.append(entry.getKey()).append('=').append(value)
+                .append(" (").append(value == null ? "null" : value.getClass().getName()).append("); ");
+        }
         assertEquals(2, financeBounds.size(), "finance SQL=" + financeQuery.getValue().getSqlSegment()
-            + ", params=" + financeQuery.getValue().getParamNameValuePairs());
+            + ", paramTypes=" + financeParamTypes);
         assertEquals(2, tradeBounds.size(), "trade SQL=" + tradeQuery.getValue().getSqlSegment()
-            + ", params=" + tradeQuery.getValue().getParamNameValuePairs());
+            + ", paramTypes=" + tradeParamTypes);
         assertEquals(java.time.LocalTime.of(16, 0), financeBounds.get(0).toLocalTime(),
             "Shanghai midnight must map to 16:00 UTC on the previous day");
         assertEquals(financeBounds.get(0), tradeBounds.get(0));
