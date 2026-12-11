@@ -3017,6 +3017,8 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                             accountSnapshot = new EntryAccountSnapshot(null, null, leverage, marginMode, ex);
                         }
                     }
+                    long exchangeOffsetMillis = evaluation.signal().isPresent()
+                        ? gateway.exchangeTimeOffsetMillis(credential.getRunMode()) : 0L;
                     EntryBindingSnapshot bindingSnapshot = EntryBindingSnapshot.notRequired(strategySymbol.getId());
                     if (evaluation.signal().isPresent() && strategySymbol.getId() != null) {
                         try {
@@ -3039,7 +3041,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                             return;
                         }
                         evaluateEntryLocked(runtime, context, decisionMaSnapshot, evaluation, strategyEvaluationStartedAt,
-                            fillProjectionReady, exposureSnapshot, accountSnapshot, bindingSnapshot);
+                            fillProjectionReady, exposureSnapshot, accountSnapshot, bindingSnapshot, exchangeOffsetMillis);
                     }
                 } catch (RuntimeException ex) {
                     log.warn("策略插件开仓信号计算或派单任务失败 instanceId={} symbol={} errorType={}",
@@ -3078,7 +3080,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
     private void evaluateEntryLocked(ActiveRuntime runtime, StrategyContext context, EntryMaSnapshot decisionMaSnapshot,
                                      EntryEvaluation evaluation, long strategyEvaluationStartedAt, boolean fillProjectionReady,
                                      EntryExposureSnapshot exposureSnapshot, EntryAccountSnapshot accountSnapshot,
-                                     EntryBindingSnapshot bindingSnapshot) {
+                                     EntryBindingSnapshot bindingSnapshot, long exchangeOffsetMillis) {
         if (runtime.closed) {
             return;
         }
@@ -3240,7 +3242,6 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         }
 
         // 资金与风控准入后再次验证原始行情时间，禁止按过期点位追单。
-        long exchangeOffsetMillis = gateway.exchangeTimeOffsetMillis(runtime.credential.getRunMode());
         Instant exchangeNow = Instant.now().plusMillis(exchangeOffsetMillis);
         if (!runtime.marketHealthy || !runtime.marketStreamReady || !org.dromara.quant.market.MarketEventFreshness.isExchangeTimeFresh(context.eventTime(), exchangeNow,
             properties.getMarket().getMaxEventAgeMillis())) {
