@@ -3455,12 +3455,10 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             idempotencyKey += ":" + UUID.randomUUID();
         }
         QuantStrategyPositionState previousState = runtime.state;
-        StrategyPlugin positionPlugin = runtime.plugin;
-        Map<String, Object> positionParams = runtime.params;
         QuantStrategyPositionState state;
         try {
             state = preparePendingStateForOpen(runtime, direction, quantity, context.currentPrice(), context.klineOpenTime(), idempotencyKey,
-                expectedEntryProtectionGeneration, expectedEntryProtectionEpoch, positionPlugin, positionParams);
+                expectedEntryProtectionGeneration, expectedEntryProtectionEpoch);
         } catch (RuntimeException ex) {
             synchronized (runtime) {
                 runtime.openDispatchInProgress = false;
@@ -3472,7 +3470,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         }
         return new PendingOpenDispatch(runtime, context, decisionTelemetry, direction, side, quantity, margin,
             idempotencyKey, signal.get(), leverage, openRatio, paper, accountSnapshot, context.klineOpenTime(), previousState, state,
-            runtime.latestDecisionMarketEvent, positionPlugin, positionParams, runtime.strategy, runtime.credential, runtime.strategySymbol,
+            runtime.latestDecisionMarketEvent, runtime.plugin, runtime.params, runtime.strategy, runtime.credential, runtime.strategySymbol,
             runtime.entryProtectionCleanupGeneration.get(), expectedEntryProtectionEpoch, exchangeOffsetMillis,
             previousState == null ? null : previousState.getVersion(),
             runtime.leaseSnapshot == null ? 0L : runtime.leaseSnapshot.epoch(),
@@ -4942,19 +4940,17 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
      * 在发送开仓执行前持久化待确认动作。
      */
     private QuantStrategyPositionState preparePendingStateForOpen(ActiveRuntime runtime, String direction, BigDecimal quantity, BigDecimal price, Instant klineOpenTime,
-     String idempotencyKey, long expectedCleanupGeneration, long expectedCleanupEpoch,
-     StrategyPlugin positionPlugin, Map<String, Object> positionParams) {
+     String idempotencyKey, long expectedCleanupGeneration, long expectedCleanupEpoch) {
         QuantStrategyPositionState state;
         synchronized (runtime) {
             StrategyRuntimeLeaseService.LeaseSnapshot leaseSnapshot = runtime.leaseSnapshot;
-            if (runtime.plugin != positionPlugin || runtime.params != positionParams
-                || runtime.closed || runtime.closing || !runtime.runtimeEnabled || Boolean.FALSE.equals(runtime.strategySymbol.getRuntimeEnabled())
+            if (runtime.closed || runtime.closing || !runtime.runtimeEnabled || Boolean.FALSE.equals(runtime.strategySymbol.getRuntimeEnabled())
                 || runtime.protectionOnly || runtime.position != null || runtime.hasPendingAction()
                 || !runtime.positionFactsReady || runtime.protectionSyncing.get() || runtime.protectionCleanupPending
                 || runtime.protectionDegraded
                 || runtime.state != null && (Boolean.TRUE.equals(runtime.state.getRecoveryRequired())
                     || Boolean.TRUE.equals(runtime.state.getUnsafeRecovery()))
-                || positionPlugin.requiresEntryProtectionCleanup() && (runtime.entryProtectionCleanupGeneration.get() != expectedCleanupGeneration
+                || runtime.plugin.requiresEntryProtectionCleanup() && (runtime.entryProtectionCleanupGeneration.get() != expectedCleanupGeneration
                     || !runtime.entryProtectionCleanupReady
                     || runtime.entryProtectionCleanupProofGeneration != expectedCleanupGeneration
                     || runtime.entryProtectionCleanupEpoch != expectedCleanupEpoch
@@ -4991,9 +4987,9 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
         runtime.maximumReturnRatePersistencePending = false;
         state.setInitialMargin(price.multiply(quantity).divide(BigDecimal.valueOf(Math.max(1, runtime.strategySymbol.getLeverage() == null ?
          runtime.strategy.getDefaultLeverage() : runtime.strategySymbol.getLeverage())), 16, RoundingMode.HALF_UP));
-        Map<String, Object> snapshotParams = positionPlugin.freezePositionParams(positionParams);
-        state.setStrategyParamsSnapshot(writeParams(StrategyPositionSnapshot.withPluginVersion(positionPlugin, snapshotParams)));
-        BigDecimal frozenStopLossRatio = positionPlugin.frozenStopLossRatio(snapshotParams);
+        Map<String, Object> snapshotParams = runtime.plugin.freezePositionParams(runtime.params);
+        state.setStrategyParamsSnapshot(writeParams(StrategyPositionSnapshot.withPluginVersion(runtime.plugin, snapshotParams)));
+        BigDecimal frozenStopLossRatio = runtime.plugin.frozenStopLossRatio(snapshotParams);
         state.setFrozenStopLossRatio(frozenStopLossRatio != null ? frozenStopLossRatio : resolveHardStopRatio(runtime));
         return state;
     }
