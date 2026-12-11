@@ -170,7 +170,7 @@ public class QuantProperties {
     @Data
     public static class Paper {
         /**
-         * PAPER 默认值用于兼容开发配置；生产配置必须显式设置为 false。
+         * 默认关闭；仅在明确授权的非生产环境中显式开启。
          */
         private boolean enabled = false;
         /**
