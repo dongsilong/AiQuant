@@ -3623,7 +3623,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         ExecutionResult executionResult = null;
         try {
             runtime.state = state;
-            recordTradeDecision(runtime, context, "OPEN", direction, quantity, margin, idempotencyKey, "REQUESTED", "SLOPE_ENTRY", signal.get().reason(), null, false, decisionTelemetry, true);
+            recordTradeDecision(runtime, context, "OPEN", direction, quantity, margin, idempotencyKey, "REQUESTED", "SLOPE_ENTRY", signal.reason(), null, false, decisionTelemetry, true);
             runtime.lastEntryAttemptEventTime = context.eventTime();
             runtime.lastEntryAttemptPrice = context.currentPrice();
             if (paper) {
@@ -3633,7 +3633,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             executionResult = executionService.openByRuntime(runtime.credential.getId(), runtime.strategy.getId(), runtime.instance.getId(), runtime.symbol.getSymbol(), side,
              null, quantity, context.currentPrice(), leverage, accountSnapshot.marginMode(), idempotencyKey, context.eventTime(),
              runtime.credential.getCredentialRuntimeVersion(), state.getPositionCycleKey());
-            recordTradeDecision(runtime, context, "OPEN", direction, quantity, margin, idempotencyKey, "ACCEPTED", "EXECUTION_RESULT", signal.get().reason(), executionResult,
+            recordTradeDecision(runtime, context, "OPEN", direction, quantity, margin, idempotencyKey, "ACCEPTED", "EXECUTION_RESULT", signal.reason(), executionResult,
              false, decisionTelemetry, true);
             runtime.entryRetryGate.reset();
             entryGuardService.bindOrder(runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), context.klineOpenTime(), executionResult.orderId());
@@ -3645,7 +3645,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             if (paper) {
                 runtime.position = paperTradingService.recordOpenFill(runtime.credential.getId(), idempotencyKey, runtime.symbol.getSymbol(), direction, quantity,
                  context.currentPrice(), leverage);
-                recordTradeDecision(runtime, context, "OPEN", direction, quantity, margin, idempotencyKey, "FILLED", "EXECUTION_RESULT", signal.get().reason(), executionResult,
+                recordTradeDecision(runtime, context, "OPEN", direction, quantity, margin, idempotencyKey, "FILLED", "EXECUTION_RESULT", signal.reason(), executionResult,
                  true, decisionTelemetry, true);
             } else {
                 runtime.position = loadPosition(runtime.credential, runtime.symbol.getSymbol(), executionService.toCredential(runtime.credential));
@@ -3699,14 +3699,14 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             if (paper) {
                 openLifecycleService.notifyPaperOpen(runtime.strategy, runtime.credential, runtime.symbol.getSymbol(), direction,
                     runtime.position.getQuantity(), runtime.position.getEntryPrice(), leverage, openRatio, openTime,
-                    idempotencyKey, signal.get().reason());
+                    idempotencyKey, signal.reason());
             } else {
                 openLifecycleService.notifyOpen(runtime.strategy, runtime.credential, runtime.symbol.getSymbol(), direction,
                     runtime.position.getQuantity(), runtime.position.getEntryPrice(), leverage, openRatio, openTime,
-                    filledOpen.orderId(), signal.get().reason());
+                    filledOpen.orderId(), signal.reason());
             }
             log.info("实时策略开仓 instanceId={} symbol={} direction={} price={} quantity={} reason={}", runtime.instance.getId(), runtime.symbol.getSymbol(), direction,
-             context.currentPrice(), quantity, signal.get().reason());
+             context.currentPrice(), quantity, signal.reason());
             // 按插件声明执行开仓成交后的本地保护检查，避免提交已穿价的 Binance 条件单。
             if (runtime.plugin.requiresPostOpenLocalProtectionCheck()) {
                 evaluateExit(runtime, openedContext);
