@@ -3194,160 +3194,32 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         }
         // FIXED: 策略/凭证/交易对被停用后仅保留保护，不再允许开仓。
         if (!runtime.runtimeEnabled || Boolean.FALSE.equals(runtime.strategySymbol.getRuntimeEnabled())) {
-            logEntryDecision(runtime, context, "SYMBOL_RUNTIME_DISABLED", "该策略交易对已单独暂停开仓", decisionTelemetry, true)private void evaluateEntryLocked(ActiveRuntime runtime, StrategyContext context, EntryMaSnapshot decisionMaSnapshot,
-                                     StrategyMarketTelemetry decisionTelemetry, EntryEvaluation evaluation, long strategyEvaluationStartedAt, boolean fillProjectionReady,
-                                     EntryExposureSnapshot exposureSnapshot, EntryAccountSnapshot accountSnapshot,
-                                     EntryBindingSnapshot bindingSnapshot, long exchangeOffsetMillis) {
-        if (runtime.closed) {
-            return;
-        }
-        // FIXED: 策略/凭证/交易对被停用后仅保留保护，不再允许开仓。
-        if (!runtime.runtimeEnabled || Boolean.FALSE.equals(runtime.strategySymbol.getRuntimeEnabled())) {
-            logEntryDecision(runtime, context, "SYMBOL_RUNTIME_DISABLED", "该策略交易对已单独暂停开仓");
+            logEntryDecision(runtime, context, "SYMBOL_RUNTIME_DISABLED", "该策略交易对已单独暂停开仓", decisionTelemetry, true);
             return;
         }
         if (runtime.protectionOnly) {
-            logEntryDecision(runtime, context, "PROTECTION_ONLY", "策略已停止开仓，仅保留持仓保护", decisionTelemetry, true)private void evaluateEntryLocked(ActiveRuntime runtime, StrategyContext context, EntryMaSnapshot decisionMaSnapshot,
-                                     StrategyMarketTelemetry decisionTelemetry, EntryEvaluation evaluation, long strategyEvaluationStartedAt, boolean fillProjectionReady,
-                                     EntryExposureSnapshot exposureSnapshot, EntryAccountSnapshot accountSnapshot,
-                                     EntryBindingSnapshot bindingSnapshot, long exchangeOffsetMillis) {
-        if (runtime.closed) {
-            return;
-        }
-        // FIXED: 策略/凭证/交易对被停用后仅保留保护，不再允许开仓。
-        if (!runtime.runtimeEnabled || Boolean.FALSE.equals(runtime.strategySymbol.getRuntimeEnabled())) {
-            logEntryDecision(runtime, context, "SYMBOL_RUNTIME_DISABLED", "该策略交易对已单独暂停开仓");
-            return;
-        }
-        if (runtime.protectionOnly) {
-            logEntryDecision(runtime, context, "PROTECTION_ONLY", "策略已停止开仓，仅保留持仓保护");
+            logEntryDecision(runtime, context, "PROTECTION_ONLY", "策略已停止开仓，仅保留持仓保护", decisionTelemetry, true);
             return;
         }
         if (runtime.hasPendingAction() || runtime.state != null && (Boolean.TRUE.equals(runtime.state.getRecoveryRequired()) || Boolean.TRUE.equals(runtime.state.getUnsafeRecovery()))) {
             return;
         }
         if (context.klineOpenTime() == null) {
-            logEntryDecision(runtime, context, "KLINE_TIME_MISSING", "缺少当前 K 线时间", decisionTelemetry, true)private void evaluateEntryLocked(ActiveRuntime runtime, StrategyContext context, EntryMaSnapshot decisionMaSnapshot,
-                                     StrategyMarketTelemetry decisionTelemetry, EntryEvaluation evaluation, long strategyEvaluationStartedAt, boolean fillProjectionReady,
-                                     EntryExposureSnapshot exposureSnapshot, EntryAccountSnapshot accountSnapshot,
-                                     EntryBindingSnapshot bindingSnapshot, long exchangeOffsetMillis) {
-        if (runtime.closed) {
-            return;
-        }
-        // FIXED: 策略/凭证/交易对被停用后仅保留保护，不再允许开仓。
-        if (!runtime.runtimeEnabled || Boolean.FALSE.equals(runtime.strategySymbol.getRuntimeEnabled())) {
-            logEntryDecision(runtime, context, "SYMBOL_RUNTIME_DISABLED", "该策略交易对已单独暂停开仓");
-            return;
-        }
-        if (runtime.protectionOnly) {
-            logEntryDecision(runtime, context, "PROTECTION_ONLY", "策略已停止开仓，仅保留持仓保护");
-            return;
-        }
-        if (runtime.hasPendingAction() || runtime.state != null && (Boolean.TRUE.equals(runtime.state.getRecoveryRequired()) || Boolean.TRUE.equals(runtime.state.getUnsafeRecovery()))) {
-            return;
-        }
-        if (context.klineOpenTime() == null) {
-            logEntryDecision(runtime, context, "KLINE_TIME_MISSING", "缺少当前 K 线时间");
+            logEntryDecision(runtime, context, "KLINE_TIME_MISSING", "缺少当前 K 线时间", decisionTelemetry, true);
             return;
         }
         if (runtime.protectionSyncing.get() || runtime.protectionCleanupPending) {
-            logEntryDecision(runtime, context, "PROTECTION_PENDING", "保护单同步或清理尚未完成", decisionTelemetry, true)private void evaluateEntryLocked(ActiveRuntime runtime, StrategyContext context, EntryMaSnapshot decisionMaSnapshot,
-                                     StrategyMarketTelemetry decisionTelemetry, EntryEvaluation evaluation, long strategyEvaluationStartedAt, boolean fillProjectionReady,
-                                     EntryExposureSnapshot exposureSnapshot, EntryAccountSnapshot accountSnapshot,
-                                     EntryBindingSnapshot bindingSnapshot, long exchangeOffsetMillis) {
-        if (runtime.closed) {
-            return;
-        }
-        // FIXED: 策略/凭证/交易对被停用后仅保留保护，不再允许开仓。
-        if (!runtime.runtimeEnabled || Boolean.FALSE.equals(runtime.strategySymbol.getRuntimeEnabled())) {
-            logEntryDecision(runtime, context, "SYMBOL_RUNTIME_DISABLED", "该策略交易对已单独暂停开仓");
-            return;
-        }
-        if (runtime.protectionOnly) {
-            logEntryDecision(runtime, context, "PROTECTION_ONLY", "策略已停止开仓，仅保留持仓保护");
-            return;
-        }
-        if (runtime.hasPendingAction() || runtime.state != null && (Boolean.TRUE.equals(runtime.state.getRecoveryRequired()) || Boolean.TRUE.equals(runtime.state.getUnsafeRecovery()))) {
-            return;
-        }
-        if (context.klineOpenTime() == null) {
-            logEntryDecision(runtime, context, "KLINE_TIME_MISSING", "缺少当前 K 线时间");
-            return;
-        }
-        if (runtime.protectionSyncing.get() || runtime.protectionCleanupPending) {
-            logEntryDecision(runtime, context, "PROTECTION_PENDING", "保护单同步或清理尚未完成");
+            logEntryDecision(runtime, context, "PROTECTION_PENDING", "保护单同步或清理尚未完成", decisionTelemetry, true);
             return;
         }
         if (runtime.protectionDegraded) {
-            logEntryDecision(runtime, context, "PROTECTION_UNCONFIRMED", "当前持仓保护单未全部确认，禁止开仓", decisionTelemetry, true)private void evaluateEntryLocked(ActiveRuntime runtime, StrategyContext context, EntryMaSnapshot decisionMaSnapshot,
-                                     StrategyMarketTelemetry decisionTelemetry, EntryEvaluation evaluation, long strategyEvaluationStartedAt, boolean fillProjectionReady,
-                                     EntryExposureSnapshot exposureSnapshot, EntryAccountSnapshot accountSnapshot,
-                                     EntryBindingSnapshot bindingSnapshot, long exchangeOffsetMillis) {
-        if (runtime.closed) {
-            return;
-        }
-        // FIXED: 策略/凭证/交易对被停用后仅保留保护，不再允许开仓。
-        if (!runtime.runtimeEnabled || Boolean.FALSE.equals(runtime.strategySymbol.getRuntimeEnabled())) {
-            logEntryDecision(runtime, context, "SYMBOL_RUNTIME_DISABLED", "该策略交易对已单独暂停开仓");
-            return;
-        }
-        if (runtime.protectionOnly) {
-            logEntryDecision(runtime, context, "PROTECTION_ONLY", "策略已停止开仓，仅保留持仓保护");
-            return;
-        }
-        if (runtime.hasPendingAction() || runtime.state != null && (Boolean.TRUE.equals(runtime.state.getRecoveryRequired()) || Boolean.TRUE.equals(runtime.state.getUnsafeRecovery()))) {
-            return;
-        }
-        if (context.klineOpenTime() == null) {
-            logEntryDecision(runtime, context, "KLINE_TIME_MISSING", "缺少当前 K 线时间");
-            return;
-        }
-        if (runtime.protectionSyncing.get() || runtime.protectionCleanupPending) {
-            logEntryDecision(runtime, context, "PROTECTION_PENDING", "保护单同步或清理尚未完成");
-            return;
-        }
-        if (runtime.protectionDegraded) {
-            logEntryDecision(runtime, context, "PROTECTION_UNCONFIRMED", "当前持仓保护单未全部确认，禁止开仓");
+            logEntryDecision(runtime, context, "PROTECTION_UNCONFIRMED", "当前持仓保护单未全部确认，禁止开仓", decisionTelemetry, true);
             return;
         }
         if (evaluation.status() == EntryEvaluation.Status.WAITING_MARKET_DATA) {
             runtime.latestMaBlockedEntryEvent = runtime.latestDecisionMarketEvent;
             logEntryDecision(runtime, context, "ENTRY_MA_" + evaluation.reason(),
-                entryMaMarketDiagnostic(runtime, decisionMaSnapshot, evaluation.reason()), decisionTelemetry, true)private void evaluateEntryLocked(ActiveRuntime runtime, StrategyContext context, EntryMaSnapshot decisionMaSnapshot,
-                                     StrategyMarketTelemetry decisionTelemetry, EntryEvaluation evaluation, long strategyEvaluationStartedAt, boolean fillProjectionReady,
-                                     EntryExposureSnapshot exposureSnapshot, EntryAccountSnapshot accountSnapshot,
-                                     EntryBindingSnapshot bindingSnapshot, long exchangeOffsetMillis) {
-        if (runtime.closed) {
-            return;
-        }
-        // FIXED: 策略/凭证/交易对被停用后仅保留保护，不再允许开仓。
-        if (!runtime.runtimeEnabled || Boolean.FALSE.equals(runtime.strategySymbol.getRuntimeEnabled())) {
-            logEntryDecision(runtime, context, "SYMBOL_RUNTIME_DISABLED", "该策略交易对已单独暂停开仓");
-            return;
-        }
-        if (runtime.protectionOnly) {
-            logEntryDecision(runtime, context, "PROTECTION_ONLY", "策略已停止开仓，仅保留持仓保护");
-            return;
-        }
-        if (runtime.hasPendingAction() || runtime.state != null && (Boolean.TRUE.equals(runtime.state.getRecoveryRequired()) || Boolean.TRUE.equals(runtime.state.getUnsafeRecovery()))) {
-            return;
-        }
-        if (context.klineOpenTime() == null) {
-            logEntryDecision(runtime, context, "KLINE_TIME_MISSING", "缺少当前 K 线时间");
-            return;
-        }
-        if (runtime.protectionSyncing.get() || runtime.protectionCleanupPending) {
-            logEntryDecision(runtime, context, "PROTECTION_PENDING", "保护单同步或清理尚未完成");
-            return;
-        }
-        if (runtime.protectionDegraded) {
-            logEntryDecision(runtime, context, "PROTECTION_UNCONFIRMED", "当前持仓保护单未全部确认，禁止开仓");
-            return;
-        }
-        if (evaluation.status() == EntryEvaluation.Status.WAITING_MARKET_DATA) {
-            runtime.latestMaBlockedEntryEvent = runtime.latestDecisionMarketEvent;
-            logEntryDecision(runtime, context, "ENTRY_MA_" + evaluation.reason(),
-                entryMaMarketDiagnostic(runtime, decisionMaSnapshot, evaluation.reason()));
+                entryMaMarketDiagnostic(runtime, decisionMaSnapshot, evaluation.reason()), decisionTelemetry, true);
             return;
         }
         Optional<EntrySignal> signal = evaluation.signal();
@@ -3366,60 +3238,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         }
         if (fillAudit != null) {
             if (!fillProjectionReady) {
-                logEntryDecision(runtime, context, "STRATEGY_FILL_PROJECTION_NOT_READY", "策略成交投影水位落后或账本身份不一致，拒绝开仓派单", decisionTelemetry, true)private void evaluateEntryLocked(ActiveRuntime runtime, StrategyContext context, EntryMaSnapshot decisionMaSnapshot,
-                                     StrategyMarketTelemetry decisionTelemetry, EntryEvaluation evaluation, long strategyEvaluationStartedAt, boolean fillProjectionReady,
-                                     EntryExposureSnapshot exposureSnapshot, EntryAccountSnapshot accountSnapshot,
-                                     EntryBindingSnapshot bindingSnapshot, long exchangeOffsetMillis) {
-        if (runtime.closed) {
-            return;
-        }
-        // FIXED: 策略/凭证/交易对被停用后仅保留保护，不再允许开仓。
-        if (!runtime.runtimeEnabled || Boolean.FALSE.equals(runtime.strategySymbol.getRuntimeEnabled())) {
-            logEntryDecision(runtime, context, "SYMBOL_RUNTIME_DISABLED", "该策略交易对已单独暂停开仓");
-            return;
-        }
-        if (runtime.protectionOnly) {
-            logEntryDecision(runtime, context, "PROTECTION_ONLY", "策略已停止开仓，仅保留持仓保护");
-            return;
-        }
-        if (runtime.hasPendingAction() || runtime.state != null && (Boolean.TRUE.equals(runtime.state.getRecoveryRequired()) || Boolean.TRUE.equals(runtime.state.getUnsafeRecovery()))) {
-            return;
-        }
-        if (context.klineOpenTime() == null) {
-            logEntryDecision(runtime, context, "KLINE_TIME_MISSING", "缺少当前 K 线时间");
-            return;
-        }
-        if (runtime.protectionSyncing.get() || runtime.protectionCleanupPending) {
-            logEntryDecision(runtime, context, "PROTECTION_PENDING", "保护单同步或清理尚未完成");
-            return;
-        }
-        if (runtime.protectionDegraded) {
-            logEntryDecision(runtime, context, "PROTECTION_UNCONFIRMED", "当前持仓保护单未全部确认，禁止开仓");
-            return;
-        }
-        if (evaluation.status() == EntryEvaluation.Status.WAITING_MARKET_DATA) {
-            runtime.latestMaBlockedEntryEvent = runtime.latestDecisionMarketEvent;
-            logEntryDecision(runtime, context, "ENTRY_MA_" + evaluation.reason(),
-                entryMaMarketDiagnostic(runtime, decisionMaSnapshot, evaluation.reason()));
-            return;
-        }
-        Optional<EntrySignal> signal = evaluation.signal();
-        long strategyEvaluationMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - strategyEvaluationStartedAt);
-        long metricNow = System.currentTimeMillis();
-        if (strategyEvaluationMs >= 50L) {
-            log.warn("策略开仓条件评估耗时偏高 instanceId={} credentialId={} symbol={} eventTime={} strategyEvaluationMs={} signalPresent={}",
-                runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), context.eventTime(), strategyEvaluationMs, signal.isPresent());
-        } else if (log.isDebugEnabled() && metricNow >= runtime.nextEntryProtectionMetricLogAt) {
-            runtime.nextEntryProtectionMetricLogAt = metricNow + 5_000L;
-            log.debug("策略开仓条件评估耗时 instanceId={} credentialId={} symbol={} eventTime={} strategyEvaluationMs={} signalPresent={}",
-                runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), context.eventTime(), strategyEvaluationMs, signal.isPresent());
-        }
-        if (signal.isEmpty()) {
-            return;
-        }
-        if (fillAudit != null) {
-            if (!fillProjectionReady) {
-                logEntryDecision(runtime, context, "STRATEGY_FILL_PROJECTION_NOT_READY", "策略成交投影水位落后或账本身份不一致，拒绝开仓派单");
+                logEntryDecision(runtime, context, "STRATEGY_FILL_PROJECTION_NOT_READY", "策略成交投影水位落后或账本身份不一致，拒绝开仓派单", decisionTelemetry, true);
                 return;
             }
         }
@@ -3430,71 +3249,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         BigDecimal openRatio = runtime.strategySymbol.getOpenRatio() == null ? runtime.strategy.getDefaultOpenRatio() : runtime.strategySymbol.getOpenRatio();
         int leverage = runtime.strategySymbol.getLeverage() == null ? runtime.strategy.getDefaultLeverage() : runtime.strategySymbol.getLeverage();
         if (openRatio == null || openRatio.signum() <= 0 || openRatio.compareTo(BigDecimal.ONE) > 0 || leverage <= 0) {
-            logEntryDecision(runtime, context, "INVALID_OPEN_CONFIG", "开仓比例或杠杆无效", decisionTelemetry, true)private void evaluateEntryLocked(ActiveRuntime runtime, StrategyContext context, EntryMaSnapshot decisionMaSnapshot,
-                                     StrategyMarketTelemetry decisionTelemetry, EntryEvaluation evaluation, long strategyEvaluationStartedAt, boolean fillProjectionReady,
-                                     EntryExposureSnapshot exposureSnapshot, EntryAccountSnapshot accountSnapshot,
-                                     EntryBindingSnapshot bindingSnapshot, long exchangeOffsetMillis) {
-        if (runtime.closed) {
-            return;
-        }
-        // FIXED: 策略/凭证/交易对被停用后仅保留保护，不再允许开仓。
-        if (!runtime.runtimeEnabled || Boolean.FALSE.equals(runtime.strategySymbol.getRuntimeEnabled())) {
-            logEntryDecision(runtime, context, "SYMBOL_RUNTIME_DISABLED", "该策略交易对已单独暂停开仓");
-            return;
-        }
-        if (runtime.protectionOnly) {
-            logEntryDecision(runtime, context, "PROTECTION_ONLY", "策略已停止开仓，仅保留持仓保护");
-            return;
-        }
-        if (runtime.hasPendingAction() || runtime.state != null && (Boolean.TRUE.equals(runtime.state.getRecoveryRequired()) || Boolean.TRUE.equals(runtime.state.getUnsafeRecovery()))) {
-            return;
-        }
-        if (context.klineOpenTime() == null) {
-            logEntryDecision(runtime, context, "KLINE_TIME_MISSING", "缺少当前 K 线时间");
-            return;
-        }
-        if (runtime.protectionSyncing.get() || runtime.protectionCleanupPending) {
-            logEntryDecision(runtime, context, "PROTECTION_PENDING", "保护单同步或清理尚未完成");
-            return;
-        }
-        if (runtime.protectionDegraded) {
-            logEntryDecision(runtime, context, "PROTECTION_UNCONFIRMED", "当前持仓保护单未全部确认，禁止开仓");
-            return;
-        }
-        if (evaluation.status() == EntryEvaluation.Status.WAITING_MARKET_DATA) {
-            runtime.latestMaBlockedEntryEvent = runtime.latestDecisionMarketEvent;
-            logEntryDecision(runtime, context, "ENTRY_MA_" + evaluation.reason(),
-                entryMaMarketDiagnostic(runtime, decisionMaSnapshot, evaluation.reason()));
-            return;
-        }
-        Optional<EntrySignal> signal = evaluation.signal();
-        long strategyEvaluationMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - strategyEvaluationStartedAt);
-        long metricNow = System.currentTimeMillis();
-        if (strategyEvaluationMs >= 50L) {
-            log.warn("策略开仓条件评估耗时偏高 instanceId={} credentialId={} symbol={} eventTime={} strategyEvaluationMs={} signalPresent={}",
-                runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), context.eventTime(), strategyEvaluationMs, signal.isPresent());
-        } else if (log.isDebugEnabled() && metricNow >= runtime.nextEntryProtectionMetricLogAt) {
-            runtime.nextEntryProtectionMetricLogAt = metricNow + 5_000L;
-            log.debug("策略开仓条件评估耗时 instanceId={} credentialId={} symbol={} eventTime={} strategyEvaluationMs={} signalPresent={}",
-                runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), context.eventTime(), strategyEvaluationMs, signal.isPresent());
-        }
-        if (signal.isEmpty()) {
-            return;
-        }
-        if (fillAudit != null) {
-            if (!fillProjectionReady) {
-                logEntryDecision(runtime, context, "STRATEGY_FILL_PROJECTION_NOT_READY", "策略成交投影水位落后或账本身份不一致，拒绝开仓派单");
-                return;
-            }
-        }
-
-        if (!runtime.entryRetryGate.due(System.currentTimeMillis())) {
-            return;
-        }
-        BigDecimal openRatio = runtime.strategySymbol.getOpenRatio() == null ? runtime.strategy.getDefaultOpenRatio() : runtime.strategySymbol.getOpenRatio();
-        int leverage = runtime.strategySymbol.getLeverage() == null ? runtime.strategy.getDefaultLeverage() : runtime.strategySymbol.getLeverage();
-        if (openRatio == null || openRatio.signum() <= 0 || openRatio.compareTo(BigDecimal.ONE) > 0 || leverage <= 0) {
-            logEntryDecision(runtime, context, "INVALID_OPEN_CONFIG", "开仓比例或杠杆无效");
+            logEntryDecision(runtime, context, "INVALID_OPEN_CONFIG", "开仓比例或杠杆无效", decisionTelemetry, true);
             log.warn("策略开仓跳过：开仓比例或杠杆无效 instanceId={} symbol={}", runtime.instance.getId(), runtime.symbol.getSymbol());
             return;
         }
@@ -3503,80 +3258,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         if (maxOpenCount != null && maxOpenCount > 0) {
             if (exposureSnapshot.unavailable()) {
                 // 持仓事实不可读时必须停止本次开仓，不能因数据库暂时不可读而放行交易。
-                logEntryDecision(runtime, context, "POSITION_COUNT_UNAVAILABLE", "最大持仓数查询失败，禁止放行", decisionTelemetry, true)private void evaluateEntryLocked(ActiveRuntime runtime, StrategyContext context, EntryMaSnapshot decisionMaSnapshot,
-                                     StrategyMarketTelemetry decisionTelemetry, EntryEvaluation evaluation, long strategyEvaluationStartedAt, boolean fillProjectionReady,
-                                     EntryExposureSnapshot exposureSnapshot, EntryAccountSnapshot accountSnapshot,
-                                     EntryBindingSnapshot bindingSnapshot, long exchangeOffsetMillis) {
-        if (runtime.closed) {
-            return;
-        }
-        // FIXED: 策略/凭证/交易对被停用后仅保留保护，不再允许开仓。
-        if (!runtime.runtimeEnabled || Boolean.FALSE.equals(runtime.strategySymbol.getRuntimeEnabled())) {
-            logEntryDecision(runtime, context, "SYMBOL_RUNTIME_DISABLED", "该策略交易对已单独暂停开仓");
-            return;
-        }
-        if (runtime.protectionOnly) {
-            logEntryDecision(runtime, context, "PROTECTION_ONLY", "策略已停止开仓，仅保留持仓保护");
-            return;
-        }
-        if (runtime.hasPendingAction() || runtime.state != null && (Boolean.TRUE.equals(runtime.state.getRecoveryRequired()) || Boolean.TRUE.equals(runtime.state.getUnsafeRecovery()))) {
-            return;
-        }
-        if (context.klineOpenTime() == null) {
-            logEntryDecision(runtime, context, "KLINE_TIME_MISSING", "缺少当前 K 线时间");
-            return;
-        }
-        if (runtime.protectionSyncing.get() || runtime.protectionCleanupPending) {
-            logEntryDecision(runtime, context, "PROTECTION_PENDING", "保护单同步或清理尚未完成");
-            return;
-        }
-        if (runtime.protectionDegraded) {
-            logEntryDecision(runtime, context, "PROTECTION_UNCONFIRMED", "当前持仓保护单未全部确认，禁止开仓");
-            return;
-        }
-        if (evaluation.status() == EntryEvaluation.Status.WAITING_MARKET_DATA) {
-            runtime.latestMaBlockedEntryEvent = runtime.latestDecisionMarketEvent;
-            logEntryDecision(runtime, context, "ENTRY_MA_" + evaluation.reason(),
-                entryMaMarketDiagnostic(runtime, decisionMaSnapshot, evaluation.reason()));
-            return;
-        }
-        Optional<EntrySignal> signal = evaluation.signal();
-        long strategyEvaluationMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - strategyEvaluationStartedAt);
-        long metricNow = System.currentTimeMillis();
-        if (strategyEvaluationMs >= 50L) {
-            log.warn("策略开仓条件评估耗时偏高 instanceId={} credentialId={} symbol={} eventTime={} strategyEvaluationMs={} signalPresent={}",
-                runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), context.eventTime(), strategyEvaluationMs, signal.isPresent());
-        } else if (log.isDebugEnabled() && metricNow >= runtime.nextEntryProtectionMetricLogAt) {
-            runtime.nextEntryProtectionMetricLogAt = metricNow + 5_000L;
-            log.debug("策略开仓条件评估耗时 instanceId={} credentialId={} symbol={} eventTime={} strategyEvaluationMs={} signalPresent={}",
-                runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), context.eventTime(), strategyEvaluationMs, signal.isPresent());
-        }
-        if (signal.isEmpty()) {
-            return;
-        }
-        if (fillAudit != null) {
-            if (!fillProjectionReady) {
-                logEntryDecision(runtime, context, "STRATEGY_FILL_PROJECTION_NOT_READY", "策略成交投影水位落后或账本身份不一致，拒绝开仓派单");
-                return;
-            }
-        }
-
-        if (!runtime.entryRetryGate.due(System.currentTimeMillis())) {
-            return;
-        }
-        BigDecimal openRatio = runtime.strategySymbol.getOpenRatio() == null ? runtime.strategy.getDefaultOpenRatio() : runtime.strategySymbol.getOpenRatio();
-        int leverage = runtime.strategySymbol.getLeverage() == null ? runtime.strategy.getDefaultLeverage() : runtime.strategySymbol.getLeverage();
-        if (openRatio == null || openRatio.signum() <= 0 || openRatio.compareTo(BigDecimal.ONE) > 0 || leverage <= 0) {
-            logEntryDecision(runtime, context, "INVALID_OPEN_CONFIG", "开仓比例或杠杆无效");
-            log.warn("策略开仓跳过：开仓比例或杠杆无效 instanceId={} symbol={}", runtime.instance.getId(), runtime.symbol.getSymbol());
-            return;
-        }
-
-        Integer maxOpenCount = exposureSnapshot.maxOpenCount();
-        if (maxOpenCount != null && maxOpenCount > 0) {
-            if (exposureSnapshot.unavailable()) {
-                // 持仓事实不可读时必须停止本次开仓，不能因数据库暂时不可读而放行交易。
-                logEntryDecision(runtime, context, "POSITION_COUNT_UNAVAILABLE", "最大持仓数查询失败，禁止放行");
+                logEntryDecision(runtime, context, "POSITION_COUNT_UNAVAILABLE", "最大持仓数查询失败，禁止放行", decisionTelemetry, true);
                 log.warn("策略开仓跳过：最大持仓数查询失败 instanceId={} symbol={}", runtime.instance.getId(), runtime.symbol.getSymbol());
                 return;
             }
@@ -3584,88 +3266,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             if (openCount != null && openCount >= maxOpenCount) {
                 List<Map<String, Object>> exposures = exposureSnapshot.exposures();
                 String reason = "达到策略最大持仓数" + (exposures == null ? "；占用持仓明细查询失败" : formatStrategyExposureDetails(exposures));
-                logEntryDecision(runtime, context, "MAX_POSITIONS", reason, decisionTelemetry, true)private void evaluateEntryLocked(ActiveRuntime runtime, StrategyContext context, EntryMaSnapshot decisionMaSnapshot,
-                                     StrategyMarketTelemetry decisionTelemetry, EntryEvaluation evaluation, long strategyEvaluationStartedAt, boolean fillProjectionReady,
-                                     EntryExposureSnapshot exposureSnapshot, EntryAccountSnapshot accountSnapshot,
-                                     EntryBindingSnapshot bindingSnapshot, long exchangeOffsetMillis) {
-        if (runtime.closed) {
-            return;
-        }
-        // FIXED: 策略/凭证/交易对被停用后仅保留保护，不再允许开仓。
-        if (!runtime.runtimeEnabled || Boolean.FALSE.equals(runtime.strategySymbol.getRuntimeEnabled())) {
-            logEntryDecision(runtime, context, "SYMBOL_RUNTIME_DISABLED", "该策略交易对已单独暂停开仓");
-            return;
-        }
-        if (runtime.protectionOnly) {
-            logEntryDecision(runtime, context, "PROTECTION_ONLY", "策略已停止开仓，仅保留持仓保护");
-            return;
-        }
-        if (runtime.hasPendingAction() || runtime.state != null && (Boolean.TRUE.equals(runtime.state.getRecoveryRequired()) || Boolean.TRUE.equals(runtime.state.getUnsafeRecovery()))) {
-            return;
-        }
-        if (context.klineOpenTime() == null) {
-            logEntryDecision(runtime, context, "KLINE_TIME_MISSING", "缺少当前 K 线时间");
-            return;
-        }
-        if (runtime.protectionSyncing.get() || runtime.protectionCleanupPending) {
-            logEntryDecision(runtime, context, "PROTECTION_PENDING", "保护单同步或清理尚未完成");
-            return;
-        }
-        if (runtime.protectionDegraded) {
-            logEntryDecision(runtime, context, "PROTECTION_UNCONFIRMED", "当前持仓保护单未全部确认，禁止开仓");
-            return;
-        }
-        if (evaluation.status() == EntryEvaluation.Status.WAITING_MARKET_DATA) {
-            runtime.latestMaBlockedEntryEvent = runtime.latestDecisionMarketEvent;
-            logEntryDecision(runtime, context, "ENTRY_MA_" + evaluation.reason(),
-                entryMaMarketDiagnostic(runtime, decisionMaSnapshot, evaluation.reason()));
-            return;
-        }
-        Optional<EntrySignal> signal = evaluation.signal();
-        long strategyEvaluationMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - strategyEvaluationStartedAt);
-        long metricNow = System.currentTimeMillis();
-        if (strategyEvaluationMs >= 50L) {
-            log.warn("策略开仓条件评估耗时偏高 instanceId={} credentialId={} symbol={} eventTime={} strategyEvaluationMs={} signalPresent={}",
-                runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), context.eventTime(), strategyEvaluationMs, signal.isPresent());
-        } else if (log.isDebugEnabled() && metricNow >= runtime.nextEntryProtectionMetricLogAt) {
-            runtime.nextEntryProtectionMetricLogAt = metricNow + 5_000L;
-            log.debug("策略开仓条件评估耗时 instanceId={} credentialId={} symbol={} eventTime={} strategyEvaluationMs={} signalPresent={}",
-                runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), context.eventTime(), strategyEvaluationMs, signal.isPresent());
-        }
-        if (signal.isEmpty()) {
-            return;
-        }
-        if (fillAudit != null) {
-            if (!fillProjectionReady) {
-                logEntryDecision(runtime, context, "STRATEGY_FILL_PROJECTION_NOT_READY", "策略成交投影水位落后或账本身份不一致，拒绝开仓派单");
-                return;
-            }
-        }
-
-        if (!runtime.entryRetryGate.due(System.currentTimeMillis())) {
-            return;
-        }
-        BigDecimal openRatio = runtime.strategySymbol.getOpenRatio() == null ? runtime.strategy.getDefaultOpenRatio() : runtime.strategySymbol.getOpenRatio();
-        int leverage = runtime.strategySymbol.getLeverage() == null ? runtime.strategy.getDefaultLeverage() : runtime.strategySymbol.getLeverage();
-        if (openRatio == null || openRatio.signum() <= 0 || openRatio.compareTo(BigDecimal.ONE) > 0 || leverage <= 0) {
-            logEntryDecision(runtime, context, "INVALID_OPEN_CONFIG", "开仓比例或杠杆无效");
-            log.warn("策略开仓跳过：开仓比例或杠杆无效 instanceId={} symbol={}", runtime.instance.getId(), runtime.symbol.getSymbol());
-            return;
-        }
-
-        Integer maxOpenCount = exposureSnapshot.maxOpenCount();
-        if (maxOpenCount != null && maxOpenCount > 0) {
-            if (exposureSnapshot.unavailable()) {
-                // 持仓事实不可读时必须停止本次开仓，不能因数据库暂时不可读而放行交易。
-                logEntryDecision(runtime, context, "POSITION_COUNT_UNAVAILABLE", "最大持仓数查询失败，禁止放行");
-                log.warn("策略开仓跳过：最大持仓数查询失败 instanceId={} symbol={}", runtime.instance.getId(), runtime.symbol.getSymbol());
-                return;
-            }
-            Long openCount = exposureSnapshot.openCount();
-            if (openCount != null && openCount >= maxOpenCount) {
-                List<Map<String, Object>> exposures = exposureSnapshot.exposures();
-                String reason = "达到策略最大持仓数" + (exposures == null ? "；占用持仓明细查询失败" : formatStrategyExposureDetails(exposures));
-                logEntryDecision(runtime, context, "MAX_POSITIONS", reason);
+                logEntryDecision(runtime, context, "MAX_POSITIONS", reason, decisionTelemetry, true);
                 log.warn("策略开仓跳过：达到最大持仓数 instanceId={} symbol={} openCount={} maxOpenCount={} reason={}", runtime.instance.getId(), runtime.symbol.getSymbol(), openCount, maxOpenCount, reason);
                 logExposureDiagnostic(runtime, openCount, maxOpenCount, exposures);
                 return;
@@ -3677,100 +3278,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         org.dromara.quant.market.AccountBalanceSnapshot balanceSnapshot = accountSnapshot.balanceSnapshot();
         if (accountSnapshot.failure() != null) {
             RuntimeException ex = accountSnapshot.failure();
-            logEntryDecision(runtime, context, "ACCOUNT_NOT_READY", org.dromara.quant.decision.TradeDecisionLogService.safeReason(ex), decisionTelemetry, true)private void evaluateEntryLocked(ActiveRuntime runtime, StrategyContext context, EntryMaSnapshot decisionMaSnapshot,
-                                     StrategyMarketTelemetry decisionTelemetry, EntryEvaluation evaluation, long strategyEvaluationStartedAt, boolean fillProjectionReady,
-                                     EntryExposureSnapshot exposureSnapshot, EntryAccountSnapshot accountSnapshot,
-                                     EntryBindingSnapshot bindingSnapshot, long exchangeOffsetMillis) {
-        if (runtime.closed) {
-            return;
-        }
-        // FIXED: 策略/凭证/交易对被停用后仅保留保护，不再允许开仓。
-        if (!runtime.runtimeEnabled || Boolean.FALSE.equals(runtime.strategySymbol.getRuntimeEnabled())) {
-            logEntryDecision(runtime, context, "SYMBOL_RUNTIME_DISABLED", "该策略交易对已单独暂停开仓");
-            return;
-        }
-        if (runtime.protectionOnly) {
-            logEntryDecision(runtime, context, "PROTECTION_ONLY", "策略已停止开仓，仅保留持仓保护");
-            return;
-        }
-        if (runtime.hasPendingAction() || runtime.state != null && (Boolean.TRUE.equals(runtime.state.getRecoveryRequired()) || Boolean.TRUE.equals(runtime.state.getUnsafeRecovery()))) {
-            return;
-        }
-        if (context.klineOpenTime() == null) {
-            logEntryDecision(runtime, context, "KLINE_TIME_MISSING", "缺少当前 K 线时间");
-            return;
-        }
-        if (runtime.protectionSyncing.get() || runtime.protectionCleanupPending) {
-            logEntryDecision(runtime, context, "PROTECTION_PENDING", "保护单同步或清理尚未完成");
-            return;
-        }
-        if (runtime.protectionDegraded) {
-            logEntryDecision(runtime, context, "PROTECTION_UNCONFIRMED", "当前持仓保护单未全部确认，禁止开仓");
-            return;
-        }
-        if (evaluation.status() == EntryEvaluation.Status.WAITING_MARKET_DATA) {
-            runtime.latestMaBlockedEntryEvent = runtime.latestDecisionMarketEvent;
-            logEntryDecision(runtime, context, "ENTRY_MA_" + evaluation.reason(),
-                entryMaMarketDiagnostic(runtime, decisionMaSnapshot, evaluation.reason()));
-            return;
-        }
-        Optional<EntrySignal> signal = evaluation.signal();
-        long strategyEvaluationMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - strategyEvaluationStartedAt);
-        long metricNow = System.currentTimeMillis();
-        if (strategyEvaluationMs >= 50L) {
-            log.warn("策略开仓条件评估耗时偏高 instanceId={} credentialId={} symbol={} eventTime={} strategyEvaluationMs={} signalPresent={}",
-                runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), context.eventTime(), strategyEvaluationMs, signal.isPresent());
-        } else if (log.isDebugEnabled() && metricNow >= runtime.nextEntryProtectionMetricLogAt) {
-            runtime.nextEntryProtectionMetricLogAt = metricNow + 5_000L;
-            log.debug("策略开仓条件评估耗时 instanceId={} credentialId={} symbol={} eventTime={} strategyEvaluationMs={} signalPresent={}",
-                runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), context.eventTime(), strategyEvaluationMs, signal.isPresent());
-        }
-        if (signal.isEmpty()) {
-            return;
-        }
-        if (fillAudit != null) {
-            if (!fillProjectionReady) {
-                logEntryDecision(runtime, context, "STRATEGY_FILL_PROJECTION_NOT_READY", "策略成交投影水位落后或账本身份不一致，拒绝开仓派单");
-                return;
-            }
-        }
-
-        if (!runtime.entryRetryGate.due(System.currentTimeMillis())) {
-            return;
-        }
-        BigDecimal openRatio = runtime.strategySymbol.getOpenRatio() == null ? runtime.strategy.getDefaultOpenRatio() : runtime.strategySymbol.getOpenRatio();
-        int leverage = runtime.strategySymbol.getLeverage() == null ? runtime.strategy.getDefaultLeverage() : runtime.strategySymbol.getLeverage();
-        if (openRatio == null || openRatio.signum() <= 0 || openRatio.compareTo(BigDecimal.ONE) > 0 || leverage <= 0) {
-            logEntryDecision(runtime, context, "INVALID_OPEN_CONFIG", "开仓比例或杠杆无效");
-            log.warn("策略开仓跳过：开仓比例或杠杆无效 instanceId={} symbol={}", runtime.instance.getId(), runtime.symbol.getSymbol());
-            return;
-        }
-
-        Integer maxOpenCount = exposureSnapshot.maxOpenCount();
-        if (maxOpenCount != null && maxOpenCount > 0) {
-            if (exposureSnapshot.unavailable()) {
-                // 持仓事实不可读时必须停止本次开仓，不能因数据库暂时不可读而放行交易。
-                logEntryDecision(runtime, context, "POSITION_COUNT_UNAVAILABLE", "最大持仓数查询失败，禁止放行");
-                log.warn("策略开仓跳过：最大持仓数查询失败 instanceId={} symbol={}", runtime.instance.getId(), runtime.symbol.getSymbol());
-                return;
-            }
-            Long openCount = exposureSnapshot.openCount();
-            if (openCount != null && openCount >= maxOpenCount) {
-                List<Map<String, Object>> exposures = exposureSnapshot.exposures();
-                String reason = "达到策略最大持仓数" + (exposures == null ? "；占用持仓明细查询失败" : formatStrategyExposureDetails(exposures));
-                logEntryDecision(runtime, context, "MAX_POSITIONS", reason);
-                log.warn("策略开仓跳过：达到最大持仓数 instanceId={} symbol={} openCount={} maxOpenCount={} reason={}", runtime.instance.getId(), runtime.symbol.getSymbol(), openCount, maxOpenCount, reason);
-                logExposureDiagnostic(runtime, openCount, maxOpenCount, exposures);
-                return;
-            }
-        }
-
-        boolean paper = "PAPER".equalsIgnoreCase(runtime.credential.getRunMode());
-        BigDecimal availableBalance = accountSnapshot.availableBalance();
-        org.dromara.quant.market.AccountBalanceSnapshot balanceSnapshot = accountSnapshot.balanceSnapshot();
-        if (accountSnapshot.failure() != null) {
-            RuntimeException ex = accountSnapshot.failure();
-            logEntryDecision(runtime, context, "ACCOUNT_NOT_READY", org.dromara.quant.decision.TradeDecisionLogService.safeReason(ex));
+            logEntryDecision(runtime, context, "ACCOUNT_NOT_READY", org.dromara.quant.decision.TradeDecisionLogService.safeReason(ex), decisionTelemetry, true);
             log.debug("策略开仓等待账户余额或交易设置校准 instanceId={} symbol={} reason={}", runtime.instance.getId(), runtime.symbol.getSymbol(), ex.getMessage());
             if (ex instanceof LiveTradingGate.LiveTradingBlockedException) {
                 notifyPreparationBlocked(runtime, ex.getMessage());
@@ -3778,108 +3286,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             return;
         }
         if (availableBalance == null || availableBalance.signum() <= 0) {
-            logEntryDecision(runtime, context, "INSUFFICIENT_BALANCE", "可用余额不足", decisionTelemetry, true)private void evaluateEntryLocked(ActiveRuntime runtime, StrategyContext context, EntryMaSnapshot decisionMaSnapshot,
-                                     StrategyMarketTelemetry decisionTelemetry, EntryEvaluation evaluation, long strategyEvaluationStartedAt, boolean fillProjectionReady,
-                                     EntryExposureSnapshot exposureSnapshot, EntryAccountSnapshot accountSnapshot,
-                                     EntryBindingSnapshot bindingSnapshot, long exchangeOffsetMillis) {
-        if (runtime.closed) {
-            return;
-        }
-        // FIXED: 策略/凭证/交易对被停用后仅保留保护，不再允许开仓。
-        if (!runtime.runtimeEnabled || Boolean.FALSE.equals(runtime.strategySymbol.getRuntimeEnabled())) {
-            logEntryDecision(runtime, context, "SYMBOL_RUNTIME_DISABLED", "该策略交易对已单独暂停开仓");
-            return;
-        }
-        if (runtime.protectionOnly) {
-            logEntryDecision(runtime, context, "PROTECTION_ONLY", "策略已停止开仓，仅保留持仓保护");
-            return;
-        }
-        if (runtime.hasPendingAction() || runtime.state != null && (Boolean.TRUE.equals(runtime.state.getRecoveryRequired()) || Boolean.TRUE.equals(runtime.state.getUnsafeRecovery()))) {
-            return;
-        }
-        if (context.klineOpenTime() == null) {
-            logEntryDecision(runtime, context, "KLINE_TIME_MISSING", "缺少当前 K 线时间");
-            return;
-        }
-        if (runtime.protectionSyncing.get() || runtime.protectionCleanupPending) {
-            logEntryDecision(runtime, context, "PROTECTION_PENDING", "保护单同步或清理尚未完成");
-            return;
-        }
-        if (runtime.protectionDegraded) {
-            logEntryDecision(runtime, context, "PROTECTION_UNCONFIRMED", "当前持仓保护单未全部确认，禁止开仓");
-            return;
-        }
-        if (evaluation.status() == EntryEvaluation.Status.WAITING_MARKET_DATA) {
-            runtime.latestMaBlockedEntryEvent = runtime.latestDecisionMarketEvent;
-            logEntryDecision(runtime, context, "ENTRY_MA_" + evaluation.reason(),
-                entryMaMarketDiagnostic(runtime, decisionMaSnapshot, evaluation.reason()));
-            return;
-        }
-        Optional<EntrySignal> signal = evaluation.signal();
-        long strategyEvaluationMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - strategyEvaluationStartedAt);
-        long metricNow = System.currentTimeMillis();
-        if (strategyEvaluationMs >= 50L) {
-            log.warn("策略开仓条件评估耗时偏高 instanceId={} credentialId={} symbol={} eventTime={} strategyEvaluationMs={} signalPresent={}",
-                runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), context.eventTime(), strategyEvaluationMs, signal.isPresent());
-        } else if (log.isDebugEnabled() && metricNow >= runtime.nextEntryProtectionMetricLogAt) {
-            runtime.nextEntryProtectionMetricLogAt = metricNow + 5_000L;
-            log.debug("策略开仓条件评估耗时 instanceId={} credentialId={} symbol={} eventTime={} strategyEvaluationMs={} signalPresent={}",
-                runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), context.eventTime(), strategyEvaluationMs, signal.isPresent());
-        }
-        if (signal.isEmpty()) {
-            return;
-        }
-        if (fillAudit != null) {
-            if (!fillProjectionReady) {
-                logEntryDecision(runtime, context, "STRATEGY_FILL_PROJECTION_NOT_READY", "策略成交投影水位落后或账本身份不一致，拒绝开仓派单");
-                return;
-            }
-        }
-
-        if (!runtime.entryRetryGate.due(System.currentTimeMillis())) {
-            return;
-        }
-        BigDecimal openRatio = runtime.strategySymbol.getOpenRatio() == null ? runtime.strategy.getDefaultOpenRatio() : runtime.strategySymbol.getOpenRatio();
-        int leverage = runtime.strategySymbol.getLeverage() == null ? runtime.strategy.getDefaultLeverage() : runtime.strategySymbol.getLeverage();
-        if (openRatio == null || openRatio.signum() <= 0 || openRatio.compareTo(BigDecimal.ONE) > 0 || leverage <= 0) {
-            logEntryDecision(runtime, context, "INVALID_OPEN_CONFIG", "开仓比例或杠杆无效");
-            log.warn("策略开仓跳过：开仓比例或杠杆无效 instanceId={} symbol={}", runtime.instance.getId(), runtime.symbol.getSymbol());
-            return;
-        }
-
-        Integer maxOpenCount = exposureSnapshot.maxOpenCount();
-        if (maxOpenCount != null && maxOpenCount > 0) {
-            if (exposureSnapshot.unavailable()) {
-                // 持仓事实不可读时必须停止本次开仓，不能因数据库暂时不可读而放行交易。
-                logEntryDecision(runtime, context, "POSITION_COUNT_UNAVAILABLE", "最大持仓数查询失败，禁止放行");
-                log.warn("策略开仓跳过：最大持仓数查询失败 instanceId={} symbol={}", runtime.instance.getId(), runtime.symbol.getSymbol());
-                return;
-            }
-            Long openCount = exposureSnapshot.openCount();
-            if (openCount != null && openCount >= maxOpenCount) {
-                List<Map<String, Object>> exposures = exposureSnapshot.exposures();
-                String reason = "达到策略最大持仓数" + (exposures == null ? "；占用持仓明细查询失败" : formatStrategyExposureDetails(exposures));
-                logEntryDecision(runtime, context, "MAX_POSITIONS", reason);
-                log.warn("策略开仓跳过：达到最大持仓数 instanceId={} symbol={} openCount={} maxOpenCount={} reason={}", runtime.instance.getId(), runtime.symbol.getSymbol(), openCount, maxOpenCount, reason);
-                logExposureDiagnostic(runtime, openCount, maxOpenCount, exposures);
-                return;
-            }
-        }
-
-        boolean paper = "PAPER".equalsIgnoreCase(runtime.credential.getRunMode());
-        BigDecimal availableBalance = accountSnapshot.availableBalance();
-        org.dromara.quant.market.AccountBalanceSnapshot balanceSnapshot = accountSnapshot.balanceSnapshot();
-        if (accountSnapshot.failure() != null) {
-            RuntimeException ex = accountSnapshot.failure();
-            logEntryDecision(runtime, context, "ACCOUNT_NOT_READY", org.dromara.quant.decision.TradeDecisionLogService.safeReason(ex));
-            log.debug("策略开仓等待账户余额或交易设置校准 instanceId={} symbol={} reason={}", runtime.instance.getId(), runtime.symbol.getSymbol(), ex.getMessage());
-            if (ex instanceof LiveTradingGate.LiveTradingBlockedException) {
-                notifyPreparationBlocked(runtime, ex.getMessage());
-            }
-            return;
-        }
-        if (availableBalance == null || availableBalance.signum() <= 0) {
-            logEntryDecision(runtime, context, "INSUFFICIENT_BALANCE", "可用余额不足");
+            logEntryDecision(runtime, context, "INSUFFICIENT_BALANCE", "可用余额不足", decisionTelemetry, true);
             log.debug("策略开仓跳过：可用余额不足 instanceId={} symbol={}", runtime.instance.getId(), runtime.symbol.getSymbol());
             return;
         }
@@ -3888,117 +3295,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         BigDecimal targetNotional = targetMargin.multiply(BigDecimal.valueOf(leverage));
         BigDecimal quantity = targetNotional.divide(context.currentPrice(), 16, RoundingMode.DOWN);
         if (quantity.signum() <= 0) {
-            logEntryDecision(runtime, context, "ZERO_QUANTITY", "下单数量为零", decisionTelemetry, true)private void evaluateEntryLocked(ActiveRuntime runtime, StrategyContext context, EntryMaSnapshot decisionMaSnapshot,
-                                     StrategyMarketTelemetry decisionTelemetry, EntryEvaluation evaluation, long strategyEvaluationStartedAt, boolean fillProjectionReady,
-                                     EntryExposureSnapshot exposureSnapshot, EntryAccountSnapshot accountSnapshot,
-                                     EntryBindingSnapshot bindingSnapshot, long exchangeOffsetMillis) {
-        if (runtime.closed) {
-            return;
-        }
-        // FIXED: 策略/凭证/交易对被停用后仅保留保护，不再允许开仓。
-        if (!runtime.runtimeEnabled || Boolean.FALSE.equals(runtime.strategySymbol.getRuntimeEnabled())) {
-            logEntryDecision(runtime, context, "SYMBOL_RUNTIME_DISABLED", "该策略交易对已单独暂停开仓");
-            return;
-        }
-        if (runtime.protectionOnly) {
-            logEntryDecision(runtime, context, "PROTECTION_ONLY", "策略已停止开仓，仅保留持仓保护");
-            return;
-        }
-        if (runtime.hasPendingAction() || runtime.state != null && (Boolean.TRUE.equals(runtime.state.getRecoveryRequired()) || Boolean.TRUE.equals(runtime.state.getUnsafeRecovery()))) {
-            return;
-        }
-        if (context.klineOpenTime() == null) {
-            logEntryDecision(runtime, context, "KLINE_TIME_MISSING", "缺少当前 K 线时间");
-            return;
-        }
-        if (runtime.protectionSyncing.get() || runtime.protectionCleanupPending) {
-            logEntryDecision(runtime, context, "PROTECTION_PENDING", "保护单同步或清理尚未完成");
-            return;
-        }
-        if (runtime.protectionDegraded) {
-            logEntryDecision(runtime, context, "PROTECTION_UNCONFIRMED", "当前持仓保护单未全部确认，禁止开仓");
-            return;
-        }
-        if (evaluation.status() == EntryEvaluation.Status.WAITING_MARKET_DATA) {
-            runtime.latestMaBlockedEntryEvent = runtime.latestDecisionMarketEvent;
-            logEntryDecision(runtime, context, "ENTRY_MA_" + evaluation.reason(),
-                entryMaMarketDiagnostic(runtime, decisionMaSnapshot, evaluation.reason()));
-            return;
-        }
-        Optional<EntrySignal> signal = evaluation.signal();
-        long strategyEvaluationMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - strategyEvaluationStartedAt);
-        long metricNow = System.currentTimeMillis();
-        if (strategyEvaluationMs >= 50L) {
-            log.warn("策略开仓条件评估耗时偏高 instanceId={} credentialId={} symbol={} eventTime={} strategyEvaluationMs={} signalPresent={}",
-                runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), context.eventTime(), strategyEvaluationMs, signal.isPresent());
-        } else if (log.isDebugEnabled() && metricNow >= runtime.nextEntryProtectionMetricLogAt) {
-            runtime.nextEntryProtectionMetricLogAt = metricNow + 5_000L;
-            log.debug("策略开仓条件评估耗时 instanceId={} credentialId={} symbol={} eventTime={} strategyEvaluationMs={} signalPresent={}",
-                runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), context.eventTime(), strategyEvaluationMs, signal.isPresent());
-        }
-        if (signal.isEmpty()) {
-            return;
-        }
-        if (fillAudit != null) {
-            if (!fillProjectionReady) {
-                logEntryDecision(runtime, context, "STRATEGY_FILL_PROJECTION_NOT_READY", "策略成交投影水位落后或账本身份不一致，拒绝开仓派单");
-                return;
-            }
-        }
-
-        if (!runtime.entryRetryGate.due(System.currentTimeMillis())) {
-            return;
-        }
-        BigDecimal openRatio = runtime.strategySymbol.getOpenRatio() == null ? runtime.strategy.getDefaultOpenRatio() : runtime.strategySymbol.getOpenRatio();
-        int leverage = runtime.strategySymbol.getLeverage() == null ? runtime.strategy.getDefaultLeverage() : runtime.strategySymbol.getLeverage();
-        if (openRatio == null || openRatio.signum() <= 0 || openRatio.compareTo(BigDecimal.ONE) > 0 || leverage <= 0) {
-            logEntryDecision(runtime, context, "INVALID_OPEN_CONFIG", "开仓比例或杠杆无效");
-            log.warn("策略开仓跳过：开仓比例或杠杆无效 instanceId={} symbol={}", runtime.instance.getId(), runtime.symbol.getSymbol());
-            return;
-        }
-
-        Integer maxOpenCount = exposureSnapshot.maxOpenCount();
-        if (maxOpenCount != null && maxOpenCount > 0) {
-            if (exposureSnapshot.unavailable()) {
-                // 持仓事实不可读时必须停止本次开仓，不能因数据库暂时不可读而放行交易。
-                logEntryDecision(runtime, context, "POSITION_COUNT_UNAVAILABLE", "最大持仓数查询失败，禁止放行");
-                log.warn("策略开仓跳过：最大持仓数查询失败 instanceId={} symbol={}", runtime.instance.getId(), runtime.symbol.getSymbol());
-                return;
-            }
-            Long openCount = exposureSnapshot.openCount();
-            if (openCount != null && openCount >= maxOpenCount) {
-                List<Map<String, Object>> exposures = exposureSnapshot.exposures();
-                String reason = "达到策略最大持仓数" + (exposures == null ? "；占用持仓明细查询失败" : formatStrategyExposureDetails(exposures));
-                logEntryDecision(runtime, context, "MAX_POSITIONS", reason);
-                log.warn("策略开仓跳过：达到最大持仓数 instanceId={} symbol={} openCount={} maxOpenCount={} reason={}", runtime.instance.getId(), runtime.symbol.getSymbol(), openCount, maxOpenCount, reason);
-                logExposureDiagnostic(runtime, openCount, maxOpenCount, exposures);
-                return;
-            }
-        }
-
-        boolean paper = "PAPER".equalsIgnoreCase(runtime.credential.getRunMode());
-        BigDecimal availableBalance = accountSnapshot.availableBalance();
-        org.dromara.quant.market.AccountBalanceSnapshot balanceSnapshot = accountSnapshot.balanceSnapshot();
-        if (accountSnapshot.failure() != null) {
-            RuntimeException ex = accountSnapshot.failure();
-            logEntryDecision(runtime, context, "ACCOUNT_NOT_READY", org.dromara.quant.decision.TradeDecisionLogService.safeReason(ex));
-            log.debug("策略开仓等待账户余额或交易设置校准 instanceId={} symbol={} reason={}", runtime.instance.getId(), runtime.symbol.getSymbol(), ex.getMessage());
-            if (ex instanceof LiveTradingGate.LiveTradingBlockedException) {
-                notifyPreparationBlocked(runtime, ex.getMessage());
-            }
-            return;
-        }
-        if (availableBalance == null || availableBalance.signum() <= 0) {
-            logEntryDecision(runtime, context, "INSUFFICIENT_BALANCE", "可用余额不足");
-            log.debug("策略开仓跳过：可用余额不足 instanceId={} symbol={}", runtime.instance.getId(), runtime.symbol.getSymbol());
-            return;
-        }
-
-        BigDecimal targetMargin = availableBalance.multiply(openRatio);
-        BigDecimal targetNotional = targetMargin.multiply(BigDecimal.valueOf(leverage));
-        BigDecimal quantity = targetNotional.divide(context.currentPrice(), 16, RoundingMode.DOWN);
-        if (quantity.signum() <= 0) {
-            logEntryDecision(runtime, context, "ZERO_QUANTITY", "下单数量为零");
+            logEntryDecision(runtime, context, "ZERO_QUANTITY", "下单数量为零", decisionTelemetry, true);
             log.debug("策略开仓跳过：下单数量为零 instanceId={} symbol={}", runtime.instance.getId(), runtime.symbol.getSymbol());
             return;
         }
@@ -4014,133 +3311,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             } catch (IllegalArgumentException ex) {
                 String reason = "开仓或首次止盈数量不满足交易规则：" + ex.getMessage();
                 logEntryDecision(runtime, context, "PROTECTION_QUANTITY_INVALID", reason + "；计划开仓数量=" + quantity.toPlainString()
-                    + "；首次止盈计划数量=" + (firstCloseQuantity == null ? "N/A" : firstCloseQuantity.toPlainString()), decisionTelemetry, true)private void evaluateEntryLocked(ActiveRuntime runtime, StrategyContext context, EntryMaSnapshot decisionMaSnapshot,
-                                     StrategyMarketTelemetry decisionTelemetry, EntryEvaluation evaluation, long strategyEvaluationStartedAt, boolean fillProjectionReady,
-                                     EntryExposureSnapshot exposureSnapshot, EntryAccountSnapshot accountSnapshot,
-                                     EntryBindingSnapshot bindingSnapshot, long exchangeOffsetMillis) {
-        if (runtime.closed) {
-            return;
-        }
-        // FIXED: 策略/凭证/交易对被停用后仅保留保护，不再允许开仓。
-        if (!runtime.runtimeEnabled || Boolean.FALSE.equals(runtime.strategySymbol.getRuntimeEnabled())) {
-            logEntryDecision(runtime, context, "SYMBOL_RUNTIME_DISABLED", "该策略交易对已单独暂停开仓");
-            return;
-        }
-        if (runtime.protectionOnly) {
-            logEntryDecision(runtime, context, "PROTECTION_ONLY", "策略已停止开仓，仅保留持仓保护");
-            return;
-        }
-        if (runtime.hasPendingAction() || runtime.state != null && (Boolean.TRUE.equals(runtime.state.getRecoveryRequired()) || Boolean.TRUE.equals(runtime.state.getUnsafeRecovery()))) {
-            return;
-        }
-        if (context.klineOpenTime() == null) {
-            logEntryDecision(runtime, context, "KLINE_TIME_MISSING", "缺少当前 K 线时间");
-            return;
-        }
-        if (runtime.protectionSyncing.get() || runtime.protectionCleanupPending) {
-            logEntryDecision(runtime, context, "PROTECTION_PENDING", "保护单同步或清理尚未完成");
-            return;
-        }
-        if (runtime.protectionDegraded) {
-            logEntryDecision(runtime, context, "PROTECTION_UNCONFIRMED", "当前持仓保护单未全部确认，禁止开仓");
-            return;
-        }
-        if (evaluation.status() == EntryEvaluation.Status.WAITING_MARKET_DATA) {
-            runtime.latestMaBlockedEntryEvent = runtime.latestDecisionMarketEvent;
-            logEntryDecision(runtime, context, "ENTRY_MA_" + evaluation.reason(),
-                entryMaMarketDiagnostic(runtime, decisionMaSnapshot, evaluation.reason()));
-            return;
-        }
-        Optional<EntrySignal> signal = evaluation.signal();
-        long strategyEvaluationMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - strategyEvaluationStartedAt);
-        long metricNow = System.currentTimeMillis();
-        if (strategyEvaluationMs >= 50L) {
-            log.warn("策略开仓条件评估耗时偏高 instanceId={} credentialId={} symbol={} eventTime={} strategyEvaluationMs={} signalPresent={}",
-                runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), context.eventTime(), strategyEvaluationMs, signal.isPresent());
-        } else if (log.isDebugEnabled() && metricNow >= runtime.nextEntryProtectionMetricLogAt) {
-            runtime.nextEntryProtectionMetricLogAt = metricNow + 5_000L;
-            log.debug("策略开仓条件评估耗时 instanceId={} credentialId={} symbol={} eventTime={} strategyEvaluationMs={} signalPresent={}",
-                runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), context.eventTime(), strategyEvaluationMs, signal.isPresent());
-        }
-        if (signal.isEmpty()) {
-            return;
-        }
-        if (fillAudit != null) {
-            if (!fillProjectionReady) {
-                logEntryDecision(runtime, context, "STRATEGY_FILL_PROJECTION_NOT_READY", "策略成交投影水位落后或账本身份不一致，拒绝开仓派单");
-                return;
-            }
-        }
-
-        if (!runtime.entryRetryGate.due(System.currentTimeMillis())) {
-            return;
-        }
-        BigDecimal openRatio = runtime.strategySymbol.getOpenRatio() == null ? runtime.strategy.getDefaultOpenRatio() : runtime.strategySymbol.getOpenRatio();
-        int leverage = runtime.strategySymbol.getLeverage() == null ? runtime.strategy.getDefaultLeverage() : runtime.strategySymbol.getLeverage();
-        if (openRatio == null || openRatio.signum() <= 0 || openRatio.compareTo(BigDecimal.ONE) > 0 || leverage <= 0) {
-            logEntryDecision(runtime, context, "INVALID_OPEN_CONFIG", "开仓比例或杠杆无效");
-            log.warn("策略开仓跳过：开仓比例或杠杆无效 instanceId={} symbol={}", runtime.instance.getId(), runtime.symbol.getSymbol());
-            return;
-        }
-
-        Integer maxOpenCount = exposureSnapshot.maxOpenCount();
-        if (maxOpenCount != null && maxOpenCount > 0) {
-            if (exposureSnapshot.unavailable()) {
-                // 持仓事实不可读时必须停止本次开仓，不能因数据库暂时不可读而放行交易。
-                logEntryDecision(runtime, context, "POSITION_COUNT_UNAVAILABLE", "最大持仓数查询失败，禁止放行");
-                log.warn("策略开仓跳过：最大持仓数查询失败 instanceId={} symbol={}", runtime.instance.getId(), runtime.symbol.getSymbol());
-                return;
-            }
-            Long openCount = exposureSnapshot.openCount();
-            if (openCount != null && openCount >= maxOpenCount) {
-                List<Map<String, Object>> exposures = exposureSnapshot.exposures();
-                String reason = "达到策略最大持仓数" + (exposures == null ? "；占用持仓明细查询失败" : formatStrategyExposureDetails(exposures));
-                logEntryDecision(runtime, context, "MAX_POSITIONS", reason);
-                log.warn("策略开仓跳过：达到最大持仓数 instanceId={} symbol={} openCount={} maxOpenCount={} reason={}", runtime.instance.getId(), runtime.symbol.getSymbol(), openCount, maxOpenCount, reason);
-                logExposureDiagnostic(runtime, openCount, maxOpenCount, exposures);
-                return;
-            }
-        }
-
-        boolean paper = "PAPER".equalsIgnoreCase(runtime.credential.getRunMode());
-        BigDecimal availableBalance = accountSnapshot.availableBalance();
-        org.dromara.quant.market.AccountBalanceSnapshot balanceSnapshot = accountSnapshot.balanceSnapshot();
-        if (accountSnapshot.failure() != null) {
-            RuntimeException ex = accountSnapshot.failure();
-            logEntryDecision(runtime, context, "ACCOUNT_NOT_READY", org.dromara.quant.decision.TradeDecisionLogService.safeReason(ex));
-            log.debug("策略开仓等待账户余额或交易设置校准 instanceId={} symbol={} reason={}", runtime.instance.getId(), runtime.symbol.getSymbol(), ex.getMessage());
-            if (ex instanceof LiveTradingGate.LiveTradingBlockedException) {
-                notifyPreparationBlocked(runtime, ex.getMessage());
-            }
-            return;
-        }
-        if (availableBalance == null || availableBalance.signum() <= 0) {
-            logEntryDecision(runtime, context, "INSUFFICIENT_BALANCE", "可用余额不足");
-            log.debug("策略开仓跳过：可用余额不足 instanceId={} symbol={}", runtime.instance.getId(), runtime.symbol.getSymbol());
-            return;
-        }
-
-        BigDecimal targetMargin = availableBalance.multiply(openRatio);
-        BigDecimal targetNotional = targetMargin.multiply(BigDecimal.valueOf(leverage));
-        BigDecimal quantity = targetNotional.divide(context.currentPrice(), 16, RoundingMode.DOWN);
-        if (quantity.signum() <= 0) {
-            logEntryDecision(runtime, context, "ZERO_QUANTITY", "下单数量为零");
-            log.debug("策略开仓跳过：下单数量为零 instanceId={} symbol={}", runtime.instance.getId(), runtime.symbol.getSymbol());
-            return;
-        }
-        if (runtime.protectionRule != null) {
-            BigDecimal firstCloseQuantity = null;
-            try {
-                quantity = org.dromara.quant.exchange.QuantityNormalizer.quantity(quantity, runtime.protectionRule, "MARKET");
-                BigDecimal firstCloseRate = runtime.plugin.initialTakeProfitQuantityRate(runtime.params);
-                if (firstCloseRate != null) {
-                    firstCloseQuantity = quantity.multiply(firstCloseRate);
-                    org.dromara.quant.exchange.QuantityNormalizer.quantity(firstCloseQuantity, runtime.protectionRule, "MARKET");
-                }
-            } catch (IllegalArgumentException ex) {
-                String reason = "开仓或首次止盈数量不满足交易规则：" + ex.getMessage();
-                logEntryDecision(runtime, context, "PROTECTION_QUANTITY_INVALID", reason + "；计划开仓数量=" + quantity.toPlainString()
-                    + "；首次止盈计划数量=" + (firstCloseQuantity == null ? "N/A" : firstCloseQuantity.toPlainString()));
+                    + "；首次止盈计划数量=" + (firstCloseQuantity == null ? "N/A" : firstCloseQuantity.toPlainString()), decisionTelemetry, true);
                 log.warn("策略开仓数量不符合交易所过滤器 instanceId={} symbol={} plannedQuantity={} firstCloseQuantity={} lotMaxQty={} marketMaxQty={} reason={}",
                     runtime.instance.getId(), runtime.symbol.getSymbol(), quantity, firstCloseQuantity, runtime.protectionRule.maxQuantity(),
                     runtime.protectionRule.marketMaxQuantity(), ex.getMessage());
@@ -4149,142 +3320,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         }
         BigDecimal margin = quantity.multiply(context.currentPrice()).divide(BigDecimal.valueOf(leverage), 16, RoundingMode.HALF_UP);
         if (margin.signum() <= 0) {
-            logEntryDecision(runtime, context, "INVALID_MARGIN", "计算保证金非正数", decisionTelemetry, true)private void evaluateEntryLocked(ActiveRuntime runtime, StrategyContext context, EntryMaSnapshot decisionMaSnapshot,
-                                     StrategyMarketTelemetry decisionTelemetry, EntryEvaluation evaluation, long strategyEvaluationStartedAt, boolean fillProjectionReady,
-                                     EntryExposureSnapshot exposureSnapshot, EntryAccountSnapshot accountSnapshot,
-                                     EntryBindingSnapshot bindingSnapshot, long exchangeOffsetMillis) {
-        if (runtime.closed) {
-            return;
-        }
-        // FIXED: 策略/凭证/交易对被停用后仅保留保护，不再允许开仓。
-        if (!runtime.runtimeEnabled || Boolean.FALSE.equals(runtime.strategySymbol.getRuntimeEnabled())) {
-            logEntryDecision(runtime, context, "SYMBOL_RUNTIME_DISABLED", "该策略交易对已单独暂停开仓");
-            return;
-        }
-        if (runtime.protectionOnly) {
-            logEntryDecision(runtime, context, "PROTECTION_ONLY", "策略已停止开仓，仅保留持仓保护");
-            return;
-        }
-        if (runtime.hasPendingAction() || runtime.state != null && (Boolean.TRUE.equals(runtime.state.getRecoveryRequired()) || Boolean.TRUE.equals(runtime.state.getUnsafeRecovery()))) {
-            return;
-        }
-        if (context.klineOpenTime() == null) {
-            logEntryDecision(runtime, context, "KLINE_TIME_MISSING", "缺少当前 K 线时间");
-            return;
-        }
-        if (runtime.protectionSyncing.get() || runtime.protectionCleanupPending) {
-            logEntryDecision(runtime, context, "PROTECTION_PENDING", "保护单同步或清理尚未完成");
-            return;
-        }
-        if (runtime.protectionDegraded) {
-            logEntryDecision(runtime, context, "PROTECTION_UNCONFIRMED", "当前持仓保护单未全部确认，禁止开仓");
-            return;
-        }
-        if (evaluation.status() == EntryEvaluation.Status.WAITING_MARKET_DATA) {
-            runtime.latestMaBlockedEntryEvent = runtime.latestDecisionMarketEvent;
-            logEntryDecision(runtime, context, "ENTRY_MA_" + evaluation.reason(),
-                entryMaMarketDiagnostic(runtime, decisionMaSnapshot, evaluation.reason()));
-            return;
-        }
-        Optional<EntrySignal> signal = evaluation.signal();
-        long strategyEvaluationMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - strategyEvaluationStartedAt);
-        long metricNow = System.currentTimeMillis();
-        if (strategyEvaluationMs >= 50L) {
-            log.warn("策略开仓条件评估耗时偏高 instanceId={} credentialId={} symbol={} eventTime={} strategyEvaluationMs={} signalPresent={}",
-                runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), context.eventTime(), strategyEvaluationMs, signal.isPresent());
-        } else if (log.isDebugEnabled() && metricNow >= runtime.nextEntryProtectionMetricLogAt) {
-            runtime.nextEntryProtectionMetricLogAt = metricNow + 5_000L;
-            log.debug("策略开仓条件评估耗时 instanceId={} credentialId={} symbol={} eventTime={} strategyEvaluationMs={} signalPresent={}",
-                runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), context.eventTime(), strategyEvaluationMs, signal.isPresent());
-        }
-        if (signal.isEmpty()) {
-            return;
-        }
-        if (fillAudit != null) {
-            if (!fillProjectionReady) {
-                logEntryDecision(runtime, context, "STRATEGY_FILL_PROJECTION_NOT_READY", "策略成交投影水位落后或账本身份不一致，拒绝开仓派单");
-                return;
-            }
-        }
-
-        if (!runtime.entryRetryGate.due(System.currentTimeMillis())) {
-            return;
-        }
-        BigDecimal openRatio = runtime.strategySymbol.getOpenRatio() == null ? runtime.strategy.getDefaultOpenRatio() : runtime.strategySymbol.getOpenRatio();
-        int leverage = runtime.strategySymbol.getLeverage() == null ? runtime.strategy.getDefaultLeverage() : runtime.strategySymbol.getLeverage();
-        if (openRatio == null || openRatio.signum() <= 0 || openRatio.compareTo(BigDecimal.ONE) > 0 || leverage <= 0) {
-            logEntryDecision(runtime, context, "INVALID_OPEN_CONFIG", "开仓比例或杠杆无效");
-            log.warn("策略开仓跳过：开仓比例或杠杆无效 instanceId={} symbol={}", runtime.instance.getId(), runtime.symbol.getSymbol());
-            return;
-        }
-
-        Integer maxOpenCount = exposureSnapshot.maxOpenCount();
-        if (maxOpenCount != null && maxOpenCount > 0) {
-            if (exposureSnapshot.unavailable()) {
-                // 持仓事实不可读时必须停止本次开仓，不能因数据库暂时不可读而放行交易。
-                logEntryDecision(runtime, context, "POSITION_COUNT_UNAVAILABLE", "最大持仓数查询失败，禁止放行");
-                log.warn("策略开仓跳过：最大持仓数查询失败 instanceId={} symbol={}", runtime.instance.getId(), runtime.symbol.getSymbol());
-                return;
-            }
-            Long openCount = exposureSnapshot.openCount();
-            if (openCount != null && openCount >= maxOpenCount) {
-                List<Map<String, Object>> exposures = exposureSnapshot.exposures();
-                String reason = "达到策略最大持仓数" + (exposures == null ? "；占用持仓明细查询失败" : formatStrategyExposureDetails(exposures));
-                logEntryDecision(runtime, context, "MAX_POSITIONS", reason);
-                log.warn("策略开仓跳过：达到最大持仓数 instanceId={} symbol={} openCount={} maxOpenCount={} reason={}", runtime.instance.getId(), runtime.symbol.getSymbol(), openCount, maxOpenCount, reason);
-                logExposureDiagnostic(runtime, openCount, maxOpenCount, exposures);
-                return;
-            }
-        }
-
-        boolean paper = "PAPER".equalsIgnoreCase(runtime.credential.getRunMode());
-        BigDecimal availableBalance = accountSnapshot.availableBalance();
-        org.dromara.quant.market.AccountBalanceSnapshot balanceSnapshot = accountSnapshot.balanceSnapshot();
-        if (accountSnapshot.failure() != null) {
-            RuntimeException ex = accountSnapshot.failure();
-            logEntryDecision(runtime, context, "ACCOUNT_NOT_READY", org.dromara.quant.decision.TradeDecisionLogService.safeReason(ex));
-            log.debug("策略开仓等待账户余额或交易设置校准 instanceId={} symbol={} reason={}", runtime.instance.getId(), runtime.symbol.getSymbol(), ex.getMessage());
-            if (ex instanceof LiveTradingGate.LiveTradingBlockedException) {
-                notifyPreparationBlocked(runtime, ex.getMessage());
-            }
-            return;
-        }
-        if (availableBalance == null || availableBalance.signum() <= 0) {
-            logEntryDecision(runtime, context, "INSUFFICIENT_BALANCE", "可用余额不足");
-            log.debug("策略开仓跳过：可用余额不足 instanceId={} symbol={}", runtime.instance.getId(), runtime.symbol.getSymbol());
-            return;
-        }
-
-        BigDecimal targetMargin = availableBalance.multiply(openRatio);
-        BigDecimal targetNotional = targetMargin.multiply(BigDecimal.valueOf(leverage));
-        BigDecimal quantity = targetNotional.divide(context.currentPrice(), 16, RoundingMode.DOWN);
-        if (quantity.signum() <= 0) {
-            logEntryDecision(runtime, context, "ZERO_QUANTITY", "下单数量为零");
-            log.debug("策略开仓跳过：下单数量为零 instanceId={} symbol={}", runtime.instance.getId(), runtime.symbol.getSymbol());
-            return;
-        }
-        if (runtime.protectionRule != null) {
-            BigDecimal firstCloseQuantity = null;
-            try {
-                quantity = org.dromara.quant.exchange.QuantityNormalizer.quantity(quantity, runtime.protectionRule, "MARKET");
-                BigDecimal firstCloseRate = runtime.plugin.initialTakeProfitQuantityRate(runtime.params);
-                if (firstCloseRate != null) {
-                    firstCloseQuantity = quantity.multiply(firstCloseRate);
-                    org.dromara.quant.exchange.QuantityNormalizer.quantity(firstCloseQuantity, runtime.protectionRule, "MARKET");
-                }
-            } catch (IllegalArgumentException ex) {
-                String reason = "开仓或首次止盈数量不满足交易规则：" + ex.getMessage();
-                logEntryDecision(runtime, context, "PROTECTION_QUANTITY_INVALID", reason + "；计划开仓数量=" + quantity.toPlainString()
-                    + "；首次止盈计划数量=" + (firstCloseQuantity == null ? "N/A" : firstCloseQuantity.toPlainString()));
-                log.warn("策略开仓数量不符合交易所过滤器 instanceId={} symbol={} plannedQuantity={} firstCloseQuantity={} lotMaxQty={} marketMaxQty={} reason={}",
-                    runtime.instance.getId(), runtime.symbol.getSymbol(), quantity, firstCloseQuantity, runtime.protectionRule.maxQuantity(),
-                    runtime.protectionRule.marketMaxQuantity(), ex.getMessage());
-                return;
-            }
-        }
-        BigDecimal margin = quantity.multiply(context.currentPrice()).divide(BigDecimal.valueOf(leverage), 16, RoundingMode.HALF_UP);
-        if (margin.signum() <= 0) {
-            logEntryDecision(runtime, context, "INVALID_MARGIN", "计算保证金非正数");
+            logEntryDecision(runtime, context, "INVALID_MARGIN", "计算保证金非正数", decisionTelemetry, true);
             log.warn("策略开仓跳过：计算保证金非正数 instanceId={} symbol={} margin={} quantity={} currentPrice={} leverage={}", runtime.instance.getId(), runtime.symbol.getSymbol(), margin,
              quantity, context.currentPrice(), leverage);
             return;
@@ -4303,161 +3339,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                 return;
             }
         } catch (RuntimeException ex) {
-            logEntryDecision(runtime, context, "RETRY_STATE_UNAVAILABLE", org.dromara.quant.decision.TradeDecisionLogService.safeReason(ex), decisionTelemetry, true)private void evaluateEntryLocked(ActiveRuntime runtime, StrategyContext context, EntryMaSnapshot decisionMaSnapshot,
-                                     StrategyMarketTelemetry decisionTelemetry, EntryEvaluation evaluation, long strategyEvaluationStartedAt, boolean fillProjectionReady,
-                                     EntryExposureSnapshot exposureSnapshot, EntryAccountSnapshot accountSnapshot,
-                                     EntryBindingSnapshot bindingSnapshot, long exchangeOffsetMillis) {
-        if (runtime.closed) {
-            return;
-        }
-        // FIXED: 策略/凭证/交易对被停用后仅保留保护，不再允许开仓。
-        if (!runtime.runtimeEnabled || Boolean.FALSE.equals(runtime.strategySymbol.getRuntimeEnabled())) {
-            logEntryDecision(runtime, context, "SYMBOL_RUNTIME_DISABLED", "该策略交易对已单独暂停开仓");
-            return;
-        }
-        if (runtime.protectionOnly) {
-            logEntryDecision(runtime, context, "PROTECTION_ONLY", "策略已停止开仓，仅保留持仓保护");
-            return;
-        }
-        if (runtime.hasPendingAction() || runtime.state != null && (Boolean.TRUE.equals(runtime.state.getRecoveryRequired()) || Boolean.TRUE.equals(runtime.state.getUnsafeRecovery()))) {
-            return;
-        }
-        if (context.klineOpenTime() == null) {
-            logEntryDecision(runtime, context, "KLINE_TIME_MISSING", "缺少当前 K 线时间");
-            return;
-        }
-        if (runtime.protectionSyncing.get() || runtime.protectionCleanupPending) {
-            logEntryDecision(runtime, context, "PROTECTION_PENDING", "保护单同步或清理尚未完成");
-            return;
-        }
-        if (runtime.protectionDegraded) {
-            logEntryDecision(runtime, context, "PROTECTION_UNCONFIRMED", "当前持仓保护单未全部确认，禁止开仓");
-            return;
-        }
-        if (evaluation.status() == EntryEvaluation.Status.WAITING_MARKET_DATA) {
-            runtime.latestMaBlockedEntryEvent = runtime.latestDecisionMarketEvent;
-            logEntryDecision(runtime, context, "ENTRY_MA_" + evaluation.reason(),
-                entryMaMarketDiagnostic(runtime, decisionMaSnapshot, evaluation.reason()));
-            return;
-        }
-        Optional<EntrySignal> signal = evaluation.signal();
-        long strategyEvaluationMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - strategyEvaluationStartedAt);
-        long metricNow = System.currentTimeMillis();
-        if (strategyEvaluationMs >= 50L) {
-            log.warn("策略开仓条件评估耗时偏高 instanceId={} credentialId={} symbol={} eventTime={} strategyEvaluationMs={} signalPresent={}",
-                runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), context.eventTime(), strategyEvaluationMs, signal.isPresent());
-        } else if (log.isDebugEnabled() && metricNow >= runtime.nextEntryProtectionMetricLogAt) {
-            runtime.nextEntryProtectionMetricLogAt = metricNow + 5_000L;
-            log.debug("策略开仓条件评估耗时 instanceId={} credentialId={} symbol={} eventTime={} strategyEvaluationMs={} signalPresent={}",
-                runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), context.eventTime(), strategyEvaluationMs, signal.isPresent());
-        }
-        if (signal.isEmpty()) {
-            return;
-        }
-        if (fillAudit != null) {
-            if (!fillProjectionReady) {
-                logEntryDecision(runtime, context, "STRATEGY_FILL_PROJECTION_NOT_READY", "策略成交投影水位落后或账本身份不一致，拒绝开仓派单");
-                return;
-            }
-        }
-
-        if (!runtime.entryRetryGate.due(System.currentTimeMillis())) {
-            return;
-        }
-        BigDecimal openRatio = runtime.strategySymbol.getOpenRatio() == null ? runtime.strategy.getDefaultOpenRatio() : runtime.strategySymbol.getOpenRatio();
-        int leverage = runtime.strategySymbol.getLeverage() == null ? runtime.strategy.getDefaultLeverage() : runtime.strategySymbol.getLeverage();
-        if (openRatio == null || openRatio.signum() <= 0 || openRatio.compareTo(BigDecimal.ONE) > 0 || leverage <= 0) {
-            logEntryDecision(runtime, context, "INVALID_OPEN_CONFIG", "开仓比例或杠杆无效");
-            log.warn("策略开仓跳过：开仓比例或杠杆无效 instanceId={} symbol={}", runtime.instance.getId(), runtime.symbol.getSymbol());
-            return;
-        }
-
-        Integer maxOpenCount = exposureSnapshot.maxOpenCount();
-        if (maxOpenCount != null && maxOpenCount > 0) {
-            if (exposureSnapshot.unavailable()) {
-                // 持仓事实不可读时必须停止本次开仓，不能因数据库暂时不可读而放行交易。
-                logEntryDecision(runtime, context, "POSITION_COUNT_UNAVAILABLE", "最大持仓数查询失败，禁止放行");
-                log.warn("策略开仓跳过：最大持仓数查询失败 instanceId={} symbol={}", runtime.instance.getId(), runtime.symbol.getSymbol());
-                return;
-            }
-            Long openCount = exposureSnapshot.openCount();
-            if (openCount != null && openCount >= maxOpenCount) {
-                List<Map<String, Object>> exposures = exposureSnapshot.exposures();
-                String reason = "达到策略最大持仓数" + (exposures == null ? "；占用持仓明细查询失败" : formatStrategyExposureDetails(exposures));
-                logEntryDecision(runtime, context, "MAX_POSITIONS", reason);
-                log.warn("策略开仓跳过：达到最大持仓数 instanceId={} symbol={} openCount={} maxOpenCount={} reason={}", runtime.instance.getId(), runtime.symbol.getSymbol(), openCount, maxOpenCount, reason);
-                logExposureDiagnostic(runtime, openCount, maxOpenCount, exposures);
-                return;
-            }
-        }
-
-        boolean paper = "PAPER".equalsIgnoreCase(runtime.credential.getRunMode());
-        BigDecimal availableBalance = accountSnapshot.availableBalance();
-        org.dromara.quant.market.AccountBalanceSnapshot balanceSnapshot = accountSnapshot.balanceSnapshot();
-        if (accountSnapshot.failure() != null) {
-            RuntimeException ex = accountSnapshot.failure();
-            logEntryDecision(runtime, context, "ACCOUNT_NOT_READY", org.dromara.quant.decision.TradeDecisionLogService.safeReason(ex));
-            log.debug("策略开仓等待账户余额或交易设置校准 instanceId={} symbol={} reason={}", runtime.instance.getId(), runtime.symbol.getSymbol(), ex.getMessage());
-            if (ex instanceof LiveTradingGate.LiveTradingBlockedException) {
-                notifyPreparationBlocked(runtime, ex.getMessage());
-            }
-            return;
-        }
-        if (availableBalance == null || availableBalance.signum() <= 0) {
-            logEntryDecision(runtime, context, "INSUFFICIENT_BALANCE", "可用余额不足");
-            log.debug("策略开仓跳过：可用余额不足 instanceId={} symbol={}", runtime.instance.getId(), runtime.symbol.getSymbol());
-            return;
-        }
-
-        BigDecimal targetMargin = availableBalance.multiply(openRatio);
-        BigDecimal targetNotional = targetMargin.multiply(BigDecimal.valueOf(leverage));
-        BigDecimal quantity = targetNotional.divide(context.currentPrice(), 16, RoundingMode.DOWN);
-        if (quantity.signum() <= 0) {
-            logEntryDecision(runtime, context, "ZERO_QUANTITY", "下单数量为零");
-            log.debug("策略开仓跳过：下单数量为零 instanceId={} symbol={}", runtime.instance.getId(), runtime.symbol.getSymbol());
-            return;
-        }
-        if (runtime.protectionRule != null) {
-            BigDecimal firstCloseQuantity = null;
-            try {
-                quantity = org.dromara.quant.exchange.QuantityNormalizer.quantity(quantity, runtime.protectionRule, "MARKET");
-                BigDecimal firstCloseRate = runtime.plugin.initialTakeProfitQuantityRate(runtime.params);
-                if (firstCloseRate != null) {
-                    firstCloseQuantity = quantity.multiply(firstCloseRate);
-                    org.dromara.quant.exchange.QuantityNormalizer.quantity(firstCloseQuantity, runtime.protectionRule, "MARKET");
-                }
-            } catch (IllegalArgumentException ex) {
-                String reason = "开仓或首次止盈数量不满足交易规则：" + ex.getMessage();
-                logEntryDecision(runtime, context, "PROTECTION_QUANTITY_INVALID", reason + "；计划开仓数量=" + quantity.toPlainString()
-                    + "；首次止盈计划数量=" + (firstCloseQuantity == null ? "N/A" : firstCloseQuantity.toPlainString()));
-                log.warn("策略开仓数量不符合交易所过滤器 instanceId={} symbol={} plannedQuantity={} firstCloseQuantity={} lotMaxQty={} marketMaxQty={} reason={}",
-                    runtime.instance.getId(), runtime.symbol.getSymbol(), quantity, firstCloseQuantity, runtime.protectionRule.maxQuantity(),
-                    runtime.protectionRule.marketMaxQuantity(), ex.getMessage());
-                return;
-            }
-        }
-        BigDecimal margin = quantity.multiply(context.currentPrice()).divide(BigDecimal.valueOf(leverage), 16, RoundingMode.HALF_UP);
-        if (margin.signum() <= 0) {
-            logEntryDecision(runtime, context, "INVALID_MARGIN", "计算保证金非正数");
-            log.warn("策略开仓跳过：计算保证金非正数 instanceId={} symbol={} margin={} quantity={} currentPrice={} leverage={}", runtime.instance.getId(), runtime.symbol.getSymbol(), margin,
-             quantity, context.currentPrice(), leverage);
-            return;
-        }
-        BigDecimal retryQuantity = quantity;
-        long retryCheckAt = System.currentTimeMillis();
-        if (runtime.entryRetryGate.beginCapacityCheck(retryCheckAt)) {
-            scheduleEntryCapacityRecheck(runtime, context, decisionMaSnapshot, decisionTelemetry, evaluation, strategyEvaluationStartedAt, fillProjectionReady,
-                exposureSnapshot, accountSnapshot, bindingSnapshot, exchangeOffsetMillis, retryQuantity, leverage, signal.get());
-            return;
-        }
-        try {
-            if (!runtime.entryRetryGate.allow(retryCheckAt, () -> executionService.requireOpenCapacityForRuntime(runtime.credential.getId(),
-             runtime.strategy.getId(), runtime.instance.getId(), runtime.symbol.getSymbol(), signal.get().direction() == EntrySignal.Direction.LONG ? "BUY" : "SELL",
-        retryQuantity, context.currentPrice(), leverage, accountSnapshot.marginMode(), runtime.credential.getRunMode(), balanceSnapshot))) {
-                return;
-            }
-        } catch (RuntimeException ex) {
-            logEntryDecision(runtime, context, "RETRY_STATE_UNAVAILABLE", org.dromara.quant.decision.TradeDecisionLogService.safeReason(ex));
+            logEntryDecision(runtime, context, "RETRY_STATE_UNAVAILABLE", org.dromara.quant.decision.TradeDecisionLogService.safeReason(ex), decisionTelemetry, true);
             return;
         }
 
@@ -4465,169 +3347,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         Instant exchangeNow = Instant.now().plusMillis(exchangeOffsetMillis);
         if (!runtime.marketHealthy || !runtime.marketStreamReady || !org.dromara.quant.market.MarketEventFreshness.isExchangeTimeFresh(context.eventTime(), exchangeNow,
             properties.getMarket().getMaxEventAgeMillis())) {
-            logEntryDecision(runtime, context, "STALE_AFTER_ADMISSION", "资金准入后行情不可用或事件已过期", decisionTelemetry, true)private void evaluateEntryLocked(ActiveRuntime runtime, StrategyContext context, EntryMaSnapshot decisionMaSnapshot,
-                                     StrategyMarketTelemetry decisionTelemetry, EntryEvaluation evaluation, long strategyEvaluationStartedAt, boolean fillProjectionReady,
-                                     EntryExposureSnapshot exposureSnapshot, EntryAccountSnapshot accountSnapshot,
-                                     EntryBindingSnapshot bindingSnapshot, long exchangeOffsetMillis) {
-        if (runtime.closed) {
-            return;
-        }
-        // FIXED: 策略/凭证/交易对被停用后仅保留保护，不再允许开仓。
-        if (!runtime.runtimeEnabled || Boolean.FALSE.equals(runtime.strategySymbol.getRuntimeEnabled())) {
-            logEntryDecision(runtime, context, "SYMBOL_RUNTIME_DISABLED", "该策略交易对已单独暂停开仓");
-            return;
-        }
-        if (runtime.protectionOnly) {
-            logEntryDecision(runtime, context, "PROTECTION_ONLY", "策略已停止开仓，仅保留持仓保护");
-            return;
-        }
-        if (runtime.hasPendingAction() || runtime.state != null && (Boolean.TRUE.equals(runtime.state.getRecoveryRequired()) || Boolean.TRUE.equals(runtime.state.getUnsafeRecovery()))) {
-            return;
-        }
-        if (context.klineOpenTime() == null) {
-            logEntryDecision(runtime, context, "KLINE_TIME_MISSING", "缺少当前 K 线时间");
-            return;
-        }
-        if (runtime.protectionSyncing.get() || runtime.protectionCleanupPending) {
-            logEntryDecision(runtime, context, "PROTECTION_PENDING", "保护单同步或清理尚未完成");
-            return;
-        }
-        if (runtime.protectionDegraded) {
-            logEntryDecision(runtime, context, "PROTECTION_UNCONFIRMED", "当前持仓保护单未全部确认，禁止开仓");
-            return;
-        }
-        if (evaluation.status() == EntryEvaluation.Status.WAITING_MARKET_DATA) {
-            runtime.latestMaBlockedEntryEvent = runtime.latestDecisionMarketEvent;
-            logEntryDecision(runtime, context, "ENTRY_MA_" + evaluation.reason(),
-                entryMaMarketDiagnostic(runtime, decisionMaSnapshot, evaluation.reason()));
-            return;
-        }
-        Optional<EntrySignal> signal = evaluation.signal();
-        long strategyEvaluationMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - strategyEvaluationStartedAt);
-        long metricNow = System.currentTimeMillis();
-        if (strategyEvaluationMs >= 50L) {
-            log.warn("策略开仓条件评估耗时偏高 instanceId={} credentialId={} symbol={} eventTime={} strategyEvaluationMs={} signalPresent={}",
-                runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), context.eventTime(), strategyEvaluationMs, signal.isPresent());
-        } else if (log.isDebugEnabled() && metricNow >= runtime.nextEntryProtectionMetricLogAt) {
-            runtime.nextEntryProtectionMetricLogAt = metricNow + 5_000L;
-            log.debug("策略开仓条件评估耗时 instanceId={} credentialId={} symbol={} eventTime={} strategyEvaluationMs={} signalPresent={}",
-                runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), context.eventTime(), strategyEvaluationMs, signal.isPresent());
-        }
-        if (signal.isEmpty()) {
-            return;
-        }
-        if (fillAudit != null) {
-            if (!fillProjectionReady) {
-                logEntryDecision(runtime, context, "STRATEGY_FILL_PROJECTION_NOT_READY", "策略成交投影水位落后或账本身份不一致，拒绝开仓派单");
-                return;
-            }
-        }
-
-        if (!runtime.entryRetryGate.due(System.currentTimeMillis())) {
-            return;
-        }
-        BigDecimal openRatio = runtime.strategySymbol.getOpenRatio() == null ? runtime.strategy.getDefaultOpenRatio() : runtime.strategySymbol.getOpenRatio();
-        int leverage = runtime.strategySymbol.getLeverage() == null ? runtime.strategy.getDefaultLeverage() : runtime.strategySymbol.getLeverage();
-        if (openRatio == null || openRatio.signum() <= 0 || openRatio.compareTo(BigDecimal.ONE) > 0 || leverage <= 0) {
-            logEntryDecision(runtime, context, "INVALID_OPEN_CONFIG", "开仓比例或杠杆无效");
-            log.warn("策略开仓跳过：开仓比例或杠杆无效 instanceId={} symbol={}", runtime.instance.getId(), runtime.symbol.getSymbol());
-            return;
-        }
-
-        Integer maxOpenCount = exposureSnapshot.maxOpenCount();
-        if (maxOpenCount != null && maxOpenCount > 0) {
-            if (exposureSnapshot.unavailable()) {
-                // 持仓事实不可读时必须停止本次开仓，不能因数据库暂时不可读而放行交易。
-                logEntryDecision(runtime, context, "POSITION_COUNT_UNAVAILABLE", "最大持仓数查询失败，禁止放行");
-                log.warn("策略开仓跳过：最大持仓数查询失败 instanceId={} symbol={}", runtime.instance.getId(), runtime.symbol.getSymbol());
-                return;
-            }
-            Long openCount = exposureSnapshot.openCount();
-            if (openCount != null && openCount >= maxOpenCount) {
-                List<Map<String, Object>> exposures = exposureSnapshot.exposures();
-                String reason = "达到策略最大持仓数" + (exposures == null ? "；占用持仓明细查询失败" : formatStrategyExposureDetails(exposures));
-                logEntryDecision(runtime, context, "MAX_POSITIONS", reason);
-                log.warn("策略开仓跳过：达到最大持仓数 instanceId={} symbol={} openCount={} maxOpenCount={} reason={}", runtime.instance.getId(), runtime.symbol.getSymbol(), openCount, maxOpenCount, reason);
-                logExposureDiagnostic(runtime, openCount, maxOpenCount, exposures);
-                return;
-            }
-        }
-
-        boolean paper = "PAPER".equalsIgnoreCase(runtime.credential.getRunMode());
-        BigDecimal availableBalance = accountSnapshot.availableBalance();
-        org.dromara.quant.market.AccountBalanceSnapshot balanceSnapshot = accountSnapshot.balanceSnapshot();
-        if (accountSnapshot.failure() != null) {
-            RuntimeException ex = accountSnapshot.failure();
-            logEntryDecision(runtime, context, "ACCOUNT_NOT_READY", org.dromara.quant.decision.TradeDecisionLogService.safeReason(ex));
-            log.debug("策略开仓等待账户余额或交易设置校准 instanceId={} symbol={} reason={}", runtime.instance.getId(), runtime.symbol.getSymbol(), ex.getMessage());
-            if (ex instanceof LiveTradingGate.LiveTradingBlockedException) {
-                notifyPreparationBlocked(runtime, ex.getMessage());
-            }
-            return;
-        }
-        if (availableBalance == null || availableBalance.signum() <= 0) {
-            logEntryDecision(runtime, context, "INSUFFICIENT_BALANCE", "可用余额不足");
-            log.debug("策略开仓跳过：可用余额不足 instanceId={} symbol={}", runtime.instance.getId(), runtime.symbol.getSymbol());
-            return;
-        }
-
-        BigDecimal targetMargin = availableBalance.multiply(openRatio);
-        BigDecimal targetNotional = targetMargin.multiply(BigDecimal.valueOf(leverage));
-        BigDecimal quantity = targetNotional.divide(context.currentPrice(), 16, RoundingMode.DOWN);
-        if (quantity.signum() <= 0) {
-            logEntryDecision(runtime, context, "ZERO_QUANTITY", "下单数量为零");
-            log.debug("策略开仓跳过：下单数量为零 instanceId={} symbol={}", runtime.instance.getId(), runtime.symbol.getSymbol());
-            return;
-        }
-        if (runtime.protectionRule != null) {
-            BigDecimal firstCloseQuantity = null;
-            try {
-                quantity = org.dromara.quant.exchange.QuantityNormalizer.quantity(quantity, runtime.protectionRule, "MARKET");
-                BigDecimal firstCloseRate = runtime.plugin.initialTakeProfitQuantityRate(runtime.params);
-                if (firstCloseRate != null) {
-                    firstCloseQuantity = quantity.multiply(firstCloseRate);
-                    org.dromara.quant.exchange.QuantityNormalizer.quantity(firstCloseQuantity, runtime.protectionRule, "MARKET");
-                }
-            } catch (IllegalArgumentException ex) {
-                String reason = "开仓或首次止盈数量不满足交易规则：" + ex.getMessage();
-                logEntryDecision(runtime, context, "PROTECTION_QUANTITY_INVALID", reason + "；计划开仓数量=" + quantity.toPlainString()
-                    + "；首次止盈计划数量=" + (firstCloseQuantity == null ? "N/A" : firstCloseQuantity.toPlainString()));
-                log.warn("策略开仓数量不符合交易所过滤器 instanceId={} symbol={} plannedQuantity={} firstCloseQuantity={} lotMaxQty={} marketMaxQty={} reason={}",
-                    runtime.instance.getId(), runtime.symbol.getSymbol(), quantity, firstCloseQuantity, runtime.protectionRule.maxQuantity(),
-                    runtime.protectionRule.marketMaxQuantity(), ex.getMessage());
-                return;
-            }
-        }
-        BigDecimal margin = quantity.multiply(context.currentPrice()).divide(BigDecimal.valueOf(leverage), 16, RoundingMode.HALF_UP);
-        if (margin.signum() <= 0) {
-            logEntryDecision(runtime, context, "INVALID_MARGIN", "计算保证金非正数");
-            log.warn("策略开仓跳过：计算保证金非正数 instanceId={} symbol={} margin={} quantity={} currentPrice={} leverage={}", runtime.instance.getId(), runtime.symbol.getSymbol(), margin,
-             quantity, context.currentPrice(), leverage);
-            return;
-        }
-        BigDecimal retryQuantity = quantity;
-        long retryCheckAt = System.currentTimeMillis();
-        if (runtime.entryRetryGate.beginCapacityCheck(retryCheckAt)) {
-            scheduleEntryCapacityRecheck(runtime, context, decisionMaSnapshot, decisionTelemetry, evaluation, strategyEvaluationStartedAt, fillProjectionReady,
-                exposureSnapshot, accountSnapshot, bindingSnapshot, exchangeOffsetMillis, retryQuantity, leverage, signal.get());
-            return;
-        }
-        try {
-            if (!runtime.entryRetryGate.allow(retryCheckAt, () -> executionService.requireOpenCapacityForRuntime(runtime.credential.getId(),
-             runtime.strategy.getId(), runtime.instance.getId(), runtime.symbol.getSymbol(), signal.get().direction() == EntrySignal.Direction.LONG ? "BUY" : "SELL",
-        retryQuantity, context.currentPrice(), leverage, accountSnapshot.marginMode(), runtime.credential.getRunMode(), balanceSnapshot))) {
-                return;
-            }
-        } catch (RuntimeException ex) {
-            logEntryDecision(runtime, context, "RETRY_STATE_UNAVAILABLE", org.dromara.quant.decision.TradeDecisionLogService.safeReason(ex));
-            return;
-        }
-
-        // 资金与风控准入后再次验证原始行情时间，禁止按过期点位追单。
-        Instant exchangeNow = Instant.now().plusMillis(exchangeOffsetMillis);
-        if (!runtime.marketHealthy || !runtime.marketStreamReady || !org.dromara.quant.market.MarketEventFreshness.isExchangeTimeFresh(context.eventTime(), exchangeNow,
-            properties.getMarket().getMaxEventAgeMillis())) {
-            logEntryDecision(runtime, context, "STALE_AFTER_ADMISSION", "资金准入后行情不可用或事件已过期");
+            logEntryDecision(runtime, context, "STALE_AFTER_ADMISSION", "资金准入后行情不可用或事件已过期", decisionTelemetry, true);
             log.warn("策略开仓跳过：资金准入后行情不可用或事件已过期 instanceId={} symbol={} marketHealthy={} marketStreamReady={} eventTime={} maxEventAgeMillis={}", runtime.instance.getId(),
              runtime.symbol.getSymbol(), runtime.marketHealthy, runtime.marketStreamReady, context.eventTime(), Math.max(1, properties.getMarket().getMaxEventAgeMillis()));
             return;
@@ -4636,178 +3356,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         if (!entryProtectionReadyForEvent(runtime, context)) {
             String blockReason = entryProtectionBlockReason(runtime, context);
             if (!entryProtectionGateDecisionLogged.contains(runtime.instance.getId())
-                && logEntryDecision(runtime, context, "ENTRY_PROTECTION_" + blockReason, "开仓前保护清理门禁未放行：" + blockReason, decisionTelemetry, true)private void evaluateEntryLocked(ActiveRuntime runtime, StrategyContext context, EntryMaSnapshot decisionMaSnapshot,
-                                     StrategyMarketTelemetry decisionTelemetry, EntryEvaluation evaluation, long strategyEvaluationStartedAt, boolean fillProjectionReady,
-                                     EntryExposureSnapshot exposureSnapshot, EntryAccountSnapshot accountSnapshot,
-                                     EntryBindingSnapshot bindingSnapshot, long exchangeOffsetMillis) {
-        if (runtime.closed) {
-            return;
-        }
-        // FIXED: 策略/凭证/交易对被停用后仅保留保护，不再允许开仓。
-        if (!runtime.runtimeEnabled || Boolean.FALSE.equals(runtime.strategySymbol.getRuntimeEnabled())) {
-            logEntryDecision(runtime, context, "SYMBOL_RUNTIME_DISABLED", "该策略交易对已单独暂停开仓");
-            return;
-        }
-        if (runtime.protectionOnly) {
-            logEntryDecision(runtime, context, "PROTECTION_ONLY", "策略已停止开仓，仅保留持仓保护");
-            return;
-        }
-        if (runtime.hasPendingAction() || runtime.state != null && (Boolean.TRUE.equals(runtime.state.getRecoveryRequired()) || Boolean.TRUE.equals(runtime.state.getUnsafeRecovery()))) {
-            return;
-        }
-        if (context.klineOpenTime() == null) {
-            logEntryDecision(runtime, context, "KLINE_TIME_MISSING", "缺少当前 K 线时间");
-            return;
-        }
-        if (runtime.protectionSyncing.get() || runtime.protectionCleanupPending) {
-            logEntryDecision(runtime, context, "PROTECTION_PENDING", "保护单同步或清理尚未完成");
-            return;
-        }
-        if (runtime.protectionDegraded) {
-            logEntryDecision(runtime, context, "PROTECTION_UNCONFIRMED", "当前持仓保护单未全部确认，禁止开仓");
-            return;
-        }
-        if (evaluation.status() == EntryEvaluation.Status.WAITING_MARKET_DATA) {
-            runtime.latestMaBlockedEntryEvent = runtime.latestDecisionMarketEvent;
-            logEntryDecision(runtime, context, "ENTRY_MA_" + evaluation.reason(),
-                entryMaMarketDiagnostic(runtime, decisionMaSnapshot, evaluation.reason()));
-            return;
-        }
-        Optional<EntrySignal> signal = evaluation.signal();
-        long strategyEvaluationMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - strategyEvaluationStartedAt);
-        long metricNow = System.currentTimeMillis();
-        if (strategyEvaluationMs >= 50L) {
-            log.warn("策略开仓条件评估耗时偏高 instanceId={} credentialId={} symbol={} eventTime={} strategyEvaluationMs={} signalPresent={}",
-                runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), context.eventTime(), strategyEvaluationMs, signal.isPresent());
-        } else if (log.isDebugEnabled() && metricNow >= runtime.nextEntryProtectionMetricLogAt) {
-            runtime.nextEntryProtectionMetricLogAt = metricNow + 5_000L;
-            log.debug("策略开仓条件评估耗时 instanceId={} credentialId={} symbol={} eventTime={} strategyEvaluationMs={} signalPresent={}",
-                runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), context.eventTime(), strategyEvaluationMs, signal.isPresent());
-        }
-        if (signal.isEmpty()) {
-            return;
-        }
-        if (fillAudit != null) {
-            if (!fillProjectionReady) {
-                logEntryDecision(runtime, context, "STRATEGY_FILL_PROJECTION_NOT_READY", "策略成交投影水位落后或账本身份不一致，拒绝开仓派单");
-                return;
-            }
-        }
-
-        if (!runtime.entryRetryGate.due(System.currentTimeMillis())) {
-            return;
-        }
-        BigDecimal openRatio = runtime.strategySymbol.getOpenRatio() == null ? runtime.strategy.getDefaultOpenRatio() : runtime.strategySymbol.getOpenRatio();
-        int leverage = runtime.strategySymbol.getLeverage() == null ? runtime.strategy.getDefaultLeverage() : runtime.strategySymbol.getLeverage();
-        if (openRatio == null || openRatio.signum() <= 0 || openRatio.compareTo(BigDecimal.ONE) > 0 || leverage <= 0) {
-            logEntryDecision(runtime, context, "INVALID_OPEN_CONFIG", "开仓比例或杠杆无效");
-            log.warn("策略开仓跳过：开仓比例或杠杆无效 instanceId={} symbol={}", runtime.instance.getId(), runtime.symbol.getSymbol());
-            return;
-        }
-
-        Integer maxOpenCount = exposureSnapshot.maxOpenCount();
-        if (maxOpenCount != null && maxOpenCount > 0) {
-            if (exposureSnapshot.unavailable()) {
-                // 持仓事实不可读时必须停止本次开仓，不能因数据库暂时不可读而放行交易。
-                logEntryDecision(runtime, context, "POSITION_COUNT_UNAVAILABLE", "最大持仓数查询失败，禁止放行");
-                log.warn("策略开仓跳过：最大持仓数查询失败 instanceId={} symbol={}", runtime.instance.getId(), runtime.symbol.getSymbol());
-                return;
-            }
-            Long openCount = exposureSnapshot.openCount();
-            if (openCount != null && openCount >= maxOpenCount) {
-                List<Map<String, Object>> exposures = exposureSnapshot.exposures();
-                String reason = "达到策略最大持仓数" + (exposures == null ? "；占用持仓明细查询失败" : formatStrategyExposureDetails(exposures));
-                logEntryDecision(runtime, context, "MAX_POSITIONS", reason);
-                log.warn("策略开仓跳过：达到最大持仓数 instanceId={} symbol={} openCount={} maxOpenCount={} reason={}", runtime.instance.getId(), runtime.symbol.getSymbol(), openCount, maxOpenCount, reason);
-                logExposureDiagnostic(runtime, openCount, maxOpenCount, exposures);
-                return;
-            }
-        }
-
-        boolean paper = "PAPER".equalsIgnoreCase(runtime.credential.getRunMode());
-        BigDecimal availableBalance = accountSnapshot.availableBalance();
-        org.dromara.quant.market.AccountBalanceSnapshot balanceSnapshot = accountSnapshot.balanceSnapshot();
-        if (accountSnapshot.failure() != null) {
-            RuntimeException ex = accountSnapshot.failure();
-            logEntryDecision(runtime, context, "ACCOUNT_NOT_READY", org.dromara.quant.decision.TradeDecisionLogService.safeReason(ex));
-            log.debug("策略开仓等待账户余额或交易设置校准 instanceId={} symbol={} reason={}", runtime.instance.getId(), runtime.symbol.getSymbol(), ex.getMessage());
-            if (ex instanceof LiveTradingGate.LiveTradingBlockedException) {
-                notifyPreparationBlocked(runtime, ex.getMessage());
-            }
-            return;
-        }
-        if (availableBalance == null || availableBalance.signum() <= 0) {
-            logEntryDecision(runtime, context, "INSUFFICIENT_BALANCE", "可用余额不足");
-            log.debug("策略开仓跳过：可用余额不足 instanceId={} symbol={}", runtime.instance.getId(), runtime.symbol.getSymbol());
-            return;
-        }
-
-        BigDecimal targetMargin = availableBalance.multiply(openRatio);
-        BigDecimal targetNotional = targetMargin.multiply(BigDecimal.valueOf(leverage));
-        BigDecimal quantity = targetNotional.divide(context.currentPrice(), 16, RoundingMode.DOWN);
-        if (quantity.signum() <= 0) {
-            logEntryDecision(runtime, context, "ZERO_QUANTITY", "下单数量为零");
-            log.debug("策略开仓跳过：下单数量为零 instanceId={} symbol={}", runtime.instance.getId(), runtime.symbol.getSymbol());
-            return;
-        }
-        if (runtime.protectionRule != null) {
-            BigDecimal firstCloseQuantity = null;
-            try {
-                quantity = org.dromara.quant.exchange.QuantityNormalizer.quantity(quantity, runtime.protectionRule, "MARKET");
-                BigDecimal firstCloseRate = runtime.plugin.initialTakeProfitQuantityRate(runtime.params);
-                if (firstCloseRate != null) {
-                    firstCloseQuantity = quantity.multiply(firstCloseRate);
-                    org.dromara.quant.exchange.QuantityNormalizer.quantity(firstCloseQuantity, runtime.protectionRule, "MARKET");
-                }
-            } catch (IllegalArgumentException ex) {
-                String reason = "开仓或首次止盈数量不满足交易规则：" + ex.getMessage();
-                logEntryDecision(runtime, context, "PROTECTION_QUANTITY_INVALID", reason + "；计划开仓数量=" + quantity.toPlainString()
-                    + "；首次止盈计划数量=" + (firstCloseQuantity == null ? "N/A" : firstCloseQuantity.toPlainString()));
-                log.warn("策略开仓数量不符合交易所过滤器 instanceId={} symbol={} plannedQuantity={} firstCloseQuantity={} lotMaxQty={} marketMaxQty={} reason={}",
-                    runtime.instance.getId(), runtime.symbol.getSymbol(), quantity, firstCloseQuantity, runtime.protectionRule.maxQuantity(),
-                    runtime.protectionRule.marketMaxQuantity(), ex.getMessage());
-                return;
-            }
-        }
-        BigDecimal margin = quantity.multiply(context.currentPrice()).divide(BigDecimal.valueOf(leverage), 16, RoundingMode.HALF_UP);
-        if (margin.signum() <= 0) {
-            logEntryDecision(runtime, context, "INVALID_MARGIN", "计算保证金非正数");
-            log.warn("策略开仓跳过：计算保证金非正数 instanceId={} symbol={} margin={} quantity={} currentPrice={} leverage={}", runtime.instance.getId(), runtime.symbol.getSymbol(), margin,
-             quantity, context.currentPrice(), leverage);
-            return;
-        }
-        BigDecimal retryQuantity = quantity;
-        long retryCheckAt = System.currentTimeMillis();
-        if (runtime.entryRetryGate.beginCapacityCheck(retryCheckAt)) {
-            scheduleEntryCapacityRecheck(runtime, context, decisionMaSnapshot, decisionTelemetry, evaluation, strategyEvaluationStartedAt, fillProjectionReady,
-                exposureSnapshot, accountSnapshot, bindingSnapshot, exchangeOffsetMillis, retryQuantity, leverage, signal.get());
-            return;
-        }
-        try {
-            if (!runtime.entryRetryGate.allow(retryCheckAt, () -> executionService.requireOpenCapacityForRuntime(runtime.credential.getId(),
-             runtime.strategy.getId(), runtime.instance.getId(), runtime.symbol.getSymbol(), signal.get().direction() == EntrySignal.Direction.LONG ? "BUY" : "SELL",
-        retryQuantity, context.currentPrice(), leverage, accountSnapshot.marginMode(), runtime.credential.getRunMode(), balanceSnapshot))) {
-                return;
-            }
-        } catch (RuntimeException ex) {
-            logEntryDecision(runtime, context, "RETRY_STATE_UNAVAILABLE", org.dromara.quant.decision.TradeDecisionLogService.safeReason(ex));
-            return;
-        }
-
-        // 资金与风控准入后再次验证原始行情时间，禁止按过期点位追单。
-        Instant exchangeNow = Instant.now().plusMillis(exchangeOffsetMillis);
-        if (!runtime.marketHealthy || !runtime.marketStreamReady || !org.dromara.quant.market.MarketEventFreshness.isExchangeTimeFresh(context.eventTime(), exchangeNow,
-            properties.getMarket().getMaxEventAgeMillis())) {
-            logEntryDecision(runtime, context, "STALE_AFTER_ADMISSION", "资金准入后行情不可用或事件已过期");
-            log.warn("策略开仓跳过：资金准入后行情不可用或事件已过期 instanceId={} symbol={} marketHealthy={} marketStreamReady={} eventTime={} maxEventAgeMillis={}", runtime.instance.getId(),
-             runtime.symbol.getSymbol(), runtime.marketHealthy, runtime.marketStreamReady, context.eventTime(), Math.max(1, properties.getMarket().getMaxEventAgeMillis()));
-            return;
-        }
-        // 准备期间的私有事件或租约转移会使清理证明失效，不能沿用旧证明开仓。
-        if (!entryProtectionReadyForEvent(runtime, context)) {
-            String blockReason = entryProtectionBlockReason(runtime, context);
-            if (!entryProtectionGateDecisionLogged.contains(runtime.instance.getId())
-                && logEntryDecision(runtime, context, "ENTRY_PROTECTION_" + blockReason, "开仓前保护清理门禁未放行：" + blockReason)) {
+                && logEntryDecision(runtime, context, "ENTRY_PROTECTION_" + blockReason, "开仓前保护清理门禁未放行：" + blockReason, decisionTelemetry, true)) {
                 // 只有策略信号本身达到记录条件时才标记，阻断期间只落一条交易日志。
                 entryProtectionGateDecisionLogged.add(runtime.instance.getId());
             }
@@ -4840,211 +3389,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             expectedEntryProtectionEpoch = runtime.plugin.requiresEntryProtectionCleanup() ? runtime.entryProtectionCleanupEpoch : 0L;
         }
         if (!entryProtectionProofValid) {
-            logEntryDecision(runtime, context, "ENTRY_PROTECTION_PROOF_CHANGED", "开仓前保护清理证明已失效", decisionTelemetry, true)private void evaluateEntryLocked(ActiveRuntime runtime, StrategyContext context, EntryMaSnapshot decisionMaSnapshot,
-                                     StrategyMarketTelemetry decisionTelemetry, EntryEvaluation evaluation, long strategyEvaluationStartedAt, boolean fillProjectionReady,
-                                     EntryExposureSnapshot exposureSnapshot, EntryAccountSnapshot accountSnapshot,
-                                     EntryBindingSnapshot bindingSnapshot, long exchangeOffsetMillis) {
-        if (runtime.closed) {
-            return;
-        }
-        // FIXED: 策略/凭证/交易对被停用后仅保留保护，不再允许开仓。
-        if (!runtime.runtimeEnabled || Boolean.FALSE.equals(runtime.strategySymbol.getRuntimeEnabled())) {
-            logEntryDecision(runtime, context, "SYMBOL_RUNTIME_DISABLED", "该策略交易对已单独暂停开仓");
-            return;
-        }
-        if (runtime.protectionOnly) {
-            logEntryDecision(runtime, context, "PROTECTION_ONLY", "策略已停止开仓，仅保留持仓保护");
-            return;
-        }
-        if (runtime.hasPendingAction() || runtime.state != null && (Boolean.TRUE.equals(runtime.state.getRecoveryRequired()) || Boolean.TRUE.equals(runtime.state.getUnsafeRecovery()))) {
-            return;
-        }
-        if (context.klineOpenTime() == null) {
-            logEntryDecision(runtime, context, "KLINE_TIME_MISSING", "缺少当前 K 线时间");
-            return;
-        }
-        if (runtime.protectionSyncing.get() || runtime.protectionCleanupPending) {
-            logEntryDecision(runtime, context, "PROTECTION_PENDING", "保护单同步或清理尚未完成");
-            return;
-        }
-        if (runtime.protectionDegraded) {
-            logEntryDecision(runtime, context, "PROTECTION_UNCONFIRMED", "当前持仓保护单未全部确认，禁止开仓");
-            return;
-        }
-        if (evaluation.status() == EntryEvaluation.Status.WAITING_MARKET_DATA) {
-            runtime.latestMaBlockedEntryEvent = runtime.latestDecisionMarketEvent;
-            logEntryDecision(runtime, context, "ENTRY_MA_" + evaluation.reason(),
-                entryMaMarketDiagnostic(runtime, decisionMaSnapshot, evaluation.reason()));
-            return;
-        }
-        Optional<EntrySignal> signal = evaluation.signal();
-        long strategyEvaluationMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - strategyEvaluationStartedAt);
-        long metricNow = System.currentTimeMillis();
-        if (strategyEvaluationMs >= 50L) {
-            log.warn("策略开仓条件评估耗时偏高 instanceId={} credentialId={} symbol={} eventTime={} strategyEvaluationMs={} signalPresent={}",
-                runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), context.eventTime(), strategyEvaluationMs, signal.isPresent());
-        } else if (log.isDebugEnabled() && metricNow >= runtime.nextEntryProtectionMetricLogAt) {
-            runtime.nextEntryProtectionMetricLogAt = metricNow + 5_000L;
-            log.debug("策略开仓条件评估耗时 instanceId={} credentialId={} symbol={} eventTime={} strategyEvaluationMs={} signalPresent={}",
-                runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), context.eventTime(), strategyEvaluationMs, signal.isPresent());
-        }
-        if (signal.isEmpty()) {
-            return;
-        }
-        if (fillAudit != null) {
-            if (!fillProjectionReady) {
-                logEntryDecision(runtime, context, "STRATEGY_FILL_PROJECTION_NOT_READY", "策略成交投影水位落后或账本身份不一致，拒绝开仓派单");
-                return;
-            }
-        }
-
-        if (!runtime.entryRetryGate.due(System.currentTimeMillis())) {
-            return;
-        }
-        BigDecimal openRatio = runtime.strategySymbol.getOpenRatio() == null ? runtime.strategy.getDefaultOpenRatio() : runtime.strategySymbol.getOpenRatio();
-        int leverage = runtime.strategySymbol.getLeverage() == null ? runtime.strategy.getDefaultLeverage() : runtime.strategySymbol.getLeverage();
-        if (openRatio == null || openRatio.signum() <= 0 || openRatio.compareTo(BigDecimal.ONE) > 0 || leverage <= 0) {
-            logEntryDecision(runtime, context, "INVALID_OPEN_CONFIG", "开仓比例或杠杆无效");
-            log.warn("策略开仓跳过：开仓比例或杠杆无效 instanceId={} symbol={}", runtime.instance.getId(), runtime.symbol.getSymbol());
-            return;
-        }
-
-        Integer maxOpenCount = exposureSnapshot.maxOpenCount();
-        if (maxOpenCount != null && maxOpenCount > 0) {
-            if (exposureSnapshot.unavailable()) {
-                // 持仓事实不可读时必须停止本次开仓，不能因数据库暂时不可读而放行交易。
-                logEntryDecision(runtime, context, "POSITION_COUNT_UNAVAILABLE", "最大持仓数查询失败，禁止放行");
-                log.warn("策略开仓跳过：最大持仓数查询失败 instanceId={} symbol={}", runtime.instance.getId(), runtime.symbol.getSymbol());
-                return;
-            }
-            Long openCount = exposureSnapshot.openCount();
-            if (openCount != null && openCount >= maxOpenCount) {
-                List<Map<String, Object>> exposures = exposureSnapshot.exposures();
-                String reason = "达到策略最大持仓数" + (exposures == null ? "；占用持仓明细查询失败" : formatStrategyExposureDetails(exposures));
-                logEntryDecision(runtime, context, "MAX_POSITIONS", reason);
-                log.warn("策略开仓跳过：达到最大持仓数 instanceId={} symbol={} openCount={} maxOpenCount={} reason={}", runtime.instance.getId(), runtime.symbol.getSymbol(), openCount, maxOpenCount, reason);
-                logExposureDiagnostic(runtime, openCount, maxOpenCount, exposures);
-                return;
-            }
-        }
-
-        boolean paper = "PAPER".equalsIgnoreCase(runtime.credential.getRunMode());
-        BigDecimal availableBalance = accountSnapshot.availableBalance();
-        org.dromara.quant.market.AccountBalanceSnapshot balanceSnapshot = accountSnapshot.balanceSnapshot();
-        if (accountSnapshot.failure() != null) {
-            RuntimeException ex = accountSnapshot.failure();
-            logEntryDecision(runtime, context, "ACCOUNT_NOT_READY", org.dromara.quant.decision.TradeDecisionLogService.safeReason(ex));
-            log.debug("策略开仓等待账户余额或交易设置校准 instanceId={} symbol={} reason={}", runtime.instance.getId(), runtime.symbol.getSymbol(), ex.getMessage());
-            if (ex instanceof LiveTradingGate.LiveTradingBlockedException) {
-                notifyPreparationBlocked(runtime, ex.getMessage());
-            }
-            return;
-        }
-        if (availableBalance == null || availableBalance.signum() <= 0) {
-            logEntryDecision(runtime, context, "INSUFFICIENT_BALANCE", "可用余额不足");
-            log.debug("策略开仓跳过：可用余额不足 instanceId={} symbol={}", runtime.instance.getId(), runtime.symbol.getSymbol());
-            return;
-        }
-
-        BigDecimal targetMargin = availableBalance.multiply(openRatio);
-        BigDecimal targetNotional = targetMargin.multiply(BigDecimal.valueOf(leverage));
-        BigDecimal quantity = targetNotional.divide(context.currentPrice(), 16, RoundingMode.DOWN);
-        if (quantity.signum() <= 0) {
-            logEntryDecision(runtime, context, "ZERO_QUANTITY", "下单数量为零");
-            log.debug("策略开仓跳过：下单数量为零 instanceId={} symbol={}", runtime.instance.getId(), runtime.symbol.getSymbol());
-            return;
-        }
-        if (runtime.protectionRule != null) {
-            BigDecimal firstCloseQuantity = null;
-            try {
-                quantity = org.dromara.quant.exchange.QuantityNormalizer.quantity(quantity, runtime.protectionRule, "MARKET");
-                BigDecimal firstCloseRate = runtime.plugin.initialTakeProfitQuantityRate(runtime.params);
-                if (firstCloseRate != null) {
-                    firstCloseQuantity = quantity.multiply(firstCloseRate);
-                    org.dromara.quant.exchange.QuantityNormalizer.quantity(firstCloseQuantity, runtime.protectionRule, "MARKET");
-                }
-            } catch (IllegalArgumentException ex) {
-                String reason = "开仓或首次止盈数量不满足交易规则：" + ex.getMessage();
-                logEntryDecision(runtime, context, "PROTECTION_QUANTITY_INVALID", reason + "；计划开仓数量=" + quantity.toPlainString()
-                    + "；首次止盈计划数量=" + (firstCloseQuantity == null ? "N/A" : firstCloseQuantity.toPlainString()));
-                log.warn("策略开仓数量不符合交易所过滤器 instanceId={} symbol={} plannedQuantity={} firstCloseQuantity={} lotMaxQty={} marketMaxQty={} reason={}",
-                    runtime.instance.getId(), runtime.symbol.getSymbol(), quantity, firstCloseQuantity, runtime.protectionRule.maxQuantity(),
-                    runtime.protectionRule.marketMaxQuantity(), ex.getMessage());
-                return;
-            }
-        }
-        BigDecimal margin = quantity.multiply(context.currentPrice()).divide(BigDecimal.valueOf(leverage), 16, RoundingMode.HALF_UP);
-        if (margin.signum() <= 0) {
-            logEntryDecision(runtime, context, "INVALID_MARGIN", "计算保证金非正数");
-            log.warn("策略开仓跳过：计算保证金非正数 instanceId={} symbol={} margin={} quantity={} currentPrice={} leverage={}", runtime.instance.getId(), runtime.symbol.getSymbol(), margin,
-             quantity, context.currentPrice(), leverage);
-            return;
-        }
-        BigDecimal retryQuantity = quantity;
-        long retryCheckAt = System.currentTimeMillis();
-        if (runtime.entryRetryGate.beginCapacityCheck(retryCheckAt)) {
-            scheduleEntryCapacityRecheck(runtime, context, decisionMaSnapshot, decisionTelemetry, evaluation, strategyEvaluationStartedAt, fillProjectionReady,
-                exposureSnapshot, accountSnapshot, bindingSnapshot, exchangeOffsetMillis, retryQuantity, leverage, signal.get());
-            return;
-        }
-        try {
-            if (!runtime.entryRetryGate.allow(retryCheckAt, () -> executionService.requireOpenCapacityForRuntime(runtime.credential.getId(),
-             runtime.strategy.getId(), runtime.instance.getId(), runtime.symbol.getSymbol(), signal.get().direction() == EntrySignal.Direction.LONG ? "BUY" : "SELL",
-        retryQuantity, context.currentPrice(), leverage, accountSnapshot.marginMode(), runtime.credential.getRunMode(), balanceSnapshot))) {
-                return;
-            }
-        } catch (RuntimeException ex) {
-            logEntryDecision(runtime, context, "RETRY_STATE_UNAVAILABLE", org.dromara.quant.decision.TradeDecisionLogService.safeReason(ex));
-            return;
-        }
-
-        // 资金与风控准入后再次验证原始行情时间，禁止按过期点位追单。
-        Instant exchangeNow = Instant.now().plusMillis(exchangeOffsetMillis);
-        if (!runtime.marketHealthy || !runtime.marketStreamReady || !org.dromara.quant.market.MarketEventFreshness.isExchangeTimeFresh(context.eventTime(), exchangeNow,
-            properties.getMarket().getMaxEventAgeMillis())) {
-            logEntryDecision(runtime, context, "STALE_AFTER_ADMISSION", "资金准入后行情不可用或事件已过期");
-            log.warn("策略开仓跳过：资金准入后行情不可用或事件已过期 instanceId={} symbol={} marketHealthy={} marketStreamReady={} eventTime={} maxEventAgeMillis={}", runtime.instance.getId(),
-             runtime.symbol.getSymbol(), runtime.marketHealthy, runtime.marketStreamReady, context.eventTime(), Math.max(1, properties.getMarket().getMaxEventAgeMillis()));
-            return;
-        }
-        // 准备期间的私有事件或租约转移会使清理证明失效，不能沿用旧证明开仓。
-        if (!entryProtectionReadyForEvent(runtime, context)) {
-            String blockReason = entryProtectionBlockReason(runtime, context);
-            if (!entryProtectionGateDecisionLogged.contains(runtime.instance.getId())
-                && logEntryDecision(runtime, context, "ENTRY_PROTECTION_" + blockReason, "开仓前保护清理门禁未放行：" + blockReason)) {
-                // 只有策略信号本身达到记录条件时才标记，阻断期间只落一条交易日志。
-                entryProtectionGateDecisionLogged.add(runtime.instance.getId());
-            }
-            long now = System.currentTimeMillis();
-            Long nextLogAt = nextEntryProtectionGateLogAt.get(runtime.instance.getId());
-            if (nextLogAt == null || now >= nextLogAt) {
-                nextEntryProtectionGateLogAt.put(runtime.instance.getId(), now + 10_000L);
-                StrategyRuntimeLeaseService.LeaseSnapshot leaseSnapshot = runtime.leaseSnapshot;
-                log.info("策略开仓被保护清理门禁拦截 instanceId={} symbol={} reason={} cleanupReady={} cleanupRunning={} cleanupGeneration={} proofGeneration={} cleanupEpoch={} leaseEpoch={} leaseValid={} cleanupConfirmedAt={} eventTime={} positionFactsReady={} hasPendingAction={}",
-                    runtime.instance.getId(), runtime.symbol.getSymbol(), blockReason, runtime.entryProtectionCleanupReady, runtime.entryProtectionCleanupRunning,
-                    runtime.entryProtectionCleanupGeneration.get(), runtime.entryProtectionCleanupProofGeneration, runtime.entryProtectionCleanupEpoch,
-                    leaseSnapshot == null ? null : leaseSnapshot.epoch(), isLeaseSnapshotValid(leaseSnapshot), runtime.entryProtectionCleanupConfirmedAt,
-                    context.eventTime(), runtime.positionFactsReady, runtime.hasPendingAction());
-            }
-            return;
-        }
-        entryProtectionGateDecisionLogged.remove(runtime.instance.getId());
-        long expectedEntryProtectionGeneration;
-        long expectedEntryProtectionEpoch;
-        boolean entryProtectionProofValid;
-        synchronized (runtime) {
-            StrategyRuntimeLeaseService.LeaseSnapshot proofLease = runtime.leaseSnapshot;
-            entryProtectionProofValid = !runtime.plugin.requiresEntryProtectionCleanup()
-                || !runtime.closed && runtime.position == null && !runtime.hasPendingAction() && runtime.positionFactsReady
-                    && runtime.entryProtectionCleanupReady
-                    && runtime.entryProtectionCleanupProofGeneration == runtime.entryProtectionCleanupGeneration.get()
-                    && isLeaseSnapshotValid(proofLease)
-                    && runtime.entryProtectionCleanupEpoch == proofLease.epoch();
-            expectedEntryProtectionGeneration = runtime.entryProtectionCleanupGeneration.get();
-            expectedEntryProtectionEpoch = runtime.plugin.requiresEntryProtectionCleanup() ? runtime.entryProtectionCleanupEpoch : 0L;
-        }
-        if (!entryProtectionProofValid) {
-            logEntryDecision(runtime, context, "ENTRY_PROTECTION_PROOF_CHANGED", "开仓前保护清理证明已失效");
+            logEntryDecision(runtime, context, "ENTRY_PROTECTION_PROOF_CHANGED", "开仓前保护清理证明已失效", decisionTelemetry, true);
             return;
         }
         // 持久化交易对开关已在 Runtime 锁外读取；这里仅应用同一绑定 ID 的查询结果。
@@ -5060,227 +3405,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             if (!bindingSnapshot.exists() || !bindingSnapshot.runtimeEnabled()) {
                 runtime.runtimeEnabled = false;
                 runtime.strategySymbol.setRuntimeEnabled(false);
-                logEntryDecision(runtime, context, "SYMBOL_RUNTIME_DISABLED", "数据库中的交易对运行开关已关闭或绑定已不存在", decisionTelemetry, true)private void evaluateEntryLocked(ActiveRuntime runtime, StrategyContext context, EntryMaSnapshot decisionMaSnapshot,
-                                     StrategyMarketTelemetry decisionTelemetry, EntryEvaluation evaluation, long strategyEvaluationStartedAt, boolean fillProjectionReady,
-                                     EntryExposureSnapshot exposureSnapshot, EntryAccountSnapshot accountSnapshot,
-                                     EntryBindingSnapshot bindingSnapshot, long exchangeOffsetMillis) {
-        if (runtime.closed) {
-            return;
-        }
-        // FIXED: 策略/凭证/交易对被停用后仅保留保护，不再允许开仓。
-        if (!runtime.runtimeEnabled || Boolean.FALSE.equals(runtime.strategySymbol.getRuntimeEnabled())) {
-            logEntryDecision(runtime, context, "SYMBOL_RUNTIME_DISABLED", "该策略交易对已单独暂停开仓");
-            return;
-        }
-        if (runtime.protectionOnly) {
-            logEntryDecision(runtime, context, "PROTECTION_ONLY", "策略已停止开仓，仅保留持仓保护");
-            return;
-        }
-        if (runtime.hasPendingAction() || runtime.state != null && (Boolean.TRUE.equals(runtime.state.getRecoveryRequired()) || Boolean.TRUE.equals(runtime.state.getUnsafeRecovery()))) {
-            return;
-        }
-        if (context.klineOpenTime() == null) {
-            logEntryDecision(runtime, context, "KLINE_TIME_MISSING", "缺少当前 K 线时间");
-            return;
-        }
-        if (runtime.protectionSyncing.get() || runtime.protectionCleanupPending) {
-            logEntryDecision(runtime, context, "PROTECTION_PENDING", "保护单同步或清理尚未完成");
-            return;
-        }
-        if (runtime.protectionDegraded) {
-            logEntryDecision(runtime, context, "PROTECTION_UNCONFIRMED", "当前持仓保护单未全部确认，禁止开仓");
-            return;
-        }
-        if (evaluation.status() == EntryEvaluation.Status.WAITING_MARKET_DATA) {
-            runtime.latestMaBlockedEntryEvent = runtime.latestDecisionMarketEvent;
-            logEntryDecision(runtime, context, "ENTRY_MA_" + evaluation.reason(),
-                entryMaMarketDiagnostic(runtime, decisionMaSnapshot, evaluation.reason()));
-            return;
-        }
-        Optional<EntrySignal> signal = evaluation.signal();
-        long strategyEvaluationMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - strategyEvaluationStartedAt);
-        long metricNow = System.currentTimeMillis();
-        if (strategyEvaluationMs >= 50L) {
-            log.warn("策略开仓条件评估耗时偏高 instanceId={} credentialId={} symbol={} eventTime={} strategyEvaluationMs={} signalPresent={}",
-                runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), context.eventTime(), strategyEvaluationMs, signal.isPresent());
-        } else if (log.isDebugEnabled() && metricNow >= runtime.nextEntryProtectionMetricLogAt) {
-            runtime.nextEntryProtectionMetricLogAt = metricNow + 5_000L;
-            log.debug("策略开仓条件评估耗时 instanceId={} credentialId={} symbol={} eventTime={} strategyEvaluationMs={} signalPresent={}",
-                runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), context.eventTime(), strategyEvaluationMs, signal.isPresent());
-        }
-        if (signal.isEmpty()) {
-            return;
-        }
-        if (fillAudit != null) {
-            if (!fillProjectionReady) {
-                logEntryDecision(runtime, context, "STRATEGY_FILL_PROJECTION_NOT_READY", "策略成交投影水位落后或账本身份不一致，拒绝开仓派单");
-                return;
-            }
-        }
-
-        if (!runtime.entryRetryGate.due(System.currentTimeMillis())) {
-            return;
-        }
-        BigDecimal openRatio = runtime.strategySymbol.getOpenRatio() == null ? runtime.strategy.getDefaultOpenRatio() : runtime.strategySymbol.getOpenRatio();
-        int leverage = runtime.strategySymbol.getLeverage() == null ? runtime.strategy.getDefaultLeverage() : runtime.strategySymbol.getLeverage();
-        if (openRatio == null || openRatio.signum() <= 0 || openRatio.compareTo(BigDecimal.ONE) > 0 || leverage <= 0) {
-            logEntryDecision(runtime, context, "INVALID_OPEN_CONFIG", "开仓比例或杠杆无效");
-            log.warn("策略开仓跳过：开仓比例或杠杆无效 instanceId={} symbol={}", runtime.instance.getId(), runtime.symbol.getSymbol());
-            return;
-        }
-
-        Integer maxOpenCount = exposureSnapshot.maxOpenCount();
-        if (maxOpenCount != null && maxOpenCount > 0) {
-            if (exposureSnapshot.unavailable()) {
-                // 持仓事实不可读时必须停止本次开仓，不能因数据库暂时不可读而放行交易。
-                logEntryDecision(runtime, context, "POSITION_COUNT_UNAVAILABLE", "最大持仓数查询失败，禁止放行");
-                log.warn("策略开仓跳过：最大持仓数查询失败 instanceId={} symbol={}", runtime.instance.getId(), runtime.symbol.getSymbol());
-                return;
-            }
-            Long openCount = exposureSnapshot.openCount();
-            if (openCount != null && openCount >= maxOpenCount) {
-                List<Map<String, Object>> exposures = exposureSnapshot.exposures();
-                String reason = "达到策略最大持仓数" + (exposures == null ? "；占用持仓明细查询失败" : formatStrategyExposureDetails(exposures));
-                logEntryDecision(runtime, context, "MAX_POSITIONS", reason);
-                log.warn("策略开仓跳过：达到最大持仓数 instanceId={} symbol={} openCount={} maxOpenCount={} reason={}", runtime.instance.getId(), runtime.symbol.getSymbol(), openCount, maxOpenCount, reason);
-                logExposureDiagnostic(runtime, openCount, maxOpenCount, exposures);
-                return;
-            }
-        }
-
-        boolean paper = "PAPER".equalsIgnoreCase(runtime.credential.getRunMode());
-        BigDecimal availableBalance = accountSnapshot.availableBalance();
-        org.dromara.quant.market.AccountBalanceSnapshot balanceSnapshot = accountSnapshot.balanceSnapshot();
-        if (accountSnapshot.failure() != null) {
-            RuntimeException ex = accountSnapshot.failure();
-            logEntryDecision(runtime, context, "ACCOUNT_NOT_READY", org.dromara.quant.decision.TradeDecisionLogService.safeReason(ex));
-            log.debug("策略开仓等待账户余额或交易设置校准 instanceId={} symbol={} reason={}", runtime.instance.getId(), runtime.symbol.getSymbol(), ex.getMessage());
-            if (ex instanceof LiveTradingGate.LiveTradingBlockedException) {
-                notifyPreparationBlocked(runtime, ex.getMessage());
-            }
-            return;
-        }
-        if (availableBalance == null || availableBalance.signum() <= 0) {
-            logEntryDecision(runtime, context, "INSUFFICIENT_BALANCE", "可用余额不足");
-            log.debug("策略开仓跳过：可用余额不足 instanceId={} symbol={}", runtime.instance.getId(), runtime.symbol.getSymbol());
-            return;
-        }
-
-        BigDecimal targetMargin = availableBalance.multiply(openRatio);
-        BigDecimal targetNotional = targetMargin.multiply(BigDecimal.valueOf(leverage));
-        BigDecimal quantity = targetNotional.divide(context.currentPrice(), 16, RoundingMode.DOWN);
-        if (quantity.signum() <= 0) {
-            logEntryDecision(runtime, context, "ZERO_QUANTITY", "下单数量为零");
-            log.debug("策略开仓跳过：下单数量为零 instanceId={} symbol={}", runtime.instance.getId(), runtime.symbol.getSymbol());
-            return;
-        }
-        if (runtime.protectionRule != null) {
-            BigDecimal firstCloseQuantity = null;
-            try {
-                quantity = org.dromara.quant.exchange.QuantityNormalizer.quantity(quantity, runtime.protectionRule, "MARKET");
-                BigDecimal firstCloseRate = runtime.plugin.initialTakeProfitQuantityRate(runtime.params);
-                if (firstCloseRate != null) {
-                    firstCloseQuantity = quantity.multiply(firstCloseRate);
-                    org.dromara.quant.exchange.QuantityNormalizer.quantity(firstCloseQuantity, runtime.protectionRule, "MARKET");
-                }
-            } catch (IllegalArgumentException ex) {
-                String reason = "开仓或首次止盈数量不满足交易规则：" + ex.getMessage();
-                logEntryDecision(runtime, context, "PROTECTION_QUANTITY_INVALID", reason + "；计划开仓数量=" + quantity.toPlainString()
-                    + "；首次止盈计划数量=" + (firstCloseQuantity == null ? "N/A" : firstCloseQuantity.toPlainString()));
-                log.warn("策略开仓数量不符合交易所过滤器 instanceId={} symbol={} plannedQuantity={} firstCloseQuantity={} lotMaxQty={} marketMaxQty={} reason={}",
-                    runtime.instance.getId(), runtime.symbol.getSymbol(), quantity, firstCloseQuantity, runtime.protectionRule.maxQuantity(),
-                    runtime.protectionRule.marketMaxQuantity(), ex.getMessage());
-                return;
-            }
-        }
-        BigDecimal margin = quantity.multiply(context.currentPrice()).divide(BigDecimal.valueOf(leverage), 16, RoundingMode.HALF_UP);
-        if (margin.signum() <= 0) {
-            logEntryDecision(runtime, context, "INVALID_MARGIN", "计算保证金非正数");
-            log.warn("策略开仓跳过：计算保证金非正数 instanceId={} symbol={} margin={} quantity={} currentPrice={} leverage={}", runtime.instance.getId(), runtime.symbol.getSymbol(), margin,
-             quantity, context.currentPrice(), leverage);
-            return;
-        }
-        BigDecimal retryQuantity = quantity;
-        long retryCheckAt = System.currentTimeMillis();
-        if (runtime.entryRetryGate.beginCapacityCheck(retryCheckAt)) {
-            scheduleEntryCapacityRecheck(runtime, context, decisionMaSnapshot, decisionTelemetry, evaluation, strategyEvaluationStartedAt, fillProjectionReady,
-                exposureSnapshot, accountSnapshot, bindingSnapshot, exchangeOffsetMillis, retryQuantity, leverage, signal.get());
-            return;
-        }
-        try {
-            if (!runtime.entryRetryGate.allow(retryCheckAt, () -> executionService.requireOpenCapacityForRuntime(runtime.credential.getId(),
-             runtime.strategy.getId(), runtime.instance.getId(), runtime.symbol.getSymbol(), signal.get().direction() == EntrySignal.Direction.LONG ? "BUY" : "SELL",
-        retryQuantity, context.currentPrice(), leverage, accountSnapshot.marginMode(), runtime.credential.getRunMode(), balanceSnapshot))) {
-                return;
-            }
-        } catch (RuntimeException ex) {
-            logEntryDecision(runtime, context, "RETRY_STATE_UNAVAILABLE", org.dromara.quant.decision.TradeDecisionLogService.safeReason(ex));
-            return;
-        }
-
-        // 资金与风控准入后再次验证原始行情时间，禁止按过期点位追单。
-        Instant exchangeNow = Instant.now().plusMillis(exchangeOffsetMillis);
-        if (!runtime.marketHealthy || !runtime.marketStreamReady || !org.dromara.quant.market.MarketEventFreshness.isExchangeTimeFresh(context.eventTime(), exchangeNow,
-            properties.getMarket().getMaxEventAgeMillis())) {
-            logEntryDecision(runtime, context, "STALE_AFTER_ADMISSION", "资金准入后行情不可用或事件已过期");
-            log.warn("策略开仓跳过：资金准入后行情不可用或事件已过期 instanceId={} symbol={} marketHealthy={} marketStreamReady={} eventTime={} maxEventAgeMillis={}", runtime.instance.getId(),
-             runtime.symbol.getSymbol(), runtime.marketHealthy, runtime.marketStreamReady, context.eventTime(), Math.max(1, properties.getMarket().getMaxEventAgeMillis()));
-            return;
-        }
-        // 准备期间的私有事件或租约转移会使清理证明失效，不能沿用旧证明开仓。
-        if (!entryProtectionReadyForEvent(runtime, context)) {
-            String blockReason = entryProtectionBlockReason(runtime, context);
-            if (!entryProtectionGateDecisionLogged.contains(runtime.instance.getId())
-                && logEntryDecision(runtime, context, "ENTRY_PROTECTION_" + blockReason, "开仓前保护清理门禁未放行：" + blockReason)) {
-                // 只有策略信号本身达到记录条件时才标记，阻断期间只落一条交易日志。
-                entryProtectionGateDecisionLogged.add(runtime.instance.getId());
-            }
-            long now = System.currentTimeMillis();
-            Long nextLogAt = nextEntryProtectionGateLogAt.get(runtime.instance.getId());
-            if (nextLogAt == null || now >= nextLogAt) {
-                nextEntryProtectionGateLogAt.put(runtime.instance.getId(), now + 10_000L);
-                StrategyRuntimeLeaseService.LeaseSnapshot leaseSnapshot = runtime.leaseSnapshot;
-                log.info("策略开仓被保护清理门禁拦截 instanceId={} symbol={} reason={} cleanupReady={} cleanupRunning={} cleanupGeneration={} proofGeneration={} cleanupEpoch={} leaseEpoch={} leaseValid={} cleanupConfirmedAt={} eventTime={} positionFactsReady={} hasPendingAction={}",
-                    runtime.instance.getId(), runtime.symbol.getSymbol(), blockReason, runtime.entryProtectionCleanupReady, runtime.entryProtectionCleanupRunning,
-                    runtime.entryProtectionCleanupGeneration.get(), runtime.entryProtectionCleanupProofGeneration, runtime.entryProtectionCleanupEpoch,
-                    leaseSnapshot == null ? null : leaseSnapshot.epoch(), isLeaseSnapshotValid(leaseSnapshot), runtime.entryProtectionCleanupConfirmedAt,
-                    context.eventTime(), runtime.positionFactsReady, runtime.hasPendingAction());
-            }
-            return;
-        }
-        entryProtectionGateDecisionLogged.remove(runtime.instance.getId());
-        long expectedEntryProtectionGeneration;
-        long expectedEntryProtectionEpoch;
-        boolean entryProtectionProofValid;
-        synchronized (runtime) {
-            StrategyRuntimeLeaseService.LeaseSnapshot proofLease = runtime.leaseSnapshot;
-            entryProtectionProofValid = !runtime.plugin.requiresEntryProtectionCleanup()
-                || !runtime.closed && runtime.position == null && !runtime.hasPendingAction() && runtime.positionFactsReady
-                    && runtime.entryProtectionCleanupReady
-                    && runtime.entryProtectionCleanupProofGeneration == runtime.entryProtectionCleanupGeneration.get()
-                    && isLeaseSnapshotValid(proofLease)
-                    && runtime.entryProtectionCleanupEpoch == proofLease.epoch();
-            expectedEntryProtectionGeneration = runtime.entryProtectionCleanupGeneration.get();
-            expectedEntryProtectionEpoch = runtime.plugin.requiresEntryProtectionCleanup() ? runtime.entryProtectionCleanupEpoch : 0L;
-        }
-        if (!entryProtectionProofValid) {
-            logEntryDecision(runtime, context, "ENTRY_PROTECTION_PROOF_CHANGED", "开仓前保护清理证明已失效");
-            return;
-        }
-        // 持久化交易对开关已在 Runtime 锁外读取；这里仅应用同一绑定 ID 的查询结果。
-        if (bindingSnapshot.checked()) {
-            if (bindingSnapshot.failure() != null) {
-                log.warn("开仓暂停：无法核实交易对运行开关 instanceId={} strategySymbolId={} errorType={}",
-                    runtime.instance.getId(), bindingSnapshot.bindingId(), bindingSnapshot.failure().getClass().getSimpleName());
-                return;
-            }
-            if (!Objects.equals(runtime.strategySymbol.getId(), bindingSnapshot.bindingId())) {
-                return;
-            }
-            if (!bindingSnapshot.exists() || !bindingSnapshot.runtimeEnabled()) {
-                runtime.runtimeEnabled = false;
-                runtime.strategySymbol.setRuntimeEnabled(false);
-                logEntryDecision(runtime, context, "SYMBOL_RUNTIME_DISABLED", "数据库中的交易对运行开关已关闭或绑定已不存在");
+                logEntryDecision(runtime, context, "SYMBOL_RUNTIME_DISABLED", "数据库中的交易对运行开关已关闭或绑定已不存在", decisionTelemetry, true);
                 return;
             }
             runtime.runtimeEnabled = true;
@@ -5289,7 +3414,164 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
 
         // 仅在开仓前置条件满足后占用本根 K 线；余额或持仓条件暂不满足时允许后续行情重新评估。
         if (!entryGuardService.tryClaim(runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), context.klineOpenTime())) {
-            logEntryDecision(runtime, context, "KLINE_ALREADY_CLAIMED", "本根 K 线已占用开仓保护记录", decisionTelemetry, true)
+            logEntryDecision(runtime, context, "KLINE_ALREADY_CLAIMED", "本根 K 线已占用开仓保护记录", decisionTelemetry, true);
+            log.debug("策略开仓跳过：本根K线已占用开仓保护记录 instanceId={} symbol={} klineOpenTime={}", runtime.instance.getId(), runtime.symbol.getSymbol(), context.klineOpenTime());
+            return;
+        }
+
+        String direction = signal.get().direction().name();
+        String side = signal.get().direction() == EntrySignal.Direction.LONG ? "BUY" : "SELL";
+        String idempotencyKey = buildIdempotencyKey(runtime, "OPEN", context.klineOpenTime());
+        QuantExecutionRecord previousAttempt = executionRecordService.find(runtime.credential.getId(), idempotencyKey);
+        if (previousAttempt != null && "FAILED".equals(previousAttempt.getExecutionStatus())) {
+            idempotencyKey += ":" + UUID.randomUUID();
+        }
+        QuantStrategyPositionState state;
+        try {
+            state = preparePendingStateForOpen(runtime, direction, quantity, context.currentPrice(), context.klineOpenTime(), idempotencyKey,
+                expectedEntryProtectionGeneration, expectedEntryProtectionEpoch);
+        } catch (RuntimeException ex) {
+            synchronized (runtime) {
+                runtime.openDispatchInProgress = false;
+            }
+            recordTradeDecision(runtime, context, "OPEN", signal.get().direction().name(), quantity, margin, idempotencyKey, "FAILED", "PENDING_STATE_FAILED",
+                org.dromara.quant.decision.TradeDecisionLogService.safeReason(ex), null, false, decisionTelemetry, true);
+            entryGuardService.release(runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), context.klineOpenTime());
+            throw ex;
+        }
+        boolean marginReserved = false;
+        ExecutionResult executionResult = null;
+        try {
+            runtime.state = state;
+            recordTradeDecision(runtime, context, "OPEN", direction, quantity, margin, idempotencyKey, "REQUESTED", "SLOPE_ENTRY", signal.get().reason(), null, false, decisionTelemetry, true);
+            runtime.lastEntryAttemptEventTime = context.eventTime();
+            runtime.lastEntryAttemptPrice = context.currentPrice();
+            if (paper) {
+                paperTradingService.reserveMargin(runtime.credential.getId(), margin);
+                marginReserved = true;
+            }
+            executionResult = executionService.openByRuntime(runtime.credential.getId(), runtime.strategy.getId(), runtime.instance.getId(), runtime.symbol.getSymbol(), side,
+             null, quantity, context.currentPrice(), leverage, accountSnapshot.marginMode(), idempotencyKey, context.eventTime(),
+             runtime.credential.getCredentialRuntimeVersion(), state.getPositionCycleKey());
+            recordTradeDecision(runtime, context, "OPEN", direction, quantity, margin, idempotencyKey, "ACCEPTED", "EXECUTION_RESULT", signal.get().reason(), executionResult,
+             false, decisionTelemetry, true);
+            runtime.entryRetryGate.reset();
+            entryGuardService.bindOrder(runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), context.klineOpenTime(), executionResult.orderId());
+            state.setPendingOrderId(executionResult.orderId());
+            state.setPendingClientOrderId(executionResult.clientOrderId());
+            runtime.state = state;
+            runtime.instance.setLastSignalAt(LocalDateTime.now());
+            instanceMapper.updateById(runtime.instance);
+            if (paper) {
+                runtime.position = paperTradingService.recordOpenFill(runtime.credential.getId(), idempotencyKey, runtime.symbol.getSymbol(), direction, quantity,
+                 context.currentPrice(), leverage);
+                recordTradeDecision(runtime, context, "OPEN", direction, quantity, margin, idempotencyKey, "FILLED", "EXECUTION_RESULT", signal.get().reason(), executionResult,
+                 true, decisionTelemetry, true);
+            } else {
+                runtime.position = loadPosition(runtime.credential, runtime.symbol.getSymbol(), executionService.toCredential(runtime.credential));
+            }
+            if (runtime.position == null) {
+                state.setRecoveryRequired(true);
+                state.setUnsafeRecovery(!paper);
+                stateService.save(state);
+                return;
+            }
+            state.setPositionId(runtime.position.getId());
+            state.setPositionQty(runtime.position.getQuantity());
+            state.setEntryPrice(runtime.position.getEntryPrice());
+            state.setInitialPositionQty(runtime.position.getQuantity());
+            ExchangeGateway.OrderSnapshot filledOpen = null;
+            if (!paper) {
+                filledOpen = gateway.queryOrder(executionService.toCredential(runtime.credential), runtime.symbol.getSymbol(), executionResult.orderId(),
+                 executionResult.clientOrderId());
+                // 主动查询取得的订单事实也必须入日志，不能只依赖私有流或异常恢复补记成交。
+                if (decisionLogs != null && filledOpen != null) {
+                    decisionLogs.order(runtime.credential.getId(), filledOpen);
+                }
+                if (filledOpen == null || !"FILLED".equalsIgnoreCase(filledOpen.status()) || filledOpen.executedQuantity() == null || filledOpen.executedQuantity().signum() <= 0 || runtime.position.getQuantity().compareTo(filledOpen.executedQuantity()) > 0 || !direction.equalsIgnoreCase(runtime.position.getPositionSide())) {
+                    state.setRecoveryRequired(true);
+                    state.setUnsafeRecovery(true);
+                    stateService.save(state);
+                    return;
+                }
+                state.setInitialPositionQty(filledOpen.executedQuantity());
+            }
+            state.setInitialMargin(runtime.position.getMargin());
+            freezeFilledProtection(runtime);
+            freezeOrderEntryPrice(state, filledOpen);
+            Instant openTime = paper ? Instant.now() : filledOpen == null ? null : filledOpen.updateTime();
+            if (openTime == null && state.getOpenedAt() != null) {
+                openTime = state.getOpenedAt().atZone(ZoneId.of("Asia/Shanghai")).toInstant();
+            }
+            state.setStatus("OPEN");
+            if (state.getOpenedAt() == null && openTime != null) {
+                state.setOpenedAt(LocalDateTime.ofInstant(openTime, ZoneId.of("Asia/Shanghai")));
+            }
+            // 新开仓的交易所保护尚未确认前，持久化恢复阻断；本地镜像仍立即运行。
+            // 只有硬止损和动态保护目标整轮确认成功后，保护同步任务才会解除该阻断。
+            state.setRecoveryRequired(true);
+            runtime.protectionDegraded = true;
+            stateService.clearPendingOrderFacts(state);
+            stateService.save(state);
+            runtime.state = state;
+            StrategyContext openedContext = buildContext(runtime, context.currentPrice(), new ExchangeGateway.MarketEvent("TRADE", runtime.symbol.getSymbol(),
+            runtime.strategySymbol.getIntervalCode(), context.currentPrice(), null, context.eventTime()));
+            if (paper) {
+                openLifecycleService.notifyPaperOpen(runtime.strategy, runtime.credential, runtime.symbol.getSymbol(), direction,
+                    runtime.position.getQuantity(), runtime.position.getEntryPrice(), leverage, openRatio, openTime,
+                    idempotencyKey, signal.get().reason());
+            } else {
+                openLifecycleService.notifyOpen(runtime.strategy, runtime.credential, runtime.symbol.getSymbol(), direction,
+                    runtime.position.getQuantity(), runtime.position.getEntryPrice(), leverage, openRatio, openTime,
+                    filledOpen.orderId(), signal.get().reason());
+            }
+            log.info("实时策略开仓 instanceId={} symbol={} direction={} price={} quantity={} reason={}", runtime.instance.getId(), runtime.symbol.getSymbol(), direction,
+             context.currentPrice(), quantity, signal.get().reason());
+            // 按插件声明执行开仓成交后的本地保护检查，避免提交已穿价的 Binance 条件单。
+            if (runtime.plugin.requiresPostOpenLocalProtectionCheck()) {
+                evaluateExit(runtime, openedContext);
+            }
+            if (!runtime.exitCoordinating.get()) {
+                syncPluginProtections(runtime, openedContext);   // 内部会 requestProtectionSync(runtime, true)
+            }
+        } catch (RuntimeException ex) {
+            QuantExecutionRecordStatus status = findExecutionStatus(runtime.credential.getId(), idempotencyKey);
+            if (executionResult != null && executionResult.accepted()) {
+                state.setRecoveryRequired(true);
+                state.setUnsafeRecovery(!paper);
+                stateService.save(state);
+            } else if ("FAILED".equals(status.value())) {
+                entryGuardService.release(runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), context.klineOpenTime());
+                if (paper && marginReserved) {
+                    releasePaperMargin(runtime.credential.getId(), margin);
+                }
+                stateService.markClosed(state);
+                boolean waitForChange = ex instanceof OpenCapacityService.CapacityBlockedException blocked && blocked.waitForCapacityChange();
+                runtime.entryRetryGate.failed(System.currentTimeMillis(), waitForChange);
+                if (ex instanceof LiveTradingGate.LiveTradingBlockedException || ex instanceof org.dromara.quant.risk.OpenCapacityService.CapacityBlockedException) {
+                    notificationService.notifyLiveBlocked(runtime.credential, runtime.symbol.getSymbol(), ex.getMessage());
+                }
+            } else {
+                state.setRecoveryRequired(true);
+                state.setUnsafeRecovery(!paper);
+                stateService.save(state);
+            }
+            String reason = ex instanceof ExchangeTradingPort.ExchangeRequestException || ex instanceof OpenCapacityService.CapacityBlockedException ? ex.getMessage() :
+             ex.getClass().getSimpleName();
+            runtime.instance.setLastError(reason);
+            instanceMapper.updateById(runtime.instance);
+            recordTradeDecision(runtime, context, "OPEN", direction, quantity, margin, idempotencyKey, "FAILED".equals(status.value()) ? "FAILED" : "UNKNOWN", "EXECUTION_FAILURE"
+ , org.dromara.quant.decision.TradeDecisionLogService.safeReason(ex), executionResult, false, decisionTelemetry, true);
+            log.warn("策略开仓执行未完成，保留行情连接 instanceId={} symbol={} executionStatus={} reason={}", runtime.instance.getId(), runtime.symbol.getSymbol(), status.value(), reason);
+            if (!"FAILED".equals(status.value())) {
+                requestReconciliation(runtime);
+            }
+        } finally {
+            synchronized (runtime) {
+                runtime.openDispatchInProgress = false;
+            }
+        }
+    }
 
     static String formatStrategyExposureDetails(List<Map<String, Object>> exposures) {
         if (exposures == null) {
