@@ -289,8 +289,12 @@ public class PaperTradingService {
      * 更新 PAPER 持仓标记价格。
      */
     @Transactional
-    public void updateMarkPrice(QuantPosition position, BigDecimal markPrice) {
-        if (position == null || position.getId() == null || markPrice == null || markPrice.signum() <= 0) {
+    public void updateMarkPrice(Long positionId, BigDecimal markPrice) {
+        if (positionId == null || markPrice == null || markPrice.signum() <= 0 || atomicMapper.lockPosition(positionId) == null) {
+            return;
+        }
+        QuantPosition position = positionMapper.selectById(positionId);
+        if (position == null || position.getQuantity() == null || position.getQuantity().signum() <= 0) {
             return;
         }
         BigDecimal oldPnl = position.getUnrealizedPnl() == null ? BigDecimal.ZERO : position.getUnrealizedPnl();
