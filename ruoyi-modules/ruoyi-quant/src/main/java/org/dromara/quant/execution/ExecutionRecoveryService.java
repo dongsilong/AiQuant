@@ -191,7 +191,7 @@ public class ExecutionRecoveryService {
                     // Binance may remove canceled/expired orders without fills after 3 days;
                     // older OPEN absence cannot be proven from allOrders and must remain UNKNOWN.
                     Instant historyRetentionStart = exchangeNow.minus(Duration.ofDays(3)).plus(Duration.ofMinutes(1));
-                    if (!historyFrom.isAfter(historyTo) && (!verifyOpenAbsence || !historyFrom.isBefore(historyRetentionStart))) {
+                    if (!historyFrom.isAfter(historyTo) && (!verifyCompleteHistory || !historyFrom.isBefore(historyRetentionStart))) {
                         try {
                             List<ExchangeGateway.OrderSnapshot> history;
                             if (verifyCompleteHistory) {
