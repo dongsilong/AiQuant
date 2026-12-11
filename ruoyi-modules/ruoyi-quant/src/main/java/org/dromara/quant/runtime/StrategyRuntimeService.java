@@ -3073,11 +3073,21 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                     log.warn("策略插件开仓信号计算或派单任务失败 instanceId={} symbol={} errorType={}",
                         runtime.instance.getId(), runtime.symbol.getSymbol(), ex.getClass().getSimpleName(), ex);
                 } finally {
-                    if (dispatchLockAcquired) {
-                        runtime.entryDispatchLock.unlock();
+                    try {
+                        if (dispatchLockAcquired) {
+                            runtime.entryDispatchLock.unlock();
+                        }
+                    } catch (RuntimeException ex) {
+                        log.warn("策略开仓本地派单锁释放失败 instanceId={} symbol={} errorType={}",
+                            runtime.instance.getId(), runtime.symbol.getSymbol(), ex.getClass().getSimpleName(), ex);
                     }
-                    if (distributedLockAcquired && distributedLock != null && distributedLock.isHeldByCurrentThread()) {
-                        distributedLock.unlock();
+                    try {
+                        if (distributedLockAcquired && distributedLock != null && distributedLock.isHeldByCurrentThread()) {
+                            distributedLock.unlock();
+                        }
+                    } catch (RuntimeException ex) {
+                        log.warn("策略开仓分布式派单锁释放失败 instanceId={} symbol={} errorType={}",
+                            runtime.instance.getId(), runtime.symbol.getSymbol(), ex.getClass().getSimpleName(), ex);
                     }
                     runtime.entryEvaluationPending.set(false);
                     synchronized (runtime) {
