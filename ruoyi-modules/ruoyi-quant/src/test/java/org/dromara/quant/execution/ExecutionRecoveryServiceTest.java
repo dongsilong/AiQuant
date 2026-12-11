@@ -614,7 +614,9 @@ class ExecutionRecoveryServiceTest {
         when(gateway.queryOrder(any(), eq("BTCUSDT"), isNull(), eq("client-close-verified"))).thenReturn(null);
         when(gateway.queryOrderHistoryComplete(any(), eq("BTCUSDT"), any(), eq(1000L))).thenReturn(List.of());
         when(gateway.queryOrders(any(), eq("BTCUSDT"))).thenReturn(List.of());
-        when(gateway.queryTrades(any(), eq("BTCUSDT"), any())).thenReturn(List.of());
+        when(gateway.queryTrades(any(), eq("BTCUSDT"), any())).thenReturn(List.of(
+            new ExchangeGateway.TradeSnapshot("BTCUSDT", 91L, 92L, "SELL", BigDecimal.ONE,
+                BigDecimal.ONE, BigDecimal.ZERO, BigDecimal.ZERO, Instant.now(), "USDT", "SHORT")));
         when(gateway.queryPositions(any(), eq("BTCUSDT"))).thenReturn(List.of(
             new ExchangeGateway.PositionSnapshot("BTCUSDT", "LONG", BigDecimal.ONE, BigDecimal.ONE,
                 BigDecimal.ONE, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ONE, 10, null, null)));
