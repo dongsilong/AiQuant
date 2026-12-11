@@ -69,7 +69,7 @@ class DualHedgeEntryRoundFactoryTest {
         when(rounds.create(any())).thenAnswer(call -> call.getArgument(0));
 
         var first = factory.create(strategy(), instance(), strategySymbol(), prepared(), signal(), Map.of());
-        var second = factory.create(strategy(), instance(), strategySymbol(), signal(), Map.of());
+        var second = factory.create(strategy(), instance(), strategySymbol(), prepared(), signal(), Map.of());
 
         assertEquals(first.getHedgeRoundKey(), second.getHedgeRoundKey());
         assertEquals(first.getLongIdempotencyKey(), second.getLongIdempotencyKey());
@@ -85,7 +85,7 @@ class DualHedgeEntryRoundFactoryTest {
         when(positions.requireSnapshotView(3L)).thenReturn(positionView(1L));
 
         assertThrows(IllegalStateException.class,
-            () -> factory.create(strategy(), instance(), strategySymbol(), signal(), Map.of()));
+            () -> factory.create(strategy(), instance(), strategySymbol(), prepared(), signal(), Map.of()));
         verifyNoInteractions(rounds);
     }
 
@@ -125,7 +125,7 @@ class DualHedgeEntryRoundFactoryTest {
         when(positions.requireSnapshotView(3L)).thenReturn(positionView(1L));
 
         assertThrows(IllegalStateException.class,
-            () -> factory.create(strategy(), instance(), strategySymbol(), signal(), Map.of()));
+            () -> factory.create(strategy(), instance(), strategySymbol(), prepared(), signal(), Map.of()));
         verifyNoInteractions(rounds);
     }
 
