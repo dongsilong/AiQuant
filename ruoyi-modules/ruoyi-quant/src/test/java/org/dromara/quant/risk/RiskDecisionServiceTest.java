@@ -40,6 +40,7 @@ class RiskDecisionServiceTest {
         event.setAmount(new BigDecimal(realized));
         when(finance.selectList(any())).thenReturn(java.util.List.of(event));
         var service = new RiskDecisionService(risks, mock(QuantPositionMapper.class), mock(QuantExecutionRecordMapper.class), mock(QuantTradeMapper.class), finance);
+        ReflectionTestUtils.setField(service, "quantProperties", new org.dromara.quant.config.QuantProperties());
         assertEquals(approved, service.approveOpen(1L, "TACUSDT", BigDecimal.TEN, "TESTNET"));
         if (approved) {
             assertDoesNotThrow(() -> service.requireOpenApproved(1L, "TACUSDT", BigDecimal.TEN, "TESTNET"));
@@ -99,6 +100,7 @@ class RiskDecisionServiceTest {
         }
         when(risks.selectOne(any())).thenReturn(rule.equals("CONFIG") ? null : config);
         var service = new RiskDecisionService(risks, positions, executions, mock(QuantTradeMapper.class), finance);
+        ReflectionTestUtils.setField(service, "quantProperties", new org.dromara.quant.config.QuantProperties());
         ReflectionTestUtils.setField(service, "positionFreshness", freshness);
         ReflectionTestUtils.setField(service, "positionCache", positionCache);
         var error = assertThrows(ServiceException.class, () -> service.requireOpenApproved(1L, "BRUSDT", BigDecimal.TEN, "LIVE", "current"));
