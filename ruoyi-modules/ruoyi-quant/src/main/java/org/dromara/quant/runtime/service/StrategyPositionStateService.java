@@ -69,6 +69,17 @@ public class StrategyPositionStateService {
         return mapper.updateMaximumReturnRate(instanceId, legKey, positionId, cycleKey, rate);
     }
 
+    /** Merge favorable price extrema and protection step without rewriting unrelated state fields. */
+    @Transactional(rollbackFor = Exception.class)
+    public int updateExtrema(Long instanceId, String legKey, Long positionId, String cycleKey,
+                             BigDecimal highestPrice, BigDecimal lowestPrice, Integer highestStep) {
+        if (instanceId == null || legKey == null || legKey.isBlank() || positionId == null || cycleKey == null
+            || highestPrice == null && lowestPrice == null && highestStep == null) {
+            return 0;
+        }
+        return mapper.updateExtrema(instanceId, legKey, positionId, cycleKey, highestPrice, lowestPrice, highestStep);
+    }
+
     @Transactional(rollbackFor = Exception.class)
     public void resetClosedMaximumReturnRate(Long instanceId) {
         if (instanceId != null) {
