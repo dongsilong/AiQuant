@@ -79,7 +79,7 @@ public class LiveUserStreamLeaseService {
         }
         Long lockedEpoch = mapper.lockOwnedEpoch(credentialId, ownerToken, epoch);
         if (lockedEpoch == null || !epoch.equals(lockedEpoch)
-            || mapper.ownsEpoch(credentialId, ownerToken, epoch) != 1) {
+            || mapper.ownsEpochAfterLock(credentialId, ownerToken, epoch) != 1) {
             throw new IllegalStateException("当前节点已不再持有该 LIVE 用户数据流租约版本");
         }
     }
