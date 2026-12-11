@@ -1,6 +1,16 @@
 package org.dromara.quant.strategy.hedge.service;
 
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.extension.plugins.MybatisPlusInterceptor;
+import com.baomidou.mybatisplus.extension.plugins.inner.OptimisticLockerInnerInterceptor;
+import org.apache.ibatis.mapping.Environment;
+import org.apache.ibatis.session.SqlSessionFactoryBuilder;
+import org.apache.ibatis.builder.xml.XMLMapperBuilder;
+import org.dromara.quant.runtime.mapper.QuantStrategyPositionStateMapper;
+import org.mybatis.spring.SqlSessionTemplate;
+import org.mybatis.spring.transaction.SpringManagedTransactionFactory;
+import org.springframework.core.io.ClassPathResource;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.apache.ibatis.session.Configuration;
 import org.dromara.quant.execution.ExecutionRecordService;
@@ -542,6 +552,98 @@ class QuantStrategyHedgeRecoveryTransactionMySqlIntegrationTest {
             eq(SHORT_IDEMPOTENCY_KEY), eq(SHORT_CLIENT_ORDER_ID), eq(3), any());
         verify(roundMapper, times(1)).recoverShortLegOpen(eq(ROUND_ID), eq(SHORT_ORDER_ID), eq(4), any());
         verify(roundMapper, times(1)).attachShortPosition(eq(ROUND_ID), eq(SHORT_POSITION_ID), eq(SHORT_ORDER_ID), eq(5), any());
+    }
+
+
+    @Test
+    void rollsBackRealPositionStateCasWhenRoundPositionBindingFailsThenRetries() throws Exception {
+        long stateId = 998877665544332829L;
+        jdbc.update("DELETE FROM quant_strategy_position_state WHERE id=?", stateId);
+        jdbc.update("""
+            INSERT INTO quant_strategy_position_state
+                (id, instance_id, leg_key, position_id, position_cycle_key, status, direction,
+                 entry_price, position_qty, initial_position_qty, initial_margin,
+                 strategy_params_snapshot, highest_price_since_entry, lowest_price_since_entry,
+                 highest_step, confirmed_protection_step, first_take_profit_triggered,
+                 pending_action, pending_idempotency_key, pending_client_order_id, pending_order_id,
+                 pending_order_time, recovery_required, unsafe_recovery, other_recovery_required,
+                 other_unsafe_recovery, protection_recovery_required, protection_unsafe_recovery,
+                 pending_not_found_confirmations, updated_at, version)
+            VALUES (?, ?, 'LONG', NULL, 'cycle-998877665544332821', 'OPEN_PENDING', 'LONG',
+                    100, 1.25, 0, 100, JSON_OBJECT(), 100, 100, 0, 0, '0',
+                    'OPEN', ?, ?, ?, 1765274400000, '0', '0', '0', '0', '0', '0', 0,
+                    UTC_TIMESTAMP(3), 0)
+            """, stateId, INSTANCE_ID, IDEMPOTENCY_KEY, CLIENT_ORDER_ID, ORDER_ID);
+        jdbc.update("""
+            UPDATE quant_strategy_hedge_round
+            SET status='DEGRADED', long_leg_status='OPEN', long_order_id=?,
+                long_position_id=NULL, version=0
+            WHERE id=?
+            """, ORDER_ID, ROUND_ID);
+
+        var configuration = new MybatisConfiguration();
+        configuration.addMapper(QuantStrategyPositionStateMapper.class);
+        configuration.setEnvironment(new Environment(
+            "mysql-test", new SpringManagedTransactionFactory(), dataSource));
+        var interceptor = new MybatisPlusInterceptor();
+        interceptor.addInnerInterceptor(new OptimisticLockerInnerInterceptor());
+        configuration.addInterceptor(interceptor);
+        var mapperResource = new ClassPathResource("mapper/quant/QuantStrategyPositionStateMapper.xml");
+        try (var mapperInput = mapperResource.getInputStream()) {
+            new XMLMapperBuilder(mapperInput, configuration, mapperResource.toString(),
+                configuration.getSqlFragments()).parse();
+        }
+        var sessionFactory = new SqlSessionFactoryBuilder().build(configuration);
+        var sessionTemplate = new SqlSessionTemplate(sessionFactory);
+        var realPositionStateService = new StrategyPositionStateService(
+            sessionTemplate.getMapper(QuantStrategyPositionStateMapper.class));
+        when(roundMapper.selectById(eq(ROUND_ID))).thenAnswer(invocation -> selectRound(""));
+        var realPositionLink = new QuantStrategyHedgePositionLinkService(
+            roundMapper, realPositionStateService, allocationMapper, orderMapper, positionMapper);
+        var proxyFactory = new ProxyFactory(realPositionLink);
+        proxyFactory.setProxyTargetClass(true);
+        proxyFactory.addAdvice(new TransactionInterceptor(
+            new DataSourceTransactionManager(dataSource), new AnnotationTransactionAttributeSource()));
+        var transactionalPositionLink = (QuantStrategyHedgePositionLinkService) proxyFactory.getProxy();
+
+        var attempts = new AtomicInteger();
+        doAnswer(invocation -> {
+            int updated = jdbc.update("""
+                UPDATE quant_strategy_hedge_round
+                SET long_position_id=?, version=version+1, updated_at=?
+                WHERE id=? AND version=? AND long_order_id=? AND long_leg_status='OPEN'
+                  AND long_position_id IS NULL
+                """, invocation.getArgument(1), invocation.getArgument(4), invocation.getArgument(0),
+                invocation.getArgument(3), invocation.getArgument(2));
+            if (attempts.getAndIncrement() == 0) {
+                throw new IllegalStateException("模拟轮次持仓绑定写入后事务失败");
+            }
+            return updated;
+        }).when(roundMapper).attachLongPosition(anyLong(), anyLong(), anyLong(), anyInt(), any());
+
+        assertThrows(IllegalStateException.class,
+            () -> transactionalPositionLink.attachConfirmedPosition(ROUND_ID, "LONG", 0));
+        var rolledBackState = jdbc.queryForMap(
+            "SELECT status, position_id, pending_action, version FROM quant_strategy_position_state WHERE id=?",
+            stateId);
+        assertEquals("OPEN_PENDING", rolledBackState.get("status"));
+        assertNull(rolledBackState.get("position_id"));
+        assertEquals("OPEN", rolledBackState.get("pending_action"));
+        assertEquals(0, ((Number) rolledBackState.get("version")).intValue());
+        assertRoundState(null, "OPEN", null, 0);
+
+        transactionalPositionLink.attachConfirmedPosition(ROUND_ID, "LONG", 0);
+
+        var committedState = jdbc.queryForMap(
+            "SELECT status, position_id, pending_action, position_qty, entry_price, version "
+                + "FROM quant_strategy_position_state WHERE id=?", stateId);
+        assertEquals("OPEN", committedState.get("status"));
+        assertEquals(POSITION_ID, committedState.get("position_id"));
+        assertNull(committedState.get("pending_action"));
+        assertEquals(0, new BigDecimal("1.25").compareTo((BigDecimal) committedState.get("position_qty")));
+        assertEquals(0, new BigDecimal("100").compareTo((BigDecimal) committedState.get("entry_price")));
+        assertEquals(1, ((Number) committedState.get("version")).intValue());
+        assertRoundState(null, "OPEN", POSITION_ID, 1);
     }
 
     @Test
