@@ -165,6 +165,44 @@ WHERE credential_id=#{credentialId} AND symbol=#{symbol}
   AND EXISTS (SELECT 1 FROM quant_live_dispatch_guard g
     WHERE g.credential_id=#{credentialId} AND g.symbol=#{symbol}
       AND g.active_dispatch_key=#{key})]]></update>
+    <update id="markCloseNotExecuted" timeout="3"><![CDATA[UPDATE quant_order_dispatch_ticket
+SET dispatch_status='VERIFIED_NOT_EXECUTED', updated_at=UTC_TIMESTAMP()
+WHERE credential_id=#{credentialId} AND symbol=#{symbol}
+  AND idempotency_key=#{key} AND client_order_id=#{clientOrderId}
+  AND strategy_instance_id=#{instanceId} AND operation_type='CLOSE'
+  AND exchange_order_id IS NULL AND dispatch_status IN ('UNKNOWN','DISPATCHING')
+  AND EXISTS (SELECT 1 FROM quant_live_dispatch_guard g
+    WHERE g.credential_id=#{credentialId} AND g.symbol=#{symbol}
+      AND g.active_dispatch_key=#{key})
+  AND EXISTS (SELECT 1 FROM quant_strategy_pre_dispatch_intent i
+    WHERE i.credential_id=#{credentialId} AND i.symbol=#{symbol}
+      AND i.idempotency_key=#{key} AND i.client_order_id=#{clientOrderId}
+      AND i.strategy_instance_id=#{instanceId} AND i.operation_type='CLOSE'
+      AND i.position_side=#{legKey} AND i.position_cycle_key=#{positionCycleKey})
+  AND EXISTS (SELECT 1 FROM quant_strategy_position_state p
+    WHERE p.instance_id=#{instanceId} AND p.leg_key=#{legKey}
+      AND p.position_id=#{positionId} AND p.position_cycle_key=#{positionCycleKey}
+      AND p.direction=#{legKey} AND p.status='EXIT_PENDING'
+      AND p.pending_action='CLOSE' AND p.pending_idempotency_key=#{key}
+      AND p.pending_client_order_id=#{clientOrderId})]]></update>
+    <select id="closeNotExecutedTicketStatus" resultType="java.lang.String" timeout="3"><![CDATA[SELECT dispatch_status
+FROM quant_order_dispatch_ticket
+WHERE credential_id=#{credentialId} AND symbol=#{symbol}
+  AND idempotency_key=#{key} AND client_order_id=#{clientOrderId}
+  AND strategy_instance_id=#{instanceId} AND operation_type='CLOSE'
+  AND exchange_order_id IS NULL
+  AND EXISTS (SELECT 1 FROM quant_strategy_pre_dispatch_intent i
+    WHERE i.credential_id=#{credentialId} AND i.symbol=#{symbol}
+      AND i.idempotency_key=#{key} AND i.client_order_id=#{clientOrderId}
+      AND i.strategy_instance_id=#{instanceId} AND i.operation_type='CLOSE'
+      AND i.position_side=#{legKey} AND i.position_cycle_key=#{positionCycleKey})
+  AND EXISTS (SELECT 1 FROM quant_strategy_position_state p
+    WHERE p.instance_id=#{instanceId} AND p.leg_key=#{legKey}
+      AND p.position_id=#{positionId} AND p.position_cycle_key=#{positionCycleKey}
+      AND p.direction=#{legKey} AND p.status='EXIT_PENDING'
+      AND p.pending_action='CLOSE' AND p.pending_idempotency_key=#{key}
+      AND p.pending_client_order_id=#{clientOrderId})
+LIMIT 1]]></select>
     <update id="release" timeout="3"><![CDATA[UPDATE quant_live_dispatch_guard SET active_dispatch_key=NULL, updated_at=UTC_TIMESTAMP()
 WHERE credential_id=#{credentialId} AND symbol=#{symbol}
   AND active_dispatch_key=#{key}]]></update>
