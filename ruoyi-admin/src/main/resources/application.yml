@@ -208,10 +208,10 @@ management:
   endpoints:
     web:
       exposure:
-        include: '*'
+        include: health,info
   endpoint:
     health:
-      show-details: ALWAYS
+      show-details: never
     logfile:
       external-file: ./logs/sys-console.log
 
