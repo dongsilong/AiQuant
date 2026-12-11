@@ -116,7 +116,7 @@ public class QuantCredentialServiceImpl implements org.dromara.quant.credential.
         QuantCredential entity = MapstructUtils.convert(bo, QuantCredential.class);
         // Bound principal is immutable on ordinary edit. Ownership transfer
         // requires an explicitly authorized, audited workflow.
-        entity.setUserId(bo.getUserId());
+        entity.setUserId(current.getUserId());
         // 记录有效时间仅允许超级用户在 TESTNET 模式下设置；普通用户不能通过直接请求修改该字段。
         entity.setEffectiveTime(LoginHelper.isSuperAdmin(LoginHelper.getUserId())
             ? ("TESTNET".equalsIgnoreCase(bo.getRunMode() == null ? current.getRunMode() : bo.getRunMode())
@@ -141,8 +141,7 @@ public class QuantCredentialServiceImpl implements org.dromara.quant.credential.
         boolean modeChanged = !java.util.Objects.equals(current.getRunMode(), entity.getRunMode());
         boolean credentialChanged = StringUtils.isNotBlank(bo.getApiKey()) || StringUtils.isNotBlank(bo.getSecretKey());
         boolean signatureChanged = !java.util.Objects.equals(current.getSignatureType(), entity.getSignatureType());
-        boolean ownerChanged = !java.util.Objects.equals(current.getUserId(), entity.getUserId());
-        boolean runtimeIdentityChanged = modeChanged || credentialChanged || signatureChanged || ownerChanged;
+        boolean runtimeIdentityChanged = modeChanged || credentialChanged || signatureChanged;
         if (runtimeIdentityChanged || "PAPER".equalsIgnoreCase(entity.getRunMode())) {
             // PAPER 永不访问 private API；从 PAPER 切到 TESTNET/LIVE 时则必须重新验证真实凭证。
             validateCredential(entity);
