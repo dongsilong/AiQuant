@@ -28,11 +28,6 @@ public class ApiDecryptProperties {
     private boolean responseEnabled = false;
 
     /**
-     * 响应加密公钥，仅 responseEnabled=true 时需要。
-     */
-    private String publicKey;
-
-    /**
      * 请求解密私钥
      */
     private String privateKey;
