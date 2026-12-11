@@ -1250,20 +1250,19 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                     if (firstExecuted != null) {
                         PositionProtectionState.confirmExchangeFirstProfit(runtime.state, firstExecuted);
                     }
-                    if (runtime.state == null) {
-                        throw new IllegalStateException("持仓对账缺少策略状态，不能发布持仓状态");
-                    }
                     reconciledExpectedState = runtime.state;
                     reconciledExpectedPosition = runtime.position;
-                    reconciledStateCandidate = new QuantStrategyPositionState();
-                    BeanUtils.copyProperties(runtime.state, reconciledStateCandidate);
-                    reconciledStateCandidate.setPositionId(runtime.position.getId());
-                    reconciledStateCandidate.setPositionQty(runtime.position.getQuantity());
-                    if (firstTpFilled) {
-                        reconciledStateCandidate.setFirstTakeProfitTriggered(true);
+                    if (runtime.state != null) {
+                        reconciledStateCandidate = new QuantStrategyPositionState();
+                        BeanUtils.copyProperties(runtime.state, reconciledStateCandidate);
+                        reconciledStateCandidate.setPositionId(runtime.position.getId());
+                        reconciledStateCandidate.setPositionQty(runtime.position.getQuantity());
+                        if (firstTpFilled) {
+                            reconciledStateCandidate.setFirstTakeProfitTriggered(true);
+                        }
+                        reconciledStateCandidate.setStatus("OPEN");
+                        stateService.clearPendingOrderFacts(reconciledStateCandidate);
                     }
-                    reconciledStateCandidate.setStatus("OPEN");
-                    stateService.clearPendingOrderFacts(reconciledStateCandidate);
                     runtime.stateRefreshRequired = true;
                 } else if (runtime.state != null && !runtime.hasPendingAction() && (!"CLOSED".equals(runtime.state.getStatus())
                     || Boolean.TRUE.equals(runtime.state.getRecoveryRequired()) || Boolean.TRUE.equals(runtime.state.getUnsafeRecovery()))) {
@@ -1308,11 +1307,16 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                     cleanupExpectedCycleKey = cleanupExpectedState.getPositionCycleKey();
                 }
             }
-            if (reconciledStateCandidate != null) {
-                // 只保存脱离 Runtime 的候选实体；状态刷新门禁在持久化期间阻止新决策读取未提交状态。
-                stateService.save(reconciledStateCandidate);
+            if (reconciledExpectedPosition != null) {
+                // 缺少历史状态时，在锁外恢复；已有状态则保存脱离 Runtime 的候选实体。
+                if (reconciledStateCandidate == null) {
+                    reconciledStateCandidate = recoverState(runtime);
+                } else {
+                    stateService.save(reconciledStateCandidate);
+                }
                 synchronized (runtime) {
                     if (runtime.closed || runtime.state != reconciledExpectedState || runtime.position != reconciledExpectedPosition
+                        || reconciledStateCandidate == null
                         || !Objects.equals(runtime.position.getId(), reconciledStateCandidate.getPositionId())
                         || runtime.position.getQuantity() == null
                         || runtime.position.getQuantity().compareTo(reconciledStateCandidate.getPositionQty()) != 0) {
