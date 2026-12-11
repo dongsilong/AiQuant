@@ -69,6 +69,24 @@ public class StrategyPositionStateService {
         return mapper.updateMaximumReturnRate(instanceId, legKey, positionId, cycleKey, rate);
     }
 
+    /** Freeze a hard-stop price once for the exact open-position cycle without holding the Runtime monitor. */
+    @Transactional(rollbackFor = Exception.class)
+    public BigDecimal freezeStopLossPrice(Long instanceId, String legKey, Long positionId, String cycleKey, BigDecimal price) {
+        if (instanceId == null || positionId == null || cycleKey == null || price == null || price.signum() <= 0) {
+            throw new IllegalArgumentException("冻结硬止损价格缺少有效持仓周期或价格");
+        }
+        String resolvedLegKey = legKey == null || legKey.isBlank() ? "SINGLE" : legKey;
+        mapper.freezeStopLossPrice(instanceId, resolvedLegKey, positionId, cycleKey, price);
+        QuantStrategyPositionState persisted = findByInstanceAndLeg(instanceId, resolvedLegKey);
+        if (persisted == null || !java.util.Objects.equals(persisted.getPositionId(), positionId)
+            || !java.util.Objects.equals(persisted.getPositionCycleKey(), cycleKey)
+            || persisted.getStopLossPrice() == null || persisted.getStopLossPrice().signum() <= 0
+            || !"CLOSED".equals(persisted.getStatus()) == false) {
+            throw new StateConflictException(instanceId);
+        }
+        return persisted.getStopLossPrice();
+    }
+
     /** Merge favorable price extrema and protection step without rewriting unrelated state fields. */
     @Transactional(rollbackFor = Exception.class)
     public int updateExtrema(Long instanceId, String legKey, Long positionId, String cycleKey,
