@@ -85,6 +85,12 @@ public class DualHedgeEntryRoundFactory {
             throw new IllegalStateException("双向策略缺少当前账户可信总权益快照，拒绝创建入场轮次");
         }
         long capturedAtNanos = System.nanoTime();
+        long maxSnapshotSkewNanos = balance.expiresAtNanos() - balanceView.snapshotAtNanos();
+        long snapshotSkewNanos = Math.abs(balanceView.snapshotAtNanos() - positionView.snapshotAtNanos());
+        if (balanceView.snapshotAtNanos() > capturedAtNanos || positionView.snapshotAtNanos() > capturedAtNanos
+            || maxSnapshotSkewNanos <= 0L || snapshotSkewNanos > maxSnapshotSkewNanos) {
+            throw new IllegalStateException("双向策略余额与持仓快照采样时间偏差超过余额快照有效窗口，拒绝创建入场轮次");
+        }
         long expiresAtNanos = Math.min(balance.expiresAtNanos(), Math.min(
             positionView.snapshotAtNanos() + TimeUnit.SECONDS.toNanos(90), prepared.expiresAtNanos()));
         if (capturedAtNanos >= expiresAtNanos) {
