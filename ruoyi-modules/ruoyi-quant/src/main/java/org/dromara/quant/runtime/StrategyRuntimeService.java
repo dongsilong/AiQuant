@@ -2083,8 +2083,9 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                             publishSlopeTelemetry(runtime, runtime.latestSlopeContext, runtime.entryMa.snapshot(), displaySnapshot);
                         }
                     }
-                    if (runtime.position != null && !runtime.exitCoordinating.get()) {
-                        updateRuntimeMaximumReturnRate(runtime, event.price());
+                    if (runtime.position != null && !runtime.exitCoordinating.get()
+                        && !updateRuntimeMaximumReturnRate(runtime, event.price())) {
+                        return;
                     }
                 }
                 if (event.replay()) {
@@ -6763,36 +6764,90 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
     }
 
     /** Persist the peak from the same fresh mark-price return-rate samples shown in the terminal. */
-    private void updateRuntimeMaximumReturnRate(ActiveRuntime runtime, BigDecimal markPrice) {
+    private boolean updateRuntimeMaximumReturnRate(ActiveRuntime runtime, BigDecimal markPrice) {
         QuantStrategyPositionState state = runtime.state;
         QuantPosition position = runtime.position;
         if (state == null || position == null || state.getPositionId() == null || state.getPositionCycleKey() == null) {
-            return;
+            return !runtime.maximumReturnRatePersistencePending;
         }
         Integer leverage = state.getFrozenLeverage() != null ? state.getFrozenLeverage() : position.getLeverage();
         BigDecimal rate = StrategyPositionReturnRate.calculate(position.getPositionSide(), position.getQuantity(), position.getEntryPrice(), markPrice, leverage);
         if (rate == null) {
-            return;
+            return !runtime.maximumReturnRatePersistencePending;
         }
         BigDecimal peak = state.getMaximumReturnRate() == null ? BigDecimal.ZERO.max(rate) : state.getMaximumReturnRate().max(rate);
         boolean newPeak = state.getMaximumReturnRate() == null || peak.compareTo(state.getMaximumReturnRate()) > 0;
         if (!newPeak && !runtime.maximumReturnRatePersistencePending) {
+            return true;
+        }
+        if (newPeak) {
+            state.setMaximumReturnRate(peak);
+            runtime.maximumReturnRatePersistencePending = true;
+            runtime.maximumReturnRatePersistenceGeneration.incrementAndGet();
+        }
+        scheduleMaximumReturnRatePersistence(runtime);
+        return false;
+    }
+
+    /** Persist a stable return-rate peak outside the Runtime monitor. */
+    private void scheduleMaximumReturnRatePersistence(ActiveRuntime runtime) {
+        if (!runtime.maximumReturnRatePersistenceRunning.compareAndSet(false, true)) {
             return;
         }
-        state.setMaximumReturnRate(peak);
         try {
-            int updated = stateService.updateMaximumReturnRate(state.getInstanceId(), state.getLegKey(), state.getPositionId(), state.getPositionCycleKey(), peak);
-            if (updated != 1) {
-                runtime.maximumReturnRatePersistencePending = true;
-                log.warn("持仓最大回报率未写入当前持仓周期，等待后续标记价重试 instanceId={} positionId={} symbol={}", runtime.instance.getId(), state.getPositionId(), runtime.symbol.getSymbol());
-                return;
-            }
-            runtime.maximumReturnRatePersistencePending = false;
-            publishPositionPerformance(runtime);
+            recoveryExecutor.execute(() -> {
+                try {
+                    while (!runtime.closed) {
+                        final long generation;
+                        final Long instanceId;
+                        final String legKey;
+                        final Long positionId;
+                        final String cycleKey;
+                        final BigDecimal peak;
+                        synchronized (runtime) {
+                            if (!runtime.maximumReturnRatePersistencePending || runtime.stateRefreshRequired || runtime.state == null) {
+                                break;
+                            }
+                            generation = runtime.maximumReturnRatePersistenceGeneration.get();
+                            instanceId = runtime.state.getInstanceId();
+                            legKey = runtime.state.getLegKey();
+                            positionId = runtime.state.getPositionId();
+                            cycleKey = runtime.state.getPositionCycleKey();
+                            peak = runtime.state.getMaximumReturnRate();
+                        }
+                        int updated = stateService.updateMaximumReturnRate(instanceId, legKey, positionId, cycleKey, peak);
+                        synchronized (runtime) {
+                            if (runtime.closed || runtime.state == null
+                                || !Objects.equals(positionId, runtime.state.getPositionId())
+                                || !Objects.equals(cycleKey, runtime.state.getPositionCycleKey())) {
+                                break;
+                            }
+                            if (updated != 1) {
+                                log.warn("持仓最大回报率未写入当前持仓周期，等待后续标记价重试 instanceId={} positionId={} symbol={}",
+                                    runtime.instance.getId(), positionId, runtime.symbol.getSymbol());
+                                break;
+                            }
+                            if (generation != runtime.maximumReturnRatePersistenceGeneration.get()) {
+                                continue;
+                            }
+                            runtime.maximumReturnRatePersistencePending = false;
+                            publishPositionPerformance(runtime);
+                            break;
+                        }
+                    }
+                } catch (RuntimeException ex) {
+                    log.warn("持仓最大回报率持久化失败，等待后续标记价重试 instanceId={} positionId={} errorType={}",
+                        runtime.instance.getId(), runtime.state == null ? null : runtime.state.getPositionId(),
+                        ex.getClass().getSimpleName());
+                } finally {
+                    runtime.maximumReturnRatePersistenceRunning.set(false);
+                }
+            });
         } catch (RuntimeException ex) {
-            runtime.maximumReturnRatePersistencePending = true;
-            log.warn("持仓最大回报率持久化失败，保留内存峰值并等待新标记价重试 instanceId={} positionId={} errorType={}",
-                runtime.instance.getId(), state.getPositionId(), ex.getClass().getSimpleName());
+            runtime.maximumReturnRatePersistenceRunning.set(false);
+            log.warn("持仓最大回报率持久化任务无法提交，等待后续标记价重试 instanceId={} positionId={} errorType={}",
+                runtime.instance.getId(), runtime.state == null ? null : runtime.state.getPositionId(),
+                ex.getClass().getSimpleName());
         }
     }
 
@@ -7325,6 +7380,8 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
         private volatile boolean protectionCleanupPending;
         private boolean extremaPersistencePending;
         private boolean maximumReturnRatePersistencePending;
+        private final java.util.concurrent.atomic.AtomicLong maximumReturnRatePersistenceGeneration = new java.util.concurrent.atomic.AtomicLong();
+        private final AtomicBoolean maximumReturnRatePersistenceRunning = new AtomicBoolean();
         private boolean extremaPriceEventPending;
         private boolean protectionSyncDeferred;
         private final java.util.concurrent.atomic.AtomicLong extremaPersistenceGeneration = new java.util.concurrent.atomic.AtomicLong();
