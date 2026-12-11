@@ -1,6 +1,6 @@
-# 生产环境安全配置
+# 部署环境安全配置
 
-生产环境不得从仓库读取长期密钥或固定密码。以下配置必须由部署平台的 Secret 管理能力注入环境变量，不得写入 YAML、Maven profile、前端 `.env` 或 CI 日志。
+开发、测试和生产部署环境均不得从仓库读取长期密钥或固定密码。以下配置必须由部署平台的 Secret 管理能力注入环境变量，不得写入 YAML、Maven profile、前端 `.env` 或 CI 日志。
 
 ## 必需环境变量
 
@@ -13,7 +13,7 @@
 | `MYBATIS_ENCRYPTOR_PASSWORD` | MyBatis 字段加密密钥 |
 | `MONITOR_USERNAME` / `MONITOR_PASSWORD` | Actuator Basic Auth 凭证 |
 
-缺少上述必需变量时，生产配置应启动失败，不得回退到仓库内默认凭证。
+缺少上述必需变量时，对应部署配置应启动失败，不得回退到仓库内默认凭证。
 
 ## 可选集成凭证
 
