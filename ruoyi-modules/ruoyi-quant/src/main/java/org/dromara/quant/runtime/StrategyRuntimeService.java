@@ -1694,6 +1694,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             StrategyRuntimeExtension.RuntimeAdmission admission =
                 new StrategyRuntimeExtension.RuntimeAdmission(tradingAllowed, true);
             if (!runtimeExtensionCoordinator.hasRuntimeContext(plugin, instance.getId())) {
+                runtimeExtensionCoordinator.recoverBeforeAdmission(plugin, instance, strategy, params);
                 Optional<StrategyRuntimeExtension.RuntimeAdmission> inspectedAdmission =
                     ((StrategyRuntimeExtension) plugin).inspectRuntimeAdmission(instance.getId(), tradingAllowed);
                 if (inspectedAdmission.isEmpty()) {
