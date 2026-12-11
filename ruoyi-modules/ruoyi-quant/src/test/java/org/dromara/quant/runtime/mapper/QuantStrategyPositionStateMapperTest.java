@@ -92,7 +92,7 @@ class QuantStrategyPositionStateMapperTest {
         assertTrue(sql.contains("unsafe_recovery=case when ? then 0 else 1 end"), sql);
         assertTrue(sql.contains("status in ('protection_cleanup','closed') and pending_action is null"), sql);
         assertTrue(sql.contains("position_id=? and position_cycle_key=?"), sql);
-        assertTrue(!sql.contains("pending_target_quantity"), sql);
+        assertTrue(sql.contains("pending_target_quantity=null"), sql);
     }
 
     @Test
