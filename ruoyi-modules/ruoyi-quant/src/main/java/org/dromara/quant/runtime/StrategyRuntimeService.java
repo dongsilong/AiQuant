@@ -3466,7 +3466,8 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             runtime.latestDecisionMarketEvent, runtime.plugin, runtime.params, runtime.strategy, runtime.credential, runtime.strategySymbol,
             runtime.entryProtectionCleanupGeneration.get(), expectedEntryProtectionEpoch, exchangeOffsetMillis,
             previousState == null ? null : previousState.getVersion(),
-            runtime.leaseSnapshot == null ? 0L : runtime.leaseSnapshot.epoch());
+            runtime.leaseSnapshot == null ? 0L : runtime.leaseSnapshot.epoch(),
+            exposureSnapshot.maxOpenCount(), runtime.strategySymbol.getStopLossRatio(), runtime.protectionRule);
     }
 
     /**
@@ -3496,6 +3497,14 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                 && runtime.strategy == dispatch.strategy()
                 && runtime.credential == dispatch.credential()
                 && runtime.strategySymbol == dispatch.strategySymbol()
+                && Objects.equals(runtime.strategy.getMaxOpenCount(), dispatch.maxOpenCount())
+                && Objects.equals(runtime.strategySymbol.getLeverage() == null ? runtime.strategy.getDefaultLeverage() : runtime.strategySymbol.getLeverage(),
+                    dispatch.accountSnapshot().leverage())
+                && Objects.equals(effectiveMarginMode(runtime), dispatch.accountSnapshot().marginMode())
+                && Objects.equals(runtime.strategySymbol.getOpenRatio() == null ? runtime.strategy.getDefaultOpenRatio() : runtime.strategySymbol.getOpenRatio(),
+                    dispatch.openRatio())
+                && Objects.equals(runtime.strategySymbol.getStopLossRatio(), dispatch.stopLossRatio())
+                && runtime.protectionRule == dispatch.protectionRule()
                 && !runtime.closed && runtime.runtimeEnabled && !runtime.protectionOnly
                 && !Boolean.FALSE.equals(runtime.strategySymbol.getRuntimeEnabled())
                 && runtime.position == null && !runtime.hasPendingAction() && runtime.positionFactsReady
@@ -7802,7 +7811,8 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                                        ExchangeGateway.MarketEvent decisionEvent, StrategyPlugin plugin,
                                        Map<String, Object> params, QuantStrategy strategy, QuantCredential credential,
                                        QuantStrategySymbol strategySymbol, long cleanupGeneration, long cleanupEpoch,
-                                       long exchangeOffsetMillis, Integer previousVersion, long leaseEpoch) {
+                                       long exchangeOffsetMillis, Integer previousVersion, long leaseEpoch,
+                                       Integer maxOpenCount, BigDecimal stopLossRatio, ExchangeGateway.SymbolRule protectionRule) {
     }
 
     private record EntryExposureSnapshot(Integer maxOpenCount, Long openCount, List<Map<String, Object>> exposures, boolean unavailable) {
