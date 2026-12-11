@@ -3530,6 +3530,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         }
 
         OpenRequestOutcome outcome = dispatchOpenRequest(dispatch);
+        outcome = bindOpenRequestAndUpdateInstance(dispatch, outcome);
         OpenFillFacts fillFacts = collectOpenFillFacts(dispatch, outcome);
         synchronized (runtime) {
             completePendingOpenDispatchLocked(dispatch, outcome, fillFacts);
@@ -3714,21 +3715,42 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
     }
 
     /**
+     * 保持开仓请求成功后的原始顺序：重置退避、绑定订单，再更新实例最后信号时间。
+     */
+    private OpenRequestOutcome bindOpenRequestAndUpdateInstance(PendingOpenDispatch dispatch, OpenRequestOutcome outcome) {
+        if (outcome.failure() != null) {
+            return outcome;
+        }
+        ActiveRuntime runtime = dispatch.runtime();
+        ExecutionResult executionResult = outcome.executionResult();
+        try {
+            runtime.entryRetryGate.reset();
+            entryGuardService.bindOrder(runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(),
+                dispatch.klineOpenTime(), executionResult.orderId());
+            synchronized (runtime) {
+                dispatch.state().setPendingOrderId(executionResult.orderId());
+                dispatch.state().setPendingClientOrderId(executionResult.clientOrderId());
+                runtime.instance.setLastSignalAt(LocalDateTime.now());
+                instanceMapper.updateById(runtime.instance);
+            }
+            return outcome;
+        } catch (RuntimeException ex) {
+            return new OpenRequestOutcome(executionResult, outcome.marginReserved(), ex);
+        }
+    }
+
+    /**
      * 查询新开仓持仓及成交事实；REST、数据库和订单查询均不持有 Runtime monitor。
      */
     private OpenFillFacts collectOpenFillFacts(PendingOpenDispatch dispatch, OpenRequestOutcome outcome) {
         if (outcome.failure() != null) {
-            return new OpenFillFacts(null, null, false, outcome.failure());
+            return new OpenFillFacts(null, null, outcome.failure());
         }
         ActiveRuntime runtime = dispatch.runtime();
         ExecutionResult executionResult = outcome.executionResult();
-        boolean orderBound = false;
         QuantPosition position = null;
         ExchangeGateway.OrderSnapshot filledOpen = null;
         try {
-            entryGuardService.bindOrder(runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(),
-                dispatch.klineOpenTime(), executionResult.orderId());
-            orderBound = true;
             if (dispatch.paper()) {
                 position = paperTradingService.recordOpenFill(runtime.credential.getId(), dispatch.idempotencyKey(),
                     runtime.symbol.getSymbol(), dispatch.direction(), dispatch.quantity(), dispatch.context().currentPrice(),
@@ -3744,9 +3766,9 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                     }
                 }
             }
-            return new OpenFillFacts(position, filledOpen, orderBound, null);
+            return new OpenFillFacts(position, filledOpen, null);
         } catch (RuntimeException ex) {
-            return new OpenFillFacts(position, filledOpen, orderBound, ex);
+            return new OpenFillFacts(position, filledOpen, ex);
         }
     }
 
@@ -3770,14 +3792,6 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             if (outcome.failure() != null) {
                 throw outcome.failure();
             }
-            runtime.entryRetryGate.reset();
-            if (fillFacts.orderBound()) {
-                state.setPendingOrderId(executionResult.orderId());
-                state.setPendingClientOrderId(executionResult.clientOrderId());
-            }
-            runtime.state = state;
-            runtime.instance.setLastSignalAt(LocalDateTime.now());
-            instanceMapper.updateById(runtime.instance);
             if (runtime.position == null && fillFacts.position() != null) {
                 runtime.position = fillFacts.position();
             }
@@ -7877,7 +7891,7 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
     }
 
     private record OpenFillFacts(QuantPosition position, ExchangeGateway.OrderSnapshot filledOpen,
-                                 boolean orderBound, RuntimeException failure) {
+                                 RuntimeException failure) {
     }
 
     private record PendingOpenDispatch(ActiveRuntime runtime, StrategyContext context,
