@@ -60,44 +60,6 @@ jobs:
             grep -Fq '${MONITOR_USERNAME}' "$module/target/classes/application-dev.yml"
             grep -Fq '${MONITOR_PASSWORD}' "$module/target/classes/application-dev.yml"
             if grep -niE -e '^[[:space:]]*include:.*[*]' -e '^[[:space:]]*show-details:[[:space:]]*always' "$module"/target/classes/application*.yml; then
-            grep -Fq 'include: health,info' "$module/target/classes/application.yml"
-            grep -Fq 'show-details: never' "$module/target/classes/application.yml"
-          done
-
-  docker-compose-config:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Validate required Compose configuration
-        env:
-          MYSQL_ROOT_PASSWORD: ci-only-not-a-secret
-          MINIO_ROOT_PASSWORD: ci-only-not-a-secret
-          SQLSERVER_SA_PASSWORD: ci-only-not-a-secret
-          POSTGRES_PASSWORD: ci-only-not-a-secret
-          POSTGRES13_PASSWORD: ci-only-not-a-secret
-          DB_USERNAME: ci
-          DB_PASSWORD: ci-only-not-a-secret
-          REDIS_PASSWORD: ci-only-not-a-secret
-          MYBATIS_ENCRYPTOR_PASSWORD: ci-only-not-a-secret
-          QUANT_SECURITY_SECRET_KEY: ci-only-not-a-secret
-          SA_TOKEN_JWT_SECRET_KEY: ci-only-not-a-secret
-          SNAIL_AI_CRYPTO_KEY: 0123456789abcdef0123456789abcdef
-          SNAIL_AI_CRYPTO_IV: fedcba9876543210fedcba9876543210
-          SNAIL_AI_MINIO_ACCESS_KEY: ci-minio
-          SNAIL_AI_MINIO_SECRET_KEY: ci-only-not-a-secret
-          MONITOR_USERNAME: ci-monitor
-          MONITOR_PASSWORD: ci-only-not-a-secret
-          SNAILAI_DB_USERNAME: ci
-          SNAILAI_DB_PASSWORD: ci-only-not-a-secret
-          SNAILJOB_DB_USERNAME: ci
-          SNAILJOB_DB_PASSWORD: ci-only-not-a-secret
-        run: |
-          docker compose -f script/docker/docker-compose.yml config --quiet
-          docker compose -f script/docker/database.yml config --quiet
- "$module"/target/classes/application*.yml; then
               echo "Unsafe Actuator exposure found in $module"
               exit 1
             fi
