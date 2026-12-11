@@ -3465,7 +3465,8 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             idempotencyKey, signal.get(), leverage, openRatio, paper, accountSnapshot, context.klineOpenTime(), previousState, state,
             runtime.latestDecisionMarketEvent, runtime.plugin, runtime.params, runtime.strategy, runtime.credential, runtime.strategySymbol,
             runtime.entryProtectionCleanupGeneration.get(), expectedEntryProtectionEpoch, exchangeOffsetMillis,
-            previousState == null ? null : previousState.getVersion());
+            previousState == null ? null : previousState.getVersion(),
+            runtime.leaseSnapshot == null ? 0L : runtime.leaseSnapshot.epoch());
     }
 
     /**
@@ -3501,6 +3502,8 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                 && !runtime.protectionSyncing.get() && !runtime.protectionCleanupPending && !runtime.protectionDegraded
                 && runtime.entryProtectionCleanupGeneration.get() == dispatch.cleanupGeneration()
                 && ensureEventLease(runtime)
+                && ("PAPER".equalsIgnoreCase(runtime.credential.getRunMode())
+                    || isLeaseSnapshotValid(runtime.leaseSnapshot) && runtime.leaseSnapshot.epoch() == dispatch.leaseEpoch())
                 && (!dispatch.plugin().requiresEntryProtectionCleanup()
                     || isLeaseSnapshotValid(runtime.leaseSnapshot) && runtime.leaseSnapshot.epoch() == dispatch.cleanupEpoch())
                 && runtime.marketHealthy && runtime.marketStreamReady
@@ -7799,7 +7802,7 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                                        ExchangeGateway.MarketEvent decisionEvent, StrategyPlugin plugin,
                                        Map<String, Object> params, QuantStrategy strategy, QuantCredential credential,
                                        QuantStrategySymbol strategySymbol, long cleanupGeneration, long cleanupEpoch,
-                                       long exchangeOffsetMillis, Integer previousVersion) {
+                                       long exchangeOffsetMillis, Integer previousVersion, long leaseEpoch) {
     }
 
     private record EntryExposureSnapshot(Integer maxOpenCount, Long openCount, List<Map<String, Object>> exposures, boolean unavailable) {
