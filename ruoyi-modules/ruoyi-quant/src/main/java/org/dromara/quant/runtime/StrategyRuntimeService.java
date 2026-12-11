@@ -7265,7 +7265,9 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
              ex.getClass().getSimpleName());
             return new ProtectionCleanupResult(false, false);
         }
-        boolean exchangeFlat = snapshots != null && snapshots.stream().allMatch(snapshot -> snapshot.quantity() != null && snapshot.quantity().signum() == 0);
+        boolean exchangeFlat = snapshots != null && snapshots.stream().allMatch(snapshot ->
+            snapshot != null && runtime.symbol.getSymbol().equalsIgnoreCase(snapshot.symbol())
+                && snapshot.quantity() != null && snapshot.quantity().signum() == 0);
         if (!exchangeFlat) {
             log.warn("{}时交易所仍有持仓或持仓结果不完整，保留所有保护单 instanceId={} positionId={} symbol={}", reason, runtime.instance.getId(), positionId, runtime.symbol.getSymbol());
             return new ProtectionCleanupResult(false, false);
