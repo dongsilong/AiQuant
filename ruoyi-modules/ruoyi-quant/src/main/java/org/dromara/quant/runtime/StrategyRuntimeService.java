@@ -2028,6 +2028,10 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
 
     /** 返回 1 分钟均线行情门禁的具体阻断原因；不改变原有 fail-closed 条件。 */
     private String entryMaMarketBlockReason(ActiveRuntime runtime, EntryMaSnapshot snapshot) {
+        return entryMaMarketBlockReason(runtime.credential, snapshot);
+    }
+
+    private String entryMaMarketBlockReason(QuantCredential credential, EntryMaSnapshot snapshot) {
         if (!snapshot.historyReady()) {
             return "HISTORY_NOT_READY";
         }
@@ -2044,7 +2048,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             return "RECEIVED_AT_MISSING";
         }
         Instant now = Instant.now();
-        Instant exchangeNow = now.plusMillis(gateway.exchangeTimeOffsetMillis(runtime.credential.getRunMode()));
+        Instant exchangeNow = now.plusMillis(gateway.exchangeTimeOffsetMillis(credential.getRunMode()));
         if (!MarketEventFreshness.isFresh(snapshot.eventTime(), snapshot.receivedAt(), now, exchangeNow,
             Math.max(1, properties.getMarket().getMaxEventAgeMillis()))) {
             return "STALE_EVENT";
@@ -2957,7 +2961,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                     long strategyEvaluationStartedAt = System.nanoTime();
                     boolean entryMarketDataRequired = plugin.requiresEntryMarketData(paramsSnapshot);
                     String entryMarketDataBlockReason = entryMarketDataRequired
-                        ? entryMaMarketBlockReason(runtime, decisionMaSnapshot) : null;
+                        ? entryMaMarketBlockReason(credential, decisionMaSnapshot) : null;
                     EntryMarketData entryMarketData = !entryMarketDataRequired
                         ? EntryMarketData.ready(Map.of()).withTelemetry(decisionTelemetry)
                         : entryMarketDataBlockReason == null
