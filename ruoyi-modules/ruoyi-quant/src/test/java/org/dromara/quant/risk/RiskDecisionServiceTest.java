@@ -93,13 +93,9 @@ class RiskDecisionServiceTest {
         financeBounds.sort(java.time.LocalDateTime::compareTo);
         tradeBounds.sort(java.time.LocalDateTime::compareTo);
         assertEquals(2, financeBounds.size(), "finance SQL=" + financeQuery.getValue().getSqlSegment()
-            + ", params=" + financeQuery.getValue().getParamNameValuePairs().entrySet().stream()
-                .map(entry -> entry.getKey() + "=" + entry.getValue() + " (" + entry.getValue().getClass().getName() + ")")
-                .toList());
+            + ", params=" + financeQuery.getValue().getParamNameValuePairs());
         assertEquals(2, tradeBounds.size(), "trade SQL=" + tradeQuery.getValue().getSqlSegment()
-            + ", params=" + tradeQuery.getValue().getParamNameValuePairs().entrySet().stream()
-                .map(entry -> entry.getKey() + "=" + entry.getValue() + " (" + entry.getValue().getClass().getName() + ")")
-                .toList());
+            + ", params=" + tradeQuery.getValue().getParamNameValuePairs());
         assertEquals(java.time.LocalTime.of(16, 0), financeBounds.get(0).toLocalTime(),
             "Shanghai midnight must map to 16:00 UTC on the previous day");
         assertEquals(financeBounds.get(0), tradeBounds.get(0));
