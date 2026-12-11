@@ -65,6 +65,11 @@ jobs:
           REDIS_PASSWORD: ci-only-not-a-secret
           MYBATIS_ENCRYPTOR_PASSWORD: ci-only-not-a-secret
           QUANT_SECURITY_SECRET_KEY: ci-only-not-a-secret
+          SA_TOKEN_JWT_SECRET_KEY: ci-only-not-a-secret
+          SNAIL_AI_CRYPTO_KEY: 0123456789abcdef0123456789abcdef
+          SNAIL_AI_CRYPTO_IV: fedcba9876543210fedcba9876543210
+          SNAIL_AI_MINIO_ACCESS_KEY: ci-minio
+          SNAIL_AI_MINIO_SECRET_KEY: ci-only-not-a-secret
           MONITOR_USERNAME: ci-monitor
           MONITOR_PASSWORD: ci-only-not-a-secret
           SNAILAI_DB_USERNAME: ci
