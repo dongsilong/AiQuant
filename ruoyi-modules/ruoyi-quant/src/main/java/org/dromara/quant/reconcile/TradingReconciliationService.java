@@ -899,6 +899,7 @@ public class TradingReconciliationService {
                 if (openCapacityMapper != null && openCapacityMapper.lockCredential(credential.getId()).isEmpty()) {
                     throw new IllegalStateException("无法锁定凭证以获取交易对持仓快照");
                 }
+                lockLivePositionWriter(credential);
                 if (snapshotFence != null) {
                     snapshotFence.ensure(credential.getId());
                     LocalDateTime previous = snapshotFence.lockAndRead(credential.getId());
