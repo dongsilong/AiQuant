@@ -163,6 +163,7 @@
                         <configuration>
                             <testIncludes>
                                 <testInclude>**/TradeCycleProjectionMySqlIntegrationTest.java</testInclude>
+                                <testInclude>**/QuantLiveDefaultsTest.java</testInclude>
                                 <testInclude>**/QuantOrderMapperTest.java</testInclude>
                                 <testInclude>**/QuantOrderFillCoverageMySqlIntegrationTest.java</testInclude>
                                 <testInclude>**/TradeCycleProjectionServiceTest.java</testInclude>
