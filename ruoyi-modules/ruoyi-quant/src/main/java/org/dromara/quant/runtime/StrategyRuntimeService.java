@@ -7748,7 +7748,10 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                     interrupted |= awaitTaskWithLeaseRenewal(runtime, exitTask);
                     awaitedExitTask = exitTask;
                 } catch (java.util.concurrent.CancellationException ex) {
-                    log.error("平仓任务被提前取消，暂不释放租约 instanceId={}", runtime.instance.getId());
+                    synchronized (runtime) {
+                        runtime.closed = true;
+                    }
+                    log.error("平仓任务被提前取消，保留租约直至自然过期 instanceId={}", runtime.instance.getId());
                     if (interrupted) {
                         Thread.currentThread().interrupt();
                     }
@@ -7760,7 +7763,10 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                     interrupted |= awaitTaskWithLeaseRenewal(runtime, protectionTask);
                     awaitedProtectionTask = protectionTask;
                 } catch (java.util.concurrent.CancellationException ex) {
-                    log.error("保护任务被提前取消，暂不释放租约 instanceId={}", runtime.instance.getId());
+                    synchronized (runtime) {
+                        runtime.closed = true;
+                    }
+                    log.error("保护任务被提前取消，保留租约直至自然过期 instanceId={}", runtime.instance.getId());
                     if (interrupted) {
                         Thread.currentThread().interrupt();
                     }
@@ -7772,19 +7778,24 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                     interrupted |= awaitTaskWithLeaseRenewal(runtime, entryProtectionCleanupTask);
                     awaitedEntryProtectionCleanupTask = entryProtectionCleanupTask;
                 } catch (java.util.concurrent.CancellationException ex) {
-                    log.error("开仓前保护清理任务被提前取消，暂不释放租约 instanceId={}", runtime.instance.getId());
+                    synchronized (runtime) {
+                        runtime.closed = true;
+                    }
+                    log.error("开仓前保护清理任务被提前取消，保留租约直至自然过期 instanceId={}", runtime.instance.getId());
                     if (interrupted) {
                         Thread.currentThread().interrupt();
                     }
                     return;
                 }
             }
+            boolean drained;
             synchronized (runtime) {
                 boolean untrackedTask = runtime.protectionSyncing.get() && runtime.protectionTask == null
                     || runtime.exitCoordinating.get() && runtime.exitTask == null
                     || runtime.entryProtectionCleanupRunning && runtime.entryProtectionCleanupTask == null;
                 if (untrackedTask) {
-                    log.error("Runtime 关闭时存在无法追踪的保护/退出任务，保留租约 instanceId={} protectionSyncing={} exitCoordinating={} cleanupRunning={}",
+                    runtime.closed = true;
+                    log.error("Runtime 关闭时存在无法追踪的保护/退出任务，保留租约直至自然过期 instanceId={} protectionSyncing={} exitCoordinating={} cleanupRunning={}",
                         runtime.instance.getId(), runtime.protectionSyncing.get(), runtime.exitCoordinating.get(),
                         runtime.entryProtectionCleanupRunning);
                     if (interrupted) {
@@ -7792,13 +7803,29 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                     }
                     return;
                 }
-                if (runtime.protectionTask == awaitedProtectionTask
+                drained = runtime.protectionTask == awaitedProtectionTask
                     && runtime.exitTask == awaitedExitTask
                     && runtime.entryProtectionCleanupTask == awaitedEntryProtectionCleanupTask
                     && !runtime.protectionSyncing.get() && !runtime.exitCoordinating.get()
-                    && !runtime.entryProtectionCleanupRunning) {
+                    && !runtime.entryProtectionCleanupRunning && !runtime.reconciling.get();
+                if (drained) {
                     runtime.closed = true;
-                    break;
+                    if (runtime.position != null && !runtime.hardStopConfirmed) {
+                        log.error("Runtime 关闭时持仓硬止损未确认，保留租约直至自然过期 instanceId={} positionId={} cycle={}",
+                            runtime.instance.getId(), runtime.position.getId(),
+                            runtime.state == null ? null : runtime.state.getPositionCycleKey());
+                        if (interrupted) {
+                            Thread.currentThread().interrupt();
+                        }
+                        return;
+                    }
+                }
+            }
+            if (!drained) {
+                try {
+                    Thread.sleep(50L);
+                } catch (InterruptedException ex) {
+                    interrupted = true;
                 }
             }
         }
