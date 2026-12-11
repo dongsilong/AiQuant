@@ -17,6 +17,18 @@ class BinanceGatewayAdapterTest {
     }
 
     @Test
+    void preservesSdkDecimalValuesOnlyWhenDoubleConversionIsExact() {
+        assertEquals(0.1d, BinanceGatewayAdapter.exactSdkDecimal(new java.math.BigDecimal("0.1"), "数量"));
+        assertEquals(0.00000123d, BinanceGatewayAdapter.exactSdkDecimal(new java.math.BigDecimal("0.00000123"), "价格"));
+        assertThrows(IllegalArgumentException.class,
+            () -> BinanceGatewayAdapter.exactSdkDecimal(new java.math.BigDecimal("9007199254740993"), "数量"));
+        assertThrows(IllegalArgumentException.class,
+            () -> BinanceGatewayAdapter.exactSdkDecimal(new java.math.BigDecimal("0.123456789012345678"), "保护触发价格"));
+        assertThrows(IllegalArgumentException.class,
+            () -> BinanceGatewayAdapter.exactSdkDecimal(new java.math.BigDecimal("1E-400"), "数量"));
+    }
+
+    @Test
     void preservesMissingAlgoBooleanMetadataInsteadOfInventingFalse() {
         var adapter = new BinanceGatewayAdapter(new org.dromara.quant.config.QuantProperties());
         var missing = new QueryAllAlgoOrdersResponseInner();
