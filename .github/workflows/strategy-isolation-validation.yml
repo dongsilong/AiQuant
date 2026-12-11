@@ -1897,4 +1897,15 @@ jobs:
           test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.hedge.service.QuantStrategyHedgeCloseFactVerifierTest.xml &&
           test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.hedge.service.QuantStrategyHedgeCloseSettlementCoordinatorTest.xml &&
           test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.hedge.service.DualHedgeEntryRoundFactoryTest.xml &&
-          test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.hedge.service.QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest.xml
+          test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.hedge.service.QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest.xml &&
+          test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.reconcile.LiveUserStreamLeaseMySqlIntegrationTest.xml &&
+          grep -q 'name="expiredLeaseTakeoverWaitsForPositionWriterTransactionAndFencesOldEpoch"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.reconcile.LiveUserStreamLeaseMySqlIntegrationTest.xml &&
+          ! grep -q '<skipped' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.reconcile.LiveUserStreamLeaseMySqlIntegrationTest.xml &&
+          ! grep -q '<failure' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.reconcile.LiveUserStreamLeaseMySqlIntegrationTest.xml &&
+          test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.reconcile.LiveUserStreamLeaseServiceTest.xml &&
+          grep -q 'name="lockCurrentEpochRequiresDatabaseToConfirmExactUnexpiredEpoch"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.reconcile.LiveUserStreamLeaseServiceTest.xml &&
+          test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.reconcile.LivePositionRefreshSchedulerTest.xml &&
+          grep -q 'name="nonOwnerSkipsLiveRefresh"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.reconcile.LivePositionRefreshSchedulerTest.xml &&
+          test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.reconcile.TradingReconciliationTransactionTest.xml &&
+          grep -q 'name="verifiedSnapshotAdvancesWatermarkWithinDatabaseTransaction"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.reconcile.TradingReconciliationTransactionTest.xml &&
+          grep -q 'name="symbolSnapshotOnlyZerosThatSymbolsLocalPositions"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.reconcile.TradingReconciliationTransactionTest.xml
