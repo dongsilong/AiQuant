@@ -3017,6 +3017,16 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                             accountSnapshot = new EntryAccountSnapshot(null, null, leverage, marginMode, ex);
                         }
                     }
+                    EntryBindingSnapshot bindingSnapshot = EntryBindingSnapshot.notRequired(strategySymbol.getId());
+                    if (evaluation.signal().isPresent() && strategySymbol.getId() != null) {
+                        try {
+                            QuantStrategySymbol latestBinding = strategySymbolMapper.selectById(strategySymbol.getId());
+                            bindingSnapshot = new EntryBindingSnapshot(strategySymbol.getId(), true, latestBinding != null,
+                                latestBinding != null && !Boolean.FALSE.equals(latestBinding.getRuntimeEnabled()), null);
+                        } catch (RuntimeException ex) {
+                            bindingSnapshot = new EntryBindingSnapshot(strategySymbol.getId(), true, false, false, ex);
+                        }
+                    }
                     synchronized (runtime) {
                         if (runtime.closed || runtime.latestDecisionMarketEvent != event || runtime.params != params
                             || runtime.plugin != plugin || runtime.strategy != strategy || runtime.credential != credential
@@ -3029,7 +3039,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                             return;
                         }
                         evaluateEntryLocked(runtime, context, decisionMaSnapshot, evaluation, strategyEvaluationStartedAt,
-                            fillProjectionReady, exposureSnapshot, accountSnapshot);
+                            fillProjectionReady, exposureSnapshot, accountSnapshot, bindingSnapshot);
                     }
                 } catch (RuntimeException ex) {
                     log.warn("策略插件开仓信号计算或派单任务失败 instanceId={} symbol={} errorType={}",
@@ -3067,7 +3077,8 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
     /** 开仓准入与派单仍由 Runtime 锁和派单锁保护；插件信号已在锁外计算。 */
     private void evaluateEntryLocked(ActiveRuntime runtime, StrategyContext context, EntryMaSnapshot decisionMaSnapshot,
                                      EntryEvaluation evaluation, long strategyEvaluationStartedAt, boolean fillProjectionReady,
-                                     EntryExposureSnapshot exposureSnapshot, EntryAccountSnapshot accountSnapshot) {
+                                     EntryExposureSnapshot exposureSnapshot, EntryAccountSnapshot accountSnapshot,
+                                     EntryBindingSnapshot bindingSnapshot) {
         if (runtime.closed) {
             return;
         }
@@ -3278,27 +3289,24 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             logEntryDecision(runtime, context, "ENTRY_PROTECTION_PROOF_CHANGED", "开仓前保护清理证明已失效");
             return;
         }
-        // 开仓前重新读取持久化开关，避免其他节点/监督周期尚未刷新缓存时沿用旧状态。
-        // 查询失败时必须 fail closed；不能因数据库暂时不可读而放行新开仓。
-        // 生产 Runtime 必须有持久化绑定 ID；无 ID 仅用于单元测试/内部构造上下文，不能查询 null 主键并误判为绑定不存在。
-        Long persistedBindingId = runtime.strategySymbol.getId();
-        if (persistedBindingId != null) {
-            QuantStrategySymbol latestBinding;
-            try {
-                latestBinding = strategySymbolMapper.selectById(persistedBindingId);
-            } catch (RuntimeException ex) {
+        // 持久化交易对开关已在 Runtime 锁外读取；这里仅应用同一绑定 ID 的查询结果。
+        if (bindingSnapshot.checked()) {
+            if (bindingSnapshot.failure() != null) {
                 log.warn("开仓暂停：无法核实交易对运行开关 instanceId={} strategySymbolId={} errorType={}",
-                    runtime.instance.getId(), persistedBindingId, ex.getClass().getSimpleName());
+                    runtime.instance.getId(), bindingSnapshot.bindingId(), bindingSnapshot.failure().getClass().getSimpleName());
                 return;
             }
-            if (latestBinding == null || Boolean.FALSE.equals(latestBinding.getRuntimeEnabled())) {
+            if (!Objects.equals(runtime.strategySymbol.getId(), bindingSnapshot.bindingId())) {
+                return;
+            }
+            if (!bindingSnapshot.exists() || !bindingSnapshot.runtimeEnabled()) {
                 runtime.runtimeEnabled = false;
                 runtime.strategySymbol.setRuntimeEnabled(false);
                 logEntryDecision(runtime, context, "SYMBOL_RUNTIME_DISABLED", "数据库中的交易对运行开关已关闭或绑定已不存在");
                 return;
             }
             runtime.runtimeEnabled = true;
-            runtime.strategySymbol.setRuntimeEnabled(latestBinding.getRuntimeEnabled());
+            runtime.strategySymbol.setRuntimeEnabled(true);
         }
 
         // 仅在开仓前置条件满足后占用本根 K 线；余额或持仓条件暂不满足时允许后续行情重新评估。
@@ -7444,6 +7452,13 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                                         Integer leverage, String marginMode, RuntimeException failure) {
         private static EntryAccountSnapshot notRequired(Integer leverage, String marginMode) {
             return new EntryAccountSnapshot(null, null, leverage, marginMode, null);
+        }
+    }
+
+    private record EntryBindingSnapshot(Long bindingId, boolean checked, boolean exists,
+                                         boolean runtimeEnabled, RuntimeException failure) {
+        private static EntryBindingSnapshot notRequired(Long bindingId) {
+            return new EntryBindingSnapshot(bindingId, false, true, true, null);
         }
     }
 
