@@ -3513,11 +3513,19 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             latest = stateService.findByInstance(runtime.instance.getId());
         } catch (RuntimeException readFailure) {
             failure.addSuppressed(readFailure);
-            log.error("OPEN_PENDING 保存结果无法核实，保留 Runtime 派单门禁 instanceId={} idempotencyKey={}",
+            synchronized (runtime) {
+                // 尚未发送订单，但状态保存结果不可核实；用内存 OPEN_PENDING 阻止后续开仓，交由恢复流程核验。
+                runtime.state = dispatch.state();
+                runtime.positionFactsReady = false;
+                runtime.positionReconciliationBlockReason = "PENDING_STATE_RESULT_UNKNOWN";
+                runtime.openDispatchInProgress = false;
+            }
+            log.error("OPEN_PENDING 保存结果无法核实，保留恢复门禁 instanceId={} idempotencyKey={}",
                 runtime.instance.getId(), dispatch.idempotencyKey(), failure);
             recordTradeDecision(runtime, dispatch.context(), "OPEN", dispatch.direction(), dispatch.quantity(), dispatch.margin(),
                 dispatch.idempotencyKey(), "UNKNOWN", "PENDING_STATE_RESULT_UNKNOWN",
                 org.dromara.quant.decision.TradeDecisionLogService.safeReason(failure), null, false, dispatch.decisionTelemetry(), true);
+            requestReconciliation(runtime);
             return;
         }
 
