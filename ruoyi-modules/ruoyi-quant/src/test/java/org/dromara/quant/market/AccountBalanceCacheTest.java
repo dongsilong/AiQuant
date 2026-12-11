@@ -193,4 +193,23 @@ class AccountBalanceCacheTest {
         cache.refresh(1L).get(2, TimeUnit.SECONDS);
         assertThrows(OpenCapacityService.CapacityBlockedException.class, () -> cache.requireSnapshot(1L));
     }
+
+    @Test
+    void snapshotViewReadsBalanceAndVersionMetadataTogether() throws Exception {
+        when(capacity.balanceCoverage(1L)).thenReturn(Set.of());
+        when(gateway.queryAccountFresh(credential)).thenReturn(account());
+        var cache = new AccountBalanceCache(gateway, capacity);
+        cache.begin(1L, credential, () -> true);
+        cache.refresh(1L).get(2, TimeUnit.SECONDS);
+
+        var view = cache.requireSnapshotView(1L);
+        assertSame(cache.requireSnapshot(1L), view.snapshot());
+        assertTrue(view.snapshotAtNanos() > 0);
+        assertEquals(0, view.revision());
+        assertEquals(0, view.generation());
+
+        cache.onEvent(1L, new ExchangeGateway.UserDataEvent("ACCOUNT_UPDATE", Instant.now(), "{}"));
+        assertThrows(OpenCapacityService.CapacityBlockedException.class, () -> cache.requireSnapshotView(1L));
+    }
+
 }
