@@ -1240,6 +1240,9 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             QuantStrategyPositionState reconciledExpectedState = null;
             QuantPosition reconciledExpectedPosition = null;
             PositionDecreaseSnapshot partialDecreaseSnapshot = null;
+            PositionDecreaseSnapshot fullDecreaseSnapshot = null;
+            Instant closeCandleBlockTime = null;
+            boolean flatSnapshotIncomplete = false;
             CloseNotification partialCloseNotification = null;
             CloseNotification fullCloseNotification = null;
             synchronized (runtime) {
@@ -1300,21 +1303,21 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                     // 清理失败时改用 protectionCleanupPending 独立阻断开新仓，不再锁住 state。
                     // 先持久化本次确认空仓所在 K 线的封锁，再清理保护单或释放恢复状态。
                     // 全账户快照可能已把状态标记为待封锁，而运行时本地尚无旧持仓对象。
-                    blockCloseCandle(runtime, runtime.lastEvaluatedKlineOpenTime);
+                    closeCandleBlockTime = runtime.lastEvaluatedKlineOpenTime;
                     boolean flatPositionConfirmed = "PAPER".equalsIgnoreCase(runtime.credential.getRunMode())
                         || snapshots != null && snapshots.stream().allMatch(snapshot -> snapshot != null
                             && runtime.symbol.getSymbol().equalsIgnoreCase(snapshot.symbol())
                             && snapshot.quantity() != null && snapshot.quantity().signum() == 0);
                     if (!flatPositionConfirmed) {
+                        flatSnapshotIncomplete = true;
                         runtime.protectionCleanupPending = true;
                         runtime.positionReconciliationBlockReason = "EXCHANGE_FLAT_SNAPSHOT_INCOMPLETE";
                         runtime.nextReconcileAt = System.currentTimeMillis() + 5_000L;
                         log.warn("交易所空仓快照不完整，保留策略恢复状态并等待重试 instanceId={} symbol={} state={}",
                             runtime.instance.getId(), runtime.symbol.getSymbol(), runtime.state.getStatus());
-                        return;
-                    }
-                    if (previousPosition != null) {
-                        recordPositionDecrease(runtime, previousPosition, previousPosition.getQuantity(), "交易所保护单或外部操作导致持仓关闭，具体触发原因待确认");
+                    } else if (previousPosition != null) {
+                        fullDecreaseSnapshot = snapshotPositionDecrease(runtime, previousPosition, previousPosition.getQuantity(),
+                            BigDecimal.ZERO, "交易所保护单或外部操作导致持仓关闭，具体触发原因待确认");
                         BigDecimal closePrice = runtime.currentPrice() != null ? runtime.currentPrice() : previousPosition.getMarkPrice();
                         BigDecimal profitRate = leveragedReturnRate(runtime, previousPosition.getPositionSide(), closePrice, previousPosition.getEntryPrice());
                         BigDecimal profitAmount = calculateProfitAmount(previousPosition.getPositionSide(), closePrice, previousPosition.getEntryPrice(),
@@ -1322,7 +1325,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                         fullCloseNotification = snapshotCloseNotification(runtime, previousPosition.getPositionSide(), previousPosition.getQuantity(),
                             previousPosition.getEntryPrice(), closePrice, profitAmount, null, "EXCHANGE_PROTECTION_OR_EXTERNAL",
                             "交易所保护单/外部操作导致持仓关闭，经 REST 对账确认");
-                    } else if (runtime.state.getPositionQty() != null && runtime.state.getPositionQty().signum() > 0
+                    } else if (flatPositionConfirmed && runtime.state.getPositionQty() != null && runtime.state.getPositionQty().signum() > 0
                         && runtime.state.getEntryPrice() != null && runtime.state.getDirection() != null) {
                         BigDecimal closePrice = runtime.currentPrice() != null ? runtime.currentPrice() : runtime.state.getEntryPrice();
                         BigDecimal qty = runtime.state.getPositionQty();
@@ -1332,13 +1335,23 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                             runtime.state.getEntryPrice(), closePrice, profitAmount, null, "EXCHANGE_PROTECTION_OR_EXTERNAL",
                             "策略恢复时经账户快照确认持仓已关闭");
                     }
-                    cleanupExpectedState = runtime.state;
-                    cleanupExpectedPositionId = cleanupExpectedState.getPositionId();
-                    cleanupExpectedCycleKey = cleanupExpectedState.getPositionCycleKey();
+                    if (flatPositionConfirmed) {
+                        cleanupExpectedState = runtime.state;
+                        cleanupExpectedPositionId = cleanupExpectedState.getPositionId();
+                        cleanupExpectedCycleKey = cleanupExpectedState.getPositionCycleKey();
+                    }
                 }
             }
             if (partialDecreaseSnapshot != null) {
                 publishPositionDecrease(runtime, partialDecreaseSnapshot);
+            }
+            if (fullDecreaseSnapshot != null) {
+                publishPositionDecrease(runtime, fullDecreaseSnapshot);
+            } else if (closeCandleBlockTime != null) {
+                blockCloseCandle(runtime, closeCandleBlockTime);
+            }
+            if (flatSnapshotIncomplete) {
+                return;
             }
             if (partialCloseNotification != null) {
                 publishCloseNotification(partialCloseNotification);
