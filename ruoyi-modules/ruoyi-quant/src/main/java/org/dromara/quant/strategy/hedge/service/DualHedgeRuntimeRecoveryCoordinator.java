@@ -59,6 +59,13 @@ public class DualHedgeRuntimeRecoveryCoordinator {
 
 
     /**
+     * 返回仍有未完成轮次的实例，供公共 Runtime 在进程重启后重新发现保护责任。
+     */
+    public Set<Long> unresolvedInstanceIds() {
+        return roundService.findUnresolvedInstanceIds();
+    }
+
+    /**
      * 持仓监督周期入口：只管理已确认OPEN的腿，不依赖COMPUTE租约，也不创建新开仓。
      * 平仓结算后重新读取轮次，避免使用过期的腿状态。
      */
