@@ -2969,8 +2969,8 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                                 runtime.instance.getId(), runtime.symbol.getSymbol(), ex);
                         }
                     }
-                    EntryExposureSnapshot exposureSnapshot = EntryExposureSnapshot.notRequired();
                     Integer maxOpenCount = strategy.getMaxOpenCount();
+                    EntryExposureSnapshot exposureSnapshot = EntryExposureSnapshot.notRequired(maxOpenCount);
                     if (evaluation.signal().isPresent() && maxOpenCount != null && maxOpenCount > 0) {
                         try {
                             Long openCount = runtimeLedgerMapper.countStrategyExposures(strategy.getId(), credential.getId());
@@ -2986,14 +2986,17 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                                         runtime.instance.getId(), strategy.getId(), credential.getId(), ex.getMessage());
                                 }
                             }
-                            exposureSnapshot = new EntryExposureSnapshot(openCount, exposures, false);
+                            exposureSnapshot = new EntryExposureSnapshot(maxOpenCount, openCount, exposures, false);
                         } catch (org.springframework.dao.DataAccessException ex) {
-                            exposureSnapshot = new EntryExposureSnapshot(null, null, true);
+                            exposureSnapshot = new EntryExposureSnapshot(maxOpenCount, null, null, true);
                         }
                     }
                     synchronized (runtime) {
                         if (runtime.closed || runtime.latestDecisionMarketEvent != event || runtime.params != params
                             || runtime.plugin != plugin || runtime.strategy != strategy || runtime.credential != credential) {
+                            return;
+                        }
+                        if (!Objects.equals(runtime.strategy.getMaxOpenCount(), exposureSnapshot.maxOpenCount())) {
                             return;
                         }
                         evaluateEntryLocked(runtime, context, decisionMaSnapshot, evaluation, strategyEvaluationStartedAt,
@@ -3101,7 +3104,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             return;
         }
 
-        Integer maxOpenCount = runtime.strategy.getMaxOpenCount();
+        Integer maxOpenCount = exposureSnapshot.maxOpenCount();
         if (maxOpenCount != null && maxOpenCount > 0) {
             if (exposureSnapshot.unavailable()) {
                 // 持仓事实不可读时必须停止本次开仓，不能因数据库暂时不可读而放行交易。
@@ -7409,9 +7412,9 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
         }
     }
 
-    private record EntryExposureSnapshot(Long openCount, List<Map<String, Object>> exposures, boolean unavailable) {
-        private static EntryExposureSnapshot notRequired() {
-            return new EntryExposureSnapshot(null, null, false);
+    private record EntryExposureSnapshot(Integer maxOpenCount, Long openCount, List<Map<String, Object>> exposures, boolean unavailable) {
+        private static EntryExposureSnapshot notRequired(Integer maxOpenCount) {
+            return new EntryExposureSnapshot(maxOpenCount, null, null, false);
         }
     }
 
