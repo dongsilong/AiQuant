@@ -6,7 +6,7 @@ import com.baomidou.mybatisplus.core.incrementer.DefaultIdentifierGenerator;
 import com.baomidou.mybatisplus.core.toolkit.GlobalConfigUtils;
 import org.apache.ibatis.builder.xml.XMLMapperBuilder;
 import org.apache.ibatis.mapping.Environment;
-import org.apache.ibatis.session.SqlSessionFactoryBuilder;
+import com.baomidou.mybatisplus.core.MybatisSqlSessionFactoryBuilder;
 import org.dromara.quant.execution.OpenPositionCommand;
 import org.dromara.quant.execution.TradingPreparationService;
 import org.dromara.quant.exchange.ExchangeGateway;
@@ -142,7 +142,7 @@ class QuantStrategyHedgeOpeningTransactionMySqlIntegrationTest {
             }
         }
 
-        var sessionFactory = new SqlSessionFactoryBuilder().build(configuration);
+        var sessionFactory = new MybatisSqlSessionFactoryBuilder().build(configuration);
         var session = new SqlSessionTemplate(sessionFactory);
         var capacityMapper = session.getMapper(OpenCapacityMapper.class);
         var roundMapper = session.getMapper(QuantStrategyHedgeRoundMapper.class);
