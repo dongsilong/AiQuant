@@ -65,9 +65,10 @@ class DualHedgeEntryRoundFactoryTest {
     @Test
     void sameInstanceSymbolAndKlineProduceStableRoundIdentity() {
         when(balances.requireSnapshotView(3L)).thenReturn(balanceView(new BigDecimal("10000"), 1L));
+        when(positions.requireSnapshotView(3L)).thenReturn(positionView(1L));
         when(rounds.create(any())).thenAnswer(call -> call.getArgument(0));
 
-        var first = factory.create(strategy(), instance(), strategySymbol(), signal(), Map.of());
+        var first = factory.create(strategy(), instance(), strategySymbol(), prepared(), signal(), Map.of());
         var second = factory.create(strategy(), instance(), strategySymbol(), signal(), Map.of());
 
         assertEquals(first.getHedgeRoundKey(), second.getHedgeRoundKey());
@@ -81,6 +82,7 @@ class DualHedgeEntryRoundFactoryTest {
     @Test
     void missingEquityDoesNotFallBackToWalletOrAvailableBalance() {
         when(balances.requireSnapshotView(3L)).thenReturn(balanceView(null, 1L));
+        when(positions.requireSnapshotView(3L)).thenReturn(positionView(1L));
 
         assertThrows(IllegalStateException.class,
             () -> factory.create(strategy(), instance(), strategySymbol(), signal(), Map.of()));
@@ -102,6 +104,18 @@ class DualHedgeEntryRoundFactoryTest {
         verifyNoInteractions(balances, rounds);
     }
 
+
+    @Test
+    void changedPositionSnapshotDuringRoundConstructionRejectsPersistence() {
+        var original = positionView(1L);
+        var changed = positionView(2L);
+        when(balances.requireSnapshotView(3L)).thenReturn(balanceView(new BigDecimal("10000"), 1L));
+        when(positions.requireSnapshotView(3L)).thenReturn(original, changed);
+
+        assertThrows(IllegalStateException.class,
+            () -> factory.create(strategy(), instance(), strategySymbol(), prepared(), signal(), Map.of()));
+        verifyNoInteractions(rounds);
+    }
 
     @Test
     void changedBalanceSnapshotDuringRoundConstructionRejectsPersistence() {
