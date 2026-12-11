@@ -391,6 +391,52 @@ public class LiveOrderDispatcher {
     }
 
     /**
+     * 仅在完整交易所证据确认双腿 CLOSE 未产生任何成交后，原子终结 LIVE 票据和执行记录。
+     * 持仓周期、持仓腿和当前 EXIT_PENDING 意图必须与派发前不可变意图一致。
+     */
+    public boolean verifiedCloseNotExecuted(Long credentialId, String symbol, String key, String clientOrderId,
+                                             Long instanceId, Long positionId, String legKey, String positionCycleKey,
+                                             java.util.function.BooleanSupplier finalizeExecution) {
+        if (credentialId == null || credentialId <= 0 || symbol == null || symbol.isBlank()
+            || key == null || key.isBlank() || clientOrderId == null || clientOrderId.isBlank()
+            || instanceId == null || positionId == null || positionId <= 0
+            || !java.util.Set.of("LONG", "SHORT").contains(legKey)
+            || positionCycleKey == null || positionCycleKey.isBlank() || positionCycleKey.length() > 36
+            || finalizeExecution == null) {
+            throw new IllegalArgumentException("缺少双腿平仓未执行证明的精确持仓身份");
+        }
+        String normalizedSymbol = symbol.toUpperCase(Locale.ROOT);
+        return Boolean.TRUE.equals(transaction.execute(status -> {
+            int updated = mapper.markCloseNotExecuted(credentialId, normalizedSymbol, key, clientOrderId,
+                instanceId, positionId, legKey, positionCycleKey);
+            if (updated == 1) {
+                if (mapper.release(credentialId, normalizedSymbol, key) != 1) {
+                    throw new IllegalStateException("已核实 CLOSE 未执行，但 LIVE 账户交易对锁未能安全释放");
+                }
+            } else {
+                String ticketStatus = mapper.closeNotExecutedTicketStatus(credentialId, normalizedSymbol, key,
+                    clientOrderId, instanceId, positionId, legKey, positionCycleKey);
+                if (!"VERIFIED_NOT_EXECUTED".equalsIgnoreCase(ticketStatus)) {
+                    return false;
+                }
+                java.util.Map<String, Object> active = mapper.activeDispatch(credentialId, normalizedSymbol);
+                if (active != null && key.equals(stringValue(active, "dispatchKey"))) {
+                    if (mapper.release(credentialId, normalizedSymbol, key) != 1) {
+                        throw new IllegalStateException("已终结 CLOSE 未执行票据，但残留账户交易对锁无法释放");
+                    }
+                } else if (active != null) {
+                    return false;
+                }
+            }
+            if (!finalizeExecution.getAsBoolean()) {
+                status.setRollbackOnly();
+                return false;
+            }
+            return true;
+        }));
+    }
+
+    /**
      * Called ONLY after querying the exact Binance order and durably reconciling
      * the local order ledger. Legacy (pre-migration) orders have no ticket.
      * Never release on an absent/ambiguous exchange response.
