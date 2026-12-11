@@ -5,6 +5,8 @@ import tools.jackson.databind.SerializationContext;
 import tools.jackson.databind.annotation.JacksonStdImpl;
 import tools.jackson.databind.ser.jdk.NumberSerializer;
 
+import java.math.BigInteger;
+
 /**
  * 超出 JS 最大最小值 处理
  *
@@ -25,6 +27,8 @@ public class BigNumberSerializer extends NumberSerializer {
      * JavaScript 最小安全整数。
      */
     private static final long MIN_SAFE_INTEGER = -9007199254740991L;
+    private static final BigInteger MAX_SAFE_BIG_INTEGER = BigInteger.valueOf(MAX_SAFE_INTEGER);
+    private static final BigInteger MIN_SAFE_BIG_INTEGER = BigInteger.valueOf(MIN_SAFE_INTEGER);
 
     /**
      * 构造大数字序列化器。
@@ -44,8 +48,18 @@ public class BigNumberSerializer extends NumberSerializer {
      */
     @Override
     public void serialize(Number value, JsonGenerator gen, SerializationContext provider) {
-        // 超出范围 序列化为字符串
-        if (value.longValue() >= MIN_SAFE_INTEGER && value.longValue() <= MAX_SAFE_INTEGER) {
+        // BigInteger 不能先转 long 判断，否则超大整数可能回绕到安全范围。
+        if (value instanceof BigInteger bigInteger) {
+            if (bigInteger.compareTo(MIN_SAFE_BIG_INTEGER) >= 0 && bigInteger.compareTo(MAX_SAFE_BIG_INTEGER) <= 0) {
+                super.serialize(value, gen, provider);
+            } else {
+                gen.writeString(value.toString());
+            }
+            return;
+        }
+        // Long 等整数类型可直接按安全整数边界判断。
+        long integerValue = value.longValue();
+        if (integerValue >= MIN_SAFE_INTEGER && integerValue <= MAX_SAFE_INTEGER) {
             super.serialize(value, gen, provider);
         } else {
             gen.writeString(value.toString());
