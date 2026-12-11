@@ -2925,19 +2925,19 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         if (!runtime.entryEvaluationPending.compareAndSet(false, true)) {
             return;
         }
-        StrategyPlugin plugin = runtime.plugin;
-        Map<String, Object> params = runtime.params;
-        ExchangeGateway.MarketEvent event = runtime.latestDecisionMarketEvent;
-        long strategyEvaluationStartedAt = System.nanoTime();
-        boolean entryMarketDataRequired = plugin.requiresEntryMarketData(params);
-        String entryMarketDataBlockReason = entryMarketDataRequired
-            ? entryMaMarketBlockReason(runtime, decisionMaSnapshot) : null;
-        EntryMarketData entryMarketData = !entryMarketDataRequired
-            ? EntryMarketData.ready(Map.of()).withTelemetry(decisionTelemetry)
-            : entryMarketDataBlockReason == null
-                ? EntryMarketData.ready(Map.of("ma5", decisionMaSnapshot.ma5(), "ma7", decisionMaSnapshot.ma7())).withTelemetry(decisionTelemetry)
-                : EntryMarketData.unavailable(entryMarketDataBlockReason).withTelemetry(decisionTelemetry);
         try {
+            StrategyPlugin plugin = runtime.plugin;
+            Map<String, Object> params = runtime.params;
+            ExchangeGateway.MarketEvent event = runtime.latestDecisionMarketEvent;
+            long strategyEvaluationStartedAt = System.nanoTime();
+            boolean entryMarketDataRequired = plugin.requiresEntryMarketData(params);
+            String entryMarketDataBlockReason = entryMarketDataRequired
+                ? entryMaMarketBlockReason(runtime, decisionMaSnapshot) : null;
+            EntryMarketData entryMarketData = !entryMarketDataRequired
+                ? EntryMarketData.ready(Map.of()).withTelemetry(decisionTelemetry)
+                : entryMarketDataBlockReason == null
+                    ? EntryMarketData.ready(Map.of("ma5", decisionMaSnapshot.ma5(), "ma7", decisionMaSnapshot.ma7())).withTelemetry(decisionTelemetry)
+                    : EntryMarketData.unavailable(entryMarketDataBlockReason).withTelemetry(decisionTelemetry);
             entryEvaluationExecutor.execute(() -> {
                 RLock distributedLock = null;
                 boolean distributedLockAcquired = false;
@@ -2975,9 +2975,18 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                         distributedLock.unlock();
                     }
                     runtime.entryEvaluationPending.set(false);
-                    ExchangeGateway.MarketEvent latestEvent = runtime.latestDecisionMarketEvent;
-                    if (!runtime.closed && latestEvent != null && latestEvent != event) {
-                        onMarketEvent(runtime, latestEvent);
+                    synchronized (runtime) {
+                        ExchangeGateway.MarketEvent latestEvent = runtime.latestDecisionMarketEvent;
+                        if (!runtime.closed && latestEvent != null && latestEvent != event
+                            && marketEventFreshnessFailure(runtime, latestEvent) == null) {
+                            try {
+                                // 事件已在行情入口更新过 Runtime 状态；只重跑决策，不重复消费/回写旧事件。
+                                evaluate(runtime, latestEvent, System.nanoTime(), -1L, -1L);
+                            } catch (RuntimeException ex) {
+                                log.warn("最新行情事件补充开仓评估失败 instanceId={} symbol={} errorType={}",
+                                    runtime.instance.getId(), runtime.symbol.getSymbol(), ex.getClass().getSimpleName(), ex);
+                            }
+                        }
                     }
                 }
             });
