@@ -135,6 +135,8 @@ public class TradingReconciliationService {
     private final FinancialEventSyncCursorService incomeSyncCursorService;
     @Autowired(required = false)
     private LivePositionFreshness positionFreshness;
+    @Autowired(required = false)
+    private LiveUserStreamLeaseService liveUserStreamLeaseService;
     @Autowired
     private LivePositionSnapshotFenceMapper snapshotFence;
     /**
@@ -560,6 +562,7 @@ public class TradingReconciliationService {
                 if (openCapacityMapper != null && openCapacityMapper.lockCredential(credential.getId()).isEmpty()) {
                     throw new IllegalStateException("无法锁定凭证以执行持仓快照对账");
                 }
+                lockLivePositionWriter(credential);
                 if (snapshotFence != null) {
                     snapshotFence.ensure(credential.getId());
                     LocalDateTime previous = snapshotFence.lockAndRead(credential.getId());
@@ -596,6 +599,16 @@ public class TradingReconciliationService {
         long openPositionCount = positions.stream().filter(p -> p.quantity() != null && p.quantity().signum() != 0).count();
         log.info("账户级持仓快照已提交 credentialId={} runMode={} generation={} trigger={} snapshotCount={} openPositionCount={} elapsedMs={}", credential.getId(), credential.getRunMode(),
             eventGeneration, trigger, positions.size(), openPositionCount, java.time.Duration.between(fetchStartedAt, LocalDateTime.now(java.time.ZoneId.of("Asia/Shanghai"))).toMillis());
+    }
+
+
+    private void lockLivePositionWriter(QuantCredential credential) {
+        if ("LIVE".equalsIgnoreCase(credential.getRunMode())) {
+            if (liveUserStreamLeaseService == null) {
+                throw new IllegalStateException("LIVE 持仓快照缺少用户数据流租约校验服务");
+            }
+            liveUserStreamLeaseService.lockCurrentEpoch(credential.getId());
+        }
     }
 
     private long positionGeneration(Long credentialId) {

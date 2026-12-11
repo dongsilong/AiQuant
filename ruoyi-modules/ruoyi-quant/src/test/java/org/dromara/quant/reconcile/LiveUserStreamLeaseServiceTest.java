@@ -33,4 +33,27 @@ class LiveUserStreamLeaseServiceTest {
         assertTrue(service.owns(7L, 13L));
         verify(mapper, times(2)).ensure(eq(7L), anyString(), eq(75));
     }
+    @Test
+    void currentLeaseOwnershipRequiresLocallyAcquiredEpoch() {
+        var mapper = mock(LiveUserStreamLeaseMapper.class);
+        var service = new LiveUserStreamLeaseService(mapper);
+
+        assertFalse(service.ownsCurrentLease(7L));
+        assertThrows(IllegalStateException.class, () -> service.lockCurrentEpoch(7L));
+        verifyNoInteractions(mapper);
+    }
+
+    @Test
+    void lockCurrentEpochRequiresDatabaseToConfirmExactUnexpiredEpoch() {
+        var mapper = mock(LiveUserStreamLeaseMapper.class);
+        when(mapper.acquireOrRenew(eq(7L), anyString(), eq(75))).thenReturn(1);
+        when(mapper.currentEpoch(eq(7L), anyString())).thenReturn(12L);
+        when(mapper.lockOwnedEpoch(eq(7L), anyString(), eq(12L))).thenReturn(12L, null);
+        var service = new LiveUserStreamLeaseService(mapper);
+
+        assertEquals(12L, service.acquire(7L, 75));
+        assertDoesNotThrow(() -> service.lockCurrentEpoch(7L));
+        assertThrows(IllegalStateException.class, () -> service.lockCurrentEpoch(7L));
+    }
+
 }

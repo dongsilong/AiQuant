@@ -57,6 +57,28 @@ public class LiveUserStreamLeaseService {
         }
     }
 
+
+    /** Return whether this process still owns its locally acquired, unexpired account epoch. */
+    public boolean ownsCurrentLease(Long credentialId) {
+        Long epoch = credentialId == null ? null : acquiredEpochs.get(credentialId);
+        return epoch != null && mapper.ownsEpoch(credentialId, ownerToken, epoch) == 1;
+    }
+
+    /**
+     * Lock and validate the current account lease until the caller's transaction completes.
+     * Must be called inside the same transaction that writes LIVE position facts.
+     */
+    public void lockCurrentEpoch(Long credentialId) {
+        Long epoch = credentialId == null ? null : acquiredEpochs.get(credentialId);
+        if (epoch == null) {
+            throw new IllegalStateException("当前节点未持有 LIVE 用户数据流租约");
+        }
+        Long lockedEpoch = mapper.lockOwnedEpoch(credentialId, ownerToken, epoch);
+        if (lockedEpoch == null || !epoch.equals(lockedEpoch)) {
+            throw new IllegalStateException("当前节点已不再持有该 LIVE 用户数据流租约版本");
+        }
+    }
+
     /** Release this process's active epoch and its database lease. */
     public void release(Long credentialId) {
         acquiredEpochs.remove(credentialId);

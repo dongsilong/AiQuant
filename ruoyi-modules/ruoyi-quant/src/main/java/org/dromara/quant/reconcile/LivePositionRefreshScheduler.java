@@ -21,6 +21,7 @@ import org.springframework.stereotype.Component;
 public class LivePositionRefreshScheduler {
     private final QuantCredentialMapper credentials;
     private final TradingReconciliationService reconciliation;
+    private final LiveUserStreamLeaseService leaseService;
 
     /**
      * 定期触发活动 LIVE 账户的持仓事实刷新。
@@ -29,6 +30,10 @@ public class LivePositionRefreshScheduler {
     public void refresh() {
         for (QuantCredential credential : credentials.selectList(new LambdaQueryWrapper<QuantCredential>().eq(QuantCredential::getStatus, "0"))) {
             if (!"LIVE".equalsIgnoreCase(credential.getRunMode())) {
+                continue;
+            }
+            if (!leaseService.ownsCurrentLease(credential.getId())) {
+                log.debug("当前节点未持有 LIVE 用户数据流租约，跳过持仓心跳 credentialId={}", credential.getId());
                 continue;
             }
             try {

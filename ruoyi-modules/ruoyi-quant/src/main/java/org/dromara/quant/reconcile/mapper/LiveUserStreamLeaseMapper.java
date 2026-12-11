@@ -29,5 +29,7 @@ public interface LiveUserStreamLeaseMapper {
 
     long ownsEpoch(@Param("id") Long id, @Param("owner") String owner, @Param("epoch") long epoch);
 
+    Long lockOwnedEpoch(@Param("id") Long id, @Param("owner") String owner, @Param("epoch") long epoch);
+
     int release(@Param("id") Long id, @Param("owner") String owner);
 }
