@@ -4631,7 +4631,6 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
             state.setUnsafeRecovery(false);
             runtime.openDispatchInProgress = true;
         }
-        stateService.resetClosedMaximumReturnRate(runtime.instance.getId());
         runtime.lastProtectionTarget = null;
         runtime.partialOpenProtectionVerified = false;
         runtime.maximumReturnRatePersistencePending = false;
