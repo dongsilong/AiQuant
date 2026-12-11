@@ -147,7 +147,9 @@ public class HedgeProtectionCleanupRecoveryService {
     }
 
     private static boolean sameClosedCycle(QuantStrategyPositionState expected, QuantStrategyPositionState actual) {
-        return actual != null && Objects.equals(expected.getId(), actual.getId())
+        return expected.getPositionId() != null
+            && expected.getPositionCycleKey() != null && !expected.getPositionCycleKey().isBlank()
+            && actual != null && Objects.equals(expected.getId(), actual.getId())
             && "CLOSED".equals(actual.getStatus())
             && actual.getPositionQty() != null && actual.getPositionQty().signum() == 0
             && actual.getPendingAction() == null
