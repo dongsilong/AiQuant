@@ -23,7 +23,12 @@ public class ApiDecryptProperties {
     private String headerFlag = "encrypt-key";
 
     /**
-     * 响应加密公钥
+     * 是否启用响应加密；默认关闭，避免要求浏览器持有 RSA 私钥。
+     */
+    private boolean responseEnabled = false;
+
+    /**
+     * 响应加密公钥，仅 responseEnabled=true 时需要。
      */
     private String publicKey;
 
