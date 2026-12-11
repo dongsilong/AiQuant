@@ -65,18 +65,20 @@ public class DualHedgeProtectionCoordinator {
     /**
      * 为单条已确认OPEN的持仓腿协调硬止损，供DEGRADED轮次继续管理剩余持仓使用。
      */
-    public boolean ensureHardStop(Long roundId, String legKey, boolean live) {
+    public boolean ensureHardStop(Long roundId, String legKey) {
         if (roundId == null || !("LONG".equals(legKey) || "SHORT".equals(legKey))) {
             throw new IllegalArgumentException("双向单腿保护缺少有效轮次或持仓腿");
-        }
-        if (!live) {
-            throw new IllegalArgumentException("双向交易所硬止损协调仅接受 TESTNET/LIVE 交易所模式");
         }
 
         DualHedgeProtectionPositionResolver.ProtectionPosition facts =
             positionResolver.requireProtectionPosition(roundId, legKey);
         QuantPosition position = facts.position();
         try {
+            QuantCredential credential = executionApplicationService.requireCredential(position.getCredentialId());
+            String runMode = credential == null ? null : credential.getRunMode();
+            if (!("TESTNET".equalsIgnoreCase(runMode) || "LIVE".equalsIgnoreCase(runMode))) {
+                throw new IllegalArgumentException("双向交易所硬止损协调仅接受 TESTNET/LIVE 交易所模式");
+            }
             protectionOrderService.ensureMarginHardStop(
                 position.getCredentialId(), position, facts.marginLossRatio(), true);
             if (!protectionOrderService.isHardStopWorking(position.getCredentialId(), position)) {
