@@ -22,6 +22,17 @@ class DualHedgeRuntimeRecoveryCoordinatorTest {
         new DualHedgeRuntimeRecoveryCoordinator(executions, rounds, recovery, settlement, protection, admission);
 
     @Test
+    void exposesPersistedUnresolvedInstancesForRuntimeRestartDiscovery() {
+        when(rounds.findUnresolvedInstanceIds()).thenReturn(java.util.Set.of(7L, 8L));
+
+        org.junit.jupiter.api.Assertions.assertEquals(java.util.Set.of(7L, 8L),
+            coordinator.unresolvedInstanceIds());
+
+        verify(rounds).findUnresolvedInstanceIds();
+        verifyNoMoreInteractions(rounds);
+    }
+
+    @Test
     void degradedRoundProtectsOnlyTheRemainingOpenLeg() {
         QuantStrategyHedgeRound round = round("DEGRADED", "CLOSED", "OPEN");
         when(rounds.findUnfinishedByInstance(7L)).thenReturn(List.of(round), List.of(round));
