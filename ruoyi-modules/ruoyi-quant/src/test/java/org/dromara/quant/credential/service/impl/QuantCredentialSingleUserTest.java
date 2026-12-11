@@ -43,6 +43,44 @@ class QuantCredentialSingleUserTest {
     }
 
     @Test
+    void updateKeepsPersistedOwnerInsteadOfRequestOwner() {
+        var mapper = org.mockito.Mockito.mock(org.dromara.quant.credential.mapper.QuantCredentialMapper.class);
+        var gateway = org.mockito.Mockito.mock(org.dromara.quant.exchange.ExchangeGateway.class);
+        var runtime = org.mockito.Mockito.mock(org.dromara.quant.runtime.StrategyRuntimeService.class);
+        var properties = new org.dromara.quant.config.QuantProperties();
+        var current = new org.dromara.quant.credential.domain.QuantCredential();
+        current.setId(1L);
+        current.setUserId(123L);
+        current.setRunMode("PAPER");
+        current.setStatus("0");
+        var requestEntity = new org.dromara.quant.credential.domain.QuantCredential();
+        requestEntity.setId(1L);
+        requestEntity.setUserId(999L);
+        requestEntity.setRunMode("PAPER");
+        var bo = new org.dromara.quant.credential.domain.bo.QuantCredentialBo();
+        bo.setId(1L);
+        bo.setUserId(999L);
+        bo.setRunMode("PAPER");
+        when(mapper.selectById(1L)).thenReturn(current);
+
+        try (var login = org.mockito.Mockito.mockStatic(org.dromara.common.satoken.utils.LoginHelper.class);
+             var mapping = org.mockito.Mockito.mockStatic(org.dromara.common.core.utils.MapstructUtils.class)) {
+            login.when(org.dromara.common.satoken.utils.LoginHelper::getUserId).thenReturn(123L);
+            login.when(() -> org.dromara.common.satoken.utils.LoginHelper.isSuperAdmin(123L)).thenReturn(false);
+            mapping.when(() -> org.dromara.common.core.utils.MapstructUtils.convert(bo,
+                org.dromara.quant.credential.domain.QuantCredential.class)).thenReturn(requestEntity);
+
+            var service = new QuantCredentialServiceImpl(mapper, gateway, runtime, properties);
+            service.updateByBo(bo);
+
+            var updated = org.mockito.ArgumentCaptor.forClass(org.dromara.quant.credential.domain.QuantCredential.class);
+            verify(mapper).updateById(updated.capture());
+            assertEquals(123L, updated.getValue().getUserId());
+            verify(runtime, never()).invalidateCredentialAcrossNodes(1L);
+        }
+    }
+
+    @Test
     void ordinaryEditCannotSubmitCredentialOwner() throws Exception {
         Null constraint = org.dromara.quant.credential.domain.bo.QuantCredentialBo.class.getDeclaredField("userId").getAnnotation(Null.class);
         assertNotNull(constraint);
