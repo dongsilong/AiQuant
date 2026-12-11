@@ -1,6 +1,8 @@
 package org.dromara.quant.credential.service.impl;
 
 import org.dromara.common.core.exception.ServiceException;
+import org.dromara.common.core.validate.EditGroup;
+import jakarta.validation.constraints.Null;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -38,6 +40,13 @@ class QuantCredentialSingleUserTest {
         assertDoesNotThrow(() -> QuantCredentialServiceImpl.validateSingleBoundUser(12L));
         assertThrows(ServiceException.class, () -> QuantCredentialServiceImpl.validateSingleBoundUser(null));
         assertThrows(ServiceException.class, () -> QuantCredentialServiceImpl.validateSingleBoundUser(0L));
+    }
+
+    @Test
+    void ordinaryEditCannotSubmitCredentialOwner() throws Exception {
+        Null constraint = org.dromara.quant.credential.domain.bo.QuantCredentialBo.class.getDeclaredField("userId").getAnnotation(Null.class);
+        assertNotNull(constraint);
+        assertArrayEquals(new Class<?>[]{EditGroup.class}, constraint.groups());
     }
 
     @Test
