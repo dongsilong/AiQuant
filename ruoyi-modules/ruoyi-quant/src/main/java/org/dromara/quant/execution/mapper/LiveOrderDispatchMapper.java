@@ -92,6 +92,16 @@ public interface LiveOrderDispatchMapper {
     String notExecutedTicketStatus(@Param("credentialId") Long credentialId, @Param("symbol") String symbol,
                                    @Param("key") String key, @Param("clientOrderId") String clientOrderId, @Param("instanceId") Long instanceId);
 
+    int markCloseNotExecuted(@Param("credentialId") Long credentialId, @Param("symbol") String symbol,
+                             @Param("key") String key, @Param("clientOrderId") String clientOrderId,
+                             @Param("instanceId") Long instanceId, @Param("positionId") Long positionId,
+                             @Param("legKey") String legKey, @Param("positionCycleKey") String positionCycleKey);
+
+    String closeNotExecutedTicketStatus(@Param("credentialId") Long credentialId, @Param("symbol") String symbol,
+                                        @Param("key") String key, @Param("clientOrderId") String clientOrderId,
+                                        @Param("instanceId") Long instanceId, @Param("positionId") Long positionId,
+                                        @Param("legKey") String legKey, @Param("positionCycleKey") String positionCycleKey);
+
     int recoverVerified(@Param("credentialId") Long credentialId, @Param("symbol") String symbol, @Param("key") String key, @Param("clientOrderId") String clientOrderId, @Param(
         "orderId") Long orderId);
 
