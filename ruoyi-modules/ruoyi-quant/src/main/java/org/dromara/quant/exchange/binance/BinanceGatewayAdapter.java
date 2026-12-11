@@ -179,6 +179,22 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
     }
 
     /**
+     * Binance Java SDK 12.1.1 exposes order decimals as Double. Refuse values
+     * that cannot survive that boundary exactly instead of silently changing
+     * the submitted quantity or trigger/limit price.
+     */
+    static double exactSdkDecimal(BigDecimal value, String field) {
+        if (value == null) {
+            throw new IllegalArgumentException("Binance订单" + field + "不能为空");
+        }
+        double converted = value.doubleValue();
+        if (!Double.isFinite(converted) || BigDecimal.valueOf(converted).compareTo(value.stripTrailingZeros()) != 0) {
+            throw new IllegalArgumentException("Binance Java SDK无法无损表达订单" + field + "，拒绝发送精度不一致的订单");
+        }
+        return converted;
+    }
+
+    /**
      * 把交易所时间戳转换为 Instant。
      */
     private static Instant instant(Long value) {
@@ -1877,12 +1893,12 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
         Side side = Side.fromValue(request.side().toUpperCase());
         OrderType type = OrderType.fromValue(request.type().toUpperCase());
         NewOrderRequest order =
-            new NewOrderRequest().symbol(request.symbol()).side(side).type(type).quantity(request.quantity().doubleValue()).newClientOrderId(request.clientOrderId()).newOrderRespType(NewOrderRespType.RESULT);
+            new NewOrderRequest().symbol(request.symbol()).side(side).type(type).quantity(exactSdkDecimal(request.quantity(), "数量")).newClientOrderId(request.clientOrderId()).newOrderRespType(NewOrderRespType.RESULT);
         if (request.positionSide() != null && !request.positionSide().isBlank()) {
             order.positionSide(request.positionSide().toUpperCase());
         }
         if (request.price() != null) {
-            order.price(request.price().doubleValue());
+            order.price(exactSdkDecimal(request.price(), "价格"));
         }
         if (request.reduceOnly() && !hedgePositionSide(request.positionSide())) {
             order.reduceOnly(ReduceOnly.TRUE);
@@ -1957,7 +1973,7 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
             default -> throw new IllegalArgumentException("不支持的保护单触发价格类型: " + request.workingType());
         };
         NewAlgoOrderRequest algo =
-            new NewAlgoOrderRequest().algoType(AlgoType.CONDITIONAL).symbol(request.symbol()).side(Side.fromValue(request.side().toUpperCase())).type(OrderType.fromValue((request.orderType() == null ? "STOP_MARKET" : request.orderType()).toUpperCase())).quantity(request.quantity().doubleValue()).triggerPrice(request.stopPrice().doubleValue()).workingType(workingType).clientAlgoId(request.clientOrderId());
+            new NewAlgoOrderRequest().algoType(AlgoType.CONDITIONAL).symbol(request.symbol()).side(Side.fromValue(request.side().toUpperCase())).type(OrderType.fromValue((request.orderType() == null ? "STOP_MARKET" : request.orderType()).toUpperCase())).quantity(exactSdkDecimal(request.quantity(), "数量")).triggerPrice(exactSdkDecimal(request.stopPrice(), "保护触发价格")).workingType(workingType).clientAlgoId(request.clientOrderId());
         boolean hedgeSide = hedgePositionSide(request.positionSide());
         if (request.positionSide() != null && !request.positionSide().isBlank()) {
             algo.positionSide(request.positionSide().toUpperCase());
