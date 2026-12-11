@@ -105,6 +105,13 @@ services:
       SERVER_PORT: 8080
       SNAIL_JOB_PORT: 28080
       SNAIL_AI_PORT: 38080
+      DB_USERNAME: ${DB_USERNAME:?DB_USERNAME must be set}
+      DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD must be set}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD must be set}
+      MYBATIS_ENCRYPTOR_PASSWORD: ${MYBATIS_ENCRYPTOR_PASSWORD:?MYBATIS_ENCRYPTOR_PASSWORD must be set}
+      QUANT_SECURITY_SECRET_KEY: ${QUANT_SECURITY_SECRET_KEY:?QUANT_SECURITY_SECRET_KEY must be set}
+      MONITOR_USERNAME: ${MONITOR_USERNAME:?MONITOR_USERNAME must be set}
+      MONITOR_PASSWORD: ${MONITOR_PASSWORD:?MONITOR_PASSWORD must be set}
     volumes:
       # 配置文件
       - /docker/server1/logs/:/ruoyi/server/logs/
@@ -122,6 +129,13 @@ services:
       SERVER_PORT: 8081
       SNAIL_JOB_PORT: 28081
       SNAIL_AI_PORT: 38081
+      DB_USERNAME: ${DB_USERNAME:?DB_USERNAME must be set}
+      DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD must be set}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD must be set}
+      MYBATIS_ENCRYPTOR_PASSWORD: ${MYBATIS_ENCRYPTOR_PASSWORD:?MYBATIS_ENCRYPTOR_PASSWORD must be set}
+      QUANT_SECURITY_SECRET_KEY: ${QUANT_SECURITY_SECRET_KEY:?QUANT_SECURITY_SECRET_KEY must be set}
+      MONITOR_USERNAME: ${MONITOR_USERNAME:?MONITOR_USERNAME must be set}
+      MONITOR_PASSWORD: ${MONITOR_PASSWORD:?MONITOR_PASSWORD must be set}
     volumes:
       # 配置文件
       - /docker/server2/logs/:/ruoyi/server/logs/
@@ -136,6 +150,8 @@ services:
     environment:
       # 时区上海
       TZ: Asia/Shanghai
+      MONITOR_USERNAME: ${MONITOR_USERNAME:?MONITOR_USERNAME must be set}
+      MONITOR_PASSWORD: ${MONITOR_PASSWORD:?MONITOR_PASSWORD must be set}
     volumes:
       # 配置文件
       - /docker/monitor/logs/:/ruoyi/monitor/logs
@@ -148,6 +164,10 @@ services:
     environment:
       # 时区上海
       TZ: Asia/Shanghai
+      SNAILJOB_DB_USERNAME: ${SNAILJOB_DB_USERNAME:?SNAILJOB_DB_USERNAME must be set}
+      SNAILJOB_DB_PASSWORD: ${SNAILJOB_DB_PASSWORD:?SNAILJOB_DB_PASSWORD must be set}
+      MONITOR_USERNAME: ${MONITOR_USERNAME:?MONITOR_USERNAME must be set}
+      MONITOR_PASSWORD: ${MONITOR_PASSWORD:?MONITOR_PASSWORD must be set}
     ports:
       - "8800:8800"
       - "17888:17888"
@@ -162,6 +182,10 @@ services:
     environment:
       # 时区上海
       TZ: Asia/Shanghai
+      SNAILAI_DB_USERNAME: ${SNAILAI_DB_USERNAME:?SNAILAI_DB_USERNAME must be set}
+      SNAILAI_DB_PASSWORD: ${SNAILAI_DB_PASSWORD:?SNAILAI_DB_PASSWORD must be set}
+      MONITOR_USERNAME: ${MONITOR_USERNAME:?MONITOR_USERNAME must be set}
+      MONITOR_PASSWORD: ${MONITOR_PASSWORD:?MONITOR_PASSWORD must be set}
       # Docling 与 PaddleOCR 服务需单独部署；host 网络模式下默认通过宿主机端口访问
       SNAIL_AI_RAG_DOCLING_ENABLED: ${SNAIL_AI_RAG_DOCLING_ENABLED:-true}
       SNAIL_AI_RAG_DOCLING_URL: ${SNAIL_AI_RAG_DOCLING_URL:-http://127.0.0.1:5100}
