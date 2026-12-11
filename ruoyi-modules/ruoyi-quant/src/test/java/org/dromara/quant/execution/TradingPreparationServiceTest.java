@@ -59,6 +59,19 @@ class TradingPreparationServiceTest {
     }
 
     @Test
+    void stalePreparedTokenIsRejectedAfterAccountPreparationInvalidation() throws Exception {
+        ready();
+        service.request(1L, testnet, "BTCUSDT", 10, "ISOLATED", null).get(2, TimeUnit.SECONDS);
+        var prepared = service.requireReady(1L, "BTCUSDT", 10, "ISOLATED");
+
+        service.requireCurrent(1L, "BTCUSDT", prepared);
+        service.invalidate(1L);
+
+        assertThrows(OpenCapacityService.CapacityBlockedException.class,
+            () -> service.requireCurrent(1L, "BTCUSDT", prepared));
+    }
+
+    @Test
     void positionModeLookupIsSharedAcrossSymbolsForSameAccount() throws Exception {
         ready();
         var first = service.request(1L, testnet, "BTCUSDT", 10, "ISOLATED", null);
