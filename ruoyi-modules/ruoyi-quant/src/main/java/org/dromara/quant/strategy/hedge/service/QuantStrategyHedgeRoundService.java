@@ -63,6 +63,11 @@ public class QuantStrategyHedgeRoundService {
         return instanceId == null ? java.util.List.of() : mapper.findUnfinishedByInstance(instanceId);
     }
 
+    /** 从持久化轮次发现仍需保护/恢复的实例，不依赖本地Runtime上下文缓存。 */
+    public Set<Long> findUnresolvedInstanceIds() {
+        return Set.copyOf(mapper.findUnresolvedInstanceIds());
+    }
+
     @Transactional(rollbackFor = Exception.class)
     public QuantStrategyHedgeRound create(QuantStrategyHedgeRound round) {
         if (round == null || round.getHedgeRoundKey() == null || round.getHedgeRoundKey().isBlank()
