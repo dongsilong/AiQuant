@@ -3543,9 +3543,19 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         synchronized (runtime) {
             completion = completePendingOpenDispatchLocked(dispatch, outcome, fillFacts);
         }
-        if (completion != null && completion.exitCheck() != null) {
-            ExitCheck exitCheck = completion.exitCheck();
-            evaluateExit(runtime, exitCheck.context(), false, exitCheck.state(), exitCheck.positionId(), exitCheck.cycleKey());
+        if (completion != null) {
+            if (completion.exitCheck() != null) {
+                ExitCheck exitCheck = completion.exitCheck();
+                evaluateExit(runtime, exitCheck.context(), false, exitCheck.state(), exitCheck.positionId(), exitCheck.cycleKey());
+            }
+            synchronized (runtime) {
+                if (runtime.state == completion.state() && runtime.position != null
+                    && Objects.equals(runtime.position.getId(), completion.positionId())
+                    && Objects.equals(runtime.state.getPositionCycleKey(), completion.cycleKey())
+                    && !runtime.exitCoordinating.get()) {
+                    syncPluginProtections(runtime, completion.openedContext());
+                }
+            }
         }
         OpenNotification notification = completion == null ? null : completion.notification();
         if (notification != null) {
@@ -3884,10 +3894,8 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                 ? new ExitCheck(openedContext, state, runtime.position.getId(), state.getPositionCycleKey()) : null;
             log.info("实时策略开仓 instanceId={} symbol={} direction={} price={} quantity={} reason={}", runtime.instance.getId(), runtime.symbol.getSymbol(), direction,
              context.currentPrice(), quantity, signal.reason());
-            if (!runtime.exitCoordinating.get()) {
-                syncPluginProtections(runtime, openedContext);   // 内部会 requestProtectionSync(runtime, true)
-            }
-            return new OpenCompletion(notification, exitCheck);
+            return new OpenCompletion(notification, exitCheck, openedContext, state, runtime.position.getId(),
+                state.getPositionCycleKey());
         } catch (RuntimeException ex) {
             QuantExecutionRecordStatus status = findExecutionStatus(runtime.credential.getId(), idempotencyKey);
             if (executionResult != null && executionResult.accepted()) {
@@ -8002,7 +8010,8 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
     private record ExitCheck(StrategyContext context, QuantStrategyPositionState state, Long positionId, String cycleKey) {
     }
 
-    private record OpenCompletion(OpenNotification notification, ExitCheck exitCheck) {
+    private record OpenCompletion(OpenNotification notification, ExitCheck exitCheck, StrategyContext openedContext,
+                                   QuantStrategyPositionState state, Long positionId, String cycleKey) {
     }
 
     private record OpenFillFacts(QuantPosition position, ExchangeGateway.OrderSnapshot filledOpen,
