@@ -2929,15 +2929,6 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             StrategyPlugin plugin = runtime.plugin;
             Map<String, Object> params = runtime.params;
             ExchangeGateway.MarketEvent event = runtime.latestDecisionMarketEvent;
-            long strategyEvaluationStartedAt = System.nanoTime();
-            boolean entryMarketDataRequired = plugin.requiresEntryMarketData(params);
-            String entryMarketDataBlockReason = entryMarketDataRequired
-                ? entryMaMarketBlockReason(runtime, decisionMaSnapshot) : null;
-            EntryMarketData entryMarketData = !entryMarketDataRequired
-                ? EntryMarketData.ready(Map.of()).withTelemetry(decisionTelemetry)
-                : entryMarketDataBlockReason == null
-                    ? EntryMarketData.ready(Map.of("ma5", decisionMaSnapshot.ma5(), "ma7", decisionMaSnapshot.ma7())).withTelemetry(decisionTelemetry)
-                    : EntryMarketData.unavailable(entryMarketDataBlockReason).withTelemetry(decisionTelemetry);
             entryEvaluationExecutor.execute(() -> {
                 RLock distributedLock = null;
                 boolean distributedLockAcquired = false;
@@ -2955,6 +2946,15 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                     if (!dispatchLockAcquired) {
                         return;
                     }
+                    long strategyEvaluationStartedAt = System.nanoTime();
+                    boolean entryMarketDataRequired = plugin.requiresEntryMarketData(params);
+                    String entryMarketDataBlockReason = entryMarketDataRequired
+                        ? entryMaMarketBlockReason(runtime, decisionMaSnapshot) : null;
+                    EntryMarketData entryMarketData = !entryMarketDataRequired
+                        ? EntryMarketData.ready(Map.of()).withTelemetry(decisionTelemetry)
+                        : entryMarketDataBlockReason == null
+                            ? EntryMarketData.ready(Map.of("ma5", decisionMaSnapshot.ma5(), "ma7", decisionMaSnapshot.ma7())).withTelemetry(decisionTelemetry)
+                            : EntryMarketData.unavailable(entryMarketDataBlockReason).withTelemetry(decisionTelemetry);
                     // 插件只接收事件、参数和行情快照；此处不持有 Runtime 状态锁。
                     EntryEvaluation evaluation = plugin.evaluateEntry(context, params, entryMarketData);
                     boolean fillProjectionReady = runtime.fillProjectionReady;
