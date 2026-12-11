@@ -7736,6 +7736,9 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
             }
         }
         boolean interrupted = awaitEntryDispatchWithLeaseRenewal(runtime);
+        // 已经进入行情回调且在 Runtime 锁外执行的 PAPER 标记盈亏也必须完成后才能关闭。
+        runtime.paperMarkPriceLock.lock();
+        runtime.paperMarkPriceLock.unlock();
         preparationService.release(runtime.credential.getId(), runtime.symbol.getSymbol());
 
         // OPEN 已在途时，派单完成会在释放 entryDispatchLock 前创建必要的退出/保护任务。
@@ -7812,11 +7815,27 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                     }
                     return;
                 }
+                boolean positionStatePersistencePending = runtime.extremaPersistencePending
+                    || runtime.maximumReturnRatePersistencePending;
+                boolean positionStatePersistenceRunning = runtime.extremaPersistenceRunning.get()
+                    || runtime.maximumReturnRatePersistenceRunning.get();
                 drained = runtime.protectionTask == awaitedProtectionTask
                     && runtime.exitTask == awaitedExitTask
                     && runtime.entryProtectionCleanupTask == awaitedEntryProtectionCleanupTask
-                    && !runtime.protectionSyncing.get() && !runtime.exitCoordinating.get()
-                    && !runtime.entryProtectionCleanupRunning && !runtime.reconciling.get();
+                    && !runtime.protectionSyncing.get() && !runtime.protectionRequested.get()
+                    && !runtime.dynamicProtectionRequested.get() && !runtime.exitCoordinating.get()
+                    && !runtime.entryProtectionCleanupRunning && !runtime.reconciling.get()
+                    && !positionStatePersistenceRunning && !positionStatePersistencePending;
+                if (!positionStatePersistenceRunning && positionStatePersistencePending) {
+                    runtime.closed = true;
+                    log.error("Runtime 关闭时持仓极值/最大回报率尚未成功持久化，保留租约直至自然过期 instanceId={} extremaPending={} maximumReturnRatePending={} stateRefreshRequired={}",
+                        runtime.instance.getId(), runtime.extremaPersistencePending, runtime.maximumReturnRatePersistencePending,
+                        runtime.stateRefreshRequired);
+                    if (interrupted) {
+                        Thread.currentThread().interrupt();
+                    }
+                    return;
+                }
                 if (drained) {
                     runtime.closed = true;
                     if (runtime.position != null && !runtime.hardStopConfirmed) {
