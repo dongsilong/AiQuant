@@ -62,8 +62,22 @@ class RiskDecisionServiceTest {
         config.setWhitelist(true);
         config.setDailyLossLimit(new BigDecimal("1000"));
         when(risks.selectOne(any())).thenReturn(config);
-        when(finance.selectList(any())).thenReturn(java.util.List.of());
-        when(trades.selectList(any())).thenReturn(java.util.List.of());
+        var financeParams = new java.util.concurrent.atomic.AtomicReference<java.util.Map<String, Object>>();
+        var financeSql = new java.util.concurrent.atomic.AtomicReference<String>();
+        var tradeParams = new java.util.concurrent.atomic.AtomicReference<java.util.Map<String, Object>>();
+        var tradeSql = new java.util.concurrent.atomic.AtomicReference<String>();
+        when(finance.selectList(any())).thenAnswer(invocation -> {
+            LambdaQueryWrapper<?> query = invocation.getArgument(0);
+            financeSql.set(query.getSqlSegment());
+            financeParams.set(new java.util.LinkedHashMap<>(query.getParamNameValuePairs()));
+            return java.util.List.of();
+        });
+        when(trades.selectList(any())).thenAnswer(invocation -> {
+            LambdaQueryWrapper<?> query = invocation.getArgument(0);
+            tradeSql.set(query.getSqlSegment());
+            tradeParams.set(new java.util.LinkedHashMap<>(query.getParamNameValuePairs()));
+            return java.util.List.of();
+        });
 
         var service = new RiskDecisionService(risks, mock(QuantPositionMapper.class),
             mock(QuantExecutionRecordMapper.class), trades, finance);
@@ -73,29 +87,27 @@ class RiskDecisionServiceTest {
 
         assertTrue(service.approveOpen(1L, "BTCUSDT", BigDecimal.TEN, "TESTNET"));
 
-        var financeQuery = org.mockito.ArgumentCaptor.forClass(LambdaQueryWrapper.class);
-        verify(finance).selectList(financeQuery.capture());
-        var tradeQuery = org.mockito.ArgumentCaptor.forClass(LambdaQueryWrapper.class);
-        verify(trades).selectList(tradeQuery.capture());
+        verify(finance).selectList(any());
+        verify(trades).selectList(any());
 
         java.util.List<java.time.LocalDateTime> financeBounds = new java.util.ArrayList<>();
-        for (Object value : financeQuery.getValue().getParamNameValuePairs().values()) {
+        for (Object value : financeParams.get().values()) {
             if (value instanceof java.time.LocalDateTime dateTime) {
                 financeBounds.add(dateTime);
             }
         }
         java.util.List<java.time.LocalDateTime> tradeBounds = new java.util.ArrayList<>();
-        for (Object value : tradeQuery.getValue().getParamNameValuePairs().values()) {
+        for (Object value : tradeParams.get().values()) {
             if (value instanceof java.time.LocalDateTime dateTime) {
                 tradeBounds.add(dateTime);
             }
         }
         financeBounds.sort(java.time.LocalDateTime::compareTo);
         tradeBounds.sort(java.time.LocalDateTime::compareTo);
-        assertEquals(2, financeBounds.size(), "finance SQL=" + financeQuery.getValue().getSqlSegment()
-            + ", params=" + financeQuery.getValue().getParamNameValuePairs());
-        assertEquals(2, tradeBounds.size(), "trade SQL=" + tradeQuery.getValue().getSqlSegment()
-            + ", params=" + tradeQuery.getValue().getParamNameValuePairs());
+        assertEquals(2, financeBounds.size(), "finance SQL=" + financeSql.get()
+            + ", params=" + financeParams.get());
+        assertEquals(2, tradeBounds.size(), "trade SQL=" + tradeSql.get()
+            + ", params=" + tradeParams.get());
         assertEquals(java.time.LocalTime.of(16, 0), financeBounds.get(0).toLocalTime(),
             "Shanghai midnight must map to 16:00 UTC on the previous day");
         assertEquals(financeBounds.get(0), tradeBounds.get(0));
