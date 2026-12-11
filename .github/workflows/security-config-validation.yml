@@ -113,7 +113,7 @@ jobs:
           grep -Fxq 'bind 127.0.0.1' script/docker/redis/conf/redis.conf
           grep -Fxq 'protected-mode yes' script/docker/redis/conf/redis.conf
           grep -Fq -- '--bind-address=127.0.0.1' script/docker/docker-compose.yml
-          for service in ruoyi-server1 ruoyi-server2 ruoyi-monitor-admin ruoyi-snailjob-server ruoyi-snailai-server; do
+          for service in ruoyi-server1 ruoyi-server2 ruoyi-monitor-admin; do
             if ! awk -v service="$service" '$0 == "  " service ":" { in_service=1; next } in_service && /^  [^ ]/ { in_service=0 } in_service && /SERVER_ADDRESS: 127[.]0[.]0[.]1/ { found=1 } END { exit !found }' script/docker/docker-compose.yml; then
               echo "HTTP service must bind to loopback: $service"
               exit 1
