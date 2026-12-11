@@ -46,7 +46,11 @@ class LiveSchemaStartupGuardTest {
         "quant_trade_ledger_recovery|credential_id|bigint|NO|<NULL>",
         "quant_trade_ledger_recovery|status|varchar(16)|NO|READY",
         "quant_trade_ledger_recovery|lease_until|datetime(3)|NO|<NULL>",
-        "quant_trade_ledger_recovery|updated_at|datetime(3)|NO|<NULL>");
+        "quant_trade_ledger_recovery|updated_at|datetime(3)|NO|<NULL>",
+        "quant_live_user_stream_lease|credential_id|bigint|NO|<NULL>",
+        "quant_live_user_stream_lease|owner_token|varchar(96)|NO|<NULL>",
+        "quant_live_user_stream_lease|lease_epoch|bigint|NO|1",
+        "quant_live_user_stream_lease|lease_until|datetime(6)|NO|<NULL>");
     private static final List<String> CORE_DEPENDENCY_INDEXES = List.of(
         "quant_risk_config|uk_quant_risk_credential|0|credential_id|BTREE|YES|0",
         "quant_strategy_symbol|uk_quant_strategy_symbol|0|strategy_id,symbol_id|BTREE|YES|0",
@@ -54,7 +58,8 @@ class LiveSchemaStartupGuardTest {
         "quant_trade_history_collection_lease|PRIMARY|0|credential_id,symbol|BTREE|YES|0",
         "quant_trade_history_collection_lease|idx_quant_trade_history_collection_lease_until|1|lease_until|BTREE|YES|0",
         "quant_trade_ledger_recovery|PRIMARY|0|credential_id|BTREE|YES|0",
-        "quant_trade_ledger_recovery|idx_quant_trade_ledger_recovery_lease|1|status,lease_until|BTREE|YES|0");
+        "quant_trade_ledger_recovery|idx_quant_trade_ledger_recovery_lease|1|status,lease_until|BTREE|YES|0",
+        "quant_live_user_stream_lease|PRIMARY|0|credential_id|BTREE|YES|0");
 
     private static void stubBaselineMetadata(LiveSchemaContractMapper mapper) {
         when(mapper.innodbTables()).thenReturn(List.of());
@@ -71,6 +76,26 @@ class LiveSchemaStartupGuardTest {
         when(mapper.tradeCycleGenerationIndexes()).thenReturn(List.of());
         when(mapper.coreDependencyColumns()).thenReturn(CORE_DEPENDENCY_COLUMNS);
         when(mapper.coreDependencyIndexes()).thenReturn(CORE_DEPENDENCY_INDEXES);
+    }
+
+    @Test
+    void refusesStartupWhenLiveUserStreamLeaseColumnContractDoesNotMatch() {
+        var mapper = mock(LiveSchemaContractMapper.class);
+        stubBaselineMetadata(mapper);
+        when(mapper.coreDependencyColumns()).thenReturn(CORE_DEPENDENCY_COLUMNS.stream()
+            .filter(column -> !column.startsWith("quant_live_user_stream_lease|lease_until|")).toList());
+        var error = assertThrows(IllegalStateException.class, new LiveSchemaStartupGuard(mapper)::verify);
+        assertTrue(error.getMessage().contains("quant_live_user_stream_lease|lease_until|datetime(6)|NO|<NULL>"));
+    }
+
+    @Test
+    void refusesStartupWhenLiveUserStreamLeasePrimaryKeyContractDoesNotMatch() {
+        var mapper = mock(LiveSchemaContractMapper.class);
+        stubBaselineMetadata(mapper);
+        when(mapper.coreDependencyIndexes()).thenReturn(CORE_DEPENDENCY_INDEXES.stream()
+            .filter(index -> !index.startsWith("quant_live_user_stream_lease|")).toList());
+        var error = assertThrows(IllegalStateException.class, new LiveSchemaStartupGuard(mapper)::verify);
+        assertTrue(error.getMessage().contains("quant_live_user_stream_lease|PRIMARY|0|credential_id|BTREE|YES|0"));
     }
 
     @Test

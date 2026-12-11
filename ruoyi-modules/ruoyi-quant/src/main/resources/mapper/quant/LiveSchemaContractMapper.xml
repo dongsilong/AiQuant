@@ -97,6 +97,9 @@ WHERE table_schema=DATABASE()
     OR (table_name='quant_trade_ledger_recovery' AND column_name IN (
       'credential_id','status','lease_until','updated_at'
     ))
+    OR (table_name='quant_live_user_stream_lease' AND column_name IN (
+      'credential_id','owner_token','lease_epoch','lease_until'
+    ))
   )
 ]]></select>
     <select id="coreDependencyIndexes" resultType="java.lang.String" timeout="3"><![CDATA[
@@ -111,6 +114,7 @@ WHERE table_schema=DATABASE()
     OR table_name='quant_symbol'
     OR table_name='quant_trade_history_collection_lease'
     OR table_name='quant_trade_ledger_recovery'
+    OR table_name='quant_live_user_stream_lease'
   )
 GROUP BY table_name,index_name,non_unique
 ]]></select>

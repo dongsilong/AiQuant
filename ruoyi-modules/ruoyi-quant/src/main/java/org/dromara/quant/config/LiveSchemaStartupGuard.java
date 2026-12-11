@@ -54,7 +54,11 @@ public class LiveSchemaStartupGuard implements ApplicationRunner {
         "quant_trade_ledger_recovery|credential_id|bigint|NO|<NULL>",
         "quant_trade_ledger_recovery|status|varchar(16)|NO|READY",
         "quant_trade_ledger_recovery|lease_until|datetime(3)|NO|<NULL>",
-        "quant_trade_ledger_recovery|updated_at|datetime(3)|NO|<NULL>");
+        "quant_trade_ledger_recovery|updated_at|datetime(3)|NO|<NULL>",
+        "quant_live_user_stream_lease|credential_id|bigint|NO|<NULL>",
+        "quant_live_user_stream_lease|owner_token|varchar(96)|NO|<NULL>",
+        "quant_live_user_stream_lease|lease_epoch|bigint|NO|1",
+        "quant_live_user_stream_lease|lease_until|datetime(6)|NO|<NULL>");
     private static final Set<String> CORE_DEPENDENCY_INDEXES = Set.of(
         "quant_risk_config|uk_quant_risk_credential|0|credential_id|BTREE|YES|0",
         "quant_strategy_symbol|uk_quant_strategy_symbol|0|strategy_id,symbol_id|BTREE|YES|0",
@@ -62,7 +66,8 @@ public class LiveSchemaStartupGuard implements ApplicationRunner {
         "quant_trade_history_collection_lease|PRIMARY|0|credential_id,symbol|BTREE|YES|0",
         "quant_trade_history_collection_lease|idx_quant_trade_history_collection_lease_until|1|lease_until|BTREE|YES|0",
         "quant_trade_ledger_recovery|PRIMARY|0|credential_id|BTREE|YES|0",
-        "quant_trade_ledger_recovery|idx_quant_trade_ledger_recovery_lease|1|status,lease_until|BTREE|YES|0");
+        "quant_trade_ledger_recovery|idx_quant_trade_ledger_recovery_lease|1|status,lease_until|BTREE|YES|0",
+        "quant_live_user_stream_lease|PRIMARY|0|credential_id|BTREE|YES|0");
 
     private static final Set<String> UNIQUE = Set.of("quant_strategy_runtime_lease|credential_id,symbol|0", "quant_strategy_entry_guard|credential_id,symbol,kline_open_time|0",
         "quant_execution_record|credential_id,idempotency_key|0", "quant_open_capacity|credential_id,idempotency_key|0", "quant_strategy_position_state|instance_id|0",
