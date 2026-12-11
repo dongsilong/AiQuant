@@ -13,6 +13,22 @@ SET confirmed_protection_step=GREATEST(COALESCE(confirmed_protection_step,0),#{s
     highest_step=GREATEST(COALESCE(highest_step,0),#{step}), updated_at=UTC_TIMESTAMP(6)
 WHERE instance_id=#{instanceId} AND leg_key=#{legKey}
   AND position_id=#{positionId} AND position_cycle_key=#{cycleKey} AND status <> 'CLOSED']]></update>
+    <update id="markProtectionCleanupPending" timeout="3"><![CDATA[UPDATE quant_strategy_position_state
+SET status='PROTECTION_CLEANUP', recovery_required=1, unsafe_recovery=1, updated_at=UTC_TIMESTAMP(6)
+WHERE instance_id=#{instanceId} AND leg_key=#{legKey}
+  AND position_id=#{positionId} AND position_cycle_key=#{cycleKey}
+  AND COALESCE(status,'') <> 'CLOSED']]></update>
+    <update id="closeProtectionCleanupCycle" timeout="3"><![CDATA[UPDATE quant_strategy_position_state
+SET status='CLOSED', position_qty=0, pending_action=NULL, pending_client_order_id=NULL,
+    pending_order_id=NULL, pending_order_time=NULL, pending_idempotency_key=NULL,
+    pending_not_found_confirmations=0, pending_target_quantity=NULL,
+    recovery_required=CASE WHEN #{cleaned} THEN 0 ELSE 1 END,
+    unsafe_recovery=CASE WHEN #{cleaned} THEN 0 ELSE 1 END,
+    updated_at=UTC_TIMESTAMP(6)
+WHERE instance_id=#{instanceId} AND leg_key=#{legKey}
+  AND position_id=#{positionId} AND position_cycle_key=#{cycleKey}
+  AND status='PROTECTION_CLEANUP' AND COALESCE(position_qty,0)=0
+  AND pending_action IS NULL]]></update>
     <update id="updateRecoveryRequired" timeout="3"><![CDATA[UPDATE quant_strategy_position_state
 SET recovery_required=#{required}, updated_at=UTC_TIMESTAMP(6)
 WHERE instance_id=#{instanceId} AND leg_key=#{legKey}
