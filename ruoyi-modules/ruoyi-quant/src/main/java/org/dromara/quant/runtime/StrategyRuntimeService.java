@@ -3548,13 +3548,9 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                 ExitCheck exitCheck = completion.exitCheck();
                 evaluateExit(runtime, exitCheck.context(), false, exitCheck.state(), exitCheck.positionId(), exitCheck.cycleKey());
             }
-            synchronized (runtime) {
-                if (runtime.state == completion.state() && runtime.position != null
-                    && Objects.equals(runtime.position.getId(), completion.positionId())
-                    && Objects.equals(runtime.state.getPositionCycleKey(), completion.cycleKey())
-                    && !runtime.exitCoordinating.get()) {
-                    syncPluginProtections(runtime, completion.openedContext());
-                }
+            if (!runtime.exitCoordinating.get()) {
+                syncPluginProtections(runtime, completion.openedContext(), completion.state(),
+                    completion.positionId(), completion.cycleKey());
             }
         }
         OpenNotification notification = completion == null ? null : completion.notification();
@@ -7596,20 +7592,49 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
      * 同步 StrategyPlugin 计算出的动态保护单。
      */
     private void syncPluginProtections(ActiveRuntime runtime, StrategyContext context) {
-        if (runtime.position == null || runtime.state == null || runtime.hasPendingAction()) {
-            return;
+        syncPluginProtections(runtime, context, null, null, null);
+    }
+
+    private void syncPluginProtections(ActiveRuntime runtime, StrategyContext context, QuantStrategyPositionState expectedState,
+                                       Long expectedPositionId, String expectedCycleKey) {
+        ProtectionEvaluationSnapshot snapshot;
+        synchronized (runtime) {
+            if (runtime.closed || runtime.position == null || runtime.state == null || runtime.hasPendingAction()
+                || expectedState != null && (runtime.state != expectedState || !Objects.equals(runtime.position.getId(), expectedPositionId)
+                    || !Objects.equals(runtime.state.getPositionCycleKey(), expectedCycleKey))
+                || runtime.position.getQuantity() == null || runtime.position.getQuantity().signum() <= 0) {
+                return;
+            }
+            Map<String, Object> params = new HashMap<>(frozenParams(runtime));
+            snapshot = new ProtectionEvaluationSnapshot(runtime.plugin, runtime.state, runtime.position.getId(),
+                runtime.state.getPositionCycleKey(), runtime.position.getPositionSide(), runtime.position.getQuantity(),
+                java.util.Collections.unmodifiableMap(params), runtime.state.getFrozenSymbolStopLossRatio(),
+                runtime.protectionDegraded);
         }
-        List<ProtectionSignal> signals = protectionSignals(runtime, context, frozenParams(runtime));
-        String target =
-         runtime.position.getId() + ":" + runtime.position.getPositionSide() + ":" + runtime.position.getQuantity().stripTrailingZeros().toPlainString() + ":" + signals.stream().map(signal -> signal.type() + ":" + signal.orderType() + ":" + signal.quantityBase() + ":" + (signal.quantityRate() == null ? "1" : signal.quantityRate().stripTrailingZeros().toPlainString()) + ":" + (signal.triggerPrice() == null ? "null" : signal.triggerPrice().stripTrailingZeros().toPlainString())).sorted().collect(java.util.stream.Collectors.joining("|"));
+
+        // 插件只接收本轮不可变快照；计算不持有 Runtime monitor。
+        List<ProtectionSignal> signals = snapshot.plugin().evaluateProtection(context, snapshot.params(), null, null,
+            snapshot.frozenSymbolStopLossRatio());
+        String target = snapshot.positionId() + ":" + snapshot.positionSide() + ":" + snapshot.quantity().stripTrailingZeros().toPlainString() + ":"
+            + signals.stream().map(signal -> signal.type() + ":" + signal.orderType() + ":" + signal.quantityBase() + ":"
+                + (signal.quantityRate() == null ? "1" : signal.quantityRate().stripTrailingZeros().toPlainString()) + ":"
+                + (signal.triggerPrice() == null ? "null" : signal.triggerPrice().stripTrailingZeros().toPlainString()))
+                .sorted().collect(java.util.stream.Collectors.joining("|"));
         long now = System.nanoTime();
-        // 正常状态下合并相同目标；保护降级时缩短重试间隔，避免失败目标被 15 秒去重窗口延迟恢复。
-        long retryIntervalNanos = java.util.concurrent.TimeUnit.SECONDS.toNanos(runtime.protectionDegraded ? 2 : 15);
-        if (target.equals(runtime.lastProtectionTarget) && now - runtime.lastProtectionRequestNanos < retryIntervalNanos) {
-            return;
+        synchronized (runtime) {
+            if (runtime.closed || runtime.state != snapshot.state() || runtime.plugin != snapshot.plugin()
+                || runtime.position == null || !Objects.equals(runtime.position.getId(), snapshot.positionId())
+                || !Objects.equals(runtime.state.getPositionCycleKey(), snapshot.cycleKey()) || runtime.hasPendingAction()) {
+                return;
+            }
+            // 正常状态下合并相同目标；保护降级时缩短重试间隔，避免失败目标被 15 秒去重窗口延迟恢复。
+            long retryIntervalNanos = java.util.concurrent.TimeUnit.SECONDS.toNanos(runtime.protectionDegraded ? 2 : 15);
+            if (target.equals(runtime.lastProtectionTarget) && now - runtime.lastProtectionRequestNanos < retryIntervalNanos) {
+                return;
+            }
+            runtime.lastProtectionTarget = target;
+            runtime.lastProtectionRequestNanos = now;
         }
-        runtime.lastProtectionTarget = target;
-        runtime.lastProtectionRequestNanos = now;
         requestProtectionSync(runtime, true);
     }
 
@@ -8008,6 +8033,12 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
     }
 
     private record ExitCheck(StrategyContext context, QuantStrategyPositionState state, Long positionId, String cycleKey) {
+    }
+
+    private record ProtectionEvaluationSnapshot(StrategyPlugin plugin, QuantStrategyPositionState state, Long positionId,
+                                                String cycleKey, String positionSide, BigDecimal quantity,
+                                                Map<String, Object> params, BigDecimal frozenSymbolStopLossRatio,
+                                                boolean protectionDegraded) {
     }
 
     private record OpenCompletion(OpenNotification notification, ExitCheck exitCheck, StrategyContext openedContext,
