@@ -2941,7 +2941,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                 boolean distributedLockAcquired = false;
                 boolean dispatchLockAcquired = false;
                 try {
-                    Long strategySymbolId = runtime.strategySymbol == null ? null : runtime.strategySymbol.getId();
+                    Long strategySymbolId = strategySymbol == null ? null : strategySymbol.getId();
                     if (strategySymbolId != null) {
                         distributedLock = redissonClient.getLock(strategySymbolRuntimeLockKey(strategySymbolId));
                         distributedLockAcquired = distributedLock.tryLock();
