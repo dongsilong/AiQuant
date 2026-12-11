@@ -86,6 +86,7 @@ public class QuantStrategyHedgePositionLinkService {
             .eq(QuantOrder::getExchangeOrderId, orderId)
             .eq(QuantOrder::getStrategyId, round.getStrategyId())
             .eq(QuantOrder::getStrategyInstanceId, round.getInstanceId())
+            .eq(QuantOrder::getPositionSide, legKey)
             .last("FOR UPDATE"));
         if (order == null || order.getExecutedQuantity() == null || order.getExecutedQuantity().signum() <= 0) {
             throw new PositionLinkConflictException(roundId, legKey, "无法锁定具有有效累计成交数量的本地订单");
