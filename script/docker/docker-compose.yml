@@ -67,11 +67,6 @@ services:
     # pgsty 开源社区 fork 重新维护的最新版 minio
     image: pgsty/minio:RELEASE.2026-04-17T00-00-00Z
     container_name: minio
-    ports:
-      # api 端口
-      - "9000:9000"
-      # 控制台端口
-      - "9001:9001"
     environment:
       # 时区上海
       TZ: Asia/Shanghai
@@ -93,7 +88,7 @@ services:
       - /docker/minio/data:/data
       # 映射配置目录
       - /docker/minio/config:/root/.minio/
-    command: server --address ':9000' --console-address ':9001' /data  # 指定容器中的目录 /data
+    command: server --address ':9000' --console-address '127.0.0.1:9001' /data  # 控制台仅允许宿主机本地访问
     network_mode: "host"
 
   ruoyi-server1:
