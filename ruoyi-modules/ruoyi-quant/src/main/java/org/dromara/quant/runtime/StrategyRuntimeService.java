@@ -5944,6 +5944,10 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                 || !hasFrozenProtectionFacts(runtime) && !(runtime.partialOpenProtectionVerified && runtime.state != null && "OPEN".equals(runtime.state.getPendingAction()))) {
                 return;
             }
+            if (runtime.extremaPersistencePending) {
+                runtime.protectionSyncDeferred = true;
+                return;
+            }
             runtime.protectionRequested.set(true);
             // 首次同步必须携带 dynamic，确保插件信号（含 localStopLossRate 镜像）与硬止损一次挂上
             if (dynamic || runtime.lastProtectionTarget == null) {
@@ -6621,7 +6625,7 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
      */
     private boolean updateRuntimeExtrema(ActiveRuntime runtime, BigDecimal price) {
         if (runtime.state == null || runtime.position == null || price == null || price.signum() <= 0) {
-            return !runtime.stateRefreshRequired;
+            return !runtime.stateRefreshRequired && !runtime.extremaPersistencePending;
         }
         boolean changed = false;
         boolean priceExtremaChanged = false;
@@ -6647,32 +6651,115 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
         }
         if (changed) {
             runtime.extremaPersistencePending = true;
+            runtime.extremaPersistenceGeneration.incrementAndGet();
         }
         runtime.extremaPriceEventPending |= priceExtremaChanged;
         if (runtime.stateRefreshRequired) {
             return false;
         }
         if (runtime.extremaPersistencePending) {
-            int updated = stateService.updateExtrema(runtime.state.getInstanceId(), runtime.state.getLegKey(),
-                runtime.state.getPositionId(), runtime.state.getPositionCycleKey(), runtime.state.getHighestPriceSinceEntry(),
-                runtime.state.getLowestPriceSinceEntry(), runtime.state.getHighestStep());
-            if (updated != 1) {
-                // 仅更新当前持仓周期的单调极值；周期身份不匹配时暂停决策并重新取证。
-                runtime.stateRefreshRequired = true;
-                invalidatePositionFacts(runtime);
-                runtime.nextReconcileAt = 0L;
-                log.warn("持仓极值未能写入当前持仓周期，保留行情连接并等待持仓重核 instanceId={} symbol={} positionId={} cycleKey={}",
-                    runtime.instance.getId(), runtime.symbol.getSymbol(), runtime.state.getPositionId(), runtime.state.getPositionCycleKey());
-                requestReconciliation(runtime);
-                return false;
-            }
-            runtime.extremaPersistencePending = false;
-            if (runtime.extremaPriceEventPending) {
-                publishPositionPerformance(runtime);
-                runtime.extremaPriceEventPending = false;
-            }
+            scheduleExtremaPersistence(runtime);
+            return false;
         }
         return true;
+    }
+
+    /** Persist a stable extrema snapshot outside the Runtime monitor; newer generations are merged before unblocking decisions. */
+    private void scheduleExtremaPersistence(ActiveRuntime runtime) {
+        if (!runtime.extremaPersistenceRunning.compareAndSet(false, true)) {
+            return;
+        }
+        try {
+            recoveryExecutor.execute(() -> {
+                boolean reconcile = false;
+                try {
+                    while (!runtime.closed) {
+                        final long generation;
+                        final Long instanceId;
+                        final String legKey;
+                        final Long positionId;
+                        final String cycleKey;
+                        final BigDecimal highestPrice;
+                        final BigDecimal lowestPrice;
+                        final Integer highestStep;
+                        synchronized (runtime) {
+                            if (!runtime.extremaPersistencePending || runtime.stateRefreshRequired || runtime.state == null) {
+                                break;
+                            }
+                            generation = runtime.extremaPersistenceGeneration.get();
+                            instanceId = runtime.state.getInstanceId();
+                            legKey = runtime.state.getLegKey();
+                            positionId = runtime.state.getPositionId();
+                            cycleKey = runtime.state.getPositionCycleKey();
+                            highestPrice = runtime.state.getHighestPriceSinceEntry();
+                            lowestPrice = runtime.state.getLowestPriceSinceEntry();
+                            highestStep = runtime.state.getHighestStep();
+                        }
+                        int updated = stateService.updateExtrema(instanceId, legKey, positionId, cycleKey,
+                            highestPrice, lowestPrice, highestStep);
+                        synchronized (runtime) {
+                            if (runtime.closed || runtime.state == null
+                                || !Objects.equals(positionId, runtime.state.getPositionId())
+                                || !Objects.equals(cycleKey, runtime.state.getPositionCycleKey())) {
+                                break;
+                            }
+                            if (updated != 1) {
+                                runtime.stateRefreshRequired = true;
+                                invalidatePositionFacts(runtime);
+                                runtime.nextReconcileAt = 0L;
+                                reconcile = true;
+                                log.warn("持仓极值未能写入当前持仓周期，等待持仓重核 instanceId={} symbol={} positionId={} cycleKey={}",
+                                    runtime.instance.getId(), runtime.symbol.getSymbol(), positionId, cycleKey);
+                                break;
+                            }
+                            if (generation != runtime.extremaPersistenceGeneration.get()) {
+                                continue;
+                            }
+                            runtime.extremaPersistencePending = false;
+                            if (runtime.extremaPriceEventPending) {
+                                publishPositionPerformance(runtime);
+                                runtime.extremaPriceEventPending = false;
+                            }
+                            if (runtime.protectionSyncDeferred) {
+                                runtime.protectionSyncDeferred = false;
+                                requestProtectionSync(runtime, true);
+                            }
+                            break;
+                        }
+                    }
+                } catch (RuntimeException ex) {
+                    synchronized (runtime) {
+                        if (!runtime.closed && runtime.state != null) {
+                            runtime.stateRefreshRequired = true;
+                            invalidatePositionFacts(runtime);
+                            runtime.nextReconcileAt = 0L;
+                            reconcile = true;
+                        }
+                    }
+                    log.warn("持仓极值持久化失败，等待状态重核 instanceId={} symbol={} errorType={}",
+                        runtime.instance.getId(), runtime.symbol.getSymbol(), ex.getClass().getSimpleName());
+                } finally {
+                    runtime.extremaPersistenceRunning.set(false);
+                    if (reconcile) {
+                        requestReconciliation(runtime);
+                    } else if (!runtime.closed && runtime.extremaPersistencePending && !runtime.stateRefreshRequired) {
+                        synchronized (runtime) {
+                            if (runtime.extremaPersistencePending && !runtime.stateRefreshRequired) {
+                                scheduleExtremaPersistence(runtime);
+                            }
+                        }
+                    }
+                }
+            });
+        } catch (RuntimeException ex) {
+            runtime.extremaPersistenceRunning.set(false);
+            runtime.stateRefreshRequired = true;
+            invalidatePositionFacts(runtime);
+            runtime.nextReconcileAt = 0L;
+            requestReconciliation(runtime);
+            log.warn("持仓极值持久化任务无法提交，等待状态重核 instanceId={} symbol={} errorType={}",
+                runtime.instance.getId(), runtime.symbol.getSymbol(), ex.getClass().getSimpleName());
+        }
     }
 
     /** Persist the peak from the same fresh mark-price return-rate samples shown in the terminal. */
@@ -7239,6 +7326,9 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
         private boolean extremaPersistencePending;
         private boolean maximumReturnRatePersistencePending;
         private boolean extremaPriceEventPending;
+        private boolean protectionSyncDeferred;
+        private final java.util.concurrent.atomic.AtomicLong extremaPersistenceGeneration = new java.util.concurrent.atomic.AtomicLong();
+        private final AtomicBoolean extremaPersistenceRunning = new AtomicBoolean();
         /** 状态版本竞争后的重载屏障；行情仍接收，核实完成前不得按旧状态决策。 */
         private volatile boolean stateRefreshRequired;
         private volatile boolean positionReconciling;
