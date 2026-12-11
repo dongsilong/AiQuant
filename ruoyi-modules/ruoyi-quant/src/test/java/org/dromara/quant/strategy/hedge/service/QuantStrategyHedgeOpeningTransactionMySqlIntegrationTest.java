@@ -124,8 +124,7 @@ class QuantStrategyHedgeOpeningTransactionMySqlIntegrationTest {
         configuration.addMapper(QuantStrategyHedgeRoundMapper.class);
         configuration.setEnvironment(new Environment("mysql-test", new SpringManagedTransactionFactory(), dataSource));
         for (String mapperPath : new String[] {
-            "mapper/quant/OpenCapacityMapper.xml",
-            "mapper/quant/QuantStrategyHedgeRoundMapper.xml"
+            "mapper/quant/OpenCapacityMapper.xml"
         }) {
             var resource = new ClassPathResource(mapperPath);
             try (var input = resource.getInputStream()) {
