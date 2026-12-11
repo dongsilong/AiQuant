@@ -3,6 +3,22 @@
 <mapper namespace="org.dromara.quant.runtime.mapper.QuantStrategyPositionStateMapper">
     <update id="updateMaximumReturnRate">
         <![CDATA[UPDATE quant_strategy_position_state SET maximum_return_rate = GREATEST(COALESCE(maximum_return_rate, 0), #{rate}), updated_at = CURRENT_TIMESTAMP(6) WHERE instance_id = #{instanceId} AND leg_key = #{legKey} AND position_id = #{positionId} AND position_cycle_key = #{cycleKey} AND status <> 'CLOSED']]></update>
+    <update id="updateExtrema" timeout="3"><![CDATA[UPDATE quant_strategy_position_state
+SET highest_price_since_entry = CASE
+        WHEN #{highestPrice} IS NULL THEN highest_price_since_entry
+        WHEN highest_price_since_entry IS NULL THEN #{highestPrice}
+        ELSE GREATEST(highest_price_since_entry, #{highestPrice}) END,
+    lowest_price_since_entry = CASE
+        WHEN #{lowestPrice} IS NULL THEN lowest_price_since_entry
+        WHEN lowest_price_since_entry IS NULL THEN #{lowestPrice}
+        ELSE LEAST(lowest_price_since_entry, #{lowestPrice}) END,
+    highest_step = CASE
+        WHEN #{highestStep} IS NULL THEN highest_step
+        ELSE GREATEST(COALESCE(highest_step, 0), #{highestStep}) END,
+    updated_at = UTC_TIMESTAMP(6)
+WHERE instance_id = #{instanceId} AND leg_key = #{legKey}
+  AND position_id = #{positionId} AND position_cycle_key = #{cycleKey}
+  AND status <> 'CLOSED']]></update>
     <update id="updateFillProjection" timeout="3"><![CDATA[UPDATE quant_strategy_position_state
 SET position_qty=#{quantity},entry_price=#{entryPrice},realized_pnl=#{realizedPnl},
     updated_at=UTC_TIMESTAMP(6),version=version+1
