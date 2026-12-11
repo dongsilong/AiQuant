@@ -279,6 +279,13 @@ public class StrategyPositionStateService {
             && clientOrderId.equals(state.getPendingClientOrderId())
             && state.getPositionCycleKey() != null && !state.getPositionCycleKey().isBlank()
             && state.getPositionId() == null) {
+            if (!normalizedLegKey.equals(state.getDirection()) || state.getPositionQty() == null
+                || state.getPositionQty().compareTo(quantity) != 0 || state.getEntryPrice() == null
+                || state.getEntryPrice().compareTo(entryPrice) != 0 || !leverage.equals(state.getFrozenLeverage())
+                || state.getInitialMargin() == null || state.getInitialMargin().compareTo(initialMargin) != 0
+                || !strategyParamsSnapshot.equals(state.getStrategyParamsSnapshot())) {
+                throw new IllegalStateException("双腿相同开仓幂等身份对应的冻结事实发生变化，拒绝复用持仓周期");
+            }
             return state;
         }
         if (state != null && (!"CLOSED".equals(state.getStatus())
