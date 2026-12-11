@@ -195,6 +195,7 @@ class QuantStrategyHedgeOpeningTransactionMySqlIntegrationTest {
         jdbc.update("DELETE FROM quant_open_capacity WHERE credential_id=? AND idempotency_key IN (?, ?)",
             CREDENTIAL_ID, LONG_KEY, SHORT_KEY);
         jdbc.update("DELETE FROM quant_strategy_hedge_round WHERE id=?", ROUND_ID);
+        jdbc.update("DELETE FROM quant_strategy_position_state WHERE instance_id=?", INSTANCE_ID);
         jdbc.update("DELETE FROM quant_strategy_instance WHERE id=?", INSTANCE_ID);
         jdbc.update("DELETE FROM quant_strategy_symbol WHERE id=?", STRATEGY_SYMBOL_ID);
         jdbc.update("DELETE FROM quant_symbol WHERE id=?", SYMBOL_ID);
