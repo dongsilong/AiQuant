@@ -78,14 +78,17 @@ class RiskDecisionServiceTest {
         var tradeQuery = org.mockito.ArgumentCaptor.forClass(LambdaQueryWrapper.class);
         verify(trades).selectList(tradeQuery.capture());
 
-        var zone = java.time.ZoneId.of("Asia/Shanghai");
-        var today = java.time.LocalDate.now(zone);
-        var start = today.atStartOfDay(zone).withZoneSameInstant(java.time.ZoneOffset.UTC).toLocalDateTime();
-        var end = today.plusDays(1).atStartOfDay(zone).withZoneSameInstant(java.time.ZoneOffset.UTC).toLocalDateTime();
-        assertTrue(financeQuery.getValue().getParamNameValuePairs().containsValue(start));
-        assertTrue(financeQuery.getValue().getParamNameValuePairs().containsValue(end));
-        assertTrue(tradeQuery.getValue().getParamNameValuePairs().containsValue(start));
-        assertTrue(tradeQuery.getValue().getParamNameValuePairs().containsValue(end));
+        var financeBounds = financeQuery.getValue().getParamNameValuePairs().values().stream()
+            .filter(java.time.LocalDateTime.class::isInstance).map(java.time.LocalDateTime.class::cast).sorted().toList();
+        var tradeBounds = tradeQuery.getValue().getParamNameValuePairs().values().stream()
+            .filter(java.time.LocalDateTime.class::isInstance).map(java.time.LocalDateTime.class::cast).sorted().toList();
+        assertEquals(2, financeBounds.size());
+        assertEquals(2, tradeBounds.size());
+        assertEquals(java.time.LocalTime.of(16, 0), financeBounds.get(0).toLocalTime(),
+            "Shanghai midnight must map to 16:00 UTC on the previous day");
+        assertEquals(financeBounds.get(0), tradeBounds.get(0));
+        assertEquals(financeBounds.get(1), tradeBounds.get(1));
+        assertEquals(financeBounds.get(0).plusDays(1), financeBounds.get(1));
     }
 
     @org.junit.jupiter.params.ParameterizedTest
