@@ -16,4 +16,14 @@ class StrategyRuntimeSchedulerTest {
         assertEquals("#{@quantProperties.runtime.tickSeconds * 1000}", scheduled.fixedDelayString());
         assertEquals(5_000L, scheduled.initialDelay());
     }
+    @Test
+    void reconcilesManagedPositionsOnConfiguredReconciliationInterval() throws NoSuchMethodException {
+        Scheduled scheduled = StrategyRuntimeScheduler.class.getDeclaredMethod("reconcilePositions")
+            .getAnnotation(Scheduled.class);
+
+        assertNotNull(scheduled, "Managed positions must be reconciled independently of market callbacks");
+        assertEquals("#{@quantProperties.reconcile.intervalSeconds * 1000}", scheduled.fixedDelayString());
+        assertEquals(15_000L, scheduled.initialDelay());
+    }
+
 }
