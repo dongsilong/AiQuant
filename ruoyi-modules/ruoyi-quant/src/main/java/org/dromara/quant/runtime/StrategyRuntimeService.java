@@ -280,7 +280,11 @@ public class StrategyRuntimeService {
         }
         Instant openTime = state == null || state.getOpenedAt() == null ? null
             : state.getOpenedAt().atZone(ZoneId.of("Asia/Shanghai")).toInstant();
-        return new CloseNotification(runtime.strategy, runtime.credential, runtime.instance.getId(),
+        QuantStrategy strategySnapshot = new QuantStrategy();
+        BeanUtils.copyProperties(runtime.strategy, strategySnapshot);
+        QuantCredential credentialSnapshot = new QuantCredential();
+        BeanUtils.copyProperties(runtime.credential, credentialSnapshot);
+        return new CloseNotification(strategySnapshot, credentialSnapshot, runtime.instance.getId(),
             state == null ? null : state.getPositionCycleKey(), runtime.symbol.getSymbol(), runtime.symbol.getQuoteAsset(),
             direction, quantity, entryPrice, closePrice, profitAmount,
             state == null ? null : state.getMaximumReturnRate(), openTime, profitRate, closeType, reason,
