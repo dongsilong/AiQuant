@@ -467,6 +467,12 @@ class StrategyPositionStateServiceTest {
         var existing = state("OPEN_PENDING", "OPEN", false, false);
         existing.setLegKey("LONG");
         existing.setPositionCycleKey("existing-cycle");
+        existing.setDirection("LONG");
+        existing.setPositionQty(BigDecimal.ONE);
+        existing.setEntryPrice(new BigDecimal("100"));
+        existing.setFrozenLeverage(10);
+        existing.setInitialMargin(BigDecimal.TEN);
+        existing.setStrategyParamsSnapshot("{\"leverage\":10}");
         existing.setPendingIdempotencyKey("open-long");
         existing.setPendingClientOrderId("client-long");
         when(mapper.selectOne(any())).thenReturn(existing);
