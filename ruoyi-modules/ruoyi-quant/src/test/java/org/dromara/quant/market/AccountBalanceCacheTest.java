@@ -88,11 +88,15 @@ class AccountBalanceCacheTest {
         assertTrue(started.await(1, TimeUnit.SECONDS));
         assertSame(future, cache.refresh(1L));
         assertThrows(OpenCapacityService.CapacityBlockedException.class, () -> cache.requireSnapshot(1L));
+        long responseReleasedAt = System.nanoTime();
         release.countDown();
         future.get(2, TimeUnit.SECONDS);
-        var snapshot = cache.requireSnapshot(1L);
+        var view = cache.requireSnapshotView(1L);
+        var snapshot = view.snapshot();
         assertEquals(new BigDecimal("100"), snapshot.availableBalance());
         assertEquals(Set.of("filled-before-query"), snapshot.coveredExecutions());
+        assertTrue(view.snapshotAtNanos() >= responseReleasedAt);
+        assertTrue(snapshot.expiresAtNanos() > view.snapshotAtNanos());
         for (int i = 0; i < 20; i++) {
             assertSame(snapshot, cache.requireSnapshot(1L));
         }
