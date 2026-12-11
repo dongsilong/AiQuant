@@ -6621,6 +6621,7 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                     do {
                         runtime.protectionRequested.set(false);
                         ProtectionWork work;
+                        QuantPosition snapshot;
                         StrategyPlugin protectionPlugin;
                         Map<String, Object> protectionParams;
                         StrategyContext protectionContext = null;
@@ -6633,7 +6634,7 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                             if (runtime.closed || runtime.position == null) {
                                 break;
                             }
-                            QuantPosition snapshot = new QuantPosition();
+                            snapshot = new QuantPosition();
                             BeanUtils.copyProperties(runtime.position, snapshot);
                             snapshot.setProtectionCycleKey(runtime.state == null ? null : runtime.state.getPositionCycleKey());
                             protectionParams = java.util.Collections.unmodifiableMap(new HashMap<>(frozenParams(runtime)));
@@ -6695,22 +6696,15 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                         }
                         synchronized (runtime) {
                             if (runtime.closed || runtime.state != protectionState || runtime.plugin != protectionPlugin
-                                || runtime.position == null || !Objects.equals(runtime.position.getId(), failedWork == null
-                                    ? runtime.position.getId() : failedWork.position().getId())
+                                || runtime.position == null || !Objects.equals(runtime.position.getId(), snapshot.getId())
+                                || runtime.position.getQuantity() == null || runtime.position.getQuantity().compareTo(snapshot.getQuantity()) != 0
                                 || !Objects.equals(runtime.state == null ? null : runtime.state.getPositionCycleKey(),
-                                    protectionState == null ? null : protectionState.getPositionCycleKey())) {
+                                    snapshot.getProtectionCycleKey())) {
                                 runtime.protectionRequested.set(true);
                                 runtime.dynamicProtectionRequested.set(true);
                                 continue;
                             }
-                            QuantPosition currentPosition = new QuantPosition();
-                            BeanUtils.copyProperties(runtime.position, currentPosition);
-                            currentPosition.setProtectionCycleKey(runtime.state == null ? null : runtime.state.getPositionCycleKey());
-                            currentPosition.setProtectionPolicyVersion(protectionPlugin.protectionPolicyVersion(protectionParams));
-                            if (protectionState != null && protectionState.getStopLossPrice() != null) {
-                                currentPosition.setProtectionStopLossPrice(protectionState.getStopLossPrice());
-                            }
-                            work = new ProtectionWork(runtime.credential.getId(), currentPosition, protectionState, hardStopRatio,
+                            work = new ProtectionWork(runtime.credential.getId(), snapshot, protectionState, hardStopRatio,
                                 initialQuantity, signals, includeDynamic, live, signalFailure);
                         }
                         failedWork = work;
