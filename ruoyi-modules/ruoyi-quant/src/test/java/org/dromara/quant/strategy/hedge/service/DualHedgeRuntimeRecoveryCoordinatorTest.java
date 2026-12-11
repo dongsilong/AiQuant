@@ -28,8 +28,8 @@ class DualHedgeRuntimeRecoveryCoordinatorTest {
 
         coordinator.reconcileManagedPositions(7L);
 
-        verify(protection).ensureHardStop(11L, "SHORT", true);
-        verify(protection, never()).ensureHardStop(11L, "LONG", true);
+        verify(protection).ensureHardStop(11L, "SHORT");
+        verify(protection, never()).ensureHardStop(11L, "LONG");
         verifyNoInteractions(settlement, executions, recovery, admission);
     }
 
@@ -37,13 +37,13 @@ class DualHedgeRuntimeRecoveryCoordinatorTest {
     void oneLegProtectionFailureDoesNotPreventTheOtherOpenLegFromBeingManaged() {
         QuantStrategyHedgeRound round = round("OPEN", "OPEN", "OPEN");
         when(rounds.findUnfinishedByInstance(7L)).thenReturn(List.of(round), List.of(round));
-        when(protection.ensureHardStop(11L, "LONG", true))
+        when(protection.ensureHardStop(11L, "LONG"))
             .thenThrow(new IllegalStateException("LONG protection unavailable"));
 
         coordinator.reconcileManagedPositions(7L);
 
-        verify(protection).ensureHardStop(11L, "LONG", true);
-        verify(protection).ensureHardStop(11L, "SHORT", true);
+        verify(protection).ensureHardStop(11L, "LONG");
+        verify(protection).ensureHardStop(11L, "SHORT");
     }
 
     @Test
@@ -55,8 +55,8 @@ class DualHedgeRuntimeRecoveryCoordinatorTest {
         coordinator.reconcileManagedPositions(7L);
 
         verify(settlement).settle(11L, "LONG");
-        verify(protection).ensureHardStop(11L, "SHORT", true);
-        verify(protection, never()).ensureHardStop(11L, "LONG", true);
+        verify(protection).ensureHardStop(11L, "SHORT");
+        verify(protection, never()).ensureHardStop(11L, "LONG");
     }
 
     @Test
