@@ -35,7 +35,8 @@ class DualHedgeRuntimeRecoveryCoordinatorTest {
     @Test
     void degradedRoundProtectsOnlyTheRemainingOpenLeg() {
         QuantStrategyHedgeRound round = round("DEGRADED", "CLOSED", "OPEN");
-        when(rounds.findUnfinishedByInstance(7L)).thenReturn(List.of(round), List.of(round));
+        when(rounds.findUnfinishedByInstance(7L)).thenReturn(List.of(round));
+        when(rounds.findById(11L)).thenReturn(round);
 
         coordinator.reconcileManagedPositions(7L);
 
@@ -61,7 +62,8 @@ class DualHedgeRuntimeRecoveryCoordinatorTest {
     void settlesClosingLegThenProtectsRemainingOpenLegFromFreshRoundState() {
         QuantStrategyHedgeRound closing = round("CLOSING", "CLOSING", "OPEN");
         QuantStrategyHedgeRound settled = round("DEGRADED", "CLOSED", "OPEN");
-        when(rounds.findUnfinishedByInstance(7L)).thenReturn(List.of(closing), List.of(settled));
+        when(rounds.findUnfinishedByInstance(7L)).thenReturn(List.of(closing));
+        when(rounds.findById(11L)).thenReturn(settled);
 
         coordinator.reconcileManagedPositions(7L);
 
