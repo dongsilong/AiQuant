@@ -3539,8 +3539,26 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         OpenRequestOutcome outcome = dispatchOpenRequest(dispatch);
         outcome = bindOpenRequestAndUpdateInstance(dispatch, outcome);
         OpenFillFacts fillFacts = collectOpenFillFacts(dispatch, outcome);
+        OpenNotification notification;
         synchronized (runtime) {
-            completePendingOpenDispatchLocked(dispatch, outcome, fillFacts);
+            notification = completePendingOpenDispatchLocked(dispatch, outcome, fillFacts);
+        }
+        if (notification != null) {
+            try {
+                if (notification.paper()) {
+                    openLifecycleService.notifyPaperOpen(notification.strategy(), notification.credential(), notification.symbol(),
+                        notification.direction(), notification.quantity(), notification.entryPrice(), notification.leverage(),
+                        notification.openRatio(), notification.openTime(), notification.idempotencyKey(), notification.reason());
+                } else {
+                    openLifecycleService.notifyOpen(notification.strategy(), notification.credential(), notification.symbol(),
+                        notification.direction(), notification.quantity(), notification.entryPrice(), notification.leverage(),
+                        notification.openRatio(), notification.openTime(), notification.orderId(), notification.reason());
+                }
+            } catch (RuntimeException ex) {
+                log.warn("策略开仓通知执行失败 instanceId={} symbol={} idempotencyKey={} reason={}",
+                    notification.strategy().getId(), notification.symbol(), notification.idempotencyKey(),
+                    org.dromara.quant.decision.TradeDecisionLogService.safeReason(ex));
+            }
         }
     }
 
@@ -3780,7 +3798,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
     }
 
     /** 调用方必须持有 Runtime monitor 和当前 Runtime 的派单锁。 */
-    private void completePendingOpenDispatchLocked(PendingOpenDispatch dispatch, OpenRequestOutcome outcome, OpenFillFacts fillFacts) {
+    private OpenNotification completePendingOpenDispatchLocked(PendingOpenDispatch dispatch, OpenRequestOutcome outcome, OpenFillFacts fillFacts) {
         ActiveRuntime runtime = dispatch.runtime();
         StrategyContext context = dispatch.context();
         StrategyMarketTelemetry decisionTelemetry = dispatch.decisionTelemetry();
@@ -3854,15 +3872,9 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             runtime.state = state;
             StrategyContext openedContext = buildContext(runtime, context.currentPrice(), new ExchangeGateway.MarketEvent("TRADE", runtime.symbol.getSymbol(),
             runtime.strategySymbol.getIntervalCode(), context.currentPrice(), null, context.eventTime()));
-            if (paper) {
-                openLifecycleService.notifyPaperOpen(runtime.strategy, runtime.credential, runtime.symbol.getSymbol(), direction,
-                    runtime.position.getQuantity(), runtime.position.getEntryPrice(), leverage, openRatio, openTime,
-                    idempotencyKey, signal.reason());
-            } else {
-                openLifecycleService.notifyOpen(runtime.strategy, runtime.credential, runtime.symbol.getSymbol(), direction,
-                    runtime.position.getQuantity(), runtime.position.getEntryPrice(), leverage, openRatio, openTime,
-                    filledOpen.orderId(), signal.reason());
-            }
+            OpenNotification notification = new OpenNotification(paper, runtime.strategy, runtime.credential, runtime.symbol.getSymbol(),
+                direction, runtime.position.getQuantity(), runtime.position.getEntryPrice(), leverage, openRatio, openTime,
+                idempotencyKey, signal.reason(), filledOpen == null ? null : filledOpen.orderId());
             log.info("实时策略开仓 instanceId={} symbol={} direction={} price={} quantity={} reason={}", runtime.instance.getId(), runtime.symbol.getSymbol(), direction,
              context.currentPrice(), quantity, signal.reason());
             // 按插件声明执行开仓成交后的本地保护检查，避免提交已穿价的 Binance 条件单。
@@ -3872,6 +3884,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             if (!runtime.exitCoordinating.get()) {
                 syncPluginProtections(runtime, openedContext);   // 内部会 requestProtectionSync(runtime, true)
             }
+            return notification;
         } catch (RuntimeException ex) {
             QuantExecutionRecordStatus status = findExecutionStatus(runtime.credential.getId(), idempotencyKey);
             if (executionResult != null && executionResult.accepted()) {
@@ -3909,6 +3922,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                 runtime.openDispatchInProgress = false;
             }
         }
+        return null;
     }
 
     static String formatStrategyExposureDetails(List<Map<String, Object>> exposures) {
@@ -7975,6 +7989,11 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
     }
 
     private record OpenRequestOutcome(ExecutionResult executionResult, boolean marginReserved, RuntimeException failure) {
+    }
+
+    private record OpenNotification(boolean paper, QuantStrategy strategy, QuantCredential credential, String symbol,
+                                    String direction, BigDecimal quantity, BigDecimal entryPrice, int leverage,
+                                    BigDecimal openRatio, Instant openTime, String idempotencyKey, String reason, Long orderId) {
     }
 
     private record OpenFillFacts(QuantPosition position, ExchangeGateway.OrderSnapshot filledOpen,
