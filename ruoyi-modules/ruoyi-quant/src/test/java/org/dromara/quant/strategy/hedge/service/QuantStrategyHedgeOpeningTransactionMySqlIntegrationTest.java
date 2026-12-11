@@ -1,6 +1,9 @@
 package org.dromara.quant.strategy.hedge.service;
 
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.config.GlobalConfig;
+import com.baomidou.mybatisplus.core.incrementer.DefaultIdentifierGenerator;
+import com.baomidou.mybatisplus.core.toolkit.GlobalConfigUtils;
 import org.apache.ibatis.builder.xml.XMLMapperBuilder;
 import org.apache.ibatis.mapping.Environment;
 import org.apache.ibatis.session.SqlSessionFactoryBuilder;
@@ -123,6 +126,9 @@ class QuantStrategyHedgeOpeningTransactionMySqlIntegrationTest {
     void realMySqlRoundCasFailureRollsBackBothLegStatesAndSuccessfulDispatchCommitsThem() throws Exception {
         var configuration = new MybatisConfiguration();
         configuration.setMapUnderscoreToCamelCase(true);
+        var globalConfig = new GlobalConfig();
+        globalConfig.setIdentifierGenerator(new DefaultIdentifierGenerator());
+        GlobalConfigUtils.setGlobalConfig(configuration, globalConfig);
         configuration.addMapper(OpenCapacityMapper.class);
         configuration.addMapper(QuantStrategyHedgeRoundMapper.class);
         configuration.addMapper(QuantStrategyPositionStateMapper.class);
