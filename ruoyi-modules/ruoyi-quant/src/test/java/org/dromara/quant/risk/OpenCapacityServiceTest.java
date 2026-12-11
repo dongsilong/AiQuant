@@ -166,7 +166,6 @@ class OpenCapacityServiceTest {
         var factoryBean = new org.mybatis.spring.SqlSessionFactoryBean();
         factoryBean.setDataSource(source);
         factoryBean.setConfiguration(configuration);
-        factoryBean.setMapperLocations(new org.springframework.core.io.ClassPathResource("mapper/quant/QuantStrategyHedgeRoundMapper.xml"));
         var session = new org.mybatis.spring.SqlSessionTemplate(Objects.requireNonNull(factoryBean.getObject()));
         var roundService = new org.dromara.quant.strategy.hedge.service.QuantStrategyHedgeRoundService(
             session.getMapper(org.dromara.quant.strategy.hedge.mapper.QuantStrategyHedgeRoundMapper.class));
@@ -596,7 +595,7 @@ class OpenCapacityServiceTest {
         jdbc.execute("CREATE TABLE quant_strategy_symbol (id BIGINT, symbol_id BIGINT)");
         jdbc.execute("CREATE TABLE quant_symbol (id BIGINT, symbol VARCHAR(32))");
         jdbc.execute("CREATE TABLE quant_strategy_position_state (instance_id BIGINT, status VARCHAR(32), position_qty DECIMAL(30,16), direction VARCHAR(8), updated_at " +
-            "TIMESTAMP, pending_action VARCHAR(32))");
+            "TIMESTAMP, pending_action VARCHAR(32), recovery_required VARCHAR(1), unsafe_recovery VARCHAR(1))");
         jdbc.execute("CREATE TABLE quant_execution_record (credential_id BIGINT, idempotency_key VARCHAR(160), execution_status VARCHAR(16), exchange_order_status VARCHAR(32))");
         jdbc.execute("CREATE TABLE quant_open_capacity (credential_id BIGINT, idempotency_key VARCHAR(160), strategy_id BIGINT, instance_id BIGINT, symbol VARCHAR(32), " +
             "position_side VARCHAR(8), reserved_margin DECIMAL(38,16), status VARCHAR(16), created_at TIMESTAMP, updated_at TIMESTAMP, PRIMARY KEY(credential_id,idempotency_key)" +
