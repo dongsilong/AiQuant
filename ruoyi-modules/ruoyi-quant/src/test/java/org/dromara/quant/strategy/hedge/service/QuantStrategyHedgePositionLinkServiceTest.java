@@ -76,6 +76,10 @@ class QuantStrategyHedgePositionLinkServiceTest {
 
         service.attachConfirmedPosition(1L, "SHORT", 4);
 
+        var query = org.mockito.ArgumentCaptor.forClass(com.baomidou.mybatisplus.core.conditions.Wrapper.class);
+        verify(orderMapper).selectOne(query.capture());
+        var wrapper = (com.baomidou.mybatisplus.core.conditions.AbstractWrapper<?, ?, ?>) query.getValue();
+        assertTrue(wrapper.getParamNameValuePairs().containsValue("SHORT"));
         verify(roundMapper).attachShortPosition(eq(1L), eq(102L), eq(202L), eq(4), any());
     }
 
@@ -182,6 +186,7 @@ class QuantStrategyHedgePositionLinkServiceTest {
         assertTrue(wrapper.getSqlSegment().endsWith("FOR UPDATE"));
         assertTrue(wrapper.getParamNameValuePairs().containsValue(201L));
         assertTrue(wrapper.getParamNameValuePairs().containsValue(3L));
+        assertTrue(wrapper.getParamNameValuePairs().containsValue("LONG"));
     }
 
     @Test
