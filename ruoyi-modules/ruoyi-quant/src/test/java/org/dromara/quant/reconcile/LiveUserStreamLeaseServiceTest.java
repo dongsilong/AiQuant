@@ -48,7 +48,8 @@ class LiveUserStreamLeaseServiceTest {
         var mapper = mock(LiveUserStreamLeaseMapper.class);
         when(mapper.acquireOrRenew(eq(7L), anyString(), eq(75))).thenReturn(1);
         when(mapper.currentEpoch(eq(7L), anyString())).thenReturn(12L);
-        when(mapper.lockOwnedEpoch(eq(7L), anyString(), eq(12L))).thenReturn(12L, null);
+        when(mapper.lockOwnedEpoch(eq(7L), anyString(), eq(12L))).thenReturn(12L, 12L);
+        when(mapper.ownsEpoch(eq(7L), anyString(), eq(12L))).thenReturn(1L, 0L);
         var service = new LiveUserStreamLeaseService(mapper);
 
         assertEquals(12L, service.acquire(7L, 75));
@@ -59,6 +60,7 @@ class LiveUserStreamLeaseServiceTest {
         assertThrows(IllegalStateException.class, () -> service.lockCurrentEpoch(7L));
         transaction.executeWithoutResult(status -> assertDoesNotThrow(() -> service.lockCurrentEpoch(7L)));
         transaction.executeWithoutResult(status -> assertThrows(IllegalStateException.class, () -> service.lockCurrentEpoch(7L)));
+        verify(mapper, times(2)).ownsEpoch(eq(7L), anyString(), eq(12L));
     }
 
 }
