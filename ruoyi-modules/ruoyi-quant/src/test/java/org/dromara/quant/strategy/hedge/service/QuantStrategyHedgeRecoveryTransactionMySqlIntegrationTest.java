@@ -630,7 +630,7 @@ class QuantStrategyHedgeRecoveryTransactionMySqlIntegrationTest {
         assertNull(rolledBackState.get("position_id"));
         assertEquals("OPEN", rolledBackState.get("pending_action"));
         assertEquals(0, ((Number) rolledBackState.get("version")).intValue());
-        assertRoundState(null, "OPEN", null, 0);
+        assertRoundState(ORDER_ID, "OPEN", null, 0);
 
         transactionalPositionLink.attachConfirmedPosition(ROUND_ID, "LONG", 0);
 
@@ -643,7 +643,7 @@ class QuantStrategyHedgeRecoveryTransactionMySqlIntegrationTest {
         assertEquals(0, new BigDecimal("1.25").compareTo((BigDecimal) committedState.get("position_qty")));
         assertEquals(0, new BigDecimal("100").compareTo((BigDecimal) committedState.get("entry_price")));
         assertEquals(1, ((Number) committedState.get("version")).intValue());
-        assertRoundState(null, "OPEN", POSITION_ID, 1);
+        assertRoundState(ORDER_ID, "OPEN", POSITION_ID, 1);
     }
 
     @Test
