@@ -56,6 +56,45 @@ class QuantStrategyPositionStateMapperTest {
     }
 
     @Test
+    void markingProtectionCleanupMustMatchTheExactPositionCycle() throws Exception {
+        Configuration configuration = new Configuration();
+        try (InputStream input = Resources.getResourceAsStream("mapper/quant/QuantStrategyPositionStateMapper.xml")) {
+            new XMLMapperBuilder(input, configuration, "mapper/quant/QuantStrategyPositionStateMapper.xml",
+                configuration.getSqlFragments()).parse();
+        }
+        BoundSql boundSql = configuration.getMappedStatement(
+            QuantStrategyPositionStateMapper.class.getName() + ".markProtectionCleanupPending")
+            .getBoundSql(Map.of("instanceId", 1L, "legKey", "SINGLE", "positionId", 2L, "cycleKey", "cycle-1"));
+        String sql = boundSql.getSql().replaceAll("\\s+", " ").toLowerCase(java.util.Locale.ROOT);
+
+        assertTrue(sql.contains("status='protection_cleanup'"), sql);
+        assertTrue(sql.contains("instance_id=? and leg_key=?"), sql);
+        assertTrue(sql.contains("position_id=? and position_cycle_key=?"), sql);
+        assertTrue(sql.contains("coalesce(status,'') <> 'closed'"), sql);
+    }
+
+    @Test
+    void closingProtectionCleanupMustPreserveRecoveryGateWhenOrdersRemain() throws Exception {
+        Configuration configuration = new Configuration();
+        try (InputStream input = Resources.getResourceAsStream("mapper/quant/QuantStrategyPositionStateMapper.xml")) {
+            new XMLMapperBuilder(input, configuration, "mapper/quant/QuantStrategyPositionStateMapper.xml",
+                configuration.getSqlFragments()).parse();
+        }
+        BoundSql boundSql = configuration.getMappedStatement(
+            QuantStrategyPositionStateMapper.class.getName() + ".closeProtectionCleanupCycle")
+            .getBoundSql(Map.of("instanceId", 1L, "legKey", "SINGLE", "positionId", 2L,
+                "cycleKey", "cycle-1", "cleaned", false));
+        String sql = boundSql.getSql().replaceAll("\\s+", " ").toLowerCase(java.util.Locale.ROOT);
+
+        assertTrue(sql.contains("status='closed'"), sql);
+        assertTrue(sql.contains("position_qty=0"), sql);
+        assertTrue(sql.contains("recovery_required=case when ? then 0 else 1 end"), sql);
+        assertTrue(sql.contains("unsafe_recovery=case when ? then 0 else 1 end"), sql);
+        assertTrue(sql.contains("status='protection_cleanup' and pending_action is null"), sql);
+        assertTrue(sql.contains("position_id=? and position_cycle_key=?"), sql);
+    }
+
+    @Test
     void returnPeakFieldIsExcludedFromGenericEntityUpdates() throws Exception {
         TableField mapping = QuantStrategyPositionState.class
             .getDeclaredField("maximumReturnRate").getAnnotation(TableField.class);
