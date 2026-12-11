@@ -1072,12 +1072,23 @@ public class StrategyRuntimeService {
         long firstTakeProfitQueryMs = 0L;
         long finalLeaseCheckMs = 0L;
         long phaseStartedAt;
+        boolean deferForOpenDispatch;
         synchronized (runtime) {
             if (runtime.closed || runtime.exitCoordinating.get()) {
                 return;
             }
-            runtime.positionReconciling = true;
-            runtime.positionReconciliationBlockReason = "IN_PROGRESS";
+            deferForOpenDispatch = runtime.openDispatchInProgress;
+            if (deferForOpenDispatch) {
+                runtime.positionReconciliationBlockReason = "OPEN_DISPATCH_IN_PROGRESS";
+                runtime.nextReconcileAt = System.currentTimeMillis() + 5_000L;
+            } else {
+                runtime.positionReconciling = true;
+                runtime.positionReconciliationBlockReason = "IN_PROGRESS";
+            }
+        }
+        if (deferForOpenDispatch) {
+            scheduleReconciliationRetry(runtime);
+            return;
         }
         try {
             phaseStartedAt = System.nanoTime();
