@@ -3029,10 +3029,31 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                             bindingSnapshot = new EntryBindingSnapshot(strategySymbol.getId(), true, false, false, ex);
                         }
                     }
+                    boolean closedReservationCleanupRequired;
+                    synchronized (runtime) {
+                        closedReservationCleanupRequired = runtime.state != null && "CLOSED".equals(runtime.state.getStatus())
+                            && !runtime.hasPendingAction();
+                    }
+                    RuntimeException closedReservationCleanupFailure = null;
+                    if (closedReservationCleanupRequired) {
+                        try {
+                            executionService.releaseClosedOpenReservationsForRuntime(credential.getId(), runtime.instance.getId(),
+                                runtime.symbol.getSymbol(), credential.getRunMode());
+                        } catch (RuntimeException ex) {
+                            closedReservationCleanupFailure = ex;
+                        }
+                    }
                     synchronized (runtime) {
                         if (runtime.closed || runtime.latestDecisionMarketEvent != event || runtime.params != params
                             || runtime.plugin != plugin || runtime.strategy != strategy || runtime.credential != credential
                             || runtime.strategySymbol != strategySymbol) {
+                            return;
+                        }
+                        if (closedReservationCleanupFailure != null) {
+                            logEntryDecision(runtime, context, "CLOSED_RESERVATION_UNAVAILABLE",
+                                org.dromara.quant.decision.TradeDecisionLogService.safeReason(closedReservationCleanupFailure));
+                            log.warn("策略开仓等待历史预留核实 instanceId={} symbol={} reason={}",
+                                runtime.instance.getId(), runtime.symbol.getSymbol(), closedReservationCleanupFailure.getMessage());
                             return;
                         }
                         if (!Objects.equals(runtime.strategy.getMaxOpenCount(), exposureSnapshot.maxOpenCount())
@@ -3161,18 +3182,6 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                 logEntryDecision(runtime, context, "MAX_POSITIONS", reason);
                 log.warn("策略开仓跳过：达到最大持仓数 instanceId={} symbol={} openCount={} maxOpenCount={} reason={}", runtime.instance.getId(), runtime.symbol.getSymbol(), openCount, maxOpenCount, reason);
                 logExposureDiagnostic(runtime, openCount, maxOpenCount, exposures);
-                return;
-            }
-        }
-
-        // 先保留并核实旧关闭事实，不能等 OPEN_PENDING 覆盖后才尝试释放历史预留。
-        if (runtime.state != null && "CLOSED".equals(runtime.state.getStatus()) && !runtime.hasPendingAction()) {
-            try {
-                executionService.releaseClosedOpenReservationsForRuntime(runtime.credential.getId(), runtime.instance.getId(), runtime.symbol.getSymbol(),
-                 runtime.credential.getRunMode());
-            } catch (RuntimeException ex) {
-                logEntryDecision(runtime, context, "CLOSED_RESERVATION_UNAVAILABLE", org.dromara.quant.decision.TradeDecisionLogService.safeReason(ex));
-                log.warn("策略开仓等待历史预留核实 instanceId={} symbol={} reason={}", runtime.instance.getId(), runtime.symbol.getSymbol(), ex.getMessage());
                 return;
             }
         }
