@@ -1,0 +1,104 @@
+package org.dromara.quant.account;
+
+import org.dromara.common.json.config.JacksonConfig;
+import org.dromara.quant.account.controller.QuantAccountQueryController;
+import org.dromara.quant.account.domain.vo.QuantTradeVo;
+import org.dromara.quant.exchange.ExchangeGateway;
+import org.dromara.quant.runtime.StrategyPositionPerformanceEvent;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import tools.jackson.databind.json.JsonMapper;
+
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+@DisplayName("量化金额 JSON 精度契约")
+class QuantDecimalJsonContractTest {
+
+    private static final JsonMapper MAPPER = JsonMapper.builder()
+        .addModule(new JacksonConfig().registerJavaTimeModule())
+        .build();
+
+    @Test
+    @DisplayName("账户、持仓和订单快照中的 BigDecimal 输出为十进制字符串")
+    void shouldSerializeExchangeSnapshotsAsExactDecimalStrings() {
+        String account = MAPPER.writeValueAsString(new ExchangeGateway.AccountSnapshot(
+            new BigDecimal("9007199254740993.123400"),
+            new BigDecimal("0.00000000000000000001"),
+            new BigDecimal("1000.00000000"),
+            new BigDecimal("-0.00000000000000000003")));
+
+        String position = MAPPER.writeValueAsString(new ExchangeGateway.PositionSnapshot(
+            "BTCUSDT", "LONG", new BigDecimal("0.00000000000000000001"),
+            new BigDecimal("9007199254740993.123456789"), new BigDecimal("9007199254740994.123456789"),
+            new BigDecimal("-0.00000000000000000003"), new BigDecimal("8000000.00000000"),
+            new BigDecimal("12.34000000"), 10, null, null, Instant.parse("2026-12-12T00:00:00Z")));
+
+        String order = MAPPER.writeValueAsString(new ExchangeGateway.OrderSnapshot(
+            "BTCUSDT", 9007199254740993L, "client-order", "BUY", "LIMIT", "NEW",
+            new BigDecimal("9007199254740993.123456789"), new BigDecimal("0.00000000000000000001"),
+            new BigDecimal("0.00000000000000000002"), Instant.parse("2026-12-12T00:00:00Z"),
+            new BigDecimal("9007199254740993.123456789"), "LONG", false, null, false));
+
+        assertTrue(account.contains("\"walletBalance\":\"9007199254740993.1234\""));
+        assertTrue(account.contains("\"availableBalance\":\"0.00000000000000000001\""));
+        assertTrue(position.contains("\"quantity\":\"0.00000000000000000001\""));
+        assertTrue(position.contains("\"entryPrice\":\"9007199254740993.123456789\""));
+        assertTrue(order.contains("\"price\":\"9007199254740993.123456789\""));
+        assertTrue(order.contains("\"originalQuantity\":\"0.00000000000000000001\""));
+        assertTrue(order.contains("\"orderId\":\"9007199254740993\""));
+    }
+
+    @Test
+    @DisplayName("成交 VO 和策略持仓 SSE 事件中的 BigDecimal 输出为字符串")
+    void shouldSerializeTradeAndPerformanceEventsAsExactDecimalStrings() {
+        QuantTradeVo trade = new QuantTradeVo();
+        trade.setQuantity(new BigDecimal("0.00000000000000000001"));
+        trade.setPrice(new BigDecimal("9007199254740993.123456789"));
+        trade.setCommission(new BigDecimal("0.00000000000000000003"));
+        trade.setRealizedPnl(new BigDecimal("-12345678901234567890.123456789"));
+
+        StrategyPositionPerformanceEvent performance = StrategyPositionPerformanceEvent.builder()
+            .credentialId(1L)
+            .instanceId(2L)
+            .positionId(3L)
+            .positionCycleKey("cycle-1")
+            .symbol("BTCUSDT")
+            .pluginCode("kline_slope_rate")
+            .direction("LONG")
+            .entryPrice(new BigDecimal("9007199254740993.123456789"))
+            .initialPositionQty(new BigDecimal("0.00000000000000000001"))
+            .initialMargin(new BigDecimal("100.00000000"))
+            .highestPriceSinceEntry(new BigDecimal("9007199254740994.123456789"))
+            .lowestPriceSinceEntry(new BigDecimal("9007199254740992.123456789"))
+            .maximumReturnRate(new BigDecimal("12345678901234567890.123456789"))
+            .ladderMaximumReturnRate(new BigDecimal("0.00000000000000000001"))
+            .updatedAt(LocalDateTime.of(2026, 12, 12, 0, 0))
+            .build();
+
+        String tradeJson = MAPPER.writeValueAsString(trade);
+        String ssePayload = MAPPER.writeValueAsString(Map.of(
+            "type", "POSITION_MAX_RETURN",
+            "performance", performance));
+
+        assertTrue(tradeJson.contains("\"quantity\":\"0.00000000000000000001\""));
+        assertTrue(tradeJson.contains("\"price\":\"9007199254740993.123456789\""));
+        assertTrue(tradeJson.contains("\"realizedPnl\":\"-12345678901234567890.123456789\""));
+        assertTrue(ssePayload.contains("\"maximumReturnRate\":\"12345678901234567890.123456789\""));
+        assertTrue(ssePayload.contains("\"ladderMaximumReturnRate\":\"0.00000000000000000001\""));
+    }
+
+    @Test
+    @DisplayName("账户当日权益基线 BigDecimal 输出为字符串")
+    void shouldSerializeDailyEquityBaselineAsExactDecimalString() {
+        String json = MAPPER.writeValueAsString(new QuantAccountQueryController.DailyAccountBaseline(
+            new BigDecimal("9007199254740993.123456789"),
+            java.time.OffsetDateTime.parse("2026-12-12T00:00:00Z")));
+
+        assertTrue(json.contains("\"equity\":\"9007199254740993.123456789\""));
+    }
+}
