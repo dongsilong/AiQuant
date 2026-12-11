@@ -103,5 +103,40 @@ class LiveUserStreamLeaseMySqlIntegrationTest {
             "the former owner must not renew or reclaim the lease after another node takes over");
         assertNull(mapper.lockOwnedEpoch(991L, "node-a", 5L), "the former owner epoch must be fenced after takeover");
         assertEquals(6L, mapper.lockOwnedEpoch(991L, "node-b", 6L));
+
+        jdbc.update("INSERT INTO quant_live_user_stream_lease (credential_id, owner_token, lease_epoch, lease_until) " +
+            "VALUES (992, 'node-c', 8, DATE_ADD(NOW(6), INTERVAL 60 SECOND))");
+        var blockerLocked = new CountDownLatch(1);
+        var releaseBlocker = new CountDownLatch(1);
+        var writerStarted = new CountDownLatch(1);
+        var blocker = pool.submit(() -> transaction.execute(status -> {
+            jdbc.queryForObject("SELECT credential_id FROM quant_live_user_stream_lease WHERE credential_id=992 FOR UPDATE",
+                Long.class);
+            blockerLocked.countDown();
+            try {
+                if (!releaseBlocker.await(10, TimeUnit.SECONDS)) {
+                    throw new IllegalStateException("lease blocker release timed out");
+                }
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException(ex);
+            }
+            jdbc.update("UPDATE quant_live_user_stream_lease SET lease_until=DATE_SUB(NOW(6), INTERVAL 1 SECOND) " +
+                "WHERE credential_id=992");
+            return null;
+        }));
+        assertTrue(blockerLocked.await(5, TimeUnit.SECONDS));
+        var staleWriter = pool.submit(() -> transaction.execute(status -> {
+            writerStarted.countDown();
+            Long lockedEpoch = mapper.lockOwnedEpoch(992L, "node-c", 8L);
+            return lockedEpoch != null && mapper.ownsEpoch(992L, "node-c", 8L) == 1;
+        }));
+        assertTrue(writerStarted.await(5, TimeUnit.SECONDS));
+        Thread.sleep(250L);
+        assertFalse(staleWriter.isDone(), "the writer must wait for the lease row lock");
+        releaseBlocker.countDown();
+        blocker.get(10, TimeUnit.SECONDS);
+        assertFalse(Boolean.TRUE.equals(staleWriter.get(10, TimeUnit.SECONDS)),
+            "an epoch that expired while waiting for the row lock must fail the post-lock validity check");
     }
 }
