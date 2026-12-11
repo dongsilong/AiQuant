@@ -233,12 +233,22 @@ public class StrategyRuntimeExtensionCoordinator {
 
     public void stopAll() {
         forEach(extension -> {
-            try {
-                extension.stopAll();
-            } finally {
-                closeContexts((key, context) -> key.extension() == extension);
-            }
+            extension.stopAll();
+            closeResolvedContexts(extension);
         });
+    }
+
+    private void closeResolvedContexts(StrategyRuntimeExtension extension) {
+        Set<Long> unresolved;
+        try {
+            unresolved = extension.unresolvedInstanceIds();
+        } catch (RuntimeException ex) {
+            log.error("无法确认独立策略是否仍有未完成持仓事实，保留该扩展全部Runtime上下文 pluginCode={}",
+                extension.descriptor().code(), ex);
+            return;
+        }
+        closeContexts((key, context) -> key.extension() == extension
+            && !unresolved.contains(key.instanceId()));
     }
 
     private void cleanupRejectedStart(StrategyRuntimeExtension extension, Long instanceId,
