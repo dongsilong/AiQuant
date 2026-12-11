@@ -891,7 +891,7 @@ public class StrategyRuntimeService {
     }
 
     private boolean canEvaluateRestProtection(ActiveRuntime runtime) {
-        return runtime != null && !runtime.closed && runtime.position != null && runtime.state != null
+        return runtime != null && !runtime.closed && !runtime.openDispatchInProgress && runtime.position != null && runtime.state != null
             && runtime.positionFactsReady && !runtime.positionReconciling && !runtime.stateRefreshRequired
             && !runtime.hasPendingAction() && !runtime.exitCoordinating.get() && ensureEventLease(runtime);
     }
@@ -2197,7 +2197,8 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                 if (event.replay()) {
                     // 成交补偿仅恢复开仓后的峰值，不产生回溯下单。
                     Instant localEventTime = event.eventTime() == null ? null : event.eventTime().minusMillis(gateway.exchangeTimeOffsetMillis(runtime.credential.getRunMode()));
-                    if (!runtime.exitCoordinating.get() && event.price() != null && runtime.state != null && runtime.state.getOpenedAt() != null && localEventTime != null &&
+                    if (!runtime.openDispatchInProgress && !runtime.exitCoordinating.get() && event.price() != null
+                        && runtime.state != null && runtime.state.getOpenedAt() != null && localEventTime != null &&
                         !localEventTime.isBefore(runtime.state.getOpenedAt().atZone(java.time.ZoneId.systemDefault()).toInstant())) {
                         updateRuntimeExtrema(runtime, event.price());
                     }
