@@ -4954,7 +4954,7 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
                 || runtime.protectionDegraded
                 || runtime.state != null && (Boolean.TRUE.equals(runtime.state.getRecoveryRequired())
                     || Boolean.TRUE.equals(runtime.state.getUnsafeRecovery()))
-                || runtime.plugin.requiresEntryProtectionCleanup() && (runtime.entryProtectionCleanupGeneration.get() != expectedCleanupGeneration
+                || positionPlugin.requiresEntryProtectionCleanup() && (runtime.entryProtectionCleanupGeneration.get() != expectedCleanupGeneration
                     || !runtime.entryProtectionCleanupReady
                     || runtime.entryProtectionCleanupProofGeneration != expectedCleanupGeneration
                     || runtime.entryProtectionCleanupEpoch != expectedCleanupEpoch
