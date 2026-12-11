@@ -9,9 +9,11 @@ import org.dromara.quant.market.mapper.QuantSymbolMapper;
 import org.dromara.quant.protection.ProtectionOrderService;
 import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
 import org.dromara.quant.runtime.service.StrategyPositionStateService;
+import org.dromara.quant.strategy.domain.QuantStrategy;
 import org.dromara.quant.strategy.domain.QuantStrategyInstance;
 import org.dromara.quant.strategy.domain.QuantStrategySymbol;
 import org.dromara.quant.strategy.mapper.QuantStrategyInstanceMapper;
+import org.dromara.quant.strategy.mapper.QuantStrategyMapper;
 import org.dromara.quant.strategy.mapper.QuantStrategySymbolMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -30,6 +32,7 @@ import static org.mockito.Mockito.*;
 class HedgeProtectionCleanupRecoveryServiceTest {
     @Mock private StrategyPositionStateService stateService;
     @Mock private QuantStrategyInstanceMapper instanceMapper;
+    @Mock private QuantStrategyMapper strategyMapper;
     @Mock private QuantCredentialMapper credentialMapper;
     @Mock private QuantStrategySymbolMapper strategySymbolMapper;
     @Mock private QuantSymbolMapper symbolMapper;
@@ -43,7 +46,7 @@ class HedgeProtectionCleanupRecoveryServiceTest {
 
     @BeforeEach
     void setUp() {
-        service = new HedgeProtectionCleanupRecoveryService(stateService, instanceMapper, credentialMapper,
+        service = new HedgeProtectionCleanupRecoveryService(stateService, instanceMapper, strategyMapper, credentialMapper,
             strategySymbolMapper, symbolMapper, executionService, gateway, protectionOrderService);
 
         closedLong = new QuantStrategyPositionState();
@@ -62,9 +65,13 @@ class HedgeProtectionCleanupRecoveryServiceTest {
 
         QuantStrategyInstance instance = new QuantStrategyInstance();
         instance.setId(21L);
+        instance.setStrategyId(71L);
         instance.setCredentialId(41L);
         instance.setStrategySymbolId(51L);
         when(instanceMapper.selectById(21L)).thenReturn(instance);
+        QuantStrategy strategy = new QuantStrategy();
+        strategy.setPluginCode("dual_hedge_slope");
+        when(strategyMapper.selectById(71L)).thenReturn(strategy);
         when(credentialMapper.selectById(41L)).thenReturn(credential);
         QuantStrategySymbol binding = new QuantStrategySymbol();
         binding.setSymbolId(61L);
