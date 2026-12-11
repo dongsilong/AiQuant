@@ -6846,47 +6846,68 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                             break;
                         }
                         boolean obsolete;
+                        boolean currentProtectionWork;
+                        boolean persistConfirmedStep = false;
+                        boolean clearRecoveryRequired = false;
                         synchronized (runtime) {
                             obsolete =
-                             runtime.position == null || !Objects.equals(runtime.position.getId(), work.position().getId()) || runtime.state == null || !Objects.equals(runtime.state.getPositionCycleKey(), work.position().getProtectionCycleKey());
-                            boolean current =
-                             !runtime.closed && !obsolete && runtime.state == work.state() && runtime.position.getQuantity().compareTo(work.position().getQuantity()) == 0;
-                            if (current) {
+                                runtime.position == null || !Objects.equals(runtime.position.getId(), work.position().getId())
+                                    || runtime.state == null || !Objects.equals(runtime.state.getPositionCycleKey(), work.position().getProtectionCycleKey());
+                            currentProtectionWork =
+                                !runtime.closed && !obsolete && runtime.state == work.state()
+                                    && runtime.position.getQuantity().compareTo(work.position().getQuantity()) == 0;
+                            if (currentProtectionWork) {
                                 runtime.hardStopConfirmed = hardStopConfirmed;
                                 if (hardStopConfirmed) {
                                     runtime.hardStopUnprotectedSince = 0L;
                                     runtime.hardStopConfirmationPending = false;
                                 } else {
                                     runtime.hardStopConfirmationPending = isProtectionStatePending(failure);
-                                    // UNKNOWN/触发中状态只做精确核验，不启动 5 秒容忍计时；从明确确认未生效后开始计时。
                                     if (!runtime.hardStopConfirmationPending) {
                                         scheduleHardStopFailureExit(runtime, work.position(), work.state());
                                     }
                                 }
                                 int previousStep = runtime.state.getConfirmedProtectionStep() == null ? 0 : runtime.state.getConfirmedProtectionStep();
                                 int highestStep = runtime.state.getHighestStep() == null ? 0 : runtime.state.getHighestStep();
-                                if (confirmedStep > previousStep || confirmedStep > highestStep) {
-                                    runtime.state.setConfirmedProtectionStep(Math.max(previousStep, confirmedStep));
-                                    runtime.state.setHighestStep(Math.max(highestStep, confirmedStep));
-                                    stateService.save(runtime.state);
-                                    publishPositionPerformance(runtime);
-                                }
-                                if (failure != null) {
-                                    protectionSyncFailed.set(true);
-                                    markProtectionDegraded(runtime, "交易所保护创建/同步失败", failure);
-                                } else if (work.dynamic() && runtime.protectionDegraded && !runtime.hasPendingAction()) {
-                                    // 保护恢复只能解除自身降级；未知成交/持仓归属必须由事实恢复链路核实。
-                                    if (!Boolean.TRUE.equals(runtime.state.getUnsafeRecovery())) {
-                                        runtime.state.setRecoveryRequired(false);
-                                    }
-                                    stateService.save(runtime.state);
-                                    runtime.protectionDegraded = false;
-                                    clearProtectionErrorAfterConfirmedSync(runtime);
-                                }
+                                persistConfirmedStep = confirmedStep > previousStep || confirmedStep > highestStep;
+                                clearRecoveryRequired = failure == null && work.dynamic() && runtime.protectionDegraded
+                                    && !runtime.hasPendingAction() && !Boolean.TRUE.equals(runtime.state.getUnsafeRecovery());
                             } else if (!runtime.closed && !obsolete) {
-                                // 同一持仓数量改变：下一轮先挂正确保护再撤旧，不能清空全部保护。
                                 runtime.protectionRequested.set(true);
                             }
+                        }
+                        if (currentProtectionWork && persistConfirmedStep) {
+                            QuantStrategyPositionState persisted = stateService.updateConfirmedProtectionStep(
+                                runtime.instance.getId(), work.state().getLegKey(), work.position().getId(),
+                                work.position().getProtectionCycleKey(), confirmedStep);
+                            synchronized (runtime) {
+                                if (runtime.state == work.state() && runtime.position != null
+                                    && Objects.equals(runtime.position.getId(), work.position().getId())
+                                    && Objects.equals(runtime.state.getPositionCycleKey(), work.position().getProtectionCycleKey())) {
+                                    runtime.state.setConfirmedProtectionStep(persisted.getConfirmedProtectionStep());
+                                    runtime.state.setHighestStep(persisted.getHighestStep());
+                                    runtime.state.setUpdatedAt(persisted.getUpdatedAt());
+                                }
+                            }
+                            publishPositionPerformance(runtime);
+                        }
+                        if (currentProtectionWork && failure != null) {
+                            protectionSyncFailed.set(true);
+                            markProtectionDegraded(runtime, "交易所保护创建/同步失败", failure);
+                        } else if (currentProtectionWork && clearRecoveryRequired) {
+                            QuantStrategyPositionState persisted = stateService.updateRecoveryRequired(
+                                runtime.instance.getId(), work.state().getLegKey(), work.position().getId(),
+                                work.position().getProtectionCycleKey(), false);
+                            synchronized (runtime) {
+                                if (runtime.state == work.state() && runtime.position != null
+                                    && Objects.equals(runtime.position.getId(), work.position().getId())
+                                    && Objects.equals(runtime.state.getPositionCycleKey(), work.position().getProtectionCycleKey())) {
+                                    runtime.state.setRecoveryRequired(persisted.getRecoveryRequired());
+                                    runtime.state.setUpdatedAt(persisted.getUpdatedAt());
+                                    runtime.protectionDegraded = false;
+                                }
+                            }
+                            clearProtectionErrorAfterConfirmedSync(runtime);
                         }
                         boolean protectionAlreadyTriggered = hardStopAlreadyTriggered
                             || failure instanceof org.dromara.quant.exchange.ExchangeTradingPort.OrderRejectedException rejected
