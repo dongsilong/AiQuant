@@ -74,6 +74,18 @@ class DualHedgeRuntimeRecoveryCoordinatorTest {
     }
 
     @Test
+    void ignoresRoundReturnedForAnotherInstanceBeforeSettlingOrProtectingIt() {
+        QuantStrategyHedgeRound foreign = round("CLOSING", "CLOSING", "OPEN");
+        foreign.setInstanceId(99L);
+        when(rounds.findUnfinishedByInstance(7L)).thenReturn(List.of(foreign));
+
+        coordinator.reconcileManagedPositions(7L);
+
+        verify(rounds, never()).findById(anyLong());
+        verifyNoInteractions(protection, settlement, executions, recovery, admission);
+    }
+
+    @Test
     void rejectsMissingInstanceIdBeforeReadingRounds() {
         org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
             () -> coordinator.reconcileManagedPositions(null));
