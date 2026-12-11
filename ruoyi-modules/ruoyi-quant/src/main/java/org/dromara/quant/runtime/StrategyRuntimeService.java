@@ -7780,6 +7780,18 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                 }
             }
             synchronized (runtime) {
+                boolean untrackedTask = runtime.protectionSyncing.get() && runtime.protectionTask == null
+                    || runtime.exitCoordinating.get() && runtime.exitTask == null
+                    || runtime.entryProtectionCleanupRunning && runtime.entryProtectionCleanupTask == null;
+                if (untrackedTask) {
+                    log.error("Runtime 关闭时存在无法追踪的保护/退出任务，保留租约 instanceId={} protectionSyncing={} exitCoordinating={} cleanupRunning={}",
+                        runtime.instance.getId(), runtime.protectionSyncing.get(), runtime.exitCoordinating.get(),
+                        runtime.entryProtectionCleanupRunning);
+                    if (interrupted) {
+                        Thread.currentThread().interrupt();
+                    }
+                    return;
+                }
                 if (runtime.protectionTask == awaitedProtectionTask
                     && runtime.exitTask == awaitedExitTask
                     && runtime.entryProtectionCleanupTask == awaitedEntryProtectionCleanupTask
