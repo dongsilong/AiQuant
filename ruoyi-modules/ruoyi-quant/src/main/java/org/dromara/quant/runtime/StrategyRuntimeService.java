@@ -1242,6 +1242,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             PositionDecreaseSnapshot partialDecreaseSnapshot = null;
             PositionDecreaseSnapshot fullDecreaseSnapshot = null;
             Instant closeCandleBlockTime = null;
+            boolean closeCandleBlockRequired = false;
             boolean flatSnapshotIncomplete = false;
             CloseNotification partialCloseNotification = null;
             CloseNotification fullCloseNotification = null;
@@ -1304,6 +1305,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                     // 先持久化本次确认空仓所在 K 线的封锁，再清理保护单或释放恢复状态。
                     // 全账户快照可能已把状态标记为待封锁，而运行时本地尚无旧持仓对象。
                     closeCandleBlockTime = runtime.lastEvaluatedKlineOpenTime;
+                    closeCandleBlockRequired = true;
                     boolean flatPositionConfirmed = "PAPER".equalsIgnoreCase(runtime.credential.getRunMode())
                         || snapshots != null && snapshots.stream().allMatch(snapshot -> snapshot != null
                             && runtime.symbol.getSymbol().equalsIgnoreCase(snapshot.symbol())
@@ -1347,7 +1349,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             }
             if (fullDecreaseSnapshot != null) {
                 publishPositionDecrease(runtime, fullDecreaseSnapshot);
-            } else if (closeCandleBlockTime != null) {
+            } else if (closeCandleBlockRequired) {
                 blockCloseCandle(runtime, closeCandleBlockTime);
             }
             if (flatSnapshotIncomplete) {
