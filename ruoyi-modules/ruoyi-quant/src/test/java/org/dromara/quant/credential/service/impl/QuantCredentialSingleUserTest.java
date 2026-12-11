@@ -64,20 +64,25 @@ class QuantCredentialSingleUserTest {
         bo.setRunMode("PAPER");
         when(mapper.selectById(1L)).thenReturn(current);
 
-        try (var login = org.mockito.Mockito.mockStatic(org.dromara.common.satoken.utils.LoginHelper.class);
-             var mapping = org.mockito.Mockito.mockStatic(org.dromara.common.core.utils.MapstructUtils.class)) {
-            login.when(org.dromara.common.satoken.utils.LoginHelper::getUserId).thenReturn(123L);
-            login.when(() -> org.dromara.common.satoken.utils.LoginHelper.isSuperAdmin(123L)).thenReturn(false);
-            mapping.when(() -> org.dromara.common.core.utils.MapstructUtils.convert(bo,
-                org.dromara.quant.credential.domain.QuantCredential.class)).thenReturn(requestEntity);
+        var converter = org.mockito.Mockito.mock(io.github.linpeilie.Converter.class);
+        try (var context = new org.springframework.context.annotation.AnnotationConfigApplicationContext()) {
+            context.registerBean(io.github.linpeilie.Converter.class, () -> converter);
+            context.registerBean(org.dromara.common.core.utils.SpringUtils.class);
+            context.refresh();
+            when(converter.convert(bo, org.dromara.quant.credential.domain.QuantCredential.class)).thenReturn(requestEntity);
 
-            var service = new QuantCredentialServiceImpl(mapper, gateway, runtime, properties);
-            service.updateByBo(bo);
+            try (var login = org.mockito.Mockito.mockStatic(org.dromara.common.satoken.utils.LoginHelper.class)) {
+                login.when(org.dromara.common.satoken.utils.LoginHelper::getUserId).thenReturn(123L);
+                login.when(() -> org.dromara.common.satoken.utils.LoginHelper.isSuperAdmin(123L)).thenReturn(false);
 
-            var updated = org.mockito.ArgumentCaptor.forClass(org.dromara.quant.credential.domain.QuantCredential.class);
-            verify(mapper).updateById(updated.capture());
-            assertEquals(123L, updated.getValue().getUserId());
-            verify(runtime, never()).invalidateCredentialAcrossNodes(1L);
+                var service = new QuantCredentialServiceImpl(mapper, gateway, runtime, properties);
+                service.updateByBo(bo);
+
+                var updated = org.mockito.ArgumentCaptor.forClass(org.dromara.quant.credential.domain.QuantCredential.class);
+                verify(mapper).updateById(updated.capture());
+                assertEquals(123L, updated.getValue().getUserId());
+                verify(runtime, never()).invalidateCredentialAcrossNodes(1L);
+            }
         }
     }
 
