@@ -127,6 +127,65 @@ class RecoverySourceMySqlIntegrationTest {
         }
     }
 
+    @Test
+    void concurrentProtectionCleanupCasCanBeClaimedByOnlyOneNode() throws Exception {
+        try (Connection connection = dataSource.getConnection(); Statement statement = connection.createStatement()) {
+            statement.executeUpdate("""
+                UPDATE quant_strategy_position_state
+                SET status='CLOSED', position_qty=0, position_id=10, position_cycle_key='cycle-concurrent',
+                    leg_key='LONG', other_recovery_required='0', other_unsafe_recovery='0',
+                    protection_recovery_required='1', protection_unsafe_recovery='0',
+                    recovery_required='1', unsafe_recovery='0',
+                    updated_at='2000-01-01 00:00:00.000000'
+                WHERE id=2
+                """);
+        }
+        java.time.LocalDateTime snapshot;
+        try (Connection connection = dataSource.getConnection(); Statement statement = connection.createStatement();
+             var result = statement.executeQuery("SELECT updated_at FROM quant_strategy_position_state WHERE id=2")) {
+            assertTrue(result.next());
+            snapshot = result.getTimestamp(1).toLocalDateTime();
+        }
+
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch start = new CountDownLatch(1);
+        var executor = Executors.newFixedThreadPool(2);
+        int first;
+        int second;
+        try {
+            var nodeA = executor.submit(() -> clearProtectionAfterBarrier(ready, start, snapshot));
+            var nodeB = executor.submit(() -> clearProtectionAfterBarrier(ready, start, snapshot));
+            assertTrue(ready.await(5, TimeUnit.SECONDS));
+            start.countDown();
+            first = nodeA.get(10, TimeUnit.SECONDS);
+            second = nodeB.get(10, TimeUnit.SECONDS);
+        } finally {
+            executor.shutdownNow();
+        }
+        assertEquals(1, first + second, "same closed-cycle snapshot can be cleared by only one concurrent node");
+        try (Connection connection = dataSource.getConnection(); Statement statement = connection.createStatement();
+             var result = statement.executeQuery("""
+                 SELECT status, position_qty, protection_recovery_required, recovery_required
+                 FROM quant_strategy_position_state WHERE id=2
+                 """)) {
+            assertTrue(result.next());
+            assertEquals("CLOSED", result.getString(1));
+            assertEquals(0, result.getBigDecimal(2).compareTo(java.math.BigDecimal.ZERO));
+            assertEquals("0", result.getString(3));
+            assertEquals("0", result.getString(4));
+        }
+    }
+
+    private int clearProtectionAfterBarrier(CountDownLatch ready, CountDownLatch start,
+            java.time.LocalDateTime snapshot) throws Exception {
+        ready.countDown();
+        assertTrue(start.await(5, TimeUnit.SECONDS));
+        try (SqlSession session = sessionFactory.openSession(true)) {
+            return session.getMapper(QuantStrategyPositionStateMapper.class)
+                .clearProtectionRecoveryStateIfUnchanged(2L, 10L, "cycle-concurrent", snapshot);
+        }
+    }
+
     private int updateAfterBarrier(CountDownLatch ready, CountDownLatch start, boolean ordinary) throws Exception {
         ready.countDown();
         assertTrue(start.await(5, TimeUnit.SECONDS));
