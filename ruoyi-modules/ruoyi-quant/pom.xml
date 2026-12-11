@@ -164,6 +164,8 @@
                             <testIncludes>
                                 <testInclude>**/TradeCycleProjectionMySqlIntegrationTest.java</testInclude>
                                 <testInclude>**/QuantLiveDefaultsTest.java</testInclude>
+                                <testInclude>**/QuantCredentialSingleUserTest.java</testInclude>
+                                <testInclude>**/RiskDecisionServiceTest.java</testInclude>
                                 <testInclude>**/QuantOrderMapperTest.java</testInclude>
                                 <testInclude>**/QuantOrderFillCoverageMySqlIntegrationTest.java</testInclude>
                                 <testInclude>**/TradeCycleProjectionServiceTest.java</testInclude>
