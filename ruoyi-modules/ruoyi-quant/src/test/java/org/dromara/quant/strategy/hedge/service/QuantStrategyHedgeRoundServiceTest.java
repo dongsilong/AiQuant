@@ -31,6 +31,33 @@ class QuantStrategyHedgeRoundServiceTest {
     }
 
     @Test
+    void discoversUnresolvedInstanceIdsFromPersistedRoundsAfterRuntimeRestart() {
+        when(mapper.findUnresolvedInstanceIds()).thenReturn(java.util.Set.of(11L, 22L));
+
+        assertEquals(java.util.Set.of(11L, 22L), service.findUnresolvedInstanceIds());
+
+        verify(mapper).findUnresolvedInstanceIds();
+        verifyNoMoreInteractions(mapper);
+    }
+
+    @Test
+    void unresolvedInstanceDiscoveryUsesOnlyNonterminalRoundStatuses() throws Exception {
+        var sql = String.join(" ", QuantStrategyHedgeRoundMapper.class
+            .getDeclaredMethod("findUnresolvedInstanceIds").getAnnotation(
+                org.apache.ibatis.annotations.Select.class).value());
+
+        assertTrue(sql.contains("SELECT DISTINCT instance_id"));
+        assertTrue(sql.contains("instance_id IS NOT NULL"));
+        assertTrue(sql.contains("'SIGNAL_READY'"));
+        assertTrue(sql.contains("'OPENING'"));
+        assertTrue(sql.contains("'DEGRADED'"));
+        assertTrue(sql.contains("'OPEN'"));
+        assertTrue(sql.contains("'CLOSING'"));
+        assertFalse(sql.contains("'CLOSED'"));
+        assertFalse(sql.contains("'ABORTED'"));
+    }
+
+    @Test
     void readsLatestRoundStateByExactIdWithoutTakingSettlementLock() {
         var expected = validRound();
         expected.setId(9L);
