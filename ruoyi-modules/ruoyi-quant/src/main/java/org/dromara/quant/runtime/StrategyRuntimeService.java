@@ -6631,6 +6631,7 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                         BigDecimal hardStopRatio;
                         BigDecimal frozenSymbolStopLossRatio;
                         boolean live;
+                        BigDecimal stopPriceToFreeze = null;
                         synchronized (runtime) {
                             if (runtime.closed || runtime.position == null) {
                                 break;
@@ -6657,19 +6658,8 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                                     if (stop == null) {
                                         throw new IllegalStateException("策略未提供冻结保护规则对应的硬止损价格");
                                     }
-                                    protectionState.setStopLossPrice(runtime.protectionRule == null ? stop
-                                        : org.dromara.quant.exchange.QuantityNormalizer.protectionPrice(stop, runtime.protectionRule, snapshot.getPositionSide(), "STOP_MARKET"));
-                                    try {
-                                        stateService.save(protectionState);
-                                    } catch (RuntimeException ex) {
-                                        // 冻结落库未确认时不能派发，也不能把内存值当成已持久化；先重载以处理提交结果不明。
-                                        protectionState.setStopLossPrice(null);
-                                        runtime.stateRefreshRequired = true;
-                                        invalidatePositionFacts(runtime);
-                                        runtime.nextReconcileAt = 0L;
-                                        requestReconciliation(runtime);
-                                        throw ex;
-                                    }
+                                    stopPriceToFreeze = runtime.protectionRule == null ? stop
+                                        : org.dromara.quant.exchange.QuantityNormalizer.protectionPrice(stop, runtime.protectionRule, snapshot.getPositionSide(), "STOP_MARKET");
                                 }
                                 snapshot.setProtectionStopLossPrice(protectionState.getStopLossPrice());
                             }
@@ -6684,6 +6674,37 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                             initialQuantity = protectionState == null ? snapshot.getQuantity() : protectionState.getInitialPositionQty();
                             live = !"PAPER".equalsIgnoreCase(runtime.credential.getRunMode());
                             work = null;
+                        }
+                        if (stopPriceToFreeze != null) {
+                            BigDecimal persistedStopPrice;
+                            try {
+                                persistedStopPrice = stateService.freezeStopLossPrice(runtime.instance.getId(),
+                                    protectionState == null ? "SINGLE" : protectionState.getLegKey(),
+                                    snapshot.getId(), snapshot.getProtectionCycleKey(), stopPriceToFreeze);
+                            } catch (RuntimeException ex) {
+                                synchronized (runtime) {
+                                    if (runtime.state == protectionState && runtime.position != null
+                                        && Objects.equals(runtime.position.getId(), snapshot.getId())
+                                        && runtime.state != null && Objects.equals(runtime.state.getPositionCycleKey(), snapshot.getProtectionCycleKey())) {
+                                        runtime.stateRefreshRequired = true;
+                                        invalidatePositionFacts(runtime);
+                                        runtime.nextReconcileAt = 0L;
+                                    }
+                                }
+                                requestReconciliation(runtime);
+                                throw ex;
+                            }
+                            synchronized (runtime) {
+                                if (runtime.closed || runtime.state != protectionState || runtime.position == null
+                                    || !Objects.equals(runtime.position.getId(), snapshot.getId())
+                                    || !Objects.equals(runtime.state.getPositionCycleKey(), snapshot.getProtectionCycleKey())) {
+                                    runtime.protectionRequested.set(true);
+                                    runtime.dynamicProtectionRequested.set(true);
+                                    continue;
+                                }
+                                protectionState.setStopLossPrice(persistedStopPrice);
+                                snapshot.setProtectionStopLossPrice(persistedStopPrice);
+                            }
                         }
                         List<ProtectionSignal> signals = List.of();
                         RuntimeException signalFailure = null;
