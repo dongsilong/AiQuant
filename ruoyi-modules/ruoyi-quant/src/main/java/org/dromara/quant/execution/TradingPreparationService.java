@@ -187,6 +187,24 @@ public class TradingPreparationService {
         throw new OpenCapacityService.CapacityBlockedException(ex);
     }
 
+    /**
+     * 在轮次创建边界复核准备令牌仍是当前账户交易对配置，防止配置变化后复用旧令牌。
+     */
+    public void requireCurrent(Long id, String symbol, Prepared prepared) {
+        if (id == null || symbol == null || prepared == null) {
+            throw new OpenCapacityService.CapacityBlockedException("交易准备令牌缺失，拒绝创建双腿入场轮次");
+        }
+        State state = states.get(key(id, symbol));
+        if (state == null) {
+            throw new OpenCapacityService.CapacityBlockedException("交易准备状态已失效，拒绝创建双腿入场轮次");
+        }
+        synchronized (state) {
+            if (state.prepared != prepared || System.nanoTime() >= prepared.expiresAtNanos()) {
+                throw new OpenCapacityService.CapacityBlockedException("交易准备令牌已失效或配置已变化，拒绝创建双腿入场轮次");
+            }
+        }
+    }
+
     private CompletableFuture<Void> refresh(String key, State state) {
         synchronized (state) {
             if (state.loading != null) {
