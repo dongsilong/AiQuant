@@ -101,12 +101,13 @@ class QuantStrategyHedgeOpeningTransactionMySqlIntegrationTest {
         jdbc.update("""
             INSERT INTO quant_strategy_hedge_round
                 (id, hedge_round_key, strategy_id, instance_id, credential_id, symbol,
-                 entry_kline_open_time, status, entry_equity_snapshot,
+                 entry_kline_open_time, status, entry_equity_snapshot, reference_price,
+                 leverage, target_margin_per_leg, strategy_params_snapshot,
                  long_leg_status, short_leg_status, long_idempotency_key, short_idempotency_key,
                  long_client_order_id, short_client_order_id, long_order_id,
                  created_at, updated_at, version)
             VALUES (?, '99887766-5544-3328-2182-000000000006', ?, ?, ?, ?,
-                    '2026-12-11 00:00:00', 'SIGNAL_READY', 1000,
+                    '2026-12-11 00:00:00', 'SIGNAL_READY', 1000, 100, 1, 100, JSON_OBJECT(),
                     'NOT_STARTED', 'NOT_STARTED', ?, ?, ?, ?, 998877665544334099,
                     UTC_TIMESTAMP(), UTC_TIMESTAMP(), 4)
             """, ROUND_ID, STRATEGY_ID, INSTANCE_ID, CREDENTIAL_ID, SYMBOL,
