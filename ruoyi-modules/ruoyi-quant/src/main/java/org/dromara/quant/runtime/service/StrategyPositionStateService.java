@@ -162,8 +162,15 @@ public class StrategyPositionStateService {
             LocalDateTime.now(ZoneId.of("Asia/Shanghai"))) != 1) {
             throw new StateConflictException(instanceId);
         }
-        state.setStatus(remainingQuantity.signum() == 0 ? "CLOSED" : "OPEN");
+        boolean fullyClosed = remainingQuantity.signum() == 0;
+        state.setStatus(fullyClosed ? "CLOSED" : "OPEN");
         state.setPositionQty(remainingQuantity);
+        if (fullyClosed) {
+            state.setProtectionRecoveryRequired(true);
+            state.setRecoveryRequired(true);
+            state.setUnsafeRecovery(Boolean.TRUE.equals(state.getOtherUnsafeRecovery())
+                || Boolean.TRUE.equals(state.getProtectionUnsafeRecovery()));
+        }
         state.setPendingAction(null);
         state.setPendingIdempotencyKey(null);
         state.setPendingClientOrderId(null);
