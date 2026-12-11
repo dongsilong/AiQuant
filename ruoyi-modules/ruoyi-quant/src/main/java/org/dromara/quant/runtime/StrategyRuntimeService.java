@@ -8302,6 +8302,9 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                     }
                 }
             }
+            if (drained) {
+                break;
+            }
             if (!drained) {
                 try {
                     Thread.sleep(50L);
