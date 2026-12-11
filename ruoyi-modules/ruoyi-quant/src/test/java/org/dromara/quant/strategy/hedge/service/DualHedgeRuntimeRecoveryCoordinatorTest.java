@@ -48,7 +48,8 @@ class DualHedgeRuntimeRecoveryCoordinatorTest {
     @Test
     void oneLegProtectionFailureDoesNotPreventTheOtherOpenLegFromBeingManaged() {
         QuantStrategyHedgeRound round = round("OPEN", "OPEN", "OPEN");
-        when(rounds.findUnfinishedByInstance(7L)).thenReturn(List.of(round), List.of(round));
+        when(rounds.findUnfinishedByInstance(7L)).thenReturn(List.of(round));
+        when(rounds.findById(11L)).thenReturn(round);
         when(protection.ensureHardStop(11L, "LONG"))
             .thenThrow(new IllegalStateException("LONG protection unavailable"));
 
