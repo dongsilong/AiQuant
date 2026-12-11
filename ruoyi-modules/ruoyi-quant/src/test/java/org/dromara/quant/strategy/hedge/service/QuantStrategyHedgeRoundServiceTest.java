@@ -218,6 +218,29 @@ class QuantStrategyHedgeRoundServiceTest {
     }
 
     @Test
+    void degradedRoundCanCloseRemainingOpenLegAndSingleLegSettlementStaysDegraded() throws Exception {
+        var beginLongSql = String.join(" ", QuantStrategyHedgeRoundMapper.class
+            .getDeclaredMethod("beginLongLegClose", Long.class, Long.class, Integer.class,
+                java.time.LocalDateTime.class).getAnnotation(Update.class).value());
+        var beginShortSql = String.join(" ", QuantStrategyHedgeRoundMapper.class
+            .getDeclaredMethod("beginShortLegClose", Long.class, Long.class, Integer.class,
+                java.time.LocalDateTime.class).getAnnotation(Update.class).value());
+        var settleLongSql = String.join(" ", QuantStrategyHedgeRoundMapper.class
+            .getDeclaredMethod("settleLongLegClose", Long.class, Long.class, String.class, Integer.class,
+                java.time.LocalDateTime.class).getAnnotation(Update.class).value());
+        var settleShortSql = String.join(" ", QuantStrategyHedgeRoundMapper.class
+            .getDeclaredMethod("settleShortLegClose", Long.class, Long.class, String.class, Integer.class,
+                java.time.LocalDateTime.class).getAnnotation(Update.class).value());
+
+        assertTrue(beginLongSql.contains("status IN ('OPEN', 'CLOSING', 'DEGRADED')"));
+        assertTrue(beginShortSql.contains("status IN ('OPEN', 'CLOSING', 'DEGRADED')"));
+        assertTrue(settleLongSql.contains("short_leg_status = 'OPEN' THEN 'DEGRADED'"));
+        assertTrue(settleLongSql.contains("short_leg_status = 'CLOSED' THEN 'DEGRADED'"));
+        assertTrue(settleShortSql.contains("long_leg_status = 'OPEN' THEN 'DEGRADED'"));
+        assertTrue(settleShortSql.contains("long_leg_status = 'CLOSED' THEN 'DEGRADED'"));
+    }
+
+    @Test
     void settlesLongCloseToOpenAndUsesExpectedVersionAndPositionIdentity() {
         when(mapper.settleLongLegClose(eq(9L), eq(77L), eq("OPEN"), eq(4), any())).thenReturn(1);
         assertDoesNotThrow(() -> service.settleLegClose(9L, "LONG", 77L, "OPEN", 4));
