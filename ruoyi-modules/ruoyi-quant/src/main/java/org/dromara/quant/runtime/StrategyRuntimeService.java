@@ -2678,7 +2678,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             return;
         }
         synchronized (runtime) {
-            if (runtime.closed || runtime.protectionOnly || runtime.position != null || runtime.hasPendingAction()
+            if (runtime.closed || runtime.protectionOnly || runtime.position != null || runtime.hasPendingAction() || runtime.openDispatchInProgress
                 || !runtime.positionFactsReady || runtime.protectionCleanupPending || runtime.protectionDegraded
                 || runtime.state != null && (!"CLOSED".equals(runtime.state.getStatus())
                     || Boolean.TRUE.equals(runtime.state.getRecoveryRequired()) || Boolean.TRUE.equals(runtime.state.getUnsafeRecovery()))) {
