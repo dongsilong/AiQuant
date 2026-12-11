@@ -28,7 +28,7 @@
 - 前端 `VITE_APP_ENCRYPT` 默认关闭，传输保密性由 HTTPS/TLS 提供。
 - 后端 `API_DECRYPT_ENABLED` 默认关闭。
 - 后端 `API_DECRYPT_RESPONSE_ENABLED` 默认关闭；浏览器不得持有 RSA 私钥。
-- 如确需启用请求加密，必须通过 `API_DECRYPT_PRIVATE_KEY` 注入后端私钥，并在前端构建环境配置与之匹配的 RSA 公钥。
+- 如确需启用请求加密，必须同时设置后端 `API_DECRYPT_ENABLED=true`、通过 `API_DECRYPT_PRIVATE_KEY` 注入后端私钥，并在前端构建环境设置 `VITE_APP_ENCRYPT=true` 和与私钥匹配的 RSA 公钥。
 - 不建议启用响应加密。若确需启用，还必须配置 `API_DECRYPT_RESPONSE_PUBLIC_KEY`，并重新评估客户端密钥模型。
 
 ## 凭证轮换要求
