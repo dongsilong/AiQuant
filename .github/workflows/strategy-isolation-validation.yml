@@ -1842,6 +1842,15 @@ jobs:
           QUANT_MYSQL_URL: jdbc:mysql://127.0.0.1:3306/quantdb?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC
           QUANT_MYSQL_USER: root
           QUANT_MYSQL_PASSWORD: root
+          # CI-only values satisfy required application placeholders; never used by deployments.
+          DB_USERNAME: root
+          DB_PASSWORD: root
+          REDIS_PASSWORD: ci-only-not-a-secret
+          MYBATIS_ENCRYPTOR_PASSWORD: ci-only-not-a-secret
+          MONITOR_USERNAME: ci-monitor
+          MONITOR_PASSWORD: ci-only-not-a-secret
+          QUANT_SECURITY_SECRET_KEY: ci-only-not-a-secret
+          SA_TOKEN_JWT_SECRET_KEY: ci-only-not-a-secret
         run: >
           bash ./mvnw -B
           -pl ruoyi-modules/ruoyi-quant -am
