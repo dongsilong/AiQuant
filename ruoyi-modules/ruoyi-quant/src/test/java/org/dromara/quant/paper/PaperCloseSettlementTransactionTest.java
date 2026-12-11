@@ -128,7 +128,9 @@ class PaperCloseSettlementTransactionTest {
             return 0;
         });
 
-        service = new PaperTradingService(new QuantProperties(), accounts, positions, executions, atomic);
+        var properties = new QuantProperties();
+        properties.getPaper().setEnabled(true);
+        service = new PaperTradingService(properties, accounts, positions, executions, atomic);
     }
 
     @Test
