@@ -120,7 +120,7 @@ class QuantStrategyHedgeOpeningTransactionMySqlIntegrationTest {
     }
 
     @Test
-    void realMySqlRoundCasFailureRollsBackBothCapacityReservations() throws Exception {
+    void realMySqlRoundCasFailureRollsBackBothLegStatesAndSuccessfulDispatchCommitsThem() throws Exception {
         var configuration = new MybatisConfiguration();
         configuration.setMapUnderscoreToCamelCase(true);
         configuration.addMapper(OpenCapacityMapper.class);
@@ -178,6 +178,23 @@ class QuantStrategyHedgeOpeningTransactionMySqlIntegrationTest {
             "SELECT long_order_id FROM quant_strategy_hedge_round WHERE id=?", Long.class, ROUND_ID));
         assertEquals(4, jdbc.queryForObject(
             "SELECT version FROM quant_strategy_hedge_round WHERE id=?", Integer.class, ROUND_ID));
+
+        jdbc.update("UPDATE quant_strategy_hedge_round SET long_order_id=NULL WHERE id=?", ROUND_ID);
+        coordinator.reserveAndBeginDispatch(ROUND_ID, 4,
+            longCommand, new BigDecimal("100"), shortCommand, new BigDecimal("100"),
+            null, null, preparation);
+
+        assertEquals("OPENING", jdbc.queryForObject(
+            "SELECT status FROM quant_strategy_hedge_round WHERE id=?", String.class, ROUND_ID));
+        assertEquals(2, jdbc.queryForObject(
+            "SELECT COUNT(*) FROM quant_strategy_position_state WHERE instance_id=? AND leg_key IN ('LONG', 'SHORT') AND status='OPEN_PENDING' AND pending_action='OPEN'",
+            Integer.class, INSTANCE_ID));
+        assertEquals(2, jdbc.queryForObject(
+            "SELECT COUNT(DISTINCT position_cycle_key) FROM quant_strategy_position_state WHERE instance_id=? AND leg_key IN ('LONG', 'SHORT')",
+            Integer.class, INSTANCE_ID));
+        assertEquals(2, jdbc.queryForObject(
+            "SELECT COUNT(*) FROM quant_open_capacity WHERE credential_id=? AND idempotency_key IN (?, ?)",
+            Integer.class, CREDENTIAL_ID, LONG_KEY, SHORT_KEY));
     }
 
     private OpenPositionCommand command(ExchangeGateway.Credential credential, ExchangeGateway.SymbolRule rule,
