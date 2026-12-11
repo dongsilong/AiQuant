@@ -22,6 +22,12 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
 class PaperTradingServiceTest {
+    private static QuantProperties paperEnabledProperties() {
+        var properties = new QuantProperties();
+        properties.getPaper().setEnabled(true);
+        return properties;
+    }
+
     @BeforeAll
     static void initializeTableMetadata() {
         TableInfoHelper.initTableInfo(
@@ -31,7 +37,7 @@ class PaperTradingServiceTest {
 
     @Test
     void failedOpenMarginRefundIsIdempotent() {
-        var properties = new QuantProperties();
+        var properties = paperEnabledProperties();
         var accounts = mock(QuantPaperAccountMapper.class);
         var positions = mock(QuantPositionMapper.class);
         var executions = mock(QuantExecutionRecordMapper.class);
@@ -60,7 +66,7 @@ class PaperTradingServiceTest {
 
     @Test
     void pendingOpenFailureAtomicallyRefundsAndFinalizesTheExecution() {
-        var properties = new QuantProperties();
+        var properties = paperEnabledProperties();
         var accounts = mock(QuantPaperAccountMapper.class);
         var positions = mock(QuantPositionMapper.class);
         var executions = mock(QuantExecutionRecordMapper.class);
@@ -88,7 +94,7 @@ class PaperTradingServiceTest {
 
     @Test
     void paperCloseSettlementReplayReturnsOriginalCloseFactsWithoutSettlingTwice() {
-        var properties = new QuantProperties();
+        var properties = paperEnabledProperties();
         var accounts = mock(QuantPaperAccountMapper.class);
         var positions = mock(QuantPositionMapper.class);
         var executions = mock(QuantExecutionRecordMapper.class);
@@ -140,7 +146,7 @@ class PaperTradingServiceTest {
 
     @Test
     void paperCloseSettlementRejectsMismatchedPersistedPositionOrQuantity() {
-        var properties = new QuantProperties();
+        var properties = paperEnabledProperties();
         var accounts = mock(QuantPaperAccountMapper.class);
         var positions = mock(QuantPositionMapper.class);
         var executions = mock(QuantExecutionRecordMapper.class);
@@ -165,7 +171,7 @@ class PaperTradingServiceTest {
 
     @Test
     void failedExecutionCannotCreatePaperOpenPosition() {
-        var properties = new QuantProperties();
+        var properties = paperEnabledProperties();
         var accounts = mock(QuantPaperAccountMapper.class);
         var positions = mock(QuantPositionMapper.class);
         var executions = mock(QuantExecutionRecordMapper.class);
