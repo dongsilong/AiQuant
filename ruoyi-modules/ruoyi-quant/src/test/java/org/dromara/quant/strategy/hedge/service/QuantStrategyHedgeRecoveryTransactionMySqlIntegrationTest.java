@@ -63,6 +63,8 @@ class QuantStrategyHedgeRecoveryTransactionMySqlIntegrationTest {
     private StrategyPositionStateService positionStateService;
     private QuantOrderMapper orderMapper;
     private QuantPositionMapper positionMapper;
+    private QuantPosition longSnapshot;
+    private QuantPosition shortSnapshot;
     private QuantOrder order;
     private QuantStrategyPositionState positionState;
     private QuantStrategyHedgeRoundService roundService;
@@ -173,12 +175,9 @@ class QuantStrategyHedgeRecoveryTransactionMySqlIntegrationTest {
         TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new Configuration(), ""), QuantOrder.class);
         TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new Configuration(), ""), QuantPosition.class);
         positionMapper = mock(QuantPositionMapper.class);
-        var longSnapshot = positionSnapshot(POSITION_ID, "LONG");
-        var shortSnapshot = positionSnapshot(SHORT_POSITION_ID, "SHORT");
-        when(positionMapper.selectOne(any())).thenAnswer(invocation -> {
-            var wrapper = (com.baomidou.mybatisplus.core.conditions.AbstractWrapper<?, ?, ?>) invocation.getArgument(0);
-            return wrapper.getParamNameValuePairs().containsValue("SHORT") ? shortSnapshot : longSnapshot;
-        });
+        longSnapshot = positionSnapshot(POSITION_ID, "LONG");
+        shortSnapshot = positionSnapshot(SHORT_POSITION_ID, "SHORT");
+        when(positionMapper.selectOne(any())).thenReturn(longSnapshot);
         orderMapper = mock(QuantOrderMapper.class);
         order = new QuantOrder();
         order.setCredentialId(CREDENTIAL_ID);
@@ -321,6 +320,7 @@ class QuantStrategyHedgeRecoveryTransactionMySqlIntegrationTest {
 
     @Test
     void serializesConcurrentShortRecoveryForSameRoundWithoutDuplicateOrderOrPositionBinding() throws Exception {
+        when(positionMapper.selectOne(any())).thenReturn(shortSnapshot);
         jdbc.update("""
             UPDATE quant_strategy_hedge_round
             SET short_leg_status='UNKNOWN'
@@ -412,6 +412,7 @@ class QuantStrategyHedgeRecoveryTransactionMySqlIntegrationTest {
 
     @Test
     void serializesConcurrentLongAndShortRecoveryOnSameRoundWithoutLostVersionUpdates() throws Exception {
+        when(positionMapper.selectOne(any())).thenReturn(longSnapshot, shortSnapshot);
         jdbc.update("""
             UPDATE quant_strategy_hedge_round
             SET short_leg_status='UNKNOWN'
