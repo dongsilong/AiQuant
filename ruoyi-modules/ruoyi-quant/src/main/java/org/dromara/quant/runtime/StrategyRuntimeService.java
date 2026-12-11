@@ -6629,6 +6629,7 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                         BigDecimal initialQuantity;
                         boolean includeDynamic;
                         BigDecimal hardStopRatio;
+                        BigDecimal frozenSymbolStopLossRatio;
                         boolean live;
                         synchronized (runtime) {
                             if (runtime.closed || runtime.position == null) {
@@ -6641,6 +6642,7 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                             protectionPlugin = runtime.plugin;
                             snapshot.setProtectionPolicyVersion(protectionPlugin.protectionPolicyVersion(protectionParams));
                             protectionState = runtime.state;
+                            frozenSymbolStopLossRatio = protectionState == null ? null : protectionState.getFrozenSymbolStopLossRatio();
                             if (protectionState != null && protectionState.getFrozenLeverage() != null) {
                                 snapshot.setLeverage(protectionState.getFrozenLeverage());
                                 snapshot.setEntryPrice(protectionState.getEntryPrice());
@@ -6688,7 +6690,7 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                         try {
                             if (includeDynamic) {
                                 signals = protectionPlugin.evaluateProtection(protectionContext, protectionParams, null, null,
-                                    protectionState == null ? null : protectionState.getFrozenSymbolStopLossRatio());
+                                    frozenSymbolStopLossRatio);
                             }
                         } catch (RuntimeException ex) {
                             // 目标计算失败不能阻断硬止损，也不能以空目标撤掉已有动态保护。
