@@ -43,6 +43,9 @@ public class DualHedgeRuntimeRecoveryCoordinator {
 
         List<QuantStrategyHedgeRound> rounds = roundService.findUnfinishedByInstance(instanceId);
         for (QuantStrategyHedgeRound round : rounds) {
+            if (round == null || round.getId() == null || !instanceId.equals(round.getInstanceId())) {
+                continue;
+            }
             recoverLegIfConfirmed(round, "LONG");
             recoverLegIfConfirmed(round, "SHORT");
             settleCloseIfConfirmed(round, "LONG");
@@ -50,7 +53,7 @@ public class DualHedgeRuntimeRecoveryCoordinator {
         }
 
         for (QuantStrategyHedgeRound round : roundService.findUnfinishedByInstance(instanceId)) {
-            if (round.getId() != null) {
+            if (round != null && round.getId() != null && instanceId.equals(round.getInstanceId())) {
                 protectionCoordinator.reconcileExistingHardStops(round.getId());
             }
         }
@@ -75,7 +78,7 @@ public class DualHedgeRuntimeRecoveryCoordinator {
         }
 
         for (QuantStrategyHedgeRound round : roundService.findUnfinishedByInstance(instanceId)) {
-            if (round.getId() == null) {
+            if (round == null || round.getId() == null || !instanceId.equals(round.getInstanceId())) {
                 continue;
             }
             settleCloseIfConfirmed(round, "LONG");
