@@ -3323,11 +3323,6 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                 boolean distributedLockAcquired = false;
                 boolean dispatchLockAcquired = false;
                 try {
-                    executionService.requireOpenCapacityForRuntime(credential.getId(), strategy.getId(), runtime.instance.getId(),
-                        runtime.symbol.getSymbol(), signal.direction() == EntrySignal.Direction.LONG ? "BUY" : "SELL",
-                        quantity, context.currentPrice(), leverage, accountSnapshot.marginMode(), credential.getRunMode(),
-                        accountSnapshot.balanceSnapshot());
-
                     Long strategySymbolId = strategySymbol == null ? null : strategySymbol.getId();
                     if (strategySymbolId != null) {
                         distributedLock = redissonClient.getLock(strategySymbolRuntimeLockKey(strategySymbolId));
@@ -3336,6 +3331,13 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                     }
                     runtime.entryDispatchLock.lock();
                     dispatchLockAcquired = true;
+
+                    // 容量快照必须在分布式派单锁内读取，避免不同实例并发复核后使用过期结果派单。
+                    executionService.requireOpenCapacityForRuntime(credential.getId(), strategy.getId(), runtime.instance.getId(),
+                        runtime.symbol.getSymbol(), signal.direction() == EntrySignal.Direction.LONG ? "BUY" : "SELL",
+                        quantity, context.currentPrice(), leverage, accountSnapshot.marginMode(), credential.getRunMode(),
+                        accountSnapshot.balanceSnapshot());
+
                     PendingOpenDispatch pendingOpenDispatch;
                     synchronized (runtime) {
                         if (runtime.closed || runtime.latestDecisionMarketEvent != event || runtime.params != params
