@@ -114,10 +114,17 @@ class DualHedgeEntryRoundFactoryTest {
     void oldMarkEventIsRejectedEvenWhenSubscriptionDidNotMarkItStale() {
         var current = signal();
         var snapshot = current.snapshot();
+        Instant now = Instant.now();
+        Instant klineOpenTime = now.minusSeconds(60);
+        Instant markEventTime = now.minusSeconds(10);
         var oldEvent = new DualHedgeSlopeSignalEvaluator.MarketSnapshot(snapshot.symbol(), snapshot.interval(),
-            snapshot.klineOpenTime(), snapshot.klineOpenPrice(), snapshot.markPrice(),
-            Instant.now().minusSeconds(10), Instant.now(), false, false);
-        var staleByAge = new DualHedgeSignalSession.EvaluatedSnapshot(oldEvent, current.evaluation());
+            klineOpenTime, snapshot.klineOpenPrice(), snapshot.markPrice(),
+            markEventTime, now, false, false);
+        var evaluation = new DualHedgeSlopeSignalEvaluator.LiveEvaluation(
+            klineOpenTime, snapshot.markPrice(), snapshot.klineOpenPrice(),
+            current.evaluation().slopePercent(), current.evaluation().angleDegrees(),
+            current.evaluation().entryThresholdDegrees(), true);
+        var staleByAge = new DualHedgeSignalSession.EvaluatedSnapshot(oldEvent, evaluation);
 
         assertThrows(IllegalArgumentException.class,
             () -> factory.create(strategy(), instance(), strategySymbol(), prepared(), staleByAge, Map.of()));
