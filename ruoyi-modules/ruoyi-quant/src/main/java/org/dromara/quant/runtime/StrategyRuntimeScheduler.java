@@ -13,7 +13,7 @@ import org.springframework.stereotype.Component;
 @RequiredArgsConstructor
 @Component
 public class StrategyRuntimeScheduler {
-    private final StrategyRuntimeService runtime;
+    private final StrategyRuntimeService runtime;\n    private final HedgeProtectionCleanupRecoveryService hedgeProtectionCleanupRecovery;
 
     /** 周期性发现运行中的策略实例，并驱动其运行时启动或停止。 */
     @Scheduled(fixedDelayString = "#{@quantProperties.runtime.tickSeconds * 1000}", initialDelay = 5000)
@@ -44,6 +44,14 @@ public class StrategyRuntimeScheduler {
     @Scheduled(fixedDelayString = "#{@quantProperties.reconcile.intervalSeconds * 1000}", initialDelay = 15000)
     public void reconcilePositions() {
         runtime.reconcileRunningPositions();
+    }
+
+    /**
+     * 双向持仓按 LONG/SHORT 分别核实空仓并清理该腿保护单，不要求另一腿同时空仓。
+     */
+    @Scheduled(fixedDelay = 5000, initialDelay = 20000)
+    public void recoverHedgeProtectionCleanup() {
+        hedgeProtectionCleanupRecovery.recoverPending();
     }
 
     /**
