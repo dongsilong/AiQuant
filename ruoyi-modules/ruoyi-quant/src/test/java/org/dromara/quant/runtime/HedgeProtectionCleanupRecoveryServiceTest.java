@@ -142,6 +142,71 @@ class HedgeProtectionCleanupRecoveryServiceTest {
     }
 
     @Test
+    void keepsRecoveryGateWhenExchangePositionQueryReturnsNull() {
+        when(stateService.findClosedProtectionCleanupPending("LONG")).thenReturn(List.of(closedLong));
+        when(stateService.findClosedProtectionCleanupPending("SHORT")).thenReturn(List.of());
+        when(gateway.queryPositions(any(), eq("BTCUSDT"))).thenReturn(null);
+
+        service.recoverPending();
+
+        verifyNoInteractions(protectionOrderService);
+        verify(stateService, never()).clearProtectionRecoveryStateIfUnchanged(any());
+    }
+
+    @Test
+    void keepsRecoveryGateWhenExchangePositionDirectionIsUnknown() {
+        when(stateService.findClosedProtectionCleanupPending("LONG")).thenReturn(List.of(closedLong));
+        when(stateService.findClosedProtectionCleanupPending("SHORT")).thenReturn(List.of());
+        when(gateway.queryPositions(any(), eq("BTCUSDT"))).thenReturn(List.of(
+            new ExchangeGateway.PositionSnapshot("BTCUSDT", "BOTH", BigDecimal.ONE, null, null, null,
+                null, null, 10, null, null, null)));
+
+        service.recoverPending();
+
+        verifyNoInteractions(protectionOrderService);
+        verify(stateService, never()).clearProtectionRecoveryStateIfUnchanged(any());
+    }
+
+    @Test
+    void keepsRecoveryGateWhenExchangePositionQueryThrows() {
+        when(stateService.findClosedProtectionCleanupPending("LONG")).thenReturn(List.of(closedLong));
+        when(stateService.findClosedProtectionCleanupPending("SHORT")).thenReturn(List.of());
+        when(gateway.queryPositions(any(), eq("BTCUSDT"))).thenThrow(new IllegalStateException("exchange unavailable"));
+
+        service.recoverPending();
+
+        verifyNoInteractions(protectionOrderService);
+        verify(stateService, never()).clearProtectionRecoveryStateIfUnchanged(any());
+    }
+
+    @Test
+    void keepsRecoveryGateWhenExchangeProtectionQueryReturnsNull() {
+        when(stateService.findClosedProtectionCleanupPending("LONG")).thenReturn(List.of(closedLong));
+        when(stateService.findClosedProtectionCleanupPending("SHORT")).thenReturn(List.of());
+        when(gateway.queryPositions(any(), eq("BTCUSDT"))).thenReturn(List.of());
+        when(protectionOrderService.cancelActiveProtectionOrders(41L, 31L, "long-cycle", true)).thenReturn(true);
+        when(gateway.queryProtectionOrders(any(), eq("BTCUSDT"))).thenReturn(null);
+
+        service.recoverPending();
+
+        verify(stateService, never()).clearProtectionRecoveryStateIfUnchanged(any());
+    }
+
+    @Test
+    void keepsRecoveryGateWhenStrategyPluginIsNotDualHedgeSlope() {
+        when(stateService.findClosedProtectionCleanupPending("LONG")).thenReturn(List.of(closedLong));
+        when(stateService.findClosedProtectionCleanupPending("SHORT")).thenReturn(List.of());
+        QuantStrategy strategy = new QuantStrategy();
+        strategy.setPluginCode("kline_slope_rate");
+        when(strategyMapper.selectById(71L)).thenReturn(strategy);
+
+        service.recoverPending();
+
+        verifyNoInteractions(credentialMapper, strategySymbolMapper, symbolMapper, executionService, gateway, protectionOrderService);
+        verify(stateService, never()).clearProtectionRecoveryStateIfUnchanged(any());
+    }
+
+    @Test
     void keepsRecoveryGateWhenTargetSideExchangeProtectionRemains() {
         when(stateService.findClosedProtectionCleanupPending("LONG")).thenReturn(List.of(closedLong));
         when(stateService.findClosedProtectionCleanupPending("SHORT")).thenReturn(List.of());
