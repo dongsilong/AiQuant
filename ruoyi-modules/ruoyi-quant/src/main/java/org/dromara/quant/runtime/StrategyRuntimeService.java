@@ -1213,6 +1213,9 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             QuantStrategyPositionState cleanupExpectedState = null;
             Long cleanupExpectedPositionId = null;
             String cleanupExpectedCycleKey = null;
+            QuantStrategyPositionState reconciledStateCandidate = null;
+            QuantStrategyPositionState reconciledExpectedState = null;
+            QuantPosition reconciledExpectedPosition = null;
             synchronized (runtime) {
                 if (runtime.exitCoordinating.get() || runtime.state != expectedState || runtime.hasPendingAction() != expectedPending || !Objects.equals(expectedPendingIdentity, runtime.state == null ?
 List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosition || runtime.position != null && !Objects.equals(runtime.position.getQuantity(), expectedQuantity)) {
@@ -1247,7 +1250,21 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                     if (firstExecuted != null) {
                         PositionProtectionState.confirmExchangeFirstProfit(runtime.state, firstExecuted);
                     }
-                    syncRuntimeStateWithPosition(runtime, firstTpFilled);
+                    if (runtime.state == null) {
+                        throw new IllegalStateException("持仓对账缺少策略状态，不能发布持仓状态");
+                    }
+                    reconciledExpectedState = runtime.state;
+                    reconciledExpectedPosition = runtime.position;
+                    reconciledStateCandidate = new QuantStrategyPositionState();
+                    BeanUtils.copyProperties(runtime.state, reconciledStateCandidate);
+                    reconciledStateCandidate.setPositionId(runtime.position.getId());
+                    reconciledStateCandidate.setPositionQty(runtime.position.getQuantity());
+                    if (firstTpFilled) {
+                        reconciledStateCandidate.setFirstTakeProfitTriggered(true);
+                    }
+                    reconciledStateCandidate.setStatus("OPEN");
+                    stateService.clearPendingOrderFacts(reconciledStateCandidate);
+                    runtime.stateRefreshRequired = true;
                 } else if (runtime.state != null && !runtime.hasPendingAction() && (!"CLOSED".equals(runtime.state.getStatus())
                     || Boolean.TRUE.equals(runtime.state.getRecoveryRequired()) || Boolean.TRUE.equals(runtime.state.getUnsafeRecovery()))) {
                     // FIXED: 交易所已确认空仓。无论保护单清理成功与否，state 都必须归零，
@@ -1289,6 +1306,24 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                     cleanupExpectedState = runtime.state;
                     cleanupExpectedPositionId = cleanupExpectedState.getPositionId();
                     cleanupExpectedCycleKey = cleanupExpectedState.getPositionCycleKey();
+                }
+            }
+            if (reconciledStateCandidate != null) {
+                // 只保存脱离 Runtime 的候选实体；状态刷新门禁在持久化期间阻止新决策读取未提交状态。
+                stateService.save(reconciledStateCandidate);
+                synchronized (runtime) {
+                    if (runtime.closed || runtime.state != reconciledExpectedState || runtime.position != reconciledExpectedPosition
+                        || !Objects.equals(runtime.position.getId(), reconciledStateCandidate.getPositionId())
+                        || runtime.position.getQuantity() == null
+                        || runtime.position.getQuantity().compareTo(reconciledStateCandidate.getPositionQty()) != 0) {
+                        runtime.stateRefreshRequired = true;
+                        invalidatePositionFacts(runtime);
+                        runtime.positionReconciliationBlockReason = "RUNTIME_STATE_CHANGED_DURING_STATE_PERSISTENCE";
+                        runtime.reconcileRequested.set(true);
+                        return;
+                    }
+                    runtime.state = reconciledStateCandidate;
+                    runtime.stateRefreshRequired = false;
                 }
             }
             // 保护单撤销、交易所查询必须在 Runtime 状态锁外执行。
