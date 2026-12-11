@@ -711,7 +711,7 @@ public class StrategyRuntimeService {
         synchronized (runtime) {
             runtime.runtimeEnabled = false;
             runtime.protectionOnly = true;
-            retainForRecovery = runtime.position != null || runtime.hasPendingAction()
+            retainForRecovery = runtime.position != null || runtime.hasPendingAction() || runtime.openDispatchInProgress
                 || runtime.state != null && (Boolean.TRUE.equals(runtime.state.getRecoveryRequired())
                     || Boolean.TRUE.equals(runtime.state.getUnsafeRecovery())
                     || "PROTECTION_CLEANUP".equals(runtime.state.getStatus()));
