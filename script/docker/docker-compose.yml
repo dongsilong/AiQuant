@@ -96,6 +96,7 @@ services:
     image: ruoyi/ruoyi-server:6.0.0
     container_name: ruoyi-server1
     environment:
+      SERVER_ADDRESS: 127.0.0.1
       # 时区上海
       TZ: Asia/Shanghai
       SERVER_PORT: 8080
@@ -120,6 +121,7 @@ services:
     image: ruoyi/ruoyi-server:6.0.0
     container_name: ruoyi-server2
     environment:
+      SERVER_ADDRESS: 127.0.0.1
       # 时区上海
       TZ: Asia/Shanghai
       SERVER_PORT: 8081
@@ -144,6 +146,7 @@ services:
     image: ruoyi/ruoyi-monitor-admin:6.0.0
     container_name: ruoyi-monitor-admin
     environment:
+      SERVER_ADDRESS: 127.0.0.1
       # 时区上海
       TZ: Asia/Shanghai
       MONITOR_USERNAME: ${MONITOR_USERNAME:?MONITOR_USERNAME must be set}
@@ -157,6 +160,7 @@ services:
     image: ruoyi/ruoyi-snailjob-server:6.0.0
     container_name: ruoyi-snailjob-server
     environment:
+      SERVER_ADDRESS: 127.0.0.1
       # 时区上海
       TZ: Asia/Shanghai
       SNAILJOB_DB_USERNAME: ${SNAILJOB_DB_USERNAME:?SNAILJOB_DB_USERNAME must be set}
@@ -174,6 +178,7 @@ services:
     image: ruoyi/ruoyi-snailai-server:6.0.0
     container_name: ruoyi-snailai-server
     environment:
+      SERVER_ADDRESS: 127.0.0.1
       # 时区上海
       TZ: Asia/Shanghai
       SNAILAI_DB_USERNAME: ${SNAILAI_DB_USERNAME:?SNAILAI_DB_USERNAME must be set}
