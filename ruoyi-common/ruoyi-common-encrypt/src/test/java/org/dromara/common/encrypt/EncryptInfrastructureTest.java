@@ -207,6 +207,37 @@ class EncryptInfrastructureTest {
         assertEquals(403, response.getStatus());
     }
 
+    @Test
+    @DisplayName("响应加密开启时过滤器完整加密响应并返回可解密密钥")
+    void shouldEncryptResponseThroughCryptoFilter() throws Exception {
+        Map<String, String> rsaKeys = EncryptUtils.generateRsaKey();
+        ApiDecryptProperties properties = new ApiDecryptProperties();
+        properties.setPrivateKey(rsaKeys.get(EncryptUtils.PRIVATE_KEY));
+        properties.setResponseEnabled(true);
+        RequestMappingHandlerMapping mapping = mock(RequestMappingHandlerMapping.class);
+        HandlerMethod handler = new HandlerMethod(new ResponseEncryptionTestController(),
+            ResponseEncryptionTestController.class.getDeclaredMethod("encryptedEndpoint"));
+        when(mapping.getHandler(any(HttpServletRequest.class))).thenReturn(new HandlerExecutionChain(handler));
+        CryptoFilter filter = new CryptoFilter(properties, mapping, (request, response, method, exception) -> null);
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.setMethod("GET");
+        request.addHeader("encrypt-public-key", rsaKeys.get(EncryptUtils.PUBLIC_KEY));
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        String body = "{\"message\":\"filter-encrypted\"}";
+
+        filter.doFilter(request, response, (servletRequest, servletResponse) ->
+            ((HttpServletResponse) servletResponse).getWriter().write(body));
+
+        String encryptedAesKey = response.getHeader("encrypt-key");
+        String encodedAesKey = EncryptUtils.decryptByRsa(encryptedAesKey, rsaKeys.get(EncryptUtils.PRIVATE_KEY));
+        String aesKey = EncryptUtils.decryptByBase64(encodedAesKey);
+        String decryptedBody = EncryptUtils.decryptByAes(response.getContentAsString(), aesKey);
+
+        assertEquals(body, decryptedBody);
+        assertTrue(response.getContentAsString().length() > 0);
+        assertEquals("encrypt-key", response.getHeader("Access-Control-Expose-Headers"));
+    }
+
     private static class ResponseEncryptionTestController {
         @ApiEncrypt(response = true)
         public void encryptedEndpoint() {
