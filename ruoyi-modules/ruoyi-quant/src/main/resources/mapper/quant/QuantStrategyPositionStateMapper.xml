@@ -33,6 +33,10 @@ WHERE id=#{id} AND instance_id=#{instanceId} AND leg_key=#{legKey}
 UPDATE quant_strategy_position_state
 SET status=CASE WHEN #{remainingQuantity}=0 THEN 'CLOSED' ELSE 'OPEN' END,
     position_qty=#{remainingQuantity},
+    protection_recovery_required=CASE WHEN #{remainingQuantity}=0 THEN '1' ELSE protection_recovery_required END,
+    recovery_required=CASE WHEN #{remainingQuantity}=0 OR other_recovery_required='1'
+        OR protection_recovery_required='1' THEN '1' ELSE '0' END,
+    unsafe_recovery=CASE WHEN other_unsafe_recovery='1' OR protection_unsafe_recovery='1' THEN '1' ELSE '0' END,
     pending_action=NULL, pending_idempotency_key=NULL,
     pending_client_order_id=NULL, pending_order_id=NULL, pending_order_time=NULL,
     updated_at=#{now}, version=version+1
