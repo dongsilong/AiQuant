@@ -6934,48 +6934,72 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                             }
                         }
                         if (obsolete) {
+                            Long cleanupPositionId = work.position().getId();
+                            String cleanupCycleKey = work.position().getProtectionCycleKey();
+                            String cleanupLegKey = work.state().getLegKey();
                             QuantStrategyPositionState cleanupState;
+                            boolean cleanupEligible;
                             synchronized (runtime) {
                                 cleanupState = runtime.state;
-                                if (runtime.position == null && isSameProtectionCycleState(cleanupState, work.position().getId(),
-                                    work.position().getProtectionCycleKey())) {
+                                cleanupEligible = !runtime.closed && runtime.position == null
+                                    && isSameProtectionCycleState(cleanupState, cleanupPositionId, cleanupCycleKey)
+                                    && !runtime.hasPendingAction();
+                                if (cleanupEligible) {
                                     runtime.protectionCleanupPending = true;
-                                    // 仅能标记旧任务所属周期；不能把新周期状态改成旧持仓的清理状态。
-                                    cleanupState.setStatus("PROTECTION_CLEANUP");
-                                    cleanupState.setRecoveryRequired(true);
-                                    cleanupState.setUnsafeRecovery(true);
-                                    stateService.save(cleanupState);
                                 }
                             }
-                            // 先确认交易所确实空仓，再撤保护单；本地持仓过期不能作为撤单依据。
-                            ProtectionCleanupResult cleanup = cleanupProtectionIfExchangeFlat(runtime, work.position().getId(), work.position().getProtectionCycleKey(),
-                             work.live(), "迟到保护清理");
-                            boolean exchangeFlat = cleanup.exchangeFlat();
-                            boolean cleaned = cleanup.cleaned();
-
-                            synchronized (runtime) {
-                                // 旧清理任务只能更新自己所属周期的清理标志，不能覆盖新周期的门禁状态。
-                                if (!runtime.closed && runtime.position == null && runtime.state == cleanupState
-                                    && isSameProtectionCycleState(cleanupState, work.position().getId(), work.position().getProtectionCycleKey())
-                                    && !runtime.hasPendingAction()) {
-                                    runtime.protectionCleanupPending = !cleaned;
-                                    if (exchangeFlat) {
-                                        blockCloseCandle(runtime, runtime.lastEvaluatedKlineOpenTime);
-                                        stateService.markClosed(cleanupState);
-                                        runtime.state = stateService.findByInstance(runtime.instance.getId());
-                                        // 保护单撤销失败仍必须阻止新开仓；但已确认空仓的记录不应继续占用最大持仓数。
-                                        runtime.protectionCleanupPending = !cleaned;
-                                        log.info("迟到保护清理后已确认交易所空仓，释放策略持仓名额 instanceId={} symbol={} protectionCleaned={}", runtime.instance.getId(), runtime.symbol.getSymbol(),
-                                         cleaned);
+                            if (cleanupEligible) {
+                                // 先将该周期标记为待清理；数据库写入不占用 Runtime 状态锁。
+                                QuantStrategyPositionState pendingState = stateService.markProtectionCleanupPending(
+                                    runtime.instance.getId(), cleanupLegKey, cleanupPositionId, cleanupCycleKey);
+                                synchronized (runtime) {
+                                    if (runtime.state == cleanupState && runtime.position == null
+                                        && isSameProtectionCycleState(runtime.state, cleanupPositionId, cleanupCycleKey)) {
+                                        runtime.state.setStatus(pendingState.getStatus());
+                                        runtime.state.setRecoveryRequired(pendingState.getRecoveryRequired());
+                                        runtime.state.setUnsafeRecovery(pendingState.getUnsafeRecovery());
+                                        runtime.state.setUpdatedAt(pendingState.getUpdatedAt());
                                     }
                                 }
+                                // 先确认交易所确实空仓，再撤保护单；本地持仓过期不能作为撤单依据。
+                                ProtectionCleanupResult cleanup = cleanupProtectionIfExchangeFlat(runtime, cleanupPositionId, cleanupCycleKey,
+                                    work.live(), "迟到保护清理");
+                                boolean exchangeFlat = cleanup.exchangeFlat();
+                                boolean cleaned = cleanup.cleaned();
+                                boolean closeCycle = false;
+                                if (exchangeFlat) {
+                                    synchronized (runtime) {
+                                        closeCycle = !runtime.closed && runtime.position == null && runtime.state == cleanupState
+                                            && isSameProtectionCycleState(cleanupState, cleanupPositionId, cleanupCycleKey)
+                                            && !runtime.hasPendingAction();
+                                        if (closeCycle) {
+                                            blockCloseCandle(runtime, runtime.lastEvaluatedKlineOpenTime);
+                                        }
+                                    }
+                                    if (closeCycle) {
+                                        QuantStrategyPositionState closedState = stateService.closeProtectionCleanupCycle(
+                                            runtime.instance.getId(), cleanupLegKey, cleanupPositionId, cleanupCycleKey, cleaned);
+                                        synchronized (runtime) {
+                                            if (!runtime.closed && runtime.position == null && runtime.state == cleanupState
+                                                && isSameProtectionCycleState(cleanupState, cleanupPositionId, cleanupCycleKey)
+                                                && !runtime.hasPendingAction()) {
+                                                runtime.state = closedState;
+                                                runtime.protectionCleanupPending = !cleaned;
+                                                log.info("迟到保护清理后已确认交易所空仓，释放策略持仓名额 instanceId={} symbol={} protectionCleaned={}",
+                                                    runtime.instance.getId(), runtime.symbol.getSymbol(), cleaned);
+                                            }
+                                        }
+                                    }
+                                }
+                                if (!exchangeFlat) {
+                                    log.error("交易所持仓未确认空仓，保留保护单并禁止下一次开仓 instanceId={} positionId={}",
+                                        runtime.instance.getId(), cleanupPositionId);
+                                } else if (!cleaned) {
+                                    log.error("迟到保护未清理，禁止下一次开仓 instanceId={} positionId={}",
+                                        runtime.instance.getId(), cleanupPositionId);
+                                }
+                                requestReconciliation(runtime);
                             }
-                            if (!exchangeFlat) {
-                                log.error("交易所持仓未确认空仓，保留保护单并禁止下一次开仓 instanceId={} positionId={}", runtime.instance.getId(), work.position().getId());
-                            } else if (!cleaned) {
-                                log.error("迟到保护未清理，禁止下一次开仓 instanceId={} positionId={}", runtime.instance.getId(), work.position().getId());
-                            }
-                            requestReconciliation(runtime);
                         }
                     } while (!runtime.closed && !runtime.exitCoordinating.get() && runtime.protectionRequested.get());
                 } catch (RuntimeException ex) {
