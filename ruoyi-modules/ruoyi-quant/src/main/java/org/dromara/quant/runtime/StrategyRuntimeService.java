@@ -1216,6 +1216,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             QuantStrategyPositionState reconciledStateCandidate = null;
             QuantStrategyPositionState reconciledExpectedState = null;
             QuantPosition reconciledExpectedPosition = null;
+            PositionDecreaseSnapshot partialDecreaseSnapshot = null;
             synchronized (runtime) {
                 if (runtime.exitCoordinating.get() || runtime.state != expectedState || runtime.hasPendingAction() != expectedPending || !Objects.equals(expectedPendingIdentity, runtime.state == null ?
 List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosition || runtime.position != null && !Objects.equals(runtime.position.getQuantity(), expectedQuantity)) {
@@ -1240,7 +1241,8 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                     runtime.protectionCleanupPending = false;
                     if (previousPosition != null && previousPosition.getQuantity() != null && runtime.position.getQuantity() != null && runtime.position.getQuantity().compareTo(previousPosition.getQuantity()) < 0) {
                         BigDecimal closedQty = previousPosition.getQuantity().subtract(runtime.position.getQuantity());
-                        recordPositionDecrease(runtime, previousPosition, closedQty, firstTpFilled ? "交易所首次止盈保护已确认减仓" : "交易所保护单或外部操作导致部分减仓，具体触发原因待确认");
+                        partialDecreaseSnapshot = snapshotPositionDecrease(runtime, previousPosition, closedQty,
+                            runtime.position.getQuantity(), firstTpFilled ? "交易所首次止盈保护已确认减仓" : "交易所保护单或外部操作导致部分减仓，具体触发原因待确认");
                         BigDecimal closePrice = runtime.currentPrice() != null ? runtime.currentPrice() : runtime.position.getMarkPrice();
                         BigDecimal profitRate = leveragedReturnRate(runtime, previousPosition.getPositionSide(), closePrice, previousPosition.getEntryPrice());
                         BigDecimal profitAmount = calculateProfitAmount(previousPosition.getPositionSide(), closePrice, previousPosition.getEntryPrice(), closedQty);
@@ -1306,6 +1308,9 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                     cleanupExpectedPositionId = cleanupExpectedState.getPositionId();
                     cleanupExpectedCycleKey = cleanupExpectedState.getPositionCycleKey();
                 }
+            }
+            if (partialDecreaseSnapshot != null) {
+                publishPositionDecrease(runtime, partialDecreaseSnapshot);
             }
             if (reconciledExpectedPosition != null) {
                 // 缺少历史状态时，在锁外恢复；已有状态则保存脱离 Runtime 的候选实体。
@@ -4114,19 +4119,39 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
     /**
      * 记录经成交事实确认的持仓减少，不用估值变化推断平仓。
      */
+    private PositionDecreaseSnapshot snapshotPositionDecrease(ActiveRuntime runtime, QuantPosition before, BigDecimal closedQuantity,
+                                                                  BigDecimal remainingQuantity, String reason) {
+        if (before == null || closedQuantity == null || closedQuantity.signum() <= 0) {
+            return null;
+        }
+        org.dromara.quant.decision.DecisionLogEvent event = decisionLogs == null ? null
+            : org.dromara.quant.decision.DecisionLogEvent.builder()
+                .eventKey("P:" + runtime.credential.getId() + ":" + before.getId() + ":" + remainingQuantity)
+                .recordType("POSITION_CHANGE").credentialId(runtime.credential.getId())
+                .accountName(runtime.credential.getAccountName()).runMode(runtime.credential.getRunMode())
+                .strategyName("外部交易／策略未确认").symbol(runtime.symbol.getSymbol()).operation("CLOSE")
+                .direction(before.getPositionSide()).quantity(closedQuantity).status("POSITION_CONFIRMED")
+                .reasonCode("EXCHANGE_POSITION_CHANGE")
+                .reason(reason + "；持仓变化已确认，实际成交价格和操作来源以订单成交记录为准")
+                .eventTime(Instant.now()).build();
+        return new PositionDecreaseSnapshot(runtime.lastEvaluatedKlineOpenTime, event);
+    }
+
+    private void publishPositionDecrease(ActiveRuntime runtime, PositionDecreaseSnapshot snapshot) {
+        blockCloseCandle(runtime, snapshot.klineOpenTime());
+        if (snapshot.event() != null) {
+            decisionLogs.record(snapshot.event());
+        }
+    }
+
+    private record PositionDecreaseSnapshot(Instant klineOpenTime, org.dromara.quant.decision.DecisionLogEvent event) { }
+
     private void recordPositionDecrease(ActiveRuntime runtime, QuantPosition before, BigDecimal closedQuantity, String reason) {
         if (before == null || closedQuantity == null || closedQuantity.signum() <= 0) {
             return;
         }
-        blockCloseCandle(runtime, runtime.lastEvaluatedKlineOpenTime);
-        if (decisionLogs == null) {
-            return;
-        }
-        try {
-            BigDecimal remaining = runtime.position == null ? BigDecimal.ZERO : runtime.position.getQuantity();
-            decisionLogs.record(org.dromara.quant.decision.DecisionLogEvent.builder().eventKey("P:" + runtime.credential.getId() + ":" + before.getId() + ":" + remaining).recordType("POSITION_CHANGE").credentialId(runtime.credential.getId()).accountName(runtime.credential.getAccountName()).runMode(runtime.credential.getRunMode()).strategyName("外部交易／策略未确认").symbol(runtime.symbol.getSymbol()).operation("CLOSE").direction(before.getPositionSide()).quantity(closedQuantity).status("POSITION_CONFIRMED").reasonCode("EXCHANGE_POSITION_CHANGE").reason(reason + "；持仓变化已确认，实际成交价格和操作来源以订单成交记录为准").eventTime(Instant.now()).build());
-        } catch (RuntimeException ignored) {
-        }
+        BigDecimal remaining = runtime.position == null ? BigDecimal.ZERO : runtime.position.getQuantity();
+        publishPositionDecrease(runtime, snapshotPositionDecrease(runtime, before, closedQuantity, remaining, reason));
     }
 
     /** 持仓减少已由交易所事实确认后，持久化封锁发生减少的账户/交易对 K 线。 */
