@@ -2957,12 +2957,22 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                     }
                     // 插件只接收事件、参数和行情快照；此处不持有 Runtime 状态锁。
                     EntryEvaluation evaluation = plugin.evaluateEntry(context, params, entryMarketData);
+                    boolean fillProjectionReady = runtime.fillProjectionReady;
+                    if (evaluation.signal().isPresent() && fillAudit != null) {
+                        try {
+                            fillProjectionReady = fillAudit.isPositionProjectionReady(runtime.instance);
+                        } catch (RuntimeException ex) {
+                            fillProjectionReady = false;
+                            log.error("开仓前无法实时核实策略成交投影，拒绝派单 instanceId={} symbol={}",
+                                runtime.instance.getId(), runtime.symbol.getSymbol(), ex);
+                        }
+                    }
                     synchronized (runtime) {
                         if (runtime.closed || runtime.latestDecisionMarketEvent != event || runtime.params != params
                             || runtime.plugin != plugin) {
                             return;
                         }
-                        evaluateEntryLocked(runtime, context, decisionMaSnapshot, evaluation, strategyEvaluationStartedAt);
+                        evaluateEntryLocked(runtime, context, decisionMaSnapshot, evaluation, strategyEvaluationStartedAt, fillProjectionReady);
                     }
                 } catch (RuntimeException ex) {
                     log.warn("策略插件开仓信号计算或派单任务失败 instanceId={} symbol={} errorType={}",
@@ -2999,7 +3009,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
 
     /** 开仓准入与派单仍由 Runtime 锁和派单锁保护；插件信号已在锁外计算。 */
     private void evaluateEntryLocked(ActiveRuntime runtime, StrategyContext context, EntryMaSnapshot decisionMaSnapshot,
-                                     EntryEvaluation evaluation, long strategyEvaluationStartedAt) {
+                                     EntryEvaluation evaluation, long strategyEvaluationStartedAt, boolean fillProjectionReady) {
         if (runtime.closed) {
             return;
         }
@@ -3048,13 +3058,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             return;
         }
         if (fillAudit != null) {
-            try {
-                runtime.fillProjectionReady = fillAudit.isPositionProjectionReady(runtime.instance);
-            } catch (RuntimeException ex) {
-                runtime.fillProjectionReady = false;
-                log.error("开仓前无法实时核实策略成交投影，拒绝派单 instanceId={} symbol={}",
-                    runtime.instance.getId(), runtime.symbol.getSymbol(), ex);
-            }
+            runtime.fillProjectionReady = fillProjectionReady;
             if (!runtime.fillProjectionReady) {
                 logEntryDecision(runtime, context, "STRATEGY_FILL_PROJECTION_NOT_READY", "策略成交投影水位落后或账本身份不一致，拒绝开仓派单");
                 return;
