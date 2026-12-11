@@ -21,7 +21,7 @@ WHERE instance_id=#{instanceId} AND leg_key=#{legKey}
     <update id="closeProtectionCleanupCycle" timeout="3"><![CDATA[UPDATE quant_strategy_position_state
 SET status='CLOSED', position_qty=0, pending_action=NULL, pending_client_order_id=NULL,
     pending_order_id=NULL, pending_order_time=NULL, pending_idempotency_key=NULL,
-    pending_not_found_confirmations=0, pending_target_quantity=NULL,
+    pending_not_found_confirmations=0,
     recovery_required=CASE WHEN #{cleaned} THEN 0 ELSE 1 END,
     unsafe_recovery=CASE WHEN #{cleaned} THEN 0 ELSE 1 END,
     updated_at=UTC_TIMESTAMP(6)
