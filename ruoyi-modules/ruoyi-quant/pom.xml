@@ -183,6 +183,7 @@
                                 <testInclude>**/KlineSlopeRateStrategyTest.java</testInclude>
                                 <testInclude>**/StrategyRuntimeLeaseServiceTest.java</testInclude>
                                 <testInclude>**/StrategyRuntimeExtensionCoordinatorTest.java</testInclude>
+                                <testInclude>**/StrategyRuntimeSchedulerTest.java</testInclude>
                                 <testInclude>**/DualHedgeRuntimeAdmissionFactsServiceTest.java</testInclude>
                                 <testInclude>**/DualHedgeSlopeSignalEvaluatorTest.java</testInclude>
                                 <testInclude>**/DualHedgeStrategyPluginContractTest.java</testInclude>
