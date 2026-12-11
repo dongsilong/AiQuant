@@ -183,6 +183,7 @@
                                 <testInclude>**/DualHedgeStrategyPluginContractTest.java</testInclude>
                                 <testInclude>**/MarketStreamHubIsolationTest.java</testInclude>
                                 <testInclude>**/AccountBalanceCacheTest.java</testInclude>
+                                <testInclude>**/OpenCapacityServiceTest.java</testInclude>
                                 <testInclude>**/StrategyMarketDataContractTest.java</testInclude>
                                 <testInclude>**/OneMinuteMovingAverageTest.java</testInclude>
                                 <testInclude>**/ManualCloseDispatchBoundaryTest.java</testInclude>
