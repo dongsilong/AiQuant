@@ -70,7 +70,7 @@ class QuantStrategyPositionStateMapperTest {
         assertTrue(sql.contains("status='protection_cleanup'"), sql);
         assertTrue(sql.contains("instance_id=? and leg_key=?"), sql);
         assertTrue(sql.contains("position_id=? and position_cycle_key=?"), sql);
-        assertTrue(sql.contains("coalesce(status,'') <> 'closed'"), sql);
+        assertTrue(sql.contains("coalesce(status,'') <> 'closed' and pending_action is null"), sql);
     }
 
     @Test
