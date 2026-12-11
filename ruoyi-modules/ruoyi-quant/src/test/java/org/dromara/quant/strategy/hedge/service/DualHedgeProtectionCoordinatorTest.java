@@ -49,8 +49,9 @@ class DualHedgeProtectionCoordinatorTest {
         when(resolver.requireProtectionPosition(1L, "SHORT")).thenReturn(
             new DualHedgeProtectionPositionResolver.ProtectionPosition(22L, shortPosition, new BigDecimal("0.04")));
         when(protectionService.isHardStopWorking(3L, shortPosition)).thenReturn(true);
+        when(executionService.requireCredential(3L)).thenReturn(credential("TESTNET"));
 
-        assertTrue(coordinator.ensureHardStop(1L, "SHORT", true));
+        assertTrue(coordinator.ensureHardStop(1L, "SHORT"));
 
         verify(protectionService).ensureMarginHardStop(3L, shortPosition, new BigDecimal("0.04"), true);
         verify(stateService).updateProtectionRecoveryState(22L, false, false);
@@ -63,11 +64,27 @@ class DualHedgeProtectionCoordinatorTest {
         when(resolver.requireProtectionPosition(1L, "SHORT")).thenReturn(
             new DualHedgeProtectionPositionResolver.ProtectionPosition(22L, shortPosition, new BigDecimal("0.04")));
         when(protectionService.isHardStopWorking(3L, shortPosition)).thenReturn(false);
+        when(executionService.requireCredential(3L)).thenReturn(credential("TESTNET"));
 
-        assertThrows(IllegalStateException.class, () -> coordinator.ensureHardStop(1L, "SHORT", true));
+        assertThrows(IllegalStateException.class, () -> coordinator.ensureHardStop(1L, "SHORT"));
 
         verify(stateService).updateProtectionRecoveryState(22L, true, false);
         verify(resolver, never()).requireProtectionPosition(1L, "LONG");
+    }
+
+
+    @Test
+    void rejectsPaperModeBeforeSubmittingSingleLegProtection() {
+        var shortPosition = position(12L, "SHORT");
+        when(resolver.requireProtectionPosition(1L, "SHORT")).thenReturn(
+            new DualHedgeProtectionPositionResolver.ProtectionPosition(22L, shortPosition, new BigDecimal("0.04")));
+        when(executionService.requireCredential(3L)).thenReturn(credential("PAPER"));
+
+        assertThrows(IllegalArgumentException.class, () -> coordinator.ensureHardStop(1L, "SHORT"));
+
+        verify(protectionService, never()).ensureMarginHardStop(
+            anyLong(), any(QuantPosition.class), any(BigDecimal.class), anyBoolean());
+        verify(stateService).updateProtectionRecoveryState(22L, true, false);
     }
 
     @Test
