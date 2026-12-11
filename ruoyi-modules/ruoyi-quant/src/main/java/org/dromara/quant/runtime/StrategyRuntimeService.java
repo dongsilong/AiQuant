@@ -7058,18 +7058,29 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
      * 标记保护链路降级并阻止后续开仓，等待保护状态恢复确认。
      */
     private void markProtectionDegraded(ActiveRuntime runtime, String reason, RuntimeException ex) {
-        if (runtime.state != null) {
-            runtime.state.setRecoveryRequired(true);
-            // 保护状态未知由目标/派发门禁处理，不能据此把已确认的持仓归属改成不可信，阻断本地安全减仓。
-            stateService.save(runtime.state);
+        QuantStrategyPositionState state;
+        synchronized (runtime) {
+            state = runtime.state;
+            runtime.protectionDegraded = true;
+        }
+        if (state != null && state.getPositionId() != null && state.getPositionCycleKey() != null) {
+            QuantStrategyPositionState persisted = stateService.updateRecoveryRequired(runtime.instance.getId(),
+                state.getLegKey(), state.getPositionId(), state.getPositionCycleKey(), true);
+            synchronized (runtime) {
+                if (runtime.state == state) {
+                    state.setRecoveryRequired(persisted.getRecoveryRequired());
+                    state.setUpdatedAt(persisted.getUpdatedAt());
+                }
+            }
         }
         // 保留运行时监管和本地退出能力，仅阻止下一次开仓。
-        runtime.protectionDegraded = true;
         if (isProtectionStatePending(ex)) {
             log.warn("{}：保护事实尚待交易所核实，保持开仓阻断 instanceId={} symbol={} detail={}", reason, runtime.instance.getId(), runtime.symbol.getSymbol(), ex.getMessage());
             return;
         }
-        runtime.instance.setLastError(reason + "，保留本地止损并等待恢复: " + ex.getMessage());
+        synchronized (runtime) {
+            runtime.instance.setLastError(reason + "，保留本地止损并等待恢复: " + ex.getMessage());
+        }
         instanceMapper.updateById(runtime.instance);
         log.error("{} instanceId={} symbol={}", reason, runtime.instance.getId(), runtime.symbol.getSymbol(), ex);
     }
