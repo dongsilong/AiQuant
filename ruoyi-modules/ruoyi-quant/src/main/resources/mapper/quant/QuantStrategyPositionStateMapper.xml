@@ -27,7 +27,7 @@ SET status='CLOSED', position_qty=0, pending_action=NULL, pending_client_order_i
     updated_at=UTC_TIMESTAMP(6)
 WHERE instance_id=#{instanceId} AND leg_key=#{legKey}
   AND position_id=#{positionId} AND position_cycle_key=#{cycleKey}
-  AND status='PROTECTION_CLEANUP' AND pending_action IS NULL]]></update>
+  AND status IN ('PROTECTION_CLEANUP','CLOSED') AND pending_action IS NULL]]></update>
     <update id="updateRecoveryRequired" timeout="3"><![CDATA[UPDATE quant_strategy_position_state
 SET recovery_required=#{required}, updated_at=UTC_TIMESTAMP(6)
 WHERE instance_id=#{instanceId} AND leg_key=#{legKey}
