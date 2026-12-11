@@ -218,9 +218,13 @@ public class StrategyRuntimeService {
      * 返回运行时生效的保证金模式；交易对覆盖优先于策略默认值。
      */
     private static String effectiveMarginMode(ActiveRuntime runtime) {
-        String mode = runtime.strategySymbol.getMarginMode();
+        return effectiveMarginMode(runtime.strategySymbol, runtime.strategy);
+    }
+
+    private static String effectiveMarginMode(QuantStrategySymbol strategySymbol, QuantStrategy strategy) {
+        String mode = strategySymbol.getMarginMode();
         if (mode == null || mode.isBlank()) {
-            mode = runtime.strategy.getDefaultMarginMode();
+            mode = strategy.getDefaultMarginMode();
         }
         return mode == null || mode.isBlank() ? "ISOLATED" : mode.toUpperCase(java.util.Locale.ROOT);
     }
@@ -2930,6 +2934,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             Map<String, Object> params = runtime.params;
             QuantStrategy strategy = runtime.strategy;
             QuantCredential credential = runtime.credential;
+            QuantStrategySymbol strategySymbol = runtime.strategySymbol;
             ExchangeGateway.MarketEvent event = runtime.latestDecisionMarketEvent;
             entryEvaluationExecutor.execute(() -> {
                 RLock distributedLock = null;
@@ -2991,16 +2996,40 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                             exposureSnapshot = new EntryExposureSnapshot(maxOpenCount, null, null, true);
                         }
                     }
+                    Integer leverage = strategySymbol.getLeverage() == null ? strategy.getDefaultLeverage() : strategySymbol.getLeverage();
+                    String marginMode = effectiveMarginMode(strategySymbol, strategy);
+                    EntryAccountSnapshot accountSnapshot = EntryAccountSnapshot.notRequired(leverage, marginMode);
+                    if (evaluation.signal().isPresent() && !exposureSnapshot.unavailable()
+                        && (maxOpenCount == null || maxOpenCount <= 0
+                            || exposureSnapshot.openCount() != null && exposureSnapshot.openCount() < maxOpenCount)) {
+                        try {
+                            boolean paper = "PAPER".equalsIgnoreCase(credential.getRunMode());
+                            if (paper) {
+                                accountSnapshot = new EntryAccountSnapshot(paperTradingService.availableBalance(credential.getId()),
+                                    null, leverage, marginMode, null);
+                            } else {
+                                org.dromara.quant.market.AccountBalanceSnapshot balanceSnapshot = balanceCache.requireSnapshot(credential.getId());
+                                BigDecimal availableBalance = openCapacityService.availableBalance(credential.getId(), balanceSnapshot);
+                                preparationService.requireReady(credential.getId(), runtime.symbol.getSymbol(), leverage, marginMode);
+                                accountSnapshot = new EntryAccountSnapshot(availableBalance, balanceSnapshot, leverage, marginMode, null);
+                            }
+                        } catch (RuntimeException ex) {
+                            accountSnapshot = new EntryAccountSnapshot(null, null, leverage, marginMode, ex);
+                        }
+                    }
                     synchronized (runtime) {
                         if (runtime.closed || runtime.latestDecisionMarketEvent != event || runtime.params != params
-                            || runtime.plugin != plugin || runtime.strategy != strategy || runtime.credential != credential) {
+                            || runtime.plugin != plugin || runtime.strategy != strategy || runtime.credential != credential
+                            || runtime.strategySymbol != strategySymbol) {
                             return;
                         }
-                        if (!Objects.equals(runtime.strategy.getMaxOpenCount(), exposureSnapshot.maxOpenCount())) {
+                        if (!Objects.equals(runtime.strategy.getMaxOpenCount(), exposureSnapshot.maxOpenCount())
+                            || !Objects.equals(runtime.strategySymbol.getLeverage() == null ? runtime.strategy.getDefaultLeverage() : runtime.strategySymbol.getLeverage(), accountSnapshot.leverage())
+                            || !Objects.equals(effectiveMarginMode(runtime), accountSnapshot.marginMode())) {
                             return;
                         }
                         evaluateEntryLocked(runtime, context, decisionMaSnapshot, evaluation, strategyEvaluationStartedAt,
-                            fillProjectionReady, exposureSnapshot);
+                            fillProjectionReady, exposureSnapshot, accountSnapshot);
                     }
                 } catch (RuntimeException ex) {
                     log.warn("策略插件开仓信号计算或派单任务失败 instanceId={} symbol={} errorType={}",
@@ -3038,7 +3067,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
     /** 开仓准入与派单仍由 Runtime 锁和派单锁保护；插件信号已在锁外计算。 */
     private void evaluateEntryLocked(ActiveRuntime runtime, StrategyContext context, EntryMaSnapshot decisionMaSnapshot,
                                      EntryEvaluation evaluation, long strategyEvaluationStartedAt, boolean fillProjectionReady,
-                                     EntryExposureSnapshot exposureSnapshot) {
+                                     EntryExposureSnapshot exposureSnapshot, EntryAccountSnapshot accountSnapshot) {
         if (runtime.closed) {
             return;
         }
@@ -3136,24 +3165,16 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         }
 
         boolean paper = "PAPER".equalsIgnoreCase(runtime.credential.getRunMode());
-        BigDecimal availableBalance;
-        org.dromara.quant.market.AccountBalanceSnapshot balanceSnapshot;
-        if (paper) {
-            balanceSnapshot = null;
-            availableBalance = paperTradingService.availableBalance(runtime.credential.getId());
-        } else {
-            try {
-                balanceSnapshot = balanceCache.requireSnapshot(runtime.credential.getId());
-                availableBalance = openCapacityService.availableBalance(runtime.credential.getId(), balanceSnapshot);
-                preparationService.requireReady(runtime.credential.getId(), runtime.symbol.getSymbol(), leverage, effectiveMarginMode(runtime));
-            } catch (RuntimeException ex) {
-                logEntryDecision(runtime, context, "ACCOUNT_NOT_READY", org.dromara.quant.decision.TradeDecisionLogService.safeReason(ex));
-                log.debug("策略开仓等待账户余额或交易设置校准 instanceId={} symbol={} reason={}", runtime.instance.getId(), runtime.symbol.getSymbol(), ex.getMessage());
-                if (ex instanceof LiveTradingGate.LiveTradingBlockedException) {
-                    notifyPreparationBlocked(runtime, ex.getMessage());
-                }
-                return;
+        BigDecimal availableBalance = accountSnapshot.availableBalance();
+        org.dromara.quant.market.AccountBalanceSnapshot balanceSnapshot = accountSnapshot.balanceSnapshot();
+        if (accountSnapshot.failure() != null) {
+            RuntimeException ex = accountSnapshot.failure();
+            logEntryDecision(runtime, context, "ACCOUNT_NOT_READY", org.dromara.quant.decision.TradeDecisionLogService.safeReason(ex));
+            log.debug("策略开仓等待账户余额或交易设置校准 instanceId={} symbol={} reason={}", runtime.instance.getId(), runtime.symbol.getSymbol(), ex.getMessage());
+            if (ex instanceof LiveTradingGate.LiveTradingBlockedException) {
+                notifyPreparationBlocked(runtime, ex.getMessage());
             }
+            return;
         }
         if (availableBalance == null || availableBalance.signum() <= 0) {
             logEntryDecision(runtime, context, "INSUFFICIENT_BALANCE", "可用余额不足");
@@ -3199,7 +3220,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         try {
             if (!runtime.entryRetryGate.allow(System.currentTimeMillis(), () -> executionService.requireOpenCapacityForRuntime(runtime.credential.getId(),
              runtime.strategy.getId(), runtime.instance.getId(), runtime.symbol.getSymbol(), signal.get().direction() == EntrySignal.Direction.LONG ? "BUY" : "SELL",
-        retryQuantity, context.currentPrice(), leverage, effectiveMarginMode(runtime), runtime.credential.getRunMode(), balanceSnapshot))) {
+        retryQuantity, context.currentPrice(), leverage, accountSnapshot.marginMode(), runtime.credential.getRunMode(), balanceSnapshot))) {
                 return;
             }
         } catch (RuntimeException ex) {
@@ -3319,7 +3340,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                 marginReserved = true;
             }
             executionResult = executionService.openByRuntime(runtime.credential.getId(), runtime.strategy.getId(), runtime.instance.getId(), runtime.symbol.getSymbol(), side,
-             null, quantity, context.currentPrice(), leverage, effectiveMarginMode(runtime), idempotencyKey, context.eventTime(),
+             null, quantity, context.currentPrice(), leverage, accountSnapshot.marginMode(), idempotencyKey, context.eventTime(),
              runtime.credential.getCredentialRuntimeVersion(), state.getPositionCycleKey());
             recordTradeDecision(runtime, context, "OPEN", direction, quantity, margin, idempotencyKey, "ACCEPTED", "EXECUTION_RESULT", signal.get().reason(), executionResult,
              false);
@@ -7415,6 +7436,14 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
     private record EntryExposureSnapshot(Integer maxOpenCount, Long openCount, List<Map<String, Object>> exposures, boolean unavailable) {
         private static EntryExposureSnapshot notRequired(Integer maxOpenCount) {
             return new EntryExposureSnapshot(maxOpenCount, null, null, false);
+        }
+    }
+
+    private record EntryAccountSnapshot(BigDecimal availableBalance,
+                                        org.dromara.quant.market.AccountBalanceSnapshot balanceSnapshot,
+                                        Integer leverage, String marginMode, RuntimeException failure) {
+        private static EntryAccountSnapshot notRequired(Integer leverage, String marginMode) {
+            return new EntryAccountSnapshot(null, null, leverage, marginMode, null);
         }
     }
 
