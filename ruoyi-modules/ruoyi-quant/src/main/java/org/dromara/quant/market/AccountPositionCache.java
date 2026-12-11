@@ -131,6 +131,9 @@ public class AccountPositionCache {
         throw new OpenCapacityService.CapacityBlockedException("账户持仓流未就绪、断线或对账过期，暂停新开仓，等待完整持仓校准");
     }
 
+    /**
+     * snapshotAtNanos 是快照在本机完成接收并发布时的单调时钟时间，不代表交易所统一采样序列。
+     */
     public record SnapshotView(List<ExchangeGateway.PositionSnapshot> positions, long snapshotAtNanos, long revision, long generation) {
         public SnapshotView {
             positions = List.copyOf(positions);
