@@ -49,6 +49,45 @@ class RiskDecisionServiceTest {
         }
     }
 
+    @Test
+    void dailyLossWindowUsesConfiguredQuantTimeZone() {
+        TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new Configuration(), "test"),
+            org.dromara.quant.finance.domain.QuantFinancialEvent.class);
+        TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new Configuration(), "test"),
+            org.dromara.quant.account.domain.QuantTrade.class);
+        var risks = mock(QuantRiskConfigMapper.class);
+        var finance = mock(QuantFinancialEventMapper.class);
+        var trades = mock(QuantTradeMapper.class);
+        var config = new QuantRiskConfig();
+        config.setWhitelist(true);
+        config.setDailyLossLimit(new BigDecimal("1000"));
+        when(risks.selectOne(any())).thenReturn(config);
+        when(finance.selectList(any())).thenReturn(java.util.List.of());
+        when(trades.selectList(any())).thenReturn(java.util.List.of());
+
+        var service = new RiskDecisionService(risks, mock(QuantPositionMapper.class),
+            mock(QuantExecutionRecordMapper.class), trades, finance);
+        var properties = new org.dromara.quant.config.QuantProperties();
+        properties.setTimeZone("Asia/Shanghai");
+        ReflectionTestUtils.setField(service, "quantProperties", properties);
+
+        assertTrue(service.approveOpen(1L, "BTCUSDT", BigDecimal.TEN, "TESTNET"));
+
+        var financeQuery = org.mockito.ArgumentCaptor.forClass(LambdaQueryWrapper.class);
+        verify(finance).selectList(financeQuery.capture());
+        var tradeQuery = org.mockito.ArgumentCaptor.forClass(LambdaQueryWrapper.class);
+        verify(trades).selectList(tradeQuery.capture());
+
+        var zone = java.time.ZoneId.of("Asia/Shanghai");
+        var today = java.time.LocalDate.now(zone);
+        var start = today.atStartOfDay(zone).withZoneSameInstant(java.time.ZoneOffset.UTC).toLocalDateTime();
+        var end = today.plusDays(1).atStartOfDay(zone).withZoneSameInstant(java.time.ZoneOffset.UTC).toLocalDateTime();
+        assertTrue(financeQuery.getValue().getParamNameValuePairs().containsValue(start));
+        assertTrue(financeQuery.getValue().getParamNameValuePairs().containsValue(end));
+        assertTrue(tradeQuery.getValue().getParamNameValuePairs().containsValue(start));
+        assertTrue(tradeQuery.getValue().getParamNameValuePairs().containsValue(end));
+    }
+
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(strings = {"CONFIG", "WHITELIST", "LIVE", "NOTIONAL", "POSITIONS", "FREQUENCY", "LOSS"})
     void refusalIdentifiesTheFailedRule(String rule) {
