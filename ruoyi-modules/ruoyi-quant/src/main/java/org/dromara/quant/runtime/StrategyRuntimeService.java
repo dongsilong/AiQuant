@@ -7597,11 +7597,51 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
 
     private void syncPluginProtections(ActiveRuntime runtime, StrategyContext context, QuantStrategyPositionState expectedState,
                                        Long expectedPositionId, String expectedCycleKey) {
-        ProtectionEvaluationSnapshot snapshot;
         synchronized (runtime) {
             if (runtime.closed || runtime.position == null || runtime.state == null || runtime.hasPendingAction()
                 || expectedState != null && (runtime.state != expectedState || !Objects.equals(runtime.position.getId(), expectedPositionId)
                     || !Objects.equals(runtime.state.getPositionCycleKey(), expectedCycleKey))
+                || runtime.position.getQuantity() == null || runtime.position.getQuantity().signum() <= 0) {
+                return;
+            }
+            runtime.latestProtectionEvaluation.set(new ProtectionEvaluationRequest(context, expectedState, expectedPositionId, expectedCycleKey));
+        }
+        if (!runtime.protectionEvaluationPending.compareAndSet(false, true)) {
+            return;
+        }
+        try {
+            recoveryExecutor.execute(() -> drainProtectionEvaluations(runtime));
+        } catch (java.util.concurrent.RejectedExecutionException ex) {
+            runtime.protectionEvaluationPending.set(false);
+            log.warn("保护信号计算任务未能提交，等待后续行情或对账触发 instanceId={} credentialId={} symbol={} executorShutdown={}",
+                runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), recoveryExecutor.isShutdown());
+        }
+    }
+
+    private void drainProtectionEvaluations(ActiveRuntime runtime) {
+        while (!runtime.closed) {
+            ProtectionEvaluationRequest request = runtime.latestProtectionEvaluation.getAndSet(null);
+            if (request == null) {
+                runtime.protectionEvaluationPending.set(false);
+                if (runtime.latestProtectionEvaluation.get() == null
+                    || !runtime.protectionEvaluationPending.compareAndSet(false, true)) {
+                    return;
+                }
+                continue;
+            }
+            evaluateProtectionRequest(runtime, request);
+        }
+        runtime.latestProtectionEvaluation.set(null);
+        runtime.protectionEvaluationPending.set(false);
+    }
+
+    private void evaluateProtectionRequest(ActiveRuntime runtime, ProtectionEvaluationRequest request) {
+        ProtectionEvaluationSnapshot snapshot;
+        synchronized (runtime) {
+            if (runtime.closed || runtime.position == null || runtime.state == null || runtime.hasPendingAction()
+                || request.expectedState() != null && (runtime.state != request.expectedState()
+                    || !Objects.equals(runtime.position.getId(), request.expectedPositionId())
+                    || !Objects.equals(runtime.state.getPositionCycleKey(), request.expectedCycleKey()))
                 || runtime.position.getQuantity() == null || runtime.position.getQuantity().signum() <= 0) {
                 return;
             }
@@ -7613,7 +7653,7 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
         }
 
         // 插件只接收本轮不可变快照；计算不持有 Runtime monitor。
-        List<ProtectionSignal> signals = snapshot.plugin().evaluateProtection(context, snapshot.params(), null, null,
+        List<ProtectionSignal> signals = snapshot.plugin().evaluateProtection(request.context(), snapshot.params(), null, null,
             snapshot.frozenSymbolStopLossRatio());
         String target = snapshot.positionId() + ":" + snapshot.positionSide() + ":" + snapshot.quantity().stripTrailingZeros().toPlainString() + ":"
             + signals.stream().map(signal -> signal.type() + ":" + signal.orderType() + ":" + signal.quantityBase() + ":"
@@ -8035,6 +8075,10 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
     private record ExitCheck(StrategyContext context, QuantStrategyPositionState state, Long positionId, String cycleKey) {
     }
 
+    private record ProtectionEvaluationRequest(StrategyContext context, QuantStrategyPositionState expectedState,
+                                                Long expectedPositionId, String expectedCycleKey) {
+    }
+
     private record ProtectionEvaluationSnapshot(StrategyPlugin plugin, QuantStrategyPositionState state, Long positionId,
                                                 String cycleKey, String positionSide, BigDecimal quantity,
                                                 Map<String, Object> params, BigDecimal frozenSymbolStopLossRatio,
@@ -8135,6 +8179,9 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
         private volatile String lastEntryMaDiagnosticReason;
         private volatile long nextEntryMaDiagnosticLogAt;
         private final AtomicBoolean protectionSyncing = new AtomicBoolean();
+        private final AtomicBoolean protectionEvaluationPending = new AtomicBoolean();
+        private final java.util.concurrent.atomic.AtomicReference<ProtectionEvaluationRequest> latestProtectionEvaluation =
+            new java.util.concurrent.atomic.AtomicReference<>();
         private final AtomicBoolean exitCoordinating = new AtomicBoolean();
         private final AtomicBoolean protectionRequested = new AtomicBoolean();
         private final AtomicBoolean dynamicProtectionRequested = new AtomicBoolean();
