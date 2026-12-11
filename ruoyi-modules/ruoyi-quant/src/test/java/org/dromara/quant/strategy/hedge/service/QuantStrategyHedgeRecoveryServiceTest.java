@@ -119,6 +119,7 @@ class QuantStrategyHedgeRecoveryServiceTest {
         QuantStrategyHedgeRoundService rounds = mock(QuantStrategyHedgeRoundService.class);
         QuantStrategyHedgeRecoveryService recovery = mock(QuantStrategyHedgeRecoveryService.class);
         DualHedgeProtectionCoordinator protection = mock(DualHedgeProtectionCoordinator.class);
+        QuantStrategyHedgeCloseSettlementCoordinator closeSettlement = mock(QuantStrategyHedgeCloseSettlementCoordinator.class);
         DualHedgeRuntimeAdmissionFactsService admissionFacts = mock(DualHedgeRuntimeAdmissionFactsService.class);
         var round = round(0, "LONG", "UNKNOWN", null);
         round.setLongIdempotencyKey("long-key");
@@ -134,7 +135,7 @@ class QuantStrategyHedgeRecoveryServiceTest {
             null, null, java.util.List.of(round), java.util.List.of(unknown));
         when(admissionFacts.inspect(1L)).thenReturn(expected);
         var coordinator = new DualHedgeRuntimeRecoveryCoordinator(
-            executions, rounds, recovery, protection, admissionFacts);
+            executions, rounds, recovery, closeSettlement, protection, admissionFacts);
 
         var actual = coordinator.recoverBeforeAdmission(1L);
 
@@ -150,6 +151,7 @@ class QuantStrategyHedgeRecoveryServiceTest {
         QuantStrategyHedgeRoundService rounds = mock(QuantStrategyHedgeRoundService.class);
         QuantStrategyHedgeRecoveryService recovery = mock(QuantStrategyHedgeRecoveryService.class);
         DualHedgeProtectionCoordinator protection = mock(DualHedgeProtectionCoordinator.class);
+        QuantStrategyHedgeCloseSettlementCoordinator closeSettlement = mock(QuantStrategyHedgeCloseSettlementCoordinator.class);
         DualHedgeRuntimeAdmissionFactsService admissionFacts = mock(DualHedgeRuntimeAdmissionFactsService.class);
         var round = round(0, "LONG", "UNKNOWN", null);
         round.setLongIdempotencyKey("unknown-key");
@@ -161,11 +163,38 @@ class QuantStrategyHedgeRecoveryServiceTest {
             null, null, java.util.List.of(round), java.util.List.of(unknown));
         when(admissionFacts.inspect(1L)).thenReturn(expected);
         var coordinator = new DualHedgeRuntimeRecoveryCoordinator(
-            executions, rounds, recovery, protection, admissionFacts);
+            executions, rounds, recovery, closeSettlement, protection, admissionFacts);
 
         assertSame(expected, coordinator.recoverBeforeAdmission(1L));
 
         verify(recovery, never()).recoverConfirmedOpenLeg(anyLong(), anyString());
+        verify(protection).reconcileExistingHardStops(10L);
+    }
+
+    @Test
+    void runtimeRecoverySettlesOnlyClosingLegsBeforeReconcilingRemainingProtection() {
+        ExecutionRecordService executions = mock(ExecutionRecordService.class);
+        QuantStrategyHedgeRoundService rounds = mock(QuantStrategyHedgeRoundService.class);
+        QuantStrategyHedgeRecoveryService recovery = mock(QuantStrategyHedgeRecoveryService.class);
+        QuantStrategyHedgeCloseSettlementCoordinator closeSettlement =
+            mock(QuantStrategyHedgeCloseSettlementCoordinator.class);
+        DualHedgeProtectionCoordinator protection = mock(DualHedgeProtectionCoordinator.class);
+        DualHedgeRuntimeAdmissionFactsService admissionFacts = mock(DualHedgeRuntimeAdmissionFactsService.class);
+        var round = round(0, "LONG", "CLOSING", 88L);
+        round.setStatus("CLOSING");
+        round.setShortLegStatus("OPEN");
+        when(rounds.findUnfinishedByInstance(1L)).thenReturn(java.util.List.of(round));
+        var expected = new DualHedgeRuntimeAdmissionFactsService.Inspection(
+            1L, DualHedgeRuntimeAdmissionFactsService.Classification.POSITION_MANAGEMENT_REQUIRED,
+            null, null, java.util.List.of(round), java.util.List.of());
+        when(admissionFacts.inspect(1L)).thenReturn(expected);
+        var coordinator = new DualHedgeRuntimeRecoveryCoordinator(
+            executions, rounds, recovery, closeSettlement, protection, admissionFacts);
+
+        assertSame(expected, coordinator.recoverBeforeAdmission(1L));
+
+        verify(closeSettlement).settle(10L, "LONG");
+        verify(closeSettlement, never()).settle(10L, "SHORT");
         verify(protection).reconcileExistingHardStops(10L);
     }
 
@@ -175,9 +204,10 @@ class QuantStrategyHedgeRecoveryServiceTest {
         QuantStrategyHedgeRoundService rounds = mock(QuantStrategyHedgeRoundService.class);
         QuantStrategyHedgeRecoveryService recovery = mock(QuantStrategyHedgeRecoveryService.class);
         DualHedgeProtectionCoordinator protection = mock(DualHedgeProtectionCoordinator.class);
+        QuantStrategyHedgeCloseSettlementCoordinator closeSettlement = mock(QuantStrategyHedgeCloseSettlementCoordinator.class);
         DualHedgeRuntimeAdmissionFactsService admissionFacts = mock(DualHedgeRuntimeAdmissionFactsService.class);
         var coordinator = new DualHedgeRuntimeRecoveryCoordinator(
-            executions, rounds, recovery, protection, admissionFacts);
+            executions, rounds, recovery, closeSettlement, protection, admissionFacts);
 
         assertThrows(IllegalArgumentException.class, () -> coordinator.recoverBeforeAdmission(null));
 
