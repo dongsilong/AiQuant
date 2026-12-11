@@ -2008,6 +2008,8 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         }
         long runtimeLockRequestedNanos = System.nanoTime();
         long runtimeLockAcquiredNanos = -1L;
+        Long paperMarkPositionId = null;
+        BigDecimal paperMarkPrice = null;
         try {
             synchronized (runtime) {
                 runtimeLockAcquiredNanos = System.nanoTime();
@@ -2114,7 +2116,8 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                 }
                 if (event.price() != null || event.kline() != null) {
                     if (runtime.position != null && !runtime.exitCoordinating.get() && "PAPER".equalsIgnoreCase(runtime.credential.getRunMode()) && event.price() != null) {
-                        paperTradingService.updateMarkPrice(runtime.position, event.price());
+                        paperMarkPositionId = runtime.position.getId();
+                        paperMarkPrice = event.price();
                     }
                     runtime.latestDecisionMarketEvent = event;
                     runtime.latestMaBlockedEntryEvent = null;
@@ -2122,6 +2125,10 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                 }
             }
         } finally {
+            // PAPER 标记盈亏更新在数据库行锁内读取最新持仓，避免持有 Runtime 监视器执行事务。
+            if (paperMarkPositionId != null) {
+                paperTradingService.updateMarkPrice(paperMarkPositionId, paperMarkPrice);
+            }
             long callbackElapsedMillis = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - callbackStartedNanos);
             if (runtimeLockAcquiredNanos >= 0 && callbackElapsedMillis >= 1_000L) {
                 long now = System.currentTimeMillis();
