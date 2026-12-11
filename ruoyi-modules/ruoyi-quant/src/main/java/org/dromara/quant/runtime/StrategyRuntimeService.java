@@ -2010,6 +2010,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         long runtimeLockAcquiredNanos = -1L;
         Long paperMarkPositionId = null;
         BigDecimal paperMarkPrice = null;
+        boolean paperMarkLockAcquired = false;
         try {
             synchronized (runtime) {
                 runtimeLockAcquiredNanos = System.nanoTime();
@@ -2115,7 +2116,9 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                     }
                 }
                 if (event.price() != null || event.kline() != null) {
-                    if (runtime.position != null && !runtime.exitCoordinating.get() && "PAPER".equalsIgnoreCase(runtime.credential.getRunMode()) && event.price() != null) {
+                    if (runtime.position != null && !runtime.exitCoordinating.get() && "PAPER".equalsIgnoreCase(runtime.credential.getRunMode()) && event.price() != null
+                        && runtime.paperMarkPriceLock.tryLock()) {
+                        paperMarkLockAcquired = true;
                         paperMarkPositionId = runtime.position.getId();
                         paperMarkPrice = event.price();
                     }
@@ -2126,8 +2129,14 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             }
         } finally {
             // PAPER 标记盈亏更新在数据库行锁内读取最新持仓，避免持有 Runtime 监视器执行事务。
-            if (paperMarkPositionId != null) {
-                paperTradingService.updateMarkPrice(paperMarkPositionId, paperMarkPrice);
+            try {
+                if (paperMarkPositionId != null) {
+                    paperTradingService.updateMarkPrice(paperMarkPositionId, paperMarkPrice);
+                }
+            } finally {
+                if (paperMarkLockAcquired) {
+                    runtime.paperMarkPriceLock.unlock();
+                }
             }
             long callbackElapsedMillis = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - callbackStartedNanos);
             if (runtimeLockAcquiredNanos >= 0 && callbackElapsedMillis >= 1_000L) {
@@ -7168,6 +7177,8 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
         private final EntryRetryGate entryRetryGate = new EntryRetryGate();
         /** 串行化交易对暂停操作与完整开仓决策/派单流程。 */
         private final java.util.concurrent.locks.ReentrantLock entryDispatchLock = new java.util.concurrent.locks.ReentrantLock();
+        /** 串行化移出 Runtime 状态锁的 PAPER 标记盈亏事务，保持行情事件处理顺序。 */
+        private final ReentrantLock paperMarkPriceLock = new ReentrantLock(true);
         /** 单个交易对运行开关；关闭时只禁止新开仓，不停止已有持仓管理。 */
         private volatile boolean runtimeEnabled = true;
         /** Instance-level fill history must be complete before new entries are allowed. */
