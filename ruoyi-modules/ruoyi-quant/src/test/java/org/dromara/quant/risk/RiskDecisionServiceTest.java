@@ -79,7 +79,7 @@ class RiskDecisionServiceTest {
         verify(trades).selectList(tradeQuery.capture());
 
         var financeBounds = financeQuery.getValue().getParamNameValuePairs().values().stream()
-            .filter(java.time.LocalDateTime.class::isInstance).map(java.time.LocalDateTime.class::cast).sorted().toList();
+            .filter(java.time.LocalDateTime.class::isInstance).map(value -> (java.time.LocalDateTime) value).sorted().toList();
         var tradeBounds = tradeQuery.getValue().getParamNameValuePairs().values().stream()
             .filter(java.time.LocalDateTime.class::isInstance).map(java.time.LocalDateTime.class::cast).sorted().toList();
         assertEquals(2, financeBounds.size());
