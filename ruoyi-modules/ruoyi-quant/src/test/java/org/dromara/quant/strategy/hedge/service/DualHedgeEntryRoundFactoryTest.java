@@ -28,8 +28,9 @@ import static org.mockito.Mockito.*;
 class DualHedgeEntryRoundFactoryTest {
     private final AccountBalanceCache balances = mock(AccountBalanceCache.class);
     private final AccountPositionCache positions = mock(AccountPositionCache.class);
+    private final TradingPreparationService tradingPreparation = mock(TradingPreparationService.class);
     private final QuantStrategyHedgeRoundService rounds = mock(QuantStrategyHedgeRoundService.class);
-    private final DualHedgeEntryRoundFactory factory = new DualHedgeEntryRoundFactory(balances, positions, rounds);
+    private final DualHedgeEntryRoundFactory factory = new DualHedgeEntryRoundFactory(balances, positions, tradingPreparation, rounds);
 
     @Test
     void createsBothLegTargetsFromOneFreshEquityAndMarketSnapshot() {
@@ -59,6 +60,7 @@ class DualHedgeEntryRoundFactoryTest {
         assertTrue(round.getLongClientOrderId().matches("DHL[0-9a-f]{32}"));
         assertTrue(round.getShortClientOrderId().matches("DHS[0-9a-f]{32}"));
         verify(balances, times(2)).requireSnapshotView(3L);
+        verify(tradingPreparation, times(2)).requireCurrent(eq(3L), eq("BTCUSDT"), any());
         verify(rounds).create(any());
     }
 
