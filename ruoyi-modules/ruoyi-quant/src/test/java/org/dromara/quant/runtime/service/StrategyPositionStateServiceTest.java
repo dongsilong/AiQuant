@@ -501,7 +501,7 @@ class StrategyPositionStateServiceTest {
         existing.setPendingIdempotencyKey(null);
         existing.setPendingClientOrderId(null);
         existing.setProtectionRecoveryRequired(true);
-        org.junit.jupiter.Assertions.assertThrows(IllegalStateException.class,
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
             () -> service.prepareHedgeLegOpen(2L, "LONG", "open-long", "client-long",
                 BigDecimal.ONE, new BigDecimal("100"), 10, BigDecimal.TEN, "{\"leverage\":10}"));
     }
