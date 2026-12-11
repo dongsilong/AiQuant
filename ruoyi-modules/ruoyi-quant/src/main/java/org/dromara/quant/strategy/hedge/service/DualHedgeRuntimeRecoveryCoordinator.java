@@ -57,6 +57,47 @@ public class DualHedgeRuntimeRecoveryCoordinator {
         return admissionFactsService.inspect(instanceId);
     }
 
+
+    /**
+     * 持仓监督周期入口：只管理已确认OPEN的腿，不依赖COMPUTE租约，也不创建新开仓。
+     * 平仓结算后重新读取轮次，避免使用过期的腿状态。
+     */
+    public void reconcileManagedPositions(Long instanceId) {
+        if (instanceId == null) {
+            throw new IllegalArgumentException("双向策略持仓管理必须提供有效实例 ID");
+        }
+
+        for (QuantStrategyHedgeRound round : roundService.findUnfinishedByInstance(instanceId)) {
+            if (round.getId() == null) {
+                continue;
+            }
+            settleCloseIfConfirmed(round, "LONG");
+            settleCloseIfConfirmed(round, "SHORT");
+
+            QuantStrategyHedgeRound current = roundService.findUnfinishedByInstance(instanceId).stream()
+                .filter(candidate -> round.getId().equals(candidate.getId()))
+                .findFirst().orElse(null);
+            if (current == null) {
+                continue;
+            }
+            ensureOpenLegProtection(current, "LONG");
+            ensureOpenLegProtection(current, "SHORT");
+        }
+    }
+
+    private void ensureOpenLegProtection(QuantStrategyHedgeRound round, String legKey) {
+        String legStatus = "LONG".equals(legKey) ? round.getLongLegStatus() : round.getShortLegStatus();
+        if (!"OPEN".equals(legStatus)) {
+            return;
+        }
+        try {
+            protectionCoordinator.ensureHardStop(round.getId(), legKey, true);
+        } catch (RuntimeException ex) {
+            log.warn("双向策略持仓监督未能确认单腿硬止损，保留保护阻断并继续管理另一腿 roundId={} legKey={}",
+                round.getId(), legKey, ex);
+        }
+    }
+
     /**
      * 只尝试结算已进入 CLOSING 的腿；成交事实、归属和剩余数量由结算核验器完整证明。
      * 未达到核验条件时保留原状态，不能影响另一条已确认持仓腿的保护核验。
