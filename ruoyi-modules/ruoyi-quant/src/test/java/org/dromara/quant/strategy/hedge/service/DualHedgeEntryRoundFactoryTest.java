@@ -125,6 +125,20 @@ class DualHedgeEntryRoundFactoryTest {
     }
 
     @Test
+    void markThatExpiresDuringRoundConstructionCannotBePersisted() throws InterruptedException {
+        properties.getMarket().setMaxEventAgeMillis(100L);
+        when(balances.requireSnapshotView(3L)).thenReturn(balanceView(new BigDecimal("10000"), 1L));
+        when(positions.requireSnapshotView(3L)).thenAnswer(call -> {
+            Thread.sleep(150L);
+            return positionView(1L);
+        });
+
+        assertThrows(IllegalStateException.class,
+            () -> factory.create(strategy(), instance(), strategySymbol(), prepared(), signal(), Map.of()));
+        verifyNoInteractions(rounds);
+    }
+
+    @Test
     void balanceAndPositionSnapshotSkewBeyondBalanceFreshnessWindowRejectsRound() {
         long sampledAt = System.nanoTime();
         var balance = new AccountBalanceSnapshot(3L, new BigDecimal("5000"), new BigDecimal("10000"), Set.of(),
