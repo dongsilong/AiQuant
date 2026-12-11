@@ -297,6 +297,8 @@ public class StrategyPositionStateService {
             state = new QuantStrategyPositionState();
             state.setInstanceId(instanceId);
             state.setLegKey(normalizedLegKey);
+        } else {
+            resetClosedMaximumReturnRate(instanceId, normalizedLegKey);
         }
         state.setPositionId(null);
         state.setPositionCycleKey(java.util.UUID.randomUUID().toString());
@@ -310,7 +312,7 @@ public class StrategyPositionStateService {
         state.setEntryPrice(entryPrice);
         state.setEntryAtr(null);
         state.setPositionQty(quantity);
-        state.setInitialPositionQty(null);
+        state.setInitialPositionQty(BigDecimal.ZERO);
         state.setInitialMargin(initialMargin);
         state.setFrozenStopLossRatio(null);
         state.setStrategyParamsSnapshot(strategyParamsSnapshot);
