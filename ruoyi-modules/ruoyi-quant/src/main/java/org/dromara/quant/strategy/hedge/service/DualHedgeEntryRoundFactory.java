@@ -2,6 +2,8 @@ package org.dromara.quant.strategy.hedge.service;
 
 import lombok.RequiredArgsConstructor;
 import org.dromara.quant.market.AccountBalanceCache;
+import org.dromara.quant.market.AccountPositionCache;
+import org.dromara.quant.execution.TradingPreparationService;
 import org.dromara.quant.strategy.domain.QuantStrategy;
 import org.dromara.quant.strategy.domain.QuantStrategyInstance;
 import org.dromara.quant.strategy.domain.QuantStrategySymbol;
@@ -19,6 +21,7 @@ import java.time.ZoneOffset;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 
 /**
  * 双向策略入场轮次创建；两条腿共享同一权益、行情和参数快照。
@@ -31,10 +34,12 @@ public class DualHedgeEntryRoundFactory {
     private static final int SNAPSHOT_SCALE = 16;
 
     private final AccountBalanceCache balanceCache;
+    private final AccountPositionCache positionCache;
     private final QuantStrategyHedgeRoundService roundService;
 
     public QuantStrategyHedgeRound create(QuantStrategy strategy, QuantStrategyInstance instance,
                                           QuantStrategySymbol strategySymbol,
+                                          TradingPreparationService.Prepared prepared,
                                           DualHedgeSignalSession.EvaluatedSnapshot evaluatedSnapshot,
                                           Map<String, Object> params) {
         if (strategy == null || strategy.getId() == null
@@ -45,7 +50,7 @@ public class DualHedgeEntryRoundFactory {
             || strategySymbol == null || strategySymbol.getId() == null
             || !Objects.equals(strategy.getId(), strategySymbol.getStrategyId())
             || !Objects.equals(instance.getStrategySymbolId(), strategySymbol.getId())
-            || evaluatedSnapshot == null) {
+            || prepared == null || evaluatedSnapshot == null) {
             throw new IllegalArgumentException("双向策略轮次缺少有效策略、实例、交易对或信号身份");
         }
 
@@ -67,12 +72,26 @@ public class DualHedgeEntryRoundFactory {
             throw new IllegalArgumentException("双向策略入场信号未通过同一份有效15m行情快照核验");
         }
 
+        if (prepared.positionMode() == null || !prepared.positionMode().hedgeMode()
+            || prepared.rule() == null || !symbolMatches(prepared.rule().symbol(), snapshot.symbol())
+            || System.nanoTime() >= prepared.expiresAtNanos()) {
+            throw new IllegalStateException("双向策略交易模式、交易规则或准备令牌无效，拒绝创建入场轮次");
+        }
         AccountBalanceCache.SnapshotView balanceView = balanceCache.requireSnapshotView(instance.getCredentialId());
+        AccountPositionCache.SnapshotView positionView = positionCache.requireSnapshotView(instance.getCredentialId());
         var balance = balanceView.snapshot();
         if (balance == null || !Objects.equals(balance.credentialId(), instance.getCredentialId())
             || !balance.fresh() || balance.equityBalance() == null || balance.equityBalance().signum() <= 0) {
             throw new IllegalStateException("双向策略缺少当前账户可信总权益快照，拒绝创建入场轮次");
         }
+        long capturedAtNanos = System.nanoTime();
+        long expiresAtNanos = Math.min(balance.expiresAtNanos(), Math.min(
+            positionView.snapshotAtNanos() + TimeUnit.SECONDS.toNanos(90), prepared.expiresAtNanos()));
+        if (capturedAtNanos >= expiresAtNanos) {
+            throw new IllegalStateException("双向策略共同入场准备上下文已过期，拒绝创建入场轮次");
+        }
+        EntryContext entryContext = new EntryContext(balanceView, positionView, prepared, snapshot,
+            capturedAtNanos, expiresAtNanos);
 
         Integer leverage = strategySymbol.getLeverage() == null
             ? strategy.getDefaultLeverage() : strategySymbol.getLeverage();
@@ -118,13 +137,32 @@ public class DualHedgeEntryRoundFactory {
         round.setReferencePrice(snapshot.markPrice());
         round.setSignalEventTime(LocalDateTime.ofInstant(snapshot.markEventTime(), ZoneOffset.UTC));
 
+        if (System.nanoTime() >= entryContext.expiresAtNanos()) {
+            throw new IllegalStateException("双向策略创建入场轮次期间共同准备上下文过期，拒绝保存轮次");
+        }
         AccountBalanceCache.SnapshotView latestBalance = balanceCache.requireSnapshotView(instance.getCredentialId());
-        if (latestBalance.snapshot() != balanceView.snapshot()
-            || latestBalance.revision() != balanceView.revision()
-            || latestBalance.generation() != balanceView.generation()
-            || latestBalance.snapshotAtNanos() != balanceView.snapshotAtNanos()) {
-            throw new IllegalStateException("双向策略创建入场轮次期间账户余额快照发生变化，拒绝保存轮次");
+        AccountPositionCache.SnapshotView latestPositions = positionCache.requireSnapshotView(instance.getCredentialId());
+        if (latestBalance.snapshot() != entryContext.balanceView().snapshot()
+            || latestBalance.revision() != entryContext.balanceView().revision()
+            || latestBalance.generation() != entryContext.balanceView().generation()
+            || latestBalance.snapshotAtNanos() != entryContext.balanceView().snapshotAtNanos()
+            || latestPositions.positions() != entryContext.positionView().positions()
+            || latestPositions.revision() != entryContext.positionView().revision()
+            || latestPositions.generation() != entryContext.positionView().generation()
+            || latestPositions.snapshotAtNanos() != entryContext.positionView().snapshotAtNanos()) {
+            throw new IllegalStateException("双向策略创建入场轮次期间账户余额或持仓快照发生变化，拒绝保存轮次");
         }
         return roundService.create(round);
+    }
+
+    private static boolean symbolMatches(String first, String second) {
+        return first != null && second != null && first.trim().equalsIgnoreCase(second.trim());
+    }
+
+    private record EntryContext(AccountBalanceCache.SnapshotView balanceView,
+                                 AccountPositionCache.SnapshotView positionView,
+                                 TradingPreparationService.Prepared prepared,
+                                 DualHedgeSlopeSignalEvaluator.MarketSnapshot marketSnapshot,
+                                 long capturedAtNanos, long expiresAtNanos) {
     }
 }
