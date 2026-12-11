@@ -7,6 +7,7 @@ on:
       - "ruoyi-extend/ruoyi-snailai-server/**"
       - "ruoyi-extend/ruoyi-snailjob-server/**"
       - "script/docker/docker-compose.yml"
+      - "script/docker/database.yml"
       - ".github/workflows/security-config-validation.yml"
   workflow_dispatch:
 
@@ -56,4 +57,9 @@ jobs:
         env:
           MYSQL_ROOT_PASSWORD: ci-only-not-a-secret
           MINIO_ROOT_PASSWORD: ci-only-not-a-secret
-        run: docker compose -f script/docker/docker-compose.yml config --quiet
+          SQLSERVER_SA_PASSWORD: ci-only-not-a-secret
+          POSTGRES_PASSWORD: ci-only-not-a-secret
+          POSTGRES13_PASSWORD: ci-only-not-a-secret
+        run: |
+          docker compose -f script/docker/docker-compose.yml config --quiet
+          docker compose -f script/docker/database.yml config --quiet
