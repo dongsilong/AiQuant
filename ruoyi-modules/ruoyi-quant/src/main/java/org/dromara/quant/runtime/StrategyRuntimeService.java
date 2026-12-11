@@ -3463,7 +3463,8 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         }
         return new PendingOpenDispatch(runtime, context, decisionTelemetry, direction, side, quantity, margin,
             idempotencyKey, signal.get(), leverage, openRatio, paper, accountSnapshot, context.klineOpenTime(), previousState, state,
-            runtime.latestDecisionMarketEvent, runtime.plugin, runtime.params, runtime.strategy, runtime.credential, runtime.strategySymbol);
+            runtime.latestDecisionMarketEvent, runtime.plugin, runtime.params, runtime.strategy, runtime.credential, runtime.strategySymbol,
+            runtime.entryProtectionCleanupGeneration.get(), expectedEntryProtectionEpoch, exchangeOffsetMillis);
     }
 
     /**
@@ -3491,7 +3492,16 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                 && runtime.credential == dispatch.credential()
                 && runtime.strategySymbol == dispatch.strategySymbol()
                 && !runtime.closed && runtime.runtimeEnabled && !runtime.protectionOnly
-                && !Boolean.FALSE.equals(runtime.strategySymbol.getRuntimeEnabled());
+                && !Boolean.FALSE.equals(runtime.strategySymbol.getRuntimeEnabled())
+                && runtime.position == null && !runtime.hasPendingAction() && runtime.positionFactsReady
+                && !runtime.protectionSyncing.get() && !runtime.protectionCleanupPending && !runtime.protectionDegraded
+                && runtime.entryProtectionCleanupGeneration.get() == dispatch.cleanupGeneration()
+                && ensureEventLease(runtime)
+                && (!dispatch.plugin().requiresEntryProtectionCleanup()
+                    || isLeaseSnapshotValid(runtime.leaseSnapshot) && runtime.leaseSnapshot.epoch() == dispatch.cleanupEpoch())
+                && runtime.marketHealthy && runtime.marketStreamReady
+                && org.dromara.quant.market.MarketEventFreshness.isExchangeTimeFresh(dispatch.context().eventTime(),
+                    Instant.now().plusMillis(dispatch.exchangeOffsetMillis()), properties.getMarket().getMaxEventAgeMillis());
             if (planCurrent) {
                 runtime.state = state;
                 executePendingOpenDispatchLocked(dispatch);
@@ -7753,7 +7763,8 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                                        QuantStrategyPositionState previousState, QuantStrategyPositionState state,
                                        ExchangeGateway.MarketEvent decisionEvent, StrategyPlugin plugin,
                                        Map<String, Object> params, QuantStrategy strategy, QuantCredential credential,
-                                       QuantStrategySymbol strategySymbol) {
+                                       QuantStrategySymbol strategySymbol, long cleanupGeneration, long cleanupEpoch,
+                                       long exchangeOffsetMillis) {
     }
 
     private record EntryExposureSnapshot(Integer maxOpenCount, Long openCount, List<Map<String, Object>> exposures, boolean unavailable) {
