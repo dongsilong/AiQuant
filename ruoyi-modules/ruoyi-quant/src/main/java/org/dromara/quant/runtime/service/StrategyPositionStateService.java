@@ -114,7 +114,7 @@ public class StrategyPositionStateService {
         QuantStrategyPositionState persisted = findByInstanceAndLeg(instanceId, resolvedLegKey);
         if (persisted == null || !java.util.Objects.equals(persisted.getPositionId(), positionId)
             || !java.util.Objects.equals(persisted.getPositionCycleKey(), cycleKey)
-            || !"PROTECTION_CLEANUP".equals(persisted.getStatus())) {
+            || !"PROTECTION_CLEANUP".equals(persisted.getStatus()) || persisted.getPendingAction() != null) {
             throw new StateConflictException(instanceId);
         }
         return persisted;
