@@ -35,6 +35,7 @@ public class DualHedgeEntryRoundFactory {
 
     private final AccountBalanceCache balanceCache;
     private final AccountPositionCache positionCache;
+    private final TradingPreparationService tradingPreparationService;
     private final QuantStrategyHedgeRoundService roundService;
 
     public QuantStrategyHedgeRound create(QuantStrategy strategy, QuantStrategyInstance instance,
@@ -73,10 +74,10 @@ public class DualHedgeEntryRoundFactory {
         }
 
         if (prepared.positionMode() == null || !prepared.positionMode().hedgeMode()
-            || prepared.rule() == null || !symbolMatches(prepared.rule().symbol(), snapshot.symbol())
-            || System.nanoTime() >= prepared.expiresAtNanos()) {
-            throw new IllegalStateException("双向策略交易模式、交易规则或准备令牌无效，拒绝创建入场轮次");
+            || prepared.rule() == null || !symbolMatches(prepared.rule().symbol(), snapshot.symbol())) {
+            throw new IllegalStateException("双向策略交易模式或交易规则无效，拒绝创建入场轮次");
         }
+        tradingPreparationService.requireCurrent(instance.getCredentialId(), snapshot.symbol(), prepared);
         AccountBalanceCache.SnapshotView balanceView = balanceCache.requireSnapshotView(instance.getCredentialId());
         AccountPositionCache.SnapshotView positionView = positionCache.requireSnapshotView(instance.getCredentialId());
         var balance = balanceView.snapshot();
@@ -146,6 +147,7 @@ public class DualHedgeEntryRoundFactory {
         if (System.nanoTime() >= entryContext.expiresAtNanos()) {
             throw new IllegalStateException("双向策略创建入场轮次期间共同准备上下文过期，拒绝保存轮次");
         }
+        tradingPreparationService.requireCurrent(instance.getCredentialId(), snapshot.symbol(), prepared);
         AccountBalanceCache.SnapshotView latestBalance = balanceCache.requireSnapshotView(instance.getCredentialId());
         AccountPositionCache.SnapshotView latestPositions = positionCache.requireSnapshotView(instance.getCredentialId());
         if (latestBalance.snapshot() != entryContext.balanceView().snapshot()
