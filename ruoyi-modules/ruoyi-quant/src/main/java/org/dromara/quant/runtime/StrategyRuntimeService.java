@@ -6901,32 +6901,44 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
         java.util.concurrent.Future<?> protectionTask;
         java.util.concurrent.Future<?> exitTask;
         java.util.concurrent.Future<?> entryProtectionCleanupTask;
+        AutoCloseable subscription;
+        AutoCloseable entryMaSubscription;
+        AutoCloseable userSubscription;
+        boolean unregisterTelemetry;
         synchronized (runtime) {
             runtime.closed = true;
-            if (runtime.plugin.supportsMarketTelemetry()) {
-                slopeTelemetryHub.unregisterRuntime(runtime.strategy.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(),
-                    runtime.strategySymbol.getIntervalCode(), runtime.instance.getId());
-            }
+            unregisterTelemetry = runtime.plugin.supportsMarketTelemetry();
             protectionTask = runtime.protectionTask;
             exitTask = runtime.exitTask;
             entryProtectionCleanupTask = runtime.entryProtectionCleanupTask;
-            if (runtime.subscription != null) {
-                try {
-                    runtime.subscription.close();
-                } catch (Exception ignored) {
-                }
-                runtime.subscription = null;
+            subscription = runtime.subscription;
+            runtime.subscription = null;
+            entryMaSubscription = runtime.entryMaSubscription;
+            runtime.entryMaSubscription = null;
+            userSubscription = runtime.userSubscription;
+            runtime.userSubscription = null;
+        }
+        // 注销遥测和关闭订阅可能获取其他组件的锁，必须在 Runtime 监视器之外执行。
+        if (unregisterTelemetry) {
+            slopeTelemetryHub.unregisterRuntime(runtime.strategy.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(),
+                runtime.strategySymbol.getIntervalCode(), runtime.instance.getId());
+        }
+        if (subscription != null) {
+            try {
+                subscription.close();
+            } catch (Exception ignored) {
             }
-            if (runtime.entryMaSubscription != null) {
-                try { runtime.entryMaSubscription.close(); } catch (Exception ignored) { }
-                runtime.entryMaSubscription = null;
+        }
+        if (entryMaSubscription != null) {
+            try {
+                entryMaSubscription.close();
+            } catch (Exception ignored) {
             }
-            if (runtime.userSubscription != null) {
-                try {
-                    runtime.userSubscription.close();
-                } catch (Exception ignored) {
-                }
-                runtime.userSubscription = null;
+        }
+        if (userSubscription != null) {
+            try {
+                userSubscription.close();
+            } catch (Exception ignored) {
             }
         }
         boolean interrupted = false;
