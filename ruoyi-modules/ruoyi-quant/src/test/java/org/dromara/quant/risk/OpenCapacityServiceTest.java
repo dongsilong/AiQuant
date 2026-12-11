@@ -74,6 +74,22 @@ class OpenCapacityServiceTest {
     }
 
     @Test
+    void dualHedgeReservationJoinsCallingTransactionAndRollsBackWithIt() {
+        Fixture f = fixture(2, 2);
+        var outer = new org.springframework.transaction.support.TransactionTemplate(
+            new DataSourceTransactionManager(Objects.requireNonNull(f.jdbc.getDataSource())));
+
+        outer.executeWithoutResult(status -> {
+            f.first.reserveBoth(longCommand(1L, 10L, 100L, "BTCUSDT", "dual-long", "TESTNET"), BigDecimal.TEN,
+                shortCommand(1L, 10L, 100L, "BTCUSDT", "dual-short", "TESTNET"), BigDecimal.TEN,
+                List.of(), balance(1L, "1000", Set.of()), prepared(true));
+            status.setRollbackOnly();
+        });
+
+        assertEquals(0, f.jdbc.queryForObject("SELECT COUNT(*) FROM quant_open_capacity", Integer.class));
+    }
+
+    @Test
     void dualHedgeRejectsInsufficientCombinedAccountSlotsWithoutPartialReservation() {
         Fixture f = fixture(1, 2);
 
