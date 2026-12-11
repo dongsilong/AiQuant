@@ -127,6 +127,7 @@ class QuantStrategyHedgeOpeningTransactionMySqlIntegrationTest {
         var configuration = new MybatisConfiguration();
         configuration.setMapUnderscoreToCamelCase(true);
         var globalConfig = new GlobalConfig();
+        globalConfig.setDbConfig(new GlobalConfig.DbConfig());
         globalConfig.setIdentifierGenerator(new DefaultIdentifierGenerator());
         GlobalConfigUtils.setGlobalConfig(configuration, globalConfig);
         configuration.addMapper(OpenCapacityMapper.class);
