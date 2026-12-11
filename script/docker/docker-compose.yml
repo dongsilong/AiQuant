@@ -21,6 +21,7 @@ services:
       --collation-server=utf8mb4_general_ci
       --explicit_defaults_for_timestamp=true
       --lower_case_table_names=1
+      --bind-address=127.0.0.1
     network_mode: "host"
 
   nginx-web:
