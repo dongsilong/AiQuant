@@ -1283,7 +1283,21 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                         notifyCloseSafely(runtime, runtime.state.getDirection(), qty, runtime.state.getEntryPrice(), closePrice, profitAmount, null,
                             "EXCHANGE_PROTECTION_OR_EXTERNAL", "策略恢复时经账户快照确认持仓已关闭");
                     }
-                    boolean protectionCleaned = cancelStaleProtection(runtime);
+                    QuantStrategyPositionState cleanupExpectedState = runtime.state;
+                    Long cleanupExpectedPositionId = cleanupExpectedState.getPositionId();
+                    String cleanupExpectedCycleKey = cleanupExpectedState.getPositionCycleKey();
+                }
+                // 保护单撤销、交易所查询必须在 Runtime 状态锁外执行。
+                boolean protectionCleaned = cancelStaleProtection(
+                    runtime, cleanupExpectedState, cleanupExpectedPositionId, cleanupExpectedCycleKey);
+                synchronized (runtime) {
+                    if (runtime.closed || runtime.state != cleanupExpectedState || runtime.position != null
+                        || runtime.hasPendingAction()
+                        || !isSameProtectionCycleState(runtime.state, cleanupExpectedPositionId, cleanupExpectedCycleKey)) {
+                        runtime.positionReconciliationBlockReason = "RUNTIME_STATE_CHANGED_DURING_PROTECTION_CLEANUP";
+                        runtime.reconcileRequested.set(true);
+                        return;
+                    }
                     // 账户快照已确认空仓；公共状态迁移按保护单清理结果保留或解除恢复阻断。
                     QuantStrategyPositionState closedState = runtime.state;
                     closedState.setPendingTargetQuantity(null);
@@ -1301,6 +1315,8 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                         // 已确认空仓且本持仓保护已确认清理，旧持仓期间的保护降级不应永久阻断新周期。
                         runtime.protectionDegraded = false;
                     }
+                }
+                synchronized (runtime) {
                 }
                 if (runtime.position != null && runtime.state == null) {
                     runtime.state = recoverState(runtime);
@@ -7291,19 +7307,32 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
             return false;
         }
         final QuantStrategyPositionState state;
-        final boolean live;
         final Long positionId;
         final String positionCycleKey;
         synchronized (runtime) {
             state = runtime.state;
-            live = !"PAPER".equalsIgnoreCase(runtime.credential.getRunMode());
             positionId = state == null ? null : state.getPositionId();
             positionCycleKey = state == null ? null : state.getPositionCycleKey();
         }
-        boolean success;
+        return cancelStaleProtection(runtime, state, positionId, positionCycleKey);
+    }
 
-        if (positionId != null) {
-            success = protectionOrderService.cancelActiveProtectionOrders(runtime.credential.getId(), positionId, live);
+    private boolean cancelStaleProtection(ActiveRuntime runtime, QuantStrategyPositionState expectedState,
+                                          Long expectedPositionId, String expectedCycleKey) {
+        if (runtime == null) {
+            return false;
+        }
+        final boolean live;
+        synchronized (runtime) {
+            if (runtime.closed || runtime.state != expectedState || runtime.position != null
+                || (expectedState != null && !isSameProtectionCycleState(expectedState, expectedPositionId, expectedCycleKey))) {
+                return false;
+            }
+            live = !"PAPER".equalsIgnoreCase(runtime.credential.getRunMode());
+        }
+        boolean success;
+        if (expectedPositionId != null) {
+            success = protectionOrderService.cancelActiveProtectionOrders(runtime.credential.getId(), expectedPositionId, live);
         } else {
             // 旧状态缺少 positionId 时，不能直接当作“没有保护单”放行。
             // LIVE/TESTNET 必须先确认交易所该交易对空仓，再按交易对清理所有活动保护单。
@@ -7313,9 +7342,9 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                     snapshots = gateway.queryPositions(executionService.toCredential(runtime.credential), runtime.symbol.getSymbol());
                 } catch (RuntimeException ex) {
                     synchronized (runtime) {
-                        if (runtime.state == state && runtime.position == null
-                            && (state == null || isSameProtectionCycleState(state, positionId, positionCycleKey))) {
-                            markProtectionCleanupUnresolved(runtime, state, "缺少 positionId 且无法核实交易所持仓");
+                        if (runtime.state == expectedState && runtime.position == null
+                            && (expectedState == null || isSameProtectionCycleState(expectedState, expectedPositionId, expectedCycleKey))) {
+                            markProtectionCleanupUnresolved(runtime, expectedState, "缺少 positionId 且无法核实交易所持仓");
                         }
                     }
                     log.warn("缺少 positionId，无法确认交易所空仓，保留开仓阻断 instanceId={} symbol={} errorType={}",
@@ -7327,9 +7356,9 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                         && snapshot.quantity() != null && snapshot.quantity().signum() == 0);
                 if (!exchangeFlat) {
                     synchronized (runtime) {
-                        if (runtime.state == state && runtime.position == null
-                            && (state == null || isSameProtectionCycleState(state, positionId, positionCycleKey))) {
-                            markProtectionCleanupUnresolved(runtime, state, "缺少 positionId 且交易所持仓非空或未知");
+                        if (runtime.state == expectedState && runtime.position == null
+                            && (expectedState == null || isSameProtectionCycleState(expectedState, expectedPositionId, expectedCycleKey))) {
+                            markProtectionCleanupUnresolved(runtime, expectedState, "缺少 positionId 且交易所持仓非空或未知");
                         }
                     }
                     log.warn("缺少 positionId，交易所持仓非空或结果不完整，保留开仓阻断 instanceId={} symbol={}",
@@ -7338,21 +7367,20 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                 }
             }
             synchronized (runtime) {
-                if (runtime.state != state || runtime.position != null
-                    || (state != null && !isSameProtectionCycleState(state, positionId, positionCycleKey))) {
+                if (runtime.closed || runtime.state != expectedState || runtime.position != null
+                    || (expectedState != null && !isSameProtectionCycleState(expectedState, expectedPositionId, expectedCycleKey))) {
                     return false;
                 }
             }
             success = protectionOrderService.cancelActiveProtectionOrdersForSymbol(
                 runtime.credential.getId(), runtime.symbol.getSymbol(), live);
         }
-
         if (!success) {
             log.warn("持仓保护单清理未确认，已保留恢复阻断 instanceId={} positionId={} symbol={}",
-                runtime.instance.getId(), positionId, runtime.symbol.getSymbol());
+                runtime.instance.getId(), expectedPositionId, runtime.symbol.getSymbol());
         } else {
             log.info("持仓保护单已确认清理 instanceId={} positionId={} symbol={} live={}",
-                runtime.instance.getId(), positionId, runtime.symbol.getSymbol(), live);
+                runtime.instance.getId(), expectedPositionId, runtime.symbol.getSymbol(), live);
         }
         return success;
     }
