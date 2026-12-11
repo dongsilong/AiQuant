@@ -25,15 +25,15 @@ snail-ai:
   skill:
     upload-dir: ./upload/skills
   crypto:
-    secret-key: ${SNAIL_AI_CRYPTO_KEY:0123456789abcdef0123456789abcdef}
-    iv: ${SNAIL_AI_CRYPTO_IV:fedcba9876543210fedcba9876543210}
+    secret-key: ${SNAIL_AI_CRYPTO_KEY}
+    iv: ${SNAIL_AI_CRYPTO_IV}
   resource:
     storage-type: LOCAL
     upload-dir: ./upload/resource
     minio:
       endpoint: http://localhost:9000
-      access-key: minioadmin
-      secret-key: minioadmin
+      access-key: ${SNAIL_AI_MINIO_ACCESS_KEY}
+      secret-key: ${SNAIL_AI_MINIO_SECRET_KEY}
       bucket: snail-ai
   # RAG 文档解析与图片 OCR 配置
   rag:
@@ -79,9 +79,9 @@ management:
   endpoints:
     web:
       exposure:
-        include: '*'
+        include: health,info
   endpoint:
     health:
-      show-details: ALWAYS
+      show-details: never
     logfile:
       external-file: ./logs/ruoyi-snailai-server/console.log
