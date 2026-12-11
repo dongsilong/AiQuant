@@ -13,7 +13,8 @@ import org.springframework.stereotype.Component;
 @RequiredArgsConstructor
 @Component
 public class StrategyRuntimeScheduler {
-    private final StrategyRuntimeService runtime;\n    private final HedgeProtectionCleanupRecoveryService hedgeProtectionCleanupRecovery;
+    private final StrategyRuntimeService runtime;
+    private final HedgeProtectionCleanupRecoveryService hedgeProtectionCleanupRecovery;
 
     /** 周期性发现运行中的策略实例，并驱动其运行时启动或停止。 */
     @Scheduled(fixedDelayString = "#{@quantProperties.runtime.tickSeconds * 1000}", initialDelay = 5000)
