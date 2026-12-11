@@ -1,6 +1,8 @@
 package org.dromara.quant.strategy.hedge.service;
 
+import org.dromara.quant.execution.ExecutionRecordService;
 import org.dromara.quant.execution.domain.QuantExecutionRecord;
+import org.dromara.quant.runtime.service.DualHedgeRuntimeAdmissionFactsService;
 import org.dromara.quant.strategy.hedge.domain.QuantStrategyHedgeRound;
 import org.dromara.quant.strategy.hedge.mapper.QuantStrategyHedgeRoundMapper;
 import org.apache.ibatis.annotations.Select;
@@ -109,6 +111,77 @@ class QuantStrategyHedgeRecoveryServiceTest {
         verify(roundMapper, never()).recoverLongLegOpen(anyLong(), anyLong(), anyInt(), any());
         verify(roundService, never()).updateLegStatus(anyLong(), anyString(), anyString(), anyInt());
         verify(positionLink, never()).attachConfirmedPosition(anyLong(), anyString(), anyInt());
+    }
+
+    @Test
+    void runtimeRecoveryOnlyAdvancesLegWithRecoveredTerminalExecution() {
+        ExecutionRecordService executions = mock(ExecutionRecordService.class);
+        QuantStrategyHedgeRoundService rounds = mock(QuantStrategyHedgeRoundService.class);
+        QuantStrategyHedgeRecoveryService recovery = mock(QuantStrategyHedgeRecoveryService.class);
+        DualHedgeProtectionCoordinator protection = mock(DualHedgeProtectionCoordinator.class);
+        DualHedgeRuntimeAdmissionFactsService admissionFacts = mock(DualHedgeRuntimeAdmissionFactsService.class);
+        var round = round(0, "LONG", "UNKNOWN", null);
+        round.setLongIdempotencyKey("long-key");
+        round.setShortLegStatus("UNKNOWN");
+        round.setShortIdempotencyKey("short-key");
+        var recovered = execution("RECOVERED", "FILLED");
+        var unknown = execution("UNKNOWN", "NEW");
+        when(executions.find(3L, "long-key")).thenReturn(recovered);
+        when(executions.find(3L, "short-key")).thenReturn(unknown);
+        when(rounds.findUnfinishedByInstance(1L)).thenReturn(java.util.List.of(round));
+        var expected = new DualHedgeRuntimeAdmissionFactsService.Inspection(
+            1L, DualHedgeRuntimeAdmissionFactsService.Classification.RECOVERY_REQUIRED,
+            null, null, java.util.List.of(round), java.util.List.of(unknown));
+        when(admissionFacts.inspect(1L)).thenReturn(expected);
+        var coordinator = new DualHedgeRuntimeRecoveryCoordinator(
+            executions, rounds, recovery, protection, admissionFacts);
+
+        var actual = coordinator.recoverBeforeAdmission(1L);
+
+        assertSame(expected, actual);
+        verify(recovery).recoverConfirmedOpenLeg(10L, "LONG");
+        verify(recovery, never()).recoverConfirmedOpenLeg(10L, "SHORT");
+        verify(protection).reconcileExistingHardStops(10L);
+    }
+
+    @Test
+    void runtimeRecoveryNeverResendsOrPromotesUnknownExecution() {
+        ExecutionRecordService executions = mock(ExecutionRecordService.class);
+        QuantStrategyHedgeRoundService rounds = mock(QuantStrategyHedgeRoundService.class);
+        QuantStrategyHedgeRecoveryService recovery = mock(QuantStrategyHedgeRecoveryService.class);
+        DualHedgeProtectionCoordinator protection = mock(DualHedgeProtectionCoordinator.class);
+        DualHedgeRuntimeAdmissionFactsService admissionFacts = mock(DualHedgeRuntimeAdmissionFactsService.class);
+        var round = round(0, "LONG", "UNKNOWN", null);
+        round.setLongIdempotencyKey("unknown-key");
+        var unknown = execution("UNKNOWN", "NEW");
+        when(executions.find(3L, "unknown-key")).thenReturn(unknown);
+        when(rounds.findUnfinishedByInstance(1L)).thenReturn(java.util.List.of(round));
+        var expected = new DualHedgeRuntimeAdmissionFactsService.Inspection(
+            1L, DualHedgeRuntimeAdmissionFactsService.Classification.RECOVERY_REQUIRED,
+            null, null, java.util.List.of(round), java.util.List.of(unknown));
+        when(admissionFacts.inspect(1L)).thenReturn(expected);
+        var coordinator = new DualHedgeRuntimeRecoveryCoordinator(
+            executions, rounds, recovery, protection, admissionFacts);
+
+        assertSame(expected, coordinator.recoverBeforeAdmission(1L));
+
+        verify(recovery, never()).recoverConfirmedOpenLeg(anyLong(), anyString());
+        verify(protection).reconcileExistingHardStops(10L);
+    }
+
+    @Test
+    void runtimeRecoveryRejectsMissingInstanceBeforeReadingFacts() {
+        ExecutionRecordService executions = mock(ExecutionRecordService.class);
+        QuantStrategyHedgeRoundService rounds = mock(QuantStrategyHedgeRoundService.class);
+        QuantStrategyHedgeRecoveryService recovery = mock(QuantStrategyHedgeRecoveryService.class);
+        DualHedgeProtectionCoordinator protection = mock(DualHedgeProtectionCoordinator.class);
+        DualHedgeRuntimeAdmissionFactsService admissionFacts = mock(DualHedgeRuntimeAdmissionFactsService.class);
+        var coordinator = new DualHedgeRuntimeRecoveryCoordinator(
+            executions, rounds, recovery, protection, admissionFacts);
+
+        assertThrows(IllegalArgumentException.class, () -> coordinator.recoverBeforeAdmission(null));
+
+        verifyNoInteractions(executions, rounds, recovery, protection, admissionFacts);
     }
 
     private QuantStrategyHedgeRound round(int version, String legKey, String legStatus, Long orderId) {
