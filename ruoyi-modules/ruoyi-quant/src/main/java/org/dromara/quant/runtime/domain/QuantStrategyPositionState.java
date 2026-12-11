@@ -69,6 +69,7 @@ public class QuantStrategyPositionState {
     /**
      * 开仓时 ATR 快照。
      */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private BigDecimal entryAtr;
     /**
      * 当前策略持仓数量。
@@ -85,6 +86,7 @@ public class QuantStrategyPositionState {
     /**
      * 开仓时冻结的硬止损比例。
      */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private BigDecimal frozenStopLossRatio;
     /**
      * 开仓时冻结的策略参数 JSON。
@@ -172,6 +174,7 @@ public class QuantStrategyPositionState {
     /**
      * 策略持仓建立时间。
      */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private LocalDateTime openedAt;
     /**
      * 最后更新时间。
