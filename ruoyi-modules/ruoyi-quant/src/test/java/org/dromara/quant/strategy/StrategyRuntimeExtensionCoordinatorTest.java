@@ -18,6 +18,7 @@ class StrategyRuntimeExtensionCoordinatorTest {
         when(extension.descriptor()).thenReturn(new StrategyDescriptor("test_extension", "1", "test"));
         StrategyRuntimeExtensionCoordinator coordinator =
             new StrategyRuntimeExtensionCoordinator(new StrategyPluginRegistry(List.of(extension)));
+        clearInvocations(extension);
         QuantStrategyInstance instance = new QuantStrategyInstance();
         instance.setId(10L);
         QuantStrategy strategy = new QuantStrategy();
