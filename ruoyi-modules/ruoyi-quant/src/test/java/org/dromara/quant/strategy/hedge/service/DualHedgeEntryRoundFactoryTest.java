@@ -106,6 +106,21 @@ class DualHedgeEntryRoundFactoryTest {
 
 
     @Test
+    void balanceAndPositionSnapshotSkewBeyondBalanceFreshnessWindowRejectsRound() {
+        long sampledAt = System.nanoTime();
+        var balance = new AccountBalanceSnapshot(3L, new BigDecimal("5000"), new BigDecimal("10000"), Set.of(),
+            sampledAt + TimeUnit.SECONDS.toNanos(30));
+        when(balances.requireSnapshotView(3L)).thenReturn(
+            new AccountBalanceCache.SnapshotView(balance, 1L, 0L, sampledAt));
+        when(positions.requireSnapshotView(3L)).thenReturn(
+            positionViewAt(1L, sampledAt - TimeUnit.SECONDS.toNanos(31)));
+
+        assertThrows(IllegalStateException.class,
+            () -> factory.create(strategy(), instance(), strategySymbol(), prepared(), signal(), Map.of()));
+        verifyNoInteractions(rounds);
+    }
+
+    @Test
     void changedPositionSnapshotDuringRoundConstructionRejectsPersistence() {
         var original = positionView(1L);
         var changed = positionView(2L);
@@ -130,7 +145,11 @@ class DualHedgeEntryRoundFactoryTest {
     }
 
     private AccountPositionCache.SnapshotView positionView(long revision) {
-        return new AccountPositionCache.SnapshotView(java.util.List.of(), System.nanoTime(), revision, 0L);
+        return positionViewAt(revision, System.nanoTime());
+    }
+
+    private AccountPositionCache.SnapshotView positionViewAt(long revision, long snapshotAtNanos) {
+        return new AccountPositionCache.SnapshotView(java.util.List.of(), snapshotAtNanos, revision, 0L);
     }
 
     private TradingPreparationService.Prepared prepared() {
