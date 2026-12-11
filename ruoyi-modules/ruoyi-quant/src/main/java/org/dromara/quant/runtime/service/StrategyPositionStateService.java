@@ -81,7 +81,7 @@ public class StrategyPositionStateService {
         if (persisted == null || !java.util.Objects.equals(persisted.getPositionId(), positionId)
             || !java.util.Objects.equals(persisted.getPositionCycleKey(), cycleKey)
             || persisted.getStopLossPrice() == null || persisted.getStopLossPrice().signum() <= 0
-            || !"CLOSED".equals(persisted.getStatus()) == false) {
+            || "CLOSED".equals(persisted.getStatus())) {
             throw new StateConflictException(instanceId);
         }
         return persisted.getStopLossPrice();
