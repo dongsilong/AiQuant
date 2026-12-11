@@ -95,6 +95,7 @@ class HedgeProtectionCleanupRecoveryServiceTest {
         when(gateway.queryProtectionOrders(any(), eq("BTCUSDT"))).thenReturn(List.of(
             new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 71L, "short-stop", "NEW", "BUY",
                 "SHORT", "STOP_MARKET", BigDecimal.ONE, BigDecimal.TEN, null)));
+        when(gateway.queryOrders(any(), eq("BTCUSDT"))).thenReturn(List.of());
 
         service.recoverPending();
 
@@ -203,6 +204,36 @@ class HedgeProtectionCleanupRecoveryServiceTest {
         service.recoverPending();
 
         verifyNoInteractions(credentialMapper, strategySymbolMapper, symbolMapper, executionService, gateway, protectionOrderService);
+        verify(stateService, never()).clearProtectionRecoveryStateIfUnchanged(any());
+    }
+
+    @Test
+    void keepsRecoveryGateWhenLegacyLongConditionalOrderRemains() {
+        when(stateService.findClosedProtectionCleanupPending("LONG")).thenReturn(List.of(closedLong));
+        when(stateService.findClosedProtectionCleanupPending("SHORT")).thenReturn(List.of());
+        when(gateway.queryPositions(any(), eq("BTCUSDT"))).thenReturn(List.of());
+        when(protectionOrderService.cancelActiveProtectionOrders(41L, 31L, "long-cycle", true)).thenReturn(true);
+        when(gateway.queryProtectionOrders(any(), eq("BTCUSDT"))).thenReturn(List.of());
+        when(gateway.queryOrders(any(), eq("BTCUSDT"))).thenReturn(List.of(
+            new ExchangeGateway.OrderSnapshot("BTCUSDT", 73L, "legacy-long-stop", "SELL", "STOP_MARKET",
+                "NEW", BigDecimal.TEN, BigDecimal.ONE, BigDecimal.ZERO, null, null, "LONG", true, null, true)));
+
+        service.recoverPending();
+
+        verify(stateService, never()).clearProtectionRecoveryStateIfUnchanged(any());
+    }
+
+    @Test
+    void keepsRecoveryGateWhenLegacyOpenOrdersQueryReturnsNull() {
+        when(stateService.findClosedProtectionCleanupPending("LONG")).thenReturn(List.of(closedLong));
+        when(stateService.findClosedProtectionCleanupPending("SHORT")).thenReturn(List.of());
+        when(gateway.queryPositions(any(), eq("BTCUSDT"))).thenReturn(List.of());
+        when(protectionOrderService.cancelActiveProtectionOrders(41L, 31L, "long-cycle", true)).thenReturn(true);
+        when(gateway.queryProtectionOrders(any(), eq("BTCUSDT"))).thenReturn(List.of());
+        when(gateway.queryOrders(any(), eq("BTCUSDT"))).thenReturn(null);
+
+        service.recoverPending();
+
         verify(stateService, never()).clearProtectionRecoveryStateIfUnchanged(any());
     }
 
