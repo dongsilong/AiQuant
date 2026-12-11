@@ -6653,15 +6653,16 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
             return false;
         }
         if (runtime.extremaPersistencePending) {
-            try {
-                stateService.save(runtime.state);
-            } catch (org.dromara.quant.runtime.service.StrategyPositionStateService.StateConflictException ex) {
-                // 状态竞争不属于行情传输故障：保留本周期极值，暂停决策并由已有恢复线程重新取证。
+            int updated = stateService.updateExtrema(runtime.state.getInstanceId(), runtime.state.getLegKey(),
+                runtime.state.getPositionId(), runtime.state.getPositionCycleKey(), runtime.state.getHighestPriceSinceEntry(),
+                runtime.state.getLowestPriceSinceEntry(), runtime.state.getHighestStep());
+            if (updated != 1) {
+                // 仅更新当前持仓周期的单调极值；周期身份不匹配时暂停决策并重新取证。
                 runtime.stateRefreshRequired = true;
                 invalidatePositionFacts(runtime);
                 runtime.nextReconcileAt = 0L;
-                log.warn("持仓极值保存遇到状态版本冲突，保留行情连接并等待持仓重核 instanceId={} symbol={} version={}",
-                    runtime.instance.getId(), runtime.symbol.getSymbol(), runtime.state.getVersion());
+                log.warn("持仓极值未能写入当前持仓周期，保留行情连接并等待持仓重核 instanceId={} symbol={} positionId={} cycleKey={}",
+                    runtime.instance.getId(), runtime.symbol.getSymbol(), runtime.state.getPositionId(), runtime.state.getPositionCycleKey());
                 requestReconciliation(runtime);
                 return false;
             }
