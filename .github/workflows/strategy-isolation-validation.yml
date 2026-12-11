@@ -1852,6 +1852,10 @@ jobs:
           -Dsurefire.failIfNoSpecifiedTests=false
           test &&
           test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.order.mapper.QuantOrderMapperTest.xml &&
+          test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.config.QuantLiveDefaultsTest.xml &&
+          grep -q 'name="liveRuntimeAndPaperAreDisabledByDefault"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.config.QuantLiveDefaultsTest.xml &&
+          grep -q 'name="explicitOverridesCanEnableCapabilitiesIndependently"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.config.QuantLiveDefaultsTest.xml &&
+
            test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.order.mapper.QuantOrderFillCoverageMySqlIntegrationTest.xml &&
           test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.hedge.service.QuantStrategyHedgeExecutionLinkServiceTest.xml &&
           test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.hedge.service.QuantStrategyHedgeRecoveryServiceTest.xml &&
