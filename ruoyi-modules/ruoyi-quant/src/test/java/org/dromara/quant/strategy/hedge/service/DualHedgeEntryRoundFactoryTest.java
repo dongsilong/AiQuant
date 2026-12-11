@@ -3,6 +3,7 @@ package org.dromara.quant.strategy.hedge.service;
 import org.dromara.quant.market.AccountBalanceCache;
 import org.dromara.quant.market.AccountBalanceSnapshot;
 import org.dromara.quant.market.AccountPositionCache;
+import org.dromara.quant.config.QuantProperties;
 import org.dromara.quant.execution.TradingPreparationService;
 import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.strategy.domain.QuantStrategy;
@@ -26,11 +27,12 @@ import static org.mockito.Mockito.*;
 
 @Tag("dev")
 class DualHedgeEntryRoundFactoryTest {
+    private final QuantProperties properties = new QuantProperties();
     private final AccountBalanceCache balances = mock(AccountBalanceCache.class);
     private final AccountPositionCache positions = mock(AccountPositionCache.class);
     private final TradingPreparationService tradingPreparation = mock(TradingPreparationService.class);
     private final QuantStrategyHedgeRoundService rounds = mock(QuantStrategyHedgeRoundService.class);
-    private final DualHedgeEntryRoundFactory factory = new DualHedgeEntryRoundFactory(balances, positions, tradingPreparation, rounds);
+    private final DualHedgeEntryRoundFactory factory = new DualHedgeEntryRoundFactory(properties, balances, positions, tradingPreparation, rounds);
 
     @Test
     void createsBothLegTargetsFromOneFreshEquityAndMarketSnapshot() {
@@ -46,8 +48,8 @@ class DualHedgeEntryRoundFactoryTest {
         assertEquals(new BigDecimal("10000.0000000000000000"), round.getTargetNotionalPerLeg());
         assertEquals(10, round.getLeverage());
         assertEquals(new BigDecimal("110"), round.getReferencePrice());
-        assertEquals("2026-12-10T00:00", round.getEntryKlineOpenTime().toString());
-        assertEquals("2026-12-10T00:05", round.getSignalEventTime().toString());
+        assertEquals(java.time.LocalDateTime.ofInstant(signal().snapshot().klineOpenTime(), java.time.ZoneOffset.UTC), round.getEntryKlineOpenTime());
+        assertEquals(java.time.LocalDateTime.ofInstant(signal().snapshot().markEventTime(), java.time.ZoneOffset.UTC), round.getSignalEventTime());
         assertNotNull(round.getHedgeRoundKey());
         assertEquals(36, round.getHedgeRoundKey().length());
         assertNotNull(round.getLongIdempotencyKey());
@@ -106,6 +108,20 @@ class DualHedgeEntryRoundFactoryTest {
         verifyNoInteractions(balances, rounds);
     }
 
+
+    @Test
+    void oldMarkEventIsRejectedEvenWhenSubscriptionDidNotMarkItStale() {
+        var current = signal();
+        var snapshot = current.snapshot();
+        var oldEvent = new DualHedgeSlopeSignalEvaluator.MarketSnapshot(snapshot.symbol(), snapshot.interval(),
+            snapshot.klineOpenTime(), snapshot.klineOpenPrice(), snapshot.markPrice(),
+            Instant.now().minusSeconds(10), Instant.now(), false, false);
+        var staleByAge = new DualHedgeSignalSession.EvaluatedSnapshot(oldEvent, current.evaluation());
+
+        assertThrows(IllegalArgumentException.class,
+            () -> factory.create(strategy(), instance(), strategySymbol(), prepared(), staleByAge, Map.of()));
+        verifyNoInteractions(balances, positions, rounds);
+    }
 
     @Test
     void balanceAndPositionSnapshotSkewBeyondBalanceFreshnessWindowRejectsRound() {
@@ -193,10 +209,11 @@ class DualHedgeEntryRoundFactoryTest {
     }
 
     private DualHedgeSignalSession.EvaluatedSnapshot signal() {
-        Instant open = Instant.parse("2026-12-10T00:00:00Z");
+        Instant now = Instant.now();
+        Instant open = Instant.ofEpochSecond((now.getEpochSecond() / 900L) * 900L);
         var snapshot = new DualHedgeSlopeSignalEvaluator.MarketSnapshot(
             "BTCUSDT", "15m", open, new BigDecimal("100"), new BigDecimal("110"),
-            open.plusSeconds(300), open.plusSeconds(301), false, false);
+            now, now, false, false);
         var evaluation = new DualHedgeSlopeSignalEvaluator.LiveEvaluation(
             open, new BigDecimal("110"), new BigDecimal("100"), new BigDecimal("10"),
             new BigDecimal("50"), new BigDecimal("45"), true);
