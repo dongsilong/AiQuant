@@ -21,7 +21,6 @@ services:
       --collation-server=utf8mb4_general_ci
       --explicit_defaults_for_timestamp=true
       --lower_case_table_names=1
-    privileged: true
     network_mode: "host"
 
   nginx-web:
@@ -42,7 +41,6 @@ services:
       - /docker/nginx/html:/usr/share/nginx/html
       # 日志目录
       - /docker/nginx/log:/var/log/nginx
-    privileged: true
     network_mode: "host"
 
   redis:
@@ -59,7 +57,6 @@ services:
       # 数据文件
       - /docker/redis/data/:/redis/data/:rw
     command: "redis-server /redis/config/redis.conf"
-    privileged: true
     network_mode: "host"
 
   minio:
@@ -93,7 +90,6 @@ services:
       # 映射配置目录
       - /docker/minio/config:/root/.minio/
     command: server --address ':9000' --console-address ':9001' /data  # 指定容器中的目录 /data
-    privileged: true
     network_mode: "host"
 
   ruoyi-server1:
@@ -118,7 +114,6 @@ services:
       - /docker/server1/logs/:/ruoyi/server/logs/
       # skywalking 探针
 #      - /docker/skywalking/agent/:/ruoyi/skywalking/agent
-    privileged: true
     network_mode: "host"
 
   ruoyi-server2:
@@ -143,7 +138,6 @@ services:
       - /docker/server2/logs/:/ruoyi/server/logs/
       # skywalking 探针
 #      - /docker/skywalking/agent/:/ruoyi/skywalking/agent
-    privileged: true
     network_mode: "host"
 
   ruoyi-monitor-admin:
@@ -157,7 +151,6 @@ services:
     volumes:
       # 配置文件
       - /docker/monitor/logs/:/ruoyi/monitor/logs
-    privileged: true
     network_mode: "host"
 
   ruoyi-snailjob-server:
@@ -175,7 +168,6 @@ services:
       - "17888:17888"
     volumes:
       - /docker/snailjob/logs/:/ruoyi/snailjob/logs
-    privileged: true
     network_mode: "host"
 
   ruoyi-snailai-server:
@@ -202,5 +194,4 @@ services:
       - "18888:18888"
     volumes:
       - /docker/snailai/logs/:/ruoyi/snailai/logs
-    privileged: true
     network_mode: "host"
