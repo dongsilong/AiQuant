@@ -103,6 +103,44 @@ public class StrategyPositionStateService {
         return persisted;
     }
 
+    /** Mark the exact stale position cycle as pending protection cleanup. */
+    @Transactional(rollbackFor = Exception.class)
+    public QuantStrategyPositionState markProtectionCleanupPending(Long instanceId, String legKey, Long positionId, String cycleKey) {
+        if (instanceId == null || positionId == null || cycleKey == null) {
+            throw new IllegalArgumentException("保护清理标记缺少有效持仓周期");
+        }
+        String resolvedLegKey = legKey == null || legKey.isBlank() ? "SINGLE" : legKey;
+        mapper.markProtectionCleanupPending(instanceId, resolvedLegKey, positionId, cycleKey);
+        QuantStrategyPositionState persisted = findByInstanceAndLeg(instanceId, resolvedLegKey);
+        if (persisted == null || !java.util.Objects.equals(persisted.getPositionId(), positionId)
+            || !java.util.Objects.equals(persisted.getPositionCycleKey(), cycleKey)
+            || !"PROTECTION_CLEANUP".equals(persisted.getStatus())) {
+            throw new StateConflictException(instanceId);
+        }
+        return persisted;
+    }
+
+    /** Close the exact cleanup cycle only after the caller has confirmed exchange flatness. */
+    @Transactional(rollbackFor = Exception.class)
+    public QuantStrategyPositionState closeProtectionCleanupCycle(Long instanceId, String legKey, Long positionId,
+                                                                  String cycleKey, boolean cleaned) {
+        if (instanceId == null || positionId == null || cycleKey == null) {
+            throw new IllegalArgumentException("保护清理关闭缺少有效持仓周期");
+        }
+        String resolvedLegKey = legKey == null || legKey.isBlank() ? "SINGLE" : legKey;
+        int updated = mapper.closeProtectionCleanupCycle(instanceId, resolvedLegKey, positionId, cycleKey, cleaned);
+        QuantStrategyPositionState persisted = findByInstanceAndLeg(instanceId, resolvedLegKey);
+        if (updated != 1 || persisted == null || !java.util.Objects.equals(persisted.getPositionId(), positionId)
+            || !java.util.Objects.equals(persisted.getPositionCycleKey(), cycleKey)
+            || !"CLOSED".equals(persisted.getStatus()) || persisted.getPositionQty() == null
+            || persisted.getPositionQty().signum() != 0
+            || Boolean.TRUE.equals(persisted.getRecoveryRequired()) != !cleaned
+            || Boolean.TRUE.equals(persisted.getUnsafeRecovery()) != !cleaned) {
+            throw new StateConflictException(instanceId);
+        }
+        return persisted;
+    }
+
     /** Update the recovery gate without rewriting the rest of the mutable position-state entity. */
     @Transactional(rollbackFor = Exception.class)
     public QuantStrategyPositionState updateRecoveryRequired(Long instanceId, String legKey, Long positionId,
