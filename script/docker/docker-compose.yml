@@ -9,8 +9,6 @@ services:
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?MYSQL_ROOT_PASSWORD must be set}
       # 初始化数据库(后续的初始化sql会在这个库执行)
       MYSQL_DATABASE: ry-vue
-    ports:
-      - "3306:3306"
     volumes:
       # 数据挂载
       - /docker/mysql/data/:/var/lib/mysql/
@@ -30,9 +28,6 @@ services:
     environment:
       # 时区上海
       TZ: Asia/Shanghai
-    ports:
-      - "80:80"
-      - "443:443"
     volumes:
       # 证书映射
       - /docker/nginx/cert:/etc/nginx/cert:ro
@@ -47,8 +42,6 @@ services:
   redis:
     image: redis:8.6.3
     container_name: redis
-    ports:
-      - "6379:6379"
     environment:
       # 时区上海
       TZ: Asia/Shanghai
@@ -165,9 +158,6 @@ services:
       SNAILJOB_DB_PASSWORD: ${SNAILJOB_DB_PASSWORD:?SNAILJOB_DB_PASSWORD must be set}
       MONITOR_USERNAME: ${MONITOR_USERNAME:?MONITOR_USERNAME must be set}
       MONITOR_PASSWORD: ${MONITOR_PASSWORD:?MONITOR_PASSWORD must be set}
-    ports:
-      - "8800:8800"
-      - "17888:17888"
     volumes:
       - /docker/snailjob/logs/:/ruoyi/snailjob/logs
     network_mode: "host"
@@ -191,9 +181,6 @@ services:
       SNAIL_AI_RAG_DOCLING_URL: ${SNAIL_AI_RAG_DOCLING_URL:-http://127.0.0.1:5100}
       SNAIL_AI_RAG_DOCLING_PADDLE_OCR_ENABLED: ${SNAIL_AI_RAG_DOCLING_PADDLE_OCR_ENABLED:-true}
       SNAIL_AI_RAG_DOCLING_PADDLE_OCR_URL: ${SNAIL_AI_RAG_DOCLING_PADDLE_OCR_URL:-http://127.0.0.1:8866/ocr}
-    ports:
-      - "8900:8900"
-      - "18888:18888"
     volumes:
       - /docker/snailai/logs/:/ruoyi/snailai/logs
     network_mode: "host"
