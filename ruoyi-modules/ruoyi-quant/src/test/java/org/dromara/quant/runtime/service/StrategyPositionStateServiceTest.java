@@ -478,7 +478,7 @@ class StrategyPositionStateServiceTest {
         assertEquals("existing-cycle", result.getPositionCycleKey());
         org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
             () -> service.prepareHedgeLegOpen(2L, "LONG", "open-long", "client-long",
-                new BigDecimal("2"), new BigDecimal("100"), 10, BigDecimal.TEN, "{\\"leverage\\":10}"));
+                new BigDecimal("2"), new BigDecimal("100"), 10, BigDecimal.TEN, "{\"leverage\":10}"));
         verify(mapper, never()).insert(any(QuantStrategyPositionState.class));
         verify(mapper, never()).updateById(any(QuantStrategyPositionState.class));
     }
