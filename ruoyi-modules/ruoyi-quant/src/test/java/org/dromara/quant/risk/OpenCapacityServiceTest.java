@@ -106,12 +106,17 @@ class OpenCapacityServiceTest {
         round.setLongClientOrderId("dual-long");
         round.setShortClientOrderId("dual-short");
         round.setVersion(4);
+        round.setReferencePrice(BigDecimal.TEN);
+        round.setLeverage(1);
+        round.setTargetMarginPerLeg(BigDecimal.TEN);
+        round.setStrategyParamsSnapshot("{}");
 
         var roundService = mock(org.dromara.quant.strategy.hedge.service.QuantStrategyHedgeRoundService.class);
         org.mockito.Mockito.when(roundService.findByIdForUpdate(9L)).thenReturn(round);
         org.mockito.Mockito.doThrow(new org.dromara.quant.strategy.hedge.service.QuantStrategyHedgeRoundService.RoundConflictException(9L))
             .when(roundService).beginOpeningDispatch(9L, 4);
-        var coordinator = new org.dromara.quant.strategy.hedge.service.QuantStrategyHedgeOpeningCoordinator(f.first, roundService);
+        var positionStates = mock(org.dromara.quant.runtime.service.StrategyPositionStateService.class);
+        var coordinator = new org.dromara.quant.strategy.hedge.service.QuantStrategyHedgeOpeningCoordinator(f.first, roundService, positionStates);
         var outer = new org.springframework.transaction.support.TransactionTemplate(
             new DataSourceTransactionManager(Objects.requireNonNull(f.jdbc.getDataSource())));
 
@@ -142,6 +147,10 @@ class OpenCapacityServiceTest {
                 short_idempotency_key VARCHAR(160) NOT NULL,
                 long_client_order_id VARCHAR(160) NOT NULL,
                 short_client_order_id VARCHAR(160) NOT NULL,
+                reference_price DECIMAL(20,8) NULL,
+                leverage INT NULL,
+                target_margin_per_leg DECIMAL(20,8) NULL,
+                strategy_params_snapshot JSON NULL,
                 long_order_id BIGINT NULL,
                 short_order_id BIGINT NULL,
                 long_position_id BIGINT NULL,
@@ -154,10 +163,11 @@ class OpenCapacityServiceTest {
             INSERT INTO quant_strategy_hedge_round
                 (id, credential_id, strategy_id, instance_id, symbol, status,
                  long_leg_status, short_leg_status, long_idempotency_key, short_idempotency_key,
-                 long_client_order_id, short_client_order_id, long_order_id, version)
+                 long_client_order_id, short_client_order_id, reference_price, leverage,
+                 target_margin_per_leg, strategy_params_snapshot, long_order_id, version)
             VALUES (9, 1, 10, 100, 'BTCUSDT', 'SIGNAL_READY',
                     'NOT_STARTED', 'NOT_STARTED', 'dual-long', 'dual-short',
-                    'dual-long', 'dual-short', 999, 4)
+                    'dual-long', 'dual-short', 10, 1, 10, JSON_OBJECT(), 999, 4)
             """);
 
         var configuration = new org.apache.ibatis.session.Configuration();
@@ -169,7 +179,8 @@ class OpenCapacityServiceTest {
         var session = new org.mybatis.spring.SqlSessionTemplate(Objects.requireNonNull(factoryBean.getObject()));
         var roundService = new org.dromara.quant.strategy.hedge.service.QuantStrategyHedgeRoundService(
             session.getMapper(org.dromara.quant.strategy.hedge.mapper.QuantStrategyHedgeRoundMapper.class));
-        var coordinator = new org.dromara.quant.strategy.hedge.service.QuantStrategyHedgeOpeningCoordinator(f.first, roundService);
+        var positionStates = mock(org.dromara.quant.runtime.service.StrategyPositionStateService.class);
+        var coordinator = new org.dromara.quant.strategy.hedge.service.QuantStrategyHedgeOpeningCoordinator(f.first, roundService, positionStates);
         var outer = new org.springframework.transaction.support.TransactionTemplate(new DataSourceTransactionManager(source));
 
         assertThrows(org.dromara.quant.strategy.hedge.service.QuantStrategyHedgeRoundService.RoundConflictException.class,
