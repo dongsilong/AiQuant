@@ -891,7 +891,7 @@ public class StrategyRuntimeService {
     }
 
     private boolean canEvaluateRestProtection(ActiveRuntime runtime) {
-        return runtime != null && !runtime.closed && !runtime.openDispatchInProgress && runtime.position != null && runtime.state != null
+        return runtime != null && !runtime.closed && !runtime.closing && !runtime.openDispatchInProgress && runtime.position != null && runtime.state != null
             && runtime.positionFactsReady && !runtime.positionReconciling && !runtime.stateRefreshRequired
             && !runtime.hasPendingAction() && !runtime.exitCoordinating.get() && ensureEventLease(runtime);
     }
@@ -975,7 +975,7 @@ public class StrategyRuntimeService {
      */
     private void requestReconciliation(ActiveRuntime runtime, boolean immediate) {
         synchronized (runtime) {
-            if (runtime.closed) {
+            if (runtime.closed || runtime.closing) {
                 return;
             }
             if (immediate) {
@@ -1074,7 +1074,7 @@ public class StrategyRuntimeService {
         long phaseStartedAt;
         boolean deferForOpenDispatch;
         synchronized (runtime) {
-            if (runtime.closed || runtime.exitCoordinating.get()) {
+            if (runtime.closed || runtime.closing || runtime.exitCoordinating.get()) {
                 return;
             }
             deferForOpenDispatch = runtime.openDispatchInProgress;
@@ -1694,7 +1694,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             configureEntryMaMarket(runtime);
             if (!"PAPER".equalsIgnoreCase(credential.getRunMode())) {
                 userSubscription = userDataStreamHub.subscribe(credential, event -> {
-                    if (event != null && affectsRuntimePositionFacts(runtime, event)) {
+                    if (!runtime.closed && !runtime.closing && event != null && affectsRuntimePositionFacts(runtime, event)) {
                         synchronized (runtime) {
                             invalidatePositionFacts(runtime);
                             invalidateEntryProtectionCleanup(runtime);
@@ -2103,7 +2103,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
      * 处理实时行情事件并驱动策略计算。
      */
     private void onMarketEvent(ActiveRuntime runtime, ExchangeGateway.MarketEvent event) {
-        if (runtime == null || event == null) {
+        if (runtime == null || event == null || runtime.closed || runtime.closing) {
             return;
         }
         long callbackStartedNanos = System.nanoTime();
@@ -2120,7 +2120,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         try {
             synchronized (runtime) {
                 runtimeLockAcquiredNanos = System.nanoTime();
-                if (runtime.closed) {
+                if (runtime.closed || runtime.closing) {
                     return;
                 }
                 String lockFreshnessFailure = marketEventFreshnessFailure(runtime, event);
@@ -2676,7 +2676,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
 
     /** Runtime 启动或确认平仓后提前准备清理证明，避免等到开仓信号出现才启动交易所核验。 */
     private void warmEntryProtectionCleanupIfReady(ActiveRuntime runtime) {
-        if (!runtime.plugin.requiresEntryProtectionCleanup()) {
+        if (runtime.closing || runtime.closed || !runtime.plugin.requiresEntryProtectionCleanup()) {
             return;
         }
         synchronized (runtime) {
@@ -2726,7 +2726,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             return true;
         }
         synchronized (runtime) {
-            if (runtime.closed || runtime.position != null || runtime.hasPendingAction() || runtime.openDispatchInProgress
+            if (runtime.closed || runtime.closing || runtime.position != null || runtime.hasPendingAction() || runtime.openDispatchInProgress
                 || !runtime.positionFactsReady) {
                 return false;
             }
@@ -3211,7 +3211,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                                      StrategyMarketTelemetry decisionTelemetry, EntryEvaluation evaluation, long strategyEvaluationStartedAt, boolean fillProjectionReady,
                                      EntryExposureSnapshot exposureSnapshot, EntryAccountSnapshot accountSnapshot,
                                      EntryBindingSnapshot bindingSnapshot, long exchangeOffsetMillis) {
-        if (runtime.closed) {
+        if (runtime.closed || runtime.closing) {
             return null;
         }
         // FIXED: 策略/凭证/交易对被停用后仅保留保护，不再允许开仓。
@@ -3507,7 +3507,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                     dispatch.openRatio())
                 && Objects.equals(runtime.strategySymbol.getStopLossRatio(), dispatch.stopLossRatio())
                 && runtime.protectionRule == dispatch.protectionRule()
-                && !runtime.closed && runtime.runtimeEnabled && !runtime.protectionOnly
+                && !runtime.closed && !runtime.closing && runtime.runtimeEnabled && !runtime.protectionOnly
                 && !Boolean.FALSE.equals(runtime.strategySymbol.getRuntimeEnabled())
                 && runtime.position == null && !runtime.hasPendingAction() && runtime.positionFactsReady
                 && !runtime.protectionSyncing.get() && !runtime.protectionCleanupPending && !runtime.protectionDegraded
@@ -4939,7 +4939,7 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
         QuantStrategyPositionState state;
         synchronized (runtime) {
             StrategyRuntimeLeaseService.LeaseSnapshot leaseSnapshot = runtime.leaseSnapshot;
-            if (runtime.closed || !runtime.runtimeEnabled || Boolean.FALSE.equals(runtime.strategySymbol.getRuntimeEnabled())
+            if (runtime.closed || runtime.closing || !runtime.runtimeEnabled || Boolean.FALSE.equals(runtime.strategySymbol.getRuntimeEnabled())
                 || runtime.protectionOnly || runtime.position != null || runtime.hasPendingAction()
                 || !runtime.positionFactsReady || runtime.protectionSyncing.get() || runtime.protectionCleanupPending
                 || runtime.protectionDegraded
@@ -7688,20 +7688,14 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
             return;
         }
         entryProtectionGateDecisionLogged.remove(runtime.instance.getId());
-        java.util.concurrent.Future<?> protectionTask;
-        java.util.concurrent.Future<?> exitTask;
-        java.util.concurrent.Future<?> entryProtectionCleanupTask;
         AutoCloseable subscription;
         AutoCloseable entryMaSubscription;
         AutoCloseable userSubscription;
         boolean unregisterTelemetry;
         synchronized (runtime) {
-            runtime.closed = true;
+            runtime.closing = true;
             unregisterTelemetry = runtime.telemetryRegistered;
             runtime.telemetryRegistered = false;
-            protectionTask = runtime.protectionTask;
-            exitTask = runtime.exitTask;
-            entryProtectionCleanupTask = runtime.entryProtectionCleanupTask;
             subscription = runtime.subscription;
             runtime.subscription = null;
             entryMaSubscription = runtime.entryMaSubscription;
@@ -7732,47 +7726,71 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
             } catch (Exception ignored) {
             }
         }
-        boolean interrupted = false;
-        // The market subscription may have callbacks already inside the synchronous entry dispatch path.
-        // Fence new callbacks above, then drain the entry critical section before releasing preparation
-        // resources or the lease; otherwise an OPEN request could outlive this Runtime's lease.
-        interrupted |= awaitEntryDispatchWithLeaseRenewal(runtime);
+        boolean interrupted = awaitEntryDispatchWithLeaseRenewal(runtime);
         preparationService.release(runtime.credential.getId(), runtime.symbol.getSymbol());
-        // Drain in-flight protection/exit/entry-cleanup work without the market lock. Keep renewing
-        // the lease while waiting so another node cannot take over a still-running exchange operation.
-        if (protectionTask != null) {
-            try {
-                interrupted |= awaitTaskWithLeaseRenewal(runtime, protectionTask);
-            } catch (java.util.concurrent.CancellationException ex) {
-                log.error("保护任务被提前取消，暂不释放租约 instanceId={}", runtime.instance.getId());
-                if (interrupted) {
-                    Thread.currentThread().interrupt();
+
+        // OPEN 已在途时，派单完成会在释放 entryDispatchLock 前创建必要的退出/保护任务。
+        // 关闭线程必须在派单栅栏排空后重新读取任务引用，并持续排空这些后继任务。
+        java.util.concurrent.Future<?> awaitedProtectionTask = null;
+        java.util.concurrent.Future<?> awaitedExitTask = null;
+        java.util.concurrent.Future<?> awaitedEntryProtectionCleanupTask = null;
+        for (;;) {
+            java.util.concurrent.Future<?> protectionTask;
+            java.util.concurrent.Future<?> exitTask;
+            java.util.concurrent.Future<?> entryProtectionCleanupTask;
+            synchronized (runtime) {
+                protectionTask = runtime.protectionTask;
+                exitTask = runtime.exitTask;
+                entryProtectionCleanupTask = runtime.entryProtectionCleanupTask;
+            }
+            if (exitTask != null && exitTask != awaitedExitTask) {
+                try {
+                    interrupted |= awaitTaskWithLeaseRenewal(runtime, exitTask);
+                    awaitedExitTask = exitTask;
+                } catch (java.util.concurrent.CancellationException ex) {
+                    log.error("平仓任务被提前取消，暂不释放租约 instanceId={}", runtime.instance.getId());
+                    if (interrupted) {
+                        Thread.currentThread().interrupt();
+                    }
+                    return;
                 }
-                return;
+            }
+            if (protectionTask != null && protectionTask != awaitedProtectionTask) {
+                try {
+                    interrupted |= awaitTaskWithLeaseRenewal(runtime, protectionTask);
+                    awaitedProtectionTask = protectionTask;
+                } catch (java.util.concurrent.CancellationException ex) {
+                    log.error("保护任务被提前取消，暂不释放租约 instanceId={}", runtime.instance.getId());
+                    if (interrupted) {
+                        Thread.currentThread().interrupt();
+                    }
+                    return;
+                }
+            }
+            if (entryProtectionCleanupTask != null && entryProtectionCleanupTask != awaitedEntryProtectionCleanupTask) {
+                try {
+                    interrupted |= awaitTaskWithLeaseRenewal(runtime, entryProtectionCleanupTask);
+                    awaitedEntryProtectionCleanupTask = entryProtectionCleanupTask;
+                } catch (java.util.concurrent.CancellationException ex) {
+                    log.error("开仓前保护清理任务被提前取消，暂不释放租约 instanceId={}", runtime.instance.getId());
+                    if (interrupted) {
+                        Thread.currentThread().interrupt();
+                    }
+                    return;
+                }
+            }
+            synchronized (runtime) {
+                if (runtime.protectionTask == awaitedProtectionTask
+                    && runtime.exitTask == awaitedExitTask
+                    && runtime.entryProtectionCleanupTask == awaitedEntryProtectionCleanupTask
+                    && !runtime.protectionSyncing.get() && !runtime.exitCoordinating.get()
+                    && !runtime.entryProtectionCleanupRunning) {
+                    runtime.closed = true;
+                    break;
+                }
             }
         }
-        if (exitTask != null) {
-            try {
-                interrupted |= awaitTaskWithLeaseRenewal(runtime, exitTask);
-            } catch (java.util.concurrent.CancellationException ex) {
-                log.error("平仓任务被提前取消，暂不释放租约 instanceId={}", runtime.instance.getId());
-                if (interrupted) {
-                    Thread.currentThread().interrupt();
-                }
-                return;
-            }
-        }
-        if (entryProtectionCleanupTask != null) {
-            try {
-                interrupted |= awaitTaskWithLeaseRenewal(runtime, entryProtectionCleanupTask);
-            } catch (java.util.concurrent.CancellationException ex) {
-                log.error("开仓前保护清理任务被提前取消，暂不释放租约 instanceId={}", runtime.instance.getId());
-                if (interrupted) {
-                    Thread.currentThread().interrupt();
-                }
-                return;
-            }
-        }
+
         boolean leaseLockAcquired = false;
         try {
             // Never block shutdown indefinitely behind a hung lease-renewal database call.
@@ -8130,6 +8148,8 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
          * 组件/Runtime 是否已经关闭。
          */
         private volatile boolean closed;
+        /** 正在关闭资源；先阻止新事件，再排空已持有派单锁的开仓及其保护任务。 */
+        private volatile boolean closing;
 
         private long nextSlopeDiagLogAt;
         private long nextSlopeCompareLogAt;
