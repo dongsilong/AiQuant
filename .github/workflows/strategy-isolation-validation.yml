@@ -12,6 +12,7 @@ on:
       - ".github/workflows/strategy-isolation-validation.yml"
   pull_request:
     paths:
+      - "ruoyi-common/ruoyi-common-encrypt/**"
       - "pom.xml"
       - "ruoyi-modules/ruoyi-quant/**"
       - "ruoyi-admin/src/main/resources/application-*.yml"
@@ -1871,6 +1872,8 @@ jobs:
           grep -q 'name="dailyLossWindowUsesConfiguredQuantTimeZone"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.risk.RiskDecisionServiceTest.xml &&
           test -f ruoyi-common/ruoyi-common-encrypt/target/surefire-reports/TEST-org.dromara.common.encrypt.EncryptInfrastructureTest.xml &&
           grep -q 'name="responseEncryptionIsDisabledByDefault"' ruoyi-common/ruoyi-common-encrypt/target/surefire-reports/TEST-org.dromara.common.encrypt.EncryptInfrastructureTest.xml &&
+          grep -q 'name="shouldNotRequireResponsePublicKeyWhenResponseEncryptionIsDisabled"' ruoyi-common/ruoyi-common-encrypt/target/surefire-reports/TEST-org.dromara.common.encrypt.EncryptInfrastructureTest.xml &&
+          grep -q 'name="shouldRejectInvalidResponsePublicKeyBeforeCallingEndpoint"' ruoyi-common/ruoyi-common-encrypt/target/surefire-reports/TEST-org.dromara.common.encrypt.EncryptInfrastructureTest.xml &&
 
            test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.order.mapper.QuantOrderFillCoverageMySqlIntegrationTest.xml &&
           test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.hedge.service.QuantStrategyHedgeExecutionLinkServiceTest.xml &&
