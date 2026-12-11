@@ -3520,11 +3520,18 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                     Instant.now().plusMillis(dispatch.exchangeOffsetMillis()), properties.getMarket().getMaxEventAgeMillis());
             if (planCurrent) {
                 runtime.state = state;
-                executePendingOpenDispatchLocked(dispatch);
+                runtime.lastEntryAttemptEventTime = dispatch.context().eventTime();
+                runtime.lastEntryAttemptPrice = dispatch.context().currentPrice();
             }
         }
         if (!planCurrent) {
             retirePersistedOpenWithoutDispatch(dispatch, state, "OPEN_DISPATCH_SNAPSHOT_CHANGED");
+            return;
+        }
+
+        OpenRequestOutcome outcome = dispatchOpenRequest(dispatch);
+        synchronized (runtime) {
+            completePendingOpenDispatchLocked(dispatch, outcome);
         }
     }
 
@@ -3668,8 +3675,45 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             && Objects.equals(persisted.getPositionCycleKey(), previous.getPositionCycleKey());
     }
 
+    /**
+     * 执行订单请求和 PAPER 保证金预留；本方法不持有 Runtime monitor。
+     * 同一异步任务继续持有本地及分布式派单锁。
+     */
+    private OpenRequestOutcome dispatchOpenRequest(PendingOpenDispatch dispatch) {
+        ActiveRuntime runtime = dispatch.runtime();
+        StrategyContext context = dispatch.context();
+        StrategyMarketTelemetry decisionTelemetry = dispatch.decisionTelemetry();
+        String direction = dispatch.direction();
+        BigDecimal quantity = dispatch.quantity();
+        BigDecimal margin = dispatch.margin();
+        String idempotencyKey = dispatch.idempotencyKey();
+        EntrySignal signal = dispatch.signal();
+        int leverage = dispatch.leverage();
+        boolean paper = dispatch.paper();
+        EntryAccountSnapshot accountSnapshot = dispatch.accountSnapshot();
+        boolean marginReserved = false;
+        ExecutionResult executionResult = null;
+        try {
+            recordTradeDecision(runtime, context, "OPEN", direction, quantity, margin, idempotencyKey,
+                "REQUESTED", "SLOPE_ENTRY", signal.reason(), null, false, decisionTelemetry, true);
+            if (paper) {
+                paperTradingService.reserveMargin(runtime.credential.getId(), margin);
+                marginReserved = true;
+            }
+            executionResult = executionService.openByRuntime(runtime.credential.getId(), runtime.strategy.getId(),
+                runtime.instance.getId(), runtime.symbol.getSymbol(), dispatch.side(), null, quantity,
+                context.currentPrice(), leverage, accountSnapshot.marginMode(), idempotencyKey, context.eventTime(),
+                runtime.credential.getCredentialRuntimeVersion(), dispatch.state().getPositionCycleKey());
+            recordTradeDecision(runtime, context, "OPEN", direction, quantity, margin, idempotencyKey,
+                "ACCEPTED", "EXECUTION_RESULT", signal.reason(), executionResult, false, decisionTelemetry, true);
+            return new OpenRequestOutcome(executionResult, marginReserved, null);
+        } catch (RuntimeException ex) {
+            return new OpenRequestOutcome(executionResult, marginReserved, ex);
+        }
+    }
+
     /** 调用方必须持有 Runtime monitor 和当前 Runtime 的派单锁。 */
-    private void executePendingOpenDispatchLocked(PendingOpenDispatch dispatch) {
+    private void completePendingOpenDispatchLocked(PendingOpenDispatch dispatch, OpenRequestOutcome outcome) {
         ActiveRuntime runtime = dispatch.runtime();
         StrategyContext context = dispatch.context();
         StrategyMarketTelemetry decisionTelemetry = dispatch.decisionTelemetry();
@@ -3684,22 +3728,12 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         boolean paper = dispatch.paper();
         EntryAccountSnapshot accountSnapshot = dispatch.accountSnapshot();
         QuantStrategyPositionState state = dispatch.state();
-        boolean marginReserved = false;
-        ExecutionResult executionResult = null;
+        boolean marginReserved = outcome.marginReserved();
+        ExecutionResult executionResult = outcome.executionResult();
         try {
-            runtime.state = state;
-            recordTradeDecision(runtime, context, "OPEN", direction, quantity, margin, idempotencyKey, "REQUESTED", "SLOPE_ENTRY", signal.reason(), null, false, decisionTelemetry, true);
-            runtime.lastEntryAttemptEventTime = context.eventTime();
-            runtime.lastEntryAttemptPrice = context.currentPrice();
-            if (paper) {
-                paperTradingService.reserveMargin(runtime.credential.getId(), margin);
-                marginReserved = true;
+            if (outcome.failure() != null) {
+                throw outcome.failure();
             }
-            executionResult = executionService.openByRuntime(runtime.credential.getId(), runtime.strategy.getId(), runtime.instance.getId(), runtime.symbol.getSymbol(), side,
-             null, quantity, context.currentPrice(), leverage, accountSnapshot.marginMode(), idempotencyKey, context.eventTime(),
-             runtime.credential.getCredentialRuntimeVersion(), state.getPositionCycleKey());
-            recordTradeDecision(runtime, context, "OPEN", direction, quantity, margin, idempotencyKey, "ACCEPTED", "EXECUTION_RESULT", signal.reason(), executionResult,
-             false, decisionTelemetry, true);
             runtime.entryRetryGate.reset();
             entryGuardService.bindOrder(runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), context.klineOpenTime(), executionResult.orderId());
             state.setPendingOrderId(executionResult.orderId());
@@ -7801,6 +7835,9 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                 throw ex;
             }
         }
+    }
+
+    private record OpenRequestOutcome(ExecutionResult executionResult, boolean marginReserved, RuntimeException failure) {
     }
 
     private record PendingOpenDispatch(ActiveRuntime runtime, StrategyContext context,
