@@ -22,6 +22,13 @@ public interface QuantStrategyPositionStateMapper extends BaseMapperPlus<QuantSt
                                       @Param("positionId") Long positionId, @Param("cycleKey") String cycleKey,
                                       @Param("step") Integer step);
 
+    int markProtectionCleanupPending(@Param("instanceId") Long instanceId, @Param("legKey") String legKey,
+                                     @Param("positionId") Long positionId, @Param("cycleKey") String cycleKey);
+
+    int closeProtectionCleanupCycle(@Param("instanceId") Long instanceId, @Param("legKey") String legKey,
+                                    @Param("positionId") Long positionId, @Param("cycleKey") String cycleKey,
+                                    @Param("cleaned") boolean cleaned);
+
     int updateRecoveryRequired(@Param("instanceId") Long instanceId, @Param("legKey") String legKey,
                                @Param("positionId") Long positionId, @Param("cycleKey") String cycleKey,
                                @Param("required") boolean required);
