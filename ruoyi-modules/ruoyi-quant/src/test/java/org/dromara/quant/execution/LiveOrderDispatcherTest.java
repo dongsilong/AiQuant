@@ -63,6 +63,23 @@ public class LiveOrderDispatcherTest {
               id BIGINT PRIMARY KEY, symbol VARCHAR(32) NOT NULL)
             """);
         jdbc.execute("""
+            CREATE TABLE quant_strategy_pre_dispatch_intent (
+              credential_id BIGINT NOT NULL, symbol VARCHAR(32) NOT NULL,
+              idempotency_key VARCHAR(160) NOT NULL, client_order_id VARCHAR(80) NOT NULL,
+              strategy_id BIGINT NOT NULL, strategy_instance_id BIGINT NOT NULL,
+              operation_type VARCHAR(16) NOT NULL, position_side VARCHAR(8) NOT NULL,
+              exchange_side VARCHAR(8) NOT NULL, position_cycle_key VARCHAR(36) NOT NULL,
+              lease_epoch BIGINT, created_at TIMESTAMP)
+            """);
+        jdbc.execute("""
+            CREATE TABLE quant_strategy_position_state (
+              instance_id BIGINT NOT NULL, leg_key VARCHAR(8) NOT NULL,
+              position_id BIGINT NOT NULL, position_cycle_key VARCHAR(36) NOT NULL,
+              direction VARCHAR(8) NOT NULL, status VARCHAR(24) NOT NULL,
+              pending_action VARCHAR(16), pending_idempotency_key VARCHAR(160),
+              pending_client_order_id VARCHAR(80))
+            """);
+        jdbc.execute("""
             CREATE TABLE quant_strategy_runtime_lease (
               instance_id BIGINT NOT NULL, credential_id BIGINT NOT NULL, symbol VARCHAR(32) NOT NULL,
               owner_token VARCHAR(80), lease_epoch BIGINT, lease_until TIMESTAMP,
@@ -396,6 +413,63 @@ public class LiveOrderDispatcherTest {
         assertThrows(IllegalArgumentException.class, () -> f.first().begin(1L, "BTCUSDT", "bad", "OPEN", "cid", 12L, null));
         assertThrows(IllegalArgumentException.class, () -> f.first().begin(1L, "BTCUSDT", "bad", "OPEN", "cid", 12L, 0L));
         assertEquals(0L, f.jdbc().queryForObject("SELECT COUNT(*) FROM quant_order_dispatch_ticket", Long.class));
+    }
+
+
+    @Test
+    void verifiedCloseNotExecutedRequiresExactPendingLegAndAtomicallyReleasesLiveGuard() throws Exception {
+        var f = fixture();
+        var ticket = f.first().begin(1L, "BTCUSDT", "close-unknown", "CLOSE", "cid-close", 7L, 3L);
+        f.first().unknown(ticket);
+        f.jdbc().update("""
+            INSERT INTO quant_strategy_pre_dispatch_intent
+            (credential_id,symbol,idempotency_key,client_order_id,strategy_id,strategy_instance_id,
+             operation_type,position_side,exchange_side,position_cycle_key,lease_epoch,created_at)
+            VALUES (1,'BTCUSDT','close-unknown','cid-close',9,7,'CLOSE','LONG','SELL','cycle-a',3,CURRENT_TIMESTAMP)
+            """);
+        f.jdbc().update("""
+            INSERT INTO quant_strategy_position_state
+            (instance_id,leg_key,position_id,position_cycle_key,direction,status,pending_action,
+             pending_idempotency_key,pending_client_order_id)
+            VALUES (7,'LONG',11,'cycle-a','LONG','EXIT_PENDING','CLOSE','close-unknown','cid-close')
+            """);
+
+        assertFalse(f.other().verifiedCloseNotExecuted(1L, "BTCUSDT", "close-unknown", "cid-close",
+            7L, 12L, "LONG", "cycle-a", () -> true));
+        assertEquals("UNKNOWN", f.mapper().ticketStatus(1L, "close-unknown"));
+        assertEquals("close-unknown", f.jdbc().queryForObject(
+            "SELECT active_dispatch_key FROM quant_live_dispatch_guard WHERE credential_id=1 AND symbol='BTCUSDT'", String.class));
+
+        assertTrue(f.other().verifiedCloseNotExecuted(1L, "BTCUSDT", "close-unknown", "cid-close",
+            7L, 11L, "LONG", "cycle-a", () -> true));
+        assertEquals("VERIFIED_NOT_EXECUTED", f.mapper().ticketStatus(1L, "close-unknown"));
+        assertNull(f.jdbc().queryForObject(
+            "SELECT active_dispatch_key FROM quant_live_dispatch_guard WHERE credential_id=1 AND symbol='BTCUSDT'", String.class));
+    }
+
+    @Test
+    void verifiedCloseNotExecutedRollsBackTicketAndGuardWhenExecutionFinalizeFails() throws Exception {
+        var f = fixture();
+        var ticket = f.first().begin(1L, "BTCUSDT", "close-finalize-fail", "CLOSE", "cid-close-fail", 7L, 3L);
+        f.first().unknown(ticket);
+        f.jdbc().update("""
+            INSERT INTO quant_strategy_pre_dispatch_intent
+            (credential_id,symbol,idempotency_key,client_order_id,strategy_id,strategy_instance_id,
+             operation_type,position_side,exchange_side,position_cycle_key,lease_epoch,created_at)
+            VALUES (1,'BTCUSDT','close-finalize-fail','cid-close-fail',9,7,'CLOSE','SHORT','BUY','cycle-b',3,CURRENT_TIMESTAMP)
+            """);
+        f.jdbc().update("""
+            INSERT INTO quant_strategy_position_state
+            (instance_id,leg_key,position_id,position_cycle_key,direction,status,pending_action,
+             pending_idempotency_key,pending_client_order_id)
+            VALUES (7,'SHORT',12,'cycle-b','SHORT','EXIT_PENDING','CLOSE','close-finalize-fail','cid-close-fail')
+            """);
+
+        assertFalse(f.first().verifiedCloseNotExecuted(1L, "BTCUSDT", "close-finalize-fail", "cid-close-fail",
+            7L, 12L, "SHORT", "cycle-b", () -> false));
+        assertEquals("UNKNOWN", f.mapper().ticketStatus(1L, "close-finalize-fail"));
+        assertEquals("close-finalize-fail", f.jdbc().queryForObject(
+            "SELECT active_dispatch_key FROM quant_live_dispatch_guard WHERE credential_id=1 AND symbol='BTCUSDT'", String.class));
     }
 
     private record Fixture(LiveOrderDispatcher first, LiveOrderDispatcher other, LiveOrderDispatchMapper mapper, JdbcTemplate jdbc) {
