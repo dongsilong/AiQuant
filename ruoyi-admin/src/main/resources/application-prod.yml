@@ -12,7 +12,7 @@ quant:
     enabled: ${QUANT_LIVE_ENABLED:false}
   security:
     # 通过部署环境变量提供，禁止写入源码或提交真实密钥。
-    secret-key: 303815efc2e94ed3b5dadfc487d5ef7c
+    secret-key: ${QUANT_SECURITY_SECRET_KEY}
   proxy:
     host:
     port:
@@ -53,8 +53,8 @@ spring.boot.admin.client:
     metadata:
       username: ${spring.boot.admin.client.username}
       userpassword: ${spring.boot.admin.client.password}
-  username: @monitor.username@
-  password: @monitor.password@
+  username: ${MONITOR_USERNAME}
+  password: ${MONITOR_PASSWORD}
 
 --- # snail-job 配置
 snail-job:
