@@ -141,6 +141,16 @@ public class StrategyPositionStateService {
         return persisted;
     }
 
+    /** Update the legacy recovery gate when the position identifier has not been recorded yet. */
+    @Transactional(rollbackFor = Exception.class)
+    public int updateLegacyRecoveryRequired(Long instanceId, String legKey, String cycleKey, boolean required) {
+        if (instanceId == null) {
+            throw new IllegalArgumentException("旧持仓恢复标记缺少策略实例");
+        }
+        String resolvedLegKey = legKey == null || legKey.isBlank() ? "SINGLE" : legKey;
+        return mapper.updateLegacyRecoveryRequired(instanceId, resolvedLegKey, cycleKey, required);
+    }
+
     /** Update the recovery gate without rewriting the rest of the mutable position-state entity. */
     @Transactional(rollbackFor = Exception.class)
     public QuantStrategyPositionState updateRecoveryRequired(Long instanceId, String legKey, Long positionId,
