@@ -282,14 +282,14 @@ sms:
       # 有些称为accessKey有些称之为apiKey，也有称为sdkKey或者appId。
       access-key-id: 您的accessKey
       # 称为accessSecret有些称之为apiSecret
-      access-key-secret: 您的accessKeySecret
+      access-key-secret: ${SMS_ALIBABA_ACCESS_KEY_SECRET:}
       signature: 您的短信签名
       sdk-app-id: 您的sdkAppId
     config2:
       # 厂商标识，标定此配置是哪个厂商，详细请看厂商标识介绍部分
       supplier: tencent
       access-key-id: 您的accessKey
-      access-key-secret: 您的accessKeySecret
+      access-key-secret: ${SMS_TENCENT_ACCESS_KEY_SECRET:}
       signature: 您的短信签名
       sdk-app-id: 您的sdkAppId
 
