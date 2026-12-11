@@ -49,6 +49,33 @@ class PaperTradingServiceTest {
     }
 
     @Test
+    void updatesMarkPriceFromLockedLatestPosition() {
+        var positions = mock(QuantPositionMapper.class);
+        var atomic = mock(PaperAtomicMapper.class);
+        var position = new QuantPosition();
+        position.setId(21L);
+        position.setCredentialId(1L);
+        position.setEntryPrice(new BigDecimal("100"));
+        position.setQuantity(new BigDecimal("2"));
+        position.setPositionSide("LONG");
+        position.setUnrealizedPnl(new BigDecimal("3"));
+        when(atomic.lockPosition(21L)).thenReturn(21L);
+        when(positions.selectById(21L)).thenReturn(position);
+        when(positions.updateById(position)).thenReturn(1);
+        when(atomic.adjustUnrealized(1L, new BigDecimal("10"), new BigDecimal("3"))).thenReturn(1);
+        var service = new PaperTradingService(new QuantProperties(), mock(QuantPaperAccountMapper.class),
+            positions, mock(QuantExecutionRecordMapper.class), atomic);
+
+        service.updateMarkPrice(21L, new BigDecimal("105"));
+
+        assertEquals(new BigDecimal("105"), position.getMarkPrice());
+        assertEquals(new BigDecimal("10"), position.getUnrealizedPnl());
+        verify(atomic).lockPosition(21L);
+        verify(positions).selectById(21L);
+        verify(atomic).adjustUnrealized(1L, new BigDecimal("10"), new BigDecimal("3"));
+    }
+
+    @Test
     void rejectsPaperPositionCreationBeforeExecutionFactIsConfirmed() {
         var positions = mock(QuantPositionMapper.class);
         var executions = mock(QuantExecutionRecordMapper.class);
