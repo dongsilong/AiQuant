@@ -1,6 +1,7 @@
 package org.dromara.quant.runtime;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
@@ -7357,14 +7358,37 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
 
     private void markProtectionCleanupUnresolved(ActiveRuntime runtime, QuantStrategyPositionState state, String reason) {
         runtime.protectionCleanupPending = true;
+        Long instanceId = runtime.instance.getId();
+        String legKey = state == null ? "SINGLE" : state.getLegKey();
+        String cycleKey = state == null ? null : state.getPositionCycleKey();
+        String lastError = reason + "，已暂停新开仓并等待再次核实";
         if (state != null) {
             // 只记录“需恢复”，不能在交易所事实未知时伪造 CLOSED 或清除待执行身份。
             state.setRecoveryRequired(true);
             state.setUnsafeRecovery(true);
-            stateService.save(state);
         }
-        runtime.instance.setLastError(reason + "，已暂停新开仓并等待再次核实");
-        instanceMapper.updateById(runtime.instance);
+        runtime.instance.setLastError(lastError);
+        try {
+            recoveryExecutor.execute(() -> {
+                try {
+                    if (state != null) {
+                        int updated = stateService.updateLegacyRecoveryRequired(instanceId, legKey, cycleKey, true);
+                        if (updated != 1) {
+                            log.warn("旧持仓恢复标记未匹配到唯一状态行，继续保留运行时开仓阻断 instanceId={} legKey={} cycleKey={}",
+                                instanceId, legKey, cycleKey);
+                        }
+                    }
+                    instanceMapper.update(null, new LambdaUpdateWrapper<QuantStrategyInstance>()
+                        .eq(QuantStrategyInstance::getId, instanceId)
+                        .set(QuantStrategyInstance::getLastError, lastError));
+                } catch (RuntimeException ex) {
+                    log.error("旧持仓保护清理状态持久化失败，继续保留运行时开仓阻断 instanceId={} legKey={} cycleKey={}",
+                        instanceId, legKey, cycleKey, ex);
+                }
+            });
+        } catch (java.util.concurrent.RejectedExecutionException ex) {
+            log.error("旧持仓保护清理状态持久化任务被拒绝，继续保留运行时开仓阻断 instanceId={}", instanceId, ex);
+        }
     }
 
     /**
