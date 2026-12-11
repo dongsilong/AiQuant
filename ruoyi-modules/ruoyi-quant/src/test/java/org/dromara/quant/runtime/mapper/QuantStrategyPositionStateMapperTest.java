@@ -35,6 +35,27 @@ class QuantStrategyPositionStateMapperTest {
     }
 
     @Test
+    void updatingExtremaMustMergeMonotonicallyForTheExactOpenPositionCycle() throws Exception {
+        Configuration configuration = new Configuration();
+        try (InputStream input = Resources.getResourceAsStream("mapper/quant/QuantStrategyPositionStateMapper.xml")) {
+            new XMLMapperBuilder(input, configuration, "mapper/quant/QuantStrategyPositionStateMapper.xml",
+                configuration.getSqlFragments()).parse();
+        }
+        BoundSql boundSql = configuration.getMappedStatement(
+            QuantStrategyPositionStateMapper.class.getName() + ".updateExtrema")
+            .getBoundSql(Map.of("instanceId", 1L, "legKey", "LONG", "positionId", 2L,
+                "cycleKey", "cycle-1", "highestPrice", java.math.BigDecimal.TEN,
+                "lowestPrice", java.math.BigDecimal.ONE, "highestStep", 3));
+        String sql = boundSql.getSql().replaceAll("\\s+", " ").toLowerCase(java.util.Locale.ROOT);
+
+        assertTrue(sql.contains("greatest(highest_price_since_entry, ?)"), sql);
+        assertTrue(sql.contains("least(lowest_price_since_entry, ?)"), sql);
+        assertTrue(sql.contains("greatest(coalesce(highest_step, 0), ?)"), sql);
+        assertTrue(sql.contains("instance_id = ? and leg_key = ? and position_id = ?"), sql);
+        assertTrue(sql.contains("position_cycle_key = ? and status <> 'closed'"), sql);
+    }
+
+    @Test
     void returnPeakFieldIsExcludedFromGenericEntityUpdates() throws Exception {
         TableField mapping = QuantStrategyPositionState.class
             .getDeclaredField("maximumReturnRate").getAnnotation(TableField.class);
