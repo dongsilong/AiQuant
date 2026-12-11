@@ -98,6 +98,13 @@ public interface StrategyRuntimeExtension extends StrategyPlugin {
     default void refreshCredentialVersions() {
     }
 
+    /**
+     * 周期性核验并管理该扩展已有持仓；不得在此入口创建新开仓。
+     * 默认空实现，未实现该能力的其他策略行为保持不变。
+     */
+    default void reconcileManagedPositions() {
+    }
+
     /** 续期扩展运行时持有的租约。 */
     default void renewActiveRuntimeLeases() {
     }
