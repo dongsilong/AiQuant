@@ -99,6 +99,8 @@ class LiveUserStreamLeaseMySqlIntegrationTest {
 
         assertEquals(6L, jdbc.queryForObject(
             "SELECT lease_epoch FROM quant_live_user_stream_lease WHERE credential_id=991", Long.class));
+        assertEquals(0, mapper.acquireOrRenew(991L, "node-a", 60),
+            "the former owner must not renew or reclaim the lease after another node takes over");
         assertNull(mapper.lockOwnedEpoch(991L, "node-a", 5L), "the former owner epoch must be fenced after takeover");
         assertEquals(6L, mapper.lockOwnedEpoch(991L, "node-b", 6L));
     }
