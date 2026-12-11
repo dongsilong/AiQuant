@@ -102,6 +102,8 @@ jobs:
         run: |
           docker compose -f script/docker/docker-compose.yml config --quiet
           docker compose -f script/docker/database.yml config --quiet
+          docker compose -f script/docker/docker-compose.yml config --format json > /tmp/aiquant-compose.json
+          python3 -c 'import json; services=json.load(open("/tmp/aiquant-compose.json"))["services"]; invalid=[name for name,service in services.items() if service.get("network_mode") == "host" and service.get("ports")]; assert not invalid, f"Host-network services must not declare ineffective ports mappings: {invalid}"'
           if grep -nE '^[[:space:]]*privileged:[[:space:]]*true' script/docker/docker-compose.yml script/docker/database.yml; then
             echo "Privileged containers are not allowed in the Compose definitions"
             exit 1
