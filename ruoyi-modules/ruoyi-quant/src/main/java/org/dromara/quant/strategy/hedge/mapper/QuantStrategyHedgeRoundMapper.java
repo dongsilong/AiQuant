@@ -161,7 +161,7 @@ public interface QuantStrategyHedgeRoundMapper extends BaseMapper<QuantStrategyH
         SET long_leg_status = 'CLOSING', status = 'CLOSING',
             version = version + 1, updated_at = #{updatedAt}
         WHERE id = #{id} AND version = #{expectedVersion}
-          AND status IN ('OPEN', 'CLOSING')
+          AND status IN ('OPEN', 'CLOSING', 'DEGRADED')
           AND long_leg_status = 'OPEN' AND long_position_id = #{positionId}
         """)
     int beginLongLegClose(@Param("id") Long id, @Param("positionId") Long positionId,
@@ -173,7 +173,7 @@ public interface QuantStrategyHedgeRoundMapper extends BaseMapper<QuantStrategyH
         SET short_leg_status = 'CLOSING', status = 'CLOSING',
             version = version + 1, updated_at = #{updatedAt}
         WHERE id = #{id} AND version = #{expectedVersion}
-          AND status IN ('OPEN', 'CLOSING')
+          AND status IN ('OPEN', 'CLOSING', 'DEGRADED')
           AND short_leg_status = 'OPEN' AND short_position_id = #{positionId}
         """)
     int beginShortLegClose(@Param("id") Long id, @Param("positionId") Long positionId,
@@ -186,6 +186,8 @@ public interface QuantStrategyHedgeRoundMapper extends BaseMapper<QuantStrategyH
             status = CASE
                 WHEN #{legStatus} = 'CLOSED' AND short_leg_status = 'CLOSED' THEN 'CLOSED'
                 WHEN #{legStatus} = 'OPEN' AND short_leg_status = 'OPEN' THEN 'OPEN'
+                WHEN #{legStatus} = 'CLOSED' AND short_leg_status = 'OPEN' THEN 'DEGRADED'
+                WHEN #{legStatus} = 'OPEN' AND short_leg_status = 'CLOSED' THEN 'DEGRADED'
                 ELSE 'CLOSING'
             END,
             version = version + 1, updated_at = #{updatedAt}
@@ -205,6 +207,8 @@ public interface QuantStrategyHedgeRoundMapper extends BaseMapper<QuantStrategyH
             status = CASE
                 WHEN #{legStatus} = 'CLOSED' AND long_leg_status = 'CLOSED' THEN 'CLOSED'
                 WHEN #{legStatus} = 'OPEN' AND long_leg_status = 'OPEN' THEN 'OPEN'
+                WHEN #{legStatus} = 'CLOSED' AND long_leg_status = 'OPEN' THEN 'DEGRADED'
+                WHEN #{legStatus} = 'OPEN' AND long_leg_status = 'CLOSED' THEN 'DEGRADED'
                 ELSE 'CLOSING'
             END,
             version = version + 1, updated_at = #{updatedAt}
