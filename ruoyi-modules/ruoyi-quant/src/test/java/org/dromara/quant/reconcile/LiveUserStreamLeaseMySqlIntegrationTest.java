@@ -104,6 +104,7 @@ class LiveUserStreamLeaseMySqlIntegrationTest {
         assertNull(mapper.lockOwnedEpoch(991L, "node-a", 5L), "the former owner epoch must be fenced after takeover");
         assertEquals(6L, mapper.lockOwnedEpoch(991L, "node-b", 6L));
 
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
         jdbc.update("INSERT INTO quant_live_user_stream_lease (credential_id, owner_token, lease_epoch, lease_until) " +
             "VALUES (992, 'node-c', 8, DATE_ADD(NOW(6), INTERVAL 60 SECOND))");
         var blockerLocked = new CountDownLatch(1);
@@ -138,5 +139,6 @@ class LiveUserStreamLeaseMySqlIntegrationTest {
         blocker.get(10, TimeUnit.SECONDS);
         assertFalse(Boolean.TRUE.equals(staleWriter.get(10, TimeUnit.SECONDS)),
             "an epoch that expired while waiting for the row lock must fail the post-lock validity check");
+        }
     }
 }
