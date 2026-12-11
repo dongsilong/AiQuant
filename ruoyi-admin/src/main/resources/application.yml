@@ -152,8 +152,6 @@ api-decrypt:
   response-enabled: ${API_DECRYPT_RESPONSE_ENABLED:false}
   # AES 加密头标识
   headerFlag: encrypt-key
-  # 响应加密仅在显式启用时配置；默认关闭。
-  publicKey: ${API_DECRYPT_RESPONSE_PUBLIC_KEY:}
   # 请求解密私钥仅从部署密钥注入，不得提交到仓库。
   privateKey: ${API_DECRYPT_PRIVATE_KEY:}
 
