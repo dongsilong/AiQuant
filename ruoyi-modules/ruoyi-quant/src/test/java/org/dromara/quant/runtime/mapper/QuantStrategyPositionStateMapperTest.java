@@ -96,6 +96,24 @@ class QuantStrategyPositionStateMapperTest {
     }
 
     @Test
+    void legacyRecoveryGateMustOnlyUpdateRowsWithoutPositionIdentity() throws Exception {
+        Configuration configuration = new Configuration();
+        try (InputStream input = Resources.getResourceAsStream("mapper/quant/QuantStrategyPositionStateMapper.xml")) {
+            new XMLMapperBuilder(input, configuration, "mapper/quant/QuantStrategyPositionStateMapper.xml",
+                configuration.getSqlFragments()).parse();
+        }
+        BoundSql boundSql = configuration.getMappedStatement(
+            QuantStrategyPositionStateMapper.class.getName() + ".updateLegacyRecoveryRequired")
+            .getBoundSql(Map.of("instanceId", 1L, "legKey", "SINGLE", "cycleKey", "legacy-cycle", "required", true));
+        String sql = boundSql.getSql().replaceAll("\\s+", " ").toLowerCase(java.util.Locale.ROOT);
+
+        assertTrue(sql.contains("position_id is null"), sql);
+        assertTrue(sql.contains("position_cycle_key <=> ?"), sql);
+        assertTrue(sql.contains("status <> 'closed'"), sql);
+        assertTrue(sql.contains("unsafe_recovery=?"), sql);
+    }
+
+    @Test
     void returnPeakFieldIsExcludedFromGenericEntityUpdates() throws Exception {
         TableField mapping = QuantStrategyPositionState.class
             .getDeclaredField("maximumReturnRate").getAnnotation(TableField.class);
