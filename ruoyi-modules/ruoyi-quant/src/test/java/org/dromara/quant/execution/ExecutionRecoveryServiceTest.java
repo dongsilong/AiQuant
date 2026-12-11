@@ -786,7 +786,7 @@ class ExecutionRecoveryServiceTest {
         service.recover();
 
         verify(gateway).queryTrades(any(), eq("BTCUSDT"), any());
-        verify(gateway).queryPositions(any(), eq("BTCUSDT"));
+        verify(gateway, never()).queryPositions(any(), eq("BTCUSDT"));
         verify(recordService, never()).recordVerifiedCloseAbsence(any(), anyString(), any());
         verify(recordService).markUnknown(eq(record), contains("90 秒"));
         verify(gateway, never()).placeOrder(any());
