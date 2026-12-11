@@ -24,7 +24,7 @@ services:
       # 时区上海
       TZ: Asia/Shanghai
       ACCEPT_EULA: "Y"
-      SA_PASSWORD: "Ruoyi@123"
+      SA_PASSWORD: ${SQLSERVER_SA_PASSWORD:?SQLSERVER_SA_PASSWORD is required}
     ports:
       - "1433:1433"
     volumes:
@@ -37,7 +37,7 @@ services:
     container_name: postgres
     environment:
       POSTGRES_USER: root
-      POSTGRES_PASSWORD: root
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
       POSTGRES_DB: postgres
     ports:
       - "5432:5432"
@@ -50,7 +50,7 @@ services:
     container_name: postgres13
     environment:
       POSTGRES_USER: root
-      POSTGRES_PASSWORD: root
+      POSTGRES_PASSWORD: ${POSTGRES13_PASSWORD:?POSTGRES13_PASSWORD is required}
       POSTGRES_DB: postgres
     ports:
       - "5433:5432"
