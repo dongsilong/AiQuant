@@ -3,6 +3,7 @@ package org.dromara.quant.reconcile;
 import lombok.RequiredArgsConstructor;
 import org.dromara.quant.reconcile.mapper.LiveUserStreamLeaseMapper;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.util.Map;
 import java.util.UUID;
@@ -72,6 +73,9 @@ public class LiveUserStreamLeaseService {
         Long epoch = credentialId == null ? null : acquiredEpochs.get(credentialId);
         if (epoch == null) {
             throw new IllegalStateException("当前节点未持有 LIVE 用户数据流租约");
+        }
+        if (!TransactionSynchronizationManager.isActualTransactionActive()) {
+            throw new IllegalStateException("LIVE 用户数据流租约必须在持仓写入事务内锁定");
         }
         Long lockedEpoch = mapper.lockOwnedEpoch(credentialId, ownerToken, epoch);
         if (lockedEpoch == null || !epoch.equals(lockedEpoch)) {

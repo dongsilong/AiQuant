@@ -52,8 +52,13 @@ class LiveUserStreamLeaseServiceTest {
         var service = new LiveUserStreamLeaseService(mapper);
 
         assertEquals(12L, service.acquire(7L, 75));
-        assertDoesNotThrow(() -> service.lockCurrentEpoch(7L));
+        var source = new org.springframework.jdbc.datasource.DriverManagerDataSource(
+            "jdbc:h2:mem:live_lease_" + java.util.UUID.randomUUID() + ";MODE=MySQL", "sa", "");
+        var transaction = new org.springframework.transaction.support.TransactionTemplate(
+            new org.springframework.jdbc.datasource.DataSourceTransactionManager(source));
         assertThrows(IllegalStateException.class, () -> service.lockCurrentEpoch(7L));
+        transaction.executeWithoutResult(status -> assertDoesNotThrow(() -> service.lockCurrentEpoch(7L)));
+        transaction.executeWithoutResult(status -> assertThrows(IllegalStateException.class, () -> service.lockCurrentEpoch(7L)));
     }
 
 }

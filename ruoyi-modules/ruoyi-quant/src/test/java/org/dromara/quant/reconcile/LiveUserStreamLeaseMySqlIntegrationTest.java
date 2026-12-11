@@ -89,6 +89,7 @@ class LiveUserStreamLeaseMySqlIntegrationTest {
                 return mapper.acquireOrRenew(991L, "node-b", 60);
             });
             assertTrue(takeoverStarted.await(5, TimeUnit.SECONDS));
+            Thread.sleep(250L);
             assertFalse(takeover.isDone(), "lease takeover must wait while the position writer holds SELECT FOR UPDATE");
 
             release.countDown();
