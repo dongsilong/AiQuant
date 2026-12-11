@@ -437,6 +437,101 @@ class StrategyPositionStateServiceTest {
         verify(mapper, never()).settleConfirmedHedgeLegClose(any(), any(), any(), any(), any(), any(), any(), any(), any(), any());
     }
 
+    @Test
+    void preparesIndependentLongAndShortOpenCyclesWithExactOrderIdentity() {
+        when(mapper.selectOne(any())).thenReturn(null);
+        when(mapper.insert(any(QuantStrategyPositionState.class))).thenReturn(1);
+
+        var longState = service.prepareHedgeLegOpen(2L, "LONG", "open-long", "client-long",
+            new BigDecimal("1.25"), new BigDecimal("100"), 10, new BigDecimal("10"), "{\"leverage\":10}");
+        var shortState = service.prepareHedgeLegOpen(2L, "SHORT", "open-short", "client-short",
+            new BigDecimal("1.25"), new BigDecimal("100"), 10, new BigDecimal("10"), "{\"leverage\":10}");
+
+        assertEquals("LONG", longState.getLegKey());
+        assertEquals("SHORT", shortState.getLegKey());
+        org.junit.jupiter.api.Assertions.assertNotEquals(longState.getPositionCycleKey(), shortState.getPositionCycleKey());
+        assertEquals("OPEN_PENDING", longState.getStatus());
+        assertEquals("OPEN", longState.getPendingAction());
+        assertEquals("open-long", longState.getPendingIdempotencyKey());
+        assertEquals("client-long", longState.getPendingClientOrderId());
+        assertEquals(null, longState.getPositionId());
+        assertEquals(null, longState.getInitialPositionQty(), "the requested quantity is not a confirmed fill");
+        assertEquals(new BigDecimal("1.25"), longState.getPositionQty());
+        assertEquals(10, longState.getFrozenLeverage());
+        assertEquals(new BigDecimal("10"), longState.getInitialMargin());
+        verify(mapper, times(2)).insert(any(QuantStrategyPositionState.class));
+    }
+
+    @Test
+    void reusesOnlyTheSamePendingOpenIntent() {
+        var existing = state("OPEN_PENDING", "OPEN", false, false);
+        existing.setLegKey("LONG");
+        existing.setPositionCycleKey("existing-cycle");
+        existing.setPendingIdempotencyKey("open-long");
+        existing.setPendingClientOrderId("client-long");
+        when(mapper.selectOne(any())).thenReturn(existing);
+
+        var result = service.prepareHedgeLegOpen(2L, "LONG", "open-long", "client-long",
+            BigDecimal.ONE, new BigDecimal("100"), 10, BigDecimal.TEN, "{\"leverage\":10}");
+
+        assertSame(existing, result);
+        assertEquals("existing-cycle", result.getPositionCycleKey());
+        verify(mapper, never()).insert(any(QuantStrategyPositionState.class));
+        verify(mapper, never()).updateById(any(QuantStrategyPositionState.class));
+    }
+
+    @Test
+    void rejectsOverwritingAnotherPendingOpenOrUnresolvedRecovery() {
+        var existing = state("OPEN_PENDING", "OPEN", false, false);
+        existing.setLegKey("LONG");
+        existing.setPositionCycleKey("existing-cycle");
+        existing.setPendingIdempotencyKey("different-open");
+        existing.setPendingClientOrderId("different-client");
+        when(mapper.selectOne(any())).thenReturn(existing);
+
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
+            () -> service.prepareHedgeLegOpen(2L, "LONG", "open-long", "client-long",
+                BigDecimal.ONE, new BigDecimal("100"), 10, BigDecimal.TEN, "{\"leverage\":10}"));
+        verify(mapper, never()).insert(any(QuantStrategyPositionState.class));
+        verify(mapper, never()).updateById(any(QuantStrategyPositionState.class));
+
+        existing.setStatus("CLOSED");
+        existing.setPendingAction(null);
+        existing.setPositionQty(BigDecimal.ZERO);
+        existing.setPendingIdempotencyKey(null);
+        existing.setPendingClientOrderId(null);
+        existing.setProtectionRecoveryRequired(true);
+        org.junit.jupiter.Assertions.assertThrows(IllegalStateException.class,
+            () -> service.prepareHedgeLegOpen(2L, "LONG", "open-long", "client-long",
+                BigDecimal.ONE, new BigDecimal("100"), 10, BigDecimal.TEN, "{\"leverage\":10}"));
+    }
+
+    @Test
+    void closedAndFullyReconciledCycleCanBeReplacedWithNewCycleIdentity() {
+        var existing = state("CLOSED", null, false, false);
+        existing.setLegKey("SHORT");
+        existing.setPositionId(77L);
+        existing.setPositionCycleKey("old-cycle");
+        existing.setPositionQty(BigDecimal.ZERO);
+        existing.setVersion(3);
+        existing.setOtherRecoveryRequired(false);
+        existing.setOtherUnsafeRecovery(false);
+        existing.setProtectionRecoveryRequired(false);
+        existing.setProtectionUnsafeRecovery(false);
+        when(mapper.selectOne(any())).thenReturn(existing);
+        when(mapper.updateById(any(QuantStrategyPositionState.class))).thenReturn(1);
+
+        var result = service.prepareHedgeLegOpen(2L, "SHORT", "open-short", "client-short",
+            new BigDecimal("2"), new BigDecimal("100"), 5, new BigDecimal("40"), "{\"leverage\":5}");
+
+        assertSame(existing, result);
+        org.junit.jupiter.api.Assertions.assertNotEquals("old-cycle", result.getPositionCycleKey());
+        assertEquals(null, result.getPositionId());
+        assertEquals("OPEN_PENDING", result.getStatus());
+        assertEquals("open-short", result.getPendingIdempotencyKey());
+        verify(mapper).updateById(existing);
+    }
+
     private QuantStrategyPositionState state(String status, String pendingAction, boolean recoveryRequired, boolean unsafeRecovery) {
         var state = new QuantStrategyPositionState();
         state.setId(1L);
