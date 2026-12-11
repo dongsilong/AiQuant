@@ -1698,7 +1698,15 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                     throw new IllegalStateException("策略 Runtime 已关闭，取消用户数据订阅");
                 }
             }
-            prepareTrading(runtime);
+            // 与关闭流程共用派单栅栏，确保交易准备不会越过 Runtime 租约释放。
+            runtime.entryDispatchLock.lock();
+            try {
+                if (!runtime.closed) {
+                    prepareTrading(runtime);
+                }
+            } finally {
+                runtime.entryDispatchLock.unlock();
+            }
         } catch (Exception ex) {
             // 初始化尚未安装到 Runtime 字段的订阅由当前线程负责释放；已安装的资源由 closeRuntime 统一回收。
             if (marketSubscription != null) {
