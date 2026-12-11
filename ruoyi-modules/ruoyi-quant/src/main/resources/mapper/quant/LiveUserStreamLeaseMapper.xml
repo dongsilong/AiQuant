@@ -29,8 +29,8 @@ WHERE credential_id=#{id} AND owner_token=#{owner} AND lease_epoch=#{epoch} AND 
     <select id="lockOwnedEpoch" resultType="java.lang.Long" timeout="3"><![CDATA[SELECT lease_epoch FROM quant_live_user_stream_lease
 WHERE credential_id=#{id} AND owner_token=#{owner} AND lease_epoch=#{epoch}
 FOR UPDATE]]></select>
-    <select id="ownsEpochAfterLock" resultType="long" timeout="3"><![CDATA[SELECT IF(lease_until>NOW(6), 1, 0) FROM quant_live_user_stream_lease
-WHERE credential_id=#{id} AND owner_token=#{owner} AND lease_epoch=#{epoch}
+    <select id="ownsEpochAfterLock" resultType="long" timeout="3"><![CDATA[SELECT COUNT(*) FROM quant_live_user_stream_lease
+WHERE credential_id=#{id} AND owner_token=#{owner} AND lease_epoch=#{epoch} AND lease_until>NOW(6)
 FOR UPDATE]]></select>
     <update id="release" timeout="3"><![CDATA[UPDATE quant_live_user_stream_lease SET lease_until=NOW(6)
 WHERE credential_id=#{id} AND owner_token=#{owner} AND lease_until>NOW(6)]]></update>
