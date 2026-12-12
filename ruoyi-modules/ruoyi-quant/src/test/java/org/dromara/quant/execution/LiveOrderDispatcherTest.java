@@ -22,6 +22,7 @@ import static org.junit.jupiter.api.Assertions.*;
 @Tag("dev")
 public class LiveOrderDispatcherTest {
     public static java.sql.Timestamp utcTimestamp() { return new java.sql.Timestamp(System.currentTimeMillis()); }
+    public static java.sql.Timestamp utcTimestamp(Integer fractionalSeconds) { return utcTimestamp(); }
     private Fixture fixture() throws Exception {
         var source = new DriverManagerDataSource("jdbc:h2:mem:live_dispatch_" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", "");
         var jdbc = new JdbcTemplate(source);
