@@ -464,9 +464,11 @@ public class QuantAccountQueryController {
         vo.setUserId(credential.getUserId());
         vo.setSymbol(entity.getSymbol());
         vo.setSide(entity.getSide());
+        vo.setPositionSide(entity.getPositionSide());
         vo.setQuantity(entity.getQuantity());
         vo.setPrice(entity.getPrice());
         vo.setCommission(entity.getCommission());
+        vo.setCommissionAsset(entity.getCommissionAsset());
         vo.setRealizedPnl(entity.getRealizedPnl());
         vo.setTradeTime(QuantTradeTimeMapper.toOffsetDateTime(entity.getTradeTime()));
         vo.setExchangeTradeId(entity.getExchangeTradeId());
