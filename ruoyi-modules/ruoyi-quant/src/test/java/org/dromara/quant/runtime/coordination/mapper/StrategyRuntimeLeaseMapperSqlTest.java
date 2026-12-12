@@ -54,6 +54,23 @@ class StrategyRuntimeLeaseMapperSqlTest {
     }
 
     @Test
+    void computeDispatchAuthorizationLocksTheCurrentLeaseRow() throws Exception {
+        BoundSql boundSql = configuration().getMappedStatement(
+            "org.dromara.quant.runtime.coordination.mapper.StrategyRuntimeLeaseMapper.lockCurrentComputeEpoch")
+            .getBoundSql(Map.of(
+                "instanceId", 1L, "credentialId", 2L, "symbol", "BTCUSDT",
+                "scopeStrategyId", 9L, "ownerToken", "node:1",
+                "credentialRuntimeVersion", 7L));
+        String sql = boundSql.getSql().replaceAll("\\s+", " ").toLowerCase(java.util.Locale.ROOT);
+
+        assertTrue(sql.contains("lease_type = 'compute'"), sql);
+        assertTrue(sql.contains("scope_strategy_id = ?"), sql);
+        assertTrue(sql.contains("for update"), sql);
+        assertTrue(sql.contains("owner_token = ?"), sql);
+        assertTrue(sql.contains("c.credential_runtime_version = ?"), sql);
+    }
+
+    @Test
     void leaseReleaseIsFencedByOwnerToken() throws Exception {
         BoundSql boundSql = configuration().getMappedStatement(
             "org.dromara.quant.runtime.coordination.mapper.StrategyRuntimeLeaseMapper.release")
