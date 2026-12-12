@@ -15,6 +15,7 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -115,6 +116,22 @@ class StrategyPositionProjectionTransactionTest {
             "SELECT fill_projection_status FROM quant_strategy_instance WHERE id=5", String.class));
         assertEquals("READY", fixture.jdbc().queryForObject(
             "SELECT fill_projection_status FROM quant_strategy_instance WHERE id=6", String.class));
+    }
+
+    @Test
+    void siblingBlockingLocksAllEligibleInstancesBeforeUpdatingOnlySiblings() throws Exception {
+        var fixture = fixture();
+        var mapper = mock(StrategyPositionProjectionMapper.class);
+        var tradeTime = java.time.LocalDateTime.parse("2026-10-17T12:00:00");
+        when(mapper.lockInstancesForSymbol(1L, "BTCUSDT", tradeTime)).thenReturn(List.of(4L, 5L));
+        var service = new StrategyPositionProjectionService(mapper, mock(StrategyPositionRuntimeProjection.class),
+            new DataSourceTransactionManager(fixture.dataSource()));
+
+        service.blockSiblingInstancesForStrategyFill(1L, "btcusdt", tradeTime, 4L);
+
+        var sequence = inOrder(mapper);
+        sequence.verify(mapper).lockInstancesForSymbol(1L, "BTCUSDT", tradeTime);
+        sequence.verify(mapper).blockSiblingInstancesForStrategyFill(1L, "BTCUSDT", tradeTime, 4L);
     }
 
     @Test
