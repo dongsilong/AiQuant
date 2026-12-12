@@ -1302,7 +1302,7 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
                         normalizedSymbol, response.getData().size(), missingCreateTimeCount);
                 }
                 return response.getData().stream().map(item -> new OrderSnapshot(item.getSymbol(), item.getOrderId(), item.getClientOrderId(), item.getSide(), item.getType(),
-                    item.getStatus(), decimal(item.getPrice()), decimal(item.getOrigQty()), decimal(item.getExecutedQty()), instant(item.getUpdateTime()), decimal(string(item,
+                    item.getStatus(), decimalRequired(item.getPrice(), "price"), decimalRequired(item.getOrigQty(), "origQty"), decimalRequired(item.getExecutedQty(), "executedQty"), instant(item.getUpdateTime()), averagePrice(string(item,
                     "getAvgPrice")), string(item, "getPositionSide"), nullableBoolean(item, "getReduceOnly"), instantNullable(item.getTime()),
                     nullableBoolean(item, "getClosePosition"))).toList();
             });
@@ -1374,8 +1374,8 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
         if (createTime == null) {
             log.warn("Binance 精确订单响应缺少创建时间 symbol={} orderId={}", actualSymbol, actualOrderId);
         }
-        return new OrderSnapshot(actualSymbol, actualOrderId, actualClientOrderId, string(data, "getSide"), type, status, decimal(string(data, "getPrice")), decimal(string(data,
-            "getOrigQty")), decimal(string(data, "getExecutedQty")), instant(number(data, "getUpdateTime")), averagePrice(string(data, "getAvgPrice")), string(data, "getPositionSide"),
+        return new OrderSnapshot(actualSymbol, actualOrderId, actualClientOrderId, string(data, "getSide"), type, status, decimalRequired(string(data, "getPrice"), "price"), decimalRequired(string(data,
+            "getOrigQty"), "origQty"), decimalRequired(string(data, "getExecutedQty"), "executedQty"), instant(number(data, "getUpdateTime")), averagePrice(string(data, "getAvgPrice")), string(data, "getPositionSide"),
             nullableBoolean(data, "getReduceOnly"), instantNullable(createTime), nullableBoolean(data, "getClosePosition"));
     }
 
@@ -1513,7 +1513,7 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
                 querySymbol, data.size(), missingCreateTimeCount, start, end);
         }
         return data.stream().map(item -> new OrderSnapshot(item.getSymbol(), item.getOrderId(), item.getClientOrderId(), item.getSide(), item.getType(), item.getStatus(),
-            decimal(item.getPrice()), decimal(item.getOrigQty()), decimal(item.getExecutedQty()), instant(item.getUpdateTime()), averagePrice(string(item, "getAvgPrice")),
+            decimalRequired(item.getPrice(), "price"), decimalRequired(item.getOrigQty(), "origQty"), decimalRequired(item.getExecutedQty(), "executedQty"), instant(item.getUpdateTime()), averagePrice(string(item, "getAvgPrice")),
             string(item, "getPositionSide"), nullableBoolean(item, "getReduceOnly"), instantNullable(item.getTime()),
             nullableBoolean(item, "getClosePosition"))).toList();
     }
@@ -1541,8 +1541,8 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
                     return null;
                 }
                 return response.getData().stream().map(item -> new OrderSnapshot(item.getSymbol(), item.getOrderId(), item.getClientOrderId(),
-                    item.getSide(), item.getType(), item.getStatus(), decimal(item.getPrice()), decimal(item.getOrigQty()),
-                    decimal(item.getExecutedQty()), instant(item.getUpdateTime()), averagePrice(string(item, "getAvgPrice")),
+                    item.getSide(), item.getType(), item.getStatus(), decimalRequired(item.getPrice(), "price"), decimalRequired(item.getOrigQty(), "origQty"),
+                    decimalRequired(item.getExecutedQty(), "executedQty"), instant(item.getUpdateTime()), averagePrice(string(item, "getAvgPrice")),
                     string(item, "getPositionSide"), nullableBoolean(item, "getReduceOnly"), instantNullable(item.getTime()),
                     nullableBoolean(item, "getClosePosition"))).toList();
             }));
