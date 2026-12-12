@@ -48,6 +48,51 @@ class UnifiedTradeExecutionServiceTest {
     }
 
     @Test
+    void openReservedRejectsPersistedReservationIdentityChangeBeforeExecution() {
+        var gateway = mock(ExchangeGateway.class);
+        var records = mock(ExecutionRecordService.class);
+        var service = new UnifiedTradeExecutionService(gateway, mock(LiveTradingGate.class), records,
+            mock(OrderLedgerService.class), mock(org.dromara.quant.risk.OpenCapacityService.class),
+            mock(org.dromara.quant.market.AccountPositionCache.class), balanceCache(), mock(TradingPreparationService.class));
+        var rule = new ExchangeGateway.SymbolRule("BTCUSDT", "USDT", 2, 0, new BigDecimal("0.01"), BigDecimal.ONE,
+            BigDecimal.ONE, BigDecimal.ONE, "TRADING");
+        var command = new OpenPositionCommand(1L, 2L, 3L, new ExchangeGateway.Credential("key", "secret", "HMAC", "TESTNET"),
+            "BTCUSDT", "BUY", "MARKET", BigDecimal.ONE, null, "LONG", "open-reserved-db-change", "TESTNET", rule,
+            10, "ISOLATED", null, BigDecimal.TEN, null, null, 7L, 5L);
+        var reservation = new QuantExecutionRecord();
+        reservation.setId(92L);
+        reservation.setCredentialId(1L);
+        reservation.setStrategyId(2L);
+        reservation.setStrategyInstanceId(3L);
+        reservation.setOperationType("OPEN");
+        reservation.setSymbol("BTCUSDT");
+        reservation.setTargetQuantity(BigDecimal.ONE);
+        reservation.setIdempotencyKey("open-reserved-db-change");
+        reservation.setClientOrderId("stored-client-id");
+        reservation.setExecutionStatus("RESERVED");
+        reservation.setClaimToken("claim-token");
+        var persisted = new QuantExecutionRecord();
+        persisted.setId(92L);
+        persisted.setCredentialId(1L);
+        persisted.setStrategyId(2L);
+        persisted.setStrategyInstanceId(3L);
+        persisted.setOperationType("OPEN");
+        persisted.setSymbol("BTCUSDT");
+        persisted.setTargetQuantity(BigDecimal.ONE);
+        persisted.setIdempotencyKey("open-reserved-db-change");
+        persisted.setClientOrderId("different-client-id");
+        persisted.setExecutionStatus("RESERVED");
+        persisted.setClaimToken("claim-token");
+        when(records.findById(92L)).thenReturn(persisted);
+
+        assertThrows(IllegalArgumentException.class, () -> service.openReserved(command, reservation, "claim-token"));
+
+        verify(records).findById(92L);
+        verify(records, never()).promoteReservedOpen(any(), any(), any());
+        verify(gateway, never()).placeOrder(any());
+    }
+
+    @Test
     void finalLiveEntryFenceRequiresTheCapturedAccountLeaseEpoch() {
         var service = new UnifiedTradeExecutionService(mock(ExchangeGateway.class), mock(LiveTradingGate.class), mock(ExecutionRecordService.class),
             mock(OrderLedgerService.class), mock(org.dromara.quant.risk.OpenCapacityService.class), mock(org.dromara.quant.market.AccountPositionCache.class),
