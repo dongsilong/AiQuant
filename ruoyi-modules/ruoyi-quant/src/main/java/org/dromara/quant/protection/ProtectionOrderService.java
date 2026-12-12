@@ -47,6 +47,8 @@ public class ProtectionOrderService {
      * 由策略插件动态维护的保护单类型集合。
      */
     private static final List<String> ACTIVE_STATUSES = List.of("NEW", "WORKING", "ACCEPTED", "PAPER_ACCEPTED", "CANCEL_FAILED", "PREPARED", "DISPATCHING", "PENDING", "UNKNOWN", "REJECTED");
+    private static final List<String> MUTABLE_PROTECTION_STATUSES = List.of(
+        "NEW", "WORKING", "ACCEPTED", "PAPER_ACCEPTED", "CANCEL_FAILED", "PREPARED", "DISPATCHING", "PENDING", "UNKNOWN");
 
     public static boolean isActiveProtectionStatus(String status) {
         return status != null && ACTIVE_STATUSES.contains(status.toUpperCase(java.util.Locale.ROOT));
@@ -1523,12 +1525,25 @@ public class ProtectionOrderService {
                 local.setAdverseSlippagePct(adverseSlippagePct);
             }
         }
-        local.setExchangeOrderId(actual.algoId());
-        local.setStatus(fullyFilled ? "FINISHED" : "PARTIALLY_FILLED");
-        local.setExecutedQuantity(child.executedQuantity().max(local.getExecutedQuantity() == null ? BigDecimal.ZERO : local.getExecutedQuantity()));
-        if (mapper.updateById(local) != 1) {
-            throw new IllegalStateException("Algo 触发成交终态未可靠写入本地账本");
+        QuantProtectionOrder triggeredUpdate = new QuantProtectionOrder();
+        triggeredUpdate.setExchangeOrderId(actual.algoId());
+        triggeredUpdate.setStatus(fullyFilled ? "FINISHED" : "PARTIALLY_FILLED");
+        triggeredUpdate.setExecutedQuantity(child.executedQuantity().max(local.getExecutedQuantity() == null ? BigDecimal.ZERO : local.getExecutedQuantity()));
+        triggeredUpdate.setTriggerTimeEpochMillis(local.getTriggerTimeEpochMillis());
+        triggeredUpdate.setTriggerMarkPrice(local.getTriggerMarkPrice());
+        triggeredUpdate.setTriggerMarkPriceAtEpochMillis(local.getTriggerMarkPriceAtEpochMillis());
+        triggeredUpdate.setTriggerContractTradePrice(local.getTriggerContractTradePrice());
+        triggeredUpdate.setTriggerContractTradeAtEpochMillis(local.getTriggerContractTradeAtEpochMillis());
+        triggeredUpdate.setChildCreatedAtEpochMillis(local.getChildCreatedAtEpochMillis());
+        triggeredUpdate.setTriggerToChildDelayMillis(local.getTriggerToChildDelayMillis());
+        triggeredUpdate.setActualFillPrice(local.getActualFillPrice());
+        triggeredUpdate.setAdverseSlippagePct(local.getAdverseSlippagePct());
+        if (updateMutableProtection(local, triggeredUpdate) != 1) {
+            throw new IllegalStateException("Algo 触发成交终态未可靠写入本地账本，订单状态已被并发更新");
         }
+        local.setExchangeOrderId(actual.algoId());
+        local.setStatus(triggeredUpdate.getStatus());
+        local.setExecutedQuantity(triggeredUpdate.getExecutedQuantity());
         markTerminalTargetReference(credentialId, local);
         Long markSampleAgeMs = triggerPrices == null || triggerPrices.markPriceTime() == null || triggerTime == null
             ? null : java.time.Duration.between(triggerPrices.markPriceTime(), triggerTime).toMillis();
@@ -1716,12 +1731,16 @@ public class ProtectionOrderService {
         if (decisionLogs != null) {
             decisionLogs.protection(credentialId, local, actual);
         }
+        QuantProtectionOrder terminalUpdate = new QuantProtectionOrder();
+        terminalUpdate.setExchangeOrderId(actual.algoId());
+        terminalUpdate.setStatus(actual.status());
+        terminalUpdate.setExecutedQuantity(actual.executedQuantity().max(local.getExecutedQuantity() == null ? BigDecimal.ZERO : local.getExecutedQuantity()));
+        if (updateMutableProtection(local, terminalUpdate) != 1) {
+            throw new IllegalStateException("保护撤单终态未可靠写入本地账本，订单状态已被并发更新");
+        }
         local.setExchangeOrderId(actual.algoId());
         local.setStatus(actual.status());
-        local.setExecutedQuantity(actual.executedQuantity().max(local.getExecutedQuantity() == null ? BigDecimal.ZERO : local.getExecutedQuantity()));
-        if (mapper.updateById(local) != 1) {
-            throw new IllegalStateException("保护撤单终态未可靠写入本地账本");
-        }
+        local.setExecutedQuantity(terminalUpdate.getExecutedQuantity());
         if (Set.of("CANCELED", "EXPIRED", "REJECTED").contains(actual.status())) {
             markTerminalTargetReference(credentialId, local);
         }
@@ -1905,10 +1924,14 @@ public class ProtectionOrderService {
             throw new IllegalStateException("Binance 保护单字段与持久化意图不一致; mismatches=" + identityMismatch);
         }
         boolean newlyConfirmed = !"WORKING".equals(local.getStatus());
-        local.setStatus("WORKING");
-        if (mapper.updateById(local) != 1) {
-            throw new IllegalStateException("保护单已生效但本地账本更新失败，保持调度占用");
+        QuantProtectionOrder activeUpdate = new QuantProtectionOrder();
+        activeUpdate.setExchangeOrderId(actual.algoId());
+        activeUpdate.setStatus("WORKING");
+        if (updateMutableProtection(local, activeUpdate) != 1) {
+            throw new IllegalStateException("保护单已生效但本地状态已被并发更新，保持调度占用");
         }
+        local.setExchangeOrderId(actual.algoId());
+        local.setStatus("WORKING");
         // Restore a previously uncertain LIVE placement only after the exact
         // Binance algo ID, client algo ID, parameters and durable local status agree.
         if (!"PAPER".equalsIgnoreCase(credential.runMode())) {
@@ -1920,6 +1943,12 @@ public class ProtectionOrderService {
                 actual.quantity(), actual.triggerPrice(), credential.runMode(), actual.status());
         }
         return true;
+    }
+
+    private int updateMutableProtection(QuantProtectionOrder local, QuantProtectionOrder update) {
+        return mapper.update(update, new LambdaQueryWrapper<QuantProtectionOrder>()
+            .eq(QuantProtectionOrder::getId, local.getId())
+            .in(QuantProtectionOrder::getStatus, MUTABLE_PROTECTION_STATUSES));
     }
 
     /**
@@ -2131,11 +2160,14 @@ public class ProtectionOrderService {
             decisionLogs.protection(credentialId, local, actual);
         }
         boolean newlyConfirmed = !"WORKING".equals(local.getStatus());
+        QuantProtectionOrder activeUpdate = new QuantProtectionOrder();
+        activeUpdate.setExchangeOrderId(actual.algoId());
+        activeUpdate.setStatus("WORKING");
+        if (updateMutableProtection(local, activeUpdate) != 1) {
+            throw new IllegalStateException("首止盈保护单已生效但本地状态已被并发更新，保持调度占用");
+        }
         local.setExchangeOrderId(actual.algoId());
         local.setStatus("WORKING");
-        if (mapper.updateById(local) != 1) {
-            throw new IllegalStateException("首止盈保护单已生效但本地账本更新失败，保持调度占用");
-        }
         if (!"PAPER".equalsIgnoreCase(executionApplicationService.toCredential(
             executionApplicationService.requireCredential(credentialId)).runMode())) {
             requireLiveDispatcher().recoverVerifiedProtection(credentialId, local.getSymbol(), local.getClientOrderId(), "PROTECT_CREATE", actual.algoId());
