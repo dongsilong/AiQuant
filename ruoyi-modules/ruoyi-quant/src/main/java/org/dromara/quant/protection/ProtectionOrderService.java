@@ -1179,10 +1179,15 @@ public class ProtectionOrderService {
             if (result == null || result.orderId() == null || result.orderId() <= 0 || !local.getClientOrderId().equals(result.clientOrderId())) {
                 throw new IllegalStateException("Binance 保护单回执缺少准确订单 ID 或客户端标识");
             }
-            local.setExchangeOrderId(result.orderId());
-            if (mapper.updateById(local) != 1) {
-                throw new IllegalStateException("Binance 已接受保护单，但本地意图未可靠写入");
+            QuantProtectionOrder acknowledged = new QuantProtectionOrder();
+            acknowledged.setExchangeOrderId(result.orderId());
+            if (mapper.update(acknowledged, new LambdaQueryWrapper<QuantProtectionOrder>()
+                .eq(QuantProtectionOrder::getId, local.getId())
+                .eq(QuantProtectionOrder::getStatus, "DISPATCHING")
+                .isNull(QuantProtectionOrder::getExchangeOrderId)) != 1) {
+                throw new IllegalStateException("Binance 已接受保护单，但本地意图已被并发恢复或更新");
             }
+            local.setExchangeOrderId(result.orderId());
             dispatcher.acknowledged(ticket, result.orderId());
             finished = true;
             return result;
@@ -1809,13 +1814,24 @@ public class ProtectionOrderService {
                     && requireLiveDispatcher().activeProtectionTicket(credentialId, local.getSymbol(), local.getClientOrderId(), "PROTECT_CREATE") != null) {
                     throw new IllegalStateException("原保护创建票据仍未决，等待该票据精确对账后再评估重挂");
                 }
-                local.setQuantity(normalizeQuantity(credentialId, local.getSymbol(), currentQuantity == null ? local.getQuantity() : local.getQuantity().min(currentQuantity),
-                    true));
-                local.setStopPrice(QuantityNormalizer.protectionPrice(local.getStopPrice(), rule(credentialId, local.getSymbol()), local.getPositionSide(), local.getOrderType()));
-                local.setStatus("PENDING");
-                if (mapper.updateById(local) != 1) {
-                    throw new IllegalStateException("恢复保护单意图未可靠持久化，拒绝重送");
+                BigDecimal resubmitQuantity = normalizeQuantity(credentialId, local.getSymbol(),
+                    currentQuantity == null ? local.getQuantity() : local.getQuantity().min(currentQuantity), true);
+                BigDecimal resubmitStopPrice = QuantityNormalizer.protectionPrice(local.getStopPrice(),
+                    rule(credentialId, local.getSymbol()), local.getPositionSide(), local.getOrderType());
+                String expectedStatus = local.getStatus();
+                QuantProtectionOrder resubmit = new QuantProtectionOrder();
+                resubmit.setQuantity(resubmitQuantity);
+                resubmit.setStopPrice(resubmitStopPrice);
+                resubmit.setStatus("PENDING");
+                if (mapper.update(resubmit, new LambdaQueryWrapper<QuantProtectionOrder>()
+                    .eq(QuantProtectionOrder::getId, local.getId())
+                    .eq(QuantProtectionOrder::getStatus, expectedStatus)
+                    .isNull(QuantProtectionOrder::getExchangeOrderId)) != 1) {
+                    throw new IllegalStateException("恢复保护单意图已被并发更新，拒绝重送");
                 }
+                local.setQuantity(resubmitQuantity);
+                local.setStopPrice(resubmitStopPrice);
+                local.setStatus("PENDING");
                 // 明确不存在才允许沿用持久化标识重送；不换标识，不生成第二份意图。
                 log.info("止盈止损明确不存在，沿用原标识重送: accountId={}, symbol={}, protectionType={}, clientAlgoId={}, quantity={}, triggerPrice={}", credentialId, local.getSymbol(),
                     local.getProtectionType(), local.getClientOrderId(), local.getQuantity(), local.getStopPrice());
@@ -1830,9 +1846,15 @@ public class ProtectionOrderService {
                     if (ex instanceof ProtectionIntentChangedException) {
                         throw ex;
                     }
-                    local.setStatus(protectionFailureStatus(ex));
-                    mapper.updateById(local);
-                    if (("NOT_SENT".equals(local.getStatus()) || "REJECTED".equals(local.getStatus())) && targetLease.get() != null) {
+                    String failureStatus = protectionFailureStatus(ex);
+                    QuantProtectionOrder failure = new QuantProtectionOrder();
+                    failure.setStatus(failureStatus);
+                    mapper.update(failure, new LambdaQueryWrapper<QuantProtectionOrder>()
+                        .eq(QuantProtectionOrder::getId, local.getId())
+                        .in(QuantProtectionOrder::getStatus, "DISPATCHING", "PENDING", "UNKNOWN")
+                        .isNull(QuantProtectionOrder::getExchangeOrderId));
+                    local.setStatus(failureStatus);
+                    if (("NOT_SENT".equals(failureStatus) || "REJECTED".equals(failureStatus)) && targetLease.get() != null) {
                         targetLease.get().terminal(local);
                     }
                     if (confirmUncertainSubmission(credentialId, local, ex)) {
@@ -1854,8 +1876,12 @@ public class ProtectionOrderService {
             if ("PENDING".equals(local.getStatus()) || "UNKNOWN".equals(local.getStatus()) || "DISPATCHING".equals(local.getStatus())) {
                 throw new ProtectionOrderDefinitelyAbsentException();
             }
+            QuantProtectionOrder missing = new QuantProtectionOrder();
+            missing.setStatus("MISSING");
+            if (updateMutableProtection(local, missing) != 1) {
+                throw new IllegalStateException("保护单缺失状态已被并发更新，保持派发占用");
+            }
             local.setStatus("MISSING");
-            mapper.updateById(local);
             if (targetLease.get() != null) {
                 targetLease.get().terminal(local);
             }
