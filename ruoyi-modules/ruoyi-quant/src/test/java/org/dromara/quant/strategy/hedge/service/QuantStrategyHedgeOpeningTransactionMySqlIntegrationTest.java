@@ -159,7 +159,7 @@ class QuantStrategyHedgeOpeningTransactionMySqlIntegrationTest {
         var rounds = new QuantStrategyHedgeRoundService(roundMapper);
         var positionStates = new StrategyPositionStateService(positionStateMapper);
         var executionRecords = new ExecutionRecordService(executionRecordMapper);
-        var target = new QuantStrategyHedgeOpeningCoordinator(capacity, rounds, positionStates, executionRecords);
+        var target = new QuantStrategyHedgeOpeningCoordinator(capacity, executionRecords, rounds, positionStates);
         var proxyFactory = new ProxyFactory(target);
         proxyFactory.setProxyTargetClass(true);
         proxyFactory.addAdvice(new TransactionInterceptor(transactionManager, new AnnotationTransactionAttributeSource()));
@@ -220,6 +220,24 @@ class QuantStrategyHedgeOpeningTransactionMySqlIntegrationTest {
         assertEquals(1, jdbc.queryForObject(
             "SELECT COUNT(*) FROM quant_execution_record WHERE credential_id=? AND idempotency_key=? AND client_order_id=?",
             Integer.class, CREDENTIAL_ID, SHORT_KEY, SHORT_KEY));
+
+        assertThrows(IllegalStateException.class, () -> coordinator.claimReservedOpenForDispatch(
+            CREDENTIAL_ID, STRATEGY_ID, INSTANCE_ID, SYMBOL, LONG_KEY, SHORT_KEY));
+        assertEquals(0, jdbc.queryForObject(
+            "SELECT COUNT(*) FROM quant_execution_record WHERE credential_id=? AND idempotency_key=? AND claim_token IS NOT NULL",
+            Integer.class, CREDENTIAL_ID, LONG_KEY));
+
+        var longDispatch = coordinator.claimReservedOpenForDispatch(
+            CREDENTIAL_ID, STRATEGY_ID, INSTANCE_ID, SYMBOL, LONG_KEY, LONG_KEY);
+        var shortDispatch = coordinator.claimReservedOpenForDispatch(
+            CREDENTIAL_ID, STRATEGY_ID, INSTANCE_ID, SYMBOL, SHORT_KEY, SHORT_KEY);
+        assertEquals("LONG", longDispatch.positionSide());
+        assertEquals("SHORT", shortDispatch.positionSide());
+        assertEquals("RESERVED", longDispatch.reservation().getExecutionStatus());
+        assertEquals("RESERVED", shortDispatch.reservation().getExecutionStatus());
+        assertEquals(longDispatch.claimToken(), longDispatch.reservation().getClaimToken());
+        assertEquals(shortDispatch.claimToken(), shortDispatch.reservation().getClaimToken());
+
     }
 
     private OpenPositionCommand command(ExchangeGateway.Credential credential, ExchangeGateway.SymbolRule rule,

@@ -15,6 +15,9 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.Objects;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.util.UUID;
 
 /**
  * 双腿开仓派发前的共同事务边界。
@@ -23,6 +26,11 @@ import java.util.Objects;
 @Service
 @RequiredArgsConstructor
 public class QuantStrategyHedgeOpeningCoordinator {
+
+    public record ReservedOpenDispatch(org.dromara.quant.execution.domain.QuantExecutionRecord reservation,
+                                       String positionSide, String claimToken) {
+    }
+
 
     private final OpenCapacityService openCapacityService;
     private final ExecutionRecordService executionRecordService;
@@ -98,4 +106,43 @@ public class QuantStrategyHedgeOpeningCoordinator {
             freshPositions, balance, preparation);
         roundService.beginOpeningDispatch(roundId, expectedVersion);
     }
+
+    /**
+     * 在同一事务内锁定轮次和执行账本，核验腿方向后领取 OPEN RESERVED。
+     * 方法返回时事务已经提交；调用方只能在提交后继续准备统一执行请求。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public ReservedOpenDispatch claimReservedOpenForDispatch(Long credentialId, Long strategyId,
+                                                              Long instanceId, String symbol,
+                                                              String idempotencyKey, String clientOrderId) {
+        QuantStrategyHedgeRound round = roundService.requireByExecutionIdentityForUpdate(
+            credentialId, strategyId, instanceId, symbol, idempotencyKey, clientOrderId);
+        boolean longLeg = Objects.equals(round.getLongIdempotencyKey(), idempotencyKey)
+            && Objects.equals(round.getLongClientOrderId(), clientOrderId);
+        boolean shortLeg = Objects.equals(round.getShortIdempotencyKey(), idempotencyKey)
+            && Objects.equals(round.getShortClientOrderId(), clientOrderId);
+        if (longLeg == shortLeg || !"OPENING".equals(round.getStatus())
+            || !(longLeg ? "DISPATCHING".equals(round.getLongLegStatus())
+                : "DISPATCHING".equals(round.getShortLegStatus()))) {
+            throw new QuantStrategyHedgeRoundService.RoundConflictException(round.getId());
+        }
+        var reservation = executionRecordService.findForUpdate(credentialId, idempotencyKey);
+        if (reservation == null || !Objects.equals(reservation.getStrategyId(), strategyId)
+            || !Objects.equals(reservation.getStrategyInstanceId(), instanceId)
+            || !Objects.equals(reservation.getSymbol(), symbol)
+            || !Objects.equals(reservation.getIdempotencyKey(), idempotencyKey)
+            || !Objects.equals(reservation.getClientOrderId(), clientOrderId)
+            || !"OPEN".equalsIgnoreCase(reservation.getOperationType())
+            || !"RESERVED".equalsIgnoreCase(reservation.getExecutionStatus())
+            || reservation.getTargetQuantity() == null || reservation.getTargetQuantity().signum() <= 0) {
+            throw new IllegalStateException("双向 OPEN 预留记录与轮次腿身份不匹配，拒绝领取");
+        }
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
+        String claimToken = UUID.randomUUID().toString();
+        if (!executionRecordService.claimReservedOpen(reservation, claimToken, now, now.plusSeconds(30))) {
+            throw new IllegalStateException("双向 OPEN 预留已被其他节点领取或状态已变化");
+        }
+        return new ReservedOpenDispatch(reservation, longLeg ? "LONG" : "SHORT", claimToken);
+    }
+
 }

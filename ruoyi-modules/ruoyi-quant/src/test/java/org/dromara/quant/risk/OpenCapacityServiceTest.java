@@ -116,7 +116,7 @@ class OpenCapacityServiceTest {
         org.mockito.Mockito.doThrow(new org.dromara.quant.strategy.hedge.service.QuantStrategyHedgeRoundService.RoundConflictException(9L))
             .when(roundService).beginOpeningDispatch(9L, 4);
         var positionStates = mock(org.dromara.quant.runtime.service.StrategyPositionStateService.class);
-        var coordinator = new org.dromara.quant.strategy.hedge.service.QuantStrategyHedgeOpeningCoordinator(f.first, roundService, positionStates);
+        var coordinator = new org.dromara.quant.strategy.hedge.service.QuantStrategyHedgeOpeningCoordinator(f.first, mock(org.dromara.quant.execution.ExecutionRecordService.class), roundService, positionStates);
         var outer = new org.springframework.transaction.support.TransactionTemplate(
             new DataSourceTransactionManager(Objects.requireNonNull(f.jdbc.getDataSource())));
 
@@ -180,7 +180,7 @@ class OpenCapacityServiceTest {
         var roundService = new org.dromara.quant.strategy.hedge.service.QuantStrategyHedgeRoundService(
             session.getMapper(org.dromara.quant.strategy.hedge.mapper.QuantStrategyHedgeRoundMapper.class));
         var positionStates = mock(org.dromara.quant.runtime.service.StrategyPositionStateService.class);
-        var coordinator = new org.dromara.quant.strategy.hedge.service.QuantStrategyHedgeOpeningCoordinator(f.first, roundService, positionStates);
+        var coordinator = new org.dromara.quant.strategy.hedge.service.QuantStrategyHedgeOpeningCoordinator(f.first, mock(org.dromara.quant.execution.ExecutionRecordService.class), roundService, positionStates);
         var outer = new org.springframework.transaction.support.TransactionTemplate(new DataSourceTransactionManager(source));
 
         assertThrows(org.dromara.quant.strategy.hedge.service.QuantStrategyHedgeRoundService.RoundConflictException.class,
