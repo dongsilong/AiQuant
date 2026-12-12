@@ -798,11 +798,11 @@ class ProtectionOrderServiceTest {
 
         var updates = new java.util.concurrent.atomic.AtomicInteger();
         doAnswer(call -> {
-            if (updates.incrementAndGet() == 2) {
+            if (updates.incrementAndGet() == 1) {
                 throw new IllegalStateException("simulated local transaction rollback");
             }
             return 1;
-        }).when(mapper).updateById(any(QuantProtectionOrder.class));
+        }).when(mapper).update(any(QuantProtectionOrder.class), any());
 
         when(mapper.selectOne(any())).thenReturn(old);
         when(gateway.queryProtectionOrder(any(), eq(55L), eq(old.getClientOrderId()), eq("BTCUSDT"), any()))
