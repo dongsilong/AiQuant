@@ -15,6 +15,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -43,6 +44,30 @@ class LiveUserStreamLeaseMySqlIntegrationTest {
             .getMapper(LiveUserStreamLeaseMapper.class);
     }
 
+    private static void awaitLeaseRowLockWait(JdbcTemplate jdbc, Future<?> operation, String message) throws Exception {
+        assertEquals(1, jdbc.queryForObject("SELECT @@performance_schema", Integer.class),
+            "MySQL performance_schema must be enabled for deterministic row-lock assertions");
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (System.nanoTime() < deadline) {
+            assertFalse(operation.isDone(), message + " (operation completed before the lock wait was observed)");
+            Integer waiting = jdbc.queryForObject("""
+                SELECT COUNT(*)
+                FROM performance_schema.data_lock_waits waits
+                JOIN performance_schema.data_locks requested
+                  ON requested.ENGINE = waits.ENGINE
+                 AND requested.ENGINE_LOCK_ID = waits.REQUESTING_ENGINE_LOCK_ID
+                WHERE requested.OBJECT_SCHEMA = DATABASE()
+                  AND requested.OBJECT_NAME = 'quant_live_user_stream_lease'
+                  AND requested.LOCK_STATUS = 'WAITING'
+                """, Integer.class);
+            if (waiting != null && waiting > 0) {
+                return;
+            }
+            Thread.sleep(10L);
+        }
+        fail(message + " (timed out waiting for performance_schema.data_lock_waits)");
+    }
+
     @Test
     void expiredLeaseTakeoverWaitsForPositionWriterTransactionAndFencesOldEpoch() throws Exception {
         var source = source();
@@ -65,7 +90,6 @@ class LiveUserStreamLeaseMySqlIntegrationTest {
         var transaction = new TransactionTemplate(manager);
         var locked = new CountDownLatch(1);
         var release = new CountDownLatch(1);
-        var takeoverStarted = new CountDownLatch(1);
 
         try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
             var writer = pool.submit(() -> transaction.execute(status -> {
@@ -84,13 +108,9 @@ class LiveUserStreamLeaseMySqlIntegrationTest {
 
             assertTrue(locked.await(5, TimeUnit.SECONDS));
             Thread.sleep(1_200L);
-            var takeover = pool.submit(() -> {
-                takeoverStarted.countDown();
-                return mapper.acquireOrRenew(991L, "node-b", 60);
-            });
-            assertTrue(takeoverStarted.await(5, TimeUnit.SECONDS));
-            Thread.sleep(250L);
-            assertFalse(takeover.isDone(), "lease takeover must wait while the position writer holds SELECT FOR UPDATE");
+            var takeover = pool.submit(() -> mapper.acquireOrRenew(991L, "node-b", 60));
+            awaitLeaseRowLockWait(jdbc, takeover,
+                "lease takeover must wait while the position writer holds SELECT FOR UPDATE");
 
             release.countDown();
             writer.get(10, TimeUnit.SECONDS);
@@ -109,7 +129,6 @@ class LiveUserStreamLeaseMySqlIntegrationTest {
             "VALUES (992, 'node-c', 8, DATE_ADD(NOW(6), INTERVAL 60 SECOND))");
         var blockerLocked = new CountDownLatch(1);
         var releaseBlocker = new CountDownLatch(1);
-        var writerStarted = new CountDownLatch(1);
         var blocker = pool.submit(() -> transaction.execute(status -> {
             jdbc.queryForObject("SELECT credential_id FROM quant_live_user_stream_lease WHERE credential_id=992 FOR UPDATE",
                 Long.class);
@@ -128,13 +147,10 @@ class LiveUserStreamLeaseMySqlIntegrationTest {
         }));
         assertTrue(blockerLocked.await(5, TimeUnit.SECONDS));
         var staleWriter = pool.submit(() -> transaction.execute(status -> {
-            writerStarted.countDown();
             Long lockedEpoch = mapper.lockOwnedEpoch(992L, "node-c", 8L);
             return lockedEpoch != null && mapper.ownsEpochAfterLock(992L, "node-c", 8L) == 1;
         }));
-        assertTrue(writerStarted.await(5, TimeUnit.SECONDS));
-        Thread.sleep(250L);
-        assertFalse(staleWriter.isDone(), "the writer must wait for the lease row lock");
+        awaitLeaseRowLockWait(jdbc, staleWriter, "the writer must wait for the lease row lock");
         releaseBlocker.countDown();
         blocker.get(10, TimeUnit.SECONDS);
         assertFalse(Boolean.TRUE.equals(staleWriter.get(10, TimeUnit.SECONDS)),
@@ -144,7 +160,6 @@ class LiveUserStreamLeaseMySqlIntegrationTest {
             "VALUES (993, 'node-d', 3, DATE_ADD(NOW(6), INTERVAL 60 SECOND))");
         var releaseLocked = new CountDownLatch(1);
         var releaseWriter = new CountDownLatch(1);
-        var releaseStarted = new CountDownLatch(1);
         var writer = pool.submit(() -> transaction.execute(status -> {
                 assertEquals(3L, mapper.lockOwnedEpoch(993L, "node-d", 3L));
                 releaseLocked.countDown();
@@ -159,13 +174,9 @@ class LiveUserStreamLeaseMySqlIntegrationTest {
                 return null;
             }));
             assertTrue(releaseLocked.await(5, TimeUnit.SECONDS));
-            var releaseFuture = pool.submit(() -> {
-                releaseStarted.countDown();
-                return mapper.release(993L, "node-d");
-            });
-            assertTrue(releaseStarted.await(5, TimeUnit.SECONDS));
-            Thread.sleep(250L);
-            assertFalse(releaseFuture.isDone(), "lease release must wait for an active position writer transaction");
+            var releaseFuture = pool.submit(() -> mapper.release(993L, "node-d"));
+            awaitLeaseRowLockWait(jdbc, releaseFuture,
+                "lease release must wait for an active position writer transaction");
             releaseWriter.countDown();
             writer.get(10, TimeUnit.SECONDS);
             assertEquals(1, releaseFuture.get(10, TimeUnit.SECONDS));
