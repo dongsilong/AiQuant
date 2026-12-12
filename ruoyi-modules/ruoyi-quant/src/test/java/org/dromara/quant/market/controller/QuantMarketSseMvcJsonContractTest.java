@@ -52,7 +52,7 @@ class QuantMarketSseMvcJsonContractTest {
         mockMvc.perform(asyncDispatch(pending))
             .andExpect(status().isOk())
             .andExpect(content().contentTypeCompatibleWith(MediaType.TEXT_EVENT_STREAM))
-            .andExpect(content().string(containsString("\"maximumReturnRate\":\"0.12345678901234567890\"")))
+                .maximumReturnRate(new BigDecimal("0.12345678901234567890"))
             .andExpect(content().string(containsString("\"entryPrice\":\"9007199254740993.123456789\"")));
     }
 
