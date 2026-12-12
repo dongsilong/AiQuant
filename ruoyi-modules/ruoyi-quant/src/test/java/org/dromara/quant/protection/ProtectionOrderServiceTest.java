@@ -3192,6 +3192,24 @@ class ProtectionOrderServiceTest {
     }
 
     @Test
+    void staleActiveProtectionSnapshotCannotOverwriteConcurrentTerminalState() {
+        QuantProtectionOrder local = order();
+        local.setStatus("WORKING");
+        var active = snapshot(55L, local.getClientOrderId(), BigDecimal.ONE, "NEW", BigDecimal.ZERO);
+        when(gateway.queryProtectionOrder(any(), eq(55L), eq(local.getClientOrderId()), eq("BTCUSDT"), any())).thenReturn(active);
+        when(mapper.update(any(QuantProtectionOrder.class), any())).thenReturn(0);
+
+        assertThrows(IllegalStateException.class, () -> org.springframework.test.util.ReflectionTestUtils.invokeMethod(
+            service, "confirmOnExchange", 1L, local, false));
+
+        org.mockito.ArgumentCaptor<com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<QuantProtectionOrder>> wrapper =
+            org.mockito.ArgumentCaptor.forClass(com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper.class);
+        verify(mapper).update(any(QuantProtectionOrder.class), wrapper.capture());
+        assertTrue(wrapper.getValue().getSqlSegment().contains("status IN"));
+        verify(dispatcher, never()).recoverVerifiedProtection(any(), any(), any(), any(), any());
+    }
+
+    @Test
     void createRecoveryReleasesOnlyTerminalUnfilledPositionModeMetadataMismatch() {
         QuantProtectionOrder local = order();
         local.setPositionSide("LONG");
