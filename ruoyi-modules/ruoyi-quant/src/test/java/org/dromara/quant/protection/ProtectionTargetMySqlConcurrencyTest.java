@@ -5,6 +5,7 @@ import org.apache.ibatis.io.Resources;
 import org.apache.ibatis.session.Configuration;
 import org.dromara.quant.position.domain.QuantPosition;
 import org.dromara.quant.protection.mapper.ProtectionTargetMapper;
+import org.dromara.quant.protection.domain.QuantProtectionOrder;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -99,12 +100,41 @@ class ProtectionTargetMySqlConcurrencyTest {
                 release.countDown();
                 pool.shutdownNow();
             }
+
+            var stalePosition = new QuantPosition();
+            stalePosition.setId(102L);
+            stalePosition.setPositionSide("LONG");
+            stalePosition.setProtectionCycleKey(UUID.randomUUID().toString());
+            var staleOwner = first.acquire(1L, stalePosition, "HARD_STOP");
+            jdbc.update("""
+                UPDATE quant_protection_target
+                SET current_order_id=501, lease_until=DATE_SUB(CURRENT_TIMESTAMP, INTERVAL 1 SECOND)
+                WHERE target_key=?
+                """, targetKey(1L, stalePosition, "HARD_STOP"));
+            var newOwner = second.acquire(1L, stalePosition, "HARD_STOP");
+            var terminalOrder = new QuantProtectionOrder();
+            terminalOrder.setId(501L);
+
+            assertThrows(IllegalStateException.class, () -> staleOwner.markOrderTerminal(terminalOrder));
+            assertEquals(501L, jdbc.queryForObject(
+                "SELECT current_order_id FROM quant_protection_target WHERE position_id=102", Long.class));
+            staleOwner.close();
+            assertEquals(newOwner.ownerToken(), jdbc.queryForObject(
+                "SELECT owner_token FROM quant_protection_target WHERE position_id=102", String.class));
+            newOwner.close();
         } finally {
             try (var connection = DriverManager.getConnection(baseUrl, username, password);
                  var statement = connection.createStatement()) {
                 statement.execute("DROP DATABASE " + database);
             }
         }
+    }
+
+    private static String targetKey(Long credentialId, QuantPosition position, String type) throws Exception {
+        var digest = java.security.MessageDigest.getInstance("SHA-256");
+        return java.util.HexFormat.of().formatHex(digest.digest((credentialId + ":"
+            + position.getProtectionCycleKey() + ":" + position.getPositionSide() + ":" + type)
+            .getBytes(java.nio.charset.StandardCharsets.UTF_8)));
     }
 
     private static boolean acquire(ProtectionTargetCoordinator coordinator, QuantPosition position,
