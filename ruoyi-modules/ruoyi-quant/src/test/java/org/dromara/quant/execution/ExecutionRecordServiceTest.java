@@ -460,7 +460,7 @@ class ExecutionRecordServiceTest {
     }
 
     @Test
-    void refusesExpiredOrMismatchedReservedOpenClaim() {
+    void rejectsMismatchedPromotionAndUsesMapperCasForExpiredReservation() {
         QuantExecutionRecord record = new QuantExecutionRecord();
         record.setId(91L);
         record.setCredentialId(2L);
@@ -479,7 +479,9 @@ class ExecutionRecordServiceTest {
         assertFalse(service.promoteReservedOpen(record, "wrong", now));
         assertFalse(service.promoteReservedOpen(record, "claim-open", now));
         assertFalse(service.claimReservedOpen(record, "claim-open", now, now.plusSeconds(30)));
-        verifyNoInteractions(mapper);
+        verify(mapper).claimReservedOpen(eq(91L), eq(2L), eq(4L), eq(3L), eq("BTCUSDT"),
+            eq(new java.math.BigDecimal("0.25")), eq("open-key"), eq("open-client"),
+            eq("claim-open"), eq(now), eq(now.plusSeconds(30)));
     }
 
     private QuantExecutionRecord closeRecord() {
