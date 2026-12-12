@@ -115,6 +115,7 @@ class ProtectionTargetMySqlConcurrencyTest {
             var terminalOrder = new QuantProtectionOrder();
             terminalOrder.setId(501L);
 
+            assertThrows(IllegalStateException.class, () -> staleOwner.confirmed(terminalOrder, 1));
             assertThrows(IllegalStateException.class, () -> staleOwner.markOrderTerminal(terminalOrder));
             assertEquals(501L, jdbc.queryForObject(
                 "SELECT current_order_id FROM quant_protection_target WHERE position_id=102", Long.class));
