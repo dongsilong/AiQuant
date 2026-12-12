@@ -226,6 +226,20 @@ class ProtectionOrderJournalServiceTest {
     }
 
     @Test
+    void rejectsChildFillQuantityThatConflictsWithAlgoExecutionBeforeWritingJournal() {
+        var algo = new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 81L, "QFTP_test", "FINISHED", "SELL", "BOTH",
+            "TAKE_PROFIT_MARKET", BigDecimal.ONE, BigDecimal.TEN, Instant.now(), new BigDecimal("0.2"),
+            true, false, 91L, BigDecimal.TEN);
+        var child = new ExchangeGateway.OrderSnapshot("BTCUSDT", 91L, "child-client", "SELL", "MARKET", "CANCELED",
+            BigDecimal.ZERO, BigDecimal.ONE, new BigDecimal("0.5"), Instant.now(), BigDecimal.TEN, "BOTH", true, Instant.now(), false);
+
+        assertThrows(IllegalStateException.class,
+            () -> journal.bindChild(credential, local(), algo, child, BigDecimal.ZERO));
+
+        verifyNoInteractions(orders, intents);
+    }
+
+    @Test
     void terminalPartialChildPersistsItsExecutedQuantityWithoutPromotingItToFullFill() {
         var algo = new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 81L, "QFTP_test", "FINISHED", "SELL", "BOTH",
             "TAKE_PROFIT_MARKET", BigDecimal.ONE, BigDecimal.TEN, Instant.now(), new BigDecimal("0.5"), true, false, 91L, BigDecimal.TEN);
