@@ -135,6 +135,16 @@ public class StrategyHedgeRoundExecutionService {
                 "双开容量预留未通过，未发送订单");
         }
 
+        try {
+            leaseService.requireCurrentComputeOwner(round.getInstanceId(), round.getStrategyId(),
+                round.getCredentialId(), round.getSymbol(), credentialRuntimeVersion);
+        } catch (RuntimeException ex) {
+            releaseUnsubmittedReservations(round);
+            abortBeforeDispatch(round);
+            return new DispatchResult(StrategyHedgeRoundService.STATUS_ABORTED,
+                "双开交易准备期间策略计算租约已失效，未发送任何订单");
+        }
+
         DispatchResult longResult = dispatchLeg(round, credential, strategy, "LONG", "BUY", quantity, referencePrice, eventTime, credentialRuntimeVersion);
         if (!"ACCEPTED".equals(longResult.status())) {
             releaseUnsubmittedReservations(round);
