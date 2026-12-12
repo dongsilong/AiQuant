@@ -336,7 +336,9 @@ class QuantStrategyHedgeRoundServiceTest {
         assertTrue(beginShortSql.contains("status IN ('OPEN', 'CLOSING', 'DEGRADED')"));
         assertTrue(settleLongSql.contains("short_leg_status = 'OPEN' THEN 'DEGRADED'"));
         assertTrue(settleLongSql.contains("short_leg_status = 'CLOSED' THEN 'DEGRADED'"));
+        assertTrue(settleLongSql.contains("short_leg_status = 'OPEN' THEN 'OPEN'"));
         assertTrue(settleShortSql.contains("long_leg_status = 'OPEN' THEN 'DEGRADED'"));
+        assertTrue(settleShortSql.contains("long_leg_status = 'OPEN' THEN 'OPEN'"));
         assertTrue(settleShortSql.contains("long_leg_status = 'CLOSED' THEN 'DEGRADED'"));
     }
 

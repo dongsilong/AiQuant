@@ -205,7 +205,7 @@ public interface QuantStrategyHedgeRoundMapper extends BaseMapper<QuantStrategyH
         SET long_leg_status = #{legStatus},
             status = CASE
                 WHEN #{legStatus} = 'CLOSED' AND short_leg_status = 'CLOSED' THEN 'CLOSED'
-                WHEN #{legStatus} = 'OPEN' AND short_leg_status = 'OPEN' THEN 'DEGRADED'
+                WHEN #{legStatus} = 'OPEN' AND short_leg_status = 'OPEN' THEN 'OPEN'
                 WHEN #{legStatus} = 'CLOSED' AND short_leg_status = 'OPEN' THEN 'DEGRADED'
                 WHEN #{legStatus} = 'OPEN' AND short_leg_status = 'CLOSED' THEN 'DEGRADED'
                 ELSE 'CLOSING'
@@ -226,7 +226,7 @@ public interface QuantStrategyHedgeRoundMapper extends BaseMapper<QuantStrategyH
         SET short_leg_status = #{legStatus},
             status = CASE
                 WHEN #{legStatus} = 'CLOSED' AND long_leg_status = 'CLOSED' THEN 'CLOSED'
-                WHEN #{legStatus} = 'OPEN' AND long_leg_status = 'OPEN' THEN 'DEGRADED'
+                WHEN #{legStatus} = 'OPEN' AND long_leg_status = 'OPEN' THEN 'OPEN'
                 WHEN #{legStatus} = 'CLOSED' AND long_leg_status = 'OPEN' THEN 'DEGRADED'
                 WHEN #{legStatus} = 'OPEN' AND long_leg_status = 'CLOSED' THEN 'DEGRADED'
                 ELSE 'CLOSING'
@@ -245,7 +245,7 @@ public interface QuantStrategyHedgeRoundMapper extends BaseMapper<QuantStrategyH
         UPDATE quant_strategy_hedge_round
         SET long_leg_status = #{legStatus},
             status = CASE
-                WHEN #{legStatus} = 'OPEN' AND short_leg_status = 'OPEN' THEN 'OPEN'
+                WHEN #{legStatus} = 'OPEN' AND short_leg_status = 'OPEN' THEN 'DEGRADED'
                 WHEN status = 'DEGRADED'
                     OR #{legStatus} IN ('OPEN', 'FAILED', 'UNKNOWN')
                     OR short_leg_status IN ('OPEN', 'FAILED', 'UNKNOWN') THEN 'DEGRADED'
@@ -267,7 +267,7 @@ public interface QuantStrategyHedgeRoundMapper extends BaseMapper<QuantStrategyH
         UPDATE quant_strategy_hedge_round
         SET short_leg_status = #{legStatus},
             status = CASE
-                WHEN #{legStatus} = 'OPEN' AND long_leg_status = 'OPEN' THEN 'OPEN'
+                WHEN #{legStatus} = 'OPEN' AND long_leg_status = 'OPEN' THEN 'DEGRADED'
                 WHEN status = 'DEGRADED'
                     OR #{legStatus} IN ('OPEN', 'FAILED', 'UNKNOWN')
                     OR long_leg_status IN ('OPEN', 'FAILED', 'UNKNOWN') THEN 'DEGRADED'
