@@ -1273,10 +1273,12 @@ public class ProtectionOrderService {
         boolean exchangeBacked = !"PAPER".equals(runMode);
         if (!exchangeBacked) {
             gateway.cancelProtectionOrder(new ExchangeGateway.CancelProtectionOrderRequest(credential, local.getExchangeOrderId(), local.getClientOrderId(), false));
-            local.setStatus("CANCELED");
-            if (mapper.updateById(local) != 1) {
+            QuantProtectionOrder canceled = new QuantProtectionOrder();
+            canceled.setStatus("CANCELED");
+            if (updateMutableProtection(local, canceled) != 1) {
                 return false;
             }
+            local.setStatus("CANCELED");
             markTerminalTargetReference(credentialId, local);
             return true;
         }
