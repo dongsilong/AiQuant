@@ -61,9 +61,11 @@ class UnifiedTradeExecutionServiceTest {
         when(lease.requireCurrentEpoch(1L)).thenReturn(17L);
         doThrow(new IllegalStateException("account lease epoch changed")).when(lease).requireCurrentEpoch(1L, 17L);
         var dispatcher = validDispatcher();
+        var runtimeLease = validLease();
+        when(runtimeLease.requireCurrentComputeEpoch(3L, 2L, 1L, "BTCUSDT", isNull())).thenReturn(5L);
         var service = new UnifiedTradeExecutionService(gateway, new LiveTradingGate(), records, mock(OrderLedgerService.class), capacity, positions, balanceCache(),
             preparation(gateway));
-        service.setRuntimeLease(validLease());
+        service.setRuntimeLease(runtimeLease);
         service.setLiveUserStreamLease(lease);
         service.setLiveDispatcher(dispatcher);
         ReflectionTestUtils.setField(service, "credentialMapper", credentials);
@@ -73,9 +75,14 @@ class UnifiedTradeExecutionServiceTest {
 
         var safety = new ExecutionSafetyContext(true, true, true, true, true, true, true, true);
         assertThrows(IllegalStateException.class, () -> service.open(new OpenPositionCommand(1L, 2L, 3L, new ExchangeGateway.Credential("key", "secret", "HMAC", "LIVE"),
-            "BTCUSDT", "BUY", "MARKET", BigDecimal.ONE, BigDecimal.TEN, null, "account-epoch-change", "LIVE", rule, 1, "ISOLATED", safety)));
+            "BTCUSDT", "BUY", "MARKET", BigDecimal.ONE, BigDecimal.TEN, null, "account-epoch-change", "LIVE", rule, 1, "ISOLATED", safety,
+            BigDecimal.TEN, null, null, null, 5L)));
 
         verify(lease).requireCurrentEpoch(1L, 17L);
+        verify(dispatcher).beginStrategyWithLeases(eq(1L), eq("BTCUSDT"), eq("account-epoch-change"), eq("OPEN"), anyString(),
+            eq(2L), eq(3L), eq(1L), eq(5L), anyString(), anyString());
+        verify(dispatcher, never()).beginStrategy(anyLong(), anyString(), anyString(), anyString(), anyString(), anyLong(), anyLong(),
+            any(), anyString(), anyString());
         verify(dispatcher).notSent(any(LiveOrderDispatcher.Ticket.class));
         verify(gateway, never()).placeOrder(any());
     }
@@ -189,6 +196,9 @@ class UnifiedTradeExecutionServiceTest {
             org.mockito.ArgumentMatchers.<Long>nullable(Long.class))).thenAnswer(inv -> new LiveOrderDispatcher.Ticket(inv.getArgument(0), inv.getArgument(1), inv.getArgument(2)));
         when(dispatcher.beginStrategy(anyLong(), anyString(), anyString(), anyString(), anyString(), anyLong(), anyLong(), org.mockito.ArgumentMatchers.<Long>nullable(Long.class),
             anyString(), anyString())).thenAnswer(inv -> new LiveOrderDispatcher.Ticket(inv.getArgument(0), inv.getArgument(1), inv.getArgument(2)));
+        when(dispatcher.beginStrategyWithLeases(anyLong(), anyString(), anyString(), anyString(), anyString(), anyLong(), anyLong(),
+            anyLong(), anyLong(), anyString(), anyString())).thenAnswer(inv ->
+                new LiveOrderDispatcher.Ticket(inv.getArgument(0), inv.getArgument(1), inv.getArgument(2)));
         return dispatcher;
     }
 

@@ -25,6 +25,7 @@ import java.math.BigDecimal;
  * @param notional           信号价格计算的名义金额，不作为 MARKET 订单价格发送
  * @param validUntil         信号有效期；运行时传入行情新鲜度截止时间
  * @param safety             本次执行安全检查快照
+ * @param computeEpoch       独立策略实例持有的原始 COMPUTE 租约代次；为空时沿用旧 TRADE-only 路径
  */
 public record OpenPositionCommand(Long credentialId, Long strategyId, Long strategyInstanceId, ExchangeGateway.Credential credential, String symbol, String side, String type,
                                   BigDecimal quantity, BigDecimal price, String positionSide, String idempotencyKey, String runMode, ExchangeGateway.SymbolRule symbolRule,
