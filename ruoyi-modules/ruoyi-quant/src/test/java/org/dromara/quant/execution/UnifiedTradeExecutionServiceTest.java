@@ -301,6 +301,40 @@ class UnifiedTradeExecutionServiceTest {
     }
 
     @Test
+    void testnetLeaseTakenOverDuringPreDispatchPersistencePreventsOrderSend() {
+        var gateway = mock(ExchangeGateway.class);
+        var records = mock(ExecutionRecordService.class);
+        var record = new QuantExecutionRecord();
+        when(records.tryCreatePending(any(), any(), any(), any(), any(), any(), any(), any())).thenReturn(record);
+        when(records.failedAndConfirm(eq(record), anyString())).thenReturn(true);
+        var rule = new ExchangeGateway.SymbolRule("BTCUSDT", "USDT", 2, 0, new BigDecimal("0.01"),
+            BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE, "TRADING");
+        when(gateway.queryTradingRule(any(), any())).thenReturn(rule);
+        var lease = mock(org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService.class);
+        when(lease.requireCurrentEpoch(3L, 1L, "BTCUSDT", 1L)).thenReturn(11L, 11L, 11L, 12L);
+        var preDispatch = mock(StrategyPreDispatchIntentService.class);
+        var service = new UnifiedTradeExecutionService(gateway, new LiveTradingGate(), records,
+            mock(OrderLedgerService.class), mock(org.dromara.quant.risk.OpenCapacityService.class),
+            mock(org.dromara.quant.market.AccountPositionCache.class), balanceCache(), preparation(gateway));
+        service.setRuntimeLease(lease);
+        service.setTestnetPreDispatchIntentService(preDispatch);
+        var credential = new ExchangeGateway.Credential("test", "test", "HMAC", "TESTNET");
+        var safety = new ExecutionSafetyContext(false, true, true, true, true, true, false, false);
+
+        assertThrows(IllegalStateException.class, () -> service.open(new OpenPositionCommand(
+            1L, 2L, 3L, credential, "BTCUSDT", "BUY", "MARKET", BigDecimal.ONE, BigDecimal.TEN,
+            null, "testnet-epoch-shift", "TESTNET", rule, 10, "ISOLATED", safety,
+            BigDecimal.TEN, null, null, null, "cycle-epoch-shift")));
+
+        verify(preDispatch).recordTestnetStrategyOrderIntent(1L, 2L, 3L, "BTCUSDT", "testnet-epoch-shift",
+            "testnet-epoch-shift", "OPEN", "LONG", "BUY", false, "cycle-epoch-shift", 11L);
+        verify(preDispatch).markTestnetNotSent(1L, "testnet-epoch-shift");
+        verify(records).failedAndConfirm(eq(record), anyString());
+        verify(gateway, never()).placeOrder(any());
+        verify(lease, times(4)).requireCurrentEpoch(3L, 1L, "BTCUSDT", 1L);
+    }
+
+    @Test
     void unpreparedEntryNeverChangesAccountSettingsOrPlacesOrder() {
         var gateway = mock(ExchangeGateway.class);
         var records = mock(ExecutionRecordService.class);
