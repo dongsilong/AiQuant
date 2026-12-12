@@ -40,9 +40,16 @@ database during this rehearsal.
    Assert original table count, row counts, representative immutable event
    IDs and primary/foreign keys. Verify restored read-only OMS/reconciliation
    queries. Stop if discrepancies exist.
-4. Apply individually reviewed, forward-only V01–V10 migrations in the
-   required dependency order. V01 requires an existing lease table;
-   V02 defines the dispatch ticket referenced by V10; V05 precedes V06.
+4. Apply individually reviewed, forward-only migrations in the required
+   dependency order. Preserve the existing V01–V10 ordering constraints:
+   V01 requires its prerequisite lease table; V02 defines the dispatch ticket
+   referenced by V10; V05 precedes V06. Apply
+   `script/sql/quant/V20261212_01__quant_live_user_stream_lease.sql` as a
+   separate reviewed step before deploying code that requires
+   `quant_live_user_stream_lease`. It creates the account-level LIVE user
+   stream lease table when absent; `IF NOT EXISTS` does not repair an existing
+   table with an incompatible definition, so compare its columns, primary key,
+   engine and collation with `quant_db_表结构.sql` and the startup contract.
    Do not apply V06 with a generic SQL migration parser because it contains
    `DELIMITER` client directives. Record every statement, start/end time,
    operator, SQL SHA-256 and pre-/post-schema signature in a separate
