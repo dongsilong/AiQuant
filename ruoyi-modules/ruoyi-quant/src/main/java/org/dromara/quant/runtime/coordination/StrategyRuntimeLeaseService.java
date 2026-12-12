@@ -184,6 +184,12 @@ public class StrategyRuntimeLeaseService {
         requireCurrentEpoch(instanceId, credentialId, symbol, credentialRuntimeVersion, LeaseType.COMPUTE, strategyId);
     }
 
+    /** 返回当前实例的 COMPUTE 租约代次，供派发边界与准备阶段代次进行 fencing 比较。 */
+    public long requireCurrentComputeEpoch(Long instanceId, Long strategyId, Long credentialId, String symbol,
+                                          Long credentialRuntimeVersion) {
+        return requireCurrentEpoch(instanceId, credentialId, symbol, credentialRuntimeVersion, LeaseType.COMPUTE, strategyId);
+    }
+
     public long requireCurrentEpoch(Long instanceId, Long credentialId, String symbol, Long credentialRuntimeVersion) {
         return requireCurrentEpoch(instanceId, credentialId, symbol, credentialRuntimeVersion, LeaseType.TRADE, null);
     }

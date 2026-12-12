@@ -152,6 +152,23 @@ class StrategyRuntimeLeaseServiceTest {
     }
 
     @Test
+    void computeEpochReturnsOnlyTheCurrentStrategyScopedGeneration() {
+        StrategyRuntimeLeaseMapper mapper = mock(StrategyRuntimeLeaseMapper.class);
+        var service = new StrategyRuntimeLeaseService(mapper, new QuantProperties());
+        when(mapper.currentEpoch(eq(1L), eq(99L), eq("BTCUSDT"), eq("COMPUTE"), eq(77L), anyString(),
+            eq(CREDENTIAL_RUNTIME_VERSION))).thenReturn(12L, 0L);
+
+        assertEquals(12L, service.requireCurrentComputeEpoch(1L, 77L, 99L, "btcusdt", CREDENTIAL_RUNTIME_VERSION));
+        assertThrows(IllegalStateException.class,
+            () -> service.requireCurrentComputeEpoch(1L, 77L, 99L, "BTCUSDT", CREDENTIAL_RUNTIME_VERSION));
+
+        verify(mapper, times(2)).currentEpoch(eq(1L), eq(99L), eq("BTCUSDT"), eq("COMPUTE"), eq(77L), anyString(),
+            eq(CREDENTIAL_RUNTIME_VERSION));
+        verify(mapper, never()).currentEpoch(eq(1L), eq(99L), eq("BTCUSDT"), eq("TRADE"), eq(0L), anyString(),
+            eq(CREDENTIAL_RUNTIME_VERSION));
+    }
+
+    @Test
     void computeLeaseHandleRenewsAndFailsClosedWhenOwnershipIsLost() {
         StrategyRuntimeLeaseMapper mapper = mock(StrategyRuntimeLeaseMapper.class);
         var service = new StrategyRuntimeLeaseService(mapper, new QuantProperties());
