@@ -570,6 +570,10 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
                         idempotencyKey, request.clientOrderId(), operationType, logicalPositionSide, request.side(),
                         request.reduceOnly(), positionCycleKey, preparationEpoch);
                     testnetDispatchTicketCreated = true;
+                    if (runtimeLease.requireCurrentEpoch(strategyInstanceId, credentialId, symbol, credentialRuntimeVersion)
+                        != preparationEpoch.longValue()) {
+                        throw new IllegalStateException("TESTNET 预派发记录持久化期间租约代次变化，拒绝旧节点下单");
+                    }
                 }
                 exchangeAttempted = true;
                 long orderStarted = System.nanoTime();
