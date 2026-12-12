@@ -4,6 +4,7 @@ import org.apache.ibatis.annotations.*;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -41,6 +42,9 @@ public interface StrategyPositionProjectionMapper {
 
     int blockInstancesForUnattributedFill(@Param("credentialId") long credentialId, @Param("symbol") String symbol,
                                           @Param("tradeTime") LocalDateTime tradeTime);
+
+    List<Long> lockInstancesForSymbol(@Param("credentialId") long credentialId, @Param("symbol") String symbol,
+                                      @Param("tradeTime") LocalDateTime tradeTime);
 
     int blockSiblingInstancesForStrategyFill(@Param("credentialId") long credentialId, @Param("symbol") String symbol,
                                              @Param("tradeTime") LocalDateTime tradeTime, @Param("sourceInstanceId") long sourceInstanceId);
