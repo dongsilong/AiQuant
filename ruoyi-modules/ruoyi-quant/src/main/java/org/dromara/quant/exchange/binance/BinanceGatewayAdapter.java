@@ -178,9 +178,22 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
         return value == null || value.isBlank() ? null : new BigDecimal(value);
     }
 
+    private static PositionSnapshot positionSnapshot(String symbol, String side, String quantity, String entryPrice, String markPrice,
+                                                        String unrealizedPnl, String liquidationPrice, String margin, Integer leverage,
+                                                        Instant updateTime) {
+        BigDecimal parsedQuantity = decimalRequired(quantity, "positionAmt");
+        boolean open = parsedQuantity.signum() != 0;
+        return new PositionSnapshot(symbol, side, parsedQuantity,
+            open ? decimalRequired(entryPrice, "entryPrice") : decimalNullable(entryPrice),
+            open ? decimalRequired(markPrice, "markPrice") : decimalNullable(markPrice),
+            open ? decimalRequired(unrealizedPnl, "unRealizedProfit") : decimalNullable(unrealizedPnl),
+            open ? decimalRequired(liquidationPrice, "liquidationPrice") : decimalNullable(liquidationPrice),
+            decimalNullable(margin), leverage, null, null, updateTime);
+    }
+
     private static BigDecimal decimalRequired(String value, String field) {
         if (value == null || value.isBlank()) {
-            throw new IllegalStateException("Binance 成交响应缺少必需数值字段: " + field);
+            throw new IllegalStateException("Binance 响应缺少必需数值字段: " + field);
         }
         return new BigDecimal(value);
     }
@@ -1110,9 +1123,8 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
         long v3ElapsedMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - v3StartedAt);
         for (var item : response) {
             if (item == null || item.getSymbol() == null || item.getSymbol().isBlank()
-                || item.getPositionSide() == null || item.getPositionSide().isBlank()
-                || item.getPositionAmt() == null || item.getPositionAmt().isBlank()) {
-                throw new IllegalStateException("Binance 持仓快照包含缺少交易对、持仓方向或数量的记录，拒绝将其解释为空仓");
+                || item.getPositionSide() == null || item.getPositionSide().isBlank()) {
+                throw new IllegalStateException("Binance 持仓快照包含缺少交易对或持仓方向的记录，拒绝将其解释为空仓");
             }
             if (symbol != null && !symbol.equalsIgnoreCase(item.getSymbol())) {
                 throw new IllegalStateException("Binance 交易对持仓快照包含请求范围之外的记录: requested=" + symbol + ", actual=" + item.getSymbol());
@@ -1127,25 +1139,27 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
             long v2ElapsedMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - v2StartedAt);
             for (var item : fallbackRows) {
                 if (item == null || item.getSymbol() == null || item.getSymbol().isBlank()
-                    || item.getPositionSide() == null || item.getPositionSide().isBlank()
-                    || item.getPositionAmt() == null || item.getPositionAmt().isBlank()) {
-                    throw new IllegalStateException("Binance V2 持仓快照包含缺少交易对、持仓方向或数量的记录，拒绝将其解释为空仓");
+                    || item.getPositionSide() == null || item.getPositionSide().isBlank()) {
+                    throw new IllegalStateException("Binance V2 持仓快照包含缺少交易对或持仓方向的记录，拒绝将其解释为空仓");
                 }
                 if (symbol != null && !symbol.equalsIgnoreCase(item.getSymbol())) {
                     throw new IllegalStateException("Binance V2 交易对持仓快照包含请求范围之外的记录: requested=" + symbol + ", actual=" + item.getSymbol());
                 }
             }
             var fallbackPositions = fallbackRows.stream()
-                .filter(item -> decimal(item.getPositionAmt()).signum() != 0).toList();
+                .map(item -> positionSnapshot(item.getSymbol(), item.getPositionSide(), item.getPositionAmt(), item.getEntryPrice(),
+                    item.getMarkPrice(), item.getUnRealizedProfit(), item.getLiquidationPrice(), null, Integer.valueOf(item.getLeverage()),
+                    item.getUpdateTime() == null ? null : Instant.ofEpochMilli(item.getUpdateTime())))
+                .filter(item -> item.quantity().signum() != 0).toList();
             log.warn("Binance V3 持仓快照无记录，已交叉核验 V2 symbol={} v3ElapsedMs={} v2ElapsedMs={} v2RowCount={} v2OpenPositionCount={}",
                 symbol, v3ElapsedMs, v2ElapsedMs, fallbackRows.size(), fallbackPositions.size());
-            return fallbackPositions.stream().map(item -> new PositionSnapshot(item.getSymbol(), item.getPositionSide(), decimal(item.getPositionAmt()),
-                decimal(item.getEntryPrice()), decimal(item.getMarkPrice()), decimal(item.getUnRealizedProfit()), decimal(item.getLiquidationPrice()),
-                null, Integer.valueOf(item.getLeverage()), null, null,
-                item.getUpdateTime() == null ? null : Instant.ofEpochMilli(item.getUpdateTime()))).toList();
+            return fallbackPositions;
         }
-        var positions =
-            response.stream().filter(item -> decimal(item.getPositionAmt()).signum() != 0).collect(java.util.stream.Collectors.toCollection(java.util.ArrayList::new));
+        var positions = response.stream()
+            .map(item -> positionSnapshot(item.getSymbol(), item.getPositionSide(), item.getPositionAmt(), item.getEntryPrice(), item.getMarkPrice(),
+                item.getUnRealizedProfit(), item.getLiquidationPrice(), item.getPositionInitialMargin(), null,
+                item.getUpdateTime() == null ? null : Instant.ofEpochMilli(item.getUpdateTime())))
+            .filter(item -> item.quantity().signum() != 0).collect(java.util.stream.Collectors.toCollection(java.util.ArrayList::new));
         if (positions.isEmpty()) {
             log.info("Binance 持仓快照查询完成 symbol={} v3ElapsedMs={} v3RowCount={} openPositionCount=0 v2ElapsedMs=0 v2RowCount=0",
                 symbol, v3ElapsedMs, response.size());
@@ -1158,10 +1172,9 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
             symbol, v3ElapsedMs, response.size(), positions.size(), v2ElapsedMs, leverageRows.size());
         var leverageByPosition =
             leverageRows.stream().collect(java.util.stream.Collectors.toMap(item -> item.getSymbol() + ":" + item.getPositionSide(), item -> Integer.valueOf(item.getLeverage()), (first, second) -> first));
-        return positions.stream().map(item -> new PositionSnapshot(item.getSymbol(), item.getPositionSide(), decimal(item.getPositionAmt()), decimal(item.getEntryPrice()),
-            decimal(item.getMarkPrice()), decimal(item.getUnRealizedProfit()), decimal(item.getLiquidationPrice()), decimal(item.getPositionInitialMargin()),
-            leverageByPosition.get(item.getSymbol() + ":" + item.getPositionSide()), null, null,
-            item.getUpdateTime() == null ? null : Instant.ofEpochMilli(item.getUpdateTime()))).toList();
+        return positions.stream().map(item -> new PositionSnapshot(item.symbol(), item.side(), item.quantity(), item.entryPrice(), item.markPrice(),
+            item.unrealizedPnl(), item.liquidationPrice(), item.margin(), leverageByPosition.get(item.symbol() + ":" + item.side()), null, null,
+            item.updateTime())).toList();
     }
 
     /**
