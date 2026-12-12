@@ -63,10 +63,10 @@ class StrategyRuntimeLeaseMapperSqlTest {
                 "credentialRuntimeVersion", 7L));
         String sql = boundSql.getSql().replaceAll("\\s+", " ").toLowerCase(java.util.Locale.ROOT);
 
-        assertTrue(sql.contains("lease_type = 'compute'"), sql);
-        assertTrue(sql.contains("scope_strategy_id = ?"), sql);
+        assertTrue(sql.contains("lease_type='compute'"), sql);
+        assertTrue(sql.contains("scope_strategy_id=?"), sql);
         assertTrue(sql.contains("for update"), sql);
-        assertTrue(sql.contains("owner_token = ?"), sql);
+        assertTrue(sql.contains("owner_token=?"), sql);
         assertTrue(sql.contains("c.credential_runtime_version = ?"), sql);
     }
 
