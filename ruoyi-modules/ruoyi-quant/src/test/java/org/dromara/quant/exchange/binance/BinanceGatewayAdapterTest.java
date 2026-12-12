@@ -29,6 +29,16 @@ class BinanceGatewayAdapterTest {
     }
 
     @Test
+    void rejectsMissingRequiredOrderDecimalsButAcceptsLegitimateZero() {
+        assertThrows(IllegalStateException.class, () -> BinanceGatewayAdapter.decimalRequired(null, "price"));
+        assertThrows(IllegalStateException.class, () -> BinanceGatewayAdapter.decimalRequired("", "origQty"));
+        assertThrows(IllegalStateException.class, () -> BinanceGatewayAdapter.decimalRequired(" ", "executedQty"));
+        assertEquals(0, java.math.BigDecimal.ZERO.compareTo(BinanceGatewayAdapter.decimalRequired("0", "price")));
+        assertEquals(new java.math.BigDecimal("0.00000001"),
+            BinanceGatewayAdapter.decimalRequired("0.00000001", "origQty"));
+    }
+
+    @Test
     void preservesMissingAveragePriceAsUnknownInsteadOfInventingZero() {
         assertNull(BinanceGatewayAdapter.averagePrice(null));
         assertNull(BinanceGatewayAdapter.averagePrice(""));
