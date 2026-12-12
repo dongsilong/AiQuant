@@ -26,6 +26,8 @@ class StrategyPositionProjectionMapperContractTest {
         assertTrue(xml.contains("id=\"advanceReplayCursor\"") && xml.contains("fill_projection_status='REBUILDING'"));
         assertTrue(xml.contains("id=\"completeReplay\"") && xml.contains("fill_projection_status='READY'"));
         assertTrue(xml.contains("id=\"blockReplay\"") && xml.contains("fill_projection_status='BLOCKED'"));
+        assertTrue(xml.contains("id=\"lockInstancesForSymbol\"") && xml.contains("ORDER BY id\nFOR UPDATE"),
+            "sibling blocking must lock all eligible instances in stable order before updating any sibling");
     }
 
 }
