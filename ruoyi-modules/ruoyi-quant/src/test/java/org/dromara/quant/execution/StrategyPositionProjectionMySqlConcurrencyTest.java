@@ -77,6 +77,22 @@ class StrategyPositionProjectionMySqlConcurrencyTest {
                   (2,7,11,UTC_TIMESTAMP(6),'READY')
                 """);
 
+            var lockPlan = jdbc.queryForList("""
+                EXPLAIN SELECT id FROM quant_strategy_instance FORCE INDEX (uk_quant_strategy_instance)
+                WHERE credential_id=7
+                  AND strategy_symbol_id IN (
+                    SELECT ss.id FROM quant_strategy_symbol ss
+                    JOIN quant_symbol s ON s.id=ss.symbol_id
+                    WHERE UPPER(s.symbol)=UPPER('BTCUSDT')
+                  )
+                  AND (created_at IS NULL OR created_at<=TIMESTAMP('2100-01-01 00:00:00'))
+                ORDER BY strategy_symbol_id
+                """);
+            assertTrue(lockPlan.stream().anyMatch(row ->
+                "quant_strategy_instance".equals(row.get("table"))
+                    && "uk_quant_strategy_instance".equals(row.get("key"))),
+                "the locking query must use uk_quant_strategy_instance");
+
             var mapper = mapper(dataSource);
             var service = new StrategyPositionProjectionService(mapper,
                 mock(StrategyPositionRuntimeProjection.class), new DataSourceTransactionManager(dataSource));
