@@ -2389,11 +2389,13 @@ public class ProtectionOrderService {
                     throw new ProtectionExecutionPendingException("首止盈订单历史未命中，但原创建派发票据仍未决，保留原意图等待对账");
                 }
                 BigDecimal executed = order.getExecutedQuantity() == null ? BigDecimal.ZERO : order.getExecutedQuantity();
-                order.setStatus("MISSING");
+                QuantProtectionOrder missing = new QuantProtectionOrder();
+                missing.setStatus("MISSING");
                 phaseStartedAt = System.nanoTime();
-                if (mapper.updateById(order) != 1) {
-                    throw new IllegalStateException("首止盈订单明确缺失，但本地状态更新失败，禁止重建目标");
+                if (updateMutableProtection(order, missing) != 1) {
+                    throw new IllegalStateException("首止盈订单缺失状态已被并发更新，禁止重建目标");
                 }
+                order.setStatus("MISSING");
                 dbUpdateMs += (System.nanoTime() - phaseStartedAt) / 1_000_000L;
                 queriedOrderCount++;
                 total = total.add(executed);
@@ -2455,12 +2457,16 @@ public class ProtectionOrderService {
                 workingOrders.put(order.getId(), actual);
             }
             BigDecimal executed = actual.executedQuantity() == null ? BigDecimal.ZERO : actual.executedQuantity();
-            order.setExecutedQuantity(executed.max(order.getExecutedQuantity() == null ? BigDecimal.ZERO : order.getExecutedQuantity()));
-            order.setStatus(active ? "WORKING" : actual.status());
+            BigDecimal confirmedExecuted = executed.max(order.getExecutedQuantity() == null ? BigDecimal.ZERO : order.getExecutedQuantity());
+            QuantProtectionOrder confirmed = new QuantProtectionOrder();
+            confirmed.setExecutedQuantity(confirmedExecuted);
+            confirmed.setStatus(active ? "WORKING" : actual.status());
             phaseStartedAt = System.nanoTime();
-            if (mapper.updateById(order) != 1) {
-                throw new IllegalStateException("首平成交事实未可靠持久化，禁止重建目标");
+            if (updateMutableProtection(order, confirmed) != 1) {
+                throw new IllegalStateException("首平成交事实状态已被并发更新，禁止重建目标");
             }
+            order.setExecutedQuantity(confirmedExecuted);
+            order.setStatus(confirmed.getStatus());
             dbUpdateMs += (System.nanoTime() - phaseStartedAt) / 1_000_000L;
             total = total.add(order.getExecutedQuantity());
         }
@@ -2516,8 +2522,15 @@ public class ProtectionOrderService {
             decisionLogs.protection(credentialId, local, actual);
         }
         if ("FINISHED".equalsIgnoreCase(actual.status()) && actual.executedQuantity() != null && actual.executedQuantity().signum() > 0 && local.getQuantity() != null && actual.executedQuantity().compareTo(local.getQuantity()) >= 0 && initialQuantity != null && position.getQuantity() != null && position.getQuantity().compareTo(initialQuantity.subtract(actual.executedQuantity()).max(BigDecimal.ZERO)) <= 0) {
+            QuantProtectionOrder finished = new QuantProtectionOrder();
+            finished.setStatus("FINISHED");
+            finished.setExecutedQuantity(actual.executedQuantity().max(
+                local.getExecutedQuantity() == null ? BigDecimal.ZERO : local.getExecutedQuantity()));
+            if (updateMutableProtection(local, finished) != 1) {
+                return false;
+            }
             local.setStatus("FINISHED");
-            mapper.updateById(local);
+            local.setExecutedQuantity(finished.getExecutedQuantity());
             return true;
         }
         return false;
@@ -2649,13 +2662,15 @@ public class ProtectionOrderService {
                         new ExchangeGateway.ProtectionOrderRequest(credential, symbol, expectedOrderSide, positionSide,
                             replacement.getOrderType(), exchangeQuantity, replacement.getStopPrice(), replacementClientId, true,
                             replacement.getWorkingType()));
-                    replacement.setExchangeOrderId(result.orderId());
-                    if (mapper.updateById(replacement) != 1) {
-                        throw new IllegalStateException("系统止损替换回执未能可靠持久化");
-                    }
+                    // submitProtected() persists the exchange ID with the DISPATCHING fence.
                 } catch (RuntimeException failure) {
-                    replacement.setStatus(protectionFailureStatus(failure));
-                    mapper.updateById(replacement);
+                    String failureStatus = protectionFailureStatus(failure);
+                    QuantProtectionOrder failed = new QuantProtectionOrder();
+                    failed.setStatus(failureStatus);
+                    mapper.update(failed, new LambdaQueryWrapper<QuantProtectionOrder>()
+                        .eq(QuantProtectionOrder::getId, replacement.getId())
+                        .in(QuantProtectionOrder::getStatus, "PREPARED", "DISPATCHING", "PENDING", "UNKNOWN"));
+                    replacement.setStatus(failureStatus);
                     throw failure;
                 }
             } else if (!"WORKING".equalsIgnoreCase(replacement.getStatus())) {
@@ -3121,8 +3136,13 @@ public class ProtectionOrderService {
                 } else {
                     return false;
                 }
-                order.setExchangeOrderId(actual.algoId());
-                if (mapper.updateById(order) != 1) {
+                QuantProtectionOrder confirmed = new QuantProtectionOrder();
+                confirmed.setExchangeOrderId(actual.algoId());
+                confirmed.setStatus(order.getStatus());
+                if (order.getExecutedQuantity() != null) {
+                    confirmed.setExecutedQuantity(order.getExecutedQuantity());
+                }
+                if (updateMutableProtection(order, confirmed) != 1) {
                     return false;
                 }
             }
