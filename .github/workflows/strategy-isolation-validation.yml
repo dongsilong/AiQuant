@@ -63,4 +63,8 @@ jobs:
         run: bash ./script/sql/quant/ci-migration-idempotency.sh
 
       - name: Run quant module tests and required modules
+        env:
+          AIQUANT_MYSQL_URL: jdbc:mysql://127.0.0.1:3306/aiquant_ci_test?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC
+          AIQUANT_MYSQL_USERNAME: root
+          AIQUANT_MYSQL_PASSWORD: only_for_ci
         run: bash ./mvnw -B -ntp -pl ruoyi-modules/ruoyi-quant -am test -Dmaven.test.skip=false
