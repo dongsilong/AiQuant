@@ -134,7 +134,7 @@ public interface QuantStrategyHedgeRoundMapper extends BaseMapper<QuantStrategyH
     @Update("""
         UPDATE quant_strategy_hedge_round
         SET long_leg_status = 'OPEN',
-            status = CASE WHEN short_leg_status = 'OPEN' THEN 'OPEN' ELSE 'DEGRADED' END,
+            status = 'DEGRADED',
             version = version + 1, updated_at = #{updatedAt}
         WHERE id = #{id} AND version = #{expectedVersion}
           AND status IN ('OPENING', 'DEGRADED')
@@ -149,7 +149,7 @@ public interface QuantStrategyHedgeRoundMapper extends BaseMapper<QuantStrategyH
     @Update("""
         UPDATE quant_strategy_hedge_round
         SET short_leg_status = 'OPEN',
-            status = CASE WHEN long_leg_status = 'OPEN' THEN 'OPEN' ELSE 'DEGRADED' END,
+            status = 'DEGRADED',
             version = version + 1, updated_at = #{updatedAt}
         WHERE id = #{id} AND version = #{expectedVersion}
           AND status IN ('OPENING', 'DEGRADED')

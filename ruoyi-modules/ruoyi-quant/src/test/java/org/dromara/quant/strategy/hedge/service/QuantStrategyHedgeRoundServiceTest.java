@@ -264,6 +264,21 @@ class QuantStrategyHedgeRoundServiceTest {
         assertTrue(shortSql.contains("WHEN #{legStatus} = 'OPEN' AND long_leg_status = 'OPEN' THEN 'DEGRADED'"));
     }
     @Test
+    void recoveredUnknownLegsRemainDegradedUntilBothHardStopsAreConfirmed() throws Exception {
+        var recoverLongSql = String.join(" ", QuantStrategyHedgeRoundMapper.class
+            .getDeclaredMethod("recoverLongLegOpen", Long.class, Long.class, Integer.class,
+                java.time.LocalDateTime.class).getAnnotation(Update.class).value());
+        var recoverShortSql = String.join(" ", QuantStrategyHedgeRoundMapper.class
+            .getDeclaredMethod("recoverShortLegOpen", Long.class, Long.class, Integer.class,
+                java.time.LocalDateTime.class).getAnnotation(Update.class).value());
+
+        assertTrue(recoverLongSql.contains("status = 'DEGRADED'"));
+        assertFalse(recoverLongSql.contains("THEN 'OPEN'"));
+        assertTrue(recoverShortSql.contains("status = 'DEGRADED'"));
+        assertFalse(recoverShortSql.contains("THEN 'OPEN'"));
+    }
+
+    @Test
     void duplicateRoundKeyWithIdenticalRequestReturnsExistingRound() {
         var requested = validRound();
         var existing = validRound();
