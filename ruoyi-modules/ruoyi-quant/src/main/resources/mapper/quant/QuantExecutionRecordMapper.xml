@@ -1,6 +1,33 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="org.dromara.quant.execution.mapper.QuantExecutionRecordMapper">
+    <update id="claimReservedOpen" timeout="3"><![CDATA[UPDATE quant_execution_record
+SET claim_token=#{claimToken}, claim_until=#{claimUntil}, updated_at=#{now}
+WHERE id=#{id} AND credential_id=#{credentialId} AND strategy_id=#{strategyId}
+  AND strategy_instance_id=#{instanceId} AND operation_type='OPEN'
+  AND symbol=#{symbol} AND target_quantity=#{targetQuantity}
+  AND idempotency_key=#{idempotencyKey} AND client_order_id=#{clientOrderId}
+  AND execution_status='RESERVED' AND exchange_order_id IS NULL
+  AND (exchange_order_status IS NULL OR exchange_order_status='')
+  AND (claim_token IS NULL OR claim_until IS NULL OR claim_until <= #{now})]]></update>
+    <update id="promoteReservedOpen" timeout="3"><![CDATA[UPDATE quant_execution_record
+SET execution_status='PENDING', claim_token=NULL, claim_until=NULL, updated_at=#{now}
+WHERE id=#{id} AND credential_id=#{credentialId} AND strategy_id=#{strategyId}
+  AND strategy_instance_id=#{instanceId} AND operation_type='OPEN'
+  AND symbol=#{symbol} AND target_quantity=#{targetQuantity}
+  AND idempotency_key=#{idempotencyKey} AND client_order_id=#{clientOrderId}
+  AND execution_status='RESERVED' AND claim_token=#{claimToken}
+  AND claim_until > #{now} AND exchange_order_id IS NULL
+  AND (exchange_order_status IS NULL OR exchange_order_status='')]]></update>
+    <update id="failReservedOpen" timeout="3"><![CDATA[UPDATE quant_execution_record
+SET execution_status='FAILED', error_message=#{message}, claim_token=NULL, claim_until=NULL, updated_at=#{now}
+WHERE id=#{id} AND credential_id=#{credentialId} AND strategy_id=#{strategyId}
+  AND strategy_instance_id=#{instanceId} AND operation_type='OPEN'
+  AND symbol=#{symbol} AND target_quantity=#{targetQuantity}
+  AND idempotency_key=#{idempotencyKey} AND client_order_id=#{clientOrderId}
+  AND execution_status='RESERVED' AND claim_token=#{claimToken}
+  AND claim_until > #{now} AND exchange_order_id IS NULL
+  AND (exchange_order_status IS NULL OR exchange_order_status='')]]></update>
     <update id="claimReservedManualClose" timeout="3"><![CDATA[UPDATE quant_execution_record
 SET claim_token=#{claimToken}, claim_until=#{claimUntil}, updated_at=#{now}
 WHERE id=#{id} AND credential_id=#{credentialId} AND strategy_id=#{strategyId}

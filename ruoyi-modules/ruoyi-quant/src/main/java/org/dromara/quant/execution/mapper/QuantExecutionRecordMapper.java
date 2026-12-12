@@ -37,6 +37,26 @@ public interface QuantExecutionRecordMapper extends BaseMapperPlus<QuantExecutio
         """)
     java.util.List<QuantExecutionRecord> findUnresolvedByStrategyInstance(@Param("instanceId") Long instanceId);
 
+    int claimReservedOpen(@Param("id") Long id, @Param("credentialId") Long credentialId,
+                          @Param("strategyId") Long strategyId, @Param("instanceId") Long instanceId,
+                          @Param("symbol") String symbol, @Param("targetQuantity") java.math.BigDecimal targetQuantity,
+                          @Param("idempotencyKey") String idempotencyKey, @Param("clientOrderId") String clientOrderId,
+                          @Param("claimToken") String claimToken, @Param("now") LocalDateTime now,
+                          @Param("claimUntil") LocalDateTime claimUntil);
+
+    int promoteReservedOpen(@Param("id") Long id, @Param("credentialId") Long credentialId,
+                            @Param("strategyId") Long strategyId, @Param("instanceId") Long instanceId,
+                            @Param("symbol") String symbol, @Param("targetQuantity") java.math.BigDecimal targetQuantity,
+                            @Param("idempotencyKey") String idempotencyKey, @Param("clientOrderId") String clientOrderId,
+                            @Param("claimToken") String claimToken, @Param("now") LocalDateTime now);
+
+    int failReservedOpen(@Param("id") Long id, @Param("credentialId") Long credentialId,
+                         @Param("strategyId") Long strategyId, @Param("instanceId") Long instanceId,
+                         @Param("symbol") String symbol, @Param("targetQuantity") java.math.BigDecimal targetQuantity,
+                         @Param("idempotencyKey") String idempotencyKey, @Param("clientOrderId") String clientOrderId,
+                         @Param("claimToken") String claimToken, @Param("message") String message,
+                         @Param("now") LocalDateTime now);
+
     int claimReservedManualClose(@Param("id") Long id, @Param("credentialId") Long credentialId, @Param("strategyId") Long strategyId,
                                  @Param("instanceId") Long instanceId, @Param("symbol") String symbol,
                                  @Param("positionId") Long positionId, @Param("positionCycleKey") String positionCycleKey,

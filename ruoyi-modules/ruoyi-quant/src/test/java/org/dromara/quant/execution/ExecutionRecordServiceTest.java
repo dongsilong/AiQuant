@@ -396,6 +396,92 @@ class ExecutionRecordServiceTest {
         verifyNoInteractions(mapper);
     }
 
+    @Test
+    void createsReservedOpenWithExactIdentityAndQuantity() {
+        when(mapper.insert(any(QuantExecutionRecord.class))).thenAnswer(invocation -> {
+            QuantExecutionRecord record = invocation.getArgument(0);
+            record.setId(91L);
+            return 1;
+        });
+
+        QuantExecutionRecord record = service.tryCreateReservedOpen(2L, 4L, 3L, "BTCUSDT",
+            new java.math.BigDecimal("0.25"), "open-long-key", "open-long-client");
+
+        assertEquals(91L, record.getId());
+        assertEquals("OPEN", record.getOperationType());
+        assertEquals("RESERVED", record.getExecutionStatus());
+        assertEquals(new java.math.BigDecimal("0.25"), record.getTargetQuantity());
+        assertEquals("open-long-key", record.getIdempotencyKey());
+        assertEquals("open-long-client", record.getClientOrderId());
+        assertNull(record.getPositionId());
+        assertNull(record.getPositionCycleKey());
+    }
+
+    @Test
+    void rejectsIncompleteReservedOpenBeforeInsert() {
+        assertThrows(IllegalArgumentException.class, () -> service.tryCreateReservedOpen(
+            2L, 4L, 3L, "BTCUSDT", java.math.BigDecimal.ZERO, "key", "client"));
+        verifyNoInteractions(mapper);
+    }
+
+    @Test
+    void claimsAndPromotesReservedOpenOnlyWithExactLiveClaim() {
+        QuantExecutionRecord record = new QuantExecutionRecord();
+        record.setId(91L);
+        record.setCredentialId(2L);
+        record.setStrategyId(4L);
+        record.setStrategyInstanceId(3L);
+        record.setOperationType("OPEN");
+        record.setSymbol("BTCUSDT");
+        record.setTargetQuantity(new java.math.BigDecimal("0.25"));
+        record.setIdempotencyKey("open-key");
+        record.setClientOrderId("open-client");
+        record.setExecutionStatus("RESERVED");
+        LocalDateTime now = LocalDateTime.of(2026, 12, 12, 3, 0);
+        LocalDateTime until = now.plusSeconds(30);
+        when(mapper.claimReservedOpen(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()))
+            .thenReturn(1);
+        when(mapper.promoteReservedOpen(any(), any(), any(), any(), any(), any(), any(), any(), any(), any()))
+            .thenReturn(1);
+
+        assertTrue(service.claimReservedOpen(record, "claim-open", now, until));
+        assertEquals("claim-open", record.getClaimToken());
+        assertTrue(service.promoteReservedOpen(record, "claim-open", now.plusSeconds(1)));
+
+        assertEquals("PENDING", record.getExecutionStatus());
+        assertNull(record.getClaimToken());
+        assertNull(record.getClaimUntil());
+        verify(mapper).claimReservedOpen(eq(91L), eq(2L), eq(4L), eq(3L), eq("BTCUSDT"),
+            eq(new java.math.BigDecimal("0.25")), eq("open-key"), eq("open-client"),
+            eq("claim-open"), eq(now), eq(until));
+        verify(mapper).promoteReservedOpen(eq(91L), eq(2L), eq(4L), eq(3L), eq("BTCUSDT"),
+            eq(new java.math.BigDecimal("0.25")), eq("open-key"), eq("open-client"),
+            eq("claim-open"), eq(now.plusSeconds(1)));
+    }
+
+    @Test
+    void refusesExpiredOrMismatchedReservedOpenClaim() {
+        QuantExecutionRecord record = new QuantExecutionRecord();
+        record.setId(91L);
+        record.setCredentialId(2L);
+        record.setStrategyId(4L);
+        record.setStrategyInstanceId(3L);
+        record.setOperationType("OPEN");
+        record.setSymbol("BTCUSDT");
+        record.setTargetQuantity(new java.math.BigDecimal("0.25"));
+        record.setIdempotencyKey("open-key");
+        record.setClientOrderId("open-client");
+        record.setExecutionStatus("RESERVED");
+        LocalDateTime now = LocalDateTime.of(2026, 12, 12, 3, 0);
+        record.setClaimToken("claim-open");
+        record.setClaimUntil(now);
+
+        assertFalse(service.promoteReservedOpen(record, "wrong", now));
+        assertFalse(service.promoteReservedOpen(record, "claim-open", now));
+        assertFalse(service.claimReservedOpen(record, "claim-open", now, now.plusSeconds(30)));
+        verifyNoInteractions(mapper);
+    }
+
     private QuantExecutionRecord closeRecord() {
         QuantExecutionRecord record = new QuantExecutionRecord();
         record.setId(1L);

@@ -103,6 +103,115 @@ public class ExecutionRecordService {
     }
 
     /**
+     * 创建双向策略 OPEN 预留。方向由双向轮次身份绑定；执行账本保存精确数量和订单身份。
+     * 必须由调用方在双腿共同事务内调用。
+     */
+    public QuantExecutionRecord tryCreateReservedOpen(Long credentialId, Long strategyId, Long strategyInstanceId,
+                                                       String symbol, java.math.BigDecimal targetQuantity,
+                                                       String idempotencyKey, String clientOrderId) {
+        if (credentialId == null || strategyId == null || strategyInstanceId == null
+            || symbol == null || symbol.isBlank() || targetQuantity == null || targetQuantity.signum() <= 0
+            || idempotencyKey == null || idempotencyKey.isBlank()
+            || clientOrderId == null || clientOrderId.isBlank()) {
+            throw new IllegalArgumentException("双向 OPEN 预留身份不完整");
+        }
+        QuantExecutionRecord entity = new QuantExecutionRecord();
+        entity.setCredentialId(credentialId);
+        entity.setStrategyId(strategyId);
+        entity.setStrategyInstanceId(strategyInstanceId);
+        entity.setOperationType("OPEN");
+        entity.setSymbol(symbol);
+        entity.setTargetQuantity(targetQuantity);
+        entity.setIdempotencyKey(idempotencyKey);
+        entity.setClientOrderId(clientOrderId);
+        entity.setExecutionStatus("RESERVED");
+        entity.setCreatedAt(LocalDateTime.now(ZoneOffset.UTC));
+        entity.setUpdatedAt(entity.getCreatedAt());
+        entity.setRecoveryAttempts(0);
+        entity.setPaperSettled(false);
+        try {
+            mapper.insert(entity);
+            return entity;
+        } catch (DuplicateKeyException ex) {
+            return null;
+        }
+    }
+
+    /** 原子领取尚未派发的双向 OPEN 预留；只写入消费租约，不触达交易所。 */
+    public boolean claimReservedOpen(QuantExecutionRecord record, String claimToken,
+                                     LocalDateTime now, LocalDateTime claimUntil) {
+        if (record == null || record.getId() == null || record.getCredentialId() == null
+            || record.getStrategyId() == null || record.getStrategyInstanceId() == null
+            || record.getSymbol() == null || record.getTargetQuantity() == null
+            || record.getTargetQuantity().signum() <= 0 || record.getIdempotencyKey() == null
+            || record.getClientOrderId() == null || !"OPEN".equalsIgnoreCase(record.getOperationType())
+            || !"RESERVED".equalsIgnoreCase(record.getExecutionStatus())
+            || claimToken == null || claimToken.isBlank() || now == null || claimUntil == null
+            || !claimUntil.isAfter(now)) {
+            return false;
+        }
+        if (mapper.claimReservedOpen(record.getId(), record.getCredentialId(), record.getStrategyId(),
+            record.getStrategyInstanceId(), record.getSymbol(), record.getTargetQuantity(),
+            record.getIdempotencyKey(), record.getClientOrderId(), claimToken, now, claimUntil) != 1) {
+            return false;
+        }
+        record.setClaimToken(claimToken);
+        record.setClaimUntil(claimUntil);
+        return true;
+    }
+
+    /** 将已领取的双向 OPEN 预留升级为 PENDING；调用方必须在首次外部派发前执行。 */
+    public boolean promoteReservedOpen(QuantExecutionRecord record, String claimToken, LocalDateTime now) {
+        if (record == null || record.getId() == null || record.getCredentialId() == null
+            || record.getStrategyId() == null || record.getStrategyInstanceId() == null
+            || record.getSymbol() == null || record.getTargetQuantity() == null
+            || record.getTargetQuantity().signum() <= 0 || record.getIdempotencyKey() == null
+            || record.getClientOrderId() == null || !"OPEN".equalsIgnoreCase(record.getOperationType())
+            || !"RESERVED".equalsIgnoreCase(record.getExecutionStatus())
+            || claimToken == null || claimToken.isBlank() || !claimToken.equals(record.getClaimToken())
+            || now == null || record.getClaimUntil() == null || !record.getClaimUntil().isAfter(now)) {
+            return false;
+        }
+        if (mapper.promoteReservedOpen(record.getId(), record.getCredentialId(), record.getStrategyId(),
+            record.getStrategyInstanceId(), record.getSymbol(), record.getTargetQuantity(),
+            record.getIdempotencyKey(), record.getClientOrderId(), claimToken, now) != 1) {
+            return false;
+        }
+        record.setExecutionStatus("PENDING");
+        record.setClaimToken(null);
+        record.setClaimUntil(null);
+        record.setUpdatedAt(now);
+        return true;
+    }
+
+    /** 在外部派发边界之前终止当前领取者持有的 OPEN RESERVED；不允许终止已升级记录。 */
+    public boolean failReservedOpen(QuantExecutionRecord record, String claimToken, String message) {
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
+        if (record == null || record.getId() == null || record.getCredentialId() == null
+            || record.getStrategyId() == null || record.getStrategyInstanceId() == null
+            || record.getSymbol() == null || record.getTargetQuantity() == null
+            || record.getTargetQuantity().signum() <= 0 || record.getIdempotencyKey() == null
+            || record.getClientOrderId() == null || !"OPEN".equalsIgnoreCase(record.getOperationType())
+            || !"RESERVED".equalsIgnoreCase(record.getExecutionStatus())
+            || claimToken == null || !claimToken.equals(record.getClaimToken())
+            || record.getClaimUntil() == null || !record.getClaimUntil().isAfter(now)) {
+            return false;
+        }
+        String reason = message == null || message.isBlank() ? "双向 OPEN 派发前核验失败，命令未发送" : message;
+        if (mapper.failReservedOpen(record.getId(), record.getCredentialId(), record.getStrategyId(),
+            record.getStrategyInstanceId(), record.getSymbol(), record.getTargetQuantity(),
+            record.getIdempotencyKey(), record.getClientOrderId(), claimToken, reason, now) != 1) {
+            return false;
+        }
+        record.setExecutionStatus("FAILED");
+        record.setErrorMessage(reason);
+        record.setClaimToken(null);
+        record.setClaimUntil(null);
+        record.setUpdatedAt(now);
+        return true;
+    }
+
+    /**
      * 原子领取尚未派发的策略人工平仓命令。
      * 该领取只写入短期消费租约，不改变 RESERVED 状态，也不会触发交易所请求。
      */
