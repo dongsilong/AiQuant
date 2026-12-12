@@ -699,15 +699,18 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
      */
     @Override
     public void refreshCredentialVersions() {
-        Map<Long, DualHedgeRuntime> runtimeSnapshot;
+        Map<Long, RuntimeCredentialSnapshot> runtimeSnapshot;
         synchronized (this) {
             if (runtimes.isEmpty()) {
                 return;
             }
-            runtimeSnapshot = new HashMap<>(runtimes);
+            runtimeSnapshot = new HashMap<>();
+            runtimes.forEach((instanceId, runtime) -> runtimeSnapshot.put(instanceId,
+                new RuntimeCredentialSnapshot(runtime, runtime.credential.getId(),
+                    runtime.credential.getCredentialRuntimeVersion())));
         }
         Set<Long> credentialIds = runtimeSnapshot.values().stream()
-            .map(runtime -> runtime.credential.getId()).collect(java.util.stream.Collectors.toSet());
+            .map(RuntimeCredentialSnapshot::credentialId).collect(java.util.stream.Collectors.toSet());
         List<QuantCredential> credentials = credentialMapper.selectList(new LambdaQueryWrapper<QuantCredential>()
             .select(QuantCredential::getId, QuantCredential::getCredentialRuntimeVersion, QuantCredential::getStatus)
             .in(QuantCredential::getId, credentialIds));
@@ -717,11 +720,17 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
         try {
             List<DualHedgeRuntime> closing = new ArrayList<>();
             synchronized (this) {
-                for (Map.Entry<Long, DualHedgeRuntime> entry : runtimeSnapshot.entrySet()) {
-                    DualHedgeRuntime runtime = entry.getValue();
-                    QuantCredential latest = latestById.get(runtime.credential.getId());
+                for (Map.Entry<Long, RuntimeCredentialSnapshot> entry : runtimeSnapshot.entrySet()) {
+                    RuntimeCredentialSnapshot snapshot = entry.getValue();
+                    DualHedgeRuntime runtime = snapshot.runtime();
+                    if (runtimes.get(entry.getKey()) != runtime
+                        || !Objects.equals(runtime.credential.getId(), snapshot.credentialId())
+                        || !Objects.equals(runtime.credential.getCredentialRuntimeVersion(), snapshot.credentialRuntimeVersion())) {
+                        continue;
+                    }
+                    QuantCredential latest = latestById.get(snapshot.credentialId());
                     if (latest == null || !"0".equals(latest.getStatus())
-                        || !Objects.equals(latest.getCredentialRuntimeVersion(), runtime.credential.getCredentialRuntimeVersion())) {
+                        || !Objects.equals(latest.getCredentialRuntimeVersion(), snapshot.credentialRuntimeVersion())) {
                         if (runtimes.remove(entry.getKey(), runtime)) {
                             runtime.closed = true;
                             closing.add(runtime);
@@ -925,6 +934,10 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
     public void destroy() {
         stopAll();
         leaseRenewalExecutor.shutdownNow();
+    }
+
+    private record RuntimeCredentialSnapshot(DualHedgeRuntime runtime, Long credentialId,
+                                             Long credentialRuntimeVersion) {
     }
 
     private static final class DualHedgeRuntime {
