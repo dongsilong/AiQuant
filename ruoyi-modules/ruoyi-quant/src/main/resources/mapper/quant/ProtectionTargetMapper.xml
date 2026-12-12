@@ -31,7 +31,9 @@ SET current_order_id=#{currentId},pending_order_id=NULL,step_index=#{stepIndex},
     order_type=#{orderType},updated_at=UTC_TIMESTAMP()
 WHERE target_key=#{key} AND owner_token=#{owner} AND lease_until>CURRENT_TIMESTAMP
   AND target_version=#{version}
-  AND (pending_order_id=#{currentId} OR (pending_order_id IS NULL AND current_order_id=#{currentId}))]]></update>
+  AND (pending_order_id=#{currentId}
+       OR (pending_order_id IS NULL AND (current_order_id=#{currentId}
+           OR (current_order_id IS NULL AND #{version}=0))))]]></update>
     <update id="clearPending" timeout="3"><![CDATA[UPDATE quant_protection_target SET pending_order_id=NULL,updated_at=UTC_TIMESTAMP()
 WHERE target_key=#{key} AND owner_token=#{owner} AND lease_until>CURRENT_TIMESTAMP]]></update>
     <update id="clearPrevious" timeout="3"><![CDATA[UPDATE quant_protection_target SET previous_order_id=NULL,updated_at=UTC_TIMESTAMP()
