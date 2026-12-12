@@ -661,7 +661,6 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
         }
         // closeRuntime 会等待在途行情处理并操作租约；不能持有服务级生命周期监视器。
         closing.forEach(this::closeRuntime);
-    }
         } finally {
             unlockAllLifecycleStripes();
         }
@@ -690,7 +689,6 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
             }
         }
         closing.forEach(this::closeRuntime);
-    }
         } finally {
             unlockAllLifecycleStripes();
         }
@@ -732,7 +730,6 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
             }
         }
         closing.forEach(this::closeRuntime);
-    }
         } finally {
             unlockAllLifecycleStripes();
         }
