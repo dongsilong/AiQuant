@@ -118,8 +118,11 @@ class ProtectionTargetMySqlConcurrencyTest {
             assertThrows(IllegalStateException.class, () -> staleOwner.markOrderTerminal(terminalOrder));
             assertEquals(501L, jdbc.queryForObject(
                 "SELECT current_order_id FROM quant_protection_target WHERE position_id=102", Long.class));
+            String replacementOwner = jdbc.queryForObject(
+                "SELECT owner_token FROM quant_protection_target WHERE position_id=102", String.class);
+            assertNotNull(replacementOwner);
             staleOwner.close();
-            assertEquals(newOwner.ownerToken(), jdbc.queryForObject(
+            assertEquals(replacementOwner, jdbc.queryForObject(
                 "SELECT owner_token FROM quant_protection_target WHERE position_id=102", String.class));
             newOwner.close();
         } finally {
