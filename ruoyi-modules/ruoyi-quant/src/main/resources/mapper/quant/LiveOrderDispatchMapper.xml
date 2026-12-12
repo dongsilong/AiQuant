@@ -81,15 +81,15 @@ WHERE credential_id=#{credentialId} AND symbol=#{symbol}
   AND EXISTS (
       SELECT 1 FROM quant_strategy_runtime_lease l
       WHERE l.credential_id=#{credentialId} AND l.symbol=#{symbol}
-        AND l.instance_id=#{instanceId} AND l.lease_epoch=#{epoch}
-        AND l.lease_until>NOW() AND l.owner_token IS NOT NULL
+        AND l.instance_id=#{instanceId} AND l.lease_type='TRADE' AND l.scope_strategy_id=0
+        AND l.lease_epoch=#{epoch} AND l.lease_until>NOW() AND l.owner_token IS NOT NULL
   )]]></update>
     <select id="validStrategyLeaseCount" resultType="long" timeout="3"><![CDATA[
 SELECT COUNT(*)
 FROM quant_strategy_runtime_lease
 WHERE credential_id=#{credentialId} AND symbol=#{symbol}
-  AND instance_id=#{instanceId} AND lease_epoch=#{epoch}
-  AND lease_until>NOW() AND owner_token IS NOT NULL
+  AND instance_id=#{instanceId} AND lease_type='TRADE' AND scope_strategy_id=0
+  AND lease_epoch=#{epoch} AND lease_until>NOW() AND owner_token IS NOT NULL
 ]]></select>
     <insert id="insertTicket" timeout="3"><![CDATA[INSERT INTO quant_order_dispatch_ticket
   (credential_id, symbol, idempotency_key, operation_type, client_order_id,

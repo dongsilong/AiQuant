@@ -86,8 +86,9 @@ public class LiveOrderDispatcherTest {
         jdbc.execute("""
             CREATE TABLE quant_strategy_runtime_lease (
               instance_id BIGINT NOT NULL, credential_id BIGINT NOT NULL, symbol VARCHAR(32) NOT NULL,
+              lease_type VARCHAR(16) NOT NULL, scope_strategy_id BIGINT NOT NULL,
               owner_token VARCHAR(80), lease_epoch BIGINT, lease_until TIMESTAMP,
-              PRIMARY KEY(credential_id,symbol))
+              PRIMARY KEY(credential_id,symbol,lease_type,scope_strategy_id))
             """);
         var config = new Configuration();
         config.addMapper(LiveOrderDispatchMapper.class);
@@ -260,6 +261,28 @@ public class LiveOrderDispatcherTest {
     }
 
     @Test
+    void computeLeaseCannotAuthorizeLiveStrategyDispatch() throws Exception {
+        var f = fixture();
+        f.jdbc().update("""
+            INSERT INTO quant_strategy_runtime_lease
+            (instance_id,credential_id,symbol,lease_type,scope_strategy_id,owner_token,lease_epoch,lease_until)
+            VALUES (7,1,'BTCUSDT','COMPUTE',9,'compute-owner',1,TIMESTAMPADD(MINUTE,5,CURRENT_TIMESTAMP))
+            """);
+        f.mapper().ensureGuard(1L, "BTCUSDT");
+
+        assertEquals(0, f.mapper().claimWithLease(1L, "BTCUSDT", "compute-only", 7L, 1L));
+        assertEquals(0L, f.mapper().validStrategyLeaseCount(1L, "BTCUSDT", 7L, 1L));
+
+        f.jdbc().update("""
+            INSERT INTO quant_strategy_runtime_lease
+            (instance_id,credential_id,symbol,lease_type,scope_strategy_id,owner_token,lease_epoch,lease_until)
+            VALUES (7,1,'BTCUSDT','TRADE',0,'trade-owner',2,TIMESTAMPADD(MINUTE,5,CURRENT_TIMESTAMP))
+            """);
+        assertEquals(1L, f.mapper().validStrategyLeaseCount(1L, "BTCUSDT", 7L, 2L));
+        assertEquals(1, f.mapper().claimWithLease(1L, "BTCUSDT", "trade-authorized", 7L, 2L));
+    }
+
+    @Test
     void strategyDispatchReportsExpiredLeaseSeparatelyFromOccupiedAccountSymbolSlot() throws Exception {
         var f = fixture();
         var expired = assertThrows(LiveOrderDispatcher.DispatchBlockedException.class,
@@ -425,8 +448,8 @@ public class LiveOrderDispatcherTest {
         var f = fixture();
         f.jdbc().update("""
             INSERT INTO quant_strategy_runtime_lease
-            (instance_id,credential_id,symbol,owner_token,lease_epoch,lease_until)
-            VALUES (7,1,'BTCUSDT','owner',3,TIMESTAMPADD(MINUTE,5,CURRENT_TIMESTAMP))
+            (instance_id,credential_id,symbol,lease_type,scope_strategy_id,owner_token,lease_epoch,lease_until)
+            VALUES (7,1,'BTCUSDT','TRADE',0,'owner',3,TIMESTAMPADD(MINUTE,5,CURRENT_TIMESTAMP))
             """);
         var ticket = f.first().begin(1L, "BTCUSDT", "close-unknown", "CLOSE", "cid-close", 7L, 3L);
         f.first().unknown(ticket);
@@ -461,8 +484,8 @@ public class LiveOrderDispatcherTest {
         var f = fixture();
         f.jdbc().update("""
             INSERT INTO quant_strategy_runtime_lease
-            (instance_id,credential_id,symbol,owner_token,lease_epoch,lease_until)
-            VALUES (7,1,'BTCUSDT','owner',3,TIMESTAMPADD(MINUTE,5,CURRENT_TIMESTAMP))
+            (instance_id,credential_id,symbol,lease_type,scope_strategy_id,owner_token,lease_epoch,lease_until)
+            VALUES (7,1,'BTCUSDT','TRADE',0,'owner',3,TIMESTAMPADD(MINUTE,5,CURRENT_TIMESTAMP))
             """);
         var ticket = f.first().begin(1L, "BTCUSDT", "close-finalize-fail", "CLOSE", "cid-close-fail", 7L, 3L);
         f.first().unknown(ticket);
@@ -491,8 +514,8 @@ public class LiveOrderDispatcherTest {
         var f = fixture();
         f.jdbc().update("""
             INSERT INTO quant_strategy_runtime_lease
-            (instance_id,credential_id,symbol,owner_token,lease_epoch,lease_until)
-            VALUES (7,1,'BTCUSDT','owner',3,TIMESTAMPADD(MINUTE,5,CURRENT_TIMESTAMP))
+            (instance_id,credential_id,symbol,lease_type,scope_strategy_id,owner_token,lease_epoch,lease_until)
+            VALUES (7,1,'BTCUSDT','TRADE',0,'owner',3,TIMESTAMPADD(MINUTE,5,CURRENT_TIMESTAMP))
             """);
         var ticket = f.first().begin(1L, "BTCUSDT", "close-concurrent", "CLOSE", "cid-close-concurrent", 7L, 3L);
         f.first().unknown(ticket);
