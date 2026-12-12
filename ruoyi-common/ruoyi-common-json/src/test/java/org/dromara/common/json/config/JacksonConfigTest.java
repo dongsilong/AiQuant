@@ -23,7 +23,10 @@ class JacksonConfigTest {
         JsonMapper mapper = configuredMapper();
 
         assertEquals("9007199254740991", mapper.writeValueAsString(9_007_199_254_740_991L));
+        assertEquals("-9007199254740991", mapper.writeValueAsString(-9_007_199_254_740_991L));
         assertEquals("\"9007199254740992\"", mapper.writeValueAsString(9_007_199_254_740_992L));
+        assertEquals("\"-9007199254740992\"", mapper.writeValueAsString(-9_007_199_254_740_992L));
+        assertEquals("\"-9223372036854775808\"", mapper.writeValueAsString(Long.MIN_VALUE));
         assertEquals("\"1234567890.123456789\"",
             mapper.writeValueAsString(new BigDecimal("1234567890.123456789")));
         assertEquals("\"23.0546822307066408\"",
