@@ -81,6 +81,33 @@ class UnifiedTradeExecutionServiceTest {
     }
 
     @Test
+    void staleComputeEpochAfterPreparationPreventsExchangeOrder() {
+        var gateway = mock(ExchangeGateway.class);
+        var records = mock(ExecutionRecordService.class);
+        when(records.tryCreatePending(any(), any(), any(), any(), any(), any(), any())).thenReturn(new QuantExecutionRecord());
+        var rule = new ExchangeGateway.SymbolRule("BTCUSDT", "USDT", 2, 0, new BigDecimal("0.01"), BigDecimal.ONE,
+            BigDecimal.ONE, BigDecimal.ONE, "TRADING");
+        when(gateway.queryTradingRule(any(), any())).thenReturn(rule);
+        var runtimeLease = validLease();
+        when(runtimeLease.requireCurrentComputeEpoch(3L, 2L, 1L, "BTCUSDT", 7L)).thenReturn(5L, 4L);
+        var service = new UnifiedTradeExecutionService(gateway, mock(LiveTradingGate.class), records, mock(OrderLedgerService.class),
+            mock(org.dromara.quant.risk.OpenCapacityService.class), mock(org.dromara.quant.market.AccountPositionCache.class),
+            balanceCache(), preparation(gateway));
+        service.setRuntimeLease(runtimeLease);
+
+        var command = new OpenPositionCommand(1L, 2L, 3L, new ExchangeGateway.Credential("key", "secret", "HMAC", "TESTNET"),
+            "BTCUSDT", "BUY", "MARKET", BigDecimal.ONE, BigDecimal.TEN, "LONG", "stale-compute-epoch", "TESTNET", rule,
+            1, "ISOLATED", new ExecutionSafetyContext(true, true, true, true, true, true, true, true),
+            BigDecimal.TEN, null, null, 7L, 5L);
+
+        assertThrows(IllegalStateException.class, () -> service.open(command));
+
+        verify(runtimeLease, times(2)).requireCurrentComputeEpoch(3L, 2L, 1L, "BTCUSDT", 7L);
+        verify(gateway, never()).placeOrder(any());
+        verify(records).failed(any(), contains("COMPUTE"));
+    }
+
+    @Test
     void closeIdempotencyRejectsDifferentPositionCycleIdentity() {
         var gateway = mock(ExchangeGateway.class);
         var records = mock(ExecutionRecordService.class);

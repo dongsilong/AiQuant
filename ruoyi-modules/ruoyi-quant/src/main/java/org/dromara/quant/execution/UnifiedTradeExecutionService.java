@@ -169,6 +169,10 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
      */
     @Override
     public ExecutionResult open(OpenPositionCommand command) {
+        if (command.computeEpoch() != null && (command.computeEpoch() <= 0 || command.strategyId() == null
+            || command.strategyInstanceId() == null)) {
+            throw new IllegalArgumentException("双租约开仓命令缺少有效策略身份或 COMPUTE epoch");
+        }
         var prepared = new java.util.concurrent.atomic.AtomicReference<TradingPreparationService.Prepared>();
         int leverage = command.leverage() == null ? 1 : command.leverage();
         return execute("OPEN", command.credentialId(), command.strategyId(), command.strategyInstanceId(), command.credentialRuntimeVersion(), command.credential(), command.symbol(), command.idempotencyKey(),
@@ -435,6 +439,7 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
         BigDecimal openNotional = null;
         Long livePositionGeneration = null;
         Long preparationEpoch = null;
+        Long computePreparationEpoch = openCommand == null ? null : openCommand.computeEpoch();
         Long accountLeaseEpoch = null;
         try {
             if (openCommand != null) {
@@ -463,6 +468,13 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
                     throw new IllegalStateException("策略执行缺少运行租约验证器");
                 }
                 preparationEpoch = verifier.requireCurrentEpoch(strategyInstanceId, credentialId, symbol, credentialRuntimeVersion);
+                if (computePreparationEpoch != null) {
+                    long currentComputeEpoch = verifier.requireCurrentComputeEpoch(strategyInstanceId, strategyId, credentialId, symbol,
+                        credentialRuntimeVersion);
+                    if (currentComputeEpoch != computePreparationEpoch.longValue()) {
+                        throw new IllegalStateException("策略 COMPUTE 租约代次与开仓信号不匹配，拒绝旧任务派发");
+                    }
+                }
             }
             if ("LIVE".equalsIgnoreCase(runMode) && strategyInstanceId != null && openCommand != null) {
                 var verifier = liveUserStreamLease;
@@ -516,8 +528,12 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
                 if ("LIVE".equalsIgnoreCase(runMode)) {
                     if (strategyId != null && strategyInstanceId != null && java.util.Set.of("LONG", "SHORT", "BOTH").contains(request.positionSide() == null ? "" :
                         request.positionSide().toUpperCase(java.util.Locale.ROOT))) {
-                        dispatchTicket = requireLiveDispatcher().beginStrategy(credentialId, symbol, idempotencyKey, operationType, request.clientOrderId(), strategyId,
-                            strategyInstanceId, preparationEpoch, request.positionSide().toUpperCase(java.util.Locale.ROOT), request.side().toUpperCase(java.util.Locale.ROOT));
+                        dispatchTicket = computePreparationEpoch == null
+                            ? requireLiveDispatcher().beginStrategy(credentialId, symbol, idempotencyKey, operationType, request.clientOrderId(), strategyId,
+                                strategyInstanceId, preparationEpoch, request.positionSide().toUpperCase(java.util.Locale.ROOT), request.side().toUpperCase(java.util.Locale.ROOT))
+                            : requireLiveDispatcher().beginStrategyWithLeases(credentialId, symbol, idempotencyKey, operationType, request.clientOrderId(),
+                                strategyId, strategyInstanceId, preparationEpoch, computePreparationEpoch,
+                                request.positionSide().toUpperCase(java.util.Locale.ROOT), request.side().toUpperCase(java.util.Locale.ROOT));
                     } else {
                         dispatchTicket = requireLiveDispatcher().begin(credentialId, symbol, idempotencyKey, operationType, request.clientOrderId(), strategyInstanceId,
                             preparationEpoch);
@@ -530,6 +546,11 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
                         try {
                             if (runtimeLease.requireCurrentEpoch(strategyInstanceId, credentialId, symbol, credentialRuntimeVersion) != preparationEpoch.longValue()) {
                                 throw new IllegalStateException("LIVE 订单调度等待期间租约代次变化，拒绝旧节点下单");
+                            }
+                            if (computePreparationEpoch != null
+                                && runtimeLease.requireCurrentComputeEpoch(strategyInstanceId, strategyId, credentialId, symbol, credentialRuntimeVersion)
+                                    != computePreparationEpoch.longValue()) {
+                                throw new IllegalStateException("LIVE 订单调度等待期间 COMPUTE 租约代次变化，拒绝旧节点下单");
                             }
                         } catch (RuntimeException stale) {
                             try {
@@ -559,6 +580,11 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
                 if (preparationEpoch != null
                     && runtimeLease.requireCurrentEpoch(strategyInstanceId, credentialId, symbol, credentialRuntimeVersion) != preparationEpoch.longValue()) {
                     throw new IllegalStateException("策略运行租约代次在最终派发前变化，拒绝旧节点下单");
+                }
+                if (computePreparationEpoch != null
+                    && runtimeLease.requireCurrentComputeEpoch(strategyInstanceId, strategyId, credentialId, symbol, credentialRuntimeVersion)
+                        != computePreparationEpoch.longValue()) {
+                    throw new IllegalStateException("策略 COMPUTE 租约代次在最终派发前变化，拒绝旧节点下单");
                 }
                 if ("LIVE".equalsIgnoreCase(runMode)) {
                     recheckLiveBeforeDispatch(operationType, credentialId, symbol, idempotencyKey, safety, rule, openNotional);

@@ -29,16 +29,24 @@ import java.math.BigDecimal;
 public record OpenPositionCommand(Long credentialId, Long strategyId, Long strategyInstanceId, ExchangeGateway.Credential credential, String symbol, String side, String type,
                                   BigDecimal quantity, BigDecimal price, String positionSide, String idempotencyKey, String runMode, ExchangeGateway.SymbolRule symbolRule,
                                   Integer leverage, String marginMode, ExecutionSafetyContext safety, BigDecimal notional, java.time.Instant validUntil,
-                                  java.time.Instant signalEventTime, Long credentialRuntimeVersion) {
+                                  java.time.Instant signalEventTime, Long credentialRuntimeVersion, Long computeEpoch) {
     /**
      * 兼容原有完整命令构造方式。
      */
     public OpenPositionCommand(Long credentialId, Long strategyId, Long strategyInstanceId, ExchangeGateway.Credential credential, String symbol, String side, String type,
                                BigDecimal quantity, BigDecimal price, String positionSide, String idempotencyKey, String runMode, ExchangeGateway.SymbolRule symbolRule,
                                Integer leverage, String marginMode, ExecutionSafetyContext safety, BigDecimal notional, java.time.Instant validUntil,
+                               java.time.Instant signalEventTime, Long credentialRuntimeVersion) {
+        this(credentialId, strategyId, strategyInstanceId, credential, symbol, side, type, quantity, price, positionSide, idempotencyKey, runMode, symbolRule, leverage,
+            marginMode, safety, notional, validUntil, signalEventTime, credentialRuntimeVersion, null);
+    }
+
+    public OpenPositionCommand(Long credentialId, Long strategyId, Long strategyInstanceId, ExchangeGateway.Credential credential, String symbol, String side, String type,
+                               BigDecimal quantity, BigDecimal price, String positionSide, String idempotencyKey, String runMode, ExchangeGateway.SymbolRule symbolRule,
+                               Integer leverage, String marginMode, ExecutionSafetyContext safety, BigDecimal notional, java.time.Instant validUntil,
                                java.time.Instant signalEventTime) {
         this(credentialId, strategyId, strategyInstanceId, credential, symbol, side, type, quantity, price, positionSide, idempotencyKey, runMode, symbolRule, leverage,
-            marginMode, safety, notional, validUntil, signalEventTime, null);
+            marginMode, safety, notional, validUntil, signalEventTime, null, null);
     }
 
     /**

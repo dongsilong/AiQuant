@@ -280,6 +280,17 @@ public class TradeExecutionApplicationService {
     public ExecutionResult openByRuntime(Long credentialId, Long strategyId, Long strategyInstanceId, String symbol, String side, String positionSide, BigDecimal quantity,
                                          BigDecimal price, int leverage, String marginMode, String idempotencyKey, java.time.Instant eventTime,
                                          Long credentialRuntimeVersion) {
+        return openByRuntime(credentialId, strategyId, strategyInstanceId, symbol, side, positionSide, quantity, price, leverage,
+            marginMode, idempotencyKey, eventTime, credentialRuntimeVersion, null);
+    }
+
+    /** 独立策略开仓必须携带实例持有的原始 COMPUTE epoch，不能在派发时重新获取代次。 */
+    public ExecutionResult openByRuntime(Long credentialId, Long strategyId, Long strategyInstanceId, String symbol, String side, String positionSide, BigDecimal quantity,
+                                         BigDecimal price, int leverage, String marginMode, String idempotencyKey, java.time.Instant eventTime,
+                                         Long credentialRuntimeVersion, Long computeEpoch) {
+        if (computeEpoch != null && (computeEpoch <= 0 || strategyId == null || strategyInstanceId == null)) {
+            throw new IllegalArgumentException("独立策略开仓必须提供有效策略实例和 COMPUTE epoch");
+        }
         QuantCredential credential = requireCredential(credentialId);
         QuantSymbol symbolEntity = requireSymbol(symbol);
         ExchangeGateway.Credential exchangeCredential = toCredential(credential);
@@ -293,7 +304,7 @@ public class TradeExecutionApplicationService {
         String resolvedPositionSide = "PAPER".equalsIgnoreCase(credential.getRunMode()) ? normalizePositionSide(exchangeCredential, side, positionSide) : positionSide;
         return executionPort.open(new OpenPositionCommand(credentialId, strategyId, strategyInstanceId, exchangeCredential, symbol, side, "MARKET", quantity, null,
             resolvedPositionSide, idempotencyKey, credential.getRunMode(), symbolRule(symbolEntity), leverage, marginMode, safety(credential, risk, true), notional,
-            eventTime == null ? null : eventTime.plusMillis(Math.max(1, properties.getMarket().getMaxEventAgeMillis())), eventTime, credentialRuntimeVersion));
+            eventTime == null ? null : eventTime.plusMillis(Math.max(1, properties.getMarket().getMaxEventAgeMillis())), eventTime, credentialRuntimeVersion, computeEpoch));
     }
 
     /**
