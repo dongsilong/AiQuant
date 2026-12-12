@@ -56,6 +56,76 @@ class DualHedgeProtectionLifecycleServiceTest {
     }
 
     @Test
+    void reconcilesBothOpenLegsWithIndependentPositionCycleProtectionTargets() {
+        QuantStrategyPositionState longState = state();
+        QuantStrategyPositionState shortState = state();
+        shortState.setId(102L);
+        shortState.setLegKey("SHORT");
+        shortState.setDirection("SHORT");
+        shortState.setPositionId(202L);
+        shortState.setPositionCycleKey(
+            org.dromara.quant.strategy.dualhedge.DualHedgePositionCycleKey.of("round-1", "SHORT"));
+
+        var round = verifiedRound();
+        round.setStatus(StrategyHedgeRoundService.STATUS_DEGRADED);
+        round.setLongLegStatus(StrategyHedgeRoundService.LEG_OPEN);
+        round.setShortLegStatus(StrategyHedgeRoundService.LEG_OPEN);
+        when(roundService.findByRoundKey("round-1")).thenReturn(round);
+        when(stateService.findUnclosedDualLegs()).thenReturn(List.of(longState, shortState));
+
+        QuantPosition longPosition = position();
+        QuantPosition shortPosition = position();
+        shortPosition.setId(202L);
+        shortPosition.setPositionSide("SHORT");
+        when(positionMapper.selectById(201L)).thenReturn(longPosition);
+        when(positionMapper.selectById(202L)).thenReturn(shortPosition);
+
+        var instance = new org.dromara.quant.strategy.domain.QuantStrategyInstance();
+        instance.setId(2L);
+        instance.setStrategyId(1L);
+        instance.setCredentialId(3L);
+        when(instanceMapper.selectById(2L)).thenReturn(instance);
+        QuantCredential credential = testnetCredential();
+        credential.setStatus("0");
+        credential.setCredentialRuntimeVersion(7L);
+        when(credentialMapper.selectById(3L)).thenReturn(credential);
+        when(executionService.requireCredential(3L)).thenReturn(credential);
+        when(leaseService.acquireOrRenew(2L, 3L, "BTCUSDT", 7L)).thenReturn(true);
+        when(protectionService.ensureMarginHardStop(eq(3L), any(QuantPosition.class),
+            eq(new BigDecimal("0.03")), eq(true)))
+            .thenReturn(new org.dromara.quant.protection.domain.QuantProtectionOrder());
+        when(positionSnapshotQuery.query(eq(3L), any())).thenReturn(List.of(
+            new ExchangeGateway.PositionSnapshot("BTCUSDT", "LONG", new BigDecimal("2"),
+                new BigDecimal("100"), null, null, null, null, 10, null, null, null),
+            new ExchangeGateway.PositionSnapshot("BTCUSDT", "SHORT", new BigDecimal("-2"),
+                new BigDecimal("100"), null, null, null, null, 10, null, null, null)));
+
+        service.reconcile();
+
+        var protectedPositions = org.mockito.ArgumentCaptor.forClass(QuantPosition.class);
+        verify(protectionService, times(2)).ensureMarginHardStop(eq(3L), protectedPositions.capture(),
+            eq(new BigDecimal("0.03")), eq(true));
+        assertEquals(List.of(201L, 202L),
+            protectedPositions.getAllValues().stream().map(QuantPosition::getId).toList());
+        assertEquals(List.of("LONG", "SHORT"),
+            protectedPositions.getAllValues().stream().map(QuantPosition::getPositionSide).toList());
+        assertEquals(List.of(
+            org.dromara.quant.strategy.dualhedge.DualHedgePositionCycleKey.of("round-1", "LONG"),
+            org.dromara.quant.strategy.dualhedge.DualHedgePositionCycleKey.of("round-1", "SHORT")),
+            protectedPositions.getAllValues().stream().map(QuantPosition::getProtectionCycleKey).toList());
+
+        var syncPositions = org.mockito.ArgumentCaptor.forClass(QuantPosition.class);
+        verify(protectionService, times(2)).syncStrategyProtections(eq(3L), syncPositions.capture(),
+            eq(new BigDecimal("2")), anyList(), isNull(), eq(BigDecimal.ZERO), eq(true));
+        assertEquals(List.of(201L, 202L),
+            syncPositions.getAllValues().stream().map(QuantPosition::getId).toList());
+        assertEquals(List.of(
+            org.dromara.quant.strategy.dualhedge.DualHedgePositionCycleKey.of("round-1", "LONG"),
+            org.dromara.quant.strategy.dualhedge.DualHedgePositionCycleKey.of("round-1", "SHORT")),
+            syncPositions.getAllValues().stream().map(QuantPosition::getProtectionCycleKey).toList());
+    }
+
+    @Test
     void restoresProtectionForOpenShortLegWhileLongLegRemainsClosed() {
         QuantStrategyPositionState closedLong = state();
         closedLong.setStatus("CLOSED");
