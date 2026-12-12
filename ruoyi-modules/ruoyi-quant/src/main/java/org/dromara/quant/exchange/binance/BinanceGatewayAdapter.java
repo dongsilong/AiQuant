@@ -178,6 +178,13 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
         return value == null || value.isBlank() ? null : new BigDecimal(value);
     }
 
+    private static BigDecimal decimalRequired(String value, String field) {
+        if (value == null || value.isBlank()) {
+            throw new IllegalStateException("Binance 成交响应缺少必需数值字段: " + field);
+        }
+        return new BigDecimal(value);
+    }
+
     static BigDecimal averagePrice(String value) {
         return decimalNullable(value);
     }
@@ -1481,8 +1488,8 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
     }
 
     static TradeSnapshot tradeSnapshot(AccountTradeListResponseInner item) {
-        return new TradeSnapshot(item.getSymbol(), item.getId(), item.getOrderId(), item.getSide(), decimal(item.getQty()),
-            decimal(item.getPrice()), decimal(item.getCommission()), decimal(item.getRealizedPnl()), instant(item.getTime()),
+        return new TradeSnapshot(item.getSymbol(), item.getId(), item.getOrderId(), item.getSide(), decimalRequired(item.getQty(), "qty"),
+            decimalRequired(item.getPrice(), "price"), decimalRequired(item.getCommission(), "commission"), decimalRequired(item.getRealizedPnl(), "realizedPnl"), instant(item.getTime()),
             string(item, "getCommissionAsset"), string(item, "getPositionSide"));
     }
 
