@@ -232,6 +232,10 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
                     throw new org.dromara.quant.risk.OpenCapacityService.CapacityBlockedException("交易设置在容量校验后发生变化，等待新的行情");
                 }
                 prepared.set(token);
+                if (reservedRecord != null && (token.positionMode() == null || !token.positionMode().hedgeMode()
+                    || !command.positionSide().equalsIgnoreCase("BUY".equalsIgnoreCase(command.side()) ? "LONG" : "SHORT"))) {
+                    throw new org.dromara.quant.risk.OpenCapacityService.CapacityBlockedException("双向 OPEN RESERVED 派发时账户必须保持匹配的 Hedge Mode 持仓方向");
+                }
                 if (token.rule() != null) {
                     rule = token.rule();
                 }
