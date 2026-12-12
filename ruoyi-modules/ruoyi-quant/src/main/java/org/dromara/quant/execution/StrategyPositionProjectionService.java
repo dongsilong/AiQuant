@@ -113,8 +113,12 @@ public class StrategyPositionProjectionService {
             throw new IllegalArgumentException("Invalid strategy fill identity");
         }
         String normalizedSymbol = TradingSymbolValidator.normalize(symbol);
-        tx.executeWithoutResult(status ->
-            mapper.blockSiblingInstancesForStrategyFill(credentialId, normalizedSymbol, tradeTime, sourceInstanceId));
+        tx.executeWithoutResult(status -> {
+            // Lock the source and all eligible siblings in one stable order. Two
+            // concurrent fills from different instances must not each lock the other's row.
+            mapper.lockInstancesForSymbol(credentialId, normalizedSymbol, tradeTime);
+            mapper.blockSiblingInstancesForStrategyFill(credentialId, normalizedSymbol, tradeTime, sourceInstanceId);
+        });
     }
 
     /** 成交身份或归属无法证明时持久化阻断状态。 */
