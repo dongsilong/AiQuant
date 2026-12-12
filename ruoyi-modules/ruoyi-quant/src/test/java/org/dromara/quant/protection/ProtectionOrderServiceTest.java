@@ -1508,7 +1508,9 @@ class ProtectionOrderServiceTest {
             return snapshot(55L, invocation.getArgument(2), new BigDecimal("2"), "NEW", null);
         });
         assertThrows(IllegalStateException.class, () -> service.placeMarginHardStop(1L, position, new BigDecimal("0.1"), true));
-        verify(mapper, atLeastOnce()).updateById(argThat((QuantProtectionOrder o) -> "UNKNOWN".equals(o.getStatus())));
+        verify(mapper, atLeastOnce()).update(argThat((QuantProtectionOrder o) -> "UNKNOWN".equals(o.getStatus())),
+            argThat((com.baomidou.mybatisplus.core.conditions.Wrapper<QuantProtectionOrder> wrapper) ->
+                wrapper.getSqlSegment().contains("status") && wrapper.getSqlSegment().contains("IN")));
         verify(gateway, times(1)).placeProtectionOrder(any());
     }
 
