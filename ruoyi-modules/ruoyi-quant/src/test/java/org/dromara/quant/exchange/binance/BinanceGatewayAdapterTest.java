@@ -39,6 +39,32 @@ class BinanceGatewayAdapterTest {
     }
 
     @Test
+    void requiresCompleteDecimalFactsForOpenPositionsButAllowsEmptyPositionFields() {
+        assertThrows(IllegalStateException.class, () -> BinanceGatewayAdapter.positionSnapshot(
+            "BTCUSDT", "LONG", "0.1", null, "100", "0", "90", null, 10, Instant.EPOCH));
+        assertThrows(IllegalStateException.class, () -> BinanceGatewayAdapter.positionSnapshot(
+            "BTCUSDT", "LONG", "0.1", "100", null, "0", "90", null, 10, Instant.EPOCH));
+        assertThrows(IllegalStateException.class, () -> BinanceGatewayAdapter.positionSnapshot(
+            "BTCUSDT", "LONG", "0.1", "100", "101", null, "90", null, 10, Instant.EPOCH));
+        assertThrows(IllegalStateException.class, () -> BinanceGatewayAdapter.positionSnapshot(
+            "BTCUSDT", "LONG", "0.1", "100", "101", "0", null, null, 10, Instant.EPOCH));
+
+        var open = BinanceGatewayAdapter.positionSnapshot(
+            "BTCUSDT", "LONG", "0.1", "100", "101", "0", "90", null, 10, Instant.EPOCH);
+        assertEquals(new java.math.BigDecimal("0.1"), open.quantity());
+        assertEquals(java.math.BigDecimal.ZERO, open.unrealizedPnl());
+        assertNull(open.margin());
+
+        var flat = BinanceGatewayAdapter.positionSnapshot(
+            "BTCUSDT", "LONG", "0", null, null, null, null, null, 10, Instant.EPOCH);
+        assertEquals(java.math.BigDecimal.ZERO, flat.quantity());
+        assertNull(flat.entryPrice());
+        assertNull(flat.markPrice());
+        assertNull(flat.unrealizedPnl());
+        assertNull(flat.liquidationPrice());
+    }
+
+    @Test
     void preservesMissingAveragePriceAsUnknownInsteadOfInventingZero() {
         assertNull(BinanceGatewayAdapter.averagePrice(null));
         assertNull(BinanceGatewayAdapter.averagePrice(""));
