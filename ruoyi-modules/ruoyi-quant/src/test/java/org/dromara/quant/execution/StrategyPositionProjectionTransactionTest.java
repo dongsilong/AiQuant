@@ -2,6 +2,7 @@ package org.dromara.quant.execution;
 
 import org.apache.ibatis.session.Configuration;
 import org.dromara.quant.exchange.ExchangeGateway;
+import org.dromara.quant.execution.mapper.StrategyFillAllocationMapper;
 import org.dromara.quant.order.domain.QuantOrder;
 import org.dromara.quant.execution.StrategyPositionRuntimeProjection;
 import org.junit.jupiter.api.Tag;
@@ -12,6 +13,7 @@ import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -43,6 +45,58 @@ class StrategyPositionProjectionTransactionTest {
         assertEquals(0L, fixture.jdbc().queryForObject("SELECT COUNT(*) FROM quant_strategy_position_fill_event", Long.class));
         assertEquals(0L, fixture.jdbc().queryForObject("SELECT COUNT(*) FROM quant_strategy_position_inventory", Long.class));
         assertEquals(0L, fixture.jdbc().queryForObject("SELECT COUNT(*) FROM quant_strategy_instance WHERE fill_projection_trade_time IS NOT NULL", Long.class));
+    }
+
+    @Test
+    void allocationAndPositionProjectionRollbackTogetherAndRetryExactlyOnce() throws Exception {
+        var fixture = fixture();
+        fixture.jdbc().update("UPDATE quant_strategy_instance SET fill_projection_status='READY' WHERE id=4");
+        var stateMapper = mock(StrategyPositionRuntimeProjection.class);
+        var actualProjector = new StrategyPositionProjectionService(fixture.mapper(), stateMapper,
+            new DataSourceTransactionManager(fixture.dataSource()));
+        var projector = mock(StrategyPositionProjectionService.class);
+        doAnswer(invocation -> actualProjector.projectLive(invocation.getArgument(0), invocation.getArgument(1),
+            invocation.getArgument(2), invocation.getArgument(3), invocation.getArgument(4)))
+            .when(projector).projectLive(anyLong(), any(), any(), any(), any());
+        var allocation = new StrategyFillAllocationService(fixture.allocationMapper(), projector);
+        var transaction = new TransactionTemplate(new DataSourceTransactionManager(fixture.dataSource()));
+
+        when(stateMapper.updateFillProjection(anyLong(), anyString(), anyString(), any(), any(), any()))
+            .thenThrow(new IllegalStateException("runtime projection write failed"));
+
+        assertThrows(StrategyFillAllocationService.ProjectionInvariantException.class, () ->
+            transaction.executeWithoutResult(status -> {
+                fixture.jdbc().update("INSERT INTO quant_strategy_fill_journal (id,credential_id,symbol,exchange_trade_id,attribution_status) VALUES (1,1,'BTCUSDT',101,'CAPTURED')");
+                fixture.jdbc().update("INSERT INTO quant_trade (credential_id,symbol,exchange_trade_id,exchange_order_id,quantity,price) VALUES (1,'BTCUSDT',101,202,1,10)");
+                allocation.allocate(fill(), order(), 1L);
+            }));
+
+        assertEquals(0L, fixture.jdbc().queryForObject("SELECT COUNT(*) FROM quant_strategy_fill_journal", Long.class));
+        assertEquals(0L, fixture.jdbc().queryForObject("SELECT COUNT(*) FROM quant_trade", Long.class));
+        assertEquals(0L, fixture.jdbc().queryForObject("SELECT COUNT(*) FROM quant_strategy_fill_allocation", Long.class));
+        assertEquals(0L, fixture.jdbc().queryForObject("SELECT COUNT(*) FROM quant_strategy_position_cycle", Long.class));
+        assertEquals(0L, fixture.jdbc().queryForObject("SELECT COUNT(*) FROM quant_strategy_position_fill_event", Long.class));
+        assertEquals(0L, fixture.jdbc().queryForObject("SELECT COUNT(*) FROM quant_strategy_position_inventory", Long.class));
+        assertEquals(0L, fixture.jdbc().queryForObject("SELECT COUNT(*) FROM quant_strategy_instance WHERE fill_projection_trade_id IS NOT NULL", Long.class));
+
+        reset(stateMapper);
+        when(stateMapper.updateFillProjection(anyLong(), anyString(), anyString(), any(), any(), any())).thenReturn(true);
+        transaction.executeWithoutResult(status -> {
+            fixture.jdbc().update("INSERT INTO quant_strategy_fill_journal (id,credential_id,symbol,exchange_trade_id,attribution_status) VALUES (2,1,'BTCUSDT',101,'CAPTURED')");
+            fixture.jdbc().update("INSERT INTO quant_trade (credential_id,symbol,exchange_trade_id,exchange_order_id,quantity,price) VALUES (1,'BTCUSDT',101,202,1,10)");
+            allocation.allocate(fill(), order(), 1L);
+        });
+        transaction.executeWithoutResult(status -> allocation.allocate(fill(), order(), 1L));
+
+        assertEquals(1L, fixture.jdbc().queryForObject("SELECT COUNT(*) FROM quant_strategy_fill_journal", Long.class));
+        assertEquals(1L, fixture.jdbc().queryForObject("SELECT COUNT(*) FROM quant_trade", Long.class));
+        assertEquals(1L, fixture.jdbc().queryForObject("SELECT COUNT(*) FROM quant_strategy_fill_allocation", Long.class));
+        assertEquals(1L, fixture.jdbc().queryForObject("SELECT COUNT(*) FROM quant_strategy_position_cycle", Long.class));
+        assertEquals(1L, fixture.jdbc().queryForObject("SELECT COUNT(*) FROM quant_strategy_position_fill_event", Long.class));
+        assertEquals(1L, fixture.jdbc().queryForObject("SELECT COUNT(*) FROM quant_strategy_position_inventory", Long.class));
+        assertEquals(0, BigDecimal.ONE.compareTo(fixture.jdbc().queryForObject("SELECT open_quantity FROM quant_strategy_position_inventory", BigDecimal.class)));
+        assertEquals(101L, fixture.jdbc().queryForObject("SELECT fill_projection_trade_id FROM quant_strategy_instance WHERE id=4", Long.class));
+        verify(stateMapper, times(1)).updateFillProjection(anyLong(), anyString(), anyString(), any(), any(), any());
     }
 
     @Test
