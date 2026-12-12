@@ -364,8 +364,18 @@ class BinanceGatewayAdapterTest {
         assertEquals("CANCELED", snapshot.status());
         assertEquals(0, snapshot.executedQuantity().compareTo(java.math.BigDecimal.ZERO));
         assertEquals(Instant.ofEpochMilli(1_760_759_990_000L), snapshot.createTime());
-        assertEquals(Instant.ofEpochMilli(1_760_760_000_500L), snapshot.triggerTime());
+        assertNull(snapshot.triggerTime());
         assertNull(BinanceGatewayAdapter.findExactAlgoHistory(List.of(match), "BTCUSDT", null, "QFTP_other"));
+
+        QueryAllAlgoOrdersResponseInner triggeredButUnknownFill = new QueryAllAlgoOrdersResponseInner().symbol("BTCUSDT").algoId(15L)
+            .clientAlgoId("QFTP_triggered_unknown_fill").orderType("STOP_MARKET").side("SELL").positionSide("BOTH")
+            .quantity("1").triggerPrice("100").algoStatus("CANCELED").createTime(1_760_759_990_000L)
+            .updateTime(1_760_760_001_000L).triggerTime(1_760_760_000_500L);
+        var triggeredSnapshot = BinanceGatewayAdapter.findExactAlgoHistory(List.of(triggeredButUnknownFill), "BTCUSDT", 15L,
+            "QFTP_triggered_unknown_fill");
+        assertNotNull(triggeredSnapshot);
+        assertNull(triggeredSnapshot.executedQuantity());
+        assertEquals(Instant.ofEpochMilli(1_760_760_000_500L), triggeredSnapshot.triggerTime());
     }
 
     @Test
