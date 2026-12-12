@@ -1094,7 +1094,14 @@ public class ProtectionOrderService {
             entity.setExchangeOrderId(result.orderId());
             if (!live) {
                 entity.setStatus("PAPER_ACCEPTED");
-                mapper.updateById(entity);
+                QuantProtectionOrder paperAccepted = new QuantProtectionOrder();
+                paperAccepted.setStatus("PAPER_ACCEPTED");
+                if (mapper.update(paperAccepted, new LambdaQueryWrapper<QuantProtectionOrder>()
+                    .eq(QuantProtectionOrder::getId, entity.getId())
+                    .eq(QuantProtectionOrder::getStatus, "PENDING")
+                    .isNull(QuantProtectionOrder::getExchangeOrderId)) != 1) {
+                    throw new IllegalStateException("模拟保护单确认状态已被并发更新");
+                }
                 log.info("止盈止损模拟设置完成: symbol={}, protectionType={}, clientAlgoId={}, quantity={}, triggerPrice={}", entity.getSymbol(), protectionType, clientAlgoId, quantity,
                     stopPrice);
             } else if (!confirmOnExchange(credentialId, entity)) {
@@ -1116,10 +1123,10 @@ public class ProtectionOrderService {
             QuantProtectionOrder failureUpdate = new QuantProtectionOrder();
             failureUpdate.setStatus(entity.getStatus());
             failureUpdate.setExchangeOrderId(entity.getExchangeOrderId());
-            mapper.update(failureUpdate, new LambdaQueryWrapper<QuantProtectionOrder>()
+            int failureAffected = mapper.update(failureUpdate, new LambdaQueryWrapper<QuantProtectionOrder>()
                 .eq(QuantProtectionOrder::getId, entity.getId())
                 .in(QuantProtectionOrder::getStatus, "PREPARED", "PENDING", "DISPATCHING", "UNKNOWN"));
-            if (("NOT_SENT".equals(entity.getStatus()) || "REJECTED".equals(entity.getStatus())) && targetLease.get() != null) {
+            if (failureAffected == 1 && ("NOT_SENT".equals(entity.getStatus()) || "REJECTED".equals(entity.getStatus())) && targetLease.get() != null) {
                 targetLease.get().terminal(entity);
             }
             if (confirmUncertainSubmission(credentialId, entity, ex)) {
@@ -1849,12 +1856,14 @@ public class ProtectionOrderService {
                     String failureStatus = protectionFailureStatus(ex);
                     QuantProtectionOrder failure = new QuantProtectionOrder();
                     failure.setStatus(failureStatus);
-                    mapper.update(failure, new LambdaQueryWrapper<QuantProtectionOrder>()
+                    int failureAffected = mapper.update(failure, new LambdaQueryWrapper<QuantProtectionOrder>()
                         .eq(QuantProtectionOrder::getId, local.getId())
                         .in(QuantProtectionOrder::getStatus, "DISPATCHING", "PENDING", "UNKNOWN")
                         .isNull(QuantProtectionOrder::getExchangeOrderId));
-                    local.setStatus(failureStatus);
-                    if (("NOT_SENT".equals(failureStatus) || "REJECTED".equals(failureStatus)) && targetLease.get() != null) {
+                    if (failureAffected == 1) {
+                        local.setStatus(failureStatus);
+                    }
+                    if (failureAffected == 1 && ("NOT_SENT".equals(failureStatus) || "REJECTED".equals(failureStatus)) && targetLease.get() != null) {
                         targetLease.get().terminal(local);
                     }
                     if (confirmUncertainSubmission(credentialId, local, ex)) {
@@ -1862,8 +1871,7 @@ public class ProtectionOrderService {
                     }
                     throw ex;
                 }
-                local.setExchangeOrderId(result.orderId());
-                mapper.updateById(local);
+                // submitProtected() has already persisted the exchange order ID under the DISPATCHING status fence.
                 actual = readProtectionSnapshot(credential, local);
             } else {
                 actual = null;
