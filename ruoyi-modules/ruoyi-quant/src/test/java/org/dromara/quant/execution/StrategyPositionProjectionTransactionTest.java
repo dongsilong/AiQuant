@@ -50,7 +50,7 @@ class StrategyPositionProjectionTransactionTest {
     @Test
     void allocationAndPositionProjectionRollbackTogetherAndRetryExactlyOnce() throws Exception {
         var fixture = fixture();
-        fixture.jdbc().update("UPDATE quant_strategy_instance SET fill_projection_status='READY' WHERE id=4");
+        fixture.jdbc().update("UPDATE quant_strategy_instance SET fill_projection_status='READY', fill_projection_verified_through=TIMESTAMP '2026-10-18 00:00:00' WHERE id=4");
         var stateMapper = mock(StrategyPositionRuntimeProjection.class);
         var actualProjector = new StrategyPositionProjectionService(fixture.mapper(), stateMapper,
             new DataSourceTransactionManager(fixture.dataSource()));
