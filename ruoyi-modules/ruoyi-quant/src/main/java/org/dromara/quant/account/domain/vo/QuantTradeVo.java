@@ -72,6 +72,8 @@ public class QuantTradeVo implements Serializable {
      * 交易手续费。
      */
     private BigDecimal commission;
+    /** 手续费计价资产；历史未知时为空。 */
+    private String commissionAsset;
     /**
      * 已实现盈亏。
      */
