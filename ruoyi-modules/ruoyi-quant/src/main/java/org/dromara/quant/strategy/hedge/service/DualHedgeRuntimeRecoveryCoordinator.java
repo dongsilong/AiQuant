@@ -81,6 +81,18 @@ public class DualHedgeRuntimeRecoveryCoordinator {
             if (round == null || round.getId() == null || !instanceId.equals(round.getInstanceId())) {
                 continue;
             }
+            try {
+                recoverLegIfConfirmed(round, "LONG");
+            } catch (RuntimeException ex) {
+                log.warn("双向策略 LONG 腿成交恢复尚未满足条件，保留原执行身份并继续管理另一腿 roundId={}",
+                    round.getId(), ex);
+            }
+            try {
+                recoverLegIfConfirmed(round, "SHORT");
+            } catch (RuntimeException ex) {
+                log.warn("双向策略 SHORT 腿成交恢复尚未满足条件，保留原执行身份并继续管理另一腿 roundId={}",
+                    round.getId(), ex);
+            }
             settleCloseIfConfirmed(round, "LONG");
             settleCloseIfConfirmed(round, "SHORT");
 
@@ -136,7 +148,9 @@ public class DualHedgeRuntimeRecoveryCoordinator {
         boolean isLong = "LONG".equals(legKey);
         String legStatus = isLong ? round.getLongLegStatus() : round.getShortLegStatus();
         String idempotencyKey = isLong ? round.getLongIdempotencyKey() : round.getShortIdempotencyKey();
+        Long linkedPositionId = isLong ? round.getLongPositionId() : round.getShortPositionId();
         if (!RECOVERABLE_LEG_STATUSES.contains(legStatus)
+            || "OPEN".equals(legStatus) && linkedPositionId != null
             || idempotencyKey == null || idempotencyKey.isBlank()) {
             return;
         }

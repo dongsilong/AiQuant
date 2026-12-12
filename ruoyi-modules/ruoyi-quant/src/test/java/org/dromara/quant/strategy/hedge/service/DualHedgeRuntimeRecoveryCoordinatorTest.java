@@ -74,6 +74,52 @@ class DualHedgeRuntimeRecoveryCoordinatorTest {
     }
 
     @Test
+    void periodicManagedReconciliationRecoversBothTerminalConfirmedOpenLegs() {
+        QuantStrategyHedgeRound round = round("OPENING", "ACCEPTED", "ACCEPTED");
+        round.setCredentialId(9L);
+        round.setLongIdempotencyKey("long-open-key");
+        round.setShortIdempotencyKey("short-open-key");
+        when(rounds.findUnfinishedByInstance(7L)).thenReturn(List.of(round));
+        when(rounds.findById(11L)).thenReturn(round);
+        when(executions.find(9L, "long-open-key")).thenReturn(recoveredExecution(101L));
+        when(executions.find(9L, "short-open-key")).thenReturn(recoveredExecution(102L));
+
+        coordinator.reconcileManagedPositions(7L);
+
+        verify(recovery).recoverConfirmedOpenLeg(11L, "LONG");
+        verify(recovery).recoverConfirmedOpenLeg(11L, "SHORT");
+        verify(protection, never()).ensureHardStop(anyLong(), anyString());
+    }
+
+    @Test
+    void oneLegRecoveryFailureDoesNotPreventTheOtherTerminalLegFromRecovering() {
+        QuantStrategyHedgeRound round = round("OPENING", "ACCEPTED", "ACCEPTED");
+        round.setCredentialId(9L);
+        round.setLongIdempotencyKey("long-open-key");
+        round.setShortIdempotencyKey("short-open-key");
+        when(rounds.findUnfinishedByInstance(7L)).thenReturn(List.of(round));
+        when(rounds.findById(11L)).thenReturn(round);
+        when(executions.find(9L, "long-open-key")).thenReturn(recoveredExecution(101L));
+        when(executions.find(9L, "short-open-key")).thenReturn(recoveredExecution(102L));
+        doThrow(new IllegalStateException("LONG fill attribution pending"))
+            .when(recovery).recoverConfirmedOpenLeg(11L, "LONG");
+
+        coordinator.reconcileManagedPositions(7L);
+
+        verify(recovery).recoverConfirmedOpenLeg(11L, "LONG");
+        verify(recovery).recoverConfirmedOpenLeg(11L, "SHORT");
+    }
+
+    private org.dromara.quant.execution.domain.QuantExecutionRecord recoveredExecution(Long orderId) {
+        org.dromara.quant.execution.domain.QuantExecutionRecord execution =
+            new org.dromara.quant.execution.domain.QuantExecutionRecord();
+        execution.setExecutionStatus("RECOVERED");
+        execution.setExchangeOrderId(orderId);
+        execution.setExchangeOrderStatus("FILLED");
+        return execution;
+    }
+
+    @Test
     void ignoresRoundReturnedForAnotherInstanceBeforeSettlingOrProtectingIt() {
         QuantStrategyHedgeRound foreign = round("CLOSING", "CLOSING", "OPEN");
         foreign.setInstanceId(99L);
