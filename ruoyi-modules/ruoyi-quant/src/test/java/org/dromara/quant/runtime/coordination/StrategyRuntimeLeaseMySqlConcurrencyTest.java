@@ -13,7 +13,6 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import javax.sql.DataSource;
 import java.sql.DriverManager;
-import java.time.Duration;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -127,7 +126,7 @@ class StrategyRuntimeLeaseMySqlConcurrencyTest {
     }
 
     private static void seed(JdbcTemplate jdbc, long instanceId, String symbol) {
-        jdbc.update("INSERT INTO quant_credential VALUES (2, 0, 7)");
+        jdbc.update("INSERT IGNORE INTO quant_credential VALUES (2, 0, 7)");
         jdbc.update("INSERT INTO quant_strategy_instance VALUES (?, 2, 9)", instanceId);
         jdbc.update("""
             INSERT INTO quant_strategy_runtime_lease
