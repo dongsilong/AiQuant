@@ -91,6 +91,35 @@ WHERE credential_id=#{credentialId} AND symbol=#{symbol}
   AND instance_id=#{instanceId} AND lease_type='TRADE' AND scope_strategy_id=0
   AND lease_epoch=#{epoch} AND lease_until>NOW() AND owner_token IS NOT NULL
 ]]></select>
+    <update id="claimWithLeases" timeout="3"><![CDATA[UPDATE quant_live_dispatch_guard
+SET active_dispatch_key=#{key}, updated_at=UTC_TIMESTAMP()
+WHERE credential_id=#{credentialId} AND symbol=#{symbol}
+  AND active_dispatch_key IS NULL
+  AND EXISTS (
+      SELECT 1 FROM quant_strategy_runtime_lease t
+      WHERE t.credential_id=#{credentialId} AND t.symbol=#{symbol}
+        AND t.instance_id=#{instanceId} AND t.lease_type='TRADE' AND t.scope_strategy_id=0
+        AND t.lease_epoch=#{tradeEpoch} AND t.lease_until>NOW() AND t.owner_token IS NOT NULL
+  )
+  AND EXISTS (
+      SELECT 1 FROM quant_strategy_runtime_lease c
+      WHERE c.credential_id=#{credentialId} AND c.symbol=#{symbol}
+        AND c.instance_id=#{instanceId} AND c.lease_type='COMPUTE' AND c.scope_strategy_id=#{strategyId}
+        AND c.lease_epoch=#{computeEpoch} AND c.lease_until>NOW() AND c.owner_token IS NOT NULL
+  )]]></update>
+    <select id="validStrategyLeasesCount" resultType="long" timeout="3"><![CDATA[
+SELECT COUNT(*)
+FROM quant_strategy_runtime_lease t
+WHERE t.credential_id=#{credentialId} AND t.symbol=#{symbol}
+  AND t.instance_id=#{instanceId} AND t.lease_type='TRADE' AND t.scope_strategy_id=0
+  AND t.lease_epoch=#{tradeEpoch} AND t.lease_until>NOW() AND t.owner_token IS NOT NULL
+  AND EXISTS (
+      SELECT 1 FROM quant_strategy_runtime_lease c
+      WHERE c.credential_id=#{credentialId} AND c.symbol=#{symbol}
+        AND c.instance_id=#{instanceId} AND c.lease_type='COMPUTE' AND c.scope_strategy_id=#{strategyId}
+        AND c.lease_epoch=#{computeEpoch} AND c.lease_until>NOW() AND c.owner_token IS NOT NULL
+  )
+]]></select>
     <insert id="insertTicket" timeout="3"><![CDATA[INSERT INTO quant_order_dispatch_ticket
   (credential_id, symbol, idempotency_key, operation_type, client_order_id,
    strategy_instance_id, lease_epoch, dispatch_status, created_at, updated_at)

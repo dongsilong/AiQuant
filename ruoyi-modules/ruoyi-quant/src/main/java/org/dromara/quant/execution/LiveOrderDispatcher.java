@@ -50,7 +50,7 @@ public class LiveOrderDispatcher {
         if ("CONFIG_SETTINGS".equals(operation)) {
             throw new IllegalArgumentException("配置操作必须通过 beginConfiguration 核实全局参数契约");
         }
-        return reserve(credentialId, symbol, key, operation, clientOrderId, instanceId, epoch, null, null, null, null, null);
+        return reserve(credentialId, symbol, key, operation, clientOrderId, instanceId, epoch, null, null, null, null, null, null);
     }
 
     /**
@@ -60,7 +60,7 @@ public class LiveOrderDispatcher {
         if (!java.util.Set.of("ISOLATED", "CROSSED").contains(marginMode) || leverage < 1 || leverage > 125) {
             throw new IllegalArgumentException("LIVE Binance 配置范围或保证金模式无效");
         }
-        return reserve(credentialId, symbol, key, "CONFIG_SETTINGS", "SETTINGS:" + marginMode + ":" + leverage, null, null, marginMode, leverage, null, null, null);
+        return reserve(credentialId, symbol, key, "CONFIG_SETTINGS", "SETTINGS:" + marginMode + ":" + leverage, null, null, marginMode, leverage, null, null, null, null);
     }
 
     /**
@@ -142,6 +142,15 @@ public class LiveOrderDispatcher {
      */
     public Ticket beginStrategy(Long credentialId, String symbol, String key, String operation, String clientOrderId, Long strategyId, Long instanceId, Long epoch,
                                 String positionSide, String exchangeSide) {
+        return beginStrategyWithLeases(credentialId, symbol, key, operation, clientOrderId, strategyId, instanceId, epoch, null, positionSide, exchangeSide);
+    }
+
+    /**
+     * 双租约 LIVE 策略预留：ticket 保存 TRADE epoch，pre-dispatch intent 保存 COMPUTE epoch。
+     */
+    public Ticket beginStrategyWithLeases(Long credentialId, String symbol, String key, String operation, String clientOrderId,
+                                          Long strategyId, Long instanceId, Long tradeEpoch, Long computeEpoch,
+                                          String positionSide, String exchangeSide) {
         String normalizedOperation = operation == null ? null : operation.toUpperCase(Locale.ROOT);
         String normalizedPositionSide = positionSide == null ? null : positionSide.toUpperCase(Locale.ROOT);
         String normalizedExchangeSide = exchangeSide == null ? null : exchangeSide.toUpperCase(Locale.ROOT);
@@ -151,12 +160,12 @@ public class LiveOrderDispatcher {
             normalizedPositionSide = logicalPositionSide(normalizedOperation, normalizedExchangeSide);
         }
         boolean directionMatches = (("LONG".equals(normalizedPositionSide)) == "OPEN".equals(normalizedOperation)) ? "BUY".equals(normalizedExchangeSide) : "SELL".equals(normalizedExchangeSide);
-        if (strategyId == null || strategyId <= 0 || instanceId == null || instanceId <= 0 || epoch == null || epoch <= 0 || normalizedOperation == null || normalizedPositionSide == null || normalizedExchangeSide == null ||
+        if (strategyId == null || strategyId <= 0 || instanceId == null || instanceId <= 0 || tradeEpoch == null || tradeEpoch <= 0 || computeEpoch != null && computeEpoch <= 0 || normalizedOperation == null || normalizedPositionSide == null || normalizedExchangeSide == null ||
             !java.util.Set.of("OPEN", "CLOSE").contains(normalizedOperation) ||
             !java.util.Set.of("LONG", "SHORT").contains(normalizedPositionSide) || !java.util.Set.of("BUY", "SELL").contains(normalizedExchangeSide) || !directionMatches) {
             throw new IllegalArgumentException("未经验证的策略订单意图不能发送");
         }
-        return reserve(credentialId, symbol, key, normalizedOperation, clientOrderId, instanceId, epoch, null, null, strategyId, normalizedPositionSide, normalizedExchangeSide);
+        return reserve(credentialId, symbol, key, normalizedOperation, clientOrderId, instanceId, tradeEpoch, null, null, strategyId, normalizedPositionSide, normalizedExchangeSide, computeEpoch);
     }
 
     private static String logicalPositionSide(String operation, String exchangeSide) {
@@ -170,7 +179,7 @@ public class LiveOrderDispatcher {
     }
 
     private Ticket reserve(Long credentialId, String symbol, String key, String operation, String clientOrderId, Long instanceId, Long epoch, String marginMode, Integer leverage
-        , Long strategyId, String positionSide, String exchangeSide) {
+        , Long strategyId, String positionSide, String exchangeSide, Long computeEpoch) {
         if (credentialId == null || credentialId <= 0 || symbol == null || symbol.isBlank() || key == null || key.isBlank() || operation == null || operation.isBlank() || clientOrderId == null || clientOrderId.isBlank() || instanceId != null && (epoch == null || epoch <= 0)) {
             throw new IllegalArgumentException("LIVE dispatch 缺少可靠的订单或租约标识");
         }
@@ -178,13 +187,15 @@ public class LiveOrderDispatcher {
         try {
             return transaction.execute(status -> {
                 mapper.ensureGuard(credentialId, normalized);
-                int claimed = instanceId == null ? mapper.claim(credentialId, normalized, key) : mapper.claimWithLease(credentialId, normalized, key, instanceId, epoch);
+                int claimed = instanceId == null ? mapper.claim(credentialId, normalized, key)
+                    : computeEpoch == null ? mapper.claimWithLease(credentialId, normalized, key, instanceId, epoch)
+                    : mapper.claimWithLeases(credentialId, normalized, key, instanceId, strategyId, epoch, computeEpoch);
                 if (claimed != 1) {
                     boolean slotOccupied = mapper.activeDispatch(credentialId, normalized) != null;
                     if (slotOccupied) {
                         throw new DispatchBlockedException(DispatchFailureReason.DISPATCH_SLOT_OCCUPIED, "同账户交易对存在未完成交易所操作，订单未发送");
                     }
-                    if (instanceId != null && mapper.validStrategyLeaseCount(credentialId, normalized, instanceId, epoch) != 1L) {
+                    if (instanceId != null && (computeEpoch == null ? mapper.validStrategyLeaseCount(credentialId, normalized, instanceId, epoch) : mapper.validStrategyLeasesCount(credentialId, normalized, instanceId, strategyId, epoch, computeEpoch)) != 1L) {
                         throw new DispatchBlockedException(DispatchFailureReason.DISPATCH_GUARD_CLAIM_FAILED, "策略租约已过期或转移，LIVE 订单未发送");
                     }
                     throw new DispatchBlockedException(DispatchFailureReason.DISPATCH_GUARD_CLAIM_FAILED, "LIVE 交易对派发槽未能取得，订单未发送");
@@ -205,7 +216,7 @@ public class LiveOrderDispatcher {
                     throw new DispatchFailureException(DispatchFailureReason.DISPATCH_TICKET_INSERT_FAILED, "LIVE dispatch 发送票据落库失败");
                 }
                 if (strategyId != null && mapper.insertPreDispatchIntent(credentialId, normalized, key, clientOrderId, strategyId, instanceId, operation, positionSide, exchangeSide,
-                    epoch) != 1) {
+                    computeEpoch == null ? epoch : computeEpoch) != 1) {
                     throw new IllegalStateException("LIVE 发送前的策略意图尚未持久化");
                 }
                 return new Ticket(credentialId, normalized, key);

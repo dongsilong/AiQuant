@@ -59,8 +59,13 @@ public class LiveOrderDispatcherTest {
             """);
         jdbc.execute("""
             CREATE TABLE quant_strategy_symbol (
-              strategy_id BIGINT NOT NULL, symbol_id BIGINT NOT NULL, status VARCHAR(8),
+              id BIGINT, strategy_id BIGINT NOT NULL, symbol_id BIGINT NOT NULL, status VARCHAR(8),
               leverage INT, margin_mode VARCHAR(12))
+            """);
+        jdbc.execute("""
+            CREATE TABLE quant_strategy_instance (
+              id BIGINT PRIMARY KEY, strategy_id BIGINT NOT NULL, strategy_symbol_id BIGINT NOT NULL,
+              credential_id BIGINT NOT NULL)
             """);
         jdbc.execute("""
             CREATE TABLE quant_symbol (
@@ -280,6 +285,43 @@ public class LiveOrderDispatcherTest {
             """);
         assertEquals(1L, f.mapper().validStrategyLeaseCount(1L, "BTCUSDT", 7L, 2L));
         assertEquals(1, f.mapper().claimWithLease(1L, "BTCUSDT", "trade-authorized", 7L, 2L));
+    }
+
+    @Test
+    void liveStrategyDispatchRequiresMatchingTradeAndComputeEpochs() throws Exception {
+        var f = fixture();
+        f.jdbc().update("""
+            INSERT INTO quant_strategy_runtime_lease
+            (instance_id,credential_id,symbol,lease_type,scope_strategy_id,owner_token,lease_epoch,lease_until)
+            VALUES (7,1,'BTCUSDT','TRADE',0,'trade-owner',3,TIMESTAMPADD(MINUTE,5,CURRENT_TIMESTAMP))
+            """);
+        f.jdbc().update("""
+            INSERT INTO quant_strategy_runtime_lease
+            (instance_id,credential_id,symbol,lease_type,scope_strategy_id,owner_token,lease_epoch,lease_until)
+            VALUES (7,1,'BTCUSDT','COMPUTE',9,'compute-owner',5,TIMESTAMPADD(MINUTE,5,CURRENT_TIMESTAMP))
+            """);
+        f.jdbc().update("INSERT INTO quant_strategy_symbol (id,strategy_id,symbol_id,status) VALUES (99,9,10,'0')");
+        f.jdbc().update("INSERT INTO quant_symbol (id,symbol) VALUES (10,'BTCUSDT')");
+        f.jdbc().update("INSERT INTO quant_strategy_instance (id,strategy_id,strategy_symbol_id,credential_id) VALUES (7,9,99,1)");
+        f.jdbc().update("""
+            INSERT INTO quant_strategy_position_state
+            (instance_id,leg_key,position_id,position_cycle_key,direction,status,pending_action,pending_idempotency_key,pending_client_order_id)
+            VALUES (7,'LONG',11,'cycle-dual','LONG','OPEN_PENDING','OPEN','dual-authorized','cid-dual')
+            """);
+
+        assertThrows(LiveOrderDispatcher.DispatchBlockedException.class,
+            () -> f.first().beginStrategyWithLeases(1L, "BTCUSDT", "stale-compute", "OPEN", "cid-stale-compute", 9L, 7L, 3L, 4L, "LONG", "BUY"));
+        assertThrows(LiveOrderDispatcher.DispatchBlockedException.class,
+            () -> f.first().beginStrategyWithLeases(1L, "BTCUSDT", "stale-trade", "OPEN", "cid-stale-trade", 9L, 7L, 2L, 5L, "LONG", "BUY"));
+
+        var ticket = f.first().beginStrategyWithLeases(1L, "BTCUSDT", "dual-authorized", "OPEN", "cid-dual", 9L, 7L, 3L, 5L, "LONG", "BUY");
+        assertEquals(3L, f.jdbc().queryForObject(
+            "SELECT lease_epoch FROM quant_order_dispatch_ticket WHERE credential_id=1 AND idempotency_key='dual-authorized'", Long.class));
+        assertEquals(5L, f.jdbc().queryForObject(
+            "SELECT lease_epoch FROM quant_strategy_pre_dispatch_intent WHERE credential_id=1 AND idempotency_key='dual-authorized'", Long.class));
+        assertEquals("dual-authorized", f.jdbc().queryForObject(
+            "SELECT active_dispatch_key FROM quant_live_dispatch_guard WHERE credential_id=1 AND symbol='BTCUSDT'", String.class));
+        assertEquals(1, f.mapper().ticketCount(1L, "BTCUSDT", "dual-authorized"));
     }
 
     @Test
