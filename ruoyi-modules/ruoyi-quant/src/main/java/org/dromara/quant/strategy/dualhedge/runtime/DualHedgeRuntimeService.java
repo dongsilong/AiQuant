@@ -643,6 +643,8 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
 
     @Override
     public void setStrategySymbolRuntimeEnabled(Long strategySymbolId, boolean enabled) {
+        lockAllLifecycleStripes();
+        try {
         if (strategySymbolId == null || enabled) {
             return;
         }
@@ -660,6 +662,10 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
         // closeRuntime 会等待在途行情处理并操作租约；不能持有服务级生命周期监视器。
         closing.forEach(this::closeRuntime);
     }
+        } finally {
+            unlockAllLifecycleStripes();
+        }
+    }
 
     @Override
     public void disableCredential(Long credentialId) {
@@ -667,6 +673,8 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
     }
 
     private void closeCredentialRuntimes(Long credentialId) {
+        lockAllLifecycleStripes();
+        try {
         if (credentialId == null) {
             return;
         }
@@ -683,12 +691,18 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
         }
         closing.forEach(this::closeRuntime);
     }
+        } finally {
+            unlockAllLifecycleStripes();
+        }
+    }
 
     /**
      * 周期核对凭证生命周期版本；只读取凭证 ID、版本和状态，不读取 API Key/Secret。
      */
     @Override
     public void refreshCredentialVersions() {
+        lockAllLifecycleStripes();
+        try {
         Map<Long, DualHedgeRuntime> runtimeSnapshot;
         synchronized (this) {
             if (runtimes.isEmpty()) {
@@ -718,6 +732,10 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
             }
         }
         closing.forEach(this::closeRuntime);
+    }
+        } finally {
+            unlockAllLifecycleStripes();
+        }
     }
 
     /**
