@@ -121,6 +121,24 @@ class DualHedgeSignalDispatchServiceTest {
     }
 
     @Test
+    void stopsQueuedSignalWhenComputeLeaseIsLostDuringTradingPreparation() {
+        QuantStrategyHedgeRound round = round();
+        configureAccount(round);
+        when(preparationService.requireReady(3L, "BTCUSDT", 10, "ISOLATED"))
+            .thenReturn(new TradingPreparationService.Prepared(new ExchangeGateway.PositionMode(true), null, Long.MAX_VALUE));
+        doNothing().doThrow(new IllegalStateException("compute lease released"))
+            .when(leaseService).requireCurrentComputeOwner(2L, 1L, 3L, "BTCUSDT", 7L);
+
+        service.dispatchSignal(round);
+
+        verify(leaseService, times(2)).requireCurrentComputeOwner(2L, 1L, 3L, "BTCUSDT", 7L);
+        verify(roundService, never()).tryBeginOpening(any());
+        verify(executionService, never()).dispatchOpening(any(), any(), any(), any());
+        verify(leaseService).release(2L, 3L, "BTCUSDT");
+        assertEquals(StrategyHedgeRoundService.STATUS_SIGNAL_READY, round.getStatus());
+    }
+
+    @Test
     void keepsSignalReadyWhenClosedPositionStillRequiresRecovery() {
         QuantStrategyHedgeRound round = round();
         configureAccount(round);
