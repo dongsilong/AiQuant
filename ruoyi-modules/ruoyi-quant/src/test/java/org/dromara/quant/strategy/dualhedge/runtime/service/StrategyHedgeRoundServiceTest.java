@@ -2,6 +2,7 @@ package org.dromara.quant.strategy.dualhedge.runtime.service;
 
 import org.dromara.quant.strategy.dualhedge.runtime.domain.QuantStrategyHedgeRound;
 import org.dromara.quant.strategy.dualhedge.runtime.mapper.QuantStrategyHedgeRoundMapper;
+import org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.dao.DuplicateKeyException;
@@ -16,7 +17,44 @@ import static org.mockito.Mockito.*;
 @Tag("dev")
 class StrategyHedgeRoundServiceTest {
     private final QuantStrategyHedgeRoundMapper mapper = mock(QuantStrategyHedgeRoundMapper.class);
-    private final StrategyHedgeRoundService service = new StrategyHedgeRoundService(mapper);
+    private final StrategyRuntimeLeaseService leaseService = mock(StrategyRuntimeLeaseService.class);
+    private final StrategyHedgeRoundService service = new StrategyHedgeRoundService(mapper, leaseService);
+
+    @Test
+    void authorizesLegOnlyAfterComputeLeaseRowIsLocked() {
+        QuantStrategyHedgeRound round = round();
+        round.setId(12L);
+        round.setVersion(0);
+        round.setHedgeRoundKey("round-authorize");
+        round.setStatus(StrategyHedgeRoundService.STATUS_OPENING);
+        round.setLongLegStatus(StrategyHedgeRoundService.LEG_NOT_STARTED);
+        round.setShortLegStatus(StrategyHedgeRoundService.LEG_NOT_STARTED);
+        when(leaseService.lockCurrentComputeEpoch(2L, 1L, 3L, " btcusdt ", 7L)).thenReturn(4L);
+        when(mapper.updateById(round)).thenReturn(1);
+
+        assertTrue(service.authorizeLegDispatch(round, "LONG", 7L));
+
+        verify(leaseService).lockCurrentComputeEpoch(2L, 1L, 3L, " btcusdt ", 7L);
+        assertEquals(StrategyHedgeRoundService.LEG_DISPATCHING, round.getLongLegStatus());
+        assertEquals(StrategyHedgeRoundService.LEG_NOT_STARTED, round.getShortLegStatus());
+        verify(mapper).updateById(round);
+    }
+
+    @Test
+    void doesNotAuthorizeLegWhenComputeLeaseIsUnavailable() {
+        QuantStrategyHedgeRound round = round();
+        round.setId(13L);
+        round.setVersion(0);
+        round.setStatus(StrategyHedgeRoundService.STATUS_OPENING);
+        round.setLongLegStatus(StrategyHedgeRoundService.LEG_NOT_STARTED);
+        when(leaseService.lockCurrentComputeEpoch(2L, 1L, 3L, " btcusdt ", 7L))
+            .thenThrow(new IllegalStateException("lease lost"));
+
+        assertFalse(service.authorizeLegDispatch(round, "LONG", 7L));
+
+        assertEquals(StrategyHedgeRoundService.LEG_NOT_STARTED, round.getLongLegStatus());
+        verify(mapper, never()).updateById(any(QuantStrategyHedgeRound.class));
+    }
 
     @Test
     void closesRoundOnlyAfterBothHedgeLegsAreConfirmedClosed() {
