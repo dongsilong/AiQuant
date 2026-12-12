@@ -229,11 +229,10 @@ public class ProtectionTargetCoordinator {
         }
 
         @Override
-        public void close() {
-            if (!closed.compareAndSet(false, true)) {
-                return;
+        public synchronized void close() {
+            if (closed.compareAndSet(false, true)) {
+                heartbeat.interrupt();
             }
-            heartbeat.interrupt();
             mapper.releaseLease(key, owner);
         }
     }
