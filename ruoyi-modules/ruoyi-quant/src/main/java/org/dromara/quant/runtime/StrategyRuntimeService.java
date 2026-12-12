@@ -3234,7 +3234,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                             closedReservationCleanupFailure = ex;
                         }
                     }
-                    PendingOpenDispatch pendingOpenDispatch;
+                    EntryOpenAdmissionPlan admissionPlan;
                     synchronized (runtime) {
                         if (runtime.closed || runtime.latestDecisionMarketEvent != event || runtime.params != params
                             || runtime.plugin != plugin || runtime.strategy != strategy || runtime.credential != credential
@@ -3253,11 +3253,14 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                             || !Objects.equals(effectiveMarginMode(runtime), accountSnapshot.marginMode())) {
                             return;
                         }
-                        pendingOpenDispatch = evaluateEntryLocked(runtime, context, decisionMaSnapshot, decisionTelemetry, evaluation, strategyEvaluationStartedAt,
+                        admissionPlan = evaluateEntryLocked(runtime, context, decisionMaSnapshot, decisionTelemetry, evaluation, strategyEvaluationStartedAt,
                             fillProjectionReady, exposureSnapshot, accountSnapshot, bindingSnapshot, exchangeOffsetMillis);
                     }
-                    if (pendingOpenDispatch != null) {
-                        persistPendingOpenAndDispatch(pendingOpenDispatch);
+                    if (admissionPlan != null) {
+                        PendingOpenDispatch pendingOpenDispatch = completeEntryAdmission(admissionPlan);
+                        if (pendingOpenDispatch != null) {
+                            persistPendingOpenAndDispatch(pendingOpenDispatch);
+                        }
                     }
                 } catch (RuntimeException ex) {
                     log.warn("策略插件开仓信号计算或派单任务失败 instanceId={} symbol={} errorType={}",
@@ -3338,7 +3341,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                         quantity, context.currentPrice(), leverage, accountSnapshot.marginMode(), credential.getRunMode(),
                         accountSnapshot.balanceSnapshot());
 
-                    PendingOpenDispatch pendingOpenDispatch;
+                    EntryOpenAdmissionPlan admissionPlan;
                     synchronized (runtime) {
                         if (runtime.closed || runtime.latestDecisionMarketEvent != event || runtime.params != params
                             || runtime.plugin != plugin || runtime.strategy != strategy || runtime.credential != credential
@@ -3354,11 +3357,14 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                             return;
                         }
                         runtime.entryRetryGate.capacityCheckSucceeded();
-                        pendingOpenDispatch = evaluateEntryLocked(runtime, context, decisionMaSnapshot, decisionTelemetry, evaluation, strategyEvaluationStartedAt,
+                        admissionPlan = evaluateEntryLocked(runtime, context, decisionMaSnapshot, decisionTelemetry, evaluation, strategyEvaluationStartedAt,
                             fillProjectionReady, exposureSnapshot, accountSnapshot, bindingSnapshot, exchangeOffsetMillis);
                     }
-                    if (pendingOpenDispatch != null) {
-                        persistPendingOpenAndDispatch(pendingOpenDispatch);
+                    if (admissionPlan != null) {
+                        PendingOpenDispatch pendingOpenDispatch = completeEntryAdmission(admissionPlan);
+                        if (pendingOpenDispatch != null) {
+                            persistPendingOpenAndDispatch(pendingOpenDispatch);
+                        }
                     }
                 } catch (RuntimeException ex) {
                     runtime.entryRetryGate.capacityCheckFailed();
@@ -3381,7 +3387,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
     }
 
     /** 开仓准入在 Runtime 锁内完成；返回的 OPEN_PENDING 计划由调用方在锁外持久化。 */
-    private PendingOpenDispatch evaluateEntryLocked(ActiveRuntime runtime, StrategyContext context, EntryMaSnapshot decisionMaSnapshot,
+    private EntryOpenAdmissionPlan evaluateEntryLocked(ActiveRuntime runtime, StrategyContext context, EntryMaSnapshot decisionMaSnapshot,
                                      StrategyMarketTelemetry decisionTelemetry, EntryEvaluation evaluation, long strategyEvaluationStartedAt, boolean fillProjectionReady,
                                      EntryExposureSnapshot exposureSnapshot, EntryAccountSnapshot accountSnapshot,
                                      EntryBindingSnapshot bindingSnapshot, long exchangeOffsetMillis) {
@@ -3609,41 +3615,106 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             runtime.strategySymbol.setRuntimeEnabled(true);
         }
 
-        // 仅在开仓前置条件满足后占用本根 K 线；余额或持仓条件暂不满足时允许后续行情重新评估。
-        if (!entryGuardService.tryClaim(runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), context.klineOpenTime())) {
-            logEntryDecision(runtime, context, "KLINE_ALREADY_CLAIMED", "本根 K 线已占用开仓保护记录", decisionTelemetry, true);
-            log.debug("策略开仓跳过：本根K线已占用开仓保护记录 instanceId={} symbol={} klineOpenTime={}", runtime.instance.getId(), runtime.symbol.getSymbol(), context.klineOpenTime());
+        String direction = signal.get().direction().name();
+        String side = signal.get().direction() == EntrySignal.Direction.LONG ? "BUY" : "SELL";
+        return new EntryOpenAdmissionPlan(runtime, context, decisionTelemetry, direction, side, quantity, margin,
+            signal.get(), leverage, openRatio, paper, accountSnapshot, context.klineOpenTime(), runtime.state,
+            runtime.latestDecisionMarketEvent, runtime.plugin, runtime.params, runtime.strategy, runtime.credential, runtime.strategySymbol,
+            expectedEntryProtectionGeneration, expectedEntryProtectionEpoch, exchangeOffsetMillis,
+            runtime.state == null ? null : runtime.state.getVersion(),
+            runtime.leaseSnapshot == null ? 0L : runtime.leaseSnapshot.epoch(),
+            exposureSnapshot.maxOpenCount(), runtime.strategySymbol.getStopLossRatio(), runtime.protectionRule);
+    }
+
+    /**
+     * 数据库准入在 Runtime monitor 外执行；完成后重新验证候选快照，再提交 OPEN_PENDING 状态。
+     */
+    private PendingOpenDispatch completeEntryAdmission(EntryOpenAdmissionPlan plan) {
+        ActiveRuntime runtime = plan.runtime();
+        if (!entryGuardService.tryClaim(runtime.instance.getId(), runtime.credential.getId(),
+            runtime.symbol.getSymbol(), plan.klineOpenTime())) {
+            logEntryDecision(runtime, plan.context(), "KLINE_ALREADY_CLAIMED", "本根 K 线已占用开仓保护记录", plan.decisionTelemetry(), true);
+            log.debug("策略开仓跳过：本根K线已占用开仓保护记录 instanceId={} symbol={} klineOpenTime={}",
+                runtime.instance.getId(), runtime.symbol.getSymbol(), plan.klineOpenTime());
             return null;
         }
 
-        String direction = signal.get().direction().name();
-        String side = signal.get().direction() == EntrySignal.Direction.LONG ? "BUY" : "SELL";
-        String idempotencyKey = buildIdempotencyKey(runtime, "OPEN", context.klineOpenTime());
-        QuantExecutionRecord previousAttempt = executionRecordService.find(runtime.credential.getId(), idempotencyKey);
+        String idempotencyKey = buildIdempotencyKey(runtime, "OPEN", plan.klineOpenTime());
+        QuantExecutionRecord previousAttempt;
+        try {
+            previousAttempt = executionRecordService.find(runtime.credential.getId(), idempotencyKey);
+        } catch (RuntimeException ex) {
+            // 查询结果未知时保留 ENTRY guard，避免下一次行情把未知执行事实当作新开仓。
+            log.warn("策略开仓执行幂等记录查询失败，保留 K 线保护 instanceId={} symbol={} errorType={}",
+                runtime.instance.getId(), runtime.symbol.getSymbol(), ex.getClass().getSimpleName(), ex);
+            throw ex;
+        }
         if (previousAttempt != null && "FAILED".equals(previousAttempt.getExecutionStatus())) {
             idempotencyKey += ":" + UUID.randomUUID();
         }
-        QuantStrategyPositionState previousState = runtime.state;
-        QuantStrategyPositionState state;
-        try {
-            state = preparePendingStateForOpen(runtime, direction, quantity, context.currentPrice(), context.klineOpenTime(), idempotencyKey,
-                expectedEntryProtectionGeneration, expectedEntryProtectionEpoch);
-        } catch (RuntimeException ex) {
-            synchronized (runtime) {
-                runtime.openDispatchInProgress = false;
+
+        PendingOpenDispatch dispatch = null;
+        RuntimeException prepareFailure = null;
+        boolean snapshotCurrent;
+        synchronized (runtime) {
+            snapshotCurrent = runtime.latestDecisionMarketEvent == plan.decisionEvent()
+                && runtime.plugin == plan.plugin() && runtime.params == plan.params()
+                && runtime.strategy == plan.strategy() && runtime.credential == plan.credential()
+                && runtime.strategySymbol == plan.strategySymbol()
+                && runtime.state == plan.previousState()
+                && !runtime.closed && !runtime.closing && runtime.runtimeEnabled && !runtime.protectionOnly
+                && !Boolean.FALSE.equals(runtime.strategySymbol.getRuntimeEnabled())
+                && !runtime.openDispatchInProgress && !runtime.hasPendingAction()
+                && runtime.position == null && runtime.positionFactsReady
+                && !runtime.protectionSyncing.get() && !runtime.protectionCleanupPending && !runtime.protectionDegraded
+                && runtime.entryProtectionCleanupGeneration.get() == plan.cleanupGeneration()
+                && Objects.equals(runtime.strategy.getMaxOpenCount(), plan.maxOpenCount())
+                && Objects.equals(runtime.strategySymbol.getLeverage() == null ? runtime.strategy.getDefaultLeverage() : runtime.strategySymbol.getLeverage(),
+                    plan.accountSnapshot().leverage())
+                && Objects.equals(effectiveMarginMode(runtime), plan.accountSnapshot().marginMode())
+                && Objects.equals(runtime.strategySymbol.getOpenRatio() == null ? runtime.strategy.getDefaultOpenRatio() : runtime.strategySymbol.getOpenRatio(),
+                    plan.openRatio())
+                && Objects.equals(runtime.strategySymbol.getStopLossRatio(), plan.stopLossRatio())
+                && runtime.protectionRule == plan.protectionRule()
+                && ensureEventLease(runtime)
+                && ("PAPER".equalsIgnoreCase(runtime.credential.getRunMode())
+                    || isLeaseSnapshotValid(runtime.leaseSnapshot) && runtime.leaseSnapshot.epoch() == plan.leaseEpoch())
+                && (!plan.plugin().requiresEntryProtectionCleanup()
+                    || isLeaseSnapshotValid(runtime.leaseSnapshot) && runtime.leaseSnapshot.epoch() == plan.cleanupEpoch())
+                && runtime.marketHealthy && runtime.marketStreamReady
+                && MarketEventFreshness.isExchangeTimeFresh(plan.context().eventTime(),
+                    Instant.now().plusMillis(plan.exchangeOffsetMillis()), properties.getMarket().getMaxEventAgeMillis());
+            if (snapshotCurrent) {
+                try {
+                    QuantStrategyPositionState state = preparePendingStateForOpen(runtime, plan.direction(), plan.quantity(),
+                        plan.context().currentPrice(), plan.klineOpenTime(), idempotencyKey,
+                        plan.cleanupGeneration(), plan.cleanupEpoch());
+                    dispatch = new PendingOpenDispatch(runtime, plan.context(), plan.decisionTelemetry(), plan.direction(), plan.side(),
+                        plan.quantity(), plan.margin(), idempotencyKey, plan.signal(), plan.leverage(), plan.openRatio(), plan.paper(),
+                        plan.accountSnapshot(), plan.klineOpenTime(), plan.previousState(), state, plan.decisionEvent(), plan.plugin(),
+                        plan.params(), plan.strategy(), plan.credential(), plan.strategySymbol(), plan.cleanupGeneration(),
+                        plan.cleanupEpoch(), plan.exchangeOffsetMillis(), plan.previousVersion(), plan.leaseEpoch(),
+                        plan.maxOpenCount(), plan.stopLossRatio(), plan.protectionRule());
+                } catch (RuntimeException ex) {
+                    runtime.openDispatchInProgress = false;
+                    prepareFailure = ex;
+                }
             }
-            recordTradeDecision(runtime, context, "OPEN", signal.get().direction().name(), quantity, margin, idempotencyKey, "FAILED", "PENDING_STATE_FAILED",
-                org.dromara.quant.decision.TradeDecisionLogService.safeReason(ex), null, false, decisionTelemetry, true);
-            entryGuardService.release(runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), context.klineOpenTime());
-            throw ex;
         }
-        return new PendingOpenDispatch(runtime, context, decisionTelemetry, direction, side, quantity, margin,
-            idempotencyKey, signal.get(), leverage, openRatio, paper, accountSnapshot, context.klineOpenTime(), previousState, state,
-            runtime.latestDecisionMarketEvent, runtime.plugin, runtime.params, runtime.strategy, runtime.credential, runtime.strategySymbol,
-            runtime.entryProtectionCleanupGeneration.get(), expectedEntryProtectionEpoch, exchangeOffsetMillis,
-            previousState == null ? null : previousState.getVersion(),
-            runtime.leaseSnapshot == null ? 0L : runtime.leaseSnapshot.epoch(),
-            exposureSnapshot.maxOpenCount(), runtime.strategySymbol.getStopLossRatio(), runtime.protectionRule);
+        if (!snapshotCurrent) {
+            entryGuardService.release(runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), plan.klineOpenTime());
+            logEntryDecision(runtime, plan.context(), "ENTRY_ADMISSION_SNAPSHOT_CHANGED",
+                "数据库准入期间 Runtime 状态或决策快照已变化，取消本次开仓", plan.decisionTelemetry(), true);
+            return null;
+        }
+        if (prepareFailure != null) {
+            recordTradeDecision(runtime, plan.context(), "OPEN", plan.direction(), plan.quantity(), plan.margin(),
+                idempotencyKey, "FAILED", "PENDING_STATE_FAILED",
+                org.dromara.quant.decision.TradeDecisionLogService.safeReason(prepareFailure), null, false, plan.decisionTelemetry(), true);
+            entryGuardService.release(runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), plan.klineOpenTime());
+            throw prepareFailure;
+        }
+        return dispatch;
     }
 
     /**
@@ -8459,6 +8530,18 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
 
     private record OpenFillFacts(QuantPosition position, ExchangeGateway.OrderSnapshot filledOpen,
                                  RuntimeException failure) {
+    }
+
+    private record EntryOpenAdmissionPlan(ActiveRuntime runtime, StrategyContext context,
+                                          StrategyMarketTelemetry decisionTelemetry, String direction, String side,
+                                          BigDecimal quantity, BigDecimal margin, EntrySignal signal,
+                                          int leverage, BigDecimal openRatio, boolean paper, EntryAccountSnapshot accountSnapshot,
+                                          Instant klineOpenTime, QuantStrategyPositionState previousState,
+                                          ExchangeGateway.MarketEvent decisionEvent, StrategyPlugin plugin,
+                                          Map<String, Object> params, QuantStrategy strategy, QuantCredential credential,
+                                          QuantStrategySymbol strategySymbol, long cleanupGeneration, long cleanupEpoch,
+                                          long exchangeOffsetMillis, Integer previousVersion, long leaseEpoch,
+                                          Integer maxOpenCount, BigDecimal stopLossRatio, ExchangeGateway.SymbolRule protectionRule) {
     }
 
     private record PendingOpenDispatch(ActiveRuntime runtime, StrategyContext context,
