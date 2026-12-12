@@ -19,6 +19,40 @@ class QuantStrategyHedgeRoundServiceTest {
     private final QuantStrategyHedgeRoundService service = new QuantStrategyHedgeRoundService(mapper);
 
     @Test
+    void locksAndValidatesUniqueRoundByExecutionIdentity() {
+        var round = validRound();
+        round.setLongIdempotencyKey("DHL-key");
+        round.setLongClientOrderId("DHL-client");
+        round.setShortIdempotencyKey("DHS-key");
+        round.setShortClientOrderId("DHS-client");
+        when(mapper.findByExecutionIdentityForUpdate(3L, "DHL-key")).thenReturn(java.util.List.of(round));
+
+        assertSame(round, service.requireByExecutionIdentityForUpdate(
+            3L, 1L, 2L, "BTCUSDT", "DHL-key", "DHL-client"));
+
+        verify(mapper).findByExecutionIdentityForUpdate(3L, "DHL-key");
+        verifyNoMoreInteractions(mapper);
+    }
+
+    @Test
+    void rejectsMissingDuplicateOrMismatchedExecutionIdentity() {
+        when(mapper.findByExecutionIdentityForUpdate(3L, "missing")).thenReturn(java.util.List.of());
+        assertThrows(IllegalStateException.class, () -> service.requireByExecutionIdentityForUpdate(
+            3L, 1L, 2L, "BTCUSDT", "missing", "client"));
+
+        var round = validRound();
+        round.setLongIdempotencyKey("key");
+        round.setLongClientOrderId("client");
+        when(mapper.findByExecutionIdentityForUpdate(3L, "key")).thenReturn(java.util.List.of(round, round));
+        assertThrows(IllegalStateException.class, () -> service.requireByExecutionIdentityForUpdate(
+            3L, 1L, 2L, "BTCUSDT", "key", "client"));
+
+        when(mapper.findByExecutionIdentityForUpdate(3L, "key")).thenReturn(java.util.List.of(round));
+        assertThrows(IllegalStateException.class, () -> service.requireByExecutionIdentityForUpdate(
+            3L, 1L, 99L, "BTCUSDT", "key", "client"));
+    }
+
+    @Test
     void findsOnlyUnfinishedRoundsForTheRequestedInstance() {
         var expected = java.util.List.of(validRound());
         when(mapper.findUnfinishedByInstance(2L)).thenReturn(expected);

@@ -48,6 +48,18 @@ public interface QuantStrategyHedgeRoundMapper extends BaseMapper<QuantStrategyH
     int beginOpeningDispatch(@Param("id") Long id, @Param("expectedVersion") Integer expectedVersion,
                              @Param("updatedAt") LocalDateTime updatedAt);
 
+    /** 按执行幂等身份锁定所属轮次；调用方必须在事务内进一步核验完整身份。 */
+    @Select("""
+        SELECT * FROM quant_strategy_hedge_round
+        WHERE credential_id = #{credentialId}
+          AND (long_idempotency_key = #{idempotencyKey}
+               OR short_idempotency_key = #{idempotencyKey})
+        ORDER BY id
+        FOR UPDATE
+        """)
+    java.util.List<QuantStrategyHedgeRound> findByExecutionIdentityForUpdate(
+        @Param("credentialId") Long credentialId, @Param("idempotencyKey") String idempotencyKey);
+
     /** 查询指定实例尚未结束的轮次；只读，不推进轮次或订单状态。 */
     @Select("""
         SELECT * FROM quant_strategy_hedge_round

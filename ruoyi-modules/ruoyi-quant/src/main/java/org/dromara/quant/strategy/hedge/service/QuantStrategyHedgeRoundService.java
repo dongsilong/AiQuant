@@ -58,6 +58,38 @@ public class QuantStrategyHedgeRoundService {
         return roundId == null ? null : mapper.findByIdForUpdate(roundId);
     }
 
+    /**
+     * 按执行幂等身份锁定唯一轮次，并核验策略、实例、交易对及客户端订单身份。
+     * 必须在调用方事务内使用；零条或多条匹配均拒绝继续派发。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public QuantStrategyHedgeRound requireByExecutionIdentityForUpdate(Long credentialId, Long strategyId,
+                                                                        Long instanceId, String symbol,
+                                                                        String idempotencyKey, String clientOrderId) {
+        if (credentialId == null || strategyId == null || instanceId == null
+            || symbol == null || symbol.isBlank() || idempotencyKey == null || idempotencyKey.isBlank()
+            || clientOrderId == null || clientOrderId.isBlank()) {
+            throw new IllegalArgumentException("双向开仓执行身份不完整");
+        }
+        var matches = mapper.findByExecutionIdentityForUpdate(credentialId, idempotencyKey);
+        if (matches == null || matches.size() != 1) {
+            throw new IllegalStateException("双向开仓执行身份未匹配到唯一轮次，拒绝继续派发");
+        }
+        QuantStrategyHedgeRound round = matches.get(0);
+        boolean longMatch = Objects.equals(round.getLongIdempotencyKey(), idempotencyKey)
+            && Objects.equals(round.getLongClientOrderId(), clientOrderId);
+        boolean shortMatch = Objects.equals(round.getShortIdempotencyKey(), idempotencyKey)
+            && Objects.equals(round.getShortClientOrderId(), clientOrderId);
+        if (!Objects.equals(round.getCredentialId(), credentialId)
+            || !Objects.equals(round.getStrategyId(), strategyId)
+            || !Objects.equals(round.getInstanceId(), instanceId)
+            || !Objects.equals(round.getSymbol(), symbol)
+            || longMatch == shortMatch) {
+            throw new IllegalStateException("双向开仓轮次与执行命令身份不一致，拒绝继续派发");
+        }
+        return round;
+    }
+
     /** 查询指定实例尚未结束的轮次，供Runtime接管前核对两条腿的持仓事实。 */
     public java.util.List<QuantStrategyHedgeRound> findUnfinishedByInstance(Long instanceId) {
         return instanceId == null ? java.util.List.of() : mapper.findUnfinishedByInstance(instanceId);
