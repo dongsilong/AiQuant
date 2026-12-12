@@ -728,7 +728,7 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
                 RuntimeCredentialSnapshot snapshot = entry.getValue();
                 DualHedgeRuntime runtime = snapshot.runtime();
                 QuantCredential latest = latestById.get(snapshot.credentialId());
-                if (runtime.credential.getId().equals(snapshot.credentialId())
+                if (Objects.equals(runtime.credential.getId(), snapshot.credentialId())
                     && Objects.equals(runtime.credential.getCredentialRuntimeVersion(), snapshot.credentialRuntimeVersion())
                     && (latest == null || !"0".equals(latest.getStatus())
                         || !Objects.equals(latest.getCredentialRuntimeVersion(), snapshot.credentialRuntimeVersion()))) {
