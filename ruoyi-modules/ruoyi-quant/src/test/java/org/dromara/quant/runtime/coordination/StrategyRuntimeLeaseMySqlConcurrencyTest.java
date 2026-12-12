@@ -85,8 +85,8 @@ class StrategyRuntimeLeaseMySqlConcurrencyTest {
             }
 
             seed(jdbc, 102L, "ETHUSDT");
-            assertEquals(1, transaction.execute(status ->
-                mapper.release(2L, "ETHUSDT", "COMPUTE", 9L, "node-a")));
+            assertEquals(1, transaction.<Integer>execute(status ->
+                mapper.release(2L, "ETHUSDT", "COMPUTE", 9L, "node-a")).intValue());
             assertNull(transaction.execute(status ->
                 mapper.lockCurrentComputeEpoch(102L, 2L, "ETHUSDT", 9L, "node-a", 7L)),
                 "authorization must fail when release committed first");
