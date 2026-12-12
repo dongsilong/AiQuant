@@ -143,6 +143,25 @@ class QuantDecimalJsonContractTest {
     }
 
     @Test
+    @DisplayName("交易历史分页 Map 中的 DECIMAL 字段输出为十进制字符串")
+    void shouldSerializeTradeCycleMapDecimalsAsExactStrings() {
+        String json = MAPPER.writeValueAsString(Map.of(
+            "id", "9007199254740993",
+            "credentialId", "9007199254740995",
+            "openingQuantity", new BigDecimal("0.00000000000000000001"),
+            "openingNotional", new BigDecimal("9007199254740993.123456789"),
+            "closingEquity", new BigDecimal("12345678901234567890.123456789"),
+            "realizedPnl", new BigDecimal("-0.00000000000000000003")));
+
+        assertTrue(json.contains("\"id\":\"9007199254740993\""));
+        assertTrue(json.contains("\"credentialId\":\"9007199254740995\""));
+        assertTrue(json.contains("\"openingQuantity\":\"0.00000000000000000001\""));
+        assertTrue(json.contains("\"openingNotional\":\"9007199254740993.123456789\""));
+        assertTrue(json.contains("\"closingEquity\":\"12345678901234567890.123456789\""));
+        assertTrue(json.contains("\"realizedPnl\":\"-0.00000000000000000003\""));
+    }
+
+    @Test
     @DisplayName("数据库账户快照和财务事件 BigDecimal 输出为字符串")
     void shouldSerializePersistedAccountAndFinancialAmountsAsExactStrings() {
         QuantAccountSnapshotVo account = new QuantAccountSnapshotVo();
