@@ -224,12 +224,16 @@ public class StrategyHedgeRoundExecutionService {
             return new DispatchResult(round.getStatus(), "策略运行租约失效，已阻止后续订单派发");
         }
 
-        if ("LONG".equals(leg)) {
-            round.setLongLegStatus(StrategyHedgeRoundService.LEG_DISPATCHING);
-        } else {
-            round.setShortLegStatus(StrategyHedgeRoundService.LEG_DISPATCHING);
+        if (!roundService.authorizeLegDispatch(round, leg, credentialRuntimeVersion)) {
+            if ("LONG".equals(leg)) {
+                round.setStatus(StrategyHedgeRoundService.STATUS_SIGNAL_READY);
+            } else {
+                // LONG 已授权或接受时，保留单腿风险，不把轮次退回可重试信号。
+                round.setStatus(StrategyHedgeRoundService.STATUS_DEGRADED);
+            }
+            roundService.save(round);
+            return new DispatchResult(round.getStatus(), "计算租约未能授予该腿派发权限，未发送订单");
         }
-        roundService.save(round);
 
         ExecutionResult result;
         try {
