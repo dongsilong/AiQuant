@@ -54,6 +54,7 @@ class ProtectionTargetCoordinatorTest {
     private QuantProtectionOrder order(long id) {
         var o = new QuantProtectionOrder();
         o.setId(id);
+        o.setTargetVersion(0L);
         o.setClientOrderId("client" + id);
         o.setQuantity(BigDecimal.ONE);
         o.setStopPrice(new BigDecimal("101"));
@@ -74,7 +75,9 @@ class ProtectionTargetCoordinatorTest {
         try (var lease = f.second.acquire(1L, f.position, "STEP_TP")) {
             assertEquals(1L, lease.state().pendingOrderId());
             assertThrows(ProtectionTargetCoordinator.PendingTargetException.class, () -> lease.prepare(order(2), 3, null, row -> fail("pending must be restored")));
-            lease.confirmed(order(1), 2);
+            var recovered = order(1);
+            recovered.setTargetVersion(1L);
+            lease.confirmed(recovered, 2);
             lease.cleaned();
             assertEquals(2, lease.state().confirmedStep());
         }
@@ -150,6 +153,24 @@ class ProtectionTargetCoordinatorTest {
     }
 
     @Test
+    void staleTargetVersionCannotConfirmMatchingPendingOrderId() {
+        var f = fixture();
+        try (var lease = f.first.acquire(1L, f.position, "HARD_STOP")) {
+            var local = order(1);
+            lease.prepare(local, 0, null, ignored -> { });
+            assertEquals(1L, local.getTargetVersion());
+
+            f.jdbc.update("UPDATE quant_protection_target SET target_version=2");
+            assertThrows(IllegalStateException.class, () -> lease.confirmed(local, 0));
+
+            var state = lease.state();
+            assertEquals(2L, state.version());
+            assertEquals(1L, state.pendingOrderId());
+            assertNull(state.currentOrderId());
+        }
+    }
+
+    @Test
     void terminalOnlyClearsItsOwnPendingIntent() {
         var f = fixture();
         try (var lease = f.first.acquire(1L, f.position, "HARD_STOP")) {
@@ -209,8 +230,10 @@ class ProtectionTargetCoordinatorTest {
             assertEquals(0, lease.state().version());
             assertNull(lease.state().pendingOrderId());
             assertEquals(0, f.jdbc.queryForObject("SELECT COUNT(*) FROM test_order", Integer.class));
-            lease.confirmed(order(2), 3);
-            lease.confirmed(order(2), 1);
+            var confirmed = order(2);
+            lease.prepare(confirmed, 3, null, row -> f.jdbc.update("INSERT INTO test_order VALUES (?,?)", row.getId(), row.getClientOrderId()));
+            lease.confirmed(confirmed, 3);
+            lease.confirmed(confirmed, 1);
             assertEquals(3, lease.state().confirmedStep());
             f.jdbc.update("UPDATE quant_protection_target SET owner_token='other'");
             assertThrows(IllegalStateException.class, lease::check);
