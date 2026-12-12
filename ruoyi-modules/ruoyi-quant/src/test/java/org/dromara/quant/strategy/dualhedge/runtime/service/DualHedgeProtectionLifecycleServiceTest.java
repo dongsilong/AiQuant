@@ -553,11 +553,12 @@ class DualHedgeProtectionLifecycleServiceTest {
     }
 
     @Test
-    void installsProtectionForVerifiedOpenLegWhileOtherLegRemainsUnresolved() {
+    void installsProtectionForVerifiedOpenLongWhenShortWasNotDispatched() {
         QuantStrategyPositionState state = state();
         var round = verifiedRound();
         round.setStatus(StrategyHedgeRoundService.STATUS_DEGRADED);
-        round.setShortLegStatus(StrategyHedgeRoundService.LEG_UNKNOWN);
+        round.setLongLegStatus(StrategyHedgeRoundService.LEG_OPEN);
+        round.setShortLegStatus(StrategyHedgeRoundService.LEG_NOT_STARTED);
         when(roundService.findByRoundKey("round-1")).thenReturn(round);
         QuantCredential credential = new QuantCredential();
         credential.setId(3L);
