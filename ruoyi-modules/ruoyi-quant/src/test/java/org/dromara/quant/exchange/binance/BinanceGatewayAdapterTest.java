@@ -29,6 +29,13 @@ class BinanceGatewayAdapterTest {
     }
 
     @Test
+    void preservesMissingAveragePriceAsUnknownInsteadOfInventingZero() {
+        assertNull(BinanceGatewayAdapter.averagePrice(null));
+        assertNull(BinanceGatewayAdapter.averagePrice(""));
+        assertEquals(new java.math.BigDecimal("12.3400"), BinanceGatewayAdapter.averagePrice("12.3400"));
+    }
+
+    @Test
     void preservesMissingAlgoBooleanMetadataInsteadOfInventingFalse() {
         var adapter = new BinanceGatewayAdapter(new org.dromara.quant.config.QuantProperties());
         var missing = new QueryAllAlgoOrdersResponseInner();
