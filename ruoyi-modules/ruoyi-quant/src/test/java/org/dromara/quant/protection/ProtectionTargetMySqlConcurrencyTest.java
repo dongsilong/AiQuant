@@ -1,0 +1,153 @@
+package org.dromara.quant.protection;
+
+import org.apache.ibatis.builder.xml.XMLMapperBuilder;
+import org.apache.ibatis.io.Resources;
+import org.apache.ibatis.session.Configuration;
+import org.dromara.quant.position.domain.QuantPosition;
+import org.dromara.quant.protection.mapper.ProtectionTargetMapper;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+
+import javax.sql.DataSource;
+import java.sql.DriverManager;
+import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+@Tag("dev")
+class ProtectionTargetMySqlConcurrencyTest {
+
+    @Test
+    void concurrentCoordinatorsAcquireOneProtectionTargetLeaseOnMysql() throws Exception {
+        String baseUrl = System.getenv("AIQUANT_MYSQL_URL");
+        String username = System.getenv("AIQUANT_MYSQL_USERNAME");
+        String password = System.getenv("AIQUANT_MYSQL_PASSWORD");
+        org.junit.jupiter.api.Assumptions.assumeTrue(
+            baseUrl != null && username != null && password != null,
+            "MySQL integration environment is not configured");
+
+        String database = "aiquant_protection_lock_" + UUID.randomUUID().toString().replace("-", "");
+        String databaseUrl = databaseUrl(baseUrl, database);
+        try (var connection = DriverManager.getConnection(baseUrl, username, password);
+             var statement = connection.createStatement()) {
+            statement.execute("CREATE DATABASE " + database);
+        }
+
+        try {
+            DataSource dataSource = new DriverManagerDataSource(databaseUrl, username, password);
+            JdbcTemplate jdbc = new JdbcTemplate(dataSource);
+            jdbc.execute("""
+                CREATE TABLE quant_protection_target (
+                  target_key VARCHAR(64) NOT NULL PRIMARY KEY,
+                  credential_id BIGINT NOT NULL,
+                  position_id BIGINT NOT NULL,
+                  position_cycle_key VARCHAR(36) NOT NULL,
+                  position_side VARCHAR(8) NOT NULL,
+                  protection_type VARCHAR(24) NOT NULL,
+                  target_version BIGINT NOT NULL DEFAULT 0,
+                  step_index INT NOT NULL DEFAULT 0,
+                  confirmed_step INT NOT NULL DEFAULT 0,
+                  quantity DECIMAL(20,8),
+                  trigger_price DECIMAL(20,8),
+                  order_type VARCHAR(32),
+                  current_order_id BIGINT,
+                  pending_order_id BIGINT,
+                  previous_order_id BIGINT,
+                  owner_token VARCHAR(36),
+                  lease_until DATETIME(6),
+                  updated_at DATETIME(6) NOT NULL,
+                  UNIQUE KEY uk_quant_protection_target_cycle
+                    (credential_id, position_cycle_key, position_side, protection_type)
+                ) ENGINE=InnoDB
+                """);
+            var mapper = mapper(dataSource);
+            var transactionManager = new DataSourceTransactionManager(dataSource);
+            var first = new ProtectionTargetCoordinator(mapper, transactionManager);
+            var second = new ProtectionTargetCoordinator(mapper, transactionManager);
+            var position = new QuantPosition();
+            position.setId(101L);
+            position.setPositionSide("LONG");
+            position.setProtectionCycleKey(UUID.randomUUID().toString());
+
+            var pool = Executors.newFixedThreadPool(2);
+            var ready = new CountDownLatch(2);
+            var start = new CountDownLatch(1);
+            var attempted = new CountDownLatch(2);
+            var release = new CountDownLatch(1);
+            var acquired = new AtomicInteger();
+            try {
+                var firstAttempt = pool.submit(() -> acquire(first, position, ready, start, attempted, release, acquired));
+                var secondAttempt = pool.submit(() -> acquire(second, position, ready, start, attempted, release, acquired));
+
+                assertTrue(ready.await(5, TimeUnit.SECONDS));
+                start.countDown();
+                assertTrue(attempted.await(10, TimeUnit.SECONDS));
+                assertEquals(1, acquired.get(), "同一保护目标在 MySQL 中只能有一个租约持有者");
+                assertEquals(1, jdbc.queryForObject(
+                    "SELECT COUNT(*) FROM quant_protection_target WHERE owner_token IS NOT NULL AND lease_until>CURRENT_TIMESTAMP",
+                    Integer.class));
+                release.countDown();
+                assertNotEquals(firstAttempt.get(5, TimeUnit.SECONDS), secondAttempt.get(5, TimeUnit.SECONDS));
+            } finally {
+                release.countDown();
+                pool.shutdownNow();
+            }
+        } finally {
+            try (var connection = DriverManager.getConnection(baseUrl, username, password);
+                 var statement = connection.createStatement()) {
+                statement.execute("DROP DATABASE " + database);
+            }
+        }
+    }
+
+    private static boolean acquire(ProtectionTargetCoordinator coordinator, QuantPosition position,
+                                   CountDownLatch ready, CountDownLatch start, CountDownLatch attempted,
+                                   CountDownLatch release, AtomicInteger acquired) throws Exception {
+        ready.countDown();
+        if (!start.await(5, TimeUnit.SECONDS)) {
+            throw new IllegalStateException("Timed out waiting to start concurrent acquisition");
+        }
+        try (var lease = coordinator.acquire(1L, position, "HARD_STOP")) {
+            acquired.incrementAndGet();
+            attempted.countDown();
+            if (!release.await(5, TimeUnit.SECONDS)) {
+                throw new IllegalStateException("Timed out waiting to release protection target lease");
+            }
+            return true;
+        } catch (IllegalStateException leaseUnavailable) {
+            attempted.countDown();
+            return false;
+        }
+    }
+
+    private static ProtectionTargetMapper mapper(DataSource dataSource) throws Exception {
+        Configuration configuration = new Configuration();
+        configuration.addMapper(ProtectionTargetMapper.class);
+        try (var input = Resources.getResourceAsStream("mapper/quant/ProtectionTargetMapper.xml")) {
+            new XMLMapperBuilder(input, configuration, "mapper/quant/ProtectionTargetMapper.xml",
+                configuration.getSqlFragments()).parse();
+        }
+        var factory = new org.mybatis.spring.SqlSessionFactoryBean();
+        factory.setDataSource(dataSource);
+        factory.setConfiguration(configuration);
+        return new org.mybatis.spring.SqlSessionTemplate(factory.getObject()).getMapper(ProtectionTargetMapper.class);
+    }
+
+    private static String databaseUrl(String baseUrl, String database) {
+        int query = baseUrl.indexOf('?');
+        String suffix = query < 0 ? "" : baseUrl.substring(query);
+        String address = query < 0 ? baseUrl : baseUrl.substring(0, query);
+        int slash = address.lastIndexOf('/');
+        if (slash < "jdbc:mysql://".length()) {
+            throw new IllegalArgumentException("Invalid AIQUANT_MYSQL_URL");
+        }
+        return address.substring(0, slash + 1) + database + suffix;
+    }
+}
