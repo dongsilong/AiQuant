@@ -65,6 +65,17 @@ class BinanceGatewayAdapterTest {
     }
 
     @Test
+    void preservesOptionalQuantityForClosePositionAlgoOrders() {
+        assertNull(BinanceGatewayAdapter.protectionQuantity(null, Boolean.TRUE));
+        assertNull(BinanceGatewayAdapter.protectionQuantity("", Boolean.TRUE));
+        assertEquals(new java.math.BigDecimal("0.25"),
+            BinanceGatewayAdapter.protectionQuantity("0.25", Boolean.TRUE));
+        assertThrows(IllegalStateException.class, () -> BinanceGatewayAdapter.protectionQuantity(null, Boolean.FALSE));
+        assertThrows(IllegalStateException.class, () -> BinanceGatewayAdapter.protectionQuantity(null, null));
+        assertEquals(0, java.math.BigDecimal.ZERO.compareTo(BinanceGatewayAdapter.protectionQuantity("0", Boolean.FALSE)));
+    }
+
+    @Test
     void preservesMissingAveragePriceAsUnknownInsteadOfInventingZero() {
         assertNull(BinanceGatewayAdapter.averagePrice(null));
         assertNull(BinanceGatewayAdapter.averagePrice(""));
