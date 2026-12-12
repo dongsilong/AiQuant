@@ -184,7 +184,7 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
         return value == null || value.isBlank() ? null : new BigDecimal(value);
     }
 
-    private static PositionSnapshot positionSnapshot(String symbol, String side, String quantity, String entryPrice, String markPrice,
+    static PositionSnapshot positionSnapshot(String symbol, String side, String quantity, String entryPrice, String markPrice,
                                                         String unrealizedPnl, String liquidationPrice, String margin, Integer leverage,
                                                         Instant updateTime) {
         BigDecimal parsedQuantity = decimalRequired(quantity, "positionAmt");
@@ -197,7 +197,7 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
             decimalNullable(margin), leverage, null, null, updateTime);
     }
 
-    private static BigDecimal decimalRequired(String value, String field) {
+    static BigDecimal decimalRequired(String value, String field) {
         if (value == null || value.isBlank()) {
             throw new IllegalStateException("Binance 响应缺少必需数值字段: " + field);
         }
