@@ -93,6 +93,27 @@ class UnifiedTradeExecutionServiceTest {
     }
 
     @Test
+    void requestedDecisionLogUsesTheActualReservedClientOrderId() {
+        var service = new UnifiedTradeExecutionService(mock(ExchangeGateway.class), mock(LiveTradingGate.class),
+            mock(ExecutionRecordService.class), mock(OrderLedgerService.class),
+            mock(org.dromara.quant.risk.OpenCapacityService.class),
+            mock(org.dromara.quant.market.AccountPositionCache.class), balanceCache(), mock(TradingPreparationService.class));
+        var decisionLogs = mock(org.dromara.quant.decision.TradeDecisionLogService.class);
+        ReflectionTestUtils.setField(service, "decisionLogs", decisionLogs);
+        var request = new ExchangeGateway.OrderRequest(
+            new ExchangeGateway.Credential("key", "secret", "HMAC", "TESTNET"),
+            "BTCUSDT", "BUY", "MARKET", BigDecimal.ONE, BigDecimal.TEN, false,
+            "LONG", "reserved-client-id", true);
+
+        ReflectionTestUtils.invokeMethod(service, "recordDecision", "OPEN", 1L, 2L, 3L, "BTCUSDT",
+            "reserved-idempotency-key", "TESTNET", "REQUESTED", "执行参数已准备", request, null, null, null);
+
+        var captor = org.mockito.ArgumentCaptor.forClass(org.dromara.quant.decision.DecisionLogEvent.class);
+        verify(decisionLogs).record(captor.capture());
+        assertEquals("reserved-client-id", captor.getValue().clientOrderId());
+    }
+
+    @Test
     void finalLiveEntryFenceRequiresTheCapturedAccountLeaseEpoch() {
         var service = new UnifiedTradeExecutionService(mock(ExchangeGateway.class), mock(LiveTradingGate.class), mock(ExecutionRecordService.class),
             mock(OrderLedgerService.class), mock(org.dromara.quant.risk.OpenCapacityService.class), mock(org.dromara.quant.market.AccountPositionCache.class),
