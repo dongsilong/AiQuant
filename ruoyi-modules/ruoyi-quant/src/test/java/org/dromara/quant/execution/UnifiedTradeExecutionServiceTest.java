@@ -62,7 +62,7 @@ class UnifiedTradeExecutionServiceTest {
         doThrow(new IllegalStateException("account lease epoch changed")).when(lease).requireCurrentEpoch(1L, 17L);
         var dispatcher = validDispatcher();
         var runtimeLease = validLease();
-        when(runtimeLease.requireCurrentComputeEpoch(3L, 2L, 1L, "BTCUSDT", isNull())).thenReturn(5L);
+        when(runtimeLease.requireCurrentComputeEpoch(eq(3L), eq(2L), eq(1L), eq("BTCUSDT"), isNull())).thenReturn(5L);
         var service = new UnifiedTradeExecutionService(gateway, new LiveTradingGate(), records, mock(OrderLedgerService.class), capacity, positions, balanceCache(),
             preparation(gateway));
         service.setRuntimeLease(runtimeLease);
