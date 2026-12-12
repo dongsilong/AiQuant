@@ -2,6 +2,7 @@ package org.dromara.quant.market.controller;
 
 import org.dromara.common.json.config.JacksonConfig;
 import org.dromara.quant.exchange.ExchangeGateway;
+import org.dromara.quant.runtime.StrategyPositionPerformanceEvent;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
@@ -42,8 +43,38 @@ class QuantMarketSseMvcJsonContractTest {
             .andExpect(content().string(containsString("\"price\":\"9007199254740993.123456789\"")));
     }
 
+    @Test
+    void writesStrategyPositionPerformanceDecimalsAsStringsThroughSpringMvcSseMessageConverters() throws Exception {
+        MvcResult pending = mockMvc.perform(get("/test/quant-position-performance-stream"))
+            .andExpect(request().asyncStarted())
+            .andReturn();
+
+        mockMvc.perform(asyncDispatch(pending))
+            .andExpect(status().isOk())
+            .andExpect(content().contentTypeCompatibleWith(MediaType.TEXT_EVENT_STREAM))
+            .andExpect(content().string(containsString("\\"maximumReturnRate\\":\\"0.12345678901234567890\\"")))
+            .andExpect(content().string(containsString("\\"entryPrice\\":\\"9007199254740993.123456789\\"")));
+    }
+
     @RestController
     static class SseContractController {
+        @GetMapping(value = "/test/quant-position-performance-stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+        SseEmitter positionPerformanceStream() throws Exception {
+            SseEmitter emitter = new SseEmitter(0L);
+            StrategyPositionPerformanceEvent event = StrategyPositionPerformanceEvent.builder()
+                .credentialId(1L)
+                .instanceId(2L)
+                .positionId(3L)
+                .symbol("BTCUSDT")
+                .entryPrice(new BigDecimal("9007199254740993.123456789"))
+                .initialPositionQty(new BigDecimal("0.00000000000000000001"))
+                .maximumReturnRate(new BigDecimal("0.12345678901234567890"))
+                .build();
+            emitter.send(SseEmitter.event().name("quant.position.performance").data(event));
+            emitter.complete();
+            return emitter;
+        }
+
         @GetMapping(value = "/test/quant-market-stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
         SseEmitter stream() throws Exception {
             SseEmitter emitter = new SseEmitter(0L);
