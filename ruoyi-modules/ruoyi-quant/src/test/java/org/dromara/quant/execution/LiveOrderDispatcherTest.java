@@ -326,6 +326,17 @@ public class LiveOrderDispatcherTest {
     }
 
     @Test
+    void explicitDualLeaseReservationRequiresComputeEpoch() throws Exception {
+        var dispatcher = fixture().first();
+        assertThrows(IllegalArgumentException.class,
+            () -> dispatcher.beginStrategyWithLeases(1L, "BTCUSDT", "missing-compute-epoch", "OPEN", "cid-missing",
+                9L, 7L, 3L, null, "LONG", "BUY"));
+        assertThrows(IllegalArgumentException.class,
+            () -> dispatcher.beginStrategyWithLeases(1L, "BTCUSDT", "invalid-compute-epoch", "OPEN", "cid-invalid",
+                9L, 7L, 3L, 0L, "LONG", "BUY"));
+    }
+
+    @Test
     void strategyDispatchReportsExpiredLeaseSeparatelyFromOccupiedAccountSymbolSlot() throws Exception {
         var f = fixture();
         var expired = assertThrows(LiveOrderDispatcher.DispatchBlockedException.class,

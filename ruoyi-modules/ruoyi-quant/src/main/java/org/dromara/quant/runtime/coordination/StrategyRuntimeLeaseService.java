@@ -135,7 +135,7 @@ public class StrategyRuntimeLeaseService {
             }
             LeaseSnapshot renewed = acquireOrRenewComputeSnapshot(instanceId, strategyId, credentialId,
                 symbol, credentialRuntimeVersion);
-            if (renewed == null) {
+            if (renewed == null || renewed.epoch() != snapshot.epoch()) {
                 lost = true;
                 return false;
             }
@@ -154,11 +154,22 @@ public class StrategyRuntimeLeaseService {
                 throw new IllegalStateException("策略计算租约已失效，禁止继续计算或开仓 instanceId=" + instanceId);
             }
             try {
-                requireCurrentComputeOwner(instanceId, strategyId, credentialId, symbol, credentialRuntimeVersion);
+                long currentEpoch = requireCurrentComputeEpoch(instanceId, strategyId, credentialId, symbol, credentialRuntimeVersion);
+                if (currentEpoch != snapshot.epoch()) {
+                    throw new IllegalStateException("策略计算租约代次已变化，禁止旧任务继续派发 instanceId=" + instanceId);
+                }
             } catch (RuntimeException ex) {
                 lost = true;
                 throw ex;
             }
+        }
+
+        @Override
+        public synchronized long epoch() {
+            if (!isValid()) {
+                throw new IllegalStateException("策略计算租约已失效，无法读取 COMPUTE epoch instanceId=" + instanceId);
+            }
+            return snapshot.epoch();
         }
 
         @Override

@@ -142,7 +142,8 @@ public class LiveOrderDispatcher {
      */
     public Ticket beginStrategy(Long credentialId, String symbol, String key, String operation, String clientOrderId, Long strategyId, Long instanceId, Long epoch,
                                 String positionSide, String exchangeSide) {
-        return beginStrategyWithLeases(credentialId, symbol, key, operation, clientOrderId, strategyId, instanceId, epoch, null, positionSide, exchangeSide);
+        return reserveStrategy(credentialId, symbol, key, operation, clientOrderId, strategyId, instanceId,
+            epoch, null, positionSide, exchangeSide);
     }
 
     /**
@@ -151,6 +152,16 @@ public class LiveOrderDispatcher {
     public Ticket beginStrategyWithLeases(Long credentialId, String symbol, String key, String operation, String clientOrderId,
                                           Long strategyId, Long instanceId, Long tradeEpoch, Long computeEpoch,
                                           String positionSide, String exchangeSide) {
+        if (computeEpoch == null || computeEpoch <= 0) {
+            throw new IllegalArgumentException("双租约策略派发必须提供有效 COMPUTE epoch");
+        }
+        return reserveStrategy(credentialId, symbol, key, operation, clientOrderId, strategyId, instanceId,
+            tradeEpoch, computeEpoch, positionSide, exchangeSide);
+    }
+
+    private Ticket reserveStrategy(Long credentialId, String symbol, String key, String operation, String clientOrderId,
+                                   Long strategyId, Long instanceId, Long tradeEpoch, Long computeEpoch,
+                                   String positionSide, String exchangeSide) {
         String normalizedOperation = operation == null ? null : operation.toUpperCase(Locale.ROOT);
         String normalizedPositionSide = positionSide == null ? null : positionSide.toUpperCase(Locale.ROOT);
         String normalizedExchangeSide = exchangeSide == null ? null : exchangeSide.toUpperCase(Locale.ROOT);

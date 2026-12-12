@@ -97,10 +97,32 @@ public final class StrategyRuntimeInstanceContext implements AutoCloseable {
         }
     }
 
+    /** 返回该实例上下文最初取得且续期期间不得变化的 COMPUTE epoch。 */
+    public long requireCurrentComputeEpoch() {
+        ArrayList<EntryLease> leases;
+        synchronized (this) {
+            if (closed || !entryLeaseRequired) {
+                throw new IllegalStateException("策略实例缺少有效的计算租约 instanceId=" + instanceId);
+            }
+            leases = resources.stream().filter(EntryLease.class::isInstance)
+                .map(EntryLease.class::cast).collect(java.util.stream.Collectors.toCollection(ArrayList::new));
+        }
+        if (leases.size() != 1) {
+            throw new IllegalStateException("策略实例必须具有唯一的 COMPUTE 租约 instanceId=" + instanceId);
+        }
+        EntryLease lease = leases.get(0);
+        lease.requireCurrent();
+        return lease.epoch();
+    }
+
     public interface EntryLease extends AutoCloseable {
         boolean renew();
         boolean isValid();
         void requireCurrent();
+
+        default long epoch() {
+            throw new IllegalStateException("策略计算租约未提供不可变 epoch");
+        }
     }
 
     /** 仅允许一个监督周期处理租约失效的首次通知。 */
