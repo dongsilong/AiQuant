@@ -99,6 +99,10 @@ class QuantDecimalJsonContractTest {
     @DisplayName("成交 VO 和策略持仓 SSE 事件中的 BigDecimal 输出为字符串")
     void shouldSerializeTradeAndPerformanceEventsAsExactDecimalStrings() {
         QuantTradeVo trade = new QuantTradeVo();
+        trade.setId(9007199254740993L);
+        trade.setExchangeTradeId(9007199254740995L);
+        trade.setExchangeOrderId(9007199254740997L);
+        trade.setCommissionAsset("USDT");
         trade.setQuantity(new BigDecimal("0.00000000000000000001"));
         trade.setPrice(new BigDecimal("9007199254740993.123456789"));
         trade.setCommission(new BigDecimal("0.00000000000000000003"));
@@ -127,6 +131,10 @@ class QuantDecimalJsonContractTest {
             "type", "POSITION_MAX_RETURN",
             "performance", performance));
 
+        assertTrue(tradeJson.contains("\"id\":\"9007199254740993\""));
+        assertTrue(tradeJson.contains("\"exchangeTradeId\":\"9007199254740995\""));
+        assertTrue(tradeJson.contains("\"exchangeOrderId\":\"9007199254740997\""));
+        assertTrue(tradeJson.contains("\"commissionAsset\":\"USDT\""));
         assertTrue(tradeJson.contains("\"quantity\":\"0.00000000000000000001\""));
         assertTrue(tradeJson.contains("\"price\":\"9007199254740993.123456789\""));
         assertTrue(tradeJson.contains("\"realizedPnl\":\"-12345678901234567890.123456789\""));
