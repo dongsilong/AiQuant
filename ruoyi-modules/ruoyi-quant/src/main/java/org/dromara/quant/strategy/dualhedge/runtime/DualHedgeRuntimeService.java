@@ -699,8 +699,6 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
      */
     @Override
     public void refreshCredentialVersions() {
-        lockAllLifecycleStripes();
-        try {
         Map<Long, DualHedgeRuntime> runtimeSnapshot;
         synchronized (this) {
             if (runtimes.isEmpty()) {
@@ -715,21 +713,23 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
             .in(QuantCredential::getId, credentialIds));
         Map<Long, QuantCredential> latestById = new HashMap<>();
         credentials.forEach(credential -> latestById.put(credential.getId(), credential));
-        List<DualHedgeRuntime> closing = new ArrayList<>();
-        synchronized (this) {
-            for (Map.Entry<Long, DualHedgeRuntime> entry : runtimeSnapshot.entrySet()) {
-                DualHedgeRuntime runtime = entry.getValue();
-                QuantCredential latest = latestById.get(runtime.credential.getId());
-                if (latest == null || !"0".equals(latest.getStatus())
-                    || !Objects.equals(latest.getCredentialRuntimeVersion(), runtime.credential.getCredentialRuntimeVersion())) {
-                    if (runtimes.remove(entry.getKey(), runtime)) {
-                        runtime.closed = true;
-                        closing.add(runtime);
+        lockAllLifecycleStripes();
+        try {
+            List<DualHedgeRuntime> closing = new ArrayList<>();
+            synchronized (this) {
+                for (Map.Entry<Long, DualHedgeRuntime> entry : runtimeSnapshot.entrySet()) {
+                    DualHedgeRuntime runtime = entry.getValue();
+                    QuantCredential latest = latestById.get(runtime.credential.getId());
+                    if (latest == null || !"0".equals(latest.getStatus())
+                        || !Objects.equals(latest.getCredentialRuntimeVersion(), runtime.credential.getCredentialRuntimeVersion())) {
+                        if (runtimes.remove(entry.getKey(), runtime)) {
+                            runtime.closed = true;
+                            closing.add(runtime);
+                        }
                     }
                 }
             }
-        }
-        closing.forEach(this::closeRuntime);
+            closing.forEach(this::closeRuntime);
         } finally {
             unlockAllLifecycleStripes();
         }
