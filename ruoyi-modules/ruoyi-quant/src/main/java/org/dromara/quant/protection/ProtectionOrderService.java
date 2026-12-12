@@ -2072,7 +2072,6 @@ public class ProtectionOrderService {
                     throw new IllegalStateException("旧保护单终态已落账，但 previous 引用尚未可靠清理");
                 }
             }
-            lease.cleaned();
         }
     }
 
