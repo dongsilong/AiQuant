@@ -29,9 +29,9 @@ public final class DualHedgeMarketDataSubscription {
      * 将共享流中的KLINE与MARK事件组合成同周期快照。
      * 新K线到达时丢弃旧MARK，避免跨周期拼接；MARK到达后只发布当前K线对应的快照。
      */
-    public void subscribeSnapshots(StrategyRuntimeInstanceContext context, String runMode, String symbol,
-                                   Consumer<DualHedgeSlopeSignalEvaluator.MarketSnapshot> listener,
-                                   Consumer<Boolean> health) {
+    public AutoCloseable subscribeSnapshots(StrategyRuntimeInstanceContext context, String runMode, String symbol,
+                                              Consumer<DualHedgeSlopeSignalEvaluator.MarketSnapshot> listener,
+                                              Consumer<Boolean> health) {
         Objects.requireNonNull(listener, "listener");
         final class SnapshotState {
             private ExchangeGateway.Kline kline;
@@ -75,7 +75,7 @@ public final class DualHedgeMarketDataSubscription {
             }
         }
         SnapshotState state = new SnapshotState();
-        subscribe(context, runMode, symbol, state::accept, healthy -> {
+        return subscribe(context, runMode, symbol, state::accept, healthy -> {
             if (!healthy) {
                 state.invalidate();
             }
@@ -83,8 +83,8 @@ public final class DualHedgeMarketDataSubscription {
         });
     }
 
-    public void subscribe(StrategyRuntimeInstanceContext context, String runMode, String symbol,
-                          Consumer<ExchangeGateway.MarketEvent> listener, Consumer<Boolean> health) {
+    public AutoCloseable subscribe(StrategyRuntimeInstanceContext context, String runMode, String symbol,
+                                   Consumer<ExchangeGateway.MarketEvent> listener, Consumer<Boolean> health) {
         Objects.requireNonNull(context, "context");
         if (runMode == null || runMode.isBlank() || symbol == null || symbol.isBlank()) {
             throw new IllegalArgumentException("双向策略行情订阅缺少运行环境或交易对");
@@ -110,11 +110,18 @@ public final class DualHedgeMarketDataSubscription {
                 streamHealthy.set(healthy);
                 health.accept(healthy);
             });
+        AtomicBoolean closed = new AtomicBoolean();
+        AutoCloseable managedSubscription = () -> {
+            if (closed.compareAndSet(false, true)) {
+                subscription.close();
+            }
+        };
         try {
-            context.register(subscription);
+            context.register(managedSubscription);
+            return managedSubscription;
         } catch (RuntimeException ex) {
             try {
-                subscription.close();
+                managedSubscription.close();
             } catch (Exception closeFailure) {
                 ex.addSuppressed(closeFailure);
             }

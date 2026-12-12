@@ -23,6 +23,7 @@ public final class DualHedgeSignalSession {
     private final DualHedgeMarketDataSubscription marketDataSubscription;
     private final Set<StrategyRuntimeInstanceContext> activeContexts =
         Collections.newSetFromMap(new IdentityHashMap<>());
+    private final Map<StrategyRuntimeInstanceContext, SessionHandle> sessions = new IdentityHashMap<>();
 
     public DualHedgeSignalSession(DualHedgeMarketDataSubscription marketDataSubscription) {
         this.marketDataSubscription = marketDataSubscription;
@@ -44,33 +45,22 @@ public final class DualHedgeSignalSession {
                 + context.instanceId());
         }
 
-        synchronized (activeContexts) {
+        synchronized (sessions) {
             if (!activeContexts.add(context)) {
                 throw new IllegalStateException("双向策略信号会话已启动，拒绝重复订阅 instanceId="
                     + context.instanceId());
             }
         }
-        try {
-            context.register((AutoCloseable) () -> {
-                synchronized (activeContexts) {
-                    activeContexts.remove(context);
-                }
-            });
-        } catch (RuntimeException ex) {
-            synchronized (activeContexts) {
-                activeContexts.remove(context);
-            }
-            throw ex;
-        }
 
-        AtomicBoolean streamHealthy = new AtomicBoolean();
+        AtomicBoolean active = new AtomicBoolean(true);
+        AutoCloseable subscription;
         try {
-            marketDataSubscription.subscribeSnapshots(context, runMode, symbol, snapshot -> {
-                if (!streamHealthy.get() || !context.canOpenEntries()) {
+            subscription = marketDataSubscription.subscribeSnapshots(context, runMode, symbol, snapshot -> {
+                if (!active.get() || !context.canOpenEntries()) {
                     return;
                 }
                 plugin.evaluateDualEntry(snapshot, params).ifPresent(evaluation -> {
-                    if (!streamHealthy.get() || !context.canOpenEntries()) {
+                    if (!active.get() || !context.canOpenEntries()) {
                         return;
                     }
                     try {
@@ -81,18 +71,48 @@ public final class DualHedgeSignalSession {
                     }
                 });
             }, healthy -> {
-                streamHealthy.set(healthy);
-                health.accept(healthy);
+                if (active.get()) {
+                    health.accept(healthy);
+                }
             });
-        } catch (RuntimeException ex) {
-            synchronized (activeContexts) {
-                activeContexts.remove(context);
+            SessionHandle handle = new SessionHandle(active, subscription);
+            synchronized (sessions) {
+                sessions.put(context, handle);
             }
+            context.register((AutoCloseable) () -> stop(context));
+        } catch (RuntimeException ex) {
+            stop(context);
             throw ex;
+        }
+    }
+
+    /**
+     * 只停止该实例的新信号订阅，不释放 COMPUTE 租约及持仓管理上下文。
+     * 实例上下文最终关闭时会再次调用该方法；底层订阅句柄保证幂等关闭。
+     */
+    public void stop(StrategyRuntimeInstanceContext context) {
+        if (context == null) {
+            return;
+        }
+        SessionHandle handle;
+        synchronized (sessions) {
+            handle = sessions.remove(context);
+            activeContexts.remove(context);
+        }
+        if (handle == null || !handle.active().compareAndSet(true, false)) {
+            return;
+        }
+        try {
+            handle.subscription().close();
+        } catch (Exception ex) {
+            throw new IllegalStateException("关闭双向策略行情订阅失败 instanceId=" + context.instanceId(), ex);
         }
     }
 
     public record EvaluatedSnapshot(DualHedgeSlopeSignalEvaluator.MarketSnapshot snapshot,
                                     DualHedgeSlopeSignalEvaluator.LiveEvaluation evaluation) {
+    }
+
+    private record SessionHandle(AtomicBoolean active, AutoCloseable subscription) {
     }
 }
