@@ -76,7 +76,7 @@ CREATE TABLE `quant_execution_record`  (
   `strategy_instance_id` bigint NULL DEFAULT NULL COMMENT '来源策略实例ID，手工执行可为空',
   `position_id` bigint NULL DEFAULT NULL COMMENT '策略定向人工平仓对应的本地持仓ID',
   `position_cycle_key` varchar(36) NULL DEFAULT NULL COMMENT '策略定向人工平仓对应的持仓周期键',
-  `target_quantity` decimal(32, 16) NULL DEFAULT NULL COMMENT '策略定向人工平仓目标数量',
+  `target_quantity` decimal(32, 16) NULL DEFAULT NULL COMMENT '策略执行目标数量；OPEN为开仓数量，CLOSE为平仓数量',
   `requested_by` bigint NULL DEFAULT NULL COMMENT '发起人工策略平仓的登录用户ID',
   `claim_token` varchar(64) NULL DEFAULT NULL COMMENT 'RESERVED 人工平仓命令的消费租约令牌',
   `claim_until` datetime NULL DEFAULT NULL COMMENT 'RESERVED 人工平仓命令的消费租约截止时间（UTC）',

@@ -8,6 +8,8 @@ import org.apache.ibatis.builder.xml.XMLMapperBuilder;
 import org.apache.ibatis.mapping.Environment;
 import com.baomidou.mybatisplus.core.MybatisSqlSessionFactoryBuilder;
 import org.dromara.quant.execution.OpenPositionCommand;
+import org.dromara.quant.execution.ExecutionRecordService;
+import org.dromara.quant.execution.mapper.QuantExecutionRecordMapper;
 import org.dromara.quant.execution.TradingPreparationService;
 import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.risk.OpenCapacityService;
@@ -132,10 +134,12 @@ class QuantStrategyHedgeOpeningTransactionMySqlIntegrationTest {
         GlobalConfigUtils.setGlobalConfig(configuration, globalConfig);
         configuration.addMapper(OpenCapacityMapper.class);
         configuration.addMapper(QuantStrategyHedgeRoundMapper.class);
+        configuration.addMapper(QuantExecutionRecordMapper.class);
         configuration.addMapper(QuantStrategyPositionStateMapper.class);
         configuration.setEnvironment(new Environment("mysql-test", new SpringManagedTransactionFactory(), dataSource));
         for (String mapperPath : new String[] {
-            "mapper/quant/OpenCapacityMapper.xml"
+            "mapper/quant/OpenCapacityMapper.xml",
+            "mapper/quant/QuantExecutionRecordMapper.xml"
         }) {
             var resource = new ClassPathResource(mapperPath);
             try (var input = resource.getInputStream()) {
@@ -148,12 +152,14 @@ class QuantStrategyHedgeOpeningTransactionMySqlIntegrationTest {
         var capacityMapper = session.getMapper(OpenCapacityMapper.class);
         var roundMapper = session.getMapper(QuantStrategyHedgeRoundMapper.class);
         var positionStateMapper = session.getMapper(QuantStrategyPositionStateMapper.class);
+        var executionRecordMapper = session.getMapper(QuantExecutionRecordMapper.class);
         var risk = mock(RiskDecisionService.class);
         var transactionManager = new DataSourceTransactionManager(dataSource);
         var capacity = new OpenCapacityService(capacityMapper, transactionManager, risk);
         var rounds = new QuantStrategyHedgeRoundService(roundMapper);
         var positionStates = new StrategyPositionStateService(positionStateMapper);
-        var target = new QuantStrategyHedgeOpeningCoordinator(capacity, rounds, positionStates);
+        var executionRecords = new ExecutionRecordService(executionRecordMapper);
+        var target = new QuantStrategyHedgeOpeningCoordinator(capacity, rounds, positionStates, executionRecords);
         var proxyFactory = new ProxyFactory(target);
         proxyFactory.setProxyTargetClass(true);
         proxyFactory.addAdvice(new TransactionInterceptor(transactionManager, new AnnotationTransactionAttributeSource()));
@@ -179,6 +185,9 @@ class QuantStrategyHedgeOpeningTransactionMySqlIntegrationTest {
         assertEquals(0, jdbc.queryForObject(
             "SELECT COUNT(*) FROM quant_strategy_position_state WHERE instance_id=? AND leg_key IN ('LONG', 'SHORT')",
             Integer.class, INSTANCE_ID));
+        assertEquals(0, jdbc.queryForObject(
+            "SELECT COUNT(*) FROM quant_execution_record WHERE credential_id=? AND idempotency_key IN (?, ?)",
+            Integer.class, CREDENTIAL_ID, LONG_KEY, SHORT_KEY));
         assertEquals("SIGNAL_READY", jdbc.queryForObject(
             "SELECT status FROM quant_strategy_hedge_round WHERE id=?", String.class, ROUND_ID));
         assertEquals(998877665544334099L, jdbc.queryForObject(
@@ -202,6 +211,15 @@ class QuantStrategyHedgeOpeningTransactionMySqlIntegrationTest {
         assertEquals(2, jdbc.queryForObject(
             "SELECT COUNT(*) FROM quant_open_capacity WHERE credential_id=? AND idempotency_key IN (?, ?)",
             Integer.class, CREDENTIAL_ID, LONG_KEY, SHORT_KEY));
+        assertEquals(2, jdbc.queryForObject(
+            "SELECT COUNT(*) FROM quant_execution_record WHERE credential_id=? AND idempotency_key IN (?, ?) AND operation_type='OPEN' AND execution_status='RESERVED' AND target_quantity=1",
+            Integer.class, CREDENTIAL_ID, LONG_KEY, SHORT_KEY));
+        assertEquals(1, jdbc.queryForObject(
+            "SELECT COUNT(*) FROM quant_execution_record WHERE credential_id=? AND idempotency_key=? AND client_order_id=?",
+            Integer.class, CREDENTIAL_ID, LONG_KEY, LONG_KEY));
+        assertEquals(1, jdbc.queryForObject(
+            "SELECT COUNT(*) FROM quant_execution_record WHERE credential_id=? AND idempotency_key=? AND client_order_id=?",
+            Integer.class, CREDENTIAL_ID, SHORT_KEY, SHORT_KEY));
     }
 
     private OpenPositionCommand command(ExchangeGateway.Credential credential, ExchangeGateway.SymbolRule rule,
@@ -216,6 +234,8 @@ class QuantStrategyHedgeOpeningTransactionMySqlIntegrationTest {
         if (jdbc == null) {
             return;
         }
+        jdbc.update("DELETE FROM quant_execution_record WHERE credential_id=? AND idempotency_key IN (?, ?)",
+            CREDENTIAL_ID, LONG_KEY, SHORT_KEY);
         jdbc.update("DELETE FROM quant_open_capacity WHERE credential_id=? AND idempotency_key IN (?, ?)",
             CREDENTIAL_ID, LONG_KEY, SHORT_KEY);
         jdbc.update("DELETE FROM quant_strategy_hedge_round WHERE id=?", ROUND_ID);

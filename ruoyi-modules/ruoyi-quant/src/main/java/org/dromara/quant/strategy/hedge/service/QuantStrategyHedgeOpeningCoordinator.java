@@ -2,6 +2,7 @@ package org.dromara.quant.strategy.hedge.service;
 
 import lombok.RequiredArgsConstructor;
 import org.dromara.quant.execution.OpenPositionCommand;
+import org.dromara.quant.execution.ExecutionRecordService;
 import org.dromara.quant.execution.TradingPreparationService;
 import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.market.AccountBalanceSnapshot;
@@ -24,6 +25,7 @@ import java.util.Objects;
 public class QuantStrategyHedgeOpeningCoordinator {
 
     private final OpenCapacityService openCapacityService;
+    private final ExecutionRecordService executionRecordService;
     private final QuantStrategyHedgeRoundService roundService;
     private final StrategyPositionStateService positionStateService;
 
@@ -70,6 +72,16 @@ public class QuantStrategyHedgeOpeningCoordinator {
             || !round.getLeverage().equals(shortCommand.leverage())
             || round.getTargetMarginPerLeg() == null || round.getTargetMarginPerLeg().signum() <= 0
             || round.getStrategyParamsSnapshot() == null || round.getStrategyParamsSnapshot().isBlank()) {
+            throw new QuantStrategyHedgeRoundService.RoundConflictException(roundId);
+        }
+
+        var longReservation = executionRecordService.tryCreateReservedOpen(
+            round.getCredentialId(), round.getStrategyId(), round.getInstanceId(), round.getSymbol(),
+            longCommand.quantity(), round.getLongIdempotencyKey(), round.getLongClientOrderId());
+        var shortReservation = executionRecordService.tryCreateReservedOpen(
+            round.getCredentialId(), round.getStrategyId(), round.getInstanceId(), round.getSymbol(),
+            shortCommand.quantity(), round.getShortIdempotencyKey(), round.getShortClientOrderId());
+        if (longReservation == null || shortReservation == null) {
             throw new QuantStrategyHedgeRoundService.RoundConflictException(roundId);
         }
 
