@@ -599,6 +599,15 @@ public class DualHedgeOrderFactRecoveryService {
             if ((child.getExecutedQuantity() == null || child.getExecutedQuantity().signum() == 0)
                 && Set.of("NEW", "CANCELED", "EXPIRED", "REJECTED").contains(
                     java.util.Objects.toString(child.getStatus(), "").toUpperCase(java.util.Locale.ROOT))) {
+                if (child.getExchangeOrderId() == null || child.getExchangeOrderId() <= 0) {
+                    return new ProtectionExecutionSummary(false, totalExecuted, firstTakeProfitExecuted, hardStopExecuted);
+                }
+                List<QuantTrade> existingTrades = tradeMapper.selectList(new LambdaQueryWrapper<QuantTrade>()
+                    .eq(QuantTrade::getCredentialId, round.getCredentialId())
+                    .eq(QuantTrade::getExchangeOrderId, child.getExchangeOrderId()));
+                if (existingTrades == null || !existingTrades.isEmpty()) {
+                    return new ProtectionExecutionSummary(false, totalExecuted, firstTakeProfitExecuted, hardStopExecuted);
+                }
                 continue;
             }
             if (child.getExchangeOrderId() == null || child.getExchangeOrderId() <= 0
