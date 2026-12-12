@@ -3399,6 +3399,38 @@ class ProtectionOrderServiceTest {
     }
 
     @Test
+    void startupRecoveryFindsAcceptedProtectionByClientIdWhenExchangeOrderIdPersistenceFailed() {
+        QuantProtectionOrder local = order();
+        local.setCredentialId(1L);
+        local.setSymbol("BTCUSDT");
+        local.setPositionSide("LONG");
+        local.setPositionCycleKey("cycle-accepted-without-local-order-id");
+        local.setStatus("UNKNOWN");
+        local.setExchangeOrderId(null);
+        local.setTargetVersion(4L);
+        var active = new LiveOrderDispatcher.ActiveDispatch(1L, "BTCUSDT", "create-key", "PROTECT_CREATE",
+            local.getClientOrderId(), "UNKNOWN", null);
+        when(dispatcher.activeDispatch(1L, "BTCUSDT")).thenReturn(active, null);
+        when(mapper.selectOne(any())).thenReturn(local);
+        when(gateway.queryProtectionOrder(any(), org.mockito.ArgumentMatchers.<Long>isNull(),
+            eq(local.getClientOrderId()), eq("BTCUSDT"), any()))
+            .thenReturn(snapshot(55L, local.getClientOrderId(), BigDecimal.ONE, "NEW", BigDecimal.ZERO));
+        when(dispatcher.recoverVerifiedProtection(1L, "BTCUSDT", local.getClientOrderId(), "PROTECT_CREATE", 55L))
+            .thenReturn(true);
+
+        assertTrue(service.recheckProtectionDispatch(1L, "BTCUSDT", "create-key", local.getClientOrderId()));
+
+        verify(gateway).queryProtectionOrder(any(), org.mockito.ArgumentMatchers.<Long>isNull(),
+            eq(local.getClientOrderId()), eq("BTCUSDT"), any());
+        verify(gateway, never()).placeProtectionOrder(any());
+        verify(mapper).updateById(local);
+        verify(dispatcher).recoverVerifiedProtection(1L, "BTCUSDT", local.getClientOrderId(), "PROTECT_CREATE", 55L);
+        assertEquals(55L, local.getExchangeOrderId());
+        assertEquals(4L, local.getTargetVersion());
+        assertEquals("WORKING", local.getStatus());
+    }
+
+    @Test
     void manualRecheckRecoversFullyFilledTriggeredProtectionCreate() {
         QuantProtectionOrder local = order();
         local.setCredentialId(1L);
