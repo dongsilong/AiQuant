@@ -1111,7 +1111,12 @@ public class ProtectionOrderService {
             log.warn("{}: accountId={}, positionId={}, symbol={}, protectionType={}, clientAlgoId={}, exchangeOrderId={}, quantity={}, triggerPrice={}, " +
                 "runMode={}, errorType={}, failure={}", outcome, credentialId, position.getId(), position.getSymbol(), protectionType, clientAlgoId, entity.getExchangeOrderId(), quantity, stopPrice,
                 credential.runMode(), ex.getClass().getSimpleName(), failureSummary);
-            mapper.updateById(entity);
+            QuantProtectionOrder failureUpdate = new QuantProtectionOrder();
+            failureUpdate.setStatus(entity.getStatus());
+            failureUpdate.setExchangeOrderId(entity.getExchangeOrderId());
+            mapper.update(failureUpdate, new LambdaQueryWrapper<QuantProtectionOrder>()
+                .eq(QuantProtectionOrder::getId, entity.getId())
+                .in(QuantProtectionOrder::getStatus, "PREPARED", "PENDING", "DISPATCHING", "UNKNOWN"));
             if (("NOT_SENT".equals(entity.getStatus()) || "REJECTED".equals(entity.getStatus())) && targetLease.get() != null) {
                 targetLease.get().terminal(entity);
             }
