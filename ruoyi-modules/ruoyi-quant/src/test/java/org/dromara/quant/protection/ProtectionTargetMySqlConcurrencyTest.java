@@ -101,6 +101,34 @@ class ProtectionTargetMySqlConcurrencyTest {
                 pool.shutdownNow();
             }
 
+            jdbc.execute("""
+                CREATE TABLE test_protection_order (
+                  id BIGINT NOT NULL PRIMARY KEY,
+                  client_id VARCHAR(64) NOT NULL
+                ) ENGINE=InnoDB
+                """);
+            jdbc.execute("""
+                ALTER TABLE quant_protection_target
+                ADD CONSTRAINT reject_test_pending_order CHECK (pending_order_id IS NULL OR pending_order_id <> 701)
+                """);
+            var rollbackPosition = new QuantPosition();
+            rollbackPosition.setId(103L);
+            rollbackPosition.setPositionSide("LONG");
+            rollbackPosition.setProtectionCycleKey(UUID.randomUUID().toString());
+            try (var rollbackLease = first.acquire(1L, rollbackPosition, "HARD_STOP")) {
+                var candidate = new QuantProtectionOrder();
+                candidate.setId(701L);
+                candidate.setQuantity(new java.math.BigDecimal("1"));
+                candidate.setStopPrice(new java.math.BigDecimal("100"));
+                candidate.setOrderType("STOP_MARKET");
+                assertThrows(RuntimeException.class, () -> rollbackLease.prepare(candidate, 0, null,
+                    row -> jdbc.update("INSERT INTO test_protection_order VALUES (?, ?)", row.getId(), "client-701")));
+                assertEquals(0, jdbc.queryForObject(
+                    "SELECT COUNT(*) FROM test_protection_order WHERE id=701", Integer.class));
+                assertEquals(0L, rollbackLease.state().version());
+                assertNull(rollbackLease.state().pendingOrderId());
+            }
+
             var stalePosition = new QuantPosition();
             stalePosition.setId(102L);
             stalePosition.setPositionSide("LONG");
