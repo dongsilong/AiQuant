@@ -39,7 +39,7 @@ public class QuantStrategyHedgeRoundService {
     private static final Map<String, Set<String>> TRANSITIONS = Map.of(
         "SIGNAL_READY", Set.of("OPENING", "ABORTED"),
         "OPENING", Set.of("DEGRADED"),
-        "DEGRADED", Set.of("CLOSING"),
+        "DEGRADED", Set.of("OPEN", "CLOSING"),
         "OPEN", Set.of("CLOSING", "DEGRADED"),
         "CLOSING", Set.of("CLOSED", "DEGRADED"),
         "CLOSED", Set.of(),

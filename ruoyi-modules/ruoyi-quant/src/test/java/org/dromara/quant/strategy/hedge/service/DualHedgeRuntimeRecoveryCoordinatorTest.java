@@ -60,6 +60,34 @@ class DualHedgeRuntimeRecoveryCoordinatorTest {
     }
 
     @Test
+    void roundBecomesOpenOnlyAfterBothOpenLegHardStopsAreConfirmed() {
+        QuantStrategyHedgeRound round = round("DEGRADED", "OPEN", "OPEN");
+        round.setVersion(4);
+        when(rounds.findUnfinishedByInstance(7L)).thenReturn(List.of(round));
+        when(rounds.findById(11L)).thenReturn(round);
+        when(protection.ensureHardStop(11L, "LONG")).thenReturn(true);
+        when(protection.ensureHardStop(11L, "SHORT")).thenReturn(true);
+
+        coordinator.reconcileManagedPositions(7L);
+
+        verify(rounds).transition(11L, "DEGRADED", "OPEN", 4);
+    }
+
+    @Test
+    void openRoundIsDegradedWhenEitherLegHardStopIsNotConfirmed() {
+        QuantStrategyHedgeRound round = round("OPEN", "OPEN", "OPEN");
+        round.setVersion(5);
+        when(rounds.findUnfinishedByInstance(7L)).thenReturn(List.of(round));
+        when(rounds.findById(11L)).thenReturn(round);
+        when(protection.ensureHardStop(11L, "LONG")).thenReturn(true);
+        when(protection.ensureHardStop(11L, "SHORT")).thenReturn(false);
+
+        coordinator.reconcileManagedPositions(7L);
+
+        verify(rounds).transition(11L, "OPEN", "DEGRADED", 5);
+    }
+
+    @Test
     void settlesClosingLegThenProtectsRemainingOpenLegFromFreshRoundState() {
         QuantStrategyHedgeRound closing = round("CLOSING", "CLOSING", "OPEN");
         QuantStrategyHedgeRound settled = round("DEGRADED", "CLOSED", "OPEN");

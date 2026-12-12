@@ -103,21 +103,41 @@ public class DualHedgeRuntimeRecoveryCoordinator {
             if (current == null) {
                 continue;
             }
-            ensureOpenLegProtection(current, "LONG");
-            ensureOpenLegProtection(current, "SHORT");
+            boolean longProtected = ensureOpenLegProtection(current, "LONG");
+            boolean shortProtected = ensureOpenLegProtection(current, "SHORT");
+            boolean bothLegsOpen = "OPEN".equals(current.getLongLegStatus())
+                && "OPEN".equals(current.getShortLegStatus());
+            if (bothLegsOpen && current.getVersion() != null) {
+                if (longProtected && shortProtected && "DEGRADED".equals(current.getStatus())) {
+                    try {
+                        roundService.transition(current.getId(), "DEGRADED", "OPEN", current.getVersion());
+                    } catch (RuntimeException ex) {
+                        log.warn("双向策略两腿保护已确认但轮次OPEN状态推进冲突，等待下一监督周期重试 roundId={}",
+                            current.getId(), ex);
+                    }
+                } else if ((!longProtected || !shortProtected) && "OPEN".equals(current.getStatus())) {
+                    try {
+                        roundService.transition(current.getId(), "OPEN", "DEGRADED", current.getVersion());
+                    } catch (RuntimeException ex) {
+                        log.warn("双向策略保护未就绪但轮次降级状态推进冲突，保留保护阻断 roundId={}",
+                            current.getId(), ex);
+                    }
+                }
+            }
         }
     }
 
-    private void ensureOpenLegProtection(QuantStrategyHedgeRound round, String legKey) {
+    private boolean ensureOpenLegProtection(QuantStrategyHedgeRound round, String legKey) {
         String legStatus = "LONG".equals(legKey) ? round.getLongLegStatus() : round.getShortLegStatus();
         if (!"OPEN".equals(legStatus)) {
-            return;
+            return false;
         }
         try {
-            protectionCoordinator.ensureHardStop(round.getId(), legKey);
+            return protectionCoordinator.ensureHardStop(round.getId(), legKey);
         } catch (RuntimeException ex) {
             log.warn("双向策略持仓监督未能确认单腿硬止损，保留保护阻断并继续管理另一腿 roundId={} legKey={}",
                 round.getId(), legKey, ex);
+            return false;
         }
     }
 

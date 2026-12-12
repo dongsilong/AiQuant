@@ -208,6 +208,15 @@ class QuantStrategyHedgeRoundServiceTest {
     }
 
     @Test
+    void degradedRoundCanBecomeOpenOnlyThroughVersionedProtectionConfirmationTransition() {
+        when(mapper.transitionStatus(eq(1L), eq("DEGRADED"), eq("OPEN"), eq(4), any())).thenReturn(1);
+
+        assertDoesNotThrow(() -> service.transition(1L, "DEGRADED", "OPEN", 4));
+
+        verify(mapper).transitionStatus(eq(1L), eq("DEGRADED"), eq("OPEN"), eq(4), any());
+    }
+
+    @Test
     void rejectedConcurrentTransitionFailsClosed() {
         when(mapper.transitionStatus(eq(1L), eq("OPENING"), eq("DEGRADED"), eq(4), any()))
             .thenReturn(0);
@@ -245,12 +254,14 @@ class QuantStrategyHedgeRoundServiceTest {
         assertTrue(longSql.contains("long_leg_status = 'PARTIALLY_FILLED'"));
         assertFalse(longSql.contains("long_leg_status = 'UNKNOWN'"));
         assertTrue(longSql.contains("WHEN status = 'DEGRADED'"));
+        assertTrue(longSql.contains("WHEN #{legStatus} = 'OPEN' AND short_leg_status = 'OPEN' THEN 'DEGRADED'"));
         assertTrue(shortSql.contains("short_leg_status = 'NOT_STARTED'"));
         assertTrue(shortSql.contains("short_leg_status = 'DISPATCHING'"));
         assertTrue(shortSql.contains("short_leg_status = 'ACCEPTED'"));
         assertTrue(shortSql.contains("short_leg_status = 'PARTIALLY_FILLED'"));
         assertFalse(shortSql.contains("short_leg_status = 'UNKNOWN'"));
         assertTrue(shortSql.contains("WHEN status = 'DEGRADED'"));
+        assertTrue(shortSql.contains("WHEN #{legStatus} = 'OPEN' AND long_leg_status = 'OPEN' THEN 'DEGRADED'"));
     }
     @Test
     void duplicateRoundKeyWithIdenticalRequestReturnsExistingRound() {
