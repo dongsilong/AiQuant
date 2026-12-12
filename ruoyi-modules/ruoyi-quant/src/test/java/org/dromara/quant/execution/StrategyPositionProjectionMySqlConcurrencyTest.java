@@ -90,14 +90,14 @@ class StrategyPositionProjectionMySqlConcurrencyTest {
                             throw new IllegalStateException("Timed out waiting to start first projection");
                         }
                         service.blockSiblingInstancesForStrategyFill(7L, "BTCUSDT",
-                            LocalDateTime.now(), 1L);
+                            LocalDateTime.of(2100, 1, 1, 0, 0), 1L);
                     });
                     var second = pool.submit(() -> {
                         if (!start.await(5, TimeUnit.SECONDS)) {
                             throw new IllegalStateException("Timed out waiting to start second projection");
                         }
                         service.blockSiblingInstancesForStrategyFill(7L, "BTCUSDT",
-                            LocalDateTime.now(), 2L);
+                            LocalDateTime.of(2100, 1, 1, 0, 0), 2L);
                     });
                     start.countDown();
                     first.get(10, TimeUnit.SECONDS);
