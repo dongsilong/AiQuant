@@ -714,6 +714,27 @@ class DualHedgeOrderFactRecoveryServiceTest {
     }
 
     @Test
+    void keepsRoundDegradedWhenAcceptedLongHasNotDispatchedShortAfterRestart() {
+        QuantStrategyHedgeRound round = round();
+        round.setStatus(StrategyHedgeRoundService.STATUS_OPENING);
+        round.setLongLegStatus(StrategyHedgeRoundService.LEG_ACCEPTED);
+        round.setShortLegStatus(StrategyHedgeRoundService.LEG_NOT_STARTED);
+
+        String longStatus = DualHedgeLegStateResolver.resolve(true, "CONFIRMED", "NEW",
+            BigDecimal.ZERO, new BigDecimal("2"), BigDecimal.ZERO, true, false);
+        String shortStatus = DualHedgeLegStateResolver.resolve(false, null, null,
+            BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, true, false);
+
+        assertEquals(DualHedgeLegStateResolver.ACCEPTED, longStatus);
+        assertEquals(DualHedgeLegStateResolver.NOT_DISPATCHED, shortStatus);
+
+        DualHedgeOrderFactRecoveryService.updateRoundStatus(round, longStatus, shortStatus);
+
+        assertEquals(StrategyHedgeRoundService.STATUS_DEGRADED, round.getStatus());
+        assertNotEquals(StrategyHedgeRoundService.STATUS_ABORTED, round.getStatus());
+    }
+
+    @Test
     void abortsOpeningRoundWhenBothLegsAreProvenNotDispatchedAfterRestart() {
         QuantStrategyHedgeRound round = round();
         round.setStatus(StrategyHedgeRoundService.STATUS_OPENING);
