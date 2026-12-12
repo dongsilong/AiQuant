@@ -150,6 +150,16 @@ public class ProtectionOrderJournalService {
         } else {
             if (actual.actualOrderId() == null || !actual.actualOrderId().equals(child.orderId())) conflicts.add("actualOrderId");
             if (actual.algoId() == null) conflicts.add("algoIdMissing");
+            if (!Set.of("NEW", "PARTIALLY_FILLED", "FILLED", "CANCELED", "EXPIRED", "REJECTED")
+                .contains(Objects.toString(child.status(), "").toUpperCase(java.util.Locale.ROOT))) conflicts.add("childStatus");
+            if (child.originalQuantity() == null || child.executedQuantity() == null
+                || child.executedQuantity().signum() < 0
+                || child.originalQuantity().signum() < 0
+                || child.executedQuantity().compareTo(child.originalQuantity()) > 0) conflicts.add("childQuantity");
+            if (actual.executedQuantity() != null && child.executedQuantity() != null
+                && actual.executedQuantity().compareTo(child.executedQuantity()) != 0) conflicts.add("executedQuantity");
+            if (actual.quantity() == null || child.originalQuantity() != null
+                && actual.quantity().compareTo(child.originalQuantity()) != 0) conflicts.add("childOriginalQuantity");
             if (!Objects.equals(local.getClientOrderId(), actual.clientAlgoId())) conflicts.add("clientAlgoId");
             if (local.getExchangeOrderId() != null && !local.getExchangeOrderId().equals(actual.algoId())) conflicts.add("algoIdMismatch");
             if (!local.getSymbol().equalsIgnoreCase(actual.symbol())) conflicts.add("algoSymbol");
