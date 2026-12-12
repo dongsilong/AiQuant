@@ -105,6 +105,7 @@ SELECT #{credentialId},#{symbol},#{key},#{clientOrderId},#{strategyId},
        #{epoch},UTC_TIMESTAMP(6)
 FROM quant_strategy_position_state s
 JOIN quant_strategy_instance i ON i.id=s.instance_id AND i.credential_id=#{credentialId}
+  AND i.strategy_id=#{strategyId}
 JOIN quant_strategy_symbol ss ON ss.id=i.strategy_symbol_id
 JOIN quant_symbol q ON q.id=ss.symbol_id AND q.symbol=#{symbol}
 WHERE s.instance_id=#{instanceId}
