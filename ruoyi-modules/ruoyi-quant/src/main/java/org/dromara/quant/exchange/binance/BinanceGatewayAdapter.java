@@ -178,6 +178,10 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
         return value == null || value.isBlank() ? null : new BigDecimal(value);
     }
 
+    static BigDecimal averagePrice(String value) {
+        return decimalNullable(value);
+    }
+
     /**
      * Binance Java SDK 12.1.1 exposes order decimals as Double. Refuse values
      * that cannot survive that boundary exactly instead of silently changing
@@ -1364,7 +1368,7 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
             log.warn("Binance 精确订单响应缺少创建时间 symbol={} orderId={}", actualSymbol, actualOrderId);
         }
         return new OrderSnapshot(actualSymbol, actualOrderId, actualClientOrderId, string(data, "getSide"), type, status, decimal(string(data, "getPrice")), decimal(string(data,
-            "getOrigQty")), decimal(string(data, "getExecutedQty")), instant(number(data, "getUpdateTime")), decimal(string(data, "getAvgPrice")), string(data, "getPositionSide"),
+            "getOrigQty")), decimal(string(data, "getExecutedQty")), instant(number(data, "getUpdateTime")), averagePrice(string(data, "getAvgPrice")), string(data, "getPositionSide"),
             nullableBoolean(data, "getReduceOnly"), instantNullable(createTime), nullableBoolean(data, "getClosePosition"));
     }
 
@@ -1502,7 +1506,7 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
                 querySymbol, data.size(), missingCreateTimeCount, start, end);
         }
         return data.stream().map(item -> new OrderSnapshot(item.getSymbol(), item.getOrderId(), item.getClientOrderId(), item.getSide(), item.getType(), item.getStatus(),
-            decimal(item.getPrice()), decimal(item.getOrigQty()), decimal(item.getExecutedQty()), instant(item.getUpdateTime()), decimal(string(item, "getAvgPrice")),
+            decimal(item.getPrice()), decimal(item.getOrigQty()), decimal(item.getExecutedQty()), instant(item.getUpdateTime()), averagePrice(string(item, "getAvgPrice")),
             string(item, "getPositionSide"), nullableBoolean(item, "getReduceOnly"), instantNullable(item.getTime()),
             nullableBoolean(item, "getClosePosition"))).toList();
     }
@@ -1531,7 +1535,7 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
                 }
                 return response.getData().stream().map(item -> new OrderSnapshot(item.getSymbol(), item.getOrderId(), item.getClientOrderId(),
                     item.getSide(), item.getType(), item.getStatus(), decimal(item.getPrice()), decimal(item.getOrigQty()),
-                    decimal(item.getExecutedQty()), instant(item.getUpdateTime()), decimal(string(item, "getAvgPrice")),
+                    decimal(item.getExecutedQty()), instant(item.getUpdateTime()), averagePrice(string(item, "getAvgPrice")),
                     string(item, "getPositionSide"), nullableBoolean(item, "getReduceOnly"), instantNullable(item.getTime()),
                     nullableBoolean(item, "getClosePosition"))).toList();
             }));
