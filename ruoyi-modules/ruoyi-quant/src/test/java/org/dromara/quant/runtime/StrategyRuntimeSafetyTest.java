@@ -1786,7 +1786,9 @@ class StrategyRuntimeSafetyTest {
 
             var monitorMutation = new java.util.concurrent.FutureTask<Void>(() -> {
                 synchronized (f.runtime) {
-                    ReflectionTestUtils.setField(f.runtime, "marketStreamReady", false);
+                    ReflectionTestUtils.setField(f.runtime, "leaseSnapshot",
+                        new org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService.LeaseSnapshot(4L,
+                            System.nanoTime() + java.util.concurrent.TimeUnit.MINUTES.toNanos(1)));
                 }
                 return null;
             });
