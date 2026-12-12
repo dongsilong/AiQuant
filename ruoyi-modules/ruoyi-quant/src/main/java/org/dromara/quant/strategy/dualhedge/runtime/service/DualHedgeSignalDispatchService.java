@@ -294,6 +294,14 @@ public class DualHedgeSignalDispatchService {
                     round.getReferenceOpenPrice(), evaluation.angleDegrees(), evaluation.entryThresholdDegrees());
             }
 
+            try {
+                leaseService.requireCurrentComputeOwner(round.getInstanceId(), round.getStrategyId(),
+                    round.getCredentialId(), round.getSymbol(), credential.getCredentialRuntimeVersion());
+            } catch (RuntimeException ex) {
+                logDispatchWait(round, "COMPUTE_LEASE_LOST_DURING_PREPARATION", ex.getMessage());
+                return;
+            }
+
             QuantStrategyPositionState longState = positionStateService.findByInstanceAndLeg(round.getInstanceId(), "LONG");
             QuantStrategyPositionState shortState = positionStateService.findByInstanceAndLeg(round.getInstanceId(), "SHORT");
             if (hasUnresolvedPositionState(longState) || hasUnresolvedPositionState(shortState)) {
