@@ -168,6 +168,26 @@ class BinanceGatewayAdapterTest {
     }
 
     @Test
+    void rejectsTradeRowsMissingRequiredDecimalFields() {
+        var valid = new com.binance.connector.client.derivatives_trading_usds_futures.rest.model.AccountTradeListResponseInner()
+            .symbol("BTCUSDT").id(123L).orderId(456L).side("SELL").qty("0.5").price("100")
+            .commission("0.01").commissionAsset("USDT").realizedPnl("0").time(1_762_000_000_000L);
+        assertThrows(IllegalStateException.class, () -> BinanceGatewayAdapter.tradeSnapshot(
+            new com.binance.connector.client.derivatives_trading_usds_futures.rest.model.AccountTradeListResponseInner()
+                .symbol("BTCUSDT").id(123L).orderId(456L).side("SELL").price("100").commission("0.01").realizedPnl("0")));
+        assertThrows(IllegalStateException.class, () -> BinanceGatewayAdapter.tradeSnapshot(
+            new com.binance.connector.client.derivatives_trading_usds_futures.rest.model.AccountTradeListResponseInner()
+                .symbol("BTCUSDT").id(123L).orderId(456L).side("SELL").qty("0.5").commission("0.01").realizedPnl("0")));
+        assertThrows(IllegalStateException.class, () -> BinanceGatewayAdapter.tradeSnapshot(
+            new com.binance.connector.client.derivatives_trading_usds_futures.rest.model.AccountTradeListResponseInner()
+                .symbol("BTCUSDT").id(123L).orderId(456L).side("SELL").qty("0.5").price("100").realizedPnl("0")));
+        assertThrows(IllegalStateException.class, () -> BinanceGatewayAdapter.tradeSnapshot(
+            new com.binance.connector.client.derivatives_trading_usds_futures.rest.model.AccountTradeListResponseInner()
+                .symbol("BTCUSDT").id(123L).orderId(456L).side("SELL").qty("0.5").price("100").commission("0.01")));
+        assertEquals(0, java.math.BigDecimal.ZERO.compareTo(BinanceGatewayAdapter.tradeSnapshot(valid).realizedPnl()));
+    }
+
+    @Test
     void mapsPositionSideFromBinanceAccountTradeResponse() {
         var raw = new com.binance.connector.client.derivatives_trading_usds_futures.rest.model.AccountTradeListResponseInner()
             .symbol("BTCUSDT").id(123L).orderId(456L).side("SELL").qty("0.5").price("100")
