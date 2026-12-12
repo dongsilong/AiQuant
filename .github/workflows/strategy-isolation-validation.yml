@@ -53,6 +53,18 @@ jobs:
       - name: Verify Maven wrapper
         run: bash ./mvnw --version
 
+      - name: Validate LIVE user stream lease migration on MySQL 8.4
+        env:
+          MYSQL_PWD: root
+        run: |
+          mysql --host=127.0.0.1 --user=root -e "CREATE DATABASE quant_live_lease_migration_test"
+          mysql --host=127.0.0.1 --user=root quant_live_lease_migration_test < script/sql/quant/V20261212_01__quant_live_user_stream_lease.sql
+          mysql --host=127.0.0.1 --user=root quant_live_lease_migration_test < script/sql/quant/V20261212_01__quant_live_user_stream_lease.sql
+          test "$(mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_live_lease_migration_test -e "SELECT CONCAT(TABLE_TYPE,'|',ENGINE,'|',TABLE_COLLATION) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='quant_live_user_stream_lease'")" = "BASE TABLE|InnoDB|utf8mb4_0900_ai_ci"
+          test "$(mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_live_lease_migration_test -e "SELECT GROUP_CONCAT(CONCAT(COLUMN_NAME,'|',COLUMN_TYPE,'|',IS_NULLABLE,'|',COALESCE(COLUMN_DEFAULT,'<NULL>')) ORDER BY ORDINAL_POSITION SEPARATOR ';') FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='quant_live_user_stream_lease'")" = "credential_id|bigint|NO|<NULL>;owner_token|varchar(96)|NO|<NULL>;lease_epoch|bigint|NO|1;lease_until|datetime(6)|NO|<NULL>"
+          test "$(mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_live_lease_migration_test -e "SELECT GROUP_CONCAT(CONCAT(INDEX_NAME,'|',SEQ_IN_INDEX,'|',COLUMN_NAME,'|',NON_UNIQUE) ORDER BY INDEX_NAME,SEQ_IN_INDEX SEPARATOR ';') FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='quant_live_user_stream_lease'")" = "PRIMARY|1|credential_id|0"
+          mysql --host=127.0.0.1 --user=root -e "DROP DATABASE quant_live_lease_migration_test"
+
       - name: Prepare MySQL 8.4 recovery-source schema
         env:
           MYSQL_PWD: root
