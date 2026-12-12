@@ -138,6 +138,16 @@ class StrategyPluginRegistryTest {
             }
 
             @Override
+            public boolean ensureRuntime(org.dromara.quant.strategy.domain.QuantStrategyInstance instance,
+                                         org.dromara.quant.strategy.domain.QuantStrategy strategy,
+                                         Map<String, Object> params,
+                                         RuntimeAdmission admission) {
+                assertFalse(admission.allowNewEntries());
+                assertTrue(admission.allowPositionManagement());
+                return ensureRuntime(instance, strategy, params);
+            }
+
+            @Override
             public void stopInstance(Long instanceId) {
                 stopped.incrementAndGet();
             }
