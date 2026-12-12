@@ -56,6 +56,31 @@ class QuantDecimalJsonContractTest {
     }
 
     @Test
+    @DisplayName("行情 SSE K 线 OHLC 和成交量以十进制字符串输出")
+    void shouldSerializeMarketKlineDecimalsAsStrings() {
+        Instant openTime = Instant.parse("2026-12-12T00:00:00Z");
+        ExchangeGateway.Kline kline = new ExchangeGateway.Kline(
+            openTime,
+            openTime.plusSeconds(900),
+            new BigDecimal("9007199254740993.123456789"),
+            new BigDecimal("9007199254740994.123456789"),
+            new BigDecimal("9007199254740992.123456789"),
+            new BigDecimal("9007199254740993.000000001"),
+            new BigDecimal("0.00000000000000000001"),
+            false);
+        ExchangeGateway.MarketEvent event = new ExchangeGateway.MarketEvent(
+            "KLINE", "BTCUSDT", "15m", null, kline, openTime);
+
+        String json = MAPPER.writeValueAsString(event);
+
+        assertTrue(json.contains("\\"open\\":\\"9007199254740993.123456789\\""));
+        assertTrue(json.contains("\\"high\\":\\"9007199254740994.123456789\\""));
+        assertTrue(json.contains("\\"low\\":\\"9007199254740992.123456789\\""));
+        assertTrue(json.contains("\\"close\\":\\"9007199254740993.000000001\\""));
+        assertTrue(json.contains("\\"volume\\":\\"0.00000000000000000001\\""));
+    }
+
+    @Test
     @DisplayName("超出 long 范围且回绕后落入安全范围的 BigInteger 仍输出字符串")
     void shouldSerializeBigIntegerWithoutLongOverflow() {
         String json = MAPPER.writeValueAsString(Map.of(
