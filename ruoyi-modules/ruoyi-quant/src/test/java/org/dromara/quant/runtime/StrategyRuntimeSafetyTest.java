@@ -1802,6 +1802,59 @@ class StrategyRuntimeSafetyTest {
         }
     }
 
+    @Test
+    void executionRecordLookupFailureRetainsEntryGuardAndBlocksOrderDispatch() throws Exception {
+        Fixture f = fixture();
+        try {
+            ReflectionTestUtils.setField(f.runtime, "position", null);
+            var state = (QuantStrategyPositionState) ReflectionTestUtils.getField(f.runtime, "state");
+            state.setStatus("CLOSED");
+            state.setPositionQty(BigDecimal.ZERO);
+            ((QuantStrategySymbol) ReflectionTestUtils.getField(f.runtime, "strategySymbol"))
+                .setOpenRatio(new BigDecimal("0.1"));
+            ((java.util.concurrent.atomic.AtomicBoolean) ReflectionTestUtils.getField(f.runtime, "reconciling")).set(true);
+            var fillAudit = (org.dromara.quant.execution.StrategyFillAuditService)
+                ReflectionTestUtils.getField(f.service, "fillAudit");
+            when(fillAudit.isPositionProjectionReady(f.instance)).thenReturn(true);
+            var capacity = (org.dromara.quant.risk.OpenCapacityService)
+                ReflectionTestUtils.getField(f.service, "openCapacityService");
+            when(capacity.availableBalance(any(), nullable(org.dromara.quant.market.AccountBalanceSnapshot.class)))
+                .thenReturn(new BigDecimal("100"));
+            when(f.plugin.evaluateEntry(any(), anyMap()))
+                .thenReturn(Optional.of(new EntrySignal(EntrySignal.Direction.LONG, "test")));
+            var guard = (org.dromara.quant.runtime.coordination.StrategyEntryGuardService)
+                ReflectionTestUtils.getField(f.service, "entryGuardService");
+            when(guard.tryClaim(any(), any(), any(), any())).thenReturn(true);
+            var records = (org.dromara.quant.execution.ExecutionRecordService)
+                ReflectionTestUtils.getField(f.service, "executionRecordService");
+            when(records.find(any(), any())).thenThrow(new IllegalStateException("database unavailable"));
+            var execution = (org.dromara.quant.execution.TradeExecutionApplicationService)
+                ReflectionTestUtils.getField(f.service, "executionService");
+            ReflectionTestUtils.setField(f.runtime, "leaseSnapshot",
+                new org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService.LeaseSnapshot(3L,
+                    System.nanoTime() + java.util.concurrent.TimeUnit.MINUTES.toNanos(1)));
+            ReflectionTestUtils.setField(f.runtime, "positionFactsReady", true);
+            ReflectionTestUtils.setField(f.runtime, "marketStreamReady", true);
+            ReflectionTestUtils.invokeMethod(f.service, "onMarketEvent", f.runtime,
+                new ExchangeGateway.MarketEvent("CONNECTED", "BTCUSDT", "1m", null, null, Instant.now()));
+            ReflectionTestUtils.setField(f.runtime, "entryProtectionCleanupReady", true);
+            ReflectionTestUtils.setField(f.runtime, "entryProtectionCleanupProofGeneration", 0L);
+            ReflectionTestUtils.setField(f.runtime, "entryProtectionCleanupEpoch", 3L);
+            ReflectionTestUtils.setField(f.runtime, "entryProtectionCleanupConfirmedAt", Instant.now().minusSeconds(1));
+            var context = new StrategyContext("BTCUSDT", "LONG", BigDecimal.ZERO, new BigDecimal("100"), BigDecimal.ONE,
+                Instant.now(), false, Instant.now(), BigDecimal.ZERO, BigDecimal.ZERO);
+
+            ReflectionTestUtils.invokeMethod(f.service, "evaluateEntry", f.runtime, context, null, null);
+            verify(records, timeout(3000)).find(any(), any());
+            verify(guard, never()).release(any(), any(), any(), any());
+            verify(execution, never()).openByRuntime(any(), any(), any(), any(), any(), any(), any(), any(), anyInt(), any(), any(), any());
+            assertNull(state.getPendingAction());
+            assertEquals("CLOSED", state.getStatus());
+        } finally {
+            f.service.destroy();
+        }
+    }
+
     private void verifyOpenFailure(boolean unknown) throws Exception {
         verifyOpenFailure(unknown, false);
     }
