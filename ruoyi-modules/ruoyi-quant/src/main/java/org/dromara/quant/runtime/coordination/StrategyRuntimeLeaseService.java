@@ -153,6 +153,21 @@ public class StrategyRuntimeLeaseService {
         requireCurrentEpoch(instanceId, credentialId, symbol, credentialRuntimeVersion, LeaseType.COMPUTE, strategyId);
     }
 
+    /** 在调用方事务中锁定当前 COMPUTE 租约行，直到派发授权记录提交或回滚。 */
+    public long lockCurrentComputeEpoch(Long instanceId, Long strategyId, Long credentialId, String symbol,
+                                        Long credentialRuntimeVersion) {
+        if (instanceId == null || credentialId == null || symbol == null || symbol.isBlank()
+            || credentialRuntimeVersion == null) {
+            throw new IllegalStateException("策略运行缺少计算租约授权上下文");
+        }
+        Long epoch = mapper.lockCurrentComputeEpoch(instanceId, credentialId, symbol.toUpperCase(Locale.ROOT),
+            LeaseType.COMPUTE.scope(strategyId), ownerToken(instanceId), credentialRuntimeVersion);
+        if (epoch == null || epoch <= 0) {
+            throw new IllegalStateException("策略计算租约已失效或转移，拒绝授予派发权限");
+        }
+        return epoch;
+    }
+
     public long requireCurrentEpoch(Long instanceId, Long credentialId, String symbol, Long credentialRuntimeVersion) {
         return requireCurrentEpoch(instanceId, credentialId, symbol, credentialRuntimeVersion, LeaseType.TRADE, null);
     }
