@@ -123,7 +123,7 @@ class QuantStrategyHedgeRecoveryTransactionMySqlIntegrationTest {
             .thenAnswer(invocation -> jdbc.update("""
                 UPDATE quant_strategy_hedge_round
                 SET long_leg_status='OPEN',
-                    status=CASE WHEN short_leg_status='OPEN' THEN 'OPEN' ELSE 'DEGRADED' END,
+                    status='DEGRADED',
                     version=version+1, updated_at=?
                 WHERE id=? AND version=? AND status IN ('OPENING', 'DEGRADED')
                   AND long_leg_status='UNKNOWN' AND long_order_id=?
@@ -151,7 +151,7 @@ class QuantStrategyHedgeRecoveryTransactionMySqlIntegrationTest {
             .thenAnswer(invocation -> jdbc.update("""
                 UPDATE quant_strategy_hedge_round
                 SET short_leg_status='OPEN',
-                    status=CASE WHEN long_leg_status='OPEN' THEN 'OPEN' ELSE 'DEGRADED' END,
+                    status='DEGRADED',
                     version=version+1, updated_at=?
                 WHERE id=? AND version=? AND status IN ('OPENING', 'DEGRADED')
                   AND short_leg_status='UNKNOWN' AND short_order_id=?
@@ -543,6 +543,8 @@ class QuantStrategyHedgeRecoveryTransactionMySqlIntegrationTest {
         assertEquals(SHORT_ORDER_ID, row.get("short_order_id"));
         assertEquals("OPEN", row.get("short_leg_status"));
         assertEquals(SHORT_POSITION_ID, row.get("short_position_id"));
+        assertEquals("DEGRADED", jdbc.queryForObject(
+            "SELECT status FROM quant_strategy_hedge_round WHERE id=?", String.class, ROUND_ID));
         assertEquals(6, ((Number) row.get("version")).intValue());
         verify(roundMapper, times(1)).attachLongExecutionOrder(eq(ROUND_ID), eq(ORDER_ID),
             eq(IDEMPOTENCY_KEY), eq(CLIENT_ORDER_ID), eq(0), any());
