@@ -95,6 +95,26 @@ class DualHedgeOrderFactRecoveryServiceTest {
     }
 
     @Test
+    void terminalLocalProtectionWithTriggeredExchangeEvidenceAndMissingChildRemainsIncomplete() throws Exception {
+        var round = round();
+        var protection = protection("HARD_STOP", "QHARD_triggered", 1006409L, "STOP_MARKET", "CANCELED");
+        when(protectionOrderMapper.selectList(any(Wrapper.class))).thenReturn(List.of(protection));
+        when(positionMapper.selectById(901L)).thenReturn(localPosition(901L, "SHORT"));
+        when(orderMapper.selectList(any(Wrapper.class))).thenReturn(List.of());
+        when(gateway.queryProtectionOrder(eq(credential), eq(1006409L), eq("QHARD_triggered"), eq("BTCUSDT"), anyLong()))
+            .thenReturn(new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 1006409L, "QHARD_triggered",
+                "CANCELED", "BUY", "SHORT", "STOP_MARKET", new BigDecimal("6409"),
+                new BigDecimal("900"), Instant.now(), null, true, false, 777L, null,
+                Instant.now(), Instant.now(), "CONTRACT_PRICE"));
+
+        Object summary = summarizeProtectionExecutions(round, "SHORT");
+
+        assertFalse((Boolean) summaryValue(summary, "complete"));
+        verify(gateway).queryProtectionOrder(eq(credential), eq(1006409L), eq("QHARD_triggered"), eq("BTCUSDT"), anyLong());
+        verify(tradeMapper, never()).selectList(any(Wrapper.class));
+    }
+
+    @Test
     void unknownProtectionWithoutChildOrderAcceptsExactExchangeConfirmedNoFillTerminalState() throws Exception {
         var round = round();
         var hardStop = protection("HARD_STOP", "QHARD_test", 1006409L, "STOP_MARKET", "UNKNOWN");
