@@ -643,26 +643,28 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
 
     @Override
     public void setStrategySymbolRuntimeEnabled(Long strategySymbolId, boolean enabled) {
-        lockAllLifecycleStripes();
-        try {
         if (strategySymbolId == null || enabled) {
             return;
         }
-        List<DualHedgeRuntime> closing = new ArrayList<>();
-        synchronized (this) {
-            for (Map.Entry<Long, DualHedgeRuntime> entry : runtimes.entrySet()) {
+        List<Map.Entry<Long, DualHedgeRuntime>> runtimeSnapshot = new ArrayList<>(runtimes.entrySet());
+        for (Map.Entry<Long, DualHedgeRuntime> entry : runtimeSnapshot) {
+            ReentrantLock lifecycleLock = lifecycleLock(entry.getKey());
+            lifecycleLock.lock();
+            try {
                 DualHedgeRuntime runtime = entry.getValue();
-                if (runtime.strategySymbol != null && strategySymbolId.equals(runtime.strategySymbol.getId())
-                    && runtimes.remove(entry.getKey(), runtime)) {
-                    runtime.closed = true;
-                    closing.add(runtime);
+                if (runtime.strategySymbol != null && strategySymbolId.equals(runtime.strategySymbol.getId())) {
+                    synchronized (this) {
+                        if (runtimes.remove(entry.getKey(), runtime)) {
+                            runtime.closed = true;
+                        } else {
+                            runtime = null;
+                        }
+                    }
+                    closeRuntime(runtime);
                 }
+            } finally {
+                lifecycleLock.unlock();
             }
-        }
-        // closeRuntime 会等待在途行情处理并操作租约；不能持有服务级生命周期监视器。
-        closing.forEach(this::closeRuntime);
-        } finally {
-            unlockAllLifecycleStripes();
         }
     }
 
@@ -672,25 +674,28 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
     }
 
     private void closeCredentialRuntimes(Long credentialId) {
-        lockAllLifecycleStripes();
-        try {
         if (credentialId == null) {
             return;
         }
-        List<DualHedgeRuntime> closing = new ArrayList<>();
-        synchronized (this) {
-            for (Map.Entry<Long, DualHedgeRuntime> entry : runtimes.entrySet()) {
+        List<Map.Entry<Long, DualHedgeRuntime>> runtimeSnapshot = new ArrayList<>(runtimes.entrySet());
+        for (Map.Entry<Long, DualHedgeRuntime> entry : runtimeSnapshot) {
+            ReentrantLock lifecycleLock = lifecycleLock(entry.getKey());
+            lifecycleLock.lock();
+            try {
                 DualHedgeRuntime runtime = entry.getValue();
-                if (Objects.equals(runtime.credential.getId(), credentialId)
-                    && runtimes.remove(entry.getKey(), runtime)) {
-                    runtime.closed = true;
-                    closing.add(runtime);
+                if (Objects.equals(runtime.credential.getId(), credentialId)) {
+                    synchronized (this) {
+                        if (runtimes.remove(entry.getKey(), runtime)) {
+                            runtime.closed = true;
+                        } else {
+                            runtime = null;
+                        }
+                    }
+                    closeRuntime(runtime);
                 }
+            } finally {
+                lifecycleLock.unlock();
             }
-        }
-        closing.forEach(this::closeRuntime);
-        } finally {
-            unlockAllLifecycleStripes();
         }
     }
 
@@ -716,31 +721,29 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
             .in(QuantCredential::getId, credentialIds));
         Map<Long, QuantCredential> latestById = new HashMap<>();
         credentials.forEach(credential -> latestById.put(credential.getId(), credential));
-        lockAllLifecycleStripes();
-        try {
-            List<DualHedgeRuntime> closing = new ArrayList<>();
-            synchronized (this) {
-                for (Map.Entry<Long, RuntimeCredentialSnapshot> entry : runtimeSnapshot.entrySet()) {
-                    RuntimeCredentialSnapshot snapshot = entry.getValue();
-                    DualHedgeRuntime runtime = snapshot.runtime();
-                    if (runtimes.get(entry.getKey()) != runtime
-                        || !Objects.equals(runtime.credential.getId(), snapshot.credentialId())
-                        || !Objects.equals(runtime.credential.getCredentialRuntimeVersion(), snapshot.credentialRuntimeVersion())) {
-                        continue;
-                    }
-                    QuantCredential latest = latestById.get(snapshot.credentialId());
-                    if (latest == null || !"0".equals(latest.getStatus())
-                        || !Objects.equals(latest.getCredentialRuntimeVersion(), snapshot.credentialRuntimeVersion())) {
+        for (Map.Entry<Long, RuntimeCredentialSnapshot> entry : runtimeSnapshot.entrySet()) {
+            ReentrantLock lifecycleLock = lifecycleLock(entry.getKey());
+            lifecycleLock.lock();
+            try {
+                RuntimeCredentialSnapshot snapshot = entry.getValue();
+                DualHedgeRuntime runtime = snapshot.runtime();
+                QuantCredential latest = latestById.get(snapshot.credentialId());
+                if (runtime.credential.getId().equals(snapshot.credentialId())
+                    && Objects.equals(runtime.credential.getCredentialRuntimeVersion(), snapshot.credentialRuntimeVersion())
+                    && (latest == null || !"0".equals(latest.getStatus())
+                        || !Objects.equals(latest.getCredentialRuntimeVersion(), snapshot.credentialRuntimeVersion()))) {
+                    synchronized (this) {
                         if (runtimes.remove(entry.getKey(), runtime)) {
                             runtime.closed = true;
-                            closing.add(runtime);
+                        } else {
+                            runtime = null;
                         }
                     }
+                    closeRuntime(runtime);
                 }
+            } finally {
+                lifecycleLock.unlock();
             }
-            closing.forEach(this::closeRuntime);
-        } finally {
-            unlockAllLifecycleStripes();
         }
     }
 
