@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import lombok.RequiredArgsConstructor;
 import org.dromara.quant.strategy.dualhedge.runtime.domain.QuantStrategyHedgeRound;
 import org.dromara.quant.strategy.dualhedge.runtime.mapper.QuantStrategyHedgeRoundMapper;
+import org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -39,6 +40,7 @@ public class StrategyHedgeRoundService {
     public static final String LEG_CLOSED = "CLOSED";
 
     private final QuantStrategyHedgeRoundMapper mapper;
+    private final StrategyRuntimeLeaseService leaseService;
 
     /**
      * 原子创建一轮双开。唯一键冲突表示同一 K 线已尝试，或该实例仍有未结束轮次。
@@ -144,6 +146,36 @@ public class StrategyHedgeRoundService {
             .in(QuantStrategyHedgeRound::getStatus, STATUS_OPENING, STATUS_DEGRADED, STATUS_CLOSING)
             .orderByAsc(QuantStrategyHedgeRound::getUpdatedAt)
             .last("LIMIT 100"));
+    }
+
+    /**
+     * 在锁定 COMPUTE 租约行的同一事务内登记单腿派发授权。
+     * 事务提交后才允许调用交易执行入口，禁止持有数据库锁跨越交易所网络请求。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public boolean authorizeLegDispatch(QuantStrategyHedgeRound round, String leg, Long credentialRuntimeVersion) {
+        if (round == null || round.getId() == null || round.getVersion() == null
+            || !STATUS_OPENING.equals(round.getStatus())
+            || (!"LONG".equals(leg) && !"SHORT".equals(leg))) {
+            return false;
+        }
+        String legStatus = "LONG".equals(leg) ? round.getLongLegStatus() : round.getShortLegStatus();
+        if (!LEG_NOT_STARTED.equals(legStatus)) {
+            return false;
+        }
+        try {
+            leaseService.lockCurrentComputeEpoch(round.getInstanceId(), round.getStrategyId(),
+                round.getCredentialId(), round.getSymbol(), credentialRuntimeVersion);
+        } catch (RuntimeException ex) {
+            return false;
+        }
+        if ("LONG".equals(leg)) {
+            round.setLongLegStatus(LEG_DISPATCHING);
+        } else {
+            round.setShortLegStatus(LEG_DISPATCHING);
+        }
+        save(round);
+        return true;
     }
 
     /**
