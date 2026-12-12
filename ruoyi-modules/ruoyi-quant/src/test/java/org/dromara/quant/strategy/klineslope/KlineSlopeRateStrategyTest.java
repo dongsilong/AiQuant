@@ -22,6 +22,17 @@ class KlineSlopeRateStrategyTest {
     private final KlineSlopeRateStrategy strategy = new KlineSlopeRateStrategy();
 
     @Test
+    void exposesDecimalStrategyDefaultsAsBigDecimalValues() {
+        Map<String, Object> example = strategy.descriptor().paramsExample();
+
+        assertTrue(example.get("entryAngleDegrees") instanceof BigDecimal);
+        assertTrue(example.get("firstProfitTakingRate") instanceof BigDecimal);
+        assertTrue(example.get("firstClosePositionRate") instanceof BigDecimal);
+        assertTrue(example.get("stepRatio") instanceof BigDecimal);
+        assertTrue(example.get("localStopLossRate") instanceof BigDecimal);
+    }
+
+    @Test
     void decisionContextExposesMaFilterFreshnessAndProtectionStep() {
         StrategyContext context = context("LONG", new BigDecimal("100"), null, new BigDecimal("104"),
             true, new BigDecimal("104"), null);
