@@ -608,17 +608,22 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
     }
 
     @Override
-    public synchronized void setStrategySymbolRuntimeEnabled(Long strategySymbolId, boolean enabled) {
+    public void setStrategySymbolRuntimeEnabled(Long strategySymbolId, boolean enabled) {
         if (strategySymbolId == null || enabled) {
             return;
         }
-        for (Map.Entry<Long, DualHedgeRuntime> entry : runtimes.entrySet()) {
-            DualHedgeRuntime runtime = entry.getValue();
-            if (runtime.strategySymbol != null && strategySymbolId.equals(runtime.strategySymbol.getId())
-                && runtimes.remove(entry.getKey(), runtime)) {
-                closeRuntime(runtime);
+        List<DualHedgeRuntime> closing = new ArrayList<>();
+        synchronized (this) {
+            for (Map.Entry<Long, DualHedgeRuntime> entry : runtimes.entrySet()) {
+                DualHedgeRuntime runtime = entry.getValue();
+                if (runtime.strategySymbol != null && strategySymbolId.equals(runtime.strategySymbol.getId())
+                    && runtimes.remove(entry.getKey(), runtime)) {
+                    closing.add(runtime);
+                }
             }
         }
+        // closeRuntime 会等待在途行情处理并操作租约；不能持有服务级生命周期监视器。
+        closing.forEach(this::closeRuntime);
     }
 
     @Override
