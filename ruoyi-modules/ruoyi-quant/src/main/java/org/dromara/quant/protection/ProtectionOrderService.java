@@ -1070,16 +1070,22 @@ public class ProtectionOrderService {
             protectionJournal.captureOwner(entity);
         }
         if (targetLease.get() == null) {
-            int affected = entity.getId() == null ? mapper.insert(entity) : mapper.updateById(entity);
+            int affected = entity.getId() == null ? mapper.insert(entity) : mapper.update(entity, new LambdaQueryWrapper<QuantProtectionOrder>()
+                .eq(QuantProtectionOrder::getId, entity.getId())
+                .eq(QuantProtectionOrder::getStatus, "NOT_SENT")
+                .isNull(QuantProtectionOrder::getExchangeOrderId));
             if (affected != 1 || entity.getId() == null) {
                 throw new IllegalStateException("保护单意图未可靠持久化，拒绝发送交易所请求");
             }
         } else {
             QuantProtectionOrder previous = findActive(credentialId, position, protectionType);
             targetLease.get().prepare(entity, stepIndex, previous, row -> {
-                int affected = row.getId() == null ? mapper.insert(row) : mapper.updateById(row);
+                int affected = row.getId() == null ? mapper.insert(row) : mapper.update(row, new LambdaQueryWrapper<QuantProtectionOrder>()
+                    .eq(QuantProtectionOrder::getId, row.getId())
+                    .eq(QuantProtectionOrder::getStatus, "NOT_SENT")
+                    .isNull(QuantProtectionOrder::getExchangeOrderId));
                 if (affected != 1 || row.getId() == null) {
-                    throw new IllegalStateException("保护意图持久化失败");
+                    throw new IllegalStateException("保护意图持久化失败，待复用记录已被并发更新");
                 }
             });
         }
