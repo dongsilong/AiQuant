@@ -544,13 +544,19 @@ public class DualHedgeOrderFactRecoveryService {
             if (children == null || children.isEmpty()) {
                 String protectionStatus = java.util.Objects.toString(protection.getStatus(), "")
                     .toUpperCase(java.util.Locale.ROOT);
-                if (protection.getExecutedQuantity() != null && protection.getExecutedQuantity().signum() > 0) {
+                boolean hasLocalTriggerEvidence = protection.getExecutedQuantity() != null
+                    && protection.getExecutedQuantity().signum() > 0
+                    || protection.getTriggerTimeEpochMillis() != null
+                    || protection.getChildCreatedAtEpochMillis() != null
+                    || protection.getActualFillPrice() != null;
+                if (hasLocalTriggerEvidence) {
                     return new ProtectionExecutionSummary(false, totalExecuted, firstTakeProfitExecuted, hardStopExecuted);
                 }
-                if (Set.of("NEW", "ACTIVE", "CANCELED", "CANCELLED", "EXPIRED", "REJECTED").contains(protectionStatus)) {
+                if (Set.of("NEW", "ACTIVE").contains(protectionStatus)) {
                     continue;
                 }
-                if (!"UNKNOWN".equals(protectionStatus)) {
+                if (!Set.of("UNKNOWN", "CANCELED", "CANCELLED", "EXPIRED", "REJECTED", "TRIGGERING", "TRIGGERED", "FINISHED")
+                    .contains(protectionStatus)) {
                     return new ProtectionExecutionSummary(false, totalExecuted, firstTakeProfitExecuted, hardStopExecuted);
                 }
                 ExchangeGateway.ProtectionOrderSnapshot actual;
@@ -570,15 +576,18 @@ public class DualHedgeOrderFactRecoveryService {
                     || !expectedProtectionSide.equalsIgnoreCase(actual.side())
                     || !expectedAlgoType.equalsIgnoreCase(actual.type())
                     || actual.quantity() == null || protection.getQuantity().compareTo(actual.quantity()) != 0
-                    || actual.executedQuantity() != null && actual.executedQuantity().signum() > 0
+                    || actual.actualOrderId() != null && actual.actualOrderId() > 0
+                    || actual.triggerTime() != null
+                    || actual.executedQuantity() != null && actual.executedQuantity().signum() != 0
                     || !Set.of("CANCELED", "EXPIRED", "REJECTED").contains(actualStatus)) {
-                    log.warn("双开 UNKNOWN 保护意图尚未取得无成交终态证据，保持腿恢复阻断 hedgeRoundKey={} symbol={} leg={} protectionId={} clientAlgoId={} localStatus={} exchangeStatus={} exchangeAlgoId={} exchangeExecutedQuantity={}",
+                    log.warn("双开保护意图尚未取得无触发、无子订单的交易所终态证据，保持腿恢复阻断 hedgeRoundKey={} symbol={} leg={} protectionId={} clientAlgoId={} localStatus={} exchangeStatus={} exchangeAlgoId={} actualOrderId={} triggerTime={} exchangeExecutedQuantity={}",
                         round.getHedgeRoundKey(), round.getSymbol(), leg, protection.getId(), protection.getClientOrderId(),
                         protectionStatus, actual == null ? null : actual.status(),
-                        actual == null ? null : actual.algoId(), actual == null ? null : actual.executedQuantity());
+                        actual == null ? null : actual.algoId(), actual == null ? null : actual.actualOrderId(),
+                        actual == null ? null : actual.triggerTime(), actual == null ? null : actual.executedQuantity());
                     return new ProtectionExecutionSummary(false, totalExecuted, firstTakeProfitExecuted, hardStopExecuted);
                 }
-                log.info("双开 UNKNOWN 保护意图已通过交易所精确历史核验为无成交终态 hedgeRoundKey={} symbol={} leg={} protectionId={} clientAlgoId={} exchangeStatus={}",
+                log.info("双开保护意图已通过交易所精确历史核验为无触发、无成交终态 hedgeRoundKey={} symbol={} leg={} protectionId={} clientAlgoId={} exchangeStatus={}",
                     round.getHedgeRoundKey(), round.getSymbol(), leg, protection.getId(),
                     protection.getClientOrderId(), actual.status());
                 continue;
