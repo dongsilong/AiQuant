@@ -1721,26 +1721,14 @@ class StrategyRuntimeSafetyTest {
             mutationThread.start();
             assertDoesNotThrow(() -> monitorMutation.get(1, java.util.concurrent.TimeUnit.SECONDS),
                 "数据库准入阻塞期间不应持有 Runtime monitor");
+            releaseClaim.countDown();
+            verify(guard, timeout(3000)).release(any(), any(), any(), any());
+            verify(execution, never()).openByRuntime(any(), any(), any(), any(), any(), any(), any(), any(), anyInt(), any(), any(), any());
+            assertNull(state.getPendingAction());
         } finally {
             releaseClaim.countDown();
-        }
-
-        try {
-            var guard = (org.dromara.quant.runtime.coordination.StrategyEntryGuardService)
-                ReflectionTestUtils.getField(f.service, "entryGuardService");
-            verify(guard, timeout(3000)).release(any(), any(), any(), any());
-            var execution = (org.dromara.quant.execution.TradeExecutionApplicationService)
-                ReflectionTestUtils.getField(f.service, "executionService");
-            verify(execution, never()).openByRuntime(any(), any(), any(), any(), any(), any(), any(), any(), anyInt(), any(), any(), any());
-            assertNull(statePendingAction(f.runtime));
-        } finally {
             f.service.destroy();
         }
-    }
-
-    private Object statePendingAction(Object runtime) {
-        var state = (QuantStrategyPositionState) ReflectionTestUtils.getField(runtime, "state");
-        return state.getPendingAction();
     }
 
     private void verifyOpenFailure(boolean unknown) throws Exception {
