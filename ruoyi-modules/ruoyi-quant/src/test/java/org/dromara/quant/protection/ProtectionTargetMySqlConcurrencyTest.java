@@ -117,6 +117,8 @@ class ProtectionTargetMySqlConcurrencyTest {
             terminalOrder.setTargetVersion(0L);
 
             assertThrows(IllegalStateException.class, () -> staleOwner.confirmed(terminalOrder, 1));
+            assertThrows(IllegalStateException.class, () -> newOwner.confirmed(terminalOrder, 1),
+                "新租约持有者也不能确认旧目标版本的订单");
             assertThrows(IllegalStateException.class, () -> staleOwner.markOrderTerminal(terminalOrder));
             assertEquals(501L, jdbc.queryForObject(
                 "SELECT current_order_id FROM quant_protection_target WHERE position_id=102", Long.class));
