@@ -112,7 +112,7 @@ class ManualCloseDispatchBoundaryTest {
         verify(dispatcher).notSent(ticket);
         verify(dispatcher, never()).unknown(any());
         verify(gateway, never()).placeOrder(any());
-        verify(records).failed(reserved, "人工平仓预留状态升级失败，禁止发送或结算订单");
+        verify(records).failed(reserved, "预留执行记录状态升级失败，禁止发送或结算订单");
     }
 
     @Test
