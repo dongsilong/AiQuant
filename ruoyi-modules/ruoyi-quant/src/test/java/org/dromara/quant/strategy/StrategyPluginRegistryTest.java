@@ -112,6 +112,11 @@ class StrategyPluginRegistryTest {
             }
 
             @Override
+            public boolean supportsPositionManagement() {
+                return true;
+            }
+
+            @Override
             public void validateConfig(Map<String, Object> params) {
             }
 
@@ -156,7 +161,12 @@ class StrategyPluginRegistryTest {
             new StrategyRuntimeExtensionCoordinator(new StrategyPluginRegistry(List.of(extension)));
 
         coordinator.validateRuntimeExtension(extension, Map.of("enabled", true));
-        assertTrue(coordinator.ensureRuntime(extension, null, null, Map.of("enabled", true)));
+        org.dromara.quant.strategy.domain.QuantStrategyInstance instance =
+            new org.dromara.quant.strategy.domain.QuantStrategyInstance();
+        instance.setId(1L);
+        assertTrue(coordinator.ensureRuntime(extension, instance,
+            new org.dromara.quant.strategy.domain.QuantStrategy(), Map.of("enabled", true),
+            new StrategyRuntimeExtension.RuntimeAdmission(false, true)));
         assertTrue(coordinator.stopInstance(1L));
         coordinator.renewActiveRuntimeLeases();
         java.util.Set<Long> discovered = java.util.Set.of(10L, 20L);
