@@ -337,12 +337,14 @@ class BinanceGatewayAdapterTest {
     }
 
     @Test
-    void treatsUntriggeredTerminalAlgoOrderWithoutActualQuantityAsZeroFill() {
-        assertEquals(java.math.BigDecimal.ZERO, BinanceGatewayAdapter.protectionExecutedQuantity("CANCELED", null, null));
-        assertEquals(java.math.BigDecimal.ZERO, BinanceGatewayAdapter.protectionExecutedQuantity("EXPIRED", null, null));
-        assertNull(BinanceGatewayAdapter.protectionExecutedQuantity("FINISHED", null, null));
-        assertEquals(new java.math.BigDecimal("0.25"), BinanceGatewayAdapter.protectionExecutedQuantity("FINISHED", new java.math.BigDecimal("0.25"), 77L));
-        assertNull(BinanceGatewayAdapter.protectionExecutedQuantity("CANCELED", null, 77L));
+    void treatsOnlyUntriggeredTerminalAlgoOrderWithoutChildAsZeroFill() {
+        assertEquals(java.math.BigDecimal.ZERO, BinanceGatewayAdapter.protectionExecutedQuantity("CANCELED", null, null, null));
+        assertEquals(java.math.BigDecimal.ZERO, BinanceGatewayAdapter.protectionExecutedQuantity("EXPIRED", null, null, null));
+        assertNull(BinanceGatewayAdapter.protectionExecutedQuantity("FINISHED", null, null, null));
+        assertEquals(new java.math.BigDecimal("0.25"), BinanceGatewayAdapter.protectionExecutedQuantity("FINISHED", new java.math.BigDecimal("0.25"), 77L, 1_760_760_000_500L));
+        assertNull(BinanceGatewayAdapter.protectionExecutedQuantity("CANCELED", null, 77L, null));
+        assertNull(BinanceGatewayAdapter.protectionExecutedQuantity("CANCELED", null, null, 1_760_760_000_500L));
+        assertNull(BinanceGatewayAdapter.protectionExecutedQuantity("EXPIRED", null, null, 1L));
     }
 
     @Test
@@ -351,7 +353,7 @@ class BinanceGatewayAdapterTest {
             .algoStatus("CANCELED").updateTime(1_760_760_000_000L);
         QueryAllAlgoOrdersResponseInner match = new QueryAllAlgoOrdersResponseInner().symbol("BTCUSDT").algoId(12L).clientAlgoId("QFTP_exact")
             .orderType("TAKE_PROFIT_MARKET").side("SELL").positionSide("BOTH").quantity("5").triggerPrice("100")
-            .algoStatus("CANCELED").createTime(1_760_759_990_000L).updateTime(1_760_760_001_000L).triggerTime(1_760_760_000_500L)
+            .algoStatus("CANCELED").createTime(1_760_759_990_000L).updateTime(1_760_760_001_000L)
             .reduceOnly(true).closePosition(false);
 
         var snapshot = BinanceGatewayAdapter.findExactAlgoHistory(List.of(other, match), "BTCUSDT", null, "QFTP_exact");
