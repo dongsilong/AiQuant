@@ -100,13 +100,14 @@ class UnifiedTradeExecutionServiceTest {
         verify(gateway, never()).placeOrder(any());
     }
 
-    @Test
-    void hedgeRoundExistingPendingRecordRemainsUnknown() {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"PENDING", "UNKNOWN"})
+    void existingUnresolvedRecordRemainsUnknownAndNeverSendsOrder(String status) {
         var gateway = mock(ExchangeGateway.class);
         var records = mock(ExecutionRecordService.class);
         var existing = new QuantExecutionRecord();
-        existing.setExecutionStatus("PENDING");
-        when(records.find(1L, "existing-pending")).thenReturn(existing);
+        existing.setExecutionStatus(status);
+        when(records.find(1L, "existing-unresolved")).thenReturn(existing);
         var service = new UnifiedTradeExecutionService(gateway, mock(LiveTradingGate.class), records,
             mock(OrderLedgerService.class), mock(org.dromara.quant.risk.OpenCapacityService.class),
             mock(org.dromara.quant.market.AccountPositionCache.class), balanceCache(), mock(TradingPreparationService.class));
@@ -115,8 +116,8 @@ class UnifiedTradeExecutionServiceTest {
 
         var failure = assertThrows(ExecutionOutcomeException.class, () -> service.openWithOutcomeClassification(new OpenPositionCommand(
             1L, 2L, 3L, credential, "BTCUSDT", "BUY", "MARKET", BigDecimal.ONE, BigDecimal.TEN,
-            null, "existing-pending", "TESTNET", null, 10, "ISOLATED", safety,
-            BigDecimal.TEN, null, null, null, "existing-pending:LONG")));
+            null, "existing-unresolved", "TESTNET", null, 10, "ISOLATED", safety,
+            BigDecimal.TEN, null, null, null, "existing-unresolved:LONG")));
 
         assertEquals(ExecutionOutcomeException.Outcome.UNKNOWN, failure.outcome());
         assertEquals(ExecutionOutcomeException.Stage.IDEMPOTENCY_RESERVATION, failure.stage());
