@@ -572,30 +572,41 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
      * 双开实例不在本轮监督结果中时，关闭其订阅并释放租约。
      */
     @Override
-    public synchronized void retainOnly(Set<Long> activeInstanceIds) {
-        for (Map.Entry<Long, DualHedgeRuntime> entry : runtimes.entrySet()) {
-            if (activeInstanceIds == null || !activeInstanceIds.contains(entry.getKey())) {
-                DualHedgeRuntime runtime = entry.getValue();
-                if (runtimes.remove(entry.getKey(), runtime)) {
-                    log.warn("双开策略Runtime被监督器释放订阅 instanceId={} credentialId={} symbol={} activeInstanceCount={} reason=NOT_IN_ACTIVE_SET",
-                        runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(),
-                        activeInstanceIds == null ? 0 : activeInstanceIds.size());
-                    closeRuntime(runtime);
+    public void retainOnly(Set<Long> activeInstanceIds) {
+        List<DualHedgeRuntime> closing = new ArrayList<>();
+        synchronized (this) {
+            for (Map.Entry<Long, DualHedgeRuntime> entry : runtimes.entrySet()) {
+                if (activeInstanceIds == null || !activeInstanceIds.contains(entry.getKey())) {
+                    DualHedgeRuntime runtime = entry.getValue();
+                    if (runtimes.remove(entry.getKey(), runtime)) {
+                        runtime.closed = true;
+                        log.warn("双开策略Runtime被监督器释放订阅 instanceId={} credentialId={} symbol={} activeInstanceCount={} reason=NOT_IN_ACTIVE_SET",
+                            runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(),
+                            activeInstanceIds == null ? 0 : activeInstanceIds.size());
+                        closing.add(runtime);
+                    }
                 }
             }
         }
+        closing.forEach(this::closeRuntime);
     }
 
     @Override
-    public synchronized void stopInstance(Long instanceId) {
+    public void stopInstance(Long instanceId) {
         stopInstance(instanceId, "EXPLICIT_STOP");
     }
 
-    private synchronized void stopInstance(Long instanceId, String reason) {
+    private void stopInstance(Long instanceId, String reason) {
         if (instanceId == null) {
             return;
         }
-        DualHedgeRuntime runtime = runtimes.remove(instanceId);
+        DualHedgeRuntime runtime;
+        synchronized (this) {
+            runtime = runtimes.remove(instanceId);
+            if (runtime != null) {
+                runtime.closed = true;
+            }
+        }
         if (runtime != null) {
             log.warn("双开策略Runtime停止并释放订阅 instanceId={} credentialId={} symbol={} reason={}",
                 runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), reason);
@@ -604,7 +615,7 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
     }
 
     @Override
-    public synchronized void invalidateCredential(Long credentialId) {
+    public void invalidateCredential(Long credentialId) {
         closeCredentialRuntimes(credentialId);
     }
 
@@ -629,7 +640,7 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
     }
 
     @Override
-    public synchronized void disableCredential(Long credentialId) {
+    public void disableCredential(Long credentialId) {
         closeCredentialRuntimes(credentialId);
     }
 
@@ -637,39 +648,53 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
         if (credentialId == null) {
             return;
         }
-        for (Map.Entry<Long, DualHedgeRuntime> entry : runtimes.entrySet()) {
-            DualHedgeRuntime runtime = entry.getValue();
-            if (Objects.equals(runtime.credential.getId(), credentialId) && runtimes.remove(entry.getKey(), runtime)) {
-                closeRuntime(runtime);
+        List<DualHedgeRuntime> closing = new ArrayList<>();
+        synchronized (this) {
+            for (Map.Entry<Long, DualHedgeRuntime> entry : runtimes.entrySet()) {
+                DualHedgeRuntime runtime = entry.getValue();
+                if (Objects.equals(runtime.credential.getId(), credentialId)
+                    && runtimes.remove(entry.getKey(), runtime)) {
+                    runtime.closed = true;
+                    closing.add(runtime);
+                }
             }
         }
+        closing.forEach(this::closeRuntime);
     }
 
     /**
      * 周期核对凭证生命周期版本；只读取凭证 ID、版本和状态，不读取 API Key/Secret。
      */
     @Override
-    public synchronized void refreshCredentialVersions() {
-        if (runtimes.isEmpty()) {
-            return;
+    public void refreshCredentialVersions() {
+        Set<Long> credentialIds;
+        synchronized (this) {
+            if (runtimes.isEmpty()) {
+                return;
+            }
+            credentialIds = runtimes.values().stream()
+                .map(runtime -> runtime.credential.getId()).collect(java.util.stream.Collectors.toSet());
         }
-        Set<Long> credentialIds = runtimes.values().stream()
-            .map(runtime -> runtime.credential.getId()).collect(java.util.stream.Collectors.toSet());
         List<QuantCredential> credentials = credentialMapper.selectList(new LambdaQueryWrapper<QuantCredential>()
             .select(QuantCredential::getId, QuantCredential::getCredentialRuntimeVersion, QuantCredential::getStatus)
             .in(QuantCredential::getId, credentialIds));
         Map<Long, QuantCredential> latestById = new HashMap<>();
         credentials.forEach(credential -> latestById.put(credential.getId(), credential));
-        for (Map.Entry<Long, DualHedgeRuntime> entry : runtimes.entrySet()) {
-            DualHedgeRuntime runtime = entry.getValue();
-            QuantCredential latest = latestById.get(runtime.credential.getId());
-            if (latest == null || !"0".equals(latest.getStatus())
-                || !Objects.equals(latest.getCredentialRuntimeVersion(), runtime.credential.getCredentialRuntimeVersion())) {
-                if (runtimes.remove(entry.getKey(), runtime)) {
-                    closeRuntime(runtime);
+        List<DualHedgeRuntime> closing = new ArrayList<>();
+        synchronized (this) {
+            for (Map.Entry<Long, DualHedgeRuntime> entry : runtimes.entrySet()) {
+                DualHedgeRuntime runtime = entry.getValue();
+                QuantCredential latest = latestById.get(runtime.credential.getId());
+                if (latest == null || !"0".equals(latest.getStatus())
+                    || !Objects.equals(latest.getCredentialRuntimeVersion(), runtime.credential.getCredentialRuntimeVersion())) {
+                    if (runtimes.remove(entry.getKey(), runtime)) {
+                        runtime.closed = true;
+                        closing.add(runtime);
+                    }
                 }
             }
         }
+        closing.forEach(this::closeRuntime);
     }
 
     /**
@@ -715,11 +740,14 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
     }
 
     @Override
-    public synchronized void stopAll() {
-        for (DualHedgeRuntime runtime : runtimes.values()) {
-            closeRuntime(runtime);
+    public void stopAll() {
+        List<DualHedgeRuntime> closing;
+        synchronized (this) {
+            closing = new ArrayList<>(runtimes.values());
+            runtimes.clear();
+            closing.forEach(runtime -> runtime.closed = true);
         }
-        runtimes.clear();
+        closing.forEach(this::closeRuntime);
     }
 
     private void closeRuntime(DualHedgeRuntime runtime) {
