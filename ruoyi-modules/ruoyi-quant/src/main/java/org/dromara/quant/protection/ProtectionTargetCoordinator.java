@@ -20,7 +20,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
 /**
- * 持仓周期保护目标协调：短事务保存意图，网络请求必须在事务外执行。
+ * 持仓周期保护目标协调：短事务保存意图，网络请求必须在事务外。
  */
 @Service
 public class ProtectionTargetCoordinator {
@@ -202,7 +202,7 @@ public class ProtectionTargetCoordinator {
             transaction.executeWithoutResult(status -> {
                 var old = convert(row(true));
                 if (Objects.equals(old.pendingOrderId(), local.getId())) {
-                    requireUpdate(mapper.clearPending(key, owner));
+                    requireUpdate(mapper.clearPending(key, owner, local.getId()));
                 }
             });
         }
