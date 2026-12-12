@@ -619,6 +619,7 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
                 DualHedgeRuntime runtime = entry.getValue();
                 if (runtime.strategySymbol != null && strategySymbolId.equals(runtime.strategySymbol.getId())
                     && runtimes.remove(entry.getKey(), runtime)) {
+                    runtime.closed = true;
                     closing.add(runtime);
                 }
             }
