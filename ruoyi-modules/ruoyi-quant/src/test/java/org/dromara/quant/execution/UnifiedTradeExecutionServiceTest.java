@@ -272,6 +272,7 @@ class UnifiedTradeExecutionServiceTest {
         var service = new UnifiedTradeExecutionService(gateway, new LiveTradingGate(), records,
             mock(OrderLedgerService.class), mock(org.dromara.quant.risk.OpenCapacityService.class),
             mock(org.dromara.quant.market.AccountPositionCache.class), balanceCache(), preparation(gateway));
+        service.setRuntimeLease(validLease());
         service.setTestnetPreDispatchIntentService(preDispatch);
         service.setAcceptanceJournal(acceptance);
         var credential = new ExchangeGateway.Credential("test", "test", "HMAC", "TESTNET");
