@@ -48,13 +48,13 @@ class QuantDecimalJsonContractTest {
             new BigDecimal("0.00000000000000000002"), Instant.parse("2026-12-12T00:00:00Z"),
             new BigDecimal("9007199254740993.123456789"), "LONG", false, null, false));
 
-        assertTrue(account.contains("\\"walletBalance\\":\\"9007199254740993.1234\\""));
-        assertTrue(account.contains("\\"availableBalance\\":\\"0.00000000000000000001\\""));
-        assertTrue(position.contains("\\"quantity\\":\\"0.00000000000000000001\\""));
-        assertTrue(position.contains("\\"entryPrice\\":\\"9007199254740993.123456789\\""));
-        assertTrue(order.contains("\\"price\\":\\"9007199254740993.123456789\\""));
-        assertTrue(order.contains("\\"originalQuantity\\":\\"0.00000000000000000001\\""));
-        assertTrue(order.contains("\\"orderId\\":\\"9007199254740993\\""));
+        assertTrue(account.contains("\"walletBalance\":\"9007199254740993.1234\""));
+        assertTrue(account.contains("\"availableBalance\":\"0.00000000000000000001\""));
+        assertTrue(position.contains("\"quantity\":\"0.00000000000000000001\""));
+        assertTrue(position.contains("\"entryPrice\":\"9007199254740993.123456789\""));
+        assertTrue(order.contains("\"price\":\"9007199254740993.123456789\""));
+        assertTrue(order.contains("\"originalQuantity\":\"0.00000000000000000001\""));
+        assertTrue(order.contains("\"orderId\":\"9007199254740993\""));
     }
 
     @Test
@@ -76,14 +76,14 @@ class QuantDecimalJsonContractTest {
         String restJson = MAPPER.writeValueAsString(R.ok(List.of(kline)));
         String sseJson = MAPPER.writeValueAsString(event);
 
-        assertTrue(restJson.contains("\\"data\\":[{"));
-        assertTrue(restJson.contains("\\"open\\":\\"9007199254740993.123456789\\""));
-        assertTrue(restJson.contains("\\"high\\":\\"9007199254740994.123456789\\""));
-        assertTrue(restJson.contains("\\"low\\":\\"9007199254740992.123456789\\""));
-        assertTrue(restJson.contains("\\"close\\":\\"9007199254740993.000000001\\""));
-        assertTrue(restJson.contains("\\"volume\\":\\"0.00000000000000000001\\""));
-        assertTrue(sseJson.contains("\\"open\\":\\"9007199254740993.123456789\\""));
-        assertTrue(sseJson.contains("\\"volume\\":\\"0.00000000000000000001\\""));
+        assertTrue(restJson.contains("\"data\":[{"));
+        assertTrue(restJson.contains("\"open\":\"9007199254740993.123456789\""));
+        assertTrue(restJson.contains("\"high\":\"9007199254740994.123456789\""));
+        assertTrue(restJson.contains("\"low\":\"9007199254740992.123456789\""));
+        assertTrue(restJson.contains("\"close\":\"9007199254740993.000000001\""));
+        assertTrue(restJson.contains("\"volume\":\"0.00000000000000000001\""));
+        assertTrue(sseJson.contains("\"open\":\"9007199254740993.123456789\""));
+        assertTrue(sseJson.contains("\"volume\":\"0.00000000000000000001\""));
     }
 
     @Test
@@ -92,7 +92,7 @@ class QuantDecimalJsonContractTest {
         String json = MAPPER.writeValueAsString(Map.of(
             "value", new BigInteger("18446744073709551617")));
 
-        assertTrue(json.contains("\\"value\\":\\"18446744073709551617\\""));
+        assertTrue(json.contains("\"value\":\"18446744073709551617\""));
     }
 
     @Test
@@ -127,11 +127,11 @@ class QuantDecimalJsonContractTest {
             "type", "POSITION_MAX_RETURN",
             "performance", performance));
 
-        assertTrue(tradeJson.contains("\\"quantity\\":\\"0.00000000000000000001\\""));
-        assertTrue(tradeJson.contains("\\"price\\":\\"9007199254740993.123456789\\""));
-        assertTrue(tradeJson.contains("\\"realizedPnl\\":\\"-12345678901234567890.123456789\\""));
-        assertTrue(ssePayload.contains("\\"maximumReturnRate\\":\\"12345678901234567890.123456789\\""));
-        assertTrue(ssePayload.contains("\\"ladderMaximumReturnRate\\":\\"0.00000000000000000001\\""));
+        assertTrue(tradeJson.contains("\"quantity\":\"0.00000000000000000001\""));
+        assertTrue(tradeJson.contains("\"price\":\"9007199254740993.123456789\""));
+        assertTrue(tradeJson.contains("\"realizedPnl\":\"-12345678901234567890.123456789\""));
+        assertTrue(ssePayload.contains("\"maximumReturnRate\":\"12345678901234567890.123456789\""));
+        assertTrue(ssePayload.contains("\"ladderMaximumReturnRate\":\"0.00000000000000000001\""));
     }
 
     @Test
@@ -151,9 +151,9 @@ class QuantDecimalJsonContractTest {
         String accountJson = MAPPER.writeValueAsString(account);
         String financialJson = MAPPER.writeValueAsString(financial);
 
-        assertTrue(accountJson.contains("\\"walletBalance\\":\\"9007199254740993.123456789\\""));
-        assertTrue(accountJson.contains("\\"availableBalance\\":\\"0.00000000000000000001\\""));
-        assertTrue(accountJson.contains("\\"fundingFee\\":\\"-0.00000000000000000004\\""));
-        assertTrue(financialJson.contains("\\"amount\\":\\"-12345678901234567890.123456789\\""));
+        assertTrue(accountJson.contains("\"walletBalance\":\"9007199254740993.123456789\""));
+        assertTrue(accountJson.contains("\"availableBalance\":\"0.00000000000000000001\""));
+        assertTrue(accountJson.contains("\"fundingFee\":\"-0.00000000000000000004\""));
+        assertTrue(financialJson.contains("\"amount\":\"-12345678901234567890.123456789\""));
     }
 }
