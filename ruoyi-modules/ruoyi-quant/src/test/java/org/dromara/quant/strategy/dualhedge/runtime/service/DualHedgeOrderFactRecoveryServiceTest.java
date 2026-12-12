@@ -79,6 +79,24 @@ class DualHedgeOrderFactRecoveryServiceTest {
     }
 
     @Test
+    void zeroExecutedProtectionChildWithRecordedTradesKeepsExecutionFactsIncomplete() throws Exception {
+        var round = round();
+        var protection = protection("HARD_STOP", "QHARD_test", 1006409L, "STOP_MARKET", "CANCELED");
+        var child = protectionChild(6409L, "QHARD_test", "CANCELED", "0", "6409");
+        var trade = trade(6409L, "SHORT", "BUY");
+        trade.setQuantity(BigDecimal.ONE);
+        when(protectionOrderMapper.selectList(any(Wrapper.class))).thenReturn(List.of(protection));
+        when(orderMapper.selectList(any(Wrapper.class))).thenReturn(List.of(child));
+        when(tradeMapper.selectList(any(Wrapper.class))).thenReturn(List.of(trade));
+
+        Object summary = summarizeProtectionExecutions(round, "SHORT");
+
+        assertFalse((Boolean) summaryValue(summary, "complete"));
+        assertEquals(0, BigDecimal.ZERO.compareTo((BigDecimal) summaryValue(summary, "totalExecutedQuantity")));
+        verify(tradeMapper).selectList(any(Wrapper.class));
+    }
+
+    @Test
     void unknownProtectionWithoutChildOrderKeepsExecutionFactsIncomplete() throws Exception {
         var round = round();
         var protection = protection("HARD_STOP", "QHARD_test", 1006409L, "STOP_MARKET", "UNKNOWN");
