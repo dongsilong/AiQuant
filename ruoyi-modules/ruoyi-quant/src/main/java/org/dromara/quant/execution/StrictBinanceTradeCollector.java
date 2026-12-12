@@ -6,6 +6,7 @@ import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.exchange.ExchangeHistoryCollector;
 import org.springframework.stereotype.Service;
 
+import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.*;
@@ -69,10 +70,17 @@ public class StrictBinanceTradeCollector {
                 || order.symbol() == null || !symbol.equalsIgnoreCase(order.symbol())) {
                 throw new IllegalStateException("历史订单缺少有效身份，无法按订单收集成交");
             }
-            boolean mayHaveFills = order.executedQuantity() != null && order.executedQuantity().signum() > 0
+            BigDecimal executedQuantity = order.executedQuantity();
+            if (executedQuantity == null || executedQuantity.signum() < 0) {
+                throw new IllegalStateException("历史订单缺少有效累计成交数量，无法证明其成交明细完整");
+            }
+            boolean mayHaveFills = executedQuantity.signum() > 0
                 || "FILLED".equalsIgnoreCase(order.status()) || "PARTIALLY_FILLED".equalsIgnoreCase(order.status());
             if (!mayHaveFills) {
                 continue;
+            }
+            if (executedQuantity.signum() <= 0) {
+                throw new IllegalStateException("订单状态表示存在成交，但累计成交数量不为正数");
             }
             Instant orderStart = order.createTime() == null ? historyStart : order.createTime();
             Instant orderEnd = order.updateTime() == null ? historyEnd : order.updateTime();
@@ -98,17 +106,25 @@ public class StrictBinanceTradeCollector {
                 }
                 return page;
             });
+            BigDecimal collectedQuantity = BigDecimal.ZERO;
             for (ExchangeGateway.TradeSnapshot trade : orderTrades) {
                 if (trade == null || trade.tradeId() == null || trade.tradeId() <= 0
                     || trade.orderId() == null || !order.orderId().equals(trade.orderId())
                     || trade.symbol() == null || !symbol.equalsIgnoreCase(trade.symbol()) || trade.time() == null
-                    || trade.time().isBefore(queryStart) || trade.time().isAfter(queryEnd)) {
-                    throw new IllegalStateException("Binance per-order trade page contains invalid or mismatched identity");
+                    || trade.time().isBefore(queryStart) || trade.time().isAfter(queryEnd)
+                    || trade.quantity() == null || trade.quantity().signum() <= 0) {
+                    throw new IllegalStateException("Binance per-order trade page contains invalid identity or quantity");
                 }
+                collectedQuantity = collectedQuantity.add(trade.quantity());
                 ExchangeGateway.TradeSnapshot prior = unique.putIfAbsent(trade.tradeId(), trade);
                 if (prior != null && !prior.equals(trade)) {
                     throw new IllegalStateException("Conflicting Binance TradeId across per-order queries");
                 }
+            }
+            boolean completeOrderLifecycle = order.createTime() != null && !order.createTime().isBefore(historyStart)
+                && order.updateTime() != null && !order.updateTime().isAfter(historyEnd);
+            if (completeOrderLifecycle && collectedQuantity.compareTo(executedQuantity) != 0) {
+                throw new IllegalStateException("Binance per-order fill quantity does not match the order executed quantity; history completeness unproven");
             }
         }
         List<ExchangeGateway.TradeSnapshot> sorted = new ArrayList<>(unique.values());
@@ -144,7 +160,7 @@ public class StrictBinanceTradeCollector {
                 throw new IllegalStateException("Exchange fill outside requested historical interval or has invalid identity");
             }
             // Do not discard a history row merely because money/side/quantity fields are incomplete.
-            // The LIVE raw-fill journal retains those UNKNOWN facts for review; it must never coerce
+            // The raw-fill journal retains those UNKNOWN facts for review; it must never coerce
             // them to zero. Pagination completeness and allocation completeness are separate gates.
             var prior = unique.putIfAbsent(trade.tradeId(), trade);
             if (prior != null && !prior.equals(trade)) {

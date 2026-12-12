@@ -5,6 +5,7 @@ import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.execution.LiveOrderDispatcher;
 import org.dromara.quant.execution.TradeExecutionApplicationService;
 import org.dromara.quant.position.domain.QuantPosition;
+import org.dromara.quant.position.mapper.QuantPositionMapper;
 import org.dromara.quant.protection.domain.QuantProtectionOrder;
 import org.dromara.quant.protection.mapper.QuantProtectionOrderMapper;
 import org.junit.jupiter.api.BeforeEach;
@@ -23,6 +24,7 @@ class ProtectionOrderServiceTest {
     private final ExchangeGateway gateway = mock(ExchangeGateway.class);
     private final QuantProtectionOrderMapper mapper = mock(QuantProtectionOrderMapper.class);
     private final TradeExecutionApplicationService execution = mock(TradeExecutionApplicationService.class);
+    private final QuantPositionMapper positionMapper = mock(QuantPositionMapper.class);
     private final ProtectionOrderService service = new ProtectionOrderService(gateway, mapper, execution);
     private final LiveOrderDispatcher dispatcher = mock(LiveOrderDispatcher.class);
     private final QuantPosition position = new QuantPosition();
@@ -31,6 +33,8 @@ class ProtectionOrderServiceTest {
     @BeforeEach
     void setup() {
         service.setLiveOrderDispatcher(dispatcher);
+        service.setQuantPositionMapper(positionMapper);
+        service.setExchangeTradingRuleCache(new org.dromara.quant.exchange.ExchangeTradingRuleCache(gateway));
         when(dispatcher.begin(any(), any(), any(), any(), any(), org.mockito.ArgumentMatchers.<Long>nullable(Long.class),
             org.mockito.ArgumentMatchers.<Long>nullable(Long.class))).thenAnswer(call -> new LiveOrderDispatcher.Ticket(call.getArgument(0), call.getArgument(1),
             call.getArgument(2)));
@@ -50,7 +54,7 @@ class ProtectionOrderServiceTest {
             ".001"), BigDecimal.ONE, "TRADING"));
         when(execution.requireCredential(1L)).thenReturn(credential);
         when(execution.toCredential(credential)).thenReturn(new ExchangeGateway.Credential("test", "test", "HMAC", "LIVE"));
-        when(gateway.queryTradingRule(any(), any())).thenReturn(new ExchangeGateway.SymbolRule("BTCUSDT", "USDT", 2, 3, new BigDecimal("0.01"), new BigDecimal("0.001"),
+        when(gateway.queryTradingRuleForProtection(any(), any())).thenReturn(new ExchangeGateway.SymbolRule("BTCUSDT", "USDT", 2, 3, new BigDecimal("0.01"), new BigDecimal("0.001"),
             new BigDecimal("0.001"), BigDecimal.ONE, "TRADING"));
         when(gateway.queryPositionMode(any())).thenReturn(new ExchangeGateway.PositionMode(false));
         doAnswer(invocation -> {
@@ -59,6 +63,149 @@ class ProtectionOrderServiceTest {
         }).when(mapper).insert(any(QuantProtectionOrder.class));
         when(mapper.updateById(any(QuantProtectionOrder.class))).thenReturn(1);
         when(mapper.update(any(QuantProtectionOrder.class), any())).thenReturn(1);
+    }
+
+    @Test
+    void cancellationRaceWithTerminalPartialChildPersistsVerifiedExecution() {
+        QuantProtectionOrder local = order();
+        local.setCredentialId(1L);
+        local.setPositionCycleKey("cycle-a");
+        local.setPositionSide("LONG");
+        local.setProtectionType("HARD_STOP");
+        local.setOrderType("STOP_MARKET");
+        local.setStopPrice(new BigDecimal("99"));
+        local.setQuantity(BigDecimal.ONE);
+        local.setExchangeOrderId(55L);
+        local.setStatus("WORKING");
+
+        Instant algoCreatedAt = Instant.parse("2026-12-07T04:00:00Z");
+        Instant triggerTime = Instant.parse("2026-12-07T04:01:00Z");
+        Instant childCreatedAt = Instant.parse("2026-12-07T04:01:01Z");
+        var actual = new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 55L, local.getClientOrderId(), "FINISHED",
+            "SELL", "BOTH", "STOP_MARKET", BigDecimal.ONE, new BigDecimal("99"), childCreatedAt,
+            new BigDecimal("0.4"), true, false, 777L, new BigDecimal("98.5"), algoCreatedAt, triggerTime);
+        var child = new ExchangeGateway.OrderSnapshot("BTCUSDT", 777L, local.getClientOrderId(), "SELL", "MARKET", "EXPIRED",
+            BigDecimal.ZERO, BigDecimal.ONE, new BigDecimal("0.4"), childCreatedAt, new BigDecimal("98.5"),
+            "BOTH", true, childCreatedAt, false);
+        var journal = mock(ProtectionOrderJournalService.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "protectionJournal", journal);
+        when(mapper.selectList(any())).thenReturn(List.of(local));
+        doThrow(new IllegalStateException("already triggered")).when(gateway).cancelProtectionOrder(any());
+        when(gateway.queryProtectionOrder(any(), eq(55L), eq(local.getClientOrderId()), eq("BTCUSDT"), any()))
+            .thenReturn(actual, actual);
+        when(gateway.queryOrder(any(), eq("BTCUSDT"), eq(777L), isNull())).thenReturn(child, child);
+
+        assertFalse(service.cancelActiveProtectionOrders(1L, 10L, "cycle-a", true));
+
+        assertEquals("FINISHED", local.getStatus());
+        assertEquals(0, local.getExecutedQuantity().compareTo(new BigDecimal("0.4")));
+        assertEquals(triggerTime.toEpochMilli(), local.getTriggerTimeEpochMillis());
+        assertEquals(0, local.getActualFillPrice().compareTo(new BigDecimal("98.5")));
+        verify(journal, times(2)).bindChild(any(), eq(local), eq(actual), eq(child), any());
+        verify(dispatcher).unknown(any(LiveOrderDispatcher.Ticket.class));
+        verify(dispatcher, never()).acknowledged(any(LiveOrderDispatcher.Ticket.class), anyLong());
+    }
+
+    @Test
+    void activeHedgeProtectionIdentityAllowsOmittedReduceOnlyButRejectsContradictoryFlags() {
+        QuantProtectionOrder local = order();
+        local.setPositionSide("LONG");
+        var hedgeActual = new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 55L, local.getClientOrderId(), "NEW",
+            "SELL", "LONG", "STOP_MARKET", BigDecimal.ONE, new BigDecimal("99"), Instant.now(),
+            BigDecimal.ZERO, false, false);
+
+        boolean matches = org.springframework.test.util.ReflectionTestUtils.invokeMethod(
+            service, "matchesProtectionIdentity", local, hedgeActual);
+        var contradictory = new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 55L, local.getClientOrderId(), "NEW",
+            "SELL", "LONG", "STOP_MARKET", BigDecimal.ONE, new BigDecimal("99"), Instant.now(),
+            BigDecimal.ZERO, true, false);
+        boolean rejects = org.springframework.test.util.ReflectionTestUtils.invokeMethod(
+            service, "matchesProtectionIdentity", local, contradictory);
+
+        assertTrue(matches);
+        assertFalse(rejects);
+    }
+
+    @Test
+    void oneWayProtectionIdentityRequiresReduceOnly() {
+        QuantProtectionOrder local = order();
+        var missingReduceOnly = new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 55L, local.getClientOrderId(), "NEW",
+            "SELL", "BOTH", "STOP_MARKET", BigDecimal.ONE, new BigDecimal("99"), Instant.now(),
+            BigDecimal.ZERO, false, false);
+
+        assertFalse((Boolean) org.springframework.test.util.ReflectionTestUtils.invokeMethod(
+            service, "matchesProtectionIdentity", local, missingReduceOnly));
+    }
+
+    @Test
+    void hedgeTriggeredProtectionPersistsExactChildWithoutReduceOnlyFlag() {
+        QuantProtectionOrder local = order();
+        local.setCredentialId(1L);
+        local.setPositionCycleKey("cycle-a");
+        local.setPositionSide("LONG");
+        local.setProtectionType("HARD_STOP");
+        local.setOrderType("STOP_MARKET");
+        local.setStopPrice(new BigDecimal("99"));
+        local.setQuantity(BigDecimal.ONE);
+        local.setExchangeOrderId(55L);
+        local.setStatus("WORKING");
+        Instant createdAt = Instant.parse("2026-12-07T04:00:00Z");
+        Instant triggerTime = createdAt.plusSeconds(5);
+        Instant childCreatedAt = triggerTime.plusSeconds(1);
+        local.setCreatedAtEpochMillis(createdAt.toEpochMilli());
+
+        var actual = new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 55L, local.getClientOrderId(), "FINISHED",
+            "SELL", "LONG", "STOP_MARKET", BigDecimal.ONE, new BigDecimal("99"), childCreatedAt,
+            BigDecimal.ONE, false, false, 777L, new BigDecimal("98.5"), createdAt, triggerTime);
+        var child = new ExchangeGateway.OrderSnapshot("BTCUSDT", 777L, local.getClientOrderId(), "SELL", "MARKET", "FILLED",
+            BigDecimal.ZERO, BigDecimal.ONE, BigDecimal.ONE, childCreatedAt, new BigDecimal("98.5"),
+            "LONG", false, childCreatedAt, false);
+        var journal = mock(ProtectionOrderJournalService.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "protectionJournal", journal);
+        when(journal.priorProtectionExecutedAfter(eq(1L), eq(local), anyList(), eq(createdAt))).thenReturn(BigDecimal.ZERO);
+        when(gateway.queryProtectionOrder(any(), eq(55L), eq(local.getClientOrderId()), eq("BTCUSDT"), any())).thenReturn(actual);
+        when(gateway.queryOrder(any(), eq("BTCUSDT"), eq(777L), isNull())).thenReturn(child);
+
+        Long algoId = org.springframework.test.util.ReflectionTestUtils.invokeMethod(service,
+            "persistVerifiedTriggeredProtection", 1L, local, new ExchangeGateway.Credential("test", "test", "HMAC", "LIVE"));
+
+        assertEquals(55L, algoId);
+        assertEquals("FINISHED", local.getStatus());
+        assertEquals(BigDecimal.ONE, local.getExecutedQuantity());
+        verify(journal).bindChild(any(), eq(local), eq(actual), eq(child), eq(BigDecimal.ZERO));
+    }
+
+    @Test
+    void triggeredAlgoQuantityCannotIgnoreEarlierConfirmedProtectionFills() {
+        var local = order();
+        local.setCredentialId(1L);
+        local.setPositionCycleKey("cycle-a");
+        local.setPositionSide("LONG");
+        local.setQuantity(new BigDecimal("2"));
+        local.setOrderType("STOP_MARKET");
+        local.setStopPrice(new BigDecimal("99"));
+        var previous = order();
+        previous.setId(8L);
+        previous.setCredentialId(1L);
+        previous.setPositionCycleKey("cycle-a");
+        previous.setPositionSide("LONG");
+        previous.setStatus("FINISHED");
+        previous.setExecutedQuantity(BigDecimal.ONE);
+        var journal = mock(ProtectionOrderJournalService.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "protectionJournal", journal);
+        when(mapper.selectList(any())).thenReturn(List.of(previous));
+        when(journal.priorProtectionExecutedAfter(eq(1L), eq(local), anyList(), any())).thenReturn(BigDecimal.ONE);
+        when(gateway.queryProtectionOrder(any(), any(), any(), any(), any())).thenReturn(
+            new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 55L, "QFTP_test", "FINISHED", "SELL", "BOTH",
+                "STOP_MARKET", new BigDecimal("2"), new BigDecimal("99"), Instant.now(), new BigDecimal("2"),
+                true, false, 777L, new BigDecimal("99"), Instant.now()));
+
+        assertThrows(IllegalStateException.class, () -> org.springframework.test.util.ReflectionTestUtils.invokeMethod(
+            service, "persistVerifiedTriggeredProtection", 1L, local,
+            new ExchangeGateway.Credential("test", "test", "HMAC", "LIVE")));
+
+        verify(gateway, never()).queryOrder(any(), any(), any(), any());
+        verify(journal, never()).bindChild(any(), any(), any(), any(), any());
     }
 
     @Test
@@ -131,6 +278,22 @@ class ProtectionOrderServiceTest {
 
         verify(dispatcher).begin(eq(1L), eq("BTCUSDT"), anyString(), eq("PROTECT_CREATE"), anyString(), isNull(), isNull());
         verify(dispatcher).acknowledged(any(LiveOrderDispatcher.Ticket.class), eq(55L));
+    }
+
+    @Test
+    void v3HardStopUsesMarkRoiAndPersistsMarkWorkingType() {
+        position.setProtectionPolicyVersion(3);
+        when(gateway.placeProtectionOrder(any())).thenAnswer(call -> new ExchangeGateway.ProtectionOrderResult(55L,
+            call.<ExchangeGateway.ProtectionOrderRequest>getArgument(0).clientOrderId(), "NEW"));
+        when(gateway.queryProtectionOrder(any(), any(), any(), any(), any())).thenAnswer(call ->
+            snapshot(55L, call.getArgument(2), BigDecimal.ONE, "NEW", null, new BigDecimal("99.01")));
+
+        var protection = service.placeMarginHardStop(1L, position, new BigDecimal("0.1"), true);
+
+        assertEquals(0, new BigDecimal("99.01").compareTo(protection.getStopPrice()));
+        assertEquals("MARK_PRICE", protection.getWorkingType());
+        verify(gateway).placeProtectionOrder(argThat(request -> "MARK_PRICE".equals(request.workingType())
+            && new BigDecimal("99.01").compareTo(request.stopPrice()) == 0));
     }
 
     @Test
@@ -251,6 +414,7 @@ class ProtectionOrderServiceTest {
     @Test
     void missingDispatcherBlocksLiveAlgoOrderBeforeRemoteCall() {
         var unsafe = new ProtectionOrderService(gateway, mapper, execution);
+        unsafe.setExchangeTradingRuleCache(new org.dromara.quant.exchange.ExchangeTradingRuleCache(gateway));
         assertThrows(IllegalStateException.class, () -> unsafe.placeMarginHardStop(1L, position, new BigDecimal("0.1"), true));
         verify(gateway, never()).placeProtectionOrder(any());
     }
@@ -274,6 +438,7 @@ class ProtectionOrderServiceTest {
         doNothing().doThrow(new IllegalStateException("lease lost")).when(lease).check();
         var coordinatedService = new ProtectionOrderService(gateway, mapper, execution, coordinator);
         coordinatedService.setLiveOrderDispatcher(dispatcher);
+        coordinatedService.setExchangeTradingRuleCache(new org.dromara.quant.exchange.ExchangeTradingRuleCache(gateway));
         when(mapper.selectList(any())).thenReturn(List.of());
 
         assertThrows(IllegalStateException.class, () -> coordinatedService.ensureMarginHardStop(1L, position, new BigDecimal("0.1"), true));
@@ -286,7 +451,10 @@ class ProtectionOrderServiceTest {
 
     @Test
     void unresolvedLiveCancelChecksExactBinanceFactWithoutResending() {
+        position.setProtectionCycleKey("cycle-a");
         var local = order();
+        local.setPositionCycleKey("cycle-a");
+        local.setPositionSide("LONG");
         when(mapper.selectOne(any())).thenReturn(local);
         when(dispatcher.activeProtectionTicket(1L, "BTCUSDT", "QFTP_test", "PROTECT_CANCEL")).thenReturn("pending-protection-cancel");
         when(gateway.queryProtectionOrder(any(), any(), any(), any(), any())).thenReturn(snapshot(55L, "QFTP_test", BigDecimal.ONE, "CANCELED", BigDecimal.ZERO));
@@ -294,6 +462,110 @@ class ProtectionOrderServiceTest {
         assertTrue(service.cancelStrategyProtection(1L, position, "FIRST_TP"));
         verify(gateway, never()).cancelProtectionOrder(any());
         verify(dispatcher).recoveredFromExchange(1L, "BTCUSDT", "pending-protection-cancel", "QFTP_test", 55L);
+    }
+
+    @Test
+    void strategyProtectionCancellationOwnsTargetLeaseBeforeSendingCancel() {
+        position.setProtectionCycleKey("cycle-a");
+        QuantProtectionOrder local = order();
+        local.setCredentialId(1L);
+        local.setPositionCycleKey("cycle-a");
+        local.setPositionSide("LONG");
+        local.setProtectionType("FIRST_TP");
+        local.setStatus("WORKING");
+
+        ProtectionTargetCoordinator targets = mock(ProtectionTargetCoordinator.class);
+        ProtectionTargetCoordinator.Lease lease = mock(ProtectionTargetCoordinator.Lease.class);
+        java.util.concurrent.atomic.AtomicBoolean targetLeaseAcquired = new java.util.concurrent.atomic.AtomicBoolean();
+        when(targets.acquire(eq(1L), any(QuantPosition.class), eq("FIRST_TP"))).thenAnswer(call -> {
+            targetLeaseAcquired.set(true);
+            return lease;
+        });
+        when(lease.state()).thenReturn(new ProtectionTargetCoordinator.State(0, 0, 0, null, null, null, null, null, null));
+        when(mapper.selectOne(any())).thenReturn(local);
+        doAnswer(call -> {
+            assertTrue(targetLeaseAcquired.get(), "单笔撤销必须先取得保护目标租约");
+            verify(lease).check();
+            return null;
+        }).when(gateway).cancelProtectionOrder(any());
+        when(gateway.queryProtectionOrder(any(), eq(55L), eq(local.getClientOrderId()), eq("BTCUSDT"), any()))
+            .thenReturn(snapshot(local, 55L, "CANCELED", BigDecimal.ZERO));
+
+        ProtectionOrderService coordinatedService = new ProtectionOrderService(gateway, mapper, execution, targets);
+        coordinatedService.setLiveOrderDispatcher(dispatcher);
+        coordinatedService.setExchangeTradingRuleCache(new org.dromara.quant.exchange.ExchangeTradingRuleCache(gateway));
+
+        assertTrue(coordinatedService.cancelStrategyProtection(1L, position, "FIRST_TP"));
+
+        verify(targets).acquire(eq(1L), any(QuantPosition.class), eq("FIRST_TP"));
+        verify(lease).close();
+        verify(dispatcher).acknowledged(any(LiveOrderDispatcher.Ticket.class), eq(55L));
+    }
+
+    @Test
+    void strategyProtectionCancellationRecordsPartialTriggerWithoutAuthorizingFallback() {
+        position.setProtectionCycleKey("cycle-a");
+        QuantProtectionOrder local = order();
+        local.setPositionCycleKey("cycle-a");
+        local.setProtectionType("FIRST_TP");
+        local.setStatus("WORKING");
+
+        Instant algoCreatedAt = Instant.parse("2026-12-07T04:00:00Z");
+        Instant triggerTime = Instant.parse("2026-12-07T04:01:00Z");
+        Instant childCreatedAt = Instant.parse("2026-12-07T04:01:01Z");
+        var actual = new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 55L, local.getClientOrderId(), "FINISHED",
+            "SELL", "BOTH", "STOP_MARKET", BigDecimal.ONE, new BigDecimal("99"), childCreatedAt,
+            new BigDecimal("0.4"), true, false, 777L, new BigDecimal("98.5"), algoCreatedAt, triggerTime);
+        var child = new ExchangeGateway.OrderSnapshot("BTCUSDT", 777L, local.getClientOrderId(), "SELL", "MARKET", "EXPIRED",
+            BigDecimal.ZERO, BigDecimal.ONE, new BigDecimal("0.4"), childCreatedAt, new BigDecimal("98.5"),
+            "BOTH", true, childCreatedAt, false);
+        when(mapper.selectOne(any())).thenReturn(local);
+        when(mapper.selectList(any())).thenReturn(List.of(local));
+        doThrow(new IllegalStateException("already triggered")).when(gateway).cancelProtectionOrder(any());
+        when(gateway.queryProtectionOrder(any(), eq(55L), eq(local.getClientOrderId()), eq("BTCUSDT"), any()))
+            .thenReturn(actual, actual);
+        when(gateway.queryOrder(any(), eq("BTCUSDT"), eq(777L), isNull())).thenReturn(child, child);
+
+        assertFalse(service.cancelStrategyProtection(1L, position, "FIRST_TP"));
+
+        assertEquals("FINISHED", local.getStatus());
+        assertEquals(0, local.getExecutedQuantity().compareTo(new BigDecimal("0.4")));
+        assertEquals(triggerTime.toEpochMilli(), local.getTriggerTimeEpochMillis());
+        assertEquals(0, local.getActualFillPrice().compareTo(new BigDecimal("98.5")));
+        verify(dispatcher).unknown(any(LiveOrderDispatcher.Ticket.class));
+        verify(dispatcher, never()).acknowledged(any(LiveOrderDispatcher.Ticket.class), anyLong());
+    }
+
+    @Test
+    void strategyProtectionCancellationDoesNotAuthorizeFallbackAfterFullTrigger() {
+        position.setProtectionCycleKey("cycle-a");
+        QuantProtectionOrder local = order();
+        local.setPositionCycleKey("cycle-a");
+        local.setProtectionType("FIRST_TP");
+        local.setStatus("WORKING");
+
+        Instant algoCreatedAt = Instant.parse("2026-12-07T04:00:00Z");
+        Instant triggerTime = Instant.parse("2026-12-07T04:01:00Z");
+        Instant childCreatedAt = Instant.parse("2026-12-07T04:01:01Z");
+        var actual = new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 55L, local.getClientOrderId(), "FINISHED",
+            "SELL", "BOTH", "STOP_MARKET", BigDecimal.ONE, new BigDecimal("99"), childCreatedAt,
+            BigDecimal.ONE, true, false, 777L, new BigDecimal("98.5"), algoCreatedAt, triggerTime);
+        var child = new ExchangeGateway.OrderSnapshot("BTCUSDT", 777L, local.getClientOrderId(), "SELL", "MARKET", "FILLED",
+            BigDecimal.ZERO, BigDecimal.ONE, BigDecimal.ONE, childCreatedAt, new BigDecimal("98.5"),
+            "BOTH", true, childCreatedAt, false);
+        when(mapper.selectOne(any())).thenReturn(local);
+        when(mapper.selectList(any())).thenReturn(List.of(local));
+        doThrow(new IllegalStateException("already triggered")).when(gateway).cancelProtectionOrder(any());
+        when(gateway.queryProtectionOrder(any(), eq(55L), eq(local.getClientOrderId()), eq("BTCUSDT"), any()))
+            .thenReturn(actual, actual);
+        when(gateway.queryOrder(any(), eq("BTCUSDT"), eq(777L), isNull())).thenReturn(child, child);
+
+        assertFalse(service.cancelStrategyProtection(1L, position, "FIRST_TP"));
+
+        assertEquals("FINISHED", local.getStatus());
+        assertEquals(0, local.getExecutedQuantity().compareTo(BigDecimal.ONE));
+        verify(dispatcher).acknowledged(any(LiveOrderDispatcher.Ticket.class), eq(55L));
+        verify(dispatcher, never()).unknown(any(LiveOrderDispatcher.Ticket.class));
     }
 
     @Test
@@ -367,6 +639,23 @@ class ProtectionOrderServiceTest {
     }
 
     @Test
+    void acceptedOrderIdWithTemporarilyMissingHistoryRemainsPendingWithoutResubmission() {
+        QuantProtectionOrder local = order();
+        local.setStatus("UNKNOWN");
+        local.setExchangeOrderId(55L);
+        when(mapper.selectOne(any())).thenReturn(local);
+        when(gateway.queryProtectionOrder(any(), eq(55L), any(), any(), any()))
+            .thenThrow(new org.dromara.quant.exchange.ExchangeTradingPort.ProtectionOrderAbsentException());
+
+        assertThrows(ProtectionOrderService.ProtectionConfirmationPendingException.class,
+            () -> service.ensureMarginHardStop(1L, position, new BigDecimal("0.1"), true));
+
+        assertEquals("UNKNOWN", local.getStatus());
+        assertEquals(55L, local.getExchangeOrderId());
+        verify(gateway, never()).placeProtectionOrder(any());
+    }
+
+    @Test
     void explicitlyAbsentIntentRetriesThePersistedClientId() {
         QuantProtectionOrder local = order();
         local.setStatus("UNKNOWN");
@@ -408,7 +697,10 @@ class ProtectionOrderServiceTest {
 
     @Test
     void failedCancellationAndEmptyOpenListCannotAuthorizePartialFallback() {
-        when(mapper.selectOne(any())).thenReturn(order());
+        position.setProtectionCycleKey("cycle-a");
+        QuantProtectionOrder local = order();
+        local.setPositionCycleKey("cycle-a");
+        when(mapper.selectOne(any())).thenReturn(local);
         doThrow(new IllegalStateException("already triggered")).when(gateway).cancelProtectionOrder(any());
         when(gateway.queryProtectionOrders(any(), any())).thenReturn(List.of());
         when(gateway.queryProtectionOrder(any(), any(), any(), any(), any())).thenReturn(snapshot(55L, "QFTP_test", BigDecimal.ONE, "FINISHED", new BigDecimal("0.5")));
@@ -420,6 +712,75 @@ class ProtectionOrderServiceTest {
         when(mapper.selectOne(any())).thenReturn(order());
         when(gateway.queryProtectionOrder(any(), any(), any(), any(), any())).thenReturn(snapshot(55L, "QFTP_test", new BigDecimal("0.5"), "FINISHED", new BigDecimal("0.5")));
         assertFalse(service.isFirstTakeProfitFilled(1L, position, BigDecimal.ONE));
+    }
+
+    @Test
+    void hardStopReconcilesStalePreviousReferenceOnlyAfterExactExchangeTerminalConfirmation() {
+        position.setProtectionCycleKey("cycle-test");
+        QuantProtectionOrder previous = order();
+        previous.setId(77L);
+        previous.setCredentialId(1L);
+        previous.setPositionId(10L);
+        previous.setPositionCycleKey("cycle-test");
+        previous.setPositionSide("LONG");
+        previous.setProtectionType("HARD_STOP");
+        previous.setClientOrderId("QHARD_stale");
+        previous.setExchangeOrderId(44L);
+        previous.setStopPrice(new BigDecimal("99"));
+        previous.setStatus("CANCELED");
+        previous.setExecutedQuantity(BigDecimal.ZERO);
+
+        ProtectionTargetCoordinator coordinator = mock(ProtectionTargetCoordinator.class);
+        ProtectionTargetCoordinator.Lease lease = mock(ProtectionTargetCoordinator.Lease.class);
+        when(coordinator.acquire(eq(1L), any(QuantPosition.class), eq("HARD_STOP"))).thenReturn(lease);
+        var targetState = new java.util.concurrent.atomic.AtomicReference<>(
+            new ProtectionTargetCoordinator.State(2, 0, 0, 77L, null, 77L, BigDecimal.ONE, new BigDecimal("99"), "STOP_MARKET"));
+        when(lease.state()).thenAnswer(call -> targetState.get());
+        doAnswer(call -> {
+            var old = targetState.get();
+            Long orderId = call.<QuantProtectionOrder>getArgument(0).getId();
+            targetState.set(new ProtectionTargetCoordinator.State(old.version(), old.stepIndex(), old.confirmedStep(),
+                java.util.Objects.equals(old.currentOrderId(), orderId) ? null : old.currentOrderId(), old.pendingOrderId(),
+                java.util.Objects.equals(old.previousOrderId(), orderId) ? null : old.previousOrderId(), old.quantity(), old.triggerPrice(), old.orderType()));
+            return null;
+        }).when(lease).markOrderTerminal(any(QuantProtectionOrder.class));
+        doAnswer(call -> {
+            assertNull(targetState.get().pendingOrderId());
+            assertNull(targetState.get().previousOrderId());
+            QuantProtectionOrder candidate = call.getArgument(0);
+            candidate.setTargetVersion(targetState.get().version() + 1);
+            java.util.function.Consumer<QuantProtectionOrder> insert = call.getArgument(3);
+            insert.accept(candidate);
+            return null;
+        }).when(lease).prepare(any(QuantProtectionOrder.class), anyInt(),
+            org.mockito.ArgumentMatchers.<QuantProtectionOrder>nullable(QuantProtectionOrder.class), any());
+
+        var coordinatedService = new ProtectionOrderService(gateway, mapper, execution, coordinator);
+        coordinatedService.setLiveOrderDispatcher(dispatcher);
+        coordinatedService.setExchangeTradingRuleCache(new org.dromara.quant.exchange.ExchangeTradingRuleCache(gateway));
+        when(mapper.selectById(77L)).thenReturn(previous);
+        when(mapper.selectList(any())).thenReturn(List.of());
+        when(gateway.queryProtectionOrder(any(), eq(44L), eq("QHARD_stale"), eq("BTCUSDT"), any()))
+            .thenReturn(snapshot(44L, "QHARD_stale", BigDecimal.ONE, "CANCELED", BigDecimal.ZERO));
+        var submittedRequest = new java.util.concurrent.atomic.AtomicReference<ExchangeGateway.ProtectionOrderRequest>();
+        when(gateway.placeProtectionOrder(any())).thenAnswer(call -> {
+            ExchangeGateway.ProtectionOrderRequest request = call.getArgument(0);
+            submittedRequest.set(request);
+            return new ExchangeGateway.ProtectionOrderResult(55L, request.clientOrderId(), "NEW");
+        });
+        when(gateway.queryProtectionOrder(any(), eq(55L), any(), eq("BTCUSDT"), any())).thenAnswer(call -> {
+            ExchangeGateway.ProtectionOrderRequest request = submittedRequest.get();
+            return new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 55L, request.clientOrderId(), "NEW", "SELL", "BOTH",
+                request.orderType(), request.quantity(), request.stopPrice(), Instant.now(), BigDecimal.ZERO, true, false);
+        });
+
+        QuantProtectionOrder replacement = coordinatedService.ensureMarginHardStop(1L, position, new BigDecimal("0.1"), true);
+
+        assertEquals(8L, replacement.getId());
+        assertNull(targetState.get().currentOrderId());
+        assertNull(targetState.get().previousOrderId());
+        verify(lease).markOrderTerminal(previous);
+        verify(gateway).placeProtectionOrder(any());
     }
 
     @Test
@@ -439,9 +800,11 @@ class ProtectionOrderServiceTest {
         QuantProtectionOrder local = order();
         local.setProtectionType("HARD_STOP");
         local.setClientOrderId("QHARD_test");
-        local.setPositionSide("LONG");
+        local.setPositionSide("SHORT");
         local.setPositionCycleKey("cycle-test");
-        local.setQuantity(new BigDecimal("2"));
+        position.setPositionSide("SHORT");
+        position.setProtectionCycleKey("cycle-test");
+        local.setQuantity(BigDecimal.ONE);
         ProtectionTargetCoordinator coordinator = mock(ProtectionTargetCoordinator.class);
         ProtectionTargetCoordinator.Lease lease = mock(ProtectionTargetCoordinator.Lease.class);
         when(coordinator.acquire(eq(1L), any(QuantPosition.class), eq("HARD_STOP"))).thenReturn(lease);
@@ -450,12 +813,16 @@ class ProtectionOrderServiceTest {
         var coordinatedService = new ProtectionOrderService(gateway, mapper, execution, coordinator);
         coordinatedService.setLiveOrderDispatcher(dispatcher);
         when(mapper.selectList(any())).thenReturn(List.of(local));
-        when(gateway.queryProtectionOrder(any(), any(), any(), any(), any())).thenReturn(
-            new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 55L, "QHARD_test", "TRIGGERED", "SELL", "BOTH", "STOP_MARKET",
-                BigDecimal.ONE, new BigDecimal("99"), Instant.now(), null, true, false, 91L, new BigDecimal("98")));
-        when(gateway.queryOrder(any(), eq("BTCUSDT"), eq(91L), isNull())).thenReturn(
-            new ExchangeGateway.OrderSnapshot("BTCUSDT", 91L, "QHARD_test", "SELL", "MARKET", "FILLED",
-                BigDecimal.ZERO, BigDecimal.ONE, BigDecimal.ONE, Instant.now(), new BigDecimal("98")));
+        Instant createdAt = Instant.now();
+        var triggered = new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 55L, "QHARD_test", "TRIGGERED", "BUY", "SHORT", "STOP_MARKET",
+            BigDecimal.ONE, new BigDecimal("99"), createdAt, null, false, false, 91L, new BigDecimal("98"), createdAt, createdAt);
+        var finished = new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 55L, "QHARD_test", "FINISHED", "BUY", "SHORT", "STOP_MARKET",
+            BigDecimal.ONE, new BigDecimal("99"), createdAt, BigDecimal.ONE, false, false, 91L, new BigDecimal("98"), createdAt, createdAt);
+        when(gateway.queryProtectionOrder(any(), any(), eq("QHARD_test"), eq("BTCUSDT"),
+            org.mockito.ArgumentMatchers.<Long>nullable(Long.class))).thenReturn(triggered, finished);
+        var child = new ExchangeGateway.OrderSnapshot("BTCUSDT", 91L, "QHARD_test", "BUY", "MARKET", "FILLED",
+            BigDecimal.ZERO, BigDecimal.ONE, BigDecimal.ONE, Instant.now(), new BigDecimal("98"), "SHORT", false, Instant.now(), false);
+        when(gateway.queryOrder(any(), eq("BTCUSDT"), eq(91L), isNull())).thenReturn(child, child);
 
         assertThrows(ProtectionOrderService.ProtectionExecutionPendingException.class,
             () -> coordinatedService.isStrategyProtectionWorking(1L, position, "HARD_STOP", true));
@@ -470,49 +837,193 @@ class ProtectionOrderServiceTest {
                                             ProtectionTargetCoordinator.Lease lease) { }
 
     private TriggeredRecoveryFixture triggeredRecoveryFixture(String childClientOrderId, String childStatus, String childExecutedQuantity) {
+        return triggeredRecoveryFixture(childClientOrderId, childStatus, childExecutedQuantity, "601369", "300685", "300684");
+    }
+
+    private TriggeredRecoveryFixture triggeredRecoveryFixture(String childClientOrderId, String childStatus, String childExecutedQuantity,
+                                                              String localQuantity, String algoQuantity, String priorExecutedQuantity) {
         String clientId = "QHARD_triggered";
         QuantProtectionOrder local = order();
         local.setId(7L);
         local.setCredentialId(1L);
         local.setPositionId(10L);
         local.setPositionCycleKey("cycle-triggered");
+        local.setCreatedAtEpochMillis(1_795_170_673_115L);
         local.setSymbol("JCTUSDT");
         local.setClientOrderId(clientId);
         local.setExchangeOrderId(null);
         local.setProtectionType("HARD_STOP");
         local.setPositionSide("SHORT");
         local.setOrderType("STOP_MARKET");
-        local.setQuantity(new BigDecimal("601369"));
+        local.setQuantity(new BigDecimal(localQuantity));
         local.setStopPrice(new BigDecimal("0.0051900"));
         local.setExecutedQuantity(BigDecimal.ZERO);
 
         QuantProtectionOrder firstTp = new QuantProtectionOrder();
         firstTp.setId(6L);
+        firstTp.setCredentialId(1L);
+        firstTp.setPositionId(10L);
+        firstTp.setPositionCycleKey("cycle-triggered");
+        firstTp.setSymbol("JCTUSDT");
+        firstTp.setPositionSide("SHORT");
         firstTp.setStatus("FINISHED");
-        firstTp.setExecutedQuantity(new BigDecimal("300684"));
+        firstTp.setExecutedQuantity(new BigDecimal(priorExecutedQuantity));
         when(mapper.selectOne(any())).thenReturn(local);
         when(mapper.selectList(any())).thenReturn(List.of(firstTp));
         when(dispatcher.activeDispatch(1L, "JCTUSDT")).thenReturn(
             new LiveOrderDispatcher.ActiveDispatch(1L, "JCTUSDT", "cancel-key", "PROTECT_CANCEL", clientId, "UNKNOWN", null));
 
+        Instant algoCreatedAt = Instant.parse("2026-11-20T10:31:13.115Z");
+        BigDecimal algoQty = new BigDecimal(algoQuantity);
         var algo = new ExchangeGateway.ProtectionOrderSnapshot("JCTUSDT", 1000000282028535L, clientId, "FINISHED",
-            "BUY", "SHORT", "STOP_MARKET", new BigDecimal("300685"), new BigDecimal("0.0051900"), Instant.now(),
-            new BigDecimal("300685"), true, false, 271997586L, new BigDecimal("0.0052680"));
+            "BUY", "SHORT", "STOP_MARKET", algoQty, new BigDecimal("0.0051900"), Instant.now(),
+            algoQty, false, false, 271997586L, new BigDecimal("0.0052680"), algoCreatedAt);
         when(gateway.queryProtectionOrder(any(), org.mockito.ArgumentMatchers.nullable(Long.class), eq(clientId), eq("JCTUSDT"), org.mockito.ArgumentMatchers.nullable(Long.class))).thenReturn(algo, algo);
         var child = new ExchangeGateway.OrderSnapshot("JCTUSDT", 271997586L, childClientOrderId, "BUY", "MARKET", childStatus,
-            BigDecimal.ZERO, new BigDecimal("300685"), new BigDecimal(childExecutedQuantity), Instant.now(), new BigDecimal("0.0052680"),
-            "SHORT", true, Instant.now(), false);
+            BigDecimal.ZERO, algoQty, new BigDecimal(childExecutedQuantity), Instant.now(), new BigDecimal("0.0052680"),
+            "SHORT", false, Instant.now(), false);
         when(gateway.queryOrder(any(), eq("JCTUSDT"), eq(271997586L), isNull())).thenReturn(child);
 
         ProtectionTargetCoordinator coordinator = mock(ProtectionTargetCoordinator.class);
         ProtectionTargetCoordinator.Lease lease = mock(ProtectionTargetCoordinator.Lease.class);
         when(coordinator.acquire(eq(1L), any(QuantPosition.class), eq("HARD_STOP"))).thenReturn(lease);
         when(lease.state()).thenReturn(new ProtectionTargetCoordinator.State(2, 0, 0, 7L, null, null,
-            new BigDecimal("300685"), new BigDecimal("0.0051900"), "STOP_MARKET"));
+            algoQty, new BigDecimal("0.0051900"), "STOP_MARKET"));
         var coordinatedService = new ProtectionOrderService(gateway, mapper, execution, coordinator);
         coordinatedService.setLiveOrderDispatcher(dispatcher);
+        ProtectionOrderJournalService journal = mock(ProtectionOrderJournalService.class);
+        when(journal.priorProtectionExecutedAfter(eq(1L), same(local), any(), eq(algoCreatedAt)))
+            .thenReturn(new BigDecimal(priorExecutedQuantity));
+        org.springframework.test.util.ReflectionTestUtils.setField(coordinatedService, "protectionJournal", journal);
         when(dispatcher.recoveredFromExchange(1L, "JCTUSDT", "cancel-key", clientId, 1000000282028535L)).thenReturn(true);
         return new TriggeredRecoveryFixture(coordinatedService, local, lease);
+    }
+
+    @Test
+    void priorProtectionFillBeforeCurrentAlgoCreationIsNotCounted() {
+        var quantOrders = mock(org.dromara.quant.order.mapper.QuantOrderMapper.class);
+        var journal = new ProtectionOrderJournalService(mapper, quantOrders, mock(org.dromara.quant.execution.StrategyOrderIntentService.class));
+        QuantProtectionOrder current = new QuantProtectionOrder();
+        current.setId(2L);
+        current.setCredentialId(1L);
+        current.setPositionId(20L);
+        current.setPositionCycleKey("cycle-pippin");
+        current.setSymbol("PIPPINUSDT");
+        current.setPositionSide("SHORT");
+        QuantProtectionOrder prior = new QuantProtectionOrder();
+        prior.setId(1L);
+        prior.setCredentialId(1L);
+        prior.setPositionId(20L);
+        prior.setPositionCycleKey("cycle-pippin");
+        prior.setSymbol("PIPPINUSDT");
+        prior.setPositionSide("SHORT");
+        prior.setClientOrderId("QFTP_child");
+        prior.setStatus("FINISHED");
+        prior.setExecutedQuantity(new BigDecimal("118565"));
+        org.dromara.quant.order.domain.QuantOrder childOrder = new org.dromara.quant.order.domain.QuantOrder();
+        childOrder.setExchangeOrderId(1267534745L);
+        childOrder.setClientOrderId("QFTP_child");
+        childOrder.setIdempotencyKey("PROTECTION_CHILD:1:1267534745");
+        childOrder.setStatus("FILLED");
+        childOrder.setOriginalQuantity(new BigDecimal("118565"));
+        childOrder.setExecutedQuantity(new BigDecimal("118565"));
+        childOrder.setReduceOnly(false);
+        childOrder.setClosePosition(false);
+        childOrder.setSide("BUY");
+        childOrder.setPositionSide("SHORT");
+        childOrder.setExchangeCreatedAt(java.time.LocalDateTime.of(2026, 11, 20, 10, 30, 26, 59_000_000));
+        when(quantOrders.selectList(any())).thenReturn(List.of(childOrder));
+
+        BigDecimal executed = journal.priorProtectionExecutedAfter(1L, current, List.of(prior),
+            Instant.parse("2026-11-20T10:31:13.115Z"));
+
+        assertEquals(0, executed.compareTo(BigDecimal.ZERO));
+    }
+
+    @Test
+    void onlyVerifiedProtectionChildCreatedAfterCurrentAlgoExplainsQuantityReduction() {
+        var quantOrders = mock(org.dromara.quant.order.mapper.QuantOrderMapper.class);
+        var journal = new ProtectionOrderJournalService(mapper, quantOrders, mock(org.dromara.quant.execution.StrategyOrderIntentService.class));
+        QuantProtectionOrder current = new QuantProtectionOrder();
+        current.setId(2L);
+        current.setCredentialId(1L);
+        current.setPositionId(20L);
+        current.setPositionCycleKey("cycle-pippin");
+        current.setSymbol("PIPPINUSDT");
+        current.setPositionSide("SHORT");
+        QuantProtectionOrder prior = new QuantProtectionOrder();
+        prior.setId(1L);
+        prior.setCredentialId(1L);
+        prior.setPositionId(20L);
+        prior.setPositionCycleKey("cycle-pippin");
+        prior.setSymbol("PIPPINUSDT");
+        prior.setPositionSide("SHORT");
+        prior.setClientOrderId("QFTP_child");
+        prior.setStatus("FINISHED");
+        prior.setExecutedQuantity(new BigDecimal("300684"));
+        org.dromara.quant.order.domain.QuantOrder childOrder = new org.dromara.quant.order.domain.QuantOrder();
+        childOrder.setExchangeOrderId(1267534745L);
+        childOrder.setClientOrderId("QFTP_child");
+        childOrder.setIdempotencyKey("PROTECTION_CHILD:1:1267534745");
+        childOrder.setStatus("FILLED");
+        childOrder.setOriginalQuantity(new BigDecimal("300684"));
+        childOrder.setExecutedQuantity(new BigDecimal("300684"));
+        childOrder.setReduceOnly(false);
+        childOrder.setClosePosition(false);
+        childOrder.setSide("BUY");
+        childOrder.setPositionSide("SHORT");
+        childOrder.setExchangeCreatedAt(java.time.LocalDateTime.of(2026, 11, 20, 10, 31, 14));
+        when(quantOrders.selectList(any())).thenReturn(List.of(childOrder));
+
+        BigDecimal executed = journal.priorProtectionExecutedAfter(1L, current, List.of(prior),
+            Instant.parse("2026-11-20T10:31:13.115Z"));
+
+        assertEquals(0, executed.compareTo(new BigDecimal("300684")));
+    }
+
+    @Test
+    void journalRejectsFullAlgoQuantityWhenPriorProtectionFillsWouldOverrunPosition() {
+        var quantOrders = mock(org.dromara.quant.order.mapper.QuantOrderMapper.class);
+        var journal = new ProtectionOrderJournalService(mapper, quantOrders, mock(org.dromara.quant.execution.StrategyOrderIntentService.class));
+        QuantProtectionOrder local = new QuantProtectionOrder();
+        local.setId(2L);
+        local.setCredentialId(1L);
+        local.setStrategyId(11L);
+        local.setStrategyInstanceId(12L);
+        local.setPositionId(20L);
+        local.setPositionCycleKey("cycle-pippin");
+        local.setSymbol("PIPPINUSDT");
+        local.setPositionSide("SHORT");
+        local.setClientOrderId("QSTEP_test");
+        local.setProtectionType("STEP_TP");
+        local.setOrderType("STOP_MARKET");
+        local.setQuantity(new BigDecimal("118565"));
+        local.setStopPrice(new BigDecimal("0.005"));
+        ExchangeGateway.ProtectionOrderSnapshot actual = new ExchangeGateway.ProtectionOrderSnapshot(
+            "PIPPINUSDT", 33L, "QSTEP_test", "FINISHED", "BUY", "SHORT", "STOP_MARKET",
+            new BigDecimal("118565"), new BigDecimal("0.005"), Instant.now(), new BigDecimal("118565"),
+            false, false, 44L, new BigDecimal("0.0049"), Instant.parse("2026-11-20T10:31:13.115Z"));
+        ExchangeGateway.OrderSnapshot child = new ExchangeGateway.OrderSnapshot(
+            "PIPPINUSDT", 44L, "QSTEP_test", "BUY", "MARKET", "FILLED", BigDecimal.ZERO,
+            new BigDecimal("118565"), new BigDecimal("118565"), Instant.now(), new BigDecimal("0.0049"),
+            "SHORT", false, Instant.now(), false);
+        when(quantOrders.selectOne(any())).thenReturn(null);
+        when(quantOrders.insert(any(org.dromara.quant.order.domain.QuantOrder.class))).thenReturn(1);
+
+        assertThrows(IllegalStateException.class, () -> journal.bindChild(new ExchangeGateway.Credential("key", "secret", "HMAC", "TESTNET"),
+            local, actual, child, new BigDecimal("118565")));
+        verify(quantOrders, never()).insert(any(org.dromara.quant.order.domain.QuantOrder.class));
+    }
+
+    @Test
+    void exactAlgoQuantityIsAcceptedWhenNoEarlierProtectionFillExists() {
+        var fixture = triggeredRecoveryFixture("QHARD_triggered", "FILLED", "118565", "118565", "118565", "0");
+
+        assertTrue(fixture.service().recoverDispatchBeforeStrategyStart(1L, "JCTUSDT"));
+
+        assertEquals("FINISHED", fixture.local().getStatus());
+        assertEquals(new BigDecimal("118565"), fixture.local().getExecutedQuantity());
+        verify(dispatcher).recoveredFromExchange(1L, "JCTUSDT", "cancel-key", "QHARD_triggered", 1000000282028535L);
     }
 
     @Test
@@ -617,7 +1128,7 @@ class ProtectionOrderServiceTest {
         local.setProtectionType("STEP_TP");
         when(mapper.selectOne(any())).thenReturn(local);
         when(gateway.queryProtectionOrder(any(), any(), any(), any(), any())).thenReturn(new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 55L, local.getClientOrderId(), "NEW",
-            "BUY", "BOTH", "STOP_MARKET", BigDecimal.ONE, new BigDecimal("99"), Instant.now(), null));
+            "BUY", "BOTH", "STOP_MARKET", BigDecimal.ONE, new BigDecimal("99"), Instant.now(), null, true, false));
         service.syncStrategyProtections(1L, position, BigDecimal.ONE, List.of(new org.dromara.quant.strategy.ProtectionSignal("STEP_TP", "STOP_MARKET", BigDecimal.ONE,
             org.dromara.quant.strategy.ProtectionSignal.QuantityBase.CURRENT, new BigDecimal("100"), "test")), true);
         verify(gateway, never()).placeProtectionOrder(any());
@@ -631,7 +1142,7 @@ class ProtectionOrderServiceTest {
         unknownLocalStop.setStatus("UNKNOWN");
         when(mapper.selectOne(any())).thenReturn(unknownLocalStop).thenReturn(null);
         when(mapper.selectList(any())).thenReturn(List.of());
-        when(gateway.queryProtectionOrder(any(), any(), any(), any(), any())).thenThrow(new IllegalStateException("LOCAL_STOP status unknown")).thenAnswer(call -> new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 56L, call.getArgument(2), "NEW", "SELL", "BOTH", "STOP_MARKET", BigDecimal.ONE, new BigDecimal("99"), Instant.now(), null));
+        when(gateway.queryProtectionOrder(any(), any(), any(), any(), any())).thenThrow(new IllegalStateException("LOCAL_STOP status unknown")).thenAnswer(call -> new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 56L, call.getArgument(2), "NEW", "SELL", "BOTH", "STOP_MARKET", BigDecimal.ONE, new BigDecimal("99"), Instant.now(), null, true, false));
         when(gateway.placeProtectionOrder(any())).thenAnswer(call -> new ExchangeGateway.ProtectionOrderResult(56L,
             call.<ExchangeGateway.ProtectionOrderRequest>getArgument(0).clientOrderId(), "NEW"));
 
@@ -654,7 +1165,7 @@ class ProtectionOrderServiceTest {
 
     @Test
     void protectionUsesActualEnvironmentRuleInsteadOfLocalSymbolRule() {
-        when(gateway.queryTradingRule(any(), any())).thenReturn(new ExchangeGateway.SymbolRule("BTCUSDT", "USDT", 2, 0, new BigDecimal("0.1"), BigDecimal.ONE, BigDecimal.ONE,
+        when(gateway.queryTradingRuleForProtection(any(), any())).thenReturn(new ExchangeGateway.SymbolRule("BTCUSDT", "USDT", 2, 0, new BigDecimal("0.1"), BigDecimal.ONE, BigDecimal.ONE,
             BigDecimal.ONE, "TRADING"));
         position.setQuantity(new BigDecimal("11233"));
         when(gateway.placeProtectionOrder(any())).thenAnswer(i -> new ExchangeGateway.ProtectionOrderResult(55L,
@@ -664,6 +1175,7 @@ class ProtectionOrderServiceTest {
             "0.5"), org.dromara.quant.strategy.ProtectionSignal.QuantityBase.INITIAL, new BigDecimal("99"), "test")), true);
         verify(gateway).placeProtectionOrder(argThat(r -> r.quantity().compareTo(new BigDecimal("5616")) == 0));
         verify(execution, never()).requireSymbol(any());
+        verify(gateway, times(1)).queryTradingRuleForProtection(any(), eq("BTCUSDT"));
     }
 
     @Test
@@ -675,7 +1187,7 @@ class ProtectionOrderServiceTest {
         local.setExchangeOrderId(null);
         position.setQuantity(new BigDecimal("2"));
         when(mapper.selectOne(any())).thenReturn(local);
-        when(gateway.queryTradingRule(any(), any())).thenReturn(new ExchangeGateway.SymbolRule("BTCUSDT", "USDT", 2, 0, new BigDecimal("0.01"), BigDecimal.ONE, BigDecimal.ONE,
+        when(gateway.queryTradingRuleForProtection(any(), any())).thenReturn(new ExchangeGateway.SymbolRule("BTCUSDT", "USDT", 2, 0, new BigDecimal("0.01"), BigDecimal.ONE, BigDecimal.ONE,
             BigDecimal.ONE, "TRADING"));
         when(mapper.updateById(any(QuantProtectionOrder.class))).thenReturn(1);
         when(gateway.queryProtectionOrder(any(), any(), any(), any(), any())).thenThrow(new org.dromara.quant.exchange.ExchangeTradingPort.ProtectionOrderAbsentException()).thenReturn(snapshot(55L, local.getClientOrderId(), BigDecimal.ONE, "NEW", null));
@@ -761,6 +1273,69 @@ class ProtectionOrderServiceTest {
     }
 
     @Test
+    void explicitlyAbsentFirstProfitIsMarkedMissingAndKeepsConfirmedExecution() {
+        position.setProtectionCycleKey("cycle");
+        QuantProtectionOrder local = order();
+        local.setProtectionType("FIRST_TP");
+        local.setOrderType("TAKE_PROFIT_MARKET");
+        local.setStatus("UNKNOWN");
+        local.setExchangeOrderId(null);
+        local.setCreatedAtEpochMillis(Instant.now().minusSeconds(60).toEpochMilli());
+        local.setExecutedQuantity(new BigDecimal("0.15"));
+        when(mapper.selectList(any())).thenReturn(List.of(local));
+        when(gateway.queryProtectionOrder(any(), isNull(), eq(local.getClientOrderId()), eq("BTCUSDT"), any()))
+            .thenThrow(new org.dromara.quant.exchange.ExchangeTradingPort.ProtectionOrderAbsentException());
+
+        assertEquals(0, new BigDecimal("0.15").compareTo(service.firstTakeProfitExecutedQuantity(1L, position)));
+        assertEquals(0, new BigDecimal("0.15").compareTo(service.firstTakeProfitExecutedQuantity(1L, position)));
+
+        assertEquals("MISSING", local.getStatus());
+        assertEquals(0, new BigDecimal("0.15").compareTo(local.getExecutedQuantity()));
+        verify(dispatcher).activeProtectionTicket(1L, "BTCUSDT", local.getClientOrderId(), "PROTECT_CREATE");
+        verify(gateway, times(1)).queryProtectionOrder(any(), isNull(), eq(local.getClientOrderId()), eq("BTCUSDT"), any());
+        verify(mapper).updateById(local);
+    }
+
+    @Test
+    void explicitlyAbsentFirstProfitRemainsUnknownWhileCreateTicketIsActive() {
+        position.setProtectionCycleKey("cycle");
+        QuantProtectionOrder local = order();
+        local.setProtectionType("FIRST_TP");
+        local.setStatus("UNKNOWN");
+        local.setExchangeOrderId(null);
+        local.setCreatedAtEpochMillis(Instant.now().minusSeconds(60).toEpochMilli());
+        when(mapper.selectList(any())).thenReturn(List.of(local));
+        when(dispatcher.activeProtectionTicket(1L, "BTCUSDT", local.getClientOrderId(), "PROTECT_CREATE"))
+            .thenReturn("pending-create-ticket");
+        when(gateway.queryProtectionOrder(any(), isNull(), eq(local.getClientOrderId()), eq("BTCUSDT"), any()))
+            .thenThrow(new org.dromara.quant.exchange.ExchangeTradingPort.ProtectionOrderAbsentException());
+
+        assertThrows(ProtectionOrderService.ProtectionExecutionPendingException.class,
+            () -> service.firstTakeProfitExecutedQuantity(1L, position));
+
+        assertEquals("UNKNOWN", local.getStatus());
+        verify(mapper, never()).updateById(any(QuantProtectionOrder.class));
+    }
+
+    @Test
+    void explicitlyAbsentFirstProfitCannotContinueWhenMissingStateCannotBePersisted() {
+        position.setProtectionCycleKey("cycle");
+        QuantProtectionOrder local = order();
+        local.setProtectionType("FIRST_TP");
+        local.setStatus("UNKNOWN");
+        local.setExchangeOrderId(null);
+        local.setCreatedAtEpochMillis(Instant.now().minusSeconds(60).toEpochMilli());
+        when(mapper.selectList(any())).thenReturn(List.of(local));
+        when(gateway.queryProtectionOrder(any(), isNull(), eq(local.getClientOrderId()), eq("BTCUSDT"), any()))
+            .thenThrow(new org.dromara.quant.exchange.ExchangeTradingPort.ProtectionOrderAbsentException());
+        when(mapper.updateById(local)).thenReturn(0);
+
+        assertThrows(IllegalStateException.class, () -> service.firstTakeProfitExecutedQuantity(1L, position));
+
+        verify(mapper).updateById(local);
+    }
+
+    @Test
     void firstProfitProgressAccumulatesDistinctOrdersButNotRepeatedQueries() {
         position.setProtectionCycleKey("cycle");
         QuantProtectionOrder one = order();
@@ -776,6 +1351,72 @@ class ProtectionOrderServiceTest {
         when(gateway.queryProtectionOrder(any(), eq(56L), any(), any(), any())).thenReturn(snapshot(56L, "two", BigDecimal.ONE, "FINISHED", new BigDecimal("0.3")));
         assertEquals(0, new BigDecimal("0.5").compareTo(service.firstTakeProfitExecutedQuantity(1L, position)));
         assertEquals(0, new BigDecimal("0.5").compareTo(service.firstTakeProfitExecutedQuantity(1L, position)));
+    }
+
+    @Test
+    void firstProfitSyncReusesItsVerifiedActiveSnapshotInsteadOfQueryingTheSameAlgoTwice() {
+        position.setProtectionPolicyVersion(2);
+        var existing = scopedStop("FIRST_TP", "101");
+        existing.setOrderType("TAKE_PROFIT_MARKET");
+        existing.setQuantity(BigDecimal.ONE);
+        existing.setExecutedQuantity(BigDecimal.ZERO);
+        when(mapper.selectList(any())).thenAnswer(call -> selectedStops(call, List.of(existing)));
+        when(gateway.queryProtectionOrder(any(), eq(55L), eq(existing.getClientOrderId()), eq("BTCUSDT"), any()))
+            .thenReturn(new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 55L, existing.getClientOrderId(), "NEW",
+                "SELL", "BOTH", "TAKE_PROFIT_MARKET", BigDecimal.ONE, new BigDecimal("101"), Instant.now(), null, true, false));
+        when(dispatcher.recoverVerifiedProtection(1L, "BTCUSDT", existing.getClientOrderId(), "PROTECT_CREATE", 55L)).thenReturn(true);
+
+        service.syncStrategyProtections(1L, position, BigDecimal.ONE,
+            List.of(new org.dromara.quant.strategy.ProtectionSignal("FIRST_TP", "TAKE_PROFIT_MARKET", BigDecimal.ONE,
+                org.dromara.quant.strategy.ProtectionSignal.QuantityBase.INITIAL, new BigDecimal("101"), "first profit")),
+            null, BigDecimal.ZERO, true);
+
+        verify(gateway, times(1)).queryProtectionOrder(any(), eq(55L), eq(existing.getClientOrderId()), eq("BTCUSDT"), any());
+        verify(gateway, never()).placeProtectionOrder(any());
+        verify(gateway, never()).cancelProtectionOrder(any());
+    }
+
+    @Test
+    void concurrentFirstProfitChecksShareOneExchangeQuery() throws Exception {
+        position.setProtectionCycleKey("cycle");
+        QuantProtectionOrder local = order();
+        local.setExecutedQuantity(BigDecimal.ZERO);
+        when(mapper.selectList(any())).thenReturn(List.of(local));
+        var queryStarted = new java.util.concurrent.CountDownLatch(1);
+        var releaseQuery = new java.util.concurrent.CountDownLatch(1);
+        when(gateway.queryProtectionOrder(any(), any(), any(), any(), any())).thenAnswer(call -> {
+            queryStarted.countDown();
+            assertTrue(releaseQuery.await(3, java.util.concurrent.TimeUnit.SECONDS));
+            return snapshot(55L, call.getArgument(2), BigDecimal.ONE, "NEW", BigDecimal.ZERO);
+        });
+
+        var executor = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            var first = executor.submit(() -> service.firstTakeProfitExecutedQuantity(1L, position));
+            assertTrue(queryStarted.await(3, java.util.concurrent.TimeUnit.SECONDS));
+            var secondThread = new java.util.concurrent.atomic.AtomicReference<Thread>();
+            var secondStarted = new java.util.concurrent.CountDownLatch(1);
+            var second = executor.submit(() -> {
+                secondThread.set(Thread.currentThread());
+                secondStarted.countDown();
+                return service.firstTakeProfitExecutedQuantity(1L, position);
+            });
+            assertTrue(secondStarted.await(3, java.util.concurrent.TimeUnit.SECONDS));
+            long waitDeadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(3);
+            while (secondThread.get().getState() != Thread.State.WAITING && System.nanoTime() < waitDeadline) {
+                Thread.yield();
+            }
+            assertEquals(Thread.State.WAITING, secondThread.get().getState());
+            releaseQuery.countDown();
+
+            assertEquals(0, BigDecimal.ZERO.compareTo(first.get(3, java.util.concurrent.TimeUnit.SECONDS)));
+            assertEquals(0, BigDecimal.ZERO.compareTo(second.get(3, java.util.concurrent.TimeUnit.SECONDS)));
+            verify(mapper, times(1)).selectList(any());
+            verify(gateway, times(1)).queryProtectionOrder(any(), any(), any(), any(), any());
+        } finally {
+            releaseQuery.countDown();
+            executor.shutdownNow();
+        }
     }
 
     @org.junit.jupiter.params.ParameterizedTest
@@ -809,7 +1450,9 @@ class ProtectionOrderServiceTest {
     @Test
     void cancellationTimeoutCannotAuthorizeLocalClose() {
         position.setProtectionCycleKey("cycle");
-        when(mapper.selectList(any())).thenReturn(List.of(order()));
+        QuantProtectionOrder protection = order();
+        protection.setPositionCycleKey("cycle");
+        when(mapper.selectList(any())).thenReturn(List.of(protection));
         doThrow(new IllegalStateException("timeout")).when(gateway).cancelProtectionOrder(any());
         when(gateway.queryProtectionOrder(any(), any(), any(), any(), any())).thenReturn(snapshot(55L, "one", BigDecimal.ONE, "NEW", BigDecimal.ZERO));
         assertFalse(service.quiesceCycleProtections(1L, position));
@@ -852,6 +1495,7 @@ class ProtectionOrderServiceTest {
     @Test
     void missingLocalProtectionRecoversMatchingUnknownCancelOnlyFromExactTerminalFact() {
         QuantProtectionOrder local = order();
+        local.setPositionSide("LONG");
         local.setStatus("MISSING");
         when(mapper.selectList(any())).thenReturn(List.of(local));
         when(dispatcher.activeProtectionTicket(1L, "BTCUSDT", local.getClientOrderId(), "PROTECT_CANCEL")).thenReturn("pending-protection-cancel");
@@ -900,6 +1544,7 @@ class ProtectionOrderServiceTest {
     void startupRecoversOnlyExactUnfilledProtectionCancelBeforeAllowingStrategy() {
         QuantProtectionOrder local = order();
         local.setCredentialId(1L);
+        local.setPositionSide("LONG");
         local.setStatus("CANCELED");
         var active = new LiveOrderDispatcher.ActiveDispatch(1L, "BTCUSDT", "cancel-key", "PROTECT_CANCEL", local.getClientOrderId(), "UNKNOWN", null);
         when(dispatcher.activeDispatch(1L, "BTCUSDT")).thenReturn(active);
@@ -1064,7 +1709,7 @@ class ProtectionOrderServiceTest {
             var local = Long.valueOf(55L).equals(call.getArgument(1)) ? step : hard;
             return new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", local.getExchangeOrderId(), local.getClientOrderId(),
                 "CANCELED".equals(local.getStatus()) ? "CANCELED" : "NEW", "SHORT".equals(direction) ? "BUY" : "SELL", "BOTH", "STOP_MARKET",
-                BigDecimal.ONE, local.getStopPrice(), Instant.now(), BigDecimal.ZERO);
+                BigDecimal.ONE, local.getStopPrice(), Instant.now(), BigDecimal.ZERO, true, false);
         });
         doAnswer(call -> {
             hard.setStatus("CANCELED");
@@ -1119,7 +1764,7 @@ class ProtectionOrderServiceTest {
         var step = scopedStop("STEP_TP", "100");
         when(mapper.selectList(any())).thenAnswer(call -> selectedStops(call, List.of(step)));
         when(gateway.queryProtectionOrder(any(), any(), any(), any(), any())).thenReturn(new ExchangeGateway.ProtectionOrderSnapshot(
-            "BTCUSDT", 55L, step.getClientOrderId(), "NEW", "SELL", "BOTH", "STOP_MARKET", BigDecimal.ONE, new BigDecimal("100"), Instant.now(), BigDecimal.ZERO));
+            "BTCUSDT", 55L, step.getClientOrderId(), "NEW", "SELL", "BOTH", "STOP_MARKET", BigDecimal.ONE, new BigDecimal("100"), Instant.now(), BigDecimal.ZERO, true, false));
 
         assertSame(step, service.ensureMarginHardStop(1L, position, new BigDecimal("0.1"), true));
         assertThrows(IllegalStateException.class, () -> service.syncStrategyProtections(1L, position, BigDecimal.ONE, List.of(), true));
@@ -1149,7 +1794,7 @@ class ProtectionOrderServiceTest {
         when(gateway.placeProtectionOrder(any())).thenAnswer(call -> new ExchangeGateway.ProtectionOrderResult(66L,
             call.<ExchangeGateway.ProtectionOrderRequest>getArgument(0).clientOrderId(), "NEW"));
         when(gateway.queryProtectionOrder(any(), eq(66L), any(), any(), any())).thenAnswer(call -> new ExchangeGateway.ProtectionOrderSnapshot(
-            "BTCUSDT", 66L, call.getArgument(2), "NEW", "SELL", "BOTH", "TAKE_PROFIT_MARKET", new BigDecimal("0.5"), new BigDecimal("101"), Instant.now(), BigDecimal.ZERO));
+            "BTCUSDT", 66L, call.getArgument(2), "NEW", "SELL", "BOTH", "TAKE_PROFIT_MARKET", new BigDecimal("0.5"), new BigDecimal("101"), Instant.now(), BigDecimal.ZERO, true, false));
         var first = new org.dromara.quant.strategy.ProtectionSignal("FIRST_TP", "TAKE_PROFIT_MARKET", new BigDecimal("0.5"),
             org.dromara.quant.strategy.ProtectionSignal.QuantityBase.INITIAL, new BigDecimal("101"), "first profit");
 
@@ -1192,12 +1837,13 @@ class ProtectionOrderServiceTest {
     void localHardStopFallbackCancelsOnlyItsMatchingExchangeProtection() {
         var hard = scopedStop("HARD_STOP", "99");
         var first = scopedStop("FIRST_TP", "101");
+        first.setClientOrderId("QFTP_first");
+        first.setExchangeOrderId(56L);
         when(mapper.selectList(any())).thenReturn(List.of(hard, first));
-        when(gateway.queryProtectionOrder(any(), any(), eq(hard.getClientOrderId()), any(), any())).thenReturn(
-            snapshot(55L, hard.getClientOrderId(), BigDecimal.ONE, "NEW", BigDecimal.ZERO),
-            snapshot(55L, hard.getClientOrderId(), BigDecimal.ONE, "CANCELED", BigDecimal.ZERO));
-        when(gateway.queryProtectionOrder(any(), any(), eq(first.getClientOrderId()), any(), any())).thenReturn(
-            snapshot(56L, first.getClientOrderId(), BigDecimal.ONE, "NEW", BigDecimal.ZERO));
+        when(gateway.queryProtectionOrder(any(), any(), eq(hard.getClientOrderId()), any(), org.mockito.ArgumentMatchers.<Long>nullable(Long.class))).thenReturn(
+            snapshot(hard, 55L, "NEW", BigDecimal.ZERO), snapshot(hard, 55L, "CANCELED", BigDecimal.ZERO));
+        when(gateway.queryProtectionOrder(any(), any(), eq(first.getClientOrderId()), any(), org.mockito.ArgumentMatchers.<Long>nullable(Long.class))).thenReturn(
+            snapshot(first, 56L, "NEW", BigDecimal.ZERO));
 
         assertTrue(service.prepareLocalExit(1L, position, "HARD_STOP"));
 
@@ -1209,12 +1855,13 @@ class ProtectionOrderServiceTest {
     void localStepTakeProfitFallbackCancelsStepOrderAndRetainsHardStop() {
         var hard = scopedStop("HARD_STOP", "99");
         var step = scopedStop("STEP_TP", "101");
+        step.setClientOrderId("QFTP_step");
+        step.setExchangeOrderId(56L);
         when(mapper.selectList(any())).thenReturn(List.of(hard, step));
-        when(gateway.queryProtectionOrder(any(), any(), eq(hard.getClientOrderId()), any(), any())).thenReturn(
-            snapshot(55L, hard.getClientOrderId(), BigDecimal.ONE, "NEW", BigDecimal.ZERO));
-        when(gateway.queryProtectionOrder(any(), any(), eq(step.getClientOrderId()), any(), any())).thenReturn(
-            snapshot(56L, step.getClientOrderId(), BigDecimal.ONE, "NEW", BigDecimal.ZERO),
-            snapshot(56L, step.getClientOrderId(), BigDecimal.ONE, "CANCELED", BigDecimal.ZERO));
+        when(gateway.queryProtectionOrder(any(), any(), eq(hard.getClientOrderId()), any(), org.mockito.ArgumentMatchers.<Long>nullable(Long.class))).thenReturn(
+            snapshot(hard, 55L, "NEW", BigDecimal.ZERO));
+        when(gateway.queryProtectionOrder(any(), any(), eq(step.getClientOrderId()), any(), org.mockito.ArgumentMatchers.<Long>nullable(Long.class))).thenReturn(
+            snapshot(step, 56L, "NEW", BigDecimal.ZERO), snapshot(step, 56L, "CANCELED", BigDecimal.ZERO));
 
         assertTrue(service.prepareLocalExit(1L, position, "STEP_TP"));
 
@@ -1268,17 +1915,25 @@ class ProtectionOrderServiceTest {
         old.setClientOrderId("QHARD_old");
         old.setQuantity(BigDecimal.ONE);
         java.util.concurrent.atomic.AtomicInteger oldOrderQueries = new java.util.concurrent.atomic.AtomicInteger();
-        when(mapper.selectList(any())).thenAnswer(call -> "WORKING".equals(old.getStatus()) ? List.of(old) : List.of());
+        java.util.concurrent.atomic.AtomicReference<ExchangeGateway.ProtectionOrderRequest> replacementRequest = new java.util.concurrent.atomic.AtomicReference<>();
+        when(mapper.selectList(any())).thenAnswer(call -> {
+            var query = call.<com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<QuantProtectionOrder>>getArgument(0);
+            return query.getSqlSegment().contains("status IN") ? selectedStops(call, List.of(old)) : List.of();
+        });
         when(gateway.queryProtectionOrder(any(), any(), any(), any(), any())).thenAnswer(call -> {
             String clientOrderId = call.getArgument(2);
+            Long exchangeOrderId = call.getArgument(1);
             if (old.getClientOrderId().equals(clientOrderId)) {
                 boolean firstQuery = oldOrderQueries.getAndIncrement() == 0;
-                return snapshot(55L, clientOrderId, BigDecimal.ONE, firstQuery ? "NEW" : "CANCELED", BigDecimal.ZERO);
+                return snapshot(exchangeOrderId, clientOrderId, old.getQuantity(), firstQuery ? "NEW" : "CANCELED", BigDecimal.ZERO, old.getStopPrice());
             }
-            return snapshot(66L, clientOrderId, new BigDecimal("0.8"), "NEW", BigDecimal.ZERO);
+            return snapshot(exchangeOrderId, replacementRequest.get(), clientOrderId, "NEW", BigDecimal.ZERO);
         });
-        when(gateway.placeProtectionOrder(any())).thenAnswer(call -> new ExchangeGateway.ProtectionOrderResult(66L,
-            call.<ExchangeGateway.ProtectionOrderRequest>getArgument(0).clientOrderId(), "NEW"));
+        when(gateway.placeProtectionOrder(any())).thenAnswer(call -> {
+            var request = call.<ExchangeGateway.ProtectionOrderRequest>getArgument(0);
+            replacementRequest.set(request);
+            return new ExchangeGateway.ProtectionOrderResult(66L, request.clientOrderId(), "NEW");
+        });
 
         QuantProtectionOrder replacement = service.ensureMarginHardStop(1L, position, new BigDecimal("0.1"), true);
 
@@ -1295,17 +1950,25 @@ class ProtectionOrderServiceTest {
         old.setQuantity(BigDecimal.ONE);
         old.setStepIndex(1);
         java.util.concurrent.atomic.AtomicInteger oldOrderQueries = new java.util.concurrent.atomic.AtomicInteger();
-        when(mapper.selectList(any())).thenAnswer(call -> "WORKING".equals(old.getStatus()) ? List.of(old) : List.of());
+        java.util.concurrent.atomic.AtomicReference<ExchangeGateway.ProtectionOrderRequest> replacementRequest = new java.util.concurrent.atomic.AtomicReference<>();
+        when(mapper.selectList(any())).thenAnswer(call -> {
+            var query = call.<com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<QuantProtectionOrder>>getArgument(0);
+            return query.getSqlSegment().contains("status IN") ? selectedStops(call, List.of(old)) : List.of();
+        });
         when(gateway.queryProtectionOrder(any(), any(), any(), any(), any())).thenAnswer(call -> {
             String clientOrderId = call.getArgument(2);
-            boolean previous = old.getClientOrderId().equals(clientOrderId);
-            boolean firstQuery = !previous || oldOrderQueries.getAndIncrement() == 0;
-            return new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", previous ? 55L : 66L, clientOrderId,
-                previous && !firstQuery ? "CANCELED" : "NEW", "SELL", "BOTH", "STOP_MARKET",
-                previous ? BigDecimal.ONE : new BigDecimal("0.8"), new BigDecimal("105"), Instant.now(), BigDecimal.ZERO);
+            Long exchangeOrderId = call.getArgument(1);
+            if (old.getClientOrderId().equals(clientOrderId)) {
+                boolean firstQuery = oldOrderQueries.getAndIncrement() == 0;
+                return snapshot(exchangeOrderId, clientOrderId, old.getQuantity(), firstQuery ? "NEW" : "CANCELED", BigDecimal.ZERO, old.getStopPrice());
+            }
+            return snapshot(exchangeOrderId, replacementRequest.get(), clientOrderId, "NEW", BigDecimal.ZERO);
         });
-        when(gateway.placeProtectionOrder(any())).thenAnswer(call -> new ExchangeGateway.ProtectionOrderResult(66L,
-            call.<ExchangeGateway.ProtectionOrderRequest>getArgument(0).clientOrderId(), "NEW"));
+        when(gateway.placeProtectionOrder(any())).thenAnswer(call -> {
+            var request = call.<ExchangeGateway.ProtectionOrderRequest>getArgument(0);
+            replacementRequest.set(request);
+            return new ExchangeGateway.ProtectionOrderResult(66L, request.clientOrderId(), "NEW");
+        });
 
         service.syncStrategyProtections(1L, position, BigDecimal.ONE, List.of(stopSignal("STEP_TP", "105")), null, true);
 
@@ -1321,7 +1984,7 @@ class ProtectionOrderServiceTest {
         when(gateway.placeProtectionOrder(any())).thenAnswer(call -> new ExchangeGateway.ProtectionOrderResult(66L,
             call.<ExchangeGateway.ProtectionOrderRequest>getArgument(0).clientOrderId(), "NEW"));
         when(gateway.queryProtectionOrder(any(), any(), any(), any(), any())).thenAnswer(call -> new ExchangeGateway.ProtectionOrderSnapshot(
-            "BTCUSDT", 66L, call.getArgument(2), "NEW", "SELL", "BOTH", "STOP_MARKET", BigDecimal.ONE, new BigDecimal("99.01"), Instant.now(), BigDecimal.ZERO));
+            "BTCUSDT", 66L, call.getArgument(2), "NEW", "SELL", "BOTH", "STOP_MARKET", BigDecimal.ONE, new BigDecimal("99.01"), Instant.now(), BigDecimal.ZERO, true, false));
         var hard = service.ensureMarginHardStop(1L, position, new BigDecimal("0.05"), true);
         assertEquals(0, new BigDecimal("99.01").compareTo(hard.getStopPrice()));
     }
@@ -1347,14 +2010,21 @@ class ProtectionOrderServiceTest {
         old.setQuantity(new BigDecimal(exchangeFilled));
         old.setExecutedQuantity(new BigDecimal(exchangeFilled));
         when(mapper.selectList(any())).thenAnswer(call -> selectedStops(call, List.of(old)));
-        when(gateway.queryProtectionOrder(any(), eq(55L), any(), any(), any())).thenReturn(new ExchangeGateway.ProtectionOrderSnapshot(
+        when(gateway.queryProtectionOrder(any(), eq(55L), any(), any(), org.mockito.ArgumentMatchers.<Long>nullable(Long.class))).thenReturn(new ExchangeGateway.ProtectionOrderSnapshot(
             "BTCUSDT", 55L, old.getClientOrderId(), "FINISHED", "SELL", "BOTH", "TAKE_PROFIT_MARKET", old.getQuantity(),
-            new BigDecimal("101"), Instant.now(), new BigDecimal(exchangeFilled)));
-        when(gateway.placeProtectionOrder(any())).thenAnswer(call -> new ExchangeGateway.ProtectionOrderResult(66L,
-            call.<ExchangeGateway.ProtectionOrderRequest>getArgument(0).clientOrderId(), "NEW"));
-        when(gateway.queryProtectionOrder(any(), eq(66L), any(), any(), any())).thenAnswer(call -> new ExchangeGateway.ProtectionOrderSnapshot(
-            "BTCUSDT", 66L, call.getArgument(2), "NEW", "SELL", "BOTH", "TAKE_PROFIT_MARKET", new BigDecimal("0.5"),
-            new BigDecimal("101"), Instant.now(), BigDecimal.ZERO));
+            new BigDecimal("101"), Instant.now(), new BigDecimal(exchangeFilled), true, false));
+        var firstProfitRequest = new java.util.concurrent.atomic.AtomicReference<ExchangeGateway.ProtectionOrderRequest>();
+        when(gateway.placeProtectionOrder(any())).thenAnswer(call -> {
+            ExchangeGateway.ProtectionOrderRequest request = call.getArgument(0);
+            firstProfitRequest.set(request);
+            return new ExchangeGateway.ProtectionOrderResult(66L, request.clientOrderId(), "NEW");
+        });
+        when(gateway.queryProtectionOrder(any(), eq(66L), any(), any(), org.mockito.ArgumentMatchers.<Long>nullable(Long.class))).thenAnswer(call -> {
+            ExchangeGateway.ProtectionOrderRequest request = firstProfitRequest.get();
+            return new ExchangeGateway.ProtectionOrderSnapshot(request.symbol(), 66L, request.clientOrderId(), "NEW",
+                request.side(), request.positionSide(), request.orderType(), request.quantity(), request.stopPrice(),
+                Instant.now(), BigDecimal.ZERO, true, false);
+        });
         var first = new org.dromara.quant.strategy.ProtectionSignal("FIRST_TP", "TAKE_PROFIT_MARKET", new BigDecimal("0.5"),
             org.dromara.quant.strategy.ProtectionSignal.QuantityBase.INITIAL, new BigDecimal("101"), "first profit");
         org.springframework.test.util.ReflectionTestUtils.invokeMethod(service, "syncStrategyProtections", 1L, position, new BigDecimal("2"),
@@ -1365,6 +2035,396 @@ class ProtectionOrderServiceTest {
             verify(gateway).placeProtectionOrder(argThat(request -> new BigDecimal("0.5").compareTo(request.quantity()) == 0));
         }
         verify(gateway, never()).cancelProtectionOrder(any());
+    }
+
+    @Test
+    void manualRecheckKeepsCancelGuardWhenBinanceTriggerPriceDoesNotMatchLocalIntent() {
+        QuantProtectionOrder local = order();
+        local.setCredentialId(1L);
+        local.setPositionSide("LONG");
+        local.setStatus("UNKNOWN");
+        var active = new LiveOrderDispatcher.ActiveDispatch(1L, "BTCUSDT", "cancel-key", "PROTECT_CANCEL", local.getClientOrderId(), "UNKNOWN", 55L);
+        when(dispatcher.activeDispatch(1L, "BTCUSDT")).thenReturn(active);
+        when(mapper.selectOne(any())).thenReturn(local);
+        var mismatched = new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 55L, local.getClientOrderId(), "CANCELED", "SELL", "BOTH",
+            "STOP_MARKET", BigDecimal.ONE, new BigDecimal("98"), Instant.now(), BigDecimal.ZERO, true, false);
+        when(gateway.queryProtectionOrder(any(), eq(55L), eq(local.getClientOrderId()), eq("BTCUSDT"), any()))
+            .thenReturn(mismatched, mismatched);
+
+        assertFalse(service.recheckProtectionDispatch(1L, "BTCUSDT", "cancel-key", local.getClientOrderId()));
+
+        verify(dispatcher, never()).recoveredFromExchange(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void manualRecheckRecoversConfigAppliedTicketOnlyAfterExactExchangeSettingsMatch() {
+        var active = new LiveOrderDispatcher.ActiveDispatch(1L, "BTCUSDT", "config-key", "CONFIG_SETTINGS",
+            "SETTINGS:ISOLATED:10", "CONFIG_APPLIED", null);
+        when(dispatcher.activeDispatch(1L, "BTCUSDT")).thenReturn(active);
+        when(dispatcher.matchesConfigurationIntent(1L, "BTCUSDT", "ISOLATED", 10)).thenReturn(true);
+        when(gateway.querySymbolTradingSettings(any(), eq("BTCUSDT")))
+            .thenReturn(new org.dromara.quant.exchange.ExchangeAccountPort.SymbolTradingSettings("BTCUSDT", "ISOLATED", 10));
+        when(dispatcher.recoveredConfigurationFromExchange(1L, "BTCUSDT", "config-key", "SETTINGS:ISOLATED:10", "ISOLATED", 10))
+            .thenReturn(true);
+
+        assertTrue(service.recheckProtectionDispatch(1L, "BTCUSDT", "config-key", "SETTINGS:ISOLATED:10"));
+
+        verify(gateway, times(2)).querySymbolTradingSettings(any(), eq("BTCUSDT"));
+        verify(dispatcher).recoveredConfigurationFromExchange(1L, "BTCUSDT", "config-key", "SETTINGS:ISOLATED:10", "ISOLATED", 10);
+    }
+
+    @Test
+    void manualRecheckRetriesOnceAfterSchedulerConfirmsReadWasNotSent() {
+        var active = new LiveOrderDispatcher.ActiveDispatch(1L, "BTCUSDT", "config-key", "CONFIG_SETTINGS",
+            "SETTINGS:ISOLATED:10", "CONFIG_APPLIED", null);
+        when(dispatcher.activeDispatch(1L, "BTCUSDT")).thenReturn(active);
+        when(dispatcher.matchesConfigurationIntent(1L, "BTCUSDT", "ISOLATED", 10)).thenReturn(true);
+        when(gateway.querySymbolTradingSettings(any(), eq("BTCUSDT")))
+            .thenThrow(new org.dromara.quant.exchange.ExchangeMarketPort.RequestDeferredException(1L))
+            .thenReturn(new org.dromara.quant.exchange.ExchangeAccountPort.SymbolTradingSettings("BTCUSDT", "ISOLATED", 10));
+        when(dispatcher.recoveredConfigurationFromExchange(1L, "BTCUSDT", "config-key", "SETTINGS:ISOLATED:10", "ISOLATED", 10))
+            .thenReturn(true);
+
+        assertTrue(service.recheckProtectionDispatch(1L, "BTCUSDT", "config-key", "SETTINGS:ISOLATED:10"));
+
+        verify(gateway, times(3)).querySymbolTradingSettings(any(), eq("BTCUSDT"));
+        verify(dispatcher).recoveredConfigurationFromExchange(1L, "BTCUSDT", "config-key", "SETTINGS:ISOLATED:10", "ISOLATED", 10);
+    }
+
+    @Test
+    void manualRecheckDoesNotChangeSettingsWhileExchangePositionExists() {
+        var active = new LiveOrderDispatcher.ActiveDispatch(1L, "BTCUSDT", "config-key", "CONFIG_SETTINGS",
+            "SETTINGS:ISOLATED:10", "UNKNOWN", null);
+        when(dispatcher.activeDispatch(1L, "BTCUSDT")).thenReturn(active);
+        when(dispatcher.matchesConfigurationIntent(1L, "BTCUSDT", "ISOLATED", 10)).thenReturn(true);
+        when(gateway.querySymbolTradingSettings(any(), eq("BTCUSDT")))
+            .thenReturn(new org.dromara.quant.exchange.ExchangeAccountPort.SymbolTradingSettings("BTCUSDT", "CROSSED", 5));
+        when(gateway.queryPositions(any(), eq("BTCUSDT"))).thenReturn(List.of(
+            new ExchangeGateway.PositionSnapshot("BTCUSDT", "LONG", BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE,
+                BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, 5, null, null, Instant.now())));
+
+        assertFalse(service.recheckProtectionDispatch(1L, "BTCUSDT", "config-key", "SETTINGS:ISOLATED:10"));
+
+        verify(gateway, never()).setMarginType(any(), any(), any());
+        verify(gateway, never()).setLeverage(any(), any(), anyInt());
+        verify(dispatcher, never()).recoveredConfigurationFromExchange(any(), any(), any(), any(), any(), anyInt());
+    }
+
+    @Test
+    void manualRecheckDoesNotWriteWhenTicketTargetDiffersFromDurableConfigurationIntent() {
+        var active = new LiveOrderDispatcher.ActiveDispatch(1L, "BTCUSDT", "config-key", "CONFIG_SETTINGS",
+            "SETTINGS:ISOLATED:10", "UNKNOWN", null);
+        when(dispatcher.activeDispatch(1L, "BTCUSDT")).thenReturn(active);
+        when(dispatcher.matchesConfigurationIntent(1L, "BTCUSDT", "ISOLATED", 10)).thenReturn(false);
+
+        assertFalse(service.recheckProtectionDispatch(1L, "BTCUSDT", "config-key", "SETTINGS:ISOLATED:10"));
+
+        verify(gateway, never()).querySymbolTradingSettings(any(), any());
+        verify(gateway, never()).setMarginType(any(), any(), any());
+        verify(gateway, never()).setLeverage(any(), any(), anyInt());
+        verify(dispatcher, never()).recoveredConfigurationFromExchange(any(), any(), any(), any(), any(), anyInt());
+    }
+
+    @Test
+    void manualRecheckConvergesUnknownConfigurationToThePersistedTargetBeforeReleasingGuard() {
+        var active = new LiveOrderDispatcher.ActiveDispatch(1L, "BTCUSDT", "config-key", "CONFIG_SETTINGS",
+            "SETTINGS:ISOLATED:10", "UNKNOWN", null);
+        when(dispatcher.activeDispatch(1L, "BTCUSDT")).thenReturn(active);
+        when(dispatcher.matchesConfigurationIntent(1L, "BTCUSDT", "ISOLATED", 10)).thenReturn(true);
+        when(gateway.queryPositions(any(), eq("BTCUSDT"))).thenReturn(List.of());
+        when(gateway.querySymbolTradingSettings(any(), eq("BTCUSDT")))
+            .thenReturn(new org.dromara.quant.exchange.ExchangeAccountPort.SymbolTradingSettings("BTCUSDT", "CROSSED", 5),
+                new org.dromara.quant.exchange.ExchangeAccountPort.SymbolTradingSettings("BTCUSDT", "ISOLATED", 10));
+        when(dispatcher.recoveredConfigurationFromExchange(1L, "BTCUSDT", "config-key",
+            "SETTINGS:ISOLATED:10", "ISOLATED", 10)).thenReturn(true);
+
+        assertTrue(service.recheckProtectionDispatch(1L, "BTCUSDT", "config-key", "SETTINGS:ISOLATED:10"));
+
+        var sequence = inOrder(gateway, dispatcher);
+        sequence.verify(gateway).querySymbolTradingSettings(any(), eq("BTCUSDT"));
+        sequence.verify(gateway).setMarginType(any(), eq("BTCUSDT"), eq("ISOLATED"));
+        sequence.verify(gateway).setLeverage(any(), eq("BTCUSDT"), eq(10));
+        sequence.verify(gateway).querySymbolTradingSettings(any(), eq("BTCUSDT"));
+        sequence.verify(dispatcher).recoveredConfigurationFromExchange(1L, "BTCUSDT", "config-key",
+            "SETTINGS:ISOLATED:10", "ISOLATED", 10);
+    }
+
+    @Test
+    void manualRecheckKeepsUnknownConfigurationBlockedWhenFinalExchangeReadDoesNotMatch() {
+        var active = new LiveOrderDispatcher.ActiveDispatch(1L, "BTCUSDT", "config-key", "CONFIG_SETTINGS",
+            "SETTINGS:ISOLATED:10", "UNKNOWN", null);
+        when(dispatcher.activeDispatch(1L, "BTCUSDT")).thenReturn(active);
+        when(dispatcher.matchesConfigurationIntent(1L, "BTCUSDT", "ISOLATED", 10)).thenReturn(true);
+        when(gateway.queryPositions(any(), eq("BTCUSDT"))).thenReturn(List.of());
+        when(gateway.querySymbolTradingSettings(any(), eq("BTCUSDT")))
+            .thenReturn(new org.dromara.quant.exchange.ExchangeAccountPort.SymbolTradingSettings("BTCUSDT", "CROSSED", 5),
+                new org.dromara.quant.exchange.ExchangeAccountPort.SymbolTradingSettings("BTCUSDT", "CROSSED", 5));
+
+        assertFalse(service.recheckProtectionDispatch(1L, "BTCUSDT", "config-key", "SETTINGS:ISOLATED:10"));
+
+        verify(gateway).setMarginType(any(), eq("BTCUSDT"), eq("ISOLATED"));
+        verify(gateway).setLeverage(any(), eq("BTCUSDT"), eq(10));
+        verify(dispatcher, never()).recoveredConfigurationFromExchange(any(), any(), any(), any(), any(), anyInt());
+    }
+
+    @Test
+    void manualRecheckRecoversFullyFilledTriggeredProtectionCreate() {
+        QuantProtectionOrder local = order();
+        local.setCredentialId(1L);
+        local.setPositionSide("LONG");
+        local.setPositionCycleKey("cycle-1");
+        local.setStatus("UNKNOWN");
+        var active = new LiveOrderDispatcher.ActiveDispatch(1L, "BTCUSDT", "create-key", "PROTECT_CREATE", local.getClientOrderId(), "UNKNOWN", 55L);
+        when(dispatcher.activeDispatch(1L, "BTCUSDT")).thenReturn(active);
+        when(mapper.selectOne(any())).thenReturn(local);
+        var algo = new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 55L, local.getClientOrderId(), "FINISHED", "SELL", "BOTH",
+            "STOP_MARKET", BigDecimal.ONE, new BigDecimal("99"), Instant.now(), BigDecimal.ONE, true, false, 77L, new BigDecimal("99"));
+        var child = new ExchangeGateway.OrderSnapshot("BTCUSDT", 77L, local.getClientOrderId(), "SELL", "MARKET", "FILLED",
+            BigDecimal.ZERO, BigDecimal.ONE, BigDecimal.ONE, Instant.now(), new BigDecimal("99"), "BOTH", true, Instant.now(), false);
+        when(gateway.queryProtectionOrder(any(), any(), any(), any(), any())).thenReturn(algo, algo);
+        when(gateway.queryOrder(any(), eq("BTCUSDT"), eq(77L), isNull())).thenReturn(child, child);
+        when(mapper.selectList(any())).thenReturn(List.of(local));
+        when(dispatcher.recoveredFromExchange(1L, "BTCUSDT", "create-key", local.getClientOrderId(), 55L)).thenReturn(true);
+
+        assertTrue(service.recheckProtectionDispatch(1L, "BTCUSDT", "create-key", local.getClientOrderId()));
+
+        verify(dispatcher).recoveredFromExchange(1L, "BTCUSDT", "create-key", local.getClientOrderId(), 55L);
+        assertEquals("FINISHED", local.getStatus());
+        assertEquals(0, BigDecimal.ONE.compareTo(local.getExecutedQuantity()));
+    }
+
+    @Test
+    void manualRecheckKeepsDispatchBlockedWhenTriggeredChildWasOnlyPartiallyFilled() {
+        QuantProtectionOrder local = order();
+        local.setCredentialId(1L);
+        local.setPositionSide("LONG");
+        local.setPositionCycleKey("cycle-1");
+        local.setStatus("UNKNOWN");
+        var active = new LiveOrderDispatcher.ActiveDispatch(1L, "BTCUSDT", "create-key", "PROTECT_CREATE", local.getClientOrderId(), "UNKNOWN", 55L);
+        when(dispatcher.activeDispatch(1L, "BTCUSDT")).thenReturn(active);
+        when(mapper.selectOne(any())).thenReturn(local);
+        var algo = new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 55L, local.getClientOrderId(), "FINISHED", "SELL", "BOTH",
+            "STOP_MARKET", BigDecimal.ONE, new BigDecimal("99"), Instant.now(), new BigDecimal("0.2"), true, false, 77L, new BigDecimal("99"));
+        var child = new ExchangeGateway.OrderSnapshot("BTCUSDT", 77L, local.getClientOrderId(), "SELL", "MARKET", "CANCELED",
+            BigDecimal.ZERO, BigDecimal.ONE, new BigDecimal("0.2"), Instant.now(), new BigDecimal("99"), "BOTH", true, Instant.now(), false);
+        when(gateway.queryProtectionOrder(any(), any(), any(), any(), any())).thenReturn(algo, algo);
+        when(gateway.queryOrder(any(), eq("BTCUSDT"), eq(77L), isNull())).thenReturn(child, child);
+
+        assertFalse(service.recheckProtectionDispatch(1L, "BTCUSDT", "create-key", local.getClientOrderId()));
+
+        assertEquals("FINISHED", local.getStatus());
+        assertEquals(0, local.getExecutedQuantity().compareTo(new BigDecimal("0.2")));
+        assertEquals(0, local.getActualFillPrice().compareTo(new BigDecimal("99")));
+        verify(mapper, times(2)).updateById(local);
+        verify(dispatcher, never()).recoveredFromExchange(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void manualRecheckRecoversUnknownConfigurationWhenExchangeAlreadyMatchesDurableIntent() {
+        var active = new LiveOrderDispatcher.ActiveDispatch(1L, "BTCUSDT", "config-key", "CONFIG_SETTINGS",
+            "SETTINGS:ISOLATED:5", "UNKNOWN", null);
+        when(dispatcher.activeDispatch(1L, "BTCUSDT")).thenReturn(active);
+        when(dispatcher.matchesConfigurationIntent(1L, "BTCUSDT", "ISOLATED", 5)).thenReturn(true);
+        when(gateway.querySymbolTradingSettings(any(), eq("BTCUSDT")))
+            .thenReturn(new org.dromara.quant.exchange.ExchangeAccountPort.SymbolTradingSettings("BTCUSDT", "ISOLATED", 5));
+        when(dispatcher.recoveredConfigurationFromExchange(1L, "BTCUSDT", "config-key", "SETTINGS:ISOLATED:5", "ISOLATED", 5))
+            .thenReturn(true);
+
+        assertTrue(service.recheckProtectionDispatch(1L, "BTCUSDT", "config-key", "SETTINGS:ISOLATED:5"));
+
+        verify(gateway, never()).setMarginType(any(), any(), any());
+        verify(gateway, never()).setLeverage(any(), any(), anyInt());
+        verify(dispatcher).recoveredConfigurationFromExchange(1L, "BTCUSDT", "config-key", "SETTINGS:ISOLATED:5", "ISOLATED", 5);
+    }
+
+    @Test
+    void flatAndIdleCycleSupersedesUnknownProtectionCreateWithoutClaimingExchangeCancellation() {
+        QuantProtectionOrder local = order();
+        local.setCredentialId(1L);
+        local.setPositionCycleKey("closed-cycle");
+        local.setStatus("UNKNOWN");
+        local.setExchangeOrderId(null);
+        local.setExecutedQuantity(BigDecimal.ZERO);
+        var active = new LiveOrderDispatcher.ActiveDispatch(1L, "BTCUSDT", "create-key", "PROTECT_CREATE", local.getClientOrderId(), "UNKNOWN", null);
+        when(dispatcher.activeDispatch(1L, "BTCUSDT")).thenReturn(active);
+        when(mapper.selectOne(any())).thenReturn(local);
+        when(mapper.selectList(any())).thenReturn(List.of(local));
+        when(gateway.queryProtectionOrder(any(), any(), any(), any(), any())).thenReturn(null);
+        when(gateway.queryPositions(any(), eq("BTCUSDT"))).thenReturn(List.of());
+        when(gateway.queryOrders(any(), eq("BTCUSDT"))).thenReturn(List.of());
+        when(gateway.queryProtectionOrders(any(), eq("BTCUSDT"))).thenReturn(List.of());
+        QuantPosition closed = new QuantPosition();
+        closed.setId(10L);
+        closed.setCredentialId(1L);
+        closed.setSymbol("BTCUSDT");
+        closed.setQuantity(BigDecimal.ZERO);
+        when(positionMapper.selectById(10L)).thenReturn(closed);
+        when(dispatcher.supersedeProtectionCreate(1L, "BTCUSDT", "create-key", local.getClientOrderId())).thenReturn(true);
+
+        assertTrue(service.recheckProtectionDispatch(1L, "BTCUSDT", "create-key", local.getClientOrderId()));
+        assertEquals("SUPERSEDED", local.getStatus());
+        verify(dispatcher).supersedeProtectionCreate(1L, "BTCUSDT", "create-key", local.getClientOrderId());
+        verify(dispatcher, never()).recoveredFromExchange(any(), any(), any(), any(), any());
+        verify(gateway, never()).placeProtectionOrder(any());
+    }
+
+    @Test
+    void unknownProtectionCreateChecksActiveSiblingOnExchangeButKeepsDispatchBlocked() {
+        QuantProtectionOrder local = order();
+        local.setCredentialId(1L);
+        local.setPositionCycleKey("closed-cycle");
+        local.setStatus("UNKNOWN");
+        local.setExchangeOrderId(null);
+        local.setExecutedQuantity(BigDecimal.ZERO);
+        QuantProtectionOrder hardStop = scopedStop("HARD_STOP", "99");
+        hardStop.setId(9L);
+        hardStop.setClientOrderId("QHARD_sibling");
+        hardStop.setPositionCycleKey("closed-cycle");
+        hardStop.setExchangeOrderId(66L);
+        hardStop.setStatus("WORKING");
+        var active = new LiveOrderDispatcher.ActiveDispatch(1L, "BTCUSDT", "create-key", "PROTECT_CREATE",
+            local.getClientOrderId(), "UNKNOWN", null);
+        when(dispatcher.activeDispatch(1L, "BTCUSDT")).thenReturn(active);
+        QuantPosition flatPosition = new QuantPosition();
+        flatPosition.setId(10L);
+        flatPosition.setCredentialId(1L);
+        flatPosition.setSymbol("BTCUSDT");
+        flatPosition.setQuantity(BigDecimal.ZERO);
+        when(positionMapper.selectById(10L)).thenReturn(flatPosition);
+        when(mapper.selectOne(any())).thenReturn(local);
+        when(mapper.selectList(any())).thenReturn(List.of(local, hardStop));
+        when(gateway.queryProtectionOrder(any(), org.mockito.ArgumentMatchers.<Long>nullable(Long.class), any(), any(),
+            org.mockito.ArgumentMatchers.<Long>nullable(Long.class)))
+            .thenThrow(new org.dromara.quant.exchange.ExchangeTradingPort.ProtectionOrderAbsentException())
+            .thenReturn(new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 66L, hardStop.getClientOrderId(), "NEW",
+                "SELL", "BOTH", "STOP_MARKET", BigDecimal.ONE, new BigDecimal("99"), Instant.now(), BigDecimal.ZERO, true, false));
+
+        assertFalse(service.recheckProtectionDispatch(1L, "BTCUSDT", "create-key", local.getClientOrderId()));
+
+        assertEquals("UNKNOWN", local.getStatus());
+        verify(gateway).queryProtectionOrder(any(), eq(66L), eq(hardStop.getClientOrderId()), eq("BTCUSDT"), any());
+        verify(dispatcher, never()).supersedeProtectionCreate(any(), any(), any(), any());
+        verify(dispatcher, never()).recoverVerifiedProtection(any(), any(), any(), any(), any());
+        verify(gateway, never()).placeProtectionOrder(any());
+    }
+
+    @Test
+    void exactExchangeAbsenceSupersedesUnknownProtectionOnlyWhenCycleAndExchangeAreFlatAndIdle() {
+        QuantProtectionOrder local = order();
+        local.setCredentialId(1L);
+        local.setPositionSide("LONG");
+        local.setPositionCycleKey("closed-cycle");
+        local.setStatus("UNKNOWN");
+        local.setExchangeOrderId(null);
+        local.setExecutedQuantity(BigDecimal.ZERO);
+        var active = new LiveOrderDispatcher.ActiveDispatch(1L, "BTCUSDT", "create-key", "PROTECT_CREATE", local.getClientOrderId(), "UNKNOWN", null);
+        when(dispatcher.activeDispatch(1L, "BTCUSDT")).thenReturn(active);
+        when(mapper.selectOne(any())).thenReturn(local);
+        when(mapper.selectList(any())).thenReturn(List.of(local));
+        when(gateway.queryProtectionOrder(any(), any(), any(), any(), any()))
+            .thenThrow(new org.dromara.quant.exchange.ExchangeTradingPort.ProtectionOrderAbsentException());
+        when(gateway.queryPositions(any(), eq("BTCUSDT"))).thenReturn(List.of());
+        when(gateway.queryOrders(any(), eq("BTCUSDT"))).thenReturn(List.of());
+        when(gateway.queryProtectionOrders(any(), eq("BTCUSDT"))).thenReturn(List.of());
+        QuantPosition closed = new QuantPosition();
+        closed.setId(10L);
+        closed.setCredentialId(1L);
+        closed.setSymbol("BTCUSDT");
+        closed.setQuantity(BigDecimal.ZERO);
+        when(positionMapper.selectById(10L)).thenReturn(closed);
+        when(dispatcher.supersedeProtectionCreate(1L, "BTCUSDT", "create-key", local.getClientOrderId())).thenReturn(true);
+
+        assertTrue(service.recheckProtectionDispatch(1L, "BTCUSDT", "create-key", local.getClientOrderId()));
+
+        assertEquals("SUPERSEDED", local.getStatus());
+        verify(dispatcher).supersedeProtectionCreate(1L, "BTCUSDT", "create-key", local.getClientOrderId());
+        verify(gateway).queryPositions(any(), eq("BTCUSDT"));
+        verify(gateway).queryOrders(any(), eq("BTCUSDT"));
+        verify(gateway).queryProtectionOrders(any(), eq("BTCUSDT"));
+        verify(gateway, never()).placeProtectionOrder(any());
+    }
+
+    @Test
+    void exactExchangeAbsenceKeepsUnknownProtectionBlockedWhileLocalCycleIsOpen() {
+        QuantProtectionOrder local = order();
+        local.setCredentialId(1L);
+        local.setPositionSide("LONG");
+        local.setPositionCycleKey("open-cycle");
+        local.setStatus("UNKNOWN");
+        local.setExchangeOrderId(null);
+        local.setExecutedQuantity(BigDecimal.ZERO);
+        var active = new LiveOrderDispatcher.ActiveDispatch(1L, "BTCUSDT", "create-key", "PROTECT_CREATE", local.getClientOrderId(), "UNKNOWN", null);
+        when(dispatcher.activeDispatch(1L, "BTCUSDT")).thenReturn(active);
+        when(mapper.selectOne(any())).thenReturn(local);
+        when(gateway.queryProtectionOrder(any(), any(), any(), any(), any()))
+            .thenThrow(new org.dromara.quant.exchange.ExchangeTradingPort.ProtectionOrderAbsentException());
+        QuantPosition open = new QuantPosition();
+        open.setId(10L);
+        open.setCredentialId(1L);
+        open.setSymbol("BTCUSDT");
+        open.setQuantity(BigDecimal.ONE);
+        when(positionMapper.selectById(10L)).thenReturn(open);
+
+        assertFalse(service.recheckProtectionDispatch(1L, "BTCUSDT", "create-key", local.getClientOrderId()));
+
+        assertEquals("UNKNOWN", local.getStatus());
+        verify(dispatcher, never()).supersedeProtectionCreate(any(), any(), any(), any());
+        verify(gateway, never()).queryPositions(any(), any());
+        verify(gateway, never()).placeProtectionOrder(any());
+    }
+
+    @Test
+    void activeProtectionRecoveryRejectsMismatchedReduceOnlyIdentity() {
+        QuantProtectionOrder local = order();
+        local.setCredentialId(1L);
+        local.setPositionSide("LONG");
+        local.setStatus("UNKNOWN");
+        var active = new LiveOrderDispatcher.ActiveDispatch(1L, "BTCUSDT", "create-key", "PROTECT_CREATE", local.getClientOrderId(), "UNKNOWN", null);
+        when(dispatcher.activeDispatch(1L, "BTCUSDT")).thenReturn(active);
+        when(mapper.selectOne(any())).thenReturn(local);
+        when(gateway.queryProtectionOrder(any(), any(), any(), any(), any())).thenReturn(
+            new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 55L, local.getClientOrderId(), "NEW", "SELL", "BOTH",
+                "STOP_MARKET", BigDecimal.ONE, new BigDecimal("99"), Instant.now(), BigDecimal.ZERO, false, false));
+
+        assertFalse(service.recheckProtectionDispatch(1L, "BTCUSDT", "create-key", local.getClientOrderId()));
+
+        assertEquals("UNKNOWN", local.getStatus());
+        verify(dispatcher, never()).recoveredFromExchange(any(), any(), any(), any(), any());
+        verify(dispatcher, never()).recoverVerifiedProtection(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void triggeredProtectionWithMissingChildIsSupersededOnlyWhenCycleAndExchangeAreFlatAndIdle() {
+        QuantProtectionOrder local = order();
+        local.setCredentialId(1L);
+        local.setPositionCycleKey("closed-cycle");
+        local.setStatus("UNKNOWN");
+        local.setExchangeOrderId(null);
+        local.setExecutedQuantity(BigDecimal.ZERO);
+        var active = new LiveOrderDispatcher.ActiveDispatch(1L, "BTCUSDT", "create-key", "PROTECT_CREATE", local.getClientOrderId(), "UNKNOWN", null);
+        when(dispatcher.activeDispatch(1L, "BTCUSDT")).thenReturn(active);
+        when(mapper.selectOne(any())).thenReturn(local);
+        when(mapper.selectList(any())).thenReturn(List.of(local));
+        when(gateway.queryProtectionOrder(any(), any(), any(), any(), any())).thenReturn(
+            new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 55L, local.getClientOrderId(), "FINISHED", "SELL", "BOTH",
+                "STOP_MARKET", BigDecimal.ONE, new BigDecimal("99"), Instant.now(), null, true, false, 77L, new BigDecimal("99")));
+        when(gateway.queryOrder(any(), eq("BTCUSDT"), eq(77L), isNull())).thenReturn(null);
+        when(gateway.queryPositions(any(), eq("BTCUSDT"))).thenReturn(List.of());
+        when(gateway.queryOrders(any(), eq("BTCUSDT"))).thenReturn(List.of());
+        when(gateway.queryProtectionOrders(any(), eq("BTCUSDT"))).thenReturn(List.of());
+        QuantPosition closed = new QuantPosition();
+        closed.setId(10L);
+        closed.setCredentialId(1L);
+        closed.setSymbol("BTCUSDT");
+        closed.setQuantity(BigDecimal.ZERO);
+        when(positionMapper.selectById(10L)).thenReturn(closed);
+        when(dispatcher.supersedeProtectionCreate(1L, "BTCUSDT", "create-key", local.getClientOrderId())).thenReturn(true);
+
+        assertTrue(service.recheckProtectionDispatch(1L, "BTCUSDT", "create-key", local.getClientOrderId()));
+        assertEquals("SUPERSEDED", local.getStatus());
+        verify(dispatcher).supersedeProtectionCreate(1L, "BTCUSDT", "create-key", local.getClientOrderId());
+        verify(dispatcher, never()).recoveredFromExchange(any(), any(), any(), any(), any());
+        verify(gateway, never()).placeProtectionOrder(any());
     }
 
     @Test
@@ -1382,12 +2442,12 @@ class ProtectionOrderServiceTest {
         });
         when(gateway.queryProtectionOrder(any(), eq(55L), any(), any(), any())).thenReturn(new ExchangeGateway.ProtectionOrderSnapshot(
             "BTCUSDT", 55L, old.getClientOrderId(), "NEW", "SELL", "BOTH", "TAKE_PROFIT_MARKET", BigDecimal.ONE,
-            new BigDecimal("101"), Instant.now(), BigDecimal.ZERO));
+            new BigDecimal("101"), Instant.now(), BigDecimal.ZERO, true, false));
         when(gateway.placeProtectionOrder(any())).thenAnswer(call -> new ExchangeGateway.ProtectionOrderResult(66L,
             call.<ExchangeGateway.ProtectionOrderRequest>getArgument(0).clientOrderId(), "NEW"));
         when(gateway.queryProtectionOrder(any(), eq(66L), any(), any(), any())).thenAnswer(call -> new ExchangeGateway.ProtectionOrderSnapshot(
             "BTCUSDT", 66L, call.getArgument(2), "NEW", "SELL", "BOTH", "TAKE_PROFIT_MARKET", BigDecimal.ONE,
-            new BigDecimal("101"), Instant.now(), BigDecimal.ZERO));
+            new BigDecimal("101"), Instant.now(), BigDecimal.ZERO, true, false));
         var first = new org.dromara.quant.strategy.ProtectionSignal("FIRST_TP", "TAKE_PROFIT_MARKET", new BigDecimal("0.5"),
             org.dromara.quant.strategy.ProtectionSignal.QuantityBase.INITIAL, new BigDecimal("101"), "first profit");
         assertThrows(IllegalStateException.class, () -> service.syncStrategyProtections(1L, position, new BigDecimal("2"),
@@ -1395,12 +2455,142 @@ class ProtectionOrderServiceTest {
         verify(gateway, never()).placeProtectionOrder(any());
     }
 
+    @Test
+    void entryProtectionCleanupKeepsIndependentPreAndPostExchangeVerification() {
+        when(mapper.selectList(any())).thenReturn(List.of());
+        when(gateway.queryPositions(any(), eq("BTCUSDT"))).thenReturn(List.of());
+        when(gateway.queryOrders(any(), eq("BTCUSDT"))).thenReturn(List.of());
+        when(gateway.queryProtectionOrders(any(), eq("BTCUSDT"))).thenReturn(List.of());
+        when(dispatcher.activeDispatch(1L, "BTCUSDT")).thenReturn(null);
+
+        assertTrue(service.prepareEntryProtectionCleanup(1L, "BTCUSDT", true));
+
+        verify(gateway, times(2)).queryPositions(any(), eq("BTCUSDT"));
+        verify(gateway, times(2)).queryOrders(any(), eq("BTCUSDT"));
+        verify(gateway, times(2)).queryProtectionOrders(any(), eq("BTCUSDT"));
+        verify(dispatcher, times(2)).activeDispatch(1L, "BTCUSDT");
+    }
+
+    @Test
+    void fullExitQuiescenceOwnsTargetLeaseBeforeSendingProtectionCancel() {
+        position.setProtectionCycleKey("cycle");
+        QuantProtectionOrder local = order();
+        local.setProtectionType("FIRST_TP");
+        local.setPositionCycleKey("cycle");
+        local.setStatus("WORKING");
+
+        ProtectionTargetCoordinator targets = mock(ProtectionTargetCoordinator.class);
+        ProtectionTargetCoordinator.Lease lease = mock(ProtectionTargetCoordinator.Lease.class);
+        java.util.concurrent.atomic.AtomicBoolean targetLeaseAcquired = new java.util.concurrent.atomic.AtomicBoolean();
+        java.util.concurrent.atomic.AtomicBoolean cancelStartedWithoutTargetLease = new java.util.concurrent.atomic.AtomicBoolean();
+        when(targets.acquire(eq(1L), any(QuantPosition.class), eq("FIRST_TP"))).thenAnswer(call -> {
+            targetLeaseAcquired.set(true);
+            return lease;
+        });
+        when(lease.state()).thenReturn(new ProtectionTargetCoordinator.State(0, 0, 0, null, null, null, null, null, null));
+        doAnswer(call -> {
+            if (!targetLeaseAcquired.get()) {
+                cancelStartedWithoutTargetLease.set(true);
+            }
+            return null;
+        }).when(gateway).cancelProtectionOrder(any());
+        when(mapper.selectList(any())).thenReturn(List.of(local));
+        when(gateway.queryProtectionOrder(any(), eq(55L), eq(local.getClientOrderId()), eq("BTCUSDT"), any()))
+            .thenReturn(snapshot(local, 55L, "CANCELED", BigDecimal.ZERO));
+
+        ProtectionOrderService coordinatedService = new ProtectionOrderService(gateway, mapper, execution, targets);
+        coordinatedService.setLiveOrderDispatcher(dispatcher);
+        coordinatedService.setExchangeTradingRuleCache(new org.dromara.quant.exchange.ExchangeTradingRuleCache(gateway));
+
+        assertTrue(coordinatedService.quiesceCycleProtections(1L, position));
+
+        assertFalse(cancelStartedWithoutTargetLease.get(), "必须先取得保护目标租约，再向交易所发送撤单");
+        verify(targets).acquire(eq(1L), any(QuantPosition.class), eq("FIRST_TP"));
+        verify(lease).close();
+        verify(dispatcher).acknowledged(any(LiveOrderDispatcher.Ticket.class), eq(55L));
+    }
+
+    @Test
+    void publicHardStopPlacementUsesTheCoordinatedTargetLifecycle() {
+        ProtectionTargetCoordinator targets = mock(ProtectionTargetCoordinator.class);
+        ProtectionTargetCoordinator.Lease lease = mock(ProtectionTargetCoordinator.Lease.class);
+        java.util.concurrent.atomic.AtomicBoolean targetLeaseAcquired = new java.util.concurrent.atomic.AtomicBoolean();
+        when(targets.acquire(eq(1L), any(QuantPosition.class), eq("HARD_STOP"))).thenAnswer(call -> {
+            targetLeaseAcquired.set(true);
+            return lease;
+        });
+        when(lease.state()).thenReturn(new ProtectionTargetCoordinator.State(0, 0, 0, null, null, null, null, null, null));
+        doAnswer(call -> {
+            QuantProtectionOrder candidate = call.getArgument(0);
+            java.util.function.Consumer<QuantProtectionOrder> persist = call.getArgument(3);
+            persist.accept(candidate);
+            return null;
+        }).when(lease).prepare(any(QuantProtectionOrder.class), anyInt(),
+            org.mockito.ArgumentMatchers.<QuantProtectionOrder>nullable(QuantProtectionOrder.class), any());
+        when(gateway.placeProtectionOrder(any())).thenAnswer(call -> {
+            assertTrue(targetLeaseAcquired.get(), "必须先取得保护目标租约，再发送保护单");
+            ExchangeGateway.ProtectionOrderRequest request = call.getArgument(0);
+            return new ExchangeGateway.ProtectionOrderResult(55L, request.clientOrderId(), "NEW");
+        });
+        when(gateway.queryProtectionOrder(any(), eq(55L), any(), eq("BTCUSDT"), any())).thenAnswer(call ->
+            snapshot(55L, call.getArgument(2), BigDecimal.ONE, "NEW", null));
+
+        ProtectionOrderService coordinatedService = new ProtectionOrderService(gateway, mapper, execution, targets);
+        coordinatedService.setLiveOrderDispatcher(dispatcher);
+        coordinatedService.setExchangeTradingRuleCache(new org.dromara.quant.exchange.ExchangeTradingRuleCache(gateway));
+
+        QuantProtectionOrder created = coordinatedService.placeMarginHardStop(1L, position, new BigDecimal("0.1"), true);
+
+        assertEquals("WORKING", created.getStatus());
+        assertEquals(55L, created.getExchangeOrderId());
+        verify(targets).acquire(eq(1L), any(QuantPosition.class), eq("HARD_STOP"));
+        verify(lease).prepare(any(QuantProtectionOrder.class), eq(0),
+            org.mockito.ArgumentMatchers.<QuantProtectionOrder>nullable(QuantProtectionOrder.class), any());
+        verify(lease).confirmed(created, 0);
+        verify(lease).close();
+        verify(dispatcher).acknowledged(any(LiveOrderDispatcher.Ticket.class), eq(55L));
+    }
+
+    @Test
+    void paperProtectionMustNotConfirmWhenAcceptedStateCannotBePersisted() {
+        when(execution.toCredential(credential)).thenReturn(new ExchangeGateway.Credential("test", "test", "HMAC", "PAPER"));
+        ProtectionTargetCoordinator targets = mock(ProtectionTargetCoordinator.class);
+        ProtectionTargetCoordinator.Lease lease = mock(ProtectionTargetCoordinator.Lease.class);
+        when(targets.acquire(eq(1L), any(QuantPosition.class), eq("HARD_STOP"))).thenReturn(lease);
+        when(lease.state()).thenReturn(new ProtectionTargetCoordinator.State(0, 0, 0, null, null, null, null, null, null));
+        doAnswer(call -> {
+            QuantProtectionOrder candidate = call.getArgument(0);
+            java.util.function.Consumer<QuantProtectionOrder> persist = call.getArgument(3);
+            persist.accept(candidate);
+            return null;
+        }).when(lease).prepare(any(QuantProtectionOrder.class), anyInt(),
+            org.mockito.ArgumentMatchers.<QuantProtectionOrder>nullable(QuantProtectionOrder.class), any());
+        when(gateway.placeProtectionOrder(any())).thenAnswer(call -> {
+            ExchangeGateway.ProtectionOrderRequest request = call.getArgument(0);
+            return new ExchangeGateway.ProtectionOrderResult(null, request.clientOrderId(), "PAPER_ACCEPTED");
+        });
+        when(mapper.updateById(any(QuantProtectionOrder.class))).thenReturn(0, 1);
+
+        ProtectionOrderService coordinatedService = new ProtectionOrderService(gateway, mapper, execution, targets);
+        coordinatedService.setLiveOrderDispatcher(dispatcher);
+        coordinatedService.setExchangeTradingRuleCache(new org.dromara.quant.exchange.ExchangeTradingRuleCache(gateway));
+
+        IllegalStateException failure = assertThrows(IllegalStateException.class,
+            () -> coordinatedService.placeMarginHardStop(1L, position, new BigDecimal("0.1"), false));
+
+        assertTrue(failure.getMessage().contains("模拟保护单已提交但本地状态未可靠写入"));
+        verify(gateway).placeProtectionOrder(any());
+        verify(lease, never()).confirmed(any(QuantProtectionOrder.class), anyInt());
+        verify(lease).close();
+        verify(dispatcher, never()).begin(any(), any(), any(), any(), any(), any(), any());
+    }
+
     private List<QuantProtectionOrder> selectedStops(org.mockito.invocation.InvocationOnMock call, List<QuantProtectionOrder> rows) {
         var query = call.<com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<QuantProtectionOrder>>getArgument(0);
         String sql = query.getSqlSegment();
         var values = query.getParamNameValuePairs().values();
         return rows.stream().filter(row -> values.contains(row.getProtectionType()))
-            .filter(row -> !sql.contains("status IN") || values.contains(row.getStatus()))
+            .filter(row -> !sql.contains("status IN") && !sql.contains("status =") || values.contains(row.getStatus()))
             .filter(row -> !sql.contains("id <>") || !values.contains(row.getId())).toList();
     }
 
@@ -1420,8 +2610,233 @@ class ProtectionOrderServiceTest {
             org.dromara.quant.strategy.ProtectionSignal.QuantityBase.CURRENT, new BigDecimal(price), "test", "STEP_TP".equals(type) ? 1 : 0);
     }
 
+    private ExchangeGateway.ProtectionOrderSnapshot snapshot(QuantProtectionOrder local, Long id, String status, BigDecimal filled) {
+        String side = "SHORT".equalsIgnoreCase(local.getPositionSide()) ? "BUY" : "SELL";
+        return new ExchangeGateway.ProtectionOrderSnapshot(local.getSymbol(), id, local.getClientOrderId(), status, side, "BOTH",
+            local.getOrderType(), local.getQuantity(), local.getStopPrice(), Instant.now(), filled, true, false);
+    }
+
     private ExchangeGateway.ProtectionOrderSnapshot snapshot(Long id, String clientId, BigDecimal qty, String status, BigDecimal filled) {
-        return new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", id, clientId, status, "SELL", "BOTH", "STOP_MARKET", qty, new BigDecimal("99"), Instant.now(), filled);
+        return new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", id, clientId, status, "SELL", "BOTH", "STOP_MARKET", qty, new BigDecimal("99"), Instant.now(), filled,
+            true, false);
+    }
+
+    private ExchangeGateway.ProtectionOrderSnapshot snapshot(Long id, String clientId, BigDecimal qty, String status, BigDecimal filled, BigDecimal triggerPrice) {
+        return new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", id, clientId, status, "SELL", "BOTH", "STOP_MARKET", qty, triggerPrice, Instant.now(), filled,
+            true, false);
+    }
+
+    private ExchangeGateway.ProtectionOrderSnapshot snapshot(Long id, ExchangeGateway.ProtectionOrderRequest request, String clientOrderId, String status, BigDecimal filled) {
+        return new ExchangeGateway.ProtectionOrderSnapshot(request.symbol(), id, clientOrderId, status, request.side(), request.positionSide(),
+            request.orderType(), request.quantity(), request.stopPrice(), Instant.now(), filled, true, false);
+    }
+
+    @Test
+    void recoveryRejectsDuplicateActiveHardStopsWithinTheSameCycle() {
+        position.setProtectionCycleKey("cycle-a");
+        QuantProtectionOrder first = order();
+        first.setProtectionType("HARD_STOP");
+        first.setPositionCycleKey("cycle-a");
+        QuantProtectionOrder second = order();
+        second.setId(9L);
+        second.setProtectionType("HARD_STOP");
+        second.setPositionCycleKey("cycle-a");
+        when(mapper.selectList(any())).thenReturn(List.of(first, second));
+
+        assertFalse(service.isSingleHardStopWorking(1L, position));
+        verify(gateway, never()).queryProtectionOrder(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void recoveryRejectsMissingHardStopWithinTheSameCycle() {
+        position.setProtectionCycleKey("cycle-a");
+        when(mapper.selectList(any())).thenReturn(List.of());
+
+        assertFalse(service.isSingleHardStopWorking(1L, position));
+        verify(gateway, never()).queryProtectionOrder(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void duplicateHardStopsRemainBlockedWhenExchangeIdentityCannotBeConfirmed() {
+        position.setProtectionCycleKey("cycle-a");
+        QuantProtectionOrder first = order();
+        first.setProtectionType("HARD_STOP");
+        first.setPositionCycleKey("cycle-a");
+        QuantProtectionOrder second = order();
+        second.setId(9L);
+        second.setClientOrderId("QHARD_second");
+        second.setProtectionType("HARD_STOP");
+        second.setPositionCycleKey("cycle-a");
+        when(mapper.selectList(any())).thenReturn(List.of(first, second));
+        doThrow(new IllegalStateException("exchange query timeout"))
+            .when(gateway).queryProtectionOrder(any(), any(), any(), any(), any());
+
+        assertFalse(service.reconcileDuplicateHardStops(1L, position, true));
+
+        verify(gateway, never()).cancelProtectionOrder(any());
+        verify(dispatcher, never()).begin(any(), any(), any(), any(), any(),
+            org.mockito.ArgumentMatchers.<Long>nullable(Long.class),
+            org.mockito.ArgumentMatchers.<Long>nullable(Long.class));
+    }
+
+    @Test
+    void duplicateHardStopsWithConflictingCoverageAreNotAutomaticallyPruned() {
+        position.setProtectionCycleKey("cycle-a");
+        QuantProtectionOrder tighterButSmaller = order();
+        tighterButSmaller.setProtectionType("HARD_STOP");
+        tighterButSmaller.setPositionCycleKey("cycle-a");
+        tighterButSmaller.setQuantity(new BigDecimal("0.5"));
+        tighterButSmaller.setStopPrice(new BigDecimal("100"));
+        QuantProtectionOrder widerButLooser = order();
+        widerButLooser.setId(9L);
+        widerButLooser.setClientOrderId("QHARD_second");
+        widerButLooser.setProtectionType("HARD_STOP");
+        widerButLooser.setPositionCycleKey("cycle-a");
+        widerButLooser.setQuantity(BigDecimal.ONE);
+        widerButLooser.setStopPrice(new BigDecimal("99"));
+        when(mapper.selectList(any())).thenReturn(List.of(tighterButSmaller, widerButLooser));
+        when(gateway.queryProtectionOrder(any(), any(), any(), any(), any())).thenAnswer(call -> {
+            String clientOrderId = call.getArgument(2);
+            return clientOrderId.equals(tighterButSmaller.getClientOrderId())
+                ? snapshot(tighterButSmaller, 55L, "NEW", BigDecimal.ZERO)
+                : snapshot(widerButLooser, 56L, "NEW", BigDecimal.ZERO);
+        });
+
+        assertFalse(service.reconcileDuplicateHardStops(1L, position, true));
+
+        verify(gateway, never()).cancelProtectionOrder(any());
+    }
+
+    @Test
+    void duplicateHardStopCleanupRejectsCrossCycleOrderBeforeExchangeAccess() {
+        position.setProtectionCycleKey("cycle-a");
+        QuantProtectionOrder wrongCycle = order();
+        wrongCycle.setProtectionType("HARD_STOP");
+        wrongCycle.setPositionCycleKey("cycle-b");
+        when(mapper.selectList(any())).thenReturn(List.of(wrongCycle));
+
+        assertFalse(service.reconcileDuplicateHardStops(1L, position, true));
+
+        verify(gateway, never()).queryProtectionOrder(any(), any(), any(), any(), any());
+        verify(gateway, never()).cancelProtectionOrder(any());
+    }
+
+    @Test
+    void duplicateHardStopCleanupKeepsDominatingOrderAfterVerifiedCancellation() {
+        position.setProtectionCycleKey("cycle-a");
+        QuantProtectionOrder keep = order();
+        keep.setProtectionType("HARD_STOP");
+        keep.setPositionCycleKey("cycle-a");
+        keep.setStopPrice(new BigDecimal("100"));
+        QuantProtectionOrder duplicate = order();
+        duplicate.setId(9L);
+        duplicate.setClientOrderId("QHARD_duplicate");
+        duplicate.setProtectionType("HARD_STOP");
+        duplicate.setPositionCycleKey("cycle-a");
+        duplicate.setStopPrice(new BigDecimal("99"));
+        when(mapper.selectList(any())).thenReturn(List.of(keep, duplicate), List.of(keep));
+        when(gateway.queryProtectionOrder(any(), any(), any(), any(), any())).thenAnswer(call -> {
+            String clientOrderId = call.getArgument(2);
+            QuantProtectionOrder local = clientOrderId.equals(keep.getClientOrderId()) ? keep : duplicate;
+            int queryCount = mockingDetails(gateway).getInvocations().stream()
+                .filter(invocation -> invocation.getMethod().getName().equals("queryProtectionOrder")
+                    && clientOrderId.equals(invocation.getArgument(2))).toList().size();
+            String status = local == duplicate && queryCount > 1 ? "CANCELED" : "NEW";
+            return snapshot(local, local.getExchangeOrderId(), status, BigDecimal.ZERO);
+        });
+
+        assertTrue(service.reconcileDuplicateHardStops(1L, position, true));
+
+        assertEquals("CANCELED", duplicate.getStatus());
+        verify(gateway, times(1)).cancelProtectionOrder(any());
+        verify(dispatcher).acknowledged(any(LiveOrderDispatcher.Ticket.class), eq(55L));
+        verify(dispatcher, never()).unknown(any(LiveOrderDispatcher.Ticket.class));
+    }
+
+    @Test
+    void duplicateHardStopCleanupKeepsDispatchBlockedWhenCancellationRemainsUnknown() {
+        position.setProtectionCycleKey("cycle-a");
+        QuantProtectionOrder keep = order();
+        keep.setProtectionType("HARD_STOP");
+        keep.setPositionCycleKey("cycle-a");
+        keep.setStopPrice(new BigDecimal("100"));
+        QuantProtectionOrder duplicate = order();
+        duplicate.setId(9L);
+        duplicate.setClientOrderId("QHARD_duplicate");
+        duplicate.setProtectionType("HARD_STOP");
+        duplicate.setPositionCycleKey("cycle-a");
+        duplicate.setStopPrice(new BigDecimal("99"));
+        when(mapper.selectList(any())).thenReturn(List.of(keep, duplicate));
+        when(gateway.queryProtectionOrder(any(), any(), any(), any(), any())).thenAnswer(call -> {
+            String clientOrderId = call.getArgument(2);
+            QuantProtectionOrder local = clientOrderId.equals(keep.getClientOrderId()) ? keep : duplicate;
+            return snapshot(local, local.getExchangeOrderId(), "NEW", BigDecimal.ZERO);
+        });
+        doThrow(new IllegalStateException("cancel response timeout")).when(gateway).cancelProtectionOrder(any());
+
+        assertFalse(service.reconcileDuplicateHardStops(1L, position, true));
+
+        verify(gateway).cancelProtectionOrder(any());
+        verify(dispatcher).unknown(any(LiveOrderDispatcher.Ticket.class));
+        verify(mapper, never()).updateById(org.mockito.ArgumentMatchers.<QuantProtectionOrder>argThat(order -> "CANCELED".equals(order.getStatus())));
+    }
+
+    @Test
+    void duplicateHardStopCleanupRejectsCancellationThatRacedWithPartialFill() {
+        position.setProtectionCycleKey("cycle-a");
+        QuantProtectionOrder keep = order();
+        keep.setProtectionType("HARD_STOP");
+        keep.setPositionCycleKey("cycle-a");
+        keep.setStopPrice(new BigDecimal("100"));
+        QuantProtectionOrder duplicate = order();
+        duplicate.setId(9L);
+        duplicate.setClientOrderId("QHARD_duplicate");
+        duplicate.setProtectionType("HARD_STOP");
+        duplicate.setPositionCycleKey("cycle-a");
+        duplicate.setStopPrice(new BigDecimal("99"));
+        when(mapper.selectList(any())).thenReturn(List.of(keep, duplicate));
+        when(gateway.queryProtectionOrder(any(), any(), any(), any(), any())).thenAnswer(call -> {
+            String clientOrderId = call.getArgument(2);
+            QuantProtectionOrder local = clientOrderId.equals(keep.getClientOrderId()) ? keep : duplicate;
+            int queryCount = mockingDetails(gateway).getInvocations().stream()
+                .filter(invocation -> invocation.getMethod().getName().equals("queryProtectionOrder")
+                    && clientOrderId.equals(invocation.getArgument(2))).toList().size();
+            String status = local == duplicate && queryCount > 1 ? "CANCELED" : "NEW";
+            return snapshot(local, local.getExchangeOrderId(), status,
+                local == duplicate && queryCount > 1 ? new BigDecimal("0.2") : BigDecimal.ZERO);
+        });
+
+        assertFalse(service.reconcileDuplicateHardStops(1L, position, true));
+
+        verify(gateway).cancelProtectionOrder(any());
+        verify(dispatcher).unknown(any(LiveOrderDispatcher.Ticket.class));
+        verify(dispatcher, never()).acknowledged(any(LiveOrderDispatcher.Ticket.class), anyLong());
+    }
+
+    @Test
+    void duplicateHardStopCleanupStopsWhenAnyCandidateIsConfirmedNotSent() {
+        position.setProtectionCycleKey("cycle-a");
+        QuantProtectionOrder prepared = order();
+        prepared.setProtectionType("HARD_STOP");
+        prepared.setPositionCycleKey("cycle-a");
+        prepared.setStatus("PREPARED");
+        prepared.setExchangeOrderId(null);
+        prepared.setClientOrderId("QHARD_prepared");
+        QuantProtectionOrder working = order();
+        working.setProtectionType("HARD_STOP");
+        working.setPositionCycleKey("cycle-a");
+        working.setStopPrice(new BigDecimal("99"));
+        when(mapper.selectList(any())).thenReturn(List.of(prepared, working));
+        when(dispatcher.activeProtectionTicket(1L, "BTCUSDT", "QHARD_prepared", "PROTECT_CREATE")).thenReturn(null);
+
+        assertFalse(service.reconcileDuplicateHardStops(1L, position, true));
+
+        assertEquals("NOT_SENT", prepared.getStatus());
+        verify(gateway, never()).cancelProtectionOrder(any());
+        verify(gateway, never()).queryProtectionOrder(any(), any(), any(), any(), any());
+        verify(dispatcher, never()).begin(any(), any(), any(), any(), any(),
+            org.mockito.ArgumentMatchers.<Long>nullable(Long.class),
+            org.mockito.ArgumentMatchers.<Long>nullable(Long.class));
     }
 
     private QuantProtectionOrder order() {
@@ -1429,6 +2844,8 @@ class ProtectionOrderServiceTest {
         order.setId(7L);
         order.setPositionId(10L);
         order.setSymbol("BTCUSDT");
+        order.setCredentialId(1L);
+        order.setPositionSide("LONG");
         order.setClientOrderId("QFTP_test");
         order.setExchangeOrderId(55L);
         order.setQuantity(BigDecimal.ONE);

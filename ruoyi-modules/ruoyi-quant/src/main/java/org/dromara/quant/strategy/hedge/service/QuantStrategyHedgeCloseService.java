@@ -1,0 +1,76 @@
+package org.dromara.quant.strategy.hedge.service;
+
+import lombok.RequiredArgsConstructor;
+import org.dromara.quant.runtime.service.StrategyPositionStateService;
+import org.dromara.quant.strategy.hedge.domain.QuantStrategyHedgeRound;
+import org.dromara.quant.strategy.hedge.mapper.QuantStrategyHedgeRoundMapper;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
+
+/**
+ * 双向策略单腿平仓意图协调。持仓腿意图和轮次状态在同一事务内推进。
+ */
+@Service
+@RequiredArgsConstructor
+public class QuantStrategyHedgeCloseService {
+
+    private final QuantStrategyHedgeRoundMapper roundMapper;
+    private final StrategyPositionStateService positionStateService;
+
+    @Transactional(rollbackFor = Exception.class)
+    public QuantStrategyHedgeRound beginLegClose(Long roundId, String legKey, Long positionId, String positionCycleKey,
+                                                  BigDecimal targetQuantity, String idempotencyKey, String clientOrderId) {
+        if (roundId == null || positionId == null || positionId <= 0
+            || !("LONG".equals(legKey) || "SHORT".equals(legKey))
+            || positionCycleKey == null || positionCycleKey.isBlank() || positionCycleKey.length() > 36
+            || targetQuantity == null || targetQuantity.signum() <= 0
+            || idempotencyKey == null || idempotencyKey.isBlank() || idempotencyKey.length() > 128
+            || clientOrderId == null || clientOrderId.isBlank() || clientOrderId.length() > 36) {
+            throw new IllegalArgumentException("双向策略单腿平仓缺少有效身份、数量或幂等信息");
+        }
+
+        QuantStrategyHedgeRound round = roundMapper.findByIdForUpdate(roundId);
+        if (round == null || round.getVersion() == null || round.getInstanceId() == null
+            || !("OPEN".equals(round.getStatus()) || "CLOSING".equals(round.getStatus()))) {
+            throw new QuantStrategyHedgeRoundService.RoundConflictException(roundId);
+        }
+
+        boolean isLong = "LONG".equals(legKey);
+        Long linkedPositionId = isLong ? round.getLongPositionId() : round.getShortPositionId();
+        String legStatus = isLong ? round.getLongLegStatus() : round.getShortLegStatus();
+        if (!positionId.equals(linkedPositionId)) {
+            throw new IllegalStateException("平仓持仓ID与轮次对应持仓腿不匹配");
+        }
+
+        if ("CLOSING".equals(legStatus)) {
+            if (!"CLOSING".equals(round.getStatus())) {
+                throw new QuantStrategyHedgeRoundService.RoundConflictException(roundId);
+            }
+            positionStateService.reserveHedgeLegClose(round.getInstanceId(), legKey, positionId, positionCycleKey,
+                targetQuantity, idempotencyKey, clientOrderId);
+            return round;
+        }
+        if (!"OPEN".equals(legStatus)) {
+            throw new IllegalStateException("当前持仓腿状态不允许发起平仓: " + legStatus);
+        }
+        positionStateService.reserveHedgeLegClose(round.getInstanceId(), legKey, positionId, positionCycleKey,
+            targetQuantity, idempotencyKey, clientOrderId);
+
+        LocalDateTime now = LocalDateTime.now();
+        int updated = isLong
+            ? roundMapper.beginLongLegClose(roundId, positionId, round.getVersion(), now)
+            : roundMapper.beginShortLegClose(roundId, positionId, round.getVersion(), now);
+        if (updated != 1) {
+            throw new QuantStrategyHedgeRoundService.RoundConflictException(roundId);
+        }
+        QuantStrategyHedgeRound closing = roundMapper.selectById(roundId);
+        if (closing == null || !"CLOSING".equals(closing.getStatus())
+            || !("CLOSING".equals(isLong ? closing.getLongLegStatus() : closing.getShortLegStatus()))) {
+            throw new QuantStrategyHedgeRoundService.RoundConflictException(roundId);
+        }
+        return closing;
+    }
+}

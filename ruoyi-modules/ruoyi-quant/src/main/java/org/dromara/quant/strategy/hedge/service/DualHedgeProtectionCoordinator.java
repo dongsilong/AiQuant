@@ -1,0 +1,135 @@
+package org.dromara.quant.strategy.hedge.service;
+
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.dromara.quant.credential.domain.QuantCredential;
+import org.dromara.quant.execution.TradeExecutionApplicationService;
+import org.dromara.quant.position.domain.QuantPosition;
+import org.dromara.quant.protection.ProtectionOrderService;
+import org.dromara.quant.runtime.service.StrategyPositionStateService;
+import org.springframework.stereotype.Service;
+
+/**
+ * 双向轮次两条持仓腿的硬止损协调入口。
+ * 每条腿仍由公共 ProtectionOrderService 独立创建、恢复和核实。
+ */
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class DualHedgeProtectionCoordinator {
+
+    public record ProtectionResult(Long roundId, boolean longProtected, boolean shortProtected) {
+        public boolean ready() {
+            return longProtected && shortProtected;
+        }
+    }
+
+    private final DualHedgeProtectionPositionResolver positionResolver;
+    private final ProtectionOrderService protectionOrderService;
+    private final StrategyPositionStateService positionStateService;
+    private final TradeExecutionApplicationService executionApplicationService;
+
+    /**
+     * 只核实已有交易所硬止损，不创建、不替换、不重发任何订单。
+     * 仅在两条腿各自通过交易所确认后，才清除对应保护恢复来源。
+     */
+    public ProtectionResult reconcileExistingHardStops(Long roundId) {
+        if (roundId == null) {
+            throw new IllegalArgumentException("双向保护恢复缺少有效轮次");
+        }
+
+        boolean longProtected = reconcileExistingHardStop(roundId, "LONG");
+        boolean shortProtected = reconcileExistingHardStop(roundId, "SHORT");
+
+        return new ProtectionResult(roundId, longProtected, shortProtected);
+    }
+
+    private boolean reconcileExistingHardStop(Long roundId, String legKey) {
+        try {
+            DualHedgeProtectionPositionResolver.ProtectionPosition facts =
+                positionResolver.requireProtectionPositionForRecovery(roundId, legKey);
+            QuantPosition position = facts.position();
+            QuantCredential credential = executionApplicationService.requireCredential(position.getCredentialId());
+            String runMode = credential == null ? null : credential.getRunMode();
+            boolean confirmed = ("TESTNET".equalsIgnoreCase(runMode) || "LIVE".equalsIgnoreCase(runMode))
+                && protectionOrderService.isSingleHardStopWorking(position.getCredentialId(), position);
+            positionStateService.updateProtectionRecoveryState(facts.stateId(), !confirmed, false);
+            return confirmed;
+        } catch (RuntimeException ex) {
+            log.warn("双向策略单腿硬止损恢复核验失败，继续核验另一腿 roundId={} legKey={}", roundId, legKey, ex);
+            return false;
+        }
+    }
+
+
+    /**
+     * 为单条已确认OPEN的持仓腿协调硬止损，供DEGRADED轮次继续管理剩余持仓使用。
+     */
+    public boolean ensureHardStop(Long roundId, String legKey) {
+        if (roundId == null || !("LONG".equals(legKey) || "SHORT".equals(legKey))) {
+            throw new IllegalArgumentException("双向单腿保护缺少有效轮次或持仓腿");
+        }
+
+        DualHedgeProtectionPositionResolver.ProtectionPosition facts =
+            positionResolver.requireProtectionPosition(roundId, legKey);
+        QuantPosition position = facts.position();
+        try {
+            QuantCredential credential = executionApplicationService.requireCredential(position.getCredentialId());
+            String runMode = credential == null ? null : credential.getRunMode();
+            if (!("TESTNET".equalsIgnoreCase(runMode) || "LIVE".equalsIgnoreCase(runMode))) {
+                throw new IllegalArgumentException("双向交易所硬止损协调仅接受 TESTNET/LIVE 交易所模式");
+            }
+            protectionOrderService.ensureMarginHardStop(
+                position.getCredentialId(), position, facts.marginLossRatio(), true);
+            if (!protectionOrderService.isHardStopWorking(position.getCredentialId(), position)) {
+                throw new IllegalStateException("双向策略 " + legKey + " 腿硬止损尚未确认，持仓保持保护阻断");
+            }
+            positionStateService.updateProtectionRecoveryState(facts.stateId(), false, false);
+            return true;
+        } catch (RuntimeException ex) {
+            positionStateService.updateProtectionRecoveryState(facts.stateId(), true, false);
+            throw ex;
+        }
+    }
+
+    public ProtectionResult ensureBothHardStops(Long roundId, boolean live) {
+        if (roundId == null) {
+            throw new IllegalArgumentException("双向保护缺少有效轮次");
+        }
+        if (!live) {
+            throw new IllegalArgumentException("双向交易所硬止损协调仅接受 TESTNET/LIVE 交易所模式");
+        }
+
+        DualHedgeProtectionPositionResolver.ProtectionPosition longFacts = positionResolver.requireProtectionPosition(roundId, "LONG");
+        QuantPosition longPosition = longFacts.position();
+        try {
+            protectionOrderService.ensureMarginHardStop(longPosition.getCredentialId(), longPosition, longFacts.marginLossRatio(), true);
+            if (!protectionOrderService.isHardStopWorking(longPosition.getCredentialId(), longPosition)) {
+                throw new IllegalStateException("双向策略 LONG 腿硬止损尚未确认，轮次保持保护阻断");
+            }
+        } catch (RuntimeException ex) {
+            positionStateService.updateProtectionRecoveryState(longFacts.stateId(), true, false);
+            throw ex;
+        }
+
+        DualHedgeProtectionPositionResolver.ProtectionPosition shortFacts;
+        try {
+            shortFacts = positionResolver.requireProtectionPosition(roundId, "SHORT");
+        } catch (RuntimeException ex) {
+            positionStateService.updateProtectionRecoveryState(longFacts.stateId(), true, false);
+            throw ex;
+        }
+        QuantPosition shortPosition = shortFacts.position();
+        try {
+            protectionOrderService.ensureMarginHardStop(shortPosition.getCredentialId(), shortPosition, shortFacts.marginLossRatio(), true);
+            if (!protectionOrderService.isHardStopWorking(shortPosition.getCredentialId(), shortPosition)) {
+                throw new IllegalStateException("双向策略 SHORT 腿硬止损尚未确认，轮次保持保护阻断");
+            }
+        } catch (RuntimeException ex) {
+            positionStateService.updateProtectionRecoveryState(shortFacts.stateId(), true, false);
+            throw ex;
+        }
+
+        return new ProtectionResult(roundId, true, true);
+    }
+}

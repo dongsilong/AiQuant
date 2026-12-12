@@ -13,6 +13,56 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class BinanceGatewayAdapterTest {
     @Test
+    void mapsKnownUsdMarginedFuturesEndpointWeights() {
+        assertEquals(1, BinanceGatewayAdapter.restRequestWeight(new okhttp3.Request.Builder()
+            .url("https://fapi.binance.com/fapi/v1/openAlgoOrders?symbol=BTCUSDT").build()));
+        assertEquals(40, BinanceGatewayAdapter.restRequestWeight(new okhttp3.Request.Builder()
+            .url("https://fapi.binance.com/fapi/v1/openAlgoOrders").build()));
+        assertEquals(5, BinanceGatewayAdapter.restRequestWeight(new okhttp3.Request.Builder()
+            .url("https://fapi.binance.com/fapi/v1/allAlgoOrders?symbol=BTCUSDT").build()));
+        assertEquals(5, BinanceGatewayAdapter.restRequestWeight(new okhttp3.Request.Builder()
+            .url("https://fapi.binance.com/fapi/v3/positionRisk").build()));
+        assertEquals(1, BinanceGatewayAdapter.restRequestWeight(new okhttp3.Request.Builder()
+            .url("https://fapi.binance.com/fapi/v1/order").build()));
+        assertEquals(20, BinanceGatewayAdapter.restRequestWeight(new okhttp3.Request.Builder()
+            .url("https://fapi.binance.com/fapi/v1/aggTrades?symbol=BTCUSDT").build()));
+    }
+
+    @Test
+    void incomeHistorySdkExposesAndMapsOptionalTradeId() throws Exception {
+        Class<?> responseType = Class.forName(
+            "com.binance.connector.client.derivatives_trading_usds_futures.rest.model.GetIncomeHistoryResponseInner");
+        Object response = responseType.getDeclaredConstructor().newInstance();
+        responseType.getMethod("tradeId", String.class).invoke(response, "12345");
+
+        var adapter = new BinanceGatewayAdapter(new org.dromara.quant.config.QuantProperties());
+        Long tradeId = org.springframework.test.util.ReflectionTestUtils.invokeMethod(adapter, "tradeId", response);
+        assertEquals(12345L, tradeId);
+
+        responseType.getMethod("tradeId", String.class).invoke(response, "");
+        assertNull(org.springframework.test.util.ReflectionTestUtils.invokeMethod(adapter, "tradeId", response));
+
+        responseType.getMethod("tradeId", String.class).invoke(response, "not-a-number");
+        assertThrows(IllegalStateException.class,
+            () -> org.springframework.test.util.ReflectionTestUtils.invokeMethod(adapter, "tradeId", response));
+    }
+
+    @Test
+    void treatsZeroAlgoTriggerTimeAsUnavailable() {
+        assertNull(BinanceGatewayAdapter.instantPositiveNullable(null));
+        assertNull(BinanceGatewayAdapter.instantPositiveNullable(0L));
+        assertEquals(Instant.ofEpochMilli(1_760_760_000_500L),
+            BinanceGatewayAdapter.instantPositiveNullable(1_760_760_000_500L));
+    }
+
+    @Test
+    void preservesMissingExchangeOrderCreateTimeAsNull() {
+        assertNull(BinanceGatewayAdapter.instantNullable(null));
+        Instant createTime = Instant.parse("2026-10-07T15:51:00Z");
+        assertEquals(createTime, BinanceGatewayAdapter.instantNullable(createTime.toEpochMilli()));
+    }
+
+    @Test
     void usesCachedClockOffsetDuringTheThirtySecondToFiveMinuteRefreshWindow() {
         long now = 1_800_000_000_000L;
 
@@ -40,6 +90,49 @@ class BinanceGatewayAdapterTest {
         assertFalse(BinanceGatewayAdapter.isProtectionHistoryAbsenceProvable(now - threeDays - 1, now));
         assertFalse(BinanceGatewayAdapter.isProtectionHistoryAbsenceProvable(now + 1, now));
         assertFalse(BinanceGatewayAdapter.isProtectionHistoryAbsenceProvable(0, now));
+    }
+
+    @Test
+    void splitsFullOrderHistoryPagesUntilTheWindowIsComplete() {
+        var first = new ExchangeGateway.OrderSnapshot("BTCUSDT", 1L, "a", "BUY", "LIMIT", "FILLED",
+            java.math.BigDecimal.ONE, java.math.BigDecimal.ONE, java.math.BigDecimal.ONE, Instant.EPOCH,
+            java.math.BigDecimal.ONE, "LONG", false, Instant.ofEpochMilli(1), false);
+        var second = new ExchangeGateway.OrderSnapshot("BTCUSDT", 2L, "b", "BUY", "LIMIT", "FILLED",
+            java.math.BigDecimal.ONE, java.math.BigDecimal.ONE, java.math.BigDecimal.ONE, Instant.EPOCH,
+            java.math.BigDecimal.ONE, "LONG", false, Instant.ofEpochMilli(2), false);
+        var result = BinanceGatewayAdapter.collectCompleteOrderHistory(0L, 2L, 1000, (from, to) -> {
+            if (from == 0L && to == 2L) return java.util.Collections.nCopies(1000, first);
+            if (from == 0L && to == 1L) return List.of(first);
+            if (from == 2L && to == 2L) return List.of(second);
+            return List.of();
+        });
+        assertTrue(result.complete());
+        assertEquals(List.of(1L, 2L), result.orders().stream().map(ExchangeGateway.OrderSnapshot::orderId).toList());
+    }
+
+    @Test
+    void rejectsOrderHistoryWhenAOneMillisecondWindowStillHitsThePageLimit() {
+        var order = new ExchangeGateway.OrderSnapshot("BTCUSDT", 1L, "a", "BUY", "LIMIT", "FILLED",
+            java.math.BigDecimal.ONE, java.math.BigDecimal.ONE, java.math.BigDecimal.ONE, Instant.EPOCH,
+            java.math.BigDecimal.ONE, "LONG", false, Instant.EPOCH, false);
+        var result = BinanceGatewayAdapter.collectCompleteOrderHistory(1L, 1L, 1000, (from, to) -> java.util.Collections.nCopies(1000, order));
+        assertFalse(result.complete());
+        assertTrue(result.orders().isEmpty());
+    }
+
+    @Test
+    void rejectsOrderHistoryRowsWithoutCreateTimeOrWithDuplicateOrderIds() {
+        var missingTime = new ExchangeGateway.OrderSnapshot("BTCUSDT", 1L, "a", "BUY", "LIMIT", "NEW",
+            java.math.BigDecimal.ONE, java.math.BigDecimal.ONE, java.math.BigDecimal.ZERO, Instant.EPOCH);
+        assertFalse(BinanceGatewayAdapter.collectCompleteOrderHistory(0L, 10L, 1000, (from, to) -> List.of(missingTime)).complete());
+
+        var first = new ExchangeGateway.OrderSnapshot("BTCUSDT", 1L, "a", "BUY", "LIMIT", "NEW",
+            java.math.BigDecimal.ONE, java.math.BigDecimal.ONE, java.math.BigDecimal.ZERO, Instant.EPOCH,
+            java.math.BigDecimal.ONE, "LONG", false, Instant.ofEpochMilli(1), false);
+        var duplicate = new ExchangeGateway.OrderSnapshot("BTCUSDT", 1L, "b", "BUY", "LIMIT", "NEW",
+            java.math.BigDecimal.ONE, java.math.BigDecimal.ONE, java.math.BigDecimal.ZERO, Instant.EPOCH,
+            java.math.BigDecimal.ONE, "LONG", false, Instant.ofEpochMilli(2), false);
+        assertFalse(BinanceGatewayAdapter.collectCompleteOrderHistory(0L, 10L, 1000, (from, to) -> List.of(first, duplicate)).complete());
     }
 
     @Test
@@ -97,6 +190,21 @@ class BinanceGatewayAdapterTest {
     }
 
     @Test
+    void preservesSafeTransportExceptionTypesWithoutLeakingExceptionMessages() {
+        var failure = new IllegalStateException("authorization=do-not-log", new java.io.IOException("secret=do-not-log"));
+        var adapter = new BinanceGatewayAdapter(new org.dromara.quant.config.QuantProperties());
+
+        RuntimeException mapped = org.springframework.test.util.ReflectionTestUtils.invokeMethod(adapter, "requestFailure", "PLACE_ORDER", failure);
+
+        var diagnostic = assertInstanceOf(org.dromara.quant.exchange.ExchangeTradingPort.ExchangeRequestException.class, mapped);
+        assertEquals(IllegalStateException.class.getName(), diagnostic.exceptionType());
+        assertEquals(java.io.IOException.class.getName(), diagnostic.rootCauseType());
+        assertTrue(diagnostic.getMessage().contains("sdkException=java.lang.IllegalStateException"));
+        assertTrue(diagnostic.getMessage().contains("rootCause=java.io.IOException"));
+        assertFalse(diagnostic.getMessage().contains("do-not-log"));
+    }
+
+    @Test
     void classifiesBinanceInvalidSymbolResponseFromWrappedSdkException() {
         ApiException invalidSymbol = new ApiException(400, "Bad Request", java.util.Map.of(), "{\"code\":-1121,\"msg\":\"Invalid symbol.\"}");
         ApiException otherError = new ApiException(400, "Bad Request", java.util.Map.of(), "{\"code\":-1003,\"msg\":\"Too many requests.\"}");
@@ -143,7 +251,8 @@ class BinanceGatewayAdapterTest {
             .algoStatus("CANCELED").updateTime(1_760_760_000_000L);
         QueryAllAlgoOrdersResponseInner match = new QueryAllAlgoOrdersResponseInner().symbol("BTCUSDT").algoId(12L).clientAlgoId("QFTP_exact")
             .orderType("TAKE_PROFIT_MARKET").side("SELL").positionSide("BOTH").quantity("5").triggerPrice("100")
-            .algoStatus("CANCELED").updateTime(1_760_760_001_000L).reduceOnly(true).closePosition(false);
+            .algoStatus("CANCELED").createTime(1_760_759_990_000L).updateTime(1_760_760_001_000L).triggerTime(1_760_760_000_500L)
+            .reduceOnly(true).closePosition(false);
 
         var snapshot = BinanceGatewayAdapter.findExactAlgoHistory(List.of(other, match), "BTCUSDT", null, "QFTP_exact");
 
@@ -152,6 +261,8 @@ class BinanceGatewayAdapterTest {
         assertEquals("QFTP_exact", snapshot.clientAlgoId());
         assertEquals("CANCELED", snapshot.status());
         assertEquals(0, snapshot.executedQuantity().compareTo(java.math.BigDecimal.ZERO));
+        assertEquals(Instant.ofEpochMilli(1_760_759_990_000L), snapshot.createTime());
+        assertEquals(Instant.ofEpochMilli(1_760_760_000_500L), snapshot.triggerTime());
         assertNull(BinanceGatewayAdapter.findExactAlgoHistory(List.of(match), "BTCUSDT", null, "QFTP_other"));
     }
 
@@ -178,6 +289,21 @@ class BinanceGatewayAdapterTest {
 
         assertFalse(result.complete());
         assertTrue(result.orders().isEmpty());
+    }
+
+    @Test
+    void splitsAccountTradeHistoryIntoSevenDayApiWindows() {
+        long sevenDays = java.time.Duration.ofDays(7).toMillis();
+        var queried = new java.util.ArrayList<String>();
+        var result = BinanceGatewayAdapter.collectCompleteTradeHistory(0L, sevenDays, (start, end) -> {
+            queried.add(start + ":" + end);
+            return List.of(trade(end, "BUY"));
+        });
+
+        assertTrue(result.complete());
+        assertEquals(2, queried.size());
+        assertEquals(List.of("0:" + (sevenDays - 1), sevenDays + ":" + sevenDays), queried);
+        assertEquals(2, result.trades().size());
     }
 
     @Test
@@ -212,6 +338,89 @@ class BinanceGatewayAdapterTest {
         var result = BinanceGatewayAdapter.collectCompleteTradeHistory(0L, 1L,
             (start, end) -> end - start >= 1 ? java.util.Collections.nCopies(1000, duplicate) : List.of(duplicate));
 
+        assertFalse(result.complete());
+        assertTrue(result.trades().isEmpty());
+    }
+
+    @Test
+    void rejectsTradeHistoryOutsideRequestedSymbolAndTimeRangeOrWithoutOrderIdentity() {
+        var valid = trade(10L, "SELL");
+        assertTrue(BinanceGatewayAdapter.isTradeHistoryWithinQuery(List.of(valid), "JCTUSDT", 10L, 10L));
+        assertFalse(BinanceGatewayAdapter.isTradeHistoryWithinQuery(List.of(valid), "BTCUSDT", 10L, 10L));
+        assertFalse(BinanceGatewayAdapter.isTradeHistoryWithinQuery(List.of(trade(11L, "SELL")), "JCTUSDT", 10L, 10L));
+        assertFalse(BinanceGatewayAdapter.isTradeHistoryWithinQuery(List.of(
+            new ExchangeGateway.TradeSnapshot("JCTUSDT", 10L, null, "SELL",
+                java.math.BigDecimal.ONE, java.math.BigDecimal.ONE, java.math.BigDecimal.ZERO,
+                java.math.BigDecimal.ZERO, Instant.ofEpochMilli(10L), "USDT", "BOTH")), "JCTUSDT", 10L, 10L));
+        assertFalse(BinanceGatewayAdapter.isTradeHistoryWithinQuery(List.of(
+            new ExchangeGateway.TradeSnapshot("JCTUSDT", 10L, 20L, "SELL",
+                java.math.BigDecimal.ONE, java.math.BigDecimal.ONE, java.math.BigDecimal.ZERO,
+                java.math.BigDecimal.ZERO, null, "USDT", "BOTH")), "JCTUSDT", 10L, 10L));
+    }
+
+    @Test
+    void splitsSaturatedOrderFillHistoryAndRejectsMismatchedOrDuplicateTrades() {
+        var queried = new java.util.ArrayList<String>();
+        var complete = BinanceGatewayAdapter.collectCompleteOrderTradeHistory(0L, 3L, 77L, (from, to) -> {
+            queried.add(from + ":" + to);
+            if (to - from >= 1) {
+                return java.util.Collections.nCopies(1000, trade(1L, "BUY"));
+            }
+            return List.of(new ExchangeGateway.TradeSnapshot("JCTUSDT", from + 1, 77L, "BUY",
+                java.math.BigDecimal.ONE, java.math.BigDecimal.ONE, java.math.BigDecimal.ZERO,
+                java.math.BigDecimal.ZERO, Instant.ofEpochMilli(from), "USDT", "BOTH"));
+        });
+        assertTrue(complete.complete());
+        assertEquals(4, complete.trades().size());
+        assertEquals(7, complete.queryCount());
+        assertEquals(List.of("0:3", "0:1", "0:0", "1:1", "2:3", "2:2", "3:3"), queried);
+
+        var wrongOrder = BinanceGatewayAdapter.collectCompleteOrderTradeHistory(0L, 1L, 77L,
+            (from, to) -> List.of(new ExchangeGateway.TradeSnapshot("JCTUSDT", 1L, 78L, "BUY",
+                java.math.BigDecimal.ONE, java.math.BigDecimal.ONE, java.math.BigDecimal.ZERO,
+                java.math.BigDecimal.ZERO, Instant.ofEpochMilli(1), "USDT", "BOTH")));
+        assertFalse(wrongOrder.complete());
+        assertTrue(wrongOrder.trades().isEmpty());
+
+        var duplicate = trade(1L, "BUY");
+        var duplicated = BinanceGatewayAdapter.collectCompleteOrderTradeHistory(0L, 1L, 11L,
+            (from, to) -> List.of(duplicate, duplicate));
+        assertFalse(duplicated.complete());
+    }
+
+    @Test
+    void splitsOrderFillHistoryIntoSevenDayWindowsAndRejectsOutOfWindowFacts() {
+        long sevenDays = java.time.Duration.ofDays(7).toMillis();
+        var queried = new java.util.ArrayList<String>();
+        var split = BinanceGatewayAdapter.collectCompleteOrderTradeHistory(0L, sevenDays, 77L, (from, to) -> {
+            queried.add(from + ":" + to);
+            return List.of();
+        });
+        assertTrue(split.complete());
+        assertEquals(List.of("0:" + (sevenDays - 1), sevenDays + ":" + sevenDays), queried);
+
+        var outOfWindow = BinanceGatewayAdapter.collectCompleteOrderTradeHistory(10L, 10L, 77L,
+            (from, to) -> List.of(new ExchangeGateway.TradeSnapshot("JCTUSDT", 1L, 77L, "BUY",
+                java.math.BigDecimal.ONE, java.math.BigDecimal.ONE, java.math.BigDecimal.ZERO,
+                java.math.BigDecimal.ZERO, Instant.ofEpochMilli(11), "USDT", "BOTH")));
+        assertFalse(outOfWindow.complete());
+        assertTrue(outOfWindow.trades().isEmpty());
+
+        var unknownTime = BinanceGatewayAdapter.collectCompleteOrderTradeHistory(10L, 10L, 77L,
+            (from, to) -> List.of(new ExchangeGateway.TradeSnapshot("JCTUSDT", 1L, 77L, "BUY",
+                java.math.BigDecimal.ONE, java.math.BigDecimal.ONE, java.math.BigDecimal.ZERO,
+                java.math.BigDecimal.ZERO, null, "USDT", "BOTH")));
+        assertFalse(unknownTime.complete());
+        assertTrue(unknownTime.trades().isEmpty());
+    }
+
+    @Test
+    void rejectsOrderFillHistoryWhenSingleMillisecondWindowRemainsSaturated() {
+        var result = BinanceGatewayAdapter.collectCompleteOrderTradeHistory(100L, 100L, 77L,
+            (from, to) -> java.util.Collections.nCopies(1000,
+                new ExchangeGateway.TradeSnapshot("JCTUSDT", 1L, 77L, "BUY",
+                    java.math.BigDecimal.ONE, java.math.BigDecimal.ONE, java.math.BigDecimal.ZERO,
+                    java.math.BigDecimal.ZERO, Instant.ofEpochMilli(100), "USDT", "BOTH")));
         assertFalse(result.complete());
         assertTrue(result.trades().isEmpty());
     }
@@ -265,6 +474,32 @@ class BinanceGatewayAdapterTest {
 
         assertEquals("ok", result);
         assertEquals(3, attempts.get());
+    }
+
+    @Test
+    void retriesOkHttpInterruptedIoTimeout() {
+        var attempts = new java.util.concurrent.atomic.AtomicInteger();
+        String result = BinanceGatewayAdapter.executeWithNetworkRetries(() -> {
+            if (attempts.incrementAndGet() == 1) {
+                throw new IllegalStateException("SDK transport timeout",
+                    new java.io.InterruptedIOException("timeout"));
+            }
+            return "ok";
+        }, RestRequestScheduler.Kind.ACCOUNT, "LIVE");
+
+        assertEquals("ok", result);
+        assertEquals(2, attempts.get());
+    }
+
+    @Test
+    void doesNotRetryWhenCallingThreadIsInterrupted() {
+        Thread.currentThread().interrupt();
+        try {
+            assertFalse(BinanceGatewayAdapter.isTransientNetworkFailure(
+                new java.io.InterruptedIOException("timeout")));
+        } finally {
+            Thread.interrupted();
+        }
     }
 
     @Test

@@ -25,11 +25,31 @@ import java.math.BigDecimal;
  * @param notional           信号价格计算的名义金额，不作为 MARKET 订单价格发送
  * @param validUntil         信号有效期；运行时传入行情新鲜度截止时间
  * @param safety             本次执行安全检查快照
+ * @param computeEpoch       独立策略实例持有的原始 COMPUTE 租约代次；为空时沿用旧 TRADE-only 路径
  */
 public record OpenPositionCommand(Long credentialId, Long strategyId, Long strategyInstanceId, ExchangeGateway.Credential credential, String symbol, String side, String type,
                                   BigDecimal quantity, BigDecimal price, String positionSide, String idempotencyKey, String runMode, ExchangeGateway.SymbolRule symbolRule,
                                   Integer leverage, String marginMode, ExecutionSafetyContext safety, BigDecimal notional, java.time.Instant validUntil,
-                                  java.time.Instant signalEventTime) {
+                                  java.time.Instant signalEventTime, Long credentialRuntimeVersion, Long computeEpoch) {
+    /**
+     * 兼容原有完整命令构造方式。
+     */
+    public OpenPositionCommand(Long credentialId, Long strategyId, Long strategyInstanceId, ExchangeGateway.Credential credential, String symbol, String side, String type,
+                               BigDecimal quantity, BigDecimal price, String positionSide, String idempotencyKey, String runMode, ExchangeGateway.SymbolRule symbolRule,
+                               Integer leverage, String marginMode, ExecutionSafetyContext safety, BigDecimal notional, java.time.Instant validUntil,
+                               java.time.Instant signalEventTime, Long credentialRuntimeVersion) {
+        this(credentialId, strategyId, strategyInstanceId, credential, symbol, side, type, quantity, price, positionSide, idempotencyKey, runMode, symbolRule, leverage,
+            marginMode, safety, notional, validUntil, signalEventTime, credentialRuntimeVersion, null);
+    }
+
+    public OpenPositionCommand(Long credentialId, Long strategyId, Long strategyInstanceId, ExchangeGateway.Credential credential, String symbol, String side, String type,
+                               BigDecimal quantity, BigDecimal price, String positionSide, String idempotencyKey, String runMode, ExchangeGateway.SymbolRule symbolRule,
+                               Integer leverage, String marginMode, ExecutionSafetyContext safety, BigDecimal notional, java.time.Instant validUntil,
+                               java.time.Instant signalEventTime) {
+        this(credentialId, strategyId, strategyInstanceId, credential, symbol, side, type, quantity, price, positionSide, idempotencyKey, runMode, symbolRule, leverage,
+            marginMode, safety, notional, validUntil, signalEventTime, null, null);
+    }
+
     /**
      * 保留已有命令构造方式；事件时间仅用于诊断，不重新生成行情时间。
      */
@@ -37,7 +57,7 @@ public record OpenPositionCommand(Long credentialId, Long strategyId, Long strat
                                BigDecimal quantity, BigDecimal price, String positionSide, String idempotencyKey, String runMode, ExchangeGateway.SymbolRule symbolRule,
                                Integer leverage, String marginMode, ExecutionSafetyContext safety, BigDecimal notional, java.time.Instant validUntil) {
         this(credentialId, strategyId, strategyInstanceId, credential, symbol, side, type, quantity, price, positionSide, idempotencyKey, runMode, symbolRule, leverage,
-            marginMode, safety, notional, validUntil, null);
+            marginMode, safety, notional, validUntil, null, null);
     }
 
     /**

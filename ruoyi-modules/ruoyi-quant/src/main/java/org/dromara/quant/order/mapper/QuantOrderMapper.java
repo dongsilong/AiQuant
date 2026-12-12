@@ -9,10 +9,28 @@ import org.dromara.quant.order.domain.QuantOrder;
  */
 public interface QuantOrderMapper extends BaseMapperPlus<QuantOrder, QuantOrder> {
 
+    /** Lock one exact exchange order fact inside the caller transaction. */
+    @org.apache.ibatis.annotations.Select("""
+        SELECT * FROM quant_order
+        WHERE credential_id = #{credentialId}
+          AND symbol = #{symbol}
+          AND exchange_order_id = #{exchangeOrderId}
+        FOR UPDATE
+        """)
+    QuantOrder findByExchangeOrderForUpdate(@Param("credentialId") Long credentialId,
+                                            @Param("symbol") String symbol,
+                                            @Param("exchangeOrderId") Long exchangeOrderId);
+
+    /** Read-only comparison of order fill quantities with the exact credential/symbol history coverage interval. */
+    java.util.Map<String, Object> auditExecutedFillCoverage(@Param("credentialId") Long credentialId);
+
     /** Distinct symbols already known to this credential, including symbols whose positions are now closed. */
     java.util.List<String> selectHistoricalSymbolsByCredential(@Param("credentialId") Long credentialId);
 
-    int claimPostFillBalanceSnapshot(@Param("id") Long id, @Param("requestedAt") java.time.LocalDateTime requestedAt);
+    /** Read-only comparison of persisted cumulative order fills against account trade rows. */
+    java.util.Map<String, Object> auditExecutedFillQuantities(@Param("credentialId") Long credentialId);
+
+    int claimPostFillBalanceSnapshot(@Param("id") Long id, @Param("requestedAt") java.time.LocalDateTime requestedAt, @Param("fillTime") java.time.LocalDateTime fillTime);
 
     int savePostFillBalanceSnapshot(@Param("id") Long id, @Param("balance") java.math.BigDecimal balance, @Param("observedAt") java.time.LocalDateTime observedAt);
 

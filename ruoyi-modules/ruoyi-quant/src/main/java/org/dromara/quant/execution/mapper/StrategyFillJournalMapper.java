@@ -12,6 +12,9 @@ public interface StrategyFillJournalMapper {
 
     StrategyFillJournalRecord selectByKey(@Param("credentialId") Long credentialId, @Param("symbol") String symbol, @Param("tradeId") Long tradeId);
 
+    /** Current/locking read for duplicate-key recovery under MySQL REPEATABLE READ. */
+    StrategyFillJournalRecord selectByKeyForUpdate(@Param("credentialId") Long credentialId, @Param("symbol") String symbol, @Param("tradeId") Long tradeId);
+
     int insertRaw(StrategyFillJournalRecord record);
 
     /** Fill previously unknown fields only when all known facts still match. */
@@ -24,4 +27,6 @@ public interface StrategyFillJournalMapper {
     List<StrategyFillJournalRecord> selectUnresolved(@Param("credentialId") Long credentialId, @Param("symbol") String symbol, @Param("limit") int limit);
 
     long countUnresolved(@Param("credentialId") Long credentialId);
+
+    long countUnresolvedBySymbol(@Param("credentialId") Long credentialId, @Param("symbol") String symbol);
 }

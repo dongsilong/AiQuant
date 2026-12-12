@@ -1,14 +1,18 @@
 package org.dromara.quant.execution;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import lombok.RequiredArgsConstructor;
+import org.dromara.quant.account.domain.QuantTrade;
+import org.dromara.quant.account.mapper.QuantTradeMapper;
 import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.execution.mapper.StrategyFillJournalMapper;
 import org.dromara.quant.order.domain.QuantOrder;
 import org.dromara.quant.order.mapper.QuantOrderMapper;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -16,8 +20,10 @@ import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.Objects;
 
 /**
@@ -36,8 +42,10 @@ public class StrategyFillJournalService {
     private final StrategyFillJournalMapper journal;
     private final StrategyFillAllocationService allocations;
     private final QuantOrderMapper orders;
+    private final QuantTradeMapper trades;
 
-    /** Persist the immutable exchange fact, then attempt exact strategy attribution. */
+    /** Persist the immutable exchange fact, then atomically complete all three attribution ledgers. */
+    @Transactional(rollbackFor = Exception.class)
     public String attribute(ExchangeGateway.TradeSnapshot fill, QuantOrder order, Long credentialId) {
         StrategyFillJournalRecord record = capture(fill, credentialId);
         if (record.getAttributionStatus() != null && CONFLICT.equals(record.getAttributionStatus())) {
@@ -50,17 +58,70 @@ public class StrategyFillJournalService {
             }
             return updateStatus(record, WAITING_ORDER, "未找到具有明确策略实例归属的本地订单");
         }
+        QuantTrade trade = trades.selectOne(new LambdaQueryWrapper<QuantTrade>()
+            .eq(QuantTrade::getCredentialId, credentialId)
+            .eq(QuantTrade::getSymbol, record.getSymbol())
+            .eq(QuantTrade::getExchangeTradeId, record.getExchangeTradeId()));
+        if (trade != null && !mainTradeFactsMatch(trade, record)) {
+            return updateStatus(record, CONFLICT, "主成交账本与原始成交事实不一致，禁止写入策略分配");
+        }
+        if (trade != null && (trade.getStrategyId() != null || trade.getStrategyInstanceId() != null)
+            && (!Objects.equals(trade.getStrategyId(), order.getStrategyId())
+                || !Objects.equals(trade.getStrategyInstanceId(), order.getStrategyInstanceId()))) {
+            return updateStatus(record, CONFLICT, "主成交账本已有不同或不完整的策略归属，禁止覆盖");
+        }
         try {
             allocations.allocate(fill, order, credentialId);
-            return updateStatus(record, ATTRIBUTED, null);
+        } catch (StrategyFillConflictException conflict) {
+            String message = safeReason(conflict.getMessage());
+            if (message == null) {
+                message = "成交事实或策略订单意图冲突，需要人工核验";
+            }
+            return updateStatus(record, CONFLICT, message);
         } catch (IllegalStateException incomplete) {
             String message = safeReason(incomplete.getMessage());
             if (message == null) {
-                message = "成交归属校验未通过";
+                message = "成交归属事实尚不完整";
             }
-            String status = message.contains("与新事实冲突") ? CONFLICT : PENDING_FACTS;
-            return updateStatus(record, status, message);
+            return updateStatus(record, PENDING_FACTS, message);
         }
+        if (trade != null && trade.getStrategyId() == null) {
+            int updated = trades.update(null, new LambdaUpdateWrapper<QuantTrade>()
+                .eq(QuantTrade::getCredentialId, credentialId)
+                .eq(QuantTrade::getSymbol, record.getSymbol())
+                .eq(QuantTrade::getExchangeTradeId, record.getExchangeTradeId())
+                .isNull(QuantTrade::getStrategyId)
+                .isNull(QuantTrade::getStrategyInstanceId)
+                .set(QuantTrade::getStrategyId, order.getStrategyId())
+                .set(QuantTrade::getStrategyInstanceId, order.getStrategyInstanceId()));
+            if (updated != 1) {
+                QuantTrade current = trades.selectOne(new LambdaQueryWrapper<QuantTrade>()
+                    .eq(QuantTrade::getCredentialId, credentialId)
+                    .eq(QuantTrade::getSymbol, record.getSymbol())
+                    .eq(QuantTrade::getExchangeTradeId, record.getExchangeTradeId()));
+                if (current == null || !Objects.equals(current.getStrategyId(), order.getStrategyId())
+                    || !Objects.equals(current.getStrategyInstanceId(), order.getStrategyInstanceId())) {
+                    throw new IllegalStateException("策略成交分配已写入，但主成交账本归属 CAS 回填失败");
+                }
+            }
+        }
+        return updateStatus(record, ATTRIBUTED, null);
+    }
+
+    /**
+     * Enrich and retry only a previously captured fill. This avoids creating raw-journal
+     * rows for every complete TESTNET fill while allowing a later complete replay to
+     * resolve an earlier incomplete observation.
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public String attributeIfPresent(ExchangeGateway.TradeSnapshot fill, QuantOrder order, Long credentialId) {
+        if (fill == null || fill.symbol() == null || fill.symbol().isBlank() || fill.tradeId() == null || fill.tradeId() <= 0
+            || credentialId == null || credentialId <= 0) {
+            throw new IllegalArgumentException("Valid exchange fill identity required");
+        }
+        StrategyFillJournalRecord existing = journal.selectByKey(
+            credentialId, fill.symbol().trim().toUpperCase(Locale.ROOT), fill.tradeId());
+        return existing == null ? null : attribute(fill, order, credentialId);
     }
 
     /**
@@ -79,18 +140,99 @@ public class StrategyFillJournalService {
     }
 
     /** Retry durable unresolved fills after their exact local order may have become available. */
+    @Transactional(rollbackFor = Exception.class)
     public int retryPending(Long credentialId) {
+        return retryPendingWithChanges(credentialId).attributedCount();
+    }
+
+    /**
+     * Retry pending fills and return the exact symbols whose projection source facts changed.
+     * Callers must persist the dirty markers in the same transaction as this method.
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public RetryResult retryPendingWithChanges(Long credentialId) {
         List<StrategyFillJournalRecord> pending = journal.selectPending(credentialId, RETRY_BATCH_SIZE);
         int attributed = 0;
+        Set<String> dirtySymbols = new LinkedHashSet<>();
         for (StrategyFillJournalRecord record : pending) {
             QuantOrder order = record.getExchangeOrderId() == null ? null : orders.selectOne(new LambdaQueryWrapper<QuantOrder>().eq(QuantOrder::getCredentialId, credentialId)
                 .eq(QuantOrder::getSymbol, record.getSymbol()).eq(QuantOrder::getExchangeOrderId, record.getExchangeOrderId()));
+            if (order == null || order.getStrategyId() == null || order.getStrategyInstanceId() == null) {
+                String status = attribute(toSnapshot(record), order, credentialId);
+                StrategyFillJournalRecord current = journal.selectByKey(credentialId, record.getSymbol(), record.getExchangeTradeId());
+                if (CONFLICT.equals(status) || projectionFactsChanged(record, current)) {
+                    dirtySymbols.add(record.getSymbol());
+                }
+                continue;
+            }
+            QuantTrade trade = trades.selectOne(new LambdaQueryWrapper<QuantTrade>().eq(QuantTrade::getCredentialId, credentialId)
+                .eq(QuantTrade::getSymbol, record.getSymbol()).eq(QuantTrade::getExchangeTradeId, record.getExchangeTradeId()));
+            if (trade == null) {
+                continue;
+            }
+            if (!mainTradeFactsMatch(trade, record)) {
+                updateStatus(record, CONFLICT, "主成交账本与待归属原始成交事实不一致，禁止补写策略归属");
+                dirtySymbols.add(record.getSymbol());
+                continue;
+            }
+            if ((trade.getStrategyId() != null || trade.getStrategyInstanceId() != null)
+                && (!Objects.equals(trade.getStrategyId(), order.getStrategyId())
+                    || !Objects.equals(trade.getStrategyInstanceId(), order.getStrategyInstanceId()))) {
+                updateStatus(record, CONFLICT, "主成交账本已有不同或不完整的策略归属，禁止覆盖");
+                dirtySymbols.add(record.getSymbol());
+                continue;
+            }
             String status = attribute(toSnapshot(record), order, credentialId);
             if (ATTRIBUTED.equals(status)) {
+                // attribute() commits allocation, main-ledger ownership and journal status atomically.
                 attributed++;
+                dirtySymbols.add(record.getSymbol());
+            } else if (CONFLICT.equals(status)) {
+                dirtySymbols.add(record.getSymbol());
+            } else {
+                StrategyFillJournalRecord current = journal.selectByKey(credentialId, record.getSymbol(), record.getExchangeTradeId());
+                if (projectionFactsChanged(record, current)) {
+                    dirtySymbols.add(record.getSymbol());
+                }
             }
         }
-        return attributed;
+        return new RetryResult(attributed, Set.copyOf(dirtySymbols));
+    }
+
+    private static boolean projectionFactsChanged(StrategyFillJournalRecord before, StrategyFillJournalRecord after) {
+        return after != null && (!Objects.equals(before.getPositionSide(), after.getPositionSide())
+            || !Objects.equals(before.getCommission(), after.getCommission())
+            || !Objects.equals(before.getCommissionAsset(), after.getCommissionAsset())
+            || !Objects.equals(before.getRealizedPnl(), after.getRealizedPnl()));
+    }
+
+    public record RetryResult(int attributedCount, Set<String> dirtySymbols) {
+    }
+
+    private static boolean mainTradeFactsMatch(QuantTrade trade, StrategyFillJournalRecord record) {
+        if (!Objects.equals(trade.getCredentialId(), record.getCredentialId())
+            || !Objects.equals(trade.getExchangeTradeId(), record.getExchangeTradeId())
+            || !Objects.equals(trade.getExchangeOrderId(), record.getExchangeOrderId())
+            || !equalText(trade.getSymbol(), record.getSymbol())
+            || !equalText(trade.getSide(), record.getSide())
+            || !equalText(trade.getPositionSide(), record.getPositionSide())
+            || !equalDecimal(trade.getQuantity(), record.getQuantity())
+            || !equalDecimal(trade.getPrice(), record.getPrice())
+            || !equalDecimal(trade.getCommission(), record.getCommission())
+            || !equalText(trade.getCommissionAsset(), record.getCommissionAsset())
+            || !equalDecimal(trade.getRealizedPnl(), record.getRealizedPnl())
+            || trade.getTradeTime() == null || record.getTradeTime() == null) {
+            return false;
+        }
+        LocalDateTime persistedTime = record.getTradeTime().truncatedTo(ChronoUnit.SECONDS);
+        if (record.getTradeTime().getNano() >= 500_000_000) {
+            persistedTime = persistedTime.plusSeconds(1);
+        }
+        return trade.getTradeTime().truncatedTo(ChronoUnit.SECONDS).equals(persistedTime);
+    }
+
+    private static boolean equalText(String left, String right) {
+        return left == null || right == null ? left == null && right == null : left.equalsIgnoreCase(right);
     }
 
     /** List persisted fills that still need attribution review. */
@@ -111,6 +253,14 @@ public class StrategyFillJournalService {
         return journal.countUnresolved(credentialId);
     }
 
+    /** Count unresolved raw fills in one account-symbol scope without loading or mutating journal rows. */
+    public long countUnresolved(Long credentialId, String symbol) {
+        if (credentialId == null || credentialId <= 0 || symbol == null || symbol.isBlank()) {
+            throw new IllegalArgumentException("统计未归属成交必须指定有效账户和交易对");
+        }
+        return journal.countUnresolvedBySymbol(credentialId, symbol.trim().toUpperCase(Locale.ROOT));
+    }
+
     private StrategyFillJournalRecord capture(ExchangeGateway.TradeSnapshot fill, Long credentialId) {
         if (fill == null || credentialId == null || credentialId <= 0 || fill.symbol() == null || fill.symbol().isBlank() || fill.tradeId() == null || fill.tradeId() <= 0) {
             throw new IllegalStateException("缺少账户、交易对或交易所成交 ID，无法持久化原始成交");
@@ -118,21 +268,7 @@ public class StrategyFillJournalService {
         String symbol = fill.symbol().trim().toUpperCase(Locale.ROOT);
         StrategyFillJournalRecord existing = journal.selectByKey(credentialId, symbol, fill.tradeId());
         if (existing != null) {
-            List<String> conflicts = conflictingFields(existing, fill, credentialId, symbol);
-            if (!conflicts.isEmpty()) {
-                updateStatus(existing, CONFLICT, "同一成交 ID 对应的 Binance 原始成交字段发生冲突，保留首次事实; conflictingFields=" + String.join(",", conflicts));
-                existing.setAttributionStatus(CONFLICT);
-                return existing;
-            }
-            // Early WebSocket/history snapshots can omit commission, realized PnL, or other
-            // money facts. A later authenticated REST replay may fill those unknown fields,
-            // but may never overwrite a previously persisted non-null exchange fact.
-            StrategyFillJournalRecord incoming = fromSnapshot(fill, credentialId, symbol);
-            incoming.setId(existing.getId());
-            if (journal.enrichMissingFacts(incoming) > 0) {
-                existing = journal.selectByKey(credentialId, symbol, fill.tradeId());
-            }
-            return existing;
+            return enrichExisting(existing, fill, credentialId, symbol);
         }
         StrategyFillJournalRecord record = fromSnapshot(fill, credentialId, symbol);
         record.setId(IdWorker.getId());
@@ -143,17 +279,54 @@ public class StrategyFillJournalService {
             record.setAttributionStatus("CAPTURED");
             return record;
         } catch (DuplicateKeyException race) {
-            existing = journal.selectByKey(credentialId, symbol, fill.tradeId());
+            existing = journal.selectByKeyForUpdate(credentialId, symbol, fill.tradeId());
             if (existing == null) {
                 throw race;
             }
-            List<String> conflicts = conflictingFields(existing, fill, credentialId, symbol);
-            if (!conflicts.isEmpty()) {
-                updateStatus(existing, CONFLICT, "同一成交 ID 对应的 Binance 原始成交字段发生冲突，保留首次事实; conflictingFields=" + String.join(",", conflicts));
-                existing.setAttributionStatus(CONFLICT);
-            }
+            return enrichExisting(existing, fill, credentialId, symbol);
+        }
+    }
+
+    /**
+     * Fill only previously unknown raw facts and re-read after the guarded update.
+     * The same path is used for an ordinary replay and a duplicate-insert race.
+     */
+    private StrategyFillJournalRecord enrichExisting(StrategyFillJournalRecord existing, ExchangeGateway.TradeSnapshot fill,
+                                                      Long credentialId, String symbol) {
+        List<String> conflicts = conflictingFields(existing, fill, credentialId, symbol);
+        if (!conflicts.isEmpty()) {
+            updateStatus(existing, CONFLICT, "同一成交 ID 对应的 Binance 原始成交字段发生冲突，保留首次事实; conflictingFields=" + String.join(",", conflicts));
+            existing.setAttributionStatus(CONFLICT);
             return existing;
         }
+        if (!hasMissingFacts(existing, fill)) {
+            return existing;
+        }
+        StrategyFillJournalRecord incoming = fromSnapshot(fill, credentialId, symbol);
+        incoming.setId(existing.getId());
+        journal.enrichMissingFacts(incoming);
+        existing = journal.selectByKeyForUpdate(credentialId, symbol, fill.tradeId());
+        if (existing == null) {
+            throw new IllegalStateException("成交原始事实在补齐期间消失，等待重新对账");
+        }
+        conflicts = conflictingFields(existing, fill, credentialId, symbol);
+        if (!conflicts.isEmpty()) {
+            updateStatus(existing, CONFLICT, "同一成交 ID 对应的 Binance 原始成交字段发生冲突，保留首次事实; conflictingFields=" + String.join(",", conflicts));
+            existing.setAttributionStatus(CONFLICT);
+        }
+        return existing;
+    }
+
+    private static boolean hasMissingFacts(StrategyFillJournalRecord record, ExchangeGateway.TradeSnapshot fill) {
+        return record.getExchangeOrderId() == null && fill.orderId() != null
+            || record.getSide() == null && fill.side() != null
+            || record.getPositionSide() == null && fill.positionSide() != null
+            || record.getQuantity() == null && fill.quantity() != null
+            || record.getPrice() == null && fill.price() != null
+            || record.getCommission() == null && fill.commission() != null
+            || record.getCommissionAsset() == null && fill.commissionAsset() != null
+            || record.getRealizedPnl() == null && fill.realizedPnl() != null
+            || record.getTradeTime() == null && fill.time() != null;
     }
 
     private String updateStatus(StrategyFillJournalRecord record, String status, String reason) {

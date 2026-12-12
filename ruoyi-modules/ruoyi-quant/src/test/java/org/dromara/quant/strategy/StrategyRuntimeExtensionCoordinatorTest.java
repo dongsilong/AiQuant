@@ -1,0 +1,121 @@
+package org.dromara.quant.strategy;
+
+import org.dromara.quant.strategy.domain.QuantStrategy;
+import org.dromara.quant.strategy.domain.QuantStrategyInstance;
+import org.junit.jupiter.api.Test;
+
+import java.util.List;
+import java.util.Map;
+
+import static org.mockito.Mockito.*;
+
+@org.junit.jupiter.api.Tag("dev")
+class StrategyRuntimeExtensionCoordinatorTest {
+
+    @Test
+    void recoveryHookDelegatesToOwningExtensionBeforeAdmission() {
+        StrategyRuntimeExtension extension = mock(StrategyRuntimeExtension.class);
+        when(extension.descriptor()).thenReturn(new StrategyDescriptor("test_extension", "1", "test"));
+        StrategyRuntimeExtensionCoordinator coordinator =
+            new StrategyRuntimeExtensionCoordinator(new StrategyPluginRegistry(List.of(extension)));
+        clearInvocations(extension);
+        QuantStrategyInstance instance = new QuantStrategyInstance();
+        instance.setId(10L);
+        QuantStrategy strategy = new QuantStrategy();
+        Map<String, Object> params = Map.of("threshold", 45);
+
+        coordinator.recoverBeforeAdmission(extension, instance, strategy, params);
+
+        verify(extension).recoverBeforeAdmission(instance, strategy, params);
+        verifyNoMoreInteractions(extension);
+    }
+
+    @Test
+    void managedPositionReconciliationIsScopedToActiveInstancesAndIsolatesFailures() {
+        StrategyRuntimeExtension failing = mock(StrategyRuntimeExtension.class);
+        StrategyRuntimeExtension healthy = mock(StrategyRuntimeExtension.class);
+        when(failing.descriptor()).thenReturn(new StrategyDescriptor("failing_extension", "1", "test"));
+        when(healthy.descriptor()).thenReturn(new StrategyDescriptor("healthy_extension", "1", "test"));
+        when(failing.supportsPositionManagement()).thenReturn(true);
+        when(healthy.supportsPositionManagement()).thenReturn(true);
+        when(failing.ensureRuntime(any(), any(), anyMap(), any(), any())).thenReturn(true);
+        when(healthy.ensureRuntime(any(), any(), anyMap(), any(), any())).thenReturn(true);
+        doThrow(new IllegalStateException("test failure")).when(failing).reconcileManagedPositions(10L);
+        StrategyRuntimeExtensionCoordinator coordinator =
+            new StrategyRuntimeExtensionCoordinator(new StrategyPluginRegistry(List.of(failing, healthy)));
+        QuantStrategyInstance failedInstance = new QuantStrategyInstance();
+        failedInstance.setId(10L);
+        QuantStrategyInstance secondFailedExtensionInstance = new QuantStrategyInstance();
+        secondFailedExtensionInstance.setId(11L);
+        QuantStrategyInstance healthyInstance = new QuantStrategyInstance();
+        healthyInstance.setId(20L);
+        QuantStrategy strategy = new QuantStrategy();
+        StrategyRuntimeExtension.RuntimeAdmission managementOnly =
+            new StrategyRuntimeExtension.RuntimeAdmission(false, true);
+
+        coordinator.ensureRuntime(failing, failedInstance, strategy, Map.of(), managementOnly);
+        coordinator.ensureRuntime(failing, secondFailedExtensionInstance, strategy, Map.of(), managementOnly);
+        coordinator.ensureRuntime(healthy, healthyInstance, strategy, Map.of(), managementOnly);
+        coordinator.reconcileManagedPositions();
+
+        verify(failing).reconcileManagedPositions(10L);
+        verify(failing).reconcileManagedPositions(11L);
+        verify(healthy).reconcileManagedPositions(20L);
+    }
+
+    @Test
+    void stoppingInstanceRetainsContextWhilePersistentPositionFactsRemain() {
+        StrategyRuntimeExtension extension = mock(StrategyRuntimeExtension.class);
+        when(extension.descriptor()).thenReturn(new StrategyDescriptor("test_extension", "1", "test"));
+        when(extension.supportsPositionManagement()).thenReturn(true);
+        when(extension.ensureRuntime(any(), any(), anyMap(), any(), any())).thenReturn(true);
+        when(extension.unresolvedInstanceIds()).thenReturn(java.util.Set.of(10L));
+        StrategyRuntimeExtensionCoordinator coordinator =
+            new StrategyRuntimeExtensionCoordinator(new StrategyPluginRegistry(List.of(extension)));
+        QuantStrategyInstance instance = new QuantStrategyInstance();
+        instance.setId(10L);
+
+        coordinator.ensureRuntime(extension, instance, new QuantStrategy(), Map.of(),
+            new StrategyRuntimeExtension.RuntimeAdmission(false, true));
+        coordinator.stopInstance(10L);
+
+        verify(extension).stopInstance(10L);
+        org.junit.jupiter.api.Assertions.assertTrue(coordinator.hasRuntimeContext(extension, 10L));
+        coordinator.reconcileManagedPositions();
+        verify(extension).reconcileManagedPositions(10L);
+    }
+
+    @Test
+    void stoppingInstanceReleasesContextAfterPersistentPositionFactsAreResolved() {
+        StrategyRuntimeExtension extension = mock(StrategyRuntimeExtension.class);
+        when(extension.descriptor()).thenReturn(new StrategyDescriptor("test_extension", "1", "test"));
+        when(extension.supportsPositionManagement()).thenReturn(true);
+        when(extension.ensureRuntime(any(), any(), anyMap(), any(), any())).thenReturn(true);
+        when(extension.unresolvedInstanceIds()).thenReturn(java.util.Set.of());
+        StrategyRuntimeExtensionCoordinator coordinator =
+            new StrategyRuntimeExtensionCoordinator(new StrategyPluginRegistry(List.of(extension)));
+        QuantStrategyInstance instance = new QuantStrategyInstance();
+        instance.setId(10L);
+
+        coordinator.ensureRuntime(extension, instance, new QuantStrategy(), Map.of(),
+            new StrategyRuntimeExtension.RuntimeAdmission(false, true));
+        coordinator.stopInstance(10L);
+
+        verify(extension).stopInstance(10L);
+        org.junit.jupiter.api.Assertions.assertFalse(coordinator.hasRuntimeContext(extension, 10L));
+    }
+
+    @Test
+    void recoveryHookRejectsInvalidInstanceBeforeCallingExtension() {
+        StrategyRuntimeExtension extension = mock(StrategyRuntimeExtension.class);
+        when(extension.descriptor()).thenReturn(new StrategyDescriptor("test_extension", "1", "test"));
+        StrategyRuntimeExtensionCoordinator coordinator =
+            new StrategyRuntimeExtensionCoordinator(new StrategyPluginRegistry(List.of(extension)));
+
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+            () -> coordinator.recoverBeforeAdmission(extension, new QuantStrategyInstance(),
+                new QuantStrategy(), Map.of()));
+
+        verify(extension, never()).recoverBeforeAdmission(any(), any(), any());
+    }
+}

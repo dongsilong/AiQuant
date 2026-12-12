@@ -39,6 +39,223 @@ class OpenCapacityServiceTest {
             null);
     }
 
+    private static OpenPositionCommand shortCommand(Long credential, Long strategy, Long instance, String symbol, String id, String mode) {
+        return new OpenPositionCommand(credential, strategy, instance, null, symbol, "SELL", "MARKET", BigDecimal.ONE, BigDecimal.TEN, "SHORT", id, mode, null, 1,
+            "ISOLATED", null);
+    }
+
+    private static org.dromara.quant.execution.TradingPreparationService.Prepared prepared(boolean hedgeMode) {
+        return new org.dromara.quant.execution.TradingPreparationService.Prepared(new ExchangeGateway.PositionMode(hedgeMode),
+            new ExchangeGateway.SymbolRule("BTCUSDT", "USDT", 2, 3, new BigDecimal("0.01"), new BigDecimal("0.001"), new BigDecimal("0.001"),
+                BigDecimal.ONE, "TRADING"), System.nanoTime() + TimeUnit.SECONDS.toNanos(30));
+    }
+
+    private static OpenPositionCommand longCommand(Long credential, Long strategy, Long instance, String symbol, String id, String mode) {
+        return new OpenPositionCommand(credential, strategy, instance, null, symbol, "BUY", "MARKET", BigDecimal.ONE, BigDecimal.TEN, "LONG", id, mode, null, 1,
+            "ISOLATED", null);
+    }
+
+    @Test
+    void dualHedgeReservesBothLegsAndTheirCombinedMarginInOneTransaction() {
+        Fixture f = fixture(2, 2);
+
+        f.first.reserveBoth(longCommand(1L, 10L, 100L, "BTCUSDT", "dual-long", "TESTNET"), new BigDecimal("400"),
+            shortCommand(1L, 10L, 100L, "BTCUSDT", "dual-short", "TESTNET"), new BigDecimal("400"),
+            List.of(), balance(1L, "1000", Set.of()), prepared(true));
+        f.first.reserveBoth(longCommand(1L, 10L, 100L, "BTCUSDT", "dual-long", "TESTNET"), new BigDecimal("400"),
+            shortCommand(1L, 10L, 100L, "BTCUSDT", "dual-short", "TESTNET"), new BigDecimal("400"),
+            List.of(), balance(1L, "1000", Set.of()), prepared(true));
+
+        assertEquals(2, f.jdbc.queryForObject("SELECT COUNT(*) FROM quant_open_capacity WHERE status='RESERVED'", Integer.class));
+        assertEquals(new BigDecimal("800.0000000000000000"),
+            f.jdbc.queryForObject("SELECT SUM(reserved_margin) FROM quant_open_capacity WHERE status='RESERVED'", BigDecimal.class));
+        assertEquals("LONG", f.jdbc.queryForObject("SELECT position_side FROM quant_open_capacity WHERE idempotency_key='dual-long'", String.class));
+        assertEquals("SHORT", f.jdbc.queryForObject("SELECT position_side FROM quant_open_capacity WHERE idempotency_key='dual-short'", String.class));
+    }
+
+    @Test
+    void dualHedgeReservationJoinsCallingTransactionAndRollsBackWithIt() {
+        Fixture f = fixture(2, 2);
+        var outer = new org.springframework.transaction.support.TransactionTemplate(
+            new DataSourceTransactionManager(Objects.requireNonNull(f.jdbc.getDataSource())));
+
+        outer.executeWithoutResult(status -> {
+            f.first.reserveBoth(longCommand(1L, 10L, 100L, "BTCUSDT", "dual-long", "TESTNET"), BigDecimal.TEN,
+                shortCommand(1L, 10L, 100L, "BTCUSDT", "dual-short", "TESTNET"), BigDecimal.TEN,
+                List.of(), balance(1L, "1000", Set.of()), prepared(true));
+            status.setRollbackOnly();
+        });
+
+        assertEquals(0, f.jdbc.queryForObject("SELECT COUNT(*) FROM quant_open_capacity", Integer.class));
+    }
+
+    @Test
+    void openingCoordinatorRollsBackBothReservationsWhenRoundCasFails() {
+        Fixture f = fixture(2, 2);
+        var round = new org.dromara.quant.strategy.hedge.domain.QuantStrategyHedgeRound();
+        round.setId(9L);
+        round.setCredentialId(1L);
+        round.setStrategyId(10L);
+        round.setInstanceId(100L);
+        round.setSymbol("BTCUSDT");
+        round.setStatus("SIGNAL_READY");
+        round.setLongLegStatus("NOT_STARTED");
+        round.setShortLegStatus("NOT_STARTED");
+        round.setLongIdempotencyKey("dual-long");
+        round.setShortIdempotencyKey("dual-short");
+        round.setLongClientOrderId("dual-long");
+        round.setShortClientOrderId("dual-short");
+        round.setVersion(4);
+        round.setReferencePrice(BigDecimal.TEN);
+        round.setLeverage(1);
+        round.setTargetMarginPerLeg(BigDecimal.TEN);
+        round.setStrategyParamsSnapshot("{}");
+
+        var roundService = mock(org.dromara.quant.strategy.hedge.service.QuantStrategyHedgeRoundService.class);
+        org.mockito.Mockito.when(roundService.findByIdForUpdate(9L)).thenReturn(round);
+        org.mockito.Mockito.doThrow(new org.dromara.quant.strategy.hedge.service.QuantStrategyHedgeRoundService.RoundConflictException(9L))
+            .when(roundService).beginOpeningDispatch(9L, 4);
+        var positionStates = mock(org.dromara.quant.runtime.service.StrategyPositionStateService.class);
+        var coordinator = new org.dromara.quant.strategy.hedge.service.QuantStrategyHedgeOpeningCoordinator(f.first, mock(org.dromara.quant.execution.ExecutionRecordService.class), roundService, positionStates);
+        var outer = new org.springframework.transaction.support.TransactionTemplate(
+            new DataSourceTransactionManager(Objects.requireNonNull(f.jdbc.getDataSource())));
+
+        assertThrows(org.dromara.quant.strategy.hedge.service.QuantStrategyHedgeRoundService.RoundConflictException.class,
+            () -> outer.executeWithoutResult(status -> coordinator.reserveAndBeginDispatch(9L, 4,
+                longCommand(1L, 10L, 100L, "BTCUSDT", "dual-long", "TESTNET"), BigDecimal.TEN,
+                shortCommand(1L, 10L, 100L, "BTCUSDT", "dual-short", "TESTNET"), BigDecimal.TEN,
+                List.of(), balance(1L, "1000", Set.of()), prepared(true))));
+
+        assertEquals(0, f.jdbc.queryForObject("SELECT COUNT(*) FROM quant_open_capacity", Integer.class));
+    }
+
+    @Test
+    void openingCoordinatorRollsBackCapacityWhenRealRoundCasRejectsDispatch() throws Exception {
+        Fixture f = fixture(2, 2);
+        var source = Objects.requireNonNull(f.jdbc.getDataSource());
+        f.jdbc.execute("""
+            CREATE TABLE quant_strategy_hedge_round (
+                id BIGINT PRIMARY KEY,
+                credential_id BIGINT NOT NULL,
+                strategy_id BIGINT NOT NULL,
+                instance_id BIGINT NOT NULL,
+                symbol VARCHAR(32) NOT NULL,
+                status VARCHAR(32) NOT NULL,
+                long_leg_status VARCHAR(32) NOT NULL,
+                short_leg_status VARCHAR(32) NOT NULL,
+                long_idempotency_key VARCHAR(160) NOT NULL,
+                short_idempotency_key VARCHAR(160) NOT NULL,
+                long_client_order_id VARCHAR(160) NOT NULL,
+                short_client_order_id VARCHAR(160) NOT NULL,
+                reference_price DECIMAL(20,8) NULL,
+                leverage INT NULL,
+                target_margin_per_leg DECIMAL(20,8) NULL,
+                strategy_params_snapshot JSON NULL,
+                long_order_id BIGINT NULL,
+                short_order_id BIGINT NULL,
+                long_position_id BIGINT NULL,
+                short_position_id BIGINT NULL,
+                version INT NOT NULL,
+                updated_at TIMESTAMP NULL
+            )
+            """);
+        f.jdbc.update("""
+            INSERT INTO quant_strategy_hedge_round
+                (id, credential_id, strategy_id, instance_id, symbol, status,
+                 long_leg_status, short_leg_status, long_idempotency_key, short_idempotency_key,
+                 long_client_order_id, short_client_order_id, reference_price, leverage,
+                 target_margin_per_leg, strategy_params_snapshot, long_order_id, version)
+            VALUES (9, 1, 10, 100, 'BTCUSDT', 'SIGNAL_READY',
+                    'NOT_STARTED', 'NOT_STARTED', 'dual-long', 'dual-short',
+                    'dual-long', 'dual-short', 10, 1, 10, JSON_OBJECT(), 999, 4)
+            """);
+
+        var configuration = new org.apache.ibatis.session.Configuration();
+        configuration.setMapUnderscoreToCamelCase(true);
+        configuration.addMapper(org.dromara.quant.strategy.hedge.mapper.QuantStrategyHedgeRoundMapper.class);
+        var factoryBean = new org.mybatis.spring.SqlSessionFactoryBean();
+        factoryBean.setDataSource(source);
+        factoryBean.setConfiguration(configuration);
+        var session = new org.mybatis.spring.SqlSessionTemplate(Objects.requireNonNull(factoryBean.getObject()));
+        var roundService = new org.dromara.quant.strategy.hedge.service.QuantStrategyHedgeRoundService(
+            session.getMapper(org.dromara.quant.strategy.hedge.mapper.QuantStrategyHedgeRoundMapper.class));
+        var positionStates = mock(org.dromara.quant.runtime.service.StrategyPositionStateService.class);
+        var coordinator = new org.dromara.quant.strategy.hedge.service.QuantStrategyHedgeOpeningCoordinator(f.first, mock(org.dromara.quant.execution.ExecutionRecordService.class), roundService, positionStates);
+        var outer = new org.springframework.transaction.support.TransactionTemplate(new DataSourceTransactionManager(source));
+
+        assertThrows(org.dromara.quant.strategy.hedge.service.QuantStrategyHedgeRoundService.RoundConflictException.class,
+            () -> outer.executeWithoutResult(status -> coordinator.reserveAndBeginDispatch(9L, 4,
+                longCommand(1L, 10L, 100L, "BTCUSDT", "dual-long", "TESTNET"), BigDecimal.TEN,
+                shortCommand(1L, 10L, 100L, "BTCUSDT", "dual-short", "TESTNET"), BigDecimal.TEN,
+                List.of(), balance(1L, "1000", Set.of()), prepared(true))));
+
+        assertEquals(0, f.jdbc.queryForObject("SELECT COUNT(*) FROM quant_open_capacity", Integer.class));
+        assertEquals("SIGNAL_READY", f.jdbc.queryForObject(
+            "SELECT status FROM quant_strategy_hedge_round WHERE id=9", String.class));
+        assertEquals(999L, f.jdbc.queryForObject(
+            "SELECT long_order_id FROM quant_strategy_hedge_round WHERE id=9", Long.class));
+    }
+
+    @Test
+    void dualHedgeRejectsInsufficientCombinedAccountSlotsWithoutPartialReservation() {
+        Fixture f = fixture(1, 2);
+
+        assertThrows(OpenCapacityService.CapacityBlockedException.class, () -> f.first.reserveBoth(
+            longCommand(1L, 10L, 100L, "BTCUSDT", "dual-long", "TESTNET"), BigDecimal.TEN,
+            shortCommand(1L, 10L, 100L, "BTCUSDT", "dual-short", "TESTNET"), BigDecimal.TEN,
+            List.of(), balance(1L, "1000", Set.of()), prepared(true)));
+
+        assertEquals(0, f.jdbc.queryForObject("SELECT COUNT(*) FROM quant_open_capacity", Integer.class));
+    }
+
+    @Test
+    void dualHedgeRejectsInsufficientCombinedMarginWithoutPartialReservation() {
+        Fixture f = fixture(2, 2);
+
+        assertThrows(OpenCapacityService.CapacityBlockedException.class, () -> f.first.reserveBoth(
+            longCommand(1L, 10L, 100L, "BTCUSDT", "dual-long", "TESTNET"), new BigDecimal("400"),
+            shortCommand(1L, 10L, 100L, "BTCUSDT", "dual-short", "TESTNET"), new BigDecimal("400"),
+            List.of(), balance(1L, "700", Set.of()), prepared(true)));
+
+        assertEquals(0, f.jdbc.queryForObject("SELECT COUNT(*) FROM quant_open_capacity", Integer.class));
+    }
+
+    @Test
+    void dualHedgeRepeatedReservationMustMatchPersistedIdentityAndMargin() {
+        Fixture f = fixture(2, 2);
+        f.first.reserveBoth(longCommand(1L, 10L, 100L, "BTCUSDT", "dual-long", "TESTNET"), new BigDecimal("400"),
+            shortCommand(1L, 10L, 100L, "BTCUSDT", "dual-short", "TESTNET"), new BigDecimal("400"),
+            List.of(), balance(1L, "1000", Set.of()), prepared(true));
+
+        assertThrows(OpenCapacityService.CapacityBlockedException.class, () -> f.second.reserveBoth(
+            longCommand(1L, 10L, 100L, "ETHUSDT", "dual-long", "TESTNET"), new BigDecimal("400"),
+            shortCommand(1L, 10L, 100L, "ETHUSDT", "dual-short", "TESTNET"), new BigDecimal("400"),
+            List.of(), balance(1L, "1000", Set.of()), prepared(true)));
+        assertThrows(OpenCapacityService.CapacityBlockedException.class, () -> f.second.reserveBoth(
+            longCommand(1L, 10L, 100L, "BTCUSDT", "dual-long", "TESTNET"), new BigDecimal("500"),
+            shortCommand(1L, 10L, 100L, "BTCUSDT", "dual-short", "TESTNET"), new BigDecimal("400"),
+            List.of(), balance(1L, "1000", Set.of()), prepared(true)));
+
+        assertEquals(2, f.jdbc.queryForObject("SELECT COUNT(*) FROM quant_open_capacity WHERE status='RESERVED'", Integer.class));
+    }
+
+    @Test
+    void dualHedgeRejectsPartialExistingReservationAndUnconfirmedHedgeMode() {
+        Fixture f = fixture(2, 2);
+        reserve(f.first, longCommand(1L, 10L, 100L, "BTCUSDT", "dual-long", "TESTNET"), BigDecimal.TEN, List.of());
+
+        assertThrows(OpenCapacityService.CapacityBlockedException.class, () -> f.second.reserveBoth(
+            longCommand(1L, 10L, 100L, "BTCUSDT", "dual-long", "TESTNET"), BigDecimal.TEN,
+            shortCommand(1L, 10L, 100L, "BTCUSDT", "dual-short", "TESTNET"), BigDecimal.TEN,
+            List.of(), balance(1L, "1000", Set.of()), prepared(true)));
+        assertEquals(1, f.jdbc.queryForObject("SELECT COUNT(*) FROM quant_open_capacity WHERE status='RESERVED'", Integer.class));
+
+        assertThrows(OpenCapacityService.CapacityBlockedException.class, () -> f.second.reserveBoth(
+            longCommand(1L, 10L, 100L, "BTCUSDT", "other-long", "TESTNET"), BigDecimal.TEN,
+            shortCommand(1L, 10L, 100L, "BTCUSDT", "other-short", "TESTNET"), BigDecimal.TEN,
+            List.of(), balance(1L, "1000", Set.of()), prepared(false)));
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"LIVE", "TESTNET"})
     void fiveConcurrentSymbolsAcrossTwoNodesOnlyAdmitOneForStrategy(String mode) throws Exception {
@@ -356,7 +573,7 @@ class OpenCapacityServiceTest {
         reserve(f.first, command(1L, 10L, 100L, "BTCUSDT", "old"), BigDecimal.TEN, List.of());
         f.jdbc.update("INSERT INTO quant_execution_record VALUES (1,'old','RECOVERED','FILLED')");
         f.jdbc.update("INSERT INTO quant_strategy_instance VALUES (100,10,1,1000)");
-        f.jdbc.update("INSERT INTO quant_strategy_position_state VALUES (100,'CLOSED',0,'LONG',DATEADD('SECOND',1,CURRENT_TIMESTAMP),NULL)");
+        f.jdbc.update("INSERT INTO quant_strategy_position_state (instance_id,status,position_qty,direction,updated_at,pending_action,recovery_required,unsafe_recovery) VALUES (100,'CLOSED',0,'LONG',TIMESTAMPADD(SECOND,1,CURRENT_TIMESTAMP),NULL,'0','0')");
         var candidate = command(1L, 10L, 101L, "ETHUSDT", "retry");
         assertDoesNotThrow(() -> f.second.requireCanReserve(candidate, BigDecimal.TEN, List.of(), balance(1L, "10", Set.of())));
         assertEquals("RESERVED", f.jdbc.queryForObject("SELECT status FROM quant_open_capacity WHERE idempotency_key='old'", String.class));
@@ -389,7 +606,7 @@ class OpenCapacityServiceTest {
         jdbc.execute("CREATE TABLE quant_strategy_symbol (id BIGINT, symbol_id BIGINT)");
         jdbc.execute("CREATE TABLE quant_symbol (id BIGINT, symbol VARCHAR(32))");
         jdbc.execute("CREATE TABLE quant_strategy_position_state (instance_id BIGINT, status VARCHAR(32), position_qty DECIMAL(30,16), direction VARCHAR(8), updated_at " +
-            "TIMESTAMP, pending_action VARCHAR(32))");
+            "TIMESTAMP, pending_action VARCHAR(32), recovery_required VARCHAR(1), unsafe_recovery VARCHAR(1))");
         jdbc.execute("CREATE TABLE quant_execution_record (credential_id BIGINT, idempotency_key VARCHAR(160), execution_status VARCHAR(16), exchange_order_status VARCHAR(32))");
         jdbc.execute("CREATE TABLE quant_open_capacity (credential_id BIGINT, idempotency_key VARCHAR(160), strategy_id BIGINT, instance_id BIGINT, symbol VARCHAR(32), " +
             "position_side VARCHAR(8), reserved_margin DECIMAL(38,16), status VARCHAR(16), created_at TIMESTAMP, updated_at TIMESTAMP, PRIMARY KEY(credential_id,idempotency_key)" +
@@ -405,6 +622,7 @@ class OpenCapacityServiceTest {
         var factoryBean = new org.mybatis.spring.SqlSessionFactoryBean();
         factoryBean.setDataSource(source);
         factoryBean.setConfiguration(configuration);
+        factoryBean.setMapperLocations(new org.springframework.core.io.ClassPathResource("mapper/quant/OpenCapacityMapper.xml"));
         try {
             var factory = Objects.requireNonNull(factoryBean.getObject());
             var session = new org.mybatis.spring.SqlSessionTemplate(factory);

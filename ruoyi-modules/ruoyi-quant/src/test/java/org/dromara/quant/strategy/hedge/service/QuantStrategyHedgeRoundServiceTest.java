@@ -1,0 +1,352 @@
+package org.dromara.quant.strategy.hedge.service;
+
+import org.dromara.quant.strategy.hedge.domain.QuantStrategyHedgeRound;
+import org.dromara.quant.strategy.hedge.mapper.QuantStrategyHedgeRoundMapper;
+import org.apache.ibatis.annotations.Update;
+import org.springframework.dao.DuplicateKeyException;
+import org.junit.jupiter.api.Test;
+
+import java.math.BigDecimal;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+
+@org.junit.jupiter.api.Tag("dev")
+class QuantStrategyHedgeRoundServiceTest {
+
+    private final QuantStrategyHedgeRoundMapper mapper = mock(QuantStrategyHedgeRoundMapper.class);
+    private final QuantStrategyHedgeRoundService service = new QuantStrategyHedgeRoundService(mapper);
+
+    @Test
+    void locksAndValidatesUniqueRoundByExecutionIdentity() {
+        var round = validRound();
+        round.setLongIdempotencyKey("DHL-key");
+        round.setLongClientOrderId("DHL-client");
+        round.setShortIdempotencyKey("DHS-key");
+        round.setShortClientOrderId("DHS-client");
+        when(mapper.findByExecutionIdentityForUpdate(3L, "DHL-key")).thenReturn(java.util.List.of(round));
+
+        assertSame(round, service.requireByExecutionIdentityForUpdate(
+            3L, 1L, 2L, "BTCUSDT", "DHL-key", "DHL-client"));
+
+        verify(mapper).findByExecutionIdentityForUpdate(3L, "DHL-key");
+        verifyNoMoreInteractions(mapper);
+    }
+
+    @Test
+    void rejectsMissingDuplicateOrMismatchedExecutionIdentity() {
+        when(mapper.findByExecutionIdentityForUpdate(3L, "missing")).thenReturn(java.util.List.of());
+        assertThrows(IllegalStateException.class, () -> service.requireByExecutionIdentityForUpdate(
+            3L, 1L, 2L, "BTCUSDT", "missing", "client"));
+
+        var round = validRound();
+        round.setLongIdempotencyKey("key");
+        round.setLongClientOrderId("client");
+        when(mapper.findByExecutionIdentityForUpdate(3L, "key")).thenReturn(java.util.List.of(round, round));
+        assertThrows(IllegalStateException.class, () -> service.requireByExecutionIdentityForUpdate(
+            3L, 1L, 2L, "BTCUSDT", "key", "client"));
+
+        when(mapper.findByExecutionIdentityForUpdate(3L, "key")).thenReturn(java.util.List.of(round));
+        assertThrows(IllegalStateException.class, () -> service.requireByExecutionIdentityForUpdate(
+            3L, 1L, 99L, "BTCUSDT", "key", "client"));
+    }
+
+    @Test
+    void findsOnlyUnfinishedRoundsForTheRequestedInstance() {
+        var expected = java.util.List.of(validRound());
+        when(mapper.findUnfinishedByInstance(2L)).thenReturn(expected);
+
+        assertSame(expected, service.findUnfinishedByInstance(2L));
+        assertTrue(service.findUnfinishedByInstance(null).isEmpty());
+
+        verify(mapper).findUnfinishedByInstance(2L);
+        verifyNoMoreInteractions(mapper);
+    }
+
+    @Test
+    void discoversUnresolvedInstanceIdsFromPersistedRoundsAfterRuntimeRestart() {
+        when(mapper.findUnresolvedInstanceIds()).thenReturn(java.util.Set.of(11L, 22L));
+
+        assertEquals(java.util.Set.of(11L, 22L), service.findUnresolvedInstanceIds());
+
+        verify(mapper).findUnresolvedInstanceIds();
+        verifyNoMoreInteractions(mapper);
+    }
+
+    @Test
+    void unresolvedInstanceDiscoveryUsesOnlyNonterminalRoundStatuses() throws Exception {
+        var sql = String.join(" ", QuantStrategyHedgeRoundMapper.class
+            .getDeclaredMethod("findUnresolvedInstanceIds").getAnnotation(
+                org.apache.ibatis.annotations.Select.class).value());
+
+        assertTrue(sql.contains("SELECT DISTINCT instance_id"));
+        assertTrue(sql.contains("instance_id IS NOT NULL"));
+        assertTrue(sql.contains("'SIGNAL_READY'"));
+        assertTrue(sql.contains("'OPENING'"));
+        assertTrue(sql.contains("'DEGRADED'"));
+        assertTrue(sql.contains("'OPEN'"));
+        assertTrue(sql.contains("'CLOSING'"));
+        assertFalse(sql.contains("'CLOSED'"));
+        assertFalse(sql.contains("'ABORTED'"));
+    }
+
+    @Test
+    void readsLatestRoundStateByExactIdWithoutTakingSettlementLock() {
+        var expected = validRound();
+        expected.setId(9L);
+        when(mapper.selectById(9L)).thenReturn(expected);
+
+        assertSame(expected, service.findById(9L));
+        assertNull(service.findById(null));
+
+        verify(mapper).selectById(9L);
+        verifyNoMoreInteractions(mapper);
+    }
+
+    @Test
+    void locksExactRoundForSettlementWithinCallerTransaction() {
+        var expected = validRound();
+        expected.setId(9L);
+        when(mapper.findByIdForUpdate(9L)).thenReturn(expected);
+
+        assertSame(expected, service.findByIdForUpdate(9L));
+        assertNull(service.findByIdForUpdate(null));
+
+        verify(mapper).findByIdForUpdate(9L);
+        verifyNoMoreInteractions(mapper);
+    }
+
+    @Test
+    void createInitializesRoundAndBothLegsWithoutInventingExecutionFacts() {
+        var round = new QuantStrategyHedgeRound();
+        round.setHedgeRoundKey("round-key");
+        round.setStrategyId(1L);
+        round.setInstanceId(2L);
+        round.setCredentialId(3L);
+        round.setSymbol("BTCUSDT");
+        round.setEntryKlineOpenTime(java.time.LocalDateTime.of(2026, 12, 9, 8, 0));
+        round.setEntryEquitySnapshot(new BigDecimal("10000"));
+
+        when(mapper.insert(round)).thenReturn(1);
+        assertSame(round, service.create(round));
+
+        assertEquals("SIGNAL_READY", round.getStatus());
+        assertEquals("NOT_STARTED", round.getLongLegStatus());
+        assertEquals("NOT_STARTED", round.getShortLegStatus());
+        assertEquals(0, round.getVersion());
+        assertNotNull(round.getCreatedAt());
+        assertEquals(round.getCreatedAt(), round.getUpdatedAt());
+        verify(mapper).insert(round);
+    }
+
+    @Test
+    void createRejectsIncompleteIdentityBeforeDatabaseAccess() {
+        assertThrows(IllegalArgumentException.class, () -> service.create(new QuantStrategyHedgeRound()));
+        verifyNoInteractions(mapper);
+    }
+
+    @Test
+    void fullOpenCannotBeSetByGenericRoundTransition() {
+        assertThrows(IllegalArgumentException.class,
+            () -> service.transition(1L, "OPENING", "OPEN", 2));
+        verifyNoInteractions(mapper);
+    }
+
+    @Test
+    void uncertainOpeningRoundCannotBeAbortedByGenericTransition() {
+        assertThrows(IllegalArgumentException.class,
+            () -> service.transition(1L, "OPENING", "ABORTED", 2));
+        assertThrows(IllegalArgumentException.class,
+            () -> service.transition(1L, "DEGRADED", "ABORTED", 2));
+        verifyNoInteractions(mapper);
+    }
+
+    @Test
+    void beginOpeningDispatchAtomicallyPreparesBothLegsUsingExpectedVersion() {
+        when(mapper.beginOpeningDispatch(eq(9L), eq(4), any())).thenReturn(1);
+
+        assertDoesNotThrow(() -> service.beginOpeningDispatch(9L, 4));
+
+        verify(mapper).beginOpeningDispatch(eq(9L), eq(4), any());
+        verifyNoMoreInteractions(mapper);
+    }
+
+    @Test
+    void beginOpeningDispatchRejectsInvalidIdentityBeforeDatabaseAccess() {
+        assertThrows(IllegalArgumentException.class, () -> service.beginOpeningDispatch(null, 1));
+        assertThrows(IllegalArgumentException.class, () -> service.beginOpeningDispatch(9L, null));
+        assertThrows(IllegalArgumentException.class, () -> service.beginOpeningDispatch(9L, -1));
+        verifyNoInteractions(mapper);
+    }
+
+    @Test
+    void beginOpeningDispatchUsesOneCasAndRequiresDistinctCompleteLegIdentities() throws Exception {
+        var sql = String.join(" ", QuantStrategyHedgeRoundMapper.class
+            .getDeclaredMethod("beginOpeningDispatch", Long.class, Integer.class,
+                java.time.LocalDateTime.class).getAnnotation(Update.class).value());
+
+        assertTrue(sql.contains("status = 'OPENING'"));
+        assertTrue(sql.contains("long_leg_status = 'DISPATCHING'"));
+        assertTrue(sql.contains("short_leg_status = 'DISPATCHING'"));
+        assertTrue(sql.contains("version = version + 1"));
+        assertTrue(sql.contains("status = 'SIGNAL_READY'"));
+        assertTrue(sql.contains("long_leg_status = 'NOT_STARTED'"));
+        assertTrue(sql.contains("short_leg_status = 'NOT_STARTED'"));
+        assertTrue(sql.contains("long_idempotency_key <> short_idempotency_key"));
+        assertTrue(sql.contains("long_client_order_id <> short_client_order_id"));
+        assertTrue(sql.contains("long_order_id IS NULL AND short_order_id IS NULL"));
+        assertTrue(sql.contains("long_position_id IS NULL AND short_position_id IS NULL"));
+    }
+
+    @Test
+    void statusTransitionUsesExpectedStateAndVersion() {
+        when(mapper.transitionStatus(eq(1L), eq("SIGNAL_READY"), eq("OPENING"), eq(4), any()))
+            .thenReturn(1);
+        assertDoesNotThrow(() -> service.transition(1L, "SIGNAL_READY", "OPENING", 4));
+        verify(mapper).transitionStatus(eq(1L), eq("SIGNAL_READY"), eq("OPENING"), eq(4), any());
+    }
+
+    @Test
+    void rejectedConcurrentTransitionFailsClosed() {
+        when(mapper.transitionStatus(eq(1L), eq("OPENING"), eq("DEGRADED"), eq(4), any()))
+            .thenReturn(0);
+        assertThrows(QuantStrategyHedgeRoundService.RoundConflictException.class,
+            () -> service.transition(1L, "OPENING", "DEGRADED", 4));
+    }
+
+    @Test
+    void legStatusUpdateIsScopedToExplicitLegAndVersion() {
+        when(mapper.updateLongLegStatus(eq(1L), eq("OPEN"), eq(5), any())).thenReturn(1);
+        service.updateLegStatus(1L, "LONG", "OPEN", 5);
+        verify(mapper).updateLongLegStatus(eq(1L), eq("OPEN"), eq(5), any());
+        verify(mapper, never()).updateShortLegStatus(anyLong(), anyString(), anyInt(), any());
+    }
+
+    @Test
+    void invalidLegAndUnknownStatusesAreRejectedBeforeDatabaseAccess() {
+        assertThrows(IllegalArgumentException.class, () -> service.updateLegStatus(1L, "BOTH", "OPEN", 1));
+        assertThrows(IllegalArgumentException.class, () -> service.updateLegStatus(1L, "LONG", "RETRY", 1));
+        assertThrows(IllegalArgumentException.class, () -> service.updateLegStatus(1L, "LONG", "CLOSED", 1));
+        verifyNoInteractions(mapper);
+    }
+    @Test
+    void mapperEnforcesMonotonicLegTransitionsAndKeepsDegradedRoundsDegraded() throws Exception {
+        var longSql = String.join(" ", QuantStrategyHedgeRoundMapper.class
+            .getDeclaredMethod("updateLongLegStatus", Long.class, String.class, Integer.class,
+                java.time.LocalDateTime.class).getAnnotation(Update.class).value());
+        var shortSql = String.join(" ", QuantStrategyHedgeRoundMapper.class
+            .getDeclaredMethod("updateShortLegStatus", Long.class, String.class, Integer.class,
+                java.time.LocalDateTime.class).getAnnotation(Update.class).value());
+
+        assertTrue(longSql.contains("long_leg_status = 'NOT_STARTED'"));
+        assertTrue(longSql.contains("long_leg_status = 'DISPATCHING'"));
+        assertTrue(longSql.contains("long_leg_status = 'ACCEPTED'"));
+        assertTrue(longSql.contains("long_leg_status = 'PARTIALLY_FILLED'"));
+        assertFalse(longSql.contains("long_leg_status = 'UNKNOWN'"));
+        assertTrue(longSql.contains("WHEN status = 'DEGRADED'"));
+        assertTrue(shortSql.contains("short_leg_status = 'NOT_STARTED'"));
+        assertTrue(shortSql.contains("short_leg_status = 'DISPATCHING'"));
+        assertTrue(shortSql.contains("short_leg_status = 'ACCEPTED'"));
+        assertTrue(shortSql.contains("short_leg_status = 'PARTIALLY_FILLED'"));
+        assertFalse(shortSql.contains("short_leg_status = 'UNKNOWN'"));
+        assertTrue(shortSql.contains("WHEN status = 'DEGRADED'"));
+    }
+    @Test
+    void duplicateRoundKeyWithIdenticalRequestReturnsExistingRound() {
+        var requested = validRound();
+        var existing = validRound();
+        existing.setId(99L);
+        existing.setStatus("OPENING");
+        existing.setLongLegStatus("DISPATCHING");
+        existing.setVersion(1);
+
+        doThrow(new DuplicateKeyException("duplicate" )).when(mapper).insert(requested);
+        when(mapper.selectByHedgeRoundKey("round-key")).thenReturn(existing);
+
+        assertSame(existing, service.create(requested));
+        verify(mapper).selectByHedgeRoundKey("round-key");
+    }
+
+    @Test
+    void duplicateRoundKeyWithDifferentSnapshotFailsClosed() {
+        var requested = validRound();
+        var existing = validRound();
+        existing.setEntryEquitySnapshot(new BigDecimal("9000"));
+
+        doThrow(new DuplicateKeyException("duplicate" )).when(mapper).insert(requested);
+        when(mapper.selectByHedgeRoundKey("round-key")).thenReturn(existing);
+
+        assertThrows(QuantStrategyHedgeRoundService.RoundCreationConflictException.class,
+            () -> service.create(requested));
+    }
+
+    @Test
+    void activeScopeConflictWithoutMatchingRoundKeyFailsClosed() {
+        var requested = validRound();
+        doThrow(new DuplicateKeyException("duplicate" )).when(mapper).insert(requested);
+        when(mapper.selectByHedgeRoundKey("round-key")).thenReturn(null);
+
+        assertThrows(QuantStrategyHedgeRoundService.RoundCreationConflictException.class,
+            () -> service.create(requested));
+    }
+
+    @Test
+    void degradedRoundCanCloseRemainingOpenLegAndSingleLegSettlementStaysDegraded() throws Exception {
+        var beginLongSql = String.join(" ", QuantStrategyHedgeRoundMapper.class
+            .getDeclaredMethod("beginLongLegClose", Long.class, Long.class, Integer.class,
+                java.time.LocalDateTime.class).getAnnotation(Update.class).value());
+        var beginShortSql = String.join(" ", QuantStrategyHedgeRoundMapper.class
+            .getDeclaredMethod("beginShortLegClose", Long.class, Long.class, Integer.class,
+                java.time.LocalDateTime.class).getAnnotation(Update.class).value());
+        var settleLongSql = String.join(" ", QuantStrategyHedgeRoundMapper.class
+            .getDeclaredMethod("settleLongLegClose", Long.class, Long.class, String.class, Integer.class,
+                java.time.LocalDateTime.class).getAnnotation(Update.class).value());
+        var settleShortSql = String.join(" ", QuantStrategyHedgeRoundMapper.class
+            .getDeclaredMethod("settleShortLegClose", Long.class, Long.class, String.class, Integer.class,
+                java.time.LocalDateTime.class).getAnnotation(Update.class).value());
+
+        assertTrue(beginLongSql.contains("status IN ('OPEN', 'CLOSING', 'DEGRADED')"));
+        assertTrue(beginShortSql.contains("status IN ('OPEN', 'CLOSING', 'DEGRADED')"));
+        assertTrue(settleLongSql.contains("short_leg_status = 'OPEN' THEN 'DEGRADED'"));
+        assertTrue(settleLongSql.contains("short_leg_status = 'CLOSED' THEN 'DEGRADED'"));
+        assertTrue(settleShortSql.contains("long_leg_status = 'OPEN' THEN 'DEGRADED'"));
+        assertTrue(settleShortSql.contains("long_leg_status = 'CLOSED' THEN 'DEGRADED'"));
+    }
+
+    @Test
+    void settlesLongCloseToOpenAndUsesExpectedVersionAndPositionIdentity() {
+        when(mapper.settleLongLegClose(eq(9L), eq(77L), eq("OPEN"), eq(4), any())).thenReturn(1);
+        assertDoesNotThrow(() -> service.settleLegClose(9L, "LONG", 77L, "OPEN", 4));
+        verify(mapper).settleLongLegClose(eq(9L), eq(77L), eq("OPEN"), eq(4), any());
+        verify(mapper, never()).settleShortLegClose(anyLong(), anyLong(), anyString(), anyInt(), any());
+    }
+
+    @Test
+    void settlesShortCloseToClosedAndRejectsInvalidTransitionArguments() {
+        when(mapper.settleShortLegClose(eq(9L), eq(78L), eq("CLOSED"), eq(5), any())).thenReturn(1);
+        assertDoesNotThrow(() -> service.settleLegClose(9L, "SHORT", 78L, "CLOSED", 5));
+        assertThrows(IllegalArgumentException.class,
+            () -> service.settleLegClose(9L, "SHORT", 78L, "UNKNOWN", 5));
+        verify(mapper).settleShortLegClose(eq(9L), eq(78L), eq("CLOSED"), eq(5), any());
+    }
+
+    @Test
+    void concurrentCloseSettlementFailsClosed() {
+        when(mapper.settleLongLegClose(eq(9L), eq(77L), eq("CLOSED"), eq(4), any())).thenReturn(0);
+        assertThrows(QuantStrategyHedgeRoundService.RoundConflictException.class,
+            () -> service.settleLegClose(9L, "LONG", 77L, "CLOSED", 4));
+    }
+
+    private QuantStrategyHedgeRound validRound() {
+        var round = new QuantStrategyHedgeRound();
+        round.setHedgeRoundKey("round-key");
+        round.setStrategyId(1L);
+        round.setInstanceId(2L);
+        round.setCredentialId(3L);
+        round.setSymbol("BTCUSDT");
+        round.setEntryKlineOpenTime(java.time.LocalDateTime.of(2026, 12, 9, 8, 0));
+        round.setEntryEquitySnapshot(new BigDecimal("10000"));
+        return round;
+    }
+}

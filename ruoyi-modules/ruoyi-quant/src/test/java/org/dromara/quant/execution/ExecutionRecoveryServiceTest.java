@@ -16,6 +16,7 @@ import org.apache.ibatis.session.Configuration;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.List;
 
 import static org.mockito.ArgumentMatchers.*;
@@ -42,6 +43,108 @@ class ExecutionRecoveryServiceTest {
         org.junit.jupiter.api.Assertions.assertTrue(sql.contains("createdat"));
         org.junit.jupiter.api.Assertions.assertFalse(sql.contains("createdat <"), "old unresolved executions must not expire");
         org.junit.jupiter.api.Assertions.assertTrue(sql.contains("limit 100"));
+    }
+
+    @Test
+    void recoversConfirmedUnsettledPaperCloseFromPersistedPositionAndFillFacts() {
+        var records = mock(QuantExecutionRecordMapper.class);
+        var credentials = mock(QuantCredentialMapper.class);
+        var gateway = mock(ExchangeGateway.class);
+        var recordService = mock(ExecutionRecordService.class);
+        var ledger = mock(OrderLedgerService.class);
+        var paper = mock(org.dromara.quant.paper.PaperTradingService.class);
+
+        var record = new QuantExecutionRecord();
+        record.setId(55L);
+        record.setCredentialId(1L);
+        record.setSymbol("BTCUSDT");
+        record.setIdempotencyKey("paper-close-recovery");
+        record.setOperationType("CLOSE");
+        record.setExecutionStatus("CONFIRMED");
+        record.setPositionId(88L);
+        record.setTargetQuantity(new BigDecimal("0.40"));
+        record.setPaperClosePrice(new BigDecimal("123.45"));
+        record.setPaperSettled(false);
+        when(records.selectList(any())).thenReturn(List.of(record));
+        var credential = new QuantCredential();
+        credential.setRunMode("PAPER");
+        when(credentials.selectById(1L)).thenReturn(credential);
+
+        var service = new ExecutionRecoveryService(records, credentials, gateway, recordService, ledger, new QuantProperties());
+        service.setPaperTradingService(paper);
+        when(recordService.claimPaperCloseRecovery(record)).thenReturn(true);
+        service.recover();
+
+        verify(recordService).claimPaperCloseRecovery(record);
+        verify(recordService, never()).markRecoveryAttempt(record);
+        verify(paper).settlePaperExecution(1L, "paper-close-recovery", 88L,
+            new BigDecimal("0.40"), new BigDecimal("123.45"));
+        verifyNoInteractions(gateway, ledger);
+    }
+
+    @Test
+    void refusesToGuessMissingPaperCloseFactsDuringRecovery() {
+        var records = mock(QuantExecutionRecordMapper.class);
+        var credentials = mock(QuantCredentialMapper.class);
+        var gateway = mock(ExchangeGateway.class);
+        var recordService = mock(ExecutionRecordService.class);
+        var ledger = mock(OrderLedgerService.class);
+        var paper = mock(org.dromara.quant.paper.PaperTradingService.class);
+
+        var record = new QuantExecutionRecord();
+        record.setId(56L);
+        record.setCredentialId(1L);
+        record.setSymbol("BTCUSDT");
+        record.setIdempotencyKey("paper-close-missing-facts");
+        record.setOperationType("CLOSE");
+        record.setExecutionStatus("CONFIRMED");
+        record.setPaperSettled(false);
+        when(records.selectList(any())).thenReturn(List.of(record));
+        var credential = new QuantCredential();
+        credential.setRunMode("PAPER");
+        when(credentials.selectById(1L)).thenReturn(credential);
+
+        var service = new ExecutionRecoveryService(records, credentials, gateway, recordService, ledger, new QuantProperties());
+        service.setPaperTradingService(paper);
+        when(recordService.claimPaperCloseRecovery(record)).thenReturn(true);
+        service.recover();
+
+        verify(recordService).claimPaperCloseRecovery(record);
+        verifyNoInteractions(paper, gateway, ledger);
+    }
+
+    @Test
+    void skipsPaperSettlementWhenAnotherNodeAlreadyClaimedRecoveryLease() {
+        var records = mock(QuantExecutionRecordMapper.class);
+        var credentials = mock(QuantCredentialMapper.class);
+        var gateway = mock(ExchangeGateway.class);
+        var recordService = mock(ExecutionRecordService.class);
+        var ledger = mock(OrderLedgerService.class);
+        var paper = mock(org.dromara.quant.paper.PaperTradingService.class);
+
+        var record = new QuantExecutionRecord();
+        record.setId(57L);
+        record.setCredentialId(1L);
+        record.setSymbol("BTCUSDT");
+        record.setIdempotencyKey("paper-close-already-claimed");
+        record.setOperationType("CLOSE");
+        record.setExecutionStatus("CONFIRMED");
+        record.setPositionId(88L);
+        record.setTargetQuantity(new BigDecimal("0.40"));
+        record.setPaperClosePrice(new BigDecimal("123.45"));
+        record.setPaperSettled(false);
+        when(records.selectList(any())).thenReturn(List.of(record));
+        var credential = new QuantCredential();
+        credential.setRunMode("PAPER");
+        when(credentials.selectById(1L)).thenReturn(credential);
+        when(recordService.claimPaperCloseRecovery(record)).thenReturn(false);
+
+        var service = new ExecutionRecoveryService(records, credentials, gateway, recordService, ledger, new QuantProperties());
+        service.setPaperTradingService(paper);
+        service.recover();
+
+        verify(recordService).claimPaperCloseRecovery(record);
+        verifyNoInteractions(paper, gateway, ledger);
     }
 
     @Test
@@ -194,6 +297,651 @@ class ExecutionRecoveryServiceTest {
         verify(gateway, never()).placeOrder(any());
     }
     @Test
+    void recoversUnknownOrderFromHistoricalOrderWhenExactLookupReportsAbsent() {
+        var records = mock(QuantExecutionRecordMapper.class);
+        var credentials = mock(QuantCredentialMapper.class);
+        var gateway = mock(ExchangeGateway.class);
+        var recordService = mock(ExecutionRecordService.class);
+        var ledger = mock(OrderLedgerService.class);
+
+        var record = new QuantExecutionRecord();
+        record.setId(10L);
+        record.setCredentialId(1L);
+        record.setSymbol("PIPPINUSDT");
+        record.setIdempotencyKey("entry-history-fallback");
+        record.setClientOrderId("client-history-fallback");
+        record.setOperationType("OPEN");
+        record.setExecutionStatus("UNKNOWN");
+        record.setCreatedAt(LocalDateTime.now(ZoneOffset.UTC).minusMinutes(2));
+        record.setRecoveryAttempts(4);
+        when(records.selectList(any())).thenReturn(List.of(record));
+
+        var credential = new QuantCredential();
+        credential.setApiKey("test");
+        credential.setSecretKey("test");
+        credential.setRunMode("TESTNET");
+        when(credentials.selectById(1L)).thenReturn(credential);
+        var historical = new ExchangeGateway.OrderSnapshot("PIPPINUSDT", 321L, "client-history-fallback", "BUY", "MARKET", "FILLED",
+            BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE, Instant.now());
+        when(gateway.queryOrder(any(), eq("PIPPINUSDT"), isNull(), eq("client-history-fallback"))).thenReturn(null);
+        when(gateway.queryOrderHistory(any(), eq("PIPPINUSDT"), any(), eq(1000L))).thenReturn(List.of(historical));
+        doAnswer(invocation -> {
+            record.setRecoveryAttempts(5);
+            return null;
+        }).when(recordService).markRecoveryAttempt(record);
+
+        var service = new ExecutionRecoveryService(records, credentials, gateway, recordService, ledger, new QuantProperties());
+        service.recover();
+
+        verify(gateway).queryOrderHistory(any(), eq("PIPPINUSDT"), any(), eq(1000L));
+        verify(ledger).syncSnapshot(1L, historical);
+        verify(recordService).markRecovered(record, 321L, "FILLED");
+        verify(gateway, never()).placeOrder(any());
+    }
+
+
+    @Test
+    void verifiedOpenAbsenceNeedsTwoCompleteChecksBeforeMarkingFailed() {
+        var records = mock(QuantExecutionRecordMapper.class);
+        var credentials = mock(QuantCredentialMapper.class);
+        var gateway = mock(ExchangeGateway.class);
+        var recordService = mock(ExecutionRecordService.class);
+        var ledger = mock(OrderLedgerService.class);
+        var record = new QuantExecutionRecord();
+        record.setId(11L);
+        record.setCredentialId(1L);
+        record.setStrategyId(2L);
+        record.setStrategyInstanceId(3L);
+        record.setSymbol("BTCUSDT");
+        record.setIdempotencyKey("strategy-open-absence");
+        record.setClientOrderId("client-open-absence");
+        record.setOperationType("OPEN");
+        record.setExecutionStatus("UNKNOWN");
+        record.setCreatedAt(LocalDateTime.now(ZoneOffset.UTC).minusMinutes(5));
+        record.setRecoveryAttempts(4);
+        when(records.selectList(any())).thenReturn(List.of(record));
+        var credential = new QuantCredential();
+        credential.setApiKey("test");
+        credential.setSecretKey("test");
+        credential.setRunMode("TESTNET");
+        when(credentials.selectById(1L)).thenReturn(credential);
+        when(gateway.queryOrder(any(), eq("BTCUSDT"), isNull(), eq("client-open-absence"))).thenReturn(null);
+        when(gateway.queryOrderHistoryComplete(any(), eq("BTCUSDT"), any(), eq(1000L))).thenReturn(List.of());
+        when(gateway.queryOrders(any(), eq("BTCUSDT"))).thenReturn(List.of());
+        doAnswer(invocation -> {
+            record.setRecoveryAttempts(5);
+            return null;
+        }).when(recordService).markRecoveryAttempt(record);
+        when(recordService.hasVerifiedAbsenceMatured(eq(record), any())).thenReturn(false);
+        when(recordService.recordVerifiedAbsence(eq(record), anyString(), any())).thenReturn(false);
+
+        var service = new ExecutionRecoveryService(records, credentials, gateway, recordService, ledger, new QuantProperties());
+        service.recover();
+
+        verify(gateway).queryOrderHistoryComplete(any(), eq("BTCUSDT"), any(), eq(1000L));
+        verify(recordService).recordVerifiedAbsence(eq(record), contains("完整历史"), any());
+        verify(gateway, never()).placeOrder(any());
+    }
+
+    @Test
+    void secondVerifiedOpenAbsenceReleasesMatchingLiveTicketBeforeFinalizingExecution() {
+        var records = mock(QuantExecutionRecordMapper.class);
+        var credentials = mock(QuantCredentialMapper.class);
+        var gateway = mock(ExchangeGateway.class);
+        var recordService = mock(ExecutionRecordService.class);
+        var ledger = mock(OrderLedgerService.class);
+        var dispatcher = mock(LiveOrderDispatcher.class);
+        var record = new QuantExecutionRecord();
+        record.setId(12L);
+        record.setCredentialId(1L);
+        record.setStrategyId(2L);
+        record.setStrategyInstanceId(3L);
+        record.setSymbol("BTCUSDT");
+        record.setIdempotencyKey("strategy-open-absence-live");
+        record.setClientOrderId("client-open-absence-live");
+        record.setOperationType("OPEN");
+        record.setExecutionStatus("UNKNOWN");
+        record.setErrorMessage("VERIFIED_ABSENCE_PENDING:previous complete check");
+        record.setUpdatedAt(LocalDateTime.now(ZoneOffset.UTC).minusMinutes(2));
+        record.setCreatedAt(LocalDateTime.now(ZoneOffset.UTC).minusMinutes(5));
+        record.setRecoveryAttempts(4);
+        when(records.selectList(any())).thenReturn(List.of(record));
+        var credential = new QuantCredential();
+        credential.setApiKey("test");
+        credential.setSecretKey("test");
+        credential.setRunMode("LIVE");
+        when(credentials.selectById(1L)).thenReturn(credential);
+        when(gateway.queryOrder(any(), eq("BTCUSDT"), isNull(), eq("client-open-absence-live"))).thenReturn(null);
+        when(gateway.queryOrderHistoryComplete(any(), eq("BTCUSDT"), any(), eq(1000L))).thenReturn(List.of());
+        when(gateway.queryOrders(any(), eq("BTCUSDT"))).thenReturn(List.of());
+        doAnswer(invocation -> {
+            record.setRecoveryAttempts(5);
+            return null;
+        }).when(recordService).markRecoveryAttempt(record);
+        when(recordService.hasVerifiedAbsenceMatured(eq(record), any())).thenReturn(true);
+        when(dispatcher.verifiedNotExecuted(eq(1L), eq("BTCUSDT"), eq("strategy-open-absence-live"),
+            eq("client-open-absence-live"), eq(3L), any()))
+            .thenAnswer(invocation -> ((java.util.function.BooleanSupplier) invocation.getArgument(5)).getAsBoolean());
+        when(recordService.recordVerifiedAbsence(eq(record), anyString(), any())).thenReturn(true);
+
+        var service = new ExecutionRecoveryService(records, credentials, gateway, recordService, ledger, new QuantProperties());
+        service.setLiveOrderDispatcher(dispatcher);
+        service.recover();
+
+        org.mockito.InOrder order = inOrder(dispatcher, recordService);
+        order.verify(dispatcher).verifiedNotExecuted(anyLong(), anyString(), anyString(), anyString(), anyLong(), any());
+        order.verify(recordService).recordVerifiedAbsence(any(), anyString(), any());
+        verify(gateway, never()).placeOrder(any());
+    }
+
+    @Test
+    void verifiedCloseAbsenceUsesAtomicLiveTicketAndExecutionFinalization() {
+        var records = mock(QuantExecutionRecordMapper.class);
+        var credentials = mock(QuantCredentialMapper.class);
+        var gateway = mock(ExchangeGateway.class);
+        var recordService = mock(ExecutionRecordService.class);
+        var ledger = mock(OrderLedgerService.class);
+        var intents = mock(StrategyOrderIntentMapper.class);
+        var positions = mock(org.dromara.quant.runtime.mapper.QuantStrategyPositionStateMapper.class);
+        var dispatcher = mock(LiveOrderDispatcher.class);
+        var record = new QuantExecutionRecord();
+        record.setId(18L);
+        record.setCredentialId(1L);
+        record.setStrategyId(2L);
+        record.setStrategyInstanceId(3L);
+        record.setPositionId(4L);
+        record.setPositionCycleKey("cycle-18");
+        record.setSymbol("BTCUSDT");
+        record.setIdempotencyKey("strategy-close-absence-live");
+        record.setClientOrderId("client-close-absence-live");
+        record.setOperationType("CLOSE");
+        record.setExecutionStatus("UNKNOWN");
+        record.setErrorMessage("VERIFIED_ABSENCE_PENDING:previous complete check");
+        record.setUpdatedAt(LocalDateTime.now(ZoneOffset.UTC).minusMinutes(2));
+        record.setCreatedAt(LocalDateTime.now(ZoneOffset.UTC).minusMinutes(5));
+        record.setRecoveryAttempts(5);
+        record.setTargetQuantity(new BigDecimal("0.4"));
+        when(records.selectList(any())).thenReturn(List.of(record));
+        var credential = new QuantCredential();
+        credential.setApiKey("test");
+        credential.setSecretKey("test");
+        credential.setRunMode("LIVE");
+        when(credentials.selectById(1L)).thenReturn(credential);
+        when(gateway.queryOrder(any(), eq("BTCUSDT"), isNull(), eq("client-close-absence-live"))).thenReturn(null);
+        when(gateway.queryOrderHistoryComplete(any(), eq("BTCUSDT"), any(), eq(1000L))).thenReturn(List.of());
+        when(gateway.queryOrders(any(), eq("BTCUSDT"))).thenReturn(List.of());
+        when(gateway.queryTrades(any(), eq("BTCUSDT"), any())).thenReturn(List.of());
+        when(gateway.queryPositions(any(), eq("BTCUSDT"))).thenReturn(List.of(
+            new ExchangeGateway.PositionSnapshot("BTCUSDT", "LONG", BigDecimal.ONE, BigDecimal.ONE,
+                BigDecimal.ONE, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ONE, 10, null, null)));
+        when(intents.pending(1L, "strategy-close-absence-live")).thenReturn(java.util.Map.of(
+            "symbol", "BTCUSDT", "operation_type", "CLOSE", "strategy_id", 2L,
+            "strategy_instance_id", 3L, "position_side", "LONG",
+            "client_order_id", "client-close-absence-live", "position_cycle_key", "cycle-18"));
+        var state = new org.dromara.quant.runtime.domain.QuantStrategyPositionState();
+        state.setInstanceId(3L);
+        state.setLegKey("LONG");
+        state.setPositionId(4L);
+        state.setPositionCycleKey("cycle-18");
+        state.setStatus("EXIT_PENDING");
+        state.setPendingAction("CLOSE");
+        state.setPendingIdempotencyKey("strategy-close-absence-live");
+        state.setPendingClientOrderId("client-close-absence-live");
+        state.setPositionQty(BigDecimal.ONE);
+        when(positions.selectList(any())).thenReturn(List.of(state));
+        when(recordService.hasVerifiedAbsenceMatured(eq(record), any())).thenReturn(true);
+        when(dispatcher.verifiedCloseNotExecuted(eq(1L), eq("BTCUSDT"), eq("strategy-close-absence-live"),
+            eq("client-close-absence-live"), eq(3L), eq(4L), eq("LONG"), eq("cycle-18"), any()))
+            .thenAnswer(invocation -> ((java.util.function.BooleanSupplier) invocation.getArgument(8)).getAsBoolean());
+        when(recordService.recordVerifiedCloseAbsence(eq(record), anyString(), any())).thenReturn(true);
+
+        var service = new ExecutionRecoveryService(records, credentials, gateway, recordService, ledger, new QuantProperties());
+        service.setStrategyOrderIntentMapper(intents);
+        service.setPositionStateMapper(positions);
+        service.setLiveOrderDispatcher(dispatcher);
+        service.recover();
+
+        org.mockito.InOrder order = inOrder(dispatcher, recordService);
+        order.verify(dispatcher).verifiedCloseNotExecuted(anyLong(), anyString(), anyString(), anyString(),
+            anyLong(), anyLong(), anyString(), anyString(), any());
+        order.verify(recordService).recordVerifiedCloseAbsence(any(), anyString(), any());
+        verify(gateway, never()).placeOrder(any());
+    }
+
+    @Test
+    void incompleteHistoryCannotRecordVerifiedOpenAbsence() {
+        var records = mock(QuantExecutionRecordMapper.class);
+        var credentials = mock(QuantCredentialMapper.class);
+        var gateway = mock(ExchangeGateway.class);
+        var recordService = mock(ExecutionRecordService.class);
+        var ledger = mock(OrderLedgerService.class);
+        var record = new QuantExecutionRecord();
+        record.setId(13L);
+        record.setCredentialId(1L);
+        record.setStrategyId(2L);
+        record.setStrategyInstanceId(3L);
+        record.setSymbol("BTCUSDT");
+        record.setIdempotencyKey("strategy-open-incomplete-history");
+        record.setClientOrderId("client-open-incomplete-history");
+        record.setOperationType("OPEN");
+        record.setExecutionStatus("UNKNOWN");
+        record.setCreatedAt(LocalDateTime.now(ZoneOffset.UTC).minusMinutes(5));
+        record.setRecoveryAttempts(4);
+        when(records.selectList(any())).thenReturn(List.of(record));
+        var credential = new QuantCredential();
+        credential.setApiKey("test");
+        credential.setSecretKey("test");
+        credential.setRunMode("TESTNET");
+        when(credentials.selectById(1L)).thenReturn(credential);
+        when(gateway.queryOrder(any(), eq("BTCUSDT"), isNull(), eq("client-open-incomplete-history"))).thenReturn(null);
+        when(gateway.queryOrderHistoryComplete(any(), eq("BTCUSDT"), any(), eq(1000L)))
+            .thenThrow(new IllegalStateException("history incomplete"));
+        when(gateway.queryOrders(any(), eq("BTCUSDT"))).thenReturn(List.of());
+        doAnswer(invocation -> {
+            record.setRecoveryAttempts(5);
+            return null;
+        }).when(recordService).markRecoveryAttempt(record);
+
+        var service = new ExecutionRecoveryService(records, credentials, gateway, recordService, ledger, new QuantProperties());
+        service.recover();
+
+        verify(recordService, never()).recordVerifiedAbsence(any(), anyString(), any());
+        verify(recordService).markUnknown(eq(record), contains("90 秒"));
+    }
+
+
+    @Test
+    void doesNotInferOpenAbsenceAfterExchangeOrderHistoryRetentionExpires() {
+        var records = mock(QuantExecutionRecordMapper.class);
+        var credentials = mock(QuantCredentialMapper.class);
+        var gateway = mock(ExchangeGateway.class);
+        var recordService = mock(ExecutionRecordService.class);
+        var ledger = mock(OrderLedgerService.class);
+        var record = new QuantExecutionRecord();
+        record.setId(14L);
+        record.setCredentialId(1L);
+        record.setStrategyId(2L);
+        record.setStrategyInstanceId(3L);
+        record.setSymbol("BTCUSDT");
+        record.setIdempotencyKey("strategy-open-expired-history");
+        record.setClientOrderId("client-open-expired-history");
+        record.setOperationType("OPEN");
+        record.setExecutionStatus("UNKNOWN");
+        record.setCreatedAt(LocalDateTime.now(ZoneOffset.UTC).minusDays(4));
+        record.setRecoveryAttempts(4);
+        when(records.selectList(any())).thenReturn(List.of(record));
+        var credential = new QuantCredential();
+        credential.setApiKey("test");
+        credential.setSecretKey("test");
+        credential.setRunMode("TESTNET");
+        when(credentials.selectById(1L)).thenReturn(credential);
+        when(gateway.queryOrder(any(), eq("BTCUSDT"), isNull(), eq("client-open-expired-history"))).thenReturn(null);
+        when(gateway.queryOrders(any(), eq("BTCUSDT"))).thenReturn(List.of());
+        doAnswer(invocation -> {
+            record.setRecoveryAttempts(5);
+            return null;
+        }).when(recordService).markRecoveryAttempt(record);
+
+        var service = new ExecutionRecoveryService(records, credentials, gateway, recordService, ledger, new QuantProperties());
+        service.recover();
+
+        verify(gateway, never()).queryOrderHistoryComplete(any(), any(), any(), any());
+        verify(recordService, never()).recordVerifiedAbsence(any(), anyString(), any());
+    }
+
+    @Test
+    void closeAbsenceRequiresCompleteFillHistoryAndUnchangedExactHedgeLeg() {
+        var records = mock(QuantExecutionRecordMapper.class);
+        var credentials = mock(QuantCredentialMapper.class);
+        var gateway = mock(ExchangeGateway.class);
+        var recordService = mock(ExecutionRecordService.class);
+        var ledger = mock(OrderLedgerService.class);
+        var intents = mock(StrategyOrderIntentMapper.class);
+        var positions = mock(org.dromara.quant.runtime.mapper.QuantStrategyPositionStateMapper.class);
+        var record = new QuantExecutionRecord();
+        record.setId(17L);
+        record.setCredentialId(1L);
+        record.setStrategyId(2L);
+        record.setStrategyInstanceId(3L);
+        record.setPositionId(4L);
+        record.setPositionCycleKey("cycle-17");
+        record.setSymbol("BTCUSDT");
+        record.setIdempotencyKey("strategy-close-verified");
+        record.setClientOrderId("client-close-verified");
+        record.setOperationType("CLOSE");
+        record.setExecutionStatus("UNKNOWN");
+        record.setCreatedAt(LocalDateTime.now(ZoneOffset.UTC).minusMinutes(5));
+        record.setRecoveryAttempts(5);
+        record.setTargetQuantity(new BigDecimal("0.4"));
+        when(records.selectList(any())).thenReturn(List.of(record));
+        var credential = new QuantCredential();
+        credential.setApiKey("test");
+        credential.setSecretKey("test");
+        credential.setRunMode("TESTNET");
+        when(credentials.selectById(1L)).thenReturn(credential);
+        when(gateway.queryOrder(any(), eq("BTCUSDT"), isNull(), eq("client-close-verified"))).thenReturn(null);
+        when(gateway.queryOrderHistoryComplete(any(), eq("BTCUSDT"), any(), eq(1000L))).thenReturn(List.of());
+        when(gateway.queryOrders(any(), eq("BTCUSDT"))).thenReturn(List.of());
+        when(gateway.queryTrades(any(), eq("BTCUSDT"), any())).thenReturn(List.of());
+        when(gateway.queryPositions(any(), eq("BTCUSDT"))).thenReturn(List.of(
+            new ExchangeGateway.PositionSnapshot("BTCUSDT", "LONG", BigDecimal.ONE, BigDecimal.ONE,
+                BigDecimal.ONE, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ONE, 10, null, null)));
+        when(intents.pending(1L, "strategy-close-verified")).thenReturn(java.util.Map.of(
+            "symbol", "BTCUSDT", "operation_type", "CLOSE", "strategy_id", 2L,
+            "strategy_instance_id", 3L, "position_side", "LONG",
+            "client_order_id", "client-close-verified", "position_cycle_key", "cycle-17"));
+        var state = new org.dromara.quant.runtime.domain.QuantStrategyPositionState();
+        state.setInstanceId(3L);
+        state.setLegKey("LONG");
+        state.setPositionId(4L);
+        state.setPositionCycleKey("cycle-17");
+        state.setStatus("EXIT_PENDING");
+        state.setPendingAction("CLOSE");
+        state.setPendingIdempotencyKey("strategy-close-verified");
+        state.setPendingClientOrderId("client-close-verified");
+        state.setPositionQty(BigDecimal.ONE);
+        when(positions.selectList(any())).thenReturn(List.of(state));
+        when(recordService.hasVerifiedAbsenceMatured(eq(record), any())).thenReturn(false);
+        when(recordService.recordVerifiedCloseAbsence(eq(record), anyString(), any())).thenReturn(false);
+
+        var service = new ExecutionRecoveryService(records, credentials, gateway, recordService, ledger, new QuantProperties());
+        service.setStrategyOrderIntentMapper(intents);
+        service.setPositionStateMapper(positions);
+        service.recover();
+
+        verify(gateway).queryTrades(any(), eq("BTCUSDT"), any());
+        verify(gateway).queryPositions(any(), eq("BTCUSDT"));
+        verify(recordService).recordVerifiedCloseAbsence(eq(record), contains("成交历史及原持仓腿数量"), any());
+        verify(gateway, never()).placeOrder(any());
+    }
+
+    @Test
+    void closeAbsenceIgnoresFillOnOppositeHedgeLeg() {
+        var records = mock(QuantExecutionRecordMapper.class);
+        var credentials = mock(QuantCredentialMapper.class);
+        var gateway = mock(ExchangeGateway.class);
+        var recordService = mock(ExecutionRecordService.class);
+        var ledger = mock(OrderLedgerService.class);
+        var intents = mock(StrategyOrderIntentMapper.class);
+        var positions = mock(org.dromara.quant.runtime.mapper.QuantStrategyPositionStateMapper.class);
+        var record = new QuantExecutionRecord();
+        record.setId(17L);
+        record.setCredentialId(1L);
+        record.setStrategyId(2L);
+        record.setStrategyInstanceId(3L);
+        record.setPositionId(4L);
+        record.setPositionCycleKey("cycle-17");
+        record.setSymbol("BTCUSDT");
+        record.setIdempotencyKey("strategy-close-verified");
+        record.setClientOrderId("client-close-verified");
+        record.setOperationType("CLOSE");
+        record.setExecutionStatus("UNKNOWN");
+        record.setCreatedAt(LocalDateTime.now(ZoneOffset.UTC).minusMinutes(5));
+        record.setRecoveryAttempts(5);
+        record.setTargetQuantity(new BigDecimal("0.4"));
+        when(records.selectList(any())).thenReturn(List.of(record));
+        var credential = new QuantCredential();
+        credential.setApiKey("test");
+        credential.setSecretKey("test");
+        credential.setRunMode("TESTNET");
+        when(credentials.selectById(1L)).thenReturn(credential);
+        when(gateway.queryOrder(any(), eq("BTCUSDT"), isNull(), eq("client-close-verified"))).thenReturn(null);
+        when(gateway.queryOrderHistoryComplete(any(), eq("BTCUSDT"), any(), eq(1000L))).thenReturn(List.of());
+        when(gateway.queryOrders(any(), eq("BTCUSDT"))).thenReturn(List.of());
+        when(gateway.queryTrades(any(), eq("BTCUSDT"), any())).thenReturn(List.of(
+            new ExchangeGateway.TradeSnapshot("BTCUSDT", 91L, 92L, "SELL", BigDecimal.ONE,
+                BigDecimal.ONE, BigDecimal.ZERO, BigDecimal.ZERO, Instant.now(), "USDT", "SHORT")));
+        when(gateway.queryPositions(any(), eq("BTCUSDT"))).thenReturn(List.of(
+            new ExchangeGateway.PositionSnapshot("BTCUSDT", "LONG", BigDecimal.ONE, BigDecimal.ONE,
+                BigDecimal.ONE, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ONE, 10, null, null)));
+        when(intents.pending(1L, "strategy-close-verified")).thenReturn(java.util.Map.of(
+            "symbol", "BTCUSDT", "operation_type", "CLOSE", "strategy_id", 2L,
+            "strategy_instance_id", 3L, "position_side", "LONG",
+            "client_order_id", "client-close-verified", "position_cycle_key", "cycle-17"));
+        var state = new org.dromara.quant.runtime.domain.QuantStrategyPositionState();
+        state.setInstanceId(3L);
+        state.setLegKey("LONG");
+        state.setPositionId(4L);
+        state.setPositionCycleKey("cycle-17");
+        state.setStatus("EXIT_PENDING");
+        state.setPendingAction("CLOSE");
+        state.setPendingIdempotencyKey("strategy-close-verified");
+        state.setPendingClientOrderId("client-close-verified");
+        state.setPositionQty(BigDecimal.ONE);
+        when(positions.selectList(any())).thenReturn(List.of(state));
+        when(recordService.hasVerifiedAbsenceMatured(eq(record), any())).thenReturn(false);
+        when(recordService.recordVerifiedCloseAbsence(eq(record), anyString(), any())).thenReturn(false);
+
+        var service = new ExecutionRecoveryService(records, credentials, gateway, recordService, ledger, new QuantProperties());
+        service.setStrategyOrderIntentMapper(intents);
+        service.setPositionStateMapper(positions);
+        service.recover();
+
+        verify(gateway).queryTrades(any(), eq("BTCUSDT"), any());
+        verify(gateway).queryPositions(any(), eq("BTCUSDT"));
+        verify(recordService).recordVerifiedCloseAbsence(eq(record), contains("成交历史及原持仓腿数量"), any());
+        verify(gateway, never()).placeOrder(any());
+    }
+
+    @Test
+    void closeAbsenceIsRejectedWhenOriginalHedgeLegHasAnyFill() {
+        var records = mock(QuantExecutionRecordMapper.class);
+        var credentials = mock(QuantCredentialMapper.class);
+        var gateway = mock(ExchangeGateway.class);
+        var recordService = mock(ExecutionRecordService.class);
+        var ledger = mock(OrderLedgerService.class);
+        var intents = mock(StrategyOrderIntentMapper.class);
+        var positions = mock(org.dromara.quant.runtime.mapper.QuantStrategyPositionStateMapper.class);
+        var record = new QuantExecutionRecord();
+        record.setId(17L);
+        record.setCredentialId(1L);
+        record.setStrategyId(2L);
+        record.setStrategyInstanceId(3L);
+        record.setPositionId(4L);
+        record.setPositionCycleKey("cycle-17");
+        record.setSymbol("BTCUSDT");
+        record.setIdempotencyKey("strategy-close-verified");
+        record.setClientOrderId("client-close-verified");
+        record.setOperationType("CLOSE");
+        record.setExecutionStatus("UNKNOWN");
+        record.setCreatedAt(LocalDateTime.now(ZoneOffset.UTC).minusMinutes(5));
+        record.setRecoveryAttempts(5);
+        record.setTargetQuantity(new BigDecimal("0.4"));
+        when(records.selectList(any())).thenReturn(List.of(record));
+        var credential = new QuantCredential();
+        credential.setApiKey("test");
+        credential.setSecretKey("test");
+        credential.setRunMode("TESTNET");
+        when(credentials.selectById(1L)).thenReturn(credential);
+        when(gateway.queryOrder(any(), eq("BTCUSDT"), isNull(), eq("client-close-verified"))).thenReturn(null);
+        when(gateway.queryOrderHistoryComplete(any(), eq("BTCUSDT"), any(), eq(1000L))).thenReturn(List.of());
+        when(gateway.queryOrders(any(), eq("BTCUSDT"))).thenReturn(List.of());
+        when(gateway.queryTrades(any(), eq("BTCUSDT"), any())).thenReturn(List.of(
+            new ExchangeGateway.TradeSnapshot("BTCUSDT", 91L, 92L, "SELL", BigDecimal.ONE,
+                BigDecimal.ONE, BigDecimal.ZERO, BigDecimal.ZERO, Instant.now(), "USDT", "LONG")));
+        when(gateway.queryPositions(any(), eq("BTCUSDT"))).thenReturn(List.of(
+            new ExchangeGateway.PositionSnapshot("BTCUSDT", "LONG", BigDecimal.ONE, BigDecimal.ONE,
+                BigDecimal.ONE, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ONE, 10, null, null)));
+        when(intents.pending(1L, "strategy-close-verified")).thenReturn(java.util.Map.of(
+            "symbol", "BTCUSDT", "operation_type", "CLOSE", "strategy_id", 2L,
+            "strategy_instance_id", 3L, "position_side", "LONG",
+            "client_order_id", "client-close-verified", "position_cycle_key", "cycle-17"));
+        var state = new org.dromara.quant.runtime.domain.QuantStrategyPositionState();
+        state.setInstanceId(3L);
+        state.setLegKey("LONG");
+        state.setPositionId(4L);
+        state.setPositionCycleKey("cycle-17");
+        state.setStatus("EXIT_PENDING");
+        state.setPendingAction("CLOSE");
+        state.setPendingIdempotencyKey("strategy-close-verified");
+        state.setPendingClientOrderId("client-close-verified");
+        state.setPositionQty(BigDecimal.ONE);
+        when(positions.selectList(any())).thenReturn(List.of(state));
+        when(recordService.hasVerifiedAbsenceMatured(eq(record), any())).thenReturn(false);
+        when(recordService.recordVerifiedCloseAbsence(eq(record), anyString(), any())).thenReturn(false);
+
+        var service = new ExecutionRecoveryService(records, credentials, gateway, recordService, ledger, new QuantProperties());
+        service.setStrategyOrderIntentMapper(intents);
+        service.setPositionStateMapper(positions);
+        service.recover();
+
+        verify(gateway).queryTrades(any(), eq("BTCUSDT"), any());
+        verify(gateway, never()).queryPositions(any(), eq("BTCUSDT"));
+        verify(recordService, never()).recordVerifiedCloseAbsence(any(), anyString(), any());
+        verify(recordService).markUnknown(eq(record), contains("90 秒"));
+        verify(gateway, never()).placeOrder(any());
+    }
+
+    @Test
+    void closeAbsenceIsRejectedWhenOriginalHedgeLegQuantityChanged() {
+        var records = mock(QuantExecutionRecordMapper.class);
+        var credentials = mock(QuantCredentialMapper.class);
+        var gateway = mock(ExchangeGateway.class);
+        var recordService = mock(ExecutionRecordService.class);
+        var ledger = mock(OrderLedgerService.class);
+        var intents = mock(StrategyOrderIntentMapper.class);
+        var positions = mock(org.dromara.quant.runtime.mapper.QuantStrategyPositionStateMapper.class);
+        var record = new QuantExecutionRecord();
+        record.setId(17L);
+        record.setCredentialId(1L);
+        record.setStrategyId(2L);
+        record.setStrategyInstanceId(3L);
+        record.setPositionId(4L);
+        record.setPositionCycleKey("cycle-17");
+        record.setSymbol("BTCUSDT");
+        record.setIdempotencyKey("strategy-close-verified");
+        record.setClientOrderId("client-close-verified");
+        record.setOperationType("CLOSE");
+        record.setExecutionStatus("UNKNOWN");
+        record.setCreatedAt(LocalDateTime.now(ZoneOffset.UTC).minusMinutes(5));
+        record.setRecoveryAttempts(5);
+        record.setTargetQuantity(new BigDecimal("0.4"));
+        when(records.selectList(any())).thenReturn(List.of(record));
+        var credential = new QuantCredential();
+        credential.setApiKey("test");
+        credential.setSecretKey("test");
+        credential.setRunMode("TESTNET");
+        when(credentials.selectById(1L)).thenReturn(credential);
+        when(gateway.queryOrder(any(), eq("BTCUSDT"), isNull(), eq("client-close-verified"))).thenReturn(null);
+        when(gateway.queryOrderHistoryComplete(any(), eq("BTCUSDT"), any(), eq(1000L))).thenReturn(List.of());
+        when(gateway.queryOrders(any(), eq("BTCUSDT"))).thenReturn(List.of());
+        when(gateway.queryTrades(any(), eq("BTCUSDT"), any())).thenReturn(List.of());
+        when(gateway.queryPositions(any(), eq("BTCUSDT"))).thenReturn(List.of(
+            new ExchangeGateway.PositionSnapshot("BTCUSDT", "LONG", new BigDecimal("0.9"), BigDecimal.ONE,
+                BigDecimal.ONE, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ONE, 10, null, null)));
+        when(intents.pending(1L, "strategy-close-verified")).thenReturn(java.util.Map.of(
+            "symbol", "BTCUSDT", "operation_type", "CLOSE", "strategy_id", 2L,
+            "strategy_instance_id", 3L, "position_side", "LONG",
+            "client_order_id", "client-close-verified", "position_cycle_key", "cycle-17"));
+        var state = new org.dromara.quant.runtime.domain.QuantStrategyPositionState();
+        state.setInstanceId(3L);
+        state.setLegKey("LONG");
+        state.setPositionId(4L);
+        state.setPositionCycleKey("cycle-17");
+        state.setStatus("EXIT_PENDING");
+        state.setPendingAction("CLOSE");
+        state.setPendingIdempotencyKey("strategy-close-verified");
+        state.setPendingClientOrderId("client-close-verified");
+        state.setPositionQty(BigDecimal.ONE);
+        when(positions.selectList(any())).thenReturn(List.of(state));
+        when(recordService.hasVerifiedAbsenceMatured(eq(record), any())).thenReturn(false);
+        when(recordService.recordVerifiedCloseAbsence(eq(record), anyString(), any())).thenReturn(false);
+
+        var service = new ExecutionRecoveryService(records, credentials, gateway, recordService, ledger, new QuantProperties());
+        service.setStrategyOrderIntentMapper(intents);
+        service.setPositionStateMapper(positions);
+        service.recover();
+
+        verify(gateway).queryTrades(any(), eq("BTCUSDT"), any());
+        verify(gateway).queryPositions(any(), eq("BTCUSDT"));
+        verify(recordService, never()).recordVerifiedCloseAbsence(any(), anyString(), any());
+        verify(recordService).markUnknown(eq(record), contains("90 秒"));
+        verify(gateway, never()).placeOrder(any());
+    }
+
+    @Test
+    void closeOrderAbsenceWithoutCompleteFillAndPositionProofRemainsUnknown() {
+        var records = mock(QuantExecutionRecordMapper.class);
+        var credentials = mock(QuantCredentialMapper.class);
+        var gateway = mock(ExchangeGateway.class);
+        var recordService = mock(ExecutionRecordService.class);
+        var ledger = mock(OrderLedgerService.class);
+        var record = new QuantExecutionRecord();
+        record.setId(15L);
+        record.setCredentialId(1L);
+        record.setStrategyId(2L);
+        record.setStrategyInstanceId(3L);
+        record.setPositionId(4L);
+        record.setPositionCycleKey("cycle-15");
+        record.setSymbol("BTCUSDT");
+        record.setIdempotencyKey("strategy-close-absence");
+        record.setClientOrderId("client-close-absence");
+        record.setOperationType("CLOSE");
+        record.setExecutionStatus("UNKNOWN");
+        record.setCreatedAt(LocalDateTime.now(ZoneOffset.UTC).minusMinutes(5));
+        record.setRecoveryAttempts(5);
+        when(records.selectList(any())).thenReturn(List.of(record));
+        var credential = new QuantCredential();
+        credential.setApiKey("test");
+        credential.setSecretKey("test");
+        credential.setRunMode("TESTNET");
+        when(credentials.selectById(1L)).thenReturn(credential);
+        when(gateway.queryOrder(any(), eq("BTCUSDT"), isNull(), eq("client-close-absence"))).thenReturn(null);
+        when(gateway.queryOrderHistoryComplete(any(), eq("BTCUSDT"), any(), eq(1000L))).thenReturn(List.of());
+        when(gateway.queryOrders(any(), eq("BTCUSDT"))).thenReturn(List.of());
+
+        var service = new ExecutionRecoveryService(records, credentials, gateway, recordService, ledger, new QuantProperties());
+        service.recover();
+
+        verify(gateway).queryOrderHistoryComplete(any(), eq("BTCUSDT"), any(), eq(1000L));
+        verify(gateway, never()).queryOrderHistory(any(), any(), any(), any());
+        verify(recordService, never()).recordVerifiedCloseAbsence(any(), anyString(), any());
+        verify(recordService).markUnknown(eq(record), contains("90 秒"));
+        verify(gateway, never()).placeOrder(any());
+    }
+
+    @Test
+    void closeOrderRecoveryKeepsUnknownWhenCompleteHistoryQueryFails() {
+        var records = mock(QuantExecutionRecordMapper.class);
+        var credentials = mock(QuantCredentialMapper.class);
+        var gateway = mock(ExchangeGateway.class);
+        var recordService = mock(ExecutionRecordService.class);
+        var ledger = mock(OrderLedgerService.class);
+        var record = new QuantExecutionRecord();
+        record.setId(16L);
+        record.setCredentialId(1L);
+        record.setStrategyId(2L);
+        record.setStrategyInstanceId(3L);
+        record.setPositionId(4L);
+        record.setPositionCycleKey("cycle-16");
+        record.setSymbol("BTCUSDT");
+        record.setIdempotencyKey("strategy-close-history-error");
+        record.setClientOrderId("client-close-history-error");
+        record.setOperationType("CLOSE");
+        record.setExecutionStatus("UNKNOWN");
+        record.setCreatedAt(LocalDateTime.now(ZoneOffset.UTC).minusMinutes(5));
+        record.setRecoveryAttempts(5);
+        when(records.selectList(any())).thenReturn(List.of(record));
+        var credential = new QuantCredential();
+        credential.setApiKey("test");
+        credential.setSecretKey("test");
+        credential.setRunMode("TESTNET");
+        when(credentials.selectById(1L)).thenReturn(credential);
+        when(gateway.queryOrder(any(), eq("BTCUSDT"), isNull(), eq("client-close-history-error"))).thenReturn(null);
+        when(gateway.queryOrderHistoryComplete(any(), eq("BTCUSDT"), any(), eq(1000L)))
+            .thenThrow(new IllegalStateException("history pagination incomplete"));
+        when(gateway.queryOrders(any(), eq("BTCUSDT"))).thenReturn(List.of());
+
+        var service = new ExecutionRecoveryService(records, credentials, gateway, recordService, ledger, new QuantProperties());
+        service.recover();
+
+        verify(gateway).queryOrderHistoryComplete(any(), eq("BTCUSDT"), any(), eq(1000L));
+        verify(recordService, never()).recordVerifiedCloseAbsence(any(), anyString(), any());
+        verify(recordService).markUnknown(eq(record), contains("90 秒"));
+        verify(gateway, never()).placeOrder(any());
+    }
+
+    @Test
     void nullUnresolvedScanDoesNotAttemptToReleaseStrandedDispatches() {
         var records = mock(QuantExecutionRecordMapper.class);
         when(records.selectList(any())).thenReturn(null);
@@ -205,5 +953,54 @@ class ExecutionRecoveryServiceTest {
 
         verify(records, never()).strandedRecoveredDispatches();
     }
+
+
+    @Test
+    void paperCloseRecoveryFailureKeepsLeaseUntilExpiryThenAllowsRetry() {
+        var records = mock(QuantExecutionRecordMapper.class);
+        var credentials = mock(QuantCredentialMapper.class);
+        var gateway = mock(ExchangeGateway.class);
+        var recordService = mock(ExecutionRecordService.class);
+        var ledger = mock(OrderLedgerService.class);
+        var paper = mock(org.dromara.quant.paper.PaperTradingService.class);
+
+        var record = new QuantExecutionRecord();
+        record.setId(58L);
+        record.setCredentialId(1L);
+        record.setSymbol("BTCUSDT");
+        record.setIdempotencyKey("paper-close-retry-after-lease");
+        record.setOperationType("CLOSE");
+        record.setExecutionStatus("CONFIRMED");
+        record.setPositionId(88L);
+        record.setTargetQuantity(new BigDecimal("0.40"));
+        record.setPaperClosePrice(new BigDecimal("123.45"));
+        record.setPaperSettled(false);
+        when(records.selectList(any())).thenReturn(List.of(record));
+        var credential = new QuantCredential();
+        credential.setRunMode("PAPER");
+        when(credentials.selectById(1L)).thenReturn(credential);
+        when(recordService.claimPaperCloseRecovery(record)).thenReturn(true, false, true);
+        when(paper.settlePaperExecution(1L, "paper-close-retry-after-lease", 88L,
+            new BigDecimal("0.40"), new BigDecimal("123.45")))
+            .thenThrow(new IllegalStateException("模拟结算事务失败"))
+            .thenReturn(null);
+
+        var service = new ExecutionRecoveryService(records, credentials, gateway, recordService, ledger, new QuantProperties());
+        service.setPaperTradingService(paper);
+
+        // 第一次领取成功，但结算异常；恢复服务捕获异常，不主动释放数据库租约。
+        service.recover();
+        // 租约仍有效时，第二个扫描周期不能重复进入结算。
+        service.recover();
+        // 模拟租约过期后数据库允许接管，结算可以再次执行。
+        service.recover();
+
+        verify(recordService, times(3)).claimPaperCloseRecovery(record);
+        verify(paper, times(2)).settlePaperExecution(1L, "paper-close-retry-after-lease", 88L,
+            new BigDecimal("0.40"), new BigDecimal("123.45"));
+        verify(recordService, never()).markRecoveryAttempt(record);
+        verifyNoInteractions(gateway, ledger);
+    }
+
 
 }

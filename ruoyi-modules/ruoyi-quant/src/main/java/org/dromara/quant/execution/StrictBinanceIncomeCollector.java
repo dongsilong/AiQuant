@@ -58,6 +58,7 @@ public class StrictBinanceIncomeCollector {
         // Binance documents tranId as unique within incomeType, but does not specify a strictly-positive range.
         // Zero is therefore not rejected solely by value; negative IDs remain invalid.
         if (item.transactionId() < 0) return "invalid_transaction_id";
+        if (item.tradeId() != null && item.tradeId() <= 0) return "invalid_trade_id";
         if (item.incomeType() == null || item.incomeType().isBlank()) return "missing_income_type";
         if (item.amount() == null) return "missing_amount";
         if (item.asset() == null || !item.asset().matches("[A-Za-z0-9]{2,20}")) return "missing_or_invalid_asset";
@@ -89,13 +90,27 @@ public class StrictBinanceIncomeCollector {
             amount,
             Objects.toString(event.asset(), ""),
             eventTime,
-            Objects.toString(event.info(), ""));
+            Objects.toString(event.info(), ""),
+            Objects.toString(event.tradeId(), ""));
         try {
             byte[] digest = java.security.MessageDigest.getInstance("SHA-256").digest(canonical.getBytes(StandardCharsets.UTF_8));
             return "Z:" + java.util.HexFormat.of().formatHex(digest);
         } catch (java.security.NoSuchAlgorithmException impossible) {
             throw new IllegalStateException("SHA-256 is unavailable", impossible);
         }
+    }
+
+    private static boolean sameImmutableFacts(ExchangeGateway.IncomeSnapshot left,
+                                               ExchangeGateway.IncomeSnapshot right) {
+        return Objects.equals(left.symbol(), right.symbol())
+            && Objects.equals(left.incomeType(), right.incomeType())
+            && left.amount() != null && right.amount() != null && left.amount().compareTo(right.amount()) == 0
+            && Objects.equals(left.asset(), right.asset())
+            && Objects.equals(left.transactionId(), right.transactionId())
+            && (left.tradeId() == null || right.tradeId() == null || Objects.equals(left.tradeId(), right.tradeId()))
+            && Objects.equals(left.info(), right.info())
+            && left.time() != null && right.time() != null
+            && left.time().truncatedTo(ChronoUnit.SECONDS).equals(right.time().truncatedTo(ChronoUnit.SECONDS));
     }
 
     private static String safeToken(String value) {
@@ -138,9 +153,15 @@ public class StrictBinanceIncomeCollector {
             }
             String key = identityKey(item);
             ExchangeGateway.IncomeSnapshot previous = unique.putIfAbsent(key, item);
-            if (previous != null && !previous.equals(item)) {
-                throw new IllegalStateException("Conflicting Binance income fact across history windows: incomeType="
-                    + item.incomeType() + ", transactionId=" + item.transactionId());
+            if (previous != null) {
+                if (!sameImmutableFacts(previous, item)) {
+                    throw new IllegalStateException("Conflicting Binance income fact across history windows: incomeType="
+                        + item.incomeType() + ", transactionId=" + item.transactionId());
+                }
+                // Prefer the duplicate carrying the optional direct trade link.
+                if (previous.tradeId() == null && item.tradeId() != null) {
+                    unique.put(key, item);
+                }
             }
         }
     }

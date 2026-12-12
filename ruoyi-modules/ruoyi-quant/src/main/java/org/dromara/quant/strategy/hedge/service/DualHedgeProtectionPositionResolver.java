@@ -1,0 +1,98 @@
+package org.dromara.quant.strategy.hedge.service;
+
+import lombok.RequiredArgsConstructor;
+import org.dromara.quant.position.domain.QuantPosition;
+import org.dromara.quant.position.mapper.QuantPositionMapper;
+import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
+import org.dromara.quant.runtime.service.StrategyPositionStateService;
+import org.dromara.quant.strategy.hedge.domain.QuantStrategyHedgeRound;
+import org.dromara.quant.strategy.hedge.mapper.QuantStrategyHedgeRoundMapper;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.math.BigDecimal;
+
+/**
+ * 双向策略保护单操作前，将轮次持仓腿解析为经过身份验证的本地持仓事实。
+ */
+@Service
+@RequiredArgsConstructor
+public class DualHedgeProtectionPositionResolver {
+
+    public record ProtectionPosition(Long stateId, QuantPosition position, BigDecimal marginLossRatio) {
+    }
+
+    public static final class PositionConflictException extends IllegalStateException {
+        public PositionConflictException(Long roundId, String legKey, String reason) {
+            super("双向策略保护持仓身份校验失败: roundId=" + roundId + ", legKey=" + legKey + ", reason=" + reason);
+        }
+    }
+
+    private final QuantStrategyHedgeRoundMapper roundMapper;
+    private final StrategyPositionStateService positionStateService;
+    private final QuantPositionMapper positionMapper;
+
+    @Transactional(rollbackFor = Exception.class)
+    public QuantPosition requirePosition(Long roundId, String legKey) {
+        return requireProtectionPosition(roundId, legKey).position();
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public ProtectionPosition requireProtectionPosition(Long roundId, String legKey) {
+        return resolve(roundId, legKey, false);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public ProtectionPosition requireProtectionPositionForRecovery(Long roundId, String legKey) {
+        return resolve(roundId, legKey, true);
+    }
+
+    private ProtectionPosition resolve(Long roundId, String legKey, boolean allowProtectionRecovery) {
+        if (roundId == null || !("LONG".equals(legKey) || "SHORT".equals(legKey))) {
+            throw new IllegalArgumentException("双向策略保护缺少有效轮次或持仓腿");
+        }
+
+        QuantStrategyHedgeRound round = roundMapper.selectById(roundId);
+        if (round == null || round.getInstanceId() == null || round.getCredentialId() == null
+            || round.getSymbol() == null || round.getSymbol().isBlank()) {
+            throw new PositionConflictException(roundId, legKey, "轮次不存在或身份不完整");
+        }
+
+        boolean isLong = "LONG".equals(legKey);
+        String legStatus = isLong ? round.getLongLegStatus() : round.getShortLegStatus();
+        Long roundPositionId = isLong ? round.getLongPositionId() : round.getShortPositionId();
+        if (!"OPEN".equals(legStatus) || roundPositionId == null || roundPositionId <= 0) {
+            throw new PositionConflictException(roundId, legKey, "该腿未确认OPEN或缺少持仓ID");
+        }
+
+        QuantStrategyPositionState state = positionStateService.findByInstanceForUpdate(round.getInstanceId(), legKey);
+        if (state == null || state.getId() == null || !legKey.equals(state.getLegKey()) || !roundPositionId.equals(state.getPositionId())
+            || !legKey.equals(state.getDirection()) || !"OPEN".equals(state.getStatus())
+            || state.getPositionCycleKey() == null || state.getPositionCycleKey().isBlank()
+            || state.getPositionQty() == null || state.getPositionQty().signum() <= 0
+            || state.getFrozenStopLossRatio() == null || state.getFrozenStopLossRatio().signum() <= 0
+            || state.getFrozenStopLossRatio().compareTo(BigDecimal.ONE) >= 0
+            || Boolean.TRUE.equals(state.getOtherRecoveryRequired()) || Boolean.TRUE.equals(state.getOtherUnsafeRecovery())
+            || Boolean.TRUE.equals(state.getUnsafeRecovery())
+            || Boolean.TRUE.equals(state.getProtectionUnsafeRecovery())
+            || (!allowProtectionRecovery && Boolean.TRUE.equals(state.getRecoveryRequired()))
+            || (allowProtectionRecovery && Boolean.TRUE.equals(state.getRecoveryRequired())
+                && !Boolean.TRUE.equals(state.getProtectionRecoveryRequired()))
+            || (!allowProtectionRecovery && Boolean.TRUE.equals(state.getProtectionRecoveryRequired()))) {
+            throw new PositionConflictException(roundId, legKey, "策略持仓状态身份、周期、数量或恢复门禁不满足保护条件");
+        }
+
+        QuantPosition position = positionMapper.selectById(roundPositionId);
+        if (position == null || !roundPositionId.equals(position.getId()) || !round.getCredentialId().equals(position.getCredentialId())
+            || !round.getSymbol().equalsIgnoreCase(position.getSymbol())
+            || !legKey.equals(position.getPositionSide())
+            || position.getQuantity() == null || position.getQuantity().signum() <= 0
+            || state.getPositionQty().compareTo(position.getQuantity()) != 0
+            || position.getEntryPrice() == null || position.getEntryPrice().signum() <= 0) {
+            throw new PositionConflictException(roundId, legKey, "本地持仓与轮次凭证、交易对、方向或有效数量不匹配");
+        }
+
+        position.setProtectionCycleKey(state.getPositionCycleKey());
+        return new ProtectionPosition(state.getId(), position, state.getFrozenStopLossRatio());
+    }
+}

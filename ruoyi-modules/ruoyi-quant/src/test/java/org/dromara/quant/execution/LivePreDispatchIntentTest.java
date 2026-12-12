@@ -8,6 +8,7 @@ import org.springframework.transaction.TransactionStatus;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
@@ -80,6 +81,7 @@ class LivePreDispatchIntentTest {
         assertTrue(sql.contains("s.position_cycle_key"));
         assertTrue(sql.contains("s.pending_idempotency_key"));
         assertTrue(sql.contains("quant_strategy_instance"));
+        assertTrue(sql.contains("i.strategy_id=?"));
         assertTrue(sql.contains("quant_strategy_symbol"));
         assertTrue(sql.contains("quant_symbol"));
     }

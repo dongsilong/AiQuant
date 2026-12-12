@@ -1,0 +1,1928 @@
+name: Strategy Isolation Validation
+
+on:
+  push:
+    branches:
+      - refactor/strategy-isolation-kline-20261205
+    paths:
+      - "pom.xml"
+      - "ruoyi-modules/ruoyi-quant/**"
+      - "ruoyi-admin/src/main/resources/application-*.yml"
+      - "script/sql/quant/**"
+      - ".github/workflows/strategy-isolation-validation.yml"
+  pull_request:
+    paths:
+      - "pom.xml"
+      - "ruoyi-modules/ruoyi-quant/**"
+      - "ruoyi-admin/src/main/resources/application-*.yml"
+      - "script/sql/quant/**"
+      - ".github/workflows/strategy-isolation-validation.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  strategy-market-data-contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: quantdb
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -proot"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Java 25
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "25"
+          cache: maven
+
+      - name: Verify Maven wrapper
+        run: bash ./mvnw --version
+
+      - name: Validate LIVE user stream lease migration on MySQL 8.4
+        env:
+          MYSQL_PWD: root
+        run: |
+          mysql --host=127.0.0.1 --user=root -e "CREATE DATABASE quant_live_lease_migration_test"
+          mysql --host=127.0.0.1 --user=root quant_live_lease_migration_test < script/sql/quant/V20261212_01__quant_live_user_stream_lease.sql
+          mysql --host=127.0.0.1 --user=root quant_live_lease_migration_test < script/sql/quant/V20261212_01__quant_live_user_stream_lease.sql
+          test "$(mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_live_lease_migration_test -e "SELECT CONCAT(TABLE_TYPE,'|',ENGINE,'|',TABLE_COLLATION) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='quant_live_user_stream_lease'")" = "BASE TABLE|InnoDB|utf8mb4_0900_ai_ci"
+          test "$(mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_live_lease_migration_test -e "SELECT GROUP_CONCAT(CONCAT(COLUMN_NAME,'|',COLUMN_TYPE,'|',IS_NULLABLE,'|',COALESCE(COLUMN_DEFAULT,'<NULL>')) ORDER BY ORDINAL_POSITION SEPARATOR ';') FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='quant_live_user_stream_lease'")" = "credential_id|bigint|NO|<NULL>;owner_token|varchar(96)|NO|<NULL>;lease_epoch|bigint|NO|1;lease_until|datetime(6)|NO|<NULL>"
+          test "$(mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_live_lease_migration_test -e "SELECT GROUP_CONCAT(CONCAT(INDEX_NAME,'|',SEQ_IN_INDEX,'|',COLUMN_NAME,'|',NON_UNIQUE) ORDER BY INDEX_NAME,SEQ_IN_INDEX SEPARATOR ';') FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='quant_live_user_stream_lease'")" = "PRIMARY|1|credential_id|0"
+          mysql --host=127.0.0.1 --user=root -e "DROP DATABASE quant_live_lease_migration_test"
+
+      - name: Prepare MySQL 8.4 recovery-source schema
+        env:
+          MYSQL_PWD: root
+        run: |
+          mysql --host=127.0.0.1 --user=root quantdb <<'SQL'
+          CREATE TABLE quant_strategy_position_state (
+              id BIGINT NOT NULL PRIMARY KEY,
+              instance_id BIGINT NULL,
+              leg_key VARCHAR(8) NULL,
+              position_id BIGINT NULL,
+              position_cycle_key VARCHAR(100) NULL,
+              frozen_leverage INT NULL,
+              frozen_symbol_stop_loss_ratio DECIMAL(20,8) NULL,
+              first_take_profit_target_qty DECIMAL(20,8) NULL,
+              first_take_profit_executed_qty DECIMAL(20,8) NULL,
+              first_take_profit_local_executed_qty DECIMAL(20,8) NULL,
+              status VARCHAR(20) NULL,
+              direction VARCHAR(10) NULL,
+              entry_price DECIMAL(20,8) NULL,
+              entry_atr DECIMAL(20,8) NULL,
+              position_qty DECIMAL(30,8) NULL,
+              initial_position_qty DECIMAL(20,8) NULL,
+              initial_margin DECIMAL(20,8) NULL,
+              frozen_stop_loss_ratio DECIMAL(16,8) NULL,
+              strategy_params_snapshot JSON NULL,
+              highest_price_since_entry DECIMAL(20,8) NULL,
+              lowest_price_since_entry DECIMAL(20,8) NULL,
+              maximum_return_rate DECIMAL(32,16) NULL,
+              highest_step INT NOT NULL DEFAULT 0,
+              confirmed_protection_step INT NOT NULL DEFAULT 0,
+              first_take_profit_triggered CHAR(1) NOT NULL DEFAULT '0',
+              stop_loss_price DECIMAL(20,8) NULL,
+              pending_action VARCHAR(30) NULL,
+              pending_idempotency_key VARCHAR(128) NULL,
+              pending_client_order_id VARCHAR(128) NULL,
+              pending_order_id BIGINT NULL,
+              pending_order_time BIGINT NULL,
+              recovery_required CHAR(1) NOT NULL DEFAULT '0',
+              unsafe_recovery CHAR(1) NOT NULL DEFAULT '0',
+              other_recovery_required CHAR(1) NOT NULL DEFAULT '0',
+              other_unsafe_recovery CHAR(1) NOT NULL DEFAULT '0',
+              protection_recovery_required CHAR(1) NOT NULL DEFAULT '0',
+              protection_unsafe_recovery CHAR(1) NOT NULL DEFAULT '0',
+              pending_not_found_confirmations INT NOT NULL DEFAULT 0,
+              opened_at DATETIME NULL,
+              version INT NOT NULL DEFAULT 0,
+              updated_at DATETIME(6) NULL
+          ) ENGINE=InnoDB;
+          INSERT INTO quant_strategy_position_state
+              (id, recovery_required, unsafe_recovery, updated_at)
+          VALUES (1, '1', '1', CURRENT_TIMESTAMP(6));
+          CREATE TABLE quant_strategy_fill_allocation (
+              id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+              credential_id BIGINT NOT NULL, symbol VARCHAR(32) NOT NULL,
+              exchange_trade_id BIGINT NOT NULL, exchange_order_id BIGINT NOT NULL,
+              strategy_id BIGINT NOT NULL, strategy_instance_id BIGINT NOT NULL,
+              side VARCHAR(8) NOT NULL,
+              allocated_qty DECIMAL(20,8) NOT NULL,
+              allocated_price DECIMAL(20,8) NOT NULL, allocated_fee DECIMAL(20,8) NOT NULL,
+              allocated_fee_asset VARCHAR(20) NOT NULL, realized_pnl DECIMAL(20,8) NOT NULL,
+              trade_time DATETIME NOT NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+              UNIQUE KEY uk_strategy_exchange_fill (credential_id,symbol,exchange_trade_id)
+          ) ENGINE=InnoDB;
+          CREATE TABLE quant_order (
+              id BIGINT NOT NULL PRIMARY KEY,
+              credential_id BIGINT NOT NULL,
+              strategy_id BIGINT NOT NULL,
+              strategy_instance_id BIGINT NOT NULL,
+              symbol VARCHAR(32) NOT NULL,
+              exchange_order_id BIGINT NOT NULL,
+              client_order_id VARCHAR(128) NOT NULL DEFAULT '',
+              side VARCHAR(10) NOT NULL DEFAULT 'BUY',
+              order_type VARCHAR(30) NOT NULL DEFAULT 'MARKET',
+              status VARCHAR(30) NOT NULL DEFAULT 'NEW',
+              position_side VARCHAR(20) NULL,
+              original_quantity DECIMAL(20,8) NOT NULL DEFAULT 0,
+              executed_quantity DECIMAL(20,8) NOT NULL DEFAULT 0,
+              reduce_only CHAR(1) NULL,
+              close_position CHAR(1) NULL,
+              idempotency_key VARCHAR(128) NOT NULL DEFAULT '',
+              created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+              updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+              UNIQUE KEY uk_quant_order_exchange (credential_id,symbol,exchange_order_id)
+          ) ENGINE=InnoDB;
+          CREATE TABLE quant_strategy_fill_journal (
+              id BIGINT NOT NULL PRIMARY KEY, credential_id BIGINT NOT NULL,
+              symbol VARCHAR(32) NOT NULL, exchange_trade_id BIGINT NOT NULL,
+              exchange_order_id BIGINT NULL, side VARCHAR(10) NULL, position_side VARCHAR(20) NULL,
+              quantity DECIMAL(20,8) NULL, price DECIMAL(20,8) NULL, commission DECIMAL(20,8) NULL,
+              commission_asset VARCHAR(32) NULL, realized_pnl DECIMAL(20,8) NULL, trade_time DATETIME(3) NULL,
+              attribution_status VARCHAR(24) NOT NULL, status_reason VARCHAR(500) NULL,
+              attempt_count INT NOT NULL DEFAULT 0, last_attempt_at DATETIME(3) NULL,
+              created_at DATETIME(3) NOT NULL, updated_at DATETIME(3) NOT NULL,
+              UNIQUE KEY uk_strategy_fill_journal (credential_id,symbol,exchange_trade_id)
+          ) ENGINE=InnoDB;
+          SQL
+          awk '/^CREATE TABLE `quant_execution_record`/ { copying=1 } copying { print } copying && /ROW_FORMAT = DYNAMIC;/ { found=1; exit } END { if (!found) exit 1 }' script/sql/quant/quant_db_表结构.sql | mysql --host=127.0.0.1 --user=root quantdb
+          awk '/^CREATE TABLE `quant_open_capacity`/ { copying=1 } copying { print } copying && /ROW_FORMAT = DYNAMIC;/ { found=1; exit } END { if (!found) exit 1 }' script/sql/quant/quant_db_表结构.sql | mysql --host=127.0.0.1 --user=root quantdb
+          awk '/^CREATE TABLE `quant_risk_config`/ { copying=1 } copying { print } copying && /ROW_FORMAT = DYNAMIC;/ { found=1; exit } END { if (!found) exit 1 }' script/sql/quant/quant_db_表结构.sql | mysql --host=127.0.0.1 --user=root quantdb
+          awk '/^CREATE TABLE `quant_strategy`/ { copying=1 } copying { print } copying && /ROW_FORMAT = DYNAMIC;/ { found=1; exit } END { if (!found) exit 1 }' script/sql/quant/quant_db_表结构.sql | mysql --host=127.0.0.1 --user=root quantdb
+          mysql --host=127.0.0.1 --user=root quantdb < script/sql/quant/V20261209_04__strategy_position_state_leg_key.sql
+          mysql --host=127.0.0.1 --user=root quantdb < script/sql/quant/V20261209_05__strategy_fill_order_lookup_index.sql
+          mysql --host=127.0.0.1 --user=root quantdb < script/sql/quant/V20261209_05__strategy_fill_order_lookup_index.sql
+          awk '/^CREATE TABLE `quant_trade`/ { copying=1 } copying { print } copying && /ROW_FORMAT = DYNAMIC;/ { found=1; exit } END { if (!found) exit 1 }' script/sql/quant/quant_db_表结构.sql | mysql --host=127.0.0.1 --user=root quantdb
+          mysql --host=127.0.0.1 --user=root quantdb -e "ALTER TABLE quant_trade DROP INDEX uk_quant_trade, ADD UNIQUE INDEX uk_quant_trade (credential_id, exchange_trade_id)"
+          awk "/^SELECT 'E: MAIN_LEDGER_FILL_IDENTITY_INDEX' AS audit_section;/ { capture=1 } /^SELECT 'F: RAW_FILL_FACT_BACKLOG' AS audit_section;/ { capture=0 } capture { print }" script/sql/quant/quant_fill_ledger_read_only_audit.sql > /tmp/quant-trade-identity-audit-e.sql
+          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < /tmp/quant-trade-identity-audit-e.sql > /tmp/quant-trade-identity-legacy-ready.out
+          if ! awk -F '\t' '$1 == "E:MAIN_LEDGER_FILL_IDENTITY_INDEX" && $3 == "READY_TO_MIGRATE_EXPECTED_LEGACY_INDEX" { ready=1 } END { exit !ready }' /tmp/quant-trade-identity-legacy-ready.out; then
+            cat /tmp/quant-trade-identity-legacy-ready.out
+            echo "Expected legacy trade identity index was not classified as migration-ready"
+            exit 107
+          fi
+          mysql --host=127.0.0.1 --user=root quantdb -e "ALTER TABLE quant_trade ADD UNIQUE INDEX uk_quant_trade_duplicate_legacy (credential_id, exchange_trade_id)"
+          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < /tmp/quant-trade-identity-audit-e.sql > /tmp/quant-trade-identity-duplicate-legacy.out
+          if ! awk -F '\t' '$1 == "E:MAIN_LEDGER_FILL_IDENTITY_INDEX" && $3 == "BLOCK_GLOBAL_TRADE_ID_UNIQUENESS" { blocked=1 } END { exit !blocked }' /tmp/quant-trade-identity-duplicate-legacy.out; then
+            cat /tmp/quant-trade-identity-duplicate-legacy.out
+            echo "Duplicate legacy global trade identity index was not blocked"
+            exit 108
+          fi
+          mysql --host=127.0.0.1 --user=root quantdb -e "ALTER TABLE quant_trade DROP INDEX uk_quant_trade_duplicate_legacy"
+          mysql --host=127.0.0.1 --user=root quantdb -e "ALTER TABLE quant_trade ADD UNIQUE INDEX uk_quant_trade_reverse_legacy (exchange_trade_id, credential_id)"
+          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < /tmp/quant-trade-identity-audit-e.sql > /tmp/quant-trade-identity-reversed-legacy.out
+          if ! awk -F '\t' '$1 == "E:MAIN_LEDGER_FILL_IDENTITY_INDEX" && $3 == "BLOCK_GLOBAL_TRADE_ID_UNIQUENESS" { blocked=1 } END { exit !blocked }' /tmp/quant-trade-identity-reversed-legacy.out; then
+            cat /tmp/quant-trade-identity-reversed-legacy.out
+            echo "Reversed-column-order global trade identity index was not blocked"
+            exit 109
+          fi
+          mysql --host=127.0.0.1 --user=root quantdb -e "ALTER TABLE quant_trade DROP INDEX uk_quant_trade_reverse_legacy"
+          mysql --host=127.0.0.1 --user=root quantdb -e "ALTER TABLE quant_trade ADD UNIQUE INDEX uk_quant_trade_symbol_existing (credential_id, symbol, exchange_trade_id)"
+          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < /tmp/quant-trade-identity-audit-e.sql > /tmp/quant-trade-identity-global-and-symbol-scoped.out
+          if ! awk -F '\t' '$1 == "E:MAIN_LEDGER_FILL_IDENTITY_INDEX" && $3 == "BLOCK_GLOBAL_TRADE_ID_UNIQUENESS" { blocked=1 } END { exit !blocked }' /tmp/quant-trade-identity-global-and-symbol-scoped.out; then
+            cat /tmp/quant-trade-identity-global-and-symbol-scoped.out
+            echo "Existing symbol-scoped unique index plus legacy global index must block automatic migration"
+            exit 110
+          fi
+          mysql --host=127.0.0.1 --user=root quantdb -e "ALTER TABLE quant_trade DROP INDEX uk_quant_trade_symbol_existing"
+          mysql --host=127.0.0.1 --user=root quantdb -e "ALTER TABLE quant_trade DROP INDEX uk_quant_trade, ADD UNIQUE INDEX uk_quant_trade (exchange_trade_id, credential_id)"
+          if mysql --host=127.0.0.1 --user=root quantdb < script/sql/quant/V20261208_02__quant_trade_symbol_scoped_identity.sql; then
+            echo "Migration must reject a same-name index with reversed legacy columns"
+            exit 113
+          fi
+          mysql --host=127.0.0.1 --user=root quantdb -e "ALTER TABLE quant_trade DROP INDEX uk_quant_trade, ADD UNIQUE INDEX uk_quant_trade (credential_id, exchange_trade_id)"
+          mysql --host=127.0.0.1 --user=root quantdb -e "ALTER TABLE quant_trade DROP INDEX uk_quant_trade, ADD UNIQUE INDEX uk_quant_trade (credential_id, symbol(8), exchange_trade_id)"
+          if mysql --host=127.0.0.1 --user=root quantdb < script/sql/quant/V20261208_02__quant_trade_symbol_scoped_identity.sql; then
+            echo "Migration must reject a prefix-column legacy index"
+            exit 114
+          fi
+          mysql --host=127.0.0.1 --user=root quantdb -e "ALTER TABLE quant_trade DROP INDEX uk_quant_trade, ADD UNIQUE INDEX uk_quant_trade (credential_id, exchange_trade_id)"
+          mysql --host=127.0.0.1 --user=root quantdb -e "ALTER TABLE quant_trade ADD UNIQUE INDEX uk_quant_trade_duplicate_legacy (credential_id, exchange_trade_id)"
+          if mysql --host=127.0.0.1 --user=root quantdb < script/sql/quant/V20261208_02__quant_trade_symbol_scoped_identity.sql; then
+            echo "Migration must reject an additional credential-wide unique index"
+            exit 115
+          fi
+          mysql --host=127.0.0.1 --user=root quantdb -e "ALTER TABLE quant_trade DROP INDEX uk_quant_trade_duplicate_legacy"
+          mysql --host=127.0.0.1 --user=root quantdb -e "ALTER TABLE quant_trade ADD UNIQUE INDEX uk_quant_trade_symbol_reordered (symbol, credential_id, exchange_trade_id)"
+          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_trade_symbol_scoped_identity_preflight.sql > /tmp/quant-trade-symbol-identity-preflight-reordered-symbol.out
+          if ! awk -F '\t' '$1 == "BLOCK_INDEX_OR_DATA_STATE" && $7 == "1" { blocked=1 } END { exit !blocked }' /tmp/quant-trade-symbol-identity-preflight-reordered-symbol.out; then
+            cat /tmp/quant-trade-symbol-identity-preflight-reordered-symbol.out
+            echo "Preflight must block an additional symbol-scoped unique index with reordered columns"
+            exit 127
+          fi
+          if mysql --host=127.0.0.1 --user=root quantdb < script/sql/quant/V20261208_02__quant_trade_symbol_scoped_identity.sql >/tmp/quant-trade-symbol-identity-migration-reordered-symbol.out 2>&1; then
+            echo "Migration must reject an additional reordered symbol-scoped unique index"
+            exit 128
+          fi
+          mysql --host=127.0.0.1 --user=root quantdb -e "ALTER TABLE quant_trade DROP INDEX uk_quant_trade_symbol_reordered"
+          mysql --host=127.0.0.1 --user=root -e "CREATE DATABASE quant_trade_missing_table_preflight"
+          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_trade_missing_table_preflight < script/sql/quant/quant_trade_symbol_scoped_identity_preflight.sql > /tmp/quant-trade-symbol-identity-preflight-missing-table.out
+          if ! grep -Fq "$(printf 'QUANT_TRADE_ENGINE\tMISSING\tBLOCK_TABLE_ENGINE')" /tmp/quant-trade-symbol-identity-preflight-missing-table.out || [ "$(grep -Fc 'BLOCK_MISSING_COLUMN' /tmp/quant-trade-symbol-identity-preflight-missing-table.out)" -ne 3 ]; then
+            cat /tmp/quant-trade-symbol-identity-preflight-missing-table.out
+            echo "Trade identity preflight must report a missing quant_trade table without aborting"
+            exit 118
+          fi
+          mysql --host=127.0.0.1 --user=root -e "DROP DATABASE quant_trade_missing_table_preflight"
+          mysql --host=127.0.0.1 --user=root quantdb -e "ALTER TABLE quant_trade MODIFY credential_id BIGINT UNSIGNED NOT NULL"
+          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_trade_symbol_scoped_identity_preflight.sql > /tmp/quant-trade-symbol-identity-preflight-credential-type.out
+          if ! awk -F '\t' '$1 == "credential_id" && $7 == "BLOCK_IDENTITY_COLUMN_CONTRACT" { blocked=1 } END { exit !blocked }' /tmp/quant-trade-symbol-identity-preflight-credential-type.out; then
+            cat /tmp/quant-trade-symbol-identity-preflight-credential-type.out
+            echo "Trade identity preflight did not block an UNSIGNED credential_id"
+            exit 119
+          fi
+          if mysql --host=127.0.0.1 --user=root quantdb < script/sql/quant/V20261208_02__quant_trade_symbol_scoped_identity.sql >/tmp/quant-trade-symbol-identity-migration-credential-type.out 2>&1; then
+            echo "Trade identity migration unexpectedly accepted an UNSIGNED credential_id"
+            exit 120
+          fi
+          mysql --host=127.0.0.1 --user=root quantdb -e "ALTER TABLE quant_trade MODIFY credential_id BIGINT NOT NULL"
+          mysql --host=127.0.0.1 --user=root quantdb -e "ALTER TABLE quant_trade MODIFY symbol VARCHAR(64) NOT NULL"
+          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_trade_symbol_scoped_identity_preflight.sql > /tmp/quant-trade-symbol-identity-preflight-symbol-type.out
+          if ! awk -F '\t' '$1 == "symbol" && $7 == "BLOCK_IDENTITY_COLUMN_CONTRACT" { blocked=1 } END { exit !blocked }' /tmp/quant-trade-symbol-identity-preflight-symbol-type.out; then
+            cat /tmp/quant-trade-symbol-identity-preflight-symbol-type.out
+            echo "Trade identity preflight did not block an incompatible symbol width"
+            exit 121
+          fi
+          if mysql --host=127.0.0.1 --user=root quantdb < script/sql/quant/V20261208_02__quant_trade_symbol_scoped_identity.sql >/tmp/quant-trade-symbol-identity-migration-symbol-type.out 2>&1; then
+            echo "Trade identity migration unexpectedly accepted an incompatible symbol width"
+            exit 122
+          fi
+          mysql --host=127.0.0.1 --user=root quantdb -e "ALTER TABLE quant_trade MODIFY symbol VARCHAR(32) NULL"
+          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_trade_symbol_scoped_identity_preflight.sql > /tmp/quant-trade-symbol-identity-preflight-symbol-nullable.out
+          if ! awk -F '\t' '$1 == "symbol" && $7 == "BLOCK_IDENTITY_COLUMN_CONTRACT" { blocked=1 } END { exit !blocked }' /tmp/quant-trade-symbol-identity-preflight-symbol-nullable.out; then
+            cat /tmp/quant-trade-symbol-identity-preflight-symbol-nullable.out
+            echo "Trade identity preflight did not block a nullable symbol column"
+            exit 123
+          fi
+          if mysql --host=127.0.0.1 --user=root quantdb < script/sql/quant/V20261208_02__quant_trade_symbol_scoped_identity.sql >/tmp/quant-trade-symbol-identity-migration-symbol-nullable.out 2>&1; then
+            echo "Trade identity migration unexpectedly accepted a nullable symbol column"
+            exit 124
+          fi
+          mysql --host=127.0.0.1 --user=root quantdb -e "ALTER TABLE quant_trade MODIFY symbol VARCHAR(32) NOT NULL"
+          mysql --host=127.0.0.1 --user=root quantdb -e "ALTER TABLE quant_trade MODIFY exchange_trade_id BIGINT NOT NULL DEFAULT 0"
+          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_trade_symbol_scoped_identity_preflight.sql > /tmp/quant-trade-symbol-identity-preflight-trade-default.out
+          if ! awk -F '\t' '$1 == "exchange_trade_id" && $7 == "BLOCK_IDENTITY_COLUMN_CONTRACT" { blocked=1 } END { exit !blocked }' /tmp/quant-trade-symbol-identity-preflight-trade-default.out; then
+            cat /tmp/quant-trade-symbol-identity-preflight-trade-default.out
+            echo "Trade identity preflight did not block a non-NULL exchange_trade_id default"
+            exit 125
+          fi
+          if mysql --host=127.0.0.1 --user=root quantdb < script/sql/quant/V20261208_02__quant_trade_symbol_scoped_identity.sql >/tmp/quant-trade-symbol-identity-migration-trade-default.out 2>&1; then
+            echo "Trade identity migration unexpectedly accepted an exchange_trade_id default"
+            exit 126
+          fi
+          mysql --host=127.0.0.1 --user=root quantdb -e "ALTER TABLE quant_trade MODIFY exchange_trade_id BIGINT NOT NULL"
+          if grep -Eq '^[[:space:]]*(INSERT|UPDATE|DELETE|ALTER|CREATE|DROP|REPLACE|TRUNCATE|CALL)[[:space:]]' script/sql/quant/quant_trade_symbol_scoped_identity_preflight.sql; then
+            echo "Trade identity migration preflight must remain SELECT-only"
+            exit 116
+          fi
+          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_trade_symbol_scoped_identity_preflight.sql > /tmp/quant-trade-symbol-identity-preflight.out
+          if ! grep -q "READY_TO_MIGRATE" /tmp/quant-trade-symbol-identity-preflight.out; then
+            cat /tmp/quant-trade-symbol-identity-preflight.out
+            echo "Trade identity migration preflight did not approve the exact legacy fixture"
+            exit 117
+          fi
+          mysql --host=127.0.0.1 --user=root quantdb < script/sql/quant/V20261208_02__quant_trade_symbol_scoped_identity.sql
+          mysql --host=127.0.0.1 --user=root quantdb < script/sql/quant/V20261208_02__quant_trade_symbol_scoped_identity.sql
+          test "$(mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb -e "SELECT GROUP_CONCAT(column_name ORDER BY seq_in_index SEPARATOR ',') FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name='quant_trade' AND index_name='uk_quant_trade' AND non_unique=0")" = "credential_id,symbol,exchange_trade_id"
+          mysql --host=127.0.0.1 --user=root quantdb -e "ALTER TABLE quant_trade DROP INDEX uk_quant_trade, ADD UNIQUE INDEX uk_quant_trade_prefix (credential_id, symbol(8), exchange_trade_id)"
+          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < /tmp/quant-trade-identity-audit-e.sql > /tmp/quant-trade-identity-prefix-index.out
+          if ! awk -F '\t' '$1 == "E:MAIN_LEDGER_FILL_IDENTITY_INDEX" && $3 == "BLOCK_MISSING_OR_INVALID_TRADE_ID_UNIQUENESS" { blocked=1 } END { exit !blocked }' /tmp/quant-trade-identity-prefix-index.out; then
+            cat /tmp/quant-trade-identity-prefix-index.out
+            echo "Prefix symbol index must not satisfy exact symbol-scoped trade identity"
+            exit 111
+          fi
+          mysql --host=127.0.0.1 --user=root quantdb -e "ALTER TABLE quant_trade DROP INDEX uk_quant_trade_prefix, ADD UNIQUE INDEX uk_quant_trade (credential_id, symbol, exchange_trade_id)"
+          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < /tmp/quant-trade-identity-audit-e.sql > /tmp/quant-trade-identity-symbol-scoped-ready.out
+          if ! awk -F '\t' '$1 == "E:MAIN_LEDGER_FILL_IDENTITY_INDEX" && $3 == "OK_SYMBOL_SCOPED_UNIQUE_INDEX" { ok=1 } END { exit !ok }' /tmp/quant-trade-identity-symbol-scoped-ready.out; then
+            cat /tmp/quant-trade-identity-symbol-scoped-ready.out
+            echo "Exact symbol-scoped trade identity index was not accepted"
+            exit 112
+          fi
+          mysql --host=127.0.0.1 --user=root quantdb <<'SQL'
+          CREATE TABLE quant_credential (
+              id BIGINT NOT NULL PRIMARY KEY, user_id BIGINT NOT NULL,
+              account_name VARCHAR(100) NOT NULL, run_mode VARCHAR(16) NOT NULL DEFAULT 'PAPER',
+              del_flag CHAR(1) NOT NULL DEFAULT '0'
+          ) ENGINE=InnoDB;
+          CREATE TABLE quant_unrelated_long_transaction_fixture (
+              id BIGINT NOT NULL PRIMARY KEY
+          ) ENGINE=InnoDB;
+          INSERT INTO quant_unrelated_long_transaction_fixture (id) VALUES (1);
+          SQL
+          awk '/^CREATE TABLE `quant_financial_event`/ { copying=1 } copying { print } copying && /ROW_FORMAT = DYNAMIC;/ { found=1; exit } END { if (!found) exit 1 }' script/sql/quant/quant_db_表结构.sql | mysql --host=127.0.0.1 --user=root quantdb
+          mysql --host=127.0.0.1 --user=root quantdb -e "ALTER TABLE quant_financial_event DROP INDEX idx_quant_financial_event_trade, DROP COLUMN exchange_trade_id"
+          mysql --host=127.0.0.1 --user=root quantdb <<'SQL'
+          INSERT INTO quant_strategy_fill_allocation
+              (id,credential_id,symbol,exchange_trade_id,exchange_order_id,strategy_id,strategy_instance_id,
+               side,allocated_qty,allocated_price,allocated_fee,allocated_fee_asset,realized_pnl,trade_time)
+          VALUES (1,2,'BTCUSDT',101,202,3,4,'BUY',1,100,0.01,'USDT',0,'2026-12-06 00:00:00');
+          INSERT INTO quant_trade
+              (id,credential_id,strategy_id,strategy_instance_id,symbol,exchange_trade_id,exchange_order_id,
+               side,position_side,quantity,price,commission,funding_fee,realized_pnl,trade_time,commission_asset)
+          VALUES
+              (1,2,3,4,'BTCUSDT',101,202,'BUY','BOTH',1,100,0.01,0,0,'2026-12-06 00:00:00','USDT'),
+              (5,2,NULL,NULL,'ETHUSDT',101,505,'BUY','BOTH',1,100,0.01,0,0,'2026-12-06 00:00:00','USDT');
+          INSERT INTO quant_strategy_fill_journal
+              (id,credential_id,symbol,exchange_trade_id,exchange_order_id,side,position_side,quantity,price,
+               commission,commission_asset,realized_pnl,trade_time,attribution_status,attempt_count,created_at,updated_at)
+          VALUES
+              (1,2,'BTCUSDT',101,202,'BUY','BOTH',1,100,0.01,'USDT',0,'2026-12-06 00:00:00.000',
+               'ATTRIBUTED',0,'2026-12-06 00:00:01.000','2026-12-06 00:00:01.000');
+          SQL
+          if mysql --host=127.0.0.1 --user=root quantdb -e "INSERT INTO quant_trade (id,credential_id,symbol,exchange_trade_id,exchange_order_id,side,quantity,price,trade_time) VALUES (6,2,'BTCUSDT',101,606,'BUY',1,100,'2026-12-06 00:00:00')" >/tmp/quant-trade-same-symbol-duplicate.out 2>&1; then
+            echo "Symbol-scoped trade identity unexpectedly accepted a duplicate fill"
+            exit 104
+          fi
+          if ! grep -q "ERROR 1062" /tmp/quant-trade-same-symbol-duplicate.out; then
+            cat /tmp/quant-trade-same-symbol-duplicate.out
+            echo "Same-symbol duplicate was rejected for a reason other than the unique trade identity"
+            exit 105
+          fi
+          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb -e "SELECT COUNT(*) FROM quant_trade WHERE credential_id=2 AND exchange_trade_id=101" | grep -qx "2" || {
+            echo "Cross-symbol same-ID fixture did not preserve both valid fills"
+            exit 106
+          }
+          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_financial_event_trade_id_migration_preflight.sql > /tmp/quant-financial-event-trade-id-preflight-before.out
+          if ! awk -F '\t' '$1 == "MIGRATION_STATE" && $3 == "READY_TO_MIGRATE" { ready=1 } END { exit !ready }' /tmp/quant-financial-event-trade-id-preflight-before.out; then
+            cat /tmp/quant-financial-event-trade-id-preflight-before.out
+            echo "Financial event trade-ID preflight did not classify the clean old schema as ready"
+            exit 96
+          fi
+          mysql --host=127.0.0.1 --user=root quantdb < script/sql/quant/V20261208_01__financial_event_exchange_trade_id.sql
+          test "$(mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb -e "SELECT CONCAT(LOWER(data_type),'|',is_nullable) FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='quant_financial_event' AND column_name='exchange_trade_id'")" = "bigint|YES"
+          test "$(mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb -e "SELECT CONCAT(index_name,'|',GROUP_CONCAT(column_name ORDER BY seq_in_index SEPARATOR ',')) FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name='quant_financial_event' AND index_name='idx_quant_financial_event_trade' GROUP BY index_name")" = "idx_quant_financial_event_trade|credential_id,exchange_trade_id,symbol"
+          if grep -Eq '^[[:space:]]*(INSERT|UPDATE|DELETE|ALTER|CREATE|DROP|REPLACE|TRUNCATE|CALL)[[:space:]]' script/sql/quant/quant_financial_event_trade_id_migration_preflight.sql; then
+            echo "Financial event trade-ID migration preflight must remain SELECT-only"
+            exit 94
+          fi
+          (
+            mysql --batch --host=127.0.0.1 --user=root quantdb -e "START TRANSACTION; SELECT * FROM quant_unrelated_long_transaction_fixture WHERE id=1; DO SLEEP(40); COMMIT" >/tmp/quant-unrelated-long-transaction.out 2>&1
+          ) &
+          unrelated_transaction_pid=$!
+          sleep 35
+          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_financial_event_trade_id_migration_preflight.sql > /tmp/quant-financial-event-trade-id-preflight-unrelated-transaction.out
+          wait "$unrelated_transaction_pid"
+          if ! awk -F '\t' '$1 == "LONG_RUNNING_TABLE_TRANSACTIONS" && $3 == "OK" { ok=1 } END { exit !ok }' /tmp/quant-financial-event-trade-id-preflight-unrelated-transaction.out; then
+            cat /tmp/quant-financial-event-trade-id-preflight-unrelated-transaction.out
+            echo "Unrelated long-running transaction must not block financial event migration"
+            exit 102
+          fi
+          (
+            mysql --batch --host=127.0.0.1 --user=root quantdb -e "START TRANSACTION; SELECT * FROM quant_financial_event WHERE id=1; DO SLEEP(40); COMMIT" >/tmp/quant-target-long-transaction.out 2>&1
+          ) &
+          target_transaction_pid=$!
+          sleep 35
+          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_financial_event_trade_id_migration_preflight.sql > /tmp/quant-financial-event-trade-id-preflight-target-transaction.out
+          wait "$target_transaction_pid"
+          if ! awk -F '\t' '$1 == "LONG_RUNNING_TABLE_TRANSACTIONS" && $3 == "BLOCK_LONG_RUNNING_TABLE_TRANSACTIONS" { blocked=1 } END { exit !blocked }' /tmp/quant-financial-event-trade-id-preflight-target-transaction.out; then
+            cat /tmp/quant-financial-event-trade-id-preflight-target-transaction.out
+            echo "Long-running transaction holding financial event metadata lock must block migration"
+            exit 103
+          fi
+          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_financial_event_trade_id_migration_preflight.sql > /tmp/quant-financial-event-trade-id-preflight.out
+          if ! awk -F '\t' '$1 == "TABLE_ENGINE" && $3 == "OK" { engine=1 } $1 == "EXCHANGE_TRADE_ID_COLUMN" && $3 == "OK" { column=1 } $1 == "TRADE_ID_INDEX" && $3 == "OK" { idx=1 } $1 == "MIGRATION_STATE" && $3 == "ALREADY_MIGRATED" { state=1 } $1 == "PENDING_METADATA_LOCKS" && $3 == "OK" { mdl=1 } $1 == "LONG_RUNNING_TABLE_TRANSACTIONS" && $3 == "OK" { trx=1 } END { exit !(engine && column && idx && state && mdl && trx) }' /tmp/quant-financial-event-trade-id-preflight.out; then
+            cat /tmp/quant-financial-event-trade-id-preflight.out
+            echo "Financial event trade-ID migration preflight fixture did not pass"
+            exit 95
+          fi
+          mysql --host=127.0.0.1 --user=root quantdb -e "ALTER TABLE quant_financial_event DROP INDEX idx_quant_financial_event_trade"
+          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_financial_event_trade_id_migration_preflight.sql > /tmp/quant-financial-event-trade-id-preflight-partial.out
+          if ! awk -F '\t' '$1 == "MIGRATION_STATE" && $3 == "BLOCK_PARTIAL_OR_INVALID_STATE" { blocked=1 } END { exit !blocked }' /tmp/quant-financial-event-trade-id-preflight-partial.out; then
+            cat /tmp/quant-financial-event-trade-id-preflight-partial.out
+            echo "Financial event trade-ID preflight failed to block a partial migration state"
+            exit 97
+          fi
+          mysql --host=127.0.0.1 --user=root quantdb -e "ALTER TABLE quant_financial_event ADD INDEX idx_quant_financial_event_trade (credential_id,exchange_trade_id,symbol)"
+          mysql --host=127.0.0.1 --user=root quantdb -e "ALTER TABLE quant_financial_event DROP INDEX idx_quant_financial_event_trade, ADD UNIQUE INDEX idx_quant_financial_event_trade (credential_id,exchange_trade_id,symbol)"
+          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_financial_event_trade_id_migration_preflight.sql > /tmp/quant-financial-event-trade-id-preflight-unique.out
+          if ! awk -F '\t' '$1 == "TRADE_ID_INDEX" && $3 == "BLOCK_INDEX_DEFINITION" { blocked=1 } $1 == "MIGRATION_STATE" && $3 == "BLOCK_PARTIAL_OR_INVALID_STATE" { state=1 } END { exit !(blocked && state) }' /tmp/quant-financial-event-trade-id-preflight-unique.out; then
+            cat /tmp/quant-financial-event-trade-id-preflight-unique.out
+            echo "Financial event preflight failed to block a unique index with the required name"
+            exit 98
+          fi
+          mysql --host=127.0.0.1 --user=root quantdb -e "ALTER TABLE quant_financial_event DROP INDEX idx_quant_financial_event_trade, ADD INDEX idx_quant_financial_event_trade (credential_id,exchange_trade_id,symbol)"
+          mysql --host=127.0.0.1 --user=root quantdb -e "ALTER TABLE quant_financial_event ALTER INDEX idx_quant_financial_event_trade INVISIBLE"
+          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_financial_event_trade_id_migration_preflight.sql > /tmp/quant-financial-event-trade-id-preflight-invisible.out
+          if ! awk -F '\t' '$1 == "TRADE_ID_INDEX" && $3 == "BLOCK_INDEX_DEFINITION" { blocked=1 } $1 == "MIGRATION_STATE" && $3 == "BLOCK_PARTIAL_OR_INVALID_STATE" { state=1 } END { exit !(blocked && state) }' /tmp/quant-financial-event-trade-id-preflight-invisible.out; then
+            cat /tmp/quant-financial-event-trade-id-preflight-invisible.out
+            echo "Financial event preflight failed to block an INVISIBLE trade-ID index"
+            exit 100
+          fi
+          mysql --host=127.0.0.1 --user=root quantdb -e "ALTER TABLE quant_financial_event ALTER INDEX idx_quant_financial_event_trade VISIBLE"
+          mysql --host=127.0.0.1 --user=root quantdb -e "ALTER TABLE quant_financial_event DROP INDEX idx_quant_financial_event_trade, ADD INDEX idx_quant_financial_event_trade (credential_id,exchange_trade_id,symbol(8))"
+          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_financial_event_trade_id_migration_preflight.sql > /tmp/quant-financial-event-trade-id-preflight-prefix.out
+          if ! awk -F '\t' '$1 == "TRADE_ID_INDEX" && $3 == "BLOCK_INDEX_DEFINITION" { blocked=1 } $1 == "MIGRATION_STATE" && $3 == "BLOCK_PARTIAL_OR_INVALID_STATE" { state=1 } END { exit !(blocked && state) }' /tmp/quant-financial-event-trade-id-preflight-prefix.out; then
+            cat /tmp/quant-financial-event-trade-id-preflight-prefix.out
+            echo "Financial event preflight failed to block a prefix-column trade-ID index"
+            exit 107
+          fi
+          mysql --host=127.0.0.1 --user=root quantdb -e "ALTER TABLE quant_financial_event DROP INDEX idx_quant_financial_event_trade, ADD INDEX idx_quant_financial_event_trade (credential_id,exchange_trade_id,symbol)"
+          mysql --host=127.0.0.1 --user=root quantdb -e "ALTER TABLE quant_financial_event MODIFY COLUMN exchange_trade_id BIGINT UNSIGNED NULL DEFAULT NULL"
+          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_financial_event_trade_id_migration_preflight.sql > /tmp/quant-financial-event-trade-id-preflight-unsigned.out
+          if ! awk -F '\t' '$1 == "EXCHANGE_TRADE_ID_COLUMN" && $3 == "BLOCK_COLUMN_DEFINITION" { blocked=1 } $1 == "MIGRATION_STATE" && $3 == "BLOCK_PARTIAL_OR_INVALID_STATE" { state=1 } END { exit !(blocked && state) }' /tmp/quant-financial-event-trade-id-preflight-unsigned.out; then
+            cat /tmp/quant-financial-event-trade-id-preflight-unsigned.out
+            echo "Financial event preflight failed to block an UNSIGNED trade-ID column"
+            exit 99
+          fi
+          mysql --host=127.0.0.1 --user=root quantdb -e "ALTER TABLE quant_financial_event MODIFY COLUMN exchange_trade_id BIGINT NULL DEFAULT NULL"
+          mysql --host=127.0.0.1 --user=root quantdb -e "ALTER TABLE quant_financial_event ALTER COLUMN exchange_trade_id SET DEFAULT 0"
+          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_financial_event_trade_id_migration_preflight.sql > /tmp/quant-financial-event-trade-id-preflight-default-zero.out
+          if ! awk -F '\t' '$1 == "EXCHANGE_TRADE_ID_COLUMN" && $3 == "BLOCK_COLUMN_DEFINITION" { blocked=1 } $1 == "MIGRATION_STATE" && $3 == "BLOCK_PARTIAL_OR_INVALID_STATE" { state=1 } END { exit !(blocked && state) }' /tmp/quant-financial-event-trade-id-preflight-default-zero.out; then
+            cat /tmp/quant-financial-event-trade-id-preflight-default-zero.out
+            echo "Financial event preflight failed to block a nullable trade-ID column with DEFAULT 0"
+            exit 101
+          fi
+          mysql --host=127.0.0.1 --user=root quantdb -e "ALTER TABLE quant_financial_event ALTER COLUMN exchange_trade_id SET DEFAULT NULL"
+          mysql --host=127.0.0.1 --user=root quantdb <<'SQL'
+          INSERT INTO quant_financial_event
+              (id,credential_id,strategy_id,strategy_instance_id,symbol,event_type,amount,asset,
+               exchange_transaction_id,exchange_trade_id,info,event_time,created_at,event_identity_key)
+          VALUES
+              (1,2,3,4,'BTCUSDT','COMMISSION',-0.01,'USDT',9001,101,'commission','2026-12-06 00:00:00','2026-12-06 00:00:01','T:COMMISSION:9001'),
+              (2,2,NULL,NULL,'BTCUSDT','FUNDING_FEE',0.02,'USDT',9002,NULL,'funding','2026-12-06 00:01:00','2026-12-06 00:01:01','T:FUNDING_FEE:9002');
+          SQL
+          if grep -Eq '^[[:space:]]*(INSERT|UPDATE|DELETE|ALTER|CREATE|DROP|REPLACE|TRUNCATE|CALL)[[:space:]]' script/sql/quant/quant_financial_event_trade_attribution_audit.sql; then
+            echo "Financial event attribution audit must remain SELECT-only"
+            exit 89
+          fi
+          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_financial_event_trade_attribution_audit.sql > /tmp/quant-financial-event-attribution-clean.out
+          if grep -q 'A:TRADE_LINK_OR_STRATEGY_ATTRIBUTION_MISMATCH' /tmp/quant-financial-event-attribution-clean.out; then
+            cat /tmp/quant-financial-event-attribution-clean.out
+            echo "Exact financial event trade attribution fixture should be clean"
+            exit 90
+          fi
+          mysql --host=127.0.0.1 --user=root quantdb <<'SQL'
+          INSERT INTO quant_financial_event
+              (id,credential_id,strategy_id,strategy_instance_id,symbol,event_type,amount,asset,
+               exchange_transaction_id,exchange_trade_id,info,event_time,created_at,event_identity_key)
+          VALUES
+              (3,2,NULL,NULL,'BTCUSDT','COMMISSION',-0.02,'USDT',9003,101,'commission','2026-12-06 00:02:00','2026-12-06 00:02:01','T:COMMISSION:9003'),
+              (4,2,99,NULL,'BTCUSDT','COMMISSION',-0.03,'USDT',9004,101,'commission','2026-12-06 00:03:00','2026-12-06 00:03:01','T:COMMISSION:9004');
+          SQL
+          mysql --host=127.0.0.1 --user=root quantdb -e "
+            UPDATE quant_financial_event e
+            JOIN quant_trade t
+              ON t.credential_id=e.credential_id
+             AND t.symbol=e.symbol
+             AND t.exchange_trade_id=e.exchange_trade_id
+            SET e.strategy_id=COALESCE(e.strategy_id,t.strategy_id),
+                e.strategy_instance_id=COALESCE(e.strategy_instance_id,t.strategy_instance_id)
+            WHERE e.credential_id=2
+              AND e.exchange_trade_id IS NOT NULL
+              AND ((e.strategy_id IS NULL AND t.strategy_id IS NOT NULL)
+                OR (e.strategy_instance_id IS NULL AND t.strategy_instance_id IS NOT NULL))
+              AND (e.strategy_id IS NULL OR e.strategy_id=t.strategy_id)
+              AND (e.strategy_instance_id IS NULL OR e.strategy_instance_id=t.strategy_instance_id)"
+          test "$(mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb -e "SELECT CONCAT(strategy_id,'|',strategy_instance_id) FROM quant_financial_event WHERE id=3")" = "3|4"
+          test "$(mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb -e "SELECT CONCAT(strategy_id,'|',COALESCE(strategy_instance_id,'NULL')) FROM quant_financial_event WHERE id=4")" = "99|NULL"
+          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_financial_event_trade_attribution_audit.sql > /tmp/quant-financial-event-attribution-preserved-conflict.out
+          if ! grep -q 'STRATEGY_ATTRIBUTION_MISMATCH' /tmp/quant-financial-event-attribution-preserved-conflict.out; then
+            cat /tmp/quant-financial-event-attribution-preserved-conflict.out
+            echo "Exact trade attribution backfill overwrote or failed to expose a conflicting non-null owner"
+            exit 93
+          fi
+          mysql --host=127.0.0.1 --user=root quantdb -e "UPDATE quant_financial_event SET strategy_id=99 WHERE id=1"
+          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_financial_event_trade_attribution_audit.sql > /tmp/quant-financial-event-attribution-owner-mismatch.out
+          if ! grep -q 'STRATEGY_ATTRIBUTION_MISMATCH' /tmp/quant-financial-event-attribution-owner-mismatch.out; then
+            cat /tmp/quant-financial-event-attribution-owner-mismatch.out
+            echo "Financial event audit did not detect exact strategy owner mismatch"
+            exit 91
+          fi
+          mysql --host=127.0.0.1 --user=root quantdb -e "UPDATE quant_financial_event SET strategy_id=3, exchange_trade_id=999 WHERE id=1"
+          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_financial_event_trade_attribution_audit.sql > /tmp/quant-financial-event-attribution-missing-fill.out
+          if ! grep -q 'EXACT_FILL_NOT_FOUND' /tmp/quant-financial-event-attribution-missing-fill.out; then
+            cat /tmp/quant-financial-event-attribution-missing-fill.out
+            echo "Financial event audit did not detect missing exact main fill"
+            exit 92
+          fi
+          mysql --host=127.0.0.1 --user=root quantdb <<'SQL'
+          INSERT INTO quant_financial_event
+              (id,credential_id,strategy_id,strategy_instance_id,symbol,event_type,amount,asset,
+               exchange_transaction_id,exchange_trade_id,info,event_time,created_at,event_identity_key)
+          VALUES
+              (5,2,NULL,NULL,'BTCUSDT','COMMISSION',-0.01,'USDT',9005,0,'invalid trade ID','2026-12-06 00:04:00','2026-12-06 00:04:01','T:COMMISSION:9005'),
+              (6,2,NULL,NULL,'BTCUSDT','REALIZED_PNL',0.05,'USDT',9006,-1,'invalid trade ID','2026-12-06 00:05:00','2026-12-06 00:05:01','T:REALIZED_PNL:9006');
+          SQL
+          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_financial_event_trade_attribution_audit.sql > /tmp/quant-financial-event-attribution-invalid-trade-id.out
+          if ! awk -F '\t' '$1 == "C:NON_POSITIVE_EXCHANGE_TRADE_ID" { count++; if ($5+0 > 0) invalid=1 } END { exit !(count == 2 && !invalid) }' /tmp/quant-financial-event-attribution-invalid-trade-id.out; then
+            cat /tmp/quant-financial-event-attribution-invalid-trade-id.out
+            echo "Financial event audit failed to identify zero/negative exchange trade IDs"
+            exit 102
+          fi
+
+          awk '/^CREATE TABLE `quant_order_dispatch_ticket`/ { copying=1 } copying { print } copying && /ROW_FORMAT = DYNAMIC;/ { found=1; exit } END { if (!found) exit 1 }' script/sql/quant/quant_db_表结构.sql | mysql --host=127.0.0.1 --user=root quantdb
+          awk '/^CREATE TABLE `quant_protection_order`/ { copying=1 } copying { print } copying && /ROW_FORMAT = DYNAMIC;/ { found=1; exit } END { if (!found) exit 1 }' script/sql/quant/quant_db_表结构.sql | mysql --host=127.0.0.1 --user=root quantdb
+          awk '/^CREATE TABLE `quant_strategy_pre_dispatch_intent`/ { copying=1 } copying { print } copying && /ROW_FORMAT = DYNAMIC;/ { found=1; exit } END { if (!found) exit 1 }' script/sql/quant/quant_db_表结构.sql | mysql --host=127.0.0.1 --user=root quantdb
+          awk '/^CREATE TABLE `quant_strategy_order_intent`/ { copying=1 } copying { print } copying && /ROW_FORMAT = DYNAMIC;/ { found=1; exit } END { if (!found) exit 1 }' script/sql/quant/quant_db_表结构.sql | mysql --host=127.0.0.1 --user=root quantdb
+          mysql --host=127.0.0.1 --user=root quantdb <<'SQL'
+          INSERT INTO quant_strategy_order_intent
+              (credential_id,symbol,exchange_order_id,strategy_id,strategy_instance_id,position_side,fill_role,exchange_side,client_order_id,position_cycle_key)
+          VALUES (2,'BTCUSDT',202,3,4,'LONG','OPEN','BUY','client-ci-202','cycle-ci-1');
+          SQL
+
+          if grep -Eq '^[[:space:]]*(INSERT|UPDATE|DELETE|ALTER|CREATE|DROP|REPLACE|TRUNCATE|CALL)[[:space:]]' script/sql/quant/quant_strategy_fill_financial_precision_preflight.sql; then
+            echo "Strategy fill financial precision preflight must remain SELECT-only"
+            exit 71
+          fi
+          mysql --host=127.0.0.1 --user=root quantdb -e "UPDATE performance_schema.setup_instruments SET ENABLED='NO' WHERE NAME='wait/lock/metadata/sql/mdl'"
+          if ! mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_strategy_fill_financial_precision_preflight.sql > /tmp/quant-strategy-fill-precision-mdl-disabled.out; then
+            echo "Strategy fill financial precision MDL-disabled preflight failed"
+            exit 85
+          fi
+          if ! awk -F '\t' '$1 == "METADATA_LOCK_INSTRUMENTATION" && $3 == "BLOCK_METADATA_LOCK_INSTRUMENTATION" { found=1 } END { exit !found }' /tmp/quant-strategy-fill-precision-mdl-disabled.out; then
+            cat /tmp/quant-strategy-fill-precision-mdl-disabled.out
+            echo "Financial precision preflight did not block disabled metadata-lock instrumentation"
+            exit 86
+          fi
+          mysql --host=127.0.0.1 --user=root quantdb -e "UPDATE performance_schema.setup_instruments SET ENABLED='YES' WHERE NAME='wait/lock/metadata/sql/mdl'"
+
+          if ! mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_strategy_fill_financial_precision_preflight.sql > /tmp/quant-strategy-fill-precision-safe.out; then
+            echo "Strategy fill financial precision preflight failed"
+            exit 72
+          fi
+          test "$(grep -c 'DECIMAL_CONVERSION_REQUIRES_DATA_CHECK' /tmp/quant-strategy-fill-precision-safe.out)" = "8" || { cat /tmp/quant-strategy-fill-precision-safe.out; echo "Expected eight DECIMAL(20,8) to DECIMAL(20,10) conversion checks"; exit 73; }
+          test "$(awk -F '\t' 'NF == 4 { rows++; if ($3+0 != 0) bad++ } END { if (rows != 8 || bad != 0) exit 1; print bad+0 }' /tmp/quant-strategy-fill-precision-safe.out)" = "0" || { cat /tmp/quant-strategy-fill-precision-safe.out; echo "Safe financial precision fixture must have eight zero-loss rows"; exit 74; }
+
+          mysql --host=127.0.0.1 --user=root quantdb -e "UPDATE quant_strategy_fill_journal SET quantity=10000000000.00000000 WHERE id=1"
+          if ! mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_strategy_fill_financial_precision_preflight.sql > /tmp/quant-strategy-fill-precision-overflow.out; then
+            echo "Strategy fill financial precision overflow preflight failed"
+            exit 75
+          fi
+          if ! awk -F '\t' '$1 == "quant_strategy_fill_journal" && $2 == "quantity" && $3+0 == 1 { found=1 } END { exit !found }' /tmp/quant-strategy-fill-precision-overflow.out; then
+            cat /tmp/quant-strategy-fill-precision-overflow.out
+            echo "Financial precision preflight did not detect DECIMAL(20,8) integer overflow when narrowing to DECIMAL(20,10)"
+            exit 76
+          fi
+          mysql --host=127.0.0.1 --user=root quantdb -e "UPDATE quant_strategy_fill_journal SET quantity=1.00000000 WHERE id=1"
+
+          mysql --host=127.0.0.1 --user=root quantdb -e "ALTER TABLE quant_strategy_fill_journal MODIFY COLUMN quantity VARCHAR(40) NULL DEFAULT NULL"
+          if ! mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_strategy_fill_financial_precision_preflight.sql > /tmp/quant-strategy-fill-precision-type-mismatch.out; then
+            echo "Strategy fill financial precision type-mismatch preflight failed"
+            exit 77
+          fi
+          if ! awk -F '\t' '$1 == "quant_strategy_fill_journal" && $2 == "quantity" && $3 == "decimal(20,10)" && $4 == "varchar(40)" && $5 == "YES" && $6 == "YES" && $9 == "BLOCK_TYPE_MISMATCH" { found=1 } END { exit !found }' /tmp/quant-strategy-fill-precision-type-mismatch.out; then
+            echo "Financial precision preflight did not block a non-DECIMAL source column"
+            exit 78
+          fi
+          mysql --host=127.0.0.1 --user=root quantdb -e "ALTER TABLE quant_strategy_fill_journal MODIFY COLUMN quantity DECIMAL(20,8) NULL DEFAULT NULL"
+
+          mysql --host=127.0.0.1 --user=root quantdb -e "ALTER TABLE quant_strategy_fill_allocation MODIFY COLUMN allocated_fee DECIMAL(20,8) NULL DEFAULT NULL"
+          if ! mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_strategy_fill_financial_precision_preflight.sql > /tmp/quant-strategy-fill-precision-nullability.out; then
+            echo "Strategy fill financial precision nullability preflight failed"
+            exit 79
+          fi
+          if ! awk -F '\t' '$1 == "quant_strategy_fill_allocation" && $2 == "allocated_fee" && $3 == "decimal(20,10)" && $4 == "decimal(20,8)" && $5 == "NO" && $6 == "YES" && $9 == "BLOCK_NULLABILITY_MISMATCH" { found=1 } END { exit !found }' /tmp/quant-strategy-fill-precision-nullability.out; then
+            echo "Financial precision preflight did not block a nullable source column for a NOT NULL target"
+            exit 80
+          fi
+          mysql --host=127.0.0.1 --user=root quantdb -e "ALTER TABLE quant_strategy_fill_allocation MODIFY COLUMN allocated_fee DECIMAL(20,8) NOT NULL DEFAULT 0"
+          if ! mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_strategy_fill_financial_precision_preflight.sql > /tmp/quant-strategy-fill-precision-default.out; then
+            echo "Strategy fill financial precision default preflight failed"
+            exit 83
+          fi
+          if ! awk -F '\t' '$1 == "quant_strategy_fill_allocation" && $2 == "allocated_fee" && $7 == "<NULL>" && $8 != "<NULL>" && $9 == "BLOCK_DEFAULT_MISMATCH" { found=1 } END { exit !found }' /tmp/quant-strategy-fill-precision-default.out; then
+            cat /tmp/quant-strategy-fill-precision-default.out
+            echo "Financial precision preflight did not block an unexpected allocation default"
+            exit 84
+          fi
+          mysql --host=127.0.0.1 --user=root quantdb -e "ALTER TABLE quant_strategy_fill_allocation MODIFY COLUMN allocated_fee DECIMAL(20,8) NOT NULL"
+
+          if ! mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_strategy_fill_financial_precision_preflight.sql > /tmp/quant-strategy-fill-precision-restored.out; then
+            echo "Restored strategy fill financial precision preflight failed"
+            exit 81
+          fi
+          test "$(awk -F '\t' 'NF == 4 { rows++; if ($3+0 != 0) bad++ } END { if (rows != 8 || bad != 0) exit 1; print bad+0 }' /tmp/quant-strategy-fill-precision-restored.out)" = "0" || { cat /tmp/quant-strategy-fill-precision-restored.out; echo "Restored financial precision fixture should return zero lossy rows"; exit 82; }
+
+          mysql --host=127.0.0.1 --user=root quantdb < script/sql/quant/V20261207_01__strategy_fill_financial_precision.sql
+          test "$(mysql --host=127.0.0.1 --user=root --batch --skip-column-names quantdb -e "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='quantdb' AND ((table_name='quant_strategy_fill_journal' AND column_name IN ('quantity','price','commission','realized_pnl')) OR (table_name='quant_strategy_fill_allocation' AND column_name IN ('allocated_qty','allocated_price','allocated_fee','realized_pnl'))) AND LOWER(column_type)='decimal(20,10)'")" = "8"
+          mysql --host=127.0.0.1 --user=root quantdb < script/sql/quant/V20261206_03__strategy_position_recovery_sources.sql
+          mysql --host=127.0.0.1 --user=root quantdb < script/sql/quant/V20261206_04__strategy_fill_position_cycle_attribution.sql
+          test "$(mysql --host=127.0.0.1 --user=root --batch --skip-column-names quantdb -e "SELECT CONCAT(position_side,':',fill_role,':',position_cycle_key) FROM quant_strategy_fill_allocation WHERE id=1")" = "LONG:OPEN:cycle-ci-1"
+          mysql --host=127.0.0.1 --user=root quantdb < script/sql/quant/V20261206_05__strategy_position_review_cases.sql
+          mysql --host=127.0.0.1 --user=root quantdb < script/sql/quant/V20261206_07__strategy_position_review_execution.sql
+          test "$(mysql --host=127.0.0.1 --user=root --batch --skip-column-names quantdb -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='quantdb' AND table_name IN ('quant_strategy_position_review_case','quant_strategy_position_review_audit')")" = "2"
+
+          awk '/^CREATE TABLE `quant_protection_target`/ { copying=1 } copying { print } copying && /ROW_FORMAT = DYNAMIC;/ { found=1; exit } END { if (!found) exit 1 }' script/sql/quant/quant_db_表结构.sql | mysql --host=127.0.0.1 --user=root quantdb
+          awk '/^CREATE TABLE `quant_strategy_instance`/ { copying=1 } copying { print } copying && /ROW_FORMAT = DYNAMIC;/ { found=1; exit } END { if (!found) exit 1 }' script/sql/quant/quant_db_表结构.sql | mysql --host=127.0.0.1 --user=root quantdb
+          awk '/^CREATE TABLE `quant_strategy_symbol`/ { copying=1 } copying { print } copying && /ROW_FORMAT = DYNAMIC;/ { found=1; exit } END { if (!found) exit 1 }' script/sql/quant/quant_db_表结构.sql | mysql --host=127.0.0.1 --user=root quantdb
+          awk '/^CREATE TABLE `quant_symbol`/ { copying=1 } copying { print } copying && /ROW_FORMAT = DYNAMIC;/ { found=1; exit } END { if (!found) exit 1 }' script/sql/quant/quant_db_表结构.sql | mysql --host=127.0.0.1 --user=root quantdb
+          awk '/^CREATE TABLE `quant_position`/ { copying=1 } copying { print } copying && /ROW_FORMAT = DYNAMIC;/ { found=1; exit } END { if (!found) exit 1 }' script/sql/quant/quant_db_表结构.sql | mysql --host=127.0.0.1 --user=root quantdb
+          awk '/^CREATE TABLE `quant_position_sync_fence`/ { copying=1 } copying { print } copying && /ROW_FORMAT = DYNAMIC;/ { found=1; exit } END { if (!found) exit 1 }' script/sql/quant/quant_db_表结构.sql | mysql --host=127.0.0.1 --user=root quantdb
+          mysql --host=127.0.0.1 --user=root quantdb <<'SQL'
+          INSERT INTO quant_symbol
+              (id,symbol,quote_asset,price_precision,quantity_precision,price_tick_size,quantity_step,
+               market_quantity_step,min_notional,exchange_status)
+          VALUES
+              (6,'BTCUSDT','USDT',2,3,0.01,0.001,0.001,5,'TRADING'),
+              (7,'ETHUSDT','USDT',2,3,0.01,0.001,0.001,5,'TRADING');
+          INSERT INTO quant_strategy_symbol
+              (id,strategy_id,symbol_id,interval_code,open_ratio,stop_loss_ratio,leverage,params_json)
+          VALUES
+              (5,3,6,'15m',0.1,0.05,10,'{}'),
+              (8,3,7,'15m',0.1,0.05,10,'{}');
+          INSERT INTO quant_strategy_instance (id,strategy_id,strategy_symbol_id,credential_id,status)
+          VALUES
+              (4,3,5,2,'RUNNING'),
+              (9,3,8,2,'RUNNING');
+          INSERT INTO quant_strategy_position_state
+              (id,instance_id,leg_key,position_cycle_key,status,direction,position_qty,
+               recovery_required,unsafe_recovery,pending_action,updated_at)
+          VALUES
+              (2,4,'LONG','cycle-ci-1','OPEN','LONG',1,'0','0',NULL,CURRENT_TIMESTAMP(6)),
+              (3,9,'LONG',NULL,'OPEN','LONG',NULL,'1','1','CLOSE',CURRENT_TIMESTAMP(6));
+          INSERT INTO quant_position
+              (id,credential_id,symbol,position_side,quantity,entry_price,mark_price,unrealized_pnl,updated_at)
+          VALUES
+              (1,2,'BTCUSDT','LONG',1,100,100,0,CURRENT_TIMESTAMP),
+              (2,2,'ETHUSDT','BOTH',-1,100,100,0,CURRENT_TIMESTAMP);
+          INSERT INTO quant_position_sync_fence (credential_id,snapshot_started_at,updated_at)
+          VALUES (2,NULL,CURRENT_TIMESTAMP(6));
+          SQL
+          if grep -Eq '^[[:space:]]*(INSERT|UPDATE|DELETE|ALTER|CREATE|DROP|REPLACE|TRUNCATE|CALL)[[:space:]]' script/sql/quant/quant_fill_ledger_read_only_audit.sql; then
+            echo "Cross-ledger audit must remain read-only"
+            exit 88
+          fi
+          test "$(grep -c "^SELECT '[A-L]:" script/sql/quant/quant_fill_ledger_read_only_audit.sql)" = "12"
+          grep -q "START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY" script/sql/quant/quant_fill_ledger_read_only_audit.sql
+          grep -q "^COMMIT;" script/sql/quant/quant_fill_ledger_read_only_audit.sql
+          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_fill_ledger_read_only_audit.sql > /tmp/quant-fill-ledger-audit.out
+          if ! awk -F '\t' '
+            /^[A-J]: / { section=substr($1,1,1); next }
+            $1 == "E:MAIN_LEDGER_FILL_IDENTITY_INDEX" { next }
+            /^K:/ { section="K"; next }
+            /^L:/ { section="L"; next }
+            section ~ /^[A-EG-J]$/ && NF > 1 { legacy_findings++ }
+            section == "K" && $1 == "2" && $2 == "BTCUSDT" && $3 == "LONG" {
+              found=1
+              if ($18+0 != 0 || $19+0 != 0 || $17+0 != 0) invalid=1
+            }
+            section == "K" && $1 == "2" && $2 == "ETHUSDT" && $3 == "LONG" {
+              null_state=($5 == "NULL" && $6+0 == 1 && $7+0 == 1 && $8+0 == 1 && $9+0 == 1 && $17+0 == 1 && $18 == "NULL" && $19 == "NULL")
+            }
+            section == "L" && $1 == "ACTIVE_STATE_IDENTITY_OR_LIFECYCLE_BLOCKER" && $3 == "ETHUSDT" {
+              state_blocker=(index($9,"POSITION_QUANTITY_UNKNOWN") > 0 && index($9,"POSITION_CYCLE_UNKNOWN") > 0 && index($9,"PENDING_EXECUTION") > 0 && index($9,"RECOVERY_BLOCKED") > 0)
+            }
+            section == "L" && $1 == "TRADE_WITHOUT_VERIFIED_ALLOCATION" && $3 == "ETHUSDT" && $9 == "TRADE_OWNERSHIP_UNRESOLVED_NO_EXACT_ALLOCATION" { unknown_trade=1 }
+            section == "L" && $1 == "ONE_WAY_BOTH_POSITION_NOT_SIDE_COMPARABLE" && $3 == "ETHUSDT" && $4 == "BOTH" && $8+0 == -1 { both_position=1 }
+            END { exit !(legacy_findings == 0 && found && !invalid && null_state && state_blocker && unknown_trade && both_position) }
+          ' /tmp/quant-fill-ledger-audit.out; then
+            cat /tmp/quant-fill-ledger-audit.out
+            echo "Cross-ledger A-L audit did not reconcile the LONG position or preserve the unknown-state blockers"
+            exit 1
+          fi
+          mysql --host=127.0.0.1 --user=root quantdb -e "UPDATE quant_position_sync_fence SET snapshot_started_at=CURRENT_TIMESTAMP(6) WHERE credential_id=2"
+          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_fill_ledger_read_only_audit.sql > /tmp/quant-fill-ledger-audit-snapshot-in-progress.out
+          if ! awk -F '\t' '$1 == "2" && $2 == "BTCUSDT" && $3 == "LONG" && $18+0 == 0 && $19 == "NULL" { found=1 } END { exit !found }' /tmp/quant-fill-ledger-audit-snapshot-in-progress.out; then
+            cat /tmp/quant-fill-ledger-audit-snapshot-in-progress.out
+            echo "In-progress position snapshot must block the exchange-snapshot quantity delta"
+            exit 2
+          fi
+          mysql --host=127.0.0.1 --user=root quantdb -e "UPDATE quant_position_sync_fence SET snapshot_started_at=NULL WHERE credential_id=2"
+          mysql --host=127.0.0.1 --user=root quantdb -e "UPDATE quant_strategy_fill_journal SET attribution_status='CONFLICT', status_reason='CI conflict with existing allocation' WHERE id=1"
+          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_fill_ledger_read_only_audit.sql > /tmp/quant-fill-ledger-conflict-with-existing-allocation.out
+          if ! awk -F '\t' '$1 == "2" && $2 == "BTCUSDT" && $3 == "101" && $4 == "202" && $5 == "CONFLICT" && $7 == "3" && $8 == "4" && $9 == "3" && $10 == "4" && $11 == "CONFLICT_WITH_EXISTING_STRATEGY_ALLOCATION" { found=1 } END { exit !found }' /tmp/quant-fill-ledger-conflict-with-existing-allocation.out; then
+            cat /tmp/quant-fill-ledger-conflict-with-existing-allocation.out
+            echo "Conflict journal with an existing main-ledger strategy owner/allocation was not surfaced"
+            exit 103
+          fi
+          mysql --host=127.0.0.1 --user=root quantdb -e "UPDATE quant_strategy_fill_journal SET attribution_status='ATTRIBUTED', status_reason=NULL WHERE id=1"
+          mysql --host=127.0.0.1 --user=root quantdb -e "UPDATE quant_strategy_fill_allocation SET allocated_fee_asset='BNB' WHERE credential_id=2 AND symbol='BTCUSDT' AND exchange_trade_id=101"
+          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_fill_ledger_read_only_audit.sql > /tmp/quant-fill-ledger-fee-asset-mismatch.out
+          if ! awk -F '\t' '$1 == "2" && $2 == "BTCUSDT" && $3 == "101" && $14 == "USDT" && $15 == "BNB" { found=1 } END { exit !found }' /tmp/quant-fill-ledger-fee-asset-mismatch.out; then
+            cat /tmp/quant-fill-ledger-fee-asset-mismatch.out
+            echo "Per-fill audit did not detect a commission-asset mismatch"
+            exit 83
+          fi
+          mysql --host=127.0.0.1 --user=root quantdb -e "UPDATE quant_strategy_fill_allocation SET allocated_fee_asset='USDT' WHERE credential_id=2 AND symbol='BTCUSDT' AND exchange_trade_id=101"
+          mysql --host=127.0.0.1 --user=root quantdb -e "UPDATE quant_strategy_fill_allocation SET allocated_qty=2 WHERE credential_id=2 AND symbol='BTCUSDT' AND exchange_trade_id=101"
+          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_fill_ledger_read_only_audit.sql > /tmp/quant-fill-ledger-quantity-mismatch.out
+          if ! awk -F '\t' '$1 == "2" && $2 == "BTCUSDT" && $3 == "LONG" && $17+0 > 0 && $18 == "NULL" && $19 == "NULL" { found=1 } END { exit !found }' /tmp/quant-fill-ledger-quantity-mismatch.out; then
+            cat /tmp/quant-fill-ledger-quantity-mismatch.out
+            echo "Cross-ledger quantity mismatch must block both strategy-position quantity comparisons"
+            exit 104
+          fi
+          mysql --host=127.0.0.1 --user=root quantdb -e "UPDATE quant_strategy_fill_allocation SET allocated_qty=1 WHERE credential_id=2 AND symbol='BTCUSDT' AND exchange_trade_id=101"
+          mysql --host=127.0.0.1 --user=root quantdb -e "UPDATE quant_trade SET strategy_id=99 WHERE id=1"
+          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_fill_ledger_read_only_audit.sql > /tmp/quant-fill-ledger-strategy-mismatch.out
+          if ! grep -Eq '^2[[:space:]]+BTCUSDT[[:space:]]+101[[:space:]]+99[[:space:]]+3[[:space:]]+4[[:space:]]+4([[:space:]]|$)' /tmp/quant-fill-ledger-strategy-mismatch.out; then
+            cat /tmp/quant-fill-ledger-strategy-mismatch.out
+            echo "Strategy ID mismatch was not detected by cross-ledger audit"
+            exit 1
+          fi
+
+          mysql --host=127.0.0.1 --user=root quantdb -e "UPDATE quant_trade SET strategy_id=3, strategy_instance_id=99 WHERE id=1"
+          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_fill_ledger_read_only_audit.sql > /tmp/quant-fill-ledger-instance-mismatch.out
+          if ! grep -Eq '^2[[:space:]]+BTCUSDT[[:space:]]+101[[:space:]]+3[[:space:]]+3[[:space:]]+99[[:space:]]+4([[:space:]]|$)' /tmp/quant-fill-ledger-instance-mismatch.out; then
+            cat /tmp/quant-fill-ledger-instance-mismatch.out
+            echo "Strategy instance ID mismatch was not detected by cross-ledger audit"
+            exit 1
+          fi
+
+          mysql --host=127.0.0.1 --user=root quantdb -e "UPDATE quant_trade SET strategy_id=3, strategy_instance_id=4 WHERE id=1"
+          mysql --host=127.0.0.1 --user=root quantdb -e "UPDATE quant_strategy_order_intent SET position_cycle_key='cycle-ci-conflict' WHERE credential_id=2 AND symbol='BTCUSDT' AND exchange_order_id=202"
+          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_fill_ledger_read_only_audit.sql > /tmp/quant-fill-ledger-intent-mismatch.out
+          if ! grep -Eq '^2[[:space:]]+BTCUSDT[[:space:]]+101[[:space:]]+202[[:space:]]+3[[:space:]]+3[[:space:]]+4[[:space:]]+4([[:space:]]|$)' /tmp/quant-fill-ledger-intent-mismatch.out; then
+            cat /tmp/quant-fill-ledger-intent-mismatch.out
+            echo "Strategy order-intent cycle mismatch was not detected by cross-ledger audit"
+            exit 1
+          fi
+          if ! awk -F '\t' '/^K:/ { section=1; next } /^[A-L]:/ { section=0 } section && $1 == "2" && $2 == "BTCUSDT" && $3 == "LONG" && $17+0 > 0 && $18 == "NULL" && $19 == "NULL" { found=1 } END { exit !found }' /tmp/quant-fill-ledger-intent-mismatch.out; then
+            cat /tmp/quant-fill-ledger-intent-mismatch.out
+            echo "Order-intent mismatch must block both strategy-position quantity comparisons"
+            exit 105
+          fi
+          mysql --host=127.0.0.1 --user=root quantdb -e "UPDATE quant_strategy_order_intent SET position_cycle_key='cycle-ci-1' WHERE credential_id=2 AND symbol='BTCUSDT' AND exchange_order_id=202"
+
+          mysql --host=127.0.0.1 --user=root quantdb -e "DELETE FROM quant_strategy_fill_allocation WHERE credential_id=2 AND symbol='BTCUSDT' AND exchange_trade_id=101"
+          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_fill_ledger_read_only_audit.sql > /tmp/quant-fill-ledger-attributed-without-allocation.out
+          if ! grep -Eq '^2[[:space:]]+BTCUSDT[[:space:]]+101[[:space:]]+202[[:space:]]+ATTRIBUTED([[:space:]]|$)' /tmp/quant-fill-ledger-attributed-without-allocation.out; then
+            cat /tmp/quant-fill-ledger-attributed-without-allocation.out
+            echo "ATTRIBUTED raw fill without an exact allocation was not detected"
+            exit 1
+          fi
+          mysql --host=127.0.0.1 --user=root quantdb <<'SQL'
+          INSERT INTO quant_strategy_fill_allocation
+              (id,credential_id,symbol,exchange_trade_id,exchange_order_id,strategy_id,strategy_instance_id,
+               side,position_side,fill_role,position_cycle_key,allocated_qty,allocated_price,allocated_fee,
+               allocated_fee_asset,realized_pnl,trade_time)
+          VALUES
+              (1,2,'BTCUSDT',101,202,3,4,'BUY','LONG','OPEN','cycle-ci-1',1,100,0.01,'USDT',0,'2026-12-06 00:00:00');
+          INSERT INTO quant_trade
+              (id,credential_id,strategy_id,strategy_instance_id,symbol,exchange_trade_id,exchange_order_id,
+               side,position_side,quantity,price,commission,funding_fee,realized_pnl,trade_time,commission_asset)
+          VALUES
+              (2,2,3,4,'BTCUSDT',102,303,'SELL','BOTH',1,101,0.01,0,0,'2026-12-06 00:01:00','USDT');
+          INSERT INTO quant_strategy_fill_allocation
+              (id,credential_id,symbol,exchange_trade_id,exchange_order_id,strategy_id,strategy_instance_id,
+               side,position_side,fill_role,position_cycle_key,allocated_qty,allocated_price,allocated_fee,
+               allocated_fee_asset,realized_pnl,trade_time)
+          VALUES
+              (2,2,'BTCUSDT',102,303,3,4,'SELL','SHORT','CLOSE','legacy-cycle-without-intent',1,101,0.01,'USDT',0,'2026-12-06 00:01:00');
+          SQL
+          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_fill_ledger_read_only_audit.sql > /tmp/quant-fill-ledger-legacy-without-intent.out
+          if ! grep -Eq '^2[[:space:]]+BTCUSDT[[:space:]]+102[[:space:]]+303[[:space:]]+3[[:space:]]+4[[:space:]]+SELL[[:space:]]+SHORT[[:space:]]+CLOSE([[:space:]]|$)' /tmp/quant-fill-ledger-legacy-without-intent.out; then
+            cat /tmp/quant-fill-ledger-legacy-without-intent.out
+            echo "Legacy allocation without an order intent was not surfaced for review"
+            exit 1
+          fi
+          mysql --host=127.0.0.1 --user=root quantdb <<'SQL'
+          INSERT INTO quant_strategy_fill_journal
+              (id,credential_id,symbol,exchange_trade_id,attribution_status,created_at,updated_at)
+          VALUES
+              (2,2,'BTCUSDT',103,'PENDING_FACTS','2026-12-06 00:02:00.000','2026-12-06 00:02:00.000');
+          SQL
+          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_fill_ledger_read_only_audit.sql > /tmp/quant-fill-ledger-missing-facts.out
+          if ! awk -F '\t' '$1 == "PENDING_FACTS" && $2 == 1 && $3 == 1 && $4 == 1 && $5 == 1 && $6 == 1 && $7 == 1 { found=1 } END { exit !found }' /tmp/quant-fill-ledger-missing-facts.out; then
+            cat /tmp/quant-fill-ledger-missing-facts.out
+            echo "Raw fill backlog audit did not count missing quantity, price, commission, commission asset and realized PnL"
+            exit 84
+          fi
+
+          mysql --host=127.0.0.1 --user=root quantdb -e "UPDATE quant_strategy_fill_journal SET price=101 WHERE id=1"
+          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_fill_ledger_read_only_audit.sql > /tmp/quant-fill-ledger-journal-fact-mismatch.out
+          if ! awk -F '\t' '$1 == "2" && $2 == "BTCUSDT" && $3 == "101" && $6+0 == 101 && $7+0 == 100 { found=1 } END { exit !found }' /tmp/quant-fill-ledger-journal-fact-mismatch.out; then
+            cat /tmp/quant-fill-ledger-journal-fact-mismatch.out
+            echo "ATTRIBUTED journal/main-ledger price mismatch was not detected"
+            exit 85
+          fi
+          if ! awk -F '\t' '/^K:/ { section=1; next } /^[A-L]:/ { section=0 } section && $1 == "2" && $2 == "BTCUSDT" && $3 == "LONG" && $17+0 > 0 && $18 == "NULL" && $19 == "NULL" { found=1 } END { exit !found }' /tmp/quant-fill-ledger-journal-fact-mismatch.out; then
+            cat /tmp/quant-fill-ledger-journal-fact-mismatch.out
+            echo "ATTRIBUTED journal/main-ledger mismatch must block both strategy-position quantity comparisons"
+            exit 106
+          fi
+          mysql --host=127.0.0.1 --user=root quantdb -e "UPDATE quant_strategy_fill_journal SET price=100 WHERE id=1"
+
+          mysql --host=127.0.0.1 --user=root quantdb <<'SQL'
+          INSERT INTO quant_trade
+              (id,credential_id,strategy_id,strategy_instance_id,symbol,exchange_trade_id,exchange_order_id,
+               side,position_side,quantity,price,commission,funding_fee,realized_pnl,trade_time,commission_asset)
+          VALUES
+              (3,2,3,NULL,'BTCUSDT',104,404,'BUY','BOTH',1,102,0,0,0,'2026-12-06 00:03:00','USDT'),
+              (4,2,3,4,'BTCUSDT',105,405,'BUY','BOTH',1,103,0,0,0,'2026-12-06 00:04:00','USDT');
+          SQL
+          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_fill_ledger_read_only_audit.sql > /tmp/quant-fill-ledger-owned-without-allocation.out
+          if ! awk -F '\t' '$1 == "2" && $2 == "3" && $3 == "NULL" && $4 == "BTCUSDT" && $5 == "104" && $12 == "PARTIAL_STRATEGY_OWNERSHIP" { partial=1 } $1 == "2" && $2 == "3" && $3 == "4" && $4 == "BTCUSDT" && $5 == "105" && $12 == "MISSING_STRATEGY_ALLOCATION" { missing=1 } END { exit !(partial && missing) }' /tmp/quant-fill-ledger-owned-without-allocation.out; then
+            cat /tmp/quant-fill-ledger-owned-without-allocation.out
+            echo "Main-ledger strategy fills without exact allocation were not correctly classified"
+            exit 86
+          fi
+
+          mysql --host=127.0.0.1 --user=root quantdb <<'SQL'
+          INSERT INTO quant_strategy_fill_allocation
+              (id,credential_id,symbol,exchange_trade_id,exchange_order_id,strategy_id,strategy_instance_id,
+               side,position_side,fill_role,position_cycle_key,allocated_qty,allocated_price,allocated_fee,
+               allocated_fee_asset,realized_pnl,trade_time)
+          VALUES
+              (3,2,'BTCUSDT',106,406,3,4,'BUY','LONG','OPEN','orphan-cycle',1,104,0,'USDT',0,'2026-12-06 00:05:00');
+          INSERT INTO quant_strategy_fill_journal
+              (id,credential_id,symbol,exchange_trade_id,attribution_status,created_at,updated_at)
+          VALUES
+              (4,2,'ETHUSDT',101,'CAPTURED','2026-12-06 00:06:00.000','2026-12-06 00:06:00.000');
+          SQL
+          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_fill_ledger_read_only_audit.sql > /tmp/quant-fill-ledger-orphan-and-collision.out
+          if ! awk -F '\t' '$1 == "2" && $2 == "3" && $3 == "4" && $4 == "BTCUSDT" && $5 == "106" && $6 == "406" { orphan=1 } $1 == "E:MAIN_LEDGER_FILL_IDENTITY_INDEX" && $3 == "OK_SYMBOL_SCOPED_UNIQUE_INDEX" { identity=1 } END { exit !(orphan && identity) }' /tmp/quant-fill-ledger-orphan-and-collision.out; then
+            cat /tmp/quant-fill-ledger-orphan-and-collision.out
+            echo "Allocation orphan audit or symbol-scoped main-ledger identity check failed"
+            exit 87
+          fi
+          if ! awk -F '\t' '/^K:/ { section=1; next } /^[A-L]:/ { section=0 } section && $1 == "2" && $2 == "BTCUSDT" && $3 == "LONG" && $17+0 > 0 && $18 == "NULL" && $19 == "NULL" { found=1 } END { exit !found }' /tmp/quant-fill-ledger-orphan-and-collision.out; then
+            cat /tmp/quant-fill-ledger-orphan-and-collision.out
+            echo "Orphan allocation must block both strategy-position quantity comparisons"
+            exit 107
+          fi
+
+          mysql --host=127.0.0.1 --user=root -e "DROP DATABASE IF EXISTS quant_cycle_full_chain_test; CREATE DATABASE quant_cycle_full_chain_test"
+          mysql --host=127.0.0.1 --user=root quant_cycle_full_chain_test <<'SQL'
+          CREATE TABLE quant_trade (
+              id BIGINT NOT NULL PRIMARY KEY,
+              credential_id BIGINT NOT NULL,
+              symbol VARCHAR(32) NOT NULL,
+              exchange_trade_id BIGINT NOT NULL,
+              trade_time DATETIME NOT NULL,
+              commission_asset VARCHAR(32) NULL
+          ) ENGINE=InnoDB;
+          CREATE TABLE quant_order (
+              credential_id BIGINT NOT NULL,
+              symbol VARCHAR(32) NOT NULL,
+              exchange_order_id BIGINT NOT NULL,
+              PRIMARY KEY (credential_id,symbol,exchange_order_id)
+          ) ENGINE=InnoDB;
+          CREATE TABLE quant_execution_record (
+              credential_id BIGINT NOT NULL,
+              symbol VARCHAR(32) NOT NULL,
+              exchange_order_id BIGINT NOT NULL,
+              operation_type VARCHAR(16) NOT NULL
+          ) ENGINE=InnoDB;
+          INSERT INTO quant_trade (id,credential_id,symbol,exchange_trade_id,trade_time)
+          VALUES (1,7,'BTCUSDT',901,'2026-12-07 00:00:00');
+          SQL
+          mysql --host=127.0.0.1 --user=root quant_cycle_full_chain_test < script/sql/quant/V20261104_01__account_trade_cycle_projection.sql
+          mysql --host=127.0.0.1 --user=root quant_cycle_full_chain_test < script/sql/quant/V20261104_02__quant_utc_timestamp_normalization.sql
+          mysql --host=127.0.0.1 --user=root quant_cycle_full_chain_test < script/sql/quant/V20261114_01__recent_close_equity_recovery_index.sql
+          mysql --host=127.0.0.1 --user=root quant_cycle_full_chain_test < script/sql/quant/V20261207_02__trade_cycle_projection_generation.sql
+          test "$(mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_cycle_full_chain_test -e "SELECT CONCAT(active_projection_generation,'|',next_projection_generation,'|',dirty_version,'|',projected_version,'|',projection_status) FROM quant_trade_cycle_scope WHERE credential_id=7 AND symbol='BTCUSDT'")" = "0|1|1|0|PENDING" || { echo "Full-chain generation scope state mismatch"; exit 51; }
+          test "$(mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_cycle_full_chain_test -e "SELECT COUNT(DISTINCT CONCAT(table_name,':',index_name)) FROM information_schema.statistics WHERE table_schema='quant_cycle_full_chain_test' AND ((table_name='quant_trade_cycle' AND index_name='idx_quant_trade_cycle_recent_closed') OR (table_name='quant_trade_cycle' AND index_name='uk_quant_trade_cycle_generation_key') OR (table_name='quant_trade_cycle_fill' AND index_name='uk_quant_trade_cycle_fill_generation'))")" = "3" || { echo "Full-chain expected indexes missing"; exit 52; }
+          test "$(mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_cycle_full_chain_test -e "SELECT CONCAT((SELECT column_type FROM information_schema.columns WHERE table_schema='quant_cycle_full_chain_test' AND table_name='quant_trade_cycle' AND column_name='opening_notional'),'|',(SELECT column_type FROM information_schema.columns WHERE table_schema='quant_cycle_full_chain_test' AND table_name='quant_trade_cycle_fill' AND column_name='price'))")" = "decimal(38,16)|decimal(28,16)" || { echo "Full-chain legacy DECIMAL column types changed"; exit 53; }
+          if ! mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_cycle_full_chain_test < script/sql/quant/quant_trade_cycle_precision_compatibility_preflight.sql > /tmp/quant-cycle-full-chain-precision.out; then echo "Full-chain precision preflight SQL failed"; exit 54; fi
+          test "$(grep -c 'WIDER_DECIMAL_REQUIRES_DATA_CHECK' /tmp/quant-cycle-full-chain-precision.out)" = "12" || { echo "Full-chain preflight expected 12 widened columns"; cat /tmp/quant-cycle-full-chain-precision.out; exit 55; }
+          test "$(awk 'NF==4 {rows++; if ($3+0 != 0) bad++} END {if (rows != 12 || bad != 0) exit 1; print bad+0}' /tmp/quant-cycle-full-chain-precision.out)" = "0" || { echo "Full-chain precision sample contains lossy rows or unexpected result shape"; cat /tmp/quant-cycle-full-chain-precision.out; exit 56; }
+
+          mysql --host=127.0.0.1 --user=root -e "DROP DATABASE IF EXISTS quant_cycle_generation_migration_test; CREATE DATABASE quant_cycle_generation_migration_test"
+          mysql --host=127.0.0.1 --user=root quant_cycle_generation_migration_test <<'SQL'
+          CREATE TABLE quant_trade_cycle_scope (
+              credential_id BIGINT NOT NULL, symbol VARCHAR(32) NOT NULL,
+              dirty_version BIGINT NOT NULL DEFAULT 0, projected_version BIGINT NOT NULL DEFAULT 0,
+              projection_status VARCHAR(16) NOT NULL DEFAULT 'PENDING',
+              incomplete_count INT NOT NULL DEFAULT 0, inferred_count INT NOT NULL DEFAULT 0,
+              last_error VARCHAR(1000) NULL, last_projected_at DATETIME(3) NULL,
+              updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+              PRIMARY KEY (credential_id,symbol), KEY idx_quant_trade_cycle_pending (projection_status,updated_at)
+          ) ENGINE=InnoDB;
+          CREATE TABLE quant_trade_cycle (
+              id BIGINT NOT NULL PRIMARY KEY, cycle_key VARCHAR(64) NOT NULL,
+              credential_id BIGINT NOT NULL, symbol VARCHAR(32) NOT NULL,
+              position_side VARCHAR(8) NOT NULL, status VARCHAR(24) NOT NULL,
+              reconstruction_source VARCHAR(16) NOT NULL, reconciliation_status VARCHAR(24) NOT NULL,
+              reconciliation_reason VARCHAR(500) NULL, opened_at DATETIME(3) NULL, closed_at DATETIME(3) NULL,
+              UNIQUE KEY uk_quant_trade_cycle_key (cycle_key),
+              KEY idx_quant_trade_cycle_account_time (credential_id,opened_at,id),
+              KEY idx_quant_trade_cycle_symbol_time (symbol,opened_at,id),
+              KEY idx_quant_trade_cycle_status (credential_id,status,opened_at),
+              KEY idx_quant_trade_cycle_recent_closed (credential_id,status,closed_at,id)
+          ) ENGINE=InnoDB;
+          CREATE TABLE quant_trade_cycle_fill (
+              id BIGINT NOT NULL PRIMARY KEY, cycle_id BIGINT NOT NULL,
+              credential_id BIGINT NOT NULL, symbol VARCHAR(32) NOT NULL,
+              exchange_trade_id BIGINT NOT NULL, exchange_order_id BIGINT NOT NULL,
+              allocation_seq INT NOT NULL DEFAULT 0, fill_role VARCHAR(8) NOT NULL,
+              position_side VARCHAR(8) NOT NULL, allocated_quantity DECIMAL(20,10) NOT NULL,
+              price DECIMAL(20,10) NOT NULL, commission DECIMAL(20,10) NULL,
+              commission_asset VARCHAR(32) NULL, realized_pnl DECIMAL(20,10) NULL,
+              trade_time DATETIME(3) NOT NULL,
+              UNIQUE KEY uk_quant_trade_cycle_fill (credential_id,symbol,exchange_trade_id,allocation_seq),
+              KEY idx_quant_trade_cycle_fill_cycle (cycle_id,trade_time,id),
+              KEY idx_quant_trade_cycle_fill_order (credential_id,symbol,exchange_order_id)
+          ) ENGINE=InnoDB;
+          INSERT INTO quant_trade_cycle_scope (credential_id,symbol,dirty_version,projected_version,projection_status)
+          VALUES (7,'BTCUSDT',4,4,'READY');
+          INSERT INTO quant_trade_cycle
+              (id,cycle_key,credential_id,symbol,position_side,status,reconstruction_source,reconciliation_status,opened_at)
+          VALUES (71,'legacy-cycle-key',7,'BTCUSDT','LONG','OPEN','EXCHANGE','VERIFIED','2026-12-07 00:00:00.000');
+          INSERT INTO quant_trade_cycle_fill
+              (id,cycle_id,credential_id,symbol,exchange_trade_id,exchange_order_id,allocation_seq,
+               fill_role,position_side,allocated_quantity,price,trade_time)
+          VALUES (81,71,7,'BTCUSDT',901,1001,0,'OPEN','LONG',1,100,'2026-12-07 00:00:00.000');
+          SQL
+          if ! mysql --host=127.0.0.1 --user=root quant_cycle_generation_migration_test -e "GRANT PROCESS ON *.* TO CURRENT_USER()"; then
+            echo "Could not grant PROCESS privilege to generation preflight account"
+            exit 21
+          fi
+          if ! generation_current_user="$(mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_cycle_generation_migration_test -e "SELECT CURRENT_USER()")"; then
+            echo "Could not read MySQL CURRENT_USER"
+            exit 22
+          fi
+          if ! generation_engine_count="$(mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_cycle_generation_migration_test -e "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN ('quant_trade_cycle_scope','quant_trade_cycle','quant_trade_cycle_fill') AND ENGINE='InnoDB'")"; then
+            echo "Could not read projection table engines"
+            exit 23
+          fi
+          if ! generation_dictionary_count="$(mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_cycle_generation_migration_test -e "SELECT COUNT(*) FROM information_schema.INNODB_TABLES WHERE NAME IN (CONCAT(DATABASE(),'/quant_trade_cycle_scope'),CONCAT(DATABASE(),'/quant_trade_cycle'),CONCAT(DATABASE(),'/quant_trade_cycle_fill'))")"; then
+            echo "Could not read INNODB_TABLES"
+            exit 24
+          fi
+          if ! generation_dictionary_names="$(mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_cycle_generation_migration_test -e "SELECT NAME FROM information_schema.INNODB_TABLES WHERE NAME LIKE CONCAT(DATABASE(),'/%') ORDER BY NAME" | paste -sd ';' -)"; then
+            echo "Could not list INNODB_TABLES names"
+            exit 25
+          fi
+          echo "GENERATION_PREFLIGHT_DIAG|user=$generation_current_user|engine_count=$generation_engine_count|dictionary_count=$generation_dictionary_count|dictionary_names=$generation_dictionary_names"
+          if [ "$generation_engine_count" != "3" ]; then
+            echo "Migration preflight fixture must contain exactly three InnoDB projection tables"
+            exit 31
+          fi
+          if [ "$generation_dictionary_count" != "3" ]; then
+            echo "InnoDB dictionary mismatch: user=$generation_current_user engine_count=$generation_engine_count dictionary_count=$generation_dictionary_count dictionary_names=$generation_dictionary_names"
+            exit 32
+          fi
+          if ! mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_cycle_generation_migration_test < script/sql/quant/quant_trade_cycle_generation_migration_preflight.sql > /tmp/quant-trade-cycle-generation-preflight.out; then
+            echo "Generation migration preflight SELECT script failed to execute"
+            exit 26
+          fi
+          cat /tmp/quant-trade-cycle-generation-preflight.out
+          if grep -Eq 'BLOCK|CHECK_TABLE_ENGINE_OR_PRIVILEGE' /tmp/quant-trade-cycle-generation-preflight.out; then
+            cat /tmp/quant-trade-cycle-generation-preflight.out
+            echo "Trade-cycle generation migration preflight did not pass"
+            exit 41
+          fi
+          if [ "$(grep -c 'OK' /tmp/quant-trade-cycle-generation-preflight.out)" -ne 3 ]; then
+            cat /tmp/quant-trade-cycle-generation-preflight.out
+            echo "Preflight did not report all three InnoDB projection tables as OK"
+            exit 42
+          fi
+          if grep -Eq 'BLOCK_SCHEMA_MISMATCH|BLOCK_INDEX_MISMATCH' /tmp/quant-trade-cycle-generation-preflight.out || [ "$(grep -c 'MISSING_WILL_BE_ADDED' /tmp/quant-trade-cycle-generation-preflight.out)" -ne 13 ]; then
+            cat /tmp/quant-trade-cycle-generation-preflight.out
+            echo "Fresh legacy schema should permit all eight generation columns and five generation indexes to be added"
+            exit 49
+          fi
+          test "$(grep -c 'GUARDED_BY_LEGACY_UNIQUE' /tmp/quant-trade-cycle-generation-preflight.out)" = "2" || { cat /tmp/quant-trade-cycle-generation-preflight.out; echo "Legacy unique indexes must protect both projection tables before migration"; exit 72; }
+          if grep -Eq '^[[:space:]]*(INSERT|UPDATE|DELETE|ALTER|CREATE|DROP|REPLACE|TRUNCATE|CALL)[[:space:]]' script/sql/quant/quant_trade_cycle_generation_migration_preflight.sql; then
+            echo "Generation migration preflight must remain SELECT-only"
+            exit 50
+          fi
+
+          # A zero-row metadata_locks result is not evidence of no locks when its instrument is disabled.
+          mysql --host=127.0.0.1 --user=root -e "UPDATE performance_schema.setup_instruments SET ENABLED='NO' WHERE NAME='wait/lock/metadata/sql/mdl'"
+          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_cycle_generation_migration_test < script/sql/quant/quant_trade_cycle_generation_migration_preflight.sql > /tmp/quant-trade-cycle-generation-preflight-mdl-disabled.out
+          if ! grep -q 'BLOCK_METADATA_LOCK_INSTRUMENTATION' /tmp/quant-trade-cycle-generation-preflight-mdl-disabled.out; then
+            cat /tmp/quant-trade-cycle-generation-preflight-mdl-disabled.out
+            echo "Generation preflight must block when metadata-lock instrumentation is disabled"
+            exit 107
+          fi
+          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb < script/sql/quant/quant_financial_event_trade_id_migration_preflight.sql > /tmp/quant-financial-event-trade-id-preflight-mdl-disabled.out
+          if ! grep -q 'BLOCK_METADATA_LOCK_INSTRUMENTATION' /tmp/quant-financial-event-trade-id-preflight-mdl-disabled.out; then
+            cat /tmp/quant-financial-event-trade-id-preflight-mdl-disabled.out
+            echo "Financial-event preflight must block when metadata-lock instrumentation is disabled"
+            exit 108
+          fi
+          mysql --host=127.0.0.1 --user=root -e "UPDATE performance_schema.setup_instruments SET ENABLED='YES' WHERE NAME='wait/lock/metadata/sql/mdl'"
+          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_cycle_generation_migration_test < script/sql/quant/quant_trade_cycle_generation_migration_preflight.sql > /tmp/quant-trade-cycle-generation-preflight-mdl-restored.out
+          if grep -q 'BLOCK_METADATA_LOCK_INSTRUMENTATION' /tmp/quant-trade-cycle-generation-preflight-mdl-restored.out; then
+            cat /tmp/quant-trade-cycle-generation-preflight-mdl-restored.out
+            echo "Generation preflight did not recover after metadata-lock instrumentation was restored"
+            exit 109
+          fi
+
+          mysql --host=127.0.0.1 --user=root -e "DROP DATABASE IF EXISTS quant_cycle_generation_schema_preflight_test; CREATE DATABASE quant_cycle_generation_schema_preflight_test"
+          mysql --host=127.0.0.1 --user=root quant_cycle_generation_schema_preflight_test <<'SQL'
+          CREATE TABLE quant_trade_cycle_scope (
+              credential_id BIGINT NOT NULL,
+              symbol VARCHAR(32) NOT NULL,
+              active_projection_generation VARCHAR(64) NOT NULL DEFAULT '0',
+              next_projection_generation BIGINT NOT NULL DEFAULT 0,
+              PRIMARY KEY (credential_id,symbol)
+          ) ENGINE=InnoDB;
+          CREATE TABLE quant_trade_cycle (
+              id BIGINT NOT NULL PRIMARY KEY,
+              credential_id BIGINT NOT NULL,
+              symbol VARCHAR(32) NOT NULL,
+              projection_generation BIGINT NOT NULL DEFAULT 0,
+              cycle_key VARCHAR(64) NOT NULL,
+              opened_at DATETIME(3) NULL,
+              status VARCHAR(24) NOT NULL,
+              UNIQUE KEY uk_quant_trade_cycle_key (cycle_key),
+              UNIQUE KEY uk_quant_trade_cycle_generation_key (credential_id,symbol,projection_generation,cycle_key(16)),
+              KEY idx_quant_trade_cycle_active_opened (credential_id,symbol,opened_at)
+          ) ENGINE=InnoDB;
+          CREATE TABLE quant_trade_cycle_fill (
+              id BIGINT NOT NULL PRIMARY KEY,
+              cycle_id BIGINT NOT NULL,
+              credential_id BIGINT NOT NULL,
+              symbol VARCHAR(32) NOT NULL,
+              projection_generation BIGINT NOT NULL DEFAULT 0,
+              exchange_trade_id BIGINT NOT NULL,
+              allocation_seq INT NOT NULL DEFAULT 0,
+              fill_role VARCHAR(8) NOT NULL,
+              trade_time DATETIME(3) NOT NULL,
+              UNIQUE KEY uk_quant_trade_cycle_fill (credential_id,symbol,exchange_trade_id,allocation_seq),
+              UNIQUE KEY uk_quant_trade_cycle_fill_generation (credential_id,symbol(8),projection_generation,exchange_trade_id,allocation_seq),
+              KEY idx_quant_trade_cycle_fill_generation_cycle (cycle_id,trade_time,id)
+          ) ENGINE=InnoDB;
+          SQL
+          if ! mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_cycle_generation_schema_preflight_test < script/sql/quant/quant_trade_cycle_generation_migration_preflight.sql > /tmp/quant-trade-cycle-generation-preflight-schema-mismatch.out; then
+            echo "Generation schema compatibility preflight SQL failed"
+            exit 51
+          fi
+          if ! awk -F '\t' '$1 == "quant_trade_cycle_scope" && $2 == "active_projection_generation" && $3 == "bigint" && $4 == "varchar(64)" && $9 == "BLOCK_SCHEMA_MISMATCH" { bad_type=1 } $1 == "quant_trade_cycle_scope" && $2 == "next_projection_generation" && $7 == "1" && $8 == "0" && $9 == "BLOCK_SCHEMA_MISMATCH" { bad_default=1 } END { exit !(bad_type && bad_default) }' /tmp/quant-trade-cycle-generation-preflight-schema-mismatch.out; then
+            cat /tmp/quant-trade-cycle-generation-preflight-schema-mismatch.out
+            echo "Generation schema preflight did not block wrong column type and default"
+            exit 52
+          fi
+          test "$(grep -c 'BLOCK_SCHEMA_MISMATCH' /tmp/quant-trade-cycle-generation-preflight-schema-mismatch.out)" = "2"
+          test "$(grep -c 'BLOCK_INDEX_MISMATCH' /tmp/quant-trade-cycle-generation-preflight-schema-mismatch.out)" = "4"
+          test "$(grep -c 'BLOCK_UNIQUENESS_GUARD' /tmp/quant-trade-cycle-generation-preflight-schema-mismatch.out)" = "2" || { cat /tmp/quant-trade-cycle-generation-preflight-schema-mismatch.out; echo "Malformed same-name generation unique indexes must block migration even while legacy indexes exist"; exit 73; }
+          if ! awk -F '\t' '$1 == "quant_trade_cycle" && $2 == "uk_quant_trade_cycle_generation_key" && $3 == "0" && $4 == "0" && $9 == "1" && $10 == "BLOCK_INDEX_MISMATCH" { cycle_unique=1 } $1 == "quant_trade_cycle" && $2 == "idx_quant_trade_cycle_active_opened" && $3 == "1" && $4 == "1" && $10 == "BLOCK_INDEX_MISMATCH" { cycle_lookup=1 } $1 == "quant_trade_cycle_fill" && $2 == "uk_quant_trade_cycle_fill_generation" && $3 == "0" && $4 == "0" && $9 == "1" && $10 == "BLOCK_INDEX_MISMATCH" { fill_unique=1 } $1 == "quant_trade_cycle_fill" && $2 == "idx_quant_trade_cycle_fill_generation_cycle" && $6 == "cycle_id,trade_time,id" && $10 == "BLOCK_INDEX_MISMATCH" { fill_lookup=1 } END { exit !(cycle_unique && cycle_lookup && fill_unique && fill_lookup) }' /tmp/quant-trade-cycle-generation-preflight-schema-mismatch.out; then
+            cat /tmp/quant-trade-cycle-generation-preflight-schema-mismatch.out
+            echo "Generation schema preflight did not detect same-name index uniqueness or column mismatches"
+            exit 53
+          fi
+
+          # The migration procedure itself must also fail closed if invoked without preflight.
+          if mysql --host=127.0.0.1 --user=root quant_cycle_generation_schema_preflight_test < script/sql/quant/V20261207_02__trade_cycle_projection_generation.sql > /tmp/quant-trade-cycle-generation-migration-guard.out 2>&1; then
+            echo "Generation migration unexpectedly continued with a malformed same-name unique index"
+            exit 77
+          fi
+          if ! grep -q "Trade-cycle generation unique index is missing or incompatible" /tmp/quant-trade-cycle-generation-migration-guard.out; then
+            cat /tmp/quant-trade-cycle-generation-migration-guard.out
+            echo "Generation migration failed for an unexpected reason instead of its uniqueness guard"
+            exit 78
+          fi
+          test "$(mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_cycle_generation_schema_preflight_test -e "SELECT COUNT(*) FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name='quant_trade_cycle' AND index_name='uk_quant_trade_cycle_key' AND non_unique=0")" = "1" || { echo "Migration removed the legacy cycle uniqueness guard before replacement validation"; exit 79; }
+          test "$(mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_cycle_generation_schema_preflight_test -e "SELECT COUNT(DISTINCT index_name) FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name='quant_trade_cycle_fill' AND index_name='uk_quant_trade_cycle_fill' AND non_unique=0")" = "1" || { echo "Migration unexpectedly removed the legacy fill uniqueness guard"; exit 80; }
+
+          # Removing both the legacy and generation-scoped unique guards must block migration,
+          # even when duplicate projection keys are already present in this partial state.
+          mysql --host=127.0.0.1 --user=root quant_cycle_generation_schema_preflight_test -e "
+            ALTER TABLE quant_trade_cycle DROP INDEX uk_quant_trade_cycle_key, DROP INDEX uk_quant_trade_cycle_generation_key;
+            ALTER TABLE quant_trade_cycle_fill DROP INDEX uk_quant_trade_cycle_fill, DROP INDEX uk_quant_trade_cycle_fill_generation"
+          mysql --host=127.0.0.1 --user=root quant_cycle_generation_schema_preflight_test <<'SQL'
+          INSERT INTO quant_trade_cycle (id,credential_id,symbol,projection_generation,cycle_key,opened_at,status)
+          VALUES
+              (1,7,'BTCUSDT',0,'duplicate-cycle','2026-12-07 00:00:00.001','OPEN'),
+              (2,7,'BTCUSDT',0,'duplicate-cycle','2026-12-07 00:00:00.002','OPEN');
+          INSERT INTO quant_trade_cycle_fill
+              (id,cycle_id,credential_id,symbol,projection_generation,exchange_trade_id,allocation_seq,fill_role,trade_time)
+          VALUES
+              (1,1,7,'BTCUSDT',0,901,0,'OPEN','2026-12-07 00:00:00.001'),
+              (2,2,7,'BTCUSDT',0,901,0,'OPEN','2026-12-07 00:00:00.002');
+          SQL
+          if ! mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_cycle_generation_schema_preflight_test < script/sql/quant/quant_trade_cycle_generation_migration_preflight.sql > /tmp/quant-trade-cycle-generation-preflight-uniqueness-gap.out; then
+            echo "Generation uniqueness-guard preflight SQL failed"
+            exit 70
+          fi
+          if [ "$(grep -c 'BLOCK_UNIQUENESS_GUARD' /tmp/quant-trade-cycle-generation-preflight-uniqueness-gap.out)" -ne 2 ]; then
+            cat /tmp/quant-trade-cycle-generation-preflight-uniqueness-gap.out
+            echo "Generation preflight did not block loss of legacy and generation unique guards"
+            exit 71
+          fi
+
+          mysql --host=127.0.0.1 --user=root quant_cycle_generation_migration_test -e "ALTER TABLE quant_trade_cycle_fill ENGINE=MyISAM"
+          if ! mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_cycle_generation_migration_test < script/sql/quant/quant_trade_cycle_generation_migration_preflight.sql > /tmp/quant-trade-cycle-generation-preflight-non-innodb.out; then
+            echo "Non-InnoDB migration preflight SQL failed to execute"
+            exit 43
+          fi
+          if ! grep -Eq '^quant_trade_cycle_fill[[:space:]]+[0-9]+[[:space:]]+1[[:space:]]+0[[:space:]]+1[[:space:]]+[0-9]+[[:space:]]+CHECK_TABLE_ENGINE_OR_PRIVILEGE([[:space:]]|$)' /tmp/quant-trade-cycle-generation-preflight-non-innodb.out; then
+            cat /tmp/quant-trade-cycle-generation-preflight-non-innodb.out
+            echo "Generation preflight did not block a non-InnoDB projection table"
+            exit 44
+          fi
+          mysql --host=127.0.0.1 --user=root quant_cycle_generation_migration_test -e "ALTER TABLE quant_trade_cycle_fill ENGINE=InnoDB"
+          if ! mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_cycle_generation_migration_test < script/sql/quant/quant_trade_cycle_generation_migration_preflight.sql > /tmp/quant-trade-cycle-generation-preflight-restored.out; then
+            echo "Restored InnoDB migration preflight SQL failed to execute"
+            exit 45
+          fi
+          if grep -Eq 'BLOCK|CHECK_TABLE_ENGINE_OR_PRIVILEGE' /tmp/quant-trade-cycle-generation-preflight-restored.out || [ "$(grep -c 'OK' /tmp/quant-trade-cycle-generation-preflight-restored.out)" -ne 3 ]; then
+            cat /tmp/quant-trade-cycle-generation-preflight-restored.out
+            echo "Generation preflight did not recover after restoring InnoDB"
+            exit 46
+          fi
+
+          mysql --host=127.0.0.1 --user=root -e "DROP DATABASE IF EXISTS quant_cycle_generation_row_version_test; CREATE DATABASE quant_cycle_generation_row_version_test"
+          mysql --host=127.0.0.1 --user=root quant_cycle_generation_row_version_test <<'SQL'
+          CREATE TABLE quant_trade_cycle_scope (
+              credential_id BIGINT NOT NULL,
+              symbol VARCHAR(32) NOT NULL,
+              dirty_version BIGINT NOT NULL DEFAULT 0,
+              projected_version BIGINT NOT NULL DEFAULT 0,
+              projection_status VARCHAR(16) NOT NULL DEFAULT 'PENDING',
+              PRIMARY KEY (credential_id,symbol)
+          ) ENGINE=InnoDB;
+          CREATE TABLE quant_trade_cycle (id BIGINT NOT NULL PRIMARY KEY) ENGINE=InnoDB;
+          CREATE TABLE quant_trade_cycle_fill (id BIGINT NOT NULL PRIMARY KEY) ENGINE=InnoDB;
+          SQL
+          for i in $(seq 1 64); do
+            printf 'ALTER TABLE quant_trade_cycle_scope ADD COLUMN ci_row_version_%02d INT NULL, ALGORITHM=INSTANT;\n' "$i"
+          done | mysql --host=127.0.0.1 --user=root quant_cycle_generation_row_version_test
+          if ! mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_cycle_generation_row_version_test < script/sql/quant/quant_trade_cycle_generation_migration_preflight.sql > /tmp/quant-trade-cycle-generation-preflight-row-version-limit.out; then
+            echo "Row-version-limit migration preflight SQL failed to execute"
+            exit 47
+          fi
+          if ! awk -F '\t' '$1 == "quant_trade_cycle_scope" && $2 == "64" && $3 == "6" && $4 == "0" && $5 == "6" && $6 == "70" && $7 == "BLOCK" { found=1 } END { exit !found }' /tmp/quant-trade-cycle-generation-preflight-row-version-limit.out; then
+            cat /tmp/quant-trade-cycle-generation-preflight-row-version-limit.out
+            echo "Generation preflight did not block 64 existing INSTANT row versions plus six required columns"
+            exit 48
+          fi
+
+          # Simulate a process interruption after part of the schema migration committed.
+          mysql --host=127.0.0.1 --user=root quant_cycle_generation_migration_test <<'SQL'
+          ALTER TABLE quant_trade_cycle_scope
+              ADD COLUMN active_projection_generation BIGINT NOT NULL DEFAULT 0
+                  COMMENT '当前对查询端可见的交易周期投影代', ALGORITHM=INSTANT;
+          ALTER TABLE quant_trade_cycle
+              ADD COLUMN projection_generation BIGINT NOT NULL DEFAULT 0
+                  COMMENT '交易周期所属投影代；0 为历史当前投影', ALGORITHM=INSTANT;
+          ALTER TABLE quant_trade_cycle_fill
+              ADD COLUMN projection_generation BIGINT NOT NULL DEFAULT 0
+                  COMMENT '成交分配所属投影代；0 为历史当前投影', ALGORITHM=INSTANT;
+          ALTER TABLE quant_trade_cycle
+              ADD UNIQUE INDEX uk_quant_trade_cycle_generation_key
+                  (credential_id,symbol,projection_generation,cycle_key),
+              ALGORITHM=INPLACE, LOCK=NONE;
+          ALTER TABLE quant_trade_cycle
+              ADD INDEX idx_quant_trade_cycle_active_opened
+                  (credential_id,symbol,projection_generation,opened_at,id),
+              ADD INDEX idx_quant_trade_cycle_active_status
+                  (credential_id,symbol,projection_generation,status,opened_at,id),
+              ALGORITHM=INPLACE, LOCK=NONE;
+          ALTER TABLE quant_trade_cycle
+              DROP INDEX uk_quant_trade_cycle_key, ALGORITHM=INPLACE, LOCK=NONE;
+          SQL
+          if ! mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_cycle_generation_migration_test < script/sql/quant/quant_trade_cycle_generation_migration_preflight.sql > /tmp/quant-trade-cycle-generation-preflight-interrupted.out; then
+            echo "Interrupted generation preflight SQL failed"
+            exit 75
+          fi
+          if ! awk -F '\t' '$1 == "quant_trade_cycle" && $NF == "GUARDED_BY_GENERATION_UNIQUE" { cycle=1 } $1 == "quant_trade_cycle_fill" && $NF == "GUARDED_BY_LEGACY_UNIQUE" { fill=1 } END { exit !(cycle && fill) }' /tmp/quant-trade-cycle-generation-preflight-interrupted.out; then
+            cat /tmp/quant-trade-cycle-generation-preflight-interrupted.out
+            echo "Interrupted migration did not retain a valid unique guard on both projection tables"
+            exit 76
+          fi
+          test "$(mysql --host=127.0.0.1 --user=root --batch --skip-column-names quant_cycle_generation_migration_test -e "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND ((table_name='quant_trade_cycle_scope' AND column_name='active_projection_generation') OR (table_name IN ('quant_trade_cycle','quant_trade_cycle_fill') AND column_name='projection_generation'))")" = "3"
+          test "$(mysql --host=127.0.0.1 --user=root --batch --skip-column-names quant_cycle_generation_migration_test -e "SELECT COUNT(DISTINCT index_name) FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name='quant_trade_cycle' AND index_name IN ('uk_quant_trade_cycle_generation_key','idx_quant_trade_cycle_active_opened','idx_quant_trade_cycle_active_status')")" = "3"
+          test "$(mysql --host=127.0.0.1 --user=root --batch --skip-column-names quant_cycle_generation_migration_test -e "SELECT COUNT(DISTINCT index_name) FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name='quant_trade_cycle' AND index_name='uk_quant_trade_cycle_key'")" = "0"
+
+          mysql --host=127.0.0.1 --user=root quant_cycle_generation_migration_test < script/sql/quant/V20261207_02__trade_cycle_projection_generation.sql
+          mysql --host=127.0.0.1 --user=root quant_cycle_generation_migration_test < script/sql/quant/V20261207_02__trade_cycle_projection_generation.sql
+
+          if ! mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_cycle_generation_migration_test < script/sql/quant/quant_trade_cycle_generation_migration_preflight.sql > /tmp/quant-trade-cycle-generation-preflight-after-migration.out; then
+            echo "Post-migration generation schema preflight SQL failed"
+            exit 54
+          fi
+          if grep -Eq 'BLOCK|CHECK_TABLE_ENGINE_OR_PRIVILEGE|MISSING_WILL_BE_ADDED' /tmp/quant-trade-cycle-generation-preflight-after-migration.out; then
+            cat /tmp/quant-trade-cycle-generation-preflight-after-migration.out
+            echo "Post-migration generation preflight reported an incompatible or missing object"
+            exit 55
+          fi
+          if ! test "$(awk -F '\t' '$NF == "OK" { rows++ } END { print rows+0 }' /tmp/quant-trade-cycle-generation-preflight-after-migration.out)" = "16"; then
+            cat /tmp/quant-trade-cycle-generation-preflight-after-migration.out
+            echo "Post-migration preflight expected 3 row-version, 8 column-contract and 5 index-contract OK rows"
+            exit 56
+          fi
+          test "$(grep -c 'GUARDED_BY_GENERATION_UNIQUE' /tmp/quant-trade-cycle-generation-preflight-after-migration.out)" = "2" || { cat /tmp/quant-trade-cycle-generation-preflight-after-migration.out; echo "Generation-scoped unique indexes must protect both tables after migration"; exit 74; }
+
+          # Custom-named unique indexes must not silently preserve generation-agnostic constraints.
+          mysql --host=127.0.0.1 --user=root quant_cycle_generation_migration_test -e "
+            ALTER TABLE quant_trade_cycle ADD UNIQUE INDEX uq_ci_custom_cycle_key (cycle_key);
+            ALTER TABLE quant_trade_cycle_fill ADD UNIQUE INDEX uq_ci_custom_fill_key
+                (credential_id,symbol,exchange_trade_id,allocation_seq)"
+          if ! mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_cycle_generation_migration_test < script/sql/quant/quant_trade_cycle_generation_migration_preflight.sql > /tmp/quant-trade-cycle-generation-preflight-custom-unique.out; then
+            echo "Custom unique-index generation preflight SQL failed"
+            exit 81
+          fi
+          if [ "$(grep -c 'BLOCK_UNEXPECTED_UNIQUE_INDEX' /tmp/quant-trade-cycle-generation-preflight-custom-unique.out)" -ne 2 ]; then
+            cat /tmp/quant-trade-cycle-generation-preflight-custom-unique.out
+            echo "Generation preflight must block custom-named generation-agnostic unique indexes"
+            exit 82
+          fi
+          if mysql --host=127.0.0.1 --user=root quant_cycle_generation_migration_test < script/sql/quant/V20261207_02__trade_cycle_projection_generation.sql > /tmp/quant-trade-cycle-generation-migration-custom-unique.out 2>&1; then
+            echo "Generation migration must reject custom-named generation-agnostic unique indexes"
+            exit 83
+          fi
+          if ! grep -q "Unexpected unique index prevents trade-cycle generation migration" /tmp/quant-trade-cycle-generation-migration-custom-unique.out; then
+            cat /tmp/quant-trade-cycle-generation-migration-custom-unique.out
+            echo "Migration rejected custom unique indexes for an unexpected reason"
+            exit 84
+          fi
+          test "$(mysql --host=127.0.0.1 --user=root --batch --skip-column-names quant_cycle_generation_migration_test -e "SELECT COUNT(DISTINCT index_name) FROM information_schema.statistics WHERE table_schema=DATABASE() AND index_name IN ('uq_ci_custom_cycle_key','uq_ci_custom_fill_key')")" = "2"
+          mysql --host=127.0.0.1 --user=root quant_cycle_generation_migration_test -e "
+            ALTER TABLE quant_trade_cycle DROP INDEX uq_ci_custom_cycle_key;
+            ALTER TABLE quant_trade_cycle_fill DROP INDEX uq_ci_custom_fill_key"
+
+          # Simulate another interruption after the old fill unique index is removed,
+          # while the generation-scoped fill-cycle lookup index is still missing.
+          mysql --host=127.0.0.1 --user=root quant_cycle_generation_migration_test -e "DROP INDEX idx_quant_trade_cycle_fill_generation_cycle ON quant_trade_cycle_fill"
+          test "$(mysql --host=127.0.0.1 --user=root --batch --skip-column-names quant_cycle_generation_migration_test -e "SELECT COUNT(DISTINCT index_name) FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name='quant_trade_cycle_fill' AND index_name='uk_quant_trade_cycle_fill'")" = "0"
+          mysql --host=127.0.0.1 --user=root quant_cycle_generation_migration_test < script/sql/quant/V20261207_02__trade_cycle_projection_generation.sql
+          test "$(mysql --host=127.0.0.1 --user=root --batch --skip-column-names quant_cycle_generation_migration_test -e "SELECT COUNT(DISTINCT index_name) FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name='quant_trade_cycle_fill' AND index_name='idx_quant_trade_cycle_fill_generation_cycle'")" = "1"
+
+          test "$(mysql --host=127.0.0.1 --user=root --batch --skip-column-names quant_cycle_generation_migration_test -e "SELECT CONCAT(active_projection_generation,'|',next_projection_generation,'|',COALESCE(build_generation,'NULL'),'|',dirty_version,'|',projected_version,'|',projection_status) FROM quant_trade_cycle_scope WHERE credential_id=7 AND symbol='BTCUSDT'")" = "0|1|NULL|4|4|READY"
+          test "$(mysql --host=127.0.0.1 --user=root --batch --skip-column-names quant_cycle_generation_migration_test -e "SELECT CONCAT(projection_generation,'|',cycle_key) FROM quant_trade_cycle WHERE id=71")" = "0|legacy-cycle-key"
+          test "$(mysql --host=127.0.0.1 --user=root --batch --skip-column-names quant_cycle_generation_migration_test -e "SELECT CONCAT(projection_generation,'|',exchange_trade_id) FROM quant_trade_cycle_fill WHERE id=81")" = "0|901"
+          test "$(mysql --host=127.0.0.1 --user=root --batch --skip-column-names quant_cycle_generation_migration_test -e "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='quant_cycle_generation_migration_test' AND ((table_name='quant_trade_cycle_scope' AND column_name IN ('active_projection_generation','next_projection_generation','build_generation','build_dirty_version','build_token','build_lease_until')) OR (table_name IN ('quant_trade_cycle','quant_trade_cycle_fill') AND column_name='projection_generation'))")" = "8"
+          test "$(mysql --host=127.0.0.1 --user=root --batch --skip-column-names quant_cycle_generation_migration_test -e "SELECT COUNT(DISTINCT index_name) FROM information_schema.statistics WHERE table_schema='quant_cycle_generation_migration_test' AND index_name IN ('uk_quant_trade_cycle_generation_key','uk_quant_trade_cycle_fill_generation')")" = "2"
+          test "$(mysql --host=127.0.0.1 --user=root --batch --skip-column-names quant_cycle_generation_migration_test -e "SELECT COUNT(*) FROM information_schema.statistics WHERE table_schema='quant_cycle_generation_migration_test' AND index_name IN ('uk_quant_trade_cycle_key','uk_quant_trade_cycle_fill')")" = "0"
+
+          mysql --host=127.0.0.1 --user=root quant_cycle_generation_migration_test -e "INSERT INTO quant_trade_cycle (id,cycle_key,credential_id,symbol,projection_generation,position_side,status,reconstruction_source,reconciliation_status,opened_at) VALUES (72,'legacy-cycle-key',7,'BTCUSDT',1,'LONG','OPEN','EXCHANGE','VERIFIED','2026-12-07 00:00:00.000')"
+          mysql --host=127.0.0.1 --user=root quant_cycle_generation_migration_test -e "INSERT INTO quant_trade_cycle (id,cycle_key,credential_id,symbol,projection_generation,position_side,status,reconstruction_source,reconciliation_status,opened_at) VALUES (74,'legacy-cycle-key',8,'ETHUSDT',0,'LONG','OPEN','EXCHANGE','VERIFIED','2026-12-07 00:00:00.000')"
+          mysql --host=127.0.0.1 --user=root quant_cycle_generation_migration_test -e "INSERT INTO quant_trade_cycle_fill (id,cycle_id,credential_id,symbol,projection_generation,exchange_trade_id,exchange_order_id,allocation_seq,fill_role,position_side,allocated_quantity,price,trade_time) VALUES (82,72,7,'BTCUSDT',1,901,1001,0,'OPEN','LONG',1,100,'2026-12-07 00:00:00.000')"
+          if mysql --host=127.0.0.1 --user=root quant_cycle_generation_migration_test -e "INSERT INTO quant_trade_cycle (id,cycle_key,credential_id,symbol,projection_generation,position_side,status,reconstruction_source,reconciliation_status) VALUES (73,'legacy-cycle-key',7,'BTCUSDT',1,'LONG','OPEN','EXCHANGE','VERIFIED')" >/tmp/quant-cycle-generation-duplicate.out 2>&1; then
+            echo "Generation-scoped cycle uniqueness did not reject a duplicate key in the same generation"
+            exit 1
+          fi
+          if ! grep -q "ERROR 1062" /tmp/quant-cycle-generation-duplicate.out; then
+            cat /tmp/quant-cycle-generation-duplicate.out
+            echo "Cycle duplicate was rejected for a reason other than the generation-scoped unique key"
+            exit 1
+          fi
+          if mysql --host=127.0.0.1 --user=root quant_cycle_generation_migration_test -e "INSERT INTO quant_trade_cycle_fill (id,cycle_id,credential_id,symbol,projection_generation,exchange_trade_id,exchange_order_id,allocation_seq,fill_role,position_side,allocated_quantity,price,trade_time) VALUES (83,72,7,'BTCUSDT',1,901,1001,0,'OPEN','LONG',1,100,'2026-12-07 00:00:00.000')" >/tmp/quant-cycle-fill-generation-duplicate.out 2>&1; then
+            echo "Duplicate trade allocation inside one generation unexpectedly succeeded"
+            exit 1
+          fi
+          if ! grep -q "ERROR 1062" /tmp/quant-cycle-fill-generation-duplicate.out; then
+            cat /tmp/quant-cycle-fill-generation-duplicate.out
+            echo "Fill duplicate was rejected for a reason other than the generation-scoped unique key"
+            exit 1
+          fi
+
+          mysql --host=127.0.0.1 --user=root -e "DROP DATABASE IF EXISTS quant_cycle_precision_preflight_test; CREATE DATABASE quant_cycle_precision_preflight_test"
+          mysql --host=127.0.0.1 --user=root quant_cycle_precision_preflight_test <<'SQL'
+          CREATE TABLE quant_trade_cycle (
+              id BIGINT NOT NULL PRIMARY KEY,
+              opening_quantity DECIMAL(28,10) NOT NULL DEFAULT 0,
+              opening_notional DECIMAL(38,16) NOT NULL DEFAULT 0,
+              entry_price DECIMAL(28,16) NULL,
+              closing_quantity DECIMAL(28,10) NOT NULL DEFAULT 0,
+              closing_notional DECIMAL(38,16) NOT NULL DEFAULT 0,
+              close_price DECIMAL(28,16) NULL,
+              remaining_quantity DECIMAL(28,10) NOT NULL DEFAULT 0,
+              realized_pnl DECIMAL(28,10) NULL
+          ) ENGINE=InnoDB;
+          CREATE TABLE quant_trade_cycle_fill (
+              id BIGINT NOT NULL PRIMARY KEY,
+              allocated_quantity DECIMAL(28,10) NOT NULL,
+              price DECIMAL(28,16) NOT NULL,
+              commission DECIMAL(28,10) NULL,
+              realized_pnl DECIMAL(28,10) NULL
+          ) ENGINE=InnoDB;
+          INSERT INTO quant_trade_cycle
+              (id,opening_quantity,opening_notional,entry_price,closing_quantity,closing_notional,
+               close_price,remaining_quantity,realized_pnl)
+          VALUES
+              (1,1.0000000000,123456.1234567890000000,100.1234567890000000,0,0,NULL,1,NULL);
+          INSERT INTO quant_trade_cycle_fill
+              (id,allocated_quantity,price,commission,realized_pnl)
+          VALUES (1,1.0000000000,100.1234567890000000,0.0100000000,0);
+          SQL
+          if grep -Eq '^[[:space:]]*(INSERT|UPDATE|DELETE|ALTER|CREATE|DROP|REPLACE|TRUNCATE|CALL)[[:space:]]' script/sql/quant/quant_trade_cycle_precision_compatibility_preflight.sql; then
+            echo "Trade-cycle numeric precision preflight must remain SELECT-only"
+            exit 1
+          fi
+          if ! mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_cycle_precision_preflight_test < script/sql/quant/quant_trade_cycle_precision_compatibility_preflight.sql > /tmp/quant-cycle-precision-preflight-safe.out; then echo "Safe precision preflight SQL failed"; exit 57; fi
+          test "$(grep -c 'WIDER_DECIMAL_REQUIRES_DATA_CHECK' /tmp/quant-cycle-precision-preflight-safe.out)" = "12" || { echo "Safe precision preflight expected 12 wider columns"; cat /tmp/quant-cycle-precision-preflight-safe.out; exit 58; }
+          test "$(awk 'NF==4 && $1 ~ /^quant_trade_cycle/ {rows++; if ($3+0 != 0) bad++} END {if (rows != 12) exit 1; print bad+0}' /tmp/quant-cycle-precision-preflight-safe.out)" = "0" || { echo "Safe precision preflight expected 12 rows and zero lossy rows"; cat /tmp/quant-cycle-precision-preflight-safe.out; exit 59; }
+
+          mysql --host=127.0.0.1 --user=root quant_cycle_precision_preflight_test -e "UPDATE quant_trade_cycle SET opening_notional=10000000000.0000000000000000 WHERE id=1; UPDATE quant_trade_cycle_fill SET price=100.1234567890123000 WHERE id=1"
+          if ! mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_cycle_precision_preflight_test < script/sql/quant/quant_trade_cycle_precision_compatibility_preflight.sql > /tmp/quant-cycle-precision-preflight-unsafe.out; then echo "Unsafe precision preflight SQL failed"; exit 60; fi
+          if ! grep -Eq '^quant_trade_cycle[[:space:]]+opening_notional[[:space:]]+1([[:space:]]|$)' /tmp/quant-cycle-precision-preflight-unsafe.out; then
+            cat /tmp/quant-cycle-precision-preflight-unsafe.out
+            echo "Precision preflight did not detect DECIMAL(20,10) range overflow"
+            exit 61
+          fi
+          if ! grep -Eq '^quant_trade_cycle_fill[[:space:]]+price[[:space:]]+1([[:space:]]|$)' /tmp/quant-cycle-precision-preflight-unsafe.out; then
+            cat /tmp/quant-cycle-precision-preflight-unsafe.out
+            echo "Precision preflight did not detect fractional precision loss"
+            exit 62
+          fi
+          test "$(awk 'NF==4 && $1 ~ /^quant_trade_cycle/ {rows++} END {print rows+0}' /tmp/quant-cycle-precision-preflight-unsafe.out)" = "12" || { echo "Unsafe precision preflight expected 12 output rows"; cat /tmp/quant-cycle-precision-preflight-unsafe.out; exit 63; }
+
+          mysql --host=127.0.0.1 --user=root quant_cycle_precision_preflight_test -e "ALTER TABLE quant_trade_cycle MODIFY entry_price VARCHAR(40) NULL"
+          if ! mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_cycle_precision_preflight_test < script/sql/quant/quant_trade_cycle_precision_compatibility_preflight.sql > /tmp/quant-cycle-precision-preflight-type-mismatch.out; then echo "Type-mismatch precision preflight SQL failed"; exit 64; fi
+          if ! grep -Eq '^quant_trade_cycle[[:space:]]+entry_price[[:space:]]+varchar\(40\)[[:space:]]+decimal\(20,10\)[[:space:]].*BLOCK_TYPE_MISMATCH([[:space:]]|$)' /tmp/quant-cycle-precision-preflight-type-mismatch.out; then
+            cat /tmp/quant-cycle-precision-preflight-type-mismatch.out
+            echo "Precision preflight did not block an incompatible non-DECIMAL column type"
+            exit 65
+          fi
+
+          mysql --host=127.0.0.1 --user=root quant_cycle_precision_preflight_test -e "ALTER TABLE quant_trade_cycle MODIFY entry_price DECIMAL(20,16) NULL"
+          if ! mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_cycle_precision_preflight_test < script/sql/quant/quant_trade_cycle_precision_compatibility_preflight.sql > /tmp/quant-cycle-precision-preflight-insufficient-integer-range.out; then echo "Insufficient-integer-range precision preflight SQL failed"; exit 66; fi
+          if ! grep -Eq '^quant_trade_cycle[[:space:]]+entry_price[[:space:]]+decimal\(20,16\)[[:space:]]+decimal\(20,10\)[[:space:]].*BLOCK_TYPE_MISMATCH([[:space:]]|$)' /tmp/quant-cycle-precision-preflight-insufficient-integer-range.out; then
+            cat /tmp/quant-cycle-precision-preflight-insufficient-integer-range.out
+            echo "Precision preflight incorrectly accepted DECIMAL(20,16) with only four integer digits"
+            exit 67
+          fi
+
+          mysql --host=127.0.0.1 --user=root quant_cycle_precision_preflight_test -e "ALTER TABLE quant_trade_cycle MODIFY entry_price DECIMAL(30,10) UNSIGNED NULL"
+          mysql --host=127.0.0.1 --user=root quant_cycle_precision_preflight_test -e "ALTER TABLE quant_trade_cycle MODIFY opening_quantity DECIMAL(28,10) NULL DEFAULT 0"
+          if ! mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_cycle_precision_preflight_test < script/sql/quant/quant_trade_cycle_precision_compatibility_preflight.sql > /tmp/quant-cycle-precision-preflight-nullability.out; then echo "Nullability precision preflight SQL failed"; exit 70; fi
+          if ! awk -F '\t' '$1 == "quant_trade_cycle" && $2 == "opening_quantity" && $9 == "BLOCK_NULLABILITY_MISMATCH" { found=1 } END { exit !found }' /tmp/quant-cycle-precision-preflight-nullability.out; then
+            cat /tmp/quant-cycle-precision-preflight-nullability.out
+            echo "Precision preflight did not block a nullable column where NOT NULL is required"
+            exit 71
+          fi
+
+          mysql --host=127.0.0.1 --user=root quant_cycle_precision_preflight_test -e "ALTER TABLE quant_trade_cycle MODIFY opening_quantity DECIMAL(28,10) NOT NULL DEFAULT 0; ALTER TABLE quant_trade_cycle MODIFY closing_quantity DECIMAL(28,10) NOT NULL DEFAULT 1"
+          if ! mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_cycle_precision_preflight_test < script/sql/quant/quant_trade_cycle_precision_compatibility_preflight.sql > /tmp/quant-cycle-precision-preflight-default.out; then echo "Default precision preflight SQL failed"; exit 72; fi
+          if ! awk -F '\t' '$1 == "quant_trade_cycle" && $2 == "closing_quantity" && $9 == "BLOCK_DEFAULT_MISMATCH" { found=1 } END { exit !found }' /tmp/quant-cycle-precision-preflight-default.out; then
+            cat /tmp/quant-cycle-precision-preflight-default.out
+            echo "Precision preflight did not block an incompatible non-zero default"
+            exit 73
+          fi
+
+          if ! mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_cycle_precision_preflight_test < script/sql/quant/quant_trade_cycle_precision_compatibility_preflight.sql > /tmp/quant-cycle-precision-preflight-unsigned.out; then echo "Unsigned-decimal precision preflight SQL failed"; exit 68; fi
+          if ! awk -F '\t' '$1 == "quant_trade_cycle" && $2 == "entry_price" && $3 == "decimal(30,10) unsigned" && $4 == "decimal(20,10)" && $9 == "BLOCK_TYPE_MISMATCH" { found=1 } END { exit !found }' /tmp/quant-cycle-precision-preflight-unsigned.out; then
+            cat /tmp/quant-cycle-precision-preflight-unsigned.out
+            echo "Precision preflight incorrectly accepted UNSIGNED DECIMAL for a signed target column"
+            exit 69
+          fi
+
+      - name: Validate V6 legacy migration preflight on MySQL 8.4
+        env:
+          MYSQL_PWD: root
+        run: |
+          mysql --host=127.0.0.1 --user=root -e "CREATE DATABASE quant_v6_preflight_test"
+          mysql --host=127.0.0.1 --user=root quant_v6_preflight_test <<'SQL'
+          CREATE TABLE quant_notification (channel VARCHAR(20), status VARCHAR(20), next_retry_at DATETIME, KEY idx_quant_notification_retry (channel,status,next_retry_at)) ENGINE=InnoDB;
+          CREATE TABLE quant_credential (api_key VARCHAR(128) NULL, secret_key VARCHAR(512) NULL, signature_type VARCHAR(20) NULL) ENGINE=InnoDB;
+          CREATE TABLE quant_strategy (stop_loss_ratio DECIMAL(12,6) NOT NULL DEFAULT 0.100000) ENGINE=InnoDB;
+          CREATE TABLE quant_strategy_entry_guard (id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY, credential_id BIGINT, symbol VARCHAR(32), kline_open_time DATETIME, UNIQUE KEY uk_quant_strategy_entry (credential_id,symbol,kline_open_time)) ENGINE=InnoDB;
+          CREATE TABLE quant_order (strategy_id BIGINT NULL, strategy_instance_id BIGINT NULL, created_at DATETIME, KEY idx_quant_order_strategy_instance (strategy_instance_id,created_at)) ENGINE=InnoDB;
+          CREATE TABLE quant_trade (strategy_id BIGINT NULL, strategy_instance_id BIGINT NULL, trade_time DATETIME, KEY idx_quant_trade_strategy_instance (strategy_instance_id,trade_time)) ENGINE=InnoDB;
+          CREATE TABLE quant_execution_record (strategy_id BIGINT NULL, strategy_instance_id BIGINT NULL, execution_status VARCHAR(20) NOT NULL, exchange_order_status VARCHAR(30) NULL, updated_at DATETIME, created_at DATETIME, KEY idx_quant_execution_strategy_instance (strategy_instance_id,created_at), KEY idx_quant_execution_status (execution_status,updated_at), KEY idx_quant_execution_pending (execution_status,created_at)) ENGINE=InnoDB;
+          CREATE TABLE quant_financial_event (id BIGINT NOT NULL, credential_id BIGINT NOT NULL, strategy_id BIGINT NULL, strategy_instance_id BIGINT NULL, symbol VARCHAR(32) NULL, event_type VARCHAR(40) NOT NULL, amount DECIMAL(32,16) NOT NULL DEFAULT 0, asset VARCHAR(20) NULL, exchange_transaction_id BIGINT NOT NULL, info VARCHAR(500) NULL, event_time DATETIME NOT NULL, created_at DATETIME NOT NULL, PRIMARY KEY (id), UNIQUE KEY uk_quant_financial_event (credential_id,exchange_transaction_id,event_type)) ENGINE=InnoDB;
+          SQL
+          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_v6_preflight_test < script/sql/quant/quant_v6_legacy_migration_compatibility_preflight.sql > /tmp/quant-v6-preflight-valid.out
+          if [ "$(awk -F '\\t' '$2 == "PASS" { n++ } END { print n+0 }' /tmp/quant-v6-preflight-valid.out)" -ne 11 ] || ! grep -q 'REVIEW_PRESENT' /tmp/quant-v6-preflight-valid.out || ! awk -F '\\t' '$1 == "quant_financial_event schema classification" && $2 == "LEGACY_V6" { found=1 } END { exit !found }' /tmp/quant-v6-preflight-valid.out; then
+            cat /tmp/quant-v6-preflight-valid.out
+            echo "V6 compatibility preflight did not accept the valid legacy-schema fixture"
+            exit 131
+          fi
+          mysql --host=127.0.0.1 --user=root quant_v6_preflight_test -e "ALTER TABLE quant_execution_record DROP INDEX idx_quant_execution_pending, ADD INDEX idx_quant_execution_pending (created_at,execution_status)"
+          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_v6_preflight_test < script/sql/quant/quant_v6_legacy_migration_compatibility_preflight.sql > /tmp/quant-v6-preflight-invalid-index.out
+          if ! grep -q 'REVIEW_MISSING_OR_INCOMPATIBLE' /tmp/quant-v6-preflight-invalid-index.out; then
+            cat /tmp/quant-v6-preflight-invalid-index.out
+            echo "V6 compatibility preflight did not detect a reordered execution pending index"
+            exit 132
+          fi
+          mysql --host=127.0.0.1 --user=root -e "CREATE DATABASE quant_v6_current_test; CREATE DATABASE quant_v6_absent_test"
+          mysql --host=127.0.0.1 --user=root quant_v6_current_test <<'SQL'
+          CREATE TABLE quant_financial_event (id BIGINT NOT NULL, credential_id BIGINT NOT NULL, strategy_id BIGINT NULL, strategy_instance_id BIGINT NULL, symbol VARCHAR(32) NULL, event_type VARCHAR(40) NOT NULL, amount DECIMAL(20,8) NOT NULL DEFAULT 0, asset VARCHAR(20) NULL, exchange_transaction_id BIGINT NOT NULL, exchange_trade_id BIGINT NULL DEFAULT NULL, info VARCHAR(500) NULL, event_time DATETIME NOT NULL, created_at DATETIME NOT NULL, event_identity_key VARCHAR(160) NOT NULL, PRIMARY KEY (id), UNIQUE KEY uk_quant_financial_event_identity (credential_id,event_identity_key)) ENGINE=InnoDB;
+          SQL
+          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_v6_current_test < script/sql/quant/quant_v6_legacy_migration_compatibility_preflight.sql > /tmp/quant-v6-current.out
+          if ! awk -F '\\t' '$1 == "quant_financial_event schema classification" && $2 == "CURRENT_SCHEMA" { found=1 } END { exit !found }' /tmp/quant-v6-current.out; then
+            cat /tmp/quant-v6-current.out
+            echo "V6 preflight did not recognize the current financial-event schema"
+            exit 134
+          fi
+          mysql --host=127.0.0.1 --user=root quant_v6_current_test -e "ALTER TABLE quant_financial_event MODIFY amount DECIMAL(18,6) NOT NULL"
+          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_v6_current_test < script/sql/quant/quant_v6_legacy_migration_compatibility_preflight.sql > /tmp/quant-v6-intermediate.out
+          if ! awk -F '\\t' '$1 == "quant_financial_event schema classification" && $2 == "INTERMEDIATE_OR_INCOMPATIBLE" { found=1 } END { exit !found }' /tmp/quant-v6-intermediate.out; then
+            cat /tmp/quant-v6-intermediate.out
+            echo "V6 preflight did not reject an intermediate financial-event schema"
+            exit 135
+          fi
+          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_v6_absent_test < script/sql/quant/quant_v6_legacy_migration_compatibility_preflight.sql > /tmp/quant-v6-absent.out
+          if ! awk -F '\\t' '$1 == "quant_financial_event schema classification" && $2 == "TABLE_ABSENT" { found=1 } END { exit !found }' /tmp/quant-v6-absent.out; then
+            cat /tmp/quant-v6-absent.out
+            echo "V6 preflight did not recognize an absent financial-event table"
+            exit 136
+          fi
+          mysql --host=127.0.0.1 --user=root -e "DROP DATABASE quant_v6_preflight_test; DROP DATABASE quant_v6_current_test; DROP DATABASE quant_v6_absent_test"
+          if grep -Eq '^[[:space:]]*(INSERT|UPDATE|DELETE|ALTER|CREATE|DROP|REPLACE|TRUNCATE|CALL)[[:space:]]' script/sql/quant/quant_v6_legacy_migration_compatibility_preflight.sql; then
+            echo "V6 compatibility preflight must remain read-only"
+            exit 133
+          fi
+      - name: Validate financial event precision compatibility preflight on MySQL 8.4
+        env:
+          MYSQL_PWD: root
+        run: |
+          mysql --host=127.0.0.1 --user=root -e "CREATE DATABASE quant_financial_event_precision_legacy; CREATE DATABASE quant_financial_event_precision_current; CREATE DATABASE quant_financial_event_precision_wide; CREATE DATABASE quant_financial_event_precision_bad_default; CREATE DATABASE quant_financial_event_precision_collision"
+          mysql --host=127.0.0.1 --user=root quant_financial_event_precision_legacy <<'SQL'
+          CREATE TABLE quant_financial_event (id BIGINT NOT NULL PRIMARY KEY, credential_id BIGINT NOT NULL, amount DECIMAL(32,16) NOT NULL DEFAULT 0, event_identity_key VARCHAR(128) NOT NULL, UNIQUE KEY uk_quant_financial_event_identity (credential_id,event_identity_key)) ENGINE=InnoDB;
+          INSERT INTO quant_financial_event VALUES
+            (1, 7, 12.1234567800000000, 'safe-identity'),
+            (2, 7, 1.1234567890123456, 'fractional-loss'),
+            (3, 7, 1000000000000, 'integer-overflow');
+          SQL
+          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_financial_event_precision_legacy < script/sql/quant/quant_financial_event_precision_compatibility_preflight.sql > /tmp/quant-financial-event-precision-legacy.out
+          if ! awk -F '\t' '$1 == "AMOUNT_COLUMN" && $3 == "DECIMAL_CONVERSION_REQUIRES_DATA_CHECK" { found=1 } END { exit !found }' /tmp/quant-financial-event-precision-legacy.out; then
+            cat /tmp/quant-financial-event-precision-legacy.out
+            echo "Financial-event precision preflight did not identify the legacy DECIMAL conversion"
+            exit 151
+          fi
+          if ! awk -F '\t' '$1 == "AMOUNT_LOSSLESS_CONVERSION" && $2 == 2 { found=1 } END { exit !found }' /tmp/quant-financial-event-precision-legacy.out; then
+            cat /tmp/quant-financial-event-precision-legacy.out
+            echo "Financial-event precision preflight did not detect scale loss and integer overflow"
+            exit 152
+          fi
+          if ! awk -F '\t' '$1 == "EVENT_IDENTITY_KEY_COLUMN" && $3 == "WIDENING_REQUIRED" { found=1 } END { exit !found }' /tmp/quant-financial-event-precision-legacy.out; then
+            cat /tmp/quant-financial-event-precision-legacy.out
+            echo "Financial-event identity preflight did not recognize safe widening"
+            exit 153
+          fi
+          mysql --host=127.0.0.1 --user=root quant_financial_event_precision_collision <<'SQL'
+          CREATE TABLE quant_financial_event (id BIGINT NOT NULL PRIMARY KEY, credential_id BIGINT NOT NULL, amount DECIMAL(32,16) NOT NULL DEFAULT 0, event_identity_key VARCHAR(128) NOT NULL) ENGINE=InnoDB;
+          INSERT INTO quant_financial_event VALUES (1, 7, 1, 'duplicate-identity'), (2, 7, 2, 'duplicate-identity');
+          SQL
+          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_financial_event_precision_collision < script/sql/quant/quant_financial_event_precision_compatibility_preflight.sql > /tmp/quant-financial-event-precision-collision.out
+          if ! awk -F '\t' '$1 == "EVENT_IDENTITY_KEY_TARGET_COLLISIONS" && $2 == 1 && $3 == "BLOCK_TARGET_COLLATION_COLLISIONS" { found=1 } END { exit !found }' /tmp/quant-financial-event-precision-collision.out; then
+            cat /tmp/quant-financial-event-precision-collision.out
+            echo "Financial-event precision preflight did not detect duplicate identity keys"
+            exit 157
+          fi
+
+          mysql --host=127.0.0.1 --user=root quant_financial_event_precision_current <<'SQL'
+          CREATE TABLE quant_financial_event (id BIGINT NOT NULL PRIMARY KEY, credential_id BIGINT NOT NULL, amount DECIMAL(20,8) NOT NULL DEFAULT 0.00000000, event_identity_key VARCHAR(160) NOT NULL, UNIQUE KEY uk_quant_financial_event_identity (credential_id,event_identity_key)) ENGINE=InnoDB;
+          INSERT INTO quant_financial_event VALUES (1, 7, 12.12345678, 'current-identity');
+          SQL
+          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_financial_event_precision_current < script/sql/quant/quant_financial_event_precision_compatibility_preflight.sql > /tmp/quant-financial-event-precision-current.out
+          if ! awk -F '\t' '$1 == "AMOUNT_COLUMN" && $3 == "MATCH" { amount=1 } $1 == "EVENT_IDENTITY_KEY_COLUMN" && $3 == "MATCH" { identity=1 } $1 == "AMOUNT_LOSSLESS_CONVERSION" && $2 == 0 { loss=1 } $1 == "EVENT_IDENTITY_KEY_LENGTH" && $2 == 0 { keylen=1 } END { exit !(amount && identity && loss && keylen) }' /tmp/quant-financial-event-precision-current.out; then
+            cat /tmp/quant-financial-event-precision-current.out
+            echo "Financial-event precision preflight did not accept the current schema"
+            exit 154
+          fi
+
+          mysql --host=127.0.0.1 --user=root quant_financial_event_precision_wide <<'SQL'
+          CREATE TABLE quant_financial_event (id BIGINT NOT NULL PRIMARY KEY, credential_id BIGINT NOT NULL, amount DECIMAL(20,8) NOT NULL DEFAULT 0.00000000, event_identity_key VARCHAR(200) NOT NULL, UNIQUE KEY uk_quant_financial_event_identity (credential_id,event_identity_key)) ENGINE=InnoDB;
+          INSERT INTO quant_financial_event VALUES (1, 7, 1, REPEAT('x', 161));
+          SQL
+          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_financial_event_precision_wide < script/sql/quant/quant_financial_event_precision_compatibility_preflight.sql > /tmp/quant-financial-event-precision-wide.out
+          if ! awk -F '\t' '$1 == "EVENT_IDENTITY_KEY_COLUMN" && $3 == "LENGTH_REDUCTION_REQUIRES_DATA_CHECK" { status=1 } $1 == "EVENT_IDENTITY_KEY_LENGTH" && $2 == 1 { rows=1 } END { exit !(status && rows) }' /tmp/quant-financial-event-precision-wide.out; then
+            cat /tmp/quant-financial-event-precision-wide.out
+            echo "Financial-event identity preflight did not detect values longer than 160 characters"
+            exit 155
+          fi
+
+          mysql --host=127.0.0.1 --user=root quant_financial_event_precision_bad_default -e "CREATE TABLE quant_financial_event (id BIGINT NOT NULL PRIMARY KEY, credential_id BIGINT NOT NULL, amount DECIMAL(32,16) NOT NULL DEFAULT 0.0000000001, event_identity_key VARCHAR(128) NOT NULL, UNIQUE KEY uk_quant_financial_event_identity (credential_id,event_identity_key)) ENGINE=InnoDB"
+          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_financial_event_precision_bad_default < script/sql/quant/quant_financial_event_precision_compatibility_preflight.sql > /tmp/quant-financial-event-precision-bad-default.out
+          if ! awk -F '\t' '$1 == "AMOUNT_COLUMN" && $3 == "BLOCK_DEFAULT_MISMATCH" { found=1 } END { exit !found }' /tmp/quant-financial-event-precision-bad-default.out; then
+            cat /tmp/quant-financial-event-precision-bad-default.out
+            echo "Financial-event precision preflight accepted a non-zero high-precision default"
+            exit 158
+          fi
+          mysql --host=127.0.0.1 --user=root -e "DROP DATABASE quant_financial_event_precision_legacy; DROP DATABASE quant_financial_event_precision_current; DROP DATABASE quant_financial_event_precision_wide; DROP DATABASE quant_financial_event_precision_bad_default; DROP DATABASE quant_financial_event_precision_collision"
+          if grep -Eq '^[[:space:]]*(INSERT|UPDATE|DELETE|ALTER|CREATE|DROP|REPLACE|TRUNCATE|CALL)[[:space:]]' script/sql/quant/quant_financial_event_precision_compatibility_preflight.sql; then
+            echo "Financial-event precision compatibility preflight must remain read-only"
+            exit 156
+          fi
+      - name: Validate financial event precision identity migration on MySQL 8.4
+        env:
+          MYSQL_PWD: root
+        run: |
+          mysql --host=127.0.0.1 --user=root -e "CREATE DATABASE quant_financial_event_migration_legacy; CREATE DATABASE quant_financial_event_migration_current; CREATE DATABASE quant_financial_event_migration_unsafe_amount; CREATE DATABASE quant_financial_event_migration_long_identity; CREATE DATABASE quant_financial_event_migration_bad_default; CREATE DATABASE quant_financial_event_migration_colliding_identity; CREATE DATABASE quant_financial_event_migration_bad_index"
+
+          mysql --host=127.0.0.1 --user=root quant_financial_event_migration_legacy <<'SQL'
+          CREATE TABLE quant_financial_event (
+            id BIGINT NOT NULL PRIMARY KEY,
+            credential_id BIGINT NOT NULL,
+            amount DECIMAL(32,16) NOT NULL DEFAULT 0,
+            event_identity_key VARCHAR(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL
+          , UNIQUE KEY uk_quant_financial_event_identity (credential_id,event_identity_key)) ENGINE=InnoDB;
+          INSERT INTO quant_financial_event VALUES (1, 7, 12.1234567800000000, 'legacy-identity');
+          SQL
+          mysql --host=127.0.0.1 --user=root quant_financial_event_migration_legacy < script/sql/quant/V20261209_02__financial_event_precision_identity.sql
+          mysql --host=127.0.0.1 --user=root quant_financial_event_migration_legacy < script/sql/quant/V20261209_02__financial_event_precision_identity.sql
+          test "$(mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_financial_event_migration_legacy -e "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='quant_financial_event' AND ((column_name='amount' AND column_type='decimal(20,8)' AND is_nullable='NO' AND CAST(column_default AS DECIMAL(20,8))=0) OR (column_name='event_identity_key' AND column_type='varchar(160)' AND is_nullable='NO'))")" = "2"
+          test "$(mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_financial_event_migration_legacy -e "SELECT amount=12.12345678 AND event_identity_key='legacy-identity' FROM quant_financial_event WHERE id=1")" = "1"
+
+          mysql --host=127.0.0.1 --user=root quant_financial_event_migration_current <<'SQL'
+          CREATE TABLE quant_financial_event (
+            id BIGINT NOT NULL PRIMARY KEY,
+            credential_id BIGINT NOT NULL,
+            amount DECIMAL(20,8) NOT NULL DEFAULT 0,
+            event_identity_key VARCHAR(160) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL
+          , UNIQUE KEY uk_quant_financial_event_identity (credential_id,event_identity_key)) ENGINE=InnoDB;
+          INSERT INTO quant_financial_event VALUES (1, 7, 3.25, 'current-identity');
+          SQL
+          mysql --host=127.0.0.1 --user=root quant_financial_event_migration_current < script/sql/quant/V20261209_02__financial_event_precision_identity.sql
+          mysql --host=127.0.0.1 --user=root quant_financial_event_migration_current < script/sql/quant/V20261209_02__financial_event_precision_identity.sql
+
+          mysql --host=127.0.0.1 --user=root quant_financial_event_migration_unsafe_amount <<'SQL'
+          CREATE TABLE quant_financial_event (
+            id BIGINT NOT NULL PRIMARY KEY,
+            credential_id BIGINT NOT NULL,
+            amount DECIMAL(32,16) NOT NULL DEFAULT 0,
+            event_identity_key VARCHAR(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL
+          , UNIQUE KEY uk_quant_financial_event_identity (credential_id,event_identity_key)) ENGINE=InnoDB;
+          INSERT INTO quant_financial_event VALUES (1, 7, 1.1234567890123456, 'unsafe-amount');
+          SQL
+          if mysql --host=127.0.0.1 --user=root quant_financial_event_migration_unsafe_amount < script/sql/quant/V20261209_02__financial_event_precision_identity.sql >/tmp/quant-financial-event-unsafe-amount.out 2>&1; then
+            echo "Financial-event migration unexpectedly accepted a lossy amount conversion"
+            exit 161
+          fi
+          if ! grep -q 'cannot be converted losslessly' /tmp/quant-financial-event-unsafe-amount.out; then
+            cat /tmp/quant-financial-event-unsafe-amount.out
+            echo "Financial-event migration rejected unsafe amount for an unexpected reason"
+            exit 162
+          fi
+          test "$(mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_financial_event_migration_unsafe_amount -e "SELECT column_type FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='quant_financial_event' AND column_name='amount'")" = "decimal(32,16)"
+
+          mysql --host=127.0.0.1 --user=root quant_financial_event_migration_bad_default -e "CREATE TABLE quant_financial_event (id BIGINT NOT NULL PRIMARY KEY, credential_id BIGINT NOT NULL, amount DECIMAL(32,16) NOT NULL DEFAULT 0.0000000001, event_identity_key VARCHAR(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL, UNIQUE KEY uk_quant_financial_event_identity (credential_id,event_identity_key)) ENGINE=InnoDB"
+          if mysql --host=127.0.0.1 --user=root quant_financial_event_migration_bad_default < script/sql/quant/V20261209_02__financial_event_precision_identity.sql >/tmp/quant-financial-event-bad-default.out 2>&1; then
+            echo "Financial-event migration unexpectedly accepted a non-zero high-precision default"
+            exit 167
+          fi
+          if ! grep -q 'incompatible nullability or default' /tmp/quant-financial-event-bad-default.out; then
+            cat /tmp/quant-financial-event-bad-default.out
+            echo "Financial-event migration rejected the high-precision default for an unexpected reason"
+            exit 168
+          fi
+          test "$(mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_financial_event_migration_bad_default -e "SELECT column_type FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='quant_financial_event' AND column_name='amount'")" = "decimal(32,16)"
+
+          mysql --host=127.0.0.1 --user=root quant_financial_event_migration_long_identity <<'SQL'
+          CREATE TABLE quant_financial_event (
+            id BIGINT NOT NULL PRIMARY KEY,
+            credential_id BIGINT NOT NULL,
+            amount DECIMAL(20,8) NOT NULL DEFAULT 0,
+            event_identity_key VARCHAR(200) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL
+          , UNIQUE KEY uk_quant_financial_event_identity (credential_id,event_identity_key)) ENGINE=InnoDB;
+          INSERT INTO quant_financial_event VALUES (1, 7, 1, REPEAT('x', 161));
+          SQL
+          if mysql --host=127.0.0.1 --user=root quant_financial_event_migration_long_identity < script/sql/quant/V20261209_02__financial_event_precision_identity.sql >/tmp/quant-financial-event-long-identity.out 2>&1; then
+            echo "Financial-event migration unexpectedly truncated an identity longer than 160 characters"
+            exit 163
+          fi
+          if ! grep -q 'longer than 160 characters' /tmp/quant-financial-event-long-identity.out; then
+            cat /tmp/quant-financial-event-long-identity.out
+            echo "Financial-event migration rejected long identity for an unexpected reason"
+            exit 164
+          fi
+          test "$(mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_financial_event_migration_long_identity -e "SELECT column_type FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='quant_financial_event' AND column_name='event_identity_key'")" = "varchar(200)"
+
+          mysql --host=127.0.0.1 --user=root quant_financial_event_migration_bad_index -e "CREATE TABLE quant_financial_event (id BIGINT NOT NULL PRIMARY KEY, credential_id BIGINT NOT NULL, amount DECIMAL(20,8) NOT NULL DEFAULT 0, event_identity_key VARCHAR(160) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL, UNIQUE KEY uk_quant_financial_event_identity (event_identity_key,credential_id)) ENGINE=InnoDB"
+          mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_financial_event_migration_bad_index < script/sql/quant/quant_financial_event_precision_compatibility_preflight.sql > /tmp/quant-financial-event-bad-index-preflight.out
+          if ! awk -F '\t' '$1 == "FINANCIAL_EVENT_IDENTITY_UNIQUE_INDEX" && $3 == "BLOCK_IDENTITY_UNIQUE_INDEX_MISMATCH" { blocked=1 } END { exit !blocked }' /tmp/quant-financial-event-bad-index-preflight.out; then
+            cat /tmp/quant-financial-event-bad-index-preflight.out
+            echo "Financial-event preflight did not block reversed identity-index columns"
+            exit 169
+          fi
+          if mysql --host=127.0.0.1 --user=root quant_financial_event_migration_bad_index < script/sql/quant/V20261209_02__financial_event_precision_identity.sql >/tmp/quant-financial-event-bad-index-migration.out 2>&1; then
+            echo "Financial-event migration unexpectedly accepted reversed identity-index columns"
+            exit 170
+          fi
+          if ! grep -q 'uk_quant_financial_event_identity has an unsupported definition' /tmp/quant-financial-event-bad-index-migration.out; then
+            cat /tmp/quant-financial-event-bad-index-migration.out
+            echo "Financial-event migration rejected the invalid identity index for an unexpected reason"
+            exit 171
+          fi
+
+          mysql --host=127.0.0.1 --user=root quant_financial_event_migration_colliding_identity <<'SQL'
+          CREATE TABLE quant_financial_event (
+            id BIGINT NOT NULL PRIMARY KEY,
+            credential_id BIGINT NOT NULL,
+            amount DECIMAL(32,16) NOT NULL DEFAULT 0,
+            event_identity_key VARCHAR(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL
+          , UNIQUE KEY uk_quant_financial_event_identity (credential_id,event_identity_key)) ENGINE=InnoDB;
+          INSERT INTO quant_financial_event VALUES
+            (1, 7, 1.25, 'straße'),
+            (2, 7, 2.50, 'strasse');
+          SQL
+          if mysql --host=127.0.0.1 --user=root quant_financial_event_migration_colliding_identity < script/sql/quant/V20261209_02__financial_event_precision_identity.sql >/tmp/quant-financial-event-colliding-identity.out 2>&1; then
+            echo "Financial-event migration unexpectedly accepted duplicate target identity keys"
+            exit 165
+          fi
+          if ! grep -q 'collisions under the target collation' /tmp/quant-financial-event-colliding-identity.out; then
+            cat /tmp/quant-financial-event-colliding-identity.out
+            echo "Financial-event migration rejected duplicate identity keys for an unexpected reason"
+            exit 166
+          fi
+          test "$(mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_financial_event_migration_colliding_identity -e "SELECT column_type FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='quant_financial_event' AND column_name='event_identity_key'")" = "varchar(128)"
+          mysql --host=127.0.0.1 --user=root -e "DROP DATABASE quant_financial_event_migration_legacy; DROP DATABASE quant_financial_event_migration_current; DROP DATABASE quant_financial_event_migration_unsafe_amount; DROP DATABASE quant_financial_event_migration_bad_default; DROP DATABASE quant_financial_event_migration_long_identity; DROP DATABASE quant_financial_event_migration_colliding_identity; DROP DATABASE quant_financial_event_migration_bad_index"
+      - name: Validate V8 protection intent migration on MySQL 8.4
+        env:
+          MYSQL_PWD: root
+        run: |
+          mysql --host=127.0.0.1 --user=root -e "CREATE DATABASE quant_v8_preflight_test"
+          mysql --host=127.0.0.1 --user=root quant_v8_preflight_test -e "CREATE TABLE quant_protection_order (id BIGINT NOT NULL PRIMARY KEY, client_order_id VARCHAR(128) NULL) ENGINE=InnoDB"
+          mysql --host=127.0.0.1 --user=root quant_v8_preflight_test < script/sql/quant/V20261209_01__quant_protection_intent_created_at_epoch_ms.sql
+          mysql --host=127.0.0.1 --user=root quant_v8_preflight_test < script/sql/quant/V20261209_01__quant_protection_intent_created_at_epoch_ms.sql
+          test "$(mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_v8_preflight_test -e "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='quant_protection_order' AND column_name='created_at_epoch_ms' AND column_type='bigint' AND is_nullable='YES' AND column_default IS NULL")" = "1"
+          mysql --host=127.0.0.1 --user=root -e "CREATE DATABASE quant_v8_incompatible_test; CREATE TABLE quant_v8_incompatible_test.quant_protection_order (id BIGINT NOT NULL PRIMARY KEY, client_order_id VARCHAR(128) NULL, created_at_epoch_ms VARCHAR(32) NULL) ENGINE=InnoDB"
+          if mysql --host=127.0.0.1 --user=root quant_v8_incompatible_test < script/sql/quant/V20261209_01__quant_protection_intent_created_at_epoch_ms.sql >/tmp/quant-v8-incompatible.out 2>&1; then
+            echo "V8 migration unexpectedly accepted an incompatible created_at_epoch_ms column"
+            exit 141
+          fi
+          if ! grep -q 'incompatible definition' /tmp/quant-v8-incompatible.out; then
+            cat /tmp/quant-v8-incompatible.out
+            echo "V8 migration failed for an unexpected reason"
+            exit 142
+          fi
+          mysql --host=127.0.0.1 --user=root -e "DROP DATABASE quant_v8_incompatible_test; DROP DATABASE quant_v8_preflight_test"
+      - name: Validate strategy runtime lease scope migration on MySQL 8.4
+        env:
+          MYSQL_PWD: root
+        run: |
+          mysql --host=127.0.0.1 --user=root -e "CREATE DATABASE quant_runtime_lease_scope_test; CREATE DATABASE quant_runtime_lease_scope_bad_index"
+          mysql --host=127.0.0.1 --user=root quant_runtime_lease_scope_test <<'SQL'
+          CREATE TABLE quant_strategy_runtime_lease (
+              id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+              instance_id BIGINT NOT NULL,
+              credential_id BIGINT NOT NULL,
+              symbol VARCHAR(32) NOT NULL,
+              owner_token VARCHAR(128) NOT NULL,
+              lease_until DATETIME NOT NULL,
+              create_time DATETIME NOT NULL,
+              update_time DATETIME NOT NULL,
+              lease_epoch BIGINT NOT NULL DEFAULT 1,
+              UNIQUE KEY uk_quant_runtime_lease (credential_id, symbol)
+          ) ENGINE=InnoDB;
+          INSERT INTO quant_strategy_runtime_lease
+              (instance_id, credential_id, symbol, owner_token, lease_until, create_time, update_time)
+          VALUES (1, 7, 'BTCUSDT', 'legacy-owner', DATE_ADD(NOW(), INTERVAL 30 SECOND), NOW(), NOW());
+          SQL
+          mysql --host=127.0.0.1 --user=root quant_runtime_lease_scope_test < script/sql/quant/V20261209_03__strategy_runtime_lease_scope.sql
+          mysql --host=127.0.0.1 --user=root quant_runtime_lease_scope_test < script/sql/quant/V20261209_03__strategy_runtime_lease_scope.sql
+          test "$(mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_runtime_lease_scope_test -e "SELECT COUNT(*) FROM quant_strategy_runtime_lease WHERE lease_type='TRADE' AND scope_strategy_id=0 AND instance_id=1")" = "1"
+          test "$(mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_runtime_lease_scope_test -e "SELECT GROUP_CONCAT(column_name ORDER BY seq_in_index SEPARATOR ',') FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name='quant_strategy_runtime_lease' AND index_name='uk_quant_runtime_lease_scope' AND non_unique=0")" = "credential_id,symbol,lease_type,scope_strategy_id"
+          mysql --host=127.0.0.1 --user=root quant_runtime_lease_scope_test <<'SQL'
+          INSERT INTO quant_strategy_runtime_lease
+              (instance_id, credential_id, symbol, lease_type, scope_strategy_id, owner_token, lease_until, create_time, update_time)
+          VALUES
+              (2, 7, 'BTCUSDT', 'COMPUTE', 99, 'compute-99', DATE_ADD(NOW(), INTERVAL 30 SECOND), NOW(), NOW()),
+              (3, 7, 'BTCUSDT', 'COMPUTE', 100, 'compute-100', DATE_ADD(NOW(), INTERVAL 30 SECOND), NOW(), NOW());
+          SQL
+          test "$(mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_runtime_lease_scope_test -e "SELECT COUNT(*) FROM quant_strategy_runtime_lease WHERE credential_id=7 AND symbol='BTCUSDT'")" = "3"
+          if mysql --host=127.0.0.1 --user=root quant_runtime_lease_scope_test -e "INSERT INTO quant_strategy_runtime_lease (instance_id,credential_id,symbol,lease_type,scope_strategy_id,owner_token,lease_until,create_time,update_time) VALUES (4,7,'BTCUSDT','COMPUTE',99,'duplicate',DATE_ADD(NOW(), INTERVAL 30 SECOND),NOW(),NOW())" >/tmp/quant-runtime-lease-duplicate.out 2>&1; then
+            echo "Runtime lease scope unique key unexpectedly accepted a duplicate compute lease"
+            exit 181
+          fi
+          mysql --host=127.0.0.1 --user=root quant_runtime_lease_scope_bad_index -e "CREATE TABLE quant_strategy_runtime_lease (id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY, instance_id BIGINT NOT NULL, credential_id BIGINT NOT NULL, symbol VARCHAR(32) NOT NULL, owner_token VARCHAR(128) NOT NULL, lease_until DATETIME NOT NULL, create_time DATETIME NOT NULL, update_time DATETIME NOT NULL, lease_epoch BIGINT NOT NULL DEFAULT 1, UNIQUE KEY uk_quant_runtime_lease (symbol, credential_id)) ENGINE=InnoDB"
+          if mysql --host=127.0.0.1 --user=root quant_runtime_lease_scope_bad_index < script/sql/quant/V20261209_03__strategy_runtime_lease_scope.sql >/tmp/quant-runtime-lease-bad-index.out 2>&1; then
+            echo "Runtime lease migration unexpectedly accepted a same-name index with reversed columns"
+            exit 182
+          fi
+          if ! grep -q 'unexpected definition for uk_quant_runtime_lease' /tmp/quant-runtime-lease-bad-index.out; then
+            cat /tmp/quant-runtime-lease-bad-index.out
+            echo "Runtime lease migration rejected the invalid index for an unexpected reason"
+            exit 183
+          fi
+          mysql --host=127.0.0.1 --user=root -e "DROP DATABASE quant_runtime_lease_scope_test; DROP DATABASE quant_runtime_lease_scope_bad_index"
+      - name: Validate strategy position-state leg migration on MySQL 8.4
+        env:
+          MYSQL_PWD: root
+        run: |
+          mysql --host=127.0.0.1 --user=root -e "CREATE DATABASE quant_position_state_leg_test; CREATE DATABASE quant_position_state_leg_bad_index"
+          mysql --host=127.0.0.1 --user=root quant_position_state_leg_test <<'SQL'
+          CREATE TABLE quant_strategy_position_state (
+              id BIGINT NOT NULL PRIMARY KEY,
+              instance_id BIGINT NOT NULL,
+              position_id BIGINT NULL,
+              status VARCHAR(20) NOT NULL DEFAULT 'OPEN',
+              UNIQUE KEY uk_quant_strategy_position_state_instance (instance_id)
+          ) ENGINE=InnoDB;
+          INSERT INTO quant_strategy_position_state (id, instance_id, position_id, status)
+          VALUES (1, 99, 501, 'OPEN');
+          SQL
+          mysql --host=127.0.0.1 --user=root quant_position_state_leg_test < script/sql/quant/V20261209_04__strategy_position_state_leg_key.sql
+          mysql --host=127.0.0.1 --user=root quant_position_state_leg_test < script/sql/quant/V20261209_04__strategy_position_state_leg_key.sql
+          test "$(mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_position_state_leg_test -e "SELECT leg_key FROM quant_strategy_position_state WHERE id=1")" = "SINGLE"
+          test "$(mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_position_state_leg_test -e "SELECT GROUP_CONCAT(column_name ORDER BY seq_in_index SEPARATOR ',') FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name='quant_strategy_position_state' AND index_name='uk_quant_strategy_position_state_instance_leg' AND non_unique=0")" = "instance_id,leg_key"
+          mysql --host=127.0.0.1 --user=root quant_position_state_leg_test -e "INSERT INTO quant_strategy_position_state (id,instance_id,position_id,status,leg_key) VALUES (2,99,502,'OPEN','LONG'),(3,99,503,'OPEN','SHORT')"
+          test "$(mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_position_state_leg_test -e "SELECT COUNT(*) FROM quant_strategy_position_state WHERE instance_id=99")" = "3"
+          if mysql --host=127.0.0.1 --user=root quant_position_state_leg_test -e "INSERT INTO quant_strategy_position_state (id,instance_id,leg_key) VALUES (4,99,'LONG')" >/tmp/quant-position-state-leg-duplicate.out 2>&1; then
+            echo "Position-state leg unique key unexpectedly accepted a duplicate instance/leg pair"
+            exit 184
+          fi
+          mysql --host=127.0.0.1 --user=root quant_position_state_leg_bad_index -e "CREATE TABLE quant_strategy_position_state (id BIGINT NOT NULL PRIMARY KEY, instance_id BIGINT NOT NULL, position_id BIGINT NULL, status VARCHAR(20) NOT NULL DEFAULT 'OPEN', leg_key VARCHAR(8) NOT NULL DEFAULT 'SINGLE', UNIQUE KEY uk_quant_strategy_position_state_instance_leg (leg_key,instance_id)) ENGINE=InnoDB"
+          if mysql --host=127.0.0.1 --user=root quant_position_state_leg_bad_index < script/sql/quant/V20261209_04__strategy_position_state_leg_key.sql >/tmp/quant-position-state-leg-bad-index.out 2>&1; then
+            echo "Position-state leg migration unexpectedly accepted a reversed same-name unique index"
+            exit 185
+          fi
+          if ! grep -q 'unexpected definition for uk_quant_strategy_position_state_instance_leg' /tmp/quant-position-state-leg-bad-index.out; then
+            cat /tmp/quant-position-state-leg-bad-index.out
+            echo "Position-state leg migration rejected the invalid index for an unexpected reason"
+            exit 186
+          fi
+          mysql --host=127.0.0.1 --user=root -e "DROP DATABASE quant_position_state_leg_test; DROP DATABASE quant_position_state_leg_bad_index"
+      - name: Validate hedge-round state transitions on MySQL 8.4
+        env:
+          MYSQL_PWD: root
+        run: |
+          awk '/^-- Table structure for quant_strategy_hedge_round/ { copying=1 } copying { print } copying && /ROW_FORMAT = DYNAMIC;/ { found=1; exit } END { if (!found) exit 1 }' script/sql/quant/quant_db_表结构.sql | mysql --host=127.0.0.1 --user=root quantdb
+          mysql --host=127.0.0.1 --user=root quantdb <<'SQL' > /tmp/quant-hedge-round-state.out
+          INSERT INTO quant_strategy_hedge_round
+              (id,hedge_round_key,strategy_id,instance_id,credential_id,symbol,entry_kline_open_time,status,entry_equity_snapshot,long_leg_status,short_leg_status,created_at,updated_at,version)
+          VALUES
+              (90001,'ci-round-unknown',1,90001,1,'BTCUSDT','2026-12-09 08:00:00','OPENING',10000,'DISPATCHING','NOT_STARTED',NOW(),NOW(),1),
+              (90002,'ci-round-degraded',1,90002,1,'ETHUSDT','2026-12-09 08:00:00','DEGRADED',10000,'OPEN','NOT_STARTED',NOW(),NOW(),5),
+              (90003,'ci-round-open',1,90003,1,'XRPUSDT','2026-12-09 08:00:00','OPENING',10000,'OPEN','PARTIALLY_FILLED',NOW(),NOW(),10);
+          INSERT INTO quant_strategy_hedge_round
+              (id,hedge_round_key,strategy_id,instance_id,credential_id,symbol,entry_kline_open_time,status,entry_equity_snapshot,long_leg_status,short_leg_status,long_order_id,created_at,updated_at,version)
+          VALUES
+              (90004,'ci-round-recover-long',1,90004,1,'SOLUSDT','2026-12-09 08:00:00','DEGRADED',10000,'UNKNOWN','FAILED',88004,NOW(),NOW(),1);
+          INSERT INTO quant_strategy_hedge_round
+              (id,hedge_round_key,strategy_id,instance_id,credential_id,symbol,entry_kline_open_time,status,entry_equity_snapshot,long_leg_status,short_leg_status,short_order_id,created_at,updated_at,version)
+          VALUES
+              (90005,'ci-round-recover-short',1,90005,1,'ADAUSDT','2026-12-09 08:00:00','DEGRADED',10000,'FAILED','UNKNOWN',88005,NOW(),NOW(),2);
+          UPDATE quant_strategy_hedge_round
+          SET long_leg_status='UNKNOWN',
+              status=CASE WHEN 'UNKNOWN'='OPEN' AND short_leg_status='OPEN' THEN 'OPEN'
+                  WHEN status='DEGRADED' OR 'UNKNOWN' IN ('OPEN','FAILED','UNKNOWN')
+                    OR short_leg_status IN ('OPEN','FAILED','UNKNOWN') THEN 'DEGRADED' ELSE 'OPENING' END,
+              version=version+1,updated_at=NOW()
+          WHERE id=90001 AND version=1 AND status IN ('OPENING','DEGRADED')
+            AND ((long_leg_status='NOT_STARTED' AND 'UNKNOWN'='DISPATCHING')
+              OR (long_leg_status='DISPATCHING' AND 'UNKNOWN' IN ('ACCEPTED','PARTIALLY_FILLED','OPEN','FAILED','UNKNOWN'))
+              OR (long_leg_status='ACCEPTED' AND 'UNKNOWN' IN ('PARTIALLY_FILLED','OPEN','FAILED','UNKNOWN'))
+              OR (long_leg_status='PARTIALLY_FILLED' AND 'UNKNOWN' IN ('OPEN','FAILED','UNKNOWN')));
+          SELECT IF(ROW_COUNT()=1,'PASS','FAIL') AS unknown_transition;
+          UPDATE quant_strategy_hedge_round SET long_leg_status='OPEN',version=version+1,updated_at=NOW()
+          WHERE id=90001 AND version=2 AND long_leg_status IN ('NOT_STARTED','DISPATCHING','ACCEPTED','PARTIALLY_FILLED');
+          SELECT IF(ROW_COUNT()=0,'PASS','FAIL') AS unknown_cannot_revert;
+          SELECT IF((SELECT long_leg_status FROM quant_strategy_hedge_round WHERE id=90001)='UNKNOWN','PASS','FAIL') AS unknown_preserved;
+          UPDATE quant_strategy_hedge_round
+          SET short_leg_status='DISPATCHING',
+              status=CASE WHEN 'DISPATCHING'='OPEN' AND long_leg_status='OPEN' THEN 'OPEN'
+                  WHEN status='DEGRADED' OR 'DISPATCHING' IN ('OPEN','FAILED','UNKNOWN')
+                    OR long_leg_status IN ('OPEN','FAILED','UNKNOWN') THEN 'DEGRADED' ELSE 'OPENING' END,
+              version=version+1,updated_at=NOW()
+          WHERE id=90002 AND version=5 AND status IN ('OPENING','DEGRADED')
+            AND ((short_leg_status='NOT_STARTED' AND 'DISPATCHING'='DISPATCHING')
+              OR (short_leg_status='DISPATCHING' AND 'DISPATCHING' IN ('ACCEPTED','PARTIALLY_FILLED','OPEN','FAILED','UNKNOWN'))
+              OR (short_leg_status='ACCEPTED' AND 'DISPATCHING' IN ('PARTIALLY_FILLED','OPEN','FAILED','UNKNOWN'))
+              OR (short_leg_status='PARTIALLY_FILLED' AND 'DISPATCHING' IN ('OPEN','FAILED','UNKNOWN')));
+          SELECT IF(ROW_COUNT()=1,'PASS','FAIL') AS degraded_leg_update;
+          SELECT IF((SELECT status FROM quant_strategy_hedge_round WHERE id=90002)='DEGRADED','PASS','FAIL') AS degraded_status_preserved;
+          UPDATE quant_strategy_hedge_round
+          SET short_leg_status='OPEN',
+              status=CASE WHEN 'OPEN'='OPEN' AND long_leg_status='OPEN' THEN 'OPEN'
+                  WHEN status='DEGRADED' OR 'OPEN' IN ('OPEN','FAILED','UNKNOWN')
+                    OR long_leg_status IN ('OPEN','FAILED','UNKNOWN') THEN 'DEGRADED' ELSE 'OPENING' END,
+              version=version+1,updated_at=NOW()
+          WHERE id=90003 AND version=10 AND status IN ('OPENING','DEGRADED')
+            AND ((short_leg_status='NOT_STARTED' AND 'OPEN'='DISPATCHING')
+              OR (short_leg_status='DISPATCHING' AND 'OPEN' IN ('ACCEPTED','PARTIALLY_FILLED','OPEN','FAILED','UNKNOWN'))
+              OR (short_leg_status='ACCEPTED' AND 'OPEN' IN ('PARTIALLY_FILLED','OPEN','FAILED','UNKNOWN'))
+              OR (short_leg_status='PARTIALLY_FILLED' AND 'OPEN' IN ('OPEN','FAILED','UNKNOWN')));
+          SELECT IF(ROW_COUNT()=1,'PASS','FAIL') AS second_leg_open;
+          SELECT IF((SELECT status FROM quant_strategy_hedge_round WHERE id=90003)='OPEN','PASS','FAIL') AS both_legs_open_round;
+          UPDATE quant_strategy_hedge_round SET status='DEGRADED',version=version+1
+          WHERE id=90003 AND version=10;
+          SELECT IF(ROW_COUNT()=0,'PASS','FAIL') AS stale_version_rejected;
+          UPDATE quant_strategy_hedge_round
+          SET long_leg_status='OPEN',
+              status=CASE WHEN short_leg_status='OPEN' THEN 'OPEN' ELSE 'DEGRADED' END,
+              version=version+1,updated_at=NOW()
+          WHERE id=90004 AND version=1 AND status IN ('OPENING','DEGRADED')
+            AND long_leg_status='UNKNOWN' AND long_order_id=99999;
+          SELECT IF(ROW_COUNT()=0,'PASS','FAIL') AS recovered_long_wrong_order_rejected;
+          UPDATE quant_strategy_hedge_round
+          SET long_leg_status='OPEN',
+              status=CASE WHEN short_leg_status='OPEN' THEN 'OPEN' ELSE 'DEGRADED' END,
+              version=version+1,updated_at=NOW()
+          WHERE id=90004 AND version=1 AND status IN ('OPENING','DEGRADED')
+            AND long_leg_status='UNKNOWN' AND long_order_id=88004;
+          SELECT IF(ROW_COUNT()=1,'PASS','FAIL') AS recovered_unknown_long;
+          SELECT IF((SELECT long_leg_status FROM quant_strategy_hedge_round WHERE id=90004)='OPEN'
+              AND (SELECT version FROM quant_strategy_hedge_round WHERE id=90004)=2,'PASS','FAIL') AS recovered_long_version;
+          UPDATE quant_strategy_hedge_round
+          SET short_leg_status='OPEN',
+              status=CASE WHEN long_leg_status='OPEN' THEN 'OPEN' ELSE 'DEGRADED' END,
+              version=version+1,updated_at=NOW()
+          WHERE id=90005 AND version=2 AND status IN ('OPENING','DEGRADED')
+            AND short_leg_status='UNKNOWN' AND short_order_id=88005;
+          SELECT IF(ROW_COUNT()=1,'PASS','FAIL') AS recovered_unknown_short;
+          SELECT IF((SELECT short_leg_status FROM quant_strategy_hedge_round WHERE id=90005)='OPEN'
+              AND (SELECT version FROM quant_strategy_hedge_round WHERE id=90005)=3,'PASS','FAIL') AS recovered_short_version;
+          SQL
+          if grep -q 'FAIL' /tmp/quant-hedge-round-state.out; then cat /tmp/quant-hedge-round-state.out; exit 187; fi
+          test "$(mysql --batch --skip-column-names --host=127.0.0.1 --user=root quantdb -e "SELECT COUNT(*) FROM quant_strategy_hedge_round WHERE id BETWEEN 90001 AND 90005 AND status IN ('DEGRADED','OPEN')")" = "5"
+          mysql --host=127.0.0.1 --user=root quantdb -e "DELETE FROM quant_strategy_hedge_round WHERE id BETWEEN 90001 AND 90005"
+      - name: Validate fill-history cursor interval migration and continuity on MySQL 8.4
+        env:
+          MYSQL_PWD: root
+        run: |
+          mysql --host=127.0.0.1 --user=root -e "CREATE DATABASE quant_fill_cursor_interval_test"
+          mysql --host=127.0.0.1 --user=root quant_fill_cursor_interval_test <<'SQL'
+          CREATE TABLE quant_strategy_fill_sync_cursor (
+              credential_id BIGINT NOT NULL,
+              symbol VARCHAR(32) NOT NULL,
+              last_complete_to DATETIME(3) NOT NULL,
+              updated_at DATETIME(3) NOT NULL,
+              PRIMARY KEY (credential_id, symbol)
+          ) ENGINE=InnoDB;
+          INSERT INTO quant_strategy_fill_sync_cursor
+              (credential_id, symbol, last_complete_to, updated_at)
+          VALUES (1, 'BTCUSDT', '2026-10-17 00:00:00.000', '2026-10-17 00:00:00.000');
+          SQL
+          mysql --host=127.0.0.1 --user=root quant_fill_cursor_interval_test < script/sql/quant/V20261210_01__strategy_fill_sync_cursor_interval.sql
+          mysql --host=127.0.0.1 --user=root quant_fill_cursor_interval_test < script/sql/quant/V20261210_01__strategy_fill_sync_cursor_interval.sql
+          test "$(mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_fill_cursor_interval_test -e "SELECT CONCAT(DATE_FORMAT(last_complete_from,'%Y-%m-%d %H:%i:%s.%f'),'|',DATE_FORMAT(last_complete_to,'%Y-%m-%d %H:%i:%s.%f')) FROM quant_strategy_fill_sync_cursor WHERE credential_id=1")" = "2026-10-17 00:00:00.000000|2026-10-17 00:00:00.000000"
+          mysql --host=127.0.0.1 --user=root quant_fill_cursor_interval_test <<'SQL'
+          INSERT INTO quant_strategy_fill_sync_cursor
+              (credential_id, symbol, last_complete_from, last_complete_to, updated_at)
+          VALUES (2, 'BTCUSDT', '2026-10-01 00:00:00.000', '2026-10-07 00:00:00.000', UTC_TIMESTAMP(3));
+          UPDATE quant_strategy_fill_sync_cursor
+          SET last_complete_to='2026-10-13 00:00:00.000'
+          WHERE credential_id=2 AND symbol='BTCUSDT'
+            AND last_complete_to>='2026-10-07 00:00:00.000'
+            AND last_complete_to<'2026-10-13 00:00:00.000';
+          SELECT IF(ROW_COUNT()=1,'PASS','FAIL') AS contiguous_interval_advanced;
+          UPDATE quant_strategy_fill_sync_cursor
+          SET last_complete_to='2026-10-20 00:00:00.000'
+          WHERE credential_id=2 AND symbol='BTCUSDT'
+            AND last_complete_to>='2026-10-14 00:00:00.000'
+            AND last_complete_to<'2026-10-20 00:00:00.000';
+          SELECT IF(ROW_COUNT()=0,'PASS','FAIL') AS gap_interval_rejected;
+          SQL
+          test "$(mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_fill_cursor_interval_test -e "SELECT DATE_FORMAT(last_complete_to,'%Y-%m-%d %H:%i:%s') FROM quant_strategy_fill_sync_cursor WHERE credential_id=2")" = "2026-10-13 00:00:00"
+          test "$(mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_fill_cursor_interval_test -e "SELECT COUNT(*) FROM quant_strategy_fill_sync_cursor WHERE credential_id=1 AND last_complete_from<='2026-10-16 00:00:00' AND last_complete_to>='2026-10-16 00:00:00'")" = "0"
+          test "$(mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_fill_cursor_interval_test -e "SELECT COUNT(*) FROM quant_strategy_fill_sync_cursor WHERE credential_id=2 AND last_complete_from<='2026-10-10 00:00:00' AND last_complete_to>='2026-10-10 00:00:00'")" = "1"
+          mysql --host=127.0.0.1 --user=root -e "DROP DATABASE quant_fill_cursor_interval_test"
+      - name: Prepare isolated LIVE lease integration database
+        env:
+          MYSQL_PWD: root
+        run: mysql --host=127.0.0.1 --user=root -e "CREATE DATABASE aiquant_ci_test"
+
+      - name: Compile and run strategy market-data tests
+        env:
+          QUANT_MYSQL_URL: jdbc:mysql://127.0.0.1:3306/quantdb?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC
+          QUANT_MYSQL_USER: root
+          QUANT_MYSQL_PASSWORD: root
+          AIQUANT_MYSQL_URL: jdbc:mysql://127.0.0.1:3306/aiquant_ci_test?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC
+          AIQUANT_MYSQL_USERNAME: root
+          AIQUANT_MYSQL_PASSWORD: root
+          # CI-only values satisfy required application placeholders; never used by deployments.
+          DB_USERNAME: root
+          DB_PASSWORD: root
+          REDIS_PASSWORD: ci-only-not-a-secret
+          MYBATIS_ENCRYPTOR_PASSWORD: ci-only-not-a-secret
+          MONITOR_USERNAME: ci-monitor
+          MONITOR_PASSWORD: ci-only-not-a-secret
+          QUANT_SECURITY_SECRET_KEY: ci-only-not-a-secret
+          SA_TOKEN_JWT_SECRET_KEY: ci-only-not-a-secret
+        run: >
+          bash ./mvnw -B
+          -pl ruoyi-modules/ruoyi-quant -am
+          -Pstrategy-market-data-contract-tests
+          -Dmaven.test.skip=false
+          -DskipTests=false
+          -Dtest=LiveUserStreamLeaseMySqlIntegrationTest,LiveUserStreamLeaseServiceTest,LivePositionRefreshSchedulerTest,QuantLiveDefaultsTest,QuantCredentialSingleUserTest,RiskDecisionServiceTest,EncryptInfrastructureTest,QuantStrategyHedgeOpeningTransactionMySqlIntegrationTest,QuantOrderMapperTest,QuantOrderFillCoverageMySqlIntegrationTest,TradeCycleProjectionMySqlIntegrationTest,TradeCycleProjectionServiceTest,TradeCycleAssemblerTest,TradeCycleMapperSqlContractTest,StrategyFillLedgerReadOnlyAuditSqlContractTest,LiveSchemaStartupGuardTest,LiveSchemaContractMapperMySqlIntegrationTest,QuantNotificationMapperMySqlIntegrationTest,QuantFinancialEventMapperSqlContractTest,StrategyFillSyncCursorServiceTest,StrategyFillSyncCursorMapperTest,ManualCloseReservationMySqlIntegrationTest,TradeExecutionApplicationServiceTest,UnifiedTradeExecutionServiceTest#finalLiveEntryFenceRequiresTheCapturedAccountLeaseEpoch+accountLeaseEpochChangeAfterDispatchReservationPreventsLiveEntrySend+entrySwitchMustNotBlockReduceOnlyClose+liveCloseStillRequiresAccountPermissionAndAuthorization+disabledLiveEntryStillNeverSendsAnOrder+testnetReservedCloseRechecksRuntimeLeaseAtFinalDispatchBoundary+decisionLogDatabaseFailureDoesNotChangeConfirmedExecutionResult+closeIdempotencyRejectsDifferentPositionCycleIdentity,TradeDecisionLogTest,StrictBinanceIncomeCollectorTest,BinanceGatewayAdapterTest,QuantityNormalizerTest,StrategyPositionReviewExecutionServiceTest,StrategyPositionReviewMySqlIntegrationTest,StrategyFillAllocationServiceTest,StrategyFillAuditServiceTest,StrategyFillJournalServiceTest,StrategyFillJournalMapperTest,StrategyFillRepeatableReadMySqlIntegrationTest,StrategyFillJournalTransactionMySqlIntegrationTest,StrategyFillReplayServiceTest,FinancialEventSyncCursorServiceTest,TradingReconciliationTransactionTest#accountWideTradeIdCollisionAcrossSymbolsQuarantinesLiveFillWithoutOverwritingWinner+commissionAssetAndRealizedPnlConflictsAreQuarantinedWithoutUpdatingMainTradeLedger+persistsTenDecimalFinancialFactsInMainTradeLedgerWithoutRounding+periodicFillHistoryBackfillsFromLastCompleteCursorInSixDayWindows+fillCursorOlderThanExchangeRetentionIsNotAdvancedOrQueried+financialEventInsertCommitsBeforeIncomeCursorAdvancesAndLeavesUnknownStrategyAttributionNull+financialEventUsesOnlyExactBinanceTradeIdForStrategyAttribution+financialEventDoesNotOverwriteConflictingExactTradeAttribution+incomeHistoryBootstrapUsesBinanceThreeMonthRetentionAndKeepsStoredCursor+incomeCursorOlderThanExchangeRetentionIsNotQueriedOrAdvanced+sameTransactionIdAcrossIncomeTypesPersistsAsSeparateFinancialEvents+cursorPersistenceFailureRollsBackFinancialEventTransaction+conflictingFinancialEventIsRecordedAsDegradedAndDoesNotAdvanceIncomeCursor+liveMainTradeKeepsStrategyAttributionNullWhenStrategyFillAllocationConflicts+liveMainTradeBackfillsStrategyAttributionOnlyAfterAllocationIsConfirmed+conflictingExistingMainTradeStrategyOwnershipIsQuarantinedWithoutClearingHistoricalOwner+testnetPositionSnapshotDoesNotRequireLiveStreamLease+verifiedSnapshotAdvancesWatermarkWithinDatabaseTransaction+positionSnapshotAndCapacityReservationUseSameCredentialRowLock+symbolSnapshotOnlyZerosThatSymbolsLocalPositions,StrategyPositionReviewServiceTest,RecoverySourceMapperTest,RecoverySourceMySqlIntegrationTest,RecoverySourceSchemaContractTest,StrategyPositionStateServiceTest,PaperCloseSettlementTransactionTest,PaperCloseRecoveryClaimMapperTest,ManualCloseDispatchBoundaryTest,ConfirmedOpenExecutionTest,ConfirmedOpenNotificationTest,OneMinuteMovingAverageTest,StrategyMarketDataContractTest,ExecutionRecordServiceTest,StrategyManualCloseReservationServiceTest,ExecutionRecoveryValidationTest,OrderLedgerMonotonicTest,LiveOrderDispatcherTest,LivePreDispatchIntentTest,StrategyOrderAcceptanceJournalTest,StrategyOrderIntentServiceTest,StrategyOrderCrashRecoveryServiceTest,ExecutionStatusTransitionTest,ExecutionRecoveryServiceTest,TestnetOpenNotExecutedRecoveryServiceTest,ConfirmedOpenOrderValidationTest,PaperTradingServiceTest,ConfirmedCloseExecutionTest,CloseNotificationEventTest,QuantTradeNotificationServiceTest,StrategyRuntimeSafetyTest#confirmedPartialCloseUsesSharedPostCloseStateTransition+protectionCleanupRetryKeepsGateWhenExchangeAlgoQueryFails+partialPositionReconciliationUpdatesRemainingQuantityWithoutChangingInitialQuantity+externalPartialDecreasePersistsIdempotentPositionFactWithoutInventingFillPrice+staleProtectionSyncRepeatsWithLatestPartialPositionQuantity+unverifiedPositionReconciliationPersistsUnsafeRecoveryGate+persistedOpenPositionRecoveryFlagBlocksEntryWithoutRuntimeDegradedFlag+persistedProtectionRecoveryFlagsRestoreRuntimeDegradedAfterRestart+restartedUnknownManualClosePreservesOrderIdentityAndBothRecoverySources+recoveredProtectionSyncClearsOnlyProtectionRecoverySource+confirmedFullCloseCleansProtectionBeforeMarkingStateClosed+failedFullCloseProtectionCleanupKeepsRecoveryBlockAfterConfirmedFlat+closedProtectionCleanupRequiresProtectionRecoverySourceNotOrdinaryRecovery+closingRuntimeCannotReleaseLeaseBeforeManualCloseTaskFinishes+reservedManualCloseRequiresFreshPositionIdentityAndExactQuantityBeforeDispatch+reservedManualCloseRejectsStaleExchangeQuantityBeforeOrderSubmission+filledManualCloseAttributesConcurrentProtectionFillSeparately+filledManualCloseKeepsRecoveryGateWhenConcurrentProtectionFillIsUnattributed+canceledManualCloseWithZeroFillCanRecoverExactProtectionFill+unknownManualCloseReconcilesExactConcurrentProtectionFillWithoutClearingManualGate+unknownManualCloseRequiresVerifiedAbsenceAndExactFullProtectionFillBeforeClosing+unknownManualCloseRequiresTwoRuntimeAbsenceChecksBeforeClosingAfterFullProtectionFill+nonManualExitCannotAbsorbConcurrentProtectionDecrease+reservedManualCloseDefersWhileProtectionSynchronizationIsInFlight+fullCloseKeepsRecoveryGateWhenExchangeStillHasProtectionOrders+exactCloseOrderQueryFailureKeepsUnknownAndNeverResubmitsClose,ProtectionOrderServiceTest,DualHedgeProtectionOrderAuditTest,DualHedgeProtectionCoordinatorTest,DualHedgeRuntimeRecoveryCoordinatorTest,DualHedgeProtectionPositionResolverTest,ProtectionOrderOwnershipMapperTest,BinanceGatewayProtectionOrderTest,PositionProtectionStateTest,StepProtectionPersistenceTest,UnifiedProtectionPolicyTest,ProtectionTargetCoordinatorTest,ProtectionTargetCoordinatorMySqlIntegrationTest,ProtectionOrderJournalServiceTest,KlineSlopeRateStrategyTest,StrategyRuntimeLeaseServiceTest,StrategyRuntimeExtensionCoordinatorTest,StrategyRuntimeSchedulerTest,StrategyPluginRegistryTest,DualHedgeRuntimeAdmissionFactsServiceTest,DualHedgeSlopeSignalEvaluatorTest,DualHedgeStrategyPluginContractTest,MarketStreamHubIsolationTest,AccountBalanceCacheTest,OpenCapacityServiceTest,QuantStrategyHedgeRoundServiceTest,QuantStrategyHedgeCloseServiceTest,QuantStrategyHedgeCloseFactVerifierTest,QuantStrategyHedgeCloseSettlementCoordinatorTest,DualHedgeEntryRoundFactoryTest,QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest,QuantStrategyHedgeExecutionLinkServiceTest,QuantStrategyHedgePositionLinkServiceTest,QuantStrategyHedgeRecoveryServiceTest,QuantStrategyHedgeRecoveryTransactionMySqlIntegrationTest
+          -Dsurefire.failIfNoSpecifiedTests=false
+          test &&
+          test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.order.mapper.QuantOrderMapperTest.xml &&
+          test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.config.QuantLiveDefaultsTest.xml &&
+          grep -q 'name="liveRuntimeAndPaperAreDisabledByDefault"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.config.QuantLiveDefaultsTest.xml &&
+          grep -q 'name="explicitOverridesCanEnableCapabilitiesIndependently"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.config.QuantLiveDefaultsTest.xml &&
+          test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.credential.service.impl.QuantCredentialSingleUserTest.xml &&
+          grep -q 'name="updateKeepsPersistedOwnerInsteadOfRequestOwner"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.credential.service.impl.QuantCredentialSingleUserTest.xml &&
+          grep -q 'name="ordinaryEditCannotSubmitCredentialOwner"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.credential.service.impl.QuantCredentialSingleUserTest.xml &&
+          test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.risk.RiskDecisionServiceTest.xml &&
+          grep -q 'name="dailyLossWindowUsesConfiguredQuantTimeZone"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.risk.RiskDecisionServiceTest.xml &&
+          test -f ruoyi-common/ruoyi-common-encrypt/target/surefire-reports/TEST-org.dromara.common.encrypt.EncryptInfrastructureTest.xml &&
+          grep -q 'name="responseEncryptionIsDisabledByDefault"' ruoyi-common/ruoyi-common-encrypt/target/surefire-reports/TEST-org.dromara.common.encrypt.EncryptInfrastructureTest.xml &&
+
+           test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.order.mapper.QuantOrderFillCoverageMySqlIntegrationTest.xml &&
+          test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.hedge.service.QuantStrategyHedgeExecutionLinkServiceTest.xml &&
+          test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.hedge.service.QuantStrategyHedgeRecoveryServiceTest.xml &&
+          test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.hedge.service.QuantStrategyHedgeRecoveryTransactionMySqlIntegrationTest.xml &&
+          test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.StrategyRuntimeExtensionCoordinatorTest.xml &&
+          test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.StrategyPluginRegistryTest.xml &&
+          test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.execution.LivePreDispatchIntentTest.xml &&
+          grep -q 'name="presendIntentSelectsThePersistedCycleKeyForTheExactPendingExecution"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.execution.LivePreDispatchIntentTest.xml &&
+          ! grep -q '<skipped' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.execution.LivePreDispatchIntentTest.xml &&
+          ! grep -q '<failure' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.execution.LivePreDispatchIntentTest.xml &&
+          test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.dualhedge.DualHedgeStrategyPluginContractTest.xml &&
+          test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.market.MarketStreamHubIsolationTest.xml &&
+          test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.risk.OpenCapacityServiceTest.xml &&
+          test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.hedge.service.QuantStrategyHedgeOpeningTransactionMySqlIntegrationTest.xml &&
+          test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.hedge.service.DualHedgeProtectionCoordinatorTest.xml &&
+          test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.hedge.service.DualHedgeRuntimeRecoveryCoordinatorTest.xml &&
+          test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.hedge.service.QuantStrategyHedgeRoundServiceTest.xml &&
+          test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.hedge.service.DualHedgeProtectionPositionResolverTest.xml &&
+          test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.hedge.service.QuantStrategyHedgeCloseServiceTest.xml &&
+          test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.hedge.service.QuantStrategyHedgeCloseFactVerifierTest.xml &&
+          test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.hedge.service.QuantStrategyHedgeCloseSettlementCoordinatorTest.xml &&
+          test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.hedge.service.DualHedgeEntryRoundFactoryTest.xml &&
+          test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.hedge.service.QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest.xml &&
+          test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.reconcile.LiveUserStreamLeaseMySqlIntegrationTest.xml &&
+          grep -q 'name="expiredLeaseTakeoverWaitsForPositionWriterTransactionAndFencesOldEpoch"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.reconcile.LiveUserStreamLeaseMySqlIntegrationTest.xml &&
+          ! grep -q '<skipped' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.reconcile.LiveUserStreamLeaseMySqlIntegrationTest.xml &&
+          ! grep -q '<failure' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.reconcile.LiveUserStreamLeaseMySqlIntegrationTest.xml &&
+          test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.reconcile.LiveUserStreamLeaseServiceTest.xml &&
+          grep -q 'name="lockCurrentEpochRequiresDatabaseToConfirmExactUnexpiredEpoch"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.reconcile.LiveUserStreamLeaseServiceTest.xml &&
+          test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.reconcile.LivePositionRefreshSchedulerTest.xml &&
+          grep -q 'name="nonOwnerSkipsLiveRefresh"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.reconcile.LivePositionRefreshSchedulerTest.xml &&
+          test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.reconcile.TradingReconciliationTransactionTest.xml &&
+          grep -q 'name="verifiedSnapshotAdvancesWatermarkWithinDatabaseTransaction"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.reconcile.TradingReconciliationTransactionTest.xml &&
+          grep -q 'name="symbolSnapshotOnlyZerosThatSymbolsLocalPositions"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.reconcile.TradingReconciliationTransactionTest.xml

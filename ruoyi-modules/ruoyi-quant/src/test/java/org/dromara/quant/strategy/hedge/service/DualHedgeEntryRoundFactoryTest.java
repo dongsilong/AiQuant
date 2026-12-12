@@ -1,0 +1,244 @@
+package org.dromara.quant.strategy.hedge.service;
+
+import org.dromara.quant.market.AccountBalanceCache;
+import org.dromara.quant.market.AccountBalanceSnapshot;
+import org.dromara.quant.market.AccountPositionCache;
+import org.dromara.quant.config.QuantProperties;
+import org.dromara.quant.execution.TradingPreparationService;
+import org.dromara.quant.exchange.ExchangeGateway;
+import org.dromara.quant.strategy.domain.QuantStrategy;
+import org.dromara.quant.strategy.domain.QuantStrategyInstance;
+import org.dromara.quant.strategy.domain.QuantStrategySymbol;
+import org.dromara.quant.strategy.dualhedge.DualHedgeSignalSession;
+import org.dromara.quant.strategy.dualhedge.DualHedgeSlopeSignalEvaluator;
+import org.dromara.quant.strategy.hedge.domain.QuantStrategyHedgeRound;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.TimeUnit;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.*;
+
+@Tag("dev")
+class DualHedgeEntryRoundFactoryTest {
+    private final QuantProperties properties = new QuantProperties();
+    private final AccountBalanceCache balances = mock(AccountBalanceCache.class);
+    private final AccountPositionCache positions = mock(AccountPositionCache.class);
+    private final TradingPreparationService tradingPreparation = mock(TradingPreparationService.class);
+    private final QuantStrategyHedgeRoundService rounds = mock(QuantStrategyHedgeRoundService.class);
+    private final DualHedgeEntryRoundFactory factory = new DualHedgeEntryRoundFactory(properties, balances, positions, tradingPreparation, rounds);
+
+    @Test
+    void createsBothLegTargetsFromOneFreshEquityAndMarketSnapshot() {
+        when(balances.requireSnapshotView(3L)).thenReturn(balanceView(new BigDecimal("10000"), 1L));
+        when(positions.requireSnapshotView(3L)).thenReturn(positionView(1L));
+        when(rounds.create(any())).thenAnswer(call -> call.getArgument(0));
+
+        var evaluatedSnapshot = signal();
+        QuantStrategyHedgeRound round = factory.create(strategy(), instance(), strategySymbol(), prepared(), evaluatedSnapshot,
+            Map.of("marginRatio", new BigDecimal("0.10")));
+
+        assertEquals(new BigDecimal("10000.0000000000000000"), round.getEntryEquitySnapshot());
+        assertEquals(new BigDecimal("1000.0000000000000000"), round.getTargetMarginPerLeg());
+        assertEquals(new BigDecimal("10000.0000000000000000"), round.getTargetNotionalPerLeg());
+        assertEquals(10, round.getLeverage());
+        assertEquals(new BigDecimal("110"), round.getReferencePrice());
+        assertEquals(java.time.LocalDateTime.ofInstant(evaluatedSnapshot.snapshot().klineOpenTime(), java.time.ZoneOffset.UTC), round.getEntryKlineOpenTime());
+        assertEquals(java.time.LocalDateTime.ofInstant(evaluatedSnapshot.snapshot().markEventTime(), java.time.ZoneOffset.UTC), round.getSignalEventTime());
+        assertNotNull(round.getHedgeRoundKey());
+        assertEquals(36, round.getHedgeRoundKey().length());
+        assertNotNull(round.getLongIdempotencyKey());
+        assertNotNull(round.getShortIdempotencyKey());
+        assertNotEquals(round.getLongIdempotencyKey(), round.getShortIdempotencyKey());
+        assertEquals(round.getLongIdempotencyKey(), round.getLongClientOrderId());
+        assertEquals(round.getShortIdempotencyKey(), round.getShortClientOrderId());
+        assertEquals(35, round.getLongClientOrderId().length());
+        assertEquals(35, round.getShortClientOrderId().length());
+        assertTrue(round.getLongClientOrderId().matches("DHL[0-9a-f]{32}"));
+        assertTrue(round.getShortClientOrderId().matches("DHS[0-9a-f]{32}"));
+        verify(balances, times(2)).requireSnapshotView(3L);
+        verify(tradingPreparation, times(2)).requireCurrent(eq(3L), eq("BTCUSDT"), any());
+        verify(rounds).create(any());
+    }
+
+    @Test
+    void sameInstanceSymbolAndKlineProduceStableRoundIdentity() {
+        when(balances.requireSnapshotView(3L)).thenReturn(balanceView(new BigDecimal("10000"), 1L));
+        when(positions.requireSnapshotView(3L)).thenReturn(positionView(1L));
+        when(rounds.create(any())).thenAnswer(call -> call.getArgument(0));
+
+        var first = factory.create(strategy(), instance(), strategySymbol(), prepared(), signal(), Map.of());
+        var second = factory.create(strategy(), instance(), strategySymbol(), prepared(), signal(), Map.of());
+
+        assertEquals(first.getHedgeRoundKey(), second.getHedgeRoundKey());
+        assertEquals(first.getLongIdempotencyKey(), second.getLongIdempotencyKey());
+        assertEquals(first.getShortIdempotencyKey(), second.getShortIdempotencyKey());
+        assertEquals(first.getLongClientOrderId(), second.getLongClientOrderId());
+        assertEquals(first.getShortClientOrderId(), second.getShortClientOrderId());
+        verify(rounds, times(2)).create(any());
+    }
+
+    @Test
+    void missingEquityDoesNotFallBackToWalletOrAvailableBalance() {
+        when(balances.requireSnapshotView(3L)).thenReturn(balanceView(null, 1L));
+        when(positions.requireSnapshotView(3L)).thenReturn(positionView(1L));
+
+        assertThrows(IllegalStateException.class,
+            () -> factory.create(strategy(), instance(), strategySymbol(), prepared(), signal(), Map.of()));
+        verifyNoInteractions(rounds);
+    }
+
+    @Test
+    void unapprovedOrStaleMarketSnapshotCannotCreateRound() {
+        var stale = signal();
+        var snapshot = stale.snapshot();
+        var invalid = new DualHedgeSignalSession.EvaluatedSnapshot(
+            new DualHedgeSlopeSignalEvaluator.MarketSnapshot(snapshot.symbol(), snapshot.interval(),
+                snapshot.klineOpenTime(), snapshot.klineOpenPrice(), snapshot.markPrice(),
+                snapshot.markEventTime(), snapshot.markReceivedAt(), false, true),
+            stale.evaluation());
+
+        assertThrows(IllegalArgumentException.class,
+            () -> factory.create(strategy(), instance(), strategySymbol(), prepared(), invalid, Map.of()));
+        verifyNoInteractions(balances, rounds);
+    }
+
+
+    @Test
+    void oldMarkEventIsRejectedEvenWhenSubscriptionDidNotMarkItStale() {
+        var current = signal();
+        var snapshot = current.snapshot();
+        Instant now = Instant.now();
+        Instant klineOpenTime = now.minusSeconds(60);
+        Instant markEventTime = now.minusSeconds(10);
+        var oldEvent = new DualHedgeSlopeSignalEvaluator.MarketSnapshot(snapshot.symbol(), snapshot.interval(),
+            klineOpenTime, snapshot.klineOpenPrice(), snapshot.markPrice(),
+            markEventTime, now, false, false);
+        var evaluation = new DualHedgeSlopeSignalEvaluator.LiveEvaluation(
+            klineOpenTime, snapshot.markPrice(), snapshot.klineOpenPrice(),
+            current.evaluation().slopePercent(), current.evaluation().angleDegrees(),
+            current.evaluation().entryThresholdDegrees(), true);
+        var staleByAge = new DualHedgeSignalSession.EvaluatedSnapshot(oldEvent, evaluation);
+
+        assertThrows(IllegalArgumentException.class,
+            () -> factory.create(strategy(), instance(), strategySymbol(), prepared(), staleByAge, Map.of()));
+        verifyNoInteractions(balances, positions, rounds);
+    }
+
+    @Test
+    void markThatExpiresDuringRoundConstructionCannotBePersisted() throws InterruptedException {
+        properties.getMarket().setMaxEventAgeMillis(100L);
+        when(balances.requireSnapshotView(3L)).thenReturn(balanceView(new BigDecimal("10000"), 1L));
+        when(positions.requireSnapshotView(3L)).thenAnswer(call -> {
+            Thread.sleep(150L);
+            return positionView(1L);
+        });
+
+        assertThrows(IllegalStateException.class,
+            () -> factory.create(strategy(), instance(), strategySymbol(), prepared(), signal(), Map.of()));
+        verifyNoInteractions(rounds);
+    }
+
+    @Test
+    void balanceAndPositionSnapshotSkewBeyondBalanceFreshnessWindowRejectsRound() {
+        long sampledAt = System.nanoTime();
+        var balance = new AccountBalanceSnapshot(3L, new BigDecimal("5000"), new BigDecimal("10000"), Set.of(),
+            sampledAt + TimeUnit.SECONDS.toNanos(30));
+        when(balances.requireSnapshotView(3L)).thenReturn(
+            new AccountBalanceCache.SnapshotView(balance, 1L, 0L, sampledAt));
+        when(positions.requireSnapshotView(3L)).thenReturn(
+            positionViewAt(1L, sampledAt - TimeUnit.SECONDS.toNanos(31)));
+
+        assertThrows(IllegalStateException.class,
+            () -> factory.create(strategy(), instance(), strategySymbol(), prepared(), signal(), Map.of()));
+        verifyNoInteractions(rounds);
+    }
+
+    @Test
+    void changedPositionSnapshotDuringRoundConstructionRejectsPersistence() {
+        var original = positionView(1L);
+        var changed = positionView(2L);
+        when(balances.requireSnapshotView(3L)).thenReturn(balanceView(new BigDecimal("10000"), 1L));
+        when(positions.requireSnapshotView(3L)).thenReturn(original, changed);
+
+        assertThrows(IllegalStateException.class,
+            () -> factory.create(strategy(), instance(), strategySymbol(), prepared(), signal(), Map.of()));
+        verifyNoInteractions(rounds);
+    }
+
+    @Test
+    void changedBalanceSnapshotDuringRoundConstructionRejectsPersistence() {
+        var original = balanceView(new BigDecimal("10000"), 1L);
+        var changed = balanceView(new BigDecimal("9000"), 2L);
+        when(balances.requireSnapshotView(3L)).thenReturn(original, changed);
+        when(positions.requireSnapshotView(3L)).thenReturn(positionView(1L));
+
+        assertThrows(IllegalStateException.class,
+            () -> factory.create(strategy(), instance(), strategySymbol(), prepared(), signal(), Map.of()));
+        verifyNoInteractions(rounds);
+    }
+
+    private AccountPositionCache.SnapshotView positionView(long revision) {
+        return positionViewAt(revision, System.nanoTime());
+    }
+
+    private AccountPositionCache.SnapshotView positionViewAt(long revision, long snapshotAtNanos) {
+        return new AccountPositionCache.SnapshotView(java.util.List.of(), snapshotAtNanos, revision, 0L);
+    }
+
+    private TradingPreparationService.Prepared prepared() {
+        var rule = new ExchangeGateway.SymbolRule("BTCUSDT", "USDT", 2, 3,
+            new BigDecimal("0.01"), new BigDecimal("0.001"), new BigDecimal("0.001"),
+            new BigDecimal("5"), "TRADING");
+        return new TradingPreparationService.Prepared(new ExchangeGateway.PositionMode(true), rule,
+            System.nanoTime() + TimeUnit.SECONDS.toNanos(60));
+    }
+
+    private AccountBalanceCache.SnapshotView balanceView(BigDecimal equity, long revision) {
+        var snapshot = new AccountBalanceSnapshot(3L, new BigDecimal("5000"), equity, Set.of(),
+            System.nanoTime() + TimeUnit.SECONDS.toNanos(30));
+        return new AccountBalanceCache.SnapshotView(snapshot, revision, 0L, System.nanoTime());
+    }
+
+    private QuantStrategy strategy() {
+        var strategy = new QuantStrategy();
+        strategy.setId(1L);
+        strategy.setPluginCode(DualHedgeSlopeSignalEvaluator.CODE);
+        strategy.setDefaultLeverage(10);
+        return strategy;
+    }
+
+    private QuantStrategyInstance instance() {
+        var instance = new QuantStrategyInstance();
+        instance.setId(2L);
+        instance.setStrategyId(1L);
+        instance.setStrategySymbolId(4L);
+        instance.setCredentialId(3L);
+        return instance;
+    }
+
+    private QuantStrategySymbol strategySymbol() {
+        var symbol = new QuantStrategySymbol();
+        symbol.setId(4L);
+        symbol.setStrategyId(1L);
+        return symbol;
+    }
+
+    private DualHedgeSignalSession.EvaluatedSnapshot signal() {
+        Instant now = Instant.now();
+        Instant open = Instant.ofEpochSecond((now.getEpochSecond() / 900L) * 900L);
+        var snapshot = new DualHedgeSlopeSignalEvaluator.MarketSnapshot(
+            "BTCUSDT", "15m", open, new BigDecimal("100"), new BigDecimal("110"),
+            now, now, false, false);
+        var evaluation = new DualHedgeSlopeSignalEvaluator.LiveEvaluation(
+            open, new BigDecimal("110"), new BigDecimal("100"), new BigDecimal("10"),
+            new BigDecimal("50"), new BigDecimal("45"), true);
+        return new DualHedgeSignalSession.EvaluatedSnapshot(snapshot, evaluation);
+    }
+}

@@ -47,6 +47,30 @@ public class QuantExecutionRecord {
      */
     private String clientOrderId;
     /**
+     * 策略定向平仓所对应的本地持仓 ID；账户级人工操作为空。
+     */
+    private Long positionId;
+    /**
+     * 策略定向平仓所对应的持仓周期键。
+     */
+    private String positionCycleKey;
+    /**
+     * 策略定向人工平仓的目标数量。
+     */
+    private java.math.BigDecimal targetQuantity;
+    /**
+     * 发起人工策略平仓的登录用户 ID。
+     */
+    private Long requestedBy;
+    /**
+     * RESERVED 人工平仓命令的短期消费租约令牌；不代表已向交易所派发。
+     */
+    private String claimToken;
+    /**
+     * RESERVED 人工平仓命令的消费租约截止时间（UTC）。
+     */
+    private LocalDateTime claimUntil;
+    /**
      * 交易所订单主键。
      */
     private Long exchangeOrderId;
@@ -75,9 +99,25 @@ public class QuantExecutionRecord {
      */
     private LocalDateTime lastRecoveryAt;
     /**
-     * PAPER 执行是否已经完成本地结算。
+     * PAPER 执行是否已完成成交结算或失败退款。
      */
     private Boolean paperSettled;
+    /**
+     * PAPER 平仓实际结算数量；开仓和历史未记录事实的执行为空。
+     */
+    private java.math.BigDecimal paperClosedQuantity;
+    /**
+     * PAPER 平仓实际结算价格。
+     */
+    private java.math.BigDecimal paperClosePrice;
+    /**
+     * PAPER 平仓实际已实现盈亏。
+     */
+    private java.math.BigDecimal paperRealizedPnl;
+    /**
+     * PAPER 平仓结算时间（UTC）。
+     */
+    private LocalDateTime paperCloseTime;
     /**
      * 最后更新时间。
      */

@@ -1,9 +1,77 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="org.dromara.quant.execution.mapper.QuantExecutionRecordMapper">
+    <update id="claimReservedOpen" timeout="3"><![CDATA[UPDATE quant_execution_record
+SET claim_token=#{claimToken}, claim_until=#{claimUntil}, updated_at=#{now}
+WHERE id=#{id} AND credential_id=#{credentialId} AND strategy_id=#{strategyId}
+  AND strategy_instance_id=#{instanceId} AND operation_type='OPEN'
+  AND symbol=#{symbol} AND target_quantity=#{targetQuantity}
+  AND idempotency_key=#{idempotencyKey} AND client_order_id=#{clientOrderId}
+  AND execution_status='RESERVED' AND exchange_order_id IS NULL
+  AND (exchange_order_status IS NULL OR exchange_order_status='')
+  AND (claim_token IS NULL OR claim_until IS NULL OR claim_until <= #{now})]]></update>
+    <update id="promoteReservedOpen" timeout="3"><![CDATA[UPDATE quant_execution_record
+SET execution_status='PENDING', claim_token=NULL, claim_until=NULL, updated_at=#{now}
+WHERE id=#{id} AND credential_id=#{credentialId} AND strategy_id=#{strategyId}
+  AND strategy_instance_id=#{instanceId} AND operation_type='OPEN'
+  AND symbol=#{symbol} AND target_quantity=#{targetQuantity}
+  AND idempotency_key=#{idempotencyKey} AND client_order_id=#{clientOrderId}
+  AND execution_status='RESERVED' AND claim_token=#{claimToken}
+  AND claim_until > #{now} AND exchange_order_id IS NULL
+  AND (exchange_order_status IS NULL OR exchange_order_status='')]]></update>
+    <update id="failReservedOpen" timeout="3"><![CDATA[UPDATE quant_execution_record
+SET execution_status='FAILED', error_message=#{message}, claim_token=NULL, claim_until=NULL, updated_at=#{now}
+WHERE id=#{id} AND credential_id=#{credentialId} AND strategy_id=#{strategyId}
+  AND strategy_instance_id=#{instanceId} AND operation_type='OPEN'
+  AND symbol=#{symbol} AND target_quantity=#{targetQuantity}
+  AND idempotency_key=#{idempotencyKey} AND client_order_id=#{clientOrderId}
+  AND execution_status='RESERVED' AND claim_token=#{claimToken}
+  AND claim_until > #{now} AND exchange_order_id IS NULL
+  AND (exchange_order_status IS NULL OR exchange_order_status='')]]></update>
+    <update id="claimReservedManualClose" timeout="3"><![CDATA[UPDATE quant_execution_record
+SET claim_token=#{claimToken}, claim_until=#{claimUntil}, updated_at=#{now}
+WHERE id=#{id} AND credential_id=#{credentialId} AND strategy_id=#{strategyId}
+  AND strategy_instance_id=#{instanceId} AND operation_type='CLOSE'
+  AND symbol=#{symbol} AND position_id=#{positionId}
+  AND position_cycle_key=#{positionCycleKey} AND target_quantity=#{targetQuantity}
+  AND idempotency_key=#{idempotencyKey} AND client_order_id=#{clientOrderId}
+  AND execution_status='RESERVED'
+  AND (claim_token IS NULL OR claim_token=#{claimToken} OR claim_until IS NULL OR claim_until <= #{now})]]></update>
+    <update id="promoteReservedManualClose" timeout="3"><![CDATA[UPDATE quant_execution_record
+SET execution_status='PENDING', claim_token=NULL, claim_until=NULL, updated_at=#{now}
+WHERE id=#{id} AND credential_id=#{credentialId} AND strategy_id=#{strategyId}
+  AND strategy_instance_id=#{instanceId} AND operation_type='CLOSE'
+  AND symbol=#{symbol} AND position_id=#{positionId}
+  AND position_cycle_key=#{positionCycleKey} AND target_quantity=#{targetQuantity}
+  AND idempotency_key=#{idempotencyKey} AND client_order_id=#{clientOrderId}
+  AND execution_status='RESERVED' AND claim_token=#{claimToken}
+  AND claim_until > #{now} AND exchange_order_id IS NULL]]></update>
+    <update id="failReservedManualClose" timeout="3"><![CDATA[UPDATE quant_execution_record
+SET execution_status='FAILED', error_message=#{message}, claim_token=NULL, claim_until=NULL, updated_at=#{now}
+WHERE id=#{id} AND credential_id=#{credentialId} AND strategy_id=#{strategyId}
+  AND strategy_instance_id=#{instanceId} AND operation_type='CLOSE'
+  AND symbol=#{symbol} AND position_id=#{positionId}
+  AND position_cycle_key=#{positionCycleKey} AND target_quantity=#{targetQuantity}
+  AND idempotency_key=#{idempotencyKey} AND client_order_id=#{clientOrderId}
+  AND execution_status='RESERVED' AND claim_token=#{claimToken}
+  AND claim_until > #{now} AND exchange_order_id IS NULL
+  AND (exchange_order_status IS NULL OR exchange_order_status='')]]></update>
+    <update id="markPaperCloseAccepted" timeout="3"><![CDATA[UPDATE quant_execution_record
+SET execution_status='CONFIRMED', exchange_order_status='FILLED',
+    position_id=COALESCE(position_id,#{positionId}),
+    target_quantity=COALESCE(target_quantity,#{targetQuantity}),
+    paper_close_price=#{closePrice}, updated_at=#{now}
+WHERE id=#{id} AND credential_id=#{credentialId}
+  AND idempotency_key=#{idempotencyKey} AND operation_type='CLOSE'
+  AND execution_status='PENDING' AND exchange_order_id IS NULL
+  AND paper_close_price IS NULL
+  AND #{targetQuantity}>0 AND (#{positionId} IS NOT NULL OR strategy_instance_id IS NOT NULL)
+  AND #{closePrice}>0]]></update>
     <update id="markAccepted" timeout="3"><![CDATA[UPDATE quant_execution_record
 SET execution_status='CONFIRMED', exchange_order_id=COALESCE(#{orderId},exchange_order_id),
-    exchange_order_status=#{exchangeStatus}, updated_at=#{now}
+    exchange_order_status=#{exchangeStatus},
+    error_message=CASE WHEN LEFT(error_message, 25) = 'VERIFIED_ABSENCE_PENDING:' THEN NULL ELSE error_message END,
+    updated_at=#{now}
 WHERE id=#{id} AND execution_status IN ('PENDING','UNKNOWN')
   AND (exchange_order_id IS NULL OR exchange_order_id=#{orderId})
   AND #{orderId} IS NOT NULL AND #{orderId}>0]]></update>
@@ -13,9 +81,40 @@ WHERE id=#{id} AND execution_status='PENDING']]></update>
     <update id="markUnknownIfUnresolved" timeout="3"><![CDATA[UPDATE quant_execution_record
 SET execution_status='UNKNOWN', error_message=#{message}, updated_at=#{now}
 WHERE id=#{id} AND execution_status IN ('PENDING','UNKNOWN')]]></update>
+    <update id="recordVerifiedAbsence" timeout="3"><![CDATA[UPDATE quant_execution_record
+SET execution_status='UNKNOWN', error_message=#{message}, updated_at=#{now}
+WHERE id=#{id} AND credential_id=#{credentialId} AND symbol=#{symbol}
+  AND idempotency_key=#{key} AND client_order_id=#{clientOrderId}
+  AND execution_status IN ('PENDING','UNKNOWN') AND operation_type='OPEN'
+  AND exchange_order_id IS NULL]]></update>
+    <update id="markNotExecutedAfterVerifiedAbsence" timeout="3"><![CDATA[UPDATE quant_execution_record
+SET execution_status='FAILED', error_message=#{message}, updated_at=#{now}
+WHERE id=#{id} AND credential_id=#{credentialId} AND symbol=#{symbol}
+  AND idempotency_key=#{key} AND client_order_id=#{clientOrderId}
+  AND execution_status='UNKNOWN' AND operation_type='OPEN'
+  AND exchange_order_id IS NULL
+  AND LEFT(error_message, 25) = 'VERIFIED_ABSENCE_PENDING:'
+  AND updated_at <= DATE_SUB(#{now}, INTERVAL 1 MINUTE)]]></update>
+    <update id="recordVerifiedCloseAbsence" timeout="3"><![CDATA[UPDATE quant_execution_record
+SET execution_status='UNKNOWN', error_message=#{message}, updated_at=#{now}
+WHERE id=#{id} AND credential_id=#{credentialId} AND strategy_instance_id=#{strategyInstanceId}
+  AND symbol=#{symbol} AND idempotency_key=#{key} AND client_order_id=#{clientOrderId}
+  AND execution_status='UNKNOWN' AND operation_type='CLOSE'
+  AND exchange_order_id IS NULL AND (exchange_order_status IS NULL OR exchange_order_status='')
+  AND (error_message IS NULL OR LEFT(error_message, 25) <> 'VERIFIED_ABSENCE_PENDING:')]]></update>
+    <update id="markCloseNotExecutedAfterVerifiedAbsence" timeout="3"><![CDATA[UPDATE quant_execution_record
+SET execution_status='FAILED', error_message=#{message}, updated_at=#{now}
+WHERE id=#{id} AND credential_id=#{credentialId} AND strategy_instance_id=#{strategyInstanceId}
+  AND symbol=#{symbol} AND idempotency_key=#{key} AND client_order_id=#{clientOrderId}
+  AND execution_status='UNKNOWN' AND operation_type='CLOSE'
+  AND exchange_order_id IS NULL AND (exchange_order_status IS NULL OR exchange_order_status='')
+  AND LEFT(error_message, 25) = 'VERIFIED_ABSENCE_PENDING:'
+  AND updated_at <= DATE_SUB(#{now}, INTERVAL 1 MINUTE)]]></update>
     <update id="markRecoveredAfterFact" timeout="3"><![CDATA[UPDATE quant_execution_record
 SET execution_status='RECOVERED', exchange_order_id=COALESCE(#{orderId},exchange_order_id),
-    exchange_order_status=COALESCE(#{exchangeStatus},exchange_order_status), updated_at=#{now}
+    exchange_order_status=COALESCE(#{exchangeStatus},exchange_order_status),
+    error_message=CASE WHEN LEFT(error_message, 25) = 'VERIFIED_ABSENCE_PENDING:' THEN NULL ELSE error_message END,
+    updated_at=#{now}
 WHERE id=#{id} AND execution_status IN ('PENDING','UNKNOWN','CONFIRMED','RECOVERED')
   AND (exchange_order_id IS NULL OR exchange_order_id=#{orderId})
   AND (
@@ -32,8 +131,28 @@ WHERE id=#{id} AND operation_type='CANCEL'
   AND exchange_order_id=#{orderId}]]></update>
     <update id="recordRecoveryAttempt" timeout="3"><![CDATA[UPDATE quant_execution_record
 SET recovery_attempts=COALESCE(recovery_attempts,0)+1,
-    last_recovery_at=#{now}, updated_at=#{now}
+    last_recovery_at=#{now}
 WHERE id=#{id} AND execution_status IN ('PENDING','UNKNOWN','CONFIRMED')]]></update>
+    <update id="claimPaperCloseRecovery" timeout="3"><![CDATA[UPDATE quant_execution_record
+SET recovery_attempts=COALESCE(recovery_attempts,0)+1,
+    last_recovery_at=#{now}
+WHERE id=#{id} AND operation_type='CLOSE' AND execution_status='CONFIRMED'
+  AND (paper_settled IS NULL OR paper_settled=0)
+  AND (last_recovery_at IS NULL OR last_recovery_at<=#{staleBefore})]]></update>
+    <select id="findReservedManualCloses" resultType="org.dromara.quant.execution.domain.QuantExecutionRecord" timeout="3">
+        SELECT *
+        FROM quant_execution_record
+        WHERE operation_type='CLOSE' AND execution_status='RESERVED'
+          AND strategy_instance_id IN
+          <foreach collection="instanceIds" item="instanceId" open="(" separator="," close=")">#{instanceId}</foreach>
+          AND strategy_id IS NOT NULL AND strategy_instance_id IS NOT NULL
+          AND symbol IS NOT NULL AND position_id IS NOT NULL
+          AND position_cycle_key IS NOT NULL AND target_quantity > 0
+          AND idempotency_key IS NOT NULL AND client_order_id IS NOT NULL
+          AND (claim_token IS NULL OR claim_until IS NULL OR claim_until &lt;= #{now})
+        ORDER BY created_at ASC, id ASC
+        LIMIT #{limit}
+    </select>
     <select id="strandedRecoveredDispatches" resultType="org.dromara.quant.execution.domain.QuantExecutionRecord" timeout="3"><![CDATA[SELECT e.id, e.credential_id AS credentialId,
        e.symbol, e.idempotency_key AS idempotencyKey,
        e.client_order_id AS clientOrderId,

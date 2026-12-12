@@ -31,6 +31,10 @@ public class QuantNotification {
      */
     private String recipient;
     /**
+     * 同一业务事件在通知渠道和接收方维度的幂等键。
+     */
+    private String eventKey;
+    /**
      * 通知主题。
      */
     private String subject;

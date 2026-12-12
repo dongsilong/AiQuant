@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Test;
 import org.mybatis.spring.SqlSessionFactoryBean;
 import org.mybatis.spring.SqlSessionTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 import java.util.Objects;
@@ -36,6 +37,7 @@ class ProtectionOrderOwnershipMapperTest {
         var factory = new SqlSessionFactoryBean();
         factory.setDataSource(source);
         factory.setConfiguration(configuration);
+        factory.setMapperLocations(new ClassPathResource("mapper/quant/QuantProtectionOrderMapper.xml"));
         var mapper = new SqlSessionTemplate(Objects.requireNonNull(factory.getObject())).getMapper(QuantProtectionOrderMapper.class);
 
         assertEquals(1, mapper.cycleOwners(1L, 51L, "cycle-a", "BTCUSDT", "LONG").size());

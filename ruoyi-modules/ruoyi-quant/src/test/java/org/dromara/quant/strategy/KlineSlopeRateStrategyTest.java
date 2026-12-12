@@ -14,6 +14,101 @@ class KlineSlopeRateStrategyTest {
     private final KlineSlopeRateStrategy strategy = new KlineSlopeRateStrategy();
 
     @Test
+    void exposesSlopeEvaluationThroughStrategyCapability() {
+        assertTrue(strategy.supportsSlopeTelemetry());
+        StrategyContext context = context(null, null, new BigDecimal("100"), new BigDecimal("102"), false, null, null);
+        assertTrue(strategy.evaluateSlope(context, Map.of()).entryApproved());
+    }
+
+    @Test
+    void exposesFrozenProtectionRequirementsAndInitialTakeProfitQuantity() {
+        assertTrue(strategy.requiresFrozenProtectionFacts());
+        assertEquals(0, new BigDecimal("1.00").compareTo(
+            strategy.initialTakeProfitTargetQuantity(new BigDecimal("2.00"), Map.of())));
+    }
+
+    @Test
+    void exposesVersionedProtectionPricingAndExitCapabilities() {
+        Map<String, Object> legacy = Map.of();
+        Map<String, Object> v2 = Map.of(KlineSlopeRateStrategy.PROTECTION_POLICY_VERSION_KEY, 2);
+        Map<String, Object> v3 = Map.of(KlineSlopeRateStrategy.PROTECTION_POLICY_VERSION_KEY, 3);
+
+        assertTrue(!strategy.usesUnifiedProtection(legacy));
+        assertTrue(strategy.usesUnifiedProtection(v2));
+        assertTrue(strategy.usesMarkPriceProtection(v3));
+        assertTrue(!strategy.usesMarkPriceProtection(v2));
+        assertEquals(0, new BigDecimal("102.0408163265306122").compareTo(
+            strategy.protectionPrice(new BigDecimal("100"), "LONG", new BigDecimal("0.20"), 10, v3)));
+        assertEquals(KlineSlopeRateStrategy.EXIT_FIRST_TP,
+            strategy.protectionExitType(KlineSlopeRateStrategy.PROTECTION_FIRST_TP));
+        assertTrue(strategy.supportsSymbolStopLossProtection(legacy));
+        assertTrue(!strategy.supportsSymbolStopLossProtection(v2));
+    }
+
+    @Test
+    void freezesAndRestoresVersionedProtectionPolicyThroughPluginContract() {
+        Map<String, Object> configured = Map.of("localStopLossRate", 0.08d);
+        Map<String, Object> snapshot = strategy.snapshotPositionParams(configured);
+        assertEquals(3, strategy.protectionPolicyVersion(snapshot));
+        assertEquals(0, new BigDecimal("0.08").compareTo(strategy.frozenStopLossRatio(snapshot)));
+        assertTrue(strategy.usesUnifiedProtection(snapshot));
+        assertTrue(strategy.usesMarkPriceProtection(snapshot));
+
+        Map<String, Object> legacy = strategy.legacyPositionParams(snapshot);
+        assertTrue(!legacy.containsKey(KlineSlopeRateStrategy.PROTECTION_POLICY_VERSION_KEY));
+        assertTrue(strategy.protectionPolicyVersion(legacy) == null);
+        assertTrue(!strategy.usesUnifiedProtection(legacy));
+    }
+
+    @Test
+    void refreshedConfigurationDoesNotMutateExistingPositionSnapshot() {
+        Map<String, Object> configured = new java.util.HashMap<>();
+        configured.put("localStopLossRate", 0.08d);
+        configured.put("entryAngleDegrees", 60);
+
+        Map<String, Object> snapshot = strategy.snapshotPositionParams(configured);
+        configured.put("localStopLossRate", 0.12d);
+        configured.put("entryAngleDegrees", 70);
+
+        assertEquals(0, new BigDecimal("0.08").compareTo(strategy.frozenStopLossRatio(snapshot)));
+        assertEquals(60, snapshot.get("entryAngleDegrees"));
+        assertEquals(3, strategy.protectionPolicyVersion(snapshot));
+    }
+
+    @Test
+    void rejectsUnknownFrozenProtectionPolicyVersion() {
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
+            () -> strategy.protectionPolicyVersion(Map.of(KlineSlopeRateStrategy.PROTECTION_POLICY_VERSION_KEY, 4)));
+    }
+
+    @Test
+    void declaresRuntimeLifecycleCapabilities() {
+        assertTrue(strategy.requiresEntryProtectionCleanup());
+        assertTrue(strategy.evaluateExitAfterOpen());
+    }
+
+    @Test
+    void exposesMonotonicStepProtectionAndPerformanceReturnCapabilities() {
+        assertTrue(strategy.supportsStepProtection(Map.of("stepRatio", "0.10")));
+        StrategyContext context = context("LONG", new BigDecimal("100"), new BigDecimal("100"), new BigDecimal("102"), false, null, null);
+        assertEquals(2, strategy.reachedProtectionStep(context, Map.of("stepRatio", "0.10")));
+        StrategyContext priorStep = new StrategyContext(
+            context.symbol(), context.direction(), context.entryPrice(), context.currentPrice(), context.referencePrice(),
+            context.previousKlineOpenPrice(), context.klineOpenTime(), context.klineClosed(), context.eventTime(),
+            context.quantity(), context.initialPositionQuantity(), context.initialMargin(), context.leverage(),
+            context.highestPriceSinceEntry(), context.lowestPriceSinceEntry(), context.firstTakeProfitTriggered(),
+            context.highestStep() + 4, context.markPrice());
+        assertEquals(priorStep.highestStep(), strategy.reachedProtectionStep(priorStep, Map.of("stepRatio", "0.10")));
+        assertEquals(0, new BigDecimal("0.20").compareTo(strategy.positionPerformanceReturnRate(
+            "LONG", new BigDecimal("120"), new BigDecimal("100"), 1)));
+    }
+
+    @Test
+    void declaresOneReferenceKlineForSlopeCalculation() {
+        assertEquals(1, strategy.referenceKlineLookbackBars(Map.of()));
+    }
+
+    @Test
     void slopeDiagnosticLogIsRateLimitedPerSymbol() {
         String symbol = "TEST-" + java.util.UUID.randomUUID();
         assertTrue(KlineSlopeRateStrategy.shouldLogSlope(symbol, 1_000));
@@ -24,7 +119,7 @@ class KlineSlopeRateStrategyTest {
     @Test
     void opensLongWhenRealtimeSlopeExceedsThreshold() {
         StrategyContext c = context(null, null, new BigDecimal("100"), new BigDecimal("102"), false, null, null);
-        assertEquals(EntrySignal.Direction.LONG, strategy.evaluateEntry(c, Map.of("entryAngleDegrees", 60)).orElseThrow().direction());
+        assertEquals(EntrySignal.Direction.LONG, strategy.evaluateEntry(c, Map.of("entryAngleDegrees", 60, "entryMaDirectionFilterEnabled", false)).orElseThrow().direction());
     }
 
     @Test
@@ -42,10 +137,38 @@ class KlineSlopeRateStrategyTest {
     }
 
     @Test
+    void usesProvidedSlopeEvaluationInsteadOfRecalculatingFromContext() {
+        StrategyContext context = context(null, null, new BigDecimal("100"), new BigDecimal("98"), false, null, null);
+        KlineSlopeRateStrategy.SlopeEvaluation decisionSlope = new KlineSlopeRateStrategy.SlopeEvaluation(
+            new BigDecimal("102"), new BigDecimal("100"), new BigDecimal("2.00"),
+            new BigDecimal("63.43"), 63.43d, new BigDecimal("60"), true
+        );
+
+        EntrySignal signal = strategy.evaluateEntry(context, Map.of(), new BigDecimal("101.5"),
+            new BigDecimal("101.2"), decisionSlope).orElseThrow();
+
+        assertEquals(EntrySignal.Direction.LONG, signal.direction());
+        assertTrue(signal.reason().contains("1分钟5MA高于7MA"));
+    }
+
+
+    @Test
     void oneMinuteMaDirectionFilterAllowsShortOnlyWhenMa5BelowMa7() {
         StrategyContext c = context(null, null, new BigDecimal("100"), new BigDecimal("98"), false, null, null);
         var signal = strategy.evaluateEntry(c, Map.of(), new BigDecimal("98.8"), new BigDecimal("99.0")).orElseThrow();
         assertEquals(EntrySignal.Direction.SHORT, signal.direction());
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({
+        "LONG,101.2,101.2",
+        "SHORT,99.0,99.0",
+        "SHORT,99.2,99.0"
+    })
+    void oneMinuteMaDirectionFilterRejectsEqualOrOppositeAlignment(String direction, String ma5, String ma7) {
+        StrategyContext c = context(null, null, new BigDecimal("100"),
+            "LONG".equals(direction) ? new BigDecimal("102") : new BigDecimal("98"), false, null, null);
+        assertTrue(strategy.evaluateEntry(c, Map.of(), new BigDecimal(ma5), new BigDecimal(ma7)).isEmpty());
     }
 
     @Test
@@ -79,7 +202,7 @@ class KlineSlopeRateStrategyTest {
         StrategyContext c = context("LONG", new BigDecimal("100"), null, new BigDecimal("101"), true, new BigDecimal("102.1"), null);
         var exit = strategy.evaluateExit(c, Map.of()).getFirst();
         assertEquals(KlineSlopeRateStrategy.EXIT_STEP_TP, exit.type());
-        assertTrue(exit.reason().contains("持仓期间最大回报率=21%"));
+        assertTrue(exit.reason().contains("阶梯实际最高回报率=21%"));
         assertTrue(exit.reason().contains("回撤保护比例=10%"));
     }
 
@@ -88,8 +211,14 @@ class KlineSlopeRateStrategyTest {
         StrategyContext c = context("LONG", new BigDecimal("100"), null, new BigDecimal("100.5"), false, new BigDecimal("100.5"), null);
         var protections = strategy.evaluateProtection(c, Map.of());
         assertEquals(2, protections.size());
-        assertTrue(protections.stream().anyMatch(p -> p.type().equals(KlineSlopeRateStrategy.PROTECTION_FIRST_TP) && p.orderType().equals("TAKE_PROFIT_MARKET")));
-        assertTrue(protections.stream().anyMatch(p -> p.type().equals(KlineSlopeRateStrategy.PROTECTION_LOCAL_STOP) && p.orderType().equals("STOP_MARKET")));
+        var firstTakeProfit = protections.stream().filter(p -> p.type().equals(KlineSlopeRateStrategy.PROTECTION_FIRST_TP)).findFirst().orElseThrow();
+        var localStop = protections.stream().filter(p -> p.type().equals(KlineSlopeRateStrategy.PROTECTION_LOCAL_STOP)).findFirst().orElseThrow();
+        assertEquals("TAKE_PROFIT_MARKET", firstTakeProfit.orderType());
+        assertEquals(ProtectionSignal.QuantityBase.INITIAL, firstTakeProfit.quantityBase());
+        assertTrue(strategy.isFirstTakeProfitProtection(firstTakeProfit));
+        assertEquals("STOP_MARKET", localStop.orderType());
+        assertEquals(ProtectionSignal.QuantityBase.CURRENT, localStop.quantityBase());
+        assertTrue(!strategy.isFirstTakeProfitProtection(localStop));
     }
 
 
@@ -204,6 +333,87 @@ class KlineSlopeRateStrategyTest {
         assertEquals(KlineSlopeRateStrategy.EXIT_LOCAL_STOP, strategy.evaluateExit(c, Map.of()).getFirst().type());
         var mirror = strategy.evaluateProtection(c, Map.of()).stream().filter(p -> p.type().equals("LOCAL_STOP")).findFirst().orElseThrow();
         assertEquals(0, stop.compareTo(mirror.triggerPrice()));
+    }
+
+    @Test
+    void markPriceRoiConversionUsesMarkNotionalFormulaForBothDirections() {
+        assertEquals(0, new BigDecimal("102.0408163265306122").compareTo(
+            KlineSlopeRateStrategy.priceForMarkReturn(new BigDecimal("100"), "LONG", new BigDecimal("0.20"), 10)));
+        assertEquals(0, new BigDecimal("98.0392156862745098").compareTo(
+            KlineSlopeRateStrategy.priceForMarkReturn(new BigDecimal("100"), "SHORT", new BigDecimal("0.20"), 10)));
+        assertEquals(0, new BigDecimal("99.5024875621890547").compareTo(
+            KlineSlopeRateStrategy.priceForMarkReturn(new BigDecimal("100"), "LONG", new BigDecimal("-0.05"), 10)));
+    }
+
+    @Test
+    void v3ProtectionSignalsUseMarkPriceRoiWithoutChangingContractPriceLadder() {
+        StrategyContext context = context("LONG", new BigDecimal("100"), null, new BigDecimal("101"), false, new BigDecimal("101"), null);
+        Map<String, Object> params = Map.of(
+            KlineSlopeRateStrategy.PROTECTION_POLICY_VERSION_KEY, 3,
+            "firstProfitTakingRate", "0.10",
+            "stepRatio", "0.10"
+        );
+        var signals = strategy.evaluateProtection(context, params);
+        var first = signals.stream().filter(signal -> signal.type().equals("FIRST_TP")).findFirst().orElseThrow();
+        var step = signals.stream().filter(signal -> signal.type().equals("STEP_TP")).findFirst().orElseThrow();
+        assertEquals(0, new BigDecimal("101.0101010101010101").compareTo(first.triggerPrice()));
+        assertEquals(0, new BigDecimal("100").compareTo(step.triggerPrice()));
+        assertEquals(1, step.stepIndex());
+    }
+
+    @Test
+    void markPricePeakDoesNotAdvanceContractPriceLadder() {
+        StrategyContext context = new StrategyContext("BTCUSDT", "LONG", new BigDecimal("100"), new BigDecimal("100"),
+            new BigDecimal("100"), new BigDecimal("100"), Instant.now(), false, Instant.now(), BigDecimal.ONE, BigDecimal.ONE,
+            BigDecimal.TEN, 10, new BigDecimal("100"), new BigDecimal("100"), false, 0, new BigDecimal("120"));
+        assertEquals(0, KlineSlopeRateStrategy.reachedStep(context, Map.of("stepRatio", "0.10")));
+        assertTrue(strategy.evaluateProtection(context, Map.of(
+            KlineSlopeRateStrategy.PROTECTION_POLICY_VERSION_KEY, 3,
+            "stepRatio", "0.10"
+        )).stream().noneMatch(signal -> signal.type().equals("STEP_TP")));
+    }
+
+    @Test
+    void declaresOneMinuteClosedCandleMovingAverageRequirement() {
+        StrategyMarketDataRequirement requirement = strategy.marketDataRequirement(Map.of());
+
+        assertEquals("1m", requirement.interval());
+        assertEquals(java.util.List.of(5, 7), requirement.movingAveragePeriods());
+        assertEquals(7, requirement.minimumClosedKlines());
+        assertTrue(requirement.closedKlinesOnly());
+        assertTrue(requirement.requiresData());
+        assertTrue(requirement.supportedByCurrentMarketProvider());
+        assertTrue(new StrategyMarketDataSnapshot(true, true, new BigDecimal("101.5"),
+            new BigDecimal("101.2"), 7, Instant.ofEpochMilli(2_000), Instant.ofEpochMilli(2_010),
+            Instant.ofEpochMilli(60_000)).ready(requirement));
+        assertTrue(strategy.requiresEntryMarketData(Map.of()));
+        org.junit.jupiter.api.Assertions.assertFalse(
+            strategy.requiresEntryMarketData(Map.of("entryMaDirectionFilterEnabled", false)));
+    }
+
+    @Test
+    void evaluatesEntryFromTypedMarketDataSnapshot() {
+        StrategyContext context = context(null, null, new BigDecimal("100"), new BigDecimal("102"), false, null, null);
+        StrategyMarketDataSnapshot marketData = new StrategyMarketDataSnapshot(
+            true, true, new BigDecimal("101.5"), new BigDecimal("101.2"), 7,
+            Instant.ofEpochMilli(2_000), Instant.ofEpochMilli(2_010), Instant.ofEpochMilli(60_000));
+
+        EntrySignal signal = strategy.evaluateEntry(context, Map.of(), marketData).orElseThrow();
+
+        assertEquals(EntrySignal.Direction.LONG, signal.direction());
+        assertTrue(signal.reason().contains("1分钟5MA高于7MA"));
+    }
+
+    @Test
+    void typedMarketDataSnapshotMustBeReadyWhenMaFilterIsEnabled() {
+        StrategyContext context = context(null, null, new BigDecimal("100"), new BigDecimal("102"), false, null, null);
+        StrategyMarketDataSnapshot marketData = new StrategyMarketDataSnapshot(
+            false, true, new BigDecimal("101.5"), new BigDecimal("101.2"), 7,
+            Instant.ofEpochMilli(2_000), Instant.ofEpochMilli(2_010), Instant.ofEpochMilli(60_000));
+
+        assertTrue(strategy.evaluateEntry(context, Map.of(), marketData).isEmpty());
+        assertEquals(EntrySignal.Direction.LONG, strategy.evaluateEntry(context,
+            Map.of("entryMaDirectionFilterEnabled", false), marketData).orElseThrow().direction());
     }
 
     private StrategyContext context(String direction, BigDecimal entry, BigDecimal previousOpen, BigDecimal current, boolean firstTp, BigDecimal high, BigDecimal low) {

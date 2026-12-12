@@ -14,6 +14,7 @@ import org.springframework.stereotype.Component;
 @Component
 public class StrategyRuntimeScheduler {
     private final StrategyRuntimeService runtime;
+    private final HedgeProtectionCleanupRecoveryService hedgeProtectionCleanupRecovery;
 
     /** 周期性发现运行中的策略实例，并驱动其运行时启动或停止。 */
     @Scheduled(fixedDelayString = "#{@quantProperties.runtime.tickSeconds * 1000}", initialDelay = 5000)
@@ -31,11 +32,27 @@ public class StrategyRuntimeScheduler {
     }
 
     /**
+     * Redis Pub/Sub 断连期间可能丢失通知；数据库版本轮询提供跨节点失效兜底。
+     */
+    @Scheduled(fixedDelay = 1000, initialDelay = 1000)
+    public void refreshCredentialVersions() {
+        runtime.refreshActiveRuntimeCredentialVersions();
+    }
+
+    /**
      * 定期刷新运行策略依赖的持仓事实。
      */
     @Scheduled(fixedDelayString = "#{@quantProperties.reconcile.intervalSeconds * 1000}", initialDelay = 15000)
     public void reconcilePositions() {
         runtime.reconcileRunningPositions();
+    }
+
+    /**
+     * 双向持仓按 LONG/SHORT 分别核实空仓并清理该腿保护单，不要求另一腿同时空仓。
+     */
+    @Scheduled(fixedDelay = 5000, initialDelay = 20000)
+    public void recoverHedgeProtectionCleanup() {
+        hedgeProtectionCleanupRecovery.recoverPending();
     }
 
     /**

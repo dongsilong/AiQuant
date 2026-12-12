@@ -1,0 +1,153 @@
+package org.dromara.quant.strategy.hedge.service;
+
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.dromara.quant.execution.ExecutionRecordService;
+import org.dromara.quant.execution.domain.QuantExecutionRecord;
+import org.dromara.quant.runtime.service.DualHedgeRuntimeAdmissionFactsService;
+import org.dromara.quant.strategy.hedge.domain.QuantStrategyHedgeRound;
+import org.springframework.stereotype.Service;
+
+import java.util.List;
+import java.util.Set;
+
+/**
+ * 双向策略 Runtime 准入前的恢复协调。
+ *
+ * <p>只消费公共执行恢复已经确认的事实，不执行交易所订单查询或发送交易请求。</p>
+ */
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class DualHedgeRuntimeRecoveryCoordinator {
+    private static final Set<String> RECOVERABLE_LEG_STATUSES =
+        Set.of("UNKNOWN", "DISPATCHING", "ACCEPTED", "PARTIALLY_FILLED", "OPEN");
+    private static final Set<String> TERMINAL_ORDER_STATUSES =
+        Set.of("FILLED", "CANCELED", "EXPIRED");
+
+    private final ExecutionRecordService executionRecordService;
+    private final QuantStrategyHedgeRoundService roundService;
+    private final QuantStrategyHedgeRecoveryService recoveryService;
+    private final QuantStrategyHedgeCloseSettlementCoordinator closeSettlementCoordinator;
+    private final DualHedgeProtectionCoordinator protectionCoordinator;
+    private final DualHedgeRuntimeAdmissionFactsService admissionFactsService;
+
+    /**
+     * 恢复精确确认的开仓腿、核验已有硬止损，最后重新读取准入事实。
+     * UNKNOWN 或其他未解决执行记录不会被重发，也不会被推断为已成交。
+     */
+    public DualHedgeRuntimeAdmissionFactsService.Inspection recoverBeforeAdmission(Long instanceId) {
+        if (instanceId == null) {
+            throw new IllegalArgumentException("双向策略恢复必须提供有效实例 ID");
+        }
+
+        List<QuantStrategyHedgeRound> rounds = roundService.findUnfinishedByInstance(instanceId);
+        for (QuantStrategyHedgeRound round : rounds) {
+            if (round == null || round.getId() == null || !instanceId.equals(round.getInstanceId())) {
+                continue;
+            }
+            recoverLegIfConfirmed(round, "LONG");
+            recoverLegIfConfirmed(round, "SHORT");
+            settleCloseIfConfirmed(round, "LONG");
+            settleCloseIfConfirmed(round, "SHORT");
+        }
+
+        for (QuantStrategyHedgeRound round : roundService.findUnfinishedByInstance(instanceId)) {
+            if (round != null && round.getId() != null && instanceId.equals(round.getInstanceId())) {
+                protectionCoordinator.reconcileExistingHardStops(round.getId());
+            }
+        }
+        return admissionFactsService.inspect(instanceId);
+    }
+
+
+    /**
+     * 返回仍有未完成轮次的实例，供公共 Runtime 在进程重启后重新发现保护责任。
+     */
+    public Set<Long> unresolvedInstanceIds() {
+        return roundService.findUnresolvedInstanceIds();
+    }
+
+    /**
+     * 持仓监督周期入口：只管理已确认OPEN的腿，不依赖COMPUTE租约，也不创建新开仓。
+     * 平仓结算后重新读取轮次，避免使用过期的腿状态。
+     */
+    public void reconcileManagedPositions(Long instanceId) {
+        if (instanceId == null) {
+            throw new IllegalArgumentException("双向策略持仓管理必须提供有效实例 ID");
+        }
+
+        for (QuantStrategyHedgeRound round : roundService.findUnfinishedByInstance(instanceId)) {
+            if (round == null || round.getId() == null || !instanceId.equals(round.getInstanceId())) {
+                continue;
+            }
+            settleCloseIfConfirmed(round, "LONG");
+            settleCloseIfConfirmed(round, "SHORT");
+
+            QuantStrategyHedgeRound current = roundService.findById(round.getId());
+            if (current != null && !instanceId.equals(current.getInstanceId())) {
+                current = null;
+            }
+            if (current == null) {
+                continue;
+            }
+            ensureOpenLegProtection(current, "LONG");
+            ensureOpenLegProtection(current, "SHORT");
+        }
+    }
+
+    private void ensureOpenLegProtection(QuantStrategyHedgeRound round, String legKey) {
+        String legStatus = "LONG".equals(legKey) ? round.getLongLegStatus() : round.getShortLegStatus();
+        if (!"OPEN".equals(legStatus)) {
+            return;
+        }
+        try {
+            protectionCoordinator.ensureHardStop(round.getId(), legKey);
+        } catch (RuntimeException ex) {
+            log.warn("双向策略持仓监督未能确认单腿硬止损，保留保护阻断并继续管理另一腿 roundId={} legKey={}",
+                round.getId(), legKey, ex);
+        }
+    }
+
+    /**
+     * 只尝试结算已进入 CLOSING 的腿；成交事实、归属和剩余数量由结算核验器完整证明。
+     * 未达到核验条件时保留原状态，不能影响另一条已确认持仓腿的保护核验。
+     */
+    private void settleCloseIfConfirmed(QuantStrategyHedgeRound round, String legKey) {
+        if (round == null || round.getId() == null || !"CLOSING".equals(round.getStatus())) {
+            return;
+        }
+        String legStatus = "LONG".equals(legKey) ? round.getLongLegStatus() : round.getShortLegStatus();
+        if (!"CLOSING".equals(legStatus)) {
+            return;
+        }
+        try {
+            closeSettlementCoordinator.settle(round.getId(), legKey);
+        } catch (RuntimeException ex) {
+            log.warn("双向策略平仓事实尚未满足自动结算条件，保留待恢复状态 roundId={} legKey={}",
+                round.getId(), legKey, ex);
+        }
+    }
+
+    private void recoverLegIfConfirmed(QuantStrategyHedgeRound round, String legKey) {
+        if (round == null || round.getId() == null || round.getCredentialId() == null) {
+            return;
+        }
+        boolean isLong = "LONG".equals(legKey);
+        String legStatus = isLong ? round.getLongLegStatus() : round.getShortLegStatus();
+        String idempotencyKey = isLong ? round.getLongIdempotencyKey() : round.getShortIdempotencyKey();
+        if (!RECOVERABLE_LEG_STATUSES.contains(legStatus)
+            || idempotencyKey == null || idempotencyKey.isBlank()) {
+            return;
+        }
+
+        QuantExecutionRecord execution = executionRecordService.find(round.getCredentialId(), idempotencyKey);
+        if (execution == null || !"RECOVERED".equalsIgnoreCase(execution.getExecutionStatus())
+            || execution.getExchangeOrderId() == null
+            || !TERMINAL_ORDER_STATUSES.contains(execution.getExchangeOrderStatus() == null
+                ? "" : execution.getExchangeOrderStatus().toUpperCase(java.util.Locale.ROOT))) {
+            return;
+        }
+        recoveryService.recoverConfirmedOpenLeg(round.getId(), legKey);
+    }
+}

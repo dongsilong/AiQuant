@@ -14,6 +14,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 
@@ -24,6 +25,154 @@ public class ProtectionOrderJournalService {
     private final QuantProtectionOrderMapper protections;
     private final QuantOrderMapper orders;
     private final StrategyOrderIntentService intents;
+
+    public record ConfirmedProtectionFill(BigDecimal quantity, BigDecimal averagePrice, java.time.Instant eventTime, List<Long> orderIds) {
+    }
+
+    /**
+     * 仅返回本次持仓快照之后、同一持仓周期内由保护子订单严格证明的减仓成交事实。
+     * 无法精确匹配本次减仓数量时返回 null，不使用行情价格补齐成交事实。
+     */
+    public ConfirmedProtectionFill confirmedFillSince(Long credentialId, Long positionId, String cycleKey,
+                                                       String symbol, String positionSide,
+                                                       LocalDateTime previousPositionUpdatedAt, BigDecimal expectedQuantity) {
+        if (credentialId == null || positionId == null || cycleKey == null || cycleKey.isBlank()
+            || symbol == null || symbol.isBlank() || positionSide == null || previousPositionUpdatedAt == null
+            || expectedQuantity == null || expectedQuantity.signum() <= 0) {
+            return null;
+        }
+        List<QuantProtectionOrder> finished = protections.selectList(new LambdaQueryWrapper<QuantProtectionOrder>()
+            .eq(QuantProtectionOrder::getCredentialId, credentialId)
+            .eq(QuantProtectionOrder::getPositionId, positionId)
+            .eq(QuantProtectionOrder::getPositionCycleKey, cycleKey)
+            .eq(QuantProtectionOrder::getSymbol, symbol)
+            .eq(QuantProtectionOrder::getPositionSide, positionSide)
+            .eq(QuantProtectionOrder::getStatus, "FINISHED"));
+        BigDecimal totalQuantity = BigDecimal.ZERO;
+        BigDecimal totalNotional = BigDecimal.ZERO;
+        java.time.Instant latestFillTime = null;
+        Set<Long> childOrderIds = new java.util.HashSet<>();
+        List<Long> matchedOrderIds = new java.util.ArrayList<>();
+        String expectedSide = "SHORT".equalsIgnoreCase(positionSide) ? "BUY" : "SELL";
+        for (QuantProtectionOrder protection : finished) {
+            if (protection == null || protection.getId() == null || protection.getExecutedQuantity() == null
+                || protection.getExecutedQuantity().signum() <= 0 || protection.getClientOrderId() == null) {
+                continue;
+            }
+            List<QuantOrder> children = orders.selectList(new LambdaQueryWrapper<QuantOrder>()
+                .eq(QuantOrder::getCredentialId, credentialId)
+                .eq(QuantOrder::getSymbol, symbol)
+                .likeRight(QuantOrder::getIdempotencyKey, "PROTECTION_CHILD:" + protection.getId() + ":"));
+            if (children.size() != 1) {
+                continue;
+            }
+            QuantOrder child = children.getFirst();
+            java.time.Instant protectionTriggerTime = protection.getTriggerTimeEpochMillis() == null
+                ? null : java.time.Instant.ofEpochMilli(protection.getTriggerTimeEpochMillis());
+            if (child.getExchangeOrderId() == null || childOrderIds.contains(child.getExchangeOrderId())
+                || child.getExchangeCreatedAt() == null || !child.getExchangeCreatedAt().isAfter(previousPositionUpdatedAt)
+                || protectionTriggerTime == null
+                || !protectionTriggerTime.isAfter(previousPositionUpdatedAt.toInstant(ZoneOffset.UTC))) {
+                continue;
+            }
+            childOrderIds.add(child.getExchangeOrderId());
+            String childStatus = Objects.toString(child.getStatus(), "").toUpperCase();
+            BigDecimal originalQuantity = child.getOriginalQuantity();
+            BigDecimal executedQuantity = child.getExecutedQuantity();
+            boolean terminalFill = originalQuantity != null && originalQuantity.signum() > 0
+                && executedQuantity != null && executedQuantity.signum() > 0 && executedQuantity.compareTo(originalQuantity) <= 0
+                && ("FILLED".equals(childStatus) && executedQuantity.compareTo(originalQuantity) == 0
+                    || Set.of("CANCELED", "EXPIRED").contains(childStatus));
+            if (!Objects.equals(child.getIdempotencyKey(),
+                    "PROTECTION_CHILD:" + protection.getId() + ":" + child.getExchangeOrderId())
+                || !terminalFill
+                || executedQuantity.compareTo(protection.getExecutedQuantity()) != 0
+                || child.getAveragePrice() == null || child.getAveragePrice().signum() <= 0
+                || !matchesReduceOnly(child.getPositionSide(), child.getReduceOnly()) || !Boolean.FALSE.equals(child.getClosePosition())
+                || child.getSide() == null || !expectedSide.equalsIgnoreCase(child.getSide())
+                || child.getPositionSide() == null
+                || !("BOTH".equalsIgnoreCase(child.getPositionSide()) || positionSide.equalsIgnoreCase(child.getPositionSide()))) {
+                childOrderIds.remove(child.getExchangeOrderId());
+                continue;
+            }
+            totalQuantity = totalQuantity.add(child.getExecutedQuantity());
+            totalNotional = totalNotional.add(child.getExecutedQuantity().multiply(child.getAveragePrice()));
+            matchedOrderIds.add(child.getExchangeOrderId());
+            if (latestFillTime == null || protectionTriggerTime.isAfter(latestFillTime)) {
+                latestFillTime = protectionTriggerTime;
+            }
+        }
+        if (totalQuantity.compareTo(expectedQuantity) != 0 || totalQuantity.signum() <= 0 || latestFillTime == null) {
+            return null;
+        }
+        return new ConfirmedProtectionFill(totalQuantity,
+            totalNotional.divide(totalQuantity, 16, java.math.RoundingMode.HALF_UP), latestFillTime, List.copyOf(matchedOrderIds));
+    }
+
+    /**
+     * 只累计当前 Algo 创建后、由其他已完成保护单的精确成交子订单证明的减仓量。
+     * 使用 Binance 子订单创建时间，而非本地账本更新时间，避免延迟恢复或历史成交误归属。
+     */
+    public BigDecimal priorProtectionExecutedAfter(Long credentialId, QuantProtectionOrder current,
+                                                   List<QuantProtectionOrder> candidates, java.time.Instant currentAlgoCreateTime) {
+        if (credentialId == null || current == null || current.getPositionId() == null || current.getPositionCycleKey() == null
+            || current.getSymbol() == null || current.getPositionSide() == null || currentAlgoCreateTime == null || candidates == null
+            || candidates.isEmpty()) {
+            return BigDecimal.ZERO;
+        }
+        LocalDateTime algoCreatedAt = LocalDateTime.ofInstant(currentAlgoCreateTime, ZoneOffset.UTC);
+        BigDecimal total = BigDecimal.ZERO;
+        String expectedChildSide = "SHORT".equalsIgnoreCase(current.getPositionSide()) ? "BUY" : "SELL";
+        for (QuantProtectionOrder candidate : candidates) {
+            if (candidate == null || candidate.getId() == null
+                || !Objects.equals(candidate.getCredentialId(), credentialId)
+                || !Objects.equals(candidate.getPositionId(), current.getPositionId())
+                || !Objects.equals(candidate.getPositionCycleKey(), current.getPositionCycleKey())
+                || candidate.getSymbol() == null || !candidate.getSymbol().equalsIgnoreCase(current.getSymbol())
+                || candidate.getPositionSide() == null || !candidate.getPositionSide().equalsIgnoreCase(current.getPositionSide())
+                || !"FINISHED".equalsIgnoreCase(candidate.getStatus())
+                || candidate.getExecutedQuantity() == null || candidate.getExecutedQuantity().signum() <= 0) {
+                continue;
+            }
+            List<QuantOrder> childOrders = orders.selectList(new LambdaQueryWrapper<QuantOrder>()
+                .eq(QuantOrder::getCredentialId, credentialId)
+                .eq(QuantOrder::getSymbol, current.getSymbol())
+                .likeRight(QuantOrder::getIdempotencyKey, "PROTECTION_CHILD:" + candidate.getId() + ":"));
+            if (childOrders.size() != 1) {
+                continue;
+            }
+            QuantOrder child = childOrders.getFirst();
+            String childStatus = Objects.toString(child.getStatus(), "").toUpperCase();
+            BigDecimal originalQuantity = child.getOriginalQuantity();
+            BigDecimal executedQuantity = child.getExecutedQuantity();
+            boolean terminalFill = originalQuantity != null && originalQuantity.signum() > 0
+                && executedQuantity != null && executedQuantity.signum() > 0 && executedQuantity.compareTo(originalQuantity) <= 0
+                && ("FILLED".equals(childStatus) && executedQuantity.compareTo(originalQuantity) == 0
+                    || Set.of("CANCELED", "EXPIRED").contains(childStatus));
+            if (child.getExchangeOrderId() == null || child.getExchangeOrderId() <= 0
+                || !Objects.equals(child.getIdempotencyKey(), "PROTECTION_CHILD:" + candidate.getId() + ":" + child.getExchangeOrderId())
+                || child.getExchangeCreatedAt() == null || !child.getExchangeCreatedAt().isAfter(algoCreatedAt)
+                || !terminalFill
+                || executedQuantity.compareTo(candidate.getExecutedQuantity()) != 0
+                || candidate.getClientOrderId() == null || !candidate.getClientOrderId().equals(child.getClientOrderId())
+                || !matchesReduceOnly(child.getPositionSide(), child.getReduceOnly()) || !Boolean.FALSE.equals(child.getClosePosition())
+                || child.getSide() == null || !expectedChildSide.equalsIgnoreCase(child.getSide())
+                || child.getPositionSide() == null
+                || !("BOTH".equalsIgnoreCase(child.getPositionSide()) || current.getPositionSide().equalsIgnoreCase(child.getPositionSide()))) {
+                continue;
+            }
+            total = total.add(candidate.getExecutedQuantity());
+        }
+        return total;
+    }
+
+    private static boolean matchesReduceOnly(String exchangePositionSide, Boolean reduceOnly) {
+        if ("BOTH".equalsIgnoreCase(exchangePositionSide)) {
+            return Boolean.TRUE.equals(reduceOnly);
+        }
+        return ("LONG".equalsIgnoreCase(exchangePositionSide) || "SHORT".equalsIgnoreCase(exchangePositionSide))
+            && !Boolean.TRUE.equals(reduceOnly);
+    }
 
     /** 发送之前随保护意图保存来源；不能证明历史周期的记录保持未归属。 */
     public void captureOwner(QuantProtectionOrder local) {
@@ -51,7 +200,8 @@ public class ProtectionOrderJournalService {
     /** 精确算法单→实际子订单→冻结策略来源在同一事务入账，失败时保留原未知事实。 */
     @Transactional(rollbackFor = Exception.class)
     public boolean bindChild(ExchangeGateway.Credential credential, QuantProtectionOrder parent,
-                             ExchangeGateway.ProtectionOrderSnapshot actual, ExchangeGateway.OrderSnapshot child) {
+                             ExchangeGateway.ProtectionOrderSnapshot actual, ExchangeGateway.OrderSnapshot child,
+                             BigDecimal priorCycleExecuted) {
         // 事务回滚不能把失败的来源绑定留在调用方实体里，随后被状态更新意外写回。
         QuantProtectionOrder local = new QuantProtectionOrder();
         org.springframework.beans.BeanUtils.copyProperties(parent, local);
@@ -68,23 +218,38 @@ public class ProtectionOrderJournalService {
             if (!local.getSymbol().equalsIgnoreCase(actual.symbol())) conflicts.add("algoSymbol");
             if (!local.getSymbol().equalsIgnoreCase(child.symbol())) conflicts.add("childSymbol");
             if (child.clientOrderId() == null || child.clientOrderId().isBlank()) conflicts.add("childClientOrderIdMissing");
-            boolean quantityMatches = local.getQuantity() != null && actual.quantity() != null
-                && local.getQuantity().compareTo(actual.quantity()) == 0;
-            BigDecimal priorExecuted = local.getExecutedQuantity() == null ? BigDecimal.ZERO : local.getExecutedQuantity();
-            boolean reducedQuantityProvenByFilledChild = actual.actualOrderId() != null && actual.actualOrderId().equals(child.orderId())
+            BigDecimal priorExecuted = priorCycleExecuted;
+            boolean quantityMatchesWithoutPriorFills = local.getQuantity() != null && actual.quantity() != null
+                && local.getQuantity().compareTo(actual.quantity()) == 0
+                && (priorExecuted == null || priorExecuted.signum() == 0);
+            String childStatus = Objects.toString(child.status(), "").toUpperCase();
+            BigDecimal childOriginalQuantity = child.originalQuantity();
+            BigDecimal childExecutedQuantity = child.executedQuantity();
+            boolean terminalChildFill = childOriginalQuantity != null && childOriginalQuantity.signum() > 0
+                && childExecutedQuantity != null && childExecutedQuantity.signum() > 0
+                && childExecutedQuantity.compareTo(childOriginalQuantity) <= 0
+                && ("FILLED".equals(childStatus) && childExecutedQuantity.compareTo(childOriginalQuantity) == 0
+                    || Set.of("CANCELED", "EXPIRED").contains(childStatus));
+            boolean reducedQuantityProvenByTerminalChild = priorExecuted != null && priorExecuted.signum() > 0
+                && actual.actualOrderId() != null && actual.actualOrderId().equals(child.orderId())
                 && local.getQuantity() != null && actual.quantity() != null && actual.quantity().signum() > 0
-                && local.getQuantity().compareTo(actual.quantity()) > 0
-                && child.originalQuantity() != null && child.originalQuantity().compareTo(actual.quantity()) == 0
-                && child.executedQuantity() != null && child.executedQuantity().compareTo(child.originalQuantity()) == 0
-                && "FILLED".equalsIgnoreCase(child.status())
+                && local.getQuantity().subtract(priorExecuted).compareTo(actual.quantity()) == 0
+                && childOriginalQuantity != null && childOriginalQuantity.compareTo(actual.quantity()) == 0
+                && terminalChildFill
+                && actual.executedQuantity() != null && actual.executedQuantity().compareTo(childExecutedQuantity) == 0
                 && Set.of("TRIGGERED", "FINISHED").contains(actual.status())
-                && priorExecuted.add(child.executedQuantity()).compareTo(local.getQuantity()) <= 0;
-            if (!quantityMatches && !reducedQuantityProvenByFilledChild) conflicts.add("quantity");
+                && priorExecuted.add(childExecutedQuantity).compareTo(local.getQuantity()) <= 0;
+            if (!quantityMatchesWithoutPriorFills && !reducedQuantityProvenByTerminalChild) conflicts.add("quantity");
             if (local.getStopPrice() == null || actual.triggerPrice() == null || local.getStopPrice().compareTo(actual.triggerPrice()) != 0) conflicts.add("triggerPrice");
             if (local.getOrderType() == null || !local.getOrderType().equalsIgnoreCase(actual.type())) conflicts.add("orderType");
             if (!("SHORT".equalsIgnoreCase(local.getPositionSide()) ? "BUY" : "SELL").equalsIgnoreCase(child.side())) conflicts.add("childReduceSide");
             if (child.side() == null || actual.side() == null || !child.side().equalsIgnoreCase(actual.side())) conflicts.add("algoChildSide");
             if (!("BOTH".equalsIgnoreCase(actual.positionSide()) || local.getPositionSide().equalsIgnoreCase(actual.positionSide()))) conflicts.add("positionSide");
+            if (!Objects.equals(actual.positionSide(), child.positionSide())) conflicts.add("childPositionSide");
+            if (!matchesReduceOnly(actual.positionSide(), actual.reduceOnly())) conflicts.add("algoReduceOnly");
+            if (!Boolean.FALSE.equals(actual.closePosition())) conflicts.add("algoClosePosition");
+            if (!matchesReduceOnly(child.positionSide(), child.reduceOnly())) conflicts.add("childReduceOnly");
+            if (!Boolean.FALSE.equals(child.closePosition())) conflicts.add("childClosePosition");
         }
         if (conflicts.length() > 0) {
             throw new IllegalStateException("保护单实际子订单身份或减仓方向冲突，禁止分配成交；conflicts=" + conflicts
@@ -132,7 +297,8 @@ public class ProtectionOrderJournalService {
         order.setStrategyId(local.getStrategyId());
         order.setStrategyInstanceId(local.getStrategyInstanceId());
         order.setPositionSide(actual.positionSide());
-        order.setReduceOnly(true);
+        order.setReduceOnly(Boolean.TRUE.equals(child.reduceOnly()));
+        order.setClosePosition(Boolean.TRUE.equals(child.closePosition()));
         order.setSide(child.side());
         order.setOrderType(child.type());
         // 延迟的子订单查询不能把已落库的成交终态退回 NEW/PARTIALLY_FILLED。
@@ -141,10 +307,15 @@ public class ProtectionOrderJournalService {
             order.setStatus(child.status());
         }
         order.setPrice(child.price());
+        order.setAveragePrice(child.averagePrice());
         order.setOriginalQuantity(child.originalQuantity());
         order.setExecutedQuantity(order.getExecutedQuantity() == null ? child.executedQuantity()
             : child.executedQuantity() == null ? order.getExecutedQuantity() : order.getExecutedQuantity().max(child.executedQuantity()));
-        order.setUpdatedAt(child.updateTime() == null ? LocalDateTime.now(ZoneOffset.UTC) : LocalDateTime.ofInstant(child.updateTime(), ZoneOffset.UTC));
+        if (child.createTime() != null) {
+            order.setExchangeCreatedAt(LocalDateTime.ofInstant(child.createTime(), ZoneOffset.UTC));
+        }
+        order.setUpdatedAt(child.updateTime() != null ? LocalDateTime.ofInstant(child.updateTime(), ZoneOffset.UTC)
+            : child.createTime() == null ? LocalDateTime.now(ZoneOffset.UTC) : LocalDateTime.ofInstant(child.createTime(), ZoneOffset.UTC));
         if ((order.getId() == null ? orders.insert(order) : orders.updateById(order)) != 1) {
             throw new IllegalStateException("保护单子订单未可靠入账");
         }

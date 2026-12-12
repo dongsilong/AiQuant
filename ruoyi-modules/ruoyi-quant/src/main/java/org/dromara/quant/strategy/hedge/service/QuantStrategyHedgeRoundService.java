@@ -1,0 +1,212 @@
+package org.dromara.quant.strategy.hedge.service;
+
+import lombok.RequiredArgsConstructor;
+import org.dromara.quant.strategy.hedge.domain.QuantStrategyHedgeRound;
+import org.dromara.quant.strategy.hedge.mapper.QuantStrategyHedgeRoundMapper;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
+import java.util.Objects;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * 双向策略轮次协调事实服务。
+ */
+@Service
+@RequiredArgsConstructor
+public class QuantStrategyHedgeRoundService {
+
+    public static final class RoundConflictException extends IllegalStateException {
+        public RoundConflictException(Long roundId) {
+            super("双向策略轮次已被其他执行推进，拒绝覆盖: roundId=" + roundId);
+        }
+    }
+
+    public static final class RoundCreationConflictException extends IllegalStateException {
+        public RoundCreationConflictException(String hedgeRoundKey) {
+            super("双向策略轮次唯一约束冲突，且无法确认是相同请求重试: hedgeRoundKey=" + hedgeRoundKey);
+        }
+    }
+
+    private static final Set<String> ROUND_STATUSES = Set.of(
+        "SIGNAL_READY", "OPENING", "DEGRADED", "OPEN", "CLOSING", "CLOSED", "ABORTED");
+    private static final Set<String> LEG_STATUSES = Set.of(
+        "NOT_STARTED", "DISPATCHING", "ACCEPTED", "PARTIALLY_FILLED", "OPEN", "FAILED", "UNKNOWN");
+    private static final Map<String, Set<String>> TRANSITIONS = Map.of(
+        "SIGNAL_READY", Set.of("OPENING", "ABORTED"),
+        "OPENING", Set.of("DEGRADED"),
+        "DEGRADED", Set.of("CLOSING"),
+        "OPEN", Set.of("CLOSING", "DEGRADED"),
+        "CLOSING", Set.of("CLOSED", "DEGRADED"),
+        "CLOSED", Set.of(),
+        "ABORTED", Set.of()
+    );
+
+    private final QuantStrategyHedgeRoundMapper mapper;
+
+    /** 读取轮次最新持久化状态；供非事务性监督周期在结算后刷新单轮事实。 */
+    public QuantStrategyHedgeRound findById(Long roundId) {
+        return roundId == null ? null : mapper.selectById(roundId);
+    }
+
+    /** 在调用方事务内锁定指定轮次；不创建轮次，也不推进任何状态。 */
+    public QuantStrategyHedgeRound findByIdForUpdate(Long roundId) {
+        return roundId == null ? null : mapper.findByIdForUpdate(roundId);
+    }
+
+    /**
+     * 按执行幂等身份锁定唯一轮次，并核验策略、实例、交易对及客户端订单身份。
+     * 必须在调用方事务内使用；零条或多条匹配均拒绝继续派发。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public QuantStrategyHedgeRound requireByExecutionIdentityForUpdate(Long credentialId, Long strategyId,
+                                                                        Long instanceId, String symbol,
+                                                                        String idempotencyKey, String clientOrderId) {
+        if (credentialId == null || strategyId == null || instanceId == null
+            || symbol == null || symbol.isBlank() || idempotencyKey == null || idempotencyKey.isBlank()
+            || clientOrderId == null || clientOrderId.isBlank()) {
+            throw new IllegalArgumentException("双向开仓执行身份不完整");
+        }
+        var matches = mapper.findByExecutionIdentityForUpdate(credentialId, idempotencyKey);
+        if (matches == null || matches.size() != 1) {
+            throw new IllegalStateException("双向开仓执行身份未匹配到唯一轮次，拒绝继续派发");
+        }
+        QuantStrategyHedgeRound round = matches.get(0);
+        boolean longMatch = Objects.equals(round.getLongIdempotencyKey(), idempotencyKey)
+            && Objects.equals(round.getLongClientOrderId(), clientOrderId);
+        boolean shortMatch = Objects.equals(round.getShortIdempotencyKey(), idempotencyKey)
+            && Objects.equals(round.getShortClientOrderId(), clientOrderId);
+        if (!Objects.equals(round.getCredentialId(), credentialId)
+            || !Objects.equals(round.getStrategyId(), strategyId)
+            || !Objects.equals(round.getInstanceId(), instanceId)
+            || !Objects.equals(round.getSymbol(), symbol)
+            || longMatch == shortMatch) {
+            throw new IllegalStateException("双向开仓轮次与执行命令身份不一致，拒绝继续派发");
+        }
+        return round;
+    }
+
+    /** 查询指定实例尚未结束的轮次，供Runtime接管前核对两条腿的持仓事实。 */
+    public java.util.List<QuantStrategyHedgeRound> findUnfinishedByInstance(Long instanceId) {
+        return instanceId == null ? java.util.List.of() : mapper.findUnfinishedByInstance(instanceId);
+    }
+
+    /** 从持久化轮次发现仍需保护/恢复的实例，不依赖本地Runtime上下文缓存。 */
+    public Set<Long> findUnresolvedInstanceIds() {
+        return Set.copyOf(mapper.findUnresolvedInstanceIds());
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public QuantStrategyHedgeRound create(QuantStrategyHedgeRound round) {
+        if (round == null || round.getHedgeRoundKey() == null || round.getHedgeRoundKey().isBlank()
+            || round.getStrategyId() == null || round.getInstanceId() == null || round.getCredentialId() == null
+            || round.getSymbol() == null || round.getSymbol().isBlank()
+            || round.getEntryKlineOpenTime() == null || round.getEntryEquitySnapshot() == null
+            || round.getEntryEquitySnapshot().signum() <= 0) {
+            throw new IllegalArgumentException("双向策略轮次缺少必要身份或有效权益快照");
+        }
+        if (round.getStatus() != null && !"SIGNAL_READY".equals(round.getStatus())) {
+            throw new IllegalArgumentException("新建双向策略轮次只能处于 SIGNAL_READY");
+        }
+        round.setStatus("SIGNAL_READY");
+        round.setLongLegStatus("NOT_STARTED");
+        round.setShortLegStatus("NOT_STARTED");
+        round.setVersion(0);
+        LocalDateTime now = LocalDateTime.now();
+        round.setCreatedAt(now);
+        round.setUpdatedAt(now);
+        try {
+            mapper.insert(round);
+            return round;
+        } catch (DuplicateKeyException exception) {
+            QuantStrategyHedgeRound existing = mapper.selectByHedgeRoundKey(round.getHedgeRoundKey());
+            if (existing != null && sameCreationRequest(existing, round)) {
+                return existing;
+            }
+            throw new RoundCreationConflictException(round.getHedgeRoundKey());
+        }
+    }
+
+    private boolean sameCreationRequest(QuantStrategyHedgeRound existing, QuantStrategyHedgeRound requested) {
+        return Objects.equals(existing.getStrategyId(), requested.getStrategyId())
+            && Objects.equals(existing.getInstanceId(), requested.getInstanceId())
+            && Objects.equals(existing.getCredentialId(), requested.getCredentialId())
+            && Objects.equals(existing.getSymbol(), requested.getSymbol())
+            && Objects.equals(existing.getEntryKlineOpenTime(), requested.getEntryKlineOpenTime())
+            && sameDecimal(existing.getEntryEquitySnapshot(), requested.getEntryEquitySnapshot())
+            && sameDecimal(existing.getEntryAngleDegrees(), requested.getEntryAngleDegrees())
+            && sameDecimal(existing.getMarginRatio(), requested.getMarginRatio())
+            && Objects.equals(existing.getLeverage(), requested.getLeverage())
+            && sameDecimal(existing.getTargetMarginPerLeg(), requested.getTargetMarginPerLeg())
+            && sameDecimal(existing.getTargetNotionalPerLeg(), requested.getTargetNotionalPerLeg())
+            && Objects.equals(existing.getStrategyParamsSnapshot(), requested.getStrategyParamsSnapshot())
+            && sameDecimal(existing.getReferencePrice(), requested.getReferencePrice())
+            && Objects.equals(existing.getSignalEventTime(), requested.getSignalEventTime());
+    }
+
+    private boolean sameDecimal(BigDecimal left, BigDecimal right) {
+        return left == null ? right == null : right != null && left.compareTo(right) == 0;
+    }
+
+    /**
+     * 第一条腿发送前，原子地将轮次及 LONG/SHORT 两腿推进为 OPENING/DISPATCHING。
+     * 更新条件同时核验两腿身份完整且互相独立；CAS 失败时不允许开始派单。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void beginOpeningDispatch(Long roundId, Integer expectedVersion) {
+        if (roundId == null || expectedVersion == null || expectedVersion < 0) {
+            throw new IllegalArgumentException("双向开仓共同派发准备参数无效");
+        }
+        if (mapper.beginOpeningDispatch(roundId, expectedVersion, LocalDateTime.now()) != 1) {
+            throw new RoundConflictException(roundId);
+        }
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public void transition(Long roundId, String expectedStatus, String newStatus, Integer expectedVersion) {
+        if (roundId == null || expectedVersion == null || !ROUND_STATUSES.contains(expectedStatus)
+            || !ROUND_STATUSES.contains(newStatus)
+            || !TRANSITIONS.getOrDefault(expectedStatus, Set.of()).contains(newStatus)) {
+            throw new IllegalArgumentException("不允许的双向策略轮次状态迁移");
+        }
+        if (mapper.transitionStatus(roundId, expectedStatus, newStatus, expectedVersion, LocalDateTime.now()) != 1) {
+            throw new RoundConflictException(roundId);
+        }
+    }
+
+    /** 应与持仓结算处于同一事务；只允许已确认平仓腿回到 OPEN 或进入 CLOSED。 */
+    @Transactional(rollbackFor = Exception.class)
+    public void settleLegClose(Long roundId, String legKey, Long positionId, String legStatus, Integer expectedVersion) {
+        if (roundId == null || positionId == null || expectedVersion == null
+            || !("LONG".equals(legKey) || "SHORT".equals(legKey))
+            || !("OPEN".equals(legStatus) || "CLOSED".equals(legStatus))) {
+            throw new IllegalArgumentException("双向策略平仓腿结算参数无效");
+        }
+        LocalDateTime now = LocalDateTime.now();
+        int updated = "LONG".equals(legKey)
+            ? mapper.settleLongLegClose(roundId, positionId, legStatus, expectedVersion, now)
+            : mapper.settleShortLegClose(roundId, positionId, legStatus, expectedVersion, now);
+        if (updated != 1) {
+            throw new RoundConflictException(roundId);
+        }
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public void updateLegStatus(Long roundId, String legKey, String legStatus, Integer expectedVersion) {
+        if (roundId == null || expectedVersion == null || !LEG_STATUSES.contains(legStatus)
+            || !("LONG".equals(legKey) || "SHORT".equals(legKey))) {
+            throw new IllegalArgumentException("无效的双向策略持仓腿状态");
+        }
+        LocalDateTime now = LocalDateTime.now();
+        int updated = "LONG".equals(legKey)
+            ? mapper.updateLongLegStatus(roundId, legStatus, expectedVersion, now)
+            : mapper.updateShortLegStatus(roundId, legStatus, expectedVersion, now);
+        if (updated != 1) {
+            throw new RoundConflictException(roundId);
+        }
+    }
+}

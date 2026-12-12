@@ -2,7 +2,98 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="org.dromara.quant.runtime.mapper.QuantStrategyPositionStateMapper">
     <update id="updateMaximumReturnRate">
-        <![CDATA[UPDATE quant_strategy_position_state SET maximum_return_rate = GREATEST(COALESCE(maximum_return_rate, 0), #{rate}), updated_at = CURRENT_TIMESTAMP(6) WHERE instance_id = #{instanceId} AND position_id = #{positionId} AND position_cycle_key = #{cycleKey} AND status <> 'CLOSED']]></update>
+        <![CDATA[UPDATE quant_strategy_position_state SET maximum_return_rate = GREATEST(COALESCE(maximum_return_rate, 0), #{rate}), updated_at = CURRENT_TIMESTAMP(6) WHERE instance_id = #{instanceId} AND position_id = #{positionId} AND position_cycle_key = #{cycleKey} AND leg_key = 'SINGLE' AND status <> 'CLOSED']]></update>
+    <update id="updateMaximumReturnRateByLeg">
+        <![CDATA[UPDATE quant_strategy_position_state SET maximum_return_rate = GREATEST(COALESCE(maximum_return_rate, 0), #{rate}), updated_at = CURRENT_TIMESTAMP(6) WHERE instance_id = #{instanceId} AND leg_key = #{legKey} AND position_id = #{positionId} AND position_cycle_key = #{cycleKey} AND status <> 'CLOSED']]></update>
+    <update id="closeUnexecutedOpenPending" timeout="3"><![CDATA[UPDATE quant_strategy_position_state
+SET status='CLOSED', position_qty=0, initial_position_qty=0, pending_action=NULL,
+    pending_idempotency_key=NULL, pending_client_order_id=NULL,
+    pending_order_id=NULL, pending_order_time=NULL,
+    other_recovery_required='0', other_unsafe_recovery='0',
+    recovery_required=CASE WHEN protection_recovery_required='1' THEN '1' ELSE '0' END,
+    unsafe_recovery=CASE WHEN protection_unsafe_recovery='1' THEN '1' ELSE '0' END,
+    pending_not_found_confirmations=0, updated_at=#{now}, version=version+1
+WHERE id=#{id} AND instance_id=#{instanceId} AND version=#{version}
+  AND leg_key='SINGLE' AND status='OPEN_PENDING' AND pending_action='OPEN'
+  AND pending_idempotency_key=#{key} AND pending_client_order_id=#{clientOrderId}
+  AND pending_order_id IS NULL AND position_id IS NULL
+  AND position_cycle_key=#{cycleKey} AND position_qty>0
+  AND other_recovery_required='1' AND other_unsafe_recovery='1']]></update>
+    <update id="reserveHedgeLegClose" timeout="3"><![CDATA[UPDATE quant_strategy_position_state
+SET status='EXIT_PENDING', pending_action='CLOSE',
+    pending_idempotency_key=#{key}, pending_client_order_id=#{clientOrderId},
+    pending_order_id=NULL, pending_order_time=UNIX_TIMESTAMP(#{now}) * 1000,
+    updated_at=#{now}, version=version+1
+WHERE id=#{id} AND instance_id=#{instanceId} AND leg_key=#{legKey}
+  AND position_id=#{positionId} AND position_cycle_key=#{cycleKey}
+  AND version=#{version} AND status='OPEN' AND position_qty >= #{targetQuantity}
+  AND pending_action IS NULL
+  AND recovery_required='0' AND unsafe_recovery='0']]></update>
+    <update id="settleConfirmedHedgeLegClose" timeout="3"><![CDATA[
+UPDATE quant_strategy_position_state
+SET status=CASE WHEN #{remainingQuantity}=0 THEN 'CLOSED' ELSE 'OPEN' END,
+    position_qty=#{remainingQuantity},
+    protection_recovery_required=CASE WHEN #{remainingQuantity}=0 THEN '1' ELSE protection_recovery_required END,
+    recovery_required=CASE WHEN #{remainingQuantity}=0 THEN '1' ELSE recovery_required END,
+    unsafe_recovery=CASE WHEN #{remainingQuantity}=0
+        THEN CASE WHEN other_unsafe_recovery='1' OR protection_unsafe_recovery='1' THEN '1' ELSE '0' END
+        ELSE unsafe_recovery END,
+    pending_action=NULL, pending_idempotency_key=NULL,
+    pending_client_order_id=NULL, pending_order_id=NULL, pending_order_time=NULL,
+    updated_at=#{now}, version=version+1
+WHERE id=#{id} AND instance_id=#{instanceId} AND leg_key=#{legKey}
+  AND position_id=#{positionId} AND position_cycle_key=#{cycleKey}
+  AND version=#{version} AND status='EXIT_PENDING'
+  AND pending_action='CLOSE'
+  AND pending_idempotency_key=#{idempotencyKey}
+  AND pending_client_order_id=#{clientOrderId}
+  AND position_qty >= #{remainingQuantity}
+  AND #{remainingQuantity} >= 0
+]]></update>
+    <update id="reserveManualClose" timeout="3"><![CDATA[UPDATE quant_strategy_position_state
+SET status='EXIT_PENDING', pending_action='MANUAL_CLOSE_RESERVED',
+    pending_idempotency_key=#{key}, pending_client_order_id=#{clientOrderId},
+    pending_order_id=NULL, pending_order_time=UNIX_TIMESTAMP(#{now}) * 1000,
+    updated_at=#{now}, version=version+1
+WHERE instance_id=#{instanceId} AND leg_key='SINGLE' AND position_id=#{positionId}
+  AND position_cycle_key=#{cycleKey} AND version=#{version}
+  AND status='OPEN' AND position_qty >= #{targetQuantity}
+  AND pending_action IS NULL
+  AND recovery_required='0' AND unsafe_recovery='0']]></update>
+    <update id="updateOtherRecoveryState" timeout="3"><![CDATA[
+UPDATE quant_strategy_position_state
+SET other_recovery_required=CASE WHEN #{recoveryRequired} THEN '1' ELSE '0' END,
+    other_unsafe_recovery=CASE WHEN #{unsafeRecovery} THEN '1' ELSE '0' END,
+    recovery_required=CASE WHEN #{recoveryRequired} OR protection_recovery_required='1' THEN '1' ELSE '0' END,
+    unsafe_recovery=CASE WHEN #{unsafeRecovery} OR protection_unsafe_recovery='1' THEN '1' ELSE '0' END,
+    updated_at=CURRENT_TIMESTAMP(6)
+WHERE id=#{id}
+    ]]></update>
+    <update id="updateProtectionRecoveryState" timeout="3"><![CDATA[
+UPDATE quant_strategy_position_state
+SET protection_recovery_required=CASE WHEN #{recoveryRequired} THEN '1' ELSE '0' END,
+    protection_unsafe_recovery=CASE WHEN #{unsafeRecovery} THEN '1' ELSE '0' END,
+    recovery_required=CASE WHEN other_recovery_required='1' OR #{recoveryRequired} THEN '1' ELSE '0' END,
+    unsafe_recovery=CASE WHEN other_unsafe_recovery='1' OR #{unsafeRecovery} THEN '1' ELSE '0' END,
+    updated_at=CURRENT_TIMESTAMP(6)
+WHERE id=#{id}
+    ]]></update>
+    <update id="clearProtectionRecoveryStateIfUnchanged" timeout="3"><![CDATA[
+UPDATE quant_strategy_position_state
+SET protection_recovery_required='0',
+    protection_unsafe_recovery='0',
+    recovery_required=other_recovery_required,
+    unsafe_recovery=other_unsafe_recovery,
+    updated_at=CURRENT_TIMESTAMP(6)
+WHERE id=#{id}
+    AND status='CLOSED'
+    AND position_qty=0
+    AND position_id=#{positionId}
+    AND position_cycle_key=#{cycleKey}
+    AND updated_at=#{updatedAt}
+    ]]></update>
     <update id="resetClosedMaximumReturnRate">
-        <![CDATA[UPDATE quant_strategy_position_state SET maximum_return_rate = 0 WHERE instance_id = #{instanceId} AND status = 'CLOSED']]></update>
+        <![CDATA[UPDATE quant_strategy_position_state SET maximum_return_rate = 0 WHERE instance_id = #{instanceId} AND leg_key = 'SINGLE' AND status = 'CLOSED']]></update>
+    <update id="resetClosedMaximumReturnRateByLeg">
+        <![CDATA[UPDATE quant_strategy_position_state SET maximum_return_rate = 0 WHERE instance_id = #{instanceId} AND leg_key = #{legKey} AND status = 'CLOSED']]></update>
 </mapper>

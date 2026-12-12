@@ -5,6 +5,7 @@ import org.dromara.quant.protection.domain.QuantProtectionOrder;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
@@ -28,11 +29,14 @@ class ProtectionTargetCoordinatorTest {
         position.setPositionSide("LONG");
         position.setProtectionCycleKey(UUID.randomUUID().toString());
         try {
+            String mapperXml = new String(new ClassPathResource("mapper/quant/ProtectionTargetMapper.xml").getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8)
+                .replace("UTC_TIMESTAMP()", "CURRENT_TIMESTAMP");
             var configuration = new org.apache.ibatis.session.Configuration();
             configuration.addMapper(org.dromara.quant.protection.mapper.ProtectionTargetMapper.class);
             var factoryBean = new org.mybatis.spring.SqlSessionFactoryBean();
             factoryBean.setDataSource(source);
             factoryBean.setConfiguration(configuration);
+            factoryBean.setMapperLocations(new org.springframework.core.io.ByteArrayResource(mapperXml.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
             var session = new org.mybatis.spring.SqlSessionTemplate(java.util.Objects.requireNonNull(factoryBean.getObject()));
             var mapper = session.getMapper(org.dromara.quant.protection.mapper.ProtectionTargetMapper.class);
             return new Fixture(jdbc, new ProtectionTargetCoordinator(mapper, new DataSourceTransactionManager(source)), new ProtectionTargetCoordinator(mapper,
@@ -70,6 +74,83 @@ class ProtectionTargetCoordinatorTest {
             assertEquals(2, lease.state().confirmedStep());
         }
         assertEquals(1, f.jdbc.queryForObject("SELECT COUNT(*) FROM test_order", Integer.class));
+    }
+
+    @Test
+    void concurrentNodesCompeteForOneProtectionTargetLease() throws Exception {
+        var f = fixture();
+        var ready = new java.util.concurrent.CountDownLatch(2);
+        var start = new java.util.concurrent.CountDownLatch(1);
+        var winner = new java.util.concurrent.atomic.AtomicReference<ProtectionTargetCoordinator.Lease>();
+        var acquired = new java.util.concurrent.atomic.AtomicInteger();
+        var executor = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            java.util.function.Function<ProtectionTargetCoordinator, java.util.concurrent.Callable<Void>> claimNode = node -> () -> {
+                ready.countDown();
+                assertTrue(start.await(3, java.util.concurrent.TimeUnit.SECONDS));
+                try {
+                    var lease = node.acquire(1L, f.position, "STEP_TP");
+                    acquired.incrementAndGet();
+                    if (!winner.compareAndSet(null, lease)) {
+                        lease.close();
+                    }
+                } catch (IllegalStateException rejected) {
+                    assertEquals("保护目标正在同步，等待原目标恢复", rejected.getMessage());
+                }
+                return null;
+            };
+            var first = executor.submit(claimNode.apply(f.first));
+            var second = executor.submit(claimNode.apply(f.second));
+            assertTrue(ready.await(3, java.util.concurrent.TimeUnit.SECONDS));
+            start.countDown();
+            first.get(5, java.util.concurrent.TimeUnit.SECONDS);
+            second.get(5, java.util.concurrent.TimeUnit.SECONDS);
+
+            assertEquals(1, acquired.get(), "同一持仓周期/保护类型只能由一个节点取得写租约");
+            assertNotNull(winner.get());
+            winner.get().check();
+        } finally {
+            start.countDown();
+            var lease = winner.get();
+            if (lease != null) {
+                lease.close();
+            }
+            executor.shutdownNow();
+        }
+        try (var recovered = f.second.acquire(1L, f.position, "STEP_TP")) {
+            recovered.check();
+        }
+    }
+
+    @Test
+    void expiredLeaseCanBeTakenOverAndNewNodeRecoversPendingIntent() {
+        var f = fixture();
+        var oldOwner = f.first.acquire(1L, f.position, "STEP_TP");
+        try {
+            var pending = order(1);
+            oldOwner.prepare(pending, 2, null,
+                row -> f.jdbc.update("INSERT INTO test_order VALUES (?,?)", row.getId(), row.getClientOrderId()));
+            assertEquals(1L, oldOwner.state().pendingOrderId());
+
+            f.jdbc.update("UPDATE quant_protection_target SET lease_until=DATEADD('SECOND', -1, CURRENT_TIMESTAMP)");
+            try (var newOwner = f.second.acquire(1L, f.position, "STEP_TP")) {
+                assertThrows(IllegalStateException.class, oldOwner::check);
+                oldOwner.close();
+
+                newOwner.check();
+                assertEquals(1L, newOwner.state().pendingOrderId(),
+                    "租约接管后必须恢复旧节点持久化的待确认保护意图");
+                assertThrows(ProtectionTargetCoordinator.PendingTargetException.class,
+                    () -> newOwner.prepare(order(2), 3, null, row -> fail("不得为旧 pending 意图创建第二张保护单")));
+
+                newOwner.confirmed(pending, 2);
+                assertEquals(1L, newOwner.state().currentOrderId());
+                assertNull(newOwner.state().pendingOrderId());
+                assertEquals(2, newOwner.state().confirmedStep());
+            }
+        } finally {
+            oldOwner.close();
+        }
     }
 
     @Test
