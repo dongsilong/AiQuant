@@ -91,6 +91,35 @@ class ProtectionOrderServiceTest {
     }
 
     @Test
+    void triggeredProtectionWithUnboundStrategyChildRemainsIncomplete() throws Exception {
+        QuantProtectionOrder local = order();
+        local.setCredentialId(1L);
+        local.setPositionId(10L);
+        local.setPositionCycleKey("cycle-a");
+        var journal = mock(ProtectionOrderJournalService.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "protectionJournal", journal);
+        Instant createdAt = Instant.now();
+        var actual = new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 55L, local.getClientOrderId(), "FINISHED",
+            "SELL", "BOTH", "STOP_MARKET", BigDecimal.ONE, new BigDecimal("99"), createdAt,
+            BigDecimal.ONE, false, false, 77L, BigDecimal.TEN, createdAt, createdAt);
+        var child = new ExchangeGateway.OrderSnapshot("BTCUSDT", 77L, "child-client", "SELL", "MARKET", "FILLED",
+            BigDecimal.ZERO, BigDecimal.ONE, BigDecimal.ONE, createdAt, BigDecimal.TEN, "BOTH", true, createdAt, false);
+        when(gateway.queryProtectionOrder(any(), any(), any(), any(), any())).thenReturn(actual);
+        when(gateway.queryOrder(any(), eq("BTCUSDT"), eq(77L), isNull())).thenReturn(child);
+        when(mapper.selectList(any())).thenReturn(List.of());
+        when(journal.bindChild(any(), any(), any(), any(), any())).thenReturn(false);
+
+        var method = ProtectionOrderService.class.getDeclaredMethod("readProtectionSnapshot",
+            ExchangeGateway.Credential.class, QuantProtectionOrder.class);
+        method.setAccessible(true);
+        var failure = assertThrows(InvocationTargetException.class,
+            () -> method.invoke(service, new ExchangeGateway.Credential("test", "test", "HMAC", "LIVE"), local));
+
+        assertInstanceOf(IllegalStateException.class, failure.getCause());
+        verify(journal).bindChild(any(), eq(local), eq(actual), eq(child), eq(BigDecimal.ZERO));
+    }
+
+    @Test
     void orphanFirstTakeProfitRemainsBlockedWhileExchangePositionIsOpen() {
         QuantProtectionOrder orphan = new QuantProtectionOrder();
         orphan.setCredentialId(1L);
