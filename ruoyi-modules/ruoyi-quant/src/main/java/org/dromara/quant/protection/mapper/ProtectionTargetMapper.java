@@ -37,7 +37,7 @@ public interface ProtectionTargetMapper {
                       @Param("confirmedStep") int confirmedStep, @Param("quantity") BigDecimal quantity, @Param("triggerPrice") BigDecimal triggerPrice,
                       @Param("orderType") String orderType);
 
-    int clearPending(@Param("key") String key, @Param("owner") String owner);
+    int clearPending(@Param("key") String key, @Param("owner") String owner, @Param("orderId") Long orderId);
 
     int clearPrevious(@Param("key") String key, @Param("owner") String owner);
 
