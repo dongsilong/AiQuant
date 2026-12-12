@@ -176,11 +176,11 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
     public ExecutionResult openReserved(OpenPositionCommand command, org.dromara.quant.execution.domain.QuantExecutionRecord reservation,
                                         String claimToken) {
         if (command == null || reservation == null || reservation.getId() == null
-            || !Objects.equals(command.credentialId(), reservation.getCredentialId())
-            || !Objects.equals(command.strategyId(), reservation.getStrategyId())
-            || !Objects.equals(command.strategyInstanceId(), reservation.getStrategyInstanceId())
-            || !Objects.equals(command.symbol(), reservation.getSymbol())
-            || !Objects.equals(command.idempotencyKey(), reservation.getIdempotencyKey())
+            || !java.util.Objects.equals(command.credentialId(), reservation.getCredentialId())
+            || !java.util.Objects.equals(command.strategyId(), reservation.getStrategyId())
+            || !java.util.Objects.equals(command.strategyInstanceId(), reservation.getStrategyInstanceId())
+            || !java.util.Objects.equals(command.symbol(), reservation.getSymbol())
+            || !java.util.Objects.equals(command.idempotencyKey(), reservation.getIdempotencyKey())
             || command.quantity() == null || reservation.getTargetQuantity() == null
             || command.quantity().compareTo(reservation.getTargetQuantity()) != 0
             || !"OPEN".equalsIgnoreCase(reservation.getOperationType())
@@ -191,7 +191,20 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
                 || ("SHORT".equalsIgnoreCase(command.positionSide()) && "SELL".equalsIgnoreCase(command.side())))) {
             throw new IllegalArgumentException("双向 OPEN RESERVED 记录与开仓命令身份不匹配，拒绝执行");
         }
-        return open(command, reservation, claimToken);
+        var persistedReservation = executionRecordService.findById(reservation.getId());
+        if (persistedReservation == null || !java.util.Objects.equals(persistedReservation.getCredentialId(), reservation.getCredentialId())
+            || !java.util.Objects.equals(persistedReservation.getStrategyId(), reservation.getStrategyId())
+            || !java.util.Objects.equals(persistedReservation.getStrategyInstanceId(), reservation.getStrategyInstanceId())
+            || !java.util.Objects.equals(persistedReservation.getSymbol(), reservation.getSymbol())
+            || !java.util.Objects.equals(persistedReservation.getIdempotencyKey(), reservation.getIdempotencyKey())
+            || !java.util.Objects.equals(persistedReservation.getClientOrderId(), reservation.getClientOrderId())
+            || !java.util.Objects.equals(persistedReservation.getTargetQuantity(), reservation.getTargetQuantity())
+            || !java.util.Objects.equals(persistedReservation.getClaimToken(), claimToken)
+            || !"OPEN".equalsIgnoreCase(persistedReservation.getOperationType())
+            || !"RESERVED".equalsIgnoreCase(persistedReservation.getExecutionStatus())) {
+            throw new IllegalArgumentException("数据库中的 OPEN RESERVED 记录已变化，拒绝执行");
+        }
+        return open(command, persistedReservation, claimToken);
     }
 
     private ExecutionResult open(OpenPositionCommand command,

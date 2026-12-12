@@ -264,8 +264,8 @@ public class TradeExecutionApplicationService {
      * 消费双向策略在轮次事务中领取的 OPEN RESERVED。price 使用轮次确认的共同参考价格。
      */
     public ExecutionResult openReservedByRuntime(QuantExecutionRecord reservation, String positionSide, String claimToken,
-                                                 BigDecimal price, Long credentialRuntimeVersion, Long computeEpoch,
-                                                 java.time.Instant eventTime) {
+                                                 BigDecimal price, int leverage, String marginMode,
+                                                 Long credentialRuntimeVersion, Long computeEpoch, java.time.Instant eventTime) {
         if (reservation == null || reservation.getId() == null || reservation.getCredentialId() == null
             || reservation.getStrategyId() == null || reservation.getStrategyInstanceId() == null
             || reservation.getSymbol() == null || reservation.getTargetQuantity() == null
@@ -275,7 +275,8 @@ public class TradeExecutionApplicationService {
             || !"RESERVED".equalsIgnoreCase(reservation.getExecutionStatus())
             || claimToken == null || !claimToken.equals(reservation.getClaimToken())
             || !("LONG".equalsIgnoreCase(positionSide) || "SHORT".equalsIgnoreCase(positionSide))
-            || price == null || price.signum() <= 0 || computeEpoch == null || computeEpoch <= 0) {
+            || price == null || price.signum() <= 0 || leverage <= 0 || marginMode == null || marginMode.isBlank()
+            || computeEpoch == null || computeEpoch <= 0) {
             throw new IllegalArgumentException("双向 OPEN 预留上下文不完整或方向、价格、COMPUTE epoch 无效");
         }
         QuantCredential credential = requireCredential(reservation.getCredentialId());
@@ -288,7 +289,7 @@ public class TradeExecutionApplicationService {
             reservation.getStrategyInstanceId(), exchangeCredential, reservation.getSymbol(), side, "MARKET",
             reservation.getTargetQuantity(), null, positionSide.toUpperCase(java.util.Locale.ROOT),
             reservation.getIdempotencyKey(), credential.getRunMode(), symbolRule(symbolEntity),
-            1, null, safety(credential, risk, true), reservation.getTargetQuantity().multiply(price),
+            leverage, marginMode, safety(credential, risk, true), reservation.getTargetQuantity().multiply(price),
             eventTime == null ? null : eventTime.plusMillis(Math.max(1, properties.getMarket().getMaxEventAgeMillis())),
             eventTime, credentialRuntimeVersion, computeEpoch);
         return executionPort.openReserved(command, reservation, claimToken);
