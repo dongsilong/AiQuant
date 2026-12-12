@@ -21,6 +21,11 @@ public interface StrategyRuntimeLeaseMapper {
                        @Param("scopeStrategyId") Long scopeStrategyId, @Param("ownerToken") String ownerToken,
                        @Param("leaseSeconds") int leaseSeconds, @Param("credentialRuntimeVersion") Long credentialRuntimeVersion);
 
+    Long lockCurrentComputeEpoch(@Param("instanceId") Long instanceId, @Param("credentialId") Long credentialId,
+                                 @Param("symbol") String symbol, @Param("scopeStrategyId") Long scopeStrategyId,
+                                 @Param("ownerToken") String ownerToken,
+                                 @Param("credentialRuntimeVersion") Long credentialRuntimeVersion);
+
     Long currentEpoch(@Param("instanceId") Long instanceId, @Param("credentialId") Long credentialId,
                       @Param("symbol") String symbol, @Param("leaseType") String leaseType,
                       @Param("scopeStrategyId") Long scopeStrategyId, @Param("ownerToken") String ownerToken,
