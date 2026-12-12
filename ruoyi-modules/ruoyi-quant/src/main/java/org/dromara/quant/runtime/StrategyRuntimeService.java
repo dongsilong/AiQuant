@@ -3386,7 +3386,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         }
     }
 
-    /** 开仓准入在 Runtime 锁内完成；返回的 OPEN_PENDING 计划由调用方在锁外持久化。 */
+    /** 在 Runtime 锁内生成开仓准入候选；数据库认领与幂等查询由调用方在锁外完成。 */
     private EntryOpenAdmissionPlan evaluateEntryLocked(ActiveRuntime runtime, StrategyContext context, EntryMaSnapshot decisionMaSnapshot,
                                      StrategyMarketTelemetry decisionTelemetry, EntryEvaluation evaluation, long strategyEvaluationStartedAt, boolean fillProjectionReady,
                                      EntryExposureSnapshot exposureSnapshot, EntryAccountSnapshot accountSnapshot,
@@ -3668,6 +3668,13 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                 && runtime.position == null && runtime.positionFactsReady
                 && !runtime.protectionSyncing.get() && !runtime.protectionCleanupPending && !runtime.protectionDegraded
                 && runtime.entryProtectionCleanupGeneration.get() == plan.cleanupGeneration()
+                && (plan.previousVersion() == null
+                    ? plan.previousState() == null || plan.previousState().getVersion() == null
+                    : Objects.equals(plan.previousVersion(), plan.previousState().getVersion()))
+                && (!plan.plugin().requiresEntryProtectionCleanup()
+                    || runtime.entryProtectionCleanupReady
+                        && runtime.entryProtectionCleanupProofGeneration == runtime.entryProtectionCleanupGeneration.get()
+                        && runtime.entryProtectionCleanupEpoch == plan.cleanupEpoch())
                 && Objects.equals(runtime.strategy.getMaxOpenCount(), plan.maxOpenCount())
                 && Objects.equals(runtime.strategySymbol.getLeverage() == null ? runtime.strategy.getDefaultLeverage() : runtime.strategySymbol.getLeverage(),
                     plan.accountSnapshot().leverage())
