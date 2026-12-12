@@ -419,11 +419,11 @@ public final class KlineSlopeRateStrategy implements StrategyPlugin {
     @Override
     public StrategyDescriptor descriptor() {
         Map<String, Object> example = new java.util.LinkedHashMap<>();
-        example.put("entryAngleDegrees", 60.0d);
-        example.put("firstProfitTakingRate", 0.10d);
-        example.put("firstClosePositionRate", 0.50d);
-        example.put("stepRatio", 0.10d);
-        example.put("localStopLossRate", 0.05d);
+        example.put("entryAngleDegrees", BigDecimal.valueOf(DEFAULT_ENTRY_ANGLE_DEGREES));
+        example.put("firstProfitTakingRate", DEFAULT_FIRST_PROFIT_TAKING_RATE);
+        example.put("firstClosePositionRate", DEFAULT_FIRST_CLOSE_POSITION_RATE);
+        example.put("stepRatio", DEFAULT_STEP_RATIO);
+        example.put("localStopLossRate", DEFAULT_LOCAL_STOP_LOSS_RATE);
         example.put("entryMaDirectionFilterEnabled", true);
         return new StrategyDescriptor(CODE, VERSION, "实时K线斜率阶梯止盈", example);
     }
