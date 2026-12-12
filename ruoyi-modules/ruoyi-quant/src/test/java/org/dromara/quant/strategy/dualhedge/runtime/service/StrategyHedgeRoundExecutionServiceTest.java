@@ -46,6 +46,17 @@ class StrategyHedgeRoundExecutionServiceTest {
         credential.setRunMode("TESTNET");
         when(executionService.requireCredential(3L)).thenReturn(credential);
         doNothing().when(leaseService).requireCurrentOwner(2L, 3L, "BTCUSDT", 1L);
+        when(roundService.authorizeLegDispatch(any(QuantStrategyHedgeRound.class), anyString(), any()))
+            .thenAnswer(invocation -> {
+                QuantStrategyHedgeRound round = invocation.getArgument(0);
+                String leg = invocation.getArgument(1);
+                if ("LONG".equals(leg)) {
+                    round.setLongLegStatus(StrategyHedgeRoundService.LEG_DISPATCHING);
+                } else {
+                    round.setShortLegStatus(StrategyHedgeRoundService.LEG_DISPATCHING);
+                }
+                return true;
+            });
         when(entryGuardService.isEntryClaimOwnedBy(eq(2L), eq(3L), eq("BTCUSDT"), any(Instant.class))).thenReturn(true);
     }
 
