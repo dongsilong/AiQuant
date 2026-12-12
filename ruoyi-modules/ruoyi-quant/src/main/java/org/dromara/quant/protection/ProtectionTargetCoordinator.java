@@ -173,13 +173,16 @@ public class ProtectionTargetCoordinator {
         public void confirmed(QuantProtectionOrder local, int step) {
             transaction.executeWithoutResult(status -> {
                 var old = convert(row(true));
+                if (local.getTargetVersion() == null || local.getTargetVersion() != old.version()) {
+                    throw new IllegalStateException("保护订单目标版本与当前目标版本不一致，拒绝确认");
+                }
                 if (old.pendingOrderId() != null && !old.pendingOrderId().equals(local.getId())) {
                     throw new IllegalStateException("必须先恢复持久化待确认保护意图");
                 }
                 if (old.pendingOrderId() == null && old.currentOrderId() != null && !old.currentOrderId().equals(local.getId())) {
                     throw new IllegalStateException("保护目标当前订单已被其他订单占用，禁止覆盖");
                 }
-                requireUpdate(mapper.confirmTarget(key, owner, local.getId(), Math.max(old.stepIndex(), step), Math.max(old.confirmedStep(), step), local.getQuantity(),
+                requireUpdate(mapper.confirmTarget(key, owner, old.version(), local.getId(), Math.max(old.stepIndex(), step), Math.max(old.confirmedStep(), step), local.getQuantity(),
                     local.getStopPrice(), local.getOrderType()));
             });
         }
