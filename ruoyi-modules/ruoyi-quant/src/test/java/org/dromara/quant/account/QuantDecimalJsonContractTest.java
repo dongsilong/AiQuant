@@ -73,11 +73,11 @@ class QuantDecimalJsonContractTest {
 
         String json = MAPPER.writeValueAsString(event);
 
-        assertTrue(json.contains("\\"open\\":\\"9007199254740993.123456789\\""));
-        assertTrue(json.contains("\\"high\\":\\"9007199254740994.123456789\\""));
-        assertTrue(json.contains("\\"low\\":\\"9007199254740992.123456789\\""));
-        assertTrue(json.contains("\\"close\\":\\"9007199254740993.000000001\\""));
-        assertTrue(json.contains("\\"volume\\":\\"0.00000000000000000001\\""));
+        assertTrue(json.contains("\"open\":\"9007199254740993.123456789\""));
+        assertTrue(json.contains("\"high\":\"9007199254740994.123456789\""));
+        assertTrue(json.contains("\"low\":\"9007199254740992.123456789\""));
+        assertTrue(json.contains("\"close\":\"9007199254740993.000000001\""));
+        assertTrue(json.contains("\"volume\":\"0.00000000000000000001\""));
     }
 
     @Test
