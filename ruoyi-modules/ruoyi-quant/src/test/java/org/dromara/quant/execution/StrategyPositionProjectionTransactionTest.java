@@ -453,6 +453,26 @@ class StrategyPositionProjectionTransactionTest {
               PRIMARY KEY(credential_id, symbol, exchange_order_id))
             """);
         jdbc.execute("""
+            CREATE TABLE quant_strategy_fill_allocation (
+              credential_id BIGINT NOT NULL, symbol VARCHAR(32) NOT NULL, exchange_trade_id BIGINT NOT NULL,
+              exchange_order_id BIGINT NOT NULL, strategy_id BIGINT NOT NULL, strategy_instance_id BIGINT NOT NULL,
+              side VARCHAR(8) NOT NULL, allocated_qty DECIMAL(38,16) NOT NULL, allocated_price DECIMAL(38,16) NOT NULL,
+              allocated_fee DECIMAL(38,16) NOT NULL, allocated_fee_asset VARCHAR(20) NOT NULL,
+              realized_pnl DECIMAL(38,16) NOT NULL, trade_time TIMESTAMP NOT NULL, created_at TIMESTAMP,
+              PRIMARY KEY(credential_id,symbol,exchange_trade_id))
+            """);
+        jdbc.execute("""
+            CREATE TABLE quant_strategy_fill_journal (
+              id BIGINT PRIMARY KEY, credential_id BIGINT NOT NULL, symbol VARCHAR(32) NOT NULL,
+              exchange_trade_id BIGINT NOT NULL, attribution_status VARCHAR(24) NOT NULL)
+            """);
+        jdbc.execute("""
+            CREATE TABLE quant_trade (
+              credential_id BIGINT NOT NULL, symbol VARCHAR(32) NOT NULL, exchange_trade_id BIGINT NOT NULL,
+              exchange_order_id BIGINT NOT NULL, quantity DECIMAL(38,16), price DECIMAL(38,16),
+              PRIMARY KEY(credential_id,symbol,exchange_trade_id))
+            """);
+        jdbc.execute("""
             CREATE TABLE quant_strategy_position_inventory (
               credential_id BIGINT NOT NULL, symbol VARCHAR(32) NOT NULL, strategy_instance_id BIGINT NOT NULL,
               position_side VARCHAR(8) NOT NULL, strategy_id BIGINT NOT NULL,
@@ -490,10 +510,13 @@ class StrategyPositionProjectionTransactionTest {
         var factory = new SqlSessionFactoryBean();
         factory.setDataSource(dataSource);
         factory.setConfiguration(new Configuration());
-        factory.setMapperLocations(new PathMatchingResourcePatternResolver()
-            .getResource("classpath:mapper/quant/StrategyPositionProjectionMapper.xml"));
+        var resolver = new PathMatchingResourcePatternResolver();
+        factory.setMapperLocations(
+            resolver.getResource("classpath:mapper/quant/StrategyPositionProjectionMapper.xml"),
+            resolver.getResource("classpath:mapper/quant/StrategyFillAllocationMapper.xml"));
         var session = new SqlSessionTemplate(factory.getObject());
-        return new Fixture(dataSource, jdbc, session.getMapper(StrategyPositionProjectionMapper.class));
+        return new Fixture(dataSource, jdbc, session.getMapper(StrategyPositionProjectionMapper.class),
+            session.getMapper(StrategyFillAllocationMapper.class));
     }
 
     private static QuantOrder order() {
@@ -524,6 +547,6 @@ class StrategyPositionProjectionTransactionTest {
             new BigDecimal("0.01"), BigDecimal.ZERO, Instant.parse(time), feeAsset, "LONG");
     }
 
-    private record Fixture(DriverManagerDataSource dataSource, JdbcTemplate jdbc, StrategyPositionProjectionMapper mapper) {
+    private record Fixture(DriverManagerDataSource dataSource, JdbcTemplate jdbc, StrategyPositionProjectionMapper mapper, StrategyFillAllocationMapper allocationMapper) {
     }
 }
