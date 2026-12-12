@@ -171,6 +171,23 @@ class ProtectionTargetCoordinatorTest {
     }
 
     @Test
+    void legacyOrderCanBeAdoptedOnlyByAnUninitializedTarget() {
+        var f = fixture();
+        try (var lease = f.first.acquire(1L, f.position, "HARD_STOP")) {
+            var legacy = order(1);
+            legacy.setTargetVersion(null);
+            lease.confirmed(legacy, 0);
+            assertEquals(0L, legacy.getTargetVersion());
+            assertEquals(1L, lease.state().currentOrderId());
+
+            var recoveredLegacy = order(1);
+            recoveredLegacy.setTargetVersion(null);
+            lease.confirmed(recoveredLegacy, 0);
+            assertEquals(1L, lease.state().currentOrderId());
+        }
+    }
+
+    @Test
     void terminalOnlyClearsItsOwnPendingIntent() {
         var f = fixture();
         try (var lease = f.first.acquire(1L, f.position, "HARD_STOP")) {
