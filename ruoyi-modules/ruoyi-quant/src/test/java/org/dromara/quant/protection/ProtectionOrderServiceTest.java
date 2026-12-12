@@ -3202,8 +3202,8 @@ class ProtectionOrderServiceTest {
         assertThrows(IllegalStateException.class, () -> org.springframework.test.util.ReflectionTestUtils.invokeMethod(
             service, "confirmOnExchange", 1L, local, false));
 
-        org.mockito.ArgumentCaptor<com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<QuantProtectionOrder>> wrapper =
-            org.mockito.ArgumentCaptor.forClass(com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper.class);
+        org.mockito.ArgumentCaptor<com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<QuantProtectionOrder>> wrapper =
+            org.mockito.ArgumentCaptor.forClass(com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper.class);
         verify(mapper).update(any(QuantProtectionOrder.class), wrapper.capture());
         assertTrue(wrapper.getValue().getSqlSegment().contains("status IN"));
         verify(dispatcher, never()).recoverVerifiedProtection(any(), any(), any(), any(), any());
