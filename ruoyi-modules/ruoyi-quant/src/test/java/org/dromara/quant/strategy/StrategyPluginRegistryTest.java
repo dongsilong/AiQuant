@@ -142,7 +142,7 @@ class StrategyPluginRegistryTest {
                                          org.dromara.quant.strategy.domain.QuantStrategy strategy,
                                          Map<String, Object> params,
                                          RuntimeAdmission admission) {
-                assertFalse(admission.allowNewEntries());
+                assertTrue(!admission.allowNewEntries());
                 assertTrue(admission.allowPositionManagement());
                 return ensureRuntime(instance, strategy, params);
             }
