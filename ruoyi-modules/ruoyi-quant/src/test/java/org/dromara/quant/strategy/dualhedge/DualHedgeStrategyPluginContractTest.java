@@ -522,6 +522,45 @@ class DualHedgeStrategyPluginContractTest {
     }
 
     @Test
+    void signalSessionCanStopIndependentlyWithoutReleasingComputeLeaseOrLeakingSubscription() throws Exception {
+        MarketStreamHub hub = mock(MarketStreamHub.class);
+        @SuppressWarnings("unchecked")
+        Consumer<ExchangeGateway.MarketEvent>[] events = new Consumer[1];
+        @SuppressWarnings("unchecked")
+        Consumer<Boolean>[] health = new Consumer[1];
+        AutoCloseable subscription = mock(AutoCloseable.class);
+        doAnswer(invocation -> {
+            events[0] = invocation.getArgument(3);
+            health[0] = invocation.getArgument(4);
+            return subscription;
+        }).when(hub).subscribe(eq("TESTNET"), eq("BTCUSDT"), eq("15m"), any(), any());
+
+        DualHedgeSignalSession session = new DualHedgeSignalSession(new DualHedgeMarketDataSubscription(hub));
+        TestDualHedgeStrategyPlugin plugin = new TestDualHedgeStrategyPlugin();
+        StrategyRuntimeInstanceContext context = new StrategyRuntimeInstanceContext(122L, 222L, 322L);
+        context.registerEntryLease(new TestEntryLease());
+        List<DualHedgeSignalSession.EvaluatedSnapshot> received = new java.util.ArrayList<>();
+        session.start(plugin, context, "TESTNET", "BTCUSDT", Map.of(), received::add, ignored -> { });
+        health[0].accept(true);
+
+        session.stop(context);
+        assertTrue(context.canOpenEntries());
+        ExchangeGateway.Kline kline = new ExchangeGateway.Kline(KLINE_OPEN_TIME,
+            KLINE_OPEN_TIME.plusSeconds(15 * 60L), new BigDecimal("100"),
+            new BigDecimal("103"), new BigDecimal("99"), new BigDecimal("102"),
+            BigDecimal.ONE, false);
+        events[0].accept(new ExchangeGateway.MarketEvent("KLINE", "BTCUSDT", "15m",
+            null, kline, KLINE_OPEN_TIME, null, KLINE_OPEN_TIME, false));
+        events[0].accept(new ExchangeGateway.MarketEvent("MARK", "BTCUSDT", "15m",
+            new BigDecimal("102"), null, KLINE_OPEN_TIME.plusSeconds(2), null,
+            KLINE_OPEN_TIME.plusSeconds(2), false));
+        assertTrue(received.isEmpty());
+
+        context.close();
+        verify(subscription).close();
+    }
+
+    @Test
     void dualHedgePluginRejectsPublicSingleDirectionEntryAndExitPaths() {
         DualHedgeStrategyPlugin plugin = new TestDualHedgeStrategyPlugin();
         StrategyContext context = new StrategyContext("BTCUSDT", "LONG", BigDecimal.ONE,
