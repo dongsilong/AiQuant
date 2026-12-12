@@ -91,6 +91,7 @@ class StrategyPositionProjectionMySqlConcurrencyTest {
                         }
                         service.blockSiblingInstancesForStrategyFill(7L, "BTCUSDT",
                             LocalDateTime.of(2100, 1, 1, 0, 0), 1L);
+                        return null;
                     });
                     var second = pool.submit(() -> {
                         if (!start.await(5, TimeUnit.SECONDS)) {
@@ -98,6 +99,7 @@ class StrategyPositionProjectionMySqlConcurrencyTest {
                         }
                         service.blockSiblingInstancesForStrategyFill(7L, "BTCUSDT",
                             LocalDateTime.of(2100, 1, 1, 0, 0), 2L);
+                        return null;
                     });
                     start.countDown();
                     first.get(10, TimeUnit.SECONDS);
