@@ -176,6 +176,7 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
     public ExecutionResult openReserved(OpenPositionCommand command, org.dromara.quant.execution.domain.QuantExecutionRecord reservation,
                                         String claimToken) {
         if (command == null || reservation == null || reservation.getId() == null
+            || !sendsToExchange(command.runMode()) || command.computeEpoch() == null || command.computeEpoch() <= 0
             || !java.util.Objects.equals(command.credentialId(), reservation.getCredentialId())
             || !java.util.Objects.equals(command.strategyId(), reservation.getStrategyId())
             || !java.util.Objects.equals(command.strategyInstanceId(), reservation.getStrategyInstanceId())
@@ -266,7 +267,7 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
     }
 
     /**
-     * 执行减仓或全平流程.
+     * 执行减仓或全平流程。
      */
     @Override
     public ExecutionResult close(ClosePositionCommand command) {
