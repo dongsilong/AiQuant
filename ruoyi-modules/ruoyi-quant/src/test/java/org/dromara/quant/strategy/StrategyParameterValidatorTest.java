@@ -37,6 +37,20 @@ class StrategyParameterValidatorTest {
     }
 
     @Test
+    void validatesHighPrecisionDecimalStringsWithoutFloatingPointConversion() {
+        StrategyPlugin customPlugin = new SchemaOnlyPlugin(List.of(
+            new StrategyParameterDescriptor("ratio", "比例", "number", null,
+                true, new BigDecimal("0.10000000000000000000"),
+                new BigDecimal("0.20000000000000000000"), true, true, List.of(), null)
+        ));
+
+        assertDoesNotThrow(() -> StrategyParameterValidator.validate(customPlugin,
+            Map.of("ratio", "0.10000000000000000001")));
+        assertThrows(IllegalArgumentException.class, () -> StrategyParameterValidator.validate(customPlugin,
+            Map.of("ratio", "0.10000000000000000000")));
+    }
+
+    @Test
     void validatesGenericSchemaTypesRangesAndRequiredValues() {
         List<StrategyParameterDescriptor> descriptors = List.of(
             new StrategyParameterDescriptor("count", "数量", "number", BigDecimal.ONE,
