@@ -12,12 +12,15 @@ import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 import javax.sql.DataSource;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Proxy;
 import java.sql.DriverManager;
 import java.time.LocalDateTime;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -94,30 +97,58 @@ class StrategyPositionProjectionMySqlConcurrencyTest {
                 "the locking query must use uk_quant_strategy_instance");
 
             var mapper = mapper(dataSource);
-            var service = new StrategyPositionProjectionService(mapper,
-                mock(StrategyPositionRuntimeProjection.class), new DataSourceTransactionManager(dataSource));
             var pool = Executors.newFixedThreadPool(2);
             try {
                 for (int round = 0; round < 20; round++) {
                     jdbc.update("UPDATE quant_strategy_instance SET fill_projection_status='READY'");
-                    var start = new CountDownLatch(1);
+                    var firstLocked = new CountDownLatch(1);
+                    var secondAttempting = new CountDownLatch(1);
+                    var releaseFirst = new CountDownLatch(1);
+                    var lockCalls = new AtomicInteger();
+                    StrategyPositionProjectionMapper observedMapper = (StrategyPositionProjectionMapper) Proxy.newProxyInstance(
+                        StrategyPositionProjectionMapper.class.getClassLoader(), new Class<?>[]{StrategyPositionProjectionMapper.class},
+                        (proxy, method, args) -> {
+                            if (!method.getName().equals("lockInstancesForSymbol")) {
+                                return invokeMapper(mapper, method, args);
+                            }
+                            int invocation = lockCalls.incrementAndGet();
+                            if (invocation == 1) {
+                                Object result = invokeMapper(mapper, method, args);
+                                firstLocked.countDown();
+                                if (!releaseFirst.await(5, TimeUnit.SECONDS)) {
+                                    throw new IllegalStateException("Timed out holding first projection row locks");
+                                }
+                                return result;
+                            }
+                            if (invocation == 2) {
+                                secondAttempting.countDown();
+                            }
+                            return invokeMapper(mapper, method, args);
+                        });
+                    var service = new StrategyPositionProjectionService(observedMapper,
+                        mock(StrategyPositionRuntimeProjection.class), new DataSourceTransactionManager(dataSource));
                     var first = pool.submit(() -> {
-                        if (!start.await(5, TimeUnit.SECONDS)) {
-                            throw new IllegalStateException("Timed out waiting to start first projection");
-                        }
                         service.blockSiblingInstancesForStrategyFill(7L, "BTCUSDT",
                             LocalDateTime.of(2100, 1, 1, 0, 0), 1L);
                         return null;
                     });
+                    assertTrue(firstLocked.await(5, TimeUnit.SECONDS),
+                        "first transaction must acquire the eligible instance row locks");
                     var second = pool.submit(() -> {
-                        if (!start.await(5, TimeUnit.SECONDS)) {
-                            throw new IllegalStateException("Timed out waiting to start second projection");
-                        }
                         service.blockSiblingInstancesForStrategyFill(7L, "BTCUSDT",
                             LocalDateTime.of(2100, 1, 1, 0, 0), 2L);
                         return null;
                     });
-                    start.countDown();
+                    assertTrue(secondAttempting.await(5, TimeUnit.SECONDS),
+                        "second transaction must reach the same locking query");
+                    boolean secondWaitedOnMysqlLock;
+                    try {
+                        secondWaitedOnMysqlLock = awaitMysqlRowLockWait(jdbc, database);
+                    } finally {
+                        releaseFirst.countDown();
+                    }
+                    assertTrue(secondWaitedOnMysqlLock,
+                        "second transaction must be observed waiting on an InnoDB row lock");
                     first.get(10, TimeUnit.SECONDS);
                     second.get(10, TimeUnit.SECONDS);
 
@@ -136,6 +167,34 @@ class StrategyPositionProjectionMySqlConcurrencyTest {
                 statement.execute("DROP DATABASE " + database);
             }
         }
+    }
+
+    private static Object invokeMapper(StrategyPositionProjectionMapper mapper,
+                                       java.lang.reflect.Method method, Object[] args) throws Throwable {
+        try {
+            return method.invoke(mapper, args);
+        } catch (InvocationTargetException exception) {
+            throw exception.getCause();
+        }
+    }
+
+    private static boolean awaitMysqlRowLockWait(JdbcTemplate jdbc, String database) throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (System.nanoTime() < deadline) {
+            Integer waiting = jdbc.queryForObject("""
+                SELECT COUNT(*)
+                FROM performance_schema.data_lock_waits w
+                JOIN performance_schema.data_locks requested
+                  ON requested.ENGINE = w.ENGINE
+                 AND requested.ENGINE_LOCK_ID = w.REQUESTING_ENGINE_LOCK_ID
+                WHERE requested.OBJECT_SCHEMA = ?
+                """, Integer.class, database);
+            if (waiting != null && waiting > 0) {
+                return true;
+            }
+            Thread.sleep(10);
+        }
+        return false;
     }
 
     private static StrategyPositionProjectionMapper mapper(DataSource dataSource) throws Exception {
