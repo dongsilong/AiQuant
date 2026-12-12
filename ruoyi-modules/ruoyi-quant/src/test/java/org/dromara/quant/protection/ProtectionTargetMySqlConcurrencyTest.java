@@ -108,12 +108,13 @@ class ProtectionTargetMySqlConcurrencyTest {
             var staleOwner = first.acquire(1L, stalePosition, "HARD_STOP");
             jdbc.update("""
                 UPDATE quant_protection_target
-                SET current_order_id=501, lease_until=DATE_SUB(CURRENT_TIMESTAMP, INTERVAL 1 SECOND)
+                SET target_version=1,current_order_id=501,lease_until=DATE_SUB(CURRENT_TIMESTAMP, INTERVAL 1 SECOND)
                 WHERE target_key=?
                 """, targetKey(1L, stalePosition, "HARD_STOP"));
             var newOwner = second.acquire(1L, stalePosition, "HARD_STOP");
             var terminalOrder = new QuantProtectionOrder();
             terminalOrder.setId(501L);
+            terminalOrder.setTargetVersion(0L);
 
             assertThrows(IllegalStateException.class, () -> staleOwner.confirmed(terminalOrder, 1));
             assertThrows(IllegalStateException.class, () -> staleOwner.markOrderTerminal(terminalOrder));
