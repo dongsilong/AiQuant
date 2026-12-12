@@ -90,9 +90,15 @@ class QuantDecimalJsonContractTest {
     @DisplayName("超出 long 范围且回绕后落入安全范围的 BigInteger 仍输出字符串")
     void shouldSerializeBigIntegerWithoutLongOverflow() {
         String json = MAPPER.writeValueAsString(Map.of(
-            "value", new BigInteger("18446744073709551617")));
+            "value", new BigInteger("18446744073709551617"),
+            "negativeValue", new BigInteger("-18446744073709551617"),
+            "safeMaximum", new BigInteger("9007199254740991"),
+            "safeMinimum", new BigInteger("-9007199254740991")));
 
         assertTrue(json.contains("\"value\":\"18446744073709551617\""));
+        assertTrue(json.contains("\"negativeValue\":\"-18446744073709551617\""));
+        assertTrue(json.contains("\"safeMaximum\":9007199254740991"));
+        assertTrue(json.contains("\"safeMinimum\":-9007199254740991"));
     }
 
     @Test
