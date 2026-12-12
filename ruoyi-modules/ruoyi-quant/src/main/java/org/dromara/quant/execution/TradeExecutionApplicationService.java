@@ -261,6 +261,40 @@ public class TradeExecutionApplicationService {
     }
 
     /**
+     * 消费双向策略在轮次事务中领取的 OPEN RESERVED。price 使用轮次确认的共同参考价格。
+     */
+    public ExecutionResult openReservedByRuntime(QuantExecutionRecord reservation, String positionSide, String claimToken,
+                                                 BigDecimal price, Long credentialRuntimeVersion, Long computeEpoch,
+                                                 java.time.Instant eventTime) {
+        if (reservation == null || reservation.getId() == null || reservation.getCredentialId() == null
+            || reservation.getStrategyId() == null || reservation.getStrategyInstanceId() == null
+            || reservation.getSymbol() == null || reservation.getTargetQuantity() == null
+            || reservation.getTargetQuantity().signum() <= 0 || reservation.getIdempotencyKey() == null
+            || reservation.getClientOrderId() == null || reservation.getClientOrderId().isBlank()
+            || !"OPEN".equalsIgnoreCase(reservation.getOperationType())
+            || !"RESERVED".equalsIgnoreCase(reservation.getExecutionStatus())
+            || claimToken == null || !claimToken.equals(reservation.getClaimToken())
+            || !("LONG".equalsIgnoreCase(positionSide) || "SHORT".equalsIgnoreCase(positionSide))
+            || price == null || price.signum() <= 0 || computeEpoch == null || computeEpoch <= 0) {
+            throw new IllegalArgumentException("双向 OPEN 预留上下文不完整或方向、价格、COMPUTE epoch 无效");
+        }
+        QuantCredential credential = requireCredential(reservation.getCredentialId());
+        QuantSymbol symbolEntity = requireSymbol(reservation.getSymbol());
+        ExchangeGateway.Credential exchangeCredential = toCredential(credential);
+        String side = "LONG".equalsIgnoreCase(positionSide) ? "BUY" : "SELL";
+        QuantRiskConfig risk = riskMapper.selectOne(new LambdaQueryWrapper<QuantRiskConfig>()
+            .eq(QuantRiskConfig::getCredentialId, reservation.getCredentialId()));
+        OpenPositionCommand command = new OpenPositionCommand(credential.getId(), reservation.getStrategyId(),
+            reservation.getStrategyInstanceId(), exchangeCredential, reservation.getSymbol(), side, "MARKET",
+            reservation.getTargetQuantity(), null, positionSide.toUpperCase(java.util.Locale.ROOT),
+            reservation.getIdempotencyKey(), credential.getRunMode(), symbolRule(symbolEntity),
+            1, null, safety(credential, risk, true), reservation.getTargetQuantity().multiply(price),
+            eventTime == null ? null : eventTime.plusMillis(Math.max(1, properties.getMarket().getMaxEventAgeMillis())),
+            eventTime, credentialRuntimeVersion, computeEpoch);
+        return executionPort.openReserved(command, reservation, claimToken);
+    }
+
+    /**
      * 由策略 Runtime 发起统一开仓执行。
      */
     public ExecutionResult openByRuntime(Long credentialId, Long strategyId, Long strategyInstanceId, String symbol, String side, String positionSide, BigDecimal quantity,

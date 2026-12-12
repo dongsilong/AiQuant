@@ -169,6 +169,34 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
      */
     @Override
     public ExecutionResult open(OpenPositionCommand command) {
+        return open(command, null, null);
+    }
+
+    @Override
+    public ExecutionResult openReserved(OpenPositionCommand command, org.dromara.quant.execution.domain.QuantExecutionRecord reservation,
+                                        String claimToken) {
+        if (command == null || reservation == null || reservation.getId() == null
+            || !Objects.equals(command.credentialId(), reservation.getCredentialId())
+            || !Objects.equals(command.strategyId(), reservation.getStrategyId())
+            || !Objects.equals(command.strategyInstanceId(), reservation.getStrategyInstanceId())
+            || !Objects.equals(command.symbol(), reservation.getSymbol())
+            || !Objects.equals(command.idempotencyKey(), reservation.getIdempotencyKey())
+            || command.quantity() == null || reservation.getTargetQuantity() == null
+            || command.quantity().compareTo(reservation.getTargetQuantity()) != 0
+            || !"OPEN".equalsIgnoreCase(reservation.getOperationType())
+            || !"RESERVED".equalsIgnoreCase(reservation.getExecutionStatus())
+            || claimToken == null || !claimToken.equals(reservation.getClaimToken())
+            || reservation.getClientOrderId() == null || reservation.getClientOrderId().isBlank()
+            || !(("LONG".equalsIgnoreCase(command.positionSide()) && "BUY".equalsIgnoreCase(command.side()))
+                || ("SHORT".equalsIgnoreCase(command.positionSide()) && "SELL".equalsIgnoreCase(command.side())))) {
+            throw new IllegalArgumentException("双向 OPEN RESERVED 记录与开仓命令身份不匹配，拒绝执行");
+        }
+        return open(command, reservation, claimToken);
+    }
+
+    private ExecutionResult open(OpenPositionCommand command,
+                                 org.dromara.quant.execution.domain.QuantExecutionRecord reservedRecord,
+                                 String reservationClaimToken) {
         if (command.computeEpoch() != null && (command.computeEpoch() <= 0 || command.strategyId() == null
             || command.strategyInstanceId() == null)) {
             throw new IllegalArgumentException("双租约开仓命令缺少有效策略身份或 COMPUTE epoch");
@@ -205,7 +233,8 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
                 positionSide = prepared.get().positionMode().hedgeMode() ? ("BUY".equalsIgnoreCase(command.side()) ? "LONG" : "SHORT") : "BOTH";
             }
             return new ExchangeGateway.OrderRequest(command.credential(), command.symbol(), command.side(), command.type(), quantity, price, false, positionSide,
-                exchangeClientOrderId(command.idempotencyKey()), sendsToExchange(command.runMode()), command.validUntil());
+                reservedRecord == null ? exchangeClientOrderId(command.idempotencyKey()) : reservedRecord.getClientOrderId(),
+                sendsToExchange(command.runMode()), command.validUntil());
         }, command, () -> {
             if (!"LIVE".equalsIgnoreCase(command.runMode())) {
                 return null;
@@ -216,11 +245,11 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
             }
             prepared.set(token);
             return token;
-        });
+        }, reservedRecord, reservationClaimToken);
     }
 
     /**
-     * 执行减仓或全平流程。
+     * 执行减仓或全平流程.
      */
     @Override
     public ExecutionResult close(ClosePositionCommand command) {
@@ -409,14 +438,23 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
         requireIdempotency(idempotencyKey);
         QuantExecutionRecordReservation reservation;
         if (reservedRecord != null) {
-            if (!"CLOSE".equalsIgnoreCase(operationType) || !idempotencyKey.equals(reservedRecord.getIdempotencyKey())
-                || !credentialId.equals(reservedRecord.getCredentialId()) || !strategyId.equals(reservedRecord.getStrategyId())
-                || !strategyInstanceId.equals(reservedRecord.getStrategyInstanceId())
-                || !java.util.Objects.equals(positionId, reservedRecord.getPositionId())
-                || !java.util.Objects.equals(positionCycleKey, reservedRecord.getPositionCycleKey())
+            boolean closeReservationMatches = "CLOSE".equalsIgnoreCase(operationType)
+                && java.util.Objects.equals(positionId, reservedRecord.getPositionId())
+                && java.util.Objects.equals(positionCycleKey, reservedRecord.getPositionCycleKey());
+            boolean openReservationMatches = "OPEN".equalsIgnoreCase(operationType) && openCommand != null
+                && positionId == null && positionCycleKey == null && reservedRecord.getPositionId() == null
+                && reservedRecord.getPositionCycleKey() == null && reservedRecord.getTargetQuantity() != null
+                && openCommand.quantity() != null && reservedRecord.getTargetQuantity().compareTo(openCommand.quantity()) == 0
+                && java.util.Objects.equals(symbol, reservedRecord.getSymbol())
+                && reservedRecord.getClientOrderId() != null && !reservedRecord.getClientOrderId().isBlank();
+            if ((!closeReservationMatches && !openReservationMatches)
+                || !java.util.Objects.equals(idempotencyKey, reservedRecord.getIdempotencyKey())
+                || !java.util.Objects.equals(credentialId, reservedRecord.getCredentialId())
+                || !java.util.Objects.equals(strategyId, reservedRecord.getStrategyId())
+                || !java.util.Objects.equals(strategyInstanceId, reservedRecord.getStrategyInstanceId())
                 || !"RESERVED".equalsIgnoreCase(reservedRecord.getExecutionStatus())
                 || reservationClaimToken == null || !reservationClaimToken.equals(reservedRecord.getClaimToken())) {
-                throw new IllegalStateException("人工平仓预留命令上下文不匹配，拒绝执行");
+                throw new IllegalStateException("预留执行命令上下文不匹配，拒绝执行");
             }
             reservation = new QuantExecutionRecordReservation(reservedRecord, true, null);
         } else {
@@ -499,7 +537,7 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
             }
             if ("PAPER".equalsIgnoreCase(runMode)) {
                 if (reservedRecord != null) {
-                    promoteManualCloseBeforeDispatch(reservedRecord, reservationClaimToken);
+                    promoteReservedBeforeDispatch(operationType, reservedRecord, reservationClaimToken);
                 }
                 // PAPER 没有外部交易副作用；直接写入确定性的 FILLED 执行事实，避免“已保留保证金但进程崩溃”产生无法判定的本地订单。
                 exchangeResult = new ExchangeGateway.OrderResult(null, request.clientOrderId(), "FILLED");
@@ -602,7 +640,7 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
                     }
                 }
                 if (reservedRecord != null) {
-                    promoteManualCloseBeforeDispatch(reservedRecord, reservationClaimToken);
+                    promoteReservedBeforeDispatch(operationType, reservedRecord, reservationClaimToken);
                 }
                 exchangeAttempted = true;
                 long orderStarted = System.nanoTime();
@@ -657,7 +695,12 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
             recordDecision(operationType, credentialId, strategyId, strategyInstanceId, symbol, idempotencyKey, runMode, logStatus,
                 org.dromara.quant.decision.TradeDecisionLogService.safeReason(ex), logRequest, exchangeResult, ex == null ? null : "EXECUTION_FAILURE", null);
             if (exchangeResult == null && isDefinitelyNotSent(ex)) {
-                executionRecordService.failed(reservation.record(), ex.getMessage());
+                if (reservedRecord != null && "OPEN".equalsIgnoreCase(operationType)
+                    && "RESERVED".equalsIgnoreCase(reservedRecord.getExecutionStatus())) {
+                    executionRecordService.failReservedOpen(reservedRecord, reservationClaimToken, ex.getMessage());
+                } else {
+                    executionRecordService.failed(reservation.record(), ex.getMessage());
+                }
                 if (openCommand != null) {
                     openCapacityService.releaseFailed(credentialId, idempotencyKey);
                 }
@@ -665,7 +708,12 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
                 // 下单请求已经发往交易所但没有拿到确定响应，禁止标记 FAILED，避免后续重复下单。
                 executionRecordService.markUnknown(reservation.record(), ex.getMessage());
             } else if (exchangeResult == null) {
-                executionRecordService.failed(reservation.record(), ex.getMessage());
+                if (reservedRecord != null && "OPEN".equalsIgnoreCase(operationType)
+                    && "RESERVED".equalsIgnoreCase(reservedRecord.getExecutionStatus())) {
+                    executionRecordService.failReservedOpen(reservedRecord, reservationClaimToken, ex.getMessage());
+                } else {
+                    executionRecordService.failed(reservation.record(), ex.getMessage());
+                }
                 if (openCommand != null) {
                     openCapacityService.releaseFailed(credentialId, idempotencyKey);
                 }
@@ -674,12 +722,15 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
         }
     }
 
-    /**
-     * 在首次外部/本地成交副作用前，原子升级已领取的人工平仓预留。
-     */
-    private void promoteManualCloseBeforeDispatch(org.dromara.quant.execution.domain.QuantExecutionRecord record, String claimToken) {
-        if (!executionRecordService.promoteReservedManualClose(record, claimToken, java.time.LocalDateTime.now(java.time.ZoneOffset.UTC))) {
-            throw new IllegalStateException("人工平仓预留状态升级失败，禁止发送或结算订单");
+    /** 在首次外部副作用前升级已领取的 OPEN/CLOSE RESERVED。 */
+    private void promoteReservedBeforeDispatch(String operationType,
+                                               org.dromara.quant.execution.domain.QuantExecutionRecord record,
+                                               String claimToken) {
+        boolean promoted = "OPEN".equalsIgnoreCase(operationType)
+            ? executionRecordService.promoteReservedOpen(record, claimToken, java.time.LocalDateTime.now(java.time.ZoneOffset.UTC))
+            : executionRecordService.promoteReservedManualClose(record, claimToken, java.time.LocalDateTime.now(java.time.ZoneOffset.UTC));
+        if (!promoted) {
+            throw new IllegalStateException("预留执行记录状态升级失败，禁止发送或结算订单");
         }
     }
 

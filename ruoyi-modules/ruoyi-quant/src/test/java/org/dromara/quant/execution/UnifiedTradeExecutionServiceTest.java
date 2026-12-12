@@ -20,6 +20,34 @@ import static org.mockito.Mockito.*;
 @Tag("dev")
 class UnifiedTradeExecutionServiceTest {
     @Test
+    void openReservedRejectsClaimTokenMismatchBeforeExecution() {
+        var gateway = mock(ExchangeGateway.class);
+        var service = new UnifiedTradeExecutionService(gateway, mock(LiveTradingGate.class), mock(ExecutionRecordService.class),
+            mock(OrderLedgerService.class), mock(org.dromara.quant.risk.OpenCapacityService.class),
+            mock(org.dromara.quant.market.AccountPositionCache.class), balanceCache(), mock(TradingPreparationService.class));
+        var rule = new ExchangeGateway.SymbolRule("BTCUSDT", "USDT", 2, 0, new BigDecimal("0.01"), BigDecimal.ONE,
+            BigDecimal.ONE, BigDecimal.ONE, "TRADING");
+        var command = new OpenPositionCommand(1L, 2L, 3L, new ExchangeGateway.Credential("key", "secret", "HMAC", "TESTNET"),
+            "BTCUSDT", "BUY", "MARKET", BigDecimal.ONE, null, "LONG", "open-reserved", "TESTNET", rule,
+            10, "ISOLATED", null, BigDecimal.TEN, null, null, 7L, 5L);
+        var reservation = new QuantExecutionRecord();
+        reservation.setId(91L);
+        reservation.setCredentialId(1L);
+        reservation.setStrategyId(2L);
+        reservation.setStrategyInstanceId(3L);
+        reservation.setOperationType("OPEN");
+        reservation.setSymbol("BTCUSDT");
+        reservation.setTargetQuantity(BigDecimal.ONE);
+        reservation.setIdempotencyKey("open-reserved");
+        reservation.setClientOrderId("stored-client-id");
+        reservation.setExecutionStatus("RESERVED");
+        reservation.setClaimToken("expected-token");
+
+        assertThrows(IllegalArgumentException.class, () -> service.openReserved(command, reservation, "wrong-token"));
+        verify(gateway, never()).placeOrder(any());
+    }
+
+    @Test
     void finalLiveEntryFenceRequiresTheCapturedAccountLeaseEpoch() {
         var service = new UnifiedTradeExecutionService(mock(ExchangeGateway.class), mock(LiveTradingGate.class), mock(ExecutionRecordService.class),
             mock(OrderLedgerService.class), mock(org.dromara.quant.risk.OpenCapacityService.class), mock(org.dromara.quant.market.AccountPositionCache.class),

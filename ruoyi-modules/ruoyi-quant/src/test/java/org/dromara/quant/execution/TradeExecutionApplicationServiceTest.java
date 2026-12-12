@@ -29,6 +29,62 @@ import static org.mockito.Mockito.when;
 class TradeExecutionApplicationServiceTest {
 
     @Test
+    void reservedHedgeOpenBuildsCommandFromClaimedOpenReservation() throws Exception {
+        var constructor = TradeExecutionApplicationService.class.getConstructors()[0];
+        Object[] arguments = Arrays.stream(constructor.getParameterTypes())
+            .map(type -> type == QuantProperties.class ? new QuantProperties() : mock(type))
+            .toArray();
+        var service = (TradeExecutionApplicationService) constructor.newInstance(arguments);
+        var credentialMapper = (QuantCredentialMapper) ReflectionTestUtils.getField(service, "credentialMapper");
+        var symbolMapper = (QuantSymbolMapper) ReflectionTestUtils.getField(service, "symbolMapper");
+        var riskMapper = (QuantRiskConfigMapper) ReflectionTestUtils.getField(service, "riskMapper");
+        var executionPort = (TradeExecutionPort) ReflectionTestUtils.getField(service, "executionPort");
+        var credential = new QuantCredential();
+        credential.setId(3L);
+        credential.setRunMode("TESTNET");
+        credential.setCredentialRuntimeVersion(7L);
+        credential.setStatus("0");
+        credential.setTradePermission(true);
+        credential.setWithdrawalDisabled(true);
+        credential.setConnectionStatus("NORMAL");
+        when(credentialMapper.selectById(3L)).thenReturn(credential);
+        var symbol = new QuantSymbol();
+        symbol.setSymbol("BTCUSDT");
+        symbol.setPricePrecision(2);
+        symbol.setQuantityPrecision(3);
+        symbol.setStatus("0");
+        when(symbolMapper.selectOne(any())).thenReturn(symbol);
+        when(riskMapper.selectOne(any())).thenReturn(new QuantRiskConfig());
+        when(executionPort.openReserved(any(), any(), any())).thenReturn(new ExecutionResult(true, "NEW", 12L, "stored-open-client"));
+        var reservation = new QuantExecutionRecord();
+        reservation.setId(91L);
+        reservation.setCredentialId(3L);
+        reservation.setStrategyId(2L);
+        reservation.setStrategyInstanceId(1L);
+        reservation.setOperationType("OPEN");
+        reservation.setSymbol("BTCUSDT");
+        reservation.setTargetQuantity(new BigDecimal("0.25"));
+        reservation.setIdempotencyKey("hedge-open-long");
+        reservation.setClientOrderId("stored-open-client");
+        reservation.setExecutionStatus("RESERVED");
+        reservation.setClaimToken("claim-token");
+
+        service.openReservedByRuntime(reservation, "LONG", "claim-token", new BigDecimal("100"), 7L, 5L, null);
+
+        var captor = org.mockito.ArgumentCaptor.forClass(OpenPositionCommand.class);
+        verify(executionPort).openReserved(captor.capture(), org.mockito.ArgumentMatchers.same(reservation),
+            org.mockito.ArgumentMatchers.eq("claim-token"));
+        OpenPositionCommand command = captor.getValue();
+        assertEquals("BUY", command.side());
+        assertEquals("LONG", command.positionSide());
+        assertEquals(new BigDecimal("0.25"), command.quantity());
+        assertEquals(new BigDecimal("25.00"), command.notional());
+        assertEquals("hedge-open-long", command.idempotencyKey());
+        assertEquals(7L, command.credentialRuntimeVersion());
+        assertEquals(5L, command.computeEpoch());
+    }
+
+    @Test
     void dualHedgeCapacityPreparationUsesOneFreshEquityAndPositionSnapshotForBothLegs() throws Exception {
         var constructor = TradeExecutionApplicationService.class.getConstructors()[0];
         Object[] arguments = Arrays.stream(constructor.getParameterTypes())
