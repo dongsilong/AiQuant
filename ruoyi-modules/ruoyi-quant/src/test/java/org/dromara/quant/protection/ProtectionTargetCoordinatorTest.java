@@ -85,6 +85,22 @@ class ProtectionTargetCoordinatorTest {
     }
 
     @Test
+    void failedLeaseReleaseCanBeRetriedWithoutReleasingAnotherOwner() {
+        var f = fixture();
+        var lease = f.first.acquire(1L, f.position, "HARD_STOP");
+        String owner = f.jdbc.queryForObject("SELECT owner_token FROM quant_protection_target", String.class);
+        f.jdbc.execute("ALTER TABLE quant_protection_target ADD CONSTRAINT reject_lease_release CHECK (owner_token IS NOT NULL)");
+
+        assertThrows(RuntimeException.class, lease::close);
+        assertEquals(owner, f.jdbc.queryForObject("SELECT owner_token FROM quant_protection_target", String.class));
+
+        f.jdbc.execute("ALTER TABLE quant_protection_target DROP CONSTRAINT reject_lease_release");
+        lease.close();
+        assertNull(f.jdbc.queryForObject("SELECT owner_token FROM quant_protection_target", String.class));
+        assertNull(f.jdbc.queryForObject("SELECT lease_until FROM quant_protection_target", java.time.LocalDateTime.class));
+    }
+
+    @Test
     void definitelyNotSentRetryReusesTheSameTargetVersionAndIntent() {
         var f = fixture();
         try (var lease = f.first.acquire(1L, f.position, "STEP_TP")) {
