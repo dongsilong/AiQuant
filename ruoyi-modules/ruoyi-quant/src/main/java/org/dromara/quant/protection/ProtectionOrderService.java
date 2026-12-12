@@ -1889,12 +1889,19 @@ public class ProtectionOrderService {
                     local.getSymbol(), local.getProtectionType(), local.getClientOrderId(), credential.runMode(), actual.status());
                 throw new ProtectionExecutionPendingException();
             }
-            local.setStatus(actual.status());
+            QuantProtectionOrder terminalUpdate = new QuantProtectionOrder();
+            terminalUpdate.setStatus(actual.status());
+            terminalUpdate.setExchangeOrderId(actual.algoId());
             if (actual.executedQuantity() != null) {
-                local.setExecutedQuantity(actual.executedQuantity().max(local.getExecutedQuantity() == null ? BigDecimal.ZERO : local.getExecutedQuantity()));
+                terminalUpdate.setExecutedQuantity(actual.executedQuantity().max(local.getExecutedQuantity() == null ? BigDecimal.ZERO : local.getExecutedQuantity()));
             }
-            if (mapper.updateById(local) != 1) {
-                throw new IllegalStateException("保护单终态已确认但本地账本更新失败，保持派发占用");
+            if (updateMutableProtection(local, terminalUpdate) != 1) {
+                throw new IllegalStateException("保护单终态已确认但本地状态已被并发更新，保持派发占用");
+            }
+            local.setStatus(actual.status());
+            local.setExchangeOrderId(actual.algoId());
+            if (terminalUpdate.getExecutedQuantity() != null) {
+                local.setExecutedQuantity(terminalUpdate.getExecutedQuantity());
             }
             boolean terminalUnfilledStatus = Set.of("CANCELED", "EXPIRED", "REJECTED").contains(actual.status());
             String terminalIdentityMismatch = protectionIdentityMismatchReason(local, actual);
