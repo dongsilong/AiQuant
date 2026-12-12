@@ -32,7 +32,8 @@ public interface ProtectionTargetMapper {
                       @Param("quantity") BigDecimal quantity, @Param("triggerPrice") BigDecimal triggerPrice, @Param("orderType") String orderType,
                       @Param("pendingId") Long pendingId, @Param("previousId") Long previousId);
 
-    int confirmTarget(@Param("key") String key, @Param("owner") String owner, @Param("currentId") Long currentId, @Param("stepIndex") int stepIndex,
+    int confirmTarget(@Param("key") String key, @Param("owner") String owner, @Param("version") long version, @Param("currentId") Long currentId,
+                      @Param("stepIndex") int stepIndex,
                       @Param("confirmedStep") int confirmedStep, @Param("quantity") BigDecimal quantity, @Param("triggerPrice") BigDecimal triggerPrice,
                       @Param("orderType") String orderType);
 
