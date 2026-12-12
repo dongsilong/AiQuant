@@ -2164,9 +2164,10 @@ public class ProtectionOrderService {
         if (queryTimes != null) {
             queryTimes[1] += (System.nanoTime() - startedAt) / 1_000_000L;
         }
-        if (child != null && protectionJournal != null) {
-            protectionJournal.bindChild(credential, order, actual, child,
-                priorProtectionExecuted(order.getCredentialId(), order, actual.createTime()));
+        if (child != null && protectionJournal != null
+            && !protectionJournal.bindChild(credential, order, actual, child,
+                priorProtectionExecuted(order.getCredentialId(), order, actual.createTime()))) {
+            throw new IllegalStateException("保护子订单已核实，但无法可靠绑定到唯一策略持仓周期，保持恢复阻断");
         }
         if (child == null || child.executedQuantity() == null || !Set.of("FILLED", "CANCELED", "EXPIRED", "REJECTED").contains(child.status())) {
             throw new ProtectionExecutionPendingException();
