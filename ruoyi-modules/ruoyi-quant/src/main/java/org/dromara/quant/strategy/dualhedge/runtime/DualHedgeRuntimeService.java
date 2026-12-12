@@ -71,6 +71,8 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
     private final StrategyHedgeRoundService hedgeRoundService;
     private final StrategyMarketTelemetryPublisher slopeTelemetryHub;
 
+    private static final int LIFECYCLE_LOCK_STRIPE_COUNT = 64;
+    private final ReentrantLock[] lifecycleLocks = createLifecycleLocks();
     private final Map<Long, DualHedgeRuntime> runtimes = new ConcurrentHashMap<>();
     private final Map<Long, Long> nextLeaseAcquireDiagnosticLogAt = new ConcurrentHashMap<>();
     private final ExecutorService leaseRenewalExecutor = Executors.newVirtualThreadPerTaskExecutor();
@@ -79,9 +81,18 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
      * 由双开策略插件调用，维护双开策略自己的行情订阅和运行租约。
      */
     @Override
-    public synchronized boolean ensureRuntime(QuantStrategyInstance instance, QuantStrategy strategy,
-                                               Map<String, Object> params) {
-        return startOrRefreshRuntime(instance, strategy, params);
+    public boolean ensureRuntime(QuantStrategyInstance instance, QuantStrategy strategy,
+                                 Map<String, Object> params) {
+        if (instance == null || instance.getId() == null) {
+            return false;
+        }
+        ReentrantLock lifecycleLock = lifecycleLock(instance.getId());
+        lifecycleLock.lock();
+        try {
+            return startOrRefreshRuntime(instance, strategy, params);
+        } finally {
+            lifecycleLock.unlock();
+        }
     }
 
     @Override
@@ -573,22 +584,27 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
      */
     @Override
     public void retainOnly(Set<Long> activeInstanceIds) {
-        List<DualHedgeRuntime> closing = new ArrayList<>();
-        synchronized (this) {
-            for (Map.Entry<Long, DualHedgeRuntime> entry : runtimes.entrySet()) {
-                if (activeInstanceIds == null || !activeInstanceIds.contains(entry.getKey())) {
-                    DualHedgeRuntime runtime = entry.getValue();
-                    if (runtimes.remove(entry.getKey(), runtime)) {
-                        runtime.closed = true;
-                        log.warn("双开策略Runtime被监督器释放订阅 instanceId={} credentialId={} symbol={} activeInstanceCount={} reason=NOT_IN_ACTIVE_SET",
-                            runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(),
-                            activeInstanceIds == null ? 0 : activeInstanceIds.size());
-                        closing.add(runtime);
+        lockAllLifecycleStripes();
+        try {
+            List<DualHedgeRuntime> closing = new ArrayList<>();
+            synchronized (this) {
+                for (Map.Entry<Long, DualHedgeRuntime> entry : runtimes.entrySet()) {
+                    if (activeInstanceIds == null || !activeInstanceIds.contains(entry.getKey())) {
+                        DualHedgeRuntime runtime = entry.getValue();
+                        if (runtimes.remove(entry.getKey(), runtime)) {
+                            runtime.closed = true;
+                            log.warn("双开策略Runtime被监督器释放订阅 instanceId={} credentialId={} symbol={} activeInstanceCount={} reason=NOT_IN_ACTIVE_SET",
+                                runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(),
+                                activeInstanceIds == null ? 0 : activeInstanceIds.size());
+                            closing.add(runtime);
+                        }
                     }
                 }
             }
+            closing.forEach(this::closeRuntime);
+        } finally {
+            unlockAllLifecycleStripes();
         }
-        closing.forEach(this::closeRuntime);
     }
 
     @Override
@@ -600,18 +616,24 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
         if (instanceId == null) {
             return;
         }
-        DualHedgeRuntime runtime;
-        synchronized (this) {
-            runtime = runtimes.remove(instanceId);
-            if (runtime != null) {
-                runtime.closed = true;
+        ReentrantLock lifecycleLock = lifecycleLock(instanceId);
+        lifecycleLock.lock();
+        try {
+            DualHedgeRuntime runtime;
+            synchronized (this) {
+                runtime = runtimes.remove(instanceId);
+                if (runtime != null) {
+                    runtime.closed = true;
+                }
             }
+            if (runtime != null) {
+                log.warn("双开策略Runtime停止并释放订阅 instanceId={} credentialId={} symbol={} reason={}",
+                    runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), reason);
+            }
+            closeRuntime(runtime);
+        } finally {
+            lifecycleLock.unlock();
         }
-        if (runtime != null) {
-            log.warn("双开策略Runtime停止并释放订阅 instanceId={} credentialId={} symbol={} reason={}",
-                runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), reason);
-        }
-        closeRuntime(runtime);
     }
 
     @Override
@@ -742,13 +764,42 @@ public class DualHedgeRuntimeService implements DualHedgeRuntimePort {
 
     @Override
     public void stopAll() {
-        List<DualHedgeRuntime> closing;
-        synchronized (this) {
-            closing = new ArrayList<>(runtimes.values());
-            runtimes.clear();
-            closing.forEach(runtime -> runtime.closed = true);
+        lockAllLifecycleStripes();
+        try {
+            List<DualHedgeRuntime> closing;
+            synchronized (this) {
+                closing = new ArrayList<>(runtimes.values());
+                runtimes.clear();
+                closing.forEach(runtime -> runtime.closed = true);
+            }
+            closing.forEach(this::closeRuntime);
+        } finally {
+            unlockAllLifecycleStripes();
         }
-        closing.forEach(this::closeRuntime);
+    }
+
+    private static ReentrantLock[] createLifecycleLocks() {
+        ReentrantLock[] locks = new ReentrantLock[LIFECYCLE_LOCK_STRIPE_COUNT];
+        for (int i = 0; i < locks.length; i++) {
+            locks[i] = new ReentrantLock();
+        }
+        return locks;
+    }
+
+    private ReentrantLock lifecycleLock(Long instanceId) {
+        return lifecycleLocks[Math.floorMod(Long.hashCode(instanceId), lifecycleLocks.length)];
+    }
+
+    private void lockAllLifecycleStripes() {
+        for (ReentrantLock lock : lifecycleLocks) {
+            lock.lock();
+        }
+    }
+
+    private void unlockAllLifecycleStripes() {
+        for (int i = lifecycleLocks.length - 1; i >= 0; i--) {
+            lifecycleLocks[i].unlock();
+        }
     }
 
     private void closeRuntime(DualHedgeRuntime runtime) {
