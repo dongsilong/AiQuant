@@ -225,33 +225,64 @@ class QuantStrategyHedgeRoundServiceTest {
     }
 
     @Test
-    void attachesExchangeOrderToExactLongOrShortLegIdentity() {
-        when(mapper.attachLongExecutionOrder(eq(9L), eq(101L), eq("DHL-key"), eq("DHL-client"), eq(4), any()))
+    void attachesExchangeOrderToExactLongOrShortLegUsingLatestLockedVersion() {
+        var round = validRound();
+        round.setId(9L);
+        round.setVersion(7);
+        round.setLongIdempotencyKey("DHL-key");
+        round.setLongClientOrderId("DHL-client");
+        round.setLongLegStatus("DISPATCHING");
+        when(mapper.findByIdForUpdate(9L)).thenReturn(round);
+        when(mapper.attachLongExecutionOrder(eq(9L), eq(101L), eq("DHL-key"), eq("DHL-client"), eq(7), any()))
             .thenReturn(1);
-        service.attachExecutionOrder(9L, "LONG", 101L, "DHL-key", "DHL-client", 4);
-        verify(mapper).attachLongExecutionOrder(eq(9L), eq(101L), eq("DHL-key"), eq("DHL-client"), eq(4), any());
+
+        service.attachExecutionOrder(9L, "LONG", 101L, "DHL-key", "DHL-client");
+
+        verify(mapper).findByIdForUpdate(9L);
+        verify(mapper).attachLongExecutionOrder(eq(9L), eq(101L), eq("DHL-key"), eq("DHL-client"), eq(7), any());
         verify(mapper, never()).attachShortExecutionOrder(anyLong(), anyLong(), anyString(), anyString(), anyInt(), any());
 
         reset(mapper);
-        when(mapper.attachShortExecutionOrder(eq(9L), eq(102L), eq("DHS-key"), eq("DHS-client"), eq(5), any()))
+        round.setVersion(8);
+        round.setShortIdempotencyKey("DHS-key");
+        round.setShortClientOrderId("DHS-client");
+        round.setShortLegStatus("ACCEPTED");
+        when(mapper.findByIdForUpdate(9L)).thenReturn(round);
+        when(mapper.attachShortExecutionOrder(eq(9L), eq(102L), eq("DHS-key"), eq("DHS-client"), eq(8), any()))
             .thenReturn(1);
-        service.attachExecutionOrder(9L, "SHORT", 102L, "DHS-key", "DHS-client", 5);
-        verify(mapper).attachShortExecutionOrder(eq(9L), eq(102L), eq("DHS-key"), eq("DHS-client"), eq(5), any());
+
+        service.attachExecutionOrder(9L, "SHORT", 102L, "DHS-key", "DHS-client");
+
+        verify(mapper).findByIdForUpdate(9L);
+        verify(mapper).attachShortExecutionOrder(eq(9L), eq(102L), eq("DHS-key"), eq("DHS-client"), eq(8), any());
         verify(mapper, never()).attachLongExecutionOrder(anyLong(), anyLong(), anyString(), anyString(), anyInt(), any());
     }
 
     @Test
-    void invalidOrderIdentityAndConcurrentOrderAssociationFailClosed() {
+    void invalidOrMismatchedOrderIdentityAndConcurrentAssociationFailClosed() {
         assertThrows(IllegalArgumentException.class,
-            () -> service.attachExecutionOrder(9L, "BOTH", 101L, "key", "client", 4));
+            () -> service.attachExecutionOrder(9L, "BOTH", 101L, "key", "client"));
         assertThrows(IllegalArgumentException.class,
-            () -> service.attachExecutionOrder(9L, "LONG", 0L, "key", "client", 4));
+            () -> service.attachExecutionOrder(9L, "LONG", 0L, "key", "client"));
         verifyNoInteractions(mapper);
 
+        var round = validRound();
+        round.setId(9L);
+        round.setVersion(4);
+        round.setLongIdempotencyKey("other-key");
+        round.setLongClientOrderId("other-client");
+        round.setLongLegStatus("DISPATCHING");
+        when(mapper.findByIdForUpdate(9L)).thenReturn(round);
+        assertThrows(QuantStrategyHedgeRoundService.RoundConflictException.class,
+            () -> service.attachExecutionOrder(9L, "LONG", 101L, "key", "client"));
+        verify(mapper, never()).attachLongExecutionOrder(anyLong(), anyLong(), anyString(), anyString(), anyInt(), any());
+
+        round.setLongIdempotencyKey("key");
+        round.setLongClientOrderId("client");
         when(mapper.attachLongExecutionOrder(eq(9L), eq(101L), eq("key"), eq("client"), eq(4), any()))
             .thenReturn(0);
         assertThrows(QuantStrategyHedgeRoundService.RoundConflictException.class,
-            () -> service.attachExecutionOrder(9L, "LONG", 101L, "key", "client", 4));
+            () -> service.attachExecutionOrder(9L, "LONG", 101L, "key", "client"));
     }
 
     @Test
