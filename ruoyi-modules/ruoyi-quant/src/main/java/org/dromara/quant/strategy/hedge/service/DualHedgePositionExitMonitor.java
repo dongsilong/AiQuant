@@ -69,9 +69,18 @@ public class DualHedgePositionExitMonitor {
             }
             maximum = state.getMaximumReturnRate();
         }
+        boolean firstTakeProfitTriggered = Boolean.TRUE.equals(state.getFirstTakeProfitTriggered());
+        BigDecimal remainingFirstTakeProfitQty = state.getFirstTakeProfitTargetQty();
+        if (!firstTakeProfitTriggered && remainingFirstTakeProfitQty != null) {
+            BigDecimal executed = state.getFirstTakeProfitExecutedQty() == null
+                ? BigDecimal.ZERO : state.getFirstTakeProfitExecutedQty();
+            remainingFirstTakeProfitQty = remainingFirstTakeProfitQty.subtract(executed);
+            if (remainingFirstTakeProfitQty.signum() <= 0) {
+                return;
+            }
+        }
         DualHedgeExitEvaluator.Decision decision = exitEvaluator.evaluate(
-            roi, maximum, Boolean.TRUE.equals(state.getFirstTakeProfitTriggered()),
-            state.getPositionQty(), state.getFirstTakeProfitTargetQty());
+            roi, maximum, firstTakeProfitTriggered, state.getPositionQty(), remainingFirstTakeProfitQty);
         if (decision.action() == DualHedgeExitEvaluator.Action.NONE) {
             return;
         }
