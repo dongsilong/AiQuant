@@ -7,7 +7,7 @@ import org.dromara.quant.credential.mapper.QuantCredentialMapper;
 import org.dromara.quant.execution.ExecutionRecordService;
 import org.dromara.quant.execution.TradeExecutionApplicationService;
 import org.dromara.quant.execution.domain.QuantExecutionRecord;
-import org.dromara.quant.market.AccountPositionCache;
+import org.dromara.quant.exchange.AccountPositionSnapshotQuery;
 import org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService;
 import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
 import org.dromara.quant.runtime.service.StrategyPositionStateService;
@@ -39,7 +39,7 @@ public class DualHedgeCloseReservationConsumer {
     private final QuantStrategyHedgeRoundService roundService;
     private final StrategyPositionStateService positionStateService;
     private final QuantCredentialMapper credentialMapper;
-    private final AccountPositionCache positionCache;
+    private final AccountPositionSnapshotQuery positionSnapshotQuery;
     private final StrategyRuntimeLeaseService leaseService;
     private final TradeExecutionApplicationService executionService;
 
@@ -111,7 +111,7 @@ public class DualHedgeCloseReservationConsumer {
                     continue;
                 }
                 List<org.dromara.quant.exchange.ExchangeGateway.PositionSnapshot> positions =
-                    positionCache.requirePositions(record.getCredentialId());
+                    positionSnapshotQuery.query(record.getCredentialId(), executionService.toCredential(credential));
                 List<org.dromara.quant.exchange.ExchangeGateway.PositionSnapshot> matches = positions.stream()
                     .filter(position -> record.getSymbol().equalsIgnoreCase(position.symbol())
                         && claimed.legKey().equalsIgnoreCase(position.side())
