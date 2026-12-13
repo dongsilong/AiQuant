@@ -66,7 +66,7 @@ class StrategyPositionPerformanceHttpIntegrationTest {
     private static final String CLIENT_ID = "quant-http-integration-test";
 
     @Autowired
-    private org.springframework.boot.web.server.WebServerApplicationContext webServerContext;
+    private org.springframework.boot.web.context.WebServerApplicationContext webServerContext;
 
     @Autowired
     private QuantCredentialMapper credentialMapper;
