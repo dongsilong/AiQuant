@@ -4010,12 +4010,15 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             runtime.entryRetryGate.reset();
             entryGuardService.bindOrder(runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(),
                 dispatch.klineOpenTime(), executionResult.orderId());
+            LocalDateTime lastSignalAt = LocalDateTime.now();
             synchronized (runtime) {
                 dispatch.state().setPendingOrderId(executionResult.orderId());
                 dispatch.state().setPendingClientOrderId(executionResult.clientOrderId());
-                runtime.instance.setLastSignalAt(LocalDateTime.now());
-                instanceMapper.updateById(runtime.instance);
+                runtime.instance.setLastSignalAt(lastSignalAt);
             }
+            instanceMapper.update(null, new LambdaUpdateWrapper<QuantStrategyInstance>()
+                .eq(QuantStrategyInstance::getId, runtime.instance.getId())
+                .set(QuantStrategyInstance::getLastSignalAt, lastSignalAt));
             return outcome;
         } catch (RuntimeException ex) {
             return new OpenRequestOutcome(executionResult, outcome.marginReserved(), ex);
