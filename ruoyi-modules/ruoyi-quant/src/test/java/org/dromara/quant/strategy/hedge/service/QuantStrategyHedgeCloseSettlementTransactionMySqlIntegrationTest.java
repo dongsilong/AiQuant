@@ -57,6 +57,7 @@ class QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest {
     private DataSource dataSource;
     private QuantStrategyHedgeCloseFactVerifier verifier;
     private StrategyPositionStateService positions;
+    private ExecutionRecordService executions;
     private QuantStrategyHedgeRoundService rounds;
     private QuantStrategyHedgeCloseSettlementCoordinator coordinator;
     private QuantStrategyHedgeCloseSettlementCoordinator realVerifierCoordinator;
@@ -94,8 +95,10 @@ class QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest {
             INSERT INTO quant_strategy_hedge_round
                 (id, hedge_round_key, strategy_id, instance_id, credential_id, symbol,
                  entry_kline_open_time, status, entry_equity_snapshot, long_leg_status,
-                 short_leg_status, long_position_id, short_position_id, created_at, updated_at, version)
+                 short_leg_status, long_position_id, short_position_id, long_idempotency_key,
+                 long_client_order_id, created_at, updated_at, version)
             VALUES (?, ?, ?, ?, ?, ?, ?, 'CLOSING', 1000, 'CLOSING', 'OPEN', ?, ?,
+                    'close-key-transaction', 'close-client-transaction',
                     UTC_TIMESTAMP(3), UTC_TIMESTAMP(3), 4)
             """, ROUND_ID, "99887766-5544-3328-2182-000000000002", STRATEGY_ID,
             INSTANCE_ID, CREDENTIAL_ID, SYMBOL, LocalDateTime.of(2026, 12, 10, 8, 0), POSITION_ID, SHORT_POSITION_ID);
@@ -145,9 +148,10 @@ class QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest {
         rounds = new QuantStrategyHedgeRoundService(roundMapper);
         var fillSyncCursor = mock(StrategyFillSyncCursorService.class);
         when(fillSyncCursor.isCompleteThrough(anyLong(), anyString(), any())).thenReturn(true);
+        executions = new ExecutionRecordService(sqlSessionTemplate.getMapper(QuantExecutionRecordMapper.class));
         var realVerifier = new QuantStrategyHedgeCloseFactVerifier(
             roundMapper, positions,
-            new ExecutionRecordService(sqlSessionTemplate.getMapper(QuantExecutionRecordMapper.class)),
+            executions,
             sqlSessionTemplate.getMapper(QuantOrderMapper.class),
             sqlSessionTemplate.getMapper(StrategyOrderIntentMapper.class),
             sqlSessionTemplate.getMapper(StrategyFillAllocationMapper.class),
@@ -155,14 +159,14 @@ class QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest {
             fillSyncCursor);
         orderIntents = sqlSessionTemplate.getMapper(StrategyOrderIntentMapper.class);
 
-        var target = new QuantStrategyHedgeCloseSettlementCoordinator(verifier, positions, rounds);
+        var target = new QuantStrategyHedgeCloseSettlementCoordinator(verifier, executions, positions, rounds);
         var proxyFactory = new ProxyFactory(target);
         proxyFactory.setProxyTargetClass(true);
         proxyFactory.addAdvice(new TransactionInterceptor(
             new DataSourceTransactionManager(dataSource), new AnnotationTransactionAttributeSource()));
         coordinator = (QuantStrategyHedgeCloseSettlementCoordinator) proxyFactory.getProxy();
 
-        var realTarget = new QuantStrategyHedgeCloseSettlementCoordinator(realVerifier, positions, rounds);
+        var realTarget = new QuantStrategyHedgeCloseSettlementCoordinator(realVerifier, executions, positions, rounds);
         var realProxyFactory = new ProxyFactory(realTarget);
         realProxyFactory.setProxyTargetClass(true);
         realProxyFactory.addAdvice(new TransactionInterceptor(
@@ -175,6 +179,31 @@ class QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest {
         deleteVerifierFacts();
         jdbc.update("DELETE FROM quant_strategy_position_state WHERE id IN (?, ?)", POSITION_STATE_ID, SHORT_POSITION_STATE_ID);
         jdbc.update("DELETE FROM quant_strategy_hedge_round WHERE id=?", ROUND_ID);
+    }
+
+    @Test
+    void definitelyFailedCloseRestoresPositionAndRoundAtomicallyAndIsIdempotent() {
+        jdbc.update("""
+            INSERT INTO quant_execution_record
+                (id, credential_id, strategy_id, strategy_instance_id, position_id,
+                 position_cycle_key, operation_type, symbol, target_quantity,
+                 idempotency_key, client_order_id, execution_status,
+                 exchange_order_id, exchange_order_status, paper_settled, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, 'CLOSE', ?, 5,
+                    'close-key-transaction', 'close-client-transaction', 'FAILED',
+                    NULL, NULL, '0', UTC_TIMESTAMP(3), UTC_TIMESTAMP(3))
+            """, EXECUTION_ID, CREDENTIAL_ID, STRATEGY_ID, INSTANCE_ID, POSITION_ID,
+            "cycle-close-transaction", SYMBOL);
+
+        assertTrue(coordinator.recoverDefinitelyFailed(ROUND_ID, "LONG"));
+
+        assertPositionState("OPEN", new BigDecimal("10"));
+        assertRoundState("OPEN", "OPEN", 5);
+        assertFalse(coordinator.recoverDefinitelyFailed(ROUND_ID, "LONG"));
+        assertPositionState("OPEN", new BigDecimal("10"));
+        assertRoundState("OPEN", "OPEN", 5);
+        assertEquals("FAILED", jdbc.queryForObject(
+            "SELECT execution_status FROM quant_execution_record WHERE id=?", String.class, EXECUTION_ID));
     }
 
     @Test
