@@ -801,10 +801,7 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
         if (guard == null) {
             throw new IllegalStateException("LIVE 策略平仓缺少持仓归属验证器");
         }
-        String positionSide = request.positionSide();
-        String legKey = positionId == null || "BOTH".equalsIgnoreCase(positionSide)
-            ? "SINGLE" : positionSide.toUpperCase(java.util.Locale.ROOT);
-        guard.requireOwnedClose(credentialId, strategyId, instanceId, symbol, legKey, positionId,
+        guard.requireOwnedClose(credentialId, strategyId, instanceId, symbol, positionId,
             positionCycleKey, request.side(), request.quantity(), idempotencyKey);
     }
 
