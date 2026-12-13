@@ -29,7 +29,8 @@ class UnifiedTradeExecutionServiceTest {
             BigDecimal.ONE, BigDecimal.ONE, "TRADING");
         var command = new OpenPositionCommand(1L, 2L, 3L, new ExchangeGateway.Credential("key", "secret", "HMAC", "TESTNET"),
             "BTCUSDT", "BUY", "MARKET", BigDecimal.ONE, null, "LONG", "open-reserved", "TESTNET", rule,
-            10, "ISOLATED", null, BigDecimal.TEN, null, null, 7L, 5L);
+            10, "ISOLATED", null, BigDecimal.TEN, null, null, 7L, 5L,
+            new OpenPositionCommand.ExecutionRuleSnapshot(BigDecimal.ONE, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ONE));
         var reservation = new QuantExecutionRecord();
         reservation.setId(91L);
         reservation.setCredentialId(1L);
@@ -58,7 +59,8 @@ class UnifiedTradeExecutionServiceTest {
             BigDecimal.ONE, BigDecimal.ONE, "TRADING");
         var command = new OpenPositionCommand(1L, 2L, 3L, new ExchangeGateway.Credential("key", "secret", "HMAC", "TESTNET"),
             "BTCUSDT", "BUY", "MARKET", BigDecimal.ONE, null, "LONG", "open-reserved-db-change", "TESTNET", rule,
-            10, "ISOLATED", null, BigDecimal.TEN, null, null, 7L, 5L);
+            10, "ISOLATED", null, BigDecimal.TEN, null, null, 7L, 5L,
+            new OpenPositionCommand.ExecutionRuleSnapshot(BigDecimal.ONE, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ONE));
         var reservation = new QuantExecutionRecord();
         reservation.setId(92L);
         reservation.setCredentialId(1L);
