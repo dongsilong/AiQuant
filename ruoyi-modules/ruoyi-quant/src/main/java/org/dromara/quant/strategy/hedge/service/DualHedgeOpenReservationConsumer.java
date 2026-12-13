@@ -71,9 +71,9 @@ public class DualHedgeOpenReservationConsumer {
         FrozenExecutionSnapshot frozen = readFrozenSnapshot(round);
         if (round.getReferencePrice() == null || round.getReferencePrice().signum() <= 0
             || round.getLeverage() == null || round.getLeverage() <= 0
-            || !frozen.rule().matches(preparation.rule())
+            || preparation.rule() == null || !frozen.rule().matches(preparation.rule())
             || preparation.positionMode() == null || !preparation.positionMode().hedgeMode()
-            || preparation.rule() == null || !round.getSymbol().equalsIgnoreCase(preparation.rule().symbol())
+            || !round.getSymbol().equalsIgnoreCase(preparation.rule().symbol())
             || !"TRADING".equalsIgnoreCase(preparation.rule().status())) {
             throw new IllegalStateException("双向开仓冻结规则、杠杆、价格或 Hedge Mode 已变化，拒绝派发");
         }
@@ -98,6 +98,11 @@ public class DualHedgeOpenReservationConsumer {
                 || maxSnapshotSkew <= 0 || snapshotSkew > maxSnapshotSkew) {
                 throw new IllegalStateException("双向开仓账户余额或持仓快照不可信，拒绝预留");
             }
+            context.requireCurrentEntryLease();
+            if (context.requireCurrentComputeEpoch() != computeEpoch) {
+                throw new IllegalStateException("双向开仓 COMPUTE epoch 已变化，拒绝预留");
+            }
+            requireDispatchCredential(round, expectedCredentialRuntimeVersion);
             openingCoordinator.reserveAndBeginDispatch(round.getId(), round.getVersion(),
                 longCommand, quantity.multiply(round.getReferencePrice()),
                 shortCommand, quantity.multiply(round.getReferencePrice()),
@@ -109,15 +114,15 @@ public class DualHedgeOpenReservationConsumer {
         }
 
         dispatchLeg(round, context, expectedCredentialRuntimeVersion, computeEpoch, frozen,
-            "LONG", "BUY", round.getLongIdempotencyKey());
+            "LONG", round.getLongIdempotencyKey());
         dispatchLeg(round, context, expectedCredentialRuntimeVersion, computeEpoch, frozen,
-            "SHORT", "SELL", round.getShortIdempotencyKey());
+            "SHORT", round.getShortIdempotencyKey());
     }
 
     private void dispatchLeg(QuantStrategyHedgeRound round, StrategyRuntimeInstanceContext context,
                              Long expectedCredentialRuntimeVersion, long computeEpoch,
                              FrozenExecutionSnapshot frozen, String positionSide,
-                             String side, String idempotencyKey) {
+                             String idempotencyKey) {
         String legStatus = "LONG".equals(positionSide) ? round.getLongLegStatus() : round.getShortLegStatus();
         if (!"DISPATCHING".equals(legStatus)) {
             return;
@@ -128,19 +133,30 @@ public class DualHedgeOpenReservationConsumer {
             if (currentEpoch != computeEpoch) {
                 throw new IllegalStateException("双向开仓 COMPUTE epoch 已变化，拒绝派发");
             }
-            QuantCredential credential = requireDispatchCredential(round, expectedCredentialRuntimeVersion);
+            requireDispatchCredential(round, expectedCredentialRuntimeVersion);
             var claimed = openingCoordinator.claimReservedOpenForDispatch(
                 round.getCredentialId(), round.getStrategyId(), round.getInstanceId(),
                 round.getSymbol(), idempotencyKey, idempotencyKey);
-            if (!positionSide.equals(claimed.positionSide())
-                || claimed.reservation().getTargetQuantity() == null
-                || claimed.reservation().getTargetQuantity().compareTo(frozen.quantityPerLeg()) != 0) {
-                throw new IllegalStateException("OPEN 预留腿方向或冻结数量与轮次不匹配");
+            var reservation = claimed == null ? null : claimed.reservation();
+            if (reservation == null || !positionSide.equals(claimed.positionSide())
+                || claimed.claimToken() == null || claimed.claimToken().isBlank()
+                || !claimed.claimToken().equals(reservation.getClaimToken())
+                || !Objects.equals(round.getCredentialId(), reservation.getCredentialId())
+                || !Objects.equals(round.getStrategyId(), reservation.getStrategyId())
+                || !Objects.equals(round.getInstanceId(), reservation.getStrategyInstanceId())
+                || !Objects.equals(round.getSymbol(), reservation.getSymbol())
+                || !Objects.equals(idempotencyKey, reservation.getIdempotencyKey())
+                || !Objects.equals(idempotencyKey, reservation.getClientOrderId())
+                || !"OPEN".equalsIgnoreCase(reservation.getOperationType())
+                || !"RESERVED".equalsIgnoreCase(reservation.getExecutionStatus())
+                || reservation.getTargetQuantity() == null
+                || reservation.getTargetQuantity().compareTo(frozen.quantityPerLeg()) != 0) {
+                throw new IllegalStateException("OPEN 预留腿方向、领取令牌或冻结身份不匹配");
             }
             Instant eventTime = round.getSignalEventTime() == null
                 ? null : round.getSignalEventTime().toInstant(ZoneOffset.UTC);
             ExecutionResult result = executionService.openReservedByRuntime(
-                claimed.reservation(), positionSide, claimed.claimToken(), round.getReferencePrice(),
+                reservation, positionSide, claimed.claimToken(), round.getReferencePrice(),
                 round.getLeverage(), frozen.marginMode(), expectedCredentialRuntimeVersion,
                 computeEpoch, eventTime, frozen.rule());
             if (result == null || !result.accepted()) {
