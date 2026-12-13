@@ -439,6 +439,32 @@ public class StrategyPositionStateService {
     }
 
     /**
+     * 只在公共执行账本已原子转为 FAILED 后，清理双腿开仓未发送时建立的 OPEN_PENDING。
+     * 必须匹配腿、幂等键、客户端订单号和未生成交易所持仓的完整状态。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void failUnexecutedHedgeLegOpen(Long instanceId, String legKey,
+                                           String idempotencyKey, String clientOrderId) {
+        String normalizedLegKey = normalizeLegKey(legKey);
+        if (instanceId == null || !("LONG".equals(normalizedLegKey) || "SHORT".equals(normalizedLegKey))
+            || idempotencyKey == null || idempotencyKey.isBlank()
+            || clientOrderId == null || clientOrderId.isBlank()) {
+            throw new IllegalArgumentException("双腿未发送开仓清理身份无效");
+        }
+        QuantStrategyPositionState state = findByInstanceForUpdate(instanceId, normalizedLegKey);
+        if (state == null || !"OPEN_PENDING".equals(state.getStatus())
+            || !"OPEN".equals(state.getPendingAction())
+            || !idempotencyKey.equals(state.getPendingIdempotencyKey())
+            || !clientOrderId.equals(state.getPendingClientOrderId())
+            || state.getPositionId() != null || state.getPendingOrderId() != null
+            || state.getPositionCycleKey() == null || state.getPositionCycleKey().isBlank()
+            || state.getPositionQty() == null || state.getPositionQty().signum() <= 0) {
+            throw new IllegalStateException("双腿待确认持仓不再是精确的未发送 OPEN_PENDING，拒绝清理");
+        }
+        markClosedClearingOtherRecovery(state);
+    }
+
+    /**
      * 保存或更新策略运行状态。
      */
     @Transactional(rollbackFor = Exception.class)
