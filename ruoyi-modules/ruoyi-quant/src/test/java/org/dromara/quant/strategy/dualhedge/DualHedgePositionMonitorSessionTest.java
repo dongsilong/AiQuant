@@ -10,7 +10,7 @@ import static org.mockito.Mockito.*;
 class DualHedgePositionMonitorSessionTest {
 
     @Test
-    void subscribesBeforeAnyPositionExistsSoLaterEntriesAreAlsoMonitored() {
+    void startsDedicatedMarkSubscriptionForAnExistingManagedRuntime() {
         DualHedgeMarketDataSubscription subscription = mock(DualHedgeMarketDataSubscription.class);
         DualHedgePositionExitMonitor exitMonitor = mock(DualHedgePositionExitMonitor.class);
         StrategyRuntimeInstanceContext context = mock(StrategyRuntimeInstanceContext.class);
