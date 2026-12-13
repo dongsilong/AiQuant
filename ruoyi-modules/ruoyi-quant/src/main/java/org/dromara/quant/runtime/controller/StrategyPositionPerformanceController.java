@@ -84,8 +84,7 @@ public class StrategyPositionPerformanceController {
                 try { emitter.send(SseEmitter.event().comment("keepalive")); }
                 catch (IOException | RuntimeException ex) { cleanup.run(); }
             }, 15, 15, TimeUnit.SECONDS);
-            heartbeat.set(beat);
-            if (closed.get() && heartbeat.compareAndSet(beat, null)) beat.cancel(false);
+            registerHeartbeat(closed, heartbeat, beat);
             Thread sender = Thread.ofVirtual().name("quant-position-performance-sse").start(() -> {
                 while (!closed.get()) {
                     try {
@@ -107,6 +106,11 @@ public class StrategyPositionPerformanceController {
             emitter.complete();
         }
         return emitter;
+    }
+
+    static void registerHeartbeat(AtomicBoolean closed, AtomicReference<ScheduledFuture<?>> heartbeat, ScheduledFuture<?> candidate) {
+        heartbeat.set(candidate);
+        if (closed.get() && heartbeat.compareAndSet(candidate, null)) candidate.cancel(false);
     }
 
     static void registerSubscription(AtomicBoolean closed, AtomicReference<AutoCloseable> subscription, AutoCloseable candidate) {
