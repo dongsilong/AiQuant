@@ -54,6 +54,7 @@ public class DualHedgePositionExitMonitor {
         if (roi == null) {
             return;
         }
+        String positionCycleKey = state.getPositionCycleKey();
         BigDecimal maximum = state.getMaximumReturnRate();
         if (maximum == null || roi.compareTo(maximum) > 0) {
             if (positionStateService.updateMaximumReturnRate(
@@ -62,7 +63,7 @@ public class DualHedgePositionExitMonitor {
             }
             state = positionStateService.findByInstance(instanceId, legKey);
             if (!isOpen(state) || state.getPositionId() == null
-                || !state.getPositionCycleKey().equals(state.getPositionCycleKey())
+                || !positionCycleKey.equals(state.getPositionCycleKey())
                 || state.getPendingAction() != null) {
                 return;
             }
@@ -83,9 +84,8 @@ public class DualHedgePositionExitMonitor {
         String identity = "dh-exit:" + UUID.randomUUID();
         try {
             closeService.beginLegClose(round.getId(), legKey, state.getPositionId(),
-                state.getPositionCycleKey(), decision.quantity(), identity, "dh" + UUID.randomUUID(), action);
-        } catch (QuantStrategyHedgeRoundService.RoundConflictException
-                 | IllegalStateException ex) {
+                state.getPositionCycleKey(), decision.quantity(), identity, UUID.randomUUID().toString(), action);
+        } catch (IllegalStateException ex) {
             log.debug("双向策略退出意图未能提交，保留持仓等待下一行情 instanceId={} legKey={}", instanceId, legKey, ex);
         }
     }
