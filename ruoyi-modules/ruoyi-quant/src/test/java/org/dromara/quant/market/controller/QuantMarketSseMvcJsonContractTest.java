@@ -7,6 +7,8 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.test.context.ContextConfiguration;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
@@ -25,6 +27,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @WebMvcTest(controllers = QuantMarketSseMvcJsonContractTest.SseContractController.class)
+@ContextConfiguration(classes = QuantMarketSseMvcJsonContractTest.TestApplication.class)
 @Import(JacksonConfig.class)
 class QuantMarketSseMvcJsonContractTest {
 
@@ -54,6 +57,10 @@ class QuantMarketSseMvcJsonContractTest {
             .andExpect(content().contentTypeCompatibleWith(MediaType.TEXT_EVENT_STREAM))
             .andExpect(content().string(containsString("\"maximumReturnRate\":\"0.12345678901234567890\"")))
             .andExpect(content().string(containsString("\"entryPrice\":\"9007199254740993.123456789\"")));
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    static class TestApplication {
     }
 
     @RestController

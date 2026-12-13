@@ -8,6 +8,8 @@ import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.web.servlet.MockMvc;
 
 import java.math.BigDecimal;
@@ -21,8 +23,13 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @WebMvcTest(controllers = QuantRealtimeMarketController.class)
+@ContextConfiguration(classes = QuantRealtimeMarketMvcJsonContractTest.TestApplication.class)
 @Import({JacksonConfig.class, QuantRealtimeMarketMvcJsonContractTest.GatewayTestConfiguration.class})
 class QuantRealtimeMarketMvcJsonContractTest {
+
+    @Configuration(proxyBeanMethods = false)
+    static class TestApplication {
+    }
 
     @Autowired
     private MockMvc mockMvc;
