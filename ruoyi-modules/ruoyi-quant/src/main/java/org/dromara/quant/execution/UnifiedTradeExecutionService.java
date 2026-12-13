@@ -251,6 +251,10 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
                 }
             }
             BigDecimal quantity = normalizeQuantity(command.quantity(), rule, command.runMode(), command.type());
+            if (reservedRecord != null && quantity.compareTo(command.quantity()) != 0) {
+                throw new org.dromara.quant.risk.OpenCapacityService.CapacityBlockedException(
+                    "双向策略开仓数量无法按轮次冻结规则精确执行，拒绝静默调整预留数量");
+            }
             BigDecimal price = normalizePrice(command.price(), rule, command.runMode());
             if (price != null) {
                 QuantityNormalizer.requireNotional(price, quantity, rule);
