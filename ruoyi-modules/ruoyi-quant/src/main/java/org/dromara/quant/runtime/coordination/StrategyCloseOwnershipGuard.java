@@ -25,12 +25,29 @@ public class StrategyCloseOwnershipGuard {
     /**
      * 确认平仓请求归属于持有该策略持仓周期的实例。
      */
-    public void requireOwnedClose(Long credentialId, Long strategyId, Long instanceId, String symbol, String orderSide, BigDecimal quantity, String idempotencyKey) {
-        if (credentialId == null || strategyId == null || instanceId == null || symbol == null || symbol.isBlank() || quantity == null || quantity.signum() <= 0 || idempotencyKey == null || idempotencyKey.isBlank()) {
+    public void requireOwnedClose(Long credentialId, Long strategyId, Long instanceId, String symbol,
+                                  String orderSide, BigDecimal quantity, String idempotencyKey) {
+        requireOwnedClose(credentialId, strategyId, instanceId, symbol, "SINGLE", null, null,
+            orderSide, quantity, idempotencyKey);
+    }
+
+    /** 双腿平仓必须同时核验持仓腿、持仓ID和持仓周期，避免同一实例的两条腿互相命中。 */
+    public void requireOwnedClose(Long credentialId, Long strategyId, Long instanceId, String symbol,
+                                  String legKey, Long positionId, String positionCycleKey,
+                                  String orderSide, BigDecimal quantity, String idempotencyKey) {
+        boolean hasPositionIdentity = positionId != null && positionCycleKey != null
+            && positionId > 0 && !positionCycleKey.isBlank() && positionCycleKey.length() <= 36;
+        if (credentialId == null || strategyId == null || instanceId == null || symbol == null || symbol.isBlank()
+            || !("SINGLE".equals(legKey) || "LONG".equals(legKey) || "SHORT".equals(legKey))
+            || (positionId == null) != (positionCycleKey == null)
+            || positionId != null && !hasPositionIdentity
+            || quantity == null || quantity.signum() <= 0 || idempotencyKey == null || idempotencyKey.isBlank()) {
             throw new IllegalStateException("LIVE 策略平仓归属参数不可信");
         }
-        Map<String, Object> state = mapper.pendingOwnedExit(instanceId, credentialId, strategyId, symbol.toUpperCase(Locale.ROOT));
-        if (state == null || !"EXIT_PENDING".equals(state.get("status")) || !idempotencyKey.equals(state.get("pending_idempotency_key")) || state.get("pending_action") == null) {
+        Map<String, Object> state = mapper.pendingOwnedExit(instanceId, credentialId, strategyId,
+            symbol.toUpperCase(Locale.ROOT), legKey, positionId, positionCycleKey);
+        if (state == null || !"EXIT_PENDING".equals(state.get("status"))
+            || !idempotencyKey.equals(state.get("pending_idempotency_key")) || state.get("pending_action") == null) {
             throw new IllegalStateException("LIVE 策略未持有匹配的待确认平仓意图");
         }
         Object unsafe = state.get("unsafe_recovery");
@@ -40,6 +57,9 @@ public class StrategyCloseOwnershipGuard {
         String expectedDirection = "SELL".equalsIgnoreCase(orderSide) ? "LONG" : "BUY".equalsIgnoreCase(orderSide) ? "SHORT" : "";
         if (!expectedDirection.equalsIgnoreCase(Objects.toString(state.get("direction"), ""))) {
             throw new IllegalStateException("LIVE 策略平仓方向与持仓归属不一致");
+        }
+        if (!"SINGLE".equals(legKey) && !legKey.equals(expectedDirection)) {
+            throw new IllegalStateException("LIVE 双腿平仓方向与指定持仓腿不一致");
         }
         Object allocated = state.get("position_qty");
         if (!(allocated instanceof BigDecimal ownedQty) || ownedQty.signum() <= 0 || quantity.compareTo(ownedQty) > 0) {
