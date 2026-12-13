@@ -49,12 +49,12 @@ class StrategyCloseOwnershipMapperTest {
         var guard = new StrategyCloseOwnershipGuard(mapper);
 
         guard.requireOwnedClose(11L, 12L, 13L, "BTCUSDT", "SELL", new BigDecimal("1.25"), "exit-1");
-        guard.requireOwnedClose(11L, 12L, 13L, "BTCUSDT", "LONG", 701L, "cycle-long",
+        guard.requireOwnedClose(11L, 12L, 13L, "BTCUSDT", 701L, "cycle-long",
             "SELL", new BigDecimal("1.25"), "long-exit");
-        guard.requireOwnedClose(11L, 12L, 13L, "BTCUSDT", "SHORT", 702L, "cycle-short",
+        guard.requireOwnedClose(11L, 12L, 13L, "BTCUSDT", 702L, "cycle-short",
             "BUY", new BigDecimal("2.50"), "short-exit");
         assertThrows(IllegalStateException.class, () -> guard.requireOwnedClose(11L, 12L, 13L,
-            "BTCUSDT", "LONG", 702L, "cycle-short", "SELL", BigDecimal.ONE, "short-exit"));
+            "BTCUSDT", 702L, "cycle-short", "SELL", BigDecimal.ONE, "short-exit"));
         assertThrows(IllegalStateException.class, () -> guard.requireOwnedClose(99L, 12L, 13L, "BTCUSDT", "SELL", BigDecimal.ONE, "exit-1"));
         assertThrows(IllegalStateException.class, () -> guard.requireOwnedClose(11L, 99L, 13L, "BTCUSDT", "SELL", BigDecimal.ONE, "exit-1"));
         assertThrows(IllegalStateException.class, () -> guard.requireOwnedClose(11L, 12L, 13L, "ETHUSDT", "SELL", BigDecimal.ONE, "exit-1"));
