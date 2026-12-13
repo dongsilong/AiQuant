@@ -26,7 +26,7 @@ import java.util.concurrent.atomic.AtomicLong;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-class StrategyRuntimeLeaseMySqlConcurrencyTest {
+public class StrategyRuntimeLeaseMySqlConcurrencyTest {
 
     @Test
     void dispatchAuthorizationRowLockSerializesLeaseReleaseOnMysql() throws Exception {
