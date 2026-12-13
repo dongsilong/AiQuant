@@ -18,7 +18,6 @@ import org.dromara.quant.strategy.domain.QuantStrategySymbol;
 import org.dromara.quant.strategy.hedge.domain.QuantStrategyHedgeRound;
 import org.dromara.quant.strategy.hedge.service.DualHedgeEntryRoundFactory;
 import org.dromara.quant.strategy.hedge.service.DualHedgeOpenReservationConsumer;
-import org.dromara.quant.strategy.hedge.service.DualHedgePositionExitMonitor;
 import org.dromara.quant.strategy.hedge.service.DualHedgeRuntimeRecoveryCoordinator;
 import org.dromara.quant.strategy.hedge.service.QuantStrategyHedgeRoundService;
 import org.dromara.quant.strategy.mapper.QuantStrategySymbolMapper;
