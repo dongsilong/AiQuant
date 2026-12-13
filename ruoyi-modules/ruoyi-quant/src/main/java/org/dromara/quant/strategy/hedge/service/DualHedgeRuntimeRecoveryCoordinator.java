@@ -161,6 +161,9 @@ public class DualHedgeRuntimeRecoveryCoordinator {
             return;
         }
         try {
+            if (closeSettlementCoordinator.recoverDefinitelyFailed(round.getId(), legKey)) {
+                return;
+            }
             closeSettlementCoordinator.settle(round.getId(), legKey);
         } catch (RuntimeException ex) {
             log.warn("双向策略平仓事实尚未满足自动结算条件，保留待恢复状态 roundId={} legKey={}",
