@@ -44,6 +44,8 @@ class QuantStrategyHedgePositionLinkServiceTest {
         TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new Configuration(), ""), QuantSymbol.class);
         var symbol = new QuantSymbol();
         symbol.setSymbol("BTCUSDT");
+        symbol.setStatus("0");
+        symbol.setExchangeStatus("TRADING");
         symbol.setMarketQuantityStep(new BigDecimal("0.1"));
         when(symbolMapper.selectOne(any())).thenReturn(symbol);
         when(orderMapper.selectOne(any())).thenReturn(order("1.25"));
@@ -62,6 +64,8 @@ class QuantStrategyHedgePositionLinkServiceTest {
 
         service.attachConfirmedPosition(1L, "LONG", 4);
 
+        assertEquals(new BigDecimal("0.6"), state.getFirstTakeProfitTargetQty());
+        verify(stateService).save(state);
         verify(roundMapper).attachLongPosition(eq(1L), eq(101L), eq(201L), eq(4), any());
         verify(roundMapper, never()).attachShortPosition(anyLong(), anyLong(), anyLong(), anyInt(), any());
     }
