@@ -3152,6 +3152,13 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                     if (!dispatchLockAcquired) {
                         return;
                     }
+                    synchronized (runtime) {
+                        if (runtime.closed || runtime.closing || runtime.latestDecisionMarketEvent != event
+                            || runtime.params != params || runtime.plugin != plugin || runtime.strategy != strategy
+                            || runtime.credential != credential || runtime.strategySymbol != strategySymbol) {
+                            return;
+                        }
+                    }
                     long strategyEvaluationStartedAt = System.nanoTime();
                     boolean entryMarketDataRequired = plugin.requiresEntryMarketData(paramsSnapshot);
                     String entryMarketDataBlockReason = entryMarketDataRequired
