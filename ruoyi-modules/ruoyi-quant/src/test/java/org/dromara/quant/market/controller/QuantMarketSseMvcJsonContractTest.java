@@ -5,9 +5,12 @@ import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.runtime.StrategyPositionPerformanceEvent;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.SpringBootConfiguration;
+import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
+import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -24,6 +27,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.request;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+@ContextConfiguration(classes = QuantMarketSseMvcJsonContractTest.TestApplication.class)
 @WebMvcTest(controllers = QuantMarketSseMvcJsonContractTest.SseContractController.class)
 @Import(JacksonConfig.class)
 class QuantMarketSseMvcJsonContractTest {
@@ -54,6 +58,11 @@ class QuantMarketSseMvcJsonContractTest {
             .andExpect(content().contentTypeCompatibleWith(MediaType.TEXT_EVENT_STREAM))
             .andExpect(content().string(containsString("\"maximumReturnRate\":\"0.12345678901234567890\"")))
             .andExpect(content().string(containsString("\"entryPrice\":\"9007199254740993.123456789\"")));
+    }
+
+    @SpringBootConfiguration
+    @EnableAutoConfiguration
+    static class TestApplication {
     }
 
     @RestController
