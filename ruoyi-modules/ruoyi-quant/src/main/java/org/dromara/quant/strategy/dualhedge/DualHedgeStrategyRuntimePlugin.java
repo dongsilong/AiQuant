@@ -18,6 +18,7 @@ import org.dromara.quant.strategy.domain.QuantStrategySymbol;
 import org.dromara.quant.strategy.hedge.domain.QuantStrategyHedgeRound;
 import org.dromara.quant.strategy.hedge.service.DualHedgeEntryRoundFactory;
 import org.dromara.quant.strategy.hedge.service.DualHedgeOpenReservationConsumer;
+import org.dromara.quant.strategy.hedge.service.DualHedgePositionExitMonitor;
 import org.dromara.quant.strategy.hedge.service.DualHedgeRuntimeRecoveryCoordinator;
 import org.dromara.quant.strategy.hedge.service.QuantStrategyHedgeRoundService;
 import org.dromara.quant.strategy.mapper.QuantStrategySymbolMapper;
@@ -53,6 +54,7 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
     private final DualHedgeSignalSession signalSession;
     private final DualHedgeEntryRoundFactory entryRoundFactory;
     private final DualHedgeOpenReservationConsumer openReservationConsumer;
+    private final DualHedgePositionMonitorSession positionMonitorSession;
     private final QuantStrategyHedgeRoundService roundService;
     private final DualHedgeRuntimeRecoveryCoordinator recoveryCoordinator;
     private final DualHedgeRuntimeAdmissionFactsService admissionFactsService;
@@ -174,6 +176,12 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
             handle.strategy = strategy;
             handle.params = new LinkedHashMap<>(params == null ? Map.of() : params);
             handle.allowNewEntries = admission.allowNewEntries();
+            try {
+                ensurePositionMonitor(handle);
+            } catch (RuntimeException ex) {
+                log.warn("双向策略实时持仓监督订阅暂不可用，保留持仓恢复和保护单监督 instanceId={}",
+                    instance.getId(), ex);
+            }
             if (!admission.allowNewEntries()) {
                 stopSignalSession(handle);
                 try {
@@ -249,6 +257,33 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
             return;
         }
         reconcileStaleRounds(handle.context, handle.instance.getId());
+    }
+
+    private void ensurePositionMonitor(RuntimeHandle handle) {
+        if (handle.positionMonitorStarted) {
+            return;
+        }
+        if (!positionMonitorSession.hasOpenPositions(handle.instance.getId())) {
+            return;
+        }
+        QuantCredential credential = executionService.requireCredential(handle.instance.getCredentialId());
+        if (credential.getRunMode() == null
+            || !( "LIVE".equalsIgnoreCase(credential.getRunMode())
+                || "TESTNET".equalsIgnoreCase(credential.getRunMode()))) {
+            return;
+        }
+        QuantStrategySymbol binding = strategySymbolMapper.selectById(handle.instance.getStrategySymbolId());
+        if (binding == null || !java.util.Objects.equals(binding.getStrategyId(), handle.strategy.getId())) {
+            return;
+        }
+        QuantSymbol symbol = symbolMapper.selectById(binding.getSymbolId());
+        if (symbol == null || symbol.getSymbol() == null || symbol.getSymbol().isBlank()) {
+            return;
+        }
+        handle.runMode = credential.getRunMode().toUpperCase(java.util.Locale.ROOT);
+        handle.symbol = symbol.getSymbol().toUpperCase(java.util.Locale.ROOT);
+        handle.positionMonitorStarted = positionMonitorSession.start(
+            handle.context, handle.runMode, handle.symbol);
     }
 
     private boolean ensureEntryRuntime(RuntimeHandle handle) {
@@ -552,6 +587,7 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
         private volatile boolean allowNewEntries;
         private volatile boolean marketHealthy;
         private volatile boolean sessionStarted;
+        private volatile boolean positionMonitorStarted;
         private volatile long nextPreparationRequestAtNanos;
         private volatile RenewableComputeLease computeLease;
 
