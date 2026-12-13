@@ -37,6 +37,22 @@ class DualHedgePositionExitMonitorTest {
     }
 
     @Test
+    void firstTakeProfitUsesOnlyTheUnfilledRemainderOfItsFrozenTarget() {
+        QuantStrategyPositionState state = openLong();
+        state.setPositionQty(new BigDecimal("0.6"));
+        state.setFirstTakeProfitExecutedQty(new BigDecimal("0.4"));
+        when(positions.findByInstance(7L, "LONG")).thenReturn(state);
+        when(positions.updateMaximumReturnRate(eq(7L), eq("LONG"), eq(31L), eq("cycle-long"), any()))
+            .thenReturn(1);
+        when(rounds.findUnfinishedByInstance(7L)).thenReturn(List.of(openRound()));
+
+        monitor.onMarketSnapshot(7L, snapshot("106"));
+
+        verify(closes).beginLegClose(eq(41L), eq("LONG"), eq(31L), eq("cycle-long"),
+            eq(new BigDecimal("0.1")), anyString(), anyString(), eq("FIRST_TAKE_PROFIT"));
+    }
+
+    @Test
     void ignoresStaleAndReplaySnapshots() {
         QuantStrategyPositionState state = openLong();
         when(positions.findByInstance(7L, "LONG")).thenReturn(state);
