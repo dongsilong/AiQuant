@@ -279,6 +279,12 @@ class QuantStrategyHedgeRoundServiceTest {
 
         round.setLongIdempotencyKey("key");
         round.setLongClientOrderId("client");
+        round.setLongLegStatus(null);
+        assertThrows(QuantStrategyHedgeRoundService.RoundConflictException.class,
+            () -> service.attachExecutionOrder(9L, "LONG", 101L, "key", "client"));
+        verify(mapper, never()).attachLongExecutionOrder(anyLong(), anyLong(), anyString(), anyString(), anyInt(), any());
+
+        round.setLongLegStatus("DISPATCHING");
         when(mapper.attachLongExecutionOrder(eq(9L), eq(101L), eq("key"), eq("client"), eq(4), any()))
             .thenReturn(0);
         assertThrows(QuantStrategyHedgeRoundService.RoundConflictException.class,
