@@ -176,7 +176,7 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
     public ExecutionResult openReserved(OpenPositionCommand command, org.dromara.quant.execution.domain.QuantExecutionRecord reservation,
                                         String claimToken) {
         if (command == null || reservation == null || reservation.getId() == null
-            || !sendsToExchange(command.runMode()) || command.computeEpoch() == null || command.computeEpoch() <= 0
+            || !sendsToExchange(command.runMode()) || command.computeEpoch() == null || command.computeEpoch() <= 0 || command.executionRuleSnapshot() == null
             || !java.util.Objects.equals(command.credentialId(), reservation.getCredentialId())
             || !java.util.Objects.equals(command.strategyId(), reservation.getStrategyId())
             || !java.util.Objects.equals(command.strategyInstanceId(), reservation.getStrategyInstanceId())
@@ -219,8 +219,12 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
         int leverage = command.leverage() == null ? 1 : command.leverage();
         return execute("OPEN", command.credentialId(), command.strategyId(), command.strategyInstanceId(), command.credentialRuntimeVersion(), command.credential(), command.symbol(), command.idempotencyKey(),
             command.runMode(), command.safety(), command.symbolRule(), () -> {
-            if (sendsToExchange(command.runMode()) && preparationService.requireReady(command.credentialId(), command.symbol(), leverage, command.marginMode()) != prepared.get()) {
-                throw new org.dromara.quant.risk.OpenCapacityService.CapacityBlockedException("交易设置在执行准备期间变化，等待新的行情");
+            if (sendsToExchange(command.runMode())) {
+                var current = preparationService.requireReady(command.credentialId(), command.symbol(), leverage, command.marginMode());
+                if (current != prepared.get()) {
+                    throw new org.dromara.quant.risk.OpenCapacityService.CapacityBlockedException("交易设置在执行准备期间变化，等待新的行情");
+                }
+                requireFrozenExecutionRules(command, current);
             }
         }, () -> {
             ExchangeGateway.SymbolRule rule = command.symbolRule();
@@ -228,6 +232,9 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
                 var token = preparationService.requireReady(command.credentialId(), command.symbol(), leverage, command.marginMode());
                 if (token == null) {
                     throw new org.dromara.quant.risk.OpenCapacityService.CapacityBlockedException("交易设置未准备好");
+                }
+                if (reservedRecord != null) {
+                    requireFrozenExecutionRules(command, token);
                 }
                 if ("LIVE".equalsIgnoreCase(command.runMode()) && prepared.get() != token) {
                     throw new org.dromara.quant.risk.OpenCapacityService.CapacityBlockedException("交易设置在容量校验后发生变化，等待新的行情");
@@ -264,6 +271,14 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
             prepared.set(token);
             return token;
         }, reservedRecord, reservationClaimToken);
+    }
+
+    private static void requireFrozenExecutionRules(OpenPositionCommand command, TradingPreparationService.Prepared prepared) {
+        if (command == null || command.executionRuleSnapshot() == null || prepared == null
+            || !command.executionRuleSnapshot().matches(prepared.rule())) {
+            throw new org.dromara.quant.risk.OpenCapacityService.CapacityBlockedException(
+                "双向策略轮次冻结的市价数量规则已变化，拒绝按不同规则派发开仓");
+        }
     }
 
     /**
