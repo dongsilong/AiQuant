@@ -300,6 +300,7 @@ class StrategyRuntimeLeaseMySqlConcurrencyTest {
         var factory = new org.mybatis.spring.SqlSessionFactoryBean();
         factory.setDataSource(dataSource);
         factory.setConfiguration(configuration);
+        factory.afterPropertiesSet();
         return new org.mybatis.spring.SqlSessionTemplate(factory.getObject())
             .getMapper(StrategyRuntimeLeaseMapper.class);
     }
