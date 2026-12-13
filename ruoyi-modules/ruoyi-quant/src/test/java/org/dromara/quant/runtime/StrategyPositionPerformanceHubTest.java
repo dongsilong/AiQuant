@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class StrategyPositionPerformanceHubTest {
     @Test
@@ -42,5 +43,34 @@ class StrategyPositionPerformanceHubTest {
 
         assertEquals(List.of(event), first);
         assertEquals(List.of(), second);
+    }
+    @Test
+    void removingOneSubscriptionKeepsOtherListenersAndAllowsLaterSubscriptions() throws Exception {
+        StrategyPositionPerformanceHub hub = new StrategyPositionPerformanceHub();
+        List<StrategyPositionPerformanceEvent> first = new ArrayList<>();
+        List<StrategyPositionPerformanceEvent> second = new ArrayList<>();
+        List<StrategyPositionPerformanceEvent> third = new ArrayList<>();
+        AutoCloseable firstSubscription = hub.subscribe(11L, first::add);
+        AutoCloseable secondSubscription = hub.subscribe(11L, second::add);
+
+        StrategyPositionPerformanceEvent event = new StrategyPositionPerformanceEvent(
+            11L, 21L, 31L, "cycle", "BTCUSDT", "KlineSlope", "LONG",
+            null, null, null, null, null, null, null, null, null, null, null
+        );
+
+        firstSubscription.close();
+        hub.publish(event);
+        assertEquals(List.of(), first);
+        assertEquals(List.of(event), second);
+
+        AutoCloseable thirdSubscription = hub.subscribe(11L, third::add);
+        secondSubscription.close();
+        hub.publish(event);
+        assertEquals(List.of(event), second);
+        assertEquals(List.of(event), third);
+
+        thirdSubscription.close();
+        hub.publish(event);
+        assertTrue(third.size() == 1);
     }
 }
