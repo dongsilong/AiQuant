@@ -148,7 +148,9 @@ public class QuantStrategyHedgePositionLinkService {
             QuantSymbol symbolRule = symbolMapper.selectOne(new LambdaQueryWrapper<QuantSymbol>()
                 .eq(QuantSymbol::getSymbol, round.getSymbol().toUpperCase(Locale.ROOT)));
             BigDecimal marketStep = symbolRule == null ? null : symbolRule.getMarketQuantityStep();
-            if (marketStep == null || marketStep.signum() <= 0) {
+            if (symbolRule == null || !"0".equals(symbolRule.getStatus())
+                || !"TRADING".equalsIgnoreCase(symbolRule.getExchangeStatus())
+                || marketStep == null || marketStep.signum() <= 0) {
                 throw new PositionLinkConflictException(roundId, legKey, "交易对缺少有效市价数量步进，无法初始化首次止盈数量");
             }
             firstTakeProfitTarget = allocatedQuantity.multiply(new BigDecimal("0.5"))
