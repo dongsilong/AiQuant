@@ -225,6 +225,36 @@ class QuantStrategyHedgeRoundServiceTest {
     }
 
     @Test
+    void attachesExchangeOrderToExactLongOrShortLegIdentity() {
+        when(mapper.attachLongExecutionOrder(eq(9L), eq(101L), eq("DHL-key"), eq("DHL-client"), eq(4), any()))
+            .thenReturn(1);
+        service.attachExecutionOrder(9L, "LONG", 101L, "DHL-key", "DHL-client", 4);
+        verify(mapper).attachLongExecutionOrder(eq(9L), eq(101L), eq("DHL-key"), eq("DHL-client"), eq(4), any());
+        verify(mapper, never()).attachShortExecutionOrder(anyLong(), anyLong(), anyString(), anyString(), anyInt(), any());
+
+        reset(mapper);
+        when(mapper.attachShortExecutionOrder(eq(9L), eq(102L), eq("DHS-key"), eq("DHS-client"), eq(5), any()))
+            .thenReturn(1);
+        service.attachExecutionOrder(9L, "SHORT", 102L, "DHS-key", "DHS-client", 5);
+        verify(mapper).attachShortExecutionOrder(eq(9L), eq(102L), eq("DHS-key"), eq("DHS-client"), eq(5), any());
+        verify(mapper, never()).attachLongExecutionOrder(anyLong(), anyLong(), anyString(), anyString(), anyInt(), any());
+    }
+
+    @Test
+    void invalidOrderIdentityAndConcurrentOrderAssociationFailClosed() {
+        assertThrows(IllegalArgumentException.class,
+            () -> service.attachExecutionOrder(9L, "BOTH", 101L, "key", "client", 4));
+        assertThrows(IllegalArgumentException.class,
+            () -> service.attachExecutionOrder(9L, "LONG", 0L, "key", "client", 4));
+        verifyNoInteractions(mapper);
+
+        when(mapper.attachLongExecutionOrder(eq(9L), eq(101L), eq("key"), eq("client"), eq(4), any()))
+            .thenReturn(0);
+        assertThrows(QuantStrategyHedgeRoundService.RoundConflictException.class,
+            () -> service.attachExecutionOrder(9L, "LONG", 101L, "key", "client", 4));
+    }
+
+    @Test
     void legStatusUpdateIsScopedToExplicitLegAndVersion() {
         when(mapper.updateLongLegStatus(eq(1L), eq("OPEN"), eq(5), any())).thenReturn(1);
         service.updateLegStatus(1L, "LONG", "OPEN", 5);
