@@ -187,12 +187,12 @@ public class StrategyRuntimeLeaseMySqlConcurrencyTest {
 
     public static void main(String[] args) throws Exception {
         String mode = args[0];
-        String url = args[1];
-        String username = args[2];
-        String password = args[3];
-        long instanceId = Long.parseLong(args[4]);
-        String symbol = args[5];
-        String ownerToken = args[6];
+        String url = System.getenv("AIQUANT_MYSQL_URL");
+        String username = System.getenv("AIQUANT_MYSQL_USERNAME");
+        String password = System.getenv("AIQUANT_MYSQL_PASSWORD");
+        long instanceId = Long.parseLong(args[1]);
+        String symbol = args[2];
+        String ownerToken = args[3];
 
         DataSource dataSource = new DriverManagerDataSource(url, username, password);
         JdbcTemplate jdbc = new JdbcTemplate(dataSource);
@@ -245,10 +245,12 @@ public class StrategyRuntimeLeaseMySqlConcurrencyTest {
                                             String instanceId, String symbol, String ownerToken) throws Exception {
         String classpath = System.getProperty("surefire.test.class.path", System.getProperty("java.class.path"));
         String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
-        return new ProcessBuilder(java, "-cp", classpath, StrategyRuntimeLeaseMySqlConcurrencyTest.class.getName(),
-            mode, url, username, password, instanceId, symbol, ownerToken)
-            .redirectErrorStream(true)
-            .start();
+        ProcessBuilder process = new ProcessBuilder(java, "-cp", classpath,
+            StrategyRuntimeLeaseMySqlConcurrencyTest.class.getName(), mode, instanceId, symbol, ownerToken);
+        process.environment().put("AIQUANT_MYSQL_URL", url);
+        process.environment().put("AIQUANT_MYSQL_USERNAME", username);
+        process.redirectErrorStream(true);
+        return process.start();
     }
 
     private static void createSchema(JdbcTemplate jdbc) {
