@@ -3,7 +3,6 @@ package org.dromara.quant.strategy.hedge.service;
 import org.dromara.quant.strategy.dualhedge.DualHedgeSlopeSignalEvaluator;
 import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
 import org.dromara.quant.runtime.service.StrategyPositionStateService;
-import org.dromara.quant.strategy.dualhedge.DualHedgeSlopeSignalEvaluator;
 import org.dromara.quant.strategy.hedge.domain.QuantStrategyHedgeRound;
 import org.junit.jupiter.api.Test;
 
@@ -47,7 +46,7 @@ class DualHedgePositionExitMonitorTest {
             .thenReturn(1);
         when(rounds.findUnfinishedByInstance(7L)).thenReturn(List.of(openRound()));
 
-        monitor.onMarketSnapshot(7L, snapshot("106"));
+        monitor.onMarketSnapshot(7L, 8L, 9L, "BTCUSDT", snapshot("106"));
 
         verify(closes).beginLegClose(eq(41L), eq("LONG"), eq(31L), eq("cycle-long"),
             eq(new BigDecimal("0.1")), anyString(), anyString(), eq("FIRST_TAKE_PROFIT"));
