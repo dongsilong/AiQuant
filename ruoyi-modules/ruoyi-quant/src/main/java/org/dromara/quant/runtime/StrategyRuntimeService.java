@@ -5419,17 +5419,24 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
             if (order != null && isActivePendingOrder(order.status()) && !"OPEN".equalsIgnoreCase(pendingAction)
                 && exchangeFlatSnapshot && orderQueryFailure == null
                 && hasExactPendingOrderIdentity(order, runtime.symbol.getSymbol(), orderId, clientOrderId)) {
-                boolean leaseAcquired;
                 synchronized (runtime) {
                     if (runtime.closed || runtime.state != expectedState
                         || !Objects.equals(expectedPending, pendingIdentity(runtime.state))) {
                         runtime.reconcileRequested.set(true);
                         return true;
                     }
-                    leaseAcquired = leaseService.acquireOrRenew(runtime.instance.getId(), runtime.credential.getId(),
-                        runtime.symbol.getSymbol(), runtime.credential.getCredentialRuntimeVersion());
                 }
+                // 分布式租约获取可能等待 Redis/网络；不在 Runtime monitor 内执行。
+                boolean leaseAcquired = leaseService.acquireOrRenew(runtime.instance.getId(), runtime.credential.getId(),
+                    runtime.symbol.getSymbol(), runtime.credential.getCredentialRuntimeVersion());
                 if (leaseAcquired) {
+                    synchronized (runtime) {
+                        if (runtime.closed || runtime.state != expectedState
+                            || !Objects.equals(expectedPending, pendingIdentity(runtime.state))) {
+                            runtime.reconcileRequested.set(true);
+                            return true;
+                        }
+                    }
                     try {
                         String cancelKey = "STRATEGY:CANCEL:" + runtime.credential.getId() + ":"
                             + runtime.symbol.getSymbol().toUpperCase(java.util.Locale.ROOT) + ":" + order.orderId();
@@ -5722,15 +5729,22 @@ runtime.market.previousKlineOpenPrice(), runtime.market.currentKlineOpen(), runt
                     runtime.reconcileRequested.set(true);
                     return true;
                 }
-                long leaseStartedAt = System.nanoTime();
-                boolean leaseAcquired;
-                try {
-                    leaseAcquired = leaseService.acquireOrRenew(runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(),
-                        runtime.credential.getCredentialRuntimeVersion());
-                } finally {
-                    timing.finalLeaseCheckMs += pendingExecutionElapsedMillis(leaseStartedAt);
-                }
-                if (!leaseAcquired) {
+            }
+            // 租约操作可能阻塞；在锁外获取后，必须重新校验待确认身份再提交状态。
+            long leaseStartedAt = System.nanoTime();
+            boolean leaseAcquired;
+            try {
+                leaseAcquired = leaseService.acquireOrRenew(runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(),
+                    runtime.credential.getCredentialRuntimeVersion());
+            } finally {
+                timing.finalLeaseCheckMs += pendingExecutionElapsedMillis(leaseStartedAt);
+            }
+            if (!leaseAcquired) {
+                return true;
+            }
+            synchronized (runtime) {
+                if (runtime.closed || runtime.state != expectedState || !Objects.equals(expectedPending, pendingIdentity(runtime.state))) {
+                    runtime.reconcileRequested.set(true);
                     return true;
                 }
                 long applyStartedAt = System.nanoTime();
