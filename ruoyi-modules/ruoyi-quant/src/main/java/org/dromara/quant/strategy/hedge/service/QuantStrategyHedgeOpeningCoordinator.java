@@ -79,7 +79,14 @@ public class QuantStrategyHedgeOpeningCoordinator {
             || round.getLeverage() == null || !round.getLeverage().equals(longCommand.leverage())
             || !round.getLeverage().equals(shortCommand.leverage())
             || round.getTargetMarginPerLeg() == null || round.getTargetMarginPerLeg().signum() <= 0
-            || round.getStrategyParamsSnapshot() == null || round.getStrategyParamsSnapshot().isBlank()) {
+            || round.getStrategyParamsSnapshot() == null || round.getStrategyParamsSnapshot().isBlank()
+            || preparation == null || preparation.positionMode() == null || !preparation.positionMode().hedgeMode()
+            || preparation.rule() == null || !round.getSymbol().equalsIgnoreCase(preparation.rule().symbol())
+            || !"TRADING".equalsIgnoreCase(preparation.rule().status())
+            || longCommand.executionRuleSnapshot() == null
+            || !longCommand.executionRuleSnapshot().matches(preparation.rule())
+            || shortCommand.executionRuleSnapshot() == null
+            || !shortCommand.executionRuleSnapshot().matches(preparation.rule())) {
             throw new QuantStrategyHedgeRoundService.RoundConflictException(roundId);
         }
 
