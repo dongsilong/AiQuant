@@ -69,7 +69,8 @@ class TradeExecutionApplicationServiceTest {
         reservation.setExecutionStatus("RESERVED");
         reservation.setClaimToken("claim-token");
 
-        service.openReservedByRuntime(reservation, "LONG", "claim-token", new BigDecimal("100"), 10, "ISOLATED", 7L, 5L, null);
+        service.openReservedByRuntime(reservation, "LONG", "claim-token", new BigDecimal("100"), 10, "ISOLATED", 7L, 5L, null,
+            new OpenPositionCommand.ExecutionRuleSnapshot(new BigDecimal("0.001"), BigDecimal.ZERO, BigDecimal.ZERO, new BigDecimal("5")));
 
         var captor = org.mockito.ArgumentCaptor.forClass(OpenPositionCommand.class);
         verify(executionPort).openReserved(captor.capture(), org.mockito.ArgumentMatchers.same(reservation),
@@ -84,6 +85,7 @@ class TradeExecutionApplicationServiceTest {
         assertEquals(10, command.leverage());
         assertEquals("ISOLATED", command.marginMode());
         assertEquals(5L, command.computeEpoch());
+        assertEquals(new BigDecimal("0.001"), command.executionRuleSnapshot().marketQuantityStep());
     }
 
     @Test
