@@ -76,6 +76,7 @@
         <flatten-maven-plugin.version>1.8.0</flatten-maven-plugin.version>
         <!-- 打包默认跳过测试 -->
         <maven.test.skip>true</maven.test.skip>
+        <excludedGroups>exclude</excludedGroups>
     </properties>
 
     <profiles>
@@ -537,7 +538,7 @@
                     <groups>${groups}</groups>
                     -->
                     <!-- 排除标签 -->
-                    <excludedGroups>exclude</excludedGroups>
+                    <excludedGroups>${excludedGroups}</excludedGroups>
                 </configuration>
             </plugin>
             <!-- 统一版本号管理 -->
