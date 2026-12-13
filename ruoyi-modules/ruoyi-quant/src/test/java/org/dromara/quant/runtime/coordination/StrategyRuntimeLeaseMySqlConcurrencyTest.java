@@ -61,11 +61,10 @@ class StrategyRuntimeLeaseMySqlConcurrencyTest {
                 }));
                 assertTrue(authorizationLocked.await(5, TimeUnit.SECONDS), "authorization did not lock lease row");
 
-                var release = executor.submit(() -> {
+                var release = executor.submit(() -> transaction.execute(status -> {
                     releaseStarted.countDown();
-                    return transaction.execute(status ->
-                        mapper.release(2L, "BTCUSDT", "COMPUTE", 9L, "node-a"));
-                });
+                    return mapper.release(2L, "BTCUSDT", "COMPUTE", 9L, "node-a");
+                }));
                 assertTrue(releaseStarted.await(5, TimeUnit.SECONDS));
                 Thread.sleep(300);
                 assertFalse(release.isDone(), "lease release must wait for the authorization transaction");
