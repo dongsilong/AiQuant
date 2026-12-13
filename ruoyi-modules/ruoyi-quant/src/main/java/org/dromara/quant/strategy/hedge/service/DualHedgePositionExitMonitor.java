@@ -39,8 +39,16 @@ public class DualHedgePositionExitMonitor {
             || snapshot.markPrice().signum() <= 0 || snapshot.stale() || snapshot.replay()) {
             return;
         }
-        evaluateLeg(instanceId, strategyId, credentialId, symbol, "LONG", snapshot.markPrice());
-        evaluateLeg(instanceId, strategyId, credentialId, symbol, "SHORT", snapshot.markPrice());
+        try {
+            evaluateLeg(instanceId, strategyId, credentialId, symbol, "LONG", snapshot.markPrice());
+        } catch (RuntimeException ex) {
+            log.warn("双向策略 LONG 腿退出评估失败，继续监督 SHORT 腿 instanceId={} symbol={}", instanceId, symbol, ex);
+        }
+        try {
+            evaluateLeg(instanceId, strategyId, credentialId, symbol, "SHORT", snapshot.markPrice());
+        } catch (RuntimeException ex) {
+            log.warn("双向策略 SHORT 腿退出评估失败，保留原持仓事实 instanceId={} symbol={}", instanceId, symbol, ex);
+        }
     }
 
     private void evaluateLeg(Long instanceId, Long strategyId, Long credentialId, String symbol,
