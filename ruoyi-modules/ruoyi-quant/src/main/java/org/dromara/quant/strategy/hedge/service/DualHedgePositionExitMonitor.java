@@ -58,6 +58,7 @@ public class DualHedgePositionExitMonitor {
         if (roi == null) {
             return;
         }
+        Long positionId = state.getPositionId();
         String positionCycleKey = state.getPositionCycleKey();
         BigDecimal maximum = state.getMaximumReturnRate();
         if (maximum == null || roi.compareTo(maximum) > 0) {
@@ -66,7 +67,7 @@ public class DualHedgePositionExitMonitor {
                 return;
             }
             state = positionStateService.findByInstance(instanceId, legKey);
-            if (!isOpen(state) || state.getPositionId() == null
+            if (!isOpen(state) || !positionId.equals(state.getPositionId())
                 || !positionCycleKey.equals(state.getPositionCycleKey())
                 || state.getPendingAction() != null) {
                 return;
