@@ -23,6 +23,10 @@ public final class DualHedgePositionMonitorSession {
         this.exitMonitor = exitMonitor;
     }
 
+    public boolean hasOpenPositions(Long instanceId) {
+        return exitMonitor.hasOpenPositions(instanceId);
+    }
+
     public boolean start(StrategyRuntimeInstanceContext context, String runMode, String symbol) {
         Objects.requireNonNull(context, "context");
         if (!exitMonitor.hasOpenPositions(context.instanceId())) {
