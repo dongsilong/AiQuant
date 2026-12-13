@@ -89,6 +89,58 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
             throw new IllegalArgumentException("双向策略恢复缺少实例 ID");
         }
         recoveryCoordinator.recoverBeforeAdmission(instance.getId());
+        reconcileStaleRoundsBeforeAdmission(instance, strategy);
+    }
+
+    private void reconcileStaleRoundsBeforeAdmission(QuantStrategyInstance instance, QuantStrategy strategy) {
+        RuntimeHandle active = runtimes.get(instance.getId());
+        if (active != null && active.context.canOpenEntries()) {
+            reconcileStaleRounds(active.context, instance.getId());
+            return;
+        }
+        QuantCredential credential = executionService.requireCredential(instance.getCredentialId());
+        Long credentialVersion = credential.getCredentialRuntimeVersion();
+        if (credentialVersion == null || credentialVersion <= 0) {
+            return;
+        }
+        QuantStrategySymbol binding = strategySymbolMapper.selectById(instance.getStrategySymbolId());
+        if (binding == null || !java.util.Objects.equals(binding.getStrategyId(), strategy.getId())) {
+            return;
+        }
+        QuantSymbol symbol = symbolMapper.selectById(binding.getSymbolId());
+        if (symbol == null || symbol.getSymbol() == null || symbol.getSymbol().isBlank()) {
+            return;
+        }
+        StrategyRuntimeLeaseService.ComputeLease lease = leaseService.acquireComputeLease(
+            instance.getId(), strategy.getId(), credential.getId(),
+            symbol.getSymbol().toUpperCase(java.util.Locale.ROOT), credentialVersion);
+        if (lease == null) {
+            return;
+        }
+        StrategyRuntimeInstanceContext context = new StrategyRuntimeInstanceContext(
+            instance.getId(), instance.getCredentialId(), instance.getStrategySymbolId());
+        context.registerEntryLease(lease);
+        try {
+            reconcileStaleRounds(context, instance.getId());
+        } finally {
+            context.close();
+        }
+    }
+
+    private void reconcileStaleRounds(StrategyRuntimeInstanceContext context, Long instanceId) {
+        for (QuantStrategyHedgeRound round : roundService.findUnfinishedByInstance(instanceId)) {
+            if (round == null || round.getId() == null
+                || !("SIGNAL_READY".equals(round.getStatus()) || "OPENING".equals(round.getStatus())
+                    || "DEGRADED".equals(round.getStatus()))) {
+                continue;
+            }
+            try {
+                openReservationConsumer.reconcileStaleComputeEpoch(round.getId(), context);
+            } catch (RuntimeException ex) {
+                log.warn("双向策略启动前旧 COMPUTE epoch 轮次尚不能安全清理 instanceId={} roundId={}",
+                    instanceId, round.getId(), ex);
+            }
+        }
     }
 
     @Override
@@ -196,19 +248,7 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
         if (!handle.context.canOpenEntries()) {
             return;
         }
-        for (QuantStrategyHedgeRound round : roundService.findUnfinishedByInstance(handle.instance.getId())) {
-            if (round == null || round.getId() == null
-                || !("SIGNAL_READY".equals(round.getStatus()) || "OPENING".equals(round.getStatus())
-                    || "DEGRADED".equals(round.getStatus()))) {
-                continue;
-            }
-            try {
-                openReservationConsumer.reconcileStaleComputeEpoch(round.getId(), handle.context);
-            } catch (RuntimeException ex) {
-                log.warn("双向策略旧 COMPUTE epoch 轮次尚不能安全清理 instanceId={} roundId={}",
-                    handle.instance.getId(), round.getId(), ex);
-            }
-        }
+        reconcileStaleRounds(handle.context, handle.instance.getId());
     }
 
     private boolean ensureEntryRuntime(RuntimeHandle handle) {
