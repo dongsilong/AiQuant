@@ -163,10 +163,35 @@ public class DualHedgeOpenReservationConsumer {
                 log.warn("双向策略开仓执行入口未接受命令 instanceId={} symbol={} legKey={} idempotencyKey={} status={}",
                     round.getInstanceId(), round.getSymbol(), positionSide, idempotencyKey,
                     result == null ? "EMPTY_RESULT" : result.status());
-            } else {
-                log.info("双向策略开仓预留已提交统一执行入口 instanceId={} symbol={} legKey={} orderId={} status={}",
-                    round.getInstanceId(), round.getSymbol(), positionSide, result.orderId(), result.status());
+                return;
             }
+            if (result.orderId() == null || result.orderId() <= 0
+                || !Objects.equals(idempotencyKey, result.clientOrderId())) {
+                throw new IllegalStateException("统一开仓执行结果缺少精确交易所订单身份，保留恢复事实");
+            }
+            QuantStrategyHedgeRound current = roundService.findById(round.getId());
+            if (current == null || !"OPENING".equals(current.getStatus())) {
+                throw new IllegalStateException("统一开仓已接受但轮次不再处于 OPENING，等待事实恢复");
+            }
+            Long linkedOrderId = "LONG".equals(positionSide) ? current.getLongOrderId() : current.getShortOrderId();
+            if (linkedOrderId == null) {
+                roundService.attachExecutionOrder(round.getId(), positionSide, result.orderId(),
+                    idempotencyKey, idempotencyKey);
+                current = roundService.findById(round.getId());
+            } else if (!linkedOrderId.equals(result.orderId())) {
+                throw new IllegalStateException("统一开仓执行结果与轮次已关联订单 ID 冲突");
+            }
+            String currentLegStatus = "LONG".equals(positionSide)
+                ? current.getLongLegStatus() : current.getShortLegStatus();
+            if ("DISPATCHING".equals(currentLegStatus)) {
+                roundService.updateLegStatus(round.getId(), positionSide, "ACCEPTED", current.getVersion());
+            } else if (!Objects.equals(currentLegStatus, "ACCEPTED")
+                && !Objects.equals(currentLegStatus, "PARTIALLY_FILLED")
+                && !Objects.equals(currentLegStatus, "OPEN")) {
+                throw new IllegalStateException("统一开仓订单已接受但轮次腿状态不允许关联");
+            }
+            log.info("双向策略开仓订单已关联轮次腿 instanceId={} symbol={} legKey={} orderId={} status={}",
+                round.getInstanceId(), round.getSymbol(), positionSide, result.orderId(), result.status());
         } catch (RuntimeException ex) {
             // 领取后的 RESERVED 可在 claimUntil 到期后重试；PENDING/UNKNOWN 不再符合领取条件。
             log.warn("双向策略单腿开仓预留暂未能派发，保留执行账本事实 instanceId={} symbol={} legKey={} idempotencyKey={}",
