@@ -825,12 +825,12 @@ class MarketStreamHubIsolationTest {
             }
             assertEquals(1, received.get());
 
-            first.close();
             long reconnectDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(4);
             while (callbacks.size() < 2 && System.nanoTime() < reconnectDeadline) {
                 Thread.sleep(10);
             }
             assertEquals(2, callbacks.size(), "consumer failure should trigger shared-stream recovery");
+            first.close();
             Consumer<ExchangeGateway.MarketEvent> reconnected = callbacks.get(1);
             reconnected.accept(new ExchangeGateway.MarketEvent(
                 "MARK", "BTCUSDT", "15m", BigDecimal.ONE, null, Instant.now(), null, Instant.now(), false));
