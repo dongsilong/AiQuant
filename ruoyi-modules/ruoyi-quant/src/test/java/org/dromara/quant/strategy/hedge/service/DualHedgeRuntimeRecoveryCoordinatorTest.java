@@ -39,6 +39,7 @@ class DualHedgeRuntimeRecoveryCoordinatorTest {
         QuantStrategyHedgeRound round = round("DEGRADED", "CLOSED", "OPEN");
         when(rounds.findUnfinishedByInstance(7L)).thenReturn(List.of(round));
         when(rounds.findById(11L)).thenReturn(round);
+        when(closeReservations.claimReservedCloses(7L)).thenReturn(List.of());
 
         coordinator.reconcileManagedPositions(7L);
 
