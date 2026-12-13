@@ -5,10 +5,15 @@ import org.junit.jupiter.api.Test;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class StrategyPositionPerformanceControllerTest {
 
@@ -23,6 +28,23 @@ class StrategyPositionPerformanceControllerTest {
 
         assertEquals(1, closeCount.get());
         assertNull(subscription.get());
+    }
+
+    @Test
+    void cancelsHeartbeatWhenCleanupWinsBeforeRegistration() {
+        ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor();
+        try {
+            AtomicBoolean closed = new AtomicBoolean(true);
+            AtomicReference<ScheduledFuture<?>> heartbeat = new AtomicReference<>();
+            ScheduledFuture<?> candidate = scheduler.schedule(() -> { }, 1, TimeUnit.DAYS);
+
+            StrategyPositionPerformanceController.registerHeartbeat(closed, heartbeat, candidate);
+
+            assertTrue(candidate.isCancelled());
+            assertNull(heartbeat.get());
+        } finally {
+            scheduler.shutdownNow();
+        }
     }
 
     @Test
