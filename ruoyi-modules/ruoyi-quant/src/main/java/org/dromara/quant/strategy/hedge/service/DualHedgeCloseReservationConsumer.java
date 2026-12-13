@@ -69,13 +69,14 @@ public class DualHedgeCloseReservationConsumer {
             if (!matchesRound(round, candidate, match.legKey())) {
                 continue;
             }
-            QuantStrategyPositionState state = positionStateService.findByInstanceForUpdate(instanceId, match.legKey());
-            if (!matchesPositionState(state, candidate, match.legKey())) {
-                continue;
-            }
+            // 与 beginLegClose 保持 round -> execution -> position-state 的锁顺序。
             QuantExecutionRecord execution = executionRecordService.findForUpdate(
                 candidate.getCredentialId(), candidate.getIdempotencyKey());
             if (!matchesExecution(execution, candidate, round, match.legKey())) {
+                continue;
+            }
+            QuantStrategyPositionState state = positionStateService.findByInstanceForUpdate(instanceId, match.legKey());
+            if (!matchesPositionState(state, candidate, match.legKey())) {
                 continue;
             }
 
