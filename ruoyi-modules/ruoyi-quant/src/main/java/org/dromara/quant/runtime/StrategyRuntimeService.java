@@ -8274,6 +8274,7 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
             credentialDisableTopic.removeListener(credentialDisableListenerId);
         }
         stopAll();
+        entryEvaluationExecutor.shutdown();
         recoveryExecutor.shutdownNow();
         leaseRenewalExecutor.shutdownNow();
     }
