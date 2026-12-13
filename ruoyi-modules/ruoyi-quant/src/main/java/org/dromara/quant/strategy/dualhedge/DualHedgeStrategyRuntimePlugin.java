@@ -260,8 +260,9 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
                 prepared = preparationService.requireReady(
                     handle.instance.getCredentialId(), handle.symbol, handle.leverage, handle.marginMode);
                 preparationService.requireCurrent(handle.instance.getCredentialId(), handle.symbol, prepared);
+                long computeEpoch = handle.context.requireCurrentComputeEpoch();
                 round = entryRoundFactory.create(handle.strategy, handle.instance, handle.strategySymbol,
-                    prepared, evaluated, handle.params);
+                    prepared, evaluated, computeEpoch, handle.params);
                 handle.lastProcessedKline = klineOpenTime;
             } catch (RuntimeException ex) {
                 log.warn("双向策略实时信号未能创建开仓轮次，等待后续行情或Runtime周期重试 instanceId={} symbol={} klineOpenTime={}",
