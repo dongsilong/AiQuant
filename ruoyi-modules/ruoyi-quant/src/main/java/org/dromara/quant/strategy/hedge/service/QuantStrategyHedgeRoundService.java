@@ -217,11 +217,13 @@ public class QuantStrategyHedgeRoundService {
             ? Objects.equals(round.getLongIdempotencyKey(), idempotencyKey)
                 && Objects.equals(round.getLongClientOrderId(), clientOrderId)
                 && round.getLongOrderId() == null
+                && round.getLongLegStatus() != null
                 && Set.of("DISPATCHING", "ACCEPTED", "PARTIALLY_FILLED", "OPEN", "UNKNOWN")
                     .contains(round.getLongLegStatus())
             : Objects.equals(round.getShortIdempotencyKey(), idempotencyKey)
                 && Objects.equals(round.getShortClientOrderId(), clientOrderId)
                 && round.getShortOrderId() == null
+                && round.getShortLegStatus() != null
                 && Set.of("DISPATCHING", "ACCEPTED", "PARTIALLY_FILLED", "OPEN", "UNKNOWN")
                     .contains(round.getShortLegStatus());
         if (!identityMatches) {
