@@ -46,7 +46,7 @@ class DualHedgeOpenReservationConsumerTest {
     @Test
     void dispatchesBothClaimedLegsWithTheOriginalComputeEpochAndFrozenRule() {
         QuantStrategyHedgeRound round = round("OPENING");
-        when(rounds.findById(11L)).thenReturn(round);
+        when(rounds.findById(11L)).thenReturn(round, round, round, round, round);
         QuantCredential credential = credential();
         when(execution.requireCredential(8L)).thenReturn(credential);
         when(execution.toCredential(credential)).thenReturn(
@@ -54,7 +54,12 @@ class DualHedgeOpenReservationConsumerTest {
         when(execution.openReservedByRuntime(any(QuantExecutionRecord.class), anyString(), anyString(),
             any(BigDecimal.class), anyInt(), anyString(), any(Long.class), any(Long.class),
             any(java.time.Instant.class), any(OpenPositionCommand.ExecutionRuleSnapshot.class)))
-            .thenReturn(new ExecutionResult(true, "ACCEPTED", 991L, "client"));
+            .thenAnswer(invocation -> {
+                String side = invocation.getArgument(1);
+                return new ExecutionResult(true, "ACCEPTED",
+                    "LONG".equals(side) ? 991L : 992L,
+                    "LONG".equals(side) ? "long-open" : "short-open");
+            });
 
         when(opening.claimReservedOpenForDispatch(eq(8L), eq(9L), eq(7L), eq("BTCUSDT"),
             eq("long-open"), eq("long-open"))).thenReturn(claim("LONG", "long-open", "long-token"));
@@ -71,6 +76,9 @@ class DualHedgeOpenReservationConsumerTest {
                 "short-open".equals(record.getIdempotencyKey()) && "short-token".equals(record.getClaimToken())),
             eq("SHORT"), eq("short-token"), eq(new BigDecimal("100")), eq(10), eq("CROSSED"),
             eq(3L), eq(17L), any(java.time.Instant.class), any(OpenPositionCommand.ExecutionRuleSnapshot.class));
+        verify(rounds).attachExecutionOrder(11L, "LONG", 991L, "long-open", "long-open");
+        verify(rounds).attachExecutionOrder(11L, "SHORT", 992L, "short-open", "short-open");
+        verify(rounds, times(2)).updateLegStatus(eq(11L), anyString(), eq("ACCEPTED"), eq(4));
         verify(opening, never()).reserveAndBeginDispatch(any(), any(), any(), any(), any(), any(), any(), any(), any());
     }
 
