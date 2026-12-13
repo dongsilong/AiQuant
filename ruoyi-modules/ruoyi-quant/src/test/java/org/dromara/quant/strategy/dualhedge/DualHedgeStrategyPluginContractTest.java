@@ -218,6 +218,13 @@ class DualHedgeStrategyPluginContractTest {
         assertTrue(plugin.lostComputeLeaseInstances.contains(instance.getId()));
         coordinator.renewActiveRuntimeLeases();
         assertEquals(1, plugin.lostComputeLeaseInstances.size());
+
+        assertTrue(coordinator.ensureRuntime(plugin, instance, new QuantStrategy(), Map.of(),
+            new StrategyRuntimeExtension.RuntimeAdmission(true, true)));
+        assertFalse(context.isClosed());
+        assertEquals(0, plugin.closedResources.get());
+        assertTrue(plugin.lostComputeLeaseInstances.contains(instance.getId()));
+
         coordinator.stopAll();
     }
 
