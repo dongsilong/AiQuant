@@ -29,7 +29,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @ContextConfiguration(classes = QuantMarketSseMvcJsonContractTest.TestApplication.class)
 @WebMvcTest(controllers = QuantMarketSseMvcJsonContractTest.SseContractController.class)
-@Import(JacksonConfig.class)
+@Import({JacksonConfig.class, QuantMarketSseMvcJsonContractTest.SseContractController.class})
 class QuantMarketSseMvcJsonContractTest {
 
     @Autowired
