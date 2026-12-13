@@ -2742,7 +2742,9 @@ public class ProtectionOrderService {
             .and(status -> status.in(QuantProtectionOrder::getStatus, ACTIVE_STATUSES).or().eq(QuantProtectionOrder::getStatus, "MISSING")));
         for (QuantProtectionOrder order : orders) {
             boolean canceled = "EXCHANGE_CONDITIONAL".equalsIgnoreCase(order.getProtectionType())
-                ? cancelProtected(credentialId, order, live, Set.of("CANCELED", "EXPIRED", "REJECTED"), true)
+                ? order.getPositionCycleKey() == null
+                    ? cancelProtected(credentialId, order, live, Set.of("CANCELED", "EXPIRED", "REJECTED"), true)
+                    : cancelOne(credentialId, order, live, true)
                 : cancelOne(credentialId, order, live);
             if (!canceled) {
                 log.warn("已平仓周期保护委托尚未确认撤销，保持恢复阻断 credentialId={} positionId={} cycleKey={} protectionId={} clientAlgoId={} status={}",
