@@ -33,7 +33,7 @@ class UnifiedTradeExecutionServiceTest {
             BigDecimal.ZERO, BigDecimal.ZERO, new BigDecimal("0.01"), new BigDecimal("0.01"));
 
         assertTrue(snapshot.matches(matching));
-        assertFalse(snapshot.matches(changedStep));
+        assertTrue(!snapshot.matches(changedStep));
     }
     @Test
     void openReservedRejectsClaimTokenMismatchBeforeExecution() {
