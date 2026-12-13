@@ -35,8 +35,7 @@ public final class DualHedgeExitEvaluator {
         }
 
         if (!firstTakeProfitTriggered && currentRoi.compareTo(FIRST_TAKE_PROFIT_ROI) >= 0) {
-            return new Decision(Action.CLOSE_HALF, positionQuantity.divide(TEN.multiply(BigDecimal.ONE), 16,
-                java.math.RoundingMode.DOWN).multiply(new BigDecimal("5")), FIRST_TAKE_PROFIT_ROI);
+            return new Decision(Action.CLOSE_HALF, positionQuantity.divide(new BigDecimal("2"), 16, java.math.RoundingMode.DOWN), FIRST_TAKE_PROFIT_ROI);
         }
 
         if (firstTakeProfitTriggered && maximumRoi.compareTo(FIRST_TAKE_PROFIT_ROI) >= 0) {
