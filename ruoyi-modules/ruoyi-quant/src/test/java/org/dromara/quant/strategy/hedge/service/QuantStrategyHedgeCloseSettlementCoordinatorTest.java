@@ -1,6 +1,10 @@
 package org.dromara.quant.strategy.hedge.service;
 
+import org.dromara.quant.execution.ExecutionRecordService;
+import org.dromara.quant.execution.domain.QuantExecutionRecord;
+import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
 import org.dromara.quant.runtime.service.StrategyPositionStateService;
+import org.dromara.quant.strategy.hedge.domain.QuantStrategyHedgeRound;
 import org.junit.jupiter.api.Test;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -12,10 +16,11 @@ import static org.mockito.Mockito.*;
 class QuantStrategyHedgeCloseSettlementCoordinatorTest {
 
     private final QuantStrategyHedgeCloseFactVerifier verifier = mock(QuantStrategyHedgeCloseFactVerifier.class);
+    private final ExecutionRecordService executions = mock(ExecutionRecordService.class);
     private final StrategyPositionStateService positions = mock(StrategyPositionStateService.class);
     private final QuantStrategyHedgeRoundService rounds = mock(QuantStrategyHedgeRoundService.class);
     private final QuantStrategyHedgeCloseSettlementCoordinator coordinator =
-        new QuantStrategyHedgeCloseSettlementCoordinator(verifier, positions, rounds);
+        new QuantStrategyHedgeCloseSettlementCoordinator(verifier, executions, positions, rounds);
 
     @Test
     void partialCloseReturnsLegToOpenAndUsesVerifiedCloseIdentity() {
@@ -58,6 +63,138 @@ class QuantStrategyHedgeCloseSettlementCoordinatorTest {
             30L, "LONG", 101L, "cycle-a", "tp-key", "client-tp",
             new BigDecimal("5"), "FIRST_TAKE_PROFIT", new BigDecimal("5"));
         verify(rounds).settleLegClose(7L, "LONG", 101L, "OPEN", 12);
+    }
+
+    @Test
+    void definitelyFailedCloseReleasesOnlyTheExactLegAndPreservesItsQuantity() {
+        var round = recoveryRound("LONG");
+        var execution = failedClose();
+        var state = pendingState("LONG");
+        when(rounds.findByIdForUpdate(7L)).thenReturn(round);
+        when(executions.findForUpdate(3L, "close-key")).thenReturn(execution);
+        when(positions.findByInstanceForUpdate(30L, "LONG")).thenReturn(state);
+
+        assertTrue(coordinator.recoverDefinitelyFailed(7L, "LONG"));
+
+        var order = inOrder(rounds, executions, positions);
+        order.verify(rounds).findByIdForUpdate(7L);
+        order.verify(executions).findForUpdate(3L, "close-key");
+        order.verify(positions).findByInstanceForUpdate(30L, "LONG");
+        order.verify(positions).settleConfirmedHedgeLegClose(
+            30L, "LONG", 101L, "cycle-a", "close-key", "client-close",
+            new BigDecimal("10"), "CLOSE", BigDecimal.ZERO);
+        order.verify(rounds).settleLegClose(7L, "LONG", 101L, "OPEN", 12);
+        order.verifyNoMoreInteractions();
+    }
+
+    @Test
+    void unknownCloseIsNeverReleased() {
+        var round = recoveryRound("LONG");
+        var execution = failedClose();
+        execution.setExecutionStatus("UNKNOWN");
+        when(rounds.findByIdForUpdate(7L)).thenReturn(round);
+        when(executions.findForUpdate(3L, "close-key")).thenReturn(execution);
+
+        assertFalse(coordinator.recoverDefinitelyFailed(7L, "LONG"));
+
+        verifyNoInteractions(positions);
+        verify(rounds, never()).settleLegClose(anyLong(), anyString(), anyLong(), anyString(), anyInt());
+    }
+
+    @Test
+    void failedCloseWithExchangeOrderIdentityIsNeverReleased() {
+        var round = recoveryRound("LONG");
+        var execution = failedClose();
+        execution.setExchangeOrderId(9001L);
+        when(rounds.findByIdForUpdate(7L)).thenReturn(round);
+        when(executions.findForUpdate(3L, "close-key")).thenReturn(execution);
+
+        assertFalse(coordinator.recoverDefinitelyFailed(7L, "LONG"));
+
+        verifyNoInteractions(positions);
+        verify(rounds, never()).settleLegClose(anyLong(), anyString(), anyLong(), anyString(), anyInt());
+    }
+
+    @Test
+    void failedCloseWithMismatchedCycleDoesNotClearPendingPosition() {
+        var round = recoveryRound("LONG");
+        var execution = failedClose();
+        var state = pendingState("LONG");
+        state.setPositionCycleKey("different-cycle");
+        when(rounds.findByIdForUpdate(7L)).thenReturn(round);
+        when(executions.findForUpdate(3L, "close-key")).thenReturn(execution);
+        when(positions.findByInstanceForUpdate(30L, "LONG")).thenReturn(state);
+
+        assertFalse(coordinator.recoverDefinitelyFailed(7L, "LONG"));
+
+        verify(positions, never()).settleConfirmedHedgeLegClose(
+            anyLong(), anyString(), anyLong(), anyString(), anyString(), anyString(),
+            any(), anyString(), any());
+        verify(rounds, never()).settleLegClose(anyLong(), anyString(), anyLong(), anyString(), anyInt());
+    }
+
+    @Test
+    void failedCloseRecoveryMethodRunsInRollbackOnExceptionTransaction() throws Exception {
+        var annotation = QuantStrategyHedgeCloseSettlementCoordinator.class
+            .getMethod("recoverDefinitelyFailed", Long.class, String.class)
+            .getAnnotation(Transactional.class);
+
+        assertNotNull(annotation);
+        assertArrayEquals(new Class<?>[]{Exception.class}, annotation.rollbackFor());
+    }
+
+    private QuantStrategyHedgeRound recoveryRound(String legKey) {
+        var round = new QuantStrategyHedgeRound();
+        round.setId(7L);
+        round.setCredentialId(3L);
+        round.setStrategyId(2L);
+        round.setInstanceId(30L);
+        round.setSymbol("BTCUSDT");
+        round.setStatus("CLOSING");
+        round.setVersion(12);
+        round.setLongLegStatus("LONG".equals(legKey) ? "CLOSING" : "OPEN");
+        round.setShortLegStatus("SHORT".equals(legKey) ? "CLOSING" : "OPEN");
+        round.setLongPositionId("LONG".equals(legKey) ? 101L : 102L);
+        round.setShortPositionId("SHORT".equals(legKey) ? 101L : 102L);
+        round.setLongIdempotencyKey("LONG".equals(legKey) ? "close-key" : "short-key");
+        round.setShortIdempotencyKey("SHORT".equals(legKey) ? "close-key" : "long-key");
+        round.setLongClientOrderId("LONG".equals(legKey) ? "client-close" : "short-client");
+        round.setShortClientOrderId("SHORT".equals(legKey) ? "client-close" : "long-client");
+        return round;
+    }
+
+    private QuantExecutionRecord failedClose() {
+        var execution = new QuantExecutionRecord();
+        execution.setId(501L);
+        execution.setCredentialId(3L);
+        execution.setStrategyId(2L);
+        execution.setStrategyInstanceId(30L);
+        execution.setOperationType("CLOSE");
+        execution.setSymbol("BTCUSDT");
+        execution.setPositionId(101L);
+        execution.setPositionCycleKey("cycle-a");
+        execution.setTargetQuantity(new BigDecimal("5"));
+        execution.setIdempotencyKey("close-key");
+        execution.setClientOrderId("client-close");
+        execution.setExecutionStatus("FAILED");
+        execution.setPaperSettled(false);
+        return execution;
+    }
+
+    private QuantStrategyPositionState pendingState(String legKey) {
+        var state = new QuantStrategyPositionState();
+        state.setId(601L);
+        state.setInstanceId(30L);
+        state.setLegKey(legKey);
+        state.setDirection(legKey);
+        state.setPositionId(101L);
+        state.setPositionCycleKey("cycle-a");
+        state.setStatus("EXIT_PENDING");
+        state.setPositionQty(new BigDecimal("10"));
+        state.setPendingAction("CLOSE");
+        state.setPendingIdempotencyKey("close-key");
+        state.setPendingClientOrderId("client-close");
+        return state;
     }
 
     @Test
