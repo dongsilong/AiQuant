@@ -71,18 +71,7 @@ public class DualHedgeOpenReservationConsumer {
         context.requireCurrentEntryLease();
         long computeEpoch = context.requireCurrentComputeEpoch();
         FrozenExecutionSnapshot frozen = readFrozenSnapshot(round);
-        if (frozen.computeEpoch() == null || frozen.computeEpoch() != computeEpoch) {
-            if (reserve) {
-                roundService.transition(round.getId(), "SIGNAL_READY", "ABORTED", round.getVersion());
-            } else {
-                openingCoordinator.abandonUnsentOpenForStaleComputeEpoch(
-                    round.getId(), "LONG", frozen.computeEpoch(), computeEpoch);
-                openingCoordinator.abandonUnsentOpenForStaleComputeEpoch(
-                    round.getId(), "SHORT", frozen.computeEpoch(), computeEpoch);
-                openingCoordinator.abortFailedOpening(round.getId());
-            }
-            log.warn("双向开仓轮次的原始 COMPUTE epoch 已失效，未发送的 RESERVED 腿已停止派发 instanceId={} roundId={} frozenEpoch={} currentEpoch={}",
-                round.getInstanceId(), round.getId(), frozen.computeEpoch(), computeEpoch);
+        if (discardStaleComputeEpoch(round, frozen, computeEpoch)) {
             return;
         }
         QuantCredential credential = requireDispatchCredential(round, expectedCredentialRuntimeVersion);
@@ -135,6 +124,48 @@ public class DualHedgeOpenReservationConsumer {
             "LONG", round.getLongIdempotencyKey());
         dispatchLeg(round, context, expectedCredentialRuntimeVersion, computeEpoch, frozen,
             "SHORT", round.getShortIdempotencyKey());
+    }
+
+    /**
+     * 持仓管理模式也可清理旧 COMPUTE epoch 的未发送信号，不需要交易准备或下单权限。
+     */
+    public boolean reconcileStaleComputeEpoch(Long roundId, StrategyRuntimeInstanceContext context) {
+        if (roundId == null || context == null) {
+            throw new IllegalArgumentException("旧 COMPUTE epoch 清理上下文不完整");
+        }
+        QuantStrategyHedgeRound round = roundService.findById(roundId);
+        if (round == null || !Objects.equals(round.getInstanceId(), context.instanceId())
+            || !Objects.equals(round.getCredentialId(), context.credentialId())) {
+            throw new IllegalStateException("旧 COMPUTE epoch 清理轮次与实例上下文不匹配");
+        }
+        if (!("SIGNAL_READY".equals(round.getStatus())
+            || "OPENING".equals(round.getStatus()) || "DEGRADED".equals(round.getStatus()))) {
+            return false;
+        }
+        context.requireCurrentEntryLease();
+        long currentComputeEpoch = context.requireCurrentComputeEpoch();
+        return discardStaleComputeEpoch(round, readFrozenSnapshot(round), currentComputeEpoch);
+    }
+
+    private boolean discardStaleComputeEpoch(QuantStrategyHedgeRound round,
+                                             FrozenExecutionSnapshot frozen, long currentComputeEpoch) {
+        if (frozen.computeEpoch() != null && frozen.computeEpoch() == currentComputeEpoch) {
+            return false;
+        }
+        if ("SIGNAL_READY".equals(round.getStatus())) {
+            roundService.transition(round.getId(), "SIGNAL_READY", "ABORTED", round.getVersion());
+        } else if ("OPENING".equals(round.getStatus()) || "DEGRADED".equals(round.getStatus())) {
+            openingCoordinator.abandonUnsentOpenForStaleComputeEpoch(
+                round.getId(), "LONG", frozen.computeEpoch(), currentComputeEpoch);
+            openingCoordinator.abandonUnsentOpenForStaleComputeEpoch(
+                round.getId(), "SHORT", frozen.computeEpoch(), currentComputeEpoch);
+            openingCoordinator.abortFailedOpening(round.getId());
+        } else {
+            return false;
+        }
+        log.warn("双向开仓轮次的原始 COMPUTE epoch 已失效，未发送的 RESERVED 腿已停止派发 instanceId={} roundId={} frozenEpoch={} currentEpoch={}",
+            round.getInstanceId(), round.getId(), frozen.computeEpoch(), currentComputeEpoch);
+        return true;
     }
 
     private void dispatchLeg(QuantStrategyHedgeRound round, StrategyRuntimeInstanceContext context,
