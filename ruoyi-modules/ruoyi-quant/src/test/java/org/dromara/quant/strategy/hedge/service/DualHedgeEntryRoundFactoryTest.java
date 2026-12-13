@@ -35,7 +35,7 @@ class DualHedgeEntryRoundFactoryTest {
     private final DualHedgeEntryRoundFactory factory = new DualHedgeEntryRoundFactory(properties, balances, positions, tradingPreparation, rounds);
 
     @Test
-    void createsBothLegTargetsFromOneFreshEquityAndMarketSnapshot() {
+    void createsBothLegTargetsFromOneFreshEquityAndMarketSnapshot() throws Exception {
         when(balances.requireSnapshotView(3L)).thenReturn(balanceView(new BigDecimal("10000"), 1L));
         when(positions.requireSnapshotView(3L)).thenReturn(positionView(1L));
         when(rounds.create(any())).thenAnswer(call -> call.getArgument(0));
@@ -52,7 +52,7 @@ class DualHedgeEntryRoundFactoryTest {
             .get("_executionSnapshot");
         assertNotNull(executionSnapshot);
         assertEquals("ISOLATED", ((Map<?, ?>) executionSnapshot).get("marginMode"));
-        assertEquals(new BigDecimal("90.909"), ((Map<?, ?>) executionSnapshot).get("quantityPerLeg"));
+        assertEquals(new BigDecimal("90.909"), new BigDecimal(((Number) ((Map<?, ?>) executionSnapshot).get("quantityPerLeg")).toString()));
         assertEquals(new BigDecimal("110"), round.getReferencePrice());
         assertEquals(java.time.LocalDateTime.ofInstant(evaluatedSnapshot.snapshot().klineOpenTime(), java.time.ZoneOffset.UTC), round.getEntryKlineOpenTime());
         assertEquals(java.time.LocalDateTime.ofInstant(evaluatedSnapshot.snapshot().markEventTime(), java.time.ZoneOffset.UTC), round.getSignalEventTime());
