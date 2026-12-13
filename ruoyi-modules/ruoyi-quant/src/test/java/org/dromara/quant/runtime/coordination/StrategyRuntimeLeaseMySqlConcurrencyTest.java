@@ -17,6 +17,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -49,6 +50,7 @@ class StrategyRuntimeLeaseMySqlConcurrencyTest {
             CountDownLatch authorizationLocked = new CountDownLatch(1);
             CountDownLatch allowAuthorizationCommit = new CountDownLatch(1);
             CountDownLatch releaseStarted = new CountDownLatch(1);
+            AtomicLong releaseConnectionId = new AtomicLong();
             ExecutorService executor = Executors.newFixedThreadPool(2);
             try {
                 var authorization = executor.submit(() -> transaction.execute(status -> {
@@ -62,11 +64,13 @@ class StrategyRuntimeLeaseMySqlConcurrencyTest {
                 assertTrue(authorizationLocked.await(5, TimeUnit.SECONDS), "authorization did not lock lease row");
 
                 var release = executor.submit(() -> transaction.execute(status -> {
+                    releaseConnectionId.set(jdbc.queryForObject("SELECT CONNECTION_ID()", Long.class));
                     releaseStarted.countDown();
                     return mapper.release(2L, "BTCUSDT", "COMPUTE", 9L, "node-a");
                 }));
                 assertTrue(releaseStarted.await(5, TimeUnit.SECONDS));
-                Thread.sleep(300);
+                assertTrue(awaitMySqlLockWait(jdbc, releaseConnectionId.get(), 5, TimeUnit.SECONDS),
+                    "lease release did not enter a MySQL row-lock wait");
                 assertFalse(release.isDone(), "lease release must wait for the authorization transaction");
 
                 allowAuthorizationCommit.countDown();
@@ -157,6 +161,25 @@ class StrategyRuntimeLeaseMySqlConcurrencyTest {
             throw new IllegalArgumentException("Invalid AIQUANT_MYSQL_URL");
         }
         return address.substring(0, slash + 1) + database + suffix;
+    }
+
+    private static boolean awaitMySqlLockWait(JdbcTemplate jdbc, long connectionId, long timeout, TimeUnit unit)
+        throws InterruptedException {
+        long deadline = System.nanoTime() + unit.toNanos(timeout);
+        while (System.nanoTime() < deadline) {
+            Long waiting = jdbc.queryForObject("""
+                SELECT COUNT(*)
+                FROM performance_schema.data_lock_waits w
+                JOIN performance_schema.threads t
+                  ON t.THREAD_ID=w.REQUESTING_THREAD_ID
+                WHERE t.PROCESSLIST_ID=?
+                """, Long.class, connectionId);
+            if (waiting != null && waiting > 0) {
+                return true;
+            }
+            Thread.sleep(10);
+        }
+        return false;
     }
 
     private static void await(CountDownLatch latch) {
