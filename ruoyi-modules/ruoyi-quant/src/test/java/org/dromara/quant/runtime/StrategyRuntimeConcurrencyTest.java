@@ -63,15 +63,7 @@ class StrategyRuntimeConcurrencyTest {
                 Instant.now(), false, Instant.now(), BigDecimal.ZERO, BigDecimal.ZERO);
 
             var evaluation = new java.util.concurrent.FutureTask<Void>(() -> {
-                var evaluation = new java.util.concurrent.FutureTask<Void>(() -> {
-                var evaluation = new java.util.concurrent.FutureTask<Void>(() -> {
                 ReflectionTestUtils.invokeMethod(f.service(), "evaluateEntry", f.runtime(), context, null, null);
-                return null;
-            });
-            Thread.ofVirtual().start(evaluation);
-                return null;
-            });
-            Thread.ofVirtual().start(evaluation);
                 return null;
             });
             Thread.ofVirtual().start(evaluation);
@@ -148,7 +140,11 @@ class StrategyRuntimeConcurrencyTest {
             var context = new StrategyContext("BTCUSDT", "LONG", BigDecimal.ZERO, new BigDecimal("100"), BigDecimal.ONE,
                 Instant.now(), false, Instant.now(), BigDecimal.ZERO, BigDecimal.ZERO);
 
-            ReflectionTestUtils.invokeMethod(f.service(), "evaluateEntry", f.runtime(), context, null, null);
+            var evaluation = new java.util.concurrent.FutureTask<Void>(() -> {
+                ReflectionTestUtils.invokeMethod(f.service(), "evaluateEntry", f.runtime(), context, null, null);
+                return null;
+            });
+            Thread.ofVirtual().start(evaluation);
             assertTrue(lookupEntered.await(3, java.util.concurrent.TimeUnit.SECONDS), "开仓流程应进入执行幂等记录查询阶段");
 
             var monitorMutation = new java.util.concurrent.FutureTask<Void>(() -> {
@@ -226,7 +222,11 @@ class StrategyRuntimeConcurrencyTest {
             var context = new StrategyContext("BTCUSDT", "LONG", BigDecimal.ZERO, new BigDecimal("100"), BigDecimal.ONE,
                 Instant.now(), false, Instant.now(), BigDecimal.ZERO, BigDecimal.ZERO);
 
-            ReflectionTestUtils.invokeMethod(f.service(), "evaluateEntry", f.runtime(), context, null, null);
+            var evaluation = new java.util.concurrent.FutureTask<Void>(() -> {
+                ReflectionTestUtils.invokeMethod(f.service(), "evaluateEntry", f.runtime(), context, null, null);
+                return null;
+            });
+            Thread.ofVirtual().start(evaluation);
             assertTrue(lookupEntered.await(3, java.util.concurrent.TimeUnit.SECONDS), "开仓流程应进入执行幂等记录查询阶段");
 
             ((java.util.Map<?, ?>) ReflectionTestUtils.getField(f.service(), "activeRuntimes")).remove(1L);
