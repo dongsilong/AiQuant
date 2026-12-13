@@ -135,6 +135,54 @@ class StrategyPositionPerformanceHttpIntegrationTest {
         assertTrue(!listeners.containsKey(CREDENTIAL_ID), "客户端断开后 Hub 订阅未清理");
     }
 
+
+    @Test
+    void rejectsRequestWithoutRequiredPermission() throws Exception {
+        QuantCredential credential = new QuantCredential();
+        credential.setId(CREDENTIAL_ID);
+        credential.setUserId(USER_ID);
+        when(credentialMapper.selectById(CREDENTIAL_ID)).thenReturn(credential);
+
+        HttpResponse<String> response = send(createToken(Set.of()), CLIENT_ID);
+        assertEquals(403, response.statusCode());
+    }
+
+    @Test
+    void rejectsRequestWhenClientIdDoesNotMatchTokenExtra() throws Exception {
+        QuantCredential credential = new QuantCredential();
+        credential.setId(CREDENTIAL_ID);
+        credential.setUserId(USER_ID);
+        when(credentialMapper.selectById(CREDENTIAL_ID)).thenReturn(credential);
+
+        HttpResponse<String> response = send(createToken(Set.of("quant:terminal:list")), "another-client");
+        assertEquals(200, response.statusCode());
+        assertTrue(response.body().contains("客户端ID与Token不匹配"), response.body());
+    }
+
+    @Test
+    void rejectsCredentialOwnedByAnotherUser() throws Exception {
+        QuantCredential credential = new QuantCredential();
+        credential.setId(CREDENTIAL_ID);
+        credential.setUserId(USER_ID + 1);
+        when(credentialMapper.selectById(CREDENTIAL_ID)).thenReturn(credential);
+
+        HttpResponse<String> response = send(createToken(Set.of("quant:terminal:list")), CLIENT_ID);
+        assertTrue(response.statusCode() >= 400, response.body());
+    }
+
+    private HttpResponse<String> send(String token, String clientId) throws Exception {
+        URI uri = URI.create("http://127.0.0.1:" + webServerContext.getWebServer().getPort()
+            + "/quant/strategy/position-performance/stream?credentialId=" + CREDENTIAL_ID);
+        HttpRequest request = HttpRequest.newBuilder(uri)
+            .timeout(Duration.ofSeconds(10))
+            .header(HttpHeaders.ACCEPT, "text/event-stream")
+            .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+            .header(LoginHelper.CLIENT_KEY, clientId)
+            .GET()
+            .build();
+        return HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString());
+    }
+
     private String createToken(Set<String> permissions) {
         LoginUser loginUser = new LoginUser();
         loginUser.setUserId(USER_ID);
