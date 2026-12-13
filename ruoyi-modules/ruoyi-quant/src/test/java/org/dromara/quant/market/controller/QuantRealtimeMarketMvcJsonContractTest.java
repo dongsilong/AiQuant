@@ -4,10 +4,13 @@ import org.dromara.common.json.config.JacksonConfig;
 import org.dromara.quant.exchange.ExchangeGateway;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.SpringBootConfiguration;
+import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
+import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.web.servlet.MockMvc;
 
 import java.math.BigDecimal;
@@ -20,6 +23,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+@ContextConfiguration(classes = QuantRealtimeMarketMvcJsonContractTest.TestApplication.class)
 @WebMvcTest(controllers = QuantRealtimeMarketController.class)
 @Import({JacksonConfig.class, QuantRealtimeMarketMvcJsonContractTest.GatewayTestConfiguration.class})
 class QuantRealtimeMarketMvcJsonContractTest {
@@ -56,6 +60,11 @@ class QuantRealtimeMarketMvcJsonContractTest {
             .andExpect(jsonPath("$.data[0].low").value("9007199254740992.123456789"))
             .andExpect(jsonPath("$.data[0].close").value("9007199254740993.000000001"))
             .andExpect(jsonPath("$.data[0].volume").value("0.00000000000000000001"));
+    }
+
+    @SpringBootConfiguration
+    @EnableAutoConfiguration
+    static class TestApplication {
     }
 
     @TestConfiguration(proxyBeanMethods = false)
