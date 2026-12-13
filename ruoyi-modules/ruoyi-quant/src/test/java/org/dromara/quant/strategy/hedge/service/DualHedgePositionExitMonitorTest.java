@@ -1,5 +1,6 @@
 package org.dromara.quant.strategy.hedge.service;
 
+import org.dromara.quant.strategy.dualhedge.DualHedgeSlopeSignalEvaluator;
 import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
 import org.dromara.quant.runtime.service.StrategyPositionStateService;
 import org.dromara.quant.strategy.dualhedge.DualHedgeSlopeSignalEvaluator;
