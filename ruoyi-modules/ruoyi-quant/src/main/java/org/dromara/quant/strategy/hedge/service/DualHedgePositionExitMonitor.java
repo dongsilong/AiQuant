@@ -1,0 +1,116 @@
+package org.dromara.quant.strategy.hedge.service;
+
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.dromara.quant.runtime.StrategyPositionReturnRate;
+import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
+import org.dromara.quant.runtime.service.StrategyPositionStateService;
+import org.dromara.quant.strategy.hedge.domain.QuantStrategyHedgeRound;
+import org.springframework.stereotype.Service;
+
+import java.math.BigDecimal;
+import java.util.UUID;
+
+/**
+ * 双向策略独立持仓退出监督。只消费同一份15m MARK快照，不依赖开仓计算租约。
+ */
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class DualHedgePositionExitMonitor {
+    private final StrategyPositionStateService positionStateService;
+    private final QuantStrategyHedgeRoundService roundService;
+    private final QuantStrategyHedgeCloseService closeService;
+    private final DualHedgeExitEvaluator exitEvaluator = new DualHedgeExitEvaluator();
+
+    public boolean hasOpenPositions(Long instanceId) {
+        if (instanceId == null) {
+            return false;
+        }
+        return isOpen(positionStateService.findByInstance(instanceId, "LONG"))
+            || isOpen(positionStateService.findByInstance(instanceId, "SHORT"));
+    }
+
+    public void onMarketSnapshot(Long instanceId, DualHedgeSlopeSignalEvaluator.MarketSnapshot snapshot) {
+        if (instanceId == null || snapshot == null || snapshot.markPrice() == null
+            || snapshot.markPrice().signum() <= 0 || snapshot.stale() || snapshot.replay()) {
+            return;
+        }
+        evaluateLeg(instanceId, "LONG", snapshot.markPrice());
+        evaluateLeg(instanceId, "SHORT", snapshot.markPrice());
+    }
+
+    private void evaluateLeg(Long instanceId, String legKey, BigDecimal markPrice) {
+        QuantStrategyPositionState state = positionStateService.findByInstance(instanceId, legKey);
+        if (!isOpen(state) || state.getPositionId() == null || state.getPositionCycleKey() == null
+            || state.getPositionCycleKey().isBlank() || state.getEntryPrice() == null
+            || state.getPositionQty() == null || state.getFrozenLeverage() == null
+            || state.getPendingAction() != null || Boolean.TRUE.equals(state.getRecoveryRequired())
+            || Boolean.TRUE.equals(state.getUnsafeRecovery())) {
+            return;
+        }
+        BigDecimal roi = StrategyPositionReturnRate.calculate(
+            legKey, state.getPositionQty(), state.getEntryPrice(), markPrice, state.getFrozenLeverage());
+        if (roi == null) {
+            return;
+        }
+        BigDecimal maximum = state.getMaximumReturnRate();
+        if (maximum == null || roi.compareTo(maximum) > 0) {
+            if (positionStateService.updateMaximumReturnRate(
+                instanceId, legKey, state.getPositionId(), state.getPositionCycleKey(), roi) != 1) {
+                return;
+            }
+            state = positionStateService.findByInstance(instanceId, legKey);
+            if (!isOpen(state) || state.getPositionId() == null
+                || !state.getPositionCycleKey().equals(state.getPositionCycleKey())
+                || state.getPendingAction() != null) {
+                return;
+            }
+            maximum = state.getMaximumReturnRate();
+        }
+        DualHedgeExitEvaluator.Decision decision = exitEvaluator.evaluate(
+            roi, maximum, Boolean.TRUE.equals(state.getFirstTakeProfitTriggered()),
+            state.getPositionQty(), state.getFirstTakeProfitTargetQty());
+        if (decision.action() == DualHedgeExitEvaluator.Action.NONE) {
+            return;
+        }
+        QuantStrategyHedgeRound round = findOpenRound(instanceId, legKey, state.getPositionId());
+        if (round == null) {
+            return;
+        }
+        String action = decision.action() == DualHedgeExitEvaluator.Action.CLOSE_HALF
+            ? "FIRST_TAKE_PROFIT" : "CLOSE";
+        String identity = "dh-exit:" + UUID.randomUUID();
+        try {
+            closeService.beginLegClose(round.getId(), legKey, state.getPositionId(),
+                state.getPositionCycleKey(), decision.quantity(), identity, "dh" + UUID.randomUUID(), action);
+        } catch (QuantStrategyHedgeRoundService.RoundConflictException
+                 | IllegalStateException ex) {
+            log.debug("双向策略退出意图未能提交，保留持仓等待下一行情 instanceId={} legKey={}", instanceId, legKey, ex);
+        }
+    }
+
+    private QuantStrategyHedgeRound findOpenRound(Long instanceId, String legKey, Long positionId) {
+        QuantStrategyHedgeRound match = null;
+        for (QuantStrategyHedgeRound round : roundService.findUnfinishedByInstance(instanceId)) {
+            if (round == null || !instanceId.equals(round.getInstanceId())
+                || !("OPEN".equals(round.getStatus()) || "CLOSING".equals(round.getStatus()))) {
+                continue;
+            }
+            Long linkedPositionId = "LONG".equals(legKey) ? round.getLongPositionId() : round.getShortPositionId();
+            String legStatus = "LONG".equals(legKey) ? round.getLongLegStatus() : round.getShortLegStatus();
+            if (positionId.equals(linkedPositionId) && "OPEN".equals(legStatus)) {
+                if (match != null) {
+                    return null;
+                }
+                match = round;
+            }
+        }
+        return match;
+    }
+
+    private static boolean isOpen(QuantStrategyPositionState state) {
+        return state != null && "OPEN".equals(state.getStatus())
+            && (state.getLegKey() == null || "LONG".equals(state.getLegKey()) || "SHORT".equals(state.getLegKey()));
+    }
+}
