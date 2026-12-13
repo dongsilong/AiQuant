@@ -147,8 +147,8 @@ public class DualHedgeEntryRoundFactory {
         if (marketStep == null || marketStep.signum() <= 0) {
             throw new IllegalStateException("双向策略市价数量步进缺失或无效，拒绝创建入场轮次");
         }
-        BigDecimal legQuantity = notionalPerLeg.divide(snapshot.markPrice(), 16, RoundingMode.DOWN)
-            .divide(marketStep, 0, RoundingMode.DOWN).multiply(marketStep);
+        BigDecimal legQuantity = notionalPerLeg.divide(snapshot.markPrice().multiply(marketStep), 0, RoundingMode.DOWN)
+            .multiply(marketStep);
         if (legQuantity.signum() <= 0
             || (prepared.rule().marketMinQuantity() != null && prepared.rule().marketMinQuantity().signum() > 0
                 && legQuantity.compareTo(prepared.rule().marketMinQuantity()) < 0)
