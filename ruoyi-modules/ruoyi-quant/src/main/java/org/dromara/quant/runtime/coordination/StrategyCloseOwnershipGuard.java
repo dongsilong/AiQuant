@@ -27,7 +27,7 @@ public class StrategyCloseOwnershipGuard {
      */
     public void requireOwnedClose(Long credentialId, Long strategyId, Long instanceId, String symbol,
                                   String orderSide, BigDecimal quantity, String idempotencyKey) {
-        requireOwnedClose(credentialId, strategyId, instanceId, symbol, "SINGLE", null, null,
+        requireOwnedClose(credentialId, strategyId, instanceId, symbol, null, null,
             orderSide, quantity, idempotencyKey);
     }
 
