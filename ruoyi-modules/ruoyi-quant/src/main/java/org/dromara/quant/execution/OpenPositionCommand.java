@@ -30,7 +30,17 @@ import java.math.BigDecimal;
 public record OpenPositionCommand(Long credentialId, Long strategyId, Long strategyInstanceId, ExchangeGateway.Credential credential, String symbol, String side, String type,
                                   BigDecimal quantity, BigDecimal price, String positionSide, String idempotencyKey, String runMode, ExchangeGateway.SymbolRule symbolRule,
                                   Integer leverage, String marginMode, ExecutionSafetyContext safety, BigDecimal notional, java.time.Instant validUntil,
-                                  java.time.Instant signalEventTime, Long credentialRuntimeVersion, Long computeEpoch) {
+                                  java.time.Instant signalEventTime, Long credentialRuntimeVersion, Long computeEpoch,
+                                  ExecutionRuleSnapshot executionRuleSnapshot) {
+    public OpenPositionCommand(Long credentialId, Long strategyId, Long strategyInstanceId, ExchangeGateway.Credential credential, String symbol, String side, String type,
+                               BigDecimal quantity, BigDecimal price, String positionSide, String idempotencyKey, String runMode, ExchangeGateway.SymbolRule symbolRule,
+                               Integer leverage, String marginMode, ExecutionSafetyContext safety, BigDecimal notional, java.time.Instant validUntil,
+                               java.time.Instant signalEventTime, Long credentialRuntimeVersion, Long computeEpoch) {
+        this(credentialId, strategyId, strategyInstanceId, credential, symbol, side, type, quantity, price, positionSide,
+            idempotencyKey, runMode, symbolRule, leverage, marginMode, safety, notional, validUntil, signalEventTime,
+            credentialRuntimeVersion, computeEpoch, null);
+    }
+
     /**
      * 兼容原有完整命令构造方式。
      */
@@ -39,7 +49,7 @@ public record OpenPositionCommand(Long credentialId, Long strategyId, Long strat
                                Integer leverage, String marginMode, ExecutionSafetyContext safety, BigDecimal notional, java.time.Instant validUntil,
                                java.time.Instant signalEventTime, Long credentialRuntimeVersion) {
         this(credentialId, strategyId, strategyInstanceId, credential, symbol, side, type, quantity, price, positionSide, idempotencyKey, runMode, symbolRule, leverage,
-            marginMode, safety, notional, validUntil, signalEventTime, credentialRuntimeVersion, null);
+            marginMode, safety, notional, validUntil, signalEventTime, credentialRuntimeVersion, null, null);
     }
 
     public OpenPositionCommand(Long credentialId, Long strategyId, Long strategyInstanceId, ExchangeGateway.Credential credential, String symbol, String side, String type,
@@ -47,7 +57,7 @@ public record OpenPositionCommand(Long credentialId, Long strategyId, Long strat
                                Integer leverage, String marginMode, ExecutionSafetyContext safety, BigDecimal notional, java.time.Instant validUntil,
                                java.time.Instant signalEventTime) {
         this(credentialId, strategyId, strategyInstanceId, credential, symbol, side, type, quantity, price, positionSide, idempotencyKey, runMode, symbolRule, leverage,
-            marginMode, safety, notional, validUntil, signalEventTime, null, null);
+            marginMode, safety, notional, validUntil, signalEventTime, null, null, null);
     }
 
     /**
@@ -67,6 +77,29 @@ public record OpenPositionCommand(Long credentialId, Long strategyId, Long strat
                                BigDecimal quantity, BigDecimal price, String positionSide, String idempotencyKey, String runMode, ExchangeGateway.SymbolRule symbolRule,
                                Integer leverage, String marginMode, ExecutionSafetyContext safety) {
         this(credentialId, strategyId, strategyInstanceId, credential, symbol, side, type, quantity, price, positionSide, idempotencyKey, runMode, symbolRule, leverage,
-            marginMode, safety, price == null ? null : quantity.multiply(price), null);
+            marginMode, safety, price == null ? null : quantity.multiply(price), null, null, null, null);
+    }
+
+    public record ExecutionRuleSnapshot(BigDecimal marketQuantityStep, BigDecimal marketMinQuantity,
+                                        BigDecimal marketMaxQuantity, BigDecimal minNotional) {
+        public boolean matches(ExchangeGateway.SymbolRule rule) {
+            return rule != null && positive(marketQuantityStep) && positive(minNotional)
+                && same(marketQuantityStep, rule.marketStepSize())
+                && sameOrZero(marketMinQuantity, rule.marketMinQuantity())
+                && sameOrZero(marketMaxQuantity, rule.marketMaxQuantity())
+                && same(minNotional, rule.minNotional());
+        }
+
+        private static boolean positive(BigDecimal value) {
+            return value != null && value.signum() > 0;
+        }
+
+        private static boolean same(BigDecimal left, BigDecimal right) {
+            return left != null && right != null && left.compareTo(right) == 0;
+        }
+
+        private static boolean sameOrZero(BigDecimal left, BigDecimal right) {
+            return (left == null ? BigDecimal.ZERO : left).compareTo(right == null ? BigDecimal.ZERO : right) == 0;
+        }
     }
 }
