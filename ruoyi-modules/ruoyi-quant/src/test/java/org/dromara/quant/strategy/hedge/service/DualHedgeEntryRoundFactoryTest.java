@@ -232,6 +232,7 @@ class DualHedgeEntryRoundFactoryTest {
         var symbol = new QuantStrategySymbol();
         symbol.setId(4L);
         symbol.setStrategyId(1L);
+        symbol.setMarginMode("ISOLATED");
         return symbol;
     }
 
