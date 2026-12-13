@@ -540,7 +540,7 @@ class StrategyPositionStateServiceTest {
         org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
             () -> service.settleConfirmedHedgeLegClose(2L, "LONG", 77L, "long-cycle",
                 "close-long", "client-long", new BigDecimal("2")));
-        verify(mapper, never()).settleConfirmedHedgeLegClose(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any());
+        verify(mapper, never()).settleConfirmedHedgeLegClose(anyLong(), anyLong(), anyString(), anyLong(), anyString(), anyInt(), anyString(), anyString(), any(BigDecimal.class), anyString(), any(BigDecimal.class), anyBoolean(), any(java.time.LocalDateTime.class));
     }
 
     @Test
