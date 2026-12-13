@@ -4868,27 +4868,47 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                 } catch (TradingReconciliationService.SnapshotSupersededException ex) {
                     String pendingAction = null;
                     Long pendingOrderId = null;
+                    String recoveryLegKey = null;
                     synchronized (runtime) {
                         if (!runtime.closed && runtime.state != null && runtime.position != null
                             && Objects.equals(cycle, runtime.state.getPositionCycleKey())
                             && Objects.equals(positionId, runtime.position.getId())) {
-                            runtime.state.setRecoveryRequired(true);
-                            stateService.save(runtime.state);
+                            recoveryLegKey = runtime.state.getLegKey();
                             pendingAction = runtime.state.getPendingAction();
                             pendingOrderId = runtime.state.getPendingOrderId();
+                        }
+                    }
+                    if (recoveryLegKey != null) {
+                        stateService.updateRecoveryRequired(runtime.instance.getId(), recoveryLegKey, positionId, cycle, true);
+                        synchronized (runtime) {
+                            if (runtime.state != null && runtime.position != null
+                                && Objects.equals(cycle, runtime.state.getPositionCycleKey())
+                                && Objects.equals(positionId, runtime.position.getId())) {
+                                runtime.state.setRecoveryRequired(true);
+                            }
                         }
                     }
                     // 平仓请求可能已经提交；保留待确认动作，交由 finally 中的对账恢复，绝不直接重发。
                     log.warn("本地保护兜底持仓快照已被私有流新事实取代，保留待确认动作并等待对账 instanceId={} credentialId={} symbol={} pendingAction={} pendingOrderId={} message={}",
                         runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), pendingAction, pendingOrderId, ex.getMessage());
                 } catch (RuntimeException ex) {
+                    String recoveryLegKey = null;
                     synchronized (runtime) {
                         if (!runtime.closed && runtime.state != null && runtime.position != null
                             && Objects.equals(cycle, runtime.state.getPositionCycleKey())
                             && Objects.equals(positionId, runtime.position.getId())) {
-                            runtime.state.setRecoveryRequired(true);
-                            // 普通订单结果未知由执行路径保留 unsafe；等待保护核实或明确未发送的失败不能否定持仓归属。
-                            stateService.save(runtime.state);
+                            recoveryLegKey = runtime.state.getLegKey();
+                        }
+                    }
+                    if (recoveryLegKey != null) {
+                        // 普通订单结果未知由执行路径保留 unsafe；等待保护核实或明确未发送的失败不能否定持仓归属。
+                        stateService.updateRecoveryRequired(runtime.instance.getId(), recoveryLegKey, positionId, cycle, true);
+                        synchronized (runtime) {
+                            if (runtime.state != null && runtime.position != null
+                                && Objects.equals(cycle, runtime.state.getPositionCycleKey())
+                                && Objects.equals(positionId, runtime.position.getId())) {
+                                runtime.state.setRecoveryRequired(true);
+                            }
                         }
                     }
                     log.error("本地保护兜底等待恢复 instanceId={} symbol={}", runtime.instance.getId(), runtime.symbol.getSymbol(), ex);
