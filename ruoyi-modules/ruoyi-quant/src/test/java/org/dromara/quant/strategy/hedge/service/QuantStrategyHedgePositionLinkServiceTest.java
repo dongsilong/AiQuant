@@ -275,6 +275,23 @@ class QuantStrategyHedgePositionLinkServiceTest {
     }
 
     @Test
+    void refusesToInitializeFirstTakeProfitWithoutMarketQuantityStep() {
+        var round = round();
+        when(roundMapper.selectById(1L)).thenReturn(round);
+        when(stateService.findByInstanceForUpdate(2L, "LONG")).thenReturn(state("LONG", 101L, "cycle-long"));
+        when(allocationMapper.findAllocationsByOrder(3L, "BTCUSDT", 201L))
+            .thenReturn(List.of(allocation("LONG", "cycle-long", 201L)));
+        when(symbolMapper.selectOne(any())).thenReturn(null);
+
+        assertThrows(QuantStrategyHedgePositionLinkService.PositionLinkConflictException.class,
+            () -> service.attachConfirmedPosition(1L, "LONG", 4));
+        verify(stateService, never()).save(any());
+        verify(stateService, never()).confirmHedgeLegOpen(any(), anyString(), anyString(), anyString(),
+            anyLong(), anyLong(), any(), any());
+        verify(roundMapper, never()).attachLongPosition(anyLong(), anyLong(), anyLong(), anyInt(), any());
+    }
+
+    @Test
     void waitsForAccountPositionSnapshotInsteadOfBindingAnUnverifiedPositionId() {
         var round = round();
         var state = state("LONG", null, "cycle-long");
