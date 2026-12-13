@@ -27,7 +27,8 @@ public final class DualHedgePositionMonitorSession {
         return exitMonitor.hasOpenPositions(instanceId);
     }
 
-    public boolean start(StrategyRuntimeInstanceContext context, String runMode, String symbol) {
+    public boolean start(StrategyRuntimeInstanceContext context, Long strategyId, Long credentialId,
+                         String runMode, String symbol) {
         Objects.requireNonNull(context, "context");
         // 预先订阅，避免实例运行后才开仓的持仓腿没有退出行情监督。
         AtomicBoolean healthy = new AtomicBoolean();
@@ -35,7 +36,7 @@ public final class DualHedgePositionMonitorSession {
             snapshot -> {
                 if (healthy.get()) {
                     try {
-                        exitMonitor.onMarketSnapshot(context.instanceId(), snapshot);
+                        exitMonitor.onMarketSnapshot(context.instanceId(), strategyId, credentialId, symbol, snapshot);
                     } catch (RuntimeException ex) {
                         log.warn("双向策略实时持仓退出评估失败，保留原持仓事实 instanceId={} symbol={}",
                             context.instanceId(), snapshot.symbol(), ex);
