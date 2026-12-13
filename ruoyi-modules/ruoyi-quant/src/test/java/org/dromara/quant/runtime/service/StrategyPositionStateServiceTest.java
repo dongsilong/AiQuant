@@ -544,6 +544,56 @@ class StrategyPositionStateServiceTest {
     }
 
     @Test
+    void closesOnlyExactUnsentHedgeOpenPendingStateAfterLedgerFailure() {
+        var state = state("OPEN_PENDING", "OPEN", false, false);
+        state.setId(44L);
+        state.setInstanceId(2L);
+        state.setLegKey("LONG");
+        state.setDirection("LONG");
+        state.setPositionCycleKey("long-cycle");
+        state.setPositionQty(new BigDecimal("1.25"));
+        state.setPositionId(null);
+        state.setPendingOrderId(null);
+        state.setPendingIdempotencyKey("open-long");
+        state.setPendingClientOrderId("client-long");
+        state.setVersion(4);
+        when(mapper.selectOne(any())).thenReturn(state);
+        when(mapper.updateById(state)).thenReturn(1);
+        when(mapper.updateOtherRecoveryState(44L, false, false)).thenReturn(1);
+
+        service.failUnexecutedHedgeLegOpen(2L, "LONG", "open-long", "client-long");
+
+        assertEquals("CLOSED", state.getStatus());
+        assertEquals(BigDecimal.ZERO, state.getPositionQty());
+        assertEquals(null, state.getPendingAction());
+        assertEquals(null, state.getPendingIdempotencyKey());
+        assertEquals(null, state.getPendingClientOrderId());
+        assertEquals(null, state.getPendingOrderId());
+        verify(mapper).updateById(state);
+        verify(mapper).updateOtherRecoveryState(44L, false, false);
+    }
+
+    @Test
+    void rejectsCleanupWhenPendingOpenIdentityHasAnOrderOrDoesNotMatch() {
+        var state = state("OPEN_PENDING", "OPEN", false, false);
+        state.setId(44L);
+        state.setInstanceId(2L);
+        state.setLegKey("SHORT");
+        state.setDirection("SHORT");
+        state.setPositionCycleKey("short-cycle");
+        state.setPendingIdempotencyKey("open-short");
+        state.setPendingClientOrderId("client-short");
+        state.setPendingOrderId(991L);
+        when(mapper.selectOne(any())).thenReturn(state);
+
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
+            () -> service.failUnexecutedHedgeLegOpen(2L, "SHORT", "open-short", "client-short"));
+
+        verify(mapper, never()).updateById(any(QuantStrategyPositionState.class));
+        verify(mapper, never()).updateOtherRecoveryState(anyLong(), anyBoolean(), anyBoolean());
+    }
+
+    @Test
     void preparesIndependentLongAndShortOpenCyclesWithExactOrderIdentity() {
         when(mapper.selectOne(any())).thenReturn(null);
         when(mapper.insert(any(QuantStrategyPositionState.class))).thenReturn(1);
