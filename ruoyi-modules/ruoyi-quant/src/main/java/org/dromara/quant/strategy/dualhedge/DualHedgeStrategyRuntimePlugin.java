@@ -254,9 +254,10 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
                 return;
             }
             QuantStrategyHedgeRound round;
+            TradingPreparationService.Prepared prepared;
             try {
                 handle.context.requireCurrentEntryLease();
-                TradingPreparationService.Prepared prepared = preparationService.requireReady(
+                prepared = preparationService.requireReady(
                     handle.instance.getCredentialId(), handle.symbol, handle.leverage, handle.marginMode);
                 preparationService.requireCurrent(handle.instance.getCredentialId(), handle.symbol, prepared);
                 round = entryRoundFactory.create(handle.strategy, handle.instance, handle.strategySymbol,
