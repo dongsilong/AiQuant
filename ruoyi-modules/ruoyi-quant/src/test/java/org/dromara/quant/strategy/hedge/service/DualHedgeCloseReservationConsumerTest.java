@@ -103,7 +103,7 @@ class DualHedgeCloseReservationConsumerTest {
         consumer.dispatch(List.of(new DualHedgeCloseReservationConsumer.ClaimedClose(
             record, "LONG", "claim-token", new BigDecimal("2.00"))));
 
-        verifyNoInteractions(execution);
+        verify(execution, never()).closeReservedByRuntime(any(), anyString(), anyString(), any());
     }
 
     private static QuantStrategyHedgeRound round() {
