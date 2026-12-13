@@ -77,6 +77,19 @@ public interface QuantStrategyHedgeRoundMapper extends BaseMapper<QuantStrategyH
         """)
     java.util.Set<Long> findUnresolvedInstanceIds();
 
+    /** 只有双腿均确定未发送且没有交易所订单/持仓时才允许结束失败轮次。 */
+    @Update("""
+        UPDATE quant_strategy_hedge_round
+        SET status='ABORTED', version=version+1, updated_at=#{updatedAt}
+        WHERE id=#{id} AND version=#{expectedVersion}
+          AND status='DEGRADED'
+          AND long_leg_status='FAILED' AND short_leg_status='FAILED'
+          AND long_order_id IS NULL AND short_order_id IS NULL
+          AND long_position_id IS NULL AND short_position_id IS NULL
+        """)
+    int abortFailedOpening(@Param("id") Long id, @Param("expectedVersion") Integer expectedVersion,
+                           @Param("updatedAt") LocalDateTime updatedAt);
+
     @Update("""
         UPDATE quant_strategy_hedge_round
         SET long_order_id = #{orderId}, version = version + 1, updated_at = #{updatedAt}
