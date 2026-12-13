@@ -54,6 +54,43 @@ class DualHedgePositionExitMonitorTest {
     }
 
     @Test
+    void hardStopClosesTheWholeLeg() {
+        when(positions.findByInstance(7L, "LONG")).thenReturn(openLong());
+        when(rounds.findUnfinishedByInstance(7L)).thenReturn(List.of(openRound()));
+
+        monitor.onMarketSnapshot(7L, 8L, 9L, "BTCUSDT", snapshot("96"));
+
+        verify(closes).beginLegClose(eq(41L), eq("LONG"), eq(31L), eq("cycle-long"),
+            eq(BigDecimal.ONE), anyString(), anyString(), eq("CLOSE"));
+    }
+
+    @Test
+    void trailingExitClosesAfterTenPercentRetracementFromFifteenPercentPeak() {
+        QuantStrategyPositionState state = openLong();
+        state.setFirstTakeProfitTriggered(true);
+        state.setMaximumReturnRate(new BigDecimal("15"));
+        when(positions.findByInstance(7L, "LONG")).thenReturn(state);
+        when(rounds.findUnfinishedByInstance(7L)).thenReturn(List.of(openRound()));
+
+        monitor.onMarketSnapshot(7L, 8L, 9L, "BTCUSDT", snapshot("101"));
+
+        verify(closes).beginLegClose(eq(41L), eq("LONG"), eq(31L), eq("cycle-long"),
+            eq(BigDecimal.ONE), anyString(), anyString(), eq("CLOSE"));
+    }
+
+    @Test
+    void rejectsRoundWithDifferentCredentialIdentity() {
+        when(positions.findByInstance(7L, "LONG")).thenReturn(openLong());
+        QuantStrategyHedgeRound wrongCredential = openRound();
+        wrongCredential.setCredentialId(10L);
+        when(rounds.findUnfinishedByInstance(7L)).thenReturn(List.of(wrongCredential));
+
+        monitor.onMarketSnapshot(7L, 8L, 9L, "BTCUSDT", snapshot("96"));
+
+        verifyNoInteractions(closes);
+    }
+
+    @Test
     void ignoresStaleAndReplaySnapshots() {
         QuantStrategyPositionState state = openLong();
         when(positions.findByInstance(7L, "LONG")).thenReturn(state);
