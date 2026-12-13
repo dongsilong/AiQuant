@@ -205,6 +205,8 @@ public class DualHedgeCloseReservationConsumer {
             && Objects.equals(execution.getSymbol(), round.getSymbol())
             && "CLOSE".equalsIgnoreCase(execution.getOperationType())
             && "RESERVED".equalsIgnoreCase(execution.getExecutionStatus())
+            && execution.getExchangeOrderId() == null
+            && (execution.getExchangeOrderStatus() == null || execution.getExchangeOrderStatus().isBlank())
             && Objects.equals(execution.getPositionId(), "LONG".equals(legKey)
                 ? round.getLongPositionId() : round.getShortPositionId())
             && Objects.equals(execution.getPositionCycleKey(), candidate.getPositionCycleKey())
