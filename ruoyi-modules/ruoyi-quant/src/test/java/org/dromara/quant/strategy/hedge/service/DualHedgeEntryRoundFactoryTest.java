@@ -200,7 +200,8 @@ class DualHedgeEntryRoundFactoryTest {
     private TradingPreparationService.Prepared prepared() {
         var rule = new ExchangeGateway.SymbolRule("BTCUSDT", "USDT", 2, 3,
             new BigDecimal("0.01"), new BigDecimal("0.001"), new BigDecimal("0.001"),
-            new BigDecimal("5"), "TRADING", BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO);
+            BigDecimal.ZERO, BigDecimal.ZERO, new BigDecimal("5"), "TRADING",
+            BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO);
         return new TradingPreparationService.Prepared(new ExchangeGateway.PositionMode(true), rule,
             System.nanoTime() + TimeUnit.SECONDS.toNanos(60));
     }
