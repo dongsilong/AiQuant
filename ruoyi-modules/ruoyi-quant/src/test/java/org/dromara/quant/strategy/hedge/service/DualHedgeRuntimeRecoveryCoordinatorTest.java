@@ -17,9 +17,11 @@ class DualHedgeRuntimeRecoveryCoordinatorTest {
     private final QuantStrategyHedgeCloseSettlementCoordinator settlement =
         mock(QuantStrategyHedgeCloseSettlementCoordinator.class);
     private final DualHedgeProtectionCoordinator protection = mock(DualHedgeProtectionCoordinator.class);
+    private final DualHedgeCloseReservationConsumer closeReservations =
+        mock(DualHedgeCloseReservationConsumer.class);
     private final DualHedgeRuntimeAdmissionFactsService admission = mock(DualHedgeRuntimeAdmissionFactsService.class);
     private final DualHedgeRuntimeRecoveryCoordinator coordinator =
-        new DualHedgeRuntimeRecoveryCoordinator(executions, rounds, recovery, settlement, protection, admission);
+        new DualHedgeRuntimeRecoveryCoordinator(executions, rounds, recovery, settlement, protection, closeReservations, admission);
 
     @Test
     void exposesPersistedUnresolvedInstancesForRuntimeRestartDiscovery() {
@@ -40,6 +42,8 @@ class DualHedgeRuntimeRecoveryCoordinatorTest {
 
         coordinator.reconcileManagedPositions(7L);
 
+        verify(closeReservations).claimReservedCloses(7L);
+        verify(closeReservations).dispatch(anyList());
         verify(protection).ensureHardStop(11L, "SHORT");
         verify(protection, never()).ensureHardStop(11L, "LONG");
         verifyNoInteractions(settlement, executions, recovery, admission);
