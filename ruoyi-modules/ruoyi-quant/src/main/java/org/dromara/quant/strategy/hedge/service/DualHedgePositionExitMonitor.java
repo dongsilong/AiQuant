@@ -32,16 +32,19 @@ public class DualHedgePositionExitMonitor {
             || isOpen(positionStateService.findByInstance(instanceId, "SHORT"));
     }
 
-    public void onMarketSnapshot(Long instanceId, DualHedgeSlopeSignalEvaluator.MarketSnapshot snapshot) {
-        if (instanceId == null || snapshot == null || snapshot.markPrice() == null
+    public void onMarketSnapshot(Long instanceId, Long strategyId, Long credentialId, String symbol,
+                                 DualHedgeSlopeSignalEvaluator.MarketSnapshot snapshot) {
+        if (instanceId == null || strategyId == null || credentialId == null || symbol == null || symbol.isBlank()
+            || snapshot == null || !symbol.equalsIgnoreCase(snapshot.symbol()) || snapshot.markPrice() == null
             || snapshot.markPrice().signum() <= 0 || snapshot.stale() || snapshot.replay()) {
             return;
         }
-        evaluateLeg(instanceId, "LONG", snapshot.markPrice());
-        evaluateLeg(instanceId, "SHORT", snapshot.markPrice());
+        evaluateLeg(instanceId, strategyId, credentialId, symbol, "LONG", snapshot.markPrice());
+        evaluateLeg(instanceId, strategyId, credentialId, symbol, "SHORT", snapshot.markPrice());
     }
 
-    private void evaluateLeg(Long instanceId, String legKey, BigDecimal markPrice) {
+    private void evaluateLeg(Long instanceId, Long strategyId, Long credentialId, String symbol,
+                             String legKey, BigDecimal markPrice) {
         QuantStrategyPositionState state = positionStateService.findByInstance(instanceId, legKey);
         if (!isOpen(state) || state.getPositionId() == null || state.getPositionCycleKey() == null
             || state.getPositionCycleKey().isBlank() || state.getEntryPrice() == null
@@ -85,7 +88,8 @@ public class DualHedgePositionExitMonitor {
         if (decision.action() == DualHedgeExitEvaluator.Action.NONE) {
             return;
         }
-        QuantStrategyHedgeRound round = findOpenRound(instanceId, legKey, state.getPositionId());
+        QuantStrategyHedgeRound round = findOpenRound(
+            instanceId, strategyId, credentialId, symbol, legKey, state.getPositionId());
         if (round == null) {
             return;
         }
@@ -100,10 +104,13 @@ public class DualHedgePositionExitMonitor {
         }
     }
 
-    private QuantStrategyHedgeRound findOpenRound(Long instanceId, String legKey, Long positionId) {
+    private QuantStrategyHedgeRound findOpenRound(Long instanceId, Long strategyId, Long credentialId,
+                                                   String symbol, String legKey, Long positionId) {
         QuantStrategyHedgeRound match = null;
         for (QuantStrategyHedgeRound round : roundService.findUnfinishedByInstance(instanceId)) {
             if (round == null || !instanceId.equals(round.getInstanceId())
+                || !strategyId.equals(round.getStrategyId()) || !credentialId.equals(round.getCredentialId())
+                || !symbol.equalsIgnoreCase(round.getSymbol())
                 || !("OPEN".equals(round.getStatus()) || "CLOSING".equals(round.getStatus())
                 || "DEGRADED".equals(round.getStatus()))) {
                 continue;
