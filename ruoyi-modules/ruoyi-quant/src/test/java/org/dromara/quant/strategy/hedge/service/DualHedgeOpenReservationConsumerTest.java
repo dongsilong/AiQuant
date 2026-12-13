@@ -1,6 +1,7 @@
 package org.dromara.quant.strategy.hedge.service;
 
 import org.dromara.quant.credential.domain.QuantCredential;
+import org.dromara.quant.execution.ExecutionRecordService;
 import org.dromara.quant.execution.ExecutionResult;
 import org.dromara.quant.execution.OpenPositionCommand;
 import org.dromara.quant.execution.TradeExecutionApplicationService;
@@ -26,11 +27,12 @@ class DualHedgeOpenReservationConsumerTest {
     private final QuantStrategyHedgeRoundService rounds = mock(QuantStrategyHedgeRoundService.class);
     private final QuantStrategyHedgeOpeningCoordinator opening = mock(QuantStrategyHedgeOpeningCoordinator.class);
     private final TradeExecutionApplicationService execution = mock(TradeExecutionApplicationService.class);
+    private final ExecutionRecordService executionRecords = mock(ExecutionRecordService.class);
     private final TradingPreparationService preparationService = mock(TradingPreparationService.class);
     private final AccountBalanceCache balances = mock(AccountBalanceCache.class);
     private final AccountPositionCache positions = mock(AccountPositionCache.class);
     private final DualHedgeOpenReservationConsumer consumer = new DualHedgeOpenReservationConsumer(
-        rounds, opening, execution, preparationService, balances, positions);
+        rounds, opening, execution, executionRecords, preparationService, balances, positions);
 
     @Test
     void rejectsOpeningWhenTheInstanceHasNoCurrentComputeLease() {
@@ -80,6 +82,51 @@ class DualHedgeOpenReservationConsumerTest {
         verify(rounds).attachExecutionOrder(11L, "SHORT", 992L, "short-open", "short-open");
         verify(rounds, times(2)).updateLegStatus(eq(11L), anyString(), eq("ACCEPTED"), eq(4));
         verify(opening, never()).reserveAndBeginDispatch(any(), any(), any(), any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void recordsDefiniteSingleLegFailureAndStillDispatchesTheOtherLeg() {
+        QuantStrategyHedgeRound round = round("OPENING");
+        when(rounds.findById(11L)).thenReturn(round, round, round, round, round, round);
+        QuantCredential credential = credential();
+        when(execution.requireCredential(8L)).thenReturn(credential);
+        when(execution.toCredential(credential)).thenReturn(
+            new ExchangeGateway.Credential("key", "secret", "HMAC", "TESTNET"));
+        when(opening.claimReservedOpenForDispatch(eq(8L), eq(9L), eq(7L), eq("BTCUSDT"),
+            eq("long-open"), eq("long-open"))).thenReturn(claim("LONG", "long-open", "long-token"));
+        when(opening.claimReservedOpenForDispatch(eq(8L), eq(9L), eq(7L), eq("BTCUSDT"),
+            eq("short-open"), eq("short-open"))).thenReturn(claim("SHORT", "short-open", "short-token"));
+        when(execution.openReservedByRuntime(argThat(record -> "long-open".equals(record.getIdempotencyKey())),
+            eq("LONG"), eq("long-token"), any(BigDecimal.class), anyInt(), anyString(),
+            any(Long.class), any(Long.class), any(java.time.Instant.class),
+            any(OpenPositionCommand.ExecutionRuleSnapshot.class)))
+            .thenThrow(new IllegalStateException("exchange rejected before send"));
+        when(execution.openReservedByRuntime(argThat(record -> "short-open".equals(record.getIdempotencyKey())),
+            eq("SHORT"), eq("short-token"), any(BigDecimal.class), anyInt(), anyString(),
+            any(Long.class), any(Long.class), any(java.time.Instant.class),
+            any(OpenPositionCommand.ExecutionRuleSnapshot.class)))
+            .thenReturn(new ExecutionResult(true, "ACCEPTED", 992L, "short-open"));
+        when(executionRecords.find(8L, "long-open")).thenReturn(executionRecord("long-open", "FAILED"));
+
+        consumer.consume(11L, context(17L), 3L, preparation());
+
+        verify(rounds).updateLegStatus(11L, "LONG", "FAILED", 4);
+        verify(execution).openReservedByRuntime(argThat(record -> "short-open".equals(record.getIdempotencyKey())),
+            eq("SHORT"), eq("short-token"), eq(new BigDecimal("100")), eq(10), eq("CROSSED"),
+            eq(3L), eq(17L), any(java.time.Instant.class), any(OpenPositionCommand.ExecutionRuleSnapshot.class));
+    }
+
+    private static QuantExecutionRecord executionRecord(String idempotencyKey, String status) {
+        QuantExecutionRecord record = new QuantExecutionRecord();
+        record.setCredentialId(8L);
+        record.setStrategyId(9L);
+        record.setStrategyInstanceId(7L);
+        record.setSymbol("BTCUSDT");
+        record.setOperationType("OPEN");
+        record.setExecutionStatus(status);
+        record.setIdempotencyKey(idempotencyKey);
+        record.setClientOrderId(idempotencyKey);
+        return record;
     }
 
     @Test
