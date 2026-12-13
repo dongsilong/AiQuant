@@ -3,7 +3,9 @@ package org.dromara.quant.strategy.hedge.service;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.dromara.quant.credential.domain.QuantCredential;
+import org.dromara.quant.execution.ExecutionRecordService;
 import org.dromara.quant.execution.ExecutionResult;
+import org.dromara.quant.execution.domain.QuantExecutionRecord;
 import org.dromara.quant.execution.OpenPositionCommand;
 import org.dromara.quant.execution.TradeExecutionApplicationService;
 import org.dromara.quant.execution.TradingPreparationService;
@@ -34,6 +36,7 @@ public class DualHedgeOpenReservationConsumer {
     private final QuantStrategyHedgeRoundService roundService;
     private final QuantStrategyHedgeOpeningCoordinator openingCoordinator;
     private final TradeExecutionApplicationService executionService;
+    private final ExecutionRecordService executionRecordService;
     private final TradingPreparationService preparationService;
     private final AccountBalanceCache balanceCache;
     private final AccountPositionCache positionCache;
@@ -160,6 +163,7 @@ public class DualHedgeOpenReservationConsumer {
                 round.getLeverage(), frozen.marginMode(), expectedCredentialRuntimeVersion,
                 computeEpoch, eventTime, frozen.rule());
             if (result == null || !result.accepted()) {
+                syncLegFromExecutionFact(round, positionSide, idempotencyKey);
                 log.warn("双向策略开仓执行入口未接受命令 instanceId={} symbol={} legKey={} idempotencyKey={} status={}",
                     round.getInstanceId(), round.getSymbol(), positionSide, idempotencyKey,
                     result == null ? "EMPTY_RESULT" : result.status());
@@ -193,9 +197,56 @@ public class DualHedgeOpenReservationConsumer {
             log.info("双向策略开仓订单已关联轮次腿 instanceId={} symbol={} legKey={} orderId={} status={}",
                 round.getInstanceId(), round.getSymbol(), positionSide, result.orderId(), result.status());
         } catch (RuntimeException ex) {
-            // 领取后的 RESERVED 可在 claimUntil 到期后重试；PENDING/UNKNOWN 不再符合领取条件。
+            try {
+                syncLegFromExecutionFact(round, positionSide, idempotencyKey);
+            } catch (RuntimeException syncEx) {
+                ex.addSuppressed(syncEx);
+            }
+            // 仍为 RESERVED 的命令待领取租约过期后重试；FAILED/UNKNOWN/已接受事实推进到对应腿状态。
             log.warn("双向策略单腿开仓预留暂未能派发，保留执行账本事实 instanceId={} symbol={} legKey={} idempotencyKey={}",
                 round.getInstanceId(), round.getSymbol(), positionSide, idempotencyKey, ex);
+        }
+    }
+
+    private void syncLegFromExecutionFact(QuantStrategyHedgeRound round, String positionSide,
+                                          String idempotencyKey) {
+        QuantExecutionRecord execution = executionRecordService.find(round.getCredentialId(), idempotencyKey);
+        if (execution == null || !Objects.equals(round.getCredentialId(), execution.getCredentialId())
+            || !Objects.equals(round.getStrategyId(), execution.getStrategyId())
+            || !Objects.equals(round.getInstanceId(), execution.getStrategyInstanceId())
+            || !Objects.equals(round.getSymbol(), execution.getSymbol())
+            || !Objects.equals(idempotencyKey, execution.getIdempotencyKey())
+            || !Objects.equals(idempotencyKey, execution.getClientOrderId())
+            || !"OPEN".equalsIgnoreCase(execution.getOperationType())) {
+            return;
+        }
+        QuantStrategyHedgeRound current = roundService.findById(round.getId());
+        if (current == null || !"OPENING".equals(current.getStatus())) {
+            return;
+        }
+        String legStatus = "LONG".equals(positionSide) ? current.getLongLegStatus() : current.getShortLegStatus();
+        Long linkedOrderId = "LONG".equals(positionSide) ? current.getLongOrderId() : current.getShortOrderId();
+        String executionStatus = execution.getExecutionStatus() == null
+            ? "" : execution.getExecutionStatus().toUpperCase(java.util.Locale.ROOT);
+        if (("CONFIRMED".equals(executionStatus) || "RECOVERED".equals(executionStatus))
+            && execution.getExchangeOrderId() != null) {
+            if (linkedOrderId == null) {
+                roundService.attachExecutionOrder(round.getId(), positionSide, execution.getExchangeOrderId(),
+                    idempotencyKey, idempotencyKey);
+                current = roundService.findById(round.getId());
+                legStatus = "LONG".equals(positionSide) ? current.getLongLegStatus() : current.getShortLegStatus();
+            } else if (!linkedOrderId.equals(execution.getExchangeOrderId())) {
+                throw new IllegalStateException("执行账本订单 ID 与轮次关联订单 ID 冲突");
+            }
+            if ("DISPATCHING".equals(legStatus)) {
+                roundService.updateLegStatus(round.getId(), positionSide, "ACCEPTED", current.getVersion());
+            }
+            return;
+        }
+        String targetStatus = "FAILED".equals(executionStatus) ? "FAILED"
+            : "UNKNOWN".equals(executionStatus) ? "UNKNOWN" : null;
+        if (targetStatus != null && Set.of("DISPATCHING", "ACCEPTED", "PARTIALLY_FILLED").contains(legStatus)) {
+            roundService.updateLegStatus(round.getId(), positionSide, targetStatus, current.getVersion());
         }
     }
 
