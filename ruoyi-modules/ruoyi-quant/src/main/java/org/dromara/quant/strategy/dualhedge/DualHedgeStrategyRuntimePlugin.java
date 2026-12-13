@@ -262,7 +262,10 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
         if (handle.positionMonitorStarted) {
             return;
         }
-        // 订阅必须先于持仓产生而启动，才能覆盖本实例后续新开的持仓腿。
+        // 每轮 Runtime 监督检查持仓事实；出现新持仓后启动行情订阅，避免无持仓时持续消费 MARK。
+        if (!positionMonitorSession.hasOpenPositions(handle.instance.getId())) {
+            return;
+        }
         QuantCredential credential = executionService.requireCredential(handle.instance.getCredentialId());
         if (credential.getRunMode() == null
             || !( "LIVE".equalsIgnoreCase(credential.getRunMode())
