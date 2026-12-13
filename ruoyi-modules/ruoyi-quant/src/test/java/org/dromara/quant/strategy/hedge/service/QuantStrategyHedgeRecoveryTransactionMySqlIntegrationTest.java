@@ -19,6 +19,8 @@ import org.dromara.quant.execution.mapper.StrategyFillAllocationMapper;
 import org.dromara.quant.order.domain.QuantOrder;
 import org.dromara.quant.order.mapper.QuantOrderMapper;
 import org.dromara.quant.position.domain.QuantPosition;
+import org.dromara.quant.market.domain.QuantSymbol;
+import org.dromara.quant.market.mapper.QuantSymbolMapper;
 import org.dromara.quant.position.mapper.QuantPositionMapper;
 import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
 import org.dromara.quant.runtime.service.StrategyPositionStateService;
@@ -73,6 +75,7 @@ class QuantStrategyHedgeRecoveryTransactionMySqlIntegrationTest {
     private StrategyPositionStateService positionStateService;
     private QuantOrderMapper orderMapper;
     private QuantPositionMapper positionMapper;
+    private QuantSymbolMapper symbolMapper;
     private QuantPosition longSnapshot;
     private QuantPosition shortSnapshot;
     private QuantOrder order;
@@ -188,6 +191,13 @@ class QuantStrategyHedgeRecoveryTransactionMySqlIntegrationTest {
         longSnapshot = positionSnapshot(POSITION_ID, "LONG");
         shortSnapshot = positionSnapshot(SHORT_POSITION_ID, "SHORT");
         when(positionMapper.selectOne(any())).thenReturn(longSnapshot);
+        symbolMapper = mock(QuantSymbolMapper.class);
+        var symbol = new QuantSymbol();
+        symbol.setSymbol(SYMBOL);
+        symbol.setStatus("0");
+        symbol.setExchangeStatus("TRADING");
+        symbol.setMarketQuantityStep(new BigDecimal("0.01"));
+        when(symbolMapper.selectOne(any())).thenReturn(symbol);
         orderMapper = mock(QuantOrderMapper.class);
         order = new QuantOrder();
         order.setCredentialId(CREDENTIAL_ID);
@@ -222,7 +232,7 @@ class QuantStrategyHedgeRecoveryTransactionMySqlIntegrationTest {
             "position_cycle_key", "cycle-998877665544332821",
             "allocated_qty", new BigDecimal("1.25"))));
         positionLink = new QuantStrategyHedgePositionLinkService(
-            roundMapper, positionStateService, allocationMapper, orderMapper, positionMapper);
+            roundMapper, positionStateService, allocationMapper, orderMapper, positionMapper, symbolMapper);
 
         roundService = mock(QuantStrategyHedgeRoundService.class);
         service = transactionalProxy(new QuantStrategyHedgeRecoveryService(
@@ -601,7 +611,7 @@ class QuantStrategyHedgeRecoveryTransactionMySqlIntegrationTest {
             sessionTemplate.getMapper(QuantStrategyPositionStateMapper.class));
         when(roundMapper.selectById(eq(ROUND_ID))).thenAnswer(invocation -> selectRound(""));
         var realPositionLink = new QuantStrategyHedgePositionLinkService(
-            roundMapper, realPositionStateService, allocationMapper, orderMapper, positionMapper);
+            roundMapper, realPositionStateService, allocationMapper, orderMapper, positionMapper, symbolMapper);
         var proxyFactory = new ProxyFactory(realPositionLink);
         proxyFactory.setProxyTargetClass(true);
         proxyFactory.addAdvice(new TransactionInterceptor(
