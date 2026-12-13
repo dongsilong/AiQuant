@@ -3337,11 +3337,25 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                     Long strategySymbolId = strategySymbol == null ? null : strategySymbol.getId();
                     if (strategySymbolId != null) {
                         distributedLock = redissonClient.getLock(strategySymbolRuntimeLockKey(strategySymbolId));
-                        distributedLock.lock();
-                        distributedLockAcquired = true;
+                        distributedLockAcquired = distributedLock.tryLock();
+                        if (!distributedLockAcquired) {
+                            runtime.entryRetryGate.capacityCheckFailed();
+                            return;
+                        }
                     }
-                    runtime.entryDispatchLock.lock();
-                    dispatchLockAcquired = true;
+                    dispatchLockAcquired = runtime.entryDispatchLock.tryLock();
+                    if (!dispatchLockAcquired) {
+                        runtime.entryRetryGate.capacityCheckFailed();
+                        return;
+                    }
+                    synchronized (runtime) {
+                        if (runtime.closed || runtime.closing || runtime.latestDecisionMarketEvent != event
+                            || runtime.params != params || runtime.plugin != plugin || runtime.strategy != strategy
+                            || runtime.credential != credential || runtime.strategySymbol != strategySymbol) {
+                            runtime.entryRetryGate.capacityCheckFailed();
+                            return;
+                        }
+                    }
 
                     // 容量快照必须在分布式派单锁内读取，避免不同实例并发复核后使用过期结果派单。
                     executionService.requireOpenCapacityForRuntime(credential.getId(), strategy.getId(), runtime.instance.getId(),
