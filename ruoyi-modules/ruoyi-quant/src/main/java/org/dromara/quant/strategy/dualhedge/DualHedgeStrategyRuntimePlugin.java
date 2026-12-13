@@ -1,0 +1,512 @@
+package org.dromara.quant.strategy.dualhedge;
+
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.dromara.quant.credential.domain.QuantCredential;
+import org.dromara.quant.execution.TradeExecutionApplicationService;
+import org.dromara.quant.execution.TradingPreparationService;
+import org.dromara.quant.market.domain.QuantSymbol;
+import org.dromara.quant.market.mapper.QuantSymbolMapper;
+import org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService;
+import org.dromara.quant.runtime.service.DualHedgeRuntimeAdmissionFactsService;
+import org.dromara.quant.strategy.StrategyDescriptor;
+import org.dromara.quant.strategy.StrategyRuntimeExtension;
+import org.dromara.quant.strategy.StrategyRuntimeInstanceContext;
+import org.dromara.quant.strategy.domain.QuantStrategy;
+import org.dromara.quant.strategy.domain.QuantStrategyInstance;
+import org.dromara.quant.strategy.domain.QuantStrategySymbol;
+import org.dromara.quant.strategy.hedge.domain.QuantStrategyHedgeRound;
+import org.dromara.quant.strategy.hedge.service.DualHedgeEntryRoundFactory;
+import org.dromara.quant.strategy.hedge.service.DualHedgeOpenReservationConsumer;
+import org.dromara.quant.strategy.hedge.service.DualHedgeRuntimeRecoveryCoordinator;
+import org.dromara.quant.strategy.hedge.service.QuantStrategyHedgeRoundService;
+import org.dromara.quant.strategy.mapper.QuantStrategySymbolMapper;
+import org.springframework.stereotype.Service;
+
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
+
+/**
+ * 双向实时斜率策略的生产 Runtime 插件。
+ *
+ * <p>插件只编排实例生命周期和信号快照；开仓必须经双腿轮次、OPEN RESERVED 与统一执行账本。</p>
+ */
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
+    private static final StrategyDescriptor DESCRIPTOR = new StrategyDescriptor(
+        DualHedgeSlopeSignalEvaluator.CODE, "1.0", "双向实时斜率策略",
+        Map.of("entryAngleDegrees", BigDecimal.valueOf(45), "marginRatio", new BigDecimal("0.10")));
+
+    private final StrategyRuntimeLeaseService leaseService;
+    private final TradeExecutionApplicationService executionService;
+    private final TradingPreparationService preparationService;
+    private final QuantStrategySymbolMapper strategySymbolMapper;
+    private final QuantSymbolMapper symbolMapper;
+    private final DualHedgeSignalSession signalSession;
+    private final DualHedgeEntryRoundFactory entryRoundFactory;
+    private final DualHedgeOpenReservationConsumer openReservationConsumer;
+    private final QuantStrategyHedgeRoundService roundService;
+    private final DualHedgeRuntimeRecoveryCoordinator recoveryCoordinator;
+    private final DualHedgeRuntimeAdmissionFactsService admissionFactsService;
+    private final Map<Long, RuntimeHandle> runtimes = new ConcurrentHashMap<>();
+
+    @Override
+    public StrategyDescriptor descriptor() {
+        return DESCRIPTOR;
+    }
+
+    @Override
+    public void validateConfig(Map<String, Object> params) {
+        DualHedgeSlopeSignalEvaluator.entryAngleDegrees(params);
+        DualHedgeSlopeSignalEvaluator.marginRatio(params);
+    }
+
+    @Override
+    public Optional<DualHedgeSlopeSignalEvaluator.LiveEvaluation> evaluateDualEntry(
+        String interval, Instant klineOpenTime, BigDecimal currentPrice,
+        BigDecimal referenceOpenPrice, Map<String, Object> params) {
+        return DualHedgeSlopeSignalEvaluator.evaluateLive(
+            interval, klineOpenTime, currentPrice, referenceOpenPrice, params);
+    }
+
+    @Override
+    public Optional<RuntimeAdmission> inspectRuntimeAdmission(Long instanceId, boolean tradingAllowed) {
+        return admissionFactsService.inspect(instanceId).runtimeAdmission(tradingAllowed);
+    }
+
+    @Override
+    public void recoverBeforeAdmission(QuantStrategyInstance instance, QuantStrategy strategy,
+                                       Map<String, Object> params) {
+        if (instance == null || instance.getId() == null) {
+            throw new IllegalArgumentException("双向策略恢复缺少实例 ID");
+        }
+        recoveryCoordinator.recoverBeforeAdmission(instance.getId());
+    }
+
+    @Override
+    public boolean supportsPositionManagement() {
+        return true;
+    }
+
+    @Override
+    public boolean ensureRuntime(QuantStrategyInstance instance, QuantStrategy strategy,
+                                 Map<String, Object> params) {
+        throw new IllegalStateException("双向策略必须通过带 RuntimeAdmission 和实例上下文的入口启动");
+    }
+
+    @Override
+    public boolean ensureRuntime(QuantStrategyInstance instance, QuantStrategy strategy,
+                                 Map<String, Object> params, RuntimeAdmission admission,
+                                 StrategyRuntimeInstanceContext context) {
+        if (instance == null || instance.getId() == null || strategy == null || strategy.getId() == null
+            || context == null || !instance.getId().equals(context.instanceId())
+            || !java.util.Objects.equals(instance.getCredentialId(), context.credentialId())
+            || !java.util.Objects.equals(instance.getStrategySymbolId(), context.strategySymbolId())
+            || admission == null || !admission.allowPositionManagement()) {
+            throw new IllegalArgumentException("双向策略 Runtime 接管上下文不完整或权限不足");
+        }
+        RuntimeHandle handle = runtimes.computeIfAbsent(instance.getId(), ignored -> registerRuntime(instance, context));
+        if (handle.context != context) {
+            throw new IllegalStateException("双向策略实例已绑定其他 Runtime 上下文 instanceId=" + instance.getId());
+        }
+        synchronized (handle) {
+            handle.instance = instance;
+            handle.strategy = strategy;
+            handle.params = new LinkedHashMap<>(params == null ? Map.of() : params);
+            handle.allowNewEntries = admission.allowNewEntries();
+            if (!admission.allowNewEntries()) {
+                stopSignalSession(handle);
+                return true;
+            }
+
+            try {
+                return ensureEntryRuntime(handle);
+            } catch (RuntimeException ex) {
+                stopSignalSession(handle);
+                log.warn("双向策略开仓Runtime暂不可用，保留实例持仓管理上下文 instanceId={}",
+                    instance.getId(), ex);
+                return true;
+            }
+        }
+    }
+
+    private RuntimeHandle registerRuntime(QuantStrategyInstance instance, StrategyRuntimeInstanceContext context) {
+        RuntimeHandle handle = new RuntimeHandle(instance, context);
+        context.register(() -> {
+            signalSession.stop(context);
+            runtimes.remove(instance.getId(), handle);
+        });
+        return handle;
+    }
+
+    private boolean ensureEntryRuntime(RuntimeHandle handle) {
+        QuantCredential credential = executionService.requireCredential(handle.instance.getCredentialId());
+        Long credentialVersion = credential.getCredentialRuntimeVersion();
+        if (credentialVersion == null || credentialVersion <= 0
+            || !("LIVE".equalsIgnoreCase(credential.getRunMode()) || "TESTNET".equalsIgnoreCase(credential.getRunMode()))
+            || !"0".equals(credential.getStatus())) {
+            throw new IllegalStateException("双向策略仅允许有效 LIVE/TESTNET 凭证，且凭证运行版本必须有效");
+        }
+        if (handle.credentialRuntimeVersion != null
+            && !handle.credentialRuntimeVersion.equals(credentialVersion)) {
+            stopSignalSession(handle);
+            return true;
+        }
+
+        QuantStrategySymbol binding = strategySymbolMapper.selectById(handle.instance.getStrategySymbolId());
+        if (binding == null || !handle.instance.getStrategyId().equals(binding.getStrategyId())
+            || !"0".equals(binding.getStatus()) || !"15m".equalsIgnoreCase(binding.getIntervalCode())) {
+            throw new IllegalStateException("双向策略交易对绑定不存在、已停用或不是 15m 周期");
+        }
+        QuantSymbol symbol = symbolMapper.selectById(binding.getSymbolId());
+        if (symbol == null || !"0".equals(symbol.getStatus())
+            || !"TRADING".equalsIgnoreCase(symbol.getExchangeStatus())
+            || symbol.getSymbol() == null || symbol.getSymbol().isBlank()) {
+            throw new IllegalStateException("双向策略交易对元数据不可交易");
+        }
+        int leverage = binding.getLeverage() == null ? strategyLeverage(handle.strategy) : binding.getLeverage();
+        if (leverage <= 0) {
+            throw new IllegalStateException("双向策略杠杆配置无效");
+        }
+        String marginMode = binding.getMarginMode() == null || binding.getMarginMode().isBlank()
+            ? normalizeMarginMode(handle.strategy.getDefaultMarginMode())
+            : normalizeMarginMode(binding.getMarginMode());
+
+        handle.credentialRuntimeVersion = credentialVersion;
+        handle.strategySymbol = binding;
+        handle.symbol = symbol.getSymbol().toUpperCase(java.util.Locale.ROOT);
+        handle.runMode = credential.getRunMode().toUpperCase(java.util.Locale.ROOT);
+        handle.leverage = leverage;
+        handle.marginMode = marginMode;
+
+        if (handle.computeLease == null) {
+            StrategyRuntimeLeaseService.ComputeLease lease = leaseService.acquireComputeLease(
+                handle.instance.getId(), handle.strategy.getId(), credential.getId(), handle.symbol, credentialVersion);
+            if (lease == null) {
+                return true;
+            }
+            handle.computeLease = new RenewableComputeLease(lease);
+            handle.context.registerEntryLease(handle.computeLease);
+        } else if (!handle.computeLease.isValid()) {
+            tryReplaceLostComputeLease(handle);
+        }
+        if (!handle.context.canOpenEntries()) {
+            stopSignalSession(handle);
+            return true;
+        }
+
+        long now = System.nanoTime();
+        if (now >= handle.nextPreparationRequestAtNanos) {
+            handle.nextPreparationRequestAtNanos = now + TimeUnit.SECONDS.toNanos(5);
+            executionService.prepareOpenForRuntime(credential.getId(), handle.symbol, leverage, marginMode);
+        }
+        TradingPreparationService.Prepared prepared =
+            preparationService.requireReady(credential.getId(), handle.symbol, leverage, marginMode);
+        preparationService.requireCurrent(credential.getId(), handle.symbol, prepared);
+
+        dispatchPendingOpenRounds(handle, prepared);
+        if (!handle.sessionStarted) {
+            signalSession.start(this, handle.context, handle.runMode, handle.symbol,
+                handle.params, evaluated -> onEvaluatedSnapshot(handle, evaluated),
+                healthy -> handle.marketHealthy = healthy);
+            handle.sessionStarted = true;
+        }
+        return true;
+    }
+
+    private void dispatchPendingOpenRounds(RuntimeHandle handle, TradingPreparationService.Prepared prepared) {
+        handle.context.requireCurrentEntryLease();
+        handle.context.requireCurrentComputeEpoch();
+        for (QuantStrategyHedgeRound round : roundService.findUnfinishedByInstance(handle.instance.getId())) {
+            if (round == null || round.getId() == null
+                || !("SIGNAL_READY".equals(round.getStatus()) || "OPENING".equals(round.getStatus()))) {
+                continue;
+            }
+            try {
+                openReservationConsumer.consume(round.getId(), handle.context,
+                    handle.credentialRuntimeVersion, prepared);
+            } catch (RuntimeException ex) {
+                log.warn("双向策略OPEN RESERVED恢复派发暂不可用，保留原执行账本事实 instanceId={} roundId={}",
+                    handle.instance.getId(), round.getId(), ex);
+            }
+        }
+    }
+
+    private void onEvaluatedSnapshot(RuntimeHandle handle, DualHedgeSignalSession.EvaluatedSnapshot evaluated) {
+        if (!handle.allowNewEntries || !handle.marketHealthy || !handle.context.canOpenEntries()
+            || evaluated == null || evaluated.evaluation() == null || !evaluated.evaluation().entryApproved()) {
+            return;
+        }
+        Instant klineOpenTime = evaluated.snapshot().klineOpenTime();
+        synchronized (handle) {
+            if (handle.processedKlines.contains(klineOpenTime)) {
+                return;
+            }
+            QuantStrategyHedgeRound round;
+            try {
+                TradingPreparationService.Prepared prepared = preparationService.requireReady(
+                    handle.instance.getCredentialId(), handle.symbol, handle.leverage, handle.marginMode);
+                preparationService.requireCurrent(handle.instance.getCredentialId(), handle.symbol, prepared);
+                round = entryRoundFactory.create(handle.strategy, handle.instance, handle.strategySymbol,
+                    prepared, evaluated, handle.params);
+                handle.processedKlines.add(klineOpenTime);
+            } catch (RuntimeException ex) {
+                log.warn("双向策略实时信号未能创建开仓轮次，等待后续行情或Runtime周期重试 instanceId={} symbol={} klineOpenTime={}",
+                    handle.instance.getId(), evaluated.snapshot().symbol(), klineOpenTime, ex);
+                return;
+            }
+            try {
+                openReservationConsumer.consume(round.getId(), handle.context,
+                    handle.credentialRuntimeVersion, preparedFor(round, handle));
+            } catch (RuntimeException ex) {
+                log.warn("双向策略实时信号轮次已保存，OPEN RESERVED消费待Runtime周期重试 instanceId={} roundId={}",
+                    handle.instance.getId(), round.getId(), ex);
+            }
+        }
+    }
+
+    private TradingPreparationService.Prepared preparedFor(QuantStrategyHedgeRound round, RuntimeHandle handle) {
+        TradingPreparationService.Prepared prepared = preparationService.requireReady(
+            handle.instance.getCredentialId(), handle.symbol, handle.leverage, handle.marginMode);
+        preparationService.requireCurrent(handle.instance.getCredentialId(), handle.symbol, prepared);
+        return prepared;
+    }
+
+    private static int strategyLeverage(QuantStrategy strategy) {
+        return strategy.getDefaultLeverage() == null ? 0 : strategy.getDefaultLeverage();
+    }
+
+    private static String normalizeMarginMode(String value) {
+        String normalized = value == null || value.isBlank() ? "ISOLATED" : value.trim().toUpperCase(java.util.Locale.ROOT);
+        if (!"ISOLATED".equals(normalized) && !"CROSSED".equals(normalized)) {
+            throw new IllegalArgumentException("双向策略保证金模式必须为 ISOLATED 或 CROSSED");
+        }
+        return normalized;
+    }
+
+    private void tryReplaceLostComputeLease(RuntimeHandle handle) {
+        stopSignalSession(handle);
+        if (!handle.allowNewEntries
+            || admissionFactsService.inspect(handle.instance.getId()).classification()
+                != DualHedgeRuntimeAdmissionFactsService.Classification.CLEAR) {
+            return;
+        }
+        QuantCredential current = executionService.requireCredential(handle.instance.getCredentialId());
+        if (!java.util.Objects.equals(handle.credentialRuntimeVersion, current.getCredentialRuntimeVersion())) {
+            return;
+        }
+        handle.computeLease.closeCurrent();
+        StrategyRuntimeLeaseService.ComputeLease replacement = leaseService.acquireComputeLease(
+            handle.instance.getId(), handle.strategy.getId(), current.getId(), handle.symbol,
+            current.getCredentialRuntimeVersion());
+        if (replacement != null) {
+            handle.computeLease.replace(replacement);
+        }
+    }
+
+    private void stopSignalSession(RuntimeHandle handle) {
+        if (!handle.sessionStarted) {
+            return;
+        }
+        signalSession.stop(handle.context);
+        handle.sessionStarted = false;
+        handle.marketHealthy = false;
+    }
+
+    @Override
+    public void reconcileManagedPositions(Long instanceId) {
+        recoveryCoordinator.reconcileManagedPositions(instanceId);
+    }
+
+    @Override
+    public Set<Long> unresolvedInstanceIds() {
+        return recoveryCoordinator.unresolvedInstanceIds();
+    }
+
+    @Override
+    public void stopInstance(Long instanceId) {
+        RuntimeHandle handle = runtimes.get(instanceId);
+        if (handle != null) {
+            synchronized (handle) {
+                stopSignalSession(handle);
+            }
+        }
+    }
+
+    @Override
+    public void stopAll() {
+        runtimes.values().forEach(handle -> {
+            synchronized (handle) {
+                stopSignalSession(handle);
+            }
+        });
+    }
+
+    @Override
+    public void disableCredential(Long credentialId) {
+        runtimes.values().stream().filter(handle -> credentialId.equals(handle.instance.getCredentialId()))
+            .forEach(handle -> {
+                synchronized (handle) {
+                    handle.allowNewEntries = false;
+                    stopSignalSession(handle);
+                }
+            });
+    }
+
+    @Override
+    public void invalidateCredential(Long credentialId) {
+        disableCredential(credentialId);
+    }
+
+    @Override
+    public void setStrategySymbolRuntimeEnabled(Long strategySymbolId, boolean enabled) {
+        if (!enabled) {
+            runtimes.values().stream().filter(handle -> strategySymbolId.equals(handle.instance.getStrategySymbolId()))
+                .forEach(handle -> {
+                    synchronized (handle) {
+                        handle.allowNewEntries = false;
+                        stopSignalSession(handle);
+                    }
+                });
+        }
+    }
+
+    @Override
+    public void retainOnly(Set<Long> discoveredInstanceIds) {
+        runtimes.values().stream().filter(handle -> !discoveredInstanceIds.contains(handle.instance.getId()))
+            .forEach(handle -> {
+                synchronized (handle) {
+                    stopSignalSession(handle);
+                }
+            });
+    }
+
+    @Override
+    public void refreshCredentialVersions() {
+        runtimes.values().forEach(handle -> {
+            try {
+                QuantCredential credential = executionService.requireCredential(handle.instance.getCredentialId());
+                if (handle.credentialRuntimeVersion != null
+                    && !handle.credentialRuntimeVersion.equals(credential.getCredentialRuntimeVersion())) {
+                    synchronized (handle) {
+                        handle.allowNewEntries = false;
+                        stopSignalSession(handle);
+                    }
+                }
+            } catch (RuntimeException ex) {
+                synchronized (handle) {
+                    handle.allowNewEntries = false;
+                    stopSignalSession(handle);
+                }
+                log.warn("双向策略无法验证凭证运行版本，已停止新信号 instanceId={}", handle.instance.getId(), ex);
+            }
+        });
+    }
+
+    @Override
+    public void onComputeLeaseLost(Long instanceId) {
+        stopInstance(instanceId);
+    }
+
+    @Override
+    public void renewActiveRuntimeLeases() {
+        runtimes.values().forEach(handle -> {
+            synchronized (handle) {
+                if (handle.computeLease != null && !handle.computeLease.isValid()) {
+                    try {
+                        tryReplaceLostComputeLease(handle);
+                    } catch (RuntimeException ex) {
+                        stopSignalSession(handle);
+                        log.warn("双向策略COMPUTE租约恢复失败，继续保留持仓管理上下文 instanceId={}",
+                            handle.instance.getId(), ex);
+                    }
+                }
+            }
+        });
+    }
+
+    private static final class RuntimeHandle {
+        private final StrategyRuntimeInstanceContext context;
+        private final Set<Instant> processedKlines = ConcurrentHashMap.newKeySet();
+        private volatile QuantStrategyInstance instance;
+        private volatile QuantStrategy strategy;
+        private volatile QuantStrategySymbol strategySymbol;
+        private volatile Map<String, Object> params = Map.of();
+        private volatile String symbol;
+        private volatile String runMode;
+        private volatile int leverage;
+        private volatile String marginMode;
+        private volatile Long credentialRuntimeVersion;
+        private volatile boolean allowNewEntries;
+        private volatile boolean marketHealthy;
+        private volatile boolean sessionStarted;
+        private volatile long nextPreparationRequestAtNanos;
+        private volatile RenewableComputeLease computeLease;
+
+        private RuntimeHandle(QuantStrategyInstance instance, StrategyRuntimeInstanceContext context) {
+            this.instance = instance;
+            this.context = context;
+        }
+    }
+
+    private static final class RenewableComputeLease implements StrategyRuntimeInstanceContext.EntryLease {
+        private StrategyRuntimeLeaseService.ComputeLease current;
+
+        private RenewableComputeLease(StrategyRuntimeLeaseService.ComputeLease current) {
+            this.current = current;
+        }
+
+        @Override
+        public synchronized boolean renew() {
+            return current != null && current.renew();
+        }
+
+        @Override
+        public synchronized boolean isValid() {
+            return current != null && current.isValid();
+        }
+
+        @Override
+        public synchronized void requireCurrent() {
+            if (current == null) {
+                throw new IllegalStateException("双向策略缺少有效COMPUTE租约");
+            }
+            current.requireCurrent();
+        }
+
+        @Override
+        public synchronized long epoch() {
+            if (current == null) {
+                throw new IllegalStateException("双向策略缺少COMPUTE epoch");
+            }
+            return current.epoch();
+        }
+
+        private synchronized void closeCurrent() {
+            if (current != null) {
+                current.close();
+                current = null;
+            }
+        }
+
+        private synchronized void replace(StrategyRuntimeLeaseService.ComputeLease replacement) {
+            if (current != null) {
+                current.close();
+            }
+            current = replacement;
+        }
+
+        @Override
+        public synchronized void close() {
+            closeCurrent();
+        }
+    }
+}
