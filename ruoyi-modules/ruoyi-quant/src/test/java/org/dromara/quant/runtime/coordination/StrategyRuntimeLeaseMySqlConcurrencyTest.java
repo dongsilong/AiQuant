@@ -18,6 +18,7 @@ import java.io.OutputStreamWriter;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -131,12 +132,12 @@ public class StrategyRuntimeLeaseMySqlConcurrencyTest {
             authorization = startNodeProcess("authorize-hold", databaseUrl, username, password, "201", "BTCUSDT", "node-a");
             BufferedReader authorizationOutput = new BufferedReader(
                 new InputStreamReader(authorization.getInputStream(), StandardCharsets.UTF_8));
-            assertEquals("LOCKED", authorizationOutput.readLine(), "node A must lock the compute lease");
+            assertEquals("LOCKED", readLine(authorizationOutput), "node A must lock the compute lease");
 
             release = startNodeProcess("release", databaseUrl, username, password, "201", "BTCUSDT", "node-a");
             BufferedReader releaseOutput = new BufferedReader(
                 new InputStreamReader(release.getInputStream(), StandardCharsets.UTF_8));
-            String waiting = releaseOutput.readLine();
+            String waiting = readLine(releaseOutput);
             assertTrue(waiting != null && waiting.startsWith("WAITING:"), "node B must start lease release");
             long releaseConnectionId = Long.parseLong(waiting.substring("WAITING:".length()));
             assertTrue(awaitMySqlLockWait(jdbc, releaseConnectionId, 5, TimeUnit.SECONDS),
@@ -149,11 +150,11 @@ public class StrategyRuntimeLeaseMySqlConcurrencyTest {
             }
             assertTrue(authorization.waitFor(10, TimeUnit.SECONDS), "node A did not finish");
             assertEquals(0, authorization.exitValue(), "node A process failed");
-            assertEquals("COMMITTED", authorizationOutput.readLine());
+            assertEquals("COMMITTED", readLine(authorizationOutput));
 
             assertTrue(release.waitFor(10, TimeUnit.SECONDS), "node B did not finish");
             assertEquals(0, release.exitValue(), "node B process failed");
-            assertEquals("RELEASED:1", releaseOutput.readLine());
+            assertEquals("RELEASED:1", readLine(releaseOutput));
 
             jdbc.update("""
                 UPDATE quant_strategy_runtime_lease
@@ -167,7 +168,7 @@ public class StrategyRuntimeLeaseMySqlConcurrencyTest {
                 new InputStreamReader(staleNode.getInputStream(), StandardCharsets.UTF_8))) {
                 assertTrue(staleNode.waitFor(10, TimeUnit.SECONDS), "stale node check did not finish");
                 assertEquals(0, staleNode.exitValue(), "stale node process failed");
-                assertEquals("DENIED", staleOutput.readLine(),
+                assertEquals("DENIED", readLine(staleOutput),
                     "old node must be denied after lease ownership transfers to node B");
             }
         } finally {
@@ -335,6 +336,16 @@ public class StrategyRuntimeLeaseMySqlConcurrencyTest {
             Thread.sleep(10);
         }
         return false;
+    }
+
+    private static String readLine(BufferedReader reader) throws Exception {
+        return CompletableFuture.supplyAsync(() -> {
+            try {
+                return reader.readLine();
+            } catch (java.io.IOException ex) {
+                throw new java.util.concurrent.CompletionException(ex);
+            }
+        }).get(10, TimeUnit.SECONDS);
     }
 
     private static void await(CountDownLatch latch) {
