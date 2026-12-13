@@ -73,7 +73,7 @@ public class StrategyPositionPerformanceController {
         emitter.onTimeout(cleanup);
         emitter.onError(error -> cleanup.run());
         try {
-            subscription.set(hub.subscribe(credentialId, event -> {
+            registerSubscription(closed, subscription, hub.subscribe(credentialId, event -> {
                 if (!closed.get() && !queue.offer(event)) {
                     // 峰值只增不减；队列满时断开并让客户端重连后从 REST 状态快照补齐。
                     emitter.complete();
@@ -105,6 +105,13 @@ public class StrategyPositionPerformanceController {
             emitter.complete();
         }
         return emitter;
+    }
+
+    static void registerSubscription(AtomicBoolean closed, AtomicReference<AutoCloseable> subscription, AutoCloseable candidate) {
+        subscription.set(candidate);
+        if (closed.get() && subscription.compareAndSet(candidate, null)) {
+            try { candidate.close(); } catch (Exception ignored) { }
+        }
     }
 
     /** 释放控制器持有的心跳线程。 */
