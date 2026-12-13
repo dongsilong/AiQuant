@@ -246,18 +246,22 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
             return;
         }
         Instant klineOpenTime = evaluated.snapshot().klineOpenTime();
+        if (klineOpenTime == null) {
+            return;
+        }
         synchronized (handle) {
-            if (handle.processedKlines.contains(klineOpenTime)) {
+            if (handle.lastProcessedKline != null && !klineOpenTime.isAfter(handle.lastProcessedKline)) {
                 return;
             }
             QuantStrategyHedgeRound round;
             try {
+                handle.context.requireCurrentEntryLease();
                 TradingPreparationService.Prepared prepared = preparationService.requireReady(
                     handle.instance.getCredentialId(), handle.symbol, handle.leverage, handle.marginMode);
                 preparationService.requireCurrent(handle.instance.getCredentialId(), handle.symbol, prepared);
                 round = entryRoundFactory.create(handle.strategy, handle.instance, handle.strategySymbol,
                     prepared, evaluated, handle.params);
-                handle.processedKlines.add(klineOpenTime);
+                handle.lastProcessedKline = klineOpenTime;
             } catch (RuntimeException ex) {
                 log.warn("双向策略实时信号未能创建开仓轮次，等待后续行情或Runtime周期重试 instanceId={} symbol={} klineOpenTime={}",
                     handle.instance.getId(), evaluated.snapshot().symbol(), klineOpenTime, ex);
@@ -428,7 +432,6 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
 
     private static final class RuntimeHandle {
         private final StrategyRuntimeInstanceContext context;
-        private final Set<Instant> processedKlines = ConcurrentHashMap.newKeySet();
         private volatile QuantStrategyInstance instance;
         private volatile QuantStrategy strategy;
         private volatile QuantStrategySymbol strategySymbol;
@@ -438,6 +441,7 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
         private volatile int leverage;
         private volatile String marginMode;
         private volatile Long credentialRuntimeVersion;
+        private volatile Instant lastProcessedKline;
         private volatile boolean allowNewEntries;
         private volatile boolean marketHealthy;
         private volatile boolean sessionStarted;
