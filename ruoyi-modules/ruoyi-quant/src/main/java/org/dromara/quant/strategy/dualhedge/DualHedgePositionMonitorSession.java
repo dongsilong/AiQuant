@@ -29,9 +29,7 @@ public final class DualHedgePositionMonitorSession {
 
     public boolean start(StrategyRuntimeInstanceContext context, String runMode, String symbol) {
         Objects.requireNonNull(context, "context");
-        if (!exitMonitor.hasOpenPositions(context.instanceId())) {
-            return false;
-        }
+        // 预先订阅，避免实例运行后才开仓的持仓腿没有退出行情监督。
         AtomicBoolean healthy = new AtomicBoolean();
         marketDataSubscription.subscribeSnapshots(context, runMode, symbol,
             snapshot -> {
