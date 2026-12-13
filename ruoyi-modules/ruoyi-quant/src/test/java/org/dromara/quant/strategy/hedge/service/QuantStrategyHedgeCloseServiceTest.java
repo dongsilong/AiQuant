@@ -1,6 +1,8 @@
 package org.dromara.quant.strategy.hedge.service;
 
 import org.dromara.quant.runtime.service.StrategyPositionStateService;
+import org.dromara.quant.execution.ExecutionRecordService;
+import org.dromara.quant.execution.domain.QuantExecutionRecord;
 import org.dromara.quant.strategy.hedge.domain.QuantStrategyHedgeRound;
 import org.dromara.quant.strategy.hedge.mapper.QuantStrategyHedgeRoundMapper;
 import org.junit.jupiter.api.Test;
@@ -16,7 +18,27 @@ class QuantStrategyHedgeCloseServiceTest {
 
     private final QuantStrategyHedgeRoundMapper roundMapper = mock(QuantStrategyHedgeRoundMapper.class);
     private final StrategyPositionStateService stateService = mock(StrategyPositionStateService.class);
-    private final QuantStrategyHedgeCloseService service = new QuantStrategyHedgeCloseService(roundMapper, stateService);
+    private final ExecutionRecordService executionRecordService = mock(ExecutionRecordService.class);
+    private final QuantStrategyHedgeCloseService service = new QuantStrategyHedgeCloseService(roundMapper, stateService, executionRecordService);
+
+    {
+        when(executionRecordService.tryCreateReservedHedgeClose(anyLong(), anyLong(), anyLong(), anyString(),
+            any(BigDecimal.class), anyString(), anyString(), anyLong(), anyString())).thenAnswer(invocation -> {
+                QuantExecutionRecord record = new QuantExecutionRecord();
+                record.setCredentialId(invocation.getArgument(0));
+                record.setStrategyId(invocation.getArgument(1));
+                record.setStrategyInstanceId(invocation.getArgument(2));
+                record.setSymbol(invocation.getArgument(3));
+                record.setTargetQuantity(invocation.getArgument(4));
+                record.setIdempotencyKey(invocation.getArgument(5));
+                record.setClientOrderId(invocation.getArgument(6));
+                record.setPositionId(invocation.getArgument(7));
+                record.setPositionCycleKey(invocation.getArgument(8));
+                record.setOperationType("CLOSE");
+                record.setExecutionStatus("RESERVED");
+                return record;
+            });
+    }
 
     @Test
     void beginsLongCloseWithoutChangingShortLeg() {
@@ -139,6 +161,7 @@ class QuantStrategyHedgeCloseServiceTest {
     private QuantStrategyHedgeRound round() {
         var round = new QuantStrategyHedgeRound();
         round.setId(1L);
+        round.setStrategyId(4L);
         round.setInstanceId(2L);
         round.setCredentialId(3L);
         round.setSymbol("BTCUSDT");
