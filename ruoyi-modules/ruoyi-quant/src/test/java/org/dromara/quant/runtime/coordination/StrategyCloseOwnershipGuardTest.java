@@ -31,7 +31,7 @@ class StrategyCloseOwnershipGuardTest {
     void validPendingStrategyExitMayReduceOnlyItsOwnedQuantity() {
         when(mapper.pendingOwnedExit(13L, 11L, 12L, "BTCUSDT", "SINGLE", null, null)).thenReturn(ownedExit());
         guard.requireOwnedClose(11L, 12L, 13L, "btcusdt", "SELL", new BigDecimal("1.25"), "exit-1");
-        verify(mapper).pendingOwnedExit(13L, 11L, 12L, "BTCUSDT");
+        verify(mapper).pendingOwnedExit(13L, 11L, 12L, "BTCUSDT", "SINGLE", null, null);
     }
 
     @Test
