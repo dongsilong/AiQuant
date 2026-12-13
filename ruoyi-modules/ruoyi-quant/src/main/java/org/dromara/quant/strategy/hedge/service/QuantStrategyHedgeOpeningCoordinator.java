@@ -115,6 +115,65 @@ public class QuantStrategyHedgeOpeningCoordinator {
     }
 
     /**
+     * COMPUTE epoch 已更替时，只有仍为 RESERVED 且可以精确证明尚未派发的开仓腿才允许终止。
+     * 锁顺序固定为 round -> execution record -> position state；PENDING/UNKNOWN 永不触碰。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public boolean abandonUnsentOpenForStaleComputeEpoch(Long roundId, String legKey,
+                                                         Long frozenComputeEpoch, long currentComputeEpoch) {
+        if (roundId == null || !("LONG".equals(legKey) || "SHORT".equals(legKey))
+            || currentComputeEpoch <= 0
+            || frozenComputeEpoch != null && frozenComputeEpoch == currentComputeEpoch) {
+            throw new IllegalArgumentException("旧 COMPUTE epoch 开仓腿终止参数无效");
+        }
+        QuantStrategyHedgeRound round = roundService.findByIdForUpdate(roundId);
+        if (round == null || !("OPENING".equals(round.getStatus()) || "DEGRADED".equals(round.getStatus()))) {
+            return false;
+        }
+        String legStatus = "LONG".equals(legKey) ? round.getLongLegStatus() : round.getShortLegStatus();
+        if (!"DISPATCHING".equals(legStatus)) {
+            return false;
+        }
+        String idempotencyKey = "LONG".equals(legKey)
+            ? round.getLongIdempotencyKey() : round.getShortIdempotencyKey();
+        String clientOrderId = "LONG".equals(legKey)
+            ? round.getLongClientOrderId() : round.getShortClientOrderId();
+        var reservation = executionRecordService.findForUpdate(round.getCredentialId(), idempotencyKey);
+        if (reservation == null || !Objects.equals(reservation.getStrategyId(), round.getStrategyId())
+            || !Objects.equals(reservation.getStrategyInstanceId(), round.getInstanceId())
+            || !Objects.equals(reservation.getSymbol(), round.getSymbol())
+            || !Objects.equals(reservation.getIdempotencyKey(), idempotencyKey)
+            || !Objects.equals(reservation.getClientOrderId(), clientOrderId)
+            || !"OPEN".equalsIgnoreCase(reservation.getOperationType())
+            || !"RESERVED".equalsIgnoreCase(reservation.getExecutionStatus())
+            || reservation.getExchangeOrderId() != null
+            || reservation.getExchangeOrderStatus() != null && !reservation.getExchangeOrderStatus().isBlank()) {
+            return false;
+        }
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
+        String claimToken = UUID.randomUUID().toString();
+        if (!executionRecordService.claimReservedOpen(reservation, claimToken, now, now.plusSeconds(30))
+            || !executionRecordService.failReservedOpen(reservation, claimToken,
+                "原始 COMPUTE epoch 已失效，执行账本仍为 RESERVED，确认未向交易所发送")) {
+            return false;
+        }
+        openCapacityService.releaseFailed(round.getCredentialId(), idempotencyKey);
+        positionStateService.failUnexecutedHedgeLegOpen(round.getInstanceId(), legKey,
+            idempotencyKey, clientOrderId);
+        roundService.updateLegStatus(roundId, legKey, "FAILED", round.getVersion());
+        return true;
+    }
+
+    /** 两条腿均确定未发送且没有订单/持仓身份时，结束该失败轮次。 */
+    @Transactional(rollbackFor = Exception.class)
+    public boolean abortFailedOpening(Long roundId) {
+        if (roundId == null) {
+            return false;
+        }
+        return roundService.abortFailedOpening(roundId);
+    }
+
+    /**
      * 在同一事务内锁定轮次和执行账本，核验腿方向后领取 OPEN RESERVED。
      * 方法返回时事务已经提交；调用方只能在提交后继续准备统一执行请求。
      */
