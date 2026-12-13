@@ -80,10 +80,12 @@ public class StrategyPositionPerformanceController {
                 }
             }));
             emitter.send(SseEmitter.event().name("quant.position.performance").data(Map.of("type", "CONNECTED", "credentialId", credentialId)));
-            heartbeat.set(heartbeatScheduler.scheduleAtFixedRate(() -> {
+            ScheduledFuture<?> beat = heartbeatScheduler.scheduleAtFixedRate(() -> {
                 try { emitter.send(SseEmitter.event().comment("keepalive")); }
                 catch (IOException | RuntimeException ex) { cleanup.run(); }
-            }, 15, 15, TimeUnit.SECONDS));
+            }, 15, 15, TimeUnit.SECONDS);
+            heartbeat.set(beat);
+            if (closed.get() && heartbeat.compareAndSet(beat, null)) beat.cancel(false);
             Thread sender = Thread.ofVirtual().name("quant-position-performance-sse").start(() -> {
                 while (!closed.get()) {
                     try {
