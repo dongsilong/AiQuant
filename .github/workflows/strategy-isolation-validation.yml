@@ -1885,6 +1885,7 @@ jobs:
           -Dsurefire.failIfNoSpecifiedTests=true
           test &&
           grep -q 'name="submitsFirstTakeProfitUsingTheSameMarkSnapshotAndFrozenPositionIdentity"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.hedge.service.DualHedgePositionExitMonitorTest.xml &&
+          grep -q 'name="firstTakeProfitUsesOnlyTheUnfilledRemainderOfItsFrozenTarget"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.hedge.service.DualHedgePositionExitMonitorTest.xml &&
 
           test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.order.mapper.QuantOrderMapperTest.xml &&
           test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.config.QuantLiveDefaultsTest.xml &&
