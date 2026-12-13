@@ -22,6 +22,7 @@ import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.Map;
 import java.util.Objects;
+import java.util.LinkedHashMap;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
@@ -78,7 +79,8 @@ public class DualHedgeEntryRoundFactory {
         }
 
         if (prepared.positionMode() == null || !prepared.positionMode().hedgeMode()
-            || prepared.rule() == null || !symbolMatches(prepared.rule().symbol(), snapshot.symbol())) {
+            || prepared.rule() == null || !symbolMatches(prepared.rule().symbol(), snapshot.symbol())
+            || !validMarginMode(strategySymbol.getMarginMode())) {
             throw new IllegalStateException("双向策略交易模式或交易规则无效，拒绝创建入场轮次");
         }
         tradingPreparationService.requireCurrent(instance.getCredentialId(), snapshot.symbol(), prepared);
@@ -140,8 +142,30 @@ public class DualHedgeEntryRoundFactory {
         round.setLeverage(leverage);
         round.setTargetMarginPerLeg(marginPerLeg);
         round.setTargetNotionalPerLeg(notionalPerLeg);
+        BigDecimal marketStep = prepared.rule().marketStepSize();
+        if (marketStep == null || marketStep.signum() <= 0) {
+            throw new IllegalStateException("双向策略市价数量步进缺失或无效，拒绝创建入场轮次");
+        }
+        BigDecimal legQuantity = notionalPerLeg.divide(snapshot.markPrice(), 16, RoundingMode.DOWN)
+            .divide(marketStep, 0, RoundingMode.DOWN).multiply(marketStep);
+        if (legQuantity.signum() <= 0
+            || (prepared.rule().marketMinQuantity() != null && prepared.rule().marketMinQuantity().signum() > 0
+                && legQuantity.compareTo(prepared.rule().marketMinQuantity()) < 0)
+            || (prepared.rule().marketMaxQuantity() != null && prepared.rule().marketMaxQuantity().signum() > 0
+                && legQuantity.compareTo(prepared.rule().marketMaxQuantity()) > 0)
+            || legQuantity.multiply(snapshot.markPrice()).compareTo(prepared.rule().minNotional()) < 0) {
+            throw new IllegalStateException("双向策略按市价数量步进规范化后不满足交易所数量或最小名义金额规则");
+        }
+        Map<String, Object> snapshotParams = new LinkedHashMap<>(params == null ? Map.of() : params);
+        snapshotParams.put("_executionSnapshot", Map.of(
+            "marginMode", strategySymbol.getMarginMode().trim().toUpperCase(java.util.Locale.ROOT),
+            "marketQuantityStep", marketStep,
+            "marketMinQuantity", prepared.rule().marketMinQuantity(),
+            "marketMaxQuantity", prepared.rule().marketMaxQuantity(),
+            "minNotional", prepared.rule().minNotional(),
+            "quantityPerLeg", legQuantity));
         try {
-            round.setStrategyParamsSnapshot(QuantJsonMapper.writeMap(params));
+            round.setStrategyParamsSnapshot(QuantJsonMapper.writeMap(snapshotParams));
         } catch (Exception ex) {
             throw new IllegalStateException("双向策略参数快照序列化失败，拒绝创建入场轮次", ex);
         }
@@ -174,6 +198,11 @@ public class DualHedgeEntryRoundFactory {
         java.time.Instant now = java.time.Instant.now();
         return MarketEventFreshness.isFresh(snapshot.markEventTime(), snapshot.markReceivedAt(),
             now, now, properties.getMarket().getMaxEventAgeMillis());
+    }
+
+    private static boolean validMarginMode(String mode) {
+        return mode != null && ("ISOLATED".equalsIgnoreCase(mode.trim())
+            || "CROSSED".equalsIgnoreCase(mode.trim()) || "CROSS".equalsIgnoreCase(mode.trim()));
     }
 
     private static boolean symbolMatches(String first, String second) {
