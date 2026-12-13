@@ -1,0 +1,237 @@
+package org.dromara.quant.strategy.hedge.service;
+
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.dromara.quant.credential.domain.QuantCredential;
+import org.dromara.quant.execution.ExecutionResult;
+import org.dromara.quant.execution.OpenPositionCommand;
+import org.dromara.quant.execution.TradeExecutionApplicationService;
+import org.dromara.quant.execution.TradingPreparationService;
+import org.dromara.quant.market.AccountBalanceCache;
+import org.dromara.quant.market.AccountPositionCache;
+import org.dromara.quant.runtime.service.StrategyPositionStateService;
+import org.dromara.quant.strategy.StrategyRuntimeInstanceContext;
+import org.dromara.quant.strategy.hedge.domain.QuantStrategyHedgeRound;
+import org.dromara.quant.strategy.dualhedge.DualHedgeSlopeSignalEvaluator;
+import org.dromara.quant.util.QuantJsonMapper;
+import org.springframework.stereotype.Service;
+
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+
+/**
+ * 双向策略 OPEN RESERVED 消费者。
+ *
+ * <p>只消费已持久化的轮次和冻结参数快照；交易所请求统一经过 TradeExecutionApplicationService。</p>
+ */
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class DualHedgeOpenReservationConsumer {
+
+    private final QuantStrategyHedgeRoundService roundService;
+    private final QuantStrategyHedgeOpeningCoordinator openingCoordinator;
+    private final TradeExecutionApplicationService executionService;
+    private final TradingPreparationService preparationService;
+    private final AccountBalanceCache balanceCache;
+    private final AccountPositionCache positionCache;
+    private final StrategyPositionStateService positionStateService;
+
+    /**
+     * 先原子预留双腿容量并推进轮次，再在事务外逐腿领取并派发。
+     * 重入时只处理仍处于 DISPATCHING 的腿；执行账本不再是 RESERVED 的订单不会被重发。
+     */
+    public void consume(Long roundId, StrategyRuntimeInstanceContext context,
+                        Long expectedCredentialRuntimeVersion,
+                        TradingPreparationService.Prepared preparation) {
+        if (roundId == null || context == null || expectedCredentialRuntimeVersion == null
+            || expectedCredentialRuntimeVersion <= 0 || preparation == null) {
+            throw new IllegalArgumentException("双向开仓消费上下文不完整");
+        }
+
+        QuantStrategyHedgeRound round = roundService.findById(roundId);
+        if (round == null || round.getId() == null || !Objects.equals(round.getInstanceId(), context.instanceId())
+            || !Objects.equals(round.getCredentialId(), context.credentialId())
+            || !DualHedgeSlopeSignalEvaluator.CODE.equals(resolvePluginCode(round))) {
+            throw new IllegalStateException("双向开仓轮次与实例上下文不匹配");
+        }
+        boolean reserve = "SIGNAL_READY".equals(round.getStatus());
+        if (!reserve && !"OPENING".equals(round.getStatus())) {
+            return;
+        }
+        if (reserve && (!"NOT_STARTED".equals(round.getLongLegStatus())
+            || !"NOT_STARTED".equals(round.getShortLegStatus()))) {
+            throw new IllegalStateException("SIGNAL_READY 双向轮次腿状态不一致");
+        }
+
+        context.requireCurrentEntryLease();
+        long computeEpoch = context.requireCurrentComputeEpoch();
+        QuantCredential credential = requireDispatchCredential(round, expectedCredentialRuntimeVersion);
+        FrozenExecutionSnapshot frozen = readFrozenSnapshot(round);
+        if (round.getReferencePrice() == null || round.getReferencePrice().signum() <= 0
+            || round.getLeverage() == null || round.getLeverage() <= 0
+            || !frozen.rule().matches(preparation.rule())
+            || preparation.positionMode() == null || !preparation.positionMode().hedgeMode()
+            || preparation.rule() == null || !round.getSymbol().equalsIgnoreCase(preparation.rule().symbol())
+            || !"TRADING".equalsIgnoreCase(preparation.rule().status())) {
+            throw new IllegalStateException("双向开仓冻结规则、杠杆、价格或 Hedge Mode 已变化，拒绝派发");
+        }
+        preparationService.requireCurrent(round.getCredentialId(), round.getSymbol(), preparation);
+
+        BigDecimal quantity = frozen.quantityPerLeg();
+        OpenPositionCommand longCommand = command(round, credential, preparation, frozen, quantity,
+            "BUY", "LONG", round.getLongIdempotencyKey(), computeEpoch, expectedCredentialRuntimeVersion);
+        OpenPositionCommand shortCommand = command(round, credential, preparation, frozen, quantity,
+            "SELL", "SHORT", round.getShortIdempotencyKey(), computeEpoch, expectedCredentialRuntimeVersion);
+
+        if (reserve) {
+            AccountBalanceCache.SnapshotView balanceView = balanceCache.requireSnapshotView(round.getCredentialId());
+            AccountPositionCache.SnapshotView positionView = positionCache.requireSnapshotView(round.getCredentialId());
+            var balance = balanceView.snapshot();
+            long now = System.nanoTime();
+            long maxSnapshotSkew = balance == null ? 0 : balance.expiresAtNanos() - balanceView.snapshotAtNanos();
+            long snapshotSkew = Math.abs(balanceView.snapshotAtNanos() - positionView.snapshotAtNanos());
+            if (balance == null || !balance.fresh() || !Objects.equals(balance.credentialId(), round.getCredentialId())
+                || balance.equityBalance() == null || balance.equityBalance().signum() <= 0
+                || balanceView.snapshotAtNanos() > now || positionView.snapshotAtNanos() > now
+                || maxSnapshotSkew <= 0 || snapshotSkew > maxSnapshotSkew) {
+                throw new IllegalStateException("双向开仓账户余额或持仓快照不可信，拒绝预留");
+            }
+            if (balanceView.snapshot() != balance || balanceView.revision() < 0 || positionView.revision() < 0) {
+                throw new IllegalStateException("双向开仓账户快照版本无效，拒绝预留");
+            }
+
+            openingCoordinator.reserveAndBeginDispatch(round.getId(), round.getVersion(),
+                longCommand, quantity.multiply(round.getReferencePrice()),
+                shortCommand, quantity.multiply(round.getReferencePrice()),
+                positionView.positions(), balance, preparation);
+            round = roundService.findById(round.getId());
+            if (round == null || !"OPENING".equals(round.getStatus())) {
+                throw new IllegalStateException("双向开仓共同预留已提交但轮次未进入 OPENING");
+            }
+        }
+
+        dispatchLeg(round, context, expectedCredentialRuntimeVersion, computeEpoch, frozen,
+            "LONG", "BUY", round.getLongIdempotencyKey());
+        dispatchLeg(round, context, expectedCredentialRuntimeVersion, computeEpoch, frozen,
+            "SHORT", "SELL", round.getShortIdempotencyKey());
+    }
+
+    private void dispatchLeg(QuantStrategyHedgeRound round, StrategyRuntimeInstanceContext context,
+                             Long expectedCredentialRuntimeVersion, long computeEpoch,
+                             FrozenExecutionSnapshot frozen, String positionSide,
+                             String side, String idempotencyKey) {
+        String legStatus = "LONG".equals(positionSide) ? round.getLongLegStatus() : round.getShortLegStatus();
+        if (!"DISPATCHING".equals(legStatus)) {
+            return;
+        }
+        try {
+            context.requireCurrentEntryLease();
+            long currentEpoch = context.requireCurrentComputeEpoch();
+            if (currentEpoch != computeEpoch) {
+                throw new IllegalStateException("双向开仓 COMPUTE epoch 已变化，拒绝派发");
+            }
+            QuantCredential credential = requireDispatchCredential(round, expectedCredentialRuntimeVersion);
+            var claimed = openingCoordinator.claimReservedOpenForDispatch(
+                round.getCredentialId(), round.getStrategyId(), round.getInstanceId(),
+                round.getSymbol(), idempotencyKey, idempotencyKey);
+            if (!positionSide.equals(claimed.positionSide())) {
+                throw new IllegalStateException("OPEN 预留腿方向与轮次不匹配");
+            }
+            Instant eventTime = round.getSignalEventTime() == null
+                ? null : round.getSignalEventTime().toInstant(ZoneOffset.UTC);
+            ExecutionResult result = executionService.openReservedByRuntime(
+                claimed.reservation(), positionSide, claimed.claimToken(), round.getReferencePrice(),
+                round.getLeverage(), frozen.marginMode(), expectedCredentialRuntimeVersion,
+                computeEpoch, eventTime, frozen.rule());
+            if (result == null || !result.accepted()) {
+                log.warn("双向策略开仓执行入口未接受命令 instanceId={} symbol={} legKey={} idempotencyKey={} status={}",
+                    round.getInstanceId(), round.getSymbol(), positionSide, idempotencyKey,
+                    result == null ? "EMPTY_RESULT" : result.status());
+            } else {
+                log.info("双向策略开仓预留已提交统一执行入口 instanceId={} symbol={} legKey={} orderId={} status={}",
+                    round.getInstanceId(), round.getSymbol(), positionSide, result.orderId(), result.status());
+            }
+        } catch (RuntimeException ex) {
+            // 领取后的 RESERVED 可在 claimUntil 到期后重试；PENDING/UNKNOWN 不再符合领取条件。
+            log.warn("双向策略单腿开仓预留暂未能派发，保留执行账本事实 instanceId={} symbol={} legKey={} idempotencyKey={}",
+                round.getInstanceId(), round.getSymbol(), positionSide, idempotencyKey, ex);
+        }
+    }
+
+    private QuantCredential requireDispatchCredential(QuantStrategyHedgeRound round, Long expectedVersion) {
+        QuantCredential credential = executionService.requireCredential(round.getCredentialId());
+        if (!Objects.equals(credential.getCredentialRuntimeVersion(), expectedVersion)
+            || !("LIVE".equalsIgnoreCase(credential.getRunMode()) || "TESTNET".equalsIgnoreCase(credential.getRunMode()))
+            || !"0".equals(credential.getStatus())) {
+            throw new IllegalStateException("双向策略凭证运行版本、状态或运行模式已变化，拒绝开仓");
+        }
+        return credential;
+    }
+
+    private OpenPositionCommand command(QuantStrategyHedgeRound round, QuantCredential credential,
+                                        TradingPreparationService.Prepared preparation,
+                                        FrozenExecutionSnapshot frozen, BigDecimal quantity,
+                                        String side, String positionSide, String idempotencyKey,
+                                        long computeEpoch, Long credentialRuntimeVersion) {
+        if (idempotencyKey == null || idempotencyKey.isBlank()
+            || !Objects.equals(quantity, frozen.quantityPerLeg())) {
+            throw new IllegalStateException("双向开仓腿数量或幂等身份无效");
+        }
+        return new OpenPositionCommand(round.getCredentialId(), round.getStrategyId(), round.getInstanceId(),
+            executionService.toCredential(credential), round.getSymbol(), side, "MARKET", quantity,
+            round.getReferencePrice(), positionSide, idempotencyKey, credential.getRunMode(),
+            preparation.rule(), round.getLeverage(), frozen.marginMode(), null,
+            quantity.multiply(round.getReferencePrice()), null,
+            round.getSignalEventTime() == null ? null : round.getSignalEventTime().toInstant(ZoneOffset.UTC),
+            credentialRuntimeVersion, computeEpoch, frozen.rule());
+    }
+
+    private FrozenExecutionSnapshot readFrozenSnapshot(QuantStrategyHedgeRound round) {
+        try {
+            Map<String, Object> params = QuantJsonMapper.readMap(round.getStrategyParamsSnapshot());
+            Object raw = params.get("_executionSnapshot");
+            if (!(raw instanceof Map<?, ?> snapshot)) {
+                throw new IllegalStateException("双向开仓缺少冻结执行规则快照");
+            }
+            String marginMode = Objects.toString(snapshot.get("marginMode"), "");
+            BigDecimal quantity = decimal(snapshot.get("quantityPerLeg"));
+            OpenPositionCommand.ExecutionRuleSnapshot rule = new OpenPositionCommand.ExecutionRuleSnapshot(
+                decimal(snapshot.get("marketQuantityStep")), decimal(snapshot.get("marketMinQuantity")),
+                decimal(snapshot.get("marketMaxQuantity")), decimal(snapshot.get("minNotional")));
+            if (marginMode.isBlank() || quantity.signum() <= 0
+                || rule.marketQuantityStep() == null || rule.marketQuantityStep().signum() <= 0
+                || rule.minNotional() == null || rule.minNotional().signum() <= 0) {
+                throw new IllegalStateException("双向开仓冻结执行规则或数量无效");
+            }
+            return new FrozenExecutionSnapshot(marginMode, quantity, rule);
+        } catch (RuntimeException ex) {
+            throw ex;
+        } catch (Exception ex) {
+            throw new IllegalStateException("双向开仓参数快照读取失败", ex);
+        }
+    }
+
+    private static BigDecimal decimal(Object value) {
+        if (value instanceof BigDecimal decimal) {
+            return decimal;
+        }
+        if (value instanceof Number || value instanceof String) {
+            return new BigDecimal(value.toString());
+        }
+        throw new IllegalStateException("双向开仓冻结数值字段缺失或格式错误");
+    }
+
+    private static String resolvePluginCode(QuantStrategyHedgeRound round) {
+        // 轮次只属于 dual_hedge_slope；由工厂创建时已校验插件编码。
+        return DualHedgeSlopeSignalEvaluator.CODE;
+    }
+
+    private record FrozenExecutionSnapshot(String marginMode, BigDecimal quantityPerLeg,
+                                           OpenPositionCommand.ExecutionRuleSnapshot rule) {
+    }
+}
