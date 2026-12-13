@@ -137,6 +137,43 @@ public class ExecutionRecordService {
         }
     }
 
+    /** 创建带精确持仓周期身份的双向 CLOSE 预留；必须与持仓腿意图在同一事务内调用。 */
+    public QuantExecutionRecord tryCreateReservedHedgeClose(Long credentialId, Long strategyId, Long strategyInstanceId,
+                                                            String symbol, java.math.BigDecimal targetQuantity,
+                                                            String idempotencyKey, String clientOrderId,
+                                                            Long positionId, String positionCycleKey) {
+        if (credentialId == null || strategyId == null || strategyInstanceId == null
+            || symbol == null || symbol.isBlank() || targetQuantity == null || targetQuantity.signum() <= 0
+            || idempotencyKey == null || idempotencyKey.isBlank()
+            || clientOrderId == null || clientOrderId.isBlank()
+            || positionId == null || positionId <= 0
+            || positionCycleKey == null || positionCycleKey.isBlank() || positionCycleKey.length() > 36) {
+            throw new IllegalArgumentException("双向 CLOSE 预留身份不完整");
+        }
+        QuantExecutionRecord entity = new QuantExecutionRecord();
+        entity.setCredentialId(credentialId);
+        entity.setStrategyId(strategyId);
+        entity.setStrategyInstanceId(strategyInstanceId);
+        entity.setOperationType("CLOSE");
+        entity.setSymbol(symbol);
+        entity.setTargetQuantity(targetQuantity);
+        entity.setIdempotencyKey(idempotencyKey);
+        entity.setClientOrderId(clientOrderId);
+        entity.setPositionId(positionId);
+        entity.setPositionCycleKey(positionCycleKey);
+        entity.setExecutionStatus("RESERVED");
+        entity.setCreatedAt(LocalDateTime.now(ZoneOffset.UTC));
+        entity.setUpdatedAt(entity.getCreatedAt());
+        entity.setRecoveryAttempts(0);
+        entity.setPaperSettled(false);
+        try {
+            mapper.insert(entity);
+            return entity;
+        } catch (DuplicateKeyException ex) {
+            return null;
+        }
+    }
+
     /** 原子领取尚未派发的双向 OPEN 预留；只写入消费租约，不触达交易所。 */
     public boolean claimReservedOpen(QuantExecutionRecord record, String claimToken,
                                      LocalDateTime now, LocalDateTime claimUntil) {
