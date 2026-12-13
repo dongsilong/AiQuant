@@ -78,18 +78,18 @@ class QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest {
         jdbc.update("DELETE FROM quant_strategy_hedge_round WHERE id=?", ROUND_ID);
         jdbc.update("""
             INSERT INTO quant_strategy_position_state
-                (id, instance_id, leg_key, position_id, position_cycle_key, status,
+                (id, instance_id, leg_key, position_id, position_cycle_key, status, direction,
                  position_qty, pending_action, pending_idempotency_key, pending_client_order_id,
                  recovery_required, unsafe_recovery, version, updated_at)
-            VALUES (?, ?, 'LONG', ?, ?, 'EXIT_PENDING', 10, 'CLOSE',
+            VALUES (?, ?, 'LONG', ?, ?, 'EXIT_PENDING', 'LONG', 10, 'CLOSE',
                     'close-key-transaction', 'close-client-transaction', '0', '0', 4, UTC_TIMESTAMP(3))
             """, POSITION_STATE_ID, INSTANCE_ID, POSITION_ID, "cycle-close-transaction");
         jdbc.update("""
             INSERT INTO quant_strategy_position_state
-                (id, instance_id, leg_key, position_id, position_cycle_key, status,
+                (id, instance_id, leg_key, position_id, position_cycle_key, status, direction,
                  position_qty, pending_action, pending_idempotency_key, pending_client_order_id,
                  recovery_required, unsafe_recovery, version, updated_at)
-            VALUES (?, ?, 'SHORT', ?, ?, 'EXIT_PENDING', 10, 'CLOSE',
+            VALUES (?, ?, 'SHORT', ?, ?, 'EXIT_PENDING', 'SHORT', 10, 'CLOSE',
                     'short-close-key-transaction', 'short-close-client-transaction', '0', '0', 4, UTC_TIMESTAMP(3))
             """, SHORT_POSITION_STATE_ID, INSTANCE_ID, SHORT_POSITION_ID, "cycle-short-close-transaction");
         jdbc.update("""
