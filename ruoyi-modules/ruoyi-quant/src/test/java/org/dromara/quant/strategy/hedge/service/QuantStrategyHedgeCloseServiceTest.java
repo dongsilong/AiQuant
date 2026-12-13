@@ -30,11 +30,11 @@ class QuantStrategyHedgeCloseServiceTest {
         when(roundMapper.beginLongLegClose(eq(1L), eq(101L), eq(4), any())).thenReturn(1);
 
         var result = service.beginLegClose(1L, "LONG", 101L, "long-cycle", new BigDecimal("0.5"),
-            "close-long", "client-long");
+            "close-long", "client-long", "CLOSE");
 
         assertSame(closing, result);
         verify(stateService).reserveHedgeLegClose(2L, "LONG", 101L, "long-cycle", new BigDecimal("0.5"),
-            "close-long", "client-long");
+            "close-long", "client-long", "CLOSE");
         verify(roundMapper).beginLongLegClose(eq(1L), eq(101L), eq(4), any());
         verify(roundMapper, never()).beginShortLegClose(anyLong(), anyLong(), anyInt(), any());
     }
@@ -54,7 +54,7 @@ class QuantStrategyHedgeCloseServiceTest {
         when(roundMapper.beginShortLegClose(eq(1L), eq(102L), eq(5), any())).thenReturn(1);
 
         var result = service.beginLegClose(1L, "SHORT", 102L, "short-cycle", BigDecimal.ONE,
-            "close-short", "client-short");
+            "close-short", "client-short", "CLOSE");
 
         assertSame(closing, result);
         verify(stateService).reserveHedgeLegClose(2L, "SHORT", 102L, "short-cycle", BigDecimal.ONE,

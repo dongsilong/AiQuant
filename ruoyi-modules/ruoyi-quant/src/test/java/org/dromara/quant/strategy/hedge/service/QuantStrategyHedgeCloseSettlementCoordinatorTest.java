@@ -27,7 +27,7 @@ class QuantStrategyHedgeCloseSettlementCoordinatorTest {
         var order = inOrder(verifier, positions, rounds);
         order.verify(verifier).verify(7L, "LONG");
         order.verify(positions).settleConfirmedHedgeLegClose(
-            30L, "LONG", 101L, "cycle-a", "close-key", "client-close", new BigDecimal("3"));
+            30L, "LONG", 101L, "cycle-a", "close-key", "client-close", new BigDecimal("3"), "CLOSE", new BigDecimal("7"));
         order.verify(rounds).settleLegClose(7L, "LONG", 101L, "OPEN", 12);
         order.verifyNoMoreInteractions();
     }
@@ -40,8 +40,24 @@ class QuantStrategyHedgeCloseSettlementCoordinatorTest {
         coordinator.settle(7L, "SHORT");
 
         verify(positions).settleConfirmedHedgeLegClose(
-            30L, "SHORT", 101L, "cycle-a", "close-key", "client-close", BigDecimal.ZERO);
+            30L, "SHORT", 101L, "cycle-a", "close-key", "client-close", BigDecimal.ZERO, "CLOSE", new BigDecimal("10"));
         verify(rounds).settleLegClose(7L, "SHORT", 101L, "CLOSED", 12);
+    }
+
+
+    @Test
+    void firstTakeProfitActionIsPassedToPositionSettlement() {
+        var facts = new QuantStrategyHedgeCloseFactVerifier.VerifiedCloseFacts(
+            7L, 30L, "LONG", 101L, "cycle-a", "tp-key", "client-tp", 12,
+            501L, new BigDecimal("5"), new BigDecimal("5"), "FIRST_TAKE_PROFIT");
+        when(verifier.verify(7L, "LONG")).thenReturn(facts);
+
+        coordinator.settle(7L, "LONG");
+
+        verify(positions).settleConfirmedHedgeLegClose(
+            30L, "LONG", 101L, "cycle-a", "tp-key", "client-tp",
+            new BigDecimal("5"), "FIRST_TAKE_PROFIT", new BigDecimal("5"));
+        verify(rounds).settleLegClose(7L, "LONG", 101L, "OPEN", 12);
     }
 
     @Test
@@ -65,7 +81,7 @@ class QuantStrategyHedgeCloseSettlementCoordinatorTest {
             () -> coordinator.settle(7L, "LONG"));
 
         verify(positions).settleConfirmedHedgeLegClose(
-            30L, "LONG", 101L, "cycle-a", "close-key", "client-close", BigDecimal.ZERO);
+            30L, "LONG", 101L, "cycle-a", "close-key", "client-close", BigDecimal.ZERO, "CLOSE", new BigDecimal("10"));
     }
 
     private QuantStrategyHedgeCloseFactVerifier.VerifiedCloseFacts facts(String legKey, BigDecimal remaining) {
