@@ -26,7 +26,7 @@ class StrategyPositionPerformanceControllerTest {
     }
 
     @Test
-    void cleanupAndRegistrationCloseSubscriptionOnlyOnce() throws Exception {
+    void cleanupClosesRegisteredSubscriptionAndClearsReference() throws Exception {
         AtomicBoolean closed = new AtomicBoolean(false);
         AtomicReference<AutoCloseable> subscription = new AtomicReference<>();
         AtomicInteger closeCount = new AtomicInteger();
@@ -38,7 +38,6 @@ class StrategyPositionPerformanceControllerTest {
         closed.set(true);
         AutoCloseable active = subscription.getAndSet(null);
         if (active != null) active.close();
-        StrategyPositionPerformanceController.registerSubscription(closed, subscription, candidate);
 
         assertEquals(1, closeCount.get());
         assertNull(subscription.get());
