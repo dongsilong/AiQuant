@@ -7,6 +7,8 @@ import org.dromara.quant.order.domain.QuantOrder;
 import org.dromara.quant.order.mapper.QuantOrderMapper;
 import org.dromara.quant.position.domain.QuantPosition;
 import org.dromara.quant.position.mapper.QuantPositionMapper;
+import org.dromara.quant.market.domain.QuantSymbol;
+import org.dromara.quant.market.mapper.QuantSymbolMapper;
 import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
 import org.dromara.quant.runtime.service.StrategyPositionStateService;
 import org.dromara.quant.strategy.hedge.domain.QuantStrategyHedgeRound;
@@ -15,6 +17,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Locale;
@@ -39,6 +42,7 @@ public class QuantStrategyHedgePositionLinkService {
     private final StrategyFillAllocationMapper fillAllocationMapper;
     private final QuantOrderMapper orderMapper;
     private final QuantPositionMapper positionMapper;
+    private final QuantSymbolMapper symbolMapper;
 
     @Transactional(rollbackFor = Exception.class)
     public void attachConfirmedPosition(Long roundId, String legKey, Integer expectedVersion) {
@@ -138,9 +142,30 @@ public class QuantStrategyHedgePositionLinkService {
             throw new PositionLinkConflictException(roundId, legKey, "轮次已绑定不同的账户持仓快照ID");
         }
 
+        BigDecimal firstTakeProfitTarget = state.getFirstTakeProfitTargetQty();
+        if (firstTakeProfitTarget == null) {
+            QuantSymbol symbolRule = symbolMapper.selectOne(new LambdaQueryWrapper<QuantSymbol>()
+                .eq(QuantSymbol::getSymbol, round.getSymbol().toUpperCase(Locale.ROOT)));
+            BigDecimal marketStep = symbolRule == null ? null : symbolRule.getMarketQuantityStep();
+            if (marketStep == null || marketStep.signum() <= 0) {
+                throw new PositionLinkConflictException(roundId, legKey, "交易对缺少有效市价数量步进，无法初始化首次止盈数量");
+            }
+            firstTakeProfitTarget = allocatedQuantity.multiply(new BigDecimal("0.5"))
+                .divide(marketStep, 0, RoundingMode.DOWN).multiply(marketStep);
+            if (firstTakeProfitTarget.signum() <= 0 || firstTakeProfitTarget.compareTo(allocatedQuantity) > 0) {
+                throw new PositionLinkConflictException(roundId, legKey, "初始持仓数量按市价步进规范化后无法形成有效首次止盈数量");
+            }
+            state.setFirstTakeProfitTargetQty(firstTakeProfitTarget);
+        } else if (firstTakeProfitTarget.signum() <= 0
+            || firstTakeProfitTarget.compareTo(allocatedQuantity) > 0) {
+            throw new PositionLinkConflictException(roundId, legKey, "已冻结首次止盈目标数量与初始成交数量冲突");
+        }
+
         if (openPending) {
             state = positionStateService.confirmHedgeLegOpen(state, legKey, idempotencyKey, clientOrderId,
                 orderId, position.getId(), allocatedQuantity, position.getEntryPrice());
+        } else if (state.getFirstTakeProfitTargetQty() == null) {
+            positionStateService.save(state);
         } else if (!position.getId().equals(state.getPositionId())
             || state.getPositionQty().compareTo(allocatedQuantity) != 0
             || state.getEntryPrice() == null || state.getEntryPrice().compareTo(position.getEntryPrice()) != 0) {
