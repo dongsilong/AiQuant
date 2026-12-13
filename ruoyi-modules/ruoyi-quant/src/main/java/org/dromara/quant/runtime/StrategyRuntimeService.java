@@ -4769,21 +4769,22 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
 
     /**
      * Runtime 只负责按交易所规则规范化触发价，退出类型和触发价格口径由策略插件解释。
+     * 调用方在 Runtime 锁内捕获快照，本方法只使用快照执行插件计算。
      */
-    private List<ExitSignal> protectionExits(ActiveRuntime runtime, StrategyContext context) {
-        Map<String, Object> params = frozenParams(runtime);
-        if (runtime.plugin.requiresInitialTakeProfitQuantity() && !hasFrozenProtectionFacts(runtime)) {
+    private List<ExitSignal> protectionExits(ProtectionExitSnapshot snapshot, StrategyContext context) {
+        if (snapshot.requiresInitialTakeProfitQuantity() && !snapshot.frozenProtectionFactsReady()) {
             return List.of();
         }
-        List<ProtectionSignal> signals = runtime.plugin.evaluateProtection(context, params, resolveHardStopRatio(runtime),
-            runtime.state == null ? null : runtime.state.getStopLossPrice(),
-            runtime.state == null ? null : runtime.state.getFrozenSymbolStopLossRatio());
+        List<ProtectionSignal> signals = snapshot.plugin().evaluateProtection(context, snapshot.params(),
+            snapshot.hardStopRatio(), snapshot.stopLossPrice(), snapshot.frozenSymbolStopLossRatio());
         List<ProtectionSignal> normalized = signals.stream().map(signal -> {
-            BigDecimal trigger = runtime.protectionRule == null ? signal.triggerPrice()
-                : org.dromara.quant.exchange.QuantityNormalizer.protectionPrice(signal.triggerPrice(), runtime.protectionRule, context.direction(), signal.orderType());
-            return new ProtectionSignal(signal.type(), signal.orderType(), signal.quantityRate(), signal.quantityBase(), trigger, signal.reason(), signal.stepIndex());
+            BigDecimal trigger = snapshot.protectionRule() == null ? signal.triggerPrice()
+                : org.dromara.quant.exchange.QuantityNormalizer.protectionPrice(signal.triggerPrice(),
+                    snapshot.protectionRule(), context.direction(), signal.orderType());
+            return new ProtectionSignal(signal.type(), signal.orderType(), signal.quantityRate(), signal.quantityBase(),
+                trigger, signal.reason(), signal.stepIndex());
         }).toList();
-        return runtime.plugin.evaluateProtectionExit(context, params, normalized);
+        return snapshot.plugin().evaluateProtectionExit(context, snapshot.params(), normalized);
     }
 
     /**
@@ -4799,17 +4800,38 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
 
     private void evaluateExit(ActiveRuntime runtime, StrategyContext context, boolean forceHardStop,
                               QuantStrategyPositionState expectedState, Long expectedPositionId, String expectedCycleKey) {
+        ProtectionExitSnapshot snapshot = null;
+        String cycle;
+        Long positionId;
         synchronized (runtime) {
-            if (expectedState != null && (runtime.state != expectedState || runtime.position == null
-                || !Objects.equals(runtime.position.getId(), expectedPositionId)
-                || !Objects.equals(runtime.state.getPositionCycleKey(), expectedCycleKey))) {
+            if (runtime.position == null || runtime.state == null || runtime.hasPendingAction()
+                || expectedState != null && (runtime.state != expectedState
+                    || !Objects.equals(runtime.position.getId(), expectedPositionId)
+                    || !Objects.equals(runtime.state.getPositionCycleKey(), expectedCycleKey))) {
                 return;
             }
-            List<ExitSignal> evaluated = forceHardStop
-                ? List.of(new ExitSignal("HARD_STOP_LOSS", BigDecimal.ONE, "硬止损超过 5 秒仍未确认生效，按未保护持仓执行紧急退出",
-                    false, "HARD_STOP", ExitSignal.QuantityBase.CURRENT))
-                : protectionExits(runtime, context);
-            if (runtime.position == null || runtime.hasPendingAction() || evaluated.isEmpty() || !runtime.exitCoordinating.compareAndSet(false, true)) {
+            cycle = runtime.state.getPositionCycleKey();
+            positionId = runtime.position.getId();
+            if (!forceHardStop) {
+                Map<String, Object> params = new HashMap<>(frozenParams(runtime));
+                snapshot = new ProtectionExitSnapshot(runtime.plugin, runtime.state, runtime.position.getQuantity(),
+                    cycle, runtime.protectionRule, java.util.Collections.unmodifiableMap(params),
+                    resolveHardStopRatio(runtime), runtime.state.getStopLossPrice(),
+                    runtime.state.getFrozenSymbolStopLossRatio(), runtime.plugin.requiresInitialTakeProfitQuantity(),
+                    hasFrozenProtectionFacts(runtime));
+            }
+        }
+        // 策略插件计算可能较慢，必须在 Runtime monitor 外执行。
+        List<ExitSignal> evaluated = forceHardStop
+            ? List.of(new ExitSignal("HARD_STOP_LOSS", BigDecimal.ONE, "硬止损超过 5 秒仍未确认生效，按未保护持仓执行紧急退出",
+                false, "HARD_STOP", ExitSignal.QuantityBase.CURRENT))
+            : protectionExits(snapshot, context);
+        synchronized (runtime) {
+            if (runtime.closed || runtime.state != snapshotState(runtime, forceHardStop, snapshot)
+                || runtime.position == null || !Objects.equals(runtime.position.getId(), positionId)
+                || !Objects.equals(runtime.state.getPositionCycleKey(), cycle) || runtime.hasPendingAction()
+                || !Objects.equals(runtime.position.getQuantity(), snapshot == null ? runtime.position.getQuantity() : snapshot.quantity())
+                || evaluated.isEmpty() || !runtime.exitCoordinating.compareAndSet(false, true)) {
                 return;
             }
             boolean hardStopExit = "HARD_STOP_LOSS".equals(evaluated.getFirst().type());
@@ -4818,8 +4840,6 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                     runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(),
                     context.direction(), context.currentPrice(), context.eventTime(), Instant.now(), evaluated.getFirst().reason());
             }
-            String cycle = runtime.state == null ? null : runtime.state.getPositionCycleKey();
-            Long positionId = runtime.position.getId();
             runtime.exitTask = recoveryExecutor.submit(() -> {
                 AtomicBoolean renewing = new AtomicBoolean(true);
                 AtomicBoolean leaseHeld = new AtomicBoolean(true);
@@ -8566,6 +8586,13 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                                                 String cycleKey, String positionSide, BigDecimal quantity,
                                                 Map<String, Object> params, BigDecimal frozenSymbolStopLossRatio,
                                                 boolean protectionDegraded) {
+    }
+
+    private record ProtectionExitSnapshot(StrategyPlugin plugin, QuantStrategyPositionState state, BigDecimal quantity,
+                                           String cycleKey, ExchangeGateway.SymbolRule protectionRule,
+                                           Map<String, Object> params, BigDecimal hardStopRatio,
+                                           BigDecimal stopLossPrice, BigDecimal frozenSymbolStopLossRatio,
+                                           boolean requiresInitialTakeProfitQuantity, boolean frozenProtectionFactsReady) {
     }
 
     private record OpenCompletion(OpenNotification notification, ExitCheck exitCheck, StrategyContext openedContext,
