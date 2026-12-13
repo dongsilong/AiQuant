@@ -46,8 +46,8 @@ public class DualHedgeEntryRoundFactory {
                                           QuantStrategySymbol strategySymbol,
                                           TradingPreparationService.Prepared prepared,
                                           DualHedgeSignalSession.EvaluatedSnapshot evaluatedSnapshot,
-                                          Map<String, Object> params) {
-        if (strategy == null || strategy.getId() == null
+                                          long computeEpoch, Map<String, Object> params) {
+        if (computeEpoch <= 0 || strategy == null || strategy.getId() == null
             || !DualHedgeSlopeSignalEvaluator.CODE.equals(strategy.getPluginCode())
             || instance == null || instance.getId() == null
             || !Objects.equals(strategy.getId(), instance.getStrategyId())
@@ -164,7 +164,8 @@ public class DualHedgeEntryRoundFactory {
             "marketMinQuantity", prepared.rule().marketMinQuantity() == null ? BigDecimal.ZERO : prepared.rule().marketMinQuantity(),
             "marketMaxQuantity", prepared.rule().marketMaxQuantity() == null ? BigDecimal.ZERO : prepared.rule().marketMaxQuantity(),
             "minNotional", prepared.rule().minNotional(),
-            "quantityPerLeg", legQuantity));
+            "quantityPerLeg", legQuantity,
+            "computeEpoch", computeEpoch));
         try {
             round.setStrategyParamsSnapshot(QuantJsonMapper.writeMap(snapshotParams));
         } catch (Exception ex) {
