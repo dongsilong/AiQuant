@@ -124,6 +124,12 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
             handle.allowNewEntries = admission.allowNewEntries();
             if (!admission.allowNewEntries()) {
                 stopSignalSession(handle);
+                try {
+                    reconcileStaleOpenRounds(handle);
+                } catch (RuntimeException ex) {
+                    log.warn("双向策略持仓管理模式下旧计算代次清理暂不可用 instanceId={}",
+                        instance.getId(), ex);
+                }
                 return true;
             }
 
@@ -145,6 +151,64 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
             runtimes.remove(instance.getId(), handle);
         });
         return handle;
+    }
+
+    /**
+     * 即使当前准入禁止新开仓，也尝试取得 COMPUTE fencing 后清理旧 epoch 的未发送预留。
+     * 该路径不启动行情会话、不请求交易准备，也不派发订单。
+     */
+    private void reconcileStaleOpenRounds(RuntimeHandle handle) {
+        QuantCredential credential = executionService.requireCredential(handle.instance.getCredentialId());
+        Long credentialVersion = credential.getCredentialRuntimeVersion();
+        if (credentialVersion == null || credentialVersion <= 0) {
+            return;
+        }
+        QuantStrategySymbol binding = strategySymbolMapper.selectById(handle.instance.getStrategySymbolId());
+        if (binding == null || !java.util.Objects.equals(binding.getStrategyId(), handle.strategy.getId())) {
+            return;
+        }
+        QuantSymbol symbol = symbolMapper.selectById(binding.getSymbolId());
+        if (symbol == null || symbol.getSymbol() == null || symbol.getSymbol().isBlank()) {
+            return;
+        }
+        String normalizedSymbol = symbol.getSymbol().toUpperCase(java.util.Locale.ROOT);
+        if (handle.computeLease == null || !handle.computeLease.isValid()
+            || !java.util.Objects.equals(handle.credentialRuntimeVersion, credentialVersion)
+            || !java.util.Objects.equals(handle.symbol, normalizedSymbol)) {
+            if (handle.computeLease != null) {
+                handle.computeLease.closeCurrent();
+            }
+            StrategyRuntimeLeaseService.ComputeLease lease = leaseService.acquireComputeLease(
+                handle.instance.getId(), handle.strategy.getId(), credential.getId(),
+                normalizedSymbol, credentialVersion);
+            if (lease == null) {
+                return;
+            }
+            if (handle.computeLease == null) {
+                handle.computeLease = new RenewableComputeLease(lease);
+                handle.context.registerEntryLease(handle.computeLease);
+            } else {
+                handle.computeLease.replace(lease);
+            }
+            handle.credentialRuntimeVersion = credentialVersion;
+            handle.symbol = normalizedSymbol;
+        }
+        if (!handle.context.canOpenEntries()) {
+            return;
+        }
+        for (QuantStrategyHedgeRound round : roundService.findUnfinishedByInstance(handle.instance.getId())) {
+            if (round == null || round.getId() == null
+                || !("SIGNAL_READY".equals(round.getStatus()) || "OPENING".equals(round.getStatus())
+                    || "DEGRADED".equals(round.getStatus()))) {
+                continue;
+            }
+            try {
+                openReservationConsumer.reconcileStaleComputeEpoch(round.getId(), handle.context);
+            } catch (RuntimeException ex) {
+                log.warn("双向策略旧 COMPUTE epoch 轮次尚不能安全清理 instanceId={} roundId={}",
+                    handle.instance.getId(), round.getId(), ex);
+            }
+        }
     }
 
     private boolean ensureEntryRuntime(RuntimeHandle handle) {
