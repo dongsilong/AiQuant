@@ -48,6 +48,11 @@ class DualHedgeEntryRoundFactoryTest {
         assertEquals(new BigDecimal("1000.0000000000000000"), round.getTargetMarginPerLeg());
         assertEquals(new BigDecimal("10000.0000000000000000"), round.getTargetNotionalPerLeg());
         assertEquals(10, round.getLeverage());
+        var executionSnapshot = org.dromara.quant.util.QuantJsonMapper.readMap(round.getStrategyParamsSnapshot())
+            .get("_executionSnapshot");
+        assertNotNull(executionSnapshot);
+        assertEquals("ISOLATED", ((Map<?, ?>) executionSnapshot).get("marginMode"));
+        assertEquals(new BigDecimal("90.909"), ((Map<?, ?>) executionSnapshot).get("quantityPerLeg"));
         assertEquals(new BigDecimal("110"), round.getReferencePrice());
         assertEquals(java.time.LocalDateTime.ofInstant(evaluatedSnapshot.snapshot().klineOpenTime(), java.time.ZoneOffset.UTC), round.getEntryKlineOpenTime());
         assertEquals(java.time.LocalDateTime.ofInstant(evaluatedSnapshot.snapshot().markEventTime(), java.time.ZoneOffset.UTC), round.getSignalEventTime());
@@ -195,7 +200,7 @@ class DualHedgeEntryRoundFactoryTest {
     private TradingPreparationService.Prepared prepared() {
         var rule = new ExchangeGateway.SymbolRule("BTCUSDT", "USDT", 2, 3,
             new BigDecimal("0.01"), new BigDecimal("0.001"), new BigDecimal("0.001"),
-            new BigDecimal("5"), "TRADING");
+            new BigDecimal("5"), "TRADING", BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO);
         return new TradingPreparationService.Prepared(new ExchangeGateway.PositionMode(true), rule,
             System.nanoTime() + TimeUnit.SECONDS.toNanos(60));
     }
