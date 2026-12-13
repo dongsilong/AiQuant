@@ -8,6 +8,8 @@ import org.dromara.quant.order.domain.QuantOrder;
 import org.dromara.quant.order.mapper.QuantOrderMapper;
 import org.dromara.quant.position.domain.QuantPosition;
 import org.dromara.quant.position.mapper.QuantPositionMapper;
+import org.dromara.quant.market.domain.QuantSymbol;
+import org.dromara.quant.market.mapper.QuantSymbolMapper;
 import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
 import org.dromara.quant.runtime.service.StrategyPositionStateService;
 import org.dromara.quant.strategy.hedge.domain.QuantStrategyHedgeRound;
@@ -31,13 +33,19 @@ class QuantStrategyHedgePositionLinkServiceTest {
     private final StrategyFillAllocationMapper allocationMapper = mock(StrategyFillAllocationMapper.class);
     private final QuantOrderMapper orderMapper = mock(QuantOrderMapper.class);
     private final QuantPositionMapper positionMapper = mock(QuantPositionMapper.class);
+    private final QuantSymbolMapper symbolMapper = mock(QuantSymbolMapper.class);
     private final QuantStrategyHedgePositionLinkService service =
-        new QuantStrategyHedgePositionLinkService(roundMapper, stateService, allocationMapper, orderMapper, positionMapper);
+        new QuantStrategyHedgePositionLinkService(roundMapper, stateService, allocationMapper, orderMapper, positionMapper, symbolMapper);
 
     @org.junit.jupiter.api.BeforeEach
     void prepareExecutedOrderQuantity() {
         TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new Configuration(), ""), QuantOrder.class);
         TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new Configuration(), ""), QuantPosition.class);
+        TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new Configuration(), ""), QuantSymbol.class);
+        var symbol = new QuantSymbol();
+        symbol.setSymbol("BTCUSDT");
+        symbol.setMarketQuantityStep(new BigDecimal("0.1"));
+        when(symbolMapper.selectOne(any())).thenReturn(symbol);
         when(orderMapper.selectOne(any())).thenReturn(order("1.25"));
         when(positionMapper.selectOne(any())).thenReturn(position("LONG", 101L));
     }
@@ -260,6 +268,7 @@ class QuantStrategyHedgePositionLinkServiceTest {
 
         service.attachConfirmedPosition(1L, "LONG", 4);
 
+        assertEquals(new BigDecimal("0.6"), state.getFirstTakeProfitTargetQty());
         verify(stateService).confirmHedgeLegOpen(state, "LONG", "open-long-key", "open-long-client",
             201L, 101L, new BigDecimal("1.25"), new BigDecimal("100"));
         verify(roundMapper).attachLongPosition(eq(1L), eq(101L), eq(201L), eq(4), any());
