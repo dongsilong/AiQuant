@@ -1008,7 +1008,7 @@ class QuantTradeNotificationServiceTest {
         var task = ArgumentCaptor.forClass(QuantNotification.class);
         verify(mapper).insert(task.capture());
         assertEquals("FACT_PENDING", task.getValue().getChannel());
-        assertEquals("SNAPSHOT:BTCUSDT:99", task.getValue().getRecipient());
+        assertEquals("SNAPSHOT:ETHUSDT:999", task.getValue().getRecipient());
         verify(jdbc).updateIncompleteCloseEquity(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any());
     }
 
