@@ -8296,7 +8296,7 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
         }
         stopAll();
         entryEvaluationExecutor.shutdown();
-        recoveryExecutor.shutdownNow();
+        recoveryExecutor.shutdown();
         leaseRenewalExecutor.shutdownNow();
     }
 
