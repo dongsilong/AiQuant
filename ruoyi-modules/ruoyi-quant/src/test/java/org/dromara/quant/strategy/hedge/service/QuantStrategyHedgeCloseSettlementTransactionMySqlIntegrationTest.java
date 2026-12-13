@@ -50,6 +50,7 @@ class QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest {
     private static final long INSTANCE_ID = 998877665544333005L;
     private static final long CREDENTIAL_ID = 998877665544333006L;
     private static final long EXECUTION_ID = 998877665544333009L;
+    private static final long SHORT_EXECUTION_ID = 998877665544333014L;
     private static final long ORDER_ID = 998877665544333010L;
     private static final String SYMBOL = "TXCLOSEBTC";
 
@@ -96,9 +97,11 @@ class QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest {
                 (id, hedge_round_key, strategy_id, instance_id, credential_id, symbol,
                  entry_kline_open_time, status, entry_equity_snapshot, long_leg_status,
                  short_leg_status, long_position_id, short_position_id, long_idempotency_key,
-                 long_client_order_id, created_at, updated_at, version)
+                 long_client_order_id, short_idempotency_key, short_client_order_id,
+                 created_at, updated_at, version)
             VALUES (?, ?, ?, ?, ?, ?, ?, 'CLOSING', 1000, 'CLOSING', 'OPEN', ?, ?,
                     'close-key-transaction', 'close-client-transaction',
+                    'short-close-key-transaction', 'short-close-client-transaction',
                     UTC_TIMESTAMP(3), UTC_TIMESTAMP(3), 4)
             """, ROUND_ID, "99887766-5544-3328-2182-000000000002", STRATEGY_ID,
             INSTANCE_ID, CREDENTIAL_ID, SYMBOL, LocalDateTime.of(2026, 12, 10, 8, 0), POSITION_ID, SHORT_POSITION_ID);
@@ -204,6 +207,44 @@ class QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest {
         assertRoundState("OPEN", "OPEN", 5);
         assertEquals("FAILED", jdbc.queryForObject(
             "SELECT execution_status FROM quant_execution_record WHERE id=?", String.class, EXECUTION_ID));
+    }
+
+    @Test
+    void twoDefinitelyFailedLegsRecoverSequentiallyWithoutClosingTheRound() {
+        jdbc.update("""
+            INSERT INTO quant_execution_record
+                (id, credential_id, strategy_id, strategy_instance_id, position_id,
+                 position_cycle_key, operation_type, symbol, target_quantity,
+                 idempotency_key, client_order_id, execution_status,
+                 exchange_order_id, exchange_order_status, paper_settled, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, 'CLOSE', ?, 5,
+                    'close-key-transaction', 'close-client-transaction', 'FAILED',
+                    NULL, NULL, '0', UTC_TIMESTAMP(3), UTC_TIMESTAMP(3)),
+                   (?, ?, ?, ?, ?, ?, 'CLOSE', ?, 5,
+                    'short-close-key-transaction', 'short-close-client-transaction', 'FAILED',
+                    NULL, NULL, '0', UTC_TIMESTAMP(3), UTC_TIMESTAMP(3))
+            """, EXECUTION_ID, CREDENTIAL_ID, STRATEGY_ID, INSTANCE_ID, POSITION_ID,
+            "cycle-close-transaction", SYMBOL,
+            SHORT_EXECUTION_ID, CREDENTIAL_ID, STRATEGY_ID, INSTANCE_ID, SHORT_POSITION_ID,
+            "cycle-short-close-transaction", SYMBOL);
+        jdbc.update("""
+            UPDATE quant_strategy_hedge_round
+            SET short_leg_status='CLOSING'
+            WHERE id=?
+            """, ROUND_ID);
+
+        assertTrue(coordinator.recoverDefinitelyFailed(ROUND_ID, "LONG"));
+        assertRoundState("CLOSING", "OPEN", 5);
+        assertTrue(coordinator.recoverDefinitelyFailed(ROUND_ID, "SHORT"));
+
+        assertPositionState("OPEN", new BigDecimal("10"));
+        assertShortPositionState("OPEN", new BigDecimal("10"));
+        assertRoundState("OPEN", "OPEN", 6);
+        assertShortLegStatus("OPEN");
+        assertEquals(List.of("FAILED", "FAILED"), jdbc.queryForList("""
+            SELECT execution_status FROM quant_execution_record
+            WHERE id IN (?, ?) ORDER BY id
+            """, String.class, EXECUTION_ID, SHORT_EXECUTION_ID));
     }
 
     @Test
