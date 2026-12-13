@@ -63,6 +63,7 @@ public class QuantStrategyHedgeCloseSettlementCoordinator {
             || !("CLOSE".equals(state.getPendingAction()) || "FIRST_TAKE_PROFIT".equals(state.getPendingAction()))
             || state.getPendingOrderId() != null || state.getPositionQty() == null
             || state.getPositionQty().signum() <= 0
+            || Boolean.TRUE.equals(state.getRecoveryRequired()) || Boolean.TRUE.equals(state.getUnsafeRecovery())
             || execution.getTargetQuantity().compareTo(state.getPositionQty()) > 0) {
             return false;
         }
@@ -91,7 +92,7 @@ public class QuantStrategyHedgeCloseSettlementCoordinator {
             && execution.getTargetQuantity() != null && execution.getTargetQuantity().signum() > 0
             && execution.getExchangeOrderId() == null
             && (execution.getExchangeOrderStatus() == null || execution.getExchangeOrderStatus().isBlank())
-            && execution.getClaimToken() == null
+            && execution.getClaimToken() == null && execution.getClaimUntil() == null
             && !Boolean.TRUE.equals(execution.getPaperSettled())
             && (execution.getPaperClosedQuantity() == null || execution.getPaperClosedQuantity().signum() == 0);
     }
