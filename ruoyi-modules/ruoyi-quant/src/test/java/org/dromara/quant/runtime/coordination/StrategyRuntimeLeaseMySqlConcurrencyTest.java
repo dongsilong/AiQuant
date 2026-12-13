@@ -12,6 +12,11 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import javax.sql.DataSource;
 import java.sql.DriverManager;
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.io.OutputStreamWriter;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -97,6 +102,153 @@ class StrategyRuntimeLeaseMySqlConcurrencyTest {
                 statement.execute("DROP DATABASE " + database);
             }
         }
+    }
+
+    @Test
+    void leaseOwnershipIsEnforcedAcrossIndependentJvmProcesses() throws Exception {
+        String baseUrl = System.getenv("AIQUANT_MYSQL_URL");
+        String username = System.getenv("AIQUANT_MYSQL_USERNAME");
+        String password = System.getenv("AIQUANT_MYSQL_PASSWORD");
+        org.junit.jupiter.api.Assumptions.assumeTrue(
+            baseUrl != null && username != null && password != null,
+            "MySQL integration environment is not configured");
+
+        String database = "aiquant_lease_nodes_" + UUID.randomUUID().toString().replace("-", "");
+        String databaseUrl = databaseUrl(baseUrl, database);
+        try (var connection = DriverManager.getConnection(baseUrl, username, password);
+             var statement = connection.createStatement()) {
+            statement.execute("CREATE DATABASE " + database);
+        }
+
+        Process authorization = null;
+        Process release = null;
+        try {
+            DataSource dataSource = new DriverManagerDataSource(databaseUrl, username, password);
+            JdbcTemplate jdbc = new JdbcTemplate(dataSource);
+            createSchema(jdbc);
+            seed(jdbc, 201L, "BTCUSDT");
+
+            authorization = startNodeProcess("authorize-hold", databaseUrl, username, password, "201", "BTCUSDT", "node-a");
+            BufferedReader authorizationOutput = new BufferedReader(
+                new InputStreamReader(authorization.getInputStream(), StandardCharsets.UTF_8));
+            assertEquals("LOCKED", authorizationOutput.readLine(), "node A must lock the compute lease");
+
+            release = startNodeProcess("release", databaseUrl, username, password, "201", "BTCUSDT", "node-a");
+            BufferedReader releaseOutput = new BufferedReader(
+                new InputStreamReader(release.getInputStream(), StandardCharsets.UTF_8));
+            String waiting = releaseOutput.readLine();
+            assertTrue(waiting != null && waiting.startsWith("WAITING:"), "node B must start lease release");
+            long releaseConnectionId = Long.parseLong(waiting.substring("WAITING:".length()));
+            assertTrue(awaitMySqlLockWait(jdbc, releaseConnectionId, 5, TimeUnit.SECONDS),
+                "independent JVM release must wait on node A's MySQL row lock");
+            assertTrue(release.isAlive(), "node B must not release the lease before node A commits");
+
+            try (OutputStreamWriter input = new OutputStreamWriter(authorization.getOutputStream(), StandardCharsets.UTF_8)) {
+                input.write("\n");
+                input.flush();
+            }
+            assertTrue(authorization.waitFor(10, TimeUnit.SECONDS), "node A did not finish");
+            assertEquals(0, authorization.exitValue(), "node A process failed");
+            assertEquals("COMMITTED", authorizationOutput.readLine());
+
+            assertTrue(release.waitFor(10, TimeUnit.SECONDS), "node B did not finish");
+            assertEquals(0, release.exitValue(), "node B process failed");
+            assertEquals("RELEASED:1", releaseOutput.readLine());
+
+            jdbc.update("""
+                UPDATE quant_strategy_runtime_lease
+                SET owner_token='node-b', lease_epoch=lease_epoch+1,
+                    lease_until=DATE_ADD(NOW(), INTERVAL 5 MINUTE)
+                WHERE credential_id=2 AND symbol='BTCUSDT'
+                  AND lease_type='COMPUTE' AND scope_strategy_id=9
+                """);
+            Process staleNode = startNodeProcess("authorize-once", databaseUrl, username, password,
+                "201", "BTCUSDT", "node-a");
+            try (BufferedReader staleOutput = new BufferedReader(
+                new InputStreamReader(staleNode.getInputStream(), StandardCharsets.UTF_8))) {
+                assertTrue(staleNode.waitFor(10, TimeUnit.SECONDS), "stale node check did not finish");
+                assertEquals(0, staleNode.exitValue(), "stale node process failed");
+                assertEquals("DENIED", staleOutput.readLine(),
+                    "old node must be denied after lease ownership transfers to node B");
+            }
+        } finally {
+            if (authorization != null && authorization.isAlive()) {
+                authorization.destroyForcibly();
+            }
+            if (release != null && release.isAlive()) {
+                release.destroyForcibly();
+            }
+            try (var connection = DriverManager.getConnection(baseUrl, username, password);
+                 var statement = connection.createStatement()) {
+                statement.execute("DROP DATABASE " + database);
+            }
+        }
+    }
+
+    public static void main(String[] args) throws Exception {
+        String mode = args[0];
+        String url = args[1];
+        String username = args[2];
+        String password = args[3];
+        long instanceId = Long.parseLong(args[4]);
+        String symbol = args[5];
+        String ownerToken = args[6];
+
+        DataSource dataSource = new DriverManagerDataSource(url, username, password);
+        JdbcTemplate jdbc = new JdbcTemplate(dataSource);
+        StrategyRuntimeLeaseMapper mapper = mapper(dataSource);
+        TransactionTemplate transaction = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
+
+        if ("authorize-hold".equals(mode)) {
+            transaction.execute(status -> {
+                Long epoch = mapper.lockCurrentComputeEpoch(instanceId, 2L, symbol, 9L, ownerToken, 7L);
+                if (epoch == null) {
+                    System.out.println("DENIED");
+                    System.out.flush();
+                    return null;
+                }
+                jdbc.update("UPDATE quant_strategy_hedge_round SET long_leg_status='DISPATCHING' WHERE id=?", instanceId);
+                System.out.println("LOCKED");
+                System.out.flush();
+                try {
+                    if (System.in.read() < 0) {
+                        throw new IllegalStateException("Parent process closed authorization input");
+                    }
+                } catch (java.io.IOException ex) {
+                    throw new IllegalStateException("Unable to await parent process", ex);
+                }
+                return epoch;
+            });
+            System.out.println("COMMITTED");
+            return;
+        }
+        if ("release".equals(mode)) {
+            Integer released = transaction.execute(status -> {
+                Long connectionId = jdbc.queryForObject("SELECT CONNECTION_ID()", Long.class);
+                System.out.println("WAITING:" + connectionId);
+                System.out.flush();
+                return mapper.release(2L, symbol, "COMPUTE", 9L, ownerToken);
+            });
+            System.out.println("RELEASED:" + released);
+            return;
+        }
+        if ("authorize-once".equals(mode)) {
+            Long epoch = transaction.execute(status ->
+                mapper.lockCurrentComputeEpoch(instanceId, 2L, symbol, 9L, ownerToken, 7L));
+            System.out.println(epoch == null ? "DENIED" : "AUTHORIZED");
+            return;
+        }
+        throw new IllegalArgumentException("Unknown node process mode: " + mode);
+    }
+
+    private static Process startNodeProcess(String mode, String url, String username, String password,
+                                            String instanceId, String symbol, String ownerToken) throws Exception {
+        String classpath = System.getProperty("surefire.test.class.path", System.getProperty("java.class.path"));
+        String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
+        return new ProcessBuilder(java, "-cp", classpath, StrategyRuntimeLeaseMySqlConcurrencyTest.class.getName(),
+            mode, url, username, password, instanceId, symbol, ownerToken)
+            .redirectErrorStream(true)
+            .start();
     }
 
     private static void createSchema(JdbcTemplate jdbc) {
