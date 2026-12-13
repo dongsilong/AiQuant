@@ -15,6 +15,7 @@ import org.dromara.quant.credential.domain.QuantCredential;
 import org.dromara.quant.credential.mapper.QuantCredentialMapper;
 import org.dromara.quant.runtime.StrategyPositionPerformanceEvent;
 import org.dromara.quant.runtime.StrategyPositionPerformanceHub;
+import org.dromara.system.api.DeptService;
 import org.dromara.system.api.model.LoginUser;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -243,6 +244,11 @@ class StrategyPositionPerformanceHttpIntegrationTest {
         @org.springframework.context.annotation.Primary
         SaTokenDao testSaTokenDao() {
             return new SaTokenDaoDefaultImpl();
+        }
+
+        @Bean
+        DeptService deptService() {
+            return mock(DeptService.class);
         }
 
         @Bean
