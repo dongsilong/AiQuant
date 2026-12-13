@@ -1889,7 +1889,7 @@ jobs:
           grep -q 'name="hardStopClosesTheWholeLeg"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.hedge.service.DualHedgePositionExitMonitorTest.xml &&
           grep -q 'name="trailingExitClosesAfterTenPercentRetracementFromFifteenPercentPeak"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.hedge.service.DualHedgePositionExitMonitorTest.xml &&
           grep -q 'name="rejectsRoundWithDifferentCredentialIdentity"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.hedge.service.DualHedgePositionExitMonitorTest.xml &&
-          grep -q 'name="subscribesBeforeAnyPositionExistsSoLaterEntriesAreAlsoMonitored"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.dualhedge.DualHedgePositionMonitorSessionTest.xml &&
+          grep -q 'name="startsDedicatedMarkSubscriptionForAnExistingManagedRuntime"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.dualhedge.DualHedgePositionMonitorSessionTest.xml &&
 
           test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.order.mapper.QuantOrderMapperTest.xml &&
           test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.config.QuantLiveDefaultsTest.xml &&
