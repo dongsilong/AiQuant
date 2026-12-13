@@ -7,7 +7,6 @@ import org.apache.ibatis.session.SqlSessionFactory;
 import org.dromara.common.mybatis.config.MybatisPlusConfig;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
-import org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration;
 import org.springframework.boot.jdbc.autoconfigure.DataSourceTransactionManagerAutoConfiguration;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
@@ -23,13 +22,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class ProductionDataSourceTransactionBindingTest {
 
     private final ApplicationContextRunner contextRunner = new ApplicationContextRunner()
-        .withConfiguration(AutoConfigurations.of(
+        .withConfiguration(AutoConfigurations.of(DataSourceTransactionManagerAutoConfiguration.class))
+        .withUserConfiguration(
             DynamicDataSourceAutoConfiguration.class,
-            DataSourceAutoConfiguration.class,
-            DataSourceTransactionManagerAutoConfiguration.class,
-            MybatisPlusAutoConfiguration.class
-        ))
-        .withUserConfiguration(MybatisPlusConfig.class)
+            MybatisPlusAutoConfiguration.class,
+            MybatisPlusConfig.class
+        )
         .withPropertyValues(
             "spring.datasource.dynamic.primary=master",
             "spring.datasource.dynamic.strict=true",
