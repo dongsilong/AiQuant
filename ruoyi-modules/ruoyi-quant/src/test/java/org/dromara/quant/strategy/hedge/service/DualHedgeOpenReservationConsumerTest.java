@@ -130,6 +130,36 @@ class DualHedgeOpenReservationConsumerTest {
     }
 
     @Test
+    void abortsSignalReadyRoundWhenItsOriginalComputeEpochIsNoLongerCurrent() {
+        QuantStrategyHedgeRound round = round("SIGNAL_READY");
+        round.setLongLegStatus("NOT_STARTED");
+        round.setShortLegStatus("NOT_STARTED");
+        when(rounds.findById(11L)).thenReturn(round);
+
+        consumer.consume(11L, context(18L), 3L, preparation());
+
+        verify(rounds).transition(11L, "SIGNAL_READY", "ABORTED", 4);
+        verify(opening, never()).reserveAndBeginDispatch(any(), any(), any(), any(), any(), any(), any(), any(), any());
+        verify(execution, never()).openReservedByRuntime(any(), anyString(), anyString(), any(),
+            anyInt(), anyString(), any(), any(), any(), any());
+    }
+
+    @Test
+    void abandonsOnlyUnsentReservedLegsWhenAnOpeningRoundHasAnOldComputeEpoch() {
+        when(rounds.findById(11L)).thenReturn(round("OPENING"));
+
+        consumer.consume(11L, context(18L), 3L, preparation());
+
+        verify(opening).abandonUnsentOpenForStaleComputeEpoch(11L, "LONG", 17L, 18L);
+        verify(opening).abandonUnsentOpenForStaleComputeEpoch(11L, "SHORT", 17L, 18L);
+        verify(opening).abortFailedOpening(11L);
+        verify(opening, never()).claimReservedOpenForDispatch(anyLong(), anyLong(), anyLong(),
+            anyString(), anyString(), anyString());
+        verify(execution, never()).openReservedByRuntime(any(), anyString(), anyString(), any(),
+            anyInt(), anyString(), any(), any(), any(), any());
+    }
+
+    @Test
     void doesNotResubmitWhenTheExecutionLedgerNoLongerAllowsReservedClaim() {
         when(rounds.findById(11L)).thenReturn(round("OPENING"));
         QuantCredential credential = credential();
@@ -170,7 +200,8 @@ class DualHedgeOpenReservationConsumerTest {
               "marketMinQuantity":0.01,
               "marketMaxQuantity":0,
               "minNotional":5,
-              "quantityPerLeg":0.1
+              "quantityPerLeg":0.1,
+              "computeEpoch":17
             }}
             """);
         return round;
