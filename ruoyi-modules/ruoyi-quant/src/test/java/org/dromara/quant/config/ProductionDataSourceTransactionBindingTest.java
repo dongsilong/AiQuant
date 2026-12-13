@@ -24,6 +24,7 @@ class ProductionDataSourceTransactionBindingTest {
     private final ApplicationContextRunner contextRunner = new ApplicationContextRunner()
         .withConfiguration(AutoConfigurations.of(DataSourceTransactionManagerAutoConfiguration.class))
         .withUserConfiguration(
+            org.dromara.common.core.utils.SpringUtils.class,
             DynamicDataSourceAutoConfiguration.class,
             MybatisPlusAutoConfiguration.class,
             MybatisPlusConfig.class
