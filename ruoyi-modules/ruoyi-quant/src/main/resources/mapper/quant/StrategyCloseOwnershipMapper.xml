@@ -11,6 +11,7 @@ JOIN quant_strategy_symbol b ON b.id=i.strategy_symbol_id
 JOIN quant_symbol q ON q.id=b.symbol_id
 WHERE s.instance_id=#{instanceId} AND i.credential_id=#{credentialId}
   AND i.strategy_id=#{strategyId} AND q.symbol=#{symbol}
-  AND s.leg_key=#{legKey}
-  AND (#{positionId} IS NULL OR (s.position_id=#{positionId} AND s.position_cycle_key=#{positionCycleKey}))]]></select>
+  AND ((#{positionId} IS NULL AND s.leg_key='SINGLE')
+       OR (#{positionId} IS NOT NULL AND s.position_id=#{positionId}
+           AND s.position_cycle_key=#{positionCycleKey}))]]></select>
 </mapper>
