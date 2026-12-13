@@ -9,31 +9,30 @@ import static org.junit.jupiter.api.Assertions.*;
 class DualHedgeExitEvaluatorTest {
 
     private final DualHedgeExitEvaluator evaluator = new DualHedgeExitEvaluator();
+    private static final BigDecimal QTY = new BigDecimal("2.4");
+    private static final BigDecimal HALF = new BigDecimal("1.2");
 
     @Test
     void hardStopClosesTheEntireRemainingLeg() {
-        var decision = evaluator.evaluate(new BigDecimal("-3"), new BigDecimal("8"), false,
-            new BigDecimal("2.4"));
+        var decision = evaluator.evaluate(new BigDecimal("-3"), new BigDecimal("8"), false, QTY, HALF);
 
         assertEquals(DualHedgeExitEvaluator.Action.CLOSE_ALL, decision.action());
-        assertEquals(new BigDecimal("2.4"), decision.quantity());
+        assertEquals(QTY, decision.quantity());
         assertEquals(new BigDecimal("-3"), decision.triggerRoi());
     }
 
     @Test
-    void firstTakeProfitClosesHalfAtFivePercent() {
-        var decision = evaluator.evaluate(new BigDecimal("5"), new BigDecimal("5"), false,
-            new BigDecimal("2.4"));
+    void firstTakeProfitUsesThePreNormalizedHalfQuantity() {
+        var decision = evaluator.evaluate(new BigDecimal("5"), new BigDecimal("5"), false, QTY, HALF);
 
         assertEquals(DualHedgeExitEvaluator.Action.CLOSE_HALF, decision.action());
-        assertEquals(new BigDecimal("1.2000000000000000"), decision.quantity());
+        assertEquals(HALF, decision.quantity());
         assertEquals(new BigDecimal("5"), decision.triggerRoi());
     }
 
     @Test
     void trailingFloorUsesFivePercentUntilTenPercentPeak() {
-        var decision = evaluator.evaluate(new BigDecimal("4.99"), new BigDecimal("9.99"), true,
-            new BigDecimal("1.2"));
+        var decision = evaluator.evaluate(new BigDecimal("4.99"), new BigDecimal("9.99"), true, QTY, HALF);
 
         assertEquals(DualHedgeExitEvaluator.Action.CLOSE_ALL, decision.action());
         assertEquals(new BigDecimal("5"), decision.triggerRoi());
@@ -42,17 +41,24 @@ class DualHedgeExitEvaluatorTest {
     @Test
     void trailingFloorAdvancesInTenPointStepsAndContinuesAboveSeventy() {
         assertEquals(new BigDecimal("10"), evaluator.evaluate(new BigDecimal("10"),
-            new BigDecimal("19.99"), true, BigDecimal.ONE).triggerRoi());
+            new BigDecimal("19.99"), true, QTY, HALF).triggerRoi());
         assertEquals(new BigDecimal("70"), evaluator.evaluate(new BigDecimal("70"),
-            new BigDecimal("79.99"), true, BigDecimal.ONE).triggerRoi());
+            new BigDecimal("79.99"), true, QTY, HALF).triggerRoi());
         assertEquals(new BigDecimal("80"), evaluator.evaluate(new BigDecimal("80"),
-            new BigDecimal("89.99"), true, BigDecimal.ONE).triggerRoi());
+            new BigDecimal("89.99"), true, QTY, HALF).triggerRoi());
+    }
+
+    @Test
+    void currentRoiAbovePersistedPeakUsesCurrentRoiAsTheEffectivePeak() {
+        var decision = evaluator.evaluate(new BigDecimal("10.5"), new BigDecimal("9.99"), true, QTY, HALF);
+
+        assertEquals(DualHedgeExitEvaluator.Action.NONE, decision.action());
+        assertNull(decision.triggerRoi());
     }
 
     @Test
     void doesNotCloseWhenCurrentRoiRemainsAboveTrailingFloor() {
-        var decision = evaluator.evaluate(new BigDecimal("10.01"), new BigDecimal("19.99"), true,
-            BigDecimal.ONE);
+        var decision = evaluator.evaluate(new BigDecimal("10.01"), new BigDecimal("19.99"), true, QTY, HALF);
 
         assertEquals(DualHedgeExitEvaluator.Action.NONE, decision.action());
         assertEquals(BigDecimal.ZERO, decision.quantity());
@@ -60,10 +66,12 @@ class DualHedgeExitEvaluatorTest {
     }
 
     @Test
-    void rejectsInvalidPositionOrInconsistentPeak() {
+    void rejectsInvalidPositionOrUnnormalizedFirstTakeProfitQuantity() {
         assertThrows(IllegalArgumentException.class, () -> evaluator.evaluate(BigDecimal.ONE,
-            BigDecimal.ZERO, false, BigDecimal.ONE));
-        assertThrows(IllegalArgumentException.class, () -> evaluator.evaluate(BigDecimal.ONE,
-            BigDecimal.ONE, false, BigDecimal.ZERO));
+            BigDecimal.ONE, false, BigDecimal.ZERO, HALF));
+        assertThrows(IllegalArgumentException.class, () -> evaluator.evaluate(new BigDecimal("5"),
+            BigDecimal.ONE, false, QTY, null));
+        assertThrows(IllegalArgumentException.class, () -> evaluator.evaluate(new BigDecimal("5"),
+            BigDecimal.ONE, false, QTY, new BigDecimal("3")));
     }
 }

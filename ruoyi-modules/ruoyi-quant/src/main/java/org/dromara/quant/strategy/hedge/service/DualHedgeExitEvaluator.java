@@ -22,26 +22,33 @@ public final class DualHedgeExitEvaluator {
     }
 
     public Decision evaluate(BigDecimal currentRoi, BigDecimal maximumRoi,
-                             boolean firstTakeProfitTriggered, BigDecimal positionQuantity) {
+                             boolean firstTakeProfitTriggered, BigDecimal positionQuantity,
+                             BigDecimal normalizedFirstTakeProfitQuantity) {
         Objects.requireNonNull(currentRoi, "当前收益率不能为空");
-        Objects.requireNonNull(maximumRoi, "周期最高收益率不能为空");
         Objects.requireNonNull(positionQuantity, "当前持仓数量不能为空");
-        if (positionQuantity.signum() <= 0 || maximumRoi.compareTo(currentRoi) < 0) {
-            throw new IllegalArgumentException("双向退出评估的持仓数量或收益率快照无效");
+        if (positionQuantity.signum() <= 0) {
+            throw new IllegalArgumentException("双向退出评估的当前持仓数量无效");
         }
+
+        BigDecimal effectiveMaximumRoi = maximumRoi == null || maximumRoi.compareTo(currentRoi) < 0
+            ? currentRoi : maximumRoi;
 
         if (currentRoi.compareTo(HARD_STOP_ROI) <= 0) {
             return new Decision(Action.CLOSE_ALL, positionQuantity, HARD_STOP_ROI);
         }
 
         if (!firstTakeProfitTriggered && currentRoi.compareTo(FIRST_TAKE_PROFIT_ROI) >= 0) {
-            return new Decision(Action.CLOSE_HALF, positionQuantity.divide(new BigDecimal("2"), 16, java.math.RoundingMode.DOWN), FIRST_TAKE_PROFIT_ROI);
+            if (normalizedFirstTakeProfitQuantity == null || normalizedFirstTakeProfitQuantity.signum() <= 0
+                || normalizedFirstTakeProfitQuantity.compareTo(positionQuantity) > 0) {
+                throw new IllegalArgumentException("首次止盈目标数量未按当前持仓和交易对数量步长正确规范化");
+            }
+            return new Decision(Action.CLOSE_HALF, normalizedFirstTakeProfitQuantity, FIRST_TAKE_PROFIT_ROI);
         }
 
-        if (firstTakeProfitTriggered && maximumRoi.compareTo(FIRST_TAKE_PROFIT_ROI) >= 0) {
-            BigDecimal trailingRoi = maximumRoi.compareTo(TEN) < 0
+        if (firstTakeProfitTriggered && effectiveMaximumRoi.compareTo(FIRST_TAKE_PROFIT_ROI) >= 0) {
+            BigDecimal trailingRoi = effectiveMaximumRoi.compareTo(TEN) < 0
                 ? FIRST_TAKE_PROFIT_ROI
-                : maximumRoi.divideToIntegralValue(TEN).multiply(TEN);
+                : effectiveMaximumRoi.divideToIntegralValue(TEN).multiply(TEN);
             if (currentRoi.compareTo(trailingRoi) <= 0) {
                 return new Decision(Action.CLOSE_ALL, positionQuantity, trailingRoi);
             }
