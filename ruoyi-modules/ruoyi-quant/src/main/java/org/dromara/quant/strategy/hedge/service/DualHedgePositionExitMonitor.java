@@ -54,8 +54,10 @@ public class DualHedgePositionExitMonitor {
     private void evaluateLeg(Long instanceId, Long strategyId, Long credentialId, String symbol,
                              String legKey, BigDecimal markPrice) {
         QuantStrategyPositionState state = positionStateService.findByInstance(instanceId, legKey);
-        if (!isOpen(state) || state.getPositionId() == null || state.getPositionCycleKey() == null
-            || state.getPositionCycleKey().isBlank() || state.getEntryPrice() == null
+        if (!isOpen(state) || !legKey.equals(state.getLegKey())
+            || !legKey.equalsIgnoreCase(state.getDirection()) || state.getPositionId() == null
+            || state.getPositionCycleKey() == null || state.getPositionCycleKey().isBlank()
+            || state.getEntryPrice() == null
             || state.getPositionQty() == null || state.getFrozenLeverage() == null
             || state.getPendingAction() != null || Boolean.TRUE.equals(state.getRecoveryRequired())
             || Boolean.TRUE.equals(state.getUnsafeRecovery())) {
