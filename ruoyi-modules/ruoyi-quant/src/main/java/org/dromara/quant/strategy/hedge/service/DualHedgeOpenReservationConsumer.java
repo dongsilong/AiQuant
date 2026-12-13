@@ -9,7 +9,6 @@ import org.dromara.quant.execution.TradeExecutionApplicationService;
 import org.dromara.quant.execution.TradingPreparationService;
 import org.dromara.quant.market.AccountBalanceCache;
 import org.dromara.quant.market.AccountPositionCache;
-import org.dromara.quant.runtime.service.StrategyPositionStateService;
 import org.dromara.quant.strategy.StrategyRuntimeInstanceContext;
 import org.dromara.quant.strategy.hedge.domain.QuantStrategyHedgeRound;
 import org.dromara.quant.strategy.dualhedge.DualHedgeSlopeSignalEvaluator;
@@ -19,7 +18,6 @@ import org.springframework.stereotype.Service;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.ZoneOffset;
-import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
@@ -39,7 +37,6 @@ public class DualHedgeOpenReservationConsumer {
     private final TradingPreparationService preparationService;
     private final AccountBalanceCache balanceCache;
     private final AccountPositionCache positionCache;
-    private final StrategyPositionStateService positionStateService;
 
     /**
      * 先原子预留双腿容量并推进轮次，再在事务外逐腿领取并派发。
@@ -56,7 +53,7 @@ public class DualHedgeOpenReservationConsumer {
         QuantStrategyHedgeRound round = roundService.findById(roundId);
         if (round == null || round.getId() == null || !Objects.equals(round.getInstanceId(), context.instanceId())
             || !Objects.equals(round.getCredentialId(), context.credentialId())
-            || !DualHedgeSlopeSignalEvaluator.CODE.equals(resolvePluginCode(round))) {
+            ) {
             throw new IllegalStateException("双向开仓轮次与实例上下文不匹配");
         }
         boolean reserve = "SIGNAL_READY".equals(round.getStatus());
@@ -101,10 +98,6 @@ public class DualHedgeOpenReservationConsumer {
                 || maxSnapshotSkew <= 0 || snapshotSkew > maxSnapshotSkew) {
                 throw new IllegalStateException("双向开仓账户余额或持仓快照不可信，拒绝预留");
             }
-            if (balanceView.snapshot() != balance || balanceView.revision() < 0 || positionView.revision() < 0) {
-                throw new IllegalStateException("双向开仓账户快照版本无效，拒绝预留");
-            }
-
             openingCoordinator.reserveAndBeginDispatch(round.getId(), round.getVersion(),
                 longCommand, quantity.multiply(round.getReferencePrice()),
                 shortCommand, quantity.multiply(round.getReferencePrice()),
@@ -139,8 +132,10 @@ public class DualHedgeOpenReservationConsumer {
             var claimed = openingCoordinator.claimReservedOpenForDispatch(
                 round.getCredentialId(), round.getStrategyId(), round.getInstanceId(),
                 round.getSymbol(), idempotencyKey, idempotencyKey);
-            if (!positionSide.equals(claimed.positionSide())) {
-                throw new IllegalStateException("OPEN 预留腿方向与轮次不匹配");
+            if (!positionSide.equals(claimed.positionSide())
+                || claimed.reservation().getTargetQuantity() == null
+                || claimed.reservation().getTargetQuantity().compareTo(frozen.quantityPerLeg()) != 0) {
+                throw new IllegalStateException("OPEN 预留腿方向或冻结数量与轮次不匹配");
             }
             Instant eventTime = round.getSignalEventTime() == null
                 ? null : round.getSignalEventTime().toInstant(ZoneOffset.UTC);
@@ -209,8 +204,6 @@ public class DualHedgeOpenReservationConsumer {
                 throw new IllegalStateException("双向开仓冻结执行规则或数量无效");
             }
             return new FrozenExecutionSnapshot(marginMode, quantity, rule);
-        } catch (RuntimeException ex) {
-            throw ex;
         } catch (Exception ex) {
             throw new IllegalStateException("双向开仓参数快照读取失败", ex);
         }
@@ -226,10 +219,6 @@ public class DualHedgeOpenReservationConsumer {
         throw new IllegalStateException("双向开仓冻结数值字段缺失或格式错误");
     }
 
-    private static String resolvePluginCode(QuantStrategyHedgeRound round) {
-        // 轮次只属于 dual_hedge_slope；由工厂创建时已校验插件编码。
-        return DualHedgeSlopeSignalEvaluator.CODE;
-    }
 
     private record FrozenExecutionSnapshot(String marginMode, BigDecimal quantityPerLeg,
                                            OpenPositionCommand.ExecutionRuleSnapshot rule) {
