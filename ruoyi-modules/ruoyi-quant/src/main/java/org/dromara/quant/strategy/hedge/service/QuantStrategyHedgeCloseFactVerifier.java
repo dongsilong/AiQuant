@@ -64,6 +64,7 @@ public class QuantStrategyHedgeCloseFactVerifier {
         if (position == null || !Objects.equals(positionId, position.getPositionId())
             || position.getPositionCycleKey() == null
             || !"EXIT_PENDING".equals(position.getStatus())
+            || position.getPendingAction() == null
             || !Set.of("CLOSE", "FIRST_TAKE_PROFIT").contains(position.getPendingAction())
             || position.getPendingIdempotencyKey() == null || position.getPendingIdempotencyKey().isBlank()
             || position.getPendingClientOrderId() == null || position.getPendingClientOrderId().isBlank()
