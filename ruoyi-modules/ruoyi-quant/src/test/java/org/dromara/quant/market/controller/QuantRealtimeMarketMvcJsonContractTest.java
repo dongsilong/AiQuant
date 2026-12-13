@@ -25,7 +25,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @ContextConfiguration(classes = QuantRealtimeMarketMvcJsonContractTest.TestApplication.class)
 @WebMvcTest(controllers = QuantRealtimeMarketController.class)
-@Import({JacksonConfig.class, QuantRealtimeMarketMvcJsonContractTest.GatewayTestConfiguration.class})
+@Import({JacksonConfig.class, QuantRealtimeMarketController.class,
+    QuantRealtimeMarketMvcJsonContractTest.GatewayTestConfiguration.class})
 class QuantRealtimeMarketMvcJsonContractTest {
 
     @Autowired
