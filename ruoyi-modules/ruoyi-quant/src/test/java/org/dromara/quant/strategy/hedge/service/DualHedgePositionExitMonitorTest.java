@@ -1,0 +1,86 @@
+package org.dromara.quant.strategy.hedge.service;
+
+import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
+import org.dromara.quant.runtime.service.StrategyPositionStateService;
+import org.dromara.quant.strategy.dualhedge.DualHedgeSlopeSignalEvaluator;
+import org.dromara.quant.strategy.hedge.domain.QuantStrategyHedgeRound;
+import org.junit.jupiter.api.Test;
+
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.List;
+
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+
+class DualHedgePositionExitMonitorTest {
+
+    private final StrategyPositionStateService positions = mock(StrategyPositionStateService.class);
+    private final QuantStrategyHedgeRoundService rounds = mock(QuantStrategyHedgeRoundService.class);
+    private final QuantStrategyHedgeCloseService closes = mock(QuantStrategyHedgeCloseService.class);
+    private final DualHedgePositionExitMonitor monitor =
+        new DualHedgePositionExitMonitor(positions, rounds, closes);
+
+    @Test
+    void submitsFirstTakeProfitUsingTheSameMarkSnapshotAndFrozenPositionIdentity() {
+        QuantStrategyPositionState state = openLong();
+        when(positions.findByInstance(7L, "LONG")).thenReturn(state);
+        when(positions.updateMaximumReturnRate(eq(7L), eq("LONG"), eq(31L), eq("cycle-long"), any()))
+            .thenReturn(1);
+        QuantStrategyHedgeRound round = openRound();
+        when(rounds.findUnfinishedByInstance(7L)).thenReturn(List.of(round));
+
+        monitor.onMarketSnapshot(7L, snapshot("106"));
+
+        verify(closes).beginLegClose(eq(41L), eq("LONG"), eq(31L), eq("cycle-long"),
+            eq(new BigDecimal("0.5")), anyString(), anyString(), eq("FIRST_TAKE_PROFIT"));
+    }
+
+    @Test
+    void ignoresStaleAndReplaySnapshots() {
+        QuantStrategyPositionState state = openLong();
+        when(positions.findByInstance(7L, "LONG")).thenReturn(state);
+
+        monitor.onMarketSnapshot(7L, new DualHedgeSlopeSignalEvaluator.MarketSnapshot(
+            "BTCUSDT", "15m", Instant.parse("2026-12-13T00:00:00Z"),
+            new BigDecimal("100"), new BigDecimal("106"),
+            Instant.parse("2026-12-13T00:01:00Z"), Instant.parse("2026-12-13T00:01:01Z"), true, false));
+
+        verifyNoInteractions(closes, rounds);
+        verify(positions, never()).updateMaximumReturnRate(anyLong(), anyString(), anyLong(), anyString(), any());
+    }
+
+    private static QuantStrategyPositionState openLong() {
+        QuantStrategyPositionState state = new QuantStrategyPositionState();
+        state.setInstanceId(7L);
+        state.setLegKey("LONG");
+        state.setDirection("LONG");
+        state.setStatus("OPEN");
+        state.setPositionId(31L);
+        state.setPositionCycleKey("cycle-long");
+        state.setEntryPrice(new BigDecimal("100"));
+        state.setPositionQty(BigDecimal.ONE);
+        state.setFrozenLeverage(10);
+        state.setFirstTakeProfitTargetQty(new BigDecimal("0.5"));
+        state.setFirstTakeProfitTriggered(false);
+        state.setMaximumReturnRate(BigDecimal.ZERO);
+        return state;
+    }
+
+    private static QuantStrategyHedgeRound openRound() {
+        QuantStrategyHedgeRound round = new QuantStrategyHedgeRound();
+        round.setId(41L);
+        round.setInstanceId(7L);
+        round.setStatus("OPEN");
+        round.setLongLegStatus("OPEN");
+        round.setLongPositionId(31L);
+        return round;
+    }
+
+    private static DualHedgeSlopeSignalEvaluator.MarketSnapshot snapshot(String mark) {
+        return new DualHedgeSlopeSignalEvaluator.MarketSnapshot(
+            "BTCUSDT", "15m", Instant.parse("2026-12-13T00:00:00Z"),
+            new BigDecimal("100"), new BigDecimal(mark),
+            Instant.parse("2026-12-13T00:01:00Z"), Instant.parse("2026-12-13T00:01:01Z"), false, false);
+    }
+}
