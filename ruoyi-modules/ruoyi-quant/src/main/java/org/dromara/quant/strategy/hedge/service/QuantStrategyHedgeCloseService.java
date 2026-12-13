@@ -23,6 +23,17 @@ public class QuantStrategyHedgeCloseService {
     @Transactional(rollbackFor = Exception.class)
     public QuantStrategyHedgeRound beginLegClose(Long roundId, String legKey, Long positionId, String positionCycleKey,
                                                   BigDecimal targetQuantity, String idempotencyKey, String clientOrderId) {
+        return beginLegClose(roundId, legKey, positionId, positionCycleKey, targetQuantity, idempotencyKey,
+            clientOrderId, "CLOSE");
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public QuantStrategyHedgeRound beginLegClose(Long roundId, String legKey, Long positionId, String positionCycleKey,
+                                                  BigDecimal targetQuantity, String idempotencyKey, String clientOrderId,
+                                                  String pendingAction) {
+        if (!("CLOSE".equals(pendingAction) || "FIRST_TAKE_PROFIT".equals(pendingAction))) {
+            throw new IllegalArgumentException("双向策略平仓动作类型无效");
+        }
         if (roundId == null || positionId == null || positionId <= 0
             || !("LONG".equals(legKey) || "SHORT".equals(legKey))
             || positionCycleKey == null || positionCycleKey.isBlank() || positionCycleKey.length() > 36
@@ -50,14 +61,14 @@ public class QuantStrategyHedgeCloseService {
                 throw new QuantStrategyHedgeRoundService.RoundConflictException(roundId);
             }
             positionStateService.reserveHedgeLegClose(round.getInstanceId(), legKey, positionId, positionCycleKey,
-                targetQuantity, idempotencyKey, clientOrderId);
+                targetQuantity, idempotencyKey, clientOrderId, pendingAction);
             return round;
         }
         if (!"OPEN".equals(legStatus)) {
             throw new IllegalStateException("当前持仓腿状态不允许发起平仓: " + legStatus);
         }
         positionStateService.reserveHedgeLegClose(round.getInstanceId(), legKey, positionId, positionCycleKey,
-            targetQuantity, idempotencyKey, clientOrderId);
+            targetQuantity, idempotencyKey, clientOrderId, pendingAction);
 
         LocalDateTime now = LocalDateTime.now();
         int updated = isLong

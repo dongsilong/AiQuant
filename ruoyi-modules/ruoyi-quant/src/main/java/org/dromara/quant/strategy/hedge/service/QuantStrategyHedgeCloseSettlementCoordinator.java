@@ -26,7 +26,8 @@ public class QuantStrategyHedgeCloseSettlementCoordinator {
 
         positionStateService.settleConfirmedHedgeLegClose(
             facts.instanceId(), facts.legKey(), facts.positionId(), facts.positionCycleKey(),
-            facts.pendingIdempotencyKey(), facts.pendingClientOrderId(), facts.remainingQuantity());
+            facts.pendingIdempotencyKey(), facts.pendingClientOrderId(), facts.remainingQuantity(),
+            facts.pendingAction(), facts.executedQuantity());
         roundService.settleLegClose(
             facts.roundId(), facts.legKey(), facts.positionId(), legStatus, facts.roundVersion());
         return facts;

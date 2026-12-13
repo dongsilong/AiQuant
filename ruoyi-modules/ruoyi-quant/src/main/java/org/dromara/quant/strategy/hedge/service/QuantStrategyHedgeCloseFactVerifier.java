@@ -64,7 +64,7 @@ public class QuantStrategyHedgeCloseFactVerifier {
         if (position == null || !Objects.equals(positionId, position.getPositionId())
             || position.getPositionCycleKey() == null
             || !"EXIT_PENDING".equals(position.getStatus())
-            || !"CLOSE".equals(position.getPendingAction())
+            || !Set.of("CLOSE", "FIRST_TAKE_PROFIT").contains(position.getPendingAction())
             || position.getPendingIdempotencyKey() == null || position.getPendingIdempotencyKey().isBlank()
             || position.getPendingClientOrderId() == null || position.getPendingClientOrderId().isBlank()
             || position.getPositionQty() == null || position.getPositionQty().signum() <= 0
@@ -172,7 +172,7 @@ public class QuantStrategyHedgeCloseFactVerifier {
 
         return new VerifiedCloseFacts(roundId, round.getInstanceId(), legKey, positionId,
             position.getPositionCycleKey(), idempotencyKey, clientOrderId, round.getVersion(),
-            exchangeOrderId, order.getExecutedQuantity(), remainingQuantity);
+            exchangeOrderId, order.getExecutedQuantity(), remainingQuantity, position.getPendingAction());
     }
 
     private static String upper(String value) {
@@ -195,6 +195,6 @@ public class QuantStrategyHedgeCloseFactVerifier {
                                      String positionCycleKey, String pendingIdempotencyKey,
                                      String pendingClientOrderId, Integer roundVersion,
                                      Long exchangeOrderId, BigDecimal executedQuantity,
-                                     BigDecimal remainingQuantity) {
+                                     BigDecimal remainingQuantity, String pendingAction) {
     }
 }

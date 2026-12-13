@@ -153,6 +153,17 @@ public class StrategyPositionStateService {
     @Transactional(rollbackFor = Exception.class)
     public QuantStrategyPositionState reserveHedgeLegClose(Long instanceId, String legKey, Long positionId, String cycleKey,
                                                            BigDecimal targetQuantity, String idempotencyKey, String clientOrderId) {
+        return reserveHedgeLegClose(instanceId, legKey, positionId, cycleKey, targetQuantity, idempotencyKey,
+            clientOrderId, "CLOSE");
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public QuantStrategyPositionState reserveHedgeLegClose(Long instanceId, String legKey, Long positionId, String cycleKey,
+                                                           BigDecimal targetQuantity, String idempotencyKey,
+                                                           String clientOrderId, String pendingAction) {
+        if (!("CLOSE".equals(pendingAction) || "FIRST_TAKE_PROFIT".equals(pendingAction))) {
+            throw new IllegalArgumentException("双腿平仓动作类型无效");
+        }
         String normalizedLegKey = normalizeLegKey(legKey);
         if (instanceId == null || !("LONG".equals(normalizedLegKey) || "SHORT".equals(normalizedLegKey))
             || positionId == null || positionId <= 0 || cycleKey == null || cycleKey.isBlank() || cycleKey.length() > 36
@@ -165,7 +176,7 @@ public class StrategyPositionStateService {
         if (state == null || !positionId.equals(state.getPositionId()) || !cycleKey.equals(state.getPositionCycleKey())) {
             throw new IllegalStateException("双腿平仓持仓身份与当前持仓状态不匹配");
         }
-        if ("EXIT_PENDING".equals(state.getStatus()) && "CLOSE".equals(state.getPendingAction())
+        if ("EXIT_PENDING".equals(state.getStatus()) && pendingAction.equals(state.getPendingAction())
             && idempotencyKey.equals(state.getPendingIdempotencyKey()) && clientOrderId.equals(state.getPendingClientOrderId())) {
             return state;
         }
@@ -176,11 +187,12 @@ public class StrategyPositionStateService {
         }
         Integer version = state.getVersion();
         if (version == null || mapper.reserveHedgeLegClose(state.getId(), instanceId, normalizedLegKey, positionId, cycleKey,
-            version, idempotencyKey, clientOrderId, targetQuantity, LocalDateTime.now(ZoneId.of("Asia/Shanghai"))) != 1) {
+            version, idempotencyKey, clientOrderId, targetQuantity, pendingAction,
+            LocalDateTime.now(ZoneId.of("Asia/Shanghai"))) != 1) {
             throw new StateConflictException(instanceId);
         }
         state.setStatus("EXIT_PENDING");
-        state.setPendingAction("CLOSE");
+        state.setPendingAction(pendingAction);
         state.setPendingIdempotencyKey(idempotencyKey);
         state.setPendingClientOrderId(clientOrderId);
         state.setPendingOrderId(null);
@@ -196,6 +208,18 @@ public class StrategyPositionStateService {
     @Transactional(rollbackFor = Exception.class)
     public QuantStrategyPositionState settleConfirmedHedgeLegClose(Long instanceId, String legKey, Long positionId,
             String cycleKey, String idempotencyKey, String clientOrderId, BigDecimal remainingQuantity) {
+        return settleConfirmedHedgeLegClose(instanceId, legKey, positionId, cycleKey, idempotencyKey,
+            clientOrderId, remainingQuantity, "CLOSE", BigDecimal.ZERO);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public QuantStrategyPositionState settleConfirmedHedgeLegClose(Long instanceId, String legKey, Long positionId,
+            String cycleKey, String idempotencyKey, String clientOrderId, BigDecimal remainingQuantity,
+            String pendingAction, BigDecimal executedQuantity) {
+        if (!("CLOSE".equals(pendingAction) || "FIRST_TAKE_PROFIT".equals(pendingAction))
+            || executedQuantity == null || executedQuantity.signum() < 0) {
+            throw new IllegalArgumentException("已确认双腿平仓动作或成交数量无效");
+        }
         String normalizedLegKey = normalizeLegKey(legKey);
         if (instanceId == null || !("LONG".equals(normalizedLegKey) || "SHORT".equals(normalizedLegKey))
             || positionId == null || cycleKey == null || cycleKey.isBlank() || cycleKey.length() > 36
@@ -207,21 +231,32 @@ public class StrategyPositionStateService {
         QuantStrategyPositionState state = findByInstanceForUpdate(instanceId, normalizedLegKey);
         if (state == null || !positionId.equals(state.getPositionId())
             || !cycleKey.equals(state.getPositionCycleKey())
-            || !"EXIT_PENDING".equals(state.getStatus()) || !"CLOSE".equals(state.getPendingAction())
+            || !"EXIT_PENDING".equals(state.getStatus()) || !pendingAction.equals(state.getPendingAction())
             || !idempotencyKey.equals(state.getPendingIdempotencyKey())
             || !clientOrderId.equals(state.getPendingClientOrderId())
             || state.getPositionQty() == null || remainingQuantity.compareTo(state.getPositionQty()) > 0) {
             throw new IllegalStateException("平仓结算事实与当前持仓腿或待执行意图不匹配");
         }
+        BigDecimal firstTakeProfitExecuted = state.getFirstTakeProfitExecutedQty() == null
+            ? BigDecimal.ZERO : state.getFirstTakeProfitExecutedQty();
+        if ("FIRST_TAKE_PROFIT".equals(pendingAction)) {
+            firstTakeProfitExecuted = firstTakeProfitExecuted.add(executedQuantity);
+        }
+        boolean firstTakeProfitTriggered = Boolean.TRUE.equals(state.getFirstTakeProfitTriggered())
+            || state.getFirstTakeProfitTargetQty() != null
+                && firstTakeProfitExecuted.compareTo(state.getFirstTakeProfitTargetQty()) >= 0;
         Integer version = state.getVersion();
         if (version == null || mapper.settleConfirmedHedgeLegClose(state.getId(), instanceId, normalizedLegKey,
-            positionId, cycleKey, version, idempotencyKey, clientOrderId, remainingQuantity,
+            positionId, cycleKey, version, idempotencyKey, clientOrderId, remainingQuantity, pendingAction,
+            firstTakeProfitExecuted, firstTakeProfitTriggered,
             LocalDateTime.now(ZoneId.of("Asia/Shanghai"))) != 1) {
             throw new StateConflictException(instanceId);
         }
         boolean fullyClosed = remainingQuantity.signum() == 0;
         state.setStatus(fullyClosed ? "CLOSED" : "OPEN");
         state.setPositionQty(remainingQuantity);
+        state.setFirstTakeProfitExecutedQty(firstTakeProfitExecuted);
+        state.setFirstTakeProfitTriggered(firstTakeProfitTriggered);
         if (fullyClosed) {
             state.setProtectionRecoveryRequired(true);
             state.setProtectionUnsafeRecovery(Boolean.TRUE.equals(state.getProtectionUnsafeRecovery()));
