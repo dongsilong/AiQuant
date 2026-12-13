@@ -224,7 +224,9 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
                 if (current != prepared.get()) {
                     throw new org.dromara.quant.risk.OpenCapacityService.CapacityBlockedException("交易设置在执行准备期间变化，等待新的行情");
                 }
-                requireFrozenExecutionRules(command, current);
+                if (reservedRecord != null) {
+                    requireFrozenExecutionRules(command, current);
+                }
             }
         }, () -> {
             ExchangeGateway.SymbolRule rule = command.symbolRule();
