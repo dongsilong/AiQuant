@@ -227,7 +227,8 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
         handle.context.requireCurrentComputeEpoch();
         for (QuantStrategyHedgeRound round : roundService.findUnfinishedByInstance(handle.instance.getId())) {
             if (round == null || round.getId() == null
-                || !("SIGNAL_READY".equals(round.getStatus()) || "OPENING".equals(round.getStatus()))) {
+                || !("SIGNAL_READY".equals(round.getStatus()) || "OPENING".equals(round.getStatus())
+                    || "DEGRADED".equals(round.getStatus()))) {
                 continue;
             }
             try {
