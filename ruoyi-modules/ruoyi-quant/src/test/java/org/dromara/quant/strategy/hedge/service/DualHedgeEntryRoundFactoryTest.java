@@ -52,6 +52,7 @@ class DualHedgeEntryRoundFactoryTest {
             .get("_executionSnapshot");
         assertNotNull(executionSnapshot);
         assertEquals("ISOLATED", ((Map<?, ?>) executionSnapshot).get("marginMode"));
+        assertEquals(17, new BigDecimal(((Number) ((Map<?, ?>) executionSnapshot).get("computeEpoch")).toString()).intValueExact());
         assertEquals(new BigDecimal("90.909"), new BigDecimal(((Number) ((Map<?, ?>) executionSnapshot).get("quantityPerLeg")).toString()));
         assertEquals(new BigDecimal("110"), round.getReferencePrice());
         assertEquals(java.time.LocalDateTime.ofInstant(evaluatedSnapshot.snapshot().klineOpenTime(), java.time.ZoneOffset.UTC), round.getEntryKlineOpenTime());
@@ -78,8 +79,8 @@ class DualHedgeEntryRoundFactoryTest {
         when(positions.requireSnapshotView(3L)).thenReturn(positionView(1L));
         when(rounds.create(any())).thenAnswer(call -> call.getArgument(0));
 
-        var first = factory.create(strategy(), instance(), strategySymbol(), prepared(), signal(), Map.of());
-        var second = factory.create(strategy(), instance(), strategySymbol(), prepared(), signal(), Map.of());
+        var first = factory.create(strategy(), instance(), strategySymbol(), prepared(), signal(), 17L, Map.of());
+        var second = factory.create(strategy(), instance(), strategySymbol(), prepared(), signal(), 17L, Map.of());
 
         assertEquals(first.getHedgeRoundKey(), second.getHedgeRoundKey());
         assertEquals(first.getLongIdempotencyKey(), second.getLongIdempotencyKey());
@@ -95,7 +96,7 @@ class DualHedgeEntryRoundFactoryTest {
         when(positions.requireSnapshotView(3L)).thenReturn(positionView(1L));
 
         assertThrows(IllegalStateException.class,
-            () -> factory.create(strategy(), instance(), strategySymbol(), prepared(), signal(), Map.of()));
+            () -> factory.create(strategy(), instance(), strategySymbol(), prepared(), signal(), 17L, Map.of()));
         verifyNoInteractions(rounds);
     }
 
@@ -110,7 +111,7 @@ class DualHedgeEntryRoundFactoryTest {
             stale.evaluation());
 
         assertThrows(IllegalArgumentException.class,
-            () -> factory.create(strategy(), instance(), strategySymbol(), prepared(), invalid, Map.of()));
+            () -> factory.create(strategy(), instance(), strategySymbol(), prepared(), invalid, 17L, Map.of()));
         verifyNoInteractions(balances, rounds);
     }
 
@@ -132,7 +133,7 @@ class DualHedgeEntryRoundFactoryTest {
         var staleByAge = new DualHedgeSignalSession.EvaluatedSnapshot(oldEvent, evaluation);
 
         assertThrows(IllegalArgumentException.class,
-            () -> factory.create(strategy(), instance(), strategySymbol(), prepared(), staleByAge, Map.of()));
+            () -> factory.create(strategy(), instance(), strategySymbol(), prepared(), staleByAge, 17L, Map.of()));
         verifyNoInteractions(balances, positions, rounds);
     }
 
@@ -146,7 +147,7 @@ class DualHedgeEntryRoundFactoryTest {
         });
 
         assertThrows(IllegalStateException.class,
-            () -> factory.create(strategy(), instance(), strategySymbol(), prepared(), signal(), Map.of()));
+            () -> factory.create(strategy(), instance(), strategySymbol(), prepared(), signal(), 17L, Map.of()));
         verifyNoInteractions(rounds);
     }
 
@@ -161,7 +162,7 @@ class DualHedgeEntryRoundFactoryTest {
             positionViewAt(1L, sampledAt - TimeUnit.SECONDS.toNanos(31)));
 
         assertThrows(IllegalStateException.class,
-            () -> factory.create(strategy(), instance(), strategySymbol(), prepared(), signal(), Map.of()));
+            () -> factory.create(strategy(), instance(), strategySymbol(), prepared(), signal(), 17L, Map.of()));
         verifyNoInteractions(rounds);
     }
 
@@ -173,7 +174,7 @@ class DualHedgeEntryRoundFactoryTest {
         when(positions.requireSnapshotView(3L)).thenReturn(original, changed);
 
         assertThrows(IllegalStateException.class,
-            () -> factory.create(strategy(), instance(), strategySymbol(), prepared(), signal(), Map.of()));
+            () -> factory.create(strategy(), instance(), strategySymbol(), prepared(), signal(), 17L, Map.of()));
         verifyNoInteractions(rounds);
     }
 
@@ -185,7 +186,7 @@ class DualHedgeEntryRoundFactoryTest {
         when(positions.requireSnapshotView(3L)).thenReturn(positionView(1L));
 
         assertThrows(IllegalStateException.class,
-            () -> factory.create(strategy(), instance(), strategySymbol(), prepared(), signal(), Map.of()));
+            () -> factory.create(strategy(), instance(), strategySymbol(), prepared(), signal(), 17L, Map.of()));
         verifyNoInteractions(rounds);
     }
 
