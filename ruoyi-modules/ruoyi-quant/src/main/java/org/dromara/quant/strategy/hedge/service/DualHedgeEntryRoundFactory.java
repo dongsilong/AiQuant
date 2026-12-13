@@ -80,6 +80,7 @@ public class DualHedgeEntryRoundFactory {
 
         if (prepared.positionMode() == null || !prepared.positionMode().hedgeMode()
             || prepared.rule() == null || !symbolMatches(prepared.rule().symbol(), snapshot.symbol())
+            || prepared.rule().minNotional() == null || prepared.rule().minNotional().signum() <= 0
             || !validMarginMode(strategySymbol.getMarginMode())) {
             throw new IllegalStateException("双向策略交易模式或交易规则无效，拒绝创建入场轮次");
         }
@@ -158,10 +159,10 @@ public class DualHedgeEntryRoundFactory {
         }
         Map<String, Object> snapshotParams = new LinkedHashMap<>(params == null ? Map.of() : params);
         snapshotParams.put("_executionSnapshot", Map.of(
-            "marginMode", strategySymbol.getMarginMode().trim().toUpperCase(java.util.Locale.ROOT),
+            "marginMode", normalizedMarginMode(strategySymbol.getMarginMode()),
             "marketQuantityStep", marketStep,
-            "marketMinQuantity", prepared.rule().marketMinQuantity(),
-            "marketMaxQuantity", prepared.rule().marketMaxQuantity(),
+            "marketMinQuantity", prepared.rule().marketMinQuantity() == null ? BigDecimal.ZERO : prepared.rule().marketMinQuantity(),
+            "marketMaxQuantity", prepared.rule().marketMaxQuantity() == null ? BigDecimal.ZERO : prepared.rule().marketMaxQuantity(),
             "minNotional", prepared.rule().minNotional(),
             "quantityPerLeg", legQuantity));
         try {
@@ -198,6 +199,10 @@ public class DualHedgeEntryRoundFactory {
         java.time.Instant now = java.time.Instant.now();
         return MarketEventFreshness.isFresh(snapshot.markEventTime(), snapshot.markReceivedAt(),
             now, now, properties.getMarket().getMaxEventAgeMillis());
+    }
+
+    private static String normalizedMarginMode(String mode) {
+        return "CROSS".equalsIgnoreCase(mode.trim()) ? "CROSSED" : mode.trim().toUpperCase(java.util.Locale.ROOT);
     }
 
     private static boolean validMarginMode(String mode) {
