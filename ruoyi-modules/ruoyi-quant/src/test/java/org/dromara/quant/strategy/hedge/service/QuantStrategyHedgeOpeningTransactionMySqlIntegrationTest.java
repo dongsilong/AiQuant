@@ -245,7 +245,9 @@ class QuantStrategyHedgeOpeningTransactionMySqlIntegrationTest {
         return new OpenPositionCommand(CREDENTIAL_ID, STRATEGY_ID, INSTANCE_ID, credential, SYMBOL,
             side, "MARKET", BigDecimal.ONE, new BigDecimal("100"), positionSide, idempotencyKey,
             "PAPER", rule, 1, "ISOLATED", null, new BigDecimal("100"),
-            Instant.now().plusSeconds(60), Instant.now(), null);
+            Instant.now().plusSeconds(60), Instant.now(), null, null,
+            new OpenPositionCommand.ExecutionRuleSnapshot(rule.marketStepSize(), rule.marketMinQuantity(),
+                rule.marketMaxQuantity(), rule.minNotional()));
     }
 
     private void deleteFixtures() {
