@@ -94,7 +94,8 @@ public class DualHedgePositionExitMonitor {
         QuantStrategyHedgeRound match = null;
         for (QuantStrategyHedgeRound round : roundService.findUnfinishedByInstance(instanceId)) {
             if (round == null || !instanceId.equals(round.getInstanceId())
-                || !("OPEN".equals(round.getStatus()) || "CLOSING".equals(round.getStatus()))) {
+                || !("OPEN".equals(round.getStatus()) || "CLOSING".equals(round.getStatus())
+                || "DEGRADED".equals(round.getStatus()))) {
                 continue;
             }
             Long linkedPositionId = "LONG".equals(legKey) ? round.getLongPositionId() : round.getShortPositionId();
