@@ -265,19 +265,12 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
             }
             try {
                 openReservationConsumer.consume(round.getId(), handle.context,
-                    handle.credentialRuntimeVersion, preparedFor(round, handle));
+                    handle.credentialRuntimeVersion, prepared);
             } catch (RuntimeException ex) {
                 log.warn("双向策略实时信号轮次已保存，OPEN RESERVED消费待Runtime周期重试 instanceId={} roundId={}",
                     handle.instance.getId(), round.getId(), ex);
             }
         }
-    }
-
-    private TradingPreparationService.Prepared preparedFor(QuantStrategyHedgeRound round, RuntimeHandle handle) {
-        TradingPreparationService.Prepared prepared = preparationService.requireReady(
-            handle.instance.getCredentialId(), handle.symbol, handle.leverage, handle.marginMode);
-        preparationService.requireCurrent(handle.instance.getCredentialId(), handle.symbol, prepared);
-        return prepared;
     }
 
     private static int strategyLeverage(QuantStrategy strategy) {
