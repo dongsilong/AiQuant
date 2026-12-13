@@ -280,7 +280,8 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
         handle.runMode = credential.getRunMode().toUpperCase(java.util.Locale.ROOT);
         handle.symbol = symbol.getSymbol().toUpperCase(java.util.Locale.ROOT);
         handle.positionMonitorStarted = positionMonitorSession.start(
-            handle.context, handle.runMode, handle.symbol);
+            handle.context, handle.strategy.getId(), handle.instance.getCredentialId(),
+            handle.runMode, handle.symbol);
     }
 
     private boolean ensureEntryRuntime(RuntimeHandle handle) {
