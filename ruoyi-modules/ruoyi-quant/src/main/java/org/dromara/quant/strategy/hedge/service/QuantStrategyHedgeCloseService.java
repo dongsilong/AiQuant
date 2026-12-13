@@ -73,7 +73,8 @@ public class QuantStrategyHedgeCloseService {
         QuantStrategyHedgeRound round = roundMapper.findByIdForUpdate(roundId);
         if (round == null || round.getVersion() == null || round.getInstanceId() == null
             || round.getCredentialId() == null || round.getStrategyId() == null || round.getSymbol() == null
-            || !("OPEN".equals(round.getStatus()) || "CLOSING".equals(round.getStatus()))) {
+            || !("OPEN".equals(round.getStatus()) || "CLOSING".equals(round.getStatus())
+                || "DEGRADED".equals(round.getStatus()))) {
             throw new QuantStrategyHedgeRoundService.RoundConflictException(roundId);
         }
 
