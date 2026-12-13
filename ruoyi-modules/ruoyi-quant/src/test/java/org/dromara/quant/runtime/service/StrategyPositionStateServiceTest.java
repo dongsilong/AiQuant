@@ -492,7 +492,7 @@ class StrategyPositionStateServiceTest {
             new BigDecimal("5"), "FIRST_TAKE_PROFIT", new BigDecimal("5"));
 
         assertEquals(new BigDecimal("5"), state.getFirstTakeProfitExecutedQty());
-        assertTrue(state.getFirstTakeProfitTriggered());
+        assertEquals(Boolean.TRUE, state.getFirstTakeProfitTriggered());
         assertEquals("OPEN", state.getStatus());
         assertEquals(new BigDecimal("5"), state.getPositionQty());
     }

@@ -197,5 +197,13 @@ public class QuantStrategyHedgeCloseFactVerifier {
                                      String pendingClientOrderId, Integer roundVersion,
                                      Long exchangeOrderId, BigDecimal executedQuantity,
                                      BigDecimal remainingQuantity, String pendingAction) {
+        public VerifiedCloseFacts(Long roundId, Long instanceId, String legKey, Long positionId,
+                                  String positionCycleKey, String pendingIdempotencyKey,
+                                  String pendingClientOrderId, Integer roundVersion,
+                                  Long exchangeOrderId, BigDecimal executedQuantity,
+                                  BigDecimal remainingQuantity) {
+            this(roundId, instanceId, legKey, positionId, positionCycleKey, pendingIdempotencyKey,
+                pendingClientOrderId, roundVersion, exchangeOrderId, executedQuantity, remainingQuantity, "CLOSE");
+        }
     }
 }
