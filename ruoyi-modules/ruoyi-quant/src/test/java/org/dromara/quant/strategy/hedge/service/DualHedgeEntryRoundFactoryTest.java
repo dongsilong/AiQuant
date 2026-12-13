@@ -42,7 +42,7 @@ class DualHedgeEntryRoundFactoryTest {
 
         var evaluatedSnapshot = signal();
         QuantStrategyHedgeRound round = factory.create(strategy(), instance(), strategySymbol(), prepared(), evaluatedSnapshot,
-            Map.of("marginRatio", new BigDecimal("0.10")));
+            17L, Map.of("marginRatio", new BigDecimal("0.10")));
 
         assertEquals(new BigDecimal("10000.0000000000000000"), round.getEntryEquitySnapshot());
         assertEquals(new BigDecimal("1000.0000000000000000"), round.getTargetMarginPerLeg());
