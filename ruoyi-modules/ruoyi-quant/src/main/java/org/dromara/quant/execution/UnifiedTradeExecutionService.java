@@ -540,7 +540,8 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
                 accountLeaseEpoch = verifier.requireCurrentEpoch(credentialId);
             }
             ExchangeGateway.OrderRequest request = requestSupplier.get();
-            verifyLiveCloseOwnership(operationType, credentialId, strategyId, strategyInstanceId, symbol, idempotencyKey, runMode, request);
+            verifyLiveCloseOwnership(operationType, credentialId, strategyId, strategyInstanceId, symbol,
+                idempotencyKey, runMode, request, positionId, positionCycleKey);
             logRequest = request;
             recordDecision(operationType, credentialId, strategyId, strategyInstanceId, symbol, idempotencyKey, runMode, "REQUESTED", "执行参数已准备", request, null, null, null);
             beforeExchangeAction.run();
@@ -572,7 +573,8 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
                         exchangeNow, exchangeOffsetMillis, openCommand.signalEventTime() == null ? null : java.time.Duration.between(openCommand.signalEventTime(), exchangeNow).toMillis(),
                         openCommand.validUntil() == null ? null : java.time.Duration.between(exchangeNow, openCommand.validUntil()).toMillis());
                 }
-                verifyLiveCloseOwnership(operationType, credentialId, strategyId, strategyInstanceId, symbol, idempotencyKey, runMode, request);
+                verifyLiveCloseOwnership(operationType, credentialId, strategyId, strategyInstanceId, symbol,
+                idempotencyKey, runMode, request, positionId, positionCycleKey);
                 if (preparationEpoch != null) {
                     // Reject requests prepared before lease expiry/takeover/reacquisition.
                     // This guards the entire preparation window, not only final token ownership.
@@ -789,8 +791,9 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
     /**
      * State is re-read directly before the exchange call; stale strategy shares fail closed.
      */
-    private void verifyLiveCloseOwnership(String operation, Long credentialId, Long strategyId, Long instanceId, String symbol, String idempotencyKey, String runMode,
-                                          ExchangeGateway.OrderRequest request) {
+    private void verifyLiveCloseOwnership(String operation, Long credentialId, Long strategyId, Long instanceId,
+                                          String symbol, String idempotencyKey, String runMode,
+                                          ExchangeGateway.OrderRequest request, Long positionId, String positionCycleKey) {
         if (!"LIVE".equalsIgnoreCase(runMode) || !"CLOSE".equals(operation) || instanceId == null) {
             return;
         }
@@ -798,7 +801,11 @@ public class UnifiedTradeExecutionService implements TradeExecutionPort {
         if (guard == null) {
             throw new IllegalStateException("LIVE 策略平仓缺少持仓归属验证器");
         }
-        guard.requireOwnedClose(credentialId, strategyId, instanceId, symbol, request.side(), request.quantity(), idempotencyKey);
+        String positionSide = request.positionSide();
+        String legKey = positionId == null || "BOTH".equalsIgnoreCase(positionSide)
+            ? "SINGLE" : positionSide.toUpperCase(java.util.Locale.ROOT);
+        guard.requireOwnedClose(credentialId, strategyId, instanceId, symbol, legKey, positionId,
+            positionCycleKey, request.side(), request.quantity(), idempotencyKey);
     }
 
     private void recordDecision(String operation, Long credentialId, Long strategyId, Long instanceId, String symbol, String executionKey, String runMode, String status,
