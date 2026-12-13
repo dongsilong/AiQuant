@@ -1,0 +1,187 @@
+package org.dromara.quant.strategy.hedge.service;
+
+import org.dromara.quant.credential.domain.QuantCredential;
+import org.dromara.quant.execution.ExecutionResult;
+import org.dromara.quant.execution.OpenPositionCommand;
+import org.dromara.quant.execution.TradeExecutionApplicationService;
+import org.dromara.quant.execution.TradingPreparationService;
+import org.dromara.quant.execution.domain.QuantExecutionRecord;
+import org.dromara.quant.exchange.ExchangeGateway;
+import org.dromara.quant.market.AccountBalanceCache;
+import org.dromara.quant.market.AccountPositionCache;
+import org.dromara.quant.strategy.StrategyRuntimeInstanceContext;
+import org.dromara.quant.strategy.hedge.domain.QuantStrategyHedgeRound;
+import org.junit.jupiter.api.Test;
+
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
+import java.util.concurrent.TimeUnit;
+
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+
+class DualHedgeOpenReservationConsumerTest {
+
+    private final QuantStrategyHedgeRoundService rounds = mock(QuantStrategyHedgeRoundService.class);
+    private final QuantStrategyHedgeOpeningCoordinator opening = mock(QuantStrategyHedgeOpeningCoordinator.class);
+    private final TradeExecutionApplicationService execution = mock(TradeExecutionApplicationService.class);
+    private final TradingPreparationService preparationService = mock(TradingPreparationService.class);
+    private final AccountBalanceCache balances = mock(AccountBalanceCache.class);
+    private final AccountPositionCache positions = mock(AccountPositionCache.class);
+    private final DualHedgeOpenReservationConsumer consumer = new DualHedgeOpenReservationConsumer(
+        rounds, opening, execution, preparationService, balances, positions);
+
+    @Test
+    void rejectsOpeningWhenTheInstanceHasNoCurrentComputeLease() {
+        when(rounds.findById(11L)).thenReturn(round("OPENING"));
+
+        assertThrows(IllegalStateException.class,
+            () -> consumer.consume(11L, new StrategyRuntimeInstanceContext(7L, 8L, 9L), 3L, preparation()));
+
+        verify(execution, never()).requireCredential(anyLong());
+        verifyNoInteractions(opening, balances, positions);
+    }
+
+    @Test
+    void dispatchesBothClaimedLegsWithTheOriginalComputeEpochAndFrozenRule() {
+        QuantStrategyHedgeRound round = round("OPENING");
+        when(rounds.findById(11L)).thenReturn(round);
+        QuantCredential credential = credential();
+        when(execution.requireCredential(8L)).thenReturn(credential);
+        when(execution.toCredential(credential)).thenReturn(
+            new ExchangeGateway.Credential("key", "secret", "HMAC", "TESTNET"));
+        when(execution.openReservedByRuntime(any(QuantExecutionRecord.class), anyString(), anyString(),
+            any(BigDecimal.class), anyInt(), anyString(), any(Long.class), any(Long.class),
+            any(java.time.Instant.class), any(OpenPositionCommand.ExecutionRuleSnapshot.class)))
+            .thenReturn(new ExecutionResult(true, "ACCEPTED", 991L, "client"));
+
+        when(opening.claimReservedOpenForDispatch(eq(8L), eq(9L), eq(7L), eq("BTCUSDT"),
+            eq("long-open"), eq("long-open"))).thenReturn(claim("LONG", "long-open", "long-token"));
+        when(opening.claimReservedOpenForDispatch(eq(8L), eq(9L), eq(7L), eq("BTCUSDT"),
+            eq("short-open"), eq("short-open"))).thenReturn(claim("SHORT", "short-open", "short-token"));
+
+        consumer.consume(11L, context(17L), 3L, preparation());
+
+        verify(execution).openReservedByRuntime(argThat(record ->
+                "long-open".equals(record.getIdempotencyKey()) && "long-token".equals(record.getClaimToken())),
+            eq("LONG"), eq("long-token"), eq(new BigDecimal("100")), eq(10), eq("CROSSED"),
+            eq(3L), eq(17L), any(java.time.Instant.class), any(OpenPositionCommand.ExecutionRuleSnapshot.class));
+        verify(execution).openReservedByRuntime(argThat(record ->
+                "short-open".equals(record.getIdempotencyKey()) && "short-token".equals(record.getClaimToken())),
+            eq("SHORT"), eq("short-token"), eq(new BigDecimal("100")), eq(10), eq("CROSSED"),
+            eq(3L), eq(17L), any(java.time.Instant.class), any(OpenPositionCommand.ExecutionRuleSnapshot.class));
+        verify(opening, never()).reserveAndBeginDispatch(any(), any(), any(), any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void doesNotResubmitWhenTheExecutionLedgerNoLongerAllowsReservedClaim() {
+        when(rounds.findById(11L)).thenReturn(round("OPENING"));
+        QuantCredential credential = credential();
+        when(execution.requireCredential(8L)).thenReturn(credential);
+        when(execution.toCredential(credential)).thenReturn(
+            new ExchangeGateway.Credential("key", "secret", "HMAC", "TESTNET"));
+        when(opening.claimReservedOpenForDispatch(anyLong(), anyLong(), anyLong(), anyString(), anyString(), anyString()))
+            .thenThrow(new IllegalStateException("execution is PENDING/UNKNOWN"));
+
+        consumer.consume(11L, context(17L), 3L, preparation());
+
+        verify(execution, never()).openReservedByRuntime(any(), anyString(), anyString(), any(),
+            anyInt(), anyString(), any(), any(), any(), any());
+    }
+
+    private static QuantStrategyHedgeRound round(String status) {
+        QuantStrategyHedgeRound round = new QuantStrategyHedgeRound();
+        round.setId(11L);
+        round.setCredentialId(8L);
+        round.setStrategyId(9L);
+        round.setInstanceId(7L);
+        round.setSymbol("BTCUSDT");
+        round.setStatus(status);
+        round.setVersion(4);
+        round.setLongLegStatus("DISPATCHING");
+        round.setShortLegStatus("DISPATCHING");
+        round.setLongIdempotencyKey("long-open");
+        round.setShortIdempotencyKey("short-open");
+        round.setLongClientOrderId("long-open");
+        round.setShortClientOrderId("short-open");
+        round.setReferencePrice(new BigDecimal("100"));
+        round.setLeverage(10);
+        round.setSignalEventTime(LocalDateTime.of(2026, 12, 13, 9, 0));
+        round.setStrategyParamsSnapshot("""
+            {"_executionSnapshot":{
+              "marginMode":"CROSSED",
+              "marketQuantityStep":0.01,
+              "marketMinQuantity":0.01,
+              "marketMaxQuantity":0,
+              "minNotional":5,
+              "quantityPerLeg":0.1
+            }}
+            """);
+        return round;
+    }
+
+    private static QuantCredential credential() {
+        QuantCredential credential = new QuantCredential();
+        credential.setId(8L);
+        credential.setRunMode("TESTNET");
+        credential.setStatus("0");
+        credential.setCredentialRuntimeVersion(3L);
+        return credential;
+    }
+
+    private static TradingPreparationService.Prepared preparation() {
+        ExchangeGateway.SymbolRule rule = new ExchangeGateway.SymbolRule(
+            "BTCUSDT", "USDT", 2, 3, new BigDecimal("0.01"), new BigDecimal("0.01"),
+            new BigDecimal("0.01"), BigDecimal.ZERO, BigDecimal.ZERO, new BigDecimal("5"),
+            "TRADING", BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, new BigDecimal("0.01"));
+        return new TradingPreparationService.Prepared(new ExchangeGateway.PositionMode(true), rule,
+            System.nanoTime() + TimeUnit.MINUTES.toNanos(1));
+    }
+
+    private static StrategyRuntimeInstanceContext context(long epoch) {
+        StrategyRuntimeInstanceContext context = new StrategyRuntimeInstanceContext(7L, 8L, 9L);
+        context.registerEntryLease(new StrategyRuntimeInstanceContext.EntryLease() {
+            @Override
+            public boolean renew() {
+                return true;
+            }
+
+            @Override
+            public boolean isValid() {
+                return true;
+            }
+
+            @Override
+            public void requireCurrent() {
+            }
+
+            @Override
+            public long epoch() {
+                return epoch;
+            }
+
+            @Override
+            public void close() {
+            }
+        });
+        return context;
+    }
+
+    private static QuantStrategyHedgeOpeningCoordinator.ReservedOpenDispatch claim(
+        String leg, String idempotencyKey, String token) {
+        QuantExecutionRecord record = new QuantExecutionRecord();
+        record.setId(20L);
+        record.setCredentialId(8L);
+        record.setStrategyId(9L);
+        record.setStrategyInstanceId(7L);
+        record.setSymbol("BTCUSDT");
+        record.setOperationType("OPEN");
+        record.setExecutionStatus("RESERVED");
+        record.setTargetQuantity(new BigDecimal("0.1"));
+        record.setIdempotencyKey(idempotencyKey);
+        record.setClientOrderId(idempotencyKey);
+        record.setClaimToken(token);
+        return new QuantStrategyHedgeOpeningCoordinator.ReservedOpenDispatch(record, leg, token);
+    }
+}
