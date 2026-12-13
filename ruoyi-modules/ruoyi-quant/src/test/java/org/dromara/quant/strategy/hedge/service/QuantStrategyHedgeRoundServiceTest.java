@@ -163,6 +163,38 @@ class QuantStrategyHedgeRoundServiceTest {
     }
 
     @Test
+    void abortsOnlyDegradedRoundWhenBothLegsAreDefinitelyFailedWithoutOrdersOrPositions() {
+        QuantStrategyHedgeRound round = new QuantStrategyHedgeRound();
+        round.setId(9L);
+        round.setVersion(7);
+        round.setStatus("DEGRADED");
+        round.setLongLegStatus("FAILED");
+        round.setShortLegStatus("FAILED");
+        when(mapper.findByIdForUpdate(9L)).thenReturn(round);
+        when(mapper.abortFailedOpening(eq(9L), eq(7), any())).thenReturn(1);
+
+        assertTrue(service.abortFailedOpening(9L));
+
+        verify(mapper).abortFailedOpening(eq(9L), eq(7), any());
+    }
+
+    @Test
+    void refusesToAbortWhenAnyLegMayStillHaveAnExchangeOrderOrPosition() {
+        QuantStrategyHedgeRound round = new QuantStrategyHedgeRound();
+        round.setId(9L);
+        round.setVersion(7);
+        round.setStatus("DEGRADED");
+        round.setLongLegStatus("FAILED");
+        round.setShortLegStatus("UNKNOWN");
+        round.setShortOrderId(88L);
+        when(mapper.findByIdForUpdate(9L)).thenReturn(round);
+
+        assertFalse(service.abortFailedOpening(9L));
+
+        verify(mapper, never()).abortFailedOpening(anyLong(), anyInt(), any());
+    }
+
+    @Test
     void beginOpeningDispatchAtomicallyPreparesBothLegsUsingExpectedVersion() {
         when(mapper.beginOpeningDispatch(eq(9L), eq(4), any())).thenReturn(1);
 
