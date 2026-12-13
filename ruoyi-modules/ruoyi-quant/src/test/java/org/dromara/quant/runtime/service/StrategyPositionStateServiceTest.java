@@ -469,6 +469,34 @@ class StrategyPositionStateServiceTest {
         assertEquals(3, state.getVersion());
     }
 
+
+    @Test
+    void confirmedFirstTakeProfitCloseAccumulatesOnlyVerifiedExecutionQuantity() {
+        var state = state("EXIT_PENDING", "FIRST_TAKE_PROFIT", false, false);
+        state.setLegKey("LONG");
+        state.setPositionId(77L);
+        state.setPositionCycleKey("long-cycle");
+        state.setPositionQty(new BigDecimal("10"));
+        state.setFirstTakeProfitTargetQty(new BigDecimal("5"));
+        state.setFirstTakeProfitExecutedQty(BigDecimal.ZERO);
+        state.setFirstTakeProfitTriggered(false);
+        state.setPendingIdempotencyKey("tp-long");
+        state.setPendingClientOrderId("client-tp");
+        state.setVersion(8);
+        when(mapper.selectOne(any())).thenReturn(state);
+        when(mapper.settleConfirmedHedgeLegClose(eq(1L), eq(2L), eq("LONG"), eq(77L), eq("long-cycle"),
+            eq(8), eq("tp-long"), eq("client-tp"), eq(new BigDecimal("5")), eq("FIRST_TAKE_PROFIT"),
+            eq(new BigDecimal("5")), eq(true), any())).thenReturn(1);
+
+        service.settleConfirmedHedgeLegClose(2L, "LONG", 77L, "long-cycle", "tp-long", "client-tp",
+            new BigDecimal("5"), "FIRST_TAKE_PROFIT", new BigDecimal("5"));
+
+        assertEquals(new BigDecimal("5"), state.getFirstTakeProfitExecutedQty());
+        assertTrue(state.getFirstTakeProfitTriggered());
+        assertEquals("OPEN", state.getStatus());
+        assertEquals(new BigDecimal("5"), state.getPositionQty());
+    }
+
     @Test
     void rejectsResidualQuantityGreaterThanCurrentPositionBeforeCas() {
         var state = state("EXIT_PENDING", "CLOSE", false, false);
