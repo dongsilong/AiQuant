@@ -4801,6 +4801,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
     private void evaluateExit(ActiveRuntime runtime, StrategyContext context, boolean forceHardStop,
                               QuantStrategyPositionState expectedState, Long expectedPositionId, String expectedCycleKey) {
         ProtectionExitSnapshot snapshot = null;
+        QuantStrategyPositionState stateSnapshot;
         String cycle;
         Long positionId;
         synchronized (runtime) {
@@ -4810,6 +4811,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                     || !Objects.equals(runtime.state.getPositionCycleKey(), expectedCycleKey))) {
                 return;
             }
+            stateSnapshot = runtime.state;
             cycle = runtime.state.getPositionCycleKey();
             positionId = runtime.position.getId();
             if (!forceHardStop) {
@@ -4827,10 +4829,10 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                 false, "HARD_STOP", ExitSignal.QuantityBase.CURRENT))
             : protectionExits(snapshot, context);
         synchronized (runtime) {
-            if (runtime.closed || runtime.state != snapshotState(runtime, forceHardStop, snapshot)
+            if (runtime.closed || runtime.state != stateSnapshot
                 || runtime.position == null || !Objects.equals(runtime.position.getId(), positionId)
                 || !Objects.equals(runtime.state.getPositionCycleKey(), cycle) || runtime.hasPendingAction()
-                || !Objects.equals(runtime.position.getQuantity(), snapshot == null ? runtime.position.getQuantity() : snapshot.quantity())
+                || snapshot != null && !Objects.equals(runtime.position.getQuantity(), snapshot.quantity())
                 || evaluated.isEmpty() || !runtime.exitCoordinating.compareAndSet(false, true)) {
                 return;
             }
