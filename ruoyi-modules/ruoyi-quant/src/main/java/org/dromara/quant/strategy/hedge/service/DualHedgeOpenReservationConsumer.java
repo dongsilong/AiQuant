@@ -189,7 +189,7 @@ public class DualHedgeOpenReservationConsumer {
                 throw new IllegalStateException("统一开仓执行结果缺少精确交易所订单身份，保留恢复事实");
             }
             QuantStrategyHedgeRound current = roundService.findById(round.getId());
-            if (current == null || !"OPENING".equals(current.getStatus())) {
+            if (current == null || !Set.of("OPENING", "DEGRADED").contains(current.getStatus())) {
                 throw new IllegalStateException("统一开仓已接受但轮次不再处于 OPENING，等待事实恢复");
             }
             Long linkedOrderId = "LONG".equals(positionSide) ? current.getLongOrderId() : current.getShortOrderId();
@@ -236,7 +236,7 @@ public class DualHedgeOpenReservationConsumer {
             return;
         }
         QuantStrategyHedgeRound current = roundService.findById(round.getId());
-        if (current == null || !"OPENING".equals(current.getStatus())) {
+        if (current == null || !Set.of("OPENING", "DEGRADED").contains(current.getStatus())) {
             return;
         }
         String legStatus = "LONG".equals(positionSide) ? current.getLongLegStatus() : current.getShortLegStatus();
