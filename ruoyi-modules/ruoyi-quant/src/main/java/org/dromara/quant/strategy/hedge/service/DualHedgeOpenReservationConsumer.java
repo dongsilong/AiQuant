@@ -52,8 +52,7 @@ public class DualHedgeOpenReservationConsumer {
 
         QuantStrategyHedgeRound round = roundService.findById(roundId);
         if (round == null || round.getId() == null || !Objects.equals(round.getInstanceId(), context.instanceId())
-            || !Objects.equals(round.getCredentialId(), context.credentialId())
-            ) {
+            || !Objects.equals(round.getCredentialId(), context.credentialId())) {
             throw new IllegalStateException("双向开仓轮次与实例上下文不匹配");
         }
         boolean reserve = "SIGNAL_READY".equals(round.getStatus());
@@ -71,6 +70,7 @@ public class DualHedgeOpenReservationConsumer {
         FrozenExecutionSnapshot frozen = readFrozenSnapshot(round);
         if (round.getReferencePrice() == null || round.getReferencePrice().signum() <= 0
             || round.getLeverage() == null || round.getLeverage() <= 0
+            || round.getSignalEventTime() == null
             || preparation.rule() == null || !frozen.rule().matches(preparation.rule())
             || preparation.positionMode() == null || !preparation.positionMode().hedgeMode()
             || !round.getSymbol().equalsIgnoreCase(preparation.rule().symbol())
@@ -190,7 +190,7 @@ public class DualHedgeOpenReservationConsumer {
                                         String side, String positionSide, String idempotencyKey,
                                         long computeEpoch, Long credentialRuntimeVersion) {
         if (idempotencyKey == null || idempotencyKey.isBlank()
-            || !Objects.equals(quantity, frozen.quantityPerLeg())) {
+            || quantity.compareTo(frozen.quantityPerLeg()) != 0) {
             throw new IllegalStateException("双向开仓腿数量或幂等身份无效");
         }
         return new OpenPositionCommand(round.getCredentialId(), round.getStrategyId(), round.getInstanceId(),
