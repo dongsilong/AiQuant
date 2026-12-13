@@ -128,12 +128,12 @@ public class StrategyRuntimeLeaseMySqlConcurrencyTest {
             createSchema(jdbc);
             seed(jdbc, 201L, "BTCUSDT");
 
-            authorization = startNodeProcess("authorize-hold", databaseUrl, username, "201", "BTCUSDT", "node-a");
+            authorization = startNodeProcess("authorize-hold", databaseUrl, username, password, "201", "BTCUSDT", "node-a");
             BufferedReader authorizationOutput = new BufferedReader(
                 new InputStreamReader(authorization.getInputStream(), StandardCharsets.UTF_8));
             assertEquals("LOCKED", authorizationOutput.readLine(), "node A must lock the compute lease");
 
-            release = startNodeProcess("release", databaseUrl, username, "201", "BTCUSDT", "node-a");
+            release = startNodeProcess("release", databaseUrl, username, password, "201", "BTCUSDT", "node-a");
             BufferedReader releaseOutput = new BufferedReader(
                 new InputStreamReader(release.getInputStream(), StandardCharsets.UTF_8));
             String waiting = releaseOutput.readLine();
@@ -162,7 +162,7 @@ public class StrategyRuntimeLeaseMySqlConcurrencyTest {
                 WHERE credential_id=2 AND symbol='BTCUSDT'
                   AND lease_type='COMPUTE' AND scope_strategy_id=9
                 """);
-            Process staleNode = startNodeProcess("authorize-once", databaseUrl, username, "201", "BTCUSDT", "node-a");
+            Process staleNode = startNodeProcess("authorize-once", databaseUrl, username, password, "201", "BTCUSDT", "node-a");
             try (BufferedReader staleOutput = new BufferedReader(
                 new InputStreamReader(staleNode.getInputStream(), StandardCharsets.UTF_8))) {
                 assertTrue(staleNode.waitFor(10, TimeUnit.SECONDS), "stale node check did not finish");
@@ -240,7 +240,7 @@ public class StrategyRuntimeLeaseMySqlConcurrencyTest {
         throw new IllegalArgumentException("Unknown node process mode: " + mode);
     }
 
-    private static Process startNodeProcess(String mode, String url, String username,
+    private static Process startNodeProcess(String mode, String url, String username, String password,
                                             String instanceId, String symbol, String ownerToken) throws Exception {
         String classpath = System.getProperty("surefire.test.class.path", System.getProperty("java.class.path"));
         String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
@@ -248,6 +248,7 @@ public class StrategyRuntimeLeaseMySqlConcurrencyTest {
             StrategyRuntimeLeaseMySqlConcurrencyTest.class.getName(), mode, instanceId, symbol, ownerToken);
         process.environment().put("AIQUANT_MYSQL_URL", url);
         process.environment().put("AIQUANT_MYSQL_USERNAME", username);
+        process.environment().put("AIQUANT_MYSQL_PASSWORD", password);
         process.redirectErrorStream(true);
         return process.start();
     }
