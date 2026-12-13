@@ -2037,13 +2037,21 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
      * 为斜率面板持续采集 1 分钟均线行情；开仓是否使用均线过滤仍由 entryMaDirectionFilterEnabled 单独控制。
      */
     private void configureEntryMaMarket(ActiveRuntime runtime) {
-        boolean required;
-        AutoCloseable staleSubscription = null;
+        StrategyPlugin plugin;
+        Map<String, Object> params;
         synchronized (runtime) {
             if (runtime.closed || runtime.closing) {
                 return;
             }
-            required = runtime.plugin.requiredAdditionalMarketIntervals(runtime.params).contains("1m");
+            plugin = runtime.plugin;
+            params = runtime.params;
+        }
+        boolean required = plugin.requiredAdditionalMarketIntervals(new HashMap<>(params)).contains("1m");
+        AutoCloseable staleSubscription = null;
+        synchronized (runtime) {
+            if (runtime.closed || runtime.closing || runtime.plugin != plugin || runtime.params != params) {
+                return;
+            }
             runtime.entryMaEnabled = required;
             if (!required) {
                 staleSubscription = runtime.entryMaSubscription;
