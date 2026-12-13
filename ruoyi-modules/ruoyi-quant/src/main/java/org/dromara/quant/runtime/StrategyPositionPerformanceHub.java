@@ -14,14 +14,15 @@ public class StrategyPositionPerformanceHub {
 
     /** 订阅账户持仓峰值事件，并返回取消订阅句柄。 */
     public AutoCloseable subscribe(Long credentialId, Consumer<StrategyPositionPerformanceEvent> listener) {
-        CopyOnWriteArrayList<Consumer<StrategyPositionPerformanceEvent>> current = listeners.computeIfAbsent(credentialId, ignored -> new CopyOnWriteArrayList<>());
-        current.add(listener);
-        return () -> {
+        listeners.compute(credentialId, (ignored, current) -> {
+            CopyOnWriteArrayList<Consumer<StrategyPositionPerformanceEvent>> active = current == null ? new CopyOnWriteArrayList<>() : current;
+            active.add(listener);
+            return active;
+        });
+        return () -> listeners.computeIfPresent(credentialId, (ignored, current) -> {
             current.remove(listener);
-            if (current.isEmpty()) {
-                listeners.remove(credentialId, current);
-            }
-        };
+            return current.isEmpty() ? null : current;
+        });
     }
 
     /** 发布一条已落库的持仓峰值。 */
