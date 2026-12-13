@@ -195,20 +195,42 @@ public class QuantStrategyHedgeRoundService {
         }
     }
 
-    /** 按轮次腿的精确幂等身份保存统一执行账本返回的交易所订单主键。 */
+    /**
+     * 锁定最新轮次后，按腿的精确幂等身份保存统一执行账本返回的交易所订单主键。
+     * 版本号从锁定后的持久化记录读取，避免另一条腿先更新版本导致合法关联失败。
+     */
     @Transactional(rollbackFor = Exception.class)
     public void attachExecutionOrder(Long roundId, String legKey, Long orderId,
-                                     String idempotencyKey, String clientOrderId, Integer expectedVersion) {
-        if (roundId == null || orderId == null || orderId <= 0 || expectedVersion == null || expectedVersion < 0
+                                     String idempotencyKey, String clientOrderId) {
+        if (roundId == null || orderId == null || orderId <= 0
             || idempotencyKey == null || idempotencyKey.isBlank()
             || clientOrderId == null || clientOrderId.isBlank()
             || !("LONG".equals(legKey) || "SHORT".equals(legKey))) {
             throw new IllegalArgumentException("双向开仓交易所订单关联身份无效");
         }
+        QuantStrategyHedgeRound round = mapper.findByIdForUpdate(roundId);
+        if (round == null) {
+            throw new RoundConflictException(roundId);
+        }
+        boolean longLeg = "LONG".equals(legKey);
+        boolean identityMatches = longLeg
+            ? Objects.equals(round.getLongIdempotencyKey(), idempotencyKey)
+                && Objects.equals(round.getLongClientOrderId(), clientOrderId)
+                && round.getLongOrderId() == null
+                && Set.of("DISPATCHING", "ACCEPTED", "PARTIALLY_FILLED", "OPEN", "UNKNOWN")
+                    .contains(round.getLongLegStatus())
+            : Objects.equals(round.getShortIdempotencyKey(), idempotencyKey)
+                && Objects.equals(round.getShortClientOrderId(), clientOrderId)
+                && round.getShortOrderId() == null
+                && Set.of("DISPATCHING", "ACCEPTED", "PARTIALLY_FILLED", "OPEN", "UNKNOWN")
+                    .contains(round.getShortLegStatus());
+        if (!identityMatches) {
+            throw new RoundConflictException(roundId);
+        }
         LocalDateTime now = LocalDateTime.now();
-        int updated = "LONG".equals(legKey)
-            ? mapper.attachLongExecutionOrder(roundId, orderId, idempotencyKey, clientOrderId, expectedVersion, now)
-            : mapper.attachShortExecutionOrder(roundId, orderId, idempotencyKey, clientOrderId, expectedVersion, now);
+        int updated = longLeg
+            ? mapper.attachLongExecutionOrder(roundId, orderId, idempotencyKey, clientOrderId, round.getVersion(), now)
+            : mapper.attachShortExecutionOrder(roundId, orderId, idempotencyKey, clientOrderId, round.getVersion(), now);
         if (updated != 1) {
             throw new RoundConflictException(roundId);
         }
