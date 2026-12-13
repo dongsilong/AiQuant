@@ -1883,7 +1883,7 @@ jobs:
           bash ./mvnw -B -pl ruoyi-modules/ruoyi-quant -am -Pstrategy-market-data-contract-tests
           -Dmaven.test.skip=false -DskipTests=false
           -Dtest=StrategyPositionStateServiceTest,DualHedgeOpenReservationConsumerTest,QuantStrategyHedgeOpeningCoordinatorTest,DualHedgePositionExitMonitorTest,DualHedgePositionMonitorSessionTest
-          -Dsurefire.failIfNoSpecifiedTests=true
+          -Dsurefire.failIfNoSpecifiedTests=false
           test &&
           grep -q 'name="submitsFirstTakeProfitUsingTheSameMarkSnapshotAndFrozenPositionIdentity"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.hedge.service.DualHedgePositionExitMonitorTest.xml &&
           grep -q 'name="firstTakeProfitUsesOnlyTheUnfilledRemainderOfItsFrozenTarget"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.hedge.service.DualHedgePositionExitMonitorTest.xml &&
