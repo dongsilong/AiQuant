@@ -39,7 +39,7 @@ public class QuantStrategyHedgeRoundService {
     private static final Map<String, Set<String>> TRANSITIONS = Map.of(
         "SIGNAL_READY", Set.of("OPENING", "ABORTED"),
         "OPENING", Set.of("DEGRADED"),
-        "DEGRADED", Set.of("OPEN", "CLOSING"),
+        "DEGRADED", Set.of("OPEN", "CLOSING", "ABORTED"),
         "OPEN", Set.of("CLOSING", "DEGRADED"),
         "CLOSING", Set.of("CLOSED", "DEGRADED"),
         "CLOSED", Set.of(),
@@ -164,6 +164,25 @@ public class QuantStrategyHedgeRoundService {
         if (mapper.beginOpeningDispatch(roundId, expectedVersion, LocalDateTime.now()) != 1) {
             throw new RoundConflictException(roundId);
         }
+    }
+
+    /**
+     * 两条腿都在派发前被确定标记 FAILED，且没有交易所订单或持仓身份时结束失败轮次。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public boolean abortFailedOpening(Long roundId) {
+        if (roundId == null) {
+            return false;
+        }
+        QuantStrategyHedgeRound round = mapper.findByIdForUpdate(roundId);
+        if (round == null || !"DEGRADED".equals(round.getStatus())
+            || !"FAILED".equals(round.getLongLegStatus()) || !"FAILED".equals(round.getShortLegStatus())
+            || round.getLongOrderId() != null || round.getShortOrderId() != null
+            || round.getLongPositionId() != null || round.getShortPositionId() != null
+            || round.getVersion() == null) {
+            return false;
+        }
+        return mapper.abortFailedOpening(roundId, round.getVersion(), LocalDateTime.now()) == 1;
     }
 
     @Transactional(rollbackFor = Exception.class)
