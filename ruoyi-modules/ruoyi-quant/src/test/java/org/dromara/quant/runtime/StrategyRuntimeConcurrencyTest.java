@@ -62,7 +62,19 @@ class StrategyRuntimeConcurrencyTest {
             var context = new StrategyContext("BTCUSDT", "LONG", BigDecimal.ZERO, new BigDecimal("100"), BigDecimal.ONE,
                 Instant.now(), false, Instant.now(), BigDecimal.ZERO, BigDecimal.ZERO);
 
-            ReflectionTestUtils.invokeMethod(f.service(), "evaluateEntry", f.runtime(), context, null, null);
+            var evaluation = new java.util.concurrent.FutureTask<Void>(() -> {
+                var evaluation = new java.util.concurrent.FutureTask<Void>(() -> {
+                var evaluation = new java.util.concurrent.FutureTask<Void>(() -> {
+                ReflectionTestUtils.invokeMethod(f.service(), "evaluateEntry", f.runtime(), context, null, null);
+                return null;
+            });
+            Thread.ofVirtual().start(evaluation);
+                return null;
+            });
+            Thread.ofVirtual().start(evaluation);
+                return null;
+            });
+            Thread.ofVirtual().start(evaluation);
             assertTrue(claimEntered.await(3, java.util.concurrent.TimeUnit.SECONDS), "开仓准入应进入数据库认领阶段");
 
             var monitorMutation = new java.util.concurrent.FutureTask<Void>(() -> {
@@ -78,6 +90,7 @@ class StrategyRuntimeConcurrencyTest {
             assertDoesNotThrow(() -> monitorMutation.get(1, java.util.concurrent.TimeUnit.SECONDS),
                 "数据库准入阻塞期间不应持有 Runtime monitor");
             releaseClaim.countDown();
+            evaluation.get(3, java.util.concurrent.TimeUnit.SECONDS);
             verify(guard, timeout(3000)).release(any(), any(), any(), any());
             verify(execution, never()).openByRuntime(any(), any(), any(), any(), any(), any(), any(), any(), anyInt(), any(), any(), any());
             assertNull(state.getPendingAction());
@@ -151,6 +164,7 @@ class StrategyRuntimeConcurrencyTest {
             assertDoesNotThrow(() -> monitorMutation.get(1, java.util.concurrent.TimeUnit.SECONDS),
                 "执行幂等记录查询阻塞期间不应持有 Runtime monitor");
             releaseLookup.countDown();
+            evaluation.get(3, java.util.concurrent.TimeUnit.SECONDS);
             verify(guard, timeout(3000)).release(any(), any(), any(), any());
             verify(execution, never()).openByRuntime(any(), any(), any(), any(), any(), any(), any(), any(), anyInt(), any(), any(), any());
             assertNull(state.getPendingAction());
@@ -235,6 +249,7 @@ class StrategyRuntimeConcurrencyTest {
             assertEquals(1L, closeDone.getCount(), "shutdown must wait for the in-flight entry dispatch");
             releaseLookup.countDown();
 
+            evaluation.get(3, java.util.concurrent.TimeUnit.SECONDS);
             assertTrue(closeDone.await(3, java.util.concurrent.TimeUnit.SECONDS), "shutdown should finish after admission exits");
             assertNull(closeFailure.get());
             verify(guard, timeout(3000)).release(any(), any(), any(), any());
