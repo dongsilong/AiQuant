@@ -143,6 +143,7 @@ public class QuantStrategyHedgePositionLinkService {
         }
 
         BigDecimal firstTakeProfitTarget = state.getFirstTakeProfitTargetQty();
+        boolean firstTakeProfitTargetInitialized = false;
         if (firstTakeProfitTarget == null) {
             QuantSymbol symbolRule = symbolMapper.selectOne(new LambdaQueryWrapper<QuantSymbol>()
                 .eq(QuantSymbol::getSymbol, round.getSymbol().toUpperCase(Locale.ROOT)));
@@ -156,6 +157,7 @@ public class QuantStrategyHedgePositionLinkService {
                 throw new PositionLinkConflictException(roundId, legKey, "初始持仓数量按市价步进规范化后无法形成有效首次止盈数量");
             }
             state.setFirstTakeProfitTargetQty(firstTakeProfitTarget);
+            firstTakeProfitTargetInitialized = true;
         } else if (firstTakeProfitTarget.signum() <= 0
             || firstTakeProfitTarget.compareTo(allocatedQuantity) > 0) {
             throw new PositionLinkConflictException(roundId, legKey, "已冻结首次止盈目标数量与初始成交数量冲突");
@@ -164,11 +166,12 @@ public class QuantStrategyHedgePositionLinkService {
         if (openPending) {
             state = positionStateService.confirmHedgeLegOpen(state, legKey, idempotencyKey, clientOrderId,
                 orderId, position.getId(), allocatedQuantity, position.getEntryPrice());
-        } else if (state.getFirstTakeProfitTargetQty() == null) {
+        } else if (firstTakeProfitTargetInitialized) {
             positionStateService.save(state);
-        } else if (!position.getId().equals(state.getPositionId())
+        }
+        if (!openPending && (!position.getId().equals(state.getPositionId())
             || state.getPositionQty().compareTo(allocatedQuantity) != 0
-            || state.getEntryPrice() == null || state.getEntryPrice().compareTo(position.getEntryPrice()) != 0) {
+            || state.getEntryPrice() == null || state.getEntryPrice().compareTo(position.getEntryPrice()) != 0)) {
             throw new PositionLinkConflictException(roundId, legKey, "已确认策略持仓与账户持仓快照不一致");
         }
 
