@@ -266,6 +266,14 @@ public class TradeExecutionApplicationService {
     public ExecutionResult openReservedByRuntime(QuantExecutionRecord reservation, String positionSide, String claimToken,
                                                  BigDecimal price, int leverage, String marginMode,
                                                  Long credentialRuntimeVersion, Long computeEpoch, java.time.Instant eventTime) {
+        return openReservedByRuntime(reservation, positionSide, claimToken, price, leverage, marginMode,
+            credentialRuntimeVersion, computeEpoch, eventTime, null);
+    }
+
+    public ExecutionResult openReservedByRuntime(QuantExecutionRecord reservation, String positionSide, String claimToken,
+                                                 BigDecimal price, int leverage, String marginMode,
+                                                 Long credentialRuntimeVersion, Long computeEpoch, java.time.Instant eventTime,
+                                                 OpenPositionCommand.ExecutionRuleSnapshot executionRuleSnapshot) {
         if (reservation == null || reservation.getId() == null || reservation.getCredentialId() == null
             || reservation.getStrategyId() == null || reservation.getStrategyInstanceId() == null
             || reservation.getSymbol() == null || reservation.getTargetQuantity() == null
@@ -291,7 +299,7 @@ public class TradeExecutionApplicationService {
             reservation.getIdempotencyKey(), credential.getRunMode(), symbolRule(symbolEntity),
             leverage, marginMode, safety(credential, risk, true), reservation.getTargetQuantity().multiply(price),
             eventTime == null ? null : eventTime.plusMillis(Math.max(1, properties.getMarket().getMaxEventAgeMillis())),
-            eventTime, credentialRuntimeVersion, computeEpoch);
+            eventTime, credentialRuntimeVersion, computeEpoch, executionRuleSnapshot);
         return executionPort.openReserved(command, reservation, claimToken);
     }
 
