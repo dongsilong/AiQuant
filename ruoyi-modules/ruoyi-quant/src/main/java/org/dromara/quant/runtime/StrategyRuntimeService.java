@@ -4582,7 +4582,8 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         StrategyContext display = effectiveDisplayContext == null ? null : effectiveDisplayContext.context();
         Instant displayReceivedAt = effectiveDisplayContext == null ? null : effectiveDisplayContext.receivedAt();
         StrategyMarketTelemetry displayEvaluation = display == null ? null
-            : runtime.plugin.evaluateMarketTelemetry(display, runtime.params);
+            : effectiveDisplayContext == slopeContext ? evaluation
+                : runtime.plugin.evaluateMarketTelemetry(display, runtime.params);
         long displayFreshForMillis = remainingEventFreshnessMillis(
             display == null ? null : display.eventTime(), displayReceivedAt, now, exchangeNow, maxEventAgeMillis);
         boolean displayReady = displayEvaluation != null && displayFreshForMillis > 0;
