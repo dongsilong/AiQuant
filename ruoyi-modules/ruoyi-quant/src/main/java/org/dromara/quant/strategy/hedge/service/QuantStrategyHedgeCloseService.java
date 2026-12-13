@@ -1,6 +1,8 @@
 package org.dromara.quant.strategy.hedge.service;
 
 import lombok.RequiredArgsConstructor;
+import org.dromara.quant.execution.ExecutionRecordService;
+import org.dromara.quant.execution.domain.QuantExecutionRecord;
 import org.dromara.quant.runtime.service.StrategyPositionStateService;
 import org.dromara.quant.strategy.hedge.domain.QuantStrategyHedgeRound;
 import org.dromara.quant.strategy.hedge.mapper.QuantStrategyHedgeRoundMapper;
@@ -19,6 +21,31 @@ public class QuantStrategyHedgeCloseService {
 
     private final QuantStrategyHedgeRoundMapper roundMapper;
     private final StrategyPositionStateService positionStateService;
+    private final ExecutionRecordService executionRecordService;
+
+    private void ensureExecutionReservation(QuantStrategyHedgeRound round, Long positionId,
+                                            String positionCycleKey, BigDecimal targetQuantity,
+                                            String idempotencyKey, String clientOrderId) {
+        QuantExecutionRecord reservation = executionRecordService.tryCreateReservedHedgeClose(
+            round.getCredentialId(), round.getStrategyId(), round.getInstanceId(), round.getSymbol(),
+            targetQuantity, idempotencyKey, clientOrderId, positionId, positionCycleKey);
+        if (reservation == null) {
+            reservation = executionRecordService.findForUpdate(round.getCredentialId(), idempotencyKey);
+        }
+        if (reservation == null
+            || !round.getStrategyId().equals(reservation.getStrategyId())
+            || !round.getInstanceId().equals(reservation.getStrategyInstanceId())
+            || !round.getSymbol().equalsIgnoreCase(reservation.getSymbol())
+            || !"CLOSE".equalsIgnoreCase(reservation.getOperationType())
+            || !positionId.equals(reservation.getPositionId())
+            || !positionCycleKey.equals(reservation.getPositionCycleKey())
+            || targetQuantity.compareTo(reservation.getTargetQuantity()) != 0
+            || !clientOrderId.equals(reservation.getClientOrderId())
+            || !idempotencyKey.equals(reservation.getIdempotencyKey())
+            || "FAILED".equalsIgnoreCase(reservation.getExecutionStatus())) {
+            throw new IllegalStateException("双向平仓执行账本与持仓腿意图不匹配");
+        }
+    }
 
     @Transactional(rollbackFor = Exception.class)
     public QuantStrategyHedgeRound beginLegClose(Long roundId, String legKey, Long positionId, String positionCycleKey,
@@ -45,6 +72,7 @@ public class QuantStrategyHedgeCloseService {
 
         QuantStrategyHedgeRound round = roundMapper.findByIdForUpdate(roundId);
         if (round == null || round.getVersion() == null || round.getInstanceId() == null
+            || round.getCredentialId() == null || round.getStrategyId() == null || round.getSymbol() == null
             || !("OPEN".equals(round.getStatus()) || "CLOSING".equals(round.getStatus()))) {
             throw new QuantStrategyHedgeRoundService.RoundConflictException(roundId);
         }
@@ -60,6 +88,7 @@ public class QuantStrategyHedgeCloseService {
             if (!"CLOSING".equals(round.getStatus())) {
                 throw new QuantStrategyHedgeRoundService.RoundConflictException(roundId);
             }
+            ensureExecutionReservation(round, positionId, positionCycleKey, targetQuantity, idempotencyKey, clientOrderId);
             positionStateService.reserveHedgeLegClose(round.getInstanceId(), legKey, positionId, positionCycleKey,
                 targetQuantity, idempotencyKey, clientOrderId, pendingAction);
             return round;
@@ -67,6 +96,7 @@ public class QuantStrategyHedgeCloseService {
         if (!"OPEN".equals(legStatus)) {
             throw new IllegalStateException("当前持仓腿状态不允许发起平仓: " + legStatus);
         }
+        ensureExecutionReservation(round, positionId, positionCycleKey, targetQuantity, idempotencyKey, clientOrderId);
         positionStateService.reserveHedgeLegClose(round.getInstanceId(), legKey, positionId, positionCycleKey,
             targetQuantity, idempotencyKey, clientOrderId, pendingAction);
 
