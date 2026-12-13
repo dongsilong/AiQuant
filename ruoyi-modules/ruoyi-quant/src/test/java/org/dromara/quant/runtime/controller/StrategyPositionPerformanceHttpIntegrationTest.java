@@ -144,7 +144,7 @@ class StrategyPositionPerformanceHttpIntegrationTest {
         when(credentialMapper.selectById(CREDENTIAL_ID)).thenReturn(credential);
 
         HttpResponse<String> response = send(createToken(Set.of()), CLIENT_ID);
-        assertEquals(403, response.statusCode());
+        assertTrue(response.body().contains("没有访问权限"), response.body());
     }
 
     @Test
