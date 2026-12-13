@@ -4816,7 +4816,7 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             positionId = runtime.position.getId();
             if (!forceHardStop) {
                 Map<String, Object> params = new HashMap<>(frozenParams(runtime));
-                snapshot = new ProtectionExitSnapshot(runtime.plugin, runtime.state, runtime.position.getQuantity(),
+                snapshot = new ProtectionExitSnapshot(runtime.plugin, runtime.position.getQuantity(),
                     cycle, runtime.protectionRule, java.util.Collections.unmodifiableMap(params),
                     resolveHardStopRatio(runtime), runtime.state.getStopLossPrice(),
                     runtime.state.getFrozenSymbolStopLossRatio(), runtime.plugin.requiresInitialTakeProfitQuantity(),
@@ -4832,7 +4832,8 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             if (runtime.closed || runtime.state != stateSnapshot
                 || runtime.position == null || !Objects.equals(runtime.position.getId(), positionId)
                 || !Objects.equals(runtime.state.getPositionCycleKey(), cycle) || runtime.hasPendingAction()
-                || snapshot != null && !Objects.equals(runtime.position.getQuantity(), snapshot.quantity())
+                || snapshot != null && (runtime.plugin != snapshot.plugin()
+                    || !Objects.equals(runtime.position.getQuantity(), snapshot.quantity()))
                 || evaluated.isEmpty() || !runtime.exitCoordinating.compareAndSet(false, true)) {
                 return;
             }
@@ -8590,7 +8591,7 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                                                 boolean protectionDegraded) {
     }
 
-    private record ProtectionExitSnapshot(StrategyPlugin plugin, QuantStrategyPositionState state, BigDecimal quantity,
+    private record ProtectionExitSnapshot(StrategyPlugin plugin, BigDecimal quantity,
                                            String cycleKey, ExchangeGateway.SymbolRule protectionRule,
                                            Map<String, Object> params, BigDecimal hardStopRatio,
                                            BigDecimal stopLossPrice, BigDecimal frozenSymbolStopLossRatio,
