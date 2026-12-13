@@ -26,10 +26,10 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
-@Tag("dev")
 class StrategyPositionProjectionTransactionTest {
 
     @Test
+    @Tag("dev")
     void runtimeProjectionFailureRollsBackCycleInventoryAndFillEvent() throws Exception {
         var fixture = fixture();
         var stateMapper = mock(StrategyPositionRuntimeProjection.class);
@@ -48,6 +48,7 @@ class StrategyPositionProjectionTransactionTest {
     }
 
     @Test
+    @Tag("integration")
     void allocationAndPositionProjectionRollbackTogetherAndRetryExactlyOnce() throws Exception {
         var fixture = fixture();
         fixture.jdbc().update("UPDATE quant_strategy_instance SET fill_projection_status='READY', fill_projection_verified_through=TIMESTAMP '2026-10-18 00:00:00' WHERE id=4");
@@ -100,6 +101,7 @@ class StrategyPositionProjectionTransactionTest {
     }
 
     @Test
+    @Tag("dev")
     void instanceBecomesReadyOnlyAtTheExactCommittedReplayBoundary() throws Exception {
         var fixture = fixture();
         var stateMapper = mock(StrategyPositionRuntimeProjection.class);
@@ -131,6 +133,7 @@ class StrategyPositionProjectionTransactionTest {
     }
 
     @Test
+    @Tag("dev")
     void unattributedExchangeFillBlocksOnlyInstancesAlreadyCreatedForThatSymbol() throws Exception {
         var fixture = fixture();
         fixture.jdbc().update("""
@@ -150,6 +153,7 @@ class StrategyPositionProjectionTransactionTest {
     }
 
     @Test
+    @Tag("dev")
     void attributedFillBlocksSiblingInstancesSharingTheSameAccountSymbol() throws Exception {
         var fixture = fixture();
         fixture.jdbc().update("""
@@ -173,6 +177,7 @@ class StrategyPositionProjectionTransactionTest {
     }
 
     @Test
+    @Tag("dev")
     void siblingBlockingLocksAllEligibleInstancesBeforeUpdatingOnlySiblings() throws Exception {
         var fixture = fixture();
         var mapper = mock(StrategyPositionProjectionMapper.class);
@@ -189,6 +194,7 @@ class StrategyPositionProjectionTransactionTest {
     }
 
     @Test
+    @Tag("dev")
     void liveFillCannotRaceAnInstanceHistoricalRebuild() throws Exception {
         var fixture = fixture();
         var stateMapper = mock(StrategyPositionRuntimeProjection.class);
@@ -205,6 +211,7 @@ class StrategyPositionProjectionTransactionTest {
     }
 
     @Test
+    @Tag("dev")
     void readyInstanceProjectsNewLiveFillWithoutChangingHistoricalCoverageBoundary() throws Exception {
         var fixture = fixture();
         fixture.jdbc().update("""
@@ -229,6 +236,7 @@ class StrategyPositionProjectionTransactionTest {
     }
 
     @Test
+    @Tag("dev")
     void olderReplayCannotMoveVerifiedHistoryBoundaryBackwards() throws Exception {
         var fixture = fixture();
         var stateMapper = mock(StrategyPositionRuntimeProjection.class);
@@ -253,6 +261,7 @@ class StrategyPositionProjectionTransactionTest {
     }
 
     @Test
+    @Tag("dev")
     void replayOfCommittedFillDoesNotApplyInventoryOrRuntimeProjectionTwice() throws Exception {
         var fixture = fixture();
         var stateMapper = mock(StrategyPositionRuntimeProjection.class);
@@ -275,6 +284,7 @@ class StrategyPositionProjectionTransactionTest {
     }
 
     @Test
+    @Tag("dev")
     void instanceCursorOrdersLongAndShortFillsTogether() throws Exception {
         var fixture = fixture();
         var stateMapper = mock(StrategyPositionRuntimeProjection.class);
@@ -302,6 +312,7 @@ class StrategyPositionProjectionTransactionTest {
     }
 
     @Test
+    @Tag("dev")
     void newCycleCanUseDifferentCommissionAssetAfterPreviousCycleCloses() throws Exception {
         var fixture = fixture();
         var stateMapper = mock(StrategyPositionRuntimeProjection.class);
@@ -345,6 +356,7 @@ class StrategyPositionProjectionTransactionTest {
     }
 
     @Test
+    @Tag("dev")
     void sameOpenCycleStillRejectsMixedCommissionAssets() throws Exception {
         var fixture = fixture();
         var stateMapper = mock(StrategyPositionRuntimeProjection.class);
@@ -373,6 +385,7 @@ class StrategyPositionProjectionTransactionTest {
     }
 
     @Test
+    @Tag("dev")
     void historicalReplayAcrossMultipleCyclesSynchronizesRuntimeOnlyAfterLatestCycle() throws Exception {
         var fixture = fixture();
         fixture.jdbc().update("""
