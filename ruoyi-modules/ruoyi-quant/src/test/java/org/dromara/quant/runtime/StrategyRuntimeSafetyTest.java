@@ -4194,7 +4194,8 @@ class StrategyRuntimeSafetyTest {
             ReflectionTestUtils.invokeMethod(f.service, "markProtectionDegraded", f.runtime, "test", new IllegalStateException("timeout"));
             var ownership = mock(org.dromara.quant.runtime.coordination.mapper.StrategyCloseOwnershipMapper.class);
             var guard = new org.dromara.quant.runtime.coordination.StrategyCloseOwnershipGuard(ownership);
-            when(ownership.pendingOwnedExit(any(), any(), any(), any())).thenAnswer(call -> Map.of("status", state.getStatus(), "direction", state.getDirection(),
+            when(ownership.pendingOwnedExit(anyLong(), anyLong(), anyLong(), anyString(),
+                nullable(Long.class), nullable(String.class))).thenAnswer(call -> Map.of("status", state.getStatus(), "direction", state.getDirection(),
                 "position_qty", state.getPositionQty(), "pending_action", state.getPendingAction(), "pending_idempotency_key", state.getPendingIdempotencyKey(),
                 "unsafe_recovery", state.getUnsafeRecovery()));
             var execution = (org.dromara.quant.execution.TradeExecutionApplicationService) ReflectionTestUtils.getField(f.service, "executionService");
@@ -4210,7 +4211,7 @@ class StrategyRuntimeSafetyTest {
             var sequence = inOrder(f.protection, execution);
             sequence.verify(f.protection).prepareLocalExit(any(), any(), anyString());
             sequence.verify(execution).closeByRuntime(any(), any(), any(), any(), any(), any(), any(), any());
-            verify(ownership).pendingOwnedExit(1L, 3L, 2L, "BTCUSDT");
+            verify(ownership).pendingOwnedExit(1L, 3L, 2L, "BTCUSDT", null, null);
         } finally {
             f.service.destroy();
         }
