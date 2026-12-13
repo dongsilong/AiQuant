@@ -60,7 +60,7 @@ public class DualHedgeOpenReservationConsumer {
             throw new IllegalStateException("双向开仓轮次与实例上下文不匹配");
         }
         boolean reserve = "SIGNAL_READY".equals(round.getStatus());
-        if (!reserve && !"OPENING".equals(round.getStatus())) {
+        if (!reserve && !Set.of("OPENING", "DEGRADED").contains(round.getStatus())) {
             return;
         }
         if (reserve && (!"NOT_STARTED".equals(round.getLongLegStatus())
@@ -70,8 +70,22 @@ public class DualHedgeOpenReservationConsumer {
 
         context.requireCurrentEntryLease();
         long computeEpoch = context.requireCurrentComputeEpoch();
-        QuantCredential credential = requireDispatchCredential(round, expectedCredentialRuntimeVersion);
         FrozenExecutionSnapshot frozen = readFrozenSnapshot(round);
+        if (frozen.computeEpoch() == null || frozen.computeEpoch() != computeEpoch) {
+            if (reserve) {
+                roundService.transition(round.getId(), "SIGNAL_READY", "ABORTED", round.getVersion());
+            } else {
+                openingCoordinator.abandonUnsentOpenForStaleComputeEpoch(
+                    round.getId(), "LONG", frozen.computeEpoch(), computeEpoch);
+                openingCoordinator.abandonUnsentOpenForStaleComputeEpoch(
+                    round.getId(), "SHORT", frozen.computeEpoch(), computeEpoch);
+                openingCoordinator.abortFailedOpening(round.getId());
+            }
+            log.warn("双向开仓轮次的原始 COMPUTE epoch 已失效，未发送的 RESERVED 腿已停止派发 instanceId={} roundId={} frozenEpoch={} currentEpoch={}",
+                round.getInstanceId(), round.getId(), frozen.computeEpoch(), computeEpoch);
+            return;
+        }
+        QuantCredential credential = requireDispatchCredential(round, expectedCredentialRuntimeVersion);
         if (round.getReferencePrice() == null || round.getReferencePrice().signum() <= 0
             || round.getLeverage() == null || round.getLeverage() <= 0
             || round.getSignalEventTime() == null
@@ -288,6 +302,8 @@ public class DualHedgeOpenReservationConsumer {
             }
             String marginMode = Objects.toString(snapshot.get("marginMode"), "");
             BigDecimal quantity = decimal(snapshot.get("quantityPerLeg"));
+            Long computeEpoch = snapshot.get("computeEpoch") == null
+                ? null : decimal(snapshot.get("computeEpoch")).longValueExact();
             OpenPositionCommand.ExecutionRuleSnapshot rule = new OpenPositionCommand.ExecutionRuleSnapshot(
                 decimal(snapshot.get("marketQuantityStep")), decimal(snapshot.get("marketMinQuantity")),
                 decimal(snapshot.get("marketMaxQuantity")), decimal(snapshot.get("minNotional")));
@@ -296,7 +312,10 @@ public class DualHedgeOpenReservationConsumer {
                 || rule.minNotional() == null || rule.minNotional().signum() <= 0) {
                 throw new IllegalStateException("双向开仓冻结执行规则或数量无效");
             }
-            return new FrozenExecutionSnapshot(marginMode, quantity, rule);
+            if (computeEpoch != null && computeEpoch <= 0) {
+                throw new IllegalStateException("双向开仓冻结 COMPUTE epoch 无效");
+            }
+            return new FrozenExecutionSnapshot(marginMode, quantity, rule, computeEpoch);
         } catch (Exception ex) {
             throw new IllegalStateException("双向开仓参数快照读取失败", ex);
         }
@@ -314,6 +333,6 @@ public class DualHedgeOpenReservationConsumer {
 
 
     private record FrozenExecutionSnapshot(String marginMode, BigDecimal quantityPerLeg,
-                                           OpenPositionCommand.ExecutionRuleSnapshot rule) {
+                                           OpenPositionCommand.ExecutionRuleSnapshot rule, Long computeEpoch) {
     }
 }
