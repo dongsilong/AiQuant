@@ -74,13 +74,25 @@ public class StrategyRuntimeExtensionCoordinator {
             && existing.instanceId().equals(instance.getId())
             && (!java.util.Objects.equals(context.credentialId(), instance.getCredentialId())
                 || !java.util.Objects.equals(context.strategySymbolId(), instance.getStrategySymbolId())));
+        boolean existingContext = instanceContexts.containsKey(key);
         StrategyRuntimeInstanceContext context = instanceContexts.computeIfAbsent(key,
             ignored -> new StrategyRuntimeInstanceContext(instance.getId(), instance.getCredentialId(), instance.getStrategySymbolId()));
         try {
             boolean accepted = extension.ensureRuntime(instance, strategy, params, admission, context);
-            if (accepted && admission != null && admission.allowNewEntries() && !context.canOpenEntries()) {
-                throw new IllegalStateException("独立策略扩展接管开仓实例时必须注册有效的 COMPUTE 租约 instanceId="
-                    + instance.getId());
+            if (accepted && admission.allowNewEntries() && !context.canOpenEntries()) {
+                if (!existingContext) {
+                    throw new IllegalStateException("独立策略扩展首次接管开仓实例时必须注册有效的 COMPUTE 租约 instanceId="
+                        + instance.getId());
+                }
+                // 已有上下文可能仍持有未平仓腿、保护单或恢复资源；租约失效只关闭开仓能力，不得清理持仓管理资源。
+                try {
+                    extension.onComputeLeaseLost(instance.getId());
+                } catch (RuntimeException ex) {
+                    log.error("通知独立策略进入禁止新开仓模式失败 instanceId={} pluginCode={}",
+                        instance.getId(), extension.descriptor().code(), ex);
+                }
+                log.warn("独立策略已有Runtime缺少有效COMPUTE租约，保留持仓管理上下文并禁止新开仓 instanceId={} pluginCode={}",
+                    instance.getId(), extension.descriptor().code());
             }
             if (!accepted) {
                 cleanupRejectedStart(extension, instance.getId(), key, context, null);
