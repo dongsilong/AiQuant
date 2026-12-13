@@ -191,6 +191,8 @@
                                 <testInclude>**/DualHedgeRuntimeAdmissionFactsServiceTest.java</testInclude>
                                 <testInclude>**/DualHedgeSlopeSignalEvaluatorTest.java</testInclude>
                                 <testInclude>**/DualHedgeStrategyPluginContractTest.java</testInclude>
+                                <testInclude>**/DualHedgePositionExitMonitorTest.java</testInclude>
+                                <testInclude>**/DualHedgePositionMonitorSessionTest.java</testInclude>
                                 <testInclude>**/MarketStreamHubIsolationTest.java</testInclude>
                                 <testInclude>**/AccountBalanceCacheTest.java</testInclude>
                                 <testInclude>**/OpenCapacityServiceTest.java</testInclude>
