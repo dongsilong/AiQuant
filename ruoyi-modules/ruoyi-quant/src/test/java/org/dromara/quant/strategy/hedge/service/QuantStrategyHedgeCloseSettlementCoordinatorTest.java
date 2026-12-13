@@ -71,6 +71,6 @@ class QuantStrategyHedgeCloseSettlementCoordinatorTest {
     private QuantStrategyHedgeCloseFactVerifier.VerifiedCloseFacts facts(String legKey, BigDecimal remaining) {
         return new QuantStrategyHedgeCloseFactVerifier.VerifiedCloseFacts(
             7L, 30L, legKey, 101L, "cycle-a", "close-key", "client-close", 12,
-            500L, new BigDecimal("10").subtract(remaining), remaining);
+            500L, new BigDecimal("10").subtract(remaining), remaining, "CLOSE");
     }
 }

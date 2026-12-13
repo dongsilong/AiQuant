@@ -234,7 +234,7 @@ class StrategyPositionStateServiceTest {
         state.setVersion(4);
         when(mapper.selectOne(any())).thenReturn(state);
         when(mapper.reserveHedgeLegClose(eq(1L), eq(2L), eq("SHORT"), eq(77L), eq("short-cycle"), eq(4),
-            eq("close-short"), eq("client-short"), eq(new BigDecimal("0.5")), any())).thenReturn(1);
+            eq("close-short"), eq("client-short"), eq(new BigDecimal("0.5")), eq("CLOSE"), any())).thenReturn(1);
 
         var reserved = service.reserveHedgeLegClose(2L, "SHORT", 77L, "short-cycle", new BigDecimal("0.5"),
             "close-short", "client-short");
@@ -247,7 +247,7 @@ class StrategyPositionStateServiceTest {
         assertSame(state, service.reserveHedgeLegClose(2L, "SHORT", 77L, "short-cycle", new BigDecimal("0.5"),
             "close-short", "client-short"));
         verify(mapper, times(2)).selectOne(any());
-        verify(mapper, times(1)).reserveHedgeLegClose(any(), any(), any(), any(), any(), any(), any(), any(), any(), any());
+        verify(mapper, times(1)).reserveHedgeLegClose(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any());
     }
 
     @Test
@@ -262,7 +262,7 @@ class StrategyPositionStateServiceTest {
 
         org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
             () -> service.reserveHedgeLegClose(2L, "LONG", 77L, "long-cycle", BigDecimal.ONE, "different-close", "different-client"));
-        verify(mapper, never()).reserveHedgeLegClose(any(), any(), any(), any(), any(), any(), any(), any(), any(), any());
+        verify(mapper, never()).reserveHedgeLegClose(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any());
     }
 
     @Test
@@ -427,7 +427,7 @@ class StrategyPositionStateServiceTest {
         state.setVersion(8);
         when(mapper.selectOne(any())).thenReturn(state);
         when(mapper.settleConfirmedHedgeLegClose(eq(1L), eq(2L), eq("LONG"), eq(77L), eq("long-cycle"),
-            eq(8), eq("close-long"), eq("client-long"), eq(new BigDecimal("6")), any())).thenReturn(1);
+            eq(8), eq("close-long"), eq("client-long"), eq(new BigDecimal("6")), eq("CLOSE"), eq(BigDecimal.ZERO), eq(false), any())).thenReturn(1);
 
         var settled = service.settleConfirmedHedgeLegClose(2L, "LONG", 77L, "long-cycle",
             "close-long", "client-long", new BigDecimal("6"));
@@ -453,7 +453,7 @@ class StrategyPositionStateServiceTest {
         state.setVersion(2);
         when(mapper.selectOne(any())).thenReturn(state);
         when(mapper.settleConfirmedHedgeLegClose(eq(1L), eq(2L), eq("SHORT"), eq(78L), eq("short-cycle"),
-            eq(2), eq("close-short"), eq("client-short"), eq(BigDecimal.ZERO), any())).thenReturn(1);
+            eq(2), eq("close-short"), eq("client-short"), eq(BigDecimal.ZERO), eq("CLOSE"), eq(BigDecimal.ZERO), eq(false), any())).thenReturn(1);
 
         service.settleConfirmedHedgeLegClose(2L, "SHORT", 78L, "short-cycle",
             "close-short", "client-short", BigDecimal.ZERO);
@@ -483,7 +483,7 @@ class StrategyPositionStateServiceTest {
         org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
             () -> service.settleConfirmedHedgeLegClose(2L, "LONG", 77L, "long-cycle",
                 "close-long", "client-long", new BigDecimal("2")));
-        verify(mapper, never()).settleConfirmedHedgeLegClose(any(), any(), any(), any(), any(), any(), any(), any(), any(), any());
+        verify(mapper, never()).settleConfirmedHedgeLegClose(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any());
     }
 
     @Test
