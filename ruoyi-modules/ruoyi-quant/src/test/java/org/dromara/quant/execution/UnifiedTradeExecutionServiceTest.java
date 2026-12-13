@@ -20,6 +20,22 @@ import static org.mockito.Mockito.*;
 @Tag("dev")
 class UnifiedTradeExecutionServiceTest {
     @Test
+    void frozenDualHedgeExecutionRulesRejectMarketRuleDrift() {
+        var snapshot = new OpenPositionCommand.ExecutionRuleSnapshot(
+            new BigDecimal("0.001"), new BigDecimal("0.01"), new BigDecimal("100"), new BigDecimal("5"));
+        var matching = new ExchangeGateway.SymbolRule("BTCUSDT", "USDT", 2, 3,
+            new BigDecimal("0.01"), new BigDecimal("0.001"), new BigDecimal("0.001"),
+            BigDecimal.ZERO, new BigDecimal("100"), new BigDecimal("5"), "TRADING",
+            BigDecimal.ZERO, BigDecimal.ZERO, new BigDecimal("0.01"), new BigDecimal("0.01"));
+        var changedStep = new ExchangeGateway.SymbolRule("BTCUSDT", "USDT", 2, 3,
+            new BigDecimal("0.01"), new BigDecimal("0.001"), new BigDecimal("0.01"),
+            BigDecimal.ZERO, new BigDecimal("100"), new BigDecimal("5"), "TRADING",
+            BigDecimal.ZERO, BigDecimal.ZERO, new BigDecimal("0.01"), new BigDecimal("0.01"));
+
+        assertTrue(snapshot.matches(matching));
+        assertFalse(snapshot.matches(changedStep));
+    }
+    @Test
     void openReservedRejectsClaimTokenMismatchBeforeExecution() {
         var gateway = mock(ExchangeGateway.class);
         var service = new UnifiedTradeExecutionService(gateway, mock(LiveTradingGate.class), mock(ExecutionRecordService.class),
