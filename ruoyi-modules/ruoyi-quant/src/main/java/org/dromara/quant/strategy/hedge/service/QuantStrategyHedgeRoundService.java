@@ -195,6 +195,25 @@ public class QuantStrategyHedgeRoundService {
         }
     }
 
+    /** 按轮次腿的精确幂等身份保存统一执行账本返回的交易所订单主键。 */
+    @Transactional(rollbackFor = Exception.class)
+    public void attachExecutionOrder(Long roundId, String legKey, Long orderId,
+                                     String idempotencyKey, String clientOrderId, Integer expectedVersion) {
+        if (roundId == null || orderId == null || orderId <= 0 || expectedVersion == null || expectedVersion < 0
+            || idempotencyKey == null || idempotencyKey.isBlank()
+            || clientOrderId == null || clientOrderId.isBlank()
+            || !("LONG".equals(legKey) || "SHORT".equals(legKey))) {
+            throw new IllegalArgumentException("双向开仓交易所订单关联身份无效");
+        }
+        LocalDateTime now = LocalDateTime.now();
+        int updated = "LONG".equals(legKey)
+            ? mapper.attachLongExecutionOrder(roundId, orderId, idempotencyKey, clientOrderId, expectedVersion, now)
+            : mapper.attachShortExecutionOrder(roundId, orderId, idempotencyKey, clientOrderId, expectedVersion, now);
+        if (updated != 1) {
+            throw new RoundConflictException(roundId);
+        }
+    }
+
     @Transactional(rollbackFor = Exception.class)
     public void updateLegStatus(Long roundId, String legKey, String legStatus, Integer expectedVersion) {
         if (roundId == null || expectedVersion == null || !LEG_STATUSES.contains(legStatus)
