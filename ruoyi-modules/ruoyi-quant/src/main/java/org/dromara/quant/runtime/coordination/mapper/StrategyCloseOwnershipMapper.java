@@ -13,6 +13,6 @@ public interface StrategyCloseOwnershipMapper {
 
     Map<String, Object> pendingOwnedExit(@Param("instanceId") Long instanceId, @Param("credentialId") Long credentialId,
                                          @Param("strategyId") Long strategyId, @Param("symbol") String symbol,
-                                         @Param("legKey") String legKey, @Param("positionId") Long positionId,
+                                         @Param("positionId") Long positionId,
                                          @Param("positionCycleKey") String positionCycleKey);
 }
