@@ -31,7 +31,7 @@ class DualHedgePositionExitMonitorTest {
         QuantStrategyHedgeRound round = openRound();
         when(rounds.findUnfinishedByInstance(7L)).thenReturn(List.of(round));
 
-        monitor.onMarketSnapshot(7L, snapshot("106"));
+        monitor.onMarketSnapshot(7L, 8L, 9L, "BTCUSDT", snapshot("106"));
 
         verify(closes).beginLegClose(eq(41L), eq("LONG"), eq(31L), eq("cycle-long"),
             eq(new BigDecimal("0.5")), anyString(), anyString(), eq("FIRST_TAKE_PROFIT"));
@@ -58,7 +58,7 @@ class DualHedgePositionExitMonitorTest {
         QuantStrategyPositionState state = openLong();
         when(positions.findByInstance(7L, "LONG")).thenReturn(state);
 
-        monitor.onMarketSnapshot(7L, new DualHedgeSlopeSignalEvaluator.MarketSnapshot(
+        monitor.onMarketSnapshot(7L, 8L, 9L, "BTCUSDT", new DualHedgeSlopeSignalEvaluator.MarketSnapshot(
             "BTCUSDT", "15m", Instant.parse("2026-12-13T00:00:00Z"),
             new BigDecimal("100"), new BigDecimal("106"),
             Instant.parse("2026-12-13T00:01:00Z"), Instant.parse("2026-12-13T00:01:01Z"), true, false));
@@ -88,6 +88,9 @@ class DualHedgePositionExitMonitorTest {
         QuantStrategyHedgeRound round = new QuantStrategyHedgeRound();
         round.setId(41L);
         round.setInstanceId(7L);
+        round.setStrategyId(8L);
+        round.setCredentialId(9L);
+        round.setSymbol("BTCUSDT");
         round.setStatus("OPEN");
         round.setLongLegStatus("OPEN");
         round.setLongPositionId(31L);
