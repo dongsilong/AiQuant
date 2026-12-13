@@ -55,7 +55,8 @@ import static org.mockito.Mockito.when;
         "sa-token.token-name=Authorization",
         "sa-token.token-prefix=Bearer",
         "sa-token.jwt-secret-key=AiQuant-test-only-jwt-secret-key-2026-12-13",
-        "security.excludes=/error"
+        "security.excludes=/error",
+        "mybatis-plus.mapperPackage=org.dromara.quant.runtime.controller.testmapper"
     }
 )
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
