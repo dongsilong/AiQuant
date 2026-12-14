@@ -1918,9 +1918,15 @@ jobs:
           test &&
           bash ./mvnw -B -pl ruoyi-modules/ruoyi-quant -am -Pstrategy-market-data-contract-tests
           -Dmaven.test.skip=false -DskipTests=false
-          -Dtest=org.dromara.quant.strategy.service.StrategyInstanceServiceTest,org.dromara.quant.runtime.StrategyRuntimeServiceDeletionGuardTest,StrategyPositionStateServiceTest,DualHedgeOpenReservationConsumerTest,QuantStrategyHedgeOpeningCoordinatorTest,DualHedgePositionExitMonitorTest,DualHedgePositionMonitorSessionTest,DualHedgeStrategyRuntimePluginTest,StrategyRuntimeLeaseMySqlIntegrationTest
+          -Dtest=org.dromara.quant.strategy.service.StrategyInstanceServiceTest,org.dromara.quant.strategy.service.QuantStrategyServiceDeleteTest,org.dromara.quant.runtime.StrategyRuntimeServiceDeletionGuardTest,StrategyPositionStateServiceTest,DualHedgeOpenReservationConsumerTest,QuantStrategyHedgeOpeningCoordinatorTest,DualHedgePositionExitMonitorTest,DualHedgePositionMonitorSessionTest,DualHedgeStrategyRuntimePluginTest,StrategyRuntimeLeaseMySqlIntegrationTest
           -Dsurefire.failIfNoSpecifiedTests=false
           test &&
+          set -x &&
+          test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.service.QuantStrategyServiceDeleteTest.xml &&
+          grep -q 'name="deletionRejectsRunningStrategyBeforeCheckingOrReleasingItsInstances"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.service.QuantStrategyServiceDeleteTest.xml &&
+          ! grep -q '<skipped' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.service.QuantStrategyServiceDeleteTest.xml &&
+          ! grep -q '<failure' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.service.QuantStrategyServiceDeleteTest.xml &&
+          ! grep -q '<error' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.service.QuantStrategyServiceDeleteTest.xml &&
           test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.dualhedge.DualHedgeStrategyRuntimePluginTest.xml &&
           grep -q 'name="productionRuntimeOwnsPositionMarketSubscriptionUntilInstanceContextCloses"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.dualhedge.DualHedgeStrategyRuntimePluginTest.xml &&
           grep -q 'name="springComponentScanDiscoversProductionDualHedgeRuntimePluginAsIndependentExtension"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.dualhedge.DualHedgeStrategyRuntimePluginTest.xml &&
