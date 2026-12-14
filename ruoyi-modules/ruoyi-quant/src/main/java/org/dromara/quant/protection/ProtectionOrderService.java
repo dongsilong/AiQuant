@@ -2737,13 +2737,12 @@ public class ProtectionOrderService {
                     continue;
                 }
                 replaced++;
-    
+                log.warn("系统整仓止损已按交易所剩余持仓替换 credentialId={} symbol={} positionId={} positionSide={} oldQuantity={} newQuantity={} oldClientAlgoId={} newClientAlgoId={}",
+                    credentialId, symbol, position.getId(), positionSide, old.getQuantity(), exchangeQuantity, old.getClientOrderId(), replacementClientId);
                     replacementLease.check();
                     replacementLease.complete();
                 }
             }
-            log.warn("系统整仓止损已按交易所剩余持仓替换 credentialId={} symbol={} positionId={} positionSide={} oldQuantity={} newQuantity={} oldClientAlgoId={} newClientAlgoId={}",
-                credentialId, symbol, position.getId(), positionSide, old.getQuantity(), exchangeQuantity, old.getClientOrderId(), replacementClientId);
         }
         return replaced;
     }
