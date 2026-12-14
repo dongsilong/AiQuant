@@ -78,7 +78,7 @@ class StrategyPackageDependencyBoundaryTest {
         }
         assertFalse(pluginContract.contains("supportsSlopeTelemetry"));
         assertFalse(pluginContract.contains("evaluateSlope("));
-        assertTrue(klineImplementation.contains("implements StrategyMarketDataCapability"));
+        assertTrue(klineImplementation.contains("implements StrategyPlugin, StrategyMarketDataCapability"));
         assertTrue(klineImplementation.contains("StrategySlopeTelemetry"));
         assertTrue(klineImplementation.contains("StrategyPositionLifecyclePolicy"));
         assertTrue(klineImplementation.contains("StrategyProtectionPolicy"));
