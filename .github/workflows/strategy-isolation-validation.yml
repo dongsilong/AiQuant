@@ -1943,6 +1943,11 @@ jobs:
           ! grep -q '<skipped' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.mapper.QuantMapperXmlContractTest.xml &&
           ! grep -q '<failure' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.mapper.QuantMapperXmlContractTest.xml &&
           ! grep -q '<error' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.mapper.QuantMapperXmlContractTest.xml &&
+          test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.protection.ProtectionOrderOwnershipMapperTest.xml &&
+          grep -q 'name="conflictingProtectionOwnershipIdentifiersStillBlockTargetInstanceDeletion"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.protection.ProtectionOrderOwnershipMapperTest.xml &&
+          ! grep -q '<skipped' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.protection.ProtectionOrderOwnershipMapperTest.xml &&
+          ! grep -q '<failure' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.protection.ProtectionOrderOwnershipMapperTest.xml &&
+          ! grep -q '<error' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.protection.ProtectionOrderOwnershipMapperTest.xml &&
           test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.order.mapper.QuantOrderMapperTest.xml &&
           test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.config.QuantLiveDefaultsTest.xml &&
           grep -q 'name="liveRuntimeAndPaperAreDisabledByDefault"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.config.QuantLiveDefaultsTest.xml &&
