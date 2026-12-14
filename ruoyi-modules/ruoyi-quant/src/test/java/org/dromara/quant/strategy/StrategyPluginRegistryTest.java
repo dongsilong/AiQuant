@@ -1,6 +1,5 @@
 package org.dromara.quant.strategy;
 
-
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -34,30 +33,31 @@ class StrategyPluginRegistryTest {
             }
         };
     }
+
     @Test
     void registersIndependentPluginsByDescriptorCode() {
-        StrategyPlugin kline = plugin("kline");
-        StrategyPlugin momentum = plugin("momentum");
+        StrategyPlugin kline = plugin("strategy_a");
+        StrategyPlugin momentum = plugin("strategy_b");
         StrategyPluginRegistry registry = new StrategyPluginRegistry(List.of(kline, momentum));
 
-        assertEquals(kline, registry.require("kline"));
-        assertEquals(momentum, registry.require("momentum"));
-        assertEquals(List.of("kline", "momentum"),
+        assertEquals(kline, registry.require("strategy_a"));
+        assertEquals(momentum, registry.require("strategy_b"));
+        assertEquals(List.of("strategy_a", "strategy_b"),
             registry.descriptors().stream().map(StrategyDescriptor::code).toList());
     }
 
     @Test
     void findReturnsEmptyForUnknownPluginCode() {
-        StrategyPluginRegistry registry = new StrategyPluginRegistry(List.of(plugin("kline")));
+        StrategyPluginRegistry registry = new StrategyPluginRegistry(List.of(plugin("strategy_a")));
 
         assertTrue(registry.find("missing_strategy").isEmpty());
-        assertEquals("kline", registry.find("kline")
+        assertEquals("strategy_a", registry.find("strategy_a")
             .orElseThrow().descriptor().code());
     }
 
     @Test
     void rejectsUnknownPluginCodeWithoutFallback() {
-        StrategyPluginRegistry registry = new StrategyPluginRegistry(List.of(plugin("kline")));
+        StrategyPluginRegistry registry = new StrategyPluginRegistry(List.of(plugin("strategy_a")));
 
         IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
             () -> registry.require("missing_strategy"));
@@ -67,19 +67,19 @@ class StrategyPluginRegistryTest {
     @Test
     void rejectsDuplicatePluginCodesAtRegistration() {
         IllegalStateException error = assertThrows(IllegalStateException.class,
-            () -> new StrategyPluginRegistry(List.of(plugin("kline"), plugin("kline"))));
+            () -> new StrategyPluginRegistry(List.of(plugin("strategy_a"), plugin("strategy_a"))));
     }
 
     @Test
     void remainsIndependentWhenAnotherStrategyIsRemoved() {
-        StrategyPlugin momentum = plugin("momentum");
+        StrategyPlugin momentum = plugin("strategy_b");
         StrategyPluginRegistry registry = new StrategyPluginRegistry(List.of(momentum));
 
-        assertEquals(momentum, registry.require("momentum"));
-        assertEquals(List.of("momentum"),
+        assertEquals(momentum, registry.require("strategy_b"));
+        assertEquals(List.of("strategy_b"),
             registry.descriptors().stream().map(StrategyDescriptor::code).toList());
         assertThrows(IllegalArgumentException.class,
-            () -> registry.require("kline"));
+            () -> registry.require("strategy_a"));
         assertTrue(!(momentum instanceof StrategySlopeTelemetryCapability));
         assertTrue(!(momentum instanceof StrategyMarketDataCapability));
         assertTrue(!(momentum instanceof StrategyPositionLifecyclePolicy));
@@ -116,7 +116,7 @@ class StrategyPluginRegistryTest {
                 return true;
             }
         };
-        StrategyPlugin ordinary = plugin("momentum");
+        StrategyPlugin ordinary = plugin("strategy_b");
         StrategyPluginRegistry registry = new StrategyPluginRegistry(List.of(extension, ordinary));
 
         assertEquals(List.of(extension), registry.runtimeExtensions());
@@ -125,7 +125,7 @@ class StrategyPluginRegistryTest {
 
     @Test
     void ordinaryPluginsDoNotDeclareIndependentRuntimeByDefault() {
-        StrategyPluginRegistry registry = new StrategyPluginRegistry(List.of(plugin("momentum")));
+        StrategyPluginRegistry registry = new StrategyPluginRegistry(List.of(plugin("strategy_b")));
 
         assertTrue(registry.runtimeExtensions().isEmpty());
     }
