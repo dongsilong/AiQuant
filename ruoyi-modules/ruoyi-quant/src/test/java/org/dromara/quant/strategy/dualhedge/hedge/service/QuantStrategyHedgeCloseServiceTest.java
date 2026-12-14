@@ -6,7 +6,6 @@ import org.dromara.quant.execution.domain.QuantExecutionRecord;
 import org.dromara.quant.strategy.dualhedge.hedge.domain.QuantStrategyHedgeRound;
 import org.dromara.quant.strategy.dualhedge.hedge.mapper.QuantStrategyHedgeRoundMapper;
 import org.junit.jupiter.api.Test;
-import org.apache.ibatis.annotations.Update;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
@@ -202,12 +201,8 @@ class QuantStrategyHedgeCloseServiceTest {
 
     @Test
     void mapperCloseTransitionsAreScopedToTheExactLegAndPosition() throws Exception {
-        var longSql = String.join(" ", QuantStrategyHedgeRoundMapper.class
-            .getDeclaredMethod("beginLongLegClose", Long.class, Long.class, Integer.class, LocalDateTime.class)
-            .getAnnotation(Update.class).value());
-        var shortSql = String.join(" ", QuantStrategyHedgeRoundMapper.class
-            .getDeclaredMethod("beginShortLegClose", Long.class, Long.class, Integer.class, LocalDateTime.class)
-            .getAnnotation(Update.class).value());
+        var longSql = MapperXmlTestSupport.statement("beginLongLegClose")
+        var shortSql = MapperXmlTestSupport.statement("beginShortLegClose")
 
         assertTrue(longSql.contains("long_leg_status = 'CLOSING'"));
         assertTrue(longSql.contains("long_position_id = #{positionId}"));
