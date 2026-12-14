@@ -1887,6 +1887,7 @@ jobs:
           test &&
           test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.dualhedge.DualHedgeStrategyRuntimePluginTest.xml &&
           grep -q 'name="productionRuntimeOwnsPositionMarketSubscriptionUntilInstanceContextCloses"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.dualhedge.DualHedgeStrategyRuntimePluginTest.xml &&
+          grep -q 'name="springComponentScanDiscoversProductionDualHedgeRuntimePluginAsIndependentExtension"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.dualhedge.DualHedgeStrategyRuntimePluginTest.xml &&
           grep -q 'name="submitsFirstTakeProfitUsingTheSameMarkSnapshotAndFrozenPositionIdentity"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.hedge.service.DualHedgePositionExitMonitorTest.xml &&
           grep -q 'name="firstTakeProfitUsesOnlyTheUnfilledRemainderOfItsFrozenTarget"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.hedge.service.DualHedgePositionExitMonitorTest.xml &&
           grep -q 'name="hardStopClosesTheWholeLeg"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.hedge.service.DualHedgePositionExitMonitorTest.xml &&
