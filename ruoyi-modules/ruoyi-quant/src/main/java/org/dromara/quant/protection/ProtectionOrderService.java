@@ -13,6 +13,7 @@ import org.dromara.quant.position.mapper.QuantPositionMapper;
 import org.dromara.quant.protection.domain.QuantProtectionOrder;
 import org.dromara.quant.protection.mapper.QuantProtectionOrderMapper;
 import org.dromara.quant.strategy.ProtectionSignal;
+import org.dromara.quant.strategy.spi.StrategyProtectionCapability;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -35,7 +36,7 @@ import java.util.UUID;
  */
 @Service
 @RequiredArgsConstructor(onConstructor_ = @Autowired)
-public class ProtectionOrderService {
+public class ProtectionOrderService implements StrategyProtectionCapability {
     private static final Logger log = LoggerFactory.getLogger(ProtectionOrderService.class);
     private final java.util.concurrent.ConcurrentHashMap<FirstProfitQueryKey, java.util.concurrent.CompletableFuture<FirstProfitFacts>> firstProfitQueries =
         new java.util.concurrent.ConcurrentHashMap<>();
