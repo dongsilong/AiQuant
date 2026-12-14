@@ -275,18 +275,24 @@ public class StrategyRuntimeExtensionCoordinator {
                                       RuntimeKey key, StrategyRuntimeInstanceContext context,
                                       RuntimeException originalFailure) {
         RuntimeException cleanupFailure = null;
+        boolean stopped = false;
         try {
             extension.stopInstance(instanceId);
+            stopped = true;
         } catch (RuntimeException ex) {
             cleanupFailure = ex;
         }
-        try {
-            closeContext(key, context);
-        } catch (RuntimeException ex) {
-            if (cleanupFailure == null) {
-                cleanupFailure = ex;
-            } else {
-                cleanupFailure.addSuppressed(ex);
+        if (stopped) {
+            try {
+                if (extension.unresolvedInstanceIds().contains(instanceId)) {
+                    log.warn("独立策略 Runtime 启动未接管但仍有未完成持仓事实，保留实例上下文 instanceId={} pluginCode={}",
+                        instanceId, extension.descriptor().code());
+                } else {
+                    closeContext(key, context);
+                }
+            } catch (RuntimeException ex) {
+                log.error("无法确认独立策略启动失败后的持仓责任，保留实例上下文 instanceId={} pluginCode={}",
+                    instanceId, extension.descriptor().code(), ex);
             }
         }
         if (cleanupFailure != null) {
