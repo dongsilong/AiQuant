@@ -23,8 +23,8 @@ class QuantStrategyHedgeExecutionLinkServiceTest {
 
     @Test
     void mapperOrderLinksRequireExactLegIdentityAndExpectedVersion() throws Exception {
-        String longSql = MapperXmlTestSupport.statement("attachLongExecutionOrder")
-        String shortSql = MapperXmlTestSupport.statement("attachShortExecutionOrder")
+        String longSql = MapperXmlTestSupport.statement("attachLongExecutionOrder");
+        String shortSql = MapperXmlTestSupport.statement("attachShortExecutionOrder");
 
         assertTrue(longSql.contains("version = #{expectedVersion}"));
         assertTrue(longSql.contains("long_idempotency_key = #{idempotencyKey}"));
