@@ -31,6 +31,23 @@ class StrategyRuntimeExtensionCoordinatorTest {
     }
 
     @Test
+    void unresolvedFactLookupIsScopedToTheOwningPlugin() {
+        StrategyRuntimeExtension target = mock(StrategyRuntimeExtension.class);
+        StrategyRuntimeExtension unrelated = mock(StrategyRuntimeExtension.class);
+        when(target.descriptor()).thenReturn(new StrategyDescriptor("target_plugin", "1", "test"));
+        when(unrelated.descriptor()).thenReturn(new StrategyDescriptor("unrelated_plugin", "1", "test"));
+        when(target.unresolvedInstanceIds()).thenReturn(java.util.Set.of(10L));
+        when(unrelated.unresolvedInstanceIds()).thenThrow(new IllegalStateException("unrelated recovery query failed"));
+        StrategyRuntimeExtensionCoordinator coordinator =
+            new StrategyRuntimeExtensionCoordinator(new StrategyPluginRegistry(List.of(target, unrelated)));
+
+        org.junit.jupiter.api.Assertions.assertEquals(java.util.Set.of(10L),
+            coordinator.unresolvedInstanceIds("target_plugin"));
+        verify(target).unresolvedInstanceIds();
+        verify(unrelated, never()).unresolvedInstanceIds();
+    }
+
+    @Test
     void startupFailureOfOneExtensionDoesNotBlockAnotherStrategy() {
         StrategyRuntimeExtension failing = mock(StrategyRuntimeExtension.class);
         StrategyRuntimeExtension healthy = mock(StrategyRuntimeExtension.class);
