@@ -910,16 +910,20 @@ public class StrategyRuntimeService {
      * 扩展事实查询失败时向上抛出，调用方必须拒绝删除，不能丢失持仓管理责任。
      */
     public boolean hasUnresolvedPositionFacts(Set<Long> instanceIds) {
-        return hasUnresolvedPositionFacts(instanceIds, null);
+        if (instanceIds == null || instanceIds.isEmpty()) {
+            return false;
+        }
+        return hasUnresolvedPositionFacts(instanceIds, runtimeExtensionCoordinator.unresolvedInstanceIds());
     }
 
     public boolean hasUnresolvedPositionFacts(Set<Long> instanceIds, String pluginCode) {
         if (instanceIds == null || instanceIds.isEmpty()) {
             return false;
         }
-        Set<Long> unresolvedExtensionInstances = pluginCode == null
-            ? runtimeExtensionCoordinator.unresolvedInstanceIds()
-            : runtimeExtensionCoordinator.unresolvedInstanceIds(pluginCode);
+        return hasUnresolvedPositionFacts(instanceIds, runtimeExtensionCoordinator.unresolvedInstanceIds(pluginCode));
+    }
+
+    private boolean hasUnresolvedPositionFacts(Set<Long> instanceIds, Set<Long> unresolvedExtensionInstances) {
         if (unresolvedExtensionInstances.stream().anyMatch(instanceIds::contains)) {
             return true;
         }
