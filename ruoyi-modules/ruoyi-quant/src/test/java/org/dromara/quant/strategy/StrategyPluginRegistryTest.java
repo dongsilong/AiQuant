@@ -1,5 +1,6 @@
 package org.dromara.quant.strategy;
 
+import org.dromara.quant.strategy.spi.StrategyRuntimeExtension;
 import org.dromara.quant.strategy.spi.StrategyMarketDataCapability;
 import org.dromara.quant.strategy.spi.StrategyPositionLifecyclePolicy;
 import org.dromara.quant.strategy.spi.StrategyPositionPerformancePolicy;

@@ -170,7 +170,9 @@ class StrategyPackageDependencyBoundaryTest {
             "StrategyMarketDataCapability.java",
             "StrategyPositionLifecyclePolicy.java",
             "StrategyPositionPerformancePolicy.java",
-            "StrategyProtectionPolicy.java"
+            "StrategyProtectionPolicy.java",
+            "StrategyRuntimeExtension.java",
+            "StrategyRuntimeInstanceContext.java"
         )) {
             assertTrue(Files.isRegularFile(spiSource.resolve(contract)), contract + " 必须位于 strategy.spi");
             assertFalse(Files.exists(strategySource.resolve(contract)), contract + " 不得留在 strategy 根包");

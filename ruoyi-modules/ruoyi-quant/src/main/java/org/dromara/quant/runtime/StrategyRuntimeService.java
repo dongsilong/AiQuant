@@ -1,5 +1,6 @@
 package org.dromara.quant.runtime;
 
+import org.dromara.quant.strategy.spi.StrategyRuntimeExtension;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;

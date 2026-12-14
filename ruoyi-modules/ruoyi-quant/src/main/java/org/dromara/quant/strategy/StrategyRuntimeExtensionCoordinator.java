@@ -1,5 +1,7 @@
 package org.dromara.quant.strategy;
 
+import org.dromara.quant.strategy.spi.StrategyRuntimeInstanceContext;
+import org.dromara.quant.strategy.spi.StrategyRuntimeExtension;
 import org.dromara.quant.strategy.domain.QuantStrategy;
 import org.dromara.quant.strategy.domain.QuantStrategyInstance;
 import org.springframework.stereotype.Component;

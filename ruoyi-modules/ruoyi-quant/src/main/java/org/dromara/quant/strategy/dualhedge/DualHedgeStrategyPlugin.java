@@ -3,7 +3,7 @@ package org.dromara.quant.strategy.dualhedge;
 import org.dromara.quant.strategy.EntrySignal;
 import org.dromara.quant.strategy.ExitSignal;
 import org.dromara.quant.strategy.StrategyContext;
-import org.dromara.quant.strategy.StrategyRuntimeExtension;
+import org.dromara.quant.strategy.spi.StrategyRuntimeExtension;
 
 import java.math.BigDecimal;
 import java.time.Instant;

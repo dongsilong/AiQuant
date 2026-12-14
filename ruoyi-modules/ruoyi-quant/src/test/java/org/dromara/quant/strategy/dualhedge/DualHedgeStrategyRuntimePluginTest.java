@@ -9,7 +9,7 @@ import org.dromara.quant.market.domain.QuantSymbol;
 import org.dromara.quant.market.mapper.QuantSymbolMapper;
 import org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService;
 import org.dromara.quant.strategy.dualhedge.DualHedgeRuntimeAdmissionFactsService;
-import org.dromara.quant.strategy.StrategyRuntimeInstanceContext;
+import org.dromara.quant.strategy.spi.StrategyRuntimeInstanceContext;
 import org.dromara.quant.strategy.StrategyPluginRegistry;
 import org.dromara.quant.strategy.domain.QuantStrategy;
 import org.dromara.quant.strategy.domain.QuantStrategyInstance;
@@ -89,7 +89,7 @@ class DualHedgeStrategyRuntimePluginTest {
         StrategyRuntimeInstanceContext context = new StrategyRuntimeInstanceContext(11L, 22L, 33L);
 
         assertTrue(plugin.ensureRuntime(instance, strategy, Map.of(),
-            new org.dromara.quant.strategy.StrategyRuntimeExtension.RuntimeAdmission(false, true), context));
+            new org.dromara.quant.strategy.spi.StrategyRuntimeExtension.RuntimeAdmission(false, true), context));
 
         verify(marketStreamHub).subscribe(eq("TESTNET"), eq("BTCUSDT"), eq("15m"), any(), any());
         plugin.stopInstance(11L);

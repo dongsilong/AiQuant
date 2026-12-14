@@ -8,7 +8,7 @@ import org.dromara.quant.execution.domain.QuantExecutionRecord;
 import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
 import org.dromara.quant.strategy.dualhedge.hedge.domain.QuantStrategyHedgeRound;
 import org.dromara.quant.strategy.dualhedge.hedge.service.QuantStrategyHedgeRoundService;
-import org.dromara.quant.strategy.StrategyRuntimeExtension;
+import org.dromara.quant.strategy.spi.StrategyRuntimeExtension;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;

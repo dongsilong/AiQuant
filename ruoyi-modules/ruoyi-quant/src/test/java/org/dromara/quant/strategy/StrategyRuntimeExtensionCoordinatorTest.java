@@ -1,5 +1,6 @@
 package org.dromara.quant.strategy;
 
+import org.dromara.quant.strategy.spi.StrategyRuntimeExtension;
 import org.dromara.quant.strategy.domain.QuantStrategy;
 import org.dromara.quant.strategy.domain.QuantStrategyInstance;
 import org.junit.jupiter.api.Test;
