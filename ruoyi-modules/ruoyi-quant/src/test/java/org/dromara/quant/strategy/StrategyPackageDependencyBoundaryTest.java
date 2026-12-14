@@ -19,13 +19,6 @@ class StrategyPackageDependencyBoundaryTest {
 
     private static final Set<String> COMMON_STRATEGY_PACKAGES = Set.of("controller", "domain", "mapper", "service");
 
-    private static final Set<String> INFRASTRUCTURE_PACKAGES = Set.of(
-        "account", "config", "controller", "credential", "decision", "exchange", "execution", "finance",
-        "market", "notification", "order", "paper", "position", "protection", "reconcile",
-        "risk", "runtime", "security", "util", "strategy/controller", "strategy/domain",
-        "strategy/mapper", "strategy/service"
-    );
-
     private static Map<String, Path> concreteStrategyPackages(Path strategySource) throws IOException {
         try (Stream<Path> directories = Files.list(strategySource)) {
             return directories.filter(Files::isDirectory)
@@ -40,33 +33,20 @@ class StrategyPackageDependencyBoundaryTest {
         Path strategySource = quantSource.resolve("strategy");
         assertTrue(Files.isDirectory(strategySource), "必须从 ruoyi-quant 模块根目录执行该架构测试");
 
-        List<String> concretePrefixes = concreteStrategyPackages(strategySource).keySet().stream()
+        Map<String, Path> concretePackages = concreteStrategyPackages(strategySource);
+        List<String> concretePrefixes = concretePackages.keySet().stream()
             .map(name -> "org.dromara.quant.strategy." + name + ".")
             .toList();
+        List<Path> concreteRoots = new ArrayList<>(concretePackages.values());
         List<String> violations = new ArrayList<>();
-        try (Stream<Path> rootFiles = Files.list(strategySource)) {
-            rootFiles.filter(file -> file.toString().endsWith(".java")).forEach(file -> {
-                try {
-                    String source = Files.readString(file);
-                    for (String concretePrefix : concretePrefixes) {
-                        if (source.contains(concretePrefix)) {
-                            violations.add(strategySource.relativize(file) + " -> " + concretePrefix);
-                        }
-                    }
-                } catch (IOException exception) {
-                    throw new java.io.UncheckedIOException(exception);
-                }
-            });
-        }
-        for (String packageName : INFRASTRUCTURE_PACKAGES) {
-            Path packagePath = quantSource.resolve(packageName);
-            if (!Files.isDirectory(packagePath)) {
-                continue;
-            }
-            try (Stream<Path> files = Files.walk(packagePath)) {
-                files.filter(file -> file.toString().endsWith(".java")).forEach(file -> {
+        try (Stream<Path> files = Files.walk(quantSource)) {
+            files.filter(file -> file.toString().endsWith(".java"))
+                .filter(file -> concreteRoots.stream().noneMatch(file::startsWith))
+                .forEach(file -> {
                     try {
-                        String source = Files.readString(file);
+                        String source = Files.readString(file)
+                            .replaceAll("(?s)/\\*.*?\\*/", "")
+                            .replaceAll("(?m)^\\s*//.*$", "");
                         for (String concretePrefix : concretePrefixes) {
                             if (source.contains(concretePrefix)) {
                                 violations.add(quantSource.relativize(file) + " -> " + concretePrefix);
@@ -76,7 +56,6 @@ class StrategyPackageDependencyBoundaryTest {
                         throw new java.io.UncheckedIOException(exception);
                     }
                 });
-            }
         }
 
         assertTrue(violations.isEmpty(),
