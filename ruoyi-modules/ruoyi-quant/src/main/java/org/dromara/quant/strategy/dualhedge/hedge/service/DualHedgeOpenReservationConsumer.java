@@ -8,8 +8,8 @@ import org.dromara.quant.execution.ExecutionRecordService;
 import org.dromara.quant.execution.ExecutionResult;
 import org.dromara.quant.execution.domain.QuantExecutionRecord;
 import org.dromara.quant.execution.OpenPositionCommand;
+import org.dromara.quant.execution.spi.RuntimeTradingPreparationSnapshot;
 import org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability;
-import org.dromara.quant.execution.TradingPreparationService;
 import org.dromara.quant.market.AccountBalanceCache;
 import org.dromara.quant.market.AccountPositionCache;
 import org.dromara.quant.strategy.spi.StrategyRuntimeInstanceContext;
@@ -48,7 +48,7 @@ public class DualHedgeOpenReservationConsumer {
      */
     public void consume(Long roundId, StrategyRuntimeInstanceContext context,
                         Long expectedCredentialRuntimeVersion,
-                        TradingPreparationService.Prepared preparation) {
+                        RuntimeTradingPreparationSnapshot preparation) {
         if (roundId == null || context == null || expectedCredentialRuntimeVersion == null
             || expectedCredentialRuntimeVersion <= 0 || preparation == null) {
             throw new IllegalArgumentException("双向开仓消费上下文不完整");
@@ -307,7 +307,7 @@ public class DualHedgeOpenReservationConsumer {
     }
 
     private OpenPositionCommand command(QuantStrategyHedgeRound round, QuantCredential credential,
-                                        TradingPreparationService.Prepared preparation,
+                                        RuntimeTradingPreparationSnapshot preparation,
                                         FrozenExecutionSnapshot frozen, BigDecimal quantity,
                                         String side, String positionSide, String idempotencyKey,
                                         long computeEpoch, Long credentialRuntimeVersion) {
