@@ -2,6 +2,7 @@ package org.dromara.quant.risk;
 
 import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.execution.OpenPositionCommand;
+import org.dromara.quant.execution.spi.RuntimeTradingPreparationSnapshot;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -44,8 +45,8 @@ class OpenCapacityServiceTest {
             "ISOLATED", null);
     }
 
-    private static org.dromara.quant.execution.TradingPreparationService.Prepared prepared(boolean hedgeMode) {
-        return new org.dromara.quant.execution.TradingPreparationService.Prepared(new ExchangeGateway.PositionMode(hedgeMode),
+    private static RuntimeTradingPreparationSnapshot prepared(boolean hedgeMode) {
+        return new RuntimeTradingPreparationSnapshot(new ExchangeGateway.PositionMode(hedgeMode),
             new ExchangeGateway.SymbolRule("BTCUSDT", "USDT", 2, 3, new BigDecimal("0.01"), new BigDecimal("0.001"), new BigDecimal("0.001"),
                 BigDecimal.ONE, "TRADING"), System.nanoTime() + TimeUnit.SECONDS.toNanos(30));
     }

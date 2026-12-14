@@ -2,7 +2,7 @@ package org.dromara.quant.risk;
 
 import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.execution.OpenPositionCommand;
-import org.dromara.quant.execution.TradingPreparationService;
+import org.dromara.quant.execution.spi.RuntimeTradingPreparationSnapshot;
 import org.dromara.quant.market.AccountBalanceSnapshot;
 import org.dromara.quant.risk.mapper.OpenCapacityMapper;
 import org.springframework.stereotype.Service;
@@ -136,7 +136,7 @@ public class OpenCapacityService {
     public void reserveBoth(OpenPositionCommand longCommand, BigDecimal longNotional,
                             OpenPositionCommand shortCommand, BigDecimal shortNotional,
                             List<ExchangeGateway.PositionSnapshot> freshPositions, AccountBalanceSnapshot balance,
-                            TradingPreparationService.Prepared preparation) {
+                            RuntimeTradingPreparationSnapshot preparation) {
         if (longCommand == null || shortCommand == null
             || longCommand.credentialId() == null || !Objects.equals(longCommand.credentialId(), shortCommand.credentialId())
             || longCommand.strategyId() == null || longCommand.strategyInstanceId() == null
