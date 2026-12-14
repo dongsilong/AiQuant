@@ -1,6 +1,7 @@
 package org.dromara.quant.strategy.klineslope;
 
 import org.dromara.quant.strategy.*;
+import org.dromara.quant.strategy.spi.telemetry.StrategySlopeTelemetryCapability;
 
 
 import org.junit.jupiter.api.Test;

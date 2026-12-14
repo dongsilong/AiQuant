@@ -17,7 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class StrategyPackageDependencyBoundaryTest {
 
-    private static final Set<String> COMMON_STRATEGY_PACKAGES = Set.of("controller", "domain", "mapper", "service");
+    private static final Set<String> COMMON_STRATEGY_PACKAGES = Set.of("controller", "domain", "mapper", "service", "spi");
 
     private static Map<String, Path> concreteStrategyPackages(Path strategySource) throws IOException {
         try (Stream<Path> directories = Files.list(strategySource)) {

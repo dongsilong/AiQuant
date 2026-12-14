@@ -40,6 +40,8 @@ import org.dromara.quant.runtime.coordination.mapper.StrategyRuntimeLedgerMapper
 import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
 import org.dromara.quant.runtime.service.StrategyPositionStateService;
 import org.dromara.quant.strategy.*;
+import org.dromara.quant.strategy.spi.telemetry.StrategySlopeEvaluation;
+import org.dromara.quant.strategy.spi.telemetry.StrategySlopeTelemetryCapability;
 import org.dromara.quant.strategy.domain.QuantStrategy;
 import org.dromara.quant.strategy.domain.QuantStrategyInstance;
 import org.dromara.quant.strategy.domain.QuantStrategySymbol;
