@@ -60,7 +60,7 @@ class StrategyPackageDependencyBoundaryTest {
             () -> "通用基础设施不能依赖具体策略实现：" + String.join("; ", violations));
     }
     @Test
-    void optionalSlopeTelemetryIsNotPartOfTheBasePluginContract() throws IOException {
+    void optionalStrategyCapabilitiesAreNotPartOfTheBasePluginContract() throws IOException {
         Path strategySource = Path.of("src/main/java/org/dromara/quant/strategy");
         String pluginContract = Files.readString(strategySource.resolve("StrategyPlugin.java"));
         String klineImplementation = Files.readString(strategySource.resolve("KlineSlopeRateStrategy.java"));
