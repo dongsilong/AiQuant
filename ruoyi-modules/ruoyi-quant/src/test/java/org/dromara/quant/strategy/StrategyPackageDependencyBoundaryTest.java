@@ -246,7 +246,7 @@ class StrategyPackageDependencyBoundaryTest {
         Path executionService = Path.of("src/main/java/org/dromara/quant/execution/TradeExecutionApplicationService.java");
         assertTrue(Files.readString(executionService).contains("implements org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability"),
             "公共交易执行应用服务必须实现策略执行 SPI");
-        Path executionContract = strategyRoot.resolve("spi/StrategyRuntimeExecutionCapability.java");
+        Path executionContract = Path.of("src/main/java/org/dromara/quant/execution/spi/StrategyRuntimeExecutionCapability.java");
         String contract = Files.readString(executionContract);
         for (String operation : List.of(
             "buildOpenReservedCommand(", "openReservedByRuntime(",
@@ -255,7 +255,7 @@ class StrategyPackageDependencyBoundaryTest {
             assertTrue(contract.contains(operation), operation + " 必须公开在策略执行契约中");
         }
 
-        String protectionContract = Files.readString(strategyRoot.resolve("spi/StrategyProtectionCapability.java"));
+        String protectionContract = Files.readString(Path.of("src/main/java/org/dromara/quant/protection/spi/StrategyProtectionCapability.java"));
         for (String operation : List.of(
             "ensureMarginHardStop(", "isHardStopWorking(", "isSingleHardStopWorking("
         )) {
