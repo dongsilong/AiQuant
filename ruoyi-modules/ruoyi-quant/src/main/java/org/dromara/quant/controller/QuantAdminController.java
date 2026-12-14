@@ -34,7 +34,7 @@ import org.dromara.quant.strategy.mapper.QuantStrategySymbolMapper;
 import org.dromara.quant.strategy.service.QuantStrategyService;
 import org.dromara.quant.strategy.StrategyPlugin;
 import org.dromara.quant.strategy.StrategyPluginRegistry;
-import org.dromara.quant.strategy.StrategyPositionPerformancePolicy;
+import org.dromara.quant.strategy.spi.StrategyPositionPerformancePolicy;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;

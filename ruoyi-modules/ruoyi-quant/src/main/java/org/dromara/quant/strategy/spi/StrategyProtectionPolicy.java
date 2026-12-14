@@ -1,5 +1,6 @@
 package org.dromara.quant.strategy.spi;
 
+import org.dromara.quant.strategy.StrategyPlugin;
 import org.dromara.quant.strategy.ProtectionSignal;
 import org.dromara.quant.strategy.StrategyContext;
 
