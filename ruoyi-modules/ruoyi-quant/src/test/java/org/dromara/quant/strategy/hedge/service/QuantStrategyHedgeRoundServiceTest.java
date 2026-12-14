@@ -1,7 +1,7 @@
-package org.dromara.quant.strategy.hedge.service;
+package org.dromara.quant.strategy.dualhedge.hedge.service;
 
-import org.dromara.quant.strategy.hedge.domain.QuantStrategyHedgeRound;
-import org.dromara.quant.strategy.hedge.mapper.QuantStrategyHedgeRoundMapper;
+import org.dromara.quant.strategy.dualhedge.hedge.domain.QuantStrategyHedgeRound;
+import org.dromara.quant.strategy.dualhedge.hedge.mapper.QuantStrategyHedgeRoundMapper;
 import org.apache.ibatis.annotations.Update;
 import org.springframework.dao.DuplicateKeyException;
 import org.junit.jupiter.api.Test;
