@@ -627,7 +627,7 @@ public class StrategyPositionStateService {
      */
     @Transactional(rollbackFor = Exception.class)
     public void markClosedByPositionId(Long positionId) {
-        markClosedByPositionId(positionId, "SINGLE");
+        markClosedByPositionId(positionId, null);
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -635,11 +635,15 @@ public class StrategyPositionStateService {
         if (positionId == null) {
             return;
         }
-        mapper.selectList(new LambdaQueryWrapper<QuantStrategyPositionState>()
-            .eq(QuantStrategyPositionState::getLegKey, normalizeLegKey(legKey))
+        var query = new LambdaQueryWrapper<QuantStrategyPositionState>()
             .eq(QuantStrategyPositionState::getPositionId, positionId)
-            .ne(QuantStrategyPositionState::getStatus, "CLOSED"))
-            .stream().filter(this::isClosableFromFlatPositionSnapshot).forEach(this::markClosedAwaitingCandleFence);
+            .ne(QuantStrategyPositionState::getStatus, "CLOSED");
+        if (legKey != null) {
+            query.eq(QuantStrategyPositionState::getLegKey, normalizeLegKey(legKey));
+        }
+        mapper.selectList(query).stream()
+            .filter(this::isClosableFromFlatPositionSnapshot)
+            .forEach(this::markClosedAwaitingCandleFence);
     }
 
     private boolean isClosableFromFlatPositionSnapshot(QuantStrategyPositionState state) {
