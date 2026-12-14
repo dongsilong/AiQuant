@@ -44,11 +44,12 @@ class StrategyMarketDataContractTest {
 
     @Test
     void legacyPluginDoesNotRequireAdditionalMarketData() {
-        StrategyMarketDataCapability plugin = (StrategyMarketDataCapability) new RealtimeKlineMomentumStrategy();
+        StrategyPlugin plugin = new RealtimeKlineMomentumStrategy();
+        StrategyMarketDataCapability marketData = (StrategyMarketDataCapability) plugin;
 
-        assertSame(StrategyMarketDataRequirement.NONE, plugin.marketDataRequirement(Map.of()));
-        assertFalse(plugin.requiresEntryMarketData(Map.of()));
+        assertSame(StrategyMarketDataRequirement.NONE, marketData.marketDataRequirement(Map.of()));
+        assertFalse(marketData.requiresEntryMarketData(Map.of()));
         assertEquals(plugin.evaluateEntry(null, Map.of()),
-            plugin.evaluateEntry(null, Map.of(), StrategyMarketDataSnapshot.EMPTY));
+            marketData.evaluateEntry(null, Map.of(), StrategyMarketDataSnapshot.EMPTY));
     }
 }
