@@ -6,6 +6,16 @@ BEGIN
     IF NOT EXISTS (
         SELECT 1 FROM information_schema.columns
         WHERE table_schema=DATABASE() AND table_name='quant_order'
+          AND column_name='exchange_created_at'
+    ) THEN
+        ALTER TABLE quant_order
+            ADD COLUMN exchange_created_at DATETIME(3) NULL
+                COMMENT '交易所订单创建时间（UTC）';
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema=DATABASE() AND table_name='quant_order'
           AND column_name='fill_history_verification_attempted_at'
     ) THEN
         ALTER TABLE quant_order
