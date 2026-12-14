@@ -53,9 +53,10 @@ class QuantStrategyServiceDeleteTest {
         QuantStrategy strategy = new QuantStrategy();
         strategy.setId(10L);
         strategy.setStatus("0");
+        strategy.setPluginCode("kline_slope_rate");
         when(mapper.selectById(10L)).thenReturn(strategy);
         doThrow(new ServiceException("持仓事实未清理"))
-            .when(instanceService).assertNoOpenPositionFacts(10L);
+            .when(instanceService).assertNoOpenPositionFacts(10L, "kline_slope_rate");
 
         try (MockedStatic<LoginHelper> login = mockStatic(LoginHelper.class)) {
             login.when(LoginHelper::getUserId).thenReturn(1L);
@@ -103,7 +104,7 @@ class QuantStrategyServiceDeleteTest {
             assertThrows(ServiceException.class, () -> service.delete(List.of(10L)));
         }
 
-        verify(instanceService, never()).assertNoOpenPositionFacts(any());
+        verify(instanceService, never()).assertNoOpenPositionFacts(any(), any());
         verify(instanceService, never()).stop(any());
         verify(mapper, never()).deleteByIds(any());
     }
