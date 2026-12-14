@@ -540,8 +540,9 @@ class LiveOrderDispatcherTest {
         try (var scope = cleanup.activate()) {
             assertThrows(LiveOrderDispatcher.DispatchBlockedException.class,
                 () -> f.first().begin(1L, "BTCUSDT", "open-during-cleanup", "OPEN", "open-cid", null, null));
-            assertThrows(LiveOrderDispatcher.DispatchBlockedException.class,
-                () -> f.first().begin(1L, "BTCUSDT", "foreign-cancel", "PROTECT_CANCEL", "foreign-algo", null, null));
+            var cleanupCancel = f.first().begin(1L, "BTCUSDT", "cleanup-cancel", "PROTECT_CANCEL", "cleanup-algo", null, null);
+            assertEquals("PROTECT_CANCEL", f.mapper().activeDispatch(1L, "BTCUSDT").get("operationType"));
+            assertEquals(1, f.mapper().release(1L, "BTCUSDT", cleanupCancel.key()));
             assertThrows(LiveOrderDispatcher.DispatchBlockedException.class,
                 () -> f.first().begin(1L, "BTCUSDT", "foreign-create", "PROTECT_CREATE", "foreign-create-algo", null, null));
             try (var replacementScope = cleanup.activateForProtectionReplacement()) {
@@ -606,6 +607,7 @@ class LiveOrderDispatcherTest {
     @Test
     void malformedCleanupOwnerWithoutExpiryFailsClosed() throws Exception {
         var f = fixture();
+        f.mapper().ensureGuard(1L, "BTCUSDT");
         f.jdbc().update("""
             UPDATE quant_live_dispatch_guard
             SET cleanup_owner_token='unverifiable-owner', cleanup_lease_until=NULL
