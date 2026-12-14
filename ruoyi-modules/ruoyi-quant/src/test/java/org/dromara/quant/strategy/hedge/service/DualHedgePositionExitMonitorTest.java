@@ -1,9 +1,9 @@
-package org.dromara.quant.strategy.hedge.service;
+package org.dromara.quant.strategy.dualhedge.hedge.service;
 
 import org.dromara.quant.strategy.dualhedge.DualHedgeSlopeSignalEvaluator;
 import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
 import org.dromara.quant.runtime.service.StrategyPositionStateService;
-import org.dromara.quant.strategy.hedge.domain.QuantStrategyHedgeRound;
+import org.dromara.quant.strategy.dualhedge.hedge.domain.QuantStrategyHedgeRound;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
