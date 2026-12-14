@@ -13,7 +13,7 @@ import org.dromara.quant.position.mapper.QuantPositionMapper;
 import org.dromara.quant.protection.domain.QuantProtectionOrder;
 import org.dromara.quant.protection.mapper.QuantProtectionOrderMapper;
 import org.dromara.quant.strategy.ProtectionSignal;
-import org.dromara.quant.strategy.spi.StrategyProtectionCapability;
+import org.dromara.quant.protection.spi.StrategyProtectionCapability;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
