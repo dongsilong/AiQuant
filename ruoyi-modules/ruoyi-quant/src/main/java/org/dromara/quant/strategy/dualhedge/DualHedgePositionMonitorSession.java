@@ -2,7 +2,7 @@ package org.dromara.quant.strategy.dualhedge;
 
 import lombok.extern.slf4j.Slf4j;
 import org.dromara.quant.strategy.StrategyRuntimeInstanceContext;
-import org.dromara.quant.strategy.hedge.service.DualHedgePositionExitMonitor;
+import org.dromara.quant.strategy.dualhedge.hedge.service.DualHedgePositionExitMonitor;
 import org.springframework.stereotype.Component;
 
 import java.util.Objects;
