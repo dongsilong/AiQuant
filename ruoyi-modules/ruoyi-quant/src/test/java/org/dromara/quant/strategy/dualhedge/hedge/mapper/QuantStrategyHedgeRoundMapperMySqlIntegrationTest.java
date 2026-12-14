@@ -77,7 +77,7 @@ class QuantStrategyHedgeRoundMapperMySqlIntegrationTest {
             "DEGRADED", "FAILED", "FAILED", null, null, null, null, null, null);
         insertRound(TRANSITION_ROUND_ID, "xml-query-hedge-transition", 92004L, "XMLQUERYHEDGED",
             "SIGNAL_READY", "NOT_STARTED", "NOT_STARTED", null, null, null, null, null, null);
-    
+
         try (var session = sessionFactory.openSession(true)) {
             var mapper = session.getMapper(QuantStrategyHedgeRoundMapper.class);
             assertEquals(OPEN_ROUND_ID, mapper.findByIdForUpdate(OPEN_ROUND_ID).getId());
@@ -89,7 +89,7 @@ class QuantStrategyHedgeRoundMapperMySqlIntegrationTest {
                 .stream().anyMatch(round -> round.getId().equals(OPEN_ROUND_ID)));
             assertTrue(mapper.findUnresolvedInstanceIds().containsAll(
                 List.of(92001L, 92002L, 92003L, 92004L)));
-    
+
             LocalDateTime now = LocalDateTime.now();
             assertEquals(1, mapper.beginOpeningDispatch(OPEN_ROUND_ID, 0, now));
             assertEquals(1, mapper.attachLongExecutionOrder(OPEN_ROUND_ID, 601L,
@@ -104,7 +104,7 @@ class QuantStrategyHedgeRoundMapperMySqlIntegrationTest {
             assertEquals(1, mapper.beginShortLegClose(OPEN_ROUND_ID, 702L, 8, now));
             assertEquals(1, mapper.settleLongLegClose(OPEN_ROUND_ID, 701L, "CLOSED", 9, now));
             assertEquals(1, mapper.settleShortLegClose(OPEN_ROUND_ID, 702L, "CLOSED", 10, now));
-    
+
             assertEquals(1, mapper.recoverLongLegOpen(RECOVERY_ROUND_ID, 711L, 0, now));
             assertEquals(1, mapper.recoverShortLegOpen(RECOVERY_ROUND_ID, 712L, 1, now));
             assertEquals(1, mapper.abortFailedOpening(ABORT_ROUND_ID, 0, now));
