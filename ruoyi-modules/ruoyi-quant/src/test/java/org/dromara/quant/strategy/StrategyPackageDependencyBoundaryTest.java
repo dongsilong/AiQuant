@@ -228,7 +228,7 @@ class StrategyPackageDependencyBoundaryTest {
         Map<String, String> executionContracts = Map.of(
             "dualhedge/hedge/service/DualHedgeOpenReservationConsumer.java", "StrategyRuntimeExecutionCapability",
             "dualhedge/hedge/service/DualHedgeCloseReservationConsumer.java", "StrategyRuntimeExecutionCapability",
-            "dualhedge/hedge/service/DualHedgeProtectionCoordinator.java", "StrategyRuntimeTradingAccess"
+            "dualhedge/hedge/service/DualHedgeProtectionCoordinator.java", "StrategyProtectionCapability"
         );
         for (Map.Entry<String, String> entry : executionContracts.entrySet()) {
             String source = Files.readString(strategyRoot.resolve(entry.getKey()));
@@ -248,6 +248,16 @@ class StrategyPackageDependencyBoundaryTest {
         )) {
             assertTrue(contract.contains(operation), operation + " 必须公开在策略执行契约中");
         }
+
+        String protectionContract = Files.readString(strategyRoot.resolve("spi/StrategyProtectionCapability.java"));
+        for (String operation : List.of(
+            "ensureMarginHardStop(", "isHardStopWorking(", "isSingleHardStopWorking("
+        )) {
+            assertTrue(protectionContract.contains(operation), operation + " 必须公开在策略保护契约中");
+        }
+        Path protectionService = Path.of("src/main/java/org/dromara/quant/protection/ProtectionOrderService.java");
+        assertTrue(Files.readString(protectionService).contains("implements StrategyProtectionCapability"),
+            "公共保护服务必须实现策略保护 SPI");
     }
 
 }
