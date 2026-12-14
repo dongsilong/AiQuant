@@ -93,7 +93,6 @@ class StrategyRuntimeServiceDeletionGuardTest {
         QuantExecutionRecord record = new QuantExecutionRecord();
         record.setId(99L);
         when(executionRecordService.findUnresolvedByStrategy(20L)).thenReturn(List.of(record));
-        when(protectionOrderService.hasUnresolvedOrdersForStrategy(20L)).thenReturn(false);
 
         assertTrue(service.hasUnresolvedPositionFacts(Set.of(), "kline_slope_rate", 20L));
     }
