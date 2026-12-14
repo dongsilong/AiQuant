@@ -122,7 +122,7 @@ public class TradeExecutionApplicationService implements org.dromara.quant.execu
                 credential.getId(), request.getIdempotencyKey(), position.getId(), request.getQuantity(), closePrice);
             var paperAccount = paperTradingService.find(credential.getId());
             String direction = position.getQuantity().signum() < 0 || "SHORT".equalsIgnoreCase(position.getPositionSide()) ? "SHORT" : "LONG";
-            notificationService.notifyClosePaper(null, credential, request.getSymbol(), direction, settlement.closedQuantity(),
+            notificationService.notifyClosePaper(null, credential.getId(), request.getSymbol(), direction, settlement.closedQuantity(),
                 position.getEntryPrice(), settlement.fillPrice(), settlement.realizedPnl(), symbol.getQuoteAsset(),
                 paperAccount == null ? null : paperAccount.getBalance(), paperAccount == null ? null : paperAccount.getAvailableBalance(),
                 paperAccount == null ? null : paperAccount.getUnrealizedPnl(), null, null, java.time.Instant.now(), null,
@@ -144,7 +144,7 @@ public class TradeExecutionApplicationService implements org.dromara.quant.execu
         if (result.orderId() != null) {
             String direction = position.quantity().signum() < 0 || "SHORT".equalsIgnoreCase(position.side()) ? "SHORT" : "LONG";
             try {
-                notificationService.notifyCloseByOrder(null, credential, request.getSymbol(), direction, request.getQuantity(),
+                notificationService.notifyCloseByOrder(null, credential.getId(), request.getSymbol(), direction, request.getQuantity(),
                     position.entryPrice(), result.orderId(), symbol.getQuoteAsset(), null, null, null, "MANUAL", "手动平仓",
                     request.getIdempotencyKey());
             } catch (RuntimeException ex) {
