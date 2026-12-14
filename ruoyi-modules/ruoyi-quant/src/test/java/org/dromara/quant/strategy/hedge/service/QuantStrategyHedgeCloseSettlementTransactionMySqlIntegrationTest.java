@@ -52,6 +52,9 @@ class QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest {
     private static final long EXECUTION_ID = 998877665544333009L;
     private static final long SHORT_EXECUTION_ID = 998877665544333014L;
     private static final long ORDER_ID = 998877665544333010L;
+    private static final long SECOND_EXECUTION_ID = 998877665544333017L;
+    private static final long SECOND_ORDER_ID = 998877665544333016L;
+    private static final long SECOND_CLOSE_TRADE_ID = 998877665544333015L;
     private static final String SYMBOL = "TXCLOSEBTC";
 
     private JdbcTemplate jdbc;
@@ -277,6 +280,104 @@ class QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest {
     }
 
     @Test
+    void realVerifierSettlesTwoPartialFirstTakeProfitsWithFreshExecutionIdentity() {
+        jdbc.update("""
+            UPDATE quant_strategy_position_state
+            SET pending_action='FIRST_TAKE_PROFIT',
+                first_take_profit_target_qty=4,
+                first_take_profit_executed_qty=0
+            WHERE id=?
+            """, POSITION_STATE_ID);
+        insertVerifierFacts("CONFIRMED");
+
+        var firstFacts = realVerifierCoordinator.settle(ROUND_ID, "LONG");
+
+        assertEquals(0, new BigDecimal("2").compareTo(firstFacts.executedQuantity()));
+        assertEquals(0, new BigDecimal("8").compareTo(firstFacts.remainingQuantity()));
+        assertPositionState("OPEN", new BigDecimal("8"));
+        assertEquals(0, new BigDecimal("2").compareTo(jdbc.queryForObject(
+            "SELECT first_take_profit_executed_qty FROM quant_strategy_position_state WHERE id=?",
+            BigDecimal.class, POSITION_STATE_ID)));
+        assertEquals(Boolean.FALSE, jdbc.queryForObject(
+            "SELECT first_take_profit_triggered FROM quant_strategy_position_state WHERE id=?",
+            Boolean.class, POSITION_STATE_ID));
+
+        assertEquals(1, jdbc.update("""
+            UPDATE quant_strategy_hedge_round
+            SET status='CLOSING', long_leg_status='CLOSING',
+                version=version+1, updated_at=UTC_TIMESTAMP(3)
+            WHERE id=? AND status='OPEN' AND long_leg_status='OPEN'
+            """, ROUND_ID));
+        assertEquals(1, jdbc.update("""
+            UPDATE quant_strategy_position_state
+            SET status='EXIT_PENDING', pending_action='FIRST_TAKE_PROFIT',
+                pending_idempotency_key='close-key-transaction-second',
+                pending_client_order_id='close-client-transaction-second',
+                version=version+1, updated_at=UTC_TIMESTAMP(3)
+            WHERE id=? AND status='OPEN' AND position_qty=8
+            """, POSITION_STATE_ID));
+        jdbc.update("""
+            INSERT INTO quant_execution_record
+                (id, credential_id, strategy_id, strategy_instance_id, position_id,
+                 position_cycle_key, operation_type, symbol, target_quantity, idempotency_key,
+                 client_order_id, exchange_order_id, execution_status, exchange_order_status,
+                 created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, 'CLOSE', ?, 2, 'close-key-transaction-second',
+                    'close-client-transaction-second', ?, 'CONFIRMED', 'CANCELED',
+                    UTC_TIMESTAMP(3), UTC_TIMESTAMP(3))
+            """, SECOND_EXECUTION_ID, CREDENTIAL_ID, STRATEGY_ID, INSTANCE_ID, POSITION_ID,
+            "cycle-close-transaction", SYMBOL, SECOND_ORDER_ID);
+        jdbc.update("""
+            INSERT INTO quant_order
+                (id, credential_id, strategy_id, strategy_instance_id, symbol, exchange_order_id,
+                 client_order_id, side, order_type, status, position_side, original_quantity,
+                 executed_quantity, reduce_only, close_position, idempotency_key, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, 'close-client-transaction-second', 'SELL', 'MARKET', 'CANCELED',
+                    'LONG', 2, 2, '0', '0', 'close-order-key-transaction-second',
+                    UTC_TIMESTAMP(3), UTC_TIMESTAMP(3))
+            """, SECOND_ORDER_ID, CREDENTIAL_ID, STRATEGY_ID, INSTANCE_ID, SYMBOL, SECOND_ORDER_ID);
+        jdbc.update("""
+            INSERT INTO quant_strategy_order_intent
+                (credential_id, symbol, exchange_order_id, strategy_id, strategy_instance_id,
+                 position_side, fill_role, exchange_side, client_order_id, position_cycle_key)
+            VALUES (?, ?, ?, ?, ?, 'LONG', 'CLOSE', 'SELL',
+                    'close-client-transaction-second', 'cycle-close-transaction')
+            """, CREDENTIAL_ID, SYMBOL, SECOND_ORDER_ID, STRATEGY_ID, INSTANCE_ID);
+        jdbc.update("""
+            INSERT INTO quant_strategy_fill_allocation
+                (credential_id, symbol, exchange_trade_id, exchange_order_id, strategy_id,
+                 strategy_instance_id, side, position_side, fill_role, position_cycle_key,
+                 allocated_qty, allocated_price, allocated_fee, allocated_fee_asset,
+                 realized_pnl, trade_time)
+            VALUES (?, ?, ?, ?, ?, ?, 'SELL', 'LONG', 'CLOSE',
+                    'cycle-close-transaction', 2, 50200, 0, 'USDT', 0, UTC_TIMESTAMP(3))
+            """, CREDENTIAL_ID, SYMBOL, SECOND_CLOSE_TRADE_ID, SECOND_ORDER_ID, STRATEGY_ID, INSTANCE_ID);
+
+        var secondFacts = realVerifierCoordinator.settle(ROUND_ID, "LONG");
+
+        assertEquals(0, new BigDecimal("2").compareTo(secondFacts.executedQuantity()));
+        assertEquals(0, new BigDecimal("6").compareTo(secondFacts.remainingQuantity()));
+        assertPositionState("OPEN", new BigDecimal("6"));
+        assertRoundState("OPEN", "OPEN", 7);
+        assertEquals(0, new BigDecimal("4").compareTo(jdbc.queryForObject(
+            "SELECT first_take_profit_executed_qty FROM quant_strategy_position_state WHERE id=?",
+            BigDecimal.class, POSITION_STATE_ID)));
+        assertEquals(Boolean.TRUE, jdbc.queryForObject(
+            "SELECT first_take_profit_triggered FROM quant_strategy_position_state WHERE id=?",
+            Boolean.class, POSITION_STATE_ID));
+        assertEquals(List.of("close-key-transaction", "close-key-transaction-second"),
+            jdbc.queryForList("""
+                SELECT idempotency_key FROM quant_execution_record
+                WHERE id IN (?, ?) ORDER BY id
+                """, String.class, EXECUTION_ID, SECOND_EXECUTION_ID));
+        assertEquals(List.of("close-client-transaction", "close-client-transaction-second"),
+            jdbc.queryForList("""
+                SELECT client_order_id FROM quant_execution_record
+                WHERE id IN (?, ?) ORDER BY id
+                """, String.class, EXECUTION_ID, SECOND_EXECUTION_ID));
+    }
+
+    @Test
     void realVerifierRejectsUnknownExecutionWithoutSettlingPosition() {
         insertVerifierFacts("UNKNOWN");
 
@@ -360,6 +461,12 @@ class QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest {
         jdbc.update("DELETE FROM quant_strategy_fill_allocation WHERE credential_id=? AND symbol=? AND exchange_trade_id IN (998877665544333011, 998877665544333013)", CREDENTIAL_ID, SYMBOL);
         jdbc.update("DELETE FROM quant_strategy_order_intent WHERE credential_id=? AND symbol=? AND exchange_order_id=?", CREDENTIAL_ID, SYMBOL, ORDER_ID);
         jdbc.update("DELETE FROM quant_order WHERE id=?", ORDER_ID);
+        jdbc.update("DELETE FROM quant_strategy_fill_allocation WHERE credential_id=? AND symbol=? AND exchange_trade_id=?",
+            CREDENTIAL_ID, SYMBOL, SECOND_CLOSE_TRADE_ID);
+        jdbc.update("DELETE FROM quant_strategy_order_intent WHERE credential_id=? AND symbol=? AND exchange_order_id=?",
+            CREDENTIAL_ID, SYMBOL, SECOND_ORDER_ID);
+        jdbc.update("DELETE FROM quant_order WHERE id=?", SECOND_ORDER_ID);
+        jdbc.update("DELETE FROM quant_execution_record WHERE id=?", SECOND_EXECUTION_ID);
         jdbc.update("DELETE FROM quant_execution_record WHERE id=?", EXECUTION_ID);
     }
 
