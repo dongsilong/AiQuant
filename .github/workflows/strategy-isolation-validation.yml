@@ -1974,6 +1974,7 @@ jobs:
           ! grep -q '<failure' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.StrategyPackageDependencyBoundaryTest.xml &&
           ! grep -q '<error' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.StrategyPackageDependencyBoundaryTest.xml &&
           grep -q 'name="recoveryHookDelegatesToOwningExtensionBeforeAdmission"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.StrategyRuntimeExtensionCoordinatorTest.xml &&
+          grep -q 'name="unresolvedFactLookupIsScopedToTheOwningPlugin"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.StrategyRuntimeExtensionCoordinatorTest.xml &&
           grep -q 'name="managedPositionReconciliationIsScopedToActiveInstancesAndIsolatesFailures"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.StrategyRuntimeExtensionCoordinatorTest.xml &&
           grep -q 'name="startupFailureOfOneExtensionDoesNotBlockAnotherStrategy"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.StrategyRuntimeExtensionCoordinatorTest.xml &&
           grep -q 'name="stoppingInstanceRetainsContextWhilePersistentPositionFactsRemain"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.StrategyRuntimeExtensionCoordinatorTest.xml &&
