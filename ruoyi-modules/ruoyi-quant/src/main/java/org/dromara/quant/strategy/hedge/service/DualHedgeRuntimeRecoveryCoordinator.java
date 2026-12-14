@@ -4,7 +4,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.dromara.quant.execution.ExecutionRecordService;
 import org.dromara.quant.execution.domain.QuantExecutionRecord;
-import org.dromara.quant.runtime.service.DualHedgeRuntimeAdmissionFactsService;
+import org.dromara.quant.strategy.dualhedge.DualHedgeRuntimeAdmissionFactsService;
 import org.dromara.quant.strategy.hedge.domain.QuantStrategyHedgeRound;
 import org.springframework.stereotype.Service;
 
