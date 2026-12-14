@@ -19,10 +19,12 @@ import org.dromara.quant.strategy.hedge.service.DualHedgeOpenReservationConsumer
 import org.dromara.quant.strategy.hedge.service.QuantStrategyHedgeRoundService;
 import org.dromara.quant.strategy.mapper.QuantStrategySymbolMapper;
 import org.junit.jupiter.api.Test;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -93,4 +95,33 @@ class DualHedgeStrategyRuntimePluginTest {
         verify(subscription).close();
         verify(signalSession).stop(context);
     }
+
+    @Test
+    void springRegistryDiscoversProductionDualHedgeRuntimePluginAsIndependentExtension() {
+        DualHedgeStrategyRuntimePlugin plugin = new DualHedgeStrategyRuntimePlugin(
+            mock(StrategyRuntimeLeaseService.class),
+            mock(TradeExecutionApplicationService.class),
+            mock(TradingPreparationService.class),
+            mock(QuantStrategySymbolMapper.class),
+            mock(QuantSymbolMapper.class),
+            mock(DualHedgeSignalSession.class),
+            mock(DualHedgeEntryRoundFactory.class),
+            mock(DualHedgeOpenReservationConsumer.class),
+            mock(DualHedgePositionMonitorSession.class),
+            mock(QuantStrategyHedgeRoundService.class),
+            mock(DualHedgeRuntimeRecoveryCoordinator.class),
+            mock(DualHedgeRuntimeAdmissionFactsService.class));
+
+        try (AnnotationConfigApplicationContext applicationContext = new AnnotationConfigApplicationContext()) {
+            applicationContext.registerBean("dualHedgeStrategyRuntimePlugin",
+                DualHedgeStrategyRuntimePlugin.class, () -> plugin);
+            applicationContext.registerBean(StrategyPluginRegistry.class);
+            applicationContext.refresh();
+
+            StrategyPluginRegistry registry = applicationContext.getBean(StrategyPluginRegistry.class);
+            assertSame(plugin, registry.require(DualHedgeSlopeSignalEvaluator.CODE));
+            assertTrue(registry.runtimeExtensions().contains(plugin));
+        }
+    }
+
 }
