@@ -4,7 +4,8 @@ import org.dromara.quant.market.AccountBalanceCache;
 import org.dromara.quant.market.AccountBalanceSnapshot;
 import org.dromara.quant.market.AccountPositionCache;
 import org.dromara.quant.config.QuantProperties;
-import org.dromara.quant.execution.TradingPreparationService;
+import org.dromara.quant.execution.spi.RuntimeTradingPreparationSnapshot;
+import org.dromara.quant.execution.spi.StrategyRuntimeTradingAccess;
 import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.strategy.domain.QuantStrategy;
 import org.dromara.quant.strategy.domain.QuantStrategyInstance;
@@ -30,9 +31,9 @@ class DualHedgeEntryRoundFactoryTest {
     private final QuantProperties properties = new QuantProperties();
     private final AccountBalanceCache balances = mock(AccountBalanceCache.class);
     private final AccountPositionCache positions = mock(AccountPositionCache.class);
-    private final TradingPreparationService tradingPreparation = mock(TradingPreparationService.class);
+    private final StrategyRuntimeTradingAccess tradingAccess = mock(StrategyRuntimeTradingAccess.class);
     private final QuantStrategyHedgeRoundService rounds = mock(QuantStrategyHedgeRoundService.class);
-    private final DualHedgeEntryRoundFactory factory = new DualHedgeEntryRoundFactory(properties, balances, positions, tradingPreparation, rounds);
+    private final DualHedgeEntryRoundFactory factory = new DualHedgeEntryRoundFactory(properties, balances, positions, tradingAccess, rounds);
 
     @Test
     void createsBothLegTargetsFromOneFreshEquityAndMarketSnapshot() throws Exception {
@@ -69,7 +70,7 @@ class DualHedgeEntryRoundFactoryTest {
         assertTrue(round.getLongClientOrderId().matches("DHL[0-9a-f]{32}"));
         assertTrue(round.getShortClientOrderId().matches("DHS[0-9a-f]{32}"));
         verify(balances, times(2)).requireSnapshotView(3L);
-        verify(tradingPreparation, times(2)).requireCurrent(eq(3L), eq("BTCUSDT"), any());
+        verify(tradingAccess, times(2)).requireCurrentPreparationForRuntime(eq(3L), eq("BTCUSDT"), any());
         verify(rounds).create(any());
     }
 
@@ -198,12 +199,12 @@ class DualHedgeEntryRoundFactoryTest {
         return new AccountPositionCache.SnapshotView(java.util.List.of(), snapshotAtNanos, revision, 0L);
     }
 
-    private TradingPreparationService.Prepared prepared() {
+    private RuntimeTradingPreparationSnapshot prepared() {
         var rule = new ExchangeGateway.SymbolRule("BTCUSDT", "USDT", 2, 3,
             new BigDecimal("0.01"), new BigDecimal("0.001"), new BigDecimal("0.001"),
             BigDecimal.ZERO, BigDecimal.ZERO, new BigDecimal("5"), "TRADING",
             BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO);
-        return new TradingPreparationService.Prepared(new ExchangeGateway.PositionMode(true), rule,
+        return new RuntimeTradingPreparationSnapshot(new ExchangeGateway.PositionMode(true), rule,
             System.nanoTime() + TimeUnit.SECONDS.toNanos(60));
     }
 
