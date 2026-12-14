@@ -2201,14 +2201,13 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         }
         Thread.ofVirtual().name("quant-entry-ma-recovery").start(() -> {
             try {
+                onMarketEvent(runtime, candidate, candidate);
                 synchronized (runtime) {
-                    if (!runtime.closed && runtime.latestDecisionMarketEvent == candidate) {
-                        onMarketEvent(runtime, candidate);
-                        if (runtime.latestMaBlockedEntryEvent == candidate
-                            && marketEventFreshnessFailure(runtime, candidate) == null) {
-                            // 若评估期间恰逢1m收盘边界，允许该事件在闭合K线水位补齐后再尝试一次。
-                            runtime.lastEntryMaRecoveryEvaluationEvent = null;
-                        }
+                    if (!runtime.closed && runtime.latestDecisionMarketEvent == candidate
+                        && runtime.latestMaBlockedEntryEvent == candidate
+                        && marketEventFreshnessFailure(runtime, candidate) == null) {
+                        // 若评估期间恰逢1m收盘边界，允许该事件在闭合K线水位补齐后再尝试一次。
+                        runtime.lastEntryMaRecoveryEvaluationEvent = null;
                     }
                 }
             } finally {
@@ -2283,6 +2282,14 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
      * 处理实时行情事件并驱动策略计算。
      */
     private void onMarketEvent(ActiveRuntime runtime, ExchangeGateway.MarketEvent event) {
+        onMarketEvent(runtime, event, null);
+    }
+
+    /**
+     * 恢复评估可指定预期决策事件，在 Runtime 锁内完成版本校验，避免持锁调用整个行情处理流程。
+     */
+    private void onMarketEvent(ActiveRuntime runtime, ExchangeGateway.MarketEvent event,
+                               ExchangeGateway.MarketEvent expectedDecisionEvent) {
         if (runtime == null || event == null || runtime.closed || runtime.closing) {
             return;
         }
@@ -2300,7 +2307,8 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
         try {
             synchronized (runtime) {
                 runtimeLockAcquiredNanos = System.nanoTime();
-                if (runtime.closed || runtime.closing) {
+                if (runtime.closed || runtime.closing
+                    || expectedDecisionEvent != null && runtime.latestDecisionMarketEvent != expectedDecisionEvent) {
                     return;
                 }
                 String lockFreshnessFailure = marketEventFreshnessFailure(runtime, event);
