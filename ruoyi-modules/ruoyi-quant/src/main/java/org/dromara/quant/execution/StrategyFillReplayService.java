@@ -91,7 +91,9 @@ public class StrategyFillReplayService {
             } catch (IllegalArgumentException invalidOrigin) {
                 return quarantined(trade.tradeId());
             }
-            if (role == StrategyPositionAccounting.Role.CLOSE && !Boolean.TRUE.equals(order.getReduceOnly())
+            if (trade.positionSide() != null
+                && !Set.of(side.name(), "BOTH").contains(trade.positionSide().toUpperCase(Locale.ROOT))
+                || role == StrategyPositionAccounting.Role.CLOSE && !Boolean.TRUE.equals(order.getReduceOnly())
                 || role == StrategyPositionAccounting.Role.OPEN && Boolean.TRUE.equals(order.getReduceOnly())) {
                 return quarantined(trade.tradeId());
             }
