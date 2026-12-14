@@ -5,7 +5,6 @@ import org.dromara.quant.execution.domain.QuantExecutionRecord;
 import org.dromara.quant.strategy.dualhedge.DualHedgeRuntimeAdmissionFactsService;
 import org.dromara.quant.strategy.dualhedge.hedge.domain.QuantStrategyHedgeRound;
 import org.dromara.quant.strategy.dualhedge.hedge.mapper.QuantStrategyHedgeRoundMapper;
-import org.apache.ibatis.annotations.Select;
 import org.junit.jupiter.api.Test;
 
 import java.time.LocalDateTime;
@@ -26,8 +25,7 @@ class QuantStrategyHedgeRecoveryServiceTest {
 
     @Test
     void recoveryRoundLookupMustUseTransactionalRowLock() throws Exception {
-        String sql = String.join(" ", QuantStrategyHedgeRoundMapper.class
-            .getDeclaredMethod("findByIdForUpdate", Long.class).getAnnotation(Select.class).value());
+        String sql = MapperXmlTestSupport.statement("findByIdForUpdate")
 
         assertTrue(sql.toUpperCase(java.util.Locale.ROOT).contains("FOR UPDATE"));
     }
