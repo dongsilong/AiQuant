@@ -2,7 +2,7 @@ package org.dromara.quant.strategy.dualhedge.hedge.service;
 
 import org.dromara.quant.credential.domain.QuantCredential;
 import org.dromara.quant.execution.ExecutionRecordService;
-import org.dromara.quant.strategy.spi.StrategyRuntimeExecutionCapability;
+import org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability;
 import org.dromara.quant.execution.domain.QuantExecutionRecord;
 import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService;
