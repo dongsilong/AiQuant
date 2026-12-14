@@ -59,6 +59,12 @@ class StrategyPositionProjectionValidationTest {
     }
 
     @Test
+    void rejectsMissingRequestedPositionSideWithoutDatabaseAccess() {
+        assertThrows(IllegalStateException.class, () -> service.project(5L, order(), fill(), null, Role.OPEN));
+        verifyNoInteractions(mapper);
+    }
+
+    @Test
     void rejectsTradeWithMismatchedOrMissingExchangePositionSide() {
         var o = order();
         var wrongSide = new ExchangeGateway.TradeSnapshot("BTCUSDT", 11L, 9L, "BUY", BigDecimal.ONE,
