@@ -66,6 +66,24 @@ class ProtectionOrderServiceTest {
     }
 
     @Test
+    void unresolvedLegacyProtectionOrdersAreAttributedByExactPositionCycle() {
+        when(mapper.selectCount(any())).thenReturn(0L);
+        when(mapper.countUnresolvedLegacyOrdersForInstances(java.util.Set.of(10L),
+            List.of("NEW", "WORKING", "ACCEPTED", "PAPER_ACCEPTED", "CANCEL_FAILED", "PREPARED", "DISPATCHING", "PENDING", "UNKNOWN", "REJECTED")))
+            .thenReturn(1L);
+
+        assertTrue(service.hasUnresolvedOrdersForInstances(java.util.Set.of(10L)));
+    }
+
+    @Test
+    void noLegacyProtectionOrderDoesNotBlockDeletion() {
+        when(mapper.selectCount(any())).thenReturn(0L);
+        when(mapper.countUnresolvedLegacyOrdersForInstances(anySet(), anyList())).thenReturn(0L);
+
+        assertFalse(service.hasUnresolvedOrdersForInstances(java.util.Set.of(10L)));
+    }
+
+    @Test
     void cancellationRaceWithTerminalPartialChildPersistsVerifiedExecution() {
         QuantProtectionOrder local = order();
         local.setCredentialId(1L);
