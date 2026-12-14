@@ -25,7 +25,7 @@ class BinanceSdkContractTest {
         for (String required : new String[]{"symbolPriceTickerV2", "markPrice", "klineCandlestickData", "compressedAggregateTradesList", "checkServerTime", "newOrder",
             "newAlgoOrder", "queryOrder", "accountTradeList", "positionInformationV3", "currentAllOpenOrders", "startUserDataStream", "keepaliveUserDataStream",
             "closeUserDataStream"}) {
-            assertTrue(methods.contains(required), "SDK 12.1.1 lacks required REST method: " + required);
+            assertTrue(methods.contains(required), "SDK 13.0.0 lacks required REST method: " + required);
         }
     }
 
