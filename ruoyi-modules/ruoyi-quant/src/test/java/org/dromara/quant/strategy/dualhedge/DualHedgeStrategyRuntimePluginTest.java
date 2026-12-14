@@ -2,7 +2,7 @@ package org.dromara.quant.strategy.dualhedge;
 
 import org.dromara.quant.credential.domain.QuantCredential;
 import org.dromara.quant.execution.LiveOrderDispatcher;
-import org.dromara.quant.execution.TradeExecutionApplicationService;
+import org.dromara.quant.strategy.spi.StrategyRuntimeTradingAccess;
 import org.dromara.quant.execution.TradingPreparationService;
 import org.dromara.quant.market.MarketStreamHub;
 import org.dromara.quant.market.domain.QuantSymbol;
@@ -41,7 +41,7 @@ class DualHedgeStrategyRuntimePluginTest {
     @Test
     void productionRuntimeOwnsPositionMarketSubscriptionUntilInstanceContextCloses() throws Exception {
         StrategyRuntimeLeaseService leaseService = mock(StrategyRuntimeLeaseService.class);
-        TradeExecutionApplicationService executionService = mock(TradeExecutionApplicationService.class);
+        StrategyRuntimeTradingAccess executionService = mock(StrategyRuntimeTradingAccess.class);
         TradingPreparationService preparationService = mock(TradingPreparationService.class);
         QuantStrategySymbolMapper strategySymbolMapper = mock(QuantStrategySymbolMapper.class);
         QuantSymbolMapper symbolMapper = mock(QuantSymbolMapper.class);
@@ -107,7 +107,7 @@ class DualHedgeStrategyRuntimePluginTest {
             applicationContext.registerBean(StrategyRuntimeLeaseService.class,
                 () -> mock(StrategyRuntimeLeaseService.class));
             applicationContext.getBeanFactory().registerSingleton("tradeExecutionApplicationService",
-                mock(TradeExecutionApplicationService.class));
+                mock(StrategyRuntimeTradingAccess.class));
             applicationContext.getBeanFactory().registerSingleton("liveOrderDispatcher",
                 mock(LiveOrderDispatcher.class));
             applicationContext.registerBean(TradingPreparationService.class,
