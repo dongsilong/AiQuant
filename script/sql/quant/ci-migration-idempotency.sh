@@ -27,6 +27,7 @@ MYSQL_PWD="$MYSQL_PASSWORD" mysql \
 mysql_cmd <<'SQL'
 DROP TABLE IF EXISTS quant_strategy_runtime_lease;
 DROP TABLE IF EXISTS quant_strategy_position_state;
+DROP TABLE IF EXISTS quant_live_dispatch_guard;
 DROP TABLE IF EXISTS quant_live_recovery_case;
 CREATE TABLE quant_strategy_position_state (
     id BIGINT NOT NULL PRIMARY KEY,
@@ -53,6 +54,14 @@ INSERT INTO quant_strategy_position_state (id, instance_id) VALUES (1, 1001);
 INSERT INTO quant_strategy_runtime_lease
     (id, instance_id, credential_id, symbol, owner_token, lease_until, create_time, update_time)
 VALUES (1, 1001, 2001, 'BTCUSDT', 'owner', NOW(), NOW(), NOW());
+
+CREATE TABLE quant_live_dispatch_guard (
+    credential_id BIGINT NOT NULL,
+    symbol VARCHAR(32) NOT NULL,
+    active_dispatch_key VARCHAR(160) NULL,
+    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (credential_id, symbol)
+) ENGINE=InnoDB;
 
 CREATE TABLE quant_live_recovery_case (
     id BIGINT NOT NULL PRIMARY KEY,
@@ -91,6 +100,7 @@ migrations=(
   V20261202_03__strategy_runtime_lease_scope.sql
   V20261202_09__dual_hedge_reference_open_price.sql
   V20261203_01__dual_hedge_leg_status_length.sql
+  V20261204_02__entry_protection_cleanup_gate.sql
 )
 
 for migration in "${migrations[@]}"; do
@@ -126,6 +136,7 @@ assert_value "SELECT GROUP_CONCAT(column_name ORDER BY seq_in_index SEPARATOR ',
 assert_value "SELECT GROUP_CONCAT(column_name ORDER BY seq_in_index SEPARATOR ',') FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name='quant_strategy_runtime_lease' AND index_name='uk_quant_runtime_lease_scope'" "credential_id,symbol,lease_type,scope_strategy_id"
 assert_value "SELECT leg_key FROM quant_strategy_position_state WHERE id=1" "SINGLE"
 assert_value "SELECT CONCAT(lease_type, '|', scope_strategy_id) FROM quant_strategy_runtime_lease WHERE id=1" "TRADE|0"
+assert_value "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='quant_live_dispatch_guard' AND column_name IN ('cleanup_owner_token', 'cleanup_lease_until') AND is_nullable='YES'" "2"
 
 # A partially drifted column with the right length but wrong default must be repaired.
 mysql_cmd -e "ALTER TABLE quant_strategy_hedge_round MODIFY COLUMN long_leg_status VARCHAR(40) NOT NULL DEFAULT 'BROKEN'"
