@@ -6,6 +6,7 @@ import cn.dev33.satoken.session.SaSession;
 import cn.dev33.satoken.stp.StpUtil;
 import cn.dev33.satoken.stp.parameter.SaLoginParameter;
 import cn.dev33.satoken.SaManager;
+import org.dromara.common.core.service.DictService;
 import org.dromara.common.core.utils.SpringUtils;
 import org.dromara.common.satoken.config.SaTokenConfig;
 import org.dromara.common.satoken.utils.LoginHelper;
@@ -244,6 +245,11 @@ class StrategyPositionPerformanceHttpIntegrationTest {
         @org.springframework.context.annotation.Primary
         SaTokenDao testSaTokenDao() {
             return new SaTokenDaoDefaultImpl();
+        }
+
+        @Bean
+        DictService dictService() {
+            return mock(DictService.class);
         }
 
         @Bean
