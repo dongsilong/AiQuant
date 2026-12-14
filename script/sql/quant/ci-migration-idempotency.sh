@@ -99,8 +99,9 @@ VALUES
 SQL
 
 migration_dir="script/sql/quant"
+mysql_cmd < "$migration_dir/V20261117_01__credential_runtime_version.sql"
+
 migrations=(
-  V20261117_01__credential_runtime_version.sql
   V20261118_02__quant_live_recovery_mode.sql
   V20261125_01__dual_hedge_position_state.sql
   V20261125_02__dual_hedge_round.sql
