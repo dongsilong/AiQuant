@@ -916,6 +916,9 @@ public class StrategyRuntimeService {
         if (runtimeExtensionCoordinator.unresolvedInstanceIds().stream().anyMatch(instanceIds::contains)) {
             return true;
         }
+        if (protectionOrderService.hasUnresolvedOrdersForInstances(instanceIds)) {
+            return true;
+        }
         if (stateService.findUnclosed().stream()
             .anyMatch(state -> instanceIds.contains(state.getInstanceId()))) {
             return true;
