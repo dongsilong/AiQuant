@@ -39,11 +39,11 @@ class StrategyInstanceServiceTest {
         QuantStrategyInstance instance = new QuantStrategyInstance();
         instance.setId(10L);
         when(instanceMapper.selectList(any())).thenReturn(List.of(instance));
-        when(runtimeService.hasUnresolvedPositionFacts(Set.of(10L))).thenReturn(true);
+        when(runtimeService.hasUnresolvedPositionFacts(Set.of(10L), "kline_slope_rate")).thenReturn(true);
 
-        assertThrows(ServiceException.class, () -> service.assertNoOpenPositionFacts(20L));
+        assertThrows(ServiceException.class, () -> service.assertNoOpenPositionFacts(20L, "kline_slope_rate"));
 
-        verify(runtimeService).hasUnresolvedPositionFacts(Set.of(10L));
+        verify(runtimeService).hasUnresolvedPositionFacts(Set.of(10L), "kline_slope_rate");
     }
 
     @Test
@@ -51,7 +51,7 @@ class StrategyInstanceServiceTest {
         QuantStrategyInstance instance = new QuantStrategyInstance();
         instance.setId(10L);
         when(instanceMapper.selectList(any())).thenReturn(List.of(instance));
-        when(runtimeService.hasUnresolvedPositionFacts(Set.of(10L))).thenReturn(false);
+        when(runtimeService.hasUnresolvedPositionFacts(Set.of(10L), "kline_slope_rate")).thenReturn(false);
 
         assertDoesNotThrow(() -> service.assertNoOpenPositionFacts(20L));
 
