@@ -906,6 +906,32 @@ public class StrategyRuntimeService {
     }
 
     /**
+     * 策略定义删除前检查实例是否仍有持仓、待确认执行或独立扩展恢复事实。
+     * 扩展事实查询失败时向上抛出，调用方必须拒绝删除，不能丢失持仓管理责任。
+     */
+    public boolean hasUnresolvedPositionFacts(Set<Long> instanceIds) {
+        if (instanceIds == null || instanceIds.isEmpty()) {
+            return false;
+        }
+        if (runtimeExtensionCoordinator.unresolvedInstanceIds().stream().anyMatch(instanceIds::contains)) {
+            return true;
+        }
+        if (stateService.findUnclosed().stream()
+            .anyMatch(state -> instanceIds.contains(state.getInstanceId()))) {
+            return true;
+        }
+        for (Long instanceId : instanceIds) {
+            ActiveRuntime runtime = activeRuntimes.get(instanceId);
+            if (runtime != null && (runtime.hasPendingAction()
+                || runtime.position != null && runtime.position.getQuantity() != null
+                    && runtime.position.getQuantity().signum() > 0)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
      * 策略实例停止或绑定失效时立即禁止新开仓；已有持仓和未决动作继续保留保护 Runtime。
      */
     public void invalidateInstance(Long instanceId) {
