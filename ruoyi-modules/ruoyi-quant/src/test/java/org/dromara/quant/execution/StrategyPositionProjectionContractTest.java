@@ -1,28 +1,33 @@
 package org.dromara.quant.execution;
 
-import org.apache.ibatis.annotations.Insert;
-import org.apache.ibatis.annotations.Select;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
+import java.nio.charset.StandardCharsets;
+
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @Tag("dev")
 class StrategyPositionProjectionContractTest {
     @Test
     void inventoryUsesRowLockAndReplayIsUnique() throws Exception {
-        var lock = StrategyPositionProjectionMapper.class.getMethod("lock", long.class, String.class, long.class, String.class);
-        String sql = String.join(" ", lock.getAnnotation(Select.class).value());
-        assertTrue(sql.contains("FOR UPDATE"));
-        var intent = StrategyPositionProjectionMapper.class.getMethod("verifiedIntent", long.class, String.class, long.class);
-        String intentSql = String.join(" ", intent.getAnnotation(Select.class).value());
-        assertTrue(intentSql.contains("quant_strategy_order_intent"));
-        assertTrue(intentSql.contains("exchange_order_id=#{orderId}"));
-        var existing = StrategyPositionProjectionMapper.class.getMethod("existing", long.class, String.class, long.class);
-        assertTrue(String.join(" ", existing.getAnnotation(Select.class).value()).contains("exchange_trade_id=#{tradeId}"));
-        var insert = StrategyPositionProjectionMapper.class.getMethod("insertFill", long.class, long.class, String.class, long.class, long.class, long.class, long.class,
-            long.class, String.class, String.class, String.class, java.math.BigDecimal.class, java.math.BigDecimal.class, java.math.BigDecimal.class, String.class,
-            java.math.BigDecimal.class, java.time.LocalDateTime.class);
-        assertTrue(String.join(" ", insert.getAnnotation(Insert.class).value()).contains("quant_strategy_position_fill_event"));
+        String mapper = readResource("/mapper/quant/StrategyPositionProjectionMapper.xml");
+        assertTrue(mapper.contains("FOR UPDATE"));
+        assertTrue(mapper.contains("FROM quant_strategy_order_intent"));
+        assertTrue(mapper.contains("exchange_order_id=#{orderId}"));
+        assertTrue(mapper.contains("exchange_trade_id=#{tradeId}"));
+        assertTrue(mapper.contains("INSERT INTO quant_strategy_position_fill_event"));
+
+        String migration = readResource("/db/quant/V20261214_01__strategy_position_projection_storage.sql");
+        assertTrue(migration.contains("UNIQUE KEY uk_strategy_position_fill_trade"));
+        assertTrue(migration.contains("(credential_id, symbol, exchange_trade_id)"));
+    }
+
+    private static String readResource(String path) throws Exception {
+        try (var stream = StrategyPositionProjectionContractTest.class.getResourceAsStream(path)) {
+            assertNotNull(stream, "Missing classpath resource: " + path);
+            return new String(stream.readAllBytes(), StandardCharsets.UTF_8);
+        }
     }
 }
