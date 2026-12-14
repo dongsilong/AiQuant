@@ -2,7 +2,6 @@ package org.dromara.quant.strategy.dualhedge.hedge.service;
 
 import org.dromara.quant.strategy.dualhedge.hedge.domain.QuantStrategyHedgeRound;
 import org.dromara.quant.strategy.dualhedge.hedge.mapper.QuantStrategyHedgeRoundMapper;
-import org.apache.ibatis.annotations.Update;
 import org.springframework.dao.DuplicateKeyException;
 import org.junit.jupiter.api.Test;
 
@@ -76,9 +75,7 @@ class QuantStrategyHedgeRoundServiceTest {
 
     @Test
     void unresolvedInstanceDiscoveryUsesOnlyNonterminalRoundStatuses() throws Exception {
-        var sql = String.join(" ", QuantStrategyHedgeRoundMapper.class
-            .getDeclaredMethod("findUnresolvedInstanceIds").getAnnotation(
-                org.apache.ibatis.annotations.Select.class).value());
+        var sql = MapperXmlTestSupport.statement("findUnresolvedInstanceIds")
 
         assertTrue(sql.contains("SELECT DISTINCT instance_id"));
         assertTrue(sql.contains("instance_id IS NOT NULL"));
@@ -214,9 +211,7 @@ class QuantStrategyHedgeRoundServiceTest {
 
     @Test
     void beginOpeningDispatchUsesOneCasAndRequiresDistinctCompleteLegIdentities() throws Exception {
-        var sql = String.join(" ", QuantStrategyHedgeRoundMapper.class
-            .getDeclaredMethod("beginOpeningDispatch", Long.class, Integer.class,
-                java.time.LocalDateTime.class).getAnnotation(Update.class).value());
+        var sql = MapperXmlTestSupport.statement("beginOpeningDispatch")
 
         assertTrue(sql.contains("status = 'OPENING'"));
         assertTrue(sql.contains("long_leg_status = 'DISPATCHING'"));
@@ -340,12 +335,8 @@ class QuantStrategyHedgeRoundServiceTest {
     }
     @Test
     void mapperEnforcesMonotonicLegTransitionsAndKeepsDegradedRoundsDegraded() throws Exception {
-        var longSql = String.join(" ", QuantStrategyHedgeRoundMapper.class
-            .getDeclaredMethod("updateLongLegStatus", Long.class, String.class, Integer.class,
-                java.time.LocalDateTime.class).getAnnotation(Update.class).value());
-        var shortSql = String.join(" ", QuantStrategyHedgeRoundMapper.class
-            .getDeclaredMethod("updateShortLegStatus", Long.class, String.class, Integer.class,
-                java.time.LocalDateTime.class).getAnnotation(Update.class).value());
+        var longSql = MapperXmlTestSupport.statement("updateLongLegStatus")
+        var shortSql = MapperXmlTestSupport.statement("updateShortLegStatus")
 
         assertTrue(longSql.contains("long_leg_status = 'NOT_STARTED'"));
         assertTrue(longSql.contains("long_leg_status = 'DISPATCHING'"));
@@ -364,12 +355,8 @@ class QuantStrategyHedgeRoundServiceTest {
     }
     @Test
     void recoveredUnknownLegsRemainDegradedUntilBothHardStopsAreConfirmed() throws Exception {
-        var recoverLongSql = String.join(" ", QuantStrategyHedgeRoundMapper.class
-            .getDeclaredMethod("recoverLongLegOpen", Long.class, Long.class, Integer.class,
-                java.time.LocalDateTime.class).getAnnotation(Update.class).value());
-        var recoverShortSql = String.join(" ", QuantStrategyHedgeRoundMapper.class
-            .getDeclaredMethod("recoverShortLegOpen", Long.class, Long.class, Integer.class,
-                java.time.LocalDateTime.class).getAnnotation(Update.class).value());
+        var recoverLongSql = MapperXmlTestSupport.statement("recoverLongLegOpen")
+        var recoverShortSql = MapperXmlTestSupport.statement("recoverShortLegOpen")
 
         assertTrue(recoverLongSql.contains("status = 'DEGRADED'"));
         assertFalse(recoverLongSql.contains("THEN 'OPEN'"));
@@ -418,18 +405,10 @@ class QuantStrategyHedgeRoundServiceTest {
 
     @Test
     void degradedRoundCanCloseRemainingOpenLegAndSingleLegSettlementStaysDegraded() throws Exception {
-        var beginLongSql = String.join(" ", QuantStrategyHedgeRoundMapper.class
-            .getDeclaredMethod("beginLongLegClose", Long.class, Long.class, Integer.class,
-                java.time.LocalDateTime.class).getAnnotation(Update.class).value());
-        var beginShortSql = String.join(" ", QuantStrategyHedgeRoundMapper.class
-            .getDeclaredMethod("beginShortLegClose", Long.class, Long.class, Integer.class,
-                java.time.LocalDateTime.class).getAnnotation(Update.class).value());
-        var settleLongSql = String.join(" ", QuantStrategyHedgeRoundMapper.class
-            .getDeclaredMethod("settleLongLegClose", Long.class, Long.class, String.class, Integer.class,
-                java.time.LocalDateTime.class).getAnnotation(Update.class).value());
-        var settleShortSql = String.join(" ", QuantStrategyHedgeRoundMapper.class
-            .getDeclaredMethod("settleShortLegClose", Long.class, Long.class, String.class, Integer.class,
-                java.time.LocalDateTime.class).getAnnotation(Update.class).value());
+        var beginLongSql = MapperXmlTestSupport.statement("beginLongLegClose")
+        var beginShortSql = MapperXmlTestSupport.statement("beginShortLegClose")
+        var settleLongSql = MapperXmlTestSupport.statement("settleLongLegClose")
+        var settleShortSql = MapperXmlTestSupport.statement("settleShortLegClose")
 
         assertTrue(beginLongSql.contains("status IN ('OPEN', 'CLOSING', 'DEGRADED')"));
         assertTrue(beginShortSql.contains("status IN ('OPEN', 'CLOSING', 'DEGRADED')"));
