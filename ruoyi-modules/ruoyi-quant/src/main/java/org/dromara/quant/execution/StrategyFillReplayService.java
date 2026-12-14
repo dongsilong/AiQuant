@@ -92,7 +92,7 @@ public class StrategyFillReplayService {
                 return quarantined(trade.tradeId());
             }
             if (trade.positionSide() != null
-                && !Set.of(side.name(), "BOTH").contains(trade.positionSide().toUpperCase(Locale.ROOT))
+                && !side.name().equalsIgnoreCase(trade.positionSide())
                 || role == StrategyPositionAccounting.Role.CLOSE && !Boolean.TRUE.equals(order.getReduceOnly())
                 || role == StrategyPositionAccounting.Role.OPEN && Boolean.TRUE.equals(order.getReduceOnly())) {
                 return quarantined(trade.tradeId());
