@@ -5,7 +5,7 @@ import org.dromara.quant.execution.ExecutionRecordService;
 import org.dromara.quant.execution.ExecutionResult;
 import org.dromara.quant.execution.OpenPositionCommand;
 import org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability;
-import org.dromara.quant.execution.TradingPreparationService;
+import org.dromara.quant.execution.spi.RuntimeTradingPreparationSnapshot;
 import org.dromara.quant.execution.domain.QuantExecutionRecord;
 import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.market.AccountBalanceCache;
@@ -209,12 +209,12 @@ class DualHedgeOpenReservationConsumerTest {
         return credential;
     }
 
-    private static TradingPreparationService.Prepared preparation() {
+    private static RuntimeTradingPreparationSnapshot preparation() {
         ExchangeGateway.SymbolRule rule = new ExchangeGateway.SymbolRule(
             "BTCUSDT", "USDT", 2, 3, new BigDecimal("0.01"), new BigDecimal("0.01"),
             new BigDecimal("0.01"), BigDecimal.ZERO, BigDecimal.ZERO, new BigDecimal("5"),
             "TRADING", BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, new BigDecimal("0.01"));
-        return new TradingPreparationService.Prepared(new ExchangeGateway.PositionMode(true), rule,
+        return new RuntimeTradingPreparationSnapshot(new ExchangeGateway.PositionMode(true), rule,
             System.nanoTime() + TimeUnit.MINUTES.toNanos(1));
     }
 
