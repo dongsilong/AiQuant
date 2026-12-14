@@ -19,7 +19,8 @@ FOR UPDATE]]></select>
        fill_role,exchange_side,quantity,fill_price,commission,commission_asset,realized_pnl,trade_time
 FROM quant_strategy_position_fill_event
 WHERE credential_id=#{credentialId} AND symbol=#{symbol}
-  AND exchange_trade_id=#{tradeId}]]></select>
+  AND exchange_trade_id=#{tradeId}
+FOR UPDATE]]></select>
     <insert id="openCycle" timeout="3"><![CDATA[INSERT INTO quant_strategy_position_cycle
 (id,credential_id,symbol,strategy_instance_id,position_side,
  cycle_number,opened_at)
