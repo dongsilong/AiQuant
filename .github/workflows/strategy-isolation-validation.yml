@@ -1849,6 +1849,17 @@ jobs:
           test "$(mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_fill_cursor_interval_test -e "SELECT COUNT(*) FROM quant_strategy_fill_sync_cursor WHERE credential_id=1 AND last_complete_from<='2026-10-16 00:00:00' AND last_complete_to>='2026-10-16 00:00:00'")" = "0"
           test "$(mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_fill_cursor_interval_test -e "SELECT COUNT(*) FROM quant_strategy_fill_sync_cursor WHERE credential_id=2 AND last_complete_from<='2026-10-10 00:00:00' AND last_complete_to>='2026-10-10 00:00:00'")" = "1"
           mysql --host=127.0.0.1 --user=root -e "DROP DATABASE quant_fill_cursor_interval_test"
+      - name: Validate strategy position projection storage migration on MySQL 8.4
+        env:
+          MYSQL_PWD: root
+        run: |
+          mysql --host=127.0.0.1 --user=root -e "CREATE DATABASE quant_position_projection_test"
+          mysql --host=127.0.0.1 --user=root quant_position_projection_test < script/sql/quant/V20261214_01__strategy_position_projection_storage.sql
+          mysql --host=127.0.0.1 --user=root quant_position_projection_test < script/sql/quant/V20261214_01__strategy_position_projection_storage.sql
+          test "$(mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_position_projection_test -e "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN ('quant_strategy_position_inventory','quant_strategy_position_cycle','quant_strategy_position_fill_event') AND ENGINE='InnoDB'")" = "3"
+          test "$(mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_position_projection_test -e "SELECT GROUP_CONCAT(CONCAT(TABLE_NAME,'|',INDEX_NAME,'|',GROUP_CONCAT(COLUMN_NAME ORDER BY SEQ_IN_INDEX)) ORDER BY TABLE_NAME,INDEX_NAME SEPARATOR ';') FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='quant_strategy_position_fill_event' GROUP BY TABLE_NAME")" = "quant_strategy_position_fill_event|PRIMARY|id;quant_strategy_position_fill_event|ix_strategy_position_fill_cycle|cycle_id,trade_time,exchange_trade_id;quant_strategy_position_fill_event|ix_strategy_position_fill_order|credential_id,symbol,exchange_order_id;quant_strategy_position_fill_event|uk_strategy_position_fill_trade|credential_id,symbol,exchange_trade_id"
+          mysql --host=127.0.0.1 --user=root -e "DROP DATABASE quant_position_projection_test"
+
       - name: Prepare isolated LIVE lease integration database
         env:
           MYSQL_PWD: root
