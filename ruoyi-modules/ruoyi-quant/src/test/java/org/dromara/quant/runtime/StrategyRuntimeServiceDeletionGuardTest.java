@@ -51,7 +51,6 @@ class StrategyRuntimeServiceDeletionGuardTest {
     @Test
     void unresolvedProtectionOrderPreventsStrategyDeletion() {
         when(runtimeExtensionCoordinator.unresolvedInstanceIds()).thenReturn(Set.of());
-        when(stateService.findUnclosed()).thenReturn(List.of());
         when(protectionOrderService.hasUnresolvedOrdersForInstances(Set.of(10L))).thenReturn(true);
 
         assertTrue(service.hasUnresolvedPositionFacts(Set.of(10L)));
@@ -59,6 +58,9 @@ class StrategyRuntimeServiceDeletionGuardTest {
 
     @Test
     void activeProtectionOrderQueryDetectsUnresolvedInstanceOwnership() {
+        com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
+            new org.apache.ibatis.builder.MapperBuilderAssistant(new com.baomidou.mybatisplus.core.MybatisConfiguration(), "test"),
+            org.dromara.quant.protection.domain.QuantProtectionOrder.class);
         when(protectionOrderMapper.selectCount(any())).thenReturn(1L);
         var service = new org.dromara.quant.protection.ProtectionOrderService(
             exchangeGateway, protectionOrderMapper, tradeExecutionApplicationService);
