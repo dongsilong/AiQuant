@@ -5,7 +5,6 @@ import org.dromara.quant.credential.mapper.QuantCredentialMapper;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.DefaultApplicationArguments;
-import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
 
 import java.util.List;
