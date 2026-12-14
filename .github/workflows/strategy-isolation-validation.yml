@@ -1892,7 +1892,20 @@ jobs:
           MYSQL_PWD: root
         run: |
           mysql --host=127.0.0.1 --user=root -e "CREATE DATABASE quant_trade_notification_query_test CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci"
-          mysql --host=127.0.0.1 --user=root quant_trade_notification_query_test < script/sql/quant/quant_db_表结构.sql
+          awk -v tables='|quant_credential|quant_execution_record|quant_financial_event|quant_notification|quant_order_dispatch_ticket|quant_strategy_order_intent|quant_strategy_pre_dispatch_intent|quant_trade|quant_trade_close_equity|quant_trade_cycle|quant_trade_cycle_fill|' '
+            BEGIN { print "SET FOREIGN_KEY_CHECKS=0;" }
+            /^CREATE TABLE \x60/ {
+                table = $0
+                sub(/^CREATE TABLE \x60/, "", table)
+                sub(/\x60.*/, "", table)
+                include_table = index(tables, "|" table "|") > 0
+            }
+            include_table {
+                print
+                if ($0 ~ /^\) ENGINE/) include_table = 0
+            }
+            END { print "SET FOREIGN_KEY_CHECKS=1;" }
+          ' script/sql/quant/quant_db_表结构.sql | mysql --host=127.0.0.1 --user=root quant_trade_notification_query_test
           mysql --host=127.0.0.1 --user=root quant_trade_notification_query_test <<'SQL'
           CREATE TABLE sys_user (
               user_id BIGINT NOT NULL PRIMARY KEY,
