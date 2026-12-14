@@ -122,6 +122,21 @@ class StrategyFillReplayServiceTest {
     }
 
     @Test
+    void oneWayExchangeSideCannotBeAssignedToHedgeLeg() {
+        var oneWayFill = new ExchangeGateway.TradeSnapshot("BTCUSDT", 2L, 99L, "BUY",
+            BigDecimal.ONE, BigDecimal.TEN, BigDecimal.ZERO, BigDecimal.ZERO,
+            Instant.parse("2026-10-14T02:00:01Z"), "USDT", "BOTH");
+        when(mapper.verifiedIntent(1L, "BTCUSDT", 99L)).thenReturn(verifiedOrigin());
+        when(orders.selectOne(any())).thenReturn(verifiedOrder());
+
+        var result = replay.replay(1L, "BTCUSDT", List.of(oneWayFill), true);
+
+        assertEquals(0, result.projected());
+        assertEquals(List.of(2L), result.quarantineTradeIds());
+        verify(projector, never()).project(anyLong(), any(), any(), any(), any());
+    }
+
+    @Test
     void sortedCompleteHistoryProjectsOnlyVerifiedOrderFacts() {
         var order = verifiedOrder();
         when(mapper.verifiedIntent(1L, "BTCUSDT", 99L)).thenReturn(verifiedOrigin());
