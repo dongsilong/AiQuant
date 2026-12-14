@@ -29,6 +29,17 @@ public interface StrategyProtectionCapability {
         List<ProtectionSignal> desiredSignals, boolean live
     );
 
+    void syncStrategyProtections(
+        Long credentialId, QuantPosition position, BigDecimal initialPositionQuantity,
+        List<ProtectionSignal> desiredSignals, BigDecimal firstRemaining, boolean live
+    );
+
+    void syncStrategyProtections(
+        Long credentialId, QuantPosition position, BigDecimal initialPositionQuantity,
+        List<ProtectionSignal> desiredSignals, BigDecimal firstRemaining,
+        BigDecimal firstLocalExecuted, boolean live
+    );
+
     boolean isHardStopWorking(Long credentialId, QuantPosition position);
 
     /** 清理并核实重复的活动硬止损；未确认唯一安全状态时返回 false。 */
