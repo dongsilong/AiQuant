@@ -16,7 +16,7 @@ import java.util.Optional;
  * <p>该策略只计算信号，不直接调用交易所。
  */
 @Component
-public final class RealtimeKlineMomentumStrategy implements StrategyPlugin {
+public final class RealtimeKlineMomentumStrategy implements StrategyPlugin, StrategyProtectionPolicy {
     /**
      * 策略插件唯一编码。
      */
