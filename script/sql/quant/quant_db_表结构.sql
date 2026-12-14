@@ -1161,4 +1161,74 @@ CREATE TABLE `quant_trade_ledger_recovery`  (
   INDEX `idx_quant_trade_ledger_recovery_lease`(`status` ASC, `lease_until` ASC) USING BTREE
 ) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci COMMENT = '量化成交账本订单驱动恢复状态' ROW_FORMAT = DYNAMIC;
 
+
+-- ----------------------------
+-- Table structure for quant_strategy_position_inventory
+-- ----------------------------
+DROP TABLE IF EXISTS `quant_strategy_position_inventory`;
+CREATE TABLE `quant_strategy_position_inventory` (
+  `credential_id` bigint NOT NULL,
+  `symbol` varchar(32) NOT NULL,
+  `strategy_instance_id` bigint NOT NULL,
+  `position_side` varchar(8) NOT NULL,
+  `strategy_id` bigint NOT NULL,
+  `open_quantity` decimal(30, 12) NOT NULL DEFAULT 0,
+  `cost_basis` decimal(32, 12) NOT NULL DEFAULT 0,
+  `realized_pnl` decimal(32, 12) NOT NULL DEFAULT 0,
+  `commissions` decimal(32, 12) NOT NULL DEFAULT 0,
+  `commission_asset` varchar(20) DEFAULT NULL,
+  `cycle_number` bigint NOT NULL DEFAULT 0,
+  `cycle_id` bigint DEFAULT NULL,
+  `last_trade_time` datetime(6) DEFAULT NULL,
+  `last_trade_id` bigint DEFAULT NULL,
+  `updated_at` datetime(6) NOT NULL,
+  PRIMARY KEY (`credential_id`,`symbol`,`strategy_instance_id`,`position_side`) USING BTREE,
+  KEY `ix_strategy_position_inventory_owner` (`strategy_id`,`strategy_instance_id`) USING BTREE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='策略持仓成交投影库存';
+
+-- ----------------------------
+-- Table structure for quant_strategy_position_cycle
+-- ----------------------------
+DROP TABLE IF EXISTS `quant_strategy_position_cycle`;
+CREATE TABLE `quant_strategy_position_cycle` (
+  `id` bigint NOT NULL,
+  `credential_id` bigint NOT NULL,
+  `symbol` varchar(32) NOT NULL,
+  `strategy_instance_id` bigint NOT NULL,
+  `position_side` varchar(8) NOT NULL,
+  `cycle_number` bigint NOT NULL,
+  `opened_at` datetime(6) NOT NULL,
+  `closed_at` datetime(6) DEFAULT NULL,
+  PRIMARY KEY (`id`) USING BTREE,
+  KEY `ix_strategy_position_cycle_owner` (`credential_id`,`symbol`,`strategy_instance_id`,`position_side`,`cycle_number`) USING BTREE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='策略持仓成交投影周期';
+
+-- ----------------------------
+-- Table structure for quant_strategy_position_fill_event
+-- ----------------------------
+DROP TABLE IF EXISTS `quant_strategy_position_fill_event`;
+CREATE TABLE `quant_strategy_position_fill_event` (
+  `id` bigint NOT NULL,
+  `credential_id` bigint NOT NULL,
+  `symbol` varchar(32) NOT NULL,
+  `strategy_id` bigint NOT NULL,
+  `strategy_instance_id` bigint NOT NULL,
+  `cycle_id` bigint NOT NULL,
+  `exchange_trade_id` bigint NOT NULL,
+  `exchange_order_id` bigint NOT NULL,
+  `position_side` varchar(8) NOT NULL,
+  `fill_role` varchar(8) NOT NULL,
+  `exchange_side` varchar(4) NOT NULL,
+  `quantity` decimal(30, 12) NOT NULL,
+  `fill_price` decimal(30, 12) NOT NULL,
+  `commission` decimal(30, 12) NOT NULL,
+  `commission_asset` varchar(20) NOT NULL,
+  `realized_pnl` decimal(32, 12) NOT NULL,
+  `trade_time` datetime(6) NOT NULL,
+  PRIMARY KEY (`id`) USING BTREE,
+  UNIQUE KEY `uk_strategy_position_fill_trade` (`credential_id`,`symbol`,`exchange_trade_id`) USING BTREE,
+  KEY `ix_strategy_position_fill_order` (`credential_id`,`symbol`,`exchange_order_id`) USING BTREE,
+  KEY `ix_strategy_position_fill_cycle` (`cycle_id`,`trade_time`,`exchange_trade_id`) USING BTREE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='不可变策略持仓成交投影事实';
+
 SET FOREIGN_KEY_CHECKS = 1;
