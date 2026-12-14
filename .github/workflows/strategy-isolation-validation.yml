@@ -1924,11 +1924,11 @@ jobs:
           test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.dualhedge.DualHedgeStrategyRuntimePluginTest.xml &&
           grep -q 'name="productionRuntimeOwnsPositionMarketSubscriptionUntilInstanceContextCloses"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.dualhedge.DualHedgeStrategyRuntimePluginTest.xml &&
           grep -q 'name="springComponentScanDiscoversProductionDualHedgeRuntimePluginAsIndependentExtension"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.dualhedge.DualHedgeStrategyRuntimePluginTest.xml &&
-          grep -q 'name="submitsFirstTakeProfitUsingTheSameMarkSnapshotAndFrozenPositionIdentity"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.hedge.service.DualHedgePositionExitMonitorTest.xml &&
-          grep -q 'name="firstTakeProfitUsesOnlyTheUnfilledRemainderOfItsFrozenTarget"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.hedge.service.DualHedgePositionExitMonitorTest.xml &&
-          grep -q 'name="hardStopClosesTheWholeLeg"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.hedge.service.DualHedgePositionExitMonitorTest.xml &&
-          grep -q 'name="trailingExitClosesAfterTenPercentRetracementFromFifteenPercentPeak"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.hedge.service.DualHedgePositionExitMonitorTest.xml &&
-          grep -q 'name="rejectsRoundWithDifferentCredentialIdentity"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.hedge.service.DualHedgePositionExitMonitorTest.xml &&
+          grep -q 'name="submitsFirstTakeProfitUsingTheSameMarkSnapshotAndFrozenPositionIdentity"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.dualhedge.hedge.service.DualHedgePositionExitMonitorTest.xml &&
+          grep -q 'name="firstTakeProfitUsesOnlyTheUnfilledRemainderOfItsFrozenTarget"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.dualhedge.hedge.service.DualHedgePositionExitMonitorTest.xml &&
+          grep -q 'name="hardStopClosesTheWholeLeg"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.dualhedge.hedge.service.DualHedgePositionExitMonitorTest.xml &&
+          grep -q 'name="trailingExitClosesAfterTenPercentRetracementFromFifteenPercentPeak"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.dualhedge.hedge.service.DualHedgePositionExitMonitorTest.xml &&
+          grep -q 'name="rejectsRoundWithDifferentCredentialIdentity"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.dualhedge.hedge.service.DualHedgePositionExitMonitorTest.xml &&
           grep -q 'name="startsDedicatedMarkSubscriptionForAnExistingManagedRuntime"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.dualhedge.DualHedgePositionMonitorSessionTest.xml &&
 
           test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.order.mapper.QuantOrderMapperTest.xml &&
@@ -1944,9 +1944,9 @@ jobs:
           grep -q 'name="responseEncryptionIsDisabledByDefault"' ruoyi-common/ruoyi-common-encrypt/target/surefire-reports/TEST-org.dromara.common.encrypt.EncryptInfrastructureTest.xml &&
 
            test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.order.mapper.QuantOrderFillCoverageMySqlIntegrationTest.xml &&
-          test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.hedge.service.QuantStrategyHedgeExecutionLinkServiceTest.xml &&
-          test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.hedge.service.QuantStrategyHedgeRecoveryServiceTest.xml &&
-          test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.hedge.service.QuantStrategyHedgeRecoveryTransactionMySqlIntegrationTest.xml &&
+          test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.dualhedge.hedge.service.QuantStrategyHedgeExecutionLinkServiceTest.xml &&
+          test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.dualhedge.hedge.service.QuantStrategyHedgeRecoveryServiceTest.xml &&
+          test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.dualhedge.hedge.service.QuantStrategyHedgeRecoveryTransactionMySqlIntegrationTest.xml &&
           test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.StrategyRuntimeExtensionCoordinatorTest.xml &&
           test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.StrategyPackageDependencyBoundaryTest.xml &&
           grep -q 'name="infrastructureDoesNotDependOnConcreteStrategyImplementations"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.StrategyPackageDependencyBoundaryTest.xml &&
@@ -1972,22 +1972,22 @@ jobs:
           test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.dualhedge.DualHedgeStrategyPluginContractTest.xml &&
           test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.market.MarketStreamHubIsolationTest.xml &&
           test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.risk.OpenCapacityServiceTest.xml &&
-          test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.hedge.service.QuantStrategyHedgeOpeningTransactionMySqlIntegrationTest.xml &&
-          test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.hedge.service.DualHedgeProtectionCoordinatorTest.xml &&
-          test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.hedge.service.DualHedgeRuntimeRecoveryCoordinatorTest.xml &&
+          test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.dualhedge.hedge.service.QuantStrategyHedgeOpeningTransactionMySqlIntegrationTest.xml &&
+          test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.dualhedge.hedge.service.DualHedgeProtectionCoordinatorTest.xml &&
+          test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.dualhedge.hedge.service.DualHedgeRuntimeRecoveryCoordinatorTest.xml &&
 
-          test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.hedge.service.QuantStrategyHedgeRoundServiceTest.xml &&
-          test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.hedge.service.DualHedgeProtectionPositionResolverTest.xml &&
-          test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.hedge.service.QuantStrategyHedgeCloseServiceTest.xml &&
-          test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.hedge.service.QuantStrategyHedgeCloseFactVerifierTest.xml &&
-          test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.hedge.service.QuantStrategyHedgeCloseSettlementCoordinatorTest.xml &&
-          test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.hedge.service.DualHedgeEntryRoundFactoryTest.xml &&
-          test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.hedge.service.QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest.xml &&
-          grep -q 'name="failedCloseWithExchangeOrderIdentityIsNotReleasedByMySqlRecovery"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.hedge.service.QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest.xml &&
-          grep -q 'name="unknownCloseIsNotReleasedByMySqlRecovery"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.hedge.service.QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest.xml &&
-          grep -q 'name="realVerifierSettlesTwoPartialFirstTakeProfitsWithFreshExecutionIdentity"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.hedge.service.QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest.xml &&
-          ! grep -q '<skipped' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.hedge.service.QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest.xml &&
-          ! grep -q '<failure' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.hedge.service.QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest.xml &&
+          test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.dualhedge.hedge.service.QuantStrategyHedgeRoundServiceTest.xml &&
+          test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.dualhedge.hedge.service.DualHedgeProtectionPositionResolverTest.xml &&
+          test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.dualhedge.hedge.service.QuantStrategyHedgeCloseServiceTest.xml &&
+          test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.dualhedge.hedge.service.QuantStrategyHedgeCloseFactVerifierTest.xml &&
+          test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.dualhedge.hedge.service.QuantStrategyHedgeCloseSettlementCoordinatorTest.xml &&
+          test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.dualhedge.hedge.service.DualHedgeEntryRoundFactoryTest.xml &&
+          test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.dualhedge.hedge.service.QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest.xml &&
+          grep -q 'name="failedCloseWithExchangeOrderIdentityIsNotReleasedByMySqlRecovery"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.dualhedge.hedge.service.QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest.xml &&
+          grep -q 'name="unknownCloseIsNotReleasedByMySqlRecovery"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.dualhedge.hedge.service.QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest.xml &&
+          grep -q 'name="realVerifierSettlesTwoPartialFirstTakeProfitsWithFreshExecutionIdentity"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.dualhedge.hedge.service.QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest.xml &&
+          ! grep -q '<skipped' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.dualhedge.hedge.service.QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest.xml &&
+          ! grep -q '<failure' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.dualhedge.hedge.service.QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest.xml &&
           test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.reconcile.LiveUserStreamLeaseMySqlIntegrationTest.xml &&
           grep -q 'name="expiredLeaseTakeoverWaitsForPositionWriterTransactionAndFencesOldEpoch"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.reconcile.LiveUserStreamLeaseMySqlIntegrationTest.xml &&
           ! grep -q '<skipped' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.reconcile.LiveUserStreamLeaseMySqlIntegrationTest.xml &&
