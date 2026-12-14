@@ -17,6 +17,7 @@ import org.dromara.quant.credential.mapper.QuantCredentialMapper;
 import org.dromara.quant.runtime.StrategyPositionPerformanceEvent;
 import org.dromara.quant.runtime.StrategyPositionPerformanceHub;
 import org.dromara.system.api.DeptService;
+import org.dromara.system.api.OssService;
 import org.dromara.system.api.UserService;
 import org.dromara.system.api.model.LoginUser;
 import org.junit.jupiter.api.Test;
@@ -261,6 +262,11 @@ class StrategyPositionPerformanceHttpIntegrationTest {
         @Bean
         UserService userService() {
             return mock(UserService.class);
+        }
+
+        @Bean
+        OssService ossService() {
+            return mock(OssService.class);
         }
 
         @Bean
