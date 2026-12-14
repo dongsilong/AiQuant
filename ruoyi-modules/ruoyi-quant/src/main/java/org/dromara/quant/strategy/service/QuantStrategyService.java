@@ -145,7 +145,11 @@ public class QuantStrategyService {
     @Transactional(rollbackFor = Exception.class)
     public Boolean delete(Collection<Long> ids) {
         for (Long id : ids) {
-            checkAccess(require(id));
+            QuantStrategy strategy = require(id);
+            checkAccess(strategy);
+            if ("1".equals(strategy.getStatus())) {
+                throw new ServiceException("运行中的策略必须先停止，才能删除");
+            }
             instanceService.assertNoOpenPositionFacts(id);
             instanceService.stop(id);
         }
