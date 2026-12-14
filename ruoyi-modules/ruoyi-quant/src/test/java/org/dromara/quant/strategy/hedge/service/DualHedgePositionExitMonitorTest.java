@@ -103,6 +103,32 @@ class DualHedgePositionExitMonitorTest {
         verify(positions, never()).updateMaximumReturnRate(anyLong(), anyString(), anyLong(), anyString(), any());
     }
 
+
+    @Test
+    void hardStopClosesTheShortLegUsingItsOwnPositionIdentity() {
+        QuantStrategyPositionState state = openShort();
+        when(positions.findByInstance(7L, "SHORT")).thenReturn(state);
+        when(rounds.findUnfinishedByInstance(7L)).thenReturn(List.of(openRound()));
+
+        monitor.onMarketSnapshot(7L, 8L, 9L, "BTCUSDT", snapshot("104"));
+
+        verify(closes).beginLegClose(eq(41L), eq("SHORT"), eq(32L), eq("cycle-short"),
+            eq(BigDecimal.ONE), anyString(), anyString(), eq("CLOSE"));
+        verify(closes, never()).beginLegClose(eq(41L), eq("LONG"), anyLong(), anyString(),
+            any(), anyString(), anyString(), anyString());
+    }
+
+    @Test
+    void doesNotCreateAnotherExitIntentWhileThePositionAlreadyHasPendingAction() {
+        QuantStrategyPositionState state = openLong();
+        state.setPendingAction("CLOSE");
+        when(positions.findByInstance(7L, "LONG")).thenReturn(state);
+
+        monitor.onMarketSnapshot(7L, 8L, 9L, "BTCUSDT", snapshot("96"));
+
+        verifyNoInteractions(rounds, closes);
+    }
+
     private static QuantStrategyPositionState openLong() {
         QuantStrategyPositionState state = new QuantStrategyPositionState();
         state.setInstanceId(7L);
@@ -111,6 +137,24 @@ class DualHedgePositionExitMonitorTest {
         state.setStatus("OPEN");
         state.setPositionId(31L);
         state.setPositionCycleKey("cycle-long");
+        state.setEntryPrice(new BigDecimal("100"));
+        state.setPositionQty(BigDecimal.ONE);
+        state.setFrozenLeverage(10);
+        state.setFirstTakeProfitTargetQty(new BigDecimal("0.5"));
+        state.setFirstTakeProfitTriggered(false);
+        state.setMaximumReturnRate(BigDecimal.ZERO);
+        return state;
+    }
+
+
+    private static QuantStrategyPositionState openShort() {
+        QuantStrategyPositionState state = new QuantStrategyPositionState();
+        state.setInstanceId(7L);
+        state.setLegKey("SHORT");
+        state.setDirection("SHORT");
+        state.setStatus("OPEN");
+        state.setPositionId(32L);
+        state.setPositionCycleKey("cycle-short");
         state.setEntryPrice(new BigDecimal("100"));
         state.setPositionQty(BigDecimal.ONE);
         state.setFrozenLeverage(10);
@@ -130,6 +174,8 @@ class DualHedgePositionExitMonitorTest {
         round.setStatus("OPEN");
         round.setLongLegStatus("OPEN");
         round.setLongPositionId(31L);
+        round.setShortLegStatus("OPEN");
+        round.setShortPositionId(32L);
         return round;
     }
 
