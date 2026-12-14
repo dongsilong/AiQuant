@@ -18,7 +18,7 @@ class StrategyPackageDependencyBoundaryTest {
     private static final Set<String> INFRASTRUCTURE_PACKAGES = Set.of(
         "account", "config", "credential", "decision", "exchange", "execution", "finance",
         "market", "notification", "order", "paper", "position", "protection", "reconcile",
-        "risk", "runtime", "security", "util"
+        "risk", "runtime", "security", "util", "controller", "strategy/domain", "strategy/mapper", "strategy/service"
     );
 
     private static final List<String> CONCRETE_STRATEGY_REFERENCES = List.of(
