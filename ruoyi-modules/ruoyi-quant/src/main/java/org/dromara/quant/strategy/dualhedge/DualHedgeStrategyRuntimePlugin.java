@@ -443,7 +443,7 @@ public class DualHedgeStrategyRuntimePlugin implements DualHedgeStrategyPlugin {
         }
         handle.computeLease.closeCurrent();
         StrategyRuntimeLeaseService.ComputeLease replacement = leaseService.acquireComputeLease(
-            handle.instance.getId(), handle.strategy.getId(), current.getId(), handle.symbol,
+            handle.instance.getId(), handle.strategy.getId(), current.credentialId(), handle.symbol,
             current.credentialRuntimeVersion());
         if (replacement != null) {
             handle.computeLease.replace(replacement);
