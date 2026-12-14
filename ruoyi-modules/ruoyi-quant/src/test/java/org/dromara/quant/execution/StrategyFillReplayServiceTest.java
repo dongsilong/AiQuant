@@ -171,6 +171,33 @@ class StrategyFillReplayServiceTest {
     }
 
     @Test
+    void retryAfterPartialProjectionResubmitsEarlierFillForIdempotentProjection() {
+        var order = verifiedOrder();
+        when(mapper.verifiedIntent(1L, "BTCUSDT", 99L)).thenReturn(verifiedOrigin());
+        when(orders.selectOne(any())).thenReturn(order);
+        doThrow(new IllegalStateException("projection failed")).doNothing()
+            .when(projector).project(1L, order, trade(3),
+                StrategyPositionAccounting.PositionSide.LONG, StrategyPositionAccounting.Role.OPEN);
+
+        assertThrows(IllegalStateException.class,
+            () -> replay.replay(1L, "BTCUSDT", List.of(trade(2), trade(3)), true));
+
+        var retry = replay.replay(1L, "BTCUSDT", List.of(trade(2), trade(3)), true);
+
+        assertEquals(2, retry.projected());
+        assertEquals(0, retry.quarantined());
+        var sequence = inOrder(projector);
+        sequence.verify(projector).project(1L, order, trade(2),
+            StrategyPositionAccounting.PositionSide.LONG, StrategyPositionAccounting.Role.OPEN);
+        sequence.verify(projector).project(1L, order, trade(3),
+            StrategyPositionAccounting.PositionSide.LONG, StrategyPositionAccounting.Role.OPEN);
+        sequence.verify(projector).project(1L, order, trade(2),
+            StrategyPositionAccounting.PositionSide.LONG, StrategyPositionAccounting.Role.OPEN);
+        sequence.verify(projector).project(1L, order, trade(3),
+            StrategyPositionAccounting.PositionSide.LONG, StrategyPositionAccounting.Role.OPEN);
+    }
+
+    @Test
     void sortedCompleteHistoryProjectsOnlyVerifiedOrderFacts() {
         var order = verifiedOrder();
         when(mapper.verifiedIntent(1L, "BTCUSDT", 99L)).thenReturn(verifiedOrigin());
