@@ -44,6 +44,20 @@ class StrategyPackageDependencyBoundaryTest {
             .map(name -> "org.dromara.quant.strategy." + name + ".")
             .toList();
         List<String> violations = new ArrayList<>();
+        try (Stream<Path> rootFiles = Files.list(strategySource)) {
+            rootFiles.filter(file -> file.toString().endsWith(".java")).forEach(file -> {
+                try {
+                    String source = Files.readString(file);
+                    for (String concretePrefix : concretePrefixes) {
+                        if (source.contains(concretePrefix)) {
+                            violations.add(strategySource.relativize(file) + " -> " + concretePrefix);
+                        }
+                    }
+                } catch (IOException exception) {
+                    throw new java.io.UncheckedIOException(exception);
+                }
+            });
+        }
         for (String packageName : INFRASTRUCTURE_PACKAGES) {
             Path packagePath = quantSource.resolve(packageName);
             if (!Files.isDirectory(packagePath)) {
@@ -98,7 +112,7 @@ class StrategyPackageDependencyBoundaryTest {
                     String source = Files.readString(file)
                         .replaceAll("(?s)/\\*.*?\\*/", "")
                         .replaceAll("(?m)^\\s*//.*$", "");
-                    if (source.matches("(?s).*\\bimplements\\s+[^;{]*\\bStrategyPlugin\\b.*")
+                    if (source.matches("(?s).*\\bimplements\\s+[^;{]*StrategyPlugin.*")
                         || source.matches("(?s).*\\bimplements\\s+[^;{]*\\bStrategyRuntimeExtension\\b.*")) {
                         violations.add(strategySource.relativize(file).toString());
                     }
