@@ -201,8 +201,8 @@ class QuantStrategyHedgeCloseServiceTest {
 
     @Test
     void mapperCloseTransitionsAreScopedToTheExactLegAndPosition() throws Exception {
-        var longSql = MapperXmlTestSupport.statement("beginLongLegClose")
-        var shortSql = MapperXmlTestSupport.statement("beginShortLegClose")
+        var longSql = MapperXmlTestSupport.statement("beginLongLegClose");
+        var shortSql = MapperXmlTestSupport.statement("beginShortLegClose");
 
         assertTrue(longSql.contains("long_leg_status = 'CLOSING'"));
         assertTrue(longSql.contains("long_position_id = #{positionId}"));
