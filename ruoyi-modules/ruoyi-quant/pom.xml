@@ -187,6 +187,7 @@
                                 <testInclude>**/KlineSlopeRateStrategyTest.java</testInclude>
                                 <testInclude>**/StrategyRuntimeLeaseServiceTest.java</testInclude>
                                 <testInclude>**/StrategyRuntimeExtensionCoordinatorTest.java</testInclude>
+                                <testInclude>**/StrategyPackageDependencyBoundaryTest.java</testInclude>
                                 <testInclude>**/StrategyPluginRegistryTest.java</testInclude>
                                 <testInclude>**/StrategyRuntimeSchedulerTest.java</testInclude>
                                 <testInclude>**/DualHedgeRuntimeAdmissionFactsServiceTest.java</testInclude>
