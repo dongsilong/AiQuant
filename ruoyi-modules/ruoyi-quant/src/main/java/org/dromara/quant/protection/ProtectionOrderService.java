@@ -2679,7 +2679,8 @@ public class ProtectionOrderService {
         Long count = mapper.selectCount(new LambdaQueryWrapper<QuantProtectionOrder>()
             .in(QuantProtectionOrder::getStrategyInstanceId, instanceIds)
             .in(QuantProtectionOrder::getStatus, ACTIVE_STATUSES));
-        return count != null && count > 0;
+        return count != null && count > 0
+            || mapper.countUnresolvedLegacyOrdersForInstances(instanceIds, ACTIVE_STATUSES) > 0;
     }
 
     /**
