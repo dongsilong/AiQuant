@@ -10,6 +10,10 @@ import org.dromara.quant.protection.domain.QuantProtectionOrder;
 import org.dromara.quant.protection.mapper.QuantProtectionOrderMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mybatis.spring.SqlSessionFactoryBean;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import java.util.Objects;
+import java.util.UUID;
 
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -67,12 +71,13 @@ class ProtectionOrderServiceTest {
 
     @Test
     void legacyProtectionOwnershipMapperRequiresExactCycleAndCredential() throws Exception {
-        var configuration = new org.apache.ibatis.session.Configuration();
-        var resource = new org.springframework.core.io.ClassPathResource("mapper/quant/QuantProtectionOrderMapper.xml");
-        try (var input = resource.getInputStream()) {
-            new org.apache.ibatis.builder.xml.XMLMapperBuilder(input, configuration, resource.toString(),
-                configuration.getSqlFragments()).parse();
-        }
+        var dataSource = new DriverManagerDataSource("jdbc:h2:mem:protection_mapper_" + UUID.randomUUID()
+            + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", "");
+        var factory = new SqlSessionFactoryBean();
+        factory.setDataSource(dataSource);
+        factory.setConfiguration(new org.apache.ibatis.session.Configuration());
+        factory.setMapperLocations(new org.springframework.core.io.ClassPathResource("mapper/quant/QuantProtectionOrderMapper.xml"));
+        var configuration = Objects.requireNonNull(factory.getObject()).getConfiguration();
         var sql = configuration.getMappedStatement(
             "org.dromara.quant.protection.mapper.QuantProtectionOrderMapper.countUnresolvedLegacyOrdersForInstances")
             .getBoundSql(java.util.Map.of("statuses", List.of("NEW"), "instanceIds", java.util.Set.of(10L))).getSql()
