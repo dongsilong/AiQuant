@@ -95,7 +95,7 @@ class SystemStopReplacementCoordinationTest {
 
         assertEquals(0, replaced);
         verify(dispatcher).tryAcquireEntryProtectionCleanup(1L, "BTCUSDT");
-        verify(protectionMapper, never()).insert(any());
+        verify(protectionMapper, never()).insert(any(QuantProtectionOrder.class));
         verify(gateway, never()).placeProtectionOrder(any());
         verify(gateway, never()).cancelProtectionOrder(any());
     }
