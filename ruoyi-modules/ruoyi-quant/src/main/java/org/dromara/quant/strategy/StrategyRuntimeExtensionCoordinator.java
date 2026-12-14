@@ -74,10 +74,21 @@ public class StrategyRuntimeExtensionCoordinator {
         if (existing != null
             && (!java.util.Objects.equals(existing.credentialId(), instance.getCredentialId())
                 || !java.util.Objects.equals(existing.strategySymbolId(), instance.getStrategySymbolId()))) {
-            throw new IllegalStateException("独立策略实例身份发生变化，但旧身份仍由 Runtime 上下文管理；必须先完成旧持仓责任交接 instanceId="
-                + instance.getId() + " pluginCode=" + extension.descriptor().code());
+            extension.stopInstance(instance.getId());
+            Set<Long> unresolved;
+            try {
+                unresolved = extension.unresolvedInstanceIds();
+            } catch (RuntimeException ex) {
+                throw new IllegalStateException("无法确认旧身份是否仍有未完成持仓事实，拒绝替换 Runtime 上下文 instanceId="
+                    + instance.getId() + " pluginCode=" + extension.descriptor().code(), ex);
+            }
+            if (unresolved.contains(instance.getId())) {
+                throw new IllegalStateException("独立策略实例身份发生变化，但旧身份仍有未完成持仓事实；拒绝替换 Runtime 上下文 instanceId="
+                    + instance.getId() + " pluginCode=" + extension.descriptor().code());
+            }
+            closeContext(key, existing);
         }
-        boolean existingContext = existing != null;
+        boolean existingContext = instanceContexts.containsKey(key);
         StrategyRuntimeInstanceContext context = instanceContexts.computeIfAbsent(key,
             ignored -> new StrategyRuntimeInstanceContext(instance.getId(), instance.getCredentialId(), instance.getStrategySymbolId()));
         try {
