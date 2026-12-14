@@ -222,4 +222,32 @@ class StrategyPackageDependencyBoundaryTest {
                 + String.join("; ", missingComponentStereotype));
     }
 
+    @Test
+    void dualHedgeExecutionConsumersUsePublicExecutionContracts() throws IOException {
+        Path strategyRoot = Path.of("src/main/java/org/dromara/quant/strategy");
+        Map<String, String> executionContracts = Map.of(
+            "dualhedge/hedge/service/DualHedgeOpenReservationConsumer.java", "StrategyRuntimeExecutionCapability",
+            "dualhedge/hedge/service/DualHedgeCloseReservationConsumer.java", "StrategyRuntimeExecutionCapability",
+            "dualhedge/hedge/service/DualHedgeProtectionCoordinator.java", "StrategyRuntimeTradingAccess"
+        );
+        for (Map.Entry<String, String> entry : executionContracts.entrySet()) {
+            String source = Files.readString(strategyRoot.resolve(entry.getKey()));
+            assertTrue(source.contains(entry.getValue()), entry.getKey() + " 必须依赖公共策略 SPI");
+            assertFalse(source.contains("TradeExecutionApplicationService"),
+                entry.getKey() + " 不得直接依赖公共执行应用服务实现");
+        }
+
+        Path executionService = Path.of("src/main/java/org/dromara/quant/execution/TradeExecutionApplicationService.java");
+        assertTrue(Files.readString(executionService).contains("implements org.dromara.quant.strategy.spi.StrategyRuntimeExecutionCapability"),
+            "公共交易执行应用服务必须实现策略执行 SPI");
+        Path executionContract = strategyRoot.resolve("spi/StrategyRuntimeExecutionCapability.java");
+        String contract = Files.readString(executionContract);
+        for (String operation : List.of(
+            "buildOpenReservedCommand(", "openReservedByRuntime(",
+            "closeReservedByRuntime(", "queryPositionsForRuntime("
+        )) {
+            assertTrue(contract.contains(operation), operation + " 必须公开在策略执行契约中");
+        }
+    }
+
 }
