@@ -27,7 +27,7 @@ class StrategyRuntimeServiceDeletionGuardTest {
     @Mock
     private ExecutionRecordService executionRecordService;
     @Mock
-    private org.dromara.quant.protection.ProtectionOrderService protectionOrderService;
+    private org.dromara.quant.protection.spi.StrategyProtectionCapability protectionOrderService;
     @Mock
     private org.dromara.quant.protection.mapper.QuantProtectionOrderMapper protectionOrderMapper;
     @Mock
