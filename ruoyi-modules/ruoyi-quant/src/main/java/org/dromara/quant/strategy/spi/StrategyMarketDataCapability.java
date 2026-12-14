@@ -1,4 +1,10 @@
-package org.dromara.quant.strategy;
+package org.dromara.quant.strategy.spi;
+
+import org.dromara.quant.strategy.EntrySignal;
+import org.dromara.quant.strategy.StrategyContext;
+import org.dromara.quant.strategy.StrategyMarketDataRequirement;
+import org.dromara.quant.strategy.StrategyMarketDataSnapshot;
+import org.dromara.quant.strategy.StrategyPlugin;
 
 import java.util.Map;
 import java.util.Optional;

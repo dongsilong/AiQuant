@@ -1,4 +1,7 @@
-package org.dromara.quant.strategy;
+package org.dromara.quant.strategy.spi;
+
+import org.dromara.quant.strategy.ProtectionSignal;
+import org.dromara.quant.strategy.StrategyContext;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;

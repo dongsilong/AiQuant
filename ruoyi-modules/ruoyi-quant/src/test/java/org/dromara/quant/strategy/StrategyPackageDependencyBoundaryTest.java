@@ -162,4 +162,19 @@ class StrategyPackageDependencyBoundaryTest {
         assertTrue(violations.isEmpty(),
             () -> "具体策略之间不能相互依赖：" + String.join("; ", violations));
     }
+    @Test
+    void optionalStrategyCapabilityContractsAreLocatedInThePublicSpiPackage() {
+        Path strategySource = Path.of("src/main/java/org/dromara/quant/strategy");
+        Path spiSource = strategySource.resolve("spi");
+        for (String contract : List.of(
+            "StrategyMarketDataCapability.java",
+            "StrategyPositionLifecyclePolicy.java",
+            "StrategyPositionPerformancePolicy.java",
+            "StrategyProtectionPolicy.java"
+        )) {
+            assertTrue(Files.isRegularFile(spiSource.resolve(contract)), contract + " 必须位于 strategy.spi");
+            assertFalse(Files.exists(strategySource.resolve(contract)), contract + " 不得留在 strategy 根包");
+        }
+    }
+
 }

@@ -1,4 +1,6 @@
-package org.dromara.quant.strategy;
+package org.dromara.quant.strategy.spi;
+
+import org.dromara.quant.strategy.StrategyPlugin;
 
 import java.math.BigDecimal;
 import java.util.LinkedHashMap;

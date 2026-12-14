@@ -6,7 +6,7 @@ import org.dromara.quant.strategy.ProtectionSignal;
 import org.dromara.quant.strategy.StrategyContext;
 import org.dromara.quant.strategy.StrategyDescriptor;
 import org.dromara.quant.strategy.StrategyPlugin;
-import org.dromara.quant.strategy.StrategyProtectionPolicy;
+import org.dromara.quant.strategy.spi.StrategyProtectionPolicy;
 
 import org.springframework.stereotype.Component;
 
