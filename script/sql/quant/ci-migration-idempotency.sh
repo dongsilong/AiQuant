@@ -25,6 +25,8 @@ MYSQL_PWD="$MYSQL_PASSWORD" mysql \
   -e "CREATE DATABASE IF NOT EXISTS \`$MYSQL_DATABASE\` CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci"
 
 mysql_cmd <<'SQL'
+DROP TABLE IF EXISTS quant_execution_record;
+DROP TABLE IF EXISTS quant_order;
 DROP TABLE IF EXISTS quant_strategy_runtime_lease;
 DROP TABLE IF EXISTS quant_credential;
 DROP TABLE IF EXISTS quant_strategy_pre_dispatch_intent;
@@ -32,6 +34,24 @@ DROP TABLE IF EXISTS quant_strategy_order_intent;
 DROP TABLE IF EXISTS quant_strategy_position_state;
 DROP TABLE IF EXISTS quant_live_dispatch_guard;
 DROP TABLE IF EXISTS quant_live_recovery_case;
+CREATE TABLE quant_execution_record (
+    id BIGINT NOT NULL PRIMARY KEY,
+    credential_id BIGINT NOT NULL,
+    operation_type VARCHAR(20) NOT NULL,
+    symbol VARCHAR(32) NOT NULL,
+    strategy_instance_id BIGINT NULL,
+    execution_status VARCHAR(20) NOT NULL,
+    exchange_order_status VARCHAR(30) NULL
+) ENGINE=InnoDB;
+
+CREATE TABLE quant_order (
+    id BIGINT NOT NULL PRIMARY KEY,
+    credential_id BIGINT NOT NULL,
+    symbol VARCHAR(32) NOT NULL,
+    exchange_order_id BIGINT NULL,
+    status VARCHAR(30) NOT NULL
+) ENGINE=InnoDB;
+
 CREATE TABLE quant_strategy_pre_dispatch_intent (
     credential_id BIGINT NOT NULL,
     idempotency_key VARCHAR(160) NOT NULL,
@@ -121,6 +141,10 @@ migrations=(
   V20261125_02__dual_hedge_round.sql
   V20261125_03__dual_hedge_signal_execution_snapshot.sql
   V20261202_03__strategy_runtime_lease_scope.sql
+  V20261202_04__index_execution_trade_lease_guard.sql
+  V20261202_07__order_fill_history_verification.sql
+  V20261202_08__order_fill_verification_attempt_cooldown.sql
+  V20261204_01__execution_record_run_mode.sql
   V20261202_09__dual_hedge_reference_open_price.sql
   V20261203_01__dual_hedge_leg_status_length.sql
   V20261204_02__entry_protection_cleanup_gate.sql
@@ -146,6 +170,13 @@ assert_value() {
 }
 
 assert_value "SELECT recovery_mode FROM quant_live_recovery_case WHERE id=1" "TICKETED"
+
+assert_value "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='quant_execution_record' AND column_name='run_mode' AND data_type='varchar' AND character_maximum_length=16 AND is_nullable='YES'" "1"
+assert_value "SELECT GROUP_CONCAT(column_name ORDER BY seq_in_index SEPARATOR ',') FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name='quant_execution_record' AND index_name='idx_quant_execution_trade_lease_guard'" "credential_id,symbol,execution_status,exchange_order_status,strategy_instance_id"
+assert_value "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='quant_order' AND column_name IN ('exchange_created_at','fill_history_verified_quantity','fill_history_verified_trade_count','fill_history_verified_at','fill_history_verification_attempted_at')" "5"
+assert_value "SELECT CONCAT(data_type, '|', numeric_precision, '|', numeric_scale, '|', is_nullable) FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='quant_order' AND column_name='fill_history_verified_quantity'" "decimal|36|18|YES"
+assert_value "SELECT GROUP_CONCAT(column_name ORDER BY seq_in_index SEPARATOR ',') FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name='quant_order' AND index_name='idx_quant_order_fill_verification'" "credential_id,symbol,status,exchange_created_at,exchange_order_id"
+assert_value "SELECT CONCAT(data_type, '|', datetime_precision, '|', is_nullable) FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='quant_order' AND column_name='exchange_created_at'" "datetime|3|YES"
 assert_value "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name IN ('quant_strategy_pre_dispatch_intent', 'quant_strategy_order_intent') AND column_name='position_cycle_key' AND data_type='varchar' AND character_maximum_length=36 AND is_nullable='YES'" "2"
 assert_value "SELECT credential_runtime_version FROM quant_credential WHERE id=1" "1"
 assert_value "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='quant_credential' AND column_name='credential_runtime_version' AND data_type='bigint' AND is_nullable='NO'" "1"
