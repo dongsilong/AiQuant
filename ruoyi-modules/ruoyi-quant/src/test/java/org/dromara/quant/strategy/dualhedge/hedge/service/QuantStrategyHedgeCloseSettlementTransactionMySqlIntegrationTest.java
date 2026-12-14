@@ -145,7 +145,9 @@ class QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest {
             "mapper/quant/QuantStrategyPositionStateMapper.xml",
             "mapper/quant/QuantExecutionRecordMapper.xml",
             "mapper/quant/StrategyOrderIntentMapper.xml",
-            "mapper/quant/StrategyFillAllocationMapper.xml"
+            "mapper/quant/StrategyFillAllocationMapper.xml",
+            "mapper/quant/QuantStrategyHedgeRoundMapper.xml",
+            "mapper/quant/QuantOrderMapper.xml"
         }) {
             var mapperResource = new ClassPathResource(mapperPath);
             try (var mapperInput = mapperResource.getInputStream()) {
