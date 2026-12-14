@@ -2012,6 +2012,7 @@ jobs:
           grep -q 'name="computeLeaseLossNotificationIsDeliveredOnlyOnceAcrossRenewalAndAdmissionChecks"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.StrategyRuntimeExtensionCoordinatorTest.xml &&
           test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.runtime.StrategyRuntimeServiceDeletionGuardTest.xml &&
           grep -q 'name="unresolvedPersistedExecutionPreventsStrategyDeletion"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.runtime.StrategyRuntimeServiceDeletionGuardTest.xml &&
+          grep -q 'name="unresolvedExtensionFactsAreCheckedOnlyForTheOwningPlugin"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.runtime.StrategyRuntimeServiceDeletionGuardTest.xml &&
           grep -q 'name="resolvedInstanceWithoutPositionOrExecutionFactsCanBeDeleted"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.runtime.StrategyRuntimeServiceDeletionGuardTest.xml &&
           ! grep -q '<skipped' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.runtime.StrategyRuntimeServiceDeletionGuardTest.xml &&
           ! grep -q '<failure' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.runtime.StrategyRuntimeServiceDeletionGuardTest.xml &&
