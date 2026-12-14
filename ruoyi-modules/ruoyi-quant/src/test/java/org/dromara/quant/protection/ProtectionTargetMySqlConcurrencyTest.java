@@ -23,7 +23,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.junit.jupiter.api.Assertions.*;
 
 @Tag("integration")
-class ProtectionTargetMySqlConcurrencyTest {
+public class ProtectionTargetMySqlConcurrencyTest {
 
     @Test
     void concurrentCoordinatorsAcquireOneProtectionTargetLeaseOnMysql() throws Exception {
@@ -157,12 +157,105 @@ class ProtectionTargetMySqlConcurrencyTest {
             assertEquals(replacementOwner, jdbc.queryForObject(
                 "SELECT owner_token FROM quant_protection_target WHERE position_id=102", String.class));
             newOwner.close();
+
+            var processPosition = new QuantPosition();
+            processPosition.setId(104L);
+            processPosition.setPositionSide("LONG");
+            processPosition.setProtectionCycleKey(UUID.randomUUID().toString());
+            Process nodeA = startNodeProcess("hold", databaseUrl, username, password, processPosition);
+            Process nodeB = null;
+            try {
+                var nodeAOutput = new java.io.BufferedReader(new java.io.InputStreamReader(
+                    nodeA.getInputStream(), java.nio.charset.StandardCharsets.UTF_8));
+                assertEquals("ACQUIRED", readLine(nodeAOutput), "独立 JVM 节点 A 应取得保护目标租约");
+                nodeB = startNodeProcess("acquire", databaseUrl, username, password, processPosition);
+                var nodeBOutput = new java.io.BufferedReader(new java.io.InputStreamReader(
+                    nodeB.getInputStream(), java.nio.charset.StandardCharsets.UTF_8));
+                assertEquals("DENIED", readLine(nodeBOutput), "独立 JVM 节点 B 不得同时取得同一保护目标租约");
+                assertTrue(nodeB.waitFor(10, TimeUnit.SECONDS));
+                assertEquals(0, nodeB.exitValue());
+                try (var input = new java.io.OutputStreamWriter(nodeA.getOutputStream(), java.nio.charset.StandardCharsets.UTF_8)) {
+                    input.write("\\n");
+                    input.flush();
+                }
+                assertEquals("RELEASED", readLine(nodeAOutput));
+                assertTrue(nodeA.waitFor(10, TimeUnit.SECONDS));
+                assertEquals(0, nodeA.exitValue());
+            } finally {
+                if (nodeA.isAlive()) {
+                    nodeA.destroyForcibly();
+                }
+                if (nodeB != null && nodeB.isAlive()) {
+                    nodeB.destroyForcibly();
+                }
+            }
         } finally {
             try (var connection = DriverManager.getConnection(baseUrl, username, password);
                  var statement = connection.createStatement()) {
                 statement.execute("DROP DATABASE " + database);
             }
         }
+    }
+
+    private static Process startNodeProcess(String mode, String url, String username, String password,
+                                            QuantPosition position) throws Exception {
+        String classpath = System.getProperty("surefire.test.class.path", System.getProperty("java.class.path"));
+        String java = java.nio.file.Path.of(System.getProperty("java.home"), "bin", "java").toString();
+        ProcessBuilder process = new ProcessBuilder(java, "-cp", classpath,
+            ProtectionTargetMySqlConcurrencyTest.class.getName(), mode,
+            position.getId().toString(), position.getPositionSide(), position.getProtectionCycleKey());
+        process.environment().put("AIQUANT_MYSQL_URL", url);
+        process.environment().put("AIQUANT_MYSQL_USERNAME", username);
+        process.environment().put("AIQUANT_MYSQL_PASSWORD", password);
+        process.redirectErrorStream(true);
+        return process.start();
+    }
+
+    public static void main(String[] args) throws Exception {
+        String mode = args[0];
+        String url = System.getenv("AIQUANT_MYSQL_URL");
+        String username = System.getenv("AIQUANT_MYSQL_USERNAME");
+        String password = System.getenv("AIQUANT_MYSQL_PASSWORD");
+        var dataSource = new DriverManagerDataSource(url, username, password);
+        var coordinator = new ProtectionTargetCoordinator(mapper(dataSource),
+            new DataSourceTransactionManager(dataSource));
+        var position = new QuantPosition();
+        position.setId(Long.parseLong(args[1]));
+        position.setPositionSide(args[2]);
+        position.setProtectionCycleKey(args[3]);
+        if ("hold".equals(mode)) {
+            try (var lease = coordinator.acquire(1L, position, "HARD_STOP")) {
+                System.out.println("ACQUIRED");
+                System.out.flush();
+                if (System.in.read() < 0) {
+                    throw new IllegalStateException("Parent process closed node A input");
+                }
+            }
+            System.out.println("RELEASED");
+            return;
+        }
+        if ("acquire".equals(mode)) {
+            try (var lease = coordinator.acquire(1L, position, "HARD_STOP")) {
+                System.out.println("UNEXPECTED_ACQUIRED");
+            } catch (IllegalStateException unavailable) {
+                if (!"保护目标正在同步，等待原目标恢复".equals(unavailable.getMessage())) {
+                    throw unavailable;
+                }
+                System.out.println("DENIED");
+            }
+            return;
+        }
+        throw new IllegalArgumentException("Unknown node process mode: " + mode);
+    }
+
+    private static String readLine(java.io.BufferedReader reader) throws Exception {
+        return java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+            try {
+                return reader.readLine();
+            } catch (java.io.IOException ex) {
+                throw new java.util.concurrent.CompletionException(ex);
+            }
+        }).get(10, TimeUnit.SECONDS);
     }
 
     private static String targetKey(Long credentialId, QuantPosition position, String type) throws Exception {
