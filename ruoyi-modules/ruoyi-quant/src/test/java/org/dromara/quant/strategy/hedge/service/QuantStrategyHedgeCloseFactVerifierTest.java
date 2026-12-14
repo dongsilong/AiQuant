@@ -138,6 +138,28 @@ class QuantStrategyHedgeCloseFactVerifierTest {
     }
 
     @Test
+    void blocksWhenCloseOrderTargetExceedsCurrentPositionQuantity() {
+        stubBase("CONFIRMED", new BigDecimal("2"));
+        when(positions.findByInstanceForUpdate(30L, "LONG")).thenAnswer(invocation -> {
+            QuantStrategyPositionState position = new QuantStrategyPositionState();
+            position.setPositionId(101L);
+            position.setPositionCycleKey("cycle-a");
+            position.setStatus("EXIT_PENDING");
+            position.setPendingAction("CLOSE");
+            position.setPendingIdempotencyKey("close-key");
+            position.setPendingClientOrderId("client-close");
+            position.setPositionQty(new BigDecimal("3"));
+            position.setRecoveryRequired(false);
+            position.setUnsafeRecovery(false);
+            return position;
+        });
+
+        assertThrows(IllegalStateException.class, () -> verifier.verify(1L, "LONG"));
+
+        verifyNoInteractions(intents, allocations);
+    }
+
+    @Test
     void blocksWhenOrderExecutedQuantityDiffersFromAllocatedFills() {
         stubBase("CONFIRMED", new BigDecimal("1"));
 
