@@ -1,4 +1,4 @@
-package org.dromara.quant.strategy.hedge.service;
+package org.dromara.quant.strategy.dualhedge.hedge.service;
 
 import org.dromara.quant.market.AccountBalanceCache;
 import org.dromara.quant.market.AccountBalanceSnapshot;
@@ -11,7 +11,7 @@ import org.dromara.quant.strategy.domain.QuantStrategyInstance;
 import org.dromara.quant.strategy.domain.QuantStrategySymbol;
 import org.dromara.quant.strategy.dualhedge.DualHedgeSignalSession;
 import org.dromara.quant.strategy.dualhedge.DualHedgeSlopeSignalEvaluator;
-import org.dromara.quant.strategy.hedge.domain.QuantStrategyHedgeRound;
+import org.dromara.quant.strategy.dualhedge.hedge.domain.QuantStrategyHedgeRound;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
