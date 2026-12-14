@@ -175,6 +175,7 @@
                                 <testInclude>**/LiveSchemaStartupGuardTest.java</testInclude>
                                 <testInclude>**/LiveSchemaContractMapperMySqlIntegrationTest.java</testInclude>
                                 <testInclude>**/LiveUserStreamLeaseMySqlIntegrationTest.java</testInclude>
+                                <testInclude>**/StrategyRuntimeLeaseMySqlIntegrationTest.java</testInclude>
                                 <testInclude>**/LiveUserStreamLeaseServiceTest.java</testInclude>
                                 <testInclude>**/LivePositionRefreshSchedulerTest.java</testInclude>
                                 <testInclude>**/QuantNotificationMapperMySqlIntegrationTest.java</testInclude>
