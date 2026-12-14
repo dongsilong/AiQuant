@@ -42,7 +42,11 @@ public class QuantStrategyHedgeCloseService {
             || targetQuantity.compareTo(reservation.getTargetQuantity()) != 0
             || !clientOrderId.equals(reservation.getClientOrderId())
             || !idempotencyKey.equals(reservation.getIdempotencyKey())
-            || "FAILED".equalsIgnoreCase(reservation.getExecutionStatus())) {
+            || !"RESERVED".equalsIgnoreCase(reservation.getExecutionStatus())
+            || reservation.getExchangeOrderId() != null
+            || reservation.getExchangeOrderStatus() != null && !reservation.getExchangeOrderStatus().isBlank()
+            || reservation.getClaimToken() != null
+            || reservation.getClaimUntil() != null) {
             throw new IllegalStateException("双向平仓执行账本与持仓腿意图不匹配");
         }
     }
