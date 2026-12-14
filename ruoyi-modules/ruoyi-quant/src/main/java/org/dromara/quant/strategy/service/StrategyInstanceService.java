@@ -9,12 +9,15 @@ import org.dromara.quant.strategy.mapper.QuantStrategyAccountMapper;
 import org.dromara.quant.strategy.mapper.QuantStrategyInstanceMapper;
 import org.dromara.quant.strategy.mapper.QuantStrategySymbolMapper;
 import org.dromara.quant.runtime.StrategyRuntimeService;
+import org.dromara.common.core.exception.ServiceException;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * 策略实例的生成与生命周期管理。
@@ -93,6 +96,19 @@ public class StrategyInstanceService {
 
     private String bindingKey(Long strategySymbolId, Long credentialId) {
         return String.valueOf(strategySymbolId) + ':' + credentialId;
+    }
+
+    /**
+     * 删除策略定义前拒绝仍有未平仓持仓、待确认执行或扩展恢复事实的实例。
+     */
+    public void assertNoOpenPositionFacts(Long strategyId) {
+        List<QuantStrategyInstance> instances = instanceMapper.selectList(
+            new LambdaQueryWrapper<QuantStrategyInstance>().eq(QuantStrategyInstance::getStrategyId, strategyId));
+        Set<Long> instanceIds = instances.stream().map(QuantStrategyInstance::getId)
+            .filter(java.util.Objects::nonNull).collect(Collectors.toSet());
+        if (runtimeService.hasUnresolvedPositionFacts(instanceIds)) {
+            throw new ServiceException("策略仍存在未平仓持仓或未决执行/恢复事实，禁止删除；请先完成平仓和恢复");
+        }
     }
 
     /**
