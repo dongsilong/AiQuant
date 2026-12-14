@@ -1977,9 +1977,14 @@ jobs:
           grep -q 'name="nonOwnerSkipsLiveRefresh"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.reconcile.LivePositionRefreshSchedulerTest.xml &&
           test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.reconcile.TradingReconciliationTransactionTest.xml &&
           grep -q 'name="verifiedSnapshotAdvancesWatermarkWithinDatabaseTransaction"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.reconcile.TradingReconciliationTransactionTest.xml &&
-          grep -q 'name="symbolSnapshotOnlyZerosThatSymbolsLocalPositions"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.reconcile.TradingReconciliationTransactionTest.xml
+          grep -q 'name="symbolSnapshotOnlyZerosThatSymbolsLocalPositions"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.reconcile.TradingReconciliationTransactionTest.xml &&
           test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.execution.StrategyPositionProjectionMySqlIntegrationTest.xml &&
           grep -q 'name="concurrentServiceProjectionOfSameFillIsIdempotentUnderRepeatableRead"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.execution.StrategyPositionProjectionMySqlIntegrationTest.xml &&
           grep -q 'name="fillPersistenceFailureRollsBackCycleAndInventoryTogether"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.execution.StrategyPositionProjectionMySqlIntegrationTest.xml &&
           ! grep -q '<skipped' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.execution.StrategyPositionProjectionMySqlIntegrationTest.xml &&
           ! grep -q '<failure' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.execution.StrategyPositionProjectionMySqlIntegrationTest.xml
+          grep -q 'name="mixedCommissionAssetsRemainInFillFactsWithoutBlockingLaterCycles"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.execution.StrategyPositionProjectionMySqlIntegrationTest.xml &&
+          test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.execution.StrategyFillReplayServiceTest.xml &&
+          grep -q 'name="retryAfterPartialProjectionResubmitsEarlierFillForIdempotentProjection"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.execution.StrategyFillReplayServiceTest.xml &&
+          test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.runtime.service.StrategyPositionStateServiceTest.xml &&
+          grep -q 'name="flatSnapshotClosesCleanOpenStatesAcrossSingleAndHedgeLegs"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.runtime.service.StrategyPositionStateServiceTest.xml
