@@ -1858,6 +1858,26 @@ jobs:
           mysql --host=127.0.0.1 --user=root quant_position_projection_test < script/sql/quant/V20261214_01__strategy_position_projection_storage.sql
           test "$(mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_position_projection_test -e "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN ('quant_strategy_position_inventory','quant_strategy_position_cycle','quant_strategy_position_fill_event') AND ENGINE='InnoDB'")" = "3"
           test "$(mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_position_projection_test -e "SELECT COUNT(*) FROM (SELECT INDEX_NAME,GROUP_CONCAT(COLUMN_NAME ORDER BY SEQ_IN_INDEX SEPARATOR ',') AS cols,MIN(NON_UNIQUE) AS non_unique FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='quant_strategy_position_fill_event' GROUP BY INDEX_NAME) indexes_found WHERE (INDEX_NAME='PRIMARY' AND cols='id' AND non_unique=0) OR (INDEX_NAME='uk_strategy_position_fill_trade' AND cols='credential_id,symbol,exchange_trade_id' AND non_unique=0)")" = "2"
+          mysql --host=127.0.0.1 --user=root quant_position_projection_test <<'SQL'
+          START TRANSACTION;
+          INSERT INTO quant_strategy_position_inventory
+            (credential_id,symbol,strategy_instance_id,position_side,strategy_id,updated_at)
+          VALUES (9001,'BTCUSDT',9002,'LONG',9003,UTC_TIMESTAMP(6));
+          INSERT INTO quant_strategy_position_cycle
+            (id,credential_id,symbol,strategy_instance_id,position_side,cycle_number,opened_at)
+          VALUES (9004,9001,'BTCUSDT',9002,'LONG',1,UTC_TIMESTAMP(6));
+          INSERT INTO quant_strategy_position_fill_event
+            (id,credential_id,symbol,strategy_id,strategy_instance_id,cycle_id,exchange_trade_id,exchange_order_id,
+             position_side,fill_role,exchange_side,quantity,fill_price,commission,commission_asset,realized_pnl,trade_time)
+          VALUES (9005,9001,'BTCUSDT',9003,9002,9004,9006,9007,'LONG','OPEN','BUY',1,100,0.1,'USDT',0,UTC_TIMESTAMP(6));
+          ROLLBACK;
+          SQL
+          test "$(mysql --batch --skip-column-names --host=127.0.0.1 --user=root quant_position_projection_test -e "SELECT (SELECT COUNT(*) FROM quant_strategy_position_inventory WHERE credential_id=9001)+(SELECT COUNT(*) FROM quant_strategy_position_cycle WHERE id=9004)+(SELECT COUNT(*) FROM quant_strategy_position_fill_event WHERE id=9005)")" = "0"
+          mysql --host=127.0.0.1 --user=root quant_position_projection_test -e "INSERT INTO quant_strategy_position_fill_event (id,credential_id,symbol,strategy_id,strategy_instance_id,cycle_id,exchange_trade_id,exchange_order_id,position_side,fill_role,exchange_side,quantity,fill_price,commission,commission_asset,realized_pnl,trade_time) VALUES (9010,9001,'BTCUSDT',9003,9002,9004,9006,9007,'LONG','OPEN','BUY',1,100,0.1,'USDT',0,UTC_TIMESTAMP(6))"
+          if mysql --host=127.0.0.1 --user=root quant_position_projection_test -e "INSERT INTO quant_strategy_position_fill_event (id,credential_id,symbol,strategy_id,strategy_instance_id,cycle_id,exchange_trade_id,exchange_order_id,position_side,fill_role,exchange_side,quantity,fill_price,commission,commission_asset,realized_pnl,trade_time) VALUES (9011,9001,'BTCUSDT',9003,9002,9004,9006,9008,'LONG','OPEN','BUY',1,100,0.1,'USDT',0,UTC_TIMESTAMP(6))"; then
+            echo "duplicate exchange trade identity was accepted"
+            exit 1
+          fi
           mysql --host=127.0.0.1 --user=root -e "DROP DATABASE quant_position_projection_test"
 
       - name: Prepare isolated LIVE lease integration database
