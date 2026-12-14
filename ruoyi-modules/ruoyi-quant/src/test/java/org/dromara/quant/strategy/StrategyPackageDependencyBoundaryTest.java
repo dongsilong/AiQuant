@@ -131,6 +131,19 @@ class StrategyPackageDependencyBoundaryTest {
             }
         }
 
+        Path realtimeStrategy = strategySource.resolve("realtimekline/RealtimeKlineMomentumStrategy.java");
+        if (Files.isRegularFile(realtimeStrategy)) {
+            String source = Files.readString(realtimeStrategy);
+            for (String forbiddenReference : List.of(
+                "org.dromara.quant.strategy.klineslope.",
+                "org.dromara.quant.strategy.dualhedge."
+            )) {
+                if (source.contains(forbiddenReference)) {
+                    violations.add(strategySource.relativize(realtimeStrategy) + " -> " + forbiddenReference);
+                }
+            }
+        }
+
         List<String> dualHedgeReferences = List.of(
             "org.dromara.quant.strategy.klineslope.KlineSlopeRateStrategy",
             "org.dromara.quant.strategy.klineslope.KlineSlopeMonitorService",
