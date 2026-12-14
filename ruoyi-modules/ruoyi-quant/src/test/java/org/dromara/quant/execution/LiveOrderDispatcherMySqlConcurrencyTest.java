@@ -314,6 +314,105 @@ public class LiveOrderDispatcherMySqlConcurrencyTest {
         }
     }
 
+
+    @Test
+    void expiredCleanupLeaseCanBeTakenOverAndStaleOwnerCannotMutateNewLeaseAcrossJvmProcesses() throws Exception {
+        String baseUrl = System.getenv("AIQUANT_MYSQL_URL");
+        String username = System.getenv("AIQUANT_MYSQL_USERNAME");
+        String password = System.getenv("AIQUANT_MYSQL_PASSWORD");
+        org.junit.jupiter.api.Assumptions.assumeTrue(
+            baseUrl != null && username != null && password != null,
+            "MySQL integration environment is not configured");
+
+        String database = "aiquant_cleanup_takeover_" + UUID.randomUUID().toString().replace("-", "");
+        String databaseUrl = databaseUrl(baseUrl, database);
+        try (var connection = DriverManager.getConnection(baseUrl, username, password);
+             var statement = connection.createStatement()) {
+            statement.execute("CREATE DATABASE " + database);
+        }
+
+        Process oldNode = null;
+        Process newNode = null;
+        try {
+            JdbcTemplate jdbc = new JdbcTemplate(new DriverManagerDataSource(databaseUrl, username, password));
+            createSchema(jdbc);
+            oldNode = startNodeProcess("hold-cleanup-crash", databaseUrl, username, password);
+            var oldOutput = new BufferedReader(new InputStreamReader(oldNode.getInputStream(), StandardCharsets.UTF_8));
+            assertEquals("CLEANUP_ACQUIRED_FOR_CRASH", readLine(oldOutput));
+            String oldOwner = jdbc.queryForObject("""
+                SELECT cleanup_owner_token FROM quant_live_dispatch_guard
+                WHERE credential_id=1 AND symbol='SOLUSDT'
+                """, String.class);
+            assertNotNull(oldOwner);
+
+            oldNode.destroyForcibly();
+            assertTrue(oldNode.waitFor(10, TimeUnit.SECONDS), "旧清理节点应被强制终止");
+            assertEquals(oldOwner, jdbc.queryForObject("""
+                SELECT cleanup_owner_token FROM quant_live_dispatch_guard
+                WHERE credential_id=1 AND symbol='SOLUSDT'
+                """, String.class), "旧节点崩溃不得自动清除数据库租约");
+
+            // Move the database lease deadline into the past to exercise the same
+            // expiry predicate without sleeping for the production 30-second TTL.
+            assertEquals(1, jdbc.update("""
+                UPDATE quant_live_dispatch_guard
+                SET cleanup_lease_until=DATE_SUB(CURRENT_TIMESTAMP, INTERVAL 1 SECOND)
+                WHERE credential_id=1 AND symbol='SOLUSDT' AND cleanup_owner_token=?
+                """, oldOwner));
+
+            newNode = startNodeProcess("takeover-cleanup", databaseUrl, username, password);
+            var newOutput = new BufferedReader(new InputStreamReader(newNode.getInputStream(), StandardCharsets.UTF_8));
+            assertEquals("CLEANUP_TAKEOVER_ACQUIRED", readLine(newOutput),
+                "旧租约过期后，独立 JVM 节点 B 应能接管清理门禁");
+
+            String newOwner = jdbc.queryForObject("""
+                SELECT cleanup_owner_token FROM quant_live_dispatch_guard
+                WHERE credential_id=1 AND symbol='SOLUSDT'
+                """, String.class);
+            assertNotNull(newOwner);
+            assertNotEquals(oldOwner, newOwner, "接管必须生成新的 owner token");
+
+            LiveOrderDispatchMapper mapper = mapper(new DriverManagerDataSource(databaseUrl, username, password));
+            assertEquals(0, mapper.renewEntryProtectionCleanup(1L, "SOLUSDT", oldOwner),
+                "旧 owner 不得续期新节点租约");
+            assertEquals(0L, mapper.countOwnedEntryProtectionCleanup(1L, "SOLUSDT", oldOwner),
+                "旧 owner 不得再被识别为租约持有者");
+            assertEquals(0, mapper.claimDuringEntryProtectionCleanup(1L, "SOLUSDT",
+                "stale-cleanup-dispatch", oldOwner), "旧 owner 不得在新租约下派发保护撤单");
+            assertEquals(0, mapper.releaseEntryProtectionCleanup(1L, "SOLUSDT", oldOwner),
+                "旧 owner 不得释放新节点持有的租约");
+            assertEquals(newOwner, jdbc.queryForObject("""
+                SELECT cleanup_owner_token FROM quant_live_dispatch_guard
+                WHERE credential_id=1 AND symbol='SOLUSDT'
+                """, String.class), "旧 owner 的过期操作不得修改新 owner 的租约");
+            assertNull(jdbc.queryForObject("""
+                SELECT active_dispatch_key FROM quant_live_dispatch_guard
+                WHERE credential_id=1 AND symbol='SOLUSDT'
+                """, String.class));
+
+            sendSignal(newNode);
+            assertEquals("CLEANUP_TAKEOVER_RELEASED", readLine(newOutput));
+            assertTrue(newNode.waitFor(10, TimeUnit.SECONDS));
+            assertEquals(0, newNode.exitValue());
+            assertEquals(0L, jdbc.queryForObject("""
+                SELECT COUNT(*) FROM quant_live_dispatch_guard
+                WHERE credential_id=1 AND symbol='SOLUSDT'
+                  AND (cleanup_owner_token IS NOT NULL OR cleanup_lease_until IS NOT NULL)
+                """, Long.class), "新 owner 正常完成后应释放租约");
+        } finally {
+            if (oldNode != null && oldNode.isAlive()) {
+                oldNode.destroyForcibly();
+            }
+            if (newNode != null && newNode.isAlive()) {
+                newNode.destroyForcibly();
+            }
+            try (var connection = DriverManager.getConnection(baseUrl, username, password);
+                 var statement = connection.createStatement()) {
+                statement.execute("DROP DATABASE " + database);
+            }
+        }
+    }
+
     private static void createSchema(JdbcTemplate jdbc) {
         jdbc.execute("""
             CREATE TABLE quant_live_dispatch_guard (
@@ -446,6 +545,34 @@ public class LiveOrderDispatcherMySqlConcurrencyTest {
                     "OPEN", "client-open-after-unknown-recovery", null, null);
                 dispatcher.notSent(ticket);
                 System.out.println("OPEN_ALLOWED_AFTER_RECOVERY");
+            }
+            case "hold-cleanup-crash" -> {
+                try (var lease = dispatcher.tryAcquireEntryProtectionCleanup(1L, "SOLUSDT")) {
+                    if (lease == null) {
+                        throw new IllegalStateException("Old cleanup node could not acquire lease");
+                    }
+                    System.out.println("CLEANUP_ACQUIRED_FOR_CRASH");
+                    System.out.flush();
+                    if (System.in.read() < 0) {
+                        throw new IllegalStateException("Parent process closed old cleanup node input");
+                    }
+                }
+            }
+            case "takeover-cleanup" -> {
+                try (var lease = dispatcher.tryAcquireEntryProtectionCleanup(1L, "SOLUSDT")) {
+                    if (lease == null) {
+                        System.out.println("CLEANUP_TAKEOVER_DENIED");
+                        return;
+                    }
+                    System.out.println("CLEANUP_TAKEOVER_ACQUIRED");
+                    System.out.flush();
+                    if (System.in.read() < 0) {
+                        throw new IllegalStateException("Parent process closed takeover cleanup node input");
+                    }
+                    lease.check();
+                    lease.complete();
+                }
+                System.out.println("CLEANUP_TAKEOVER_RELEASED");
             }
             case "race-cleanup" -> {
                 System.out.println("READY_CLEANUP");
