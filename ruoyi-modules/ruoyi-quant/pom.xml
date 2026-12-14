@@ -235,6 +235,7 @@
                                 <testInclude>**/StrategyFillJournalMapperTest.java</testInclude>
                                 <testInclude>**/StrategyFillRepeatableReadMySqlIntegrationTest.java</testInclude>
                                 <testInclude>**/StrategyFillJournalTransactionMySqlIntegrationTest.java</testInclude>
+                                <testInclude>**/StrategyPositionProjectionMySqlIntegrationTest.java</testInclude>
                                 <testInclude>**/StrategyFillReplayServiceTest.java</testInclude>
                                 <testInclude>**/StrategyPositionProjectionContractTest.java</testInclude>
                                 <testInclude>**/TradingReconciliationTransactionTest.java</testInclude>
