@@ -1,7 +1,7 @@
 package org.dromara.quant.strategy.dualhedge.hedge.service;
 
 import org.dromara.quant.execution.spi.RuntimeCredentialSnapshot;
-import org.dromara.quant.strategy.spi.StrategyRuntimeTradingAccess;
+import org.dromara.quant.execution.spi.StrategyRuntimeTradingAccess;
 import org.dromara.quant.position.domain.QuantPosition;
 import org.dromara.quant.protection.spi.StrategyProtectionCapability;
 import org.dromara.quant.runtime.service.StrategyPositionStateService;
