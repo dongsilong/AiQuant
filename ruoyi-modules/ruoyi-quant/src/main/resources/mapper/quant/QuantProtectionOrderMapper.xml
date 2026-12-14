@@ -33,4 +33,33 @@ WHERE p.strategy_instance_id IS NULL
             #{instanceId}
         </foreach>
     </select>
+    <select id="countUnattributedLegacyOrdersForInstances" resultType="long" timeout="3"><![CDATA[SELECT COUNT(*)
+FROM quant_protection_order p
+WHERE p.strategy_instance_id IS NULL
+  AND p.strategy_id IS NULL
+  AND p.status IN
+]]>
+        <foreach collection="statuses" item="status" open="(" separator="," close=")">
+            #{status}
+        </foreach>
+        <![CDATA[
+  AND p.credential_id IN (
+      SELECT DISTINCT target.credential_id
+      FROM quant_strategy_instance target
+      WHERE target.id IN
+]]>
+        <foreach collection="instanceIds" item="instanceId" open="(" separator="," close=")">
+            #{instanceId}
+        </foreach>
+        <![CDATA[
+  )
+  AND NOT EXISTS (
+      SELECT 1
+      FROM quant_strategy_position_state s
+      JOIN quant_strategy_instance owner ON owner.id=s.instance_id
+      WHERE owner.credential_id=p.credential_id
+        AND s.position_id=p.position_id
+        AND s.position_cycle_key=p.position_cycle_key
+        AND s.direction=p.position_side
+  )]]></select>
 </mapper>
