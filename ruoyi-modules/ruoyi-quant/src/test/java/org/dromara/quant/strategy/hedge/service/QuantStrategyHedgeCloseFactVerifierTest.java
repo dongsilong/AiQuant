@@ -112,6 +112,32 @@ class QuantStrategyHedgeCloseFactVerifierTest {
     }
 
     @Test
+    void blocksWhenOrderOriginalQuantityDiffersFromReservedTarget() {
+        stubBase("CONFIRMED", new BigDecimal("2"));
+        when(executions.findForUpdate(10L, "close-key")).thenAnswer(invocation -> {
+            QuantExecutionRecord execution = new QuantExecutionRecord();
+            execution.setCredentialId(10L);
+            execution.setStrategyId(20L);
+            execution.setStrategyInstanceId(30L);
+            execution.setSymbol("BTCUSDT");
+            execution.setOperationType("CLOSE");
+            execution.setPositionId(101L);
+            execution.setPositionCycleKey("cycle-a");
+            execution.setIdempotencyKey("close-key");
+            execution.setClientOrderId("client-close");
+            execution.setExecutionStatus("CONFIRMED");
+            execution.setExchangeOrderStatus("CANCELED");
+            execution.setExchangeOrderId(500L);
+            execution.setTargetQuantity(new BigDecimal("3"));
+            return execution;
+        });
+
+        assertThrows(IllegalStateException.class, () -> verifier.verify(1L, "LONG"));
+
+        verifyNoInteractions(intents, allocations);
+    }
+
+    @Test
     void blocksWhenOrderExecutedQuantityDiffersFromAllocatedFills() {
         stubBase("CONFIRMED", new BigDecimal("1"));
 
@@ -163,6 +189,7 @@ class QuantStrategyHedgeCloseFactVerifierTest {
         execution.setExecutionStatus(executionStatus);
         execution.setExchangeOrderStatus("CANCELED");
         execution.setExchangeOrderId(500L);
+        execution.setTargetQuantity(new BigDecimal("4"));
         when(executions.findForUpdate(10L, "close-key")).thenReturn(execution);
         when(fillSyncCursor.isCompleteThrough(eq(10L), eq("BTCUSDT"), any())).thenReturn(true);
         when(fillJournal.countUnresolved(10L, "BTCUSDT")).thenReturn(0L);
