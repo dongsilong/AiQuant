@@ -208,15 +208,21 @@ class StrategyPackageDependencyBoundaryTest {
 
         Set<BeanDefinition> candidates = scanner.findCandidateComponents("org.dromara.quant.strategy");
         List<String> missingComponentStereotype = new ArrayList<>();
+        int topLevelPluginCount = 0;
         for (BeanDefinition candidate : candidates) {
             Class<?> pluginType = ClassUtils.forName(
                 candidate.getBeanClassName(), getClass().getClassLoader());
+            // 测试替身和辅助类型可能是嵌套类，不属于可独立注册的生产策略插件。
+            if (pluginType.isMemberClass() || pluginType.isAnonymousClass() || pluginType.isLocalClass()) {
+                continue;
+            }
+            topLevelPluginCount++;
             if (!AnnotatedElementUtils.hasAnnotation(pluginType, Component.class)) {
                 missingComponentStereotype.add(candidate.getBeanClassName());
             }
         }
 
-        assertFalse(candidates.isEmpty(), "策略包必须至少包含一个可发现的 StrategyPlugin 实现");
+        assertTrue(topLevelPluginCount > 0, "策略包必须至少包含一个可发现的顶层 StrategyPlugin 实现");
         assertTrue(missingComponentStereotype.isEmpty(),
             () -> "策略插件必须使用 Spring 组件注解，以支持新增策略自动注册："
                 + String.join("; ", missingComponentStereotype));
