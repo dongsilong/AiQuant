@@ -191,7 +191,6 @@ class SystemStopReplacementCoordinationTest {
         when(gateway.queryTradingRuleForProtection(any(), eq("BTCUSDT"))).thenReturn(
             new ExchangeGateway.SymbolRule("BTCUSDT", "USDT", 2, 3, new BigDecimal("0.01"),
                 new BigDecimal("0.001"), new BigDecimal("0.001"), BigDecimal.ONE, "TRADING"));
-        when(gateway.queryPositionMode(credential)).thenReturn(new ExchangeGateway.PositionMode(true));
 
         var position = new QuantPosition();
         position.setId(10L);
