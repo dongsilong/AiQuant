@@ -1952,6 +1952,7 @@ jobs:
           grep -q 'name="infrastructureDoesNotDependOnConcreteStrategyImplementations"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.StrategyPackageDependencyBoundaryTest.xml &&
           grep -q 'name="concreteStrategiesDoNotDependOnEachOther"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.StrategyPackageDependencyBoundaryTest.xml &&
           grep -q 'name="optionalStrategyCapabilitiesAreNotPartOfTheBasePluginContract"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.StrategyPackageDependencyBoundaryTest.xml &&
+          grep -q 'name="concreteStrategyImplementationsAreContainedInTheirOwnPackages"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.StrategyPackageDependencyBoundaryTest.xml &&
           ! grep -q '<skipped' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.StrategyPackageDependencyBoundaryTest.xml &&
           ! grep -q '<failure' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.StrategyPackageDependencyBoundaryTest.xml &&
           ! grep -q '<error' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.StrategyPackageDependencyBoundaryTest.xml &&
