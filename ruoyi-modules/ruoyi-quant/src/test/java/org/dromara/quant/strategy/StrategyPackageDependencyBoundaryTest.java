@@ -22,7 +22,7 @@ class StrategyPackageDependencyBoundaryTest {
     );
 
     private static final List<String> CONCRETE_STRATEGY_REFERENCES = List.of(
-        "org.dromara.quant.strategy.KlineSlopeRateStrategy",
+        "org.dromara.quant.strategy.klineslope.KlineSlopeRateStrategy",
         "org.dromara.quant.strategy.EmaCrossRateStrategy",
         "org.dromara.quant.strategy.RealtimeKlineMomentumStrategy",
         "org.dromara.quant.strategy.dualhedge.",
@@ -63,7 +63,7 @@ class StrategyPackageDependencyBoundaryTest {
     void optionalStrategyCapabilitiesAreNotPartOfTheBasePluginContract() throws IOException {
         Path strategySource = Path.of("src/main/java/org/dromara/quant/strategy");
         String pluginContract = Files.readString(strategySource.resolve("StrategyPlugin.java"));
-        String klineImplementation = Files.readString(strategySource.resolve("KlineSlopeRateStrategy.java"));
+        String klineImplementation = Files.readString(strategySource.resolve("klineslope/KlineSlopeRateStrategy.java"));
 
         for (String strategySpecificMethod : List.of(
             "referenceKlineLookbackBars(", "marketDataRequirement(", "requiresEntryMarketData(",
@@ -95,7 +95,7 @@ class StrategyPackageDependencyBoundaryTest {
         List<String> violations = new ArrayList<>();
         List<Path> klineFiles = List.of(
             strategySource.resolve("KlineSlopeRateStrategy.java"),
-            strategySource.resolve("KlineSlopeMonitorService.java")
+            strategySource.resolve("klineslope/KlineSlopeMonitorService.java")
         );
         List<String> klineReferences = List.of(
             "org.dromara.quant.strategy.dualhedge.",
@@ -116,8 +116,8 @@ class StrategyPackageDependencyBoundaryTest {
         }
 
         List<String> dualHedgeReferences = List.of(
-            "org.dromara.quant.strategy.KlineSlopeRateStrategy",
-            "org.dromara.quant.strategy.KlineSlopeMonitorService",
+            "org.dromara.quant.strategy.klineslope.KlineSlopeRateStrategy",
+            "org.dromara.quant.strategy.klineslope.KlineSlopeMonitorService",
             "org.dromara.quant.strategy.EmaCrossRateStrategy",
             "org.dromara.quant.strategy.RealtimeKlineMomentumStrategy"
         );
