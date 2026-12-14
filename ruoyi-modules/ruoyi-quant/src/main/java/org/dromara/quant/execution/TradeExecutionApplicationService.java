@@ -30,7 +30,7 @@ import java.math.BigDecimal;
  */
 @RequiredArgsConstructor
 @Service
-public class TradeExecutionApplicationService {
+public class TradeExecutionApplicationService implements org.dromara.quant.strategy.spi.StrategyRuntimeTradingAccess {
     /**
      * 交易凭证 Mapper。
      */
