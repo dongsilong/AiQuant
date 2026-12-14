@@ -404,7 +404,17 @@ class QuantTradeNotificationQueryMapperMySqlIntegrationTest {
     }
 
     private void deleteFixtures() {
-        jdbc.update("DELETE FROM quant_strategy_pre_dispatch_intent WHERE credential_id=?", CREDE);
+        jdbc.update("DELETE FROM quant_strategy_pre_dispatch_intent WHERE credential_id=?", CREDENTIAL_ID);
+        jdbc.update("DELETE FROM quant_order_dispatch_ticket WHERE credential_id=?", CREDENTIAL_ID);
+        jdbc.update("DELETE FROM quant_strategy_order_intent WHERE credential_id=?", CREDENTIAL_ID);
+        jdbc.update("DELETE FROM quant_execution_record WHERE credential_id=?", CREDENTIAL_ID);
+        jdbc.update("DELETE FROM quant_financial_event WHERE credential_id=?", CREDENTIAL_ID);
+        jdbc.update("DELETE FROM quant_trade WHERE credential_id=?", CREDENTIAL_ID);
+        jdbc.update("DELETE FROM quant_trade_cycle_fill WHERE credential_id=? AND symbol=?", CREDENTIAL_ID, SYMBOL);
+        jdbc.update("DELETE FROM quant_trade_cycle WHERE credential_id=? AND symbol=?", CREDENTIAL_ID, SYMBOL);
+        jdbc.update("DELETE FROM quant_trade_close_equity WHERE credential_id=? AND symbol=?", CREDENTIAL_ID, SYMBOL);
+        jdbc.update("DELETE FROM quant_notification WHERE id IN (?, ?)", TASK_NOTIFICATION_ID, ERROR_NOTIFICATION_ID);
+        jdbc.update("DELETE FROM quant_credential WHERE id=?", CREDENTIAL_ID);
         jdbc.update("DELETE FROM sys_user_role WHERE user_id IN (?, ?)", USER_ID, DISABLED_USER_ID);
         jdbc.update("DELETE FROM sys_role WHERE role_id=?", ROLE_ID);
         jdbc.update("DELETE FROM sys_user WHERE user_id IN (?, ?)", USER_ID, DISABLED_USER_ID);
