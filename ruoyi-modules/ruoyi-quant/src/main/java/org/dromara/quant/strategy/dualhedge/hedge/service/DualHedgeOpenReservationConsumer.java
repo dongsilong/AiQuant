@@ -12,7 +12,7 @@ import org.dromara.quant.execution.TradeExecutionApplicationService;
 import org.dromara.quant.execution.TradingPreparationService;
 import org.dromara.quant.market.AccountBalanceCache;
 import org.dromara.quant.market.AccountPositionCache;
-import org.dromara.quant.strategy.StrategyRuntimeInstanceContext;
+import org.dromara.quant.strategy.spi.StrategyRuntimeInstanceContext;
 import org.dromara.quant.strategy.dualhedge.hedge.domain.QuantStrategyHedgeRound;
 import org.dromara.quant.strategy.dualhedge.DualHedgeSlopeSignalEvaluator;
 import org.dromara.quant.util.QuantJsonMapper;
