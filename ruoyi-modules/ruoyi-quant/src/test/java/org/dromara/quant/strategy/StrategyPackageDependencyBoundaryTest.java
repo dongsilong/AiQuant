@@ -314,6 +314,10 @@ class StrategyPackageDependencyBoundaryTest {
             "策略运行时必须通过公共决策日志能力写入事件");
         assertTrue(runtimeSource.contains("StrategyTradeNotificationCapability notificationService"),
             "策略运行时必须通过公共交易通知能力发布生命周期事件");
+        assertFalse(runtimeSource.contains("TradeDecisionLogService"),
+            "策略运行时不得依赖决策日志服务实现或其静态工具方法");
+        assertFalse(runtimeSource.contains("QuantTradeNotificationService"),
+            "策略运行时不得依赖交易通知服务实现");
 
         Path execution = Path.of("src/main/java/org/dromara/quant/execution/TradeExecutionApplicationService.java");
         String executionSource = Files.readString(execution);
@@ -321,6 +325,10 @@ class StrategyPackageDependencyBoundaryTest {
             "统一交易执行服务必须通过公共决策日志能力记录人工交易");
         assertTrue(executionSource.contains("StrategyTradeNotificationCapability notificationService"),
             "统一交易执行服务必须通过公共通知能力发布人工交易事件");
+        assertFalse(executionSource.contains("TradeDecisionLogService"),
+            "统一交易执行服务不得依赖日志服务实现或其静态工具方法");
+        assertFalse(executionSource.contains("QuantTradeNotificationService"),
+            "统一交易执行服务不得依赖通知服务实现");
 
         Path protection = Path.of("src/main/java/org/dromara/quant/protection/ProtectionOrderService.java");
         assertTrue(Files.readString(protection).contains("StrategyDecisionLogCapability decisionLogs"),
@@ -329,6 +337,12 @@ class StrategyPackageDependencyBoundaryTest {
         Path decisionService = Path.of("src/main/java/org/dromara/quant/decision/TradeDecisionLogService.java");
         assertTrue(Files.readString(decisionService).contains("implements org.dromara.quant.decision.spi.StrategyDecisionLogCapability"),
             "异步决策日志服务必须实现公共日志能力");
+        String decisionServiceSource = Files.readString(decisionService);
+        assertTrue(decisionServiceSource.contains("StrategyTradeNotificationCapability notifications"),
+            "异步日志服务的丢失告警必须通过通知能力发送");
+        String decisionSupport = Files.readString(Path.of("src/main/java/org/dromara/quant/decision/TradeDecisionLogSupport.java"));
+        assertTrue(decisionSupport.contains("safeReason(") && decisionSupport.contains("withPlannedQuantityAndNotional("),
+            "日志安全原因和计划金额格式化必须独立于日志服务实现");
         Path notificationService = Path.of("src/main/java/org/dromara/quant/notification/QuantTradeNotificationService.java");
         assertTrue(Files.readString(notificationService).contains("implements StrategyTradeNotificationCapability"),
             "通知 Outbox 服务必须实现公共通知能力");
