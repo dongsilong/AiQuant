@@ -108,7 +108,7 @@ public class StrategyRuntimeLeaseService {
             symbol.toUpperCase(Locale.ROOT), credentialRuntimeVersion, snapshot);
     }
 
-    public final class ComputeLease implements org.dromara.quant.strategy.StrategyRuntimeInstanceContext.EntryLease {
+    public final class ComputeLease implements org.dromara.quant.strategy.spi.StrategyRuntimeInstanceContext.EntryLease {
         private final Long instanceId;
         private final Long strategyId;
         private final Long credentialId;

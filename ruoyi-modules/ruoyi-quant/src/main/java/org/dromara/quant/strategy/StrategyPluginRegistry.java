@@ -1,5 +1,6 @@
 package org.dromara.quant.strategy;
 
+import org.dromara.quant.strategy.spi.StrategyRuntimeExtension;
 import org.springframework.stereotype.Component;
 
 import java.util.List;

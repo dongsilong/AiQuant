@@ -1,5 +1,6 @@
 package org.dromara.quant.strategy.dualhedge.hedge.service;
 
+import org.dromara.quant.strategy.spi.StrategyRuntimeInstanceContext;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.dromara.quant.credential.domain.QuantCredential;

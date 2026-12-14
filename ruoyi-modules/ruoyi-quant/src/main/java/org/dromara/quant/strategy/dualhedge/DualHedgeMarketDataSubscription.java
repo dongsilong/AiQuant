@@ -1,5 +1,6 @@
 package org.dromara.quant.strategy.dualhedge;
 
+import org.dromara.quant.strategy.spi.StrategyRuntimeInstanceContext;
 import org.dromara.quant.exchange.ExchangeGateway;
 import org.dromara.quant.market.MarketStreamHub;
 import org.dromara.quant.strategy.StrategyRuntimeInstanceContext;
