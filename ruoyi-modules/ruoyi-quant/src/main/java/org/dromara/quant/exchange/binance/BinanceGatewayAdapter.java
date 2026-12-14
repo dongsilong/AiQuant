@@ -664,7 +664,7 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
             JsonObject mark = publicJson(runMode, "/fapi/v1/premiumIndex", normalizedSymbol);
             return new PriceSnapshot(normalizedSymbol, jsonDecimal(trade, "price"), jsonDecimal(mark, "markPrice"), Instant.now());
         } catch (RuntimeException ex) {
-            throw new org.dromara.quant.exchange.ExchangeAccountPort.SymbolTradingSettingsException("查询 Binance 实时价格失败", ex);
+            throw new IllegalStateException("查询 Binance 实时价格失败", ex);
         }
     }
 
@@ -681,7 +681,7 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
                 : Instant.now().plusMillis(exchangeTimeOffsetMillis(runMode));
             return new PriceSnapshot(normalizedSymbol, jsonDecimal(trade, "price"), null, observedAt);
         } catch (RuntimeException ex) {
-            throw new org.dromara.quant.exchange.ExchangeAccountPort.SymbolTradingSettingsException("查询 Binance 最新成交价失败", ex);
+            throw new IllegalStateException("查询 Binance 最新成交价失败", ex);
         }
     }
 
@@ -697,7 +697,7 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
         ApiResponse<JsonObject> response = client.execute(call, JsonObject.class);
         JsonObject data = response.getData();
         if (data == null) {
-            throw new org.dromara.quant.exchange.ExchangeAccountPort.SymbolTradingSettingsException("Binance 公开行情响应为空: " + path);
+            throw new IllegalStateException("Binance 公开行情响应为空: " + path);
         }
         return data;
     }
@@ -839,7 +839,7 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
             return null;
         }
         if (!data.has("s") || !symbol.equalsIgnoreCase(data.get("s").getAsString())) {
-            throw new org.dromara.quant.exchange.ExchangeAccountPort.SymbolTradingSettingsException("Binance行情交易对与订阅不一致");
+            throw new IllegalStateException("Binance行情交易对与订阅不一致");
         }
         Instant time = Instant.ofEpochMilli(data.get("E").getAsLong());
         return switch (data.get("e").getAsString()) {
@@ -848,7 +848,7 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
             case "kline" -> {
                 JsonObject k = data.getAsJsonObject("k");
                 if (!interval.equals(k.get("i").getAsString()) || !symbol.equalsIgnoreCase(k.get("s").getAsString())) {
-                    throw new org.dromara.quant.exchange.ExchangeAccountPort.SymbolTradingSettingsException("Binance K线交易对或周期与订阅不一致");
+                    throw new IllegalStateException("Binance K线交易对或周期与订阅不一致");
                 }
                 Kline candle = new Kline(Instant.ofEpochMilli(k.get("t").getAsLong()), Instant.ofEpochMilli(k.get("T").getAsLong()), k.get("o").getAsBigDecimal(),
                     k.get("h").getAsBigDecimal(), k.get("l").getAsBigDecimal(), k.get("c").getAsBigDecimal(), k.get("v").getAsBigDecimal(), k.get("x").getAsBoolean());
@@ -898,7 +898,7 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
                 if (ex.getCause() instanceof Error error) {
                     throw error;
                 }
-                throw new org.dromara.quant.exchange.ExchangeAccountPort.SymbolTradingSettingsException("账户查询失败");
+                throw new IllegalStateException("账户查询失败");
             }
         }
         try {
@@ -936,7 +936,7 @@ public class BinanceGatewayAdapter implements ExchangeGateway {
         GetIncomeHistoryResponse data = signedRead(credential, RestRequestScheduler.Kind.BACKGROUND,
             client -> client.getIncomeHistory(symbol, type, start, end, limit == null ? 1000L : limit, RECV_WINDOW_MILLIS).getData());
         if (data == null) {
-            throw new org.dromara.quant.exchange.ExchangeAccountPort.SymbolTradingSettingsException("Binance 收入历史响应缺少数据载荷，无法确认数据完整性");
+            throw new IllegalStateException("Binance 收入历史响应缺少数据载荷，无法确认数据完整性");
         }
         List<IncomeSnapshot> result = new ArrayList<>();
         for (GetIncomeHistoryResponseInner item : data) {
