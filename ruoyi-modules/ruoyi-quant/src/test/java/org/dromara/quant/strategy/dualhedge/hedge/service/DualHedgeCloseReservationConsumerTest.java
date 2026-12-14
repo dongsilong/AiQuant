@@ -1,12 +1,10 @@
 package org.dromara.quant.strategy.dualhedge.hedge.service;
 
 import org.dromara.quant.credential.domain.QuantCredential;
-import org.dromara.quant.credential.mapper.QuantCredentialMapper;
 import org.dromara.quant.execution.ExecutionRecordService;
-import org.dromara.quant.execution.TradeExecutionApplicationService;
+import org.dromara.quant.strategy.spi.StrategyRuntimeExecutionCapability;
 import org.dromara.quant.execution.domain.QuantExecutionRecord;
 import org.dromara.quant.exchange.ExchangeGateway;
-import org.dromara.quant.exchange.AccountPositionSnapshotQuery;
 import org.dromara.quant.runtime.coordination.StrategyRuntimeLeaseService;
 import org.dromara.quant.runtime.domain.QuantStrategyPositionState;
 import org.dromara.quant.runtime.service.StrategyPositionStateService;
@@ -26,12 +24,10 @@ class DualHedgeCloseReservationConsumerTest {
     private final ExecutionRecordService executions = mock(ExecutionRecordService.class);
     private final QuantStrategyHedgeRoundService rounds = mock(QuantStrategyHedgeRoundService.class);
     private final StrategyPositionStateService positionStates = mock(StrategyPositionStateService.class);
-    private final QuantCredentialMapper credentials = mock(QuantCredentialMapper.class);
-    private final AccountPositionSnapshotQuery positionSnapshotQuery = mock(AccountPositionSnapshotQuery.class);
-    private final StrategyRuntimeLeaseService leases = mock(StrategyRuntimeLeaseService.class);
-    private final TradeExecutionApplicationService execution = mock(TradeExecutionApplicationService.class);
+            private final StrategyRuntimeLeaseService leases = mock(StrategyRuntimeLeaseService.class);
+    private final StrategyRuntimeExecutionCapability execution = mock(StrategyRuntimeExecutionCapability.class);
     private final DualHedgeCloseReservationConsumer consumer = new DualHedgeCloseReservationConsumer(
-        executions, rounds, positionStates, credentials, positionSnapshotQuery, leases, execution);
+        executions, rounds, positionStates, leases, execution);
 
     @Test
     void claimsOnlyTheExactClosingLegAndPositionCycle() {
@@ -68,19 +64,16 @@ class DualHedgeCloseReservationConsumerTest {
         credential.setId(8L);
         credential.setRunMode("TESTNET");
         credential.setCredentialRuntimeVersion(4L);
-        when(credentials.selectById(8L)).thenReturn(credential);
+        when(execution.requireCredential(8L)).thenReturn(credential);
         when(leases.acquireOrRenew(7L, 8L, "BTCUSDT", 4L)).thenReturn(true);
-        ExchangeGateway.Credential exchangeCredential =
-            new ExchangeGateway.Credential("key", "secret", "HMAC", "TESTNET");
-        when(execution.toCredential(credential)).thenReturn(exchangeCredential);
-        when(positionSnapshotQuery.query(8L, exchangeCredential)).thenReturn(List.of(
+        when(execution.queryPositionsForRuntime(8L)).thenReturn(List.of(
             new ExchangeGateway.PositionSnapshot("BTCUSDT", "LONG", new BigDecimal("2.00"),
                 BigDecimal.TEN, BigDecimal.TEN, BigDecimal.ZERO, null, null, 10, null, null)));
 
         consumer.dispatch(List.of(new DualHedgeCloseReservationConsumer.ClaimedClose(
             record, "LONG", "claim-token", new BigDecimal("2.00"))));
 
-        verify(execution).closeReservedByRuntime(record, "LONG", "claim-token", 4L);
+        verify(execution).closeReservedByRuntime(record, "LONG", "claim-token", 4L, null);
     }
 
     @Test
@@ -91,19 +84,16 @@ class DualHedgeCloseReservationConsumerTest {
         credential.setId(8L);
         credential.setRunMode("TESTNET");
         credential.setCredentialRuntimeVersion(4L);
-        when(credentials.selectById(8L)).thenReturn(credential);
+        when(execution.requireCredential(8L)).thenReturn(credential);
         when(leases.acquireOrRenew(7L, 8L, "BTCUSDT", 4L)).thenReturn(true);
-        ExchangeGateway.Credential exchangeCredential =
-            new ExchangeGateway.Credential("key", "secret", "HMAC", "TESTNET");
-        when(execution.toCredential(credential)).thenReturn(exchangeCredential);
-        when(positionSnapshotQuery.query(8L, exchangeCredential)).thenReturn(List.of(
+        when(execution.queryPositionsForRuntime(8L)).thenReturn(List.of(
             new ExchangeGateway.PositionSnapshot("BTCUSDT", "LONG", new BigDecimal("1.99"),
                 BigDecimal.TEN, BigDecimal.TEN, BigDecimal.ZERO, null, null, 10, null, null)));
 
         consumer.dispatch(List.of(new DualHedgeCloseReservationConsumer.ClaimedClose(
             record, "LONG", "claim-token", new BigDecimal("2.00"))));
 
-        verify(execution, never()).closeReservedByRuntime(any(), anyString(), anyString(), any());
+        verify(execution, never()).closeReservedByRuntime(any(), anyString(), anyString(), any(), any());
     }
 
     private static QuantStrategyHedgeRound round() {
