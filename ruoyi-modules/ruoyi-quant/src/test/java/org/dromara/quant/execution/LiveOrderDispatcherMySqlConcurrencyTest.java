@@ -234,79 +234,89 @@ public class LiveOrderDispatcherMySqlConcurrencyTest {
             statement.execute("CREATE DATABASE " + database);
         }
 
-        Process cleanupNode = null;
-        Process openNode = null;
         try {
             JdbcTemplate jdbc = new JdbcTemplate(new DriverManagerDataSource(databaseUrl, username, password));
             createSchema(jdbc);
 
-            cleanupNode = startNodeProcess("race-cleanup", databaseUrl, username, password);
-            openNode = startNodeProcess("race-open", databaseUrl, username, password);
-            var cleanupOutput = new BufferedReader(new InputStreamReader(cleanupNode.getInputStream(), StandardCharsets.UTF_8));
-            var openOutput = new BufferedReader(new InputStreamReader(openNode.getInputStream(), StandardCharsets.UTF_8));
-            assertEquals("READY_CLEANUP", readLine(cleanupOutput));
-            assertEquals("READY_OPEN", readLine(openOutput));
+            for (String symbol : java.util.List.of("XRPUSDT", "ADAUSDT", "SOLUSDT", "DOGEUSDT", "LINKUSDT")) {
+                Process cleanupNode = null;
+                Process openNode = null;
+                try {
+                    cleanupNode = startRaceNodeProcess("race-cleanup", databaseUrl, username, password, symbol);
+                    openNode = startRaceNodeProcess("race-open", databaseUrl, username, password, symbol);
+                    var cleanupOutput = new BufferedReader(new InputStreamReader(cleanupNode.getInputStream(), StandardCharsets.UTF_8));
+                    var openOutput = new BufferedReader(new InputStreamReader(openNode.getInputStream(), StandardCharsets.UTF_8));
+                    assertEquals("READY_CLEANUP", readLine(cleanupOutput), "清理节点必须先就绪 symbol=" + symbol);
+                    assertEquals("READY_OPEN", readLine(openOutput), "OPEN 节点必须先就绪 symbol=" + symbol);
 
-            Process finalCleanupNode = cleanupNode;
-            Process finalOpenNode = openNode;
-            CompletableFuture<Void> cleanupStart = CompletableFuture.runAsync(() -> sendSignal(finalCleanupNode));
-            CompletableFuture<Void> openStart = CompletableFuture.runAsync(() -> sendSignal(finalOpenNode));
-            CompletableFuture.allOf(cleanupStart, openStart).get(5, TimeUnit.SECONDS);
+                    Process finalCleanupNode = cleanupNode;
+                    Process finalOpenNode = openNode;
+                    CompletableFuture<Void> cleanupStart = CompletableFuture.runAsync(() -> sendSignal(finalCleanupNode));
+                    CompletableFuture<Void> openStart = CompletableFuture.runAsync(() -> sendSignal(finalOpenNode));
+                    CompletableFuture.allOf(cleanupStart, openStart).get(5, TimeUnit.SECONDS);
 
-            String cleanupResult = readLine(cleanupOutput);
-            String openResult = readLine(openOutput);
-            boolean cleanupWon = "CLEANUP_WON".equals(cleanupResult);
-            boolean openWon = "OPEN_WON".equals(openResult);
-            assertNotEquals(cleanupWon, openWon,
-                "同一 MySQL 账户交易对的清理租约与 OPEN 派发必须恰好一个成功");
-            assertTrue(cleanupWon || "CLEANUP_LOST".equals(cleanupResult),
-                "清理租约节点返回了未知竞争结果: " + cleanupResult);
-            assertTrue(openWon || "OPEN_LOST".equals(openResult),
-                "OPEN 派发节点返回了未知竞争结果: " + openResult);
+                    String cleanupResult = readLine(cleanupOutput);
+                    String openResult = readLine(openOutput);
+                    boolean cleanupWon = "CLEANUP_WON".equals(cleanupResult);
+                    boolean openWon = "OPEN_WON".equals(openResult);
+                    assertNotEquals(cleanupWon, openWon,
+                        "同一 MySQL 账户交易对的清理租约与 OPEN 派发必须恰好一个成功 symbol=" + symbol);
+                    assertTrue(cleanupWon || "CLEANUP_LOST".equals(cleanupResult),
+                        "清理租约节点返回了未知竞争结果 symbol=" + symbol + " result=" + cleanupResult);
+                    assertTrue(openWon || "OPEN_LOST".equals(openResult),
+                        "OPEN 派发节点返回了未知竞争结果 symbol=" + symbol + " result=" + openResult);
 
-            if (cleanupWon) {
-                assertEquals(1L, jdbc.queryForObject("""
-                    SELECT COUNT(*) FROM quant_live_dispatch_guard
-                    WHERE credential_id=1 AND symbol='XRPUSDT'
-                      AND cleanup_owner_token IS NOT NULL
-                      AND cleanup_lease_until>CURRENT_TIMESTAMP
-                      AND active_dispatch_key IS NULL
-                    """, Long.class));
-                sendSignal(cleanupNode);
-                assertEquals("CLEANUP_RELEASED", readLine(cleanupOutput));
-            } else {
-                assertEquals("race-open", jdbc.queryForObject("""
-                    SELECT active_dispatch_key FROM quant_live_dispatch_guard
-                    WHERE credential_id=1 AND symbol='XRPUSDT'
-                    """, String.class));
-                assertEquals(1L, jdbc.queryForObject("""
-                    SELECT COUNT(*) FROM quant_order_dispatch_ticket
-                    WHERE credential_id=1 AND symbol='XRPUSDT'
-                      AND idempotency_key='race-open'
-                      AND dispatch_status='DISPATCHING'
-                    """, Long.class));
-                sendSignal(openNode);
-                assertEquals("OPEN_RELEASED", readLine(openOutput));
+                    String dispatchKey = "race-open-" + symbol;
+                    if (cleanupWon) {
+                        assertEquals(1L, jdbc.queryForObject("""
+                            SELECT COUNT(*) FROM quant_live_dispatch_guard
+                            WHERE credential_id=1 AND symbol=?
+                              AND cleanup_owner_token IS NOT NULL
+                              AND cleanup_lease_until>CURRENT_TIMESTAMP
+                              AND active_dispatch_key IS NULL
+                            """, Long.class, symbol));
+                        assertEquals(0L, jdbc.queryForObject("""
+                            SELECT COUNT(*) FROM quant_order_dispatch_ticket
+                            WHERE credential_id=1 AND symbol=?
+                            """, Long.class, symbol));
+                        sendSignal(cleanupNode);
+                        assertEquals("CLEANUP_RELEASED", readLine(cleanupOutput));
+                    } else {
+                        assertEquals(dispatchKey, jdbc.queryForObject("""
+                            SELECT active_dispatch_key FROM quant_live_dispatch_guard
+                            WHERE credential_id=1 AND symbol=?
+                            """, String.class, symbol));
+                        assertEquals(1L, jdbc.queryForObject("""
+                            SELECT COUNT(*) FROM quant_order_dispatch_ticket
+                            WHERE credential_id=1 AND symbol=? AND idempotency_key=?
+                              AND dispatch_status='DISPATCHING'
+                            """, Long.class, symbol, dispatchKey));
+                        sendSignal(openNode);
+                        assertEquals("OPEN_RELEASED", readLine(openOutput));
+                    }
+
+                    assertTrue(cleanupNode.waitFor(10, TimeUnit.SECONDS));
+                    assertEquals(0, cleanupNode.exitValue());
+                    assertTrue(openNode.waitFor(10, TimeUnit.SECONDS));
+                    assertEquals(0, openNode.exitValue());
+                    assertEquals(0L, jdbc.queryForObject("""
+                        SELECT COUNT(*) FROM quant_live_dispatch_guard
+                        WHERE credential_id=1 AND symbol=?
+                          AND (active_dispatch_key IS NOT NULL
+                            OR cleanup_owner_token IS NOT NULL
+                            OR cleanup_lease_until IS NOT NULL)
+                        """, Long.class, symbol),
+                        "每轮竞争获胜方释放后账户交易对门禁必须回到空闲状态 symbol=" + symbol);
+                } finally {
+                    if (cleanupNode != null && cleanupNode.isAlive()) {
+                        cleanupNode.destroyForcibly();
+                    }
+                    if (openNode != null && openNode.isAlive()) {
+                        openNode.destroyForcibly();
+                    }
+                }
             }
-
-            assertTrue(cleanupNode.waitFor(10, TimeUnit.SECONDS));
-            assertEquals(0, cleanupNode.exitValue());
-            assertTrue(openNode.waitFor(10, TimeUnit.SECONDS));
-            assertEquals(0, openNode.exitValue());
-            assertEquals(0L, jdbc.queryForObject("""
-                SELECT COUNT(*) FROM quant_live_dispatch_guard
-                WHERE credential_id=1 AND symbol='XRPUSDT'
-                  AND (active_dispatch_key IS NOT NULL
-                    OR cleanup_owner_token IS NOT NULL
-                    OR cleanup_lease_until IS NOT NULL)
-                """, Long.class), "竞争获胜方释放后账户交易对门禁必须回到空闲状态");
         } finally {
-            if (cleanupNode != null && cleanupNode.isAlive()) {
-                cleanupNode.destroyForcibly();
-            }
-            if (openNode != null && openNode.isAlive()) {
-                openNode.destroyForcibly();
-            }
             try (var connection = DriverManager.getConnection(baseUrl, username, password);
                  var statement = connection.createStatement()) {
                 statement.execute("DROP DATABASE " + database);
@@ -445,6 +455,19 @@ public class LiveOrderDispatcherMySqlConcurrencyTest {
             """);
     }
 
+    private static Process startRaceNodeProcess(String mode, String url, String username, String password,
+                                                String symbol) throws Exception {
+        String classpath = System.getProperty("surefire.test.class.path", System.getProperty("java.class.path"));
+        String javaExecutable = java.nio.file.Path.of(System.getProperty("java.home"), "bin", "java").toString();
+        ProcessBuilder process = new ProcessBuilder(javaExecutable, "-cp", classpath,
+            LiveOrderDispatcherMySqlConcurrencyTest.class.getName(), mode, symbol);
+        process.environment().put("AIQUANT_MYSQL_URL", url);
+        process.environment().put("AIQUANT_MYSQL_USERNAME", username);
+        process.environment().put("AIQUANT_MYSQL_PASSWORD", password);
+        process.redirectErrorStream(true);
+        return process.start();
+    }
+
     private static Process startNodeProcess(String mode, String url, String username, String password) throws Exception {
         String classpath = System.getProperty("surefire.test.class.path", System.getProperty("java.class.path"));
         String javaExecutable = java.nio.file.Path.of(System.getProperty("java.home"), "bin", "java").toString();
@@ -580,7 +603,8 @@ public class LiveOrderDispatcherMySqlConcurrencyTest {
                 if (System.in.read() < 0) {
                     throw new IllegalStateException("Parent process closed cleanup race input");
                 }
-                var lease = dispatcher.tryAcquireEntryProtectionCleanup(1L, "XRPUSDT");
+                String symbol = args[1];
+                var lease = dispatcher.tryAcquireEntryProtectionCleanup(1L, symbol);
                 if (lease == null) {
                     System.out.println("CLEANUP_LOST");
                     return;
@@ -603,8 +627,10 @@ public class LiveOrderDispatcherMySqlConcurrencyTest {
                     throw new IllegalStateException("Parent process closed OPEN race input");
                 }
                 try {
-                    var ticket = dispatcher.begin(1L, "XRPUSDT", "race-open",
-                        "OPEN", "client-race-open", null, null);
+                    String symbol = args[1];
+                    String dispatchKey = "race-open-" + symbol;
+                    var ticket = dispatcher.begin(1L, symbol, dispatchKey,
+                        "OPEN", "client-race-open-" + symbol, null, null);
                     System.out.println("OPEN_WON");
                     System.out.flush();
                     if (System.in.read() < 0) {
