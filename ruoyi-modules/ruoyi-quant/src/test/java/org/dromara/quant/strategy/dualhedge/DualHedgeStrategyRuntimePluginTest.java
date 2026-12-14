@@ -18,6 +18,7 @@ import org.dromara.quant.strategy.dualhedge.hedge.service.DualHedgePositionExitM
 import org.dromara.quant.strategy.dualhedge.hedge.service.DualHedgeRuntimeRecoveryCoordinator;
 import org.dromara.quant.strategy.dualhedge.hedge.service.DualHedgeEntryRoundFactory;
 import org.dromara.quant.strategy.dualhedge.hedge.service.DualHedgeOpenReservationConsumer;
+import org.dromara.quant.strategy.dualhedge.hedge.service.DualHedgeCloseReservationConsumer;
 import org.dromara.quant.strategy.dualhedge.hedge.service.QuantStrategyHedgeRoundService;
 import org.dromara.quant.strategy.mapper.QuantStrategySymbolMapper;
 import org.junit.jupiter.api.Test;
@@ -121,6 +122,8 @@ class DualHedgeStrategyRuntimePluginTest {
                 () -> mock(DualHedgeEntryRoundFactory.class));
             applicationContext.registerBean(DualHedgeOpenReservationConsumer.class,
                 () -> mock(DualHedgeOpenReservationConsumer.class));
+            applicationContext.registerBean(DualHedgeCloseReservationConsumer.class,
+                () -> mock(DualHedgeCloseReservationConsumer.class));
             applicationContext.registerBean(QuantStrategyHedgeRoundService.class,
                 () -> mock(QuantStrategyHedgeRoundService.class));
             applicationContext.registerBean(DualHedgeRuntimeRecoveryCoordinator.class,
