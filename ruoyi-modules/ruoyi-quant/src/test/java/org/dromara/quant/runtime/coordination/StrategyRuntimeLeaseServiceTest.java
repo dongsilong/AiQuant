@@ -222,7 +222,7 @@ class StrategyRuntimeLeaseServiceTest {
             anyString(), anyInt(), eq(CREDENTIAL_RUNTIME_VERSION))).thenReturn(1, 1, 0);
         when(mapper.currentEpoch(eq(1L), eq(99L), eq("BTCUSDT"), eq("COMPUTE"), eq(77L),
             anyString(), eq(CREDENTIAL_RUNTIME_VERSION))).thenReturn(5L, 5L, 5L);
-        var context = new org.dromara.quant.strategy.StrategyRuntimeInstanceContext(1L, 99L, 10L);
+        var context = new org.dromara.quant.strategy.spi.StrategyRuntimeInstanceContext(1L, 99L, 10L);
         var lease = service.acquireComputeLease(1L, 77L, 99L, "BTCUSDT", CREDENTIAL_RUNTIME_VERSION);
         assertNotNull(lease);
         context.registerEntryLease(lease);
