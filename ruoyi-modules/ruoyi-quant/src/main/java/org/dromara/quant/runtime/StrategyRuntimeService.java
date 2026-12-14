@@ -4826,6 +4826,19 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
     }
 
     /**
+     * 活跃 Runtime 的保护同步/退出任务必须与关闭流程串行获取租约，避免关闭后异步续期重新取得租约。
+     */
+    private boolean acquireRuntimeLeaseForActiveWork(ActiveRuntime runtime) {
+        runtime.leaseOperationLock.lock();
+        try {
+            return !runtime.closed && !runtime.closing && leaseService.acquireOrRenew(runtime.instance.getId(),
+                runtime.credential.getId(), runtime.symbol.getSymbol(), runtime.credential.getCredentialRuntimeVersion());
+        } finally {
+            runtime.leaseOperationLock.unlock();
+        }
+    }
+
+    /**
      * 根据当前持仓和实时价格计算退出信号。
      */
     private void evaluateExit(ActiveRuntime runtime, StrategyContext context) {
@@ -7118,7 +7131,7 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                         if (runtime.closed || !leaseHeld.get()) {
                             break;
                         }
-                        if (!leaseService.acquireOrRenew(runtime.instance.getId(), work.credentialId(), work.position().getSymbol(), runtime.credential.getCredentialRuntimeVersion())) {
+                        if (!acquireRuntimeLeaseForActiveWork(runtime)) {
                             runtime.marketHealthy = false;
                             runtime.protectionRequested.set(false);
                             protectionSyncFailed.set(true);
@@ -7137,7 +7150,7 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                                         if (!renewing.get()) {
                                             break;
                                         }
-                                        if (!leaseService.acquireOrRenew(runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), runtime.credential.getCredentialRuntimeVersion())) {
+                                        if (!acquireRuntimeLeaseForActiveWork(runtime)) {
                                             leaseHeld.set(false);
                                             runtime.marketHealthy = false;
                                             break;
@@ -7187,8 +7200,7 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                                     throw work.signalFailure();
                                 }
                                 if (work.dynamic() && isCurrentProtectionWork(runtime, work) && !runtime.closed && leaseHeld.get()
-                                    && leaseService.acquireOrRenew(runtime.instance.getId(), work.credentialId(), work.position().getSymbol(),
-                                        runtime.credential.getCredentialRuntimeVersion())) {
+                                    && acquireRuntimeLeaseForActiveWork(runtime)) {
                                     // 硬止损价可能已冻结；跨类型覆盖必须由保护服务精确核实实际委托，不能用重算价格提前过滤。
                                     List<ProtectionSignal> exchangeSignals = deduplicateExchangeProtectionSignals(work.signals(), work.position(), work.initialQuantity(),
                                      null, runtime.protectionRule, work.state() != null && work.state().getFrozenLeverage() != null ?
@@ -7216,7 +7228,7 @@ positionMapper.selectList(new LambdaQueryWrapper<QuantPosition>().eq(QuantPositi
                                 }
                             }
                         }
-                        if (!leaseHeld.get() || !leaseService.acquireOrRenew(runtime.instance.getId(), work.credentialId(), work.position().getSymbol(), runtime.credential.getCredentialRuntimeVersion())) {
+                        if (!leaseHeld.get() || !acquireRuntimeLeaseForActiveWork(runtime)) {
                             runtime.marketHealthy = false;
                             runtime.protectionRequested.set(false);
                             protectionSyncFailed.set(true);
