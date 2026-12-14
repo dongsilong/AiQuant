@@ -5,6 +5,8 @@ import org.dromara.quant.credential.mapper.QuantCredentialMapper;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.DefaultApplicationArguments;
+import org.springframework.core.Ordered;
+import org.springframework.core.annotation.Order;
 
 import java.util.List;
 
@@ -25,6 +27,18 @@ class LiveStartupPositionRefreshTest {
         c.setStatus("0");
         c.setRunMode(mode);
         return c;
+    }
+
+    @Test
+    void privateStreamLeaseRunnerExecutesBeforeStartupPositionRefresh() {
+        assertThatOrderIsBefore(LivePositionStreamTriggers.class, LiveStartupPositionRefresh.class);
+    }
+
+    private static void assertThatOrderIsBefore(Class<?> first, Class<?> second) {
+        int firstOrder = first.getAnnotation(Order.class).value();
+        int secondOrder = second.getAnnotation(Order.class).value();
+        org.junit.jupiter.api.Assertions.assertTrue(firstOrder < secondOrder,
+            () -> first.getSimpleName() + " must run before " + second.getSimpleName());
     }
 
     @Test
