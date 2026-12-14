@@ -1,0 +1,102 @@
+package org.dromara.quant.protection;
+
+import org.dromara.quant.credential.domain.QuantCredential;
+import org.dromara.quant.exchange.ExchangeGateway;
+import org.dromara.quant.execution.LiveOrderDispatcher;
+import org.dromara.quant.execution.TradeExecutionApplicationService;
+import org.dromara.quant.position.domain.QuantPosition;
+import org.dromara.quant.position.mapper.QuantPositionMapper;
+import org.dromara.quant.protection.domain.QuantProtectionOrder;
+import org.dromara.quant.protection.mapper.QuantProtectionOrderMapper;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.*;
+
+@ExtendWith(MockitoExtension.class)
+@org.junit.jupiter.api.Tag("integration")
+class SystemStopReplacementCoordinationTest {
+    @Mock
+    private ExchangeGateway gateway;
+    @Mock
+    private QuantProtectionOrderMapper protectionMapper;
+    @Mock
+    private TradeExecutionApplicationService execution;
+    @Mock
+    private QuantPositionMapper positionMapper;
+    @Mock
+    private LiveOrderDispatcher dispatcher;
+
+    @Test
+    void occupiedAccountSymbolGatePreventsSystemStopReplacementSideEffects() {
+        var service = new ProtectionOrderService(gateway, protectionMapper, execution);
+        service.setLiveOrderDispatcher(dispatcher);
+        service.setQuantPositionMapper(positionMapper);
+        service.setExchangeTradingRuleCache(new org.dromara.quant.exchange.ExchangeTradingRuleCache(gateway));
+
+        var credentialEntity = new QuantCredential();
+        credentialEntity.setId(1L);
+        var credential = new ExchangeGateway.Credential("test", "test", "HMAC", "LIVE");
+        when(execution.requireCredential(1L)).thenReturn(credentialEntity);
+        when(execution.toCredential(credentialEntity)).thenReturn(credential);
+        when(gateway.queryTradingRuleForProtection(any(), eq("BTCUSDT"))).thenReturn(
+            new ExchangeGateway.SymbolRule("BTCUSDT", "USDT", 2, 3, new BigDecimal("0.01"),
+                new BigDecimal("0.001"), new BigDecimal("0.001"), BigDecimal.ONE, "TRADING"));
+
+        var position = new QuantPosition();
+        position.setId(10L);
+        position.setCredentialId(1L);
+        position.setSymbol("BTCUSDT");
+        position.setPositionSide("LONG");
+        position.setEntryPrice(new BigDecimal("100"));
+        position.setQuantity(BigDecimal.ONE);
+        when(positionMapper.selectById(10L)).thenReturn(position);
+        when(gateway.queryPositions(credential, "BTCUSDT")).thenReturn(List.of(
+            new ExchangeGateway.PositionSnapshot("BTCUSDT", "LONG", BigDecimal.ONE,
+                new BigDecimal("100"), new BigDecimal("100"), BigDecimal.ZERO, BigDecimal.ZERO,
+                new BigDecimal("10"), 10, null, null, Instant.now())));
+
+        var old = new QuantProtectionOrder();
+        old.setId(20L);
+        old.setCredentialId(1L);
+        old.setPositionId(10L);
+        old.setSymbol("BTCUSDT");
+        old.setPositionSide("LONG");
+        old.setProtectionType("EXCHANGE_CONDITIONAL");
+        old.setOrderType("STOP_MARKET");
+        old.setWorkingType("MARK_PRICE");
+        old.setQuantity(new BigDecimal("2"));
+        old.setStopPrice(new BigDecimal("90"));
+        old.setExecutedQuantity(BigDecimal.ZERO);
+        old.setExchangeOrderId(500L);
+        old.setClientOrderId("QHARD_old");
+        old.setStatus("WORKING");
+        old.setCreatedAtEpochMillis(1000L);
+        when(protectionMapper.selectOne(any())).thenReturn(old);
+
+        var exchangeStop = new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 500L,
+            "QHARD_old", "NEW", "SELL", "LONG", "STOP_MARKET", new BigDecimal("2"),
+            new BigDecimal("90"), Instant.now(), BigDecimal.ZERO, Boolean.FALSE, Boolean.FALSE,
+            null, null, Instant.now(), null, "MARK_PRICE");
+        when(gateway.queryProtectionOrder(credential, 500L, "QHARD_old", "BTCUSDT", 1000L))
+            .thenReturn(exchangeStop);
+        when(dispatcher.activeProtectionDispatches(1L, "BTCUSDT")).thenReturn(List.of());
+        when(dispatcher.tryAcquireEntryProtectionCleanup(1L, "BTCUSDT")).thenReturn(null);
+
+        int replaced = service.reconcileUnownedSystemStopQuantities(1L, credential, "BTCUSDT", List.of(exchangeStop));
+
+        assertEquals(0, replaced);
+        verify(dispatcher).tryAcquireEntryProtectionCleanup(1L, "BTCUSDT");
+        verify(protectionMapper, never()).insert(any());
+        verify(gateway, never()).placeProtectionOrder(any());
+        verify(gateway, never()).cancelProtectionOrder(any());
+    }
+}
