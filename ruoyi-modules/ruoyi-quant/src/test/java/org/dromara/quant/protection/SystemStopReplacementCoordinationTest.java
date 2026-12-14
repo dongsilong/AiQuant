@@ -177,7 +177,7 @@ class SystemStopReplacementCoordinationTest {
 
 
     @Test
-    void changedPositionQuantityAfterOldStopCancellationKeepsReplacementAndDoesNotCompleteLease() {
+    void unknownOldStopCancelKeepsReplacementLeaseUntilTerminalVerification() {
         var service = new ProtectionOrderService(gateway, protectionMapper, execution);
         service.setLiveOrderDispatcher(dispatcher);
         service.setQuantPositionMapper(positionMapper);
@@ -203,10 +203,7 @@ class SystemStopReplacementCoordinationTest {
         var fullPosition = List.of(new ExchangeGateway.PositionSnapshot("BTCUSDT", "LONG", BigDecimal.ONE,
             new BigDecimal("100"), new BigDecimal("100"), BigDecimal.ZERO, BigDecimal.ZERO,
             new BigDecimal("10"), 10, null, null, Instant.now()));
-        var reducedPosition = List.of(new ExchangeGateway.PositionSnapshot("BTCUSDT", "LONG", new BigDecimal("0.5"),
-            new BigDecimal("100"), new BigDecimal("100"), BigDecimal.ZERO, BigDecimal.ZERO,
-            new BigDecimal("5"), 10, null, null, Instant.now()));
-        when(gateway.queryPositions(credential, "BTCUSDT")).thenReturn(fullPosition, fullPosition, fullPosition, reducedPosition);
+        when(gateway.queryPositions(credential, "BTCUSDT")).thenReturn(fullPosition, fullPosition, fullPosition);
 
         var old = new QuantProtectionOrder();
         old.setId(20L);
@@ -240,14 +237,14 @@ class SystemStopReplacementCoordinationTest {
         });
         doAnswer(invocation -> {
             cancelSent.set(true);
-            return null;
+            throw new IllegalStateException("模拟旧止损撤单请求超时");
         }).when(gateway).cancelProtectionOrder(any());
         when(gateway.queryProtectionOrder(eq(credential), any(), anyString(), eq("BTCUSDT"), anyLong()))
             .thenAnswer(invocation -> {
                 String clientId = invocation.getArgument(2);
                 if ("QHARD_old".equals(clientId)) {
                     return new ExchangeGateway.ProtectionOrderSnapshot("BTCUSDT", 500L, clientId,
-                        cancelSent.get() ? "CANCELED" : "NEW", "SELL", "LONG", "STOP_MARKET",
+                        "NEW", "SELL", "LONG", "STOP_MARKET",
                         new BigDecimal("2"), new BigDecimal("90"), Instant.now(), BigDecimal.ZERO,
                         Boolean.FALSE, Boolean.FALSE, null, null, Instant.now(), null, "MARK_PRICE");
                 }
@@ -280,6 +277,9 @@ class SystemStopReplacementCoordinationTest {
         assertTrue(cancelSent.get());
         verify(gateway).placeProtectionOrder(any(ExchangeGateway.ProtectionOrderRequest.class));
         verify(gateway).cancelProtectionOrder(any(ExchangeGateway.CancelProtectionOrderRequest.class));
+        verify(dispatcher).acknowledged(createTicket, 600L);
+        verify(dispatcher).unknown(cancelTicket);
+        verify(dispatcher, never()).acknowledged(eq(cancelTicket), any());
         verify(lease, times(2)).check();
         verify(lease, never()).complete();
     }
