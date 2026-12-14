@@ -27,6 +27,7 @@ MYSQL_PWD="$MYSQL_PASSWORD" mysql \
 mysql_cmd <<'SQL'
 DROP TABLE IF EXISTS quant_execution_record;
 DROP TABLE IF EXISTS quant_order;
+DROP TABLE IF EXISTS quant_protection_order;
 DROP TABLE IF EXISTS quant_strategy_runtime_lease;
 DROP TABLE IF EXISTS quant_credential;
 DROP TABLE IF EXISTS quant_strategy_pre_dispatch_intent;
@@ -42,6 +43,10 @@ CREATE TABLE quant_execution_record (
     strategy_instance_id BIGINT NULL,
     execution_status VARCHAR(20) NOT NULL,
     exchange_order_status VARCHAR(30) NULL
+) ENGINE=InnoDB;
+
+CREATE TABLE quant_protection_order (
+    id BIGINT NOT NULL PRIMARY KEY
 ) ENGINE=InnoDB;
 
 CREATE TABLE quant_order (
@@ -137,6 +142,7 @@ mysql_cmd < "$migration_dir/V20261117_01__credential_runtime_version.sql"
 migrations=(
   V20261103_01__trade_history_position_cycle_key.sql
   V20261118_02__quant_live_recovery_mode.sql
+  V20261121_01__quant_protection_trigger_telemetry.sql
   V20261125_01__dual_hedge_position_state.sql
   V20261125_02__dual_hedge_round.sql
   V20261125_03__dual_hedge_signal_execution_snapshot.sql
@@ -170,6 +176,7 @@ assert_value() {
 }
 
 assert_value "SELECT recovery_mode FROM quant_live_recovery_case WHERE id=1" "TICKETED"
+assert_value "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='quant_protection_order' AND column_name IN ('trigger_time_epoch_ms','trigger_mark_price','trigger_mark_price_at_epoch_ms','trigger_contract_trade_price','trigger_contract_trade_at_epoch_ms','child_created_at_epoch_ms','trigger_to_child_delay_ms','actual_fill_price','adverse_slippage_pct')" "9"
 
 assert_value "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='quant_execution_record' AND column_name='run_mode' AND data_type='varchar' AND character_maximum_length=16 AND is_nullable='YES'" "1"
 assert_value "SELECT GROUP_CONCAT(column_name ORDER BY seq_in_index SEPARATOR ',') FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name='quant_execution_record' AND index_name='idx_quant_execution_trade_lease_guard'" "credential_id,symbol,execution_status,exchange_order_status,strategy_instance_id"
