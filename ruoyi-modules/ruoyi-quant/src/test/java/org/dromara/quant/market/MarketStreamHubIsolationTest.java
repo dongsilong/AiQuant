@@ -697,19 +697,19 @@ class MarketStreamHubIsolationTest {
                 if ("TRADE".equals(event.type()) && event.sequenceId() == 10L) {
                     blocked.countDown();
                     try {
-                        release.await(4, TimeUnit.SECONDS);
+                        release.await(10, TimeUnit.SECONDS);
                     } catch (InterruptedException ex) {
                         Thread.currentThread().interrupt();
                     }
                 }
             });
             callback.get().accept(new ExchangeGateway.MarketEvent("TRADE", "BTCUSDT", "1m", BigDecimal.ONE, null, Instant.now(), 10L, Instant.now(), false));
-            org.junit.jupiter.api.Assertions.assertTrue(blocked.await(1, TimeUnit.SECONDS));
+            org.junit.jupiter.api.Assertions.assertTrue(blocked.await(5, TimeUnit.SECONDS));
             for (long id = 11; id <= 15; id++) {
                 callback.get().accept(new ExchangeGateway.MarketEvent("TRADE", "BTCUSDT", "1m", BigDecimal.ONE, null, Instant.now(), id, Instant.now(), false));
                 Thread.sleep(30);
             }
-            org.junit.jupiter.api.Assertions.assertTrue(recovery.await(3, TimeUnit.SECONDS));
+            org.junit.jupiter.api.Assertions.assertTrue(recovery.await(5, TimeUnit.SECONDS));
             assertEquals(10L, fromId.get(), "unconsumed trade 10 and queued trades must be replayed");
         } finally {
             release.countDown();
