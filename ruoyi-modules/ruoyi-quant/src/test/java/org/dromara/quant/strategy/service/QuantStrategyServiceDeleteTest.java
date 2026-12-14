@@ -65,7 +65,7 @@ class QuantStrategyServiceDeleteTest {
             assertThrows(ServiceException.class, () -> service.delete(List.of(10L)));
         }
 
-        verify(instanceService).assertNoOpenPositionFacts(10L);
+        verify(instanceService).assertNoOpenPositionFacts(10L, "kline_slope_rate");
         verify(instanceService, never()).stop(any());
         verify(mapper, never()).deleteByIds(any());
     }
@@ -85,7 +85,7 @@ class QuantStrategyServiceDeleteTest {
             assertTrue(service.delete(List.of(10L)));
         }
 
-        verify(instanceService).assertNoOpenPositionFacts(10L);
+        verify(instanceService).assertNoOpenPositionFacts(10L, "kline_slope_rate");
         verify(instanceService).stop(10L);
         verify(mapper).deleteByIds(List.of(10L));
     }
