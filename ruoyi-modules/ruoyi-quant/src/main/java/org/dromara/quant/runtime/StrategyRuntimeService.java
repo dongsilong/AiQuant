@@ -3354,6 +3354,9 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
             return;
         }
         if (runtime.hasPendingAction() || runtime.state != null && (Boolean.TRUE.equals(runtime.state.getRecoveryRequired()) || Boolean.TRUE.equals(runtime.state.getUnsafeRecovery()))) {
+            String reason = runtime.hasPendingAction() ? "PENDING_ACTION" : Boolean.TRUE.equals(runtime.state.getUnsafeRecovery())
+                ? "UNSAFE_RECOVERY" : "RECOVERY_REQUIRED";
+            logEntryDecision(runtime, context, reason, "存在待确认交易或未完成的交易恢复，禁止新开仓");
             return;
         }
         if (context.klineOpenTime() == null) {
@@ -3396,10 +3399,14 @@ List.of() : pendingIdentity(runtime.state)) || runtime.position != expectedPosit
                 runtime.instance.getId(), runtime.credential.getId(), runtime.symbol.getSymbol(), context.eventTime(), strategyEvaluationMs, signal.isPresent());
         }
         if (signal.isEmpty()) {
+            if (decisionSlope != null && decisionSlope.entryApproved() && entryMaDirectionFilterEnabled(runtime.plugin, runtime.params)) {
+                logEntryDecision(runtime, context, "ENTRY_SIGNAL_REJECTED", "斜率已达到阈值，但策略入场过滤未通过；检查 MA5/MA7 方向及均线快照");
+            }
             return;
         }
 
         if (!runtime.entryRetryGate.due(System.currentTimeMillis())) {
+            logEntryDecision(runtime, context, "ENTRY_RETRY_BACKOFF", "开仓失败退避尚未到期，暂不重复派单");
             return;
         }
         BigDecimal openRatio = runtime.strategySymbol.getOpenRatio() == null ? runtime.strategy.getDefaultOpenRatio() : runtime.strategySymbol.getOpenRatio();
