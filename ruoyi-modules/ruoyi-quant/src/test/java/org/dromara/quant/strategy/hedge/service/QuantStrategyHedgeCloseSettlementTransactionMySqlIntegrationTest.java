@@ -510,7 +510,7 @@ class QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest {
 
         var shortFinalFacts = realVerifierCoordinator.settle(ROUND_ID, "SHORT");
 
-        assertEquals(BigDecimal.ZERO, shortFinalFacts.remainingQuantity());
+        assertEquals(0, shortFinalFacts.remainingQuantity().compareTo(BigDecimal.ZERO));
         assertShortPositionState("CLOSED", BigDecimal.ZERO);
         var finalRound = jdbc.queryForMap("""
             SELECT status, long_leg_status, short_leg_status, version
