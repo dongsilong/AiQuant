@@ -166,11 +166,11 @@ class StrategyPositionProjectionMySqlIntegrationTest {
     @Test
     void mixedCommissionAssetsRemainInFillFactsWithoutBlockingLaterCycles() {
         var service = new StrategyPositionProjectionService(mapper, transactionManager);
-        projectFill(service, ORDER_ID, TRADE_ID, "OPEN", "BUY", false, "USDT", "1", "100", "0.010",
+        projectFill(service, ORDER_ID + 30, TRADE_ID + 30, "OPEN", "BUY", false, "USDT", "1", "100", "0.010",
             "2026-12-07T00:00:00Z");
-        projectFill(service, ORDER_ID + 10, TRADE_ID + 10, "CLOSE", "SELL", true, "USDT", "1", "110", "0.010",
+        projectFill(service, ORDER_ID + 40, TRADE_ID + 40, "CLOSE", "SELL", true, "USDT", "1", "110", "0.010",
             "2026-12-07T00:00:01Z");
-        projectFill(service, ORDER_ID + 20, TRADE_ID + 20, "OPEN", "BUY", false, "BNB", "0.5", "120", "0.0001",
+        projectFill(service, ORDER_ID + 50, TRADE_ID + 50, "OPEN", "BUY", false, "BNB", "0.5", "120", "0.0001",
             "2026-12-07T00:00:02Z");
 
         Map<String, Object> inventory = jdbc.queryForMap("""
@@ -186,11 +186,11 @@ class StrategyPositionProjectionMySqlIntegrationTest {
         assertEquals(0, new BigDecimal("0.010").compareTo(jdbc.queryForObject("""
             SELECT commission FROM quant_strategy_position_fill_event
             WHERE credential_id=? AND symbol=? AND exchange_trade_id=?
-            """, BigDecimal.class, CREDENTIAL_ID, SYMBOL, TRADE_ID)));
+            """, BigDecimal.class, CREDENTIAL_ID, SYMBOL, TRADE_ID + 30)));
         assertEquals("BNB", jdbc.queryForObject("""
             SELECT commission_asset FROM quant_strategy_position_fill_event
             WHERE credential_id=? AND symbol=? AND exchange_trade_id=?
-            """, String.class, CREDENTIAL_ID, SYMBOL, TRADE_ID + 20));
+            """, String.class, CREDENTIAL_ID, SYMBOL, TRADE_ID + 50));
     }
 
     private void projectFill(StrategyPositionProjectionService service, long orderId, long tradeId, String role,
