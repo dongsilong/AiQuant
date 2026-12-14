@@ -357,7 +357,13 @@ class QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest {
 
         assertEquals(0, new BigDecimal("2").compareTo(secondFacts.executedQuantity()));
         assertEquals(0, new BigDecimal("6").compareTo(secondFacts.remainingQuantity()));
-        assertPositionState("OPEN", new BigDecimal("6"));
+        var settledPosition = jdbc.queryForMap("""
+            SELECT status, position_qty, version
+            FROM quant_strategy_position_state WHERE id=?
+            """, POSITION_STATE_ID);
+        assertEquals("OPEN", settledPosition.get("status"));
+        assertEquals(0, new BigDecimal("6").compareTo((BigDecimal) settledPosition.get("position_qty")));
+        assertEquals(7, ((Number) settledPosition.get("version")).intValue());
         assertRoundState("OPEN", "OPEN", 7);
         assertEquals(0, new BigDecimal("4").compareTo(jdbc.queryForObject(
             "SELECT first_take_profit_executed_qty FROM quant_strategy_position_state WHERE id=?",
