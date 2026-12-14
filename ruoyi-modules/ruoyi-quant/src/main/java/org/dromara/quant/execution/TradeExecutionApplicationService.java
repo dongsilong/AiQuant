@@ -177,6 +177,7 @@ public class TradeExecutionApplicationService implements org.dromara.quant.execu
     /**
      * 由策略 Runtime 撤销已经确认身份的待处理订单。
      */
+    @Override
     public ExecutionResult cancelByRuntime(Long credentialId, String symbol, Long orderId, String clientOrderId, String idempotencyKey) {
         QuantCredential credential = requireCredential(credentialId);
         return executionPort.cancel(new CancelOrderCommand(credential.getId(), toCredential(credential), symbol, orderId, clientOrderId,
@@ -210,6 +211,7 @@ public class TradeExecutionApplicationService implements org.dromara.quant.execu
     }
 
     /** 双腿策略平仓必须显式携带本地持仓ID和持仓周期键，禁止按交易对或时间推断归属。 */
+    @Override
     public ExecutionResult closeByRuntime(Long credentialId, Long strategyId, Long strategyInstanceId, String symbol, String side, String positionSide, BigDecimal quantity,
                                           String idempotencyKey, Long credentialRuntimeVersion, BigDecimal paperClosePrice, Long paperPositionId,
                                           Long positionId, String positionCycleKey) {
@@ -332,6 +334,7 @@ public class TradeExecutionApplicationService implements org.dromara.quant.execu
     }
 
     /** 独立策略开仓必须携带实例持有的原始 COMPUTE epoch，不能在派发时重新获取代次。 */
+    @Override
     public ExecutionResult openByRuntime(Long credentialId, Long strategyId, Long strategyInstanceId, String symbol, String side, String positionSide, BigDecimal quantity,
                                          BigDecimal price, int leverage, String marginMode, String idempotencyKey, java.time.Instant eventTime,
                                          Long credentialRuntimeVersion, Long computeEpoch) {
