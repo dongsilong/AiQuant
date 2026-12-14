@@ -43,8 +43,7 @@ public interface StrategyRuntimeExecutionCapability extends StrategyRuntimeTradi
      * 根据已校验的策略开仓事实构建执行预留命令。凭证转换和密钥封装留在公共执行层。
      */
     OpenPositionCommand buildOpenReservedCommand(
-        org.dromara.quant.credential.domain.QuantCredential credential,
-        Long strategyId, Long instanceId, String symbol,
+        Long credentialId, Long strategyId, Long instanceId, String symbol,
         String side, String positionSide, BigDecimal quantity, BigDecimal price,
         int leverage, String marginMode, String idempotencyKey,
         ExchangeGateway.SymbolRule symbolRule, Long credentialRuntimeVersion,
@@ -67,7 +66,5 @@ public interface StrategyRuntimeExecutionCapability extends StrategyRuntimeTradi
     );
 
     /** 通过公共凭证校验和账户持仓快照合并服务读取全量持仓，不向策略暴露交易所密钥对象。 */
-    List<ExchangeGateway.PositionSnapshot> queryPositionsForRuntime(
-        org.dromara.quant.credential.domain.QuantCredential credential
-    );
+    List<ExchangeGateway.PositionSnapshot> queryPositionsForRuntime(Long credentialId);
 }
