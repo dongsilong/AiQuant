@@ -1950,6 +1950,7 @@ jobs:
           test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.StrategyRuntimeExtensionCoordinatorTest.xml &&
           test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.StrategyPackageDependencyBoundaryTest.xml &&
           grep -q 'name="infrastructureDoesNotDependOnConcreteStrategyImplementations"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.StrategyPackageDependencyBoundaryTest.xml &&
+          grep -q 'name="concreteStrategiesDoNotDependOnEachOther"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.StrategyPackageDependencyBoundaryTest.xml &&
           ! grep -q '<skipped' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.StrategyPackageDependencyBoundaryTest.xml &&
           ! grep -q '<failure' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.StrategyPackageDependencyBoundaryTest.xml &&
           grep -q 'name="recoveryHookDelegatesToOwningExtensionBeforeAdmission"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.StrategyRuntimeExtensionCoordinatorTest.xml &&
