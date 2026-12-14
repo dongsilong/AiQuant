@@ -3,7 +3,7 @@ package org.dromara.quant.strategy.dualhedge.hedge.service;
 import org.dromara.quant.credential.domain.QuantCredential;
 import org.dromara.quant.strategy.spi.StrategyRuntimeTradingAccess;
 import org.dromara.quant.position.domain.QuantPosition;
-import org.dromara.quant.strategy.spi.StrategyProtectionCapability;
+import org.dromara.quant.protection.spi.StrategyProtectionCapability;
 import org.dromara.quant.runtime.service.StrategyPositionStateService;
 import org.junit.jupiter.api.Test;
 
