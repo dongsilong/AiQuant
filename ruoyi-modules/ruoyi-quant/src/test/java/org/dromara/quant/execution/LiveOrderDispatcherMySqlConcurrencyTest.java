@@ -165,6 +165,8 @@ public class LiveOrderDispatcherMySqlConcurrencyTest {
 
             nodeC = startNodeProcess("recover-unknown-and-open", databaseUrl, username, password);
             var nodeCOutput = new BufferedReader(new InputStreamReader(nodeC.getInputStream(), StandardCharsets.UTF_8));
+            assertEquals("MISMATCHES_REJECTED", readLine(nodeCOutput),
+                "错误票据键或 clientOrderId 不得恢复 UNKNOWN 派发票据");
             assertEquals("OPEN_ALLOWED_AFTER_RECOVERY", readLine(nodeCOutput),
                 "节点 C 只有精确恢复原交易所订单事实后才能取得新的 OPEN 派发槽");
             assertTrue(nodeC.waitFor(10, TimeUnit.SECONDS));
@@ -319,6 +321,21 @@ public class LiveOrderDispatcherMySqlConcurrencyTest {
                 }
             }
             case "recover-unknown-and-open" -> {
+                if (dispatcher.recoveredFromExchange(1L, "ETHUSDT", "wrong-idempotency-key",
+                    "client-open-unknown", 987654321L)
+                    || dispatcher.recoveredFromExchange(1L, "ETHUSDT", "unknown-original",
+                    "wrong-client-order-id", 987654321L)) {
+                    throw new IllegalStateException("Mismatched exchange identity unexpectedly recovered UNKNOWN ticket");
+                }
+                try {
+                    var blocked = dispatcher.begin(1L, "ETHUSDT", "open-after-mismatched-recovery",
+                        "OPEN", "client-open-after-mismatched-recovery", null, null);
+                    dispatcher.notSent(blocked);
+                    throw new IllegalStateException("Mismatched exchange identity released the UNKNOWN dispatch slot");
+                } catch (LiveOrderDispatcher.DispatchBlockedException expected) {
+                    System.out.println("MISMATCHES_REJECTED");
+                    System.out.flush();
+                }
                 if (!dispatcher.recoveredFromExchange(1L, "ETHUSDT", "unknown-original",
                     "client-open-unknown", 987654321L)) {
                     throw new IllegalStateException("Exact UNKNOWN ticket could not be recovered");
