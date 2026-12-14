@@ -1,7 +1,7 @@
 package org.dromara.quant.strategy.dualhedge.hedge.service;
 
-import org.dromara.quant.credential.domain.QuantCredential;
 import org.dromara.quant.execution.ExecutionRecordService;
+import org.dromara.quant.execution.spi.RuntimeCredentialSnapshot;
 import org.dromara.quant.execution.spi.StrategyRuntimeExecutionCapability;
 import org.dromara.quant.execution.domain.QuantExecutionRecord;
 import org.dromara.quant.exchange.ExchangeGateway;
@@ -60,13 +60,10 @@ class DualHedgeCloseReservationConsumerTest {
     void dispatchesOnlyWhenTheTrustedExchangePositionMatchesThePersistedLegQuantity() {
         QuantExecutionRecord record = reservation();
         record.setClaimToken("claim-token");
-        QuantCredential credential = new QuantCredential();
-        credential.setId(8L);
-        credential.setRunMode("TESTNET");
-        credential.setCredentialRuntimeVersion(4L);
-        when(execution.requireCredential(8L)).thenReturn(credential);
+        RuntimeCredentialSnapshot credential = new RuntimeCredentialSnapshot(8L, "TESTNET", "0", 4L);
+        when(execution.requireRuntimeCredential(8L)).thenReturn(credential);
         when(leases.acquireOrRenew(7L, 8L, "BTCUSDT", 4L)).thenReturn(true);
-        when(execution.queryPositionsForRuntime(credential)).thenReturn(List.of(
+        when(execution.queryPositionsForRuntime(8L)).thenReturn(List.of(
             new ExchangeGateway.PositionSnapshot("BTCUSDT", "LONG", new BigDecimal("2.00"),
                 BigDecimal.TEN, BigDecimal.TEN, BigDecimal.ZERO, null, null, 10, null, null)));
 
@@ -80,13 +77,10 @@ class DualHedgeCloseReservationConsumerTest {
     void doesNotDispatchWhenExchangeQuantityDiffersFromTheReservedPositionState() {
         QuantExecutionRecord record = reservation();
         record.setClaimToken("claim-token");
-        QuantCredential credential = new QuantCredential();
-        credential.setId(8L);
-        credential.setRunMode("TESTNET");
-        credential.setCredentialRuntimeVersion(4L);
-        when(execution.requireCredential(8L)).thenReturn(credential);
+        RuntimeCredentialSnapshot credential = new RuntimeCredentialSnapshot(8L, "TESTNET", "0", 4L);
+        when(execution.requireRuntimeCredential(8L)).thenReturn(credential);
         when(leases.acquireOrRenew(7L, 8L, "BTCUSDT", 4L)).thenReturn(true);
-        when(execution.queryPositionsForRuntime(credential)).thenReturn(List.of(
+        when(execution.queryPositionsForRuntime(8L)).thenReturn(List.of(
             new ExchangeGateway.PositionSnapshot("BTCUSDT", "LONG", new BigDecimal("1.99"),
                 BigDecimal.TEN, BigDecimal.TEN, BigDecimal.ZERO, null, null, 10, null, null)));
 
