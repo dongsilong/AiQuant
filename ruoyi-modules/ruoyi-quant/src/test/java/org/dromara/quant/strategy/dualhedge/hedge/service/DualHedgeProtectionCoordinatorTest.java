@@ -1,7 +1,7 @@
 package org.dromara.quant.strategy.dualhedge.hedge.service;
 
 import org.dromara.quant.credential.domain.QuantCredential;
-import org.dromara.quant.execution.TradeExecutionApplicationService;
+import org.dromara.quant.strategy.spi.StrategyRuntimeTradingAccess;
 import org.dromara.quant.position.domain.QuantPosition;
 import org.dromara.quant.protection.ProtectionOrderService;
 import org.dromara.quant.runtime.service.StrategyPositionStateService;
@@ -17,7 +17,7 @@ class DualHedgeProtectionCoordinatorTest {
     private final DualHedgeProtectionPositionResolver resolver = mock(DualHedgeProtectionPositionResolver.class);
     private final ProtectionOrderService protectionService = mock(ProtectionOrderService.class);
     private final StrategyPositionStateService stateService = mock(StrategyPositionStateService.class);
-    private final TradeExecutionApplicationService executionService = mock(TradeExecutionApplicationService.class);
+    private final StrategyRuntimeTradingAccess executionService = mock(StrategyRuntimeTradingAccess.class);
     private final DualHedgeProtectionCoordinator coordinator =
         new DualHedgeProtectionCoordinator(resolver, protectionService, stateService, executionService);
 
