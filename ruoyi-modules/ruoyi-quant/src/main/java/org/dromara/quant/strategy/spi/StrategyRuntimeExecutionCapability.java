@@ -21,7 +21,8 @@ public interface StrategyRuntimeExecutionCapability extends StrategyRuntimeTradi
      * 根据已校验的策略开仓事实构建执行预留命令。凭证转换和密钥封装留在公共执行层。
      */
     OpenPositionCommand buildOpenReservedCommand(
-        Long credentialId, Long strategyId, Long instanceId, String symbol,
+        org.dromara.quant.credential.domain.QuantCredential credential,
+        Long strategyId, Long instanceId, String symbol,
         String side, String positionSide, BigDecimal quantity, BigDecimal price,
         int leverage, String marginMode, String idempotencyKey,
         ExchangeGateway.SymbolRule symbolRule, Long credentialRuntimeVersion,
