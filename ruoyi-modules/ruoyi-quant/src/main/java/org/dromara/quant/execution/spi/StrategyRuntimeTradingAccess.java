@@ -1,6 +1,5 @@
 package org.dromara.quant.execution.spi;
 
-import org.dromara.quant.credential.domain.QuantCredential;
 
 /**
  * 独立策略运行时可使用的账户交易准备能力。
@@ -11,7 +10,7 @@ import org.dromara.quant.credential.domain.QuantCredential;
 public interface StrategyRuntimeTradingAccess {
 
     /** 读取并校验策略运行时使用的交易凭证。 */
-    QuantCredential requireCredential(Long credentialId);
+    RuntimeCredentialSnapshot requireRuntimeCredential(Long credentialId);
 
     /** 请求开仓前的公共交易准备；具体交易所校验和安全上下文由公共服务负责。 */
     void prepareOpenForRuntime(Long credentialId, String symbol, int leverage, String marginMode);
