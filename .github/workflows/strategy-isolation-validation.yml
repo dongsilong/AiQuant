@@ -1894,10 +1894,10 @@ jobs:
           mysql --host=127.0.0.1 --user=root -e "CREATE DATABASE quant_trade_notification_query_test CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci"
           awk -v tables='|quant_credential|quant_execution_record|quant_financial_event|quant_notification|quant_order_dispatch_ticket|quant_strategy_order_intent|quant_strategy_pre_dispatch_intent|quant_trade|quant_trade_close_equity|quant_trade_cycle|quant_trade_cycle_fill|' '
             BEGIN { print "SET FOREIGN_KEY_CHECKS=0;" }
-            /^CREATE TABLE \x60/ {
+            /^CREATE TABLE \140/ {
                 table = $0
-                sub(/^CREATE TABLE \x60/, "", table)
-                sub(/\x60.*/, "", table)
+                sub(/^CREATE TABLE \140/, "", table)
+                sub(/\140.*/, "", table)
                 include_table = index(tables, "|" table "|") > 0
             }
             include_table {
