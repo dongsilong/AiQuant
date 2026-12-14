@@ -87,7 +87,8 @@ WHERE credential_id=#{credentialId} AND symbol=#{symbol}
   AND cleanup_owner_token=#{owner} AND cleanup_lease_until>CURRENT_TIMESTAMP]]></select>
     <update id="releaseEntryProtectionCleanup" timeout="3"><![CDATA[UPDATE quant_live_dispatch_guard
 SET cleanup_owner_token=NULL, cleanup_lease_until=NULL, updated_at=UTC_TIMESTAMP()
-WHERE credential_id=#{credentialId} AND symbol=#{symbol} AND cleanup_owner_token=#{owner}]]></update>
+WHERE credential_id=#{credentialId} AND symbol=#{symbol}
+  AND cleanup_owner_token=#{owner} AND active_dispatch_key IS NULL]]></update>
     <update id="claimDuringEntryProtectionCleanup" timeout="3"><![CDATA[UPDATE quant_live_dispatch_guard
 SET active_dispatch_key=#{key}, updated_at=UTC_TIMESTAMP()
 WHERE credential_id=#{credentialId} AND symbol=#{symbol}
