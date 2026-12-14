@@ -1964,6 +1964,7 @@ jobs:
           test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.hedge.service.QuantStrategyHedgeCloseSettlementCoordinatorTest.xml &&
           test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.hedge.service.DualHedgeEntryRoundFactoryTest.xml &&
           test -f ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.hedge.service.QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest.xml &&
+          grep -q 'name="failedCloseWithExchangeOrderIdentityIsNotReleasedByMySqlRecovery"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.hedge.service.QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest.xml &&
           grep -q 'name="unknownCloseIsNotReleasedByMySqlRecovery"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.hedge.service.QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest.xml &&
           grep -q 'name="realVerifierSettlesTwoPartialFirstTakeProfitsWithFreshExecutionIdentity"' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.hedge.service.QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest.xml &&
           ! grep -q '<skipped' ruoyi-modules/ruoyi-quant/target/surefire-reports/TEST-org.dromara.quant.strategy.hedge.service.QuantStrategyHedgeCloseSettlementTransactionMySqlIntegrationTest.xml &&
