@@ -88,6 +88,22 @@ class StrategyPackageDependencyBoundaryTest {
     }
 
     @Test
+    void concreteStrategyImplementationsAreContainedInTheirOwnPackages() {
+        Path strategySource = Path.of("src/main/java/org/dromara/quant/strategy");
+
+        assertTrue(Files.isRegularFile(strategySource.resolve("klineslope/KlineSlopeRateStrategy.java")));
+        assertTrue(Files.isRegularFile(strategySource.resolve("klineslope/KlineSlopeMonitorService.java")));
+        assertTrue(Files.isRegularFile(strategySource.resolve("realtimekline/RealtimeKlineMomentumStrategy.java")));
+        assertTrue(Files.isRegularFile(strategySource.resolve("dualhedge/DualHedgeStrategyRuntimePlugin.java")));
+        assertTrue(Files.isRegularFile(strategySource.resolve("dualhedge/hedge/mapper/QuantStrategyHedgeRoundMapper.java")));
+
+        assertFalse(Files.exists(strategySource.resolve("KlineSlopeRateStrategy.java")));
+        assertFalse(Files.exists(strategySource.resolve("KlineSlopeMonitorService.java")));
+        assertFalse(Files.exists(strategySource.resolve("RealtimeKlineMomentumStrategy.java")));
+        assertFalse(Files.isDirectory(strategySource.resolve("hedge")));
+    }
+
+    @Test
     void concreteStrategiesDoNotDependOnEachOther() throws IOException {
         Path strategySource = Path.of("src/main/java/org/dromara/quant/strategy");
         assertTrue(Files.isDirectory(strategySource), "必须从 ruoyi-quant 模块根目录执行该架构测试");
