@@ -27,9 +27,22 @@ MYSQL_PWD="$MYSQL_PASSWORD" mysql \
 mysql_cmd <<'SQL'
 DROP TABLE IF EXISTS quant_strategy_runtime_lease;
 DROP TABLE IF EXISTS quant_credential;
+DROP TABLE IF EXISTS quant_strategy_pre_dispatch_intent;
+DROP TABLE IF EXISTS quant_strategy_order_intent;
 DROP TABLE IF EXISTS quant_strategy_position_state;
 DROP TABLE IF EXISTS quant_live_dispatch_guard;
 DROP TABLE IF EXISTS quant_live_recovery_case;
+CREATE TABLE quant_strategy_pre_dispatch_intent (
+    credential_id BIGINT NOT NULL,
+    idempotency_key VARCHAR(160) NOT NULL,
+    PRIMARY KEY (credential_id, idempotency_key)
+) ENGINE=InnoDB;
+CREATE TABLE quant_strategy_order_intent (
+    credential_id BIGINT NOT NULL,
+    idempotency_key VARCHAR(160) NOT NULL,
+    PRIMARY KEY (credential_id, idempotency_key)
+) ENGINE=InnoDB;
+
 CREATE TABLE quant_credential (
     id BIGINT NOT NULL PRIMARY KEY,
     update_time DATETIME NULL
@@ -102,6 +115,7 @@ migration_dir="script/sql/quant"
 mysql_cmd < "$migration_dir/V20261117_01__credential_runtime_version.sql"
 
 migrations=(
+  V20261103_01__trade_history_position_cycle_key.sql
   V20261118_02__quant_live_recovery_mode.sql
   V20261125_01__dual_hedge_position_state.sql
   V20261125_02__dual_hedge_round.sql
@@ -132,6 +146,7 @@ assert_value() {
 }
 
 assert_value "SELECT recovery_mode FROM quant_live_recovery_case WHERE id=1" "TICKETED"
+assert_value "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name IN ('quant_strategy_pre_dispatch_intent', 'quant_strategy_order_intent') AND column_name='position_cycle_key' AND data_type='varchar' AND character_maximum_length=36 AND is_nullable='YES'" "2"
 assert_value "SELECT credential_runtime_version FROM quant_credential WHERE id=1" "1"
 assert_value "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='quant_credential' AND column_name='credential_runtime_version' AND data_type='bigint' AND is_nullable='NO'" "1"
 assert_value "SELECT CONCAT(status, '|', long_leg_status, '|', short_leg_status) FROM quant_strategy_hedge_round WHERE id=1" "OPEN|NOT_STARTED|NOT_STARTED"
