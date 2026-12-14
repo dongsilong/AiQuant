@@ -77,6 +77,21 @@ class StrategyFillReplayServiceTest {
     }
 
     @Test
+    void laterInvalidOrderFactPreventsProjectionOfEarlierVerifiedFills() {
+        var validOrder = verifiedOrder();
+        var invalidOrder = verifiedOrder();
+        invalidOrder.setSide("SELL");
+        when(mapper.verifiedIntent(1L, "BTCUSDT", 99L)).thenReturn(verifiedOrigin(), verifiedOrigin());
+        when(orders.selectOne(any())).thenReturn(validOrder, invalidOrder);
+
+        var result = replay.replay(1L, "BTCUSDT", List.of(trade(2), trade(3)), true);
+
+        assertEquals(0, result.projected());
+        assertEquals(List.of(3L), result.quarantineTradeIds());
+        verify(projector, never()).project(anyLong(), any(), any(), any(), any());
+    }
+
+    @Test
     void sortedCompleteHistoryProjectsOnlyVerifiedOrderFacts() {
         var order = verifiedOrder();
         when(mapper.verifiedIntent(1L, "BTCUSDT", 99L)).thenReturn(verifiedOrigin());
