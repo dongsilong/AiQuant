@@ -209,7 +209,7 @@ public class StrategyPositionStateService {
     public QuantStrategyPositionState settleConfirmedHedgeLegClose(Long instanceId, String legKey, Long positionId,
             String cycleKey, String idempotencyKey, String clientOrderId, BigDecimal remainingQuantity) {
         return settleConfirmedHedgeLegClose(instanceId, legKey, positionId, cycleKey, idempotencyKey,
-            clientOrderId, remainingQuantity, "CLOSE", null);
+            clientOrderId, remainingQuantity, "CLOSE", BigDecimal.ZERO);
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -217,8 +217,7 @@ public class StrategyPositionStateService {
             String cycleKey, String idempotencyKey, String clientOrderId, BigDecimal remainingQuantity,
             String pendingAction, BigDecimal executedQuantity) {
         if (!("CLOSE".equals(pendingAction) || "FIRST_TAKE_PROFIT".equals(pendingAction))
-            || (executedQuantity != null && executedQuantity.signum() < 0)
-            || ("FIRST_TAKE_PROFIT".equals(pendingAction) && executedQuantity == null)) {
+            || executedQuantity == null || executedQuantity.signum() < 0) {
             throw new IllegalArgumentException("已确认双腿平仓动作或成交数量无效");
         }
         String normalizedLegKey = normalizeLegKey(legKey);
@@ -239,7 +238,7 @@ public class StrategyPositionStateService {
             throw new IllegalStateException("平仓结算事实与当前持仓腿或待执行意图不匹配");
         }
         BigDecimal actualExecutedQuantity = state.getPositionQty().subtract(remainingQuantity);
-        if (executedQuantity != null && executedQuantity.compareTo(actualExecutedQuantity) != 0) {
+        if (executedQuantity.compareTo(actualExecutedQuantity) != 0) {
             throw new IllegalStateException("平仓成交数量与持仓剩余数量变化不一致");
         }
         BigDecimal firstTakeProfitExecuted = state.getFirstTakeProfitExecutedQty() == null
