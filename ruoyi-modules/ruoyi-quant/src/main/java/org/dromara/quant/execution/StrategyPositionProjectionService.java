@@ -139,7 +139,8 @@ public class StrategyPositionProjectionService {
                 }
                 cycleId = null;
             }
-            if (mapper.update(credentialId, symbol, instanceId, positionSide.name(), strategyId, next.openQuantity(), next.costBasis(), next.realizedPnl(), next.commissions(),
+            BigDecimal inventoryCommissions = mixedFees ? BigDecimal.ZERO : next.commissions();
+            if (mapper.update(credentialId, symbol, instanceId, positionSide.name(), strategyId, next.openQuantity(), next.costBasis(), next.realizedPnl(), inventoryCommissions,
                 inventoryFeeAsset, next.cycle(), cycleId, when, trade.tradeId()) != 1) {
                 throw new IllegalStateException("Inventory CAS failed");
             }
