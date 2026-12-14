@@ -176,7 +176,7 @@ class OpenCapacityServiceTest {
         var factoryBean = new org.mybatis.spring.SqlSessionFactoryBean();
         factoryBean.setDataSource(source);
         factoryBean.setConfiguration(configuration);
-        factoryBean.setMapperLocations(new org.springframework.core.io.ClassPathResource("mapper/quant/QuantStrategyHedgeRoundMapper.xml"));
+        factoryBean.setMapperLocations(new org.springframework.core.io.ClassPathResource("mapper/quant/strategy/dualhedge/QuantStrategyHedgeRoundMapper.xml"));
         var session = new org.mybatis.spring.SqlSessionTemplate(Objects.requireNonNull(factoryBean.getObject()));
         var roundService = new org.dromara.quant.strategy.dualhedge.hedge.service.QuantStrategyHedgeRoundService(
             session.getMapper(org.dromara.quant.strategy.dualhedge.hedge.mapper.QuantStrategyHedgeRoundMapper.class));
