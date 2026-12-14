@@ -1,7 +1,6 @@
 package org.dromara.quant.notification.spi;
 
 import org.dromara.quant.credential.domain.QuantCredential;
-import org.dromara.quant.execution.CloseNotificationEvent;
 import org.dromara.quant.execution.ConfirmedOpenExecution;
 import org.dromara.quant.strategy.domain.QuantStrategy;
 
