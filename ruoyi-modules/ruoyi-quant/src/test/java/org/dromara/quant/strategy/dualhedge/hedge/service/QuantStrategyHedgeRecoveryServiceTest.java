@@ -25,7 +25,7 @@ class QuantStrategyHedgeRecoveryServiceTest {
 
     @Test
     void recoveryRoundLookupMustUseTransactionalRowLock() throws Exception {
-        String sql = MapperXmlTestSupport.statement("findByIdForUpdate")
+        String sql = MapperXmlTestSupport.statement("findByIdForUpdate");
 
         assertTrue(sql.toUpperCase(java.util.Locale.ROOT).contains("FOR UPDATE"));
     }
