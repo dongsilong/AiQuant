@@ -164,6 +164,7 @@ public class ProtectionTargetMySqlConcurrencyTest {
             processPosition.setProtectionCycleKey(UUID.randomUUID().toString());
             Process nodeA = startNodeProcess("hold", databaseUrl, username, password, processPosition);
             Process nodeB = null;
+            Process nodeC = null;
             try {
                 var nodeAOutput = new java.io.BufferedReader(new java.io.InputStreamReader(
                     nodeA.getInputStream(), java.nio.charset.StandardCharsets.UTF_8));
@@ -181,12 +182,23 @@ public class ProtectionTargetMySqlConcurrencyTest {
                 assertEquals("RELEASED", readLine(nodeAOutput));
                 assertTrue(nodeA.waitFor(10, TimeUnit.SECONDS));
                 assertEquals(0, nodeA.exitValue());
+
+                nodeC = startNodeProcess("acquire-after-release", databaseUrl, username, password, processPosition);
+                var nodeCOutput = new java.io.BufferedReader(new java.io.InputStreamReader(
+                    nodeC.getInputStream(), java.nio.charset.StandardCharsets.UTF_8));
+                assertEquals("ACQUIRED_AFTER_RELEASE", readLine(nodeCOutput),
+                    "节点 A 释放后，独立 JVM 节点 C 应能取得同一保护目标租约");
+                assertTrue(nodeC.waitFor(10, TimeUnit.SECONDS));
+                assertEquals(0, nodeC.exitValue());
             } finally {
                 if (nodeA.isAlive()) {
                     nodeA.destroyForcibly();
                 }
                 if (nodeB != null && nodeB.isAlive()) {
                     nodeB.destroyForcibly();
+                }
+                if (nodeC != null && nodeC.isAlive()) {
+                    nodeC.destroyForcibly();
                 }
             }
         } finally {
@@ -242,6 +254,12 @@ public class ProtectionTargetMySqlConcurrencyTest {
                     throw unavailable;
                 }
                 System.out.println("DENIED");
+            }
+            return;
+        }
+        if ("acquire-after-release".equals(mode)) {
+            try (var lease = coordinator.acquire(1L, position, "HARD_STOP")) {
+                System.out.println("ACQUIRED_AFTER_RELEASE");
             }
             return;
         }
