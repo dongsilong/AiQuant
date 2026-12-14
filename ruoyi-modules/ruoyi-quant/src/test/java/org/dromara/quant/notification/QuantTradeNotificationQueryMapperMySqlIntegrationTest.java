@@ -1,10 +1,13 @@
 package org.dromara.quant.notification;
 
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import org.apache.ibatis.builder.xml.XMLMapperBuilder;
 import org.apache.ibatis.mapping.Environment;
 import org.apache.ibatis.session.SqlSessionFactory;
 import org.apache.ibatis.session.SqlSessionFactoryBuilder;
 import org.apache.ibatis.transaction.jdbc.JdbcTransactionFactory;
+import org.dromara.quant.credential.mapper.QuantCredentialMapper;
+import org.dromara.quant.finance.mapper.QuantFinancialEventMapper;
 import org.dromara.quant.notification.mapper.QuantTradeNotificationQueryMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
@@ -34,6 +37,11 @@ class QuantTradeNotificationQueryMapperMySqlIntegrationTest {
     private static final long EQUITY_ORDER_ID = 998877665544330007L;
     private static final long TASK_NOTIFICATION_ID = 998877665544330008L;
     private static final long ERROR_NOTIFICATION_ID = 998877665544330009L;
+    private static final long TRADE_ID = 998877665544330010L;
+    private static final long EVENT_ID = 998877665544330011L;
+    private static final long CONFLICTING_EVENT_ID = 998877665544330012L;
+    private static final long PARTIAL_EVENT_ID = 998877665544330013L;
+    private static final long UNMATCHED_EVENT_ID = 998877665544330014L;
     private static final String SYMBOL = "XMLQUERYBTC";
 
     private JdbcTemplate jdbc;
@@ -48,16 +56,22 @@ class QuantTradeNotificationQueryMapperMySqlIntegrationTest {
         jdbc = new JdbcTemplate(dataSource);
         deleteFixtures();
 
-        var configuration = new org.apache.ibatis.session.Configuration(
+        var configuration = new MybatisConfiguration();
+        configuration.setEnvironment(
             new Environment("quant-notification-query-mysql-test", new JdbcTransactionFactory(), dataSource));
+        configuration.addMapper(QuantCredentialMapper.class);
+        configuration.addMapper(QuantFinancialEventMapper.class);
         configuration.addMapper(QuantTradeNotificationQueryMapper.class);
-        try (var input = getClass().getClassLoader()
-            .getResourceAsStream("mapper/quant/QuantTradeNotificationQueryMapper.xml")) {
-            if (input == null) {
-                throw new IllegalStateException("未找到 QuantTradeNotificationQueryMapper.xml");
+        for (String resource : List.of(
+            "mapper/quant/QuantCredentialMapper.xml",
+            "mapper/quant/QuantFinancialEventMapper.xml",
+            "mapper/quant/QuantTradeNotificationQueryMapper.xml")) {
+            try (var input = getClass().getClassLoader().getResourceAsStream(resource)) {
+                if (input == null) {
+                    throw new IllegalStateException("未找到 Mapper XML：" + resource);
+                }
+                new XMLMapperBuilder(input, configuration, resource, configuration.getSqlFragments()).parse();
             }
-            new XMLMapperBuilder(input, configuration, "mapper/quant/QuantTradeNotificationQueryMapper.xml",
-                configuration.getSqlFragments()).parse();
         }
         sessionFactory = new SqlSessionFactoryBuilder().build(configuration);
 
@@ -182,6 +196,60 @@ class QuantTradeNotificationQueryMapperMySqlIntegrationTest {
     }
 
     @Test
+    void incrementsCredentialRuntimeVersionThroughItsXmlStatement() {
+        try (var session = sessionFactory.openSession(true)) {
+            var mapper = session.getMapper(QuantCredentialMapper.class);
+            assertEquals(1, mapper.incrementRuntimeVersion(CREDENTIAL_ID));
+            assertEquals(2L, jdbc.queryForObject(
+                "SELECT credential_runtime_version FROM quant_credential WHERE id=?",
+                Long.class, CREDENTIAL_ID));
+        }
+    }
+
+    @Test
+    void backfillsOnlyExactNonConflictingFinancialEventOwnership() {
+        jdbc.update("""
+            INSERT INTO quant_trade
+                (id, credential_id, strategy_id, strategy_instance_id, symbol, exchange_trade_id,
+                 exchange_order_id, side, quantity, price, trade_time)
+            VALUES (?, ?, 700, 701, ?, 99001, 99002, 'BUY', 1, 100, UTC_TIMESTAMP())
+            """, TRADE_ID, CREDENTIAL_ID, SYMBOL);
+        insertFinancialEvent(EVENT_ID, null, null, SYMBOL, 99001L, "xml-query-event-exact");
+        insertFinancialEvent(CONFLICTING_EVENT_ID, 999L, null, SYMBOL, 99001L, "xml-query-event-conflict");
+        insertFinancialEvent(PARTIAL_EVENT_ID, 700L, null, SYMBOL, 99001L, "xml-query-event-partial");
+        insertFinancialEvent(UNMATCHED_EVENT_ID, null, null, "XMLQUERYOTHER", 99001L,
+            "xml-query-event-unmatched");
+
+        try (var session = sessionFactory.openSession(true)) {
+            var mapper = session.getMapper(QuantFinancialEventMapper.class);
+            assertEquals(2, mapper.backfillStrategyAttributionFromExactTrades(CREDENTIAL_ID));
+        }
+
+        var exact = jdbc.queryForMap("SELECT strategy_id, strategy_instance_id FROM quant_financial_event WHERE id=?",
+            EVENT_ID);
+        assertEquals(700L, ((Number) exact.get("strategy_id")).longValue());
+        assertEquals(701L, ((Number) exact.get("strategy_instance_id")).longValue());
+
+        var conflict = jdbc.queryForMap(
+            "SELECT strategy_id, strategy_instance_id FROM quant_financial_event WHERE id=?",
+            CONFLICTING_EVENT_ID);
+        assertEquals(999L, ((Number) conflict.get("strategy_id")).longValue());
+        assertNull(conflict.get("strategy_instance_id"));
+
+        var partial = jdbc.queryForMap(
+            "SELECT strategy_id, strategy_instance_id FROM quant_financial_event WHERE id=?",
+            PARTIAL_EVENT_ID);
+        assertEquals(700L, ((Number) partial.get("strategy_id")).longValue());
+        assertEquals(701L, ((Number) partial.get("strategy_instance_id")).longValue());
+
+        var unmatched = jdbc.queryForMap(
+            "SELECT strategy_id, strategy_instance_id FROM quant_financial_event WHERE id=?",
+            UNMATCHED_EVENT_ID);
+        assertNull(unmatched.get("strategy_id"));
+        assertNull(unmatched.get("strategy_instance_id"));
+    }
+
+    @Test
     void detectsEveryPersistedCloseOrderIdentitySource() {
         try (var session = sessionFactory.openSession(true)) {
             var mapper = session.getMapper(QuantTradeNotificationQueryMapper.class);
@@ -233,6 +301,16 @@ class QuantTradeNotificationQueryMapperMySqlIntegrationTest {
         }
     }
 
+    private void insertFinancialEvent(long id, Long strategyId, Long instanceId,
+                                      String symbol, long exchangeTradeId, String identity) {
+        jdbc.update("""
+            INSERT INTO quant_financial_event
+                (id, credential_id, strategy_id, strategy_instance_id, symbol, event_type, amount,
+                 exchange_transaction_id, exchange_trade_id, event_time, created_at, event_identity_key)
+            VALUES (?, ?, ?, ?, ?, 'REALIZED_PNL', 0, ?, ?, UTC_TIMESTAMP(), UTC_TIMESTAMP(), ?)
+            """, id, CREDENTIAL_ID, strategyId, instanceId, symbol, id + 1000L, exchangeTradeId, identity);
+    }
+
     private void insertCloseFill(long orderId, long tradeId) {
         jdbc.update("""
             INSERT INTO quant_trade_cycle_fill
@@ -252,6 +330,8 @@ class QuantTradeNotificationQueryMapperMySqlIntegrationTest {
         jdbc.update("DELETE FROM quant_order_dispatch_ticket WHERE credential_id=?", CREDENTIAL_ID);
         jdbc.update("DELETE FROM quant_strategy_order_intent WHERE credential_id=?", CREDENTIAL_ID);
         jdbc.update("DELETE FROM quant_execution_record WHERE credential_id=?", CREDENTIAL_ID);
+        jdbc.update("DELETE FROM quant_financial_event WHERE credential_id=?", CREDENTIAL_ID);
+        jdbc.update("DELETE FROM quant_trade WHERE credential_id=?", CREDENTIAL_ID);
         jdbc.update("DELETE FROM quant_trade_cycle_fill WHERE credential_id=? AND symbol=?", CREDENTIAL_ID, SYMBOL);
         jdbc.update("DELETE FROM quant_trade_cycle WHERE credential_id=? AND symbol=?", CREDENTIAL_ID, SYMBOL);
         jdbc.update("DELETE FROM quant_trade_close_equity WHERE credential_id=? AND symbol=?", CREDENTIAL_ID, SYMBOL);
