@@ -67,7 +67,7 @@ class QuantTradeNotificationServiceTest {
             return 1;
         });
 
-        service.notifyClosePaper(null, null, "BTCUSDT", "LONG", BigDecimal.ONE, BigDecimal.TEN, BigDecimal.valueOf(11),
+        service.notifyClosePaper(null, (QuantCredential) null, "BTCUSDT", "LONG", BigDecimal.ONE, BigDecimal.TEN, BigDecimal.valueOf(11),
             BigDecimal.ONE, "USDT", BigDecimal.valueOf(101), BigDecimal.valueOf(90), BigDecimal.ZERO, BigDecimal.valueOf(8),
             null, Instant.parse("2026-12-05T00:00:00Z"), null, "STOP", "test", "paper-exit-1");
 
