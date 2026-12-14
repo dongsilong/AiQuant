@@ -83,6 +83,8 @@ class ProtectionOrderServiceTest {
         assertTrue(sql.contains("s.direction=p.position_side"));
         assertTrue(sql.contains("i.credential_id=p.credential_id"));
         assertTrue(sql.contains("p.strategy_instance_id IS NULL"));
+        assertTrue(sql.contains("p.strategy_id IN"));
+        assertTrue(sql.contains("EXISTS"));
         assertTrue(sql.contains("s.instance_id IN"));
 
         var unattributedSql = configuration.getMappedStatement(
