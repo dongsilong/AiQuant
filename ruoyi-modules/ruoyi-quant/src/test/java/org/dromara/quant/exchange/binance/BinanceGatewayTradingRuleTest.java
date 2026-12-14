@@ -3,6 +3,7 @@ package org.dromara.quant.exchange.binance;
 import com.sun.net.httpserver.HttpServer;
 import org.dromara.quant.config.QuantProperties;
 import org.dromara.quant.exchange.ExchangeGateway;
+import org.dromara.quant.exchange.ExchangeMarketPort;
 import org.dromara.quant.exchange.ExchangeTradingPort;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -122,6 +123,24 @@ class BinanceGatewayTradingRuleTest {
             assertEquals(1, testCalls.get());
         } finally {
             live.stop(0);
+            test.stop(0);
+        }
+    }
+
+    @Test
+    void missingRuleIsTypedWithTheSelectedEnvironment() throws Exception {
+        AtomicInteger calls = new AtomicInteger();
+        HttpServer test = server("1", calls, 400);
+        try {
+            QuantProperties props = new QuantProperties();
+            props.getBinance().setTestnetUrl("http://127.0.0.1:" + test.getAddress().getPort());
+            var gateway = new BinanceGatewayAdapter(props);
+            var failure = assertThrows(ExchangeMarketPort.UnsupportedTradingSymbolException.class,
+                () -> gateway.queryTradingRule(new ExchangeGateway.Credential("test", "test", "HMAC", "TESTNET"), "BTWUSDT"));
+            assertTrue(failure.getMessage().contains("mode=TESTNET"));
+            assertTrue(failure.getMessage().contains("symbol=BTWUSDT"));
+            assertEquals(1, calls.get());
+        } finally {
             test.stop(0);
         }
     }

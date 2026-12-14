@@ -1,6 +1,8 @@
 package org.dromara.quant.execution;
 
 import org.dromara.quant.exchange.ExchangeGateway;
+import org.dromara.quant.exchange.ExchangeAccountPort;
+import org.dromara.quant.exchange.ExchangeMarketPort;
 import org.dromara.quant.market.AccountBalanceCache;
 import org.dromara.quant.market.AccountBalanceSnapshot;
 import org.dromara.quant.market.AccountPositionCache;
@@ -36,6 +38,39 @@ class TradingPreparationServiceTest {
             10));
         when(gateway.queryTradingRule(any(), any())).thenReturn(new ExchangeGateway.SymbolRule("BTCUSDT", "USDT", 2, 3, new BigDecimal("0.01"), new BigDecimal("0.001"),
             new BigDecimal("0.001"), BigDecimal.ONE, "TRADING"));
+    }
+
+    @Test
+    void unavailableTradingRuleIsReportedAndWaitsForRuleCacheExpiry() throws Exception {
+        ready();
+        var failure = new ExchangeMarketPort.UnsupportedTradingSymbolException("TESTNET", "BTWUSDT");
+        when(gateway.queryTradingRule(any(), eq("BTWUSDT"))).thenThrow(failure);
+
+        service.request(1L, testnet, "BTWUSDT", 10, "ISOLATED", null).get(2, TimeUnit.SECONDS);
+
+        var blocked = assertThrows(OpenCapacityService.CapacityBlockedException.class,
+            () -> service.requireReady(1L, "BTWUSDT", 10, "ISOLATED"));
+        assertTrue(blocked.getMessage().contains("lastFailureDetail=交易环境中不存在有效交易规则: mode=TESTNET, symbol=BTWUSDT"));
+        assertEquals(TimeUnit.MINUTES.toMillis(1), TradingPreparationService.retryDelayMillis(failure));
+        verify(gateway, never()).querySymbolTradingSettings(any(), eq("BTWUSDT"));
+        verify(gateway, never()).setMarginType(any(), eq("BTWUSDT"), any());
+        verify(gateway, never()).setLeverage(any(), eq("BTWUSDT"), anyInt());
+    }
+
+    @Test
+    void testnetSettingsReadbackFailureExposesOnlyTypedSafeDiagnostic() throws Exception {
+        ready();
+        var failure = new ExchangeAccountPort.SymbolTradingSettingsException(
+            "Binance 配置回查未返回持仓风险行: symbol=ERAUSDT, responseRows=0");
+        when(gateway.querySymbolTradingSettings(any(), eq("ERAUSDT"))).thenThrow(failure);
+
+        service.request(1L, testnet, "ERAUSDT", 10, "ISOLATED", null).get(2, TimeUnit.SECONDS);
+
+        var blocked = assertThrows(OpenCapacityService.CapacityBlockedException.class,
+            () -> service.requireReady(1L, "ERAUSDT", 10, "ISOLATED"));
+        assertTrue(blocked.getMessage().contains("lastFailureDetail=Binance 配置回查未返回持仓风险行: symbol=ERAUSDT, responseRows=0"));
+        verify(gateway, never()).setMarginType(any(), eq("ERAUSDT"), any());
+        verify(gateway, never()).setLeverage(any(), eq("ERAUSDT"), anyInt());
     }
 
     @Test

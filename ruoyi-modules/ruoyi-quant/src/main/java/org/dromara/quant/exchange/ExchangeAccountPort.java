@@ -57,6 +57,12 @@ public interface ExchangeAccountPort {
      * The base implementation fails closed until an adapter explicitly supports
      * verified results even when account position quantity is zero.
      */
+    class SymbolTradingSettingsException extends IllegalStateException {
+        public SymbolTradingSettingsException(String message) {
+            super(message);
+        }
+    }
+
     record SymbolTradingSettings(String symbol, String marginMode, int leverage) {
     }
 }

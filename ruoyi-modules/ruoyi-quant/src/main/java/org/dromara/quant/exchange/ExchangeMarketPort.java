@@ -164,6 +164,12 @@ public interface ExchangeMarketPort {
     /**
      * 交易环境明确拒绝该标的；重建连接不能修复，应等待标的或环境配置变更。
      */
+    class UnsupportedTradingSymbolException extends IllegalArgumentException {
+        public UnsupportedTradingSymbolException(String runMode, String symbol) {
+            super("交易环境中不存在有效交易规则: mode=" + runMode + ", symbol=" + symbol);
+        }
+    }
+
     class UnsupportedMarketSymbolException extends IllegalStateException {
         public UnsupportedMarketSymbolException(String runMode, String symbol) {
             super("交易环境不支持该行情交易对: mode=" + runMode + ", symbol=" + symbol);

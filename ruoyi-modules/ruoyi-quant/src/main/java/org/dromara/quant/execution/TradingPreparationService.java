@@ -3,6 +3,9 @@ package org.dromara.quant.execution;
 import lombok.extern.slf4j.Slf4j;
 import lombok.RequiredArgsConstructor;
 import org.dromara.quant.exchange.ExchangeGateway;
+import org.dromara.quant.exchange.ExchangeAccountPort;
+import org.dromara.quant.exchange.ExchangeMarketPort;
+import org.dromara.quant.exchange.ExchangeTradingPort;
 import org.dromara.quant.market.AccountBalanceCache;
 import org.dromara.quant.market.AccountPositionCache;
 import org.dromara.quant.risk.LiveTradingGate;
@@ -105,6 +108,10 @@ public class TradingPreparationService {
 
     static long retryDelayMillis(Throwable failure) {
         for (Throwable current = failure; current != null; current = current.getCause()) {
+            if (current instanceof ExchangeMarketPort.UnsupportedTradingSymbolException) {
+                // 交易规则缓存 TTL 为 60 秒；缓存过期前重复请求不会得到新事实。
+                return TimeUnit.MINUTES.toMillis(1);
+            }
             if (current instanceof org.dromara.quant.exchange.ExchangeMarketPort.RequestDeferredException deferred
                 && deferred.retryAfterMillis() > 0L) {
                 return Math.max(5_000L, deferred.retryAfterMillis());
@@ -114,6 +121,15 @@ public class TradingPreparationService {
             }
         }
         return 5_000L;
+    }
+
+    private static String safeFailureDetail(Exception failure) {
+        if (failure instanceof ExchangeMarketPort.UnsupportedTradingSymbolException
+            || failure instanceof ExchangeAccountPort.SymbolTradingSettingsException
+            || failure instanceof ExchangeTradingPort.ExchangeRequestException) {
+            return failure.getMessage();
+        }
+        return null;
     }
 
     private static void updateLoadingStage(State state, String stage) {
@@ -441,7 +457,7 @@ public class TradingPreparationService {
                     String failureReasonCode = ex instanceof LiveOrderDispatcher.DispatchFailureException dispatchFailure
                         ? dispatchFailure.reason().name() : null;
                     String failureDetail = ex instanceof LiveOrderDispatcher.DispatchFailureException dispatchFailure
-                        ? dispatchFailure.diagnosticDetail() : null;
+                        ? dispatchFailure.diagnosticDetail() : safeFailureDetail(ex);
                     boolean shouldLogFailure;
                     synchronized (state) {
                         state.prepared = null;
