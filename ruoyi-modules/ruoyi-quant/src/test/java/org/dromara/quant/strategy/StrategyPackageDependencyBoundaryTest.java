@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.stream.Stream;
 
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class StrategyPackageDependencyBoundaryTest {
@@ -58,6 +59,17 @@ class StrategyPackageDependencyBoundaryTest {
         assertTrue(violations.isEmpty(),
             () -> "通用基础设施不能依赖具体策略实现：" + String.join("; ", violations));
     }
+    @Test
+    void optionalSlopeTelemetryIsNotPartOfTheBasePluginContract() throws IOException {
+        Path strategySource = Path.of("src/main/java/org/dromara/quant/strategy");
+        String pluginContract = Files.readString(strategySource.resolve("StrategyPlugin.java"));
+        String klineImplementation = Files.readString(strategySource.resolve("KlineSlopeRateStrategy.java"));
+
+        assertFalse(pluginContract.contains("supportsSlopeTelemetry"));
+        assertFalse(pluginContract.contains("evaluateSlope("));
+        assertTrue(klineImplementation.contains("implements StrategyPlugin, StrategySlopeTelemetry"));
+    }
+
     @Test
     void concreteStrategiesDoNotDependOnEachOther() throws IOException {
         Path strategySource = Path.of("src/main/java/org/dromara/quant/strategy");
